@@ -123,15 +123,16 @@ export async function checkPeerTrial(app: App, item: Item, f: ItemFlow, d: FlowS
 /** The report that came back, with its files, into the ledger: a run here holds them (marked as having run on the device). */
 async function settle(app: App, item: Item, f: ItemFlow, d: FlowStage, t: Trial, r: PeerTrialResult) {
   const peer = t.peer!, report = r.report!;
+  const ai = r.ai ? { ...r.ai, profile: `peer:${peer}:${r.ai.profile}` } : { profile: `peer:${peer}` };
+  const started = new Date(Date.now() - r.minutes * 60_000).toISOString();
   const rec = await createRun(app, {
+    // Ended already: the worker must never pick it up.
+    taken: true,
     kind: "study-trial", spaceId: item.spaceId, userId: item.userId, title: `${item.title} · ${t.object} × ${t.check}（在 ${peer} 上）`,
     input: { itemId: item.id, flowId: f.id, flowStartedAt: f.startedAt, stageId: d.id, round: f.round, trialId: t.id, peer: { node: peer, run: t.peer_run }, spaces: [item.spaceId, ...(await studyScope(app, item.id)).repos.map((x) => x.id)], task: `这个试验派给了设备 ${peer}，在那里的运行 ${t.peer_run} 里跑完。\n对象：${t.object}\n要检查的事：${t.check}` },
     trigger: { via: "flow", source: { kind: "flow", id: f.id, name: f.definition.name }, by: await userBy(app, item.userId), where: d.name },
   });
-  // Ended already: the worker must never pick it up (this happens before any await, as peer-agent.ts does).
-  const ai = r.ai ? { ...r.ai, profile: `peer:${peer}:${r.ai.profile}` } : { profile: `peer:${peer}` };
-  const started = new Date(Date.now() - r.minutes * 60_000).toISOString();
-  await run(app.db, "update runs set status='done',started_at=?,finished_at=?,ai=?,profile_id=? where id=? and status='queued'", started, now(), JSON.stringify(ai), ai.profile, rec.id);
+  await run(app.db, "update runs set status='done',started_at=?,finished_at=?,ai=?,profile_id=? where id=?", started, now(), JSON.stringify(ai), ai.profile, rec.id);
   const { taken, notes } = await collectPeerEvidence(app, rec.id, peer, report);
   const summary = [report.summary, notes.length ? `证据：${notes.join("；")}` : ""].filter(Boolean).join("\n\n");
   await setRunOutput(app, rec.id, { text: summary, peerTrial: { node: peer, run: t.peer_run, status: r.status } });

@@ -9,7 +9,7 @@ import { executionArgs } from "../../kernel/agent/execution.ts";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { toolAllowed } from "../../kernel/identity/tools.ts";
-import { one, dbTurn } from "../../core/db.ts";
+import { one, dbTurn, dbAfter } from "../../core/db.ts";
 import { git } from "../../core/git.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import type { CodeSyncConflict } from "./tasks/code-chain.ts";
@@ -483,7 +483,7 @@ ${input.task}
       if (to && !switchedTo.has(to)) {
         switchedTo.add(to);
         const cause = e.type === "status" && e.failover?.belowFloor === "busy" ? "busy" : "quota";
-        void import("./code-stops.ts").then((m) => dbTurn(() => m.noteCodeSwitched(app, run, owner, to, cause))).catch((error) => console.warn(`[omem] 换模型接着编码的记录没写上：${(error as Error).message}`));
+        void import("./code-stops.ts").then((m) => dbAfter(() => m.noteCodeSwitched(app, run, owner, to, cause))).catch((error) => console.warn(`[omem] 换模型接着编码的记录没写上：${(error as Error).message}`));
       }
     };
     const attempt = codingAttemptOf(run) ?? (retried ? codingAttemptOf(retried) : undefined);

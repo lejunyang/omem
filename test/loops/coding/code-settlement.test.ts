@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
 import { dropFailure, failWrites } from "../../db-backends.ts";
-import { run } from "../../../src/core/db.ts";
+import { dbTurn, run } from "../../../src/core/db.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { codeChainFor, settleCodeChain, trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { cancelRun, createRun, runUser, getRun, registerHandler, startWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
@@ -23,16 +23,24 @@ beforeAll(async () => {
 afterAll(() => { vi.clearAllTimers(); vi.useRealTimers(); warn.mockRestore(); app.db.close(); });
 async function fixture(fail = false) {
   const thread = await createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-  const ask = await createRun(app, { userId: "owner", kind: "ask", title: "原交办", input: { conversationId: thread.id } });
-  await run(app.db, "update runs set status='done' where id=?", ask.id);
+  const ask = await dbTurn(async () => {
+    const ask = await createRun(app, { userId: "owner", kind: "ask", title: "原交办", input: { conversationId: thread.id } });
+    await run(app.db, "update runs set status='done' where id=?", ask.id);
+    return ask;
+  });
   const code = await createRun(app, { userId: await runUser(app, ask.id), kind: "code", title: "编码", parentId: ask.id, input: { task: "修改", fail } });
   await codeChainFor(app, code);
   return { ask, code };
 }
-it("keeps an approved run done and emits its terminal event when handoff writing fails", async () => {
-  const { code } = await fixture();
-  const terminal = vi.fn();
+/** Listening before the run can start: it does once the turn it was made in is over. */
+const listening = (terminal: (e: unknown) => unknown, fail = false) => dbTurn(async () => {
+  const made = await fixture(fail);
   app.events.on("event", terminal);
+  return made;
+});
+it("keeps an approved run done and emits its terminal event when handoff writing fails", async () => {
+  const terminal = vi.fn();
+  const { code } = await listening(terminal);
   const result = await waitForRun(app, code.id);
   app.events.off("event", terminal);
   expect(result).toMatchObject({ status: "done", error: null, output: { verdict: "approved" } });
@@ -43,19 +51,20 @@ it("keeps an approved run done and emits its terminal event when handoff writing
   expect(JSON.stringify(warn.mock.calls)).not.toContain("private handoff failure");
 });
 it("preserves the original coder error and delivers failed when settlement also fails", async () => {
-  const { code } = await fixture(true);
   const terminal = vi.fn();
-  app.events.on("event", terminal);
+  const { code } = await listening(terminal, true);
   const result = await waitForRun(app, code.id);
   app.events.off("event", terminal);
   expect(result).toMatchObject({ status: "failed", error: "coder failure" });
   expect(terminal).toHaveBeenCalledWith({ type: "run", runId: code.id, status: "failed" });
 });
 it("cancels a queued run and emits cancelled even when its handoff fails", async () => {
-  const { code } = await fixture();
   const terminal = vi.fn();
-  app.events.on("event", terminal);
-  await expect((() => cancelRun(app, code.id))()).resolves.not.toThrow();
+  const code = await dbTurn(async () => {
+    const { code } = await listening(terminal);
+    await cancelRun(app, code.id);
+    return code;
+  });
   app.events.off("event", terminal);
   expect(await getRun(app, code.id)).toMatchObject({ status: "cancelled", error: null });
   expect(terminal).toHaveBeenCalledWith({ type: "run", runId: code.id, status: "cancelled" });

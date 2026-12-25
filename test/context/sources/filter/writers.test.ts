@@ -36,7 +36,7 @@ const DIRECT: Record<string, [number, string]> = {
 };
 const WRITES = /(?<![\w.])(?:upsertSource|appendToSource|importText)\(|insert into sources\s*\(/g;
 /** 声明和注释里的不算。 */
-const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "").replace(/export (?:function (?:upsertSource|appendToSource)\(|const importText = \()/g, "");
+const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "").replace(/export (?:(?:async )?function (?:upsertSource|appendToSource)\(|const importText = (?:async )?\()/g, "");
 
 const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "src"], { encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter((f) => f.endsWith(".ts") && !f.startsWith("src/kernel/db/"));
 const found = Object.fromEntries(files.flatMap((f) => { const n = code(readFileSync(f, "utf8")).match(WRITES)?.length ?? 0; return n ? [[f, n]] : []; }));

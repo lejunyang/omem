@@ -3,7 +3,7 @@ import { groupItems, groupPick, policyScope } from "../../../kernel/agent/prompt
 import { hasHostTools } from "../../../kernel/agent/backends/capabilities.ts";
 import { finishStage } from "../plugins/gates.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbAfter } from "../../../core/db.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { cancelAsk } from "../../../kernel/asks/asks.ts";
 import { stopRun, createRun, getRun, registerHandler } from "../../../kernel/agent/run/runs.ts";
@@ -288,7 +288,7 @@ export async function start(app: App, item: Item, f: ItemFlow, d: FlowStage, s: 
       // A stage a push or merge completes may already be done (the owner pushed before the flow got
       // here): look first, and only ask when the signal is not there yet.
       const attempt = s.attempt + 1, startedAt = f.startedAt;
-      setImmediate(() => void dbTurn(() => checkStageGitSignals(app)).catch(() => undefined).then(() => dbTurn(() => serial(app, item.id, async () => askOwnerNow(app, item.id, d.id, startedAt, attempt)))));
+      setImmediate(() => void dbAfter(() => checkStageGitSignals(app)).catch(() => undefined).then(() => dbAfter(() => serial(app, item.id, async () => askOwnerNow(app, item.id, d.id, startedAt, attempt)))));
     }
     return true;
   }

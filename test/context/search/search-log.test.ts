@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { testApp, readyHome } from "../../helpers.ts";
 import { dropFailure, failWrites } from "../../db-backends.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
@@ -25,8 +25,11 @@ afterEach(() => { vi.restoreAllMocks(); for (const app of apps.splice(0)) app.db
 const hit = (type: Hit["type"], id: string, extra: Partial<Hit> = {}): Hit => ({ type, id, spaceId: "personal", title: id, path: id, snippet: "线索", score: 1, via: ["全文"], ...extra });
 async function begin(app: Awaited<ReturnType<typeof setup>>, id = "turn", kind = "ask", input = {}) {
   if (!await one(app.db, "select id from runs where id = ?", id)) {
-    const r = await createRun(app, { userId: "owner", kind: "ask", title: "测试", spaceId: "personal" });
-    await run(app.db, "update runs set id = ? where id = ?", id, r.id);
+    const r = await dbTurn(async () => {
+      const r = await createRun(app, { userId: "owner", kind: "ask", title: "测试", spaceId: "personal" });
+      await run(app.db, "update runs set id = ? where id = ?", id, r.id);
+      return r;
+    });
   }
   await beginSearchLog(app, { id, kind, input, userId: "owner", spaceId: "personal" });
 }

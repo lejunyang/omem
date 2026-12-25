@@ -1,6 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { App } from "../../../core/app.ts";
-import { run as runSql, one, dbTurn, dbStart, dbLater } from "../../../core/db.ts";
+import { run as runSql, one, dbStart, dbAfter, dbEvent } from "../../../core/db.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { accountEntry, checkFailure, clean, cliOf, type AccountEntry } from "./accounts.ts";
 import { forgetAvailability } from "../backends/availability.ts";
@@ -170,11 +170,11 @@ export function startMachineLogin(app: App, backend: string): Promise<MachineLog
           if (mine) known.set(k, exit === 0 ? { state: "logged-in", checkedAt: now() } : { state: "none", error: `登录没有完成（退出码 ${exit}）`, checkedAt: now() });
           return;
         }
-        void dbTurn(() => checkMachineLogin(app, backend, true)).catch(() => {});
+        void dbAfter(() => checkMachineLogin(app, backend, true)).catch(() => {});
       });
       resolve(machineLogin(app, backend));
     };
-    const first = setTimeout(() => dbTurn(() => finish(new HttpError(504, `登录命令 60 秒内没有给出链接：${clean(out).trim().slice(-300) || "没有输出"}`))), 60_000);
+    const first = setTimeout(() => dbEvent(() => finish(new HttpError(504, `登录命令 60 秒内没有给出链接：${clean(out).trim().slice(-300) || "没有输出"}`))), 60_000);
     let late: NodeJS.Timeout | undefined;
     const look = (d: Buffer) => {
       out = (out + d.toString()).slice(-20_000);
@@ -187,11 +187,11 @@ export function startMachineLogin(app: App, backend: string): Promise<MachineLog
       found = { url, ...(code ? { code } : {}), input: asks || !!inputRe };
       if ((!codeRe || code) && (!inputRe || asks)) finish();
       // The code or the prompt may come a line after the link.
-      else late ??= setTimeout(() => dbTurn(() => finish()), 3000);
+      else late ??= setTimeout(() => dbEvent(() => finish()), 3000);
     };
     child.stdout.on("data", look);
     child.stderr.on("data", look);
-    child.once("error", (err) => dbLater(() => finish(new HttpError(500, `启动登录失败：${err.message}`))));
+    child.once("error", (err) => dbEvent(() => finish(new HttpError(500, `启动登录失败：${err.message}`))));
     child.once("close", (code) => {
       if (!settled) finish(new HttpError(502, `登录命令退出了（${code}），没有给出链接：${clean(out).trim().slice(-300) || "没有输出"}`));
     });

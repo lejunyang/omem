@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { testApp, testLarkConfig, type TestLarkConfig } from "../../../helpers.ts";
+import { testApp, testLarkConfig, type TestLarkConfig, rested } from "../../../helpers.ts";
 import { all } from "../../../../src/core/db.ts";
 import { startLarkBot } from "../../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
@@ -21,6 +21,7 @@ it("records disconnect, reconnect and errors from the SDK callbacks", async () =
   try {
     await startLarkBot(app, "probe");
     callbacks.value!.onReconnecting(); callbacks.value!.onReconnected(); callbacks.value!.onError(Error("fixture"));
+    await rested();
     expect((await all<{ code: string }>(app.db, "select code from incidents order by rowid")).map(r => r.code)).toEqual(["ws-disconnected", "ws-reconnected", "ws-error"]);
     expect(console.warn).toHaveBeenCalledTimes(3);
   } finally { app.db.close(); }

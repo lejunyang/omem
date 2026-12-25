@@ -1,6 +1,6 @@
 import { seqSome } from "../../../../core/seq.ts";
 import type { App, AppEvent } from "../../../../core/app.ts";
-import { all, one, dbBegun, dbTurn, dbTurnAtFirstQuery, dbStart } from "../../../../core/db.ts";
+import { all, one, dbBegun, dbTurn, dbTurnAtFirstQuery, dbStart, dbAfter } from "../../../../core/db.ts";
 import { getRun, stopRequested, stopRun } from "../../../../kernel/agent/run/runs.ts";
 import { cancelAsk } from "../../../../kernel/asks/asks.ts";
 import { messageFeedback } from "../../../../kernel/channels/message-feedback.ts";
@@ -91,7 +91,7 @@ export function larkTriggerRecall(app: App, bot: string, appId: string) {
       await remember(app, receipt(t), t.messageId);
       await messageFeedback(app, { channel: channelOfBot(bot), messageId: t.messageId, what: "recalled", by: null });
       // Start cancellation synchronously, without waiting for material updates or remote deletions.
-      await Promise.all([dbTurn(() => stopTree(app, t)), import("../messages/recall-material.ts").then(m => dbTurn(() => m.recallLarkMaterial(app, t.chatId, t.messageId)))]);
+      await Promise.all([dbTurn(() => stopTree(app, t)), import("../messages/recall-material.ts").then(m => dbAfter(() => m.recallLarkMaterial(app, t.chatId, t.messageId)))]);
       return {};
     },
   };

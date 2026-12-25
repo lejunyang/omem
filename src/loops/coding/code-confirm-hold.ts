@@ -1,6 +1,6 @@
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, dbTurn } from "../../core/db.ts";
+import { all, one, dbAfter } from "../../core/db.ts";
 import { heldAsks, releaseAsk } from "../../kernel/asks/asks.ts";
 import { codeAssistantFor } from "./tasks/code-chain.ts";
 import { workRuns } from "./review/review-fix.ts";
@@ -65,7 +65,7 @@ export async function releaseHeldConfirms(app: App): Promise<number> {
     pending.add(ask.id);
     setTimeout(() => {
       pending.delete(ask.id);
-      void dbTurn(() => releaseHeldConfirms(app)).catch((e) => console.warn(`[omem] 确认卡没能发出：${(e as Error).message}`));
+      void dbAfter(() => releaseHeldConfirms(app)).catch((e) => console.warn(`[omem] 确认卡没能发出：${(e as Error).message}`));
     }, left + 1000).unref();
   }
   return shown;

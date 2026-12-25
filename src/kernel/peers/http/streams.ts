@@ -1,4 +1,4 @@
-import { dbTurn, dbLater } from "../../../core/db.ts";
+import { dbLater, dbEvent } from "../../../core/db.ts";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../core/app.ts";
 import { trustedLocal } from "../../http/origin.ts";
@@ -12,7 +12,7 @@ export async function attachPeerStreams(server: FastifyInstance, app: App) {
   // Before the server waits for its connections: the ones this keeps open would hold it.
   server.addHook("preClose", async () => peerBack.stopPeerBack(app));
   // Its WebSocket: upgrades skip the hooks, so the owner's token is checked here.
-  server.server.on("upgrade", async (req, socket, head) => dbTurn(async () => {
+  server.server.on("upgrade", async (req, socket, head) => dbEvent(async () => {
     // Another device runs one of this device's agents (core/peer-acp.ts): the owner's token.
     if (ACP_PATH.test(req.url ?? "")) {
       const h = req.headers.authorization;

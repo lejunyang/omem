@@ -6,7 +6,7 @@ import { decisionReport, decisionReportText, replayDecisions } from "../../../sr
 import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { addRunEvent, createRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { routeGroups } from "../../../src/kernel/agent/route-groups.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, until } from "../../helpers.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
 beforeEach(async () => {
@@ -85,6 +85,7 @@ it.each([[true, 8000], [false, 20000]] as const)("对话=%s 的整次判断限�
   const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(clock.signal);
   setDecisionFetchForTests(async () => new Promise<Response>(() => {}));
   const routing = routeGroups(app, { ...options, conversation });
+  await until(() => timeout.mock.calls.length);
   expect(timeout.mock.calls[0]).toEqual([ms]);
   clock.abort();
   expect(await routing).toMatchObject({ by: "static", order: defaultOrder, reason: expect.stringContaining("超时") });

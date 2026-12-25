@@ -19,7 +19,7 @@ import { createRun, getRun, listRuns, runEvents, waitForRun } from "../../../src
 import { addMessage, ensureConversation } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import type { App } from "../../../src/core/app.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { remember, retract, supersede } from "../../../src/context/memory/store.ts";
 import { setAttention } from "../../../src/context/sources/intake/attention.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -124,7 +124,7 @@ describe("K1 candidates, rotation and expiry", () => {
 });
 
 /** A finished ask run: the owner's question in a conversation and the assistant's answer. */
-async function pastAsk(app: App, question: string, answer: string, opts: { minutesAgo?: number; ai?: Record<string, string> } = {}) {
+const pastAsk = (app: App, question: string, answer: string, opts: { minutesAgo?: number; ai?: Record<string, string> } = {}) => dbTurn(async () => {
   const conv = await ensureConversation(app, { spaceId: "personal" });
   const q = await addMessage(app, conv, "user", question);
   const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [q] } });
@@ -134,7 +134,7 @@ async function pastAsk(app: App, question: string, answer: string, opts: { minut
   await run(app.db, "update messages set created_at = ? where id = ?", new Date(Date.parse(t) + 60_000).toISOString(), reply);
   await run(app.db, "update runs set status = 'done', created_at = ?, started_at = ?, finished_at = ?, output = ?, ai = ? where id = ?", t, t, at(-(opts.minutesAgo ?? 60) + 1), JSON.stringify({ answer }), JSON.stringify(opts.ai ?? { profile: "fake", model: "m1", effort: "medium" }), r.id);
   return { runId: r.id, conv, asOf: t };
-}
+});
 
 describe("replay: as of the question's time", async () => {
   const app = await testApp();
@@ -297,8 +297,11 @@ describe("replay: checks, judge, effects", async () => {
   it("turns model-axis replays into routing evidence per model and task type (n < 3 left out)", async () => {
     const { replayModelEvidence } = await import("../../../src/loops/improve/replay.ts");
     const add = async (verdict: string, type: string) => {
-      const arm = await createRun(app, { userId: "owner", kind: "replay-arm", spaceId: "personal", title: "基线" });
-      await run(app.db, "update runs set status = 'done', ai = ? where id = ?", JSON.stringify({ profile: "fake", model: "big" }), arm.id);
+      const arm = await dbTurn(async () => {
+        const arm = await createRun(app, { userId: "owner", kind: "replay-arm", spaceId: "personal", title: "基线" });
+        await run(app.db, "update runs set status = 'done', ai = ? where id = ?", JSON.stringify({ profile: "fake", model: "big" }), arm.id);
+        return arm;
+      });
       await run(app.db, "insert into replays(id, signal, axis, variant, as_of, base_run_id, baseline_run_id, verdict, task_type, cost, status, at) values(?, 'normal', 'A1', ?, ?, 'r0', ?, ?, ?, ?, 'done', ?)",
         `rp${Math.random().toString(36).slice(2, 14)}`, JSON.stringify({ ai: { profile: "fake", model: "small" } }), at(-60), arm.id, verdict, type, JSON.stringify({ baseline: { peak: 1000 }, variant: { peak: 500 } }), at(-5));
     };

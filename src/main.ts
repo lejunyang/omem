@@ -1,4 +1,4 @@
-import { dbLater, dbBegun, dbTurn, oneAtATime, startDbThreads } from "./core/db.ts";
+import { dbLater, dbBegun, dbTurn, oneAtATime, startDbThreads, dbAfter, dbEvent } from "./core/db.ts";
 import { seqSome } from "./core/seq.ts";
 import { scheduleAsksBackfill } from "./context/search/asks/asks-backfill.ts";
 import { recordIncident, installIncidentHandlers } from "./kernel/base/diagnostics/incidents.ts";
@@ -34,60 +34,60 @@ async function queuePersonalCheck(app: App, kind: "heartbeat" | "work-state", ti
 }
 registerScheduleKind("heartbeat", app => queuePersonalCheck(app, "heartbeat", "巡检"));
 // Fetch, sync the repositories whose baseline moved, refresh followed branches, expire overlays (sources/code-index.ts).
-registerScheduleKind("repo-sync", (app) => void import("./context/sources/code/code-index.ts").then((m) => dbTurn(() => m.repoSyncTick(app))).catch((e) => dbTurn(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 同步代码仓库失败：${(e as Error).message}`); })));
+registerScheduleKind("repo-sync", (app) => void import("./context/sources/code/code-index.ts").then((m) => dbAfter(() => m.repoSyncTick(app))).catch((e) => dbAfter(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 同步代码仓库失败：${(e as Error).message}`); })));
 
 registerScheduleKind("note-review", (app) => scheduleNoteReview(app));
 registerScheduleKind("digest", (app) => import("./context/memory/digest.ts").then((m) => m.tickDigestJobs(app)));
 // Stays in the core while the items module is off: its item part returns nothing then (src/context/items/module.ts),
 // the coding part goes on. The item digest and the sync of external items are that module's schedules.
 registerScheduleKind("item-sweep", (app) => {
-  if (consumerActive("items.sweep")) void dbTurn(() => sweepItems(app)).catch((e) => dbTurn(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项收尾失败：", e.message); }));
+  if (consumerActive("items.sweep")) void dbTurn(() => sweepItems(app)).catch((e) => dbAfter(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 事项收尾失败：", e.message); }));
   // Coding work the owner finished outside its page (pushed by hand, or carried on by a newer delegation).
-  if (moduleEnabled("coding")) void import("./loops/coding/branch/code-branch.ts").then((m) => dbTurn(() => m.settleCodeWorks(app))).catch((e) => dbTurn(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 编码收尾失败：", e.message); }));
+  if (moduleEnabled("coding")) void import("./loops/coding/branch/code-branch.ts").then((m) => dbAfter(() => m.settleCodeWorks(app))).catch((e) => dbAfter(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 编码收尾失败：", e.message); }));
 });
 registerScheduleKind("profile-review", (app) => {
-  const reviews = import("./context/profiles/profile-jobs.ts").then((m) => dbTurn(() => m.nightlyProfileReviews(app)));
+  const reviews = import("./context/profiles/profile-jobs.ts").then((m) => dbAfter(() => m.nightlyProfileReviews(app)));
   // Proposals nobody answered for 14 days expire; a notice goes out two days before.
-  void import("./loops/improve/proposals/expiry.ts").then((m) => dbTurn(() => m.expireProposals(app))).catch((e) => dbTurn(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 档案建议过期处理失败：${(e as Error).message}`); }));
+  void import("./loops/improve/proposals/expiry.ts").then((m) => dbAfter(() => m.expireProposals(app))).catch((e) => dbAfter(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 档案建议过期处理失败：${(e as Error).message}`); }));
   // The unified proposals' own upkeep, same days: remind once, expire, fold away old drafts.
-  void import("./kernel/proposals/service.ts").then((m) => dbTurn(() => m.sweepProposals(app))).catch((e) => dbTurn(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 提议过期处理失败：${(e as Error).message}`); }));
+  void import("./kernel/proposals/service.ts").then((m) => dbAfter(() => m.sweepProposals(app))).catch((e) => dbAfter(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 提议过期处理失败：${(e as Error).message}`); }));
   // People's own skills worth offering to the team (agents/skill-promote.ts): told once each.
-  if (consumerActive("skills.promote")) void import("./context/skills/skill-promote.ts").then((m) => dbTurn(() => m.promoteTick(app))).catch((e) => dbTurn(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 个人技能的晋升提示失败：${(e as Error).message}`); }));
+  if (consumerActive("skills.promote")) void import("./context/skills/skill-promote.ts").then((m) => dbAfter(() => m.promoteTick(app))).catch((e) => dbAfter(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 个人技能的晋升提示失败：${(e as Error).message}`); }));
   return reviews;
 });
 // The nightly second reading of reply outcomes (agents/outcome-review.ts).
-registerScheduleKind("outcome-review", (app) => consumerActive("outcome-review") && void import("./loops/improve/outcome-review.ts").then((m) => dbTurn(() => m.scheduleOutcomeReview(app))).catch((e) => dbTurn(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 复查回复结果排队失败：${(e as Error).message}`); })));
+registerScheduleKind("outcome-review", (app) => consumerActive("outcome-review") && void import("./loops/improve/outcome-review.ts").then((m) => dbAfter(() => m.scheduleOutcomeReview(app))).catch((e) => dbAfter(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 复查回复结果排队失败：${(e as Error).message}`); })));
 registerScheduleKind("rule", (app, s) => import("./loops/rules/engine.ts").then((m) => m.fireScheduledRule(app, String((s.config as { ruleId?: string }).ruleId))));
 registerScheduleKind("activity", (app) => {
-  import("./context/sources/activity.ts").then((m) => dbTurn(() => m.recordCodeActivity(app))).catch((e) => dbTurn(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 记录代码活动失败：", e.message); }));
+  import("./context/sources/activity.ts").then((m) => dbAfter(() => m.recordCodeActivity(app))).catch((e) => dbAfter(async () => { await recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn("[omem] 记录代码活动失败：", e.message); }));
 });
 // Other servers' spaces this one mirrors (core/federation.ts).
 registerScheduleKind("peer-backup", (app) => {
   if (!app.config.backups.length) return;
-  import("./kernel/peers/peer-backup.ts").then((m) => dbTurn(() => m.backupTick(app))).catch((e) => console.warn("[omem] 备份别的设备的数据失败：", e.message));
+  import("./kernel/peers/peer-backup.ts").then((m) => dbAfter(() => m.backupTick(app))).catch((e) => console.warn("[omem] 备份别的设备的数据失败：", e.message));
 });
 
 registerScheduleKind("peer-sync", (app) => {
-  import("./kernel/peers/federation.ts").then((m) => dbTurn(() => m.syncAll(app))).catch((e) => console.warn("[omem] 同步其他服务的空间失败：", e.message));
+  import("./kernel/peers/federation.ts").then((m) => dbAfter(() => m.syncAll(app))).catch((e) => console.warn("[omem] 同步其他服务的空间失败：", e.message));
 });
 
 // Material leaving the owner's personal space (sources/homing.ts): working files follow their item, new evidence is judged again.
-registerScheduleKind("quality-audit", (app) => void import("./context/sources/quality/audit.ts").then((m) => dbTurn(() => m.scheduleAudit(app))).catch((e) => console.warn(`[omem] 抽检排队失败：${(e as Error).message}`)));
+registerScheduleKind("quality-audit", (app) => void import("./context/sources/quality/audit.ts").then((m) => dbAfter(() => m.scheduleAudit(app))).catch((e) => console.warn(`[omem] 抽检排队失败：${(e as Error).message}`)));
 registerScheduleKind("archive-sweep", (app) => {
-  import("./context/sources/intake/homing.ts").then((m) => dbTurn(() => m.startSweep(app))).catch((e) => console.warn("[omem] 个人空间归位巡检失败：", e.message));
+  import("./context/sources/intake/homing.ts").then((m) => dbAfter(() => m.startSweep(app))).catch((e) => console.warn("[omem] 个人空间归位巡检失败：", e.message));
   // Members' documents from before filing into team spaces was on (sources/member-homing.ts): a bounded batch a night.
-  import("./context/sources/intake/member-homing.ts").then((m) => dbTurn(() => m.sweepMemberHoming(app))).catch((e) => console.warn("[omem] 成员文档归入团队空间的巡检失败：", e.message));
+  import("./context/sources/intake/member-homing.ts").then((m) => dbAfter(() => m.sweepMemberHoming(app))).catch((e) => console.warn("[omem] 成员文档归入团队空间的巡检失败：", e.message));
   // Once: what was filed before readiness was judged is looked at again, a batch a night, nothing moved (intake/member-moves.ts).
-  import("./context/sources/intake/member-moves.ts").then((m) => dbTurn(() => m.reviewFiledDocs(app))).catch((e) => console.warn("[omem] 已归到团队空间的文档重看失败：", e.message));
+  import("./context/sources/intake/member-moves.ts").then((m) => dbAfter(() => m.reviewFiledDocs(app))).catch((e) => console.warn("[omem] 已归到团队空间的文档重看失败：", e.message));
 });
 // Members are told once a week which of their documents were filed into team spaces (sources/intake/member-moves.ts).
-registerScheduleKind("homing-digest", (app) => void import("./context/sources/intake/member-moves.ts").then((m) => dbTurn(() => m.sendHomingDigests(app))).catch((e) => console.warn(`[omem] 归到团队空间的文档汇总没有发出：${(e as Error).message}`)));
+registerScheduleKind("homing-digest", (app) => void import("./context/sources/intake/member-moves.ts").then((m) => dbAfter(() => m.sendHomingDigests(app))).catch((e) => console.warn(`[omem] 归到团队空间的文档汇总没有发出：${(e as Error).message}`)));
 // Group chats that kept reading empty, put to their reader as one proposal to stop reading them (sources/intake/reading-store.ts).
-registerScheduleKind("erasure", (app) => void import("./context/erasure/service.ts").then((m) => dbTurn(() => m.goOn(app))).catch((e) => console.warn(`[omem] 删除的内容没有擦完：${(e as Error).message}`)));
-registerScheduleKind("reading-store", (app) => void import("./context/sources/intake/reading-store.ts").then((m) => dbTurn(() => m.proposeReadingStore(app))).catch((e) => console.warn(`[omem] 只入库提议没有提成：${(e as Error).message}`)));
+registerScheduleKind("erasure", (app) => void import("./context/erasure/service.ts").then((m) => dbAfter(() => m.goOn(app))).catch((e) => console.warn(`[omem] 删除的内容没有擦完：${(e as Error).message}`)));
+registerScheduleKind("reading-store", (app) => void import("./context/sources/intake/reading-store.ts").then((m) => dbAfter(() => m.proposeReadingStore(app))).catch((e) => console.warn(`[omem] 只入库提议没有提成：${(e as Error).message}`)));
 // What waited for a plugin to look at it, once it answers again (sources/filter/redo.ts).
-registerScheduleKind("material-checks", (app) => void import("./context/sources/filter/redo.ts").then((m) => dbTurn(() => m.recover(app))).catch((e) => console.warn(`[omem] 停着的内容没有补上：${(e as Error).message}`)));
-registerScheduleKind("platform-sync", (app) => void import("./kernel/modules/plugins/catalog/platforms.ts").then((m) => dbTurn(() => m.syncWatches(app))).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
+registerScheduleKind("material-checks", (app) => void import("./context/sources/filter/redo.ts").then((m) => dbAfter(() => m.recover(app))).catch((e) => console.warn(`[omem] 停着的内容没有补上：${(e as Error).message}`)));
+registerScheduleKind("platform-sync", (app) => void import("./kernel/modules/plugins/catalog/platforms.ts").then((m) => dbAfter(() => m.syncWatches(app))).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
 
 /** `threads`: queries run on threads of their own (core/db.ts), so none holds the service up. The service itself; a command that starts one for a moment does without. */
 export type BootOptions = { port?: number; host?: string; quiet?: boolean; background?: boolean; threads?: boolean };
@@ -160,7 +160,7 @@ async function start(app: App, opts: BootOptions) {
   (await import("./kernel/modules/plugins/services/notifier.ts")).startNotifierOutlets(app);
   const server = await startServer(app, opts);
   // Browsers others work in go through it (remote/browser-guard.ts); runs are given its address as they start.
-  void import("./adapters/remote/bridge/browser-guard.ts").then((m) => dbTurn(() => m.startBrowserGuard()));
+  void import("./adapters/remote/bridge/browser-guard.ts").then((m) => dbAfter(() => m.startBrowserGuard()));
   {
     const { adoptPending, compactArchiveQueue } = await import("./context/sources/intake/archive.ts");
     const n = await compactArchiveQueue(app);
@@ -203,28 +203,28 @@ async function start(app: App, opts: BootOptions) {
   }));
   (await import("./kernel/modules/plugins/hooks/event-delivery.ts")).startPluginDelivery(app, opts.background !== false && !backup);
   // Model IDs the backends' probes named (Doubao's numbers) show as names; old runs get the name written in a minute.
-  void import("./loops/improve/probe.ts").then((m) => dbTurn(async () => {
+  void import("./loops/improve/probe.ts").then((m) => dbAfter(async () => {
     await m.loadProbedModelNames(app, false);
-    if (opts.background !== false) setTimeout(() => dbTurn(async () => { try { await m.loadProbedModelNames(app); } catch (e) { console.warn("[omem] 补写运行的模型名失败：", (e as Error).message); } }), 60_000).unref();
+    if (opts.background !== false) setTimeout(() => dbEvent(async () => { try { await m.loadProbedModelNames(app); } catch (e) { console.warn("[omem] 补写运行的模型名失败：", (e as Error).message); } }), 60_000).unref();
   }));
   if (opts.background !== false) {
     startMemoryWatch();
     // The sandbox conformance matrix (agents/sandbox-conformance.ts): once a few minutes after startup when no run is going, again when its fingerprint moves.
-    void import("./kernel/agent/sandbox/sandbox-conformance.ts").then(m => dbTurn(() => m.scheduleConformance(app))).catch(e => console.warn("[omem] 沙箱兼容矩阵没有排上：" + e.message));
+    void import("./kernel/agent/sandbox/sandbox-conformance.ts").then(m => dbAfter(() => m.scheduleConformance(app))).catch(e => console.warn("[omem] 沙箱兼容矩阵没有排上：" + e.message));
     // diag.heapSampling: where the V8 heap goes, while the owner has it on (core/heap-sampling.ts).
     void import("./kernel/base/diagnostics/heap-sampling.ts").then((m) => m.startHeapSampling(app));
     startLoopMonitor();
     // SQLite WAL checkpoints in a worker thread, off the main thread's commits (core/wal-checkpoint.ts); nothing on PostgreSQL.
     void import("./kernel/db/wal-checkpoint.ts").then((m) => m.startWalCheckpoints(app)).catch((e) => console.warn("[omem] 启动后台 WAL 检查点失败：", (e as Error).message));
     // The service's own health by the hour, and a word to the owner when it gets clearly worse (core/health.ts).
-    void import("./kernel/base/diagnostics/health.ts").then((m) => dbTurn(() => m.startHealth(app))).catch((e) => console.warn("[omem] 启动服务状态记录失败：", (e as Error).message));
+    void import("./kernel/base/diagnostics/health.ts").then((m) => dbAfter(() => m.startHealth(app))).catch((e) => console.warn("[omem] 启动服务状态记录失败：", (e as Error).message));
     // Temporary directories a restart interrupted (a snapshot half built, an export): nobody else removes them.
     void import("./kernel/base/diagnostics/temp-sweep.ts").then((m) => m.sweepTemp()).then((n) => { if (n) console.log(`[omem] 清掉了 ${n} 个上次没来得及删的临时目录`); });
     await restartScheduler(app);
     // Processed copies in team spaces follow their originals (sources/filter/share.ts).
-    void import("./context/sources/filter/share.ts").then((m) => dbTurn(() => m.followOriginals(app)));
+    void import("./context/sources/filter/share.ts").then((m) => dbAfter(() => m.followOriginals(app)));
     // Plan usage limits of the logged-in accounts (agents/quota.ts), for choosing backends here and on paired devices.
-    void import("./kernel/agent/accounts/quota.ts").then((m) => dbTurn(() => m.startQuotaWatch(app)));
+    void import("./kernel/agent/accounts/quota.ts").then((m) => dbAfter(() => m.startQuotaWatch(app)));
     // The cards of paired nodes (core/mesh.ts): looked at every ten minutes.
     (await import("./kernel/peers/mesh.ts")).startMesh(app);
     // Devices this one keeps a connection open to so they can call it back (core/peer-back.ts).
@@ -234,9 +234,9 @@ async function start(app: App, opts: BootOptions) {
       return { app, server };
     }
     // Runs that gave up waiting for an AI: one card per AI, counted up and closed when it is over.
-    void import("./kernel/agent/prompt/ai-wait-notice.ts").then((m) => dbTurn(() => m.startAiWaitNotices(app)));
+    void import("./kernel/agent/prompt/ai-wait-notice.ts").then((m) => dbAfter(() => m.startAiWaitNotices(app)));
     // Plugins linked for development (omem plugin link): loaded again when their files or links change.
-    void import("./kernel/modules/plugins/catalog/links.ts").then((m) => dbTurn(() => m.watchLinkedPlugins(app)));
+    void import("./kernel/modules/plugins/catalog/links.ts").then((m) => dbAfter(() => m.watchLinkedPlugins(app)));
     // Members' logins through a plugin's method (agents/accounts.ts): refreshed before they run out, from what kv keeps.
     {
       let checking = false;
@@ -252,29 +252,29 @@ async function start(app: App, opts: BootOptions) {
         } catch (e) { console.warn("[omem] 检查账号与凭据失败：", (e as Error).message); }
         finally { checking = false; }
       };
-      setTimeout(() => dbTurn(() => tick()), 20_000).unref();
-      setInterval(() => dbTurn(() => tick()), 60_000).unref();
+      setTimeout(() => dbEvent(() => tick()), 20_000).unref();
+      setInterval(() => dbEvent(() => tick()), 60_000).unref();
     }
     // CI of pushed work branches (agents/code-ci.ts): watches left from before a restart carry on.
     void import("./loops/coding/checks/code-ci.ts").then((m) => m.startCiWatch(app)).catch((e) => console.warn("[omem] 启动盯 CI 失败：", (e as Error).message));
     // Rules set to check every minute (a login code someone asks for): the owner's search, not the capture.
     setInterval(() => {
-      import("./loops/rules/fast.ts").then((m) => dbTurn(() => m.pollFastRules(app))).catch((e) => console.warn("[omem] 规则快速检查失败：", e.message));
+      import("./loops/rules/fast.ts").then((m) => dbAfter(() => m.pollFastRules(app))).catch((e) => console.warn("[omem] 规则快速检查失败：", e.message));
     }, 60_000).unref();
     setInterval(() => {
       if (!consumerActive("situations.follow")) return;
       mark("定时：持续跟进");
-      import("./loops/situations/awareness.ts").then(m => dbTurn(() => m.tickSituations(app))).catch(e => console.warn("[omem] 持续跟进的检查失败：", e.message));
+      import("./loops/situations/awareness.ts").then(m => dbAfter(() => m.tickSituations(app))).catch(e => console.warn("[omem] 持续跟进的检查失败：", e.message));
     }, 15_000).unref();
     // Citations written before anchors existed get theirs, once, in slices; one cut short by a restart
     // continues (sources/cite-backfill.ts). A minute after start, when the start's own work has settled.
     setTimeout(() => {
       import("./context/sources/links/cite-backfill.ts")
-        .then((m) => dbTurn(async () => { if (await m.resumeCiteBackfill(app)) console.log("[omem] 开始（或继续）为已有材料补建引用锚"); }))
+        .then((m) => dbAfter(async () => { if (await m.resumeCiteBackfill(app)) console.log("[omem] 开始（或继续）为已有材料补建引用锚"); }))
         .catch((e) => console.warn("[omem] 补建引用锚失败：", e.message));
     }, 60_000).unref();
     // Compressing attachments: a job cut off by the restart carries on; media.auto picks up new files.
-    void import("./kernel/base/media/media.ts").then((m) => dbTurn(async () => {
+    void import("./kernel/base/media/media.ts").then((m) => dbAfter(async () => {
       try {
         if (await m.resumeMediaJob(app)) console.log("[omem] 继续上次没做完的附件压缩");
       } catch (e) {
@@ -287,19 +287,19 @@ async function start(app: App, opts: BootOptions) {
     // Prompt texts no turn has used for a while (agents/prompt-log.ts).
     setInterval(() => {
       void import("./kernel/agent/prompt/prompt-log.ts").then((m) => m.prunePromptLog(app)).catch((e) => console.warn("[omem] 清理提示词原文失败：", (e as Error).message));
-      void import("./context/search/search-log.ts").then((m) => dbTurn(() => m.pruneSearchLog(app))).catch((e) => console.warn("[omem] 清理检索记录失败：", (e as Error).message));
-      void import("./context/search/uses/uses.ts").then((m) => dbTurn(() => m.pruneUses(app))).catch((e) => console.warn("[omem] 清理以往用过的记录失败：", (e as Error).message));
-      void import("./kernel/base/diagnostics/injection-uses.ts").then((m) => dbTurn(() => m.pruneInjectionUses(app))).catch((e) => console.warn("[omem] 合并自动带上的内容的使用记录失败：", (e as Error).message));
-      void import("./loops/supervise/script-checks.ts").then((m) => dbTurn(() => m.pruneScriptChecks(app))).catch((e) => console.warn("[omem] 清理脚本检查记录失败：", (e as Error).message));
+      void import("./context/search/search-log.ts").then((m) => dbAfter(() => m.pruneSearchLog(app))).catch((e) => console.warn("[omem] 清理检索记录失败：", (e as Error).message));
+      void import("./context/search/uses/uses.ts").then((m) => dbAfter(() => m.pruneUses(app))).catch((e) => console.warn("[omem] 清理以往用过的记录失败：", (e as Error).message));
+      void import("./kernel/base/diagnostics/injection-uses.ts").then((m) => dbAfter(() => m.pruneInjectionUses(app))).catch((e) => console.warn("[omem] 合并自动带上的内容的使用记录失败：", (e as Error).message));
+      void import("./loops/supervise/script-checks.ts").then((m) => dbAfter(() => m.pruneScriptChecks(app))).catch((e) => console.warn("[omem] 清理脚本检查记录失败：", (e as Error).message));
       void import("./context/search/search-archive.ts").then((m) => m.pruneSearchArchive(app)).catch((e) => console.warn("[omem] 清理归档的检索记录失败：", (e as Error).message));
-      void import("./context/sources/versions.ts").then((m) => dbTurn(() => m.pruneVersions(app))).catch((e) => console.warn("[omem] 清理材料旧版失败：", (e as Error).message));
-      void import("./loops/chat/pair/pair-notes.ts").then(m => dbTurn(() => m.prunePairNotes(app))).catch(e => console.warn("[omem] 清理 Pair 记录失败：", (e as Error).message));
-      void import("./kernel/identity/capture/rules.ts").then(m => dbTurn(() => m.pruneNotKept(app))).catch(e => console.warn("[omem] 清理没收下的记录失败：", (e as Error).message));
-      void import("./kernel/agent/answer/check/store.ts").then(m => dbTurn(() => m.pruneOutputChecks(app))).catch(e => console.warn("[omem] 清理输出检查记录失败：", (e as Error).message));
+      void import("./context/sources/versions.ts").then((m) => dbAfter(() => m.pruneVersions(app))).catch((e) => console.warn("[omem] 清理材料旧版失败：", (e as Error).message));
+      void import("./loops/chat/pair/pair-notes.ts").then(m => dbAfter(() => m.prunePairNotes(app))).catch(e => console.warn("[omem] 清理 Pair 记录失败：", (e as Error).message));
+      void import("./kernel/identity/capture/rules.ts").then(m => dbAfter(() => m.pruneNotKept(app))).catch(e => console.warn("[omem] 清理没收下的记录失败：", (e as Error).message));
+      void import("./kernel/agent/answer/check/store.ts").then(m => dbAfter(() => m.pruneOutputChecks(app))).catch(e => console.warn("[omem] 清理输出检查记录失败：", (e as Error).message));
     }, 3600_000).unref();
     // The vector change log keeps its recent part (search/vectors.ts).
     setInterval(() => {
-      void import("./context/search/vectors/vectors.ts").then((m) => dbTurn(() => m.pruneVectorLog(app))).catch((e) => console.warn("[omem] 清理向量变更记录失败：", (e as Error).message));
+      void import("./context/search/vectors/vectors.ts").then((m) => dbAfter(() => m.pruneVectorLog(app))).catch((e) => console.warn("[omem] 清理向量变更记录失败：", (e as Error).message));
     }, 3600_000).unref();
     {
       const loop = async () => {
@@ -316,9 +316,9 @@ async function start(app: App, opts: BootOptions) {
         } catch (e) {
           console.warn("[omem] 向量化失败：", (e as Error).message);
         }
-        setTimeout(() => dbTurn(() => loop()), 30_000).unref();
+        setTimeout(() => dbEvent(() => loop()), 30_000).unref();
       };
-      setTimeout(() => dbTurn(() => loop()), 3000).unref();
+      setTimeout(() => dbEvent(() => loop()), 3000).unref();
       // Load the vector matrices before the first question needs them.
       if (app.config.embeddings.provider !== "none") setTimeout(() => {
         // A first load with no snapshot reads every vector (20+ s for a million); it is not cut short.

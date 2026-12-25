@@ -17,7 +17,7 @@ import { isFollowOptOut, retryChannelReply } from "../../../../kernel/agent/sess
 import { chatSettings, findThread } from "../../../../kernel/agent/session/threads.ts";
 import { addRunEvent, getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
-import { one, run, dbBegun, dbTurn, dbLater } from "../../../../core/db.ts";
+import { one, run, dbBegun, dbTurn, dbLater, dbAfter } from "../../../../core/db.ts";
 import { setPushChannel } from "../../../../kernel/asks/notify.ts";
 import { registerChannel } from "../../../../kernel/channels/registry.ts";
 import { larkChannelInstance } from "../channel/instance.ts";
@@ -106,7 +106,7 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
     "im.message.reaction.deleted_v1": (d: unknown) => handlers.reaction(d, "deleted"),
     // Put into a meeting from the meeting itself (lark-meetings.ts); the app must subscribe to it.
     "vc.bot.meeting_invited_v1": (d: Record<string, unknown>) =>
-      void import("../lark-meetings.ts").then((m) => dbTurn(() => m.botInvitedToMeeting(app, ref, d))).catch((e) => console.warn(`[omem] 处理会议邀请失败：${(e as Error).message}`)),
+      void import("../lark-meetings.ts").then((m) => dbAfter(() => m.botInvitedToMeeting(app, ref, d))).catch((e) => console.warn(`[omem] 处理会议邀请失败：${(e as Error).message}`)),
     // Document changes and comments to the bot (lark-doc-events.ts): rule events, and captured documents kept current.
     ...Object.fromEntries(DOC_EVENTS.map((e) => [e, (d: unknown) => onDocEvent(app, ref, e, d)])),
     // Subscribed in many apps but read another way (the bot's meeting events by polling, members by
@@ -193,7 +193,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   if (!extra) {
     const outlet = larkNotificationOutlet(app);
     setPushChannel(app, "lark", true);
-    setInterval(() => void dbTurn(() => outlet.sendDeferred()).catch(() => {}), 5 * 60_000).unref();
+    setInterval(() => void dbAfter(() => outlet.sendDeferred()).catch(() => {}), 5 * 60_000).unref();
   }
 
   const lastCapture = new Map<string, string>();
@@ -443,7 +443,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
           async capture(m) {
             await captureGroup(m);
             if (m.type === "video_chat") void import("../lark-meetings.ts")
-              .then((x) => dbTurn(() => x.groupMeetingStarted(app, ref, { chatId: m.chatId, chatName: groupName(m.chatId), raw: m.raw, senderName: m.senderName, byOwner: m.senderId === ownerOpenId(), at: Number(m.createTime) || undefined })))
+              .then((x) => dbAfter(() => x.groupMeetingStarted(app, ref, { chatId: m.chatId, chatName: groupName(m.chatId), raw: m.raw, senderName: m.senderName, byOwner: m.senderId === ownerOpenId(), at: Number(m.createTime) || undefined })))
               .catch((e) => console.warn(`[omem] 处理群里发起的会议失败：${(e as Error).message}`));
           },
           situation: async () => {

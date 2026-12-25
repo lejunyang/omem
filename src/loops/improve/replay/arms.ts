@@ -121,8 +121,7 @@ export function crossCheck(a: ArmCheck, b: ArmCheck) {
 export async function childRun(app: App, parent: string | { userId: string }, kind: "replay-arm" | "replay-judge" | "eval-arm" | "eval-judge" | "pair-scout", title: string, spaceId: string, input: Record<string, unknown>) {
   const parentId = typeof parent === "string" ? parent : undefined;
   const userId = typeof parent === "string" ? await studyRunUser(app, parent) : privateStudyUser(parent.userId);
-  const r = await createRun(app, { kind, spaceId, title: truncate(title, 80), input, parentId, userId });
-  await run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
+  const r = await createRun(app, { kind, spaceId, title: truncate(title, 80), input, parentId, userId, taken: true });
   await app.emit({ type: "run", runId: r.id, status: "running" });
   return r.id;
 }

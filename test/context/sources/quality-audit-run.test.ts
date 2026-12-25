@@ -9,7 +9,7 @@ import "../../../src/context/sources/quality/audit.ts";
 import { createRun, getRun, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { peerCommands } from "../../../src/kernel/peers/peer-exec.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { ROUTE_RULES } from "../../../src/kernel/identity/routes.ts";
@@ -35,9 +35,11 @@ app.events.on("event", async (e: { type: string; runId?: string }) => {
 afterAll(async () => { stopWorker(); await server.close(); app.db.close(); await rm(dirname(control), { recursive: true, force: true }); });
 let seq = 0;
 async function seed() {
-  const writer = await createRun(app, { userId: "owner", kind: "ingest", spaceId: "project", title: "整理示例材料" });
-  // Keep the worker from executing the seed writer, and preserve its provenance.
-  await run(app.db, "update runs set status = 'done', ai = ? where id = ?", JSON.stringify({ profile: "fake" }), writer.id);
+  const writer = await dbTurn(async () => {
+    const writer = await createRun(app, { userId: "owner", kind: "ingest", spaceId: "project", title: "整理示例材料" });
+    await run(app.db, "update runs set status = 'done', ai = ? where id = ?", JSON.stringify({ profile: "fake" }), writer.id);
+    return writer;
+  });
   const source = await importText(app, "project", { uri: `audit-${++seq}.md`, text: "示例材料中有转写。" });
   const slug = `audit-${seq}`;
   await writePage(app, "project", slug, { meta: { title: "抽检示例", kind: "guide" }, body: `示例正文[材料](src:${source.id}#L1-L1)` }, { actor: "agent", runId: writer.id, commit: false });
@@ -121,8 +123,11 @@ it("does not schedule when disabled, empty, queued or running", async () => {
 
 it("records reads only for answering roles and write provenance through tools", async () => {
   const { slug } = await seed();
-  const answering = await createRun(app, { userId: "owner", kind: "ask", spaceId: "project", title: "示例提问" });
-  await run(app.db, "update runs set status = 'done' where id = ?", answering.id);
+  const answering = await dbTurn(async () => {
+    const answering = await createRun(app, { userId: "owner", kind: "ask", spaceId: "project", title: "示例提问" });
+    await run(app.db, "update runs set status = 'done' where id = ?", answering.id);
+    return answering;
+  });
   const ctx: ToolContext = { userId: "owner", app, runId: answering.id, spaceId: "project", spaces: null, tools: null, actor: "agent", role: "assistant" };
   expect((await callTool(ctx, "read_page", { page: slug })).isError).toBe(false);
   expect((await callTool({ ...ctx, role: "ingest" }, "read_page", { page: slug })).isError).toBe(false);
@@ -225,8 +230,11 @@ it("schedules a level-only audit, records unsure once, and disables level sampli
 }, 120000);
 
 it("restricts the level hand-in tool to its scoped checker sub-step", async () => {
-  const task = await createRun(app, { userId: "owner", kind: "quality-audit", spaceId: "project", title: "提交边界" });
-  await run(app.db, "update runs set status = 'running', output = ? where id = ?", JSON.stringify({ levelTarget: { spaceId: "project", target: "level-source:demo" } }), task.id);
+  const task = await dbTurn(async () => {
+    const task = await createRun(app, { userId: "owner", kind: "quality-audit", spaceId: "project", title: "提交边界" });
+    await run(app.db, "update runs set status = 'running', output = ? where id = ?", JSON.stringify({ levelTarget: { spaceId: "project", target: "level-source:demo" } }), task.id);
+    return task;
+  });
   const ctx: ToolContext = { userId: "owner", app, runId: task.id, spaceId: "project", spaces: ["project"], tools: new Set(["submit_level_check"]), actor: "agent", role: "wiki-checker" };
   const verdict = { verdict: "wrong", suggestedLevel: "normal", reason: "示例依据" };
   expect((await callTool({ ...ctx, role: "assistant" }, "submit_level_check", verdict)).isError).toBe(true);

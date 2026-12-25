@@ -1,6 +1,6 @@
 import { seqFilter } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { all, iterate, one, run, tx, withinTx, dbTurn } from "../../../core/db.ts";
+import { all, iterate, one, run, tx, withinTx, dbAfter } from "../../../core/db.ts";
 import { audit } from "../../identity/permissions.ts";
 import { canResumeLogin } from "../../identity/run-subjects.ts";
 import { activeUser, findUser, userName } from "../../../core/users.ts";
@@ -108,7 +108,7 @@ export async function credentialReady(app: App, holder: string, kind: string, na
   const eligible = await seqFilter(list, canResume);
   for (const w of eligible) {
     void import("../session/inbox.ts")
-      .then(({ receive }) => dbTurn(async () => {
+      .then(({ receive }) => dbAfter(async () => {
         if (!await canResume(w) || await alreadyResumed(app, holder, kind, w.runId, w.requester)) return;
         return receive(app, { conversationId: w.conversationId, text: `[授权] ${await userName(app, holder)}已完成${name}登录。接着做刚才因为没登录没做成的事，做完照常回复。`, userId: w.requester, fromAsk: true, meta: { credentialResume: key(holder, kind) } });
       }))

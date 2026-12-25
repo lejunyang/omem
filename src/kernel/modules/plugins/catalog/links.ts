@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../../core/db.ts";
+import { dbAfter } from "../../../../core/db.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import YAML from "yaml";
@@ -192,7 +192,7 @@ export function watchLinkedPlugins(app: App, opts: { delayMs?: number } = {}) {
     clearTimeout(timers.get(key));
     timers.set(key, setTimeout(() => {
       timers.delete(key);
-      if (!stopped) void Promise.resolve().then(() => dbTurn(() => fn())).catch((e) => console.warn(`[omem] 开发中的插件 ${key}：${(e as Error).message}`));
+      if (!stopped) void Promise.resolve().then(() => dbAfter(() => fn())).catch((e) => console.warn(`[omem] 开发中的插件 ${key}：${(e as Error).message}`));
     }, delay));
   };
   const reload = (id: string) => later(id, async () => {

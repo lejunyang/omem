@@ -1,7 +1,7 @@
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbTurn, dbAfter } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { findSpace } from "../../../core/spaces.ts";
@@ -270,7 +270,7 @@ async function askOwner(app: App, w: CiWatch, reason: string) {
     context: { handler: "code-ci", watchId: w.id },
   });
   await update(app, w.id, { ask_id: ask.id, note: reason });
-  if (w.rootRunId) void import("../../supervise/supervisor-code.ts").then((m) => dbTurn(() => m.signalCodeWork(app, w.rootRunId!, `CI 没过，等本人决定：${reason}`))).catch(() => {});
+  if (w.rootRunId) void import("../../supervise/supervisor-code.ts").then((m) => dbAfter(() => m.signalCodeWork(app, w.rootRunId!, `CI 没过，等本人决定：${reason}`))).catch(() => {});
   return ask;
 }
 

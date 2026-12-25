@@ -2,7 +2,7 @@ import { seqMap } from "../../../src/core/seq.ts";
 import { expect, it } from "vitest";
 import { createRun, getRun, queueReason, registerHandler, startWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { testApp } from "../../helpers.ts";
-import { one, run } from "../../../src/core/db.ts";
+import { one, run, dbTurn } from "../../../src/core/db.ts";
 
 it("gives each person their own conversation slots: one person's long turns do not hold up another's", async () => {
   const app = await testApp();
@@ -12,8 +12,11 @@ it("gives each person their own conversation slots: one person's long turns do n
   registerHandler("ask", async ctx => { if (ctx.run.input.block) await gate; });
   const mine = await seqMap(Array.from({ length: 3 }), (_, i) => createRun(app, { userId: "owner", kind: "ask", title: `本人的对话 ${i}`, input: { block: true, answer: true } }));
   const theirs = await createRun(app, { kind: "ask", title: "小王的对话", userId: "wang", input: { block: true, answer: true } });
-  const legacy = await createRun(app, { kind: "ask", title: "旧版子运行", userId: "wang", parentId: theirs.id, input: { block: true, answer: true } });
-  await run(app.db, "update runs set user_id=null, beneficiary_id=null, identity_id=null where id=?", legacy.id);
+  const legacy = await dbTurn(async () => {
+    const legacy = await createRun(app, { kind: "ask", title: "旧版子运行", userId: "wang", parentId: theirs.id, input: { block: true, answer: true } });
+    await run(app.db, "update runs set user_id=null, beneficiary_id=null, identity_id=null where id=?", legacy.id);
+    return legacy;
+  });
   await startWorker(app);
   try {
     expect(await seqMap(mine, async r => (await getRun(app, r.id)).status)).toEqual(["running", "running", "queued"]);

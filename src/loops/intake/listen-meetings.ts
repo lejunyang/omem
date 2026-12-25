@@ -1,6 +1,6 @@
 import { intakeEnabled, requireIntake } from "./enabled.ts";
 import type { App } from "../../core/app.ts";
-import { run, dbTurn } from "../../core/db.ts";
+import { run, dbAfter } from "../../core/db.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { addMessage, findThread } from "../../kernel/agent/session/threads.ts";
 import type { RuleAction } from "../rules/types.ts";
@@ -238,7 +238,7 @@ export function registerIntakeHandler(name: string, decide: IntakeCardBehavior["
     const locks = answering.get(app) ?? new Map<string, Promise<unknown>>();
     answering.set(app, locks);
     const before = locks.get(key) ?? Promise.resolve();
-    const work = before.catch(() => {}).then(() => dbTurn(() => answer()));
+    const work = before.catch(() => {}).then(() => dbAfter(() => answer()));
     locks.set(key, work);
     try { return await work; }
     finally { if (locks.get(key) === work) locks.delete(key); }

@@ -10,7 +10,7 @@ import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, ensureConversation } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool } from "../../../src/agents/tools.ts";
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { addMember, createUser, OWNER, removeMember } from "../../../src/core/users.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMaterials } from "../../../src/context/items/work/materials.ts";
@@ -70,8 +70,11 @@ describe("runs that know about each other and about the owner", async () => {
   };
   /** A run that stays parked (never picked up by the worker), marked running: for checks that need no agent. */
   const parked = async (kind: "agent" | "ask" | "mention", input: Record<string, unknown>, title = "后台") => {
-    const r = await createRun(app, { kind, spaceId: "personal", title, userId: OWNER, input, notBefore: new Date(Date.now() + 10 * 86400_000).toISOString() });
-    await run(app.db, "update runs set status = 'running', started_at = ?, not_before = null, lane = null where id = ?", new Date().toISOString(), r.id);
+    const r = await dbTurn(async () => {
+      const r = await createRun(app, { kind, spaceId: "personal", title, userId: OWNER, input, notBefore: new Date(Date.now() + 10 * 86400_000).toISOString() });
+      await run(app.db, "update runs set status = 'running', started_at = ?, not_before = null, lane = null where id = ?", new Date().toISOString(), r.id);
+      return r;
+    });
     await recordRunStart(app, r.id);
     return r.id;
   };

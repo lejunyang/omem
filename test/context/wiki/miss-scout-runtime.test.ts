@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { testApp, readyHome, writeHomeConfig } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { __testHandlers as handlers, createRun, getRun, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, revokeToolToken, toolContextForToken, type ToolContext } from "../../../src/agents/tools.ts";
 import { createUser, addMember } from "../../../src/core/users.ts";
@@ -35,8 +35,11 @@ afterEach(async () => { await releaseAll(); for (const app of apps.splice(0)) ap
 async function seed(app: App, n = 1, space = "personal", user = "owner") {
   const at = new Date(Date.now() - 3600_000).toISOString();
   for (let i = 0; i < n; i++) {
-    const r = await createRun(app, { kind: "ask", spaceId: space, userId: user, title: "服务协议" });
-    await run(app.db, "update runs set status='done' where id=?", r.id);
+    const r = await dbTurn(async () => {
+      const r = await createRun(app, { kind: "ask", spaceId: space, userId: user, title: "服务协议" });
+      await run(app.db, "update runs set status='done' where id=?", r.id);
+      return r;
+    });
     await run(app.db, "insert into search_log(id,at,run_id,user_id,purpose,query,query_hash) values(?,?,?,?,'answer',?,?)", r.id, at, r.id, user, `服务协议怎么续期${i}`, sha256(`服务协议怎么续期${i}`));
   }
   await queueMissLeads(app);
@@ -298,7 +301,7 @@ describe("miss-scout runtime", () => {
     writeHomeConfig(home, { agents: { default: "fake", profiles: [fake({ FAKE_SEARCH_STEPS: JSON.stringify(steps), FAKE_PROMPT_LOG: promptLog })] } });
     const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
     try {
-      const [job] = await scheduleMissScout(app, { limit: 5 });
+      const [job] = await dbTurn(() => scheduleMissScout(app, { limit: 5 }));
       const done = await waitForRun(app, job.id);
       expect(done.error).toBeNull();
       expect(done.output).toMatchObject({ covered: 1, nominated: 1 });

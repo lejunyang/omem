@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbEvent } from "../../../core/db.ts";
 import type { Writable } from "node:stream";
 import { sandboxGitConfig } from "../sandbox/sandbox-gitconfig.ts";
 import { sandboxNpmrc } from "../sandbox/sandbox-npmrc.ts";
@@ -266,13 +266,13 @@ export function idleTimeoutFor(profile: { idleTimeoutMs: number; effort?: string
  * start it again, or it would stop a busy turn a whole timeout later.
  */
 export function idleWatchdog(ms: number, onIdle: () => void) {
-  let timer = setTimeout(() => dbTurn(() => onIdle()), ms);
+  let timer = setTimeout(() => dbEvent(() => onIdle()), ms);
   let closed = false;
   return {
     touch() {
       if (closed) return;
       clearTimeout(timer);
-      timer = setTimeout(() => dbTurn(() => onIdle()), ms);
+      timer = setTimeout(() => dbEvent(() => onIdle()), ms);
     },
     close() {
       closed = true;

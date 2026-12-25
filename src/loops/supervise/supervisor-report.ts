@@ -3,7 +3,7 @@ import { longTasksActive, requireLongTasks } from "./state.ts";
 import type { SupervisorReport as Report } from "./supervisor-schema.ts";
 import { returnChildReport } from "./wakes.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx, dbTurn } from "../../core/db.ts";
+import { all, one, run, withinTx, dbAfter } from "../../core/db.ts";
 import { deliveryPlan, notify, type NotifyTone } from "../../kernel/asks/notify.ts";
 import { HttpError, now, webLink, sameJson, zonedParts } from "../../core/util.ts";
 import { cancelAsk, createAsk, getAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
@@ -268,8 +268,8 @@ async function updateCard(app: App, task: LongTask, record: string) {
 const cardUpdates = new Map<string, Promise<void>>();
 async function queueCardUpdate(app: App, task: LongTask, text: string, runId: string) {
   const previous = cardUpdates.get(task.id) ?? Promise.resolve();
-  const next = previous.then(() => dbTurn(() => updateCard(app, task, text)))
-    .catch(error => dbTurn(async () => { await addRunEvent(app, runId, "warning", { message: `更新长任务飞书进度卡失败：${String(error)}` }); }));
+  const next = previous.then(() => dbAfter(() => updateCard(app, task, text)))
+    .catch(error => dbAfter(async () => { await addRunEvent(app, runId, "warning", { message: `更新长任务飞书进度卡失败：${String(error)}` }); }));
   cardUpdates.set(task.id, next);
   try { await next; }
   finally { if (cardUpdates.get(task.id) === next) cardUpdates.delete(task.id); }

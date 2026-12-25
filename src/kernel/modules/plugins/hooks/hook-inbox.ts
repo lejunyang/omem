@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, tx, dbTurn, oneAtATime } from "../../../../core/db.ts";
+import { all, one, run, tx, dbTurn, oneAtATime, dbEvent } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { retryFailure } from "../services/delivery-policy.ts";
 import { hookEvent, hookWindowMs, parseHookEvent } from "./hook-request.ts";
@@ -169,7 +169,7 @@ export function hookInbox(app: App) {
   async function poll() { try { await tick(); } catch (error) { console.error("[hook inbox]", error); } }
   function schedule() {
     if (stopped || wake) return;
-    wake = setImmediate(() => dbTurn(async () => { wake = undefined; await poll(); }));
+    wake = setImmediate(() => dbEvent(async () => { wake = undefined; await poll(); }));
     wake.unref();
   }
 

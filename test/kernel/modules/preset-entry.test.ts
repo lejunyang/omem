@@ -8,6 +8,7 @@ import { registerPresetRoutes } from "../../../src/app/http/presets.ts";
 import { applyPreset, listPresets, previewPresetApplication } from "../../../src/app/preset-apply.ts";
 import { configPath, editConfigDocument, readConfigDocument } from "../../../src/core/config.ts";
 import { all, one, run } from "../../../src/core/db.ts";
+import * as sync from "../../../src/kernel/db/sync.ts";
 import { createUser } from "../../../src/core/users.ts";
 import { HttpError } from "../../../src/core/util.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
@@ -173,10 +174,10 @@ it("写配置失败时回滚已更新和新插入的定时，包括重新启用�
     const rows = () => all(app.db, "select * from schedules order by id");
     const before = await rows(), config = readConfigDocument(app.home);
     const plan = await previewPresetApplication(app, "owner", "on-call");
-    const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(async () => {
-      expect(await one(app.db, "select enabled from schedules where id='heartbeat'")).toEqual({ enabled: 1 });
-      expect(await one(app.db, "select enabled from schedules where id='activity'")).toEqual({ enabled: 0 });
-      expect((await rows()).length).toBeGreaterThan(before.length);
+    const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+      expect(sync.one(app.db, "select enabled from schedules where id='heartbeat'")).toEqual({ enabled: 1 });
+      expect(sync.one(app.db, "select enabled from schedules where id='activity'")).toEqual({ enabled: 0 });
+      expect(sync.all(app.db, "select * from schedules").length).toBeGreaterThan(before.length);
       throw new Error("配置写入失败");
     });
     syncBuiltinESMExports();

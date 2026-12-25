@@ -1,6 +1,6 @@
 import { seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { one, run, dbTurn } from "../../../core/db.ts";
+import { one, run, dbEvent, dbTurn } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, OWNER, personalSpaceId, userName } from "../../../core/users.ts";
 import { trimTools } from "../../identity/tools.ts";
@@ -140,7 +140,8 @@ async function finish(app: App, runId: string) {
 /** The run of a session (made on first use; a run that went idle is reopened by its next call). */
 const SESSION_RUN = "select id, status from runs where kind = 'peer-agent' and coalesce(user_id, 'owner') = ? and json_extract(input, '$.caller') = ? and json_extract(input, '$.session') = ? order by created_at desc limit 1";
 
-async function sessionRun(app: App, scope: PeerAgentScope, spaceId: string) {
+/** One turn: calls that come in side by side find one run, not one each. */
+const sessionRun = (app: App, scope: PeerAgentScope, spaceId: string) => dbTurn(async () => {
   const { userId } = scope;
   const caller = clean(scope.caller, 40, "peer");
   const session = clean(scope.session, 80, "session");
@@ -152,11 +153,10 @@ async function sessionRun(app: App, scope: PeerAgentScope, spaceId: string) {
       title: truncate(userId === OWNER ? `设备 ${caller} 的外部 Agent（${session}）` : `${await userName(app, userId)} 在 ${caller} 上的外部 Agent（${session}）`, 80),
       input: { caller, session, agent: scope.agent ? clean(scope.agent, 60, "") : undefined, model: scope.model ? clean(scope.model, 80, "") : undefined, effort: scope.effort ? clean(scope.effort, 40, "") : undefined, readOnly: scope.readOnly || undefined, spaces: scope.spaces, via: scope.via },
       userId,
+      taken: true,
       trigger: { via: "peer", by: { key: `user:${userId}`, name: userId === OWNER ? "你" : await userName(app, userId) }, where: caller, source: { kind: "peer", id: caller, name: caller } },
     });
-    // Claimed before the worker's next look (it runs on a microtask after this synchronous step);
-    // a run left over from a restart is finished by the handler in jobs.ts.
-    await run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), created.id);
+    // One left over from a restart is finished by the handler in jobs.ts.
     await app.emit({ type: "run", runId: created.id, status: "running" });
     r = { id: created.id, status: "running" };
   } else if (r.status !== "running") {
@@ -173,9 +173,9 @@ async function sessionRun(app: App, scope: PeerAgentScope, spaceId: string) {
     await run(app.db, "update runs set ai = ?, profile_id = ? where id = ?", JSON.stringify({ profile, model: model || undefined, effort: effort || undefined }), profile, r.id);
   }
   clearTimeout(idle.get(r.id));
-  idle.set(r.id, setTimeout(() => dbTurn(() => finish(app, r!.id)), IDLE_MS).unref());
+  idle.set(r.id, setTimeout(() => dbEvent(() => finish(app, r!.id)), IDLE_MS).unref());
   return r.id;
-}
+});
 
 /** Long arguments (a page body) are kept in the run's events only in part. */
 const clip = (args: unknown) => {

@@ -32,7 +32,7 @@ import { memberToolAccess, toolCapability } from "../kernel/identity/tools.ts";
 import { mark } from "../kernel/base/diagnostics/loop-monitor.ts";
 import { actingFor, actingMember } from "../loops/rules/acting.ts";
 import { recordShadow } from "../context/memory/tools/validation.ts";
-import { one, withinTx, dbTurn, dbBegun } from "../core/db.ts";
+import { one, withinTx, dbTurn, dbBegun, dbAfter } from "../core/db.ts";
 import { ownerAskedThisTurn } from "../kernel/tools/turn.ts";
 import { homeOf, moveHome } from "../kernel/agent/host/home.ts";
 import { preSendCheck, afterToolCall, ownerNews } from "../loops/chat/awareness.ts";
@@ -454,6 +454,6 @@ setApprovalExecutor(async (app, ask, snapshot) => {
   // The owner keeps approving this tool: ask once whether it may run and be reported instead (approval-ladder.ts).
   // Changing an outside ticket asks sooner; releasing and merging are never offered.
   const change = pluginChange(ask.tool);
-  void import("../kernel/asks/approval-ladder.ts").then((m) => dbTurn(() => m.suggestPromotion(app, ask, (t) => !alwaysApprove.has(t) && !change?.ships, change ? 5 : undefined))).catch((e) => console.warn(`[omem] 审批阶梯：${(e as Error).message}`));
+  void import("../kernel/asks/approval-ladder.ts").then((m) => dbAfter(() => m.suggestPromotion(app, ask, (t) => !alwaysApprove.has(t) && !change?.ships, change ? 5 : undefined))).catch((e) => console.warn(`[omem] 审批阶梯：${(e as Error).message}`));
   return out;
 });

@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { z } from "zod";
 import type { CredentialContext, CredentialPrompt, CredentialShow, CredentialStep } from "../../../../packages/plugin-sdk/credential.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, dbBegun, dbTurn, dbStart } from "../../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn, dbStart, dbAfter } from "../../../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { HttpError, now, untilAbort, webBase, webLink, zonedParts } from "../../../core/util.ts";
 import { notify } from "../../asks/notify.ts";
@@ -213,7 +213,7 @@ export async function ownModelContext(app: App, id: string, m: CredentialMethod,
 // All lifecycle operations for one hold serialize, including cancellation before logout.
 const queues = new Map<string, Promise<unknown>>();
 function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const job = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(() => dbTurn(() => fn()));
+  const job = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(() => dbAfter(() => fn()));
   queues.set(key, job);
   void job.finally(() => { if (queues.get(key) === job) queues.delete(key); }).catch(() => {});
   return job;

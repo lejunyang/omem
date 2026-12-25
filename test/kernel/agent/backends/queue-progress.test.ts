@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, it, vi } from "vitest";
-import { testApp } from "../../../helpers.ts";
+import { testApp, rested } from "../../../helpers.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createUser } from "../../../../src/core/users.ts";
@@ -77,6 +77,7 @@ it("同一天只从本账号本模型的排队记录估计，队列下降快就�
     await vi.advanceTimersByTimeAsync(20_000);
     w.queue.exit();
     w.stop();
+    await rested();
   }
   expect(await queueReport(app, mine)).toMatchObject([{ completedToday: 2, waitedMs: 44000, positionsPerMinute: 120, speedSamples: 2 }]);
   expect(await queueReport(app)).toEqual([]);

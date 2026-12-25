@@ -6,7 +6,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
-import { all, dbTurn, dbLater, dbBegun, dbStart } from "../../core/db.ts";
+import { all, dbTurn, dbLater, dbBegun, dbStart, dbEvent, dbAfter } from "../../core/db.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { effectiveGrant, endSessionGrants, grantsFor, recentlyEnded, type Mode } from "./grants.ts";
@@ -194,7 +194,7 @@ export async function startAssist(args: string[], viewer?: DesktopViewer, progra
 function watchAssist(app: App, s: Live) {
   const proc = s.assist.proc;
   proc.on("exit", () => {
-    if (s.assist.proc === proc) dbLater(() => closeSession(app, s.id));
+    if (s.assist.proc === proc) dbEvent(() => closeSession(app, s.id));
   });
 }
 
@@ -226,7 +226,7 @@ function add(app: App, s: Omit<Live, "connections" | "idleSince" | "createdAt" |
     for (const x of live.values()) {
       if (x.connections.size) continue;
       const idle = Date.now() - x.idleSince;
-      if (x.origin?.ended ? idle > ENDED_IDLE_MS : !x.origin && idle > IDLE_MS) dbLater(() => closeSession(app, x.id));
+      if (x.origin?.ended ? idle > ENDED_IDLE_MS : !x.origin && idle > IDLE_MS) dbEvent(() => closeSession(app, x.id));
     }
   }, 60_000);
   sweeper.unref();
@@ -364,7 +364,7 @@ export async function openBrowser(app: App, opts: { url?: string; browser?: stri
       browser: { name: opened.browser, port: Number(opened.port), pageId: String(opened.page_id), url: opts.url ?? null, profile: opts.profile ?? (opts.copyFrom ? `${BROWSER_NAMES[opts.copyFrom.browser]} · ${opts.copyFrom.id}` : null) },
       guarded,
     });
-    mcp.proc.on("exit", () => dbLater(() => closeSession(app, s.id)));
+    mcp.proc.on("exit", () => dbEvent(() => closeSession(app, s.id)));
     return s;
   } catch (e) {
     await mcp.close();
@@ -415,7 +415,7 @@ export async function openDesktop(app: App, opts: { monitor?: number; window?: s
 // startup and release so a duplicate open cannot disconnect a device another session is using.
 const deviceWork = new WeakMap<App, Promise<unknown>>();
 function withDeviceWork<T>(app: App, work: () => Promise<T>) {
-  const next = (deviceWork.get(app) ?? Promise.resolve()).then(() => dbTurn(() => work()), () => dbTurn(() => work()));
+  const next = (deviceWork.get(app) ?? Promise.resolve()).then(() => dbAfter(() => work()), () => dbAfter(() => work()));
   deviceWork.set(app, next);
   const clear = () => { if (deviceWork.get(app) === next) deviceWork.delete(app); };
   void next.then(clear, clear);

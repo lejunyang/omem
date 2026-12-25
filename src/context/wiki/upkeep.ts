@@ -15,7 +15,7 @@ import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
-import { all, iterate, one, run, dbTurn, dbLater } from "../../core/db.ts";
+import { all, iterate, one, run, dbEvent } from "../../core/db.ts";
 import { createRun } from "../../kernel/agent/run/runs.ts";
 import { json } from "../../core/util.ts";
 import { getSpace, listSpaces } from "../../core/spaces.ts";
@@ -264,13 +264,13 @@ export function startWikiUpkeep(app: App, opts: { debounceMs?: number; everyMs?:
     if (e.type !== "changed" || e.entity !== "source" || armed) return;
     armed = setTimeout(() => {
       armed = undefined;
-      dbLater(() => tick());
+      dbEvent(() => tick());
     }, debounce);
     armed.unref();
   };
   app.events.on("event", onEvent);
-  const first = setTimeout(() => dbTurn(() => tick()), opts.firstMs ?? 3 * 60_000);
-  const every = setInterval(() => dbTurn(() => tick()), opts.everyMs ?? 3_600_000);
+  const first = setTimeout(() => dbEvent(() => tick()), opts.firstMs ?? 3 * 60_000);
+  const every = setInterval(() => dbEvent(() => tick()), opts.everyMs ?? 3_600_000);
   first.unref();
   every.unref();
   return () => {

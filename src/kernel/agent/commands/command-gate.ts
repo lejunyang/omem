@@ -9,7 +9,7 @@ import { auditOperation, currentRules, decide, digest, executableName, fingerpri
 import { randomUUID } from "node:crypto";
 import type { App } from "../../../core/app.ts";
 import { operationRuleSchema, type CommandRule, type OperationRule } from "../../../core/config.ts";
-import { all, one, run, dbTurn, dbStart } from "../../../core/db.ts";
+import { all, one, run, dbStart, dbAfter } from "../../../core/db.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
 import { canReadRun } from "../../identity/permissions.ts";
 import { hostAccount } from "../../identity/space-jobs.ts";
@@ -470,7 +470,7 @@ export async function requestCommandApproval(ctx: ToolContext, a: { calls: Appro
   const sent = await commandApprovals()!.sendPre(app, { askId: ask.id, context, runId, chatId: a.chatId, target: a.target, bot, mentions,
     allowed: [...new Set(people.flatMap((p) => p.larkIds))] });
   for (const p of commands) await record(app, runId, who.member, "command.ask", { command: p.command, args: p.shown, cwd: p.cwd ?? "", approver: names, result: `等 ${names} 在群里批准（Agent 预先请求）`, rule: context.rule, askId: ask.id });
-  setTimeout(() => void dbTurn(() => expireCommandAsks(app)).catch(() => {}), hours * 3600_000 + 1000).unref();
+  setTimeout(() => void dbAfter(() => expireCommandAsks(app)).catch(() => {}), hours * 3600_000 + 1000).unref();
   // What each approver's click leads to, so the agent can tell the people in the chat.
   const designated = await approverFor(app, first.rule, undefined, who.member);
   const second = designated.name === "本人" ? await shownName(app, OWNER) : designated.name;
@@ -595,7 +595,7 @@ async function openAsk(
   ].filter(Boolean).join("\n\n");
   // The web shows it to the approver (the owner for someone without an omem account); Feishu gets the card below.
   const ask = await createAsk(app, { runId: c.runId, conversationId: null, userId: c.approver.userId, kind: "approval", question, options: commandChoices(context).map(({ label }) => ({ label })), tool: c.grant.kind, args: { command: c.command, args: c.grant.shown ?? c.args, cwd: c.cwd }, context, allowText: true });
-  const sending = (commandApprovals()?.send(app, ask.id, context, c.runId) ?? Promise.resolve()).catch(async (e: Error) => dbTurn(async () => {
+  const sending = (commandApprovals()?.send(app, ask.id, context, c.runId) ?? Promise.resolve()).catch(async (e: Error) => dbAfter(async () => {
     console.warn(`[omem] 命令审批卡片没发出去：${e.message}`);
     // Without its card the approver would not hear of it: a notification leading to the web instead.
     const { notify } = await import("../../asks/notify.ts");
@@ -603,7 +603,7 @@ async function openAsk(
   }));
   if (c.grant.egressFallback === undefined && !c.grant.browser) await sending;
   // Past its time nobody can approve it any more.
-  setTimeout(() => void dbTurn(() => expireCommandAsks(app)).catch(() => {}), c.rule.expireHours * 3600_000 + 1000).unref();
+  setTimeout(() => void dbAfter(() => expireCommandAsks(app)).catch(() => {}), c.rule.expireHours * 3600_000 + 1000).unref();
   return ask;
 }
 

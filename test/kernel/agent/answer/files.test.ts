@@ -97,12 +97,12 @@ it("四处的文档模板：各只收自己那一种，报错列出能选的；�
     () => saveRaw(app, "agent", "writer", "---\ndescription: 写周报\ndocTemplate: alert\n---\n先收材料。"),
     () => saveContext(app, { ...input, knobs: { docTemplate: "alert" } } as never),
     () => rule({ docTemplate: "alert" }),
-  ]) expect(save).toThrow(/没有这份文档模板：alert；可选 weekly（周报）/);
+  ]) await expect((async () => save())()).rejects.toThrow(/没有这份文档模板：alert；可选 weekly（周报）/);
   for (const save of [
     () => saveAgentSpec(app, { ...profile, template: "weekly" } as never, "user"),
     () => saveContext(app, { ...input, knobs: { template: "weekly" } } as never),
     () => rule({ template: "weekly" }),
-  ]) expect(save).toThrow(/没有这份消息模板：weekly；可选 (?!.*weekly（)/);
+  ]) await expect((async () => save())()).rejects.toThrow(/没有这份消息模板：weekly；可选 (?!.*weekly（)/);
 
   expect(saveAgentSpec(app, { ...profile, docTemplate: "weekly" } as never, "user").docTemplate).toBe("weekly");
   expect(readFileSync(join(app.libraryDir, "_agents", "writer.md"), "utf8")).toContain("docTemplate: weekly");

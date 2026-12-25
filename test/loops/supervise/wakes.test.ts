@@ -4,7 +4,7 @@ import { __testHandlers, createRun, runUser, getRun, queueReason, startWorker, s
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { addMessage, createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { expireTemporaryRules, fireWake, pendingWakes, returnChildReport, wakeTime, type WakeInput } from "../../../src/loops/supervise/wakes.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { dispatchRuleEvent } from "../../../src/loops/rules/engine.ts";
 import { listRules, saveRule } from "../../../src/loops/rules/store.ts";
@@ -62,8 +62,11 @@ describe("wake-ups", () => {
     expect(await renderMessages([old], app)).toContain("旧说明 stay_quiet。\n\n旧报告");
 
     // The handing turn read the finished report itself: no extra turn.
-    const second = await createRun(app, { userId: await runUser(app, runId), kind: "agent", title: "调查二", spaceId: "personal", parentId: runId, input: { spec: "investigator", task: "再查", threadId: thread.id } });
-    await run(app.db, "update runs set status='done', finished_at=? where id=?", new Date(Date.now() - 1000).toISOString(), second.id);
+    const second = await dbTurn(async () => {
+      const second = await createRun(app, { userId: await runUser(app, runId), kind: "agent", title: "调查二", spaceId: "personal", parentId: runId, input: { spec: "investigator", task: "再查", threadId: thread.id } });
+      await run(app.db, "update runs set status='done', finished_at=? where id=?", new Date(Date.now() - 1000).toISOString(), second.id);
+      return second;
+    });
     await run(app.db, "insert into run_events(run_id,seq,at,type,data) values(?,?,?,?,?)", runId, 99, new Date().toISOString(), "tool", JSON.stringify({ type: "tool", title: "mcp.omem.read_run", status: "completed", input: { arguments: { run_id: second.id } } }));
     const skipped = await fire((await returnChildReport(app, { id: second.id, parentId: runId }, thread.id, "investigator", "再查", "没有新东西。")).id);
     expect(skipped.summary).toContain("已经读过");

@@ -5,7 +5,7 @@ import { plainLabel } from "./card-links.ts";
 import { createHash } from "node:crypto";
 import { botOfChannel, withBot } from "../bot-context.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, dbTurn, dbTurnAtFirstQuery, dbLater } from "../../../../core/db.ts";
+import { all, one, run, dbTurnAtFirstQuery, dbEvent, dbAfter } from "../../../../core/db.ts";
 import { truncate, webBase, webLink } from "../../../../core/util.ts";
 import { getRun, type Run } from "../../../../kernel/agent/run/runs.ts";
 import { findPeer, nodeId } from "../../../../kernel/peers/peers.ts";
@@ -122,7 +122,7 @@ export function flushWorkProgress(app: App, workId: string): Promise<void> {
   let map = flights.get(app);
   if (!map) flights.set(app, (map = new Map()));
   const prev = map.get(workId) ?? Promise.resolve();
-  const next = prev.then(() => dbTurn(() => flush(app, workId))).catch((e) => console.warn(`[omem] 工作进度卡片更新失败：${(e as Error).message}`));
+  const next = prev.then(() => dbAfter(() => flush(app, workId))).catch((e) => console.warn(`[omem] 工作进度卡片更新失败：${(e as Error).message}`));
   map.set(workId, next);
   void next.finally(() => { if (map!.get(workId) === next) map!.delete(workId); });
   return next;
@@ -169,7 +169,7 @@ export function watchWorkProgress(app: App, delays = { status: 500, step: 8000 }
     if (cur) clearTimeout(cur.timer);
     const timer = setTimeout(() => {
       timers.delete(workId);
-      dbLater(() => flushWorkProgress(app, workId));
+      dbEvent(() => flushWorkProgress(app, workId));
     }, ms);
     timer.unref?.();
     timers.set(workId, { at: due, timer });

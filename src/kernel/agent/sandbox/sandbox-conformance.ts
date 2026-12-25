@@ -15,7 +15,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { App } from "../../../core/app.ts";
-import { one, run, withinTx, dbBegun, dbTurn } from "../../../core/db.ts";
+import { one, run, withinTx, dbBegun, dbTurn, dbAfter } from "../../../core/db.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import { keepForGate } from "./conformance-gate.ts";
 import { notifyHostRecurring } from "../../asks/notify.ts";
@@ -700,11 +700,11 @@ export function scheduleConformance(app: App) {
   scheduled.add(app);
   const warn = (error: unknown) => console.warn("[omem] 沙箱兼容矩阵没有跑成：" + (error as Error).message);
   setInterval(() => {
-    void import("./sandbox-recovery.ts").then(m => dbTurn(() => m.recheckSandboxes(app))).catch(warn);
+    void import("./sandbox-recovery.ts").then(m => dbAfter(() => m.recheckSandboxes(app))).catch(warn);
   }, 60_000).unref();
-  setTimeout(() => { void dbTurn(() => whenIdle(app, 30)).then(() => dbTurn(() => runConformance(app))).catch(warn); }, 3 * 60_000).unref();
+  setTimeout(() => { void dbAfter(() => whenIdle(app, 30)).then(() => dbAfter(() => runConformance(app))).catch(warn); }, 3 * 60_000).unref();
   setInterval(() => {
-    void dbTurn(() => conformanceFingerprint(app)).then(fingerprint => dbTurn(async () => (await readReport(app))?.fingerprint === fingerprint ? undefined : whenIdle(app, 5).then(() => runConformance(app))))
+    void dbAfter(() => conformanceFingerprint(app)).then(fingerprint => dbAfter(async () => (await readReport(app))?.fingerprint === fingerprint ? undefined : whenIdle(app, 5).then(() => runConformance(app))))
       .catch(warn);
   }, 6 * 3600_000).unref();
 }

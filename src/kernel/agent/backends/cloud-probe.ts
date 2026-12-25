@@ -257,8 +257,7 @@ export async function probeCloud(app: App, backend: string, execute: typeof runB
     git = { ok: false, reason: "Git 往返未完成" };
     if (!environment?.npx) git.reason = "环境探测未完成：缺少 npx 输出";
     else {
-      const probeRun = await createRun(app, { kind: "probe", title: "云端 Git 往返探测", userId });
-      await run(app.db, "update runs set status='running' where id=?", probeRun.id);
+      const probeRun = await createRun(app, { kind: "probe", title: "云端 Git 往返探测", userId, taken: true });
       let release: (() => unknown) | undefined;
       try {
         const exchange = await openRunGit(app, probeRun.id, { probe: true });

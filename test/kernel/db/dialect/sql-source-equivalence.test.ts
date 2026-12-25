@@ -111,11 +111,11 @@ describe("源 SQL SQLite 回归", () => {
    const after = sourceSql("src/context/wiki/miss-leads.ts", "recent as materialized");
    const db = openDb(":memory:");
    try {
-     sqliteFunction(db, "miss_knowledge_query", { deterministic: true }, v => knowledgeQuery(String(v)) ? 1 : 0);
+     expect(["退款流程","1234"].filter(knowledgeQuery)).toEqual(["退款流程"]);
      await run(db, "insert into spaces(id,name,kind,created_at,updated_at) values('a','项目 A','project','2026','2026')");
      await run(db, "insert into runs(id,kind,status,space_id,input,output,created_at) values('r','ask','done','a','{}','{}','2026')");
      for (const [id,query] of [["q1","退款流程"],["q2","1234"]]) await run(db, "insert into search_log(id,run_id,user_id,query,query_hash,at,purpose) values(?,?,?,?,?,?,?)", id,"r","owner",query,id,"2026-01-02","answer");
-     const params = { recent:"2026-01-01",week:"2025-12-25",month:"2025-12-01",at:"2026-01-03",space:null,limit:60 };
+     const params = { asking:JSON.stringify(["q1"]),recent:"2026-01-01",week:"2025-12-25",month:"2025-12-01",at:"2026-01-03",space:null,limit:60 };
      expect(await all(db, after, params)).toEqual(await all(db, after.replace("group by run_id, space_id, user_id", "group by run_id"), params));
      expect(await all(db, after, params)).toHaveLength(1);
    } finally { db.close(); }

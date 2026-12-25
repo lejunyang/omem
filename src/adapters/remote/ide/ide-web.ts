@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbEvent } from "../../../core/db.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { request, type IncomingMessage, type Server } from "node:http";
@@ -430,7 +430,7 @@ export async function proxyIde(app: App, req: IncomingMessage, res: import("node
 /** WebSocket upgrades under /ide go straight to serve-web, with the same check. */
 export function attachIdeUpgrade(app: App, server: Server) {
   ownServer = server;
-  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => dbTurn(async () => {
+  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => dbEvent(async () => {
     if (!req.url?.startsWith(`${IDE_BASE}/`) && req.url !== IDE_BASE) return;
     if (!await ideAllowed(app, req)) return void socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
     ensureIdeWeb(app).then(

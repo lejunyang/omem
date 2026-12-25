@@ -1,4 +1,4 @@
-import { dbTurn } from "../../core/db.ts";
+import { dbTurn, dbAfter } from "../../core/db.ts";
 import { emitChannelEvents, registerChannelEvents } from "../../kernel/channels/events.ts";
 import { extend } from "../../kernel/modules/extension-points.ts";
 import { dispatchOwnRules, dispatchRuleEvents, replyCandidates } from "./engine.ts";
@@ -15,5 +15,5 @@ registerChannelEvents("rules", (app) => (event, pending) => {
   const shared = dbTurn(() => dispatchRuleEvents(app, event.events));
   pending.push(shared);
   // 每个人自己的规则等共用的看完再看，采集和机器人不等它们。
-  void shared.catch(() => {}).then(() => dbTurn(() => dispatchOwnRules(app, event.events)));
+  void shared.catch(() => {}).then(() => dbAfter(() => dispatchOwnRules(app, event.events)));
 });

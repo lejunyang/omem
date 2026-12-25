@@ -8,7 +8,7 @@ import { createRun, getRun, startWorker, stopWorker, waitForRun } from "../../..
 import { releaseBackgroundSessions } from "../../../src/kernel/agent/session/background-sessions.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { agentProfileSchema, configSchema } from "../../../src/core/config.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { pullTables } from "../../../src/kernel/peers/pull-data.ts";
@@ -37,8 +37,11 @@ afterAll(async () => {
 });
 
 async function seed(space: string, slug: string, body = "正确的示例正文", kind: "ingest" | "wiki-lint" = "ingest") {
-  const writer = await createRun(app, { userId: "owner", kind, spaceId: space, title: "整理示例材料" });
-  await run(app.db, "update runs set status = 'done' where id = ?", writer.id);
+  const writer = await dbTurn(async () => {
+    const writer = await createRun(app, { userId: "owner", kind, spaceId: space, title: "整理示例材料" });
+    await run(app.db, "update runs set status = 'done' where id = ?", writer.id);
+    return writer;
+  });
   await writePage(app, space, slug, { meta: { title: slug, kind: "guide" }, body }, { actor: "agent", runId: writer.id, commit: false });
   return writer.id;
 }
@@ -61,7 +64,7 @@ it("records a web correction with latest pipeline, validates input and lists it"
     expect((await server.inject({ method: "POST", url: "/api/wiki/route/corrections", payload: data })).statusCode).toBe(data.slug === "missing" ? 404 : 400);
   }
   await writePage(app, "route", "owner-written", { meta: { title: "本人写的示例页" }, body: "旧说法" }, { actor: "user", commit: false });
-  const unknown = await createCorrection(app, "route", { ...payload, slug: "owner-written" }, { userId: "owner" });
+  const unknown = await dbTurn(() => createCorrection(app, "route", { ...payload, slug: "owner-written" }, { userId: "owner" }));
   expect((await listCorrections(app, "route")).find((c) => c.id === unknown.id)?.pipeline).toBeNull();
   await cancelQueued();
 });
@@ -135,7 +138,7 @@ it("rewrites now, checks candidates over ACP, fixes only a matching page and not
   await seed("flow", "guides/original", "错误样本");
   await seed("flow", "guides/wrong", "错误样本");
   await seed("flow", "guides/ok", "正确的示例正文");
-  const created = await createCorrection(app, "flow", { slug: "guides/original", wrong: "转写未取得", right: "材料里有转写" }, { userId: "owner" });
+  const created = await dbTurn(() => createCorrection(app, "flow", { slug: "guides/original", wrong: "转写未取得", right: "材料里有转写" }, { userId: "owner" }));
   await startWorker(app);
   const done = await waitForRun(app, created.sweepRunId!);
   expect(done.status, done.error ?? "").toBe("done");
@@ -163,7 +166,7 @@ it("rewrites now, checks candidates over ACP, fixes only a matching page and not
 it("disables the sweep without losing the correction or sending an empty report", async () => {
   app.config.wiki.corrections.sweep = 0;
   const before = (await all(app.db, "select id from notifications")).length;
-  const created = await createCorrection(app, "flow", { slug: "guides/original", wrong: "另一处错误", right: "新的口径" }, { userId: "owner" });
+  const created = await dbTurn(() => createCorrection(app, "flow", { slug: "guides/original", wrong: "另一处错误", right: "新的口径" }, { userId: "owner" }));
   expect(created.sweepRunId).toBeNull();
   const done = await waitForRun(app, created.writeRuns[0]);
   expect(done.status, done.error ?? "").toBe("done");
@@ -178,7 +181,7 @@ it("counts no failed repair as fixed, and reports the failure without claiming i
   await seed("failed", "sibling", "错误样本");
   app.config.wiki.corrections.sweep = 15;
   writeFileSync(writeFile, "skip");
-  const created = await createCorrection(app, "failed", { slug: "original", wrong: "转写未取得", right: "材料里有转写" }, { userId: "owner" });
+  const created = await dbTurn(() => createCorrection(app, "failed", { slug: "original", wrong: "转写未取得", right: "材料里有转写" }, { userId: "owner" }));
   const done = await waitForRun(app, created.sweepRunId!);
   writeFileSync(writeFile, "corrections");
   expect(done.status, done.error ?? "").toBe("done");
@@ -194,7 +197,7 @@ it("keeps a sweep with no matching mistakes quiet and still sends one later repo
   await createSpace(app, { id: "clean", name: "示例正确空间" });
   await seed("clean", "original");
   await seed("clean", "sibling");
-  const created = await createCorrection(app, "clean", { slug: "original", wrong: "旧口径", right: "新口径" }, { userId: "owner" });
+  const created = await dbTurn(() => createCorrection(app, "clean", { slug: "original", wrong: "旧口径", right: "新口径" }, { userId: "owner" }));
   const done = await waitForRun(app, created.sweepRunId!);
   expect(done.status, done.error ?? "").toBe("done");
   expect(done).toMatchObject({ quiet: true, output: { checked: 1, fixed: 0 } });

@@ -1,6 +1,6 @@
 import { recalledRun } from "./recall-mark.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, setKv, dbTurn, dbStart } from "../../../../core/db.ts";
+import { all, one, run, setKv, dbTurn, dbStart, dbEvent, dbAfter } from "../../../../core/db.ts";
 import { larkClientFor, setLarkRecallGuard } from "../messages/lark-send.ts";
 import { activeCotMessage, recallCot } from "./lark-cot.ts";
 
@@ -36,7 +36,7 @@ const RETRY_MS = [60_000, 10 * 60_000, 60 * 60_000];
 function retryLater(app: App, scope: Scope, messageId: string, ephemeral: boolean | undefined, attempt: number) {
   const wait = RETRY_MS[attempt];
   if (wait === undefined) return;
-  setTimeout(() => dbTurn(async () => {
+  setTimeout(() => dbEvent(async () => {
     try {
       if (!app.db || (await receipts(app, scope))[messageId] === "done") return;
       await dbStart(() => deletePosted(app, scope, messageId, ephemeral, attempt + 1));
@@ -102,7 +102,7 @@ export async function recallRunOutputs(app: App, runId: string, bot: string, cha
   const activeBubble = await activeCotMessage(app, runId, bot, chatId);
   await Promise.all([
     ...[...queue.entries()].filter(([id]) => id !== activeBubble).map(([id, ephemeral]) => dbTurn(() => deletePosted(app, scope, id, ephemeral))),
-    dbTurn(() => recallCot(app, runId, bot, chatId)).then((recalledBubble) => dbTurn(async () => {
+    dbTurn(() => recallCot(app, runId, bot, chatId)).then((recalledBubble) => dbAfter(async () => {
       if (recalledBubble) await recordReceipt(app, scope, recalledBubble, "done");
       // The native bubble must be completed first. If the native delete failed, use normal recall.
       else if (activeBubble && activeBubble !== recalled.messageId) return deletePosted(app, scope, activeBubble);

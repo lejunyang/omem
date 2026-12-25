@@ -194,7 +194,9 @@ describe("对象巡检与信号", () => {
       if (ctx.spaceId === "shared") { calls++; return original(ctx, key); }
       active++; max = Math.max(active, max); calls++; try { await Promise.resolve(); return await original(ctx, key); } finally { active--; }
     };
-    const a = pollObjects(app), b = pollObjects(app); expect(a).toBe(b); await a;
+    const a = pollObjects(app), b = pollObjects(app);
+    // db-async: 两次叫到的是同一个，不是比结果
+    expect(a).toBe(b); await a;
     expect(calls).toBe(201); expect(max).toBe(1); expect(await reads("else", "owner", "shared")).toBe(2);
     await pollObjects(app); expect(calls).toBe(204);
   });

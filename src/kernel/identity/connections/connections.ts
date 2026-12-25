@@ -1,5 +1,5 @@
 import { seqMap } from "../../../core/seq.ts";
-import { dbTurn } from "../../../core/db.ts";
+import { dbTurn, dbAfter } from "../../../core/db.ts";
 import { isExternalHolder } from "./holders.ts";
 import type { App } from "../../../core/app.ts";
 import { notify } from "../../asks/notify.ts";
@@ -23,7 +23,7 @@ const refreshing = new Map<string, Promise<string>>();
 /** Keep the tokens a login or a connect brought (identity checked by the caller). */
 export async function saveConnection(app: App, userId: string, provider: string, who: ProviderIdentity, tokens: ProviderTokens) {
   // A conversation that waited for this authorization goes on (src/kernel/identity/connections/connect-wait.ts).
-  setImmediate(() => void import("./connect-wait.ts").then((m) => dbTurn(() => m.connectionGranted(app, userId, provider))).catch(() => undefined));
+  setImmediate(() => void import("./connect-wait.ts").then((m) => dbAfter(() => m.connectionGranted(app, userId, provider))).catch(() => undefined));
   return storeConnection(app, {
     userId,
     provider,

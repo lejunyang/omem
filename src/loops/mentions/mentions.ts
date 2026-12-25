@@ -1,6 +1,6 @@
 import { seqFilter, seqFlatMap, seqMap, seqSome } from "../../core/seq.ts";
 import type { App, AppEvent } from "../../core/app.ts";
-import { all, one, run, withinTx, dbTurn, dbTurnAtFirstQuery } from "../../core/db.ts";
+import { all, one, run, withinTx, dbTurnAtFirstQuery, dbEvent } from "../../core/db.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { mentionSettings } from "../../kernel/runs/mention-settings.ts";
@@ -249,7 +249,7 @@ registerRequeueHook(async (app) => {
     if (e.type !== "run" || !["done", "failed", "cancelled"].includes(e.status)) return;
     if (!await one(app.db, "select 1 from runs where id = ? and kind = 'ingest'", e.runId)) return;
     // A cancelled batch can be folded into an older one in the same transaction.
-    queueMicrotask(() => dbTurn(() => wake("ingest")));
+    queueMicrotask(() => dbEvent(() => wake("ingest")));
   });
   const onJudged = (key: string) => dbTurnAtFirstQuery(() => wake("rules", key));
   const onClaim = (id: string) => dbTurnAtFirstQuery(() => wake("claim", id));

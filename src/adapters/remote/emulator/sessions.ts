@@ -1,4 +1,4 @@
-import { dbTurn, dbLater } from "../../../core/db.ts";
+import { dbEvent } from "../../../core/db.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { WebSocket } from "ws";
@@ -105,7 +105,7 @@ export function attachControl(app: App, p: Phone, ws: WebSocket) {
   p.lastSeen = Date.now();
   p.onConnect?.();
   ws.on("pong", () => { p.lastSeen = Date.now(); });
-  ws.on("close", () => dbLater(() => stop(app, p)));
+  ws.on("close", () => dbEvent(() => stop(app, p)));
   ws.on("message", (raw, binary) => {
     if (binary) return ws.terminate();
     try {

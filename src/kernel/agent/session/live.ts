@@ -1,5 +1,5 @@
 import { selectedCredential } from "../credentials/credentials.ts";
-import { one, dbTurn } from "../../../core/db.ts";
+import { one, dbTurn, dbEvent } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { truncate } from "../../../core/util.ts";
 import { turnSpaceFor, userName } from "../../../core/users.ts";
@@ -82,7 +82,7 @@ export async function keepAlive(app: App, l: Live) {
   l.lastUsed = Date.now();
   const minutes = app.config.sessions.liveMinutes;
   if (minutes <= 0) return release(l.threadId);
-  l.timer = setTimeout(() => dbTurn(async () => {
+  l.timer = setTimeout(() => dbEvent(async () => {
     await release(l.threadId);
     await maybeSummarize(app, l.threadId, 3);
   }), minutes * 60_000);

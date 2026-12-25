@@ -222,9 +222,8 @@ describe("the check on a busy server", () => {
       const id = await kept(app, `doc/many-${i}`);
       await page(app, "project-a", `many-${i}`, [id]);
     }
-    expect((await startSweep(app, { budget: 5 })).started).toBe(true);
-    expect((await startSweep(app)).started).toBe(false);
-    const report = await sweepHoming(app);
+    const both = [startSweep(app, { budget: 5 }), startSweep(app)], report = await sweepHoming(app);
+    expect((await Promise.all(both)).map((r) => r.started)).toEqual([true, false]);
     expect(report.queued).toBe(5);
     expect((await homingOverview(app)).progress).toMatchObject({ running: false, phase: "完成" });
     // No time at all: nothing is handed over, the queue is kept for the next check.

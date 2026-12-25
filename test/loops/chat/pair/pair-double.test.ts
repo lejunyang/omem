@@ -277,7 +277,7 @@ describe("double through fake ACP and the real MCP bridge", async () => {
       if (stage === "merge") { go(key); await ready(key, "merge"); }
       await receive(app, { userId: "owner", conversationId: r.conversationId, channel: "web", text: "/stop" });
       expect((await waitForRun(app, r.runId!)).status).toBe("cancelled");
-      expect((await pairDouble(app, r.runId!)).result).toBe("cancelled"); expect(await messages(r.conversationId)).toHaveLength(0);
+      await expect.poll(async () => (await pairDouble(app, r.runId!)).result).toBe("cancelled"); expect(await messages(r.conversationId)).toHaveLength(0);
       go(key); go(key, "merge");
     }
   });

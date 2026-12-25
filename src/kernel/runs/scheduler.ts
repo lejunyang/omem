@@ -232,7 +232,10 @@ export async function triggerSchedule(app: App, id: string) {
   const s = (await listSchedules(app)).find((x) => x.id === id);
   if (!s) return false;
   const runner = runners.get(s.kind);
-  if (runner) { await dbStart(() => hand(app, s, runner)); }
+  // What stops it from starting is told to whoever pressed it; what goes wrong later, nobody waits for.
+  let begun = false;
+  if (runner) await dbStart(async () => { try { await runner(app, s); } catch (e) { if (!begun) throw e; await failed(app, s, e); } });
+  begun = true;
   await run(app.db, "update schedules set last_run_at = ? where id = ?", now(), s.id);
   return true;
 }

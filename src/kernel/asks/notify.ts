@@ -5,7 +5,7 @@ import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { telemetryRunScope } from "../modules/plugins/telemetry/telemetry-context.ts";
 import type { App } from "../../core/app.ts";
 import { plainAgentMarkup } from "../base/agent-markup.ts";
-import { all, one, run, withinTx, dbBegun, dbTurn } from "../../core/db.ts";
+import { all, one, run, withinTx, dbBegun, dbTurn, dbAfter } from "../../core/db.ts";
 import { addItemEvent, getItem, itemEvents } from "../../context/items/store.ts";
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { canWrite, findUser, OWNER } from "../../core/users.ts";
@@ -681,7 +681,7 @@ const deferredPushes = new WeakMap<App, Map<string, Promise<void>>>();
 export async function withDeferredPush(app: App, ids: string[], send: () => Promise<void>) {
   let active = deferredPushes.get(app);
   if (!active) deferredPushes.set(app, active = new Map());
-  const turn = Promise.allSettled(ids.map(id => active.get(id))).then(() => dbTurn(() => send()));
+  const turn = Promise.allSettled(ids.map(id => active.get(id))).then(() => dbAfter(() => send()));
   for (const id of ids) active.set(id, turn);
   try { await turn; }
   finally { for (const id of ids) if (active.get(id) === turn) active.delete(id); }

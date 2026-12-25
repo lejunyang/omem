@@ -5,7 +5,7 @@ import type { ToolContext } from "../../../kernel/tools/context.ts";
 import type { App, AppEvent } from "../../../core/app.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
-import { one, dbTurnAtFirstQuery, dbTurn } from "../../../core/db.ts";
+import { one, dbTurnAtFirstQuery, dbEvent } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { TABS_CAPABILITY } from "../browser/browser-tabs-contract.ts";
 import { normalizeReplayResult } from "../browser/browser-replay.ts";
@@ -177,7 +177,7 @@ export class BrowserBridge {
     const page = typeof args.origin === "string" ? URL.parse(args.origin) : null;
     await audit(ctx.app, OWNER, "browser.task", kind, { runId: ctx.runId, browserId: id, taskId: task.taskId, tabId, host: page?.host, skill: task.skill });
     return new Promise(resolve => {
-      const timer = setTimeout(() => dbTurn(() => this.cancel(job, "浏览器任务超时，请检查扩展连接")), ms);
+      const timer = setTimeout(() => dbEvent(() => this.cancel(job, "浏览器任务超时，请检查扩展连接")), ms);
       const job = { task, ctx, browser, resolve, timer, cleanup: new Map<string, () => void>(), claimed: false, acknowledged: false };
       this.jobs.set(task.taskId, job);
       queueMicrotask(() => browser.wake?.());

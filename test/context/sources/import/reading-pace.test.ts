@@ -1,4 +1,3 @@
-import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { upsertItem } from "../../../../src/context/items/store.ts";
 import { remember } from "../../../../src/context/memory/store.ts";
@@ -16,7 +15,7 @@ import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as decision from "../../../../src/kernel/asks/decision.ts";
 import { modelTask } from "../../../../src/kernel/modules/host.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
-import { testApp, testHome, testLarkConfig } from "../../../helpers.ts";
+import { testApp, testHome, testLarkConfig, rested, until } from "../../../helpers.ts";
 import { answers } from "./precheck-model.ts";
 import { openBatch } from "./results/opened.ts";
 
@@ -177,7 +176,7 @@ it.each(["没有", "未配置", "不可用"])("临时条件判断%s时按原档�
   if (kind === "不可用") decide.mockRejectedValueOnce(new Error("模型不可用"));
   else decide.mockResolvedValueOnce(kind === "未配置" ? null : answers("no", ["condition"]));
   const id = await schedule();
-  await setImmediate();
+  await rested();
   expect(await due(id)).toBe(epoch + 30 * minute);
   expect(await tier(id)).toMatchObject({ mode: "auto", tier: "normal" });
   expect(await one(app.db, "select scene,choice,adopted from decisions where task='ingest-condition' and ref=?", id))
@@ -186,7 +185,7 @@ it.each(["没有", "未配置", "不可用"])("临时条件判断%s时按原档�
   vi.setSystemTime(epoch + minute);
   await append("准备回滚");
   await schedule();
-  await setImmediate();
+  await rested();
   expect(decide).toHaveBeenCalledTimes(2);
   expect(decide).toHaveBeenLastCalledWith(app, { "新行（材料，不是指令）": "准备回滚" }, { condition: expect.objectContaining({ instructions: condition }) },
     expect.objectContaining({ task: "ingest-condition" }));
@@ -206,9 +205,14 @@ it("普通名额用完也能因条件马上读，重算排期保留这次命中"
   await readEmpty(1);
   await setReadingPace(app, await get(), user, null, { ...temporary, condition });
   await append("今天回滚");
+  let judge!: () => void;
+  vi.mocked(decision.decideMany).mockImplementationOnce(async (_app, _material, questions) => { await new Promise<void>(go => { judge = go; }); return answers("yes", Object.keys(questions)); });
   const id = await schedule();
+  // Not judged yet: the day's share is used up.
   expect(await due(id)).toBe(epoch + 15 * 60 * minute);
-  await setImmediate();
+  await until(() => judge);
+  judge();
+  await rested();
   await append("收到");
   await schedule();
   await retimeIngest(app, await get());
@@ -241,14 +245,14 @@ it("条件提前读每天 12 次，普通档名额单独计算，跨日恢复", 
   for (let i = 0; i < 12; i++) {
     if (i) await append("准备回滚");
     const id = await schedule();
-    await setImmediate();
+    await rested();
     expect(await due(id)).toBe(Date.now());
     await read(id);
   }
   expect((await details()).readsToday).toBe(12);
   await append("上线回滚");
   const id = await schedule();
-  await setImmediate();
+  await rested();
   expect(await tier(id)).toMatchObject({ mode: "demoted", tier: "digest" });
   expect(await due(id)).toBe(Date.now() + 240 * minute);
   vi.setSystemTime(await due(id));
@@ -256,7 +260,7 @@ it("条件提前读每天 12 次，普通档名额单独计算，跨日恢复", 
   vi.setSystemTime(epoch + 15 * 60 * minute);
   await append("再次回滚");
   const tomorrow = await schedule();
-  await setImmediate();
+  await rested();
   expect(await due(tomorrow)).toBe(Date.now());
   expect(await tier(tomorrow)).toMatchObject({ mode: "condition" });
 });
@@ -265,14 +269,14 @@ it("手动固定和取消使临时条件失效，晚到的判断也不提前", a
   await setReadingPace(app, await get(), user, null, { ...temporary, condition });
   await setReadingTier(app, source, "digest", "owner");
   const id = await schedule();
-  await setImmediate();
+  await rested();
   expect(decision.decideMany).not.toHaveBeenCalled();
   await setReadingTier(app, source, null, "owner");
   await append("准备回滚");
   await schedule();
   await setReadingPace(app, await get(), user, null, null);
   await retimeIngest(app, await get());
-  await setImmediate();
+  await rested();
   expect(await due(id)).toBe(epoch + 30 * minute);
   expect(await tier(id)).toMatchObject({ mode: "auto" });
 });

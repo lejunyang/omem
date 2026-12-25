@@ -2,7 +2,7 @@ import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import { troubleSignature } from "../../base/diagnostics/incident-text.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, dbTurn } from "../../../core/db.ts";
+import { all, one, dbEvent } from "../../../core/db.ts";
 import { notifyRecurring } from "../../asks/notify.ts";
 import { userName } from "../../../core/users.ts";
 import { canReadRun } from "../../identity/permissions.ts";
@@ -176,7 +176,7 @@ async function flush(app: App, p: Pending, now = false) {
 }
 
 function arm(app: App, p: Pending, wait: number) {
-  p.timer = setTimeout(() => dbTurn(async () => { try { await flush(app, p); } catch (e) { console.warn("[omem] 运行问题通知失败", e); } }), wait);
+  p.timer = setTimeout(() => dbEvent(async () => { try { await flush(app, p); } catch (e) { console.warn("[omem] 运行问题通知失败", e); } }), wait);
   p.timer.unref();
 }
 

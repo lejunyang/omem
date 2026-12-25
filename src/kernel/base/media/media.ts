@@ -4,7 +4,7 @@ import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, ren
 import { cpus, freemem, setPriority, totalmem } from "node:os";
 import { extname, join } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbAfter, dbTurn } from "../../../core/db.ts";
 import { mediaType, type MediaType } from "../../db/storage-scan.ts";
 import { takeStoredFileAdded } from "../../db/stored-files.ts";
 import { execFileAsync, type ExecError } from "../../runs/spawner.ts";
@@ -683,7 +683,7 @@ async function runJob(app: App, o: CompressOptions, list: Candidate[], prev?: Me
     const slot = { ...c, progress: 0 };
     state.running.push(slot);
     try {
-      const r = await compressOne(app, c, o, enc, tmpDir, slot, alone.has(c.name));
+      const r = await dbTurn(() => compressOne(app, c, o, enc, tmpDir, slot, alone.has(c.name)));
       if (stopping) return;
       state[r.status === "done" ? "done" : r.status === "kept" ? "kept" : "failed"]++;
       state.processedBytes += c.bytes;
@@ -702,7 +702,7 @@ async function runJob(app: App, o: CompressOptions, list: Candidate[], prev?: Me
       if (!existsSync(join(app.filesDir, c.name))) continue;
       void work(c)
         .catch((e) => { state.error = (e as Error).message; })
-        .finally(() => dbTurn(async () => {
+        .finally(() => dbAfter(async () => {
           await save(app, state);
           await fill();
         }));

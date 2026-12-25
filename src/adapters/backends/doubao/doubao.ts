@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentProfile } from "../../../core/config.ts";
-import { all, one, run, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbAfter, dbBegun } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { modelDisplayName } from "../../../kernel/agent/ai/ai-keys.ts";
@@ -298,7 +298,7 @@ export async function doubaoModels(home: string, c: DoubaoCredential, emit: (e: 
     emit({ type: "status", text: `这个飞书应用读不了豆包的模型列表（doubao:model:read），用本机豆包命令行列出的 ${models.length} 个模型` });
     return models;
   };
-  const value = (hasScopes(c, ["doubao:model:read"]) ? api<{ models: DoubaoModel[] }>(c.token, "GET", "/v1/models", undefined, signal).then(d => d.models).catch(e => dbTurn(() => {
+  const value = (hasScopes(c, ["doubao:model:read"]) ? api<{ models: DoubaoModel[] }>(c.token, "GET", "/v1/models", undefined, signal).then(d => d.models).catch(e => dbAfter(() => {
     if (!permissionError(e)) throw e;
     return fallback();
   })) : fallback()).catch(e => {
@@ -480,6 +480,8 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
     const initial_events = [await userMessage(false)];
     const uuid = randomUUID();
     emit({ type: "status", text: `正在创建豆包会话（请求 ${uuid}）` });
+    // Written down before it is sent: a stop in between leaves the request to be found.
+    await dbBegun();
     if (signal?.aborted) throw new Error("CANCELLED");
     // Once sent, keep reading the receipt up to api's 30s deadline: the server may
     // have created the session already. The run signal still stops the reply stream.

@@ -1,7 +1,7 @@
 import { seqMap, seqSome } from "../../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, tx, dbTurn } from "../../../../core/db.ts";
+import { all, one, run, tx, dbTurn, dbAfter } from "../../../../core/db.ts";
 import { notify } from "../../../../kernel/asks/notify.ts";
 import { createSpace, findSpace, kindLabel, listSpaces, relatedSpaces } from "../../../../core/spaces.ts";
 import { HttpError, json, now, slugify } from "../../../../core/util.ts";
@@ -181,7 +181,7 @@ export async function startDiscovery(app: App) {
   const running = discovering.get(app);
   if (running) return { started: false, running: true, last: await lastDiscovery(app) };
   const p = dbTurn(() => discoverKnowledgeBases(app))
-    .catch((e) => dbTurn(() => {
+    .catch((e) => dbAfter(() => {
       console.warn(`[omem] 发现飞书知识库失败：${(e as Error).message}`);
       return save(app, { at: now(), found: 0, added: 0, gone: 0, walked: 0, errors: [(e as Error).message.slice(0, 300)] });
     }))

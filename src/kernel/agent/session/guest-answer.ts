@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbAfter } from "../../../core/db.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import type { AgentEvent } from "../types.ts";
 import { replyOf } from "../types.ts";
@@ -111,7 +111,7 @@ export async function answerGuest(ctx: RunContext, input: Input, onFacts?: (fact
   const tell = (text: string, got = () => {}) => { if (!answered) waiting.push(queueRunSteering(app, id, text, got)); };
   const nudge = setTimeout(() => tell(NUDGE), Math.max(minutes(limit) - NUDGE_MS, minutes(limit) / 2));
   const stop = new AbortController();
-  const looking = g && lookUp({ ...ctx, signal: AbortSignal.any([ctx.signal, stop.signal]) }, input, g).then(async (found) => dbTurn(async () => {
+  const looking = g && lookUp({ ...ctx, signal: AbortSignal.any([ctx.signal, stop.signal]) }, input, g).then(async (found) => dbAfter(async () => {
     facts = found;
     if (answered) return;
     if (!found) return tell("[omem] 同时在查数的助手没有查到可用的数据，需要的你自己查。");

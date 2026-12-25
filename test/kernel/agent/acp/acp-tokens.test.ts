@@ -11,7 +11,7 @@ import { addRunEvent, createRun, runEvents } from "../../../../src/kernel/agent/
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { latestUsage } from "../../../../src/loops/improve/evals/pairing.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, rested } from "../../../helpers.ts";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { await releaseBackgroundSessions(); for (const f of cleanups.splice(0)) await f(); });
@@ -93,6 +93,7 @@ describe("token counts from ACP turns", () => {
       e => dbLater(async () => { if (e.type === "tokens") tokens.push(e); await addRunEvent(app, runId, e.type, e); }));
     // The refusal ended the first prompt; omem sent the turn on in the same session.
     expect(JSON.parse(edit.text)).toHaveProperty("continued");
+    await rested();
     expect(tokens).toEqual([{ type: "tokens", input: 100, output: 10 }, { type: "tokens", input: 80, output: 10 }]);
     expect((await latestUsage(app, runId)).usage).toMatchObject({ input: 180, output: 20 });
   }, 60000);

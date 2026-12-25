@@ -10,7 +10,7 @@ import { SandboxStartError } from "../sandbox/sandbox.ts";
 import { recordRunStart } from "./run-scope.ts";
 import type { App } from "../../../core/app.ts";
 import { enqueuePluginEvent } from "../../modules/plugins/hooks/event-store.ts";
-import { all, one, run, tx, withinTx, dbTurn, oneAtATime, dbLater, dbStart } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx, dbTurn, oneAtATime, dbLater, dbStart, dbEvent, dbAfter } from "../../../core/db.ts";
 import { HttpError, json, newId, now, localStamp } from "../../../core/util.ts";
 import { scopeFor, userName } from "../../../core/users.ts";
 import { releaseAssignment, runUser } from "../../identity/run-subjects.ts";
@@ -49,6 +49,8 @@ export async function createRun(
     lane?: string | null;
     /** Do not start before this time (lets a burst of messages merge into one run). */
     notBefore?: string | null;
+    /** Worked on by whoever makes it, from now: the queue never has it, so that no worker starts it as well. */
+    taken?: boolean;
     /** Who asked for it (for per-user history and limits). */
     userId: string;
     /** How it came about and who was behind it; left out, read from the input or taken over from the parent run (core/run-trigger.ts). */
@@ -61,18 +63,19 @@ export async function createRun(
   // Snapshot the maximum readable scope before the worker or a child can run.
   const asked = Array.isArray(input.input?.spaces) ? (input.input!.spaces as string[]) : null;
   const scope = await scopeFor(app, userId, asked);
-  const trigger = await triggerFor(app, input);
+  const trigger = await triggerFor(app, input), at = now();
   await run(
     app.db,
-    "insert into runs(id,kind,space_id,status,title,input,parent_id,created_at,lane,not_before,user_id,beneficiary_id,identity_id,scope,trigger,trigger_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    "insert into runs(id,kind,space_id,status,title,input,parent_id,created_at,started_at,lane,not_before,user_id,beneficiary_id,identity_id,scope,trigger,trigger_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     id,
     input.kind,
     input.spaceId ?? null,
-    "queued",
+    input.taken ? "running" : "queued",
     input.title,
     JSON.stringify(input.input ?? {}),
     input.parentId ?? null,
-    now(),
+    at,
+    input.taken ? at : null,
     input.lane ?? null,
     input.notBefore ?? null,
     userId,
@@ -83,8 +86,8 @@ export async function createRun(
     trigger?.by?.key ?? null,
   );
   await app.emit({ type: "run", runId: id, status: "queued" });
-  queueMicrotask(() => dbTurn(() => kick(app)));
-  if (input.notBefore) setTimeout(() => dbTurn(() => kick(app)), Math.max(0, Date.parse(input.notBefore) - Date.now()) + 20).unref();
+  if (!input.taken) queueMicrotask(() => dbEvent(() => kick(app)));
+  if (input.notBefore) setTimeout(() => dbEvent(() => kick(app)), Math.max(0, Date.parse(input.notBefore) - Date.now()) + 20).unref();
   return getRun(app, id);
 }
 
@@ -98,7 +101,7 @@ export async function requeueRun(app: App, id: string, output: Record<string, un
   if (!changed) return false;
   if (Object.keys(output).length) await setRunOutput(app, id, output);
   await app.emit({ type: "run", runId: id, status: "queued" });
-  queueMicrotask(() => dbTurn(() => kick(app)));
+  queueMicrotask(() => dbEvent(() => kick(app)));
   return true;
 }
 
@@ -121,7 +124,7 @@ export async function updateQueuedRun(app: App, id: string, patch: { input?: Rec
     patch.title ?? null,
     id,
   )).changes;
-  if (changed && patch.notBefore) setTimeout(() => dbTurn(() => kick(app)), Math.max(0, Date.parse(patch.notBefore) - Date.now()) + 20).unref();
+  if (changed && patch.notBefore) setTimeout(() => dbEvent(() => kick(app)), Math.max(0, Date.parse(patch.notBefore) - Date.now()) + 20).unref();
   return changed === 1;
 }
 
@@ -255,6 +258,8 @@ const classSql = (cls: Cls, t = "") => (cls === "interactive" ? answerSql(t) : c
 const rankSql = (t = "") => `case when ${answerSql(t)} then 0 when ${t}kind in (${inList(PERSONAL)}) then 1 else 2 end`;
 const active: Record<Cls, number> = { interactive: 0, background: 0, bulk: 0, check: 0 };
 let started = false;
+/** What a restart cut off is being put back in the queue: a run begun meanwhile would be taken for one of them. */
+let recovering = false;
 /** Last activity (run event / output) per live run; watchdog fails interactive
  *  runs silent for too long, so a dead agent process cannot wedge a whole
  *  conversation lane (later messages queue forever and never get answered). */
@@ -328,9 +333,7 @@ export function registerRequeueHook(fn: (app: App) => unknown) {
   requeueHooks.push(fn);
 }
 
-export async function startWorker(app: App) {
-  if (started) return;
-  started = true;
+async function requeueCutOff(app: App) {
   // Channel adapters waiting for these answers belonged to the previous process.
   // The resumed handler must deliver its result itself, including turns still queued at restart.
   await run(app.db, `update runs set input = json_set(input, '$.recoverReply', json('true'))
@@ -346,17 +349,23 @@ export async function startWorker(app: App) {
   }
   // Include deferred runs and blocked lanes, even if the module is back on by the time they are due.
   if (hasDisabledRuns()) for (const row of await all<Pick<Row, "id" | "kind" | "input">>(app.db, "select id, kind, input from runs where status='queued'")) await cancelIfDisabled(app, row);
+}
+
+export async function startWorker(app: App) {
+  if (started) return;
+  started = recovering = true;
+  try { await requeueCutOff(app); } finally { recovering = false; }
   // Agent hosts still holding a turn wait for their run to take it back; those of runs that ended go (hosted.ts).
-  const sweepHosts = () => void import("../host/hosted.ts").then(m => dbTurn(() => m.sweepAgentHosts(app))).catch(e => console.warn(`[omem] 清理 Agent 宿主失败：${(e as Error).message}`));
+  const sweepHosts = () => void import("../host/hosted.ts").then(m => dbAfter(() => m.sweepAgentHosts(app))).catch(e => console.warn(`[omem] 清理 Agent 宿主失败：${(e as Error).message}`));
   sweepHosts();
   setInterval(() => { if (!stopping) sweepHosts(); }, 60_000).unref();
   setInterval(oneAtATime(() => timed("定时：运行队列", async () => { if (!stopping) await maintainBoards(app); await kick(app); })), 2000).unref();
   setInterval(() => {
-    if (!stopping) void import("../session/inbox.ts").then(m => dbTurn(() => m.flushRecoveredReplies(app))).catch(e => console.warn(`[omem] 恢复会话回复失败：${(e as Error).message}`));
+    if (!stopping) void import("../session/inbox.ts").then(m => dbAfter(() => m.flushRecoveredReplies(app))).catch(e => console.warn(`[omem] 恢复会话回复失败：${(e as Error).message}`));
   }, 30_000).unref();
   setInterval(oneAtATime(async () => {
     await watchStalls(app);
-    if (!stopping) void import("../session/sessions.ts").then(m => dbTurn(() => m.nudgeLiveTurns(app))).catch(e => console.warn(`[omem] 提醒会话汇报进展失败：${(e as Error).message}`));
+    if (!stopping) void import("../session/sessions.ts").then(m => dbAfter(() => m.nudgeLiveTurns(app))).catch(e => console.warn(`[omem] 提醒会话汇报进展失败：${(e as Error).message}`));
   }), 60_000).unref();
   await kick(app);
 }
@@ -505,7 +514,7 @@ async function cancelIfDisabled(app: App, row: Pick<Row, "id" | "kind" | "input"
 }
 
 async function kick(app: App) {
-  if (!started || stopping) return;
+  if (!started || recovering || stopping) return;
   for (;;) {
     const next = await nextRunnable(app);
     if (!next) return;
@@ -519,11 +528,12 @@ async function kick(app: App) {
     // Atomic claim: several processes (server, CLI) may share one library.
     const person = await personOf(app, next);
     if (!await claimRun(app, next, person)) continue;
+    // Counted at once: another round of this may be looking for room while the start is recorded.
+    active[cls]++;
+    if (cls === "interactive") activeBy.set(person, (activeBy.get(person) ?? 0) + 1);
     await app.emit({ type: "run", runId: next.id, status: "running" });
     // What it works on (the chat, conversation, messages and items its input names), for the runs beside it.
     await recordRunStart(app, next.id);
-    active[cls]++;
-    if (cls === "interactive") activeBy.set(person, (activeBy.get(person) ?? 0) + 1);
     if (cls === "interactive" || WAITED_KINDS.has(next.kind)) answering.add(next.id);
     heartbeats.set(next.id, Date.now());
     const controller = new AbortController();
@@ -541,7 +551,7 @@ async function kick(app: App) {
     await beginSearchLog(app, { ...r, userId: person });
     withDefaultChannels(() => searchRun.run(r.id, () => readingForRun(app, r.id, () => withOutputs(ctx, () => dbTurn(async () => handler(ctx))))))
       .finally(() => releaseAssignment(r.id))
-      .then((out) => dbTurn(async () => {
+      .then((out) => dbAfter(async () => {
         await flushRunText(app, r.id);
         if (out) await setRunOutput(app, r.id, out);
         // Recall accounting: memories surfaced by recall and actually referenced by this run
@@ -549,7 +559,7 @@ async function kick(app: App) {
         try {
           const recalled = (await all<{ memory_id: string }>(app.db, "select distinct memory_id from memory_recalls where run_id = ? and used = 0", r.id)).map((x) => x.memory_id);
           if (recalled.length) {
-            void import("../../../context/memory/recall-stats.ts").then(({ usedMemoryIds, markUsed }) => dbTurn(async () => {
+            void import("../../../context/memory/recall-stats.ts").then(({ usedMemoryIds, markUsed }) => dbAfter(async () => {
               await markUsed(app, r.id, await usedMemoryIds(app, r.id, recalled));
             }));
           }
@@ -562,7 +572,7 @@ async function kick(app: App) {
         const quiet = status === "done" && out && (out as { quiet?: boolean }).quiet === true && (!INTERACTIVE.has(r.kind) || r.input.wake === true || !!r.input.mention || r.kind === "ask") ? 1 : 0;
         await run(app.db, "update runs set status=?, quiet=?, finished_at=? where id=?", status, quiet, now(), r.id);
         if (status === "done" && await one(app.db, "select 1 from runs where id = ? and json_extract(output, '$.stayQuietState') = 'unresolved'", r.id)) {
-          void import("../../../loops/chat/quiet-followup.ts").then(({ checkQuietFollowup }) => dbTurn(() => checkQuietFollowup(app, r.id)))
+          void import("../../../loops/chat/quiet-followup.ts").then(({ checkQuietFollowup }) => dbAfter(() => checkQuietFollowup(app, r.id)))
             .catch((e) => console.warn(`[omem] 检查未恢复问题的后续失败：${(e as Error).message}`));
         }
         if (r.kind === "code") await trySettleCodeChain(app, r.id);
@@ -571,7 +581,7 @@ async function kick(app: App) {
         settleWikiWrite(app, r);
         await app.emit({ type: "run", runId: r.id, status });
       }))
-      .catch(async (error: Error) => dbTurn(async () => {
+      .catch(async (error: Error) => dbAfter(async () => {
         // The data directory was closed under this run (shutdown, a test's teardown): there is nowhere
         // left to record how it ended, and the next start takes the run back from its row.
         if (!app.db.isOpen) return;
@@ -604,7 +614,7 @@ async function kick(app: App) {
         if (!cancelled) await addRunEvent(app, r.id, "error", { message: error.message });
         await app.emit({ type: "run", runId: r.id, status: cancelled ? "cancelled" : "failed" });
       }))
-      .finally(() => dbTurn(async () => {
+      .finally(() => dbAfter(async () => {
         await finishSearchLog(app, r.id);
         active[cls]--;
         if (cls === "interactive") {
@@ -620,13 +630,13 @@ async function kick(app: App) {
         catch (e) { console.warn(`[omem] 编码交办接手轮收尾失败：${(e as Error).message}`); }
         // A confirm card held back while the assistant was still at the work (code-confirm-hold.ts) goes out now, if it still waits.
         if (r.kind === "ask" || r.kind === "wake" || r.kind === "code" || r.kind === "review")
-          void import("../../../loops/coding/code-confirm-hold.ts").then((m) => dbTurn(() => m.releaseHeldConfirms(app))).catch((e) => console.warn(`[omem] 确认卡没能发出：${(e as Error).message}`));
+          void import("../../../loops/coding/code-confirm-hold.ts").then((m) => dbAfter(() => m.releaseHeldConfirms(app))).catch((e) => console.warn(`[omem] 确认卡没能发出：${(e as Error).message}`));
         // The data directory may have been closed while this run was finishing (shutdown, a test's teardown).
         try { await kick(app); }
         catch (e) { console.warn(`[omem] 排下一个运行失败：${(e as Error).message}`); }
         // Answers that came in while it worked go to its conversation; its suggested next steps are shown.
         import("../../asks/asks.ts")
-          .then(({ settleAsks }) => dbTurn(() => settleAsks(app, r.id)))
+          .then(({ settleAsks }) => dbAfter(() => settleAsks(app, r.id)))
           .catch((e) => console.warn(`[omem] 运行 ${r.id} 的提问收尾失败：${(e as Error).message}`));
       }));
   }
@@ -640,7 +650,7 @@ async function settleWorkRound(app: App, r: Run) {
     return;
   }
   import("../../../context/work/agent-work.ts")
-    .then(({ onWorkRunSettled }) => dbTurn(async () => onWorkRunSettled(app, await getRun(app, r.id))))
+    .then(({ onWorkRunSettled }) => dbAfter(async () => onWorkRunSettled(app, await getRun(app, r.id))))
     .catch((e) => console.warn(`[omem] 多 Agent 工作推进失败：${(e as Error).message}`));
 }
 
@@ -648,9 +658,9 @@ async function settleWorkRound(app: App, r: Run) {
 function settleWikiWrite(app: App, r: Run) {
   if (r.kind !== "wiki-write" && r.kind !== "wiki-resolve") return;
   // A page written for nominations of what to keep: they now point at it (wiki/distill.ts).
-  if (Array.isArray(r.input.distill)) import("../../../context/wiki/distill.ts").then(({ settleWriteRun }) => dbTurn(async () => settleWriteRun(app, await getRun(app, r.id)))).catch((e) => console.warn(`[omem] 沉淀提名收尾失败：${(e as Error).message}`));
+  if (Array.isArray(r.input.distill)) import("../../../context/wiki/distill.ts").then(({ settleWriteRun }) => dbAfter(async () => settleWriteRun(app, await getRun(app, r.id)))).catch((e) => console.warn(`[omem] 沉淀提名收尾失败：${(e as Error).message}`));
   import("../../../context/wiki/verify.ts")
-    .then(({ settleWikiRun }) => dbTurn(async () => settleWikiRun(app, await getRun(app, r.id))))
+    .then(({ settleWikiRun }) => dbAfter(async () => settleWikiRun(app, await getRun(app, r.id))))
     .catch((e) => console.warn(`[omem] Wiki 生成收尾失败：${(e as Error).message}`));
 }
 
@@ -667,7 +677,7 @@ async function finishQueued(app: App, r: Run, status: "cancelled" | "failed", er
   if (status === "failed") await addRunEvent(app, id, "error", { message: error });
   if (r.kind === "code") await trySettleCodeChain(app, id);
   if (r.kind === "review" && typeof r.input.codeRunId === "string") await trySettleCodeChain(app, r.input.codeRunId);
-  if (r.input.boardTaskId) queueMicrotask(() => dbTurn(() => settleWorkRound(app, r)));
+  if (r.input.boardTaskId) queueMicrotask(() => dbEvent(() => settleWorkRound(app, r)));
   settleWikiWrite(app, r);
   await app.emit({ type: "run", runId: id, status });
 }

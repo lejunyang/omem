@@ -1,7 +1,7 @@
 import { seqMap } from "../../../core/seq.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, setKv, dbTurn } from "../../../core/db.ts";
+import { all, one, run, setKv, dbAfter } from "../../../core/db.ts";
 import { nameForOthers } from "../../../core/users.ts";
 import { HttpError, json, sameJson, webLink } from "../../../core/util.ts";
 import { addItemEvent, findItem, isClosed, type Item } from "../../../context/items/store.ts";
@@ -36,7 +36,7 @@ export async function startWaitsFor(app: App, itemId: string) {
 /** 定级、答卡片、巡检会同时来，一个一个办。 */
 const turns = new WeakMap<App, Promise<unknown>>();
 function inTurn<T>(app: App, fn: () => Promise<T>): Promise<T> {
-  const next = (turns.get(app) ?? Promise.resolve()).catch(() => {}).then(() => dbTurn(() => fn()));
+  const next = (turns.get(app) ?? Promise.resolve()).catch(() => {}).then(() => dbAfter(() => fn()));
   turns.set(app, next);
   return next;
 }
@@ -92,7 +92,7 @@ function soon(app: App, userId: string, ms = GATHER_MS) {
   if (map.has(userId)) return;
   map.set(userId, setTimeout(() => {
     map.delete(userId);
-    void dbTurn(() => refresh(app, userId)).catch((e) => console.warn(`[omem] 请人同意开始流程的卡没有发出：${(e as Error).message}`));
+    void dbAfter(() => refresh(app, userId)).catch((e) => console.warn(`[omem] 请人同意开始流程的卡没有发出：${(e as Error).message}`));
   }, ms).unref());
 }
 /** 在等他答应的几件重新看一遍，再把卡片换成现在的样子。 */

@@ -1,6 +1,6 @@
 import { seqFilter, seqFind, seqFlatMap, seqMap, seqSome } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
-import { one, setKv, dbTurn } from "../../../../core/db.ts";
+import { one, setKv, dbAfter } from "../../../../core/db.ts";
 import { listSpaces } from "../../../../core/spaces.ts";
 import { activeUser, findUser, listUsers, nameForOthers } from "../../../../core/users.ts";
 import { now, zonedParts } from "../../../../core/util.ts";
@@ -40,7 +40,7 @@ const kv = async (app: App, key: string) => (await one<{ value: string }>(app.db
 /** 点卡片、机器人进群的事件和定时这一轮会同时来，一个一个办。 */
 const turns = new WeakMap<App, Promise<unknown>>();
 function inTurn<T>(app: App, fn: () => Promise<T>): Promise<T> {
-  const next = (turns.get(app) ?? Promise.resolve()).catch(() => {}).then(() => dbTurn(() => fn()));
+  const next = (turns.get(app) ?? Promise.resolve()).catch(() => {}).then(() => dbAfter(() => fn()));
   turns.set(app, next);
   return next;
 }

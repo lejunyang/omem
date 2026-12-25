@@ -1,6 +1,6 @@
 import type { App } from "../../../../core/app.ts";
 import { saveConfig } from "../../../../core/config.ts";
-import { all, one, run, withinTx, dbBegun, dbTurn } from "../../../../core/db.ts";
+import { all, one, run, withinTx, dbBegun, dbTurn, dbAfter } from "../../../../core/db.ts";
 import { HttpError, now, truncate } from "../../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import { notifyHost } from "../../../../kernel/asks/notify.ts";
@@ -269,12 +269,12 @@ async function sent(app: App, payload: DraftPayload, m: MentionInfo, text: strin
         return false;
       }
     };
-    void dbTurn(() => sendMentionReply(app, payload.runId, text, "owner", true)).then(async (r) => dbTurn(async () => {
+    void dbTurn(() => sendMentionReply(app, payload.runId, text, "owner", true)).then(async (r) => dbAfter(async () => {
       const unchecked = (r as { outcome?: string }).outcome === "unverified";
       const onCard = await settle(card({ title: unchecked ? "已发出（未核对）" : "已回复", color: unchecked ? "orange" : "green", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: `确认发送：${r.where}${r.note}` })] }));
       // The card could not be changed (it still says 正在发送): the result is said once, apart. An unchecked one was already said.
       if (!onCard && !unchecked) await notifyHost(app, { title: `已回复 ${m.senderName}`, body: `${r.where}${r.note}\n\n发出的内容：\n${truncate(text, 1500)}`, runId: payload.runId, link: `#/runs/${payload.runId}` });
-    })).catch(async (e) => dbTurn(async () => {
+    })).catch(async (e) => dbAfter(async () => {
       await settle(card({ title: "没有发出", color: "red", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: `确认发送，但没有发出去：${truncate((e as Error).message.split("\n")[0], 200)}` })] }));
       if ((e as { told?: boolean }).told) return;
       await notifyHost(app, { title: `回复 ${m.senderName} 没有成功`, body: `${(e as Error).message}\n\n这条没有发出去，也不会自动再发。要回的话请你自己在和 ${m.senderName} 的私聊里回。\n\n要发的内容：\n${truncate(text, 1500)}`, runId: payload.runId, link: `#/runs/${payload.runId}` });

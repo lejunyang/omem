@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbAfter } from "../../../core/db.ts";
 import { isAbsolute, win32 } from "node:path";
 import { commandGate } from "../../../kernel/agent/commands/command-gate.ts";
 import { evaluationExecution } from "../../../kernel/agent/credentials/credential-execution.ts";
@@ -29,7 +29,7 @@ export class LiveCommandCache {
     if (prior) return prior;
     if (this.signal.aborted || this.entries.size >= MAX_CALLS || this.bytes >= MAX_BYTES || this.pending >= MAX_PENDING) return null;
     this.pending++;
-    const result = Promise.resolve().then(() => dbTurn(() => execute())).then(value => {
+    const result = Promise.resolve().then(() => dbAfter(() => execute())).then(value => {
       if (value) this.bytes += Buffer.byteLength(JSON.stringify(value));
       return value;
     }).catch(() => null).finally(() => this.pending--);

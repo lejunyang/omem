@@ -2,7 +2,7 @@ import { quietReason } from "../quiet.ts";
 import { until } from "./pair-wait.ts";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile, PairDoubleSettings } from "../../../core/config.ts";
-import { run, dbTurn, dbLater } from "../../../core/db.ts";
+import { run, dbTurn, dbLater, dbEvent } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
 import { recordSearchCites } from "../../../context/search/search-log.ts";
 import { searchRun } from "../../../context/search/trace.ts";
@@ -41,15 +41,14 @@ export async function startPairDouble(app: App, rec: PairRecord, cfg: PairDouble
     if (terminal || secondId || controller.signal.aborted || "skip" in chosen) return;
     const profile = chosen.profile;
     started = Date.now();
-    const timer = setTimeout(() => dbTurn(async () => { await fallback("timeout", mergeId ? "合成超过总时限" : "第二答超过总时限"); controller.abort(); }), cfg.timeoutSeconds * 1000);
+    const timer = setTimeout(() => dbEvent(async () => { await fallback("timeout", mergeId ? "合成超过总时限" : "第二答超过总时限"); controller.abort(); }), cfg.timeoutSeconds * 1000);
     cancelTimer = () => clearTimeout(timer);
     const child = await createRun(app, { kind: "pair-second", title: `${PAIR_LABELS.name}：${PAIR_LABELS.double}第二答`,
-      parentId: rec.runId, spaceId: rec.spaceId, userId: rec.userId, lane: `pair:${rec.conversationId}`,
+      parentId: rec.runId, spaceId: rec.spaceId, userId: rec.userId, lane: `pair:${rec.conversationId}`, taken: true,
       input: { conversationId: rec.conversationId, spaces: rec.spaces } });
     secondId = child.id;
     await run(app.db, "update pair_doubles set second_run_id=?,second_ai=? where run_id=?", child.id,
       JSON.stringify({ profile: profile.id, model: profile.model, effort: profile.effort }), rec.runId);
-    await run(app.db, "update runs set status='running',started_at=? where id=?", now(), child.id);
     await app.emit({ type: "run", runId: child.id, status: "running" });
     const childController = new AbortController(), untrack = trackAbort(child.id, childController);
     const signal = AbortSignal.any([controller.signal, childController.signal]);
@@ -92,11 +91,10 @@ export async function startPairDouble(app: App, rec: PairRecord, cfg: PairDouble
       if (terminal || secondError) return original;
       if (independence((await getRun(app, rec.runId)).ai, (await getRun(app, secondId)).ai) !== "other") { await fallback("no-ai", "两个回答实际使用的模型不属于不同厂商"); return original; }
       child = await createRun(app, { kind: "pair-followup", title: `${PAIR_LABELS.name}：${PAIR_LABELS.double}合成`,
-        parentId: rec.runId, spaceId: rec.spaceId, userId: rec.userId, lane: rec.conversationId,
+        parentId: rec.runId, spaceId: rec.spaceId, userId: rec.userId, lane: rec.conversationId, taken: true,
         input: { conversationId: rec.conversationId, spaces: rec.spaces, pairMerge: true, ai: (await getRun(app, rec.runId)).ai ?? undefined } });
       mergeId = child.id;
       await run(app.db, "update pair_doubles set merge_run_id=? where run_id=?", mergeId, rec.runId);
-      await run(app.db, "update runs set status='running',started_at=? where id=?", now(), mergeId);
       await app.emit({ type: "run", runId: mergeId, status: "running" });
       const mergeController = new AbortController(); untrack = trackAbort(mergeId, mergeController);
       unbind = bindPairMerge(app, mergeId, rec.runId, rec.userId);
@@ -114,7 +112,7 @@ export async function startPairDouble(app: App, rec: PairRecord, cfg: PairDouble
       await setRunOutput(app, mergeId, { answer });
       terminal = true; cancelTimer();
       await run(app.db, "update pair_doubles set result='merged',wait_ms=? where run_id=?", Date.now() - started!, rec.runId);
-    } catch (e) { error = (e as Error).message; await fallback(signal.aborted ? "timeout" : "merge-failed", error); }
+    } catch (e) { error = (e as Error).message; await fallback(ctx.signal.aborted ? "cancelled" : signal.aborted ? "timeout" : "merge-failed", error); }
     finally {
       unbind(); untrack(); stopObserve(); cancelTimer();
       if (child) {

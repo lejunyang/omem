@@ -9,7 +9,7 @@ import { messagePerson } from "./turn-others.ts";
 import { mayJoinTurn } from "../../../loops/chat/steer.ts";
 import { canWrite, OWNER, personalSpaceId, turnSpaceFor } from "../../../core/users.ts";
 import { HttpError, now, RUN_TITLE_MAX, truncate, sameJson } from "../../../core/util.ts";
-import { all, one, run, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbAfter } from "../../../core/db.ts";
 import { injectionScore } from "../../../context/sources/guard.ts";
 import type { CommandTask } from "../backends/ai-command.ts";
 import { expandShortcut, reviewReply, runCommand } from "../../../loops/chat/commands.ts";
@@ -385,7 +385,7 @@ async function followQuoted(app: App, quoted: string, conversationId: string, an
 
 /** A turn already running in this conversation gets the new words now when its agent can take them. */
 function steerSoon(app: App, threadId: string) {
-  void import("./sessions.ts").then((m) => dbTurn(() => m.steerLiveTurn(app, threadId))).catch((e) => console.warn("[omem] 补充消息交给进行中的一轮失败：", (e as Error).message));
+  void import("./sessions.ts").then((m) => dbAfter(() => m.steerLiveTurn(app, threadId))).catch((e) => console.warn("[omem] 补充消息交给进行中的一轮失败：", (e as Error).message));
 }
 
 /** The original external message to quote when an answer is posted outside its channel waiter. */

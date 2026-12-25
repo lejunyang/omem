@@ -1,6 +1,6 @@
 import type { App, AppEvent } from "../../../core/app.ts";
 import type { PairWatchSettings } from "../../../core/config.ts";
-import { run, dbTurn, dbLater } from "../../../core/db.ts";
+import { run, dbTurn, dbLater, dbEvent, dbAfter } from "../../../core/db.ts";
 import { HttpError, newId, now, truncate } from "../../../core/util.ts";
 import { canAccessRun } from "../../../kernel/identity/permissions.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
@@ -20,7 +20,7 @@ import { watchAI } from "./pair-watch-ai.ts";
 export const WATCH_TOOLS = ["pair_progress", "search", "recall", "read_page", "read_source", "read_profile", "pair_look"] as const;
 export type WatchClock = { now: () => number; timer: (fn: () => void, ms: number) => () => void };
 const clocks = new WeakMap<App, WatchClock>();
-const systemClock: WatchClock = { now: Date.now, timer(fn, ms) { const t = setTimeout(() => dbTurn(() => fn()), ms); return () => clearTimeout(t); } };
+const systemClock: WatchClock = { now: Date.now, timer(fn, ms) { const t = setTimeout(() => dbEvent(() => fn()), ms); return () => clearTimeout(t); } };
 export const pairWatchClock = (app: App) => clocks.get(app) ?? systemClock;
 export function setPairWatchClockForTests(app: App, clock?: WatchClock) { if (clock) clocks.set(app, clock); else clocks.delete(app); }
 const watches = new WeakMap<App, Map<string, ReturnType<typeof startPairWatch>>>();
@@ -106,7 +106,7 @@ export function startPairWatch(app: App, rec: PairRecord, cfg: PairWatchSettings
       schedule(Math.min(first, planDue, ...(elapsed < 2 * 60_000 ? [started + 2 * 60_000] : []))); return;
     }
     cancelTimer(); busy = true; attempts++; lastAt = clock.now();
-    void dbTurn(() => runLook(elapsed, calls, signals)).catch(e => dbTurn(async () => {
+    void dbTurn(() => runLook(elapsed, calls, signals)).catch(e => dbAfter(async () => {
       await addRunEvent(app, rec.runId, "status", { text: `${PAIR_LABELS.name} 看进展未完成：${truncate((e as Error).message, 200)}` });
     })).finally(() => {
       busy = false;
@@ -125,14 +125,13 @@ export function startPairWatch(app: App, rec: PairRecord, cfg: PairWatchSettings
     }
     if (!live()) return;
     const child = await createRun(app, { kind: "pair-watch", title: `${PAIR_LABELS.name} ${PAIR_LABELS.watch}：第 ${attempts} 次看进展`,
-      parentId: rec.runId, spaceId: rec.spaceId, userId: rec.userId, lane: `pair:${rec.conversationId}`,
+      parentId: rec.runId, spaceId: rec.spaceId, userId: rec.userId, lane: `pair:${rec.conversationId}`, taken: true,
       input: { conversationId: rec.conversationId, spaces: rec.spaces, lookNo: attempts, elapsedMs: elapsed, toolCalls: calls, signals } });
     await run(app.db, "update pair_looks set watch_run_id=? where id=?", child.id, id);
     const controller = new AbortController(); current = { id: child.id, lookId: id, controller };
     bindPairReader(app, rec, child.id);
     const untrack = trackAbort(child.id, controller), at = clock.now();
     const timeout = clock.timer(() => controller.abort(), cfg.budgetSeconds * 1000);
-    await run(app.db, "update runs set status='running',started_at=? where id=?", now(), child.id);
     await app.emit({ type: "run", runId: child.id, status: "running" });
     updated();
     let error: string | undefined;

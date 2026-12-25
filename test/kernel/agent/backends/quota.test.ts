@@ -9,7 +9,7 @@ import { getThread, updateThread } from "../../../../src/kernel/agent/session/th
 import { boot } from "../../../../src/main.ts";
 import { reconcileAccountQuota, outOfQuotaUntil, clearOutOfQuota, dailyCapReached, excluded, isQuotaMessage, markOutOfQuota, outOfQuotaList, perDayOf, quotaResetAt, usedToday } from "../../../../src/kernel/agent/backends/capacity.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
-import { run } from "../../../../src/core/db.ts";
+import { run, dbTurn } from "../../../../src/core/db.ts";
 import { isRetryableAgentError, runRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { allProfiles } from "../../../../src/core/config.ts";
 import type { AgentEvent } from "../../../../src/kernel/agent/types.ts";
@@ -84,8 +84,11 @@ describe("usage quota", () => {
     expect(perDayOf(app, big)).toBe(2);
     const now = Date.now();
     for (let i = 0; i < 2; i++) {
-      const r = await createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: `第 ${i} 次`, input: {} });
-      await run(app.db, "update runs set ai = ?, started_at = ? where id = ?", JSON.stringify({ profile: "acct", model: "big-model" }), new Date(now - 1000).toISOString(), r.id);
+      const r = await dbTurn(async () => {
+        const r = await createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: `第 ${i} 次`, input: {} });
+        await run(app.db, "update runs set ai = ?, started_at = ? where id = ?", JSON.stringify({ profile: "acct", model: "big-model" }), new Date(now - 1000).toISOString(), r.id);
+        return r;
+      });
     }
     expect(await usedToday(app, big, now)).toBe(2);
     expect(await dailyCapReached(app, big, now)).toContain("每天 2 次");

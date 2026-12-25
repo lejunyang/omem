@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { hostAccount } from "../../identity/space-jobs.ts";
-import { one, run, dbTurn } from "../../../core/db.ts";
+import { one, run, dbTurn, dbAfter } from "../../../core/db.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { catalogEntry } from "../backends/catalog.ts";
 import { codexNoPluginPrefetch } from "../backends/codex-launch.ts";
@@ -459,8 +459,8 @@ export function startQuotaWatch(app: App) {
       if (used) await refreshQuota(app, profile, 15 * 60_000);
     }
   };
-  setTimeout(() => void dbTurn(() => tick()).catch(() => {}), 30_000).unref?.();
-  setInterval(() => void dbTurn(() => tick()).catch(() => {}), 5 * 60_000).unref?.();
+  setTimeout(() => void dbAfter(() => tick()).catch(() => {}), 30_000).unref?.();
+  setInterval(() => void dbAfter(() => tick()).catch(() => {}), 5 * 60_000).unref?.();
 }
 function sameSource(app: App, p: AgentProfile) {
   const src = sourceOf(p);

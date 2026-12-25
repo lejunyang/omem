@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbAfter } from "../../../core/db.ts";
 import { z } from "zod";
 import { listBrowserWatches } from "../../../adapters/remote/watch/watches.ts";
 import type { App } from "../../../core/app.ts";
@@ -49,7 +49,7 @@ export async function browserContext(app: App, userId: string, input: z.infer<ty
   const hits = query && budget > 0 ? await Promise.race([
     search(app, query, { userId, spaces: permitted ?? undefined, types: ["page", "memory"], limit: 30,
       routes: { vector: false, symbol: false, plugins: false }, rerank: false, record: false,
-    }).then(hits => dbTurn(async () => presentHits(app, await visibleHits(app, userId, hits), query))).catch(() => []),
+    }).then(hits => dbAfter(async () => presentHits(app, await visibleHits(app, userId, hits), query))).catch(() => []),
     new Promise<[]>(resolve => { timer = setTimeout(() => resolve([]), budget); }),
   ]).finally(() => clearTimeout(timer)) : [];
   const cited = new Set(result.groups.flatMap(g => g.id === "wiki" ? g.items.map(p => p.id) : []));

@@ -1,7 +1,7 @@
 import { seqFilter } from "../../../../core/seq.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, withinTx, dbTurn } from "../../../../core/db.ts";
+import { all, one, run, withinTx, dbTurn, dbAfter } from "../../../../core/db.ts";
 import { notifyHost } from "../../../../kernel/asks/notify.ts";
 import { json } from "../../../../core/util.ts";
 import { accessibleSpaces, OWNER } from "../../../../core/users.ts";
@@ -249,7 +249,7 @@ export async function refreshInBackground(app: App, opts: { space?: string; limi
   if (!opts.resume || !await refreshState(app)) await startRefresh(app, opts);
   stopRequested = false;
   refreshing = dbTurn(() => continueRefresh(app, { stop: () => stopRequested }))
-    .then(async (s) => dbTurn(async () => {
+    .then(async (s) => dbAfter(async () => {
       if (!s) return;
       if (stopRequested) return saveRefresh(app, null);
       const { scheduleIngest } = await import("../../../../kernel/agent/jobs.ts");
@@ -404,7 +404,7 @@ export function checkInBackground(app: App, opts: { force?: boolean } = {}) {
   const p: NonNullable<typeof checkProgress> = { startedAt: new Date().toISOString() };
   checkProgress = p;
   checking = dbTurn(() => checkLarkDocs(app, { ...opts, progress: (x) => Object.assign(p, x) }))
-    .then(async (r) => dbTurn(async () => {
+    .then(async (r) => dbAfter(async () => {
       if (!r.changed.length) return;
       const { scheduleIngest } = await import("../../../../kernel/agent/jobs.ts");
       for (const c of r.changed) await scheduleIngest(app, c.spaceId, c.ids, "飞书文档有更新");

@@ -85,7 +85,7 @@ export async function labelOutcomes(app: App, { limit = 300 } = {}) {
     // ago (everything unlabelled is labelled on the first run) does not turn into a rule today.
     if (outcome === "negative" && Date.parse(n.at) > Date.now() - 7 * 86400_000) negative.push(n.id);
   } });
-  for (const id of negative) queueNegativeNotification(app, id);
+  for (const id of negative) await queueNegativeNotification(app, id);
   return rows.length;
 }
 

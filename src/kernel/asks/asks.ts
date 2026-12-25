@@ -2,7 +2,7 @@ import { seqFilter } from "../../core/seq.ts";
 import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { telemetryRunScope } from "../modules/plugins/telemetry/telemetry-context.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx, withinTx, dbTurn, dbStart, dbBegun } from "../../core/db.ts";
+import { all, one, run, tx, withinTx, dbTurn, dbStart, dbBegun, dbEvent, dbAfter } from "../../core/db.ts";
 import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
 import { addressAsk, addressedTo, requireAnswerer, saveAddressedAsk, type AnswerPolicy, type AskAddress } from "./recipients.ts";
 import { OPTION_LABEL_MAX, fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
@@ -469,10 +469,9 @@ export async function waitForAnswer(app: App, id: string, ms: number, requester?
       const answer = requester && requester === a.askedBy && requester !== a.userId ? await getAsk(app, id, requester) : a;
       resolve(a.status === "pending" ? a : await consume(app, answer));
     };
-    const timer = setTimeout(() => dbTurn(async () => done(await getAsk(app, id))), ms);
-    set.add(done);
-    // Answered between the look above and this: nobody was there to be told.
-    void getAsk(app, id).then((a) => { if (a.status !== "pending" && set.has(done)) return done(a); }).catch(() => {});
+    const timer = setTimeout(() => dbEvent(async () => done(await getAsk(app, id))), ms);
+    set.add(done); // Then a last look: an answer that came since the first one found nobody to tell.
+    void dbTurn(async () => { const a = await getAsk(app, id); if (a.status !== "pending" && set.has(done)) await done(a); }).catch(() => {});
   });
 }
 
@@ -604,7 +603,7 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
     return getAsk(app, id);
   };
   if (input.deferEffects && !action) {
-    setTimeout(() => void dbTurn(() => finish()).catch((e) => dbTurn(async () => {
+    setTimeout(() => void dbAfter(() => finish()).catch((e) => dbAfter(async () => {
       console.warn(`[omem] 卡片回答 ${id} 后续处理失败`, e);
       await run(app.db, "update asks set result = ? where id = ?", `失败：${truncate(String(e instanceof Error ? e.message : e), 4000)}`, id);
       await closed(app, await getAsk(app, id));
@@ -739,7 +738,7 @@ export async function settleAsks(app: App, runId: string) {
   // The instance declares how long its reply can take; during migration its old outlet can declare it.
   const fallbackMs = channel ? (await import("../channels/registry.ts")).channelOf(app, channel)?.suggestionFallbackMs
     ?? sinks.map(s => s.suggestionFallbackMs?.(app, channel)).find(ms => ms != null) : undefined;
-  const t = setTimeout(() => void dbTurn(() => showSuggestions(app, runId)).catch(() => {}), fallbackMs ?? 4000);
+  const t = setTimeout(() => void dbAfter(() => showSuggestions(app, runId)).catch(() => {}), fallbackMs ?? 4000);
   t.unref();
 }
 

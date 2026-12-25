@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { newShare } from "../../../web/src/modules/remote/lib/queries.ts";
-import { testApp, testLarkConfig } from "../../helpers.ts";
+import { testApp, testLarkConfig, until } from "../../helpers.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../../../src/core/users.ts";
 import { one, run } from "../../../src/core/db.ts";
 import { getRun } from "../../../src/kernel/agent/run/runs.ts";
@@ -146,7 +146,7 @@ it.each([true, false])("handles a shared read from its card using the callback v
   testLarkConfig(app).ownerOpenId = "ou_owner";
   expect(JSON.parse(await sharedQuery(ctx))[0].mode).toBe("confirm");
   const result = sharedQuery(ctx,id,input).catch(e => e.message);
-  const ask = (await one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'"))!;
+  const ask = (await until(() => one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")))!;
   const face = async () => JSON.stringify(await askCard(app, await getAsk(app, ask.id)));
   for (const s of ["要放行这次共享查询吗", "订单状态", "小林", "GET", "shop.example.test/orders", "order = 42", "前有效", "全局凭据出借", "允许在原群回答"])
     expect(await face()).toContain(s);
@@ -175,7 +175,7 @@ it("expires a pending single-use grant without making a request", async () => {
   vi.useFakeTimers({toFake:["setTimeout","clearTimeout","Date"]});
   try {
     const result = sharedQuery(ctx,id,input).catch(e => e.message);
-    const ask = (await one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'"))!;
+    const ask = (await until(() => one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")))!;
     await vi.advanceTimersByTimeAsync(75001);
     expect(await result).toContain("超时");
     await expect(answerAsk(app,ask.id,{approved:true,by:"owner"})).rejects.toThrow();
@@ -189,7 +189,7 @@ it("requires the holder's explicit approval when global lending is set to confir
   app.config.credentials.lending = "confirm";
   const result = sharedQuery(ctx,id,input);
   expect(send).not.toHaveBeenCalled();
-  const ask = (await one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'"))!;
+  const ask = (await until(() => one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")))!;
   await answerAsk(app,ask.id,{approved:true,by:"owner"});
   expect(await result).toContain("sent");
   app.config.credentials.lending = "off";
@@ -254,7 +254,7 @@ it.runIf(process.platform==="linux")("runs on the holder's managed profile only 
   read.mockClear();
   const answer = sharedQuery(ctx,id,input);
   expect(read).not.toHaveBeenCalled();
-  const ask = (await one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'"))!;
+  const ask = (await until(() => one<{id:string}>(app.db,"select id from asks where user_id='owner' and status='pending'")))!;
   await answerAsk(app,ask.id,{approved:true,by:"owner"});
   expect(await answer).not.toContain("dispatched");
   expect(read.mock.calls.map(c=>c[0])).toEqual([origin+"/who",origin+"/orders?order=42&region=north",origin+"/who"]);

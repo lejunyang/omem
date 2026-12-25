@@ -1,6 +1,6 @@
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, withinTx, stmt, dbTurn } from "../../../core/db.ts";
+import { all, one, run, withinTx, stmt, dbAfter } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError, now, sha256, sameJson } from "../../../core/util.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
@@ -93,7 +93,7 @@ async function exclusive(app: App, fid: number, fn: () => Promise<void>) {
   let busy = active.get(app);
   if (!busy) active.set(app, busy = new Map());
   const previous = busy.get(fid);
-  const next = previous ? previous.catch(() => {}).then(() => dbTurn(() => fn())) : fn();
+  const next = previous ? previous.catch(() => {}).then(() => dbAfter(() => fn())) : fn();
   busy.set(fid, next);
   try { await next; } finally { if (busy.get(fid) === next) busy.delete(fid); }
 }

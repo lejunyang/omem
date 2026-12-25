@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { boot } from "../../../../src/main.ts";
 import { App } from "../../../../src/core/app.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
-import { all, one, run } from "../../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../../src/core/db.ts";
 import { createSpace, relateSpaces } from "../../../../src/core/spaces.ts";
 import { importText } from "../../../../src/context/sources/import.ts";
 import { generateWiki } from "../../../../src/context/wiki/generate.ts";
@@ -61,8 +61,11 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay i
       // 冻结时库里正在做的、待判断归属的，都不是这次的事。
       await createRun(app, { kind: "wiki-lint", spaceId: "project", userId: "owner", title: "冻结时排着的" });
       // 等着本人决定的编码，它接着的那一轮没有一起冻进来。
-      const waiting = await createRun(app, { kind: "code", spaceId: "project", userId: "owner", title: "冻结时等人定的" });
-      await run(app.db, "update runs set status = 'done', input = ?, output = ? where id = ?", JSON.stringify({ continueFrom: "r-not-frozen" }), JSON.stringify({ verdict: "awaiting-owner" }), waiting.id);
+      const waiting = await dbTurn(async () => {
+        const waiting = await createRun(app, { kind: "code", spaceId: "project", userId: "owner", title: "冻结时等人定的" });
+        await run(app.db, "update runs set status = 'done', input = ?, output = ? where id = ?", JSON.stringify({ continueFrom: "r-not-frozen" }), JSON.stringify({ verdict: "awaiting-owner" }), waiting.id);
+        return waiting;
+      });
       await run(app.db, "update runs set created_at = '2026-03-01T00:00:00.000Z'");
       await run(app.db, "update source_routes set pending = 1");
     });

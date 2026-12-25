@@ -1,5 +1,5 @@
 import { seqMap } from "../../core/seq.ts";
-import { dbTurn } from "../../core/db.ts";
+import { dbTurn, dbEvent } from "../../core/db.ts";
 import type { IncomingMessage, Server } from "node:http";
 import { connect, type Socket } from "node:net";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -113,7 +113,7 @@ async function ownerOf(app: App, req: IncomingMessage) {
 
 /** `/api/previews/<id>/tcp?port=<n>` with `Upgrade: omem-tcp`: 101, then the port's bytes both ways. */
 export function attachPreviewUpgrade(app: App, server: Server) {
-  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => dbTurn(async () => {
+  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => dbEvent(async () => {
     const url = req.url ?? "";
     if (!PREVIEW_TCP.test(url)) return;
     if (!await ownerOf(app, req)) return void socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");

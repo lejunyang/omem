@@ -5,7 +5,7 @@ import { policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import type { App } from "../../core/app.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { getThread } from "../../kernel/agent/session/threads.ts";
-import { all, one, run, dbTurn } from "../../core/db.ts";
+import { all, one, run, dbEvent } from "../../core/db.ts";
 import { deleteSchedule, upsertSchedule } from "../../kernel/runs/scheduler.ts";
 import { HttpError, json, newId, now, stableJson } from "../../core/util.ts";
 import { readAgentSpec, requireGuestSpec } from "../../kernel/agent/prompt/specs.ts";
@@ -339,7 +339,7 @@ export async function persistRule(app: App, input: RuleSaveInput, by: "user" | "
 }
 
 /** Someone's own rule is told only to those who may open their personal space. */
-const ruleChanged = (app: App, rule: Rule) => queueMicrotask(() => dbTurn(() => app.emit({ type: "changed", entity: "rule", id: rule.id, spaceId: rule.userId ? personalSpaceId(rule.userId) : rule.spaceId })));
+const ruleChanged = (app: App, rule: Rule) => queueMicrotask(() => dbEvent(() => app.emit({ type: "changed", entity: "rule", id: rule.id, spaceId: rule.userId ? personalSpaceId(rule.userId) : rule.spaceId })));
 
 export async function deleteRule(app: App, id: string, situationId?: string, forUser?: string) {
   const rule = await ruleById(app, id);

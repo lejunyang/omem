@@ -4,7 +4,7 @@ import { join, sep } from "node:path";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
-import { all, run, dbBegun, dbTurn, dbStart, dbLater } from "../../../core/db.ts";
+import { all, run, dbBegun, dbTurn, dbStart, dbLater, dbAfter, dbEvent } from "../../../core/db.ts";
 import { findUser, listUsers, nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { audit } from "../../identity/permissions.ts";
@@ -87,7 +87,7 @@ export async function checkAccount(app: App, userId: string, backend: string): P
 /** Just logged in: what their account offers (models, quota) is read in the background. */
 async function afterLogin(app: App, userId: string, backend: string) {
   await backendLoginReady(app, userId, backend);
-  void import("../../../loops/improve/probe.ts").then((m) => dbTurn(() => m.probeAccount(app, userId, backend))).catch(() => {});
+  void import("../../../loops/improve/probe.ts").then((m) => dbAfter(() => m.probeAccount(app, userId, backend))).catch(() => {});
   for (const p of (await accountProfiles(app, userId, backend)).filter((x) => quotaKind(x)).slice(0, 1)) { void dbTurn(() => refreshQuota(app, p, 0)).catch(() => {}); await dbBegun(); }
 }
 
@@ -192,7 +192,7 @@ async function beginLogin(app: App, userId: string, backend: string, method: str
       Object.assign(pending, found);
       const overall = setTimeout(() => stop(child), spec.timeoutMs ?? 600_000);
       overall.unref?.();
-      child.once("close", (exit) => dbLater(async () => {
+      child.once("close", (exit) => dbEvent(async () => {
         clearTimeout(overall);
         if (!current()) return;
         logins.delete(key);
@@ -209,7 +209,7 @@ async function beginLogin(app: App, userId: string, backend: string, method: str
       if (notifyPrivate && url) dbLater(() => tell(app, userId, entry, entry.name + " 自己的登录", { url, code }, Math.round((spec.timeoutMs ?? 600_000) / 60_000)));
       resolve(found);
     };
-    const firstTimer = setTimeout(() => dbTurn(() => finish(new HttpError(504, "登录命令 60 秒内没有给出链接或二维码"))), 60_000);
+    const firstTimer = setTimeout(() => dbEvent(() => finish(new HttpError(504, "登录命令 60 秒内没有给出链接或二维码"))), 60_000);
     let codeTimer: NodeJS.Timeout | undefined;
     const look = (d: Buffer) => {
       out = (out + d.toString()).slice(-20_000);
@@ -224,11 +224,11 @@ async function beginLogin(app: App, userId: string, backend: string, method: str
       found = { url, ...(code ? { code } : {}), ...(asks ? { input: true } : {}) };
       if ((!codeRe || code) && (!inputRe || asks)) finish();
       // The code may come a line after the link.
-      else codeTimer ??= setTimeout(() => dbTurn(() => finish()), 3000);
+      else codeTimer ??= setTimeout(() => dbEvent(() => finish()), 3000);
     };
     child.stdout.on("data", look);
     child.stderr.on("data", look);
-    child.once("error", (e) => dbLater(() => finish(new HttpError(500, `启动登录失败：${e.message}`))));
+    child.once("error", (e) => dbEvent(() => finish(new HttpError(500, `启动登录失败：${e.message}`))));
     child.once("close", (code) => {
       if (settled) return;
       if (code === 0 && entry.account.status && current()) {
@@ -236,7 +236,7 @@ async function beginLogin(app: App, userId: string, backend: string, method: str
         logins.delete(key);
         clearTimeout(firstTimer);
         clearTimeout(codeTimer);
-        void dbTurn(() => checkNative(app, userId, entry)).then(state => dbTurn(async () => {
+        void dbAfter(() => checkNative(app, userId, entry)).then(state => dbAfter(async () => {
           if (state.state !== "logged-in") throw new HttpError(502, "登录命令已退出，账号仍未登录");
           await backendLoginReady(app, userId, backend);
           resolve({ done: true });
@@ -333,8 +333,8 @@ async function startPluginLogin(app: App, userId: string, entry: AccountEntry, k
       answer(() => resolve({ url, ...(code ? { code } : {}) }));
     };
     Promise.resolve()
-      .then(async () => m.login({ ...await pluginContext(app, userId, entry, m, ctrl.signal), show }))
-      .then((r) => dbTurn(async () => {
+      .then(() => dbAfter(async () => m.login({ ...await pluginContext(app, userId, entry, m, ctrl.signal), show })))
+      .then((r) => dbAfter(async () => {
         if (ctrl.signal.aborted) throw ctrl.signal.reason;
         if (!r || typeof r.user !== "string" || !r.user.trim()) throw new Error("登录方式没有说登录的是哪个账号（user）");
         const expiresAt = validExpiry(r.expiresAt);
@@ -342,7 +342,7 @@ async function startPluginLogin(app: App, userId: string, entry: AccountEntry, k
         await afterLogin(app, userId, entry.id);
         answer(() => resolve({ done: true }));
       }))
-      .catch((e) => dbTurn(async () => {
+      .catch((e) => dbAfter(async () => {
         const msg = errText(ctrl.signal.aborted ? ctrl.signal.reason ?? e : e);
         const before = await stored(app, userId, entry.id);
         await save(app, userId, entry.id, { ...before, error: `${m.label}没有完成：${msg}`, checkedAt: now() });

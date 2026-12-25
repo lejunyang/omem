@@ -1,4 +1,4 @@
-import { dbTurn, dbLater } from "../../../core/db.ts";
+import { dbTurn, dbEvent } from "../../../core/db.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../../../core/app.ts";
 import { openAcp, type AcpHandle } from "../acp/acp.ts";
@@ -117,7 +117,7 @@ async function pooledTurn(app: App, prep: PreparedRun, req: AgentRequest, task: 
       await release(app, entry);
     } else {
       entry.busy = false;
-      entry.timer = setTimeout(() => { dbLater(() => release(app, entry!)); }, config.liveMinutes * 60_000);
+      entry.timer = setTimeout(() => { dbEvent(() => release(app, entry!)); }, config.liveMinutes * 60_000);
       entry.timer.unref();
       const idle = [...pool].filter((e) => !e.busy).sort((a, b) => a.usedAt - b.usedAt);
       while (pool.size > config.maxLive && idle.length) await release(app, idle.shift()!);

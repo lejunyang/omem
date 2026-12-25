@@ -80,9 +80,7 @@ export async function scriptNow(app: App, rule: Rule, a: ScriptAction, e: RuleEv
   const { userId, spaceId } = await ruleAccount(app, rule);
   runtimeCommand(a.runtime);
   const input: ScriptInput = { ruleId: rule.id, ruleName: rule.name, runtime: a.runtime, code: a.code, timeoutSec: a.timeoutSec, event: e, approval: { by: "none", status: "none" } };
-  const r = await createRun(app, { kind: "rule-script", spaceId: rule.spaceId ?? e.doc?.space ?? spaceId, title: truncate(`规则「${rule.name}」的脚本（${a.runtime}）：${eventSummary(e).replace(/\s+/g, " ")}`, 80), input, userId });
-  // Running from now: the worker does not pick it up as well.
-  await sql(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
+  const r = await createRun(app, { kind: "rule-script", spaceId: rule.spaceId ?? e.doc?.space ?? spaceId, title: truncate(`规则「${rule.name}」的脚本（${a.runtime}）：${eventSummary(e).replace(/\s+/g, " ")}`, 80), input, userId, taken: true });
   await app.emit({ type: "run", runId: r.id, status: "running" });
   try {
     const out = await runScript(app, await getRun(app, r.id));

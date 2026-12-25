@@ -12,7 +12,7 @@ import { one, run as sql } from "../../../../src/core/db.ts";
 import { createSpace, findSpace, listSpaces } from "../../../../src/core/spaces.ts";
 import { search } from "../../../../src/context/search/search.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, until } from "../../../helpers.ts";
 
 const app = await testApp();
 afterAll(() => app.db.close());
@@ -217,7 +217,8 @@ describe("delegated coding across repositories", () => {
     setIndexSliceForTests(0);
     try {
       const done = dropWorktreeSpace(app, space);
-      // Nothing more at once: the space is no longer the run's index, its rows go later.
+      // The space is no longer the run's index, its rows go later.
+      await until(async () => !(await worktreeSpacesOf(app, a.id)).length);
       expect(await findSpace(app, space)).not.toBeNull();
       expect(await worktreeSpacesOf(app, a.id)).toEqual([]);
       await Promise.all([done, dropWorktreeSpace(app, space)]);

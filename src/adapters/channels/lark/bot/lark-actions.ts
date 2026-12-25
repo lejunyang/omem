@@ -1,6 +1,6 @@
 import { seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
-import { one, dbTurn } from "../../../../core/db.ts";
+import { one, dbTurn, dbAfter } from "../../../../core/db.ts";
 import { OWNER } from "../../../../core/users.ts";
 import { markReadIds, notifyRecurring } from "../../../../kernel/asks/notify.ts";
 import { currentBot } from "../bot-context.ts";
@@ -31,7 +31,7 @@ export async function handleCardAction(app: App, data: any, nameOf: (openId: str
     const result = await Promise.race([work, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), CALLBACK_WAIT_MS); })]);
     if (result) return await keepAt(app, data, result);
     // Slow remote actions continue once; the completed card is patched after the callback closes.
-    void work.then(async (late) => dbTurn(async () => {
+    void work.then(async (late) => dbAfter(async () => {
       const messageId = data.context?.open_message_id ?? data.open_message_id;
       const card = late.card as { type?: string; data?: Record<string, unknown> } | undefined;
       if (messageId && card?.type === "raw" && card.data) {

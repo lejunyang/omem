@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
-import { all, one, run, dbLater } from "../../../core/db.ts";
+import { all, one, run, dbEvent } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
 import type { HostLifecycle, HostSpec } from "./agent-host.ts";
 import { FRAME, frame, frameReader } from "./host-frames.ts";
@@ -312,7 +312,7 @@ export async function recordHost(app: App, child: HostedChild, slot: { runId: st
   keys.delete(child.id);
   await run(app.db, "update agent_hosts set ai = ?, relay_hash = ? where id = ?", JSON.stringify({ model: s.model ?? null, effort: s.effort ?? null }), s.relayToken ? sha(s.relayToken) : null, child.id);
   sockets.delete(child.id);
-  child.once("exit", () => dbLater(() => forgetHost(app, child.id)));
+  child.once("exit", () => dbEvent(() => forgetHost(app, child.id)));
   await protectSession(app, s.sessionId, child.hostPid);
 }
 
@@ -414,7 +414,7 @@ export async function claimHost(app: App, slot: { runId: string; slot: string },
     if (box?.workspace && box.workspace.privateTmp !== pick.private_tmp) box.workspace.privateTmp = pick.private_tmp;
   }
   await run(app.db, "update agent_hosts set host_pid = ?, agent_pid = ? where id = ?", hello.hostPid ?? pick.host_pid, hello.agentPid ?? pick.agent_pid, pick.id);
-  child.once("exit", () => dbLater(() => forgetHost(app, pick.id)));
+  child.once("exit", () => dbEvent(() => forgetHost(app, pick.id)));
   await protectSession(app, pick.session_id, hello.hostPid);
   return { child, row: pick, hello };
 }

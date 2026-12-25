@@ -201,7 +201,7 @@ describe("逐槽 predicate 判定", () => {
     const p = { ...payload("task", app), localTools: false, tools: new Set<string>() };
     try {
       const allowed = await matchesContextCondition({ ...condition, predicate: "sample.condition" }, "task", p);
-      if (allowed) contextInjection("sample.block", "task")!.value.render(p);
+      if (allowed) await contextInjection("sample.block", "task")!.value.render(p);
       expect(allowed).toBe(false);
       expect(predicate).not.toHaveBeenCalled();
       expect(renderer).not.toHaveBeenCalled();
@@ -217,11 +217,11 @@ describe("逐槽 predicate 判定", () => {
     const p = payload("task", app);
     const condition: Condition = { when: [["chat"]], tools: [["search"]], needs: "local", predicate: "sample.condition" };
     try {
-      if (await matchesContextCondition(condition, "task", p)) contextInjection("sample.block", "task")!.value.render(p);
+      if (await matchesContextCondition(condition, "task", p)) await contextInjection("sample.block", "task")!.value.render(p);
       expect(predicate).toHaveBeenCalledWith(p);
       expect(renderer).not.toHaveBeenCalled();
       predicate.mockReturnValue(true);
-      if (await matchesContextCondition(condition, "task", p)) contextInjection("sample.block", "task")!.value.render(p);
+      if (await matchesContextCondition(condition, "task", p)) await contextInjection("sample.block", "task")!.value.render(p);
       expect(renderer).toHaveBeenCalledExactlyOnceWith(p);
       expect(vi.mocked(renderer).mock.calls[0][0]).toBe(p);
     } finally { app.db.close(); }

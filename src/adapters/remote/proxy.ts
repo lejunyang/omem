@@ -1,4 +1,4 @@
-import { dbTurn, dbTurnAtFirstQuery } from "../../core/db.ts";
+import { dbTurn, dbTurnAtFirstQuery, dbEvent } from "../../core/db.ts";
 import { randomBytes } from "node:crypto";
 import { request, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
@@ -124,7 +124,7 @@ async function watch(app: App, r: Route, close: () => unknown) {
     clearTimeout(timer);
     const access = await r.current();
     if (!access) return await close();
-    if (access.expiresAt) timer = setTimeout(check, Math.min(2_147_483_647, Math.max(1, Date.parse(access.expiresAt) - Date.now())));
+    if (access.expiresAt) timer = setTimeout(() => dbEvent(check), Math.min(2_147_483_647, Math.max(1, Date.parse(access.expiresAt) - Date.now())));
   };
   const session = (id: string) => dbTurnAtFirstQuery(async () => { if (id === r.id) await check(); });
   const member = (id: string) => dbTurnAtFirstQuery(async () => { if (id === r.userId) await check(); });
@@ -179,7 +179,7 @@ function inOrder(failed: () => unknown) {
 
 export function attachRemoteUpgrade(app: App, server: Server) {
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
-  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => dbTurn(async () => {
+  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => dbEvent(async () => {
     if (!req.url?.startsWith("/remote/")) return;
     const r = await route(app, req);
     if (typeof r === "number" || r.upstreamPath.split("?")[0] !== "/ws") return void socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
@@ -218,7 +218,7 @@ export function attachRemoteUpgrade(app: App, server: Server) {
       const upstream = new WebSocket(endpoint.socketPath ? `ws+unix://${endpoint.socketPath}:${path}` : `ws://127.0.0.1:${endpoint.port}${path}`, { perMessageDeflate: false });
       up = upstream;
       upstream.on("error", close).once("close", close);
-      upstream.once("open", () => dbTurn(async () => {
+      upstream.once("open", () => dbEvent(async () => {
         if (!await r.current()) return close();
         // A read-only viewer may have connected to the primary process first.
         if (r.session.kind !== "desktop" && connection.mode === "operate") upstream.send('{"type":"take"}');

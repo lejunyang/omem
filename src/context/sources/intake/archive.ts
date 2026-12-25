@@ -2,7 +2,7 @@ import { seqEach, seqFilter, seqMap } from "../../../core/seq.ts";
 import { chatBinding } from "../../../kernel/identity/capture-space.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx, withinTx, dbTurn } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx, dbEvent } from "../../../core/db.ts";
 import { findSpace, getSpace, listSpaces } from "../../../core/spaces.ts";
 import { OWNER } from "../../../core/users.ts";
 import { roleTools } from "../../../kernel/agent/prompt/builtin-roles.ts";
@@ -276,7 +276,7 @@ export const PENDING_GRACE_MS = 15 * 60_000;
 const pendingChecks = new WeakMap<App, ReturnType<typeof setTimeout>>();
 function armPendingCheck(app: App) {
   if (pendingChecks.has(app)) return;
-  pendingChecks.set(app, setTimeout(() => dbTurn(async () => {
+  pendingChecks.set(app, setTimeout(() => dbEvent(async () => {
     pendingChecks.delete(app);
     try { await adoptPending(app); } catch (e) { console.warn(`[omem] 检查待判断归属的材料失败：${(e as Error).message}`); }
   }), PENDING_GRACE_MS + 60_000).unref());

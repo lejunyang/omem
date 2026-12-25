@@ -1,6 +1,6 @@
 import { longTasksActive, requireLongTasks } from "./state.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx, dbTurn } from "../../core/db.ts";
+import { all, one, run, withinTx, dbAfter } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
 import { addMessage, getThread, findThread } from "../../kernel/agent/session/threads.ts";
 import { followAiLabel, getLongTask, startLongTask, type FollowKind, type LongTask } from "./long-tasks.ts";
@@ -57,7 +57,7 @@ export async function ensureAutoFollow(app: App, source: Source): Promise<LongTa
     // work found running at start-up), it is first heard of in the day's list (supervisor-report.ts tellOwner).
     await run(app.db, "update long_tasks set state=json_patch(state,?) where id=?", JSON.stringify({ notice, ...(source.explicit ? {} : { quietStart: true }) }), task.id);
     // Into the chat after the transaction, while the task still runs.
-    if (thread.channel !== "web" && thread.channel !== "cli") queueMicrotask(() => void dbTurn(() => sendFollowNotice(app, task.id, thread.id, notice))
+    if (thread.channel !== "web" && thread.channel !== "cli") queueMicrotask(() => void dbAfter(() => sendFollowNotice(app, task.id, thread.id, notice))
       .catch(error => console.warn("[omem] 跟进提示没有发出，留在原会话：", String(error))));
     return task;
   });

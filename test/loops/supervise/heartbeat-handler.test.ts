@@ -13,7 +13,7 @@ import { one, run } from "../../../src/core/db.ts";
 import { decide, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { boot } from "../../../src/main.ts";
-import { readyHome } from "../../helpers.ts";
+import { readyHome, until } from "../../helpers.ts";
 import { appendToSource, markIngestedTo, upsertSource } from "../../../src/context/sources/store.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { saveContext } from "../../../src/loops/intake/listen.ts";
@@ -52,6 +52,8 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
     expect((await runEvents(app, id)).some((e) => e.type === "prompt")).toBe(true);
   };
   beforeEach(async () => {
+    // What the test before set off may still be at work, and asks the same Agent.
+    await until(async () => !await one(app.db, "select 1 from runs where status='running'"), 20_000);
     asked = 0;
     resetDecisionCooldownForTests();
     gateBody = "";

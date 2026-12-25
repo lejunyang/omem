@@ -8,7 +8,7 @@ import { createRun, stopWorker } from "../../src/kernel/agent/run/runs.ts";
 import { capabilityCatalog, capabilityAccess, isCapability } from "../../src/kernel/identity/capabilities.ts";
 import { can, saveRole } from "../../src/kernel/identity/permissions.ts";
 import { modulePublicRoutes, ROUTE_RULES } from "../../src/kernel/identity/routes.ts";
-import { one, run } from "../../src/core/db.ts";
+import { one, run, dbTurn } from "../../src/core/db.ts";
 import { createApiToken, createUser } from "../../src/core/users.ts";
 import { extensions, modules, setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
@@ -44,8 +44,11 @@ describe("模块的权限、接口和工具扩展", () => {
     };
     setModulesForTests([...builtin, fake]);
     syncModules({});
-    const round = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "测试交办", input: { taskMode: true } });
-    await run(app.db, "update runs set status='running' where id=?", round.id);
+    const round = await dbTurn(async () => {
+      const round = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "测试交办", input: { taskMode: true } });
+      await run(app.db, "update runs set status='running' where id=?", round.id);
+      return round;
+    });
     const task = await addTask(app, round.id, { title: "测试修改项", kind: "build" }, "coder");
     const ctx = { app, spaceId: "personal", spaces: null, actor: "agent" as const, role: "coder" as const, runId: round.id, userId: "owner", tools: new Set(["finish_task"]) };
     const finish = async () => {

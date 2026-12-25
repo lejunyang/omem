@@ -1,6 +1,6 @@
 import { seqFilter, seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbAfter } from "../../../core/db.ts";
 import { HttpError, json, now, truncate, zonedParts } from "../../../core/util.ts";
 import { cancelAsk, createAsk, registerAskHandler, type Ask } from "../../../kernel/asks/asks.ts";
 import { createRun, runsInLane } from "../../../kernel/agent/run/runs.ts";
@@ -358,7 +358,7 @@ onItemStatus(async (app, before, after, actor) => {
   const reopening = isClosed(before.status) && !isClosed(after.status) && after.status !== "candidate";
   if (!closing && !reopening) return;
   if (closing && after.status === "done" && after.userId === OWNER)
-    void import("../../../loops/situations/teaching.ts").then(m => dbTurn(() => m.queueSituationTeaching(app, after))).catch(e => console.warn(`[omem] 持续跟进的学习没有排队：${e.message}`));
+    void import("../../../loops/situations/teaching.ts").then(m => dbAfter(() => m.queueSituationTeaching(app, after))).catch(e => console.warn(`[omem] 持续跟进的学习没有排队：${e.message}`));
   if (after.parentId) {
     if (closing) await childClosed(app, after);
     return;

@@ -430,7 +430,9 @@ export function sweepHoming(app: App, opts: { budget?: number; maxMs?: number } 
 /** Start a check in the background (HTTP, schedule); false when one is already running. */
 export async function startSweep(app: App, opts: { budget?: number; maxMs?: number } = {}) {
   const started = !current;
-  void dbTurn(() => sweepHoming(app, opts)).catch((e) => console.warn("[omem] 个人空间归位巡检失败：", (e as Error).message)); await dbBegun();
+  // It is the one running from here on, before anything is waited for.
+  void sweepHoming(app, opts).catch((e) => console.warn("[omem] 个人空间归位巡检失败：", (e as Error).message));
+  await dbBegun();
   return { started, progress: await sweepProgress(app) };
 }
 export async function sweepProgress(app: App): Promise<SweepProgress | null> {

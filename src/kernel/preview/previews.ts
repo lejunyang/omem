@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { request } from "node:http";
 import { resolve } from "node:path";
 import type { App } from "../../core/app.ts";
-import { all, one, run, dbLater, dbStart } from "../../core/db.ts";
+import { all, one, run, dbStart, dbEvent } from "../../core/db.ts";
 import { scanPorts } from "../base/listening.ts";
 import { commandLine, killPid } from "../base/procs.ts";
 import { findSpace } from "../../core/spaces.ts";
@@ -262,7 +262,7 @@ export async function startPreview(app: App, b: { run: string; space: string; na
       await go();
     });
   } else await go();
-  if (!timer) timer = setInterval(() => dbLater(() => tick(app)), 2000).unref();
+  if (!timer) timer = setInterval(() => dbEvent(() => tick(app)), 2000).unref();
   return view(p);
 }
 
@@ -315,11 +315,11 @@ async function launch(app: App, p: Preview, command: string, exited: (code: numb
   child.stdout?.on("data", add);
   child.stderr?.on("data", add);
   let done = false;
-  child.on("error", (e) => dbLater(async () => {
+  child.on("error", (e) => dbEvent(async () => {
     add(Buffer.from(`\n${e.message}\n`));
     if (!done) (done = true), await end(app, p, "exited", "命令没能运行", "exited", -1);
   }));
-  child.on("exit", (code) => dbLater(async () => {
+  child.on("exit", (code) => dbEvent(async () => {
     if (!done) (done = true), await exited(code);
   }));
   await remember(app);

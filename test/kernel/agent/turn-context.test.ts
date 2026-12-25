@@ -14,7 +14,7 @@ import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { settleChange } from "../../../src/loops/flows/follow/index.ts";
 import { addChange } from "../../../src/context/items/changes/changes.ts";
 import { defineMetric } from "../../../src/context/metrics/metrics.ts";
-import { one, run } from "../../../src/core/db.ts";
+import { one, run, dbTurn } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { boot } from "../../../src/main.ts";
@@ -100,8 +100,11 @@ describe("当轮事项", async () => {
     const g = await waitForRun(app, guessed.runId);
     expect(g.output.turnContext).not.toHaveProperty("item");
     expect(await create(g.id, { title: "候选线索旁的新事项" })).toBeNull();
-    const background = await createRun(app, { userId: "owner", kind: "agent", title: "后台", input: {}, notBefore: new Date(Date.now() + 60_000).toISOString() });
-    await run(app.db, "update runs set output=? where id=?", JSON.stringify(r.output), background.id);
+    const background = await dbTurn(async () => {
+      const background = await createRun(app, { userId: "owner", kind: "agent", title: "后台", input: {}, notBefore: new Date(Date.now() + 60_000).toISOString() });
+      await run(app.db, "update runs set output=? where id=?", JSON.stringify(r.output), background.id);
+      return background;
+    });
     const bg = await callTool({ ...ctx, runId: background.id, approved: true }, "upsert_item", { title: "后台事项" });
     expect(bg.isError, bg.text).toBe(false);
     expect(await one(app.db, "select parent_id from items where title='后台事项'")).toEqual({ parent_id: null });

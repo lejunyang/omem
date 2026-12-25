@@ -6,7 +6,7 @@ import { noteRequirements } from "../../../context/items/tracking/groups/find.ts
 import { LINK_LEVELS } from "../../../context/items/tracking/linked.ts";
 import { loginProblem, pluginOf, reportLogin, teamTicketOf, withTeamLogin, type TeamTarget } from "../../../context/items/tracking/login.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx, dbTurn } from "../../../core/db.ts";
+import { all, one, run, tx, dbAfter } from "../../../core/db.ts";
 import { canWrite } from "../../../core/users.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { pluginLogins } from "../../../kernel/agent/credentials/credential-hooks.ts";
@@ -38,7 +38,7 @@ const seen = (r: ObjectRow): Seen => ({ status: r.status, facts: json(r.facts, {
 const READ_MS = 15_000, BATCH_MS = 60_000;
 export async function timed<T>(fn: () => T | Promise<T>, ms = READ_MS, what = "读取对象"): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
-  try { return await Promise.race([Promise.resolve().then(() => dbTurn(() => fn())), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what}超过 ${ms / 1000} 秒`)), ms); })]); }
+  try { return await Promise.race([Promise.resolve().then(() => dbAfter(() => fn())), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what}超过 ${ms / 1000} 秒`)), ms); })]); }
   finally { clearTimeout(timer); }
 }
 

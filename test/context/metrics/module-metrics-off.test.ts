@@ -10,7 +10,7 @@ import * as sharedLines from "../../../src/context/items/members/shared-lines.ts
 import { getItem, upsertItem } from "../../../src/context/items/store.ts";
 import * as today from "../../../src/context/items/today.ts";
 import type { App } from "../../../src/core/app.ts";
-import { one, run } from "../../../src/core/db.ts";
+import { one, run, dbTurn } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { loadRole } from "../../../src/kernel/agent/run/runner.ts";
@@ -166,8 +166,11 @@ it("实际调度关闭时不采集、不清点，巡检后续步骤和宿主数�
     expect(await decisionReady(app)).toBe(true);
     app.config.items.expiry = true;
     const proposed = await defineMetric(app, { name: "请求通过率", schedule: "daily", query: "示例日报", why: "请求是否正常通过" }, { by: "agent" });
-    const previous = await createRun(app, { kind: "agent", userId: "owner", spaceId: "personal", title: "前日的运行" });
-    await run(app.db, "update runs set status='done', created_at=? where id=?", new Date(Date.now() - 86400_000).toISOString(), previous.id);
+    const previous = await dbTurn(async () => {
+      const previous = await createRun(app, { kind: "agent", userId: "owner", spaceId: "personal", title: "前日的运行" });
+      await run(app.db, "update runs set status='done', created_at=? where id=?", new Date(Date.now() - 86400_000).toISOString(), previous.id);
+      return previous;
+    });
     await ensureDefaultSchedules(app);
     const listed = (await http.inject("/api/schedules")).json().schedules;
     expect(listed).toEqual(expect.arrayContaining([expect.objectContaining({ id: "heartbeat" }), expect.objectContaining({ id: "item-sweep" })]));

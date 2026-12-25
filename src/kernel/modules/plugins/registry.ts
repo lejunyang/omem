@@ -202,7 +202,6 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
   const prefix = `${manifest.id}_`;
   if (p.source === "data" && trustMode(app, manifest.id) === "isolated") return loadIsolated(app, p);
   const credentials: Parameters<PluginApi["credential"]>[0][] = [];
-  const ownSettings = await ownerSettings(app, manifest.id, manifest.settings);
   const api: PluginApi = {
     ...processApi(p),
     answerAsk: outletAnswerFor(app, p),
@@ -276,7 +275,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       if (!manifest.permissions.credential) throw new Error(`插件 ${manifest.id} 没有声明 permissions.credential`);
       credentials.push(def);
     },
-    settings: ownSettings,
+    settings: await ownerSettings(app, manifest.id, manifest.settings),
     resolveCommand: name => hostProgram(name, { keepOut: [app.home] }),
     fetch: authFetch,
     platform(def) {

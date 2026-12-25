@@ -1,4 +1,4 @@
-import { dbTurn } from "../../core/db.ts";
+import { dbTurn, dbEvent } from "../../core/db.ts";
 import { createServer, request, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type Server, type ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
 import type { TLSSocket } from "node:tls";
@@ -371,7 +371,7 @@ export function previewServer(app: App, mount: Mount): Server {
       page(res, 500, "预览出错了", (e as Error).message);
     });
   });
-  server.on("upgrade", (req, socket, head) => dbTurn(() => upgrade(app, req, socket as Socket, head, mount)));
+  server.on("upgrade", (req, socket, head) => dbEvent(() => upgrade(app, req, socket as Socket, head, mount)));
   server.on("clientError", (_e, socket) => socket.destroy());
   return server;
 }

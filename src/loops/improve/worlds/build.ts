@@ -1,7 +1,7 @@
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { App } from "../../../core/app.ts";
-import { all, run, sqliteExec, stmt, tx, dbTurn } from "../../../core/db.ts";
+import { all, run, sqliteExec, stmt, tx, dbAfter } from "../../../core/db.ts";
 import { git, gitAvailable } from "../../../core/git.ts";
 import { ensureDefaultSchedules } from "../../../kernel/runs/scheduler.ts";
 import { textIndex } from "../../../context/search/text-index.ts";
@@ -110,6 +110,6 @@ function commitAt(library: string, at: string) {
 if (process.send) {
   process.on("disconnect", () => process.exit(0));
   process.once("message", (job: BuildJob) => {
-    dbTurn(() => buildWorld(job)).then(() => ({}), (e: Error) => ({ error: e.message })).then((m) => process.send!(m, undefined, undefined, () => process.exit("error" in m ? 1 : 0)));
+    dbAfter(() => buildWorld(job)).then(() => ({}), (e: Error) => ({ error: e.message })).then((m) => process.send!(m, undefined, undefined, () => process.exit("error" in m ? 1 : 0)));
   });
 }
