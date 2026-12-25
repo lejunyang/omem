@@ -22,12 +22,12 @@ const go = () => ready.value && router.push({ path: "/erase", query: scopeQuery(
   <form class="card pad pick" @submit.prevent="go">
     <UiSegmented v-if="!within" v-model="by" size="sm" class="by" aria-label="按什么选" :options="[{ value: 'period', label: '一段时间' }, { value: 'person', label: '和某人有关的' }]" />
     <template v-if="by === 'period'">
-      <p class="small muted">{{ within ? `只删${title ? `「${title}」` : "这个会话"}里这段时间的消息。` : "这段时间收进你个人空间的：会话里的消息，和那时收来的文档、日程、网页。和助手的对话不在内，到问答页删。" }}</p>
+      <p class="small muted">{{ within ? `只删${title ? `「${title}」` : "这个会话"}里这段时间的消息。` : "这段时间采集到你个人空间的：会话里的消息，和那时采集的文档、日程、网页。和助手的对话不在内，到问答页删。" }}</p>
       <div class="row wrap when"><UiDateTime v-model="from" placeholder="从什么时候" aria-label="从什么时候" /><span class="muted">到</span><UiDateTime v-model="to" placeholder="到什么时候" aria-label="到什么时候" /></div>
       <p v-if="wrong" class="small warn-text">{{ wrong }}</p>
     </template>
     <template v-else>
-      <p class="small muted">和他的私聊整段删；群里只删他说的和提到他的。只管你自己收的那份。</p>
+      <p class="small muted">和他的私聊整段删；群里只删他说的和提到他的。只管你自己采集的那份。</p>
       <input v-model="person" class="input who" placeholder="他在飞书里的名字或邮箱" aria-label="谁" />
     </template>
     <div class="row"><button class="btn primary" :disabled="!ready">看会影响什么</button></div>

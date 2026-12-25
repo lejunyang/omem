@@ -82,7 +82,7 @@ const count = (n: number, unit: string) => (n ? `${n} ${unit}` : "");
 export function scopeText(s: EraseScope, title?: string): string {
   const it = title ? `「${title}」` : "";
   if (s.kind === "person") return `和“${s.person}”有关的：和他的私聊整段删，群里只删他说的和提到他的`;
-  if (s.kind === "period") return `${fmtTime(s.from)} 到 ${fmtTime(s.to)}，${s.chat ? `${it || "这个会话"}里的消息` : "收进你个人空间的全部内容"}`;
+  if (s.kind === "period") return `${fmtTime(s.from)} 到 ${fmtTime(s.to)}，${s.chat ? `${it || "这个会话"}里的消息` : "采集到你个人空间的全部内容"}`;
   if (s.kind === "messages") return `${it || "一个会话"}里选中的 ${s.messages.length} 条消息`;
   if (s.kind === "chat") return `${it || "整个会话"}：连同以前按月存的历史和里面发的文件`;
   const n = new Set(s.sources.map((x) => x.id)).size, partly = s.sources.some((x) => x.from);
@@ -99,7 +99,7 @@ export function erasureTitle(e: Pick<Erasure, "what" | "scope">): string {
   const { titles, sources, lines, withdrawn } = e.what, more = sources + withdrawn - titles.length;
   if (e.scope.kind === "person") return `和“${e.scope.person}”有关的${count(sources, "份材料")}`;
   if (titles.length) return `${titles.map((t) => `「${t}」`).join("、")}${more > 0 ? `等 ${sources + withdrawn} 份` : ""}${lines ? `里的 ${lines} 条` : ""}`;
-  if (e.scope.kind === "period") return `${fmtTime(e.scope.from)} 到 ${fmtTime(e.scope.to)} 收来的`;
+  if (e.scope.kind === "period") return `${fmtTime(e.scope.from)} 到 ${fmtTime(e.scope.to)} 采集的`;
   return sources ? `${sources} 份材料` : `撤掉你自己采的 ${withdrawn} 份`;
 }
 
@@ -138,7 +138,7 @@ export const historyText = (h: { at: string; commits: number }) => `知识库的
 /** 停下的那一页是哪几段：0 是标题或摘要。 */
 export const paragraphsText = (n: readonly number[]) => [...(n.includes(0) ? ["标题或摘要"] : []), ...(n.some((x) => x) ? [`第 ${n.filter((x) => x).join("、")} 段`] : [])].join("和");
 
-/** “别再收”的一行是什么。 */
+/** “不再采集”的一行是什么。 */
 export function blockText(b: Pick<Block, "kind" | "sourceKind" | "title" | "n">): { name: string; what: string } {
   const gone = !b.title || b.title === "已删除的材料";
   if (b.kind === "message") return { name: gone ? "一个会话" : b.title!, what: `里面的 ${b.n} 条消息` };

@@ -65,5 +65,5 @@ export function requireOwnOrigins(app: App, userId: string, p: Proposal) {
   }
   if (p.to?.level === "personal") return;
   const open = proposalOrigins(app, p).find(o => o.unjudged);
-  if (open) throw new HttpError(409, `「${open.title}」里有内容还没按他的采集规则判过，判过以后才能提给团队；他可以到“我的资料 → 记录”里先说收不收`);
+  if (open) throw new HttpError(409, `「${open.title}」里有内容还没按他的采集规则判过，判过以后才能提给团队；他可以到“采集设置 → 记录”里先说采不采集`);
 }
