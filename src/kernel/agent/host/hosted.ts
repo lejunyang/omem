@@ -257,7 +257,7 @@ export class HostedChild extends EventEmitter {
 }
 
 /** A warm session starts a new run's turn; its host follows the turn's identity. */
-export function retargetHost(app: App, child: HostedChild, slot: { runId: string; slot: string }) {
+export async function retargetHost(app: App, child: HostedChild, slot: { runId: string; slot: string }) {
   run(app.db, "update agent_hosts set run_id = ?, slot = ?, updated_at = ? where id = ? and owner = ?", slot.runId, slot.slot, now(), child.id, ownerId(app));
   child.bind(slot.runId);
 }

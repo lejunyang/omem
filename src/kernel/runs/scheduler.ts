@@ -135,21 +135,25 @@ export function stopScheduler(app: App) {
   scheduler = undefined;
 }
 
+function failed(app: App, s: Schedule, e: unknown) {
+  recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e), spaceId: s.spaceId, detail: { schedule: s.id, kind: s.kind } });
+  console.warn(`[omem] 定时任务 ${s.id} 失败`, e);
+}
+/** The kind's own work; nobody waits for it. */
+async function hand(app: App, s: Schedule, runner: Runner) {
+  try { await runner(app, s); } catch (e) { failed(app, s, e); }
+}
+
 /** One firing: marks the schedule as run, then hands it to its kind. Nothing here may throw into croner. */
 function fire(app: App, s: Schedule, runner: Runner) {
   // A backup-only instance keeps only the backup (node-mode.ts); read at each firing, so switching needs no restart.
   if (inactive.has(s.kind) || scheduleHeld(app, s.kind)) return;
-  const failed = (e: unknown) => {
-    recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e), spaceId: s.spaceId, detail: { schedule: s.id, kind: s.kind } });
-    console.warn(`[omem] 定时任务 ${s.id} 失败`, e);
-  };
   try {
     mark(`schedule ${s.kind}`);
     run(app.db, "update schedules set last_run_at = ? where id = ?", now(), s.id);
     // Runs the runner creates right away say which schedule fired them.
-    const result = withTrigger({ via: "schedule", source: { kind: "schedule", id: s.id, name: DEFAULTS.find((d) => d.id === s.id)?.label.split(/[：:（]/)[0] ?? s.id } }, () => runner(app, s));
-    void Promise.resolve(result).catch(failed);
-  } catch (e) { failed(e); }
+    void withTrigger({ via: "schedule", source: { kind: "schedule", id: s.id, name: DEFAULTS.find((d) => d.id === s.id)?.label.split(/[：:（]/)[0] ?? s.id } }, () => hand(app, s, runner));
+  } catch (e) { failed(app, s, e); }
 }
 
 /** The zone the timers were last made in, and when it last changed: times missed before a change are not made up. */
@@ -225,7 +229,8 @@ export function catchUpSchedules(app: App, at = new Date()): string[] {
 export function triggerSchedule(app: App, id: string) {
   const s = listSchedules(app).find((x) => x.id === id);
   if (!s) return false;
-  runners.get(s.kind)?.(app, s);
+  const runner = runners.get(s.kind);
+  if (runner) void hand(app, s, runner);
   run(app.db, "update schedules set last_run_at = ? where id = ?", now(), s.id);
   return true;
 }

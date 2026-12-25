@@ -107,8 +107,8 @@ export function watchPrompt(
     queueW?.close();
     abandoned();
     const text = `${profile.name ?? backendLabel(profile.id)} · ${modelLabel(profile.model, profile.id) || "默认模型"} 排队${lastPosition === undefined ? "" : `第 ${lastPosition} 位 / `}已等 ${Math.round((Date.now() - queuedAt) / 1000)} 秒，换备选`;
-    if (progress) progress.finish(true);
-    else if (opts.app) noteQueueAbandoned(opts.app, profile);
+    if (progress) void progress.finish(true);
+    else if (opts.app) void noteQueueAbandoned(opts.app, profile);
     emit({ type: "status", text });
     fail(agentRunError(text, "queue", true, profile.model));
     close();
@@ -141,7 +141,7 @@ export function watchPrompt(
       if (!repeated) emit({ type: "status", text: `模型排队中${position ? `，前方约 ${position} 位` : ""}…${estimate?.text ?? ""}` });
     },
     exit() {
-      progress?.finish(false);
+      void progress?.finish(false);
       progress = undefined;
       if (entered) emit({ type: "status", text: `排队结束（约 ${Math.max(1, Math.round((Date.now() - queuedAt) / 1000))} 秒），开始处理` });
       entered = false;
