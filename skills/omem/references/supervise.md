@@ -7,3 +7,8 @@
 - `record_follow_trial(run, object, check, result, summary, direction?)` 只给跟进研究的助手用。它把本长任务里派出、已经结束的运行记成研究的试验，比如补跑或计划外的真实项目。先读运行报告核实结果，`summary` 写条件、命令、期望和实际、关键输出。这一轮小结已写完，或正在写但已读过记录时，宿主会重开小结，由它归并成发现。一次运行只记一次。
 
 研究、大型交办和多 Agent 工作由宿主按设置自动挂接。首轮报告在 `brief` 中交完成条件、范围、不做的事与约束，原始目标由宿主保存，默认必问清单继续有效。自动挂接的首版任务书直接生效，之后要改交提案。主动使用 `start_long_task` 时仍等本人确认任务书。
+
+## 跟进一件长任务
+<!-- tools: start_long_task message_supervisor long_task_status -->
+
+本人明确要求“盯着把这件事做完”或用指定模型跟进时，用 `start_long_task` 传本人的原目标；点名跟进的 AI 时一并传入。回复任务编号和工作话题。本人问进展时用 `long_task_status`；在别的会话补充要求时，用 `message_supervisor` 把原话交给那件长任务。同一目标已在跟进时沿用原任务。
