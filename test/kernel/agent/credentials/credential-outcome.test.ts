@@ -211,22 +211,17 @@ it("takes the apply link from the first of several declared places that holds on
   expect(classifyFailure(several, denied({})).applyUrl).toBeNull();
 });
 
-it("没权限的申请提醒：本人的登录已经查到时同一种凭据一天只发一条，没查到的仍按资源各发一条", () => {
+it("没权限的申请提醒：每个资源的链接各发一次", () => {
   const app = testApp();
   createUser(app, { id: "reader", name: "用户" });
   const drop = registerCredential("fixture", { id: "login", name: "示例", login: async () => ({ user: "sample" }), provides: { commands: [{ name }] } });
   const sent = () => all<{ body: string }>(app.db, "select body from notifications where user_id='reader' order by at");
   try {
     const method = requireCredential(kind);
-    for (const svc of ["a", "b", "c"])
-      inviteCredential(app, "reader", method, "denied", { command: `${name} show ${svc}`, applyUrl: `https://apply.example.com/${svc}`, covered: true });
-    expect(sent()).toHaveLength(1);
-    expect(sent()[0]!.body).toContain("不再逐条提醒");
-    expect(sent()[0]!.body).toContain("https://apply.example.com/a");
-    // Nobody's login answered: each resource's link is still sent once.
     for (const svc of ["a", "b", "b"])
-      inviteCredential(app, "reader", method, "denied", { command: `${name} show ${svc}`, applyUrl: `https://apply.example.com/${svc}`, covered: false });
-    expect(sent()).toHaveLength(3);
+      inviteCredential(app, "reader", method, "denied", { command: `${name} show ${svc}`, applyUrl: `https://apply.example.com/${svc}` });
+    expect(sent()).toHaveLength(2);
+    expect(sent()[0]!.body).toContain("https://apply.example.com/a");
   } finally { drop(); app.db.close(); }
 });
 

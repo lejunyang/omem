@@ -18,27 +18,25 @@ import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
 import { all, run } from "../../../../src/core/db.ts";
 
-it("兜底打开后：成员没登录时不预检，提醒他授权并用本人的登录执行；本人的登录不借给他时只提醒", async () => {
+it("兜底打开后：成员没登录时不预检，用本人的登录执行，不提醒他；本人的登录不借给他时才提醒", async () => {
   // He has not finished the login omem starts for him.
   setLogin(waitingLogin);
   app.config.credentials.ownerFallback = true;
   const result = await gate();
   expect(result.execution?.code, JSON.stringify(result)).toBe(0);
   expect(result.notice).toContain("这次用");
+  expect(result.notice).not.toContain("提醒");
   expect(verify).not.toHaveBeenCalled();
-  // The owner's login answered: one card with a button for the link, no login started for him.
-  expect(credentialHold(app, "reader", kind).notified).toHaveProperty("covered");
-  expect(credentialHold(app, "reader", kind).notified).not.toHaveProperty("invite");
+  // The owner's login answered: he hears nothing about his own.
+  expect(credentialHold(app, "reader", kind).notified).toEqual({});
+  expect(all(app.db, "select id from notifications where user_id='reader'")).toHaveLength(0);
   expect(all(app.db, "select seq from run_events where run_id=? and data like '%兜底%'", runId)).toHaveLength(1);
-  // A second command the same day does not ask again.
-  const before = all(app.db, "select * from credential_holds where user_id='reader'");
-  await gate();
-  expect(all(app.db, "select * from credential_holds where user_id='reader'")).toEqual(before);
   // The owner's login is not lent to this member: nothing runs elsewhere, the member is still asked.
   setCredentialSharing(app, "owner", kind, { scope: "self" });
   const kept = await gate();
   expect(kept.execution).toBeUndefined();
   expect(kept.notice).not.toContain("这次用");
+  expect(kept.notice).toContain("已提醒他授权");
   expect(credentialHold(app, "reader", kind).notified).toHaveProperty("invite");
 });
 
@@ -97,6 +95,7 @@ it("成员借用本人 HOME 的运行：只读命令照旧按出借和兜底处�
     const lent = await gate(args, {}, borrowed);
     expect(lent.execution?.code, JSON.stringify(lent)).toBe(0);
     expect(all(app.db, "select seq from run_events where run_id=? and data like '%发起人缺少有效登录%'", runId)).toHaveLength(1);
+    expect(credentialHold(app, "reader", kind).notified).toEqual({});
     app.config.credentials.ownerFallback = true;
     const result = await gate(args, {}, borrowed);
     expect(result).toMatchObject({ decision: "allow", report: false });
@@ -307,6 +306,8 @@ it("兜底时本人的登录也没有权限：把申请链接发给发起人，�
     expect(sent).toHaveLength(1);
     expect(sent[0].body).toContain(url);
     expect(sent[0].body).toContain("先在 omem 授权");
+    // The owner's login did not answer, so his own is asked for too.
+    expect(credentialHold(app, "reader", kind).notified.invite).toBeTruthy();
   } finally { revokeToolToken(borrowed); }
 });
 
@@ -648,11 +649,11 @@ it.skipIf(!linuxSandbox)("当天授权成功也保留自动邀请去重，过时
   const method = requireCredential(kind);
   let calls = 0;
   setLogin(async () => { calls++; return { user: "demo" }; });
-  inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null, covered: false });
+  inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null });
   await vi.waitFor(() => expect(credentialHold(app, "reader", kind).state).toBe("logged-in"));
   const invited = credentialHold(app, "reader", kind).notified.invite;
   expect(invited).toBeTruthy();
-  inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null, covered: false });
+  inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null });
   expect(calls).toBe(1);
   expect(credentialHold(app, "reader", kind).notified.invite).toBe(invited);
   // Manual re-authorization remains possible; the automatic invitation is not reset.
