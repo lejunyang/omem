@@ -221,8 +221,8 @@ describe("数据是几点的", () => {
   });
 });
 
-it("检查查到的内容删得掉、不随拉取走，只按人和这一组参数取", async () => {
-  errors(3, { note: "项目 A" });
+it("设的时候查的那一次也留下，只有同一个人拿得到", async () => {
+  errors(3);
   await set();
   expect(one(app.db, "select user_id, script, args, judged, ok from script_checks")).toEqual({ user_id: OWNER, script: "错误数", args: "{}", judged: "unmet", ok: 1 });
   expect(seriesChecks(app, { userId: "reader", script: "错误数", args: {}, version: wakeScripts()!.version(app, "错误数")! })).toEqual([]);
