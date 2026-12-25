@@ -52,11 +52,22 @@ export function askVectorMatches(app: App, q: Float32Array, opts: AskVectorOptio
   return readProcess(app, "vector").request<AskVectorHit[]>({ op: "ask-vectors", vector: q, options: opts }, 30_000);
 }
 
+/**
+ * Of two memories as near, the newer one and the one from this space is what a run goes on to use (docs/v2/context/recall.md):
+ * an old one, and one from elsewhere, has to be nearer by this much. The rows then carry `space_id` and `created_at`.
+ */
+export type MemoryPreference = { spaceId: string; at: string };
+const OLDER = 0.07, HALF_LIFE_DAYS = 14, ELSEWHERE = 0.05;
+function farther(row: { space_id?: string; created_at?: string }, p: MemoryPreference) {
+  const days = Math.max(0, Date.parse(p.at) - Date.parse(row.created_at!)) / 86_400_000;
+  return OLDER * (1 - 0.5 ** (days / HALF_LIFE_DAYS)) + (row.space_id === p.spaceId ? 0 : ELSEWHERE);
+}
+
 /** Passive recall keeps its original row order (including tie order), and hydrates questions in bounded batches. */
 export function scanMemoryVectors(db: Db, job: Extract<ReadJob, { op: "memory-vectors" }>): MemoryVectorHit[] {
-  const { vector: q, sql, params, threshold, limit, exclude, passiveAt } = job;
+  const { vector: q, sql, params, threshold, limit, exclude, passiveAt, prefer } = job;
   const scored: MemoryVectorHit[] = [];
-  type Row = { id: string; embedding: Uint8Array | null };
+  type Row = { id: string; embedding: Uint8Array | null; space_id?: string; created_at?: string };
   const iterator = iterate<Row>(db, sql, ...params);
   let batch: Row[] = [];
   const flush = () => {
@@ -70,6 +81,7 @@ export function scanMemoryVectors(db: Db, job: Extract<ReadJob, { op: "memory-ve
     for (const r of batch) {
       const own = memoryScore(r.embedding, q), ask = byId.get(r.id);
       const hit = ask && ask.score > own ? { id: r.id, ...ask } : { id: r.id, score: own };
+      if (prefer) hit.score -= farther(r, prefer);
       if (hit.score >= threshold) scored.push(hit);
     }
     batch = [];

@@ -74,6 +74,7 @@ describe("rerank", () => {
     expect(cosine).toContain(deploy);
 
     app.config.rerank = { ...app.config.rerank, enabled: true, passiveThreshold: 0.5 };
+    app.config.memory.passive.rerank = true;
     setRerankerForTests((_q, passages) => passages.map((p) => (p.includes("回归测试") ? 0.8 : 0.1)));
     const hits = await passiveRecall(app, ask);
     expect(hits.map((h) => h.memory.id)).toEqual([deploy]);
@@ -106,6 +107,7 @@ describe("rerank", () => {
     await embedPending(app);
     while (await embedPendingMemories(app)) {}
     app.config.rerank = { ...app.config.rerank, enabled: true, passiveThreshold: 0.5 };
+    app.config.memory.passive.rerank = true;
     const run = createRun(app, { kind: "ask", spaceId: "personal", title: "问发布", userId: "owner" });
     const ask = { text: "项目 A 周二发布前要做什么？", spaces: ["personal"], userId: "owner", trace: (t: RecallGate) => noteRecallGate(app, run.id, "turn", t) };
     const before = rerankStatus(app).passive;

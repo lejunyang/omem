@@ -15,6 +15,8 @@ import type { Config } from "../../../core/config.ts";
 import type { EntrySource } from "../text-index.ts";
 import type { ClassRule } from "../../../kernel/modules/context-classes.ts";
 import { chunkSkip } from "../context-off.ts";
+import { embedPages } from "./page-vectors.ts";
+import { embedUses } from "../uses/uses.ts";
 import { untilAbort } from "../../../core/util.ts";
 
 /**
@@ -35,6 +37,7 @@ export const embeddingHealth = (app: App) => recent.get(app) ?? { lastMs: 0, las
 export function resetEmbedder() {
   embedder = undefined;
   testEmbedder = false;
+  asked.clear();
   vectorIndex().clear();
 }
 
@@ -154,6 +157,7 @@ export function paddedGroups(texts: string[]): number[][] {
 export function setEmbedderForTests(e: Embedder | null) {
   testEmbedder = true;
   embedder = e;
+  asked.clear();
   vectorIndex().clear();
 }
 
@@ -237,6 +241,24 @@ export async function embedPendingAsks(app: App, batch = 32): Promise<number> {
   return rows.length;
 }
 
+/** Pages by their own text (page-vectors.ts) and past questions (uses/uses.ts), with the same provider and model gate. Up to `batch` of them. */
+export const embedPendingPages = (app: App, batch = 8) => embedWith(app, batch, embedPages);
+export const embedPendingUses = (app: App, batch = 32) => embedWith(app, batch, embedUses);
+async function embedWith(app: App, batch: number, step: typeof embedPages): Promise<number> {
+  const e = await writer(app);
+  if (!e) return 0;
+  const size = Math.max(1, Math.min(app.config.embeddings.batch, e.maxBatch ?? Infinity));
+  return step(app, e.spaces, batch, async (texts) => {
+    const out: Float32Array[] = [];
+    for (let i = 0; i < texts.length; i += size) {
+      const rows = await encode(app, e, texts.slice(i, i + size).map((t) => t.slice(0, 2000)), "passage", true);
+      if (!rows || !stillSelected(app, e)) return null;
+      out.push(...rows);
+    }
+    return out;
+  });
+}
+
 function stillSelected(app: App, e: EmbeddingProvider) {
   const current = storedModel(app);
   return (testEmbedder || embeddingId(app.config) === e.id) && (!current || current === e.id);
@@ -309,6 +331,19 @@ export async function testEmbedding(app: App, cfg: Config["embeddings"]) {
   return rows[0].length;
 }
 
+/** The last questions' vectors, here and in the read process: one turn asks the same words of materials, pages, past questions and memories. */
+const asked = new Map<string, Promise<Float32Array | null>>();
+const ASKED = 16;
+async function askedOnce(key: string, make: () => Promise<Float32Array | null>) {
+  const made = asked.get(key) ?? make();
+  asked.delete(key);
+  asked.set(key, made);
+  if (asked.size > ASKED) asked.delete(asked.keys().next().value!);
+  let vector: Float32Array | null = null;
+  // One that failed is asked again next time.
+  try { return (vector = await made); } finally { if (!vector && asked.get(key) === made) asked.delete(key); }
+}
+
 /** One vector, or null when the configured provider is unavailable. */
 export async function embedQuery(app: App, text: string, kind: Kind = "query", spaces?: readonly string[] | null, sourceSpaces?: readonly string[] | null): Promise<Float32Array | null> {
   if (app.config.embeddings.provider === "none") return null;
@@ -316,7 +351,8 @@ export async function embedQuery(app: App, text: string, kind: Kind = "query", s
   if (!e || !stillSelected(app, e)) return null;
   if (e.spaces && (sourceSpaces === null || sourceSpaces?.some(id => !e.spaces!.includes(id)))) return null;
   if (e.spaces && spaces && !spaces.some(s => e.spaces!.includes(s))) return null;
-  return (await encode(app, e, [text.slice(0, 2000)], kind))?.[0] ?? null;
+  const input = text.slice(0, 2000);
+  return askedOnce(`${e.id}\n${kind}\n${input}`, async () => (await encode(app, e, [input], kind))?.[0] ?? null);
 }
 
 /**
@@ -343,7 +379,9 @@ export async function embedTexts(app: App, texts: string[], kind: Kind, sourceSp
 export async function embedLocally(app: App, texts: string[], kind: "query" | "passage") {
   const e = await getEmbedder(app, true);
   if (!e) throw new Error("向量模型不可用");
-  return encodeBatch(e, texts, kind, 120_000);
+  if (kind === "passage" || texts.length !== 1) return encodeBatch(e, texts, kind, 120_000);
+  const input = texts[0].slice(0, 2000);
+  return [(await askedOnce(`${e.id}\n${kind}\n${input}`, async () => (await encodeBatch(e, [input], kind, 120_000))[0]))!];
 }
 
 /**

@@ -10,10 +10,13 @@ import type { ReplayAxis } from "../../../core/config.ts";
 import { one, run } from "../../../core/db.ts";
 import { now, truncate, localStamp } from "../../../core/util.ts";
 import { NOT_FOUND } from "../../../context/memory/gaps.ts";
-import { passiveBlock, passiveRecall } from "../../../context/memory/passive.ts";
+import { passiveBlock, passiveRecall, vectorsKeptToSpaces } from "../../../context/memory/passive.ts";
+import { openingBlock, openingLeads } from "../../../context/search/opening/opening.ts";
+import { aboutTask, aboutTurn } from "../../../kernel/agent/session/about.ts";
+import { refsIn } from "../../../kernel/agent/session/leads.ts";
 import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts";
 import { READ_ONLY_TOOLS } from "../../../kernel/agent/host/peer-agent.ts";
-import { TIME_CUT_KINDS, visibleLines, visibleMemories, type RunView } from "../replay-view.ts";
+import { cached, filterHits, TIME_CUT_KINDS, visibleLines, visibleMemories, type RunView } from "../replay-view.ts";
 import { lessonIdsForTask, runRole } from "../../../kernel/agent/run/runner.ts";
 import { addRunEvent, createRun, flushRunText, setRunOutput, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import type { AgentSpec } from "../../../kernel/agent/prompt/specs.ts";
@@ -158,16 +161,26 @@ export async function armTask(app: App, q: Question, view: RunView, axis: Replay
   const userId = hostAccount(app).userId, when = localTime(app, q.asOf);
   const note = extra ?? (axis === "K1" && skill ? `这次多给你一份做法（候选技能「${skill.name}」）。适用就照着做，不适用就忽略：\n\n${skill.text.slice(0, 6000)}` : axis ? VARIANT_NOTE[axis] : undefined);
   const head = `这是一次重答：下面的问题是在 ${when} 提的，把现在当作那个时间照常回答。这次只能读：写入、发消息、交办都用不了，也不需要；直接回答问题，引用照常写 src:/mem:。`;
-  // What the original run was given unasked: memories close to the question (memory/passive.ts), as
-  // they stood then, without the ones the arm's own instructions will carry.
-  let passive = "";
+  // What a run is given unasked (kernel/agent/session/recall.ts), looked up with the question and the talk before it
+  // and as the library stood then: memories, without the ones the arm's own instructions will carry…
+  const about = q.kind === "agent" ? aboutTask(q.question) : aboutTurn({ text: q.question, around: vectorsKeptToSpaces(app) ? undefined : q.context });
+  let passive = "", leads = "";
   try {
     const told = await lessonIdsForTask(app, { role: "assistant", spec: spec ?? undefined, spaceId: q.spaceId, userId, task: q.question, replay: { view, tools: REPLAY_TOOLS } });
-    const hits = await passiveRecall(app, { text: q.question, sourceSpaces: [q.spaceId], spaces: null, userId, spec: spec?.name ?? "assistant", exclude: new Set(told), asOf: q.asOf });
+    const hits = await passiveRecall(app, { text: q.kind === "agent" ? q.question : about, sourceSpaces: [q.spaceId], spaces: null, userId, spec: spec?.name ?? "assistant", home: q.spaceId, exclude: new Set(told), asOf: q.asOf });
     const ok = visibleMemories(app, view, hits.map((h) => h.memory.id));
     passive = passiveBlock(hits.filter((h) => ok.has(h.memory.id)), q.kind === "agent" ? "这次任务" : "这条消息");
   } catch {}
-  passive = replayBlock(injection, "memory.passive", passive);
+  // …and the materials and pages to start from.
+  const { enabled, first } = app.config.search.opening;
+  if (enabled && first && about) try {
+    const found = await cached(view, ["opening", about, !!view.noPages, view.sourceLevels ?? null], () => openingLeads(app, {
+      runId: null, about, spaceId: q.spaceId, readable: null, userId, materials: true, pages: !view.noPages,
+      exclude: refsIn([q.question, q.context, q.dialogue].join("\n")), conversationId: null, limit: first,
+    }, { at: q.asOf, hits: (hits) => filterHits(app, view, hits) }));
+    if (found.length) leads = openingBlock(q.kind === "agent" ? "task" : "turn", found);
+  } catch (e) { console.warn("[omem] 重答时找开场线索失败：", (e as Error).message); }
+  passive = [replayBlock(injection, "memory.passive", passive), replayBlock(injection, "search.opening", leads)].filter(Boolean).join("\n\n");
   if (q.kind === "agent") return [`${head}${note ? `\n\n${note}` : ""}\n\n---\n\n${q.question}`, passive].filter(Boolean).join("\n\n");
   return [
     head,

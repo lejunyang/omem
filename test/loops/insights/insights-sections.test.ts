@@ -311,24 +311,28 @@ it("自动带上的知识按所选日期合并各槽，按字数降序列成一�
     ('2026-11-05', 'memory.passive', 'turn', 2, 120, 3, 0),
     ('2026-11-05', 'memory.passive', 'task', 1, 60, 1, 0),
     ('2026-11-05', 'skills.index', 'environment', 2, 200, 0, 2),
+    ('2026-11-05', 'search.opening', 'turn', 1, 50, 3, 0),
     ('2026-11-05', 'sample.block', 'cold', 1, 40, 0, 1)`);
   run(a.db, `insert into injection_uses(run_id, injection, day, refs, carried, used, done) values
     ('r1', 'memory.passive', '2026-11-05', '{}', 3, 1, 1), ('r2', 'memory.passive', '2026-11-05', '{}', 1, 0, 1), ('r3', 'memory.passive', '2026-11-05', '{}', 9, 9, 0),
-    ('', 'memory.passive', '2026-11-04', '{}', 8, 5, 1), ('r1', 'skills.index', '2026-11-05', '{}', 0, 0, 1)`);
+    ('', 'memory.passive', '2026-11-04', '{}', 8, 5, 1), ('r1', 'skills.index', '2026-11-05', '{}', 0, 0, 1),
+    ('r1', 'search.opening', '2026-11-05', '{}', 3, 1, 1)`);
   const day = { from: "2026-11-05", to: "2026-11-05" };
   const options = { sections: ["knowledge"] };
   const section = insights(a, "owner", day, options).sections[0];
   expect(section.carried).toEqual([
     { id: "skills.index", label: "技能", times: 2, chars: 200, use: null },
     { id: "memory.passive", label: "记忆", times: 3, chars: 180, use: { carried: 4, used: 1 } },
+    // 名字和种类不是一回事的，用自己的名字。
+    { id: "search.opening", label: "开头列的材料和页面", times: 1, chars: 50, use: { carried: 3, used: 1 } },
     { id: "sample.block", label: "sample.block", times: 1, chars: 40, use: null },
   ]);
-  expect(section.charts.find(chart => chart.title === "自动带上的内容，后来用上几成")).toMatchObject({ tabled: true, labels: ["记忆（1 / 4 条）"], series: [{ values: [25] }] });
+  expect(section.charts.find(chart => chart.title === "自动带上的内容，后来用上几成")).toMatchObject({ tabled: true, labels: ["记忆（1 / 4 条）", "开头列的材料和页面（1 / 3 条）"], series: [{ values: [25, expect.closeTo(33.3, 0)] }] });
   expect(section.empty).toBeUndefined();
   type Shown = ReturnType<typeof insights>["sections"][number];
   const carried = (shown: Shown) => shown.charts.find(chart => chart.title.startsWith("提示里自动带上的知识"));
-  expect(carried(section)).toMatchObject({ kind: "hbar", unit: "字", labels: ["技能", "记忆", "sample.block"], series: [{ name: "字数", values: [200, 180, 40] }] });
-  expect(section.charts.find(chart => chart.title === "各带了几次")).toMatchObject({ labels: ["技能", "记忆", "sample.block"], series: [{ name: "次数", values: [2, 3, 1] }] });
+  expect(carried(section)).toMatchObject({ kind: "hbar", unit: "字", labels: ["技能", "记忆", "开头列的材料和页面", "sample.block"], series: [{ name: "字数", values: [200, 180, 50, 40] }] });
+  expect(section.charts.find(chart => chart.title === "各带了几次")).toMatchObject({ labels: ["技能", "记忆", "开头列的材料和页面", "sample.block"], series: [{ name: "次数", values: [2, 3, 1, 1] }] });
   const all = carried(insights(a, "owner", filters, options).sections[0])!;
   expect([all.labels[0], all.series[0].values[0]]).toEqual(["记忆", 1080]);
   expect(carried(insights(a, "member-a", day, options).sections[0])).toBeUndefined();

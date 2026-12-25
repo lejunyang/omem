@@ -49,6 +49,32 @@ export function unpackInto(b: Uint8Array, codes: Int8Array, offset: number) {
   return new DataView(b.buffer, b.byteOffset, HEAD).getFloat32(4, true);
 }
 
+/** Packed vectors one after another in one row (page-vectors.ts): the one nearest `q`; null when they are of another length. */
+export function nearestPacked(q: Float32Array, b: Uint8Array): { at: number; score: number } | null {
+  const size = HEAD + q.length, n = b.byteLength / size;
+  if (!isPacked(b) || !Number.isInteger(n)) return null;
+  const codes = new Int8Array(b.buffer, b.byteOffset, b.byteLength), head = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const best = { at: 0, score: -Infinity };
+  for (let i = 0; i < n; i++) {
+    const from = i * size + HEAD;
+    let sum = 0;
+    for (let k = 0; k < q.length; k++) sum += q[k] * codes[from + k];
+    const score = sum * head.getFloat32(i * size + 4, true);
+    if (score > best.score) { best.score = score; best.at = i; }
+  }
+  return best;
+}
+
+/** How near a stored vector (either form) is to `q`; -Infinity when there is none, or it is of another length. */
+export function storedScore(q: Float32Array, b: Uint8Array | null): number {
+  if (!b || dimsOf(b) !== q.length) return -Infinity;
+  if (isPacked(b)) return nearestPacked(q, b)!.score;
+  const v = asFloats(b);
+  let sum = 0;
+  for (let k = 0; k < q.length; k++) sum += q[k] * v[k];
+  return sum;
+}
+
 /** A stored vector (either form) as floats: exact for the old form, the quantized values for a packed one. */
 export function toFloats(b: Uint8Array): Float32Array {
   if (!isPacked(b)) return new Float32Array(asFloats(b));

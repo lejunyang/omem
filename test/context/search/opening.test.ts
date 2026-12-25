@@ -1,0 +1,189 @@
+import { afterEach, describe, expect, it } from "vitest";
+import "../../../src/app/module-code.ts";
+import type { App } from "../../../src/core/app.ts";
+import { all, run } from "../../../src/core/db.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { addMember, createUser } from "../../../src/core/users.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
+import { writePage } from "../../../src/context/wiki/store.ts";
+import { openingLeads } from "../../../src/context/search/opening/opening.ts";
+import { embedPending, embedPendingPages, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { taskBlocks, turnRecalled } from "../../../src/kernel/agent/run/context-inputs.ts";
+import type { PreparedRun } from "../../../src/kernel/agent/run/runner.ts";
+import { beginSearchLog, finishSearchLog, recordSearch, recordSearchOpen } from "../../../src/context/search/search-log.ts";
+import { searchRun } from "../../../src/context/search/trace.ts";
+import { leadsForTurn, refsIn, type TurnLeadsInput } from "../../../src/kernel/agent/session/leads.ts";
+import { armTask, type Question } from "../../../src/loops/improve/replay.ts";
+import { recallForTask } from "../../../src/kernel/agent/session/recall.ts";
+import { createRun } from "../../../src/kernel/agent/run/runs.ts";
+import { testApp } from "../../helpers.ts";
+
+// How near a text is to the question: by a word it holds.
+const NEAR: [RegExp, number][] = [[/证书过期|连不上网关/, 1], [/网关/, 0.8], [/域名/, 0.6]];
+const embedder = { id: "test:opening", async embed(texts: string[]) { return texts.map((t) => { const c = NEAR.find(([re]) => re.test(t))?.[1] ?? 0; return new Float32Array([c, Math.sqrt(1 - c * c)]); }); } };
+const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+function setup() {
+  const app = testApp();
+  app.config.embeddings.provider = "local";
+  app.config.rerank.enabled = false;
+  setEmbedderForTests(embedder);
+  createSpace(app, { id: "team", name: "项目 A", kind: "project" });
+  createSpace(app, { id: "closed", name: "项目 B", kind: "project" });
+  createUser(app, { id: "mei", name: "小梅" });
+  addMember(app, "team", "mei", "editor");
+  const add = (spaceId: string, uri: string, title: string, text: string, extra: { kind?: "doc" | "code" | "chat"; days?: number } = {}) => {
+    const { id } = upsertSource(app, { spaceId, kind: extra.kind ?? "doc", uri, title, text });
+    if (extra.days) run(app.db, "update sources set captured_at = ? where id = ?", daysAgo(extra.days), id);
+    return id;
+  };
+  return { app, add };
+}
+const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingPages(app)) {} };
+const ask = (app: App, over: Partial<TurnLeadsInput> = {}) => openingLeads(app, { runId: null, about: "为什么连不上网关", spaceId: "team", readable: null, userId: "owner", materials: true, pages: true, exclude: new Set(), conversationId: null, limit: 8, ...over });
+afterEach(resetEmbedder);
+
+describe("what a turn opens with", () => {
+  it("names the closest materials and pages in a line each, without the code", async () => {
+    const { app, add } = setup();
+    const cert = add("team", "docs/cert", "证书手册", "# 换证书\n\n网关证书过期时先换证书，再重启。");
+    add("team", "src/gateway.ts", "gateway.ts", "// 网关证书过期\nexport const a = 1;", { kind: "code" });
+    writePage(app, "team", "ops/gateway", { meta: { title: "网关手册", summary: "怎么部署和排查网关。" }, body: "## 排查\n网关证书过期时先换证书。" }, { commit: false });
+    await ready(app);
+    const leads = await ask(app);
+    expect(leads.map((l) => l.ref).sort()).toEqual([`page:team/ops/gateway`, `src:${cert}`].sort());
+    const today = new Date().toISOString().slice(5, 10);
+    expect(leads.find((l) => l.ref.startsWith("page:"))!.text).toBe(`页面 team/ops/gateway「网关手册」（${today}）：怎么部署和排查网关。（最接近的一节：排查）`);
+    expect(leads.find((l) => l.ref.startsWith("src:"))!.text).toMatch(new RegExp(`^src:${cert}#L\\d+-L\\d+「证书手册」（文档，${today}）：.*网关证书过期时先换证书，再重启。$`));
+    // Only what the run can open.
+    expect((await ask(app, { pages: false })).map((l) => l.ref)).toEqual([`src:${cert}`]);
+    expect((await ask(app, { materials: false })).map((l) => l.ref)).toEqual(["page:team/ops/gateway"]);
+    app.db.close();
+  });
+
+  it("puts a recent one and one of this space first, of those about as near", async () => {
+    const { app, add } = setup();
+    const old = add("team", "docs/old", "旧手册", "网关一：连接步骤。", { days: 60 });
+    const elsewhere = add("closed", "docs/other", "别处的手册", "网关二：连接步骤说明。");
+    const here = add("team", "docs/new", "新手册", "网关三：连接步骤。");
+    await ready(app);
+    expect((await ask(app)).map((l) => l.ref)).toEqual([here, elsewhere, old].map((id) => `src:${id}`));
+    expect((await ask(app, { limit: 1 })).map((l) => l.ref)).toEqual([`src:${here}`]);
+    app.db.close();
+  });
+
+  it("leaves out what the person may not read, what is before the agent already, and what the conversation used", async () => {
+    const { app, add } = setup();
+    const open = add("team", "docs/cert", "证书手册", "网关证书过期时先换证书。"), closed = add("closed", "docs/keys", "密钥清单", "网关证书过期时用这把密钥。");
+    writePage(app, "team", "gateway", { meta: { title: "网关手册" }, body: "网关证书过期时先换证书。" }, { commit: false });
+    await ready(app);
+    const refs = async (over: Partial<TurnLeadsInput>) => (await ask(app, over)).map((l) => l.ref).sort();
+    expect(await refs({})).toEqual([`page:team/gateway`, `src:${open}`, `src:${closed}`].sort());
+    expect(await refs({ userId: "mei" })).toEqual([`page:team/gateway`, `src:${open}`].sort());
+    expect(await refs({ readable: ["closed"] })).toEqual([`src:${closed}`]);
+    expect(await refs({ exclude: refsIn(`见 [手册](src:${open}#L1) 和 [[gateway|网关手册]]`) })).toEqual([`src:${closed}`]);
+    run(app.db, "insert into search_uses(run_id, user_id, conversation_id, at, text, cited) values('r1','owner','c1',?,'证书',?)", new Date().toISOString(), JSON.stringify([closed]));
+    expect(await refs({ conversationId: "c1", exclude: new Set(["page:team/gateway"]) })).toEqual([`src:${open}`]);
+    app.db.close();
+  });
+
+  it("gives a session a list to start with and only new ones after that", async () => {
+    const { app, add } = setup();
+    for (let i = 0; i < 5; i++) add("team", `docs/${i}`, `手册 ${i}`, `网关证书过期第 ${i} 种处理办法。`);
+    await ready(app);
+    app.config.search.opening = { enabled: true, first: 2, later: 1 };
+    const prep = (over: object = {}) => ({ tools: new Set(["read_source", "read_page"]), recall: { sourceSpace: "team", spaces: null, agent: null, own: "assistant", userId: "owner" }, contextBase: { readable: null }, ...over }) as unknown as PreparedRun;
+    const r = createRun(app, { kind: "ask", title: "问网关", spaceId: "team", userId: "owner" });
+    const turn = (continuing: boolean, p = prep(), about = "为什么连不上网关") => leadsForTurn(app, r.id, "thread-1\n", p, { about, told: "", continuing });
+    const first = await turn(false), next = await turn(true), last = await turn(true);
+    expect([first.length, next.length, last.length]).toEqual([2, 1, 1]);
+    expect(new Set([...first, ...next, ...last].map((l) => l.ref)).size).toBe(4);
+    // A new agent session has read none of it.
+    expect((await turn(false)).map((l) => l.ref)).toEqual(first.map((l) => l.ref));
+    expect(all<{ type: string; data: string }>(app.db, "select type, data from run_events where run_id = ? and type = 'leads'", r.id).map((e) => JSON.parse(e.data).refs.length)).toEqual([2, 1, 1, 2]);
+    // A guest's turn, one that cannot open anything, one nobody said anything in, and switched off.
+    expect(await turn(false, prep({ recall: null }))).toEqual([]);
+    expect(await turn(false, prep({ tools: new Set(["search"]) }))).toEqual([]);
+    expect(await turn(false, prep(), "")).toEqual([]);
+    app.config.search.opening.enabled = false;
+    expect(await turn(false)).toEqual([]);
+    app.db.close();
+  });
+
+  it("keeps what a turn was about when it opened one of them without a search, so that the next one like it finds the material", async () => {
+    const { app, add } = setup();
+    const cert = add("team", "docs/cert", "证书手册", "网关证书过期时先换证书。");
+    await ready(app);
+    const turn = (searched?: string) => {
+      const r = createRun(app, { kind: "ask", title: "问网关", spaceId: "team", userId: "owner" });
+      beginSearchLog(app, { id: r.id, kind: "ask", input: {}, userId: "owner", spaceId: "team" });
+      return ask(app, { runId: r.id }).then(() => {
+        if (searched) searchRun.run(r.id, () => recordSearch(app, searched, undefined, []));
+        recordSearchOpen(app, r.id, `src:${cert}`);
+        finishSearchLog(app, r.id);
+        return all<{ text: string }>(app.db, "select text from search_uses where run_id = ?", r.id).map((u) => u.text);
+      });
+    };
+    expect(await turn()).toEqual(["为什么连不上网关"]);
+    expect(await turn("网关 证书")).toEqual(["网关 证书"]);
+    app.db.close();
+  });
+
+  it("gives a task handed over a list to start from too, without those its text names; coding and upkeep look for themselves", async () => {
+    const { app, add } = setup();
+    const named = add("team", "docs/a", "证书手册", "网关证书过期时先换证书。"), other = add("team", "docs/b", "排查手册", "网关证书过期后怎么排查。");
+    await ready(app);
+    const prep = { tools: new Set(["read_source"]), recall: { sourceSpace: "team", spaces: null, agent: null, own: "assistant", userId: "owner" }, contextBase: { readable: null }, profile: { id: "p" } } as unknown as PreparedRun;
+    const task = `查一下为什么连不上网关，先看 [手册](src:${named}#L1)。`;
+    const start = async (kind: string, over: object = {}) => {
+      const r = createRun(app, { kind: "agent", title: "查网关", spaceId: "team", userId: "owner" });
+      const { leads } = await recallForTask(app, { runId: r.id, role: "assistant", task: `# 这项工作之前的经过\n\n还没有人看过。\n\n${task}`, ...over }, { kind, task }, prep, { text: "", ids: [] });
+      return [leads.map((l) => l.ref), all(app.db, "select 1 from run_events where run_id = ? and type = 'leads'", r.id).length];
+    };
+    expect(await start("agent")).toEqual([[`src:${other}`], 1]);
+    // A comparison run starts from the same, and nothing is kept of it.
+    expect(await start("agent", { shadow: true })).toEqual([[`src:${other}`], 0]);
+    expect(await start("code")).toEqual([[], 0]);
+    expect(await start("agent", { role: "distiller" })).toEqual([[], 0]);
+    // Its answer looked over or sent back: nothing new to look for. A session that goes on gets what a later message gets.
+    expect(await start("agent", { task: "你的回答里没有写网关为什么连不上，补上。" })).toEqual([[], 0]);
+    app.config.search.opening.later = 0;
+    expect(await start("agent", { resumeSessionId: "s1" })).toEqual([[], 0]);
+    app.config.search.opening.later = 1;
+    expect(await start("agent", { resumeSessionId: "s1" })).toEqual([[`src:${other}`], 1]);
+    const base = { app, runId: null, beneficiary: "owner", spaceId: "team", readable: null, tools: new Set(["read_source"]), scene: [], localTools: true };
+    const input = { task: "查网关", hits: [], canRecall: false, suggest: false, replay: false, skillHits: [], leads: [{ ref: "src:a", text: "src:a#L1-L3「证书手册」（文档，12-24）：先换证书。" }] };
+    expect(taskBlocks(base, input).filter(Boolean)).toEqual([expect.stringMatching(/^## 可能用得上的材料和页面\n\n按这次任务的内容自动找到的[^]*\n- src:a#L1-L3「证书手册」（文档，12-24）：先换证书。$/)]);
+    expect(taskBlocks({ ...base, tools: new Set(["search"]) }, input).filter(Boolean)).toEqual([]);
+    app.db.close();
+  });
+
+  it("starts a question answered again from what the library held when it was asked, or without them to compare", async () => {
+    const { app, add } = setup();
+    const kept = add("team", "docs/a", "证书手册", "网关证书过期时先换证书。", { days: 10 }), changed = add("team", "docs/b", "排查手册", "网关证书过期后怎么排查。", { days: 10 });
+    add("team", "docs/c", "后来写的手册", "网关证书过期的新办法。");
+    writePage(app, "team", "later", { meta: { title: "后来写的页面" }, body: "网关证书过期时先换证书。" }, { commit: false });
+    run(app.db, "update sources set updated_at = ? where id = ?", daysAgo(10), kept);
+    await ready(app);
+    const q = { run: { id: "r1" }, kind: "ask", spec: null, spaceId: "team", asOf: daysAgo(5), question: "为什么连不上网关", answer: "", context: "", conversationId: null, reaction: { emoji: [] } } as unknown as Question;
+    const view = { asOf: q.asOf, cache: new Map<string, unknown>() }, collect = new Set<string>();
+    const task = await armTask(app, q, view, null, null, undefined, undefined, { collect });
+    expect(collect).toEqual(new Set(["search.opening"]));
+    expect(task).toMatch(/## 可能用得上的材料和页面\n\n按这条消息和它的前文自动找到的/);
+    const lines = task.split("\n").filter((l) => /^- (src:|页面)/.test(l)).sort();
+    expect(lines).toEqual([expect.stringMatching(new RegExp(`^- src:${kept}#.*「证书手册」.*网关证书过期时先换证书。$`)), expect.stringMatching(new RegExp(`^- src:${changed}#.*「排查手册」.*：提问之后改过，打开看$`))].sort((a, b) => a.toString() < b.toString() ? -1 : 1));
+    expect(await armTask(app, q, view, null, null, undefined, undefined, { omit: "search.opening" })).not.toContain("可能用得上的材料和页面");
+    app.db.close();
+  });
+
+  it("is written into the turn between the memories and the skills, only for an agent that can open them", () => {
+    const app = testApp();
+    const base = { app, runId: null, beneficiary: "owner", spaceId: "personal", readable: null, tools: new Set(["read_source"]), scene: [], localTools: true };
+    const input = { hits: [], skillSuggest: false, replay: false, text: "为什么连不上网关", skillHits: [], leads: [{ ref: "src:a", text: "src:a#L1-L3「证书手册」（文档，12-24）：先换证书。" }, { ref: "page:team/gateway", text: "页面 team/gateway「网关手册」（12-20）：怎么排查。" }] };
+    const text = turnRecalled(base, { ...input, withTools: true });
+    expect(text).toMatch(/^## 可能用得上的材料和页面\n\n/);
+    expect(text.split("\n").slice(-2)).toEqual(["- src:a#L1-L3「证书手册」（文档，12-24）：先换证书。", "- 页面 team/gateway「网关手册」（12-20）：怎么排查。"]);
+    expect(turnRecalled(base, { ...input, withTools: false })).toBe("");
+    expect(turnRecalled(base, { ...input, withTools: true, leads: [] })).toBe("");
+    app.db.close();
+  });
+});
