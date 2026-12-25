@@ -8,6 +8,7 @@ import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
+import { runUser } from "../../../../src/kernel/identity/run-subjects.ts";
 import { previewDecisionPlan, readDecisionPlan, saveDecisionPlan } from "../../../../src/kernel/asks/plans/manage.ts";
 import { decideProposal, readProposalDetail } from "../../../../src/kernel/proposals/service.ts";
 import { mentionTools } from "../../../../src/loops/mentions/handling.ts";
@@ -27,7 +28,7 @@ const save = (userId: string, args: Parameters<typeof saveDecisionPlan>[1]) => s
 const mention = (userId: string, chatId: string) => createRun(app, {
   kind: "mention", title: "有人找你", input: { chatId }, spaceId: personalSpaceId(userId), userId,
 }).id;
-const judge = (ref: string, chatId: string) => triage(app, material, { ref, chatId, needProgress: false });
+const judge = (ref: string, chatId: string) => triage(app, runUser(app, ref), material, { ref, chatId, needProgress: false });
 
 type Question = { instructions: string; type: string; criteria: Record<string, string> };
 function fake(choice: string, yes: number | null, confidence = 0.95) {
@@ -183,7 +184,7 @@ it("只有接手该会话的后台主助手能提议，采纳生效，撤销还�
   const spaceId = "personal", caller = { userId: owner, runId: null };
   const mention = { chatId: chat, reply: "off" } as MentionInfo;
   const runId = createRun(app, { kind: "agent", userId: owner, spaceId, title: "先查", input: { spec: "assistant", mention } }).id;
-  const prep = prepareRun(app, { actor: { role: "assistant" }, runId, spaceId, addTools: mentionTools(mention), scene: { kind: "agent", chat: false } });
+  const prep = prepareRun(app, { actor: { role: "assistant" }, runId, spaceId, addTools: mentionTools(app, "owner", mention), scene: { kind: "agent", chat: false } });
   const propose = "propose_decision_plan";
   expect(prep.tools.has(propose)).toBe(true);
   expect(prep.tools.has("save_decision_plan")).toBe(false);

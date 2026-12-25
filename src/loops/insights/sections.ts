@@ -60,13 +60,14 @@ export function coverageSection(c: Ctx): Section {
 }
 export type Sample = { id: string; handle_run: string | null; created_at: string; last_ms: number; owner_reply_at: string | null; decision: string | null };
 export function samples(c: Ctx) {
-  return all<Sample>(c.app.db, "select id, handle_run, created_at, last_ms, owner_reply_at, decision from reply_samples where created_at >= ? and created_at < ?", c.f.start, c.f.end).filter(r => c.ids.has(r.id));
+  return all<Sample>(c.app.db, "select id, handle_run, created_at, last_ms, owner_reply_at, decision from reply_samples where user_id = ? and created_at >= ? and created_at < ?", c.viewer, c.f.start, c.f.end).filter(r => c.ids.has(r.id));
 }
 export function sampleRefs(c: Ctx, xs: Sample[]): RecordRef[] { return xs.map(r => ({ id: r.id, label: `回复样本 · ${r.decision ?? "未决定"}`, at: r.created_at, link: `#/runs/${r.id}` })); }
 export function shieldSection(c: Ctx): Section {
   const s = section("shield");
   if (!c.owner) return { ...s, empty: "这一块只有主人能看。" };
-  const rs = c.runs.filter(r => r.kind === "mention" && !(r.waited && r.waited > 0));
+  // The owner's own: a member's 有人找你 kept nothing away from them.
+  const rs = c.runs.filter(r => r.kind === "mention" && (r.user_id ?? c.viewer) === c.viewer && !(r.waited && r.waited > 0));
   if (!rs.length) return { ...s, empty: "还没有记录。打开 设置 → 代你回复 → 有人找你 以后，这里会出现。" };
   const triaged = rs.filter(r => !!r.triage), screened = rs.filter(r => r.status === "done" && r.quiet && !r.triage && !r.handled && !r.joined);
   const handled = rs.filter(r => r.handled || r.joined);

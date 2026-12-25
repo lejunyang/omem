@@ -122,7 +122,7 @@ it("各类只读清单保持会话和空间边界，工作记录只返回关联�
   run(app.db, "insert into item_materials(item_id,kind,ref,created_at) values(?,'run',?,?)", item.id, coding.id, at);
   expect(itemWork(app, item)).toHaveLength(1);
   expect(itemWork(app, { id: "other-item", title: "另一事项" })).toEqual([]);
-  expect(busyElsewhere(app, coding.id, item.id, [])).toBeNull();
+  expect(busyElsewhere(app, "owner", coding.id, item.id, [])).toBeNull();
 });
 
 it("通知中的对象名称和评审轮次只读查询保留名称与可见范围", () => {

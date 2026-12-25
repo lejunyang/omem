@@ -4,6 +4,8 @@ import { personalSpaceId } from "../../core/users.ts";
 import { markQuiet, markReadIds, QUIET_HANDLED, type Notification } from "./notify.ts";
 import { ownerReadsOf } from "./channel-points.ts";
 import { chatOfUri } from "../channels/chat-uri.ts";
+import { wroteSince } from "../identity/chat-readers.ts";
+import { mentionSettings } from "../runs/mention-settings.ts";
 
 /**
  * Decide whether a notification should actually ping the owner.
@@ -59,7 +61,7 @@ export type HandledSignals = { read?: boolean; reacted?: boolean; replied?: bool
 export async function quietHandledNotification(app: App, n: Notification, deferred = false): Promise<boolean> {
   if (n.askId || n.urgency === "urgent") return false;
   let handled = false;
-  if (n.agentInitiated) {
+  if (n.agentInitiated && !n.personal) {
     // What a patrol read in the owner's own working session with the assistant, or in a bot's receipts
     // for that work, the owner has in front of them: read status in Feishu says nothing about that.
     const { ownerAlreadyThere } = await import("../../loops/chat/owner-now.ts");
@@ -74,7 +76,7 @@ export async function quietHandledNotification(app: App, n: Notification, deferr
   } else if (app.config.notify.onlyUnread && n.sourceRefs?.length) {
     // An overnight delay gives the owner time to act even if the run already checked before sending.
     const { checkedBeforeSend } = await import("../../loops/chat/awareness.ts");
-    handled = (deferred || !checkedBeforeSend(app, n.runId)) && await ownerAlreadyHandled(app, n).catch(() => false);
+    handled = (deferred || !checkedBeforeSend(app, n.runId)) && (n.personal ? memberReplied(app, n) : await ownerAlreadyHandled(app, n).catch(() => false));
   }
   if (handled) {
     markQuiet(app, n.id, QUIET_HANDLED);
@@ -111,6 +113,12 @@ export async function ownerAlreadyHandled(app: App, n: NotificationLike, signals
     if (h.messageId && (await ownerReacted(app, h.messageId))) return true;
   }
   return false;
+}
+
+/** A member's own notice: they have answered there since the message, or since the assistant found out about it. What they have read is not known here. */
+function memberReplied(app: App, n: Notification) {
+  return mentionSettings(app, n.userId).skipWhen.replied && (n.sourceRefs ?? []).flatMap((r) => refChatLines(app, r))
+    .some((h) => wroteSince(app, n.userId, n.agentInitiated ? { ...h, atMs: Date.parse(n.at) } : h));
 }
 
 /** The chat id behind a src: chat reference, when it resolves. */

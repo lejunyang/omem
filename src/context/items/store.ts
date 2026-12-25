@@ -17,6 +17,8 @@ export const ITEM_KINDS = ["todo", "waiting", "reminder", "watch", "decision", "
 /** Where a line stands (items/lines.ts submitLineState): one sentence as of today, the people and what each does, the last weeks. */
 export type LineNow = {
   text: string; people: { name: string; openId?: string; role: string }[]; weeks: { label: string; text: string }[]; at: string; runId: string | null;
+  /** 从这时起没有变化，没有重新整理（listen-assist.ts）；又有变化时去掉。 */
+  quietSince?: string;
   /** The closing summary written once the line ended (items/lifecycle.ts): what shipped, key decisions, the numbers after launch, what is left. */
   summary?: string; summaryAt?: string;
 };

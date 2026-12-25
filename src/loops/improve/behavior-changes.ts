@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { commitLibrary, git } from "../../core/git.ts";
-import { notify } from "../../kernel/asks/notify.ts";
+import { notify, notifyRecurring } from "../../kernel/asks/notify.ts";
 import { OWNER } from "../../core/users.ts";
 import { conversationUserMessages } from "../../kernel/identity/context-ownership.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
@@ -633,6 +633,9 @@ export function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | 
     // Back to where it started: nothing left to tell. A notice still waiting is dropped; one already sent closes.
     if (prior) cancelAsk(app, prior.id, "后来又改回了原样");
     if (notice) run(app.db, "delete from notifications where id=? and json_extract(context,'$.held')=1", notice.id);
+    // One already told, taken back while the owner was not there: the closed card alone would go unnoticed.
+    if (prior && notice && !notice.held && !present) notifyRecurring(app, `change-back:${key}`, { userId, title: `${label[target.kind]}「${oneline(name, 30)}」的改动撤回了`,
+      body: `${sourceOf(app, runId)}把它改回了原样，之前告诉过你的那次改动不再生效。`, link: `#/ui/${prior.id}`, runId, urgency: "later", plain: true }, { hours: 24 });
     return;
   }
   const effect = said(words.change_effect, 600), reason = oneline(redact(words.change_reason ?? ""), 300);

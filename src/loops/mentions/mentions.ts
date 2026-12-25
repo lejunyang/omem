@@ -1,6 +1,10 @@
 import type { App, AppEvent } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
-import { hostAccount, requireHostRun } from "../../kernel/identity/space-jobs.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { isOwner } from "../../kernel/identity/permissions.ts";
+import { mentionSettings } from "../../kernel/runs/mention-settings.ts";
+import { accountProblem } from "../../context/items/members/member-routine.ts";
+import { turnSpaceFor } from "../../core/users.ts";
 import { runUser } from "../../kernel/identity/run-subjects.ts";
 import { chatMessagesOf, notify } from "../../kernel/asks/notify.ts";
 import { now, truncate } from "../../core/util.ts";
@@ -11,12 +15,13 @@ import { quietReason } from "../chat/quiet.ts";
 import { larkBy } from "../../kernel/runs/run-trigger.ts";
 import { rulesJudging } from "../rules/store.ts";
 import { sharedLadder, noteLadderHeld } from "../../kernel/runs/ladder.ts";
-import { HANDLERS, messageClaims, noteVerdict, noteYield, singleReply, type Verdict } from "../../kernel/runs/handling.ts";
+import { HANDLERS, messageClaims, singleReply, type Verdict } from "../../kernel/runs/handling.ts";
 import { handledKey, mentionChannel, mentionChannels, type MentionChannel, type MentionChat, type MentionInfo, type MentionMessage, type Replied } from "./channel.ts";
 import { triage, triageMaterial, triageSummary, triageText, type Triage, type TriageInput, reminderPoint } from "./triage.ts";
 import { noteAsk, noteOwnerAnswered, ownerAnswered, settleSamples } from "./reply-learn.ts";
 import { afterPreempted } from "./reply-ladder.ts";
 import { mentionTitle, ownerText, pointText } from "./wording.ts";
+import { ledger, mentionStop, requireMentionRun } from "./subject.ts";
 import { RULE_WAIT_MS, AHEAD_WAIT_MS, INGEST_WAIT_MS, FOLLOW_WAIT_MS, HANDED_MS, type MentionWait, type MentionRunInput, type Found, type PickedMessage, spend, capNote, stillThere, laterUrgency, shortReminder, recentHandling, foundLine, replyMode, mentionInfo, messageLines, startHandling, type MentionResult, cardLinks, mentionReplyClaims } from "./handling.ts";
 
 export { mentionDeniedTools, type MentionRunInput, type Found, type PickedMessage, mentionUsage, replyMode, mentionInfo, startHandling, mentionTools, type MentionResult, submitMentionResult, notifyAsResult, continueProblem, continueDecided, cardLinks, mentionOf, replyToAsker } from "./handling.ts";
@@ -27,7 +32,7 @@ export { mentionCutoff };
 // The card a handling's decision is put on: its answer handler is registered when the service starts, for cards left from before a restart.
 import "./decide.ts";
 
-const laneOf = (chatId: string, topicId: string | null) => `mention:${chatId}#${topicId ?? ""}`;
+const laneOf = (app: App, userId: string, chatId: string, topicId: string | null) => `mention:${isOwner(app, userId) ? "" : `${userId}:`}${chatId}#${topicId ?? ""}`;
 
 /**
  * Messages the rules were handed too, in this process (by `<channel>:<message>`): the channel's usual
@@ -46,13 +51,15 @@ function noteWithRules(channel: MentionChannel, ids: string[]) {
  * (their lines are what the run cites). Each message once; one waiting run per chat topic.
  * `ahead`: found by a path the rules do not get; the channel's read of the chat itself will call this
  * again with them, and hand them to the rules — the run waits for that (a few minutes at most).
+ * `userId`: whom they look for. A member's come from what the bot heard or their own capture, never `ahead`
+ * or `found`; `botless`: only their own capture saw them, so the bot cannot answer there.
  */
-export function queueMentions(app: App, channel: MentionChannel, chat: MentionChat, messages: PickedMessage[], opts: { ahead?: boolean; found?: Found } = {}) {
+export function queueMentions(app: App, userId: string, channel: MentionChannel, chat: MentionChat, messages: PickedMessage[], opts: { ahead?: boolean; found?: Found; botless?: boolean } = {}) {
   if (!moduleEnabled("mentions")) return null;
   const cutoff = mentionCutoff(app);
   if (cutoff) messages = messages.filter(m => m.atMs >= cutoff);
-  const cfg = app.config.mentions;
-  if (!opts.ahead && messages.length) {
+  const cfg = mentionSettings(app, userId);
+  if (!opts.ahead && messages.length && isOwner(app, userId)) {
     const ids = messages.map((m) => m.id);
     noteWithRules(channel, ids);
     if (!opts.found) {
@@ -61,17 +68,15 @@ export function queueMentions(app: App, channel: MentionChannel, chat: MentionCh
     }
   }
   if (!cfg.enabled || (chat.kind === "p2p" && !cfg.p2p)) return null;
-  // This inbox listens on the installation's channel. The trigger records who sent the message.
-  const { userId } = hostAccount(app);
   if (opts.found) for (const m of messages) messageClaims(app, { channel: channel.id, messageId: m.id, userId, entry: "mention" }).offerMention();
-  const picked = messages.filter((m) => run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values(?,?,?,?)", handledKey(channel), m.id, chat.id, now()).changes > 0);
+  const picked = messages.filter((m) => run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values(?,?,?,?)", handledKey(app, channel, userId), m.id, chat.id, now()).changes > 0);
   let last = null;
   // One run per topic: a private chat, or a group's main stream, is one topic of its own.
   const byTopic = new Map<string, PickedMessage[]>();
   for (const m of picked) byTopic.set(m.topicId ?? "", [...(byTopic.get(m.topicId ?? "") ?? []), m]);
   for (const [topic, msgs] of byTopic) {
     const topicId = topic || null;
-    const lane = laneOf(chat.id, topicId);
+    const lane = laneOf(app, userId, chat.id, topicId);
     const ids = msgs.map((m) => m.id);
     const latest = Math.max(...msgs.map((m) => m.atMs));
     const startAt = Math.max(Date.now() + 1_000, latest + cfg.delayMinutes * 60_000);
@@ -82,7 +87,7 @@ export function queueMentions(app: App, channel: MentionChannel, chat: MentionCh
       const due = input.wait?.kind === "claim" && one<{ not_before: string }>(app.db, "select not_before from runs where id=?", waiting.id)!.not_before;
       updateQueuedRun(app, waiting.id, {
         ...(due && startAt < Date.parse(due) ? { notBefore: new Date(startAt).toISOString() } : {}),
-        input: { ...input, messageIds: [...new Set([...input.messageIds, ...ids])], ...(opts.ahead ? { ahead: true } : {}), ...(opts.found && !input.found ? { found: opts.found } : {}) },
+        input: { ...input, messageIds: [...new Set([...input.messageIds, ...ids])], ...(input.botless && !opts.botless ? { botless: false } : {}), ...(opts.ahead ? { ahead: true } : {}), ...(opts.found && !input.found ? { found: opts.found } : {}) },
       });
       last = getRun(app, waiting.id);
       continue;
@@ -91,12 +96,13 @@ export function queueMentions(app: App, channel: MentionChannel, chat: MentionCh
     last = createRun(app, {
       kind: "mention",
       userId,
-      spaceId: channel.spaceOf(app, chat.id, ids[0]),
+      // The chat may be filed where a member cannot read; the run then works in their own space.
+      spaceId: turnSpaceFor(app, userId, channel.spaceOf(app, chat.id, ids[0])),
       lane,
       notBefore: new Date(startAt).toISOString(),
       title: chat.kind === "p2p" ? `${who} 私聊找你` : `${who} 在「${chat.name}」找你`,
-      trigger: { via: "mention", by: larkBy(channel.messages(app, [ids[0]])[0]?.senderId, who), where: chat.kind === "p2p" ? "私聊" : chat.name },
-      input: { channel: channel.id, chatId: chat.id, chatName: chat.name, chatKind: chat.kind, topicId, messageIds: ids, ...(opts.ahead ? { ahead: true } : {}), ...(opts.found ? { found: opts.found } : {}) } satisfies MentionRunInput,
+      trigger: { via: "mention", by: larkBy(channel.messages(app, userId, [ids[0]])[0]?.senderId, who), where: chat.kind === "p2p" ? "私聊" : chat.name },
+      input: { channel: channel.id, chatId: chat.id, chatName: chat.name, chatKind: chat.kind, topicId, messageIds: ids, ...(opts.ahead ? { ahead: true } : {}), ...(opts.found ? { found: opts.found } : {}), ...(opts.botless ? { botless: true } : {}) } satisfies MentionRunInput,
     });
   }
   return last;
@@ -116,13 +122,14 @@ export function queueMentions(app: App, channel: MentionChannel, chat: MentionCh
  * to refuse, as it does for items: agents/tools.ts notOwnersBusiness.)
  */
 export async function handFound(app: App, f: { refs: string[]; what: string; itemId?: string; by: string }): Promise<{ run: string } | { already: string } | null> {
-  const cfg = app.config.mentions;
-  if (!mentionsEnabled(app)) return null;
+  const { userId } = hostAccount(app);
+  const cfg = mentionSettings(app, userId);
+  if (!mentionsEnabled(app, userId)) return null;
   const cutoff = mentionCutoff(app);
   const ids = chatMessagesOf(app, f.refs);
   if (!ids.length) return null;
   for (const channel of mentionChannels()) {
-    const stored = channel.messages(app, ids).filter(m => m.atMs >= cutoff);
+    const stored = channel.messages(app, userId, ids).filter(m => m.atMs >= cutoff);
     const newest = stored.at(-1);
     const chat = newest && channel.chatOf?.(app, newest.id);
     if (!newest || !chat) continue;
@@ -130,9 +137,9 @@ export async function handFound(app: App, f: { refs: string[]; what: string; ite
     // Only the messages of that chat.
     const mine = stored.filter((m) => channel.chatOf?.(app, m.id)?.id === chat.id);
     const picked = mine.map((m) => ({ id: m.id, topicId: m.topicId, sender: m.sender, atMs: m.atMs }));
-    const before = new Set(picked.filter((m) => one(app.db, "select 1 from handled_messages where channel = ? and message_id = ?", handledKey(channel), m.id)).map((m) => m.id));
+    const before = new Set(picked.filter((m) => one(app.db, "select 1 from handled_messages where channel = ? and message_id = ?", handledKey(app, channel, userId), m.id)).map((m) => m.id));
     if (before.size === picked.length) return { already: `这几条消息“有人找你”已经在处理（${chat.kind === "p2p" ? "私聊" : `「${chat.name}」`}）` };
-    const r = queueMentions(app, channel, chat, picked, { found: { what: truncate(f.what.trim(), 200), ...(f.itemId ? { itemId: f.itemId } : {}), by: f.by } });
+    const r = queueMentions(app, userId, channel, chat, picked, { found: { what: truncate(f.what.trim(), 200), ...(f.itemId ? { itemId: f.itemId } : {}), by: f.by } });
     return r ? { run: r.id } : { already: "这几条消息“有人找你”已经在处理" };
   }
   return null;
@@ -145,18 +152,18 @@ export async function handFound(app: App, f: { refs: string[]; what: string; ite
  * step aside for that rule again. The free checks still apply — read or answered meanwhile, it ends.
  */
 export function queueReturned(app: App, channel: MentionChannel, chat: Pick<MentionRunInput, "chatId" | "chatName" | "chatKind" | "topicId">, ids: string[], returned: { rule: string; why: string }) {
-  if (!mentionsEnabled(app)) return null;
-  const cutoff = mentionCutoff(app);
-  const found = channel.messages(app, ids).filter(m => m.atMs >= cutoff);
-  if (!found.length) return null;
   const { userId } = hostAccount(app);
+  if (!mentionsEnabled(app, userId)) return null;
+  const cutoff = mentionCutoff(app);
+  const found = channel.messages(app, userId, ids).filter(m => m.atMs >= cutoff);
+  if (!found.length) return null;
   for (const m of found) claimsFor(app, userId, channel, chat.chatId, m).offerMention();
   const who = [...new Set(found.map((m) => m.sender))].join("、");
   return createRun(app, {
     kind: "mention",
     userId,
     spaceId: channel.spaceOf(app, chat.chatId, found[0].id),
-    lane: laneOf(chat.chatId, chat.topicId),
+    lane: laneOf(app, userId, chat.chatId, chat.topicId),
     title: truncate(`${chat.chatKind === "p2p" ? `${who} 私聊找你` : `${who} 在「${chat.chatName}」找你`}（规则没处理完，交回这里）`, 80),
     trigger: { via: "mention", by: larkBy(found[0].senderId, who), where: chat.chatKind === "p2p" ? "私聊" : chat.chatName },
     input: { channel: channel.id, chatId: chat.chatId, chatName: chat.chatName, chatKind: chat.chatKind, topicId: chat.topicId, messageIds: found.map((m) => m.id), returned } satisfies MentionRunInput,
@@ -267,10 +274,10 @@ registerRequeueHook((app) => {
  */
 function holdReminder(app: App, from: RunContext["run"], input: MentionRunInput, open: MentionMessage[], summary: string, what: string) {
   const minutes = app.config.notify.firstNudgeDelayMinutes;
-  const { userId } = requireHostRun(app, from.id);
+  const { userId } = requireMentionRun(app, from.id);
   return createRun(app, {
     kind: "mention", userId, spaceId: from.spaceId, parentId: from.id,
-    lane: `${laneOf(input.chatId, input.topicId)}#nudge`,
+    lane: `${laneOf(app, userId, input.chatId, input.topicId)}#nudge`,
     notBefore: new Date(Date.now() + minutes * 60_000).toISOString(),
     title: `${from.title} · ${minutes} 分钟后还没回再提醒`,
     input: { channel: input.channel, chatId: input.chatId, chatName: input.chatName, chatKind: input.chatKind, topicId: input.topicId, messageIds: open.map((m) => m.id), nudge: { what, summary } } satisfies MentionRunInput,
@@ -282,11 +289,11 @@ async function nudgeIfUnanswered(app: App, userId: string, channel: MentionChann
   const open: MentionMessage[] = [];
   for (const m of stored) {
     const claims = claimsFor(app, userId, channel, input.chatId, m);
-    if (channel.takenElsewhere(app, input.chatId, m) || (!claims.lease && claims.toldOwner)) continue;
-    if (await channel.ownerSeen(app, m, app.config.mentions.skipWhen)) continue;
+    if (channel.takenElsewhere(app, userId, input.chatId, m) || (isOwner(app, userId) && !claims.lease && claims.toldOwner)) continue;
+    if (await channel.ownerSeen(app, userId, m, mentionSettings(app, userId).skipWhen)) continue;
     open.push(m);
   }
-  if (open.length) await stillThere(app, channel, open);
+  if (open.length) await stillThere(app, userId, channel, open);
   if (!open.length) return { quiet: true, summary: "你已经回了、表了态，或者别的处理接手了，不再提醒" };
   const minutes = app.config.notify.firstNudgeDelayMinutes;
   shortReminder(app, input, open, runId, { what: input.nudge!.what, note: `过了 ${minutes} 分钟你还没回` });
@@ -295,10 +302,17 @@ async function nudgeIfUnanswered(app: App, userId: string, channel: MentionChann
 
 export async function runMention(ctx: RunContext) {
   const { app } = ctx;
-  const { userId } = requireHostRun(app, ctx.run.id);
+  // A member turned it off or left the chat since it was queued: nothing is read or sent.
+  const stopped = mentionStop(app, ctx.run.id);
+  if (stopped) return { quiet: true, summary: `${stopped}，不再处理` };
+  const { userId } = requireMentionRun(app, ctx.run.id);
+  // The rules, and what has told the owner already, are the owner's: they say nothing about a member's side.
+  const host = isOwner(app, userId);
+  const settings = mentionSettings(app, userId);
+  const { yielded, verdict: noteStage } = ledger(app, userId);
   let input = ctx.run.input as MentionRunInput;
   const channel = mentionChannel(input.channel);
-  let stored = channel.messages(app, input.messageIds);
+  let stored = channel.messages(app, userId, input.messageIds);
   const ingestBy = input.ingestBy ?? now();
   // Older queued retries have only the first look's timestamp.
   const started = input.waitStartedAt ?? (input.ingestBy ? Date.parse(input.ingestBy) : undefined);
@@ -338,7 +352,7 @@ export async function runMention(ctx: RunContext) {
     const keys = stored.map((m) => `${channel.id}:${m.id}`).filter((key) => !withRules.has(key));
     if (keys.length) later({ kind: "ahead", keys }, "等群里读到这几条消息，交给规则");
   }
-  if (!returned && canWait(RULE_WAIT_MS)) {
+  if (host && !returned && canWait(RULE_WAIT_MS)) {
     const keys = stored.map((m) => channel.ruleKey(m.id)).filter(rulesJudging);
     if (keys.length) later({ kind: "rules", keys }, "规则还在判断这几条消息");
   }
@@ -357,32 +371,32 @@ export async function runMention(ctx: RunContext) {
     if (lease && claims.blocked) {
       const to = HANDLERS[lease.actor];
       taken.push(`${to}已经接手`);
-      noteYield(app, { event: m.id, actor: "mention", to, reason: "分发时已认领", runId: ctx.run.id });
+      yielded({ event: m.id, actor: "mention", to, reason: "分发时已认领", runId: ctx.run.id });
       continue;
     }
-    const rule = returned ? null : ruleOn(claims);
+    const rule = returned || !host ? null : ruleOn(claims);
     if (rule) {
       taken.push(`规则「${rule.rule}」${rule.waiting ? "在等着处理" : "处理了"}`);
-      noteYield(app, { event: m.id, actor: "mention", to: `规则「${rule.rule}」`, reason: rule.waiting ? "规则在等着处理这条消息" : "规则处理了这条消息", runId: ctx.run.id });
+      yielded({ event: m.id, actor: "mention", to: `规则「${rule.rule}」`, reason: rule.waiting ? "规则在等着处理这条消息" : "规则处理了这条消息", runId: ctx.run.id });
       continue;
     }
-    if (!lease && channel.takenElsewhere(app, input.chatId, m)) {
+    if (!lease && channel.takenElsewhere(app, userId, input.chatId, m)) {
       // Who: the path before this one that took it (core/handling.ts REPLY_ORDER), or the 关注 replying in this chat.
       const holder = claims.yieldTo;
-      noteYield(app, { event: m.id, actor: "mention", to: holder?.label ?? "这个群的关注", reason: holder ? `${holder.label}已经接手` : "这个群的关注在管这里的回复", runId: ctx.run.id });
+      yielded({ event: m.id, actor: "mention", to: holder?.label ?? "这个群的关注", reason: holder ? `${holder.label}已经接手` : "这个群的关注在管这里的回复", runId: ctx.run.id });
       continue;
     }
-    const told = !lease && claims.toldOwner;
+    const told = host && !lease && claims.toldOwner;
     if (told) {
       taken.push(`${told.label}${told.decision === "replied" ? "已经在群里答了" : "已经告诉你了"}`);
-      noteYield(app, { event: m.id, actor: "mention", to: told.label, reason: `${told.label}已经接手`, runId: ctx.run.id });
+      yielded({ event: m.id, actor: "mention", to: told.label, reason: `${told.label}已经接手`, runId: ctx.run.id });
       continue;
     }
-    if (await channel.ownerSeen(app, m, app.config.mentions.skipWhen)) continue;
+    if (await channel.ownerSeen(app, userId, m, settings.skipWhen)) continue;
     open.push(m);
   }
   // Recalled meanwhile (sent by mistake, taken back): nothing is left to answer, and nothing to tell.
-  const recalled = open.length ? await stillThere(app, channel, open) : 0;
+  const recalled = open.length ? await stillThere(app, userId, channel, open) : 0;
   // The ingest run on these lines first: its items are what the triage and the handler see, not duplicates.
   if (open.length && canWait(INGEST_WAIT_MS)) {
     const sources = [...new Set(open.map((m) => m.sourceId).filter((s): s is string => !!s))];
@@ -390,12 +404,12 @@ export async function runMention(ctx: RunContext) {
   }
   // Sample once, after waiting, so it includes messages merged into the queued run.
   settleSamples(app);
-  noteAsk(app, ctx.run.id, channel, input, open.length ? open : stored.filter((m) => !claimsOf(m).blocked && !ruleOn(claimsOf(m))));
+  noteAsk(app, userId, ctx.run.id, channel, input, open.length ? open : stored.filter((m) => !claimsOf(m).blocked && !(host && ruleOn(claimsOf(m)))));
   if (!open.length && recalled) return { quiet: true, summary: "对方已经撤回了消息，不用提醒" };
   if (!open.length) return { quiet: true, summary: taken.length ? `${[...new Set(taken)].join("；")}，这里不再处理` : "本人已经看过或回复了，或者已经有别的处理者在管，不用提醒" };
   if (input.triagedBy && open.length !== input.messageIds.length) return { quiet: true, summary: "已有消息交给了别的处理者，原来的合并提醒不再发送" };
   // The same person in the same topic, a handling still around: the new messages go to it, no new triage.
-  const earlier = recentHandling(app, input, [...new Set(open.map((m) => m.senderId).filter((s): s is string => !!s))]);
+  const earlier = recentHandling(app, userId, input, [...new Set(open.map((m) => m.senderId).filter((s): s is string => !!s))]);
   if (earlier) {
     const prev = getRun(app, earlier.id);
     if (earlier.status === "queued") {
@@ -409,11 +423,11 @@ export async function runMention(ctx: RunContext) {
     const r = startHandling(app, channel, ctx.run, input, open, { action: "handle", what: m.what, handler: String(prev.input.spec ?? "assistant"), urgency: m.urgency, canProgress: m.reply === "auto", reason: `接着 ${earlier.id}`, by: "设置" }, earlier.id);
     return { summary: "同一个人在同一话题又发了消息，交给接着处理的那次运行（在下面的“后续任务”里）", handleRun: r.id };
   }
-  if (!input.triagedBy && !spend(app, "triage")) {
+  if (!input.triagedBy && !spend(app, userId, "triage")) {
     noteLadderHeld(app, userId, "triage");
-    shortReminder(app, input, open, ctx.run.id, { note: capNote(app, "triage", true) });
-    for (const m of open) noteVerdict(app, { event: m.id, actor: "mention", stage: "triage", verdict: "notify", runId: ctx.run.id });
-    return { summary: capNote(app, "triage", false) };
+    shortReminder(app, input, open, ctx.run.id, { note: capNote(app, userId, "triage", true) });
+    for (const m of open) noteStage({ event: m.id, actor: "mention", stage: "triage", verdict: "notify", runId: ctx.run.id });
+    return { summary: capNote(app, userId, "triage", false) };
   }
   let t: Triage, material: Record<string, string>;
   if (input.triagedBy) {
@@ -421,14 +435,14 @@ export async function runMention(ctx: RunContext) {
     setRunOutput(app, ctx.run.id, { triage: t, material });
   } else {
     const tInput: TriageInput = { chatId: input.chatId, chatName: input.chatName, chatKind: input.chatKind, topicId: input.topicId, spaceId: ctx.run.spaceId ?? channel.spaceOf(app, input.chatId, open[0].id), messages: open };
-    material = await triageMaterial(app, channel, tInput, ctx.run.id);
+    material = await triageMaterial(app, userId, channel, tInput, ctx.run.id);
     // Handed over by 整理 (handFound): nobody may have @-ed the owner; what it read the owner is wanted for is part of the case.
     if (input.found) material["整理读到的（这些消息没有点名本人时，是整理判断要本人做或定的事）"] = foundLine(app, input.found);
-    t = await triage(app, material, { needProgress: replyMode(app, channel, input.chatKind) === "auto", signal: ctx.signal, ref: ctx.run.id, chatId: input.chatId });
+    t = await triage(app, userId, material, { needProgress: replyMode(app, userId, channel, input) === "auto", signal: ctx.signal, ref: ctx.run.id, chatId: input.chatId });
     ctx.event("status", { text: triageText(t), triage: t });
     setRunOutput(app, ctx.run.id, { triage: t, material });
     const verdict = t.unsure ? null : ({ ignore: "quiet", notify: "notify", handle: "escalate" } as const)[t.action];
-    for (const m of open) noteVerdict(app, { event: m.id, actor: "mention", stage: "triage", verdict, runId: ctx.run.id });
+    for (const m of open) noteStage({ event: m.id, actor: "mention", stage: "triage", verdict, runId: ctx.run.id });
   }
   const claims = mentionReplyClaims(app, userId, channel.id, open.map(m => m.id));
   if (claims.blocked) {
@@ -438,7 +452,7 @@ export async function runMention(ctx: RunContext) {
       if (input.triagedBy) later(wait, "等认领这几条消息的入口处理完");
       // 分诊已经做过，放在原来的延后提醒里等，后来的消息仍能单独分诊。
       createRun(app, { kind: "mention", userId, parentId: ctx.run.id, spaceId: ctx.run.spaceId, title: ctx.run.title,
-        lane: `${laneOf(input.chatId, input.topicId)}#nudge`, notBefore: new Date(wait.until).toISOString(),
+        lane: `${laneOf(app, userId, input.chatId, input.topicId)}#nudge`, notBefore: new Date(wait.until).toISOString(),
         input: { ...input, messageIds, wait, ingestBy, triagedBy: ctx.run.id } satisfies MentionRunInput });
     }
     return { quiet: true, summary: triageSummary(t, "分诊期间别的入口接手了。"), triage: t };
@@ -448,11 +462,11 @@ export async function runMention(ctx: RunContext) {
     return { quiet: true, summary: triageSummary(t), triage: t };
   }
   const shared = sharedLadder(app, userId);
-  const quick = !!app.config.mentions.firstLook;
+  const quick = !!settings.firstLook;
   if (t.action === "notify" && !(shared && quick)) {
     // What is wanted of the owner, in a sentence (a decision model picks, it does not write). Nothing
     // wanted of them, or a reminder the judge would rather have dropped: not a ping, the day's summary.
-    const point = shared || t.what ? null : await reminderPoint(app, material, ctx.signal);
+    const point = shared || t.what ? null : await reminderPoint(app, userId, material, ctx.signal);
     const told = { ...t, what: pointText(shared ? open.at(-1)!.text : t.what || point?.what, 60) };
     const later = t.urgency !== "urgent" && (!!t.unsure || !!point?.none);
     if (shared || point) setRunOutput(app, ctx.run.id, { triage: told });
@@ -464,15 +478,21 @@ export async function runMention(ctx: RunContext) {
     return { summary: triageSummary(told, later ? `没有要你现在做的事，不单独推送：${app.config.notify.laterTimes.length ? "放进当天的汇总" : "只留在网页的通知里"}。` : "已发简短提醒。"), triage: told };
   }
   // A rule may have taken these while the triage was judging (the rule fires on the same message): it goes first.
-  const late = returned ? null : open.map((m) => ruleOn(claimsOf(m))).find(Boolean);
+  const late = returned || !host ? null : open.map((m) => ruleOn(claimsOf(m))).find(Boolean);
   if (late) return { quiet: true, summary: triageSummary(t, `分诊期间规则「${late.rule}」${late.waiting ? "接下了" : "处理了"}，这里不再处理。`), triage: t };
+  // No AI of theirs can take it now: they are told what was asked, and nothing is looked into.
+  const problem = accountProblem(app, userId);
+  if (problem) {
+    shortReminder(app, input, open, ctx.run.id, { note: `现在没有能替你查的 AI（${problem}），只发简短提醒`, what: t.what, urgency: t.urgency });
+    return { summary: triageSummary(t, `没有交出去：${problem}。`), triage: t };
+  }
   // 共用阶梯的快看在预查之后扣份额。转交深查只再扣深查总数。
-  const allowed = shared && quick ? true : spend(app, "handle", shared ? { userId, kind: "deep" } : undefined);
+  const allowed = shared && quick ? true : spend(app, userId, "handle", shared ? "deep" : undefined);
   if (allowed !== true) {
-    const note = allowed === "total" ? "今天的深查次数已到上限，只发简短提醒" : capNote(app, "handle", true);
+    const note = allowed === "total" ? "今天的深查次数已到上限，只发简短提醒" : capNote(app, userId, "handle", true);
     shortReminder(app, input, open, ctx.run.id, { note, what: t.what, urgency: t.urgency });
-    for (const m of open) noteVerdict(app, { event: m.id, actor: "mention", stage: "handle", verdict: "notify", runId: ctx.run.id });
-    return { summary: triageSummary(t, `没有交出去：${allowed === "total" ? note : capNote(app, "handle", false)}。`), triage: t };
+    for (const m of open) noteStage({ event: m.id, actor: "mention", stage: "handle", verdict: "notify", runId: ctx.run.id });
+    return { summary: triageSummary(t, `没有交出去：${allowed === "total" ? note : capNote(app, userId, "handle", false)}。`), triage: t };
   }
   // 帮你回复 on: the fast first look tries first, and hands on to the same handling only what it cannot answer.
   if (quick) {
@@ -483,10 +503,11 @@ export async function runMention(ctx: RunContext) {
   return { summary: triageSummary(t, `已交给${t.handler === "assistant" ? "主助手" : t.handler}：它查了什么、结论是什么，看下面“后续任务”里的那次运行。`), triage: t, handleRun: r.id };
 }
 
-/** The rule that took one of a handling's messages since it was queued (rules come first, whenever they come). */
+/** The rule that took one of a handling's messages since it was queued (rules come first, whenever they come); a member's side has none. */
 export function ruleTook(app: App, userId: string, m: Pick<MentionInfo, "channel" | "chatId" | "messageIds">) {
+  if (!isOwner(app, userId)) return null;
   const channel = mentionChannel(m.channel);
-  for (const x of channel.messages(app, m.messageIds)) {
+  for (const x of channel.messages(app, userId, m.messageIds)) {
     const rule = ruleOn(claimsFor(app, userId, channel, m.chatId, x));
     if (rule) return rule;
   }
@@ -502,15 +523,18 @@ export function ruleTook(app: App, userId: string, m: Pick<MentionInfo, "channel
  */
 export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContext) => Promise<Record<string, unknown>>) {
   const { app } = ctx;
-  const { userId } = requireHostRun(app, ctx.run.id);
+  const stopped = mentionStop(app, ctx.run.id);
+  if (stopped) return { quiet: true, summary: `${stopped}，没有再查` };
+  const { userId } = requireMentionRun(app, ctx.run.id);
+  const { yielded: noteYield, verdict: noteVerdict } = ledger(app, userId);
   const m = ctx.run.input.mention as MentionInfo;
   const channel = mentionChannel(m.channel);
-  const minutes = app.config.mentions.timeoutMinutes;
+  const minutes = mentionSettings(app, userId).timeoutMinutes;
   const timeout = AbortSignal.timeout(minutes * 60_000);
   const notified = () => !!one(app.db, "select 1 from notifications where json_extract(context, '$.runId') = ?", ctx.run.id);
-  const found = () => channel.messages(app, m.messageIds);
+  const found = () => channel.messages(app, userId, m.messageIds);
   const record = (verdict: Verdict) => {
-    for (const event of m.messageIds) noteVerdict(app, { event, actor: "mention", stage: "handle", verdict, runId: ctx.run.id });
+    for (const event of m.messageIds) noteVerdict({ event, actor: "mention", stage: "handle", verdict, runId: ctx.run.id });
   };
   // A choice or a request to investigate on the card is the owner's own, with a new result about the same messages.
   const requested = !!(ctx.run.input.decided || ctx.run.input.firstLookRequested);
@@ -519,12 +543,12 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
   // Its own (the owner's choice), or handed back by a rule whose run did not finish (rule-return.ts): it does not step aside for a rule.
   const own = requested || !!ctx.run.input.afterRule;
   const yielded = (rule: { rule: string; waiting: boolean }, when: string) => {
-    for (const id of m.messageIds) noteYield(app, { event: id, actor: "mention", to: `规则「${rule.rule}」`, reason: `${when}规则${rule.waiting ? "接下了" : "处理了"}这条消息`, runId: ctx.run.id });
+    for (const id of m.messageIds) noteYield({ event: id, actor: "mention", to: `规则「${rule.rule}」`, reason: `${when}规则${rule.waiting ? "接下了" : "处理了"}这条消息`, runId: ctx.run.id });
     ctx.event("status", { text: `${when}规则「${rule.rule}」${rule.waiting ? "接下了" : "处理了"}这条消息，这里不再提醒` });
   };
   // Every message it was asked about was recalled before it started: nothing to look into.
   const asked = found();
-  if (asked.length && await stillThere(app, channel, asked) && !asked.length) return { quiet: true, summary: "对方已经撤回了消息，没有再查" };
+  if (asked.length && await stillThere(app, userId, channel, asked) && !asked.length) return { quiet: true, summary: "对方已经撤回了消息，没有再查" };
   // A rule took the messages between the triage and now (the rules were handed them later): it handles them.
   const before = own ? null : ruleTook(app, userId, m);
   if (before) {
@@ -545,6 +569,12 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
     };
     const replied = output.mentionReply as Partial<Replied> | undefined;
     const sent = replied?.via && replied.ok !== false;
+    // A member turned it off or left while this looked into it: nothing of it reaches them, or the asker.
+    const off = mentionStop(app, ctx.run.id);
+    if (off) {
+      drop(off);
+      return { ...out, quiet: true };
+    }
     // Nothing for the owner: the draft goes nowhere either.
     if (quietReason(app, ctx.run.id)) {
       drop("这一轮没有要告诉本人的");
@@ -568,10 +598,10 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
     // It told the owner itself (an Agent 档案 with its own notify): the draft comes as its own card.
     if (notified() && draft && channel.reply) {
       // Not when the owner already answered there (the sample says so; nothing to click).
-      const self = ownerAnswered(app, m);
+      const self = ownerAnswered(app, userId, m);
       if (self) {
         noteOwnerAnswered(app, ctx.run.id, self, true);
-        afterPreempted(app, m.channel, m.chatKind);
+        afterPreempted(app, userId, m.channel, m.chatKind);
         drop("本人已经自己回了");
       }
     }
@@ -592,16 +622,16 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
       // The owner answered there themselves while this looked into it: no draft for them to click, and
       // what it found is not a ping — the day's summary, where the send-time check drops what their own
       // words already cover (reply-learn.ts ownerAnswered; the sample says they answered first).
-      const self = !requested && !replied?.via ? ownerAnswered(app, m) : null;
+      const self = !requested && !replied?.via ? ownerAnswered(app, userId, m) : null;
       let rested = "";
       if (self) {
         if (draft) {
           noteOwnerAnswered(app, ctx.run.id, self, true);
-          rested = afterPreempted(app, m.channel, m.chatKind);
+          rested = afterPreempted(app, userId, m.channel, m.chatKind);
         }
         drop("本人已经自己回了");
         ctx.event("status", { text: `你已经在那里自己回了（${truncate(self.text.replace(/\s+/g, " "), 40)}），${text || result?.point ? "查到的放进汇总，不附回复草稿" : "不再提醒"}` });
-        for (const id of m.messageIds) noteYield(app, { event: id, actor: "mention", to: "本人", reason: "本人已经自己回复", runId: ctx.run.id });
+        for (const id of m.messageIds) noteYield({ event: id, actor: "mention", to: "本人", reason: "本人已经自己回复", runId: ctx.run.id });
       }
       if (self && !text && !result?.point) {
         record("quiet");
@@ -625,9 +655,10 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
           ask = decide ? (await import("./decide.ts")).askDecision(app, ctx.run.id, m, { title, body, ...decide, links: await cardLinks(app, ctx.run.id) }) : null;
           notify(app, {
             userId,
-            title, body, sourceRefs: requested ? [] : m.refs, runId: ctx.run.id, link: ask ? `#/ui/${ask.id}` : `#/runs/${ctx.run.id}`,
+            title, body, sourceRefs: requested ? [] : m.refs, runId: ctx.run.id, waited: true, link: ask ? `#/ui/${ask.id}` : `#/runs/${ctx.run.id}`,
             urgency: later ? laterUrgency(app) : m.urgency, agentInitiated: true,
             ...(draft ? { replyDraft: draft } : {}), ...(ask ? { askId: ask.id } : {}),
+            ...(isOwner(app, userId) ? {} : { personal: true }),
           });
         } catch (e) {
           // No reminder, no card to answer it on.
@@ -643,6 +674,7 @@ export async function runMentionHandling(ctx: RunContext, inner: (ctx: RunContex
     if (ctx.signal.aborted && !timeout.aborted) throw e;
     const why = timeout.aborted ? `查背景超过 ${minutes} 分钟` : `查背景失败（${truncate((e as Error).message, 120)}）`;
     // Whatever it notified before failing stands; only the silence is filled.
+    if (mentionStop(app, ctx.run.id)) throw new Error(why);
     if (!notified() && (own || !ruleTook(app, userId, m))) {
       shortReminder(app, m, found(), ctx.run.id, { note: why, what: m.what, urgency: m.urgency });
       record("notify");
@@ -657,8 +689,8 @@ export function isMentionRun(app: App, runId: string | null | undefined) {
 }
 
 /** Lines of these sources handed to this flow lately (the ingest run leaves their notification to it). */
-export function handedToMentions(app: App, sourceIds: string[]): string[] {
-  if (!sourceIds.length || !mentionsEnabled(app)) return [];
+export function handedToMentions(app: App, userId: string, sourceIds: string[]): string[] {
+  if (!sourceIds.length || !mentionsEnabled(app, userId)) return [];
   const since = new Date(Date.now() - HANDED_MS).toISOString();
-  return mentionChannels().flatMap((c) => c.handedLines(app, sourceIds, since));
+  return mentionChannels().flatMap((c) => c.handedLines(app, userId, sourceIds, since));
 }

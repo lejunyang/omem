@@ -18,13 +18,14 @@ import { findReq } from "../../../context/items/work/requirements.ts";
 import { held, itemFlow, itemStages, type ItemFlow } from "../store.ts";
 import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { itemFollowLane } from "../reconcile.ts";
-import { recordChange } from "../../../context/items/changes/changes.ts";
+import { allNoted, recordChange } from "../../../context/items/changes/changes.ts";
 import { changeSchema, saveChangeSteps, settleUnqueuedSteps, stepBrief, stepsOf, stepViews } from "../../../context/items/changes/change-step-store.ts";
 import { checkDueChangeSteps, queueChangeSteps, settleOwnerSteps } from "../takeover.ts";
 import { otherItemForEvidence, reopenForEvidence, withFollowEvidence } from "./evidence.ts";
 import { applyDeadline, decidedDeadline } from "../../../context/items/changes/change-deadline.ts";
 import { syncItemContexts } from "../../intake/listen-items.ts";
 import { extraFollowNote, followLimit } from "./budget.ts";
+import { aimedAt, heldUntil, heldWords, lastHandled, sinceLast } from "./pace.ts";
 import { commitFindings, findingsBrief, findingsMark, ingestWaitMs, newFindings, ownerSaid, type FollowFinding } from "./findings.ts";
 import { parseLineRef, readsOf, wasRead } from "../../../context/sources/findings.ts";
 import { validateItemRefs } from "../../../context/items/work/evidence.ts";
@@ -53,7 +54,7 @@ export function changesBrief(app: App, id: string) {
   return `## 最近的变化\n${recentChanges(app, id).map((c) => `- [${c.type}/${c.status}] ${c.summary}${due(c)} ${c.refs.join(" ")}${c.steps.length ? `\n${stepBrief(c.steps)}` : ""}`).join("\n") || "暂无"}`;
 }
 
-function signal(app: App, id: string, batch: Batch, outcome: string, runId: string | undefined, at: Date, opts: { capped?: true; extra?: true } = {}) {
+function signal(app: App, id: string, batch: Batch, outcome: string, runId: string | undefined, at: Date, opts: { capped?: true; extra?: true; held?: string } = {}) {
   run(app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,'context.batch',?,?,'',?)", at.toISOString(), JSON.stringify({ sources: batch.parts.map(({ lines, seen, ...p }) => p), ...(batch.findings ? { findings: batch.findings.ids.length } : {}), startedAt: batch.startedAt, runId, ...opts }), id, opts.extra ? `${outcome}。${extraFollowNote}` : outcome);
 }
 function batchOutcome(app: App, id: string, runId: string, summary: string) {
@@ -113,11 +114,20 @@ async function patrol(app: App, at: Date) {
     const latest = Math.max(lineLatest, ...findings.map((x) => x.at));
     if (!count && found.through) commitFindings(app, id, f.startedAt, found.through);
     if (!count || count < app.config.flows.follow.maxMessages && at.getTime() - latest < app.config.flows.follow.quietMinutes * 60000) continue;
+    // 刚跟进过的攒到一起看；本人自己说的、点了他名的、临近截止的照常马上看。
+    const last = lastHandled(app, id, "item-follow", [itemFollowLane(id)]), until = heldUntil(app, beforeScreen, last, at);
+    if (last && until && !parts.some((p) => p.lines.some((l) => l.owner))
+      && !aimedAt(app, beforeScreen.userId, [...parts.map((p) => ({ ref: "", sourceId: p.source, from: p.from, to: p.to })), ...findings.flatMap((x) => x.refs)])) {
+      if (!one(app.db, "select 1 from flow_signals where type='context.batch' and item_id=? and json_extract(keys,'$.held')=? limit 1", id, last.id))
+        signal(app, id, { startedAt: f.startedAt, parts: [] }, heldWords(app, last, until), undefined, at, { held: last.id });
+      continue;
+    }
     const batch: Batch = { startedAt: f.startedAt, parts: [...parts, ...together.parts], ...(found.through ? { findings: { ids: findings.map((x) => x.id), refs: [...new Set(findings.flatMap((x) => x.refs))], through: found.through } } : {}) };
     let skip: string | undefined;
+    if (!parts.length && !together.mates.length && findings.every((x) => allNoted(app, id, x.refs))) skip = "这批内容都已经记在这件事上了，没有新东西";
     // 整理 already said the findings are about this item; only lines nobody has read yet are screened first.
     // Lines read for other items too are not screened against this one.
-    if (!findings.length && !together.mates.length) {
+    else if (!findings.length && !together.mates.length) {
       const excerpt = parts.flatMap((p) => p.lines.map((l) => `src:${p.source}#L${l.line} ${l.text.slice(0, 400)}`)).join("\n").slice(0, 10000);
       const requirements = all<{ title: string }>(app.db, `with recursive nodes(id) as (
         select ref from item_materials where item_id=? and kind='req'
@@ -169,8 +179,10 @@ async function followBrief(app: App, item: Item, flow: ItemFlow | null, spaces?:
   const focus = itemFocus(app, item, "explicit", flow);
   const stages = focus.flow ? `## 流程阶段\n${focus.stages.map((s) => `${s.id}：${s.state}`).join("\n")}` : "## 流程\n这件事没有在走的流程（本人关注着它）：stages 不填。";
   const watching = (await import("../../intake/listen-items.ts")).watchingNote(app, focus.line);
+  const last = lastHandled(app, item.id, "item-follow", [itemFollowLane(item.id)]);
   const brief = [await materialsBrief(app, item.id, item.userId, { spaces }), `当前截止时间：${item.dueAt ?? "未定"}`,
-    ...(watching ? [`## 观察期\n${watching}`] : []), stages, changesBrief(app, item.id)].join("\n\n");
+    ...(watching ? [`## 观察期\n${watching}`] : []), stages, changesBrief(app, item.id),
+    ...(last ? [sinceLast(app, item, last, spaces ?? [item.spaceId])] : [])].join("\n\n");
   return { focus, brief };
 }
 

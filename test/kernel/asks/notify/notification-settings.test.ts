@@ -23,7 +23,7 @@ it("owner gets outcome breakdown and source titles; invalid days rejected", asyn
   expect((await request("/api/notifications/outcomes?days=0")).status).toBe(400);
   const saved = await request("/api/notifications/outcomes/ignore", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sourceId: s.id }) });
   expect(saved.status).toBe(200);
-  expect(listIgnoreRules(app)[0].rule).toBe("项目 A 里的消息不用提醒我，点名我或限时的事除外");
+  expect(listIgnoreRules(app, "owner")[0].rule).toBe("项目 A 里的消息不用提醒我，点名我或限时的事除外");
 });
 
 it("ladder reports the union of configured lists once and settings keep them disjoint", async () => {
@@ -61,5 +61,5 @@ it("reaction learning defaults on, persists off, and rules can be read and delet
   const rules = await (await request("/api/notify-ignore-rules")).json();
   expect(rules.rules).toHaveLength(1);
   expect((await request("/api/notify-ignore-rules/delete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: rules.rules[0].id }) })).status).toBe(200);
-  expect(await (await request("/api/notify-ignore-rules")).json()).toEqual({ rules: [] });
+  expect(await (await request("/api/notify-ignore-rules")).json()).toEqual({ rules: [], reminds: [] });
 });

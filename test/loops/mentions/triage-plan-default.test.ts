@@ -19,6 +19,8 @@ beforeEach(() => {
     providers: [{ id: "demo", kind: "typesafe" }], decision: { provider: "demo", model: "first" },
   } }));
   setKey(app.home, "demo", "test-key");
+  // 逐题问的做法；本人在共用阶梯下合成一次问，见 shared-triage.test.ts。
+  app.config.firstLook.ladder = "legacy";
   vi.spyOn(oneshot, "askModel").mockResolvedValue(null);
 });
 afterEach(() => {
@@ -66,7 +68,7 @@ it("沿用角色说明，原题、门槛改判、拿不准的标记和理由逐�
   ] as const) {
     app.config.ai.decision.thresholds!.triage = threshold;
     const calls = fake({ first: answer("ignore", p) });
-    expect(await triage(app, state, { needProgress: true })).toEqual({
+    expect(await triage(app, "owner", state, { needProgress: true })).toEqual({
       ...defaults, action, by: "决策模型", parts: [line], reason: `决策模型（demo · first）：${line}`,
       ...(action === "notify" ? { unsure: true } : {}),
     });
@@ -75,7 +77,7 @@ it("沿用角色说明，原题、门槛改判、拿不准的标记和理由逐�
   saveRoleOverride(app, "mention-triage", roleSourceText("mention-triage") + "\n项目 A 的改期要提醒。");
   expect(instructions()).toContain("项目 A 的改期要提醒。");
   const calls = fake({ first: answer("notify") });
-  expect(await triage(app, state, { needProgress: true })).toEqual({
+  expect(await triage(app, "owner", state, { needProgress: true })).toEqual({
     ...defaults, action: "notify", by: "决策模型", parts: ["做法：简短提醒（把握 0.90）"], reason: "决策模型（demo · first）：做法：简短提醒（把握 0.90）",
   });
   expect(calls).toEqual([request("first")]);
@@ -85,7 +87,7 @@ it("先查时再合问处理者和直接答复，两次请求、理由和分项�
   saveAgentSpec(app, { name: "demo", description: "负责项目 A", prompt: "核对项目 A 的信息。" }, "user");
   const calls = fake({ first: answer("handle") });
   const parts = ["做法：先查再告诉本人（把握 0.90）", "交给：demo（把握 0.90）", "查清后：能直接答复（把握 0.65，不到 0.7，按「要本人定」处理）"];
-  expect(await triage(app, state, { needProgress: true })).toEqual({
+  expect(await triage(app, "owner", state, { needProgress: true })).toEqual({
     ...defaults, action: "handle", handler: "demo", by: "决策模型", parts, reason: `决策模型（demo · first）：${parts.join("；")}`,
   });
   expect(calls).toEqual([request("first"), JSON.stringify({ model: "first", state, questions: {
@@ -97,7 +99,7 @@ it("先查时再合问处理者和直接答复，两次请求、理由和分项�
 });
 
 it("没配置、没给出选择、拒答、限流和冷却按原设置分流", async () => {
-  const judge = () => triage(app, state, { needProgress: false });
+  const judge = () => triage(app, "owner", state, { needProgress: false });
   const fixed = (action: string, reason: string) => ({ ...defaults, action, reason, by: "设置" });
   const cfg = app.config.ai.decision;
   for (const [action, why] of [["notify", "按设置简短提醒"], ["handle", "按设置交给助手"]] as const) {
@@ -179,5 +181,5 @@ it.each([false, true])("按分诊运行标注漏看和多看，迁移前后的�
   });
   run(app.db, "delete from decisions");
   run(app.db, "delete from model_sends");
-  expect(await sample(async ref => (await triage(app, state, { needProgress: false, ref })).action)).toEqual(before);
+  expect(await sample(async ref => (await triage(app, "owner", state, { needProgress: false, ref })).action)).toEqual(before);
 });

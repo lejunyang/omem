@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { extend, extensions, registeredExtensions } from "../../kernel/modules/extension-points.ts";
 import type { Notification } from "../../kernel/asks/notify.ts";
+import { isOwner } from "../../kernel/identity/permissions.ts";
 import type { Decided, DraftPayload, DropEffect, OpenDraft } from "./mention-reply.ts";
 
 /** Same person and topic can continue a handling for this long after it was queued. */
@@ -12,6 +13,10 @@ export const MENTION_FOLLOW_MS = 30 * 60_000;
  * fallbacks — is the same for every channel (mentions.ts, triage.ts); a channel only knows its own
  * messages, who read them, what took them, and how an answer to the asker goes out. Feishu is the
  * one channel (src/adapters/channels/lark/messages/lark-mentions.ts).
+ *
+ * `userId` is whoever was looked for: the owner, or a member who turned 有人找你 on for themselves. What the
+ * comments call “the owner” is that person. A member's side reads only what they may see themselves, and
+ * nothing goes out in their name.
  */
 
 /** A message looking for the owner, as stored (its chat line is its citation). */
@@ -69,36 +74,38 @@ export type MentionChannel = {
   /** How the owner calls it in text (“飞书”). */
   label: string;
   /** The stored messages with their citations, oldest first; ids not stored are left out. */
-  messages(app: App, ids: string[]): MentionMessage[];
+  messages(app: App, userId: string, ids: string[]): MentionMessage[];
+  /** Whether this person is still in the chat (or still collects it themselves). */
+  inChat(app: App, userId: string, chatId: string): boolean;
   /** The space the chat's messages are kept in. */
   spaceOf(app: App, chatId: string, messageId: string): string;
   /** The chat a stored message is in (for what another path found there, mentions.ts handFound); null when unknown. */
   chatOf?(app: App, messageId: string): MentionChat | null;
   /** The owner read the message, reacted to it or answered after it (only the signals `skipWhen` counts). */
-  ownerSeen(app: App, m: MentionMessage, skipWhen?: { read?: boolean; reacted?: boolean; replied?: boolean }): Promise<boolean>;
+  ownerSeen(app: App, userId: string, m: MentionMessage, skipWhen?: { read?: boolean; reacted?: boolean; replied?: boolean }): Promise<boolean>;
   /**
    * Which of these messages are gone by now (recalled or deleted by their sender); a channel that
    * cannot tell leaves it out or returns none. Asked right before the owner would be told.
    */
-  gone?(app: App, messages: MentionMessage[]): Promise<string[]>;
+  gone?(app: App, userId: string, messages: MentionMessage[]): Promise<string[]>;
   /** Something of the channel's own took the message (a watched chat, the bot answering it directly). */
-  takenElsewhere(app: App, chatId: string, m: MentionMessage): boolean;
+  takenElsewhere(app: App, userId: string, chatId: string, m: MentionMessage): boolean;
   /** The key rules know the message by (rule_firings.event_key, rule_handled.key). */
   ruleKey(messageId: string): string;
   /** For the triage: the talk around the messages (same topic, or the chat), a few lines, oldest first. */
-  talkAround(app: App, chatId: string, topicId: string | null, messages: MentionMessage[]): string;
+  talkAround(app: App, userId: string, chatId: string, topicId: string | null, messages: MentionMessage[]): string;
   /** For the triage: who sent it, as far as the channel knows (how often they write, whether one-to-one). */
-  senderLine(app: App, m: MentionMessage): string;
+  senderLine(app: App, userId: string, m: MentionMessage): string;
   /** Lines of these sources handed to 有人找你 since `since` (the ingest run leaves telling the owner about them to it). */
-  handedLines(app: App, sourceIds: string[], since: string): string[];
+  handedLines(app: App, userId: string, sourceIds: string[], since: string): string[];
   /** The owner's own conversation with omem on this channel: a handling's home, so a reply to its reminder carries on there. */
-  ownerConversation(app: App): string | null;
+  ownerConversation(app: App, userId: string): string | null;
   /**
    * What the owner wrote there themselves between two moments, oldest first: in the topic, as a reply to
    * the messages, or (a private chat, a group's main stream) in the chat. Not what omem sent for them.
    * A channel without it: samples only know what became of drafts (reply-learn.ts).
    */
-  ownerSaid?(app: App, at: { chatId: string; chatKind: "p2p" | "group"; topicId: string | null; messageIds: string[] }, afterMs: number, beforeMs: number): { text: string; atMs: number }[];
+  ownerSaid?(app: App, userId: string, at: { chatId: string; chatKind: "p2p" | "group"; topicId: string | null; messageIds: string[] }, afterMs: number, beforeMs: number): { text: string; atMs: number }[];
   /** How to read more, for the handler's task (documents the messages link to, say). */
   readHint: string;
   /** A reminder's card with the message itself and what was found as buttons, in this order (mention-card.ts mentionNotificationCard); `images`: the channel's own blocks. */
@@ -106,14 +113,14 @@ export type MentionChannel = {
   /** Answering the asker. A channel without it: the reply is only ever suggested in the reminder. */
   reply?: {
     /** The owner's setting for this kind of chat. */
-    mode(app: App, kind: "p2p" | "group"): ReplyMode;
+    mode(app: App, userId: string, kind: "p2p" | "group"): ReplyMode;
     /**
      * Change that setting. Only two callers (reply-ladder.ts): the owner's own answer to the question
      * whether replies may go out by themselves, and stepping back to drafts after the owner disliked one.
      */
-    setMode?(app: App, kind: "p2p" | "group", mode: ReplyMode): void;
+    setMode?(app: App, userId: string, kind: "p2p" | "group", mode: ReplyMode): void;
     /** How a reply goes out there, in a sentence (for the handler's task and the draft). */
-    how(app: App, m: Pick<MentionInfo, "chatKind" | "senderName">): string;
+    how(app: App, userId: string, m: Pick<MentionInfo, "chatKind" | "senderName">): string;
     /** Send it now: the handler under the owner's standing permission (auto), or the owner from a draft. */
     send(app: App, runId: string, text: string, by: "auto" | "owner"): Promise<Replied & { note: string }>;
     /** Put it before the owner to send (or not); returns the draft's id. */
@@ -170,5 +177,5 @@ export function mentionChannels() {
   return extensions("mentionChannels");
 }
 
-/** The channel's key in handled_messages. */
-export const handledKey = (c: Pick<MentionChannel, "id">) => `${c.id}-mention`;
+/** The channel's key in handled_messages: each message once per person. The owner's row is also the record of who handled it (kernel/runs/handling.ts). */
+export const handledKey = (app: App, c: Pick<MentionChannel, "id">, userId: string) => (isOwner(app, userId) ? `${c.id}-mention` : `${c.id}-mention:${userId}`);

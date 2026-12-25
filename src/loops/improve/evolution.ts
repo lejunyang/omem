@@ -19,6 +19,7 @@ import { PROPOSAL_DAYS } from "./proposals/expiry.ts";
 import { shareWhere, type ProposalKind, type SkillShare } from "../../context/profiles/proposals/store.ts";
 import { canReviewShare } from "../../context/skills/share/review.ts";
 import { loadRole } from "../../kernel/agent/run/runner.ts";
+import { KIND_LABEL } from "../../kernel/agent/run/run-scope.ts";
 import { findAgentSpec, findSkill } from "../../kernel/agent/prompt/specs.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 
@@ -33,6 +34,7 @@ import type { ToolContext } from "../../kernel/tools/context.ts";
  * a rule's handling); what was proposed and waits for the owner (profile_proposals); a repository's
  * conventions (repo_lessons); skills the nightly replay switched on (replay_effects, from when drafts
  * were tried out); the rungs of answering for the owner (audit_events of mentions/reply-ladder.ts);
+ * the pace of new wiki pages by where they come from (audit_events of wiki/distill/page-sources.ts);
  * what not to be reminded of (notify-lessons.ts).
  *
  * `by` says who made or proposed an entry in the kinds the owner tells apart (BY): the list's
@@ -48,7 +50,7 @@ export type EvolutionEntry = {
   /** Who made or proposed it, by a name the owner knows. */
   by: { key: keyof typeof BY; name: string };
   /** What was changed: its kind, its name, and where it is shown now. */
-  object: { type: "skill" | "profile" | "rule" | "watch" | "playbook" | "skill-groups" | "repo-lesson" | "reply-level" | "notify-rule" | "search-miss"; label: string; name: string; link: string | null };
+  object: { type: "skill" | "profile" | "rule" | "watch" | "playbook" | "skill-groups" | "repo-lesson" | "reply-level" | "notify-rule" | "search-miss" | "page-source"; label: string; name: string; link: string | null };
   /** What will differ from now on, in a sentence or two. */
   effect: string;
   reason: string | null;
@@ -188,9 +190,24 @@ function replyLevels(app: App, f: EvolutionFilter, since: string | undefined, id
   });
 }
 
+/** 收紧和放开新页面的名额（context/wiki/distill/page-sources.ts）。改回去在数据页那张表上，这里只记发生过什么。 */
+function pageSourceChanges(app: App, f: EvolutionFilter, since: string | undefined, id?: string): EvolutionEntry[] {
+  if (!id && (f.profile || f.skill)) return [];
+  return all<{ id: number; at: string; actor: string; action: string; target: string; detail: string }>(app.db, `select id, at, actor, action, target, detail from audit_events
+    where action in ('wiki.source.tighten', 'wiki.source.loosen') and (? is null or id = ?) and at >= ? order by at desc limit 100`, id ?? null, id ?? null, since ?? "").map((a) => {
+    const kind = a.target.slice(0, a.target.lastIndexOf("/")), tighten = a.action.endsWith("tighten");
+    return {
+      id: `page-source:${a.id}`, at: a.at, by: a.actor === "omem" ? by("background", "每天看写成的页面有没有人用") : by("owner"),
+      object: { type: "page-source", label: "新页面的名额", name: `${KIND_LABEL[kind] ?? kind} · 推测会用到`, link: "#/insights?tab=omem&section=distill" },
+      effect: tighten ? "这类来源提名的新页面排到后面，一天最多占一半的写作批数；夜里补写重点文档也减半，只挑分数更高的。" : "这类来源的新页面照原来的名额写。",
+      reason: json<{ why: string }>(a.detail, { why: "" }).why, state: "applied", actions: [], daysLeft: null, compare: null, runs: [], tally: null,
+    };
+  });
+}
+
 function notifyRules(app: App, f: EvolutionFilter, since: string | undefined, id?: string): EvolutionEntry[] {
   if (!id && (f.profile || f.skill)) return [];
-  return listIgnoreRules(app).filter((r) => (id ? r.id === id : !since || r.createdAt >= since)).map((r) => ({
+  return listIgnoreRules(app, hostAccount(app).userId).filter((r) => (id ? r.id === id : !since || r.createdAt >= since)).map((r) => ({
     id: `notify-rule:${r.id}`, at: r.createdAt, by: by("feedback", "你点的“忽略”"), object: { type: "notify-rule", label: "免提醒规则", name: oneline(r.rule, 30), link: null },
     effect: `这类通知不再推到飞书：${r.rule}`, reason: r.example ? `从这条通知学的：${oneline(r.example, 80)}` : null, state: "applied", actions: ["undo"], daysLeft: null, compare: null, runs: [], tally: null,
   }));
@@ -222,7 +239,7 @@ function searchMissLearning(app: App, f: EvolutionFilter, since: string | undefi
   });
 }
 
-const SOURCES = { change: changes, proposal: proposals, lesson: lessons, replay: adoptions, "reply-level": replyLevels, "notify-rule": notifyRules, "search-miss": searchMissLearning };
+const SOURCES = { change: changes, proposal: proposals, lesson: lessons, replay: adoptions, "reply-level": replyLevels, "notify-rule": notifyRules, "search-miss": searchMissLearning, "page-source": pageSourceChanges };
 
 /** What the assistant has tools to change (save_skill, save_agent, save_rule, the 关注's own, revise_proposal): the rest is the owner's own setting or kept elsewhere. */
 const REVISABLE = new Set<EvolutionEntry["object"]["type"]>(["skill", "profile", "rule", "watch", "playbook", "skill-groups"]);
@@ -330,7 +347,7 @@ export async function actOnEvolution(app: App, id: string, action: "undo" | "ado
   else if (source === "lesson") {
     const l = one<{ space_id: string; text: string; pattern: string | null; paths: string | null }>(app.db, "select space_id, text, pattern, paths from repo_lessons where id = ?", raw)!;
     saveLesson(app, l.space_id, { id: raw, text: l.text, pattern: l.pattern, paths: l.paths, state: action === "adopt" ? "on" : "off" });
-  } else if (source === "notify-rule") deleteIgnoreRule(app, raw);
+  } else if (source === "notify-rule") deleteIgnoreRule(app, hostAccount(app).userId, raw);
   return { ok: true };
 }
 

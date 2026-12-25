@@ -55,10 +55,13 @@
 - 等具体编码轮次结束用 `wake(note, on_run_end: {run_id, purpose?})`，不和 `after` 或 `on_message` 一起传。`run_id` 是这一轮的编码运行 id，不是会话 id；完成、失败和取消都触发。为同一个人设定时，相同会话、同一轮、同一目的的待触发唤醒只保留一个；没传 `purpose` 时按完整备注去重。超过 7 天没结束就不再等。
 
 - `wake(note, after? | on_script? | on_message?: {chat_id, contains?, from?, mentions_owner?, include_bots?, expires?, once?}, agent?, skip_if_owner_replies?)` / `cancel_wake(id?)`：过一段时间（after）、或某个飞书群出现符合条件的消息时（on_message）、或脚本的输出满足条件时（on_script）唤醒，只选一种。omem 里的会话由它的 Agent 接着做；在外部 Agent 里调用要用 `agent` 指定唤醒哪个档案。
-- `on_script: {script, args?, when, times?, every?, at_most?}`：宿主每隔 `every`（默认 5m，1m 到 1d）跑一次预查库里的脚本，输出连续 `times` 次满足 `when` 才唤醒，没事时不起模型。要隔一阵就查同样几项时用它，不要用 `after` 隔几分钟醒来自己查。
+- `on_script: {script, args?, when, enough?, times?, every?, at_most?, keep_watching?}`：宿主每隔 `every`（默认 5m，1m 到 1d）跑一次预查库里的脚本，输出连续 `times` 次满足 `when` 才唤醒，没事时不起模型。要隔一阵就查同样几项时用它，不要用 `after` 隔几分钟醒来自己查。
   - `when` 写 `{field, op, value}`，可用 `all` / `any` / `not` 组合。`field`：`text` 整段输出；`json.<路径>` 一个值，如 `json.errors`；`changed` 整段和开始时不一样；`changed.<路径>` 只看这个值变没变（`op: "is", value: true`）。`op` 有 `contains`、`equals`、`matches`、`gte`、`lte`、`is` 等。取不到值算没查成，不当成 0。
-  - 设的时候先跑一次：没查成就不设并说明原因；条件已经满足也不设，直接给你输出。不填 `script` 只列出现有脚本。
-  - 连续 3 次没查成、到 `at_most`（默认 4h，最多 7d，持续跟进里不超过窗口）也会唤醒，并写明原因。醒来按看到的改参数、条件、间隔再设一次，不用本人确认。
+  - `enough` 写数够不够判（写法同 `when`，如请求量 `gte` 200）。不满足的那次既不算满足也不算恢复，叫醒时写明有几次。
+  - `keep_watching: true` 或 `{worse?, again_after?}`：唤醒以后宿主接着盯到 `at_most`，要一直盯着的先用它。同一个异常没恢复不重复唤醒；满足 `worse`（更差的条件）或过了 `again_after`（默认 1h）还没恢复才再唤醒；连续 `times` 次不满足算恢复，唤醒一次，写明起止时间和期间最差的输出。
+  - 接着盯的要改条件或间隔，用同一个脚本和参数再设一次，只写要改的：原来那个从下一次检查起用新条件，记录留着，以前的输出不重新判。脚本或参数不同就是新的一个。
+  - 设的时候先跑一次：没查成就不设并说明原因；条件已经满足也不设，直接给你输出（写了 `keep_watching` 的照样设上）。不填 `script` 只列出现有脚本。
+  - 连续 3 次没查成、到 `at_most`（默认 4h，最多 7d，持续跟进里不超过窗口）也会唤醒，并写明原因。没写 `keep_watching` 的唤醒一次就结束，还要盯就按看到的改参数、条件、间隔再设一次，不用本人确认。
   - 没有合适的脚本就用 `propose_probe` 提，提了就能先设，本人保存后开始查。只有为本人做事时能用。
 - 每个人在同一会话里最多有 5 个待触发的唤醒，没有会话时按档案计。最远 7 天。`cancel_wake` 不带参数只列出当前用户在这里的唤醒。`skip_if_owner_replies` 只看这个人设定后有没有说话。
 - 规则只借登录时，唤醒仍归本人。选了“为成员做”时，定时和编码轮次唤醒归该成员，只能等有权查看的轮次。`on_message` 只限为本人做事时使用。
@@ -75,7 +78,7 @@
 
 ## 规则
 
-- `list_rules(space?)` / `save_rule(description, rule?, enabled?, space?)`：`list_rules` 不给 `space` 时列当前空间和全局的规则，给空间 id 只列那个空间的，写 `all` 列这次能读的所有空间的（每条带所在空间）：要改或挪别的空间里的规则，先用它找到 id。本人的规则（遇到什么情况自动叫哪个 Agent 做什么，见 docs/v2/loops/rules.md）。只在本人明确要求时建；`space` 选规则属于哪个空间：管哪个业务的群、文档、仓库就建在那个业务空间（`list_spaces` 查 id），只和本人自己有关的建在个人空间；不填时改规则沿用原空间、新建用本会话的空间，改规则时填别的空间就是挪过去；回执写明建在了哪个空间。成员有“改规则”时也能让助手建和改规则，只能放在他这次能访问的空间；成员把已启用的规则挪到别的空间后要系统主人重新确认。不给 `rule` 时由模型从原话生成条件和动作；默认不启用；主人在自己的会话保存后，回复送达时展示启用确认卡片。系统主人明确要求时可直接启用。成员新建或更新已停用的规则时，即便要求立即启用也保持停用，启用确认单独交给系统主人，成员收到的回复应说明由主人确认启用。本人点击直接启用，无需 AI 续轮；规则修改后旧卡片失效。不要再用 `ask_user` 或 `suggest_next` 重复生成启用按钮；也可到规则页核对。会议规则（本人入会时拉机器人进会、记录、旁听）和文档变化规则（`trigger.event = doc`，`trigger.docs` 列文档链接）保存后结果里带权限检查，缺的权限和申请链接原样告诉本人。事项上挂的平台对象变了状态（“合并请求被关掉时告诉我”）用 `trigger.event = object`，`trigger.objectKind` 写对象类型全名（如 `github:pull-request`），`trigger.objectStatuses` 写新状态（不写是任意）；对象“有更新”（状态没变，新提交、新评论）加 `trigger.objectChanges: ["updated"]`（两种都要写 `["status", "updated"]`）；条件只能用 `object.*` 字段（`object.change` 是 status / updated，`object.note` 是这次变了什么），动作同文档变化规则（不需要群的几种）。omem 自己的事（“评审结束 / 运行失败 / 提问被回答 / 事项改了状态 / 流程到了某一段时……”）用 `trigger.event = omem`，`trigger.omemTypes` 至少写一种：`run.done`、`run.failed`、`review.done`、`code.applied`、`code.discarded`、`ask.answered`、`ask.expired`、`item.created`、`item.status`、`flow.stage`、`plugin.signal`；条件只能用 `omem.*` 字段（`omem.kind`、`omem.profile`、`omem.status`、`omem.item`、`omem.flow`、`omem.stage`……），动作同上。这种规则起的运行不会再叫醒这种规则。
+- `list_rules(space?)` / `save_rule(description, rule?, enabled?, space?)`：`list_rules` 不给 `space` 时列当前空间和全局的规则，给空间 id 只列那个空间的，写 `all` 列这次能读的所有空间的（每条带所在空间）：要改或挪别的空间里的规则，先用它找到 id。本人的规则（遇到什么情况自动叫哪个 Agent 做什么，见 docs/v2/loops/rules.md）。只在本人明确要求时建；`space` 选规则属于哪个空间：管哪个业务的群、文档、仓库就建在那个业务空间（`list_spaces` 查 id），只和本人自己有关的建在个人空间；不填时改规则沿用原空间、新建用本会话的空间，改规则时填别的空间就是挪过去；回执写明建在了哪个空间。成员有“改规则”时也能让助手建和改规则，只能放在他这次能访问的空间；成员把已启用的规则挪到别的空间后要系统主人重新确认。不给 `rule` 时由模型从原话生成条件和动作；默认不启用；主人在自己的会话保存后，回复送达时展示启用确认卡片。系统主人明确要求时可直接启用。成员新建或更新已停用的规则时，即便要求立即启用也保持停用，启用确认单独交给系统主人，成员收到的回复应说明由主人确认启用。本人点击直接启用，无需 AI 续轮；规则修改后旧卡片失效。不要再用 `ask_user` 或 `suggest_next` 重复生成启用按钮；也可到规则页核对。会议规则（本人入会时拉机器人进会、记录、旁听）和文档变化规则（`trigger.event = doc`，`trigger.docs` 列文档链接）保存后结果里带权限检查，缺的权限和申请链接原样告诉本人。事项上挂的平台对象变了状态（“合并请求被关掉时告诉我”）用 `trigger.event = object`，`trigger.objectKind` 写对象类型全名（如 `github:pull-request`），`trigger.objectStatuses` 写新状态（不写是任意）；对象“有更新”（状态没变，新提交、新评论）加 `trigger.objectChanges: ["updated"]`（两种都要写 `["status", "updated"]`）；条件只能用 `object.*` 字段（`object.change` 是 status / updated，`object.note` 是这次变了什么），动作同文档变化规则（不需要群的几种）。omem 自己的事（“评审结束 / 运行失败 / 提问被回答 / 事项改了状态 / 流程到了某一段时……”）用 `trigger.event = omem`，`trigger.omemTypes` 至少写一种：`run.done`、`run.failed`、`review.done`、`code.applied`、`code.discarded`、`ask.answered`、`ask.expired`、`item.created`、`item.status`、`flow.stage`、`plugin.signal`、`metric.crossed`（工作指标越过门槛）、`metric.back`（回到门槛内）；条件只能用 `omem.*` 字段（`omem.kind`、`omem.profile`、`omem.status`、`omem.item`、`omem.flow`、`omem.stage`……；指标用 `omem.title` 指标名、`omem.side` up / down、`omem.kind` worse / better、`omem.value`、`omem.usual`、`omem.change` 差百分之几、`omem.dims`、`omem.day`），动作同上。这种规则起的运行不会再叫醒这种规则。
 - 成员获准“改空间规则”时，能在那个共享空间里建和改普通规则（通知、延时、判断、主助手），不能设投递会话、跨空间、执行脚本、预查、转发或借用身份，必须给完整的 `rule`；改了已启用的规则会先停用，等系统主人重新确认。
 - `personal_rules(action, id?, rule?)`：成员自己的运行结果提醒，需要“管自己的提醒规则”。`action` 为 `list` / `create` / `update` / `delete`，`rule` 是 `{ name, event: "run.failed" | "run.done", kinds?: ["ask" | "agent" | "code"], enabled? }`，修改时给完整设置。只看本人自己的运行，命中时只发应用内通知给本人，不调用模型，不改共享规则；不能替别的成员设。
 - **先核对空间**。列出、修改或移动规则时，原规则、新规则、嵌套条件和动作里指定的空间都要在本次运行能访问的范围内。系统主人看不到成员的个人空间时，涉及这个空间的规则不会给他发启用卡。
@@ -104,7 +107,7 @@
 
 助手要不要来问本人、要不要替本人记、要不要推给本人，都先由决策模型答几道题。本人说“这类别再问我”“这种一定要告诉我”时，先 `read_decision_plan`（不传 `task` 列出全部判断）找到对应的那一处，再用 `save_decision_plan` 加一道是非题。
 
-没判断出来时（模型出错或超时），实例设置 `ai.decision.tasks[任务名].onNoJudge` 决定这次照常处理（`run`）还是跳过（`skip`）。关注批次 `watch`、事项跟进 `follow`、会议旁听 `meeting` 默认 `run`。`step-ask` 默认 `skip`（只记着），`meeting-outcomes` 默认 `skip`（没确认关联的留在纪要里）。持续跟进归属判断 `situation` 默认 `skip`，改成 `run` 就开新的一回。这几项都只接受 `run` 和 `skip`。
+没判断出来时（模型出错或超时），实例设置 `ai.decision.tasks[任务名].onNoJudge` 决定这次照常处理（`run`）还是跳过（`skip`）。关注批次 `watch`、事项跟进 `follow`、会议旁听 `meeting` 默认 `run`。`step-ask` 默认 `skip`（只记着），`meeting-outcomes` 默认 `skip`（没确认关联的留在纪要里）。持续跟进归属判断 `situation` 默认 `skip`，改成 `run` 就开新的一回。这几项都只接受 `run` 和 `skip`。`ingest-precheck` 默认 `hold`（不急的批次先等着，最多一天），可改 `run`，不收 `skip`。
 
 “有人找你”分诊看 `mentions.noDecision`（默认 `general`，也可设 `notify` 或 `handle`）。规则的模型判断看 `ai.decision.fallback`（默认 `general`，也可设 `none`）。这两项和 `onNoJudge` 都写在实例设置里。
 
@@ -115,6 +118,7 @@
 | `follow` | 事项有新动静要不要跟进：`no` 不跟进 / `yes` 跟进 | 全局、成员 |
 | `meeting-outcomes` | 会议结果要不要记到事项上：`skip` 留在纪要里 / `record` 记上 | 全局、成员 |
 | `ingest-precheck` | 群里的新消息要不要细读 | 全局、单个会话、成员 |
+| `ingest-kind` | 上一题说要看的这批主要说什么：`chat` 只是闲聊或已知的就不细读，其余把类别写进精读任务。附带题 `item` 从候选里选是哪件事项，候选由宿主给，只能改问法 | 全局、单个会话、成员 |
 | `heartbeat-precheck` | 要不要起一次巡检，内置题 `related` 问新材料是否值得看 | 全局、单个会话、成员。整批材料来自同一会话时才用会话设置 |
 | `notify-known` | 后台通知要不要推给你：主问题问本人最近的话是否说明他已知道结论且不用动手，答是（`yes`）就不推飞书，只留在网页 | 只有实例主人的主助手能读和改，统一用 `global` |
 | `triage` | “有人找你”，同名主问题从不用管、简短提醒、先查再告诉本人中选一项 | 依次用全局、消息所在会话和成员的设置。成员的修改只用于找自己的消息 |
@@ -132,7 +136,7 @@
 | 参数 | 写法 |
 | --- | --- |
 | `add`、`edit` | 对象数组。加题填 `id` 和问法 `instructions`，是非题方案可带权重 `weight`。改题填 `id` 和要改的字段。成员可改自己加的题和未锁的主问题。 |
-| 主问题 | 结论由主问题定的判断（`step-ask`、`item`、`follow`、`meeting-outcomes`、`notify-known`、`triage`），主问题一直启用。`triage` 的默认问法取自 `mention-triage` 角色说明。用 `edit` 改问法或按原 id 改选项说明，如 `[{"id":"triage","options":{"notify":"需要本人签字或到场"}}]`。选项 id 和顺序固定。 |
+| 主问题 | 结论由主问题定的判断（`step-ask`、`item`、`follow`、`meeting-outcomes`、`notify-known`、`triage`、`ingest-kind`），主问题一直启用。`triage` 的默认问法取自 `mention-triage` 角色说明。用 `edit` 改问法或按原 id 改选项说明，如 `[{"id":"triage","options":{"notify":"需要本人签字或到场"}}]`。选项 id 和顺序固定。 |
 | 加的题按哪种处理 | 有主问题的判断，`add` 还要填 `pick`：答是且把握达到门槛时按哪个选项处理，能往下压也能往上提，如给 `step-ask` 加 `[{"id":"report-doc","instructions":"是不是在问要不要改本人的汇报文档？","pick":"record"}]`。几道题都答是又不一样时取顺序靠后的。其余判断里 `pick` 只能填 `no`，意思是答是就不做。 |
 | `disable`、`locked` | 分别列停用、锁住的题 id。成员只能停用未锁的题。本人可设锁。 |
 | `enable` | 保存或提议恢复题目时列出题 id，如 `["facts"]`。本人可以在原层恢复，也可以只在某个会话恢复全局停用的题。成员只能恢复自己停用且没锁的题。回放沿用原答案，缺答案的批次计入 `unavailable`。 |

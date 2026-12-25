@@ -107,6 +107,8 @@ export const knowledgeRoutes: Record<string, RouteRule> = {
   "GET /api/notifications": cap("notifications.view", "global"),
   "GET /api/notifications/outcomes": "owner",
   "POST /api/notifications/outcomes/ignore": "owner",
+  "GET /api/notify-ignore-rules": "self",
+  "POST /api/notify-ignore-rules/delete": "self",
   "GET /api/approvals/ladder": "owner",
   "POST /api/notifications/read": "self",
 

@@ -247,6 +247,11 @@ export function chatsOfSources(app: App, sourceIds: string[]): string[] {
   return [...out];
 }
 
+export type EndedMeeting = { meeting_id: string; topic: string; chat_id: string | null; source_id: string | null; minutes_token: string | null; started_at: string; ended_at: string };
+/** 这之后结束、有人替本人听过的会，新的在前。 */
+export const endedMeetings = (app: App, since: number) => all<EndedMeeting>(app.db,
+  "select meeting_id, topic, chat_id, source_id, minutes_token, started_at, ended_at from lark_meetings where ended_at >= ? and plan is not null order by ended_at desc", new Date(since).toISOString());
+
 /** Who wrote in a chat lately (not the owner, not bots), most active first. */
 export function speakersOfChat(app: App, chatId: string, opts: { sinceMs?: number; limit?: number } = {}): Who[] {
   return all<{ sender_id: string; sender_name: string }>(app.db,

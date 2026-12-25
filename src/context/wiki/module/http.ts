@@ -13,6 +13,7 @@ const legacy: Record<string, RouteRule> = {
 
 const rules: Record<string, RouteRule> = {
   "GET /api/wiki/kinds": cap("wiki.view", "list"),
+  "PUT /api/wiki/page-sources": "owner",
   "GET /api/wiki/outlines": cap("wiki.view", "list"),
   "GET /api/wiki/outline-samples": "self",
   "GET /api/wiki/:space/sections": cap("wiki.view", "p.space"),

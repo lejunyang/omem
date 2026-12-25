@@ -44,8 +44,10 @@ export interface UserSettings {
    * 成员自己的推送和每日事项卡开关，团队线问进度的免打扰时段、能不能在群里 @ 他（不设就是能），
    * 能不能用他的身份把机器人拉进需求群（不设就是不能）。
    */
-  assist?: { push?: boolean; today?: boolean; quietStart?: number; quietEnd?: number; groupAsk?: boolean; joinGroups?: boolean };
+  assist?: { push?: boolean; today?: boolean; quietStart?: number; quietEnd?: number; groupAsk?: boolean; joinGroups?: boolean; noticesPerDay?: number };
   memberAi?: import("../kernel/agent/accounts/member-ai.ts").MemberAi;
+  /** 成员自己的“有人找你”（kernel/runs/mention-settings.ts）。没有的键跟默认；本人的在 `mentions` 设置里。 */
+  mentions?: Partial<import("../kernel/config/setting-levels.ts").MentionPrefs>;
 }
 export type User = {
   id: string;

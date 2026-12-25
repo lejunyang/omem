@@ -25,13 +25,13 @@ it("旧做法在分诊决定先查后才合问处理者和回复权限，回复�
         probabilities: [{ value: q.name === "handler" ? "demo" : action, probability: 0.99 }] }) }));
   }) as typeof fetch);
   const material = { 消息: "项目 A 的截止时间定了吗？" };
-  expect(await triage(app, material, { needProgress: true, ref: "mention-test" })).toMatchObject({ action: "handle", handler: "demo", canProgress: false });
+  expect(await triage(app, "owner", material, { needProgress: true, ref: "mention-test" })).toMatchObject({ action: "handle", handler: "demo", canProgress: false });
   expect(calls).toEqual([["q"], ["handler", "progress"]]);
   expect(all(app.db, "select scene, choice, taken from decisions where ref=? order by rowid", "mention-test")).toEqual([
     { scene: "triage", choice: "handle", taken: "handle" }, { scene: "progress", choice: "yes", taken: "no" },
   ]);
   action = "notify";
   calls.length = 0;
-  expect(await triage(app, material, { needProgress: true })).toMatchObject({ action: "notify", canProgress: false });
+  expect(await triage(app, "owner", material, { needProgress: true })).toMatchObject({ action: "notify", canProgress: false });
   expect(calls).toEqual([["q"]]);
 });

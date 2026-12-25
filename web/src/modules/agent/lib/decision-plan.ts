@@ -7,7 +7,8 @@
  * 有主问题的方案由它定结论：多选一（`choice`，`options` 是每种结论的说明）或是非题（`yes` / `no` 是两种结论的说明）。
  * 加的题都是是非题，`pick` 写答“是”时按哪种结论处理。
  */
-export type PlanQuestion = { id: string; instructions: string; weight?: number; type: string; options?: Record<string, string>; yes?: string; no?: string; pick?: string };
+/** `aside`：附带问的单选题，答案只给后面的模型当提示，不影响结论；选项由宿主按每一批列。 */
+export type PlanQuestion = { id: string; instructions: string; weight?: number; type: string; options?: Record<string, string>; yes?: string; no?: string; pick?: string; aside?: boolean };
 export type PlanPatch = {
   add?: { id: string; instructions: string; weight?: number; pick?: string }[];
   disable?: string[];
@@ -43,7 +44,7 @@ export type Transition = { from: string; to: string; count: number };
 /** 是非题方案回放给多 / 少；多选一方案给每种“从哪种处理变成哪种”的批数（`transitions`）。 */
 export type Replay =
   | { recomputed: number; unavailable: number; more: number; less: number; missed: number; missedGroups: string[]; transitions?: undefined }
-  | { recomputed: number; unavailable: number; transitions: Transition[]; more?: undefined; less?: undefined; missed?: undefined; missedGroups?: undefined };
+  | { recomputed: number; unavailable: number; transitions: Transition[]; needed: number; missed: number; more?: undefined; less?: undefined; missedGroups?: undefined };
 export type Scope = "global" | "chat" | "mine" | "space";
 
 /**
@@ -113,6 +114,13 @@ export const PLAN_TASKS: PlanTask[] = [
     capped: true, chatNote: "这个群的改动只在这批消息全来自它时生效。", example: "新行里有没有人在等本人评审或确认？",
   },
   {
+    ...plain, value: "ingest-kind", label: "要细读的这批主要说什么", unit: "批", perChat: true,
+    about: "上一步说这批有值得看的，再判一次主要说什么、是不是在说你某件没结的事项。只是闲聊或已知的不细读，其余把判断交给细读的模型先核对。判不出来就照常细读。",
+    outcomes: { chat: "只是闲聊或已知的", unsure: "说不准是哪一类", fact: "新的事实", decision: "决定或进展", todo: "要办的事", correction: "更正旧结论" },
+    context: { chat: "群画像", people: "发言人和本人是谁", items: "能读的未结事项", findings: "最近的整理结果" },
+    capped: true, chatNote: "这个群的改动只在这批消息全来自它时生效。", example: "新行是不是只在约吃饭、聊周末安排？",
+  },
+  {
     value: "heartbeat-precheck", label: "要不要起一次巡检", act: "巡检", unit: "次", more: "多巡检", less: "少巡检", perChat: true,
     about: "每隔一阵助手会巡检一次新材料，看有没有该提醒你的。起之前先看一眼：答「不用看」就不起这一次，省下一轮模型，也不会有提醒。",
     outcomes: { no: "不巡检", yes: "巡检一次" },
@@ -171,7 +179,7 @@ export const DISABLED_IN: Record<PlanLayer["scope"], string> = { global: "全局
 /** `options` 只有主问题有；`pick` 只有加的题有。 */
 export type DraftQuestion = {
   id: string; instructions: string; weight: string; added: boolean; off: boolean;
-  options?: Record<string, string>; pick?: string;
+  options?: Record<string, string>; pick?: string; aside?: boolean;
 };
 export type Draft = {
   questions: DraftQuestion[];
@@ -194,7 +202,7 @@ export function draftFrom(view: PlanView, scope: Scope): Draft {
   return {
     questions: view.plan.questions.map((q) => ({
       id: q.id, instructions: q.instructions, weight: q.weight == null ? "" : String(q.weight), added: false, off: false,
-      ...(optionsOf(q, q.id === main) ? { options: { ...optionsOf(q, q.id === main) } } : {}), ...(q.pick ? { pick: q.pick } : {}),
+      ...(optionsOf(q, q.id === main) ? { options: { ...optionsOf(q, q.id === main) } } : {}), ...(q.pick ? { pick: q.pick } : {}), ...(q.aside ? { aside: true } : {}),
     })),
     mode: view.plan.combine.mode,
     threshold: String(view.plan.combine.threshold),
@@ -221,7 +229,7 @@ export function patchFrom(view: PlanView, scope: Scope, d: Draft): { patch: Plan
     const max = q.id === main ? MAIN_MAX : QUESTION_MAX;
     if (!q.off && changed && text.length > max) return { patch, error: `题「${q.id}」的问法最多 ${max} 字` };
     if (w !== undefined && !Number.isFinite(w)) return { patch, error: `题「${q.id}」的权重要是数字` };
-    if (choice && q.id !== main && !q.off && !q.pick) return { patch, error: `「${text.slice(0, 20)}」要选答是时怎么处理` };
+    if (choice && q.id !== main && !q.off && !q.pick && !q.aside) return { patch, error: `「${text.slice(0, 20)}」要选答是时怎么处理` };
     const pick = q.id !== main && q.pick ? { pick: q.pick } : {};
     if (q.added) {
       if (q.off) continue;
@@ -282,7 +290,7 @@ export function replayText(r: Replay, task: string, days = 7) {
   const gap = r.unavailable ? `；${r.unavailable} ${unit}缺答案没法重算` : "";
   if (r.transitions) {
     const moved = r.transitions.reduce((s, t) => s + t.count, 0);
-    return `最近 ${days} 天重算了 ${r.recomputed} ${unit}：${moved ? `${moved} ${unit}的结论会变` : "结论都不变"}${gap}。`;
+    return `最近 ${days} 天重算了 ${r.recomputed} ${unit}：${moved ? `${moved} ${unit}的结论会变` : "结论都不变"}${r.needed ? `；事后看该提醒的 ${r.needed} ${unit}里，这样改还有 ${r.missed} ${unit}不提醒` : ""}${gap}。`;
   }
   const head = `最近 ${days} 天重算了 ${r.recomputed} ${unit}：会${more} ${r.more} ${unit}，${less} ${r.less} ${unit}`;
   const missed = r.less ? `，其中 ${r.missed} ${unit}抽查时发现过漏看` : "";

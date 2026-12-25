@@ -319,7 +319,7 @@ export const runFlowReview: RunHandler = async ctx => {
     granted.length ? `## 本人已授权直接开始的关卡\n\n${granted.map((g) => `- ${g.stage}（${g.grantedAt.slice(0, 10)} 起）`).join("\n")}` : "",
     `## 这几件事的回顾\n\n${found.map((r, i) => `### ${i + 1}. ${reviewText(r, ctx.app.config.timezone)}`).join("\n\n")}`,
     `更早的回顾用 read_flow_reviews(flow="${flowId}") 读；某一段具体怎么走的，用 read_item 看那件事的流程经过。`,
-    `## 要交的\n\n只有在几件事里反复出现、能指出是哪几件的问题，才用 save_flow 交一份改过的完整 YAML（id 保持 ${flowId}，其余没问题的地方原样保留），它会变成等本人点“启用”的草稿，不直接生效。没有站得住的修改就调用 stay_quiet 写一句原因。结尾两三行写：提了什么、依据是哪几件事的哪几项。`,
+    `## 要交的\n\n只有在几件事里反复出现、能指出是哪几件的问题，才用 save_flow 交一份改过的完整 YAML（id 保持 ${flowId}，其余没问题的地方原样保留），why 写凭哪几件事的哪几项。它放在提议页等本人决定，不直接生效。没有站得住的修改就调用 stay_quiet 写一句原因。结尾两三行写：提了什么、依据是哪几件事的哪几项。`,
   ].filter(Boolean).join("\n\n");
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
   const result = await runRole(ctx.app, { role: "coach", spaceId: ctx.run.spaceId ?? spaces[0] ?? "personal", spaces, task, runId: ctx.run.id, userId, signal: ctx.signal,

@@ -125,7 +125,7 @@ describe("egress, cloud tools and the routine", () => {
     expect(overrideSummary({ routine: true, uses: ["owner"], perDay: 4, todayAt: "08:00" })).toBe("例行推进开，用本人的账号，每天最多 4 次，事项卡 08:00 发");
     expect(overrideSummary({})).toBe("");
     // The account page: who set each of the two the member may switch, and what it does now.
-    const view = { override: {}, effective: defaults, self: {}, push: { on: false, locked: false, lark: true }, today: { on: true, locked: false, lark: false, at: "09:30" }, routine: { on: false, ready: false, reason: null } };
+    const view = { override: {}, effective: defaults, self: {}, push: { on: false, locked: false, lark: true }, today: { on: true, locked: false, lark: false, at: "09:30" }, routine: { on: false, ready: false, reason: null }, noticesPerDay: 40 };
     expect(selfHint("push", view, "本人")).toBe("本人没给你开：助手自己发起的事项提醒只记在网页的通知里");
     expect(selfHint("today", view, "本人")).toBe("本人给你开的，但你还没绑定飞书：每天的卡只在工作页看");
     expect(selfHint("today", { ...view, today: { ...view.today, lark: true } }, "本人")).toBe("本人给你开的：每天 09:30 机器人私聊你一张卡");

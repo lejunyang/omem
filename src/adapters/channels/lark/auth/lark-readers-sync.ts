@@ -4,7 +4,7 @@ import { noteGroupUsers } from "../../../../kernel/channels/events.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { all, one, run, tx } from "../../../../core/db.ts";
 import { activeUser, findUser, OWNER } from "../../../../core/users.ts";
-import { forgetReaders, openIdsOf } from "../../../../kernel/identity/chat-readers.ts";
+import { forgetReaders, openIdsOf, readerChats } from "../../../../kernel/identity/chat-readers.ts";
 import { docObjType } from "../../../../kernel/identity/visibility.ts";
 import { readProcess } from "../../../../context/search/read-process.ts";
 
@@ -118,34 +118,54 @@ function dueChats(app: App, limit: number) {
 
 export async function syncChatMembers(app: App, limit = BUDGET.chats) {
   let changed = 0;
-  for (const { chat_id } of dueChats(app, limit)) {
-    const listed = await listMembers(app, chat_id);
-    const at = new Date().toISOString();
-    if (!listed) {
-      run(app.db, "insert into lark_chat_member_sync(chat_id, checked_at, ok, error) values(?, ?, 0, ?) on conflict(chat_id) do update set checked_at = excluded.checked_at, ok = 0, error = excluded.error", chat_id, at, "列不出成员（本人和机器人都不在群里，或没有权限）");
-      continue;
-    }
-    const members = listed.ids.map((id) => userOfOpenId(app, id));
-    const host = hostAccount(app).userId;
-    const had = new Set(all<{ user_id: string }>(app.db, "select user_id from lark_chat_members where chat_id = ?", chat_id).map((r) => r.user_id));
-    // Someone disabled stays on the roster they are on (they read nothing), and is not taken in: that asks Feishu as them.
-    const users = new Set(members.filter((u): u is string => !!u && u !== host && (had.has(u) ? findUser(app, u)?.status === "active" : activeUser(findUser(app, u)))));
-    const starts = new Map<string, number | null>();
-    for (const u of users) if (!had.has(u)) starts.set(u, await historyStart(app, u, chat_id));
-    tx(app.db, () => {
-      for (const u of users)
-        run(app.db, `insert into lark_chat_members(chat_id, user_id, since_ms, since_checked, listed_at) values(?, ?, ?, ?, ?)
-          on conflict(chat_id, user_id) do update set listed_at = excluded.listed_at`, chat_id, u, starts.get(u) ?? null, starts.has(u) ? 1 : 0, at);
-      // A list cut short says nothing about who left.
-      if (listed.complete) for (const u of had) if (!users.has(u)) run(app.db, "delete from lark_chat_members where chat_id = ? and user_id = ?", chat_id, u);
-      run(app.db, "insert into lark_chat_member_sync(chat_id, checked_at, ok, error) values(?, ?, 1, null) on conflict(chat_id) do update set checked_at = excluded.checked_at, ok = 1, error = null", chat_id, at);
-    });
-    // The reader table deliberately leaves out the host. Rules count everyone on the roster.
-    noteGroupUsers(app, chat_id, members.includes(host) ? [host] : [], listed.complete);
-    changed++;
-  }
+  for (const { chat_id } of dueChats(app, limit)) if (await syncOneChat(app, chat_id)) changed++;
   if (changed) forgetReaders(app);
   return changed;
+}
+
+async function syncOneChat(app: App, chat_id: string) {
+  const listed = await listMembers(app, chat_id);
+  const at = new Date().toISOString();
+  if (!listed) {
+    run(app.db, "insert into lark_chat_member_sync(chat_id, checked_at, ok, error) values(?, ?, 0, ?) on conflict(chat_id) do update set checked_at = excluded.checked_at, ok = 0, error = excluded.error", chat_id, at, "列不出成员（本人和机器人都不在群里，或没有权限）");
+    return false;
+  }
+  const members = listed.ids.map((id) => userOfOpenId(app, id));
+  const host = hostAccount(app).userId;
+  const had = new Set(all<{ user_id: string }>(app.db, "select user_id from lark_chat_members where chat_id = ?", chat_id).map((r) => r.user_id));
+  // Someone disabled stays on the roster they are on (they read nothing), and is not taken in: that asks Feishu as them.
+  const users = new Set(members.filter((u): u is string => !!u && u !== host && (had.has(u) ? findUser(app, u)?.status === "active" : activeUser(findUser(app, u)))));
+  const starts = new Map<string, number | null>();
+  for (const u of users) if (!had.has(u)) starts.set(u, await historyStart(app, u, chat_id));
+  tx(app.db, () => {
+    for (const u of users)
+      run(app.db, `insert into lark_chat_members(chat_id, user_id, since_ms, since_checked, listed_at) values(?, ?, ?, ?, ?)
+          on conflict(chat_id, user_id) do update set listed_at = excluded.listed_at`, chat_id, u, starts.get(u) ?? null, starts.has(u) ? 1 : 0, at);
+    // A list cut short says nothing about who left.
+    if (listed.complete) for (const u of had) if (!users.has(u)) run(app.db, "delete from lark_chat_members where chat_id = ? and user_id = ?", chat_id, u);
+    run(app.db, "insert into lark_chat_member_sync(chat_id, checked_at, ok, error) values(?, ?, 1, null) on conflict(chat_id) do update set checked_at = excluded.checked_at, ok = 1, error = null", chat_id, at);
+  });
+  // The reader table deliberately leaves out the host. Rules count everyone on the roster.
+  noteGroupUsers(app, chat_id, members.includes(host) ? [host] : [], listed.complete);
+  return true;
+}
+
+/**
+ * Whether this member is in the chat: on its roster; where Feishu gives none (a private chat, a group
+ * neither the owner nor the bot is in), their own capture reads it.
+ */
+export function memberInChat(app: App, userId: string, chatId: string) {
+  if (readerChats(app, userId).has(chatId)) return true;
+  return !one(app.db, "select 1 from lark_chat_member_sync where chat_id = ? and ok = 1", chatId) && !!one(app.db, "select 1 from kv where key = ?", `lark_member_cursor:${userId}:${chatId}`);
+}
+
+/** The same, asking Feishu for the roster first when they are not on the one kept and it is not just listed (a new group, someone who just joined). */
+export async function memberInChatNow(app: App, userId: string, chatId: string) {
+  if (memberInChat(app, userId, chatId)) return true;
+  const at = one<{ checked_at: string }>(app.db, "select checked_at from lark_chat_member_sync where chat_id = ?", chatId)?.checked_at;
+  if (at && at > ago(10 * 60_000)) return false;
+  if (await syncOneChat(app, chatId)) forgetReaders(app);
+  return memberInChat(app, userId, chatId);
 }
 
 type Publicity = (token: string, type: string) => Promise<string | null>;

@@ -10,7 +10,7 @@ import { all, one, run } from "../../src/core/db.ts";
 import { createSpace } from "../../src/core/spaces.ts";
 import { addMember, createUser, removeMember, setUserRole } from "../../src/core/users.ts";
 import { upsertSource } from "../../src/context/sources/store.ts";
-import { createDigestJob, digestsFor, getDigestJob, setDigestStatus, tickDigestJobs, updateDigestJob } from "../../src/context/memory/digest.ts";
+import { createDigestJob, digestsFor, getDigestJob, recordDigestResults, setDigestStatus, tickDigestJobs, updateDigestJob } from "../../src/context/memory/digest.ts";
 import { testApp } from "../helpers.ts";
 
 const userId = "organizer", spaceId = "shop";
@@ -22,6 +22,13 @@ afterEach(async () => {
   // Let the worker report results between the synchronous PostgreSQL fixtures.
   await setImmediate();
 });
+
+/** What a distiller hands in while it runs: every source of its batch written down. */
+const answers: typeof runner.runRole = async (app, input) => {
+  const batch = getRun(app, input.runId!);
+  if (batch.kind === "digest") recordDigestResults(app, batch.id, (batch.input.sourceIds as string[]).map(source_id => ({ source_id, result: "wrote" })));
+  return result;
+};
 
 function setup() {
   const app = testApp();
@@ -77,7 +84,7 @@ it.each(["triage", "digest"] as const)("%s 排队时跳过不可读材料，开�
   expect(job.total).toBe(2);
   expect((first.input.sourceIds as string[]).sort()).toEqual([visible, withdrawn].sort());
   setVisibility(app, withdrawn, "restricted");
-  const role = vi.spyOn(runner, "runRole").mockResolvedValue(result);
+  const role = vi.spyOn(runner, "runRole").mockImplementation(answers);
   await handle(first);
   const request = role.mock.calls[0][1];
   expect(request).toMatchObject({ userId, spaces: [spaceId], readScope: [spaceId] });
@@ -98,10 +105,10 @@ it("并行批次、变更后补读、定时重排和等待中的下一个任务�
   const first = batches()[0];
   expect(batches()).toHaveLength(2);
   const [title] = [...ids].find(([, id]) => id === (first.input.sourceIds as string[])[0])!;
-  vi.spyOn(runner, "runRole").mockImplementationOnce(async () => {
+  vi.spyOn(runner, "runRole").mockImplementationOnce(async (app, input) => {
     doc(title, "已经修订");
-    return result;
-  }).mockResolvedValue(result);
+    return answers(app, input);
+  }).mockImplementation(answers);
   await handle(first);
   run(app.db, "update runs set status='done' where id=?", first.id);
   expect(all(app.db, "select source_id from digest_done where job_id=?", job.id)).toHaveLength(0);

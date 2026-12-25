@@ -72,7 +72,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     const device = new Set(["pair_doubles", "pair_looks", "pair_checks", "pair_notes", "incidents", "search_log", "search_uses", "search_seen", "browser_watches", "cloud_tool_usage", "egress_runs", "kv", "api_tokens", "lark_cursors", "pull_aliases", "pulled_repositories", "lark_meetings", "lark_meeting_lines", "shares", "source_note_hits", "lark_kb_reads", "lark_kb_pending", "lark_kb_failures", "auth_sessions", "peer_grants", "fed_outbox", "auth_states", "invites", "login_links", "cli_logins", "audit_events", "peer_shares", "change_log", "peer_subscriptions", "peer_aliases", "session_cleanup", "agent_hosts", "remote_recordings", "remote_grants", "lark_doc_subscriptions", "platform_watches", "run_artifacts", "req_tests",
       "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants",
       // Local provider keys and reservations: never replay external calls on a pulled device.
-      "web_usage", "web_research_tasks", "model_sends", "injection_renders",
+      "web_usage", "web_research_tasks", "model_sends", "injection_renders", "injection_uses",
       // Previews run on this device: what an id was started from and its key links (agents/preview-access.ts).
       "preview_records", "preview_keys",
       // What omem learned from failed commands (agents/command-learning.ts): this device's plugins, logins and repositories.
@@ -92,6 +92,8 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       // What was sent back for review after a correction (wiki/distill.ts) and the log of filing this
       // device's work files as process records (sources/work.ts): bookkeeping of this device's runs.
       "distill_rechecks", "work_record_changes",
+      // What the reviewers and the backlog reader said about each entry (context/shared/batch-results.ts): this device's runs.
+      "batch_results",
       "plugin_events", "plugin_deliveries", "plugin_subscriptions", "outlet_deliveries", "plugin_hook_deliveries",
       // The archive recheck queue and the evidence each source was judged with (sources/homing.ts): rebuilt by the nightly check.
       "archive_recheck", "archive_evidence",

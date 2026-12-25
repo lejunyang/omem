@@ -90,7 +90,7 @@ export function registerIgnoreNotificationRuleTool() {
     }),
     handler: async (ctx, a) => {
       const { addIgnoreRule } = await import("../../../kernel/asks/notify-lessons.ts");
-      const r = addIgnoreRule(ctx.app, a.rule, a.example ?? "");
+      const r = addIgnoreRule(ctx.app, ctx.userId, a.rule, a.example ?? "");
       return `已记录免提醒规则：${r.rule}（以后这类只留在应用内通知，不再推送）。`;
     },
   });

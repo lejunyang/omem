@@ -26,7 +26,7 @@ export function bindAgentInjections(): void {
   registerContextPredicate<"environment", AgentsIndexEnvironmentInput>("agents", "agents.index", "environment", "AgentsIndexEnvironmentInput",
     input => input.roleName === "assistant" && !input.spec && !!input.agentUse);
   registerContextInjection<"environment", AgentsIndexEnvironmentInput>("agents", "agents.index", "environment", "AgentsIndexEnvironmentInput", {
-    mode: "sync", render: input => agentIndex(input.app, input.agents),
+    mode: "sync", render: input => agentIndex(input.app, input.agents), refs: input => input.agents.map(a => `agent:${a.name}`),
   });
   registerContextPredicate<"environment", AgentsSkillsEnvironmentInput>("agents", "agents.skills", "environment", "AgentsSkillsEnvironmentInput",
     input => input.named.length > 0);

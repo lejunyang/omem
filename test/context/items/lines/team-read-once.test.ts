@@ -40,6 +40,8 @@ afterEach(async () => {
 /** The owner, and 小安 and 小波 who use omem too and are in the group (Feishu listed them); neither has any setting on. */
 function setup(chat = "oc_g") {
   const app = testApp(); apps.push(app);
+  // 攒到一起的间隔在 loops/flows/follow/pace.test.ts 里测。
+  app.config.flows.follow.gapMinutes = 0;
   app.baseUrl = "http://127.0.0.1:1";
   for (const [id, name] of [["ann", "小安"], ["bob", "小波"]]) {
     createUser(app, { id, name });

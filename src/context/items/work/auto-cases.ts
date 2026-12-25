@@ -61,9 +61,9 @@ export function noteItemCase(app: App, item: { id: string; title: string; spaceI
   const at = now();
   run(
     app.db,
-    `insert into reply_samples(id, handle_run, channel, chat_id, chat_kind, chat_name, asker_name, ask, last_ms, decision, final, reason, decided_at, settled_at, created_at, source)
-     values(?,?,'omem',?,'item','',?,?,?,?,?,?,?,?,?,'item')`,
-    newId("rs"), info.runId, item.spaceId, info.creator, truncate(`${item.title}\n${info.why}`, 800), Date.now(), decision, item.id, reason, at, at, at,
+    `insert into reply_samples(id, handle_run, channel, chat_id, chat_kind, chat_name, asker_name, ask, last_ms, decision, final, reason, decided_at, settled_at, created_at, source, user_id)
+     values(?,?,'omem',?,'item','',?,?,?,?,?,?,?,?,?,'item',(select user_id from items where id = ?))`,
+    newId("rs"), info.runId, item.spaceId, info.creator, truncate(`${item.title}\n${info.why}`, 800), Date.now(), decision, item.id, reason, at, at, at, item.id,
   );
 }
 

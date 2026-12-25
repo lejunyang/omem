@@ -16,6 +16,7 @@ export function bindRepoLessonsInjection(): void {
     render: ({ app, readable, history }) => history
       ? readable.map(repo => previousLessonMaterial(app, repo, history.root, history.findings)).filter(Boolean).join("\n\n")
       : lessonsText(app, readable),
+    refs: (_, text) => [...new Set(Array.from(text.matchAll(/lesson:([\w-]+)/g), m => m[0]))],
   });
 }
 

@@ -138,7 +138,7 @@ it("原来分诊期间规则迟到仍会先提醒，现在等规则交回后沿�
   await attempt(held.id);
   expect(reminders()).toBe(1);
   expect(triage.triage).toHaveBeenCalledOnce();
-  expect(mentionUsage(app).triage).toBe(1);
+  expect(mentionUsage(app, "owner").triage).toBe(1);
 });
 
 it("原来重启后等判断的运行会直接醒来，现在重开库仍等规则，规则取消后唤醒同一次运行", async () => {
@@ -159,7 +159,7 @@ it("原来重启后等判断的运行会直接醒来，现在重开库仍等规�
     startWorker(app);
     await vi.waitFor(() => expect(getRun(app, runId).input.wait).toMatchObject({ kind: "claim", keys: [id] }), { timeout: 5000 });
     expect(claims(id).lease?.actor).toBe("rule");
-    expect(mentionUsage(app).triage).toBe(0);
+    expect(mentionUsage(app, "owner").triage).toBe(0);
     expect(reminders()).toBe(0);
     cancelRun(app, rule.id);
     expect((await waitForRun(app, runId)).output.triage).toMatchObject({ action: "notify" });

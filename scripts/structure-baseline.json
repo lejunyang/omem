@@ -6,9 +6,9 @@
   },
   "files": {},
   "owner": {
-    "total": 1144,
-    "outsideIdentity": 1094,
-    "files": 300
+    "total": 1131,
+    "outsideIdentity": 1081,
+    "files": 296
   },
   "channelImports": [
     "src/adapters/backends/doubao/doubao.ts",
@@ -33,6 +33,7 @@
     "src/context/sources/tools/resolve.ts",
     "src/context/wiki/coverage.ts",
     "src/context/wiki/distill/nominations.ts",
+    "src/context/work/changes.ts",
     "src/context/work/work-state-job.ts",
     "src/context/work/work-state.ts",
     "src/kernel/agent/command-gate/policy.ts",
@@ -88,8 +89,7 @@
     "src/loops/situations/instances.ts",
     "src/loops/situations/marks.ts",
     "src/loops/situations/watch.ts",
-    "src/loops/supervise/heartbeat-material.ts",
-    "src/loops/supervise/weekly-report.ts"
+    "src/loops/supervise/heartbeat-material.ts"
   ],
   "channelConfig": [],
   "channelUserWrites": {}

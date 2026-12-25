@@ -149,7 +149,7 @@ describe("有人找你的草稿卡改成提问：卡面不变", () => {
       expect(face(buildCard(spec))).toEqual(face(f.card));
     }
     const app = setup();
-    expect(await keepDrafting(app, { channel: "lark", kind: "group", card: { title: "没有回复", color: "grey", blocks: [{ markdown: "x" }] } })).toEqual(before["keep-drafting"].card);
+    expect(await keepDrafting(app, "owner", { channel: "lark", kind: "group", card: { title: "没有回复", color: "grey", blocks: [{ markdown: "x" }] } })).toEqual(before["keep-drafting"].card);
   });
 });
 
@@ -249,8 +249,8 @@ describe("有人找你的草稿：谁能发、发到哪、记不记审计", () =
     const app = setup({ group: "auto", p2p: "draft" });
     setDisabledModules(["lark"]);
     const lark = mentionChannel("lark");
-    expect(replyMode(app, lark, "group")).toBe("off");
-    expect(replyMode(app, lark, "p2p")).toBe("off");
+    expect(replyMode(app, "owner", lark, { chatKind: "group" })).toBe("off");
+    expect(replyMode(app, "owner", lark, { chatKind: "p2p" })).toBe("off");
     const auto = handling(app, { ...group, reply: "auto" });
     await expect(replyToAsker(app, auto, "周四可以上线。")).rejects.toThrow(/没有配置飞书机器人，没法回复/);
     const id = handling(app, group);
@@ -274,7 +274,7 @@ describe("还是继续拟改成提问", () => {
       const m = { ...group, lastMessageId: `om_q${i}` };
       const id = handling(app, m);
       // What later drafts learn from (reply-learn.ts): the ask and its handling, as the mention run notes them.
-      noteAsk(app, `m${i}`, mentionChannel("lark"), m, [{ id: m.lastMessageId, sender: "小王", senderId: "ou_wang", atMs: Date.now(), text: "周四能上线吗？", topicId: null, quoted: null, sourceId: null, ref: null }]);
+      noteAsk(app, "owner", `m${i}`, mentionChannel("lark"), m, [{ id: m.lastMessageId, sender: "小王", senderId: "ou_wang", atMs: Date.now(), text: "周四能上线吗？", topicId: null, quoted: null, sourceId: null, ref: null }]);
       noteHandling(app, `m${i}`, id, "问上线时间");
       const r = await draftMentionReply(app, id, m, "周四可以上线。");
       // Decided a moment after the card went out: a click finds the newest record on the message.
@@ -282,7 +282,7 @@ describe("还是继续拟改成提问", () => {
       const done = await click(app, r.messageId, "ou_owner", { tag: "button", name: "drop", value: {}, form_value: { reply: "周四可以上线。", reason: "", why: "" } });
       last = { r, card: done.card!.data };
     }
-    expect(replyRest(app, "lark", "group")).toBeTruthy();
+    expect(replyRest(app, "owner", "lark", "group")).toBeTruthy();
     const rest = one<{ id: string; askId: string }>(app.db, "select id, json_extract(payload, '$.askId') askId from card_interactions where message_id = ? and (select json_extract(context,'$.handler') from asks where id=json_extract(card_interactions.payload,'$.askId')) = 'mention-reply-rest'", last.r.messageId)!;
     return { ...last, rest };
   }
@@ -306,14 +306,14 @@ describe("还是继续拟改成提问", () => {
     const { r, rest } = await rested(app);
     for (const who of ["ou_member", "ou_admin"]) expect((await click(app, r.messageId, who, keepClick)).toast.content).toMatch(/^只有 .+ 可以处理/);
     for (const user of ["xiaolin", "laozhou"]) expect(() => addressedAsk(app, rest.askId, user)).toThrow(/没有这个提问/);
-    expect(replyRest(app, "lark", "group")).toBeTruthy();
+    expect(replyRest(app, "owner", "lark", "group")).toBeTruthy();
     sent.length = 0;
     const done = await click(app, r.messageId, "ou_owner", keepClick);
     expect(done.toast).toEqual({ type: "success", content: "照常拟回复" });
     const back = JSON.stringify(done.card);
     expect(back).toContain("已改回：群里找你的消息照常拟回复");
     expect(back).not.toContain("keep-drafting");
-    expect(replyRest(app, "lark", "group")).toBeNull();
+    expect(replyRest(app, "owner", "lark", "group")).toBeNull();
     expect(getAsk(app, rest.askId)).toMatchObject({ status: "answered", answeredBy: "owner", result: "照常拟回复" });
     expect(face(askCard(app, getAsk(app, rest.askId)))).toEqual(face(done.card!.data));
     expect(sent.filter((s) => s.to === `patch:${r.messageId}`).map((s) => face(cardOf(s)))).toEqual([face(done.card!.data)]);
@@ -327,7 +327,7 @@ describe("还是继续拟改成提问", () => {
     sent.length = 0;
     const done = await answerAsk(app, rest.askId, { choice: 0, by: "owner" });
     expect(done).toMatchObject({ status: "answered", result: "照常拟回复" });
-    expect(replyRest(app, "lark", "group")).toBeNull();
+    expect(replyRest(app, "owner", "lark", "group")).toBeNull();
     const patched = sent.filter((s) => s.to === `patch:${r.messageId}`);
     expect(patched).toHaveLength(1);
     expect(patched[0].content).toContain("已改回：群里找你的消息照常拟回复");
@@ -341,7 +341,7 @@ describe("还是继续拟改成提问", () => {
     setDisabledModules(["lark"]);
     sent.length = 0;
     await expect(answerAsk(app, rest.askId, { choice: 0, by: "owner" })).rejects.toThrow(/没有配置飞书机器人/);
-    expect(replyRest(app, "lark", "group")).toBeTruthy();
+    expect(replyRest(app, "owner", "lark", "group")).toBeTruthy();
     expect(getAsk(app, rest.askId).status).toBe("pending");
     expect(one(app.db, "select status from card_interactions where id = ?", rest.id)).toEqual({ status: "open" });
     expect(sent).toHaveLength(0);

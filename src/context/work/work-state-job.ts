@@ -6,7 +6,7 @@ import { personalContextSpaces } from "../../kernel/identity/context-ownership.t
 import { listItems } from "../items/store.ts";
 import { chatText } from "./chat-texts.ts";
 import { pageExists, readPage } from "../wiki/store.ts";
-import { listCodeWorks } from "../../loops/coding/tasks/code-works.ts";
+import { changeKinds, changesByAbout, flowLines, itemLines, metricLines, NO_CHANGE, workChanges, type WorkChangeKind } from "./changes.ts";
 import { chatName } from "../../loops/chat/owner-now.ts";
 import type { RunContext } from "../../kernel/agent/run/runs.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
@@ -67,14 +67,22 @@ export type WorkFacts = {
   since: string;
   chats: { chatId: string; name: string; kind: string; owner: number; last: number; source: string | null }[];
   docs: { id: string; title: string; space: string; how: string; at: string }[];
-  code: { id: string; title: string; stage: string; now: string; repos: string; updatedAt: string }[];
+  code: { id: string; title: string; text: string; updatedAt: string }[];
   items: { id: string; kind: string; status: string; title: string; due: string | null; waitingOn: string | null; updatedAt: string }[];
-  meetings: { topic: string; startedAt: string; source: string | null }[];
+  meetings: { topic: string; at: string; refs: string[]; summary: string }[];
+  /** 上次整理以来事项、流程和指标的变化。 */
+  changes: string[];
   asks: { id: string; title: string; at: string }[];
 };
 
-/** What the owner did in the window, facts only (no judging what matters: the role does that). */
-export function workFacts(app: App, opts: { since: string }): WorkFacts {
+/** 近况每一轮都会带上，群里也带：清单里不要“仅私下”的内容。 */
+const changesSince = (app: App, since: string, kinds: readonly WorkChangeKind[], limit: number) => {
+  const { userId } = hostAccount(app);
+  return workChanges(app, { userId, spaces: personalContextSpaces(app, userId), since, kinds, limit, newest: true, alone: false }).changes;
+};
+
+/** What the owner did in the window, facts only (no judging what matters: the role does that); `last`: when the page was written up before. */
+export function workFacts(app: App, opts: { since: string; last?: string | null }): WorkFacts {
   const { userId } = hostAccount(app);
   const since = opts.since;
   const sinceMs = Date.parse(since);
@@ -100,14 +108,15 @@ export function workFacts(app: App, opts: { since: string }): WorkFacts {
       if (s && !docs.has(s.id)) docs.set(s.id, { id: s.id, title: s.title, space: s.space_id, how: "发过链接", at: new Date(m.create_ms).toISOString() });
     }
 
-  const code = listCodeWorks(app, { forUserId: userId, ended: true, limit: 60 })
-    .filter((w) => w.updatedAt > since)
-    .slice(0, 10)
-    .map((w) => ({ id: w.rootId, title: w.title, stage: w.stage.text, now: w.now, repos: w.repos.map((r) => `${r.space}${r.branch ? `@${r.branch}` : ""}`).join("、"), updatedAt: w.updatedAt }));
+  const window = changesSince(app, since, ["code", "meeting"], 300);
+  const code = window.filter((c) => c.kind === "code").reverse().slice(0, 10).map((c) => ({ id: c.about, title: c.title, text: c.text, updatedAt: c.at }));
+  const meetings = changesByAbout(window.filter((c) => c.kind === "meeting")).slice(0, 15)
+    .map((of) => ({ topic: of[0].title, at: of[0].at, refs: of[0].refs, summary: of.findLast((c) => c.id.startsWith("summary:"))?.text ?? "" }));
+  const moved = changesSince(app, opts.last && opts.last > since ? opts.last : since, ["item", "flow", "metric"], 300);
+  const changes = [...itemLines(moved).slice(0, 25), ...flowLines(app, moved).slice(0, 10), ...metricLines(moved).slice(0, 10)];
   const items = listItems(app, { status: "active", userId, limit: 30 }).filter((i) => i.visibility !== "private").map((i) => ({ id: i.id, kind: i.kind, status: i.status, title: i.title, due: i.dueAt ?? null, waitingOn: i.waitingOn ?? null, updatedAt: i.updatedAt }));
-  const meetings = all<{ topic: string; started_at: string; source_id: string | null }>(app.db, "select topic, started_at, source_id from lark_meetings where started_at > ? order by started_at desc limit 15", since).map((m) => ({ topic: m.topic, startedAt: m.started_at, source: m.source_id }));
   const asks = all<{ id: string; title: string; created_at: string }>(app.db, "select id, title, created_at from runs where kind = 'ask' and coalesce(beneficiary_id,user_id,?) = ? and created_at > ? order by created_at desc limit 25", userId, userId, since).map((r) => ({ id: r.id, title: r.title, at: r.created_at }));
-  return { since, chats, docs: [...docs.values()].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 15), code, items, meetings, asks };
+  return { since, chats, docs: [...docs.values()].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 15), code, items, meetings, changes, asks };
 }
 
 export function workFactsText(app: App, f: WorkFacts): string {
@@ -115,22 +124,25 @@ export function workFactsText(app: App, f: WorkFacts): string {
   return [
     `## 本人发言多的会话（${f.chats.length}）\n${f.chats.map((c) => `- 「${truncate(c.name, 40)}」（${kindLabel(c.kind)}，本人 ${c.owner} 条，最近 ${localDay(app, c.last)}）${c.source ? ` src:${c.source}` : ""}`).join("\n") || "（无）"}`,
     `## 最近的文档（${f.docs.length}）\n${f.docs.map((d) => `- 「${truncate(d.title, 50)}」 src:${d.id}（${d.space}，${d.how}，${localDay(app, d.at)}）`).join("\n") || "（无）"}`,
-    `## 编码交办（${f.code.length}）\n${f.code.map((c) => `- ${c.id}「${truncate(c.title, 50)}」${c.repos ? ` ${c.repos}` : ""}：${c.stage}${c.now ? `，${truncate(c.now, 60)}` : ""}（${localDay(app, c.updatedAt)}）`).join("\n") || "（无）"}`,
+    `## 编码交办（${f.code.length}）\n${f.code.map((c) => `- ${c.id}「${truncate(c.title, 50)}」${c.text}（${localDay(app, c.updatedAt)}）`).join("\n") || "（无）"}`,
     `## 打开的事项（${f.items.length}）\n${f.items.map((i) => `- ${i.id} [${i.kind}/${i.status}] ${truncate(i.title, 60)}${i.due ? ` 截止 ${i.due.slice(0, 10)}` : ""}${i.waitingOn ? ` 等 ${i.waitingOn}` : ""}`).join("\n") || "（无）"}`,
-    `## 会议（${f.meetings.length}）\n${f.meetings.map((m) => `- ${localDay(app, m.startedAt)}「${truncate(m.topic || "无标题", 40)}」${m.source ? ` src:${m.source}` : ""}`).join("\n") || "（无）"}`,
+    `## 上次整理以来的变化（事项、流程、指标）\n${f.changes.join("\n") || NO_CHANGE}`,
+    `## 会议（${f.meetings.length}）\n${f.meetings.map((m) => `- ${localDay(app, m.at)}「${truncate(m.topic, 40)}」${m.refs.map((r) => ` ${r}`).join("")}${m.summary ? `\n  ${truncate(m.summary.replace(/\s+/g, " "), 200)}` : ""}`).join("\n") || "（无）"}`,
     `## 本人让助手做过的事（${f.asks.length}）\n${f.asks.map((a) => `- ${localDay(app, a.at)} ${truncate(a.title.replace(/\s+/g, " "), 60)}（运行 ${a.id}）`).join("\n") || "（无）"}`,
   ].join("\n\n");
 }
 
-/** Anything new since the last write-up: otherwise the night's run is skipped. */
+/**
+ * Anything new since the last write-up: otherwise the night's run is skipped. What changed at work comes from the
+ * shared list (changes.ts); what the owner said, asked the assistant or opened is no change of anything, so it is
+ * looked up here: on a day of nothing but talk the page still gets its update.
+ */
 export function workFactsChanged(app: App, last: string): boolean {
   const { userId } = hostAccount(app);
   const lastMs = Date.parse(last);
-  return !!(
+  return changesSince(app, last, changeKinds.work, 1).length > 0 || !!(
     one(app.db, "select 1 from lark_messages where sender_kind = 'owner' and create_ms > ? limit 1", lastMs) ||
-    one(app.db, "select 1 from runs where kind in ('ask','code') and created_at > ? and coalesce(beneficiary_id,user_id,?)=? limit 1", last, userId, userId) ||
-    one(app.db, "select 1 from items where updated_at > ? and user_id=? limit 1", last, userId) ||
-    one(app.db, "select 1 from lark_meetings where started_at > ? limit 1", last) ||
+    one(app.db, "select 1 from runs where kind = 'ask' and created_at > ? and coalesce(beneficiary_id,user_id,?)=? limit 1", last, userId, userId) ||
     one(app.db, "select 1 from kv where key like 'lark_doc_opened:%' and value > ? limit 1", last)
   );
 }
@@ -327,7 +339,7 @@ export async function runWorkState(ctx: RunContext) {
     const last = one<{ value: string }>(app.db, "select value from kv where key = ?", lastKey)?.value ?? null;
     const since = new Date(Date.now() - app.config.workState.days * DAY).toISOString();
     return { at, people: peopleDue(app, { since, limit: app.config.workState.people }),
-      fresh: !last || workFactsChanged(app, last) || !pageExists(app, WORK_STATE_SPACE, WORK_STATE_PAGE), facts: workFacts(app, { since }), ownerId: ownerSenderId(app) };
+      fresh: !last || workFactsChanged(app, last) || !pageExists(app, WORK_STATE_SPACE, WORK_STATE_PAGE), facts: workFacts(app, { since, last }), ownerId: ownerSenderId(app) };
   });
   if (!fresh && !people.length) return { quiet: true, summary: "上次整理以来没有新的工作材料" };
   // The owner is a person too: their shared profile is written here, and readers find them by this id (people-work.ts ownerSubject).

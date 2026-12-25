@@ -116,6 +116,16 @@ describe("Agent behavior changes", () => {
     expect(releaseLater(app, new Date(), { now: true })).toBe(0);
   });
 
+  it("已经告诉过本人的改动后来又改回原样，再说一声", async () => {
+    saveSkill(app, { name: "project-a", description: "做法", body: "原来的写法" }, "user");
+    const write = (body: string) => tool(ctxFor(), "save_skill", { name: "project-a", description: "做法", body, attach: false });
+    await write("新的写法");
+    releaseLater(app, new Date(), { now: true });
+    await write("原来的写法");
+    expect(pending()).toHaveLength(0);
+    expect(listNotifications(app, "owner").map((n) => n.title)).toContain("技能「project-a」的改动撤回了");
+  });
+
   it("stands in for an agent that did not say what differs: a new skill's own description (in use at once), a draft profile named as one, the rule behind the run", async () => {
     const ctx = ctxFor({ rule: { id: "rule-x", name: "报警处理" } }, "agent");
     // `draft` is no longer a way to save a skill: what an agent saves is in use, told, and can be taken back.

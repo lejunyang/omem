@@ -181,6 +181,18 @@ export function eventReader(e: RuleEvent, lookups: { chatBots?: (chatId: string)
         return e.omem?.fixed;
       case "omem.still":
         return e.omem?.still;
+      case "omem.side":
+        return e.omem?.side;
+      case "omem.value":
+        return e.omem?.value;
+      case "omem.usual":
+        return e.omem?.usual;
+      case "omem.change":
+        return e.omem?.change;
+      case "omem.dims":
+        return e.omem?.dims;
+      case "omem.day":
+        return e.omem?.day;
     }
   };
 }

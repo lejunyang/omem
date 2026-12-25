@@ -42,9 +42,9 @@
 
 ### 复核标注（仅 note-reviewer）
 
-`review_notes(verdicts: [{ note_id, verdict, reason, note? }])` 一次提交逐条结论。`keep` 保留为 reviewed，给了 `note` 就替换标注文字。`reject` 撤回。`unsure` 保持 pending，写清拿不准的原因，交给本人，不再自动排这条。三者都记录复核时间、后端与模型、理由。
+`review_notes(verdicts: [{ note_id, verdict, reason, note? }])` 提交逐条结论，可以分几次交，交了的马上生效。`keep` 保留为 reviewed，给了 `note` 就替换标注文字。`reject` 撤回。`unsure` 保持 pending，写清拿不准的原因，交给本人，不再自动排这条。三者都记录复核时间、后端与模型、理由。
 
-只处理本次可写空间里的待复核标注。提交时逐条检查材料权限。已删除或无权读取的材料、本人标的和非 pending 的标注都会跳过。没有提交结论的仍会再排。这个工具只给 note-reviewer，不随 curate 分组授权。
+只处理本次可写空间里的待复核标注。提交时逐条检查材料权限。已删除或无权读取的材料、本人标的和非 pending 的标注都会跳过。没有提交结论的下一批先看，连着三次没有的留给本人。这个工具只给 note-reviewer，不随 curate 分组授权。
 
 ## 保存与整理材料
 
@@ -59,6 +59,7 @@
   - **取消** 只传 `source` 和 `clear: true`。到期也会自动失效。
 - **`digest_sources`** 一次整理一个空间的存量材料。只在获准“整理存量材料”的空间发起，精读还需要读材料、写记忆；分级还需要改材料。进度、暂停、继续、停止、调速都只对发起人自己的任务生效。整理整个项目只填 `space` 限定范围。用户明确要求筛选材料标题时才填 `title_contains`。
   - **任务归属** 只能查看和控制自己发起的任务。`after` 也只能填自己的任务号，例如等分级完成再精读。每批只读当前仍可见的材料。
+  - **逐份结果** 精读的批次（distiller 角色）用 `digest_results(results: [{ source_id, result }])` 给每份材料交一个结果：`wrote` 记下了东西，`nothing` 看过、没什么可记，`unread` 没读完。前两种算读过，不再读第二遍；没读完和没交的留到下一批。这个工具只给 distiller，不随分组授权。
   - **速度** 用 `parallel` 控制同时运行的批数，`batch` 控制每批份数，`chars` 控制每批精读正文的字数。用 `action: "pace"` 调整已有任务。
 
 ## 找出要删的
@@ -73,7 +74,7 @@
 
 - **读整理结果**：`read_findings(item_id | source | chat_id, since?, before?, limit?, include_revised?)`，新的在前。只给你能看到全部引用材料、没作废的；`include_revised` 附上之前的版本和修订依据。
 - **读画像**：`read_profile(subject, include_stale?)`，`subject` 写 `chat:<群 id>` 或 `person:<open_id / 邮箱 / 人物卡页面 people/…>`。人按飞书邮箱认（和人物卡同一个人，不同应用下的 open_id 归到同一份），没有邮箱按 open_id。过期的默认不给：最近在谈的事两周、人在做的事三周、谁在推和关键人物一个月没有新引用，或在做的事指向的事项已经结束。
-- **交整理结果（仅整理角色）**：`record_findings(findings: [{ kind, summary, refs, item_id?, topic?, people?, whole_chat? }])`。kind 取 `progress` 进展、`decision` 决定、`deadline` 改期、`blocker` 阻塞、`result` 结果、`ask` 有人要本人做或答、`owner_reply` 本人回复或办了、`info` 背景、`definition` 数据口径（讲清了某个事件、表、数据集、指标是什么或怎么算，`topic` 写对象的叫法；进口径条目的整理，不记事项时间线）；`people` 是 `{ id: open_id, role }`，role 取 `driver` `asker` `decider` `helper`。群和话题由宿主从引用的行推出来，不用填。带 `item_id` 且是本人开着的事项时，summary 记到事项时间线（和 `propose_item_update` 同一条路，同样的进展不重复记，`info` 不记）。整个群都在谈这件事（为它拉的临时群、它的项目群）时带 `whole_chat: true`：宿主把这个群挂进事项材料（备注“整理关联”）并从当前末尾开始跟进；本人移除过、从关注里拿掉过的群不挂回，本人自己加进关注列表的不重复挂。助手挂上的群之后连续 5 批整理都没有这件事的整理结果，就不再跟进（材料保留）。这个工具只给整理角色，不随分组授出。
+- **交整理结果（仅整理角色）**：`record_findings(findings: [{ kind, summary, refs, item_id?, topic?, people?, whole_chat? }])`。kind 取 `progress` 进展、`decision` 决定、`deadline` 改期、`blocker` 阻塞、`result` 结果、`ask` 有人要本人做或答、`owner_reply` 本人回复或办了、`info` 背景；讲清了某个事件、表、数据集、指标是什么或怎么算的，不在这里交，用 `nominate_distill(kind="data")` 提名（见 [wiki](wiki.md)）；`people` 是 `{ id: open_id, role }`，role 取 `driver` `asker` `decider` `helper`。群和话题由宿主从引用的行推出来，不用填。带 `item_id` 且是本人开着的事项时，summary 记到事项时间线（和 `propose_item_update` 同一条路，同样的进展不重复记，`info` 不记）。整个群都在谈这件事（为它拉的临时群、它的项目群）时带 `whole_chat: true`：宿主把这个群挂进事项材料（备注“整理关联”）并从当前末尾开始跟进；本人移除过、从关注里拿掉过的群不挂回，本人自己加进关注列表的不重复挂。助手挂上的群之后连续 5 批整理都没有这件事的整理结果，就不再跟进（材料保留）。这个工具只给整理角色，不随分组授出。
 - **改整理结果**：`revise_source_finding(finding_id, reason, kind? / item_id? / summary? / refs? / topic?, wrong?)`。先用 `read_source` 读这条引用的行（新给的引用也要读过），再改；没读过会被拒。`item_id: null` 去掉事项关联，`wrong: true` 标整条误判。旧的留在修订链里。
 - **写画像** 用 `update_profile(subject, aspect, text, refs, kind_code?, topic?, item_id?, revises?, reason?, retract?)`。
   - 群的 `aspect` 有 `purpose` 用途、`kind` 类型、`topic` 最近在谈的事、`driver` 某话题谁在推。`kind` 可带 `kind_code`，精读用这个代码判断档位。单事临时群填 `temporary`，项目群填 `project`，值班工单群填 `duty`，公开讨论群填 `public`，通知群填 `notice`。

@@ -1,5 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { one, run } from "../../core/db.ts";
+import { isOwner } from "../identity/permissions.ts";
 
 /**
  * Notification "ignore" lessons — semantic, not keyword matching.
@@ -9,7 +10,8 @@ import { one, run } from "../../core/db.ts";
  * class of things should no longer ping. Before pushing, the rules are given
  * back to the model with the new notification, and it decides whether it is
  * the same kind of thing. Rules stay in kv, count their hits, and can be seen
- * and deleted.
+ * and deleted. Everyone has their own: one person's say nothing about another's
+ * notifications.
  */
 export type IgnoreRule = {
   id: string;
@@ -21,10 +23,11 @@ export type IgnoreRule = {
   hits: number;
 };
 
-const KEY = "notify_ignore_rules";
+/** The owner's key is the one kept before others had theirs. */
+const keyOf = (app: App, userId: string) => (isOwner(app, userId) ? "notify_ignore_rules" : `notify_ignore_rules:${userId}`);
 
-export function listIgnoreRules(app: App): IgnoreRule[] {
-  const raw = one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value;
+export function listIgnoreRules(app: App, userId: string): IgnoreRule[] {
+  const raw = one<{ value: string }>(app.db, "select value from kv where key = ?", keyOf(app, userId))?.value;
   if (!raw) return [];
   try {
     const v = JSON.parse(raw);
@@ -34,33 +37,46 @@ export function listIgnoreRules(app: App): IgnoreRule[] {
   }
 }
 
-function saveRules(app: App, rules: IgnoreRule[]) {
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY, JSON.stringify(rules.slice(0, 100)));
+function saveRules(app: App, userId: string, rules: IgnoreRule[]) {
+  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", keyOf(app, userId), JSON.stringify(rules.slice(0, 100)));
 }
 
 /** Persist a rule the model summarized from an ignore action; duplicates (same rule) are skipped. */
-export function addIgnoreRule(app: App, rule: string, example: string): IgnoreRule {
-  const rules = listIgnoreRules(app);
+export function addIgnoreRule(app: App, userId: string, rule: string, example: string): IgnoreRule {
+  const rules = listIgnoreRules(app, userId);
   const trimmed = rule.trim().slice(0, 300);
   const existing = rules.find((r) => r.rule === trimmed);
   if (existing) return existing;
   const saved: IgnoreRule = { id: `ir_${Date.now().toString(36)}`, rule: trimmed, example, createdAt: new Date().toISOString(), hits: 0 };
   rules.unshift(saved);
-  saveRules(app, rules);
+  saveRules(app, userId, rules);
   return saved;
 }
 
-export function recordIgnoreHit(app: App, id: string) {
-  const rules = listIgnoreRules(app);
+export function recordIgnoreHit(app: App, userId: string, id: string) {
+  const rules = listIgnoreRules(app, userId);
   const r = rules.find((x) => x.id === id);
   if (!r) return;
   r.hits++;
-  saveRules(app, rules);
+  saveRules(app, userId, rules);
 }
 
-export function deleteIgnoreRule(app: App, id: string) {
-  saveRules(app, listIgnoreRules(app).filter((r) => r.id !== id));
+export function deleteIgnoreRule(app: App, userId: string, id: string) {
+  saveRules(app, userId, listIgnoreRules(app, userId).filter((r) => r.id !== id));
 }
+
+/** 本人标过“这条该提醒我”的消息（loops/intake/quiet-marks.ts）：反过来的例子，免得“不用提醒”越记越宽。 */
+export type RemindExample = { id: string; text: string; createdAt: string };
+const remindKey = (app: App, userId: string) => (isOwner(app, userId) ? "notify_remind_examples" : `notify_remind_examples:${userId}`);
+export const listRemindExamples = (app: App, userId: string): RemindExample[] => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", remindKey(app, userId))?.value ?? "[]");
+const saveExamples = (app: App, userId: string, list: RemindExample[]) =>
+  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", remindKey(app, userId), JSON.stringify(list.slice(0, 50)));
+export function addRemindExample(app: App, userId: string, e: Pick<RemindExample, "id" | "text">) {
+  saveExamples(app, userId, [{ ...e, createdAt: new Date().toISOString() }, ...listRemindExamples(app, userId).filter((x) => x.id !== e.id)]);
+}
+export const dropRemindExample = (app: App, userId: string, id: string) => saveExamples(app, userId, listRemindExamples(app, userId).filter((x) => x.id !== id));
+/** 给模型看的那几行，新的在前。 */
+export const remindLines = (app: App, userId: string) => listRemindExamples(app, userId).slice(0, 20).map((x) => `- ${x.text}`).join("\n");
 
 /** System prompt fragment for the model that decides whether a notification may push. */
 export const IGNORE_GATE_PROMPT = `你在替本人做通知打扰判断。下面是本人明确说过“以后不用提醒我”的规则：
@@ -68,7 +84,7 @@ export const IGNORE_GATE_PROMPT = `你在替本人做通知打扰判断。下面
 <ignore-rules>
 {rules}
 </ignore-rules>
-
+{reminds}
 现在有一条准备推送的通知：
 标题：{title}
 内容：{body}

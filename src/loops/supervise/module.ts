@@ -25,9 +25,9 @@ export const superviseModule: ModuleManifest = {
     supervise: async ctx => (await import("./supervisor.ts")).runSupervisor(ctx),
     brief: async ctx => {
       if (ctx.run.input.mode === "weekly") return (await import("./weekly-report.ts")).weeklyReport(ctx);
-      const { brief } = await import("../../kernel/agent/jobs/periodic.ts");
+      const { dailyBrief } = await import("./daily-brief.ts");
       const { knowledgeReadHandlers } = await import("../../kernel/channels/points.ts");
-      return brief(ctx, (app, since) => knowledgeReadHandlers().map(h => h?.readsSince(app, since) ?? "").filter(Boolean).join("；"));
+      return dailyBrief(ctx, (app, since) => knowledgeReadHandlers().map(h => h?.readsSince(app, since) ?? "").filter(Boolean).join("；"));
     },
   },
   // 只有专用闹钟归本模块；普通 wake、共同巡检和已派出去的编码运行不随督办关停。

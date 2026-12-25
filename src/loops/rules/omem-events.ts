@@ -1,9 +1,12 @@
 import { personalRunEnded } from "./members/personal.ts";
-import { rulesEnabled } from "./module/activation.ts";
+import { RULES_MODULE, rulesEnabled } from "./module/activation.ts";
+import { extend } from "../../kernel/modules/extension-points.ts";
 import type { App, AppEvent } from "../../core/app.ts";
-import { one } from "../../core/db.ts";
+import type { MetricMove } from "../../context/metrics/moves.ts";
+import { all, one } from "../../core/db.ts";
 import { json, sha256, truncate } from "../../core/util.ts";
 import { recordBrowserWatchResult } from "../../adapters/remote/watch/watch-results.ts";
+import type { Firing } from "./store.ts";
 import type { OmemFacts, RuleEvent } from "./types.ts";
 
 /**
@@ -11,7 +14,8 @@ import type { OmemFacts, RuleEvent } from "./types.ts";
  * ended, a delegation was applied or discarded, a question was answered or lapsed, an item was made
  * or changed state, a flow stage moved, a plugin recorded a signal. They come from the process's event
  * bus (`app.events`: `run`, `ask`, and `omem` for the rest, sent where each happens) and go to
- * `dispatchRuleEvent` like any other event.
+ * `dispatchRuleEvent` like any other event. A metric past its threshold or back within it is handed
+ * over directly (metricMoved): whoever tells the owner of it waits to hear whether a rule acted.
  *
  * No loops: a run a rule started never wakes that rule again, and the runs of rules about omem's own
  * events wake none at all (two such rules could otherwise wake each other forever). The same event
@@ -68,6 +72,21 @@ export async function dispatchOmemEvent(app: App, facts: OmemFacts, at = new Dat
 export function emitOmem(app: App, facts: OmemFacts) {
   app.emit({ type: "omem", event: facts });
 }
+
+/** A rule that only looked (a script's output is for the actions after it), or passed it to a 关注 that let it lie, has not acted. */
+const acted = (r: Firing["results"][number]) => r.ok && !["check", "probe", "script", "skip"].includes(r.action) && (r.action !== "context" || !!r.runId);
+
+/** The same crossing of the same series has one key, so it fires a rule once however often it is recorded. */
+async function metricMoved(app: App, m: MetricMove) {
+  const id = `${m.metricId}@${m.at}${m.dims ? `|${m.dims}` : ""}`, key = `metric:${id}:${m.turn}`;
+  await dispatchOmemEvent(app, {
+    type: `metric.${m.turn}`, id, title: m.name, space: m.spaceId, side: m.side, value: m.value, usual: m.usual, day: m.day, text: m.text,
+    ...(m.good === null ? {} : { kind: m.good ? "better" : "worse" }), ...(m.percent === null ? {} : { change: m.percent }), ...(m.dims ? { dims: m.dims } : {}),
+    ...itemOf(app, m.itemId), ...(m.runId ? { runId: m.runId } : {}),
+  }, new Date(), key);
+  return all<{ results: string }>(app.db, "select results from rule_firings where event_key = ?", key).some((f) => json<Firing["results"]>(f.results, []).some(acted));
+}
+extend(RULES_MODULE, "metricMoved", metricMoved);
 
 /**
  * A branch review ended (review-chain): the conclusion and how the earlier findings fared. Its run's

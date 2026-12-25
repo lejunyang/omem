@@ -85,7 +85,7 @@ it("概览先给顺序、分组、块自己的筛选和关键数，不算别的�
   const o = insightsOverview(a, "owner", { ...filters, compare: true });
   expect(later).not.toHaveBeenCalled();
   expect(o.groups.map(g => g.id)).toEqual(["use", "spend", "notify", "answers", "code", "knowledge", "more", "system"]);
-  expect(o.index.map(s => `${s.group}/${s.id}`)).toEqual(["use/usage", "use/coverage", "spend/tokens", "spend/sends", "spend/yield", "spend/cost", "notify/shield", "answers/others", "answers/quality",
+  expect(o.index.map(s => `${s.group}/${s.id}`)).toEqual(["use/usage", "use/coverage", "spend/tokens", "spend/sends", "spend/yield", "spend/cost", "notify/shield", "notify/notices", "answers/others", "answers/quality",
     "code/delivery", "code/flows", "code/study", "knowledge/knowledge", "knowledge/distill", "knowledge/later", "more/loose"]);
   expect(o.index.find(s => s.id === "tokens")!.filters!.map(f => [f.key, f.choices[0].value])).toEqual([["by", "model"], ["part", "all"]]);
   expect(o.index.find(s => s.id === "flows")!.optional).toBe(true);
@@ -166,7 +166,7 @@ it("记忆按来路并列引用和回扫标记，只算可见的回答与办事�
     ('m7','gpt-traex','recall',0,1,'2026-11-05T02:04:00.000Z')`);
   clearInsightsCache(a);
   const s = knowledge("owner");
-  expect(s.notes.join("")).not.toContain("还没有记后来用没用上");
+  expect(s.notes.join("")).toContain("记忆另按来路统计");
   const chart = s.charts.find(chart => chart.series.some(x => x.name === "回扫标为帮上了"))!;
   expect(chart.series).toEqual([
     { name: "被引用", values: [1, 1, 0] }, { name: "回扫标为帮上了", values: [1, 1, 2] },
@@ -304,7 +304,7 @@ it("只展示所选日期判完的注入对照，两边都报输入量才累计�
   expect(show("member-a").charts.some(c => c.title === "关掉它重答的结果")).toBe(false);
 });
 
-it("自动带上的知识按所选日期合并各槽，按字数降序画成两张图，只在本人看全库时出现", () => {
+it("自动带上的知识按所选日期合并各槽，按字数降序列成一张表，没有结论的写还没记，只在本人看全库时出现", () => {
   const a = setup();
   run(a.db, `insert into injection_renders(day, injection, slot, blocks, chars, items, blocks_without_items) values
     ('2026-11-04', 'memory.passive', 'turn', 5, 900, 8, 0),
@@ -312,9 +312,18 @@ it("自动带上的知识按所选日期合并各槽，按字数降序画成两�
     ('2026-11-05', 'memory.passive', 'task', 1, 60, 1, 0),
     ('2026-11-05', 'skills.index', 'environment', 2, 200, 0, 2),
     ('2026-11-05', 'sample.block', 'cold', 1, 40, 0, 1)`);
+  run(a.db, `insert into injection_uses(run_id, injection, day, refs, carried, used, done) values
+    ('r1', 'memory.passive', '2026-11-05', '{}', 3, 1, 1), ('r2', 'memory.passive', '2026-11-05', '{}', 1, 0, 1), ('r3', 'memory.passive', '2026-11-05', '{}', 9, 9, 0),
+    ('', 'memory.passive', '2026-11-04', '{}', 8, 5, 1), ('r1', 'skills.index', '2026-11-05', '{}', 0, 0, 1)`);
   const day = { from: "2026-11-05", to: "2026-11-05" };
   const options = { sections: ["knowledge"] };
   const section = insights(a, "owner", day, options).sections[0];
+  expect(section.carried).toEqual([
+    { id: "skills.index", label: "技能", times: 2, chars: 200, use: null },
+    { id: "memory.passive", label: "记忆", times: 3, chars: 180, use: { carried: 4, used: 1 } },
+    { id: "sample.block", label: "sample.block", times: 1, chars: 40, use: null },
+  ]);
+  expect(section.charts.find(chart => chart.title === "自动带上的内容，后来用上几成")).toMatchObject({ tabled: true, labels: ["记忆（1 / 4 条）"], series: [{ values: [25] }] });
   expect(section.empty).toBeUndefined();
   type Shown = ReturnType<typeof insights>["sections"][number];
   const carried = (shown: Shown) => shown.charts.find(chart => chart.title.startsWith("提示里自动带上的知识"));

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AI_MINUTE, aiRateLimit, aiRateLimitStats, AiRateLimitWaitExpired, ANSWER_PRIORITY, setDefaultAiPriority } from "../../../../src/kernel/agent/ai/ai-rate-limit.ts";
+import { AI_MINUTE, aiRateLimit, aiRateLimitStats, AiRateLimitWaitExpired, ANSWER_PRIORITY, FIRST_TRY_MS, setDefaultAiPriority } from "../../../../src/kernel/agent/ai/ai-rate-limit.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { configSchema, type Config } from "../../../../src/core/config.ts";
 
@@ -91,8 +91,67 @@ describe("API key minute limits", () => {
     await vi.advanceTimersByTimeAsync(AI_MINUTE - 1);
     expect(sent).toEqual(["answer"]);
     await vi.advanceTimersByTimeAsync(1);
-    await Promise.all([background, next]);
+    await next;
+    // The first one after a refusal goes alone; no refusal for a while means it was let in.
+    expect(sent).toEqual(["answer", "answer 2"]);
+    await vi.advanceTimersByTimeAsync(FIRST_TRY_MS);
+    await background;
     expect(sent).toEqual(["answer", "answer 2", "background"]);
+  });
+
+  describe("after the provider refused over the minute", () => {
+    const waiting = (queue: NonNullable<ReturnType<typeof aiRateLimit>>, n: number) => {
+      const sent: ((tokens: number) => void)[] = [];
+      for (let i = 0; i < n; i++) void queue.acquire(1, live()).then((settle) => sent.push(settle));
+      return sent;
+    };
+
+    it("sends one request first and the rest once it got through", async () => {
+      const queue = aiRateLimit(app, makeProvider({ rpm: 100 }), ID)!;
+      queue.defer(Date.now() + AI_MINUTE);
+      const sent = waiting(queue, 4);
+      await vi.advanceTimersByTimeAsync(AI_MINUTE);
+      expect(sent).toHaveLength(1);
+      queue.gotThrough(sent[0]!);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toHaveLength(4);
+    });
+
+    it("refused again: nobody else is sent, and one more goes first a minute later", async () => {
+      const queue = aiRateLimit(app, makeProvider({ rpm: 100 }), ID)!;
+      queue.defer(Date.now() + AI_MINUTE);
+      const sent = waiting(queue, 4);
+      await vi.advanceTimersByTimeAsync(AI_MINUTE);
+      queue.defer(Date.now() + AI_MINUTE);
+      queue.gaveUp(sent[0]!);
+      await vi.advanceTimersByTimeAsync(AI_MINUTE - 1);
+      expect(sent).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent).toHaveLength(2);
+    });
+
+    it("the first one broke off without a word on the limit: the next one tries", async () => {
+      const queue = aiRateLimit(app, makeProvider({ rpm: 100 }), ID)!;
+      queue.defer(Date.now() + AI_MINUTE);
+      const sent = waiting(queue, 3);
+      await vi.advanceTimersByTimeAsync(AI_MINUTE);
+      queue.gaveUp(sent[0]!);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toHaveLength(2);
+      // What an earlier one hears later does not count for the one trying now.
+      queue.gotThrough(sent[0]!);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toHaveLength(2);
+    });
+
+    it("waiting for the first one counts against a request's own deadline", async () => {
+      const queue = aiRateLimit(app, makeProvider({ rpm: 100 }), ID)!;
+      queue.defer(Date.now() + AI_MINUTE);
+      waiting(queue, 1);
+      const late = queue.acquire(1, { ...live(), deadline: Date.now() + AI_MINUTE + 2000 }).catch((e) => e);
+      await vi.advanceTimersByTimeAsync(AI_MINUTE + 2000);
+      expect(await late).toBeInstanceOf(AiRateLimitWaitExpired);
+    });
   });
 
   it("puts a request ahead of the waiting ones of a lower priority, first come first served within a priority", async () => {
@@ -155,11 +214,16 @@ describe("API key minute limits", () => {
     const queue = aiRateLimit(app, makeProvider({ tpm: 600_000 }, "ark"), ID)!;
     queue.defer(Date.now() + 15_000);
     const sent: number[] = [];
-    for (const n of [1, 2, 3]) void queue.acquire(200_000, live()).then(() => sent.push(n));
+    for (const n of [1, 2, 3]) void queue.acquire(200_000, live()).then((settle) => {
+      sent.push(n);
+      queue.gotThrough(settle);
+    });
     await vi.advanceTimersByTimeAsync(15_000);
-    // A quarter of a minute's allowance refilled: one request, then 50K in debt.
+    // A quarter of a minute's allowance refilled: one request, then 50K in debt, which its answer does not pay.
     expect(sent).toEqual([1]);
-    await vi.advanceTimersByTimeAsync(5_100);
+    await vi.advanceTimersByTimeAsync(4_800);
+    expect(sent).toEqual([1]);
+    await vi.advanceTimersByTimeAsync(300);
     expect(sent).toEqual([1, 2]);
     // A model in debt is not forgotten when another one is used.
     expect(aiRateLimit(app, makeProvider({ tpm: 600_000 }, "ark"), "another")).toBeDefined();

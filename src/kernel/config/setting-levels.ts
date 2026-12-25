@@ -7,9 +7,29 @@ const instance = ["instance"] as const;
 const personal = ["instance", "personal"] as const;
 const all = ["instance", "space", "personal"] as const;
 
+/**
+ * 有人找你里每个人自己能定的（kernel/runs/mention-settings.ts）。用哪种判断、查多久、怎么回私聊这些只有全局一份；
+ * 已读没有列：机器人看不到成员读没读。
+ */
+export const mentionPrefFields = {
+  enabled: z.boolean(),
+  p2p: z.boolean(),
+  delayMinutes: z.number().int().min(0).max(240),
+  "skipWhen.reacted": z.boolean(),
+  "skipWhen.replied": z.boolean(),
+  guidance: z.string().trim().max(4000),
+  "perDay.triage": z.number().int().min(0).max(1000),
+  "perDay.handle": z.number().int().min(0).max(1000),
+  to: z.enum(["ephemeral", "dm"]),
+  "reply.group": z.enum(["off", "draft", "auto"]),
+  "reply.promoteAfter": z.number().int().min(0).max(100),
+} as const;
+export type MentionPrefKey = keyof typeof mentionPrefFields;
+export type MentionPrefs = { [K in MentionPrefKey]: z.infer<typeof mentionPrefFields[K]> };
+
 type Values = { "sessions.others": SessionOthers } & {
   [K in keyof MemberAssist as `members.assist.${K}`]: MemberAssist[K]
-};
+} & { [K in MentionPrefKey as `mentions.${K}`]: MentionPrefs[K] };
 
 /** Other configuration stays at the instance. A per-member limit set by an administrator
  * is part of the instance policy, not a preference the member can change. */
@@ -24,6 +44,17 @@ export const settingLevels = {
   "members.assist.skills": instance,
   "members.assist.todayAt": instance,
   "members.assist.flowReview": instance,
+  "mentions.enabled": personal,
+  "mentions.p2p": personal,
+  "mentions.delayMinutes": personal,
+  "mentions.skipWhen.reacted": personal,
+  "mentions.skipWhen.replied": personal,
+  "mentions.guidance": personal,
+  "mentions.perDay.triage": personal,
+  "mentions.perDay.handle": personal,
+  "mentions.to": personal,
+  "mentions.reply.group": personal,
+  "mentions.reply.promoteAfter": personal,
 } as const satisfies Record<keyof Values, readonly SettingLevel[]>;
 
 type At<L extends SettingLevel> = {
@@ -52,7 +83,12 @@ export const selfAssistSchema = z.strictObject({
   quietEnd: z.number().int().min(0).max(23).nullable().optional(),
   groupAsk: z.boolean().nullable().optional(),
   joinGroups: z.boolean().nullable().optional(),
+  noticesPerDay: z.number().int().min(0).max(1000).nullable().optional(),
 });
+
+/** 一个人改自己的“有人找你”（PUT /api/mentions/mine）：null 是改回默认。 */
+export const selfMentionSchema = z.strictObject(Object.fromEntries(
+  Object.entries(mentionPrefFields).map(([key, field]) => [key, field.nullable().optional()])) as { [K in MentionPrefKey]: z.ZodOptional<z.ZodNullable<typeof mentionPrefFields[K]>> });
 
 export const spaceSettings = {
   sessionOthers: { key: "sessions.others", schema: sessionOthersSchema.nullable() },

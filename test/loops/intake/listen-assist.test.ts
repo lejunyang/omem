@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getRun, listRuns, runUser } from "../../../src/kernel/agent/run/runs.ts";
 import { mayStayQuiet } from "../../../src/loops/chat/quiet.ts";
-import { run } from "../../../src/core/db.ts";
+import { one, run } from "../../../src/core/db.ts";
 import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { assistDue } from "../../../src/loops/intake/listen-assist.ts";
 import { defineMetric } from "../../../src/context/metrics/metrics.ts";
 import { setParent } from "../../../src/context/items/parent.ts";
-import { upsertItem } from "../../../src/context/items/store.ts";
+import { addItemEvent, getItem, upsertItem } from "../../../src/context/items/store.ts";
 import { addPerson } from "../../../src/context/items/members/people.ts";
 import { submitLineState } from "../../../src/context/items/work/lines.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
@@ -40,6 +40,60 @@ describe("where a line stands (item 关注 assist)", () => {
     // Not again within the day, even once its run is done.
     run(app.db, "update runs set status = 'done' where id = ?", r.id);
     expect(await assistDue(app)).toHaveLength(0);
+  });
+
+  it("上次看过以后没有变化就不起，沿用上次的现状并写明从几号起；有变化时把变化列进任务", async () => {
+    const app = testApp();
+    const line = upsertItem(app, undefined, { spaceId: "personal", kind: "line", title: "项目 A 上线" }, "user");
+    const child = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "接口联调" }, "user");
+    setParent(app, child.id, line.id);
+    saveContext(app, { kind: "item", itemId: line.id });
+    const DAY = 86400_000, first = (await assistDue(app))[0];
+    expect(String(getRun(app, first).input.task)).toContain("读这条线和下面的工作项");
+    run(app.db, "update runs set status = 'running' where id = ?", first);
+    submitLineState(app, first, { now: "截至今天，接口联调了一半", people: [], weeks: [], next: [] });
+    // 这次看的时候自己挂的材料不算新的变化。
+    await new Promise(r => setTimeout(r, 5));
+    addItemEvent(app, child.id, "note", "挂上了接口文档", "agent", [], first);
+    run(app.db, "update runs set status = 'done' where id = ?", first);
+    const looked = one<{ value: string }>(app.db, "select value from kv where key = ?", `listen_assist:${line.id}`)!.value;
+    expect(await assistDue(app, Date.now() + DAY)).toEqual([]);
+    expect(getItem(app, line.id).now).toMatchObject({ text: "截至今天，接口联调了一半", quietSince: looked });
+    expect(listRuns(app, { kind: "agent" })).toHaveLength(1);
+
+    addItemEvent(app, child.id, "note", "小王说接口周四才能给", "agent", ["src:s1#L3"]);
+    const next = await assistDue(app, Date.now() + DAY);
+    expect(next).toHaveLength(1);
+    const task = String(getRun(app, next[0]).input.task);
+    expect(task).toContain("上次看过以后的变化");
+    expect(task).toMatch(new RegExp(`${child.id}「接口联调」：小王说接口周四才能给 src:s1#L3`));
+    expect(task.split("上次看过以后的变化")[1].split("## 数据")[0]).not.toContain("挂上了接口文档");
+    expect(task).toContain("不用逐个工作项去查");
+    expect(getItem(app, line.id).now!.quietSince).toBeUndefined();
+    // 这次没看成：下次照样要看，不当成看过。
+    run(app.db, "update runs set status = 'failed' where id = ?", next[0]);
+    expect(await assistDue(app, Date.now() + DAY)).toHaveLength(1);
+  });
+
+  it("线下面的事项快到期、到期各看一次，不会每天重复看", async () => {
+    const app = testApp(), DAY = 86400_000, start = Date.now();
+    const line = upsertItem(app, undefined, { spaceId: "personal", kind: "line", title: "项目 A 上线" }, "user");
+    const child = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "压测", dueAt: new Date(start + 5 * DAY).toISOString() }, "user");
+    setParent(app, child.id, line.id);
+    saveContext(app, { kind: "item", itemId: line.id });
+    const look = async (days: number) => {
+      const at = start + days * DAY + 1000, ids = await assistDue(app, at);
+      for (const id of ids) run(app.db, "update runs set status = 'done' where id = ?", id);
+      if (ids.length) run(app.db, "update kv set value = ? where key = ?", new Date(at).toISOString(), `listen_assist:${line.id}`);
+      return ids.map(id => getRun(app, id).input.why);
+    };
+    expect(await look(0)).toEqual(["有新变化"]);
+    expect(await look(1)).toEqual([]);
+    expect(await look(2)).toEqual(["截止时间近了"]);
+    expect(await look(3)).toEqual([]);
+    expect(await look(4)).toEqual([]);
+    expect(await look(5)).toEqual(["截止时间近了"]);
+    expect(await look(6)).toEqual([]);
   });
 
   it("does the read-only part itself when set to act, and leaves closed, quiet or child matters alone", async () => {

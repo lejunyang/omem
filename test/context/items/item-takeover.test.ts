@@ -46,6 +46,8 @@ const commandRule = (args: string, action: "allow" | "deny" | "approve") => comm
 
 async function setup(assist?: "off" | "suggest" | "act") {
   const app = testApp(); apps.push(app);
+  // 这里一批接一批地接手；攒到一起的间隔在 loops/flows/follow/pace.test.ts 里测。
+  app.config.flows.follow.gapMinutes = 0;
   const item = upsertItem(app, undefined, { title: "项目 A · 退款" }, "user");
   const source = appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_shop", title: "项目 A", lines: ["测试在问修复是否已部署"], meta: { chatId: "oc_shop" } });
   const ref = `src:${source.id}#L1`;

@@ -79,6 +79,24 @@ export function outputHolds(c: OutputCondition, output: string, baseline?: strin
   });
 }
 
+/**
+ * How bad an output is by its condition, larger being worse: the first figure the condition compares with a
+ * number, or undefined when it compares none (then no output is worse than another).
+ */
+export function badness(c: OutputCondition, output: string, flip = false): number | undefined {
+  if ("all" in c || "any" in c) {
+    for (const x of "all" in c ? c.all : c.any) {
+      const n = badness(x, output, flip);
+      if (n !== undefined) return n;
+    }
+    return undefined;
+  }
+  if ("not" in c) return badness(c.not, output, !flip);
+  if (c.op !== "gte" && c.op !== "lte") return undefined;
+  const n = Number(c.field === "text" ? output : at(parsed(output), c.field.slice(c.field.indexOf(".") + 1)) ?? NaN);
+  return Number.isFinite(n) ? (c.op === "gte") === flip ? -n : n : undefined;
+}
+
 /** Whether the condition compares with the first output at all. */
 export const comparesChange = (c: OutputCondition): boolean =>
   "all" in c ? c.all.some(comparesChange) : "any" in c ? c.any.some(comparesChange) : "not" in c ? comparesChange(c.not) : c.field.startsWith("changed");
