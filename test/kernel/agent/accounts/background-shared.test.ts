@@ -74,6 +74,16 @@ it.each([
   expect(subjects).toEqual({ beneficiaryId: member, identityId: member, payerId: "owner" });
   expect(events).toContain("后台任务用角色配置的共享后端");
   expect(events).not.toContain("成员自己的账号");
+  // 强度是设置里的，不是谁点名的：模型没有这一档时换最近的，不让运行失败。
+  expect(vi.mocked(dispatch.runBackend).mock.calls.at(-1)![2].strictSelection).toEqual({ model: true, effort: "near" });
+});
+
+it("成员点名的强度照旧严格要求，换到顺序里的后端时按设置的处理", async () => {
+  app.config.agents.members.order = [{ profile: key.id, use: "shared", effort: "medium" }];
+  vi.mocked(dispatch.runBackend).mockRejectedValueOnce(new Error("429 请求限流"));
+  await runRole(app, { role: "assistant", userId: member, spaceId: personalSpaceId(member), runId: null, task: "整理项目 A",
+    execution: { profile: login.id, effort: "low", source: "user", reason: "本轮指定" } });
+  expect(vi.mocked(dispatch.runBackend).mock.calls.map(c => [c[1].id, c[1].effort, c[2].strictSelection?.effort])).toEqual([[login.id, "low", true], [key.id, "medium", "near"]]);
 });
 
 it("只设角色模型、没有成员顺序，也用指定后端", async () => {

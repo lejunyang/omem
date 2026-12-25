@@ -108,7 +108,12 @@ export type AgentRequest = {
   /** Selection to display with the backend that actually starts. */
   selection?: Execution;
   codeReview?: boolean;
-  strictSelection?: { model?: boolean; effort?: boolean; excludedModels?: readonly string[] };
+  /**
+   * What the run must start on instead of the backend's defaults. `effort: "near"` is a level that came with the
+   * settings (a member's order, a role's shared backend) and nobody named: waited for like a named one, but a level
+   * the model lacks becomes the nearest it has, and a backend without the setting goes on at its default.
+   */
+  strictSelection?: { model?: boolean; effort?: boolean | "near"; excludedModels?: readonly string[] };
   /** Extra MCP servers from an agent spec (stdio command or HTTP url). */
   extraMcp?: Record<string, { command: string; args: string[]; env: Record<string, string> } | { url: string; headers: Record<string, string> }>;
   /** CLI transports: keep the agent's own session on disk and/or continue one. */
