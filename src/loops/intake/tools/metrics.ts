@@ -30,7 +30,8 @@ function registerMetricTools() {
       providerQuery: z.unknown().optional().describe("按数据源查询结构填写的参数"),
       query: z.string().max(4000).optional().describe("怎么查：技能名、命令或查询语句、参数和时间范围，另一个 Agent 照着能取到同样的数"),
       script: metricScriptSchema.nullable().optional().describe("用预查库里的脚本取数，不花 AI；传 null 改回按 query 取。脚本从事件的 args 读 from、to（含两头的日期，hourly 是 ISO 时间）和自己的参数，输出 JSON 数组 [{at: \"2026-01-05\", value: 12, dims: {端: \"PC\"}}]，没有数的日子不列，不要写 0。绑定时先跑一次，和已有的数对不上不会保存"),
-      accept_diff: z.boolean().optional().describe("查清是脚本的口径才对时传 true：已有的数换成脚本的"),
+      accept_diff: z.boolean().optional().describe("和已有的数对不上，查清是脚本的口径才对时传 true：已有的数换成脚本的。换单位时：只是写法改了，数还是那些"),
+      basis_changed: z.boolean().optional().describe("口径变了时传 true（换了单位，或者脚本按另一种算法，以前的数也没算错）：以前的数留着、不再和它们比，从现在起重新攒基准"),
       item: z.string().optional().describe("关联的事项 id"),
       context: z.string().optional().describe("关联的关注 id"),
       space: z.string().optional(),
@@ -44,6 +45,7 @@ function registerMetricTools() {
     handler: async (ctx, a) => {
       const { getMetric, metricLessons } = await import("../../../context/metrics/metrics.ts");
       const { saveMetric } = await import("../../../context/metrics/script-take.ts");
+      const { thresholdTrialText, trialThreshold } = await import("../../../context/metrics/trial.ts");
       if (a.item) {
         const item = requireItem(ctx.app, a.item, ctx.userId, "write");
         inScope(ctx, item.spaceId, "指标关联的事项", "items.edit");
@@ -66,13 +68,15 @@ function registerMetricTools() {
         if (a.item) requireItem(ctx.app, a.item, ctx.userId, "write");
         if (v && !v.ok) throw new HttpError(409, `没有建这个指标（${v.why}）。${METRIC_BAR}这个数值得留的话记到事项的进展或工作文件里；本人让你做数据、报表时再按他要的定义。`);
       }
+      const by30 = prev && !a.basis_changed && ((a.threshold !== undefined && a.threshold !== prev.threshold) || (a.baseline !== undefined && a.baseline !== prev.baseline))
+        ? thresholdTrialText(prev, trialThreshold(ctx.app, prev, { threshold: a.threshold ?? prev.threshold, baseline: a.baseline ?? prev.baseline })) : "";
       const { metric: m, note } = await saveMetric(ctx.app, {
         id: a.id, name: a.name, why: a.why, planRef: a.plan_ref, description: a.description, unit: a.unit, source: a.source, query: a.query,
-        providerId: a.providerId, providerQuery: a.providerQuery, script: a.script, acceptDiff: a.accept_diff,
+        providerId: a.providerId, providerQuery: a.providerQuery, script: a.script, acceptDiff: a.accept_diff, basisChanged: a.basis_changed,
         itemId: a.item, contextId: a.context, spaceId,
         schedule: a.schedule, baseline: a.baseline, threshold: a.threshold, direction: a.direction, view: a.view, status: a.status,
       }, { by, runId: ctx.runId, userId: ctx.userId });
-      const taking = note || `采集：${m.schedule}${m.schedule === "none" ? "" : m.script ? "，后台到时间跑脚本取数" : "，后台到时间按查法取数"}。${m.script ? "" : "现在就有数的用 metric_record 记下。"}`;
+      const taking = by30 + (note || `采集：${m.schedule}${m.schedule === "none" ? "" : m.script ? "，后台到时间跑脚本取数" : "，后台到时间按查法取数"}。${m.script ? "" : "现在就有数的用 metric_record 记下。"}`);
       if (m.status !== "proposed") return `已${a.id ? "更新" : "保存"}指标「${m.name}」（${m.id}）：${m.status === "active" ? "在看" : m.status === "paused" ? "暂停" : "本人不要了，不再取数"}。${m.status === "dropped" ? "" : taking}`;
       const lessons = can(ctx.app, ctx.userId, "metrics.view", m.spaceId) ? metricLessons(ctx.app, { spaces: [m.spaceId] }) : "";
       return `已${a.id ? "更新" : "提议"}指标「${m.name}」（${m.id}）：放在数据页，本人想看时留下、改或不要，不会去问他；照样取数，变化不通知本人。${taking}${lessons ? `\n\n${lessons}` : ""}`;

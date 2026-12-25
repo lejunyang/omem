@@ -2,7 +2,7 @@
 /**
  * How a metric's script has been doing, under its chart: what went wrong and what is being done about
  * it, and the last takes, newest first — what each asked for and brought. The owner can run it now, and
- * say that the script's figures are the right ones when they disagree with the older ones.
+ * say, when its figures disagree with the older ones, that they are the right ones or that it measures something else now.
  */
 import { computed, ref, watch } from "vue";
 import { post } from "../../../api";
@@ -10,7 +10,7 @@ import { fmtTime } from "../../../store";
 import { troubleNow, type Metric } from "../lib/metrics";
 
 const props = defineProps<{ metric: Metric; busy: boolean }>();
-const emit = defineEmits<{ taken: []; accept: [] }>();
+const emit = defineEmits<{ taken: []; accept: []; basis: [] }>();
 const running = ref(false), error = ref(""), all = ref(false);
 watch(() => props.metric.id, () => { error.value = ""; all.value = false; });
 const recent = computed(() => [...(props.metric.take?.recent ?? [])].reverse());
@@ -43,7 +43,10 @@ async function take() {
       <p class="muted">
         <template v-if="metric.take?.asked">已经叫 AI 看过，<a :href="`#/runs/${metric.take.asked.runId}`">那次运行</a>。</template>修好以后，漏掉的日子会自己补上。
       </p>
-      <button v-if="disagrees" type="button" class="btn sm" :disabled="busy || running" @click="emit('accept')">脚本的才对，换成它的数</button>
+      <div v-if="disagrees" class="row wrap which">
+        <button type="button" class="btn sm" :disabled="busy || running" @click="emit('accept')">脚本的才对，换成它的数</button>
+        <button type="button" class="btn sm" :disabled="busy || running" @click="emit('basis')">口径变了，从现在起按新的算</button>
+      </div>
     </div>
     <p v-if="error" class="err small" role="alert">{{ error }}</p>
     <ol v-if="shown.length" class="small">
@@ -64,7 +67,7 @@ async function take() {
 .take p { margin: 0; }
 .trouble { display: grid; gap: 4px; justify-items: start; padding-left: 12px; border-left: 2px solid var(--warn); line-height: 1.6; overflow-wrap: anywhere; }
 .trouble strong { font-weight: 650; margin-right: 8px; }
-.trouble .btn { margin-top: 4px; }
+.which { gap: 8px; margin-top: 4px; }
 ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; width: 100%; }
 li { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 12px; line-height: 1.6; }
 .at { color: var(--muted); font-variant-numeric: tabular-nums; }

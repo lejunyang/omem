@@ -3,7 +3,7 @@ import { all, one } from "../../../core/db.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
 import { localStamp, sha256, truncate } from "../../../core/util.ts";
 import { playbookPath } from "../../../loops/intake/listen-cases.ts";
-import { changeOf, describeChange, listMetrics } from "../../../context/metrics/metrics.ts";
+import { changeOf, describeChange, listMetrics, seriesPoints } from "../../../context/metrics/metrics.ts";
 import { descendantIds } from "../../../context/items/tree.ts";
 import { casesFocusText, declaredBudget, itemsFocusText, metricsFocusText, type InjectionBase } from "../run/context-inputs.ts";
 import type { itemFocus } from "./turn-context.ts";
@@ -32,8 +32,7 @@ function flaggedOnLine(app: App, ids: string[], spaces: string[] | null) {
   const flagged = new Map<string, string>();
   for (const s of series) {
     const m = byId.get(s.metric_id)!;
-    const values = JSON.parse(s.vals) as number[];
-    const change = changeOf(m, values.reverse().map(value => ({ value })));
+    const change = changeOf(m, m.changedBasis ? seriesPoints(app, m, JSON.parse(s.dims), 8) : (JSON.parse(s.vals) as number[]).reverse().map(value => ({ value })));
     if (change?.flagged && !flagged.has(m.id)) flagged.set(m.id, describeChange(m, change) + (s.dims === "{}" ? "" : ` ${s.dims}`));
     if (flagged.size === 3) break;
   }
