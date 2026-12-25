@@ -27,6 +27,17 @@ function load(opts = {}) {
   const info = new Map(); const get = f => { let i = info.get(f); if (!i) info.set(f, i = { f, db: [], calls: [], links: new Set(), file: rel(f.getSourceFile()) }); return i; };
   // 实现变成异步，它要满足的签名就得允许异步；反过来不用
   const link = (impl, sig) => { if (impl === sig || !mine(impl) || !mine(sig)) return; get(impl).links.add(sig); };
+  const isPromise = t => (t.isUnion() ? t.types : [t]).some(x => x.getSymbol()?.name === "Promise");
+  const already = n => { try { return isPromise(ck.getTypeAtLocation(n)); } catch { return false; } };
+  // 返回类型就是一个类型参数
+  const bareT = d => { const t = d?.type; return !!t && ts.isTypeReferenceNode(t) && !t.typeArguments && ts.isIdentifier(t.typeName) && !!(ck.getSymbolAtLocation(t.typeName)?.flags & ts.SymbolFlags.TypeParameter); };
+  // 整个对象交过去：它的函数成员 → 对方类型里的同名成员
+  const seenTypes = new Set(), parts = t => (t.isUnion() ? t.types : [t]).filter(x => x.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection));
+  const linkTypes = (from, to, depth) => { if (!from || !to || from === to || depth < 0) return; for (const a of parts(from)) for (const b of parts(to)) { if (a === b) continue; const key = a.id + ">" + b.id; if (seenTypes.has(key)) continue; seenTypes.add(key);
+    if (ck.isArrayType(b) || ck.isTupleType(b)) { if (ck.isArrayType(a) || ck.isTupleType(a)) for (const x of ck.getTypeArguments(a)) for (const y of ck.getTypeArguments(b)) linkTypes(x, y, depth); continue; }
+    if (/^(Promise|Map|ReadonlyMap)$/.test(b.getSymbol()?.name ?? "") && a.getSymbol()?.name === b.getSymbol()?.name) { ck.getTypeArguments(a).forEach((x, i) => linkTypes(x, ck.getTypeArguments(b)[i], depth)); continue; }
+    for (const p of b.getProperties()) { const pd = p.declarations?.[0]; if (!pd || !mine(pd)) continue; const q = ck.getPropertyOfType(a, p.name); if (!q || q === p) continue; const tp = ck.getTypeOfSymbol(p), tq = ck.getTypeOfSymbol(q), ds = sigDecls(tp); if (ds.length) { for (const d of ds) if (mine(d)) for (const s of sigDecls(tq)) if (mine(s)) link(s, d); } else linkTypes(tq, tp, depth - 1); } } };
+  const pass = []; // { call, f, from }：把回调的结果原样交出来的调用
   const lib = []; // 传给库里的回调：{ f, call, name }
   for (const sf of program.getSourceFiles()) { const r = rel(sf); if (!/^(src|test|scripts|packages|plugins)\//.test(r) || SYNC_FILES.test(r) || sf.isDeclarationFile) continue;
     (function visit(n) {
@@ -35,6 +46,7 @@ function load(opts = {}) {
         const df = d && rel(d.getSourceFile());
         if (df === "src/core/db.ts") { if (s && ENTRY.has(s.name) && !ts.isMethodSignature(d)) kind = s.name; else if (ts.isMethodSignature(d) && STMT.has(d.name.getText())) kind = "stmt." + d.name.getText(); }
         if (df === "src/core/event-bus.ts" && d.name?.getText() === "emit") kind = "emit";
+        if (!kind && bareT(d)) for (const a of n.arguments) { const ds = isFn(a) ? [a] : ts.isIdentifier(a) ? sigDecls(ck.getTypeAtLocation(a)) : []; const want = ds.length ? sigDecls(ck.getContextualType(a)) : []; if (want.some(w => bareT(w))) for (const f of ds) if (mine(f) && !bareT(f)) pass.push({ call: n, f, from: from.f }); }
         if (kind) from.db.push({ n, kind }); else if (d && isSig(d) && mine(d)) from.calls.push({ to: d, n }); }
       // 值放到一个有函数类型的位置：实现 ↔ 签名
       if (ts.isExpression(n) && (isFn(n) || ts.isIdentifier(n) || ts.isPropertyAccessExpression(n)) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) {
@@ -42,6 +54,7 @@ function load(opts = {}) {
         if (!callee) { let impl = null; if (isFn(n)) impl = n; else { const t = ck.getTypeAtLocation(n); const ds = sigDecls(t); if (ds.length) impl = ds[0]; }
           if (impl) { const want = (() => { try { return ck.getContextualType(n); } catch { return null; } })(); const ds = sigDecls(want); for (const d of ds) { if (mine(d)) link(impl, d); } 
             if (ts.isCallExpression(n.parent) && n.parent.arguments.includes(n) && ds.length && ds.every(d => !mine(d) || rel(d.getSourceFile()) === "src/core/event-bus.ts")) lib.push({ f: impl, n, call: n.parent, name: ts.isPropertyAccessExpression(n.parent.expression) ? n.parent.expression.name.text : n.parent.expression.getText().slice(0, 30) }); } } }
+      if ((ts.isIdentifier(n) || ts.isPropertyAccessExpression(n) || ts.isCallExpression(n) || ts.isAwaitExpression(n) || (ts.isObjectLiteralExpression(n) && n.properties.some(p => !ts.isPropertyAssignment(p))) || ts.isArrayLiteralExpression(n)) && ts.isExpression(n) && !(ts.isPropertyAccessExpression(n.parent)) && !((ts.isCallExpression(n.parent) || ts.isNewExpression(n.parent)) && n.parent.expression === n)) { let want = null; try { want = ck.getContextualType(n); } catch {} if (want) linkTypes(ck.getTypeAtLocation(n), want, 3); }
       if (ts.isShorthandPropertyAssignment(n)) { const v = ck.getShorthandAssignmentValueSymbol(n), t = v && ck.getTypeOfSymbolAtLocation(v, n), ds = sigDecls(t); const obj = n.parent, ct = ck.getContextualType(obj), p = ct && ck.getPropertyOfType(ct, n.name.text); if (ds.length && p) for (const d of sigDecls(ck.getTypeOfSymbolAtLocation(p, n))) link(ds[0], d); }
       if ((ts.isMethodDeclaration(n) && ts.isObjectLiteralExpression(n.parent))) { const ct = ck.getContextualType(n.parent), p = ct && ck.getPropertyOfType(ct, n.name.getText()); if (p) for (const d of sigDecls(ck.getTypeOfSymbolAtLocation(p, n))) link(n, d); }
       // 有类型标注的变量、返回值里整个对象换类型：结构赋值，成员对成员
@@ -51,14 +64,15 @@ function load(opts = {}) {
   // 数组循环的回调要等，外面的函数也就要等
   const LOOP = /^(map|flatMap|forEach|filter|some|every|find|findIndex|findLast|findLastIndex|reduce|sort|toSorted|from|replace|replaceAll)$/;
   const outer = new Map(); for (const l of lib) if (LOOP.test(l.name)) (outer.get(l.f) ?? outer.set(l.f, []).get(l.f)).push(fnOf(l.call));
+  for (const p of pass) if (!already(p.call)) (outer.get(p.f) ?? outer.set(p.f, []).get(p.f)).push(p.from);
   const promised = d => { try { const t = ck.getReturnTypeOfSignature(ck.getSignatureFromDeclaration(d)); return (t.isUnion() ? t.types : [t]).some(x => x.getSymbol()?.name === "Promise"); } catch { return false; } };
   const need = new Set(), why = new Map(), q = []; const add = (f, w) => { if (need.has(f) || !isSig(f)) return; need.add(f); why.set(f, w); q.push(f); };
   for (const i of info.values()) if (i.db.length) add(i.f, null);
   while (q.length) { const f = q.pop(), i = get(f); const stop = promised(f) ; // 已经是异步的：调它的人本来就在等
     for (const l of i.links) if (!promised(l)) add(l, f); if (stop) continue;
-    for (const { i: c } of callers.get(f) ?? []) add(c.f, f); for (const o of outer.get(f) ?? []) add(o, f); }
+    for (const { i: c, c: call } of callers.get(f) ?? []) if (!already(call.n)) add(c.f, f); for (const o of outer.get(f) ?? []) add(o, f); }
   const nameOf = f => { const n = f.name ?? (f.parent && (ts.isVariableDeclaration(f.parent) || ts.isPropertyAssignment(f.parent) || ts.isPropertySignature(f.parent) || ts.isParameter(f.parent) || ts.isTypeAliasDeclaration(f.parent)) ? f.parent.name : null); return n ? n.getText() : "（匿名）"; };
   const where = n => rel(n.getSourceFile()) + ":" + (n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1);
-  return { ts, K, cfg, files, program, ck, rel, info, need, why, callers, lib, isFn, isSig, isAsync, fnOf, sym, sigDecls, nameOf, where, unparen, promised, mine, ENTRY, STMT, SYNC_FILES, LOOP, get };
+  return { ts, K, cfg, files, program, ck, rel, info, need, why, callers, lib, isFn, isSig, isAsync, fnOf, sym, sigDecls, nameOf, where, unparen, promised, mine, ENTRY, STMT, SYNC_FILES, LOOP, get, pass, bareT, already };
 }
 module.exports = { load };

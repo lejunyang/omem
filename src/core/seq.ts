@@ -12,7 +12,8 @@ export async function seqMap<T, U>(items: Items<T>, fn: Each<T, U>): Promise<U[]
   for (const x of items) out.push(await fn(x, i++));
   return out;
 }
-export async function seqFlatMap<T, U>(items: Items<T>, fn: Each<T, U | readonly U[]>): Promise<U[]> { return (await seqMap(items, fn)).flat() as U[]; }
+type One<R> = R extends readonly (infer V)[] ? V : R;
+export async function seqFlatMap<T, R>(items: Items<T>, fn: Each<T, R>): Promise<One<R>[]> { return (await seqMap(items, fn)).flat() as One<R>[]; }
 export async function seqEach<T>(items: Items<T>, fn: Each<T, unknown>): Promise<void> {
   let i = 0;
   for (const x of items) await fn(x, i++);

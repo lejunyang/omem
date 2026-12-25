@@ -88,7 +88,8 @@ export function registerRepositoryActions(server: FastifyInstance, app: App) {
   server.delete("/api/spaces/:id/branches/index", async (req) => {
     const s = repoFor(app, req, who(req));
     const o = q(z.object({ branch: z.string().min(1) }), req.query);
-    void dropWorktreeSpace(app, branchIndexes(app, s.id).find((x) => x.settings.branch === o.branch)?.id ?? "");
+    const index = branchIndexes(app, s.id).find((x) => x.settings.branch === o.branch);
+    void dropWorktreeSpace(app, index?.id ?? "");
     return { ok: true };
   });
   server.post("/api/review-branch", async (req) => {

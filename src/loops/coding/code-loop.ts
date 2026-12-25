@@ -73,7 +73,7 @@ export async function taskReview(app: App, codeRunId: string, rc: RoundContext):
   const again = after.paused ? null : startLook(app, rootId);
   if (again && !listTasks(app, rootId).some((t) => t.state === "todo") && !(after.reverts ?? []).length) {
     setRunOutput(app, run.id, { reviewStage: "look" });
-    await untilDone(again, rc.signal);
+    await untilDone(again.done, rc.signal);
   }
   return nextStep(app, getRun(app, run.id), rc);
 }

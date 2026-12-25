@@ -8,12 +8,12 @@ import type { Db } from "./sync.ts";
  *
  * - It is taken where a piece of work starts, not in every function: a request that may write (app/http/server.ts),
  *   a timer, an event of a process or a socket, and what is started side by side or without waiting for it
- *   (`void turn(() => later())`, `Promise.all(xs.map((x) => turn(async () => …)))`). All it calls is in it.
+ *   (`void dbTurn(() => later())`, `Promise.all(xs.map((x) => dbTurn(async () => …)))`). All it calls is in it.
  * - Only while it queries. As soon as it waits for anything else (the network, a model, a process, a promise of
  *   somebody else's) others get in, and its next query waits until they are through. So it never holds others up for
  *   longer than its own queries take, and two of them cannot wait for each other for ever.
  * - A turn inside a turn is part of it. Several side by side take theirs one after the other, and the outer one's
- *   own next query comes after them: `void turn(…)` has done its first stretch by then, as it always had.
+ *   own next query comes after them: `void dbTurn(…)` has done its first stretch by then, as it always had.
  * - A write outside any turn is a turn of its own; a read outside waits for nobody.
  */
 export type OpenTx = { db: Db; id: number; parts: number };
@@ -116,7 +116,7 @@ function ensure(t: Turn): Promise<void> | undefined {
 }
 
 /** Run `fn` without others writing in between its queries (see above). */
-export function turn<T>(fn: () => T | Promise<T>): Promise<T> {
+export function dbTurn<T>(fn: () => T | Promise<T>): Promise<T> {
   const t = new Turn(within(store.getStore()));
   const waits = ensure(t);
   return waits ? waits.then(() => start(t, fn)) : start(t, fn);
@@ -129,12 +129,22 @@ async function start<T>(t: Turn, fn: () => T | Promise<T>): Promise<T> {
   } finally { finish(t); }
 }
 
+/** For setInterval: each time in a turn of its own, and left out while the last one is still at it. */
+export function oneAtATime(fn: () => unknown): () => Promise<void> {
+  let busy = false;
+  return async () => {
+    if (busy) return;
+    busy = true;
+    try { await dbTurn(fn); } finally { busy = false; }
+  };
+}
+
 /** One query for the turn this code runs in; `send` is called once it may go. */
 export async function inTurn<T>(t: Turn, name: string, send: () => Promise<T>): Promise<T> {
   // Something it started is at it: after that, like a part of its own.
-  if (t.held && t.child) return turn(send);
+  if (t.held && t.child) return dbTurn(send);
   const waits = ensure(t);
-  if (waits) { await waits; if (t.child) return turn(send); }
+  if (waits) { await waits; if (t.child) return dbTurn(send); }
   t.busy++;
   t.last = name;
   try { return await send(); }

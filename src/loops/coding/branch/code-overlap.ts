@@ -448,23 +448,23 @@ export function planLook(app: App, rootId: string, run: Run, plan: ReviewPlan, s
   return look;
 }
 
-/** The second look recorded on the work, started unless it runs already; null when there is none. */
-export function startLook(app: App, rootId: string): Promise<void> | null {
+/** The second look recorded on the work, started unless it runs already; null when there is none. `done` is for whoever waits for its end. */
+export function startLook(app: App, rootId: string): { done: Promise<void> } | null {
   if (!moduleEnabled("coding")) return null;
   const running = looking.get(rootId);
-  if (running) return running;
+  if (running) return { done: running };
   const look = workState(app, rootId).look;
   if (!look) return null;
   const p = runLook(app, rootId, look).catch((e) => console.warn(`[omem] 复看没有完成：${(e as Error).message}`)).finally(() => looking.delete(rootId));
   looking.set(rootId, p);
-  return p;
+  return { done: p };
 }
 export const lookRunning = (rootId: string) => looking.get(rootId) ?? null;
 
 export async function resumeLook(ctx: RunContext) {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const rootId = String(ctx.run.input.workId);
-  await startLook(ctx.app, rootId);
+  await startLook(ctx.app, rootId)?.done;
   const r = getRun(ctx.app, ctx.run.id);
   if (r.status === "failed") throw new Error(r.error!);
   return r.output;

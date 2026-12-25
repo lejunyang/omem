@@ -26,7 +26,8 @@ export const written = (app: App, { spaceId, pages }: Generation) => pages.map((
 });
 
 /** The pages of a plan written, examined, checked and published or not, as after a planning run. The questions they leave open are not looked into. */
-export async function wikiWrite({ app, signal }: World, { spaceId, userId, pages, focus, readSpaces = [spaceId, ...relatedIds(app, spaceId)], ai }: WriteParams) {
+export async function wikiWrite({ app, signal }: World, { spaceId, userId, pages, focus, ai, ...p }: WriteParams) {
+  const readSpaces = p.readSpaces ?? [spaceId, ...relatedIds(app, spaceId)];
   const { id } = await writePlanned(app, { spaceId, userId, pages, focus, readSpaces, ai, gate: !focus });
   return { pages: written(app, await batchWritten(app, id, signal)) };
 }
