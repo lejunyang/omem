@@ -77,6 +77,7 @@ export function registerPageReadTools() {
     name: "read_page",
     description: "读取 Wiki 页面全文，以及反向链接、引用材料和是否过期；页面还有没查清的点（未决问题，不在正文里）时列在最后。",
     schema: z.object({ page: z.string().describe("页面路径（slug），可写成 space/slug"), space: z.string().optional() }),
+    also: { slug: "page", path: "page" },
     handler: async (ctx, a) => {
       const larkHint = "page 填 omem Wiki 的路径（slug）。手里是飞书知识库节点 token 时，用 lark_doc_fetch 的 doc 参数传完整飞书链接；已收录的文档可用 search 找到材料 id，再用 read_source。";
       if (/^https?:\/\/[^/]+\/(?:wiki|docx)\//i.test(a.page)) throw new HttpError(400, larkHint);

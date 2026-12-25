@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
-import { meant } from "../../../src/kernel/tools/tool-args.ts";
+import { z } from "zod";
+import { meant, settleArgs } from "../../../src/kernel/tools/tool-args.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken, type ToolContext } from "../../../src/agents/tools.ts";
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
@@ -9,6 +10,7 @@ import { isHostBug, noteToolBug, recentToolBugs, resetToolBugsForTests, takeTool
 import { HttpError } from "../../../src/core/util.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
+import { writePage } from "../../../src/context/wiki/store.ts";
 import { testApp } from "../../helpers.ts";
 
 function owner() {
@@ -31,16 +33,36 @@ describe("a tool's argument names", () => {
     expect(meant("note", ["mode", "current", "extend_minutes", "summary"])).toBeNull();
   });
 
-  it("refuses a misspelt name instead of running without it, and names the right one", async () => {
-    const { ctx } = owner();
-    const thread = createThread(ctx.app, { spaceId: "personal", channel: "web", userId: "owner" });
+  it("takes a name that can only mean one the tool has, and says how to write it", async () => {
+    const { app, ctx } = owner();
+    const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
     const conv = await callTool(ctx, "read_conversation", { conversation_id: thread.id });
-    expect(conv).toMatchObject({ isError: true });
-    expect(conv.text).toContain("conversation_id（应为 conversation）");
-    const lines = await callTool(ctx, "read_source", { source: "s_none", from_line: 1, to_line: 2 });
-    expect(lines.isError).toBe(true);
-    expect(lines.text).toContain("from_line（应为 from）");
-    expect(lines.text).toContain("to_line（应为 to）");
+    expect(conv).toMatchObject({ isError: false });
+    expect(conv.text).toContain("（参数 conversation_id 按 conversation 理解了；下次直接写 conversation。）");
+    const item = upsertItem(app, undefined, { title: "核对退款", spaceId: "personal" }, "user");
+    expect(await callTool(ctx, "read_item", { id: item.id })).toMatchObject({ isError: false });
+    // Page links are written [[slug]], so that is what a page gets called.
+    writePage(app, "personal", "refund", { meta: { title: "退款", summary: "" }, body: "原路返回。" }, { actor: "user" });
+    const page = await callTool(ctx, "read_page", { slug: "refund" });
+    expect(page).toMatchObject({ isError: false });
+    expect(page.text).toContain("原路返回");
+  });
+
+  it("guesses a near spelling only for a tool that just looks something up, and never over a name that was given", () => {
+    const schema = z.object({ text: z.string(), chat_id: z.string().optional(), summary: z.string().optional() });
+    expect(settleArgs({ schema }, { text: "a", sumary: "b" })).toMatchObject({ renamed: {}, left: { guesses: { sumary: "summary" } } });
+    expect(settleArgs({ schema }, { text: "a", sumary: "b" }, true)).toMatchObject({ args: { text: "a", summary: "b" }, renamed: { sumary: "summary" }, left: null });
+    expect(settleArgs({ schema }, { text: "a", chat: "c" })).toMatchObject({ args: { text: "a", chat_id: "c" }, left: null });
+    expect(settleArgs({ schema }, { text: "a", chat: "c", chat_id: "d" })).toMatchObject({ args: { chat_id: "d", chat: "c" }, renamed: {}, left: { unknown: ["chat"], guesses: {} } });
+    expect(settleArgs({ schema: z.object({ page: z.string() }), also: { slug: "page", path: "page" } }, { slug: "x", path: "y" }))
+      .toMatchObject({ args: { page: "x", path: "y" }, renamed: { slug: "page" }, left: { unknown: ["path"], guesses: {} } });
+  });
+
+  it("refuses a near spelling of a tool that writes instead of running without it, and names the right one", async () => {
+    const { ctx } = owner();
+    const r = await callTool(ctx, "upsert_item", { title: "核对退款", folow: "等风控的结论" });
+    expect(r).toMatchObject({ isError: true });
+    expect(r.text).toContain("folow（应为 follow）");
   });
 
   it("says in Chinese what is missing or too long, and mentions a name it does not know", async () => {
