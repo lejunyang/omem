@@ -5,9 +5,11 @@ import { space, canRead, writeSpace } from "../../../kernel/tools/scope.ts";
 import { OWNER, userName } from "../../../core/users.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import { ruleAccess, sharedRuleGrant } from "../members/access.ts";
-import { personalRuleSchema, ownRules, changeOwnRule } from "../members/personal.ts";
+import { deleteOwnRule, ownContexts, ownRule, ownRuleInput, ownRules, saveOwnRule } from "../members/personal.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { ruleScope, ruleSummary } from "../visibility.ts";
+import { currentChatIn } from "../conditions.ts";
+import { runLarkChat } from "../../../kernel/tools/turn.ts";
 import { findSpace, listSpaces } from "../../../core/spaces.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -18,15 +20,41 @@ const def = moduleDef(RULES_MODULE);
 export function registerListRulesTool() {
   def({
     name: "personal_rules",
-    description: "管理当前成员自己的运行结果提醒。只在我的运行成功或失败时发到我的应用内通知，不需模型，不修改共享规则。修改时提供完整设置。",
+    description: "管理当前成员自己的规则：他看得到的群消息、文档、对象、事项、指标和自己的运行有了动静，或到了时间，就通知他、交给助手或他的关注。结果只给他，不用别人确认，不影响共享规则。先 list 看有哪些、能不能用 AI。新建或修改可以给完整的 rule，也可以只给 description（一句话，由模型写成规则，要有“自己的规则里用 AI”）；try 拿最近的群消息试一条，什么都不发。结构和限制见 skills 的 references/owner.md。",
     write: true,
-    schema: z.object({ action: z.enum(["list", "create", "update", "delete"]), id: z.string().optional(), rule: personalRuleSchema.optional() }).strict(),
+    schema: z.object({
+      action: z.enum(["list", "create", "update", "delete", "try"]),
+      id: z.string().optional().describe("update、delete 必填；try 填了就试已有的这条"),
+      description: z.string().trim().min(1).max(2000).optional().describe("他的原话，一句话说清什么时候做什么"),
+      rule: z.record(z.string(), z.unknown()).optional().describe("完整结构 {name, trigger, conditions, judge, actions}，和 save_rule 的 rule 同一套"),
+      enabled: z.boolean().optional().describe("要不要启用；只改这一项时不用给 rule 和 description。新建默认启用"),
+    }).strict(),
     handler: async (ctx, a) => {
       const actor = ctx.userId;
-      if (beneficiaryFor(ctx) !== actor) throw new HttpError(403, "不能代其他成员设置个人规则");
-      if (a.action === "list") return JSON.stringify(ownRules(ctx.app, actor));
-      if ((a.action !== "create") !== !!a.id) throw new HttpError(400, "新建时不填 id，修改或删除时必须填 id");
-      return JSON.stringify(changeOwnRule(ctx.app, actor, a.id, a.rule, a.action === "delete"));
+      if (beneficiaryFor(ctx) !== actor) throw new HttpError(403, "不能替别的成员管他自己的规则");
+      if (a.action === "list") return JSON.stringify({ ...ownRules(ctx.app, actor), contexts: ownContexts(ctx.app, actor).map((c) => ({ id: c.id, name: c.name })) });
+      if (a.action === "create" ? a.id : a.action !== "try" && !a.id) throw new HttpError(400, "新建时不填 id，修改或删除时必须填 id");
+      // What a chat or a page says must not turn into a rule of theirs: only in a turn they are talking in.
+      if (a.action !== "try" && ctx.actor === "agent" && ctx.runId && getRun(ctx.app, ctx.runId).kind !== "ask") throw new HttpError(403, "只能在他自己的对话里改他的规则");
+      const prev = a.id ? ownRule(ctx.app, actor, a.id) : undefined;
+      if (a.action === "delete") {
+        deleteOwnRule(ctx.app, actor, a.id!);
+        return "已删除。";
+      }
+      let rule: Record<string, unknown> | undefined = a.rule && { ...prev, ...a.rule, description: a.description ?? a.rule.description ?? prev?.description ?? a.rule.name };
+      if (!rule && a.description) {
+        const d = await (await import("../members/draft.ts")).draftOwnRule(ctx.app, actor, a.description, prev);
+        if (!d.rule) throw new HttpError(400, d.error!);
+        rule = d.rule;
+      }
+      rule ??= prev;
+      if (!rule) throw new HttpError(400, "给出 rule，或用 description 说一句要什么");
+      if (rule.conditions) rule = { ...rule, conditions: currentChatIn(rule.conditions as never, runLarkChat(ctx)) };
+      if (a.action === "try") {
+        const { testRule } = await import("../engine.ts");
+        return JSON.stringify(await testRule(ctx.app, actor, await ownRuleInput(ctx.app, actor, rule), { own: true }));
+      }
+      return JSON.stringify(await saveOwnRule(ctx.app, actor, a.id, { ...rule, enabled: a.enabled ?? a.rule?.enabled ?? prev?.enabled ?? true }, "agent"));
     },
   });
 

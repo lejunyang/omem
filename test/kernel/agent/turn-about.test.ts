@@ -69,7 +69,7 @@ describe("what a turn is about", () => {
     say("assistant", "小王在管", "2026-12-01T00:04:00.000Z");
     say("user", "那现在呢", "2026-12-01T00:05:00.000Z", { quote: { text: "今晚过期" }, context: "群里：先换证书" });
     const last = threadMessages(app, t.id, { limit: 1 });
-    expect(turnWords(app, t, last, { item: { id: "i1", title: "网关迁移", via: "linked" } })).toEqual({
+    expect(turnWords(app, t, last, { item: { id: "i1", title: "网关迁移", via: "linked" } }, "owner")).toEqual({
       text: "那现在呢", quote: "今晚过期", titles: ["网关迁移", undefined], name: "网关", asked: "证书谁在管", answered: "小王在管", around: "群里：先换证书", before: null,
     });
     // A message on the chat's record: the talk before it is read from there. One that was given no talk around it goes without.
@@ -77,9 +77,9 @@ describe("what a turn is about", () => {
     heard("om_first", "网关今天一直连不上", 1);
     heard("om_ask", "看一下", 2);
     say("user", "看一下", "2026-12-01T00:06:00.000Z", { context: "群里的几行", externalId: "om_ask" });
-    expect(turnWords(app, t, threadMessages(app, t.id, { limit: 1 }), {}).before).toEqual({ chatId: "oc_team", began: "网关今天一直连不上", lately: [] });
+    expect(turnWords(app, t, threadMessages(app, t.id, { limit: 1 }), {}, "owner").before).toEqual({ chatId: "oc_team", began: "网关今天一直连不上", lately: [] });
     say("user", "看一下", "2026-12-01T00:07:00.000Z", { externalId: "om_ask" });
-    expect(turnWords(app, t, threadMessages(app, t.id, { limit: 1 }), {})).not.toHaveProperty("before");
+    expect(turnWords(app, t, threadMessages(app, t.id, { limit: 1 }), {}, "owner")).not.toHaveProperty("before");
     app.db.close();
   });
 });

@@ -15,14 +15,19 @@ declare module "../../kernel/modules/extension-points.ts" {
 }
 
 declare module "../../kernel/identity/capabilities.ts" {
-  interface ModuleCapabilities { "rules.space.view": true; "rules.space.edit": true; "rules.own": true }
+  interface ModuleCapabilities { "rules.space.view": true; "rules.space.edit": true; "rules.own": true; "rules.own.ai": true }
 }
 
 const rules: Record<string, RouteRule> = {
-  "GET /api/rules/personal": cap("rules.own"),
+  // Theirs to see and delete also after the permission is taken back (members/personal.ts).
+  "GET /api/rules/personal": "handler",
+  "DELETE /api/rules/personal/:id": "handler",
   "POST /api/rules/personal": cap("rules.own"),
   "PUT /api/rules/personal/:id": cap("rules.own"),
-  "DELETE /api/rules/personal/:id": cap("rules.own"),
+  "POST /api/rules/personal/test": cap("rules.own"),
+  "POST /api/rules/personal/replay": cap("rules.own"),
+  "POST /api/rules/personal/draft": cap("rules.own.ai"),
+  "GET /api/members/:id/rules": "owner",
   "GET /api/rules": "handler",
   "GET /api/rules/:id": "handler",
   "POST /api/rules": "handler",
@@ -60,7 +65,8 @@ export const rulesModule: ModuleManifest = {
   capabilities: {
     "rules.space.view": ["space", "看空间规则", "看这个共享空间的规则摘要，看不到全局规则。给了“看所有规则”就不用再给。", { explicitOnly: true }],
     "rules.space.edit": ["space", "改空间规则", "一起编辑这个共享空间的普通规则。全局规则、脚本和执行身份改不了，启用要主人确认。", { explicitOnly: true, denyOnMirror: true }],
-    "rules.own": ["global", "管自己的提醒规则", "自己的运行完成或失败时提醒自己。只管自己的运行，不调用 AI。", { explicitOnly: true }],
+    "rules.own": ["global", "管自己的规则", "他能看到的群消息、文档、事项、指标和自己的运行有了动静，或者到了时间，就通知他自己。不调用 AI，也不用你确认。", { explicitOnly: true }],
+    "rules.own.ai": ["global", "自己的规则里用 AI", "他自己的规则可以交给助手或自己的关注、请模型判断，也能用一句话写规则。用他的 AI 账号，算在他每天的次数里；要先给“管自己的规则”。", { explicitOnly: true }],
   },
   config: { schema: ruleSettings, section: "assistant" },
   description: "业务规则与自动触发，不影响操作审批、成员身份撤回和 Agent 的临时唤醒",
@@ -73,7 +79,7 @@ export const rulesModule: ModuleManifest = {
     { id: "rule-compile", label: "编写规则", lane: "P0" },
     { id: "rule-approver", label: "规则审批人判断", lane: "P1" },
   ],
-  toolGroups: [{ id: "personal-rules", label: "我的运行提醒规则", capability: "rules.own", doc: "owner", tools: ["personal_rules"] }],
+  toolGroups: [{ id: "personal-rules", label: "我的规则", capability: "rules.own", doc: "owner", tools: ["personal_rules"] }],
   consumers: consumers.filter(c => !coreConsumerIds.includes(c.id)),
   extends: {
     taskRuleSeeds: [{ skill: "assigned-sweep", parse: input => ruleInputSchema.parse(input) }],

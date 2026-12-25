@@ -371,7 +371,7 @@ export function nameIds(app: App, text: string, userId: string, opts: { links?: 
   const lookup = (id: string): { name: string; link: string } | null => {
     const found = (row: { name: string | null } | undefined, fallback: string, link: string) =>
       row ? { name: truncate((row.name ?? "").replace(/[\[\]\n]/g, " ").trim(), 40) || fallback, link } : null;
-    if (id.startsWith("rule")) return mine ? null : found(one<{ name: string }>(app.db, "select name from rules where id = ?", id), "这条规则", `#/rules?id=${id}`);
+    if (id.startsWith("rule")) return found(one<{ name: string }>(app.db, "select name from rules where id = ? and coalesce(user_id, '') = ?", id, mine && userId), "这条规则", `#/rules?id=${id}`);
     if (id.startsWith("ctx")) return found(one<{ name: string }>(app.db, `select name from listen_contexts where id = ?${mine}`, ...args(id)), "这个关注", `#/listen/${id}`);
     if (id.startsWith("i")) return found(one<{ name: string }>(app.db, `select title name from items where id = ?${mine}`, ...args(id)), "这件事项", `#/items/${id}`);
     return found(one<{ name: string }>(app.db, `select title name from runs where id = ?${mine}`, ...args(id)), "这次运行", `#/runs/${id}`);

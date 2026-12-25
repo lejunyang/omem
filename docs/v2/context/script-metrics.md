@@ -5,14 +5,16 @@
 | 部分 | 代码 |
 | --- | --- |
 | 绑定、取数窗口、读输出、和已有的数对账、取数记录 | `src/context/metrics/script-take.ts` |
+| 口径变了从哪天分开、哪些点算现在的 | `src/context/metrics/basis.ts` |
+| 改门槛先试算 | `src/context/metrics/trial.ts` |
 | 到时间取哪些、出问题以后叫谁 | `src/context/metrics/collect.ts` |
 | 交给 Agent 的任务（按查法取、修脚本、看变化） | `src/context/metrics/agent-collection.ts` |
 | 脚本从哪来 | `src/kernel/runs/script-watch.ts` 的契约，由 `src/app/wake-scripts.ts` 接上预查库 |
 | 工具 | `src/loops/intake/tools/metrics.ts` 的 `metric_define` |
-| 接口 | `src/context/metrics/module/routes.ts`：`GET /api/metrics/scripts`、`POST /api/metrics/:id/take` |
-| 网页 | `web/src/modules/insights/components/{MetricTake,MetricTakeFields}.vue` |
+| 接口 | `src/context/metrics/module/routes.ts`：`GET /api/metrics/scripts`、`POST /api/metrics/:id/take`、`GET /api/metrics/:id/trial` |
+| 网页 | `web/src/modules/insights/components/{MetricTake,MetricTakeFields,MetricTrial}.vue` |
 
-绑定和取数记录放在 `metrics.settings` 的 `script`、`take` 里，没有新表。
+绑定、取数记录和口径的分界放在 `metrics.settings` 的 `script`、`take`、`changedBasis` 里，没有新表。
 
 ## 绑一个
 
@@ -22,7 +24,9 @@
 ```
 
 - **绑之前先跑一次**，要最近两周的数。没跑成、输出读不出来、一个数都没给，就不保存，把原因说清楚。
-- **和已有的数对账**。分法不一样，或者已经定下来的日子里超过三分之一差 5% 以上，也不保存，列出差在哪几天。确认脚本才对的，工具传 `accept_diff: true`，网页点“脚本的才对，换成它的数”。
+- **和已有的数对账**。分法不一样，或者已经定下来的日子里超过三分之一差 5% 以上，也不保存，列出差在哪几天。是哪一种由改的人定：
+  - **以前的数错了**：工具传 `accept_diff: true`，网页点“脚本的才对，换成它的数”。
+  - **两边都没算错，是口径变了**：工具传 `basis_changed: true`，网页点“口径变了，从现在起按新的算”，见[口径变了](#口径变了)。
 - **脚本还没保存也能先绑**：Agent 用 `propose_probe` 提了以后就能绑上。你点保存之前照旧按查法取，保存后的下一次巡检开始用脚本。
 - **换了新代码**，下一次巡检马上试，并且重新对一遍账。
 - 脚本用你的登录在本机跑，所以只有你的指标能绑。成员看得到指标由哪个脚本取，看不到参数和报错。绑了脚本的指标，名字、单位、来源和查法也只有你能改。
@@ -77,10 +81,26 @@
 - **基线是 0 也会提醒**。没法算百分比，超过前 7 个点里最高的那个（再加门槛）才算，偶尔冒一个 1 不会反复提醒。
 - **缺的日子在图上空着**，不画成 0，也不沿用前一天。图下面写明哪几天没有数。只有 omem 自己的计数没有记录就是 0。
 
+## 改门槛先试算
+
+- **看什么**：改变化门槛或对比的基准时，按近 30 天留着的点算出新的会提醒几次、是哪几天，现在的是几次。
+- **在哪看**：网页的表单边改边算，助手用 `metric_define` 改时写在回答里。
+- **怎么算**：按时间一个点一个点走 `recordPoints` 判越线用的那段代码（`crossing`），“越过才算一次”也在里面。同一天几组都越过算一次。
+
+## 口径变了
+
+单位换了，或者新脚本按另一种算法数，新旧两段数就不能放在一起比。
+
+- **什么时候问**：已经有数的指标换单位时先不保存，问是只改了写法（`accept_diff`），还是口径变了（`basis_changed`）。以前没写单位的不问。换脚本时按上面“和已有的数对账”走。都不另外弹卡。
+- **定为口径变了以后**：从那天起重新攒基准。以前的点一个不删，但不参与基准，也不触发越线。填过的固定基准一起清掉。和新建的指标一样，从第二个点起和前面的比，最多看前 7 个。
+- **从哪天分开**：脚本取的和按整天记的，从最新一个点的第二天算起；按小时的从下一个小时；其余从改的那一刻。
+- **看得出来**：图上在分界处画一条竖虚线，写“口径变了”，线在这里断开；详情写明哪天起、以前是什么。清单、日报和对话里带的只用现在这段。
+- 补漏和对账也只看现在这段，不会拿新算法去改以前的数。
+
 ## 从 Agent 取数换过来
 
 Agent 按查法取得稳的指标（至少 5 天有数），取数那一轮会附带一句：每次都是同样的查询，就写成脚本提给你，再绑上。一天最多提一个，同一个指标一个月内不再提。要靠判断才取得出来的不提。
 
 ## 测试
 
-`test/context/metrics/script-take.test.ts`。没在真实的数据平台上跑过。
+`test/context/metrics/script-take.test.ts`；试算和口径在 `basis.test.ts`。

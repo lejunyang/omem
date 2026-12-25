@@ -20,6 +20,7 @@ import { batchChats } from "../../../../src/kernel/asks/plans/layers.ts";
 import { noteVerdict } from "../../../../src/kernel/runs/handling.ts";
 import { testApp } from "../../../helpers.ts";
 import { answers } from "./precheck-model.ts";
+import { openBatch } from "./results/opened.ts";
 
 const minute = 60_000, hour = 60 * minute;
 const epoch = Date.parse("2026-12-01T00:00:00Z");
@@ -60,7 +61,10 @@ beforeEach(() => {
   app = testApp();
   vi.useFakeTimers({ now: epoch, toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
   app.config.ingest.precheckAudit = 0;
-  agent = vi.spyOn(runner, "runRole").mockResolvedValue({ text: "整理完了", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>) as unknown as typeof agent;
+  agent = vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
+    openBatch(app, input.runId!);
+    return { text: "整理完了", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
+  }) as unknown as typeof agent;
   first = () => answers("yes");
   second = () => null;
   judge = vi.spyOn(decision, "decideMany").mockImplementation((async (_app: unknown, _material: unknown, questions: Record<string, never>) =>
@@ -212,6 +216,7 @@ describe("第二级：主要说什么、在说哪件事项", () => {
     second = () => ({ "ingest-kind": pick("chat") });
     const id = batch();
     vi.mocked(runner.runRole).mockImplementationOnce(async () => {
+      openBatch(app, id);
       const [source] = getRun(app, id).input.sourceIds as string[];
       await recordFinding(app, { kind: "decision", summary: line, refs: [`src:${source}#L1`] }, { userId: "owner", runId: id, by: "ingest" });
       return { text: "整理完了", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;

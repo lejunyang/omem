@@ -21,7 +21,7 @@ export const heartbeatPlan = {
       task: this.task, scene: { name: "heartbeat", questionId: related.id },
       questions: [related],
       context: heartbeatContext,
-      combine: { mode: "any", threshold: sceneThreshold(app, "heartbeat") },
+      combine: { mode: "any", threshold: sceneThreshold(app, "heartbeat", null) },
     };
   },
   chatIds(app: App, sourceIds: string[]) {

@@ -16,7 +16,7 @@ afterAll(() => app.db.close());
 
 const userId = "owner", spaceId = "personal", title = "项目 A 验收";
 const batch = () => createRun(app, { kind: "ingest", userId, spaceId, title }).id;
-const empty = { mine: false, facts: false, alert: false, profile: false, kept: false };
+const empty = { mine: false, facts: false, alert: false, profile: false };
 
 it("只补画像的批次仍算读空，新增和合并引用都算改过画像", async () => {
   const source = upsertSource(app, { spaceId, kind: "chat", uri: "lark:oc_project", title, text: "群里对验收进度\n申请验收在群里说" });
@@ -38,7 +38,8 @@ it("提醒同时计入本人和提醒两题，静默通知不计入", () => {
   notify(app, { userId, runId, title, urgency: "silent" }, { push: false });
   expect(ingestResult(app, runId)).toEqual(empty);
   notify(app, { userId, runId, title, urgency: "normal" }, { push: false });
-  expect(ingestResult(app, runId)).toEqual({ ...empty, mine: true, alert: true, kept: true });
+  expect(ingestResult(app, runId)).toEqual({ ...empty, mine: true, alert: true });
+  expect(ingestKept(app, runId)).toBe(true);
 });
 
 it("同一批记下事实和事项变化，两题都计入，工作线变化不计入", () => {
@@ -49,7 +50,8 @@ it("同一批记下事实和事项变化，两题都计入，工作线变化不�
     if (kind === "line") expect(ingestResult(app, runId)).toEqual(empty);
   }
   remember(app, { runId, spaceId, kind: "fact", content: "项目 A 的验收日期改到周五。" });
-  expect(ingestResult(app, runId)).toEqual({ ...empty, mine: true, facts: true, kept: true });
+  expect(ingestResult(app, runId)).toEqual({ ...empty, mine: true, facts: true });
+  expect(ingestKept(app, runId)).toBe(true);
 });
 
 it("跟进把补充的变化并进旧记录时，本批算涉及本人，连续读空仍按原来的规则算", () => {

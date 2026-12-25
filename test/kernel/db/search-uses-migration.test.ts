@@ -44,7 +44,7 @@ it("starts from the searches already kept, with what each turn cited and opened"
 it("tells where they came from, and takes in what rules and flows used before", () => {
   const dir = mkdtempSync(join(tmpdir(), "omem-uses-origin-"));
   try {
-    const old = openDb(join(dir, "omem.db"), { through: 323 });
+    const old = openDb(join(dir, "omem.db"), { through: 326 });
     const at = "2026-12-01T08:00:00.000Z";
     const work = (id: string, kind: string, input: object, opened: string[], status = "done") => {
       run(old, "insert into runs(id, kind, status, input, created_at) values(?,?,?,?,?)", id, kind, status, JSON.stringify(input), at);

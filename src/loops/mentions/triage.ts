@@ -1,5 +1,6 @@
 import { capMaterial, decideScene, decideSceneMany, recordDecision, sceneThreshold, type SceneResult } from "../../kernel/asks/decision-log.ts";
 import { decideScenePlan, evaluateDecisionPlan, type DecisionPlan } from "../../kernel/asks/decision-plan.ts";
+import type { PersonalScene } from "../../kernel/asks/decision-scenes.ts";
 import { effectiveDecisionPlan } from "../../kernel/asks/plans/layers.ts";
 import { outcomeLine, outcomeStats } from "../../kernel/asks/notify-outcome.ts";
 import type { App } from "../../core/app.ts";
@@ -214,10 +215,16 @@ export const triagePlan = {
     return {
       task: this.task, scene: { name: "triage", questionId: this.task }, context: {},
       questions: [{ id: this.task, type: "choice", instructions: criteria(app), options: ACTIONS }],
-      combine: { mode: "choice", order: ["ignore", "notify", "handle"], threshold: sceneThreshold(app, "triage") },
+      combine: { mode: "choice", order: ["ignore", "notify", "handle"], threshold: sceneThreshold(app, "triage", null) },
     };
   },
 };
+
+/** 现在会替这个成员判的：开着“有人找你”才分诊，回复设成自动才判能不能直接答复（kernel/asks/plans/thresholds.ts）。 */
+export function mentionScenesFor(app: App, userId: string): PersonalScene[] {
+  const { enabled, reply } = mentionSettings(app, userId);
+  return !enabled ? [] : reply.lark.group === "auto" ? ["triage", "progress"] : ["triage"];
+}
 
 /** 加题的 id 由用户取，和处理者、直接答复这两道题分开。 */
 function questionName(plan: DecisionPlan, name: string) {
@@ -242,12 +249,12 @@ export async function triage(app: App, userId: string, material: Record<string, 
     const pickHandler = Object.keys(handlers).length > 1;
     const who = { type: "choice", instructions: "这件事交给谁先查：问题明显属于某个 Agent 档案说明的领域就选它，否则选主助手。", options: handlers } as const;
     const mayReply = { type: "yesno", instructions: "查清以后，能不能不经本人拍板就直接答复对方？涉及承诺、排期、审批、权限或本人的意见时答否。", yes: "能直接答复", no: "要本人定" } as const;
-    const ask = { signal: opts.signal, timeoutMs: 20_000, ref: opts.ref };
+    const ask = { userId, signal: opts.signal, timeoutMs: 20_000, ref: opts.ref };
     const handlerId = questionName(plan, "handler"), progressId = questionName(plan, "progress");
     const alsoAsk: NonNullable<DecisionOptions["alsoAsk"]> = new Map();
     if (sharedLadder(app, userId)) {
       if (pickHandler) alsoAsk.set(handlerId, { question: who });
-      if (opts.needProgress) alsoAsk.set(progressId, { question: mayReply, scene: "progress" });
+      if (opts.needProgress) alsoAsk.set(progressId, { question: mayReply, scene: "progress", userId });
     }
     const joined = alsoAsk.size ? await evaluateDecisionPlan(app, plan, material, { ...ask, alsoAsk }) : null;
     const d = joined ? joined.decision : await decideScenePlan(app, plan, material, ask);

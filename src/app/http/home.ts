@@ -14,7 +14,7 @@ import { accessibleSpaces } from "../../core/users.ts";
 import { extensions } from "../../kernel/modules/extension-points.ts";
 import type {} from "../../kernel/agent/jobs/periodic.ts";
 import { listItems } from "../../context/items/store.ts";
-import { findRule } from "../../loops/rules/store.ts";
+import { ruleById } from "../../loops/rules/store.ts";
 import { ruleAccess } from "../../loops/rules/members/access.ts";
 import { q, who } from "../../kernel/http/request.ts";
 
@@ -30,9 +30,10 @@ function scheduleAccess(app: App, userId: string) {
   const run = can(app, userId, "schedules.run") && can(app, userId, "settings.assistant.view");
   function row(s: Schedule) {
     if (scope && s.spaceId && !scope.has(s.spaceId)) return null;
+    const rule = s.kind === "rule" && typeof s.config.ruleId === "string" ? ruleById(app, s.config.ruleId) : null;
+    // Someone's own rule: when it goes off is on their rules page alone.
+    if (rule?.userId) return null;
     if (s.kind === "rule" && !(owner && !scope)) {
-      const id = s.config.ruleId;
-      const rule = typeof id === "string" && findRule(app, id);
       if (!rule || !ruleAccess(app, userId, rule, scope).view || (rule.temporary && !owner)) return null;
       if (!owner) return { canEdit: false, canRun: run && maintainRules && rule.enabled, canConfigure: false };
     }

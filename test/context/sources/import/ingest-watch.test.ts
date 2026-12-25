@@ -19,6 +19,7 @@ import { listNotifications, notify } from "../../../../src/kernel/asks/notify.ts
 import { toldOwner } from "../../../../src/loops/chat/owner-now.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 import { answers } from "./precheck-model.ts";
+import { openBatch } from "./results/opened.ts";
 
 let app: ReturnType<typeof testApp>;
 const turns: { role: ToolContext["role"]; task: string; system: string }[] = [];
@@ -41,6 +42,7 @@ beforeEach(() => {
   vi.spyOn(acp, "runAcp").mockImplementation(async (profile, request) => {
     const ctx = toolContextForToken(app, request.mcp!.token)!;
     turns.push({ role: ctx.role, task: request.prompt.split("# 任务\n\n").at(-1)!, system: request.system! });
+    if (ctx.role === "ingest") openBatch(app, ctx.runId!);
     await act(ctx);
     return { agent: profile.id, text: "完成", stopReason: "end_turn" };
   });

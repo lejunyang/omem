@@ -85,6 +85,8 @@ export function planRequest(plan: DecisionPlan) {
 }
 
 type PlanOptions = {
+  /** 替谁判，方案也要是这个人的（`effectiveDecisionPlan`）。 */
+  userId?: string;
   ref?: string; signal?: AbortSignal; context?: Record<string, string>; sources?: string[]; modelTask?: string; timeoutMs?: number;
 };
 type PlanDecision = SceneResult & { initial?: string };
@@ -95,7 +97,7 @@ export async function decideScenePlan(app: App, plan: DecisionPlan, material: Re
   const { name, questionId } = plan.scene!;
   const { mode, threshold } = plan.combine;
   if (plan.questions.length === 1 && plan.questions[0].id === questionId &&
-    (mode === "choice" || (mode === "all" && threshold === sceneThreshold(app, name)))) {
+    (mode === "choice" || (mode === "all" && threshold === sceneThreshold(app, name, opts.userId ?? null)))) {
     return decideScene(app, name, material, planRequest(plan).questions[questionId], opts);
   }
   return (await evaluateDecisionPlan(app, plan, material, opts)).decision;

@@ -4,7 +4,7 @@ import { get } from "../../../api";
 import { toast } from "../../../store";
 import Skeleton from "../../../ui/Skeleton.vue";
 import HelpText from "../../../ui/HelpText.vue";
-import { DECISION_SCENES, type DecisionScene, type DecisionReport } from "../../../../../src/kernel/asks/decision-scenes";
+import { DECISION_SCENES, isPersonal, type DecisionScene, type DecisionReport } from "../../../../../src/kernel/asks/decision-scenes";
 
 const props = defineProps<{ thresholds?: Partial<Record<DecisionScene, number>> }>();
 /** Fewer settled runs than this on one side of a category: its rate says little yet. */
@@ -46,7 +46,7 @@ function save(event: Event, scene: DecisionScene) {
     <label v-for="(s, scene) in DECISION_SCENES" :key="scene" class="field">
       <span>{{ s.label }}</span>
       <input class="input threshold" type="number" min="0.5" max="0.99" step="0.01" :value="thresholds?.[scene] ?? s.default" @change="save($event, scene)" />
-      <span class="hint">{{ s.help }}</span>
+      <span class="hint">{{ s.help }}<template v-if="isPersonal(scene)">成员能给自己另定，没定过的跟着这里。</template></span>
     </label>
     <div class="row wrap"><span class="muted small">最近 30 天</span><button class="btn ghost sm" :disabled="loading" @click="load">刷新统计</button></div>
     <Skeleton v-if="loading" />

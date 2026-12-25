@@ -1,5 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { heldBefore, type HeldMessage } from "../base/message-origins.ts";
+import { readerChats } from "../identity/chat-readers.ts";
 import { plainWords, saysNothing } from "./words.ts";
 
 /** What was being said before a message, in words only. */
@@ -20,17 +21,21 @@ const says = (text: string) => text.length > 3 && !saysNothing(text);
 /**
  * Out of the chat's own record (docs/v2/context/recall.md). Whoever is on duty often calls the assistant into a talk with
  * no more than “看一下”: what it is about stands further up, among notices, stickers and “收到”, and those are left out.
- * In a topic, only the topic's own messages. Null when the message is not on record.
+ * In a topic, only the topic's own messages. `reader`: who it is looked up for; nothing from before their history in the
+ * chat starts. Null when the message is not on record.
  */
-export function saidBefore(app: Pick<App, "db">, messageId: string): SaidBefore | null {
+export function saidBefore(app: App, messageId: string, reader: string): SaidBefore | null {
   const record = heldBefore(app, messageId);
   if (!record) return null;
-  const first = record.inTopic ? record.read("asc", 3).find((r) => says(words(r))) : undefined;
+  const since = readerChats(app, reader).get(record.chatId) ?? 0;
+  const opening = record.inTopic ? record.read("asc", 3) : [];
+  // Someone who came after it began does not know what it began with, and nothing later stands in for that.
+  const first = opening.every((r) => r.create_ms >= since) ? opening.find((r) => says(words(r))) : undefined;
   const lately: string[] = [];
   let chars = 0;
   for (const r of record.read("desc", LAST)) {
     const text = words(r).slice(0, LINE);
-    if (!says(text) || r.create_ms === first?.create_ms) continue;
+    if (r.create_ms < since || r.create_ms === first?.create_ms || !says(text)) continue;
     if (chars + text.length > CHARS) break;
     chars += text.length;
     lately.unshift(text);

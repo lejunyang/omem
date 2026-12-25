@@ -33,7 +33,8 @@ it("distinguishes a working space from a private copy of a rule or an agent", ()
   const team = createSpace(app, { id: "personal-project", name: "项目 A" }).id;
   expect(spaceContext(app, "rule", team)).toMatchObject({ level: "space", spaceId: team });
   expect(personalSpaceOwner(app, team)).toBeNull();
-  expect(spaceContext(app, "rule", "personal")).toBeNull();
+  // 每个人自己的规则也是一种归属，见 rules.user_id。
+  expect(contextLevels.rule).toEqual(["personal", "space", "library"]);
   expect(spaceContext(app, "agentSpec", team)).toBeNull();
   expect(contextLevels.agentSpec).toEqual(["library"]);
   expect(contextLevels.skill).toEqual(["personal", "space", "library"]);

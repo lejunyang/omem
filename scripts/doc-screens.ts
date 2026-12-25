@@ -50,7 +50,7 @@ import { all, one, run } from "../src/core/db.ts";
 import { audit } from "../src/kernel/identity/permissions.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace, ensurePersonalSpace } from "../src/core/spaces.ts";
-import { addMember, createApiToken, createUser, linkIdentity } from "../src/core/users.ts";
+import { addMember, createApiToken, createUser, linkIdentity, updateUser } from "../src/core/users.ts";
 import { setMemberMentions } from "../src/kernel/runs/mention-settings.ts";
 import { addItemEvent, upsertItem } from "../src/context/items/store.ts";
 import { addMaterials } from "../src/context/items/work/materials.ts";
@@ -81,6 +81,7 @@ import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
 import { type EraseDemo, seedErasures } from "./doc-screens-erase.ts";
 import { seedPairRewrite } from "./doc-screens-rewrite.ts";
 import { seedMaterial } from "./doc-screens-material.ts";
+import { seedOwnRules } from "./doc-screens-own-rules.ts";
 import { seedEffects } from "./doc-screens-effects.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
 import { seedOutputChecks } from "./doc-screens-checks.ts";
@@ -1482,6 +1483,9 @@ let effectsDemo: Promise<void> | undefined;
 const seedTeamEffects = async () => { await seedTeamTracking(); await (effectsDemo ??= seedEffects(app)); };
 let materialDemo = false;
 const seedMyMaterial = async () => { if (!materialDemo) seedMaterial(app, "xiaolin"); materialDemo = true; };
+// 规则 → 我的规则 as 小林 (scripts/doc-screens-own-rules.ts).
+let ownRulesDemo: Promise<string> | undefined;
+const seedMyRules = () => (ownRulesDemo ??= seedOwnRules(app, "xiaolin"));
 // 主动删除 (scripts/doc-screens-erase.ts), after 我的资料.
 let eraseDemo: Promise<EraseDemo> | undefined;
 const seedDeleting = async () => { await seedMyMaterial(); return (eraseDemo ??= seedErasures(app, "xiaolin")); };
@@ -2928,6 +2932,7 @@ if (serveOnly) {
   const tracked = await trackingDemo!;
   console.log(`团队跟踪：${url}/#/tracking/${tracked.space}；空间管理者小周 ${url}/?token=${tracked.manager}#/tracking/${tracked.space}?tab=settings、成员小林 ${url}/?token=${tracked.member}#/tracking/${tracked.space}`);
   await seedMyMaterial();
+  console.log(`我的规则：小林 ${url}/?token=${xiaolinToken}#/rules?scope=personal&id=${await seedMyRules()}、主人看他有几条 ${url}/#/settings?tab=members`);
   console.log(`我的资料：小林 ${url}/?token=${xiaolinToken}#/account?section=mine、本人 ${url}/#/account?section=mine`);
   const erase = await seedDeleting();
   console.log(`主动删除：小林看影响 ${url}/?token=${xiaolinToken}#/erase?chat=${erase.chat}、影响很多 #/erase?src=${erase.notes}、没写好的 #/account?section=mine&tab=log&erasure=${erase.stuck}、还能反悔的 …&erasure=${erase.hidden}；本人删团队的 ${url}/#/erase?src=${erase.team}`);
@@ -3207,6 +3212,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   { name: "delegate-sync", path: "/code", prepare: async (p) => { await p.getByRole("button", { name: "交办" }).first().click(); await p.waitForTimeout(400); await p.locator("textarea").first().fill("把 main 合并进来，再把退款精度改成超出两位小数报错"); await p.getByText("拉取目标分支在 origin 上的新提交").click(); await p.waitForTimeout(300); } },
   { name: "rules", path: `/rules?id=${rule.id}` },
+  { name: "rules-own", path: "/rules?scope=personal", init: { "omem-token": xiaolinToken }, before: async () => void (await seedMyRules()), prepare: async (p) => {
+    await p.getByText("有人问退款先查一下").first().click();
+    await p.getByText("触发记录").waitFor();
+  } },
   { name: "meeting-rule-confirmation", path: `/rules?id=${meetingRule.id}`, prepare: async (p) => { await p.getByText("入会确认", { exact: true }).scrollIntoViewIfNeeded(); } },
   { name: "agents", path: "/agents" },
   { name: "agent-guest", path: "/agents?name=help-desk", prepare: async (p) => { const c = p.locator(".guest-mode .cmd").first(); await c.waitFor(); await p.getByText("从查询清单里选").first().waitFor(); await c.evaluate((e) => e.scrollIntoView({ block: "center" })); } },
@@ -3485,6 +3494,27 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   }, prepare: async (p) => {
     await p.locator("#my-mentions .set-row").first().waitFor();
     await p.locator("#my-mentions").evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(300);
+  } },
+  // 账号 → 判断方案 as 小林 sees it: the threshold he set for himself, and the one his own past judgements suggest.
+  { name: "account-thresholds", path: "/account?card=decision-plan&task=triage", init: { "omem-token": xiaolinToken }, before: async () => {
+    app.config.mentions.members.allow = true;
+    linkIdentity(app, xiaolin.id, "lark", "ou_xiaolin", { kind: "alias" });
+    setMemberMentions(app, xiaolin.id, { enabled: true });
+    updateUser(app, xiaolin.id, { settings: { thresholds: { triage: 0.85 } } });
+    // 26 of his messages judged 不用管 a week ago; the three the model was least sure of turned out to matter.
+    for (let i = 0; i < 26; i++) {
+      const r = createRun(app, { userId: xiaolin.id, kind: "agent", spaceId: "shop", title: `有人找小林：第 ${i + 1} 条` });
+      const missed = i < 3, p = missed ? 0.65 : 0.92;
+      recordDecision(app, "triage", { type: "choice", instructions: "这条消息怎么处理？", options: { ignore: "不用管", notify: "简短提醒", handle: "先查再告诉你" } }, "{}",
+        { choice: "ignore", probabilities: { ignore: p, notify: 1 - p, handle: 0 }, confidence: null, by: "示例云 · demo-judge-mini" }, { ref: r.id, userId: xiaolin.id });
+      run(app.db, "update decisions set at = ?, label = ? where ref = ?", ago(7), missed ? "needed" : "unneeded", r.id);
+      run(app.db, "update runs set status = 'done', quiet = 1 where id = ?", r.id);
+    }
+  }, prepare: async (p) => {
+    const row = p.getByLabel(/有多大把握才照做/).first();
+    await row.waitFor();
+    await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
     await p.waitForTimeout(300);
   } },
   // 设置 → 通知与打扰 → 通知出口: the demo plugin's two outlets under the built-in ones, the second opened.
