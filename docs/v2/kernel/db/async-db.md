@@ -91,11 +91,11 @@
 | --- | --- |
 | 每次停顿写明查询一共多少毫秒、多少条、哪一条重复得最多，git、垃圾回收各多少，主线程实际运行了多少 | 日志“事件循环卡了”那行、`diag` 的 `eventLoop`、按小时记的 `omem.health.loop`（`in_stalls_*` 只算卡住的，`all_*` 算全部时间） |
 | 没有单条慢步骤的停顿也有名字：一条接一条的短查询、垃圾回收、主线程在等 | `src/kernel/base/diagnostics/loop-monitor.ts` |
-| 现场采样：`omem peer call <设备> sample-main-thread '{"seconds":30}'`，列出时间花在哪些函数、是谁起的头、每次停顿在跑什么。只有函数名、文件和毫秒数 | `src/kernel/base/diagnostics/cpu-sampling.ts` |
+| 现场采样：`omem peer call <设备> sample-main-thread '{"seconds":30}'`，列出时间花在哪些函数、是谁起的头、每次停顿在跑什么。只有函数名、文件和毫秒数。开始时停不到一秒，收样本时停约 0.2 秒；不放到别的线程去采，Node 断开时会让整个进程中止 | `src/kernel/base/diagnostics/cpu-sampling.ts` |
 | 目录树十分钟后先核对份数和最近一次改动，对得上就接着用，一小时才整棵重建；知识库节点写了哪几个就重读哪几个 | `src/context/sources/catalog.ts` |
 | 编码任务的整张列表在读进程里查（备份库上 0.4–3.3 秒）；周报这类只看一段时间的，先按时间筛出那几件 | `src/loops/coding/tasks/code-works.ts` |
 | 抓知识库时找哪些页链接到新读的这页，放到读进程 | `lark-wiki.ts` |
-| 按交办找运行加索引 | 迁移 0329 |
+| 按交办找运行加索引 | 迁移 0330 |
 
 ### 阶段 1：同步状态下先写清楚
 

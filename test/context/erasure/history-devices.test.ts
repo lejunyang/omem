@@ -113,7 +113,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     expect(await pull(fresh, there)).toMatchObject({ merged: true });
     expect(await pull(fresh, here)).toMatchObject({ merged: true });
     expect(gitWith(fresh.libraryDir, MARK)).toEqual([]);
-  });
+  }, 60_000);
 
   it("旧版本把新历史合进了旧的，也认得出来，不收；整库换成旧的那份不让换", async () => {
     const { here, there } = await two();

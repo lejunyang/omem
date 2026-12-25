@@ -1,6 +1,7 @@
 # 事项与通知（items）
 
 ## 事项
+<!-- groups: track lines -->
 
 - `list_items` / `read_item` / `upsert_item`：待办、等待回复、提醒、关注、待决定、工作线（`kind: "line"`）。时间用带时区的 ISO 格式。成员可以读自己在获准空间里的事项。新建和修改需要该空间的相应事项权限。
 - `read_item` 的时间线只列最近 40 条；更早的有 `earlierEvents: { count, before }`，要看就把 `before` 填进 `events_before` 再读一次。
@@ -38,6 +39,8 @@
 - 本人对自动建的事项的每次取舍（留下 / 不要 / 跟了一阵没下文、忽略或取消、标完成、一直没动而过期）都记下来，建事项的后台运行在任务里会读到“本人最近对你自动建的事项的取舍”：照着判断，同类被本人不要过的不再建。
 
 ## 需求树
+<!-- groups: track -->
+<!-- tools: req_tree save_requirements split_requirements -->
 
 业务空间里“系统应该做什么”的长期记录（docs/v2/context/requirements.md）：系统 → 模块 → 页面 → 功能（需求点），功能下挂测试点。交办和评审按事项挂的需求点开发、核对。
 
@@ -48,16 +51,21 @@
 - `split_requirements(item_id, note?)`：让拆需求的角色（`req-splitter`，本人可在 Agent 页改说明、模型和挂的技能）读事项的材料拆进树里，后台运行；拆完它改动的最上层节点自动挂到事项上。先用 `upsert_item` 把需求文档、讨论挂好。
 
 ## 来源
+<!-- groups: track -->
+<!-- tools: upsert_item -->
 
 - `upsert_item.source_refs` 默认增量合并。纠正用 `source_refs_mode: "replace" | "remove"`，必须指定 `id`、`note`、非空 `source_refs` 和重读得到的完整 `expected_source_refs`。`[]` 不清空；清空必须逐条 remove。
 - replace 校验来源存在、行号与可读空间，remove 只撤回该事项原有来源，允许撤回已删除的来源。所有写入还检查用户身份和空间写权限；纠正前后都保留在事件中。
 
 ## 跨空间的进展
+<!-- groups: track -->
+<!-- tools: list_item_proposals resolve_item_proposal -->
 
 - `propose_item_update(item_id, note, source_refs)`：只读发现另一个空间已有同一具体事项时路由进展；相同的进展只交一次。不能因为只读就挂到另一个宽泛旧事项。本人的事项由宿主当场把这条进展记到时间线上（只加一条记录和来源，状态、字段不动；事项已经结束的不并入），不用再找人确认；成员的事项留着等复核。
 - 等复核的（成员的事项）：主助手 `list_item_proposals` 查看、阅读两边材料，再 `resolve_item_proposal(proposal_id, action: "apply" | "reject", reason)`，需要来源空间和目标空间写权限。
 
 ## 通知
+<!-- groups: notifications -->
 
 - `notify(title, body, entity: "item", entity_id, source_refs?, event_id?, need?, ask?, did?, options?)`：本次变化的来源快照，事件必须属于指定事项；省略来源时用最近事件，绝不取全部历史引用。来源校验权限，通知接收者是本次用户。`need` 等字段决定推不推和卡片的样子，见 owner 分组的“事项通知”。
 - 同一批聊天消息（`source_refs` 指向的那几行）6 小时内已经提醒过本人时，`notify` 拒绝（409）并给出那条通知的 id：不要换个说法再发；查到了新东西就用 `replaces` 更新那一条。定时提醒（事项的 remind_at）不受这条限制。
@@ -71,12 +79,14 @@
 - `ignore_notification_rule`：本人引用或回复某条通知说“这类不用提醒我”时记一条免提醒规则；只静默飞书推送，应用内通知仍保留。不要拿一次性事件当通用规则。
 - 本人自己做的、自己说的、在场看到的结论无需再报。有本人还不知道的后果，或需要本人决定、动手的事，只发那一部分。后台主动发的通知会在飞书推送前对照本人近期相关消息，确认已知的只保留在网页。
 
-## 修复（仅本人主助手）
+## 修复事项的错误关联（仅本人主助手）
+<!-- groups: notifications -->
+<!-- tools: repair_item_association -->
 
 - `repair_item_association` 默认预览，参数为 `from_item_id`、`to_item_id`、`event_ids`、`source_refs`、`expected_source_refs`、`run_id`、`reason`，可带 `notification_id` / `interaction_id`，多条通知 / 卡片用 `notification_ids` / `interaction_ids` 一起修复（带通知时必须给修正后的 `title/body`），核对后传 `apply: true`。
 - 它精确移动事件、保留未迁移事件共用的来源（预览 / 审计列出 retainedSourceRefs 与 removedSourceRefs）、撤回其余错误引用、修正通知和交互 payload、给原运行加纠正标注；保留审计快照，原卡片停用，不发消息。
 - `inspect_item_notification(notification_id)` 在修复前读取通知及全部交互记录，`read_item_repair(repair_id)` 查看审计。
-- 本人要求修复原飞书卡片时 `refresh_item_notification(interaction_id, reason)` 更新原消息；卡片与 payload 使用同一事项，失败保持失效可重试，需要本次飞书会话权限。
+- 本人要求修复原飞书卡片时 `refresh_item_notification(interaction_id, reason)` 更新原消息；卡片与 payload 使用同一事项，失败保持失效可重试，需要本次飞书会话权限。不要另发一张卡片代替修复。
 
 - `notify` 的标题和正文是写给人看的：提到事项、规则、关注、运行时写它的名字，不写 id。要让本人能点开，写成带名字的链接（事项 `[标题](#/items/<id>)`、规则 `[名字](#/rules?id=<id>)`、关注 `[名字](#/listen/<id>)`、运行 `[那次是什么事](#/runs/<id>)`）。正文里漏下的这几类裸 id，宿主会换成带名字的链接；查不到的（以及提问、通知这类没有页面的 id）会被去掉。
 - `notify(urgency="later")`（事项通知改用 `need="result"`）：不需要本人现在做什么的进展或结果（后台的事做完了、你替他查清的结论、一条供了解的变化），不单独推送，和别的攒到固定时点一起发；要本人处理、决定、回复的不用 later。默认 09:30、13:30、18:30（本人设置的时区），超过两条合成清单；本人在设置 → 通知与打扰 → 通知时间可调整，清空后新通知立即发。通知先出现在网页；不要为同一结果再发一条 normal。每晚整理（dreamer）发的通知一律按 later 处理。

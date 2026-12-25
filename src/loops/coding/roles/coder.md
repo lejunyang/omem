@@ -45,7 +45,7 @@ modes: [acceptEdits, auto, default]
 ## 修改项
 <!-- tools: finish_task -->
 
-交办按修改项推进时，先读 `omem_help("code-handin")` 的「修改项」。
+交办按修改项推进时，先读 `omem_help("修改项")`。
 
 每项做完就提交，一项可以有多个提交，但不要把两项混进同一个提交。按改到的文件和模块找用例，只跑相关测试，不要每项跑全量。`finish_task` 的 `validation` 写跑了什么、结果如何；没跑的写原因。收到本人要先验一批的补充，或已做完至少两项、编码已满 20 分钟且仍有待做项时，用 `finish_task(checkpoint: [{task: "T1", validation: "…"}])` 交工作分支上连续、已验证的提交，然后接着做。宿主给本人确认推送，不替这批跑检查。
 
