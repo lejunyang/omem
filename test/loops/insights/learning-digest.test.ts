@@ -37,7 +37,7 @@ describe("学到了什么", () => {
     expect(d.body).toContain("还在等写的：知识点 1");
     expect(d.body).toContain("[技能「refund-diagnosis」更新了](#/ui/ask1)：以前先要单号 → 现在先查售后单状态");
     expect(d.body).toContain("[退款卡在提交页](#/wiki/shop/cases/refund-stuck)");
-    expect(d.body).toContain("等你看**：1 条");
+    expect(d.body).not.toContain("等你看");
     expect(d.title).toContain("改了 1 处做法");
 
     const n = learningDigestDue(app)!;

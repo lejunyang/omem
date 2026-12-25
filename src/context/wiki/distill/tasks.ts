@@ -6,7 +6,7 @@ import { CATALOG_PATH, catalogOf, DEF_DIR, datedSections, listDefinitions } from
 import { listPages } from "../store.ts";
 import { planSections } from "../outline/planning.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
-import { type NominationKind, KIND_LABELS, type Existing, type NominationRow, existingWrites, evidenceRunId, runLocation } from "./nominations.ts";
+import { type NominationKind, KIND_LABELS, type Existing, type NominationRow, existingWrites, evidenceRunId, namedPage, runLocation } from "./nominations.ts";
 
 const DRAFT = "提名带草稿的，提名的一方已经查过有没有现成的、写了要改哪一份和打算怎么写：你复核，对照依据和要改的那一份现在的内容，对的照写并改顺，不对的改正或否掉，不用从头调查；没有草稿的旧提名才要自己从依据里提炼。";
 
@@ -74,6 +74,7 @@ export function nominationText(app: App, n: NominationRow) {
     ex.files?.length ? `  相关工作文件（过程记录也在这里，结论要从里面提炼）：${ex.files.map((f) => `src:${f}`).join(" ")}` : "",
     n.origin_space && n.origin_space !== n.space_id ? `  材料在空间 ${n.origin_space}` : "",
     n.target ? `  要改的：${n.target}` : n.detail ? "  要改的：新的（提名的一方查过没有现成的）" : "",
+    n.note.startsWith("later:") ? `  上一批已经看过，没排上：建议写进 ${namedPage(n.note) || "（没写）"}${n.note.includes("\n") ? `；${n.note.split("\n").slice(1).join(" ")}` : ""}` : "",
     n.detail ? `  提名的一方写的草稿：\n${n.detail.split("\n").map((l) => `    ${l}`).join("\n")}` : "",
   ].filter(Boolean).join("\n");
 }
@@ -86,7 +87,8 @@ export function pageTask(app: App, space: string, list: NominationRow[]) {
   const sections = planSections(app, space);
   return [
     `有 ${list.length} 件值得留下的事（排查案例或知识点）被提名，都在空间 ${space}。${DRAFT}`,
-    "按角色说明的“沉淀提名”一节：先读每件的依据（read_run 看那次回答做了什么、引用了什么；read_source 读材料），决定并进哪一页、新开哪一页，或不写；用 settle_nominations 给每一件一个结论，要写的页面用 submit_plan 交计划（最多 4 页，同主题的并进一页）。正文由写作角色按计划写，你不写正文。",
+    "按角色说明的“沉淀提名”一节：先读每件的依据（read_run 看那次回答做了什么、引用了什么；read_source 读材料），决定并进哪一页、新开哪一页，或不写；用 settle_nominations 给每一件一个结论，要写的页面用 submit_plan 交计划（同主题的并进一页）。正文由写作角色按计划写，你不写正文。",
+    `这批最多写 ${app.config.wiki.distill.writing.pagesPerBatch} 页。值得写但排不下的用 decision=later 交回，page 写建议的路径，note 写核实到了什么，下一批先写它们；不要因为页数否掉。`,
     "",
     "## 提名",
     ...list.map((n) => nominationText(app, n)),
@@ -123,7 +125,7 @@ function definitionContext(app: App, space: string) {
   const catalog = catalogOf(app, space);
   const dated = catalog ? datedSections(catalog.text) : [];
   return [
-    defs.length ? `## 已有的口径条目\n${defs.map((d) => `- src:${d.id} ${d.path}「${d.object}」${d.system ? `（${d.system}）` : ""}${d.lastConfirmed ? `，最近确认 ${d.lastConfirmed}` : ""}`).join("\n")}` : "这个空间还没有口径条目。",
+    defs.length ? `## 已有的口径条目\n${defs.map((d) => `- src:${d.id} ${d.path}「${d.object}」${d.system ? `（${d.system}）` : ""}${d.lastConfirmed ? `，最近确认 ${d.lastConfirmed}` : ""}${d.unsettled.length ? `；待确认：${truncate(d.unsettled.join("；"), 200)}` : ""}`).join("\n")}` : "这个空间还没有口径条目。",
     catalog ? `\n数据源目录 src:${catalog.id}（${CATALOG_PATH}）：读它找系统怎么查；它是系统一级的总览，每个系统下列出这个系统的条目。${dated.length ? `目录里还有 ${dated.length} 节按日期追加的补充（${dated.slice(0, 6).map((h) => `「${truncate(h, 30)}」`).join("、")}${dated.length > 6 ? "等" : ""}）：内容并进对应的条目后，把这几节从目录里删掉，目录整份 replace 写回，不留两份。` : "条目建好后在目录对应系统下补上指向它的一行。"}` : `\n这个空间还没有数据源目录：条目建好后写一份 ${CATALOG_PATH}，按系统列出条目。`,
   ].join("\n");
 }
@@ -145,7 +147,7 @@ export function readSpacesFor(app: App, space: string, list: NominationRow[]) {
 export function dataTask(app: App, space: string, list: NominationRow[]) {
   return [
     `空间 ${space} 有 ${list.length} 条数据口径提名。${DRAFT}按角色说明的“沉淀提名”和“口径条目”两节写：一个数据对象（事件、表、数据集、看板、指标、接口）一份条目 ${DEF_DIR}/<系统>/<对象>.md；要改已有条目时读出来改写（不追加），写清这次确认了什么，更新“最近确认”。条目头几行照技能 data-sources 的样子写“- 系统：”“- 种类：”“- 别名：”“- 最近确认：”。同一个对象的几条并进一份。把草稿里的 asks、别名和适用的问题转成人会问的话，写进条目的“问法”小节；别名头部仍保留对象名供识别。写成页面或经验记忆时，把这些问法同时传入 asks。`,
-    "草稿和依据对不上、或说的是查日志、查某一单这类不是定义数据对象的，settle 成 rejected，note 写一句。同一个数两次口径不一样的，在条目里分别写清各自适用什么问题；判断不了哪个对的，条目里只写站得住的，settle 成 owner 并写清两边各是什么。",
+    "草稿和依据对不上、或说的是查日志、查某一单这类不是定义数据对象的，settle 成 rejected，note 写一句。同一个数两次口径不一样的，在条目里分别写清各自适用什么问题；判断不了哪个对的，两边都写进条目的“待确认”，各带依据，照常交 written / merged，不用等人定。",
     "用 settle_nominations 给每一条一个结论：written（新建了条目）/ merged（改进了已有条目），result 写条目的 src:<id>。",
     "",
     definitionContext(app, space),

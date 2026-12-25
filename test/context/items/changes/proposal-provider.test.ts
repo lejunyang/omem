@@ -7,6 +7,7 @@ import { addMember, createUser } from "../../../../src/core/users.ts";
 import { getItem, itemEvents, upsertItem } from "../../../../src/context/items/store.ts";
 import { pendingActions } from "../../../../src/context/items/pending.ts";
 import { registerWorkRoutes } from "../../../../src/context/items/work/work-http.ts";
+import { settleItemUpdates } from "../../../../src/context/items/changes/update-proposals.ts";
 import { itemUpdateProposalKind as provider } from "../../../../src/context/items/changes/proposal-provider.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { findProposalKind, registerProposalKind } from "../../../../src/kernel/proposals/registry.ts";
@@ -93,6 +94,9 @@ describe("事项更新原表 provider", () => {
     expect((await provider.list(app, { limit: 10 }, { userId: "admin", runId: null })).entries).toEqual([]);
     await expect(provider.read(app, id, { userId: "admin", runId: null })).rejects.toMatchObject({ status: 404 });
     const owner = { userId: "owner", runId: null };
+    // The owner may look at a member's by its link; waiting ones are not in the owner's list.
+    expect((await provider.list(app, { state: "pending", limit: 10 }, owner)).entries).toEqual([]);
+    expect((await provider.list(app, { state: "pending", limit: 10 }, caller)).entries).toHaveLength(1);
     expect((await provider.read(app, id, owner)).actions).toEqual([]);
     await expect(provider.adopt!(app, entry, owner)).rejects.toMatchObject({ status: 404 });
     for (const cap of ["items.edit", "items.operate"]) run(app.db,
@@ -101,6 +105,17 @@ describe("事项更新原表 provider", () => {
     await expect(provider.adopt!(app, entry, caller)).rejects.toMatchObject({ status: 403 });
     await expect(provider.reject!(app, entry, caller, "拒绝")).rejects.toMatchObject({ status: 403 });
     expect(one(app.db, "select status from item_update_proposals where id=?", id)).toEqual({ status: "pending" });
+  });
+  it("成员的事项结束后，还等着的进展自动收掉；没结束的照样等他", async () => {
+    const { app, ctx, item, refs } = fixture();
+    const open = upsertItem(app, undefined, { userId: caller.userId, spaceId: "project-a", title: "还在做" });
+    const id = await propose(ctx, item.id, refs), waiting = await propose(ctx, open.id, refs);
+    expect(settleItemUpdates(app)).toEqual({ applied: 0, rejected: 0 });
+    run(app.db, "update items set status='done' where id=?", item.id);
+    expect(settleItemUpdates(app)).toEqual({ applied: 0, rejected: 1 });
+    expect(one(app.db, "select status,resolved_by from item_update_proposals where id=?", id)).toEqual({ status: "reject", resolved_by: "host" });
+    expect(one(app.db, "select status from item_update_proposals where id=?", waiting)).toEqual({ status: "pending" });
+    expect(itemEvents(app, item.id).filter(e => e.kind === "note")).toEqual([]);
   });
   it("双空间范围、引用和版本校验保持；拒绝写原状态", async () => {
     const { app, ctx, item, refs } = fixture();

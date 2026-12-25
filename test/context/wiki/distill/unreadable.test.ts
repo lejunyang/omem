@@ -126,13 +126,16 @@ it.each([
   expect(row(id).wrong).toBe(expected);
 });
 
-it("写作账号读不到显式引用和发起提名的运行时不建提名，运行留下原因", async () => {
-  const runId = ask("owner");
-  const result = await callTool({ app, userId: "owner", runId, spaceId: "personal", spaces: null, actor: "agent", role: "assistant", tools: null },
-    "nominate_distill", { kind: "case", space, conclusion: "核对验收进度", refs: [`run:${ask(other)}`], detail: "项目 A 先按批次核对验收进度，再查各批次的验收单。" });
+it("写作账号读不到依据时：查法不建提名，运行留下原因；别的改写在本人的空间，依据都在", async () => {
+  const runId = ask("owner"), hidden = ask(other);
+  const nominated = (kind: string) => callTool({ app, userId: "owner", runId, spaceId: "personal", spaces: null, actor: "agent", role: "assistant", tools: null },
+    "nominate_distill", { kind, space, conclusion: "核对验收进度", refs: [`run:${hidden}`], detail: "项目 A 先按批次核对验收进度，再查各批次的验收单。" });
+  const result = await nominated("method");
   expect(result).toMatchObject({ isError: true, text: expect.stringMatching(/依据.*读不到/) });
   expect(all(app.db, "select id from distill_nominations")).toEqual([]);
   expect(runEvents(app, runId)).toContainEqual(expect.objectContaining({ type: "status", data: { text: expect.stringMatching(/依据.*读不到/) } }));
+  expect((await nominated("case")).isError).toBe(false);
+  expect(all(app.db, "select space_id, status, refs from distill_nominations")).toEqual([{ space_id: "personal", status: "pending", refs: JSON.stringify([`run:${runId}`, `run:${hidden}`]) }]);
 });
 
 it("本人能读两个个人空间时保留所有依据和顺序", () => {

@@ -162,7 +162,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(distill.nextBatch(app)?.ids).toEqual([sweep.id, miss.id, corrected.id, cold.id]);
   });
 
-  it("只过期等满 30 天且无人问的页面提名，本人更正过的不过期，数据明细按过期日列出", async () => {
+  it("没人问的页面提名不过期，排在有人问的后面", () => {
     const app = fresh();
     const at = Date.now();
     const add = (kind: "case" | "experience" | "knowledge", conclusion: string, days: number) => {
@@ -170,22 +170,17 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
       run(app.db, "update distill_nominations set created_at = ? where id = ?", ago(days * 24), id);
       return id;
     };
-    const expired = add("case", "库存同步失败", 31);
+    const unasked = add("case", "库存同步失败", 60);
     const asked = add("knowledge", "退款到账时间", 31);
     const young = add("knowledge", "发票开具流程", 29);
-    const exp = add("experience", "先查物流记录", 31);
     const corrected = add("knowledge", "运费险理赔条件", 31);
     run(app.db, "update distill_nominations set corrected = 1 where id = ?", corrected);
     const answer = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "退款" });
     run(app.db, "insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,spaces,results) values('q',?,?,'owner','answer','退款到账','q',1,'[]')", ago(1), answer.id);
     const ids = distill.nextBatch(app, at)!.ids;
     expect(ids[0]).toBe(asked); // The one somebody asked about goes first.
-    expect([...ids].sort()).toEqual([asked, young, corrected].sort());
-    expect(one(app.db, "select status,note from distill_nominations where id = ?", expired))
-      .toEqual({ status: "rejected", note: "30 天没有人问到这个主题" });
-    expect(one(app.db, "select status from distill_nominations where id = ?", exp)).toEqual({ status: "pending" });
-    const { insightRecords } = await import("../../../src/loops/insights/insights.ts");
-    expect(insightRecords(app, "owner", { space: "shop" }, "distill:expired").records.map(r => r.id)).toEqual([expired]);
+    expect([...ids].sort()).toEqual([asked, unasked, young, corrected].sort());
+    expect(all(app.db, "select distinct status from distill_nominations")).toEqual([{ status: "pending" }]);
   });
 
   it("各类提名轮流成批：数据口径再多，也不会占满一天的批次", () => {
@@ -240,14 +235,24 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(section.metrics.find(m => m.key === "distill:written:method")?.value).toBe(1);
   });
 
-  it("个人空间或私聊的材料要放进业务空间时留给本人；放进材料的人读不到的空间时留在原空间", () => {
+  it("个人空间或私聊的材料要放进业务空间时，改写在材料所在的地方；放进材料的人读不到的空间时留在原空间", () => {
     const app = fresh();
     createSpace(app, { id: "other", name: "别的业务" });
     const sweep = createRun(app, { userId: "owner", kind: "outcome-review", spaceId: "personal", title: "回扫" });
     task(app, { id: "rt1", space: "personal", sweepRun: sweep.id });
     const a = distill.nominate(app, { userId: "owner", kind: "knowledge", conclusion: "报销单超过 30 天走人工审核", space: "shop", taskId: "rt1", origin: "sweep" });
-    expect(a.status).toBe("owner");
-    expect(a.note).toContain("留给主人看");
+    expect(a.status).toBe("pending");
+    expect(a.note).toContain("会让更多人读到材料中的内容，改写在 personal");
+    expect(one(app.db, "select space_id from distill_nominations where id = ?", a.id)).toEqual({ space_id: "personal" });
+    // What it was to change stays as it is: the draft says so, and it is written on its own where the material is.
+    const c = distill.nominate(app, { userId: "owner", kind: "case", conclusion: "报销单卡在人工审核", target: "page:shop/about", detail: "补一条人工审核的原因。", taskId: "rt1", origin: "sweep" });
+    expect(one(app.db, "select space_id, target, detail from distill_nominations where id = ?", c.id))
+      .toEqual({ space_id: "personal", target: null, detail: expect.stringMatching(/^补一条人工审核的原因。\n\n（原来要改 page:shop\/about。/) });
+    // Read in a business space, with evidence from one's own: neither the target space nor that one may show it to others.
+    const own = task(app, { id: "rt3", space: "personal" });
+    task(app, { id: "rt4", space: "shop" });
+    const d = distill.nominate(app, { userId: "owner", kind: "knowledge", conclusion: "报销单可以撤回重提", refs: [`run:${own}`], taskId: "rt4", origin: "sweep" });
+    expect(one(app.db, "select space_id, status from distill_nominations where id = ?", d.id)).toEqual({ space_id: "personal", status: "pending" });
     // A member's task: a space the member cannot read is not where it goes.
     const member = createUser(app, { name: "小王", role: "member", spaces: ["shop"] } as never);
     task(app, { id: "rt2", space: "shop", sweepRun: sweep.id });
@@ -332,7 +337,7 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
   });
 
   it.each([
-    ["open", true, "owner"], ["unchecked", true, "merged"], ["off", true, "merged"],
+    ["open", true, "merged"], ["unchecked", true, "merged"], ["off", true, "merged"],
     ["passed", false, "pending"], ["passed", true, "merged"],
   ] as const)("重启后按核对结果 %s 和发布状态 %s 结算已有页提名", (check, published, status) => {
     const app = fresh();
@@ -346,7 +351,47 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     });
   });
 
-  it("经验交给 wiki-writer 记成经验记忆；没给结论的退回再等一次，两次都没有就留给本人", async () => {
+  it("一批的页数写满后，值得写的交回下一批先写；没排上的也不算没写成", async () => {
+    const app = fresh();
+    app.config.wiki.distill.writing.pagesPerBatch = 1;
+    const names = ["退款到账时间", "发票开具流程", "物流运费计算"];
+    for (const [i, conclusion] of names.entries()) {
+      task(app, { id: `rt${i}` });
+      distill.nominate(app, { userId: "owner", kind: "knowledge", conclusion, taskId: `rt${i}`, origin: "backfill", space: "shop" });
+    }
+    const [batch] = await distill.scheduleDistill(app);
+    const [first, second, third] = batch.input.ids as string[];
+    act = async (_app, call, tool) => {
+      expect(call.task).toContain("这批最多写 1 页");
+      // With room left it is written now.
+      expect(await tool("settle_nominations", { items: [{ id: second, decision: "later", page: "guide/b" }] })).toContain("这批还能写 1 页");
+      const said = await tool("settle_nominations", { items: [
+        { id: second, decision: "later", page: "guide/b", note: "依据核实过，缺发票类型" },
+        { id: first, decision: "page", page: "guide/a" }, { id: third, decision: "page", page: "guide/c" }] });
+      expect(said).toContain(`${second}：下一批先写，建议写进 guide/b`);
+      await tool("submit_plan", { pages: ["a", "c"].map(x => ({ slug: `guide/${x}`, title: x, kind: "guide", question: "怎么办", outline: "按依据写", entry_points: [] })) });
+    };
+    await handle(app, "distill", batch.id);
+    expect(all(app.db, "select json_extract(input, '$.brief.slug') slug from runs where kind = 'wiki-write'")).toEqual([{ slug: "guide/a" }]);
+    const row = (id: string) => one(app.db, "select status, tries, batch_run, note from distill_nominations where id = ?", id);
+    expect(row(second)).toEqual({ status: "pending", tries: 0, batch_run: null, note: "later:guide/b\n依据核实过，缺发票类型" });
+    expect(row(third)).toMatchObject({ status: "pending", tries: 0, batch_run: null, note: expect.stringMatching(/^later:guide\/c\n/) });
+    // The next batch takes them before one that everybody asks about, and the planner is told what was found.
+    run(app.db, "update runs set status = 'done' where kind = 'distill'");
+    const source = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "售后" });
+    const asked = distill.nominate(app, { userId: "owner", origin: "run", runId: source.id, space: "shop", kind: "knowledge", conclusion: "优惠券叠加规则", topic: "a" }).id;
+    run(app.db, "insert into search_log(id,at,run_id,user_id,purpose,query,query_hash,spaces,results) values('q',?,?,'owner','answer','优惠券叠加','q',1,'[]')", ago(1), source.id);
+    const next = distill.nextBatch(app)!;
+    expect(next.ids.at(-1)).toBe(asked);
+    expect([...next.ids.slice(0, 2)].sort()).toEqual([second, third].sort());
+    act = async () => {};
+    await handle(app, "distill", distill.startBatch(app, next, "owner").id);
+    expect(calls.at(-1)!.task).toContain("上一批已经看过，没排上：建议写进 guide/b；依据核实过，缺发票类型");
+    // Left without a word this time: that does count.
+    expect(row(second)).toMatchObject({ status: "pending", tries: 1, note: "later:guide/b\n依据核实过，缺发票类型" });
+  });
+
+  it("经验交给 wiki-writer 记成经验记忆；没给结论的退回再等一次，两次都没有就等材料更新", async () => {
     const app = fresh();
     for (const i of [0, 1, 2]) {
       task(app, { id: `rt${i}` });
@@ -368,11 +413,11 @@ describe("沉淀：回扫只提名，写作交给 Wiki 角色", () => {
     expect(status(ids[0])?.status).toBe("written");
     expect(status(ids[1])?.status).toBe("rejected");
     expect(status(ids[2])).toEqual({ status: "pending", tries: 1 });
-    // Second time without a word: the owner's.
+    // Second time without a word: until what it cites changes.
     const again = createRun(app, { userId: "owner", kind: "distill", spaceId: "shop", title: "再来", input: { ids: [ids[2]], group: "experience" } });
     act = async () => {};
     await handle(app, "distill", again.id);
-    expect(status(ids[2])?.status).toBe("owner");
+    expect(status(ids[2])?.status).toBe("insufficient");
   });
 
   it("被纠正过的件：当时写的记忆退回记忆复核，说明是回扫；只退一次", async () => {
