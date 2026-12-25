@@ -152,7 +152,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
   server.get("/api/tools/turn/:key", signedTool);
   server.get("/api/tools/turn/:key/:name", signedTool);
   const mcp = async (req: FastifyRequest, reply: FastifyReply) => {
-    const mcpServer = createMcpServer(await toolBackend(req));
+    const mcpServer = createMcpServer(await toolBackend(req), String(req.headers["user-agent"] ?? "").split("/")[0]);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     reply.hijack();
     reply.raw.on("close", () => {

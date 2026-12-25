@@ -46,7 +46,7 @@ it("全开沿用学习分组、角色、任务、权限和表顺序，首页与�
   });
   try {
     expect(TOOL_GROUPS.find(g => g.id === "learning")).toEqual({
-      id: "learning", capability: "owner", label: "学习", doc: "learning", tools: names,
+      id: "learning", capability: "owner", label: "学习", doc: "learning", names: true, tools: names,
     });
     expect(loadRole("assistant", app).tools).toEqual(expect.arrayContaining(names));
     expect(loadRole("tutor", app).tools).toEqual(expect.arrayContaining(["create_card", "learning_progress"]));
