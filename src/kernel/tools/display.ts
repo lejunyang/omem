@@ -1,13 +1,13 @@
 import { extensions } from "../modules/extension-points.ts";
 import { isAbsolute, join, basename } from "node:path";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { z } from "zod";
 import { def } from "./registry.ts";
 import { one, run } from "../../core/db.ts";
 import { viewSchema, checkView } from "../asks/ui-blocks.ts";
 import { newId, now, HttpError } from "../../core/util.ts";
 import type { ToolContext } from "./context.ts";
-import { runArtifactFile, artifactRoots } from "./files.ts";
+import { artifactRoots, runFile } from "./files.ts";
 import { addRunEvent } from "../agent/run/runs.ts";
 
 /** Kept in step with ui-pages.ts PAGE_MAX (imported lazily there). */
@@ -48,7 +48,7 @@ export function registerDisplayTools() {
   def({
     name: "show",
     description:
-      "把组件块放在这一轮回答的下面给本人看（只展示，不用回答）：结论色块（callout）、指标（metric，带变化和走势）、表格（可排序）、柱状 / 横向条形 / 折线 / 面积 / 饼图、方案对比、时间线、Markdown。数据、对比、进度用文字说不清时用；数据要来自工具查到的记录，不要估计。报告先放 callout 写结论，再放 metric 和图表，明细在后。网页、插件页和飞书卡片里直接画出来，别的渠道收到文字版和网页链接。交出后回答正文里不要再把内容写一遍，一两句说明看什么即可。图片（image）：网上的图给 url；本机生成的图（截图、画出来的图）给 path，宿主存下来，网页和飞书卡片里都能看，不要自己起 HTTP 服务（127.0.0.1、localhost 的地址别人打不开）。要本人选择或填写时用 ask_user 的 fields / view。",
+      "把组件块放在这一轮回答的下面给本人看（只展示，不用回答）：结论色块（callout）、指标（metric，带变化和走势）、表格（可排序）、柱状 / 横向条形 / 折线 / 面积 / 饼图 / 漏斗（能带事件、阶段和点上的说明）、方案对比、时间线、Markdown。数据、对比、进度用文字说不清时用；数据要来自工具查到的记录，不要估计。报告先放 callout 写结论，再放 metric 和图表，明细在后。网页、插件页和飞书卡片里直接画出来，别的渠道收到文字版和网页链接。交出后回答正文里不要再把内容写一遍，一两句说明看什么即可。图片（image）：网上的图给 url；本机生成的图（截图、画出来的图）给 path，宿主存下来，网页和飞书卡片里都能看，不要自己起 HTTP 服务（127.0.0.1、localhost 的地址别人打不开）。要本人选择或填写时用 ask_user 的 fields / view。",
     schema: z.object({
       title: z.string().max(80).optional().describe("这组内容的标题"),
       components: viewSchema.describe("要展示的组件，按顺序"),
@@ -121,30 +121,6 @@ function imageKind(head: Buffer): string | null {
 }
 
 /**
- * The file an image block's `path` names, as this run sees it: the work's folders and $OMEM_ARTIFACTS
- * (artifactRoots), the folders it may write, and its private /tmp (a sandboxed command's /tmp is a folder
- * of this run on the host, agents/sandbox-tmp.ts). Links are resolved first; nothing outside those.
- */
-async function runImageFile(ctx: ToolContext, path: string): Promise<string> {
-  const artifact = await runArtifactFile(ctx, path);
-  if (artifact) return artifact;
-  const { realpathSync, statSync } = await import("node:fs");
-  const { posix, relative, resolve: resolvePath, sep } = await import("node:path");
-  const real = (p: string) => { try { return realpathSync(p); } catch { return null; } };
-  const box = ctx.commandSandbox;
-  const tmp = box?.workspace?.privateTmp ?? box?.own?.plan.privateTmp;
-  const roots = [...(ctx.runId ? await artifactRoots(ctx) : []), ...(box?.workspace?.rw ?? []), ...(tmp ? [tmp] : [])];
-  const bases = roots.map(real).filter((r): r is string => !!r);
-  const inTmp = isAbsolute(path) && (posix.normalize(path) === "/tmp" || posix.normalize(path).startsWith("/tmp/"));
-  const candidates = inTmp ? (tmp ? [join(tmp, relative("/tmp", posix.normalize(path)))] : []) : isAbsolute(path) ? [path] : roots.map((r) => resolvePath(r, path));
-  const found = candidates.map(real).find((p): p is string => !!p && bases.some((b) => p.startsWith(b + sep)));
-  if (!found || !statSync(found).isFile())
-    throw new HttpError(400, `找不到图片 ${path}：给工作区里的相对路径，或 $OMEM_ARTIFACTS、/tmp 下的文件${inTmp && !tmp ? "（这一轮没有沙箱里的 /tmp：把图放进 $OMEM_ARTIFACTS）" : ""}`);
-  if (statSync(found).size > VIEW_IMAGE_MAX) throw new HttpError(400, `${path} 超过 10MB：压缩或缩小后再给`);
-  return found;
-}
-
-/**
  * Images a view shows from a file on this machine (`path`): kept with the stored files like
  * generate_image's (files/<hash>.<ext>), recorded on the run so whoever may read the run may open it,
  * and shown by omem's own address (/api/files/…); a Feishu card uploads the file itself (lark-ui.ts).
@@ -153,7 +129,8 @@ export async function fillImages(ctx: ToolContext, view: import("../asks/ui-bloc
   for (const c of view) {
     if (c.type !== "image" || !c.path) continue;
     if (!ctx.runId) throw new HttpError(400, "图片的 path 只在运行里可用");
-    const file = await runImageFile(ctx, c.path);
+    const file = await runFile(ctx, c.path, "图片");
+    if (statSync(file).size > VIEW_IMAGE_MAX) throw new HttpError(400, `${c.path} 超过 10MB：压缩或缩小后再给`);
     const buf = readFileSync(file);
     const kind = imageKind(buf.subarray(0, 12));
     if (!kind) throw new HttpError(400, `${c.path} 不是 png / jpg / gif / webp 图片`);

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { HttpError, truncate } from "../../core/util.ts";
+import { CHART_STYLES, parseThemeColor } from "../charts/theme.ts";
 
 /**
  * Component blocks (docs/v2/kernel/interactive-ui.md): what an agent puts in front of a person besides
@@ -27,18 +28,27 @@ const chart = z.object({
   type: z.literal("chart"),
   title: text(80),
   kind: z
-    .enum(["bar", "line", "area", "hbar", "pie"])
+    .enum(["bar", "line", "area", "hbar", "pie", "funnel"])
     .default("bar")
-    .describe("bar 柱状（对比）；line 折线（趋势）；area 面积（趋势里看量）；hbar 横向条形（排行、标签长）；pie 饼图（构成，最多 8 块）"),
+    .describe("bar 柱状（对比）；line 折线（趋势）；area 面积（趋势里看量）；hbar 横向条形（排行、标签长）；pie 饼图（构成，最多 8 块）；funnel 漏斗（一条流程各步剩多少，labels 是各步）"),
   labels: z.array(z.string().max(40)).min(1).max(60).describe("横轴标签（饼图是各块的名字；hbar 是每一行的名字，按要展示的顺序）"),
-  series: z.array(z.object({ name: z.string().max(40), values: z.array(z.number().nullable()) })).min(1).max(4).describe("饼图只用第一组；没有数写 null，不写 0"),
+  series: z.array(z.object({ name: z.string().max(40), values: z.array(z.number().nullable()) })).min(1).max(4).describe("饼图和漏斗只用第一组；没有数写 null，不写 0"),
   stack: z.boolean().optional().describe("几组数据堆叠起来（bar / hbar / area），看合计和构成"),
   goal: z.number().optional().describe("目标线的值（bar / hbar / line / area）"),
   unit: z.string().max(10).optional(),
   note: z.string().max(500).optional().describe("口径、时间范围、来源"),
   highlight: z.string().max(40).optional().describe("要强调的那个横轴标签（和 labels 里的一项一样）：那一点画成实心点并写上数，单组柱子时其余变淡。不给时折线标最高点和最后一点"),
+  marks: z.array(z.object({
+    at: z.string().max(40).describe("labels 里的一项"), text: text(60).describe("短句，不用重复日期"),
+    series: z.string().max(40).optional().describe("写了就标在这组的那个点上（首次反超、最高点）；不写是那天发生的事件（上线、公告）"),
+  })).max(20).optional().describe("标注（bar / line / area）。飞书卡片里超过三处或挤不下时，宿主自动画成排好版的图片"),
+  phases: z.array(z.object({ from: z.string().max(40), to: z.string().max(40), text: text(20) })).max(8).optional().describe("阶段（bar / line / area），from、to 是 labels 里的一项：灰度、全量"),
+  partial: z.string().trim().max(24).optional().describe("最后一项还没过完时写截止时间（截至 12:00），不会画成暴跌"),
+  style: z.enum(CHART_STYLES).optional().describe("飞书卡片里的图表风格，只在有人指定主题时写：press 报刊、lark 飞书原生（默认）、soft 柔光面板"),
+  color: z.string().max(12).optional().describe("飞书卡片里的主题色，只在有人指定时写：蓝、靛、紫、玫红、红、橙、金、绿、青、墨，或 #1c5d99"),
 });
-const metricItem = z.object({
+export type ChartComponent = z.infer<typeof chart>;
+export const metricItem = z.object({
   label: text(40),
   value: z.union([z.string().max(40), z.number()]),
   unit: z.string().max(10).optional(),
@@ -212,6 +222,22 @@ export function checkFields(fields: UiField[]) {
   for (const f of fields) if (f.show_if && !ids.has(f.show_if.field)) throw new HttpError(400, `字段 ${f.id} 的 show_if 指向不存在的字段 ${f.show_if.field}`);
 }
 
+/** What a chart points out must be on it, and only charts along an axis of labels can point things out. */
+function checkChartMarks(c: ChartComponent) {
+  const extra = [c.marks?.length && "marks", c.phases?.length && "phases", c.partial && "partial"].filter(Boolean).join("、"), at = `图表“${c.title}”`;
+  if (extra && !["bar", "line", "area"].includes(c.kind)) throw new HttpError(400, `${at}是 ${c.kind}，不能带 ${extra}：把要说的写进 note`);
+  if (c.kind === "funnel" && c.series[0].values.some((v) => v === null || v < 0)) throw new HttpError(400, `${at}是漏斗，每一步都要有数，不能是负数`);
+  for (const l of [...(c.marks ?? []).map((m) => m.at), ...(c.phases ?? []).flatMap((p) => [p.from, p.to])]) if (!c.labels.includes(l)) throw new HttpError(400, `${at}的标注写了“${l}”，labels 里没有这一项`);
+  for (const p of c.phases ?? []) if (c.labels.indexOf(p.from) > c.labels.indexOf(p.to)) throw new HttpError(400, `${at}的阶段“${p.text}”起止反了`);
+  for (const m of c.marks ?? []) if (m.series && !c.series.some((s) => s.name === m.series)) throw new HttpError(400, `${at}的标注“${m.text}”写了 series“${m.series}”，没有这一组`);
+  if (c.color && parseThemeColor(c.color) === null) throw new HttpError(400, `${at}的主题色“${c.color}”不认识：写颜色名（蓝、青、紫……）或 #1c5d99`);
+}
+/** A chart's marks and phases in words, for where they are not drawn; `at` writes a label (a card shortens dates). */
+export function chartMarksText(c: Pick<ChartComponent, "marks" | "phases" | "partial" | "labels">, at = (label: string) => label): string {
+  const marks = (c.marks ?? []).map((m) => `${at(m.at)} ${m.series ?? ""}${m.text}`), phases = (c.phases ?? []).map((p) => `${at(p.from)}–${at(p.to)} ${p.text}`);
+  return [marks.join("；"), phases.join("；"), c.partial ? `${at(c.labels.at(-1)!)} ${c.partial}` : ""].filter(Boolean).join("。");
+}
+
 /** Check a view's components (bar and line charts need one value per label). */
 export function checkView(view: ViewComponent[]) {
   for (const c of view) {
@@ -220,6 +246,7 @@ export function checkView(view: ViewComponent[]) {
     if (c.type === "chart" && c.kind === "pie" && c.labels.length > 8) throw new HttpError(400, `饼图“${c.title}”有 ${c.labels.length} 块，最多 8 块：小的并成“其他”，或改用 hbar`);
     if (c.type === "chart" && c.kind === "pie" && c.series[0].values.some((v) => (v ?? 0) < 0)) throw new HttpError(400, `饼图“${c.title}”有负数，构成不能是负的：改用 bar`);
     if (c.type === "chart" && c.highlight !== undefined && !c.labels.includes(c.highlight)) throw new HttpError(400, `图表“${c.title}”的 highlight “${c.highlight}”不在 labels 里：写成其中一项`);
+    if (c.type === "chart") checkChartMarks(c);
     if (c.type === "image" && !c.url === !c.path) throw new HttpError(400, "图片的 url 和 path 给一个：网上的图给 url，本机生成的图给 path（文件路径）");
     if (c.type === "compare") {
       const ids = new Set(c.items.map((i) => i.id));
@@ -435,8 +462,8 @@ export function viewText(view: ViewComponent[]): string {
         out.push([c.title ? `**${c.title}**` : "", `| ${c.columns.map(cell).join(" | ")} |`, `| ${c.columns.map(() => ":---").join(" | ")} |`, ...c.rows.slice(0, 30).map((r) => `| ${c.columns.map((_, i) => cell(r[i])).join(" | ")} |`), c.rows.length > 30 ? `（共 ${c.rows.length} 行，只列前 30 行）` : "", c.note ?? ""].filter(Boolean).join("\n"));
         break;
       case "chart": {
-        const series = c.kind === "pie" ? c.series.slice(0, 1) : c.series;
-        out.push([`**${c.title}**${c.unit ? `（${c.unit}）` : ""}`, ...c.labels.map((l, i) => `- ${l === c.highlight ? `**${l}**` : l}：${series.map((s) => `${series.length > 1 ? `${s.name} ` : ""}${s.values[i]}`).join("，")}`), c.goal !== undefined && c.kind !== "pie" ? `- 目标：${c.goal}` : "", c.note ?? ""].filter(Boolean).join("\n"));
+        const series = c.kind === "pie" || c.kind === "funnel" ? c.series.slice(0, 1) : c.series, marks = chartMarksText(c);
+        out.push([`**${c.title}**${c.unit ? `（${c.unit}）` : ""}`, ...c.labels.map((l, i) => `- ${l === c.highlight ? `**${l}**` : l}：${series.map((s) => `${series.length > 1 ? `${s.name} ` : ""}${s.values[i]}`).join("，")}`), c.goal !== undefined && c.kind !== "pie" ? `- 目标：${c.goal}` : "", marks ? `- 标注：${marks}` : "", c.note ?? ""].filter(Boolean).join("\n"));
         break;
       }
       case "metric":
