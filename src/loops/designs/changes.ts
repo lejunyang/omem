@@ -135,7 +135,8 @@ function sectionStat(text: string) {
 }
 
 /** A branch review's diff, file by file: what it changed, with the lines, keyed `<space>/<path>`. */
-async function branchFiles(app: App, root: Run, last = roundsOf(app, root.id).at(-1) ?? root.id): Promise<Map<string, { space: string; path: string; text: string; add: number; del: number }>> {
+async function branchFiles(app: App, root: Run, round?: string): Promise<Map<string, { space: string; path: string; text: string; add: number; del: number }>> {
+  const last = round ?? roundsOf(app, root.id).at(-1) ?? root.id;
   const out = new Map<string, { space: string; path: string; text: string; add: number; del: number }>();
   try {
     const { codePatches } = await import("../coding/code.ts");
