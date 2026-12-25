@@ -22,6 +22,13 @@ import { getItem } from "../../../../context/items/store.ts";
 
 const def = moduleDef("lark");
 
+/** 规则的运行在回它自己的触发消息。 */
+function answersTrigger(ctx: ToolContext, replyTo?: string) {
+  if (!ctx.runId || !replyTo) return false;
+  const { rule, triggers } = getRun(ctx.app, ctx.runId).input as { rule?: unknown; triggers?: { messageId: string | null }[] };
+  return !!rule && !!triggers?.some(t => t.messageId === replyTo);
+}
+
 export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("../messages/lark-send.ts").Content, opts: { allowed?: string[]; waitForAction?: boolean } = {}) {
   const originalContent = content;
   const send = await import("../messages/lark-send.ts");
@@ -166,6 +173,11 @@ export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: imp
     return `已作为草稿发给${to}确认（还没有发出）。${skippedNote}`;
   }
   startDelivery();
+  // 一轮里处理几条触发时，除了最后的回答，其余的由它逐条发出去：同样是规则的结论，写上是哪次运行、哪个 AI。
+  if ("markdown" in content && answersTrigger(ctx, target.replyTo)) {
+    const { answerNote } = await import("../bot/messages.ts");
+    content = { ...content, note: answerNote(ctx.app, ctx.runId ?? null) };
+  }
   const sent = await send.deliverLark({ ...target, runId: ctx.runId ?? null, conversationId: runThread(ctx) }, content, delivery);
   noteReply("answered");
   if (situation) recordSituationMark(ctx.app, situation, "first-response", { messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt), by: "bot" }, ctx.runId);
