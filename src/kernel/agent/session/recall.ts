@@ -1,9 +1,14 @@
 import type { App } from "../../../core/app.ts";
-import type { PreparedRun } from "../run/runner.ts";
+import { ABOUT_CHARS, type LessonSet } from "../run/lessons.ts";
+import type { PreparedRun, RoleRunInput } from "../run/runner.ts";
 import { addRunEvent } from "../run/runs.ts";
-import { citedHits, noteRecallGate, passiveBlock, passiveRecall } from "../../../context/memory/passive.ts";
+import { citedHits, noteRecallGate, passiveBlock, passiveRecall, vectorsKeptToSpaces } from "../../../context/memory/passive.ts";
 import { skillBlock, suggestSkills } from "../../../context/skills/skill-suggest.ts";
-import { recordRecalls } from "../../../context/memory/recall-stats.ts";
+import { recallPurpose, recordRecalls } from "../../../context/memory/recall-stats.ts";
+import { aboutTask, aboutTurn, turnWords } from "./about.ts";
+import { leadsForTask, leadsForTurn, type TurnLead } from "./leads.ts";
+import type { TurnContext } from "./turn-context.ts";
+import type { Thread, ThreadMessage } from "./threads.ts";
 
 /** Memories passive recall already put in front of a thread's current agent session. */
 const passiveSeen = new Map<string, Set<string>>();
@@ -26,7 +31,52 @@ export async function skillsForTurn(app: App, runId: string, threadId: string, p
   }
 }
 
-/** Memories close to what the person just said, for this turn (empty when none pass the gate). */
+/**
+ * What a turn starts from besides the message, looked up side by side: the memories and the materials close to what it
+ * is about (about.ts), and the skills close to what was `said` (empty when nobody said anything). `focus`: the item's
+ * own section, which names some materials already. A vector provider kept to some spaces is sent the message alone: the
+ * item, an earlier answer or the talk around it may come from others.
+ */
+export async function recallForTurn(app: App, runId: string, threadId: string, prep: PreparedRun,
+  turn: { said: string; continuing: boolean; thread: Thread; messages: ThreadMessage[]; context: TurnContext; focus?: string }) {
+  const { said, continuing } = turn;
+  const about = !said.trim() ? "" : aboutTurn(vectorsKeptToSpaces(app) ? { text: said } : turnWords(app, turn.thread, turn.messages, turn.context));
+  const told = [turn.focus, ...turn.messages.map((m) => m.text + JSON.stringify(m.meta))].join("\n");
+  const [hits, skillHits, leads] = await Promise.all([
+    passiveForTurn(app, runId, threadId, prep, about, continuing),
+    skillsForTurn(app, runId, threadId, prep, said, continuing),
+    leadsForTurn(app, runId, threadId, prep, { about, told, continuing }),
+  ]);
+  return { hits, skillHits, leads };
+}
+
+/** The kinds of run whose tasks go on to use what is listed (docs/v2/context/recall.md §4). */
+const LEAD_TASKS: ReadonlySet<string> = new Set(["agent", "flow-stage"]);
+
+/**
+ * What a task starts from besides its text, for the runs that answer or act: memories its instructions did not carry
+ * (`told`), and materials close to the task as it was handed over (`run.task`). A later turn of the same run — its answer
+ * looked over, or sent back — is about nothing new and gets no more of those. The roles that keep the knowledge in order
+ * look things up themselves, and a replay arm is given its own (replay.ts). A comparison run sees the same and is not counted.
+ */
+export async function recallForTask(app: App, input: Pick<RoleRunInput, "runId" | "role" | "task" | "shadow" | "replay" | "resumeSessionId"> & { spec?: { name: string } },
+  run: { kind?: string; task?: unknown }, base: PreparedRun, told: LessonSet) {
+  const recall = base.recall, runId = input.runId && !input.shadow ? input.runId : null;
+  if (!recall || input.replay || recallPurpose(input.spec?.name ?? input.role) !== "answer") return { hits: [], leads: [] as TurnLead[] };
+  const by = { runId, profile: base.profile.id, spec: recall.agent ?? undefined };
+  if (runId) recordRecalls(app, told.ids, { ...by, via: "lesson" });
+  const near = passiveRecall(app, { text: input.task.slice(0, ABOUT_CHARS), sourceSpaces: [recall.sourceSpace], spaces: recall.spaces, userId: recall.userId, spec: recall.own, home: recall.sourceSpace, exclude: new Set(told.ids), trace: runId ? (t) => noteRecallGate(app, runId, "task", t) : undefined })
+    .catch((e) => {
+      console.warn("[omem] 给任务带上相关记忆失败：", (e as Error).message);
+      return [];
+    });
+  const task = LEAD_TASKS.has(run.kind ?? "") && typeof run.task === "string" && input.task.includes(run.task) ? run.task : "";
+  const [hits, leads] = await Promise.all([near, leadsForTask(app, runId, base, { about: aboutTask(task), told: input.task, continuing: !!input.resumeSessionId })]);
+  if (runId) recordRecalls(app, hits.map((h) => h.memory.id), { ...by, via: "passive" });
+  return { hits, leads };
+}
+
+/** Memories close to what the turn is about, for this turn (empty when none pass the gate). */
 export async function passiveForTurn(app: App, runId: string, threadId: string, prep: PreparedRun, text: string, continuing: boolean) {
   if (!prep.recall || !text.trim()) return [];
   // A new agent session starts from what its instructions already carry (the preferences and the
@@ -34,7 +84,7 @@ export async function passiveForTurn(app: App, runId: string, threadId: string, 
   const seen = (continuing && passiveSeen.get(threadId)) || new Set<string>(prep.lessonIds);
   passiveSeen.set(threadId, seen);
   try {
-    const hits = await passiveRecall(app, { text, sourceSpaces: [prep.recall.sourceSpace], spaces: prep.recall.spaces, userId: prep.recall.userId, spec: prep.recall.own, exclude: seen, trace: (t) => noteRecallGate(app, runId, "turn", t) });
+    const hits = await passiveRecall(app, { text, sourceSpaces: [prep.recall.sourceSpace], spaces: prep.recall.spaces, userId: prep.recall.userId, spec: prep.recall.own, home: prep.recall.sourceSpace, exclude: seen, trace: (t) => noteRecallGate(app, runId, "turn", t) });
     for (const h of hits) seen.add(h.memory.id);
     recordRecalls(app, hits.map((h) => h.memory.id), { runId, profile: prep.profile.id, spec: prep.recall.agent ?? undefined, via: "passive" });
     return hits;

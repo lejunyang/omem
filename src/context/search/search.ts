@@ -2,13 +2,16 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { queryTerms, terms } from "./tokenize.ts";
 import { matchedAsk } from "./asks.ts";
-import { askVectorMatches } from "./asks/ask-vectors.ts";
+import { nearOwners } from "./vectors/near.ts";
+import { anyUses, useMatches } from "./uses/uses.ts";
 import { embedQuery, embeddingSpaces, vectorSearch } from "./vectors/embeddings.ts";
+import type { PageSection } from "./vectors/page-vectors.ts";
 import { retrieve, pluginHitFilter, type SharedSearchAccess, type Retrieved } from "./providers.ts";
 import { rerankScores } from "./rerank.ts";
 import { countNoteHits, LEVEL_WEIGHT, levelSql, noteFactor, notesOf, notesOn, noteText, type Level, type SourceNote } from "../sources/intake/attention.ts";
 import { citeBoost, citeCounts } from "../sources/links/cites.ts";
 import { catalog, sourcesUnder } from "../sources/catalog.ts";
+import { SOURCE_KINDS } from "../sources/store.ts";
 import { queryText } from "./text-index.ts";
 import { searchRows } from "./read-process.ts";
 import { traceSearch } from "./trace.ts";
@@ -17,6 +20,7 @@ import { unopenedWikiPages } from "./search-log.ts";
 import { entryScope, projectEntryHits } from "./entry-hits.ts";
 import { andNot, searchOff, sourceColumns, type SearchOff } from "./context-off.ts";
 import { closedClassOf } from "../../kernel/modules/context-classes.ts";
+import { now } from "../../core/util.ts";
 
 export type HitType = "chunk" | "page" | "memory" | "symbol" | "requirement";
 export type Hit = {
@@ -54,6 +58,8 @@ export type Hit = {
   rerank?: number;
   /** The retrieval question that contributed this hit. */
   matchedAsk?: string;
+  /** The heading of the part of a page its snippet is from ("" before the first). */
+  section?: string;
   /** A share entry's hit whose Feishu access is not known yet: title and hint only, no text (entry-hits.ts). */
   access?: "check";
 };
@@ -74,11 +80,13 @@ export type SearchOptions = {
   /** Also return sources marked “ignore” (looking for one on purpose). */
   includeIgnored?: boolean;
   /** Disable individual recall routes (evaluation and debugging). `fts` is the words of materials, `text` those of pages, memories and requirement points. */
-  routes?: { fts?: boolean; text?: boolean; vector?: boolean; symbol?: boolean; plugins?: boolean };
+  routes?: { fts?: boolean; text?: boolean; vector?: boolean; symbol?: boolean; plugins?: boolean; uses?: boolean };
   /** false: do not retain query diagnostics or attach them to a run (browser context). */
   record?: boolean;
   /** false: the notes that shaped the result are not counted for the review list (a measurement is not someone looking). */
   countNotes?: boolean;
+  /** The conversation this is asked in: what its own turns used is not looked up again (uses/uses.ts). */
+  conversationId?: string | null;
   /** RRF weight of the full-text route when dense vectors are also used. */
   ftsWeight?: number;
   /** Only sources below this catalog node of a space (sources/catalog.ts); pages and memories are left out. */
@@ -251,8 +259,14 @@ function pageRows(app: App, stage: string, ids: string[]) {
   return searchRows<PageRow & { kind: string }>(app, stage,
     "select id,space_id,slug,title,summary,body,kind from pages where id in (select value from json_each(?))", JSON.stringify(ids));
 }
-function pageHit(r: PageRow, query: string): Ranked["hit"] {
-  return { type: "page", id: r.id, spaceId: r.space_id, title: r.title, path: r.slug, snippet: r.summary || snippet(r.body, query), ...matchedAsk(r.asks, query) };
+/** `section`: the stretch of the page nearest the question (vectors/page-vectors.ts), shown after the summary. */
+function pageHit(r: PageRow, query: string, section?: PageSection): Ranked["hit"] {
+  const said = section ? snippet(r.body.split("\n").slice(section.from - 1, section.to).join("\n"), query, 260) : "";
+  return {
+    type: "page", id: r.id, spaceId: r.space_id, title: r.title, path: r.slug,
+    snippet: said ? `${r.summary ? r.summary.slice(0, 200) + "\n" : ""}${said}` : r.summary || snippet(r.body, query),
+    ...(said ? { section: section!.heading } : {}), ...matchedAsk(r.asks, query),
+  };
 }
 type MemoryRow = { id: string; space_id: string; kind: string; subject: string; content: string; status: string; asks?: string };
 function memoryHit(r: MemoryRow, query = ""): Ranked["hit"] {
@@ -330,7 +344,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const searchTerms = queryTerms(query);
   const match = searchTerms.length > 0;
 
-  const route = { fts: true, text: true, vector: true, symbol: true, ...opts.routes };
+  const route = { fts: true, text: true, vector: true, symbol: true, uses: true, ...opts.routes };
   // A folder of the catalog: its sources only.
   const underIds = opts.under ? sourcesUnder(catalog(app, opts.under.space), opts.under.node) : (opts.sourceIds ?? null);
   if (underIds) for (const t of ["page", "memory", "requirement"] as const) types.delete(t);
@@ -427,51 +441,49 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     );
   }
 
-  if (types.has("chunk") && route.vector) {
-    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, opened, off.sources).catch(() => []);
-    if (vec.length) {
-      const ids = vec.map((v) => v.chunkId);
-      const closed = andNot(off.sources, sourceColumns("s"));
-      const rows = await searchRows<ChunkRow & { deleted_at: string | null }>(
-        app, "vector.hydrate",
-        `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, s.deleted_at, ${levelSql()} attention, s.hash
+  /** Ranked passages of the vector routes, read back with what this search covers. */
+  const passages = async (stage: string, ids: number[], via: string): Promise<Ranked[]> => {
+    const closed = andNot(off.sources, sourceColumns("s"));
+    const rows = await searchRows<ChunkRow & { deleted_at: string | null }>(
+      app, stage,
+      `select c.id, c.space_id, c.title, c.path, c.source_id, s.uri, s.kind, s.title stitle, c.line_start, c.line_end, c.text, s.deleted_at, ${levelSql()} attention, s.hash
          from chunks c join sources s on s.id = c.source_id where c.id in (${ids.map(() => "?").join(",")})${closed.sql}`,
-        ...ids,
-        ...closed.params,
-      );
-      const byId = new Map(rows.map((r) => [r.id, r]));
-      const kinds = opts.sourceKinds ? new Set(opts.sourceKinds) : null;
-      lists.push(
-        vec
-          .map((v) => byId.get(v.chunkId))
-          .filter((r): r is NonNullable<typeof r> => !!r && !r.deleted_at && (!excluded.has(r.space_id) || !!entry?.has(r.source_id)) && (!kinds || kinds.has(r.kind)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
-          .map((r, i) => ({
-            key: `chunk:${r.id}`,
-            rank: i,
-            via: "语义",
-            hit: chunkHit(r, query),
-          })),
-      );
-    }
+      ...ids,
+      ...closed.params,
+    );
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const kinds = opts.sourceKinds ? new Set(opts.sourceKinds) : null;
+    return ids
+      .map((id) => byId.get(id))
+      .filter((r): r is NonNullable<typeof r> => !!r && !r.deleted_at && (!excluded.has(r.space_id) || !!entry?.has(r.source_id)) && (!kinds || kinds.has(r.kind)) && (opts.includeIgnored || r.attention !== "ignore") && (!inUnder || inUnder.has(r.source_id)))
+      .map((r, i) => ({ key: `chunk:${r.id}`, rank: i, via, hit: chunkHit(r, query) }));
+  };
+  if (types.has("chunk") && route.vector) {
+    // Kinds not asked for are skipped in the scan: dropped afterwards they would have taken the places of the ones that were.
+    const skip = opts.sourceKinds ? [...off.sources, ...SOURCE_KINDS.filter((k) => !opts.sourceKinds!.includes(k)).map((kind) => ({ kind }))] : off.sources;
+    const vec = await vectorSearch(app, query, opts.spaces, underIds ? pool * 5 : pool, opts.sourceSpaces, opened, skip).catch(() => []);
+    if (vec.length) lists.push(await passages("vector.hydrate", vec.map((v) => v.chunkId), "语义"));
   }
 
-  // Pages have no body vectors. Memories already do; only owners with questions enter this new route,
-  // so a library without questions keeps precisely the previous lists and RRF scores.
-  if (route.vector && (types.has("page") || types.has("memory")) && app.config.embeddings.provider !== "none" &&
-      one(app.db, "select 1 from ask_vectors indexed by ask_vectors_embedded where embedding is not null limit 1")) {
-    const spaces = embeddingSpaces(app, opts.spaces ?? null);
-    const q = await embedQuery(app, query, "query", spaces, opts.sourceSpaces).catch(() => null);
-    if (q && (!spaces || spaces.length)) {
-      const vec = await askVectorMatches(app, q, { spaces: spaces ?? undefined, types: [...types].filter(t => t === "page" || t === "memory"), limit: pool, includeHistory: opts.includeHistory, ...(off.pages.length ? { excludePageClasses: off.pages } : {}) }).catch(() => []);
-      const pageIds = vec.filter(h => h.type === "page").map(h => h.id);
-      const memIds = vec.filter(h => h.type === "memory").map(h => h.id);
-      const byKey = new Map<string, Ranked["hit"]>();
-      if (pageIds.length) for (const r of await pageRows(app, "asks.pages", pageIds)) byKey.set("page:" + r.id, pageHit(r, query));
-      if (memIds.length) for (const r of await searchRows<MemoryRow>(app, "asks.memories", `select id,space_id,kind,subject,content,status from memories where id in (select value from json_each(?)) ${opts.includeHistory ? "" : "and status='active'"}`, JSON.stringify(memIds))) byKey.set("memory:" + r.id, memoryHit(r));
-      lists.push(vec.flatMap((v, rank) => {
-        const key = v.type + ":" + v.id, hit = byKey.get(key);
-        return hit && !excluded.has(hit.spaceId) ? [{ key, rank, via: "问法语义", hit: { ...hit, ...(v.matchedAsk ? { matchedAsk: v.matchedAsk } : {}) } }] : [];
-      }));
+  // Pages by their questions and their own text, memories by their questions (vectors/near.ts), and what questions put
+  // like this one came to rest on before (uses/uses.ts). A library with none of them keeps the lists and scores it had.
+  const near = embeddingSpaces(app, opts.spaces ?? null), kept = !!embeddingSpaces(app, null);
+  if (route.vector && app.config.embeddings.provider !== "none" && (!near || near.length)) {
+    let made: Promise<Float32Array | null> | undefined;
+    const vector = () => (made ??= embedQuery(app, query, "query", near, opts.sourceSpaces).catch(() => null));
+    const owners = await nearOwners(app, { vector, types, spaces: near ?? undefined, limit: pool, includeHistory: opts.includeHistory, closed: off.pages });
+    const pages = new Map(owners.filter(h => h.type === "page").map(h => [h.id, h])), memories = owners.filter(h => h.type === "memory").map(h => h.id);
+    const byKey = new Map<string, Ranked["hit"]>();
+    if (pages.size) for (const r of await pageRows(app, "asks.pages", [...pages.keys()])) byKey.set("page:" + r.id, pageHit(r, query, pages.get(r.id)?.section));
+    if (memories.length) for (const r of await searchRows<MemoryRow>(app, "asks.memories", `select id,space_id,kind,subject,content,status from memories where id in (select value from json_each(?)) ${opts.includeHistory ? "" : "and status='active'"}`, JSON.stringify(memories))) byKey.set("memory:" + r.id, memoryHit(r));
+    if (owners.length) lists.push(owners.flatMap((v, rank) => {
+      const key = v.type + ":" + v.id, hit = byKey.get(key);
+      return hit && !excluded.has(hit.spaceId) ? [{ key, rank, via: v.via, hit: { ...hit, ...(v.matchedAsk ? { matchedAsk: v.matchedAsk } : {}) } }] : [];
+    }));
+    if (route.uses && app.config.search.uses && types.has("chunk") && !opts.shared && !kept && anyUses(app)) {
+      const q = await vector();
+      const used = q ? await useMatches(app, q, { limit: 24, at: now(), spaces: opts.spaces, conversationId: opts.conversationId }).catch(() => []) : [];
+      if (used.length) lists.push(await passages("uses.hydrate", used.map((u) => u.chunkId), "以往用过"));
     }
   }
 
@@ -496,6 +508,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
       if (prev) {
         prev.score += add;
         if (item.hit.matchedAsk) prev.matchedAsk = item.hit.matchedAsk;
+        if (item.hit.section !== undefined) Object.assign(prev, { snippet: item.hit.snippet, section: item.hit.section });
         if (!prev.via.includes(item.via)) prev.via.push(item.via);
       } else fused.set(item.key, { ...item.hit, score: add, via: [item.via] });
     }

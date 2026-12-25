@@ -11,8 +11,7 @@ import type { RunKind } from "./run-kinds.ts";
 import { lentByOthers, localOnly } from "../../peers/mesh.ts";
 import type { App } from "../../../core/app.ts";
 import { peerProfile, allProfiles, type AgentProfile, type RoleName } from "../../../core/config.ts";
-import { citedHits, noteRecallGate, passiveRecall } from "../../../context/memory/passive.ts";
-import { recallPurpose, recordRecalls } from "../../../context/memory/recall-stats.ts";
+import { citedHits } from "../../../context/memory/passive.ts";
 import { one, run } from "../../../core/db.ts";
 import { HttpError, json, now } from "../../../core/util.ts";
 import { executionArgs, validateExecution, type Execution } from "../execution.ts";
@@ -21,6 +20,7 @@ import { runBackend } from "./dispatch.ts";
 import { agentSend } from "./agent-send.ts";
 import { type LeftBecause, passOn, uncappedNext, whyMoved } from "./handover.ts";
 import { backgroundTurn } from "../session/background-sessions.ts";
+import { recallForTask } from "../session/recall.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { networkReason, refreshForRun } from "../egress/network-policy.ts";
 import { acquire, hasRoom, clearDown, dailyCapReached, downReason, excluded, ModelUnavailableError, outOfQuotaUntil } from "../backends/capacity.ts";
@@ -44,7 +44,7 @@ import { addRunEvent, answeringNow, getRun, ResumeRunAt, runUser, someoneWaits, 
 import type { CodingRecovery } from "../../../loops/coding/code-recovery.ts";
 import { SandboxStartError, sandboxRetry } from "../sandbox/sandbox.ts";
 import type { WorktreeRef } from "../../../loops/coding/branch/worktree-index.ts";
-import { type LessonSet, ABOUT_CHARS, lessonsOfTask, type ReplayArm } from "./lessons.ts";
+import { type LessonSet, lessonsOfTask, type ReplayArm } from "./lessons.ts";
 import { planSpaceWork, remoteCompletionUnknown, skipFailedBackend, type Actor, resolveRunProfile, readableSpaces, recordRunAI, accountProfile, recordIsolation, requireIsolation, distinctProfiles, isBackendDown, noteBreakdown, quietSet, quietAfterAll, actorScope, failoverProfiles, isRetryableAgentError, noteQuota, handInTools, takeRestart, restartNote } from "./profiles.ts";
 import { type LarkAccess, turnHeader, prepareRun, taskSkillHints, reportAiUsage } from "./prepare.ts";
 import { injectionBase, taskBlocks } from "./context-inputs.ts";
@@ -215,7 +215,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     }
   }
   const scope = actorScope(app, actor, input.reviewCheck || input.reviewLead ? "review" : runKind);
-  const runInput = json<{ ai?: Execution; turnContext?: unknown; conversationId?: string; threadId?: string; routine?: boolean; sharedLine?: boolean; accountUses?: unknown; ownAccountOnly?: boolean; protectedCommandWrite?: boolean }>(row?.input ?? "{}", {});
+  const runInput = json<{ ai?: Execution; task?: unknown; turnContext?: unknown; conversationId?: string; threadId?: string; routine?: boolean; sharedLine?: boolean; accountUses?: unknown; ownAccountOnly?: boolean; protectedCommandWrite?: boolean }>(row?.input ?? "{}", {});
   const ownAI = input.ownAI || runKind === "code" || runKind === "review";
   const member = input.role !== "guest" && input.role !== "gatekeeper" && !input.borrow && !input.shadow && !input.replay && isAiMember(app, input.userId) ? input.userId : undefined;
   // Routine work on a member's line (items/member-routine.ts): only the account sources the owner allows for them, in order.
@@ -560,22 +560,9 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const writes = () => (input.runId ? one<{ n: number }>(app.db, "select count(*) n from run_events where run_id = ? and type = 'tool-write'", input.runId)!.n : 0);
   /** Who the first AI was, for the words when the run moves on. */
   const firstWho = pinned ? `原指定的 AI（${aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort })}）` : own ? `自动选中的 AI（${aiLabel({ profile: chain[0].id, model: chain[0].model })}）` : "默认后端";
-  // Memories close to the task that its instructions did not carry (memory/passive.ts), for the runs
-  // that answer or act. The roles that keep the knowledge in order look memories up themselves, and
-  // a replay arm is given its own (replay.ts). A comparison run sees the same and is not counted.
-  let hits: Awaited<ReturnType<typeof passiveRecall>> = [];
-  if (base.recall && !input.replay && recallPurpose(input.spec?.name ?? input.role) === "answer") {
-    const by = { runId: input.runId, profile: base.profile.id, spec: base.recall.agent ?? undefined };
-    const count = !!input.runId && !input.shadow;
-    if (count) recordRecalls(app, told.ids, { ...by, via: "lesson" });
-    try {
-      hits = await passiveRecall(app, { text: input.task.slice(0, ABOUT_CHARS), sourceSpaces: [base.recall.sourceSpace], spaces: base.recall.spaces, userId: base.recall.userId, spec: base.recall.own, exclude: new Set(told.ids), trace: count ? (t) => noteRecallGate(app, input.runId!, "task", t) : undefined });
-      if (count) recordRecalls(app, hits.map((h) => h.memory.id), { ...by, via: "passive" });
-    } catch (e) {
-      console.warn("[omem] 给任务带上相关记忆失败：", (e as Error).message);
-    }
-  }
-  // …and the skills close to it, whose descriptions its instructions left out (skill-suggest.ts).
+  // Memories and materials close to the task that its instructions did not carry (session/recall.ts),
+  // and the skills close to it, whose descriptions they left out (skill-suggest.ts).
+  const { hits, leads } = await recallForTask(app, input, { kind: runKind, task: runInput.task }, base, told);
   const skillHits = base.skillSuggest ? await taskSkillHints(app, input, base.skillSuggest) : [];
   // A restart cut this run off (runs.ts markRestarted): the first agent turn it starts again
   // continues in the session it was in, when that is the same AI and folder, told what happened.
@@ -639,7 +626,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         requireIsolation(app, input, prep.profile, !!prep.isolation.box);
         if (prep.isolation.note) emit({ type: "status", text: prep.isolation.note });
         const task = [input.task, ...taskBlocks(injectionBase(app, prep), { task: input.task, hits: citedHits(app, hits), canRecall: prep.tools.has("recall"),
-          suggest: !!base.skillSuggest, replay: !!input.replay, skillHits, ingestItems: input.ingestItems, answer: input.answer })].filter(Boolean).join("\n\n");
+          suggest: !!base.skillSuggest, replay: !!input.replay, skillHits, leads, ingestItems: input.ingestItems, answer: input.answer })].filter(Boolean).join("\n\n");
         const workspace = prep.workspace;
         let resumeSessionId = retry ? retry.sessionId : primaryKept && i === 0 ? input.resumeSessionId ?? (!coding && restarted?.sessionId && restarted.profileId === prep.profile.id && restarted.cwd === prep.cwd ? restarted.sessionId : undefined) : undefined;
         if (member && resumeSessionId && prep.profile.transport === "acp") {

@@ -13,6 +13,7 @@ import { HttpError, now, sha256 } from "../../../core/util.ts";
 import { cleanAsks } from "../../search/asks.ts";
 import { terms } from "../../search/tokenize.ts";
 import { textIndex } from "../../search/text-index.ts";
+import { forgetPageVectors } from "../../search/vectors/page-vectors.ts";
 import { pageOrigin } from "../origin.ts";
 import { isWikiKnowledgePage } from "./kind.ts";
 import { isHiddenPrivate, privateFilter, writtenPrivate } from "../../../kernel/identity/visibility/private.ts";
@@ -212,6 +213,7 @@ export function savePageEdit(app: App, spaceId: string, slug: string, meta: Page
 export function archivePageIndex(app: App, id: string) {
   textIndex(app).remove("page", [id]);
   run(app.db, "delete from pages where id = ?", id);
+  forgetPageVectors(app, id);
   run(app.db, "delete from page_links where from_id = ?", id);
   const sp = id.slice(0, id.indexOf("/"));
   run(app.db, "delete from page_aliases where space_id = ? and slug = ?", sp, id.slice(sp.length + 1));

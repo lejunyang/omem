@@ -15,7 +15,7 @@ import { useProcessZone } from "./core/util.ts";
 import { ensurePersonalSpace, listSpaces } from "./core/spaces.ts";
 import { moduleEnabled } from "./kernel/modules/switch.ts";
 import { consumerActive, contextActive } from "./kernel/modules/context-state.ts";
-import { embedPending, embedPendingMemories, embedPendingAsks } from "./context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingMemories, embedPendingAsks, embedPendingPages, embedPendingUses } from "./context/search/vectors/embeddings.ts";
 import { readProcess } from "./context/search/read-process.ts";
 import { fitRerankProcesses } from "./context/search/rerank.ts";
 import { startMemoryWatch } from "./kernel/base/diagnostics/memory-watch.ts";
@@ -279,6 +279,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
     setInterval(() => {
       void import("./kernel/agent/prompt/prompt-log.ts").then((m) => m.prunePromptLog(app)).catch((e) => console.warn("[omem] 清理提示词原文失败：", (e as Error).message));
       void import("./context/search/search-log.ts").then((m) => m.pruneSearchLog(app)).catch((e) => console.warn("[omem] 清理检索记录失败：", (e as Error).message));
+      void import("./context/search/uses/uses.ts").then((m) => m.pruneUses(app)).catch((e) => console.warn("[omem] 清理以往用过的记录失败：", (e as Error).message));
       void import("./kernel/base/diagnostics/injection-uses.ts").then((m) => m.pruneInjectionUses(app)).catch((e) => console.warn("[omem] 合并自动带上的内容的使用记录失败：", (e as Error).message));
       void import("./context/search/search-archive.ts").then((m) => m.pruneSearchArchive(app)).catch((e) => console.warn("[omem] 清理归档的检索记录失败：", (e as Error).message));
       void import("./context/sources/versions.ts").then((m) => m.pruneVersions(app)).catch((e) => console.warn("[omem] 清理材料旧版失败：", (e as Error).message));
@@ -297,6 +298,10 @@ export async function boot(home?: string, opts: BootOptions = {}) {
           // Memories, and the questions written for pages and memories, are embedded only while their kind is on.
           while (contextActive("memory") && (await embedPendingMemories(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
           while ((contextActive("pages") || contextActive("memory")) && (await embedPendingAsks(app, 32)) > 0) await new Promise((r) => setTimeout(r, 10));
+          // A first pass over past questions and every page takes hours: a minute of it at a time, so that new materials come first.
+          const until = Date.now() + 60_000;
+          while (Date.now() < until && (await embedPendingUses(app)) > 0) await new Promise((r) => setTimeout(r, 10));
+          while (contextActive("pages") && Date.now() < until && (await embedPendingPages(app)) > 0) await new Promise((r) => setTimeout(r, 10));
         } catch (e) {
           console.warn("[omem] 向量化失败：", (e as Error).message);
         }
