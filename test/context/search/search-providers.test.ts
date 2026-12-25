@@ -84,6 +84,7 @@ it("共享设备按共享空间和种类召回，只把可外发的候选交给�
     req.candidates.map(c => Number(c.text.includes("第二份"))));
   api.reranker({ id: "rank", label: "排序", score });
   app.config.search.retrievers = [route];
+  app.config.memory.passive.rerank = true;
   Object.assign(app.config.rerank, { enabled: true, provider: "plugin:demo:rank" });
 
   expect((await fedSearch(app, userId, { query: "external" })).map(h => h.id)).toEqual([second, first]);
@@ -187,6 +188,7 @@ it("搜索和被动记忆使用选中的重排，数量、非有限分数或超�
   while (await embedPendingMemories(app)) {}
   const score = vi.fn<import("../../../src/kernel/modules/plugins/types.ts").Reranker["score"]>(async (_ctx, req) => req.candidates.map(c => Number(c.id === b)));
   api.reranker({ id: "rank", label: "示例排序", score });
+  app.config.memory.passive.rerank = true;
   Object.assign(app.config.rerank, { enabled: true, provider: "plugin:demo:rank", pluginPassiveThreshold: 0.5, timeoutMs: 50 });
   const opts = { userId: "owner", types: ["memory" as const] };
   expect((await search(app, "项目资料", opts)).map(h => h.id)).toEqual([b, a]);
@@ -237,6 +239,7 @@ it("被动记忆按实际评分来源使用门槛，插件可使用负数、大�
   const score = vi.fn<import("../../../src/kernel/modules/plugins/types.ts").Reranker["score"]>(async (_ctx, req) =>
     req.candidates.map(c => c.id === a ? relevant : unrelated));
   api.reranker({ id: "rank", label: "排序", score });
+  app.config.memory.passive.rerank = true;
   Object.assign(app.config.rerank, { enabled: true, provider: "plugin:demo:rank", passiveThreshold: 0.75 });
   const ask = { text: "项目资料", spaces: ["personal"], userId: "owner", threshold: 0 };
   const ids = async () => (await passiveRecall(app, ask)).map(h => h.memory.id);

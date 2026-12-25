@@ -36,9 +36,14 @@ type NearInput = {
   vettedLessons?: boolean;
   /** Only automatic recall filters memories by their usage at this time. */
   passiveAt?: string;
+  /** The space the run is in: of memories as near, newer ones and those of this space come first (search/asks/ask-vectors.ts). */
+  home?: string;
   exclude?: Set<string>;
   kind?: "query" | "passage";
 };
+
+/** Whether the vector provider (a plugin) is kept to some spaces: it is sent no words that may come from others. */
+export const vectorsKeptToSpaces = (app: App) => !!embeddingSpaces(app, null);
 
 export async function nearMemories(app: App, input: NearInput): Promise<PassiveHit[]> {
   if (!moduleEnabled("memory")) return [];
@@ -61,12 +66,12 @@ export async function nearMemories(app: App, input: NearInput): Promise<PassiveH
   // 同分时沿用 SQLite 的 memories_embedded 索引顺序。带问法的候选走另一条查询。
   const order = input.passiveAt && !hasAsks ? " order by space_id, rowid" : "";
   const scored = await readProcess(app, "vector").request<MemoryVectorHit[]>({ op: "memory-vectors", vector: q,
-    sql: `select id, embedding from memories where ${where.join(" and ")}${order}`, params, threshold: input.threshold, limit: input.limit,
-    exclude: input.exclude, passiveAt: input.passiveAt }, 30_000);
+    sql: `select id, embedding${input.home ? ", space_id, created_at" : ""} from memories where ${where.join(" and ")}${order}`, params, threshold: input.threshold, limit: input.limit,
+    exclude: input.exclude, passiveAt: input.passiveAt, ...(input.home ? { prefer: { spaceId: input.home, at: input.passiveAt ?? now() } } : {}) }, 30_000);
   return scored.map(({ id, ...hit }) => ({ memory: getMemory(app, id), ...hit }));
 }
 
-/** With reranking, the cosine only gathers candidates; the reranker's score decides (docs/v2/evaluation.md). */
+/** With `memory.passive.rerank`, the cosine only gathers candidates; the reranker's score decides (docs/v2/evaluation.md). */
 export const RERANK_PREFILTER = 0.4;
 /** The turn waits for this, so the reranker gets less time than a search. */
 const RERANK_WAIT_MS = 3000;
@@ -87,19 +92,21 @@ export function noteRecallGate(app: App, runId: string, about: "turn" | "task", 
 }
 
 /**
- * Passive recall: before a chat turn or a task, memories close enough to the new message (or the
- * task) are put in front of the agent so it does not have to think of calling `recall` first. Only
- * a gate decides — below it nothing is added, so an unrelated message costs no tokens. The gate is
- * the cosine, or with reranking on, the reranker's relevance of the closest candidates (`score` is
+ * Passive recall: before a chat turn or a task, memories close enough to what it is about (a message with
+ * what stands around it, session/about.ts, or the task) are put in front of the agent so it does not have to
+ * think of calling `recall` first. Only a gate decides — below it nothing is added. The gate is the cosine,
+ * stricter by a little for old memories and ones from other spaces when `home` is given.
+ * With `memory.passive.rerank` it is the reranker's relevance of the closest candidates instead (`score` is
  * then that relevance). It scores the closest first; those it did not get to in time are left out,
- * and when it got to none, a stricter cosine gate applies.
+ * and when it got to none, a stricter cosine gate applies. Off unless asked for: on real turns it let through
+ * fewer than half of the memories the cosine did for as many carried (docs/v2/context/recall.md).
  * Every kind of memory takes part. What the run was already told (the preferences and experience in
  * its instructions, runner.ts) comes in `exclude`: a run is told only so many of those, and the rest
  * reach it this way.
  */
 export async function passiveRecall(
   app: App,
-  input: { text: string; spaces: string[] | null; sourceSpaces?: readonly string[]; userId: string; spec?: string | null; exclude?: Set<string>; threshold?: number; limit?: number; asOf?: string; trace?: (t: RecallGate) => void },
+  input: { text: string; spaces: string[] | null; sourceSpaces?: readonly string[]; userId: string; spec?: string | null; home?: string; exclude?: Set<string>; threshold?: number; limit?: number; asOf?: string; trace?: (t: RecallGate) => void },
 ): Promise<PassiveHit[]> {
   if (!moduleEnabled("memory")) return [];
   const cfg = app.config.memory.passive;
@@ -108,8 +115,8 @@ export async function passiveRecall(
   const threshold = input.threshold ?? cfg.threshold;
   const limit = input.limit ?? cfg.limit;
   const rr = app.config.rerank;
-  if (rr.enabled) {
-    const pool = await nearMemories(app, { ...near, threshold: Math.min(RERANK_PREFILTER, threshold), limit: Math.max(limit, rr.top) });
+  if (rr.enabled && cfg.rerank) {
+    const pool = await nearMemories(app, { ...near, home: undefined, threshold: Math.min(RERANK_PREFILTER, threshold), limit: Math.max(limit, rr.top) });
     if (!pool.length) return [];
     const toScore = rr.provider === "api" ? pool.slice(0, rr.top) : pool;
     const candidates = toScore.map(({ memory: m }) => ({

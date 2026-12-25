@@ -12,6 +12,7 @@ import type { AnswerStyle } from "../answer/choose.ts";
 import type { AnswerAudienceTaskInput, AnswerAudienceTurnInput, AnswerTemplateEnvironmentInput } from "../answer/injection.ts";
 import type { AnswerSeen } from "../answer/runs.ts";
 import { extensions } from "../../modules/extension-points.ts";
+import type { TurnLead } from "../session/leads.ts";
 import type { passiveForTurn, skillsForTurn } from "../session/recall.ts";
 import type { LessonSet, ReplayArm } from "./lessons.ts";
 import type { PreparedRun, taskSkillHints } from "./prepare.ts";
@@ -39,11 +40,13 @@ export type SkillsMountedEntryInput = InjectionInput<"environment"> & { mounted:
 export type SkillsIndexEntryInput = InjectionInput<"environment"> & ReturnType<typeof skillIndexEntries> & { namedSkills?: readonly string[]; compact: boolean };
 export type SkillsPersonalEntryInput = InjectionInput<"environment"> & { personalSkills: string; guest: boolean; boardAccess: boolean; shadow: boolean; replay: boolean };
 export type PassiveTaskEntryInput = InjectionInput<"task"> & { hits: MemoryHits; canRecall: boolean };
+export type OpeningTaskEntryInput = InjectionInput<"task"> & { leads: readonly TurnLead[]; withTools: boolean };
 export type SkillsSuggestTaskEntryInput = InjectionInput<"task"> & { suggest: boolean; replay: boolean; taskHits: Awaited<ReturnType<typeof taskSkillHints>> };
 export type WorkSummaryColdEntryInput = InjectionInput<"cold"> & WorkFields;
 export type PeopleContextEntryPayload = { parts: readonly string[]; left: number; heading: string | false };
 export type PeopleContextColdEntryInput = InjectionInput<"cold"> & { chatId: string; hasReader: boolean; context: PeopleContextEntryPayload };
 export type PassiveTurnEntryInput = InjectionInput<"turn"> & { hits: MemoryHits; withTools: boolean };
+export type OpeningTurnEntryInput = InjectionInput<"turn"> & { leads: readonly TurnLead[]; withTools: boolean };
 export type SkillsSuggestTurnEntryInput = InjectionInput<"turn"> & { skillSuggest: boolean; replay: boolean; text: string; withTools: boolean; hits: Awaited<ReturnType<typeof skillsForTurn>> };
 export type WorkSummaryTurnEntryInput = InjectionInput<"turn"> & WorkFields & { currentBrief: string; canResume: boolean; stamp: string | null; workStateSeen: string | null | undefined };
 export type FocusEntryParts = { title: string; detail: string; sections: readonly { name: string; text: string; budget: number }[] };
@@ -153,11 +156,12 @@ export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs)
   };
 }
 
-/** task 槽：相关记忆、相近技能和写给谁看，接在任务正文后面。hits 的引用已由调用方按现在的材料改写（passive.ts citedHits）。 */
-export function taskBlocks(base: InjectionBase, input: { task: string; hits: MemoryHits; canRecall: boolean; suggest: boolean; replay: boolean; skillHits: SkillsSuggestTaskEntryInput["taskHits"]; ingestItems?: { follow: string[]; watch: string[]; recent: string }; answer?: AnswerStyle }): string[] {
+/** task 槽：相关记忆、开场线索、相近技能和写给谁看，接在任务正文后面。hits 的引用已由调用方按现在的材料改写（passive.ts citedHits）。 */
+export function taskBlocks(base: InjectionBase, input: { task: string; hits: MemoryHits; canRecall: boolean; suggest: boolean; replay: boolean; skillHits: SkillsSuggestTaskEntryInput["taskHits"]; leads?: readonly TurnLead[]; ingestItems?: { follow: string[]; watch: string[]; recent: string }; answer?: AnswerStyle }): string[] {
   const task = { ...base, slot: "task" as const, task: input.task };
   return [
     injected<"task", PassiveTaskEntryInput & ConditionInput>("memory.passive", { ...task, hits: input.hits, canRecall: input.canRecall }),
+    injected<"task", OpeningTaskEntryInput & ConditionInput>("search.opening", { ...task, leads: input.leads ?? [], withTools: base.tools.has("read_source") || base.tools.has("read_page") }),
     injected<"task", SkillsSuggestTaskEntryInput & ConditionInput>("skills.suggest", { ...task, suggest: input.suggest, replay: input.replay, taskHits: input.skillHits }),
     ...(input.ingestItems ? [injected("items.ingest", { ...task, items: input.ingestItems })] : []),
     injected<"task", AnswerAudienceTaskInput & ConditionInput>("answers.audience", { ...task, answer: input.answer }),
@@ -175,11 +179,12 @@ export function coldBlocks(base: InjectionBase, work: WorkFields,
   ].filter(Boolean);
 }
 
-/** turn 槽：这条消息相关的记忆和技能，两段之间空一行。hits 的引用已由调用方改写（recall.ts turnHits）。 */
-export function turnRecalled(base: InjectionBase, input: { hits: MemoryHits; withTools: boolean; skillSuggest: boolean; replay: boolean; text: string; skillHits: SkillsSuggestTurnEntryInput["hits"] }): string {
+/** turn 槽：这条消息相关的记忆、开场线索和技能，段之间空一行。hits 的引用已由调用方改写（recall.ts turnHits）。 */
+export function turnRecalled(base: InjectionBase, input: { hits: MemoryHits; withTools: boolean; skillSuggest: boolean; replay: boolean; text: string; skillHits: SkillsSuggestTurnEntryInput["hits"]; leads: readonly TurnLead[] }): string {
   const turn = { ...base, slot: "turn" as const };
   return [
     injected<"turn", PassiveTurnEntryInput & ConditionInput>("memory.passive", { ...turn, hits: input.hits, withTools: input.withTools }),
+    injected<"turn", OpeningTurnEntryInput & ConditionInput>("search.opening", { ...turn, leads: input.leads, withTools: input.withTools }),
     injected<"turn", SkillsSuggestTurnEntryInput & ConditionInput>("skills.suggest", { ...turn, skillSuggest: input.skillSuggest, replay: input.replay,
       text: input.text, withTools: input.withTools, hits: input.skillHits }),
   ].filter(Boolean).join("\n\n");

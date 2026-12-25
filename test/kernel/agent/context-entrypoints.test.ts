@@ -17,7 +17,7 @@ import {
 } from "../../../src/kernel/modules/context-registry.ts";
 import type { InjectionInput, Slot } from "../../../src/kernel/modules/context-types.ts";
 import type {
-  CasesFocusEntryInput, ItemsFocusEntryInput, LessonsEntryInput, MetricsFocusEntryInput, PassiveTaskEntryInput, PassiveTurnEntryInput,
+  CasesFocusEntryInput, ItemsFocusEntryInput, LessonsEntryInput, MetricsFocusEntryInput, OpeningTaskEntryInput, OpeningTurnEntryInput, PassiveTaskEntryInput, PassiveTurnEntryInput,
   PeopleContextColdEntryInput, SkillsIndexEntryInput, SkillsMountedEntryInput, SkillsPersonalEntryInput, SkillsSuggestTaskEntryInput,
   SkillsSuggestTurnEntryInput, WorkSummaryColdEntryInput, WorkSummaryTurnEntryInput,
 } from "../../../src/kernel/agent/run/context-inputs.ts";
@@ -26,6 +26,7 @@ import type {
   SkillsIndexEnvironmentInput, SkillsMountedEnvironmentInput, SkillsPersonalEnvironmentInput, SkillsSuggestTaskInput, SkillsSuggestTurnInput,
 } from "../../../src/context/skills/injection.ts";
 import type { WorkSummaryColdInput, WorkSummaryTurnInput } from "../../../src/context/work/injection.ts";
+import type { OpeningTaskInput, OpeningTurnInput } from "../../../src/context/search/opening/injection.ts";
 import type { PeopleContextColdInput } from "../../../src/context/sources/injection.ts";
 import type { ItemsFocusTurnInput } from "../../../src/context/items/injection.ts";
 import type { CasesFocusTurnInput } from "../../../src/loops/intake/focus-injection.ts";
@@ -54,6 +55,8 @@ type EntryPayloadsFit = [
   Fits<ItemsFocusTurnInput, ItemsFocusEntryInput>,
   Fits<MetricsFocusTurnInput, MetricsFocusEntryInput>,
   Fits<CasesFocusTurnInput, CasesFocusEntryInput>,
+  Fits<OpeningTaskInput, OpeningTaskEntryInput>,
+  Fits<OpeningTurnInput, OpeningTurnEntryInput>,
 ];
 
 type App = ReturnType<typeof testApp>;
@@ -120,8 +123,8 @@ function prepare(app: App, input: Partial<Parameters<typeof prepareRun>[1]> = {}
 
 describe("入口的专有输入", () => {
   it("和提供方的输入类型对得上（由 npm run typecheck 核对 EntryPayloadsFit）", () => {
-    const checked: EntryPayloadsFit["length"] = 14;
-    expect(checked).toBe(14);
+    const checked: EntryPayloadsFit["length"] = 16;
+    expect(checked).toBe(16);
   });
 });
 
@@ -221,8 +224,10 @@ describe("任务和会话入口经登记表取 task / cold / turn 段", () => {
   it.each([
     { branch: "task-with-vectors", id: "skills.suggest", slot: "task" },
     { branch: "task-without-vectors", id: "memory.passive", slot: "task" },
+    { branch: "task-without-vectors", id: "search.opening", slot: "task" },
     { branch: "session-first", id: "work.summary", slot: "cold" },
     { branch: "session-first", id: "memory.passive", slot: "turn" },
+    { branch: "session-first", id: "search.opening", slot: "turn" },
     { branch: "session-first", id: "skills.suggest", slot: "turn" },
   ] as const)("$branch：$id $slot 换成桩后发给模型的消息跟着变", async ({ branch, id, slot }) => {
     const stub = `桩：${id} ${slot}`;

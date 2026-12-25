@@ -5,6 +5,7 @@ import { HttpError } from "../../../core/util.ts";
 import { one, run, tx } from "../../../core/db.ts";
 import { searchBase } from "../api.ts";
 import { vectorIndex } from "./vectors.ts";
+import { pendingPages } from "./page-vectors.ts";
 import { embedders } from "../../../kernel/modules/plugins/hooks/process-hooks.ts";
 
 export function embeddingId(config: Config) {
@@ -45,24 +46,28 @@ export function pendingVectorCount(app: App, spaces?: readonly string[]) {
   const scope = spaceFilter(spaces);
   return count(app, "chunks indexed by chunks_unembedded where embedding is null and space_id not like 'wt-%'" + scope, spaces)
     + count(app, "memories indexed by memories_unembedded where status='active' and embedding is null" + scope, spaces)
-    + count(app, "ask_vectors indexed by ask_vectors_pending where embedding is null and (target_type='page' or exists(select 1 from memories where id=ask_vectors.target_id and status='active'))" + scope, spaces);
+    + count(app, "ask_vectors indexed by ask_vectors_pending where embedding is null and (target_type='page' or exists(select 1 from memories where id=ask_vectors.target_id and status='active'))" + scope, spaces)
+    + pendingPages(app, spaces) + (spaces ? 0 : count(app, "search_uses where embedding is null"));
 }
 /** Stored vectors in the knowledge library, independent of whether the provider is enabled. */
 export function embeddedVectorCounts(app: App) {
   const chunks = count(app, "chunks indexed by chunks_vector_space where embedding is not null and space_id not like 'wt-%'");
   const memories = count(app, "memories indexed by memories_embedded where status='active' and embedding is not null");
   const asks = count(app, "ask_vectors indexed by ask_vectors_embedded where embedding is not null");
-  return { chunks, memories, asks, total: chunks + memories + asks };
+  const pages = count(app, "page_vectors"), uses = count(app, "search_uses where embedding is not null");
+  return { chunks, memories, asks, pages, uses, total: chunks + memories + asks + pages + uses };
 }
 export function vectorCounts(app: App, spaces?: readonly string[]) {
   const pending = pendingVectorCount(app, spaces);
   const scope = spaceFilter(spaces);
   const clear = count(app, "chunks indexed by chunks_vector_space where embedding is not null")
     + count(app, "memories indexed by memories_embedded where embedding is not null")
-    + count(app, "ask_vectors indexed by ask_vectors_embedded where embedding is not null");
+    + count(app, "ask_vectors indexed by ask_vectors_embedded where embedding is not null")
+    + count(app, "page_vectors") + count(app, "search_uses where embedding is not null");
   const rebuild = pending + count(app, "chunks indexed by chunks_vector_space where embedding is not null and space_id not like 'wt-%'" + scope, spaces)
     + count(app, "memories indexed by memories_embedded where status='active' and embedding is not null" + scope, spaces)
-    + count(app, "ask_vectors indexed by ask_vectors_embedded where embedding is not null and (target_type='page' or exists(select 1 from memories where id=ask_vectors.target_id and status='active'))" + scope, spaces);
+    + count(app, "ask_vectors indexed by ask_vectors_embedded where embedding is not null and (target_type='page' or exists(select 1 from memories where id=ask_vectors.target_id and status='active'))" + scope, spaces)
+    + count(app, "page_vectors where 1=1" + scope, spaces) + (spaces ? 0 : count(app, "search_uses where embedding is not null"));
   return { pending, clear, rebuild };
 }
 
@@ -96,6 +101,8 @@ export function replaceIndex(app: App, id: string) {
     run(app.db, "update chunks set embedding=null where embedding is not null");
     run(app.db, "update memories set embedding=null where embedding is not null");
     run(app.db, "update ask_vectors set embedding=null where embedding is not null");
+    run(app.db, "delete from page_vectors");
+    run(app.db, "update search_uses set embedding=null where embedding is not null");
     run(app.db, "insert or replace into kv(key,value) values('vector_log_floor',(select coalesce(max(seq),0) from vector_log))");
     run(app.db, "delete from vector_log");
     run(app.db, "delete from kv where key='embedding_dimensions'");

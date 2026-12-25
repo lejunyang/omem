@@ -82,6 +82,17 @@ node scripts/eval-retrieval.ts .scratch/asks-eval/corpus.jsonl .scratch/asks-eva
 node scripts/eval-asks.ts
 ```
 
+### 页面正文和以往用过两路的对照（2026-12-25）
+
+同一份 17,086 篇、400 个问题，向量用 bge-m3，全文加向量（权重 0.5），不开重排。改前基线是 `bf9ea396e`。
+
+| 向量怎么扫 | nDCG@10，改前 → 改后 | Recall@10 | Recall@50 | MRR@10 |
+| --- | --- | --- | --- | --- |
+| 逐条比对 | 89.21 → 89.21 | 88.14 | 96.92 | 95.17 |
+| 图索引 | 89.04 → 89.11 | — | — | — |
+
+图索引那行差 0.07，是前后各建了一次图。公开集只有材料，没有页面，也没有以往的检索记录，新加的两路不参与，所以这组数字只说明原有检索没有变差。两路的效果看真实对话的重放：[context/recall.md](context/recall.md) 第 5 节。
+
 ### 重排（2026-11-04）
 
 同一份 17,086 篇语料和 400 个问题。先由现有检索（全文 + 向量，全文权重 0.5，每份材料取一个片段）取前 50 篇，再用交叉编码器给“问题 + 片段”打分，只重排前 K 篇。先在 GPU（RTX 4080 Laptop，PyTorch FP16）上比较模型，片段截到 512 token：
@@ -187,6 +198,8 @@ node scripts/eval-retrieval.ts …（同上，不设变量；先跑一次让图�
 复现：`node scripts/eval-longmemeval.ts longmemeval_s_cleaned.json --per-type 3 --judge-model sonnet`（结果追加到 `--home` 下的 results.jsonl，可 `--rejudge`）。
 
 ## 对话前带上相关记忆：门槛校准（2026-10-22）
+
+> 2026-12-25 起找法变了：对话用消息加前文去找，旧的、别处的要更像才带，重排默认不参与。用真实对话重放的数字在 [context/recall.md](context/recall.md)；本节是公开数据上的门槛校准，和打开 `memory.passive.rerank` 时重排的门槛。
 
 2026-11-14 起，各类记忆都参与自动带上，包括偏好与经验；开启记忆复核时，这两类须由本人写入或复核保留。调用方排除运行说明里已经带上的记忆，对话同一会话不重复；回答和办事的任务也按任务内容自动带上，整理角色不走这一步。以下数字是原门槛校准结果，没有重新评测扩大范围后的效果。
 
