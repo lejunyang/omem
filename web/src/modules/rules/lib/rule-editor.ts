@@ -8,7 +8,7 @@ import { firstLookOptions, type FirstLookFields as FirstLook, type FirstLookOpti
 import { fullRule, ruleAccess, type SharedRule, type Wake } from "./rule-access";
 import { state, toast } from "../../../store";
 import {
-  type Reply, type Rule, followOf, type Firing, type Options, type TestResult,
+  type Reply, type Rule, followOf, type Firing, type Options,
   type AgentAction,
 } from "./rule-model";
 
@@ -22,17 +22,6 @@ export function useRuleEditor(follow: SituationFormValue) {
   const creating = computed(() => route.query.new === "1");
   const form = ref<Rule | null>(null);
   const firings = ref<Firing[]>([]);
-  /**
-   * A firing's summary can be a whole card's JSON or a long link: three lines, then 展开全部. Wrapped
-   * anywhere, so nothing reaches past the block.
-   */
-  const openFirings = ref(new Set<number>());
-  const longSummary = (t: string) => t.length > 180 || t.split("\n").length > 3;
-  function toggleFiring(id: number) {
-    const next = new Set(openFirings.value);
-    if (!next.delete(id)) next.add(id);
-    openFirings.value = next;
-  }
   /** Whose identity the rule's agent may use (src/loops/rules/run-as.ts): who can be listed, and each listed person's answer. */
   type RunAsPerson = { userId: string; name: string; status: "pending" | "granted" | "declined" | "revoked" | "unavailable"; reason: string | null };
   const runAsCandidates = ref<{ id: string; name: string; blocker: string | null }[]>([]);
@@ -231,7 +220,6 @@ export function useRuleEditor(follow: SituationFormValue) {
     if (!protectEdits) form.value = null;
     const seq = ++detailSeq, selected = selectedId.value;
     const current = () => active() && seq === detailSeq && selected === selectedId.value;
-    test.value = null;
     firings.value = [];
     followDetail.value = null;
     generatedSnap.value = "";
@@ -410,23 +398,8 @@ export function useRuleEditor(follow: SituationFormValue) {
   }
 
   // ---- trying it ------------------------------------------------------------------------
-  const test = ref<TestResult | null>(null);
-  const testing = ref(false);
   const testChat = ref<string | null>(null);
-  const testAi = ref(false);
   const chatOptions = computed(() => [{ value: null as string | null, label: "所有会话" }, ...options.value.chats.map((c) => ({ value: c.chat_id as string | null, label: c.name }))]);
-  async function runTest() {
-    if (!form.value) return;
-    testing.value = true;
-    try {
-      const f = form.value;
-      test.value = await post<TestResult>("/api/rules/test", { rule: { name: f.name || "试运行", description: f.description || "试运行", trigger: f.trigger, conditions: f.conditions, judge: f.judge, judgeWith: f.judgeWith, actions: f.actions }, chatId: testChat.value ?? undefined, ai: testAi.value });
-    } catch (e) {
-      toast((e as Error).message, "error");
-    } finally {
-      testing.value = false;
-    }
-  }
   // The model checks (AI judging, or a "check" action) can go to the decision model.
   const usesModel = computed(() => !!form.value && (form.value.judge !== "code" || form.value.actions.some((a) => a.type === "check")));
   const judgeWithHint = computed(() => {
@@ -453,12 +426,12 @@ export function useRuleEditor(follow: SituationFormValue) {
   }
 
   return {
-    router, rules, loading, options, selectedId, form, firings, openFirings, longSummary, toggleFiring,
+    router, rules, loading, options, selectedId, form, firings,
     canRunAs, runAsCandidates, RUN_AS_LABEL, runAsOptions, runAsOf, runAsPeople, reaskRunAs, dirty, saving, drafting,
     followDetail, isFollow, FOLLOW_TRIGGERS, loadFollow, makeFollow, unmakeFollow, ruleTabs, ruleTab, setTab,
     onTabKey, manualStart, summary, listError, loadList, mentions, wakes, watches,
     stopWatch, cancelWake, go, touch, flOptions, probeOptions, probeOf, setFirstLook, draft,
-    save, toggle, contextOptions, convertible, toListen, remove, perms, checking, checkPermissions, test, testing,
-    testChat, testAi, chatOptions, runTest, usesModel, judgeWithHint, judgeHint, EXAMPLES, startFrom,
+    save, toggle, contextOptions, convertible, toListen, remove, perms, checking, checkPermissions,
+    testChat, chatOptions, usesModel, judgeWithHint, judgeHint, EXAMPLES, startFrom,
   };
 }

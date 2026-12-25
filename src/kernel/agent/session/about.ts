@@ -64,8 +64,8 @@ export function aboutTask(task: string, set: SetOff = { problem: "", origin: nul
   return { about: lines([set.problem, text]).slice(0, 2000), problem: set.problem || (set.origin ? text.slice(0, 500) : ""), origin: set.origin };
 }
 
-/** A chat turn's words, out of its messages, the conversation before them and what the turn was found to belong to. */
-export function turnWords(app: App, thread: Pick<Thread, "id" | "title">, messages: readonly ThreadMessage[], context: Pick<TurnContext, "item" | "line">): TurnWords {
+/** A chat turn's words, out of its messages, the conversation before them and what the turn was found to belong to. `reader`: who the turn is for. */
+export function turnWords(app: App, thread: Pick<Thread, "id" | "title">, messages: readonly ThreadMessage[], context: Pick<TurnContext, "item" | "line">, reader: string): TurnWords {
   const own = messages.filter((m) => m.role === "user");
   const of = (key: string, value: (v: unknown) => unknown = (v) => v) => own.map((m) => value(m.meta[key])).filter((v): v is string => typeof v === "string" && !!v).join("\n");
   const prior = own.length ? threadMessages(app, thread.id, { before: own[0].createdAt, limit: 8 }).filter((m) => !m.meta.command && !m.meta.interim).reverse() : [];
@@ -78,6 +78,6 @@ export function turnWords(app: App, thread: Pick<Thread, "id" | "title">, messag
     name: thread.title,
     asked: prior.find((m) => m.role === "user")?.text,
     answered: prior.find((m) => m.role === "assistant")?.text,
-    ...(around ? { around, before: at ? saidBefore(app, at) : null } : {}),
+    ...(around ? { around, before: at ? saidBefore(app, at, reader) : null } : {}),
   };
 }

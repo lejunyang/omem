@@ -5,6 +5,7 @@ import { recordRunStart } from "../../../kernel/agent/run/run-scope.ts";
 import { createRun, getRun, setRunOutput, updateQueuedRun } from "../../../kernel/agent/run/runs.ts";
 import { runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
 import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
+import { noteNotRead } from "../intake/ingest-result.ts";
 import type { IngestInput } from "./ingest-schedule.ts";
 
 /** How many sources one 整理 run reads; what is beyond waits for the next run of the space. */
@@ -79,6 +80,7 @@ export function queuedIngest(app: App, space: string, userId: string) {
     const later = getRun(app, id);
     narrowQueuedBatch(app, target.id, runSpaceLimit(app, id));
     input = joinBatches(input, later.input as IngestInput);
+    noteNotRead(app, later, (later.input as IngestInput).sourceIds, "merged");
     if (run(app.db, "update runs set status='cancelled', quiet=1, finished_at=? where id=? and status='queued'", now(), id).changes) {
       setRunOutput(app, id, { mergedInto: target.id, summary: `并入 ${target.id} 一起整理` });
       app.emit({ type: "run", runId: id, status: "cancelled" });

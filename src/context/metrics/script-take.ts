@@ -5,6 +5,7 @@ import { HttpError, json, localStamp, now, sameJson, sha256, truncate } from "..
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { wakeScripts, type ScriptArgs, type ScriptRun } from "../../kernel/runs/script-watch.ts";
 import { metricAccount } from "./account.ts";
+import { current } from "./basis.ts";
 import { COLLECTED, defineMetric, describeChange, dimsKey, dimsText, getMetric, recordPoints, type Metric, type MetricBy, type MetricInput } from "./metrics.ts";
 
 /**
@@ -97,11 +98,11 @@ export function takeWindow(app: App, m: Metric, at: number, whole = false): Wind
 }
 const min = (a: string, b: string) => (a < b ? a : b);
 
-/** Days of the window without any point, after the first one there is: before it the metric was not taken. */
+/** Days of the window without any point, after the first one there is: before it the metric was not taken, or measured something else. */
 function missingDays(app: App, m: Metric, w: Window): string[] {
   const have = new Set(all<{ d: string }>(app.db, "select distinct substr(at,1,10) d from metric_points where metric_id = ? and at >= ?", m.id, w.from).map((r) => r.d));
-  const first = one<{ d: string | null }>(app.db, "select min(at) d from metric_points where metric_id = ?", m.id)?.d?.slice(0, 10);
-  const out: string[] = [];
+  const oldest = one<{ d: string | null }>(app.db, "select min(at) d from metric_points where metric_id = ?", m.id)?.d?.slice(0, 10);
+  const first = oldest && [oldest, m.changedBasis?.at(-1)?.day ?? ""].sort()[1], out: string[] = [];
   if (first) for (let d = w.from > first ? w.from : first; d <= w.to; d = addDays(d, 1)) if (!have.has(d)) out.push(d);
   return out;
 }
@@ -173,10 +174,10 @@ export function readOutput(m: Metric, output: string, w: Window, at: number): Re
   return { points, dims: splits(points) };
 }
 
-/** The numbers there are for the window, by day and dimensions. */
+/** The numbers there are for the window, by day and dimensions, of what it measures now. */
 function known(app: App, m: Metric, w: Window) {
   const rows = m.id ? all<{ at: string; value: number; dims: string }>(app.db, "select at, value, dims from metric_points where metric_id = ? and at >= ? order by at", m.id, w.from) : [];
-  return new Map(rows.map((r) => [`${slot(m, r.at)}|${r.dims}`, { ...r, dims: json<Record<string, string>>(r.dims, {}) }]));
+  return new Map(rows.filter((r) => current(m, r.at)).map((r) => [`${slot(m, r.at)}|${r.dims}`, { ...r, dims: json<Record<string, string>>(r.dims, {}) }]));
 }
 
 /**
@@ -259,12 +260,13 @@ async function keep(app: App, m: Metric, o: Outcome, at: number, tell: boolean) 
   let changes: Awaited<ReturnType<typeof recordPoints>> = [];
   let trouble = "trouble" in o ? o.trouble : null;
   if ("points" in o) {
-    const { points, added, changed } = sorted(app, m, o.points, o.window);
+    // A day from before it measured something else keeps the figure it has.
+    const { points, added, changed } = sorted(app, m, o.points.filter((p) => current(m, p.at)), o.window);
     // A look first: what happened goes on the timeline now, the owner hears of it from the look.
     if (points.length) changes = await recordPoints(app, m.id, points, o.run.runId ?? null, { tell: !tell ? "none" : m.script?.on_change === "tell" ? "owner" : "timeline" });
     const missing = m.schedule === "daily" ? missingDays(app, m, o.window) : [];
     Object.assign(entry, { points: points.length, added, changed, ...(missing.length ? { missing } : {}) });
-    Object.assign(state, { version: o.version, ...(points.length ? { dims: o.dims } : {}) });
+    Object.assign(state, { version: o.version, ...(o.points.length ? { dims: o.dims } : {}) });
     const newest = one<{ at: string | null }>(app.db, "select max(at) at from metric_points where metric_id = ?", m.id)?.at;
     const quiet = at - Math.max(Date.parse(newest ?? was.since), Date.parse(was.since));
     if (quiet > STALE[m.schedule] + (byDay(m) ? DAY : 0)) trouble = { kind: "stale", text: newest ? `脚本能跑，但 ${newest.slice(0, 10)} 以后一直没有新数` : "脚本能跑，但一直没有给过数" };
@@ -298,17 +300,30 @@ export function scriptGone(app: App, m: Metric, at: number) {
 
 // ------------------------------------------------------------------ giving a metric its script
 
-export type SaveMetric = MetricInput & { acceptDiff?: boolean };
+export type SaveMetric = Omit<MetricInput, "newBasis"> & { acceptDiff?: boolean; basisChanged?: boolean };
 
 /**
  * Define or change a metric; with a script, the script runs once first, and nothing is saved when it
- * gives nothing that reads or numbers that disagree with the ones there are (`acceptDiff`: the script's
- * are the right ones). A script the owner has on a card is taken as it is and starts when they save it.
+ * gives nothing that reads or numbers that disagree with the ones there are. Nor is another unit over figures
+ * of the old one. Whoever is saving says which it is: `acceptDiff`, the figures there are were wrong and the script's
+ * replace them (or only the unit's name was); `basisChanged`, it measures something else from now on, and the older
+ * figures stay as they are, apart (basis.ts). A script the owner has on a card is taken as it is and starts when they save it.
  */
 export async function saveMetric(app: App, input: SaveMetric, by: MetricBy & { userId: string }): Promise<{ metric: Metric; note: string }> {
-  const { acceptDiff, ...rest } = input;
+  const { acceptDiff, basisChanged, ...asked } = input, settled = acceptDiff || basisChanged;
   const prev = getMetric(app, input.id ?? input.name);
-  if (!input.script || (prev && !acceptDiff && !prev.take?.trouble && sameJson(prev.script, input.script))) return { metric: defineMetric(app, rest, by), note: "" };
+  const unit = prev?.lastAt && prev.unit && input.unit !== undefined && input.unit.trim() !== prev.unit ? prev.unit : undefined;
+  const rest: MetricInput = { ...asked, ...(basisChanged ? { newBasis: unit ? `以前的单位是「${unit}」` : "以前是另一种算法" } : {}) };
+  /** Saved without new figures to hold against the old ones: another unit has to be explained by whoever changes it. */
+  const define = () => {
+    if (unit && !settled) throw new HttpError(409, `单位从「${unit}」改成「${input.unit!.trim()}」，已经有的数还是原来的单位。弄清是只改了写法、数还是那些，还是口径变了`);
+    const metric = defineMetric(app, rest, by), begun = basisChanged && metric.changedBasis?.at(-1);
+    return { metric, begun: begun ? `口径从 ${begun.day} 起算新的：以前的数留着，不和以后的比，新的从第二个数起才有得比。` : "" };
+  };
+  if (!input.script || (prev && !settled && !prev.take?.trouble && sameJson(prev.script, input.script))) {
+    const { metric, begun } = define();
+    return { metric, note: begun };
+  }
   if (!isOwner(app, by.userId)) throw new HttpError(403, "脚本在这台机器上以本人的登录执行，只有本人的指标能用脚本取");
   const lib = wakeScripts();
   if (!lib) throw new HttpError(400, "这里没有预查库，不能用脚本取数");
@@ -318,22 +333,23 @@ export async function saveMetric(app: App, input: SaveMetric, by: MetricBy & { u
       const list = lib.list(app);
       throw new HttpError(404, `预查库里没有「${name}」。${list.length ? `现有的：\n${list.map((p) => `- ${p.name}：${p.description}`).join("\n")}` : "库里还没有脚本，先用 propose_probe 提一个。"}`);
     }
-    const metric = defineMetric(app, rest, by);
-    return { metric, note: `脚本「${name}」等本人保存，保存以后开始用它取数${metric.query ? "，在那之前还是按查法取" : ""}。` };
+    const { metric, begun } = define();
+    return { metric, note: `脚本「${name}」等本人保存，保存以后开始用它取数${metric.query ? "，在那之前还是按查法取" : ""}。${begun}` };
   }
   const schedule = input.schedule ?? prev?.schedule ?? "none";
   if (schedule === "none") throw new HttpError(400, "用脚本取数要写多久取一次（schedule）：hourly、daily 或 weekly");
   const at = Date.now();
   const draft = { ...prev, id: prev?.id ?? "", name: input.name, unit: input.unit ?? prev?.unit ?? "", schedule, script: input.script, spaceId: input.spaceId ?? prev?.spaceId ?? "personal", take: undefined } as Metric;
-  const o = await runScript(app, draft, version, at, { parentId: by.runId ?? null, userId: by.userId, accept: acceptDiff });
+  const o = await runScript(app, draft, version, at, { parentId: by.runId ?? null, userId: by.userId, accept: settled });
   if ("trouble" in o) {
     const own = o.trouble.kind === "dims" || o.trouble.kind === "differs";
-    throw new HttpError(own ? 409 : 400, `脚本「${name}」${own ? "" : "没取成，没有保存："}${o.trouble.text}${own ? "。先弄清哪边的口径对：脚本不对就改脚本；脚本才对的，确认以后已有的数会换成它的" : ""}`);
+    throw new HttpError(own ? 409 : 400, `脚本「${name}」${own ? "" : "没取成，没有保存："}${o.trouble.text}${own ? "。先弄清哪边的口径对：脚本不对就改脚本；脚本才对的，确认以后已有的数会换成它的；两边都没算错、只是口径变了，以前的数留着，从现在起按新的算" : ""}`);
   }
   if (!o.points.length) throw new HttpError(400, `脚本「${name}」跑成了，但 ${o.window.from} 到 ${o.window.to} 一个数都没给，没有保存：看它有没有读参数 from、to`);
-  const saved = defineMetric(app, rest, by);
+  // The script's figures are at hand here and agree with the older ones, or were said to be right: a unit alone asks nothing.
+  const saved = defineMetric(app, rest, by), begun = basisChanged && saved.changedBasis?.at(-1);
   const { entry } = await keep(app, saved, o, at, false);
-  return { metric: getMetric(app, saved.id)!, note: `脚本「${name}」试跑通过，${takeText(entry)}。以后由宿主按时跑它取数，不用 AI。` };
+  return { metric: getMetric(app, saved.id)!, note: `脚本「${name}」试跑通过，${begun ? `口径从 ${begun.day} 起算新的，以前的数留着，不和以后的比，新的从第二个数起才有得比` : takeText(entry)}。以后由宿主按时跑它取数，不用 AI。` };
 }
 
 /** One take in words, for the tool and the page. */

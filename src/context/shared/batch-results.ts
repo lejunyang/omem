@@ -1,11 +1,12 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
 
 /**
- * 一批条目交给 Agent 看，逐条记账（表 batch_results，一条目一行，只留最近一次）。标注复核、记忆复核和存量整理共用。
+ * 一批条目交给 Agent 看，逐条记账（表 batch_results，一条目一行，只留最近一次）。标注复核、记忆复核、存量整理和新材料精读共用。
  *
- * 交出去时记 reading；Agent 用工具交结果时改成那个结果；运行正常结束还停在 reading 的记“这次没轮到”，留在队列里、
+ * 交出去时记 reading；Agent 用工具交结果时改成那个结果（新材料精读不用交，运行结束后由宿主算，context/sources/jobs/ingest-results.ts）；
+ * 运行正常结束还停在 reading 的记“这次没轮到”，留在队列里、
  * 下一批排在前面。连着两批没轮到的不再进正常批次，由排程单独少量重试；第三次还没有，记“没看成”，不再拿出来。
  * 运行失败不算没轮到：额度用完、后端出错不是这一条的问题，下次照常再看。
  */
@@ -16,8 +17,12 @@ export type BatchResult =
   | "wrote" | "nothing"
   /** 正在看、这次没轮到、连着三次没轮到。 */
   | "reading" | "missed" | "gave-up";
-/** 没交给 Agent 看的原因：内容和上次看过时一样、已经被取代或删掉、本人写的或改过的。 */
-export type SkipReason = "same" | "gone" | "owner";
+/** 没交给 Agent 看的原因。 */
+export type SkipReason =
+  /** 复核：内容和上次看过时一样、已经被取代或删掉、本人写的或改过的。 */
+  | "same" | "gone" | "owner"
+  /** 新材料精读：粗看过没有要留的、另一份副本读、归到别的空间、还在判断归属、并进等着的下一批。 */
+  | "judged" | "copy" | "moved" | "judging" | "merged";
 
 /** 连着这么多批没轮到，就不进正常批次了。 */
 export const RETRY_AFTER = 2;
@@ -33,12 +38,12 @@ function put(app: App, b: Batch, e: Entry, result: BatchResult | "", skipped: Sk
   run(app.db, "insert into batch_results(task, target, space_id, version, result, skipped, misses, run_id, at) values(?,?,?,?,?,?,?,?,?)", b.kind, e.id, b.spaceId, e.version, result, skipped, misses, b.runId, now());
 }
 
-/** 这一批交出去了。内容没变的接着算没轮到的次数，变了从头算。 */
-export function offer(app: App, b: Batch, entries: Entry[]) {
-  tx(app.db, () => {
+/** 这一批交出去了。内容没变的接着算没轮到的次数，变了从头算；`same` 是怎样算没变。 */
+export function offer(app: App, b: Batch, entries: Entry[], same = (old: string, version: string) => old === version) {
+  withinTx(app.db, () => {
     for (const e of entries) {
       const old = one<{ version: string; misses: number }>(app.db, "select version, misses from batch_results where task = ? and target = ?", b.kind, e.id);
-      put(app, b, e, "reading", "", old?.version === e.version ? old.misses : 0);
+      put(app, b, e, "reading", "", old && same(old.version, e.version) ? old.misses : 0);
     }
   });
 }
@@ -50,7 +55,7 @@ export function record(app: App, runId: string | null | undefined, target: strin
 }
 
 /** 没交给 Agent 看的一条和原因；内容一样的带上次的结论。 */
-export const skip = (app: App, b: Batch, e: Entry, why: SkipReason, result: BatchResult | "" = "") => tx(app.db, () => put(app, b, e, result, why, 0));
+export const skip = (app: App, b: Batch, e: Entry, why: SkipReason, result: BatchResult | "" = "") => withinTx(app.db, () => put(app, b, e, result, why, 0));
 
 /** 这个空间里同样的内容上次看过的结论；没看过为 undefined。 */
 export const seenBefore = (app: App, kind: string, spaceId: string, version: string) =>
@@ -59,7 +64,7 @@ export const seenBefore = (app: App, kind: string, spaceId: string, version: str
 
 /** 运行正常结束：没交结果的记没轮到。返回已经三次没轮到、不再拿出来的几条。 */
 export function finish(app: App, runId: string): string[] {
-  return tx(app.db, () => {
+  return withinTx(app.db, () => {
     const left = all<{ task: string; target: string; misses: number }>(app.db, "select task, target, misses from batch_results where run_id = ? and result = 'reading' order by target", runId);
     for (const l of left) {
       const over = l.misses >= RETRY_AFTER;

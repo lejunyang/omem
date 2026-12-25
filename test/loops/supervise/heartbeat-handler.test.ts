@@ -17,6 +17,7 @@ import { appendToSource, markIngestedTo, upsertSource } from "../../../src/conte
 import { remember } from "../../../src/context/memory/store.ts";
 import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
+import { openBatch } from "../../context/sources/import/results/opened.ts";
 
 describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-heartbeat-"));
@@ -80,6 +81,7 @@ describe("巡检 handler 的预筛与补看（真实 ACP 路径）", async () =>
     const advance = (minutes: number) => vi.setSystemTime(Date.now() + minutes * 60_000);
     const ingest = async (...sourceIds: string[]) => {
       const r = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理新材料", input: { sourceIds } });
+      openBatch(app, r.id);
       expect((await waitForRun(app, r.id)).status).toBe("done");
       writeFileSync(prompts, "");
       return r.id;

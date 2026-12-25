@@ -6,7 +6,7 @@ import RichText from "../../../ui/RichText.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 
 /**
- * 和已保存的版本对比（`POST /api/rules/replay`，src/loops/rules/engine.ts `replayRule`）：同一批最近的消息分别按
+ * 和已保存的版本对比（`path`：`POST /api/rules/replay`，自己的规则是 `/api/rules/personal/replay`；src/loops/rules/engine.ts `replayRule`）：同一批最近的消息分别按
  * 已保存的规则和没保存的草稿判一遍，列出只有旧版命中、只有新版命中、都命中但原因或动作变了、没判的。
  * 只看不做；只在点按钮时跑，保存时不跑。草稿一改，上一次的结果就不算数了，清掉。
  */
@@ -16,7 +16,7 @@ type Result = {
   checked: number; compared: number; oldHits: number; newHits: number; actionsChanged: boolean;
   oldOnly: Group; newOnly: Group; changed: Group; unjudged: Group; note: string;
 };
-const props = defineProps<{ ruleId: string; rule: Record<string, unknown>; chatId: string | null }>();
+const props = defineProps<{ ruleId: string; rule: Record<string, unknown>; path: string; chatId: string | null }>();
 
 const ai = ref(false);
 const busy = ref(false);
@@ -31,7 +31,7 @@ async function run() {
   const request = ++seq;
   busy.value = true;
   try {
-    const r = await post<Result>("/api/rules/replay", { oldRule: props.ruleId, rule: props.rule, ...(props.chatId ? { chatId: props.chatId } : {}), ai: ai.value });
+    const r = await post<Result>(props.path, { oldRule: props.ruleId, rule: props.rule, ...(props.chatId ? { chatId: props.chatId } : {}), ai: ai.value });
     if (request === seq) result.value = r;
   } catch (e) {
     if (request === seq) toast((e as Error).message, "error");

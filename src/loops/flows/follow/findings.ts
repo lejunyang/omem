@@ -5,7 +5,7 @@ import { accessibleSpaces } from "../../../core/users.ts";
 import { writtenBy } from "../../../kernel/identity/chat-readers.ts";
 import { parseLineRef, refsVisible, FINDING_KIND_LABELS, type FindingKind, type FindingPerson, type LineRef } from "../../../context/sources/findings.ts";
 import { findItem } from "../../../context/items/store.ts";
-import { ingestRead, noteIngestRead, type IngestReads } from "../../../context/sources/store.ts";
+import { ingestRead, type IngestReads } from "../../../context/sources/store.ts";
 import { descendantIds } from "../../../context/items/tree.ts";
 import type { IngestItem } from "./sources.ts";
 
@@ -19,7 +19,7 @@ import type { IngestItem } from "./sources.ts";
 // ------------------------------------------------------------------ what 整理 has read
 
 type Reads = IngestReads;
-export { ingestRead, noteIngestRead };
+export { ingestRead };
 
 export const readCovers = (reads: Reads, line: number) => reads.r.some(([a, b]) => line >= a && line <= b);
 

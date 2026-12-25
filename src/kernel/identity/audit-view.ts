@@ -104,10 +104,11 @@ const LABELS: Record<string, string> = {
   "queries.add": "授权别人用查询", "queries.revoke": "收回查询的授权", "queries.mode": "查询授权要不要先问", "queries.audience": "查询授权给谁看", "queries.pause": "暂停查询的授权", "queries.resume": "恢复查询的授权",
   "reading-pace.set": "指定多久读一次", "reading-pace.clear": "读的节奏改回自动", "remote.grant": "授权使用远程设备", "remote.revoke": "收回远程设备的授权", "remote.device.acquire": "占用远程设备", "remote.device.release": "释放远程设备", "remote.device.renew": "续用远程设备",
   "review.publish": "把评审意见发到平台", "review.resolve": "把平台上的评审意见标成已解决", "study.push": "推送课题的改动",
+  "rule.own.create": "给自己建了一条规则", "rule.own.update": "改了自己的规则", "rule.own.delete": "删了自己的规则",
   "rule.guest": "规则交给访客档案回答", "rule.handover": "访客问答交接给助手", "rule.run-as.command": "规则以成员的身份跑命令", "rule.run-as.grant": "同意规则用自己的身份", "rule.run-as.decline": "不同意规则用自己的身份", "rule.run-as.revoke": "收回规则用自己身份的授权",
   "situation.invite": "把人拉进跟进的群", "source.delete": "删除材料", "source.team_file": "把材料归到团队空间", "source.team_return": "把材料从团队空间收回",
   "tracking.direct": "团队跟踪的通知要不要先确认", "tracking.post": "团队跟踪在群里发了通知", "tracking.push-here": "团队跟踪改由这台设备发", "tracking.settings": "团队跟踪设置", "tracking.source": "团队跟踪的来源",
-  "mentions.self": "改自己的“有人找你”设置",
+  "mentions.self": "改自己的“有人找你”设置", "decision-thresholds.self": "改自己的判断门槛",
   "wiki.source.tighten": "收紧了一类来源的新页面名额", "wiki.source.loosen": "放开了一类来源的新页面名额",
 };
 /** The recorded name in words; a channel's own identities are `<channel>.identity.configured`. Unknown ones stay as recorded. */

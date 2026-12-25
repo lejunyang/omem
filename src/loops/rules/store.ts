@@ -14,8 +14,9 @@ import { fieldsOf } from "./conditions.ts";
 import { checkWaitRule } from "./fast.ts";
 import { ruleInputSchema, type Rule, type RuleAction, type RuleInput, type Temporary } from "./types.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
-import { findUser, OWNER } from "../../core/users.ts";
+import { findUser, OWNER, personalSpaceId } from "../../core/users.ts";
 import { ruleVisible } from "./visibility.ts";
+import { ownRuleStop } from "./members/personal.ts";
 import { forgetRunAs, syncRunAs } from "./run-as.ts";
 import { isOwner } from "../../kernel/identity/permissions.ts";
 import { moveRuleWorkFiles } from "../../context/sources/work.ts";
@@ -43,11 +44,13 @@ type Row = {
   last_fired_at: string | null;
   temporary: string | null;
   origin: string | null;
+  user_id: string | null;
 };
 
 const toRule = (r: Row): Rule => ({
   id: r.id,
   origin: r.origin ? json(r.origin, null) : null,
+  ...(r.user_id ? { userId: r.user_id } : {}),
   spaceId: r.space_id ?? undefined,
   conversationId: r.conversation_id ?? undefined,
   name: r.name,
@@ -165,13 +168,26 @@ function checkMeetingRule(app: App, r: ReturnType<typeof ruleInputSchema.parse>)
   }
 }
 
+/** The shared rules. Someone's own (`user_id`, members/personal.ts) are theirs alone: `ownRuleRows` and `ruleById` read those. */
 export function listRules(app: App, opts: { enabledOnly?: boolean; spaces?: string[] | null } = {}): Rule[] {
-  return all<Row>(app.db, `select * from rules where ${opts.enabledOnly ? "enabled=1" : "1"} ${opts.spaces ? "and (space_id is null or space_id in (select value from json_each(?)))" : ""} order by created_at`, ...(opts.spaces ? [JSON.stringify(opts.spaces)] : [])).map(toRule);
+  return all<Row>(app.db, `select * from rules where user_id is null ${opts.enabledOnly ? "and enabled=1" : ""} ${opts.spaces ? "and (space_id is null or space_id in (select value from json_each(?)))" : ""} order by created_at`, ...(opts.spaces ? [JSON.stringify(opts.spaces)] : [])).map(toRule);
+}
+
+/** A person's own rules, or everyone's enabled ones (to see whose an event is for). */
+export function ownRuleRows(app: App, of: { userId: string } | { enabledOnly: true }): Rule[] {
+  return ("userId" in of ? all<Row>(app.db, "select * from rules where user_id = ? order by created_at", of.userId)
+    : all<Row>(app.db, "select * from rules where user_id is not null and enabled = 1 order by created_at")).map(toRule);
+}
+
+/** Any rule, a person's own too: for carrying on what one started. Whoever shows it checks whose it is. */
+export function ruleById(app: App, id: string): Rule | null {
+  const row = one<Row>(app.db, "select * from rules where id = ?", id);
+  return row ? toRule(row) : null;
 }
 
 export function findRule(app: App, id: string) {
-  const row = one<Row>(app.db, "select * from rules where id = ?", id);
-  return row ? toRule(row) : null;
+  const rule = ruleById(app, id);
+  return rule && !rule.userId ? rule : null;
 }
 
 export function getRule(app: App, id: string): Rule {
@@ -181,7 +197,7 @@ export function getRule(app: App, id: string): Rule {
 }
 
 export type RuleSaveInput = RuleInput & { id?: string; temporary?: Temporary };
-type SaveOptions = { reconfirm?: boolean; ownerAsked?: boolean; origin?: Rule["origin"]; allowed?: Set<string> | null;
+type SaveOptions = { /** Someone's own rule (members/personal.ts, which has checked it): theirs alone, and nobody confirms it. */ forUser?: string; reconfirm?: boolean; ownerAsked?: boolean; origin?: Rule["origin"]; allowed?: Set<string> | null;
   /** Whether the owner named this AI in the turn that saves the rule (kernel/tools/named-ai.ts). */
   namedAi?: (ai: { profile: string; model?: string }) => boolean };
 
@@ -191,7 +207,8 @@ export function saveRule(app: App, input: RuleSaveInput, by: "user" | "agent" = 
 
 /** Check the stored rule before writing either its new state or its schedule. */
 export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent", actor?: string, opts: SaveOptions = {}) {
-  const existing = input.id ? findRule(app, input.id) : null;
+  const existing = input.id ? ruleById(app, input.id) : null;
+  if (existing && existing.userId !== opts.forUser) throw new HttpError(404, "规则不存在");
   if (existing && opts.allowed && !ruleVisible(existing, opts.allowed)) throw new HttpError(404, "没有这条规则");
   if (existing?.origin && "kind" in existing.origin && (!opts.origin || !("kind" in opts.origin) || opts.origin.contextId !== existing.origin.contextId))
     throw new HttpError(409, "这是持续跟进的规则：在规则页改它，或用 save_situation");
@@ -284,11 +301,11 @@ export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent"
   // A member's new or stopped rule waits for the owner; so does an enabled one a member moves to another space
   // (its runs then work in that space): the owner looks at it again before it runs there.
   const moved = !!prev && (prev.space_id ?? null) !== (r.spaceId ?? null);
-  const needsOwnerConfirmation = (!prev?.enabled || moved || (!!opts.reconfirm && r.enabled)) && actor !== undefined && !isOwner(app, actor);
+  const needsOwnerConfirmation = !opts.forUser && (!prev?.enabled || moved || (!!opts.reconfirm && r.enabled)) && actor !== undefined && !isOwner(app, actor);
   if (needsOwnerConfirmation) r.enabled = false;
   run(
     app.db,
-    `insert into rules(id, name, description, enabled, trigger, conditions, judge, judge_with, actions, created_by, created_at, updated_at, temporary, space_id, conversation_id, origin) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `insert into rules(id, name, description, enabled, trigger, conditions, judge, judge_with, actions, created_by, created_at, updated_at, temporary, space_id, conversation_id, origin, user_id) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      on conflict(id) do update set name = excluded.name, description = excluded.description, enabled = excluded.enabled, trigger = excluded.trigger,
        conditions = excluded.conditions, judge = excluded.judge, judge_with = excluded.judge_with, actions = excluded.actions, updated_at = excluded.updated_at, temporary = coalesce(excluded.temporary, rules.temporary), space_id = excluded.space_id, conversation_id = excluded.conversation_id, origin = case when json_extract(excluded.origin,'$.kind') = 'situation' then excluded.origin else coalesce(rules.origin,excluded.origin) end`,
     id,
@@ -307,26 +324,31 @@ export function persistRule(app: App, input: RuleSaveInput, by: "user" | "agent"
     r.spaceId ?? null,
     r.conversationId ?? null,
     opts.origin ? JSON.stringify(opts.origin) : null,
+    opts.forUser ?? null,
   );
   // What earlier firings left (reports, lists it keeps) follows the rule into its new space.
   if (prev && r.spaceId && prev.space_id !== r.spaceId) moveRuleWorkFiles(app, id, r.spaceId);
   // A schedule rule runs from the scheduler like the built-in tasks (schedule id rule:<id>).
   if (r.trigger.event === "schedule") upsertSchedule(app, { id: `rule:${id}`, kind: "rule", cron: r.trigger.cron!, config: { ruleId: id }, enabled: r.enabled });
   else if (prev && JSON.parse(prev.trigger).event === "schedule") deleteSchedule(app, `rule:${id}`);
-  queueMicrotask(() => app.emit({ type: "changed", entity: "rule", id, spaceId: r.spaceId }));
-  const saved = getRule(app, id);
+  const saved = ruleById(app, id)!;
+  ruleChanged(app, saved);
   syncRunAs(app, saved);
   return { rule: saved, needsOwnerConfirmation };
 }
 
-export function deleteRule(app: App, id: string, situationId?: string) {
-  const rule = getRule(app, id);
+/** Someone's own rule is told only to those who may open their personal space. */
+const ruleChanged = (app: App, rule: Rule) => queueMicrotask(() => app.emit({ type: "changed", entity: "rule", id: rule.id, spaceId: rule.userId ? personalSpaceId(rule.userId) : rule.spaceId }));
+
+export function deleteRule(app: App, id: string, situationId?: string, forUser?: string) {
+  const rule = ruleById(app, id);
+  if (!rule || rule.userId !== forUser) throw new HttpError(404, "规则不存在");
   if (rule.origin && "kind" in rule.origin && rule.origin.contextId !== situationId) throw new HttpError(409, "这是持续跟进的规则：在规则页删除它");
   run(app.db, "delete from rules where id = ?", id);
   if (one(app.db, "select 1 from schedules where id = ?", `rule:${id}`)) deleteSchedule(app, `rule:${id}`);
   run(app.db, "delete from rule_handled where rule_id = ?", id);
   forgetRunAs(app, id);
-  queueMicrotask(() => app.emit({ type: "changed", entity: "rule", id, spaceId: rule.spaceId }));
+  ruleChanged(app, rule);
 }
 
 /** Claim an event for a rule; false when it was handled before (by the other source, say). */
@@ -344,10 +366,10 @@ export function markAddressed(app: App, key: string) {
 export function addressed(app: App, key: string) {
   return !!one(app.db, "select 1 from rule_handled where rule_id = ? and key = ?", ADDRESSED, key);
 }
-/** Whether any rule took this event (claimed it, to act now or after a wait). */
+/** Whether any shared rule took this event (claimed it, to act now or after a wait). Someone's own rule takes it only for them. */
 export function claimedByRule(app: App, key: string) {
   if (!rulesEnabled()) return false;
-  return !!one(app.db, "select 1 from rule_handled h left join rules r on r.id=h.rule_id where h.key = ? and h.rule_id != ? and coalesce(json_extract(r.origin, '$.kind'), '') != 'situation'", key, ADDRESSED);
+  return !!one(app.db, "select 1 from rule_handled h left join rules r on r.id=h.rule_id where h.key = ? and h.rule_id != ? and r.user_id is null and coalesce(json_extract(r.origin, '$.kind'), '') != 'situation'", key, ADDRESSED);
 }
 /**
  * Events the rules are judging right now, in this process (by event key; engine.ts marks them).
@@ -382,7 +404,7 @@ export function ruleClaim(app: App, key: string, chatKey: string | null, since: 
   type Claim = Pick<RuleClaim, "rule" | "ruleId" | "key">;
   const fired = all<Claim & { firingId: number; results: string }>(app.db,
     `select r.name as rule, r.id as ruleId, f.event_key as key, f.id as firingId, f.results from rule_firings f join rules r on r.id = f.rule_id
-      where coalesce(json_extract(r.origin, '$.kind'), '') != 'situation' and (f.event_key in (?, ?) or (f.event_key = ? and f.at >= ?)) order by f.id desc limit 5`,
+      where r.user_id is null and coalesce(json_extract(r.origin, '$.kind'), '') != 'situation' and (f.event_key in (?, ?) or (f.event_key = ? and f.at >= ?)) order by f.id desc limit 5`,
     key, `follow:${key}`, chatKey, since);
   // A firing none of whose actions worked did nothing with the message (`failed`): for the caller to weigh.
   const nothingDone = (results: string) => {
@@ -395,7 +417,7 @@ export function ruleClaim(app: App, key: string, chatKey: string | null, since: 
   // 等待只查原消息和会话，不查 follow，也不筛 origin。现状如此，统一见后续切片。
   const pending = one<Claim>(app.db,
     `select r.name as rule, h.rule_id as ruleId, h.key from rule_handled h join rules r on r.id = h.rule_id
-      where r.enabled = 1 and (h.key = ? or (h.key = ? and h.at >= ?))
+      where r.enabled = 1 and r.user_id is null and (h.key = ? or (h.key = ? and h.at >= ?))
         and exists (select 1 from runs where kind = 'rule-fire' and status in ('queued','running')
                      and json_extract(input, '$.ruleId') = h.rule_id and json_extract(input, '$.key') = h.key)
       limit 1`,
@@ -408,8 +430,14 @@ export function ruleClaim(app: App, key: string, chatKey: string | null, since: 
 const ruleClaims = {
   addressed, claimedByRule, ruleClaim,
   name: (app: App, id: string) => one<{ name: string }>(app.db, "select name from rules where id = ?", id)?.name ?? id,
+  own: (app: App, id: string) => !!one(app.db, "select 1 from rules where id = ? and user_id is not null", id),
+  /** Why someone's own rule may do nothing more at this moment, for what it started earlier; null to go on. */
+  ownStop(app: App, id: string) {
+    const rule = ruleById(app, id);
+    return !rule ? "这条规则已经删掉了" : !rule.enabled ? "这条规则停用了" : ownRuleStop(app, rule);
+  },
   history(app: App, key: string) {
-    const rows = all<{ rule_id: string; at: string }>(app.db, "select rule_id, at from rule_handled where key in (?, ?) limit 20", key, `follow:${key}`);
+    const rows = all<{ rule_id: string; at: string }>(app.db, "select h.rule_id, h.at from rule_handled h left join rules r on r.id = h.rule_id where h.key in (?, ?) and r.user_id is null limit 20", key, `follow:${key}`);
     return rows.map(r => ({
       ruleId: r.rule_id, at: r.at, direct: r.rule_id === ADDRESSED,
       fired: r.rule_id === ADDRESSED ? undefined : one<{ reason: string; results: string }>(app.db,
@@ -417,7 +445,7 @@ const ruleClaims = {
     }));
   },
   claimedKeys(app: App, keys: string[]) {
-    return all<{ key: string }>(app.db, `select distinct key from rule_handled where key in (${keys.map(() => "?").join(",")})`, ...keys).map(r => r.key);
+    return all<{ key: string }>(app.db, `select distinct h.key from rule_handled h left join rules r on r.id = h.rule_id where h.key in (${keys.map(() => "?").join(",")}) and r.user_id is null`, ...keys).map(r => r.key);
   },
 };
 

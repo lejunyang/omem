@@ -33,7 +33,7 @@ export async function routeGroups(app: App, o: {
     return [g.id, (notes ? `${g.name}：${notes.slice(0, 500)}` : g.name) + (status ? `（${status}）` : "")];
   }));
   const question: DecisionQuestion = { type: "choice", instructions: "按任务类别、任务内容、各组的用途和本人的偏好，选择最适合的一组。", options };
-  const threshold = sceneThreshold(app, "route");
+  const threshold = sceneThreshold(app, "route", null);
   const timeoutMs = o.conversation ? 8000 : 20000;
   const deadline = AbortSignal.timeout(timeoutMs);
   const signal = o.signal ? AbortSignal.any([deadline, o.signal]) : deadline;

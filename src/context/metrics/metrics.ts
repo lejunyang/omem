@@ -9,6 +9,7 @@ import { personalSpaceId } from "../../core/users.ts";
 import { hostAccount, spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { runBeneficiary } from "../../kernel/identity/run-subjects.ts";
 import { metricAccount } from "./account.ts";
+import { basisMarks, changeBasis, ofBasis, WHOLE_DAY, type BasisChange } from "./basis.ts";
 import { handMove } from "./moves.ts";
 import type { MetricScript, TakeState } from "./script-take.ts";
 import { HttpError, json, newId, now, truncate, sameJson } from "../../core/util.ts";
@@ -90,6 +91,8 @@ export type Metric = {
   baseline?: number;
   /** Relative change (0.3 = 30%) past which a change is told; default 0.3. */
   threshold?: number;
+  /** The times it began to measure something else, oldest first (basis.ts): figures are only held against those since the last. */
+  changedBasis?: BasisChange[];
   /** Which way is good: an increase of errors is bad, of usage good. */
   direction?: "up-good" | "down-good" | "neutral";
   status: MetricStatus;
@@ -113,7 +116,7 @@ type Row = {
   space_id: string; schedule: MetricSchedule; settings: string; status: MetricStatus; defined_by: MetricDefiner; defined_run: string | null; confirmed_at: string | null;
   dropped_at: string | null; owner_note: string | null; view: string | null; last_at: string | null; created_at: string; updated_at: string;
 };
-type Settings = Pick<Metric, "baseline" | "threshold" | "direction" | "providerId" | "providerQuery" | "providerUserId" | "collectorUserId" | "script" | "take" | "scriptAskedAt" | "lastAttemptAt" | "lastError" | "lastErrorAt">;
+type Settings = Pick<Metric, "baseline" | "threshold" | "changedBasis" | "direction" | "providerId" | "providerQuery" | "providerUserId" | "collectorUserId" | "script" | "take" | "scriptAskedAt" | "lastAttemptAt" | "lastError" | "lastErrorAt">;
 
 const DEFAULT_THRESHOLD = 0.3;
 export const SCHEDULE_MS: Record<Exclude<MetricSchedule, "none">, number> = { hourly: 3600_000, daily: 86400_000, weekly: 7 * 86400_000 };
@@ -156,12 +159,14 @@ export function listMetrics(app: App, opts: { itemId?: string; itemIds?: string[
   return all<Row>(app.db, `select * from metrics ${where.length ? `where ${where.join(" and ")}` : ""} order by updated_at desc limit 500`, ...params).map(toMetric);
 }
 
-export type MetricInput = Partial<Omit<Metric, "lastAt" | "createdAt" | "updatedAt" | "baseline" | "planRef" | "view" | "definedBy" | "definedRun" | "confirmedAt" | "droppedAt" | "providerId" | "providerUserId" | "collectorUserId" | "script" | "take" | "scriptAskedAt" | "lastAttemptAt" | "lastError" | "lastErrorAt">> & {
+export type MetricInput = Partial<Omit<Metric, "lastAt" | "createdAt" | "updatedAt" | "baseline" | "changedBasis" | "planRef" | "view" | "definedBy" | "definedRun" | "confirmedAt" | "droppedAt" | "providerId" | "providerUserId" | "collectorUserId" | "script" | "take" | "scriptAskedAt" | "lastAttemptAt" | "lastError" | "lastErrorAt">> & {
   name: string;
   providerId?: string | null;
   /** null: back to an agent and the query. Tried out by saveMetric (script-take.ts), which is how one is given. */
   script?: MetricScript | null;
   baseline?: number | null;
+  /** It measures something else from now on: what the figures so far are (saveMetric). */
+  newBasis?: string;
   planRef?: string | null;
   view?: MetricView | null;
 };
@@ -199,6 +204,8 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
   if (input.threshold !== undefined && !(input.threshold > 0 && input.threshold <= 10)) throw new HttpError(400, "threshold 是相对变化，例如 0.3 表示 30%");
   if (input.planRef && !/^src:[\w-]+(#L\d+(-L?\d+)?)?$/.test(input.planRef.trim())) throw new HttpError(400, "planRef 写观测计划那一节的引用：src:<材料id>#L起-L止");
   const view = input.view === undefined ? prev?.view ?? null : input.view ? metricViewSchema.parse(input.view) : null;
+  const schedule = input.schedule ?? prev?.schedule ?? "none";
+  const changedBasis = input.newBasis && prev ? changeBasis(app, { ...prev, schedule, script }, input.newBasis) : prev?.changedBasis;
   const at = now();
   let status: MetricStatus;
   let confirmedAt = prev?.confirmedAt ?? null;
@@ -241,8 +248,9 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
     itemId: input.itemId === undefined ? (prev?.itemId ?? null) : input.itemId,
     contextId: input.contextId === undefined ? (prev?.contextId ?? null) : input.contextId,
     spaceId: input.spaceId ?? prev?.spaceId ?? personalSpaceId(userId),
-    schedule: input.schedule ?? prev?.schedule ?? "none",
-    baseline: input.baseline === undefined ? prev?.baseline : input.baseline ?? undefined,
+    schedule,
+    // A fixed baseline was of the old measure.
+    baseline: input.baseline === undefined ? (input.newBasis ? undefined : prev?.baseline) : input.baseline ?? undefined,
     threshold: input.threshold === undefined ? prev?.threshold : input.threshold,
     direction: input.direction ?? prev?.direction,
     status,
@@ -256,7 +264,7 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
     createdAt: prev?.createdAt ?? at,
     updatedAt: at,
   };
-  const settings: Settings = { ...(m.baseline !== undefined ? { baseline: m.baseline } : {}), ...(m.threshold !== undefined ? { threshold: m.threshold } : {}), ...(m.direction ? { direction: m.direction } : {}) };
+  const settings: Settings = { ...(m.baseline !== undefined ? { baseline: m.baseline } : {}), ...(m.threshold !== undefined ? { threshold: m.threshold } : {}), ...(m.direction ? { direction: m.direction } : {}), ...(changedBasis?.length ? { changedBasis } : {}) };
   if (providerId) {
     Object.assign(settings, { providerId, providerQuery, providerUserId: providerChanged ? userId : prev?.providerUserId });
     if (!providerChanged) Object.assign(settings, { lastAttemptAt: prev?.lastAttemptAt, lastError: prev?.lastError, lastErrorAt: prev?.lastErrorAt });
@@ -310,6 +318,8 @@ function readDims(raw: string): Record<string, string> {
   return d;
 }
 
+/** How many of the last figures of a series are looked at to tell a change. */
+export const RECENT_POINTS = 30;
 export function metricPoints(app: App, metricId: string, opts: { since?: string; dims?: Record<string, string>; limit?: number } = {}): MetricPoint[] {
   const rows = all<{ at: string; value: number; dims: string; note: string | null; run_id: string | null }>(
     app.db,
@@ -332,6 +342,9 @@ export function metricPoints(app: App, metricId: string, opts: { since?: string;
   }
   return out;
 }
+
+/** The last figures of one series, of what the metric measures now. */
+export const seriesPoints = (app: App, m: Metric, dims: Record<string, string>, limit = RECENT_POINTS) => ofBasis(m, metricPoints(app, m.id, { dims, limit }));
 
 const median = (xs: number[]) => {
   if (!xs.length) return null;
@@ -359,6 +372,16 @@ export function changeOf(m: Metric, series: Pick<MetricPoint, "value">[]): Metri
 const crosses = (c: MetricChange | null, was: MetricChange | null | undefined) =>
   !!c?.flagged && !(was?.flagged && Math.sign(c.value - c.base!) === Math.sign(was.value - was.base!));
 
+/**
+ * What new figures do to a series: where it stands, whether it went past the threshold just now, or came back within
+ * it. `before`, `kept`: its figures without and with them. The trial of another threshold goes by this too (trial.ts).
+ */
+export function crossing(m: Metric, before: Pick<MetricPoint, "value">[], kept: Pick<MetricPoint, "value">[]) {
+  const change = changeOf(m, kept)!, off = changeOf(m, before);
+  // It is back when the figure moved, not when the usual one caught up with it.
+  const back = !!off?.flagged && !change.flagged && !changeOf({ ...m, baseline: off.base! }, kept)!.flagged;
+  return { change, off, back, fresh: crosses(change, off) };
+}
 const pct = (r: number) => `${r > 0 ? "+" : ""}${Math.round(r * 1000) / 10}%`;
 export const describeChange = (m: Metric, c: MetricChange) =>
   `${m.name}：${c.value}${m.unit}${c.base !== null ? `（基线 ${Math.round(c.base * 100) / 100}${m.unit}${c.rel !== null ? `，${pct(c.rel)}` : ""}）` : ""}${c.good === null ? "" : c.good ? "，向好" : "，变差"}`;
@@ -375,7 +398,7 @@ export async function recordPoints(app: App, idOrName: string, given: { value: n
   const at = now();
   const points = given.map((p) => ({ ...p, at: dayKey(app, m, p) }));
   const series = [...new Set(points.map((p) => dimsKey(p.dims)))];
-  const latest = (d: string) => metricPoints(app, m.id, { dims: json(d, {}), limit: 30 });
+  const latest = (d: string) => seriesPoints(app, m, json(d, {}));
   const was = new Map(series.map((d) => [d, latest(d)]));
   tx(app.db, () => {
     for (const p of points) {
@@ -389,17 +412,18 @@ export async function recordPoints(app: App, idOrName: string, given: { value: n
   const tell = m.status === "active" && opts.tell !== "none";
   const changes = [];
   for (const d of series) {
-    const kept = latest(d), before = was.get(d)!, change = changeOf(m, kept)!, off = changeOf(m, before);
-    const c = { dims: json<Record<string, string>>(d, {}), change, fresh: crosses(change, off), ruled: false };
+    const kept = latest(d), before = was.get(d)!;
+    // Only figures of what it measured before.
+    if (!kept.length) continue;
+    const { change, off, back, fresh } = crossing(m, before, kept);
+    const c = { dims: json<Record<string, string>>(d, {}), change, fresh, ruled: false };
     changes.push(c);
     // Rules hear of a new figure, not of an older one that was filled in or corrected.
     const { at: figure } = kept.at(-1)!;
     if (!tell || figure <= (before.at(-1)?.at ?? "")) continue;
-    // It is back when the figure moved, not when the usual one caught up with it.
-    const back = !!off?.flagged && !change.flagged && !changeOf({ ...m, baseline: off.base! }, kept)!.flagged;
     if (!c.fresh && !back) continue;
     c.ruled = await handMove(app, m, {
-      turn: back ? "back" : "crossed", at: figure, wholeDay: m.schedule !== "hourly" && WHOLE_DAY.test(figure), dims: c.dims, now: change, off: back ? off : change,
+      turn: back ? "back" : "crossed", at: figure, wholeDay: m.schedule !== "hourly" && WHOLE_DAY.test(figure), dims: c.dims, now: change, off: back ? off! : change,
       text: dimsText(c.dims) + describeChange(m, back ? { ...change, good: null } : change), itemId: m.itemId ?? opts.defaultItemId, runId,
     });
   }
@@ -415,7 +439,6 @@ export async function recordPoints(app: App, idOrName: string, given: { value: n
   return changes;
 }
 
-const WHOLE_DAY = /^\d{4}-\d\d-\d\d(T00:00(:00(\.0+)?)?(Z|[+-]\d\d:?\d\d)?)?$/;
 /** A whole day written as a date one time and as its midnight another is the same point: it keeps the key it has. */
 function dayKey(app: App, m: Metric, p: { at?: string; dims?: Record<string, string> }) {
   if (!p.at || m.schedule === "hourly" || !WHOLE_DAY.test(p.at)) return p.at;
@@ -484,9 +507,11 @@ export type MetricChart = {
   labels: string[];
   /** null: no figure for that day, which a chart leaves open. */
   series: { name: string; values: (number | null)[]; slot?: number }[];
+  /** A line before a label, with a word on it: from there on it measures something else (basis.ts). */
+  marks?: { label: string; text: string }[];
 };
 /** The numbers by time and series, missing ones null (the page's table and the few-points line). */
-export type MetricTable = { labels: string[]; series: { name: string; values: (number | null)[] }[] };
+export type MetricTable = { labels: string[]; series: { name: string; values: (number | null)[] }[]; marks?: MetricChart["marks"] };
 
 const cutOf = (m: Metric) => (m.schedule === "hourly" ? 13 : 10);
 const shown = (l: string) => l.slice(5).replace("T", " ");
@@ -524,7 +549,8 @@ export function metricTable(m: Metric, points: MetricPoint[]): MetricTable {
   let series = [...groups.values()].map((g) => ({ name: g.name, values: labels.map((l) => (g.sum.has(l) ? (avg ? g.sum.get(l)! / g.n.get(l)! : g.sum.get(l)!) : null)) }));
   const focus = m.view?.focus;
   if (focus) series = [...series.filter((s) => s.name === focus), ...series.filter((s) => s.name !== focus)];
-  return { labels: labels.map(shown), series };
+  const marks = basisMarks(m, points, (at) => shown(at.slice(0, cut)));
+  return { labels: labels.map(shown), series, ...(marks.length ? { marks } : {}) };
 }
 
 /** A time without a point is left open; only in omem's own daily counts does it mean none that day. */
@@ -537,7 +563,7 @@ export function metricCharts(m: Metric, t: MetricTable): { kind: MetricViewKind;
   const unit = m.unit;
   const per = m.schedule === "hourly" ? "小时" : "天";
   const series = t.series.slice(0, 6);
-  const col = kind === "bar" || kind === "stack";
+  const col = kind === "bar" || kind === "stack", marks = t.marks ? { marks: t.marks } : {};
   const time: MetricChart = {
     kind: kind === "area" ? "area" : col ? "bar" : "line",
     title: m.name,
@@ -546,6 +572,7 @@ export function metricCharts(m: Metric, t: MetricTable): { kind: MetricViewKind;
     ...(kind === "stack" && series.length > 1 ? { stack: true } : {}),
     labels: t.labels,
     series: series.map((s, i) => ({ name: s.name, values: filled(m, s.values), slot: i })),
+    ...marks,
   };
   const charts: MetricChart[] = [];
   if (kind === "pie") {
@@ -558,8 +585,8 @@ export function metricCharts(m: Metric, t: MetricTable): { kind: MetricViewKind;
     const totals = t.labels.map((_, i) => series.reduce((a, s) => a + (s.values[i] ?? 0), 0));
     const share = (s: (typeof series)[number]) => filled(m, s.values).map((v, i) => (v === null ? null : totals[i] ? round1((v / totals[i]) * 100) : 0));
     charts.push(series.length === 2
-      ? { kind: "line", title: `${series[0].name} 的占比`, unit: "%", caption: `${series[0].name} ÷（${series.map((s) => s.name).join(" + ")}）`, labels: t.labels, series: [{ name: `${series[0].name} 占比`, values: share(series[0]) }] }
-      : { kind: "area", title: `${m.name} · 各组占比`, unit: "%", caption: "加起来是 100%", stack: true, labels: t.labels, series: series.map((s, i) => ({ name: s.name, values: share(s), slot: i })) });
+      ? { kind: "line", title: `${series[0].name} 的占比`, unit: "%", caption: `${series[0].name} ÷（${series.map((s) => s.name).join(" + ")}）`, labels: t.labels, series: [{ name: `${series[0].name} 占比`, values: share(series[0]) }], ...marks }
+      : { kind: "area", title: `${m.name} · 各组占比`, unit: "%", caption: "加起来是 100%", stack: true, labels: t.labels, series: series.map((s, i) => ({ name: s.name, values: share(s), slot: i })), ...marks });
   }
   return { kind, chart: time, charts };
 }
@@ -616,7 +643,7 @@ export function readMetric(app: App, idOrName: string, opts: { days?: number; di
   }
   const table = metricTable(m, points);
   const { kind, chart, charts } = metricCharts(m, table);
-  const changes = [...bySeries.entries()].map(([k, ps]) => ({ dims: json<Record<string, string>>(k, {}), change: changeOf(m, ps) }));
+  const changes = [...bySeries.entries()].map(([k, ps]) => ({ dims: json<Record<string, string>>(k, {}), change: changeOf(m, ofBasis(m, ps)) }));
   return { metric: m, points, changes, kind, chart, charts, table, latest: latestOf(table) };
 }
 
@@ -634,11 +661,12 @@ export function metricText(app: App, idOrName: string, opts: { days?: number; di
     `来源：${m.source || "（没写）"}；查法：${truncate(m.query, 400) || "（没写）"}`,
     m.script ? `取数：宿主按时跑脚本「${m.script.name}」${m.script.args && Object.keys(m.script.args).length ? `，参数 ${JSON.stringify(m.script.args)}` : ""}${wakeScripts()?.version(app, m.script.name) ? "，不用 AI" : wakeScripts()?.proposed(app, m.script.name) ? "；脚本等本人保存，在那之前按查法取" : "；脚本已经不在预查库里"}` : "",
     m.providerId ? `指标数据源：${metricProviders.get(m.providerId)?.def.label ?? m.providerId}（${m.providerId}）` : "",
+    m.changedBasis?.length ? `口径 ${m.changedBasis.at(-1)!.day} 起变了（${m.changedBasis.at(-1)!.note}）：以前的数只留着看，不和现在的比` : "",
     m.lastError ? `最近采集失败（${m.lastErrorAt}）：${m.lastError}` : "",
     `采集：${m.schedule}${m.lastAt ? `，最近 ${m.lastAt.slice(0, 16).replace("T", " ")}` : "，还没有数据"}${m.itemId ? `；事项 ${m.itemId}` : ""}${m.contextId ? `；关注 ${m.contextId}` : ""}`,
   ].filter(Boolean);
   const changes = r.changes.filter((c) => c.change).map((c) => `- ${dimsText(c.dims)}${describeChange(m, c.change!)}${c.change!.flagged ? "（超过门槛）" : ""}`);
-  const recent = r.points.slice(-12).map((p) => `${p.at.slice(0, 16).replace("T", " ")} ${Object.values(p.dims).join("/")}${Object.keys(p.dims).length ? " " : ""}${p.value}${m.unit}`).join("；");
+  const recent = ofBasis(m, r.points).slice(-12).map((p) => `${p.at.slice(0, 16).replace("T", " ")} ${Object.values(p.dims).join("/")}${Object.keys(p.dims).length ? " " : ""}${p.value}${m.unit}`).join("；");
   const blocks = (r.charts.length ? r.charts : [r.chart]).map((c) => `\`\`\`chart\n${JSON.stringify(c)}\n\`\`\``).join("\n\n");
   return [...head, changes.length ? `最近的变化：\n${changes.join("\n")}` : "", recent ? `最近的点：${recent}` : "", opts.chart && r.points.length ? `报表里放图用这${r.charts.length > 1 ? "几" : "一"}段（放进 数据/报表/ 下的工作文件，网页上画成图）：\n${blocks}` : ""].filter(Boolean).join("\n");
 }
@@ -646,7 +674,7 @@ export function metricText(app: App, idOrName: string, opts: { days?: number; di
 /** One line per metric (for lists, the weekly report and an item's page). */
 export function metricsSummary(app: App, metrics: Metric[]) {
   return metrics.map((m) => {
-    const c = changeOf(m, figureSeries(m, metricPoints(app, m.id, { limit: 60 })).values.map((value) => ({ value })));
+    const c = changeOf(m, figureSeries(m, ofBasis(m, metricPoints(app, m.id, { limit: 60 }))).values.map((value) => ({ value })));
     return `- ${m.name}${m.status === "proposed" ? "（待本人确认）" : ""}${c ? `：${describeChange(m, c).slice(m.name.length + 1)}` : "：还没有数据"}`;
   }).join("\n");
 }

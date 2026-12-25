@@ -6,6 +6,7 @@ import { citedHits, noteRecallGate, passiveBlock, passiveRecall, vectorsKeptToSp
 import { skillBlock, suggestSkills } from "../../../context/skills/skill-suggest.ts";
 import { recallPurpose, recordRecalls } from "../../../context/memory/recall-stats.ts";
 import { setOff } from "../run/set-off.ts";
+import { runUser } from "../../identity/run-subjects.ts";
 import { ABOUT_NOTHING, aboutTask, aboutTurn, turnWords } from "./about.ts";
 import { leadsForTask, leadsForTurn, type TurnLead } from "./leads.ts";
 import type { TurnContext } from "./turn-context.ts";
@@ -41,7 +42,7 @@ export async function skillsForTurn(app: App, runId: string, threadId: string, p
 export async function recallForTurn(app: App, runId: string, threadId: string, prep: PreparedRun,
   turn: { said: string; continuing: boolean; thread: Thread; messages: ThreadMessage[]; context: TurnContext; focus?: string }) {
   const { said, continuing } = turn;
-  const about = !said.trim() ? ABOUT_NOTHING : aboutTurn(vectorsKeptToSpaces(app) ? { text: said } : turnWords(app, turn.thread, turn.messages, turn.context));
+  const about = !said.trim() ? ABOUT_NOTHING : aboutTurn(vectorsKeptToSpaces(app) ? { text: said } : turnWords(app, turn.thread, turn.messages, turn.context, runUser(app, runId)));
   const told = [turn.focus, ...turn.messages.map((m) => m.text + JSON.stringify(m.meta))].join("\n");
   const [hits, skillHits, leads] = await Promise.all([
     passiveForTurn(app, runId, threadId, prep, about.about, continuing),

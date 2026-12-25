@@ -14,12 +14,13 @@ import { createApiToken, createUser, linkIdentity, personalSpaceId } from "../..
 import { now } from "../../../../src/core/util.ts";
 import { createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { listNotifications } from "../../../../src/kernel/asks/notify.ts";
-import { decideProposal, listVisibleProposals, readProposalDetail } from "../../../../src/kernel/proposals/service.ts";
+import { decideProposal, listVisibleProposals, readProposalDetail, sweepProposals } from "../../../../src/kernel/proposals/service.ts";
 import type { Proposal } from "../../../../src/kernel/proposals/types.ts";
 import { defaultSchedule } from "../../../../src/kernel/runs/scheduler.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
 import { saveRule } from "../../../../src/loops/rules/store.ts";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
+import { openBatch } from "./results/opened.ts";
 
 const day = 86400_000;
 const owner = { userId: "owner", runId: null };
@@ -131,7 +132,8 @@ it("提议带上最近一次有结果的批次时间、近 30 天新增行数和
   markIngestedTo(app, id);
   const at = now();
   const job = createRun(app, { kind: "ingest", userId: owner.userId, spaceId: "personal", title: "整理", input: { sourceIds: [id, b], readingTiers: { [id]: { tier: "digest" } } } });
-  remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 验收通过", runId: job.id });
+  openBatch(app, job.id);
+  remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 验收通过", sourceRefs: [`src:${id}#L1`], runId: job.id });
   run(app.db, "update runs set status='done',finished_at=? where id=?", at, job.id);
   await proposeReadingStore(app);
   const [p] = await pending(owner);
@@ -169,6 +171,22 @@ it("采纳才固定并移出等待批次，撤销恢复自动和清零，30 天�
   await proposeReadingStore(app);
   expect(await pending(owner)).toHaveLength(0);
   vi.setSystemTime(Date.now() + 2 * day);
+  await proposeReadingStore(app);
+  expect(chats((await pending(owner))[0])).toHaveLength(2);
+});
+
+it("放到过期没人决定的会话，30 天内不再提；别的会话照提", async () => {
+  chat("a", 12, "personal");
+  await proposeReadingStore(app);
+  const start = Date.now();
+  sweepProposals(app, start + 13 * day);
+  vi.setSystemTime(start + 16 * day);
+  expect(sweepProposals(app)).toMatchObject({ expired: 1 });
+  const other = chat("b", 10, "personal");
+  await proposeReadingStore(app);
+  expect(chats((await pending(owner))[0]).map(c => c.sourceId)).toEqual([other]);
+  run(app.db, "update proposals set state='withdrawn' where state='pending'");
+  vi.setSystemTime(start + 47 * day);
   await proposeReadingStore(app);
   expect(chats((await pending(owner))[0])).toHaveLength(2);
 });

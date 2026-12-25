@@ -97,6 +97,16 @@ export function badness(c: OutputCondition, output: string, flip = false): numbe
   return Number.isFinite(n) ? (c.op === "gte") === flip ? -n : n : undefined;
 }
 
+/**
+ * What time an output says its data is from (`field`: `json.<path>`), as a number only to be compared with another
+ * output's of the same script; undefined when it is not there or no time.
+ */
+export function dataTime(output: string, field: string): number | undefined {
+  const v = at(parsed(output), field.slice(field.indexOf(".") + 1));
+  const t = typeof v === "number" ? v : typeof v !== "string" || !v.trim() ? NaN : Number.isNaN(Number(v)) ? Date.parse(v) : Number(v);
+  return Number.isNaN(t) ? undefined : t;
+}
+
 /** Whether the condition compares with the first output at all. */
 export const comparesChange = (c: OutputCondition): boolean =>
   "all" in c ? c.all.some(comparesChange) : "any" in c ? c.any.some(comparesChange) : "not" in c ? comparesChange(c.not) : c.field.startsWith("changed");

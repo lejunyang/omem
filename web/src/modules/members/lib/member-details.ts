@@ -99,6 +99,19 @@ export function useMemberDetails(users: Ref<User[] | null>, invites: Ref<Invite[
     listens.value = { ...listens.value, [u.id]: await get<MemberListens>(`/api/members/${encodeURIComponent(u.id)}/listen`).catch(() => null) };
   });
   const listenTitle = (l: MemberListens["contexts"][number]) => `${l.status === "active" ? "关注中" : "已暂停"}：${l.groups.map((g) => g.name).join("、") || "还没有群"}`;
+  // 自己的规则 (src/loops/rules/members/personal.ts `ownRuleUsage`): how many and how much, never what they say.
+  type OwnRuleUsage = { allowed: boolean; ai: boolean; rules: number; enabled: number; fired: number; aiRuns: number };
+  const ownRules = ref<Record<string, OwnRuleUsage | null>>({});
+  async function loadOwnRules(id: string) {
+    ownRules.value = { ...ownRules.value, [id]: await get<OwnRuleUsage>(`/api/members/${encodeURIComponent(id)}/rules`).catch(() => null) };
+  }
+  watch(openUser, (id) => {
+    const u = id ? users.value?.find((x) => x.id === id) : null;
+    if (u && u.role !== "owner" && isOwner.value && moduleOn("rules") && !(u.id in ownRules.value)) void loadOwnRules(u.id);
+  });
+  const ownRulesLine = (r: OwnRuleUsage) =>
+    !r.rules ? (r.allowed ? `能管自己的规则${r.ai ? "，规则里能用 AI" : ""}，还没有建` : "没给“管自己的规则”")
+      : `${r.rules} 条${r.enabled < r.rules ? `（开着 ${r.enabled} 条）` : ""}，近 7 天触发 ${r.fired} 次、起了 ${r.aiRuns} 次 AI${!r.allowed ? "；权限收回了，都不触发" : !r.ai ? "；没给“自己的规则里用 AI”" : ""}`;
   const liveInvites = computed(() => invites.value.filter((i) => !i.revokedAt && !i.usedAt && Date.parse(i.expiresAt) > Date.now()).length);
   /** Names by id, for who a credential is lent to (components/CredentialHolds). */
   const names = computed(() => Object.fromEntries((users.value ?? []).map((u) => [u.id, u.name])));
@@ -106,6 +119,6 @@ export function useMemberDetails(users: Ref<User[] | null>, invites: Ref<Invite[
 
   return {
     userName, inviteStatus, isOwner, openUser, outletsFor, showInvite, showAhead, showRoles, routines, assistFor,
-    openAssist, listens, listenTitle, liveInvites, names, initial,
+    openAssist, listens, listenTitle, ownRules, ownRulesLine, loadOwnRules, liveInvites, names, initial,
   };
 }

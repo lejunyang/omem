@@ -3,6 +3,8 @@ import { run } from "../../../../../core/db.ts";
 import { canWrite } from "../../../../../core/users.ts";
 import { hostAccount } from "../../../../../kernel/identity/space-jobs.ts";
 import { extensions } from "../../../../../kernel/modules/extension-points.ts";
+import { ownReplyStop } from "../../../../../kernel/runs/handling.ts";
+import { getRun } from "../../../../../kernel/agent/run/runs.ts";
 import { inDraftOrder, takeDraft, type DraftPayload } from "../../cards/situation-drafts.ts";
 import { larkOpenIdOf } from "../../identity/open-id.ts";
 import { rawCard, type CardActionContext, type CardActionHandlers } from "./shared.ts";
@@ -52,7 +54,11 @@ async function decideDraft(context: CardActionContext) {
         try {
           recordSituationMark(app, situation, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt) }, inter.runId);
         } catch (e) { console.warn("[omem] 草稿已发出，记录首次回应失败", e); }
-      } else await deliverLark(p.target, p.content, p.delivery);
+      } else {
+        const stop = inter.runId && ownReplyStop(app, getRun(app, inter.runId));
+        if (stop) throw new Error(stop);
+        await deliverLark(p.target, p.content, p.delivery);
+      }
     } catch (e) {
       // A failed delivery may be retried. A stale target or revoked permission may not.
       if (retry) run(app.db, "update card_interactions set status='open',handled_at=null,handled_by=null where id=? and status='done'", inter.id);

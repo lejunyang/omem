@@ -54,7 +54,8 @@ export function returnFromRule(app: App, runId: string) {
   if (!r || !RULE_RUNS.has(r.kind) || (r.status !== "failed" && r.status !== "cancelled")) return [];
   const input = json<RuleRunInput>(r.input, {});
   const ruleId = input.rule?.id ?? input.ruleId;
-  if (!ruleId) return [];
+  // Someone's own rule took nothing from anyone: there is nothing to give back.
+  if (!ruleId || one(app.db, "select 1 from rules where id = ? and user_id is not null", ruleId)) return [];
   const since = new Date(Date.now() - RETURN_MS).toISOString();
   // single 的运行还在等。交回时释放原消息，唤醒它；同一轮 Agent 可合并多条触发消息。
   if (singleReply(app)) {

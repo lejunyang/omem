@@ -4,6 +4,7 @@ import { json, truncate, localStamp } from "../../core/util.ts";
 import type { RuleEvent } from "./types.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { ruleContext } from "./channel-points.ts";
+import { readerChats, writtenBy } from "../../kernel/identity/chat-readers.ts";
 import { heldMessage } from "../../kernel/base/message-origins.ts";
 
 /**
@@ -21,27 +22,35 @@ export function setDiscussionForTests(fn: typeof cliOverride) {
   cliOverride = fn;
 }
 
-type StoredMessage = { message_id: string; create_ms: number; sender_name: string; sender_kind: string; content: string; parent_id: string | null; thread_id: string | null };
+type StoredMessage = { message_id: string; create_ms: number; sender_name: string; sender_kind: string; sender_id: string | null; content: string; parent_id: string | null; thread_id: string | null };
 export function storedSaid(r: StoredMessage): Said {
   return { id: r.message_id, at: r.create_ms, who: r.sender_name || "?", kind: r.sender_kind === "owner" ? "owner" : r.sender_kind === "app" ? "bot" : "user", text: r.content, parentId: r.parent_id, topicId: r.thread_id };
 }
 
-function fromStore(app: App, chatId: string, topicId: string | null, sinceMs: number): Said[] {
+function fromStore(app: App, chatId: string, topicId: string | null, sinceMs: number, said = storedSaid): Said[] {
   const rows = all<StoredMessage>(
     app.db,
-    `select message_id, create_ms, sender_name, sender_kind, content, parent_id, thread_id from lark_messages where chat_id = ? and ${topicId ? "thread_id = ?" : "create_ms >= ?"} and sender_kind != 'system' and ${heldMessage("lark_messages")} order by create_ms desc limit 80`,
+    `select message_id, create_ms, sender_name, sender_kind, sender_id, content, parent_id, thread_id from lark_messages where chat_id = ? and ${topicId ? "thread_id = ?" : "create_ms >= ?"} and sender_kind != 'system' and ${heldMessage("lark_messages")} order by create_ms desc limit 80`,
     chatId,
     topicId ?? sinceMs,
   );
-  return rows.map(storedSaid);
+  return rows.map(said);
 }
 
-/** The discussion an event is part of, oldest first: its topic, or the chat from `sinceMs` on. */
-export async function discussion(app: App, e: RuleEvent, opts: { sinceMs?: number } = {}): Promise<Said[]> {
+/** What is stored of it as one person may read it: from when they joined, their own messages marked 本人. */
+function theirDiscussion(app: App, userId: string, chatId: string, topicId: string | null, sinceMs: number) {
+  const joined = readerChats(app, userId).get(chatId) ?? 0, wrote = writtenBy(app, userId);
+  return fromStore(app, chatId, topicId, sinceMs, (r) => ({ ...storedSaid(r), ...(r.sender_kind === "app" ? {} : { kind: wrote.is(r) ? "owner" as const : "user" as const }) }))
+    .filter((m) => m.at >= joined).sort((a, b) => a.at - b.at);
+}
+
+/** The discussion an event is part of, oldest first: its topic, or the chat from `sinceMs` on. `userId`: for that person's own rule. */
+export async function discussion(app: App, e: RuleEvent, opts: { sinceMs?: number; userId?: string } = {}): Promise<Said[]> {
   if (!e.chat || !e.message) return [];
   const topicId = e.message.topicId ?? null;
   const at = Date.parse(e.at) || Date.now();
   const sinceMs = opts.sinceMs ?? at - 30 * 60_000;
+  if (opts.userId) return theirDiscussion(app, opts.userId, e.chat.id, topicId, sinceMs);
   const byId = new Map<string, Said>();
   for (const m of fromStore(app, e.chat.id, topicId, sinceMs)) byId.set(m.id, m);
   try {
