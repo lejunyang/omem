@@ -284,7 +284,7 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     const backend = vi.spyOn(dispatch, "runBackend").mockImplementation(async (_app, profile, request) => {
       if (profile.id === "codex") {
         expect(profile).toMatchObject({ model: "m2", effort: "low" });
-        expect(request.strictSelection).toEqual({ model: true, effort: true });
+        expect(request.strictSelection).toEqual({ model: true, effort: "near" });
         throw new Error("You've hit your usage limit");
       }
       return { agent: "fixture", text: "完成", stopReason: "end_turn" };
@@ -352,7 +352,7 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
       await runRole(app, { ...base, execution: { profile: "alternate", source: "user", reason: "本轮指定" } });
       expect(backend.mock.calls.map(c => c[1].id)).toEqual(["alternate", "codex"]);
       expect(backend.mock.calls[1][1]).toMatchObject({ model: "m2", effort: "low" });
-      expect(backend.mock.calls[1][2].strictSelection).toEqual({ model: true, effort: true });
+      expect(backend.mock.calls[1][2].strictSelection).toEqual({ model: true, effort: "near" });
       expect(selectedMemberAccount(backend.mock.calls[1][1])).toMatchObject({ holder: "ann", use: "own" });
       await runRole(app, { ...base, profileId: "codex" });
       expect(selectedMemberAccount(backend.mock.calls[2][1])?.holder).toBe("ann");
