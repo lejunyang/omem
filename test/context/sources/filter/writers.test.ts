@@ -11,7 +11,7 @@ const DIRECT: Record<string, [number, string]> = {
   "src/context/sources/filter/intake.ts": [7, "检查点自己：看过以后从这里写"],
   "src/context/sources/filter/share.ts": [2, "团队空间里处理过的副本：看过以后写"],
   "src/context/sources/filter/redo.ts": [1, "重新处理：看过以后写"],
-  "src/context/sources/store.ts": [1, "写库函数自己"],
+  "src/context/sources/store.ts": [2, "写库函数自己（续写也从它走）"],
   "src/context/sources/import.ts": [3, "目录导入的进程里，仓库自己的文件；omem 自己写的文字"],
   "src/context/sources/activity.ts": [1, "omem 自己记的代码活动"],
   "src/context/sources/work.ts": [1, "工作文件"],
@@ -34,7 +34,7 @@ const DIRECT: Record<string, [number, string]> = {
   "src/adapters/channels/lark/docs/import.ts": [1, "给已经收下的文档补上互相的链接"],
   "src/adapters/channels/lark/docs/lark-resource-parse.ts": [1, "在已经收下的那一行后面加附件的编号"],
 };
-const WRITES = /(?<![\w.])(?:upsertSource|appendToSource|importText)\(|insert into sources\s*\(/g;
+const WRITES = /(?<!\w|(?<!\.\.)\.)(?:upsertSource|appendToSource|importText)\(|insert into sources\s*\(/g;
 /** 声明和注释里的不算。 */
 const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "").replace(/export (?:(?:async )?function (?:upsertSource|appendToSource)\(|const importText = (?:async )?\()/g, "");
 

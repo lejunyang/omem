@@ -30,7 +30,6 @@ import { type PromptQueue, watchPrompt } from "./watch.ts";
 import { optionValues, optionNames, catalogRetryMs, effortWaitMs, isModelOption, probeEfforts, sessionMcp, type SessionInfo, sessionMode, sessionProbe } from "./options.ts";
 import type { AcpOpenOptions, AcpHandle } from "./types.ts";
 import { promptError, explain, deleteAcpSession } from "./sessions.ts";
-import { redetectModels } from "./redetect.ts";
 
 export { splitNotices, codexErrorReply, safeguardRefusal, queueStatusOf, keptInput, toolOutput } from "./updates.ts";
 export { COMMAND_IDLE_MS, COMMAND_IDLE_UNMEASURED_MS, setCommandLookForTests } from "./watch.ts";
@@ -68,9 +67,9 @@ export async function openAcp(profile: AgentProfile, opts: AcpOpenOptions, emitS
       const missing = (e as { missing?: { key: string; value: string } }).missing;
       if (!redetected && missing?.key === "model" && opts.app) {
         redetected = true;
+        const { redetectModels, renamedModel } = await import("../../../loops/improve/probe.ts");
         const fresh = await redetectModels(opts.app, profile, emitSetup);
         if (fresh) {
-          const { renamedModel } = await import("../../../loops/improve/probe.ts");
           if (fresh.models.some((m) => sameModel(m, missing.value)) || await renamedModel(opts.app, fresh, missing.value, fresh.models)) continue;
           const close = similarModels(missing.value, fresh.models);
           throw agentRunError(`指定的模型 ${missing.value} 不可用：刚重新检测过 ${fresh.agent}，它已经没有这个模型了${close.length ? `，最接近的是 ${close.join("、")}；在 设置 → AI 里把用到 ${missing.value} 的地方换成它` : `，现在列出 ${fresh.models.slice(0, 12).join("、")}；在 设置 → AI 里换一个`}`, "other", false, missing.value);

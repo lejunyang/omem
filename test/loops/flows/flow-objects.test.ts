@@ -26,7 +26,7 @@ import { flowsModule } from "../../../src/loops/flows/module.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import github, { pullRequestMatch } from "../../../plugins/github/server.ts";
-import { testApp } from "../../helpers.ts";
+import { moving, testApp } from "../../helpers.ts";
 
 let app: App;
 const servers: FastifyInstance[] = [];
@@ -217,9 +217,9 @@ describe("对象巡检与信号", () => {
   it("单次读取 15 秒超时，后续对象仍能完成巡检", async () => {
     const i = await item(); await attachObject(app, i.id, url("hang"), "owner"); await attachObject(app, i.id, url("good"), "owner"); await oldChecks(); await set("hang", { hang: true });
     vi.useFakeTimers();
-    const p = pollObjects(app);
-    for (let n = 0; n < 30; n++) await Promise.resolve();
-    await vi.advanceTimersByTimeAsync(15001); await p;
+    const from = Date.now();
+    await moving(pollObjects(app), 1001);
+    expect(Date.now() - from).toBeGreaterThanOrEqual(15_000);
     expect((await itemObjects(app, i.id, "owner")).find((o) => o.link === url("hang"))?.error).toContain("15 秒");
     expect(await reads("good")).toBe(2);
   });

@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { sqliteTestApp } from "../../../helpers.ts";
+import { rested, sqliteTestApp } from "../../../helpers.ts";
 import { addRunEvent, createRun, flushRunText, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
 import { forgetRunSequence } from "../../../../src/kernel/agent/runs/events.ts";
 import { inBackground, isDbBusy } from "../../../../src/kernel/db/busy.ts";
@@ -51,6 +51,7 @@ it("work on a timer is tried again while busy and never throws", async () => {
   await vi.advanceTimersByTimeAsync(20_000);
   expect(calls).toBe(4);
   inBackground("示例", () => { throw new Error("别的错"); });
+  await rested();
   expect(said).toHaveBeenCalledTimes(1);
   expect(isDbBusy(new Error("database is locked"))).toBe(false);
 });

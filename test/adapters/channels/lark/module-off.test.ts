@@ -8,7 +8,7 @@ import { consumerActive, contextState } from "../../../../src/kernel/modules/con
 import { syncModules } from "../../../../src/kernel/modules/host.ts";
 import { parseRoleText, saveRoleOverride } from "../../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { readAgentSpec, saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
-import { testApp, testHome, writeHomeConfig, testLarkConfig } from "../../../helpers.ts";
+import { rested, testApp, testHome, writeHomeConfig, testLarkConfig } from "../../../helpers.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import * as httpServer from "../../../../src/app/http/server.ts";
 import { now } from "../../../../src/core/util.ts";
@@ -341,6 +341,7 @@ it("模块 start 建长连接时保留草稿卡，停止时清掉定时器并断
     const before = intervals.mock.results.length;
     const stop = await larkModule.start!({ app, background: true });
     await startBot.mock.results[0].value;
+    await rested();
     expect(sdk.order).toEqual(["client", "connect"]);
     expect(purpose).toBe("draft");
     const mine = intervals.mock.results.slice(before, before + 4).map(r => r.value);
