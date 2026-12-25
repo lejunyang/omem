@@ -16,7 +16,8 @@ import { sameCommandIdentity } from "../commands/command-executor.ts";
 import { egressPolicy } from "../egress/egress-policy.ts";
 import { downloadPath, ownAddresses, privateAddress } from "../egress/egress-proxy.ts";
 import { credentialMethods, type CredentialMethod } from "./credential-registry.ts";
-import { toolCredentialContext, usableCredential } from "./credentials.ts";
+import { toolCredentialContext } from "./credential-hooks.ts";
+import { usableCredential } from "./credentials.ts";
 
 type Source = NonNullable<CredentialMethod["provides"]["downloads"]>[number];
 type Grant = { token: string; method: CredentialMethod; source: Source; lifetime: AbortController };

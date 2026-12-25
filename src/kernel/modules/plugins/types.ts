@@ -367,6 +367,8 @@ export type PluginApi = import("../../../../packages/plugin-sdk/server.ts").Proc
    * isolated reads them per call through `ctx.settings()` instead.
    */
   settings(): PluginSettings;
+  /** Where a command really lives on this machine, past any tool manager's shim (agent/commands/program-path.ts). */
+  resolveCommand(name: string): import("../../agent/commands/program-path.ts").HostProgram;
   /** What the owner filled in for one of this plugin's connectors (its `appFields`: client id and secret…), read each time. */
   appConfig(provider: string): Record<string, string>;
   /** The host's fetch for a connector's own calls (exchanging codes, whoami): tests answer it without the network. */

@@ -11,7 +11,7 @@ import { useMyMaterial } from "../../lib/use-my-material";
 import RuleConditions from "./RuleConditions.vue";
 import TrySentence from "./TrySentence.vue";
 
-/** 写或改一条规则：什么情况、怎么收、给谁看，存之前拿最近的会话试一次（POST /api/lark/my-capture/try）。 */
+/** 写或改一条规则：什么情况、怎么处理、谁能看到，存之前拿最近的会话试一次（POST /api/lark/my-capture/try）。 */
 const { editing, names: known, saveRule, info } = useMyMaterial();
 /** 刚贴的链接认出来的名字，跟着规则一起存。 */
 const looked = ref<Record<string, string>>({});
@@ -73,11 +73,11 @@ const KEEP = { value: "" as const, label: "不管", hint: "看后面的规则和
     <section class="part">
       <h3>就这样办</h3>
       <div class="does">
-        <div class="field"><span>怎么收</span><UiSelect :model-value="draft.collect ?? ''" size="sm" aria-label="怎么收" :options="[KEEP, ...COLLECT]" @change="(v) => (draft = { ...draft, collect: v || null })" /></div>
-        <div class="field"><span>给谁看</span><UiSelect :model-value="draft.scope ?? ''" size="sm" aria-label="给谁看" :options="[KEEP, ...SCOPE]" @change="(v) => (draft = { ...draft, scope: v || null })" /></div>
+        <div class="field"><span>怎么处理</span><UiSelect :model-value="draft.collect ?? ''" size="sm" aria-label="怎么处理" :options="[KEEP, ...COLLECT]" @change="(v) => (draft = { ...draft, collect: v || null })" /></div>
+        <div class="field"><span>谁能看到</span><UiSelect :model-value="draft.scope ?? ''" size="sm" aria-label="谁能看到" :options="[KEEP, ...SCOPE]" @change="(v) => (draft = { ...draft, scope: v || null })" /></div>
       </div>
-      <p v-if="draft.scope" class="small muted note">聊天按整个会话算：下次有新消息时，以前收下的也跟着变。</p>
-      <p v-else-if="draft.collect === 'skip'" class="small muted note">以前收下的还在。会话的名字、类型就能判断的，omem 不会去要它的消息；要看内容才知道的，读到后直接丢掉。</p>
+      <p v-if="draft.scope" class="small muted note">聊天按整个会话算：下次有新消息时，以前采集的也跟着变。</p>
+      <p v-else-if="draft.collect === 'skip'" class="small muted note">以前采集的还在。会话的名字、类型就能判断的，omem 不会去要它的消息；要看内容才知道的，读到后直接丢掉。</p>
     </section>
     <label class="field"><span>名字</span><input class="input sm" maxlength="60" :value="draft.name" :placeholder="conditionProblem(draft) ? '不填就用条件当名字' : draftName({ ...draft, name: '' }, names)" @input="(e) => (draft = { ...draft, name: (e.target as HTMLInputElement).value })" /></label>
     <section class="part">
