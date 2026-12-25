@@ -4,8 +4,8 @@ import { findSpace } from "../../../../core/spaces.ts";
 import { personalSpaceId } from "../../../../core/users.ts";
 import { HttpError } from "../../../../core/util.ts";
 import {
-  CAPTURE_FIELDS, CAPTURE_KINDS, COLLECT_LABELS, SCOPE_LABELS, captureRules, captureSettings, kindScope, saveCaptureRule, saveCaptureSetting, sentenceOf, tryCondition,
-  type CaptureCondition, type CaptureField, type CaptureKind, type CaptureScope, type CaptureSetting, type Decided, type Origin, type TargetKind,
+  CAPTURE_FIELDS, CAPTURE_KINDS, COLLECT_LABELS, SCOPE_LABELS, captureRules, captureSettings, everyoneRules, kindScope, saveCaptureRule, saveCaptureSetting, sentenceOf, tryCondition,
+  type CaptureCondition, type CaptureField, type CaptureKind, type CaptureRule, type CaptureScope, type CaptureSetting, type Decided, type Origin, type TargetKind,
 } from "../../../../kernel/identity/capture/rules.ts";
 import { tryJudge, type ToJudge } from "../../../../kernel/identity/capture/judge.ts";
 import { judgeOf, judgeView, unjudged } from "../../../../kernel/identity/capture/judge-model.ts";
@@ -29,10 +29,13 @@ import { chatCapture, getSubscriptions, kindPoliciesOf, listLarkChats, type Lark
  */
 
 export function myCapture(app: App, userId: string) {
-  const settings = captureSettings(app, userId, "lark"), rules = captureRules(app, userId);
-  const names = Object.assign(Object.fromEntries(settings.filter((s) => s.name).map((s) => [s.target, s.name])), ...rules.map((r) => namesIn(r.conditions))) as Record<string, string>;
+  const settings = captureSettings(app, userId, "lark"), rules = captureRules(app, userId), everyone = everyoneRules(app);
+  const names = Object.assign(Object.fromEntries(settings.filter((s) => s.name).map((s) => [s.target, s.name])), ...[...everyone, ...rules].map((r) => namesIn(r.conditions))) as Record<string, string>;
+  const inWords = (r: CaptureRule) => ({ ...r, says: describeCondition(r.conditions, (id) => names[id] ?? (/^oc_/.test(id) ? "一个会话" : "一篇文档或一个目录")) });
   return {
-    settings, rules: rules.map((r) => ({ ...r, says: describeCondition(r.conditions, (id) => names[id] ?? (/^oc_/.test(id) ? "一个会话" : "一篇文档或一个目录")) })),
+    settings, rules: rules.map(inWords),
+    /** The owner's for everyone: read by all, changed by the owner (http/my-capture.ts). */
+    everyone: everyone.map(inWords),
     /** What the chats and documents named in the rules are called, as far as known. */
     names,
     /** What each kind does while nothing else is said: how chats are collected, and who all of them are for. */
@@ -159,8 +162,8 @@ function withTokens(c: CaptureCondition): CaptureCondition {
   if ("not" in c) return { not: withTokens(c.not) };
   return c.field === "target" ? { ...c, value: Array.isArray(c.value) ? c.value.map(targetOf) : targetOf(String(c.value)) } : c;
 }
-export const saveMyRule = (app: App, userId: string, patch: Parameters<typeof saveCaptureRule>[2], id?: string) =>
-  saveCaptureRule(app, userId, { ...patch, ...(patch.conditions ? { conditions: withTokens(patch.conditions) } : {}) }, id);
+export const saveMyRule = (app: App, userId: string, patch: Parameters<typeof saveCaptureRule>[2], id?: string, everyone = false) =>
+  saveCaptureRule(app, userId, { ...patch, ...(patch.conditions ? { conditions: withTokens(patch.conditions) } : {}) }, id, everyone);
 
 /**
  * One chat (by id) or document, page, folder or knowledge base (by link). What it says about who it is for holds for
@@ -199,7 +202,7 @@ export function describeCondition(c: CaptureCondition, named = (id: string) => i
   const values = [c.value].flat().map(String);
   return `${label}${OPS[c.op]} ${values.map((v) => (c.field === "kind" ? CAPTURE_KINDS[v as CaptureKind] : c.field === "target" ? named(v) : v)).join("、")}`;
 }
-export const because = (o: Origin) => (o.by === "setting" ? "单独设的" : o.by === "rule" ? `规则“${o.name}”` : "默认");
+export const because = (o: Origin) => (o.by === "setting" ? "单独设的" : o.by === "rule" ? `${o.everyone ? "全局" : ""}规则“${o.name}”` : "默认");
 export const describeKnobs = (r: { collect: CapturePolicy | null; scope: CaptureScope | null }) =>
   [r.collect && `怎么处理：${COLLECT_LABELS[r.collect]}`, r.scope && `谁能看到：${SCOPE_LABELS[r.scope]}`].filter(Boolean).join("，") || "没有单独设";
 export const describeSetting = (s: CaptureSetting) => `${s.name || s.url || s.target}（${s.target}）：${describeKnobs(s)}`;

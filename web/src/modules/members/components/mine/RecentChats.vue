@@ -29,7 +29,8 @@ const ruleOf = (id: string) => info.value!.rules.find((r) => r.id === id);
 function why(r: Row) {
   if (!r.chat) return [];
   const { collect, scope } = r.chat, rule = (d: MyChat["collect"] | MyChat["scope"]) => (d.by === "rule" ? ruleOf(d.rule) : undefined);
-  const parts = [{ what: "怎么处理", text: because(collect, !!r.collect), rule: rule(collect) }, { what: "谁能看到", text: because(scope, !!r.scope), rule: rule(scope) }];
+  const everyone = collect.by === "rule" && collect.everyone && info.value!.reads.host;
+  const parts = [{ what: "怎么处理", text: because(collect, !!r.collect), rule: rule(collect), everyone }, { what: "谁能看到", text: because(scope, !!r.scope), rule: rule(scope), everyone: false }];
   return parts[0].text === parts[1].text ? [{ ...parts[0], what: "" }] : parts;
 }
 async function set(r: Row, patch: { collect?: Collect | null; scope?: Scope | null }) {
@@ -72,7 +73,7 @@ onMounted(() => { if (!chats.value && !listing.value && info.value!.reads.connec
                 <span v-if="r.chat?.muted">免打扰</span><span v-if="r.chat?.external">有外部成员</span>
                 <span v-if="r.chat && !r.chat.on" class="warn-text">这类没打开，现在不读</span>
                 <template v-else>
-                  <span v-for="w in why(r)" :key="w.what">{{ w.what ? `${w.what}：` : "" }}<button v-if="w.rule" type="button" class="lnk" @click="editing = draftOf(w.rule)">{{ w.text }}</button><template v-else>{{ w.text }}</template></span>
+                  <span v-for="w in why(r)" :key="w.what">{{ w.what ? `${w.what}：` : "" }}<button v-if="w.rule" type="button" class="lnk" @click="editing = draftOf(w.rule)">{{ w.text }}</button><router-link v-else-if="w.everyone" to="/settings?card=capture-rules">{{ w.text }}</router-link><template v-else>{{ w.text }}</template></span>
                 </template>
               </span>
             </div>

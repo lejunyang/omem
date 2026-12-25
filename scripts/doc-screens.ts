@@ -3732,6 +3732,12 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.locator(".set-card").filter({ has: p.locator(".rules") }).evaluate(el => el.scrollIntoView({ block: "start" }));
     await p.waitForTimeout(300);
   } },
+  // 设置 → 采集 as the owner: the defaults by kind, and below them the rules for everyone.
+  { name: "capture-rules-everyone", path: "/settings?card=capture-rules", before: seedMyMaterial, prepare: async (p) => {
+    await p.locator("#set-capture-rules .rule").first().waitFor();
+    await p.locator("#set-lark-capture .kinds-head").evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(300);
+  } },
   // 删材料之前先看影响, and the receipt of one with a page nobody managed to write.
   { name: "erase-impact", path: "/account?section=mine&tab=log", init: { "omem-token": xiaolinToken, "omem-space": "personal-xiaolin" }, before: async () => void (await seedDeleting()), prepare: async (p) => {
     await p.evaluate((hash) => { location.hash = hash; }, `#/erase?chat=${(await seedDeleting()).chat}`);

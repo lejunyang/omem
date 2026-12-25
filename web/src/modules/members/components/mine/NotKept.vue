@@ -28,6 +28,8 @@ async function load(before?: string) {
 }
 onMounted(() => load());
 const ruleOf = (r: NotKept) => info.value!.rules.find((x) => x.id === r.rule);
+/** 全局规则定的：还在的那条；成员只看得到名字。 */
+const everyoneRule = (r: NotKept) => info.value!.everyone.find((x) => x.id === r.rule);
 /** 已经改成采集的：这一行不用再改了。 */
 const kept = (r: NotKept) => info.value!.settings.find((s) => (s.kind === "chat" ? s.target === r.target : s.url === r.target.replace(/[?#].*$/, "")) && s.collect && s.collect !== "skip");
 const KEEP = COLLECT.filter((o) => o.value !== "skip") as { value: Collect | null; label: string; hint: string }[];
@@ -59,7 +61,7 @@ async function keep(r: NotKept, collect: Collect) {
           <span class="name"><a v-if="r.kind === 'doc'" class="ellipsis" :href="r.target" target="_blank" rel="noopener noreferrer" :title="r.name || r.target">{{ r.name || r.target }}</a><span v-else class="ellipsis" :title="r.name">{{ r.name || notKeptWhat(r) }}</span></span>
           <span class="small muted meta">
             <span v-if="r.name || r.kind === 'doc'">{{ notKeptWhat(r) }}</span><span :title="fmtTime(r.at)">{{ relTime(r.at) }}</span>
-            <span>因为<template v-if="r.by === 'setting'">你单独设了不采集</template><template v-else-if="r.by === 'default'">这类默认不采集</template><button v-else-if="ruleOf(r)" type="button" class="lnk" @click="editing = draftOf(ruleOf(r)!)">规则“{{ ruleOf(r)!.name }}”</button><template v-else>规则“{{ r.ruleName ?? "已删掉的规则" }}”，它已经删了</template></span>
+            <span>因为<template v-if="r.by === 'setting'">你单独设了不采集</template><template v-else-if="r.by === 'default'">这类默认不采集</template><template v-else-if="everyoneRule(r)">全局规则“{{ everyoneRule(r)!.name }}”</template><button v-else-if="ruleOf(r)" type="button" class="lnk" @click="editing = draftOf(ruleOf(r)!)">规则“{{ ruleOf(r)!.name }}”</button><template v-else>{{ r.everyone ? "全局" : "" }}规则“{{ r.ruleName ?? "已删掉的规则" }}”，它已经删了</template></span>
             <span v-if="judgedText(r)" :class="{ 'warn-text': r.waits }">{{ judgedText(r) }}</span>
           </span>
         </div>
@@ -73,6 +75,7 @@ async function keep(r: NotKept, collect: Collect) {
           <span v-else-if="kept(r)" class="badge ok">已改成{{ collectLabel(kept(r)!.collect!) }}</span>
           <template v-else>
             <button v-if="ruleOf(r)" type="button" class="btn sm" @click="editing = draftOf(ruleOf(r)!)">改这条规则</button>
+            <router-link v-else-if="everyoneRule(r) && info!.reads.host" class="btn sm" to="/settings?card=capture-rules">改这条规则</router-link>
             <button v-else-if="r.by === 'default'" type="button" class="btn sm" @click="goto('collect')">看默认</button>
             <UiSelect v-if="canKeep(r)" :model-value="null" size="sm" width="122px" :placeholder="r.kind === 'chat' ? '会话改成采集…' : '改成采集…'" :disabled="busy" :aria-label="`把${r.name || '这一份'}改成采集`" :options="KEEP" @change="(v) => v && keep(r, v)" />
           </template>
