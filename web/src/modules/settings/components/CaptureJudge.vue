@@ -28,7 +28,7 @@ const save = (key: string) => {
 
 <template>
   <SetCard id="set-capture-judge" title="一句话规则用哪个模型" :keys="['materials']">
-    <template #help>每个人能在自己的采集规则里写一句话，比如“聊到招聘和薪资的不收”，由决策模型看内容判断。没写的人不会用到它。这里定整个 omem 用哪个，每个人在你给的范围里选自己的。</template>
+    <template #help>每个人能在自己的采集规则里写一句话，比如“聊到招聘和薪资的不采集”，由决策模型看内容判断。没写的人不会用到它。这里定整个 omem 用哪个，每个人在你给的范围里选自己的。</template>
     <SetRow label="用哪个模型判断" :hint="failed ? `没读到能选的模型：${failed}` : chosen ? `内容会发到：${chosen.goes.join('、') || '还没设决策模型'}。${WHO[chosen.key] ?? '每个人能用它，或者只用本机模型'}。` : undefined">
       <UiSelect :model-value="now" size="sm" width="240px" aria-label="一句话规则用哪个模型判断" :disabled="!choices.length" :options="options" @change="(v) => save(v)" />
     </SetRow>

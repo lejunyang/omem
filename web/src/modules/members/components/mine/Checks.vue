@@ -29,7 +29,7 @@ async function load(before?: string) {
 onMounted(() => load());
 const WHAT: Record<string, string> = { chat: "里面的一条消息", heard: "里面的一条消息", doc: "一篇文档", web: "一个网页", note: "一份笔记", event: "一个日程", meeting: "一份妙记或会议记录", image: "一张图片" };
 const link = (r: Row) => (/^https?:/.test(r.target) ? r.target : undefined);
-const OPEN: Record<string, string> = { later: "模型没有响应，还没判过，先收下，不给团队看", doubt: "模型没把握，先收下，不给团队看" };
+const OPEN: Record<string, string> = { later: "模型没有响应，还没判过，先采集进来，不给团队看", doubt: "模型没把握，先采集进来，不给团队看" };
 const ruled = (c: Check) => (c.own !== undefined ? `${c.says}，你说的` : `${OPEN[c.result] ?? `${c.says}，模型判的`}${c.sure ? `，把握 ${percent(c.sure)}` : ""}`);
 const said = (c: Check) => (c.rule ? ruled(c) : [`${c.says}${c.hits ? ` ${c.hits} 处` : ""}${c.tags?.length ? `“${c.tags.join("”“")}”` : ""}`, c.reason, c.moment === "share" ? "给团队那份" : ""].filter(Boolean).join(" · "));
 const { info, sayApplies } = useMyMaterial();
@@ -52,7 +52,7 @@ async function tell(r: Row, c: Check, applies: boolean) {
     <section class="card">
       <Skeleton v-if="!rows && !failed" class="pad" :rows="4" />
       <div v-else-if="failed" class="pad row wrap small"><span class="warn-text">没读到：{{ failed }}</span><button type="button" class="btn sm" @click="load()">再试一次</button></div>
-      <p v-else-if="!rows!.length" class="pad small muted none">最近没有。内容里认出账号密码，经过的插件改了什么、没收什么，或模型按一句话规则判过什么，会记在这里。</p>
+      <p v-else-if="!rows!.length" class="pad small muted none">最近没有。内容里认出账号密码，经过的插件改了什么、没采集哪些内容，或模型按一句话规则判过什么，会记在这里。</p>
       <div v-for="r in rows ?? []" :key="`${r.channel}:${r.kind}:${r.target}:${r.messageId}`" class="one">
         <span class="name"><a v-if="link(r)" class="ellipsis" :href="link(r)" target="_blank" rel="noopener noreferrer" :title="r.name || r.target">{{ r.name || r.target }}</a><span v-else class="ellipsis" :title="r.name">{{ r.name || WHAT[r.kind] || "一份材料" }}</span></span>
         <span class="small muted meta"><span>{{ WHAT[r.kind] ?? "一份材料" }}</span><span :title="fmtTime(r.at)">{{ relTime(r.at) }}</span></span>

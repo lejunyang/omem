@@ -10,7 +10,7 @@ import { confirmDialog } from "../../../lib/dialog";
 import { fmtTime, toast } from "../../../store";
 
 /**
- * “归到团队空间的” (src/context/sources/intake/member-moves.ts), in 我的资料 → 已经收的: what of mine is in a team space now,
+ * “归到团队空间的” (src/context/sources/intake/member-moves.ts), in 采集设置 → 已采集的内容: what of mine is in a team space now,
  * who reads it there and why, and taking it back into my personal space. `host`: the owner's; whether his are filed, and
  * the ones waiting for him, are set in 归档规则.
  */

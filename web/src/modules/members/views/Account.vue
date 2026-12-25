@@ -10,6 +10,8 @@ import MyMentions from "../components/MyMentions.vue";
 import FlowConsents from "../../flows/components/FlowConsents.vue";
 import AssistantsSettings from "../../settings/components/AssistantsSettings.vue";
 import AgentAccounts from "../../agent/components/AgentAccounts.vue";
+import PageNav from "../../../ui/PageNav.vue";
+import { usePageParts } from "../lib/page-parts";
 import SharedQueries from "../../remote/components/SharedQueries.vue";
 import MyCloudLevels from "../../agent/components/security/MyCloudLevels.vue";
 import MyDecisionPlan from "../../agent/components/decision/MyDecisionPlan.vue";
@@ -50,11 +52,14 @@ type Account = {
 };
 
 const route = useRoute(), router = useRouter();
-/** 我的资料 is a view of this page of its own (components/mine/); `team-documents` is where the weekly note points. */
-const VIEWS = [{ value: "me" as const, label: "账号" }, { value: "mine" as const, label: "我的资料" }];
+/** 采集设置 is a view of this page of its own (components/mine/); `team-documents` is where the weekly note points. */
+const VIEWS = [{ value: "me" as const, label: "账号" }, { value: "mine" as const, label: "采集设置" }];
 const view = computed(() => (["mine", "team-documents"].includes(String(route.query.section)) ? "mine" : "me"));
 const show = (to: "me" | "mine") => router.push({ query: to === "mine" ? { section: "mine" } : {} });
 const acc = ref<Account | null>(null);
+/** The page's map: read from what is rendered, since most parts decide for themselves whether they have anything to show. */
+const parts = ref<HTMLElement>();
+const { groups, active: reading, jump } = usePageParts(parts);
 const loginProviders = computed(() => acc.value?.providers.filter(provider => provider.id !== "lark" || moduleOn("lark")) ?? []);
 // Spaces this person manages (space.manage): their members, by user id. The owner does this in 设置 → 成员.
 type Member = { id: string; name: string; spaceRole: string };
@@ -219,7 +224,7 @@ async function disconnectProvider(c: Conn) {
 // platform with many features would otherwise push everything below it off the page.
 const openProv = ref<Record<string, boolean>>({});
 const provOpen = (id: string) => openProv.value[id] ?? (id === route.query.provider || (id === "lark" && !!askScopes.value));
-/** A link to one platform (`?provider=lark`, from 我的资料): brought into view once it is there. */
+/** A link to one platform (`?provider=lark`, from 采集设置): brought into view once it is there. */
 watch(() => view.value === "me" && !!acc.value && !!conns.value && String(route.query.provider ?? ""), async (id) => {
   if (!id) return;
   await nextTick();
@@ -337,8 +342,8 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
 <template>
   <div class="page stack account" :class="{ wide: view === 'mine' }">
     <div class="page-head">
-      <div class="head-text"><h1>{{ view === "mine" ? "我的资料" : "账号" }}</h1><p>{{ view === "mine" ? !moduleOn("lark") ? "你删过什么、现在到哪一步，哪些以后都不再收。" : "你的飞书内容收什么、给谁看，由你定。只管你自己那一份：同一个群里别人也在收的，别人那份照旧。" : "登录方式和登录过的设备。" }}</p></div>
-      <UiSegmented :model-value="view" aria-label="看账号还是我的资料" :options="VIEWS" @change="show" />
+      <div class="head-text"><h1>{{ view === "mine" ? "采集设置" : "账号" }}</h1><p>{{ view === "mine" ? !moduleOn("lark") ? "你删过什么、现在到哪一步，哪些以后都不再采集。" : "omem 从你的飞书读哪些内容、怎么处理、谁能看到。只管你自己这一份，不影响别人。" : "凭据、连接的应用和 AI 账号，以及助手怎么替你做事。" }}</p></div>
+      <UiSegmented :model-value="view" aria-label="看账号还是采集设置" :options="VIEWS" @change="show" />
     </div>
     <div v-if="notice" class="card pad small" :class="notice.kind === 'err' ? 'err' : 'ok'">{{ notice.text }}</div>
     <Skeleton v-if="!acc" variant="text" :rows="6" />
@@ -358,233 +363,251 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
         ? "omem 的主人能看到所有空间，包括你的个人空间。"
         : "omem 的主人已关闭查看成员个人空间的权限，当前看不到你的个人空间。" }}</p>
 
-      <h2 class="section-title">登录方式</h2>
-      <div class="list">
-        <div v-for="p in loginProviders" :key="p.id" class="card pad row wrap">
-          <strong>{{ p.label }}</strong>
-          <span v-if="p.primary" class="badge accent">主要登录方</span>
-          <span class="spacer" />
-          <template v-if="bound(p)">
-            <span v-for="i in logins.filter((x) => x.provider === p.label)" :key="i.externalId" class="row tight-row">
-              <span class="muted small">{{ i.display || i.externalId }}</span>
-              <button v-if="!p.primary || acc.user.role === 'owner'" class="btn ghost sm danger" @click="unbind(i)">解绑</button>
-            </span>
-          </template>
-          <button v-else class="btn sm" :disabled="!!p.unavailable" :title="p.unavailable ?? ''" @click="bind(p)">绑定</button>
-        </div>
-        <p v-if="!loginProviders.length" class="muted small">还没有打开任何登录方式。</p>
-      </div>
-      <p v-if="aliases.length" class="muted small aliases"><span>渠道里的身份（机器人靠它认出你）：</span><span v-for="a in aliases" :key="`${a.provider}:${a.externalId}`" class="alias">{{ a.provider }} <MonoLine :text="a.externalId" copy /></span></p>
-
-      <ReceptionLink v-if="moduleOn('lark') && hasCap('lark.reception')" />
-      <AssistantsSettings v-if="moduleOn('lark')" own />
-
-      <h2 class="section-title">已连接的应用</h2>
-      <div v-if="askScopes" class="card pad stack warn-box">
-        <strong>需要补一项飞书权限</strong>
-        <p class="small">助手刚才以你的身份用飞书时缺少权限：<span class="mono">{{ askScopes }}</span>。授权后再让助手试一次。</p>
-        <div class="row"><button class="btn sm primary" @click="connect('lark', [], askScopes)">去飞书授权</button></div>
-      </div>
-      <HelpText>连接后，助手和后台采集以你的身份读你在这个平台上能看到的内容；写入（文档、表格）不在你自己的文件里时先问你。令牌只存在运行 omem 的这台机器上。<template v-if="state.me?.role === 'owner'">你本人用 lark-cli 的登录读写飞书（设置 → 采集），不用在这里连接；可以连接的其他平台在 设置 → 采集 → 其他平台 里开放。</template></HelpText>
-      <div v-if="conns && !conns.may" class="card pad muted small">你的角色不能连接第三方平台，需要的话请 omem 的主人调整。</div>
-      <input v-if="offeredProviders.length > 6" v-model="connQuery" class="input" type="search" placeholder="搜平台" aria-label="搜可以连接的平台" />
-      <div v-for="p in shownProviders" :id="`provider-${p.id}`" :key="p.id" class="card pad stack prov" :class="{ open: provOpen(p.id) }">
-        <div class="row wrap prov-head">
-          <button type="button" class="prov-toggle" :aria-expanded="provOpen(p.id)" :aria-label="`${provOpen(p.id) ? '收起' : '展开'}${p.label}的权限`" @click="toggleProv(p.id)">
-            <Icon name="right" :size="14" class="chev" />
-            <strong>{{ p.label }}</strong>
-          </button>
-          <span v-if="!connOf(p.id)" class="badge">未连接</span>
-          <span v-else-if="connOf(p.id)!.status !== 'active'" class="badge danger">需要重新授权</span>
-          <span v-else class="badge ok">已连接</span>
-          <span v-if="connOf(p.id)?.accountName" class="muted small acct" :title="connOf(p.id)!.accountName">{{ connOf(p.id)!.accountName }}</span>
-          <span v-if="connOf(p.id)?.status === 'active' && !connOf(p.id)!.background" class="badge warn">只在你在线时可用</span>
-          <span class="spacer" />
-          <button v-if="connOf(p.id) && connOf(p.id)!.status !== 'active' && !p.credentials" class="btn sm primary" @click="connect(p.id, connOf(p.id)!.features.filter((f) => f.on).map((f) => f.id))">重新授权</button>
-          <button v-if="connOf(p.id)" class="btn ghost sm danger" @click="disconnectProvider(connOf(p.id)!)">断开</button>
-          <button v-else-if="!provOpen(p.id)" class="btn sm" :disabled="!conns?.may || !!p.unavailable" @click="connectFolded(p)">连接</button>
-        </div>
-        <button v-if="!provOpen(p.id)" type="button" class="lnk small muted prov-sum" @click="toggleProv(p.id)">{{ provSummary(p) }}</button>
-        <p v-if="p.unavailable" class="small warn-text">暂时不能用：{{ p.unavailable }}</p>
-        <p v-if="!provOpen(p.id) && connOf(p.id)?.lastError" class="small warn-text">{{ connOf(p.id)!.lastError }}</p>
-        <template v-if="provOpen(p.id)">
-        <template v-if="p.credentials">
-          <p v-if="!connOf(p.id)" class="muted small">在{{ p.label }}里生成一个 key 填在这里，omem 先用它试一次再保存。<a v-if="p.docs" :href="p.docs" target="_blank" rel="noopener noreferrer">怎么生成</a></p>
-          <template v-if="!connOf(p.id) || connOf(p.id)!.status !== 'active'">
-            <label v-for="f in p.credentials" :key="f.key" class="field">
-              <span>{{ f.label }}<span v-if="f.optional" class="muted">（可不填）</span></span>
-              <input v-model="keyDraft[p.id][f.key]" class="input" :type="f.secret ? 'password' : 'text'" autocomplete="off" />
-              <span v-if="f.hint" class="hint">{{ f.hint }}</span>
-            </label>
-            <div class="row"><button class="btn sm primary" :disabled="!conns?.may || !!p.unavailable" @click="connectKey(p)">连接{{ p.label }}</button></div>
-          </template>
-        </template>
-        <div v-else class="features">
-          <div v-for="f in connOf(p.id)?.features ?? p.features" :key="f.id" class="row wrap feature">
-            <div class="stack tight">
-              <span>{{ f.label }}</span>
-              <span class="muted small">{{ f.description }}</span>
-              <span v-if="!f.on && lackingOf(p, f.id)" class="warn-text small">omem 的应用还没开通这项要用的权限（{{ lackingOf(p, f.id)!.join("、") }}），请 omem 的主人开通</span>
-            </div>
-            <span class="spacer" />
-            <template v-if="f.on && f.id !== 'offline'">
-              <span v-if="f.paused" class="badge">已在 omem 里关掉</span>
-              <UiCheckbox :model-value="!f.paused" switch size="sm" :aria-label="`omem 使用${f.label}`" @change="(v) => useFeature(p.id, f, v)" />
+      <div class="layout">
+        <PageNav v-if="groups.length" :groups="groups" :active="reading" @jump="jump" />
+        <div ref="parts" class="content">
+          <div class="stack part" data-group="连接与 AI 账号">
+            <AgentAccounts>
+              <template #apps>
+                <h2 class="section-title">已连接的应用</h2>
+                <div v-if="askScopes" class="card pad stack warn-box">
+                  <strong>需要补一项飞书权限</strong>
+                  <p class="small">助手刚才以你的身份用飞书时缺少权限：<span class="mono">{{ askScopes }}</span>。授权后再让助手试一次。</p>
+                  <div class="row"><button class="btn sm primary" @click="connect('lark', [], askScopes)">去飞书授权</button></div>
+                </div>
+                <HelpText>连接后，助手和后台采集以你的身份读你在这个平台上能看到的内容；写入（文档、表格）不在你自己的文件里时先问你。令牌只存在运行 omem 的这台机器上。<template v-if="state.me?.role === 'owner'">你本人用 lark-cli 的登录读写飞书（设置 → 采集），不用在这里连接；可以连接的其他平台在 设置 → 采集 → 其他平台 里开放。</template></HelpText>
+                <div v-if="conns && !conns.may" class="card pad muted small">你的角色不能连接第三方平台，需要的话请 omem 的主人调整。</div>
+                <input v-if="offeredProviders.length > 6" v-model="connQuery" class="input" type="search" placeholder="搜平台" aria-label="搜可以连接的平台" />
+                <div v-for="p in shownProviders" :id="`provider-${p.id}`" :key="p.id" class="card pad stack prov" :class="{ open: provOpen(p.id) }">
+                  <div class="row wrap prov-head">
+                    <button type="button" class="prov-toggle" :aria-expanded="provOpen(p.id)" :aria-label="`${provOpen(p.id) ? '收起' : '展开'}${p.label}的权限`" @click="toggleProv(p.id)">
+                      <Icon name="right" :size="14" class="chev" />
+                      <strong>{{ p.label }}</strong>
+                    </button>
+                    <span v-if="!connOf(p.id)" class="badge">未连接</span>
+                    <span v-else-if="connOf(p.id)!.status !== 'active'" class="badge danger">需要重新授权</span>
+                    <span v-else class="badge ok">已连接</span>
+                    <span v-if="connOf(p.id)?.accountName" class="muted small acct" :title="connOf(p.id)!.accountName">{{ connOf(p.id)!.accountName }}</span>
+                    <span v-if="connOf(p.id)?.status === 'active' && !connOf(p.id)!.background" class="badge warn">只在你在线时可用</span>
+                    <span class="spacer" />
+                    <button v-if="connOf(p.id) && connOf(p.id)!.status !== 'active' && !p.credentials" class="btn sm primary" @click="connect(p.id, connOf(p.id)!.features.filter((f) => f.on).map((f) => f.id))">重新授权</button>
+                    <button v-if="connOf(p.id)" class="btn ghost sm danger" @click="disconnectProvider(connOf(p.id)!)">断开</button>
+                    <button v-else-if="!provOpen(p.id)" class="btn sm" :disabled="!conns?.may || !!p.unavailable" @click="connectFolded(p)">连接</button>
+                  </div>
+                  <button v-if="!provOpen(p.id)" type="button" class="lnk small muted prov-sum" @click="toggleProv(p.id)">{{ provSummary(p) }}</button>
+                  <p v-if="p.unavailable" class="small warn-text">暂时不能用：{{ p.unavailable }}</p>
+                  <p v-if="!provOpen(p.id) && connOf(p.id)?.lastError" class="small warn-text">{{ connOf(p.id)!.lastError }}</p>
+                  <template v-if="provOpen(p.id)">
+                  <template v-if="p.credentials">
+                    <p v-if="!connOf(p.id)" class="muted small">在{{ p.label }}里生成一个 key 填在这里，omem 先用它试一次再保存。<a v-if="p.docs" :href="p.docs" target="_blank" rel="noopener noreferrer">怎么生成</a></p>
+                    <template v-if="!connOf(p.id) || connOf(p.id)!.status !== 'active'">
+                      <label v-for="f in p.credentials" :key="f.key" class="field">
+                        <span>{{ f.label }}<span v-if="f.optional" class="muted">（可不填）</span></span>
+                        <input v-model="keyDraft[p.id][f.key]" class="input" :type="f.secret ? 'password' : 'text'" autocomplete="off" />
+                        <span v-if="f.hint" class="hint">{{ f.hint }}</span>
+                      </label>
+                      <div class="row"><button class="btn sm primary" :disabled="!conns?.may || !!p.unavailable" @click="connectKey(p)">连接{{ p.label }}</button></div>
+                    </template>
+                  </template>
+                  <div v-else class="features">
+                    <div v-for="f in connOf(p.id)?.features ?? p.features" :key="f.id" class="row wrap feature">
+                      <div class="stack tight">
+                        <span>{{ f.label }}</span>
+                        <span class="muted small">{{ f.description }}</span>
+                        <span v-if="!f.on && lackingOf(p, f.id)" class="warn-text small">omem 的应用还没开通这项要用的权限（{{ lackingOf(p, f.id)!.join("、") }}），请 omem 的主人开通</span>
+                      </div>
+                      <span class="spacer" />
+                      <template v-if="f.on && f.id !== 'offline'">
+                        <span v-if="f.paused" class="badge">已在 omem 里关掉</span>
+                        <UiCheckbox :model-value="!f.paused" switch size="sm" :aria-label="`omem 使用${f.label}`" @change="(v) => useFeature(p.id, f, v)" />
+                      </template>
+                      <span v-else-if="f.on" class="badge accent">已打开</span>
+                      <span v-else-if="lackingOf(p, f.id)" class="badge">暂不可用</span>
+                      <UiCheckbox v-else v-model="picked[p.id]" :value="f.id" size="sm" :disabled="!conns?.may || !!p.unavailable" :aria-label="f.label" />
+                    </div>
+                    <!-- What is not granted yet is ticked and authorized in one go, connected or not: one trip to the platform. -->
+                    <div v-if="pendingOf(p).length" class="row wrap">
+                      <button class="btn sm primary" :disabled="!conns?.may || !!p.unavailable || !chosenOf(p).length" @click="connect(p.id, chosenOf(p))">{{ connOf(p.id) ? `授权选中的 ${chosenOf(p).length} 项` : `连接${p.label}` }}</button>
+                      <button v-if="pendingOf(p).length > 1" class="btn ghost sm" :disabled="!conns?.may || !!p.unavailable" @click="pickAll(p)">{{ chosenOf(p).length === pendingOf(p).length ? "全不选" : "全选" }}</button>
+                    </div>
+                  </div>
+                  <p v-if="p.id === 'lark' && connOf('lark')" class="small">授权以后，文档、日程和妙记默认自动采集到 omem，聊天默认不采集。采集哪些、谁能看到，在<router-link to="/account?section=mine">采集设置</router-link>里定。</p>
+                  <div v-if="connOf(p.id)?.sharing" class="stack tight capture">
+                    <strong class="small">共享给成员</strong>
+                    <p class="muted small">没连{{ p.label }}的成员可以用你的连接读稿子、发评论；{{ p.label }}里显示的是你的名字，评论末尾会注明是谁让发的，每次写都记审计。</p>
+                    <div class="row wrap feature">
+                      <UiSegmented :model-value="shareScopeOf(connOf(p.id)!)" size="sm" :aria-label="`${p.label}连接共享给谁`" :options="shareOptions(connOf(p.id)!)" @change="(v) => chooseShare(connOf(p.id)!, v as ShareScope)" />
+                      <ChipPicker v-if="shareScopeOf(connOf(p.id)!) === 'members' && sharePeople.length" :model-value="connOf(p.id)!.sharing!.members" :options="sharePeople" labels add-label="＋ 成员" @update:model-value="(m: string[]) => shareConn(connOf(p.id)!, m.length ? 'members' : 'self', m)" />
+                      <span v-if="sharePicking[p.id]" class="small muted">选了人才保存</span>
+                    </div>
+                  </div>
+                  <p v-if="!connOf(p.id) && sharedFrom(p.id)" class="muted small">{{ sharedFrom(p.id)!.ownerName }} 把{{ p.label }}连接共享给了你：你没连时助手用它读写，{{ p.label }}里显示的是对方的名字。</p>
+                  <p v-if="connOf(p.id) && !p.credentials" class="muted small">关掉的功能 omem 不再使用，{{ p.label }}那边的授权还在；要连授权一起撤销，在{{ p.label }}里取消对这个应用的授权。</p>
+                  <p v-if="connOf(p.id)?.lastError" class="small warn-text">{{ connOf(p.id)!.lastError }}</p>
+                  <div v-if="watchesOf(p.id).length" class="stack tight">
+                    <span class="small muted">定时同步（让助手“盯着”某个文件、页面或仓库后出现在这里）：</span>
+                    <div v-for="w in watchesOf(p.id)" :key="w.id" class="row wrap feature">
+                      <div class="stack tight">
+                        <span>{{ w.title || w.target }}</span>
+                        <span class="muted small">{{ w.kind }} {{ w.target }} → 空间 {{ w.spaceId }} · {{ w.lastRunAt ? `上次 ${fmtTime(w.lastRunAt)}` : "还没同步" }}</span>
+                        <span v-if="w.lastError" class="small warn-text">{{ w.lastError }}</span>
+                      </div>
+                      <span class="spacer" />
+                      <button class="btn ghost sm" @click="syncWatch(w)">立即同步</button>
+                      <button class="btn ghost sm danger" @click="dropWatch(w)">不再同步</button>
+                    </div>
+                  </div>
+                  </template>
+                </div>
+                <p v-if="conns && !shownProviders.length && state.me?.role !== 'owner'" class="muted small">omem 还没有可以连接的平台。</p>
+                <ModuleSlot place="account" />
+              </template>
+            </AgentAccounts>
+            <MyCloudLevels />
+          </div>
+          <div class="stack part" data-group="我的助手">
+            <AssistantsSettings v-if="moduleOn('lark')" own />
+            <MyAssistant />
+            <AnswerPreference />
+            <MyMentions />
+            <template v-if="sessionOthers">
+              <h2 class="section-title">别人补充我的会话</h2>
+              <div class="card pad row wrap feature">
+                <div class="stack tight">
+                  <span>我交代的事还在做，别人在同一个会话里 @ 机器人时</span>
+                  <span class="muted small">{{ sessionOthers.others ? OTHERS_HINT[sessionOthers.others] : `空间没设时按实例设置处理（${othersLabel(sessionOthers.defaultOthers)}）。` }}只有我能看的内容不会对别人说。</span>
+                </div>
+                <span class="spacer" />
+                <UiSelect :model-value="sessionOthers.others ?? ''" size="sm" aria-label="别人补充我的会话时" width="200px" :options="othersOptions" @change="(v) => setOthers(v as string)" />
+              </div>
             </template>
-            <span v-else-if="f.on" class="badge accent">已打开</span>
-            <span v-else-if="lackingOf(p, f.id)" class="badge">暂不可用</span>
-            <UiCheckbox v-else v-model="picked[p.id]" :value="f.id" size="sm" :disabled="!conns?.may || !!p.unavailable" :aria-label="f.label" />
+            <MyDecisionPlan v-if="planEditor" />
+            <!-- Where one's own notifications go (the owner sets theirs under 设置 → 通知与打扰). -->
+            <NotifyOutlets v-if="state.me && state.me.role !== 'owner'" />
           </div>
-          <!-- What is not granted yet is ticked and authorized in one go, connected or not: one trip to the platform. -->
-          <div v-if="pendingOf(p).length" class="row wrap">
-            <button class="btn sm primary" :disabled="!conns?.may || !!p.unavailable || !chosenOf(p).length" @click="connect(p.id, chosenOf(p))">{{ connOf(p.id) ? `授权选中的 ${chosenOf(p).length} 项` : `连接${p.label}` }}</button>
-            <button v-if="pendingOf(p).length > 1" class="btn ghost sm" :disabled="!conns?.may || !!p.unavailable" @click="pickAll(p)">{{ chosenOf(p).length === pendingOf(p).length ? "全不选" : "全选" }}</button>
-          </div>
-        </div>
-        <p v-if="p.id === 'lark' && connOf('lark')" class="small">授权以后，文档、日程和妙记默认自动收进 omem，聊天默认不收。收什么、给谁看，在<router-link to="/account?section=mine">我的资料</router-link>里定。</p>
-        <div v-if="connOf(p.id)?.sharing" class="stack tight capture">
-          <strong class="small">共享给成员</strong>
-          <p class="muted small">没连{{ p.label }}的成员可以用你的连接读稿子、发评论；{{ p.label }}里显示的是你的名字，评论末尾会注明是谁让发的，每次写都记审计。</p>
-          <div class="row wrap feature">
-            <UiSegmented :model-value="shareScopeOf(connOf(p.id)!)" size="sm" :aria-label="`${p.label}连接共享给谁`" :options="shareOptions(connOf(p.id)!)" @change="(v) => chooseShare(connOf(p.id)!, v as ShareScope)" />
-            <ChipPicker v-if="shareScopeOf(connOf(p.id)!) === 'members' && sharePeople.length" :model-value="connOf(p.id)!.sharing!.members" :options="sharePeople" labels add-label="＋ 成员" @update:model-value="(m: string[]) => shareConn(connOf(p.id)!, m.length ? 'members' : 'self', m)" />
-            <span v-if="sharePicking[p.id]" class="small muted">选了人才保存</span>
-          </div>
-        </div>
-        <p v-if="!connOf(p.id) && sharedFrom(p.id)" class="muted small">{{ sharedFrom(p.id)!.ownerName }} 把{{ p.label }}连接共享给了你：你没连时助手用它读写，{{ p.label }}里显示的是对方的名字。</p>
-        <p v-if="connOf(p.id) && !p.credentials" class="muted small">关掉的功能 omem 不再使用，{{ p.label }}那边的授权还在；要连授权一起撤销，在{{ p.label }}里取消对这个应用的授权。</p>
-        <p v-if="connOf(p.id)?.lastError" class="small warn-text">{{ connOf(p.id)!.lastError }}</p>
-        <div v-if="watchesOf(p.id).length" class="stack tight">
-          <span class="small muted">定时同步（让助手“盯着”某个文件、页面或仓库后出现在这里）：</span>
-          <div v-for="w in watchesOf(p.id)" :key="w.id" class="row wrap feature">
-            <div class="stack tight">
-              <span>{{ w.title || w.target }}</span>
-              <span class="muted small">{{ w.kind }} {{ w.target }} → 空间 {{ w.spaceId }} · {{ w.lastRunAt ? `上次 ${fmtTime(w.lastRunAt)}` : "还没同步" }}</span>
-              <span v-if="w.lastError" class="small warn-text">{{ w.lastError }}</span>
-            </div>
-            <span class="spacer" />
-            <button class="btn ghost sm" @click="syncWatch(w)">立即同步</button>
-            <button class="btn ghost sm danger" @click="dropWatch(w)">不再同步</button>
-          </div>
-        </div>
-        </template>
-      </div>
-      <p v-if="conns && !shownProviders.length && state.me?.role !== 'owner'" class="muted small">omem 还没有可以连接的平台。</p>
-      <ModuleSlot place="account" />
-
-      <SharedQueries v-if="moduleOn('queries')" />
-      <AgentAccounts />
-      <MyCloudLevels />
-
-      <MyAssistant />
-
-      <MyMentions />
-
-      <FlowConsents v-if="moduleOn('flows')" />
-
-      <MyDecisionPlan v-if="planEditor" />
-
-      <AnswerPreference />
-
-      <template v-if="sessionOthers">
-        <h2 class="section-title">别人补充我的会话</h2>
-        <div class="card pad row wrap feature">
-          <div class="stack tight">
-            <span>我交代的事还在做，别人在同一个会话里 @ 机器人时</span>
-            <span class="muted small">{{ sessionOthers.others ? OTHERS_HINT[sessionOthers.others] : `空间没设时按实例设置处理（${othersLabel(sessionOthers.defaultOthers)}）。` }}只有我能看的内容不会对别人说。</span>
-          </div>
-          <span class="spacer" />
-          <UiSelect :model-value="sessionOthers.others ?? ''" size="sm" aria-label="别人补充我的会话时" :options="othersOptions" @change="(v) => setOthers(v as string)" />
-        </div>
-      </template>
-
-      <!-- Where one's own notifications go (the owner sets theirs under 设置 → 通知与打扰). -->
-      <NotifyOutlets v-if="state.me && state.me.role !== 'owner'" />
-
-      <RunAsConsents />
-
-      <!-- 插件上报 (docs/v2/kernel/plugin-telemetry.md): which plugins the owner lets receive this member's runs. -->
-      <template v-if="telemetry.length">
-        <h2 class="section-title">这些插件会收到你的运行数据</h2>
-        <div class="card pad stack tight">
-          <div v-for="t in telemetry" :key="t.name" class="row wrap tele-row">
-            <strong>{{ t.name }}</strong>
-            <span class="badge" :class="{ warn: t.level === 'content' }">{{ LEVEL_NAME[t.level] }}</span>
-            <span class="muted small">{{ t.level === "content" ? `含会话内容：${contents(t.content)}` : LEVEL_HINT[t.level] }}</span>
-          </div>
-          <span class="muted small">{{ state.me?.ownerName ?? "主人" }}打开了这些插件的上报，你在 omem 里的运行（用时、模型、错误{{ telemetry.some((t) => t.level !== "metrics") ? "、标题" : "" }}）会交给它们发到外部系统。有疑问找{{ state.me?.ownerName ?? "主人" }}。</span>
-        </div>
-      </template>
-
-      <h2 class="section-title">登录的设备</h2>
-      <div v-if="!acc.sessions.length" class="card pad muted small">{{ acc.via === "local" ? "你在运行 omem 的这台机器上，不用登录。" : "没有登录的设备。" }}</div>
-      <div v-else class="list">
-        <div v-for="s in acc.sessions" :key="s.id" class="card pad row wrap">
-          <div class="stack tight">
-            <strong>{{ device(s.userAgent) }}<span v-if="s.current" class="badge">这台</span></strong>
-            <span class="muted small">{{ viaLabel(s.via) }}登录 · {{ fmtTime(s.createdAt) }} · 最近 {{ fmtTime(s.lastSeenAt) }}{{ s.ip ? ` · ${s.ip}` : "" }}</span>
-          </div>
-          <span class="spacer" />
-          <button class="btn ghost sm" @click="signOut(s)">{{ s.current ? "退出登录" : "让它退出" }}</button>
-        </div>
-      </div>
-      <h2 class="section-title">命令行与 MCP</h2>
-      <div class="card pad stack tight">
-        <span class="small">在自己的电脑上用 omem 的工具（Claude Code、Codex 等通过 MCP，或终端里的 omem tool）：</span>
-        <code class="mono small cmd">omem login {{ origin }}</code>
-        <span class="muted small">浏览器里确认后，那台电脑拿到一个只属于你的令牌，之后 <span class="mono">omem mcp --url {{ origin }}</span> 就以你的身份、在你能看的空间里用工具。也可以用 <span class="mono">OMEM_AUTH_CMD</span> 给一条输出凭据的命令。</span>
-      </div>
-      <div v-if="tokens?.length" class="list">
-        <div v-for="t in tokens" :key="t.id" class="card pad row wrap">
-          <div class="stack tight">
-            <strong>{{ t.client || t.label || "API 令牌" }}</strong>
-            <span class="muted small">{{ fmtTime(t.createdAt) }} 发出 · {{ t.lastUsedAt ? `最近使用 ${fmtTime(t.lastUsedAt)}` : "还没用过" }}</span>
-          </div>
-          <span class="spacer" />
-          <button class="btn ghost sm" @click="revokeToken(t)">撤销</button>
-        </div>
-      </div>
-      <template v-if="managed.length">
-        <h2 class="section-title">我管理的空间</h2>
-        <div v-for="sp in managed" :key="sp.id" class="card pad stack">
-          <div class="row wrap">
-            <strong>{{ sp.name }}</strong>
-            <router-link v-if="moduleOn('tracking')" :to="`/tracking/${encodeURIComponent(sp.id)}`" class="small">团队跟踪</router-link>
-            <span class="spacer" />
-            <UiCheckbox v-if="moduleOn('lark')" :model-value="!!sp.settings?.larkAccess" size="sm" @change="(v) => setLarkAccess(sp.id, v)">飞书文档按各人的飞书权限显示</UiCheckbox>
-          </div>
-          <div class="row wrap feature">
-            <div class="stack tight grow">
-              <span>别人补充进行中的会话</span>
-              <span class="muted small">只影响在这个空间发起、且发起人没有另选一档的会话。</span>
-            </div>
-            <UiSelect :model-value="sp.settings.sessionOthers ?? ''" size="sm" :aria-label="`${sp.name}的会话补充方式`"
-              :disabled="savingOthers.has(sp.id)" :options="spaceOthersOptions" @change="v => setSpaceOthers(sp.id, v)" />
-          </div>
-          <div v-for="m in members[sp.id] ?? []" :key="m.id" class="row wrap member">
-            <span>{{ m.name }} <span class="muted small mono">{{ m.id }}</span></span>
-            <span class="spacer" />
-            <span v-if="m.id === acc.user.id" class="badge">{{ spaceRoles.find((r) => r.id === m.spaceRole)?.name ?? m.spaceRole }}（你）</span>
-            <template v-else>
-              <UiSelect :model-value="m.spaceRole" size="sm" width="110px" :aria-label="`${m.name}的角色`" :options="spaceRoles.map((r) => ({ value: r.id, label: r.name }))" @change="(v) => setMember(sp.id, m.id, v)" />
-              <button class="btn ghost sm danger" @click="setMember(sp.id, m.id, null)">移出</button>
+          <div class="stack part" data-group="我同意过的">
+            <FlowConsents v-if="moduleOn('flows')" />
+            <RunAsConsents />
+            <!-- 插件上报 (docs/v2/kernel/plugin-telemetry.md): which plugins the owner lets receive this member's runs. -->
+            <template v-if="telemetry.length">
+              <h2 class="section-title" data-nav="插件上报">这些插件会收到你的运行数据</h2>
+              <div class="card pad stack tight">
+                <div v-for="t in telemetry" :key="t.name" class="row wrap tele-row">
+                  <strong>{{ t.name }}</strong>
+                  <span class="badge" :class="{ warn: t.level === 'content' }">{{ LEVEL_NAME[t.level] }}</span>
+                  <span class="muted small">{{ t.level === "content" ? `含会话内容：${contents(t.content)}` : LEVEL_HINT[t.level] }}</span>
+                </div>
+                <span class="muted small">{{ state.me?.ownerName ?? "主人" }}打开了这些插件的上报，你在 omem 里的运行（用时、模型、错误{{ telemetry.some((t) => t.level !== "metrics") ? "、标题" : "" }}）会交给它们发到外部系统。有疑问找{{ state.me?.ownerName ?? "主人" }}。</span>
+              </div>
             </template>
           </div>
-          <div v-if="addForm[sp.id]" class="row wrap">
-            <input v-model="addForm[sp.id].user" class="input" placeholder="对方的用户 id（他的账号页能看到）" />
-            <UiSelect v-model="addForm[sp.id].role" size="sm" width="110px" aria-label="空间角色" :options="spaceRoles.map((r) => ({ value: r.id, label: r.name }))" />
-            <button class="btn sm" :disabled="!addForm[sp.id].user.trim()" @click="setMember(sp.id, addForm[sp.id].user.trim(), addForm[sp.id].role)">加入</button>
+          <div class="stack part" data-group="登录与设备">
+            <h2 class="section-title">登录方式</h2>
+            <div class="list">
+              <div v-for="p in loginProviders" :key="p.id" class="card pad row wrap">
+                <strong>{{ p.label }}</strong>
+                <span v-if="p.primary" class="badge accent">主要登录方</span>
+                <span class="spacer" />
+                <template v-if="bound(p)">
+                  <span v-for="i in logins.filter((x) => x.provider === p.label)" :key="i.externalId" class="row tight-row">
+                    <span class="muted small">{{ i.display || i.externalId }}</span>
+                    <button v-if="!p.primary || acc.user.role === 'owner'" class="btn ghost sm danger" @click="unbind(i)">解绑</button>
+                  </span>
+                </template>
+                <button v-else class="btn sm" :disabled="!!p.unavailable" :title="p.unavailable ?? ''" @click="bind(p)">绑定</button>
+              </div>
+              <p v-if="!loginProviders.length" class="muted small">还没有打开任何登录方式。</p>
+            </div>
+            <p v-if="aliases.length" class="muted small aliases"><span>渠道里的身份（机器人靠它认出你）：</span><span v-for="a in aliases" :key="`${a.provider}:${a.externalId}`" class="alias">{{ a.provider }} <MonoLine :text="a.externalId" copy /></span></p>
+            <h2 class="section-title">登录的设备</h2>
+            <div v-if="!acc.sessions.length" class="card pad muted small">{{ acc.via === "local" ? "你在运行 omem 的这台机器上，不用登录。" : "没有登录的设备。" }}</div>
+            <div v-else class="list">
+              <div v-for="s in acc.sessions" :key="s.id" class="card pad row wrap">
+                <div class="stack tight">
+                  <strong>{{ device(s.userAgent) }}<span v-if="s.current" class="badge">这台</span></strong>
+                  <span class="muted small">{{ viaLabel(s.via) }}登录 · {{ fmtTime(s.createdAt) }} · 最近 {{ fmtTime(s.lastSeenAt) }}{{ s.ip ? ` · ${s.ip}` : "" }}</span>
+                </div>
+                <span class="spacer" />
+                <button class="btn ghost sm" @click="signOut(s)">{{ s.current ? "退出登录" : "让它退出" }}</button>
+              </div>
+            </div>
+            <h2 class="section-title">命令行与 MCP</h2>
+            <div class="card pad stack tight">
+              <span class="small">在自己的电脑上用 omem 的工具（Claude Code、Codex 等通过 MCP，或终端里的 omem tool）：</span>
+              <code class="mono small cmd">omem login {{ origin }}</code>
+              <span class="muted small">浏览器里确认后，那台电脑拿到一个只属于你的令牌，之后 <span class="mono">omem mcp --url {{ origin }}</span> 就以你的身份、在你能看的空间里用工具。也可以用 <span class="mono">OMEM_AUTH_CMD</span> 给一条输出凭据的命令。</span>
+            </div>
+            <div v-if="tokens?.length" class="list">
+              <div v-for="t in tokens" :key="t.id" class="card pad row wrap">
+                <div class="stack tight">
+                  <strong>{{ t.client || t.label || "API 令牌" }}</strong>
+                  <span class="muted small">{{ fmtTime(t.createdAt) }} 发出 · {{ t.lastUsedAt ? `最近使用 ${fmtTime(t.lastUsedAt)}` : "还没用过" }}</span>
+                </div>
+                <span class="spacer" />
+                <button class="btn ghost sm" @click="revokeToken(t)">撤销</button>
+              </div>
+            </div>
+          </div>
+          <div class="stack part" data-group="空间与分享">
+            <template v-if="managed.length">
+              <h2 class="section-title">我管理的空间</h2>
+              <div v-for="sp in managed" :key="sp.id" class="card pad stack">
+                <div class="row wrap">
+                  <strong>{{ sp.name }}</strong>
+                  <router-link v-if="moduleOn('tracking')" :to="`/tracking/${encodeURIComponent(sp.id)}`" class="small">团队跟踪</router-link>
+                  <span class="spacer" />
+                  <UiCheckbox v-if="moduleOn('lark')" :model-value="!!sp.settings?.larkAccess" size="sm" @change="(v) => setLarkAccess(sp.id, v)">飞书文档按各人的飞书权限显示</UiCheckbox>
+                </div>
+                <div class="row wrap feature">
+                  <div class="stack tight grow">
+                    <span>别人补充进行中的会话</span>
+                    <span class="muted small">只影响在这个空间发起、且发起人没有另选一档的会话。</span>
+                  </div>
+                  <UiSelect :model-value="sp.settings.sessionOthers ?? ''" size="sm" :aria-label="`${sp.name}的会话补充方式`"
+                    :disabled="savingOthers.has(sp.id)" :options="spaceOthersOptions" @change="v => setSpaceOthers(sp.id, v)" />
+                </div>
+                <div v-for="m in members[sp.id] ?? []" :key="m.id" class="row wrap member">
+                  <span>{{ m.name }} <span class="muted small mono">{{ m.id }}</span></span>
+                  <span class="spacer" />
+                  <span v-if="m.id === acc.user.id" class="badge">{{ spaceRoles.find((r) => r.id === m.spaceRole)?.name ?? m.spaceRole }}（你）</span>
+                  <template v-else>
+                    <UiSelect :model-value="m.spaceRole" size="sm" width="110px" :aria-label="`${m.name}的角色`" :options="spaceRoles.map((r) => ({ value: r.id, label: r.name }))" @change="(v) => setMember(sp.id, m.id, v)" />
+                    <button class="btn ghost sm danger" @click="setMember(sp.id, m.id, null)">移出</button>
+                  </template>
+                </div>
+                <div v-if="addForm[sp.id]" class="row wrap">
+                  <input v-model="addForm[sp.id].user" class="input" placeholder="对方的用户 id（他的账号页能看到）" />
+                  <UiSelect v-model="addForm[sp.id].role" size="sm" width="110px" aria-label="空间角色" :options="spaceRoles.map((r) => ({ value: r.id, label: r.name }))" />
+                  <button class="btn sm" :disabled="!addForm[sp.id].user.trim()" @click="setMember(sp.id, addForm[sp.id].user.trim(), addForm[sp.id].role)">加入</button>
+                </div>
+              </div>
+            </template>
+            <SharedQueries v-if="moduleOn('queries')" />
+            <ReceptionLink v-if="moduleOn('lark') && hasCap('lark.reception')" />
           </div>
         </div>
-      </template>
+      </div>
       <p v-if="acc.user.role === 'owner'" class="muted small">管理其他人：<router-link to="/settings?tab=members">设置 → 成员</router-link></p>
     </template>
   </div>
 </template>
 
 <style scoped>
-.account { max-width: 760px; }
+.account { max-width: 968px; }
 .account.wide { max-width: 960px; }
+/* The map beside the parts, as on the data page; a row of chips at the top when narrow. */
+.layout { display: grid; grid-template-columns: 152px minmax(0, 1fr); gap: 40px; align-items: start; min-width: 0; margin-top: 8px; }
+.content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; min-width: 0; }
+.part { gap: 12px; }
+.part:empty { display: none; }
+.part + .part { padding-top: 28px; border-top: 1px solid var(--line); }
+/* Every part's title reads as a title here: the parts are spread over a long page. */
+.content :deep(.section-title) { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: 0; color: var(--ink); scroll-margin-top: 16px; }
+.part > :deep(.section-title:not(:first-child)), .part > :deep(section:not(.card, :first-child)), .part > :deep(.row:has(> .section-title):not(:first-child)) { margin-top: 16px; }
+@media (max-width: 860px) {
+  .layout { display: block; }
+  .content :deep(.section-title) { scroll-margin-top: 104px; }
+}
 .wide > .page-head { margin-bottom: 0; }
 .head-text { flex: 1 1 220px; min-width: 0; }
 .aliases { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
@@ -676,9 +699,17 @@ onMounted(() => Promise.all([load(), loadManaged(), loadConnections(), loadToken
   display: grid;
   gap: 6px;
 }
-.feature {
+.card.feature {
+  border: 1px solid var(--line);
+  padding: 14px 18px;
+}
+.features .feature,
+.capture .feature,
+.stack.tight > .feature {
   border-top: 1px solid var(--line);
   padding-top: 6px;
+}
+.feature {
   gap: 8px;
   min-width: 0;
 }

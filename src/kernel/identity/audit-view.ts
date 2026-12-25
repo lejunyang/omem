@@ -95,7 +95,7 @@ const LABELS: Record<string, string> = {
   "erasure.history": "从版本历史里清掉", "erasure.history-restored": "恢复清理前的版本历史",
   "figma.canvas.draw": "在 Figma 画布上画", "figma.canvas.annotate": "在 Figma 画布上标注", "flow.checks": "保存流程的检查", "flow.gate-override": "检查没过，仍然通过", "object.create": "在平台上建单", "request.accept": "接下一个需求",
   "lark.chat-create": "建群", "lark.chat-manage": "管理群", "lark.guest-answer": "回答了访客", "lark.invite-own-bot": "把自己的机器人拉进群", "lark.member-added": "新人进群", "lark.recall": "撤回消息", "lark.run-as.write": "以成员的身份写飞书",
-  "lark.reception.created": "建了接待群", "lark.reception.link": "接待链接的开关", "lark.reception.share-failed": "接待群没能分享出去",
+  "lark.reception.created": "建了接待群", "lark.reception.link": "接待链接的开关", "lark.reception.named": "接待群按事情改了名", "lark.reception.share-failed": "接待群没能分享出去",
   "line.ask": "在群里问进度的开关", "line.breakdown": "把工作线拆成事项", "line.fold": "工作线并回事项", "line.milestone": "工作线的节点", "line.owner": "换工作线的主人", "line.steward": "工作线的代理负责人", "line.unfold": "撤销并回，恢复工作线", "line.upgrade": "事项升成工作线",
   "line-routine.on": "打开工作线的例行推进", "line-routine.off": "关掉工作线的例行推进", "member-assist.self": "成员改自己的推进设置", "member-progress.ask": "向成员问进度", "team-line.ask": "为团队工作线问成员",
   "memory.asks": "改记忆能回答的问题", "wiki.asks": "改页面能回答的问题", "wiki.outline": "改 Wiki 的栏目", "range.private": "范围改成仅私下", "range.mine": "范围改成跟着我",

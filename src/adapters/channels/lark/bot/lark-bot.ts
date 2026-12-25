@@ -33,7 +33,7 @@ import { closeStaleBubbles, finishCot } from "../cards/lark-cot.ts";
 import { showThinking, watchAgentBubbles } from "../cards/lark-agent-cot.ts";
 import { watchWorkProgress } from "../cards/lark-work-progress.ts";
 import { handleCardAction } from "./lark-actions.ts";
-import { larkBotInfo, larkOwnerOpenId, onLarkSent, openLarkTopic, postedByOmem, reactLark, sendLark, setLarkBotClient, unreactLark } from "../messages/lark-send.ts";
+import { buildCard, larkBotInfo, larkOwnerOpenId, larkPrivateChat, onLarkSent, openLarkTopic, postedByOmem, reactLark, sendLark, setLarkBotClient, setMentionResolver, setReplyFallback, unreactLark, updateLarkCard } from "../messages/lark-send.ts";
 import {
   bindAnswerer, botChannel, botRoster, chatContext, contextLines, keepsRecords, larkUser, learnPeerIds, personSpoke, registerRelay, relayMentions, renderBotMentions,
   answerTopic, bindTopicRoot, rosterNote, topicIsolated, topicKeepsToItself, type BotRef,
@@ -49,10 +49,10 @@ import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { onLarkReaction, recordLarkSent } from "../cards/lark-feedback.ts";
 import { DOC_EVENTS, onDocEvent } from "../docs/lark-doc-events.ts";
 import { realMentions } from "../identity/lark-people.ts";
-import { buildCard, larkPrivateChat, setMentionResolver, setReplyFallback, updateLarkCard } from "../messages/lark-send.ts";
+import { heardInReception } from "./reception-name.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import {
-  QUIET_EVENTS, sdkLogger, postBotAnswer, transferTurnCard, answerNote, type Inbound, CONTENT_ONLY_TYPES, describeLarkContent, attachmentNote, attachmentRequests, type AttachmentRequest, rememberBotAnswer, LATE_DELIVERY_MS,
+  QUIET_EVENTS, sdkLogger, postBotAnswer, transferTurnCard, answerNote, type Inbound, CONTENT_ONLY_TYPES, describeLarkContent, attachmentNote, attachmentRequests, type AttachmentRequest, rememberBotAnswer, noteLateDelivery,
   firstDelivery, goneReplyPlace, kv, releaseTopicRoot,
 } from "./messages.ts";
 import { larkNotificationOutlet } from "./notifications.ts";
@@ -100,6 +100,7 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
     "im.message.receive_v1": handlers.message,
     "im.message.recalled_v1": handlers.recalled,
     "card.action.trigger": handlers.cardAction,
+    "url.preview.get": async (d: Record<string, unknown>) => (await import("../http/reception.ts")).receptionPreview(app, d),
     // Reactions on what the bots sent (lark-feedback.ts); the app must subscribe to both (lark-setup.ts does).
     "im.message.reaction.created_v1": (d: unknown) => handlers.reaction(d, "created"),
     "im.message.reaction.deleted_v1": (d: unknown) => handlers.reaction(d, "deleted"),
@@ -742,8 +743,8 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     message: async (data: any) => {
       if (!data?.message?.message_id || recall.pending({ chatId: data.message.chat_id, messageId: data.message.message_id, tenantKey: data.tenant_key }) || !firstDelivery(app, data.message.message_id, delivered)) return {};
       // Feishu delivering late (a dropped connection, a backlog on its side) shows up only here.
-      const lateMs = Date.now() - Number(data.message.create_time);
-      if (lateMs > LATE_DELIVERY_MS) console.warn(`[omem] 飞书机器人 ${ref} 收到的消息晚了 ${Math.round(lateMs / 1000)} 秒（${data.message.message_id}）`);
+      noteLateDelivery(ref, data.message);
+      if (!extra) heardInReception(app, data);
       processing = withBot(ref, () => processEvent(data)).catch((e) => console.warn(`[omem] 飞书机器人 ${ref} 处理消息失败`, e));
       return {};
     },

@@ -252,7 +252,11 @@ export function attachmentRequests() {
 }
 
 /** A message event arriving this long after it was sent is logged (normally it takes a second or two). */
-export const LATE_DELIVERY_MS = 60_000;
+const LATE_DELIVERY_MS = 60_000;
+export function noteLateDelivery(ref: string, message: { message_id: string; create_time: string | number }) {
+  const lateMs = Date.now() - Number(message.create_time);
+  if (lateMs > LATE_DELIVERY_MS) console.warn(`[omem] 飞书机器人 ${ref} 收到的消息晚了 ${Math.round(lateMs / 1000)} 秒（${message.message_id}）`);
+}
 
 export function firstDelivery(app: App, messageId: string, channel = "lark-bot") {
   return run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values(?,?,'',?)", channel, messageId, new Date().toISOString()).changes > 0;
