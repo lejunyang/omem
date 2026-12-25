@@ -1,0 +1,30 @@
+import type { App } from "../../../core/app.ts";
+import { all } from "../../../core/db.ts";
+import { scopeFor } from "../../../core/users.ts";
+import { isHiddenPrivate } from "../../../kernel/identity/visibility/private.ts";
+import { classExclusion, closedClassRules } from "../../../kernel/modules/context-classes.ts";
+
+export type PageRef = { spaceId: string; slug: string };
+/** Names every repository's Wiki has: the same one elsewhere says nothing. */
+const COMMON = new Set(["index", "readme", "overview", "home", "summary", "intro"]);
+const SHOWN = 6;
+
+/**
+ * The page meant by a path that is not there. A link is written without its space and followed from another one,
+ * or the name is remembered and the folder is not: in two weeks half the paths not found named a page that way.
+ * `one` is the page it can only be: the only one of that name in the space or, where no space was named, the only
+ * one of that path the run may read. Otherwise `others` are those it may be.
+ */
+export function nearPages(app: App, userId: string, spaces: string[] | null | undefined, asked: PageRef & { /** The caller said which space. */ named: boolean }): { one?: PageRef; others: PageRef[] } {
+  const name = asked.slug.split("/").at(-1)!;
+  const readable = scopeFor(app, userId, spaces ?? null), closed = classExclusion(closedClassRules("pages"), { kind: "kind", slug: "slug" });
+  const rows = all<{ space_id: string; slug: string }>(app.db, `select space_id, slug from pages where (slug = ? or slug like ? escape '\\')
+    and (? is null or space_id in (select value from json_each(?))) ${closed ? `and ${closed.sql}` : ""} order by space_id, slug limit 200`,
+    asked.slug, `%/${name.replace(/[\\%_]/g, (c) => `\\${c}`)}`, readable && JSON.stringify(readable), readable && JSON.stringify(readable), ...(closed?.params ?? []))
+    .map((r) => ({ spaceId: r.space_id, slug: r.slug }))
+    .filter((r) => !(r.spaceId === asked.spaceId && r.slug === asked.slug) && !isHiddenPrivate(app, userId, "page", `${r.spaceId}/${r.slug}`));
+  const common = COMMON.has(name), there = rows.filter((r) => r.slug === asked.slug), here = common ? [] : rows.filter((r) => r.spaceId === asked.spaceId);
+  if (!asked.named && there.length === 1 && !COMMON.has(asked.slug)) return { one: there[0], others: [] };
+  if (here.length === 1 && (asked.named || !there.length)) return { one: here[0], others: [] };
+  return { others: [...there, ...here, ...(common ? [] : rows.filter((r) => !there.includes(r) && !here.includes(r)))].slice(0, SHOWN) };
+}

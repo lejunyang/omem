@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { z } from "zod";
-import { meant, settleArgs } from "../../../src/kernel/tools/tool-args.ts";
+import { meant, parseArgs, settleArgs } from "../../../src/kernel/tools/tool-args.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, toolContextForToken, type ToolContext } from "../../../src/agents/tools.ts";
 import { setLarkCliForTests } from "../../../src/adapters/channels/lark/lark-cli.ts";
@@ -11,6 +11,9 @@ import { HttpError } from "../../../src/core/util.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
+import { one } from "../../../src/core/db.ts";
 import { testApp } from "../../helpers.ts";
 
 function owner() {
@@ -69,10 +72,45 @@ describe("a tool's argument names", () => {
     const { ctx } = owner();
     const missing = await callTool(ctx, "read_conversation", {});
     expect(missing.text).toBe("参数错误：缺少必填参数 conversation");
-    const long = await callTool(ctx, "lark_write", { command: ["sheets", "+cells-set"], summary: "x".repeat(600), notes: "?" });
+    const long = await callTool(ctx, "lark_write", { command: ["sheets", "+cells-set"], summary: "x".repeat(900), notes: "?" });
     expect(long.isError).toBe(true);
     expect(long.text).toContain("summary 太长：最多 500 个字，请缩短后重交");
     expect(long.text).toContain("lark_write 没有参数 notes");
+  });
+
+  it("takes prose a little over its limit whole, and still holds short fields and long overruns to it", () => {
+    const schema = z.object({ note: z.string().trim().max(300), label: z.string().max(40).default("无"), points: z.array(z.object({ text: z.string().max(200) })).max(2).optional() });
+    const words = (n: number) => "字".repeat(n), ok = (args: unknown) => parseArgs(schema, args);
+    expect(ok({ note: ` ${words(303)} `, points: [{ text: "短的" }, { text: words(290) }] })).toMatchObject({ success: true, data: { note: words(303), label: "无", points: [{ text: "短的" }, { text: words(290) }] } });
+    // As it was asked for: the caller's own arguments stay as they came.
+    const args = { note: words(310) };
+    ok(args);
+    expect(args.note).toHaveLength(310);
+    for (const bad of [{ note: words(451) }, { note: words(303), label: words(41) }, { note: words(303), points: [{ text: "一" }, { text: "二" }, { text: "三" }] }, { note: words(303), points: "不是列表" }])
+      expect(ok(bad).success, JSON.stringify(bad).slice(0, 40)).toBe(false);
+  });
+
+  it("finds a material by name in every space the run may read, and never lists all their folders", async () => {
+    const { app, ctx } = owner();
+    for (const id of ["shop", "pay"]) createSpace(app, { id, name: id === "shop" ? "示例商城" : "示例支付", kind: "project" });
+    const refund = upsertSource(app, { spaceId: "pay", kind: "doc", uri: "docs/refund", title: "退款说明", text: "先审批再退款。" }).id;
+    upsertSource(app, { spaceId: "shop", kind: "doc", uri: "docs/refund-page", title: "退款页面", text: "退款按钮。" });
+    const all = await callTool(ctx, "list_sources", { space: "*", query: "退款" });
+    expect(all.text).toContain("共 2 个材料");
+    expect(all.text).toContain(`- ${refund} pay：docs/refund`);
+    expect((await callTool({ ...ctx, spaces: ["personal", "shop"] }, "list_sources", { space: "*", query: "退款" })).text).toContain("共 1 个材料");
+    expect(await callTool(ctx, "list_sources", { space: "*" })).toMatchObject({ isError: true, text: expect.stringContaining("目录按空间看") });
+    // An id says itself where it is.
+    expect((await callTool(ctx, "read_source", { space: "*", source: refund })).text).toContain("先审批再退款。");
+  });
+
+  it("keeps a note whose change mark does not apply, and says the mark was left out", async () => {
+    const { app, ctx } = owner();
+    const item = upsertItem(app, undefined, { title: "退款改造" });
+    const said = await callTool({ ...ctx, runId: createRun(app, { kind: "heartbeat", title: "巡检", userId: "owner" }).id }, "upsert_item", { id: item.id, note: "接口已经联调完", change_type: "decision" });
+    expect(said).toMatchObject({ isError: false, text: expect.stringContaining("change_type 没有记") });
+    expect(one(app.db, "select text from item_events where item_id = ? and text = '接口已经联调完'", item.id)).toBeTruthy();
+    expect(one(app.db, "select 1 from item_changes where item_id = ?", item.id)).toBeUndefined();
   });
 
   it("runs with a stray name it cannot place, and says it was left out", async () => {

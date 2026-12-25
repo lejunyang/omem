@@ -24,7 +24,7 @@ import { toolList, contextToolNames, toolSchemas, alwaysApprove } from "../kerne
 import type { ImageToolOutput } from "../kernel/tools/mcp-server.ts";
 import { isTaped, recordTool, LIVE_TOOLS } from "../loops/improve/evals/tape.ts";
 import { tools, type Tool } from "../kernel/tools/registry.ts";
-import { issuesText, meant, settleArgs, argNamesText, renamedText } from "../kernel/tools/tool-args.ts";
+import { issuesText, meant, parseArgs, settleArgs, argNamesText, renamedText } from "../kernel/tools/tool-args.ts";
 import { plainAgentMarkupDeep } from "../kernel/base/agent-markup.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
 import { memberToolAccess, toolCapability } from "../kernel/identity/tools.ts";
@@ -273,7 +273,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   const settled = settleArgs(tool, args, LIVE_TOOLS.has(name)), names = settled.left;
   args = settled.args as typeof args;
   if (names && Object.keys(names.guesses).length) return { text: `参数错误：${argNamesText(name, names)}`, isError: true };
-  const parsed = tool.schema.safeParse(args ?? {});
+  const parsed = parseArgs(tool.schema, args ?? {});
   // Of a tool listed without the full shape of its arguments (Tool.brief): where the shape is.
   const shape = !parsed.success && parsed.error.issues.some((i) => tool.brief?.[String(i.path[0])]) ? `。每种怎么写见 omem_help("${name}")` : "";
   if (!parsed.success) return { text: `参数错误：${issuesText(parsed.error.issues)}${names ? `；${argNamesText(name, names)}` : ""}${shape}`, isError: true };

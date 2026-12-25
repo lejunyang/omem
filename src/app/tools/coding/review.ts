@@ -164,12 +164,13 @@ export function registerCodeReviewTools() {
       if (a.decisions?.length) {
         const { workRootOf } = await import("../../../loops/coding/tasks/code-tasks.ts");
         design = (await import("../../../loops/designs/store.ts")).designForWork(ctx.app, workRootOf(ctx.app, r.id));
-        if (!design || design.origin === "derived") throw new HttpError(400, "这次评审没有对照方案，decisions 不用填");
-        const ids = new Set(design.body.decisions.map((x) => x.id));
-        const concerns = new Set([...(design.body.concerns ?? []), ...design.body.decisions.flatMap((x) => x.concerns ?? [])].map((c) => c.id));
-        const bad = a.decisions.filter((x) => !ids.has(x.id)).map((x) => x.id);
-        const badC = a.decisions.flatMap((x) => (x.concerns ?? []).filter((c) => !concerns.has(c.id)).map((c) => c.id));
-        if (bad.length || badC.length) throw new HttpError(400, `方案 ${design.id} 没有${bad.length ? `决定 ${bad.join("、")}` : ""}${bad.length && badC.length ? "，也没有" : ""}${badC.length ? `意见 ${badC.join("、")}` : ""}`);
+        // Nothing to hold them against: left out, the rulings stand.
+        if (design?.origin === "derived") design = null;
+        const ids = new Set(design?.body.decisions.map((x) => x.id));
+        const concerns = new Set([...(design?.body.concerns ?? []), ...(design?.body.decisions ?? []).flatMap((x) => x.concerns ?? [])].map((c) => c.id));
+        const bad = design ? a.decisions.filter((x) => !ids.has(x.id)).map((x) => x.id) : [];
+        const badC = design ? a.decisions.flatMap((x) => (x.concerns ?? []).filter((c) => !concerns.has(c.id)).map((c) => c.id)) : [];
+        if (design && (bad.length || badC.length)) throw new HttpError(400, `方案 ${design.id} 没有${bad.length ? `决定 ${bad.join("、")}` : ""}${bad.length && badC.length ? "，也没有" : ""}${badC.length ? `意见 ${badC.join("、")}` : ""}`);
       }
       const round = (r.input as { round?: number }).round ?? 1;
       const { applyRulings, reviewChecks } = await import("../../../loops/coding/review/review.ts");
@@ -221,7 +222,7 @@ export function registerCodeReviewTools() {
           for (const c of x.concerns ?? []) ds.setConcernState(ctx.app, design.id, c.id, { state: c.state, note: c.note, by: "review-lead" });
         }
       }
-      return `已记录第 ${round} 轮裁决（${a.verdict}，${a.rulings.length} 条）${a.decisions?.length ? `，方案 ${design!.id} 的 ${a.decisions.length} 个决定` : ""}。`;
+      return `已记录第 ${round} 轮裁决（${a.verdict}，${a.rulings.length} 条）${a.decisions?.length && design ? `，方案 ${design.id} 的 ${a.decisions.length} 个决定` : ""}。${a.decisions?.length && !design ? "这次评审没有对照方案，decisions 没有记。" : ""}`;
     },
   });
 }
