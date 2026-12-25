@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { detachHostsForShutdown, HostedChild, setHostGraceForTests, sweepAgentHosts, type HostRow } from "../../../src/kernel/agent/host/hosted.ts";
+import { connectHostSocket, detachHostsForShutdown, HostedChild, setHostGraceForTests, sweepAgentHosts, type HostRow } from "../../../src/kernel/agent/host/hosted.ts";
 import { runRole } from "../../../src/kernel/agent/run/runner.ts";
 import { __testHandlers, addRunEvent, createRun, flushRunText, getRun, setRunOutput, markRestarted } from "../../../src/kernel/agent/run/runs.ts";
 import "../../../src/kernel/agent/jobs.ts";
@@ -200,6 +200,32 @@ it("restores a key relay client's token and uses the host address after a restar
   expect(out.relay).toEqual({ status: 200, body: "relay-ok" });
   expect(out.pid).toBe(first.row.agent_pid);
   expect(out.prompts).toBe(1);
+});
+
+it("connects to the same host after the main thread misses the startup deadline", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "omem-host-late-"));
+  const socket = process.platform === "win32" ? `\\\\.\\pipe\\omem-host-late-${process.pid}-${Date.now()}` : join(dir, "late.sock");
+  const ready = join(dir, "ready");
+  // Start the connect before there is a listening socket. A separate process then opens it
+  // while this event loop is deliberately blocked, so delivery of the first error is late.
+  const connecting = connectHostSocket(socket, false, () => false, 30);
+  const child = spawn(process.execPath, ["-e", "const net=require('node:net'),fs=require('node:fs'); const s=net.createServer(c=>{c.end();s.close()}); s.listen(process.argv[1],()=>fs.writeFileSync(process.argv[2],'ready'));", socket, ready], { stdio: "ignore" });
+  try {
+    const until = performance.now() + 5_000;
+    const wait = new Int32Array(new SharedArrayBuffer(4));
+    while (!existsSync(ready) && performance.now() < until) Atomics.wait(wait, 0, 0, 10);
+    Atomics.wait(wait, 0, 0, 40);
+    expect(existsSync(ready)).toBe(true);
+    const connected = await connecting;
+    connected.destroy();
+    // An absent socket is still a finite failure; reattachment does not wait for a new host.
+    await expect(connectHostSocket(join(dir, "missing.sock"), false, () => false, 20)).rejects.toThrow("连不上 Agent 宿主");
+    await expect(connectHostSocket(join(dir, "missing.sock"), true, () => false, 20)).rejects.toThrow("连不上 Agent 宿主");
+  } finally {
+    child.kill();
+    await connecting.catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it("keeps what an agent said and how it exited for an omem that connects after it quit", async () => {

@@ -271,9 +271,9 @@ function codingIdle(app: App, rootId: string, recent: () => ReturnType<typeof bu
 }
 
 /**
- * Runs a restart cut off that still hold a kept session. Only markRestarted sets the marker, so the whole
- * table is read once per process, after each markRestarted and hourly (another process sharing the
- * library); between those, only the runs found still going are looked at again.
+ * Runs a restart cut off that still hold a kept session. Read the partial index of unconsumed
+ * restart markers once per process, after each markRestarted and hourly (another process sharing
+ * the library); between those, only the runs found still going are looked at again.
  */
 const restartedScan = new WeakMap<App, { at: number; marks: number; pending: Set<string> }>();
 const RESTARTED_RESCAN_MS = 60 * 60_000;

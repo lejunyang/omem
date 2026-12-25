@@ -265,4 +265,4 @@
 | `search.opening.first` / `later` | 8 / 3 | 新会话第一条消息、之后每条消息各最多几条；0 是不列 |
 | `search.uses` | 开 | 检索里“以往用过”这一路；关了照样记录 |
 
-测试：`test/context/search/vectors-pages.test.ts`、`search-uses.test.ts`、`opening.test.ts`，`test/kernel/agent/turn-about.test.ts`，`test/kernel/channels/said-before.test.ts`，`test/loops/rules/rule-problem.test.ts`，`test/kernel/db/search-uses-migration.test.ts`。
+测试：`test/context/search/vectors-pages.test.ts`、`search-uses.test.ts`、`opening.test.ts`，`test/kernel/agent/turn-about.test.ts`，`test/kernel/channels/said-before.test.ts`，`test/loops/rules/channel-context/rule-problem.test.ts`，`test/kernel/db/search-uses-migration.test.ts`。

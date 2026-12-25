@@ -24,7 +24,7 @@ import type { SearchResult } from "../search/search-log.ts";
 import { awaitsRewrite } from "../shared/erased.ts";
 import { isWikiKnowledgePage } from "./checks.ts";
 import { sectionRechecks } from "./outline/pages.ts";
-import { APPEND_ONLY, changedPages, listPages, organizeNeeds, staleDetail, type Page } from "./store.ts";
+import { APPEND_ONLY, changedPages, organizeNeeds, staleDetail, type Page } from "./store.ts";
 
 /** The periodic check waits for the changed original to settle. */
 export const SETTLE_MS = 30 * 60_000;
@@ -165,10 +165,13 @@ export function checkOnUse(app: App, page: Page) {
 }
 
 /** Queue the checks and the folder upkeep that are due, for every space with a wiki. Cheap to call often. */
-export function runWikiUpkeep(app: App, at = Date.now()) {
+function wikiSpaces(app: App) {
+  return all<{ space_id: string }>(app.db, "select distinct space_id from pages").map((r) => r.space_id);
+}
+
+export function runWikiUpkeep(app: App, at = Date.now(), onlySpace?: string) {
   const made: { kind: string; spaceId: string; runId: string; pages?: number }[] = [];
-  let idle: Set<string> | undefined;
-  const spaces = all<{ space_id: string }>(app.db, "select distinct space_id from pages").map((r) => r.space_id);
+  const spaces = onlySpace === undefined ? wikiSpaces(app) : [onlySpace];
   for (const spaceId of spaces) {
     let space;
     try {
@@ -184,8 +187,8 @@ export function runWikiUpkeep(app: App, at = Date.now()) {
       const last = lastRun(app, "wiki-lint", spaceId);
       if (!last || at - Date.parse(last.at) >= SPACE_GAP_MS) {
         const candidates = pagesToCheck(app, spaceId, at);
-        if (candidates.length) idle ??= new Set(idlePages(app, at).map(p => p.id));
-        const batch = candidates.filter(p => !idle?.has(`${spaceId}/${p.slug}`)).slice(0, BATCH);
+        const idle = candidates.length ? new Set(idlePages(app, at, spaceId).map(p => p.slug)) : new Set<string>();
+        const batch = candidates.filter(p => !idle.has(p.slug)).slice(0, BATCH);
         if (batch.length) {
           const r = queueCheck(app, spaceId, userId, batch, at, false);
           made.push({ kind: "wiki-lint", spaceId, runId: r.id, pages: batch.length });
@@ -194,11 +197,11 @@ export function runWikiUpkeep(app: App, at = Date.now()) {
     }
     // 2. Pages without a fitting folder.
     if (space.settings.autoOrganize !== false && !busy(app, "wiki-organize", spaceId)) {
-      const needs = organizeNeeds(listPages(app, spaceId));
-      if (needs.loose.length || needs.crowded.length) {
-        const last = lastRun(app, "wiki-organize", spaceId);
-        const idle = last?.status === "done" && (json<{ moved?: number }>(last.output, {}).moved ?? 1) === 0;
-        if (!last || at - Date.parse(last.at) >= (idle ? ORGANIZE_IDLE_GAP_MS : ORGANIZE_GAP_MS)) {
+      const last = lastRun(app, "wiki-organize", spaceId);
+      const idle = last?.status === "done" && (json<{ moved?: number }>(last.output, {}).moved ?? 1) === 0;
+      if (!last || at - Date.parse(last.at) >= (idle ? ORGANIZE_IDLE_GAP_MS : ORGANIZE_GAP_MS)) {
+        const needs = organizeNeeds(all<{ slug: string; title: string }>(app.db, "select slug,title from pages where space_id = ? order by slug", spaceId));
+        if (needs.loose.length || needs.crowded.length) {
           const r = createRun(app, { kind: "wiki-organize", spaceId, userId, title: needs.crowded.length ? `整理 Wiki 目录（${needs.crowded[0].folder}/ 太挤）` : `整理 Wiki 目录（${needs.loose.length} 页在顶层）`, input: { auto: true } });
           made.push({ kind: "wiki-organize", spaceId, runId: r.id });
         }
@@ -238,13 +241,23 @@ export function startWikiUpkeep(app: App, opts: { debounceMs?: number; everyMs?:
   started.add(app);
   const debounce = opts.debounceMs ?? SETTLE_MS;
   let armed: ReturnType<typeof setTimeout> | undefined;
-  const tick = () => {
+  let running = false, stopped = false;
+  const tick = async () => {
+    if (running || stopped) return;
+    running = true;
     try {
-      const made = runWikiUpkeep(app);
+      const made: ReturnType<typeof runWikiUpkeep> = [];
+      const at = Date.now();
+      for (const spaceId of wikiSpaces(app)) {
+        if (stopped) break;
+        made.push(...runWikiUpkeep(app, at, spaceId));
+        // Let sockets, agent output and HTTP requests run between spaces.
+        await new Promise<void>(resolve => setImmediate(resolve));
+      }
       if (made.length) console.log(`[omem] Wiki 自动维护：${made.map((m) => `${m.spaceId} ${m.kind}${m.pages ? ` ${m.pages} 页` : ""}`).join("；")}`);
     } catch (e) {
       console.warn("[omem] Wiki 自动维护失败：", (e as Error).message);
-    }
+    } finally { running = false; }
   };
   const onEvent = (e: { type: string; entity?: string }) => {
     if (e.type !== "changed" || e.entity !== "source" || armed) return;
@@ -260,6 +273,7 @@ export function startWikiUpkeep(app: App, opts: { debounceMs?: number; everyMs?:
   first.unref();
   every.unref();
   return () => {
+    stopped = true;
     app.events.off("event", onEvent);
     clearTimeout(armed);
     clearTimeout(first);
