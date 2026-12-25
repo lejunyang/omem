@@ -92,19 +92,32 @@ export function reviewCheckFacts(app: App, run: Run) {
   ].join("\n");
 }
 
-export function validateRepositoryChecks(app: App, run: Run, choices: Choice[]) {
+const WIDER: Record<Choice["mode"], number> = { full: 2, focused: 1, skip: 0 };
+/** Two entries for one repository as one: the wider of the two, both lists of commands when both name some. */
+const joined = (a: Choice, b: Choice): Choice => {
+  const mode = WIDER[a.mode] >= WIDER[b.mode] ? a.mode : b.mode, both = [a, b].filter(x => x.mode === mode);
+  const list = (of: (x: Choice) => string[] | undefined) => { const all = [...new Set(both.flatMap(x => of(x) ?? []))]; return all.length ? all : undefined; };
+  return { ...both[0], commands: list(x => x.commands), covers: list(x => x.covers), reruns_failure: both.some(x => x.reruns_failure) || undefined, reason: [...new Set(both.map(x => x.reason))].join("；") };
+};
+
+/**
+ * The checks as they are kept: one entry per repository that has a check command. One named twice is put together and
+ * one without a command left out (`left`), so that the whole plan is not handed in again for it.
+ */
+export function validateRepositoryChecks(app: App, run: Run, asked: Choice[]) {
   const known = new Map(facts(app, run).map(item => [item.tree.space, item]));
-  const seen = new Set<string>();
+  const kept = new Map<string, Choice>();
+  for (const choice of asked) if (known.has(choice.space)) kept.set(choice.space, kept.has(choice.space) ? joined(kept.get(choice.space)!, choice) : choice);
+  const choices = [...kept.values()], left = [...new Set(asked.map(x => x.space).filter(id => !known.has(id)))];
   for (const choice of choices) {
-    const repo = known.get(choice.space);
-    if (!repo || seen.has(choice.space)) throw new HttpError(400, `${choice.space} 没有仓库检查命令或重复列出`);
-    seen.add(choice.space);
+    const repo = known.get(choice.space)!;
     const commands = choice.commands ?? [];
     if (choice.mode !== "focused" && commands.length) throw new HttpError(400, "只有 focused 能填 commands");
     if (choice.mode === "focused" && (!commands.length || commands.some(command => !allowedCheckCommand(repo.full, command, repo.scripts))))
       throw new HttpError(400, `${choice.space} 的点名命令不是允许的配置子命令或测试过滤，改用 full 或改正命令`);
     if (choice.mode === "skip" && !canSkip(repo)) throw new HttpError(400, `${choice.space} 还没有全量基线，或有非纯文档变更，不能跳过`);
   }
+  return { choices, left };
 }
 
 type Facts = ReturnType<typeof facts>[number];

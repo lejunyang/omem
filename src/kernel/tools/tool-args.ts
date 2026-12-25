@@ -95,6 +95,34 @@ export function argNamesText(tool: string, c: ArgCheck) {
   return `${tool} 没有参数 ${which}。它的参数：${c.names.join("、") || "无"}`;
 }
 
+/** From this limit on a field takes prose; below it, a label or a name. */
+const PROSE = 200;
+const SLACK = 1.5;
+
+/**
+ * The arguments by the tool's schema, with prose up to half over its limit taken as it is. An agent writes up to the
+ * limit it is told and cannot count: of the texts sent back for their length most were a tenth over, and each came again
+ * whole. The limit told stays the same, and so do those of short fields.
+ */
+export function parseArgs<S extends z.ZodType>(schema: S, args: unknown): z.ZodSafeParseResult<z.output<S>> {
+  const parsed = schema.safeParse(args);
+  if (parsed.success) return parsed;
+  const at = (o: unknown, path: PropertyKey[]) => path.reduce<unknown>((x, k) => (x as Record<PropertyKey, unknown> | undefined)?.[k], o);
+  const put = (o: unknown, path: PropertyKey[], text: string) => { (at(o, path.slice(0, -1)) as Record<PropertyKey, unknown>)[path.at(-1)!] = text; };
+  const over = parsed.error.issues.map((i) => {
+    const max = i.code === "too_big" && i.origin === "string" ? Number(i.maximum) : 0, text = at(args, i.path);
+    return i.path.length && max >= PROSE && typeof text === "string" && text.trim().length <= max * SLACK ? { path: i.path, max, text: text.trim() } : null;
+  });
+  if (over.some((x) => !x)) return parsed;
+  // Everything else is checked with them cut to size, then they go back in whole.
+  const cut = structuredClone(args);
+  for (const x of over) put(cut, x!.path, x!.text.slice(0, x!.max));
+  const again = schema.safeParse(cut);
+  if (!again.success || over.some((x) => typeof at(again.data, x!.path) !== "string")) return parsed;
+  for (const x of over) put(again.data, x!.path, x!.text);
+  return again;
+}
+
 /** zod's issues in Chinese where zod's own wording was left (a tool's own message stays as written). */
 export function issuesText(issues: z.core.$ZodIssue[]) {
   return issues.map((i) => {

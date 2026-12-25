@@ -27,6 +27,7 @@ import { executionSchema } from "../../../kernel/agent/execution.ts";
 import { toolExecution } from "../../../kernel/tools/named-ai.ts";
 import { generateWiki } from "../generate.ts";
 import { checkOnUse } from "../upkeep.ts";
+import { nearPages } from "../pages/near.ts";
 import { sectionLengthIssue, sectionOf } from "../outline/planning.ts";
 import { isNewWiki, needsSamples } from "../outline/state.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
@@ -85,20 +86,27 @@ export function registerPageReadTools() {
       let slug = a.page.replace(/^wiki:/, "");
       if (!sp && slug.includes("/") && findSpace(ctx.app, slug.split("/")[0])) [sp, slug] = [slug.split("/")[0], slug.split("/").slice(1).join("/")];
       if (ctx.view?.noPages) throw new HttpError(404, "这次不看 Wiki 页面");
-      const id = space(ctx, sp);
+      let id = space(ctx, sp);
       const frozenPage = ctx.view?.frozen?.page(ctx.app, id, slug, ctx.view.cutFrozen ? ctx.view.asOf : undefined);
       if (frozenPage) return frozenPage;
       // The page this writing run is drafting: its draft (wiki/verify.ts).
       const wv = await import("../verify.ts");
       const draft = wv.draftTarget(ctx.app, ctx.runId, id, checkSlug(slug)) ? wv.draftOf(ctx.app, ctx.runId!) : null;
       if (draft) return `页面 ${id}/${draft.slug} 的草稿（还没发布，你这次提交的版本）·${draft.kind}\n---\n# ${draft.title}\n> ${draft.summary}\n\n${draft.body}`;
-      let p: ReturnType<typeof readPage>;
+      let p: ReturnType<typeof readPage>, instead = "";
       try { p = openPage(ctx.app, ctx.userId, id, slug); }
       catch (e) {
+        if (!(e instanceof HttpError) || e.status !== 404) throw e;
         const tail = slug.split("/").at(-1) ?? "";
-        if (e instanceof HttpError && e.status === 404 && /^[A-Za-z0-9]{20,}$/.test(tail) && /[A-Z]/.test(tail))
+        if (/^[A-Za-z0-9]{20,}$/.test(tail) && /[A-Z]/.test(tail))
           throw new HttpError(404, `没找到 Wiki 页面，这看起来是飞书知识库节点 token。${larkHint}`);
-        throw e;
+        // A replay is told of no page that may have come after its question.
+        if (ctx.view) throw e;
+        const { one, others } = nearPages(ctx.app, ctx.userId, ctx.spaces, { spaceId: id, slug: checkSlug(slug), named: !!sp });
+        if (!one) throw others.length ? new HttpError(404, `${e.message}。名字相同的：${others.map((o) => `${o.spaceId}/${o.slug}`).join("、")}`) : e;
+        instead = `（没有 ${id}/${checkSlug(slug)}，打开的是名字相同的这一页）`;
+        [id, slug] = [one.spaceId, one.slug];
+        p = openPage(ctx.app, ctx.userId, id, slug);
       }
       requireOpenClass("pages", { slug: p.slug, kind: p.meta.kind ?? "page" }, `读页面 ${id}/${p.slug}`);
       if (pagesWrittenAfter(ctx.app, ctx.view?.asOf, [`${id}/${p.slug}`]).size) throw new HttpError(404, `页面 ${id}/${p.slug} 是提问之后才写的`);
@@ -124,7 +132,7 @@ export function registerPageReadTools() {
       const canAnswer = canWrite && may("answer_wiki_question");
       const unsettled = ctx.view ? "" : (await import("../questions.ts")).readerNote(ctx.app, id, p.slug, { canAnswer, reviewer: canWrite ? undefined : ctx.userId, scope: ctx.spaces, canSettle: canWrite && !canAnswer && may("settle_wiki_question") && may("write_page") });
       return [
-        `页面 ${id}/${p.slug}${p.slug !== slug ? `（原路径 ${slug} 已移到这里）` : ""} ·${p.meta.kind ?? "page"} · 更新于 ${p.meta.updated ?? p.updatedAt.slice(0, 10)}`,
+        `页面 ${id}/${p.slug}${instead || (p.slug !== slug ? `（原路径 ${slug} 已移到这里）` : "")} ·${p.meta.kind ?? "page"} · 更新于 ${p.meta.updated ?? p.updatedAt.slice(0, 10)}`,
         asOf && p.updatedAt > asOf ? "注意：这页在提问之后改过，这里只有最新版，内容可能包含提问之后的信息。" : "",
         notice,
         stale.length ? `注意：${stale.length} 个引用材料在写作后已变化：${stale.map((s) => (s.entry ? `src:${s.sourceId}` : s.uri)).join(", ")}` : "",
