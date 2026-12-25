@@ -41,12 +41,14 @@ export function registerCodeReviewTools() {
         note: z.string().max(2000).optional().describe("still：现在的情况；moot：为什么不再适用；fixed：怎么改的（可不写）"),
       })).max(200).optional().describe("只在复审时填：对任务里列出的旧问题逐条给结论；不是你这一项管的不填"),
       run_id: z.string().optional().describe("只在设备的外部 Agent 评审时填：review_branch 返回的运行 id"),
-      check: z.string().optional().describe("只在设备的外部 Agent 评审时填：这条结论属于哪个评审项（review_task 列出的名字）"),
+      check: z.string().optional().describe("这条结论属于哪个评审项（任务里“你负责的评审项”或 review_task 列出的名字）。一个会话负责几项、或者设备的外部 Agent 评审时填；只负责一项时不用填"),
     }),
     handler: async (ctx, a) => {
       const chain = await import("../../../loops/coding/review/review-chain.ts");
       if (ctx.peer && (!a.run_id || !a.check)) throw new HttpError(400, "设备的外部 Agent 提交评审要带 run_id 和 check");
-      const check = ctx.peer ? a.check : (ctx.check ?? ctx.spec ?? ctx.role);
+      const several = ctx.peer ? undefined : ctx.checks;
+      if (several && !(a.check && several.includes(a.check))) throw new HttpError(400, `这个会话负责 ${several.length} 个评审项，提交时用 check 写明是哪一项：${several.join("、")}`);
+      const check = ctx.peer || several ? a.check : (ctx.check ?? ctx.spec ?? ctx.role);
       const r = ctx.peer ? chain.acceptPeerSubmission(ctx.app, a.run_id!, ctx.peer.caller, a.check, ctx.model) : chain.codeRunOf(ctx.app, ctx.runId);
       const plan = (r?.output as { reviewPlan?: import("../../../loops/coding/review/review.ts").ReviewPlan } | undefined)?.reviewPlan;
       if (!r || !check || !(plan?.checks.includes(check) || plan?.looks?.includes(check))) throw new HttpError(400, "submit_review 只能在交办编码的评审项里使用");
@@ -72,8 +74,8 @@ export function registerCodeReviewTools() {
       // A re-review's verdicts on the earlier findings first: a wrong number refuses the whole submission.
       const priorN = a.prior?.length ? (await import("../../../loops/coding/review/rereview.ts")).recordPrior(ctx.app, r.id, a.prior) : 0;
       recordReview(ctx.app, { codeRunId: r.id, round: (r.input as { round?: number }).round ?? 1, check, verdict: a.verdict, summary: a.summary, findings, changePoints, ai: { profile: ctx.agentProfile, model: ctx.model ?? undefined, effort: ctx.effort ?? undefined } });
-      const what = `已记录${ctx.peer ? `「${check}」的` : ""}评审结论（${a.verdict === "approved" ? "通过" : "需要修改"}，${findings.length} 条问题${changePoints.length ? `，${changePoints.length} 个变更点` : ""}${priorN ? `，${priorN} 条旧问题的结论` : ""}）。`;
-      return ctx.peer ? `${what}${chain.peerSubmitted(ctx.app, r.id)}` : `${what}接着用文字写结论。`;
+      const what = `已记录${ctx.peer || several ? `「${check}」的` : ""}评审结论（${a.verdict === "approved" ? "通过" : "需要修改"}，${findings.length} 条问题${changePoints.length ? `，${changePoints.length} 个变更点` : ""}${priorN ? `，${priorN} 条旧问题的结论` : ""}）。`;
+      return ctx.peer ? `${what}${chain.peerSubmitted(ctx.app, r.id)}` : several ? `${what}这个会话负责 ${several.join("、")}：没交的接着交，都交齐了再用文字写总的结论。` : `${what}接着用文字写结论。`;
     },
   });
 

@@ -7,7 +7,7 @@ import { hasBranchSyncRequests } from "./branch/code-round-sync.ts";
 import { reviewMetrics, worktreesOf } from "./code.ts";
 import { changeBase } from "./branch/code-branch.ts";
 import { addTask, headsAt, listCheckpoints, listTasks, setWorkState, tasksFromRuling, isLater, deliverableStage, toDecide, taskList, workRootOf, workState } from "./tasks/code-tasks.ts";
-import { joinRound, keepSession, lookRunning, planLook, sessionOf, startLook } from "./branch/code-overlap.ts";
+import { joinRound, keepSession, lookRunning, planLook, sessionFor, startLook } from "./branch/code-overlap.ts";
 import { reviewRound, type RoundContext } from "./review/review-chain.ts";
 import { fixedReviewPlan, matchesReview, namedReviewAI, reviewChecks, roundFindings, type ReviewMetrics, type ReviewPlan } from "./review/review.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
@@ -109,7 +109,7 @@ export async function leadReviewPlan(app: App, run: Run, rc: RoundContext, chang
   // The owner said either way (每轮换模型 / 不换模型), or there is no other model: not review-lead's call.
   const lookable = taskWork && (app.config.review.rotation ?? []).length > 0 && (run.input as { roundReview?: { rotate?: boolean } }).roundReview?.rotate === undefined;
   const task = [
-    `# 决定这次评审看什么\n\n${taskWork ? "这次交办按修改项推进，待做的修改项都做完了。" : root.input.branches ? "要评审的分支已检出。" : "这一轮编码做完了。"}按角色说明里“决定评审看什么”定评审项，调用一次 \`plan_review\`。${lookable ? "这次可以用 `second_look` 请另一个模型复看。" : ""}`,
+    `# 决定这次评审看什么\n\n${taskWork ? "这次交办按修改项推进，待做的修改项都做完了。" : root.input.branches ? "要评审的分支已检出。" : "这一轮编码做完了。"}按角色说明里“决定评审看什么”定评审项，调用一次 \`plan_review\`。${lookable ? "这次可以用 `second_look` 请另一个模型复看。" : ""}${{ auto: "选上的内置评审项由一个会话一起看，要分开时用 `session`。", two: "本人设了固定分两个会话同时看：用 `session` 把内置评审项分到 1 和 2，两边的份量差不多。", separate: "本人设了每个评审项各开一个会话，`session` 不用填。" }[app.config.review.sessions ?? "auto"]}`,
     `## 这一段改动（${change.since ? "上次评审以后" : "从开始到现在"}）\n\n${change.facts}`,
     taskWork ? `## 修改项\n\n${taskList(app, rootId) || "（没有）"}` : "",
     `## 可用的评审项\n\n${checks.map((c) => { const h = history.get(c.name) ?? { raised: 0, accepted: 0, rejected: 0 }; const r = recent.get(c.name) ?? { raised: 0, accepted: 0, rejected: 0 }; return `- ${c.name}（${c.label}）：${c.about}${c.guide ? `；本人说：${c.guide}` : ""}；这次交办里提过 ${h.raised} 条，采纳 ${h.accepted}，驳回 ${h.rejected}；这个仓库近 30 天提过 ${r.raised} 条，采纳 ${r.accepted}，驳回 ${r.rejected}`; }).join("\n")}`,
@@ -140,13 +140,14 @@ export async function leadReviewPlan(app: App, run: Run, rc: RoundContext, chang
     if (rc.signal.aborted) throw e;
     rc.event("status", { text: `评审负责人没有完成计划（${(e as Error).message}），只做功能评审${must.length ? "和本人点名的评审项" : ""}` });
   }
-  const draft = getRun(app, run.id).output.reviewPlanDraft as { checks: { name: string; focus: string }[]; skipped?: { name: string; reason: string }[]; secondLook?: { name: string; focus: string }[]; summary: string } | null | undefined;
+  const draft = getRun(app, run.id).output.reviewPlanDraft as { checks: { name: string; focus: string; session?: number }[]; skipped?: { name: string; reason: string }[]; secondLook?: { name: string; focus: string }[]; summary: string } | null | undefined;
   if (draft?.checks.length) {
     const names = [...new Set([...draft.checks.map((c) => c.name), ...must])].filter((n) => checks.some((c) => c.name === n));
     return {
       checks: names, maxRounds: change.maxRounds, metrics: change.metrics,
       reasons: [draft.summary, ...(draft.skipped ?? []).map((s) => `没选 ${s.name}：${s.reason}`)],
       focus: Object.fromEntries(draft.checks.map((c) => [c.name, c.focus])),
+      ...(draft.checks.some((c) => c.session && c.session > 1) ? { sessions: Object.fromEntries(draft.checks.map((c) => [c.name, c.session ?? 1])) } : {}),
       ...(lookable && draft.secondLook?.length ? { second: draft.secondLook.filter((c) => names.includes(c.name)) } : {}),
     };
   }
@@ -199,8 +200,8 @@ async function stageReview(app: App, run: Run, rc: RoundContext) {
       since,
       split,
       tasks: () => taskList(app, rootId),
-      session: (check) => sessionOf(app, rootId, check),
-      onSession: (check, id, used) => keepSession(app, rootId, check, id, used),
+      session: (checks) => sessionFor(app, rootId, checks),
+      onSession: (checks, id, used, ai) => keepSession(app, rootId, checks, id, used, ai),
     },
   });
   const lead = res.lead!;

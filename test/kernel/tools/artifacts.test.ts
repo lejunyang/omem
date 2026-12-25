@@ -16,6 +16,7 @@ import { run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { OWNER } from "../../../src/core/users.ts";
 import { startServer } from "../../../src/app/http/server.ts";
+import { checksAsked } from "../agent/fake-acp/coding.ts";
 import { testApp } from "../../helpers.ts";
 
 async function work(app: ReturnType<typeof testApp>, id: string) {
@@ -161,7 +162,7 @@ describe("run artifacts", () => {
       expect(coder).toContain("可以直接用的已有实现");
       expect(pc.reuse?.[0].where).toBe("refund.ts:1");
       // The stage review's checks read the brief and the screenshots (with their files on this machine).
-      const check = sent.find((p) => p.includes("你负责的评审项："))!;
+      const check = sent.find((p) => checksAsked(p).length > 0)!;
       expect(check).toContain("## 编码前的检查");
       expect(check).toContain("## 截图、录屏和报告");
       expect(check).toContain("调用 computeRefund");
