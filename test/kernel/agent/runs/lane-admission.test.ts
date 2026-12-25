@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import { createDigestJob, getDigestJob, inflightCount } from "../../../../src/context/memory/digest.ts";
+import { createDigestJob, getDigestJob, inflightCount, recordDigestResults } from "../../../../src/context/memory/digest.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { all, one } from "../../../../src/core/db.ts";
@@ -55,7 +55,12 @@ it("第 4 次 P3 启动排到实例零点，P0 和 P2 照常运行，跨天后�
   const today = zonedParts(Date.now(), app.config.timezone).date;
   const midnight = zoneMidnight(today, app.config.timezone).getTime();
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: midnight - 60_000 });
-  const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ text: "完成", agent: "fake", stopReason: "end_turn" });
+  // 存量整理要逐份交结果，没交的算没轮到、下一批再看。
+  const backend = vi.spyOn(dispatch, "runBackend").mockImplementation(async (_app, _profile, { runId }) => {
+    const batch = getRun(app, runId!);
+    if (batch.kind === "digest") recordDigestResults(app, batch.id, (batch.input.sourceIds as string[]).map((source_id) => ({ source_id, result: "nothing" })));
+    return { text: "完成", agent: "fake", stopReason: "end_turn" };
+  });
   app.config.agents.capacity.lanes = { P3: { perDay: 3 } };
   app.config.agents.capacity.perModel = 1;
   const roles = { ask: "assistant", ingest: "ingest" } as const;
