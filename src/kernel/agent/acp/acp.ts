@@ -27,13 +27,13 @@ import { compactionWatch, handoverNote, handoverPrompt, SessionHandover, wrapUpP
 import { NetworkUnavailableError } from "../egress/network-policy.ts";
 import { QUEUE_TEXT, QUEUE_END_TEXT, promptUsageReader, splitNotices, codexErrorReply, safeguardRefusal, STREAM_QUOTA_NOTICE, keptInput, toolOutput, watchQueueLines, rememberCallShape } from "./updates.ts";
 import { type PromptQueue, watchPrompt } from "./watch.ts";
-import { optionValues, optionNames, effortWaitMs, isModelOption, probeEfforts, sessionMcp, type SessionInfo, sessionMode, sessionProbe } from "./options.ts";
+import { optionValues, optionNames, catalogRetryMs, effortWaitMs, isModelOption, probeEfforts, sessionMcp, type SessionInfo, sessionMode, sessionProbe } from "./options.ts";
 import type { AcpOpenOptions, AcpHandle } from "./types.ts";
 import { promptError, explain, deleteAcpSession } from "./sessions.ts";
 
 export { splitNotices, codexErrorReply, safeguardRefusal, queueStatusOf, keptInput, toolOutput } from "./updates.ts";
 export { COMMAND_IDLE_MS, COMMAND_IDLE_UNMEASURED_MS, setCommandLookForTests } from "./watch.ts";
-export { modelNotes, setEffortWaitForTests, pickMode } from "./options.ts";
+export { modelNotes, setCatalogRetryForTests, setEffortWaitForTests, pickMode } from "./options.ts";
 export type { AcpOpenOptions, AcpHandle } from "./types.ts";
 export { deleteAcpSession, findAcpSession, cleanupAcpSession } from "./sessions.ts";
 
@@ -41,14 +41,6 @@ export { deleteAcpSession, findAcpSession, cleanupAcpSession } from "./sessions.
 const REFUSED_RETRIES = 2;
 /** An agent that ends its turn over a refusal does so within seconds of it. */
 const REFUSED_END_MS = 30_000;
-
-/** Delays before opening a fresh session after a short catalog (openAcpOnce cutDown). */
-let catalogRetryMs = { named: [15_000, 30_000, 60_000, 120_000], other: [15_000, 45_000] };
-export function setCatalogRetryForTests(v: typeof catalogRetryMs) {
-  const before = catalogRetryMs;
-  catalogRetryMs = v;
-  return before;
-}
 
 /**
  * Detect a backend's models again because a session did not list the one a run asked for, and save what
@@ -153,7 +145,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     emitSetup({ type: "status", text: `${modelDisplayName(profile.model) || "这个模型"} 没有思考强度设置，不用 ${profile.effort}，按它的默认` });
     profile = { ...profile, effort: undefined };
   }
-  const fitted = listed && !opts.strictSelection?.effort ? probes!.fitEffort(profile.effort, listed) : profile.effort;
+  const fitted = listed && opts.strictSelection?.effort !== true ? probes!.fitEffort(profile.effort, listed) : profile.effort;
   if (fitted !== profile.effort) {
     emitSetup({ type: "status", text: `${modelDisplayName(profile.model) || "这个模型"} 没有思考强度 ${profile.effort}，改用 ${fitted}` });
     profile = { ...profile, effort: fitted };
@@ -618,15 +610,23 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       }
       if (!option) {
         cutDown(key, value, []);
-        if (opts.strictSelection?.[key]) throw new Error(`该 Agent 不支持设置 ${key}，无法使用指定值 ${value}`);
+        if (opts.strictSelection?.[key] === true) throw new Error(`该 Agent 不支持设置 ${key}，无法使用指定值 ${value}`);
         emitSetup({ type: "status", text: `该 Agent 不支持设置 ${key}，使用其默认值` });
         continue;
       }
       const values = optionValues(option);
-      const chosen = key === "model" ? pickModel(value, values, optionNames(option)) : { value, matched: values.includes(value) };
+      let chosen = key === "model" ? pickModel(value, values, optionNames(option)) : { value, matched: values.includes(value), renamed: false };
       if (!chosen.matched) {
         cutDown(key, value, values);
-        if (opts.strictSelection?.[key]) throw new Error(`指定 ${key}=${value} 不可用，可选：${values.join(", ")}`);
+        // The same as at launch, for a backend not probed since it changed.
+        const near = key === "effort" && opts.strictSelection?.effort === "near" ? probes?.fitEffort(value, values) : undefined;
+        if (near && near !== value) {
+          emitSetup({ type: "status", text: `${modelDisplayName(selectedModel) || "这个模型"} 没有思考强度 ${value}，改用 ${near}` });
+          chosen = { value: near, matched: true, renamed: false };
+        }
+      }
+      if (!chosen.matched) {
+        if (opts.strictSelection?.[key] === true) throw new Error(`指定 ${key}=${value} 不可用，可选：${values.join(", ")}`);
         // Never kill the conversation over a model name: fall back to the agent default.
         emitSetup({ type: "status", text: `该 Agent 没有 ${value}，可选：${values.join(", ")}；用它的默认${key === "model" ? "模型" : "思考强度"}` });
         continue;
