@@ -186,9 +186,9 @@ export async function refreshLine(app: App, itemId: string, by: string) {
 const STATE: Record<string, string> = { pending: "未到", gated: "等你开始", doing: "进行中", blocked: "卡住", done: "完成", skipped: "跳过", stale: "待复核" };
 
 /** An item's running flow, stage by stage, or "". */
-function flowText(app: App, id: string, flow = itemFlow(app, id), stages = flow && !flow.endedAt ? itemStages(app, id) : []) {
+function flowText(app: App, id: string, flow = itemFlow(app, id), stages?: ReturnType<typeof itemStages>) {
   if (!flow || flow.endedAt) return "";
-  const rows = new Map(stages.map(s => [s.id, s]));
+  const rows = new Map((stages ?? itemStages(app, id)).map(s => [s.id, s]));
   return `流程「${flow.definition.name}」：${flow.definition.stages.map(s => {
     const r = rows.get(s.id);
     return `${s.name}（${STATE[r?.state ?? "pending"]}${r?.waitingOn ? `，等${r.waitingOn.replace(/^等+/, "")}` : ""}）`;

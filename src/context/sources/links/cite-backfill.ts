@@ -393,7 +393,8 @@ function doHolder(app: App, st: BackfillState, ctx: { repos: Repo[] }, kind: Kin
  * Go on for about `budgetMs` (at least one material); keeps where it is in kv. True when everything
  * has been gone through. Each material is a transaction with its progress, so nothing is done twice.
  */
-export function backfillSlice(app: App, st: BackfillState, budgetMs: number, ctx = { repos: repos(app) }): boolean {
+export function backfillSlice(app: App, st: BackfillState, budgetMs: number, known?: { repos: ReturnType<typeof repos> }): boolean {
+  const ctx = known ?? { repos: repos(app) };
   const start = performance.now();
   st.covered = coveredOf(st);
   for (;;) {
