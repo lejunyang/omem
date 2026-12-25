@@ -28,6 +28,7 @@ export default function setup() {
   const root = mkdtempSync(join(base, PREFIX));
   // Workers are forked after this and inherit it; os.tmpdir() reads these.
   for (const name of process.platform === "win32" ? ["TEMP", "TMP"] : ["TMPDIR"]) process.env[name] = root;
+  process.env.OMEM_TEST_ROOT = root;
   placeholderAgent(root);
   return () => remove(root);
 }
