@@ -184,8 +184,11 @@ describe("what a turn opens with", () => {
     // What set it off is kept, not what the agent searched with; nobody waited for the answer, so its search is not logged.
     expect(all(app.db, "select origin, text, opened from search_uses")).toEqual([{ origin: "rule:r1", text: "连不上网关", opened: JSON.stringify([runbook, code]) }]);
     expect(all(app.db, "select 1 from search_log")).toEqual([]);
-    // First now, however this one is worded; the code is left to be found by name.
-    expect(await work("agent", rule("r1", "域名解析慢"))).toEqual([`src:${runbook}`]);
+    // First now, however this one is worded; the code they went through is named after it, by its path.
+    app.config.search.opening.first = 3;
+    expect(await work("agent", rule("r1", "域名解析慢"))).toEqual([`src:${runbook}`, `src:${code}`, `src:${cert}`]);
+    expect((await ask(app, { origin: "rule:r1", pages: false, limit: 3 })).find((l) => l.ref === `src:${code}`)!.text).toBe(`src:${code}「src/gateway.ts」（代码）：以前同样的处理打开过`);
+    app.config.search.opening.first = 1;
     expect(await work("agent", rule("r2", "连不上网关"))).toEqual([`src:${cert}`]);
     // An agent session that goes on opened it itself.
     expect(await work("agent", rule("r1", "连不上网关"), { resumeSessionId: "s1" })).toEqual([`src:${cert}`]);
@@ -204,6 +207,8 @@ describe("what a turn opens with", () => {
     expect(await asked({ about: "网关怎么了" })).toEqual([`src:${runbook}`]);
     expect(await asked({ about: "域名", exclude: new Set([`src:${cert}`]) })).toEqual([`src:${runbook}`]);
     expect(await asked({ origin: "chat:oc_other" })).toEqual([`src:${cert}`]);
+    // …and there the code stays out: a group talks of all sorts.
+    expect(await asked({ limit: 5 })).not.toContain(`src:${code}`);
     app.config.search.uses = false;
     expect(await asked({})).toEqual([`src:${cert}`]);
     app.db.close();
