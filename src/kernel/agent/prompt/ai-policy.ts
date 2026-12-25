@@ -1,3 +1,4 @@
+import { seqFilter, seqFind, seqFlatMap, seqMap, seqSome } from "../../../core/seq.ts";
 import { backendAllowedClasses } from "../backends/backend-eligibility.ts";
 import { usesMemberModels } from "../backends/member-spend.ts";
 
@@ -93,29 +94,29 @@ export function groupProfiles(app: Pick<App, "config">, id: string): AgentProfil
  * only while its account's quota is known and not under pressure, and then before the others. `spread`: among items equally usable,
  * the one with the most free slots goes first (ties keep the owner's order), so busy ones hand over to the others.
  */
-export function profilesFor(app: App, items: AiGroup["items"], profiles: AgentProfile[], spread = false, userId: string) {
+export async function profilesFor(app: App, items: AiGroup["items"], profiles: AgentProfile[], spread = false, userId: string) {
   const time = new Date().toLocaleTimeString("en-GB", { timeZone: app.config.timezone, hour: "2-digit", minute: "2-digit", hour12: false });
   const room = (p: AgentProfile) => Math.max(0, limitOf(app, p) - usedOf(app, p));
-  return itemProfiles(items, profiles).map(({ p, item, index }) => {
-    const ample = item.quota !== "ok" || (() => { const q = quotaPressure(app, p); return q.known && !q.plan; })();
-    const available = ample && backendAvailable(p, app.home, app, userId) && !excluded(app, p);
-    const rank = !available ? 4 : Math.max(pressureRank(app, p), Number(!inHours(item.hours, time) || !hasRoom(app, p)));
+  return (await seqMap(itemProfiles(items, profiles), async ({ p, item, index }) => {
+    const ample = item.quota !== "ok" || await (async () => { const q = await quotaPressure(app, p); return q.known && !q.plan; })();
+    const available = ample && await backendAvailable(p, app.home, app, userId) && !await excluded(app, p);
+    const rank = !available ? 4 : Math.max(await pressureRank(app, p), Number(!inHours(item.hours, time) || !await hasRoom(app, p)));
     return { p, item, available, rank, ample: Number(item.quota === "ok"), free: spread ? room(p) : 0, index };
-  }).sort((a, b) => a.rank - b.rank || b.ample - a.ample || b.free - a.free || a.index - b.index);
+  })).sort((a, b) => a.rank - b.rank || b.ample - a.ample || b.free - a.free || a.index - b.index);
 }
 /**
  * A role set to run on a group (`agents.roleGroups`): the group's items in the order to try them now,
  * the usable ones only; empty when the role has none or none is usable (the role's own backend then).
  */
-export function roleGroupProfiles(app: App, role: string, userId: string): AgentProfile[] {
+export async function roleGroupProfiles(app: App, role: string, userId: string): Promise<AgentProfile[]> {
   const id = app.config.agents.roleGroups?.[role];
   if (!id) return [];
   const group = app.config.agents.groups.find(g => g.id === id);
-  return profilesFor(app, groupItems(app, id), allProfiles(app.config), !!group?.spread, userId).filter(x => x.available).map(x => x.p);
+  return (await profilesFor(app, groupItems(app, id), allProfiles(app.config), !!group?.spread, userId)).filter(x => x.available).map(x => x.p);
 }
-export function groupPick(app: App, id: string, userId: string, scope?: PolicyScope, includeUnavailable = false, accepts?: (profile: AgentProfile) => boolean): PickAI | undefined {
+export async function groupPick(app: App, id: string, userId: string, scope?: PolicyScope, includeUnavailable = false, accepts?: (profile: AgentProfile) => boolean | Promise<boolean>): Promise<PickAI | undefined> {
   const group = app.config.agents.groups.find(g => g.name === id || g.id === id);
-  const found = profilesFor(app, groupItems(app, group?.id ?? id), allProfiles(app.config), !!group?.spread, userId).find(x => (x.available || includeUnavailable) && !policyReason(scope, x.p) && (!accepts || accepts(x.p)));
+  const found = await seqFind(await profilesFor(app, groupItems(app, group?.id ?? id), allProfiles(app.config), !!group?.spread, userId), async x => (x.available || includeUnavailable) && !await policyReason(scope, x.p) && (!accepts || await accepts(x.p)));
   return found && pickOf(found.p);
 }
 export type PolicyScope = {
@@ -154,24 +155,24 @@ export function policyScope(app: Pick<App, "config">, kind?: string, role?: stri
     ],
   };
 }
-export function policyReason(scope: PolicyScope | undefined, p: PolicyAI): string | undefined {
+export async function policyReason(scope: PolicyScope | undefined, p: PolicyAI): Promise<string | undefined> {
   if (!scope || scope.named && sameAI(scope.named, p)) return;
-  const served = p.keyRef && p.model ? modelDisplayName(p.model) : p.model;
+  const served = p.keyRef && p.model ? await modelDisplayName(p.model) : p.model;
   const blocked = scope.deny.find(d => matchesSelector(d.selector, p) || (served !== p.model && d.selector.startsWith("model:") && matchesSelector(d.selector, { ...p, model: served })));
   if (blocked) return blocked.rule + " 不用 " + blocked.selector;
   if (scope.use.length && !scope.members.some(m => sameAI(m, p))) return runClasses[scope.classId].name + " 只用 " + scope.use.join("、");
 }
-export function scopedProfiles(app: App, scope: PolicyScope | undefined, options: AgentProfile[], includeOther = false, userId: string) {
+export async function scopedProfiles(app: App, scope: PolicyScope | undefined, options: AgentProfile[], includeOther = false, userId: string) {
   if (!scope || (!scope.use.length && !scope.deny.length)) return options;
   const catalog = allProfiles(app.config);
   const spreads = (id: string) => !!app.config.agents.groups.find(g => g.id === id)?.spread;
-  const ordered = scope.groups.flatMap(g => profilesFor(app, g.items, catalog, spreads(g.id), userId).filter(x => x.available).map(x => x.p));
-  const available = (p: AgentProfile) => backendAvailable(p, app.home, app, userId) && !excluded(app, p);
-  const needAlternative = includeOther && !scope.use.length && !options.some(p => !policyReason(scope, p) && available(p));
-  const rest = needAlternative ? catalog.filter(available) : [];
+  const ordered = await seqFlatMap(scope.groups, async g => (await profilesFor(app, g.items, catalog, spreads(g.id), userId)).filter(x => x.available).map(x => x.p));
+  const available = async (p: AgentProfile) => await backendAvailable(p, app.home, app, userId) && !await excluded(app, p);
+  const needAlternative = includeOther && !scope.use.length && !await seqSome(options, async p => !await policyReason(scope, p) && await available(p));
+  const rest = needAlternative ? await seqFilter(catalog, available) : [];
   const seen = new Set<string>();
-  return [...ordered, ...options, ...rest].filter(p => {
-    if (policyReason(scope, p)) return false;
+  return seqFilter([...ordered, ...options, ...rest], async p => {
+    if (await policyReason(scope, p)) return false;
     const key = JSON.stringify(pickOf(p));
     if (seen.has(key)) return false;
     seen.add(key);
@@ -202,15 +203,15 @@ export function validatePolicy(app: Pick<App, "config">, policy: Policy, groups 
  * rule matches, the key a `key:` rule matches, the models known without asking the backend (its default,
  * a key's models, the last detection), and the command words it answers to besides its own aliases.
  */
-export function policyBackends(app: App, userId: string) {
+export async function policyBackends(app: App, userId: string) {
   const devices = new Map(pairedIn(app.home).map(p => [p.id, p.back?.name]));
   const keys = new Map(app.config.ai.providers.map(p => [p.id, p.name || p.id]));
-  return allProfiles(app.config).map(p => {
-    const probe = userProbe(app, userId, p.id);
+  return seqMap(allProfiles(app.config), async p => {
+    const probe = await userProbe(app, userId, p.id);
     return {
-      id: p.id, name: p.name ?? p.id, program: backendProgram(p), installed: backendAvailable(p, app.home, app, userId),
-      allowClasses: backendAllowedClasses(p, app, userId), allowClassesDefault: p.transport === "doubao" && p.allowClasses === undefined,
-      quota: quotaView(app, p),
+      id: p.id, name: p.name ?? p.id, program: backendProgram(p), installed: await backendAvailable(p, app.home, app, userId),
+      allowClasses: await backendAllowedClasses(p, app, userId), allowClassesDefault: p.transport === "doubao" && p.allowClasses === undefined,
+      quota: await quotaView(app, p),
       ...(p.keyRef ? { key: { id: p.keyRef, name: keys.get(p.keyRef) ?? p.keyRef } } : {}),
       models: [...new Set([p.model, ...(p.keyModels ?? []), ...(probe?.models ?? [])].filter((m): m is string => !!m))],
       ...(probe?.modelNames ? { modelNames: probe.modelNames } : {}),
@@ -218,8 +219,8 @@ export function policyBackends(app: App, userId: string) {
     };
   });
 }
-export function policyUsage(app: App) {
-  const rows = all<{ kind: string; classId: string | null; pick: string | null; label: string; count: number }>(app.db, `select r.kind,
+export async function policyUsage(app: App) {
+  const rows = await all<{ kind: string; classId: string | null; pick: string | null; label: string; count: number }>(app.db, `select r.kind,
     json_extract(e.data,'$.choice.class') classId,
     json_extract(e.data,'$.choice.ai') pick,
     coalesce(json_extract(e.data,'$.choice.picked'),json_extract(e.data,'$.choice.current')) label,count(*) count
@@ -248,19 +249,19 @@ export async function waitForPolicy(app: App, scope: PolicyScope, runId: string 
   const { getRun, setRunOutput, addRunEvent, ResumeRunAt } = await import("../run/runs.ts");
   const text = runClasses[scope.classId].name + " 的 AI 范围内没有可用后端：" + scope.use.join("、");
   if (!runId) throw new Error(text);
-  const saved = getRun(app, runId).output.aiPolicyWaitUntil;
+  const saved = (await getRun(app, runId)).output.aiPolicyWaitUntil;
   const deadline = typeof saved === "number" ? saved : Date.now() + app.config.agents.queueTimeoutMinutes * 60_000;
   if (Date.now() >= deadline) {
     const { reportAiTimeout } = await import("./ai-wait-notice.ts");
     const { runBeneficiary } = await import("../../identity/run-subjects.ts");
     // Not being able to say so must not hide why the run failed.
-    try { reportAiTimeout(app, scope, runId, runBeneficiary(app, runId)); }
+    try { await reportAiTimeout(app, scope, runId, await runBeneficiary(app, runId)); }
     catch (e) { console.warn(`[omem] 等不到 AI 的提醒没有发出：${(e as Error).message}`); }
     throw new Error(WAITED_OUT + text);
   }
   if (saved === undefined) {
-    setRunOutput(app, runId, { aiPolicyWaitUntil: deadline });
-    addRunEvent(app, runId, "status", { text: text + "，排队等待" });
+    await setRunOutput(app, runId, { aiPolicyWaitUntil: deadline });
+    await addRunEvent(app, runId, "status", { text: text + "，排队等待" });
   }
   throw new ResumeRunAt(Math.min(Date.now() + 30_000, deadline));
 }

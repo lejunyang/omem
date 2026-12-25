@@ -8,7 +8,7 @@ import { addRunEvent, createRun, runEvents } from "../../../../src/kernel/agent/
 import { policySchema } from "../../../../src/kernel/agent/ai/ai-policy-schema.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
-import { all } from "../../../../src/core/db.ts";
+import { all, dbLater } from "../../../../src/core/db.ts";
 import { testApp } from "../../../helpers.ts";
 import { confirmProbe, probeCloud } from "../../../../src/kernel/agent/backends/cloud-probe.ts";
 import { fakeCloudReceipt } from "../../../fake-cloud-probe.ts";
@@ -20,8 +20,8 @@ afterEach(() => {
   resetDecisionCooldownForTests();
 });
 
-it("internal replay/eval kinds get no policy scope", () => {
-  const app = testApp();
+it("internal replay/eval kinds get no policy scope", async () => {
+  const app = await testApp();
   try {
     expect(policyScope(app, "replay-arm")).toBeUndefined();
     expect(policyScope(app, "eval-arm")).toBeUndefined();
@@ -29,14 +29,14 @@ it("internal replay/eval kinds get no policy scope", () => {
 });
 
 it("后端级规则允许调查与交办的默认模型通过运行时的第二次校验", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   try {
     const p = { id: "native", model: "gpt-6.1-sol", effort: "high", transport: "acp" as const,
       command: process.execPath, args: [], env: {}, idleTimeoutMs: 1000 };
     app.config.agents.profiles.push(p);
     const { saveProbe } = await import("../../../../src/loops/improve/probe.ts");
-    saveProbe(app, p.id, { at: new Date().toISOString(), agent: p.id, models: ["GPT-6.1-Sol", "GPT-6.2-Sol"],
+    await saveProbe(app, p.id, { at: new Date().toISOString(), agent: p.id, models: ["GPT-6.1-Sol", "GPT-6.2-Sol"],
       efforts: ["high", "medium"], effortsByModel: { "GPT-6.1-Sol": ["high", "medium"], "GPT-6.2-Sol": ["high"] } });
     const backend = vi.spyOn(dispatch, "runBackend").mockImplementation(async (_app, profile) =>
       ({ agent: profile.id, text: "完成", stopReason: "end_turn" }));
@@ -47,12 +47,12 @@ it("后端级规则允许调查与交办的默认模型通过运行时的第二�
       ["ai:native · gpt-6.1-sol · high", "GPT-6.1-Sol", "high"],
     ] as const) {
       app.config.agents.policy = policySchema.parse({ classes: { agents: { use: [use], strict: true } } });
-      const run = createRun(app, { userId: "owner", kind: "agent", title: "调查与交办" });
+      const run = await createRun(app, { userId: "owner", kind: "agent", title: "调查与交办" });
       await expect(runRole(app, { role: "assistant", spaceId: "personal", runId: run.id, task: "核对",
         execution: { profile: p.id, model, effort, source: "user", reason: "指定后端" } })).resolves.toMatchObject({ profileId: p.id });
     }
     expect(backend).toHaveBeenCalledTimes(4);
-    const run = createRun(app, { userId: "owner", kind: "agent", title: "越出指定模型" });
+    const run = await createRun(app, { userId: "owner", kind: "agent", title: "越出指定模型" });
     await expect(runRole(app, { role: "assistant", spaceId: "personal", runId: run.id, task: "核对",
       execution: { profile: p.id, model: "GPT-6.2-Sol", effort: "high", source: "user", reason: "指定模型" } })).rejects.toThrow("不符合规则");
     expect(backend).toHaveBeenCalledTimes(4);
@@ -60,7 +60,7 @@ it("后端级规则允许调查与交办的默认模型通过运行时的第二�
 });
 
 it.each(["automatic", "quota", "pinned"] as const)("本机工作区限制覆盖自动选型、额度换后端和流程指派：%s", async route => {
-  const app = testApp();
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   try {
     const [local, cloud, backup] = ["local", "cloud", "backup"].map(id => ({
@@ -76,7 +76,7 @@ it.each(["automatic", "quota", "pinned"] as const)("本机工作区限制覆盖�
     const probe = await probeCloud(app, cloud.id, async (_app, _profile, req) => ({
       text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], "header"), agent: cloud.id, stopReason: "end_turn",
     }), "owner");
-    confirmProbe(app, cloud.id, probe.id, "owner");
+    await confirmProbe(app, cloud.id, probe.id, "owner");
     if (route === "automatic") {
       const profiles = [cloud, backup, local];
       app.config.agents.groups.push(...profiles.map(p => ({ id: p.id, name: p.id, items: [{ profile: p.id, note: "" }] })));
@@ -84,7 +84,7 @@ it.each(["automatic", "quota", "pinned"] as const)("本机工作区限制覆盖�
     }
     const backend = vi.spyOn(dispatch, "runBackend").mockImplementation(async (_app, profile) => ({ agent: profile.id, text: "完成", stopReason: "end_turn" }));
     if (route === "quota") backend.mockRejectedValueOnce(agentRunError("达到额度上限", "quota"));
-    const trial = createRun(app, { userId: "owner", kind: "study-trial", title: "示例试验" });
+    const trial = await createRun(app, { userId: "owner", kind: "study-trial", title: "示例试验" });
     const task = runRole(app, { role: "assistant", spaceId: "personal", task: "运行示例项目的测试", runId: trial.id, choose: "tasks",
       addTools: ["trial_report"], requiredTools: ["trial_report"],
       ...(route === "pinned" ? { execution: { profile: cloud.id, source: "flow", reason: "试验阶段指定" } } : {}),
@@ -105,7 +105,7 @@ it.each([
   { name: "服务限流", status: 429, first: 0, second: 0, gap: 0.15, order: ["a", "b", "c", "d"] },
   { name: "固定顺序", fixed: true, first: 0, second: 0, gap: 0.15, order: ["a", "b", "c", "d"] },
 ])("从日常整理运行入口验证$name", async ({ fixed, first, second, gap, order, failFirst, status }) => {
-  const app = testApp();
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   try {
     const names = ["blocked", "a", "b", "c", "d"];
@@ -128,9 +128,9 @@ it.each([
     setDecisionFetchForTests(judge);
     const backend = vi.spyOn(dispatch, "runBackend").mockImplementation(async (_app, profile) => ({ agent: profile.id, text: "已整理", stopReason: "end_turn" }));
     if (failFirst) backend.mockRejectedValueOnce(new Error("Agent 进程退出（1）"));
-    const run = createRun(app, { userId: "owner", kind: "ingest", title: "整理示例" });
+    const run = await createRun(app, { userId: "owner", kind: "ingest", title: "整理示例" });
     await runRole(app, { role: "ingest", spaceId: "personal", task: "文".repeat(1501), runId: run.id,
-      onEvent: e => addRunEvent(app, run.id, e.type, e) });
+      onEvent: e => dbLater(() => addRunEvent(app, run.id, e.type, e)) });
     expect(backend.mock.calls.map(call => call[1].id)).toEqual(order.slice(0, failFirst ? 2 : 1));
     expect(judge).toHaveBeenCalledTimes(fixed ? 0 : 1);
     if (!fixed) {
@@ -138,12 +138,12 @@ it.each([
       expect(body.questions[0].choices.map((c: { value: string }) => c.value)).toEqual(["a", "b", "c"]);
       expect(body.input[0].content[0].data).toEqual({ 类别: expect.stringContaining("日常整理"), 任务: "文".repeat(1500) });
     }
-    const events = runEvents(app, run.id).filter(e => e.type === "status").map(e => e.data as Extract<AgentEvent, { type: "status" }>);
+    const events = (await runEvents(app, run.id)).filter(e => e.type === "status").map(e => e.data as Extract<AgentEvent, { type: "status" }>);
     const choice = events.find(e => e.choice)?.choice;
     expect(choice).toMatchObject({ class: "routine", order: order.map(id => id + " · demo"), excluded: expect.arrayContaining([expect.stringContaining("不用 model:gemini")]) });
     if (failFirst) expect(events.find(e => e.failover)?.failover).toMatchObject({ inScope: true, to: "c · demo" });
     else if (!fixed) expect(choice).toMatchObject({ reason: expect.stringContaining("按默认先后") });
-    expect(all(app.db, "select taken from decisions where scene='route' and ref=?", run.id)).toEqual(fixed ? [] : [{ taken: order[0] }]);
+    expect(await all(app.db, "select taken from decisions where scene='route' and ref=?", run.id)).toEqual(fixed ? [] : [{ taken: order[0] }]);
   } finally {
     app.db.close();
     rmSync(app.home, { recursive: true, force: true });
@@ -164,7 +164,7 @@ it("加载旧配置后，档位和候选留在原处，选型照旧，流程档�
       writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { profiles, default: "original",
         tiers: { strong: { profile: "flow-ai" } }, routing: { choose: { tasks: "decision" },
           candidates: useCandidates ? [{ profile: "alternate", when: "短任务" }] : [] } } }));
-      const app = testApp(home);
+      const app = await testApp(home);
       try {
         const opt = { userId: "owner", scene: "tasks" as const, who: "ingest", task: "整理项目记录", current: profiles[0] };
         // Nothing was copied into the groups: the settings page that edits tiers and candidates still applies.

@@ -25,16 +25,16 @@ import { runBackend } from "../../../../src/kernel/agent/run/dispatch.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(async () => {
   setDoubaoFetchForTests(null); clearBearerCache();
   for (const app of apps.splice(0)) { await setPluginEnabled(app, "sandboxkit", false); closeVault(app.home); app.db.close(); }
 });
 const profile = agentProfileSchema.parse({ id: "cloud-p2", transport: "doubao", command: "unused" });
 export async function cloudP2App() {
-  const app = testApp(); apps.push(app);
-  updateUser(app, "owner", { email: "owner@example.com" });
-  createUser(app, { id: "other", name: "其他用户", email: "other@example.com" });
+  const app = await testApp(); apps.push(app);
+  await updateUser(app, "owner", { email: "owner@example.com" });
+  await createUser(app, { id: "other", name: "其他用户", email: "other@example.com" });
   app.config.webUrl = "https://8.8.8.8";
   app.config.agents.profiles = [profile];
   Object.assign(app.config.agents.cloudTools, { enabled: true, backends: [profile.id], credentialIn: "message" });
@@ -45,7 +45,7 @@ export async function cloudP2App() {
   return app;
 }
 const environment = { git: "git version 2.40.0", node: "v22.18.0", cli: "0.0.2", commands: { "sample-query": "/bin/sample-query" } };
-export async function receiveP2(app: ReturnType<typeof testApp>, prompt: string, person = "owner", env = true) {
+export async function receiveP2(app: Awaited<ReturnType<typeof testApp>>, prompt: string, person = "owner", env = true) {
   const nonce = prompt.match(/challenge\/([\w-]+)/)![1];
   fakeCloudReceipt(app, nonce, "header");
   if (env) probeReceipt(app, nonce, "POST", undefined, environment);
@@ -63,13 +63,13 @@ it("uses host receipts for all L2 checks and requires this person's confirmation
   }, "owner");
   expect(result).toMatchObject({ level: 2, identity: { userId: "owner", authenticator: "sandboxkit-login" }, environment });
   expect(result.confirmation).toContain("能以你的身份操作飞书（建文档、发消息）");
-  expect(cloudLevel(app, profile, "owner")).toBe(0);
-  expect(() => confirmProbe(app, profile.id, result.id, "owner", "other")).toThrow("由本人统一确认");
-  confirmProbe(app, profile.id, result.id, "owner");
-  expect(cloudAccess(app, profile, undefined, "owner")).toMatchObject({ level: 2, mode: "header" });
-  expect(cloudLevel(app, profile, "other")).toBe(0);
+  expect(await cloudLevel(app, profile, "owner")).toBe(0);
+  await expect(() => confirmProbe(app, profile.id, result.id, "owner", "other")).rejects.toThrow("由本人统一确认");
+  await confirmProbe(app, profile.id, result.id, "owner");
+  expect(await cloudAccess(app, profile, undefined, "owner")).toMatchObject({ level: 2, mode: "header" });
+  expect(await cloudLevel(app, profile, "other")).toBe(0);
   app.config.webUrl = "https://8.8.4.4";
-  expect(cloudLevel(app, profile, "owner")).toBe(0);
+  expect(await cloudLevel(app, profile, "owner")).toBe(0);
 });
 
 it("runs a temporary Doubao session through the fake OpenAPI rather than the model-list probe", async () => {
@@ -94,10 +94,10 @@ it("runs a temporary Doubao session through the fake OpenAPI rather than the mod
   const result = await probeCloud(app, profile.id, undefined, "owner");
   expect(created).toBe(true);
   expect(result.level).toBe(2);
-  const id = createRun(app, { userId: "owner", kind: "ask", title: "云端回答" }).id;
-  run(app.db, "update runs set status='running' where id=?", id);
-  await runBackend(app, profile, { cwd: app.home, prompt: "按已有材料回答", runId: id, capabilities: backendCapabilities(profile) }, () => {});
-  expect(getRun(app, id).output.cloudExecution).toMatchObject({ backend: "doubao", commandsApproved: false });
+  const id = (await createRun(app, { userId: "owner", kind: "ask", title: "云端回答" })).id;
+  await run(app.db, "update runs set status='running' where id=?", id);
+  await runBackend(app, profile, { cwd: app.home, prompt: "按已有材料回答", runId: id, capabilities: await backendCapabilities(profile) }, () => {});
+  expect((await getRun(app, id)).output.cloudExecution).toMatchObject({ backend: "doubao", commandsApproved: false });
 });
 
 it.each(["other", "missing environment"])("does not promote an incomplete or wrong identity (%s)", async issue => {
@@ -112,16 +112,16 @@ it("gives a member the owner's confirmed level once they authorized Doubao, with
   testLarkConfig(app).appId = "demo";
   // Not authorized yet: no level, whatever the owner confirmed.
   const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt), "owner");
-  confirmProbe(app, profile.id, result.id, "owner");
-  expect(cloudAccess(app, profile, undefined, "other").reason).toBe("还没授权豆包云端 AI");
-  storeConnection(app, { userId: "other", provider: "lark", accountId: "other", accountName: "示例成员", scopes: DOUBAO_SCOPES, accessToken: "other-token", expiresIn: 7200 });
-  expect(cloudLevel(app, profile, "other")).toBe(2);
-  expect(cloudLevel(app, profile, "owner")).toBe(2);
+  await confirmProbe(app, profile.id, result.id, "owner");
+  expect((await cloudAccess(app, profile, undefined, "other")).reason).toBe("还没授权豆包云端 AI");
+  await storeConnection(app, { userId: "other", provider: "lark", accountId: "other", accountName: "示例成员", scopes: DOUBAO_SCOPES, accessToken: "other-token", expiresIn: 7200 });
+  expect(await cloudLevel(app, profile, "other")).toBe(2);
+  expect(await cloudLevel(app, profile, "owner")).toBe(2);
   // A member cannot probe or confirm; their failing turns lower nothing for anyone.
   await expect(probeCloud(app, profile.id, async () => ({ text: "", agent: "test", stopReason: "end_turn" }), "other")).rejects.toThrow("由本人统一探测");
-  expect(() => confirmProbe(app, profile.id, result.id, "other")).toThrow("由本人统一确认");
-  for (const id of ["m-a", "m-b", "m-c"]) cloudFailure(app, profile, "other", id, "成员的身份绑定失败");
-  expect(cloudLevel(app, profile, "other")).toBe(2);
+  await expect(() => confirmProbe(app, profile.id, result.id, "other")).rejects.toThrow("由本人统一确认");
+  for (const id of ["m-a", "m-b", "m-c"]) await cloudFailure(app, profile, "other", id, "成员的身份绑定失败");
+  expect(await cloudLevel(app, profile, "other")).toBe(2);
   const server = await startServer(app, { port: 0, quiet: true, host: "127.0.0.1", secure: false });
   try {
     const headers = { authorization: `Bearer sample:other:${Date.now() + 3600_000}` };
@@ -135,67 +135,67 @@ it("gives a member the owner's confirmed level once they authorized Doubao, with
 it("tells the owner once which item changed when a confirmation stops applying", async () => {
   const app = await cloudP2App();
   const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt), "owner");
-  confirmProbe(app, profile.id, result.id, "owner");
-  expect(cloudLevel(app, profile, "owner")).toBe(2);
+  await confirmProbe(app, profile.id, result.id, "owner");
+  expect(await cloudLevel(app, profile, "owner")).toBe(2);
   await setPluginEnabled(app, "sandboxkit", false);
-  const reason = cloudAccess(app, profile, undefined, "owner").reason!;
+  const reason = (await cloudAccess(app, profile, undefined, "owner")).reason!;
   expect(reason).toContain("插件提供的身份来源变了：去掉 sandboxkit");
   expect(reason).toContain("启用的插件变了：去掉 sandboxkit");
-  cloudAccess(app, profile, undefined, "owner"); cloudLevel(app, profile, "owner");
-  const notes = all<{ title: string; body: string }>(app.db, "select title, body from notifications where title like '%确认失效%'");
+  await cloudAccess(app, profile, undefined, "owner"); await cloudLevel(app, profile, "owner");
+  const notes = await all<{ title: string; body: string }>(app.db, "select title, body from notifications where title like '%确认失效%'");
   expect(notes).toHaveLength(1);
   expect(notes[0].body).toContain("去掉 sandboxkit");
   await setPluginEnabled(app, "sandboxkit", true);
-  expect(cloudLevel(app, profile, "owner")).toBe(2);
+  expect(await cloudLevel(app, profile, "owner")).toBe(2);
   // An old record with only the hash: it says it cannot tell which item.
-  run(app.db, "update kv set value=? where key=?", JSON.stringify({ ...lastProbe(app, profile.id, "owner", true), fingerprint: "old", fingerprintParts: undefined }), 'cloud-tools:active:["cloud-p2","owner"]');
-  expect(cloudAccess(app, profile, undefined, "owner").reason).toContain("旧版本");
+  await run(app.db, "update kv set value=? where key=?", JSON.stringify({ ...await lastProbe(app, profile.id, "owner", true), fingerprint: "old", fingerprintParts: undefined }), 'cloud-tools:active:["cloud-p2","owner"]');
+  expect((await cloudAccess(app, profile, undefined, "owner")).reason).toContain("旧版本");
 });
 
 it("counts failing turns once and downgrades after three, with one notification", async () => {
   const app = await cloudP2App();
   const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt), "owner");
-  confirmProbe(app, profile.id, result.id, "owner");
-  for (const id of ["turn-a", "turn-a", "turn-b", "turn-c", "turn-c"]) cloudFailure(app, profile, "owner", id, "身份绑定失败");
-  expect(lastProbe(app, profile.id, "owner", true)).toMatchObject({ level: 1, failures: 0 });
+  await confirmProbe(app, profile.id, result.id, "owner");
+  for (const id of ["turn-a", "turn-a", "turn-b", "turn-c", "turn-c"]) await cloudFailure(app, profile, "owner", id, "身份绑定失败");
+  expect(await lastProbe(app, profile.id, "owner", true)).toMatchObject({ level: 1, failures: 0 });
   app.config.agents.cloudTools.credentialIn = "channel";
-  expect(cloudLevel(app, profile, "owner")).toBe(1);
-  expect(cloudAccess(app, profile, undefined, "owner").reason).toContain("安全凭据通道");
-  expect(all(app.db, "select id from notifications where title='豆包云端能力已降级'")).toHaveLength(1);
+  expect(await cloudLevel(app, profile, "owner")).toBe(1);
+  expect((await cloudAccess(app, profile, undefined, "owner")).reason).toContain("安全凭据通道");
+  expect(await all(app.db, "select id from notifications where title='豆包云端能力已降级'")).toHaveLength(1);
 });
 
 async function confirmedP2() {
   const app = await cloudP2App();
   const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt), "owner");
-  confirmProbe(app, profile.id, result.id, "owner");
-  const id = createRun(app, { kind: "ask", title: "示例云端运行", userId: "owner" }).id;
-  run(app.db, "update runs set status='running' where id=?", id);
+  await confirmProbe(app, profile.id, result.id, "owner");
+  const id = (await createRun(app, { kind: "ask", title: "示例云端运行", userId: "owner" })).id;
+  await run(app.db, "update runs set status='running' where id=?", id);
   const ctx = { app, actor: "agent" as const, runId: id, userId: "owner", spaceId: "personal", spaces: ["personal"], tools: new Set(["list_spaces", "write_page"]) };
   return { app, id, ctx, token: `sample:owner:${Date.now() + 3600_000}` };
 }
 
 it.each(["ticket only", "different person"])("rejects a run ticket with no matching identity (%s)", async variant => {
   const { app, id, ctx } = await confirmedP2();
-  const grant = issueCloudCredential(app, profile, ctx);
+  const grant = await issueCloudCredential(app, profile, ctx);
   try {
     const identity = variant === "ticket only" ? undefined : await authenticateCloudIdentity(app, `sample:other:${Date.now() + 3600_000}`);
     await expect(cloudRequest(app, grant.secret, "header", "list_spaces", {}, identity)).rejects.toThrow("独立身份不匹配");
-    cloudFailure(app, profile, "owner", "another-running-turn", "另一个并发运行失败");
+    await cloudFailure(app, profile, "owner", "another-running-turn", "另一个并发运行失败");
     await expect(cloudRequest(app, grant.secret, "header", "list_spaces", {}, identity)).rejects.toThrow("独立身份不匹配");
-    expect(lastProbe(app, profile.id, "owner", true)).toMatchObject({ level: 2, failures: 2 });
-    expect(runEvents(app, id).some(e => e.type === "tool" && (e.data as { status: string }).status === "failed")).toBe(true);
-  } finally { grant.release(); }
+    expect(await lastProbe(app, profile.id, "owner", true)).toMatchObject({ level: 2, failures: 2 });
+    expect((await runEvents(app, id)).some(e => e.type === "tool" && (e.data as { status: string }).status === "failed")).toBe(true);
+  } finally { await grant.release(); }
 });
 
 it("routes identity alone to peer-agent and ticket plus identity to all role tools, including omem_call", async () => {
   const { app, id, ctx, token } = await confirmedP2();
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true, secure: false });
-  const grant = issueCloudCredential(app, profile, ctx);
+  const grant = await issueCloudCredential(app, profile, ctx);
   try {
     const headers = { authorization: "Bearer " + token };
     const peer = await server.inject({ method: "POST", url: "/api/tools/list_spaces", headers, payload: {} });
     expect(peer.statusCode).toBe(200);
-    expect(all(app.db, "select id from runs where kind='peer-agent' and coalesce(user_id,'owner')='owner'")).toHaveLength(1);
+    expect(await all(app.db, "select id from runs where kind='peer-agent' and coalesce(user_id,'owner')='owner'")).toHaveLength(1);
     const bound = { ...headers, "x-omem-run-ticket": grant.secret };
     const cliEnv = { ...process.env, OMEM_URL: app.baseUrl, OMEM_TOKEN: "", OMEM_RUN_TICKET: grant.secret,
       SAMPLE_CREDENTIAL: token, OMEM_AUTH_CMD: `"${process.execPath}" -e "process.stdout.write(process.env.SAMPLE_CREDENTIAL)"` };
@@ -213,10 +213,10 @@ it("routes identity alone to peer-agent and ticket plus identity to all role too
     expect(indirect.json().isError).toBe(false);
     const denied = await server.inject({ method: "POST", url: "/api/tools/omem_call", headers: bound, payload: { tool: "save_agent", args: {} } });
     expect(denied.json().isError).toBe(true);
-    const events = JSON.stringify(runEvents(app, id));
+    const events = JSON.stringify(await runEvents(app, id));
     expect(events).toContain('"via":"cloud-http"');
     expect(events).not.toContain(grant.secret);
-  } finally { grant.release(); await server.close(); }
+  } finally { await grant.release(); await server.close(); }
 });
 
 it("emits the connection command, redacts the ticket and falls back to materials after a failed binding", async () => {
@@ -235,55 +235,55 @@ it("emits the connection command, redacts the ticket and falls back to materials
   });
   expect(result.text).toBe("已有材料的答案"); expect(attempts).toBe(2);
   expect(JSON.stringify(emitted)).not.toContain(secret);
-  expect(lastProbe(app, profile.id, "owner", true)?.failures).toBe(1);
+  expect((await lastProbe(app, profile.id, "owner", true))?.failures).toBe(1);
 });
 
 it("renews an expired probe credential from a successful live identity, and a stale sample alone lowers nothing", async () => {
   const { app, ctx, token } = await confirmedP2();
-  const old = lastProbe(app, profile.id, "owner", true)!;
+  const old = (await lastProbe(app, profile.id, "owner", true))!;
   const expire = () => run(app.db, "update kv set value=? where key=?", JSON.stringify({ ...old, identity: { ...old.identity, expiresAt: new Date(Date.now() - 1000).toISOString() } }), 'cloud-tools:active:["cloud-p2","owner"]');
-  expire();
-  const grant = issueCloudCredential(app, profile, ctx);
+  await expire();
+  const grant = await issueCloudCredential(app, profile, ctx);
   const identity = await authenticateCloudIdentity(app, token);
   await expect(cloudRequest(app, grant.secret, "header", "list_spaces", {}, identity)).resolves.toMatchObject({ isError: false });
-  expect(Date.parse(lastProbe(app, profile.id, "owner", true)!.identity!.expiresAt!)).toBeGreaterThan(Date.now());
-  grant.release(); expire();
+  expect(Date.parse((await lastProbe(app, profile.id, "owner", true))!.identity!.expiresAt!)).toBeGreaterThan(Date.now());
+  await grant.release(); await expire();
   // The sample identity's two-hour token runs out between turns: that alone is no reason to probe again or drop a level.
-  expect(cloudLevel(app, profile, "owner")).toBe(2);
-  cloudFailure(app, profile, "owner", "expired-turn", "凭据已过期且没有新身份");
-  expect(cloudLevel(app, profile, "owner")).toBe(2);
-  expect(lastProbe(app, profile.id, "owner", true)).toMatchObject({ level: 2, failures: 1 });
+  expect(await cloudLevel(app, profile, "owner")).toBe(2);
+  await cloudFailure(app, profile, "owner", "expired-turn", "凭据已过期且没有新身份");
+  expect(await cloudLevel(app, profile, "owner")).toBe(2);
+  expect(await lastProbe(app, profile.id, "owner", true)).toMatchObject({ level: 2, failures: 1 });
 });
 
 it("confirms a probe whose identity sample has since expired", async () => {
   const app = await cloudP2App();
   const result = await probeCloud(app, profile.id, async (_a, _p, req) => receiveP2(app, req.prompt), "owner");
-  run(app.db, "update kv set value=? where key=?", JSON.stringify({ ...result, identity: { ...result.identity, expiresAt: new Date(Date.now() - 1000).toISOString() } }), 'cloud-tools:probe:["cloud-p2","owner"]');
-  confirmProbe(app, profile.id, result.id, "owner");
-  expect(cloudLevel(app, profile, "owner")).toBe(2);
+  await run(app.db, "update kv set value=? where key=?", JSON.stringify({ ...result, identity: { ...result.identity, expiresAt: new Date(Date.now() - 1000).toISOString() } }), 'cloud-tools:probe:["cloud-p2","owner"]');
+  await confirmProbe(app, profile.id, result.id, "owner");
+  expect(await cloudLevel(app, profile, "owner")).toBe(2);
 });
 
 it("derives role tools, default classes and read-only command candidates from this person's L2", async () => {
   const { app, id } = await confirmedP2();
   app.baseUrl = "http://127.0.0.1:4317";
-  expect(backendCapabilities(profile, app, "owner")).toMatchObject({ omemAccess: "cloud-cli", localTools: false });
+  expect(await backendCapabilities(profile, app, "owner")).toMatchObject({ omemAccess: "cloud-cli", localTools: false });
   const spec = { ...agentSpecSchema.parse({ name: "sample-cloud", description: "示例云端档案", space: "personal", tools: ["list_spaces", "write_page"] }), prompt: "按材料写说明" };
-  const prep = prepareRun(app, { actor: { spec }, profileId: profile.id, runId: id, spaceId: "personal" });
+  const prep = await prepareRun(app, { actor: { spec }, profileId: profile.id, runId: id, spaceId: "personal" });
   expect(prep.tools.has("write_page")).toBe(true);
   expect(prep.capabilities.omemAccess).toBe("cloud-cli");
   expect(doubaoAllowedClasses(profile, 2)).toEqual(["chat", "writing", "lint", "routine", "watch", "agents"]);
   expect(doubaoAllowedClasses({ allowClasses: [] }, 2)).toEqual([]);
-  expect(backendEligibilityReason(app, profile, { classId: "watch", userId: "owner" })).toBeUndefined();
-  expect(backendEligibilityReason(app, profile, { classId: "watch", userId: "other" })).toContain("没有授权");
-  expect(backendEligibilityReason(app, { ...profile, allowClasses: ["coding"] }, { userId: "owner", classId: "coding" })).toContain("L3");
+  expect(await backendEligibilityReason(app, profile, { classId: "watch", userId: "owner" })).toBeUndefined();
+  expect(await backendEligibilityReason(app, profile, { classId: "watch", userId: "other" })).toContain("没有授权");
+  expect(await backendEligibilityReason(app, { ...profile, allowClasses: ["coding"] }, { userId: "owner", classId: "coding" })).toContain("L3");
   const fallback = agentProfileSchema.parse({ id: "shell", transport: "acp", command: process.execPath });
   const enabled = { ...profile, cloudCommands: true };
-  expect(protectedFirst([profile, fallback], app, "owner", true)[0].id).toBe(fallback.id);
-  expect(protectedFirst([enabled, fallback], app, "owner", true)[0].id).toBe(profile.id);
-  expect(runsProtectedCommands(profile, app, "owner", true)).toBe(false);
-  expect(runsProtectedCommands(enabled, app, "owner", true)).toBe(true);
-  expect(runsProtectedCommands(enabled, app, "owner", false)).toBe(false);
-  expect(backendEligibilityReason(app, enabled, { userId: "owner", classId: "watch", protectedCommandWrite: true })).toContain("只派给本机");
+  expect((await protectedFirst([profile, fallback], app, "owner", true))[0].id).toBe(fallback.id);
+  expect((await protectedFirst([enabled, fallback], app, "owner", true))[0].id).toBe(profile.id);
+  expect(await runsProtectedCommands(profile, app, "owner", true)).toBe(false);
+  expect(await runsProtectedCommands(enabled, app, "owner", true)).toBe(true);
+  expect(await runsProtectedCommands(enabled, app, "owner", false)).toBe(false);
+  expect(await backendEligibilityReason(app, enabled, { userId: "owner", classId: "watch", protectedCommandWrite: true })).toContain("只派给本机");
   app.config.agents.profiles = [enabled, fallback];
   app.config.agents.groups = [{ id: "cloud-test", name: "示例巡检", spread: false, items: [{ profile: profile.id }, { profile: fallback.id }] }];
   app.config.agents.policy.classes.watch = { use: ["cloud-test"], deny: [], order: "fixed", strict: false, said: [] };
@@ -297,17 +297,17 @@ it("gives the owner's L2 cloud runs run_protected_command for reads, and tells t
   const { app, id } = await confirmedP2();
   app.baseUrl = "http://127.0.0.1:4317";
   testLarkConfig(app).appId = "demo";
-  storeConnection(app, { userId: "other", provider: "lark", accountId: "other", accountName: "示例成员", scopes: DOUBAO_SCOPES, accessToken: "other-token", expiresIn: 7200 });
-  const memberRun = createRun(app, { kind: "ask", title: "示例成员的云端运行", userId: "other" }).id;
+  await storeConnection(app, { userId: "other", provider: "lark", accountId: "other", accountName: "示例成员", scopes: DOUBAO_SCOPES, accessToken: "other-token", expiresIn: 7200 });
+  const memberRun = (await createRun(app, { kind: "ask", title: "示例成员的云端运行", userId: "other" })).id;
   const prep = (userId?: string) => prepareRun(app, { actor: { role: "assistant" }, profileId: profile.id, runId: userId ? memberRun : id, spaceId: userId ? personalSpaceId(userId) : "personal", ...(userId ? { userId } : {}) });
-  expect(prep().tools.has("run_protected_command")).toBe(false);
+  expect((await prep()).tools.has("run_protected_command")).toBe(false);
   app.config.security.protectedCommands = [{ name: "sample-cli", state: [], loginEnv: [] }];
-  const owner = prep();
+  const owner = await prep();
   expect(owner.capabilities.omemAccess).toBe("cloud-cli");
   expect(owner.tools.has("run_protected_command")).toBe(true);
   expect(owner.system).toContain("内部命令行（sample-cli）：用 omem 工具 run_protected_command 在 omem 所在的机器上运行");
   expect(owner.system).toContain("只能跑插件登记为只读的调用");
-  const member = prep("other");
+  const member = await prep("other");
   expect(member.capabilities.omemAccess).toBe("cloud-cli");
   expect(member.tools.has("run_protected_command")).toBe(false);
 });

@@ -1,5 +1,6 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
-import { all, one } from "../../core/db.ts";
+import { all, one, dbTurn } from "../../core/db.ts";
 import { queryTerms, terms } from "./tokenize.ts";
 import { matchedAsk } from "./asks.ts";
 import { nearOwners } from "./vectors/near.ts";
@@ -104,7 +105,7 @@ export type SearchOptions = {
    * Sources the reader may see (auth/visibility.ts `hitFilter`): the others are left out before copies
    * of one chat or document are merged, so the copy they can read is the one shown.
    */
-  visible?: (sourceId: string) => boolean;
+  visible?: (sourceId: string) => boolean | Promise<boolean>;
   /**
    * Branch or delegation indexes (spaces of kind worktree) this search may use besides those named
    * in `spaces`: a run's own delegation (worktree-index.ts runOverlaySpaces). They join only next to
@@ -132,16 +133,16 @@ function spaceFilter(column: string, spaces?: string[], exclude: string[] = []) 
 }
 
 /** Overlay spaces (branch and delegation indexes) with the repository each is over. */
-export function overlaySpaces(app: App): Map<string, string> {
-  return new Map(all<{ id: string; repo: string | null }>(app.db, "select id, json_extract(settings, '$.repo') repo from spaces where kind = 'worktree'").map((r) => [r.id, r.repo ?? ""]));
+export async function overlaySpaces(app: App): Promise<Map<string, string>> {
+  return new Map((await all<{ id: string; repo: string | null }>(app.db, "select id, json_extract(settings, '$.repo') repo from spaces where kind = 'worktree'")).map((r) => [r.id, r.repo ?? ""]));
 }
 
 /**
  * The spaces a search covers once overlays are settled: named spaces plus the allowed overlays over
  * a named repository; with no spaces named, everything except the overlays not allowed (`exclude`).
  */
-export function withOverlays(app: App, spaces: string[] | undefined, allowed: string[] = []): { spaces?: string[]; exclude: string[]; overlays: string[] } {
-  const all_ = overlaySpaces(app);
+export async function withOverlays(app: App, spaces: string[] | undefined, allowed: string[] = []): Promise<{ spaces?: string[]; exclude: string[]; overlays: string[] }> {
+  const all_ = await overlaySpaces(app);
   if (spaces?.length) {
     const extra = allowed.filter((id) => all_.has(id) && spaces.includes(all_.get(id)!) && !spaces.includes(id));
     return { spaces: extra.length ? [...spaces, ...extra] : spaces, exclude: [], overlays: extra };
@@ -175,17 +176,17 @@ export function snippet(text: string, query: string, size = 360): string {
  * repository's copy is left out. Only for indexes named in `spaces` (searching everything mixes
  * every branch and must not hide the checked-out code).
  */
-export function shadowedFiles(app: App, spaces?: string[], overlays: string[] = []): Map<string, Set<string>> {
+export async function shadowedFiles(app: App, spaces?: string[], overlays: string[] = []): Promise<Map<string, Set<string>>> {
   const out = new Map<string, Set<string>>();
   // Searching everything: only overlays allowed explicitly (a run's own delegation) stand in for their repository.
   const ids = spaces?.length ? spaces : overlays;
   if (!ids.length) return out;
-  const rows = all<{ id: string; settings: string }>(app.db, `select id, settings from spaces where kind = 'worktree' and id in (${ids.map(() => "?").join(",")})`, ...ids);
+  const rows = await all<{ id: string; settings: string }>(app.db, `select id, settings from spaces where kind = 'worktree' and id in (${ids.map(() => "?").join(",")})`, ...ids);
   for (const r of rows) {
     const st = JSON.parse(r.settings || "{}") as { repo?: string; deleted?: string[] };
     if (!st.repo || (spaces?.length && !spaces.includes(st.repo))) continue;
     const set = out.get(st.repo) ?? new Set<string>();
-    for (const f of all<{ uri: string }>(app.db, "select uri from sources where space_id = ? and deleted_at is null", r.id)) set.add(f.uri);
+    for (const f of await all<{ uri: string }>(app.db, "select uri from sources where space_id = ? and deleted_at is null", r.id)) set.add(f.uri);
     for (const f of st.deleted ?? []) set.add(f);
     out.set(st.repo, set);
   }
@@ -200,10 +201,10 @@ export function shadowedFiles(app: App, spaces?: string[], overlays: string[] = 
  * the correction they point at, so the reader sees “this part is outdated, read X instead” next to the
  * snippet. Citations give at most ×1.1 (sources/cites.ts).
  */
-function weigh(app: App, hits: Hit[], spaces?: string[]): Hit[] {
+async function weigh(app: App, hits: Hit[], spaces?: string[]): Promise<Hit[]> {
   const ids = hits.flatMap((h) => (h.sourceId && h.type !== "symbol" ? [h.sourceId] : []));
-  const notes = notesOf(app, ids);
-  const cites = citeCounts(app, hits.flatMap((h) => (h.sourceId ? [h.sourceId] : [])));
+  const notes = await notesOf(app, ids);
+  const cites = await citeCounts(app, hits.flatMap((h) => (h.sourceId ? [h.sourceId] : [])));
   const kept: Hit[] = [];
   for (const h of hits) {
     if (h.attention) h.score *= LEVEL_WEIGHT[h.attention as Level] ?? 1;
@@ -221,7 +222,7 @@ function weigh(app: App, hits: Hit[], spaces?: string[]): Hit[] {
       h.score *= f.factor;
     }
     if (drop) continue;
-    h.notes = on.map((n) => noteText(n) + correction(app, n, spaces));
+    h.notes = await seqMap(on, async (n) => noteText(n) + await correction(app, n, spaces));
     h.noteIds = on.map((n) => n.id);
     kept.push(h);
   }
@@ -229,11 +230,11 @@ function weigh(app: App, hits: Hit[], spaces?: string[]): Hit[] {
 }
 
 /** The first lines a wrong or outdated note points at (readable spaces only), so the reader need not look them up. */
-function correction(app: App, n: SourceNote, spaces?: string[]) {
+async function correction(app: App, n: SourceNote, spaces?: string[]) {
   if ((n.kind !== "wrong" && n.kind !== "outdated") || !n.ref) return "";
   const m = /src:([\w-]+)(?:#L(\d+)(?:-L?(\d+))?)?/.exec(n.ref);
   if (!m) return "";
-  const s = one<{ space_id: string; text: string; deleted_at: string | null; kind: string; uri: string }>(app.db, "select space_id, text, deleted_at, kind, uri from sources where id = ?", m[1]);
+  const s = await one<{ space_id: string; text: string; deleted_at: string | null; kind: string; uri: string }>(app.db, "select space_id, text, deleted_at, kind, uri from sources where id = ?", m[1]);
   // Nor from a subclass that is off (search/context-off.ts).
   if (!s || s.deleted_at || (spaces?.length && !spaces.includes(s.space_id)) || closedClassOf("sources", s)) return "";
   const from = m[2] ? Number(m[2]) : 1;
@@ -318,7 +319,7 @@ async function hydrateRoute(app: App, query: string, opts: SearchOptions, route:
     for (const r of rows) add(memoryHit(r));
   }
   const ranked: Ranked[] = [];
-  const readable = pluginHitFilter(app, byKey.values(), opts.userId, opts.shared);
+  const readable = await pluginHitFilter(app, byKey.values(), opts.userId, opts.shared);
   for (const ref of refs) {
     const key = ref.type === "source" ? "chunk:" + chunks.get(ref.id) : ref.type + ":" + ref.id;
     const hit = byKey.get(key);
@@ -335,11 +336,11 @@ export async function search(app: App, query: string, opts: SearchOptions): Prom
 
 async function searchInner(app: App, query: string, input: SearchOptions): Promise<Hit[]> {
   if (input.spaces?.length === 0) return [];
-  const ov = withOverlays(app, input.spaces, input.overlays);
+  const ov = await withOverlays(app, input.spaces, input.overlays);
   const opts: SearchOptions = { ...input, spaces: ov.spaces };
   const excluded = new Set(ov.exclude);
   // Share entries: the originals they open, worked out here for this person, never taken from the caller.
-  const entry = entryScope(app, opts, opts.spaces);
+  const entry = await entryScope(app, opts, opts.spaces);
   const limit = opts.limit ?? 20;
   const pool = Math.max(60, limit * 4);
   const types = new Set<HitType>(opts.types ?? ["chunk", "page", "memory", "symbol", "requirement"]);
@@ -353,9 +354,9 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
 
   const route = { fts: true, text: true, vector: true, symbol: true, uses: true, findings: true, ...opts.routes };
   // A folder of the catalog: its sources only.
-  const underIds = opts.under ? sourcesUnder(catalog(app, opts.under.space), opts.under.node) : (opts.sourceIds ?? null);
+  const underIds = opts.under ? sourcesUnder(await catalog(app, opts.under.space), opts.under.node) : (opts.sourceIds ?? null);
   if (underIds) for (const t of ["page", "memory", "requirement"] as const) types.delete(t);
-  const plugins = opts.routes?.plugins !== false && app.config.search.retrievers.length ? retrieve(app, query, opts, types, excluded) : null;
+  const plugins = opts.routes?.plugins !== false && app.config.search.retrievers.length ? dbTurn(() => retrieve(app, query, opts, types, excluded)) : null;
   const inUnder = underIds ? new Set(underIds) : null;
   const underParams = underIds ? [JSON.stringify(underIds)] : [];
   // Originals outside a source list would only be dropped after the queries: leave them out of the queries.
@@ -472,7 +473,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const near = embeddingSpaces(app, opts.spaces ?? null), kept = !!embeddingSpaces(app, null);
   if ((route.vector || route.findings || opts.usesFrom) && app.config.embeddings.provider !== "none" && (!near || near.length)) {
     let made: Promise<Float32Array | null> | undefined;
-    const vector = () => (made ??= embedQuery(app, query, "query", near, opts.sourceSpaces).catch(() => null));
+    const vector = () => (made ??= dbTurn(() => embedQuery(app, query, "query", near, opts.sourceSpaces)).catch(() => null));
     const owners = !route.vector ? [] : await nearOwners(app, { vector, types, spaces: near ?? undefined, limit: pool, includeHistory: opts.includeHistory, closed: off.pages });
     const pages = new Map(owners.filter(h => h.type === "page").map(h => [h.id, h])), memories = owners.filter(h => h.type === "memory").map(h => h.id);
     const byKey = new Map<string, Ranked["hit"]>();
@@ -482,12 +483,12 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
       const key = v.type + ":" + v.id, hit = byKey.get(key);
       return hit && !excluded.has(hit.spaceId) ? [{ key, rank, via: v.via, hit: { ...hit, ...(v.matchedAsk ? { matchedAsk: v.matchedAsk } : {}) } }] : [];
     }));
-    if (route.uses && app.config.search.uses && types.has("chunk") && !opts.shared && !kept && anyUses(app)) {
+    if (route.uses && app.config.search.uses && types.has("chunk") && !opts.shared && !kept && await anyUses(app)) {
       const q = await vector();
       const used = q ? await useMatches(app, q, { limit: 24, at: now(), spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom }).catch(() => []) : [];
       if (used.length) lists.push(await passages("uses.hydrate", used.map((u) => u.chunkId), "以往用过"));
     }
-    if (route.findings && types.has("chunk") && !opts.shared && anyFindings(app)) {
+    if (route.findings && types.has("chunk") && !opts.shared && await anyFindings(app)) {
       const q = await vector();
       const read = q ? await findingMatches(app, q, { limit: Math.max(FINDINGS, limit), spaces: near ?? undefined, sourceIds: underIds ?? undefined, kinds: opts.sourceKinds, closed: off.sources }).catch(() => []) : [];
       const said = new Map(read.map((f) => [String(f.chunkId), f.said]));
@@ -524,16 +525,16 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
         if (!prev.via.includes(item.via)) prev.via.push(item.via);
       } else fused.set(item.key, { ...item.hit, score: add, via: [item.via] });
     }
-  const shadow = shadowedFiles(app, opts.spaces, ov.overlays);
+  const shadow = await shadowedFiles(app, opts.spaces, ov.overlays);
   // “仅私下” leaves here, for every caller: what `userId` may not be given now (kernel/identity/visibility/private.ts).
-  const poolHits = withoutPrivate(app, opts.userId, [...fused.values()], id => !!entry?.has(id));
-  const visibleHits = opts.shared ? poolHits.filter(opts.shared.filter(poolHits)) : poolHits;
-  const weighed = weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces);
-  const unopened = unopenedWikiPages(app, Date.now(), { hits: weighed, query });
+  const poolHits = await withoutPrivate(app, opts.userId, [...fused.values()], id => !!entry?.has(id));
+  const visibleHits = opts.shared ? poolHits.filter(await opts.shared.filter(poolHits)) : poolHits;
+  const weighed = await weigh(app, visibleHits.filter((h) => !(h.uri && shadow.get(h.spaceId)?.has(h.uri))), opts.spaces);
+  const unopened = await unopenedWikiPages(app, Date.now(), { hits: weighed, query });
   for (const h of weighed) if (h.type === "page" && unopened.has(h.id)) h.score *= UNOPENED_PAGE_WEIGHT;
   weighed.sort((a, b) => b.score - a.score);
   // A chunk of an original with an entry here is shown as the entry, checked through it, whoever else may read the original.
-  const { hits, projected } = entry ? projectEntryHits(app, opts.userId, weighed, entry) : { hits: weighed, projected: null };
+  const { hits, projected } = entry ? await projectEntryHits(app, opts.userId, weighed, entry) : { hits: weighed, projected: null };
   // A symbol hit and a chunk covering the same lines are the same evidence.
   const out: Hit[] = [];
   const perSource = new Map<string, number>();
@@ -545,14 +546,14 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   // The same chat or document captured into several spaces (each person's copy, per-reader ones too):
   // shown once, the others named on it.
   const origins = new Map<string, string | null>();
-  const originOf = (id: string) => {
-    if (!origins.has(id)) origins.set(id, one<{ origin_key: string | null }>(app.db, "select origin_key from sources where id = ?", id)?.origin_key?.replace(/#.*$/, "") ?? null);
+  const originOf = async (id: string) => {
+    if (!origins.has(id)) origins.set(id, (await one<{ origin_key: string | null }>(app.db, "select origin_key from sources where id = ?", id))?.origin_key?.replace(/#.*$/, "") ?? null);
     return origins.get(id)!;
   };
   const sameThing = new Map<string, Hit>();
   for (const h of hits) {
-    if (opts.visible && h.sourceId && !projected?.has(h) && !opts.visible(h.sourceId)) continue;
-    const origin = h.type === "chunk" && h.sourceId ? originOf(projected?.get(h) ?? h.sourceId) : null;
+    if (opts.visible && h.sourceId && !projected?.has(h) && !await opts.visible(h.sourceId)) continue;
+    const origin = h.type === "chunk" && h.sourceId ? await originOf(projected?.get(h) ?? h.sourceId) : null;
     const shown = origin ? sameThing.get(origin) : undefined;
     if (shown && shown.sourceId !== h.sourceId) {
       if (!shown.elsewhere?.some((s) => s.sourceId === h.sourceId)) (shown.elsewhere ??= []).push({ sourceId: h.sourceId!, title: h.title, spaceId: h.spaceId });
@@ -586,7 +587,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   if (reranking) await rerankHits(app, query, out, opts, unopened);
   out.splice(limit);
   // Which notes shaped what was returned (the review list is ordered by this).
-  if (opts.countNotes !== false) countNoteHits(app, out.flatMap((h) => h.noteIds ?? []));
+  if (opts.countNotes !== false) await countNoteHits(app, out.flatMap((h) => h.noteIds ?? []));
   for (const h of out) {
     delete h.noteIds;
     delete h.hash;
@@ -606,7 +607,7 @@ async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOpti
   const chunkIds = head.filter((h) => h.type === "chunk").map((h) => Number(h.id));
   const chunks = new Map(
     chunkIds.length
-      ? all<{ id: number; text: string }>(app.db, `select id, text from chunks where id in (${chunkIds.map(() => "?").join(",")})`, ...chunkIds).map((r) => [String(r.id), r.text])
+      ? (await all<{ id: number; text: string }>(app.db, `select id, text from chunks where id in (${chunkIds.map(() => "?").join(",")})`, ...chunkIds)).map((r) => [String(r.id), r.text])
       : [],
   );
   const candidates = head.map(h => ({

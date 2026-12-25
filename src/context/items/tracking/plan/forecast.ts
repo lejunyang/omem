@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { addWorkdays, dayOf, workdaysBetween } from "../days.ts";
 import type { Board, Piece } from "./board.ts";
@@ -38,7 +39,7 @@ export function forecaster(app: App, board: Board, links: Link[], now: Date) {
   const today = dayOf(app, now), seen = new Map<string, { ready: Ready; undated: Set<string> }>();
   // 只要到某一列、某个阶段的（`stage`），看现在这一段计划哪天过：截止那天是全做完，不拿来当。
   const planned = (id: string, stage: boolean) => (stage ? board.get(id)!.stageDue : board.get(id)!.due);
-  function ready(id: string, stage: boolean): { ready: Ready; undated: Set<string> } {
+  async function ready(id: string, stage: boolean): Promise<{ ready: Ready; undated: Set<string> }> {
     const key = `${id} ${stage}`, known = seen.get(key);
     if (known) return known;
     const day = planned(id, stage), own = board.get(id)!.due, undated = new Set(day ? [] : [id]);
@@ -47,20 +48,20 @@ export function forecaster(app: App, board: Board, links: Link[], now: Date) {
     for (const l of links.filter(x => x.itemId === id)) {
       const up = board.get(l.waitsFor);
       if (!up || up.over) continue;
-      const first = ready(l.waitsFor, false), base = l.due === own ? l.upstreamDue ?? up.due : up.due;
+      const first = await ready(l.waitsFor, false), base = l.due === own ? l.upstreamDue ?? up.due : up.due;
       for (const x of first.undated) undated.add(x);
       if (!first.ready) continue;
-      const at = addWorkdays(app, first.ready.at, !stage && day && base && base < day ? workdaysBetween(app, base, day) : 0);
+      const at = await addWorkdays(app, first.ready.at, !stage && day && base && base < day ? await workdaysBetween(app, base, day) : 0);
       if (!best || at > best.at) best = { at, from: first.ready.from };
     }
     const found = { ready: best, undated };
     seen.set(key, found);
     return found;
   }
-  return (m: Pick<Milestone, "due" | "needs">): Forecast => {
-    const left = m.needs.flatMap(n => needProgress(n, board).left.map(id => ({ dated: !!planned(id, !!n.when), ...ready(id, !!n.when) })));
+  return async (m: Pick<Milestone, "due" | "needs">): Promise<Forecast> => {
+    const left = await seqFlatMap(m.needs, n => seqMap(needProgress(n, board).left, async id => ({ dated: !!planned(id, !!n.when), ...await ready(id, !!n.when) })));
     // 自己没有日期的那件，等的都好了以后还要多久不知道，不拿来当哪天能到。
-    const last = left.flatMap(x => (x.dated ? x.ready! : [])).sort((a, b) => b.at.localeCompare(a.at))[0], late = last && m.due ? workdaysBetween(app, m.due, last.at) : null;
+    const last = left.flatMap(x => (x.dated ? x.ready! : [])).sort((a, b) => b.at.localeCompare(a.at))[0], late = last && m.due ? await workdaysBetween(app, m.due, last.at) : null;
     return { day: last?.at ?? null, late, on: late ? last.from : null, undated: [...new Set(left.flatMap(x => [...x.undated]))] };
   };
 }

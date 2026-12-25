@@ -29,21 +29,21 @@ import { getStage, itemFlow } from "../../../src/loops/flows/store.ts";
 
 const apps: App[] = [];
 const owner = { actor: "owner", userId: "owner" }, me = { userId: "owner", runId: null };
-const appFor = () => { const app = testApp(); apps.push(app); app.config.flows.autoAdvance = 20; return app; };
+const appFor = async () => { const app = await testApp(); apps.push(app); app.config.flows.autoAdvance = 20; return app; };
 const flow = (stages: object[], id = "demo") => YAML.stringify({ id, name: "示例交付", stages });
 afterEach(async () => {
   vi.restoreAllMocks();
   await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
-  for (const app of apps.splice(0)) { app.events.emit("close"); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  for (const app of apps.splice(0)) { await app.events.emit("close"); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 async function item(app: App, title = "示例商城退款", userId = "owner", flowId = "demo") {
-  const i = upsertItem(app, undefined, { title, spaceId: userId === "owner" ? "personal" : `personal-${userId}`, userId }, "user");
+  const i = await upsertItem(app, undefined, { title, spaceId: userId === "owner" ? "personal" : `personal-${userId}`, userId }, "user");
   await startFlow(app, i.id, flowId, { actor: "owner", userId });
   return i;
 }
 /** A finished stage reported by its own run, with that run as evidence. */
 async function finish(app: App, itemId: string, stageId: string) {
-  const s = getStage(app, itemId, stageId);
+  const s = await getStage(app, itemId, stageId);
   return reportStage(app, itemId, stageId, { state: "done", note: "做完了", evidence: [s.control.runId!] }, { actor: "assistant", runId: s.control.runId! });
 }
 
@@ -98,7 +98,7 @@ describe("回顾的计算（纯函数）", () => {
 describe("流程结束时存回顾", () => {
   const stages = [{ id: "plan", name: "方案", by: "wait", gate: "confirm" }, { id: "code", name: "编码", by: { run: {} } }, { id: "push", name: "推送", by: "owner" }];
   it("走完：标明怎么结束的，各段的数字、关卡直接同意、返工；事项页能读到", async () => {
-    const app = appFor(); saveFlow(app, flow(stages), "owner");
+    const app = await appFor(); await saveFlow(app, flow(stages), "owner");
     const i = await item(app);
     await ownerAction(app, i.id, "plan", "confirm", undefined, "owner");
     await ownerAction(app, i.id, "plan", "done", "方案定了", "owner");
@@ -106,45 +106,45 @@ describe("流程结束时存回顾", () => {
     await reopenStage(app, i.id, "code", "评审之后又有提交", [], owner);
     await finish(app, i.id, "code");
     await ownerAction(app, i.id, "push", "skip", "这次不用推送", "owner");
-    expect(itemFlow(app, i.id)!.endedAt).toBeTruthy();
-    const r = storedReview(app, i.id, itemFlow(app, i.id)!.startedAt)!;
+    expect((await itemFlow(app, i.id))!.endedAt).toBeTruthy();
+    const r = (await storedReview(app, i.id, (await itemFlow(app, i.id))!.startedAt))!;
     expect(r).toMatchObject({ how: "completed", flowId: "demo", reworks: 1, rounds: 1 });
     const [plan, code, push] = r.stages;
     expect(plan.gate).toMatchObject({ asked: 1, agreed: 1, direct: true });
     expect(plan.streak).toBe(1);
     expect(code).toMatchObject({ starts: 2, reopened: 1, reworks: 1, state: "done" });
     expect(push).toMatchObject({ skipped: true, skipNote: "这次不用推送" });
-    expect(flowView(app, i.id).review).toMatchObject({ how: "completed" });
-    expect(all(app.db, "select event from item_stage_log where item_id=? and event is not null order by id", i.id).map((x) => (x as { event: string }).event)).toEqual(["gate-ask", "gate-agree", "reopen", "stale"]);
+    expect((await flowView(app, i.id)).review).toMatchObject({ how: "completed" });
+    expect((await all(app.db, "select event from item_stage_log where item_id=? and event is not null order by id", i.id)).map((x) => (x as { event: string }).event)).toEqual(["gate-ask", "gate-agree", "reopen", "stale"]);
   });
   it("本人停止和事项关闭也存，关闭会结束任何流程", async () => {
-    const app = appFor(); saveFlow(app, flow(stages), "owner");
+    const app = await appFor(); await saveFlow(app, flow(stages), "owner");
     const stopped = await item(app, "停下的");
     await stopFlow(app, stopped.id, "owner");
-    expect(storedReview(app, stopped.id, itemFlow(app, stopped.id)!.startedAt)).toMatchObject({ how: "stopped" });
+    expect(await storedReview(app, stopped.id, (await itemFlow(app, stopped.id))!.startedAt)).toMatchObject({ how: "stopped" });
     const closed = await item(app, "关掉的");
     await ownerAction(app, closed.id, "plan", "confirm", undefined, "owner");
-    upsertItem(app, closed.id, { status: "done" }, "user");
+    await upsertItem(app, closed.id, { status: "done" }, "user");
     await advance(app, closed.id);
-    expect(itemFlow(app, closed.id)!.endedAt).toBeTruthy();
-    expect(storedReview(app, closed.id, itemFlow(app, closed.id)!.startedAt)).toMatchObject({ how: "closed" });
+    expect((await itemFlow(app, closed.id))!.endedAt).toBeTruthy();
+    expect(await storedReview(app, closed.id, (await itemFlow(app, closed.id))!.startedAt)).toMatchObject({ how: "closed" });
     // A flow ended again after a reopen is reviewed again under the same key, not twice.
     await ownerAction(app, stopped.id, "plan", "reopen", "再看一下", "owner");
     await stopFlow(app, stopped.id, "owner");
-    expect(all(app.db, "select how from item_flow_reviews where item_id=?", stopped.id)).toEqual([{ how: "stopped" }]);
+    expect(await all(app.db, "select how from item_flow_reviews where item_id=?", stopped.id)).toEqual([{ how: "stopped" }]);
   });
   it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("回顾随事项拉取", async () => {
     expect(pullTables.find((t) => t.name === "item_flow_reviews")).toMatchObject({ key: ["item_id", "started_at"], newer: "updated_at" });
-    const local = testApp(), remote = testApp();
-    saveFlow(remote, flow([{ id: "only", name: "唯一", by: "wait" }]), "owner");
+    const local = await testApp(), remote = await testApp();
+    await saveFlow(remote, flow([{ id: "only", name: "唯一", by: "wait" }]), "owner");
     const i = await item(remote); await stopFlow(remote, i.id, "owner");
     const dir = mkdtempSync(join(tmpdir(), "omem-snap-test-")), archive = join(dir, "snapshot.tar");
     await pipeline(await snapshotStream(remote), createWriteStream(archive));
     execFileSync("tar", ["-xf", "snapshot.tar"], { cwd: dir }); rmSync(archive);
     const f: Fetched = { dbDir: dir, libraryDir: join(dir, "library"), filesDir: join(dir, "files"), fetchedFiles: readdirSync(join(dir, "files")) };
     try {
-      mergeLibrary(local, f);
-      expect(one(local.db, "select how,flow_id from item_flow_reviews where item_id=?", i.id)).toEqual({ how: "stopped", flow_id: "demo" });
+      await mergeLibrary(local, f);
+      expect(await one(local.db, "select how,flow_id from item_flow_reviews where item_id=?", i.id)).toEqual({ how: "stopped", flow_id: "demo" });
     } finally {
       cleanupFetched(f); local.db.close(); remote.db.close();
       rmSync(local.home, { recursive: true, force: true }); rmSync(remote.home, { recursive: true, force: true });
@@ -157,34 +157,34 @@ describe("coach 复盘流程定义", () => {
   const reviews = (app: App) => listRuns(app, { kind: "flow-review" });
   async function ended(app: App, title: string, userId = "owner") { const i = await item(app, title, userId); await stopFlow(app, i.id, userId); return i; }
   it("同一份定义又结束满 3 件才起一次；排着的不重复起；失败的下次结束再试；别人的事项不算", async () => {
-    const app = appFor(); saveFlow(app, flow(stages), "owner");
-    createUser(app, { id: "member", name: "成员甲" });
+    const app = await appFor(); await saveFlow(app, flow(stages), "owner");
+    await createUser(app, { id: "member", name: "成员甲" });
     await ended(app, "一"); await ended(app, "二");
     await ended(app, "成员的", "member");
-    expect(reviews(app)).toHaveLength(0);
+    expect(await reviews(app)).toHaveLength(0);
     await ended(app, "三");
-    expect(reviews(app)).toHaveLength(1);
-    const first = reviews(app)[0];
+    expect(await reviews(app)).toHaveLength(1);
+    const first = (await reviews(app))[0];
     expect(first).toMatchObject({ kind: "flow-review", input: { flowId: "demo" } });
     expect((first.input.reviews as unknown[]).length).toBe(3);
     await ended(app, "四");
-    expect(reviews(app)).toHaveLength(1);
-    expect(coachIfDue(app, "demo", "owner")).toBeNull();
-    run(app.db, "update runs set status='failed' where id=?", first.id);
+    expect(await reviews(app)).toHaveLength(1);
+    expect(await coachIfDue(app, "demo", "owner")).toBeNull();
+    await run(app.db, "update runs set status='failed' where id=?", first.id);
     await ended(app, "五");
-    const runs = reviews(app);
+    const runs = await reviews(app);
     expect(runs).toHaveLength(2);
     // The failed run's three, plus the two that ended meanwhile.
     expect((runs.find((r) => r.id !== first.id)!.input.reviews as unknown[]).length).toBe(5);
-    expect(all(app.db, "select coach_run from item_flow_reviews where user_id='member'")).toEqual([{ coach_run: null }]);
+    expect(await all(app.db, "select coach_run from item_flow_reviews where user_id='member'")).toEqual([{ coach_run: null }]);
   });
   it("任务写清是哪份定义、哪几件事和各自的回顾；只能 save_flow 起草或 stay_quiet", async () => {
-    const app = appFor(); saveFlow(app, flow(stages), "owner");
+    const app = await appFor(); await saveFlow(app, flow(stages), "owner");
     for (const t of ["一", "二", "三"]) await ended(app, `示例商城${t}`);
-    const r = reviews(app)[0];
+    const r = (await reviews(app))[0];
     const role = vi.spyOn(runner, "runRole").mockResolvedValue({ text: "没有反复出现的问题", ai: "example", sessionId: null, profileId: "fake" } as unknown as Awaited<ReturnType<typeof runner.runRole>>);
-    run(app.db, "update runs set status='running' where id=?", r.id);
-    await __testHandlers.get("flow-review")!({ app, run: getRun(app, r.id), signal: new AbortController().signal, event: () => {}, output: () => {} });
+    await run(app.db, "update runs set status='running' where id=?", r.id);
+    await __testHandlers.get("flow-review")!({ app, run: await getRun(app, r.id), signal: new AbortController().signal, event: () => {}, output: () => {} });
     const input = role.mock.calls[0][1];
     expect(input).toMatchObject({ role: "coach", userId: "owner" });
     expect(input.task).toContain("复盘一份流程定义");
@@ -200,17 +200,17 @@ describe("coach 复盘流程定义", () => {
     expect(guide).not.toContain("## 复盘步骤");
   });
   it("复盘运行交的改法放在提议页，不发卡也不通知；采纳才改，能撤销；不采纳的同样改法不再提", async () => {
-    const app = appFor(); saveFlow(app, flow(stages), "owner");
+    const app = await appFor(); await saveFlow(app, flow(stages), "owner");
     for (const t of ["一", "二", "三"]) await ended(app, t);
-    const r = reviews(app)[0], file = () => readFileSync(join(app.libraryDir, "_flows", "demo.yaml"), "utf8"), before = file();
-    run(app.db, "update runs set status='running' where id=?", r.id);
+    const r = (await reviews(app))[0], file = () => readFileSync(join(app.libraryDir, "_flows", "demo.yaml"), "utf8"), before = file();
+    await run(app.db, "update runs set status='running' where id=?", r.id);
     const ctx: ToolContext = { app, runId: r.id, spaceId: "personal", spaces: null, tools: new Set(["save_flow"]), actor: "agent", role: "coach", userId: "owner" };
-    const told = all(app.db, "select id from notifications").length;
+    const told = (await all(app.db, "select id from notifications")).length;
     const suggest = (note: string) => callTool(ctx, "save_flow", { yaml: flow([{ id: "only", name: "唯一", by: "wait", note }]), why: "三件事都卡在同一处" });
     expect((await suggest("写清要求")).text).toContain("提议页");
     expect(file()).toBe(before);
-    expect(listAsks(app).filter((a) => a.handler === "flow-save")).toEqual([]);
-    expect(all(app.db, "select id from notifications")).toHaveLength(told);
+    expect((await listAsks(app)).filter((a) => a.handler === "flow-save")).toEqual([]);
+    expect(await all(app.db, "select id from notifications")).toHaveLength(told);
     const waiting = async () => (await listVisibleProposals(app, me, { state: "pending", kind: "flow-review", limit: 10 })).entries;
     // 再交一份换掉还没定的那条。
     await suggest("写清要求和验收");
@@ -231,18 +231,18 @@ describe("coach 复盘流程定义", () => {
     expect(await waiting()).toEqual([]);
   });
   it("coach 的 save_flow 只出等本人启用的草稿；read_flow_reviews 只读自己的", async () => {
-    const app = appFor(); saveFlow(app, flow(stages), "owner");
-    createUser(app, { id: "member", name: "成员甲" });
+    const app = await appFor(); await saveFlow(app, flow(stages), "owner");
+    await createUser(app, { id: "member", name: "成员甲" });
     await ended(app, "一"); await ended(app, "成员的", "member");
     const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: new Set(["save_flow", "read_flow_reviews"]), actor: "agent", role: "coach", userId: "owner" };
     const before = readFileSync(join(app.libraryDir, "_flows", "demo.yaml"), "utf8");
     const draft = await callTool(ctx, "save_flow", { yaml: flow([{ id: "only", name: "唯一", by: "wait", note: "写清要求" }]) });
     expect(draft.isError).toBe(false); expect(draft.text).toContain("等本人确认");
     expect(readFileSync(join(app.libraryDir, "_flows", "demo.yaml"), "utf8")).toBe(before);
-    expect(listAsks(app).filter((a) => a.handler === "flow-save" && a.status === "pending")).toHaveLength(1);
+    expect((await listAsks(app)).filter((a) => a.handler === "flow-save" && a.status === "pending")).toHaveLength(1);
     const read = JSON.parse((await callTool(ctx, "read_flow_reviews", { flow: "demo" })).text);
     expect(read.reviews.map((r: { title: string }) => r.title)).toEqual(["一"]);
-    expect(listReviews(app, { userId: "member" }).map((r) => r.title)).toEqual(["成员的"]);
+    expect((await listReviews(app, { userId: "member" })).map((r) => r.title)).toEqual(["成员的"]);
     expect(existsSync(join(app.libraryDir, "_flows", "demo.yaml"))).toBe(true);
   });
 });
@@ -250,68 +250,68 @@ describe("coach 复盘流程定义", () => {
 describe("重开上游时正在做的下游", () => {
   const stages = [{ id: "plan", name: "方案", by: "wait" }, { id: "code", name: "编码", by: { run: {} } }, { id: "test", name: "测试", by: "wait" }];
   async function setup() {
-    const app = appFor(); saveFlow(app, flow(stages), "owner");
+    const app = await appFor(); await saveFlow(app, flow(stages), "owner");
     const i = await item(app);
     await ownerAction(app, i.id, "plan", "done", "方案定了", "owner");
-    const runId = getStage(app, i.id, "code").control.runId!;
+    const runId = (await getStage(app, i.id, "code")).control.runId!;
     await reopenStage(app, i.id, "plan", "范围变了：部分发货也退运费", [], owner);
     const s = () => getStage(app, i.id, "code");
     return { app, i, runId, s };
   }
   it("直接取消运行、标待复核、记录缘由，不问本人；上游做完后重新开始", async () => {
     const t = await setup();
-    expect(t.s()).toMatchObject({ state: "stale", askId: null });
-    expect(listAsks(t.app).filter(ask => ask.status === "pending")).toEqual([]);
-    expect(t.s().note).toContain("因为「方案」重开，停下了「编码」，「方案」做完后会重新开始");
-    expect(getRun(t.app, t.runId).status).toBe("cancelled");
-    expect(getStage(t.app, t.i.id, "test").state).toBe("pending");
+    expect(await t.s()).toMatchObject({ state: "stale", askId: null });
+    expect((await listAsks(t.app)).filter(ask => ask.status === "pending")).toEqual([]);
+    expect((await t.s()).note).toContain("因为「方案」重开，停下了「编码」，「方案」做完后会重新开始");
+    expect((await getRun(t.app, t.runId)).status).toBe("cancelled");
+    expect((await getStage(t.app, t.i.id, "test")).state).toBe("pending");
     await ownerAction(t.app, t.i.id, "plan", "done", "新方案定了", "owner");
-    expect(t.s()).toMatchObject({ state: "doing", attempt: 2 });
-    expect(getRun(t.app, t.s().control.runId!).input.task).toContain("上游「方案」重开了：范围变了");
+    expect(await t.s()).toMatchObject({ state: "doing", attempt: 2 });
+    expect((await getRun(t.app, (await t.s()).control.runId!)).input.task).toContain("上游「方案」重开了：范围变了");
   });
   it("本人做的下游只标待复核，不发停下卡片", async () => {
-    const app = appFor(); saveFlow(app, flow([stages[0], { id: "publish", name: "发布", by: "owner" }]), "owner");
+    const app = await appFor(); await saveFlow(app, flow([stages[0], { id: "publish", name: "发布", by: "owner" }]), "owner");
     const i = await item(app);
     await ownerAction(app, i.id, "plan", "done", "方案定了", "owner");
-    expect(getStage(app, i.id, "publish")).toMatchObject({ state: "doing", waitingOn: "owner", askId: null });
+    expect(await getStage(app, i.id, "publish")).toMatchObject({ state: "doing", waitingOn: "owner", askId: null });
     await reopenStage(app, i.id, "plan", "范围变了", [], owner);
-    expect(getStage(app, i.id, "publish")).toMatchObject({ state: "stale", by: "owner", askId: null, attempt: 1 });
-    expect(listAsks(app).filter(ask => ask.status === "pending")).toEqual([]);
+    expect(await getStage(app, i.id, "publish")).toMatchObject({ state: "stale", by: "owner", askId: null, attempt: 1 });
+    expect((await listAsks(app)).filter(ask => ask.status === "pending")).toEqual([]);
   });
 });
 
 describe("上下文跟进：同一个群在两个空间各有一份", () => {
   it("只跟主的那份（事项所在空间的），读那一份自己的行号，只起一批", async () => {
-    const app = appFor(); app.config.flows.follow.maxMessages = 1;
-    createSpace(app, { id: "proj", name: "项目 A" });
-    const i = upsertItem(app, undefined, { title: "示例商城退款", spaceId: "personal" }, "user");
-    const mine = appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_demo", title: "示例群", lines: ["原来的需求"], meta: { chatId: "oc_demo" } });
-    const other = appendToSource(app, { spaceId: "proj", kind: "chat", uri: "lark:oc_demo", title: "示例群", lines: ["别的", "原来的需求"], meta: { chatId: "oc_demo" } });
-    run(app.db, "update sources set captured_at='2020-01-01T00:00:00.000Z' where id=?", other.id);
+    const app = await appFor(); app.config.flows.follow.maxMessages = 1;
+    await createSpace(app, { id: "proj", name: "项目 A" });
+    const i = await upsertItem(app, undefined, { title: "示例商城退款", spaceId: "personal" }, "user");
+    const mine = await appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_demo", title: "示例群", lines: ["原来的需求"], meta: { chatId: "oc_demo" } });
+    const other = await appendToSource(app, { spaceId: "proj", kind: "chat", uri: "lark:oc_demo", title: "示例群", lines: ["别的", "原来的需求"], meta: { chatId: "oc_demo" } });
+    await run(app.db, "update sources set captured_at='2020-01-01T00:00:00.000Z' where id=?", other.id);
     await addMaterials(app, i.id, [{ kind: "source", ref: other.id }, { kind: "source", ref: mine.id }], "owner");
-    saveFlow(app, flow([{ id: "code", name: "编码", by: "wait" }]), "owner");
+    await saveFlow(app, flow([{ id: "code", name: "编码", by: "wait" }]), "owner");
     await startFlow(app, i.id, "demo", owner);
-    expect(flowView(app, i.id).follow.map((p) => p.sourceId)).toEqual([mine.id]);
+    expect((await flowView(app, i.id)).follow.map((p) => p.sourceId)).toEqual([mine.id]);
     // The newest write went to the other copy (lark_messages.source_id); this copy has the message at its own line.
-    appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_demo", title: "示例群", lines: ["小王：部分发货也退运费"] });
-    run(app.db, "insert into lark_messages(message_id,chat_id,source_id,line,sender_kind,sender_name,content,create_ms) values('m2','oc_demo',?,3,'user','小王','部分发货也退运费',?)", other.id, Date.now() + 1);
-    run(app.db, "insert into lark_message_lines(source_id,message_id,line) values(?,?,2),(?,?,3)", mine.id, "m2", other.id, "m2");
+    await appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_demo", title: "示例群", lines: ["小王：部分发货也退运费"] });
+    await run(app.db, "insert into lark_messages(message_id,chat_id,source_id,line,sender_kind,sender_name,content,create_ms) values('m2','oc_demo',?,3,'user','小王','部分发货也退运费',?)", other.id, Date.now() + 1);
+    await run(app.db, "insert into lark_message_lines(source_id,message_id,line) values(?,?,2),(?,?,3)", mine.id, "m2", other.id, "m2");
     await followContexts(app);
-    const batches = listRuns(app, { kind: "item-follow" });
+    const batches = await listRuns(app, { kind: "item-follow" });
     expect(batches).toHaveLength(1);
     expect((batches[0].input.batch as { parts: { source: string; from: number }[] }).parts).toEqual([expect.objectContaining({ source: mine.id, from: 2 })]);
-    expect(all(app.db, "select source_id from item_follow_cursors where item_id=? and source_id!='~findings'", i.id)).toEqual([{ source_id: mine.id }]);
+    expect(await all(app.db, "select source_id from item_follow_cursors where item_id=? and source_id!='~findings'", i.id)).toEqual([{ source_id: mine.id }]);
   });
   it("事项所在空间没有时，选本人可写、最早建立的那份", async () => {
-    const app = appFor();
-    createSpace(app, { id: "proj", name: "项目 A" }); createSpace(app, { id: "proj-b", name: "项目 B" });
-    const i = upsertItem(app, undefined, { title: "示例商城退款", spaceId: "personal" }, "user");
-    const a = appendToSource(app, { spaceId: "proj", kind: "doc", uri: "lark:doc:demo", title: "需求文档", lines: ["第一版"] });
-    const b = appendToSource(app, { spaceId: "proj-b", kind: "doc", uri: "lark:doc:demo", title: "需求文档", lines: ["第一版"] });
-    run(app.db, "update sources set captured_at='2020-01-01T00:00:00.000Z' where id=?", b.id);
+    const app = await appFor();
+    await createSpace(app, { id: "proj", name: "项目 A" }); await createSpace(app, { id: "proj-b", name: "项目 B" });
+    const i = await upsertItem(app, undefined, { title: "示例商城退款", spaceId: "personal" }, "user");
+    const a = await appendToSource(app, { spaceId: "proj", kind: "doc", uri: "lark:doc:demo", title: "需求文档", lines: ["第一版"] });
+    const b = await appendToSource(app, { spaceId: "proj-b", kind: "doc", uri: "lark:doc:demo", title: "需求文档", lines: ["第一版"] });
+    await run(app.db, "update sources set captured_at='2020-01-01T00:00:00.000Z' where id=?", b.id);
     await addMaterials(app, i.id, [{ kind: "source", ref: a.id }, { kind: "source", ref: b.id }], "owner");
-    saveFlow(app, flow([{ id: "code", name: "编码", by: "wait" }]), "owner");
+    await saveFlow(app, flow([{ id: "code", name: "编码", by: "wait" }]), "owner");
     await startFlow(app, i.id, "demo", owner);
-    expect(flowView(app, i.id).follow.map((p) => p.sourceId)).toEqual([b.id]);
+    expect((await flowView(app, i.id)).follow.map((p) => p.sourceId)).toEqual([b.id]);
   });
 });

@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { App } from "../../core/app.ts";
@@ -67,8 +68,8 @@ export function installedAdapter(profile: Pick<AgentProfile, "command" | "args">
 }
 
 /** Every backend profile: availability, the adapter's installed version, configured model and effort, the cached probe. */
-export function agentsReport(app: App) {
-  return listAgentProfiles(app, hostAccount(app).userId).map((p) => {
+export async function agentsReport(app: App) {
+  return seqMap(await listAgentProfiles(app, (await hostAccount(app)).userId), async (p) => {
     const entry = catalogEntry(p.id);
     const found = p.transport === "doubao" ? null : resolveCommand(p.command);
     return {
@@ -84,8 +85,8 @@ export function agentsReport(app: App) {
       effort: p.effort ?? null,
       source: p.source ?? null,
       isDefault: app.config.agents.default === p.id,
-      cachedProbe: cachedProbe(app, p.id),
-      quota: quotaView(app, p),
+      cachedProbe: await cachedProbe(app, p.id),
+      quota: await quotaView(app, p),
     };
   });
 }
@@ -94,8 +95,8 @@ export const SEARCH_PREVIEW_MAX = 30;
 
 /** The retrieval behind the agents' `search` tool, as the owner: hits with where they come from and the snippet the tool shows. */
 export async function searchPreview(app: App, a: { query: string; space?: string; limit?: number }) {
-  if (a.space && a.space !== "*" && !findSpace(app, a.space)) throw new HttpError(400, `没有空间 ${a.space}`);
-  const hits = await search(app, a.query, { userId: hostAccount(app).userId, spaces: a.space && a.space !== "*" ? [a.space] : undefined, limit: Math.min(a.limit ?? 12, SEARCH_PREVIEW_MAX) });
+  if (a.space && a.space !== "*" && !await findSpace(app, a.space)) throw new HttpError(400, `没有空间 ${a.space}`);
+  const hits = await search(app, a.query, { userId: (await hostAccount(app)).userId, spaces: a.space && a.space !== "*" ? [a.space] : undefined, limit: Math.min(a.limit ?? 12, SEARCH_PREVIEW_MAX) });
   return hits.map((h) => ({
     type: h.type,
     id: h.id,
@@ -127,10 +128,10 @@ export async function promptPreview(app: App, a: { role?: RoleName; agent?: stri
   if (a.agent && !spec) throw new HttpError(404, `没有名为 ${a.agent} 的 Agent 档案`);
   const role = a.role ?? "assistant";
   const actor: Actor = spec ? { spec } : { role };
-  const { userId } = hostAccount(app);
+  const { userId } = await hostAccount(app);
   const lessons = a.task ? await lessonsForTask(app, { userId, role, spec: spec ?? undefined, spaceId: a.space, task: a.task }) : undefined;
-  const prepared = prepareRun(app, { actor, spaceId: a.space, runId: null, userId, lessons });
-  revokeToolToken(prepared.token);
+  const prepared = await prepareRun(app, { actor, spaceId: a.space, runId: null, userId, lessons });
+  await revokeToolToken(prepared.token);
   return {
     actor: spec ? { agent: spec.name } : { role },
     profile: { id: prepared.profile.id, model: prepared.profile.model ?? null, effort: prepared.profile.effort ?? null },

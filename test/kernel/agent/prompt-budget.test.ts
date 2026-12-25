@@ -166,10 +166,10 @@ function checkBudget(prep: PreparedRun, measuredSize: number, role: RoleName) {
   expect.soft(prep.system.length, JSON.stringify({ role, scene: prep.scene, access: prep.capabilities.omemAccess, target, largest })).toBeLessThanOrEqual(target);
 }
 
-it("bounds standing instructions for a fixed space, skill library and four lessons", () => {
-  const app = testApp();
+it("bounds standing instructions for a fixed space, skill library and four lessons", async () => {
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
-  createSpace(app, { id: "project-a", name: "项目 A" });
+  await createSpace(app, { id: "project-a", name: "项目 A" });
   seedBuiltinSkills(app, process.cwd());
   const lessons = "- 偏好：直接回答。\n- 偏好：日期写全。\n- 偏好：列出依据。\n- 经验：先核对版本。";
   for (const transport of ["acp", "doubao-cli", "doubao"] as const) {
@@ -179,14 +179,14 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
       const [kind, mcpChat, mcpBackground, noneChat, noneBackground] = measured[role];
       for (const chat of [true, false]) {
         const scene = { chat, kind: chat && kind !== "front" ? "ask" as const : kind, awareness: chat };
-        const prep = prepareRun(app, { actor: { role }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene, ...(role === "front-desk" ? { investigationTools: FRONT_TOOLS, spaces: null } : {}), ...(role === "tab-organizer" ? { investigationTools: ["submit_tab_plan"] } : {}), ...(role === "item-follow" ? itemRoleTools(kind) : {}) });
-        revokeToolToken(prep.token);
+        const prep = await prepareRun(app, { actor: { role }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene, ...(role === "front-desk" ? { investigationTools: FRONT_TOOLS, spaces: null } : {}), ...(role === "tab-organizer" ? { investigationTools: ["submit_tab_plan"] } : {}), ...(role === "item-follow" ? itemRoleTools(kind) : {}) });
+        await revokeToolToken(prep.token);
         const mcp = chat ? mcpChat : mcpBackground;
         const none = chat ? noneChat : noneBackground;
         checkBudget(prep, transport === "doubao" ? none : mcp + (transport === "doubao-cli" ? 39 : 0), role);
         if (role === "item-follow" && !chat) {
-          const settle = prepareRun(app, { actor: { role }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "item-settle" }, ...itemRoleTools("item-settle") });
-          revokeToolToken(settle.token);
+          const settle = await prepareRun(app, { actor: { role }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "item-settle" }, ...itemRoleTools("item-settle") });
+          await revokeToolToken(settle.token);
           checkBudget(settle, transport === "doubao" ? itemSettle[3] : itemSettle[1] + (transport === "doubao-cli" ? 39 : 0), role);
           expect(settle.system).toContain("## 收尾：这件事办完没有");
           expect(settle.system).not.toContain("## 有新动静");
@@ -201,13 +201,13 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
     }
     // A 整理 batch with nothing waiting to be judged runs without classify_source and list_spaces (agents/jobs.ts): the standing instructions stay as they were.
     if (transport !== "doubao") {
-      const prep = prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" }, denyTools: ["classify_source", "list_spaces"] });
-      revokeToolToken(prep.token);
+      const prep = await prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" }, denyTools: ["classify_source", "list_spaces"] });
+      await revokeToolToken(prep.token);
       expect(prep.system).not.toContain("判断材料归哪个空间");
       checkBudget(prep, 12434 + (transport === "doubao-cli" ? 39 : 0), "ingest");
       // With them, every tool of a 整理 run is still listed directly (tool-help.ts DIRECT_ALL), none behind omem_call.
-      const judging = prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" } });
-      revokeToolToken(judging.token);
+      const judging = await prepareRun(app, { actor: { role: "ingest" }, profileId: profile.id, spaceId: "project-a", runId: null, lessons, scene: { chat: false, kind: "ingest" } });
+      await revokeToolToken(judging.token);
       expect(judging.tools.size).toBeLessThanOrEqual(DIRECT_ALL);
     }
   }
@@ -217,7 +217,7 @@ it("bounds standing instructions for a fixed space, skill library and four lesso
 
 it("bounds the HTTP instructions for each cloud role including every allowed tool", async () => {
   const { confirmProbe, probeCloud } = await import("../../../src/kernel/agent/backends/cloud-probe.ts");
-  const app = testApp();
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   app.config.webUrl = "https://8.8.8.8";
   const cfg = app.config.agents.cloudTools;
@@ -228,7 +228,7 @@ it("bounds the HTTP instructions for each cloud role including every allowed too
     const nonce = req.prompt.match(/challenge\/([\w-]+)/)![1];
     return { text: fakeCloudReceipt(app, nonce, "header"), agent: "test", stopReason: "end_turn" };
   }, "owner");
-  confirmProbe(app, "doubao", probe.id, "owner");
+  await confirmProbe(app, "doubao", probe.id, "owner");
   // 实测 2026-11-25：补充部分推送的说明后，助手的 HTTP 指令为 1796 / 1698 字符。
   const http = { assistant: [1849, 1698], gatekeeper: [2381, 2328], summarizer: [1919, 1866], "replay-judge": [2510, 2457], "mention-triage": [2310, 2257] } as const;
   for (const role of Object.keys(http) as (keyof typeof http)[]) {
@@ -236,25 +236,25 @@ it("bounds the HTTP instructions for each cloud role including every allowed too
       const scene = { chat, kind: chat ? "ask" as const : measured[role][0], awareness: chat };
       const prepare = () => prepareRun(app, { actor: { role }, profileId: "doubao", spaceId: "personal", runId: "budget", scene });
       cfg.enabled = false;
-      const off = prepare();
+      const off = await prepare();
       expect(off.capabilities.omemAccess).toBe("none");
       cfg.enabled = true;
-      const on = prepare();
+      const on = await prepare();
       expect(on.capabilities.omemAccess).toBe("http");
       expect(on.system).toContain("## 云端工具");
       expect(on.parts.common - off.parts.common).toBeLessThan(400);
       checkBudget(on, http[role][chat ? 0 : 1], role);
-      revokeToolToken(off.token);
-      revokeToolToken(on.token);
+      await revokeToolToken(off.token);
+      await revokeToolToken(on.token);
     }
   }
-  const prep = prepareRun(app, {
+  const prep = await prepareRun(app, {
     actor: { spec: { ...agentSpecSchema.parse({ name: "demo", description: "核对材料", tools: ["search", "stage_report", "attach_artifact"] }),
       prompt: "## 检索\n<!-- tools: search -->\n用 search 找材料。\n\n## 交阶段\n<!-- tools: stage_report -->\n用 stage_report 交结论。\n\n## 交附件\n<!-- tools: search attach_artifact -->\n用 attach_artifact 交附件。\n" } },
     profileId: "doubao", spaceId: "personal", runId: "budget", scene: { chat: false, kind: "flow-stage" },
   });
   expect(prep.system).toContain("用 search 找材料");
   expect(prep.system).not.toMatch(/stage_report|attach_artifact|omem_call|omem_help/);
-  revokeToolToken(prep.token);
+  await revokeToolToken(prep.token);
   app.db.close();
 });

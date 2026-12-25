@@ -29,7 +29,7 @@ type Command = { ownerOpenId?: string; kind: "ai" | "group"; chatId: string; cha
 /** New commands pin both the omem account and the login that wrote the message.
  * Old queued commands predate the login field. Never attribute them to a member. */
 async function commandAccount(ctx: RunContext, command: Command) {
-  const account = requireHostRun(ctx.app, ctx.run.id);
+  const account = await requireHostRun(ctx.app, ctx.run.id);
   const owner = await ownerOpenId();
   if (!owner) throw new Error("读不到本人的飞书身份（lark-cli 未登录）");
   if (command.ownerOpenId && command.ownerOpenId !== owner)
@@ -37,10 +37,10 @@ async function commandAccount(ctx: RunContext, command: Command) {
   return { ...account, owner };
 }
 
-const kvGet = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value;
+const kvGet = async (app: App, key: string) => (await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value;
 const kvSet = (app: App, key: string, value: string) => run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, value);
 /** A command is handled once, whichever poll sees it. */
-const claim = (app: App, messageId: string) => run(app.db, "insert or ignore into kv(key,value) values(?,?)", `lark_cmd:${messageId}`, String(Date.now())).changes === 1;
+const claim = async (app: App, messageId: string) => (await run(app.db, "insert or ignore into kv(key,value) values(?,?)", `lark_cmd:${messageId}`, String(Date.now()))).changes === 1;
 
 /** Which command a message is, if any: `/ai拉群 x` → group "x", `/ai x` or `/ai帮我…` → ai. */
 export function parseCommand(app: App, text: string): { kind: Command["kind"]; rest: string } | null {
@@ -61,29 +61,29 @@ export async function pollOwnerCommands(app: App) {
   if (!larkConfig(app).commands.enabled || polling) return 0;
   polling = true;
   try {
-    const { userId } = hostAccount(app);
+    const { userId } = await hostAccount(app);
     const owner = await ownerOpenId();
     if (!owner) return 0;
     const end = Date.now();
     // Search can lag several polls. Keep the start of the window, never moving it backwards on
     // first enable or upgrade (the old cursor held the last poll's end, with two minutes of overlap).
-    const start = kvGet(app, "lark_cmd_window_start_ms") ??
-      Number(kvGet(app, "lark_cmd_since_ms") ?? end - 120_000) - 120_000;
+    const start = await kvGet(app, "lark_cmd_window_start_ms") ??
+      Number(await kvGet(app, "lark_cmd_since_ms") ?? end - 120_000) - 120_000;
     const since = Math.max(Number(start), end - 15 * 60_000);
     // --sender can hide the owner's own messages. Read all pages in this window and check sender.id below.
     const found = await fetchMessages(["+messages-search", "--chat-type", "p2p"], since, end, { complete: true });
-    kvSet(app, "lark_cmd_window_start_ms", String(since));
-    const own = ownBotChat(app);
+    await kvSet(app, "lark_cmd_window_start_ms", String(since));
+    const own = await ownBotChat(app);
     let n = 0;
     for (const m of found.sort((a, b) => timeMs(a.create_time) - timeMs(b.create_time))) {
       if (!m.chat_id || m.chat_id === own || m.sender?.id !== owner) continue;
       const cmd = parseCommand(app, messageText(m));
-      if (!cmd || !claim(app, m.message_id)) continue;
+      if (!cmd || !await claim(app, m.message_id)) continue;
       const input: Command = { ownerOpenId: owner, kind: cmd.kind, chatId: m.chat_id, chatName: m.chat_name ?? m.chat_id, messageId: m.message_id, text: cmd.rest, at: timeMs(m.create_time) };
-      createRun(app, {
+      await createRun(app, {
         kind: "lark-command",
         userId,
-        spaceId: chatSpace(app, "lark", m.chat_id),
+        spaceId: await chatSpace(app, "lark", m.chat_id),
         title: truncate(`${cmd.kind === "ai" ? "私聊代回" : "私聊拉群"}（${input.chatName}）：${cmd.rest || "按最近的聊天处理"}`, 80),
         input,
         lane: `lark-command:${m.chat_id}`,
@@ -118,7 +118,7 @@ export async function commandRun(ctx: RunContext) {
     const { transcript, other } = await recentChat(app, c, owner);
     return c.kind === "ai" ? await aiReply(ctx, c, transcript, other) : await groupUp(ctx, c, transcript, other);
   } catch (e) {
-    notify(app, { userId, waited: true, title: `私聊指令没有完成（${c.chatName}）`, body: (e as Error).message, link: `#/runs/${ctx.run.id}` });
+    await notify(app, { userId, waited: true, title: `私聊指令没有完成（${c.chatName}）`, body: (e as Error).message, link: `#/runs/${ctx.run.id}` });
     throw e;
   }
 }
@@ -126,7 +126,7 @@ export async function commandRun(ctx: RunContext) {
 /** `/ai`: the assistant answers in the private chat, as the owner, signed. */
 async function aiReply(ctx: RunContext, c: Command, transcript: string, other: { id: string; name: string } | null) {
   const app = ctx.app;
-  const { userId, runSpace } = requireHostRun(app, ctx.run.id);
+  const { userId, runSpace } = await requireHostRun(app, ctx.run.id);
   const name = other?.name ?? c.chatName;
   const lark = larkConfig(app);
   const cfg = lark.commands;
@@ -154,11 +154,11 @@ async function aiReply(ctx: RunContext, c: Command, transcript: string, other: {
     runId: ctx.run.id,
     signal: ctx.signal,
     lark: { chats: [] },
-    resumeSessionId: kvGet(app, sessionKey),
+    resumeSessionId: await kvGet(app, sessionKey),
     persistSession: true,
     onEvent: (e) => ctx.event(e.type, e),
   });
-  if (r.sessionId) kvSet(app, sessionKey, r.sessionId);
+  if (r.sessionId) await kvSet(app, sessionKey, r.sessionId);
   const answer = replyOf(r).trim();
   if (!answer || /^NO_REPLY\s*$/i.test(answer)) return { answer, sent: false };
   const { resolveCitations } = await import("../../../../kernel/channels/common.ts");
@@ -180,11 +180,11 @@ async function doubaoAnswer(ctx: RunContext, c: Command, body: string, other: { 
   const app = ctx.app;
   const { sendViaDoubao, recipientOf, doubaoOutcomeLine } = await import("../messages/doubao-send.ts");
   const { userId } = await commandAccount(ctx, c);
-  const d = await sendViaDoubao(app, { body, to: recipientOf(app, other?.id ?? null, name, c.chatId), runId: ctx.run.id, signal: ctx.signal });
+  const d = await sendViaDoubao(app, { body, to: await recipientOf(app, other?.id ?? null, name, c.chatId), runId: ctx.run.id, signal: ctx.signal });
   const line = doubaoOutcomeLine(d);
-  audit(app, userId, "lark.command-reply", c.chatId, { runId: ctx.run.id, command: c.messageId, via: "doubao", ok: d.ok, outcome: d.outcome, report: d.report, problem: d.problem, raw: d.raw, doubaoSession: d.sessionId, doubaoApp: d.appId, messageId: d.messageId, text: truncate(body, 1000) });
+  await audit(app, userId, "lark.command-reply", c.chatId, { runId: ctx.run.id, command: c.messageId, via: "doubao", ok: d.ok, outcome: d.outcome, report: d.report, problem: d.problem, raw: d.raw, doubaoSession: d.sessionId, doubaoApp: d.appId, messageId: d.messageId, text: truncate(body, 1000) });
   ctx.event("status", { text: line });
-  if (d.outcome !== "verified") notify(app, { userId, waited: true, title: d.ok ? `已代回 ${name}（未核对）` : `代回 ${name} 没有成功`, body: `${line}\n\n${d.ok ? "发出的内容" : "要发的内容"}：\n${truncate(body, 1500)}`, link: `#/runs/${ctx.run.id}` });
+  if (d.outcome !== "verified") await notify(app, { userId, waited: true, title: d.ok ? `已代回 ${name}（未核对）` : `代回 ${name} 没有成功`, body: `${line}\n\n${d.ok ? "发出的内容" : "要发的内容"}：\n${truncate(body, 1500)}`, link: `#/runs/${ctx.run.id}` });
   return { answer, sent: d.ok, via: "doubao", outcome: d.outcome, ...(d.problem ? { problem: d.problem } : {}) };
 }
 
@@ -214,15 +214,15 @@ async function groupUp(ctx: RunContext, c: Command, transcript: string, other: {
     text: c.text || `这是本人和 ${other.name} 私聊里的事，转到了这个群。读一下私聊，接着处理：需要回答的回答，缺信息的问清楚。`,
     context: transcript,
     contextLabel: "之前的私聊里",
-    spaceId: runSpace ?? chatSpace(app, "lark", c.chatId),
+    spaceId: runSpace ?? await chatSpace(app, "lark", c.chatId),
     userId,
-  }, { onStart(id) { transferTurnCard(app, runId, id); runId = id; } });
+  }, { async onStart(id) { await transferTurnCard(app, runId, id); runId = id; } });
   // 空回答：群照建，不发消息。这一轮在群里留过进度卡时仍把卡收尾，免得一直转。
   const started = runId as string | null;
-  const card = answer === "" && started ? (await import("../cards/lark-progress.ts")).turnCard(app, started) : null;
+  const card = answer === "" && started ? await (await import("../cards/lark-progress.ts")).turnCard(app, started) : null;
   if (answer || card) {
     const messageId = await postBotAnswer(app, runId, { chatId }, answer ?? "");
-    if (messageId) rememberBotAnswer(app, runId, chatId, messageId);
+    if (messageId) await rememberBotAnswer(app, runId, chatId, messageId);
   }
   return { chatId, name, answer };
 }

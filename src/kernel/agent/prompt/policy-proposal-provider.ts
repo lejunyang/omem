@@ -35,15 +35,15 @@ function adapt(row: Row, ask: Ask | null): Proposal {
     expiresAt: null, undoUntil: null, resultRefs: [], createdAt: row.created_at,
   };
 }
-function rowFor(app: App, id: string, caller: ProposalCaller) {
+async function rowFor(app: App, id: string, caller: ProposalCaller) {
   if (!enabled()) throw new HttpError(404, "AI 规则提议已关闭");
-  const row = one<Row>(app.db, `${select} where r.id=? and r.kind='ai-policy-draft' and (r.user_id=? or a.user_id=?)`, id, caller.userId, caller.userId);
+  const row = await one<Row>(app.db, `${select} where r.id=? and r.kind='ai-policy-draft' and (r.user_id=? or a.user_id=?)`, id, caller.userId, caller.userId);
   if (!row) throw new HttpError(404, "没有这条 AI 规则提议");
   return row;
 }
-function canDecide(app: App, ask: Ask, caller: ProposalCaller) {
+async function canDecide(app: App, ask: Ask, caller: ProposalCaller) {
   return ask.status === "pending" && ask.userId === caller.userId && ask.answerers?.includes(caller.userId)
-    && decisionMakers(app, { action: "settings.ai.edit", ownerId: ask.userId }).includes(caller.userId);
+    && (await decisionMakers(app, { action: "settings.ai.edit", ownerId: ask.userId })).includes(caller.userId);
 }
 async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
   if (!enabled() || query.kind !== undefined && query.kind !== kindId) return { entries: [], next: null };
@@ -56,45 +56,45 @@ async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
     params.push(cursor.createdAt, cursor.createdAt, cursor.createdAt, cursor.kind, kindId, cursor.kind, kindId, cursor.id);
   }
   // A single joined query keeps the run and its confirmation in one record, including after an answer.
-  const rows = all<Row>(app.db, `${select} where ${where.join(" and ")} order by r.created_at desc,r.id limit ?`, ...params, query.limit + 1);
+  const rows = await all<Row>(app.db, `${select} where ${where.join(" and ")} order by r.created_at desc,r.id limit ?`, ...params, query.limit + 1);
   const ids = rows.flatMap(row => row.ask_id ? [row.ask_id] : []);
   const asks = new Map<string, Ask>();
   if (ids.length) {
-    const raw = all<Parameters<typeof toAsk>[0]>(app.db, `select * from asks where id in (${ids.map(() => "?").join(",")})`, ...ids);
+    const raw = await all<Parameters<typeof toAsk>[0]>(app.db, `select * from asks where id in (${ids.map(() => "?").join(",")})`, ...ids);
     for (const row of raw) { const ask = toAsk(row); asks.set(ask.id, ask); }
   }
   const entries = rows.map(row => adapt(row, row.ask_id ? asks.get(row.ask_id)! : null));
   return { entries: entries.slice(0, query.limit), next: entries.length > query.limit ? encodeProposalCursor(entries[query.limit - 1]) : null };
 }
-function current(app: App, proposal: Proposal, caller: ProposalCaller) {
-  const row = rowFor(app, proposal.ref.id, caller), ask = row.ask_id ? getAsk(app, row.ask_id) : null;
+async function current(app: App, proposal: Proposal, caller: ProposalCaller) {
+  const row = await rowFor(app, proposal.ref.id, caller), ask = row.ask_id ? await getAsk(app, row.ask_id) : null;
   if (adapt(row, ask).version !== proposal.version) throw new ProposalConflictError(proposal.ref);
-  if (!ask || !canDecide(app, ask, caller)) throw new HttpError(403, "你不能决定这份 AI 规则提议");
+  if (!ask || !await canDecide(app, ask, caller)) throw new HttpError(403, "你不能决定这份 AI 规则提议");
   return ask;
 }
 async function decide(app: App, proposal: Proposal, caller: ProposalCaller, label: string) {
-  const ask = current(app, proposal, caller), choice = ask.options.findIndex(option => option.label === label);
+  const ask = await current(app, proposal, caller), choice = ask.options.findIndex(option => option.label === label);
   if (choice < 0) throw new HttpError(409, "这份预览没有可保存的规则变更");
   await answerAsk(app, ask.id, { by: caller.userId, choice });
-  const row = rowFor(app, proposal.ref.id, caller);
-  return adapt(row, getAsk(app, ask.id));
+  const row = await rowFor(app, proposal.ref.id, caller);
+  return adapt(row, await getAsk(app, ask.id));
 }
 
 /** Export only; P3b registers this permanent adapter as a resident kind. */
 export const policyProposalKind: ProposalKind = {
   id: kindId, label: "AI 规则", list,
   async read(app, id, caller) {
-    const row = rowFor(app, id, caller), ask = row.ask_id ? getAsk(app, row.ask_id) : null, proposal = adapt(row, ask);
+    const row = await rowFor(app, id, caller), ask = row.ask_id ? await getAsk(app, row.ask_id) : null, proposal = adapt(row, ask);
     return { proposal, diff: ask?.ui?.view ? [{ label: "AI 规则预览", before: null, after: viewText(ask.ui.view) }] : [],
-      actions: ask && canDecide(app, ask, caller) ? [...(ask.options.some(o => o.label === "确认") ? ["adopt" as const] : []), "reject"] : [],
+      actions: ask && await canDecide(app, ask, caller) ? [...(ask.options.some(o => o.label === "确认") ? ["adopt" as const] : []), "reject"] : [],
       originView: { runId: row.id, askId: row.ask_id } };
   },
   decision: () => null,
-  async validate(app, proposal, caller) { current(app, proposal, caller); },
+  async validate(app, proposal, caller) { await current(app, proposal, caller); },
   async preview(app, proposal) {
-    const row = one<Row>(app.db, `${select} where r.id=? and r.kind='ai-policy-draft'`, proposal.ref.id);
+    const row = await one<Row>(app.db, `${select} where r.id=? and r.kind='ai-policy-draft'`, proposal.ref.id);
     if (!row) throw new HttpError(404, "没有这条 AI 规则提议");
-    const ask = row.ask_id ? getAsk(app, row.ask_id) : null;
+    const ask = row.ask_id ? await getAsk(app, row.ask_id) : null;
     return ask?.ui?.view ? [{ label: "AI 规则预览", before: null, after: viewText(ask.ui.view) }] : [];
   },
   adopt: (app, proposal, caller) => decide(app, proposal, caller, "确认"),

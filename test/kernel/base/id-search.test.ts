@@ -18,10 +18,10 @@ it("recognizes bare ids across types and keeps copied labels and routes compatib
 });
 
 it("looks up a brief run by primary key with the list's filters, then searches its references", async () => {
-  const app = testApp();
-  const target = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "原始问答" });
-  const reference = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "相关交办", input: { task: `接着 ${target.id} 做` } });
-  run(app.db, "update runs set status = 'done' where id = ?", target.id);
+  const app = await testApp();
+  const target = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "原始问答" });
+  const reference = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "相关交办", input: { task: `接着 ${target.id} 做` } });
+  await run(app.db, "update runs set status = 'done' where id = ?", target.id);
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const exact = await server.inject({ url: `/api/runs?id=${target.id}&brief=1` });
@@ -35,7 +35,7 @@ it("looks up a brief run by primary key with the list's filters, then searches i
     expect(related.json().runs.map((r: { id: string }) => r.id).sort()).toEqual([target.id, reference.id].sort());
     const missing = await server.inject({ url: "/api/runs?id=r_missing123&brief=1" });
     expect(missing.json()).toMatchObject({ total: 0, runs: [] });
-    const plan = queryPlan(app.db, "select id from runs where id = ? and quiet = 0", [target.id], ["runs_pkey"]);
+    const plan = await queryPlan(app.db, "select id from runs where id = ? and quiet = 0", [target.id], ["runs_pkey"]);
     if (plan.sqlite !== null) expect(plan.sqlite).toMatch(/SEARCH runs USING INDEX .*\(id=\?\)/);
   } finally {
     await server.close();

@@ -28,7 +28,7 @@ export type Tool = {
    */
   brief?: Record<string, string>;
   /** Offered to a run only when this says so for its person (a platform tool, once they connected one). */
-  available?: (app: App, userId: string, turn?: Pick<ToolContext, "role" | "runId">) => boolean;
+  available?: (app: App, userId: string, turn?: Pick<ToolContext, "role" | "runId">) => boolean | Promise<boolean>;
   write?: boolean;
   writes?: Writes;
   /** The built-in module the tool belongs to (kernel/modules/switch.ts); none for the ones still in agents/tools.ts and for plugins'. */

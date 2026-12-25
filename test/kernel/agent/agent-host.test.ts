@@ -12,7 +12,7 @@ import { forgetToolTokensForTests } from "../../../src/agents/tools.ts";
 import type { AgentEvent } from "../../../src/kernel/agent/types.ts";
 import type { App } from "../../../src/core/app.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbLater } from "../../../src/core/db.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 import { policySchema } from "../../../src/kernel/agent/ai/ai-policy-schema.ts";
@@ -34,7 +34,7 @@ it("takes back the original AI even after routing and quota changed", async () =
   app.config.agents.roles.coder = "other";
   app.config.agents.restartHold.enabled = false;
   app.config.agents.policy = policySchema.parse({ classes: { coding: { deny: ["ai:fake"], strict: true } } });
-  markOutOfQuota(app, app.config.agents.profiles[0], "示例额度用完", new Date(), new Date(Date.now() + 60_000), false);
+  await markOutOfQuota(app, app.config.agents.profiles[0], "示例额度用完", new Date(), new Date(Date.now() + 60_000), false);
   writeFileSync(env.FAKE_GAP_FILE, "go");
   const result = await runRole(app, { role: "coder", runId: first.runId, spaceId: "personal", task: "改功能" });
   expect(result.profileId).toBe("fake");
@@ -45,59 +45,59 @@ it("takes back the original AI even after routing and quota changed", async () =
 it("takes back an in-progress conversation turn without a second prompt", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-held-chat-"));
   const env = { FAKE_MODE: "gap", FAKE_GAP_FILE: join(home, "go"), FAKE_PROMPT_LOG: join(home, "prompts") };
-  const app = omem(home, env);
+  const app = await omem(home, env);
   const server = await startServer(app, { port: 0, quiet: true });
   const port = Number(new URL(app.baseUrl).port);
-  const t = createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
-  addMessage(app, t.id, "user", "查示例材料");
-  const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查材料", input: { conversationId: t.id } });
-  run(app.db, "update runs set status = 'running' where id = ?", r.id);
-  const ctx = { app, run: r, signal: new AbortController().signal, event: (type: string, data: unknown) => { addRunEvent(app, r.id, type, data); }, output: (data: Record<string, unknown>) => setRunOutput(app, r.id, data) };
-  void threadTurn(ctx, t.id, threadMessages(app, t.id), "owner").catch(() => {});
+  const t = await createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
+  await addMessage(app, t.id, "user", "查示例材料");
+  const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查材料", input: { conversationId: t.id } });
+  await run(app.db, "update runs set status = 'running' where id = ?", r.id);
+  const ctx = { app, run: r, signal: new AbortController().signal, event: async (type: string, data: unknown) => { await addRunEvent(app, r.id, type, data); }, output: (data: Record<string, unknown>) => setRunOutput(app, r.id, data) };
+  void threadTurn(ctx, t.id, await threadMessages(app, t.id), "owner").catch(() => {});
   const host = await until(() => one<HostRow>(app.db, "select * from agent_hosts where run_id = ?", r.id));
   await until(() => existsSync(env.FAKE_PROMPT_LOG));
   detachHostsForShutdown();
-  releaseAll();
+  await releaseAll();
   await server.close();
   forgetToolTokensForTests();
-  cleanups.push(() => { flushRunText(app, r.id); app.db.close(); });
+  cleanups.push(async () => { await flushRunText(app, r.id); app.db.close(); });
   const next = await comeBack(home, port, env);
   writeFileSync(env.FAKE_GAP_FILE, "go");
-  const result = await threadTurn({ ...ctx, app: next, run: getRun(next, r.id), event: (type, data) => { addRunEvent(next, r.id, type, data); } }, t.id, threadMessages(next, t.id), "owner");
-  flushRunText(next, r.id);
+  const result = await threadTurn({ ...ctx, app: next, run: await getRun(next, r.id), event: (type, data) => dbLater(async () => { await addRunEvent(next, r.id, type, data); }) }, t.id, await threadMessages(next, t.id), "owner");
+  await flushRunText(next, r.id);
   expect(reply(result.text.replace(/^第一段\n?/, "")).pid).toBe(host.agent_pid);
   expect(readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n")).toHaveLength(1);
   expect(result.mode).toBe("resumed");
-  const saved = one<{ agent_session: string; turns: number }>(next.db, "select agent_session,turns from conversation_sessions where conversation_id = ? and person = 'owner'", t.id);
+  const saved = await one<{ agent_session: string; turns: number }>(next.db, "select agent_session,turns from conversation_sessions where conversation_id = ? and person = 'owner'", t.id);
   expect(saved).toMatchObject({ agent_session: host.session_id, turns: 1 });
 });
 
 it("posts a restarted conversation's answer once, and keeps the delivered turn", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-held-reply-"));
   const env = { FAKE_MODE: "gap", FAKE_GAP_FILE: join(home, "go"), FAKE_PROMPT_LOG: join(home, "prompts") };
-  const first = omem(home, env);
+  const first = await omem(home, env);
   const server = await startServer(first, { port: 0, quiet: true });
   const port = Number(new URL(first.baseUrl).port);
-  const t = createThread(first, { channel: "web", spaceId: "personal", userId: "owner" });
-  const messageId = addMessage(first, t.id, "user", "查示例材料");
-  const r = createRun(first, { userId: "owner", kind: "ask", spaceId: "personal", title: "查材料", input: { conversationId: t.id, messageIds: [messageId] } });
-  run(first.db, "update runs set status = 'running' where id = ?", r.id);
-  const context = (app: App) => ({ app, run: getRun(app, r.id), signal: new AbortController().signal,
-    event: (type: string, data: unknown) => { addRunEvent(app, r.id, type, data); }, output: (data: Record<string, unknown>) => setRunOutput(app, r.id, data) });
+  const t = await createThread(first, { channel: "web", spaceId: "personal", userId: "owner" });
+  const messageId = await addMessage(first, t.id, "user", "查示例材料");
+  const r = await createRun(first, { userId: "owner", kind: "ask", spaceId: "personal", title: "查材料", input: { conversationId: t.id, messageIds: [messageId] } });
+  await run(first.db, "update runs set status = 'running' where id = ?", r.id);
+  const context = async (app: App) => ({ app, run: await getRun(app, r.id), signal: new AbortController().signal,
+    event: async (type: string, data: unknown) => { await addRunEvent(app, r.id, type, data); }, output: (data: Record<string, unknown>) => setRunOutput(app, r.id, data) });
   const answer = __testHandlers.get("ask")!;
-  void answer(context(first)).catch(() => {});
+  void answer(await context(first)).catch(() => {});
   await until(() => existsSync(env.FAKE_PROMPT_LOG));
-  const host = one<HostRow>(first.db, "select * from agent_hosts where run_id = ?", r.id)!;
-  detachHostsForShutdown(); releaseAll(); await server.close(); forgetToolTokensForTests();
-  cleanups.push(() => { flushRunText(first, r.id); first.db.close(); });
+  const host = (await one<HostRow>(first.db, "select * from agent_hosts where run_id = ?", r.id))!;
+  detachHostsForShutdown(); await releaseAll(); await server.close(); forgetToolTokensForTests();
+  cleanups.push(async () => { await flushRunText(first, r.id); first.db.close(); });
   const next = await comeBack(home, port, env);
   writeFileSync(env.FAKE_GAP_FILE, "go");
-  const out = await answer(context(next)) as { answer: string };
+  const out = await answer(await context(next)) as { answer: string };
   expect(out.answer).toContain(`"pid":${host.agent_pid}`);
-  expect(await answer(context(next))).toEqual(out);
-  expect(threadMessages(next, t.id).filter(m => m.role === "assistant")).toHaveLength(1);
+  expect(await answer(await context(next))).toEqual(out);
+  expect((await threadMessages(next, t.id)).filter(m => m.role === "assistant")).toHaveLength(1);
   expect(readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n")).toHaveLength(1);
-  flushRunText(next, r.id);
+  await flushRunText(next, r.id);
 });
 
 /*
@@ -118,18 +118,18 @@ const alive = (pid: number | null | undefined) => {
   if (!pid) return false;
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
-async function until<T>(what: () => T | undefined | null | false, ms = 20_000): Promise<T> {
+async function until<T>(what: () => T | undefined | null | false | Promise<T | undefined | null | false>, ms = 20_000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
-    const v = what();
+    const v = await what();
     if (v) return v;
     if (Date.now() > end) throw new Error("等待超时");
     await new Promise((r) => setTimeout(r, 50));
   }
 }
 
-function omem(home: string, env: Record<string, string>) {
-  const app = testApp(home);
+async function omem(home: string, env: Record<string, string>) {
+  const app = await testApp(home);
   app.config.agents.default = "fake";
   app.config.agents.restartHold = { enabled: true, minutes: 5 };
   // Long idle limit: the first omem's turn is left hanging on purpose and must not stop the agent on its own.
@@ -140,14 +140,14 @@ function omem(home: string, env: Record<string, string>) {
 /** The first omem starts a hosted turn; returns once its host has the turn, with what it reported. */
 async function startTurn(env: Record<string, string>, opts: { persist?: boolean; configure?: (app: App) => void } = {}) {
   const home = mkdtempSync(join(tmpdir(), "omem-host-"));
-  const app = omem(home, env);
+  const app = await omem(home, env);
   const server = await startServer(app, { port: 0, quiet: true });
   const port = Number(new URL(app.baseUrl).port);
   opts.configure?.(app);
-  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "跨过重启的一轮" });
-  run(app.db, "update runs set status = 'running', started_at = ? where id = ?", new Date().toISOString(), r.id);
+  const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "跨过重启的一轮" });
+  await run(app.db, "update runs set status = 'running', started_at = ? where id = ?", new Date().toISOString(), r.id);
   const seen: AgentEvent[] = [];
-  void runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: r.id, onEvent: (e) => { seen.push(e); if (opts.persist) addRunEvent(app, r.id, e.type, e); } }).catch(() => {});
+  void runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: r.id, onEvent: (e) => dbLater(async () => { seen.push(e); if (opts.persist) await addRunEvent(app, r.id, e.type, e); }) }).catch(() => {});
   const row = await until(() => one<HostRow>(app.db, "select * from agent_hosts where run_id = ?", r.id));
   let stopped = false;
   const stop = async () => {
@@ -162,13 +162,13 @@ async function startTurn(env: Record<string, string>, opts: { persist?: boolean;
 }
 
 async function comeBack(home: string, port: number | undefined, env: Record<string, string>) {
-  const app = omem(home, env);
+  const app = await omem(home, env);
   if (port !== undefined) {
     const server = await startServer(app, { port, quiet: true });
     cleanups.push(() => server.close());
   }
   cleanups.push(() => app.db.close());
-  markRestarted(app);
+  await markRestarted(app);
   return app;
 }
 
@@ -250,15 +250,15 @@ it("keeps what an agent said and how it exited for an omem that connects after i
 
 it("tells omem why an agent quit before omem connected: its stderr and exit come with the first hello", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-host-"));
-  const app = testApp(home);
+  const app = await testApp(home);
   app.config.agents.default = "quits";
   app.config.agents.restartHold = { enabled: true, minutes: 5 };
   // Like a sandbox that cannot mount: says why on stderr and exits at once, before the first handshake.
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "quits", transport: "acp", command: process.execPath, args: ["-e", "console.error('启动失败：示例的挂载错误'); process.exit(3)"], idleTimeoutMs: 20_000 })];
   const server = await startServer(app, { port: 0, quiet: true });
   cleanups.push(async () => { detachHostsForShutdown(); await server.close(); forgetToolTokensForTests(); app.db.close(); });
-  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "一启动就退出" });
-  run(app.db, "update runs set status = 'running', started_at = ? where id = ?", new Date().toISOString(), r.id);
+  const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "一启动就退出" });
+  await run(app.db, "update runs set status = 'running', started_at = ? where id = ?", new Date().toISOString(), r.id);
   const started = Date.now();
   await expect(runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: r.id })).rejects.toThrow(/启动失败：示例的挂载错误/);
   // Not the idle limit: the exit itself ends the turn.
@@ -292,7 +292,7 @@ it("finishes a turn started before a restart under the next omem: same agent pro
   expect(seen.some((e) => e.type === "status" && e.text.includes("接回重启前仍在运行"))).toBe(true);
   // Done: the host and its agent go, and so does their row.
   await until(() => !alive(first.row.host_pid) && !alive(first.row.agent_pid));
-  expect(all(app.db, "select id from agent_hosts")).toEqual([]);
+  expect(await all(app.db, "select id from agent_hosts")).toEqual([]);
 });
 
 it("holds a permission the agent asks for while omem is away and gives it to the next one", async () => {
@@ -330,7 +330,7 @@ it("gives a held turn up when no omem comes back in time; the run then continues
 
   const app = await comeBack(first.home, first.port, { FAKE_MODE: "echo" });
   await sweepAgentHosts(app);
-  expect(all(app.db, "select id from agent_hosts")).toEqual([]);
+  expect(await all(app.db, "select id from agent_hosts")).toEqual([]);
   const r = JSON.parse((await runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: first.runId })).text) as { session: string; resumed: boolean; prompt: string };
   // Today's restart path: the same agent session in a new process, told what happened.
   expect(r.session).toBe(first.row.session_id);
@@ -342,25 +342,25 @@ it("stops a host whose run ended while omem was away", async () => {
   const first = await startTurn({ FAKE_MODE: "thread", FAKE_DELAY: "60000" });
   await first.stop();
   expect(alive(first.row.host_pid)).toBe(true);
-  run(first.app.db, "update runs set status = 'cancelled' where id = ?", first.runId);
+  await run(first.app.db, "update runs set status = 'cancelled' where id = ?", first.runId);
   const app = await comeBack(first.home, undefined, { FAKE_MODE: "thread" });
   await sweepAgentHosts(app);
-  expect(all(app.db, "select id from agent_hosts")).toEqual([]);
+  expect(await all(app.db, "select id from agent_hosts")).toEqual([]);
   await until(() => !alive(first.row.host_pid) && !alive(first.row.agent_pid), 15_000);
 });
 
 it("runs an ordinary turn under a host and stops it afterwards", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-host-"));
-  const app: App = omem(home, { FAKE_MODE: "thread", FAKE_DELAY: "400" });
+  const app: App = await omem(home, { FAKE_MODE: "thread", FAKE_DELAY: "400" });
   const server = await startServer(app, { port: 0, quiet: true });
   cleanups.push(async () => { await server.close(); app.db.close(); });
-  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "一轮" });
+  const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "一轮" });
   let hostPid: number | null = null;
-  const watch = setInterval(() => { hostPid ??= one<HostRow>(app.db, "select * from agent_hosts where run_id = ?", r.id)?.host_pid ?? null; }, 10);
+  const watch = setInterval(async () => { hostPid ??= (await one<HostRow>(app.db, "select * from agent_hosts where run_id = ?", r.id))?.host_pid ?? null; }, 10);
   const result = await runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: r.id });
   clearInterval(watch);
   expect(JSON.parse(result.text)).toMatchObject({ turn: 1, resumed: false });
-  await until(() => !one(app.db, "select 1 from agent_hosts where run_id = ?", r.id));
+  await until(async () => !await one(app.db, "select 1 from agent_hosts where run_id = ?", r.id));
   expect(hostPid).not.toBeNull();
   await until(() => !alive(hostPid));
 });

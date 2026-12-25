@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import { asLarkUser } from "../auth/lark-user.ts";
 import type { App } from "../../../../core/app.ts";
 import { HttpError } from "../../../../core/util.ts";
@@ -46,23 +47,23 @@ declare module "../../../../core/users.ts" {
 }
 const MAX_RULES = 100;
 
-function teamHomingOf(app: App, userId: string): Pick<DocCapture, "teamHoming"> {
-  const spaces = teamSpacesFor(app, userId);
+async function teamHomingOf(app: App, userId: string): Promise<Pick<DocCapture, "teamHoming">> {
+  const spaces = await teamSpacesFor(app, userId);
   if (!spaces.length || app.config.archive.members === false) return {};
-  return { teamHoming: { on: memberHomingWanted(app, userId), active: memberHomingOn(app, userId), spaces: spaces.map((id) => findSpace(app, id)?.name ?? id), byAccess: memberHomingByAccess(app, userId) } };
+  return { teamHoming: { on: await memberHomingWanted(app, userId), active: await memberHomingOn(app, userId), spaces: await seqMap(spaces, async (id) => (await findSpace(app, id))?.name ?? id), byAccess: await memberHomingByAccess(app, userId) } };
 }
 
-export function docCaptureOf(app: App, userId: string): DocCapture {
-  const u = findUser(app, userId);
+export async function docCaptureOf(app: App, userId: string): Promise<DocCapture> {
+  const u = await findUser(app, userId);
   const s = u?.settings.larkDocs ?? {};
   const owner = userId === OWNER;
   return {
     // Members who connected before this switch existed keep what they had (on); the login page and the account page set it.
     on: owner ? larkConfig(app).capture.recentDocs : u?.settings.larkCapture?.docs ?? true,
     skipLibrary: s.skipLibrary ?? !owner,
-    exclude: captureSettings(app, userId, "lark").flatMap(({ kind, target, name, url, collect }) => (kind === "chat" || collect !== "skip" ? [] : [{ kind, token: target, url, ...(name ? { title: name } : {}) }])),
+    exclude: (await captureSettings(app, userId, "lark")).flatMap(({ kind, target, name, url, collect }) => (kind === "chat" || collect !== "skip" ? [] : [{ kind, token: target, url, ...(name ? { title: name } : {}) }])),
     // A member with a team space to capture into: their own switch, the spaces, and whether it is in effect now (the owner's switches count too).
-    ...(owner ? {} : teamHomingOf(app, userId)),
+    ...(owner ? {} : await teamHomingOf(app, userId)),
   };
 }
 
@@ -106,22 +107,22 @@ export async function describeDocRule(app: App, userId: string, rule: DocRule): 
 }
 
 export async function setDocCapture(app: App, userId: string, patch: { on?: boolean; skipLibrary?: boolean; teamHoming?: boolean; teamHomingByAccess?: boolean; add?: string; remove?: string }) {
-  const u = findUser(app, userId);
+  const u = await findUser(app, userId);
   if (!u) throw new HttpError(404, "没有这个用户");
   if (patch.on !== undefined && userId === OWNER) throw new HttpError(400, "你自己的在 设置 → 采集 → 飞书文档 里开关");
-  const { exclude } = docCaptureOf(app, userId);
+  const { exclude } = await docCaptureOf(app, userId);
   if (patch.add) {
     const rule = parseDocRule(patch.add);
     if (!rule) throw new HttpError(400, "认不出这个链接：贴飞书文档、知识库页面、知识库首页或云空间文件夹的链接");
     if (exclude.length >= MAX_RULES) throw new HttpError(400, `最多排除 ${MAX_RULES} 项`);
     if (!exclude.some((r) => r.kind === rule.kind && r.token === rule.token)) {
       const { title } = await describeDocRule(app, userId, rule);
-      saveCaptureSetting(app, userId, "lark", { kind: rule.kind, target: rule.token, url: rule.url, name: title, collect: "skip" });
+      await saveCaptureSetting(app, userId, "lark", { kind: rule.kind, target: rule.token, url: rule.url, name: title, collect: "skip" });
     }
   }
-  for (const r of exclude) if (r.token === patch.remove) saveCaptureSetting(app, userId, "lark", { kind: r.kind, target: r.token, collect: null });
+  for (const r of exclude) if (r.token === patch.remove) await saveCaptureSetting(app, userId, "lark", { kind: r.kind, target: r.token, collect: null });
   const larkDocs: DocCaptureSettings = { ...(u.settings.larkDocs ?? {}), ...(patch.skipLibrary !== undefined ? { skipLibrary: patch.skipLibrary } : {}), ...(patch.teamHoming !== undefined && userId !== OWNER ? { teamHoming: patch.teamHoming } : {}), ...(patch.teamHomingByAccess !== undefined && userId !== OWNER ? { teamHomingByAccess: patch.teamHomingByAccess } : {}) };
-  updateUser(app, userId, { settings: { larkDocs, ...(patch.on !== undefined ? { larkCapture: { ...(u.settings.larkCapture ?? {}), docs: patch.on } } : {}) } });
+  await updateUser(app, userId, { settings: { larkDocs, ...(patch.on !== undefined ? { larkCapture: { ...(u.settings.larkCapture ?? {}), docs: patch.on } } : {}) } });
   return docCaptureOf(app, userId);
 }
 
@@ -166,9 +167,9 @@ const KIND_LABELS = { doc: "排除的文档", folder: "排除的文件夹", spac
  * something said needs it; an unreadable lookup keeps the document (it then fails to import the usual way
  * rather than being hidden by a guess).
  */
-export function docRules(app: App, userId: string) {
-  const { skipLibrary } = docCaptureOf(app, userId);
-  const book = captureBook(app, userId, "lark");
+export async function docRules(app: App, userId: string) {
+  const { skipLibrary } = await docCaptureOf(app, userId);
+  const book = await captureBook(app, userId, "lark");
   const said = [...book.settings.values()].filter((s) => s.kind !== "chat");
   const folders = [...new Set([...said.filter((s) => s.kind === "folder").map((s) => s.target), ...book.targets().flatMap((t) => /^folder:(.+)$/.exec(t)?.[1] ?? [])])];
   const climb = said.some((s) => s.kind === "wiki") || book.uses("target");
@@ -227,7 +228,7 @@ export function docRules(app: App, userId: string) {
       if (!read ? book.mayKeep(seen.facts, fallback) : book.open("collect", seen.facts, fallback).length) return null;
       const d = book.collect(seen.facts, fallback);
       if (d.value !== "skip") return null;
-      if (refused(d)) noteNotKept(app, userId, { channel: "lark", kind: "doc", target: url }, d);
+      if (refused(d)) await noteNotKept(app, userId, { channel: "lark", kind: "doc", target: url }, d);
       return why(d, seen.facts.target!);
     },
     /** Who they said it is for; null when they said nothing. */

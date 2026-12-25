@@ -21,9 +21,9 @@ export function registerLarkChatHistoryTool() {
       chat_id: z.string().regex(/^oc_[0-9a-f]+$/).optional().describe("只有本人的运行能指定：别的群的 chat_id"),
     }),
     handler: async (ctx, a) => {
-      const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+      const r = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       const guest = r?.kind === "guest";
-      const own = guest ? String(r!.input.chatId ?? "") : runLarkChat(ctx);
+      const own = guest ? String(r!.input.chatId ?? "") : await runLarkChat(ctx);
       let chat = own;
       if (a.chat_id && a.chat_id !== chat) {
         if (guest || ctx.userId !== OWNER) throw new HttpError(403, "只能读本次会话所在的群");
@@ -34,12 +34,12 @@ export function registerLarkChatHistoryTool() {
       // Another chat's record must be in a space this run reads. The run's own chat it reads anyway: a member
       // asking in a group kept under the owner's (or another member's) personal space sees these messages in
       // Feishu already. Those lines are given without `src:` references the run could not open.
-      const recordSpace = chatRecordSpace(ctx.app, chat);
-      const citable = canRead(ctx, recordSpace);
-      if (!citable && chat !== own) space(ctx, recordSpace);
+      const recordSpace = await chatRecordSpace(ctx.app, chat);
+      const citable = await canRead(ctx, recordSpace);
+      if (!citable && chat !== own) await space(ctx, recordSpace);
       const { botOfChannel, withBot } = await import("../bot-context.ts");
-      const conv = guest ? null : runThread(ctx);
-      const channel = conv ? one<{ channel: string }>(ctx.app.db, "select channel from conversations where id = ?", conv)?.channel : undefined;
+      const conv = guest ? null : await runThread(ctx);
+      const channel = conv ? (await one<{ channel: string }>(ctx.app.db, "select channel from conversations where id = ?", conv))?.channel : undefined;
       const bot = guest ? (r!.input.bot as string | undefined) ?? "main" : botOfChannel(channel);
       const { larkClientFor } = await import("../messages/lark-send.ts");
       const page = await readChatHistory(ctx.app, larkClientFor(bot), { chatId: chat, topicId: a.topic_id, cursor: a.cursor, limit: a.limit });

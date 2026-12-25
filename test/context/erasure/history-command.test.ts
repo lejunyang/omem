@@ -25,15 +25,15 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
   const start = async (id: string) => {
     const home = mkdtempSync(join(tmpdir(), `omem-history-${id}-`));
     writeFileSync(join(home, "config.json"), JSON.stringify({ node: { id }, timezone: "UTC", members: { ownerSeesPersonal: false } }));
-    const s = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+    const s = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
     s.app.config.token = `owner-${id}`;
     return s;
   };
   const a = await start("server"), b = await start("laptop"), A = a.app, B = b.app;
   stopWorker();
-  await addPeer(B, invite(A, { userId: "owner", url: A.baseUrl! }).code);
-  await addPeer(A, invite(B, { userId: "owner", url: B.baseUrl! }).code);
-  written(A);
+  await addPeer(B, (await invite(A, { userId: "owner", url: A.baseUrl! })).code);
+  await addPeer(A, (await invite(B, { userId: "owner", url: B.baseUrl! })).code);
+  await written(A);
   afterAll(async () => {
     for (const s of [a, b]) { await goOn(s.app); await s.server.close(); }
   });
@@ -53,9 +53,9 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
   const code = () => { const c = process.exitCode; process.exitCode = 0; return c ?? 0; };
 
   it("别的设备有没同步的改动、没做完删除、连不上时说得出来；都同步过才没有问题", async () => {
-    const behind = () => devicesBehind(A, findErased(A, A.libraryDir));
+    const behind = async () => devicesBehind(A, await findErased(A, A.libraryDir));
     await type(B.home, "peer", "pull", "server", "--only", "library", "-y");
-    writePage(B, SPACE, "laptop", { meta: { title: "笔记本上写的" }, body: "还没同步的一页" });
+    await writePage(B, SPACE, "laptop", { meta: { title: "笔记本上写的" }, body: "还没同步的一页" });
     await erase(A);
     expect(await behind()).toEqual([expect.stringMatching(/laptop 有还没同步过来的改动/), expect.stringMatching(/laptop 还没做完其中 1 次删除/)]);
     await type(B.home, "peer", "pull", "server", "--only", "library", "-y");

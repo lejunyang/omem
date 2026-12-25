@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { expect, vi } from "vitest";
 import "../../../../src/main.ts";
 import { larkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
@@ -20,21 +21,21 @@ import { testApp, testLarkConfig } from "../../../helpers.ts";
 export const LIN = "ou_lin", ZHAO = "ou_zhao", OWNER_ID = "ou_owner", GROUP = "oc_team";
 
 /** 小林和小赵都在项目 A 群里，机器人也在。两个人都能管自己的规则、能用 AI，助手跑没跑由用例看。 */
-export function ownRulesApp() {
-  const app = testApp();
+export async function ownRulesApp() {
+  const app = await testApp();
   Object.assign(testLarkConfig(app), { enabled: true, appId: "cli_test", ownerOpenId: OWNER_ID });
   app.config.notify.quietStart = app.config.notify.quietEnd = 0;
-  createSpace(app, { id: "team", name: "项目 A" });
-  createSpace(app, { id: "secret", name: "项目 B" });
+  await createSpace(app, { id: "team", name: "项目 A" });
+  await createSpace(app, { id: "secret", name: "项目 B" });
   for (const [id, name, open] of [["lin", "小林", LIN], ["zhao", "小赵", ZHAO]]) {
-    createUser(app, { id, name });
-    addMember(app, "team", id, "editor");
-    linkIdentity(app, id, "lark", open, { kind: "alias", appId: "cli_test" });
-    grant(app, id, "rules.own");
-    grant(app, id, "rules.own.ai");
+    await createUser(app, { id, name });
+    await addMember(app, "team", id, "editor");
+    await linkIdentity(app, id, "lark", open, { kind: "alias", appId: "cli_test" });
+    await grant(app, id, "rules.own");
+    await grant(app, id, "rules.own.ai");
     // 看别人的事项：他能看项目 A 的，项目 B 他进不去。
-    grant(app, id, "items.view");
-    join(app, GROUP, id);
+    await grant(app, id, "items.view");
+    await join(app, GROUP, id);
   }
   const sent: { to: string; content: string }[] = [], botGroups = new Set([GROUP]);
   setLarkClient({ im: {
@@ -61,37 +62,37 @@ export function ownRulesApp() {
   const rule = (userId: string, over: Record<string, unknown> = {}) => saveOwnRule(app, userId, undefined, {
     name: "退款", description: "有人说退款就告诉我", enabled: true, trigger: { event: "message" },
     conditions: { field: "message.text", op: "contains", value: "退款" }, judge: "code", actions: [{ type: "notify" }], ...over }, "user");
-  const notices = (userId: string) => all<{ id: string; title: string; body: string; context: string }>(app.db, "select id, title, body, context from notifications where user_id = ? order by rowid", userId)
+  const notices = async (userId: string) => (await all<{ id: string; title: string; body: string; context: string }>(app.db, "select id, title, body, context from notifications where user_id = ? order by rowid", userId))
     .map((n) => ({ ...n, ...JSON.parse(n.context) as { urgency?: string; replacedBy?: string; runId?: string } }));
-  const queued = (kind = "agent") => all<{ id: string }>(app.db, "select id from runs where kind = ? and status = 'queued' order by rowid", kind).map((r) => getRun(app, r.id));
+  const queued = async (kind = "agent") => seqMap(await all<{ id: string }>(app.db, "select id from runs where kind = ? and status = 'queued' order by rowid", kind), (r) => getRun(app, r.id));
   const handle = async (id: string) => {
-    const job = getRun(app, id);
+    const job = await getRun(app, id);
     const out = await __testHandlers.get(job.kind)!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} } as never);
-    run(app.db, "update runs set status = 'done' where id = ?", id);
+    await run(app.db, "update runs set status = 'done' where id = ?", id);
     return out as Record<string, unknown>;
   };
   const tell = (...events: RuleEvent[]) => dispatchOwnRules(app, events);
-  const firings = (userId: string) => ownRules(app, userId).rules.flatMap((r) => r.firings);
+  const firings = async (userId: string) => (await ownRules(app, userId)).rules.flatMap((r) => r.firings);
   /** 库里哪儿都没有这句话：触发不了的，连日志也不留。 */
-  const nowhere = (text: string) => {
+  const nowhere = async (text: string) => {
     for (const [table, cols] of [["rule_firings", "summary || reason || results"], ["notifications", "title || body"], ["runs", "title || input || output"], ["audit_events", "coalesce(detail, '')"]])
-      expect(one<{ n: number }>(app.db, `select count(*) n from ${table} where instr(${cols}, ?) > 0`, text)!.n, table).toBe(0);
+      expect((await one<{ n: number }>(app.db, `select count(*) n from ${table} where instr(${cols}, ?) > 0`, text))!.n, table).toBe(0);
   };
   return { app, role, sent, botGroups, said, rule, notices, queued, handle, tell, firings, nowhere };
 }
 
-export function grant(app: App, userId: string, capability: string, effect: "allow" | "deny" | null = "allow") {
-  run(app.db, "delete from member_capability_overrides where user_id = ? and capability = ?", userId, capability);
-  if (effect) run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,'global','',?,'2020-01-01','owner','2020-01-01')", userId, capability, effect);
+export async function grant(app: App, userId: string, capability: string, effect: "allow" | "deny" | null = "allow") {
+  await run(app.db, "delete from member_capability_overrides where user_id = ? and capability = ?", userId, capability);
+  if (effect) await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,'global','',?,'2020-01-01','owner','2020-01-01')", userId, capability, effect);
 }
 
 /** 群成员名单里加上他；`since` 是他哪一刻进群。 */
-export function join(app: App, chat: string, userId: string, since: number | null = null) {
+export async function join(app: App, chat: string, userId: string, since: number | null = null) {
   const at = new Date().toISOString();
-  run(app.db, "insert or replace into lark_chat_member_sync(chat_id, checked_at, ok) values(?,?,1)", chat, at);
-  run(app.db, "insert or replace into lark_chat_members(chat_id, user_id, since_ms, listed_at) values(?,?,?,?)", chat, userId, since, at);
+  await run(app.db, "insert or replace into lark_chat_member_sync(chat_id, checked_at, ok) values(?,?,1)", chat, at);
+  await run(app.db, "insert or replace into lark_chat_members(chat_id, user_id, since_ms, listed_at) values(?,?,?,?)", chat, userId, since, at);
   forgetReaders(app);
 }
-export function leave(app: App, chat: string, userId: string) {
-  run(app.db, "delete from lark_chat_members where chat_id = ? and user_id = ?", chat, userId);
+export async function leave(app: App, chat: string, userId: string) {
+  await run(app.db, "delete from lark_chat_members where chat_id = ? and user_id = ?", chat, userId);
 }

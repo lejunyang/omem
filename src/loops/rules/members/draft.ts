@@ -10,8 +10,8 @@ import { mayOwnAiRules, ownContexts, ownField, ownRuleInput, OWN_OMEM_TYPES } fr
  * triggers and actions theirs may have, on their account. What comes back is checked as saving it would be.
  */
 export async function draftOwnRule(app: App, userId: string, description: string, current?: Partial<RuleInput>): Promise<{ rule?: RuleInput; error?: string; summary?: string }> {
-  if (!mayOwnAiRules(app, userId)) throw new HttpError(403, "用一句话写规则要用模型，请实例主人给你“管自己的规则”和“自己的规则里用 AI”");
-  const contexts = ownContexts(app, userId).map((c) => `- ${c.id}：「${truncate(c.name, 40)}」`).join("\n");
+  if (!await mayOwnAiRules(app, userId)) throw new HttpError(403, "用一句话写规则要用模型，请实例主人给你“管自己的规则”和“自己的规则里用 AI”");
+  const contexts = (await ownContexts(app, userId)).map((c) => `- ${c.id}：「${truncate(c.name, 40)}」`).join("\n");
   const prompt = [
     "把一位成员的一句话写成他自己的 omem 规则。只输出一个 JSON 对象，不要解释、不要代码块围栏。下面的“本人”就是这位成员。",
     "",

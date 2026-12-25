@@ -14,13 +14,13 @@ let app: App;
 let home: string;
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
-beforeEach(() => {
-  home = testHome({
+beforeEach(async () => {
+  home = await testHome({
     timezone: "Asia/Tokyo",
     agents: { capacity: { perModel: 3 } },
     ai: { providers: [{ id: "demo", kind: "openai" }, { id: "other", kind: "openai" }], decision: { provider: "demo", model: "small" } },
   });
-  app = testApp(home);
+  app = await testApp(home);
   setKey(app.home, "demo", "demo-key");
   setKey(app.home, "other", "other-key");
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: new Date("2026-12-19T10:00:00Z") });
@@ -39,10 +39,10 @@ describe("API key 的暂停到期以后", () => {
   const ask = (opts: { deadline?: number } = {}, on = app) => requestModelText(on, on.config.ai.providers[0]!, "image", () => 0, { site: "oneoff", task: "image", ...opts }, send);
   const ok = () => Response.json({ ok: true });
   const daily = () => Response.json({ error: { code: "rate_limit_exceeded", message: "requests per day" } }, { status: 429 });
-  beforeEach(() => {
+  beforeEach(async () => {
     calls.length = 0;
-    markKeyPaused(app, "demo", "image", "daily");
-    vi.setSystemTime(Date.parse(keyPaused(app, "demo", "image")!.until) + 1000);
+    await markKeyPaused(app, "demo", "image", "daily");
+    vi.setSystemTime(Date.parse((await keyPaused(app, "demo", "image"))!.until) + 1000);
   });
 
   it("只发一个，答上了其余的才发", async () => {
@@ -70,7 +70,7 @@ describe("API key 的暂停到期以后", () => {
     const answers = await Promise.all(all);
     expect(calls).toHaveLength(1);
     expect(answers.map(a => a.response.status)).toEqual([429, 429, 429]);
-    expect(Date.parse(keyPaused(app, "demo", "image")!.until)).toBeGreaterThan(Date.now());
+    expect(Date.parse((await keyPaused(app, "demo", "image"))!.until)).toBeGreaterThan(Date.now());
   });
 
   it("第一个连接断了说明不了什么，换下一个试，仍然一次一个", async () => {
@@ -101,7 +101,7 @@ describe("API key 的暂停到期以后", () => {
   });
 
   it("重启后照样先发一个", async () => {
-    const again = testApp(home);
+    const again = await testApp(home);
     try {
       const all = [ask({}, again), ask({}, again)];
       await settle();
@@ -114,8 +114,8 @@ describe("API key 的暂停到期以后", () => {
   });
 
   it("决策请求也一样：第一个被拒后，同一把 key 上等着的都不再发", async () => {
-    markKeyPaused(app, "demo", "small", "quota");
-    vi.setSystemTime(Date.parse(keyPaused(app, "demo", "small")!.until) + 1000);
+    await markKeyPaused(app, "demo", "small", "quota");
+    vi.setSystemTime(Date.parse((await keyPaused(app, "demo", "small"))!.until) + 1000);
     const fetch = vi.fn(async () => Response.json({ error: { code: "insufficient_quota" } }, { status: 429 }));
     setDecisionFetchForTests(fetch);
     const judge = () => decide(app, "项目 A", { type: "yesno", instructions: "要跟进吗？" }, { task: "watch" }).catch(e => e);
@@ -133,8 +133,8 @@ describe("Agent 账号的额度恢复以后", () => {
     for (let i = 0; i < n; i++) void acquire(app, options, { runId: `r${i}`, onWait: t => said.push(t) }).then(s => got.push(s));
     return { got, said };
   };
-  beforeEach(() => {
-    const until = markOutOfQuota(app, a, "You've hit your usage limit");
+  beforeEach(async () => {
+    const until = await markOutOfQuota(app, a, "You've hit your usage limit");
     vi.setSystemTime(until.getTime() + 1000);
   });
 
@@ -146,10 +146,10 @@ describe("Agent 账号的额度恢复以后", () => {
     const turn = agentSend(app, "agent", "ask:assistant");
     let finish!: () => void;
     const running = turn.run(a, () => new Promise(r => { finish = () => r({ text: "", stopReason: "end_turn", agent: "codex" }); }));
-    turn.event({ type: "text", text: "You've hit your usage limit" });
+    await turn.event({ type: "text", text: "You've hit your usage limit" });
     await settle();
     expect(got).toHaveLength(1);
-    turn.event({ type: "tool", id: "t1", title: "read" });
+    await turn.event({ type: "tool", id: "t1", title: "read" });
     await settle();
     expect(got).toHaveLength(3);
     finish();
@@ -161,10 +161,10 @@ describe("Agent 账号的额度恢复以后", () => {
     const { got } = starts(3, [a, b]);
     await settle();
     expect(got.map(s => s.index)).toEqual([0]);
-    markOutOfQuota(app, a, "You've hit your usage limit");
+    await markOutOfQuota(app, a, "You've hit your usage limit");
     got[0]!.release();
     await settle();
-    expect(outOfQuotaUntil(app, a)).not.toBeNull();
+    expect(await outOfQuotaUntil(app, a)).not.toBeNull();
     for (const h of hold) h.release();
     await settle();
     expect(got.map(s => s.index)).toEqual([0, 1, 1]);
@@ -173,10 +173,10 @@ describe("Agent 账号的额度恢复以后", () => {
   it("试的那个没说到额度就结束了，换下一个试", async () => {
     const { got } = starts(2, [a]);
     await settle();
-    expect(hasRoom(app, a)).toBe(false);
+    expect(await hasRoom(app, a)).toBe(false);
     got[0]!.release();
     await settle();
     expect(got).toHaveLength(2);
-    expect(hasRoom(app, a)).toBe(false);
+    expect(await hasRoom(app, a)).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import type { ModuleManifest } from "../../../../kernel/modules/manifest.ts";
 import type { PeerCommandSet } from "../../../../kernel/peers/peer-commands.ts";
 import { z } from "zod";
@@ -13,8 +14,8 @@ const peers = {
       schema: z.object({ pages: z.number().int().min(1).max(10).default(1) }),
       run: async (app, a) => {
         const m = await import("../lark-personal.ts");
-        const { userId } = (await import("../../../../kernel/identity/space-jobs.ts")).hostAccount(app);
-        return (await m.listLarkChats(app, a.pages)).map((c) => ({ ...c, policy: m.capturePolicyFor(app, c, userId) }));
+        const { userId } = await (await import("../../../../kernel/identity/space-jobs.ts")).hostAccount(app);
+        return seqMap(await m.listLarkChats(app, a.pages), async (c) => ({ ...c, policy: await m.capturePolicyFor(app, c, userId) }));
       },
     },
     "lark-captured": { description: "采集过的会话及状态", schema: z.object({}), run: async (app) => (await import("../lark-personal.ts")).capturedChats(app) },
@@ -206,7 +207,7 @@ const peers = {
           others: bots.filter((b) => b.ref !== a.bot).map((b) => ({ ref: b.ref, name: b.name, error: b.error, missing: b.scopes.missing, eventsMissing: b.events.missing.map((e) => e.name) })),
         };
         if (a.scan)
-          out.scan = await updateLarkBotByScan(app, a.bot, hostAccount(app).userId);
+          out.scan = await updateLarkBotByScan(app, a.bot, (await hostAccount(app)).userId);
         return out;
       },
     },
@@ -221,7 +222,7 @@ const peers = {
         }
         if (a.retryFailed)
           return retryFailedSubscriptions(app);
-        const list = docSubscriptions(app);
+        const list = await docSubscriptions(app);
         return { ok: list.filter((s) => s.status === "ok"), failed: list.filter((s) => s.status === "failed").length, errors: [...new Set(list.map((s) => s.error).filter(Boolean))] };
       },
     },
@@ -243,9 +244,9 @@ const peers = {
       schema: z.object({ status: z.enum(["new", "proposed", "later", "mapped", "ignored", "gone", "all"]).optional(), limit: z.number().int().min(1).max(2000).default(200) }),
       run: async (app, a) => {
         const k = await import("../docs/lark-knowledge.ts");
-        const list = k.listKnowledgeBases(app, { status: a.status });
+        const list = await k.listKnowledgeBases(app, { status: a.status });
         return {
-          ...k.knowledgeOverview(app),
+          ...await k.knowledgeOverview(app),
           total: list.length,
           kbs: list.slice(0, a.limit).map((kb) => ({
             id: kb.id, name: kb.name, type: kb.spaceType, status: kb.status, gone: !!kb.goneAt, target: kb.targetSpace, priority: kb.priority, level: kb.level, dailyShare: kb.dailyShare, paused: kb.paused,
@@ -267,7 +268,7 @@ const peers = {
       run: async (app, a) => {
         const { HttpError } = await import("../../../../core/util.ts");
         const k = await import("../docs/lark-knowledge.ts");
-        if (a.kb && k.getKb(app, a.kb)?.status !== "mapped")
+        if (a.kb && (await k.getKb(app, a.kb))?.status !== "mapped")
           throw new HttpError(409, `知识库 ${a.kb} 还没有归入空间`);
         return k.startReading(app, a);
       },
@@ -322,7 +323,7 @@ const peers = {
           throw new Error("需要飞书文档链接");
         const { importLarkDocument } = await import("../docs/lark-docs.ts");
         const r = await importLarkDocument(app, a.space, a.url, { depth: a.depth, force: a.force });
-        const src = one<{
+        const src = await one<{
           title: string;
           text: string;
           meta: string;
@@ -331,7 +332,7 @@ const peers = {
         if (a.ingest) {
           const ids = [...(r.status !== "unchanged" ? [r.id] : []), ...r.related];
           if (ids.length)
-            (await import("../../../../kernel/agent/jobs.ts")).scheduleIngest(app, a.space, ids, "远程导入的飞书文档");
+            await (await import("../../../../kernel/agent/jobs.ts")).scheduleIngest(app, a.space, ids, "远程导入的飞书文档");
         }
         // What still points at Feishu: file links and DocxXML media tags (local images are <img src="omem-file:…">).
         const leftover = /\]\(https?:\/\/[\w.-]+\/file\/[^)]*\)|<img\s(?![^>]*omem-file:)[^>]*>|<(?:whiteboard|source|sheet|cite|synced_reference)\s[^>]*>/g;
@@ -348,9 +349,9 @@ const peers = {
       schema: z.object({ retry: z.boolean().default(false), ignore: z.union([z.literal("all"), z.array(z.string().url()).max(500)]).optional(), all: z.boolean().default(false) }),
       run: async (app, a) => {
         const m = await import("../docs/lark-docs.ts");
-        const ignored = a.ignore ? m.ignoreMissingDocs(app, a.ignore) : 0;
+        const ignored = a.ignore ? await m.ignoreMissingDocs(app, a.ignore) : 0;
         const retried = a.retry ? await m.retryMissingDocs(app, { force: true }) : null;
-        return { ignored, retried, missing: m.missingDocs(app, { all: a.all }) };
+        return { ignored, retried, missing: await m.missingDocs(app, { all: a.all }) };
       },
     },
     "lark-docs-check": {
@@ -364,8 +365,8 @@ const peers = {
       schema: z.object({ chat_id: z.string().regex(/^oc_[\w-]+$/), days: z.number().int().min(0).max(3650), ingest: z.boolean().default(false) }),
       run: async (app, a) => {
         const m = await import("../lark-personal.ts");
-        const r = m.requestBackfill(app, a.chat_id, a.days, a.ingest);
-        m.startBackfill(app);
+        const r = await m.requestBackfill(app, a.chat_id, a.days, a.ingest);
+        await m.startBackfill(app);
         return r;
       },
     },
@@ -380,7 +381,7 @@ const peers = {
       schema: z.object({ chat_ids: z.array(z.string().regex(/^oc_[\w-]+$/)).max(500).optional(), status: z.boolean().default(false) }),
       run: async (app, a) => {
         const m = await import("../messages/lark-messages.ts");
-        return a.status ? m.fillResourcesStatus() : m.fillResourcesInBackground(app, a.chat_ids);
+        return a.status ? m.fillResourcesStatus() : await m.fillResourcesInBackground(app, a.chat_ids);
       },
     },
   },
@@ -391,24 +392,24 @@ const peers = {
         const { one } = await import("../../../../core/db.ts");
         const { larkConfig } = await import("./config.ts");
         const cfg = larkConfig(app);
-        const count = (sql: string) => one<{
+        const count = async (sql: string) => (await one<{
           n: number;
-        }>(app.db, sql)?.n ?? 0;
-        const kv = (k: string) => one<{
+        }>(app.db, sql))?.n ?? 0;
+        const kv = async (k: string) => (await one<{
           value: string;
-        }>(app.db, "select value from kv where key = ?", k)?.value ?? null;
+        }>(app.db, "select value from kv where key = ?", k))?.value ?? null;
         return {
           enabled: cfg.enabled,
           capture: { mode: cfg.capture.mode, policies: cfg.capture.policies, backfill: cfg.capture.backfill },
-          chats: count("select count(*) n from lark_cursors where chat_id not like 'thread:%'"),
-          backfilling: count("select count(*) n from lark_cursors where backfill_to_ms is not null and oldest_ms > backfill_to_ms"),
-          lastMentionsCheck: kv("lark_mentions_since_ms") ? new Date(Number(kv("lark_mentions_since_ms"))).toISOString() : null,
-          lastHeartbeat: kv("heartbeat_at"),
+          chats: await count("select count(*) n from lark_cursors where chat_id not like 'thread:%'"),
+          backfilling: await count("select count(*) n from lark_cursors where backfill_to_ms is not null and oldest_ms > backfill_to_ms"),
+          lastMentionsCheck: await kv("lark_mentions_since_ms") ? new Date(Number(await kv("lark_mentions_since_ms"))).toISOString() : null,
+          lastHeartbeat: await kv("heartbeat_at"),
           // Doc media downloads (lark-docs.ts): what runs and waits now, and the docs whose media took long lately.
           media: (await import("../docs/lark-docs.ts")).mediaDownloadState(),
           kbReading: (await import("../docs/lark-knowledge.ts")).readingNow(app),
           // Reaction feedback (lark-feedback.ts): whether the events arrive at all; samples in kv lark_reaction_samples.
-          reactions: (await import("../cards/lark-feedback.ts")).reactionEventsQuiet(app),
+          reactions: await (await import("../cards/lark-feedback.ts")).reactionEventsQuiet(app),
         };
       },
     },

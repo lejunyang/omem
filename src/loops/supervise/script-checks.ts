@@ -18,22 +18,22 @@ export type KeptCheck = Series & Check & { judged: Judged; runId: string };
 const KEEP = 500;
 const keyOf = (s: Series) => [s.userId, s.script, stableJson(s.args), s.version];
 
-export function keepCheck(app: App, c: KeptCheck) {
+export async function keepCheck(app: App, c: KeptCheck) {
   const key = keyOf(c);
-  run(app.db, "insert into script_checks(user_id, script, args, version, at, every_ms, run_id, judged, ok, output) values(?,?,?,?,?,?,?,?,?,?)", ...key, c.at, c.everyMs, c.runId, c.judged, Number(c.ok), c.output);
-  run(app.db, `delete from script_checks where user_id = ? and script = ? and args = ? and version = ?
+  await run(app.db, "insert into script_checks(user_id, script, args, version, at, every_ms, run_id, judged, ok, output) values(?,?,?,?,?,?,?,?,?,?)", ...key, c.at, c.everyMs, c.runId, c.judged, Number(c.ok), c.output);
+  await run(app.db, `delete from script_checks where user_id = ? and script = ? and args = ? and version = ?
     and at <= (select at from script_checks where user_id = ? and script = ? and args = ? and version = ? order by at desc limit 1 offset ?)`, ...key, ...key, KEEP);
 }
 
 /** All that is kept of a series, oldest first. */
-export function seriesChecks(app: App, s: Series): Check[] {
-  return all<{ at: string; every_ms: number; ok: number; output: string }>(app.db, "select at, every_ms, ok, output from script_checks where user_id = ? and script = ? and args = ? and version = ? order by at", ...keyOf(s))
+export async function seriesChecks(app: App, s: Series): Promise<Check[]> {
+  return (await all<{ at: string; every_ms: number; ok: number; output: string }>(app.db, "select at, every_ms, ok, output from script_checks where user_id = ? and script = ? and args = ? and version = ? order by at", ...keyOf(s)))
     .map((r) => ({ at: r.at, everyMs: r.every_ms, ok: !!r.ok, output: r.output }));
 }
 
 /** The last checks of one watch, newest first, for reading: only the beginning of each output. */
-export function watchChecks(app: App, runId: string, limit: number) {
-  return all<{ at: string; judged: Judged; ok: number; text: string }>(app.db, "select at, judged, ok, substr(output, 1, 300) text from script_checks where run_id = ? order by at desc limit ?", runId, limit)
+export async function watchChecks(app: App, runId: string, limit: number) {
+  return (await all<{ at: string; judged: Judged; ok: number; text: string }>(app.db, "select at, judged, ok, substr(output, 1, 300) text from script_checks where run_id = ? order by at desc limit ?", runId, limit))
     .map((r) => ({
       at: r.at, ok: r.judged !== "failed", ...(r.judged === "met" || r.judged === "unmet" ? { met: r.judged === "met" } : {}), ...(r.judged === "thin" ? { thin: true } : {}),
       ...(r.judged === "repeat" || r.judged === "late" ? { old: r.judged } : {}), text: `${r.judged === "failed" && r.ok ? "没有要看的值：" : ""}${r.text || "（没有输出）"}`,
@@ -41,6 +41,6 @@ export function watchChecks(app: App, runId: string, limit: number) {
 }
 
 /** Every hour: what is older than the records of what the service did. */
-export function pruneScriptChecks(app: App, at = Date.now()) {
-  run(app.db, "delete from script_checks where at < ?", runDataSince(at));
+export async function pruneScriptChecks(app: App, at = Date.now()) {
+  await run(app.db, "delete from script_checks where at < ?", runDataSince(at));
 }

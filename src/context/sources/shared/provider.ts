@@ -22,9 +22,9 @@ export const sourceShareProposalKind: ProposalKind = {
     if (to.level === "library") {
       // Space → library: `source` names the team-space entry; its space's manager proposes, the owner's
       // `reshare: "library"` must allow it, and settings managers adopt it into the configured library space.
-      const { source, entry } = reshareSource(app, ref.slice(4), caller.userId);
-      const targetSpaceId = libraryLanding(app, entry.spaceId);
-      const existing = liveEntry(app, source.id, targetSpaceId);
+      const { source, entry } = await reshareSource(app, ref.slice(4), caller.userId);
+      const targetSpaceId = await libraryLanding(app, entry.spaceId);
+      const existing = await liveEntry(app, source.id, targetSpaceId);
       if (existing) throw new HttpError(409, `这份材料已经在全库里（条目 src:${existing.id}）`);
       return { ref: { kind: this.id, id: newId("p") }, from: { level: "space", spaceId: entry.spaceId }, to,
         title: `再分享材料「${source.title}」到全库`,
@@ -33,9 +33,9 @@ export const sourceShareProposalKind: ProposalKind = {
         evidence: { refs: [] }, state: content.draft ? "draft" : "pending", nativeState: content.draft ? "draft" : "pending",
         version: "", decision: null, decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: now() };
     }
-    const source = shareSource(app, ref.slice(4), caller.userId);
-    shareTarget(app, caller.userId, to.spaceId, source);
-    const existing = liveEntry(app, source.id, to.spaceId);
+    const source = await shareSource(app, ref.slice(4), caller.userId);
+    await shareTarget(app, caller.userId, to.spaceId, source);
+    const existing = await liveEntry(app, source.id, to.spaceId);
     if (existing) throw new HttpError(409, `这份材料已经分享到这个空间（条目 src:${existing.id}）`);
     return { ref: { kind: this.id, id: newId("p") }, from: { level: "personal", userId: caller.userId, spaceId: source.spaceId }, to,
       title: `分享材料「${source.title}」到团队空间`,
@@ -49,9 +49,9 @@ export const sourceShareProposalKind: ProposalKind = {
    * sees the record: its title and kind are the original's. Before adopting, after undo, once the entry
    * is revoked or the original deleted, or while Feishu has not answered for them: hidden.
    */
-  visibleTo(app, userId, proposals) {
+  async visibleTo(app, userId, proposals) {
     const entryOf = (p: Proposal) => p.state === "applied" ? p.resultRefs[0]?.slice(4) : undefined;
-    const shown = entriesShownTo(app, userId, proposals.flatMap(p => entryOf(p) ?? []));
+    const shown = await entriesShownTo(app, userId, proposals.flatMap(p => entryOf(p) ?? []));
     return proposals.map(p => shown.has(entryOf(p) ?? ""));
   },
   /** The same rule before the list's LIMIT, so a reader kept out of many shares does not read past them. */
@@ -60,7 +60,7 @@ export const sourceShareProposalKind: ProposalKind = {
   read: (app, id, caller) => readProposalDetail(app, caller, { kind: SHARE_KIND, id }),
   decision: (_app, p) => promotionDecision(p.to),
   madeFrom: p => [`src:${sourceShareChange.parse(p.change).sourceId}`],
-  async validate(app, p) { checkedShare(app, p); },
+  async validate(app, p) { await checkedShare(app, p); },
   async preview(_app, p) {
     const change = sourceShareChange.parse(p.change);
     if (p.to?.level === "library") return [{ label: "分享材料", before: null,
@@ -68,16 +68,16 @@ export const sourceShareProposalKind: ProposalKind = {
     return [{ label: "分享材料", before: null, after: `「${change.title}」（${change.kind}）：持续共享整份原件，原件之后的更新跟着对目标空间可见` +
       (change.reshare === "library" ? "；允许目标空间管理者再分享到全库" : "") }];
   },
-  commit(app, p, caller, action, note) {
+  async commit(app, p, caller, action, note) {
     if (action === "adopt") {
-      const { change, source, ownerId } = checkedShare(app, p);
-      const entry = insertEntry(app, { spaceId: change.targetSpaceId, sourceId: source.id, proposalId: p.ref.id, createdBy: ownerId });
+      const { change, source, ownerId } = await checkedShare(app, p);
+      const entry = await insertEntry(app, { spaceId: change.targetSpaceId, sourceId: source.id, proposalId: p.ref.id, createdBy: ownerId });
       return { resultRefs: [`src:${entry.id}`], undoUntil: new Date(Date.now() + UNDO_DAYS * 86400_000).toISOString() };
     }
     if (action === "undo") {
-      const entry = getEntry(app, p.resultRefs[0]?.slice(4) ?? "");
+      const entry = await getEntry(app, p.resultRefs[0]?.slice(4) ?? "");
       if (!entry || entry.proposalId !== p.ref.id) throw new HttpError(409, "这个条目不是这次采纳建立的，不能撤销这次采纳；请在条目上撤销");
-      if (!markRevoked(app, entry.id, caller.userId, note || "撤销了这次采纳")) throw new HttpError(409, "条目已经撤销");
+      if (!await markRevoked(app, entry.id, caller.userId, note || "撤销了这次采纳")) throw new HttpError(409, "条目已经撤销");
       return { resultRefs: p.resultRefs, undoUntil: null };
     }
   },

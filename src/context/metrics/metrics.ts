@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run, setKv, tx } from "../../core/db.ts";
@@ -132,18 +133,18 @@ function toMetric(r: Row): Metric {
   };
 }
 
-export function getMetric(app: App, idOrName: string): Metric | null {
-  const r = one<Row>(app.db, "select * from metrics where id = ? or name = ? order by created_at limit 1", idOrName, idOrName);
+export async function getMetric(app: App, idOrName: string): Promise<Metric | null> {
+  const r = await one<Row>(app.db, "select * from metrics where id = ? or name = ? order by created_at limit 1", idOrName, idOrName);
   return r ? toMetric(r) : null;
 }
-export function requireMetric(app: App, idOrName: string): Metric {
-  const m = getMetric(app, idOrName);
+export async function requireMetric(app: App, idOrName: string): Promise<Metric> {
+  const m = await getMetric(app, idOrName);
   if (!m) throw new HttpError(404, `没有这个指标：${idOrName}（metric_read 不带参数列出全部）`);
   return m;
 }
 
 /** Metrics, newest change first. Dropped ones only with `includeDropped`; `activeOnly`: kept ones being watched; `collected`: kept ones and proposals. */
-export function listMetrics(app: App, opts: { itemId?: string; itemIds?: string[]; contextId?: string; spaces?: string[] | null; activeOnly?: boolean; collected?: boolean; includeDropped?: boolean } = {}): Metric[] {
+export async function listMetrics(app: App, opts: { itemId?: string; itemIds?: string[]; contextId?: string; spaces?: string[] | null; activeOnly?: boolean; collected?: boolean; includeDropped?: boolean } = {}): Promise<Metric[]> {
   const where: string[] = [];
   const params: string[] = [];
   if (opts.itemId) (where.push("item_id = ?"), params.push(opts.itemId));
@@ -156,7 +157,7 @@ export function listMetrics(app: App, opts: { itemId?: string; itemIds?: string[
   else if (opts.collected) where.push("status in ('active','proposed')");
   else if (!opts.includeDropped) where.push("status != 'dropped'");
   if (opts.spaces) where.push(`space_id in (${opts.spaces.map(() => "?").join(",") || "''"})`), params.push(...opts.spaces);
-  return all<Row>(app.db, `select * from metrics ${where.length ? `where ${where.join(" and ")}` : ""} order by updated_at desc limit 500`, ...params).map(toMetric);
+  return (await all<Row>(app.db, `select * from metrics ${where.length ? `where ${where.join(" and ")}` : ""} order by updated_at desc limit 500`, ...params)).map(toMetric);
 }
 
 export type MetricInput = Partial<Omit<Metric, "lastAt" | "createdAt" | "updatedAt" | "baseline" | "changedBasis" | "planRef" | "view" | "definedBy" | "definedRun" | "confirmedAt" | "droppedAt" | "providerId" | "providerUserId" | "collectorUserId" | "script" | "take" | "scriptAskedAt" | "lastAttemptAt" | "lastError" | "lastErrorAt">> & {
@@ -180,9 +181,9 @@ const day = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
  * agent cannot keep, drop or bring back a metric — the owner decides (`by.by` owner keeps with status
  * active, drops with dropped).
  */
-export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: "owner" }): Metric {
-  const prev = input.id ? getMetric(app, input.id) : getMetric(app, input.name);
-  const userId = by.userId ?? (by.runId ? runBeneficiary(app, by.runId) : hostAccount(app).userId);
+export async function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: "owner" }): Promise<Metric> {
+  const prev = input.id ? await getMetric(app, input.id) : await getMetric(app, input.name);
+  const userId = by.userId ?? (by.runId ? await runBeneficiary(app, by.runId) : (await hostAccount(app)).userId);
   const agent = by.by === "agent";
   const providerId = input.providerId === undefined ? prev?.providerId : input.providerId ?? undefined;
   const providerChanged = input.providerId !== undefined || input.providerQuery !== undefined || (input.spaceId !== undefined && input.spaceId !== prev?.spaceId);
@@ -195,7 +196,7 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
   }
   if (!providerId && input.providerQuery !== undefined) throw new HttpError(400, "providerQuery 需要指定 providerId");
   const script = input.script === undefined ? prev?.script : input.script ?? undefined;
-  if (input.script && !isOwner(app, userId)) throw new HttpError(403, "脚本在这台机器上以本人的登录执行，只有本人的指标能用脚本取");
+  if (input.script && !await isOwner(app, userId)) throw new HttpError(403, "脚本在这台机器上以本人的登录执行，只有本人的指标能用脚本取");
   if (script && providerId) throw new HttpError(400, "插件数据源和脚本只能选一种取数方式");
   if (!providerId && !script && (!prev || prev.providerId || prev.script) && !(input.query ?? prev?.query)?.trim()) throw new HttpError(400, "新指标要写查法（query）：哪个系统、用哪个技能或命令、什么参数，后台照着取数");
   if (!prev && agent && !input.why?.trim()) throw new HttpError(400, "提议新指标要写 why：这个数回答本人的什么问题（一句话），本人凭它决定要不要");
@@ -205,7 +206,7 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
   if (input.planRef && !/^src:[\w-]+(#L\d+(-L?\d+)?)?$/.test(input.planRef.trim())) throw new HttpError(400, "planRef 写观测计划那一节的引用：src:<材料id>#L起-L止");
   const view = input.view === undefined ? prev?.view ?? null : input.view ? metricViewSchema.parse(input.view) : null;
   const schedule = input.schedule ?? prev?.schedule ?? "none";
-  const changedBasis = input.newBasis && prev ? changeBasis(app, { ...prev, schedule, script }, input.newBasis) : prev?.changedBasis;
+  const changedBasis = input.newBasis && prev ? await changeBasis(app, { ...prev, schedule, script }, input.newBasis) : prev?.changedBasis;
   const at = now();
   let status: MetricStatus;
   let confirmedAt = prev?.confirmedAt ?? null;
@@ -216,7 +217,7 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
     // Said 不要 to a metric of this name before (it may have been removed since, or named a little
     // differently): not proposed again unless its query changed (items/choices.ts, the one record of choices).
     if (!prev) {
-      const said = mayPropose(app, userId, "metric", fingerprint(input.name), fingerprint(input.query ?? ""));
+      const said = await mayPropose(app, userId, "metric", fingerprint(input.name), fingerprint(input.query ?? ""));
       if (!said.ok) throw new HttpError(409, `${said.why}，不要再提议同样的指标；查法变了才可以再提`);
     }
     if (prev?.status === "dropped" && prev.ownerNote?.startsWith(HOST_DROPPED)) throw new HttpError(409, `这个指标 ${day(prev.droppedAt)} 没过提议的门槛，被收掉了（${prev.ownerNote.slice(HOST_DROPPED.length)}），不要再提议同样的；本人在数据页或对话里要回来时才能改`);
@@ -234,7 +235,7 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
     if (status === "dropped" && prev?.status !== "dropped") droppedAt = at;
     // The owner's word on an agent's proposal, in the one record of choices (items/choices.ts).
     if (prev?.definedBy === "agent" && status !== prev.status && (status === "dropped" || (status === "active" && prev.status === "proposed")))
-      recordChoice(app, { userId, kind: "metric", target: fingerprint(prev.name), version: fingerprint(input.query ?? prev.query), choice: status === "dropped" ? "drop" : "keep", reason: input.ownerNote ?? null, via: "web" });
+      await recordChoice(app, { userId, kind: "metric", target: fingerprint(prev.name), version: fingerprint(input.query ?? prev.query), choice: status === "dropped" ? "drop" : "keep", reason: input.ownerNote ?? null, via: "web" });
   }
   const m: Metric = {
     id: prev?.id ?? input.id ?? newId("m"),
@@ -272,8 +273,8 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
     const changed = !prev || !!prev.providerId || m.spaceId !== prev.spaceId || m.query !== prev.query ||
       m.source !== prev.source || m.name !== prev.name || m.unit !== prev.unit || !sameJson(script, prev.script);
     // The script runs with the owner's logins: someone else's words do not go on through them.
-    if (changed && script && prev?.script && !isOwner(app, userId)) throw new HttpError(403, "这个指标由本人的脚本取数，名字、单位、来源和查法由本人改；要改回按查法取，先去掉脚本");
-    if (changed) settings.collectorUserId = (by.userId || by.runId) ? userId : spaceJobUser(app, m.spaceId) ?? undefined;
+    if (changed && script && prev?.script && !await isOwner(app, userId)) throw new HttpError(403, "这个指标由本人的脚本取数，名字、单位、来源和查法由本人改；要改回按查法取，先去掉脚本");
+    if (changed) settings.collectorUserId = (by.userId || by.runId) ? userId : await spaceJobUser(app, m.spaceId) ?? undefined;
     else {
       settings.collectorUserId = prev.collectorUserId;
       settings.lastAttemptAt = prev.lastAttemptAt;
@@ -285,7 +286,7 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
         Object.assign(settings, { take: prev.take, lastAttemptAt: prev.lastAttemptAt, lastError: prev.lastError, lastErrorAt: prev.lastErrorAt });
     }
   }
-  run(
+  await run(
     app.db,
     `insert into metrics(id,name,description,why,unit,source,query,plan_ref,item_id,context_id,space_id,schedule,settings,status,defined_by,defined_run,confirmed_at,dropped_at,owner_note,view,last_at,created_at,updated_at)
      values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -295,7 +296,7 @@ export function defineMetric(app: App, input: MetricInput, by: MetricBy = { by: 
     m.id, m.name, m.description, m.why, m.unit, m.source, m.query, m.planRef, m.itemId, m.contextId, m.spaceId, m.schedule, JSON.stringify(settings), m.status,
     m.definedBy, m.definedRun, m.confirmedAt, m.droppedAt, m.ownerNote, m.view ? JSON.stringify(m.view) : null, m.lastAt, m.createdAt, m.updatedAt,
   );
-  return getMetric(app, m.id)!;
+  return (await getMetric(app, m.id))!;
 }
 
 export const dimsKey = (d: Record<string, string> | undefined) => JSON.stringify(Object.fromEntries(Object.entries(d ?? {}).sort(([a], [b]) => a.localeCompare(b))));
@@ -320,12 +321,12 @@ function readDims(raw: string): Record<string, string> {
 
 /** How many of the last figures of a series are looked at to tell a change. */
 export const RECENT_POINTS = 30;
-export function metricPoints(app: App, metricId: string, opts: { since?: string; dims?: Record<string, string>; limit?: number } = {}): MetricPoint[] {
-  const rows = all<{ at: string; value: number; dims: string; note: string | null; run_id: string | null }>(
+export async function metricPoints(app: App, metricId: string, opts: { since?: string; dims?: Record<string, string>; limit?: number } = {}): Promise<MetricPoint[]> {
+  const rows = (await all<{ at: string; value: number; dims: string; note: string | null; run_id: string | null }>(
     app.db,
     `select at, value, dims, note, run_id from metric_points where metric_id = ? ${opts.since ? "and at >= ?" : ""} ${opts.dims ? "and dims = ?" : ""} order by at desc limit ?`,
     metricId, ...(opts.since ? [opts.since] : []), ...(opts.dims ? [dimsKey(opts.dims)] : []), opts.limit ?? 500,
-  ).reverse();
+  )).reverse();
   const out: MetricPoint[] = [];
   const seen = new Map<string, MetricPoint>();
   for (const r of rows) {
@@ -344,7 +345,7 @@ export function metricPoints(app: App, metricId: string, opts: { since?: string;
 }
 
 /** The last figures of one series, of what the metric measures now. */
-export const seriesPoints = (app: App, m: Metric, dims: Record<string, string>, limit = RECENT_POINTS) => ofBasis(m, metricPoints(app, m.id, { dims, limit }));
+export const seriesPoints = async (app: App, m: Metric, dims: Record<string, string>, limit = RECENT_POINTS) => ofBasis(m, await metricPoints(app, m.id, { dims, limit }));
 
 const median = (xs: number[]) => {
   if (!xs.length) return null;
@@ -392,27 +393,27 @@ export const describeChange = (m: Metric, c: MetricChange) =>
  * touched; `fresh`: it was not past the threshold before these points; `ruled`: a rule acted on it.
  */
 export async function recordPoints(app: App, idOrName: string, given: { value: number; at?: string; dims?: Record<string, string>; note?: string }[], runId: string | null = null, opts: { defaultItemId?: string; tell?: "owner" | "timeline" | "none" } = {}) {
-  const m = requireMetric(app, idOrName);
+  const m = await requireMetric(app, idOrName);
   if (m.status === "dropped") throw new HttpError(409, `本人不要指标「${m.name}」了，不用再记它的数`);
   if (!given.length) throw new HttpError(400, "没有要记的点");
   const at = now();
-  const points = given.map((p) => ({ ...p, at: dayKey(app, m, p) }));
+  const points = await seqMap(given, async (p) => ({ ...p, at: await dayKey(app, m, p) }));
   const series = [...new Set(points.map((p) => dimsKey(p.dims)))];
   const latest = (d: string) => seriesPoints(app, m, json(d, {}));
-  const was = new Map(series.map((d) => [d, latest(d)]));
-  tx(app.db, () => {
+  const was = new Map(await seqMap(series, async (d) => [d, await latest(d)]));
+  await tx(app.db, async () => {
     for (const p of points) {
       if (!Number.isFinite(p.value)) throw new HttpError(400, `不是数字：${p.value}`);
-      run(app.db, "insert into metric_points(metric_id,at,value,dims,note,run_id,created_at) values(?,?,?,?,?,?,?) on conflict(metric_id,at,dims) do update set value=excluded.value, note=excluded.note, run_id=excluded.run_id, created_at=excluded.created_at",
+      await run(app.db, "insert into metric_points(metric_id,at,value,dims,note,run_id,created_at) values(?,?,?,?,?,?,?) on conflict(metric_id,at,dims) do update set value=excluded.value, note=excluded.note, run_id=excluded.run_id, created_at=excluded.created_at",
         m.id, p.at ?? at, p.value, dimsKey(p.dims), p.note ?? null, runId, at);
     }
-    run(app.db, "update metrics set last_at = ?, updated_at = ? where id = ?", at, at, m.id);
+    await run(app.db, "update metrics set last_at = ?, updated_at = ? where id = ?", at, at, m.id);
   });
   // A proposal (or a paused metric) is taken but never told: the owner has not said they want it.
   const tell = m.status === "active" && opts.tell !== "none";
   const changes = [];
   for (const d of series) {
-    const kept = latest(d), before = was.get(d)!;
+    const kept = await latest(d), before = was.get(d)!;
     // Only figures of what it measured before.
     if (!kept.length) continue;
     const { change, off, back, fresh } = crossing(m, before, kept);
@@ -440,10 +441,10 @@ export async function recordPoints(app: App, idOrName: string, given: { value: n
 }
 
 /** A whole day written as a date one time and as its midnight another is the same point: it keeps the key it has. */
-function dayKey(app: App, m: Metric, p: { at?: string; dims?: Record<string, string> }) {
+async function dayKey(app: App, m: Metric, p: { at?: string; dims?: Record<string, string> }) {
   if (!p.at || m.schedule === "hourly" || !WHOLE_DAY.test(p.at)) return p.at;
   const day = p.at.slice(0, 10);
-  const there = all<{ at: string }>(app.db, "select at from metric_points where metric_id = ? and at >= ? and at < ? and dims = ?", m.id, day, `${day}T00:01`, dimsKey(p.dims)).map((r) => r.at);
+  const there = (await all<{ at: string }>(app.db, "select at from metric_points where metric_id = ? and at >= ? and at < ? and dims = ?", m.id, day, `${day}T00:01`, dimsKey(p.dims))).map((r) => r.at);
   return there.includes(p.at) ? p.at : there.find((x) => WHOLE_DAY.test(x)) ?? p.at;
 }
 
@@ -451,14 +452,14 @@ const changeBody = (m: Metric, lines: string[]) => `${lines.join("\n")}${m.why ?
 
 /** The notification of a change, to whoever the metric is taken for. */
 export async function tellOwner(app: App, m: Metric, lines: string[]) {
-  const userId = metricAccount(app, m);
-  if (!userId || !can(app, userId, "metrics.edit", m.spaceId)) return;
+  const userId = await metricAccount(app, m);
+  if (!userId || !await can(app, userId, "metrics.edit", m.spaceId)) return;
   const body = changeBody(m, lines);
   const { notify } = await import("../../kernel/asks/notify.ts");
   // A change in the numbers is not a first nudge about a new item (no grace period), and a notification
   // the host declines (the same thing just told) must not lose the timeline and conversation (noteChange).
   try {
-    notify(app, { userId, title: `指标「${m.name}」有变化`, body, urgency: "later", plain: true, graceDone: true, ...(m.itemId ? { entity: "item" as const, entityId: m.itemId } : {}), link: m.itemId ? `#/work/${m.itemId}` : `#/insights?tab=${m.source === "omem" ? "omem" : "work"}&metric=${m.id}` });
+    await notify(app, { userId, title: `指标「${m.name}」有变化`, body, urgency: "later", plain: true, graceDone: true, ...(m.itemId ? { entity: "item" as const, entityId: m.itemId } : {}), link: m.itemId ? `#/work/${m.itemId}` : `#/insights?tab=${m.source === "omem" ? "omem" : "work"}&metric=${m.id}` });
   } catch (e) {
     console.warn(`[omem] 指标「${m.name}」的变化没有通知采集人：${(e as Error).message}`);
   }
@@ -466,24 +467,24 @@ export async function tellOwner(app: App, m: Metric, lines: string[]) {
 
 /** The change where it belongs: the conversation of the 关注 it serves, and the item's timeline. */
 async function noteChange(app: App, m: Metric, lines: string[], itemId?: string, source?: string) {
-  const userId = metricAccount(app, m);
-  if (!userId || !can(app, userId, "metrics.edit", m.spaceId)) return;
+  const userId = await metricAccount(app, m);
+  if (!userId || !await can(app, userId, "metrics.edit", m.spaceId)) return;
   const body = changeBody(m, lines);
   if (m.contextId) {
     const { getContext } = await import("../../loops/intake/listen.ts");
-    const c = getContext(app, m.contextId);
+    const c = await getContext(app, m.contextId);
     if (c?.conversationId && c.userId === userId) {
       const { addMessage } = await import("../../kernel/agent/session/threads.ts");
-      addMessage(app, c.conversationId, "user", `（指标变化）${body}`, null, { command: true, metric: m.id });
+      await addMessage(app, c.conversationId, "user", `（指标变化）${body}`, null, { command: true, metric: m.id });
     }
   }
-  if (itemId && can(app, userId, "items.operate", { kind: "item", id: itemId })) {
+  if (itemId && await can(app, userId, "items.operate", { kind: "item", id: itemId })) {
     try {
       // A key result on the line's timeline (items/changes.ts), noted only; the same crossing told again is not a second one.
       const { recordChange } = await import("../items/changes/changes.ts");
-      const noted = recordChange(app, { itemId, type: "result", origin: "metric", source, summary: `指标变化：${truncate(lines[0] ?? m.name, 200)}${lines.length > 1 ? ` 等 ${lines.length} 处` : ""}`, detail: lines.length > 1 ? lines.join("\n") : m.why || m.description ? truncate(m.why || m.description, 300) : null });
+      const noted = await recordChange(app, { itemId, type: "result", origin: "metric", source, summary: `指标变化：${truncate(lines[0] ?? m.name, 200)}${lines.length > 1 ? ` 等 ${lines.length} 处` : ""}`, detail: lines.length > 1 ? lines.join("\n") : m.why || m.description ? truncate(m.why || m.description, 300) : null });
       const { addItemEvent } = await import("../items/store.ts");
-      if (noted?.created) addItemEvent(app, itemId, "note", `指标变化：${lines.join("；")}`, "agent");
+      if (noted?.created) await addItemEvent(app, itemId, "note", `指标变化：${lines.join("；")}`, "agent");
     } catch {
       // The item may be gone; the notification still says it.
     }
@@ -631,11 +632,11 @@ export function latestOf(t: MetricTable): { label: string; values: { name: strin
 }
 
 /** Points and figures of a metric for a reply or a report: series, newest against the baseline, and the charts its view draws. */
-export function readMetric(app: App, idOrName: string, opts: { days?: number; dims?: Record<string, string> } = {}) {
-  const m = requireMetric(app, idOrName);
+export async function readMetric(app: App, idOrName: string, opts: { days?: number; dims?: Record<string, string> } = {}) {
+  const m = await requireMetric(app, idOrName);
   const since = new Date(Date.now() - (opts.days ?? 30) * 86400_000).toISOString();
   // Up to a few thousand points: a metric split many ways has dozens a day.
-  const points = metricPoints(app, m.id, { since, dims: opts.dims, limit: 6000 });
+  const points = await metricPoints(app, m.id, { since, dims: opts.dims, limit: 6000 });
   const bySeries = new Map<string, MetricPoint[]>();
   for (const p of points) {
     const k = dimsKey(p.dims);
@@ -650,8 +651,8 @@ export function readMetric(app: App, idOrName: string, opts: { days?: number; di
 const STATUS_TEXT: Record<MetricStatus, string> = { active: "在看", paused: "暂停", proposed: "AI 提议，待本人确认（照样取数，变化不通知）", dropped: "本人不要了" };
 
 /** Text for an agent: the definition, the latest figures and chart blocks a report can embed. */
-export function metricText(app: App, idOrName: string, opts: { days?: number; dims?: Record<string, string>; chart?: boolean } = {}) {
-  const r = readMetric(app, idOrName, opts);
+export async function metricText(app: App, idOrName: string, opts: { days?: number; dims?: Record<string, string>; chart?: boolean } = {}) {
+  const r = await readMetric(app, idOrName, opts);
   const m = r.metric;
   const head = [
     `## ${m.name}（${m.id}）`,
@@ -659,7 +660,7 @@ export function metricText(app: App, idOrName: string, opts: { days?: number; di
     m.description,
     `状态：${STATUS_TEXT[m.status]}${m.planRef ? `；来自观测计划 ${m.planRef}` : ""}${m.view ? `；网页上画成 ${m.view.kind}${m.view.compareBy ? `（按 ${m.view.compareBy} 并排${m.view.ratio ? "，带占比" : ""}）` : ""}` : ""}`,
     `来源：${m.source || "（没写）"}；查法：${truncate(m.query, 400) || "（没写）"}`,
-    m.script ? `取数：宿主按时跑脚本「${m.script.name}」${m.script.args && Object.keys(m.script.args).length ? `，参数 ${JSON.stringify(m.script.args)}` : ""}${wakeScripts()?.version(app, m.script.name) ? "，不用 AI" : wakeScripts()?.proposed(app, m.script.name) ? "；脚本等本人保存，在那之前按查法取" : "；脚本已经不在预查库里"}` : "",
+    m.script ? `取数：宿主按时跑脚本「${m.script.name}」${m.script.args && Object.keys(m.script.args).length ? `，参数 ${JSON.stringify(m.script.args)}` : ""}${await wakeScripts()?.version(app, m.script.name) ? "，不用 AI" : await wakeScripts()?.proposed(app, m.script.name) ? "；脚本等本人保存，在那之前按查法取" : "；脚本已经不在预查库里"}` : "",
     m.providerId ? `指标数据源：${metricProviders.get(m.providerId)?.def.label ?? m.providerId}（${m.providerId}）` : "",
     m.changedBasis?.length ? `口径 ${m.changedBasis.at(-1)!.day} 起变了（${m.changedBasis.at(-1)!.note}）：以前的数只留着看，不和现在的比` : "",
     m.lastError ? `最近采集失败（${m.lastErrorAt}）：${m.lastError}` : "",
@@ -672,11 +673,11 @@ export function metricText(app: App, idOrName: string, opts: { days?: number; di
 }
 
 /** One line per metric (for lists, the weekly report and an item's page). */
-export function metricsSummary(app: App, metrics: Metric[]) {
-  return metrics.map((m) => {
-    const c = changeOf(m, figureSeries(m, ofBasis(m, metricPoints(app, m.id, { limit: 60 }))).values.map((value) => ({ value })));
+export async function metricsSummary(app: App, metrics: Metric[]) {
+  return (await seqMap(metrics, async (m) => {
+    const c = changeOf(m, figureSeries(m, ofBasis(m, await metricPoints(app, m.id, { limit: 60 }))).values.map((value) => ({ value })));
     return `- ${m.name}${m.status === "proposed" ? "（待本人确认）" : ""}${c ? `：${describeChange(m, c).slice(m.name.length + 1)}` : "：还没有数据"}`;
-  }).join("\n");
+  })).join("\n");
 }
 
 // ------------------------------------------------------------------ the bar for a proposal
@@ -696,8 +697,8 @@ const JUDGED = (id: string) => `metric_judged:${id}`;
  */
 export async function judgeMetricProposal(app: App, m: { name: string; why: string; unit: string; query: string; schedule: string; itemId: string | null }): Promise<{ ok: boolean; why: string } | null> {
   const { decide, decisionReady, describeDecision } = await import("../../kernel/asks/decision.ts");
-  if (!decisionReady(app, "metric-proposal")) return null;
-  const item = m.itemId ? one<{ title: string; detail: string }>(app.db, "select title, detail from items where id = ?", m.itemId) : null;
+  if (!await decisionReady(app, "metric-proposal")) return null;
+  const item = m.itemId ? await one<{ title: string; detail: string }>(app.db, "select title, detail from items where id = ?", m.itemId) : null;
   const r = await decide(app, {
     指标: `${m.name}${m.unit ? `（${m.unit}）` : ""}`, 回答什么问题: m.why || "（没写）", 怎么取: truncate(m.query || "（没写）", 400), 多久取一次: m.schedule,
     所属事项: item ? `${item.title}${item.detail ? `：${truncate(item.detail, 200)}` : ""}` : "（没有）",
@@ -706,9 +707,9 @@ export async function judgeMetricProposal(app: App, m: { name: string; why: stri
   return { ok: r.choice === "yes", why: describeDecision(r) };
 }
 
-function hostDrop(app: App, m: Metric, why: string) {
+async function hostDrop(app: App, m: Metric, why: string) {
   const at = now();
-  run(app.db, "update metrics set status = 'dropped', dropped_at = ?, owner_note = ?, updated_at = ? where id = ? and status = 'proposed'", at, `${HOST_DROPPED}${why}`, at, m.id);
+  await run(app.db, "update metrics set status = 'dropped', dropped_at = ?, owner_note = ?, updated_at = ? where id = ? and status = 'proposed'", at, `${HOST_DROPPED}${why}`, at, m.id);
 }
 
 /**
@@ -724,18 +725,18 @@ export async function sweepMetricProposals(app: App, opts: { at?: number; judge?
   if (!moduleEnabled("metrics")) return out;
   const at = opts.at ?? Date.now();
   let room = opts.judge ?? 8;
-  for (const m of all<Row>(app.db, "select * from metrics where status = 'proposed' and defined_by = 'agent' order by created_at limit 200").map(toMetric)) {
-    if (m.schedule === "none" && !m.planRef) { hostDrop(app, m, "没有定期取数的来源，是只量一次的数或一件事的进度计数"); out.dropped.push(m.id); continue; }
+  for (const m of (await all<Row>(app.db, "select * from metrics where status = 'proposed' and defined_by = 'agent' order by created_at limit 200")).map(toMetric)) {
+    if (m.schedule === "none" && !m.planRef) { await hostDrop(app, m, "没有定期取数的来源，是只量一次的数或一件事的进度计数"); out.dropped.push(m.id); continue; }
     const wait = m.schedule === "none" ? PRELAUNCH_DAYS : EMPTY_DAYS;
-    if (!m.lastAt && at - Date.parse(m.createdAt) > wait * 86400_000) { hostDrop(app, m, `提出 ${wait} 天还没取到过数`); out.dropped.push(m.id); continue; }
-    if (one(app.db, "select 1 from kv where key = ?", JUDGED(m.id))) { out.kept++; continue; }
+    if (!m.lastAt && at - Date.parse(m.createdAt) > wait * 86400_000) { await hostDrop(app, m, `提出 ${wait} 天还没取到过数`); out.dropped.push(m.id); continue; }
+    if (await one(app.db, "select 1 from kv where key = ?", JUDGED(m.id))) { out.kept++; continue; }
     if (room <= 0) continue;
     room--;
     const v = await judgeMetricProposal(app, m);
     if (!v) continue;
-    setKv(app.db, JUDGED(m.id), new Date(at).toISOString());
+    await setKv(app.db, JUDGED(m.id), new Date(at).toISOString());
     if (v.ok) out.kept++;
-    else { hostDrop(app, m, `不是会反复看的业务或产品数字（${v.why}）`); out.dropped.push(m.id); }
+    else { await hostDrop(app, m, `不是会反复看的业务或产品数字（${v.why}）`); out.dropped.push(m.id); }
   }
   return out;
 }
@@ -745,25 +746,25 @@ export async function sweepMetricProposals(app: App, opts: { at?: number; judge?
 export type MetricDecision = { id: string; name: string; why: string; decision: "kept" | "dropped"; note: string | null; at: string; itemId: string | null };
 
 /** The owner's latest decisions on metrics agents proposed, newest first. */
-export function metricDecisions(app: App, opts: { spaces?: string[] | null; limit?: number; days?: number } = {}): MetricDecision[] {
+export async function metricDecisions(app: App, opts: { spaces?: string[] | null; limit?: number; days?: number } = {}): Promise<MetricDecision[]> {
   const since = new Date(Date.now() - (opts.days ?? 90) * 86400_000).toISOString();
   const spaces = opts.spaces ? `and space_id in (${opts.spaces.map(() => "?").join(",") || "''"})` : "";
-  return all<Row>(
+  return (await all<Row>(
     app.db,
     `select * from metrics where defined_by = 'agent' and ((status = 'dropped' and dropped_at > ?) or (status != 'dropped' and confirmed_at > ?)) ${spaces}
      order by coalesce(dropped_at, confirmed_at) desc limit ?`,
     since, since, ...(opts.spaces ?? []), opts.limit ?? 8,
-  ).map(toMetric).map((m) => ({ id: m.id, name: m.name, why: m.why, decision: m.status === "dropped" ? "dropped" : "kept", note: m.ownerNote, at: (m.status === "dropped" ? m.droppedAt : m.confirmedAt) ?? m.updatedAt, itemId: m.itemId }));
+  )).map(toMetric).map((m) => ({ id: m.id, name: m.name, why: m.why, decision: m.status === "dropped" ? "dropped" : "kept", note: m.ownerNote, at: (m.status === "dropped" ? m.droppedAt : m.confirmedAt) ?? m.updatedAt, itemId: m.itemId }));
 }
 
 /**
  * For agents about to propose metrics (metric_define, metric_read, a line's daily look): what the owner
  * kept and dropped lately, and how many proposals still wait. Empty when there is nothing to learn.
  */
-export function metricLessons(app: App, opts: { spaces?: string[] | null; limit?: number } = {}): string {
-  const d = metricDecisions(app, { spaces: opts.spaces, limit: opts.limit ?? 8 });
+export async function metricLessons(app: App, opts: { spaces?: string[] | null; limit?: number } = {}): Promise<string> {
+  const d = await metricDecisions(app, { spaces: opts.spaces, limit: opts.limit ?? 8 });
   const spaces = opts.spaces ? `and space_id in (${opts.spaces.map(() => "?").join(",") || "''"})` : "";
-  const waiting = one<{ n: number }>(app.db, `select count(*) n from metrics where status = 'proposed' ${spaces}`, ...(opts.spaces ?? []))?.n ?? 0;
+  const waiting = (await one<{ n: number }>(app.db, `select count(*) n from metrics where status = 'proposed' ${spaces}`, ...(opts.spaces ?? [])))?.n ?? 0;
   if (!d.length && !waiting) return "";
   const lines = d.map((x) => {
     const host = x.note?.startsWith(HOST_DROPPED);

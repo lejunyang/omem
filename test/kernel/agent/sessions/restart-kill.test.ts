@@ -17,34 +17,34 @@ describe("an agent process killed by a signal", async () => {
     agents: { default: "killed", restartHold: { enabled: false }, profiles: [fake("killed", { FAKE_MODE: "thread", FAKE_DIE: "signal" })] },
     sessions: { mergeMs: 0 },
   }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-  afterAll(() => {
-    releaseAll();
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
+  afterAll(async () => {
+    await releaseAll();
     server.close();
   });
-  const turn = () => {
-    const t = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-    const said = addMessage(app, t.id, "user", "核对退款规则", null, {});
+  const turn = async () => {
+    const t = await createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
+    const said = await addMessage(app, t.id, "user", "核对退款规则", null, {});
     return createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "核对退款规则", input: { conversationId: t.id, messageIds: [said] }, lane: t.id });
   };
-  const statuses = (id: string) => runEvents(app, id).filter((e) => e.type === "status").map((e) => String((e.data as { text?: string }).text));
+  const statuses = async (id: string) => (await runEvents(app, id)).filter((e) => e.type === "status").map((e) => String((e.data as { text?: string }).text));
   const died = (id: string) => vi.waitFor(() => expect(app.db.prepare("select 1 from run_events where run_id = ? and data like '%我先看一下%'").get(id)).toBeTruthy(), { timeout: 30_000 });
 
   it("not stopping: after the wait it counts against the backend as before", async () => {
-    const r = turn();
+    const r = await turn();
     const done = await waitForRun(app, r.id);
     expect(done.status).toBe("failed");
     expect(done.error).toContain("Agent 进程退出（null）");
-    expect(statuses(r.id).some((t) => t.includes("刚出故障"))).toBe(true);
+    expect((await statuses(r.id)).some((t) => t.includes("刚出故障"))).toBe(true);
   }, 60_000);
 
   it("omem stops right after: the run stays for the next start, the backend is not blamed and nothing takes over", async () => {
-    const r = turn();
+    const r = await turn();
     await died(r.id);
     stopWorker();
     await new Promise((ok) => setTimeout(ok, INTERRUPT_GRACE_MS + 3000));
-    expect(getRun(app, r.id).status).toBe("running");
-    expect(getRun(app, r.id).ai?.profile).toBe("killed");
-    expect(statuses(r.id).some((t) => t.includes("刚出故障") || t.includes("重试"))).toBe(false);
+    expect((await getRun(app, r.id)).status).toBe("running");
+    expect((await getRun(app, r.id)).ai?.profile).toBe("killed");
+    expect((await statuses(r.id)).some((t) => t.includes("刚出故障") || t.includes("重试"))).toBe(false);
   }, 60_000);
 });

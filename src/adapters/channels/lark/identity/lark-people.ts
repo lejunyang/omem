@@ -29,7 +29,7 @@ const ID_COLUMNS = ["email", "cli_open_id", "bot_open_id", "user_id"] as const;
  * open_id and user_id); the moment one fact ties them (the bot reads the email, lark-cli the user_id)
  * they become one row. Rows whose ids contradict (two emails) stay apart: those are two people.
  */
-export function rememberPerson(app: App, p: Partial<Person> & { name?: string }) {
+export async function rememberPerson(app: App, p: Partial<Person> & { name?: string }) {
   const given: Record<(typeof ID_COLUMNS)[number], string | null> = {
     email: p.email ? p.email.trim().toLowerCase() : null,
     cli_open_id: p.cliOpenId || null,
@@ -40,7 +40,7 @@ export function rememberPerson(app: App, p: Partial<Person> & { name?: string })
   for (const k of ID_COLUMNS) {
     const v = given[k];
     if (!v) continue;
-    for (const r of all<Row & { id: number }>(app.db, `select rowid as id, * from lark_people where ${k === "email" ? "lower(email)" : k} = ?`, v)) rows.set(r.id, r);
+    for (const r of await all<Row & { id: number }>(app.db, `select rowid as id, * from lark_people where ${k === "email" ? "lower(email)" : k} = ?`, v)) rows.set(r.id, r);
   }
   const found = [...rows.values()];
   if (found.length) {
@@ -58,18 +58,18 @@ export function rememberPerson(app: App, p: Partial<Person> & { name?: string })
     // An id a row kept apart already holds is that person's: the row that stays keeps its own.
     for (const r of apart) for (const k of ID_COLUMNS) if (r[k] && merged[k] === r[k]) merged[k] = target[k];
     const name = p.name || target.name || rest.find((r) => r.name)?.name || "";
-    const write = (fn: () => void) => (inTx(app.db) ? fn() : tx(app.db, fn));
-    write(() => {
+    const write = async (fn: () => unknown) => (inTx(app.db) ? await fn() : await tx(app.db, fn));
+    await write(async () => {
       // The other rows go first: the unique ids they hold move to the one that stays.
-      for (const r of rest) run(app.db, "delete from lark_people where rowid = ?", r.id);
-      run(
+      for (const r of rest) await run(app.db, "delete from lark_people where rowid = ?", r.id);
+      await run(
         app.db,
         "update lark_people set name = ?, email = ?, cli_open_id = ?, bot_open_id = ?, user_id = ?, updated_at = ? where rowid = ?",
         name, merged.email, merged.cli_open_id, merged.bot_open_id, merged.user_id, now(), target.id,
       );
     });
   } else
-    run(
+    await run(
       app.db,
       "insert into lark_people(email, name, cli_open_id, bot_open_id, user_id, updated_at) values(?,?,?,?,?,?)",
       p.email || null,
@@ -81,9 +81,9 @@ export function rememberPerson(app: App, p: Partial<Person> & { name?: string })
     );
 }
 
-export function peopleByCliIds(app: App, ids: string[]): Map<string, Person> {
+export async function peopleByCliIds(app: App, ids: string[]): Promise<Map<string, Person>> {
   if (!ids.length) return new Map();
-  const rows = all<Row>(app.db, `select * from lark_people where cli_open_id in (${ids.map(() => "?").join(",")})`, ...ids);
+  const rows = await all<Row>(app.db, `select * from lark_people where cli_open_id in (${ids.map(() => "?").join(",")})`, ...ids);
   return new Map(rows.map((r) => [r.cli_open_id!, toPerson(r)]));
 }
 
@@ -96,13 +96,13 @@ export function cliIdsIn(text: string, extra: (string | undefined)[] = []) {
 
 /** Names and emails for lark-cli open_ids not seen before (100 per call). Failures are not fatal: names stay as they are. */
 export async function learnCliPeople(app: App, ids: string[]) {
-  const known = peopleByCliIds(app, ids);
+  const known = await peopleByCliIds(app, ids);
   const unknown = [...new Set(ids)].filter((id) => !known.get(id)?.email);
   for (let i = 0; i < unknown.length; i += 100) {
     try {
       const v = await larkCli(["contact", "+search-user", "--user-ids", unknown.slice(i, i + 100).join(","), "--as", "user"], 60_000);
       for (const u of (v.data?.users ?? []) as { open_id?: string; user_id?: string; localized_name?: string; enterprise_email?: string; email?: string }[])
-        if (u.open_id) rememberPerson(app, { cliOpenId: u.open_id, name: u.localized_name ?? "", email: u.enterprise_email || u.email || null, userId: u.user_id || null });
+        if (u.open_id) await rememberPerson(app, { cliOpenId: u.open_id, name: u.localized_name ?? "", email: u.enterprise_email || u.email || null, userId: u.user_id || null });
     } catch (e) {
       console.warn(`[omem] 查飞书联系人失败：${(e as Error).message}`);
       return;
@@ -112,14 +112,14 @@ export async function learnCliPeople(app: App, ids: string[]) {
 
 /** For the bot's own open_ids (sender or mentions of a message it received). */
 export async function learnBotPerson(app: App, client: any, openId: string) {
-  const known = one<Row>(app.db, "select * from lark_people where bot_open_id = ?", openId);
+  const known = await one<Row>(app.db, "select * from lark_people where bot_open_id = ?", openId);
   if (known?.user_id && known.email) return toPerson(known);
   try {
     const r = await client.contact.user.get({ path: { user_id: openId }, params: { user_id_type: "open_id" } });
     const u = r.data?.user;
     if (!u) return known ? toPerson(known) : null;
-    rememberPerson(app, { botOpenId: openId, name: u.name, email: u.enterprise_email || u.email || null, userId: u.user_id || null });
-    return toPerson(one<Row>(app.db, "select * from lark_people where bot_open_id = ?", openId)!);
+    await rememberPerson(app, { botOpenId: openId, name: u.name, email: u.enterprise_email || u.email || null, userId: u.user_id || null });
+    return toPerson((await one<Row>(app.db, "select * from lark_people where bot_open_id = ?", openId))!);
   } catch {
     return known ? toPerson(known) : null;
   }
@@ -143,8 +143,8 @@ export async function resolveMention(app: App, who: string, chatId?: string | nu
   if (w === "all" || w === "所有人") return { all: true };
   if (w.startsWith("cli_")) throw new HttpError(400, "app_id 不能用于 @ 机器人；请用机器人在本应用收到的 @ 消息里的名字或 open_id。");
   let rows: Row[];
-  if (w.includes("@")) rows = all<Row>(app.db, "select * from lark_people where lower(email) = lower(?)", w);
-  else rows = all<Row>(app.db, "select * from lark_people where user_id = ? or bot_open_id = ? or name = ?", w, w, w);
+  if (w.includes("@")) rows = await all<Row>(app.db, "select * from lark_people where lower(email) = lower(?)", w);
+  else rows = await all<Row>(app.db, "select * from lark_people where user_id = ? or bot_open_id = ? or name = ?", w, w, w);
   const byEmail = new Map<string, Row>();
   for (const r of rows) byEmail.set(r.email ?? r.user_id ?? r.bot_open_id ?? r.cli_open_id ?? r.name, r);
   const list = [...byEmail.values()];
@@ -189,7 +189,7 @@ export async function resolveMention(app: App, who: string, chatId?: string | nu
       400,
       `机器人按邮箱查不到 ${email} 的 user_id。若对方在目标群，可改用明确的群成员姓名（工具会核对群成员，重名时拒绝）；邮箱查询需要机器人通讯录权限及应用可用范围。不要拿采集应用的 open_id 代替。`,
     );
-  rememberPerson(app, { email, userId, name: r?.name ?? "" });
+  await rememberPerson(app, { email, userId, name: r?.name ?? "" });
   return { name: r?.name || email.split("@")[0], userId, email };
 }
 
@@ -202,7 +202,7 @@ async function mentionInHistory(app: App, chatId: string, who: string) {
   const client = larkClient();
   if (!client.im?.message?.list) return null;
   const key = `lark_chat_mention:${currentBot()}:${chatId}:${who}`;
-  const cached = one<{ value: string }>(app.db, "select value from kv where key = ?", key);
+  const cached = await one<{ value: string }>(app.db, "select value from kv where key = ?", key);
   if (cached) {
     const known = JSON.parse(cached.value) as { name: string; userId: string; at: number };
     if (Date.now() - known.at < 10 * 60_000) return { name: known.name, userId: known.userId, email: null, bot: true };
@@ -232,7 +232,7 @@ async function mentionInHistory(app: App, chatId: string, who: string) {
   const match = [...matches][0];
   if (!match) return null;
   const [userId, name] = match;
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, JSON.stringify({ userId, name, at: Date.now() }));
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, JSON.stringify({ userId, name, at: Date.now() }));
   return { name, userId, email: null, bot: true };
 }
 
@@ -257,7 +257,7 @@ async function mentionInChat(app: App, chatId: string, who: string) {
       const match = [...matches][0];
       if (!match) return null;
       const [id, name] = match;
-      rememberPerson(app, main ? { botOpenId: id, name } : { userId: id, name });
+      await rememberPerson(app, main ? { botOpenId: id, name } : { userId: id, name });
       return { name, userId: id, email: null };
     }
     if (!r.data.has_more || !r.data.page_token || seen.has(r.data.page_token)) break;
@@ -332,7 +332,7 @@ const AT_NAME = /@([^\s@<>，。、；：！？,.;:!?（）()【】「」“”"
 export async function realMentions(app: App, text: string, chatId: string | null | undefined, known: Record<string, string> = {}): Promise<string> {
   let out = text;
   const done = new Set<string>();
-  const isPerson = (n: string) => n in known || !!one(app.db, "select 1 from lark_people where name = ? limit 1", n);
+  const isPerson = async (n: string) => n in known || !!await one(app.db, "select 1 from lark_people where name = ? limit 1", n);
   // Code (```…``` and `…`) keeps its @ (decorators, emails in snippets): never a person to look up.
   const code = [...text.matchAll(/```[\s\S]*?```|`[^`\n]*`/g)].map((c) => [c.index!, c.index! + c[0].length]);
   const inCode = (i: number) => code.some(([a, b]) => i >= a && i < b);
@@ -340,14 +340,14 @@ export async function realMentions(app: App, text: string, chatId: string | null
   // is not 小王 followed by “的助理”.
   let bots: string[] = [];
   try {
-    bots = (await import("../bot/lark-bots.ts")).botRoster(app).map((b) => b.name).filter(Boolean);
+    bots = (await (await import("../bot/lark-bots.ts")).botRoster(app)).map((b) => b.name).filter(Boolean);
   } catch { /* no bot set up */ }
   for (const m of [...text.matchAll(AT_NAME)]) {
     if (inCode(m.index!) || (m.index! > 0 && /[A-Za-z0-9._%+-]/.test(text[m.index! - 1]))) continue;
     const run = m[1];
     if (bots.some((b) => run.startsWith(b))) continue;
     let name = run;
-    for (let n = Math.min(run.length, 12); n >= 2; n--) if (isPerson(run.slice(0, n))) { name = run.slice(0, n); break; }
+    for (let n = Math.min(run.length, 12); n >= 2; n--) if (await isPerson(run.slice(0, n))) { name = run.slice(0, n); break; }
     if (done.has(name)) continue;
     done.add(name);
     let id: string | null = known[name] ?? null;

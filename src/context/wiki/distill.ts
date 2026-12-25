@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap, seqMap, seqSome } from "../../core/seq.ts";
 import { queryTerms, terms } from "../search/tokenize.ts";
 import { missScoutBudget } from "./miss-scout.ts";
 import { queueMissLeads, missReadAccess, skipUnreadableMissLeads } from "./miss-leads.ts";
@@ -60,42 +61,42 @@ export const BACKLOG_PARTS = ["lookups", "tasks", "files"] as const;
 export type BacklogPart = (typeof BACKLOG_PARTS)[number];
 const BACKLOG_KEY = "distill_backlog";
 const SINCE_KEY = "distill_since";
-const kv = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value;
+const kv = async (app: App, key: string) => (await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value;
 /** When nominating first ran here: what is older is the backlog. */
-export function distillSince(app: App) {
-  const v = kv(app, SINCE_KEY);
+export async function distillSince(app: App) {
+  const v = await kv(app, SINCE_KEY);
   if (v) return v;
   const at = now();
-  run(app.db, "insert or ignore into kv(key, value) values(?, ?)", SINCE_KEY, at);
-  return kv(app, SINCE_KEY) ?? at;
+  await run(app.db, "insert or ignore into kv(key, value) values(?, ?)", SINCE_KEY, at);
+  return await kv(app, SINCE_KEY) ?? at;
 }
-export function backlogParts(app: App): Partial<Record<BacklogPart, string>> {
-  return json<Partial<Record<BacklogPart, string>>>(kv(app, BACKLOG_KEY), {});
+export async function backlogParts(app: App): Promise<Partial<Record<BacklogPart, string>>> {
+  return json<Partial<Record<BacklogPart, string>>>(await kv(app, BACKLOG_KEY), {});
 }
 /** While the wiki module is off no part counts as started: the patrol files no work records and the sweep backfills no tasks. */
-export const backlogStarted = (app: App, part: BacklogPart) => moduleEnabled("wiki") && !!backlogParts(app)[part];
-export function startBacklog(app: App, parts: BacklogPart[]) {
+export const backlogStarted = async (app: App, part: BacklogPart) => moduleEnabled("wiki") && !!(await backlogParts(app))[part];
+export async function startBacklog(app: App, parts: BacklogPart[]) {
   const at = now();
-  return withinTx(app.db, () => {
-    const next = { ...Object.fromEntries(parts.map((p) => [p, at])), ...backlogParts(app) };
-    run(app.db, "insert or replace into kv(key, value) values(?, ?)", BACKLOG_KEY, JSON.stringify(next));
+  return withinTx(app.db, async () => {
+    const next = { ...Object.fromEntries(parts.map((p) => [p, at])), ...await backlogParts(app) };
+    await run(app.db, "insert or replace into kv(key, value) values(?, ?)", BACKLOG_KEY, JSON.stringify(next));
     return next;
   });
 }
 /** What each part of the backlog comes to, for the owner to see before starting it. */
 export async function backlogEstimate(app: App) {
-  const since = distillSince(app);
-  const n = (sql: string, ...args: (string | number)[]) => one<{ n: number }>(app.db, sql, ...args)?.n ?? 0;
+  const since = await distillSince(app);
+  const n = async (sql: string, ...args: (string | number)[]) => (await one<{ n: number }>(app.db, sql, ...args))?.n ?? 0;
   // Before the owner starts it: what would become leads; after: the leads still waiting for the check.
-  const lookups = backlogStarted(app, "lookups") ? n("select count(*) n from distill_leads where outcome is null and kind in ('query','finding')")
-    : n("select count(*) n from data_queries q where q.at < ? and not exists(select 1 from distill_nominations d where d.query_id = q.id)", since);
-  const tasks = n("select count(*) n from reply_tasks where nominated_at is null and rounds > 0");
+  const lookups = await backlogStarted(app, "lookups") ? await n("select count(*) n from distill_leads where outcome is null and kind in ('query','finding')")
+    : await n("select count(*) n from data_queries q where q.at < ? and not exists(select 1 from distill_nominations d where d.query_id = q.id)", since);
+  const tasks = await n("select count(*) n from reply_tasks where nominated_at is null and rounds > 0");
   const { fileWorkRecords } = await import("../sources/work.ts");
   return {
-    since, started: backlogParts(app),
+    since, started: await backlogParts(app),
     lookups: { waiting: lookups, batches: Math.ceil(lookups / scoutLimit(app, SCOUTS[0]).batch) },
     tasks: { waiting: tasks, runs: Math.ceil(tasks / limits(app).backfill.batch), days: limits(app).backfill.runsPerDay ? Math.ceil(tasks / limits(app).backfill.batch / limits(app).backfill.runsPerDay) : null },
-    files: fileWorkRecords(app),
+    files: await fileWorkRecords(app),
     writingRunsPerDay: limits(app).writing.runsPerDay,
   };
 }
@@ -120,10 +121,10 @@ const FILES_KEY = "distill_file_leads_at";
 const MAX_FAILURES = 5;
 
 /** Old lookups without a space stay with the person the answer was for. */
-function lookupSpace(app: App, q: { space_id: string | null; run_id: string }) {
+async function lookupSpace(app: App, q: { space_id: string | null; run_id: string }) {
   if (q.space_id) return q.space_id;
-  if (!one(app.db, "select 1 from runs where id=?", q.run_id)) return null;
-  return personalSpaceId(runSubjects(app, q.run_id).beneficiaryId);
+  if (!await one(app.db, "select 1 from runs where id=?", q.run_id)) return null;
+  return personalSpaceId((await runSubjects(app, q.run_id)).beneficiaryId);
 }
 
 /**
@@ -134,33 +135,33 @@ function lookupSpace(app: App, q: { space_id: string | null; run_id: string }) {
  * findings before are looked into while their leads last. The first time, waiting
  * nominations the host had made of lookups one each go back to leads.
  */
-export function queueLeads(app: App, misses = false) {
-  let cutover = kv(app, CUTOVER_KEY);
+export async function queueLeads(app: App, misses = false) {
+  let cutover = await kv(app, CUTOVER_KEY);
   if (!cutover) {
     cutover = now();
-    tx(app.db, () => {
-      run(app.db, "insert or ignore into kv(key, value) values(?, ?)", CUTOVER_KEY, cutover!);
-      run(app.db, "delete from distill_nominations where origin in ('queries', 'ingest') and status = 'pending' and batch_run is null and write_run is null");
+    await tx(app.db, async () => {
+      await run(app.db, "insert or ignore into kv(key, value) values(?, ?)", CUTOVER_KEY, cutover!);
+      await run(app.db, "delete from distill_nominations where origin in ('queries', 'ingest') and status = 'pending' and batch_run is null and write_run is null");
     });
   }
-  const from = backlogStarted(app, "lookups") ? "" : distillSince(app);
+  const from = await backlogStarted(app, "lookups") ? "" : await distillSince(app);
   const at = now();
   let n = 0;
-  const add = (kind: string, ref: string, space: string, object: string) =>
-    Number(run(app.db, "insert or ignore into distill_leads(id, kind, ref_id, space_id, object, created_at) values(?,?,?,?,?,?)", newId("dl"), kind, ref, space, truncate(object, 120), at).changes);
-  for (const q of all<{ id: string; space_id: string | null; run_id: string; sources: string; question: string }>(app.db,
+  const add = async (kind: string, ref: string, space: string, object: string) =>
+    Number((await run(app.db, "insert or ignore into distill_leads(id, kind, ref_id, space_id, object, created_at) values(?,?,?,?,?,?)", newId("dl"), kind, ref, space, truncate(object, 120), at)).changes);
+  for (const q of await all<{ id: string; space_id: string | null; run_id: string; sources: string; question: string }>(app.db,
     `select q.id, q.space_id, q.run_id, q.sources, q.question from data_queries q where q.at >= ? and q.at < ? and not exists(select 1 from distill_nominations d where d.query_id = q.id)
        and not exists(select 1 from distill_leads l where l.kind = 'query' and l.ref_id = q.id)`, from, cutover)) {
-    const space = lookupSpace(app, q);
-    if (space) n += add("query", q.id, space, json<string[]>(q.sources, [])[0] ?? q.question);
+    const space = await lookupSpace(app, q);
+    if (space) n += await add("query", q.id, space, json<string[]>(q.sources, [])[0] ?? q.question);
   }
-  if (!kv(app, FILES_KEY)) {
-    tx(app.db, () => {
-      run(app.db, "insert or ignore into kv(key, value) values(?, ?)", FILES_KEY, at);
-      for (const f of all<{ id: string; space_id: string; uri: string }>(app.db, "select id, space_id, uri from sources where kind = 'work' and deleted_at is null")) n += add("file", f.id, f.space_id, f.uri.replace(/^work\//, ""));
+  if (!await kv(app, FILES_KEY)) {
+    await tx(app.db, async () => {
+      await run(app.db, "insert or ignore into kv(key, value) values(?, ?)", FILES_KEY, at);
+      for (const f of await all<{ id: string; space_id: string; uri: string }>(app.db, "select id, space_id, uri from sources where kind = 'work' and deleted_at is null")) n += await add("file", f.id, f.space_id, f.uri.replace(/^work\//, ""));
     });
   }
-  if (misses) n += queueMissLeads(app).length;
+  if (misses) n += (await queueMissLeads(app)).length;
   return n;
 }
 
@@ -169,26 +170,26 @@ export function queueLeads(app: App, misses = false) {
  * dropped. A check that failed does not count against its leads, up to a point: the AI may break off
  * (some do, often), and the next run takes them again.
  */
-export function settleScouts(app: App) {
-  const stale = all<{ id: string; tries: number; failures: number; status: string | null }>(app.db, `select l.id, l.tries, l.failures, r.status from distill_leads l left join runs r on r.id = l.run_id
+export async function settleScouts(app: App) {
+  const stale = await all<{ id: string; tries: number; failures: number; status: string | null }>(app.db, `select l.id, l.tries, l.failures, r.status from distill_leads l left join runs r on r.id = l.run_id
     where l.outcome is null and l.run_id is not null and coalesce(r.status, '') not in ('queued','running')`);
   for (const l of stale) {
     const failed = l.status === "failed" || l.status === "cancelled";
     const tries = l.tries + (failed ? 0 : 1);
     const failures = l.failures + (failed ? 1 : 0);
     const out = tries >= MAX_TRIES ? "核查两次都没有结论" : failures >= MAX_FAILURES ? `核查运行失败了 ${failures} 次` : null;
-    run(app.db, "update distill_leads set run_id = null, tries = ?, failures = ?, outcome = ?, note = ?, settled_at = ? where id = ?", tries, failures, out ? "skipped" : null, out ?? "", out ? now() : null, l.id);
+    await run(app.db, "update distill_leads set run_id = null, tries = ?, failures = ?, outcome = ?, note = ?, settled_at = ? where id = ?", tries, failures, out ? "skipped" : null, out ?? "", out ? now() : null, l.id);
   }
 }
 
 /** The next checks: for each, the space whose leads waited longest, its leads in order so related ones go together. */
 export async function scheduleScout(app: App, at = Date.now(), opts: { only?: string; force?: boolean; limit?: number; leadIds?: string[] } = {}): Promise<Run[]> {
-  settleScouts(app);
+  await settleScouts(app);
   const made: Run[] = [];
   let left = opts.limit ?? Infinity;
   for (const s of SCOUTS) {
     if (opts.only && opts.only !== s.kind) continue;
-    const miss = s.kind === "miss-scout" ? missScoutBudget(app, new Date(at).toISOString()) : null;
+    const miss = s.kind === "miss-scout" ? await missScoutBudget(app, new Date(at).toISOString()) : null;
     if (miss && !miss.enabled && !opts.force) continue;
     // Batch size, parallel runs and the day's share come from the settings (`wiki.distill.scouts`); the
     // check of missed searches has no entry there yet and keeps its own daily budget (`missScoutBudget`).
@@ -196,8 +197,8 @@ export async function scheduleScout(app: App, at = Date.now(), opts: { only?: st
     const cap = miss ? miss.remaining : lim.perDay;
     const selected = JSON.stringify(opts.leadIds ?? null);
     const kinds = JSON.stringify(s.leads);
-    const busy = one<{ n: number }>(app.db, "select count(*) n from runs where kind = ? and status in ('queued','running')", s.kind)?.n ?? 0;
-    let today = miss ? 0 : one<{ n: number }>(app.db, "select count(*) n from runs where kind = ? and created_at >= ?", s.kind, new Date(at - DAY).toISOString())?.n ?? 0;
+    const busy = (await one<{ n: number }>(app.db, "select count(*) n from runs where kind = ? and status in ('queued','running')", s.kind))?.n ?? 0;
+    let today = miss ? 0 : (await one<{ n: number }>(app.db, "select count(*) n from runs where kind = ? and created_at >= ?", s.kind, new Date(at - DAY).toISOString()))?.n ?? 0;
     for (let i = busy; i < lim.parallel && today < cap && left > 0; i++, today++) {
       const next = () => one<{ id: string; space_id: string; userId: string | null; scope: string | null }>(app.db, `select id,space_id,json_extract(miss,'$.userId') userId,
         (select scope from runs where id=ref_id) scope from distill_leads indexed by distill_leads_open
@@ -205,23 +206,23 @@ export async function scheduleScout(app: App, at = Date.now(), opts: { only?: st
           and exists(select 1 from spaces sp join users u on u.id=sp.owner_id
             where sp.id=distill_leads.space_id and u.status='active' and u.disabled_at is null)
         order by created_at, ref_id limit 1`, kinds, selected, selected);
-      let first = next();
-      while (first && miss && !missReadAccess(app, first.userId!, first.space_id, first.scope).readable) {
-        skipUnreadableMissLeads(app, [first.id]);
-        first = next();
+      let first = await next();
+      while (first && miss && !(await missReadAccess(app, first.userId!, first.space_id, first.scope)).readable) {
+        await skipUnreadableMissLeads(app, [first.id]);
+        first = await next();
       }
       if (!first) break;
-      const userId = spaceJobUser(app, first.space_id);
-      if (!userId || !can(app, userId, "space.read", first.space_id) || await roleBlocked(app, s.role, userId)) break;
-      if (spaceJobUser(app, first.space_id) !== userId || !can(app, userId, "space.read", first.space_id)) continue;
-      const ids = all<{ id: string }>(app.db, `select id from distill_leads where outcome is null and run_id is null and space_id = ?
+      const userId = await spaceJobUser(app, first.space_id);
+      if (!userId || !await can(app, userId, "space.read", first.space_id) || await roleBlocked(app, s.role, userId)) break;
+      if (await spaceJobUser(app, first.space_id) !== userId || !await can(app, userId, "space.read", first.space_id)) continue;
+      const ids = (await all<{ id: string }>(app.db, `select id from distill_leads where outcome is null and run_id is null and space_id = ?
         and kind in (select value from json_each(?)) and (? = 'null' or id in (select value from json_each(?)))
         and (? <> 'miss-scout' or (json_extract(miss,'$.userId') = ? and (select scope from runs where id=ref_id) is ?))
-        order by case when kind <> 'miss' then object end, created_at, ref_id limit ?`, first.space_id, kinds, selected, selected, s.kind, first.userId, first.scope, Math.min(lim.batch, left)).map((r) => r.id);
-      const spaces = miss ? missReadAccess(app, first.userId!, first.space_id, first.scope).readScope : [first.space_id];
+        order by case when kind <> 'miss' then object end, created_at, ref_id limit ?`, first.space_id, kinds, selected, selected, s.kind, first.userId, first.scope, Math.min(lim.batch, left))).map((r) => r.id);
+      const spaces = miss ? (await missReadAccess(app, first.userId!, first.space_id, first.scope)).readScope : [first.space_id];
       if (!ids.length || (spaces && !spaces.includes(first.space_id))) continue;
-      const r = createRun(app, { kind: s.kind, spaceId: first.space_id, userId, title: s.title(ids.length), input: { leads: ids, ...(spaces ? { spaces } : {}) } });
-      run(app.db, "update distill_leads set run_id = ? where id in (select value from json_each(?))", r.id, JSON.stringify(ids));
+      const r = await createRun(app, { kind: s.kind, spaceId: first.space_id, userId, title: s.title(ids.length), input: { leads: ids, ...(spaces ? { spaces } : {}) } });
+      await run(app.db, "update distill_leads set run_id = ? where id in (select value from json_each(?))", r.id, JSON.stringify(ids));
       made.push(r);
       left -= ids.length;
     }
@@ -233,16 +234,16 @@ export type LeadSettlement = { id: string; outcome: "covered" | "not_definition"
 export const LEAD_OUTCOMES: Record<string, string> = { nominated: "已提名", covered: "已有的写清了", not_definition: "不是口径", not_knowledge: "不算知识", nothing: "没有要改或要留的", unclear: "查不清", skipped: "没有结论" };
 
 /** The lead check's word on leads it does not nominate (`settle_leads`). */
-export function settleLeads(app: App, runId: string, items: LeadSettlement[]) {
+export async function settleLeads(app: App, runId: string, items: LeadSettlement[]) {
   const out: string[] = [];
-  return withinTx(app.db, () => {
+  return withinTx(app.db, async () => {
     for (const s of items) {
       const note = s.note.trim();
       if (note.length < 4) { out.push(`${s.id}：note 写一句为什么（已有哪份写了、为什么不是口径或没什么要留、卡在哪）`); continue; }
-      const done = run(app.db, "update distill_leads set outcome = ?, note = ?, settled_at = ? where id = ? and run_id = ? and outcome is null", s.outcome, truncate(note, 300), now(), s.id, runId);
+      const done = await run(app.db, "update distill_leads set outcome = ?, note = ?, settled_at = ? where id = ? and run_id = ? and outcome is null", s.outcome, truncate(note, 300), now(), s.id, runId);
       out.push(`${s.id}：${Number(done.changes) ? LEAD_OUTCOMES[s.outcome] : "不在这次核查里，或已经有结论"}`);
     }
-    const left = all<{ id: string }>(app.db, "select id from distill_leads where run_id = ? and outcome is null", runId).map((r) => r.id);
+    const left = (await all<{ id: string }>(app.db, "select id from distill_leads where run_id = ? and outcome is null", runId)).map((r) => r.id);
     out.push(left.length ? `还没有结论的线索：${left.join("、")}` : "这次的线索都有结论了");
     return out.join("\n");
   });
@@ -253,7 +254,7 @@ export async function scout(ctx: RunContext) {
   const app = ctx.app;
   const space = ctx.run.spaceId!;
   const ids = (ctx.run.input as { leads?: string[] }).leads ?? [];
-  const leads = all<{ id: string; kind: string; ref_id: string; space_id: string; userId: string; scope: string | null }>(app.db, `select id,kind,ref_id,space_id,
+  const leads = await all<{ id: string; kind: string; ref_id: string; space_id: string; userId: string; scope: string | null }>(app.db, `select id,kind,ref_id,space_id,
     json_extract(miss,'$.userId') userId,(select scope from runs where id=ref_id) scope from distill_leads
     where id in (select value from json_each(?)) and run_id = ? and outcome is null order by object, created_at`, JSON.stringify(ids), ctx.run.id);
   if (!leads.length) return { quiet: true, summary: "这些线索都已经有结论了" };
@@ -263,28 +264,28 @@ export async function scout(ctx: RunContext) {
   if (leads.some(l => l.space_id !== space || !kinds.includes(l.kind) || (ctx.run.kind === "miss-scout" &&
       (l.kind !== "miss" || l.userId !== first.userId || l.scope !== first.scope))))
     throw new HttpError(403, "核查线索的空间、提问人或原始范围不一致");
-  const access = ctx.run.kind === "miss-scout" ? missReadAccess(app, first.userId, space, first.scope) : { readScope: [space], readable: true };
+  const access = ctx.run.kind === "miss-scout" ? await missReadAccess(app, first.userId, space, first.scope) : { readScope: [space], readable: true };
   // 排批后、模型启动前权限也可能收回；此时正常结案，避免把访问拒绝当 AI 失败重排。
   if (!access.readable) {
-    skipUnreadableMissLeads(app, leads.map(l => l.id));
+    await skipUnreadableMissLeads(app, leads.map(l => l.id));
     return { quiet: true, summary: "原提问人已读不到这个空间" };
   }
-  const { userId } = requireSpaceJob(app, ctx.run);
-  const readScope = access.readScope ? runReadScope(app, ctx.run.id, access.readScope) : runSpaceLimit(app, ctx.run.id);
+  const { userId } = await requireSpaceJob(app, ctx.run);
+  const readScope = access.readScope ? await runReadScope(app, ctx.run.id, access.readScope) : await runSpaceLimit(app, ctx.run.id);
   for (const lead of leads) {
     if (lead.kind === "query") {
-      const q = one<{ space_id: string | null; run_id: string }>(app.db, "select space_id,run_id from data_queries where id=?", lead.ref_id);
-      if (q && lookupSpace(app, q) !== space) throw new HttpError(403, "查数记录不属于这次核查的空间");
+      const q = await one<{ space_id: string | null; run_id: string }>(app.db, "select space_id,run_id from data_queries where id=?", lead.ref_id);
+      if (q && await lookupSpace(app, q) !== space) throw new HttpError(403, "查数记录不属于这次核查的空间");
     }
     if (lead.kind !== "file" && lead.kind !== "finding") continue;
     const source = lead.kind === "file" ? lead.ref_id
-      : one<{ source_id: string }>(app.db, "select source_id from source_findings where id=?", lead.ref_id)?.source_id;
-    if (source && (!one(app.db, "select 1 from sources where id=? and space_id=? and deleted_at is null", source, space)
-        || sourceVisible(app, userId, source) !== true)) throw new HttpError(403, "核查材料已移走或不可见");
+      : (await one<{ source_id: string }>(app.db, "select source_id from source_findings where id=?", lead.ref_id))?.source_id;
+    if (source && (!await one(app.db, "select 1 from sources where id=? and space_id=? and deleted_at is null", source, space)
+        || await sourceVisible(app, userId, source) !== true)) throw new HttpError(403, "核查材料已移走或不可见");
   }
-  const alsoRead = readScope ?? all<{ id: string }>(app.db, "select id from spaces").map(s => s.id);
-  const r = await runRole(app, { role, spaceId: space, spaces: [space], alsoRead, readScope: readScope ?? undefined, task: scoutTask(app, space, leads, ctx.run.kind), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: (e: { type: string }) => ctx.event(e.type, e) });
-  const after = all<{ outcome: string | null }>(app.db, "select outcome from distill_leads where id in (select value from json_each(?))", JSON.stringify(ids));
+  const alsoRead = readScope ?? (await all<{ id: string }>(app.db, "select id from spaces")).map(s => s.id);
+  const r = await runRole(app, { role, spaceId: space, spaces: [space], alsoRead, readScope: readScope ?? undefined, task: await scoutTask(app, space, leads, ctx.run.kind), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: (e: { type: string }) => ctx.event(e.type, e) });
+  const after = await all<{ outcome: string | null }>(app.db, "select outcome from distill_leads where id in (select value from json_each(?))", JSON.stringify(ids));
   const count = (o: string) => after.filter((l) => l.outcome === o).length;
   return { quiet: true, leads: ids.length, nominated: count("nominated"), covered: count("covered"), notDefinition: count("not_definition"), notKnowledge: count("not_knowledge"), nothing: count("nothing"), unclear: count("unclear"), summary: truncate(r.text.trim(), 1500) };
 }
@@ -301,36 +302,36 @@ export async function roleBlocked(app: App, role: RoleName, user?: string): Prom
     const { accountFor } = await import("../../kernel/agent/accounts/accounts.ts");
     const { quotaAvoid } = await import("../../kernel/agent/accounts/quota.ts");
     const { downReason, excludedReason, hasRoom } = await import("../../kernel/agent/backends/capacity.ts");
-    const userId = user ?? hostAccount(app).userId;
-    const p = accountFor(app, userId, resolveRunProfile(app, { actor: { role }, userId }));
-    const quota = quotaAvoid(app, p);
-    return excludedReason(app, p) ?? downReason(app, p) ?? (quota ? `额度快用完了（${quota}）` : hasRoom(app, p) ? null : "并行的名额满了");
+    const userId = user ?? (await hostAccount(app)).userId;
+    const p = await accountFor(app, userId, await resolveRunProfile(app, { actor: { role }, userId }));
+    const quota = await quotaAvoid(app, p);
+    return await excludedReason(app, p) ?? await downReason(app, p) ?? (quota ? `额度快用完了（${quota}）` : await hasRoom(app, p) ? null : "并行的名额满了");
   } catch (e) {
     return (e as Error).message;
   }
 }
 
 /** How much a page nomination was asked for lately: what nobody asked about is written last, never dropped. */
-function pageDemand(app: App, rows: NominationRow[], at: number, demand: Map<string, number>) {
+async function pageDemand(app: App, rows: NominationRow[], at: number, demand: Map<string, number>) {
   const since = new Date(at - DEMAND_DAYS * DAY).toISOString();
   const until = new Date(at).toISOString();
-  const queries = all<{ query: string }>(app.db,
+  const queries = (await all<{ query: string }>(app.db,
     `select s.query from search_log s join runs r on r.id = s.run_id
      where r.space_id = ? and s.purpose = 'answer' and s.at >= ? and s.at <= ?`,
-    rows[0].space_id, since, until).map(s => queryTerms(s.query));
+    rows[0].space_id, since, until)).map(s => queryTerms(s.query));
   for (const n of rows) {
     const words = new Set(terms(`${n.object ?? ""} ${n.conclusion}`));
     let score = 0;
     for (const query of queries) if (matchedQueryWords(query, words)) score++;
     if (n.created_at > since && (n.corrected || n.origin === "sweep" || n.origin === "backfill" ||
-        (n.origin === "scout" && one(app.db, "select 1 from distill_leads where nomination = ? and kind = 'miss'", n.id)))) score++;
+        (n.origin === "scout" && await one(app.db, "select 1 from distill_leads where nomination = ? and kind = 'miss'", n.id)))) score++;
     demand.set(n.id, score);
   }
 }
 
 /** Nominations waiting for a batch, by space and group, oldest first. */
-function waitingGroups(app: App) {
-  const rows = all<NominationRow>(app.db, "select * from distill_nominations indexed by distill_nominations_status where status = 'pending' and batch_run is null order by created_at");
+async function waitingGroups(app: App) {
+  const rows = await all<NominationRow>(app.db, "select * from distill_nominations indexed by distill_nominations_status where status = 'pending' and batch_run is null order by created_at");
   const groups = new Map<string, NominationRow[]>();
   for (const r of rows) {
     const key = `${r.space_id}\u0000${groupOf(r.kind)}`;
@@ -341,38 +342,37 @@ function waitingGroups(app: App) {
 const due = (rs: NominationRow[], at: number) => rs.length >= READY || (rs.length > 0 && at - Date.parse(rs[0].created_at) >= WAIT_MS);
 
 /** 待写的页面提名在等提纲或样张的，写明在等什么（数据页）。 */
-function waitReasons(app: App, rows: NominationRow[]) {
+async function waitReasons(app: App, rows: NominationRow[]) {
   const pages = rows.filter((n) => n.status === "pending" && !n.batch_run && groupOf(n.kind) === "page");
-  const waits = new Map([...new Set(pages.map((n) => n.space_id))].map((id) => [id, pagesWait(app, id)]));
+  const waits = new Map(await seqMap([...new Set(pages.map((n) => n.space_id))], async (id) => [id, await pagesWait(app, id)]));
   return new Map(pages.flatMap((n) => { const wait = waits.get(n.space_id); return wait ? [[n.id, PAGE_WAITS[wait]] as const] : []; }));
 }
 
-export function nextBatch(app: App, at = Date.now()): { space: string; group: string; ids: string[] } | null {
-  const groups = waitingGroups(app);
+export async function nextBatch(app: App, at = Date.now()): Promise<{ space: string; group: string; ids: string[] } | null> {
+  const groups = await waitingGroups(app);
   // Take turns: the group written longest ago goes first, then the larger. By size alone the data
   // definitions, which come by the hundred, took every batch of the day and cases, experience and methods waited.
-  const lastRun = (key: string) => {
+  const lastRun = async (key: string) => {
     const [space, group] = key.split("\u0000");
-    return one<{ at: string | null }>(app.db, "select max(created_at) at from runs where kind = 'distill' and space_id = ? and json_extract(input, '$.group') = ?", space, group)?.at ?? "";
+    return (await one<{ at: string | null }>(app.db, "select max(created_at) at from runs where kind = 'distill' and space_id = ? and json_extract(input, '$.group') = ?", space, group))?.at ?? "";
   };
   const demand = new Map<string, number>();
   // 名额收紧了的来源（distill/page-sources.ts）：提名排在后面，当天占满一半批数的先等着。
-  const slow = slowNominations(app, [...groups.values()].filter(rs => groupOf(rs[0].kind) === "page").flat(), at);
+  const slow = await slowNominations(app, [...groups.values()].filter(rs => groupOf(rs[0].kind) === "page").flat(), at);
   for (const [key, rs] of groups) {
     if (groupOf(rs[0].kind) !== "page" || !due(rs, at)) continue;
     // 提纲或样张还没定的空间，页面提名先等着（outline/state.ts）。
-    const wait = !!pagesWait(app, rs[0].space_id);
-    if (!wait) pageDemand(app, rs, at, demand);
+    const wait = !!await pagesWait(app, rs[0].space_id);
+    if (!wait) await pageDemand(app, rs, at, demand);
     groups.set(key, wait ? [] : rs.filter(n => !slow.wait.has(n.id)));
   }
-  const ready = [...groups].filter(([, rs]) => due(rs, at))
-    .map(([key, rs]) => ({ key, rs, last: lastRun(key) }))
+  const ready = (await seqMap([...groups].filter(([, rs]) => due(rs, at)), async ([key, rs]) => ({ key, rs, last: await lastRun(key) })))
     .sort((a, b) => a.last.localeCompare(b.last) || b.rs.length - a.rs.length || a.rs[0].created_at.localeCompare(b.rs[0].created_at))
     .map(({ key, rs }) => [key, rs] as const);
-  const eligible = ready.filter(([, rows]) => {
+  const eligible = await seqFilter(ready, async ([, rows]) => {
     const space = rows[0].space_id;
-    const userId = spaceJobUser(app, space);
-    return userId && can(app, userId, groupOf(rows[0].kind) === "page" ? "wiki.write" : "space.read", space);
+    const userId = await spaceJobUser(app, space);
+    return userId && await can(app, userId, groupOf(rows[0].kind) === "page" ? "wiki.write" : "space.read", space);
   });
   // 轮到页面才比较各空间最高分，同分沿用轮转顺序。
   let next = eligible[0];
@@ -398,12 +398,12 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
 }
 
 /** 新空间有到期的页面提名：先起一次自动规划，由它交收录提纲的提议。一个空间一天最多一次。 */
-function startOutlines(app: App, at: number): Run[] {
-  return [...waitingGroups(app).values()].flatMap((rs) => {
-    const spaceId = rs[0].space_id, userId = spaceJobUser(app, spaceId);
-    if (groupOf(rs[0].kind) !== "page" || !due(rs, at) || pagesWait(app, spaceId) !== "draft" || !userId || !can(app, userId, "wiki.write", spaceId)) return [];
-    if (one(app.db, "select 1 from runs where kind = 'wiki-plan' and space_id = ? and (created_at >= ? or status in ('queued','running'))", spaceId, new Date(at - DAY).toISOString())) return [];
-    return [generateWiki(app, { spaceId, userId, auto: true })];
+async function startOutlines(app: App, at: number): Promise<Run[]> {
+  return seqFlatMap([...(await waitingGroups(app)).values()], async (rs) => {
+    const spaceId = rs[0].space_id, userId = await spaceJobUser(app, spaceId);
+    if (groupOf(rs[0].kind) !== "page" || !due(rs, at) || await pagesWait(app, spaceId) !== "draft" || !userId || !await can(app, userId, "wiki.write", spaceId)) return [];
+    if (await one(app.db, "select 1 from runs where kind = 'wiki-plan' and space_id = ? and (created_at >= ? or status in ('queued','running'))", spaceId, new Date(at - DAY).toISOString())) return [];
+    return [await generateWiki(app, { spaceId, userId, auto: true })];
   });
 }
 
@@ -415,24 +415,24 @@ function startOutlines(app: App, at: number): Run[] {
 export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]> {
   // The patrol calls this from the core; with the wiki module off nothing is checked or written.
   if (!moduleEnabled("wiki")) return [];
-  settleWrites(app);
-  queueLeads(app);
-  const started = [...await scheduleScout(app, at), ...startOutlines(app, at)];
-  if (one(app.db, "select 1 from runs where kind = 'distill' and status in ('queued','running') limit 1")) return started;
+  await settleWrites(app);
+  await queueLeads(app);
+  const started = [...await scheduleScout(app, at), ...await startOutlines(app, at)];
+  if (await one(app.db, "select 1 from runs where kind = 'distill' and status in ('queued','running') limit 1")) return started;
   const since = new Date(at - DAY).toISOString();
-  if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'distill' and created_at >= ?", since)?.n ?? 0) >= limits(app).writing.runsPerDay) return started;
-  const next = nextBatch(app, at);
+  if (((await one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'distill' and created_at >= ?", since))?.n ?? 0) >= limits(app).writing.runsPerDay) return started;
+  const next = await nextBatch(app, at);
   if (!next) return started;
-  const userId = spaceJobUser(app, next.space);
-  if (!userId || await writerBlocked(app, userId) || userId !== spaceJobUser(app, next.space) ||
-      !can(app, userId, "space.read", next.space)) return started;
-  return [...started, startBatch(app, next, userId)];
+  const userId = await spaceJobUser(app, next.space);
+  if (!userId || await writerBlocked(app, userId) || userId !== await spaceJobUser(app, next.space) ||
+      !await can(app, userId, "space.read", next.space)) return started;
+  return [...started, await startBatch(app, next, userId)];
 }
 
-export function startBatch(app: App, next: { space: string; group: string; ids: string[] }, userId: string) {
+export async function startBatch(app: App, next: { space: string; group: string; ids: string[] }, userId: string) {
   const label = next.group === "page" ? "案例和知识页" : next.group === "method" ? "查法" : next.group === "experience" ? "经验" : next.group === "file" ? "工作文件" : "数据口径";
-  const r = createRun(app, { kind: "distill", spaceId: next.space, userId, title: `沉淀${label}（${next.ids.length} 条提名）`, input: { ids: next.ids, group: next.group } });
-  run(app.db, "update distill_nominations set batch_run = ?, updated_at = ? where id in (select value from json_each(?))", r.id, now(), JSON.stringify(next.ids));
+  const r = await createRun(app, { kind: "distill", spaceId: next.space, userId, title: `沉淀${label}（${next.ids.length} 条提名）`, input: { ids: next.ids, group: next.group } });
+  await run(app.db, "update distill_nominations set batch_run = ?, updated_at = ? where id in (select value from json_each(?))", r.id, now(), JSON.stringify(next.ids));
   return r;
 }
 
@@ -441,25 +441,25 @@ export async function runDistill(ctx: RunContext) {
   const app = ctx.app;
   const space = ctx.run.spaceId!;
   const { ids = [], group } = ctx.run.input as { ids?: string[]; group?: string };
-  const pending = rowsOf(app, ids).filter((n) => n.status === "pending");
+  const pending = (await rowsOf(app, ids)).filter((n) => n.status === "pending");
   if (!pending.length) return { quiet: true, summary: "这批提名都已经有结论了" };
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
-  const { userId } = requireSpaceJob(app, ctx.run);
+  const { userId } = await requireSpaceJob(app, ctx.run);
   if (pending.some(n => n.space_id !== space || (n.batch_run && n.batch_run !== ctx.run.id)))
     throw new HttpError(403, "提名已换空间或不属于本批");
-  const readable = (material: NominationRow[]) => {
-    if (requireSpaceJob(app, ctx.run).userId !== userId) throw new HttpError(403, "提名写作账号已变化");
-    if (group === "page") requirePerm(app, userId, "wiki.write", space);
-    const requested = readSpacesFor(app, space, material);
-    const allowed = runReadScope(app, ctx.run.id, requested);
+  const readable = async (material: NominationRow[]) => {
+    if ((await requireSpaceJob(app, ctx.run)).userId !== userId) throw new HttpError(403, "提名写作账号已变化");
+    if (group === "page") await requirePerm(app, userId, "wiki.write", space);
+    const requested = await readSpacesFor(app, space, material);
+    const allowed = await runReadScope(app, ctx.run.id, requested);
     if (allowed.length !== requested.length) throw new HttpError(403, "提名的原始材料已不可读");
     return allowed;
   };
-  const writerScope = runSpaceLimit(app, ctx.run.id);
+  const writerScope = await runSpaceLimit(app, ctx.run.id);
   const changed: NominationRow[] = [];
-  const list = pending.filter(n => {
+  const list = await seqFilter(pending, async n => {
     const refs = json<string[]>(n.refs, []);
-    const kept = readableRefs(app, userId, writerScope, refs);
+    const kept = await readableRefs(app, userId, writerScope, refs);
     const removed = kept.length !== refs.length;
     // 原空间是整条提名的来源，删掉运行引用也不能绕过它。
     if ((n.origin_space && writerScope && !writerScope.includes(n.origin_space)) || (removed && !kept.length)) {
@@ -468,66 +468,66 @@ export async function runDistill(ctx: RunContext) {
     }
     if (removed || n.status === "rejected") {
       n.refs = JSON.stringify(kept);
-      if (removed && n.task_id && n.wrong) n.wrong = taskCorrection(app, n.task_id, new Set(kept), n.wrong);
+      if (removed && n.task_id && n.wrong) n.wrong = await taskCorrection(app, n.task_id, new Set(kept), n.wrong);
       changed.push(n);
     }
     return n.status === "pending";
   });
   const skipped = pending.length - list.length;
-  const readSpaces = readable(list);
+  const readSpaces = await readable(list);
   for (const n of changed)
-    run(app.db, "update distill_nominations set refs = ?, wrong = ?, status = ?, note = ?, updated_at = ? where id = ?", n.refs, n.wrong, n.status, n.note, now(), n.id);
+    await run(app.db, "update distill_nominations set refs = ?, wrong = ?, status = ?, note = ?, updated_at = ? where id = ?", n.refs, n.wrong, n.status, n.note, now(), n.id);
   const on = (e: { type: string }) => ctx.event(e.type, e);
   let summary = "";
   if (list.length && group === "page") {
     list.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
-    const r = await runRole(app, { role: "wiki-planner", stageKey: "distill/plan", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task: pageTask(app, space, list), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: on, addTools: ["settle_nominations", "read_run"], denyTools: NO_METHOD_TOOLS, ...plannerAI(app, ctx.run, userId) });
-    readable(list);
+    const r = await runRole(app, { role: "wiki-planner", stageKey: "distill/plan", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task: await pageTask(app, space, list), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: on, addTools: ["settle_nominations", "read_run"], denyTools: NO_METHOD_TOOLS, ...await plannerAI(app, ctx.run, userId) });
+    await readable(list);
     summary = r.text.trim();
     // Pages the plan names, each written and checked by the usual writing run, with the nominations settled into it.
-    const plan = (json<{ plan?: { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string; who?: string }[] }>(one<{ output: string }>(app.db, "select output from runs where id = ?", ctx.run.id)?.output ?? "{}", {}).plan ?? []);
+    const plan = (json<{ plan?: { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string; who?: string }[] }>((await one<{ output: string }>(app.db, "select output from runs where id = ?", ctx.run.id))?.output ?? "{}", {}).plan ?? []);
     const into = new Map<string, NominationRow[]>();
-    for (const n of rowsOf(app, ids).filter((x) => x.status === "pending" && x.write_run === null && x.note.startsWith("page:"))) {
+    for (const n of (await rowsOf(app, ids)).filter((x) => x.status === "pending" && x.write_run === null && x.note.startsWith("page:"))) {
       const slug = namedPage(n.note);
       into.set(slug, [...(into.get(slug) ?? []), n]);
     }
     const briefs = [...plan, ...[...into].filter(([slug]) => !plan.some((p) => p.slug === slug)).map(([slug, ns]) => briefFor(ns[0], slug))].slice(0, limits(app).writing.pagesPerBatch);
-    const written = new Set(all<{ input: string }>(app.db, "select input from runs where parent_id = ? and space_id=? and user_id=? and kind = 'wiki-write' limit 1000", ctx.run.id, space, userId).map(r => json<{ brief?: { slug?: string } }>(r.input, {}).brief?.slug));
+    const written = new Set((await all<{ input: string }>(app.db, "select input from runs where parent_id = ? and space_id=? and user_id=? and kind = 'wiki-write' limit 1000", ctx.run.id, space, userId)).map(r => json<{ brief?: { slug?: string } }>(r.input, {}).brief?.slug));
     for (const b of briefs) {
       if (written.has(b.slug)) continue;
       const ns = into.get(b.slug) ?? [];
       const material = ns.length ? ns : list;
-      const allowed = readable(material);
-      const w = createRun(app, { kind: "wiki-write", spaceId: space, title: `沉淀：${b.title}`, parentId: ctx.run.id, userId,
-        input: { brief: b, readSpaces: allowed, spaces: allowed, distillEvidence: true, gate: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${material.map((n) => nominationText(app, n)).join("\n")}` } });
-      run(app.db, "update distill_nominations set write_run = ?, updated_at = ? where id in (select value from json_each(?))", w.id, now(), JSON.stringify(ns.map((n) => n.id)));
+      const allowed = await readable(material);
+      const w = await createRun(app, { kind: "wiki-write", spaceId: space, title: `沉淀：${b.title}`, parentId: ctx.run.id, userId,
+        input: { brief: b, readSpaces: allowed, spaces: allowed, distillEvidence: true, gate: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${(await seqMap(material, (n) => nominationText(app, n))).join("\n")}` } });
+      await run(app.db, "update distill_nominations set write_run = ?, updated_at = ? where id in (select value from json_each(?))", w.id, now(), JSON.stringify(ns.map((n) => n.id)));
     }
   } else if (list.length) {
     const method = group === "method";
     const files = group === "data" || group === "file";
-    const task = method ? methodTask(app, space, list) : group === "data" ? dataTask(app, space, list) : group === "file" ? fileTask(app, space, list) : experienceTask(app, space, list);
+    const task = method ? await methodTask(app, space, list) : group === "data" ? await dataTask(app, space, list) : group === "file" ? await fileTask(app, space, list) : await experienceTask(app, space, list);
     const tools = ["settle_nominations", "read_run", ...(method ? METHOD_TOOLS : files ? ["write_file"] : ["remember", "supersede", "recall", "list_memory_folders"])];
     const scope = method ? { investigationTools: [...tools, "search", "read_source"] } : { denyTools: NO_METHOD_TOOLS };
     const r = await runRole(app, { role: "wiki-writer", stageKey: "distill/write", spaceId: space, spaces: [space], alsoRead: readSpaces, readScope: readSpaces, task, runId: ctx.run.id, userId, signal: ctx.signal, onEvent: on, addTools: tools, ...scope });
-    readable(list);
+    await readable(list);
     summary = r.text.trim();
   }
   // What the batch left without a word goes back to wait once more; pages past its share go first in the next.
-  for (const n of rowsOf(app, ids).filter((n) => n.status === "pending" && !n.write_run)) {
+  for (const n of (await rowsOf(app, ids)).filter((n) => n.status === "pending" && !n.write_run)) {
     const later = n.note.startsWith("later:");
-    if (n.note.startsWith("page:")) putOff(app, n.id, namedPage(n.note), n.note.split("\n").slice(1).join("\n"));
-    else if (!later || n.batch_run) goBack(app, n, "写作两次都没有给出结论", later ? n.note : ""); // without a batch it was put off just now
+    if (n.note.startsWith("page:")) await putOff(app, n.id, namedPage(n.note), n.note.split("\n").slice(1).join("\n"));
+    else if (!later || n.batch_run) await goBack(app, n, "写作两次都没有给出结论", later ? n.note : ""); // without a batch it was put off just now
   }
-  const after = rowsOf(app, ids);
+  const after = await rowsOf(app, ids);
   const count = (s: NominationStatus) => after.filter((n) => n.status === s).length;
   if (skipped) summary = [`${skipped} 条因依据读不到没有写。`, summary].filter(Boolean).join("\n");
   return { quiet: true, nominations: ids.length, written: count("written"), merged: count("merged"), rejected: count("rejected"), insufficient: count("insufficient"), writing: after.filter((n) => n.status === "pending" && n.write_run).length, summary: truncate(summary, 1500) };
 }
 
 /** Another batch takes it; the second time it waits for what it cites to change, with why. */
-function goBack(app: App, n: NominationRow, why: string, note: string) {
+async function goBack(app: App, n: NominationRow, why: string, note: string) {
   const tries = n.tries + 1, stop = tries >= MAX_TRIES;
-  run(app.db, "update distill_nominations set write_run = null, batch_run = null, tries = ?, status = ?, note = ?, updated_at = ? where id = ?",
+  await run(app.db, "update distill_nominations set write_run = null, batch_run = null, tries = ?, status = ?, note = ?, updated_at = ? where id = ?",
     tries, stop ? "insufficient" : "pending", stop ? truncate(`${why}，引用的材料有更新时再写`, 300) : note, now(), n.id);
 }
 
@@ -537,7 +537,7 @@ function goBack(app: App, n: NominationRow, why: string, note: string) {
  * and later material take them up. A writer that stopped for lack of material leaves the nomination waiting
  * for that material; a failed run waits for another batch, and one that never got an AI does not count as tried.
  */
-export function settleWriteRun(app: App, r: Run) {
+export async function settleWriteRun(app: App, r: Run) {
   if (!moduleEnabled("wiki")) return;
   const ids = (r.input as { distill?: string[] }).distill;
   if (!ids?.length || (r.status !== "done" && r.status !== "failed" && r.status !== "cancelled")) return;
@@ -546,46 +546,46 @@ export function settleWriteRun(app: App, r: Run) {
   const space = r.spaceId ?? "";
   const saved = r.status === "done" && published === true && page;
   const before = !!(r.input as { existed?: boolean }).existed;
-  tx(app.db, () => {
-    for (const n of rowsOf(app, ids)) {
+  await tx(app.db, async () => {
+    for (const n of await rowsOf(app, ids)) {
       if (n.status !== "pending" || n.write_run !== r.id) continue;
       if (r.status === "done" && stayQuiet) {
-        run(app.db, "update distill_nominations set status = 'insufficient', note = ?, updated_at = ? where id = ?", String(stayQuiet), now(), n.id);
+        await run(app.db, "update distill_nominations set status = 'insufficient', note = ?, updated_at = ? where id = ?", String(stayQuiet), now(), n.id);
       } else if (r.status === "done" && held) {
         // 判了不单独成页，不算没写成。要并进已有页的已经改由那次修改结算（outline/gate.ts）。
-        run(app.db, "update distill_nominations set status = 'rejected', note = ?, updated_at = ? where id = ?", truncate(`没有单独成页：${held.reason}`, 300), now(), n.id);
+        await run(app.db, "update distill_nominations set status = 'rejected', note = ?, updated_at = ? where id = ?", truncate(`没有单独成页：${held.reason}`, 300), now(), n.id);
       } else if (saved) {
-        run(app.db, "update distill_nominations set status = ?, result = ?, written_at = ?, updated_at = ? where id = ?", before ? "merged" : "written", JSON.stringify([`page:${space}/${slug}`]), now(), now(), n.id);
+        await run(app.db, "update distill_nominations set status = ?, result = ?, written_at = ?, updated_at = ? where id = ?", before ? "merged" : "written", JSON.stringify([`page:${space}/${slug}`]), now(), now(), n.id);
       } else if (waitedOutAI(r.error)) {
-        run(app.db, "update distill_nominations set write_run = null where id = ?", n.id);
-        putOff(app, n.id, slug, "上次没等到可用的 AI");
-      } else goBack(app, n, `页面 ${slug} 两次都没有写成`, "");
+        await run(app.db, "update distill_nominations set write_run = null where id = ?", n.id);
+        await putOff(app, n.id, slug, "上次没等到可用的 AI");
+      } else await goBack(app, n, `页面 ${slug} 两次都没有写成`, "");
     }
   });
 }
 
 /** Writing runs that ended while nobody was listening (a restart): settled on the next tick. */
-export function settleWrites(app: App) {
+export async function settleWrites(app: App) {
   // Planned again only when a material the nomination names changed. One that names none stays as it is:
   // any new material in the space would send it round again, and the writer would stop for the same reason.
-  for (const n of all<NominationRow>(app.db, "select * from distill_nominations where status = 'insufficient'")) {
-    const changed = refsIn([...json<string[]>(n.refs, []), n.detail].join("\n")).some(ref => {
-      const source = resolveSourceRef(app, n.space_id, ref.slice(4).split("#")[0]);
-      return source && one(app.db, "select 1 from sources where id = ? and deleted_at is null and updated_at > ?", source.id, n.updated_at);
+  for (const n of await all<NominationRow>(app.db, "select * from distill_nominations where status = 'insufficient'")) {
+    const changed = await seqSome(refsIn([...json<string[]>(n.refs, []), n.detail].join("\n")), async ref => {
+      const source = await resolveSourceRef(app, n.space_id, ref.slice(4).split("#")[0]);
+      return source && await one(app.db, "select 1 from sources where id = ? and deleted_at is null and updated_at > ?", source.id, n.updated_at);
     });
     if (changed)
-      run(app.db, "update distill_nominations set status = 'pending', batch_run = null, write_run = null, tries = 0, updated_at = ? where id = ?", now(), n.id);
+      await run(app.db, "update distill_nominations set status = 'pending', batch_run = null, write_run = null, tries = 0, updated_at = ? where id = ?", now(), n.id);
   }
-  for (const w of all<{ write_run: string }>(app.db, "select distinct write_run from distill_nominations where status = 'pending' and write_run is not null")) {
+  for (const w of await all<{ write_run: string }>(app.db, "select distinct write_run from distill_nominations where status = 'pending' and write_run is not null")) {
     try {
-      const r = getRun(app, w.write_run);
-      if (r.status === "done" || r.status === "failed" || r.status === "cancelled") settleWriteRun(app, r);
+      const r = await getRun(app, w.write_run);
+      if (r.status === "done" || r.status === "failed" || r.status === "cancelled") await settleWriteRun(app, r);
     } catch {
-      run(app.db, "update distill_nominations set write_run = null, batch_run = null where write_run = ?", w.write_run);
+      await run(app.db, "update distill_nominations set write_run = null, batch_run = null where write_run = ?", w.write_run);
     }
   }
   // A batch run that is gone or ended without settling everything: its nominations wait again.
-  run(app.db, `update distill_nominations set batch_run = null where status = 'pending' and write_run is null and batch_run is not null
+  await run(app.db, `update distill_nominations set batch_run = null where status = 'pending' and write_run is null and batch_run is not null
     and not exists(select 1 from runs r where r.id = batch_run and r.status in ('queued','running'))`);
 }
 
@@ -596,32 +596,30 @@ export function settleWrites(app: App) {
  * writes sent back after a correction, and how often what was written got used afterwards — pages read,
  * memories recalled and used, entries cited — plus the backfill's progress.
  */
-export function distillStats(app: App, o: { from: string; to: string; spaces: string[] | null }) {
-  const rows = all<NominationRow>(app.db, "select * from distill_nominations where created_at >= ? and created_at < ?", o.from, o.to).filter((n) => !o.spaces || o.spaces.includes(n.space_id));
+export async function distillStats(app: App, o: { from: string; to: string; spaces: string[] | null }) {
+  const rows = (await all<NominationRow>(app.db, "select * from distill_nominations where created_at >= ? and created_at < ?", o.from, o.to)).filter((n) => !o.spaces || o.spaces.includes(n.space_id));
   const done = rows.filter((n) => n.status === "written" || n.status === "merged");
   const results = done.flatMap((n) => json<string[]>(n.result, []).map((r) => ({ n, r })));
   // We do not track the use of a specific skill edit.
-  const used = results.filter(({ r }) => !r.startsWith("skill:")).map(({ n, r }) => {
+  const used = await seqMap(results.filter(({ r }) => !r.startsWith("skill:")), async ({ n, r }) => {
     const after = n.written_at ?? n.updated_at;
     if (r.startsWith("page:")) {
       const [space, ...slug] = r.slice(5).split("/");
-      return { n, r, uses: one<{ n: number }>(app.db, "select coalesce(sum(n), 0) n from page_reads where space_id = ? and slug = ? and day >= ?", space, slug.join("/"), after.slice(0, 10))?.n ?? 0 };
+      return { n, r, uses: (await one<{ n: number }>(app.db, "select coalesce(sum(n), 0) n from page_reads where space_id = ? and slug = ? and day >= ?", space, slug.join("/"), after.slice(0, 10)))?.n ?? 0 };
     }
-    if (r.startsWith("mem:")) return { n, r, uses: one<{ n: number }>(app.db, "select count(*) n from memory_recalls where memory_id = ? and used = 1 and at >= ?", r.slice(4), after)?.n ?? 0 };
-    return { n, r, uses: one<{ n: number }>(app.db, "select count(*) n from source_cites where source_id = ? and at >= ?", r.slice(4).replace(/#.*$/, ""), after)?.n ?? 0 };
+    if (r.startsWith("mem:")) return { n, r, uses: (await one<{ n: number }>(app.db, "select count(*) n from memory_recalls where memory_id = ? and used = 1 and at >= ?", r.slice(4), after))?.n ?? 0 };
+    return { n, r, uses: (await one<{ n: number }>(app.db, "select count(*) n from source_cites where source_id = ? and at >= ?", r.slice(4).replace(/#.*$/, ""), after))?.n ?? 0 };
   });
   // Earlier writes sent back after a correction, and which of them the review changed: a memory rewritten
   // (superseded) or retracted, a page whose checked rewrite was saved.
-  const rechecks = all<{ target: string; task_id: string; run_id: string | null; at: string }>(app.db, "select target, task_id, run_id, at from distill_rechecks where at >= ? and at < ?", o.from, o.to)
-    .filter((x) => !o.spaces || o.spaces.includes(x.target.startsWith("mem:") ? one<{ space_id: string }>(app.db, "select space_id from memories where id = ?", x.target.slice(4))?.space_id ?? "" : x.target.slice(5).split("/")[0]))
-    .map((x) => {
+  const rechecks = await seqMap(await seqFilter(await all<{ target: string; task_id: string; run_id: string | null; at: string }>(app.db, "select target, task_id, run_id, at from distill_rechecks where at >= ? and at < ?", o.from, o.to), async (x) => !o.spaces || o.spaces.includes(x.target.startsWith("mem:") ? (await one<{ space_id: string }>(app.db, "select space_id from memories where id = ?", x.target.slice(4)))?.space_id ?? "" : x.target.slice(5).split("/")[0])), async (x) => {
       const changed = x.target.startsWith("mem:")
-        ? !!one(app.db, "select 1 from memories where id = ? and reviewed_at >= ? and review_verdict in ('rewrite','retract')", x.target.slice(4), x.at)
-        : !!x.run_id && !!one(app.db, "select 1 from runs where id = ? and status = 'done' and json_extract(output, '$.page') is not null", x.run_id);
-      const pending = x.target.startsWith("mem:") ? !!one(app.db, "select 1 from memories where id = ? and reviewed_at is null", x.target.slice(4)) : !!x.run_id && !!one(app.db, "select 1 from runs where id = ? and status in ('queued','running')", x.run_id);
+        ? !!await one(app.db, "select 1 from memories where id = ? and reviewed_at >= ? and review_verdict in ('rewrite','retract')", x.target.slice(4), x.at)
+        : !!x.run_id && !!await one(app.db, "select 1 from runs where id = ? and status = 'done' and json_extract(output, '$.page') is not null", x.run_id);
+      const pending = x.target.startsWith("mem:") ? !!await one(app.db, "select 1 from memories where id = ? and reviewed_at is null", x.target.slice(4)) : !!x.run_id && !!await one(app.db, "select 1 from runs where id = ? and status in ('queued','running')", x.run_id);
       return { ...x, changed, pending };
     });
-  return { rows, done, used, rechecks, waits: waitReasons(app, rows), backfill: backfillProgress(app) };
+  return { rows, done, used, rechecks, waits: await waitReasons(app, rows), backfill: await backfillProgress(app) };
 }
 
 // ---------------------------------------------------------------- tasks swept before nominating existed
@@ -634,24 +632,24 @@ export const BACKFILL_RUNS_PER_DAY = 6;
  * Tasks the sweep handed in before it could nominate (or whose run ended before it did): newest first,
  * each read once. Only tasks someone actually did something for: a task nobody answered is not material.
  */
-export function backfillPending(app: App, limit = limits(app).backfill.batch) {
-  return all<{ id: string }>(app.db, "select id from reply_tasks where nominated_at is null and rounds > 0 order by last_at desc limit ?", limit).map((r) => r.id);
+export async function backfillPending(app: App, limit = limits(app).backfill.batch) {
+  return (await all<{ id: string }>(app.db, "select id from reply_tasks where nominated_at is null and rounds > 0 order by last_at desc limit ?", limit)).map((r) => r.id);
 }
 
-export function backfillProgress(app: App) {
-  return { ...one<{ all: number; done: number }>(app.db, "select count(*) \"all\", coalesce(sum(nominated_at is not null), 0) done from reply_tasks where rounds > 0")!, started: backlogStarted(app, "tasks") };
+export async function backfillProgress(app: App) {
+  return { ...(await one<{ all: number; done: number }>(app.db, "select count(*) \"all\", coalesce(sum(nominated_at is not null), 0) done from reply_tasks where rounds > 0"))!, started: await backlogStarted(app, "tasks") };
 }
 
 /**
  * When the sweep has no answers waiting: the next backfill run, under the sweep's own judge and hours,
  * a few a day. The caller (`scheduleOutcomeReview`) has checked the judge and that nothing else runs.
  */
-export function backfillRun(app: App, at = Date.now()) {
-  if (!app.config.members.ownerSeesPersonal || !backlogStarted(app, "tasks")) return null;
+export async function backfillRun(app: App, at = Date.now()) {
+  if (!app.config.members.ownerSeesPersonal || !await backlogStarted(app, "tasks")) return null;
   const since = new Date(at - DAY).toISOString();
-  if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'outcome-review' and json_extract(input, '$.nominate') is not null and created_at >= ?", since)?.n ?? 0) >= limits(app).backfill.runsPerDay) return null;
-  const ids = backfillPending(app);
+  if (((await one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'outcome-review' and json_extract(input, '$.nominate') is not null and created_at >= ?", since))?.n ?? 0) >= limits(app).backfill.runsPerDay) return null;
+  const ids = await backfillPending(app);
   if (!ids.length) return null;
-  const { userId, spaceId } = hostAccount(app);
+  const { userId, spaceId } = await hostAccount(app);
   return createRun(app, { kind: "outcome-review", userId, spaceId, title: `回扫提名（补以前的 ${ids.length} 件）`, input: { nominate: ids } });
 }

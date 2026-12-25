@@ -33,10 +33,10 @@ afterEach(async () => { for (const stop of cleanup.splice(0)) await stop(); setD
 const profile = agentProfileSchema.parse({ id: "cloud-p3", transport: "doubao", command: "unused" });
 const environment = { git: "git version 2.40", node: "v22.18.0", npx: "10.9.0", cli: "0.0.2", commands: {} };
 async function fixture() {
-  const f = gitFixture();
+  const f = await gitFixture();
   const { app } = f;
-  updateUser(app, "owner", { email: "owner@example.com" });
-  createUser(app, { id: "other", name: "其他用户", email: "other@example.com" });
+  await updateUser(app, "owner", { email: "owner@example.com" });
+  await createUser(app, { id: "other", name: "其他用户", email: "other@example.com" });
   app.config.agents.profiles = [profile];
   Object.assign(app.config.agents.cloudTools, { enabled: true, backends: [profile.id], credentialIn: "message", privateAddress: true });
   app.config.agents.doubao.project = "";
@@ -49,7 +49,7 @@ async function fixture() {
   cleanup.push(async () => { await closeAllRunGit(app); await server.close(); await setPluginEnabled(app, "sandboxkit", false); closeVault(app.home); app.db.close(); });
   return { ...f, server };
 }
-async function receipts(app: ReturnType<typeof gitFixture>["app"], prompt: string, env = environment, person = "owner") {
+async function receipts(app: Awaited<ReturnType<typeof gitFixture>>["app"], prompt: string, env = environment, person = "owner") {
   const nonce = prompt.match(/challenge\/([\w-]+)/)![1];
   fakeCloudReceipt(app, nonce, "header");
   probeReceipt(app, nonce, "POST", undefined, env);
@@ -90,7 +90,7 @@ it.skipIf(!hasGit).each(["", "missing npx", "missing git", "missing node", "miss
   expect(probe.level, probe.reason).toBe(["missing git", "missing node", "missing cli", "wrong identity"].includes(issue) ? 1 : issue ? 2 : 3);
   expect(probe.git?.ok ?? false).toBe(!issue);
   expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(before);
-  if (!issue) { confirmProbe(f.app, profile.id, probe.id, "owner"); expect(probe.confirmation).toContain("推到 origin 仍由本人确认"); }
+  if (!issue) { await confirmProbe(f.app, profile.id, probe.id, "owner"); expect(probe.confirmation).toContain("推到 origin 仍由本人确认"); }
   if (sent) {
     expect(existsSync(sent.exchange.path)).toBe(false);
     expect(existsSync(sent.exchange.workspace)).toBe(false);
@@ -105,7 +105,7 @@ async function promote(f: Awaited<ReturnType<typeof fixture>>) {
     return { text: "", agent: "test", stopReason: "end_turn" };
   }, "owner");
   expect(result.level, result.reason).toBe(3);
-  confirmProbe(f.app, profile.id, result.id, "owner");
+  await confirmProbe(f.app, profile.id, result.id, "owner");
 }
 const context = (f: Awaited<ReturnType<typeof fixture>>, role = "coder") => ({ app: f.app, actor: "agent" as const, runId: f.id,
   userId: "owner", spaceId: "repo", spaces: ["repo"], writable: role === "coder" ? ["repo"] : [], role, tools: new Set(["read_source", "submit_review"]) });
@@ -153,12 +153,12 @@ it.skipIf(!hasGit)("runs the coder through role selection and fake OpenAPI, then
     expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(f.base);
   });
   const result = await runRole(f.app, { role: "coder", profileId: profile.id, fixedAI: true, spaceId: "repo", spaces: ["repo"], runId: f.id,
-    cwd: f.workspace, worktrees: getRun(f.app, f.id).output.worktrees as never, worktreeAccess: "commit", task: "修改功能并推回", signal: new AbortController().signal });
+    cwd: f.workspace, worktrees: (await getRun(f.app, f.id)).output.worktrees as never, worktreeAccess: "commit", task: "修改功能并推回", signal: new AbortController().signal });
   expect(result.profileId).toBe(profile.id);
   expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(accepted);
-  expect(getRun(f.app, f.id).output.gitExchange).toMatchObject({ status: "closed", import: { status: "imported", commits: 1 } });
+  expect((await getRun(f.app, f.id)).output.gitExchange).toMatchObject({ status: "closed", import: { status: "imported", commits: 1 } });
   expect((await fetch(sent!.url + "/info/refs?service=git-upload-pack", { headers: { authorization: "Bearer " + sent!.ticket } })).status).toBe(401);
-  expect(JSON.stringify(runEvents(f.app, f.id))).not.toContain(sent!.ticket);
+  expect(JSON.stringify(await runEvents(f.app, f.id))).not.toContain(sent!.ticket);
 }, 60000);
 
 it.skipIf(!hasGit).each(["tech-designer", "business-analyst"] as const)("gives the read-only coding role %s a read-only workspace ticket", async role => {
@@ -173,41 +173,41 @@ it.skipIf(!hasGit).each(["tech-designer", "business-analyst"] as const)("gives t
     await expect(sent.command(["push", "origin", "HEAD:feat/task"])).rejects.toThrow();
   });
   const result = await runRole(f.app, { role, profileId: profile.id, fixedAI: true, spaceId: "repo", runId: f.id,
-    cwd: f.workspace, worktrees: getRun(f.app, f.id).output.worktrees as never, worktreeAccess: "read",
+    cwd: f.workspace, worktrees: (await getRun(f.app, f.id)).output.worktrees as never, worktreeAccess: "read",
     preCheck: role === "business-analyst", task: "只读调查并交结果", signal: new AbortController().signal });
   expect(result.profileId).toBe(profile.id);
   expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(f.base);
-  expect(getRun(f.app, f.id).output.gitExchange).toMatchObject({ status: "closed", deferred: false });
+  expect((await getRun(f.app, f.id)).output.gitExchange).toMatchObject({ status: "closed", deferred: false });
 }, 60000);
 
 it.skipIf(!hasGit).each(["req-splitter", "tech-designer"] as const)("runs %s without a workspace or Git ticket", async role => {
   const f = await fixture(); await promote(f);
   f.app.config.agents.fallback = [];
-  run(f.app.db, "update runs set kind=?,output='{}' where id=?", role === "req-splitter" ? "req-split" : "design", f.id);
+  await run(f.app.db, "update runs set kind=?,output='{}' where id=?", role === "req-splitter" ? "req-split" : "design", f.id);
   fakeApi(async prompt => {
     expect(prompt).toContain("OMEM_RUN_TICKET=");
     expect(prompt).not.toContain("git-credential");
     expect(prompt).not.toContain("调用 finish_task 或结束前先把提交推回");
     const ticket = prompt.match(/OMEM_RUN_TICKET='([^']+)'/)![1];
-    expect(() => authorizeCloudGit(f.app, ticket, f.id, false, "repo",
-      { provider: "sandboxkit-login", userId: "owner", expiresAt: Date.now() + 3600000 })).toThrow("本轮凭据不允许 clone / fetch");
+    await expect(() => authorizeCloudGit(f.app, ticket, f.id, false, "repo",
+      { provider: "sandboxkit-login", userId: "owner", expiresAt: Date.now() + 3600000 })).rejects.toThrow("本轮凭据不允许 clone / fetch");
   });
   const result = await runRole(f.app, { role, profileId: profile.id, fixedAI: true, spaceId: "repo", runId: f.id,
     task: "调查材料并交结果", signal: new AbortController().signal });
   expect(result.profileId).toBe(profile.id);
-  expect(getRun(f.app, f.id).output.gitExchange).toBeUndefined();
+  expect((await getRun(f.app, f.id)).output.gitExchange).toBeUndefined();
   expect(existsSync(join(f.app.home, "git-exchange", `${f.id}.git`))).toBe(false);
 }, 60000);
 
 it.skipIf(!hasGit)("does not select the cloud workspace backend for an unbound local directory", async () => {
   const f = await fixture(); await promote(f);
   f.app.config.agents.fallback = [];
-  run(f.app.db, "update runs set kind='design',output='{}' where id=?", f.id);
+  await run(f.app.db, "update runs set kind='design',output='{}' where id=?", f.id);
   const created = fakeApi(async () => { throw new Error("不应启动云端轮次"); });
   await expect(runRole(f.app, { role: "tech-designer", profileId: profile.id, fixedAI: true, spaceId: "repo", runId: f.id,
     cwd: f.workspace, task: "只读调查", signal: new AbortController().signal })).rejects.toThrow("没有可交付这次任务的后端");
   expect(created()).toBe(0);
-  expect(getRun(f.app, f.id).output.gitExchange).toBeUndefined();
+  expect((await getRun(f.app, f.id)).output.gitExchange).toBeUndefined();
 }, 60000);
 
 it.skipIf(!hasGit)("gives an explicitly writable coding role a write ticket", async () => {
@@ -247,11 +247,11 @@ it.skipIf(!hasGit).each(["clean", "dirty", "fork", "switched", "cancelled", "fai
   if (retained) {
     expect(git(f.workspace, ["rev-parse", `refs/heads/omem-cloud/${f.id}`])).toBe(accepted);
     expect(git(f.workspace, ["rev-parse", "HEAD"])).not.toBe(accepted);
-    expect(getRun(f.app, f.id).output.gitExchange).toMatchObject({ status: "closed", import: { status: "retained", ref: `refs/heads/omem-cloud/${f.id}` } });
+    expect((await getRun(f.app, f.id)).output.gitExchange).toMatchObject({ status: "closed", import: { status: "retained", ref: `refs/heads/omem-cloud/${f.id}` } });
   } else expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(accepted);
   expect(existsSync(join(f.app.home, "git-exchange", `${f.id}.git`))).toBe(false);
   expect((await fetch(sent!.url + "/info/refs?service=git-upload-pack", { headers: { authorization: "Bearer " + sent!.ticket } })).status).toBe(401);
-  expect(all(f.app.db, "select key from kv where key>=? and key<?", "cloud-tools:grant:", "cloud-tools:grant;")).toHaveLength(0);
+  expect(await all(f.app.db, "select key from kv where key>=? and key<?", "cloud-tools:grant:", "cloud-tools:grant;")).toHaveLength(0);
 }, 60000);
 
 it.skipIf(!hasGit)("rejects other branches, trailers and temporary files with an L3 ticket", async () => {
@@ -275,7 +275,7 @@ it.skipIf(!hasGit)("rejects other branches, trailers and temporary files with an
 
 it.skipIf(!hasGit)("gives reviewers a read-only Git ticket and accepts their result through the existing tool", async () => {
   const f = await fixture(); await promote(f);
-  setRunOutput(f.app, f.id, { reviewPlan: { checks: ["reviewer"], maxRounds: 3, reasons: [], metrics: {} } });
+  await setRunOutput(f.app, f.id, { reviewPlan: { checks: ["reviewer"], maxRounds: 3, reasons: [], metrics: {} } });
   await cloudTurn(f.app, profile, context(f, "reviewer"), { cwd: f.workspace, runId: f.id, hostSlot: "reviewer", cloudGit: "read", prompt: "评审功能" }, () => {}, async req => {
     expect(req.prompt).toContain("只读票");
     const sent = await cloudClone(f, req.prompt);
@@ -286,28 +286,28 @@ it.skipIf(!hasGit)("gives reviewers a read-only Git ticket and accepts their res
     expect((res as { isError?: boolean }).isError).not.toBe(true);
     return { text: "评审通过", agent: "test", stopReason: "end_turn" };
   });
-  expect(reviewFor(f.app, f.id, 1, "reviewer")?.verdict).toBe("approved");
+  expect((await reviewFor(f.app, f.id, 1, "reviewer"))?.verdict).toBe("approved");
   expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(f.base);
 }, 60000);
 
 it.skipIf(!hasGit)("restores the original grant and exchange, reads the saved reply and keeps its deadline", async () => {
   const f = await fixture(); await promote(f);
   const exchange = await openRunGit(f.app, f.id, { deferred: true });
-  const issued = issueCloudCredential(f.app, profile, context(f), { git: "write", session: "S-held" });
+  const issued = await issueCloudCredential(f.app, profile, context(f), { git: "write", session: "S-held" });
   issued.grant.slot = "coder";
   const sent = await cloudClone(f, `OMEM_RUN_TICKET='${issued.secret}'`);
   const accepted = commit(sent.clone, "重启前的云端提交");
   await sent.command(["push", "origin", "HEAD:feat/task"]);
   const deadline = Date.now() + 60000;
-  setRunOutput(f.app, f.id, { doubaoTurns: { coder: { profileId: profile.id, sessionId: "S-held", queryId: "Q-held", replyId: "A-held", deadline, done: false } } });
-  holdCloudGrants(f.app);
-  expect(JSON.stringify(all(f.app.db, "select key,value from kv where key>=? and key<?", "cloud-tools:grant:", "cloud-tools:grant;"))).not.toContain(issued.secret);
+  await setRunOutput(f.app, f.id, { doubaoTurns: { coder: { profileId: profile.id, sessionId: "S-held", queryId: "Q-held", replyId: "A-held", deadline, done: false } } });
+  await holdCloudGrants(f.app);
+  expect(JSON.stringify(await all(f.app.db, "select key,value from kv where key>=? and key<?", "cloud-tools:grant:", "cloud-tools:grant;"))).not.toContain(issued.secret);
   await closeRunGit(f.app, f.id, true);
   expect(existsSync(exchange.path)).toBe(true);
   expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(f.base);
-  run(f.app.db, "update runs set status='queued' where id=?", f.id);
-  expect(() => authorizeCloudGit(f.app, issued.secret, f.id, false)).toThrow("接回");
-  run(f.app.db, "update runs set status='running' where id=?", f.id);
+  await run(f.app.db, "update runs set status='queued' where id=?", f.id);
+  await expect(() => authorizeCloudGit(f.app, issued.secret, f.id, false)).rejects.toThrow("接回");
+  await run(f.app.db, "update runs set status='running' where id=?", f.id);
   let posts = 0;
   setDoubaoFetchForTests(async (url, init) => {
     const path = String(url);
@@ -325,9 +325,9 @@ it.skipIf(!hasGit)("restores the original grant and exchange, reads the saved re
   expect(result.profileId).toBe(profile.id);
   expect(posts).toBe(0);
   expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(accepted);
-  expect(getRun(f.app, f.id).output.doubaoTurns).toMatchObject({ coder: { deadline, done: true } });
+  expect((await getRun(f.app, f.id)).output.doubaoTurns).toMatchObject({ coder: { deadline, done: true } });
   expect(existsSync(exchange.path)).toBe(false);
-  expect(() => authorizeCloudGit(f.app, issued.secret, f.id, false)).toThrow();
+  await expect(() => authorizeCloudGit(f.app, issued.secret, f.id, false)).rejects.toThrow();
 }, 60000);
 
 it.skipIf(!hasGit)("keeps one exchange until parallel read-only review turns have both ended", async () => {
@@ -361,25 +361,25 @@ it.skipIf(!hasGit)("routes only confirmed L3 single-repository coding and review
   const f = await fixture(); await promote(f);
   expect(doubaoAllowedClasses(profile, 3)).toEqual(expect.arrayContaining(["coding", "review"]));
   expect(doubaoAllowedClasses({ allowClasses: ["chat"] }, 3)).toEqual(["chat"]);
-  expect(backendEligibilityReason(f.app, profile, { userId: "owner", classId: "coding", repositoryCount: 1 })).toBeUndefined();
-  expect(backendEligibilityReason(f.app, { ...profile, allowClasses: ["chat"] }, { userId: "owner", classId: "coding" })).toContain("允许类别");
-  expect(backendEligibilityReason(f.app, profile, { userId: "owner", classId: "review", repositoryCount: 2 })).toContain("多仓库");
+  expect(await backendEligibilityReason(f.app, profile, { userId: "owner", classId: "coding", repositoryCount: 1 })).toBeUndefined();
+  expect(await backendEligibilityReason(f.app, { ...profile, allowClasses: ["chat"] }, { userId: "owner", classId: "coding" })).toContain("允许类别");
+  expect(await backendEligibilityReason(f.app, profile, { userId: "owner", classId: "review", repositoryCount: 2 })).toContain("多仓库");
   const scope = policyScope(f.app, "code", "coder");
   const choose = () => chooseAI(f.app, { userId: "owner", scope, runId: f.id, scene: "tasks", task: "实现功能", who: "coder", current: profile });
   f.app.config.agents.routing.automatic = false;
   f.app.config.agents.default = profile.id;
   expect((await choose())?.order[0]?.id).toBe(profile.id);
   f.app.config.agents.cloudTools.git = false;
-  expect(backendEligibilityReason(f.app, profile, { userId: "owner", classId: "review" })).toContain("cloudTools.git");
+  expect(await backendEligibilityReason(f.app, profile, { userId: "owner", classId: "review" })).toContain("cloudTools.git");
   expect((await choose())?.order[0]?.id).not.toBe(profile.id);
   f.app.config.agents.cloudTools.git = true;
-  const wt = (getRun(f.app, f.id).output.worktrees as { space: string }[])[0];
-  setRunOutput(f.app, f.id, { worktrees: [wt, { ...wt, space: "repo-b" }] });
+  const wt = ((await getRun(f.app, f.id)).output.worktrees as { space: string }[])[0];
+  await setRunOutput(f.app, f.id, { worktrees: [wt, { ...wt, space: "repo-b" }] });
   expect((await choose())?.order[0]?.id).not.toBe(profile.id);
-  setRunOutput(f.app, f.id, { worktrees: [wt] });
-  for (const id of ["a", "b", "c"]) cloudFailure(f.app, profile, "owner", id, "Git 往返失败");
-  expect(cloudLevel(f.app, profile, "owner")).toBe(2);
-  expect(backendEligibilityReason(f.app, profile, { userId: "owner", classId: "coding" })).toContain("L3");
+  await setRunOutput(f.app, f.id, { worktrees: [wt] });
+  for (const id of ["a", "b", "c"]) await cloudFailure(f.app, profile, "owner", id, "Git 往返失败");
+  expect(await cloudLevel(f.app, profile, "owner")).toBe(2);
+  expect(await backendEligibilityReason(f.app, profile, { userId: "owner", classId: "coding" })).toContain("L3");
   expect((await choose())?.order[0]?.id).not.toBe(profile.id);
 }, 60000);
 
@@ -389,16 +389,16 @@ it.skipIf(!hasGit)("uses different model families when coder and reviewer share 
   f.app.config.agents.default = profile.id;
   f.app.config.agents.roles.reviewer = profile.id;
   f.app.config.review.rotation = [{ profile: profile.id, model: "claude-test" }];
-  run(f.app.db, "update runs set ai=? where id=?", JSON.stringify({ profile: profile.id, model: "gpt-6.1-sol" }), f.id);
-  expect(crossFamilyExecution(f.app, f.id, { role: "reviewer" })).toMatchObject({ profile: profile.id, model: "claude-test", reason: "和编码不是同一家模型" });
+  await run(f.app.db, "update runs set ai=? where id=?", JSON.stringify({ profile: profile.id, model: "gpt-6.1-sol" }), f.id);
+  expect(await crossFamilyExecution(f.app, f.id, { role: "reviewer" })).toMatchObject({ profile: profile.id, model: "claude-test", reason: "和编码不是同一家模型" });
 }, 60000);
 
 it.skipIf(!hasGit)("imports pushed task commits before hand-in and labels cloud test reports as reference", async () => {
   const f = await fixture(); await promote(f);
-  run(f.app.db, "update runs set input=? where id=?", JSON.stringify({ ...getRun(f.app, f.id).input, taskMode: true }), f.id);
-  addTask(f.app, f.id, { title: "修改功能", kind: "build", origin: {} }, "coder");
-  const task = listTasks(f.app, f.id)[0];
-  updateTask(f.app, f.id, task.seq, { state: "coding", coderRun: f.id });
+  await run(f.app.db, "update runs set input=? where id=?", JSON.stringify({ ...(await getRun(f.app, f.id)).input, taskMode: true }), f.id);
+  await addTask(f.app, f.id, { title: "修改功能", kind: "build", origin: {} }, "coder");
+  const task = (await listTasks(f.app, f.id))[0];
+  await updateTask(f.app, f.id, task.seq, { state: "coding", coderRun: f.id });
   await cloudTurn(f.app, profile, { ...context(f), tools: new Set(["finish_task", "report_tests"]) },
     { cwd: f.workspace, runId: f.id, hostSlot: "coder", cloudGit: "write", prompt: "实现功能" }, () => {}, async req => {
       const sent = await cloudClone(f, req.prompt);
@@ -408,12 +408,12 @@ it.skipIf(!hasGit)("imports pushed task commits before hand-in and labels cloud 
       const result = await cloudRequest(f.app, sent.ticket, "header", "omem_call", { tool: "finish_task", args: { task: task.seq, summary: "已实现" } }, identity);
       expect(result, JSON.stringify(result)).not.toHaveProperty("isError", true);
       expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(accepted);
-      expect(listTasks(f.app, f.id)[0].commits.repo).toHaveLength(1);
+      expect((await listTasks(f.app, f.id))[0].commits.repo).toHaveLength(1);
       await cloudRequest(f.app, sent.ticket, "header", "report_tests", { tests: [{ name: "沙箱检查", status: "passed" }] }, identity);
-      expect(all<{ note: string; created_by: string }>(f.app.db, "select note,created_by from req_tests where run_id=?", f.id)[0]).toMatchObject({ note: expect.stringContaining("云端自报，仅供参考"), created_by: "cloud:coder" });
+      expect((await all<{ note: string; created_by: string }>(f.app.db, "select note,created_by from req_tests where run_id=?", f.id))[0]).toMatchObject({ note: expect.stringContaining("云端自报，仅供参考"), created_by: "cloud:coder" });
       return { text: "完成", agent: "test", stopReason: "end_turn" };
     });
-  expect(getRun(f.app, f.id).output.gitExchange).toMatchObject({ import: { status: "imported", commits: 1 } });
+  expect((await getRun(f.app, f.id)).output.gitExchange).toMatchObject({ import: { status: "imported", commits: 1 } });
 }, 60000);
 
 it.skipIf(!hasGit)("exports the reviewed tip from a staged branch-review workspace", async () => {
@@ -421,7 +421,7 @@ it.skipIf(!hasGit)("exports the reviewed tip from a staged branch-review workspa
   const tip = commit(f.workspace, "要评审的改动");
   git(f.workspace, ["checkout", "--detach", tip]);
   git(f.workspace, ["reset", "--soft", f.base]);
-  setRunOutput(f.app, f.id, { worktrees: [{ space: "repo", path: f.workspace, branch: "", ref: "feat/review", tip, base: f.base }] });
+  await setRunOutput(f.app, f.id, { worktrees: [{ space: "repo", path: f.workspace, branch: "", ref: "feat/review", tip, base: f.base }] });
   await cloudTurn(f.app, profile, context(f, "reviewer"), { cwd: f.workspace, runId: f.id, cloudGit: "read", prompt: "评审分支" }, () => {}, async req => {
     const sent = await cloudClone(f, req.prompt);
     expect(git(sent.clone, ["rev-parse", "HEAD"])).toBe(tip);
@@ -435,24 +435,24 @@ it.skipIf(!hasGit)("exports the reviewed tip from a staged branch-review workspa
 it.skipIf(!hasGit).each(["cancelled", "failed"])("revokes held grants and imports then deletes the exchange before resuming a %s run", async status => {
   const f = await fixture(); await promote(f);
   const exchange = await openRunGit(f.app, f.id, { deferred: true });
-  const issued = issueCloudCredential(f.app, profile, context(f), { git: "write" });
+  const issued = await issueCloudCredential(f.app, profile, context(f), { git: "write" });
   issued.grant.slot = "coder";
   const sent = await cloudClone(f, `OMEM_RUN_TICKET='${issued.secret}'`);
   const accepted = commit(sent.clone, "云端已推回的提交");
   await sent.command(["push", "origin", "HEAD:feat/task"]);
-  holdCloudGrants(f.app);
+  await holdCloudGrants(f.app);
   await f.server.close();
-  run(f.app.db, "update runs set status='queued' where id=?", f.id);
+  await run(f.app.db, "update runs set status='queued' where id=?", f.id);
   const reopened = App.open(f.app.home);
   Object.assign(reopened.config, f.app.config);
   const server = await startServer(reopened, { host: "127.0.0.1", port: Number(new URL(f.app.baseUrl).port), quiet: true, secure: false });
   cleanup.push(async () => { await closeAllRunGit(reopened); await server.close(); reopened.db.close(); });
   stopRun(reopened, f.id, status === "failed" ? "指定失败" : undefined);
   await closeRunGit(reopened, f.id);
-  expect(getRun(reopened, f.id).status).toBe(status);
+  expect((await getRun(reopened, f.id)).status).toBe(status);
   expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(accepted);
   expect(existsSync(exchange.path)).toBe(false);
-  expect(all(reopened.db, "select key from kv where key>=? and key<?", "cloud-tools:grant:", "cloud-tools:grant;")).toHaveLength(0);
+  expect(await all(reopened.db, "select key from kv where key>=? and key<?", "cloud-tools:grant:", "cloud-tools:grant;")).toHaveLength(0);
   const res = await fetch(sent.url + "/info/refs?service=git-upload-pack", { headers: { authorization: "Bearer " + issued.secret } });
   expect(res.status).toBe(401);
 }, 60000);
@@ -471,7 +471,7 @@ it.skipIf(!hasGit)("probes L3 through two fake OpenAPI sessions and host Git cal
 
 it.skipIf(!hasGit)("reads an older reply without issuing tools after L3 was enabled", async () => {
   const f = await fixture(); await promote(f);
-  setRunOutput(f.app, f.id, { doubaoTurns: { assistant: {
+  await setRunOutput(f.app, f.id, { doubaoTurns: { assistant: {
     profileId: profile.id, sessionId: "S-old", queryId: "Q-old", replyId: "A-old", done: false,
   } } });
   f.app.baseUrl = "";
@@ -485,6 +485,6 @@ it.skipIf(!hasGit)("reads an older reply without issuing tools after L3 was enab
   const result = await runRole(f.app, { role: "assistant", runId: f.id, spaceId: "repo", task: "", persistSession: true });
   expect(result.text).toBe("原回复完成");
   expect(reads).toHaveLength(1);
-  expect(getRun(f.app, f.id).output.cloudGrants).toBeUndefined();
+  expect((await getRun(f.app, f.id)).output.cloudGrants).toBeUndefined();
   expect(existsSync(join(f.app.home, "git-exchange", `${f.id}.git`))).toBe(false);
 }, 60000);

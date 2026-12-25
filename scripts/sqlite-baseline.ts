@@ -5,7 +5,7 @@ import { openDb, SCHEMA_VERSION, sqliteAll } from "../src/core/db.ts";
 const db = openDb(":memory:", { through: SCHEMA_VERSION });
 try {
   // Keep creation order within a group, including triggers on the same table and competing indexes.
-  const objects = sqliteAll<{ sql: string }>(db, `
+  const objects = await sqliteAll<{ sql: string }>(db, `
     select sql from sqlite_schema
     where name not like 'sqlite_%'
       and name not in (select name from pragma_table_list where schema='main' and type='shadow')

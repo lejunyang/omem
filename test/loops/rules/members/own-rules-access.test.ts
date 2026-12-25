@@ -15,12 +15,12 @@ import { getRule, listRules, ruleById, saveRule } from "../../../../src/loops/ru
 import { grant, GROUP, ownRulesApp } from "./own-fixture.ts";
 
 /** 自己的规则能做什么、谁看得到：接口和助手工具走同一道检查。 */
-const open: { f: ReturnType<typeof ownRulesApp>; close?: () => Promise<unknown> }[] = [];
-const setup = () => { const f = ownRulesApp(); open.push({ f }); return f; };
+const open: { f: Awaited<ReturnType<typeof ownRulesApp>>; close?: () => Promise<unknown> }[] = [];
+const setup = async () => { const f = await ownRulesApp(); open.push({ f }); return f; };
 async function served() {
-  const f = setup(), { app } = f, server = await startServer(app, { port: 0, quiet: true });
+  const f = await setup(), { app } = f, server = await startServer(app, { port: 0, quiet: true });
   open.at(-1)!.close = () => server.close();
-  const tokens = { lin: createApiToken(app, "lin", "t"), zhao: createApiToken(app, "zhao", "t") };
+  const tokens = { lin: await createApiToken(app, "lin", "t"), zhao: await createApiToken(app, "zhao", "t") };
   const as = (who: "lin" | "zhao" | null, method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: unknown) =>
     server.inject({ method, url, ...(payload ? { payload: payload as object } : {}), headers: who ? { authorization: `Bearer ${tokens[who]}` } : {} });
   const tool = (userId: string, args: Record<string, unknown>, runId: string | null = null) =>
@@ -45,7 +45,7 @@ it("每一种不许的触发和动作，接口和工具都拒绝，什么都没�
   const { app, as, tool } = await served();
   const { saveContext } = await import("../../../../src/loops/intake/listen.ts");
   const at = new Date().toISOString();
-  const zhaos = saveContext(app, { kind: "place", userId: "zhao", name: "小赵的关注", chats: [GROUP], brief: { handle: [], skip: [], valid: "", at, confirmedAt: at }, knobs: {} } as never).id;
+  const zhaos = (await saveContext(app, { kind: "place", userId: "zhao", name: "小赵的关注", chats: [GROUP], brief: { handle: [], skip: [], valid: "", at, confirmedAt: at }, knobs: {} } as never)).id;
   const bad: [string, Record<string, unknown>][] = [
     ["会议触发", { ...base, trigger: { event: "meeting" }, conditions: null }],
     ["第一次看到的群", { ...base, trigger: { event: "chat-new" }, conditions: { field: "chat.name", op: "contains", value: "值班" } }],
@@ -96,20 +96,20 @@ it("每一种不许的触发和动作，接口和工具都拒绝，什么都没�
     const test = await as("lin", "POST", "/api/rules/personal/test", { rule });
     expect(test.statusCode, what).toBeGreaterThanOrEqual(400);
   }
-  expect(all(app.db, "select id from rules where user_id is not null")).toEqual([]);
+  expect(await all(app.db, "select id from rules where user_id is not null")).toEqual([]);
 });
 
 it("能做的都存得下，不用主人确认；改和删只能动自己的，每次都留审计，不写内容", async () => {
   const { app, as, tool } = await served();
   const { saveContext } = await import("../../../../src/loops/intake/listen.ts");
   const at = new Date().toISOString();
-  const own = saveContext(app, { kind: "place", userId: "lin", name: "我的关注", chats: [GROUP], brief: { handle: [], skip: [], valid: "", at, confirmedAt: at }, knobs: {} } as never).id;
+  const own = (await saveContext(app, { kind: "place", userId: "lin", name: "我的关注", chats: [GROUP], brief: { handle: [], skip: [], valid: "", at, confirmedAt: at }, knobs: {} } as never)).id;
   const made = await as("lin", "POST", "/api/rules/personal", { ...base, actions: [
     { type: "check", question: "是不是在问口径" }, { type: "agent", spec: "assistant", task: "查一下", reply: "draft", space: "team" }, { type: "context", context: own }, { type: "delay", minutes: 5 }, { type: "notify" }] });
   expect(made.statusCode, made.body).toBe(200);
   const id = made.json().id as string;
   expect(made.json()).toMatchObject({ enabled: true, userId: "lin" });
-  expect(all(app.db, "select id from asks")).toEqual([]);
+  expect(await all(app.db, "select id from asks")).toEqual([]);
 
   expect((await as("zhao", "GET", "/api/rules/personal")).json().rules).toEqual([]);
   expect((await as("zhao", "PUT", `/api/rules/personal/${id}`, base)).statusCode).toBe(404);
@@ -117,11 +117,11 @@ it("能做的都存得下，不用主人确认；改和删只能动自己的，�
   expect((await tool("zhao", { action: "delete", id })).isError).toBe(true);
   expect((await tool("zhao", { action: "update", id, enabled: false })).isError).toBe(true);
   // 共享规则的 id 走不进来，个人的也不出现在共享规则里。
-  const shared = saveRule(app, base as never, "user", "owner").id;
+  const shared = (await saveRule(app, base as never, "user", "owner")).id;
   expect((await as("lin", "PUT", `/api/rules/personal/${shared}`, base)).statusCode).toBe(404);
   expect((await as("lin", "DELETE", `/api/rules/personal/${shared}`)).statusCode).toBe(404);
-  expect(listRules(app).map((r) => r.id)).toEqual([shared]);
-  expect(() => getRule(app, id)).toThrow();
+  expect((await listRules(app)).map((r) => r.id)).toEqual([shared]);
+  await expect(() => getRule(app, id)).rejects.toThrow();
   for (const url of [`/api/rules/${id}`, `/api/rules/${id}/permissions`]) expect((await as(null, "GET", url)).statusCode).toBe(404);
   expect((await as(null, "DELETE", `/api/rules/${id}`)).statusCode).toBe(404);
   expect((await as(null, "PUT", `/api/rules/${id}`, base)).statusCode).toBe(404);
@@ -129,15 +129,15 @@ it("能做的都存得下，不用主人确认；改和删只能动自己的，�
 
   expect((await as("lin", "PUT", `/api/rules/personal/${id}`, { ...base, name: "只通知" })).json()).toMatchObject({ id, name: "只通知" });
   expect((await as("lin", "DELETE", `/api/rules/personal/${id}`)).statusCode).toBe(200);
-  expect(ruleById(app, id)).toBeNull();
-  const kept = all<{ actor: string; action: string; target: string; detail: string }>(app.db, "select actor, action, target, detail from audit_events where action like 'rule.own.%' order by id");
+  expect(await ruleById(app, id)).toBeNull();
+  const kept = await all<{ actor: string; action: string; target: string; detail: string }>(app.db, "select actor, action, target, detail from audit_events where action like 'rule.own.%' order by id");
   expect(kept.map((a) => [a.actor, a.action, a.target])).toEqual([["lin", "rule.own.create", id], ["lin", "rule.own.update", id], ["lin", "rule.own.delete", id]]);
   expect(kept.map((a) => a.detail).join()).not.toMatch(/退款|口径|只通知/);
 });
 
 it("只有第一档：通知规则能建，带助手、关注、模型判断的被拒，也不能用一句话写", async () => {
   const { app, as, tool } = await served();
-  grant(app, "lin", "rules.own.ai", null);
+  await grant(app, "lin", "rules.own.ai", null);
   expect((await as("lin", "POST", "/api/rules/personal", base)).statusCode).toBe(200);
   for (const rule of [agent(), { ...base, judge: "ai" }, { ...base, judge: "code+ai" }, { ...base, actions: [{ type: "check", question: "是吗" }, { type: "notify" }] }]) {
     const r = await as("lin", "POST", "/api/rules/personal", rule);
@@ -150,7 +150,7 @@ it("只有第一档：通知规则能建，带助手、关注、模型判断的�
   expect((await tool("lin", { action: "create", description: "有人说退款告诉我" })).isError).toBe(true);
   expect(ask).not.toHaveBeenCalled();
   // 单给第二档没有用。
-  grant(app, "zhao", "rules.own", null);
+  await grant(app, "zhao", "rules.own", null);
   expect((await as("zhao", "GET", "/api/rules/personal")).statusCode).toBe(403);
   expect((await as("zhao", "POST", "/api/rules/personal", base)).statusCode).toBe(403);
   expect((await as("zhao", "POST", "/api/rules/personal/draft", { description: "有人说退款告诉我" })).statusCode).toBe(403);
@@ -158,35 +158,35 @@ it("只有第一档：通知规则能建，带助手、关注、模型判断的�
 
 it("一句话写规则：只给模型看他能用的，写出来的照存规则那样检查", async () => {
   const { app, as, tool } = await served();
-  saveRule(app, { ...base, name: "主人的规则" } as never, "user", "owner");
+  await saveRule(app, { ...base, name: "主人的规则" } as never, "user", "owner");
   const reply = (rule: object) => JSON.stringify({ name: "退款", ...rule });
   const ask = vi.spyOn(oneshot, "askModel").mockResolvedValue(reply({ trigger: { event: "message" }, conditions: base.conditions, judge: "code", actions: [{ type: "notify" }] }));
   const drafted = await as("lin", "POST", "/api/rules/personal/draft", { description: "有人说退款告诉我" });
   expect(drafted.json()).toMatchObject({ rule: { description: "有人说退款告诉我", actions: [{ type: "notify" }] } });
   expect(ask.mock.calls[0][2]).toMatchObject({ userId: "lin", memberRouting: true });
   expect(ask.mock.calls[0][1]).not.toMatch(/主人的规则|chat\.bots|meeting-bot|"type":"script"|invite-bot/);
-  expect(all(app.db, "select 1 from rules where user_id = 'lin'")).toEqual([]);
+  expect(await all(app.db, "select 1 from rules where user_id = 'lin'")).toEqual([]);
   const made = await tool("lin", { action: "create", description: "有人说退款告诉我" });
   expect(made.isError, made.text).toBe(false);
-  expect(ownRules(app, "lin").rules).toMatchObject([{ enabled: true, description: "有人说退款告诉我" }]);
+  expect((await ownRules(app, "lin")).rules).toMatchObject([{ enabled: true, description: "有人说退款告诉我" }]);
   ask.mockResolvedValue(reply({ trigger: { event: "message" }, conditions: base.conditions, judge: "code", actions: [{ type: "invite-bot" }] }));
   expect((await as("lin", "POST", "/api/rules/personal/draft", { description: "拉机器人" })).json().error).toContain("用不了");
 });
 
 it("助手只能在他自己的对话里替他改规则，后台运行里读到的话改不了", async () => {
   const { app, tool } = await served();
-  const background = createRun(app, { kind: "agent", userId: "lin", spaceId: "team", title: "后台", input: {} }).id;
-  const talking = createRun(app, { kind: "ask", userId: "lin", spaceId: "team", title: "对话", input: {} }).id;
+  const background = (await createRun(app, { kind: "agent", userId: "lin", spaceId: "team", title: "后台", input: {} })).id;
+  const talking = (await createRun(app, { kind: "ask", userId: "lin", spaceId: "team", title: "对话", input: {} })).id;
   expect((await tool("lin", { action: "create", rule: base }, background)).text).toContain("只能在他自己的对话里");
   const made = await tool("lin", { action: "create", rule: base }, talking);
   expect(made.isError, made.text).toBe(false);
   const id = JSON.parse(made.text).id as string;
   expect((await tool("lin", { action: "update", id, enabled: false }, talking)).isError).toBe(false);
-  expect(ownRules(app, "lin").rules[0]).toMatchObject({ enabled: false, name: "退款", conditions: base.conditions });
+  expect((await ownRules(app, "lin")).rules[0]).toMatchObject({ enabled: false, name: "退款", conditions: base.conditions });
   const tried = await tool("lin", { action: "try", id }, talking);
   expect(tried.isError, tried.text).toBe(false);
   expect((await tool("lin", { action: "delete", id }, talking)).isError).toBe(false);
-  expect(ownRules(app, "lin").rules).toEqual([]);
+  expect((await ownRules(app, "lin")).rules).toEqual([]);
 });
 
 it("每人最多 32 条；收回权限以后仍看得到、删得掉，改不了", async () => {
@@ -196,7 +196,7 @@ it("每人最多 32 条；收回权限以后仍看得到、删得掉，改不了
   expect(over.statusCode).toBe(400);
   expect(over.body).toContain("32");
   expect((await as("zhao", "POST", "/api/rules/personal", base)).statusCode).toBe(200);
-  grant(app, "lin", "rules.own", null);
+  await grant(app, "lin", "rules.own", null);
   const list = (await as("lin", "GET", "/api/rules/personal")).json();
   expect(list).toMatchObject({ edit: false, max: 32 });
   expect(list.rules).toHaveLength(32);
@@ -219,29 +219,29 @@ it("主人只看得到每个人几条、近 7 天触发几次、起了几次 AI�
 });
 
 it("升级前的“我的运行提醒”搬过来照常：同样的运行提醒，不推送，不请模型；旧数据不留", async () => {
-  const { app, notices } = setup();
+  const { app, notices } = await setup();
   const ask = vi.spyOn(oneshot, "askModel");
-  grant(app, "lin", "rules.own.ai", null);
-  run(app.db, "delete from rules where user_id is not null");
-  run(app.db, "insert into kv(key, value) values('personal_run_rules:lin', ?)", JSON.stringify({ seen: ["r1"], rules: [
+  await grant(app, "lin", "rules.own.ai", null);
+  await run(app.db, "delete from rules where user_id is not null");
+  await run(app.db, "insert into kv(key, value) values('personal_run_rules:lin', ?)", JSON.stringify({ seen: ["r1"], rules: [
     { id: "pr1", name: "编码失败", event: "run.failed", kinds: ["code"], enabled: true, lastAt: 1 }, { id: "pr2", name: "都告诉我", event: "run.done", kinds: [], enabled: false }] }));
   app.db.exec(v325[0].slice(v325[0].indexOf("insert into rules")));
-  expect(all(app.db, "select key from kv where key like 'personal_run_rules:%'")).toEqual([]);
-  const rules = ownRules(app, "lin").rules;
+  expect(await all(app.db, "select key from kv where key like 'personal_run_rules:%'")).toEqual([]);
+  const rules = (await ownRules(app, "lin")).rules;
   expect(rules.map((r) => [r.id, r.name, r.enabled, r.stopped])).toEqual([["pr1", "编码失败", true, null], ["pr2", "都告诉我", false, null]]);
 
   attachOmemEvents(app);
-  const ended = (kind: "code" | "ask", status: string, userId = "lin") => {
-    const r = createRun(app, { kind, userId, title: "运行", input: {} });
-    run(app.db, "update runs set status = ? where id = ?", status, r.id);
-    app.emit({ type: "run", runId: r.id, status });
+  const ended = async (kind: "code" | "ask", status: string, userId = "lin") => {
+    const r = await createRun(app, { kind, userId, title: "运行", input: {} });
+    await run(app.db, "update runs set status = ? where id = ?", status, r.id);
+    await app.emit({ type: "run", runId: r.id, status });
   };
-  ended("code", "failed", "zhao"); ended("ask", "failed"); ended("code", "done"); ended("code", "failed");
-  await vi.waitFor(async () => { await ownRulesDone(app); expect(notices("lin")).toHaveLength(1); });
-  expect(notices("lin")[0]).toMatchObject({ title: "规则「编码失败」", urgency: "silent" });
+  await ended("code", "failed", "zhao"); await ended("ask", "failed"); await ended("code", "done"); await ended("code", "failed");
+  await vi.waitFor(async () => { await ownRulesDone(app); expect(await notices("lin")).toHaveLength(1); });
+  expect((await notices("lin"))[0]).toMatchObject({ title: "规则「编码失败」", urgency: "silent" });
   // 页面上原样存一次也行。
   await saveOwnRule(app, "lin", "pr1", rules[0], "user");
-  deleteOwnRule(app, "lin", "pr1");
+  await deleteOwnRule(app, "lin", "pr1");
   expect(ask).not.toHaveBeenCalled();
-  expect(one(app.db, "select 1 from runs where kind = 'agent'")).toBeUndefined();
+  expect(await one(app.db, "select 1 from runs where kind = 'agent'")).toBeUndefined();
 });

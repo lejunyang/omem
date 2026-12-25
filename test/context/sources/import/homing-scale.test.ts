@@ -14,16 +14,16 @@ import { sqliteOnly, testApp } from "../../../helpers.ts";
  * 20 000 citations, 60 000 messages. The check must leave the event loop free (no synchronous step
  * longer than a few hundred milliseconds) and finish in reasonable time.
  */
-const app = testApp();
+const app = await testApp();
 afterAll(() => app.db.close());
 const N = { personal: 3000, other: 12000, items: 3000, memories: 3000, pages: 1000, cites: 20000, messages: 60000, kbs: 20, folders: 300 };
 const spaces = Array.from({ length: 10 }, (_, i) => `biz-${i}`);
-for (const s of spaces) createSpace(app, { id: s, name: `业务 ${s}`, kind: "project" });
-createUser(app, { id: "colleague", name: "小王" });
-addMember(app, spaces[0], "colleague", "reader");
+for (const s of spaces) await createSpace(app, { id: s, name: `业务 ${s}`, kind: "project" });
+await createUser(app, { id: "colleague", name: "小王" });
+await addMember(app, spaces[0], "colleague", "reader");
 
 const at = now();
-tx(app.db, () => {
+await tx(app.db, () => {
   const src = app.db.prepare("insert into sources(id,space_id,kind,uri,title,hash,text,meta,captured_at,updated_at) values(?,?,?,?,?,?,?,?,?,?)");
   const route = app.db.prepare("insert into source_routes(source_id,origin_space,mode,reason,decision_hash,pending) values(?,?,?,?,?,0)");
   const meta = (i: number) => JSON.stringify({ wikiSpaceId: `kb${i % N.kbs}`, wikiParentNodeToken: `P${i % N.folders}`, wikiSpaceName: `知识库 ${i % N.kbs}`, wikiPath: `目录 ${i % N.folders}` });
@@ -71,14 +71,14 @@ it("a sweep over a large library keeps every synchronous step short and finishes
   await new Promise((r) => setTimeout(r, 20));
   const evStart = performance.now();
   // One archive run: evidence for its batch of 40.
-  archiveEvidenceFor(app, Array.from({ length: 40 }, (_, i) => `p${i * 50}`), { userId: "owner", scope: null });
+  await archiveEvidenceFor(app, Array.from({ length: 40 }, (_, i) => `p${i * 50}`), { userId: "owner", scope: null });
   const evidenceMs = performance.now() - evStart;
   await new Promise((r) => setTimeout(r, 20));
   const reachStart = performance.now();
   const reach = await citationReach(app, spaces[0], "owner");
   const reachMs = performance.now() - reachStart;
   const overviewStart = performance.now();
-  homingOverview(app);
+  await homingOverview(app);
   const overviewMs = performance.now() - overviewStart;
   await new Promise((r) => setTimeout(r, 20));
   clearInterval(timer);

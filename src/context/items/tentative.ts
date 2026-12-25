@@ -15,16 +15,16 @@ import { getItem, isClosed, upsertItem } from "./store.ts";
  */
 const KEY = (id: string) => `line_tentative:${id}`;
 
-export const isTentative = (app: App, id: string) => !!one(app.db, "select 1 from kv where key = ?", KEY(id));
-export const markTentative = (app: App, id: string) =>
-  void run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY(id), now());
+export const isTentative = async (app: App, id: string) => !!await one(app.db, "select 1 from kv where key = ?", KEY(id));
+export const markTentative = async (app: App, id: string) =>
+  void await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY(id), now());
 /** True when it was one. */
-export const clearTentative = (app: App, id: string) => run(app.db, "delete from kv where key = ?", KEY(id)).changes > 0;
+export const clearTentative = async (app: App, id: string) => (await run(app.db, "delete from kv where key = ?", KEY(id))).changes > 0;
 
 /** The ids among these that are the assistant's own lines. */
-export function tentativeAmong(app: App, ids: string[]): Set<string> {
+export async function tentativeAmong(app: App, ids: string[]): Promise<Set<string>> {
   if (!ids.length) return new Set();
-  return new Set(all<{ key: string }>(app.db, "select key from kv where key in (select 'line_tentative:' || value from json_each(?))", JSON.stringify(ids)).map((r) => r.key.slice("line_tentative:".length)));
+  return new Set((await all<{ key: string }>(app.db, "select key from kv where key in (select 'line_tentative:' || value from json_each(?))", JSON.stringify(ids))).map((r) => r.key.slice("line_tentative:".length)));
 }
 
 /**
@@ -32,12 +32,12 @@ export function tentativeAmong(app: App, ids: string[]): Set<string> {
  * moving, something under it still open): it lets go of it without asking. The items under it stand on
  * their own again, nothing of theirs is closed.
  */
-export function releaseLine(app: App, id: string) {
-  const line = getItem(app, id);
-  if (line.kind !== "line" || !isTentative(app, id) || isClosed(line.status)) return false;
-  const kids = all<{ id: string }>(app.db, "select id from items where parent_id = ?", id);
-  for (const k of kids) setParent(app, k.id, null, "agent");
-  upsertItem(app, id, { status: "cancelled", note: `我自己归的这条线很久没有动静，解散了；下面 ${kids.length} 件事项各自留着。要的话在工作页“已结束”里恢复。` }, "agent");
-  clearTentative(app, id);
+export async function releaseLine(app: App, id: string) {
+  const line = await getItem(app, id);
+  if (line.kind !== "line" || !await isTentative(app, id) || isClosed(line.status)) return false;
+  const kids = await all<{ id: string }>(app.db, "select id from items where parent_id = ?", id);
+  for (const k of kids) await setParent(app, k.id, null, "agent");
+  await upsertItem(app, id, { status: "cancelled", note: `我自己归的这条线很久没有动静，解散了；下面 ${kids.length} 件事项各自留着。要的话在工作页“已结束”里恢复。` }, "agent");
+  await clearTentative(app, id);
   return true;
 }

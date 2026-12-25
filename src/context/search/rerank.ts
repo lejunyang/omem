@@ -133,12 +133,12 @@ export async function rerankScores(app: App, query: string, candidates: RerankCa
   let error: string | null = null;
   try {
     if (selected === "api") {
-      if (candidates.every(pluginHitFilter(app, candidates, userId, shared)))
+      if (candidates.every(await pluginHitFilter(app, candidates, userId, shared)))
         scores = await apiScores(app, cfg, query, passages, budget);
     } else {
       const entry = selected.startsWith("plugin:") ? rerankers.get(selected.slice(7)) : undefined;
       if (entry && candidates.every(c => !entry.spaces.length || entry.spaces.includes(c.spaceId)) &&
-          candidates.every(pluginHitFilter(app, candidates, userId, shared))) {
+          candidates.every(await pluginHitFilter(app, candidates, userId, shared))) {
         scores = await pluginScores(app, entry, query, candidates, userId, Math.max(1, Math.floor(budget / 2)));
       }
       if (!scores) {

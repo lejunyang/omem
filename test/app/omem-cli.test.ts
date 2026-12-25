@@ -44,13 +44,13 @@ describe("@omem-ai/cli", async () => {
 
   const home = mkdtempSync(join(tmpdir(), "omem-cli-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ webUrl: "http://omem.test", auth: { enabled: true } }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
-  createSpace(app, { id: "proj-a", name: "项目 A" });
-  createSpace(app, { id: "proj-b", name: "项目 B" });
-  createUser(app, { id: "wang", name: "小王" });
-  addMember(app, "proj-a", "wang", "contributor");
-  const token = createApiToken(app, "wang", "test");
+  await createSpace(app, { id: "proj-a", name: "项目 A" });
+  await createSpace(app, { id: "proj-b", name: "项目 B" });
+  await createUser(app, { id: "wang", name: "小王" });
+  await addMember(app, "proj-a", "wang", "contributor");
+  const token = await createApiToken(app, "wang", "test");
   // Its own client directory: never the server's.
   const clientHome = mkdtempSync(join(tmpdir(), "omem-cli-client-"));
   const env = { ...process.env, OMEM_HOME: clientHome, OMEM_TOKEN: token, OMEM_URL: "" };

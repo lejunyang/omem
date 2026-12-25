@@ -7,6 +7,7 @@
 const evaluationStarted = performance.now();
 const sweep = process.argv.includes("--rank-sweep");
 const rankExperiment = sweep ? await import("./text-index-pg-ranking.ts") : undefined;
+import { seqMap } from "../src/core/seq.ts";
 import { hooks, hookedModules } from "./text-index-eval-hook.ts";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -31,16 +32,16 @@ const parseLines = <T>(path: string): T[] => readFileSync(path, "utf8").split("\
 const docs = parseLines<{ id: string; text: string; title?: string }>(corpusPath);
 const queries = parseLines<{ id: string; text: string; rels: Record<string, number> }>(queriesPath).slice(0, queryLimit);
 const signature = createHash("sha256").update(readFileSync(corpusPath)).digest("hex");
-const app = App.open(home); ensurePersonalSpace(app);
+const app = App.open(home); await ensurePersonalSpace(app);
 app.config.embeddings.provider = "none"; app.config.rerank.enabled = false;
 const buildFile = join(home, "text-build.json");
 let sqliteBuildMs: number;
 if (!existsSync(buildFile)) {
-  if (all<{ n: number }>(app.db, "select count(*) n from sources")[0].n) throw new Error("评测需要独立空库或同语料的评测库");
+  if ((await all<{ n: number }>(app.db, "select count(*) n from sources"))[0].n) throw new Error("评测需要独立空库或同语料的评测库");
   const started = performance.now();
   for (let i = 0; i < docs.length; i++) {
     const d = docs[i];
-    upsertSource(app, { spaceId: "personal", kind: "doc", uri: d.id, title: d.title ?? d.text.slice(0, 40), text: d.text });
+    await upsertSource(app, { spaceId: "personal", kind: "doc", uri: d.id, title: d.title ?? d.text.slice(0, 40), text: d.text });
     if ((i + 1) % 1000 === 0) { console.error(`SQLite indexed ${i + 1}/${docs.length}`); await new Promise<void>(r => setImmediate(r)); }
   }
   sqliteBuildMs = performance.now() - started;
@@ -52,13 +53,13 @@ if (!existsSync(buildFile)) {
 }
 let selected: TextIndexBackend = new SQLiteTextIndex(app.db), budget = 240;
 // Kept in this script: no environment/config switch in the service or read process.
-const experiment = globalThis as typeof globalThis & { textIndexExperimentQuery?: (_app: AppType, _stage: string, kind: TextKind, args: TextQuery) => unknown; textIndexExperimentBudget?: () => number };
-experiment.textIndexExperimentQuery = (_app, _stage, kind, args) => selected.query(kind, args);
+const experiment = globalThis as typeof globalThis & { textIndexExperimentQuery?: (_app: AppType, _stage: string, kind: TextKind, args: TextQuery) => unknown | Promise<unknown>; textIndexExperimentBudget?: () => number };
+experiment.textIndexExperimentQuery = async (_app, _stage, kind, args) => await selected.query(kind, args);
 experiment.textIndexExperimentBudget = () => budget;
 const { search } = await import("../src/context/search/search.ts");
 if (hookedModules.size !== 2) throw new Error("评测全文适配没有加载，停止评测");
 if (rankExperiment && !rankExperiment.rankHooked) throw new Error("PostgreSQL 排序适配没有加载，停止评测");
-const uriOf = new Map(all<{ id: string; uri: string }>(app.db, "select id,uri from sources").map(r => [r.id, r.uri]));
+const uriOf = new Map((await all<{ id: string; uri: string }>(app.db, "select id,uri from sources")).map(r => [r.id, r.uri]));
 const dcg = (grades: number[]) => grades.reduce((sum, grade, i) => sum + (2 ** grade - 1) / Math.log2(i + 2), 0);
 async function evaluate(mode: "raw" | "fusion", pool: number, vector = false) {
   budget = pool;
@@ -69,7 +70,7 @@ async function evaluate(mode: "raw" | "fusion", pool: number, vector = false) {
     const start = performance.now();
     let ranked: string[]; let candidateIds: string[] = [];
     if (mode === "raw") {
-      const hits = selected.query("chunk", { terms: queryTerms(q.text), limit: pool });
+      const hits = await selected.query("chunk", { terms: queryTerms(q.text), limit: pool });
       candidateIds = hits.map(h=>h.id);
       ranked = [...new Set(hits.map(hit => uriOf.get(hit.data.source_id)!).filter(Boolean))].slice(0, 50);
     } else {
@@ -104,19 +105,19 @@ try {
       if (embedded % 512 === 0) console.error(`embedded ${embedded}/${docs.length}`);
       await new Promise<void>(r=>setImmediate(r));
     }
-    const pending = all<{n:number}>(app.db,"select count(*) n from chunks where embedding is null")[0].n;
+    const pending = (await all<{n:number}>(app.db,"select count(*) n from chunks where embedding is null"))[0].n;
     result.vectorBuild = { embedded,pending,ms:performance.now()-started,model:"bge-small-zh-v1.5",dtype:"q8",family:"bge-zh",error:pending ? stopReason ?? embeddingHealth(app).lastError ?? "向量模型未能返回完整结果，原因见标准错误" : null };
     if (!pending) result.sqliteVector = await evaluate("fusion",240,true);
     else { app.config.embeddings.provider="none"; console.error("向量构建未完成；保留全文测量"); }
   }
   if (usePostgres) await withTextPostgres(async (index, db, pg) => {
-    const copyStart = performance.now(); copyTextMainTables(app.db, db);
+    const copyStart = performance.now(); await copyTextMainTables(app.db, db);
     result.postgresCopyMs = performance.now() - copyStart;
     console.error("PostgreSQL main-table copy complete");
     const start = performance.now();
     let after = "", indexed = 0;
     for (;;) {
-      const batch = reindexTextBatch(app, index, "chunk", { job: "full", after, limit: 200 }, db);
+      const batch = await reindexTextBatch(app, index, "chunk", { job: "full", after, limit: 200 }, db);
       indexed += batch.indexed;
       if (batch.done) break; after = batch.nextCursor;
       await new Promise<void>(resolve => setImmediate(resolve));
@@ -127,20 +128,20 @@ try {
     selected = index;
     if (rankExperiment) {
       const { postgresOrQuery, PostgresTextIndex } = await import("../src/context/search/postgres/postgres-text-index.ts");
-      const candidateSets = () => queries.map(q=> {
-        const ids = all<{id:number}>(db,"select id from chunks_text where document @@ to_tsquery('simple', ?) order by id",postgresOrQuery(queryTerms(q.text))).map(r=>r.id);
+      const candidateSets = () => seqMap(queries, async q=> {
+        const ids = (await all<{id:number}>(db,"select id from chunks_text where document @@ to_tsquery('simple', ?) order by id",postgresOrQuery(queryTerms(q.text)))).map(r=>r.id);
         return {id:q.id,count:ids.length,sha256:createHash("sha256").update(JSON.stringify(ids)).digest("hex")};
       });
-      const baselineSets = candidateSets();
+      const baselineSets = await candidateSets();
       type Measurement = Awaited<ReturnType<typeof evaluate>> & {
         function: "ts_rank" | "ts_rank_cd"; normalization: number; storage: string;
-        candidateSets: ReturnType<typeof candidateSets>; matchingSetsSame: boolean; top240SetsSame: boolean;
+        candidateSets: Awaited<ReturnType<typeof candidateSets>>; matchingSetsSame: boolean; top240SetsSame: boolean;
       };
       const measurements: Measurement[] = [];
       for (const variant of rankExperiment.rankVariants) {
         rankExperiment.ranking.variant=variant;
         const measured = await evaluate("raw",240);
-        const sets = candidateSets();
+        const sets = await candidateSets();
         const baseline = measurements[0]?.perQuery ?? measured.perQuery;
         measurements.push({...measured,...variant,storage:"simple",candidateSets:sets,matchingSetsSame:JSON.stringify(sets)===JSON.stringify(baselineSets),top240SetsSame:measured.perQuery.every((q,i)=>JSON.stringify([...q.candidateIds!].sort())===JSON.stringify([...baseline[i].candidateIds!].sort()))});
         console.error(`${variant.function}/${variant.normalization}: ${measured.ndcg10.toFixed(2)}`);
@@ -152,7 +153,7 @@ try {
       const rebuild = async (backend: TextIndexBackend) => {
         let cursor="";
         for (;;) {
-          const batch=reindexTextBatch(app,backend,"chunk",{job:"full",after:cursor,limit:200},db);
+          const batch=await reindexTextBatch(app,backend,"chunk",{job:"full",after:cursor,limit:200},db);
           if (batch.done) break; cursor=batch.nextCursor;
           await new Promise<void>(r=>setImmediate(r));
         }
@@ -160,10 +161,10 @@ try {
       const tokenAudit = opt("--token-audit", "");
       if (tokenAudit && JSON.parse(readFileSync(tokenAudit,"utf8")).needsDirect) {
         class DirectIndex extends PostgresTextIndex {
-          override put(kind: TextKind, records: TextRecord[]) {
+          override async put(kind: TextKind, records: TextRecord[]) {
             if (kind!=="chunk") throw new Error("直接词位仅供本轮片段评测");
             const insert=stmt(db,"insert into chunks_text(id,space_id,document) values(?,?,cast(? as tsvector)) on conflict(id) do update set space_id=excluded.space_id,document=excluded.document");
-            for (const r of records) insert.run(Number(r.id),r.spaceId,rankExperiment!.directVector(r.titleTerms,r.bodyTerms));
+            for (const r of records) await insert.run(Number(r.id),r.spaceId,rankExperiment!.directVector(r.titleTerms,r.bodyTerms));
           }
         }
         directIndex = new DirectIndex(db); const started=performance.now();
@@ -171,7 +172,7 @@ try {
         result.directBuildMs=performance.now()-started; selected=directIndex;
         for (const variant of best) {
           rankExperiment.ranking.variant=variant;
-          const measured=await evaluate("raw",240),sets=candidateSets();
+          const measured=await evaluate("raw",240),sets=await candidateSets();
           measurements.push({...measured,function:variant.function,normalization:variant.normalization,storage:"direct",candidateSets:sets,matchingSetsSame:JSON.stringify(sets)===JSON.stringify(baselineSets),top240SetsSame:measured.perQuery.every((q,i)=>JSON.stringify([...q.candidateIds!].sort())===JSON.stringify([...measurements[0].perQuery[i].candidateIds!].sort()))});
           console.error(`direct ${variant.function}/${variant.normalization}: ${measured.ndcg10.toFixed(2)}`);
         }

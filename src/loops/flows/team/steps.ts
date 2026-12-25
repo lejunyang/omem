@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
 import { HttpError, newId, now, sameJson } from "../../../core/util.ts";
@@ -28,10 +29,10 @@ type Op = Step["op"];
 export const begunStages = (rows: readonly StageRow[]) => new Set(rows.filter((r) => r.attempt > 0 || !["pending", "gated"].includes(r.state)).map((r) => r.id));
 
 /** 这个人对这件事的步骤有哪些权：自己的事都能改，标了 `fixed` 的阶段要空间的“改流程”。 */
-export function stepRights(app: App, item: Item, userId: string) {
-  return { own: item.userId === userId && itemAccess(app, userId, item, "flow"), manage: itemAccess(app, userId, item, "read") && can(app, userId, "flows.edit", item.spaceId) };
+export async function stepRights(app: App, item: Item, userId: string) {
+  return { own: item.userId === userId && await itemAccess(app, userId, item, "flow"), manage: await itemAccess(app, userId, item, "read") && await can(app, userId, "flows.edit", item.spaceId) };
 }
-export type StepRights = ReturnType<typeof stepRights>;
+export type StepRights = Awaited<ReturnType<typeof stepRights>>;
 
 /** 能不能这样改，不能时说为什么。页面的按钮、接口和助手的提议都问这一处。 */
 export function stepRefused(rights: StepRights, op: Op, d?: FlowStage, s?: StageRow): { status: 403 | 409; why: string } | null {
@@ -64,26 +65,26 @@ export function carriedBy({ ai, escalate, tools, budget, together, confirm, ...s
  * 把这份步骤写回这件事：现在的级别没有的、还没开始的收走，新有的补上，已经开始过的都留着。
  * `check`：人改的要重新核对写法；换级别只是在核对过的步骤里增减。
  */
-export function applyStages(app: App, f: ItemFlow, changes: FlowChanges, actor: FlowActor, note: string, check = true) {
-  const id = f.itemId, rows = itemStages(app, id);
-  const next: FlowDefinition = { ...f.definition, stages: stagesFor(changes.stages, tierIdOf(app, id), begunStages(rows), f.definition.stages) };
+export async function applyStages(app: App, f: ItemFlow, changes: FlowChanges, actor: FlowActor, note: string, check = true) {
+  const id = f.itemId, rows = await itemStages(app, id);
+  const next: FlowDefinition = { ...f.definition, stages: stagesFor(changes.stages, await tierIdOf(app, id), begunStages(rows), f.definition.stages) };
   if (!check && !next.stages.length) return { gone: [], added: [] };
   const def = check ? parseFlow(JSON.stringify(next), true, f.definition) : next;
   const had = new Set(f.definition.stages.map((s) => s.id)), has = new Set(def.stages.map((s) => s.id));
   const gone = f.definition.stages.filter((s) => !has.has(s.id)), added = def.stages.filter((s) => !had.has(s.id));
-  atomic(app, () => {
+  await atomic(app, async () => {
     const whole = wholeFlow(f);
-    if (hasRunner(whole) && runnerApproved(app, whole, id)) retainItemRunnerGrant(app, id, wholeFlow({ definition: def, changes }));
-    run(app.db, "update item_flows set definition=?,changes=?,updated_at=? where item_id=?", JSON.stringify(def), JSON.stringify(changes), now(), id);
+    if (hasRunner(whole) && await runnerApproved(app, whole, id)) await retainItemRunnerGrant(app, id, wholeFlow({ definition: def, changes }));
+    await run(app.db, "update item_flows set definition=?,changes=?,updated_at=? where item_id=?", JSON.stringify(def), JSON.stringify(changes), now(), id);
     for (const s of gone) {
       const row = rows.find((r) => r.id === s.id);
-      if (row) { withdraw(app, row); dropUpstream(app, row, "这件事去掉了这一段"); }
-      withdrawReconcileAsks(app, id, s.id);
-      run(app.db, "delete from item_stages where item_id=? and stage_id=?", id, s.id);
+      if (row) { await withdraw(app, row); await dropUpstream(app, row, "这件事去掉了这一段"); }
+      await withdrawReconcileAsks(app, id, s.id);
+      await run(app.db, "delete from item_stages where item_id=? and stage_id=?", id, s.id);
     }
-    for (const s of added) changeStage(app, id, s.id, "pending", {}, actor, note);
+    for (const s of added) await changeStage(app, id, s.id, "pending", {}, actor, note);
   });
-  if (gone.length) app.emit({ type: "changed", entity: "item", id });
+  if (gone.length) await app.emit({ type: "changed", entity: "item", id });
   return { gone, added };
 }
 
@@ -91,10 +92,10 @@ export function applyStages(app: App, f: ItemFlow, changes: FlowChanges, actor: 
 export function changeStep(app: App, itemId: string, step: Step, userId: string, runId?: string) {
   requireContextOpen("flows", "改这件事的步骤");
   return serial(app, itemId, async () => {
-    const item = getItem(app, itemId), f = running(app, itemId);
-    const { d, s } = checkStep(app, item, f, step, userId);
+    const item = await getItem(app, itemId), f = await running(app, itemId);
+    const { d, s } = await checkStep(app, item, f, step, userId);
     const actor: FlowActor = item.userId === userId ? { actor: "owner", userId, runId } : { actor: "person", userId, runId };
-    const who = actor.actor === "owner" ? "本人" : displayName(app, userId);
+    const who = actor.actor === "owner" ? "本人" : await displayName(app, userId);
     const base = f.changes ?? { stages: f.definition.stages, edits: [] }, at = now();
     const edit = (e: Pick<FlowEdit, "op" | "stage" | "name" | "after" | "from" | "to">): FlowEdit => ({ at, by: userId, ...(runId ? { runId } : {}), ...e });
     const put = (stages: FlowStage[], e: FlowEdit, note = "") => applyStages(app, f, { stages, edits: [...base.edits, e] }, actor, note);
@@ -102,18 +103,18 @@ export function changeStep(app: App, itemId: string, step: Step, userId: string,
     if (step.op === "add") {
       const { op: _, after, done, gate = "auto", ...rest } = step;
       const added: FlowStage = { id: newId("step-"), ...rest, needs: [after], gate, fixed: false, ...(done ? { done } : {}) };
-      put(withStage(base.stages, added, after, begunStages(itemStages(app, itemId))), edit({ op: "add", stage: added.id, name: added.name, after }), `${who}在这件事上加了这一段`);
+      await put(withStage(base.stages, added, after, begunStages(await itemStages(app, itemId))), edit({ op: "add", stage: added.id, name: added.name, after }), `${who}在这件事上加了这一段`);
     } else if (step.op === "remove") {
-      put(withoutStage(base.stages, d!.id), edit({ op: "remove", stage: d!.id, name: d!.name }));
-      addItemEvent(app, itemId, "stage", `${who}在这件事上去掉了「${d!.name}」`, actor.actor, [], runId);
+      await put(withoutStage(base.stages, d!.id), edit({ op: "remove", stage: d!.id, name: d!.name }));
+      await addItemEvent(app, itemId, "stage", `${who}在这件事上去掉了「${d!.name}」`, actor.actor, [], runId);
     } else {
       const to = step.op === "by" ? step.by : step.gate, from = d![step.op];
       if (sameJson(from, to)) return flowView(app, itemId);
       const next = step.op === "by" ? carriedBy(d!, step.by) : { ...d!, gate: step.gate };
-      put(base.stages.map((x) => x.id === d!.id ? step.op === "by" ? carriedBy(x, step.by) : { ...x, gate: step.gate } : x), edit({ op: step.op, stage: d!.id, name: d!.name, from, to }));
-      await settle(app, s!, actor, step.op === "gate", step.op === "by" ? `${who}把这一段换了人：${words(next).carrier}` : `${who}改了这一段的关卡：${words(next).gate}`);
+      await put(base.stages.map((x) => x.id === d!.id ? step.op === "by" ? carriedBy(x, step.by) : { ...x, gate: step.gate } : x), edit({ op: step.op, stage: d!.id, name: d!.name, from, to }));
+      await settle(app, s!, actor, step.op === "gate", step.op === "by" ? `${who}把这一段换了人：${(await words(next)).carrier}` : `${who}改了这一段的关卡：${(await words(next)).gate}`);
     }
-    resetStreak(app, itemId);
+    await resetStreak(app, itemId);
     await advanceNow(app, itemId, "改了步骤");
     return flowView(app, itemId);
   });
@@ -121,47 +122,47 @@ export function changeStep(app: App, itemId: string, step: Step, userId: string,
 
 /** 换了人或关卡以后，这一段按新的重新来：没开始的收回开始卡再问，正在做的收回来交给新的人，不再问一次要不要开始。 */
 async function settle(app: App, row: StageRow, actor: FlowActor, gate: boolean, note: string) {
-  const s = dropUpstream(app, row, "这一段换了做法"), id = s.itemId;
+  const s = await dropUpstream(app, row, "这一段换了做法"), id = s.itemId;
   if (s.state === "pending" || s.state === "stale") {
-    changeStage(app, id, s.id, s.state, { waitingOn: null, control: { ...s.control, waitUntil: undefined, ...(gate ? { confirmed: undefined, admitted: undefined } : {}) } }, actor, note);
+    await changeStage(app, id, s.id, s.state, { waitingOn: null, control: { ...s.control, waitUntil: undefined, ...(gate ? { confirmed: undefined, admitted: undefined } : {}) } }, actor, note);
     return;
   }
-  withdraw(app, s);
+  await withdraw(app, s);
   const started = s.state !== "gated";
   if (s.control.runId) await stopStageRun(app, id, s.control.runId);
-  changeStage(app, id, s.id, "pending", { askId: null, by: null, waitingOn: null, control: { ...finishUsage(app, s, new Date()), runId: undefined, question: undefined, reported: false, confirmed: undefined,
+  await changeStage(app, id, s.id, "pending", { askId: null, by: null, waitingOn: null, control: { ...await finishUsage(app, s, new Date()), runId: undefined, question: undefined, reported: false, confirmed: undefined,
     gateLimit: undefined, waitUntil: undefined, externalRetry: undefined, budgetExceeded: undefined, gateReview: undefined, gateReviewResult: undefined, admitted: started || undefined } }, actor, note);
 }
 
 /** 这样改行不行：权限、阶段到哪了、新的承担人能不能来做。改之前核对一次，助手提的在问他之前也先核对。 */
-export function checkStep(app: App, item: Item, f: ItemFlow, step: Step, userId: string) {
-  const d = step.op === "add" ? undefined : definition(f, step.stage), s = d && getStage(app, item.id, d.id);
-  const refused = stepRefused(stepRights(app, item, userId), step.op, d, s);
+export async function checkStep(app: App, item: Item, f: ItemFlow, step: Step, userId: string) {
+  const d = step.op === "add" ? undefined : definition(f, step.stage), s = d && await getStage(app, item.id, d.id);
+  const refused = stepRefused(await stepRights(app, item, userId), step.op, d, s);
   if (refused) throw new HttpError(refused.status, refused.why);
   if (ledgerOf(f)) throw new HttpError(400, "研究流程的步骤连着它的方向和试验，不能单独改");
   if (step.op === "add") definition(f, step.after);
   if (step.op === "add" || step.op === "by") checkCarrier(step.by);
-  if (step.op !== "remove") checkPeopleForItem(app, [{ name: step.op === "add" ? step.name : d!.name, by: "by" in step ? step.by : undefined, gate: "gate" in step ? step.gate : undefined }], item);
+  if (step.op !== "remove") await checkPeopleForItem(app, [{ name: step.op === "add" ? step.name : d!.name, by: "by" in step ? step.by : undefined, gate: "gate" in step ? step.gate : undefined }], item);
   return { d, s };
 }
 
 /** 换承担人时能选谁：看得到这件事、能承担阶段的人，和团队设置里的角色。 */
-export function carriers(app: App, item: Item, userId: string) {
-  const rights = stepRights(app, item, userId);
+export async function carriers(app: App, item: Item, userId: string) {
+  const rights = await stepRights(app, item, userId);
   if (!rights.own && !rights.manage) throw new HttpError(403, "只有事项本人和空间的管理者能改这件事的步骤");
-  const people = listUsers(app).filter((u) => u.kind === "person" && u.role !== "observer" && activeUser(u) && itemAccess(app, u.id, item, "read"));
+  const people = await seqFilter(await listUsers(app), async (u) => u.kind === "person" && u.role !== "observer" && activeUser(u) && await itemAccess(app, u.id, item, "read"));
   return {
-    people: people.map((u) => ({ id: u.id, name: displayName(app, u.id) })),
-    roles: rolesOf(app, item.spaceId).map((r) => { const { userId: who } = roleHolder(app, item.spaceId, r.id); return { id: r.id, label: r.label, who: who && displayName(app, who) }; }),
+    people: await seqMap(people, async (u) => ({ id: u.id, name: await displayName(app, u.id) })),
+    roles: await seqMap(await rolesOf(app, item.spaceId), async (r) => { const { userId: who } = await roleHolder(app, item.spaceId, r.id); return { id: r.id, label: r.label, who: who && await displayName(app, who) }; }),
   };
 }
 
 /** 这一处改动用一句话说，给确认卡看。 */
-export function stepWords(app: App, item: Item, f: ItemFlow, step: Step) {
+export async function stepWords(app: App, item: Item, f: ItemFlow, step: Step) {
   const name = (id: string) => `「${definition(f, id).name}」`, words = (x: FlowStage) => describeStage(x, personLabel(app, false, item.spaceId));
   if (step.op === "remove") return `去掉${name(step.stage)}`;
-  if (step.op === "by") return `${name(step.stage)}换人：现在${words(definition(f, step.stage)).carrier}，换成${words(carriedBy(definition(f, step.stage), step.by)).carrier}`;
-  if (step.op === "gate") return `${name(step.stage)}改关卡：现在${words(definition(f, step.stage)).gate}，改成${words({ ...definition(f, step.stage), gate: step.gate }).gate}`;
-  const w = words({ ...step, id: "new", needs: [], gate: step.gate ?? "auto", fixed: false });
+  if (step.op === "by") return `${name(step.stage)}换人：现在${(await words(definition(f, step.stage))).carrier}，换成${(await words(carriedBy(definition(f, step.stage), step.by))).carrier}`;
+  if (step.op === "gate") return `${name(step.stage)}改关卡：现在${(await words(definition(f, step.stage))).gate}，改成${(await words({ ...definition(f, step.stage), gate: step.gate })).gate}`;
+  const w = await words({ ...step, id: "new", needs: [], gate: step.gate ?? "auto", fixed: false });
   return `在${name(step.after)}后面加一段「${step.name}」：${w.carrier}；${w.gate}，${w.done}${step.note ? `。要做的：${step.note}` : ""}`;
 }

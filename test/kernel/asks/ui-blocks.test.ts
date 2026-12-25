@@ -16,12 +16,12 @@ import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { testApp, testLarkConfig } from "../../helpers.ts";
 
 /** A conversation on `channel` with an agent run working in it. */
-function working(channel = "web") {
-  const app = testApp();
-  const t = createThread(app, { spaceId: "personal", channel, userId: "owner" });
+async function working(channel = "web") {
+  const app = await testApp();
+  const t = await createThread(app, { spaceId: "personal", channel, userId: "owner" });
   const runId = `r_${Math.random().toString(36).slice(2, 10)}`;
-  run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "agent", "personal", "running", "t", JSON.stringify({ conversationId: t.id }), new Date().toISOString());
-  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+  await run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values(?,?,?,?,?,?,?)", runId, "agent", "personal", "running", "t", JSON.stringify({ conversationId: t.id }), new Date().toISOString());
+  const ctx = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "personal", spaces: null, tools: null, actor: "agent" })))!;
   return { app, thread: t, runId, ctx };
 }
 
@@ -32,10 +32,10 @@ const plan: UiField[] = [
   { id: "rules", label: "逐条确认退款规则", type: "checklist", required: true, items: [{ id: "r1", title: "7 天无理由" }, { id: "r2", title: "运费原路退回" }], choices: ["通过", "不通过"], note: true },
 ];
 
-function withWebApp(app: ReturnType<typeof testApp>, draw: () => Record<string, unknown>) {
+async function withWebApp(app: Awaited<ReturnType<typeof testApp>>, draw: () => Record<string, unknown> | Promise<Record<string, unknown>>) {
   Object.assign(testLarkConfig(app), { appId: "cli_test", webApp: true });
   const unregister = registerChannel(app, larkChannelInstance(app, "main"));
-  try { return JSON.stringify(draw()); } finally { unregister(); }
+  try { return JSON.stringify(await draw()); } finally { unregister(); }
 }
 
 describe("component blocks", () => {
@@ -51,19 +51,19 @@ describe("component blocks", () => {
   });
 
   it("ask_user with fields: the web sends values, the agent reads them as lines and as JSON", async () => {
-    const { app, thread, ctx } = working();
+    const { app, thread, ctx } = await working();
     expect((await callTool(ctx, "ask_user", { question: "怎么上线？", options: ["A"], fields: plan, wait_seconds: 0 })).isError).toBe(true);
     expect((await callTool(ctx, "ask_user", { question: "怎么上线？", fields: [...plan, { id: "x", label: "x", type: "text", show_if: { field: "nope" } }], wait_seconds: 0 })).text).toMatch(/不存在的字段 nope/);
     const r = await callTool(ctx, "ask_user", { question: "怎么上线？", fields: plan, view: [{ type: "table", columns: ["规则", "现在"], rows: [["7 天无理由", "是"]] }], wait_seconds: 0 });
     expect(r.text).toMatch(/还没回答/);
-    const ask = listAsks(app, { conversationId: thread.id })[0];
+    const ask = (await listAsks(app, { conversationId: thread.id }))[0];
     expect(ask.ui?.fields).toHaveLength(4);
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const bad = await server.inject({ method: "POST", url: `/api/asks/${ask.id}/answer`, payload: { value: { plan: "a" } } });
       expect(bad.statusCode).toBe(400);
       expect(bad.json().error ?? bad.body).toMatch(/还没填/);
-      expect(getAsk(app, ask.id).status).toBe("pending");
+      expect((await getAsk(app, ask.id)).status).toBe("pending");
       const page = (await server.inject({ url: `/api/ui/${ask.id}` })).json();
       expect(page).toMatchObject({ type: "ask", ask: { id: ask.id, ui: { view: [{ type: "table" }] } } });
       const ok = await server.inject({ method: "POST", url: `/api/asks/${ask.id}/answer`, payload: { value: { plan: "a", when: "2026-12-01", rules: { r1: { choice: "通过" }, r2: { choice: "不通过", note: "运费不退" } } }, text: "周一先灰度 10%" } });
@@ -71,7 +71,7 @@ describe("component blocks", () => {
     } finally {
       await server.close();
     }
-    const done = getAsk(app, ask.id);
+    const done = await getAsk(app, ask.id);
     expect(done.value).toEqual({ plan: "a", when: "2026-12-01", rules: { r1: { choice: "通过" }, r2: { choice: "不通过", note: "运费不退" } } });
     const said = describeAnswer(done);
     expect(said).toContain("- 选哪个方案：方案 A：先灰度（a）");
@@ -83,29 +83,29 @@ describe("component blocks", () => {
     // Asking for a form again in the same run replaces the one not filled in yet.
     await callTool(ctx, "ask_user", { question: "怎么上线？（第一版）", fields: plan, wait_seconds: 0 });
     await callTool(ctx, "ask_user", { question: "怎么上线？（第二版）", fields: plan, wait_seconds: 0 });
-    expect(listAsks(app, { conversationId: thread.id, status: "pending" }).map((a) => a.question)).toEqual(["怎么上线？（第二版）"]);
-    await answerAsk(app, listAsks(app, { conversationId: thread.id, status: "pending" })[0].id, { text: "先放着", by: "owner" });
+    expect((await listAsks(app, { conversationId: thread.id, status: "pending" })).map((a) => a.question)).toEqual(["怎么上线？（第二版）"]);
+    await answerAsk(app, (await listAsks(app, { conversationId: thread.id, status: "pending" }))[0].id, { text: "先放着", by: "owner" });
     await callTool(ctx, "ask_user", { question: "还有别的吗？", wait_seconds: 0 });
-    const plain = listAsks(app, { conversationId: thread.id, status: "pending" })[0];
+    const plain = (await listAsks(app, { conversationId: thread.id, status: "pending" }))[0];
     await expect(answerAsk(app, plain.id, { value: { a: 1 }, by: "owner" })).rejects.toThrow(/没有要填的字段/);
   });
 
   it("a reply in the chat still answers a form, as text", async () => {
-    const { app, thread, ctx } = working();
+    const { app, thread, ctx } = await working();
     await callTool(ctx, "ask_user", { question: "怎么上线？", fields: plan, wait_seconds: 0 });
-    const ask = listAsks(app, { conversationId: thread.id })[0];
+    const ask = (await listAsks(app, { conversationId: thread.id }))[0];
     const { answerFromMessage } = await import("../../../src/kernel/asks/asks.ts");
-    run(app.db, "update asks set shown_at = ? where id = ?", new Date().toISOString(), ask.id);
+    await run(app.db, "update asks set shown_at = ? where id = ?", new Date().toISOString(), ask.id);
     await answerFromMessage(app, thread.id, "先别上线，下周再说", "owner");
-    expect(getAsk(app, ask.id)).toMatchObject({ status: "answered", answer: "先别上线，下周再说", value: null });
+    expect(await getAsk(app, ask.id)).toMatchObject({ status: "answered", answer: "先别上线，下周再说", value: null });
   });
 
   it("a Feishu card holds the form when it fits: fields map to card inputs, a submit is checked and answers", async () => {
-    const { app, thread, ctx } = working("lark");
+    const { app, thread, ctx } = await working("lark");
     app.config.webUrl = "https://omem.example.test/";
     await callTool(ctx, "ask_user", { question: "怎么上线？", fields: plan, view: [{ type: "metric", items: [{ label: "待退款", value: 12, unit: " 单" }] }], wait_seconds: 0 });
-    const ask = listAsks(app, { conversationId: thread.id })[0];
-    const card = JSON.stringify(askCard(app, ask));
+    const ask = (await listAsks(app, { conversationId: thread.id }))[0];
+    const card = JSON.stringify(await askCard(app, ask));
     expect(card).toContain("<font color='grey'>待退款</font>");
     expect(card).toContain("**12** <font color='grey'>单</font>");
     expect(card).toContain('"tag":"form"');
@@ -113,44 +113,44 @@ describe("component blocks", () => {
     expect(card).toContain('"name":"c_rules__r2"');
     expect(card).toContain("哪天开始（选哪个方案是 a 时填）");
     expect(card).toContain(`https://omem.example.test/#/ui/${ask.id}`);
-    const linked = withWebApp(app, () => askCard(app, ask)).replaceAll(ask.id, "ask1");
+    const linked = (await withWebApp(app, () => askCard(app, ask))).replaceAll(ask.id, "ask1");
     expect(linked).toContain("在网页上填写");
     expect(linked.match(/https:\/\/applink[^"]+/)?.[0]).toMatchInlineSnapshot(`"https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fask1"`);
     // A mistake keeps the card open with the reason; a good submit answers with the values.
     expect(await handleAskAction(app, "ci_none", ask.id, { name: "submit", formValue: { f_plan: "a", c_rules__r1: "通过" } }, "owner")).toEqual({ toast: "还没填：哪天开始、逐条确认退款规则" });
-    expect(getAsk(app, ask.id).status).toBe("pending");
+    expect((await getAsk(app, ask.id)).status).toBe("pending");
     const r = await handleAskAction(app, "ci_none", ask.id, { name: "submit", formValue: { f_plan: "a", f_when: "2026-12-01 +0800", f_notify: true, c_rules__r1: "通过", c_rules__r2: "不通过", n_rules__r2: "运费不退", text: "周一灰度" } }, "owner");
     expect(r.toast).toBe("已回答");
-    expect(getAsk(app, ask.id)).toMatchObject({ status: "answered", value: { plan: "a", when: "2026-12-01", notify: true, rules: { r1: { choice: "通过" }, r2: { choice: "不通过", note: "运费不退" } } } });
+    expect(await getAsk(app, ask.id)).toMatchObject({ status: "answered", value: { plan: "a", when: "2026-12-01", notify: true, rules: { r1: { choice: "通过" }, r2: { choice: "不通过", note: "运费不退" } } } });
   });
 
   it("a form too big for a card is only a link to its page", async () => {
-    const { app, thread, ctx } = working("lark");
+    const { app, thread, ctx } = await working("lark");
     app.config.webUrl = "https://omem.example.test/";
     const items = Array.from({ length: 20 }, (_, i) => ({ id: `r${i}`, title: `规则 ${i}` }));
     await callTool(ctx, "ask_user", { question: "逐条确认", fields: [{ id: "rules", label: "逐条确认退款规则", type: "checklist", required: true, items }], wait_seconds: 0 });
-    const ask = listAsks(app, { conversationId: thread.id })[0];
-    const card = JSON.stringify(askCard(app, ask));
+    const ask = (await listAsks(app, { conversationId: thread.id }))[0];
+    const card = JSON.stringify(await askCard(app, ask));
     expect(card).not.toContain('"tag":"form"');
     expect(card).not.toContain("逐条确认退款规则（必填）");
     expect(card).toContain(`https://omem.example.test/#/ui/${ask.id}`);
-    const linked = withWebApp(app, () => askCard(app, ask)).replaceAll(ask.id, "ask1");
+    const linked = (await withWebApp(app, () => askCard(app, ask))).replaceAll(ask.id, "ask1");
     expect(linked).toContain("打开填写");
     expect(linked.match(/https:\/\/applink[^"]+/)?.[0]).toMatchInlineSnapshot(`"https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fask1"`);
   });
 
-  it("links a view that needs the web app from its Feishu card", () => {
-    const app = testApp();
+  it("links a view that needs the web app from its Feishu card", async () => {
+    const app = await testApp();
     app.config.webUrl = "https://omem.example.test";
     try {
-      const linked = withWebApp(app, () => viewCard(app, { id: "view1", title: "展示", components: [{ type: "page", id: "pg1", title: "方案对比" }] }));
+      const linked = await withWebApp(app, () => viewCard(app, { id: "view1", title: "展示", components: [{ type: "page", id: "pg1", title: "方案对比" }] }));
       expect(linked).toContain("打开交互页");
       expect(linked.match(/https:\/\/applink[^"]+/)?.[0]).toMatchInlineSnapshot(`"https://applink.feishu.cn/client/web_app/open?appId=cli_test&mode=sidebar&lk_target_url=https%3A%2F%2Fomem.example.test%2Flark%2F%23%2Fui%2Fview1"`);
     } finally { app.db.close(); }
   });
 
   it("show puts components under the reply: the web lists them, Feishu gets text and a link once the reply is out", async () => {
-    const web = working();
+    const web = await working();
     expect((await callTool(web.ctx, "show", { components: [{ type: "chart", title: "退款", kind: "line", labels: ["周一", "周二"], series: [{ name: "单数", values: [1] }] }] })).text).toMatch(/要一样多/);
     expect((await callTool(web.ctx, "show", { title: "本周退款", components: [{ type: "chart", title: "退款", labels: ["周一", "周二"], series: [{ name: "单数", values: [3, 5] }] }] })).text).toMatch(/已放在这一轮回答的下面/);
     const server = await startServer(web.app, { port: 0, quiet: true });
@@ -159,37 +159,37 @@ describe("component blocks", () => {
       expect(listed).toMatchObject([{ runId: web.runId, title: "本周退款", components: [{ type: "chart", kind: "bar" }] }]);
       expect((await server.inject({ url: `/api/ui/${listed[0].id}` })).json()).toMatchObject({ type: "view", view: { title: "本周退款" } });
       // A view drawn for a member opens for them and for the owner, not for another member.
-      createUser(web.app, { id: "m1", name: "小王" });
-      createUser(web.app, { id: "m2", name: "小李" });
-      run(web.app.db, "insert into ui_views(id, run_id, conversation_id, user_id, title, components, created_at) values ('uv-m1', null, null, 'm1', '小王的表', '[]', '2026-11-19T00:00:00Z')");
-      const as = (u: string) => ({ authorization: `Bearer ${createApiToken(web.app, u, "test")}` });
-      expect((await server.inject({ url: "/api/ui/uv-m1", headers: as("m1") })).statusCode).toBe(200);
+      await createUser(web.app, { id: "m1", name: "小王" });
+      await createUser(web.app, { id: "m2", name: "小李" });
+      await run(web.app.db, "insert into ui_views(id, run_id, conversation_id, user_id, title, components, created_at) values ('uv-m1', null, null, 'm1', '小王的表', '[]', '2026-11-19T00:00:00Z')");
+      const as = async (u: string) => ({ authorization: `Bearer ${await createApiToken(web.app, u, "test")}` });
+      expect((await server.inject({ url: "/api/ui/uv-m1", headers: await as("m1") })).statusCode).toBe(200);
       expect((await server.inject({ url: "/api/ui/uv-m1" })).json()).toMatchObject({ type: "view", view: { title: "小王的表" } });
-      const denied = await server.inject({ url: "/api/ui/uv-m1", headers: as("m2") });
+      const denied = await server.inject({ url: "/api/ui/uv-m1", headers: await as("m2") });
       expect(denied.statusCode).toBe(404);
       expect(denied.json().error ?? denied.body).toMatch(/没有查看那次对话的权限/);
     } finally {
       await server.close();
     }
     await showSuggestions(web.app, web.runId);
-    expect(threadMessages(web.app, web.thread.id)).toHaveLength(0);
+    expect(await threadMessages(web.app, web.thread.id)).toHaveLength(0);
 
-    const lark = working("lark");
+    const lark = await working("lark");
     lark.app.config.webUrl = "https://omem.example.test";
     Object.assign(testLarkConfig(lark.app), { appId: "cli_test", webApp: true });
     await callTool(lark.ctx, "show", { title: "对比", components: [{ type: "table", columns: ["方案", "风险"], rows: [["A", "低"], ["B", "高|中"]] }] });
     await showSuggestions(lark.app, lark.runId);
     await showSuggestions(lark.app, lark.runId);
-    const sent = threadMessages(lark.app, lark.thread.id);
+    const sent = await threadMessages(lark.app, lark.thread.id);
     expect(sent).toHaveLength(1);
     expect(sent[0].text).toContain("| B | 高\\|中 |");
     expect(sent[0].text).toMatch(/\[在网页上查看\]\(https:\/\/omem\.example\.test\/#\/ui\/uv/);
   });
 
-  it("a Feishu card draws tables and charts with its own elements", () => {
-    const app = testApp();
+  it("a Feishu card draws tables and charts with its own elements", async () => {
+    const app = await testApp();
     app.config.webUrl = "https://omem.example.test";
-    const card = viewCard(app, { id: "uv1", title: "退款", components: [
+    const card = await viewCard(app, { id: "uv1", title: "退款", components: [
       { type: "table", title: "两种方式", columns: ["方式", "影响订单"], rows: [["灰度", 48], ["一次上线", "482"]] },
       { type: "chart", title: "每天", kind: "bar", labels: ["周一", "周二"], series: [{ name: "上周", values: [3, 4] }, { name: "本周", values: [5, 6] }] },
       { type: "chart", title: "原因", kind: "pie", labels: ["质量", "其他"], series: [{ name: "单", values: [7, 3] }] },
@@ -256,8 +256,8 @@ describe("component blocks", () => {
     expect(changeText({ change: "↓ 3" })).toBe("↓ 3");
   });
 
-  it("a Feishu card draws tiles, callouts and options with the card's own surfaces", () => {
-    const app = testApp();
+  it("a Feishu card draws tiles, callouts and options with the card's own surfaces", async () => {
+    const app = await testApp();
     const view = [
       { type: "callout", tone: "warning", title: "退款率比上周高", text: "主要是尺码问题。" },
       { type: "metric", title: "本周", items: [{ label: "退款率", value: "4.8", unit: "%", change: "+0.6pct", good: "down", note: "较上周" }, { label: "退款单", value: 482 }, { label: "人工介入", value: 31 }, { label: "平均时长", value: "2.1", unit: "天", change: "-0.4", good: "down" }], note: "口径：已支付订单" },
@@ -265,7 +265,7 @@ describe("component blocks", () => {
       { type: "chart", title: "退款排行", kind: "hbar", labels: ["尺码", "质量", "物流"], series: [{ name: "单", values: [120, 80, 30] }], goal: 100 },
       { type: "chart", title: "每天", kind: "area", labels: ["周一", "周二"], series: [{ name: "退款", values: [3, 4] }, { name: "换货", values: [1, 2] }], stack: true },
     ] as ViewComponent[];
-    const card = viewCard(app, { id: "uv2", title: "退款周报", components: view });
+    const card = await viewCard(app, { id: "uv2", title: "退款周报", components: view });
     expect(card.header).toMatchObject({ template: "orange" });
     const els = (card.body as { elements: Record<string, any>[] }).elements;
     const box = els.find((e) => e.tag === "interactive_container")!;
@@ -286,8 +286,8 @@ describe("component blocks", () => {
     expect(area).toMatchObject({ type: "area", stack: true, seriesField: "s" });
   });
 
-  it("lists, fields, folds and images: checked, drawn with the card's own elements and read as text", () => {
-    const app = testApp();
+  it("lists, fields, folds and images: checked, drawn with the card's own elements and read as text", async () => {
+    const app = await testApp();
     const view = viewSchema.parse([
       { type: "fields", items: [{ label: "分支", value: "feat/line-refund" }, { label: "轮次", value: "第 3 轮" }] },
       { type: "list", title: "检查结果", items: [{ title: "灰度开关默认关闭", tag: "通过", tone: "success" }, { title: "对账没覆盖按行退款", tag: "要注意", tone: "warning", text: "先改对账脚本" }, { title: "验收录屏", url: "https://example.com/v.mp4" }] },
@@ -297,7 +297,7 @@ describe("component blocks", () => {
     // Only web addresses: an agent's text never becomes another kind of link.
     expect(() => viewSchema.parse([{ type: "image", url: "javascript:alert(1)" }])).toThrow();
     expect(() => viewSchema.parse([{ type: "list", items: [{ title: "x", url: "file:///etc/passwd" }] }])).toThrow();
-    const els = (viewCard(app, { id: "uv3", title: "上线前检查", components: view }).body as { elements: Record<string, any>[] }).elements;
+    const els = ((await viewCard(app, { id: "uv3", title: "上线前检查", components: view })).body as { elements: Record<string, any>[] }).elements;
     const json = JSON.stringify(els);
     expect(els[0]).toMatchObject({ tag: "column_set", background_style: "grey-50" });
     expect(json).toContain("<text_tag color='orange'>要注意</text_tag> **对账没覆盖按行退款**");

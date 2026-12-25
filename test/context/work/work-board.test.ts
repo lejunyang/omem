@@ -28,35 +28,35 @@ describe("协同任务板", async () => {
         env: { FAKE_MODE: "board", FAKE_TRAE: "1", FAKE_USAGE: "321",
           FAKE_TOKENS: JSON.stringify({ inputTokens: 40, outputTokens: 7, cachedReadTokens: 30, cachedWriteTokens: 0, totalTokens: 77 }) } }] },
   }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-  afterAll(async () => { stopWorker(); releaseAll(); await server.close(); acpCatalog.splice(acpCatalog.indexOf(fakeBackend), 1); });
-  function origin(): ToolContext & { runId: string } {
-    const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
-    const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "核对材料", input: { conversationId: thread.id } });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
+  afterAll(async () => { stopWorker(); await releaseAll(); await server.close(); acpCatalog.splice(acpCatalog.indexOf(fakeBackend), 1); });
+  async function origin(): Promise<ToolContext & { runId: string }> {
+    const thread = await createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
+    const ask = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "核对材料", input: { conversationId: thread.id } });
     return { app, runId: ask.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
   }
   async function dispatch(names: string[], options: { agent?: string; required?: boolean }[] = []) {
-    const ctx = origin();
+    const ctx = await origin();
     const tasks = names.map((name,i) => ({ title: name, goal: "材料编号 " + name, accept: "给出材料 " + name, ...options[i] }));
     const result = await callTool(ctx, "dispatch_work", { title: "分别核对材料", tasks });
     expect(result.isError, result.text).toBe(false);
-    return { ctx, id: ctx.runId, tasks: readBoard(app, ctx.runId).tasks };
+    return { ctx, id: ctx.runId, tasks: (await readBoard(app, ctx.runId)).tasks };
   }
   const coordinates = (id: string) => all<{ id: string }>(app.db,"select id from runs where parent_id=? and kind='ask' order by created_at",id);
   async function wave(id: string, n: number) {
-    await vi.waitFor(() => expect(coordinates(id)).toHaveLength(n), { timeout: 45000, interval: 100 });
-    const r = await waitForRun(app, coordinates(id)[n-1].id);
+    await vi.waitFor(async () => expect(await coordinates(id)).toHaveLength(n), { timeout: 45000, interval: 100 });
+    const r = await waitForRun(app, (await coordinates(id))[n-1].id);
     expect(r.error).toBeNull();
     return r;
   }
   it("三块限两路并行，收齐一次协调，详情按发起运行授权", async () => {
     const { id, tasks } = await dispatch(["first","second","third"]);
     const r = await wave(id, 1);
-    const board = readBoard(app, id);
+    const board = await readBoard(app, id);
     const [a,b,c] = board.tasks.map(t => t.attempts[0]);
     expect(a.startedAt! < b.finishedAt! && b.startedAt! < a.finishedAt!).toBe(true);
     expect(c.startedAt! >= [a.finishedAt!,b.finishedAt!].sort()[0]).toBe(true);
-    const message = threadMessages(app,board.workConversationId).find(m => m.meta.board === id)!.text;
+    const message = (await threadMessages(app,board.workConversationId)).find(m => m.meta.board === id)!.text;
     for (const t of tasks) {
       expect(message).toContain("材料报告 " + t.title);
       expect(message).toContain(t.accept);
@@ -65,27 +65,27 @@ describe("协同任务板", async () => {
     expect(board.tasks.map(t => t.status)).toEqual(["done","done","done"]);
     // The turn's token total comes after the context snapshot and has no `used`: the board still shows the snapshot.
     expect(a).toMatchObject({ used: 321, backend: "fake", ai: { model: "m1" } });
-    const tokens = all<{ data: string }>(app.db, "select data from run_events where run_id=? and type='usage' and json_type(data,'$.input')='integer'", a.runId);
+    const tokens = await all<{ data: string }>(app.db, "select data from run_events where run_id=? and type='usage' and json_type(data,'$.input')='integer'", a.runId);
     expect(tokens.map(t => JSON.parse(t.data))).toEqual([expect.objectContaining({ input: 70, output: 7, cached: 30 })]);
     const get = async (path: string) => (await fetch(app.baseUrl + path)).json();
     expect(await get("/api/agent-work/" + id + "/board")).toMatchObject({ status: "review", askRunId: id });
     expect(await get("/api/runs/" + id)).toMatchObject({ board: { workId: id } });
     expect(await get("/api/runs/" + a.runId)).toMatchObject({ board: { workId: id, taskId: tasks[0].id } });
-    createUser(app, { id: "reader", name: "用户" });
-    const token = createApiToken(app, "reader", "test");
+    await createUser(app, { id: "reader", name: "用户" });
+    const token = await createApiToken(app, "reader", "test");
     expect((await fetch(app.baseUrl + "/api/agent-work/" + id + "/board",{ headers: { authorization: "Bearer " + token } })).status).toBe(404);
   }, 60000);
 
   it("仅有子运行权限时，详情省略任务板入口，事件流过滤该板", async () => {
     const space = "material";
-    createSpace(app, { id: space, name: "核对材料" });
-    createUser(app, { id: "editor", name: "编辑" });
-    addMember(app, space, "editor", "editor");
+    await createSpace(app, { id: space, name: "核对材料" });
+    await createUser(app, { id: "editor", name: "编辑" });
+    await addMember(app, space, "editor", "editor");
     saveAgentSpec(app, { name: "narrow", space, description: "核对一份材料", prompt: "核对材料" }, "user");
     const { id, tasks } = await dispatch(["first", "second"], [{ agent: "narrow" }]);
     await wave(id, 1);
     const childId = tasks[0].attempts[0].runId;
-    const headers = { authorization: "Bearer " + createApiToken(app, "editor", "test") };
+    const headers = { authorization: "Bearer " + await createApiToken(app, "editor", "test") };
     const get = (path: string) => fetch(app.baseUrl + path, { headers });
     expect((await get("/api/agent-work/" + id + "/board")).status).toBe(404);
     const detail = await get("/api/runs/" + childId);
@@ -98,8 +98,8 @@ describe("协同任务板", async () => {
     try {
       const response = await fetch(app.baseUrl + "/api/events", { headers, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
       const stream = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-      app.emit({ type: "work", workId: id });
-      app.emit({ type: "run", runId: childId, status: "done" });
+      await app.emit({ type: "work", workId: id });
+      await app.emit({ type: "run", runId: childId, status: "done" });
       let received = "";
       while (!received.includes(childId)) {
         const chunk = await stream.read();
@@ -114,8 +114,8 @@ describe("协同任务板", async () => {
   it("长报告可从协调消息的续页起点读到中段依据和尾页", async () => {
     const { id, ctx } = await dispatch(["longreport", "ok"]);
     await wave(id, 1);
-    const board = readBoard(app, id);
-    const message = threadMessages(app, board.workConversationId).find(m => m.meta.board === id)!.text;
+    const board = await readBoard(app, id);
+    const message = (await threadMessages(app, board.workConversationId)).find(m => m.meta.board === id)!.text;
     expect(message).not.toContain("核验依据");
     const readNext = async (text: string) => {
       const [, run_id, offset] = /报告续页：read_run run_id=(\w+) offset=(\d+)/.exec(text)!;
@@ -131,31 +131,31 @@ describe("协同任务板", async () => {
 
   it("共享会话的成员派出任务板后以自己的身份验收", async () => {
     const userId = "member";
-    createUser(app, { id: userId, name: "成员" });
+    await createUser(app, { id: userId, name: "成员" });
     const spaceId = "personal-member";
-    const thread = createThread(app, { spaceId, channel: "web", userId: "owner" });
-    const origin = createRun(app, { kind: "ask", title: "成员发起", spaceId, userId, input: { conversationId: thread.id, userId } });
+    const thread = await createThread(app, { spaceId, channel: "web", userId: "owner" });
+    const origin = await createRun(app, { kind: "ask", title: "成员发起", spaceId, userId, input: { conversationId: thread.id, userId } });
     const ctx: ToolContext = { app, runId: origin.id, spaceId, spaces: [spaceId], tools: null, actor: "agent", userId };
     const tasks = ["autoaccept", "ok"].map(title => ({ title, goal: "材料编号 " + title, accept: "给出材料" }));
     const result = await callTool(ctx, "dispatch_work", { title: "成员核对", tasks });
     expect(result.isError, result.text).toBe(false);
-    const { workConversationId } = readBoard(app, origin.id);
-    expect(getThread(app, workConversationId).userId).toBe(userId);
-    const waiting = createRun(app, { kind: "ask", title: "其他成员留言", userId: "owner", spaceId, lane: workConversationId,
+    const { workConversationId } = await readBoard(app, origin.id);
+    expect((await getThread(app, workConversationId)).userId).toBe(userId);
+    const waiting = await createRun(app, { kind: "ask", title: "其他成员留言", userId: "owner", spaceId, lane: workConversationId,
       input: { conversationId: workConversationId }, notBefore: new Date(Date.now() + 60000).toISOString() });
-    await vi.waitFor(() => expect(coordinates(origin.id)).toHaveLength(1), { timeout: 15000 });
-    expect(getRun(app, waiting.id).input.coordinate).toBeUndefined();
-    cancelRun(app, waiting.id);
+    await vi.waitFor(async () => expect(await coordinates(origin.id)).toHaveLength(1), { timeout: 15000 });
+    expect((await getRun(app, waiting.id)).input.coordinate).toBeUndefined();
+    await cancelRun(app, waiting.id);
     const coordinator = await wave(origin.id, 1);
     expect(coordinator.lane).toBe(workConversationId);
-    expect(runUser(app, coordinator.id)).toBe(userId);
-    expect(readBoard(app, origin.id).tasks.map(t => [t.status, t.verdict?.by])).toEqual(tasks.map(() => ["accepted", coordinator.id]));
+    expect(await runUser(app, coordinator.id)).toBe(userId);
+    expect((await readBoard(app, origin.id)).tasks.map(t => [t.status, t.verdict?.by])).toEqual(tasks.map(() => ["accepted", coordinator.id]));
   }, 60000);
 
   it("失败不挡验收，换模型只重做原块，两次后只能接受或阻塞", async () => {
     const { id, ctx, tasks } = await dispatch(["ok","fail"]);
     await wave(id,1);
-    const before = readBoard(app,id);
+    const before = await readBoard(app,id);
     expect(before.tasks.map(t => t.status)).toEqual(["done","failed"]);
     const failed = before.tasks[1].attempts[0].runId;
     const retry = await fetch(app.baseUrl + "/api/runs/" + failed + "/retry", { method: "POST" });
@@ -168,8 +168,8 @@ describe("协同任务板", async () => {
     const redo = { task: tasks[1].id, decision: "redo", note: "补齐材料", execution: "strong" };
     expect((await review([{ task: tasks[0].id, decision: "accept" },redo])).isError).toBe(false);
     await wave(id,2);
-    const after = readBoard(app,id);
-    const message = threadMessages(app, after.workConversationId).filter(m => m.meta.board === id).at(-1)!.text;
+    const after = await readBoard(app,id);
+    const message = (await threadMessages(app, after.workConversationId)).filter(m => m.meta.board === id).at(-1)!.text;
     expect(message).toContain("已有决定：接受");
     expect(message).not.toContain("本轮验收 ID：" + tasks[0].id);
     expect(message).toContain("本轮验收 ID：" + tasks[1].id);
@@ -177,27 +177,27 @@ describe("协同任务板", async () => {
     expect(after.tasks[1]).toMatchObject({ status: "done", report: "材料报告 fail" });
     const second = after.tasks[1].attempts[1];
     expect(second.model).toBe("m2");
-    expect(getRun(app,second.runId).input.task).toContain(redo.note);
+    expect((await getRun(app,second.runId)).input.task).toContain(redo.note);
     expect((await review([redo])).isError).toBe(false);
     await wave(id,3);
     expect((await review([redo])).text).toContain("最多重做 2 次");
     expect((await review([{ task: tasks[1].id, decision: "block", note: "证据有冲突" }])).isError).toBe(false);
-    expect(readBoard(app,id).status).toBe("summarized");
-    expect(readBoard(app,id).tasks[1].verdict?.note).toBe("证据有冲突");
+    expect((await readBoard(app,id)).status).toBe("summarized");
+    expect((await readBoard(app,id)).tasks[1].verdict?.note).toBe("证据有冲突");
   }, 90000);
 
   it("可选块不挡协调，运行超时后标失败，迟到的收尾不再触发协调", async () => {
     const { id,tasks } = await dispatch(["autoaccept","slow"],[{}, { required: false }]);
     const turn = await wave(id,1);
-    const board = readBoard(app,id);
+    const board = await readBoard(app,id);
     expect(board.tasks[0]).toMatchObject({ status: "accepted", verdict: { by: turn.id } });
     expect(board.tasks[1].status).toBe("running");
     expect(board.status).toBe("summarized");
-    run(app.db,"update agent_work_tasks set deadline_at=? where id=?","2000-01-01",tasks[1].id);
-    maintainBoards(app);
+    await run(app.db,"update agent_work_tasks set deadline_at=? where id=?","2000-01-01",tasks[1].id);
+    await maintainBoards(app);
     expect((await waitForRun(app,tasks[1].attempts[0].runId)).status).toBe("cancelled");
-    expect(readBoard(app,id).tasks[1]).toMatchObject({ status:"failed", report:"超时" });
-    expect(coordinates(id)).toHaveLength(1);
+    expect((await readBoard(app,id)).tasks[1]).toMatchObject({ status:"failed", report:"超时" });
+    expect(await coordinates(id)).toHaveLength(1);
   },60000);
 
   it("取消整板停止已启动和排队的尝试",async () => {
@@ -205,14 +205,14 @@ describe("协同任务板", async () => {
     expect((await callTool(ctx,"work_cancel",{ work_id:id })).isError).toBe(false);
     await wave(id,1);
     for (const t of tasks) expect((await waitForRun(app,t.attempts[0].runId)).status).toBe("cancelled");
-    expect(readBoard(app,id).tasks.every(t => t.status === "cancelled")).toBe(true);
+    expect((await readBoard(app,id)).tasks.every(t => t.status === "cancelled")).toBe(true);
   },60000);
 
   it("档案的子任务拿不到交办和发消息工具", async () => {
     saveAgentSpec(app,{ name:"material-check",description:"核对材料",prompt:"逐项核对",status:"active",tools:["group:delegate","group:lark-msg","group:ask"] },"user");
     const { id } = await dispatch(["permissions","ok"],[{ agent:"material-check" }]);
     await wave(id,1);
-    expect(readBoard(app,id).tasks[0].report).toMatch(/工具核对：\s*材料报告 permissions/);
+    expect((await readBoard(app,id)).tasks[0].report).toMatch(/工具核对：\s*材料报告 permissions/);
   },60000);
 
   it("旧执行者在取消后清理期间仍占板内名额，迟到结果保留在旧尝试", async () => {
@@ -234,11 +234,11 @@ describe("协同任务板", async () => {
       await wave(id, 1);
       expect((await callTool(ctx, "work_review", { work_id: id, decisions: [{ task: tasks[0].id, decision: "redo" }] })).isError).toBe(false);
       expect(starts).toBe(1);
-      const retryId = readBoard(app,id).tasks[0].attempts[1].runId;
-      expect(getRun(app,retryId).status).toBe("queued");
+      const retryId = (await readBoard(app,id)).tasks[0].attempts[1].runId;
+      expect((await getRun(app,retryId)).status).toBe("queued");
       cleanup.resolve();
       await wave(id, 2);
-      expect(readBoard(app,id).tasks[0]).toMatchObject({
+      expect((await readBoard(app,id)).tasks[0]).toMatchObject({
         status: "done", report: "材料报告 first", attempts: [{ result: "已取消" }, { result: "材料报告 first" }],
       });
     } finally {
@@ -257,14 +257,14 @@ describe("协同任务板", async () => {
       const board = await dispatch(["lost","ok"]);
       id = board.id;
       const t = board.tasks[0];
-      run(app.db,"delete from runs where id=?", t.attempts[0].runId);
-      run(app.db,"update agent_work_tasks set status='running' where id=?",t.id);
-      maintainBoards(app,true);
-      expect(readBoard(app,id).tasks[0]).toMatchObject({ status:"failed", report:"服务重启" });
-      expect(coordinates(id)).toHaveLength(0);
+      await run(app.db,"delete from runs where id=?", t.attempts[0].runId);
+      await run(app.db,"update agent_work_tasks set status='running' where id=?",t.id);
+      await maintainBoards(app,true);
+      expect((await readBoard(app,id)).tasks[0]).toMatchObject({ status:"failed", report:"服务重启" });
+      expect(await coordinates(id)).toHaveLength(0);
     } finally { app.config.concurrency = limit; }
     await wave(id,1);
-    maintainBoards(app,true);
-    expect(coordinates(id)).toHaveLength(1);
+    await maintainBoards(app,true);
+    expect(await coordinates(id)).toHaveLength(1);
   },60000);
 });

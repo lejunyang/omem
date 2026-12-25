@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { agentProfileSchema, type RoleName } from "../../../../src/core/config.ts";
-import { run } from "../../../../src/core/db.ts";
+import { run, dbLater } from "../../../../src/core/db.ts";
 import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { accountEntry, ensureAccountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
@@ -19,17 +19,17 @@ const login = agentProfileSchema.parse({ id: "login", command: process.execPath,
   account: { owns: [".demo"], tokenEnv: "DEMO_TOKEN" }, model: "local" });
 const key = agentProfileSchema.parse({ id: "shared", command: process.execPath, transport: "acp",
   keyRef: "demo", source: "key:demo", model: "base" });
-const app = testApp();
+const app = await testApp();
 app.baseUrl = "http://127.0.0.1:1";
 const defaults = app.config.agents;
-createUser(app, { id: member, name: "小王" });
+await createUser(app, { id: member, name: "小王" });
 afterAll(() => {
   app.db.close();
   closeVault(app.home);
   rmSync(app.home, { recursive: true, force: true });
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   app.config.agents = structuredClone(defaults);
   const a = app.config.agents;
   a.profiles = [login, key];
@@ -39,8 +39,8 @@ beforeEach(() => {
   a.roleModels.ingest = { [key.id]: { model: "reader", effort: "low" } };
   setKey(app.home, "demo", "test-key");
   setSandboxSupportForTests({ ok: true, bwrap: "unused-fixture" });
-  ensureAccountHome(app, member, accountEntry(app, login.id)!);
-  run(app.db, "insert into kv(key,value) values('agent_account:member:login',?) on conflict(key) do update set value=excluded.value", JSON.stringify({ state: "logged-in" }));
+  await ensureAccountHome(app, member, accountEntry(app, login.id)!);
+  await run(app.db, "insert into kv(key,value) values('agent_account:member:login',?) on conflict(key) do update set value=excluded.value", JSON.stringify({ state: "logged-in" }));
   vi.spyOn(dispatch, "runBackend").mockResolvedValue({ text: "完成", agent: "demo", stopReason: "end_turn" });
 });
 
@@ -53,11 +53,11 @@ async function task(kind: RunKind, role: RoleName, options: { userId?: string; p
   const userId = options.userId ?? member;
   const spaceId = personalSpaceId(userId);
   const input = kind === "ingest" ? { sourceIds: [], ...options.input } : options.input;
-  const { id } = createRun(app, { kind, title: "整理项目 A", userId, spaceId, input });
+  const { id } = await createRun(app, { kind, title: "整理项目 A", userId, spaceId, input });
   const result = await runRole(app, { role, runId: id, spaceId, task: "整理项目 A", profileId: options.profileId,
-    onEvent: e => addRunEvent(app, id, e.type, e) });
-  const events = runEvents(app, id).filter(e => e.type === "status").map(e => (e.data as { text: string }).text).join("\n");
-  return { result, events, job: getRun(app, id), subjects: runSubjects(app, id) };
+    onEvent: e => dbLater(() => addRunEvent(app, id, e.type, e)) });
+  const events = (await runEvents(app, id)).filter(e => e.type === "status").map(e => (e.data as { text: string }).text).join("\n");
+  return { result, events, job: await getRun(app, id), subjects: await runSubjects(app, id) };
 }
 
 it.each([
@@ -171,7 +171,7 @@ it("归档的共享后端暂停时，成员顺序只允许自己的登录就不�
   const a = app.config.agents;
   a.roles.archivist = key.id;
   a.disabled[key.source!] = {};
-  run(app.db, "delete from kv where key='agent_account:member:login'");
+  await run(app.db, "delete from kv where key='agent_account:member:login'");
   await expect(task("archive", "archivist")).rejects.toThrow(/成员没登录/);
   expect(dispatch.runBackend).not.toHaveBeenCalled();
 });
@@ -186,13 +186,13 @@ it.each(["没配密钥", "暂停", "并发满", "每日上限", "限流"] as con
   const why = { 没配密钥: "API key", 暂停: "停用", 并发满: "并发已满", 每日上限: "每天 0 次", 限流: "429" }[reason];
   try {
     for (const payer of [member, "owner"]) {
-      if (payer === "owner") run(app.db, "delete from kv where key='agent_account:member:login'");
+      if (payer === "owner") await run(app.db, "delete from kv where key='agent_account:member:login'");
       if (reason === "限流") vi.mocked(dispatch.runBackend).mockRejectedValueOnce(new Error("429 请求限流"));
       const { job, events, subjects } = await task("ingest", "ingest");
       expect(job.profileId).toBe(login.id);
       expect(subjects.payerId).toBe(payer);
       expect(events).toMatch(new RegExp("角色配置的后端不可用，原因是.*" + why + ".*改用 login"));
-      if (reason === "限流") expect(runEvents(app, job.id).map(e => e.data)).toContainEqual(expect.objectContaining({
+      if (reason === "限流") expect((await runEvents(app, job.id)).map(e => e.data)).toContainEqual(expect.objectContaining({
         failover: expect.objectContaining({ from: "shared · reader · low", to: "login · local" }),
       }));
     }

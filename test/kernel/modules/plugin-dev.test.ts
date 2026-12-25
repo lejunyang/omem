@@ -43,8 +43,8 @@ const server = (id: string, answer: string) => `export default function register
 }
 `;
 
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
 });
 afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
@@ -78,7 +78,7 @@ describe("omem plugin link", () => {
     expect(r).toMatchObject({ id: "devnotes", replaced: false, again: false });
     expect(existsSync(join(app.home, "plugins", "devnotes"))).toBe(false);
     await loadPlugins(app);
-    const d = describePlugin(getPlugin("devnotes"));
+    const d = await describePlugin(getPlugin("devnotes"));
     expect(d).toMatchObject({ linked: true, source: "data", trust: "required", installed: null });
     expect(d.dir).toBe(r.dir);
     expect(tools().has("devnotes_hello")).toBe(false);
@@ -138,12 +138,12 @@ describe("omem plugin link", () => {
       writeFileSync(join(dir, "server.mjs"), server("devnotes", "改过了"));
       await vi.waitFor(async () => expect(await call("devnotes_hello")).toBe("改过了"), { timeout: 8000, interval: 100 });
       expect(events).toContainEqual({ type: "plugin", plugin: "devnotes", conversationId: "" });
-      expect(unlinkPlugin(app, "devnotes")).toBe(true);
+      expect(await unlinkPlugin(app, "devnotes")).toBe(true);
       await vi.waitFor(() => expect(findPlugin("devnotes")).toBeNull(), { timeout: 8000, interval: 100 });
       expect(tools().has("devnotes_hello")).toBe(false);
       expect(existsSync(join(dir, "server.mjs"))).toBe(true);
       expect(trustState(app, "devnotes", dir, true)).toBe("required");
-      expect(unlinkPlugin(app, "devnotes")).toBe(false);
+      expect(await unlinkPlugin(app, "devnotes")).toBe(false);
     } finally {
       stop();
       off();
@@ -174,7 +174,7 @@ describe("omem plugin link", () => {
     const listed = execFileSync("tar", ["-tf", "snapshot.tar"], { cwd: snap, encoding: "utf8" });
     expect(listed).not.toMatch(/links\.json|plugin-trust|(^|\/)plugins\//m);
     // This device taking another's data: its own links stay.
-    const other = testApp();
+    const other = await testApp();
     const theirs = scratch();
     await pipeline(await snapshotStream(other), createWriteStream(join(theirs, "snapshot.tar")));
     other.db.close();
@@ -182,7 +182,7 @@ describe("omem plugin link", () => {
     rmSync(join(theirs, "snapshot.tar"));
     const home = app.home;
     app.db.close();
-    overwriteLocal(home, { dbDir: theirs, libraryDir: join(theirs, "library"), filesDir: join(theirs, "files"), fetchedFiles: readdirSync(join(theirs, "files")) });
+    await overwriteLocal(home, { dbDir: theirs, libraryDir: join(theirs, "library"), filesDir: join(theirs, "files"), fetchedFiles: readdirSync(join(theirs, "files")) });
     app = App.open(home);
     expect(readLinks(app)).toEqual({ devnotes: expect.objectContaining({ dir: r.dir }) });
     expect(trustState(app, "devnotes", r.dir, true)).toBe("trusted");
@@ -327,7 +327,7 @@ writeFileSync("dist/server.mjs", ${JSON.stringify(server("srcnotes", "构建出�
     expect(log).toMatch(/building in .*omem-plugin-/);
     expect(log).not.toContain(`building in ${src}`);
     await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
-    expect(describePlugin(getPlugin("srcnotes"))).toMatchObject({ trust: "required", linked: false });
+    expect(await describePlugin(getPlugin("srcnotes"))).toMatchObject({ trust: "required", linked: false });
     expect(tools().has("srcnotes_hello")).toBe(false);
     await trustPlugin(app, "srcnotes", "inprocess");
     expect(await call("srcnotes_hello")).toBe("构建出来的");

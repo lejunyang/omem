@@ -21,15 +21,15 @@ import { testApp, testHome } from "../../../helpers.ts";
 import { answers } from "./precheck-model.ts";
 import { openBatch } from "./results/opened.ts";
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 const turns: { role: ToolContext["role"]; task: string; system: string }[] = [];
 const act = vi.fn(async (_ctx: ToolContext) => {});
 const group = { spaceId: "personal", kind: "chat" as const, uri: "lark:oc_a", title: "项目 A" };
 const advance = () => vi.setSystemTime(Date.now() + 60_000);
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
-  app = testApp(testHome({
+  app = await testApp(await testHome({
     agents: { default: "reader", routing: { automatic: false }, profiles: [{ id: "reader", transport: "acp", command: process.execPath }] },
     sessions: { background: { enabled: false } },
     heartbeat: { gate: "off" },
@@ -40,9 +40,9 @@ beforeEach(() => {
   turns.length = 0;
   vi.spyOn(decision, "decideMany").mockResolvedValue(answers("yes"));
   vi.spyOn(acp, "runAcp").mockImplementation(async (profile, request) => {
-    const ctx = toolContextForToken(app, request.mcp!.token)!;
+    const ctx = (await toolContextForToken(app, request.mcp!.token))!;
     turns.push({ role: ctx.role, task: request.prompt.split("# 任务\n\n").at(-1)!, system: request.system! });
-    if (ctx.role === "ingest") openBatch(app, ctx.runId!);
+    if (ctx.role === "ingest") await openBatch(app, ctx.runId!);
     await act(ctx);
     return { agent: profile.id, text: "完成", stopReason: "end_turn" };
   });
@@ -53,33 +53,33 @@ afterEach(async () => {
   vi.restoreAllMocks();
   act.mockReset();
   await setImmediate();
-  app.events.emit("close");
+  await app.events.emit("close");
   app.db.close();
   rmSync(app.home, { recursive: true, force: true });
 });
 
 async function execute(id: string) {
-  run(app.db, "update runs set status='running',started_at=? where id=?", now(), id);
-  const job = getRun(app, id);
+  await run(app.db, "update runs set status='running',started_at=? where id=?", now(), id);
+  const job = await getRun(app, id);
   const output = (data: Record<string, unknown>) => setRunOutput(app, id, data);
   const result = await __testHandlers.get(job.kind)!({ app, run: job, signal: new AbortController().signal, event() {}, output });
-  if (result) output(result);
-  run(app.db, "update runs set status='done',finished_at=? where id=?", now(), id);
+  if (result) await output(result);
+  await run(app.db, "update runs set status='done',finished_at=? where id=?", now(), id);
   return getRun(app, id);
 }
 
-function tick() {
+async function tick() {
   advance();
-  return execute(createRun(app, { userId: "owner", kind: "heartbeat", title: "巡检", spaceId: "personal" }).id);
+  return execute((await createRun(app, { userId: "owner", kind: "heartbeat", title: "巡检", spaceId: "personal" })).id);
 }
 
 it("关注点了会话，排队时巡检交给精读，任务带关注内容和近一天的提醒", async () => {
-  const item = upsertItem(app, undefined, { kind: "watch", title: "看评审结果", watch: { query: "评审改期" } }, "user");
-  const groupThread = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_a#omt_one" });
+  const item = await upsertItem(app, undefined, { kind: "watch", title: "看评审结果", watch: { query: "评审改期" } }, "user");
+  const groupThread = await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_a#omt_one" });
   await addMaterials(app, item.id, [{ kind: "conversation", ref: groupThread.id }], "owner", "user");
-  notify(app, { userId: "owner", entityId: item.id, title: "小林确认了评审时间" }, { push: false });
-  const id = appendToSource(app, { ...group, lines: ["改到周四下午"] }).id;
-  const queued = scheduleIngest(app, "personal", [id])!;
+  await notify(app, { userId: "owner", entityId: item.id, title: "小林确认了评审时间" }, { push: false });
+  const id = (await appendToSource(app, { ...group, lines: ["改到周四下午"] })).id;
+  const queued = (await scheduleIngest(app, "personal", [id]))!;
   expect(app.config.supervise.heartbeat.material).toBe("ingest");
   expect((await tick()).output).toMatchObject({ quiet: true, materialIngest: true, summary: expect.stringContaining("交给精读") });
   expect(turns).toHaveLength(0);
@@ -94,8 +94,8 @@ it("关注点了会话，排队时巡检交给精读，任务带关注内容和�
 });
 
 it("等到回复，精读记一条进展、发一次提醒，巡检看见这次精读的记录", async () => {
-  const id = appendToSource(app, { ...group, lines: ["[2026-12-18 04:00] 小王: 可以交付，请确认时间 (om_reply)"] }).id;
-  const item = upsertItem(app, undefined, { kind: "waiting", waitingOn: "小王", title: "等交付时间", watch: { sources: [id] } }, "user");
+  const id = (await appendToSource(app, { ...group, lines: ["[2026-12-18 04:00] 小王: 可以交付，请确认时间 (om_reply)"] })).id;
+  const item = await upsertItem(app, undefined, { kind: "waiting", waitingOn: "小王", title: "等交付时间", watch: { sources: [id] } }, "user");
   const refs = [`src:${id}#L1`];
   act.mockImplementationOnce(async ctx => {
     const saved = await callTool(ctx, "record_findings", { findings: [{ item_id: item.id, kind: "ask", summary: "小王回复可以交付", refs }] });
@@ -104,24 +104,24 @@ it("等到回复，精读记一条进展、发一次提醒，巡检看见这次�
       source_refs: refs, need: "act", ask: "请确认交付时间", did: "核对了小王的答复" });
     expect(result.isError, result.text).toBe(false);
   });
-  const done = await execute(scheduleIngest(app, "personal", [id])!.id);
+  const done = await execute((await scheduleIngest(app, "personal", [id]))!.id);
   expect(turns[0].task).toContain("等 小王");
   expect((await tick()).output.materialIngest).toBe(true);
   expect(turns.map(t => t.role)).toEqual(["ingest"]);
-  expect(listRuns(app, { kind: "mention" })).toEqual([]);
-  expect(listNotifications(app, "owner")).toMatchObject([{ runId: done.id, entityId: item.id }]);
-  expect(toldOwner(app, [item.id])).toMatchObject([{ title: "小王等你确认交付时间" }]);
-  expect(itemEvents(app, item.id).filter(e => e.kind !== "created")).toMatchObject([{ text: expect.stringContaining("小王回复可以交付"), sourceRefs: refs }]);
+  expect(await listRuns(app, { kind: "mention" })).toEqual([]);
+  expect(await listNotifications(app, "owner")).toMatchObject([{ runId: done.id, entityId: item.id }]);
+  expect(await toldOwner(app, [item.id])).toMatchObject([{ title: "小王等你确认交付时间" }]);
+  expect((await itemEvents(app, item.id)).filter(e => e.kind !== "created")).toMatchObject([{ text: expect.stringContaining("小王回复可以交付"), sourceRefs: refs }]);
 });
 
 it.each(["store", "ignore", "reference"] as const)("%s 留给巡检，同批已交给精读的材料从任务去掉", async level => {
-  const id = appendToSource(app, { ...group, lines: ["请确认上线时间"] }).id;
-  const other = upsertSource(app, { kind: "doc", uri: "doc:review", title: "项目 A", text: "评审延期", spaceId: "personal" }).id;
-  upsertItem(app, undefined, { kind: "watch", title: "项目 A 的日期", sourceRefs: [`src:${id}#L1`], watch: { query: "评审延期" } }, "user");
-  if (level === "store") setReadingTier(app, id, level, "owner");
-  else setAttention(app, [id], level, "owner");
-  expect(scheduleIngest(app, "personal", [id])).toBeNull();
-  await execute(scheduleIngest(app, "personal", [other])!.id);
+  const id = (await appendToSource(app, { ...group, lines: ["请确认上线时间"] })).id;
+  const other = (await upsertSource(app, { kind: "doc", uri: "doc:review", title: "项目 A", text: "评审延期", spaceId: "personal" })).id;
+  await upsertItem(app, undefined, { kind: "watch", title: "项目 A 的日期", sourceRefs: [`src:${id}#L1`], watch: { query: "评审延期" } }, "user");
+  if (level === "store") await setReadingTier(app, id, level, "owner");
+  else await setAttention(app, [id], level, "owner");
+  expect(await scheduleIngest(app, "personal", [id])).toBeNull();
+  await execute((await scheduleIngest(app, "personal", [other]))!.id);
   expect((await tick()).output.materialIngest).toBe(true);
   expect(turns.map(t => t.role)).toEqual(["ingest", "heartbeat"]);
   expect(turns[1].task).toContain(id);
@@ -130,33 +130,33 @@ it.each(["store", "ignore", "reference"] as const)("%s 留给巡检，同批已�
 
 it("agent 保留原路，改回默认后也不认没带事项的旧精读", async () => {
   app.config.supervise.heartbeat.material = "agent";
-  const id = appendToSource(app, { ...group, lines: ["等答复"] }).id;
-  upsertItem(app, undefined, { title: "等评审", kind: "waiting", sourceRefs: [`src:${id}#L1`] }, "user");
-  await execute(scheduleIngest(app, "personal", [id])!.id);
+  const id = (await appendToSource(app, { ...group, lines: ["等答复"] })).id;
+  await upsertItem(app, undefined, { title: "等评审", kind: "waiting", sourceRefs: [`src:${id}#L1`] }, "user");
+  await execute((await scheduleIngest(app, "personal", [id]))!.id);
   expect(turns[0].task).not.toContain("# 在盯的事");
   expect(turns[0].system).not.toContain("读《在盯的事》");
   expect((await tick()).output.materialIngest).toBeUndefined();
   expect(turns[1].role).toBe("heartbeat");
   advance();
-  appendToSource(app, { ...group, lines: ["周四"] });
-  await execute(scheduleIngest(app, "personal", [id])!.id);
+  await appendToSource(app, { ...group, lines: ["周四"] });
+  await execute((await scheduleIngest(app, "personal", [id]))!.id);
   app.config.supervise.heartbeat.material = "ingest";
   expect((await tick()).output.materialIngest).toBeUndefined();
   expect(turns[3].role).toBe("heartbeat");
 });
 
 it("一次巡检窗口内先读一批、又排了一批，两批都带了等待事项", async () => {
-  const id = appendToSource(app, { ...group, lines: ["小王说在查"] }).id;
-  upsertItem(app, undefined, { kind: "waiting", title: "等结果", watch: { sources: [id] } }, "user");
+  const id = (await appendToSource(app, { ...group, lines: ["小王说在查"] })).id;
+  await upsertItem(app, undefined, { kind: "waiting", title: "等结果", watch: { sources: [id] } }, "user");
   const mark = (line: number) => run(app.db, `insert into lark_messages(message_id,chat_id,source_id,line,sender_kind,sender_id,sender_name,content,create_ms)
     values(?,'oc_a',?,?,'user','ou_wang','小王','答复',?)`, `om_${line}`, id, line, Date.now());
-  mark(1);
-  const done = await execute(scheduleIngest(app, "personal", [id])!.id);
+  await mark(1);
+  const done = await execute((await scheduleIngest(app, "personal", [id]))!.id);
   expect(done.input.watchItems).toMatchObject([{ parts: [{ sourceId: id, from: 1, to: 1 }] }]);
   advance();
-  appendToSource(app, { ...group, lines: ["可以上线"] });
-  mark(2);
-  const queued = scheduleIngest(app, "personal", [id])!;
+  await appendToSource(app, { ...group, lines: ["可以上线"] });
+  await mark(2);
+  const queued = (await scheduleIngest(app, "personal", [id]))!;
   expect(queued.input.sourceStarts).toEqual({ [id]: 2 });
   expect((await tick()).output.materialIngest).toBe(true);
   await execute(queued.id);
@@ -164,11 +164,11 @@ it("一次巡检窗口内先读一批、又排了一批，两批都带了等待�
 });
 
 it("带着在盯事项的一批不过轻判，精读直接读，巡检不再起 Agent", async () => {
-  const id = appendToSource(app, { ...group, lines: ["答复"] }).id;
-  upsertItem(app, undefined, { kind: "watch", title: "看交付结果", watch: { sources: [id] } }, "user");
+  const id = (await appendToSource(app, { ...group, lines: ["答复"] })).id;
+  await upsertItem(app, undefined, { kind: "watch", title: "看交付结果", watch: { sources: [id] } }, "user");
   app.config.ingest.precheckAudit = 0;
   vi.mocked(decision.decideMany).mockResolvedValue(answers("no"));
-  const job = await execute(scheduleIngest(app, "personal", [id])!.id);
+  const job = await execute((await scheduleIngest(app, "personal", [id]))!.id);
   expect(job.output.ingestOutcome).not.toBe("skipped");
   expect(job.input.watchItems).toHaveLength(1);
   await tick();
@@ -176,31 +176,31 @@ it("带着在盯事项的一批不过轻判，精读直接读，巡检不再起 
 });
 
 it("另一人的副本读过原文，本人这一份仍交给巡检", async () => {
-  createUser(app, { id: "lin", name: "小林" });
+  await createUser(app, { id: "lin", name: "小林" });
   const spaceId = personalSpaceId("lin");
   const message = { ...group, meta: { chatId: "oc_a", chatKind: "group" }, lines: ["交付日期定了 (om_one)"] };
-  const other = appendToSource(app, { ...message, spaceId }).id;
-  await execute(scheduleIngest(app, spaceId, [other])!.id);
+  const other = (await appendToSource(app, { ...message, spaceId })).id;
+  await execute((await scheduleIngest(app, spaceId, [other]))!.id);
   advance();
-  const id = appendToSource(app, message).id;
-  upsertItem(app, undefined, { kind: "watch", title: "项目 A 交付日期", watch: { sources: [id] } }, "user");
-  expect(scheduleIngest(app, "personal", [id])).toBeNull();
+  const id = (await appendToSource(app, message)).id;
+  await upsertItem(app, undefined, { kind: "watch", title: "项目 A 交付日期", watch: { sources: [id] } }, "user");
+  expect(await scheduleIngest(app, "personal", [id])).toBeNull();
   expect((await tick()).output.materialIngest).toBeUndefined();
   expect(turns[1].role).toBe("heartbeat");
   expect(turns[1].task).toContain(id);
 });
 
 it("成员只带自己的事项和通知，查询只匹配这次读的新行", async () => {
-  createUser(app, { id: "lin", name: "小林" });
+  await createUser(app, { id: "lin", name: "小林" });
   const spaceId = personalSpaceId("lin");
   const chat = { ...group, spaceId, uri: "chat:a" };
-  const id = upsertSource(app, { ...chat, text: "配送延期" }).id;
-  appendToSource(app, { ...chat, lines: ["现在可以交付"] });
-  const own = upsertItem(app, undefined, { spaceId, userId: "lin", kind: "waiting", title: "等交付", watch: { query: "可以交付" } }, "user");
-  const old = upsertItem(app, undefined, { spaceId, userId: "lin", kind: "watch", title: "盯延期", watch: { query: "配送延期" } }, "user");
-  const other = upsertItem(app, undefined, { spaceId, userId: "owner", kind: "watch", title: "本人等回音", watch: { sources: [id] } }, "user");
-  notify(app, { userId: "lin", title: "成员上次收到的提醒", entityId: own.id }, { push: false });
-  const job = await execute(scheduleIngest(app, spaceId, [id])!.id);
+  const id = (await upsertSource(app, { ...chat, text: "配送延期" })).id;
+  await appendToSource(app, { ...chat, lines: ["现在可以交付"] });
+  const own = await upsertItem(app, undefined, { spaceId, userId: "lin", kind: "waiting", title: "等交付", watch: { query: "可以交付" } }, "user");
+  const old = await upsertItem(app, undefined, { spaceId, userId: "lin", kind: "watch", title: "盯延期", watch: { query: "配送延期" } }, "user");
+  const other = await upsertItem(app, undefined, { spaceId, userId: "owner", kind: "watch", title: "本人等回音", watch: { sources: [id] } }, "user");
+  await notify(app, { userId: "lin", title: "成员上次收到的提醒", entityId: own.id }, { push: false });
+  const job = await execute((await scheduleIngest(app, spaceId, [id]))!.id);
   expect(job.input.watchItems).toMatchObject([{ itemId: own.id }]);
   expect(turns[0].task).toContain("成员上次收到的提醒");
   expect(turns[0].task).not.toContain(other.id);

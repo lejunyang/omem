@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../core/seq.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
@@ -12,9 +13,9 @@ import { one } from "../../core/db.ts";
 import { studyIdLabel } from "../../context/sources/tools/resolve.ts";
 import { runSteps } from "../../kernel/tools/history.ts";
 
-function toolRunAudience(ctx: ToolContext) {
+async function toolRunAudience(ctx: ToolContext) {
   const user = ctx.userId;
-  return { spaceIds: ctx.spaces ?? undefined, visibleTo: runAudience(ctx.app, user), reviewAudience: runAudience(ctx.app, user, "code.review.view") };
+  return { spaceIds: ctx.spaces ?? undefined, visibleTo: await runAudience(ctx.app, user), reviewAudience: await runAudience(ctx.app, user, "code.review.view") };
 }
 
 export function registerRunHistoryTools() {
@@ -22,9 +23,8 @@ export function registerRunHistoryTools() {
     name: "list_runs",
     description: "查看对话、前台回应及后台运行（交办的编码、整理、评审等）的状态。",
     schema: z.object({ kind: z.string().optional(), status: z.string().optional(), limit: z.number().int().optional() }),
-    handler: (ctx, a) =>
-      listRuns(ctx.app, { ...toolRunAudience(ctx), kind: a.kind, status: a.status, limit: a.limit ?? 20 })
-        .filter(r => ctx.role !== "front-desk" || ctx.userId === OWNER || runUser(ctx.app, r.id) === ctx.userId)
+    handler: async (ctx, a) =>
+      (await seqFilter(await listRuns(ctx.app, { ...await toolRunAudience(ctx), kind: a.kind, status: a.status, limit: a.limit ?? 20 }), async r => ctx.role !== "front-desk" || ctx.userId === OWNER || await runUser(ctx.app, r.id) === ctx.userId))
         .map((r) => `- ${r.id} [${r.kind}/${r.status}] ${r.kindLabel ? `${r.kindLabel}：` : ""}${r.title} · ${localStamp(r.createdAt, ctx.app.config.timezone)}${r.error ? " · 错误：" + truncate(r.error, 100) : ""}`)
         .join("\n") || "（无）",
   });
@@ -45,15 +45,15 @@ export function registerRunHistoryTools() {
       if (!run || (a.run && a.run_id && a.run !== a.run_id)) throw new HttpError(400, "run（或旧参数 run_id）填同一个运行 id");
       const id = run.replace(/^run:/, ""), study = studyIdLabel(id);
       if (study) throw new HttpError(400, `run_id 收到的是研究的${study} id。用 read_ledger，item 填研究的事项 id；run_id 只填运行 id（r 开头）。`);
-      const r = getRun(ctx.app, id);
-      if (r.spaceId) space(ctx, r.spaceId);
-      const allowed = scopeFor(ctx.app, ctx.userId, ctx.spaces);
+      const r = await getRun(ctx.app, id);
+      if (r.spaceId) await space(ctx, r.spaceId);
+      const allowed = await scopeFor(ctx.app, ctx.userId, ctx.spaces);
       if (r.spaceId && allowed && !allowed.includes(r.spaceId)) throw new HttpError(403, "不能访问该运行的空间");
       const user = ctx.userId;
-      if ((ctx.role === "front-desk" && user !== OWNER && runUser(ctx.app, r.id) !== user) || !canReadRun(ctx.app, user, r.id)) throw new HttpError(404, "找不到运行");
+      if ((ctx.role === "front-desk" && user !== OWNER && await runUser(ctx.app, r.id) !== user) || !await canReadRun(ctx.app, user, r.id)) throw new HttpError(404, "找不到运行");
       const { runKeptFrom, visibleRunEvent } = await import("../../kernel/agent/run/run-writes.ts");
-      if (runKeptFrom(ctx.app, user, r.id)) throw new HttpError(403, "这次运行用到了设成仅私下的内容，只有它的主人私下能看");
-      if (["code", "review"].includes(r.kind) && !canAccessRun(ctx.app, user, r.id, "code.review.view")) return `运行 ${r.id} [${r.kind}/${r.status}] ${r.title}`;
+      if (await runKeptFrom(ctx.app, user, r.id)) throw new HttpError(403, "这次运行用到了设成仅私下的内容，只有它的主人私下能看");
+      if (["code", "review"].includes(r.kind) && !await canAccessRun(ctx.app, user, r.id, "code.review.view")) return `运行 ${r.id} [${r.kind}/${r.status}] ${r.title}`;
       const ownerCalls = user === OWNER && ctx.commandHomeUser !== null && !actingMember(ctx);
       const onlyCalls = a.call !== undefined || a.calls_from !== undefined;
       if ((a.call_offset !== undefined && a.call === undefined) || (a.call !== undefined && a.calls_from !== undefined) || (onlyCalls && a.offset !== undefined))
@@ -71,37 +71,37 @@ export function registerRunHistoryTools() {
         const { liveProgress, workTreeText } = await import("../../loops/chat/live-progress.ts");
         const reader = { user, spaces: allowed };
         const conversationId = typeof r.input.conversationId === "string" ? r.input.conversationId : undefined;
-        const progress = liveProgress(ctx.app, r, reader, conversationId);
-        const work = workTreeText(ctx.app, r.id, reader);
+        const progress = await liveProgress(ctx.app, r, reader, conversationId);
+        const work = await workTreeText(ctx.app, r.id, reader);
         live = [progress, work && `派出的工作：\n${truncate(work, 2400)}`].filter(Boolean).join("\n\n");
         if (ctx.role === "front-desk") return `运行 ${r.id} [${r.kind}/${r.status}] ${r.title}\n${live}`;
       }
-      const children = listRuns(ctx.app, { ...toolRunAudience(ctx), parentId: r.id, limit: 200 }).filter(child => !child.spaceId || !allowed || allowed.includes(child.spaceId));
+      const children = (await listRuns(ctx.app, { ...await toolRunAudience(ctx), parentId: r.id, limit: 200 })).filter(child => !child.spaceId || !allowed || allowed.includes(child.spaceId));
       const childText = children.length ? `\n子运行：\n${children.map(child => `- ${child.id} [${child.kind}/${child.status}] ${child.title}${child.error ? ` · ${truncate(child.error, 200)}` : ""}`).join("\n")}\n` : "";
 
-      const events = runEvents(ctx.app, r.id).filter(e => e.type !== "thought").map(e => visibleRunEvent(ctx.app, user, e, true));
+      const events = await seqMap((await runEvents(ctx.app, r.id)).filter(e => e.type !== "thought"), e => visibleRunEvent(ctx.app, user, e, true));
       const text = events
         .filter((e) => e.type === "text")
         .map((e) => (e.data as { text: string }).text)
         .join("");
       const delivery = (r.output.codeChain as { askRunId?: string } | undefined)?.askRunId;
-      const progress = delivery && canReadRun(ctx.app, user, delivery) ? getRun(ctx.app, delivery).output.codeProgress : undefined;
+      const progress = delivery && await canReadRun(ctx.app, user, delivery) ? (await getRun(ctx.app, delivery)).output.codeProgress : undefined;
       const thinking = r.output.thinkingDelivery;
-      const outcome = (await import("../../loops/chat/reply-outcomes.ts")).replyOutcome(ctx.app, r.id);
+      const outcome = await (await import("../../loops/chat/reply-outcomes.ts")).replyOutcome(ctx.app, r.id);
       const outcomeText = outcome ? `${(await import("../../loops/chat/reply-outcomes.ts")).replyOutcomeText(outcome)}\n` : "";
       // A coding run's review findings by number, with review-lead's ruling and the owner's decision (for continue_code_run's fix).
       let findingText = "";
       if (r.kind === "code") {
         const { workRuns, DECISION_LABEL } = await import("../../loops/coding/review/review-fix.ts");
         const { reviewsOf, SEVERITY_LABEL } = await import("../../loops/coding/review/review.ts");
-        const reviews = reviewsOf(ctx.app, workRuns(ctx.app, r.id).filter(id => canAccessRun(ctx.app, user, id, "code.review.view")));
+        const reviews = await reviewsOf(ctx.app, await seqFilter(await workRuns(ctx.app, r.id), id => canAccessRun(ctx.app, user, id, "code.review.view")));
         const round = Math.max(0, ...reviews.map((x) => x.round));
         const rows = reviews.filter((x) => x.round === round).flatMap((x) => x.findings.map((f) => `- #${f.id} [${SEVERITY_LABEL[f.severity]} · ${x.check_name}] ${f.title}${f.file_path ? ` — ${f.file_path}${f.line ? `:${f.line}` : ""}` : ""}${f.state !== "open" ? ` · 负责人：${f.state}` : ""}${f.decision ? ` · 本人：${DECISION_LABEL[f.decision]}${f.decision_note ? `（${f.decision_note}）` : ""}` : ""}`));
         if (rows.length) findingText = `第 ${round} 轮评审的问题（continue_code_run 的 fix 用这些编号）：\n${rows.join("\n")}\n`;
       }
-      const callDirectory = ownerCalls ? (await import("../../kernel/agent/run/run-calls.ts")).runCalls(ctx.app, r.id, {}) : "";
-      const originalAnswer = ownerCalls && r.kind === "ask" ? (typeof r.output.answer === "string" ? r.output.answer : one<{ text: string }>(ctx.app.db,
-        "select text from messages where run_id = ? and role = 'assistant' order by created_at desc limit 1", id)?.text) : undefined;
+      const callDirectory = ownerCalls ? await (await import("../../kernel/agent/run/run-calls.ts")).runCalls(ctx.app, r.id, {}) : "";
+      const originalAnswer = ownerCalls && r.kind === "ask" ? (typeof r.output.answer === "string" ? r.output.answer : (await one<{ text: string }>(ctx.app.db,
+        "select text from messages where run_id = ? and role = 'assistant' order by created_at desc limit 1", id))?.text) : undefined;
       const answer = originalAnswer ? `回答全文：\n${originalAnswer}\n` : "";
       return `${progress ? `飞书进度投递：${JSON.stringify(progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(thinking)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${r.title}\n输出：${truncate(JSON.stringify(r.output, null, 1), 3000)}\n${r.error ? "错误：" + r.error + "\n" : ""}${findingText}${outcomeText}${childText}${live ? `${live}\n` : ""}${callDirectory}${runSteps(events, r.status)}${answer}最后的说明：\n${truncate(text.slice(-3000), 3000)}`;
     },

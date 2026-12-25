@@ -8,34 +8,34 @@ import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, T
 export class PostgresTextIndex implements TextIndexBackend {
   readonly db: Db;
   constructor(db: Db) { this.db = db; }
-  create(kind: TextKind) { exec(this.db, postgresTextDdl(kind)); }
-  put(kind: TextKind, records: TextRecord[]) {
+  async create(kind: TextKind) { await exec(this.db, postgresTextDdl(kind)); }
+  async put(kind: TextKind, records: TextRecord[]) {
     if (!records.length) return;
-    withinTx(this.db, () => {
+    await withinTx(this.db, async () => {
       const insert = stmt(this.db, `insert into ${postgresTextTables[kind]}(id,space_id,document)
       values(?,?,setweight(to_tsvector('simple', ?), 'A') || setweight(to_tsvector('simple', ?), 'D'))
       on conflict(id) do update set space_id=excluded.space_id,document=excluded.document`);
-      for (const record of records) insert.run(kind === "chunk" ? Number(record.id) : record.id, record.spaceId, record.titleTerms.join(" "), record.bodyTerms.join(" "));
+      for (const record of records) await insert.run(kind === "chunk" ? Number(record.id) : record.id, record.spaceId, record.titleTerms.join(" "), record.bodyTerms.join(" "));
     });
   }
-  remove(kind: TextKind, ids: string[]) {
+  async remove(kind: TextKind, ids: string[]) {
     if (!ids.length) return;
-    withinTx(this.db, () => {
+    await withinTx(this.db, async () => {
       const remove = stmt(this.db, `delete from ${postgresTextTables[kind]} where id = ?`);
-      for (const id of ids) remove.run(kind === "chunk" ? Number(id) : id);
+      for (const id of ids) await remove.run(kind === "chunk" ? Number(id) : id);
     });
   }
-  owners(kind: TextKind, after: string, limit: number, mapped: boolean): TextOwner[] {
+  async owners(kind: TextKind, after: string, limit: number, mapped: boolean): Promise<TextOwner[]> {
     return postgresTextOwners(this.db, postgresTextTables[kind], kind, after, limit, mapped);
   }
-  query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[] {
+  async query<K extends TextKind>(kind: K, args: TextQuery): Promise<TextMatch<K>[]> {
     if (postgresTextEmpty(kind, args)) return [];
     const { columns, join, filter, params, weights } = postgresTextRead(kind, args);
     const scale = Math.max(...weights) || 1;
     // ts_rank arrays are D,C,B,A; unused B/C stay zero. Keep the requested ratio.
     const rankWeights = `{${weights[1] / scale},0,0,${weights[0] / scale}}`;
     const query = postgresOrQuery(args.terms);
-    const rows = all<TextData[K] & { text_score: number }>(this.db,
+    const rows = await all<TextData[K] & { text_score: number }>(this.db,
       `select ${columns},ts_rank(cast(? as real[]),f.document,to_tsquery('simple', ?)) text_score
        from ${postgresTextTables[kind]} f ${join} where f.document @@ to_tsquery('simple', ?)
        ${filter} order by text_score desc,f.id asc limit ?`, rankWeights, query, query, ...params, args.limit);

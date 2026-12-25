@@ -6,19 +6,19 @@ import type { App } from "../../core/app.ts";
 type ReadGrant = {
   app: App;
   userId: string;
-  spaces: () => string[];
+  spaces: () => string[] | Promise<string[]>;
   active: boolean;
 };
 const current = new AsyncLocalStorage<ReadGrant>();
 const running = new Map<string, ReadGrant>();
 
-export function consultationSpaces(app: App, userId: string) {
+export async function consultationSpaces(app: App, userId: string) {
   const grant = current.getStore();
   if (!grant || grant.app !== app || grant.userId !== userId) return null;
-  return grant.active ? grant.spaces() : [];
+  return grant.active ? await grant.spaces() : [];
 }
 
-export async function withConsultation<T>(app: App, userId: string, spaces: () => string[],
+export async function withConsultation<T>(app: App, userId: string, spaces: () => string[] | Promise<string[]>,
   work: (bind: (runId: string) => void) => Promise<T>) {
   const grant: ReadGrant = { app, userId, spaces, active: true };
   let id: string | undefined;
@@ -33,8 +33,8 @@ export async function withConsultation<T>(app: App, userId: string, spaces: () =
   }
 }
 
-export function withConsultationTool<T>(ctx: { app: App; userId: string; runId: string | null }, work: () => T): T {
+export async function withConsultationTool<T>(ctx: { app: App; userId: string; runId: string | null }, work: () => T | Promise<T>): Promise<T> {
   const grant = ctx.runId && running.get(ctx.runId);
   if (grant && grant.app === ctx.app && grant.userId === ctx.userId) return current.run(grant, work);
-  return current.getStore() ? current.exit(work) : work();
+  return current.getStore() ? current.exit(work) : await work();
 }

@@ -1,3 +1,4 @@
+import { seqFilter } from "../../../core/seq.ts";
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
 import { getSource, sourceOutline } from "../store.ts";
@@ -31,9 +32,9 @@ export function registerSourceOutlineTool() {
     schema: z.object({ source: z.string(), space: z.string().optional() }),
     handler: async (ctx, a) => {
       const id = await resolveSource(ctx, a.source, a.space);
-      const s = getSource(ctx.app, id);
+      const s = await getSource(ctx.app, id);
       await requireReadable(ctx.app, ctx.userId, id);
-      const o = sourceOutline(ctx.app, id);
+      const o = await sourceOutline(ctx.app, id);
       const lines = [`材料 ${s.id} · ${s.uri}`];
       if (o.symbols.length) lines.push(...o.symbols.map((y) => `- ${y.kind} ${y.qname}  L${y.line_start}-${y.line_end}${y.exported ? " (export)" : ""}  ${truncate(y.signature, 120)}`));
       else lines.push(...[...new Map(o.sections.map((c) => [c.path || c.title, c])).values()].map((c) => `- ${c.path || c.title}  L${c.line_start}-${c.line_end}`));
@@ -48,17 +49,17 @@ const levelText = Object.entries(LEVEL_LABELS).map(([k, v]) => `${k}（${v}）`)
  * A catalog listing for agents: one line per node, children indented. Sources of a subclass that is off
  * (src/kernel/modules/context-classes.ts) are left out like hidden ones, and folders holding only them with them.
  */
-export function catalogListing(ctx: ToolContext, spaceId: string, under: string, depth: number, given: TreeFilter, limit: number) {
+export async function catalogListing(ctx: ToolContext, spaceId: string, under: string, depth: number, given: TreeFilter, limit: number) {
   let f = given;
   if (closedClassRules("sources").length) {
     const hidden = new Set(given.hiddenSources);
-    for (const r of catalog(ctx.app, spaceId).rows.values()) if (closedClassOf("sources", r)) hidden.add(r.id);
+    for (const r of (await catalog(ctx.app, spaceId)).rows.values()) if (closedClassOf("sources", r)) hidden.add(r.id);
     f = { ...given, hiddenSources: hidden };
   }
   const out: string[] = [];
   let total = 0;
-  const walk = (key: string, level: number) => {
-    const r = treeChildren(ctx.app, spaceId, key, f);
+  const walk = async (key: string, level: number) => {
+    const r = await treeChildren(ctx.app, spaceId, key, f);
     if (level === 0 && key && !r.path.length) throw new HttpError(404, `目录里没有节点 ${key}（不带 under 先看顶层）`);
     for (const n of r.nodes) {
       if (out.length >= limit) return;
@@ -67,33 +68,33 @@ export function catalogListing(ctx: ToolContext, spaceId: string, under: string,
       const set = n.level ? `〔${LEVEL_LABELS[n.level.level]}${n.level.by === "owner" ? "，本人定" : n.level.inherited ? "，随上级" : ""}${n.level.status === "rejected" ? "，本人否定过" : ""}〕` : "";
       const what = n.sourceId ? `材料 ${n.sourceId}${n.sourceKind ? ` ${n.sourceKind}` : ""}` : `${n.count} 份${lv ? `（${lv}）` : ""}`;
       out.push(`${"  ".repeat(level)}- ${n.key}「${n.title}」${what}${n.sourceId && n.hasChildren ? `，下面 ${n.count - 1} 份` : ""}${n.notes ? `，标注 ${n.notes}` : ""}${n.uncaptured ? "（未采集）" : ""}${set}`);
-      if (n.hasChildren && level + 1 < depth) walk(n.key, level + 1);
+      if (n.hasChildren && level + 1 < depth) await walk(n.key, level + 1);
     }
   };
-  walk(under, 0);
-  const head = under ? `${spaceId} / ${nodePath(catalog(ctx.app, spaceId), under)}` : `${spaceId} 顶层目录`;
+  await walk(under, 0);
+  const head = under ? `${spaceId} / ${nodePath(await catalog(ctx.app, spaceId), under)}` : `${spaceId} 顶层目录`;
   return `${head}${out.length >= limit ? `（只列出前 ${limit} 个节点，用 under 往下看）` : ""}
 ${out.join("\n") || "（没有）"}`;
 }
 
 /** 精读只在本批读聊天时拿到调档工具。归档或权限筛掉的材料已从 readingTiers 剔除。 */
-function ingestChats(app: ToolContext["app"], runId: string | null) {
-  const row = one<{ input: string }>(app.db, "select input from runs where id=? and kind='ingest'", runId);
+async function ingestChats(app: ToolContext["app"], runId: string | null) {
+  const row = await one<{ input: string }>(app.db, "select input from runs where id=? and kind='ingest'", runId);
   if (!row) return [];
   const { sourceIds, readingTiers } = JSON.parse(row.input) as { sourceIds?: string[]; readingTiers?: Record<string, unknown> };
-  return (sourceIds ?? []).filter(id => (!readingTiers || Object.hasOwn(readingTiers, id))
-    && one(app.db, "select 1 from sources where id=? and kind='chat'", id));
+  return seqFilter(sourceIds ?? [], async id => (!readingTiers || Object.hasOwn(readingTiers, id))
+    && await one(app.db, "select 1 from sources where id=? and kind='chat'", id));
 }
 
 /** 按会话找材料时，沿用共读的副本次序。精读只选本轮真正分到的那份。 */
 async function paceSource(ctx: ToolContext, ref: string) {
   const { app, userId, runId } = ctx;
-  const batch = ctx.role === "ingest" ? ingestChats(app, runId) : undefined;
+  const batch = ctx.role === "ingest" ? await ingestChats(app, runId) : undefined;
   const scope = ctx.writable ?? ctx.spaces;
-  const direct = one<{ id: string; spaceId: string }>(app.db,
+  const direct = await one<{ id: string; spaceId: string }>(app.db,
     'select id, space_id as "spaceId" from sources where id=? and deleted_at is null', ref.replace(/^src:/, ""));
-  let candidates = direct ? [direct] : chatCopies(app, ref);
-  if (!candidates.length) candidates = selectSources(app, { kind: "chat", chat_id: ref }, scope).map(row => ({ id: row.id, spaceId: row.space_id }));
+  let candidates = direct ? [direct] : await chatCopies(app, ref);
+  if (!candidates.length) candidates = (await selectSources(app, { kind: "chat", chat_id: ref }, scope)).map(row => ({ id: row.id, spaceId: row.space_id }));
   for (const { id, spaceId } of candidates) {
     if ((batch && !batch.includes(id)) || (scope && !scope.includes(spaceId))) continue;
     if (await sourceReadable(app, userId, id)) return getSource(app, id);
@@ -105,7 +106,7 @@ async function paceSource(ctx: ToolContext, ref: string) {
 export function registerAttentionTools() {
   def({
     name: "set_reading_pace",
-    available: (app, _user, turn) => turn?.role !== "ingest" || ingestChats(app, turn.runId).length > 0,
+    available: async (app, _user, turn) => turn?.role !== "ingest" || (await ingestChats(app, turn.runId)).length > 0,
     description: "本人或成员要让一个会话这几天读快一点，或只盯某类动静时用。source 填材料 id 或聊天会话 id。tier 选 follow（跟）、normal（常规）、digest（汇总），reason 写一句理由。默认 24 小时，最长 168 小时。写了 condition 就只在新内容符合条件时立即精读，平时沿用原档位。手动固定优先。取消时只传 source 和 clear=true。",
     write: true,
     schema: readingPaceSchema.partial({ tier: true, reason: true }).extend({
@@ -119,8 +120,8 @@ export function registerAttentionTools() {
         if (!a.tier || !a.reason) throw new HttpError(400, "请指定临时档位 tier 和理由 reason");
         pace = { tier: a.tier, reason: a.reason, hours: a.hours, condition: a.condition };
       }
-      const until = setReadingPace(ctx.app, source, ctx.userId, ctx.runId, pace);
-      retimeIngest(ctx.app, source);
+      const until = await setReadingPace(ctx.app, source, ctx.userId, ctx.runId, pace);
+      await retimeIngest(ctx.app, source);
       return until ? `材料 ${source.id} 已设临时精读档位 ${a.tier}，${until} 到期。` : `已取消材料 ${source.id} 的临时精读设置。`;
     },
   });
@@ -144,25 +145,25 @@ export function registerAttentionTools() {
       if (ctx.userId !== OWNER) {
         if (a.ids?.length !== 1 || a.under || a.chat_id || a.title_contains || a.wiki_path_contains) throw new HttpError(403, "成员只能按材料 ID 调整一份材料的关注程度");
         await requireReadable(ctx.app, ctx.userId, a.ids[0]);
-        inScope(ctx, getSource(ctx.app, a.ids[0]).spaceId, "材料", "sources.edit");
+        await inScope(ctx, (await getSource(ctx.app, a.ids[0])).spaceId, "材料", "sources.edit");
       }
       if (a.under) {
-        const sp = space(ctx, a.space);
-        inScope(ctx, sp, "目录定级", "sources.edit");
-        const r = setNodeLevel(ctx.app, sp, a.under, a.level, by, { reason: a.reason, runId: ctx.runId });
-        const path = nodePath(catalog(ctx.app, sp), a.under);
-        if (ctx.runId && r.changed) addRunEvent(ctx.app, ctx.runId, "status", { text: `目录「${path}」→ ${LEVEL_LABELS[a.level]}（${a.reason}）` });
+        const sp = await space(ctx, a.space);
+        await inScope(ctx, sp, "目录定级", "sources.edit");
+        const r = await setNodeLevel(ctx.app, sp, a.under, a.level, by, { reason: a.reason, runId: ctx.runId });
+        const path = nodePath(await catalog(ctx.app, sp), a.under);
+        if (ctx.runId && r.changed) await addRunEvent(ctx.app, ctx.runId, "status", { text: `目录「${path}」→ ${LEVEL_LABELS[a.level]}（${a.reason}）` });
         if (r.kept) return `目录「${path}」${"rejected" in r && r.rejected ? "的这一档本人否定过" : "是本人定的档"}，没改。`;
         return `目录「${path}」→ ${LEVEL_LABELS[a.level]}，下面 ${r.sources} 份材料的档随之更新（自己定过档的单份不变）。`;
       }
-      const filter = { ids: a.ids, chat_id: a.chat_id, title_contains: a.title_contains, wiki_path_contains: a.wiki_path_contains, space: a.space ? space(ctx, a.space) : undefined };
+      const filter = { ids: a.ids, chat_id: a.chat_id, title_contains: a.title_contains, wiki_path_contains: a.wiki_path_contains, space: a.space ? await space(ctx, a.space) : undefined };
       if (!a.ids?.length && !a.chat_id && !a.title_contains && !a.wiki_path_contains) throw new HttpError(400, "给出 under、ids、chat_id、title_contains 或 wiki_path_contains 之一");
       // Not the sources of a subclass that is off (src/kernel/modules/context-classes.ts).
-      const picked = selectSources(ctx.app, filter, ctx.writable ?? ctx.spaces ?? null), hidden = hiddenPrivate(ctx.app, ctx.userId, "source", picked.map((r) => r.id));
+      const picked = await selectSources(ctx.app, filter, ctx.writable ?? ctx.spaces ?? null), hidden = await hiddenPrivate(ctx.app, ctx.userId, "source", picked.map((r) => r.id));
       const rows = picked.filter((r) => !closedClassOf("sources", r) && !hidden.has(r.id));
       if (!rows.length) return "没有符合条件的材料（或不在本次能改的空间里）。";
-      const r = setAttention(ctx.app, rows.map((x) => x.id), a.level, by, { reason: a.reason, runId: ctx.runId });
-      if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "status", { text: `${LEVEL_LABELS[a.level]}：${rows.length} 份（${a.reason}）` });
+      const r = await setAttention(ctx.app, rows.map((x) => x.id), a.level, by, { reason: a.reason, runId: ctx.runId });
+      if (ctx.runId) await addRunEvent(ctx.app, ctx.runId, "status", { text: `${LEVEL_LABELS[a.level]}：${rows.length} 份（${a.reason}）` });
       return `${rows.length} 份材料 → ${LEVEL_LABELS[a.level]}：改了 ${r.changed} 份${r.kept ? `，${r.kept} 份是本人定的，没动` : ""}。`;
     },
   });
@@ -185,15 +186,15 @@ export function registerAttentionTools() {
     handler: async (ctx, a) => {
       const id = await resolveSource(ctx, a.source);
       await requireReadable(ctx.app, ctx.userId, id);
-      const s = getSource(ctx.app, id);
-      inScope(ctx, s.spaceId, "材料标注", "sources.edit");
+      const s = await getSource(ctx.app, id);
+      await inScope(ctx, s.spaceId, "材料标注", "sources.edit");
       const by = ctx.actor === "user" ? "owner" : "agent";
       if (a.remove) {
-        if (!sourceNotes(ctx.app, id).some(note => note.id === a.remove)) throw new HttpError(404, "材料上没有这条标注");
-        removeSourceNote(ctx.app, a.remove, by);
+        if (!(await sourceNotes(ctx.app, id)).some(note => note.id === a.remove)) throw new HttpError(404, "材料上没有这条标注");
+        await removeSourceNote(ctx.app, a.remove, by);
         return `已删除标注 #${a.remove}`;
       }
-      const r = addSourceNote(ctx.app, { sourceId: id, lineStart: a.from ?? null, lineEnd: a.to ?? a.from ?? null, quote: a.quote ?? null, kind: a.kind, note: a.note, ref: a.ref ?? null, by, runId: ctx.runId });
+      const r = await addSourceNote(ctx.app, { sourceId: id, lineStart: a.from ?? null, lineEnd: a.to ?? a.from ?? null, quote: a.quote ?? null, kind: a.kind, note: a.note, ref: a.ref ?? null, by, runId: ctx.runId });
       if (r.kept) return "rejected" in r && r.rejected ? `本人否定过这段的同类标注（#${r.id}），不再加。` : `这段本人已经标过同类标注（#${r.id}），没改。`;
       return `已标注 #${r.id}：${s.title}${r.lineStart ? ` L${r.lineStart}${r.lineEnd && r.lineEnd !== r.lineStart ? `-${r.lineEnd}` : ""}` : "（整份）"} ${NOTE_LABELS[a.kind]}${by === "agent" ? "（待本人确认，先按一半强度生效）" : ""}`;
     },
@@ -210,23 +211,23 @@ export function registerAttentionTools() {
       rule: attentionRuleSchema.partial({ description: true, enabled: true }).optional(),
       space: z.string().optional().describe("apply 时只处理这个空间"),
     }),
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       if (a.action === "list") {
-        const rules = listAttentionRules(ctx.app);
+        const rules = await listAttentionRules(ctx.app);
         return rules.length ? rules.map((r) => `- ${r.id} ${r.enabled ? "" : "（停用）"}${r.name} → ${LEVEL_LABELS[r.level]}：${JSON.stringify(r.conditions)}`).join("\n") : "还没有关注程度规则。";
       }
       if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人能改关注程度规则");
       if (a.action === "delete") {
         if (!a.id) throw new HttpError(400, "缺 id");
-        deleteAttentionRule(ctx.app, a.id);
+        await deleteAttentionRule(ctx.app, a.id);
         return `已删除规则 ${a.id}`;
       }
       if (a.action === "apply") {
-        const r = applyAttentionRulesToExisting(ctx.app, a.space ? [space(ctx, a.space)] : ctx.spaces);
+        const r = await applyAttentionRulesToExisting(ctx.app, a.space ? [await space(ctx, a.space)] : ctx.spaces);
         return `查看了 ${r.checked} 份没人手动定过的材料，改了 ${r.changed} 份。`;
       }
       if (!a.rule) throw new HttpError(400, "缺 rule");
-      const saved = saveAttentionRule(ctx.app, a.rule, a.id);
+      const saved = await saveAttentionRule(ctx.app, a.rule, a.id);
       return `已保存规则 ${saved.id}「${saved.name}」→ ${LEVEL_LABELS[saved.level]}。要用到已入库的材料上，再调用 action=apply。`;
     },
   });
@@ -260,19 +261,19 @@ export function registerAttentionTools() {
       const userId = beneficiaryFor(ctx);
       const caller = { ...ctx, userId };
       const own = (id: string) => d.digestFor(ctx.app, userId, id, ctx.spaces);
-      if (a.action === "status") return d.digestStatusText(ctx.app, a.job_id ? [own(a.job_id)] : d.digestsFor(ctx.app, userId, { spaces: ctx.spaces }));
-      if (a.after) own(a.after);
+      if (a.action === "status") return d.digestStatusText(ctx.app, a.job_id ? [await own(a.job_id)] : await d.digestsFor(ctx.app, userId, { spaces: ctx.spaces }));
+      if (a.after) await own(a.after);
       if (a.action !== "start") {
         if (!a.job_id) throw new HttpError(400, "缺 job_id");
-        inScope(caller, own(a.job_id).spaceId, "整理任务");
-        if (a.action === "pace") return d.digestStatusText(ctx.app, [d.updateDigestJob(ctx.app, userId, a.job_id, { parallel: a.parallel, batch: a.batch, chars: a.chars, after: a.after })]);
-        const j = d.setDigestStatus(ctx.app, userId, a.job_id, a.action === "resume" ? "active" : a.action === "pause" ? "paused" : "stopped");
+        await inScope(caller, (await own(a.job_id)).spaceId, "整理任务");
+        if (a.action === "pace") return d.digestStatusText(ctx.app, [await d.updateDigestJob(ctx.app, userId, a.job_id, { parallel: a.parallel, batch: a.batch, chars: a.chars, after: a.after })]);
+        const j = await d.setDigestStatus(ctx.app, userId, a.job_id, a.action === "resume" ? "active" : a.action === "pause" ? "paused" : "stopped");
         return d.digestStatusText(ctx.app, [j]);
       }
       if (!a.mode) throw new HttpError(400, "缺 mode（triage 或 digest）");
-      const sp = writeSpace(caller, a.space);
+      const sp = await writeSpace(caller, a.space);
       if (a.agent) checkProfile(caller, a.agent);
-      const job = d.createDigestJob(ctx.app, userId, {
+      const job = await d.createDigestJob(ctx.app, userId, {
         mode: a.mode, space: sp, title: a.title, goal: a.goal ?? "", agent: a.agent, execution: a.execution, parallel: a.parallel, batch: a.batch, chars: a.chars, after: a.after,
         filter: { chat_id: a.chat_id, title_contains: a.title_contains, wiki_path_contains: a.wiki_path_contains, kind: a.kind, level: a.level },
       });

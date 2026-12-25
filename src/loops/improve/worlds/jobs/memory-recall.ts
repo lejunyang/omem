@@ -7,5 +7,5 @@ export async function memoryRecall({ app }: World, { cases }: { cases: RecallCas
   await embedMemories(app);
   const list = [];
   for (const c of cases) list.push(await carried(app, c));
-  return { cases: list, unvectored: unvectored(app) };
+  return { cases: list, unvectored: await unvectored(app) };
 }

@@ -2,7 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { callTool, toolList } from "../../../../../src/agents/tools.ts";
-import { run } from "../../../../../src/core/db.ts";
+import { run, dbLater } from "../../../../../src/core/db.ts";
 import { listOutputs } from "../../../../../src/kernel/agent/answer/check/outputs.ts";
 import { withOutputs } from "../../../../../src/kernel/agent/answer/check/running.ts";
 import { runChecks } from "../../../../../src/kernel/agent/answer/check/store.ts";
@@ -20,7 +20,7 @@ const GOOD = "37 笔退款晚到账，已恢复，不用处理。\n\n支付通�
 
 /** 插件写给人看的内容登记了 `writes` 就会查（docs/v2/kernel/output-check.md 第 2 节）：在 omem 里跑的和隔离进程里跑的一样。 */
 describe("插件工具的输出检查", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.config.answers.outputs = Object.fromEntries(["ticketa", "ticketb"].map(id => [`${id}:${id}_comment`, { template: "brief" }]));
   fakeDecisions(app, noConclusion);
   saveAnswer(app, "templates", "brief", { name: "简报", first: "结论", checks: [CONCLUSION], check: "revise", body: "第一句写结论。" });
@@ -35,9 +35,9 @@ describe("插件工具的输出检查", async () => {
 }`);
   }
   await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
-  afterAll(() => {
+  afterAll(async () => {
     setDecisionFetchForTests(null);
-    for (const id of ["ticketa", "ticketb"]) untrustPlugin(app, id);
+    for (const id of ["ticketa", "ticketb"]) await untrustPlugin(app, id);
     app.db.close();
     rmSync(app.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
@@ -46,15 +46,15 @@ describe("插件工具的输出检查", async () => {
     expect((await trustPlugin(app, id, mode)).runMode).toBe(mode);
     const name = `${id}_comment`, output = `${id}:${name}`;
     expect(listOutputs(app).find(o => o.id === output)).toEqual({ id: output, kind: "message", label: "单子评论", tools: [name], set: { template: "brief" }, template: { id: "brief", name: "简报" }, mode: "revise" });
-    const { id: runId } = createRun(app, { userId: "owner", kind: "agent", title: "回单子", spaceId: "personal", input: {} });
-    run(app.db, "update runs set status='running' where id=?", runId);
+    const { id: runId } = await createRun(app, { userId: "owner", kind: "agent", title: "回单子", spaceId: "personal", input: {} });
+    await run(app.db, "update runs set status='running' where id=?", runId);
     const ctx: ToolContext = { app, runId, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
-    await withOutputs({ app, run: getRun(app, runId), signal: new AbortController().signal, event: (type, data) => addRunEvent(app, runId, type, data), output: data => setRunOutput(app, runId, data) }, async () => {
+    await withOutputs({ app, run: await getRun(app, runId), signal: new AbortController().signal, event: (type, data) => dbLater(() => addRunEvent(app, runId, type, data)), output: data => setRunOutput(app, runId, data) }, async () => {
       expect(await callTool(ctx, name, { ticket: "T1", comment: LONG })).toMatchObject({ isError: true, text: expect.stringContaining("还没写出去") });
       expect(await callTool(ctx, name, { ticket: "T1", comment: GOOD })).toMatchObject({ isError: false, text: "第 1 条：37 笔" });
     });
-    expect(runChecks(app, runId)).toEqual([expect.objectContaining({ output, target: "T1", outcome: "revised", revised: GOOD })]);
-    untrustPlugin(app, id);
+    expect(await runChecks(app, runId)).toEqual([expect.objectContaining({ output, target: "T1", outcome: "revised", revised: GOOD })]);
+    await untrustPlugin(app, id);
     expect(toolList().some(t => t.name === name)).toBe(false);
     expect(listOutputs(app).some(o => o.id === output)).toBe(false);
   });

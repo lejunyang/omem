@@ -15,13 +15,13 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { readKeys } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { ROUTE_RULES } from "../../../src/kernel/identity/routes.ts";
-const apps: ReturnType<typeof testApp>[] = [];
-function setup() { const app = testApp(); apps.push(app); return app; }
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
+async function setup() { const app = await testApp(); apps.push(app); return app; }
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
 const command = { command: process.execPath, args: [resolve("test/fixture-mcp-server.ts")] };
 
 it.each(["http", "sse"])("probes %s with saved headers and redacts tool descriptions", async (kind) => {
-  const app = setup();
+  const app = await setup();
   const clients: Server[] = [];
   const seen: (string | undefined)[] = [];
   let sse: SSEServerTransport | undefined;
@@ -50,7 +50,7 @@ it.each(["http", "sse"])("probes %s with saved headers and redacts tool descript
   const address = http.address() as { port: number };
   const api = await startServer(app, { port: 0, quiet: true });
   try {
-    saveMcpServer(app, "docs", { url: `http://127.0.0.1:${address.port}/mcp`, secrets: { Authorization: "header-secret" } });
+    await saveMcpServer(app, "docs", { url: `http://127.0.0.1:${address.port}/mcp`, secrets: { Authorization: "header-secret" } });
     const response = await api.inject({ method: "POST", url: "/api/mcp/docs/test" });
     expect(response.json()).toEqual({ ok: true, tools: [{ name: "lookup", description: "token [密钥]" }] });
     expect(seen.length).toBeGreaterThan(1);
@@ -64,39 +64,39 @@ it.each(["http", "sse"])("probes %s with saved headers and redacts tool descript
   }
 }, 25_000);
 
-it("saves names and set flags, keeps null values and removes omitted secrets", () => {
-  const app = setup();
-  const view = saveMcpServer(app, "docs", { ...command, description: "示例查询", secrets: { TOKEN: "private-token", OLD: "old-token" } });
+it("saves names and set flags, keeps null values and removes omitted secrets", async () => {
+  const app = await setup();
+  const view = await saveMcpServer(app, "docs", { ...command, description: "示例查询", secrets: { TOKEN: "private-token", OLD: "old-token" } });
   expect(view).toMatchObject({ name: "docs", kind: "command", secrets: [{ name: "TOKEN", set: true }, { name: "OLD", set: true }] });
   expect(JSON.stringify(listMcpServers(app))).not.toContain("private-token");
   expect(readFileSync(join(app.home, "config.json"), "utf8")).not.toContain("private-token");
-  saveMcpServer(app, "docs", { ...command, secrets: { TOKEN: null } });
+  await saveMcpServer(app, "docs", { ...command, secrets: { TOKEN: null } });
   expect(mcpServersFor(app, ["docs", "missing", "docs"])).toEqual({ docs: { ...command, env: { TOKEN: "private-token" }, readOnly: false } });
   expect(listMcpServers(app)[0].secrets).toEqual([{ name: "TOKEN", set: true }]);
-  saveMcpServer(app, "docs", { url: "https://example.com/mcp", secrets: { Authorization: "Bearer hidden" }, readOnly: true });
+  await saveMcpServer(app, "docs", { url: "https://example.com/mcp", secrets: { Authorization: "Bearer hidden" }, readOnly: true });
   expect(mcpServersFor(app, ["docs"])).toEqual({ docs: { url: "https://example.com/mcp", headers: { Authorization: "Bearer hidden" }, readOnly: true } });
-  saveMcpServer(app, "docs", { url: "https://example.com/mcp", secrets: { Authorization: null } });
+  await saveMcpServer(app, "docs", { url: "https://example.com/mcp", secrets: { Authorization: null } });
   expect(listMcpServers(app)[0].secrets).toEqual([{ name: "Authorization", set: true }]);
-  deleteMcpServer(app, "docs");
+  await deleteMcpServer(app, "docs");
   expect(listMcpServers(app)).toEqual([]);
   expect(readKeys(app.home)["mcp:docs"]).toBeUndefined();
   expect(mcpServersFor(app, ["docs"])).toEqual({});
-  expect(() => deleteMcpServer(app, "docs")).toThrow("没有名为");
+  await expect(() => deleteMcpServer(app, "docs")).rejects.toThrow("没有名为");
 });
 
-it("validates command-or-url, URL, names and missing kept values without changing saved data", () => {
-  const app = setup();
-  for (const input of [{}, { command: "node", url: "https://example.com/mcp" }, { url: "file:///example" }]) expect(() => saveMcpServer(app, "docs", input)).toThrow();
-  expect(() => saveMcpServer(app, "Bad Name", command)).toThrow("名称");
+it("validates command-or-url, URL, names and missing kept values without changing saved data", async () => {
+  const app = await setup();
+  for (const input of [{}, { command: "node", url: "https://example.com/mcp" }, { url: "file:///example" }]) await expect(() => saveMcpServer(app, "docs", input)).rejects.toThrow();
+  await expect(() => saveMcpServer(app, "Bad Name", command)).rejects.toThrow("名称");
   // A name with no value yet is kept and shown as not set; a run gets the server without it.
-  expect(saveMcpServer(app, "unfilled", { ...command, secrets: { TOKEN: null } }).secrets).toEqual([{ name: "TOKEN", set: false }]);
+  expect((await saveMcpServer(app, "unfilled", { ...command, secrets: { TOKEN: null } })).secrets).toEqual([{ name: "TOKEN", set: false }]);
   expect(mcpServersFor(app, ["unfilled"]).unfilled).toMatchObject({ env: {} });
-  deleteMcpServer(app, "unfilled");
+  await deleteMcpServer(app, "unfilled");
   expect(listMcpServers(app)).toEqual([]);
 });
 
-it("assigns role servers, rejects unknown servers and guest roles, returns the overlay", () => {
-  const app = setup(); saveMcpServer(app, "docs", command);
+it("assigns role servers, rejects unknown servers and guest roles, returns the overlay", async () => {
+  const app = await setup(); await saveMcpServer(app, "docs", command);
   expect(() => setRoleMcp(app, "assistant", ["missing"])).toThrow("没有这些 MCP 服务");
   for (const role of ["guest", "gatekeeper"]) expect(() => setRoleMcp(app, role, ["docs"])).toThrow("回答访客");
   expect(setRoleMcp(app, "assistant", ["docs", "docs"]).overlay.mcp).toEqual(["docs"]);
@@ -104,29 +104,29 @@ it("assigns role servers, rejects unknown servers and guest roles, returns the o
   expect(setRoleMcp(app, "assistant", []).overlay.mcp ?? []).toEqual([]);
 });
 
-it("gives named servers only to owner runs, filters replay to read-only and excludes review checks", () => {
-  const app = setup(); app.baseUrl = "http://127.0.0.1:1";
+it("gives named servers only to owner runs, filters replay to read-only and excludes review checks", async () => {
+  const app = await setup(); app.baseUrl = "http://127.0.0.1:1";
   app.config.agents.default = "fake";
   app.config.agents.profiles = [{ id: "fake", transport: "acp", ...command, env: {}, idleTimeoutMs: 60000 }];
-  saveMcpServer(app, "docs", { ...command, readOnly: true, secrets: { TOKEN: "real-token" } });
-  saveMcpServer(app, "writer", command);
+  await saveMcpServer(app, "docs", { ...command, readOnly: true, secrets: { TOKEN: "real-token" } });
+  await saveMcpServer(app, "writer", command);
   const spec = { ...agentSpecSchema.parse({ name: "investigator", description: "查询示例材料", tools: ["search"], mcpServers: ["docs", "writer"] }), prompt: "查清问题。" };
   const input = { actor: { spec }, spaceId: "personal", runId: null };
-  expect(prepareRun(app, input).extraMcp).toEqual({ docs: { ...command, env: { TOKEN: "real-token" } }, writer: { ...command, env: {} } });
-  const other = createUser(app, { id: "reader", name: "小王" });
-  expect(prepareRun(app, { ...input, userId: other.id, spaceId: `personal-${other.id}` }).extraMcp).toEqual({});
-  expect(prepareRun(app, { ...input, actor: { role: "guest" } }).extraMcp).toEqual({});
-  expect(prepareRun(app, { ...input, replay: { view: { asOf: new Date().toISOString() }, tools: ["search"] } }).extraMcp).toEqual({ docs: { ...command, env: { TOKEN: "real-token" } } });
+  expect((await prepareRun(app, input)).extraMcp).toEqual({ docs: { ...command, env: { TOKEN: "real-token" } }, writer: { ...command, env: {} } });
+  const other = await createUser(app, { id: "reader", name: "小王" });
+  expect((await prepareRun(app, { ...input, userId: other.id, spaceId: `personal-${other.id}` })).extraMcp).toEqual({});
+  expect((await prepareRun(app, { ...input, actor: { role: "guest" } })).extraMcp).toEqual({});
+  expect((await prepareRun(app, { ...input, replay: { view: { asOf: new Date().toISOString() }, tools: ["search"] } })).extraMcp).toEqual({ docs: { ...command, env: { TOKEN: "real-token" } } });
   const borrowed = { ...app.config.agents.profiles[0], peer: { id: "desk", agent: "fake" } };
-  expect(prepareRun(app, { ...input, boardAccess: "read", profile: borrowed }).extraMcp).toEqual({});
-  expect(prepareRun(app, { ...input, reviewCheck: true }).extraMcp).toEqual({});
-  expect(prepareRun(app, { ...input, reviewLead: true }).extraMcp).toEqual({});
+  expect((await prepareRun(app, { ...input, boardAccess: "read", profile: borrowed })).extraMcp).toEqual({});
+  expect((await prepareRun(app, { ...input, reviewCheck: true })).extraMcp).toEqual({});
+  expect((await prepareRun(app, { ...input, reviewLead: true })).extraMcp).toEqual({});
   setRoleMcp(app, "assistant", ["docs"]);
-  expect(prepareRun(app, { ...input, actor: { role: "assistant" } }).extraMcp).toEqual({ docs: { ...command, env: { TOKEN: "real-token" } } });
+  expect((await prepareRun(app, { ...input, actor: { role: "assistant" } })).extraMcp).toEqual({ docs: { ...command, env: { TOKEN: "real-token" } } });
 });
 
 it("CRUD routes expose usage, profile round-trip and 400 for unknown names, and settings retain keys", async () => {
-  const app = setup(); const server = await startServer(app, { port: 0, quiet: true });
+  const app = await setup(); const server = await startServer(app, { port: 0, quiet: true });
   try {
     const saved = await server.inject({ method: "PUT", url: "/api/mcp/docs", payload: { ...command, secrets: { TOKEN: "route-secret" } } });
     expect(saved.statusCode).toBe(200); expect(saved.body).not.toContain("route-secret");
@@ -151,8 +151,8 @@ it("CRUD routes expose usage, profile round-trip and 400 for unknown names, and 
 });
 
 it("registers MCP routes as owner-only and refuses a member's token", async () => {
-  const app = setup(); const user = createUser(app, { name: "小王", id: "member", role: "admin" });
-  const token = createApiToken(app, user.id, "测试");
+  const app = await setup(); const user = await createUser(app, { name: "小王", id: "member", role: "admin" });
+  const token = await createApiToken(app, user.id, "测试");
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     for (const [method, url, payload] of [["GET", "/api/mcp", undefined], ["PUT", "/api/mcp/:name", command], ["DELETE", "/api/mcp/:name", undefined], ["POST", "/api/mcp/:name/test", {}], ["PUT", "/api/roles/:name/mcp", { servers: [] }]] as const) {
@@ -164,15 +164,15 @@ it("registers MCP routes as owner-only and refuses a member's token", async () =
 });
 
 it("probes a real stdio MCP server and kills its process on success and error, redacting secrets", async () => {
-  const app = setup(); const server = await startServer(app, { port: 0, quiet: true });
+  const app = await setup(); const server = await startServer(app, { port: 0, quiet: true });
   const pidFile = join(app.home, "probe.pid");
   try {
-    saveMcpServer(app, "probe", { ...command, secrets: { PID_FILE: pidFile } });
+    await saveMcpServer(app, "probe", { ...command, secrets: { PID_FILE: pidFile } });
     const ok = await server.inject({ method: "POST", url: "/api/mcp/probe/test" });
     expect(ok.json()).toEqual({ ok: true, tools: [{ name: "lookup", description: "查询示例材料" }] });
     const pid = Number(readFileSync(pidFile, "utf8"));
     await expect.poll(() => { try { process.kill(pid, 0); return false; } catch { return true; } }).toBe(true);
-    saveMcpServer(app, "probe", { ...command, secrets: { PROBE_MODE: "error", PROBE_SECRET: "secret-must-not-leak", PID_FILE: pidFile } });
+    await saveMcpServer(app, "probe", { ...command, secrets: { PROBE_MODE: "error", PROBE_SECRET: "secret-must-not-leak", PID_FILE: pidFile } });
     const error = await server.inject({ method: "POST", url: "/api/mcp/probe/test" });
     expect(error.json().ok).toBe(false); expect(error.body).not.toContain("secret-must-not-leak");
     expect(error.json().error).toContain("[密钥]");
@@ -182,10 +182,10 @@ it("probes a real stdio MCP server and kills its process on success and error, r
 }, 15_000);
 
 it("stops an unresponsive server after 20 seconds and kills the child", async () => {
-  const app = setup(); const server = await startServer(app, { port: 0, quiet: true });
+  const app = await setup(); const server = await startServer(app, { port: 0, quiet: true });
   const pidFile = join(app.home, "timeout.pid");
   try {
-    saveMcpServer(app, "probe", { ...command, secrets: { PROBE_MODE: "hang", PID_FILE: pidFile } });
+    await saveMcpServer(app, "probe", { ...command, secrets: { PROBE_MODE: "hang", PID_FILE: pidFile } });
     const start = Date.now();
     const response = await server.inject({ method: "POST", url: "/api/mcp/probe/test" });
     expect(response.json()).toEqual({ ok: false, error: "检测超时（20 秒）" });

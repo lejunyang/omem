@@ -20,8 +20,8 @@ export async function frontFixture() {
     sessions: { mergeMs: 0, liveMinutes: 5 },
     lark: { ownerOpenId: "ou_owner", appId: "cli_bot" },
   }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-  afterAll(async () => { releaseAll(); await server.close(); });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
+  afterAll(async () => { await releaseAll(); await server.close(); });
 
   const release = (key: string) => writeFileSync(join(home, key + ".go"), "");
   const ready = (key: string) => vi.waitFor(() => expect(existsSync(join(home, key + ".ready"))).toBe(true), { timeout: 5000 });
@@ -30,7 +30,7 @@ export async function frontFixture() {
   const held = async (key: string, old = true) => {
     const first = await receive(app, { userId: "owner", ...channel(key), text: `查清项目 A 的退款差异 @hold ${key}` });
     await ready(key);
-    if (old) age(first.runId!);
+    if (old) await age(first.runId!);
     return { id: first.runId!, thread: first.thread.id, messageId: first.messageId!, unlock: () => release(key) };
   };
   const prompts = () => readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string);

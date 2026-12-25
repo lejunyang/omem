@@ -26,25 +26,25 @@ function planChatId({ uri, meta }: ChatSource): string {
 }
 
 /** 同一会话的副本和按月保存的历史只算一次。回放也能用已删除材料留下的地址。 */
-export function ingestChatIds(app: App, sourceIds: string[], requireAll = false): string[] {
+export async function ingestChatIds(app: App, sourceIds: string[], requireAll = false): Promise<string[]> {
   const chats = new Set<string>();
   for (const id of sourceIds) {
-    const source = one<ChatSource>(app.db, "select uri,meta from sources where kind='chat' and id=?", id);
+    const source = await one<ChatSource>(app.db, "select uri,meta from sources where kind='chat' and id=?", id);
     if (source) chats.add(planChatId(source));
     else if (requireAll) return [];
   }
   return [...chats];
 }
 
-export function resolvePlanChat(app: App, chat: string, userId: string, spaces: string[] | null): string {
+export async function resolvePlanChat(app: App, chat: string, userId: string, spaces: string[] | null): Promise<string> {
   const id = chat.replace(/^src:/, "");
   const chats = iterate<ChatSource & { id: string; space_id: string }>(app.db,
     `select id,space_id,uri,meta from sources where kind='chat' and deleted_at is null
       and (id=? or uri like ? or cast(meta as text) like ?)`, id, `%:${chat}%`, `%${chat}%`);
-  for (const source of chats) {
+  for await (const source of chats) {
     const key = planChatId(source);
     if ((source.id === id || key === chat) && (!spaces || spaces.includes(source.space_id))
-      && sourceVisible(app, userId, source.id) === true) return key;
+      && await sourceVisible(app, userId, source.id) === true) return key;
   }
   throw new HttpError(403, "找不到可读的会话材料");
 }
@@ -60,7 +60,7 @@ export const ingestKindPlan = {
   proposer: "ingest",
   chatIds: ingestChatIds,
   resolveChat: resolvePlanChat,
-  plan(app: App): DecisionPlan {
+  async plan(app: App): Promise<DecisionPlan> {
     return {
       task: this.task, scene: { name: "ingest-kind", questionId: this.task },
       questions: [
@@ -68,7 +68,7 @@ export const ingestKindPlan = {
         { id: "item", type: "choice", aside: true, instructions: "新行主要在说下面哪一件没结的事项？说的是同一件事才选，只是主题相近选 none。", options: { none: "都不是" } },
       ],
       context: { chat: 500, people: 800, items: 1000, findings: 800 },
-      combine: { mode: "choice", threshold: sceneThreshold(app, "ingest-kind", null), order: Object.keys(INGEST_KINDS) },
+      combine: { mode: "choice", threshold: await sceneThreshold(app, "ingest-kind", null), order: Object.keys(INGEST_KINDS) },
     };
   },
 };

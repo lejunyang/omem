@@ -13,8 +13,8 @@ import { testApp } from "../../helpers.ts";
 
 const FIXTURE = join(import.meta.dirname, "../../fixtures", "uidesign", "example-spec");
 
-describe("设计规范库", () => {
-  const app = testApp();
+describe("设计规范库", async () => {
+  const app = await testApp();
   const dir = (name: string) => join(app.libraryDir, "_uidesign", name);
   /** Write a spec's files (relative path → content), replacing the directory's files given. */
   const put = (name: string, files: Record<string, string>) => {
@@ -29,24 +29,24 @@ describe("设计规范库", () => {
   };
   let server: Awaited<ReturnType<typeof startServer>>;
   const ctx: ToolContext = { app, userId: "owner", runId: null, spaceId: "shop", spaces: ["shop", "shop-web", "other"], actor: "agent", tools: null };
-  const headersOf = (user: string) => ({ authorization: "Bearer " + createApiToken(app, user, "test") });
+  const headersOf = async (user: string) => ({ authorization: "Bearer " + await createApiToken(app, user, "test") });
 
   beforeAll(async () => {
-    createSpace(app, { id: "shop", name: "示例商城" });
-    createSpace(app, { id: "other", name: "项目 A" });
+    await createSpace(app, { id: "shop", name: "示例商城" });
+    await createSpace(app, { id: "other", name: "项目 A" });
     const repoDir = join(app.home, "shop-web");
     mkdirSync(repoDir, { recursive: true });
-    createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: repoDir });
-    setSpaceParent(app, "shop-web", "shop");
+    await createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: repoDir });
+    await setSpaceParent(app, "shop-web", "shop");
     cpSync(FIXTURE, dir("example-shop"), { recursive: true });
     commitLibrary(app.libraryDir, "test: example spec");
-    updateSpace(app, "shop", { settings: { uidesign: { spec: "example-shop" } } });
+    await updateSpace(app, "shop", { settings: { uidesign: { spec: "example-shop" } } });
     server = await startServer(app, { port: 0, quiet: true });
   });
   afterAll(async () => { await server.close(); app.db.close(); });
 
-  it("读示例规范：四类文件齐全，带覆盖、自有块、例外和两个页面模式", () => {
-    const spec = loadSpec(app, "shop")!;
+  it("读示例规范：四类文件齐全，带覆盖、自有块、例外和两个页面模式", async () => {
+    const spec = (await loadSpec(app, "shop"))!;
     expect(spec.name).toBe("example-shop");
     expect(spec.tokens.modes).toEqual(["light", "dark"]);
     expect(spec.tokens.space).toContain(16);
@@ -61,12 +61,12 @@ describe("设计规范库", () => {
     expect(spec.readme).toContain("软规则");
   });
 
-  it("没有规范的空间返回 null，不抛错；只有 tokens.json 也是一份规范", () => {
-    expect(loadSpec(app, "other")).toBeNull();
-    expect(loadSpec(app, "no-such-space")).toBeNull();
-    createSpace(app, { id: "missing-spec", name: "项目 B" });
-    updateSpace(app, "missing-spec", { settings: { uidesign: { spec: "nothing-here" } } });
-    expect(loadSpec(app, "missing-spec")).toBeNull();
+  it("没有规范的空间返回 null，不抛错；只有 tokens.json 也是一份规范", async () => {
+    expect(await loadSpec(app, "other")).toBeNull();
+    expect(await loadSpec(app, "no-such-space")).toBeNull();
+    await createSpace(app, { id: "missing-spec", name: "项目 B" });
+    await updateSpace(app, "missing-spec", { settings: { uidesign: { spec: "nothing-here" } } });
+    expect(await loadSpec(app, "missing-spec")).toBeNull();
     put("tokens-only", { "tokens.json": JSON.stringify({ space: [0, 8] }) });
     const spec = readSpec(app, "tokens-only");
     expect(spec).toMatchObject({ components: [], patterns: [], rules: [], exceptions: [], readme: "" });
@@ -147,12 +147,12 @@ describe("设计规范库", () => {
     expect(errorOf(() => readSpec(app, "orphan")).message).toContain("gone 不存在");
   });
 
-  it("仓库空间不设时跟所属空间，自己设了用自己的", () => {
-    expect(specNameFor(app, "shop-web")).toEqual({ name: "example-shop", from: "shop" });
-    expect(loadSpec(app, "shop-web")?.name).toBe("example-shop");
-    updateSpace(app, "shop-web", { settings: { uidesign: { spec: "child" } } });
-    expect(loadSpec(app, "shop-web")?.name).toBe("child");
-    updateSpace(app, "shop-web", { settings: {} });
+  it("仓库空间不设时跟所属空间，自己设了用自己的", async () => {
+    expect(await specNameFor(app, "shop-web")).toEqual({ name: "example-shop", from: "shop" });
+    expect((await loadSpec(app, "shop-web"))?.name).toBe("example-shop");
+    await updateSpace(app, "shop-web", { settings: { uidesign: { spec: "child" } } });
+    expect((await loadSpec(app, "shop-web"))?.name).toBe("child");
+    await updateSpace(app, "shop-web", { settings: {} });
   });
 
   it("文件在外面改了，下次读到新内容", () => {
@@ -187,30 +187,30 @@ describe("设计规范库", () => {
       change: { kind: "override", component: "Table", reason: "退款列表的行高更紧凑", evidence: ["src:s_demo#L3-L9"], value: { where: ".refund-list", props: { rowHeight: 40 }, reason: "一屏多放几行" } },
     });
     expect(r.isError, r.text).toBe(false);
-    const [p] = listSpecProposals(app, { spec: "example-shop", spaces: null });
+    const [p] = await listSpecProposals(app, { spec: "example-shop", spaces: null });
     expect(p).toMatchObject({ kind: "override", target: "Table.overrides", status: "pending", file: "components.yaml", evidence: ["src:s_demo#L3-L9"] });
     expect(readFileSync(join(dir("example-shop"), "components.yaml"), "utf8")).toBe(before);
 
-    createUser(app, { id: "xiaowang", name: "小王" });
-    addMember(app, "shop", "xiaowang", "reader");
+    await createUser(app, { id: "xiaowang", name: "小王" });
+    await addMember(app, "shop", "xiaowang", "reader");
     const url = `/api/uidesign/specs/example-shop/proposals/${p.id}/accept`;
-    expect((await server.inject({ method: "POST", url, headers: headersOf("xiaowang"), payload: {} })).statusCode).toBe(403);
-    const listed = (await server.inject({ url: "/api/uidesign/specs/example-shop/proposals", headers: headersOf("xiaowang") })).json();
+    expect((await server.inject({ method: "POST", url, headers: await headersOf("xiaowang"), payload: {} })).statusCode).toBe(403);
+    const listed = (await server.inject({ url: "/api/uidesign/specs/example-shop/proposals", headers: await headersOf("xiaowang") })).json();
     expect(listed.proposals.map((x: { id: string }) => x.id)).toContain(p.id);
 
     // Someone with the capability but who cannot read the space the proposal came from.
-    createUser(app, { id: "xiaolin", name: "小林" });
-    addMember(app, "other", "xiaolin", "reader");
+    await createUser(app, { id: "xiaolin", name: "小林" });
+    await addMember(app, "other", "xiaolin", "reader");
     for (const user of ["xiaowang", "xiaolin"])
-      run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,'uidesign.spec.edit','global','','allow','0','owner','0')", user);
-    expect((await server.inject({ method: "POST", url, headers: headersOf("xiaolin"), payload: {} })).statusCode).toBe(404);
-    expect((await server.inject({ url: "/api/uidesign/specs/example-shop", headers: headersOf("xiaolin") })).statusCode).toBe(404);
+      await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,'uidesign.spec.edit','global','','allow','0','owner','0')", user);
+    expect((await server.inject({ method: "POST", url, headers: await headersOf("xiaolin"), payload: {} })).statusCode).toBe(404);
+    expect((await server.inject({ url: "/api/uidesign/specs/example-shop", headers: await headersOf("xiaolin") })).statusCode).toBe(404);
 
-    const ok = await server.inject({ method: "POST", url, headers: headersOf("xiaowang"), payload: { note: "可以" } });
+    const ok = await server.inject({ method: "POST", url, headers: await headersOf("xiaowang"), payload: { note: "可以" } });
     expect(ok.statusCode, ok.body).toBe(200);
     expect(ok.json()).toMatchObject({ status: "accepted", decidedBy: "xiaowang", note: "可以" });
     expect(ok.json().commit).toMatch(/^[0-9a-f]{40}$/);
-    expect(loadSpec(app, "shop")!.components.find((c) => c.name === "Table")!.overrides).toEqual([{ where: ".refund-list", props: { rowHeight: 40 }, reason: "一屏多放几行" }]);
+    expect((await loadSpec(app, "shop"))!.components.find((c) => c.name === "Table")!.overrides).toEqual([{ where: ".refund-list", props: { rowHeight: 40 }, reason: "一屏多放几行" }]);
     expect(readFileSync(join(dir("example-shop"), "components.yaml"), "utf8")).toContain("示例商城的组件对照");
     const log = git(app.libraryDir, ["log", "-1", "--format=%s"]).stdout;
     expect(log).toContain(p.id);
@@ -220,7 +220,7 @@ describe("设计规范库", () => {
   it("提议之后那一项被改过，接受时 409；拒绝只改状态", async () => {
     const propose = (value: Record<string, unknown>) => callTool(ctx, "uidesign_spec_propose", { change: { kind: "component", reason: "补用法", value } });
     expect((await propose({ name: "Tag", use: "短状态，最多四个字" })).isError).toBe(false);
-    const p = listSpecProposals(app, { spec: "example-shop", spaces: null }).find((x) => x.target === "Tag")!;
+    const p = (await listSpecProposals(app, { spec: "example-shop", spaces: null })).find((x) => x.target === "Tag")!;
     const text = readFileSync(join(dir("example-shop"), "components.yaml"), "utf8").replace("use: 退款状态这类短状态", "use: 状态");
     const put = await server.inject({ method: "PUT", url: "/api/uidesign/specs/example-shop/files/components.yaml", payload: { content: text } });
     expect(put.statusCode, put.body).toBe(200);
@@ -240,11 +240,11 @@ describe("设计规范库", () => {
       const r = await callTool(ctx, "uidesign_spec_propose", { change });
       expect(r.isError, r.text).toBe(false);
     }
-    for (const q of listSpecProposals(app, { spec: "example-shop", spaces: null })) {
+    for (const q of await listSpecProposals(app, { spec: "example-shop", spaces: null })) {
       const res = await server.inject({ method: "POST", url: `/api/uidesign/specs/example-shop/proposals/${q.id}/accept`, payload: {} });
       expect(res.statusCode, res.body).toBe(200);
     }
-    const spec = loadSpec(app, "shop")!;
+    const spec = (await loadSpec(app, "shop"))!;
     expect(spec.patterns.find((x) => x.id === "refund-apply")).toMatchObject({ title: "申请退款", body: "一屏表单" });
     expect(spec.exceptions.map((x) => x.selector)).toContain(".chart-axis");
     expect(spec.tokens.color.primary).toEqual({ light: "#0B5FFF", dark: "#5C9DFF" });
@@ -324,13 +324,13 @@ describe("设计规范库", () => {
   });
 
   it("没有编辑能力或看不到规范的人不能删文件", async () => {
-    createUser(app, { id: "refund-reader", name: "小林" });
-    addMember(app, "shop", "refund-reader", "reader");
+    await createUser(app, { id: "refund-reader", name: "小林" });
+    await addMember(app, "shop", "refund-reader", "reader");
     const url = "/api/uidesign/specs/example-shop/files/README.md";
-    expect((await server.inject({ method: "DELETE", url, headers: headersOf("refund-reader") })).statusCode).toBe(403);
-    createUser(app, { id: "refund-outsider", name: "小王" });
-    run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,'uidesign.spec.edit','global','','allow','0','owner','0')", "refund-outsider");
-    expect((await server.inject({ method: "DELETE", url, headers: headersOf("refund-outsider") })).statusCode).toBe(404);
+    expect((await server.inject({ method: "DELETE", url, headers: await headersOf("refund-reader") })).statusCode).toBe(403);
+    await createUser(app, { id: "refund-outsider", name: "小王" });
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,'uidesign.spec.edit','global','','allow','0','owner','0')", "refund-outsider");
+    expect((await server.inject({ method: "DELETE", url, headers: await headersOf("refund-outsider") })).statusCode).toBe(404);
     expect(existsSync(join(dir("example-shop"), "README.md"))).toBe(true);
   });
 

@@ -8,17 +8,17 @@ import { chatSettings, setChatSettings } from "../../../../../src/kernel/agent/s
 import { saveRole } from "../../../../../src/kernel/identity/permissions.ts";
 import { testApp } from "../../../../helpers.ts";
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 const chatId = "oc_demo";
 const channel = "lark";
-beforeEach(() => {
-  app = testApp();
-  const role = saveRole(app, { name: "管理设置", scope: "global", permissions: ["settings.manage"] });
-  createUser(app, { id: "member", name: "小王", role: role.id });
+beforeEach(async () => {
+  app = await testApp();
+  const role = await saveRole(app, { name: "管理设置", scope: "global", permissions: ["settings.manage"] });
+  await createUser(app, { id: "member", name: "小王", role: role.id });
   const spec = { description: "答疑助手", tools: ["search"], prompt: "回答值班问题。" };
   saveAgentSpec(app, { ...spec, name: "duty", guest: {} }, "user");
   saveAgentSpec(app, { ...spec, name: "ordinary" }, "user");
-  setChatSettings(app, channel, chatId, { spec: "ordinary" });
+  await setChatSettings(app, channel, chatId, { spec: "ordinary" });
 });
 afterEach(() => app.db.close());
 
@@ -28,26 +28,26 @@ it("本人在话题里绑定全群的访客档案，保留原回答者和其他�
   const bound = await receive(app, { ...group, topicId: "topic", text: "/guest duty" });
   expect(bound.reply).toContain("duty");
   expect(bound.runId).toBeNull();
-  expect(settings()).toEqual({ spec: "ordinary", guestSpec: "duty" });
+  expect(await settings()).toEqual({ spec: "ordinary", guestSpec: "duty" });
   expect((await receive(app, { ...group, text: "/guest" })).reply).toContain("duty");
   expect((await receive(app, { ...group, userId: "member", text: "/guest off" })).reply).toContain("只有本人");
   expect((await receive(app, { ...group, isGroup: false, text: "/guest off" })).reply).toContain("飞书群");
   expect((await receive(app, { ...group, text: "/guest ordinary" })).reply).toMatch(/guest|访客/);
   saveAgentSpec(app, { name: "pending", description: "答疑草稿", prompt: "回答值班问题。", status: "draft", tools: ["search"], guest: {} }, "user");
   expect((await receive(app, { ...group, text: "/guest pending" })).reply).toMatch(/草稿|启用/);
-  expect(settings().guestSpec).toBe("duty");
+  expect((await settings()).guestSpec).toBe("duty");
   await receive(app, { ...group, channel: "lark:other", text: "/guest duty" });
   await receive(app, { ...group, text: "/guest off" });
-  expect(settings()).toEqual({ spec: "ordinary" });
-  expect(chatSettings(app, "lark:other", chatId).guestSpec).toBe("duty");
+  expect(await settings()).toEqual({ spec: "ordinary" });
+  expect((await chatSettings(app, "lark:other", chatId)).guestSpec).toBe("duty");
 });
 
 it("群设置只允许本人改访客档案，单改档案保留采集策略，清空用 null", async () => {
-  setSubscribed(app, { chatId, name: "值班答疑群" }, true);
+  await setSubscribed(app, { chatId, name: "值班答疑群" }, true);
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const put = (payload: object, headers = {}) => server.inject({ method: "PUT", url: `/api/lark/chats/${chatId}/policy`, payload, headers });
-    const headers = { authorization: "Bearer " + createApiToken(app, "member") };
+    const headers = { authorization: "Bearer " + await createApiToken(app, "member") };
     expect((await put({ policy: "store" }, headers)).statusCode).toBe(200);
     expect((await put({ guestSpec: "duty" }, headers)).statusCode).toBe(403);
     expect((await put({ guestSpec: "ordinary" })).statusCode).toBe(400);
@@ -55,7 +55,7 @@ it("群设置只允许本人改访客档案，单改档案保留采集策略，�
     expect((await put({ guestSpec: "duty" })).json().chat).toMatchObject(expected);
     expect((await server.inject("/api/lark/captured")).json().chats[0]).toMatchObject(expected);
     expect((await put({ guestSpec: null })).json().chat.answering).toEqual({ spec: "ordinary" });
-    expect(chatSettings(app, channel, chatId)).toEqual({ spec: "ordinary" });
+    expect(await chatSettings(app, channel, chatId)).toEqual({ spec: "ordinary" });
   } finally {
     await server.close();
   }

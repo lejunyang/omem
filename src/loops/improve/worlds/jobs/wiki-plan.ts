@@ -21,10 +21,10 @@ const planned = ({ output }: Run) => {
  * sections; the sample pages a person would look at next are writing, and that is `wiki-write`.
  */
 export async function wikiPlan({ app, done }: World, params: PlanParams) {
-  const { spaceId, userId } = params, plan = (more: { planned?: OutlineChange["sections"][number]["pages"] } = {}) => done(generateWiki(app, { ...params, ...more, autoWrite: false }));
+  const { spaceId, userId } = params, plan = async (more: { planned?: OutlineChange["sections"][number]["pages"] } = {}) => done(await generateWiki(app, { ...params, ...more, autoWrite: false }));
   const first = await plan(), id = first.output.outline as string | undefined;
   if (!id) return { outline: null, ...planned(first) };
-  const outline = readProposal(app.db, { kind: OUTLINE_KIND, id })!.change as OutlineChange;
-  writeSections(app, spaceId, outline.sections.map(({ pages, ...s }, i) => ({ ...s, order: i + 1 })), userId, "采纳提纲提议");
+  const outline = (await readProposal(app.db, { kind: OUTLINE_KIND, id }))!.change as OutlineChange;
+  await writeSections(app, spaceId, outline.sections.map(({ pages, ...s }, i) => ({ ...s, order: i + 1 })), userId, "采纳提纲提议");
   return { outline, ...planned(await plan({ planned: outline.sections.flatMap(s => s.pages) })) };
 }

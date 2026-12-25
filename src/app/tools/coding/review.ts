@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -49,7 +50,7 @@ export function registerCodeReviewTools() {
       const several = ctx.peer ? undefined : ctx.checks;
       if (several && !(a.check && several.includes(a.check))) throw new HttpError(400, `这个会话负责 ${several.length} 个评审项，提交时用 check 写明是哪一项：${several.join("、")}`);
       const check = ctx.peer || several ? a.check : (ctx.check ?? ctx.spec ?? ctx.role);
-      const r = ctx.peer ? chain.acceptPeerSubmission(ctx.app, a.run_id!, ctx.peer.caller, a.check, ctx.model) : chain.codeRunOf(ctx.app, ctx.runId);
+      const r = ctx.peer ? await chain.acceptPeerSubmission(ctx.app, a.run_id!, ctx.peer.caller, a.check, ctx.model) : await chain.codeRunOf(ctx.app, ctx.runId);
       const plan = (r?.output as { reviewPlan?: import("../../../loops/coding/review/review.ts").ReviewPlan } | undefined)?.reviewPlan;
       if (!r || !check || !(plan?.checks.includes(check) || plan?.looks?.includes(check))) throw new HttpError(400, "submit_review 只能在交办编码的评审项里使用");
       const { changePointSchema, findingSchema, recordReview } = await import("../../../loops/coding/review/review.ts");
@@ -57,7 +58,7 @@ export function registerCodeReviewTools() {
       const named = [...new Set(findings.map((f) => f.decision).filter((x): x is string => !!x))];
       if (named.length) {
         const { workRootOf } = await import("../../../loops/coding/tasks/code-tasks.ts");
-        const d = (await import("../../../loops/designs/store.ts")).designForWork(ctx.app, workRootOf(ctx.app, r.id));
+        const d = await (await import("../../../loops/designs/store.ts")).designForWork(ctx.app, await workRootOf(ctx.app, r.id));
         const bad = named.filter((id) => !d?.body.decisions.some((x) => x.id === id));
         if (bad.length) throw new HttpError(400, d ? `方案 ${d.id} 没有决定 ${bad.join("、")}；有的是 ${d.body.decisions.map((x) => x.id).join("、")}` : "这次评审没有方案，decision 不用填");
       }
@@ -66,16 +67,16 @@ export function registerCodeReviewTools() {
       const badTree = pointTreeProblem(changePoints);
       if (badTree) throw new HttpError(400, `变更点的层级不对：${badTree}。改正后再提交。`);
       // Links written in the text count too: a PRD cited in a finding's body is what the owner clicks.
-      const dead = deadRefs(ctx.app, [
+      const dead = await deadRefs(ctx.app, [
         ...findings.flatMap((f) => [...f.evidence, ...inlineRefs(f.title, f.detail, f.suggestion)]),
         ...changePoints.flatMap((c) => [...c.refs, ...inlineRefs(c.requirement, c.implementation)]),
       ]);
       if (dead.length) throw new HttpError(400, `这些引用找不到对应的材料或记忆：${dead.join("、")}。id 多半抄错了，用 search / read_source 核对后改正再提交（找不到就去掉这条依据）。`);
       // A re-review's verdicts on the earlier findings first: a wrong number refuses the whole submission.
-      const priorN = a.prior?.length ? (await import("../../../loops/coding/review/rereview.ts")).recordPrior(ctx.app, r.id, a.prior) : 0;
-      recordReview(ctx.app, { codeRunId: r.id, round: (r.input as { round?: number }).round ?? 1, check, verdict: a.verdict, summary: a.summary, findings, changePoints, ai: { profile: ctx.agentProfile, model: ctx.model ?? undefined, effort: ctx.effort ?? undefined } });
+      const priorN = a.prior?.length ? await (await import("../../../loops/coding/review/rereview.ts")).recordPrior(ctx.app, r.id, a.prior) : 0;
+      await recordReview(ctx.app, { codeRunId: r.id, round: (r.input as { round?: number }).round ?? 1, check, verdict: a.verdict, summary: a.summary, findings, changePoints, ai: { profile: ctx.agentProfile, model: ctx.model ?? undefined, effort: ctx.effort ?? undefined } });
       const what = `已记录${ctx.peer || several ? `「${check}」的` : ""}评审结论（${a.verdict === "approved" ? "通过" : "需要修改"}，${findings.length} 条问题${changePoints.length ? `，${changePoints.length} 个变更点` : ""}${priorN ? `，${priorN} 条旧问题的结论` : ""}）。`;
-      return ctx.peer ? `${what}${chain.peerSubmitted(ctx.app, r.id)}` : several ? `${what}这个会话负责 ${several.join("、")}：没交的接着交，都交齐了再用文字写总的结论。` : `${what}接着用文字写结论。`;
+      return ctx.peer ? `${what}${await chain.peerSubmitted(ctx.app, r.id)}` : several ? `${what}这个会话负责 ${several.join("、")}：没交的接着交，都交齐了再用文字写总的结论。` : `${what}接着用文字写结论。`;
     },
   });
 
@@ -103,7 +104,7 @@ export function registerCodeReviewTools() {
     handler: async (ctx, a) => {
       const { acceptPeerSubmission, codeRunOf } = await import("../../../loops/coding/review/review-chain.ts");
       if (ctx.peer && !a.run_id) throw new HttpError(400, "设备的外部 Agent 提交需求拆分要带 run_id");
-      const r = ctx.peer ? acceptPeerSubmission(ctx.app, a.run_id!, ctx.peer.caller, undefined, ctx.model) : codeRunOf(ctx.app, ctx.runId);
+      const r = ctx.peer ? await acceptPeerSubmission(ctx.app, a.run_id!, ctx.peer.caller, undefined, ctx.model) : await codeRunOf(ctx.app, ctx.runId);
       if (!r) throw new HttpError(400, "submit_change_points 只能在交办编码或分支评审的评审里使用");
       if (a.decisions) {
         const { attributeBranch } = await import("../../../loops/designs/changes.ts");
@@ -115,13 +116,13 @@ export function registerCodeReviewTools() {
       const bad = pointTreeProblem(points);
       if (bad) throw new HttpError(400, `变更点的层级不对：${bad}。改正后再提交。`);
       const { inlineRefs } = await import("../../../loops/coding/review/review.ts");
-      const dead = deadRefs(ctx.app, points.flatMap((c) => [...c.refs, ...inlineRefs(c.requirement, c.implementation)]));
+      const dead = await deadRefs(ctx.app, points.flatMap((c) => [...c.refs, ...inlineRefs(c.requirement, c.implementation)]));
       if (dead.length) throw new HttpError(400, `这些引用找不到对应的材料或记忆：${dead.join("、")}。id 多半抄错了，用 search / read_source 核对后改正再提交（找不到就去掉）。`);
-      const unknown = points.filter((p) => p.req && !findReq(ctx.app, p.req)).map((p) => p.req);
+      const unknown = (await seqFilter(points, async (p) => p.req && !await findReq(ctx.app, p.req))).map((p) => p.req);
       if (unknown.length) throw new HttpError(400, `这些需求点 id 不存在：${unknown.join("、")}；照任务里“需求点”一节的 id 抄`);
       const round = (r.input as { round?: number }).round ?? 1;
-      setRunOutput(ctx.app, r.id, { changePoints: { round, points, at: new Date().toISOString() } });
-      recordReqStatus(ctx.app, r.id, round, points);
+      await setRunOutput(ctx.app, r.id, { changePoints: { round, points, at: new Date().toISOString() } });
+      await recordReqStatus(ctx.app, r.id, round, points);
       const mapped = points.filter((p) => p.req).length;
       return `已记录 ${points.length} 个变更点${mapped ? `，其中 ${mapped} 个对上了需求点` : ""}。`;
     },
@@ -156,14 +157,14 @@ export function registerCodeReviewTools() {
     }),
     handler: async (ctx, a) => {
       const { codeRunOf } = await import("../../../loops/coding/review/review-chain.ts");
-      const r = codeRunOf(ctx.app, ctx.runId);
+      const r = await codeRunOf(ctx.app, ctx.runId);
       const plan = (r?.output as { reviewPlan?: import("../../../loops/coding/review/review.ts").ReviewPlan } | undefined)?.reviewPlan;
       if (!r || ctx.role !== "review-lead" || !plan) throw new HttpError(400, "rule_review 只能在交办编码的评审负责人运行里使用");
       // Checked before anything is recorded: the decisions and concerns it names are the design's.
       let design: import("../../../loops/designs/store.ts").Design | null = null;
       if (a.decisions?.length) {
         const { workRootOf } = await import("../../../loops/coding/tasks/code-tasks.ts");
-        design = (await import("../../../loops/designs/store.ts")).designForWork(ctx.app, workRootOf(ctx.app, r.id));
+        design = await (await import("../../../loops/designs/store.ts")).designForWork(ctx.app, await workRootOf(ctx.app, r.id));
         if (!design || design.origin === "derived") throw new HttpError(400, "这次评审没有对照方案，decisions 不用填");
         const ids = new Set(design.body.decisions.map((x) => x.id));
         const concerns = new Set([...(design.body.concerns ?? []), ...design.body.decisions.flatMap((x) => x.concerns ?? [])].map((c) => c.id));
@@ -175,7 +176,7 @@ export function registerCodeReviewTools() {
       const { applyRulings, reviewChecks } = await import("../../../loops/coding/review/review.ts");
       for (const x of a.rulings) if (x.decision === "reject" && !x.note?.trim()) throw new HttpError(400, `驳回问题 ${x.id} 要写理由`);
       const { isTaskWork } = await import("../../../loops/coding/tasks/code-tasks.ts");
-      const tasks = isTaskWork(ctx.app, r.id);
+      const tasks = await isTaskWork(ctx.app, r.id);
       if (a.verdict === "revise" && !tasks && !a.change_request?.trim()) throw new HttpError(400, "revise 需要写修改单 change_request");
       for (const x of a.rulings) if (x.owner && x.decision !== "accept") throw new HttpError(400, `问题 ${x.id}：只有接受的问题才交给本人决定`);
       for (const x of a.rulings) if (x.decision === "defer" && !x.note?.trim()) throw new HttpError(400, `问题 ${x.id}：以后再做要写为什么现在不做`);
@@ -186,9 +187,9 @@ export function registerCodeReviewTools() {
       if (unknown.length) throw new HttpError(400, `没有评审项 ${unknown.join("、")}`);
       // A finding that restates a task the work already has joins that task (checked before any ruling is recorded).
       const t = await import("../../../loops/coding/tasks/code-tasks.ts");
-      const rootId = tasks ? t.workRootOf(ctx.app, r.id) : null;
+      const rootId = tasks ? await t.workRootOf(ctx.app, r.id) : null;
       const goals: Record<string, string> = {};
-      const supervised = rootId && longTaskForRun(ctx.app, rootId);
+      const supervised = rootId && await longTaskForRun(ctx.app, rootId);
       for (const x of a.rulings) if (x.goal) {
         if (!supervised || (x.goal !== supervised.goal && !supervised.brief.doneWhen.includes(x.goal))) throw new HttpError(400, "goal 要对应本长任务的目标或完成条件原文");
         goals[x.id] = x.goal;
@@ -198,27 +199,27 @@ export function registerCodeReviewTools() {
         if (x.follows === undefined) continue;
         if (x.decision !== "accept" && x.decision !== "defer") throw new HttpError(400, `问题 ${x.id}：follows 只用于 accept 或 defer`);
         const seq = t.parseTaskRef(x.follows);
-        t.getTask(ctx.app, rootId!, seq);
+        await t.getTask(ctx.app, rootId!, seq);
         follows[String(x.id)] = seq;
       }
-      const rulings = a.rulings.map(({ follows: _, goal: _goal, ...x }) => {
+      const rulings = await seqMap(a.rulings, async ({ follows: _, goal: _goal, ...x }) => {
         if (x.task === undefined) return { ...x, task: undefined };
         if (!rootId) throw new HttpError(400, `问题 ${x.id}：只有按修改项推进的交办才能合并到修改项`);
         if (x.decision !== "merge") throw new HttpError(400, `问题 ${x.id}：填了 task 就要用 merge`);
         const seq = t.parseTaskRef(x.task);
-        const task = t.getTask(ctx.app, rootId, seq);
+        const task = await t.getTask(ctx.app, rootId, seq);
         if (!t.JOINABLE.includes(task.state)) throw new HttpError(400, `问题 ${x.id}：${t.taskLabel(seq)} 现在是“${t.TASK_STATE_LABEL[task.state]}”，不能再并进去；问题还在就 accept 为新的一项，在 note 里写是哪一项没改好`);
         return { ...x, task: seq };
       });
-      applyRulings(ctx.app, r.id, round, rulings);
-      for (const x of rulings) if (x.task) t.joinTask(ctx.app, rootId!, x.id, x.task);
+      await applyRulings(ctx.app, r.id, round, rulings);
+      for (const x of rulings) if (x.task) await t.joinTask(ctx.app, rootId!, x.id, x.task);
       const owner = Object.fromEntries(a.rulings.filter((x) => x.owner).map((x) => [String(x.id), x.owner!]));
-      setRunOutput(ctx.app, r.id, { reviewLeadDraft: { round, verdict: a.verdict, summary: a.summary, changeRequest: a.change_request ?? "", rerun: a.rerun ?? [], escalation: a.escalation, ...(Object.keys(owner).length ? { owner } : {}), ...(Object.keys(follows).length ? { follows } : {}), ...(Object.keys(goals).length ? { goals } : {}) } });
+      await setRunOutput(ctx.app, r.id, { reviewLeadDraft: { round, verdict: a.verdict, summary: a.summary, changeRequest: a.change_request ?? "", rerun: a.rerun ?? [], escalation: a.escalation, ...(Object.keys(owner).length ? { owner } : {}), ...(Object.keys(follows).length ? { follows } : {}), ...(Object.keys(goals).length ? { goals } : {}) } });
       if (design && a.decisions?.length) {
         const ds = await import("../../../loops/designs/store.ts");
         for (const x of a.decisions) {
-          ds.setDecisionAfter(ctx.app, design.id, x.id, { done: x.done, deviation: x.deviation, by: "review-lead" });
-          for (const c of x.concerns ?? []) ds.setConcernState(ctx.app, design.id, c.id, { state: c.state, note: c.note, by: "review-lead" });
+          await ds.setDecisionAfter(ctx.app, design.id, x.id, { done: x.done, deviation: x.deviation, by: "review-lead" });
+          for (const c of x.concerns ?? []) await ds.setConcernState(ctx.app, design.id, c.id, { state: c.state, note: c.note, by: "review-lead" });
         }
       }
       return `已记录第 ${round} 轮裁决（${a.verdict}，${a.rulings.length} 条）${a.decisions?.length ? `，方案 ${design!.id} 的 ${a.decisions.length} 个决定` : ""}。`;

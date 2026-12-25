@@ -32,16 +32,16 @@ async function hear(text: string, o: { sender?: string; at?: string; topic?: str
   await bot.settled();
   return id;
 }
-const stored = (id: string) => !!one(app.db, "select 1 from lark_messages where message_id = ?", id);
+const stored = async (id: string) => !!await one(app.db, "select 1 from lark_messages where message_id = ?", id);
 /** How many times the group was handed to 整理 since the last look. */
-function digests() {
-  const found = listRuns(app, { kind: "ingest" }).length;
-  run(app.db, "delete from runs");
+async function digests() {
+  const found = (await listRuns(app, { kind: "ingest" })).length;
+  await run(app.db, "delete from runs");
   return found;
 }
 
 beforeEach(async () => {
-  app = testApp();
+  app = await testApp();
   Object.assign(testLarkConfig(app), { appId: "cli_omem", ownerOpenId: "ou_owner" });
   setLarkCliForTests(async () => ({ data: {} }));
   const client: any = new Proxy(() => {}, {
@@ -58,41 +58,41 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); bot.stop(); setLarkCliForTests(null); app.db.close(); });
 
 it("默认“与我有关时整理”：无关的只存；本人说话、被 @、他开的或参与的话题有新消息才整理", async () => {
-  expect(stored(await hear("周会改到周三"))).toBe(true);
-  expect(digests()).toBe(0);
+  expect(await stored(await hear("周会改到周三"))).toBe(true);
+  expect(await digests()).toBe(0);
   await hear("进度如何", { at: "ou_owner" });
-  expect(digests()).toBe(1);
+  expect(await digests()).toBe(1);
   const root = await hear("我来改", { sender: "ou_owner" });
-  expect(digests()).toBe(1);
+  expect(await digests()).toBe(1);
   await hear("改完了吗", { topic: "omt_1", root });
-  expect(digests()).toBe(1);
+  expect(await digests()).toBe(1);
   const other = await hear("另一件事");
   await hear("接着说", { topic: "omt_2", root: other });
-  expect(digests()).toBe(0);
+  expect(await digests()).toBe(0);
   await hear("我看看", { topic: "omt_2", root: other, sender: "ou_owner" });
-  digests();
+  await digests();
   await hear("好的", { topic: "omt_2", root: other });
-  expect(digests()).toBe(1);
-  expect(JSON.parse(one<{ meta: string }>(app.db, "select meta from sources where uri = 'lark:oc_team'")!.meta)).toMatchObject({ chatMode: "group", chatKind: "group" });
+  expect(await digests()).toBe(1);
+  expect(JSON.parse((await one<{ meta: string }>(app.db, "select meta from sources where uri = 'lark:oc_team'"))!.meta)).toMatchObject({ chatMode: "group", chatKind: "group" });
 });
 
 it("设成只保存：存下来，不排整理，规则和关注照常收到", async () => {
-  setCapturePolicy(app, "oc_team", "store");
+  await setCapturePolicy(app, "oc_team", "store");
   const id = await hear("进度如何", { at: "ou_owner" });
-  expect(stored(id)).toBe(true);
-  expect(digests()).toBe(0);
+  expect(await stored(id)).toBe(true);
+  expect(await digests()).toBe(0);
   await expect.poll(() => seen).toEqual({ rules: [id], watch: [id], mentions: [id] });
 });
 
 it("设成不读取：不落库，也不下载图片，规则和关注照常收到", async () => {
-  setCapturePolicy(app, "oc_team", "skip");
+  await setCapturePolicy(app, "oc_team", "skip");
   const id = await hear("进度如何", { at: "ou_owner" });
   const image = await hear("", { image: "img_1" });
-  expect([stored(id), stored(image)]).toEqual([false, false]);
+  expect([await stored(id), await stored(image)]).toEqual([false, false]);
   expect(downloads).toEqual([]);
-  expect(one(app.db, "select 1 from sources where uri like 'lark:oc_team%'")).toBeUndefined();
-  expect(chatContext(app, "oc_team")).toBe("");
-  expect(digests()).toBe(0);
+  expect(await one(app.db, "select 1 from sources where uri like 'lark:oc_team%'")).toBeUndefined();
+  expect(await chatContext(app, "oc_team")).toBe("");
+  expect(await digests()).toBe(0);
   await expect.poll(() => seen).toEqual({ rules: [id], watch: [id], mentions: [] });
   // The owner's own words there still settle the drafts waiting on them.
   const own = await hear("我来回", { sender: "ou_owner" });
@@ -102,42 +102,42 @@ it("设成不读取：不落库，也不下载图片，规则和关注照常收�
 it("群聊按类型不读取时，@ 本人的那条照样收下并整理", async () => {
   const cfg = testLarkConfig(app);
   cfg.capture = { ...cfg.capture, policies: { ...cfg.capture.policies, group: "skip" } };
-  expect(stored(await hear("周会改到周三"))).toBe(false);
+  expect(await stored(await hear("周会改到周三"))).toBe(false);
   const id = await hear("进度如何", { at: "ou_owner" });
-  expect(stored(id)).toBe(true);
-  expect(digests()).toBe(1);
+  expect(await stored(id)).toBe(true);
+  expect(await digests()).toBe(1);
   expect(seen.mentions).toEqual([id]);
 });
 
 it("绑定到团队空间的群照旧整群收下并整理；绑到个人空间的不算", async () => {
-  createSpace(app, { id: "project-a", name: "项目 A" });
-  setChatSpace(app, "oc_team", "project-a");
+  await createSpace(app, { id: "project-a", name: "项目 A" });
+  await setChatSpace(app, "oc_team", "project-a");
   await hear("周会改到周三");
-  expect(digests()).toBe(1);
-  setChatSpace(app, "oc_team", "personal");
+  expect(await digests()).toBe(1);
+  await setChatSpace(app, "oc_team", "personal");
   await hear("地点不变");
-  expect(digests()).toBe(0);
+  expect(await digests()).toBe(0);
 });
 
 it("只存的群里，图片照样存成材料，有人问起时读得到，但不排整理", async () => {
-  setCapturePolicy(app, "oc_team", "store");
+  await setCapturePolicy(app, "oc_team", "store");
   const id = await hear("", { image: "img_1" });
-  const kept = () => JSON.parse(one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = ?", id)?.resources ?? "{}").img_1;
-  await expect.poll(() => kept()?.sourceId).toBeTruthy();
-  expect(digests()).toBe(0);
+  const kept = async () => JSON.parse((await one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = ?", id))?.resources ?? "{}").img_1;
+  await expect.poll(async () => (await kept())?.sourceId).toBeTruthy();
+  expect(await digests()).toBe(0);
 });
 
 it("本人的规则在机器人的群里只管存不存：含词的不落库，规则和关注照常收到；群里问起时读得到但不记进材料", async () => {
-  saveCaptureRule(app, "owner", { name: "不收薪资", conditions: { field: "text", op: "contains", value: "薪资" }, collect: "skip" });
-  saveCaptureRule(app, "owner", { name: "项目群仅私下", conditions: { field: "name", op: "contains", value: "项目 A" }, scope: "private" });
+  await saveCaptureRule(app, "owner", { name: "不收薪资", conditions: { field: "text", op: "contains", value: "薪资" }, collect: "skip" });
+  await saveCaptureRule(app, "owner", { name: "项目群仅私下", conditions: { field: "name", op: "contains", value: "项目 A" }, scope: "private" });
   const secret = await hear("薪资明细见附件", { at: "ou_owner" });
   const plain = await hear("周会改到周三");
-  expect([stored(secret), stored(plain)]).toEqual([false, true]);
+  expect([await stored(secret), await stored(plain)]).toEqual([false, true]);
   await expect.poll(() => seen).toEqual({ rules: [secret, plain], watch: [secret, plain], mentions: [plain] });
-  const kept = one<{ id: string; text: string; visibility: string }>(app.db, "select id, text, visibility from sources where uri = 'lark:oc_team'")!;
+  const kept = (await one<{ id: string; text: string; visibility: string }>(app.db, "select id, text, visibility from sources where uri = 'lark:oc_team'"))!;
   expect(kept).toMatchObject({ visibility: "private", text: expect.not.stringContaining("薪资") });
   const item = (id: string, text: string) => ({ message_id: id, msg_type: "text", create_time: String(Date.now()), sender: { id: "ou_wang", id_type: "open_id" }, body: { content: JSON.stringify({ text }) } });
   const page = await readChatHistory(app, { im: { message: { list: async () => ({ code: 0, data: { items: [item(secret, "薪资明细见附件"), item("om_older", "更早的一条")] } }) } } }, { chatId: "oc_team" });
   expect(page.lines.map((l) => [l.line === null, l.text.includes("薪资")])).toEqual([[false, false], [true, true]]);
-  expect(stored(secret)).toBe(false);
+  expect(await stored(secret)).toBe(false);
 });

@@ -19,7 +19,7 @@ export async function rulePermissions(app: App, rule: RulePermissionInput): Prom
   const check = permissionCheck(RULE_CHANNEL);
   if (!check) return { issues: [], notes: [], ok: [] };
   // Rules belong to this installation's account (account.ts).
-  const { userId } = hostAccount(app);
+  const { userId } = await hostAccount(app);
   return check.check(app, { userId, loginUserId: userId, decisionUserId: userId }, rule);
 }
 

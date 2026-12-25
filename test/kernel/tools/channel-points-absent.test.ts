@@ -19,8 +19,8 @@ import { createUser, linkIdentity } from "../../../src/core/users.ts";
 import { listAsks } from "../../../src/kernel/asks/asks.ts";
 import { testApp } from "../../helpers.ts";
 
-let app: ReturnType<typeof testApp>;
-beforeEach(() => { app = testApp(); });
+let app: Awaited<ReturnType<typeof testApp>>;
+beforeEach(async () => { app = await testApp(); });
 afterEach(() => { app.db.close(); });
 
 it("没有登记渠道时：不用任何渠道身份，调用原样执行", async () => {
@@ -35,9 +35,9 @@ it("没有登记渠道时：不用任何渠道身份，调用原样执行", asyn
 });
 
 it("没有登记渠道时：owner、run、user: 照旧，lark: 不认人，也不会落到同 id 的用户", async () => {
-  const member = createUser(app, { id: "xiaolin", name: "小林" });
-  run(app.db, "insert into lark_people(name,user_id,updated_at) values('小林','u_lin',?)", new Date().toISOString());
-  linkIdentity(app, member.id, "lark", "u_lin", { kind: "alias" });
+  const member = await createUser(app, { id: "xiaolin", name: "小林" });
+  await run(app.db, "insert into lark_people(name,user_id,updated_at) values('小林','u_lin',?)", new Date().toISOString());
+  await linkIdentity(app, member.id, "lark", "u_lin", { kind: "alias" });
   expect(await toolRuleApprover(app)).toBe("owner");
   expect(await toolRuleApprover(app, "run")).toBe("owner");
   expect(await toolRuleApprover(app, "user:xiaolin")).toBe("xiaolin");
@@ -55,8 +55,8 @@ it("没有登记渠道时：owner、run、user: 照旧，lark: 不认人，也�
     const out = await callTool({ app, userId: "owner", actor: "agent", runId: null, spaceId: "personal", spaces: null, tools: new Set([name]) }, name, {});
     expect(out).toMatchObject({ isError: true, text: "规则指定的审批人没有可用的 omem 账号" });
     expect(calls).toBe(0);
-    expect(listAsks(app)).toHaveLength(0);
-    expect(all(app.db, "select json_extract(detail,'$.result') result from audit_events where action = 'tool.approve'")).toEqual([{ result: "approver unavailable" }]);
+    expect(await listAsks(app)).toHaveLength(0);
+    expect(await all(app.db, "select json_extract(detail,'$.result') result from audit_events where action = 'tool.approve'")).toEqual([{ result: "approver unavailable" }]);
   } finally { unregisterTools([name]); }
 });
 
@@ -66,12 +66,12 @@ it("没有登记渠道时：对账草稿那一步报错，不当作发出", asyn
 });
 
 it("没有登记渠道时：整理引用的群不检查，别人请助手做的事照样不建成本人的事项", async () => {
-  const member = createUser(app, { id: "xiaowang", name: "小王" });
-  const source = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_sample", title: "项目 A", text: "示例消息" });
-  const ingest = createRun(app, { kind: "ingest", spaceId: "personal", title: "整理", userId: member.id });
+  const member = await createUser(app, { id: "xiaowang", name: "小王" });
+  const source = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_sample", title: "项目 A", text: "示例消息" });
+  const ingest = await createRun(app, { kind: "ingest", spaceId: "personal", title: "整理", userId: member.id });
   await expect(notOwnersBusiness({ app, userId: member.id, actor: "agent", runId: ingest.id, spaceId: "personal", spaces: null, tools: null }, [`src:${source.id}`])).resolves.toBeUndefined();
 
-  const asked = createRun(app, { kind: "ask", spaceId: "personal", title: "帮忙", userId: "owner",
+  const asked = await createRun(app, { kind: "ask", spaceId: "personal", title: "帮忙", userId: "owner",
     trigger: { via: "chat", by: { key: "name:小林", name: "小林" }, where: "项目 A" } });
   await expect(notOwnersBusiness({ app, userId: "owner", actor: "agent", runId: asked.id, spaceId: "personal", spaces: null, tools: null }, []))
     .rejects.toThrow("这是小林请助手做的事");

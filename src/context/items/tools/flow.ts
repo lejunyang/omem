@@ -4,13 +4,13 @@ import { scopeFor } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { inScope } from "../../../kernel/tools/scope.ts";
 
-export function flowItem(ctx: ToolContext, id: string, mode: "read" | "write" | "flow") {
+export async function flowItem(ctx: ToolContext, id: string, mode: "read" | "write" | "flow") {
   const write = mode !== "read";
-  const item = requireItem(ctx.app, id, ctx.userId, mode);
-  const readable = scopeFor(ctx.app, ctx.userId, ctx.spaces);
-  const allowed = scopeFor(ctx.app, ctx.userId, write ? ctx.writable ?? ctx.spaces : ctx.spaces);
+  const item = await requireItem(ctx.app, id, ctx.userId, mode);
+  const readable = await scopeFor(ctx.app, ctx.userId, ctx.spaces);
+  const allowed = await scopeFor(ctx.app, ctx.userId, write ? ctx.writable ?? ctx.spaces : ctx.spaces);
   if (item.userId !== ctx.userId || readable && !readable.includes(item.spaceId) || allowed && !allowed.includes(item.spaceId)) throw new HttpError(403, "不能访问或修改该事项的流程");
-  if (write) inScope(ctx, item.spaceId, "事项", mode === "flow" ? "flows.operate" : "items.edit");
+  if (write) await inScope(ctx, item.spaceId, "事项", mode === "flow" ? "flows.operate" : "items.edit");
   return item;
 }
 

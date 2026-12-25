@@ -24,8 +24,8 @@ export const proposalSchema = z.object({
   ? !!(a.recording_id && a.request_id) && !a.method && !a.host && !a.path
   : !!(a.method && a.host && a.path), "请指定一段录制和一个请求编号，或指定方法、主机和路径");
 
-function recordedTarget(app: App, recordingId: string, requestId: string) {
-  const recording = getRecording(app, recordingId, OWNER);
+async function recordedTarget(app: App, recordingId: string, requestId: string) {
+  const recording = await getRecording(app, recordingId, OWNER);
   const list = recordingEndpoints(recording.dir);
   for (const endpoint of list) {
     const request = endpoint.requests.find(r => r.id === requestId);
@@ -34,8 +34,8 @@ function recordedTarget(app: App, recordingId: string, requestId: string) {
   throw new HttpError(400, `录制里没有请求 ${requestId}`);
 }
 
-export function draftOperationRule(app: App, input: z.output<typeof proposalSchema>) {
-  const recorded = input.recording_id ? recordedTarget(app, input.recording_id, input.request_id!) : null;
+export async function draftOperationRule(app: App, input: z.output<typeof proposalSchema>) {
+  const recorded = input.recording_id ? await recordedTarget(app, input.recording_id, input.request_id!) : null;
   const method = recorded?.request.method ?? input.method!.toUpperCase();
   const host = recorded?.request.host ?? input.host!;
   const path = recorded?.request.path ?? new URL("https://" + host + input.path!).pathname;
@@ -93,8 +93,8 @@ function verifyRecording(app: App, rule: OperationRule, list: Endpoint[], target
   return { check: { matched: requests.length, reads, noise }, requests };
 }
 
-export function proposeOperationRule(app: App, runId: string | null, input: z.output<typeof proposalSchema>) {
-  const { rule, method, host, path, displayPath, check, stepLabel } = draftOperationRule(app, input);
+export async function proposeOperationRule(app: App, runId: string | null, input: z.output<typeof proposalSchema>) {
+  const { rule, method, host, path, displayPath, check, stepLabel } = await draftOperationRule(app, input);
   const by = input.approver === "caller" ? "发起人" : input.approver === "owner" ? "本人" : input.approver;
   const action = { approve: `要${by}批准`, deny: "拒绝请求", allow: "放行请求", log: "记录后放行" }[rule.action];
   const source = rule.recording;
@@ -114,7 +114,7 @@ export function proposeOperationRule(app: App, runId: string | null, input: z.ou
   });
 }
 
-registerAskAction("operation-rule-enable", (app, ask, context) => {
+registerAskAction("operation-rule-enable", async (app, ask, context) => {
   if (ask.userId !== OWNER || ask.answeredBy !== OWNER) throw new HttpError(403, "只有本人可以确认操作规则");
   if (ask.choice === 1) return "已放弃草稿。";
   if (ask.choice !== 0) throw new HttpError(400, "请选择启用或不用");
@@ -122,7 +122,7 @@ registerAskAction("operation-rule-enable", (app, ask, context) => {
   const m = rule.match;
   if (m.kind !== "http") throw new HttpError(400, "请选择网页请求规则");
   const rules = currentRules(app).slice();
-  const recorded = rule.recording && recordedTarget(app, rule.recording.id, rule.recording.requestId);
+  const recorded = rule.recording && await recordedTarget(app, rule.recording.id, rule.recording.requestId);
   const requests = recorded
     ? verifyRecording(app, rule, recorded.list, recorded.request).requests
     : [{ kind: "http" as const, method: m.methods![0]!, url: "https://" + m.host + String(context.path) }];
@@ -135,7 +135,7 @@ registerAskAction("operation-rule-enable", (app, ask, context) => {
     return requests.some(matches);
   });
   rules.splice(before < 0 ? rules.length : before, 0, rule);
-  saveOperationRules(app, rules);
-  audit(app, OWNER, "operation.rules", "security", { ruleId: rule.id, recording: rule.recording, askId: ask.id });
+  await saveOperationRules(app, rules);
+  await audit(app, OWNER, "operation.rules", "security", { ruleId: rule.id, recording: rule.recording, askId: ask.id });
   return `已启用「${rule.title}」。`;
 });

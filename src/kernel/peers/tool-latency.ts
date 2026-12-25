@@ -6,7 +6,7 @@ export const SLOW_TOOL_MS = 30_000;
 
 /** Concurrent reports share one read. Cache only a successful summary, never the individual events. */
 const TOOL_LATENCY_REUSE_MS = 10 * 60_000;
-type Summary = ReturnType<typeof toolLatency>;
+type Summary = Awaited<ReturnType<typeof toolLatency>>;
 const toolLatencyCache = new WeakMap<App, { at: number; value: Summary }>();
 const pending = new WeakMap<App, Promise<Summary>>();
 export async function toolLatencyCached(app: App, read: () => Promise<Summary>) {
@@ -24,15 +24,15 @@ export async function toolLatencyCached(app: App, read: () => Promise<Summary>) 
 }
 
 /** Tool calls in runs of the last `hours`, overall and by tool (at least five calls each). */
-export function toolLatency(app: Pick<App, "db">, hours = 24) {
+export async function toolLatency(app: Pick<App, "db">, hours = 24) {
   const since = new Date(Date.now() - hours * 3600_000).toISOString();
   const name = (t: string | null) => (t ?? "?").replace(/^omem_call\s*→\s*/, "").replace(/^omem\s*·\s*/, "").replace(/^Tool:\s*omem\//, "").replace(/^mcp[._]omem[._]/, "").replace(/^mcp__\w+__/, "").split(/[\s(:：]/)[0].slice(0, 60) || "?";
-  const events = all<{ run_id: string; type: string; title: string | null; ms: number }>(
+  const events = (await all<{ run_id: string; type: string; title: string | null; ms: number }>(
     app.db,
     `select e.run_id, e.type, coalesce(json_extract(e.data, '$.name'), json_extract(e.data, '$.title')) title, json_extract(e.data, '$.ms') ms from run_events e
       where e.run_id in (select id from runs where created_at > ?) and e.type in ('tool', 'tool-call') and instr(e.data, '"ms":') > 0`,
     since,
-  ).filter((r) => typeof r.ms === "number");
+  )).filter((r) => typeof r.ms === "number");
   // The host's completed call is authoritative; keep native file/shell tools from the same run.
   const host = new Set(events.filter((r) => r.type === "tool-call").map((r) => `${r.run_id}:${name(r.title)}`));
   const rows = events.filter((r) => r.type === "tool-call" || !host.has(`${r.run_id}:${name(r.title)}`));

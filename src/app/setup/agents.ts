@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import { spawnSync } from "node:child_process";
 import { checkbox, confirm, input, select } from "@inquirer/prompts";
 import { acpCatalog, catalogProfile, fetchRegistry, installHint, installRegistryBinary, npxProfile, platformKey, registryOptions, type CatalogEntry, type RegistryAgent } from "../../kernel/agent/backends/catalog.ts";
@@ -20,7 +21,7 @@ export async function setupAgentsSection(config: Config, home: string) {
     [...profileMap().values()].map((p) => ({ ...p, installed: p.transport === "doubao" ? doubaoTokenExists(home) : commandExists(p.command) }));
   let list = listAll();
   out("\nAgent 后端（已安装）：");
-  for (const p of list.filter((p) => p.installed)) out(`  ✓ ${p.id.padEnd(11)} ${p.name ?? ""}${p.model ? ` · ${modelLabel(p.model, p.id)}` : ""}${p.effort ? `/${p.effort}` : ""}`);
+  for (const p of list.filter((p) => p.installed)) out(`  ✓ ${p.id.padEnd(11)} ${p.name ?? ""}${p.model ? ` · ${await modelLabel(p.model, p.id)}` : ""}${p.effort ? `/${p.effort}` : ""}`);
   const missing = list.filter((p) => !p.installed);
   if (missing.length) out(`  未安装：${missing.map((p) => p.id).join("、")}（任何支持 ACP 的 Agent 都能用，下一步可以安装或从 ACP 注册表添加）`);
   if (await confirm({ message: "添加或安装其他 Agent？（Gemini、Copilot、Qwen、Cursor、OpenCode、Kimi、goose、CodeBuddy… 或 ACP 注册表里的任意一个）", default: !list.some((p) => p.installed) })) {
@@ -33,8 +34,8 @@ export async function setupAgentsSection(config: Config, home: string) {
   }
   const profiles = profileMap();
   const installed = list.filter((p) => p.installed);
-  const pick = (message: string, def?: string) =>
-    select({ message, choices: [...installed.map((p) => ({ value: p.id, name: aiLine({ profile: p.id, model: p.model }) })), { value: "", name: "跟随默认" }], default: def ?? "" });
+  const pick = async (message: string, def?: string) =>
+    select({ message, choices: [...await seqMap(installed, async (p) => ({ value: p.id, name: await aiLine({ profile: p.id, model: p.model }) })), { value: "", name: "跟随默认" }], default: def ?? "" });
   const def = await select({ message: "默认 Agent", choices: installed.map((p) => ({ value: p.id, name: `${p.id} · ${p.name ?? p.command}` })), default: installed.some((p) => p.id === config.agents.default) ? config.agents.default : installed[0].id });
   config.agents.default = def;
   if (await confirm({ message: "按任务分开指定？（日常问答与整理用快的，Wiki、编码、评审、做梦用强的）", default: false })) {

@@ -65,7 +65,7 @@ export const TODAY_MAX = { decide: 6, ends: 2, teach: 2, due: 4, lines: 5, hande
 /** The brief's paragraph on the card, at most (the role writes two or three sentences). */
 const BRIEF_MAX = 500;
 
-const kv = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? null;
+const kv = async (app: App, key: string) => (await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value ?? null;
 const setKv = (app: App, key: string, value: string) => run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, value);
 
 /** “今天 · 11 月 21 日（周五）”. */
@@ -86,33 +86,33 @@ export const cardLine = (s: string, n: number) => truncate(
 type Built = { question: string; fields: UiField[]; context: Record<string, unknown> };
 
 /** What waits for the owner's word: steps, lines that look finished, what a finished item taught. */
-function decidePart(app: App, userId: string, fields: UiField[]) {
+async function decidePart(app: App, userId: string, fields: UiField[]) {
   const ctx: Record<string, unknown> = {};
   const where = new Map<string, string>();
   // Steps: the ones that carry a question first.
   // Next steps are a line's (items/work/lines.ts): none while lines are off.
-  const steps = (contextActive("lines") ? newNextSteps(app, userId) : []).sort((a, b) => Number(needsOwner(b)) - Number(needsOwner(a)));
+  const steps = (contextActive("lines") ? await newNextSteps(app, userId) : []).sort((a, b) => Number(needsOwner(b)) - Number(needsOwner(a)));
   const offered = steps.slice(0, TODAY_MAX.decide);
   for (const n of offered) {
-    const root = rootOf(app, n.item_id);
-    const title = root === n.item_id ? n.title : getItem(app, root).title;
+    const root = await rootOf(app, n.item_id);
+    const title = root === n.item_id ? n.title : (await getItem(app, root)).title;
     where.set(root, title);
     fields.push({ id: `n_${n.id}`, type: "choice", label: `「${cardLine(title, 20)}」${cardLine(nextAsk(n), 90)}`, required: false, options: [...NEXT_CHOICES] });
   }
   ctx.next = offered.map((n) => n.id);
 
   // Line-end questions asked at night (today-time.ts holdForToday); none while the lines module is off.
-  const ends = !contextActive("lines") ? [] : all<{ id: string; lineId: string | null }>(app.db, `select id, json_extract(context, '$.lineId') lineId from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = 'line-end'
+  const ends = !contextActive("lines") ? [] : await all<{ id: string; lineId: string | null }>(app.db, `select id, json_extract(context, '$.lineId') lineId from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = 'line-end'
     and json_extract(context, '$.forToday') = 1 and json_extract(context, '$.sentAt') is null order by created_at limit ?`, userId, TODAY_MAX.ends);
   for (const e of ends) {
-    const t = one<{ title: string }>(app.db, "select title from items where id = ?", e.lineId ?? "")?.title ?? "这条线";
+    const t = (await one<{ title: string }>(app.db, "select title from items where id = ?", e.lineId ?? ""))?.title ?? "这条线";
     if (e.lineId) where.set(e.lineId, t);
     fields.push({ id: `e_${e.id}`, type: "choice", label: `「${cardLine(t, 20)}」看起来做完了，结束这条线吗`, required: false, options: [...LINE_END_CHOICES] });
   }
   if (ends.length) ctx.ends = ends.map((e) => e.id);
 
   // What a finished item taught: asked on one card only.
-  const teach = situationToday(app, userId, TODAY_MAX.teach);
+  const teach = await situationToday(app, userId, TODAY_MAX.teach);
   fields.push(...teach.fields.map((f) => ({ ...f, label: cardLine(f.label ?? "", 160) })));
   ctx.situations = teach.ids;
 
@@ -130,8 +130,8 @@ function decidePart(app: App, userId: string, fields: UiField[]) {
  * (loops/flows/takeover.ts ownerStep: no card of their own, they come here). Each once, on the first card after
  * it was made; after that it waits on the work page.
  */
-function ownStepsPart(app: App, userId: string, since: string) {
-  const rows = all<{ id: string; question: string; title: string | null }>(app.db, `select a.id, a.question, i.title from asks a left join items i on i.id = json_extract(a.context, '$.itemId')
+async function ownStepsPart(app: App, userId: string, since: string) {
+  const rows = await all<{ id: string; question: string; title: string | null }>(app.db, `select a.id, a.question, i.title from asks a left join items i on i.id = json_extract(a.context, '$.itemId')
     where a.status = 'pending' and a.user_id = ? and json_extract(a.context, '$.handler') = 'item-step' and (json_extract(a.context, '$.noCard') = 1 or json_extract(a.context, '$.afterReply') = 1) and a.created_at > ?
     order by a.created_at limit 4`, userId, since);
   if (!rows.length) return "";
@@ -142,9 +142,9 @@ function ownStepsPart(app: App, userId: string, since: string) {
  * 团队线问进度、团队跟踪推进时，不要在群里 @ 他的人（members/ask-people.ts）在这里看到问题：每个只在问出来后的第一张卡上列一次，
  * 之后在“需要你处理”里等他。
  */
-function askedPart(app: App, at: Date, userId: string, since: string) {
+async function askedPart(app: App, at: Date, userId: string, since: string) {
   const lines = contextActive("lines");
-  const rows = progressQuestions(app, Date.parse(since) + 1, at.getTime() + 1, userId)
+  const rows = (await progressQuestions(app, Date.parse(since) + 1, at.getTime() + 1, userId))
     .filter(q => q.status === "pending" && (q.context.teamLineId ? lines : q.context.nudge) && q.context.noCard && !q.context.group);
   if (!rows.length) return "";
   return [`**问你进度的**`, ...rows.map(r => `- ${link(app, cardLine(r.question, 60), `#/ui/${r.id}`)}`)].join("\n");
@@ -156,8 +156,8 @@ function askedPart(app: App, at: Date, userId: string, since: string) {
  * else's item are listed for him.
  */
 const HANDED_KIND = { do: "交给你做", start: "等你确认开始", check: "等你确认做完了" } as const;
-function handedPart(app: App, userId: string) {
-  const rows = personStagesFor(app, userId, 12).filter((s) => userId !== OWNER || s.itemOwner !== OWNER);
+async function handedPart(app: App, userId: string) {
+  const rows = (await personStagesFor(app, userId, 12)).filter((s) => userId !== OWNER || s.itemOwner !== OWNER);
   if (!rows.length) return "";
   const shown = rows.slice(0, TODAY_MAX.handed);
   return [`**流程里交给你的**`,
@@ -166,9 +166,9 @@ function handedPart(app: App, userId: string) {
 }
 
 /** The owner's own items due within three days (assigned from outside first), a line. */
-function duePart(app: App, at: Date, userId: string) {
+async function duePart(app: App, at: Date, userId: string) {
   const until = new Date(at.getTime() + 3 * DAY).toISOString();
-  const rows = [...assignedForToday(app, userId).filter((i) => i.due_at <= until), ...all<{ id: string; title: string; due_at: string }>(app.db,
+  const rows = [...(await assignedForToday(app, userId)).filter((i) => i.due_at <= until), ...await all<{ id: string; title: string; due_at: string }>(app.db,
     `select id, title, due_at from items where coalesce(user_id,'owner') = ? and status in ('open','waiting') and kind != 'line' and due_at is not null and ${UTC("due_at")} <= ?
       order by ${UTC("due_at")} limit 12`, userId, until)];
   const seen = new Set<string>();
@@ -179,19 +179,19 @@ function duePart(app: App, at: Date, userId: string) {
 }
 
 /** The lines whose state changed since the last card, a sentence each; "" while the lines module is off. */
-function linesPart(app: App, userId: string, since: string) {
+async function linesPart(app: App, userId: string, since: string) {
   if (!contextActive("lines")) return "";
-  const lines = openLines(app, userId);
-  const own = tentativeAmong(app, lines.map((l) => l.id));
+  const lines = await openLines(app, userId);
+  const own = await tentativeAmong(app, lines.map((l) => l.id));
   const shown: string[] = [];
   let hidden = 0;
   for (const l of lines) {
     if (own.has(l.id)) continue;
-    const line = getItem(app, l.id);
+    const line = await getItem(app, l.id);
     if (isClosed(line.status) || !line.now?.text || !(line.now.at > since)) continue;
     if (shown.length >= TODAY_MAX.lines) { hidden++; continue; }
-    const did = one<{ n: number }>(app.db, `select count(*) n from item_events where item_id in (select value from json_each(?)) and at > ? and actor = 'agent' and text like '我自己开始做下一步%'`,
-      JSON.stringify([l.id, ...descendantIds(app, l.id)]), since)?.n ?? 0;
+    const did = (await one<{ n: number }>(app.db, `select count(*) n from item_events where item_id in (select value from json_each(?)) and at > ? and actor = 'agent' and text like '我自己开始做下一步%'`,
+      JSON.stringify([l.id, ...await descendantIds(app, l.id)]), since))?.n ?? 0;
     shown.push(`- ${link(app, cardLine(line.title, 20), `#/work/${l.id}`)}${line.phase === "watching" ? "（观察中）" : ""}：${cardLine(line.now.text, 70)}${did ? `（我自己接着做了 ${did} 步）` : ""}`);
   }
   if (!shown.length) return "";
@@ -202,9 +202,9 @@ function linesPart(app: App, userId: string, since: string) {
  * Shared lines this person follows and does not keep (items/people.ts): the line's word on what is theirs
  * (“和你有关的”), when it changed since the last card. Their own lines are under 我在跟的. "" while the lines module is off.
  */
-function sharedPart(app: App, userId: string, since: string) {
+async function sharedPart(app: App, userId: string, since: string) {
   if (!contextActive("lines")) return "";
-  const rows = all<{ id: string; title: string; part: string }>(app.db, `select i.id, i.title, p.part from item_people p join items i on i.id = p.item_id
+  const rows = await all<{ id: string; title: string; part: string }>(app.db, `select i.id, i.title, p.part from item_people p join items i on i.id = p.item_id
     where p.user_id = ? and p.part is not null and p.part_at > ? and coalesce(i.user_id,'owner') <> ? and i.status not in ('done','cancelled','expired','candidate')
     order by p.part_at desc limit ?`, userId, since, userId, TODAY_MAX.lines + 1);
   if (!rows.length) return "";
@@ -215,7 +215,7 @@ function sharedPart(app: App, userId: string, since: string) {
 /** One line for what needs no answer: what closed by itself, what the reviews proposed, where the rest is. */
 async function tailPart(app: App, at: Date, userId: string, moreSteps: number, since: string) {
   const parts: string[] = [];
-  const d = digestFor(app, userId, at);
+  const d = await digestFor(app, userId, at);
   if (d) {
     const ended = d.closed.filter(isLineEnded).length, expired = d.closed.filter((c) => c.status === "expired" && !isLineEnded(c)).length, handled = d.closed.length - ended - expired;
     const what = [handled ? `${handled} 件看起来已办的` : "", expired ? `${expired} 件没下文的` : "", ended ? `${ended} 条结束的线` : ""].filter(Boolean).join("、");
@@ -223,12 +223,12 @@ async function tailPart(app: App, at: Date, userId: string, moreSteps: number, s
   }
   // What the reviews proposed: mentioned the day it is new, and again when it is about to lapse; not every morning.
   let replayRan = false;
-  const profiles = pendingProfileProposals(app, userId);
+  const profiles = await pendingProfileProposals(app, userId);
   let fresh = profiles.filter((p) => p.at > since).length;
   const lapsing = profiles.filter((p) => p.noticedAt && !(p.at > since)).length;
   if (userId === OWNER) {
     const { replayDigest } = await import("../../loops/improve/replay.ts");
-    const r = replayDigest(app, kv(app, "replay_digest_at") ?? new Date(at.getTime() - DAY).toISOString());
+    const r = await replayDigest(app, await kv(app, "replay_digest_at") ?? new Date(at.getTime() - DAY).toISOString());
     replayRan = !!r;
     fresh += r?.effects.length ?? 0;
   }
@@ -236,7 +236,7 @@ async function tailPart(app: App, at: Date, userId: string, moreSteps: number, s
   if (said) parts.push(`${said}，${link(app, "有空再看", "#/evolution")}`);
   if (userId === OWNER && zonedParts(at, app.config.timezone).weekday === 5) {
     const { weeklyReportFile } = await import("../../loops/supervise/weekly-report.ts");
-    const f = weeklyReportFile(app, at);
+    const f = await weeklyReportFile(app, at);
     if (f) parts.push(`本周的${link(app, "周报", `#/sources/${encodeURIComponent(f.id)}`)}写好了`);
   }
   parts.push(`${moreSteps > 0 ? `还有 ${moreSteps} 步等你定，和` : ""}其余的都在${link(app, "工作页", "#/work")}`);
@@ -244,8 +244,8 @@ async function tailPart(app: App, at: Date, userId: string, moreSteps: number, s
 }
 
 /** The brief written for this day (attachBrief), or "". */
-function briefPart(app: App, at: Date) {
-  const b = kv(app, "today_brief");
+async function briefPart(app: App, at: Date) {
+  const b = await kv(app, "today_brief");
   if (!b) return "";
   try {
     const v = JSON.parse(b) as { day?: string; text?: string };
@@ -272,15 +272,15 @@ function briefCut(text: string) {
  */
 export async function buildToday(app: App, at = new Date(), userId: string): Promise<Built | null> {
   const fields: UiField[] = [];
-  const since = kv(app, `today_card_at:${userId}`) ?? new Date(at.getTime() - DAY).toISOString();
-  const decide = decidePart(app, userId, fields);
-  const own = ownStepsPart(app, userId, since);
-  const asked = askedPart(app, at, userId, since);
-  const handed = handedPart(app, userId);
-  const due = duePart(app, at, userId);
-  const lines = linesPart(app, userId, since);
-  const shared = sharedPart(app, userId, since);
-  const brief = userId === OWNER ? briefPart(app, at) : "";
+  const since = await kv(app, `today_card_at:${userId}`) ?? new Date(at.getTime() - DAY).toISOString();
+  const decide = await decidePart(app, userId, fields);
+  const own = await ownStepsPart(app, userId, since);
+  const asked = await askedPart(app, at, userId, since);
+  const handed = await handedPart(app, userId);
+  const due = await duePart(app, at, userId);
+  const lines = await linesPart(app, userId, since);
+  const shared = await sharedPart(app, userId, since);
+  const brief = userId === OWNER ? await briefPart(app, at) : "";
   if (!brief && !decide.text && !own && !asked && !handed && !due && !lines && !shared) return null;
   const tail = await tailPart(app, at, userId, decide.more, since);
   return {
@@ -313,14 +313,14 @@ export async function attachBrief(app: App, text: string, at = new Date()): Prom
   const body = briefCut(text);
   if (!body) return "held";
   const day = zonedParts(at, app.config.timezone).date;
-  setKv(app, "today_brief", JSON.stringify({ day, text: body }));
-  if (kv(app, "today_card_day") !== day) return "held";
-  const card = one<{ id: string; status: string; question: string; brief: number | null }>(app.db,
+  await setKv(app, "today_brief", JSON.stringify({ day, text: body }));
+  if (await kv(app, "today_card_day") !== day) return "held";
+  const card = await one<{ id: string; status: string; question: string; brief: number | null }>(app.db,
     `select id, status, question, json_extract(context, '$.brief') brief from asks where user_id = ? and json_extract(context, '$.handler') = 'today'
        and json_extract(context, '$.day') = ? order by created_at desc limit 1`, OWNER, day);
   if (card?.status === "pending") {
     if (!card.brief) {
-      run(app.db, "update asks set context = json_set(context, '$.brief', 1) where id = ?", card.id);
+      await run(app.db, "update asks set context = json_set(context, '$.brief', 1) where id = ?", card.id);
       await reviseAsk(app, card.id, withBrief(card.question, body));
     }
     return "revised";
@@ -330,15 +330,15 @@ export async function attachBrief(app: App, text: string, at = new Date()): Prom
 }
 
 /** What a sent card offered counts as offered: the next card starts after it. */
-function markToday(app: App, built: Built, askId: string, at: Date, userId: string) {
-  markNextShown(app, at, userId);
-  setKv(app, `today_card_at:${userId}`, at.toISOString());
-  if (built.context.digest) markDigestSent(app, userId, at);
-  if (built.context.replayRan) setKv(app, "replay_digest_at", at.toISOString());
-  markSituationToday(app, (built.context.situations as string[] | undefined) ?? []);
+async function markToday(app: App, built: Built, askId: string, at: Date, userId: string) {
+  await markNextShown(app, at, userId);
+  await setKv(app, `today_card_at:${userId}`, at.toISOString());
+  if (built.context.digest) await markDigestSent(app, userId, at);
+  if (built.context.replayRan) await setKv(app, "replay_digest_at", at.toISOString());
+  await markSituationToday(app, (built.context.situations as string[] | undefined) ?? []);
   // The night's line-end questions are answered here; unanswered, they stay on the web, not sent later.
   for (const id of (built.context.ends as string[] | undefined) ?? [])
-    run(app.db, "update asks set context = json_set(json_remove(context, '$.deferredUntil'), '$.inToday', ?) where id = ?", askId, id);
+    await run(app.db, "update asks set context = json_set(json_remove(context, '$.deferredUntil'), '$.inToday', ?) where id = ?", askId, id);
 }
 
 /**
@@ -349,8 +349,8 @@ function markToday(app: App, built: Built, askId: string, at: Date, userId: stri
 export async function todayDue(app: App, at = new Date()): Promise<Ask | null> {
   if (!todayOn(app)) return null;
   const local = zonedParts(at, app.config.timezone);
-  if (local.hour * 60 + local.minute < todayMinute(app) || kv(app, "today_card_day") === local.date) return null;
-  setKv(app, "today_card_day", local.date);
+  if (local.hour * 60 + local.minute < todayMinute(app) || await kv(app, "today_card_day") === local.date) return null;
+  await setKv(app, "today_card_day", local.date);
   return sendToday(app, at, OWNER);
 }
 
@@ -360,7 +360,7 @@ export async function todayDue(app: App, at = new Date()): Promise<Ask | null> {
  */
 export async function morningDue(app: App, at = new Date()) {
   if (!contextActive("items")) return null;
-  const own = todayOn(app) ? await todayDue(app, at) : lineNextDue(app, at, hostAccount(app).userId);
+  const own = todayOn(app) ? await todayDue(app, at) : await lineNextDue(app, at, (await hostAccount(app)).userId);
   await memberTodayDue(app, at);
   return own;
 }
@@ -377,12 +377,12 @@ export async function memberTodayDue(app: App, at = new Date()): Promise<Ask[]> 
   const local = zonedParts(at, app.config.timezone);
   const minute = local.hour * 60 + local.minute;
   const sent: Ask[] = [];
-  for (const u of listUsers(app)) {
+  for (const u of await listUsers(app)) {
     if (u.id === OWNER || u.role === "owner" || u.kind !== "person" || u.disabledAt || u.status !== "active") continue;
-    if (!assistOn(app, u.id, "today") || !channelDirectId(app, "lark", u.id)) continue;
+    if (!await assistOn(app, u.id, "today") || !await channelDirectId(app, "lark", u.id)) continue;
     const dayKey = `today_card_day:${u.id}`;
-    if (minute < minuteOf(todayAtFor(app, u.id)) || kv(app, dayKey) === local.date) continue;
-    setKv(app, dayKey, local.date);
+    if (minute < minuteOf(todayAtFor(app, u.id)) || await kv(app, dayKey) === local.date) continue;
+    await setKv(app, dayKey, local.date);
     try {
       const ask = await sendToday(app, at, u.id);
       if (ask) sent.push(ask);
@@ -396,15 +396,15 @@ export async function sendToday(app: App, at = new Date(), userId: string): Prom
   const built = await buildToday(app, at, userId);
   if (!built) return null;
   // Yesterday's card nobody answered gives way: what it offered is still on the work page.
-  for (const old of all<{ id: string }>(app.db, "select id from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = 'today'", userId))
-    cancelAsk(app, old.id, "换成了新的一张“今天”");
-  const ask = createAsk(app, {
+  for (const old of await all<{ id: string }>(app.db, "select id from asks where status = 'pending' and user_id = ? and json_extract(context, '$.handler') = 'today'", userId))
+    await cancelAsk(app, old.id, "换成了新的一张“今天”");
+  const ask = await createAsk(app, {
     runId: null, conversationId: null, userId, allowText: false, question: built.question,
     // Nothing to choose: one button to put it away.
     options: built.fields.length ? [] : [{ label: "知道了" }],
     ui: built.fields.length ? { fields: built.fields, submitLabel: "提交选了的" } : null, context: built.context,
   });
-  markToday(app, built, ask.id, at, userId);
+  await markToday(app, built, ask.id, at, userId);
   return ask;
 }
 
@@ -415,16 +415,16 @@ async function settle(app: App, ask: Ask, ctx: Record<string, unknown>) {
   const done: Record<string, number> = {};
   const count = (k: string) => (done[k] = (done[k] ?? 0) + 1);
   const pick = (id: string) => (typeof v[id] === "string" ? (v[id] as string) : "");
-  const tryOne = async (what: string, f: () => unknown) => {
+  const tryOne = async (what: string, f: () => unknown | Promise<unknown>) => {
     try { await f(); } catch (e) { console.warn(`[omem] 今天：${what}没办成：${(e as Error).message}`); }
   };
   for (const id of (ctx.situations as string[] | undefined) ?? []) await tryOne("持续跟进的提议", async () => { if (await answerSituationToday(app, id, pick(`sit_${id}`), by)) count("处理持续跟进的提议"); });
   for (const id of (ctx.next as string[] | undefined) ?? []) {
     const p = pick(`n_${id}`);
     if (!p) continue;
-    const n = one<{ status: string }>(app.db, "select status from item_next where id = ?", id);
+    const n = await one<{ status: string }>(app.db, "select status from item_next where id = ?", id);
     if (n?.status !== "open") continue; // Decided on the line's page meanwhile.
-    await tryOne("下一步", () => { decideNext(app, id, p === NEXT_CHOICES[0] ? "doing" : "declined", by); count(p === NEXT_CHOICES[0] ? "开始做" : "不用"); });
+    await tryOne("下一步", async () => { await decideNext(app, id, p === NEXT_CHOICES[0] ? "doing" : "declined", by); count(p === NEXT_CHOICES[0] ? "开始做" : "不用"); });
   }
   const props = ctx.proposals as { list: Proposal[]; lines: { id: string; label: string }[] } | undefined;
   for (const prop of props?.list ?? []) {
@@ -433,43 +433,43 @@ async function settle(app: App, ask: Ask, ctx: Record<string, unknown>) {
   }
   for (const id of (ctx.candidates as string[] | undefined) ?? []) {
     const p = pick(`c_${id}`);
-    if (!p || getItem(app, id).status !== "candidate") continue;
-    await tryOne("候选", () => { decideCandidate(app, id, p === "留下", ask.userId, "card"); count(p === "留下" ? "留下" : "不要"); });
+    if (!p || (await getItem(app, id)).status !== "candidate") continue;
+    await tryOne("候选", async () => { await decideCandidate(app, id, p === "留下", ask.userId, "card"); count(p === "留下" ? "留下" : "不要"); });
   }
   for (const id of (ctx.reopen as string[] | undefined) ?? []) {
-    if (pick(`r_${id}`) !== "恢复" || !isClosed(getItem(app, id).status)) continue;
-    await tryOne("恢复", () => { keepItem(app, id, "user"); count("恢复"); });
+    if (pick(`r_${id}`) !== "恢复" || !isClosed((await getItem(app, id)).status)) continue;
+    await tryOne("恢复", async () => { await keepItem(app, id, "user"); count("恢复"); });
   }
   for (const id of (ctx.keep as string[] | undefined) ?? []) {
-    if (pick(`k_${id}`) !== "保留" || isClosed(getItem(app, id).status)) continue;
-    await tryOne("保留", () => { keepItem(app, id, "user"); count("保留"); });
+    if (pick(`k_${id}`) !== "保留" || isClosed((await getItem(app, id)).status)) continue;
+    await tryOne("保留", async () => { await keepItem(app, id, "user"); count("保留"); });
   }
   for (const id of (ctx.ends as string[] | undefined) ?? []) {
     const i = (LINE_END_CHOICES as readonly string[]).indexOf(pick(`e_${id}`));
-    if (i < 0 || getAsk(app, id).status !== "pending") continue;
+    if (i < 0 || (await getAsk(app, id)).status !== "pending") continue;
     await tryOne("线要不要结束", async () => { await answerAsk(app, id, { choice: i, by }); count("答了线要不要结束"); });
   }
   if ((ctx.effects as string[] | undefined)?.length) {
     const { resolveEffect } = await import("../../loops/improve/replay.ts");
     for (const id of ctx.effects as string[]) {
       const p = pick(`x_${id}`);
-      if (p) await tryOne("复盘建议", () => { if (resolveEffect(app, id, p === "采纳" ? "adopt" : "ignore", by).message !== "已经处理过了") count(p === "采纳" ? "采纳" : "忽略"); });
+      if (p) await tryOne("复盘建议", async () => { if ((await resolveEffect(app, id, p === "采纳" ? "adopt" : "ignore", by)).message !== "已经处理过了") count(p === "采纳" ? "采纳" : "忽略"); });
     }
   }
   for (const id of (ctx.profiles as string[] | undefined) ?? []) {
     const p = pick(`a_${id}`);
     // Taken up or put down on the profile's page meanwhile.
-    if (!p || !one(app.db, "select 1 from profile_proposals where id = ? and status = 'pending'", id)) continue;
-    await tryOne("复盘提的改动", () => { if (p === "采纳") applyProposal(app, id, by); else rejectProposal(app, id, by); count(p === "采纳" ? "采纳改动" : "不要改动"); });
+    if (!p || !await one(app.db, "select 1 from profile_proposals where id = ? and status = 'pending'", id)) continue;
+    await tryOne("复盘提的改动", async () => { if (p === "采纳") await applyProposal(app, id, by); else await rejectProposal(app, id, by); count(p === "采纳" ? "采纳改动" : "不要改动"); });
   }
   for (const id of (ctx.metrics as string[] | undefined) ?? []) {
     const p = pick(`m_${id}`);
-    const m = p ? getMetric(app, id) : null;
-    if (!m || m.status !== "proposed" || !can(app, by, "metrics.edit", m.spaceId)) continue;
-    await tryOne("指标", () => { defineMetric(app, { id: m.id, name: m.name, status: p === "留下" ? "active" : "dropped" }, { by: "owner", userId: by }); count(p === "留下" ? "留下指标" : "不要指标"); });
+    const m = p ? await getMetric(app, id) : null;
+    if (!m || m.status !== "proposed" || !await can(app, by, "metrics.edit", m.spaceId)) continue;
+    await tryOne("指标", async () => { await defineMetric(app, { id: m.id, name: m.name, status: p === "留下" ? "active" : "dropped" }, { by: "owner", userId: by }); count(p === "留下" ? "留下指标" : "不要指标"); });
   }
   const said = Object.entries(done).map(([k, n]) => `${k} ${n}`).join("，");
-  run(app.db, "update asks set result = ? where id = ?", said ? `已处理：${said}` : "没有要改的", ask.id);
+  await run(app.db, "update asks set result = ? where id = ?", said ? `已处理：${said}` : "没有要改的", ask.id);
 }
 
 registerAskHandler("today", settle, (_app, ask, _ctx, by) => {

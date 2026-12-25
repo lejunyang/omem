@@ -11,10 +11,11 @@
  * while, a page is not looked at again within a day, a space gets at most one automatic check
  * every few hours and a batch is capped. What to do about a page is the role's judgment.
  */
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
-import { all, iterate, one, run } from "../../core/db.ts";
+import { all, iterate, one, run, dbTurn } from "../../core/db.ts";
 import { createRun } from "../../kernel/agent/run/runs.ts";
 import { json } from "../../core/util.ts";
 import { getSpace, listSpaces } from "../../core/spaces.ts";
@@ -42,17 +43,17 @@ export { APPEND_ONLY };
 
 type Checked = Record<string, string>;
 const key = (spaceId: string) => `wiki-checked:${spaceId}`;
-const readChecked = (app: App, spaceId: string): Checked => json<Checked>(one<{ value: string }>(app.db, "select value from kv where key = ?", key(spaceId))?.value, {});
-function writeChecked(app: App, spaceId: string, checked: Checked) {
-  const live = new Set(all<{ slug: string }>(app.db, "select slug from pages where space_id = ?", spaceId).map(p => p.slug));
+const readChecked = async (app: App, spaceId: string): Promise<Checked> => json<Checked>((await one<{ value: string }>(app.db, "select value from kv where key = ?", key(spaceId)))?.value, {});
+async function writeChecked(app: App, spaceId: string, checked: Checked) {
+  const live = new Set((await all<{ slug: string }>(app.db, "select slug from pages where space_id = ?", spaceId)).map(p => p.slug));
   const keep = Object.fromEntries(Object.entries(checked).filter(([slug]) => live.has(slug)));
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key(spaceId), JSON.stringify(keep));
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key(spaceId), JSON.stringify(keep));
 }
 
 /** 用已有的引用状态判定。材料变化后才搜到这页，要等打开才查，单是命中不能让下一轮巡检把它排进去。 */
-function idlePages(app: App, at: number, spaceId?: string, slug?: string) {
+async function idlePages(app: App, at: number, spaceId?: string, slug?: string) {
   const since = new Date(at - IDLE_DAYS * 86_400_000).toISOString();
-  const changed = changedPages(app, spaceId, { since: since.slice(0, 10), slug });
+  const changed = await changedPages(app, spaceId, { since: since.slice(0, 10), slug });
   const waiting = new Map<string, { id: string; spaceId: string; slug: string; title: string; at: string }>();
   for (const p of changed) {
     if (!isWikiKnowledgePage(p.spaceId, p.slug, p.kind)) continue;
@@ -61,7 +62,7 @@ function idlePages(app: App, at: number, spaceId?: string, slug?: string) {
   }
   if (!waiting.size) return [];
   const prefix = spaceId ? `${spaceId}/${slug ?? ""}` : "";
-  for (const log of iterate<{ at: string; results: string }>(app.db,
+  for await (const log of iterate<{ at: string; results: string }>(app.db,
     "select at, results from search_log where at >= ? and results like ?", since, `%"page:${prefix}%`)) {
     for (const { ref } of JSON.parse(log.results) as SearchResult[]) {
       const page = waiting.get(ref);
@@ -77,12 +78,12 @@ function idlePages(app: App, at: number, spaceId?: string, slug?: string) {
  * quiet for SETTLE_MS, the page has not been looked at within PAGE_COOLDOWN_MS. Oldest change first.
  * `settled: false` leaves out the quiet-time condition: the pages that will be checked once it has passed.
  */
-export function pagesToCheck(app: App, spaceId: string, at = Date.now(), opts: { settled?: boolean } = {}) {
-  const checked = readChecked(app, spaceId);
+export async function pagesToCheck(app: App, spaceId: string, at = Date.now(), opts: { settled?: boolean } = {}) {
+  const checked = await readChecked(app, spaceId);
   const candidates = new Map<string, { slug: string; since: number; note?: string }>();
   const kinds = kindList(spaceId).filter(k => k.upkeep);
   const policies = new Map(kinds.map(k => [k.kind, k.upkeep!]));
-  const custom = kinds.length ? all<{ slug: string; kind: string; updated_at: string }>(app.db,
+  const custom = kinds.length ? await all<{ slug: string; kind: string; updated_at: string }>(app.db,
     `select slug, kind, updated_at from pages where space_id = ? and kind in (${kinds.map(() => "?").join(",")})`, spaceId, ...policies.keys()) : [];
   const skipChanged = new Set<string>();
   for (const page of custom) {
@@ -93,8 +94,8 @@ export function pagesToCheck(app: App, spaceId: string, at = Date.now(), opts: {
       candidates.set(page.slug, { slug: page.slug, since: last, note: `已到页面类型规定的 ${policy.everyDays} 天复查周期` });
     }
   }
-  for (const p of sectionRechecks(app, spaceId, checked, at)) if (!candidates.has(p.slug)) candidates.set(p.slug, p);
-  for (const p of staleDetail(app, spaceId)) {
+  for (const p of await sectionRechecks(app, spaceId, checked, at)) if (!candidates.has(p.slug)) candidates.set(p.slug, p);
+  for (const p of await staleDetail(app, spaceId)) {
     if (skipChanged.has(p.slug) || candidates.has(p.slug)) continue;
     const relevant = p.sources.filter((s) => s.deleted || !APPEND_ONLY.has(s.kind));
     if (!relevant.length) continue;
@@ -104,35 +105,35 @@ export function pagesToCheck(app: App, spaceId: string, at = Date.now(), opts: {
     candidates.set(p.slug, { slug: p.slug, since: Math.min(...relevant.map((s) => Date.parse(s.updatedAt))) });
   }
   // One with paragraphs covered for a deletion is written again on its own (context/erasure/rewrite.ts).
-  for (const { slug } of all<{ slug: string }>(app.db, `select slug from pages where space_id = ? and ${awaitsRewrite("page", "pages.id")}`, spaceId)) candidates.delete(slug);
+  for (const { slug } of await all<{ slug: string }>(app.db, `select slug from pages where space_id = ? and ${awaitsRewrite("page", "pages.id")}`, spaceId)) candidates.delete(slug);
   return [...candidates.values()].sort((a, b) => a.since - b.since);
 }
 
-const busy = (app: App, kind: string, spaceId: string) => !!one(app.db, "select 1 from runs where kind = ? and space_id = ? and status in ('queued','running')", kind, spaceId);
+const busy = async (app: App, kind: string, spaceId: string) => !!await one(app.db, "select 1 from runs where kind = ? and space_id = ? and status in ('queued','running')", kind, spaceId);
 const lastRun = (app: App, kind: string, spaceId: string) => one<{ at: string; output: string | null; status: string }>(app.db, "select created_at at, output, status from runs where kind = ? and space_id = ? order by created_at desc limit 1", kind, spaceId);
 
-function pendingChecks(app: App, spaceId: string) {
-  return all<{ input: string }>(app.db, "select input from runs where kind = 'wiki-lint' and space_id = ? and status in ('queued','running')", spaceId)
+async function pendingChecks(app: App, spaceId: string) {
+  return (await all<{ input: string }>(app.db, "select input from runs where kind = 'wiki-lint' and space_id = ? and status in ('queued','running')", spaceId))
     .map(r => JSON.parse(r.input) as { pages?: string[]; recheck?: { page: string }[]; onUse?: boolean });
 }
 
 /** 目录同步会立即巡检，和定时巡检一样跳过闲置页。已因打开而排队的页也留给原运行。 */
-export function syncLintPages(app: App, spaceId: string, pages: string[]) {
-  const skip = new Set(idlePages(app, Date.now(), spaceId).map(p => p.slug));
-  for (const check of pendingChecks(app, spaceId)) if (check.onUse) skip.add(check.pages![0]);
+export async function syncLintPages(app: App, spaceId: string, pages: string[]) {
+  const skip = new Set((await idlePages(app, Date.now(), spaceId)).map(p => p.slug));
+  for (const check of await pendingChecks(app, spaceId)) if (check.onUse) skip.add(check.pages![0]);
   return pages.filter(slug => !skip.has(slug));
 }
 
-export function waitingForUse(app: App, spaces: string[] | null) {
+export async function waitingForUse(app: App, spaces: string[] | null) {
   const at = Date.now();
-  const enabled = new Set(listSpaces(app).filter(s => (!spaces || spaces.includes(s.id)) && s.settings.autoLint !== false).map(s => s.id));
-  const waiting = idlePages(app, at, spaces?.length === 1 ? spaces[0] : undefined).filter(p => enabled.has(p.spaceId));
-  const checked = new Map([...new Set(waiting.map(p => p.spaceId))].map(id => [id, readChecked(app, id)]));
+  const enabled = new Set((await listSpaces(app)).filter(s => (!spaces || spaces.includes(s.id)) && s.settings.autoLint !== false).map(s => s.id));
+  const waiting = (await idlePages(app, at, spaces?.length === 1 ? spaces[0] : undefined)).filter(p => enabled.has(p.spaceId));
+  const checked = new Map(await seqMap([...new Set(waiting.map(p => p.spaceId))], async id => [id, await readChecked(app, id)]));
   return waiting.filter(p => at - (Date.parse(checked.get(p.spaceId)![p.slug]) || 0) >= PAGE_COOLDOWN_MS);
 }
 
-function queueCheck(app: App, spaceId: string, userId: string, batch: { slug: string; note?: string }[], at: number, onUse: boolean) {
-  const checked = readChecked(app, spaceId);
+async function queueCheck(app: App, spaceId: string, userId: string, batch: { slug: string; note?: string }[], at: number, onUse: boolean) {
+  const checked = await readChecked(app, spaceId);
   const pages: string[] = [];
   const recheck: { page: string; note: string }[] = [];
   for (const { slug, note } of batch) {
@@ -140,69 +141,69 @@ function queueCheck(app: App, spaceId: string, userId: string, batch: { slug: st
     if (note) recheck.push({ page: slug, note });
     else pages.push(slug);
   }
-  writeChecked(app, spaceId, checked);
+  await writeChecked(app, spaceId, checked);
   return createRun(app, { kind: "wiki-lint", spaceId, userId, title: `检查受影响页面（${batch.length} 页）`, input: { pages, recheck, auto: true, ...(onUse && { onUse }) } });
 }
 
 /** 打开时只排这一页，读取照常返回原文。网页打开和工具读取共用这条路径。 */
-export function checkOnUse(app: App, page: Page) {
+export async function checkOnUse(app: App, page: Page) {
   const { spaceId, slug } = page;
   if (backupOnly(app) || !isWikiKnowledgePage(spaceId, slug, page.meta.kind)) return;
   const notice = "这页引用的材料之后有更新，正在重新核对";
-  for (const check of pendingChecks(app, spaceId)) {
+  for (const check of await pendingChecks(app, spaceId)) {
     if (check.pages?.includes(slug)) return check.onUse ? notice : undefined;
     if ((!check.pages && !check.recheck) || check.recheck?.some(p => p.page === slug)) return;
   }
   const at = Date.now();
-  if (at - Date.parse(readChecked(app, spaceId)[slug]) < PAGE_COOLDOWN_MS) return;
-  const space = getSpace(app, spaceId);
+  if (at - Date.parse((await readChecked(app, spaceId))[slug]) < PAGE_COOLDOWN_MS) return;
+  const space = await getSpace(app, spaceId);
   if (space.kind === "worktree" || space.settings.autoLint === false) return;
-  if (!idlePages(app, at, spaceId, slug).length) return;
-  const userId = spaceJobUser(app, spaceId);
-  if (!userId || !can(app, userId, "wiki.write", spaceId)) return;
-  queueCheck(app, spaceId, userId, [page], at, true);
+  if (!(await idlePages(app, at, spaceId, slug)).length) return;
+  const userId = await spaceJobUser(app, spaceId);
+  if (!userId || !await can(app, userId, "wiki.write", spaceId)) return;
+  await queueCheck(app, spaceId, userId, [page], at, true);
   return notice;
 }
 
 /** Queue the checks and the folder upkeep that are due, for every space with a wiki. Cheap to call often. */
-function wikiSpaces(app: App) {
-  return all<{ space_id: string }>(app.db, "select distinct space_id from pages").map((r) => r.space_id);
+async function wikiSpaces(app: App) {
+  return (await all<{ space_id: string }>(app.db, "select distinct space_id from pages")).map((r) => r.space_id);
 }
 
-export function runWikiUpkeep(app: App, at = Date.now(), onlySpace?: string) {
+export async function runWikiUpkeep(app: App, at = Date.now(), onlySpace?: string) {
   const made: { kind: string; spaceId: string; runId: string; pages?: number }[] = [];
-  const spaces = onlySpace === undefined ? wikiSpaces(app) : [onlySpace];
+  const spaces = onlySpace === undefined ? await wikiSpaces(app) : [onlySpace];
   for (const spaceId of spaces) {
     let space;
     try {
-      space = getSpace(app, spaceId);
+      space = await getSpace(app, spaceId);
     } catch {
       continue;
     }
     if (space.kind === "worktree") continue;
-    const userId = spaceJobUser(app, spaceId);
-    if (!userId || !can(app, userId, "wiki.write", spaceId)) continue;
+    const userId = await spaceJobUser(app, spaceId);
+    if (!userId || !await can(app, userId, "wiki.write", spaceId)) continue;
     // 1. Pages whose originals changed.
-    if (space.settings.autoLint !== false && !busy(app, "wiki-lint", spaceId)) {
-      const last = lastRun(app, "wiki-lint", spaceId);
+    if (space.settings.autoLint !== false && !await busy(app, "wiki-lint", spaceId)) {
+      const last = await lastRun(app, "wiki-lint", spaceId);
       if (!last || at - Date.parse(last.at) >= SPACE_GAP_MS) {
-        const candidates = pagesToCheck(app, spaceId, at);
-        const idle = candidates.length ? new Set(idlePages(app, at, spaceId).map(p => p.slug)) : new Set<string>();
+        const candidates = await pagesToCheck(app, spaceId, at);
+        const idle = candidates.length ? new Set((await idlePages(app, at, spaceId)).map(p => p.slug)) : new Set<string>();
         const batch = candidates.filter(p => !idle.has(p.slug)).slice(0, BATCH);
         if (batch.length) {
-          const r = queueCheck(app, spaceId, userId, batch, at, false);
+          const r = await queueCheck(app, spaceId, userId, batch, at, false);
           made.push({ kind: "wiki-lint", spaceId, runId: r.id, pages: batch.length });
         }
       }
     }
     // 2. Pages without a fitting folder.
-    if (space.settings.autoOrganize !== false && !busy(app, "wiki-organize", spaceId)) {
-      const last = lastRun(app, "wiki-organize", spaceId);
+    if (space.settings.autoOrganize !== false && !await busy(app, "wiki-organize", spaceId)) {
+      const last = await lastRun(app, "wiki-organize", spaceId);
       const idle = last?.status === "done" && (json<{ moved?: number }>(last.output, {}).moved ?? 1) === 0;
       if (!last || at - Date.parse(last.at) >= (idle ? ORGANIZE_IDLE_GAP_MS : ORGANIZE_GAP_MS)) {
-        const needs = organizeNeeds(all<{ slug: string; title: string }>(app.db, "select slug,title from pages where space_id = ? order by slug", spaceId));
+        const needs = organizeNeeds(await all<{ slug: string; title: string }>(app.db, "select slug,title from pages where space_id = ? order by slug", spaceId));
         if (needs.loose.length || needs.crowded.length) {
-          const r = createRun(app, { kind: "wiki-organize", spaceId, userId, title: needs.crowded.length ? `整理 Wiki 目录（${needs.crowded[0].folder}/ 太挤）` : `整理 Wiki 目录（${needs.loose.length} 页在顶层）`, input: { auto: true } });
+          const r = await createRun(app, { kind: "wiki-organize", spaceId, userId, title: needs.crowded.length ? `整理 Wiki 目录（${needs.crowded[0].folder}/ 太挤）` : `整理 Wiki 目录（${needs.loose.length} 页在顶层）`, input: { auto: true } });
           made.push({ kind: "wiki-organize", spaceId, runId: r.id });
         }
       }
@@ -212,21 +213,21 @@ export function runWikiUpkeep(app: App, at = Date.now(), onlySpace?: string) {
 }
 
 /** The last automatic check of a space and what is waiting, for the Wiki page. */
-export function upkeepStatus(app: App, spaceId: string, at = Date.now()) {
-  const last = lastRun(app, "wiki-lint", spaceId);
-  const lastRow = one<{ id: string; status: string; created_at: string; input: string }>(app.db, "select id, status, created_at, input from runs where kind = 'wiki-lint' and space_id = ? order by created_at desc limit 1", spaceId);
-  const space = getSpace(app, spaceId);
-  const idle = new Set(idlePages(app, at, spaceId).map(p => p.slug));
-  const due = pagesToCheck(app, spaceId, at).filter(p => !idle.has(p.slug));
-  const stale = staleDetail(app, spaceId);
+export async function upkeepStatus(app: App, spaceId: string, at = Date.now()) {
+  const last = await lastRun(app, "wiki-lint", spaceId);
+  const lastRow = await one<{ id: string; status: string; created_at: string; input: string }>(app.db, "select id, status, created_at, input from runs where kind = 'wiki-lint' and space_id = ? order by created_at desc limit 1", spaceId);
+  const space = await getSpace(app, spaceId);
+  const idle = new Set((await idlePages(app, at, spaceId)).map(p => p.slug));
+  const due = (await pagesToCheck(app, spaceId, at)).filter(p => !idle.has(p.slug));
+  const stale = await staleDetail(app, spaceId);
   return {
     auto: space.settings.autoLint !== false,
     lastCheck: lastRow ? { id: lastRow.id, status: lastRow.status, at: lastRow.created_at, auto: !!json<{ auto?: boolean }>(lastRow.input, {}).auto } : null,
     /** Pages that will be checked (maybe after their original has been quiet for a while). */
-    waiting: pagesToCheck(app, spaceId, at, { settled: false }).filter(p => !idle.has(p.slug)).length,
+    waiting: (await pagesToCheck(app, spaceId, at, { settled: false })).filter(p => !idle.has(p.slug)).length,
     /** Pages stale only because a chat grew: not checked automatically. */
     appendOnly: stale.filter((p) => p.sources.every((s) => !s.deleted && APPEND_ONLY.has(s.kind))).length,
-    running: busy(app, "wiki-lint", spaceId),
+    running: await busy(app, "wiki-lint", spaceId),
     nextAt: last && due.length ? new Date(Math.max(at, Date.parse(last.at) + SPACE_GAP_MS)).toISOString() : null,
   };
 }
@@ -246,11 +247,11 @@ export function startWikiUpkeep(app: App, opts: { debounceMs?: number; everyMs?:
     if (running || stopped) return;
     running = true;
     try {
-      const made: ReturnType<typeof runWikiUpkeep> = [];
+      const made: Awaited<ReturnType<typeof runWikiUpkeep>> = [];
       const at = Date.now();
-      for (const spaceId of wikiSpaces(app)) {
+      for (const spaceId of await wikiSpaces(app)) {
         if (stopped) break;
-        made.push(...runWikiUpkeep(app, at, spaceId));
+        made.push(...await runWikiUpkeep(app, at, spaceId));
         // Let sockets, agent output and HTTP requests run between spaces.
         await new Promise<void>(resolve => setImmediate(resolve));
       }
@@ -263,13 +264,13 @@ export function startWikiUpkeep(app: App, opts: { debounceMs?: number; everyMs?:
     if (e.type !== "changed" || e.entity !== "source" || armed) return;
     armed = setTimeout(() => {
       armed = undefined;
-      tick();
+      dbTurn(() => tick());
     }, debounce);
     armed.unref();
   };
   app.events.on("event", onEvent);
-  const first = setTimeout(tick, opts.firstMs ?? 3 * 60_000);
-  const every = setInterval(tick, opts.everyMs ?? 3_600_000);
+  const first = setTimeout(() => dbTurn(() => tick()), opts.firstMs ?? 3 * 60_000);
+  const every = setInterval(() => dbTurn(() => tick()), opts.everyMs ?? 3_600_000);
   first.unref();
   every.unref();
   return () => {

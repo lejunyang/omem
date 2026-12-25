@@ -1,3 +1,4 @@
+import { seqEach } from "../../../src/core/seq.ts";
 import { describe, expect, it } from "vitest";
 import { deleteAgentSpec, findAgentSpec, listAgentSpecs, listSkills, readRaw, saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
@@ -21,7 +22,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { sqliteOnly, testApp } from "../../helpers.ts";
 
 async function englishApp() {
-  const app = testApp();
+  const app = await testApp();
   await loadPlugins(app, undefined, manifest => manifest.id === "english");
   return app;
 }
@@ -30,9 +31,9 @@ async function englishApp() {
 async function tutorTurn(app: Awaited<ReturnType<typeof englishApp>>) {
   const { id: conversationId } = await createSession(app, { plugin: "english", agent: "english-tutor", spaceId: "english", userId: "owner" });
   const runId = `r_${Math.random().toString(36).slice(2, 10)}`;
-  run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at,lane) values(?,?,?,?,?,?,?,?)", runId, "ask", "english", "running", "t", JSON.stringify({ conversationId }), new Date().toISOString(), conversationId);
+  await run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at,lane) values(?,?,?,?,?,?,?,?)", runId, "ask", "english", "running", "t", JSON.stringify({ conversationId }), new Date().toISOString(), conversationId);
   const spec = findAgentSpec(app, "english-tutor")!;
-  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "english", spaces: ["english"], tools: new Set(spec.tools), actor: "agent", spec: spec.name, plugin: spec.plugin }))!;
+  const ctx = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId, spaceId: "english", spaces: ["english"], tools: new Set(spec.tools), actor: "agent", spec: spec.name, plugin: spec.plugin })))!;
   return { conversationId, runId, ctx };
 }
 
@@ -49,7 +50,7 @@ const quiz = {
 describe("plugins", () => {
   it("loads the English plugin: its space, skill and agent, which shows up like any profile", async () => {
     const app = await englishApp();
-    expect(findSpace(app, "english")).toMatchObject({ kind: "learning" });
+    expect(await findSpace(app, "english")).toMatchObject({ kind: "learning" });
     expect(listSkills(app).map((s) => s.name)).toContain("english-item-writing");
     const spec = findAgentSpec(app, "english-tutor")!;
     expect(spec).toMatchObject({ plugin: "english", space: "english", skills: ["english-item-writing", "english-speaking"] });
@@ -78,8 +79,8 @@ describe("plugins", () => {
     expect(readFileSync(skill("english-item-writing"), "utf8")).toContain("材料题");
     expect(readFileSync(skill("english-speaking"), "utf8")).toBe("my speaking guide\n");
     // The edited copy is remembered by content, so the next reload does not ask git about it again…
-    const kept = () => JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = 'plugin_skills_kept:english'")!.value);
-    expect(Object.keys(kept())).toContain("english-speaking");
+    const kept = async () => JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = 'plugin_skills_kept:english'"))!.value);
+    expect(Object.keys(await kept())).toContain("english-speaking");
     await setPluginEnabled(app, "english", false);
     await setPluginEnabled(app, "english", true);
     expect(readFileSync(skill("english-speaking"), "utf8")).toBe("my speaking guide\n");
@@ -88,7 +89,7 @@ describe("plugins", () => {
     await setPluginEnabled(app, "english", false);
     await setPluginEnabled(app, "english", true);
     expect(readFileSync(skill("english-speaking"), "utf8")).not.toBe("old speaking guide\n");
-    expect(Object.keys(kept())).not.toContain("english-speaking");
+    expect(Object.keys(await kept())).not.toContain("english-speaking");
   });
 
   it("a quiz goes to the page without its answers; a submission is graded, recorded and reaches the tutor", async () => {
@@ -100,7 +101,7 @@ describe("plugins", () => {
     const shown = await callTool(ctx, "english_quiz", quiz);
     expect(shown.isError).toBe(false);
     const env = getPlugin("english").env;
-    const view = sessionView(app, env, conversationId, "owner");
+    const view = await sessionView(app, env, conversationId, "owner");
     expect(view.busy).toBe("running");
     const block = view.blocks[0];
     expect(block.status).toBe("open");
@@ -112,7 +113,7 @@ describe("plugins", () => {
     expect(items.map((i) => [i.id, i.correct])).toEqual([["q1", true], ["q2", true], ["q3", false], ["q4", null]]);
     expect(items[2].score).toBe(0.8);
     await expect(submitBlock(app, env, { blockId: block.id, userId: "owner", answers: {} })).rejects.toThrow(/提交过/);
-    const msg = one<{ text: string; meta: string }>(app.db, "select text, meta from messages where conversation_id = ? and role = 'user' order by created_at desc limit 1", conversationId)!;
+    const msg = (await one<{ text: string; meta: string }>(app.db, "select text, meta from messages where conversation_id = ? and role = 'user' order by created_at desc limit 1", conversationId))!;
     expect(JSON.parse(msg.meta)).toMatchObject({ submission: block.id });
     expect(msg.text).toMatch(/^【提交】餐厅点餐 · 第 1 组：判过分的 3 题对 2 题，1 题待你评分/);
     expect(msg.text).toContain(`english_grade(block_id="${block.id}")`);
@@ -120,13 +121,13 @@ describe("plugins", () => {
     expect(msg.text).toMatch(/不要用 english_quiz 出下一组。题库现在 0 题，用 english_bank_add 补到约 24 题/);
     expect(r.runId).toBeTruthy();
     // Submitted, the page may see the answers.
-    expect(sessionView(app, env, conversationId, "owner").blocks[0].data.items[0].answer).toBe(1);
+    expect((await sessionView(app, env, conversationId, "owner")).blocks[0].data.items[0].answer).toBe(1);
 
     const graded = await callTool(ctx, "english_grade", { block_id: block.id, grades: [{ item_id: "q4", score: 0.9, feedback: "很好，this dish 更贴切", error_tags: ["article"] }, { item_id: "q3", feedback: "I'd 的 'd 要听出来" }] });
     expect(graded.text).toMatch(/都评完了/);
     const store = pluginStore(app, "english", "owner", "english");
-    expect(store.get("attempts", `${block.id}:q4`)).toMatchObject({ score: 0.9, correct: true, errorTags: ["article"] });
-    const s = snapshot(store);
+    expect(await store.get("attempts", `${block.id}:q4`)).toMatchObject({ score: 0.9, correct: true, errorTags: ["article"] });
+    const s = await snapshot(store);
     expect(s.total).toBe(4);
     expect(s.skills.find((k) => k.skill === "translation")!.attempts).toBe(1);
     expect(s.weak.map((w) => w.point)).toContain("phrase:medium-rare");
@@ -137,22 +138,22 @@ describe("plugins", () => {
 
   it("a block handed in outside the plugin's page (a Feishu chat) opens a session there and gives a link; plugin records only in a plugin's run", async () => {
     const app = await englishApp();
-    run(app.db, "insert into conversations(id,space_id,channel,title,created_at,updated_at) values('c_lark','personal','lark','',?,?)", new Date().toISOString(), new Date().toISOString());
-    run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values('r_web','ask','personal','running','t',?,?)", JSON.stringify({ conversationId: "c_lark" }), new Date().toISOString());
-    const lark = toolContextForToken(app, issueToolToken({ userId: "owner", runId: "r_web", spaceId: "english", spaces: null, tools: null, actor: "agent", spec: "english-tutor", plugin: "english" }))!;
+    await run(app.db, "insert into conversations(id,space_id,channel,title,created_at,updated_at) values('c_lark','personal','lark','',?,?)", new Date().toISOString(), new Date().toISOString());
+    await run(app.db, "insert into runs(id,kind,space_id,status,title,input,created_at) values('r_web','ask','personal','running','t',?,?)", JSON.stringify({ conversationId: "c_lark" }), new Date().toISOString());
+    const lark = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: "r_web", spaceId: "english", spaces: null, tools: null, actor: "agent", spec: "english-tutor", plugin: "english" })))!;
     app.config.webUrl = "http://192.0.2.10:4317/";
     const moved = await callTool(lark, "english_quiz", quiz);
-    const session = one<{ id: string; title: string; settings: string }>(app.db, "select id, title, settings from conversations where channel = 'plugin:english'")!;
+    const session = (await one<{ id: string; title: string; settings: string }>(app.db, "select id, title, settings from conversations where channel = 'plugin:english'"))!;
     expect(moved.text).toContain(`http://192.0.2.10:4317/#/plugin/english?session=${session.id}`);
     expect(session).toMatchObject({ title: quiz.title });
     expect(JSON.parse(session.settings)).toEqual({ spec: "english-tutor" });
-    expect(sessionView(app, getPlugin("english").env, session.id, "owner").blocks).toHaveLength(1);
-    const assistant = toolContextForToken(app, issueToolToken({ userId: "owner", runId: "r_web", spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    expect((await sessionView(app, getPlugin("english").env, session.id, "owner")).blocks).toHaveLength(1);
+    const assistant = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: "r_web", spaceId: "personal", spaces: null, tools: null, actor: "agent" })))!;
     expect((await callTool(assistant, "plugin_query", { collection: "attempts" })).text).toMatch(/只在插件的 Agent 运行里可用/);
     const { ctx } = await tutorTurn(app);
     expect((await callTool(ctx, "plugin_put", { collection: "notes", key: "goal", data: { text: "雅思 7" } })).text).toMatch(/已写入 notes\/goal/);
     expect((await callTool(ctx, "plugin_query", { collection: "notes", key: "goal" })).text).toContain("雅思 7");
-    expect(all(app.db, "select id from plugin_records where collection = 'notes'")).toEqual([{ id: "english:owner:notes:goal" }]);
+    expect(await all(app.db, "select id from plugin_records where collection = 'notes'")).toEqual([{ id: "english:owner:notes:goal" }]);
   });
 
   it("the page API: sessions of this plugin only, page tools only, built pages served for a sandboxed frame", async () => {
@@ -201,15 +202,15 @@ describe("plugins", () => {
 
   it("a plugin tool saves its own settings through ctx.saveSettings, checked like the settings page", async () => {
     const app = await englishApp();
-    const ctx = pluginContext(app, getPlugin("english").env, { userId: "owner", spaceId: "english", runId: null, actor: "agent" });
+    const ctx = await pluginContext(app, getPlugin("english").env, { userId: "owner", spaceId: "english", runId: null, actor: "agent" });
     await expect(ctx.saveSettings({ quizSize: "7" })).rejects.toThrow(/不合适/);
     await expect(ctx.saveSettings({ nope: 1 })).rejects.toThrow(/没有设置项/);
     expect(await ctx.saveSettings({ dailyGoal: 40 })).toMatchObject({ dailyGoal: 40, source: "bank" });
     expect(ctx.settings()).toMatchObject({ dailyGoal: 40 });
     expect(await ctx.saveSettings({ dailyGoal: null })).toMatchObject({ dailyGoal: 30 });
     // Kept per person: a member's change does not touch the owner's values.
-    createUser(app, { id: "bob", name: "Bob" });
-    await pluginContext(app, getPlugin("english").env, { userId: "bob", spaceId: "english", runId: null, actor: "agent" }).saveSettings({ dailyGoal: 50 });
+    await createUser(app, { id: "bob", name: "Bob" });
+    await (await pluginContext(app, getPlugin("english").env, { userId: "bob", spaceId: "english", runId: null, actor: "agent" })).saveSettings({ dailyGoal: 50 });
     expect(ctx.settings()).toMatchObject({ dailyGoal: 30 });
   });
 
@@ -219,24 +220,24 @@ describe("plugins", () => {
     const spec = findAgentSpec(app, "english-tutor")!;
     const fields = getPlugin("english").manifest.settings;
     const save = (ids: string[]) => savePluginSettings(app, "english", fields, "owner", "english", { materialSpaces: ids });
-    const turn = () => toolContextForToken(app, prepareRun(app, { actor: { spec }, runId: null, spaceId: "english" }).token)!;
-    const source = (spaceId: string) => upsertSource(app, { spaceId, kind: "note", title: "行程", uri: "note:itinerary", text: "Choose a return date." }).id;
-    createSpace(app, { id: "notes", name: "关联笔记", kind: "project" });
-    relateSpaces(app, "english", "notes", { origin: "owner" });
-    const selected = source("personal"), own = source("english"), related = source("notes");
-    const initial = turn();
+    const turn = async () => (await toolContextForToken(app, (await prepareRun(app, { actor: { spec }, runId: null, spaceId: "english" })).token))!;
+    const source = async (spaceId: string) => (await upsertSource(app, { spaceId, kind: "note", title: "行程", uri: "note:itinerary", text: "Choose a return date." })).id;
+    await createSpace(app, { id: "notes", name: "关联笔记", kind: "project" });
+    await relateSpaces(app, "english", "notes", { origin: "owner" });
+    const selected = await source("personal"), own = await source("english"), related = await source("notes");
+    const initial = await turn();
     expect((await callTool(initial, "list_sources", {})).isError).toBe(false);
     expect((await callTool(initial, "read_source", { source: own })).text).toContain("Choose a return date.");
     expect((await callTool(initial, "search", { query: "return", scope: "sources" })).text).toContain(related);
-    expect(() => save(["missing"])).toThrow("不可选");
-    const member = createUser(app, { name: "学习者" });
-    expect(() => savePluginSettings(app, "english", fields, member.id, "english", { materialSpaces: ["personal"] })).toThrow("不可选");
-    save(["personal"]);
-    const ctx = turn();
+    await expect(() => save(["missing"])).rejects.toThrow("不可选");
+    const member = await createUser(app, { name: "学习者" });
+    await expect(() => savePluginSettings(app, "english", fields, member.id, "english", { materialSpaces: ["personal"] })).rejects.toThrow("不可选");
+    await save(["personal"]);
+    const ctx = await turn();
     expect(ctx.writable).toEqual(["english"]);
-    createSpace(app, { id: "overlay", name: "分支索引", kind: "worktree" });
-    updateSpace(app, "overlay", { settings: { repo: "personal" } });
-    expect((await callTool(ctx, "read_source", { source: source("overlay") })).isError).toBe(true);
+    await createSpace(app, { id: "overlay", name: "分支索引", kind: "worktree" });
+    await updateSpace(app, "overlay", { settings: { repo: "personal" } });
+    expect((await callTool(ctx, "read_source", { source: await source("overlay") })).isError).toBe(true);
     expect((await callTool(ctx, "search", { space: "personal", query: "return", branch: "sample" })).isError).toBe(true);
     expect((await callTool(ctx, "read_source", { source: selected })).text).toContain("Choose a return date.");
     expect((await callTool(ctx, "read_source", { source: own })).text).toContain("Choose a return date.");
@@ -245,7 +246,7 @@ describe("plugins", () => {
     expect((await callTool(ctx, "read_source", { source: related })).isError).toBe(true);
     expect((await callTool(ctx, "search", { query: "return", scope: "sources" })).text).toContain(selected);
     expect((await callTool(ctx, "remember", { space: "personal", kind: "preference", content: "学习者更喜欢用英文安排短途旅行。" })).isError).toBe(true);
-    save([]);
+    await save([]);
     expect((await callTool(ctx, "list_sources", { recent_days: 1 })).text).toContain(own);
     expect((await callTool(ctx, "read_source", { source: related })).isError).toBe(false);
     expect((await callTool(ctx, "read_source", { source: selected })).isError).toBe(true);
@@ -255,10 +256,10 @@ describe("plugins", () => {
     const app = await englishApp();
     const { ctx, conversationId } = await tutorTurn(app);
     const { env, manifest } = getPlugin("english");
-    createSpace(app, { id: "notes", name: "笔记", kind: "project" });
-    savePluginSettings(app, "english", manifest.settings, "owner", "english", { materialSpaces: ["notes"] });
-    const source = (spaceId: string) => upsertSource(app, { spaceId, uri: "packing", title: "打包笔记", kind: "note", text: "收拾剩下的饭菜。\n想请店员打包。" }).id;
-    const id = source("english"), other = source("personal");
+    await createSpace(app, { id: "notes", name: "笔记", kind: "project" });
+    await savePluginSettings(app, "english", manifest.settings, "owner", "english", { materialSpaces: ["notes"] });
+    const source = async (spaceId: string) => (await upsertSource(app, { spaceId, uri: "packing", title: "打包笔记", kind: "note", text: "收拾剩下的饭菜。\n想请店员打包。" })).id;
+    const id = await source("english"), other = await source("personal");
     const material = { ref: `src:${id}#L2-L2`, title: "打包笔记", summary: "请店员打包。" };
     const expression = { zh: "打包", en: "to go" };
     const items = [
@@ -272,53 +273,53 @@ describe("plugins", () => {
       expect(out.text).toContain("去掉 6 处");
     }
     const store = pluginStore(app, "english", "owner", "english");
-    expect(store.list<BankEntry>("bank").filter(r => r.data.item.material)).toHaveLength(1);
-    const block = sessionView(app, env, conversationId, "owner").blocks[0];
+    expect((await store.list<BankEntry>("bank")).filter(r => r.data.item.material)).toHaveLength(1);
+    const block = (await sessionView(app, env, conversationId, "owner")).blocks[0];
     expect(block.data.items[0].material).toEqual(material);
     expect(block.data.items[0]).not.toHaveProperty("expression");
     expect(block.data.items.slice(1).every((it: { material?: unknown }) => !it.material)).toBe(true);
     await submitBlock(app, env, { userId: "owner", blockId: block.id, answers: { q1: 0 } });
-    expect(store.get("points", "phrase:to-go")).toMatchObject({ lastCorrect: false, expression: { ...expression, material } });
-    expect(snapshot(store).recentMaterials).toMatchObject([{ sourceId: id, ...material }]);
+    expect(await store.get("points", "phrase:to-go")).toMatchObject({ lastCorrect: false, expression: { ...expression, material } });
+    expect((await snapshot(store)).recentMaterials).toMatchObject([{ sourceId: id, ...material }]);
   });
 
   // What is tested is how a pull rewrites the citation; the local-citation path is the test above.
   it.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("keeps a pulled single-line chat citation when opening and answering a bank quiz", async () => {
     const app = await englishApp();
-    const peer = testApp();
-    createSpace(peer, { id: "english", name: "英语", kind: "learning" });
+    const peer = await testApp();
+    await createSpace(peer, { id: "english", name: "英语", kind: "learning" });
     const chat = { spaceId: "english", kind: "chat" as const, uri: "chat:packing", title: "点餐讨论" };
     const line = "请帮我把剩下的饭菜打包。";
-    const remote = upsertSource(peer, { ...chat, text: line }).id;
-    const local = upsertSource(app, { ...chat, text: [...Array.from({ length: 7 }, (_, i) => `讨论 ${i + 1}`), line].join("\n") }).id;
+    const remote = (await upsertSource(peer, { ...chat, text: line })).id;
+    const local = (await upsertSource(app, { ...chat, text: [...Array.from({ length: 7 }, (_, i) => `讨论 ${i + 1}`), line].join("\n") })).id;
     const material = { ref: `src:${remote}#L1-L1`, title: chat.title, summary: "请店员打包。" };
     const expression = { zh: "打包", en: "to go" };
     const remoteBank = pluginStore(peer, "english", "owner", "english");
     const items = [{ ...quiz.items[0], material, expression }, ...quiz.items.slice(1), ...quiz.items.slice(1, 3)];
-    items.forEach((item, i) => remoteBank.put("bank", `q${i}`, { item, scene: "点餐", addedAt: new Date().toISOString() }));
+    await seqEach(items, (item, i) => remoteBank.put("bank", `q${i}`, { item, scene: "点餐", addedAt: new Date().toISOString() }));
     peer.db.close();
-    mergeLibrary(app, peer.home);
+    await mergeLibrary(app, peer.home);
     const store = pluginStore(app, "english", "owner", "english");
-    expect(store.get("bank", "q0")).toMatchObject({ item: { material: { ref: `src:${local}#L8` } } });
+    expect(await store.get("bank", "q0")).toMatchObject({ item: { material: { ref: `src:${local}#L8` } } });
 
     const { manifest, env } = getPlugin("english");
-    savePluginSettings(app, "english", manifest.settings, "owner", "english", { materialSpaces: ["english"], quizSize: "6" });
+    await savePluginSettings(app, "english", manifest.settings, "owner", "english", { materialSpaces: ["english"], quizSize: "6" });
     const { conversationId, ctx } = await tutorTurn(app);
     const opened = await callTool(ctx, "english_next", { session_id: conversationId, scene: "点餐" });
     expect(opened.isError, opened.text).toBe(false);
-    const block = sessionView(app, env, conversationId, "owner").blocks[0];
+    const block = (await sessionView(app, env, conversationId, "owner")).blocks[0];
     const question = block.data.items.find((it: { type: string }) => it.type === "choice");
     const canonical = { ...material, ref: `src:${local}#L8-L8` };
     expect(question.material).toEqual(canonical);
     await submitBlock(app, env, { userId: "owner", blockId: block.id, answers: { [question.id]: 1 } });
-    expect(store.get("points", "phrase:to-go")).toMatchObject({ expression: { ...expression, material: canonical } });
+    expect(await store.get("points", "phrase:to-go")).toMatchObject({ expression: { ...expression, material: canonical } });
   });
 
   it("imports a disabled morning lesson rule, updates the same day's bank and opens the notified lesson", async () => {
     const app = await englishApp();
     const { ctx, conversationId } = await tutorTurn(app);
     const { env, manifest } = getPlugin("english");
-    expect(listRules(app).find(rule => rule.origin?.plugin === "english")).toMatchObject({
+    expect((await listRules(app)).find(rule => rule.origin?.plugin === "english")).toMatchObject({
       enabled: false, trigger: { event: "schedule", cron: "0 8 * * *" }, actions: [{ type: "agent", spec: "english-tutor", task: expect.stringContaining("notify") }],
     });
     const expr = { zh: "留出时间", en: "leave time for" };
@@ -326,24 +327,24 @@ describe("plugins", () => {
     const first = await callTool(ctx, "english_lesson", lesson);
     expect(first.isError, first.text).toBe(false);
     const store = pluginStore(app, "english", "owner", "english");
-    expect(store.count("bank")).toBe(4);
-    const date = store.list("lessons")[0].key;
+    expect(await store.count("bank")).toBe(4);
+    const date = (await store.list("lessons"))[0].key;
     const link = `#/plugin/english?lesson=${date}`;
     expect(first.text).toContain(link);
     expect((await callTool(ctx, "notify", { title: lesson.theme, body: "今天练习安排时间。", link })).isError).toBe(false);
-    expect(all(app.db, "select link from notifications where link=?", link)).toEqual([{ link }]);
-    const id = upsertSource(app, { spaceId: "english", kind: "doc", uri: "schedule", title: "安排", text: "预留答疑时间。" }).id;
-    savePluginSettings(app, "english", manifest.settings, "owner", "english", { materialSpaces: ["english"] });
+    expect(await all(app.db, "select link from notifications where link=?", link)).toEqual([{ link }]);
+    const id = (await upsertSource(app, { spaceId: "english", kind: "doc", uri: "schedule", title: "安排", text: "预留答疑时间。" })).id;
+    await savePluginSettings(app, "english", manifest.settings, "owner", "english", { materialSpaces: ["english"] });
     expect((await callTool(ctx, "list_sources", { recent_days: 2 })).text).toContain(id);
     const material = { ref: `src:${id}#L1-L1`, title: "安排", summary: "要留出答疑时间。" };
     const update = await callTool(ctx, "english_lesson", { ...lesson, expressions: [{ ...expr, material }], speaking: { ...lesson.speaking, material }, quiz: { ...quiz, items: [{ ...quiz.items[0], material }] } });
     expect(update.isError, update.text).toBe(false);
-    expect(store.count("lessons")).toBe(1);
-    expect(store.list("bank")).toMatchObject([{ key: `${date}:1`, data: { lessonDate: date, item: { material } } }]);
-    expect(store.get("lessons", date)).toMatchObject({ expressions: [{ ...expr, material }], speaking: { material } });
+    expect(await store.count("lessons")).toBe(1);
+    expect(await store.list("bank")).toMatchObject([{ key: `${date}:1`, data: { lessonDate: date, item: { material } } }]);
+    expect(await store.get("lessons", date)).toMatchObject({ expressions: [{ ...expr, material }], speaking: { material } });
     const bad = await callTool(ctx, "english_lesson", { ...lesson, quiz: { ...quiz, items: [{ ...quiz.items[0], answer: 99 }] } });
     expect(bad.isError).toBe(true);
-    expect(store.count("bank")).toBe(1);
+    expect(await store.count("bank")).toBe(1);
     const snap = JSON.parse((await callTool(ctx, "english_snapshot", { format: "json" })).text);
     expect(snap.todayLesson).toEqual({ date, ready: true, theme: lesson.theme, link });
     // The page's lesson card: the lesson without its questions or answers.
@@ -354,14 +355,14 @@ describe("plugins", () => {
     expect(JSON.parse((await callTool(page, "english_lesson_get", { date: "2000-01-02" })).text).lesson).toBeNull();
     const drawn = JSON.parse((await callTool(ctx, "english_next", { session_id: conversationId, lessonDate: date })).text);
     expect(drawn).toMatchObject({ drawn: true, bank: 0 });
-    expect(sessionView(app, env, conversationId, "owner").blocks[0].data.items[0].material).toEqual(material);
-    for (let i = 0; i < 300; i++) store.put("bank", `ordinary-${i}`, { item: quiz.items[0], scene: "点餐" });
-    store.put("bank", "2000-01-01:1", { item: quiz.items[0], lessonDate: "2000-01-01", scene: "点餐" });
+    expect((await sessionView(app, env, conversationId, "owner")).blocks[0].data.items[0].material).toEqual(material);
+    for (let i = 0; i < 300; i++) await store.put("bank", `ordinary-${i}`, { item: quiz.items[0], scene: "点餐" });
+    await store.put("bank", "2000-01-01:1", { item: quiz.items[0], lessonDate: "2000-01-01", scene: "点餐" });
     expect((await callTool(ctx, "english_lesson", lesson)).isError).toBe(false);
-    expect(store.get("bank", "2000-01-01:1")).toBeNull();
-    expect(store.count("bank")).toBe(304);
+    expect(await store.get("bank", "2000-01-01:1")).toBeNull();
+    expect(await store.count("bank")).toBe(304);
     expect((await callTool(ctx, "english_lesson", lesson)).isError).toBe(false);
-    expect(store.count("bank")).toBe(304);
+    expect(await store.count("bank")).toBe(304);
   });
 
   it("questions and views in a plugin session are its page's blocks: a form is checked and answered, a view is only shown", async () => {
@@ -372,36 +373,36 @@ describe("plugins", () => {
     await callTool(ctx, "ask_user", { question: "这周的目标", fields: [{ id: "scene", label: "想练的场景", type: "multi", options: ["点餐", "面试", "邮件"], required: true }, { id: "minutes", label: "每天几分钟", type: "number", min: 5 }, { id: "mood", label: "信心", type: "scale" }], wait_seconds: 0 });
     expect((await callTool(ctx, "show", { components: [{ type: "chart", title: "近 3 天", labels: ["一", "二"], series: [{ name: "题数", values: [1, 2, 3] }] }] })).text).toMatch(/要一样多/);
     await callTool(ctx, "show", { title: "进展", components: [{ type: "chart", title: "近 3 天", labels: ["一", "二", "三"], series: [{ name: "题数", values: [4, 0, 8] }] }] });
-    const [form, chart] = sessionView(app, env, conversationId, "owner").blocks;
+    const [form, chart] = (await sessionView(app, env, conversationId, "owner")).blocks;
     expect([form.kind, form.status, chart.kind, chart.status]).toEqual(["ask", "open", "view", "shown"]);
     expect(chart).toMatchObject({ runId, data: { title: "进展" } });
     await expect(submitBlock(app, env, { blockId: form.id, userId: "owner", answers: { value: { minutes: "20" } } })).rejects.toThrow(/还没填：想练的场景/);
     await expect(submitBlock(app, env, { blockId: form.id, userId: "owner", answers: { value: { scene: ["面试", "不存在"] } } })).rejects.toThrow(/不在选项里：不存在/);
     await expect(submitBlock(app, env, { blockId: form.id, userId: "owner", answers: { value: { scene: ["面试"], minutes: 3 } } })).rejects.toThrow(/不能小于 5/);
-    expect(sessionView(app, env, conversationId, "owner").blocks[0].status).toBe("open");
+    expect((await sessionView(app, env, conversationId, "owner")).blocks[0].status).toBe("open");
     const r = await submitBlock(app, env, { blockId: form.id, userId: "owner", answers: { value: { scene: ["邮件", "面试"], minutes: "20", mood: 4 } } });
     expect((r.result as { answer: string }).answer).toBe("- 想练的场景：面试、邮件\n- 每天几分钟：20\n- 信心：4 / 5");
-    const done = sessionView(app, env, conversationId, "owner").blocks[0];
+    const done = (await sessionView(app, env, conversationId, "owner")).blocks[0];
     expect([done.status, done.answers]).toEqual(["submitted", { scene: ["面试", "邮件"], minutes: 20, mood: 4 }]);
     await expect(submitBlock(app, env, { blockId: chart.id, userId: "owner", answers: {} })).rejects.toThrow(/没有内容块/);
   });
 
   it("nav icons: the manifest's name or .svg, and the owner's choice over it", async () => {
-    const app = testApp();
+    const app = await testApp();
     const dir = join(app.home, "plugins", "drawn");
     mkdirSync(join(dir, "web"), { recursive: true });
     writeFileSync(join(dir, "plugin.yaml"), ["id: drawn", "name: 画", "icon: web-icon.svg", "page: { title: 画 }"].join("\n"));
     await loadPlugins(app);
-    expect(describePlugin(getPlugin("english")).icon).toBe("languages");
-    expect(describePlugin(getPlugin("drawn")).icon).toBe("/plugins/drawn/web-icon.svg");
-    expect(setPluginIcon(app, "drawn", "notebook")).toMatchObject({ icon: "notebook", iconChosen: true });
+    expect((await describePlugin(getPlugin("english"))).icon).toBe("languages");
+    expect((await describePlugin(getPlugin("drawn"))).icon).toBe("/plugins/drawn/web-icon.svg");
+    expect(await setPluginIcon(app, "drawn", "notebook")).toMatchObject({ icon: "notebook", iconChosen: true });
     expect(app.config.plugins.icons).toEqual({ drawn: "notebook" });
-    expect(() => setPluginIcon(app, "drawn", "../x.svg")).toThrow();
-    expect(setPluginIcon(app, "drawn", "")).toMatchObject({ icon: "/plugins/drawn/web-icon.svg", iconChosen: false });
+    await expect(() => setPluginIcon(app, "drawn", "../x.svg")).rejects.toThrow();
+    expect(await setPluginIcon(app, "drawn", "")).toMatchObject({ icon: "/plugins/drawn/web-icon.svg", iconChosen: false });
   });
 
   it("a plugin in the data directory: declarations and skills, the default page; its code waits for trust", async () => {
-    const app = testApp();
+    const app = await testApp();
     const dir = join(app.home, "plugins", "journal");
     mkdirSync(join(dir, "agents"), { recursive: true });
     mkdirSync(join(dir, "skills", "journal-style"), { recursive: true });
@@ -430,21 +431,21 @@ describe("plugins", () => {
     const one_ = (n: number, point: string, scene = "餐厅点餐") => ({ type: "cloze", text: `Item ${n} ___.`, answer: ["x"], skill: "vocab", level: "A2", points: [point] });
     const added = await callTool(ctx, "english_bank_add", { scene: "餐厅点餐", items: Array.from({ length: 10 }, (_, i) => one_(i, `word:w${i}`)) });
     expect(added.text).toMatch(/题库现在 10 题/);
-    const page = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "english", spaces: null, tools: new Set(["english_next"]), actor: "user", plugin: "english" }))!;
+    const page = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "english", spaces: null, tools: new Set(["english_next"]), actor: "user", plugin: "english" })))!;
     expect(JSON.parse((await callTool(page, "english_next", { session_id: conversationId, scene: "面试" })).text)).toEqual({ drawn: false, bank: 10 });
     const drawn = JSON.parse((await callTool(page, "english_next", { session_id: conversationId, scene: "餐厅点餐" })).text);
     expect(drawn).toMatchObject({ drawn: true, bank: 2 });
-    const block = sessionView(app, getPlugin("english").env, conversationId, "owner").blocks.find((b) => b.id === drawn.blockId)!;
+    const block = (await sessionView(app, getPlugin("english").env, conversationId, "owner")).blocks.find((b) => b.id === drawn.blockId)!;
     expect(block.data.title).toBe("餐厅点餐（题库）");
     expect(block.data.items).toHaveLength(8);
     expect(JSON.stringify(block.data)).not.toContain('"answer"');
     // Someone else's session is not a place to draw into, and the bank keeps its questions.
     await callTool(ctx, "english_bank_add", { scene: "", items: Array.from({ length: 8 }, (_, i) => one_(i, `word:v${i}`)) });
     expect((await callTool(page, "english_next", { session_id: "c_nope" })).text).toMatch(/没有这个会话/);
-    expect(pluginStore(app, "english", "owner", "english").count("bank")).toBe(10);
+    expect(await pluginStore(app, "english", "owner", "english").count("bank")).toBe(10);
 
     const bank = (pts: string[]) => pts.map((p, i) => ({ key: `k${i}`, data: { item: { type: "cloze", skill: "vocab", level: "B1", points: [p] }, scene: "", addedAt: `2026-10-0${i + 1}` } as BankEntry }));
-    const snap = { ...snapshot(pluginStore(app, "english", "owner", "x")), weak: [{ point: "word:late", seen: 3, accuracy: 0.3, lastScore: 0, lastAt: "", errors: {} }] };
+    const snap = { ...await snapshot(pluginStore(app, "english", "owner", "x")), weak: [{ point: "word:late", seen: 3, accuracy: 0.3, lastScore: 0, lastAt: "", errors: {} }] };
     expect(pickFromBank(bank(["word:a", "word:b", "word:late"]), snap, { size: 1 })!.map((e) => e.data.item.points[0])).toEqual(["word:late"]);
     expect(pickFromBank(bank(["word:a"]), snap, { size: 2 })).toBeNull();
     // Translations wait for the tutor's grading: at most a quarter of a set while other questions are left.

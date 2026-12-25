@@ -42,9 +42,9 @@ export function cliOf(entry: AccountEntry) {
   return /[~$/]/.test(c) ? expandPath(c) : c;
 }
 
-export function start(app: App, userId: string, entry: AccountEntry, args: string[], loginTmp?: string): ChildProcessWithoutNullStreams {
-  const home = ensureAccountHome(app, userId, entry);
-  const sandbox = accountRun(app, userId, entry);
+export async function start(app: App, userId: string, entry: AccountEntry, args: string[], loginTmp?: string): Promise<ChildProcessWithoutNullStreams> {
+  const home = await ensureAccountHome(app, userId, entry);
+  const sandbox = await accountRun(app, userId, entry);
   if (loginTmp) sandbox.env.TMPDIR = loginTmp;
   return launch(cliOf(entry), args, { cwd: home, env: { ...entry.account.cliEnv }, sandbox });
 }
@@ -53,7 +53,7 @@ export function start(app: App, userId: string, entry: AccountEntry, args: strin
 export async function runShort(app: App, userId: string, entry: AccountEntry, args: string[], timeoutMs = 30_000): Promise<{ code: number | null; out: string }> {
   let child: ChildProcessWithoutNullStreams;
   try {
-    child = start(app, userId, entry, args);
+    child = await start(app, userId, entry, args);
   } catch (e) {
     return { code: null, out: (e as Error).message };
   }

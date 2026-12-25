@@ -1,3 +1,4 @@
+import { seqReplace } from "../../../../core/seq.ts";
 import { isAbsolute, extname, basename } from "node:path";
 import { z } from "zod";
 import { larkDomainFeature, featuresOf } from "../../../../kernel/identity/features.ts";
@@ -41,20 +42,20 @@ export function commandFeature(command: string[], write = false) {
 }
 
 /** A member who turned this feature off in omem (auth/connections.ts featuresOff): not used, though Feishu still grants it. */
-export function featureGate(ctx: ToolContext, feature: string | null | undefined) {
+export async function featureGate(ctx: ToolContext, feature: string | null | undefined) {
   const user = ctx.larkUserId ?? ctx.userId;
-  if (!feature || user === OWNER || !featuresOff(ctx.app, user, "lark").includes(feature)) return;
+  if (!feature || user === OWNER || !(await featuresOff(ctx.app, user, "lark")).includes(feature)) return;
   const label = featuresOf("lark").find((f) => f.id === feature)?.label ?? feature;
-  throw new HttpError(403, `${userName(ctx.app, user)}在 omem 的账号页关掉了「${label}」：要用就在账号页重新打开（飞书那边的授权还在）`);
+  throw new HttpError(403, `${await userName(ctx.app, user)}在 omem 的账号页关掉了「${label}」：要用就在账号页重新打开（飞书那边的授权还在）`);
 }
 
-export function ownerOnly(ctx: ToolContext, feature?: string | null) {
+export async function ownerOnly(ctx: ToolContext, feature?: string | null) {
   const user = ctx.larkUserId ?? ctx.userId;
   if (user !== OWNER) {
-    requirePerm(ctx.app, user, "connector.use");
+    await requirePerm(ctx.app, user, "connector.use");
     const delegated = user !== ctx.userId;
-    featureGate(ctx, feature);
-    if (!canActOnLark(ctx.app, user)) throw new HttpError(403, needConnection(ctx.app, user, delegated ? null : ctx.runId, {
+    await featureGate(ctx, feature);
+    if (!await canActOnLark(ctx.app, user)) throw new HttpError(403, await needConnection(ctx.app, user, delegated ? null : ctx.runId, {
       features: feature ? [feature] : [], reason: delegated ? "没有可用的飞书个人登录（尚未连接或需要重新授权）" : "还没有连接飞书（或连接要重新授权）",
     }) + (delegated ? " 本次先跳过这位成员。" : ""));
   }
@@ -95,7 +96,7 @@ export function registerLarkDocumentTools() {
       summary: z.string().min(1).max(500).describe("用途及要批准的改动，例如定时复制周报并在目录内整理"),
     }),
     handler: async (ctx, a) => {
-      ownerOnly(ctx, "doc-write");
+      await ownerOnly(ctx, "doc-write");
       const w = await import("../docs/lark-doc-write.ts");
       const place = await w.docPlace(ctx.app, a.under);
       if (!place.node || place.node.nodeType !== "origin") throw new HttpError(400, "under 必须是实际的知识库节点，不能是云空间文档或快捷方式");
@@ -104,7 +105,7 @@ export function registerLarkDocumentTools() {
       const scope: WikiWriteScope = { root: { spaceId: place.node.spaceId, nodeToken: place.node.nodeToken }, operations: [...new Set(a.operations)].sort() };
       // Compared here rather than as JSON text in SQL: databases differ in how they print a JSON object.
       const sameScope = (s?: WikiWriteScope) => !!s && s.root?.spaceId === scope.root.spaceId && s.root?.nodeToken === scope.root.nodeToken && JSON.stringify([...(s.operations ?? [])].sort()) === JSON.stringify(scope.operations);
-      const pending = all<{ id: string; context: string | null }>(ctx.app.db, "select id, context from asks where user_id = ? and tool = 'lark_doc_authorize' and status = 'pending' and json_extract(context, '$.wikiWriteScope') is not null order by created_at desc, id desc", user)
+      const pending = (await all<{ id: string; context: string | null }>(ctx.app.db, "select id, context from asks where user_id = ? and tool = 'lark_doc_authorize' and status = 'pending' and json_extract(context, '$.wikiWriteScope') is not null order by created_at desc, id desc", user))
         .find((r) => sameScope(json<{ wikiWriteScope?: WikiWriteScope }>(r.context, {}).wikiWriteScope));
       if (pending) return `节点授权正在等本人批准（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
       const labels = { create: "新建子页面", copy: "完整复制文档到范围内", edit: "追加和局部编辑", move: "范围内移动（来源和目标都在此节点下）" };
@@ -132,10 +133,10 @@ export function registerLarkDocumentTools() {
       format: z.enum(["xml", "markdown"]).optional(),
     }),
     handler: async (ctx, a) => {
-      ownerOnly(ctx, "docs");
+      await ownerOnly(ctx, "docs");
       const w = await import("../docs/lark-doc-write.ts");
       const input = {
-        doc: ctx.incomingWork ? boardLarkDocument(ctx, a.doc) : a.doc, scope: a.scope, keyword: a.keyword, startBlockId: a.start_block_id, endBlockId: a.end_block_id, maxDepth: a.max_depth,
+        doc: ctx.incomingWork ? await boardLarkDocument(ctx, a.doc) : a.doc, scope: a.scope, keyword: a.keyword, startBlockId: a.start_block_id, endBlockId: a.end_block_id, maxDepth: a.max_depth,
         contextBefore: a.context_before, contextAfter: a.context_after, detail: a.detail, format: a.format,
       };
       const r = a.identity === "bot"
@@ -162,7 +163,7 @@ export function registerLarkDocumentTools() {
       summary: z.string().min(1).max(500).optional().describe("给本人看的一两句改动摘要，写用途和主要内容，不贴正文或 HTML/XML"),
     }),
     handler: async (ctx, a) => {
-      ownerOnly(ctx, "doc-write");
+      await ownerOnly(ctx, "doc-write");
       const w = await import("../docs/lark-doc-write.ts");
       const place = await w.placeFor(ctx.app, a.parent);
       // A missing image fails here, before the owner is asked to approve.
@@ -210,7 +211,7 @@ export function registerLarkDocumentTools() {
         return `已用机器人的身份编辑（${a.command}）：${a.doc}${r.revision != null ? `，版本 ${r.revision}` : ""}\n${AGENT_NOTE}之前读到的 block id 可能已失效，再改前用 lark_doc_fetch（identity=bot）重新读。`;
       }
       // A member without a connection is asked for writing too, not just reading (src/kernel/identity/connections/connect-wait.ts).
-      ownerOnly(ctx, "doc-write");
+      await ownerOnly(ctx, "doc-write");
       const place = await w.docPlace(ctx.app, a.doc).catch((e) => ownerDenied(ctx, e));
       const places = [place];
       for (const doc of a.approval_docs ?? []) {
@@ -248,9 +249,9 @@ export function registerLarkDocumentTools() {
       summary: z.string().min(1).max(500).describe("复制用途，给本人批准时看"),
     }),
     handler: async (ctx, a) => {
-      ownerOnly(ctx, "doc-write");
+      await ownerOnly(ctx, "doc-write");
       const w = await import("../docs/lark-doc-write.ts");
-      w.checkCopyScopes(ctx.app);
+      await w.checkCopyScopes(ctx.app);
       const from = await w.docPlace(ctx.app, a.doc);
       const to = await w.placeFor(ctx.app, a.target);
       if (!from.node || !to.wiki) throw new HttpError(400, "完整复制目前需要知识库里的来源文档，目标需为知识库节点或 my_library");
@@ -267,7 +268,7 @@ export function registerLarkDocumentTools() {
     write: true,
     schema: z.object({ doc: z.string().describe("要移动的文档或知识库页面链接"), target: z.string().describe("目标：知识库页面链接、云空间文件夹链接或 my_library") }),
     handler: async (ctx, a) => {
-      ownerOnly(ctx, "doc-write");
+      await ownerOnly(ctx, "doc-write");
       const w = await import("../docs/lark-doc-write.ts");
       const from = await w.docPlace(ctx.app, a.doc);
       const to = await w.placeFor(ctx.app, a.target);
@@ -281,11 +282,11 @@ export function registerLarkDocumentTools() {
 }
 
 /** The colleague whose request this turn is (their message in a group the owner is in), with their Feishu id in the main bot's app. */
-function requesterOf(ctx: ToolContext): { openId: string; name: string } | null {
-  const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+async function requesterOf(ctx: ToolContext): Promise<{ openId: string; name: string } | null> {
+  const r = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
   const ids = r?.kind === "ask" ? ((r.input.messageIds as string[] | undefined) ?? []) : [];
   if (!ids.length) return null;
-  const row = one<{ id: string | null; name: string | null }>(
+  const row = await one<{ id: string | null; name: string | null }>(
     ctx.app.db,
     `select json_extract(meta, '$.askerId') id, json_extract(meta, '$.asker') name from messages where id in (${ids.map(() => "?").join(",")}) and role = 'user' and json_extract(meta, '$.askerId') is not null order by created_at desc limit 1`,
     ...ids,
@@ -304,11 +305,11 @@ async function botForRequester<T>(ctx: ToolContext, doc: string, fn: () => Promi
     return await fn();
   } catch (e) {
     if (!(e instanceof HttpError && e.status === 403 && e.message.startsWith("机器人「"))) throw e;
-    const who = requesterOf(ctx);
+    const who = await requesterOf(ctx);
     if (!who) throw e;
     const g = await import("../identity/grants.ts");
-    if (!g.hasGrant(ctx.app, who.openId)) {
-      const link = g.grantLink(ctx.app, who);
+    if (!await g.hasGrant(ctx.app, who.openId)) {
+      const link = await g.grantLink(ctx.app, who);
       throw new HttpError(403, `机器人还没有这篇文档的权限。把这个授权链接写进你的回复发给${who.name || "对方"}（@他）：${link}\n他在飞书里打开点同意就行（只有他本人能完成，半小时内有效；授权会保存，以后他的文档不用再授权）。同意后 omem 用它把机器人加为这篇的可编辑协作者；他说好了以后再用 identity=bot 重试，这一轮不要换本人的身份去改。`);
     }
     const appId = larkConfig(ctx.app).appId!;
@@ -319,11 +320,11 @@ async function botForRequester<T>(ctx: ToolContext, doc: string, fn: () => Promi
 }
 
 /** The owner cannot open or edit the doc: say what to do instead of only the lark-cli error. */
-function ownerDenied(ctx: ToolContext, e: unknown): never {
+async function ownerDenied(ctx: ToolContext, e: unknown): Promise<never> {
   if ((ctx.larkUserId ?? ctx.userId) !== OWNER) throw e;
   const app = ctx.app;
   const msg = (e as Error).message;
-  const bot = one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value || "omem 的机器人";
+  const bot = (await one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'"))?.value || "omem 的机器人";
   if (/3380004|no permission|lacks view|forbidden|没有权限|无权限/i.test(msg) && !/机器人/.test(msg))
     throw new HttpError(403, `本人没有这篇文档的权限（${truncate(msg, 160)}）。是群里同事请你改他的文档的话，不要让对方给本人开权限：用 identity=bot 让机器人「${bot}」来改（它还没有权限时工具会给一个授权链接，发给他同意即可）。`);
   throw e;
@@ -338,24 +339,23 @@ function ownerDenied(ctx: ToolContext, e: unknown): never {
 async function docCitations(ctx: ToolContext, content: string | undefined, markdown: boolean) {
   if (!content || !/(?:src|mem|msg|wiki):|\[\[/.test(content)) return content;
   const { citationUrl } = await import("../../../../kernel/channels/citations.ts");
-  const open = (ref: string) => {
+  const open = async (ref: string) => {
     try {
-      return citationUrl(ctx.app, ref);
+      return await citationUrl(ctx.app, ref);
     } catch {
       return null;
     }
   };
   const attr = (url: string) => url.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-  let out = content.replace(/<a\s+href="((?:src|mem|msg|wiki):[^"]*)"\s*>([\s\S]*?)<\/a>/g, (_all, ref: string, label: string) => {
-    const url = open(ref);
+  let out = await seqReplace(content, /<a\s+href="((?:src|mem|msg|wiki):[^"]*)"\s*>([\s\S]*?)<\/a>/g, async (_all, ref: string, label: string) => {
+    const url = await open(ref);
     return url ? `<a href="${attr(url)}">${label}</a>` : label;
   });
   if (markdown)
-    out = out
-      .replace(/\[([^\]]*)\]\(((?:src|mem|msg|wiki):[^)\s]*)\)/g, (_all, label: string, ref: string) => {
-        const url = open(ref);
+    out = (await seqReplace(out, /\[([^\]]*)\]\(((?:src|mem|msg|wiki):[^)\s]*)\)/g, async (_all, label: string, ref: string) => {
+        const url = await open(ref);
         return url ? `[${label}](${url})` : label;
-      })
+      }))
       .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_all, slug: string, label?: string) => label ?? slug);
   return out;
 }

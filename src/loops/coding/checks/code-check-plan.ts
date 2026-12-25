@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { git } from "../../../core/git.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
@@ -45,11 +46,11 @@ export function allowedCheckCommand(full: string, proposed: string, scripts: Rec
 
 const documentation = (file: string) => /^(?:docs\/[^\n]+|README(?:\.[\w-]+)?)\.md$/i.test(file);
 
-function facts(app: App, run: Run) {
-  const root = workRootOf(app, run.id);
-  const prior = history(app, root);
-  return worktreesOf(app, root).flatMap(tree => {
-    const full = checkCommandOf(app, run, tree.space);
+async function facts(app: App, run: Run) {
+  const root = await workRootOf(app, run.id);
+  const prior = await history(app, root);
+  return seqFlatMap(await worktreesOf(app, root), async tree => {
+    const full = await checkCommandOf(app, run, tree.space);
     if (!full) return [];
     const path = workDirOf(tree);
     const head = git(path, ["rev-parse", "HEAD"]).stdout.trim();
@@ -67,10 +68,10 @@ function facts(app: App, run: Run) {
   });
 }
 
-export function reviewCheckFacts(app: App, run: Run) {
-  const repos = facts(app, run);
+export async function reviewCheckFacts(app: App, run: Run) {
+  const repos = await facts(app, run);
   if (!repos.length) return "";
-  const root = workRootOf(app, run.id);
+  const root = await workRootOf(app, run.id);
   return [
     "## 仓库检查：随 `plan_review` 写 `repository_checks`（每仓库一项）",
     "`full` 跑配置的完整命令；`focused` 写配置（含 package.json 脚本）里的子命令或原测试工具加用例过滤，`covers` 列出全量通过后由这些检查覆盖的非文档文件、`reason` 说明依据；`skip` 只用于已有全量通过且无变动或只改文档。不填、无法核对或不满足交付覆盖时按全量。同一提交已通过不重复跑。上次失败时先选能重跑失败用例和覆盖新增改动的命令，并填 `reruns_failure: true`；没有全量基线时，这些命令通过后仍须全量。",
@@ -85,15 +86,15 @@ export function reviewCheckFacts(app: App, run: Run) {
         failure ? `  - 上次没通过：${failure.checks.filter(check => check.code !== 0).map(check => `${check.command}\n${truncate(check.output.slice(-1600), 1600)}`).join("\n")}` : ""].filter(Boolean).join("\n");
     }),
     "### 编码 Agent 的单项验证",
-    ...listTasks(app, root).flatMap(task => {
+    ...(await listTasks(app, root)).flatMap(task => {
       const note = task.notes.findLast(note => note.kind === "coder" && note.text.includes("验证：")) ?? task.notes.findLast(note => note.kind === "coder");
       return note ? [`- ${taskLabel(task.seq)}：${truncate(note.text, 600)}`] : [];
     }),
   ].join("\n");
 }
 
-export function validateRepositoryChecks(app: App, run: Run, choices: Choice[]) {
-  const known = new Map(facts(app, run).map(item => [item.tree.space, item]));
+export async function validateRepositoryChecks(app: App, run: Run, choices: Choice[]) {
+  const known = new Map((await facts(app, run)).map(item => [item.tree.space, item]));
   const seen = new Set<string>();
   for (const choice of choices) {
     const repo = known.get(choice.space);
@@ -107,14 +108,14 @@ export function validateRepositoryChecks(app: App, run: Run, choices: Choice[]) 
   }
 }
 
-type Facts = ReturnType<typeof facts>[number];
+type Facts = Awaited<ReturnType<typeof facts>>[number];
 const canSkip = (repo: Facts) => !!repo.baseline && !repo.failure && !!repo.files?.every(documentation);
 
 export async function runStageChecks(app: App, run: Run, choices: Choice[], signal: AbortSignal, event: (type: string, data: unknown) => void) {
   const evidence: Evidence[] = [];
-  const earlier = (getRun(app, run.id).output.repositoryCheckEvidence ?? []) as Evidence[];
-  const results = (getRun(app, run.id).output.repos ?? []) as ({ space: string; check: Check | null } & Record<string, unknown>)[];
-  const repos = facts(app, run);
+  const earlier = ((await getRun(app, run.id)).output.repositoryCheckEvidence ?? []) as Evidence[];
+  const results = ((await getRun(app, run.id)).output.repos ?? []) as ({ space: string; check: Check | null } & Record<string, unknown>)[];
+  const repos = await facts(app, run);
   for (const repo of repos) {
     const { tree, full, head, baseline, files } = repo;
     const status = git(workDirOf(tree), ["status", "--porcelain", "--untracked-files=no"]);
@@ -152,35 +153,35 @@ export async function runStageChecks(app: App, run: Run, choices: Choice[], sign
       `全量通过于 ${baseline!.head.slice(0, 12)}，之后${mode === "focused" ? `运行 ${commands.join("；")}` : "无代码变更，未重跑"}`;
     evidence.push({ space: tree.space, full, head, passed: !failure, ...(baseline ? { baseline: baseline.head } : {}), mode, reason, checks, summary });
     const saved = [...evidence, ...earlier.filter(previous => !evidence.some(current => current.space === previous.space && current.full === previous.full && current.head === previous.head))];
-    setRunOutput(app, run.id, { repositoryCheckEvidence: saved });
+    await setRunOutput(app, run.id, { repositoryCheckEvidence: saved });
   }
-  setRunOutput(app, run.id, { repos: results, check: results.length === 1 ? results[0].check : undefined });
+  await setRunOutput(app, run.id, { repos: results, check: results.length === 1 ? results[0].check : undefined });
   return evidence.every(row => row.passed) && results.every(row => !row.check || row.check.code === 0);
 }
 
-export function assertStageCoverage(app: App, run: Run, spaces?: string[]) {
-  const root = workRootOf(app, run.id);
-  if (!getRun(app, root).input.taskMode) return;
-  for (const tree of worktreesOf(app, root)) {
+export async function assertStageCoverage(app: App, run: Run, spaces?: string[]) {
+  const root = await workRootOf(app, run.id);
+  if (!(await getRun(app, root)).input.taskMode) return;
+  for (const tree of await worktreesOf(app, root)) {
     if (spaces && !spaces.includes(tree.space)) continue;
-    const full = checkCommandOf(app, run, tree.space);
+    const full = await checkCommandOf(app, run, tree.space);
     if (!full) continue;
-    const path = gitDirOf(app, tree);
+    const path = await gitDirOf(app, tree);
     const head = path ? git(path, ["rev-parse", tree.commits ? `refs/heads/${tree.branch}` : "HEAD"]).stdout.trim() : "";
-    requireCheckEvidence(app, root, tree.space, full, head);
+    await requireCheckEvidence(app, root, tree.space, full, head);
   }
 }
 
-export function checkEvidenceText(app: App, run: Run) {
-  const rows = history(app, workRootOf(app, run.id));
+export async function checkEvidenceText(app: App, run: Run) {
+  const rows = await history(app, await workRootOf(app, run.id));
   return [...new Set(rows.map(row => row.space))].map(space => `${space}：${rows.find(row => row.space === space)!.summary}`).join("\n\n");
 }
 
-export function returnFailedTasks(app: App, run: Run) {
-  const root = workRootOf(app, run.id);
-  const tasks = listTasks(app, root).filter(task => task.state === "done");
-  for (const { tree, head, baseline } of facts(app, run)) {
-    const failed = history(app, root).find(row => row.space === tree.space && row.head === head);
+export async function returnFailedTasks(app: App, run: Run) {
+  const root = await workRootOf(app, run.id);
+  const tasks = (await listTasks(app, root)).filter(task => task.state === "done");
+  for (const { tree, head, baseline } of await facts(app, run)) {
+    const failed = (await history(app, root)).find(row => row.space === tree.space && row.head === head);
     if (!failed || failed.passed) continue;
     const path = workDirOf(tree);
     const from = baseline?.head ?? tree.diffBase ?? tree.start ?? tree.base;
@@ -196,7 +197,7 @@ export function returnFailedTasks(app: App, run: Run) {
       return [...files].some(file => details.includes(file));
     });
     const chosen = named.length ? named : candidates.length === 1 ? candidates : [];
-    for (const task of chosen) if (!listTasks(app, root).some(item => item.seq === task.seq && item.state === "todo"))
-      retryTask(app, root, task.seq, { by: "host", kind: "host", text: `仓库检查未通过，请先重跑失败用例，再核实是否由本项导致：\n${details}` });
+    for (const task of chosen) if (!(await listTasks(app, root)).some(item => item.seq === task.seq && item.state === "todo"))
+      await retryTask(app, root, task.seq, { by: "host", kind: "host", text: `仓库检查未通过，请先重跑失败用例，再核实是否由本项导致：\n${details}` });
   }
 }

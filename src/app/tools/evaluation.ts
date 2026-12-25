@@ -25,21 +25,21 @@ export function registerCollectEvalCaseTool() {
       tags: z.array(z.string().trim().min(1).max(30)).max(12).optional(),
     }),
     handler: async (ctx, a) => {
-      if (!ctx.runId || ctx.userId !== OWNER || ctx.commandHomeUser === null || actingMember(ctx) || runUser(ctx.app, getRun(ctx.app, ctx.runId).id) !== OWNER)
+      if (!ctx.runId || ctx.userId !== OWNER || ctx.commandHomeUser === null || actingMember(ctx) || await runUser(ctx.app, (await getRun(ctx.app, ctx.runId)).id) !== OWNER)
         throw new HttpError(403, "只有本人的运行可以收进评测集");
       const id = a.run.replace(/^run:/, "");
-      const original = getRun(ctx.app, id);
-      if (original.spaceId) space(ctx, original.spaceId);
+      const original = await getRun(ctx.app, id);
+      if (original.spaceId) await space(ctx, original.spaceId);
       let bounds: { from?: string; to?: string } = {};
       if (a.scope === "session" && original.kind === "ask" && typeof original.input.conversationId === "string") {
         const { conversationReviewSegment } = await import("../../loops/chat/conversation-review.ts");
-        const current = runThread(ctx);
-        const review = current ? findThread(ctx.app, current)?.settings.conversationReview : undefined;
+        const current = await runThread(ctx);
+        const review = current ? (await findThread(ctx.app, current))?.settings.conversationReview : undefined;
         if (review?.conversationId === original.input.conversationId && review.runIds.includes(id))
           bounds = { from: review.runIds[0], to: review.runIds.at(-1) };
         if (a.from || a.to) bounds = { ...(a.from && { from: a.from.replace(/^run:/, "") }), ...(a.to && { to: a.to.replace(/^run:/, "") }) };
-        const turns = conversationReviewSegment(ctx.app, original.input.conversationId, { runId: id, ...bounds });
-        for (const t of turns) space(ctx, t.spaceId);
+        const turns = await conversationReviewSegment(ctx.app, original.input.conversationId, { runId: id, ...bounds });
+        for (const t of turns) await space(ctx, t.spaceId);
       }
       const { collectCase } = await import("../../loops/improve/evals/cases.ts");
       const options = { by: "assistant" as const, userId: ctx.userId, reference: a.reference, rubric: a.rubric, tags: a.tags, scope: a.scope, ...bounds };

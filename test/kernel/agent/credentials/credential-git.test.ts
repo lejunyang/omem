@@ -27,17 +27,17 @@ const drops: (() => void)[] = [];
 afterEach(() => { for (const d of drops.splice(0)) d(); vi.unstubAllEnvs(); });
 const login = async () => ({ user: "demo" });
 
-it("只登记 git 的远端子命令：远端调用归这份凭据，本地的不归，垫片里本地 git 照旧当场运行", () => {
-  const app = testApp();
+it("只登记 git 的远端子命令：远端调用归这份凭据，本地的不归，垫片里本地 git 照旧当场运行", async () => {
+  const app = await testApp();
   const outcome = () => null;
-  drops.push(registerCredential("fixture", { id: "git", name: "示例 Git", login,
+  drops.push(await registerCredential("fixture", { id: "git", name: "示例 Git", login,
     provides: { commands: REMOTE.map(word => ({ name: "git", subcommand: [word], outcome })) } }, () => ({}), app));
   for (const args of [["push"], ["-C", "repo", "fetch", "origin"], ["-c", "http.extraHeader=x", "clone", "https://code.example.test/a/b"], ["--no-pager", "pull"], ["ls-remote", "origin"]])
     expect(credentialCommand("git", args)?.method.kind, args.join(" ")).toBe("fixture:git");
   for (const args of [["status"], ["commit", "-m", "push"], ["-C", "repo", "log"], ["remote", "-v"], []])
     expect(credentialCommand("git", args), args.join(" ")).toBeUndefined();
   // The account page lists each one with its subcommand, not five times “git”.
-  expect(myCredentials(app, "owner").credentials.find(c => c.kind === "fixture:git")?.commands).toEqual(REMOTE.map(w => `git ${w}`));
+  expect((await myCredentials(app, "owner")).credentials.find(c => c.kind === "fixture:git")?.commands).toEqual(REMOTE.map(w => `git ${w}`));
   expect(remoteOnlyGit({ subcommand: ["push"] })).toBe(true);
   expect(remoteOnlyGit({ subcommand: ["archive"] })).toBe(true);
   expect(remoteOnlyGit({})).toBe(false);
@@ -71,7 +71,7 @@ it("没有这类登记时不变：沙箱里本地 git 当场运行，不在沙�
 
 const support = sandboxSupport();
 it.skipIf(!support.ok)("沙箱运行：git status 在本地跑，push、fetch 经执行器带 git 登录文件跑，结局交给插件的 outcome " + (support.reason ?? ""), async () => {
-  const app = testApp();
+  const app = await testApp();
   const root = mkdtempSync(join(tmpdir(), "credential-git-"));
   const home = join(root, "home"), cwd = join(root, "work"), bin = join(root, "bin");
   for (const dir of [home, cwd, bin]) mkdirSync(dir, { recursive: true });
@@ -87,13 +87,13 @@ esac
   vi.stubEnv("HOME", home); vi.stubEnv("OMEM_DESKTOP_TOOLS", "off"); vi.stubEnv("PATH", bin + ":" + process.env.PATH);
   const outcome = vi.fn<NonNullable<CredentialCommand["outcome"]>>((call: CommandOutcomeCall) =>
     call.code !== 0 && call.output.includes("could not read Username") ? { reason: "failed", why: "示例" } : null);
-  drops.push(registerCredential("fixture", { id: "git", name: "示例 Git", login,
+  drops.push(await registerCredential("fixture", { id: "git", name: "示例 Git", login,
     provides: { commands: REMOTE.map(word => ({ name: "git", subcommand: [word], outcome })) } }, () => ({}), app));
   app.config.agents.ownSandbox.mode = "require";
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
-  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: personalSpaceId("owner"), title: "示例", input: {} }).id;
-  const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId("owner"), runId, profile, cwd });
+  const runId = (await createRun(app, { userId: "owner", kind: "ask", spaceId: personalSpaceId("owner"), title: "示例", input: {} })).id;
+  const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: personalSpaceId("owner"), runId, profile, cwd });
   prep.isolation.box!.plan.ro.push(home, bin);
   try {
     const child = launch("/bin/sh", ["-ec", "git status; git push; git fetch || echo fetch-failed"], { cwd, ownSandbox: prep.isolation.box!, env: { ...profile.env, ...prep.mcp.env } });
@@ -119,7 +119,7 @@ esac
     expect(said).toContain("local");
     expect(said).not.toContain("pushed");
   } finally {
-    revokeToolToken(prep.token); await server.close();
+    await revokeToolToken(prep.token); await server.close();
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
   }
 }, 45000);

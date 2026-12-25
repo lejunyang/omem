@@ -29,7 +29,7 @@ export async function chatBots(app: App, chatId: string, replay?: Map<string, Ch
     const bots: { app_id?: string; name?: string; bot_name?: string }[] = v?.data?.bots ?? v?.bots ?? [];
     out = bots.map((b) => ({ appId: b.app_id ? String(b.app_id) : undefined, name: String(b.name ?? b.bot_name ?? "") })).filter((b) => b.name || b.appId);
     // Names of bots seen in the owner's groups: `lark_invite` takes a bot by name from these.
-    if (!replay) rememberBots(app, out);
+    if (!replay) await rememberBots(app, out);
   } catch {
     out = null;
   }
@@ -45,7 +45,7 @@ export function forgetChatBots(chatId: string) {
 const groupKey = (p2pChatId: string) => `rule_forward_group:${p2pChatId}`;
 
 /** The other person of a private chat, from what was captured there (not the owner, not a bot). */
-function otherOf(app: App, p2pChatId: string) {
+async function otherOf(app: App, p2pChatId: string) {
   return one<{ sender_id: string; sender_name: string }>(
     app.db,
     "select sender_id, sender_name from lark_messages where chat_id = ? and sender_kind = 'user' and sender_id is not null order by create_ms desc limit 1",
@@ -68,14 +68,14 @@ export async function forwardGroup(app: App, label: string, to: ForwardTarget, p
     await inviteOwnBot(app, to.chatId);
     return { chatId: to.chatId, note: `，已用你的身份把机器人拉进「${to.name || to.chatId}」` };
   }
-  const made = one<{ value: string }>(app.db, "select value from kv where key = ?", groupKey(to.chatId))?.value;
+  const made = (await one<{ value: string }>(app.db, "select value from kv where key = ?", groupKey(to.chatId)))?.value;
   if (made) return { chatId: made, note: "" };
-  const other = person ? { sender_id: person.id, sender_name: person.name } : otherOf(app, to.chatId);
+  const other = person ? { sender_id: person.id, sender_name: person.name } : await otherOf(app, to.chatId);
   if (!other) throw new HttpError(400, `私聊「${to.name || to.chatId}」里还没采集到对方的消息，不知道该拉谁进群`);
   const name = truncate(`${label}：${to.name || other.sender_name}`, 60);
   const created = await larkCli(["im", "+chat-create", "--as", "user", "--name", name, "--users", other.sender_id, "--bots", appId, "--format", "json"], 60_000);
   const chatId = String(created?.data?.chat_id ?? created?.chat_id ?? "");
   if (!chatId) throw new HttpError(502, "建群没有返回群 id");
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", groupKey(to.chatId), chatId);
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", groupKey(to.chatId), chatId);
   return { chatId, note: `，已用你的身份建群「${name}」（你、${other.sender_name} 和机器人）` };
 }

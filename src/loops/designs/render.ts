@@ -9,8 +9,8 @@ import { CONCERN_LEVELS, DECISION_FIELDS, KIND_LABELS, LEVEL_LABELS, ORIGIN_LABE
  * its fields, rejected approaches, question and concerns. `brief`: one line per field (what a
  * collapsed card shows); `full`: the contract snippets and tables too.
  */
-export function designMarkdown(app: App, design: Design, opts: { revision?: number; mode: "full" | "brief" }): string {
-  const body = designBodyAt(app, design, opts.revision);
+export async function designMarkdown(app: App, design: Design, opts: { revision?: number; mode: "full" | "brief" }): Promise<string> {
+  const body = await designBodyAt(app, design, opts.revision);
   const revision = opts.revision ?? design.revision;
   const full = opts.mode === "full";
   const head = [
@@ -36,9 +36,9 @@ export function designMarkdown(app: App, design: Design, opts: { revision?: numb
   for (const d of body.decisions) parts.push(decisionMd(design, d, full));
   if (body.outside?.length) parts.push(`## 方案之外的改动\n\n${body.outside.map((f) => `- ${f}`).join("\n")}`);
   if (full && revision === design.revision) {
-    const fb = design.origin === "own" ? designFeedback(app, design.id) : [];
+    const fb = design.origin === "own" ? await designFeedback(app, design.id) : [];
     if (fb.length) parts.push(`## 对这一版的意见\n\n${fb.map((f) => `- ${f.action === "rethink" ? "换个思路" : f.action === "approve" ? "通过" : "提意见"}（${f.by}，${localStamp(f.at, app.config.timezone)}）${f.text ? `：${f.text}` : ""}${Object.keys(f.answers).length ? `；回答：${Object.entries(f.answers).map(([k, v]) => `${k} → ${v}`).join("；")}` : ""}`).join("\n")}`);
-    const revs = designRevisions(app, design.id);
+    const revs = await designRevisions(app, design.id);
     if (revs.length > 1) parts.push(`## 版本\n\n${revs.map((r) => `- 第 ${r.revision} 版 ${localStamp(r.at, app.config.timezone)}${r.note ? `：${r.note}` : ""}`).join("\n")}`);
   }
   return parts.join("\n\n");

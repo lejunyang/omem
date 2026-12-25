@@ -33,14 +33,14 @@ class Worker extends EventEmitter {
   }
 }
 
-let app: ReturnType<typeof sqliteTestApp>;
+let app: Awaited<ReturnType<typeof sqliteTestApp>>;
 let workers: Worker[];
 const sql = (n: number) => ({ op: "sql" as const, sql: "select ? as n", params: [n] });
 const tick = () => vi.advanceTimersByTimeAsync(0);
 const sqlSize = Math.min(4, Math.max(2, Math.floor(availableParallelism() / 16)));
 
-beforeEach(() => {
-  app = sqliteTestApp();
+beforeEach(async () => {
+  app = await sqliteTestApp();
   workers = [];
   vi.useFakeTimers();
   vi.mocked(fork).mockReset().mockImplementation(() => {
@@ -126,7 +126,7 @@ it("stops active and waiting reads across lanes when the app closes", async () =
     readProcess(app, "vector").request({ op: "prepare" }),
   ]);
   await tick();
-  app.events.emit("close");
+  await app.events.emit("close");
   expect(pool.pids).toEqual([]);
   expect(workers).toHaveLength(sqlSize + 1);
   for (const worker of workers) expect(worker.kill).toHaveBeenCalledWith("SIGKILL");

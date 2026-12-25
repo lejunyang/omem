@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { RULES_MODULE } from "../module/activation.ts";
 import { z } from "zod";
 import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
@@ -32,13 +33,13 @@ export function registerListRulesTool() {
     handler: async (ctx, a) => {
       const actor = ctx.userId;
       if (beneficiaryFor(ctx) !== actor) throw new HttpError(403, "不能替别的成员管他自己的规则");
-      if (a.action === "list") return JSON.stringify({ ...ownRules(ctx.app, actor), contexts: ownContexts(ctx.app, actor).map((c) => ({ id: c.id, name: c.name })) });
+      if (a.action === "list") return JSON.stringify({ ...await ownRules(ctx.app, actor), contexts: (await ownContexts(ctx.app, actor)).map((c) => ({ id: c.id, name: c.name })) });
       if (a.action === "create" ? a.id : a.action !== "try" && !a.id) throw new HttpError(400, "新建时不填 id，修改或删除时必须填 id");
       // What a chat or a page says must not turn into a rule of theirs: only in a turn they are talking in.
-      if (a.action !== "try" && ctx.actor === "agent" && ctx.runId && getRun(ctx.app, ctx.runId).kind !== "ask") throw new HttpError(403, "只能在他自己的对话里改他的规则");
-      const prev = a.id ? ownRule(ctx.app, actor, a.id) : undefined;
+      if (a.action !== "try" && ctx.actor === "agent" && ctx.runId && (await getRun(ctx.app, ctx.runId)).kind !== "ask") throw new HttpError(403, "只能在他自己的对话里改他的规则");
+      const prev = a.id ? await ownRule(ctx.app, actor, a.id) : undefined;
       if (a.action === "delete") {
-        deleteOwnRule(ctx.app, actor, a.id!);
+        await deleteOwnRule(ctx.app, actor, a.id!);
         return "已删除。";
       }
       let rule: Record<string, unknown> | undefined = a.rule && { ...prev, ...a.rule, description: a.description ?? a.rule.description ?? prev?.description ?? a.rule.name };
@@ -49,7 +50,7 @@ export function registerListRulesTool() {
       }
       rule ??= prev;
       if (!rule) throw new HttpError(400, "给出 rule，或用 description 说一句要什么");
-      if (rule.conditions) rule = { ...rule, conditions: currentChatIn(rule.conditions as never, runLarkChat(ctx)) };
+      if (rule.conditions) rule = { ...rule, conditions: currentChatIn(rule.conditions as never, await runLarkChat(ctx)) };
       if (a.action === "try") {
         const { testRule } = await import("../engine.ts");
         return JSON.stringify(await testRule(ctx.app, actor, await ownRuleInput(ctx.app, actor, rule), { own: true }));
@@ -66,16 +67,16 @@ export function registerListRulesTool() {
       const { listRules } = await import("../store.ts");
       const { describe } = await import("../conditions.ts");
       // Which spaces' rules: this conversation's (and global ones), one named space, or every space this run reads.
-      const one = a.space && a.space !== "all" ? space(ctx, a.space) : null;
-      const inScope = (r: { spaceId?: string }) => (a.space === "all" ? !r.spaceId || canRead(ctx, r.spaceId) : one ? r.spaceId === one : !r.spaceId || r.spaceId === ctx.spaceId);
+      const one = a.space && a.space !== "all" ? await space(ctx, a.space) : null;
+      const inScope = async (r: { spaceId?: string }) => (a.space === "all" ? !r.spaceId || await canRead(ctx, r.spaceId) : one ? r.spaceId === one : !r.spaceId || r.spaceId === ctx.spaceId);
       // A global rule may still name a private space inside a condition.
-      const mine = ruleScope(ctx.app, ctx.userId, ctx.spaces);
-      const rules = listRules(ctx.app).filter(r => inScope(r) && ruleAccess(ctx.app, ctx.userId, r, mine).view);
-      if (!can(ctx.app, ctx.userId, "rules.edit"))
-        return JSON.stringify(rules.map(r => ruleAccess(ctx.app, ctx.userId, r, mine).edit ? { ...r, canEdit: true } : { ...ruleSummary(r), canEdit: false }));
-      const where = (id?: string) => (id ? `空间 ${findSpace(ctx.app, id)?.name ?? id}（${id}）` : "全局");
+      const mine = await ruleScope(ctx.app, ctx.userId, ctx.spaces);
+      const rules = await seqFilter(await listRules(ctx.app), async r => await inScope(r) && (await ruleAccess(ctx.app, ctx.userId, r, mine)).view);
+      if (!await can(ctx.app, ctx.userId, "rules.edit"))
+        return JSON.stringify(await seqMap(rules, async r => (await ruleAccess(ctx.app, ctx.userId, r, mine)).edit ? { ...r, canEdit: true } : { ...ruleSummary(r), canEdit: false }));
+      const where = async (id?: string) => (id ? `空间 ${(await findSpace(ctx.app, id))?.name ?? id}（${id}）` : "全局");
       return rules.length
-        ? rules.map((r) => `- ${r.id} ${r.enabled ? "" : "（未启用）"}「${r.name}」${r.origin && "kind" in r.origin ? "（持续跟进的规则，用 save_situation 改）" : ""}：${r.description}\n  ${where(r.spaceId)} · 触发 ${r.trigger.event}${r.trigger.once === "chat" ? "（每群一次）" : ""} · 条件 ${describe(r.conditions)} · 判断 ${r.judge} · 动作 ${r.actions.map((a) => a.type + ("spec" in a ? `:${a.spec}` : "")).join("、")} · 命中 ${r.hits} 次`).join("\n")
+        ? (await seqMap(rules, async (r) => `- ${r.id} ${r.enabled ? "" : "（未启用）"}「${r.name}」${r.origin && "kind" in r.origin ? "（持续跟进的规则，用 save_situation 改）" : ""}：${r.description}\n  ${await where(r.spaceId)} · 触发 ${r.trigger.event}${r.trigger.once === "chat" ? "（每群一次）" : ""} · 条件 ${describe(r.conditions)} · 判断 ${r.judge} · 动作 ${r.actions.map((a) => a.type + ("spec" in a ? `:${a.spec}` : "")).join("、")} · 命中 ${r.hits} 次`)).join("\n")
         : "还没有规则。";
     },
   });
@@ -85,19 +86,19 @@ export function registerListRulesTool() {
  * A space a rule may be put in (or taken out of): readable and writable in this run, and its person may
  * change rules there (rules.edit). Refused with the spaces that would do, or where to get the permission.
  */
-export function ruleSpace(ctx: ToolContext, requested: string) {
+export async function ruleSpace(ctx: ToolContext, requested: string) {
   try {
-    const scoped = !can(ctx.app, ctx.userId, "rules.edit");
-    if (scoped && !sharedRuleGrant(ctx.app, ctx.userId, requested, true)) throw new HttpError(403, "没有这个共享空间的规则编辑权");
-    return writeSpace(ctx, requested, scoped ? "rules.space.edit" : "rules.edit");
+    const scoped = !await can(ctx.app, ctx.userId, "rules.edit");
+    if (scoped && !await sharedRuleGrant(ctx.app, ctx.userId, requested, true)) throw new HttpError(403, "没有这个共享空间的规则编辑权");
+    return await writeSpace(ctx, requested, scoped ? "rules.space.edit" : "rules.edit");
   } catch (e) {
     if (!(e instanceof HttpError)) throw e;
     const who = ctx.userId;
-    const ok = (ctx.writable ?? ctx.spaces ?? listSpaces(ctx.app).map((s) => s.id)).filter((id) => {
-      const s = findSpace(ctx.app, id);
-      return !!s && s.kind !== "worktree" && canRead(ctx, id) && (can(ctx.app, who, "rules.edit", id) || sharedRuleGrant(ctx.app, who, id, true));
+    const ok = await seqFilter(ctx.writable ?? ctx.spaces ?? (await listSpaces(ctx.app)).map((s) => s.id), async (id) => {
+      const s = await findSpace(ctx.app, id);
+      return !!s && s.kind !== "worktree" && await canRead(ctx, id) && (await can(ctx.app, who, "rules.edit", id) || await sharedRuleGrant(ctx.app, who, id, true));
     });
-    const names = ok.slice(0, 12).map((id) => `${findSpace(ctx.app, id)!.name}（${id}）`).join("、");
+    const names = (await seqMap(ok.slice(0, 12), async (id) => `${(await findSpace(ctx.app, id))!.name}（${id}）`)).join("、");
     const hint = ok.length
       ? `这次能放规则的空间：${names}${ok.length > 12 ? " 等" : ""}`
       : who === OWNER ? "这次运行没有能写的空间：到能写那个空间的对话里再建"
@@ -118,7 +119,7 @@ export function registerIgnoreNotificationRuleTool() {
     }),
     handler: async (ctx, a) => {
       const { addIgnoreRule } = await import("../../../kernel/asks/notify-lessons.ts");
-      const r = addIgnoreRule(ctx.app, ctx.userId, a.rule, a.example ?? "");
+      const r = await addIgnoreRule(ctx.app, ctx.userId, a.rule, a.example ?? "");
       return `已记录免提醒规则：${r.rule}（以后这类只留在应用内通知，不再推送）。`;
     },
   });
@@ -146,7 +147,7 @@ export function registerProposeProbeTool() {
     handler: async (ctx, a) => {
       if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人的助手可以提议预查");
       const { conversationOfRun } = await import("../../../kernel/asks/asks.ts");
-      return (await import("../probes/probes.ts")).proposeProbe(ctx.app, { runId: ctx.runId, conversationId: ctx.runId ? conversationOfRun(ctx.app, ctx.runId) : null }, a);
+      return (await import("../probes/probes.ts")).proposeProbe(ctx.app, { runId: ctx.runId, conversationId: ctx.runId ? await conversationOfRun(ctx.app, ctx.runId) : null }, a);
     },
   });
 }
@@ -161,7 +162,7 @@ export function registerRuleExecutionTools() {
     schema: z.object({ summary: z.string().min(1).max(3000) }),
     handler: async (ctx, a) => {
       if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只在 omem 的规则运行里报告失败");
-      if (runUser(ctx.app, ctx.runId) !== ctx.userId) throw new HttpError(403, "只能报告本人的规则运行");
+      if (await runUser(ctx.app, ctx.runId) !== ctx.userId) throw new HttpError(403, "只能报告本人的规则运行");
       return (await import("../failure.ts")).reportRuleFailure(ctx.app, ctx.runId, a.summary);
     },
   });
@@ -172,13 +173,13 @@ export function registerRuleExecutionTools() {
     schema: z.object({ user: z.string().min(1).max(200).nullable() }),
     handler: async (ctx, a) => {
       if (!ctx.runId || ctx.actor !== "agent") throw new HttpError(403, "只在 omem 的规则运行里换身份");
-      if (runUser(ctx.app, ctx.runId) !== OWNER || ctx.userId !== OWNER) throw new HttpError(403, "只有本人的规则运行能换成成员的身份");
-      const rule = (getRun(ctx.app, ctx.runId).input as { rule?: { id: string; runAs?: string[]; runAsAnyone?: boolean; runAsFor?: "member" } }).rule;
+      if (await runUser(ctx.app, ctx.runId) !== OWNER || ctx.userId !== OWNER) throw new HttpError(403, "只有本人的规则运行能换成成员的身份");
+      const rule = ((await getRun(ctx.app, ctx.runId)).input as { rule?: { id: string; runAs?: string[]; runAsAnyone?: boolean; runAsFor?: "member" } }).rule;
       if (!rule?.runAs?.length && !rule?.runAsAnyone) throw new HttpError(403, "这条规则没有列“以谁的身份运行”");
       const { switchIdentity } = await import("../run-as.ts");
-      const who = switchIdentity(ctx.app, ctx.runId, rule, a.user);
-      const text = who ? `现在以${userName(ctx.app, who)}的身份做` : "换回本人的身份";
-      addRunEvent(ctx.app, ctx.runId, "status", { text, actingAs: who, forMember: !!who && rule.runAsFor === "member" });
+      const who = await switchIdentity(ctx.app, ctx.runId, rule, a.user);
+      const text = who ? `现在以${await userName(ctx.app, who)}的身份做` : "换回本人的身份";
+      await addRunEvent(ctx.app, ctx.runId, "status", { text, actingAs: who, forMember: !!who && rule.runAsFor === "member" });
       return `${text}。`;
     },
   });

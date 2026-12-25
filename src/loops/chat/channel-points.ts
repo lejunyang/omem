@@ -28,13 +28,13 @@ export type ChatWatch = {
   watch(app: App, chatId: string, options: { spec: string; on: "all" | "mention" | "keyword"; pattern?: string; reply: "none" | "draft" | "auto" }): Promise<unknown>;
   unwatch(app: App, chatId: string): Promise<number>;
   /** A group where every message is its own topic, so how replies are placed is not a setting. */
-  topicGroup?(app: App, chatId: string): boolean;
+  topicGroup?(app: App, chatId: string): boolean | Promise<boolean>;
   /** What was said in the chat lately as the channel keeps it (with the topic's own lines when one is given); "" when it keeps none. */
-  chatContext?(app: App, chatId: string, topicId?: string): string;
+  chatContext?(app: App, chatId: string, topicId?: string): string | Promise<string>;
 };
 export type ChatModelCard = {
   channel: string;
-  modelCard(app: App, threadId: string): Record<string, unknown>;
+  modelCard(app: App, threadId: string): Record<string, unknown> | Promise<Record<string, unknown>>;
 };
 
 /** 渠道能力；助手的归属、绑定权限和配置保存仍由对话环节决定。 */
@@ -44,7 +44,7 @@ export type AssistantChannel = {
   enabled(app: App): boolean;
   main(app: App): { appId: string; enabled: boolean } | null;
   bindings(app: App): AssistantBinding[];
-  saveBindings(app: App, next: AssistantBinding[]): void;
+  saveBindings(app: App, next: AssistantBinding[]): unknown;
   botInfo(ref: string): { name: string; openId: string | null } | null;
   checkApp(appId: string, appSecret: string, request?: typeof fetch): Promise<AssistantAppCheck>;
   saveSecret(home: string, credentials: AssistantCredentials): void;

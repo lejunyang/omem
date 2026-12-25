@@ -9,7 +9,7 @@ import { saveRule } from "../../../../src/loops/rules/store.ts";
 import { testApp } from "../../../helpers.ts";
 
 let app: App;
-beforeEach(() => { app = testApp(); });
+beforeEach(async () => { app = await testApp(); });
 afterEach(() => { vi.restoreAllMocks(); app.db.close(); return new Promise<void>(done => setImmediate(done)); });
 
 const mine = { name: "值班同事", description: "晚上接手的人", roles: ["值班"], plain: 3, body: "先写现在还有没有影响。" };
@@ -77,13 +77,13 @@ it("档案选模板：存进 frontmatter，不存在的报错，清空后回到�
   expect(findAgentSpec(app, "checker")?.template || undefined).toBeUndefined();
 });
 
-it("关注选模板：不存在的报错，存在的记在它的设置里", () => {
+it("关注选模板：不存在的报错，存在的记在它的设置里", async () => {
   const input = { kind: "place", name: "项目 A 值班", chats: ["oc_project"], spec: "assistant", userId: "owner" };
-  expect(() => saveContext(app, { ...input, knobs: { template: "nope" } } as never)).toThrow(/没有这份消息模板：nope/);
-  expect(saveContext(app, { ...input, knobs: { template: "alert" } } as never).knobs.template).toBe("alert");
+  await expect(() => saveContext(app, { ...input, knobs: { template: "nope" } } as never)).rejects.toThrow(/没有这份消息模板：nope/);
+  expect((await saveContext(app, { ...input, knobs: { template: "alert" } } as never)).knobs.template).toBe("alert");
 });
 
-it("四处的文档模板：各只收自己那一种，报错列出能选的；存进去再读得回来", () => {
+it("四处的文档模板：各只收自己那一种，报错列出能选的；存进去再读得回来", async () => {
   const profile = { name: "writer", description: "写周报", prompt: "先收材料。", tools: ["search"] };
   const input = { kind: "place", name: "项目 A 值班", chats: ["oc_project"], spec: "assistant", userId: "owner" };
   const rule = (action: Record<string, unknown>) => saveRule(app, {
@@ -106,12 +106,12 @@ it("四处的文档模板：各只收自己那一种，报错列出能选的；�
 
   expect(saveAgentSpec(app, { ...profile, docTemplate: "weekly" } as never, "user").docTemplate).toBe("weekly");
   expect(readFileSync(join(app.libraryDir, "_agents", "writer.md"), "utf8")).toContain("docTemplate: weekly");
-  expect(saveContext(app, { ...input, knobs: { docTemplate: "weekly" } } as never).knobs.docTemplate).toBe("weekly");
-  const saved = rule({ docTemplate: "weekly" });
+  expect((await saveContext(app, { ...input, knobs: { docTemplate: "weekly" } } as never)).knobs.docTemplate).toBe("weekly");
+  const saved = await rule({ docTemplate: "weekly" });
   expect(saved.actions[0]).toMatchObject({ docTemplate: "weekly" });
   // 模板删掉后，别的改动照样能存。
   deleteAnswer(app, "templates", "weekly");
-  expect(saveRule(app, { ...saved, enabled: false } as never, "user", "owner").enabled).toBe(false);
+  expect((await saveRule(app, { ...saved, enabled: false } as never, "user", "owner")).enabled).toBe(false);
   saveAgentSpec(app, { name: "writer", docTemplate: "" } as never, "user");
   expect(findAgentSpec(app, "writer")?.docTemplate || undefined).toBeUndefined();
 });

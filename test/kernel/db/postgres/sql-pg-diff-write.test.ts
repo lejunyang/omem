@@ -12,28 +12,28 @@ import type { SqlSegment } from '../../../../scripts/sql-pg-diff-capture.ts';
 function call(sql:string,method:SqlInvocation['method']='run',params:SqlInvocation['params']=[],error?:string):SqlInvocation {
   return {kind:'call',database:'fixture',sql,method,entry:method==='get'?'one':method==='iterate'?'iterate':method,params,frames:[],result:method==='run'?{changes:0}:summarizeRows([]),...(error?{error}:{})};
 }
-it('SQLite 实际自增探针保留删除后的 AUTOINCREMENT 水位且不修改原表',()=>{
+it('SQLite 实际自增探针保留删除后的 AUTOINCREMENT 水位且不修改原表',async ()=>{
   const db=openSqliteFile(':memory:');
   try {
-    exec(db,'create table things(id integer primary key autoincrement);insert into things values(9);delete from things');
-    const table=inspectSchema(db).tables[0];expect(nextSqliteRowid(db,table)).toBe(10);
-    expect(all(db,'select * from things')).toEqual([]);expect(one(db,"select seq from sqlite_sequence where name='things'")).toEqual({seq:9});
+    await exec(db,'create table things(id integer primary key autoincrement);insert into things values(9);delete from things');
+    const table=(await inspectSchema(db)).tables[0];expect(await nextSqliteRowid(db,table)).toBe(10);
+    expect(await all(db,'select * from things')).toEqual([]);expect(await one(db,"select seq from sqlite_sequence where name='things'")).toEqual({seq:9});
   }finally{db.close();}
 });
-it('识别同表触发维护的生成列，普通业务列仍比较',()=>{
+it('识别同表触发维护的生成列，普通业务列仍比较',async ()=>{
   const db=openSqliteFile(':memory:');
   try {
-    exec(db,"create table things(id integer primary key,sync_key text default(lower(hex(randomblob(16)))),label text default '');create trigger sync after update on things begin update things set sync_key=lower(hex(randomblob(16))) where id=new.id;end");
-    expect([...syncDefaultColumns(inspectSchema(db),'things')]).toEqual(['sync_key']);
+    await exec(db,"create table things(id integer primary key,sync_key text default(lower(hex(randomblob(16)))),label text default '');create trigger sync after update on things begin update things set sync_key=lower(hex(randomblob(16))) where id=new.id;end");
+    expect([...syncDefaultColumns(await inspectSchema(db),'things')]).toEqual(['sync_key']);
   }finally{db.close();}
 });
 it('段前快照缺少应用同步表时保留导入错误并列范围外，不继续登记缺表的键',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'omem-write-missing-')),path=join(dir,'local.sqlite');
   const db=openSqliteFile(path),baseline=openSqliteFile(':memory:');
   try {
-    exec(db,"create table fixture_local(key text);insert into fixture_local values('example')");
-    exec(baseline,'create table fixture_required(sync_key text)');
-    const schema=inspectSchema(baseline);db.close();
+    await exec(db,"create table fixture_local(key text);insert into fixture_local values('example')");
+    await exec(baseline,'create table fixture_required(sync_key text)');
+    const schema=await inspectSchema(baseline);db.close();
     const pg={dir,pid:0,connection:{host:dir,user:'postgres',database:'postgres'},useSchema:()=> 'public',prepare:async()=>new Map(),psql:async()=>({stdout:'',stderr:''})};
     const result=await diffWriteSegments(pg,schema,[{snapshot:path,phase:'before',calls:[call('select key from fixture_local','all')],transaction:false,foreignKeys:false,test:'本机表快照'}],dir);
     expect(result).toHaveLength(1);
@@ -45,7 +45,7 @@ describe.skipIf(!tools||process.getuid?.()===0)('实际双库分段写差分',()
   async function replay(sqls:SqlInvocation[],ddl:string,seed='',mutatePg?:string,nextCalls?:SqlInvocation[],beforeReplayPg='') {
     const dir=mkdtempSync(join(tmpdir(),'omem-write-test-')),path=join(dir,'before.sqlite'),db=openSqliteFile(path);
     try {
-      exec(db,ddl);if(seed)exec(db,seed);const schema=inspectSchema(db);db.close();
+      await exec(db,ddl);if(seed)await exec(db,seed);const schema=await inspectSchema(db);db.close();
       const manifest:SqlSegment={snapshot:path,phase:'before',calls:sqls,transaction:false,foreignKeys:true,test:'冲突写入'};
       return await withPostgres(tools!,async pg=>{
         await pg.psql(readFileSync(resolve('src/kernel/db/sql-dialect/compat.sql'),'utf8'),true);await installSchema(pg,schema.objects);
@@ -145,27 +145,27 @@ describe.skipIf(!tools||process.getuid?.()===0)('实际双库分段写差分',()
     expect(results.filter(r=>r.phase==='table').every(r=>r.category==='same')).toBe(true);
   });
 });
-it('范围传播覆盖触发器级联和依赖视图，保留不相关表',()=>{
+it('范围传播覆盖触发器级联和依赖视图，保留不相关表',async ()=>{
   const db=openSqliteFile(':memory:');
   try {
-    exec(db,'create table root(id integer primary key);create table child(id integer primary key,parent integer references root(id) on delete cascade);create table derived(id integer);create table untouched(id integer);create trigger mirror after insert on child begin insert into derived values(new.id);end;create view visible as select * from derived');
-    const names=affectedTables(inspectSchema(db),['root']);
+    await exec(db,'create table root(id integer primary key);create table child(id integer primary key,parent integer references root(id) on delete cascade);create table derived(id integer);create table untouched(id integer);create trigger mirror after insert on child begin insert into derived values(new.id);end;create view visible as select * from derived');
+    const names=affectedTables(await inspectSchema(db),['root']);
     expect([...names].sort()).toEqual(['child','derived','root','visible']);
   }finally{db.close();}
 });
-it('约束类别使用扩展错误码，错误正文不会进入录制结果',()=>{
+it('约束类别使用扩展错误码，错误正文不会进入录制结果',async ()=>{
   const db=openSqliteFile(':memory:');
   try {
-    exec(db,"create table things(key text primary key);insert into things(rowid,key) values(1,'a')");
-    try{run(db,"insert into things(rowid,key) values(1,'b')");}catch(e){expect(sqliteErrorKind(e)).toBe('unique');}
+    await exec(db,"create table things(key text primary key);insert into things(rowid,key) values(1,'a')");
+    try{await run(db,"insert into things(rowid,key) values(1,'b')");}catch(e){expect(sqliteErrorKind(e)).toBe('unique');}
   }finally{db.close();}
 });
 
-it('跨表 UPDATE/DELETE 维护表跳过，默认空值的同表同步列标明边界',()=>{
+it('跨表 UPDATE/DELETE 维护表跳过，默认空值的同表同步列标明边界',async ()=>{
   const db=openSqliteFile(':memory:');
   try {
-    exec(db,"create table things(id integer primary key,sync_key text default '',sync_updated_at text default '');create table derived(id integer);create table removed(id integer);create trigger maintain after insert on things begin update things set sync_key=lower(hex(randomblob(16))),sync_updated_at=strftime('%Y-%m-%d','now') where id=new.id;update derived set id=new.id;delete from removed where id=new.id;end");
-    const schema=inspectSchema(db);
+    await exec(db,"create table things(id integer primary key,sync_key text default '',sync_updated_at text default '');create table derived(id integer);create table removed(id integer);create trigger maintain after insert on things begin update things set sync_key=lower(hex(randomblob(16))),sync_updated_at=strftime('%Y-%m-%d','now') where id=new.id;update derived set id=new.id;delete from removed where id=new.id;end");
+    const schema=await inspectSchema(db);
     expect([...derivedTables(schema)].sort()).toEqual(['derived','removed']);
     expect([...syncDefaultColumns(schema,'things')].sort()).toEqual(['sync_key','sync_updated_at']);
   }finally{db.close();}

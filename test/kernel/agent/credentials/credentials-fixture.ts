@@ -15,9 +15,9 @@ import { forgetPlugin } from "../../../../src/kernel/modules/plugins/registry.ts
 export const posixIt = it.skipIf(process.platform === "win32");
 export let app: App;
 export let undo: (() => void)[];
-beforeEach(() => {
-  app = testApp(); undo = [];
-  createUser(app, { id: "ann", name: "成员 A" }); createUser(app, { id: "bob", name: "成员 B" });
+beforeEach(async () => {
+  app = await testApp(); undo = [];
+  await createUser(app, { id: "ann", name: "成员 A" }); await createUser(app, { id: "bob", name: "成员 B" });
   setSandboxSupportForTests({ ok: true, bwrap: "/missing-fixture-bwrap" });
 });
 afterEach(async () => {
@@ -28,7 +28,7 @@ afterEach(async () => {
   closeVault(app.home); app.db.close(); rmSync(app.home, { recursive: true, force: true });
   setSandboxSupportForTests(undefined); vi.useRealTimers();
 });
-export function add(overrides: Partial<CredentialDef> = {}) {
+export async function add(overrides: Partial<CredentialDef> = {}) {
   const def: CredentialDef = { id: "sso", name: "示例授权", required: true,
     provides: { backends: ["traex"], commands: [{ name: "acme", state: [".acme/data"], readOnly: [{ subcommand: ["query"] }],
       resource: [{ match: { subcommand: ["query"] }, key: "db:{option.instance}" }], outcomes: { expired: [{ json: "$.code", equals: "EXPIRED" }] } }] },
@@ -36,10 +36,10 @@ export function add(overrides: Partial<CredentialDef> = {}) {
     async provide(ctx) { writeFileSync(join(ctx.home, ".acme/data", "login.json"), JSON.stringify({ user: ctx.userId })); },
     ...overrides,
   };
-  undo.push(registerCredential("sample", def, () => ({}), app));
+  undo.push(await registerCredential("sample", def, () => ({}), app));
   return def;
 }
-export async function until(fn: () => boolean) { for (let i = 0; i < 200; i++) { if (fn()) return; await new Promise(r => setTimeout(r, 5)); } throw new Error("状态未更新"); }
+export async function until(fn: () => boolean | Promise<boolean>) { for (let i = 0; i < 200; i++) { if (await fn()) return; await new Promise(r => setTimeout(r, 5)); } throw new Error("状态未更新"); }
 
 export function reopen() {
   app.db.close();

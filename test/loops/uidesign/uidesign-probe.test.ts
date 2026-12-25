@@ -231,7 +231,7 @@ describe("宿主的无界面快照", () => {
   });
 
   it("地址只允许预览和本机开发服务", async () => {
-    const app = testApp();
+    const app = await testApp();
     await expect(resolveServerUrl(app, "https://shop.example.com/orders", OWNER)).rejects.toMatchObject({ fault: "url", status: 400 });
     await expect(resolveServerUrl(app, "http://localhost:5173/orders?x=1", OWNER)).resolves.toEqual({ url: "http://localhost:5173/orders?x=1", spaceId: null, previewId: null });
     await expect(resolveServerUrl(app, "http://localhost:5173/", null)).resolves.toMatchObject({ spaceId: null });
@@ -243,7 +243,7 @@ describe("宿主的无界面快照", () => {
   });
 
   it("打开、跑脚本、截图，交回 server 来源的快照", async () => {
-    const app = testApp();
+    const app = await testApp();
     const seen: ProbeBrowserInput[] = [];
     setProbeBrowserForTests(async (input) => {
       seen.push(input);
@@ -258,7 +258,7 @@ describe("宿主的无界面快照", () => {
   });
 
   it("脚本出错、页面打不开、超时都给出原因", async () => {
-    const app = testApp();
+    const app = await testApp();
     setProbeBrowserForTests(async () => ({ value: { ok: false, url: "", error: "页面上没有 #main" }, png: null }));
     await expect(captureUrl(app, "http://localhost:5173/")).rejects.toMatchObject({ fault: "script", message: "页面上没有 #main" });
     setProbeBrowserForTests(async () => ({ value: undefined, png: null }));
@@ -272,20 +272,20 @@ describe("宿主的无界面快照", () => {
   });
 
   it("没装 aad：明确报错，服务状态只提醒一次，能用了就收回", async () => {
-    const app = testApp();
+    const app = await testApp();
     setToolResolverForTests(() => null);
     await expect(captureUrl(app, "http://localhost:5173/")).rejects.toMatchObject({ fault: "no-aad", message: NO_PROBE });
-    const first = openAlerts(app)["page-probe"];
+    const first = (await openAlerts(app))["page-probe"];
     expect(first).toBeTruthy();
     await expect(captureUrl(app, "http://localhost:5173/")).rejects.toMatchObject({ fault: "no-aad" });
-    expect(openAlerts(app)["page-probe"]).toEqual(first);
+    expect((await openAlerts(app))["page-probe"]).toEqual(first);
     setProbeBrowserForTests(async () => ({ value: okResult(), png: null }));
     await captureUrl(app, "http://localhost:5173/");
-    expect(openAlerts(app)["page-probe"]).toBeUndefined();
+    expect((await openAlerts(app))["page-probe"]).toBeUndefined();
   });
 
   it("原型的注册点：没有原型或规范时照样采，带上场景", async () => {
-    const app = testApp();
+    const app = await testApp();
     setProbeBrowserForTests(async () => ({ value: okResult(), png: new Uint8Array([1]) }));
     const got = await sceneCaptureFor(app)("http://localhost:5173/orders?__mock=empty", { scene: "empty", protoId: "udpnope", version: 1 });
     expect(got.probe?.scene).toBe("empty");
@@ -301,8 +301,8 @@ describe("uidesign_probe 工具", () => {
   afterEach(() => setProbeBrowserForTests(null));
 
   it("via=server：存下快照，返回句柄、节点数和认出的组件", async () => {
-    const app = testApp();
-    createSpace(app, { id: "shop", name: "示例商城" });
+    const app = await testApp();
+    await createSpace(app, { id: "shop", name: "示例商城" });
     const root: ProbeNode = { id: "n1", sel: "body", tag: "body", box: [0, 0, 1440, 900], style: {}, children: [
       { id: "n2", sel: "button.acme-btn", tag: "button", comp: { name: "Button" }, box: [0, 0, 64, 32], style: {}, children: [] }] };
     setProbeBrowserForTests(async () => ({ value: okResult({ root, nodes: 2 }), png: new Uint8Array([1, 2]) }));
@@ -320,8 +320,8 @@ describe("uidesign_probe 工具", () => {
   });
 
   it("原型 id 和不允许的地址都说清楚", async () => {
-    const app = testApp();
-    createSpace(app, { id: "shop", name: "示例商城" });
+    const app = await testApp();
+    await createSpace(app, { id: "shop", name: "示例商城" });
     const ctx = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: new Set(["uidesign_probe"]), actor: "agent", role: "assistant" } as ToolContext;
     expect(await callTool(ctx, "uidesign_probe", { target: "udp0abc123def456" })).toMatchObject({ isError: true, text: expect.stringContaining("没有这个原型") });
     expect(await callTool(ctx, "uidesign_probe", { target: "https://shop.example.com/", via: "server" })).toMatchObject({ isError: true, text: expect.stringContaining("via=browser") });

@@ -25,7 +25,7 @@ describe("a request to another device whose connection drops", async () => {
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   afterAll(() => void server.close());
-  const app = testApp();
+  const app = await testApp();
   mkdirSync(join(app.home, "secrets"), { recursive: true });
   writeFileSync(join(app.home, "secrets", "peers.json"), JSON.stringify([{ id: "server", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: "t", addedAt: "2026-01-01T00:00:00.000Z" }]));
 

@@ -119,8 +119,8 @@ it.each([false, true])("运行接管在模块关闭 %s 时也校验核心冲突�
   expect(() => syncModules(config)).toThrow(/sample.*old-check/);
 });
 
-it("接管的角色沿用原名、组末位置和 upkeep，关闭仍能保存设置，再开恢复", () => {
-  const app = testApp();
+it("接管的角色沿用原名、组末位置和 upkeep，关闭仍能保存设置，再开恢复", async () => {
+  const app = await testApp();
   const file = join(app.home, role + ".md");
   writeFileSync(file, "---\ndescription: 校对\ntools: [search]\n---\n核实出处。\n");
   const m = roleModule();
@@ -140,7 +140,7 @@ it("接管的角色沿用原名、组末位置和 upkeep，关闭仍能保存设
     expect(upkeepRoles.has(role)).toBe(false);
     expect(declaredRole(role)).toBe(true);
     app.config.agents.roles[role] = "test-backend";
-    saveConfig(app.config, app.home);
+    await saveConfig(app.config, app.home);
     expect(loadConfig(app.home).agents.roles[role]).toBe("test-backend");
     syncModules({});
     syncModules({});
@@ -208,42 +208,42 @@ const scheduleModule = (scheduled = vi.fn()): ModuleManifest => ({
   schedules: [{ id: tick, kind: tickKind, cron: "17 3 * * *", enabled: true, label: "每天校对", run: scheduled }],
 });
 
-it("接管定时保留停用、自定义 cron 和配置，关闭不注册，再开恢复且只注册一次", () => {
-  const app = testApp();
+it("接管定时保留停用、自定义 cron 和配置，关闭不注册，再开恢复且只注册一次", async () => {
+  const app = await testApp();
   const scheduled = vi.fn();
   const fallback = vi.fn();
   const m = scheduleModule(scheduled);
-  run(app.db, "insert into schedules(id,kind,cron,config,enabled,last_run_at) values(?,?,?,?,?,?)",
+  await run(app.db, "insert into schedules(id,kind,cron,config,enabled,last_run_at) values(?,?,?,?,?,?)",
     tick, tickKind, "42 6 * * *", '{"batch":7}', 0, "2026-12-01T06:42:00.000Z");
   const record = () => one(app.db, "select id,kind,cron,config,enabled,last_run_at from schedules where id = ?", tick);
-  const before = record();
+  const before = await record();
   setModulesForTests([m]);
   registerScheduleKind(tickKind, fallback);
   try {
     syncModules({});
-    ensureDefaultSchedules(app);
-    expect(record()).toEqual(before);
+    await ensureDefaultSchedules(app);
+    expect(await record()).toEqual(before);
     expect(defaultSchedule(tick)).toMatchObject({ id: tick, kind: tickKind, enabled: true });
     expect(scheduleLabels[tickKind]).toBe("每天校对");
-    expect(listSchedules(app).find(s => s.id === tick)).toMatchObject({ enabled: false, cron: "42 6 * * *", config: { batch: 7 } });
-    expect(triggerSchedule(app, tick)).toBe(true);
+    expect((await listSchedules(app)).find(s => s.id === tick)).toMatchObject({ enabled: false, cron: "42 6 * * *", config: { batch: 7 } });
+    expect(await triggerSchedule(app, tick)).toBe(true);
     expect(scheduled).toHaveBeenCalledTimes(1);
     expect(fallback).not.toHaveBeenCalled();
-    const first = record();
-    const schedules = listSchedules(app);
+    const first = await record();
+    const schedules = await listSchedules(app);
     syncModules({ modules: { disabled: [m.id] } });
-    ensureDefaultSchedules(app);
+    await ensureDefaultSchedules(app);
     expect(defaultSchedule(tick)).toBeUndefined();
     expect(scheduleLabels[tickKind]).toBeUndefined();
-    expect(listSchedules(app).some(s => s.id === tick)).toBe(false);
-    expect(triggerSchedule(app, tick)).toBe(false);
-    expect(record()).toEqual(first);
+    expect((await listSchedules(app)).some(s => s.id === tick)).toBe(false);
+    expect(await triggerSchedule(app, tick)).toBe(false);
+    expect(await record()).toEqual(first);
     syncModules({});
     syncModules({});
-    ensureDefaultSchedules(app);
-    expect(listSchedules(app)).toEqual(schedules);
-    expect(record()).toEqual(first);
-    expect(triggerSchedule(app, tick)).toBe(true);
+    await ensureDefaultSchedules(app);
+    expect(await listSchedules(app)).toEqual(schedules);
+    expect(await record()).toEqual(first);
+    expect(await triggerSchedule(app, tick)).toBe(true);
     expect(scheduled).toHaveBeenCalledTimes(2);
     expect(fallback).not.toHaveBeenCalled();
   } finally { app.db.close(); }

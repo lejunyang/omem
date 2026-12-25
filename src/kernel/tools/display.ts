@@ -38,10 +38,10 @@ export function registerDisplayTools() {
       const inGroup = await extensions("groupSteps")[0]?.(ctx.app, ctx.runId, ctx.userId, toOptions(a.options), a.question ?? "");
       if (inGroup) return inGroup;
       const { createAsk, conversationOfRun } = await import("../asks/asks.ts");
-      if (!conversationOfRun(ctx.app, ctx.runId)) return "这次运行不在对话里，没有地方放按钮；把建议写在回答里即可。";
-      if (one(ctx.app.db, "select 1 from asks where run_id = ? and status = 'pending' and json_extract(context, '$.handler') = 'rule-enable'", ctx.runId))
+      if (!await conversationOfRun(ctx.app, ctx.runId)) return "这次运行不在对话里，没有地方放按钮；把建议写在回答里即可。";
+      if (await one(ctx.app.db, "select 1 from asks where run_id = ? and status = 'pending' and json_extract(context, '$.handler') = 'rule-enable'", ctx.runId))
         return "本轮规则已有宿主的启用确认卡片，不再附建议按钮。其他后续建议写在回答正文里即可。";
-      const ask = createAsk(ctx.app, { runId: ctx.runId, userId: ctx.userId, kind: "suggestion", question: a.question ?? "", options: toOptions(a.options) });
+      const ask = await createAsk(ctx.app, { runId: ctx.runId, userId: ctx.userId, kind: "suggestion", question: a.question ?? "", options: toOptions(a.options) });
       return `已附上 ${ask.options.length} 个下一步按钮，会显示在这次回答下面。现在写回答正文：用和本人对话的语言把结论完整写出来，作为这一轮最后的输出，不用再列这些选项；思考里的草稿本人看不到，不能写“详见上文”。调用前已经在回答里写完正文的，这一轮到此结束。`;
     },
   });
@@ -61,12 +61,12 @@ export function registerDisplayTools() {
       await fillPages(ctx, a.components);
       await fillImages(ctx, a.components);
       const { conversationOfRun, nudgePlugin } = await import("../asks/asks.ts");
-      const conversationId = conversationOfRun(ctx.app, ctx.runId);
+      const conversationId = await conversationOfRun(ctx.app, ctx.runId);
       if (!conversationId) return "这次运行不在对话里，没有地方展示；把内容写在回答里即可。";
       const id = newId("uv");
-      run(ctx.app.db, "insert into ui_views(id,run_id,conversation_id,user_id,title,components,created_at) values(?,?,?,?,?,?,?)", id, ctx.runId, conversationId, ctx.userId, a.title ?? "", JSON.stringify(a.components), now());
-      ctx.app.emit({ type: "ui", id, conversationId });
-      nudgePlugin(ctx.app, conversationId);
+      await run(ctx.app.db, "insert into ui_views(id,run_id,conversation_id,user_id,title,components,created_at) values(?,?,?,?,?,?,?)", id, ctx.runId, conversationId, ctx.userId, a.title ?? "", JSON.stringify(a.components), now());
+      await ctx.app.emit({ type: "ui", id, conversationId });
+      await nudgePlugin(ctx.app, conversationId);
       return `已放在这一轮回答的下面（${id}）。回答里不要再把内容写一遍。`;
     },
   });
@@ -99,7 +99,7 @@ export function registerDisplayTools() {
       }
       const { conversationOfRun } = await import("../asks/asks.ts");
       const { savePage } = await import("../asks/ui-pages.ts");
-      const saved = savePage(ctx.app, { pageId: a.page_id, title: a.title, html, runId: ctx.runId, conversationId: conversationOfRun(ctx.app, ctx.runId), userId: ctx.userId });
+      const saved = await savePage(ctx.app, { pageId: a.page_id, title: a.title, html, runId: ctx.runId, conversationId: await conversationOfRun(ctx.app, ctx.runId), userId: ctx.userId });
       return `已存交互页 ${saved.id}（第 ${saved.version} 版）。用 show({components:[{type:"page", id:"${saved.id}"}]}) 给本人看，或放进 ask_user 的 view 让本人在页面里选（页面里调用 omem.submit）。页面在沙箱里，不能联网。`;
     },
   });
@@ -108,7 +108,7 @@ export function registerDisplayTools() {
 /** Pages a view points to must be this person's; their titles ride along for text and cards. */
 export async function fillPages(ctx: ToolContext, view: import("../asks/ui-blocks.ts").ViewComponent[]) {
   const { getPage } = await import("../asks/ui-pages.ts");
-  for (const c of view) if (c.type === "page") c.title = getPage(ctx.app, c.id, ctx.userId, c.version).title;
+  for (const c of view) if (c.type === "page") c.title = (await getPage(ctx.app, c.id, ctx.userId, c.version)).title;
 }
 
 const VIEW_IMAGE_MAX = 10 * 1024 * 1024;
@@ -160,9 +160,9 @@ export async function fillImages(ctx: ToolContext, view: import("../asks/ui-bloc
     const kind = imageKind(buf.subarray(0, 12));
     if (!kind) throw new HttpError(400, `${c.path} 不是 png / jpg / gif / webp 图片`);
     const { saveAttachment } = await import("../agent/run/attachments.ts");
-    const saved = saveAttachment(ctx.app, buf, `${basename(file).replace(/\.[^.]*$/, "")}.${kind}`, `image/${kind === "jpg" ? "jpeg" : kind}`, ctx.userId);
+    const saved = await saveAttachment(ctx.app, buf, `${basename(file).replace(/\.[^.]*$/, "")}.${kind}`, `image/${kind === "jpg" ? "jpeg" : kind}`, ctx.userId);
     const url = `/api/files/${saved.name}`;
-    addRunEvent(ctx.app, ctx.runId, "image", { name: saved.name, url, via: "show", ...(c.caption ? { caption: c.caption } : {}) });
+    await addRunEvent(ctx.app, ctx.runId, "image", { name: saved.name, url, via: "show", ...(c.caption ? { caption: c.caption } : {}) });
     c.url = url;
     delete c.path;
   }

@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { HttpError } from "../../core/util.ts";
@@ -45,14 +46,14 @@ const runHref = (id: string) => "#/runs/" + encodeURIComponent(id);
 const flowHref = (id: string) => "#/items/" + encodeURIComponent(id) + "/flow";
 
 /** The model a task ran on, by name beside its ID (kernel/agent/ai/model-names.ts). */
-const named = (model: string | null | undefined, backend?: string | null) => (model ? { modelLabel: modelLabel(model, backend) } : {});
+const named = async (model: string | null | undefined, backend?: string | null) => (model ? { modelLabel: await modelLabel(model, backend) } : {});
 
-function task(graph: Forest, ids: (string | null | undefined)[], data: Omit<ProgressTask, "attempts" | "usage">, boundaries?: ReadonlySet<string>): ProgressTask {
+async function task(graph: Forest, ids: (string | null | undefined)[], data: Omit<ProgressTask, "attempts" | "usage">, boundaries?: ReadonlySet<string>): Promise<ProgressTask> {
   const attempts = graph.attempts(ids, boundaries);
   const last = attempts.at(-1);
   const ai = last && graph.nodes.get(last.runId)?.ai;
   const who = ai ? JSON.parse(ai) as { profile: string; model?: string; effort?: string } : undefined;
-  return { ...(who && { who: { agent: who.profile, model: who.model, ...named(who.model, who.profile), effort: who.effort, local: last?.local, device: last?.device } }), ...data, attempts, usage: graph.usage(attempts.map(a => a.runId), boundaries) };
+  return { ...(who && { who: { agent: who.profile, model: who.model, ...await named(who.model, who.profile), effort: who.effort, local: last?.local, device: last?.device } }), ...data, attempts, usage: graph.usage(attempts.map(a => a.runId), boundaries) };
 }
 function view(graph: Forest, data: Pick<ProgressView, "kind" | "id" | "title" | "tasks" | "itemId" | "runId">, state?: ProgressView["state"],
   options: { stateTasks?: ProgressTask[]; waitingOn?: string; hosts?: string[]; boundaries?: ReadonlySet<string> } = {}): Block {
@@ -64,14 +65,14 @@ function view(graph: Forest, data: Pick<ProgressView, "kind" | "id" | "title" | 
   return { ...data, state, waitingOn, graph, hosts: options.hosts ?? tasks.flatMap(t => t.attempts.map(a => a.runId)), boundaries: options.boundaries };
 }
 
-function boardView(app: App, graph: Forest, node: Node, itemId?: string) {
+async function boardView(app: App, graph: Forest, node: Node, itemId?: string) {
   const visible = new Set(graph.nodes.keys());
-  let board: ReturnType<typeof readBoard>;
-  try { board = readBoard(app, node.id, visible); } catch (e) {
+  let board: Awaited<ReturnType<typeof readBoard>>;
+  try { board = await readBoard(app, node.id, visible); } catch (e) {
     if (e instanceof HttpError && e.status === 404) return;
     throw e;
   }
-  const tasks = board.tasks.map((t): ProgressTask => {
+  const tasks = await seqMap(board.tasks, async (t): Promise<ProgressTask> => {
     const latest = t.attempts.at(-1);
     const attempts = t.attempts.map(a => ({
       runId: a.runId, status: a.status, local: a.local, device: a.deviceName, deviceName: a.deviceName, mode: a.mode, access: a.access,
@@ -81,7 +82,7 @@ function boardView(app: App, graph: Forest, node: Node, itemId?: string) {
     }));
     return {
       attempts, usage: graph.usage(attempts.map(a => a.runId)),
-      who: latest && { agent: latest.ai?.profile, model: latest.ai?.model, ...named(latest.ai?.model, latest.ai?.profile), effort: latest.ai?.effort, local: latest.local,
+      who: latest && { agent: latest.ai?.profile, model: latest.ai?.model, ...await named(latest.ai?.model, latest.ai?.profile), effort: latest.ai?.effort, local: latest.local,
         device: latest.deviceName, deviceName: latest.deviceName, mode: latest.mode },
       id: t.id, href: runHref(latest?.runId ?? node.id), title: t.title, goal: t.goal, accept: t.accept, state: states.board[t.status as keyof typeof states.board],
       outputs: latest && t.report ? [{ kind: "report", ref: latest.runId, label: t.report }] : undefined,
@@ -104,18 +105,18 @@ function codeRounds(graph: Forest, node: Node) {
   return [node, ...[...graph.nodes.values()].filter(r => r.kind === "code" && r.first === node.id)];
 }
 
-function codeHistory(app: App, rootId: string, rounds: Node[]) {
+async function codeHistory(app: App, rootId: string, rounds: Node[]) {
   const history = new Map<number, Set<string>>();
   function record(seq: number, id: string) {
     const ids = history.get(seq) ?? new Set<string>();
     ids.add(id);
     history.set(seq, ids);
   }
-  for (const row of all<{ seq: number; run_id: string }>(app.db,
+  for (const row of await all<{ seq: number; run_id: string }>(app.db,
     "select seq, run_id from code_task_run_history where work_id=?", rootId)) record(row.seq, row.run_id);
 
   // Older hosts recorded the exact task labels at takeover, before the first checkpoint.
-  const events = all<{ run_id: string; text: string }>(app.db, `select distinct e.run_id, json_extract(e.data,'$.text') text
+  const events = await all<{ run_id: string; text: string }>(app.db, `select distinct e.run_id, json_extract(e.data,'$.text') text
     from json_each(?) rounds cross join run_events e indexed by progress_code_takeovers on e.run_id=rounds.value
     where e.type='status' and json_extract(e.data,'$.text') glob '这一轮做 T*'`, JSON.stringify(rounds.map(r => r.id)));
   for (const event of events) {
@@ -125,13 +126,13 @@ function codeHistory(app: App, rootId: string, rounds: Node[]) {
   return history;
 }
 
-function codeView(app: App, graph: Forest, node: Node, itemId?: string) {
+async function codeView(app: App, graph: Forest, node: Node, itemId?: string) {
   const rounds = codeRounds(graph, node);
-  const history = codeHistory(app, node.id, rounds);
-  const checkpoints = listCheckpoints(app, node.id);
+  const history = await codeHistory(app, node.id, rounds);
+  const checkpoints = await listCheckpoints(app, node.id);
   const helpers = [...graph.nodes.values()].filter(r => r.helper && (r.helper === node.id || graph.nodes.get(r.helper)?.first === node.id));
   const assignments = helpers.map(node => ({ node, tasks: new Set(JSON.parse(node.assigned ?? "[]") as number[]) }));
-  const tasks = recordedTasks(app, node.id).filter(t => graph.sees(t.coderRun)).map(t => {
+  const tasks = await seqMap((await recordedTasks(app, node.id)).filter(t => graph.sees(t.coderRun)), async t => {
     const mine: Node[] = [], otherHelpers = new Set<string>();
     for (const helper of assignments) {
       if (helper.tasks.has(t.seq)) mine.push(helper.node);
@@ -161,8 +162,8 @@ function codeView(app: App, graph: Forest, node: Node, itemId?: string) {
 
 // Probe the event index for known host/check pairs. Text and tool events from the same
 // check can be numerous; the first match identifies its execution host.
-function reviewHosts(app: App, rounds: { hosts: string[]; checks: string[] }[]) {
-  const rows = all<{ id: string; name: string }>(app.db, `select host.value id,checkName.value name
+async function reviewHosts(app: App, rounds: { hosts: string[]; checks: string[] }[]) {
+  const rows = await all<{ id: string; name: string }>(app.db, `select host.value id,checkName.value name
     from json_each(?) rounds cross join json_each(rounds.value,'$.hosts') host
     cross join json_each(rounds.value,'$.checks') checkName where exists (
       select 1 from run_events indexed by progress_review_checks where run_id=host.value
@@ -177,9 +178,9 @@ function reviewHosts(app: App, rounds: { hosts: string[]; checks: string[] }[]) 
   return recorded;
 }
 
-function reviewView(app: App, graph: Forest, node: Node, itemId?: string) {
+async function reviewView(app: App, graph: Forest, node: Node, itemId?: string) {
   const rounds = codeRounds(graph, node);
-  const reviews = reviewsOf(app, rounds.map(r => r.id));
+  const reviews = await reviewsOf(app, rounds.map(r => r.id));
   const history = rounds.map(round => ({
     round, plan: JSON.parse(round.plan ?? "[]") as string[],
     results: reviews.filter(r => r.code_run_id === round.id),
@@ -190,10 +191,10 @@ function reviewView(app: App, graph: Forest, node: Node, itemId?: string) {
     checks: [...new Set([...h.plan, ...h.results.map(r => r.check_name)])],
   }));
   const checks = new Set(probes.flatMap(p => p.checks));
-  const recorded = reviewHosts(app, probes);
+  const recorded = await reviewHosts(app, probes);
   // Each independent review owns its subtree. Charge it only when explicitly selected.
   const boundaries = new Set(rounds.flatMap(r => graph.children.get(r.id) ?? []).filter(id => graph.nodes.get(id)?.kind === "review"));
-  const tasks = [...checks].map(name => {
+  const tasks = await seqMap([...checks], async name => {
     const checksByRound = history.map(({ round, plan, results, children }) => {
       const records = results.filter(r => r.check_name === name);
       const checking = round.reviewStage === "checks" && plan.includes(name) && !records.length;
@@ -228,7 +229,7 @@ function reviewView(app: App, graph: Forest, node: Node, itemId?: string) {
     else if (current.checking) state = "running";
     return task(graph, ids, {
       id: name, href: runHref(current.latest?.id ?? node.id), title: name, state,
-      who: !current.checking && (result?.profile_id || result?.model) ? { agent: result.profile_id ?? undefined, model: result.model ?? undefined, ...named(result.model, result.profile_id), effort: result.effort ?? undefined } : undefined,
+      who: !current.checking && (result?.profile_id || result?.model) ? { agent: result.profile_id ?? undefined, model: result.model ?? undefined, ...await named(result.model, result.profile_id), effort: result.effort ?? undefined } : undefined,
       outputs: results.flatMap((r): Output[] => [
         { kind: "report", ref: r.id, label: `${r.verdict} · ${r.findings.length} 个问题 · ${r.summary}` },
         ...r.findings.map(f => ({ kind: "finding" as const, ref: String(f.id), label: f.title })),
@@ -241,18 +242,18 @@ function reviewView(app: App, graph: Forest, node: Node, itemId?: string) {
     { boundaries });
 }
 
-function flowView(app: App, reader: Reader, graph: Forest, f: ItemFlow, instance: Node[], rows: ReturnType<typeof itemStages>, state?: ProgressView["state"]) {
+async function flowView(app: App, reader: Reader, graph: Forest, f: ItemFlow, instance: Node[], rows: Awaited<ReturnType<typeof itemStages>>, state?: ProgressView["state"]) {
   const id = f.itemId;
-  const evidence = stageEvidence(app, reader, id, rows.flatMap(s => s.evidence));
-  const tasks = f.definition.stages.flatMap(d => {
+  const evidence = await stageEvidence(app, reader, id, rows.flatMap(s => s.evidence));
+  const tasks = await seqFlatMap(f.definition.stages, async d => {
     const s = rows.find(s => s.id === d.id);
     if (!graph.sees(s?.control.runId)) return [];
     const ids = instance.filter(r => r.stage === d.id && r.round === f.round).map(r => r.id);
     // A start handed to a person (loops/flows/people.ts) waits on them, not on the owner.
     const wait = s?.state === "gated" ? held(s) ? `等${s.waitingOn}确认` : "等本人确认" : s?.waitingOn ? waitText(s.waitingOn) : undefined;
     const status = s?.state ?? "pending";
-    return [task(graph, [...ids, s?.control.runId], {
-      id: d.id, href: flowHref(id) + "?stage=" + encodeURIComponent(d.id), title: d.name, goal: d.note, accept: describeStage(d).done, needs: d.needs,
+    return [await task(graph, [...ids, s?.control.runId], {
+      id: d.id, href: flowHref(id) + "?stage=" + encodeURIComponent(d.id), title: d.name, goal: d.note, accept: (await describeStage(d)).done, needs: d.needs,
       // Links first: when a stage waits on the owner, the thing to open is what the card should lead with.
       state: states.flow[status], waitingOn: wait, outputs: [
         ...(s?.control.links ?? []).map(l => ({ kind: "link" as const, ref: l.url, label: l.label })),
@@ -269,17 +270,17 @@ function flowView(app: App, reader: Reader, graph: Forest, f: ItemFlow, instance
     state, { waitingOn: state === "waiting" ? "等下一轮" : undefined });
 }
 
-function studyView(app: App, graph: Forest, f: ItemFlow, instance: Node[], title: string, history: boolean, state?: ProgressView["state"]) {
+async function studyView(app: App, graph: Forest, f: ItemFlow, instance: Node[], title: string, history: boolean, state?: ProgressView["state"]) {
   const id = f.itemId;
   const roundFilter = history ? "" : " and round=?";
   const params = history ? [id] : [id, f.round];
-  const ds = all<Direction>(app.db, "select * from study_directions where item_id=?" + roundFilter + " order by round,created_at", ...params);
-  const ts = all<Trial>(app.db, "select * from study_trials where item_id=?" + roundFilter + " order by round,direction_id,seq", ...params)
+  const ds = await all<Direction>(app.db, "select * from study_directions where item_id=?" + roundFilter + " order by round,created_at", ...params);
+  const ts = (await all<Trial>(app.db, "select * from study_trials where item_id=?" + roundFilter + " order by round,direction_id,seq", ...params))
     .filter(t => graph.sees(t.run_id));
   const byTrial = new Map<string, Output[]>();
   const visibleTrials = new Map(ts.map(t => [t.id, t]));
   const sourcesByFinding = new Map<string, { output: Output; trials: Trial[] }>();
-  for (const finding of findings(app, id)) {
+  for (const finding of await findings(app, id)) {
     const output: Output = { kind: "finding", ref: finding.id, label: finding.title };
     const sources: Trial[] = [];
     for (const ref of JSON.parse(finding.trials) as string[]) {
@@ -295,7 +296,7 @@ function studyView(app: App, graph: Forest, f: ItemFlow, instance: Node[], title
 
   const studyTasks: ProgressTask[] = [];
   for (const d of ds) {
-    studyTasks.push(task(graph, [], {
+    studyTasks.push(await task(graph, [], {
       id: d.id, href: flowHref(id) + "?direction=" + encodeURIComponent(d.id), title: d.goal, goal: d.approach, accept: d.acceptance, round: d.round, state: states.direction[d.state],
       waitingOn: d.state === "proposed" ? "等本人选择方向" : undefined, outputs: d.conclusion ? [{ kind: "report", ref: d.id, label: d.conclusion }] : undefined
     }));
@@ -312,7 +313,7 @@ function studyView(app: App, graph: Forest, f: ItemFlow, instance: Node[], title
     if (fix && !outputs.includes(fix.output)) outputs.push(fix.output);
     const originals = fix?.trials.filter(o =>
       o.result === "failed" && o.id !== t.id && o.direction_id === t.direction_id && o.object === t.object && o.check === t.check);
-    const row = task(graph, ids, {
+    const row = await task(graph, ids, {
       id: t.id, href: flowHref(id) + "?trial=" + encodeURIComponent(t.id), title: t.object, accept: t.check, parentId: t.direction_id, needs: originals && originals.length === 1 ? [originals[0].id] : undefined,
       round: t.round, state: states.trial[t.state], outputs
     });
@@ -325,11 +326,11 @@ function studyView(app: App, graph: Forest, f: ItemFlow, instance: Node[], title
       stateTasks: current,
       hosts: [...instance.filter(r => r.trial).map(r => r.id), ...studyTasks.flatMap(t => t.attempts.map(a => a.runId))],
     });
-  const counts = new Map(all<{ round: number; directions: number }>(app.db,
-    "select round,count(*) directions from study_directions where item_id=? and round<? group by round order by round", id, f.round)
+  const counts = new Map((await all<{ round: number; directions: number }>(app.db,
+    "select round,count(*) directions from study_directions where item_id=? and round<? group by round order by round", id, f.round))
     .map(c => [c.round, { ...c, trials: 0 }]));
-  const pastTrials = history ? ts.filter(t => t.round < f.round) : all<Pick<Trial, "round" | "run_id">>(app.db,
-    "select round,run_id from study_trials where item_id=? and round<?", id, f.round).filter(t => graph.sees(t.run_id));
+  const pastTrials = history ? ts.filter(t => t.round < f.round) : (await all<Pick<Trial, "round" | "run_id">>(app.db,
+    "select round,run_id from study_trials where item_id=? and round<?", id, f.round)).filter(t => graph.sees(t.run_id));
   for (const trial of pastTrials) {
     const count = counts.get(trial.round) ?? { round: trial.round, directions: 0, trials: 0 };
     count.trials++;
@@ -340,29 +341,29 @@ function studyView(app: App, graph: Forest, f: ItemFlow, instance: Node[], title
   return study;
 }
 
-function itemFlowViews(app: App, f: ItemFlow, item: Item, reader: Reader, history: boolean, loaded?: Forest) {
-  const showFlow = can(app, reader.user, "flows.view", item.spaceId);
+async function itemFlowViews(app: App, f: ItemFlow, item: Item, reader: Reader, history: boolean, loaded?: Forest) {
+  const showFlow = await can(app, reader.user, "flows.view", item.spaceId);
   const study = isStudy(f);
   if (!showFlow && !study) return [];
-  const graph = loaded ?? itemForest(app, item.id, reader);
+  const graph = loaded ?? await itemForest(app, item.id, reader);
   const instance = [...graph.nodes.values()].filter(r => r.item === f.itemId && r.flowStart === f.startedAt);
-  const rows = showFlow || f.endedAt ? itemStages(app, f.itemId) : [];
+  const rows = showFlow || f.endedAt ? await itemStages(app, f.itemId) : [];
   const ended = f.endedAt && f.definition.stages.every(d => {
     const stage = rows.find(s => s.id === d.id);
     return !graph.sees(stage?.control.runId) || stage?.state === "done" || stage?.state === "skipped";
   });
   const state = f.endedAt ? ended ? "done" : "cancelled" : f.roundClosedAt ? "waiting" : undefined;
   const blocks: Block[] = [];
-  if (showFlow) blocks.push(flowView(app, reader, graph, f, instance, rows, state));
-  if (study) blocks.push(studyView(app, graph, f, instance, item.title, history, state));
+  if (showFlow) blocks.push(await flowView(app, reader, graph, f, instance, rows, state));
+  if (study) blocks.push(await studyView(app, graph, f, instance, item.title, history, state));
   return blocks;
 }
 
-function workViews(app: App, graph: Forest, reader: Reader, linkedItem?: string) {
+async function workViews(app: App, graph: Forest, reader: Reader, linkedItem?: string) {
   const ids = JSON.stringify([...graph.nodes.keys()]);
-  const audience = runAudience(app, reader.user, "code.work.view");
+  const audience = await runAudience(app, reader.user, "code.work.view");
   const work = audience ? runPredicate(audience, "r") : { sql: "1", params: [] };
-  const candidates = all<{ id: string; board: number; code: number; review: number }>(app.db, `with candidates as (select r.id,r.created_at,
+  const candidates = await all<{ id: string; board: number; code: number; review: number }>(app.db, `with candidates as (select r.id,r.created_at,
     exists(select 1 from agent_work_tasks where work_id=r.id) board,
     (${work.sql} and (r.kind='code' and json_extract(input,'$.continueFrom') is null and json_extract(input,'$.branches') is null or exists(select 1 from code_tasks where work_id=r.id))) code,
     (json_extract(output,'$.reviewPlan.checks') is not null or exists(select 1 from reviews where code_run_id=r.id)) review
@@ -373,12 +374,12 @@ function workViews(app: App, graph: Forest, reader: Reader, linkedItem?: string)
   for (const c of candidates) {
     const node = graph.nodes.get(c.id)!;
     const item = linkedItem ?? node.item ?? undefined;
-    for (const b of [c.board && boardView(app, graph, node, item), c.code && codeView(app, graph, node, item)])
+    for (const b of [c.board && await boardView(app, graph, node, item), c.code && await codeView(app, graph, node, item)])
       if (b) views.push(b);
     const root = node.kind === "code" && node.first ? graph.nodes.get(node.first) : node;
     if (c.review && root && !reviewed.has(root.id)) {
       reviewed.add(root.id);
-      const review = reviewView(app, graph, root, linkedItem ?? root.item ?? undefined);
+      const review = await reviewView(app, graph, root, linkedItem ?? root.item ?? undefined);
       if (review) views.push(review);
     }
   }
@@ -413,35 +414,35 @@ export function progressPage(views: ProgressView[]) {
   return { views, totalUsage };
 }
 
-export function runProgress(app: App, id: string, reader: Reader, history = false, subtree?: Forest) {
-  const root = subtree ? (subtree.nodes.has(id) ? id : undefined) : rootRun(app, id, reader);
+export async function runProgress(app: App, id: string, reader: Reader, history = false, subtree?: Forest) {
+  const root = subtree ? (subtree.nodes.has(id) ? id : undefined) : await rootRun(app, id, reader);
   if (!root) {
     // Detail access can allow a redacted code run without permission to read its review.
-    const base = !reader.spaces && canReadRun(app, reader.user, id) && one(app.db, "select 1 from runs where id=?", id);
+    const base = !reader.spaces && await canReadRun(app, reader.user, id) && await one(app.db, "select 1 from runs where id=?", id);
     if (base) return [];
     throw new HttpError(404, "运行不存在");
   }
-  const graph = subtree ?? runForest(app, [root], reader);
-  const views = workViews(app, graph, reader);
+  const graph = subtree ?? await runForest(app, [root], reader);
+  const views = await workViews(app, graph, reader);
   const items = new Set([...graph.nodes.values()].filter(r => r.flowStart && r.item).map(r => r.item!));
   for (const item of items) {
     let row;
-    try { row = requireItem(app, item, reader.user, "read"); } catch (e) {
+    try { row = await requireItem(app, item, reader.user, "read"); } catch (e) {
       if (e instanceof HttpError && e.status === 404) continue;
       throw e;
     }
     if (reader.spaces && !reader.spaces.includes(row.spaceId)) continue;
-    const f = itemFlow(app, item);
+    const f = await itemFlow(app, item);
     if (f && [...graph.nodes.values()].some(r => r.item === item && r.flowStart === f.startedAt)) {
-      views.push(...itemFlowViews(app, f, row, reader, history));
+      views.push(...await itemFlowViews(app, f, row, reader, history));
     }
   }
   return allocate(views);
 }
 
-function itemForest(app: App, item: string, reader: Reader) {
-  const visible = visibleRuns(app, reader);
-  const refs = all<{ id: string; first: string | null }>(app.db, `with refs(id) as (select id from runs where json_extract(input,'$.itemId')=?
+async function itemForest(app: App, item: string, reader: Reader) {
+  const visible = await visibleRuns(app, reader);
+  const refs = await all<{ id: string; first: string | null }>(app.db, `with refs(id) as (select id from runs where json_extract(input,'$.itemId')=?
     union select id from runs indexed by progress_board_item where json_extract(output,'$.turnContext.item.id')=? and json_extract(output,'$.agentWork.askRunId')=id
     union select r.id from conversations c indexed by progress_thread_item cross join runs r indexed by runs_work_conversation on json_extract(r.output,'$.agentWork.workConversationId')=+c.id
       where json_extract(c.settings,'$.itemId')=? and json_extract(r.output,'$.agentWork.askRunId')=r.id
@@ -453,22 +454,22 @@ function itemForest(app: App, item: string, reader: Reader) {
   if (refs.length > 4096) throw new HttpError(413, "事项关联运行超过单次进度查询上限");
   return runForest(app, refs.flatMap(r => r.first ? [r.first, r.id] : [r.id]), reader);
 }
-export function itemProgress(app: App, id: string, reader: Reader, history = false, limit = 30) {
-  const item = requireItem(app, id, reader.user, "read");
+export async function itemProgress(app: App, id: string, reader: Reader, history = false, limit = 30) {
+  const item = await requireItem(app, id, reader.user, "read");
   if (reader.spaces && !reader.spaces.includes(item.spaceId)) throw new HttpError(404, "事项不存在");
-  const graph = itemForest(app, id, reader);
-  const f = itemFlow(app, id);
-  const flows = f ? itemFlowViews(app, f, item, reader, history, graph) : [];
-  const views = [...flows, ...workViews(app, graph, reader, id)];
+  const graph = await itemForest(app, id, reader);
+  const f = await itemFlow(app, id);
+  const flows = f ? await itemFlowViews(app, f, item, reader, history, graph) : [];
+  const views = [...flows, ...await workViews(app, graph, reader, id)];
   const active = (v: Block) => Number(v.state === "waiting" || v.state === "running");
   return allocate(views.sort((a, b) => active(b) - active(a)).slice(0, Math.min(100, limit)));
 }
 
 /** Keep the original board response for existing clients, applying the same attempt visibility. */
-export function boardForReader(app: App, id: string, reader: Reader) {
-  const visible = visibleRuns(app, reader);
+export async function boardForReader(app: App, id: string, reader: Reader) {
+  const visible = await visibleRuns(app, reader);
   if (visible.sql === "1") return readBoard(app, id);
-  const ids = all<{ id: string }>(app.db, `select r.id from agent_work_tasks t join json_each(t.attempts) a
+  const ids = await all<{ id: string }>(app.db, `select r.id from agent_work_tasks t join json_each(t.attempts) a
     join runs r on r.id=json_extract(a.value,'$.runId') where t.work_id=? and ${visible.sql}`, id, ...visible.params);
   return readBoard(app, id, new Set(ids.map(r => r.id)));
 }

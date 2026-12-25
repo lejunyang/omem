@@ -5,15 +5,15 @@ import { ARK_DECISION_MODEL, arkDecisionUrl, decisionStatus, setKey } from "../.
 import { decisionOrder, decideMany, resetDecisionCooldownForTests, setDecisionFetchForTests, type DecisionQuestion } from "../../../../src/kernel/asks/decision.ts";
 import { testApp } from "../../../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
   resetDecisionCooldownForTests();
   setDecisionFetchForTests(null);
   for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 
-function setup(baseUrl?: string) {
-  const app = testApp(); apps.push(app);
+async function setup(baseUrl?: string) {
+  const app = await testApp(); apps.push(app);
   const provider = { id: "ark-test", kind: "ark" as const, name: "方舟测试", baseUrl, backends: [] };
   app.config.ai.providers = [provider];
   setKey(app.home, provider.id, "synthetic-key");
@@ -32,7 +32,7 @@ const answers = {
 };
 
 it("用现有方舟 key 只试指定的接入点，一次读 3 种题型且不改变默认", async () => {
-  const { app, provider } = setup("https://ark.example.invalid/proxy/api/v3/");
+  const { app, provider } = await setup("https://ark.example.invalid/proxy/api/v3/");
   const cfg = structuredClone(app.config.ai.decision);
   const calls: unknown[] = [];
   setDecisionFetchForTests(async (url, init) => {
@@ -64,28 +64,28 @@ it.each([
   [{ type: "choice", choice: "ask", probabilities: { update: 1, ask: 0 } }, /无效/],
   [{ type: "score", score: 3, probabilities: { 0: 0.5, 1: 0, 2: 0.5 } }, /无效/],
 ])("错误或缺失的方舟单题不伪装成否、不改运行冷却", async (bad, error) => {
-  const { app, provider } = setup();
+  const { app, provider } = await setup();
   app.config.ai.decision = { ...app.config.ai.decision, provider: provider.id, model: ARK_DECISION_MODEL };
   const replies: Record<string, unknown> = structuredClone(answers);
   const name = bad?.type === "choice" ? "intent" : bad?.type === "score" ? "impact" : "needsAction";
   if (bad) replies[name] = bad;
   else delete replies[name];
   setDecisionFetchForTests(async () => Response.json({ answers: replies }));
-  const order = decisionOrder(app);
+  const order = await decisionOrder(app);
   await expect(decideMany(app, "材料", questions, { task: "decision-test", probe: true })).rejects.toThrow(error);
-  expect(decisionOrder(app)).toEqual(order);
+  expect(await decisionOrder(app)).toEqual(order);
 });
 
-it("默认地址可用，HTTP、账号密码、查询键和未知路径不发送凭据；仅接入点的 key 使用唯一已识别端点", () => {
-  const { app, provider } = setup();
+it("默认地址可用，HTTP、账号密码、查询键和未知路径不发送凭据；仅接入点的 key 使用唯一已识别端点", async () => {
+  const { app, provider } = await setup();
   expect(arkDecisionUrl(provider)).toBe("https://ark.cn-beijing.volces.com/api/v1/systemone");
   for (const baseUrl of ["http://ark.example.invalid/api/v3", "https://user:pass@ark.example.invalid/api/v3", "https://ark.example.invalid/api/v3?k=1", "https://ark.example.invalid/custom"]) {
     expect(arkDecisionUrl({ ...provider, baseUrl })).toBeUndefined();
   }
-  expect(decisionStatus(app.config, { provider: provider.id, model: "" }, app.home).model).toBe(ARK_DECISION_MODEL);
+  expect((await decisionStatus(app.config, { provider: provider.id, model: "" }, app.home)).model).toBe(ARK_DECISION_MODEL);
   mkdirSync(join(app.home, "cache"), { recursive: true });
   writeFileSync(join(app.home, "cache", "ai-models.json"), JSON.stringify({
     [provider.id]: { at: 0, models: [ARK_DECISION_MODEL], endpointOnly: true, endpoints: { "ep-confirmed": ARK_DECISION_MODEL } },
   }));
-  expect(decisionStatus(app.config, { provider: provider.id, model: "" }, app.home).model).toBe("ep-confirmed");
+  expect((await decisionStatus(app.config, { provider: provider.id, model: "" }, app.home)).model).toBe("ep-confirmed");
 });

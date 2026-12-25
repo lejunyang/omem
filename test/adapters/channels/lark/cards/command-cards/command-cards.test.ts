@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../../../src/core/seq.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp, testLarkConfig } from "../../../../../helpers.ts";
@@ -31,7 +32,7 @@ function same(name: string, actual: unknown) {
   expect(value).toEqual(JSON.parse(readFileSync(file, "utf8")));
 }
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let sent: { params?: unknown; to?: string; data: { receive_id?: string; msg_type?: string; content: unknown } }[];
 let patched: { message_id: string; content: unknown }[];
 const ids = new Map<string, string>();
@@ -43,18 +44,18 @@ function stable(value: unknown, extra: string[] = []) {
   return JSON.parse(text);
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-13T11:00:00Z"));
   ids.clear();
-  app = testApp();
+  app = await testApp();
   app.config.timezone = "Asia/Shanghai";
   testLarkConfig(app).enabled = true;
   testLarkConfig(app).ownerOpenId = "ou_owner";
-  createUser(app, { id: "xiaowang", name: "小王" });
-  linkIdentity(app, "xiaowang", "lark", "ou_wang");
-  createUser(app, { id: "xiaolin", name: "小林" });
-  linkIdentity(app, "xiaolin", "lark", "ou_lin");
+  await createUser(app, { id: "xiaowang", name: "小王" });
+  await linkIdentity(app, "xiaowang", "lark", "ou_wang");
+  await createUser(app, { id: "xiaolin", name: "小林" });
+  await linkIdentity(app, "xiaolin", "lark", "ou_lin");
   sent = []; patched = [];
   const create = async (a: { params?: unknown; data: { receive_id: string; msg_type: string; content: string } }) => {
     sent.push({ params: a.params, data: { receive_id: a.data.receive_id, msg_type: a.data.msg_type, content: JSON.parse(a.data.content) } });
@@ -72,17 +73,17 @@ afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); setLarkClient(null);
 const names: Record<string, string> = { ou_owner: "本人", ou_wang: "小王", ou_lin: "小林" };
 const click = (messageId: string, action: string, who: string) =>
   handleCardAction(app, { operator: { open_id: who }, context: { open_message_id: messageId }, action: { value: { action } } }, async (id) => names[id] ?? id);
-const interactions = () => all<{ id: string; message_id: string; chat_id: string | null; purpose: string; allowed: string; payload: string; bot: string; status: string }>(app.db,
-  "select id, message_id, chat_id, purpose, allowed, payload, bot, status from card_interactions order by created_at, rowid")
+const interactions = async () => (await all<{ id: string; message_id: string; chat_id: string | null; purpose: string; allowed: string; payload: string; bot: string; status: string }>(app.db,
+  "select id, message_id, chat_id, purpose, allowed, payload, bot, status from card_interactions order by created_at, rowid"))
   .map((r) => ({ ...r, allowed: JSON.parse(r.allowed), payload: JSON.parse(r.payload) }));
-const askView = (id: string) => {
-  const a = getAsk(app, id);
+const askView = async (id: string) => {
+  const a = await getAsk(app, id);
   return { userId: a.userId, kind: a.kind, question: a.question, options: a.options, status: a.status, approved: a.approved, answeredBy: a.answeredBy };
 };
 
-function agentRun(title = "示例任务") {
-  const id = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title, input: { rule: { name: "值班规则" } } }).id;
-  run(app.db, "update runs set status='running' where id=?", id);
+async function agentRun(title = "示例任务") {
+  const id = (await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title, input: { rule: { name: "值班规则" } } })).id;
+  await run(app.db, "update runs set status='running' where id=?", id);
   return id;
 }
 function rule(approver: string) {
@@ -93,60 +94,60 @@ const ctxFor = (runId: string, userId = "owner") => ({ app, runId, userId, comma
 async function held(runId: string, userId = "owner") {
   const decision = await commandGate(app, ctxFor(runId, userId), { command: "acmectl", args: ["deploy", "--env", "test"], cwd: "/srv/project-a", reason: "上线示例改动" });
   expect(decision.decision).toBe("pending");
-  await vi.waitFor(() => expect(interactions()).toHaveLength(1));
+  await vi.waitFor(async () => expect(await interactions()).toHaveLength(1));
   return decision.askId!;
 }
 
 it("本人审批：私聊发给本人，回执、网页之外的人点了、批准后改卡都和迁移前一样", async () => {
   rule("owner");
-  const runId = agentRun();
+  const runId = await agentRun();
   const askId = await held(runId);
-  const [row] = interactions();
-  same("owner-sent", stable({ sent, row: { ...row, id: undefined }, ask: askView(askId) }, [runId, askId, row.id]));
+  const [row] = await interactions();
+  same("owner-sent", stable({ sent, row: { ...row, id: undefined }, ask: await askView(askId) }, [runId, askId, row.id]));
   const denied = await click(row.message_id, "approve", "ou_lin");
-  expect(getAsk(app, askId).status).toBe("pending");
+  expect((await getAsk(app, askId)).status).toBe("pending");
   const reply = await click(row.message_id, "always", "ou_owner");
-  same("owner-decided", stable({ denied, reply, patched, ask: askView(askId), row: interactions()[0].status }));
+  same("owner-decided", stable({ denied, reply, patched, ask: await askView(askId), row: (await interactions())[0].status }));
 });
 
 it("指定成员审批：发给他，本人也能点，别人点了不变，拒绝后的卡", async () => {
   rule("user:xiaowang");
-  const runId = agentRun();
+  const runId = await agentRun();
   const askId = await held(runId);
-  const [row] = interactions();
-  same("member-sent", stable({ sent, row: { ...row, id: undefined }, ask: askView(askId) }, [runId, askId, row.id]));
+  const [row] = await interactions();
+  same("member-sent", stable({ sent, row: { ...row, id: undefined }, ask: await askView(askId) }, [runId, askId, row.id]));
   const denied = await click(row.message_id, "approve", "ou_lin");
-  expect(getAsk(app, askId).status).toBe("pending");
+  expect((await getAsk(app, askId)).status).toBe("pending");
   const reply = await click(row.message_id, "decline", "ou_wang");
-  same("member-decided", stable({ denied, reply, patched, ask: askView(askId) }));
+  same("member-decided", stable({ denied, reply, patched, ask: await askView(askId) }));
 });
 
 it("调用者审批：只有调用的成员能点，本人点了不变，过期后改成过期卡", async () => {
   rule("caller");
-  const runId = agentRun();
+  const runId = await agentRun();
   const askId = await held(runId, "xiaowang");
-  const [row] = interactions();
-  same("caller-sent", stable({ sent, row: { ...row, id: undefined }, ask: askView(askId) }, [runId, askId, row.id]));
+  const [row] = await interactions();
+  same("caller-sent", stable({ sent, row: { ...row, id: undefined }, ask: await askView(askId) }, [runId, askId, row.id]));
   const denied = await click(row.message_id, "approve", "ou_owner");
-  expect(getAsk(app, askId).status).toBe("pending");
-  run(app.db, "update asks set context=json_set(context,'$.expiresAt',?) where id=?", "2026-12-13T10:00:00.000Z", askId);
+  expect((await getAsk(app, askId)).status).toBe("pending");
+  await run(app.db, "update asks set context=json_set(context,'$.expiresAt',?) where id=?", "2026-12-13T10:00:00.000Z", askId);
   expect(await expireCommandAsks(app)).toBe(1);
-  same("caller-expired", stable({ denied, patched, ask: askView(askId) }));
+  same("caller-expired", stable({ denied, patched, ask: await askView(askId) }));
 });
 
 it("网页上批准：同一张卡改成已批准", async () => {
   rule("owner");
-  const runId = agentRun();
+  const runId = await agentRun();
   const askId = await held(runId);
   await answerAsk(app, askId, { by: "owner", approved: true, choice: 0 });
   await vi.waitFor(() => expect(patched).toHaveLength(1));
-  same("web-approved", stable({ patched, ask: askView(askId), row: interactions()[0].status }, [runId, askId]));
+  same("web-approved", stable({ patched, ask: await askView(askId), row: (await interactions())[0].status }, [runId, askId]));
 });
 
 it.each([[null, "open_id", "ou_wang"], ["helper", "user_id", "u_wang"]] as const)(
   "访客命令审批用发卡机器人 %s 的 %s 核对群成员，只列出群内有登录的人", async (bot, type, memberId) => {
-    run(app.db, "insert into lark_people(bot_open_id,user_id,name,updated_at) values(?,?,?,?)", "ou_wang", "u_wang", "小王", new Date().toISOString());
-    run(app.db, "insert into lark_people(bot_open_id,user_id,name,updated_at) values(?,?,?,?)", "ou_lin", "u_lin", "小林", new Date().toISOString());
+    await run(app.db, "insert into lark_people(bot_open_id,user_id,name,updated_at) values(?,?,?,?)", "ou_wang", "u_wang", "小王", new Date().toISOString());
+    await run(app.db, "insert into lark_people(bot_open_id,user_id,name,updated_at) values(?,?,?,?)", "ou_lin", "u_lin", "小林", new Date().toISOString());
     const get = vi.fn().mockResolvedValueOnce({ data: { items: [{ member_id: "ou_other" }], has_more: true, page_token: "next" } })
       .mockResolvedValueOnce({ data: { items: [{ member_id: memberId }], has_more: false } });
     setLarkBotClient(bot ?? "main", { im: { chatMembers: { get } } });
@@ -161,26 +162,26 @@ it.each([[null, "open_id", "ou_wang"], ["helper", "user_id", "u_wang"]] as const
 
 it("业务群里的预先审批卡：发到群里、@ 审批人、只有卡上的人能点", async () => {
   rule("owner");
-  const runId = agentRun();
+  const runId = await agentRun();
   const ctx = { ...ctxFor(runId), larkChats: ["oc_duty"] };
   const reply = await requestCommandApproval(ctx as never, { calls: [{ command: "acmectl", args: ["deploy", "--env", "test"], cwd: "/srv/project-a" }, { command: "acmectl", args: ["restart"] }],
     chatId: "oc_duty", target: { chatId: "oc_duty" }, approvers: ["小王", "本人"], title: "示例商城发布", summary: "发布退款改造的示例版本" });
-  const [row] = interactions();
+  const [row] = await interactions();
   const askId = (row.payload as { askId: string }).askId;
-  same("pre-sent", stable({ reply, sent, row: { ...row, id: undefined }, ask: askView(askId) }, [runId, askId, row.id]));
+  same("pre-sent", stable({ reply, sent, row: { ...row, id: undefined }, ask: await askView(askId) }, [runId, askId, row.id]));
   const denied = await click(row.message_id, "approve", "ou_lin");
-  expect(getAsk(app, askId).status).toBe("pending");
+  expect((await getAsk(app, askId)).status).toBe("pending");
   const approved = await click(row.message_id, "approve", "ou_wang");
-  same("pre-decided", stable({ denied, approved, patched, ask: askView(askId) }));
+  same("pre-decided", stable({ denied, approved, patched, ask: await askView(askId) }));
 });
 
 it("预先审批卡发不出去：取消提问并报同样的错", async () => {
   rule("owner");
-  const runId = agentRun();
+  const runId = await agentRun();
   setLarkClient({ im: { message: { create: async () => { throw new Error("网络断开"); } } } } as never);
   const error = await requestCommandApproval({ ...ctxFor(runId), larkChats: ["oc_duty"] } as never, { calls: [{ command: "acmectl", args: ["restart"] }],
     chatId: "oc_duty", target: { chatId: "oc_duty" }, approvers: ["小王"], title: "示例", summary: "示例" }).catch((e: Error) => e.message);
-  same("pre-failed", { error, asks: listAsks(app, {}).map((a) => ({ status: a.status, result: a.result })) });
+  same("pre-failed", { error, asks: (await listAsks(app, {})).map((a) => ({ status: a.status, result: a.result })) });
 });
 
 /** Card faces for the branches the flows above do not reach, drawn from the same context. */
@@ -205,10 +206,10 @@ const faces: Record<string, GateContext> = {
 };
 const states = [undefined, { kind: "approved" as const, by: "小王", text: "看过了" }, { kind: "declined" as const, by: "本人", text: "先别发" }, { kind: "expired" as const }];
 
-it("各种命令审批卡的卡面（待批、已批、已拒、过期）逐字段等于迁移前", () => {
-  const runId = agentRun("示例商城 · 退款改造");
+it("各种命令审批卡的卡面（待批、已批、已拒、过期）逐字段等于迁移前", async () => {
+  const runId = await agentRun("示例商城 · 退款改造");
   const out: Record<string, unknown[]> = {};
   for (const [name, c] of Object.entries(faces)) for (const withRun of [runId, null])
-    out[`${name}${withRun ? "" : "-norun"}`] = states.map((s) => buildCard(commandCard(app, c, withRun, s) as never));
+    out[`${name}${withRun ? "" : "-norun"}`] = await seqMap(states, async (s) => buildCard(await commandCard(app, c, withRun, s) as never));
   same("faces", stable(out, [runId]));
 });

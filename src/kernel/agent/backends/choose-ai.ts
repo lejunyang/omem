@@ -1,3 +1,4 @@
+import { seqEach, seqFilter, seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { workRepos, backendEligibilityReason } from "./backend-eligibility.ts";
 
 import { routeGroups } from "../route-groups.ts";
@@ -71,7 +72,7 @@ export type ChoiceRecord = {
 const PROTECTED_FIRST = "；本次需要内部命令行，能执行的后端排在前面";
 
 // An endpoint ID is shown as the model behind it (core/ai-keys.ts modelDisplayName).
-const label = (c: AiPick) => [c.profile, c.model && modelDisplayName(c.model), c.effort].filter(Boolean).join(" · ");
+const label = async (c: AiPick) => [c.profile, c.model && await modelDisplayName(c.model), c.effort].filter(Boolean).join(" · ");
 
 type Candidate = { profile: string; model?: string; effort?: string; when: string };
 /**
@@ -89,7 +90,7 @@ export function routingCandidates(app: App): Candidate[] {
 }
 
 /** Legacy flow tiers do not join unrestricted runs just because a configuration was upgraded. */
-function unrestrictedGroups(app: App, scope: PolicyScope, current: AgentProfile): AiGroup[] {
+async function unrestrictedGroups(app: App, scope: PolicyScope, current: AgentProfile): Promise<AiGroup[]> {
   const { groups, tiers, routing, policy } = app.config.agents;
   const configured = groups.filter(g => g.items.length);
   if (policy.classes[scope.classId] || !configured.length) return configured;
@@ -106,44 +107,44 @@ function unrestrictedGroups(app: App, scope: PolicyScope, current: AgentProfile)
   const candidates = configured.find(g => g.id === "candidates");
   if (!candidates) return [];
   const ai = pickOf(current);
-  return [{ id: "ai:" + label(ai), name: "角色默认 AI", items: [ai] }, candidates];
+  return [{ id: "ai:" + await label(ai), name: "角色默认 AI", items: [ai] }, candidates];
 }
 
 /** The owner's candidates as profiles, installed and not left out (limit 0, quota spent, daily cap); why the others were left out goes to `left`. */
-export function candidateProfiles(app: App, left: string[] | undefined, userId: string): (AgentProfile & { when: string })[] {
+export async function candidateProfiles(app: App, left: string[] | undefined, userId: string): Promise<(AgentProfile & { when: string })[]> {
   const r = app.config.agents.routing;
   if (!r.automatic) return [];
-  const usable = new Set(choosableProfiles(app, userId).map((p) => p.id));
+  const usable = new Set((await choosableProfiles(app, userId)).map((p) => p.id));
   const specs = allProfiles(app.config);
   const candidates = routingCandidates(app);
-  return candidates.flatMap((c) => {
+  return seqFlatMap(candidates, async (c) => {
     const p = specs.find((x) => x.id === c.profile);
     if (!p) return [];
     if (!usable.has(p.id)) {
-      const why = p.transport === "doubao" ? backendEligibilityReason(app, p, { userId }) : undefined;
-      if (why) left?.push(`${label({ profile: p.id, model: c.model || p.model, effort: c.effort || p.effort })}：${why}`);
+      const why = p.transport === "doubao" ? await backendEligibilityReason(app, p, { userId }) : undefined;
+      if (why) left?.push(`${await label({ profile: p.id, model: c.model || p.model, effort: c.effort || p.effort })}：${why}`);
       return [];
     }
     // An empty model or effort in the settings means the backend's own (not a model named "").
     const model = c.model || undefined;
     const wanted = c.effort || (model && model !== p.model ? undefined : p.effort);
     // Shown and recorded as it will run: a level the model lacks becomes the nearest it has (acp.ts does the same at launch).
-    const probe = wanted ? probeFor(app, p, userId) : null;
+    const probe = wanted ? await probeFor(app, p, userId) : null;
     const effort = probe && !probe.error ? fitEffort(wanted, effortsFor(probe, model ?? p.model)) : wanted;
     const out = { ...p, model: model ?? p.model, effort, when: candidateWhen(candidates, c) };
-    const plan = isAiMember(app, userId) ? memberAccountPlan(app, userId, out) : null;
-    const reason = plan && plan.kind !== "ready" ? plan.reason : excludedReason(app, plan?.profile ?? out);
+    const plan = await isAiMember(app, userId) ? await memberAccountPlan(app, userId, out) : null;
+    const reason = plan && plan.kind !== "ready" ? plan.reason : await excludedReason(app, plan?.profile ?? out);
     if (!reason) return [out];
-    left?.push(`${label({ profile: out.id, model: out.model, effort: out.effort })}：${reason}`);
+    left?.push(`${await label({ profile: out.id, model: out.model, effort: out.effort })}：${reason}`);
     return [];
   });
 }
 
 /** What the chooser knows about one option right now: load, plan quota, a recent breakdown. */
-function state(app: App, p: AgentProfile, userId: string) {
+async function state(app: App, p: AgentProfile, userId: string) {
   const parts = [`正在用 ${usedOf(app, p)}/${limitOf(app, p)}`];
-  const q = quotaView(app, p);
-  const load = loadOf(app, p);
+  const q = await quotaView(app, p);
+  const load = await loadOf(app, p);
   const spent = q?.windows.some(w => w.used >= 100 && (!w.model || p.model?.toLowerCase().includes(w.model)));
   if (q?.soft && spent) parts.push("额度用完");
   if (load) parts.push([load.loadPercent !== undefined && `负载 ${load.loadPercent}%`, load.queueSize !== undefined && `排队 ${load.queueSize} 人`,
@@ -152,10 +153,10 @@ function state(app: App, p: AgentProfile, userId: string) {
   if (q?.windows.length) parts.push(`额度 ${q.windows.map((w) => `${w.name}${w.model ? `(${w.model})` : ""} 已用 ${w.used}%${w.perDayLeft !== undefined ? `、每天约 ${w.perDayLeft}%` : ""}`).join("；")}`);
   if (q?.avoid) parts.push(`快用完了：${q.avoid}`);
   const cap = perDayOf(app, p);
-  if (cap !== undefined) parts.push(`今天已用 ${usedToday(app, p)}/${cap} 次`);
-  const note = p.model ? probeFor(app, p, userId)?.modelNotes?.[p.model] : undefined;
+  if (cap !== undefined) parts.push(`今天已用 ${await usedToday(app, p)}/${cap} 次`);
+  const note = p.model ? (await probeFor(app, p, userId))?.modelNotes?.[p.model] : undefined;
   if (note) parts.push(`后端对这个模型的说明：${truncate(note, 120)}`);
-  const down = downReason(app, p);
+  const down = await downReason(app, p);
   if (down) parts.push(`刚出过故障：${truncate(down, 80)}`);
   return parts.join("，");
 }
@@ -174,19 +175,19 @@ function ranked(keys: string[], probabilities: Record<string, number>, first?: s
  */
 export async function chooseAI(
   app: App,
-  o: { scope?: PolicyScope; runId?: string; scene: ChooseScene; task: string; who: string; current: AgentProfile; accepts?: (profile: AgentProfile) => boolean; userId: string; signal?: AbortSignal; onStatus?: (text: string) => void; onRecord?: (r: ChoiceRecord) => void;
+  o: { scope?: PolicyScope; runId?: string; scene: ChooseScene; task: string; who: string; current: AgentProfile; accepts?: (profile: AgentProfile) => boolean | Promise<boolean>; userId: string; signal?: AbortSignal; onStatus?: (text: string) => void; onRecord?: (r: ChoiceRecord) => void;
     /** The run checks things with the protected commands (capabilities.ts prefersProtectedCommands): the backends that can run them go first, in the order chosen. */
     protectedCommands?: boolean; protectedCommandWrite?: boolean },
 ): Promise<ChooseResult | null> {
   const r = app.config.agents.routing;
-  const current = label({ profile: o.current.id, model: o.current.model, effort: o.current.effort });
+  const current = await label({ profile: o.current.id, model: o.current.model, effort: o.current.effort });
   const scope = "scope" in o ? o.scope : policyScope(app, o.scene === "conversation" ? "ask" : undefined, o.who);
   const rejected: string[] = [];
-  const repositoryCount = workRepos(app, o.runId ?? null).length;
-  const rejectReason = (p: AgentProfile) => {
-    const why = backendEligibilityReason(app, p, { userId: o.userId, classId: scope?.classId, repositoryCount, protectedCommands: o.protectedCommands, protectedCommandWrite: o.protectedCommandWrite }) ?? policyReason(scope, p)
-      ?? (o.accepts && !o.accepts(p) ? "本次任务需要 omem 工具" : undefined);
-    if (why) rejected.push(label(pickOf(p)) + "（" + why + "）");
+  const repositoryCount = (await workRepos(app, o.runId ?? null)).length;
+  const rejectReason = async (p: AgentProfile) => {
+    const why = await backendEligibilityReason(app, p, { userId: o.userId, classId: scope?.classId, repositoryCount, protectedCommands: o.protectedCommands, protectedCommandWrite: o.protectedCommandWrite }) ?? await policyReason(scope, p)
+      ?? (o.accepts && !await o.accepts(p) ? "本次任务需要 omem 工具" : undefined);
+    if (why) rejected.push(await label(pickOf(p)) + "（" + why + "）");
     return why;
   };
   const record = (x: Omit<ChoiceRecord, "scene" | "current">) => o.onRecord?.({ scene: o.scene, current, ai: pickOf(o.current), ...(scope && { class: scope.classId, scope: scope.groups.map(g => g.name), deny: scope.deny.map(d => d.selector), said: scope.said, excluded: [...new Set(rejected)] }), ...x });
@@ -194,37 +195,35 @@ export async function chooseAI(
     record({ outcome: "skipped", reason });
     return null;
   };
-  const configuredGroups = scope && !scope.use.length ? unrestrictedGroups(app, scope, o.current) : [];
+  const configuredGroups = scope && !scope.use.length ? await unrestrictedGroups(app, scope, o.current) : [];
   if (scope && (scope.use.length || scope.deny.length || scope.order === "fixed" || configuredGroups.length || ["coding", "review"].includes(scope.classId))) {
-    const listedAll = [o.current, ...candidateProfiles(app, rejected, o.userId)];
-    listedAll.forEach(rejectReason);
+    const listedAll = [o.current, ...await candidateProfiles(app, rejected, o.userId)];
+    await seqEach(listedAll, rejectReason);
     const catalog = allProfiles(app.config);
-    const member = isAiMember(app, o.userId) ? o.userId : undefined;
-    const usable = (p: AgentProfile): AgentProfile[] => {
-      if (rejectReason(p)) return [];
-      const plan = member ? memberAccountPlan(app, member, p) : null;
+    const member = await isAiMember(app, o.userId) ? o.userId : undefined;
+    const usable = async (p: AgentProfile): Promise<AgentProfile[]> => {
+      if (await rejectReason(p)) return [];
+      const plan = member ? await memberAccountPlan(app, member, p) : null;
       return plan ? plan.kind === "ready" ? [plan.profile] : [] : [p];
     };
-    const candidates = listedAll.flatMap(usable);
+    const candidates = await seqFlatMap(listedAll, usable);
     const choose = scope.order === "choose" && !["coding", "review"].includes(scope.classId)
       && r.automatic && (scope.use.length > 0 || r.choose[o.scene] !== "off");
-    const eligible = (scope.use.length ? scope.groups : choose ? configuredGroups : []).flatMap(g => {
-      const entries = profilesFor(app, g.items, catalog, !!app.config.agents.groups.find(x => x.id === g.id)?.spread, o.userId)
-        // Reasons first: an item left out for authorization or class is recorded even when it is not available.
-        .flatMap(x => { const ps = usable(x.p); return x.available ? ps.map(p => ({ ...x, p })) : []; });
+    const eligible = await seqFlatMap(scope.use.length ? scope.groups : choose ? configuredGroups : [], async g => {
+      const entries = await seqFlatMap(await profilesFor(app, g.items, catalog, !!app.config.agents.groups.find(x => x.id === g.id)?.spread, o.userId), async x => { const ps = await usable(x.p); return x.available ? ps.map(p => ({ ...x, p })) : []; });
       return entries.length ? [{ id: g.id, name: g.name, items: entries.map(x => x.item), profiles: entries.map(x => x.p) }] : [];
     });
     await refreshLoads(app, [...candidates, ...eligible.flatMap(g => g.profiles)]);
     const ranking = choose && eligible.length > 1 ? await routeGroups(app, {
-      classId: scope.classId, groups: eligible.slice(0, 3).map(g => ({ ...g, items: g.items.map((item, i) => ({ ...item, status: state(app, g.profiles[i], o.userId) })) })), task: o.task, conversation: o.scene === "conversation",
-      runId: o.runId, signal: o.signal, guidance: memberAi(app, member).guidance,
+      classId: scope.classId, groups: await seqMap(eligible.slice(0, 3), async g => ({ ...g, items: await seqMap(g.items, async (item, i) => ({ ...item, status: await state(app, g.profiles[i], o.userId) })) })), task: o.task, conversation: o.scene === "conversation",
+      runId: o.runId, signal: o.signal, guidance: (await memberAi(app, member)).guidance,
     }) : undefined;
     const ordered = [...(ranking?.order ?? []).flatMap(id => eligible.filter(g => g.id === id)),
       ...eligible.filter(g => !ranking?.order.includes(g.id))].flatMap(g => g.profiles);
-    const rest = scopedProfiles(app, scope, candidates, true, o.userId).flatMap(usable);
+    const rest = await seqFlatMap(await scopedProfiles(app, scope, candidates, true, o.userId), usable);
     const seen = new Set<string>();
     const listed = [...ordered, ...rest];
-    const order = (o.protectedCommands ? protectedFirst(listed, app, o.userId, !o.protectedCommandWrite) : listed).filter(p => {
+    const order = (o.protectedCommands ? await protectedFirst(listed, app, o.userId, !o.protectedCommandWrite) : listed).filter(p => {
       const key = JSON.stringify(pickOf(p));
       if (seen.has(key)) return false;
       seen.add(key);
@@ -234,14 +233,14 @@ export async function chooseAI(
     const moved = order[0] !== listed.find(p => order.includes(p));
     const reason = (ranking?.reason ?? (scope.use.length ? "按组的先后" : "按范围内的默认先后")) + (moved ? PROTECTED_FIRST : "");
     const pick = pickOf(order[0]);
-    record({ outcome: "chosen", ai: pick, picked: label(pick), by: ranking?.by === "decision" ? "决策模型" : "设置", reason, order: order.map(p => label(pickOf(p))) });
+    record({ outcome: "chosen", ai: pick, picked: await label(pick), by: ranking?.by === "decision" ? "决策模型" : "设置", reason, order: await seqMap(order, p => label(pickOf(p))) });
     return { pick: { ...pick, reason }, order, reason, by: ranking?.by ?? "static" };
   }
   if (!r.automatic) return skip("设置里关了“允许按任务自动选择 AI”");
   const mode = r.choose[o.scene];
   if (mode === "off") return skip(`这类运行（${SCENE[o.scene]}）设成了“不选”`);
   if (!routingCandidates(app).length) return skip("任务选型里没有候选");
-  const useDecision = decisionReady(app, "choose-ai");
+  const useDecision = await decisionReady(app, "choose-ai");
   if (!useDecision && mode !== "always") return skip("没有配置决策模型（设置 → 后端与模型 → 决策），这类运行只在有决策模型时选");
   const same = (p: AiPick) => p.profile === o.current.id && (p.model ?? "") === (o.current.model ?? "") && (p.effort ?? "") === (o.current.effort ?? "");
   // Options the run would not get anyway are not offered: left out (limit 0, quota spent, daily cap)
@@ -250,30 +249,30 @@ export async function chooseAI(
   const left: string[] = [];
   // A member's run: their own account where they are logged in (its quota, its models), and no
   // backend the owner keeps to own accounts that they have not logged in to (agents/accounts.ts).
-  const member = isAiMember(app, o.userId) ? o.userId : undefined;
-  const guidance = memberAi(app, member).guidance;
-  const status = (p: AgentProfile) => {
-    const plan = member ? memberAccountPlan(app, member, p) : null;
+  const member = await isAiMember(app, o.userId) ? o.userId : undefined;
+  const guidance = (await memberAi(app, member)).guidance;
+  const status = async (p: AgentProfile) => {
+    const plan = member ? await memberAccountPlan(app, member, p) : null;
     if (plan && plan.kind !== "ready") return plan.reason;
     const effective = plan?.profile ?? p;
-    return [selectedMemberAccount(effective)?.reason, state(app, effective, o.userId)].filter(Boolean).join("，");
+    return [selectedMemberAccount(effective)?.reason, await state(app, effective, o.userId)].filter(Boolean).join("，");
   };
-  const candidates = candidateProfiles(app, left, o.userId).flatMap((c) => {
+  const candidates = await seqFlatMap(await candidateProfiles(app, left, o.userId), async (c) => {
     if (same({ profile: c.id, model: c.model, effort: c.effort })) return [];
-    const rejectedFor = rejectReason(c);
+    const rejectedFor = await rejectReason(c);
     if (rejectedFor) {
-      left.push(`${label(pickOf(c))}：${rejectedFor}`);
+      left.push(`${await label(pickOf(c))}：${rejectedFor}`);
       return [];
     }
-    const plan = member ? memberAccountPlan(app, member, c) : null;
+    const plan = member ? await memberAccountPlan(app, member, c) : null;
     return plan ? plan.kind === "ready" ? [plan.profile] : [] : [c];
   });
-  const currentPlan = member ? memberAccountPlan(app, member, o.current) : null;
+  const currentPlan = member ? await memberAccountPlan(app, member, o.current) : null;
   await refreshLoads(app, [...(currentPlan ? currentPlan.kind === "ready" ? [currentPlan.profile] : [] : [o.current]), ...candidates]);
-  const others = candidates.filter((c) => {
-    const down = downReason(app, c);
-    const why = quotaAvoid(app, c) ?? (down ? `刚出过故障：${truncate(down, 60)}` : null);
-    if (why) left.push(`${label({ profile: c.id, model: c.model, effort: c.effort })}：${why}`);
+  const others = await seqFilter(candidates, async (c) => {
+    const down = await downReason(app, c);
+    const why = await quotaAvoid(app, c) ?? (down ? `刚出过故障：${truncate(down, 60)}` : null);
+    if (why) left.push(`${await label({ profile: c.id, model: c.model, effort: c.effort })}：${why}`);
     return !why;
   });
   if (!others.length) {
@@ -282,11 +281,11 @@ export async function chooseAI(
   }
   const strip = ({ when: _, ...p }: AgentProfile & { when: string }) => p as AgentProfile;
   const opts: Record<string, { pick: AiPick | null; profile: AgentProfile; text: string }> = {};
-  const currentReason = rejectReason(o.current);
+  const currentReason = await rejectReason(o.current);
   if (currentReason) left.push(`${current}：${currentReason}`);
-  else opts.keep = { pick: null, profile: o.current, text: `按原来的设置用 ${current}（${status(o.current)}）` };
-  others.forEach((c, i) => {
-    opts[`c${i + 1}`] = { pick: { profile: c.id, model: c.model, effort: c.effort }, profile: strip(c), text: `${label({ profile: c.id, model: c.model, effort: c.effort })}：${c.when}（${status(c)}）` };
+  else opts.keep = { pick: null, profile: o.current, text: `按原来的设置用 ${current}（${await status(o.current)}）` };
+  await seqEach(others, async (c, i) => {
+    opts[`c${i + 1}`] = { pick: { profile: c.id, model: c.model, effort: c.effort }, profile: strip(c), text: `${await label({ profile: c.id, model: c.model, effort: c.effort })}：${c.when}（${await status(c)}）` };
   });
   const keys = Object.keys(opts);
   const options = Object.values(opts).map((v) => truncate(v.text, 200));
@@ -301,18 +300,18 @@ export async function chooseAI(
   const instructions = "为这个任务选用哪个 AI，并排出先后（选中的用不了时按这个顺序换）。按本人的偏好" +
     (guidance ? "、成员写的选型偏好" : "") +
     "和每个候选的适用场景对照任务和时间。同样合适时选空闲、额度宽裕、已能运行的，快用完和刚出过故障的排到后面。拿不准就按原来的设置。";
-  const nameOf = (k: string) => (opts[k].pick ? label(opts[k].pick!) : `原来的 ${current}`);
-  const done = (ranking: string[], given: string, by: OrderSource): ChooseResult => {
-    const order = o.protectedCommands ? [...ranking.filter(k => runsProtectedCommands(opts[k].profile, app, o.userId, !o.protectedCommandWrite)), ...ranking.filter(k => !runsProtectedCommands(opts[k].profile, app, o.userId, !o.protectedCommandWrite))] : ranking;
+  const nameOf = async (k: string) => (opts[k].pick ? await label(opts[k].pick!) : `原来的 ${current}`);
+  const done = async (ranking: string[], given: string, by: OrderSource): Promise<ChooseResult> => {
+    const order = o.protectedCommands ? [...await seqFilter(ranking, k => runsProtectedCommands(opts[k].profile, app, o.userId, !o.protectedCommandWrite)), ...await seqFilter(ranking, async k => !await runsProtectedCommands(opts[k].profile, app, o.userId, !o.protectedCommandWrite))] : ranking;
     const reason = given + (order[0] !== ranking[0] ? PROTECTED_FIRST : "");
     const pick = opts[order[0]].pick;
-    record({ outcome: pick ? "chosen" : "kept", ...(pick ? { ai: pick, picked: label(pick) } : {}), by: by === "decision" ? "决策模型" : "通用模型", reason, options, order: order.map(nameOf), ...(left.length ? { left } : {}) });
+    record({ outcome: pick ? "chosen" : "kept", ...(pick ? { ai: pick, picked: await label(pick) } : {}), by: by === "decision" ? "决策模型" : "通用模型", reason, options, order: await seqMap(order, nameOf), ...(left.length ? { left } : {}) });
     return { pick: pick ? { ...pick, reason } : null, order: order.map((k) => opts[k].profile), by, reason };
   };
   if (useDecision) {
     try {
       const d = await decide(app, material, { type: "choice", instructions, options: Object.fromEntries(Object.entries(opts).map(([k, v]) => [k, v.text])) }, { task: "choose-ai", signal: o.signal, timeoutMs: 20_000 });
-      if (d && opts[d.choice]) return done(ranked(keys, d.probabilities, d.choice), describeDecision(d, Object.fromEntries(Object.entries(opts).map(([k, v]) => [k, v.pick ? label(v.pick) : "按原来的设置"]))), "decision");
+      if (d && opts[d.choice]) return await done(ranked(keys, d.probabilities, d.choice), describeDecision(d, Object.fromEntries(await seqMap(Object.entries(opts), async ([k, v]) => [k, v.pick ? await label(v.pick) : "按原来的设置"]))), "decision");
       if (mode !== "always") {
         record({ outcome: "failed", by: "决策模型", reason: "决策模型没有给出选择，按原来的设置", options });
         return null;
@@ -359,15 +358,15 @@ export async function fallbackOrder(
 ): Promise<{ order: AgentProfile[]; by: OrderSource; reason: string }> {
   const r = app.config.agents.routing;
   const scope = "scope" in o ? o.scope : policyScope(app, o.scene === "conversation" ? "ask" : undefined, o.who);
-  o = { ...o, options: o.options.filter(p => !policyReason(scope, p)) };
+  o = { ...o, options: await seqFilter(o.options, async p => !await policyReason(scope, p)) };
   const keep = (reason: string) => ({ order: o.options, by: "static" as const, reason });
-  if (scope && (scope.order === "fixed" || scope.use.length || scope.deny.length || unrestrictedGroups(app, scope, o.from).length)) return keep("按组的先后");
+  if (scope && (scope.order === "fixed" || scope.use.length || scope.deny.length || (await unrestrictedGroups(app, scope, o.from)).length)) return keep("按组的先后");
   if (o.options.length < 2) return keep("只剩一个可换的");
-  const guidance = memberAi(app, o.userId).guidance;
+  const guidance = (await memberAi(app, o.userId)).guidance;
   const candidates = routingCandidates(app);
   if (!r.automatic || (!guidance && !r.guidance.trim() && !candidates.some((c) => c.when.trim()))) return keep("没有选型说明");
-  if (!decisionReady(app, "fallback-order")) return keep("没有配置决策模型");
-  const names = o.options.map((p) => label({ profile: p.id, model: p.model, effort: p.effort }));
+  if (!await decisionReady(app, "fallback-order")) return keep("没有配置决策模型");
+  const names = await seqMap(o.options, (p) => label({ profile: p.id, model: p.model, effort: p.effort }));
   const key = JSON.stringify([o.scene, o.who, names, o.userId, guidance]);
   const now = o.now ?? Date.now();
   let cache = orders.get(app);
@@ -381,10 +380,10 @@ export async function fallbackOrder(
     const c = candidates.find((c) => fits(c) && c.model === p.model) ?? candidates.find((c) => fits(c) && !c.model);
     return c ? candidateWhen(candidates, c) : "（不在候选里：档案的其他后端或兜底）";
   };
-  const opts = Object.fromEntries(o.options.map((p, i) => [`o${i}`, `${names[i]}：${when(p)}（${state(app, p, o.userId)}）`]));
+  const opts = Object.fromEntries(await seqMap(o.options, async (p, i) => [`o${i}`, `${names[i]}：${when(p)}（${await state(app, p, o.userId)}）`]));
   const material = {
     由谁做: o.who,
-    原来的: label({ profile: o.from.id, model: o.from.model, effort: o.from.effort }),
+    原来的: await label({ profile: o.from.id, model: o.from.model, effort: o.from.effort }),
     为什么换: truncate(o.why, 300),
     现在: new Date(now).toLocaleString("zh-CN", { hour12: false, timeZone: app.config.timezone, weekday: "short", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }),
     ...(r.guidance.trim() ? { 本人的总体偏好: r.guidance.trim() } : {}),

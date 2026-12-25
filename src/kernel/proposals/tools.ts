@@ -23,7 +23,7 @@ const content = z.unknown().superRefine((value, ctx) => {
 /** Scoped runs list each selected space through the same authorized service, then merge its stable pages. */
 async function list(ctx: ToolContext, args: ProposalQuery) {
   const caller = { userId: ctx.userId, runId: ctx.runId };
-  if (args.space) return listVisibleProposals(ctx.app, caller, { ...args, space: space(ctx, args.space) });
+  if (args.space) return listVisibleProposals(ctx.app, caller, { ...args, space: await space(ctx, args.space) });
   if (ctx.spaces === null) return listVisibleProposals(ctx.app, caller, args);
   const pages = await Promise.all(ctx.spaces.map(space => listVisibleProposals(ctx.app, caller, { ...args, space })));
   const entries = [...new Map(pages.flatMap(page => page.entries).map(p => [`${p.ref.kind}\n${p.ref.id}`, p])).values()].sort(compareProposals);
@@ -56,7 +56,7 @@ export function registerProposalTools() {
         throw new HttpError(400, "该种类没有登记通用晋升，请查看 omem_help(proposals)");
       const writable = ctx.writable ?? ctx.spaces;
       if (input.to.level === "space") {
-        space(ctx, input.to.spaceId);
+        await space(ctx, input.to.spaceId);
         if (writable && !writable.includes(input.to.spaceId)) throw new HttpError(403, "本次任务不能向这个空间提出晋升");
       }
       // To the library only from a team space, and in a limited run only from one of the spaces it works in:

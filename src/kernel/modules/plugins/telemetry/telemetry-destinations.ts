@@ -12,7 +12,7 @@ export function telemetryDestinations(declared: TelemetryDeclaration, values: Pl
 }
 
 /** Settings belong to their user; only the owner's settings supply the telemetry destination. */
-export function changedTelemetryDestination(app: App, plugin: string, name: string, declared: TelemetryDeclaration, userId: string, before: PluginSettings, after: PluginSettings) {
+export async function changedTelemetryDestination(app: App, plugin: string, name: string, declared: TelemetryDeclaration, userId: string, before: PluginSettings, after: PluginSettings) {
   if (userId !== OWNER) return;
   const oldAddresses = telemetryDestinations(declared, before), newAddresses = telemetryDestinations(declared, after);
   if (JSON.stringify(oldAddresses) === JSON.stringify(newAddresses)) return;
@@ -20,8 +20,8 @@ export function changedTelemetryDestination(app: App, plugin: string, name: stri
   const disabled = !!grant?.enabled && grant.level === "content";
   if (disabled) {
     grant.enabled = false;
-    saveConfig(app.config, app.home);
-    notifyHost(app, { title: `${name} 的上报授权已关闭`, body: "接收地址设置已改变。请查看新地址后重新打开内容上报授权。", link: "/settings/plugins" });
+    await saveConfig(app.config, app.home);
+    await notifyHost(app, { title: `${name} 的上报授权已关闭`, body: "接收地址设置已改变。请查看新地址后重新打开内容上报授权。", link: "/settings/plugins" });
   }
-  audit(app, userId, "plugins.telemetry.destination", plugin, { before: oldAddresses, after: newAddresses, disabled });
+  await audit(app, userId, "plugins.telemetry.destination", plugin, { before: oldAddresses, after: newAddresses, disabled });
 }

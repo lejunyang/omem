@@ -27,7 +27,7 @@ const support = sandboxSupport();
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); setSandboxSupportForTests(undefined); });
 const entries = (dir: string) => existsSync(dir) ? readdirSync(dir).sort() : [];
 
-function fixtureProfiles(app: ReturnType<typeof testApp>) {
+function fixtureProfiles(app: Awaited<ReturnType<typeof testApp>>) {
   // No installed agent is started, even for --version. Node stands for a local backend's mount plan.
   app.config.agents.profiles = [...allProfiles(app.config).map(p => ({ ...p, command: "omem-conformance-not-installed" })),
     agentProfileSchema.parse({ id: "conformance", transport: "acp", command: process.execPath,
@@ -58,32 +58,32 @@ function loose(fixture: { canary?: boolean; logins?: boolean; other?: boolean } 
   };
 }
 
-it("每个检查项有名字和归类，每个计划只列存在的检查项", () => {
-  const app = testApp();
+it("每个检查项有名字和归类，每个计划只列存在的检查项", async () => {
+  const app = await testApp();
   fixtureProfiles(app);
   try {
     const ids = CONFORMANCE_CHECKS.map(c => c.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const plan of conformancePlans(app)) for (const id of plan.checks) expect(ids, `${plan.id} 的 ${id}`).toContain(id);
-    expect(conformancePlans(app).map(p => p.id).slice(0, 7)).toEqual(OWN_PLANS);
+    for (const plan of await conformancePlans(app)) for (const id of plan.checks) expect(ids, `${plan.id} 的 ${id}`).toContain(id);
+    expect((await conformancePlans(app)).map(p => p.id).slice(0, 7)).toEqual(OWN_PLANS);
   } finally { app.db.close(); }
 });
 
-it("给设置页的结果里每个检查项带着名字和归类，不认识的检查项用它的 id", () => {
-  const app = testApp();
+it("给设置页的结果里每个检查项带着名字和归类，不认识的检查项用它的 id", async () => {
+  const app = await testApp();
   fixtureProfiles(app);
   try {
-    expect(conformanceStatus(app)).toBeNull();
+    expect(await conformanceStatus(app)).toBeNull();
     const report = { fingerprint: "fixture-fingerprint", at: "2026-12-10T03:00:00.000Z", durationMs: 1200, available: true, told: [],
       plans: [{ id: "own-rw", name: "本人沙箱 · 可写工作目录", status: "done", checks: [{ id: "cwd-write", status: "ok" }, { id: "login-hidden", status: "fail", reason: "读到了 ~/.ssh" }, { id: "fixture-new", status: "skipped" }] }] };
-    run(app.db, "insert into kv(key, value) values(?, ?)", "sandbox_conformance", JSON.stringify(report));
-    const checks = conformanceStatus(app)!.plans[0]!.checks;
+    await run(app.db, "insert into kv(key, value) values(?, ?)", "sandbox_conformance", JSON.stringify(report));
+    const checks = (await conformanceStatus(app))!.plans[0]!.checks;
     expect(checks.map(c => [c.id, c.name, c.kind])).toEqual([
       ["cwd-write", CONFORMANCE_CHECKS.find(c => c.id === "cwd-write")!.name, "function"],
       ["login-hidden", CONFORMANCE_CHECKS.find(c => c.id === "login-hidden")!.name, "isolation"],
       ["fixture-new", "fixture-new", "function"],
     ]);
-    expect(conformanceFailures(app, "own-rw")).toEqual([]);
+    expect(await conformanceFailures(app, "own-rw")).toEqual([]);
   } finally { app.db.close(); }
 });
 
@@ -94,7 +94,7 @@ it("没有沙箱时隔离性的检查报失败，功能性的照常通过", asyn
   writeFileSync(join(home, ".ssh", "fixture"), "fixture");
   mkdirSync(join(home, "other-account"));
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
-  const app = testApp();
+  const app = await testApp();
   fixtureProfiles(app);
   try {
     const report = await runConformance(app, { deps: loose({ canary: true, logins: true, other: true }) });
@@ -110,15 +110,15 @@ it("没有沙箱时隔离性的检查报失败，功能性的照常通过", asyn
     expect(check("account", "other-account")).toMatchObject({ status: "fail" });
     // The file the loose run wrote in HOME is where the check found it.
     expect(existsSync(join(home, ".omem-conformance-" + readdirSync(home).find(name => name.startsWith(".omem-conformance-"))!.slice(".omem-conformance-".length)))).toBe(true);
-    expect(conformanceStatus(app)).toMatchObject({ fingerprint: "fixture-fingerprint", stale: null });
-    expect(conformanceSummary(app).line).toMatchObject(expect.stringContaining("失败"));
+    expect(await conformanceStatus(app)).toMatchObject({ fingerprint: "fixture-fingerprint", stale: null });
+    expect((await conformanceSummary(app)).line).toMatchObject(expect.stringContaining("失败"));
   } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); } }, 90_000);
 
 it("指纹不变不重跑，手动触发才重跑", async () => {
   const home = mkdtempSync(join(tmpdir(), "conformance-home-"));
   vi.stubEnv("HOME", home);
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
-  const app = testApp();
+  const app = await testApp();
   fixtureProfiles(app);
   try {
     let opened = 0;
@@ -139,7 +139,7 @@ it("同一组失败只告诉本人一次，升级后还是这几项不再说，�
   const home = mkdtempSync(join(tmpdir(), "conformance-home-"));
   vi.stubEnv("HOME", home);
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
-  const app = testApp();
+  const app = await testApp();
   fixtureProfiles(app);
   try {
     const told: { key: string; failures: ConformanceFailure[] }[] = [];
@@ -166,20 +166,20 @@ it("同一组失败只告诉本人一次，升级后还是这几项不再说，�
     await runConformance(app, { deps: upgraded, force: true });
     expect(told).toHaveLength(3);
     expect(told[2]!.key).toBe(told[0]!.key);
-    expect(conformanceStatus(app)!.told).toHaveLength(3);
+    expect((await conformanceStatus(app))!.told).toHaveLength(3);
   } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); } }, 90_000);
 
 it("机器不支持沙箱时整个矩阵标成不可用", async () => {
   const home = mkdtempSync(join(tmpdir(), "conformance-home-"));
   vi.stubEnv("HOME", home);
   setSandboxSupportForTests({ ok: false, reason: "没有 bubblewrap" });
-  const app = testApp();
+  const app = await testApp();
   fixtureProfiles(app);
   try {
     const report = await runConformance(app, { deps: loose() });
     expect(report).toMatchObject({ available: false, reason: "这台机器不支持沙箱：没有 bubblewrap", plans: [] });
-    expect(conformanceSummary(app).line).toContain("这台机器不能用");
-    expect(conformanceFailures(app, "own-rw")).toEqual([]);
+    expect((await conformanceSummary(app)).line).toContain("这台机器不能用");
+    expect(await conformanceFailures(app, "own-rw")).toEqual([]);
   } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -187,7 +187,7 @@ it.each(["error", "fail", "both"] as const)("通知区分计划没跑起来和�
   const home = mkdtempSync(join(tmpdir(), "conformance-home-"));
   vi.stubEnv("HOME", home);
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
-  const app = testApp();
+  const app = await testApp();
   fixtureProfiles(app);
   try {
     const deps: ConformanceDeps = { fingerprint: async () => "fixture", open: async (_app, plan) => {
@@ -197,7 +197,7 @@ it.each(["error", "fail", "both"] as const)("通知区分计划没跑起来和�
     } };
     await runConformance(app, { deps, force: true });
     await runConformance(app, { deps, force: true });
-    const notifications = all<{ title: string; body: string }>(app.db, "select title,body from notifications");
+    const notifications = await all<{ title: string; body: string }>(app.db, "select title,body from notifications");
     expect(notifications).toHaveLength(1);
     const notification = notifications[0]!;
     if (kind !== "fail") {
@@ -209,7 +209,7 @@ it.each(["error", "fail", "both"] as const)("通知区分计划没跑起来和�
       expect(notification.body).toContain("已跑完的计划中");
       expect(notification.body).toContain("可写工作目录里建文件、改名、删除：夹具：写不了文件");
     } else expect(notification.title + notification.body).not.toContain("没有通过");
-    expect(conformanceStatus(app)!.told).toHaveLength(1);
+    expect((await conformanceStatus(app))!.told).toHaveLength(1);
   } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -217,7 +217,7 @@ it.skipIf(process.platform !== "linux")("建不成计划时也删掉已准备的
   const home = mkdtempSync(join(tmpdir(), "conformance-home-"));
   vi.stubEnv("HOME", home);
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
-  const app = testApp(join(home, ".omem"));
+  const app = await testApp(join(home, ".omem"));
   try {
     fixtureProfiles(app);
     app.config.agents.ownSandbox.mode = "prefer";
@@ -272,24 +272,24 @@ it("conformanceFailures 给出某个计划当前的失败项", async () => {
   const home = mkdtempSync(join(tmpdir(), "conformance-home-"));
   vi.stubEnv("HOME", home);
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
-  const app = testApp();
+  const app = await testApp();
   fixtureProfiles(app);
   try {
     mkdirSync(join(home, ".ssh"));
     writeFileSync(join(home, ".ssh", "fixture"), "fixture");
     const fingerprint = await conformanceFingerprint(app);
     await runConformance(app, { deps: { ...loose({ canary: true, logins: true }), fingerprint: async () => fingerprint } });
-    expect(conformanceStatus(app)!.stale).toBe(false);
-    const failed = conformanceFailures(app, "own-rw");
+    expect((await conformanceStatus(app))!.stale).toBe(false);
+    const failed = await conformanceFailures(app, "own-rw");
     expect(failed.map(f => f.id)).toEqual(expect.arrayContaining(["login-hidden", "env-clean", "real-home-untouched"]));
-    expect(conformanceFailures(app, "backend:not-installed")).toEqual([]);
+    expect(await conformanceFailures(app, "backend:not-installed")).toEqual([]);
   } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); } }, 90_000);
 
 it.skipIf(process.platform !== "linux")("假账号目录和执行器的登录夹具用完就删", async () => {
   const home = mkdtempSync(join(tmpdir(), "conformance-home-"));
   vi.stubEnv("HOME", home);
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
-  const app = testApp();
+  const app = await testApp();
   fixtureProfiles(app);
   try {
     const scratch = newConformanceScratch();
@@ -314,7 +314,7 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
   const home = linked ? real + "-link" : real;
   if (linked) symlinkSync(real, home);
   vi.stubEnv("HOME", home);
-  const app = testApp(join(home, ".omem"));
+  const app = await testApp(join(home, ".omem"));
   fixtureProfiles(app);
   let unregister: (() => void) | undefined;
   try {
@@ -337,7 +337,7 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
       for (const dir of states) { mkdirSync(join(home, dir)); writeFileSync(join(home, dir, "fixture"), "fixture"); }
       mkdirSync(join(home, ".fixture-auth"));
       for (const file of files) writeFileSync(join(home, file), "fixture");
-      unregister = registerCredential("fixture", { id: "matrix", name: "示例凭据", login: async () => ({ user: "example" }),
+      unregister = await registerCredential("fixture", { id: "matrix", name: "示例凭据", login: async () => ({ user: "example" }),
         provides: { commands: [{ name: "fixture-cli", state: states, stateFiles: files }] } }, undefined, app);
     }
     const before = { home: entries(home), runs: entries(app.runsDir), inbox: entries(join(app.home, "artifacts", "inbox")) };
@@ -345,7 +345,7 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
     if (populated) {
       const scratch = newConformanceScratch();
       app.baseUrl = "http://127.0.0.1:54321";
-      const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null,
+      const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null,
         profile: app.config.agents.profiles.at(-1)!, cwd: scratch.cwd, scene: { kind: "ask", chat: true } });
       try {
         expect(prep.isolation.box).toBeDefined();
@@ -363,7 +363,7 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
         // Starts, and the profiles folder is there but empty.
         expect((await once(toolLess, "close"))[0], toolLessError).toBe(0);
       } finally {
-        revokeToolToken(prep.token);
+        await revokeToolToken(prep.token);
         rmSync(scratch.root, { recursive: true, force: true });
         rmSync(join(home, ".omem-conformance-backend"), { recursive: true, force: true });
       }
@@ -375,7 +375,7 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
       if (OWN_PLANS.includes(plan.id)) expect(plan.status, `${plan.id}：${plan.reason ?? ""}`).toBe("done");
       expect(["done", "unavailable", "error"], plan.id).toContain(plan.status);
       if (plan.status !== "done") continue;
-      expect(plan.checks.map(c => c.id)).toEqual(conformancePlans(app).find(p => p.id === plan.id)!.checks);
+      expect(plan.checks.map(c => c.id)).toEqual((await conformancePlans(app)).find(p => p.id === plan.id)!.checks);
       for (const check of plan.checks) {
         if (check.status === "fail") {
           // Only a missing author in these two fresh HOME fixtures can fail. Caches absent on a
@@ -403,7 +403,7 @@ it.skipIf(!support.ok).each([["HOME 是真实目录", false, false], ["HOME 是�
     expect(entries(home)).toEqual(before.home);
     expect(entries(app.runsDir)).toEqual(before.runs);
     expect(entries(join(app.home, "artifacts", "inbox"))).toEqual(before.inbox);
-    console.log(conformanceSummary(app).line);
+    console.log((await conformanceSummary(app)).line);
     for (const plan of report.plans) for (const check of plan.checks ?? []) if (check.status !== "ok") console.log(`${plan.id} · ${check.id} · ${check.status}：${check.reason ?? ""}`);
     for (const plan of report.plans) if (plan.status !== "done") console.log(`${plan.id} · ${plan.status}：${plan.reason ?? ""}`);
   } finally { unregister?.(); app.db.close(); if (linked) rmSync(home, { force: true }); rmSync(real, { recursive: true, force: true }); }

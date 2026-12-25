@@ -23,11 +23,11 @@ export function larkScope(t: Thread, userId: string): { chats: string[] | null; 
 }
 
 /** Messages a turn in a Feishu group is about: its own, the one it quotes, its topic's root and the topic's other messages. */
-export function lookedAbout(app: App, chatId: string, messages: { meta: Record<string, unknown> }[]): string[] {
+export async function lookedAbout(app: App, chatId: string, messages: { meta: Record<string, unknown> }[]): Promise<string[]> {
   const ids = new Set<string>();
   for (const m of messages) {
     for (const id of [m.meta.externalId, m.meta.topicRootId, (m.meta.quote as { messageId?: unknown } | undefined)?.messageId]) if (typeof id === "string") ids.add(id);
-    if (typeof m.meta.topicId === "string") for (const r of all<{ message_id: string }>(app.db, "select message_id from lark_messages where chat_id = ? and thread_id = ? order by create_ms limit 30", chatId, m.meta.topicId)) ids.add(r.message_id);
+    if (typeof m.meta.topicId === "string") for (const r of await all<{ message_id: string }>(app.db, "select message_id from lark_messages where chat_id = ? and thread_id = ? order by create_ms limit 30", chatId, m.meta.topicId)) ids.add(r.message_id);
   }
   return [...ids];
 }
@@ -45,17 +45,17 @@ export const loadLarkWatch = () => import("../messages/lark-watch.ts");
 export function larkThread(app: App) {
   return {
     scope: larkScope,
-    notes: (t: Thread, group: boolean, messages?: ThreadMessage[], actor?: Actor) => messages
+    notes: async (t: Thread, group: boolean, messages?: ThreadMessage[], actor?: Actor) => messages
       ? groupReplyNote(t, messages, actor ?? { role: "assistant" }, group)
-      : t.settings.spec ? "" : groupReplyNote(t, threadMessages(app, t.id, { limit: 200 }), { role: "assistant" }, group),
+      : t.settings.spec ? "" : groupReplyNote(t, await threadMessages(app, t.id, { limit: 200 }), { role: "assistant" }, group),
     lookedAbout: (chatId: string, messages: { meta: Record<string, unknown> }[]) => lookedAbout(app, chatId, messages),
     watch: loadLarkWatch,
   };
 }
 
-export function replyProgress(app: App, bot: BotRef, to: ChatAddress, runId: string, answersOwner: boolean) {
-  return withBot(bot, () => {
-    const progress = startReplyProgress(app, { chatId: to.chatId, messageId: to.replyTo!, inThread: !!to.topicId }, runId, { bubble: showThinking(app, answersOwner), fallbackCard: false });
+export async function replyProgress(app: App, bot: BotRef, to: ChatAddress, runId: string, answersOwner: boolean) {
+  return withBot(bot, async () => {
+    const progress = await startReplyProgress(app, { chatId: to.chatId, messageId: to.replyTo!, inThread: !!to.topicId }, runId, { bubble: showThinking(app, answersOwner), fallbackCard: false });
     return { update: async () => {}, close: async (ok: boolean) => { finishCot(app, runId, ok); await progress.close(); } };
   });
 }

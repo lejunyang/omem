@@ -28,7 +28,7 @@ export function registerWorkLineTools() {
     }),
     handler: async (ctx, a) => {
       const { teamLineOverview } = await import("../members/line-overview.ts");
-      const view = teamLineOverview(ctx.app, a.line, ctx.userId, Date.now(), a.stallDays, ctx.spaces);
+      const view = await teamLineOverview(ctx.app, a.line, ctx.userId, Date.now(), a.stallDays, ctx.spaces);
       const { line, people } = view;
       const names = new Map(people.map(p => [p.userId, p.name]));
       const stamp = (at: string) => localStamp(at, ctx.app.config.timezone);
@@ -78,33 +78,33 @@ export function registerWorkLineTools() {
       const actor = ctx.userId;
       const people = await import("../members/people.ts");
       const { seesLine, viewerOf } = await import("../members/member-work.ts");
-      const line = findItem(ctx.app, a.line);
-      if (!line || (actor !== OWNER && line.userId !== actor && !seesLine(viewerOf(ctx.app, actor), line, people.isShared(ctx.app, line)))) throw new HttpError(404, "工作线不存在");
+      const line = await findItem(ctx.app, a.line);
+      if (!line || (actor !== OWNER && line.userId !== actor && !seesLine(await viewerOf(ctx.app, actor), line, await people.isShared(ctx.app, line)))) throw new HttpError(404, "工作线不存在");
       if (ctx.spaces && !ctx.spaces.includes(line.spaceId)) throw new HttpError(403, "这条线不在这次运行能用的空间里");
-      if (!people.joinableLine(ctx.app, line)) throw new HttpError(400, "只有共享空间里的顶层工作线有跟进人：个人空间的线只给自己看");
-      const view = () => ({ line: { id: line.id, title: line.title, owner: nameForOthers(ctx.app, line.userId) },
-        people: people.linePeople(ctx.app, line.id).map((p) => ({ user_id: p.userId, name: p.name, role: p.role, focus: people.focusText(p.focus), ...(p.owner ? { owner: true } : {}), ...(p.muted ? { muted: true } : {}) })) });
-      if (a.action === "list") return JSON.stringify(view());
+      if (!await people.joinableLine(ctx.app, line)) throw new HttpError(400, "只有共享空间里的顶层工作线有跟进人：个人空间的线只给自己看");
+      const view = async () => ({ line: { id: line.id, title: line.title, owner: await nameForOthers(ctx.app, line.userId) },
+        people: (await people.linePeople(ctx.app, line.id)).map((p) => ({ user_id: p.userId, name: p.name, role: p.role, focus: people.focusText(p.focus), ...(p.owner ? { owner: true } : {}), ...(p.muted ? { muted: true } : {}) })) });
+      if (a.action === "list") return JSON.stringify(await view());
       const { listUsers } = await import("../../../core/users.ts");
       const wanted = a.user?.trim();
-      const named = wanted ? listUsers(ctx.app).filter((u) => u.name === wanted) : [];
+      const named = wanted ? (await listUsers(ctx.app)).filter((u) => u.name === wanted) : [];
       if (named.length > 1) throw new HttpError(409, `叫“${wanted}”的有 ${named.length} 位，请用 user_id`);
-      const target = !wanted ? actor : (findUser(ctx.app, wanted)?.id ?? named[0]?.id ?? (wanted === OWNER ? OWNER : null));
+      const target = !wanted ? actor : ((await findUser(ctx.app, wanted))?.id ?? named[0]?.id ?? (wanted === OWNER ? OWNER : null));
       if (!target) throw new HttpError(404, `omem 里没有“${wanted}”这个人：只能加用 omem 的人`);
-      const manages = people.managesLine(ctx.app, line, actor);
+      const manages = await people.managesLine(ctx.app, line, actor);
       if (target !== actor && !manages) throw new HttpError(403, "只有这条线的主人和本人能加、改或移走别人（代理负责人也可以）；你只能改自己的");
       if (a.action === "remove") {
-        if (!people.personOn(ctx.app, line.id, target)) throw new HttpError(404, `${nameForOthers(ctx.app, target)}不在这条线上`);
-        people.removePerson(ctx.app, line.id, target, actor);
-        return JSON.stringify(view());
+        if (!await people.personOn(ctx.app, line.id, target)) throw new HttpError(404, `${await nameForOthers(ctx.app, target)}不在这条线上`);
+        await people.removePerson(ctx.app, line.id, target, actor);
+        return JSON.stringify(await view());
       }
       if (a.muted !== undefined && target !== actor) throw new HttpError(403, "收不收这条线的变化由那个人自己定");
-      if (people.personOn(ctx.app, line.id, target)) people.updatePerson(ctx.app, line.id, target, { role: a.role, focus: a.focus, muted: a.muted });
+      if (await people.personOn(ctx.app, line.id, target)) await people.updatePerson(ctx.app, line.id, target, { role: a.role, focus: a.focus, muted: a.muted });
       else {
-        people.addPerson(ctx.app, line.id, target, { role: a.role, focus: a.focus }, actor);
-        if (a.muted) people.updatePerson(ctx.app, line.id, target, { muted: true });
+        await people.addPerson(ctx.app, line.id, target, { role: a.role, focus: a.focus }, actor);
+        if (a.muted) await people.updatePerson(ctx.app, line.id, target, { muted: true });
       }
-      return JSON.stringify(view());
+      return JSON.stringify(await view());
     },
   });
 

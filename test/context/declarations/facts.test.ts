@@ -109,11 +109,11 @@ describe("事实种类声明", () => {
     }
   });
 
-  it("声明的存储表都在临时库的迁移结果中", () => {
+  it("声明的存储表都在临时库的迁移结果中", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omem-facts-"));
     const db = openDb(join(dir, "facts.db"));
     try {
-      const tables = new Set(all<{ name: string }>(db, "select name from sqlite_master where type = 'table'").map(table => table.name));
+      const tables = new Set((await all<{ name: string }>(db, "select name from sqlite_master where type = 'table'")).map(table => table.name));
       for (const fact of facts)
         for (const table of [...fact.storage.tables ?? [], ...(fact.storage.subsetOf ?? []).flatMap(s => s.tables)]) expect(tables.has(table), `${fact.id}: ${table}`).toBe(true);
     } finally {

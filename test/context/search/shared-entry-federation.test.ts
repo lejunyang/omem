@@ -16,14 +16,14 @@ afterEach(() => { apps.splice(0).forEach(done); });
 afterEach(() => new Promise<void>(r => setImmediate(r)));
 
 it("联邦检索不带条目：没有条目 id、没有个人原件的摘要，共享空间自己的材料照常返回；fedSource(条目 id) 为 404", async () => {
-  const { app, own, original, team, share } = entriesFixture();
+  const { app, own, original, team, share } = await entriesFixture();
   apps.push(app);
   // 小王's restricted note and an open one of his, both shared into 示例商城, which is shared with another server.
-  setVisibility(app, original.id, "restricted", ["wang"]);
-  const open = upsertSource(app, { spaceId: own, kind: "note", uri: "notes/open.md", title: "公开笔记", text: "退款审核的公开笔记" });
-  const entries = [share("shop", original.id), share("shop", open.id)];
-  const svc = serviceAccount(app, "peer-a");
-  setShares(app, svc, [{ space: "shop", mode: "query", kinds: ["note"] }]);
+  await setVisibility(app, original.id, "restricted", ["wang"]);
+  const open = await upsertSource(app, { spaceId: own, kind: "note", uri: "notes/open.md", title: "公开笔记", text: "退款审核的公开笔记" });
+  const entries = [await share("shop", original.id), await share("shop", open.id)];
+  const svc = await serviceAccount(app, "peer-a");
+  await setShares(app, svc, [{ space: "shop", mode: "query", kinds: ["note"] }]);
 
   const hits = await fedSearch(app, svc, { query: "退款审核", limit: 30 });
   expect(hits.map(h => h.id)).toContain(team.id);
@@ -32,11 +32,11 @@ it("联邦检索不带条目：没有条目 id、没有个人原件的摘要，�
   for (const id of [...entries.map(e => e.id), original.id, open.id]) expect(out).not.toContain(id);
   for (const text of ["先核对订单状态", "退款审核通过后提交退款单", "公开笔记"]) expect(out).not.toContain(text);
 
-  const status = (fn: () => unknown) => { try { fn(); } catch (error) { return error instanceof HttpError ? error.status : -1; } return 200; };
-  for (const e of entries) expect(status(() => fedSource(app, svc, e.id))).toBe(404);
+  const status = async (fn: () => unknown | Promise<unknown>) => { try { await fn(); } catch (error) { return error instanceof HttpError ? error.status : -1; } return 200; };
+  for (const e of entries) expect(await status(() => fedSource(app, svc, e.id))).toBe(404);
   // The originals stay where they are: not shared, and the restricted one is kept here whatever entries exist.
-  expect(keptHere(app, original.id)).toBe(true);
-  expect(status(() => fedSource(app, svc, original.id))).toBe(403);
-  expect(status(() => fedSource(app, svc, open.id))).toBe(403);
-  expect(fedSource(app, svc, team.id)).toMatchObject({ id: team.id, space: "shop", text: "退款审核由客服发起" });
+  expect(await keptHere(app, original.id)).toBe(true);
+  expect(await status(() => fedSource(app, svc, original.id))).toBe(403);
+  expect(await status(() => fedSource(app, svc, open.id))).toBe(403);
+  expect(await fedSource(app, svc, team.id)).toMatchObject({ id: team.id, space: "shop", text: "退款审核由客服发起" });
 });

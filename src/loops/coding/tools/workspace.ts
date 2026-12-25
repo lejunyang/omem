@@ -26,21 +26,21 @@ export function registerCodeWorkspaceTools() {
     }),
     handler: async (ctx, a) => {
       if (ctx.userId !== OWNER) throw new HttpError(403, "确认交办只对本人开放");
-      const r = getRun(ctx.app, a.run_id);
+      const r = await getRun(ctx.app, a.run_id);
       const repos = (r.input as { repos?: string[] }).repos ?? (r.spaceId ? [r.spaceId] : []);
-      for (const id of repos) inScope(ctx, id, "代码");
-      requireOwnPush(ctx.app, ctx.userId, a.run_id);
+      for (const id of repos) await inScope(ctx, id, "代码");
+      await requireOwnPush(ctx.app, ctx.userId, a.run_id);
       if (a.checkpoint !== undefined && !a.keep_going) throw new HttpError(400, "推送中途检查点时要传 keep_going=true");
       if (a.keep_going) {
         if (a.spaces) throw new HttpError(400, "只推一部分仓库要在确认时用，不能和 keep_going 一起传");
         if (a.squash_message) throw new HttpError(400, "接着改的交办不能压缩：压缩会改写之后还要接着提交的分支");
         const t = await import("../tasks/code-tasks.ts");
         const { deliverWork } = await import("../code-loop.ts");
-        const rootId = t.workRootOf(ctx.app, a.run_id);
-        for (const wt of (await import("../code.ts")).worktreesOf(ctx.app, rootId)) inScope(ctx, wt.space, "代码");
+        const rootId = await t.workRootOf(ctx.app, a.run_id);
+        for (const wt of await (await import("../code.ts")).worktreesOf(ctx.app, rootId)) await inScope(ctx, wt.space, "代码");
         const res = await deliverWork(ctx.app, rootId, { force: a.force, checkpoint: a.checkpoint });
         const lines = [...res.pushed.map((p) => `- ${p.space}：${p.branch} 推到 origin（${p.head.slice(0, 8)}）${p.forced ? "，覆盖了远端" : ""}`), ...res.notes.map((n) => `- ${n}`)];
-        const paused = t.workState(ctx.app, t.workRootOf(ctx.app, a.run_id)).paused;
+        const paused = (await t.workState(ctx.app, await t.workRootOf(ctx.app, a.run_id))).paused;
         return `已推送，交办没有结束：\n${lines.join("\n") || "- 没有要推送的分支"}\n之后的修改提交在同一分支上，要再推送就再调用一次；全部改完后照常确认。${paused ? "\n交办现在暂停着：本人验证后要接着改（或给了新的问题），用 continue_code_run。" : ""}`;
       }
       const { applyCodeRun } = await import("../code.ts");
@@ -56,11 +56,11 @@ export function registerCodeWorkspaceTools() {
     write: true,
     schema: z.object({ space: z.string(), name: z.string().min(1).max(200) }),
     handler: async (ctx, a) => {
-      inScope(ctx, a.space, "工作分支");
-      if (ctx.role !== "coder" || !ctx.runId || runUser(ctx.app, ctx.runId) !== ctx.userId)
+      await inScope(ctx, a.space, "工作分支");
+      if (ctx.role !== "coder" || !ctx.runId || await runUser(ctx.app, ctx.runId) !== ctx.userId)
         throw new HttpError(403, "只有本轮主编码可以命名工作分支");
-      assertBranchSyncIdle(ctx.app, ctx.runId);
-      return JSON.stringify((await import("../branch/code-branch.ts")).nameCodingBranch(ctx.app, ctx.runId, a.space, a.name));
+      await assertBranchSyncIdle(ctx.app, ctx.runId);
+      return JSON.stringify(await (await import("../branch/code-branch.ts")).nameCodingBranch(ctx.app, ctx.runId, a.space, a.name));
     },
   });
 
@@ -78,16 +78,16 @@ export function registerCodeWorkspaceTools() {
     }),
     handler: async (ctx, a) => {
       if (ctx.userId !== OWNER) throw new HttpError(403, "分支操作只对本人开放");
-      const r = getRun(ctx.app, a.run_id);
+      const r = await getRun(ctx.app, a.run_id);
       const repos = (r.input as { repos?: string[] }).repos ?? (r.spaceId ? [r.spaceId] : []);
-      for (const id of repos) inScope(ctx, id, "代码");
+      for (const id of repos) await inScope(ctx, id, "代码");
       const m = await import("../branch/code-branch.ts");
-      if (a.action === "status") return JSON.stringify(m.branchStatus(ctx.app, a.run_id));
+      if (a.action === "status") return JSON.stringify(await m.branchStatus(ctx.app, a.run_id));
       const sp = a.space ?? (repos.length === 1 ? repos[0] : null);
       if (!sp) throw new HttpError(400, `这次交办有几个仓库（${repos.join("、")}），传 space`);
-      if (a.action === "rename") return JSON.stringify(m.renameWorkBranch(ctx.app, a.run_id, sp, a.name ?? ""));
-      if (a.action === "checkout_main") return JSON.stringify(m.checkoutInMain(ctx.app, a.run_id, sp));
-      return JSON.stringify(m.squashWorkBranch(ctx.app, a.run_id, sp, a.message ?? ""));
+      if (a.action === "rename") return JSON.stringify(await m.renameWorkBranch(ctx.app, a.run_id, sp, a.name ?? ""));
+      if (a.action === "checkout_main") return JSON.stringify(await m.checkoutInMain(ctx.app, a.run_id, sp));
+      return JSON.stringify(await m.squashWorkBranch(ctx.app, a.run_id, sp, a.message ?? ""));
     },
   });
 
@@ -104,13 +104,13 @@ export function registerCodeWorkspaceTools() {
     }),
     handler: async (ctx, a) => {
       if (a.confirm && !a.run_ids?.length) throw new HttpError(400, "confirm 时要传 run_ids：先不带 confirm 列出清单，本人同意哪些就传哪些");
-      const spaces = a.space ? [space(ctx, a.space)] : ctx.spaces;
+      const spaces = a.space ? [await space(ctx, a.space)] : ctx.spaces;
       const { cleanupCandidates, cleanItems } = await import("../code-cleanup.ts");
       const userId = ctx.userId !== OWNER ? ctx.userId : null;
-      const found = cleanupCandidates(ctx.app, { userId, spaces: spaces ? new Set(spaces) : null, runIds: a.run_ids, receivers: a.receivers });
+      const found = await cleanupCandidates(ctx.app, { userId, spaces: spaces ? new Set(spaces) : null, runIds: a.run_ids, receivers: a.receivers });
       for (const s of new Set(found.items.map((i) => i.space))) {
-        requirePerm(ctx.app, ctx.userId, "code.delegate", s);
-        inScope(ctx, s, "代码");
+        await requirePerm(ctx.app, ctx.userId, "code.delegate", s);
+        await inScope(ctx, s, "代码");
       }
       const label = { discard: "没应用的交办", receiver: "已应用交办的接收工作区", stray: "遗留工作区" } as const;
       const list = found.items.map((i) => `- [${label[i.kind]}] ${i.run} · ${i.title} · ${i.space}${i.branch ? `（${i.branch}）` : ""}\n  ${i.path} · ${i.changed ? `改了 ${i.changed} 个文件` : "没有改动"}`).join("\n");
@@ -132,13 +132,13 @@ export function registerCodeWorkspaceTools() {
     }),
     handler: async (ctx, a) => {
       // The command runs on this machine for everyone's delegations: the global permission, like choosing a directory.
-      requirePerm(ctx.app, ctx.userId, "code.delegate");
-      const id = writeSpace(ctx, a.space);
-      const s = findSpace(ctx.app, id)!;
+      await requirePerm(ctx.app, ctx.userId, "code.delegate");
+      const id = await writeSpace(ctx, a.space);
+      const s = (await findSpace(ctx.app, id))!;
       if (s.kind !== "repo" || !s.rootPath) throw new HttpError(400, `空间 ${id} 不是关联了目录的仓库空间`);
       const st = { ...s.settings } as Record<string, unknown>;
       if (a.setup_command !== undefined) st.setupCommand = a.setup_command.trim() || undefined;
-      const next = updateSpace(ctx.app, id, { settings: st });
+      const next = await updateSpace(ctx.app, id, { settings: st });
       const { listWorkspaces, setupCommandFor } = await import("../branch/workspaces.ts");
       const state = { free: "空闲", leased: "借出", invalid: "不能用", dirty: "有上次留下的改动，下次借出时清掉" } as const;
       const slots = listWorkspaces(ctx.app, next).map((w) => `- ${w.path}：${state[w.state]}${w.run ? `（${w.run}）` : ""}${w.reason && w.state === "invalid" ? `，${w.reason}` : ""}`);
@@ -151,10 +151,10 @@ export function registerCodeWorkspaceTools() {
     name: "code_git_status",
     description: "读取已应用编码运行的接收工作区 Git 状态、已暂存 diff、未暂存文件、提交/推送记录。按 run_id 和仓库 space 定位，不接受任意目录。远端领先/落后数来自本地缓存，不会 fetch。提交只包含暂存区；先检查这些内容，再用返回的 state 调用 code_git_action。",
     schema: z.object({ run_id: z.string(), space: z.string() }),
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       if (ctx.userId !== OWNER) throw new HttpError(403, "Git 操作只对本人开放");
-      if (!(scopeFor(ctx.app, ctx.userId, ctx.spaces) ?? [a.space]).includes(a.space)) throw new HttpError(403, "本次不能读取该仓库");
-      return JSON.stringify(readCodeGit(ctx.app, a.run_id, a.space));
+      if (!(await scopeFor(ctx.app, ctx.userId, ctx.spaces) ?? [a.space]).includes(a.space)) throw new HttpError(403, "本次不能读取该仓库");
+      return JSON.stringify(await readCodeGit(ctx.app, a.run_id, a.space));
     },
   });
 
@@ -165,8 +165,8 @@ export function registerCodeWorkspaceTools() {
     schema: codeGitActionSchema.extend({ run_id: z.string() }),
     handler: async (ctx, a) => {
       if (ctx.userId !== OWNER) throw new HttpError(403, "Git 操作只对本人开放");
-      inScope(ctx, a.space, "代码提交");
-      if (a.action !== "commit") requireOwnPush(ctx.app, ctx.userId, a.run_id);
+      await inScope(ctx, a.space, "代码提交");
+      if (a.action !== "commit") await requireOwnPush(ctx.app, ctx.userId, a.run_id);
       return JSON.stringify(await actCodeGit(ctx.app, a.run_id, a, ctx.runId ? `agent:${ctx.runId}` : ctx.actor));
     },
   });
@@ -185,13 +185,13 @@ export function registerCodeWorkspaceTools() {
     handler: async (ctx, a) => {
       const m = await import("../checks/code-ci.ts");
       const user = ctx.userId;
-      const target = a.run_id ? { runId: a.run_id.replace(/^run:/, "") } : a.space && a.branch ? { space: space(ctx, a.space), branch: a.branch } : null;
+      const target = a.run_id ? { runId: a.run_id.replace(/^run:/, "") } : a.space && a.branch ? { space: await space(ctx, a.space), branch: a.branch } : null;
       if (!target) throw new HttpError(400, "给 run_id，或者 space 和 branch");
-      const spaces = scopeFor(ctx.app, user, ctx.spaces);
-      if (target.runId) requireDelegateRun(ctx.app, user, target.runId);
-      else requirePerm(ctx.app, user, "code.delegate", target.space);
+      const spaces = await scopeFor(ctx.app, user, ctx.spaces);
+      if (target.runId) await requireDelegateRun(ctx.app, user, target.runId);
+      else await requirePerm(ctx.app, user, "code.delegate", target.space);
       if (a.action === "status") {
-        const list = m.ciWatchesFor(ctx.app, user, target, spaces);
+        const list = await m.ciWatchesFor(ctx.app, user, target, spaces);
         return list.length ? list.map(m.describeWatch).join("\n") : "没有盯过这里推送后的 CI（仓库的远端没有可用的 CI 提供者、没推送过，或者 CI 设置关着）。推送过的可以用 action=recheck 开始盯。";
       }
       const res = await m.ciAction(ctx.app, user, target, a.action, spaces, a.watch_id);
@@ -256,11 +256,11 @@ export function registerCodeReviewTaskTools() {
     description: "把评审里反复采纳的同类问题提炼成这个仓库的约定。宿主不判断是否同类：请先对照依据；能机械检查才给无标志的正则源码 pattern 和逗号分隔的 paths glob。两次不同交办的证据默认自动启用；本人关闭过的不重新启用。",
     write: true,
     schema: lessonInput.extend({ space: z.string().min(1), findings: z.array(z.number().int().positive()).max(30).optional(), note: z.string().max(500).optional() }),
-    handler: (ctx, a) => {
-      const target = delegateSpace(ctx, a.space);
-      const allowed = scopeFor(ctx.app, ctx.userId, ctx.writable ?? ctx.spaces);
+    handler: async (ctx, a) => {
+      const target = await delegateSpace(ctx, a.space);
+      const allowed = await scopeFor(ctx.app, ctx.userId, ctx.writable ?? ctx.spaces);
       if (allowed && !allowed.includes(target)) throw new HttpError(403, "本次不能修改该仓库空间");
-      return JSON.stringify(proposeLesson(ctx.app, ctx.spec ?? ctx.role ?? ctx.agentProfile ?? "assistant", { ...a, space: target, runId: ctx.runId }));
+      return JSON.stringify(await proposeLesson(ctx.app, ctx.spec ?? ctx.role ?? ctx.agentProfile ?? "assistant", { ...a, space: target, runId: ctx.runId }));
     },
   });
 }

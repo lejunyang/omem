@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import { z } from "zod";
 import { def } from "./registry.ts";
 import { listSpaces, relatedSpaces, kindLabel, unrelateSpaces, relateSpaces } from "../../core/spaces.ts";
@@ -44,14 +45,14 @@ export function registerAccessTools() {
     name: "list_spaces",
     description: "列出可访问的知识空间（领域隔离：个人、项目、代码仓库、学习、通用），以及空间之间的关联。业务空间下的代码仓库缩进列在它下面：限定在业务空间时也包括这些仓库。交办工作区是进行中的交办改过的文件（临时，只读），工作区删除后消失。",
     schema: z.object({}),
-    handler: (ctx) => {
-      const shown = listSpaces(ctx.app, { worktrees: true }).filter((s) => !ctx.spaces || ctx.spaces.includes(s.id));
-      const line = (s: (typeof shown)[number], indent: string) => {
-        const rel = relatedSpaces(ctx.app, s.id).filter((r) => !r.via && (!ctx.spaces || ctx.spaces.includes(r.space)));
+    handler: async (ctx) => {
+      const shown = (await listSpaces(ctx.app, { worktrees: true })).filter((s) => !ctx.spaces || ctx.spaces.includes(s.id));
+      const line = async (s: (typeof shown)[number], indent: string) => {
+        const rel = (await relatedSpaces(ctx.app, s.id)).filter((r) => !r.via && (!ctx.spaces || ctx.spaces.includes(r.space)));
         return `${indent}- ${s.id}（${s.name}，${kindLabel(s.kind)}）${s.description ? "：" + s.description : ""}${s.rootPath ? `\n${indent}  目录：${s.rootPath}` : ""}${rel.length ? `\n${indent}  相关：${rel.map((r) => `${r.space}${r.note ? `（${r.note}）` : ""}`).join("；")}` : ""}`;
       };
       const top = shown.filter((s) => !s.parentId || !shown.some((p) => p.id === s.parentId));
-      return top.map((s) => [line(s, ""), ...shown.filter((c) => c.parentId === s.id).map((c) => line(c, "  "))].join("\n")).join("\n") || "（无）";
+      return (await seqMap(top, async (s) => [await line(s, ""), ...await seqMap(shown.filter((c) => c.parentId === s.id), (c) => line(c, "  "))].join("\n"))).join("\n") || "（无）";
     },
   });
 
@@ -69,20 +70,20 @@ export function registerAccessTools() {
       decline: z.boolean().optional().describe("判断两者无关：不关联，记下这次看到的依据，同样的依据不再列为候选"),
     }),
     handler: async (ctx, a) => {
-      for (const id of [a.a, a.b]) inScope(ctx, space(ctx, id), "关联");
+      for (const id of [a.a, a.b]) await inScope(ctx, await space(ctx, id), "关联");
       const by = ctx.actor === "user" ? "owner" : "agent";
       if (a.decline) {
         if (!a.note?.trim()) throw new HttpError(400, "写一句 note 说明为什么无关");
         const { declineRelation } = await import("../identity/space-candidates.ts");
-        const kinds = declineRelation(ctx.app, a.a, a.b, a.note.trim());
+        const kinds = await declineRelation(ctx.app, a.a, a.b, a.note.trim());
         return `已记下 ${a.a} 与 ${a.b} 无关（${kinds.length ? `依据 ${kinds.length} 类` : "没有候选依据"}）；只有出现新的一类依据才会再列为候选。`;
       }
       if (a.remove) {
-        unrelateSpaces(ctx.app, a.a, a.b, by);
+        await unrelateSpaces(ctx.app, a.a, a.b, by);
         return `已取消 ${a.a} 与 ${a.b} 的关联${by === "agent" ? "（本人确认过的关联要由本人在设置里移除）" : ""}。`;
       }
       if (by === "agent" && !a.note?.trim()) throw new HttpError(400, "写一句 note 说明两者是什么关系");
-      relateSpaces(ctx.app, a.a, a.b, { note: a.note, origin: by, evidence: a.evidence });
+      await relateSpaces(ctx.app, a.a, a.b, { note: a.note, origin: by, evidence: a.evidence });
       return `已关联 ${a.a} 与 ${a.b}${a.note ? `：${a.note}` : ""}。`;
     },
   });

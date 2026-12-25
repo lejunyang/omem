@@ -20,8 +20,8 @@ export type NearOptions = {
 
 export async function nearOwners(app: App, o: NearOptions): Promise<Near[]> {
   const pages = o.types.has("page"), types = ["page", "memory"].filter((t) => o.types.has(t));
-  const asked = types.length > 0 && !!one(app.db, "select 1 from ask_vectors indexed by ask_vectors_embedded where embedding is not null limit 1");
-  const written = pages && !!one(app.db, "select 1 from page_vectors limit 1");
+  const asked = types.length > 0 && !!await one(app.db, "select 1 from ask_vectors indexed by ask_vectors_embedded where embedding is not null limit 1");
+  const written = pages && !!await one(app.db, "select 1 from page_vectors limit 1");
   const q = asked || written ? await o.vector() : null;
   if (!q) return [];
   const opts = { spaces: o.spaces, limit: o.limit, ...(o.closed.length ? { excludePageClasses: o.closed } : {}) };

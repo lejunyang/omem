@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import { def as coreDef, moduleDef } from "../../../kernel/tools/registry.ts";
 import { refs } from "../../../kernel/tools/refs.ts";
@@ -19,10 +20,10 @@ import { noteVersion } from "../../sources/intake/attention.ts";
 import { record } from "../../shared/batch-results.ts";
 
 /** A memory this call may read or change by its id; one kept from it (仅私下) is as missing as an unknown id. */
-function memoryFor(ctx: ToolContext, id: string) {
-  const m = getMemory(ctx.app, id);
-  inScope(ctx, m.spaceId, "记忆");
-  if (isHiddenPrivate(ctx.app, ctx.userId, "memory", id)) throw new HttpError(404, `记忆不存在：${id}`);
+async function memoryFor(ctx: ToolContext, id: string) {
+  const m = await getMemory(ctx.app, id);
+  await inScope(ctx, m.spaceId, "记忆");
+  if (await isHiddenPrivate(ctx.app, ctx.userId, "memory", id)) throw new HttpError(404, `记忆不存在：${id}`);
   return m;
 }
 
@@ -50,15 +51,15 @@ export function registerMemoryTools() {
       distinct_from: z.array(z.string()).optional().describe("上一次调用列出的相近记忆里，你核对后确认说的是另一件事的那些 id（全部列出才会写入）"),
     }),
     handler: async (ctx, a) => {
-      const spaceId = writeSpace(ctx, a.space);
-      requireOwnSpace(ctx.app, spaceId, a.source_refs ?? []);
-      const problems = memoryProblems(ctx, { spaceId, kind: a.kind, content: a.content, subject: a.subject, sourceRefs: a.source_refs });
+      const spaceId = await writeSpace(ctx, a.space);
+      await requireOwnSpace(ctx.app, spaceId, a.source_refs ?? []);
+      const problems = await memoryProblems(ctx, { spaceId, kind: a.kind, content: a.content, subject: a.subject, sourceRefs: a.source_refs });
       if (problems.length) {
-        logRejection(ctx.app, spaceId, { tool: "remember", kind: a.kind, content: a.content }, problems, provenance(ctx));
+        await logRejection(ctx.app, spaceId, { tool: "remember", kind: a.kind, content: a.content }, problems, provenance(ctx));
         throw new HttpError(422, formatProblems(problems));
       }
       const folder = normalizeFolder(a.folder);
-      const misfiled = ctx.actor === "agent" ? folderProblems(ctx.app, spaceId, folder, a.folder_description) : [];
+      const misfiled = ctx.actor === "agent" ? await folderProblems(ctx.app, spaceId, folder, a.folder_description) : [];
       if (misfiled.length) throw new HttpError(422, `还没写入：目录有问题——\n${misfiled.map((p) => `- ${p}`).join("\n")}\n不确定放哪就不填 folder。`);
       // Whose procedural memory this is: the running spec or role, or a named profile the main
       // assistant is teaching. experience/preference written inside a spec default to it (a
@@ -72,7 +73,7 @@ export function registerMemoryTools() {
       }
       // Near neighbours first: the writer decides whether this restates, corrects or differs from
       // what is already there. Only agents are stopped; the owner writes as they like.
-      if (ctx.actor === "agent" && can(ctx.app, ctx.userId, "memories.view", spaceId)) {
+      if (ctx.actor === "agent" && await can(ctx.app, ctx.userId, "memories.view", spaceId)) {
         const { memoriesNearWrite } = await import("../passive.ts");
         const near = (await memoriesNearWrite(ctx.app, { viewer: ctx.userId, spaceId, content: a.content, subject: a.subject, agent: agentForMemory })).filter((x) => !a.distinct_from?.includes(x.id));
         if (near.length) {
@@ -88,7 +89,7 @@ export function registerMemoryTools() {
           );
         }
       }
-      const m = remember(ctx.app, {
+      const m = await remember(ctx.app, {
         spaceId,
         kind: a.kind,
         subject: a.subject,
@@ -104,9 +105,9 @@ export function registerMemoryTools() {
         // Preferences belong to the person who stated them; facts are shared knowledge of the space.
         userId: a.kind === "preference" ? ctx.userId : null,
       });
-      if (folder) ensureFolder(ctx.app, spaceId, folder, a.folder_description ?? "", ctx.actor === "user" ? "user" : "agent");
-      const others = relatedIds(ctx.app, spaceId).filter(id => canRead(ctx, id) && can(ctx.app, ctx.userId, "memories.view", id));
-      const alike = similarMemories(ctx.app, others, a.content, a.subject, 3, ctx.userId);
+      if (folder) await ensureFolder(ctx.app, spaceId, folder, a.folder_description ?? "", ctx.actor === "user" ? "user" : "agent");
+      const others = await seqFilter(await relatedIds(ctx.app, spaceId), async id => await canRead(ctx, id) && await can(ctx.app, ctx.userId, "memories.view", id));
+      const alike = await similarMemories(ctx.app, others, a.content, a.subject, 3, ctx.userId);
       const hint = alike.length
         ? `\n相关空间里有相近的记忆：${alike.map((x) => `${x.id}（${x.space_id}）「${truncate(x.content, 60)}」`).join("；")}。如果说的是同一件事且两边结论不同，以有材料依据的为准，在当前空间更正；两边都需要的约定，可以只留一处并在页面里链接。`
         : "";
@@ -127,19 +128,19 @@ export function registerMemoryTools() {
       valid_from: z.string().optional(),
       folder: z.string().optional().describe("不填沿用旧记忆的目录；要换目录时填已有目录"),
     }),
-    handler: (ctx, a) => {
-      const old = memoryFor(ctx, a.memory_id);
-      requireOwnSpace(ctx.app, old.spaceId, a.source_refs ?? []);
+    handler: async (ctx, a) => {
+      const old = await memoryFor(ctx, a.memory_id);
+      await requireOwnSpace(ctx.app, old.spaceId, a.source_refs ?? []);
       const folder = a.folder === undefined ? undefined : normalizeFolder(a.folder);
-      const misfiled = folder !== undefined && ctx.actor === "agent" ? folderProblems(ctx.app, old.spaceId, folder) : [];
+      const misfiled = folder !== undefined && ctx.actor === "agent" ? await folderProblems(ctx.app, old.spaceId, folder) : [];
       if (misfiled.length) throw new HttpError(422, `还没更正：目录有问题——\n${misfiled.map((p) => `- ${p}`).join("\n")}\n新目录先用 organize_memories 建好并写说明，或不填 folder 沿用原目录。`);
-      const problems = memoryProblems(ctx, { spaceId: old.spaceId, kind: old.kind, content: a.content, subject: old.subject, sourceRefs: a.source_refs, replacing: old.id });
+      const problems = await memoryProblems(ctx, { spaceId: old.spaceId, kind: old.kind, content: a.content, subject: old.subject, sourceRefs: a.source_refs, replacing: old.id });
       if (problems.length) {
-        logRejection(ctx.app, old.spaceId, { tool: "supersede", kind: old.kind, content: a.content }, problems, provenance(ctx));
+        await logRejection(ctx.app, old.spaceId, { tool: "supersede", kind: old.kind, content: a.content }, problems, provenance(ctx));
         throw new HttpError(422, formatProblems(problems));
       }
-      const m = supersede(ctx.app, a.memory_id, { content: a.content, asks: a.asks, sourceRefs: a.source_refs, validFrom: a.valid_from, createdBy: ctx.actor, reason: a.reason, ...provenance(ctx) });
-      if (folder !== undefined && folder !== m.folder) moveMemories(ctx.app, m.spaceId, [m.id], folder, ctx.actor === "user" ? "user" : "agent");
+      const m = await supersede(ctx.app, a.memory_id, { content: a.content, asks: a.asks, sourceRefs: a.source_refs, validFrom: a.valid_from, createdBy: ctx.actor, reason: a.reason, ...provenance(ctx) });
+      if (folder !== undefined && folder !== m.folder) await moveMemories(ctx.app, m.spaceId, [m.id], folder, ctx.actor === "user" ? "user" : "agent");
       return `已更正：${a.memory_id} → ${m.id}`;
     },
   });
@@ -167,62 +168,62 @@ export function registerMemoryTools() {
       for (const v of a.verdicts) {
         try {
           if (v.memory_id.startsWith("sw")) {
-            run(ctx.app.db, "update shadow_writes set verdict = ?, verdict_note = ? where id = ?", v.verdict === "split" ? "rewrite" : v.verdict === "unsure" ? "unclear" : v.verdict, v.reason, v.memory_id);
-            record(ctx.app, ctx.runId, v.memory_id, ({ keep: "fine", rewrite: "changed", split: "changed", retract: "withdrawn", unsure: "unsure" } as const)[v.verdict]);
+            await run(ctx.app.db, "update shadow_writes set verdict = ?, verdict_note = ? where id = ?", v.verdict === "split" ? "rewrite" : v.verdict === "unsure" ? "unclear" : v.verdict, v.reason, v.memory_id);
+            await record(ctx.app, ctx.runId, v.memory_id, ({ keep: "fine", rewrite: "changed", split: "changed", retract: "withdrawn", unsure: "unsure" } as const)[v.verdict]);
             out.push(`${v.memory_id} ${v.verdict}`);
             continue;
           }
-          const m = memoryFor(ctx, v.memory_id);
+          const m = await memoryFor(ctx, v.memory_id);
           if (m.status !== "active") {
             out.push(`${m.id} 已不是有效状态，跳过`);
             continue;
           }
-          const erased = erasedVerdict(ctx.app, m.id, v);
+          const erased = await erasedVerdict(ctx.app, m.id, v);
           if (erased) { out.push(erased); continue; }
           if (v.verdict === "split" && (v.contents ?? []).filter((c) => c.trim()).length >= 2) {
             const parts = v.contents!.map((c) => c.trim()).filter(Boolean);
-            const bad = parts.map((c) => checkMemory(ctx.app, { spaceId: m.spaceId, kind: m.kind, content: c, subject: m.subject, sourceRefs: m.sourceRefs, replacing: m.id })).find((p) => p.length);
+            const bad = (await seqMap(parts, (c) => checkMemory(ctx.app, { spaceId: m.spaceId, kind: m.kind, content: c, subject: m.subject, sourceRefs: m.sourceRefs, replacing: m.id }))).find((p) => p.length);
             if (bad) {
               out.push(`${m.id} 拆分后有一条未通过检查：${bad.map((p) => p.code).join(",")}；请换个写法或 retract`);
               continue;
             }
-            const first = supersede(ctx.app, m.id, { content: parts[0], sourceRefs: m.sourceRefs, createdBy: "agent", reason: `复核拆分：${v.reason}`, ...reviewer });
-            markReviewed(ctx.app, m.id, "rewrite", `拆成 ${parts.length} 条：${v.reason}`, reviewer);
-            markReviewed(ctx.app, first.id, "keep", "复核拆分出的一条", reviewer);
+            const first = await supersede(ctx.app, m.id, { content: parts[0], sourceRefs: m.sourceRefs, createdBy: "agent", reason: `复核拆分：${v.reason}`, ...reviewer });
+            await markReviewed(ctx.app, m.id, "rewrite", `拆成 ${parts.length} 条：${v.reason}`, reviewer);
+            await markReviewed(ctx.app, first.id, "keep", "复核拆分出的一条", reviewer);
             const ids = [first.id];
             for (const c of parts.slice(1)) {
-              const n = remember(ctx.app, { spaceId: m.spaceId, kind: m.kind, subject: m.subject, content: c, sourceRefs: m.sourceRefs, createdBy: "agent", agent: m.agent, tags: m.tags, folder: m.folder, userId: m.kind === "preference" ? ctx.userId : null, ...reviewer });
-              markReviewed(ctx.app, n.id, "keep", "复核拆分出的一条", reviewer);
+              const n = await remember(ctx.app, { spaceId: m.spaceId, kind: m.kind, subject: m.subject, content: c, sourceRefs: m.sourceRefs, createdBy: "agent", agent: m.agent, tags: m.tags, folder: m.folder, userId: m.kind === "preference" ? ctx.userId : null, ...reviewer });
+              await markReviewed(ctx.app, n.id, "keep", "复核拆分出的一条", reviewer);
               ids.push(n.id);
             }
-            record(ctx.app, ctx.runId, m.id, "changed", "");
+            await record(ctx.app, ctx.runId, m.id, "changed", "");
             out.push(`${m.id} 已拆成 ${ids.join(", ")}`);
           } else if (v.verdict === "rewrite" && v.content?.trim()) {
-            const problems = checkMemory(ctx.app, { spaceId: m.spaceId, kind: m.kind, content: v.content, subject: m.subject, sourceRefs: m.sourceRefs, replacing: m.id });
+            const problems = await checkMemory(ctx.app, { spaceId: m.spaceId, kind: m.kind, content: v.content, subject: m.subject, sourceRefs: m.sourceRefs, replacing: m.id });
             if (problems.length) {
               out.push(`${m.id} 改写未通过检查：${problems.map((p) => p.code).join(",")}；请换个写法或 retract`);
               continue;
             }
-            const n = supersede(ctx.app, m.id, { content: v.content, sourceRefs: m.sourceRefs, createdBy: "agent", reason: `复核改写：${v.reason}`, ...reviewer });
-            markReviewed(ctx.app, m.id, "rewrite", v.reason, reviewer);
+            const n = await supersede(ctx.app, m.id, { content: v.content, sourceRefs: m.sourceRefs, createdBy: "agent", reason: `复核改写：${v.reason}`, ...reviewer });
+            await markReviewed(ctx.app, m.id, "rewrite", v.reason, reviewer);
             // The rewrite is the reviewer's own text: it counts as reviewed.
-            markReviewed(ctx.app, n.id, "keep", "复核改写的新版本", reviewer);
-            record(ctx.app, ctx.runId, m.id, "changed", "");
+            await markReviewed(ctx.app, n.id, "keep", "复核改写的新版本", reviewer);
+            await record(ctx.app, ctx.runId, m.id, "changed", "");
             out.push(`${m.id} → ${n.id} 已改写`);
           } else if (v.verdict === "retract") {
-            retract(ctx.app, m.id, `复核：${v.reason}`);
-            markReviewed(ctx.app, m.id, "retract", v.reason, reviewer);
-            record(ctx.app, ctx.runId, m.id, "withdrawn");
+            await retract(ctx.app, m.id, `复核：${v.reason}`);
+            await markReviewed(ctx.app, m.id, "retract", v.reason, reviewer);
+            await record(ctx.app, ctx.runId, m.id, "withdrawn");
             out.push(`${m.id} 已撤回`);
           } else if (v.verdict === "unsure") {
-            markReviewed(ctx.app, m.id, "unclear", v.reason, reviewer);
-            record(ctx.app, ctx.runId, m.id, "unsure");
+            await markReviewed(ctx.app, m.id, "unclear", v.reason, reviewer);
+            await record(ctx.app, ctx.runId, m.id, "unsure");
             out.push(`${m.id} 拿不准，原样留着`);
           } else {
-            markReviewed(ctx.app, m.id, "keep", v.reason, reviewer);
+            await markReviewed(ctx.app, m.id, "keep", v.reason, reviewer);
             // Kept against the sources as they are now: a cited passage that had changed is the one it rests on from here.
-            refreshAnchors(ctx.app, `mem:${m.id}`);
-            record(ctx.app, ctx.runId, m.id, "fine");
+            await refreshAnchors(ctx.app, `mem:${m.id}`);
+            await record(ctx.app, ctx.runId, m.id, "fine");
             out.push(`${m.id} 保留`);
           }
         } catch (e) {
@@ -238,9 +239,9 @@ export function registerMemoryTools() {
     description: "撤回一条错误或不再需要的记忆（保留撤回记录）。",
     write: true,
     schema: z.object({ memory_id: z.string(), reason: z.string() }),
-    handler: (ctx, a) => {
-      memoryFor(ctx, a.memory_id);
-      retract(ctx.app, a.memory_id, a.reason);
+    handler: async (ctx, a) => {
+      await memoryFor(ctx, a.memory_id);
+      await retract(ctx.app, a.memory_id, a.reason);
       return `已撤回 ${a.memory_id}`;
     },
   });
@@ -249,7 +250,7 @@ export function registerMemoryTools() {
     name: "list_memory_folders",
     description: "查看一个空间的记忆目录：每个目录的路径、说明和条数，以及还没归档的条数。写记忆前用它选目录；某个目录里有哪些记忆用 recall(folder=…)。",
     schema: z.object({ space: z.string().optional() }),
-    handler: (ctx, a) => folderTreeText(ctx.app, space(ctx, a.space)),
+    handler: async (ctx, a) => folderTreeText(ctx.app, await space(ctx, a.space)),
   });
 
   def({
@@ -258,11 +259,11 @@ export function registerMemoryTools() {
       "整理一个空间的记忆目录：新建目录、改说明、把记忆放进目录、目录改名或合并、删除目录。只改记忆放在哪，不改内容（内容更正用 supersede）。一次可以提交多步，按顺序执行，每步单独报告结果。",
     write: true,
     schema: z.object({ space: z.string().optional(), actions: z.array(folderOp).min(1) }),
-    handler: (ctx, a) => {
-      const spaceId = writeSpace(ctx, a.space);
+    handler: async (ctx, a) => {
+      const spaceId = await writeSpace(ctx, a.space);
       const by = ctx.actor === "user" ? "user" : "agent";
-      const check = (path: string, description?: string) => {
-        const p = ctx.actor === "agent" ? folderProblems(ctx.app, spaceId, path, description) : [];
+      const check = async (path: string, description?: string) => {
+        const p = ctx.actor === "agent" ? await folderProblems(ctx.app, spaceId, path, description) : [];
         if (p.length) throw new HttpError(422, p.join(" "));
       };
       const out: string[] = [];
@@ -271,31 +272,31 @@ export function registerMemoryTools() {
         try {
           if (x.op === "create") {
             if (!folder) throw new HttpError(400, "要给出目录路径");
-            check(folder, x.description);
-            ensureFolder(ctx.app, spaceId, folder, x.description ?? "", by, true);
+            await check(folder, x.description);
+            await ensureFolder(ctx.app, spaceId, folder, x.description ?? "", by, true);
             out.push(`${i + 1}. 已建「${folder}」`);
           } else if (x.op === "describe") {
             if (!folder || !x.description?.trim()) throw new HttpError(400, "要给出目录和说明");
-            if (!one(ctx.app.db, "select 1 from memory_folders where space_id = ? and path = ?", spaceId, folder) && !one(ctx.app.db, "select 1 from memories where space_id = ? and folder = ?", spaceId, folder)) throw new HttpError(404, `目录不存在：${folder}`);
-            ensureFolder(ctx.app, spaceId, folder, x.description, by, true);
+            if (!await one(ctx.app.db, "select 1 from memory_folders where space_id = ? and path = ?", spaceId, folder) && !await one(ctx.app.db, "select 1 from memories where space_id = ? and folder = ?", spaceId, folder)) throw new HttpError(404, `目录不存在：${folder}`);
+            await ensureFolder(ctx.app, spaceId, folder, x.description, by, true);
             out.push(`${i + 1}. 已更新「${folder}」的说明`);
           } else if (x.op === "move") {
             if (!x.memory_ids?.length) throw new HttpError(400, "move 要给出 memory_ids");
-            if (folder) check(folder, x.description);
-            for (const id of x.memory_ids) memoryFor(ctx, id);
-            const n = moveMemories(ctx.app, spaceId, x.memory_ids, folder, by);
-            if (folder && x.description) ensureFolder(ctx.app, spaceId, folder, x.description, by);
+            if (folder) await check(folder, x.description);
+            for (const id of x.memory_ids) await memoryFor(ctx, id);
+            const n = await moveMemories(ctx.app, spaceId, x.memory_ids, folder, by);
+            if (folder && x.description) await ensureFolder(ctx.app, spaceId, folder, x.description, by);
             out.push(`${i + 1}. ${n} 条放进「${folder || "未归档"}」${n < x.memory_ids.length ? `（另 ${x.memory_ids.length - n} 条本来就在那里）` : ""}`);
           } else if (x.op === "rename") {
             const to = normalizeFolder(x.to);
             if (!folder || !to) throw new HttpError(400, "rename 要给出 folder 和 to");
-            const merging = !!one(ctx.app.db, "select 1 from memory_folders where space_id = ? and path = ?", spaceId, to);
-            if (!merging) check(to, x.description ?? (one<{ description: string }>(ctx.app.db, "select description from memory_folders where space_id = ? and path = ?", spaceId, folder)?.description || undefined));
-            const n = relocateFolder(ctx.app, spaceId, folder, to, by);
+            const merging = !!await one(ctx.app.db, "select 1 from memory_folders where space_id = ? and path = ?", spaceId, to);
+            if (!merging) await check(to, x.description ?? ((await one<{ description: string }>(ctx.app.db, "select description from memory_folders where space_id = ? and path = ?", spaceId, folder))?.description || undefined));
+            const n = await relocateFolder(ctx.app, spaceId, folder, to, by);
             out.push(`${i + 1}. 「${folder}」${merging ? "并入" : "改为"}「${to}」，涉及 ${n} 条记忆`);
           } else {
             if (!folder) throw new HttpError(400, "remove 要给出目录");
-            const n = removeFolder(ctx.app, spaceId, folder, by);
+            const n = await removeFolder(ctx.app, spaceId, folder, by);
             out.push(`${i + 1}. 已删除「${folder}」，${n} 条记忆上移一层`);
           }
         } catch (e) {
@@ -321,31 +322,31 @@ export function registerNoteReviewTool() {
     description: "复核 Agent 的材料标注：keep 保留（可在 note 改好标注），reject 撤回，unsure 留给本人；每条给出依据和理由。可以分几次交，交了的马上生效；这次没交的留到下一批。",
     write: true,
     schema: z.object({ verdicts: z.array(z.object({ note_id: z.number().int(), verdict: z.enum(["keep", "reject", "unsure"]), reason: z.string(), note: z.string().optional() })) }),
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       if (ctx.role !== "note-reviewer") throw new HttpError(403, "只有 note-reviewer 能交标注复核结果");
       const reviewer = provenance(ctx);
       const userId = beneficiaryFor(ctx);
       const by = [reviewer.agentProfile, reviewer.model].filter(Boolean).join(" · ") || "agent";
-      return a.verdicts.map((v) => {
+      return (await seqMap(a.verdicts, async (v) => {
         try {
-          const n = one<{ by: string; status: string; note: string; space_id: string; source_id: string }>(ctx.app.db,
+          const n = await one<{ by: string; status: string; note: string; space_id: string; source_id: string }>(ctx.app.db,
             "select n.by, n.status, n.note, s.space_id, n.source_id from source_notes n join sources s on s.id = n.source_id where n.id = ? and s.deleted_at is null", v.note_id);
-          if (!n || !can(ctx.app, userId, "sources.edit", { kind: "source", id: n.source_id }))
+          if (!n || !await can(ctx.app, userId, "sources.edit", { kind: "source", id: n.source_id }))
             return `${v.note_id} 不存在或不可用，跳过`;
-          inScope(ctx, n.space_id, "材料标注", "sources.edit");
+          await inScope(ctx, n.space_id, "材料标注", "sources.edit");
           if (n.by === "owner" || n.status !== "pending") return `${v.note_id} 本人标的或已不是待复核状态，跳过`;
-          run(ctx.app.db, `update source_notes set status = ?, reviewed_at = ?, reviewed_by = ?, review_note = ?,
+          await run(ctx.app.db, `update source_notes set status = ?, reviewed_at = ?, reviewed_by = ?, review_note = ?,
           note = case when ? then ? else note end where id = ?`,
             v.verdict === "keep" ? "reviewed" : v.verdict === "reject" ? "rejected" : "pending", now(), by, v.reason,
             v.verdict === "keep" && v.note !== undefined ? 1 : 0, v.note ?? "", v.note_id);
           const changed = v.verdict === "keep" && v.note !== undefined && v.note !== n.note;
-          record(ctx.app, ctx.runId, String(v.note_id), v.verdict === "reject" ? "withdrawn" : v.verdict === "unsure" ? "unsure" : changed ? "changed" : "fine", changed ? noteVersion(ctx.app, v.note_id) : undefined);
-          ctx.app.emit({ type: "changed", entity: "source", id: n.source_id, spaceId: n.space_id });
+          await record(ctx.app, ctx.runId, String(v.note_id), v.verdict === "reject" ? "withdrawn" : v.verdict === "unsure" ? "unsure" : changed ? "changed" : "fine", changed ? await noteVersion(ctx.app, v.note_id) : undefined);
+          await ctx.app.emit({ type: "changed", entity: "source", id: n.source_id, spaceId: n.space_id });
           return `${v.note_id} ${v.verdict}`;
         } catch (e) {
           return `${v.note_id} 跳过：${(e as Error).message}`;
         }
-      }).join("\n");
+      })).join("\n");
     },
   });
 }

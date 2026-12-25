@@ -1,4 +1,5 @@
 // The sections about work and knowledge: 编码交付, 流程, 研究, 知识用上了没有, 留下了什么, 发了多少次模型请求, 花了多少时间.
+import { seqFilter, seqMap } from "../../core/seq.ts";
 import { all, iterate, one } from "../../core/db.ts";
 import { accessibleSpaces } from "../../core/users.ts";
 import { json, now, truncate } from "../../core/util.ts";
@@ -31,13 +32,13 @@ import type { RecordRef, Section } from "./types.ts";
 import { aiOf, dayAdd, grouped, matchesFilters, median, metric, modelKey, ratio, refRun, refs, round, RUN_COLUMNS, UNKNOWN, usageRuns, type Ctx } from "./counting.ts";
 import { replayRefs, replayRows } from "./sections.ts";
 
-export function deliverySection(c: Ctx): Section {
+export async function deliverySection(c: Ctx): Promise<Section> {
   const s = section("delivery");
   const roots = c.runs.filter(r => r.kind === "code" && !r.root);
   if (!roots.length) return { ...s, empty: "这段时间还没有编码交办。" };
   const ids = new Set(roots.map(r => r.id));
   // Later rounds may be outside the selected period. They still belong to this start cohort.
-  const rounds = all<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs indexed by runs_insights where created_at >= ? and kind = 'code' and ${c.runFilter.sql}`, c.f.start, ...c.runFilter.params).filter(r => ids.has(r.root ?? r.id));
+  const rounds = (await all<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs indexed by runs_insights where created_at >= ? and kind = 'code' and ${c.runFilter.sql}`, c.f.start, ...c.runFilter.params)).filter(r => ids.has(r.root ?? r.id));
   const rootRounds = new Map<string, RunRow[]>();
   for (const r of rounds) { const root = r.root ?? r.id; const rows = rootRounds.get(root) ?? []; rows.push(r); rootRounds.set(root, rows); }
   const byRoot = (r: RunRow) => rootRounds.get(r.id) ?? [];
@@ -51,12 +52,12 @@ export function deliverySection(c: Ctx): Section {
 }
 type FlowRow = { item_id: string; flow_id: string; definition: string; started_at: string; ended_at: string | null; title: string; space_id: string; user_id: string };
 const hours = (minutes: number) => round(minutes / 60);
-export function flowsSection(c: Ctx): Section {
+export async function flowsSection(c: Ctx): Promise<Section> {
   const s = section("flows");
-  const allowed = accessibleSpaces(c.app, c.viewer);
+  const allowed = await accessibleSpaces(c.app, c.viewer);
   // One row per item that runs a flow (a handful to a few hundred), each stage log read through its item index.
-  const flows = all<FlowRow>(c.app.db, `select f.item_id,f.flow_id,f.definition,f.started_at,f.ended_at,i.title,i.space_id,i.user_id from item_flows f join items i on i.id=f.item_id
-    where i.visibility <> 'private' and f.started_at < ? and (f.ended_at is null or f.ended_at >= ?)`, c.f.end, c.f.start)
+  const flows = (await all<FlowRow>(c.app.db, `select f.item_id,f.flow_id,f.definition,f.started_at,f.ended_at,i.title,i.space_id,i.user_id from item_flows f join items i on i.id=f.item_id
+    where i.visibility <> 'private' and f.started_at < ? and (f.ended_at is null or f.ended_at >= ?)`, c.f.end, c.f.start))
     .filter(f => (!c.f.space || f.space_id === c.f.space) && (allowed === null || allowed.includes(f.space_id)) && (c.owner || f.user_id === c.viewer));
   if (!flows.length) return { ...s, empty: "这段时间没有走流程的事项。" };
   if (runFiltered(c.f)) {
@@ -72,7 +73,7 @@ export function flowsSection(c: Ctx): Section {
     const stages = def.stages ?? [];
     const g = byFlow.get(f.flow_id) ?? { name: def.name ?? f.flow_id, stages: [] as { id: string; name: string }[], items: [] as FlowRow[], touched: new Map<string, Touch[]>() };
     for (const d of stages) if (!g.stages.some(x => x.id === d.id)) g.stages.push({ id: d.id, name: d.name });
-    const log = flowLog(c.app, f.item_id, f.started_at);
+    const log = await flowLog(c.app, f.item_id, f.started_at);
     const end = f.ended_at && f.ended_at < until ? f.ended_at : until;
     // Minutes: every row, clipped to the period. Counts: only what happened in the period.
     const spans = reviewStages({ stages, log, from: c.f.start, until: end });
@@ -91,11 +92,11 @@ export function flowsSection(c: Ctx): Section {
   }
   const items = [...byFlow.values()].flatMap(g => g.items);
   if (!items.length) return { ...s, empty: "这段时间没有走流程的事项。" };
-  const reviews = all<{ item_id: string; how: string; ended_at: string; flow_id: string }>(c.app.db, "select r.item_id,r.how,r.ended_at,r.flow_id from item_flow_reviews r where r.ended_at >= ? and r.ended_at < ?", c.f.start, c.f.end);
+  const reviews = await all<{ item_id: string; how: string; ended_at: string; flow_id: string }>(c.app.db, "select r.item_id,r.how,r.ended_at,r.flow_id from item_flow_reviews r where r.ended_at >= ? and r.ended_at < ?", c.f.start, c.f.end);
   const titles = new Map(flows.map(f => [f.item_id, f]));
-  const ended = (how: string[]) => reviews.filter(r => how.includes(r.how) && (titles.has(r.item_id) || readableItem(c, r.item_id)));
+  const ended = (how: string[]) => seqFilter(reviews, async r => how.includes(r.how) && (titles.has(r.item_id) || await readableItem(c, r.item_id)));
   const endedRef = (r: { item_id: string; how: string; ended_at: string }) => ({ id: r.item_id, label: `${titles.get(r.item_id)?.title ?? r.item_id} · ${({ completed: "走完了", stopped: "本人停止", closed: "事项关闭时结束" } as Record<string, string>)[r.how] ?? r.how}`, at: r.ended_at, link: `#/items/${r.item_id}` });
-  const done = ended(["completed"]), cut = ended(["stopped", "closed"]);
+  const done = await ended(["completed"]), cut = await ended(["stopped", "closed"]);
   const allTouches = [...byFlow.values()].flatMap(g => [...g.touched.values()].flat());
   s.metrics.push(metric(c, "flows:items", "走流程的事项", items.length, items.map(f => itemRef(f, f.ended_at ? "已结束" : "进行中"))),
     metric(c, "flows:completed", "走完的", done.length, done.map(endedRef)),
@@ -123,16 +124,16 @@ export function flowsSection(c: Ctx): Section {
   s.notes.push("每段的平均只算这段时间里在这一段上花过时间或返工过的事项。“等你”是“在做”和“卡住”里等你的部分，加上关卡等你点头的时间，所以三列加起来会比实际多。返工只算你重开和说“还不行”的次数，上游重开带来的复核和换模型重做不算。事项重新开始过流程的，只算最近那一次；走完、停下按流程结束时存下的回顾数。");
   return s;
 }
-function readableItem(c: Ctx, itemId: string) {
-  const i = one<{ space_id: string; user_id: string }>(c.app.db, "select space_id,user_id from items where id=?", itemId);
-  const allowed = accessibleSpaces(c.app, c.viewer);
+async function readableItem(c: Ctx, itemId: string) {
+  const i = await one<{ space_id: string; user_id: string }>(c.app.db, "select space_id,user_id from items where id=?", itemId);
+  const allowed = await accessibleSpaces(c.app, c.viewer);
   return !!i && (!c.f.space || i.space_id === c.f.space) && (allowed === null || allowed.includes(i.space_id)) && (c.owner || i.user_id === c.viewer);
 }
-export function studySection(c: Ctx): Section {
+export async function studySection(c: Ctx): Promise<Section> {
   const s = section("study");
-  const allowed = accessibleSpaces(c.app, c.viewer);
+  const allowed = await accessibleSpaces(c.app, c.viewer);
   // Only items that have a ledger: a handful, found through the directions' item index.
-  const items = all<{ id: string; title: string; space_id: string }>(c.app.db, "select id,title,space_id from items where visibility <> 'private' and id in (select distinct item_id from study_directions)")
+  const items = (await all<{ id: string; title: string; space_id: string }>(c.app.db, "select id,title,space_id from items where visibility <> 'private' and id in (select distinct item_id from study_directions)"))
     .filter(i => (!c.f.space || i.space_id === c.f.space) && (allowed === null || allowed.includes(i.space_id)));
   const specific = runFiltered(c.f);
   const titles = new Map(items.map(i => [i.id, i.title]));
@@ -141,17 +142,17 @@ export function studySection(c: Ctx): Section {
   const itemRef = (r: { id: string; item_id: string }, label: string, at: string): RecordRef => ({ id: r.id, label, at, link: `#/items/${r.item_id}` });
   // Per readable study item, so all three ledger queries use their item indexes.
   for (const i of items) {
-    const ts = all<Trial>(c.app.db, "select * from study_trials where item_id=? and result is not null and updated_at>=? and updated_at<?", i.id, c.f.start, c.f.end);
+    const ts = await all<Trial>(c.app.db, "select * from study_trials where item_id=? and result is not null and updated_at>=? and updated_at<?", i.id, c.f.start, c.f.end);
     for (const t of ts) {
-      const r = t.run_id ? one<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs where id=? and ${c.runFilter.sql}`, t.run_id, ...c.runFilter.params) : undefined;
+      const r = t.run_id ? await one<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs where id=? and ${c.runFilter.sql}`, t.run_id, ...c.runFilter.params) : undefined;
       if (specific && (!r || !matchesFilters(c.f, r))) continue;
       trialRows.push(t);
       trialRefs.set(t.id, r ? { ...refRun(r), label: `${i.title} · ${t.object} × ${t.check} · ${t.result}`, at: t.updated_at }
         : itemRef(t, `${i.title} · ${t.object} × ${t.check} · ${t.result}`, t.updated_at));
     }
     if (!specific) {
-      findingRows.push(...all<Finding>(c.app.db, "select * from study_findings where item_id=? and created_at>=? and created_at<?", i.id, c.f.start, c.f.end));
-      directionRows.push(...all<Direction>(c.app.db, "select * from study_directions where item_id=? and state in ('done','dropped') and updated_at>=? and updated_at<?", i.id, c.f.start, c.f.end));
+      findingRows.push(...await all<Finding>(c.app.db, "select * from study_findings where item_id=? and created_at>=? and created_at<?", i.id, c.f.start, c.f.end));
+      directionRows.push(...await all<Direction>(c.app.db, "select * from study_directions where item_id=? and state in ('done','dropped') and updated_at>=? and updated_at<?", i.id, c.f.start, c.f.end));
     }
   }
   if (!trialRows.length) return { ...s, empty: "这段时间没有已交结果的试验。" };
@@ -172,7 +173,7 @@ export function studySection(c: Ctx): Section {
       s.metrics.push(metric(c, `study:findings:${key}`, label, xs.length, fr(xs)));
     }
     // A handful of findings per item: each one's change and reruns are read through their own indexes.
-    const fixes = findingRows.filter(f => f.work_id).map(f => ({ f, verified: fixVerified(c.app, f).verified }));
+    const fixes = await seqMap(findingRows.filter(f => f.work_id), async f => ({ f, verified: (await fixVerified(c.app, f)).verified }));
     for (const [key, label, keep] of [["fixed", "有改动的", () => true], ["passed", "改后重跑通过的", (v: string | null) => v === "passed"], ["failed", "改后重跑仍然失败的", (v: string | null) => v === "failed"]] as const) {
       const xs = fixes.filter(x => keep(x.verified)).map(x => x.f);
       s.metrics.push(metric(c, `study:findings:${key}`, label, xs.length, fr(xs)));
@@ -184,11 +185,11 @@ export function studySection(c: Ctx): Section {
       s.metrics.push(metric(c, `study:directions:${key}`, label, xs.length, dr(xs)));
     }
   } else s.notes.push("发现和方向没有运行归属，按人、模型、场景、会话等筛选时不显示。试验按其结果运行匹配这些条件。");
-  const rs = c.runs.filter(r => r.kind === "study-trial" && titles.has(one<{ item: string }>(c.app.db, "select json_extract(input,'$.itemId') item from runs where id=?", r.id)?.item ?? ""));
+  const rs = await seqFilter(c.runs, async r => r.kind === "study-trial" && titles.has((await one<{ item: string }>(c.app.db, "select json_extract(input,'$.itemId') item from runs where id=?", r.id))?.item ?? ""));
   // Sort labels, never counts: model use is a ledger, not a ranking.
   for (const model of [...new Set(rs.map(r => aiOf(r).model ?? UNKNOWN))].sort()) {
     const xs = rs.filter(r => (aiOf(r).model ?? UNKNOWN) === model);
-    const name = model === UNKNOWN ? model : c.names.model(model);
+    const name = model === UNKNOWN ? model : await c.names.model(model);
     s.metrics.push(metric(c, `study:model:${model}`, `试验运行 · ${name}`, xs.length, refs(xs), undefined, undefined, { table: "试验运行按模型", row: name, col: "次数" }));
   }
   s.notes.push("试验按交结果的更新时间、新发现按建立时间、结束方向按更新时间计；认可、不算及未判定是这些新发现的当前状态，未判定含“以后再说”，duplicate 只计新发现总数。有改动是指这些新发现现在挂着一次编码交办；改后重跑通过 / 仍然失败按改动之后重跑的试验算，没重跑完的两边都不计。运行按创建时间，含重试与升档；运行未保留档位名，按 AI 字段的模型计数。");
@@ -198,15 +199,15 @@ export function studySection(c: Ctx): Section {
  * `params.kind`: one kind of knowledge only (页面 / 记忆 / 口径条目): its funnel, and the pages' reads or
  * the memories' recalls; the repository conventions and the skills tried in replays belong to none of them.
  */
-export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): Section {
+export async function knowledgeSection(c: Ctx, params: Record<string, string> = {}): Promise<Section> {
   const s = section("knowledge");
   const only = params.kind && params.kind !== "all" ? params.kind : null;
   const shows = (kind: string | null) => !only || only === kind;
-  const scope = accessibleSpaces(c.app, c.viewer);
+  const scope = await accessibleSpaces(c.app, c.viewer);
   const visible = (space: string) => (!c.f.space || space === c.f.space) && (scope === null || scope.includes(space));
   const specific = runFiltered(c.f);
-  const recalls = all<{ id: number; at: string; run_id: string | null; purpose: string; via: string; used: number; helped: number }>(c.app.db,
-    "select id, at, run_id, purpose, via, used, helped from memory_recalls where at >= ? and at < ?", c.f.start, c.f.end).filter(r => r.run_id && c.ids.has(r.run_id));
+  const recalls = (await all<{ id: number; at: string; run_id: string | null; purpose: string; via: string; used: number; helped: number }>(c.app.db,
+    "select id, at, run_id, purpose, via, used, helped from memory_recalls where at >= ? and at < ?", c.f.start, c.f.end)).filter(r => r.run_id && c.ids.has(r.run_id));
   const answers = recalls.filter(r => r.purpose === "answer");
   const showHelpedMemories = shows("memory") && answers.some(r => r.helped);
   const helpedPages: RecordRef[] = [];
@@ -215,7 +216,7 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
       const labels = new Map(contextDeclarations().flatMap(({ declaration }) =>
         declaration.read.injections.map(i => [i.id, i.label ?? declaration.label] as const)));
       const results = new Map<string, { win: number; tie: number; loss: number; paired: number; saved: number }>();
-      for (const row of all<{ variant: string; cost: string; verdict: "win" | "tie" | "loss" }>(c.app.db,
+      for (const row of await all<{ variant: string; cost: string; verdict: "win" | "tie" | "loss" }>(c.app.db,
         "select variant, cost, verdict from replays where axis = 'I1' and verdict in ('win','tie','loss') and at >= ? and at < ? order by at", c.f.start, c.f.end)) {
         const { injection } = JSON.parse(row.variant);
         const { inputSaved } = JSON.parse(row.cost);
@@ -240,8 +241,8 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
           if (r.paired) s.notes.push(`${names[i]} 有 ${r.paired} 次可比，关掉后合计${r.saved < 0 ? "多" : "少"}用 ${Math.abs(r.saved)} 个输入 token。`);
         });
       }
-      const carried = injectionObservability(c.app, c.f.from, c.f.to).slice(0, 12);
-      const uses = injectionUses(c.app, c.f.from, c.f.to);
+      const carried = (await injectionObservability(c.app, c.f.from, c.f.to)).slice(0, 12);
+      const uses = await injectionUses(c.app, c.f.from, c.f.to);
       // Several injections of one kind share its name: tell them apart by id.
       const named = carried.map(row => labels.get(row.injection) ?? row.injection);
       const shown = carried.map((row, i) => named.indexOf(named[i]) !== named.lastIndexOf(named[i]) ? `${named[i]}（${row.injection}）` : named[i]);
@@ -255,16 +256,16 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
         s.notes.push(`自动带上的，按跑完的运行数：同一次运行里打开、引用、调用过，或回扫标了帮上忙，算用上。近况、焦点这类整段的只由回扫说，它没说的不计入。带了但还没有结论的写“还没记”。${showHelpedMemories ? "记忆另按来路统计被引用和回扫标为帮上了的次数。" : ""}`);
       }
     }
-    const pages = all<{ space_id: string; slug: string }>(c.app.db, "select space_id, slug from pages where visibility <> 'private'").filter(p => visible(p.space_id));
-    const reads = all<{ space_id: string; slug: string; day: string; n: number }>(c.app.db, "select space_id, slug, day, n from page_reads where day >= ? and day <= ?", c.f.from, c.f.to).filter(p => visible(p.space_id));
+    const pages = (await all<{ space_id: string; slug: string }>(c.app.db, "select space_id, slug from pages where visibility <> 'private'")).filter(p => visible(p.space_id));
+    const reads = (await all<{ space_id: string; slug: string; day: string; n: number }>(c.app.db, "select space_id, slug, day, n from page_reads where day >= ? and day <= ?", c.f.from, c.f.to)).filter(p => visible(p.space_id));
     const readKeys = new Set(reads.map(p => `${p.space_id}/${p.slug}`));
     const pr = pages.map(p => ({ id: `${p.space_id}/${p.slug}`, at: "", label: `${p.space_id}/${p.slug}`, link: `#/wiki/${encodeURIComponent(p.space_id)}/${p.slug.split("/").map(encodeURIComponent).join("/")}`, value: readKeys.has(`${p.space_id}/${p.slug}`) ? 1 : 0 }));
     const readPages = pr.filter(p => p.value === 1);
     if ((pages.length || reads.length) && shows("page")) {
-      const helps = new Map(all<{ id: string; n: number }>(c.app.db,
+      const helps = new Map((await all<{ id: string; n: number }>(c.app.db,
         `select p.id, sum(h.n) n from page_helps h join pages p on p.space_id = h.space_id and p.slug = h.slug
-         where h.day >= ? and h.day <= ? and p.created_at < ? group by p.id`, c.f.from, c.f.to, c.f.end).map(p => [p.id, p.n]));
-      const showsByPage = unopenedWikiPages(c.app);
+         where h.day >= ? and h.day <= ? and p.created_at < ? group by p.id`, c.f.from, c.f.to, c.f.end)).map(p => [p.id, p.n]));
+      const showsByPage = await unopenedWikiPages(c.app);
       const unopenedPages: RecordRef[] = [];
       for (const p of pr) {
         if (helps.has(p.id)) helpedPages.push({ ...p, value: helps.get(p.id) });
@@ -278,13 +279,13 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
       s.charts.push({ title: "页面被读的情况", kind: "hbar", labels: ["现存页面", "期间读过"], series: [{ name: "页面", values: [pages.length, readPages.length] }], points: [s.metrics[0], point] });
     }
     if (scope === null && !c.f.space && shows("memory")) {
-      const memories = idleReport(c.app);
+      const memories = await idleReport(c.app);
       if (!memories) s.notes.push("一直没用上的记忆这次没数出来，请过几分钟再看。");
       else if (memories.length) s.metrics.push(metric(c, "knowledge:idleMemories", "因为带了没用上而不再自动带的记忆", memories.length,
         memories.map(m => ({ id: m.id, at: "", label: truncate(m.subject ? `${m.subject} · ${m.content}` : m.content, 100), link: "#/memory", value: m.shown })),
         "条", `明细列出每条记忆最近 ${IDLE_MEMORY_DAYS} 天自动带上的次数。`));
     }
-    const lessons = all<{ id: string; space_id: string; hits: number; last_hit_at: string | null }>(c.app.db, "select id, space_id, hits, last_hit_at from repo_lessons").filter(p => visible(p.space_id));
+    const lessons = (await all<{ id: string; space_id: string; hits: number; last_hit_at: string | null }>(c.app.db, "select id, space_id, hits, last_hit_at from repo_lessons")).filter(p => visible(p.space_id));
     if (lessons.length && shows(null)) s.metrics.push(metric(c, "knowledge:lessons", "仓库约定命中（累计）", lessons.reduce((n, p) => n + p.hits, 0), lessons.map(p => ({ id: p.id, at: p.last_hit_at ?? "", label: `仓库约定 · ${p.space_id}`, link: `#/settings?tab=spaces&space=${encodeURIComponent(p.space_id)}`, value: p.hits })), undefined, "累计值，没有逐次命中时间；不受期间限制，不做上一段对比。"));
   } else s.notes.push("页面的阅读和仓库约定的命中没有记下是谁、哪一件事，所以按人、场景等筛选时不显示。");
   for (const [purpose, label] of shows("memory") ? [["answer", "回答与办事"], ["upkeep", "后台整理"]] : []) {
@@ -293,7 +294,7 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
     if (recalls.length) s.metrics.push(metric(c, `knowledge:recall:${purpose}`, `${label}召回`, xs.length, rr), metric(c, `knowledge:hit:${purpose}`, `${label}引用率`, ratio(xs.filter(r => r.used).length, xs.length), rr, "%", "召回以后被用上的 ÷ 这类召回。不是检索质量的评测。"));
   }
   if (!specific) {
-    const funnel = searchFunnel(c.app, { from: c.f.start, to: c.f.end, spaces: c.f.space ? [c.f.space].filter(visible) : scope, ...(c.owner ? {} : { userId: c.viewer }) });
+    const funnel = await searchFunnel(c.app, { from: c.f.start, to: c.f.end, spaces: c.f.space ? [c.f.space].filter(visible) : scope, ...(c.owner ? {} : { userId: c.viewer }) });
     for (const [kind, label] of [["page", "页面"], ["memory", "记忆"], ["definition", "口径条目"]] as const) {
       const values = funnel.byKind[kind];
       if (!values.total || (only && only !== kind)) continue;
@@ -308,11 +309,11 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
       s.charts.push({ title: `${label}检索漏斗`, kind: "hbar", labels, series: [{ name: label, values: points.map(p => p.value!) }], points });
     }
     if (!c.f.space) {
-      const misses = searchMissSummary(c.app, { from: c.f.start, to: c.f.end, ...(c.owner ? {} : { userId: c.viewer }) });
+      const misses = await searchMissSummary(c.app, { from: c.f.start, to: c.f.end, ...(c.owner ? {} : { userId: c.viewer }) });
       if (misses.searches) s.metrics.push(metric(c, "knowledge:searches", "回答类检索", misses.searches, []), metric(c, "knowledge:unopened", "检索后什么都没打开", misses.unopened, []), metric(c, "knowledge:unopenedRate", "检索后什么都没打开的占比", misses.unopenedRate === null ? null : round(misses.unopenedRate * 100), [], "%"), metric(c, "knowledge:unopenedRuns", "整轮什么都没打开", misses.unopenedRuns, []));
     }
   }
-  const replays = shows(null) ? replayRows(c).filter(r => r.skill) : [];
+  const replays = shows(null) ? (await replayRows(c)).filter(r => r.skill) : [];
   for (const name of new Set(replays.map(r => r.skill!))) for (const [v, label] of [["all", "尝试"], ["win", "胜"], ["tie", "平"], ["loss", "负"]]) {
     const rs = replays.filter(r => r.skill === name && (v === "all" || r.verdict === v));
     s.metrics.push(metric(c, `knowledge:skill:${name}:${v}`, `技能 ${name} · ${label}`, rs.length, replayRefs(rs), undefined, undefined, { table: "复盘里试用的技能", row: name, col: label }));
@@ -342,8 +343,8 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
 const WRITE_ORIGINS = { asked: "有人问过", guess: "推测会用到" };
 
 /** 各来源写的页面有没有人用，和新页面的名额：每天凌晨算好存下（context/wiki/distill/page-sources.ts），这里只读。 */
-function pageSourceTable(c: Ctx, s: Section) {
-  s.pageSources = pageSources(c.app);
+async function pageSourceTable(c: Ctx, s: Section) {
+  s.pageSources = await pageSources(c.app);
   const shown = (s.pageSources?.sources ?? []).filter(p => p.pages >= 5);
   if (!shown.length) return;
   s.charts.push({ title: "写成 30 天后，各类生产者的页面被搜到、被打开的比例", kind: "hbar", unit: "%", tabled: true,
@@ -360,7 +361,7 @@ function pageSourceTable(c: Ctx, s: Section) {
  * earlier writes sent back after a correction and whether the review changed them; how often what was
  * written was used afterwards; how far the backfill of earlier tasks got.
  */
-export function distillSection(c: Ctx): Section {
+export async function distillSection(c: Ctx): Promise<Section> {
   const s = section("distill");
   // Only this section needs ingest output. Keep the daily run query on its covering index.
   const batches = c.runs.filter(r => r.kind === "ingest" && r.status === "done");
@@ -368,7 +369,7 @@ export function distillSection(c: Ctx): Section {
     const rows = iterate<{ id: string; output: string }>(c.app.db,
       "select id, output from runs where kind = 'ingest' and status = 'done' and created_at >= ? and created_at < ?", c.f.start, c.f.end);
     const outcomes = new Map<string, string>();
-    for (const { id, output } of rows) if (c.ids.has(id)) outcomes.set(id, JSON.parse(output).ingestOutcome);
+    for await (const { id, output } of rows) if (c.ids.has(id)) outcomes.set(id, JSON.parse(output).ingestOutcome);
     for (const [key, label] of [["skipped", "精读前预判为不用读的批次"], ["merged", "合并等待后一次读完的批次"]] as const) {
       const rs = batches.filter(r => outcomes.get(r.id) === key);
       if (rs.length) s.metrics.push(metric(c, `distill:ingest:${key}`, label, rs.length, refs(rs), "批", "按精读批次排队的时间统计。"));
@@ -379,14 +380,14 @@ export function distillSection(c: Ctx): Section {
     if (!s.metrics.length) s.empty = "提名不按人、场景、模型记，这些筛选下不显示。";
     return s;
   }
-  const scope = accessibleSpaces(c.app, c.viewer);
+  const scope = await accessibleSpaces(c.app, c.viewer);
   const spaces = c.f.space ? [c.f.space] : scope;
-  const st = distillStats(c.app, { from: c.f.start, to: c.f.end, spaces });
+  const st = await distillStats(c.app, { from: c.f.start, to: c.f.end, spaces });
   const pageLink = (id: string) => `#/wiki/${id.split("/").map(encodeURIComponent).join("/")}`;
-  const waiting = waitingForUse(c.app, spaces);
+  const waiting = await waitingForUse(c.app, spaces);
   if (waiting.length) s.metrics.push(metric(c, "distill:waitingForUse", "材料变了、等用到再改的页", waiting.length,
     waiting.map(p => ({ id: p.id, label: p.title, at: p.at, link: pageLink(p.id) })), "页", "按当前状态统计。明细列出引用材料变化的时间。"));
-  const writes = all<{ space_id: string; slug: string; at: string; run_id: string; input: string }>(c.app.db,
+  const writes = await all<{ space_id: string; slug: string; at: string; run_id: string; input: string }>(c.app.db,
     `select w.space_id, w.slug, w.at, w.run_id, r.input from page_writes w join runs r on r.id = w.run_id and r.space_id = w.space_id
      where r.kind = 'wiki-lint' and w.at >= ? and w.at < ? order by w.at`, c.f.start, c.f.end);
   const rewritten = new Map<string, RecordRef>();
@@ -405,7 +406,7 @@ export function distillSection(c: Ctx): Section {
     const link = out.startsWith("page:") ? `#/wiki/${out.slice(5).split("/").map(encodeURIComponent).join("/")}` : out.startsWith("mem:") ? (n.batch_run ? `#/runs/${n.batch_run}` : "#/memory") : out.startsWith("src:") ? `#/sources/${encodeURIComponent(out.slice(4))}` : out.startsWith("skill:") ? `#/agents?tab=skills&name=${encodeURIComponent(out.slice(6))}` : n.write_run ? `#/runs/${n.write_run}` : n.batch_run ? `#/runs/${n.batch_run}` : "#/insights";
     return { id: n.id, at: n.created_at, label: `${KIND_LABELS[n.kind] ?? n.kind} · ${STATUS[n.status] ?? n.status}${st.waits.has(n.id) ? `（${st.waits.get(n.id)}）` : ""} · ${truncate(n.conclusion, 60)}`, link };
   };
-  const unsettled = unsettledDefinitions(c.app, spaces);
+  const unsettled = await unsettledDefinitions(c.app, spaces);
   if (unsettled.length) s.metrics.push(metric(c, "distill:unsettled", "写着待确认的口径条目", unsettled.length,
     unsettled.map(d => ({ id: d.id, label: d.title, at: d.updated_at, link: `#/sources/${encodeURIComponent(d.id)}` })), "份", "按当前状态统计。已经能搜到，两边的说法都写着；有新依据时助手会接着改，不用你确认。"));
   if (st.rows.length) {
@@ -419,9 +420,9 @@ export function distillSection(c: Ctx): Section {
       const held = xs.filter((n) => st.waits.has(n.id)).length;
       s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref), undefined, held ? `其中 ${held} 条要写成页面的，在等这个空间的收录提纲或样张定下来，明细里写了在等什么。` : undefined));
     }
-    const records = st.used.map(u => {
+    const records = await seqMap(st.used, async u => {
       const item = ref(u.n);
-      const origin = c.canReadAllRuns && !c.f.space && u.r.startsWith("mem:") ? memoryOrigin(c.app, u.r.slice(4)) : null;
+      const origin = c.canReadAllRuns && !c.f.space && u.r.startsWith("mem:") ? await memoryOrigin(c.app, u.r.slice(4)) : null;
       if (origin) item.label += ` · ${WRITE_ORIGINS[origin]}`;
       return { ...item, value: u.uses };
     });
@@ -437,11 +438,11 @@ export function distillSection(c: Ctx): Section {
   }
   const wiki = findProposalKind("wiki.promote");
   if (wiki) {
-    const proposals = all<ProposalRow>(c.app.db,
+    const proposals = await seqFilter((await all<ProposalRow>(c.app.db,
       `select * from proposals where kind = ? and created_at >= ? and created_at < ?
-       and state in ('pending','applied','rejected') order by created_at desc, id`, wiki.id, c.f.start, c.f.end)
-      .map(proposalFromRow).filter(p => isWikiMerge(p.change) && p.from.level !== "library" && (!c.f.space || c.f.space === p.from.spaceId)
-        && (!scope || scope.includes(p.from.spaceId)) && proposalVisible(c.app, c.viewer, p));
+       and state in ('pending','applied','rejected') order by created_at desc, id`, wiki.id, c.f.start, c.f.end))
+      .map(proposalFromRow), async p => isWikiMerge(p.change) && p.from.level !== "library" && (!c.f.space || c.f.space === p.from.spaceId)
+        && (!scope || scope.includes(p.from.spaceId)) && await proposalVisible(c.app, c.viewer, p));
     const table = "提议合并的重复页";
     if (proposals.length) for (const [state, col] of [["pending", "待决定"], ["applied", "已并"], ["rejected", "否了"]] as const) {
       const records = proposals.filter(p => p.state === state).map(p => ({
@@ -451,13 +452,13 @@ export function distillSection(c: Ctx): Section {
     }
   }
   // Page writes the host turned back (wiki/checks.ts), by the role and model that submitted them.
-  const refused = all<{ role: string; model: string | null; space_id: string; n: number }>(c.app.db,
-    "select kind as role, model, space_id, count(*) as n from memory_rejections where tool = 'write_page' and at >= ? and at < ? group by kind, model, space_id", c.f.start, c.f.end)
+  const refused = (await all<{ role: string; model: string | null; space_id: string; n: number }>(c.app.db,
+    "select kind as role, model, space_id, count(*) as n from memory_rejections where tool = 'write_page' and at >= ? and at < ? group by kind, model, space_id", c.f.start, c.f.end))
     .filter(r => !spaces || spaces.includes(r.space_id));
   if (refused.length) {
     const by = new Map<string, number>();
     for (const r of refused) {
-      const who = `${r.role} · ${c.names.model(modelKey(r.model))}`;
+      const who = `${r.role} · ${await c.names.model(modelKey(r.model))}`;
       by.set(who, (by.get(who) ?? 0) + r.n);
     }
     const top = [...by].sort((a, b) => b[1] - a[1]).slice(0, 12);
@@ -465,29 +466,29 @@ export function distillSection(c: Ctx): Section {
     s.charts.push({ title: "被退回的页面写入，按角色和模型", kind: "hbar", unit: "次", labels: top.map(([who]) => who), series: [{ name: "退回", values: top.map(([, n]) => n) }] });
   }
   if (st.backfill.started && st.backfill.all) s.metrics.push(metric(c, "distill:backfill", "以前回扫过的件看过的占比", ratio(st.backfill.done, st.backfill.all), [], "%", `共 ${st.backfill.all} 件，看过 ${st.backfill.done} 件；回扫没有新回答要扫时，每天在回扫的时段里补看几批，最新的先。不受期间限制。`));
-  if (c.canReadAllRuns && !c.f.space) pageSourceTable(c, s);
+  if (c.canReadAllRuns && !c.f.space) await pageSourceTable(c, s);
   if (!s.metrics.length && !s.pageSources?.sources.length) s.empty = "这段时间还没有提名。回扫判完一件、事项收尾时，值得留下的会在这里出现。";
   s.notes.push("按提名时间计。结果是提名现在的状态。“写成后被用上”只算写成以后的使用。");
   return s;
 }
 
-export function sendsSection(c: Ctx): Section {
+export async function sendsSection(c: Ctx): Promise<Section> {
   const s = section("sends");
   const judgments: Section["metrics"] = [];
   let precheck = 0, gap = 0;
-  for (const { output } of iterate<{ output: string }>(c.app.db,
+  for await (const { output } of iterate<{ output: string }>(c.app.db,
     "select output from runs where kind='heartbeat' and status='done' and created_at>=? and created_at<?", c.f.start, c.f.end)) {
     const { heartbeatDefer } = json<{ heartbeatDefer?: string }>(output, {});
     if (heartbeatDefer === "precheck") precheck++;
     if (heartbeatDefer === "gap") gap++;
   }
-  const { wasted } = one<{ wasted: number }>(c.app.db,
+  const { wasted } = (await one<{ wasted: number }>(c.app.db,
     "select count(*) wasted from decisions where adopted=1 and scene='heartbeat' and taken=? and label='unneeded' and at>=? and at<?",
-    DECISION_SCENES.heartbeat.cautious, c.f.start, c.f.end)!;
+    DECISION_SCENES.heartbeat.cautious, c.f.start, c.f.end))!;
   if (precheck) judgments.push(metric(c, "sends:heartbeat:precheck", "判断后直接跳过的轮次", precheck, [], "轮"));
   if (gap) judgments.push(metric(c, "sends:heartbeat:gap", "因为间隔没到而推后的轮次", gap, [], "轮"));
   if (wasted) judgments.push(metric(c, "sends:heartbeat:wasted", "起了 Agent 但没有要说的轮次", wasted, [], "轮"));
-  for (const m of decisionModelStats(c.app, c.f.start, c.f.end, true)) {
+  for (const m of await decisionModelStats(c.app, c.f.start, c.f.end, true)) {
     const row = `${m.task}${m.questionId ? ` · ${m.questionId}` : ""} · ${m.model}${m.shadow ? "（影子）" : ""}`;
     for (const [key, col] of [["answers", "回答"], ["agreement", "与采用结论一致"], ["misses", "漏看"], ["wasted", "多看"]] as const) {
       if (m[key]) judgments.push(metric(c, `sends:decision:${m.task}${m.questionId ? `:${m.questionId}` : ""}:${m.model}:${m.shadow ? "shadow" : "vote"}:${key}`,
@@ -495,7 +496,7 @@ export function sendsSection(c: Ctx): Section {
     }
   }
 
-  const rows = modelSendRows(c.app, c.f.from, c.f.to);
+  const rows = await modelSendRows(c.app, c.f.from, c.f.to);
   if (!rows.length) return judgments.length ? { ...s, metrics: judgments } : { ...s, empty: "这段时间还没有记录。" };
 
   const days = Array.from({ length: c.f.days }, (_, i) => dayAdd(c.f.from, i));
@@ -556,7 +557,7 @@ export function sendsSection(c: Ctx): Section {
     { name: "失败", values: ranked.map(([, t]) => t.failed) },
   ] });
   const top = [...models.values()].sort((a, b) => b.sends - a.sends).slice(0, 12);
-  s.charts.push({ title: "按模型", kind: "hbar", unit: "次", labels: top.map(m => `${m.provider} · ${c.names.model(m.model)}`),
+  s.charts.push({ title: "按模型", kind: "hbar", unit: "次", labels: await seqMap(top, async m => `${m.provider} · ${await c.names.model(m.model)}`),
     series: [{ name: "发出的请求", values: top.map(m => m.sends) }] });
   const byLane = Object.values(lanes);
   s.charts.push({ title: "按通道", kind: "hbar", unit: "次", labels: byLane.map(l => l.label),

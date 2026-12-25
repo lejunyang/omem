@@ -13,14 +13,14 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
 
 it("本人登记、修改、清除受保护命令，持久化和沙箱垫片随设置更新", async () => {
-  const app = testApp();
+  const app = await testApp();
   const home = mkdtempSync(join(tmpdir(), "protected-home-"));
   vi.stubEnv("HOME", home);
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const url = "/api/security/protected-commands";
-  const owner = createApiToken(app, OWNER);
-  createUser(app, { id: "member", name: "示例成员" });
-  const member = createApiToken(app, "member");
+  const owner = await createApiToken(app, OWNER);
+  await createUser(app, { id: "member", name: "示例成员" });
+  const member = await createApiToken(app, "member");
   const profile = agentProfileSchema.parse({ id: "sample", command: "sample", transport: "acp" });
   const token = issueToolToken({ actor: "agent", userId: OWNER, commandHomeUser: OWNER, spaceId: "personal", spaces: [], tools: new Set(), runId: null,
     commandSandbox: { profile, workspace: { ro: [], rw: [] } } });
@@ -68,7 +68,7 @@ it("本人登记、修改、清除受保护命令，持久化和沙箱垫片随�
     expect(existsSync(join(guarded, "new-cli"))).toBe(false);
     expect(loadConfig(app.home).security.protectedCommands).toEqual([]);
   } finally {
-    revokeToolToken(token);
+    await revokeToolToken(token);
     await server.close();
     app.db.close();
     vi.unstubAllEnvs();
@@ -78,10 +78,10 @@ it("本人登记、修改、清除受保护命令，持久化和沙箱垫片随�
 });
 
 const support = sandboxSupport();
-it.skipIf(!support.ok)("本人和成员启动沙箱时读取最新的登记清单 " + (support.reason ?? ""), () => {
+it.skipIf(!support.ok)("本人和成员启动沙箱时读取最新的登记清单 " + (support.reason ?? ""), async () => {
   const home = mkdtempSync(join(tmpdir(), "login-home-"));
   vi.stubEnv("HOME", home);
-  const app = testApp();
+  const app = await testApp();
   try {
     const profile = agentProfileSchema.parse({ id: "sample", command: process.execPath, transport: "acp",
       account: { owns: [".sample/backend"], dirs: [".sample/backend"] } });
@@ -89,7 +89,7 @@ it.skipIf(!support.ok)("本人和成员启动沙箱时读取最新的登记清�
     app.config.agents.ownSandbox = { mode: "require", writable: [], hidden: [] };
     const cwd = join(app.home, "workspaces", "sample");
     mkdirSync(cwd, { recursive: true });
-    const member = accountRun(app, "member", accountEntry(app, profile.id)!);
+    const member = await accountRun(app, "member", accountEntry(app, profile.id)!);
     const ownerLaunch = () => ownRun(app, profile, cwd, true);
     const memberLaunch = () => sandboxCommand({ file: process.execPath, prefix: [] }, [], {}, cwd, member);
     app.config.security.protectedCommands = [{ name: "sample-cli", state: [".sample"], loginEnv: [] }];

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { one } from "../../../../src/core/db.ts";
+import { one, dbLater } from "../../../../src/core/db.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { DOUBAO_SCOPES, authorizeDoubao, checkDoubaoApp, doubaoAccessToken, doubaoModels, readDoubaoTokens, runDoubao, saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/adapters/backends/doubao/doubao.ts";
 import type { AgentEvent } from "../../../../src/kernel/agent/types.ts";
@@ -19,8 +19,8 @@ const future = () => new Date(Date.now() + 3600_000).toISOString();
 
 afterEach(() => setDoubaoFetchForTests(null));
 
-function authorizedApp() {
-  const app = testApp();
+async function authorizedApp() {
+  const app = await testApp();
   saveLarkSecret(app.home, { appId: botApp.appId, appSecret: botApp.secret });
   testLarkConfig(app).appId = botApp.appId;
   saveDoubaoToken(app.home, { appId: botApp.appId, accessToken: "u-1", expiresAt: future(), savedAt: "" });
@@ -29,7 +29,7 @@ function authorizedApp() {
 
 describe("doubao backend", () => {
   it("reconnects a dropped stream from its last SSE ID and replaces deltas with full text", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     let reads = 0;
     setDoubaoFetchForTests(async (url, init) => {
       if (init?.method === "POST") return ok({ id: "S1", messages: [{ id: "Q1" }] });
@@ -49,7 +49,7 @@ describe("doubao backend", () => {
   });
 
   it("polls the stored reply every fifteen seconds after five reconnect failures", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     let streams = 0, polls = 0;
     setDoubaoFetchForTests(async (url, init) => {
       if (init?.method === "POST") return ok({ id: "S1", messages: [{ id: "Q1" }] });
@@ -73,7 +73,7 @@ describe("doubao backend", () => {
   });
 
   it("refreshes the same owner's token before reconnecting and retains its scopes", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     saveDoubaoToken(app.home, { appId: botApp.appId, accessToken: "old", refreshToken: "refresh", scope: DOUBAO_SCOPES.join(" "), expiresAt: future(), savedAt: "" });
     let streams = 0;
     setDoubaoFetchForTests(async (url, init) => {
@@ -97,7 +97,7 @@ describe("doubao backend", () => {
   });
 
   it("checks a quiet session and reconnects while it remains in progress", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     let streams = 0, statuses = 0;
     setDoubaoFetchForTests(async (url, init) => {
       if (init?.method === "POST") return ok({ id: "S1", messages: [{ id: "Q1" }] });
@@ -116,7 +116,7 @@ describe("doubao backend", () => {
   });
 
   it("stops a quiet session that is idle with no terminal reply", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     setDoubaoFetchForTests(async (url, init) => {
       if (init?.method === "POST") return ok({ id: "S1", messages: [{ id: "Q1" }] });
       if (String(url).endsWith("/S1")) return ok({ session: { status: "idle" } });
@@ -131,7 +131,7 @@ describe("doubao backend", () => {
   });
 
   it("ends a resumed reply that stops changing: waits while the session runs, then interrupts and keeps what it has", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     let interrupted = false, statuses = 0;
     setDoubaoFetchForTests(async (url, init) => {
       if (String(url).endsWith("/events") && init?.method === "POST") { interrupted = true; return ok({}); }
@@ -152,7 +152,7 @@ describe("doubao backend", () => {
   });
 
   it("fails a resumed reply with no content once its session has stopped", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     setDoubaoFetchForTests(async (url) => {
       if (String(url).endsWith("/S1")) return ok({ session: { status: "idle" } });
       return ok({ id: "A1", status: "in_progress" });
@@ -165,7 +165,7 @@ describe("doubao backend", () => {
   });
 
   it("enforces the total limit even while the session keeps running, then interrupts it", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     let interrupted = false;
     setDoubaoFetchForTests(async (url, init) => {
       if (String(url).endsWith("/events") && init?.method === "POST") { interrupted = true; return ok({}); }
@@ -178,7 +178,7 @@ describe("doubao backend", () => {
   });
 
   it("classifies a conflicting reply belonging to another run as retryable without making a new session", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const calls: string[] = [];
     setDoubaoFetchForTests(async url => { calls.push(String(url)); return new Response(JSON.stringify({ code: 409, msg: "busy" }), { status: 409 }); });
     const err = await runDoubao(profile, { cwd: app.home, prompt: "任务", resumeSessionId: "S1" }, () => {}, { home: app.home, app: botApp }).catch(e => e);
@@ -186,8 +186,8 @@ describe("doubao backend", () => {
   });
 
   it.each([false, true])("waits for this run's own reply before retrying a 409 (interrupt=%s)", async needsInterrupt => {
-    const app = authorizedApp();
-    const r = createRun(app, { userId: "owner", kind: "ask", title: "任务" });
+    const app = await authorizedApp();
+    const r = await createRun(app, { userId: "owner", kind: "ask", title: "任务" });
     app.db.prepare("insert into session_cleanup(backend_key,session_id,transport,app_id,cwd,run_id,owner_pid,ready,retry_at,user_id,reply_id,reply_run_id) values('doubao:cli_bot','S1','doubao','cli_bot','',?,0,-1,'','owner','A0',?)").run(r.id, r.id);
     let posts = 0, polls = 0, interrupts = 0;
     const uuids: string[] = [];
@@ -212,8 +212,8 @@ describe("doubao backend", () => {
   });
 
   it("records each artifact once in audit metadata and keeps its link in the answer", async () => {
-    const app = authorizedApp();
-    const r = createRun(app, { userId: "owner", kind: "ask", title: "任务" });
+    const app = await authorizedApp();
+    const r = await createRun(app, { userId: "owner", kind: "ask", title: "任务" });
     const artifact = { id: "a1", type: "artifact", artifact_type: "document", name: "项目 A", document: { url: "https://tenant.larkoffice.com/docx/demo" } };
     setDoubaoFetchForTests(async (_url, init) => init?.method === "POST" ? ok({ id: "S1", messages: [{ id: "Q1" }] }) : stream([["artifact", artifact], ["artifact", artifact], ["text", { id: "t1", text: "保密正文" }], ["message.completed", {}]]));
     const result = await runDoubao(profile, { app, runId: r.id, cwd: app.home, prompt: "任务" }, () => {}, { home: app.home, app: botApp });
@@ -224,7 +224,7 @@ describe("doubao backend", () => {
     expect(result.text).toContain(`[项目 A](${artifact.document.url})`);
   });
   it("caches model IDs and effort lists by owner and app for ten minutes", async () => {
-    const app = testApp();
+    const app = await testApp();
     let reads = 0;
     setDoubaoFetchForTests(async url => {
       expect(String(url)).toContain("/v1/models");
@@ -243,7 +243,7 @@ describe("doubao backend", () => {
   });
 
   it.each([[undefined, false], ["low", false], ["invalid", false], ["low", true]] as const)("pins the model on create and resume with effort %s (strict=%s)", async (effort, strict) => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const c = { token: "u", appId: botApp.appId, userId: "owner", scope: DOUBAO_SCOPES.join(" ") };
     const bodies: any[] = [];
     setDoubaoFetchForTests(async (url, init) => {
@@ -264,7 +264,7 @@ describe("doubao backend", () => {
   });
 
   it.each([false, true])("pins a model named the way the Doubao CLI names it, and runs on the default when Doubao refuses it (refused=%s)", async refused => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const c = { token: "u", appId: botApp.appId, userId: "owner", scope: DOUBAO_SCOPES.join(" ") };
     const bodies: any[] = [];
     setDoubaoFetchForTests(async (url, init) => {
@@ -296,7 +296,7 @@ describe("doubao backend", () => {
   });
 
   it.each(["model", "effort"] as const)("rejects unavailable strict %s before creating or resuming a cloud session", async key => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const credential = { token: "u", appId: botApp.appId, userId: "owner", scope: DOUBAO_SCOPES.join(" ") };
     const fakeFetch = vi.fn<typeof fetch>(async () => ok({ models: [{ id: "endpoint-a", name: "模型 A", reasoning_efforts: ["low"] }] }));
     setDoubaoFetchForTests(fakeFetch);
@@ -312,7 +312,7 @@ describe("doubao backend", () => {
   });
 
   it.each([true, false])("lists projects before creating one, then reuses its local ID (exists=%s)", async exists => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const c = { token: "u", appId: botApp.appId, userId: "owner", scope: DOUBAO_SCOPES.join(" ") };
     const calls: string[] = [];
     setDoubaoFetchForTests(async (url, init) => {
@@ -335,7 +335,7 @@ describe("doubao backend", () => {
   });
 
   it("uploads the whole long prompt as Markdown followed by one instruction", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const text = "正文".repeat(30_001);
     setDoubaoFetchForTests(async (url, init) => {
       if (String(url).endsWith("/files")) {
@@ -358,7 +358,7 @@ describe("doubao backend", () => {
   });
 
   it("long instructions go in a file and the turn's own task stays in the message", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const system = "说明".repeat(30_000);
     const task = "查一下 UID 1 的私信入口";
     setDoubaoFetchForTests(async (url, init) => {
@@ -381,7 +381,7 @@ describe("doubao backend", () => {
   });
 
   it.each([true, false])("without doubao:model:read takes the CLI's models the OpenAPI accepts (scope granted=%s)", async granted => {
-    const app = testApp();
+    const app = await testApp();
     const calls: string[] = [];
     setDoubaoFetchForTests(async (url, init) => {
       const path = new URL(String(url)).pathname, method = init?.method ?? "GET";
@@ -409,7 +409,7 @@ describe("doubao backend", () => {
     try { await doubaoModels(app.home, c, undefined, undefined, cli); expect(cli).toHaveBeenCalledTimes(1); } finally { now.mockRestore(); }
   });
   it("degrades optional features for old tokens and permission refusals", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const events: AgentEvent[] = [];
     setDoubaoFetchForTests(async () => new Response(JSON.stringify({ code: 99991668, msg: "missing scope" }), { status: 403 }));
     const c = { token: "u", appId: botApp.appId, userId: "owner", scope: DOUBAO_SCOPES.join(" ") };
@@ -418,7 +418,7 @@ describe("doubao backend", () => {
     expect(events.every(e => e.type === "status" && e.text.includes("重新授权豆包"))).toBe(true);
   });
   it.each(["delta", "text", "stored"])("keeps one copy of a text block sent twice (%s)", async (how) => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const answer = "结论：这条链路里角色在业务侧不缓存，下游权限服务自己有几分钟的本地缓存；前端的权限快照只在内存里，页面不刷新就一直沿用进页面时的结果，所以要先让用户刷新页面或重新登录再看。";
     const frames: [string, unknown][] = [
       ["message.in_progress", { message: { id: "A1" } }],
@@ -445,7 +445,7 @@ describe("doubao backend", () => {
   });
 
   it("creates a session, streams the reply and keeps the session to continue", async () => {
-    const app = testApp();
+    const app = await testApp();
     saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "u-1", expiresAt: future(), savedAt: new Date().toISOString() });
     const calls: { method: string; url: string; body?: any; auth?: string }[] = [];
     setDoubaoFetchForTests(async (input, init) => {
@@ -485,7 +485,7 @@ describe("doubao backend", () => {
   });
 
   it.each(["stream-unavailable", "reply-failed"])("deletes a new OpenAPI session when %s, while keeping resumed sessions", async (failure) => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const deleted: string[] = [];
     setDoubaoFetchForTests(async (input, init) => {
       const url = String(input);
@@ -511,10 +511,10 @@ describe("doubao backend", () => {
   });
 
   it("rebuilds the full first turn when a thread loses its cloud session", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     app.baseUrl = "http://localhost";
     app.config.agents.profiles = [profile];
-    const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: profile.id } });
+    const thread = await createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: profile.id } });
     const created: string[] = [];
     const resumed: string[] = [];
     const retired: string[] = [];
@@ -532,10 +532,10 @@ describe("doubao backend", () => {
       created.push(body.initial_events[0].contents[0].text);
       return ok({ id: `S${created.length}`, messages: [{ id: "Q1" }] });
     });
-    const turn = (text: string) => {
-      addMessage(app, thread.id, "user", text);
-      const run = createRun(app, { userId: "owner", kind: "ask", title: text, input: { conversationId: thread.id } });
-      return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, threadMessages(app, thread.id).slice(-1), "owner");
+    const turn = async (text: string) => {
+      await addMessage(app, thread.id, "user", text);
+      const run = await createRun(app, { userId: "owner", kind: "ask", title: text, input: { conversationId: thread.id } });
+      return threadTurn({ app, run, signal: new AbortController().signal, event() {}, output() {} }, thread.id, (await threadMessages(app, thread.id)).slice(-1), "owner");
     };
     await turn("样品选蓝色");
     expect(await turn("要两份")).toMatchObject({ mode: "fresh" });
@@ -543,12 +543,12 @@ describe("doubao backend", () => {
     expect(resumed[0]).not.toContain("# 会话背景");
     expect(created).toHaveLength(2);
     for (const part of ["# 会话背景", "样品选蓝色", "要两份"]) expect(created[1]).toContain(part);
-    expect(getThread(app, thread.id)).toMatchObject({ agentSession: "S2", agentTurns: 1 });
+    expect(await getThread(app, thread.id)).toMatchObject({ agentSession: "S2", agentTurns: 1 });
     await vi.waitFor(() => expect(retired).toEqual(["S1"]));
   });
 
   it("replaces and keeps a lost session when the caller supplies the full task", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const requests: string[] = [];
     setDoubaoFetchForTests(async (input, init) => {
       const path = new URL(String(input)).pathname;
@@ -569,7 +569,7 @@ describe("doubao backend", () => {
   });
 
   it.each([true, false])("releases only the replacement of a temporary task (stream succeeds=%s)", async (success) => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const deleted: string[] = [];
     setDoubaoFetchForTests(async (url, init) => {
       if (init?.method === "DELETE") { deleted.push(String(url).split("/").at(-1)!); return ok({}); }
@@ -587,7 +587,7 @@ describe("doubao backend", () => {
   });
 
   it("cancels the resume POST without starting another request", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const cancel = new AbortController();
     const requests: string[] = [];
     let openingSignal: AbortSignal | null | undefined;
@@ -607,7 +607,7 @@ describe("doubao backend", () => {
     { resumeSessionId: undefined, persistSession: false },
     { resumeSessionId: "old", persistSession: true },
   ])("collects the receipt after cancellation and releases the new session ($resumeSessionId, keep=$persistSession)", async ({ resumeSessionId, persistSession }) => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const cancel = new AbortController();
     const events: AgentEvent[] = [];
     const operations: string[] = [];
@@ -637,25 +637,25 @@ describe("doubao backend", () => {
     });
     await expect(runBackend(app, profile, {
       cwd: app.home, prompt: "任务", signal: cancel.signal, resumeSessionId, persistSession,
-    }, e => {
+    }, e => dbLater(async () => {
       events.push(e);
       if (e.type === "session") {
-        readyAtReceipt = one<{ ready: number }>(app.db, "select ready from session_cleanup where session_id = ?", e.sessionId)?.ready;
+        readyAtReceipt = (await one<{ ready: number }>(app.db, "select ready from session_cleanup where session_id = ?", e.sessionId))?.ready;
       }
-    })).rejects.toThrow("CANCELLED");
+    }))).rejects.toThrow("CANCELLED");
     expect(readyAtReceipt).toBe(0);
     expect(events).toContainEqual({ type: "session", sessionId: "late", resumed: false });
     expect(operations).toEqual([
       ...(resumeSessionId ? ["POST /open-apis/agent/v1/sessions/old/events"] : []),
       "POST /open-apis/agent/v1/sessions", "POST /open-apis/agent/v1/sessions/late/events", "DELETE /open-apis/agent/v1/sessions/late",
     ]);
-    const pending = one(app.db, "select ready, attempts from session_cleanup where session_id = ?", "late");
+    const pending = await one(app.db, "select ready, attempts from session_cleanup where session_id = ?", "late");
     if (persistSession) expect(pending).toMatchObject({ ready: 1, attempts: 1 });
     else expect(pending).toBeUndefined();
   });
 
   it("records the create request when the receipt deadline expires after cancellation", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const cancel = new AbortController();
     const deadline = new AbortController();
     const events: AgentEvent[] = [];
@@ -683,7 +683,7 @@ describe("doubao backend", () => {
   });
 
   it("interrupts and deletes a temporary session cancelled as soon as its id arrives", async () => {
-    const app = authorizedApp();
+    const app = await authorizedApp();
     const cancel = new AbortController();
     const operations: string[] = [];
     setDoubaoFetchForTests(async (url, init) => {
@@ -699,7 +699,7 @@ describe("doubao backend", () => {
   });
 
   it("refreshes an expiring token and keeps the old refresh token when none comes back", async () => {
-    const app = testApp();
+    const app = await testApp();
     saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "old", refreshToken: "r-1", expiresAt: new Date(Date.now() + 60_000).toISOString(), savedAt: "" });
     setDoubaoFetchForTests(async (input, init) => {
       expect(String(input)).toContain("/authen/v2/oauth/token");
@@ -711,7 +711,7 @@ describe("doubao backend", () => {
   });
 
   it("reports which app has the doubao user scopes and whether the saved authorization works", async () => {
-    const app = testApp();
+    const app = await testApp();
     setDoubaoFetchForTests(async (input) => {
       const url = String(input);
       if (url.includes("tenant_access_token")) return new Response(JSON.stringify({ code: 0, tenant_access_token: "t" }));
@@ -734,7 +734,7 @@ describe("doubao backend", () => {
   });
 
   it("asks the device authorization for the doubao scopes the app has, all of them when a required one is missing", async () => {
-    const app = testApp();
+    const app = await testApp();
     const has = ["doubao:session:write", "doubao:session.event:write", "doubao:session.message.stream:read", "doubao:session:read", "doubao:file:write"];
     let enabled = has;
     const asked: string[][] = [];
@@ -756,7 +756,7 @@ describe("doubao backend", () => {
   });
 
   it("says how to authorize when there is no token, and classifies rate limits as retryable", async () => {
-    const app = testApp();
+    const app = await testApp();
     await expect(runDoubao(profile, { cwd: app.home, prompt: "hi" }, () => {}, { home: app.home, app: botApp })).rejects.toThrow(/omem doubao auth/);
     saveDoubaoToken(app.home, { appId: "cli_bot", accessToken: "u", expiresAt: future(), savedAt: "" });
     setDoubaoFetchForTests(async () => new Response(JSON.stringify({ code: 429001, msg: "rate limited", data: null }), { status: 429 }));

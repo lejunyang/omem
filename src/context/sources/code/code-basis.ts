@@ -35,17 +35,17 @@ async function fetchedLately(root: string, st: CodeIndexState) {
 /** A conversation that reads an index behind the local repository queues the space's sync, unless one is pending or was asked for within the hour (it failed, then). */
 async function syncBehind(caller: Caller, spaceId: string) {
   const { app, userId } = caller;
-  const asked = findSpace(app, spaceId)!.settings.syncRequestedAt;
+  const asked = (await findSpace(app, spaceId))!.settings.syncRequestedAt;
   if (typeof asked === "string" && Date.now() - Date.parse(asked) < 3600_000) return;
-  if (!conversationOfRun(app, caller.runId) || syncPending(app, spaceId) || !capabilityAccess(app, userId).source("sources.edit", spaceId)) return;
+  if (!await conversationOfRun(app, caller.runId) || await syncPending(app, spaceId) || !(await capabilityAccess(app, userId)).source("sources.edit", spaceId)) return;
   const { scheduleSpaceSync } = await import("../../../kernel/agent/jobs.ts");
-  scheduleSpaceSync(app, spaceId, userId);
+  await scheduleSpaceSync(app, spaceId, userId);
 }
 
 /** Null when there is no Git commit to speak of (not code, a directory without Git, a delegation's worktree). */
 async function codeBasis(caller: Caller, spaceId: string): Promise<string | null> {
   const { app } = caller;
-  const s = findSpace(app, spaceId)!;
+  const s = (await findSpace(app, spaceId))!;
   if (s.kind === "worktree") {
     const st = s.settings as { runId?: string; branch?: string; committedAt?: string };
     return !st.runId && st.branch && st.committedAt ? `分支 ${st.branch}（${day(app, st.committedAt)}）` : null;
@@ -67,7 +67,7 @@ async function codeBasis(caller: Caller, spaceId: string): Promise<string | null
 
 /** codeVersion with how an answer names it: here rather than in the standing instructions, so only a run that read code is told. */
 export async function codeOrigin(caller: Caller, spaceId: string) {
-  const version = codeVersion(caller.app, spaceId);
+  const version = await codeVersion(caller.app, spaceId);
   if (!version) return null;
   const basis = await codeBasis(caller, spaceId);
   if (!basis) return version;

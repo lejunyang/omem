@@ -18,10 +18,10 @@ export const FIX_RUN_TOOLS = ["sync_branch", "attach_artifact", "report_tests", 
 type RunRow = { kind: string; input: string };
 
 /** The repository of the style-only delegation a run belongs to (a coding round, or a review of one); null for any other run. */
-export function fixRepoOfRun(app: App, runId: string | null | undefined): string | null {
+export async function fixRepoOfRun(app: App, runId: string | null | undefined): Promise<string | null> {
   let id = runId ?? null;
   for (let i = 0; id && i < 4; i++) {
-    const r = one<RunRow>(app.db, "select kind, input from runs where id = ?", id);
+    const r = await one<RunRow>(app.db, "select kind, input from runs where id = ?", id);
     if (!r) return null;
     let input: { continueFrom?: string; codeRunId?: string; uidesignFix?: { repo?: string } };
     try {
@@ -36,10 +36,10 @@ export function fixRepoOfRun(app: App, runId: string | null | undefined): string
 }
 
 /** Whether a member's run may use one of FIX_RUN_TOOLS: it is part of a style-only delegation in a repository where they have `uidesign.fix`. */
-export function fixRunTool(app: App, userId: string, runId: string | null | undefined, name: string): boolean {
+export async function fixRunTool(app: App, userId: string, runId: string | null | undefined, name: string): Promise<boolean> {
   if (userId === OWNER || !FIX_RUN_TOOLS.includes(name)) return false;
-  const repo = fixRepoOfRun(app, runId);
-  return !!repo && can(app, userId, "uidesign.fix", repo);
+  const repo = await fixRepoOfRun(app, runId);
+  return !!repo && await can(app, userId, "uidesign.fix", repo);
 }
 
 // A member's style-only delegation keeps the hand-in tools of coding and review: asked synchronously wherever a run's tools are worked out.

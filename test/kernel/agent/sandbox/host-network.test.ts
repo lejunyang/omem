@@ -11,8 +11,8 @@ import { claimHost, recordHost, startHosted, type HostedChild } from "../../../.
 
 it("keeps the egress stream in the host while omem is away, and asks the new omem about later requests", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-network-host-"));
-  const first = testApp(home);
-  const r = createRun(first, { userId: "owner", kind: "agent", title: "读网络材料", spaceId: "personal" });
+  const first = await testApp(home);
+  const r = await createRun(first, { userId: "owner", kind: "agent", title: "读网络材料", spaceId: "personal" });
   let finishStream: (() => void) | undefined;
   const external = createServer((req, res) => {
     if (req.url === "/stream") { res.write("before"); finishStream = () => res.end("after"); }
@@ -36,12 +36,12 @@ it("keeps the egress stream in the host while omem is away, and asks the new ome
   const before = client(child, () => {});
   const init = await before.initialize({ protocolVersion: 1, clientCapabilities: {} });
   const session = await before.newSession({ cwd: home, mcpServers: [] });
-  recordHost(first, child, { runId: r.id, slot: "network" }, { profileId: "fake", cwd: home, sessionId: session.sessionId, agent: "fake", caps: init.agentCapabilities, system: false, resumed: false });
+  await recordHost(first, child, { runId: r.id, slot: "network" }, { profileId: "fake", cwd: home, sessionId: session.sessionId, agent: "fake", caps: init.agentCapabilities, system: false, resumed: false });
   void before.prompt({ sessionId: session.sessionId, prompt: [{ type: "text", text: "读材料" }] }).catch(() => {});
   await expect.poll(() => !!finishStream, { timeout: 10_000 }).toBe(true);
   child.detach();
   finishStream!();
-  const next = testApp(home);
+  const next = await testApp(home);
   let taken: Awaited<ReturnType<typeof claimHost>>;
   try {
     taken = await claimHost(next, { runId: r.id, slot: "network" }, "fake", home);

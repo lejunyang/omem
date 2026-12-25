@@ -14,6 +14,7 @@
  * baseline and page (`uidesign_pairs`: the page's path and the probe's root selector) as selectors, and
  * used again the next time the same baseline meets the same page.
  */
+import { seqFlatMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
@@ -74,7 +75,7 @@ export async function resolveBaseline(app: App, who: Caller, raw: string): Promi
     return { probe, key, pairsKey: key, probeId: id, label: `Figma 节点 ${ref.node}（${ref.file}）` };
   }
   const { readProto } = await import("./protos/index.ts");
-  const p = readProto(app, who.userId, ref.id);
+  const p = await readProto(app, who.userId, ref.id);
   if (!who.canRead(p.repoSpaceId) && !who.canRead(p.spaceId)) throw new HttpError(404, `没有这个原型：${ref.id}`);
   const seq = ref.version ?? p.confirmedVersion;
   if (!seq) throw new HttpError(409, `原型 ${p.id} 还没有确认过版本：写明版本号（proto:${p.id}:<版本>:<场景>），或先确认一版`);
@@ -159,46 +160,46 @@ const toPairs = (r: PairRow): UiPairs => ({
 const MAX_PAIRS = 200;
 
 /** The pairs kept for this baseline and page in this space, or null. */
-export function findPairs(app: App, spaceId: string, baseline: string, page: string, root: string): UiPairs | null {
-  const r = one<PairRow>(app.db, "select * from uidesign_pairs where space_id = ? and baseline = ? and page = ? and root = ?", spaceId, baseline, page, root);
+export async function findPairs(app: App, spaceId: string, baseline: string, page: string, root: string): Promise<UiPairs | null> {
+  const r = await one<PairRow>(app.db, "select * from uidesign_pairs where space_id = ? and baseline = ? and page = ? and root = ?", spaceId, baseline, page, root);
   return r ? toPairs(r) : null;
 }
 
 /** Keep (replace) the pairs of a baseline and a page; an empty list removes them. */
-export function savePairs(app: App, p: { spaceId: string; baseline: string; page: string; root: string; pairs: NodePair[]; by: string }): UiPairs | null {
+export async function savePairs(app: App, p: { spaceId: string; baseline: string; page: string; root: string; pairs: NodePair[]; by: string }): Promise<UiPairs | null> {
   const clean = p.pairs.filter((x) => x.expected?.trim() && x.actual?.trim()).slice(0, MAX_PAIRS).map((x) => ({ expected: x.expected.trim(), actual: x.actual.trim() }));
-  const old = findPairs(app, p.spaceId, p.baseline, p.page, p.root);
+  const old = await findPairs(app, p.spaceId, p.baseline, p.page, p.root);
   const at = now();
   if (!clean.length) {
-    if (old) run(app.db, "delete from uidesign_pairs where id = ?", old.id);
+    if (old) await run(app.db, "delete from uidesign_pairs where id = ?", old.id);
     return null;
   }
-  if (old) run(app.db, "update uidesign_pairs set pairs = ?, updated_by = ?, updated_at = ? where id = ?", JSON.stringify(clean), p.by, at, old.id);
-  else run(app.db, "insert into uidesign_pairs(id,space_id,baseline,page,root,pairs,created_by,created_at,updated_by,updated_at) values(?,?,?,?,?,?,?,?,?,?)",
+  if (old) await run(app.db, "update uidesign_pairs set pairs = ?, updated_by = ?, updated_at = ? where id = ?", JSON.stringify(clean), p.by, at, old.id);
+  else await run(app.db, "insert into uidesign_pairs(id,space_id,baseline,page,root,pairs,created_by,created_at,updated_by,updated_at) values(?,?,?,?,?,?,?,?,?,?)",
     newId("upr"), p.spaceId, p.baseline, p.page, p.root, JSON.stringify(clean), p.by, at, p.by, at);
   return findPairs(app, p.spaceId, p.baseline, p.page, p.root);
 }
 
 /** Pairs kept in the readable spaces (null: all), newest change first; one space at a time by its index. */
-export function listPairs(app: App, spaces: string[] | null, q: { space?: string; baseline?: string; page?: string; limit?: number } = {}): UiPairs[] {
+export async function listPairs(app: App, spaces: string[] | null, q: { space?: string; baseline?: string; page?: string; limit?: number } = {}): Promise<UiPairs[]> {
   const limit = Math.min(Math.max(q.limit ?? 50, 1), 200);
   if (q.space && spaces && !spaces.includes(q.space)) throw new HttpError(403, "不能看这个空间");
   const inSpace = (s: string) => all<PairRow>(app.db, "select * from uidesign_pairs where space_id = ? order by updated_at desc limit ?", s, limit * 4);
-  const rows = q.space ? inSpace(q.space) : spaces ? spaces.flatMap(inSpace) : all<PairRow>(app.db, "select * from uidesign_pairs order by updated_at desc limit ?", limit * 4);
+  const rows = q.space ? await inSpace(q.space) : spaces ? await seqFlatMap(spaces, inSpace) : await all<PairRow>(app.db, "select * from uidesign_pairs order by updated_at desc limit ?", limit * 4);
   return rows.filter((r) => (!q.baseline || r.baseline === q.baseline) && (!q.page || r.page === q.page))
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, limit).map(toPairs);
 }
 
 /** One kept set of pairs a person may read; 404 otherwise. */
-export function readPairs(app: App, spaces: string[] | null, id: string): UiPairs {
-  const r = one<PairRow>(app.db, "select * from uidesign_pairs where id = ?", id);
+export async function readPairs(app: App, spaces: string[] | null, id: string): Promise<UiPairs> {
+  const r = await one<PairRow>(app.db, "select * from uidesign_pairs where id = ?", id);
   if (!r || (spaces && !spaces.includes(r.space_id))) throw new HttpError(404, `没有这组对应关系：${id}`);
   return toPairs(r);
 }
 
-export function deletePairs(app: App, spaces: string[] | null, id: string) {
-  const p = readPairs(app, spaces, id);
-  run(app.db, "delete from uidesign_pairs where id = ?", p.id);
+export async function deletePairs(app: App, spaces: string[] | null, id: string) {
+  const p = await readPairs(app, spaces, id);
+  await run(app.db, "delete from uidesign_pairs where id = ?", p.id);
 }
 
 // ---- comparing -----------------------------------------------------------------------------------
@@ -222,7 +223,7 @@ export type CompareInput = {
 export type CompareOutcome = { check: UiCheck; result: CompareResult; text: string };
 
 /** Compare a page with a baseline and keep it as a `compare` check (statuses carried over by target). */
-export function compareAndRecord(app: App, c: CompareInput): CompareOutcome {
+export async function compareAndRecord(app: App, c: CompareInput): Promise<CompareOutcome> {
   const expected = c.baseline.probe.source === "figma" ? specNames(c.baseline.probe, c.spec) : c.baseline.probe;
   const where = pageKey(c.actual);
   const notes: string[] = [];
@@ -231,10 +232,10 @@ export function compareAndRecord(app: App, c: CompareInput): CompareOutcome {
     const r = resolvePairs(expected, c.actual, c.pairs);
     if (r.missing.length) throw new HttpError(400, `对应关系里有节点找不到：${r.missing.slice(0, 10).join("；")}。节点写 id 或选择器（基准用 uidesign_probe / figma_node 给的树里的，页面用快照里的）`);
     anchors = r.ids;
-    savePairs(app, { spaceId: c.spaceId, baseline: c.baseline.pairsKey, page: where.page, root: where.root, pairs: r.sels, by: c.by });
+    await savePairs(app, { spaceId: c.spaceId, baseline: c.baseline.pairsKey, page: where.page, root: where.root, pairs: r.sels, by: c.by });
     notes.push(`用了给出的 ${r.ids.length} 对对应关系，已存下，下次同一个基准对这个页面自动用上`);
   } else {
-    const kept = findPairs(app, c.spaceId, c.baseline.pairsKey, where.page, where.root);
+    const kept = await findPairs(app, c.spaceId, c.baseline.pairsKey, where.page, where.root);
     if (kept) {
       const r = resolvePairs(expected, c.actual, kept.pairs);
       if (r.ids.length) {
@@ -260,17 +261,17 @@ export function compareAndRecord(app: App, c: CompareInput): CompareOutcome {
     throw new HttpError(400, `没法对照：${(e as Error).message}`);
   }
   if (!c.spec) notes.push("这个空间没有设计规范：按默认容差比，组件的样式覆盖都不算预期内");
-  const findings = carryStatus(app, c.target, "compare", result.findings);
+  const findings = await carryStatus(app, c.target, "compare", result.findings);
   const open = findings.filter((f) => f.status === "open");
   const more = Object.values(result.more).reduce((n, x) => n + x, 0);
   const head = compareText(result, { perRule: 0 }).split("\n")[0];
-  const check = recordCheck(app, {
+  const check = await recordCheck(app, {
     spaceId: c.spaceId, runId: c.runId, workId: c.workId ?? null, by: c.by, kind: "compare", target: c.target, scene: c.actual.scene ?? null, spec: c.specName,
     probeId: c.actualId, baseline: c.baseline.key, baselineProbeId: c.baseline.probeId, findings,
     outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean",
     summary: { nodes: result.nodes.actual, note: [head, more ? `另有 ${more} 处同类问题没有逐条存` : ""].filter(Boolean).join("；") },
   });
-  const lines = [`对照：${c.baseline.label} → ${truncate(c.actual.url, 160)}${c.actual.scene ? `（场景 ${c.actual.scene}）` : ""}`, checkText(check, checkFindings(app, check.id, "open"))];
+  const lines = [`对照：${c.baseline.label} → ${truncate(c.actual.url, 160)}${c.actual.scene ? `（场景 ${c.actual.scene}）` : ""}`, checkText(check, await checkFindings(app, check.id, "open"))];
   if (notes.length) lines.push(notes.map((n) => `- ${n}`).join("\n"));
   const lost = result.unmatched.expected.length;
   if (lost) {

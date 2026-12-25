@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { findPostgres, withPostgres, type PgInstance } from "../../../../scripts/sql-pg-check.ts";
@@ -52,7 +53,7 @@ function connection(pg: PgInstance) {
   const tcp = pg as PgInstance & { host?: string; port?: number };
   return { host: tcp.host ?? pg.dir, ...(tcp.port ? { port: tcp.port } : {}), database: "postgres", user: "postgres", connectionTimeoutMillis: 3000 };
 }
-const log = (db: Db) => all<{ what: string }>(db, "select what from wc_log order by rowid").map(r => r.what);
+const log = async (db: Db) => (await all<{ what: string }>(db, "select what from wc_log order by rowid")).map(r => r.what);
 
 describe("REPLACE 的翻译按基线元数据选做法", () => {
   const baseline = (name: string) => translate(`insert or replace into ${name}(k,v) values(?,?)`, "postgres", { tables });
@@ -98,14 +99,14 @@ describe("REPLACE 的翻译按基线元数据选做法", () => {
 });
 
 describe("SQLite 的 REPLACE 行为（PostgreSQL 一侧对照的依据）", () => {
-  it("删掉所有冲突行再插入：省略列取默认值、新 rowid、changes 只记插入、外键级联照删、删除触发器不触发", () => {
-    const db = openSqliteFile(":memory:"); exec(db, "pragma foreign_keys=on;" + SQLITE_DDL);
-    exec(db, "insert into wc_parent(k,u,v,n) values('a','ua','va',1),('b','ub','vb',2); insert into wc_child(pk) values('a'),('b'); insert into wc_guarded values('g','1')");
-    expect(run(db, "insert or replace into wc_parent(k,u) values('a','ub')")).toEqual({ changes: 1, lastInsertRowid: 3 });
-    expect(all(db, "select rowid as r,k,u,v,n from wc_parent")).toEqual([{ r: 3, k: "a", u: "ub", v: "dv", n: null }]);
-    expect(all(db, "select * from wc_child")).toEqual([]);
-    exec(db, "insert or replace into wc_guarded values('g','2')");
-    expect(log(db)).toEqual(["ins:a", "ins:b", "ins:a"]);
+  it("删掉所有冲突行再插入：省略列取默认值、新 rowid、changes 只记插入、外键级联照删、删除触发器不触发", async () => {
+    const db = openSqliteFile(":memory:"); await exec(db, "pragma foreign_keys=on;" + SQLITE_DDL);
+    await exec(db, "insert into wc_parent(k,u,v,n) values('a','ua','va',1),('b','ub','vb',2); insert into wc_child(pk) values('a'),('b'); insert into wc_guarded values('g','1')");
+    expect(await run(db, "insert or replace into wc_parent(k,u) values('a','ub')")).toEqual({ changes: 1, lastInsertRowid: 3 });
+    expect(await all(db, "select rowid as r,k,u,v,n from wc_parent")).toEqual([{ r: 3, k: "a", u: "ub", v: "dv", n: null }]);
+    expect(await all(db, "select * from wc_child")).toEqual([]);
+    await exec(db, "insert or replace into wc_guarded values('g','2')");
+    expect(await log(db)).toEqual(["ins:a", "ins:b", "ins:a"]);
     db.close();
   });
 });
@@ -126,28 +127,28 @@ describe.skipIf(!!reason)("PostgreSQL 写契约与 SQLite 一致", () => {
   }, 120000);
   afterAll(async () => { driver?.close(); release?.(); await fixture; }, 30000);
   /** Each case runs on a fresh SQLite database and on fresh copies of the test tables in PostgreSQL. */
-  async function both<T>(body: (db: Db) => T): Promise<{ sqlite: T; postgres: T }> {
-    const lite = openSqliteFile(":memory:"); exec(lite, "pragma foreign_keys=on;" + SQLITE_DDL);
+  async function both<T>(body: (db: Db) => T | Promise<T>): Promise<{ sqlite: T; postgres: T }> {
+    const lite = openSqliteFile(":memory:"); await exec(lite, "pragma foreign_keys=on;" + SQLITE_DDL);
     await pg.psql("drop table if exists wc_items, wc_notes, wc_up, wc_parent, wc_child, wc_log, wc_guarded cascade; drop function if exists wc_parent_log; drop function if exists wc_guarded_log;" + PG_DDL, true);
     driver?.close(); driver = open();
-    try { return { sqlite: body(lite), postgres: body(sqlDriverDb(driver)) }; } finally { lite.close(); }
+    try { return { sqlite: await body(lite), postgres: await body(sqlDriverDb(driver)) }; } finally { lite.close(); }
   }
 
   it("写契约二：显式写 rowid 之后，下一次自动分配大于表中最大值（单行、UPSERT、REPLACE、INSERT…SELECT、exec 脚本）", async () => {
-    const result = await both(db => [
-      run(db, "insert into wc_items(id,label) values(100,'explicit')"),
-      run(db, "insert into wc_items(label) values('next')"),
-      run(db, "insert into wc_items(id,label) values(150,'upsert') on conflict(id) do update set label=excluded.label"),
-      run(db, "insert into wc_items(label) values('after upsert')"),
-      run(db, "insert into wc_up(id,k,x) values(40,'r',1)"),
-      run(db, "insert or replace into wc_up(id,k,x) values(60,'r',2)"),
-      run(db, "insert into wc_up(k,x) values('after replace',3)"),
-      run(db, "insert into wc_items(id,label) select cast(value as integer),'bulk' from json_each('[5000,3000,4000]')"),
-      run(db, "insert into wc_items(label) values('after bulk')"),
-      (exec(db, "insert into wc_items(id,label) values(9000,'script')"), run(db, "insert into wc_items(label) values('after script')")),
-      run(db, "insert into wc_notes(rowid,k,v) values(70,'n','hidden rowid')"),
-      run(db, "insert into wc_notes(k,v) values('m','after hidden')"),
-      all(db, "select id,label from wc_items order by id"),
+    const result = await both(async db => [
+      await run(db, "insert into wc_items(id,label) values(100,'explicit')"),
+      await run(db, "insert into wc_items(label) values('next')"),
+      await run(db, "insert into wc_items(id,label) values(150,'upsert') on conflict(id) do update set label=excluded.label"),
+      await run(db, "insert into wc_items(label) values('after upsert')"),
+      await run(db, "insert into wc_up(id,k,x) values(40,'r',1)"),
+      await run(db, "insert or replace into wc_up(id,k,x) values(60,'r',2)"),
+      await run(db, "insert into wc_up(k,x) values('after replace',3)"),
+      await run(db, "insert into wc_items(id,label) select cast(value as integer),'bulk' from json_each('[5000,3000,4000]')"),
+      await run(db, "insert into wc_items(label) values('after bulk')"),
+      (await exec(db, "insert into wc_items(id,label) values(9000,'script')"), await run(db, "insert into wc_items(label) values('after script')")),
+      await run(db, "insert into wc_notes(rowid,k,v) values(70,'n','hidden rowid')"),
+      await run(db, "insert into wc_notes(k,v) values('m','after hidden')"),
+      await all(db, "select id,label from wc_items order by id"),
     ]);
     expect(result.postgres).toEqual(result.sqlite);
     expect(result.sqlite.slice(0, 4)).toEqual([{ changes: 1, lastInsertRowid: 100 }, { changes: 1, lastInsertRowid: 101 }, { changes: 1, lastInsertRowid: 150 }, { changes: 1, lastInsertRowid: 151 }]);
@@ -171,19 +172,19 @@ describe.skipIf(!!reason)("PostgreSQL 写契约与 SQLite 一致", () => {
   }, 60000);
 
   it("REPLACE：多个唯一键同时冲突、省略列默认值、新 rowid、changes、外键级联、插入触发器只触发插入、RETURNING", async () => {
-    const result = await both(db => {
-      exec(db, "insert into wc_parent(k,u,v,n) values('a','ua','va',1),('b','ub','vb',2),('c','uc','vc',3); insert into wc_child(pk) values('a'),('b'),('c')");
+    const result = await both(async db => {
+      await exec(db, "insert into wc_parent(k,u,v,n) values('a','ua','va',1),('b','ub','vb',2),('c','uc','vc',3); insert into wc_child(pk) values('a'),('b'),('c')");
       return [
-        run(db, "insert or replace into wc_parent(k,u) values('a','ub')"),
-        all(db, "select rowid as r,k,u,v,n from wc_parent order by k"),
-        all(db, "select id,pk from wc_child order by id"),
-        all(db, "insert or replace into wc_parent(k,u,n) values('c','uc',9),('d','ud',4) returning k,v,n"),
-        run(db, "replace into wc_parent(k,u) select 'e','ue'"),
-        run(db, "update wc_parent set n=n"),
-        (run(db, "insert into wc_guarded(k,v) values('g','1')"), run(db, "insert or replace into wc_guarded(k,v) values('g','2')")),
-        all(db, "select rowid as r,k,v from wc_guarded"),
-        all(db, "select rowid as r,k,u,v,n from wc_parent order by k"),
-        log(db),
+        await run(db, "insert or replace into wc_parent(k,u) values('a','ub')"),
+        await all(db, "select rowid as r,k,u,v,n from wc_parent order by k"),
+        await all(db, "select id,pk from wc_child order by id"),
+        await all(db, "insert or replace into wc_parent(k,u,n) values('c','uc',9),('d','ud',4) returning k,v,n"),
+        await run(db, "replace into wc_parent(k,u) select 'e','ue'"),
+        await run(db, "update wc_parent set n=n"),
+        (await run(db, "insert into wc_guarded(k,v) values('g','1')"), await run(db, "insert or replace into wc_guarded(k,v) values('g','2')")),
+        await all(db, "select rowid as r,k,v from wc_guarded"),
+        await all(db, "select rowid as r,k,u,v,n from wc_parent order by k"),
+        await log(db),
       ];
     });
     expect(result.postgres).toEqual(result.sqlite);
@@ -201,22 +202,22 @@ describe.skipIf(!!reason)("PostgreSQL 写契约与 SQLite 一致", () => {
   it("写契约一：多行 INSERT、INSERT…SELECT、冲突忽略、UPSERT 两个分支、失败语句和回滚之后的连接历史", async () => {
     // An upsert's update branch draws a sequence value in PostgreSQL (allowed gaps), so compare which row the
     // history points at rather than the raw numbers.
-    const result = await both(db => {
+    const result = await both(async db => {
       const out: unknown[] = [];
-      const step = (sql: string) => { const { changes, lastInsertRowid } = run(db, sql); out.push({ changes, last: all<{ k: string }>(db, "select k from wc_up where id=?", lastInsertRowid)[0]?.k ?? lastInsertRowid }); };
-      step("insert into wc_up(k,x) values('a',1),('b',2),('c',3)");
-      step("insert into wc_up(k,x) select k||'2',x from wc_up where k<'c' order by k");
-      step("insert into wc_up(k,x) select k,x from wc_up where 0");
-      step("insert or ignore into wc_up(k,x) values('a',9)");
-      step("insert into wc_up(k,x) values('a',10) on conflict(k) do update set x=excluded.x");
-      step("insert into wc_up(k,x) values('z',1),('b',11) on conflict(k) do update set x=excluded.x");
-      step("insert into wc_up(k,x) values('y',1),('z',12) on conflict(k) do update set x=excluded.x");
-      try { run(db, "insert into wc_up(id,k,x) values(1,'dup',1)"); } catch { out.push("failed"); }
-      step("update wc_up set x=x where k='a'");
-      exec(db, "begin"); run(db, "insert into wc_up(k,x) values('rolled back',1)"); exec(db, "rollback");
-      const { changes, lastInsertRowid } = run(db, "update wc_up set x=x where k='a'");
-      out.push({ changes, rolledBack: lastInsertRowid > Math.max(...all<{ id: number }>(db, "select id from wc_up").map(r => r.id)) });
-      out.push(all(db, "select k,x from wc_up order by id"));
+      const step = async (sql: string) => { const { changes, lastInsertRowid } = await run(db, sql); out.push({ changes, last: (await all<{ k: string }>(db, "select k from wc_up where id=?", lastInsertRowid))[0]?.k ?? lastInsertRowid }); };
+      await step("insert into wc_up(k,x) values('a',1),('b',2),('c',3)");
+      await step("insert into wc_up(k,x) select k||'2',x from wc_up where k<'c' order by k");
+      await step("insert into wc_up(k,x) select k,x from wc_up where 0");
+      await step("insert or ignore into wc_up(k,x) values('a',9)");
+      await step("insert into wc_up(k,x) values('a',10) on conflict(k) do update set x=excluded.x");
+      await step("insert into wc_up(k,x) values('z',1),('b',11) on conflict(k) do update set x=excluded.x");
+      await step("insert into wc_up(k,x) values('y',1),('z',12) on conflict(k) do update set x=excluded.x");
+      try { await run(db, "insert into wc_up(id,k,x) values(1,'dup',1)"); } catch { out.push("failed"); }
+      await step("update wc_up set x=x where k='a'");
+      await exec(db, "begin"); await run(db, "insert into wc_up(k,x) values('rolled back',1)"); await exec(db, "rollback");
+      const { changes, lastInsertRowid } = await run(db, "update wc_up set x=x where k='a'");
+      out.push({ changes, rolledBack: lastInsertRowid > Math.max(...(await all<{ id: number }>(db, "select id from wc_up")).map(r => r.id)) });
+      out.push(await all(db, "select k,x from wc_up order by id"));
       return out;
     });
     expect(result.postgres).toEqual(result.sqlite);
@@ -243,16 +244,16 @@ describe.skipIf(!!reason)("PostgreSQL 写契约与 SQLite 一致", () => {
   }, 30000);
 
   it("exec 脚本里的 INSERT 更新连接历史，和 SQLite 一致（多行、冲突忽略、别的表、WITH 前缀的 REPLACE、显式 rowid、失败的脚本）", async () => {
-    const result = await both(db => {
-      const history = () => run(db, "update wc_up set x=x where 0").lastInsertRowid;
+    const result = await both(async db => {
+      const history = async () => (await run(db, "update wc_up set x=x where 0")).lastInsertRowid;
       const out: unknown[] = [];
-      exec(db, "insert into wc_up(k,x) values('a',1); insert into wc_up(k,x) values('b',2),('c',3); update wc_up set x=x;"); out.push(history());
-      exec(db, "insert or ignore into wc_up(k,x) values('a',9)"); out.push(history());
-      exec(db, "insert into wc_log(what) values('another table')"); out.push(history());
-      exec(db, "insert into wc_parent(k,u) values('p','up'); insert or replace into wc_parent(k,u) values('p','up2')"); out.push(run(db, "update wc_parent set n=n where 0").lastInsertRowid);
-      exec(db, "insert into wc_items(id,label) values(70,'x'); insert into wc_items(label) values('y')"); out.push(history());
-      try { exec(db, "insert into wc_up(k,x) values('a',1)"); } catch { out.push("failed"); }
-      out.push(history());
+      await exec(db, "insert into wc_up(k,x) values('a',1); insert into wc_up(k,x) values('b',2),('c',3); update wc_up set x=x;"); out.push(await history());
+      await exec(db, "insert or ignore into wc_up(k,x) values('a',9)"); out.push(await history());
+      await exec(db, "insert into wc_log(what) values('another table')"); out.push(await history());
+      await exec(db, "insert into wc_parent(k,u) values('p','up'); insert or replace into wc_parent(k,u) values('p','up2')"); out.push((await run(db, "update wc_parent set n=n where 0")).lastInsertRowid);
+      await exec(db, "insert into wc_items(id,label) values(70,'x'); insert into wc_items(label) values('y')"); out.push(await history());
+      try { await exec(db, "insert into wc_up(k,x) values('a',1)"); } catch { out.push("failed"); }
+      out.push(await history());
       return out;
     });
     expect(result.postgres).toEqual(result.sqlite);
@@ -266,10 +267,10 @@ describe.skipIf(!!reason)("PostgreSQL 写契约与 SQLite 一致", () => {
       driver?.close(); driver = new PostgresDriver({ dir: installation!, connection: connection(pg), deadlineMillis: 10000 }); remote = sqlDriverDb(driver);
       for (const db of [lite, remote]) {
         // Migrations seed some kv rows in SQLite; start every table empty so both sides allocate from 1.
-        for (const [table] of cases) run(db, `delete from ${table}`);
-        run(db, "insert into spaces(id,name,created_at,updated_at) values('wsp','W','2026','2026')");
-        run(db, "insert into runs(id,kind,status,created_at) values('r1','agent','running','2026-01-01')");
-        run(db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values('s1','wsp','doc','u','t','h','x','2026','2026')");
+        for (const [table] of cases) await run(db, `delete from ${table}`);
+        await run(db, "insert into spaces(id,name,created_at,updated_at) values('wsp','W','2026','2026')");
+        await run(db, "insert into runs(id,kind,status,created_at) values('r1','agent','running','2026-01-01')");
+        await run(db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values('s1','wsp','doc','u','t','h','x','2026','2026')");
       }
     }, 120000);
     afterAll(() => lite?.close());
@@ -284,9 +285,9 @@ describe.skipIf(!!reason)("PostgreSQL 写契约与 SQLite 一致", () => {
       ["source_aliases", "insert or replace into source_aliases(alias_id, source_id, reason, detail, created_at) values(?, ?, ?, ?, ?)", [["old", "s1", "merge", "{}", "t"], ["old", "s1", "move", '{"a":1}', "t2"]], "alias_id,source_id,reason,detail"],
       ["page_aliases", "insert or replace into page_aliases(space_id,alias,slug) values(?,?,?)", [["sp", "a", "one"], ["sp", "a", "two"], ["sp", "b", "two"]], "space_id,alias,slug"],
     ];
-    for (const [table, sql, calls, columns] of cases) it(table, () => {
-      const outcome = (db: Db) => calls.map(params => [run(db, sql, ...params), all(db, `select rowid as r,${columns} from ${table} order by rowid`)]);
-      expect(outcome(remote)).toEqual(outcome(lite));
+    for (const [table, sql, calls, columns] of cases) it(table, async () => {
+      const outcome = (db: Db) => seqMap(calls, async params => [await run(db, sql, ...params), await all(db, `select rowid as r,${columns} from ${table} order by rowid`)]);
+      expect(await outcome(remote)).toEqual(await outcome(lite));
     });
   });
 });

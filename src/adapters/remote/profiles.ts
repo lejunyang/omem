@@ -237,7 +237,7 @@ export function setExpiry(app: App, userId: string, name: string, days: number |
 }
 
 /** Where the old name still appears: the person's skills and agent profiles, and active memories. */
-function mentions(app: App, userId: string, name: string) {
+async function mentions(app: App, userId: string, name: string) {
   const files: string[] = [];
   const lib = app.libraryDir;
   const scan = (d: string, depth: number, only?: string) => {
@@ -258,7 +258,7 @@ function mentions(app: App, userId: string, name: string) {
   for (const sub of ["_skills", "_agents"]) scan(join(lib, sub), 4);
   // Profile names are local to each person; a rename must not expose another person's skill paths.
   scan(join(lib, "_users"), 6, userId);
-  const memories = all<{ id: string; subject: string }>(app.db,
+  const memories = await all<{ id: string; subject: string }>(app.db,
     "select id, subject from memories where status = 'active' and visibility <> 'private' and content like ? escape '\\' order by created_at desc limit 20",
     `%${name.replace(/[\\%_]/g, (c) => "\\" + c)}%`);
   return { files, memories };
@@ -281,14 +281,14 @@ export async function renameProfile(app: App, userId: string, name: string, to: 
   for (const k of Object.keys(aliases)) if (aliases[k] === name) aliases[k] = to;
   aliases[name] = to;
   writeAliases(root, aliases);
-  return { ok: true, name: to, mentions: mentions(app, userId, name) };
+  return { ok: true, name: to, mentions: await mentions(app, userId, name) };
 }
 
 /** Delete temporary profiles past their date that nothing uses. Returns what went. */
 export async function sweepExpired(app: App, sessions: (userId: string) => Set<string>) {
   const removed: string[] = [];
   const nowIso = new Date().toISOString();
-  const { userId: ownerId } = hostAccount(app);
+  const { userId: ownerId } = await hostAccount(app);
   const owner = profilesRoot(app, ownerId);
   for (const root of allRoots(owner)) {
     const userId = root === owner ? ownerId : root.slice(root.lastIndexOf("@") + 1);

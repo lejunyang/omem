@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../core/seq.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -111,14 +112,14 @@ export type SweepContext = {
 /** Few at a time: a run's events can be megabytes. */
 const RUNS = 5, ROWS = 100;
 /** One page. Returns null when there is nothing left to go through. */
-export function sweepPage(app: App, c: SweepContext, s: Sweep): Sweep | null {
-  const next = withinTx(app.db, () => {
-    const to = s.step === 0 ? runsPage(app, c, s) : s.step <= TRACES.length ? tablePage(app, c, s, TRACES[s.step - 1])
-      : s.step === TRACES.length + 1 ? transcriptsPage(app, c, s) : s.step === TRACES.length + 2 ? archivePage(app, c, s) : s.step === TRACES.length + 3 ? frozenPage(app, c, s) : null;
-    if (to) run(app.db, "update erasures set sweep = ?, updated_at = ? where id = ?", JSON.stringify(to), now(), c.erasureId);
+export async function sweepPage(app: App, c: SweepContext, s: Sweep): Promise<Sweep | null> {
+  const next = await withinTx(app.db, async () => {
+    const to = s.step === 0 ? await runsPage(app, c, s) : s.step <= TRACES.length ? await tablePage(app, c, s, TRACES[s.step - 1])
+      : s.step === TRACES.length + 1 ? await transcriptsPage(app, c, s) : s.step === TRACES.length + 2 ? await archivePage(app, c, s) : s.step === TRACES.length + 3 ? await frozenPage(app, c, s) : null;
+    if (to) await run(app.db, "update erasures set sweep = ?, updated_at = ? where id = ?", JSON.stringify(to), now(), c.erasureId);
     return to;
   });
-  if (!next) sweepFiles(app, c, s);
+  if (!next) await sweepFiles(app, c, s);
   return next;
 }
 const onward = (s: Sweep, after: SQLInputValue[] | null): Sweep => ({ ...s, step: after ? s.step : s.step + 1, after });
@@ -131,52 +132,52 @@ function names(c: SweepContext, text: string) {
 }
 type RunRow = { id: string; user_id: string | null; title: string | null; input: string | null; output: string | null; error: string | null; parent_id: string | null; created_at: string };
 
-function runsPage(app: App, c: SweepContext, s: Sweep): Sweep {
-  const rows = all<RunRow>(app.db, `select id, user_id, title, input, output, error, parent_id, created_at from runs
+async function runsPage(app: App, c: SweepContext, s: Sweep): Promise<Sweep> {
+  const rows = await all<RunRow>(app.db, `select id, user_id, title, input, output, error, parent_id, created_at from runs
     where created_at >= ? ${s.after ? "and (created_at, id) > (?, ?)" : ""} order by created_at, id limit ${RUNS}`, s.since, ...(s.after ?? []));
-  for (const r of rows) if (cleanRun(app, c, r)) count(s, "runs");
+  for (const r of rows) if (await cleanRun(app, c, r)) count(s, "runs");
   const last = rows.at(-1);
   return onward(s, rows.length < RUNS || !last ? null : [last.created_at, last.id]);
 }
 
 /** One run's own records: whether any of it was in them. */
-function cleanRun(app: App, c: SweepContext, r: RunRow): boolean {
+async function cleanRun(app: App, c: SweepContext, r: RunRow): Promise<boolean> {
   const mine = !c.people || c.people.has(r.user_id ?? "");
-  const events = all<{ seq: number; type: string; data: string }>(app.db, `select seq, type, data from run_events where run_id = ? ${mine ? "" : "and type in ('source-read', 'source-batch')"} order by seq`, r.id);
+  const events = await all<{ seq: number; type: string; data: string }>(app.db, `select seq, type, data from run_events where run_id = ? ${mine ? "" : "and type in ('source-read', 'source-batch')"} order by seq`, r.id);
   const related = c.related.has(r.id) || !!r.parent_id && c.related.has(r.parent_id) || names(c, r.input ?? "") || events.some((e) => names(c, e.data));
   if (!related && !mine) return false;
   if (related && !c.related.has(r.id)) {
     c.related.add(r.id);
-    run(app.db, `insert into erasure_items(erasure_id, kind, ref, class, state, updated_at) values(?, 'run', ?, 'trace', 'hidden', ?) on conflict do nothing`, c.erasureId, r.id, now());
+    await run(app.db, `insert into erasure_items(erasure_id, kind, ref, class, state, updated_at) values(?, 'run', ?, 'trace', 'hidden', ?) on conflict do nothing`, c.erasureId, r.id, now());
   }
   const only = onlyAbout(r.input ?? "", (id) => c.sources.get(id) === true);
   const passages = related || c.people ? c.all : c.sole;
-  const clean = (v: string | null) => (v === null || v === "" ? null : only ? blankStored(v) : passages.scrubStored(v, related));
+  const clean = async (v: string | null) => (v === null || v === "" ? null : only ? blankStored(v) : await passages.scrubStored(v, related));
   let hit = false;
-  for (const e of mine ? events : all<{ seq: number; type: string; data: string }>(app.db, "select seq, type, data from run_events where run_id = ? order by seq", r.id)) {
-    if (e.type === "prompt") { if (keptPrompts(app, c, e.data, related || only)) hit = true; }
-    const data = clean(e.data);
-    if (data !== null && data !== e.data && c.hold.patch("run_events", [{ run_id: r.id, seq: e.seq }], { data })) hit = true;
+  for (const e of mine ? events : await all<{ seq: number; type: string; data: string }>(app.db, "select seq, type, data from run_events where run_id = ? order by seq", r.id)) {
+    if (e.type === "prompt") { if (await keptPrompts(app, c, e.data, related || only)) hit = true; }
+    const data = await clean(e.data);
+    if (data !== null && data !== e.data && await c.hold.patch("run_events", [{ run_id: r.id, seq: e.seq }], { data })) hit = true;
   }
-  const patch = Object.fromEntries((["title", "input", "output", "error"] as const).flatMap((k) => { const v = k === "title" && only ? REMOVED : clean(r[k]); return v === null || v === r[k] ? [] : [[k, v]]; }));
-  if (Object.keys(patch).length && c.hold.patch("runs", [{ id: r.id }], patch)) hit = true;
-  if (related) scratch(app, c, join("runs", r.id));
+  const patch = Object.fromEntries(await seqFlatMap(["title", "input", "output", "error"] as const, async (k) => { const v = k === "title" && only ? REMOVED : await clean(r[k]); return v === null || v === r[k] ? [] : [[k, v]]; }));
+  if (Object.keys(patch).length && await c.hold.patch("runs", [{ id: r.id }], patch)) hit = true;
+  if (related) await scratch(app, c, join("runs", r.id));
   return hit;
 }
 
 /** Runs that wrote again what rested on it: what they were given has none of it, what they answered may. */
-export function cleanRuns(app: App, c: SweepContext, ids: readonly string[]) {
+export async function cleanRuns(app: App, c: SweepContext, ids: readonly string[]) {
   for (const id of ids) {
     c.related.add(id);
-    const r = one<RunRow>(app.db, "select id, user_id, title, input, output, error, parent_id, created_at from runs where id = ?", id);
-    if (r) withinTx(app.db, () => cleanRun(app, c, r));
+    const r = await one<RunRow>(app.db, "select id, user_id, title, input, output, error, parent_id, created_at from runs where id = ?", id);
+    if (r) await withinTx(app.db, () => cleanRun(app, c, r));
   }
 }
 
-function tablePage(app: App, c: SweepContext, s: Sweep, t: Trace): Sweep {
+async function tablePage(app: App, c: SweepContext, s: Sweep, t: Trace): Promise<Sweep> {
   const keys = t.key.map((k) => `t.${k}`).join(", ");
   const where = [...(t.at ? [`t.${t.at} >= ?`] : []), ...(s.after ? [`(${keys}) > (${t.key.map(() => "?").join(", ")})`] : [])];
-  const rows = all<Record<string, SQLInputValue>>(app.db, `select ${keys}, ${t.text.map((x) => `t."${x}"`).join(", ")}, ${t.user ?? "null"} user_, ${t.run ? `t.${t.run}` : "null"} run_ from ${t.table} t
+  const rows = await all<Record<string, SQLInputValue>>(app.db, `select ${keys}, ${t.text.map((x) => `t."${x}"`).join(", ")}, ${t.user ?? "null"} user_, ${t.run ? `t.${t.run}` : "null"} run_ from ${t.table} t
     ${where.length ? `where ${where.join(" and ")}` : ""} order by ${keys} limit ${ROWS}`, ...(t.at ? [s.since] : []), ...(s.after ?? []));
   for (const r of rows) {
     const related = typeof r.run_ === "string" && c.related.has(r.run_);
@@ -187,12 +188,12 @@ function tablePage(app: App, c: SweepContext, s: Sweep, t: Trace): Sweep {
     for (const x of t.text) {
       const v = r[x];
       if (typeof v !== "string" || !v) continue;
-      const next = passages.scrubStored(v, related);
+      const next = await passages.scrubStored(v, related);
       if (next !== null) patch[x] = t.whole ? JSON.stringify(REMOVED) : next;
     }
-    if (!Object.keys(patch).length || !c.hold.patch(t.table, [Object.fromEntries(t.key.map((k) => [k, r[k]]))], patch)) continue;
+    if (!Object.keys(patch).length || !await c.hold.patch(t.table, [Object.fromEntries(t.key.map((k) => [k, r[k]]))], patch)) continue;
     // Its vector is of the words as they were: made again from what is left.
-    if (t.table === "search_uses") run(app.db, "update search_uses set embedding = null where id = ?", r.id);
+    if (t.table === "search_uses") await run(app.db, "update search_uses set embedding = null where id = ?", r.id);
     count(s, t.table);
   }
   const last = rows.at(-1);
@@ -200,8 +201,8 @@ function tablePage(app: App, c: SweepContext, s: Sweep, t: Trace): Sweep {
 }
 
 /** What was said to the assistant and by it, kept as materials line by line: a line keeps its place. */
-function transcriptsPage(app: App, c: SweepContext, s: Sweep): Sweep {
-  const rows = all<{ id: string; space_id: string; uri: string; title: string; mime: string | null; meta: string; text: string; owner_id: string | null }>(app.db,
+async function transcriptsPage(app: App, c: SweepContext, s: Sweep): Promise<Sweep> {
+  const rows = await all<{ id: string; space_id: string; uri: string; title: string; mime: string | null; meta: string; text: string; owner_id: string | null }>(app.db,
     `select s.id, s.space_id, s.uri, s.title, s.mime, s.meta, s.text, p.owner_id from sources s left join spaces p on p.id = s.space_id
       where s.kind = 'conversation' and s.deleted_at is null and s.updated_at >= ? ${s.after ? "and s.id > ?" : ""} order by s.id limit 20`, s.since, ...(s.after ?? []));
   for (const r of rows) {
@@ -210,9 +211,9 @@ function transcriptsPage(app: App, c: SweepContext, s: Sweep): Sweep {
     const was = r.text.split("\n"), lines = was.map((l) => c.all.scrub(l, read) ?? l), title = c.all.scrub(r.title, read) ?? r.title;
     const changed = lines.flatMap((l, i): [number, string, string][] => (l === was[i] ? [] : [[i + 1, was[i], l]]));
     if (!changed.length && title === r.title) continue;
-    c.hold.lines(r.id, changed);
-    c.hold.patch("sources", [{ id: r.id }], { title });
-    upsertSource(app, { spaceId: r.space_id, kind: "conversation", uri: r.uri, title, mime: r.mime, meta: json(r.meta, {}), text: lines.join("\n") });
+    await c.hold.lines(r.id, changed);
+    await c.hold.patch("sources", [{ id: r.id }], { title });
+    await upsertSource(app, { spaceId: r.space_id, kind: "conversation", uri: r.uri, title, mime: r.mime, meta: json(r.meta, {}), text: lines.join("\n") });
     count(s, "transcripts");
   }
   return onward(s, rows.length < 20 ? null : [rows.at(-1)!.id]);
@@ -221,7 +222,7 @@ function transcriptsPage(app: App, c: SweepContext, s: Sweep): Sweep {
 // ---- files ---------------------------------------------------------------------------
 
 /** Searches past their time in `search_log`, a day's file at a time: a record with any of it in its words goes. */
-function archivePage(app: App, c: SweepContext, s: Sweep): Sweep {
+async function archivePage(app: App, c: SweepContext, s: Sweep): Promise<Sweep> {
   const after = String(s.after?.[0] ?? ""), day = archivedDays(app).find((d) => d > after && d >= s.since.slice(0, 10));
   if (!day) return onward(s, null);
   const lines = archivedLines(app, day), left = lines.filter((l) => {
@@ -230,7 +231,7 @@ function archivePage(app: App, c: SweepContext, s: Sweep): Sweep {
     return !(related || r.user_id && c.people ? c.all : c.sole).find(r.query, related).length;
   });
   if (left.length < lines.length) {
-    c.hold.file(archiveFile(day));
+    await c.hold.file(archiveFile(day));
     writeArchive(app, day, left);
     count(s, "search_archive");
   }
@@ -238,20 +239,20 @@ function archivePage(app: App, c: SweepContext, s: Sweep): Sweep {
 }
 
 /** Frozen worlds (worlds.ts), a page of texts or rows at a time. */
-function frozenPage(app: App, c: SweepContext, s: Sweep): Sweep {
-  const { found, after } = worldsPage(app, c, s.after, s.found.worlds ?? 0);
+async function frozenPage(app: App, c: SweepContext, s: Sweep): Promise<Sweep> {
+  const { found, after } = await worldsPage(app, c, s.after, s.found.worlds ?? 0);
   if (found) s.found.worlds = (s.found.worlds ?? 0) + found;
   return onward(s, after);
 }
 
 /** What a turn was sent, kept by its hash (kernel/agent/prompt/prompt-log.ts): the whole file goes, the page says it was not kept. */
-function keptPrompts(app: App, c: SweepContext, data: string, close: boolean) {
+async function keptPrompts(app: App, c: SweepContext, data: string, close: boolean) {
   let hit = false;
   for (const hash of Object.values(json<{ kept?: Record<string, string> }>(data, {}).kept ?? {})) {
     if (typeof hash !== "string" || !/^[0-9a-f]{32}$/.test(hash)) continue;
     const path = join("prompt-log", hash.slice(0, 2), `${hash}.gz`), full = join(app.home, path);
     if (!existsSync(full) || !c.all.find(gunzipSync(readFileSync(full)).toString("utf8"), close).length) continue;
-    c.hold.file(path);
+    await c.hold.file(path);
     hit = true;
   }
   return hit;
@@ -259,25 +260,25 @@ function keptPrompts(app: App, c: SweepContext, data: string, close: boolean) {
 
 const MAX_FILE = 8 * 1024 * 1024;
 /** The files under a directory of the data directory with any of it in them. */
-function scratch(app: App, c: SweepContext, dir: string, passages = c.all, close = true): number {
+async function scratch(app: App, c: SweepContext, dir: string, passages = c.all, close = true): Promise<number> {
   const root = join(app.home, dir);
   if (!existsSync(root)) return 0;
   let n = 0;
   for (const e of readdirSync(root, { withFileTypes: true })) {
     const path = join(dir, e.name);
-    if (e.isDirectory()) { if (e.name !== ".git" && e.name !== "node_modules" && !WORLD_DIRS.has(path)) n += scratch(app, c, path, passages, close); continue; }
+    if (e.isDirectory()) { if (e.name !== ".git" && e.name !== "node_modules" && !WORLD_DIRS.has(path)) n += await scratch(app, c, path, passages, close); continue; }
     if (!e.isFile() || statSync(join(app.home, path)).size > MAX_FILE) continue;
     const text = readFileSync(join(app.home, path), "utf8");
     if (text.includes("\u0000") || !passages.find(text, close).length) continue;
-    c.hold.file(path);
+    await c.hold.file(path);
     n++;
   }
   return n;
 }
 /** Evidence frozen for the evaluation set (loops/improve/evals/frozen.ts) is a copy of the material on disk. */
-function sweepFiles(app: App, c: SweepContext, s: Sweep) {
-  const n = scratch(app, c, "evals", c.sole, false);
+async function sweepFiles(app: App, c: SweepContext, s: Sweep) {
+  const n = await scratch(app, c, "evals", c.sole, false);
   if (n) s.found.files = (s.found.files ?? 0) + n;
 }
 
-export const sweepOf = (app: App, erasureId: string): Sweep | null => json<Sweep | null>(one<{ sweep: string | null }>(app.db, "select sweep from erasures where id = ?", erasureId)?.sweep ?? null, null);
+export const sweepOf = async (app: App, erasureId: string): Promise<Sweep | null> => json<Sweep | null>((await one<{ sweep: string | null }>(app.db, "select sweep from erasures where id = ?", erasureId))?.sweep ?? null, null);

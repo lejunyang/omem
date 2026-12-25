@@ -66,7 +66,7 @@ export function listMcpServers(app: App): McpServerView[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function saveMcpServer(app: App, name: string, input: McpServerInput): McpServerView {
+export async function saveMcpServer(app: App, name: string, input: McpServerInput): Promise<McpServerView> {
   if (!NAME.test(name)) throw new HttpError(400, "名称只能用小写字母、数字和连字符，字母开头，最多 40 个字符");
   const command = input.command?.trim();
   const url = input.url?.trim();
@@ -94,16 +94,16 @@ export function saveMcpServer(app: App, name: string, input: McpServerInput): Mc
     readOnly: !!input.readOnly,
   };
   setKey(app.home, secretId(name), Object.keys(values).length ? JSON.stringify(values) : null);
-  saveConfig(app.config, app.home);
+  await saveConfig(app.config, app.home);
   return view(app, name, app.config.mcp.servers[name]);
 }
 
 /** Removes the server and its keys. Profiles and roles that still name it simply stop getting it. */
-export function deleteMcpServer(app: App, name: string) {
+export async function deleteMcpServer(app: App, name: string) {
   if (!app.config.mcp.servers[name]) throw new HttpError(404, `没有名为 ${name} 的 MCP 服务`);
   delete app.config.mcp.servers[name];
   setKey(app.home, secretId(name), null);
-  saveConfig(app.config, app.home);
+  await saveConfig(app.config, app.home);
 }
 
 /** The named servers as a backend is given them (names that no longer exist are passed over). */

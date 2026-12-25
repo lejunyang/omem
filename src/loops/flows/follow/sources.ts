@@ -1,3 +1,4 @@
+import { seqFilter, seqMap, seqSome } from "../../../core/seq.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { classify } from "../../../kernel/modules/context-classes.ts";
 import { itemAccess } from "../../../context/items/access.ts";
@@ -44,38 +45,38 @@ const KINDS = ["chat", "doc", "meeting", "conversation"];
  * id, a conversation's transcript by (space, uri), and the live chat by its URI. The same chat or document kept in
  * two spaces (two copies with one uri) is one place: only its main copy is followed.
  */
-export function sourcesOf(app: App, item: Item): Source[] {
-  const allowed = accessibleSpaces(app, item.userId);
-  const choices = chatFollowChoices(app, item.id), states = chatFollowStates(app, item.id);
+export async function sourcesOf(app: App, item: Item): Promise<Source[]> {
+  const allowed = await accessibleSpaces(app, item.userId);
+  const choices = await chatFollowChoices(app, item.id), states = await chatFollowStates(app, item.id);
   const manual = item.parentId ? new Set<string>() : choices.added;
   const follows = (chat: string) => !choices.dropped.has(chat) && (manual.has(chat) ||
     states.get(chat)?.state !== "removed" && (states.get(chat)?.state !== "idle" || choices.added.has(chat)));
   const cols = "id,kind,title,space_id,updated_at,uri,captured_at", found = new Map<string, Source>();
-  const add = (s: Source | undefined) => {
+  const add = async (s: Source | undefined) => {
     if (!s || !KINDS.includes(s.kind) || allowed && !allowed.includes(s.space_id)) return;
     if (s.kind === "chat") {
       const chat = larkChatOfUri(s.uri);
-      if ((chat && !follows(chat)) || sourceVisible(app, item.userId, s.id) !== true) return;
+      if ((chat && !follows(chat)) || await sourceVisible(app, item.userId, s.id) !== true) return;
     }
     found.set(s.id, s);
   };
-  const addLive = (chat: string) => {
-    for (const s of all<Source>(app.db, `select ${cols} from sources where uri=? and kind='chat' and deleted_at is null`, `lark:${chat}`)) add(s);
+  const addLive = async (chat: string) => {
+    for (const s of await all<Source>(app.db, `select ${cols} from sources where uri=? and kind='chat' and deleted_at is null`, `lark:${chat}`)) await add(s);
   };
-  for (const m of all<{ kind: string; ref: string }>(app.db, "select kind,ref from item_materials where item_id=? and kind in ('source','conversation') order by id", item.id)) {
-    if (m.kind === "source") { add(one<Source>(app.db, `select ${cols} from sources where id=? and deleted_at is null`, m.ref)); continue; }
-    const c = one<{ space_id: string; channel: string; external_id: string | null }>(app.db, "select space_id,channel,external_id from conversations where id=? and user_id=?", m.ref, item.userId);
+  for (const m of await all<{ kind: string; ref: string }>(app.db, "select kind,ref from item_materials where item_id=? and kind in ('source','conversation') order by id", item.id)) {
+    if (m.kind === "source") { await add(await one<Source>(app.db, `select ${cols} from sources where id=? and deleted_at is null`, m.ref)); continue; }
+    const c = await one<{ space_id: string; channel: string; external_id: string | null }>(app.db, "select space_id,channel,external_id from conversations where id=? and user_id=?", m.ref, item.userId);
     if (!c) continue;
     const chat = c.channel.startsWith("lark") && c.external_id ? c.external_id.split("#")[0] : null;
     if (chat && !follows(chat)) continue;
-    add(one<Source>(app.db, `select ${cols} from sources where space_id=? and uri=? and deleted_at is null`, c.space_id, `conversation:${m.ref}`));
+    await add(await one<Source>(app.db, `select ${cols} from sources where space_id=? and uri=? and deleted_at is null`, c.space_id, `conversation:${m.ref}`));
     if (!chat) continue;
-    addLive(chat);
+    await addLive(chat);
   }
-  for (const chat of manual) addLive(chat);
+  for (const chat of manual) await addLive(chat);
   const copies = new Map<string, Source[]>();
   for (const s of found.values()) copies.set(s.uri, [...copies.get(s.uri) ?? [], s]);
-  return [...copies.values()].map((same) => same.length === 1 ? same[0] : mainMaterialCopy(app, item, same));
+  return seqMap([...copies.values()], async (same) => same.length === 1 ? same[0] : await mainMaterialCopy(app, item, same));
 }
 /**
  * The open items of this person whose follow-up reads this source now (sourcesOf the other way
@@ -83,21 +84,21 @@ export function sourcesOf(app: App, item: Item): Source[] {
  * or the chat added to its 关注's groups. 整理 is told about them, so the findings it writes for the
  * lines can name the item, which is what the follow-up then reads instead of the lines.
  */
-export function itemsFollowing(app: App, sourceId: string, userId: string): { id: string; title: string }[] {
-  return followingItems(app, sourceId, userId).map(({ item }) => ({ id: item.id, title: item.title }));
+export async function itemsFollowing(app: App, sourceId: string, userId: string): Promise<{ id: string; title: string }[]> {
+  return (await followingItems(app, sourceId, userId)).map(({ item }) => ({ id: item.id, title: item.title }));
 }
 
-function followingItems(app: App, sourceId: string, userId: string) {
-  const s = one<Source>(app.db, "select id,kind,title,space_id,updated_at,uri,captured_at from sources where id=? and deleted_at is null", sourceId);
+async function followingItems(app: App, sourceId: string, userId: string) {
+  const s = await one<Source>(app.db, "select id,kind,title,space_id,updated_at,uri,captured_at from sources where id=? and deleted_at is null", sourceId);
   if (!s || !KINDS.includes(s.kind) || s.kind === "conversation") return [];
-  const out: { item: Item; anchor: NonNullable<ReturnType<typeof followAnchor>>; source: Source }[] = [];
-  for (const id of followingIds(app, s.uri, s.kind === "chat" ? larkChatOfUri(s.uri) : undefined)) {
-    const item = one<{ user_id: string | null; status: string }>(app.db, "select user_id,status from items where id=?", id);
+  const out: { item: Item; anchor: NonNullable<Awaited<ReturnType<typeof followAnchor>>>; source: Source }[] = [];
+  for (const id of await followingIds(app, s.uri, s.kind === "chat" ? larkChatOfUri(s.uri) : undefined)) {
+    const item = await one<{ user_id: string | null; status: string }>(app.db, "select user_id,status from items where id=?", id);
     if (!item || (item.user_id ?? OWNER) !== userId || isClosed(item.status)) continue;
-    const anchor = followAnchor(app, id);
+    const anchor = await followAnchor(app, id);
     if (!anchor) continue;
-    const full = getItem(app, id);
-    const source = sourcesOf(app, full).find((x) => x.uri === s.uri);
+    const full = await getItem(app, id);
+    const source = (await sourcesOf(app, full)).find((x) => x.uri === s.uri);
     if (source) out.push({ item: full, anchor, source });
   }
   return out;
@@ -108,12 +109,12 @@ function followingItems(app: App, sourceId: string, userId: string) {
  * among their materials, and for a chat a Feishu conversation in it or the chat added to their 关注.
  * `limit` per lookup: a few for the callers that look at every person's items, else a cap no real group reaches.
  */
-function followingIds(app: App, uri: string, chat: string | undefined, limit = 10_000) {
-  const ids = new Set(all<{ item_id: string }>(app.db, "select distinct item_id from item_materials where kind='source' and ref in (select id from sources where uri=? and deleted_at is null) limit ?", uri, limit).map((r) => r.item_id));
+async function followingIds(app: App, uri: string, chat: string | undefined, limit = 10_000) {
+  const ids = new Set((await all<{ item_id: string }>(app.db, "select distinct item_id from item_materials where kind='source' and ref in (select id from sources where uri=? and deleted_at is null) limit ?", uri, limit)).map((r) => r.item_id));
   if (chat) {
-    for (const r of all<{ item_id: string }>(app.db, `select distinct item_id from item_materials where kind='conversation' and ref in
+    for (const r of await all<{ item_id: string }>(app.db, `select distinct item_id from item_materials where kind='conversation' and ref in
       (select id from conversations where channel like 'lark%' and (external_id=? or external_id glob ?)) limit ?`, chat, `${chat}#*`, limit)) ids.add(r.item_id);
-    for (const r of all<{ item_id: string }>(app.db, `select item_id from listen_contexts where kind='item' and status='active' and item_id is not null
+    for (const r of await all<{ item_id: string }>(app.db, `select item_id from listen_contexts where kind='item' and status='active' and item_id is not null
       and exists(select 1 from json_each(settings,'$.added') where value=?) limit ?`, chat, limit)) ids.add(r.item_id);
   }
   return ids;
@@ -127,15 +128,15 @@ type GroupPlan = { lead: string; leadSource: string; leadStartedAt: string; foll
 export type GroupCache = Map<string, GroupPlan | null>;
 
 /** The open items (anyone's) whose follow-up reads this group now, with the copy each follows; at most 30. */
-function groupFollowers(app: App, chat: string): Follower[] {
+async function groupFollowers(app: App, chat: string): Promise<Follower[]> {
   const out: Follower[] = [];
-  for (const id of [...followingIds(app, `lark:${chat}`, chat, 100)].sort()) {
+  for (const id of [...await followingIds(app, `lark:${chat}`, chat, 100)].sort()) {
     if (out.length >= 30) break;
-    const row = one<{ status: string }>(app.db, "select status from items where id=? and visibility <> 'private'", id);
-    const f = row && !isClosed(row.status) ? followAnchor(app, id) : null;
+    const row = await one<{ status: string }>(app.db, "select status from items where id=? and visibility <> 'private'", id);
+    const f = row && !isClosed(row.status) ? await followAnchor(app, id) : null;
     if (!f) continue;
-    const item = getItem(app, id);
-    const s = sourcesOf(app, item).find((x) => x.kind === "chat" && larkChatOfUri(x.uri) === chat);
+    const item = await getItem(app, id);
+    const s = (await sourcesOf(app, item)).find((x) => x.kind === "chat" && larkChatOfUri(x.uri) === chat);
     if (s) out.push({ id, userId: item.userId, spaceId: item.spaceId, startedAt: f.startedAt, source: s.id });
   }
   return out;
@@ -149,17 +150,17 @@ function groupFollowers(app: App, chat: string): Follower[] {
  * start a follow-up run (the owner, or a member with their routine on); its run spends that person's quota.
  * Null: one item follows it, or nobody who may lead.
  */
-function groupPlan(app: App, chat: string, itemId: string, cache?: GroupCache): GroupPlan | null {
+async function groupPlan(app: App, chat: string, itemId: string, cache?: GroupCache): Promise<GroupPlan | null> {
   // What its person keeps 仅私下 is not put before another person's run: it reads the group itself.
-  if (privatelyHeld(app, "item", [itemId]).size) return null;
+  if ((await privatelyHeld(app, "item", [itemId])).size) return null;
   if (cache?.has(chat)) return cache.get(chat)!;
   let plan: GroupPlan | null = null;
-  const followers = groupFollowers(app, chat);
+  const followers = await groupFollowers(app, chat);
   // A group, not a private or bot chat (each person reads their own of those).
-  if (followers.length > 1 && knownGroup(app, chat)) {
-    const copies = chatCopies(app, chat).map((c) => c.id);
+  if (followers.length > 1 && await knownGroup(app, chat)) {
+    const copies = (await chatCopies(app, chat)).map((c) => c.id);
     const rank = (f: Follower) => { const i = copies.indexOf(f.source); return i < 0 ? copies.length : i; };
-    const lead = followers.filter((f) => canWrite(app, f.userId, f.spaceId) && (f.userId === OWNER || mayRunRoutine(app, f.userId)))
+    const lead = (await seqFilter(followers, async (f) => await canWrite(app, f.userId, f.spaceId) && (f.userId === OWNER || await mayRunRoutine(app, f.userId))))
       .sort((a, b) => rank(a) - rank(b) || Number(a.userId !== OWNER) - Number(b.userId !== OWNER) || a.id.localeCompare(b.id))[0];
     if (lead) plan = { lead: lead.id, leadSource: lead.source, leadStartedAt: lead.startedAt, followers };
   }
@@ -172,11 +173,11 @@ function groupPlan(app: App, chat: string, itemId: string, cache?: GroupCache): 
  * of the line its cursor is on, or when it began following). Lines said before it are this item's own
  * to read (it followed the group before the lead did); the later ones wait for the lead's run.
  */
-function leadFrom(app: App, plan: GroupPlan): number | null {
-  const c = one<{ line: number }>(app.db, "select line from item_follow_cursors where item_id=? and source_id=?", plan.lead, plan.leadSource);
+async function leadFrom(app: App, plan: GroupPlan): Promise<number | null> {
+  const c = await one<{ line: number }>(app.db, "select line from item_follow_cursors where item_id=? and source_id=?", plan.lead, plan.leadSource);
   if (!c) return null;
-  const at = one<{ at: number }>(app.db, `select max(at) at from (select * from (select m.create_ms at from lark_message_lines l join lark_messages m on m.message_id=l.message_id where l.source_id=? and l.line<=? order by l.line desc limit 1)
-    union all select * from (select create_ms from lark_messages where source_id=? and line<=? order by line desc limit 1))`, plan.leadSource, c.line, plan.leadSource, c.line)?.at;
+  const at = (await one<{ at: number }>(app.db, `select max(at) at from (select * from (select m.create_ms at from lark_message_lines l join lark_messages m on m.message_id=l.message_id where l.source_id=? and l.line<=? order by l.line desc limit 1)
+    union all select * from (select create_ms from lark_messages where source_id=? and line<=? order by line desc limit 1))`, plan.leadSource, c.line, plan.leadSource, c.line))?.at;
   return Math.max(at ?? 0, Date.parse(plan.leadStartedAt));
 }
 
@@ -194,12 +195,12 @@ const chatArgs = (s: Source, c: Cursor) => [s.id, c.line, Date.parse(c.started_a
 /** The reconciliation cursor is independent of the follow-up batch cursor. */
 export async function reconcileChatLines(app: App, item: Item, since: string, through: string) {
   const allLines: { source: string; line: number; at: number; text: string }[] = [], spaces = new Set<string>();
-  for (const s of sourcesOf(app, item)) {
+  for (const s of await sourcesOf(app, item)) {
     if (!await sourceReadable(app, item.userId, s.id)) continue;
     spaces.add(s.space_id);
     if (s.kind !== "chat") continue;
     const c: Cursor = { source_id: s.id, line: 0, source_updated_at: s.updated_at, started_at: since, seen: null };
-    const rows = all<{ line: number; at: number; text: string }>(app.db, chatLines("line,create_ms at,substr(sender_name,1,80) || '：' || substr(content,1,400) text", " where create_ms<=? order by create_ms desc limit 30"), ...chatArgs(s,c), Date.parse(through));
+    const rows = await all<{ line: number; at: number; text: string }>(app.db, chatLines("line,create_ms at,substr(sender_name,1,80) || '：' || substr(content,1,400) text", " where create_ms<=? order by create_ms desc limit 30"), ...chatArgs(s,c), Date.parse(through));
     allLines.push(...rows.map(l => ({ ...l, source: s.id })));
   }
   const text = allLines.sort((a,b) => b.at - a.at).slice(0, 30).reverse().map(l => `[src:${l.source}#L${l.line}] ${l.text}`).join("\n");
@@ -212,8 +213,8 @@ function lineHash(text: string) {
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
   return h >>> 0;
 }
-function docLines(app: App, id: string) {
-  const text = one<{ text: string }>(app.db, "select substr(text,1,?) text from sources where id=?", DOC_CHARS, id)?.text ?? "";
+async function docLines(app: App, id: string) {
+  const text = (await one<{ text: string }>(app.db, "select substr(text,1,?) text from sources where id=?", DOC_CHARS, id))?.text ?? "";
   return text.split("\n").map((text, i) => ({ line: i + 1, text: text.slice(0, 1200) }));
 }
 const hashesOf = (lines: { text: string }[]) => [...new Set(lines.filter((l) => l.text.trim()).map((l) => lineHash(l.text.trim())))];
@@ -222,9 +223,9 @@ const conversationRows = `with numbered as (select role,text,created_at,json_ext
   sum(2+length(text)-length(replace(text,char(10),''))) over (order by rowid) - (length(text)-length(replace(text,char(10),''))) line_end
   from messages where conversation_id=(select substr(uri,14) from sources where id=?) and json_extract(meta,'$.command') is null)
   select role,text,created_at,line_end,speaker,asker from numbered`;
-function tail(app: App, s: Source) {
-  if (s.kind === "conversation") return one<{ line: number }>(app.db, "select coalesce(sum(2+length(text)-length(replace(text,char(10),''))),0) line from messages where conversation_id=(select substr(uri,14) from sources where id=?) and json_extract(meta,'$.command') is null", s.id)!.line;
-  return one<{ line: number }>(app.db, "select coalesce(max(line),0) line from (select max(line) line from lark_message_lines where source_id=? union all select max(line) from lark_messages where source_id=?)", s.id, s.id)!.line;
+async function tail(app: App, s: Source) {
+  if (s.kind === "conversation") return (await one<{ line: number }>(app.db, "select coalesce(sum(2+length(text)-length(replace(text,char(10),''))),0) line from messages where conversation_id=(select substr(uri,14) from sources where id=?) and json_extract(meta,'$.command') is null", s.id))!.line;
+  return (await one<{ line: number }>(app.db, "select coalesce(max(line),0) line from (select max(line) line from lark_message_lines where source_id=? union all select max(line) from lark_messages where source_id=?)", s.id, s.id))!.line;
 }
 
 /**
@@ -232,57 +233,57 @@ function tail(app: App, s: Source) {
  * while that is on and the item open, from when the 关注 began. One a flow made for itself counts only
  * with the flow. `startedAt` keys the cursors and batches, so a new anchor starts from the current end.
  */
-export function followAnchor(app: App, id: string, at = now()): { startedAt: string; flow: ItemFlow | null } | null {
-  const f = contextActive("flows") ? itemFlow(app, id) : null;
+export async function followAnchor(app: App, id: string, at = now()): Promise<{ startedAt: string; flow: ItemFlow | null } | null> {
+  const f = contextActive("flows") ? await itemFlow(app, id) : null;
   if (f && !f.endedAt) return { startedAt: f.startedAt, flow: f };
-  const c = itemContext(app, id);
+  const c = await itemContext(app, id);
   if (!c || c.byFlow || c.status !== "active" || (c.expiresAt && c.expiresAt <= at)) return null;
-  const item = one<{ status: string }>(app.db, "select status from items where id=?", id);
+  const item = await one<{ status: string }>(app.db, "select status from items where id=?", id);
   return item && !isClosed(item.status) ? { startedAt: c.since, flow: null } : null;
 }
 
 /** A newly linked place starts at its current end too; removed or inaccessible places stop following. */
-export function initFollow(app: App, id: string, reset = false) {
-  const f = followAnchor(app, id);
+export async function initFollow(app: App, id: string, reset = false) {
+  const f = await followAnchor(app, id);
   if (!f) return;
-  if (reset) run(app.db, "delete from item_follow_cursors where item_id=?", id);
-  const sources = sourcesOf(app, getItem(app, id));
-  for (const c of all<Cursor>(app.db, "select * from item_follow_cursors where item_id=?", id))
-    if (c.started_at !== f.startedAt || c.source_id !== FINDINGS_CURSOR && !sources.some((s) => s.id === c.source_id)) run(app.db, "delete from item_follow_cursors where item_id=? and source_id=?", id, c.source_id);
-  for (const s of sources) initSource(app, id, f.startedAt, s);
-  initFindingsCursor(app, id, f.startedAt);
+  if (reset) await run(app.db, "delete from item_follow_cursors where item_id=?", id);
+  const sources = await sourcesOf(app, await getItem(app, id));
+  for (const c of await all<Cursor>(app.db, "select * from item_follow_cursors where item_id=?", id))
+    if (c.started_at !== f.startedAt || c.source_id !== FINDINGS_CURSOR && !sources.some((s) => s.id === c.source_id)) await run(app.db, "delete from item_follow_cursors where item_id=? and source_id=?", id, c.source_id);
+  for (const s of sources) await initSource(app, id, f.startedAt, s);
+  await initFindingsCursor(app, id, f.startedAt);
 }
 
-function initSource(app: App, id: string, anchor: string, s: Source, startLine?: number) {
-  if (one(app.db, "select 1 from item_follow_cursors where item_id=? and source_id=?", id, s.id)) return;
-  run(app.db, "insert into item_follow_cursors(item_id,source_id,started_at,line,source_updated_at,seen,updated_at) values(?,?,?,?,?,?,?)",
-    id, s.id, anchor, startLine ?? (isDoc(s) ? 0 : tail(app, s)), s.updated_at, isDoc(s) ? JSON.stringify(hashesOf(docLines(app, s.id))) : null, now());
+async function initSource(app: App, id: string, anchor: string, s: Source, startLine?: number) {
+  if (await one(app.db, "select 1 from item_follow_cursors where item_id=? and source_id=?", id, s.id)) return;
+  await run(app.db, "insert into item_follow_cursors(item_id,source_id,started_at,line,source_updated_at,seen,updated_at) values(?,?,?,?,?,?,?)",
+    id, s.id, anchor, startLine ?? (isDoc(s) ? 0 : await tail(app, s)), s.updated_at, isDoc(s) ? JSON.stringify(hashesOf(await docLines(app, s.id))) : null, now());
 }
 
-function pending(app: App, s: Source, c: Cursor): { count: number; latest: number | null } {
-  if (s.kind === "chat") return one<{ count: number; latest: number | null }>(app.db, chatLines("count(*) count,max(create_ms) latest"), ...chatArgs(s, c))!;
+async function pending(app: App, s: Source, c: Cursor): Promise<{ count: number; latest: number | null }> {
+  if (s.kind === "chat") return (await one<{ count: number; latest: number | null }>(app.db, chatLines("count(*) count,max(create_ms) latest"), ...chatArgs(s, c)))!;
   if (s.kind === "conversation") {
-    const r = one<{ count: number; latest: string | null }>(app.db, `select count(*) count,max(created_at) latest from (${conversationRows}) where line_end>? and role='user'`, s.id, c.line)!;
+    const r = (await one<{ count: number; latest: string | null }>(app.db, `select count(*) count,max(created_at) latest from (${conversationRows}) where line_end>? and role='user'`, s.id, c.line))!;
     return { count: r.count, latest: r.latest ? Date.parse(r.latest) : null };
   }
   return { count: s.updated_at > c.source_updated_at ? 1 : 0, latest: Date.parse(s.updated_at) };
 }
-export function followView(app: App, id: string) {
-  const f = followAnchor(app, id);
+export async function followView(app: App, id: string) {
+  const f = await followAnchor(app, id);
   if (!f || !app.config.flows.follow.enabled) return [];
-  return sourcesOf(app, getItem(app, id)).map((s) => {
-    const c = one<Cursor>(app.db, "select * from item_follow_cursors where item_id=? and source_id=? and started_at=?", id, s.id, f.startedAt);
-    const p = c ? pending(app, s, c) : { count: 0, latest: null };
+  return seqMap(await sourcesOf(app, await getItem(app, id)), async (s) => {
+    const c = await one<Cursor>(app.db, "select * from item_follow_cursors where item_id=? and source_id=? and started_at=?", id, s.id, f.startedAt);
+    const p = c ? await pending(app, s, c) : { count: 0, latest: null };
     return { sourceId: s.id, title: s.title, line: c?.line ?? null, updatedAt: c?.source_updated_at ?? null, pending: p.count, latestAt: p.latest === null ? null : new Date(p.latest).toISOString() };
   });
 }
 
 /** 单独跟进一次取 200 行，精读按本批已经截好的末行取。`userId` 是事项的人：标成 owner 的只有 ta 自己说的。 */
-export function chatRows(app: App, userId: string, s: Source, c: Cursor, through?: number) {
-  const theirs = writtenBy(app, userId);
-  return all<{ line: number; name: string; said: string; sender_kind: string; sender_id: string | null; at: number }>(app.db,
+export async function chatRows(app: App, userId: string, s: Source, c: Cursor, through?: number) {
+  const theirs = await writtenBy(app, userId);
+  return (await all<{ line: number; name: string; said: string; sender_kind: string; sender_id: string | null; at: number }>(app.db,
     chatLines("line,substr(sender_name,1,80) name,substr(content,1,1200) said,sender_kind,sender_id,create_ms at",
-      through === undefined ? " order by line limit 200" : " where line<=? order by line"), ...chatArgs(s, c), ...(through === undefined ? [] : [through]))
+      through === undefined ? " order by line limit 200" : " where line<=? order by line"), ...chatArgs(s, c), ...(through === undefined ? [] : [through])))
     .map(({ name, said, sender_kind, sender_id, line, at }) => {
       const owner = theirs.is({ sender_kind, sender_id });
       return { line, text: `${name}（${owner ? "owner" : "user"}）：${said}`, at, ...(owner ? { owner: true } : sender_id ? { senderId: sender_id } : {}) };
@@ -293,23 +294,23 @@ export function chatRows(app: App, userId: string, s: Source, c: Cursor, through
 type IngestPart = Pick<Part, "source" | "from" | "to" | "updatedAt"> & { selected?: number[] };
 export type IngestItem = { itemId: string; title: string; startedAt: string; parts: IngestPart[] };
 
-export function ingestFollowItems(app: App, userId: string, spaceId: string, reading: Reading[], copyLines?: Record<string, number[]>) {
+export async function ingestFollowItems(app: App, userId: string, spaceId: string, reading: Reading[], copyLines?: Record<string, number[]>) {
   const groups: GroupCache = new Map();
   const items = new Map<string, { item: Item; flow: ItemFlow | null; input: IngestItem; cursors: Part[] }>();
   const leads = new Map<string, Set<string>>();
   for (const { sourceId, from, to, version } of reading) {
-    for (const { item, anchor, source } of followingItems(app, sourceId, userId)) {
+    for (const { item, anchor, source } of await followingItems(app, sourceId, userId)) {
       // 只接手精读能写的普通事项。另一份副本的行号和游标归它自己的跟进。
       if (source.id !== sourceId || item.spaceId !== spaceId || classify("items", item).length ||
-        !canWrite(app, userId, item.spaceId) || !itemAccess(app, userId, item, "write")) continue;
+        !await canWrite(app, userId, item.spaceId) || !await itemAccess(app, userId, item, "write")) continue;
       // 刚开始关注、还没轮到第一次跟进时，也要按关注时间筛这批新消息。
-      if (source.kind === "chat") initSource(app, item.id, anchor.startedAt, source, from - 1);
-      const c = one<Cursor>(app.db, "select * from item_follow_cursors where item_id=? and source_id=? and started_at=?", item.id, sourceId, anchor.startedAt);
+      if (source.kind === "chat") await initSource(app, item.id, anchor.startedAt, source, from - 1);
+      const c = await one<Cursor>(app.db, "select * from item_follow_cursors where item_id=? and source_id=? and started_at=?", item.id, sourceId, anchor.startedAt);
       if (!c) continue;
       const part: IngestPart = { source: sourceId, from, to, updatedAt: version };
       let seen: number[] | undefined, saved = true;
       if (source.kind === "chat") {
-        const rows = chatRows(app, userId, source, c, to);
+        const rows = await chatRows(app, userId, source, c, to);
         const covered = new Set(json<number[]>(c.seen ?? "[]", []).filter(n => n > c.line));
         const selected = copyLines?.[sourceId];
         const fresh = rows.filter(r => r.line >= from && !covered.has(r.line) && (!selected || selected.includes(r.line)));
@@ -317,17 +318,17 @@ export function ingestFollowItems(app: App, userId: string, spaceId: string, rea
         part.from = fresh[0].line;
         if (selected) part.selected = selected;
         const chat = larkChatOfUri(source.uri);
-        const plan = chat ? groupPlan(app, chat, item.id, groups) : null;
+        const plan = chat ? await groupPlan(app, chat, item.id, groups) : null;
         // 同群另有精读不能代写的事项，仍由原来的主事项把这些行带给它们。
-        const shared = plan?.lead === item.id && plan.followers.some(f =>
-          (f.userId !== userId || f.source !== sourceId || f.spaceId !== spaceId) && mayCite(app, f.userId, `src:${sourceId}`));
+        const shared = plan?.lead === item.id && await seqSome(plan.followers, async f =>
+          (f.userId !== userId || f.source !== sourceId || f.spaceId !== spaceId) && await mayCite(app, f.userId, `src:${sourceId}`));
         saved = !plan || plan.lead === item.id && !shared;
         // 聊天的 seen 暂存已跟过的行号，等补完前一批的空档或同群交接后再推进整段。
         for (const r of fresh) covered.add(r.line);
         if (shared || rows.some(r => !covered.has(r.line))) seen = [...covered];
       } else {
-        if (!pending(app, source, c).count) continue;
-        seen = hashesOf(docLines(app, sourceId));
+        if (!(await pending(app, source, c)).count) continue;
+        seen = hashesOf(await docLines(app, sourceId));
       }
       let entry = items.get(item.id);
       if (!entry) {
@@ -351,22 +352,22 @@ export function ingestFollowItems(app: App, userId: string, spaceId: string, rea
  * read them for this item, which gets its findings instead): a part of their own (`mates`), held back
  * from the early commit of the covered lines (`held`) so they reach the run.
  */
-export function matesFor(app: App, item: Item, parts: Part[], covered: Part[], groups: GroupCache) {
+export async function matesFor(app: App, item: Item, parts: Part[], covered: Part[], groups: GroupCache) {
   const mates: Mate[] = [], extra: Part[] = [], held = new Set<string>();
   let lines = 0, latest = 0;
-  for (const s of sourcesOf(app, item)) {
+  for (const s of await sourcesOf(app, item)) {
     const chat = s.kind === "chat" ? larkChatOfUri(s.uri) : undefined;
-    const plan = chat ? groupPlan(app, chat, item.id, groups) : null;
+    const plan = chat ? await groupPlan(app, chat, item.id, groups) : null;
     if (!chat || !plan || plan.lead !== item.id) continue;
     // Only items whose person may read these lines themselves (in the group): they are cited on their items.
-    const others = plan.followers.filter((f) => f.id !== item.id && mayCite(app, f.userId, `src:${s.id}`));
+    const others = await seqFilter(plan.followers, async (f) => f.id !== item.id && await mayCite(app, f.userId, `src:${s.id}`));
     const raw = parts.find((p) => p.source === s.id), done = covered.find((p) => p.source === s.id);
     if (!others.length || !raw && !done) continue;
     mates.push(...others.map((f) => ({ itemId: f.id, userId: f.userId, startedAt: f.startedAt, chat, source: f.source, via: s.id })));
-    const c = one<Cursor>(app.db, "select * from item_follow_cursors where item_id=? and source_id=?", item.id, s.id);
+    const c = await one<Cursor>(app.db, "select * from item_follow_cursors where item_id=? and source_id=?", item.id, s.id);
     if (!c) continue;
     const to = Math.max(raw?.to ?? 0, done?.to ?? 0), have = new Set(raw?.lines.map((l) => l.line));
-    const rest = chatRows(app, item.userId, s, c).filter((l) => l.line <= to && !have.has(l.line));
+    const rest = (await chatRows(app, item.userId, s, c)).filter((l) => l.line <= to && !have.has(l.line));
     if (done) held.add(s.id);
     if (!rest.length) continue;
     extra.push({ source: s.id, from: rest[0].line, to: rest.at(-1)!.line, updatedAt: s.updated_at, lines: rest, mates: true });
@@ -377,13 +378,13 @@ export function matesFor(app: App, item: Item, parts: Part[], covered: Part[], g
 }
 
 /** What the run is told about the other items it notes changes for: whose, what, where their flow is. */
-export function matesBrief(app: App, mates: Mate[]) {
-  return mates.map((m) => {
-    const item = getItem(app, m.itemId), f = followAnchor(app, m.itemId);
-    const stages = f?.flow ? itemStages(app, m.itemId).map((s) => `${s.id}（${f.flow!.definition.stages.find((d) => d.id === s.id)?.name ?? s.id}）：${s.state}`).join("；") : "";
-    return [`- ${item.id}「${truncate(item.title, 60)}」（${nameForOthers(app, item.userId)}的；截止：${item.dueAt ?? "未定"}）`,
+export async function matesBrief(app: App, mates: Mate[]) {
+  return (await seqMap(mates, async (m) => {
+    const item = await getItem(app, m.itemId), f = await followAnchor(app, m.itemId);
+    const stages = f?.flow ? (await itemStages(app, m.itemId)).map((s) => `${s.id}（${f.flow!.definition.stages.find((d) => d.id === s.id)?.name ?? s.id}）：${s.state}`).join("；") : "";
+    return [`- ${item.id}「${truncate(item.title, 60)}」（${await nameForOthers(app, item.userId)}的；截止：${item.dueAt ?? "未定"}）`,
       item.detail ? `  ${truncate(item.detail.replace(/\s+/g, " "), 300)}` : "", stages ? `  流程阶段：${stages}` : "  没有在走的流程：stages 不填"].filter(Boolean).join("\n");
-  }).join("\n");
+  })).join("\n");
 }
 
 type Collected = { parts: Part[]; covered: Part[]; count: number; latest: number; waiting: string[]; late: string[] };
@@ -396,23 +397,23 @@ type Collected = { parts: Part[]; covered: Part[]; count: number; latest: number
  * chat captured without digesting, material marked reference-only or ignored, a space without
  * auto-ingest, someone else's run, a run that failed.
  */
-export function collect(app: App, item: Item, at: Date, groups?: GroupCache): Collected {
+export async function collect(app: App, item: Item, at: Date, groups?: GroupCache): Promise<Collected> {
   let count = 0, latest = 0;
   const parts: Part[] = [], covered: Part[] = [], waiting: string[] = [], late: string[] = [];
   const id = item.id, wait = ingestWaitMs(app);
-  for (const s of sourcesOf(app, item)) {
-    const c = one<Cursor>(app.db, "select * from item_follow_cursors where item_id=? and source_id=?", id, s.id);
+  for (const s of await sourcesOf(app, item)) {
+    const c = await one<Cursor>(app.db, "select * from item_follow_cursors where item_id=? and source_id=?", id, s.id);
     if (!c) continue;
-    const p = pending(app, s, c);
+    const p = await pending(app, s, c);
     if (!p.count) continue;
     if (s.kind === "chat") {
-      const all200 = chatRows(app, item.userId, s, c);
+      const all200 = await chatRows(app, item.userId, s, c);
       // Another item leads this group (groupPlan): what is said after its reading begins is read in its run, for this item too.
-      const chat = groups ? larkChatOfUri(s.uri) : undefined, plan = chat ? groupPlan(app, chat, item.id, groups) : null;
-      const until = plan && plan.lead !== id && mayCite(app, item.userId, `src:${plan.leadSource}`) ? leadFrom(app, plan) : null;
+      const chat = groups ? larkChatOfUri(s.uri) : undefined, plan = chat ? await groupPlan(app, chat, item.id, groups) : null;
+      const until = plan && plan.lead !== id && await mayCite(app, item.userId, `src:${plan.leadSource}`) ? await leadFrom(app, plan) : null;
       const cut = until === null ? -1 : all200.findIndex((l) => l.at > until);
       const rows = cut < 0 ? all200 : all200.slice(0, cut);
-      const reads = ingestRead(app, item.userId, s.id), onIt = ingestPending(app, item.userId, s.id);
+      const reads = await ingestRead(app, item.userId, s.id), onIt = await ingestPending(app, item.userId, s.id);
       const followed = new Set(json<number[]>(c.seen ?? "[]", []).filter(n => n > c.line));
       if (!reads.r.length && !onIt && !followed.size) {
         // Not digested by 整理 for this person: the lines as they are.
@@ -447,7 +448,7 @@ export function collect(app: App, item: Item, at: Date, groups?: GroupCache): Co
     if (s.kind === "conversation") {
       count += p.count;
       // Each non-command message appends a blank line then a heading and its possibly multiline text.
-      const messages = all<{ line_end: number; text: string; speaker: string | null; asker: string | null }>(app.db, `select line_end,substr(text,1,1200) text,speaker,asker from (${conversationRows}) where line_end>? and role='user' order by line_end limit 200`, s.id, c.line);
+      const messages = await all<{ line_end: number; text: string; speaker: string | null; asker: string | null }>(app.db, `select line_end,substr(text,1,1200) text,speaker,asker from (${conversationRows}) where line_end>? and role='user' order by line_end limit 200`, s.id, c.line);
       // A colleague's turn in a conversation (a group the bot answers in) is theirs, not the owner's.
       const rows = messages.flatMap((m) => m.text.split("\n").map((text, i) => ({ line: m.line_end + i, text: `${i === 0 ? `${m.speaker || (m.asker ? `${m.asker}（同事）` : "本人")}：` : ""}${text}`, ...(!m.speaker && !m.asker ? { owner: true } : {}) })));
       parts.push({ source: s.id, from: rows[0].line, to: rows.at(-1)!.line, updatedAt: s.updated_at, lines: rows });
@@ -455,20 +456,20 @@ export function collect(app: App, item: Item, at: Date, groups?: GroupCache): Co
       continue;
     }
     // A document 整理 read at this version: its findings stand for the change.
-    if (ingestRead(app, item.userId, s.id).v === s.updated_at) {
-      covered.push({ source: s.id, from: 0, to: 0, updatedAt: s.updated_at, lines: [], seen: hashesOf(docLines(app, s.id)) });
+    if ((await ingestRead(app, item.userId, s.id)).v === s.updated_at) {
+      covered.push({ source: s.id, from: 0, to: 0, updatedAt: s.updated_at, lines: [], seen: hashesOf(await docLines(app, s.id)) });
       continue;
     }
-    if (ingestPending(app, item.userId, s.id)) {
+    if (await ingestPending(app, item.userId, s.id)) {
       if (at.getTime() - Date.parse(s.updated_at) < wait) { waiting.push(s.id); continue; }
       late.push(s.id);
     }
     // A changed document is read once, a bounded excerpt, and only its lines that were not there before go on.
-    const lines = docLines(app, s.id), before = c.seen ? new Set(json<number[]>(c.seen, [])) : null;
+    const lines = await docLines(app, s.id), before = c.seen ? new Set(json<number[]>(c.seen, [])) : null;
     const fresh = before ? lines.filter((l) => l.text.trim() && !before.has(lineHash(l.text.trim()))) : lines.filter((l) => l.text.trim());
     if (!fresh.length) {
       // Lines were only removed or moved: nothing to read, the cursor moves on.
-      run(app.db, "update item_follow_cursors set source_updated_at=?,seen=?,updated_at=? where item_id=? and source_id=?", s.updated_at, JSON.stringify(hashesOf(lines)), now(), id, s.id);
+      await run(app.db, "update item_follow_cursors set source_updated_at=?,seen=?,updated_at=? where item_id=? and source_id=?", s.updated_at, JSON.stringify(hashesOf(lines)), now(), id, s.id);
       continue;
     }
     count += p.count;
@@ -477,21 +478,21 @@ export function collect(app: App, item: Item, at: Date, groups?: GroupCache): Co
   }
   return { parts, covered, count, latest, waiting, late };
 }
-export function commitParts(app: App, id: string, startedAt: string, parts: Part[]) {
+export async function commitParts(app: App, id: string, startedAt: string, parts: Part[]) {
   for (const p of parts) {
-    run(app.db, `update item_follow_cursors set line=max(line,?),source_updated_at=?,seen=coalesce(?,seen),updated_at=?
+    await run(app.db, `update item_follow_cursors set line=max(line,?),source_updated_at=?,seen=coalesce(?,seen),updated_at=?
       where item_id=? and source_id=? and started_at=?`, p.seen ? 0 : p.to, p.updatedAt, p.seen ? JSON.stringify(p.seen) : null, now(), id, p.source, startedAt);
   }
 }
-export function commitBatch(app: App, id: string, batch: Batch) {
-  commitParts(app, id, batch.startedAt, batch.parts);
-  if (batch.findings) commitFindings(app, id, batch.startedAt, batch.findings.through);
+export async function commitBatch(app: App, id: string, batch: Batch) {
+  await commitParts(app, id, batch.startedAt, batch.parts);
+  if (batch.findings) await commitFindings(app, id, batch.startedAt, batch.findings.through);
 }
 
 /**
  * Whether the person may cite these lines on their item: a space of theirs, or a group's lines they
  * were in the group for though the copy is someone else's (items/evidence.ts, auth/chat-readers.ts).
  */
-export function mayCite(app: App, userId: string, ref: string) {
-  try { validateItemRefs(app, [ref], userId, null, null); return true; } catch { return false; }
+export async function mayCite(app: App, userId: string, ref: string) {
+  try { await validateItemRefs(app, [ref], userId, null, null); return true; } catch { return false; }
 }

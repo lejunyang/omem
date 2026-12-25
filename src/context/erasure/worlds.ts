@@ -1,3 +1,4 @@
+import { seqFilter } from "../../core/seq.ts";
 import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
@@ -23,29 +24,29 @@ type At = [step: "blobs", part: string] | [step: "rows", file: string, byte: num
 
 type Page = { found: number; after: At | null };
 /** One page, as much as a moment allows: how many things were found in it, and where the next one starts (null: that was the last). */
-export function worldsPage(app: App, c: SweepContext, after: unknown[] | null, hits: number): Page {
+export async function worldsPage(app: App, c: SweepContext, after: unknown[] | null, hits: number): Promise<Page> {
   if (!existsSync(join(app.home, "evals"))) return { found: 0, after: null };
   const until = performance.now() + MOMENT;
   let found = 0, at = (after ?? ["blobs", ""]) as At | null;
   while (at && performance.now() < until) {
-    const page = step(app, c, at, hits + found);
+    const page = await step(app, c, at, hits + found);
     found += page.found;
     at = page.after;
   }
   return { found, after: at };
 }
 
-function step(app: App, c: SweepContext, at: At, hits: number): Page {
+async function step(app: App, c: SweepContext, at: At, hits: number): Promise<Page> {
   if (at[0] === "cache") return { found: 0, after: dropAssembled(app) ? null : at };
   if (at[0] === "rows") return rowsPage(app, c, at[1], at[2], hits);
   const part = PARTS.find((p) => p > at[1] && existsSync(join(app.home, BLOBS, p)));
-  return part === undefined ? { found: 0, after: nextRows(app, "", hits) } : { found: storedIn(join(app.home, BLOBS), part).filter((h) => dropBlob(app, c, h, false)).length, after: ["blobs", part] };
+  return part === undefined ? { found: 0, after: nextRows(app, "", hits) } : { found: (await seqFilter(storedIn(join(app.home, BLOBS), part), (h) => dropBlob(app, c, h, false))).length, after: ["blobs", part] };
 }
 
-function dropBlob(app: App, c: SweepContext, hash: string, close: boolean) {
+async function dropBlob(app: App, c: SweepContext, hash: string, close: boolean) {
   const text = getText(join(app.home, BLOBS), hash);
   if (text === null || !c.sole.find(text, close).length) return false;
-  c.hold.file(join(BLOBS, textPath(hash)));
+  await c.hold.file(join(BLOBS, textPath(hash)));
   return true;
 }
 
@@ -58,7 +59,7 @@ function nextRows(app: App, file: string, hits: number): At | null {
 }
 
 type Line = { id?: unknown; source_id?: unknown; text?: { $blob?: string } };
-function rowsPage(app: App, c: SweepContext, file: string, from: number, hits: number): Page {
+async function rowsPage(app: App, c: SweepContext, file: string, from: number, hits: number): Promise<Page> {
   const full = join(app.home, file);
   if (!existsSync(full)) return { found: 0, after: nextRows(app, file, hits) };
   const sources = file.endsWith(`${join("rows", "sources")}.jsonl.zst`), all = zstdDecompressSync(readFileSync(full)), page: string[] = [];
@@ -69,17 +70,17 @@ function rowsPage(app: App, c: SweepContext, file: string, from: number, hits: n
     const row = json<Line>(line, {}), of = String(sources ? row.id : row.source_id), related = c.sources.has(of);
     if (c.sources.get(of)) {
       // The material itself: its row goes, and its text by the rule for what is known to be from it.
-      if (row.text?.$blob) dropBlob(app, c, row.text.$blob, true);
+      if (row.text?.$blob) await dropBlob(app, c, row.text.$blob, true);
       found++;
       continue;
     }
-    const next = (related ? c.all : c.sole).scrubStored(line, related);
+    const next = await (related ? c.all : c.sole).scrubStored(line, related);
     if (next !== null) found++;
     page.push(`${next ?? line}\n`);
   }
   if (!found) return { found, after: to < all.length ? ["rows", file, to] : nextRows(app, file, hits) };
   const left = Buffer.from(page.join(""));
-  c.hold.file(file);
+  await c.hold.file(file);
   writeFileSync(full, zstdCompressSync(Buffer.concat([all.subarray(0, from), left, all.subarray(to)])));
   return { found, after: to < all.length ? ["rows", file, from + left.length] : nextRows(app, file, hits + found) };
 }

@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../../src/core/seq.ts";
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -27,7 +28,7 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("memories m
       { id: "day", kind: "updated", question: "发布日定在哪天？", answers: [{ since: "2026-03-01", text: "周二", has: ["周二"] }, { since: "2026-03-03", text: "周四", has: ["周四"] }] },
       { id: "dog", kind: "never", question: "小李的狗叫什么？", answers: [] },
     ];
-    const { home, wrote, exams } = await runTimeline({ home: emptyLibrary(join(work, "start"), space), questions, days: [
+    const { home, wrote, exams } = await runTimeline({ home: await emptyLibrary(join(work, "start"), space), questions, days: [
       { at: "2026-03-02T23:59:00.000Z", materials: [chat("小王：发布日定在周二，大家记一下\n小李：中午吃面吗"), { uri: "说明.md", title: "说明", kind: "doc", text: "评审定在周一上午。" }] },
       { at: "2026-03-04T23:59:00.000Z", materials: [chat("小李：好的\n小王：发布日定在周四，周二来不及")] },
     ] }, worldSteps({ dir, work, spaceId: "proj", config, timeoutMs: 120_000 }));
@@ -41,21 +42,21 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("memories m
     // 只留下最后一天之后的那份库，时间是那几天的。
     expect([steps, readdirSync(work).sort()]).toEqual([["1-write", "2-write", "3-exam"], ["after-2", "start"]]);
     const app = App.open(home);
-    expect(memoryHistory(app, old.id).map(m => m.createdAt.slice(0, 13))).toEqual(["2026-03-02T23", "2026-03-04T23"].map(t => expect.stringMatching(`^${t}|^${t.slice(0, 8)}0[35]T00`)));
+    expect((await memoryHistory(app, old.id)).map(m => m.createdAt.slice(0, 13))).toEqual(["2026-03-02T23", "2026-03-04T23"].map(t => expect.stringMatching(`^${t}|^${t.slice(0, 8)}0[35]T00`)));
     app.db.close();
     const calls = readFileSync(join(out, "3-exam", "products", "calls.jsonl"), "utf8").trim().split("\n").map(l => (JSON.parse(l) as { name: string }).name);
     expect(new Set(calls)).toEqual(new Set(["recall"]));
   });
 
   it("asks the review, one writing and the carrying of a library that stays as it was, and puts it in one report", async () => {
-    const app = testApp(), space = "proj";
-    createSpace(app, { id: space, name: "项目 A", kind: "project" });
+    const app = await testApp(), space = "proj";
+    await createSpace(app, { id: space, name: "项目 A", kind: "project" });
     const rules = Array.from({ length: 6 }, (_, i) => `第 ${i + 1} 组的例会定在每月 ${i + 11} 号，不能改期。`);
-    importText(app, space, { uri: "约定.md", text: rules.join("\n") });
-    const source = one<{ id: string }>(app.db, "select id from sources")!.id;
-    const good = rules.map((content, i) => ({ ...getMemory(app, remember(app, { spaceId: space, kind: "agreement", content, sourceRefs: [`src:${source}#L${i + 1}-L${i + 1}`] }).id) }));
+    await importText(app, space, { uri: "约定.md", text: rules.join("\n") });
+    const source = (await one<{ id: string }>(app.db, "select id from sources"))!.id;
+    const good = await seqMap(rules, async (content, i) => ({ ...await getMemory(app, (await remember(app, { spaceId: space, kind: "agreement", content, sourceRefs: [`src:${source}#L${i + 1}-L${i + 1}`] })).id) }));
     // 库里还有一条没复核的：不是题目，不交给复核。
-    remember(app, { spaceId: "personal", kind: "fact", content: "和这次无关的一条。", sourceRefs: [`src:${source}#L1-L1`] });
+    await remember(app, { spaceId: "personal", kind: "fact", content: "和这次无关的一条。", sourceRefs: [`src:${source}#L1-L1`] });
     app.db.close();
     const cases: Cases = {
       recall: [{ id: "hello", text: "你好", chat: true, userId: "owner", spaceId: space, want: [] }],
@@ -73,7 +74,7 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("memories m
     expect([kept.error, kept.lines.find(l => l.key === "review.rewrite")!.setups, kept.replays.map(r => r.status)]).toEqual([null, [{ mean: 1, low: 1, high: 1, runs: 1 }], ["done", "done", "done"]]);
     expect(existsSync(join(dir, review.dir, "products", "prompts"))).toBe(true);
     const after = App.open(app.home);
-    expect(all(after.db, "select count(*) n, sum(reviewed_at is null) waiting from memories where status = 'active'")).toEqual([{ n: 7, waiting: 7 }]);
+    expect(await all(after.db, "select count(*) n, sum(reviewed_at is null) waiting from memories where status = 'active'")).toEqual([{ n: 7, waiting: 7 }]);
     after.db.close();
   });
 });

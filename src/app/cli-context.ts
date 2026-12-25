@@ -19,8 +19,8 @@ export function contextCommands(program: Command, home: () => string) {
     if (view.unknown.length) console.log(`保留未识别的旧设置：${view.unknown.join("、")}`);
   });
   function change(enabled: boolean) {
-    return (id: string) => {
-      const result = changeContext(home(), id, enabled);
+    return async (id: string) => {
+      const result = await changeContext(home(), id, enabled);
       const kind = result.kinds.find(k => k.id === id)!;
       console.log(`${kind.label}（${id}）下次启动：${state(kind)}。${result.changed ? "重启服务后生效。" : "未修改设置。"}`);
     };

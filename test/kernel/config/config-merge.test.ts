@@ -52,11 +52,11 @@ it("决策分级校验指出缺少接入点的模型和引用了未配置级的�
   ]);
 });
 
-it("精读默认等安静 30 分钟，读旧配置时沿用指定的等待时间，显式的新键优先", () => {
+it("精读默认等安静 30 分钟，读旧配置时沿用指定的等待时间，显式的新键优先", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-ingest-config-"));
   const fresh = loadConfig(home);
   expect(fresh.ingest).toMatchObject({ quietMinutes: 30, maxWaitMinutes: 180, chatLines: 300, chatChars: 30_000 });
-  saveConfig(fresh, home);
+  await saveConfig(fresh, home);
   expect(loadConfig(home).ingest).toEqual(fresh.ingest);
 
   writeFileSync(join(home, "config.json"), JSON.stringify({ ingest: { chatWaitMinutes: 12 } }));
@@ -64,7 +64,7 @@ it("精读默认等安静 30 分钟，读旧配置时沿用指定的等待时间
   expect(legacy.ingest.quietMinutes).toBe(12);
   legacy.ingest.quietMinutes = 25;
   legacy.ingest.maxWaitMinutes = 120;
-  saveConfig(legacy, home);
+  await saveConfig(legacy, home);
   expect(loadConfig(home).ingest).toMatchObject({ quietMinutes: 25, maxWaitMinutes: 120, chatWaitMinutes: 12 });
 });
 
@@ -86,18 +86,18 @@ it("精读按档位配置，常规档逐项沿用实例的等待时间", () => {
     .toEqual({ quietMinutes: 7, maxWaitMinutes: 45, maxRunsPerDay: 3 });
 });
 
-it("旧流程配置补齐提交检查默认值，并保持各次加载独立", () => {
+it("旧流程配置补齐提交检查默认值，并保持各次加载独立", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-commits-config-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ flows: {} }));
   const first = loadConfig(home), second = loadConfig(home);
   expect(first.flows.commits).toEqual({ enabled: true, quietMinutes: 30 });
   first.flows.commits.enabled = false;
   expect(second.flows.commits.enabled).toBe(true);
-  saveConfig(first, home);
+  await saveConfig(first, home);
   expect(loadConfig(home).flows.commits.enabled).toBe(false);
 });
 
-it("旧配置不配流程档位，各档可独立保存并合并其他进程的设置", () => {
+it("旧配置不配流程档位，各档可独立保存并合并其他进程的设置", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-tiers-"));
   const first = loadConfig(home), second = loadConfig(home);
   expect(first.agents.tiers).toEqual({});
@@ -106,11 +106,11 @@ it("旧配置不配流程档位，各档可独立保存并合并其他进程的�
   // Simulate another process; this process's merge baseline stays at what it loaded.
   writeFileSync(join(home, "config.json"), JSON.stringify(first));
   second.agents.tiers.strong = { profile: "example-ai", model: "large" };
-  saveConfig(second, home);
+  await saveConfig(second, home);
   expect(loadConfig(home).agents.tiers).toEqual({ cheap: { profile: "example-ai", model: "small", effort: "low" }, strong: { profile: "example-ai", model: "large" } });
 });
 
-it("loads a config that still has review tiers, keeps the rest of the review settings and drops the tiers on the next save", () => {
+it("loads a config that still has review tiers, keeps the rest of the review settings and drops the tiers on the next save", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-old-review-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ review: {
     tiers: [{ id: "full", name: "完整", when: { field: "change.lines", op: "gte", value: 300 }, checks: ["reviewer", "review-business"], maxRounds: 3, lead: true, confirmPlan: true }],
@@ -120,13 +120,13 @@ it("loads a config that still has review tiers, keeps the rest of the review set
   expect(config.review).not.toHaveProperty("tiers");
   expect(config.review).toMatchObject({ rereviewAllEvery: 5, checks: { "review-business": { label: "业务", blocks: "major" } } });
   config.review.rereviewAllEvery = 4;
-  saveConfig(config, home);
+  await saveConfig(config, home);
   const onDisk = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
   expect(onDisk.review).not.toHaveProperty("tiers");
   expect(onDisk.review.rereviewAllEvery).toBe(4);
 });
 
-it("a save from a process that loaded earlier keeps what another hand wrote since", () => {
+it("a save from a process that loaded earlier keeps what another hand wrote since", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-config-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ notify: { quietStart: 23 } }));
   const service = loadConfig(home);
@@ -138,7 +138,7 @@ it("a save from a process that loaded earlier keeps what another hand wrote sinc
   // The service then saves one setting of its own.
   const next = structuredClone(service);
   next.notify.quietStart = 22;
-  saveConfig(next, home);
+  await saveConfig(next, home);
   const onDisk = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
   expect(onDisk.notify).toEqual({ quietStart: 22, quietEnd: 9 });
   expect(onDisk.lark).toEqual({ enabled: true, appId: "cli_demo" });
@@ -153,7 +153,7 @@ it("accepts a search API on localhost or the LAN and only http(s)", () => {
   for (const bad of ["ftp://example.com/v1", "javascript:alert(1)", "api.example.com/v1"]) expect(url(bad), bad).toBe(false);
 });
 
-it("旧档位与任务候选留在原处，空的组读它们；保存过的组重新加载后保留", () => {
+it("旧档位与任务候选留在原处，空的组读它们；保存过的组重新加载后保留", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-ai-policy-"));
   const ai = { profile: "example", model: "small", effort: "low" };
   writeFileSync(join(home, "config.json"), JSON.stringify({ agents: { tiers: { cheap: ai }, routing: { candidates: [{ ...ai, when: "短任务" }] } } }));
@@ -165,7 +165,7 @@ it("旧档位与任务候选留在原处，空的组读它们；保存过的组�
   config.agents.tiers.cheap = { profile: "edited" };
   expect(groupItems({ config }, "cheap")).toEqual([{ profile: "edited" }]);
   config.agents.groups[2].items.push({ profile: "second" });
-  saveConfig(config, home);
+  await saveConfig(config, home);
   expect(loadConfig(home).agents.groups).toEqual(config.agents.groups);
   expect(groupItems({ config: loadConfig(home) }, "cheap")).toEqual([{ profile: "second" }]);
   expect(config.agents.policy).toEqual({ deny: [], classes: {} });

@@ -9,8 +9,8 @@ import "../../../../../src/adapters/channels/lark/hooks/identity.ts";
 import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
 let app: App;
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   testLarkConfig(app).ownerOpenId = "ou_boss";
   testLarkConfig(app).appId = "cli_main";
 });
@@ -59,21 +59,21 @@ it("原始配置段的字段逐个校验：缺、空、类型不对都当没配"
   expect(handler.resolve(app, "ou_boss", "owner")).toBeNull();
 });
 
-it("主机器人认人用的 open_id：经扩展点和飞书内部的 larkOpenIdOf 相同，只取主应用或没写应用的别名，模块关着也一样", () => {
-  const wang = createUser(app, { name: "小王", id: "wang" }).id;
-  const lin = createUser(app, { name: "小林", id: "lin" }).id;
-  const zhou = createUser(app, { name: "小周", id: "zhou" }).id;
-  linkIdentity(app, wang, "lark", "ou_wang", { kind: "alias" });
-  linkIdentity(app, lin, "lark", "ou_lin_other_app", { kind: "alias", appId: "cli_other" });
-  linkIdentity(app, lin, "lark", "on_lin", { kind: "login" });
-  linkIdentity(app, zhou, "lark", "ou_zhou_main", { kind: "alias", appId: "cli_main" });
+it("主机器人认人用的 open_id：经扩展点和飞书内部的 larkOpenIdOf 相同，只取主应用或没写应用的别名，模块关着也一样", async () => {
+  const wang = (await createUser(app, { name: "小王", id: "wang" })).id;
+  const lin = (await createUser(app, { name: "小林", id: "lin" })).id;
+  const zhou = (await createUser(app, { name: "小周", id: "zhou" })).id;
+  await linkIdentity(app, wang, "lark", "ou_wang", { kind: "alias" });
+  await linkIdentity(app, lin, "lark", "ou_lin_other_app", { kind: "alias", appId: "cli_other" });
+  await linkIdentity(app, lin, "lark", "on_lin", { kind: "login" });
+  await linkIdentity(app, zhou, "lark", "ou_zhou_main", { kind: "alias", appId: "cli_main" });
   const expected = { wang: "ou_wang", lin: undefined, zhou: "ou_zhou_main", nobody: undefined };
   for (const off of [false, true]) {
     setDisabledModules(off ? ["lark"] : []);
     for (const [user, id] of Object.entries(expected)) {
-      expect(channelDirectId(app, "lark", user)).toBe(id);
-      expect(larkOpenIdOf(app, user)).toBe(id);
+      expect(await channelDirectId(app, "lark", user)).toBe(id);
+      expect(await larkOpenIdOf(app, user)).toBe(id);
     }
   }
-  expect(channelDirectId(app, "telegram", wang)).toBeUndefined();
+  expect(await channelDirectId(app, "telegram", wang)).toBeUndefined();
 });

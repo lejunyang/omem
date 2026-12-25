@@ -45,4 +45,4 @@ function normalizeSpaceSettings(next: unknown, prev: unknown): unknown {
 bound.spaceSettings = normalizeSpaceSettings;
 bound.hasSpaceSpec = hasSpaceSpec;
 // A prototype being made or looked at keeps its workspace and dev server (protos.ts `holder_run_id`).
-bound.holdsWorkspace = (app, runId) => !!one(app.db, "select 1 from uidesign_protos where holder_run_id=? and status in ('drafting','review')", runId);
+bound.holdsWorkspace = async (app, runId) => !!await one(app.db, "select 1 from uidesign_protos where holder_run_id=? and status in ('drafting','review')", runId);

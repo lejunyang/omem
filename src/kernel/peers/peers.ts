@@ -122,13 +122,13 @@ export async function serviceRunning(app: App) {
  * A pairing code for another machine: this node's id, its addresses and a new token — the owner's (one
  * of the owner's own devices), or a service account's (another server this one shares with, federation.ts).
  */
-export function invite(app: App, opts: { url?: string; label?: string; userId: string }) {
-  return withinTx(app.db, () => {
-    const owner = opts.userId === hostAccount(app).userId;
-    if (!owner && (!opts.userId || !activeUser(findUser(app, opts.userId)))) throw new HttpError(403, "配对需要有效的用户账号");
+export async function invite(app: App, opts: { url?: string; label?: string; userId: string }) {
+  return withinTx(app.db, async () => {
+    const owner = opts.userId === (await hostAccount(app)).userId;
+    if (!owner && (!opts.userId || !activeUser(await findUser(app, opts.userId)))) throw new HttpError(403, "配对需要有效的用户账号");
     const id = nodeId(app);
     const urls = opts.url ? [trim(opts.url)] : localUrls(app);
-    const token = createApiToken(app, opts.userId, `${owner ? "peer" : "fed"}:${opts.label ?? "device"}`);
+    const token = await createApiToken(app, opts.userId, `${owner ? "peer" : "fed"}:${opts.label ?? "device"}`);
     const code = "omem1." + Buffer.from(JSON.stringify({ id, urls, token })).toString("base64url");
     return { id, urls, code };
   });
@@ -213,7 +213,7 @@ export async function dropPeerAgents(app: App, which: (peer: { id: string; agent
   if (a.default && gone.has(a.default)) a.default = undefined;
   a.fallback = a.fallback.filter((x) => !gone.has(x.profile));
   const { saveConfig } = await import("../../core/config.ts");
-  saveConfig(app.config, app.home);
+  await saveConfig(app.config, app.home);
 }
 
 /**

@@ -24,25 +24,25 @@ export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
     return symbolRelations(app, (req.params as { id: string }).id, o.qname);
   });
   server.delete("/api/sources/:id", async (req) => {
-    const id = canonicalSourceId(app, (req.params as { id: string }).id), user = who(req);
-    const right = requireErasable(app, user, id), { spaceId } = getSource(app, id);
-    deleteSource(app, id);
-    audit(app, user, "source.delete", `src:${id}`, { space: spaceId, as: right });
+    const id = await canonicalSourceId(app, (req.params as { id: string }).id), user = who(req);
+    const right = await requireErasable(app, user, id), { spaceId } = await getSource(app, id);
+    await deleteSource(app, id);
+    await audit(app, user, "source.delete", `src:${id}`, { space: spaceId, as: right });
     return { ok: true };
   });
   server.post("/api/sources/text", async (req) => {
     const b = q(z.object({ space: z.string().default("personal"), title: z.string().optional(), text: z.string().min(1), kind: z.enum(["note", "chat", "doc"]).optional(), ingest: z.boolean().default(true), unseen }), req.body);
     const r = await bringText(app, b.space, { title: b.title, text: b.text, kind: b.kind }, { userId: who(req), unseen: b.unseen });
-    if (r.status === "created") noteBrought(app, r.id, who(req));
-    const ingest = b.ingest ? scheduleIngest(app, b.space, [r.id]) : null;
+    if (r.status === "created") await noteBrought(app, r.id, who(req));
+    const ingest = b.ingest ? await scheduleIngest(app, b.space, [r.id]) : null;
     return { ...r, ingestRun: ingest?.id ?? null };
   });
   server.post("/api/sources/url", async (req) => {
     const b = q(z.object({ space: z.string().default("personal"), url: z.string().url(), ingest: z.boolean().default(true), unseen }), req.body);
     const r = await importUrl(app, b.space, b.url, { user: who(req), unseen: b.unseen });
-    if (r.status === "created") noteBrought(app, r.id, who(req));
+    if (r.status === "created") await noteBrought(app, r.id, who(req));
     const ids = [...(r.status !== "unchanged" ? [r.id] : []), ...(r.related ?? [])];
-    const ingest = b.ingest && ids.length ? scheduleIngest(app, b.space, ids) : null;
+    const ingest = b.ingest && ids.length ? await scheduleIngest(app, b.space, ids) : null;
     return { ...r, ingestRun: ingest?.id ?? null };
   });
   // A clip from the browser extension's side panel (its 「选择」 page): screenshots as image originals, asked or kept as a note (sources/clips.ts).
@@ -52,7 +52,7 @@ export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/sources/upload", async (req) => {
     const { space = "personal", unseen: now } = req.query as { space?: string; unseen?: string };
-    getSpace(app, space);
+    await getSpace(app, space);
     const dir = await mkdtemp(join(tmpdir(), "omem-up-"));
     const results: { name: string; id?: string; status?: string; error?: string; held?: true }[] = [];
     try {
@@ -61,7 +61,7 @@ export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
         await writeFile(file, await part.toBuffer());
         try {
           const r = await importFile(app, space, file, { uri: part.filename, mime: part.mimetype, user: who(req), unseen: now === "1" });
-          if (r?.status === "created") noteBrought(app, r.id, who(req));
+          if (r?.status === "created") await noteBrought(app, r.id, who(req));
           results.push(r ? { name: part.filename, id: r.id, status: r.status } : { name: part.filename, error: "没有能读这种格式的解析器" });
         } catch (e) {
           results.push({ name: part.filename, error: (e as Error).message, ...(e instanceof MaterialHeld ? { held: true } : {}) });
@@ -71,7 +71,7 @@ export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
       await rm(dir, { recursive: true, force: true });
     }
     const ids = results.filter((r) => r.id && r.status !== "unchanged").map((r) => r.id!);
-    const ingest = scheduleIngest(app, space, ids);
+    const ingest = await scheduleIngest(app, space, ids);
     return { results, ingestRun: ingest?.id ?? null };
   });
 }

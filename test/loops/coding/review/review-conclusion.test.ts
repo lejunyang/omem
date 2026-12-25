@@ -5,7 +5,7 @@ import { conclusionText, reviewDigest } from "../../../../src/loops/coding/revie
 import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { testApp } from "../../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 afterAll(() => app.db.close());
 
 describe("a review's conclusion on the owner's card", () => {
@@ -26,9 +26,9 @@ describe("a review's conclusion on the owner's card", () => {
     expect(conclusionText(linked)).toMatch(/\[合并请求\]\(https:\/\/code\.example\.test\/shop\/api\/merge_requests\/253\)…$/);
   });
 
-  it("names what failed and what is missing, and says nothing of what went fine", () => {
-    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "部分退款", input: { task: "部分退款", repos: ["personal"] } });
-    recordReview(app, { codeRunId: r.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "", findings: [
+  it("names what failed and what is missing, and says nothing of what went fine", async () => {
+    const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "部分退款", input: { task: "部分退款", repos: ["personal"] } });
+    await recordReview(app, { codeRunId: r.id, round: 1, check: "reviewer", verdict: "changes_requested", summary: "", findings: [
       { severity: "major", title: "部分退款没有写操作日志", file: "src/services/refund/audit.ts", line: 31, detail: "", suggestion: "", evidence: [], confidence: "high" },
       { severity: "blocker", title: "已发货的行被算进退款金额", file: "src/services/refund/calculator.ts", line: 88, detail: "", suggestion: "", evidence: [], confidence: "high" },
       { severity: "nit", title: "变量名可以更具体", detail: "", suggestion: "", evidence: [], confidence: "low" },
@@ -36,15 +36,15 @@ describe("a review's conclusion on the owner's card", () => {
     const lead = { verdict: "revise", summary: "还不能合：有 1 个阻塞问题。", changeRequest: "", rerun: [] } as unknown as LeadResult;
     const stat = " 25 files changed, 17881 insertions(+), 9184 deletions(-)";
     // Checks passed, the requirement is covered: neither is said.
-    setRunOutput(app, r.id, { repos: [{ space: "personal", diffStat: stat, diffBytes: 1, check: { command: "pnpm test", code: 0, output: "" } }], changePoints: { round: 1, points: [{ id: "C1", title: "按行退款", status: "done" }] } });
-    const fine = reviewDigest(app, getRun(app, r.id), 1, lead);
+    await setRunOutput(app, r.id, { repos: [{ space: "personal", diffStat: stat, diffBytes: 1, check: { command: "pnpm test", code: 0, output: "" } }], changePoints: { round: 1, points: [{ id: "C1", title: "按行退款", status: "done" }] } });
+    const fine = await reviewDigest(app, await getRun(app, r.id), 1, lead);
     expect(fine).not.toMatch(/files changed|检查|需求|改动/);
     // The most serious first, a line each, no paths.
     expect(fine).toMatch(/\*\*问题\*\*：阻断 1 · 严重 1 · 提示 1，默认要改 2 个\n1\. \[阻断\] 已发货的行被算进退款金额\n2\. \[严重\] 部分退款没有写操作日志/);
     expect(fine).not.toContain("src/services");
     // A failed check and an unfinished point are named.
-    setRunOutput(app, r.id, { repos: [{ space: "personal", diffStat: stat, diffBytes: 1, check: { command: "pnpm test", code: 1, output: "" } }], changePoints: { round: 1, points: [{ id: "C1", title: "按行退款", status: "done" }, { id: "C2", title: "退款写操作日志", status: "missing" }, { id: "C3", title: "运费按比例退", status: "partial" }] } });
-    const wrong = reviewDigest(app, getRun(app, r.id), 1, lead);
+    await setRunOutput(app, r.id, { repos: [{ space: "personal", diffStat: stat, diffBytes: 1, check: { command: "pnpm test", code: 1, output: "" } }], changePoints: { round: 1, points: [{ id: "C1", title: "按行退款", status: "done" }, { id: "C2", title: "退款写操作日志", status: "missing" }, { id: "C3", title: "运费按比例退", status: "partial" }] } });
+    const wrong = await reviewDigest(app, await getRun(app, r.id), 1, lead);
     expect(wrong).toContain("**检查没通过**：`pnpm test`（退出码 1）");
     expect(wrong).toContain("**需求没做全**：没实现 「退款写操作日志」；部分实现 「运费按比例退」");
   });

@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { endedKeyPauses, pauseOver } from "../backends/capacity.ts";
 import { AiRateLimitWaitExpired, FIRST_TRY_MS } from "./ai-rate-limit.ts";
@@ -10,12 +11,12 @@ import { AiRateLimitWaitExpired, FIRST_TRY_MS } from "./ai-rate-limit.ts";
  */
 const trying = new WeakMap<App, Map<string, Promise<void>>>();
 
-export type FirstRequest = { sent(): void; done(back: boolean): void };
+export type FirstRequest = { sent(): void; done(back: boolean): unknown };
 
 /** Waits for the one trying, or is the one. Undefined: the pause is over, or on again. */
 export async function goFirst(app: App, provider: string, model: string, wait: { signal?: AbortSignal; deadline?: number }): Promise<FirstRequest | undefined> {
   for (;;) {
-    const keys = endedKeyPauses(app, provider, model);
+    const keys = await endedKeyPauses(app, provider, model);
     if (!keys.length) return;
     let running = trying.get(app);
     if (!running) trying.set(app, running = new Map());
@@ -29,14 +30,14 @@ export async function goFirst(app: App, provider: string, model: string, wait: {
     const promise = new Promise<void>(resolve => { over = resolve; });
     for (const k of keys) tries.set(k, promise);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const done = (back: boolean) => {
+    const done = async (back: boolean) => {
       clearTimeout(timer);
       if (tries.get(keys[0]!) !== promise) return;
       for (const k of keys) tries.delete(k);
-      if (back) pauseOver(app, keys);
+      if (back) await pauseOver(app, keys);
       over();
     };
-    return { sent: () => { clearTimeout(timer); timer = setTimeout(() => done(true), FIRST_TRY_MS); }, done };
+    return { sent: () => { clearTimeout(timer); timer = setTimeout(() => dbTurn(() => done(true)), FIRST_TRY_MS); }, done };
   }
 }
 

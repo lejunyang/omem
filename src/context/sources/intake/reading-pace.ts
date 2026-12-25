@@ -15,32 +15,32 @@ export const readingPaceSchema = z.object({
 });
 type Pace = z.infer<typeof readingPaceSchema>;
 
-export function activeReadingPace(app: App, sourceId: string) {
-  return one<{ tier: Pace["tier"]; condition: string | null; reason: string; expiresAt: string; userId: string; runId: string | null }>(app.db,
+export async function activeReadingPace(app: App, sourceId: string) {
+  return await one<{ tier: Pace["tier"]; condition: string | null; reason: string; expiresAt: string; userId: string; runId: string | null }>(app.db,
     `select tier, condition, reason, expires_at as "expiresAt", user_id as "userId", run_id as "runId"
      from source_reading_pace where source_id=? and cancelled_at is null and expires_at>?`, sourceId, now()) ?? null;
 }
 
 /** 每份聊天只用最后一次设置。先前的档位和取消记录留在审计里。 */
-export function setReadingPace(app: App, source: Source, userId: string, runId: string | null, pace: Pace | null) {
+export async function setReadingPace(app: App, source: Source, userId: string, runId: string | null, pace: Pace | null) {
   requireOpenClass("sources", source, "设置临时精读档位");
   if (source.kind !== "chat" || !supportsReadingTier(source)) throw new HttpError(400, "只能给聊天材料设临时精读档位");
-  if (pace && readingOverride(app, source)?.tier === "store") throw new HttpError(400, "这份材料只入库，不能设临时精读档位");
-  const expiresAt = withinTx(app.db, () => {
+  if (pace && (await readingOverride(app, source))?.tier === "store") throw new HttpError(400, "这份材料只入库，不能设临时精读档位");
+  const expiresAt = await withinTx(app.db, async () => {
     if (!pace) {
-      run(app.db, "update source_reading_pace set cancelled_at=? where source_id=? and cancelled_at is null", now(), source.id);
-      audit(app, userId, "reading-pace.clear", source.id, { runId });
+      await run(app.db, "update source_reading_pace set cancelled_at=? where source_id=? and cancelled_at is null", now(), source.id);
+      await audit(app, userId, "reading-pace.clear", source.id, { runId });
       return null;
     }
     const until = new Date(Date.now() + pace.hours * 3600_000).toISOString();
     const values = [userId, runId, pace.tier, pace.condition ?? null, pace.reason, until, source.id];
-    const updated = run(app.db, `update source_reading_pace set user_id=?,run_id=?,tier=?,condition=?,reason=?,expires_at=?,cancelled_at=null
+    const updated = await run(app.db, `update source_reading_pace set user_id=?,run_id=?,tier=?,condition=?,reason=?,expires_at=?,cancelled_at=null
       where source_id=?`, ...values);
-    if (!updated.changes) run(app.db, `insert into source_reading_pace(user_id,run_id,tier,condition,reason,expires_at,source_id)
+    if (!updated.changes) await run(app.db, `insert into source_reading_pace(user_id,run_id,tier,condition,reason,expires_at,source_id)
       values(?,?,?,?,?,?,?)`, ...values);
-    audit(app, userId, "reading-pace.set", source.id, { ...pace, expiresAt: until, runId });
+    await audit(app, userId, "reading-pace.set", source.id, { ...pace, expiresAt: until, runId });
     return until;
   });
-  app.emit({ type: "changed", entity: "source", id: source.id });
+  await app.emit({ type: "changed", entity: "source", id: source.id });
   return expiresAt;
 }

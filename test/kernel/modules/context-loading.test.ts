@@ -73,8 +73,8 @@ describe("context 正式装载", () => {
     `)).toBe("loaded");
   });
 
-  it("测试 App 经正式入口装载十九种声明及首批全部 renderer 和 predicate", () => {
-    const app = testApp();
+  it("测试 App 经正式入口装载十九种声明及首批全部 renderer 和 predicate", async () => {
+    const app = await testApp();
     try {
       expect(contextDeclarations().map(entry => entry.declaration.id).sort()).toEqual([...kinds].sort());
       expect(validateContextRegistry).not.toThrow();
@@ -99,8 +99,8 @@ describe("context 正式装载", () => {
     } finally { app.db.close(); }
   });
 
-  it.each(["uidesign", "mocks"])("测试 App 装载 %s 的消费者各一次", id => {
-    const app = testApp();
+  it.each(["uidesign", "mocks"])("测试 App 装载 %s 的消费者各一次", async id => {
+    const app = await testApp();
     try {
       const consumers = moduleList.find(module => module.id === id)!.consumers!;
       expect(consumers.length).toBeGreaterThan(0);
@@ -111,7 +111,7 @@ describe("context 正式装载", () => {
   });
 
   it("重复导入和 syncModules 不增加登记，保持 renderer 和 predicate 的同一绑定", async () => {
-    const app = testApp();
+    const app = await testApp();
     try {
       const declarations = contextDeclarations();
       const consumers = contextConsumers();
@@ -134,8 +134,8 @@ describe("context 正式装载", () => {
     } finally { app.db.close(); }
   });
 
-  it.each(["uidesign", "mocks"])("关闭 %s 只移除其消费者，重开恢复且常驻声明和绑定保留", id => {
-    const app = testApp();
+  it.each(["uidesign", "mocks"])("关闭 %s 只移除其消费者，重开恢复且常驻声明和绑定保留", async id => {
+    const app = await testApp();
     try {
       const declarations = contextDeclarations();
       const consumers = contextConsumers();

@@ -12,7 +12,7 @@ export async function held(ctx: ToolContext, name: string, args: Record<string, 
   const delegated = identityOwner !== undefined && identityOwner !== requester;
   const ownerId = rule ? ctx.operationGrant!.approver : identityOwner ?? requester;
   const grantId = activeAssignment(ctx.runId)?.grantId;
-  const ask = createAsk(app, {
+  const ask = await createAsk(app, {
     runId: ctx.runId, ...(delegated || grantId ? { conversationId: null } : {}),
     decision: delegated ? { action: "identity.use", ownerId } : { action: "tool.approve", ownerId, runId: ctx.runId, grantId },
     kind: "approval",
@@ -20,7 +20,7 @@ export async function held(ctx: ToolContext, name: string, args: Record<string, 
     tool: name,
     args,
     context: { ...rest, tools: allowed ? [...allowed] : null, ...extraContext,
-      ...(delegated && { identityOwner, askedBy: requester, toName: userName(app, identityOwner) }) },
+      ...(delegated && { identityOwner, askedBy: requester, toName: await userName(app, identityOwner) }) },
   });
   const got = await waitForAnswer(app, ask.id, (rule?.approval?.waitSeconds ?? app.config.approvals.waitSeconds) * 1000, requester);
   if (got.status === "pending")
