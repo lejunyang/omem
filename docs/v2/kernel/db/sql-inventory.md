@@ -30,7 +30,7 @@
 | json_extract | 686 | 315 | `src/loops/improve/behavior-changes.ts` (14)、`src/adapters/channels/lark/cards/lark-asks.ts` (11)、`src/kernel/asks/ask-expiry.ts` (11)、`src/kernel/asks/asks.ts` (11)、`src/kernel/asks/notify.ts` (11) |
 | json_each | 308 | 165 | `src/context/sources/profiles.ts` (8)、`src/context/wiki/distill.ts` (7)、`src/kernel/identity/chat-readers.ts` (7)、`src/context/search/search.ts` (6)、`src/context/sources/run-context.ts` (6) |
 | json_tree | 0 | 0 | — |
-| json_group_array | 5 | 5 | `src/adapters/remote/grants.ts` (1)、`src/context/wiki/miss-leads.ts` (1)、`src/kernel/agent/session/turn-focus.ts` (1)、`src/kernel/db/migrations/0322.ts` (1)、`src/kernel/identity/shares.ts` (1) |
+| json_group_array | 5 | 5 | `src/adapters/remote/grants.ts` (1)、`src/context/wiki/miss-leads.ts` (1)、`src/kernel/agent/session/turn-focus.ts` (1)、`src/kernel/db/migrations/0322-0346/0322.ts` (1)、`src/kernel/identity/shares.ts` (1) |
 | json_group_object | 1 | 1 | `src/loops/insights/pairing.ts` (1) |
 | json_object | 5 | 5 | `src/context/items/work/work.ts` (1)、`src/context/search/asks/asks-backfill.ts` (1)、`src/kernel/agent/runs/read.ts` (1)、`src/kernel/asks/notify.ts` (1)、`src/loops/supervise/long-tasks.ts` (1) |
 | json_array | 5 | 3 | `src/loops/flows/blocker-facts.ts` (3)、`src/kernel/agent/session/history.ts` (1)、`src/kernel/base/message-origins.ts` (1) |
@@ -86,7 +86,7 @@
 | vacuum | 5 | 5 | `src/app/cli/service.ts` (1)、`src/kernel/db/sql-dialect/index.ts` (1)、`src/kernel/db/sqlite-file.ts` (1)、`src/kernel/peers/pull-data.ts` (1)、`src/kernel/peers/pull-snapshot.ts` (1) |
 | indexed by | 68 | 33 | `src/context/search/vectors/embedding-index.ts` (12)、`src/loops/improve/outcome-review.ts` (9)、`src/loops/chat/reply-outcomes.ts` (4)、`src/loops/supervise/supervisor.ts` (4)、`src/context/search/browser/browser-context-query.ts` (3) |
 | collate nocase | 3 | 2 | `src/context/search/browser/browser-context-query.ts` (2)、`src/kernel/db/sql-dialect/rules.ts` (1) |
-| partial-index | 2 | 2 | `src/kernel/db/migrations/0300.ts` (1)、`src/kernel/db/migrations/0322.ts` (1) |
+| partial-index | 2 | 2 | `src/kernel/db/migrations/0300.ts` (1)、`src/kernel/db/migrations/0322-0346/0322.ts` (1) |
 | other-sqlite | 78 | 47 | `src/kernel/peers/pull-snapshot.ts` (7)、`src/kernel/peers/pull-data.ts` (5)、`src/kernel/db/storage-scan.ts` (4)、`src/context/sources/work.ts` (3)、`src/kernel/base/media/media.ts` (3) |
 
 ## 动态语句按文件排行（前 30）
