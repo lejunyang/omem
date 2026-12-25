@@ -199,7 +199,7 @@ describe("memory recall scope", () => {
     expect(p.system).toContain("还有 1 条"); expect(p.system).toContain("发布（13 条）");
     const assistant = prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null });
     expect(assistant.system).toContain(main.content); expect(assistant.lessonIds).toContain(main.id);
-    expect(assistant.recall?.own).toBe("assistant");
+    expect(assistant.recall?.own).toEqual(["assistant"]);
   });
 });
 
