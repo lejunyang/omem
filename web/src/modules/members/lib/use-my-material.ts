@@ -9,9 +9,13 @@ import type { Collect, Draft, JudgeView, MyCapture, MyChat, NotKept, Rule, Scope
 export type Tab = "collect" | "kept" | "log";
 type Patch = { name?: string; collect?: Collect | null; scope?: Scope | null };
 
+/** The rules for everyone are changed at an address of their own (adapters/channels/lark/http/my-capture.ts), which only the owner may call. */
+export const rulesAt = (everyone?: boolean) => (everyone ? "/api/lark/everyone-capture" : "/api/lark/my-capture");
+
 /**
  * What the parts of “采集设置” share (components/mine/): the person's settings and rules, their recent chats as Feishu
  * lists them (slow, so asked once and again only when what is done with them may have changed), and the rule being written.
+ * 设置 → 采集 uses it for the rules for everyone (settings/components/EveryoneRules.vue).
  */
 function create() {
   const route = useRoute(), router = useRouter();
@@ -64,8 +68,8 @@ function create() {
     return true;
   }
 
-  async function saveRule(rule: Partial<Rule>, id?: string) {
-    await (id ? put(`/api/lark/my-capture/rules/${id}`, rule) : post("/api/lark/my-capture/rules", rule));
+  async function saveRule(rule: Partial<Rule>, id?: string, everyone?: boolean) {
+    await (id ? put(`${rulesAt(everyone)}/rules/${id}`, rule) : post(`${rulesAt(everyone)}/rules`, rule));
     void changed();
   }
   /** 用哪个模型判断；`chat`：这个会话过不过模型。 */

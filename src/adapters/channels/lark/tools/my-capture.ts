@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { captureRulePatch, captureRules, COLLECT_LABELS, notKept, orderCaptureRules, removeCaptureRule, SCOPE_LABELS, SCOPES } from "../../../../kernel/identity/capture/rules.ts";
+import { captureRulePatch, captureRules, COLLECT_LABELS, everyoneRules, notKept, orderCaptureRules, removeCaptureRule, SCOPE_LABELS, SCOPES } from "../../../../kernel/identity/capture/rules.ts";
 import { capturePolicy } from "../../../../core/config.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { moduleDef } from "../../../../kernel/tools/registry.ts";
@@ -20,7 +20,7 @@ export function registerMyCaptureTool() {
       + "action：view 列出单独设的和规则，chats 列出最近的会话和各自现在的口径、来自哪里（先用它把群名对成 chat_id），why 列出最近没采集的和原因；"
       + "set 对一个会话或文档单独设（target 填 chat_id，“这个群”填 current，文档、知识库、文件夹填链接；collect / scope 只传要改的，传 null 恢复成按规则和默认）；"
       + "save_rule 新建或修改规则（改时给 rule_id，只传要改的项），remove_rule 删除，order_rules 重排（rule_ids 写全部规则的新顺序）。"
-      + `单独设的最先，然后按顺序看规则，collect 和 scope 各取第一条填了它的，最后是默认。collect：${JSON.stringify(COLLECT_LABELS)}。scope：${JSON.stringify(SCOPE_LABELS)}；聊天的 scope 按整个会话算。`,
+      + `单独设的最先，然后按顺序看规则，collect 和 scope 各取第一条填了它的，再看他自己给这类会话选的，然后是 omem 的主人写给所有人的全局规则，最后是默认。collect：${JSON.stringify(COLLECT_LABELS)}。scope：${JSON.stringify(SCOPE_LABELS)}；聊天的 scope 按整个会话算。`,
     write: true,
     schema: z.object({
       action: z.enum(["view", "chats", "why", "set", "save_rule", "remove_rule", "order_rules"]),
@@ -35,14 +35,15 @@ export function registerMyCaptureTool() {
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "采集设置只能由主助手替用户本人看和改");
       const { app, userId } = ctx;
       if (a.action === "view") {
-        const { settings, defaults } = myCapture(app, userId);
+        const { settings, defaults } = myCapture(app, userId), everyone = everyoneRules(app);
         return [`单独设的：\n${settings.map((s) => `- ${describeSetting(s)}`).join("\n") || "（没有）"}`, `规则，从上往下看：\n${inOrder(ctx)}`,
+          ...(everyone.length ? [`全局规则，对所有人生效，排在他自己的后面；这个工具改不了，只有 omem 的主人能在 设置 → 采集 → 消息采集 里改：\n${everyone.map(ruleLine).join("\n")}`] : []),
           `默认怎么处理：群 ${COLLECT_LABELS[defaults.group]}，话题群 ${COLLECT_LABELS[defaults.topic]}，单聊 ${COLLECT_LABELS[defaults.p2p]}，机器人通知 ${COLLECT_LABELS[defaults.bot]}，免打扰的会话 ${COLLECT_LABELS[defaults.muted]}`].join("\n\n");
       }
       if (a.action === "chats") return (await myChats(app, userId)).map((c) =>
         `- ${c.chatId} ${c.name}${c.muted ? "（免打扰）" : ""}：${c.on ? `${COLLECT_LABELS[c.collect.value]}（${because(c.collect)}）` : "这类会话的采集没打开"}，${SCOPE_LABELS[c.scope.value]}（${because(c.scope)}）`).join("\n") || "（没有会话）";
       if (a.action === "why") return notKept(app, userId, "lark", { limit: 50 }).map((r) =>
-        `- ${r.at} ${r.name || r.target}${r.messageId ? ` 的消息 ${r.messageId}` : ""}：${r.by === "rule" ? `规则“${r.ruleName ?? r.rule}”` : r.by === "setting" ? "单独设了不采集" : "这类会话默认不采集"}`).join("\n") || "（最近没有因为设置而没采集的）";
+        `- ${r.at} ${r.name || r.target}${r.messageId ? ` 的消息 ${r.messageId}` : ""}：${r.by === "rule" ? `${r.everyone ? "全局" : ""}规则“${r.ruleName ?? r.rule}”` : r.by === "setting" ? "单独设了不采集" : "这类会话默认不采集"}`).join("\n") || "（最近没有因为设置而没采集的）";
       if (!ownTurn(ctx)) throw new HttpError(403, "采集设置只听用户本人在这一轮里说的：请他自己来说，或到账号页的“采集设置”里改");
       if (a.action === "set") {
         const target = a.target === "current" ? runLarkChat(ctx) : a.target;
