@@ -427,8 +427,14 @@ export function changedPages(app: App, spaceId?: string, unread?: { since: strin
   }
   const rows = all<{ page_id: string; space_id: string; slug: string; page_kind: string; page_title: string; source_id: string; entry_id: string | null; uri: string; title: string; kind: string; updated_at: string; deleted_at: string | null }>(
     app.db,
-    `select distinct c.page_id, p.space_id, p.slug, p.kind page_kind, p.title page_title, c.source_id, c.entry_id, s.uri, s.title, s.kind, s.updated_at, s.deleted_at
-     from page_cites c join sources s on s.id = c.source_id join pages p on p.id = c.page_id where ${where.join(" and ")}`,
+    `with stale as materialized (
+       select distinct c.page_id, c.source_id, c.entry_id
+       from pages p cross join page_cites c
+       cross join sources s indexed by sources_cite_state
+       where c.page_id = p.id and s.id = c.source_id and ${where.join(" and ")}
+     )
+     select c.page_id, p.space_id, p.slug, p.kind page_kind, p.title page_title, c.source_id, c.entry_id, s.uri, s.title, s.kind, s.updated_at, s.deleted_at
+     from stale c join sources s on s.id = c.source_id join pages p on p.id = c.page_id`,
     ...params,
   );
   type Changed = { id: string; uri: string; title: string; kind: string; updatedAt: string; deleted: boolean; entry?: EntryCiteView["state"]; note?: string };
