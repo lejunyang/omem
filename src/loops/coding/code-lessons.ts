@@ -164,9 +164,15 @@ export const breaksText = (f: { detail: string; evidence: string }) => [...new S
  * Being a matter of style is none, whoever decides (rule_review, rule_dispute, settle_code_task).
  */
 export function requireLessonReason(app: App, what: string, findings: number[], why: string) {
-  const ids = new Set(findings.flatMap(id => one<{ detail: string; evidence: string }>(app.db, "select detail, evidence from review_findings where id = ?", id) ?? []).flatMap(cited));
-  const kept = [...ids].filter(id => !why.includes(id)).flatMap(id => one<{ id: string; text: string }>(app.db, "select id, text from repo_lessons where id = ? and state = 'on'", id) ?? []);
-  if (kept.length) throw new HttpError(400, `${what}说的是改动违反了这个仓库启用的约定，不能当个人偏好、写法小事或“不影响功能”放过：\n${kept.map(l => `- lesson:${l.id}：${l.text}`).join("\n")}\n先核对代码。确实违反就照着改；其实没有违反，或者这条约定在这个地方不适用，把 lesson:<编号> 和理由一起写上。`);
+  const broken = new Map<string, string>();
+  for (const finding of findings) {
+    const f = one<{ detail: string; evidence: string }>(app.db, "select detail, evidence from review_findings where id = ?", finding);
+    for (const id of f ? cited(f) : []) {
+      const l = why.includes(id) ? null : one<{ text: string }>(app.db, "select text from repo_lessons where id = ? and state = 'on'", id);
+      if (l) broken.set(id, l.text);
+    }
+  }
+  if (broken.size) throw new HttpError(400, `${what}说的是改动违反了这个仓库启用的约定，不能当个人偏好、写法小事或“不影响功能”放过：\n${[...broken].map(([id, text]) => `- lesson:${id}：${text}`).join("\n")}\n先核对代码。确实违反就照着改；其实没有违反，或者这条约定在这个地方不适用，把 lesson:<编号> 和理由一起写上。`);
 }
 /** Dice overlap of normalized character bigrams; location only boosts a title that already overlaps. */
 export function titleCloseness(a: string, b: string, fileA?: string | null, fileB?: string | null) {

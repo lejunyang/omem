@@ -95,8 +95,12 @@ const TASK_LESSONS = 8;
 export const ABOUT_CHARS = 2000;
 
 function lessonSet(app: App, rows: Lesson[], own: readonly string[], left: number, canRecall: boolean, userId: string, view?: RunView): LessonSet {
-  const allowed = left > 0 && canRecall ? spacesWithCapability(app, userId, "memories.view") : null;
-  const where = left > 0 && canRecall ? own.map((n) => ownFolderNote(app, n, 12, allowed)).filter(Boolean).join("\n") : "";
+  const folders: string[] = [];
+  if (left > 0 && canRecall) {
+    const allowed = spacesWithCapability(app, userId, "memories.view");
+    for (const name of own) folders.push(ownFolderNote(app, name, 12, allowed));
+  }
+  const where = folders.filter(Boolean).join("\n");
   const note = where ? `你自己的经验还有 ${left} 条没列在这里，按目录放着；做到相关的事时用 recall(folder="目录", query="关键词") 查：\n${where}` : "";
   // The citations of what is told read as they are now (sources/cite-anchors.ts); a replay arm's as they stood then.
   const told = view ? rows : rows.map((r) => ({ ...r, content: citeText(app, `mem:${r.id}`, r.content, { footer: false }) }));

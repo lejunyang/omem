@@ -113,10 +113,10 @@ export function theirWords(ctx: ToolContext, where: "turn" | "conversation"): (q
   const thread = runThread(ctx), run = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
   if (!thread || !run) return () => false;
   const { messageIds = [] } = run.input as { messageIds?: string[] }, { steered = [] } = run.output as { steered?: string[] };
-  const said = (where === "turn"
-    ? [...messageIds, ...steered].flatMap((id) => conversationUserMessages(ctx.app, ctx.userId, thread, { id }))
-    : conversationUserMessages(ctx.app, ctx.userId, thread, { since: new Date(Date.now() - CONVERSATION_DAYS * 86400_000).toISOString(), before: "9999", limit: 5000 })
-  ).map((m) => bare(m.text));
+  const picks = where === "turn" ? [...messageIds, ...steered].map((id) => ({ id }))
+    : [{ since: new Date(Date.now() - CONVERSATION_DAYS * 86400_000).toISOString(), before: "9999", limit: 5000 }];
+  const said: string[] = [];
+  for (const pick of picks) for (const m of conversationUserMessages(ctx.app, ctx.userId, thread, pick)) said.push(bare(m.text));
   return (quote) => bare(quote).length >= 4 && said.some((text) => text.includes(bare(quote)));
 }
 
