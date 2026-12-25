@@ -4,7 +4,7 @@ import type { ToolContext } from "../../kernel/tools/context.ts";
 import { codeOrigin, codeOrigins } from "../../context/sources/code/code-basis.ts";
 import { type HitType, type SearchOptions, search } from "../../context/search/search.ts";
 import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
-import { readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
+import { backgroundRows, readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
 import { hitFilter, visibleHits, requireReadable, readableSourceIds, hiddenSourceIds } from "../../kernel/identity/visibility.ts";
 import { hiddenPrivate, privateFilter } from "../../kernel/identity/visibility/private.ts";
 import { OWNER } from "../../core/users.ts";
@@ -112,8 +112,11 @@ export function registerSourceSearchTools() {
       }, true);
       // Their groups' chats and the documents linked there, filed in spaces they cannot read (auth/chat-readers.ts).
       const reader = !a.branch && !a.under && (!a.space || a.space === "*") && (a.scope ?? "all") !== "pages" && (a.scope ?? "all") !== "memories" && (a.scope ?? "all") !== "requirements" ? readerOf(ctx) : null;
+      let unlisted = false;
       if (reader) {
-        const extra = readerSources(ctx.app, reader);
+        // Tens of thousands of documents for one person: listed in the read process. Each hit is checked on its own below.
+        const extra = await readerSources(ctx.app, reader, (sql, params) => backgroundRows(ctx.app, "reader-docs", sql, params));
+        unlisted = !extra.complete;
         if (extra.ids.length) {
           if (searchedSpaces) searchedSpaces = [...new Set([...searchedSpaces, ...extra.spaces])];
           const more = (await search(ctx.app, a.query, { spaces: extra.spaces, sourceIds: extra.ids, types: ["chunk"], limit: a.limit ?? 12, userId: reader, sourceKinds: a.source_kind ? [a.source_kind] : undefined }))
@@ -136,7 +139,7 @@ export function registerSourceSearchTools() {
           if (more.length) hits.splice(0, hits.length, ...[...hits, ...more].sort((x, y) => y.score - x.score).slice(0, a.limit ?? 12));
         }
       }
-      const head = onBranch ? `分支 ${onBranch.idx.branch}（${onBranch.idx.commit.slice(0, 8)}）相对 ${onBranch.idx.baseRef} 改了 ${onBranch.idx.files} 个文件、删了 ${onBranch.idx.deleted} 个，这些按分支上的版本（空间 ${onBranch.idx.space}），其余按 ${onBranch.idx.repo}。\n\n` : "";
+      const head = onBranch ? `分支 ${onBranch.idx.branch}（${onBranch.idx.commit.slice(0, 8)}）相对 ${onBranch.idx.baseRef} 改了 ${onBranch.idx.files} 个文件、删了 ${onBranch.idx.deleted} 个，这些按分支上的版本（空间 ${onBranch.idx.space}），其余按 ${onBranch.idx.repo}。\n\n` : unlisted ? "（在飞书里能读、但不在可访问空间里的文档这次没来得及查，过一会儿再搜可能还有。）\n\n" : "";
       recordSearch(ctx.app, a.query, searchedSpaces, hits);
       if (!hits.length) return `${head}没有命中。换个说法、换关键词、去掉限定或搜索其他空间。`;
       // Memories a search turned up count as looked up, like recall's (recall-stats.ts); a replay arm's are its own business.
