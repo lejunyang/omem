@@ -48,6 +48,8 @@ describe("what the instructions carry", () => {
     const text = "## 不常做的事\n先看做法：\n\n- 甲 <!-- tools: search scan -->\n- 乙 <!-- tools: remember -->\n\n## 别的\n正文";
     expect(toolSections(text, new Set(["scan"]))).toBe("## 不常做的事\n先看做法：\n\n- 甲\n\n## 别的\n正文");
     expect(toolSections(text, new Set(["recall"]))).toBe("## 别的\n正文");
+    // One among lines for everyone takes nothing else with it.
+    expect(toolSections("## 怎么记\n写法：\n\n- 丙\n- 丁 <!-- tools: remember -->\n\n先看已有的。", new Set(["recall"]))).toBe("## 怎么记\n写法：\n\n- 丙\n\n先看已有的。");
   });
 
   it("requires all words on one when line, accepts alternate lines and checks hidden words", () => {
