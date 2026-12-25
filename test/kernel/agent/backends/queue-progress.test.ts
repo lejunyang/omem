@@ -5,8 +5,9 @@ import { run } from "../../../../src/core/db.ts";
 import { createUser } from "../../../../src/core/users.ts";
 import { queueStatusOf } from "../../../../src/kernel/agent/acp/updates.ts";
 import { watchPrompt } from "../../../../src/kernel/agent/acp/watch.ts";
-import { loadAvoid, quotaAvoid, quotaPressure } from "../../../../src/kernel/agent/accounts/quota.ts";
+import { loadAvoid, quotaAvoid, quotaPressure, quotaView } from "../../../../src/kernel/agent/accounts/quota.ts";
 import { ensureAccountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
+import { memberAccountPlan } from "../../../../src/kernel/agent/accounts/member.ts";
 import { memberOrderCandidates, selectMemberRunAccount } from "../../../../src/kernel/agent/accounts/member-run-ai.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { acquire, excluded, queueReport, queueUnavailableReason, trackQueue } from "../../../../src/kernel/agent/backends/capacity.ts";
@@ -29,13 +30,15 @@ function reading(percent: number | null, used: number | null, owner = true) {
   run(app.db, "insert into kv(key,value) values('agent_quota',?)", JSON.stringify({ [owner ? "traex" : "traex@acct:ann"]: snapshot }));
 }
 
+// The kept windows are from when the daily usage was read: they say nothing now.
 it.each([
-  [null, 100, false], [149, 100, false], [150, 100, true], [170, 99, false],
-  [190, null, false], [200, 1, false], [200, 100, true], [201, null, true],
-] as const)("负载 %s，已用 %s，避让 %s", (percent, used, avoid) => {
+  [null, 100, false], [150, 100, false], [190, null, false], [200, 100, false], [201, null, true], [201, 100, true],
+] as const)("负载 %s，以前读到的已用 %s，避让 %s", (percent, used, avoid) => {
   reading(percent, used);
   expect(!!quotaAvoid(app, p)).toBe(avoid);
   expect(!!quotaPressure(app, p).reason).toBe(avoid);
+  expect(quotaPressure(app, p)).toMatchObject({ known: true, plan: null });
+  expect(quotaView(app, p)).toMatchObject({ loadOnly: true, soft: false, windows: [] });
   expect(!!loadAvoid(app, { ...p, model: "sample-preview" })).toBe(false);
   expect(!!loadAvoid(app, member(app.home))).toBe(false);
   expect(excluded(app, p)).toBe(percent !== null && percent > 200);
@@ -101,19 +104,22 @@ it("同一天只从本账号本模型的排队记录估计，队列下降快就�
   expect(trackQueue(app, mine, Date.now()).update(400, 60_000)).toBeUndefined();
 });
 
-it("成员自己的软额度用完，先试不受限的模型，仍保留能排队的备选", async () => {
+it("成员顺序只按负载跳过；不报额度的后端照设置借用本人的登录", async () => {
   setSandboxSupportForTests({ ok: true });
   try {
     createUser(app, { id: "ann", name: "小王" });
     ensureAccountHome(app, "ann");
     run(app.db, "insert into kv(key,value) values('agent_account:ann:traex',?)", JSON.stringify({ state: "logged-in" }));
-    reading(160, 100, false);
     const order = [p, { ...p, model: "sample-preview" }].map(profile => ({ profile, use: "own" as const }));
-    expect(memberOrderCandidates(app, "ann", order).map(x => x.model)).toEqual(["sample-preview", "Sample"]);
-    for (const quiet of [false, true]) {
-      const opts = { userId: "ann", runId: null, quiet };
-      expect((await selectMemberRunAccount(app, p, { ...opts, order })).model).toBe("sample-preview");
-      expect((await selectMemberRunAccount(app, p, { ...opts, order: order.slice(0, 1) })).model).toBe("Sample");
+    for (const [load, expected] of [[200, ["Sample", "sample-preview"]], [201, ["sample-preview"]]] as const) {
+      run(app.db, "delete from kv where key = 'agent_quota'");
+      reading(load, 100, false);
+      expect(memberOrderCandidates(app, "ann", order).map(x => x.model)).toEqual(expected);
+      for (const quiet of [false, true])
+        expect((await selectMemberRunAccount(app, p, { userId: "ann", runId: null, quiet, order })).model).toBe(expected[0]);
     }
+    // The owner lends this login (`accounts`): no quota reading is not an unknown quota.
+    app.config.agents.accounts = { traex: "owner" };
+    expect(memberAccountPlan(app, "ann", { ...p, model: "other" }, false, false, "owner")).toMatchObject({ kind: "ready", reason: expect.stringContaining("不报额度") });
   } finally { setSandboxSupportForTests(undefined); }
 });

@@ -267,7 +267,7 @@ const quotaShort = computed(() => {
   const top = [...w].sort((a, b) => b.used - a.used)[0];
   return `${windowLabel(top.name)}已用 ${top.used}%`;
 });
-/** A soft quota used up (TraeX's daily one): still used, only after others while the model is busy. */
+/** A soft quota used up: still used, only after others while the model is busy. */
 const softOut = computed(() => softSpent(quota.value));
 /** The default model's load, fresh readings only: a stale one says nothing. */
 const headLoad = computed(() => loadFor(quota.value, primary.value.model));
@@ -446,17 +446,19 @@ const chosen = computed(() => routing.value.automatic && memberOf.value.some((m)
         <template v-if="quota">
           <div class="row wrap small">
             <span class="grow">
-              <span class="muted">账号额度{{ quota.plan ? `（${quota.plan}）` : "" }}：</span>
+              <span class="muted">{{ quota.loadOnly ? "模型负载" : `账号额度${quota.plan ? `（${quota.plan}）` : ""}` }}：</span>
               <template v-if="quota.windows.length"><span v-for="(w, i) in quota.windows" :key="w.name">{{ i ? "；" : "" }}{{ windowLabel(w.name) }}已用 {{ w.used }}%<span v-if="w.resetsIn" class="muted">，{{ w.resetsIn }}后重置</span><span v-if="w.perDayLeft !== undefined" class="muted">，每天约 {{ w.perDayLeft }}%</span></span></template>
-              <span v-else class="muted">{{ quota.error ? `读不到：${quota.error.slice(0, 80)}` : "还没读过" }}</span>
+              <span v-else class="muted">{{ quota.error ? `读不到：${quota.error.slice(0, 80)}` : quota.loadOnly ? "这个后端不报额度，只看负载" : "还没读过" }}</span>
             </span>
             <button class="btn ghost sm" :disabled="reading" @click="readQuota">{{ reading ? "读取中…" : "现在读取" }}</button>
           </div>
           <QuotaLoad :quota="quota" :model-name="(m) => modelLabel(m, primary.id)" />
           <p v-if="quota.avoid" class="small warn-text">排到最后：{{ quota.avoid }}</p>
+          <template v-if="!quota.loadOnly">
           <label class="row small"><span>任一窗口用到</span><input v-model="avoidAbove" class="input sm num" type="number" inputmode="numeric" min="50" max="100" :placeholder="String(capacity.quotaAvoidAbove ?? 90)" aria-label="任一窗口用到多少以上时排到最后" /><span>% 以上时排到最后</span></label>
           <label class="row small"><span>周额度每天剩不到</span><input v-model="perDayBelow" class="input sm num" type="number" inputmode="decimal" min="0" max="100" step="0.5" :placeholder="String(capacity.quotaPerDayBelow ?? 0)" aria-label="周额度每天剩不到多少时排到最后" /><span>% 时排到最后</span></label>
           <p class="small muted">留空用并行设置里的默认值。排到最后时后台任务先用别的后端，你自己的对话和点名用它的任务不受影响。</p>
+          </template>
         </template>
         <div v-for="q in spent" :key="q.source" class="row wrap small">
           <span class="danger-text">{{ q.model ? `${modelLabel(q.model, primary.id)} ` : "" }}额度用完，{{ when2(q.until) }} 恢复</span><span class="spacer" />

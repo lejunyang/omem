@@ -292,8 +292,8 @@ backends:
 | --- | --- |
 | `command`、`args` | 要运行的命令 |
 | `soft` | 只当参考，用满了也继续派活 |
-| `spentLoadThreshold`、`skipLoadAbove` | 按负载判断要不要跳过这个后端 |
-| `mapping` | 命令打印的是别的结构时，用路径数组指出各值在哪：`items`、`model`、`usedPercent`、`resetsAt`，以及 `resetUnit`（`seconds` 默认、`milliseconds`、`iso`）、`windowMinutes`、`loadPercent`、`queueSize`、`outQpm`、`totalQpm` |
+| `skipLoadAbove` | 负载超过它就跳过这个模型，不到时照常用 |
+| `mapping` | 命令打印的是别的结构时，用路径数组指出各值在哪：`items`、`model`、`usedPercent`、`resetsAt`，以及 `resetUnit`（`seconds` 默认、`milliseconds`、`iso`）、`windowMinutes`、`loadPercent`、`queueSize`、`outQpm`、`totalQpm`。不报额度的后端可以只写负载：`items`、`model`、`loadPercent` |
 
 ### 成员账号：account
 

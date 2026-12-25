@@ -30,7 +30,7 @@ vi.mock("../../../src/kernel/agent/accounts/quota.ts", async (load) => ({
 }));
 
 const claude: AgentProfile = { id: "claude", name: "Claude", transport: "acp", command: "claude", args: [], env: {}, idleTimeoutMs: 600_000 };
-const traex: AgentProfile = { id: "traex", name: "TraeX", transport: "acp", command: "traex", args: [], env: {}, idleTimeoutMs: 600_000 };
+const codex: AgentProfile = { id: "codex", name: "Codex", transport: "acp", command: "codex-acp", args: [], env: {}, idleTimeoutMs: 600_000 };
 const key: AgentProfile = { id: "codex@ark", name: "方舟", transport: "acp", command: "codex", args: [], env: {}, idleTimeoutMs: 600_000, keyRef: "ark" };
 
 function setup() {
@@ -58,13 +58,13 @@ describe("background work in a member's personal space", () => {
   it("核对个人空间时检查空间成员的登录，保留运行发起人的身份，等待中权限变化就停止", () => {
     const { app, member, space } = setup();
     const work = planSpaceWork(app, { userId: "owner", role: "wiki-checker", spaceId: space, runId: null, task: "核对" }, "quality-audit", false)!;
-    logins.add(`${member.id}:traex`);
-    used.set("traex", 20);
-    const [own, fallback] = payerCandidates(app, work.payer, [traex], work.named).list;
+    logins.add(`${member.id}:codex`);
+    used.set("codex", 20);
+    const [own, fallback] = payerCandidates(app, work.payer, [codex], work.named).list;
     const start = (p: AgentProfile) => recordIsolation(app, null, "owner", p, work);
     expect(() => start(own)).not.toThrow();
     expect(() => start(fallback)).not.toThrow();
-    const credential = { holder: member.id, requester: member.id, backend: traex.id, kind: "example" };
+    const credential = { holder: member.id, requester: member.id, backend: codex.id, kind: "example" };
     const use = (holder: string, requester: string) => ({ ...own, [credentials.credentialUse]: { ...credential, holder, requester } });
     const valid = vi.spyOn(credentials, "mayUseCredential").mockReturnValue(true);
     try {
@@ -75,11 +75,11 @@ describe("background work in a member's personal space", () => {
       expect(() => start(use(member.id, member.id))).toThrow(/凭据/);
     } finally { valid.mockRestore(); }
     expect(() => recordIsolation(app, null, "owner", own)).toThrow();
-    used.set("traex", 95);
+    used.set("codex", 95);
     expect(() => start(fallback)).toThrow(/不能再使用/);
     logins.clear();
     expect(() => start(own)).toThrow(/登录已变化/);
-    logins.add(`${member.id}:traex`);
+    logins.add(`${member.id}:codex`);
     updateUser(app, member.id, { disabled: true });
     expect(() => start(own)).toThrow(/成员权限已变化/);
     expect(() => start(fallback)).toThrow(/成员权限已变化/);
@@ -88,11 +88,11 @@ describe("background work in a member's personal space", () => {
   it("goes to the member's own logins first, then the owner's only where named or plentiful", () => {
     const { app, member, space } = setup();
     const payer = spaceWorkPayer(app, { kind: "distill", userId: "owner", spaceId: space }, [space])!;
-    logins.add(`${member.id}:traex`);
-    used.set("claude", 95); used.set("traex", 20);
-    let r = payerCandidates(app, payer, [claude, traex, key], false);
-    expect(r.list.map(p => [p.id, selectedMemberAccount(p)?.holder])).toEqual([["traex", member.id], ["traex", "owner"], ["codex@ark", "owner"]]);
-    expect(r.note).toContain("用他自己的 TraeX");
+    logins.add(`${member.id}:codex`);
+    used.set("claude", 95); used.set("codex", 20);
+    let r = payerCandidates(app, payer, [claude, codex, key], false);
+    expect(r.list.map(p => [p.id, selectedMemberAccount(p)?.holder])).toEqual([["codex", member.id], ["codex", "owner"], ["codex@ark", "owner"]]);
+    expect(r.note).toContain("用他自己的 Codex");
     expect(r.skipped.join()).toContain("Claude");
     expect(runAccount(app, r.list[0], "owner")).toMatchObject({ holder: member.id, borrowed: true });
     const job = createRun(app, { kind: "distill", spaceId: space, title: "核对", userId: "owner" });
@@ -105,15 +105,27 @@ describe("background work in a member's personal space", () => {
 
     // Not logged in anywhere, the owner's quota unknown or high: only the backend nobody logs in to.
     logins.clear(); used.clear(); used.set("claude", 80);
-    r = payerCandidates(app, payer, [claude, traex, key], false);
+    r = payerCandidates(app, payer, [claude, codex, key], false);
     expect(r.list.map(p => p.id)).toEqual(["codex@ark"]);
     expect(r.note).toContain("没有能用的自己的账号");
 
     // The owner named the AI for this work: theirs is fine.
-    r = payerCandidates(app, payer, [claude, traex], true);
-    expect(r.list.map(p => p.id)).toEqual(["claude", "traex"]);
+    r = payerCandidates(app, payer, [claude, codex], true);
+    expect(r.list.map(p => p.id)).toEqual(["claude", "codex"]);
     app.config.agents.members.spaceWork.ownerBelow = 90;
     expect(payerCandidates(app, payer, [claude], false).list.map(p => p.id)).toEqual(["claude"]);
+  });
+
+  it("does not hold back a backend that reports no quota: the owner's login takes it after the member's own", () => {
+    const { app, member, space } = setup();
+    const payer = spaceWorkPayer(app, { kind: "distill", userId: "owner", spaceId: space }, [space])!;
+    const traex: AgentProfile = { id: "traex", name: "TraeX", transport: "acp", command: "traex", args: [], env: {}, idleTimeoutMs: 600_000 };
+    let r = payerCandidates(app, payer, [codex, traex], false);
+    expect(r.list.map(p => [p.id, selectedMemberAccount(p)?.holder])).toEqual([["traex", "owner"]]);
+    expect(r.note).toContain("不报额度");
+    logins.add(`${member.id}:traex`);
+    r = payerCandidates(app, payer, [codex, traex], false);
+    expect(r.list.map(p => selectedMemberAccount(p)?.holder)).toEqual([member.id, "owner"]);
   });
 
   it("puts the member's own Doubao authorization on the run", () => {

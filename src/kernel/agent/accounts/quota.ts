@@ -75,23 +75,24 @@ export function forgetQuota(app: App, userId: string, source?: string) {
   run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", KEY, JSON.stringify(all));
 }
 
-export function quotaOf(app: App, p: AgentProfile): QuotaSnapshot | null {
-  return quotaKind(p) ? store(app)[quotaKey(p)] ?? null : null;
+/** The provider reports the load of its models and no usage: nothing here can say how much is left, so no choice waits on it. */
+export function quotaless(p: AgentProfile) {
+  const kind = quotaKind(p);
+  return typeof kind === "object" && !!kind.mapping && !kind.mapping.usedPercent;
 }
 
-function spentLoadThreshold(p: AgentProfile) {
-  const kind = quotaKind(p);
-  return typeof kind === "object" && kind.soft ? kind.spentLoadThreshold : undefined;
+export function quotaOf(app: App, p: AgentProfile): QuotaSnapshot | null {
+  const snap = quotaKind(p) ? store(app)[quotaKey(p)] ?? null : null;
+  // Windows kept from when the backend still declared some say nothing now.
+  return snap?.windows.length && quotaless(p) ? { ...snap, windows: [] } : snap;
 }
 
 export function loadSettings(app: App, p: AgentProfile) {
   const cap = app.config.agents.capacity;
   const own = cap.quotaBySource?.[sourceOf(p)];
-  const spent = spentLoadThreshold(p);
-  const softBelow = own?.softQuotaLoadBelow ?? spent ?? cap.softQuotaLoadBelow ?? 80;
   return {
     maxAgeMs: (own?.loadMaxAgeMinutes ?? cap.loadMaxAgeMinutes ?? 3) * 60_000,
-    softBelow,
+    softBelow: own?.softQuotaLoadBelow ?? cap.softQuotaLoadBelow ?? 80,
     avoidAbove: own?.loadAvoidAbove ?? cap.loadAvoidAbove ?? 100,
   };
 }
@@ -104,26 +105,21 @@ export function loadOf(app: App, p: AgentProfile, now = Date.now()) {
   return load ? { ...load, readAt: snap.loadReadAt } : null;
 }
 
-export function excessiveLoad(app: App, p: AgentProfile, now = Date.now()): string | null {
+function skipLoadAbove(p: AgentProfile) {
   const kind = quotaKind(p);
-  if (typeof kind !== "object" || kind.skipLoadAbove === undefined) return null;
-  const percent = loadOf(app, p, now)?.loadPercent;
-  return percent !== undefined && percent > kind.skipLoadAbove ? `${modelLabel(p.model, p.id)} 负载 ${percent}%，超过 ${kind.skipLoadAbove}%，跳过` : null;
+  return typeof kind === "object" ? kind.skipLoadAbove : undefined;
 }
 
-/** Still worth trying if there is no better option, unlike an excessive load. */
-export function spentUnderLoad(app: App, p: AgentProfile, now = Date.now()) {
-  if (spentLoadThreshold(p) === undefined || !p.model) return null;
-  const load = loadOf(app, p, now);
-  if (load?.loadPercent === undefined || load.loadPercent < loadSettings(app, p).softBelow) return null;
-  const model = p.model.toLowerCase();
-  const spent = liveWindows(quotaOf(app, p), model, now).some(w => w.usedPercent >= 100 &&
-    (w.models ? w.models.includes(model) : w.model === model));
-  return spent ? `${modelLabel(p.model, p.id)} 额度用完，负载 ${load.loadPercent}%，排队可能很久` : null;
+export function excessiveLoad(app: App, p: AgentProfile, now = Date.now()): string | null {
+  const above = skipLoadAbove(p);
+  if (above === undefined) return null;
+  const percent = loadOf(app, p, now)?.loadPercent;
+  return percent !== undefined && percent > above ? `${modelLabel(p.model, p.id)} 负载 ${percent}%，超过 ${above}%，跳过` : null;
 }
 
 export function loadAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
-  if (spentLoadThreshold(p) !== undefined) return excessiveLoad(app, p, now) ?? spentUnderLoad(app, p, now);
+  // A backend with a ceiling of its own is used as usual up to it: `loadAvoidAbove` is for the others.
+  if (skipLoadAbove(p) !== undefined) return excessiveLoad(app, p, now);
   const load = loadOf(app, p, now);
   if (load?.loadPercent === undefined || load.loadPercent < loadSettings(app, p).avoidAbove) return null;
   return `${modelLabel(p.model, p.id)} 负载 ${load.loadPercent}%，排队可能很久`;
@@ -147,7 +143,7 @@ export function quotaAvoid(app: App, p: AgentProfile, now = Date.now()): string 
  * before a reset are not stretched out). A spent soft window counts only while the load is not low.
  */
 function planAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
-  if (!app.db || !quotaKind(p) || spentLoadThreshold(p) !== undefined) return null;
+  if (!app.db || !quotaKind(p)) return null;
   const cap = app.config.agents.capacity;
   const own = cap.quotaBySource?.[sourceOf(p)] ?? {};
   const quotaAvoidAbove = own.avoidAbove ?? cap.quotaAvoidAbove ?? 90;
@@ -171,17 +167,16 @@ function planAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
 /**
  * A known window for this model, including a spent window even when early avoidance is disabled.
  * A spent soft window still serves requests: quotaAvoid weighs it against the load.
+ * `known`: a backend that never reports a quota has nothing left to find out.
  */
 export function quotaPressure(app: App, p: AgentProfile) {
   const windows = liveWindows(quotaOf(app, p), p.model).filter(w => !w.models || p.model);
   const kind = quotaKind(p);
   const spent = !(typeof kind === "object" && kind.soft) && windows.find(w => w.usedPercent >= 100);
   const load = loadAvoid(app, p);
-  // A provider that queues only spent accounts at lower priority needs both signals.
-  if (spentLoadThreshold(p) !== undefined) return { known: windows.length > 0, reason: load, plan: load };
-  // Other providers report model-wide load separately from account pressure.
+  // Load is the model's, the same on every account: it is not the account's pressure.
   const plan = spent ? `${spent.name} 已用完` : planAvoid(app, p);
-  return { known: windows.length > 0, reason: load ?? plan, plan };
+  return { known: windows.length > 0 || quotaless(p), reason: load ?? plan, plan };
 }
 
 const days = (w: QuotaWindow, now: number) => (w.resetsAt ? Math.round(((Date.parse(w.resetsAt) - now) / DAY) * 10) / 10 : null);
@@ -213,7 +208,7 @@ export function quotaView(app: App, p: AgentProfile, now = Date.now()) {
   const loadStale = !snap.loadReadAt || now - Date.parse(snap.loadReadAt) >= loadSettings(app, p).maxAgeMs;
   const loads = (snap.loads ?? []).map(l => ({ model: l.model, loadPercent: loadStale ? null : l.loadPercent ?? null,
     queueSize: loadStale ? null : l.queueSize ?? null, outQpm: loadStale ? null : l.outQpm ?? null, totalQpm: loadStale ? null : l.totalQpm ?? null }));
-  return { source: sourceOf(p), plan: snap.plan ?? null, readAt: snap.at, windows, soft, loads, loadReadAt: snap.loadReadAt ?? null, loadStale,
+  return { source: sourceOf(p), plan: snap.plan ?? null, readAt: snap.at, windows, soft, ...(quotaless(p) ? { loadOnly: true } : {}), loads, loadReadAt: snap.loadReadAt ?? null, loadStale,
     ...(avoid ? { avoid } : {}), ...(snap.error ? { error: snap.error } : {}) };
 }
 

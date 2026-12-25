@@ -8,17 +8,17 @@ export const quotaCommandSchema = z.object({
   command: z.string().min(1), args: z.array(z.string()),
   /** Spent quota still permits requests, with lower queue priority. */
   soft: z.boolean().optional(),
-  /** Only a spent model window combined with this much load lowers priority. */
-  spentLoadThreshold: z.number().positive().optional(),
-  /** Above this reading, skip even a model with no daily limit. */
+  /** Above this load, skip the model; below it, load changes nothing for this backend. */
   skipLoadAbove: z.number().positive().optional(),
   mapping: z.object({
-    items: path, model: path, usedPercent: path, resetsAt: path,
-    resetUnit: z.enum(["seconds", "milliseconds", "iso"]).default("seconds"),
-    windowMinutes: z.number().positive(),
+    items: path, model: path,
+    /** Left out together by a provider without a usage window per model: only its load is read. */
+    usedPercent: path.optional(), resetsAt: path.optional(), windowMinutes: z.number().positive().optional(),
+    resetUnit: z.enum(["seconds", "milliseconds", "iso"]).optional(),
     loadPercent: path.optional(), queueSize: path.optional(),
     outQpm: path.optional(), totalQpm: path.optional(),
-  }).strict().optional(),
+  }).strict().refine(m => m.usedPercent ? m.resetsAt && m.windowMinutes : m.loadPercent && !m.resetsAt && !m.windowMinutes,
+    "mapping 要么写齐 usedPercent、resetsAt、windowMinutes，要么只写 loadPercent").optional(),
 }).strict();
 export type QuotaCommand = z.infer<typeof quotaCommandSchema>;
 
@@ -76,13 +76,14 @@ export function parseCommandQuota(value: unknown, spec: QuotaCommand): CommandQu
   const m = spec.mapping;
   if (!m) return normalizedQuotaSchema.parse(value);
   const items = z.array(z.unknown()).parse(atPath(value, m.items));
-  const windows = items.flatMap(item => {
-    const used = atPath(item, m.usedPercent);
+  const { usedPercent, resetsAt: resetPath, windowMinutes } = m;
+  const windows = !usedPercent || !resetPath || !windowMinutes ? [] : items.flatMap(item => {
+    const used = atPath(item, usedPercent);
     if (used == null) return [];
     const model = z.string().min(1).parse(atPath(item, m.model)).toLowerCase();
-    const reset = atPath(item, m.resetsAt);
-    const resetsAt = m.resetUnit === "iso" ? z.string().parse(reset) : new Date(z.number().parse(reset) * (m.resetUnit === "seconds" ? 1000 : 1)).toISOString();
-    return [{ name: `${model} · ${m.windowMinutes}m`, model, models: [model], usedPercent: used, resetsAt, windowMinutes: m.windowMinutes }];
+    const reset = atPath(item, resetPath);
+    const resetsAt = m.resetUnit === "iso" ? z.string().parse(reset) : new Date(z.number().parse(reset) * ((m.resetUnit ?? "seconds") === "seconds" ? 1000 : 1)).toISOString();
+    return [{ name: `${model} · ${windowMinutes}m`, model, models: [model], usedPercent: used, resetsAt, windowMinutes }];
   });
   const fields = ["loadPercent", "queueSize", "outQpm", "totalQpm"] as const;
   const loads = fields.some(k => m[k]) ? items.flatMap(item => {

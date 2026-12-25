@@ -3,7 +3,8 @@
  * `GET /api/agents/load` quota[], `GET /api/ai/policy` backends[].quota, a member's own account), and the
  * few words the pages say about them (docs/v2/kernel/ai-models.md “软额度与模型负载”). Pure.
  *
- * A soft quota (TraeX's daily one) can be used up and still be used, at a lower queue priority. Load is
+ * A soft quota can be used up and still be used, at a lower queue priority. `loadOnly`: the backend reports
+ * no quota (TraeX), only the load of its models. Load is
  * per model; a reading older than `loadMaxAgeMinutes` comes with null values and `loadStale`, and is
  * then shown as nothing rather than as an old number.
  */
@@ -12,7 +13,7 @@ export type QuotaWindowView = { name: string; used: number; model?: string; rese
 export type QuotaView = {
   source?: string; plan: string | null; readAt: string | null; windows: QuotaWindowView[];
   /** Absent from an older server. */
-  soft?: boolean; loads?: ModelLoad[]; loadReadAt?: string | null; loadStale?: boolean;
+  soft?: boolean; loadOnly?: boolean; loads?: ModelLoad[]; loadReadAt?: string | null; loadStale?: boolean;
   avoid?: string; error?: string;
 };
 
