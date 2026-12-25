@@ -120,7 +120,7 @@ describe("memory injection bindings", () => {
       const task = "核对项目 A 的验收规则。";
       const told = scenario === "guest" ? await lessonsOfTask(app, { role: "guest", userId, spaceId: "project-a", task })
         : spec || replay ? await lessonsOfTask(app, { role: "assistant", spec, userId, spaceId: "project-a", task, replay })
-        : standingLessons(app, "project-a", userId, own, canRecall);
+        : standingLessons(app, "project-a", userId, [own], canRecall);
       const prep = prepareRun(app, { actor: spec ? { spec } : { role: scenario === "guest" ? "guest" : "assistant" }, userId, spaceId: "project-a", runId: null,
         ...(spec || replay ? { lessons: told.text, recallNote: told.recallNote, lessonIds: told.ids } : {}), replay,
         ...(canRecall ? {} : { denyTools: ["recall"] }) });

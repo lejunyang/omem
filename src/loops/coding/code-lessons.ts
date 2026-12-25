@@ -14,7 +14,7 @@ import { getRun } from "../../kernel/agent/run/runs.ts";
 import type { Check } from "./code.ts";
 
 export const lessonInput = z.object({
-  text: z.string().trim().min(10).max(200),
+  text: z.string().trim().min(10).max(200).describe("一句话写清哪一类写法不要、换成什么。这次碰到的文件、组件、变量名只当例子放在括号里，不写成适用范围；换个没参与这次讨论的人、改别的页面时也能照着做"),
   pattern: z.string().max(200).nullable().optional(),
   paths: z.string().max(500).nullable().optional(),
 });
@@ -89,7 +89,16 @@ function reposOf(r: FindingHome): string[] {
   const named = repos.find((s) => r.file_path?.startsWith(`${s}/`));
   return named ? [named] : repos;
 }
-export function proposeLesson(app: App, by: string, input: z.input<typeof lessonInput> & { space: string; findings?: number[]; note?: string; runId?: string | null }) {
+/** `same_as` of propose_repo_lesson: none of the conventions there is about the same thing. */
+const NOT_THERE = "none";
+const STATE_LABEL: Record<Lesson["state"], string> = { on: "已启用", proposed: "待启用", off: "本人关闭了" };
+/**
+ * A convention an agent puts forward. `said`: the owner's own words of this turn asking for it, checked by the
+ * tool: it holds from now on, and takes the place of the one it restates. Otherwise the text of that one stays
+ * and gains evidence, and two delegations' evidence turns it on. Which one it restates is the agent's to say
+ * (`sameAs`): wording does not show it, so with others there and nothing said it gets them to compare first.
+ */
+export function proposeLesson(app: App, by: string, input: z.input<typeof lessonInput> & { space: string; findings?: number[]; note?: string; runId?: string | null; sameAs?: string; said?: string }) {
   const v = validate(app, input.space, input);
   const evidence: Evidence[] = [];
   for (const finding of z.array(z.number().int().positive()).max(30).parse(input.findings ?? [])) {
@@ -98,7 +107,8 @@ export function proposeLesson(app: App, by: string, input: z.input<typeof lesson
     if (!r || !reposOf(r).includes(input.space)) throw new HttpError(400, `问题 #${finding} 不属于该仓库空间`);
     evidence.push({ run: r.root_run, finding, ...(input.note ? { note: input.note.slice(0, 500) } : {}) });
   }
-  const root = codeRoot(app, input.runId);
+  const root = input.said ? null : codeRoot(app, input.runId);
+  if (input.said && input.runId) evidence.push({ run: input.runId, note: `本人说：${input.said.trim().slice(0, 480)}` });
   if (root) {
     const r = getRun(app, root);
     const repos = (r.input.repos as string[] | undefined) ?? [r.spaceId];
@@ -106,39 +116,63 @@ export function proposeLesson(app: App, by: string, input: z.input<typeof lesson
     evidence.push({ run: root, ...(input.note ? { note: input.note.slice(0, 500) } : {}) });
   }
   return tx(app.db, () => {
-    const found = listLessons(app, input.space).find(l => normalized(l.text) === normalized(v.text) || !!v.pattern && l.pattern === v.pattern);
+    const there = listLessons(app, input.space);
+    const found = input.sameAs && input.sameAs !== NOT_THERE ? lessonOf(app, input.space, input.sameAs.replace(/^lesson:/, ""))
+      : there.find(l => normalized(l.text) === normalized(v.text) || !!v.pattern && l.pattern === v.pattern);
+    if (!found && !input.sameAs && there.length)
+      throw new HttpError(409, `还没写入：这个仓库已经有约定，先看是不是在说同一件事——\n${there.slice(0, 60).map(l => `- lesson:${l.id}（${STATE_LABEL[l.state]}）：${l.text}`).join("\n")}\n\n是其中一条：再调用一次，same_as 填它的编号${input.said ? "，text 写成把两边合在一起的一句，会替换原来那条" : "，依据会并到那一条上"}。都不是：same_as 填 ${NOT_THERE}。`);
     const byRun = new Map<string, Evidence>();
     for (const e of [...(found?.evidence ?? []), ...evidence]) byRun.set(e.run, { ...byRun.get(e.run), ...e });
     const merged = [...byRun.values()].slice(-100);
     const auto = (app.config.review.lessons?.auto ?? true);
-    const state = found?.state === "off" ? "off" : found?.state === "on" || auto && merged.length >= 2 ? "on" : "proposed";
+    const state = input.said ? "on" : found?.state === "off" ? "off" : found?.state === "on" || auto && merged.length >= 2 ? "on" : "proposed";
     const id = found?.id ?? newId("lesson");
     const at = now();
-    if (found) run(app.db, "update repo_lessons set evidence=?, state=?, updated_at=? where id=?", JSON.stringify(merged), state, at, id);
+    const next = !found || input.said ? v : found;
+    if (found) run(app.db, "update repo_lessons set text=?, pattern=?, paths=?, evidence=?, state=?, updated_at=? where id=?", next.text, next.pattern ?? found.pattern, next.paths ?? found.paths, JSON.stringify(merged), state, at, id);
     else {
-      if (listLessons(app, input.space).length >= 300) throw new HttpError(400, "每个仓库最多保留 300 条约定，请先整理");
+      if (there.length >= 300) throw new HttpError(400, "每个仓库最多保留 300 条约定，请先整理");
       run(app.db, "insert into repo_lessons(id,space_id,text,pattern,paths,state,evidence,created_by,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?)", id, input.space, v.text, v.pattern, v.paths, state, JSON.stringify(merged), by, at, at);
     }
     const lesson = lessonOf(app, input.space, id);
-    if (state === "on" && found?.state !== "on" && !lesson.announced) {
+    if (state === "on" && found?.state !== "on" && !lesson.announced && !input.said) {
       run(app.db, "update repo_lessons set announced=1 where id=?", id);
       const recipient = spaceJobUser(app, input.space);
       if (recipient && can(app, recipient, "space.read", input.space)) notify(app, { userId: recipient, title: "仓库学到一条约定", body: `${lesson.text}${lesson.pattern ? `\n模式：${lesson.pattern}` : ""}\n同类问题在两次交办里出现，已自动启用。可在这个空间的设置 → 学到的约定里关闭。`, urgency: "later", link: `#/settings?tab=spaces&space=${encodeURIComponent(input.space)}` });
     }
     app.emit({ type: "changed", entity: "space", id: input.space });
-    return { ...lessonOf(app, input.space, id), ...(state === "proposed" ? { reason: !auto ? "自动启用已关闭；可由本人在空间设置里启用" : merged.length === 0 ? "尚无交办证据；可由本人在空间设置里启用" : merged.length < 2 ? "只有一次交办里出现过；再出现一次会自动生效，或本人在空间设置里打开" : "等待本人启用" } : {}) };
+    const inForce = state === "on" ? listLessons(app, input.space, { states: ["on"] }).length : 0, max = app.config.review.lessons?.max ?? 30;
+    return { ...lessonOf(app, input.space, id), ...(inForce > max ? { warning: `启用的约定有 ${inForce} 条，每次最多带 ${max} 条，命中少、写得早的 ${inForce - max} 条带不上：告诉本人，在空间设置里关掉用不上的，或把上限调大` } : {}), ...(state === "proposed" ? { reason: !auto ? "自动启用已关闭；可由本人在空间设置里启用" : merged.length === 0 ? "尚无交办证据；可由本人在空间设置里启用" : merged.length < 2 ? "只有一次交办里出现过；再出现一次会自动生效，或本人在空间设置里打开" : "等待本人启用" } : {}) };
   });
 }
-export const LESSON_HEADING = "这个仓库学到的约定（以前的评审里采纳过、再犯会被检查拦下）";
+export const LESSON_HEADING = "这个仓库学到的约定（每一条都要遵守）";
 export function lessonsText(app: App, spaces: string[]) {
   return [...new Set(spaces)].filter(s => findSpace(app, s)?.kind === "repo").map(space => {
     const lessons = listLessons(app, space, { states: ["on"] }).slice(0, (app.config.review.lessons?.max ?? 30));
-    return lessons.length ? `## ${LESSON_HEADING}\n\n仓库：${space}\n${lessons.map(l => `- lesson:${l.id}：${l.text}`).join("\n")}\n\n只有带模式的约定由宿主机械检查；其余也要遵守。评审可在 detail 或 evidence 里引用 lesson:<id>。` : "";
+    return lessons.length ? `## ${LESSON_HEADING}\n\n仓库：${space}\n${lessons.map(l => `- lesson:${l.id}：${l.text}`).join("\n")}\n\n编码照着写；评审逐条对照这次新增和改动的代码，违反的照常提问题，在 evidence 里写 lesson:<id>。它们是这个仓库定下来的写法，不算个人偏好。带模式的由宿主按新增的行检查，检查结果里已经报出的不用再提。` : "";
   }).filter(Boolean).join("\n\n");
 }
 export function bumpLessonRefs(app: App, spaces: string[], text: string) {
   const ids = [...new Set([...text.matchAll(/lesson:([\w-]+)/g)].map(m => m[1]))].slice(0, 100);
   for (const space of spaces) for (const id of ids) run(app.db, "update repo_lessons set hits=hits+1, last_hit_at=?, updated_at=? where space_id=? and id=?", now(), now(), space, id);
+}
+const cited = (f: { detail: string; evidence: string }) => [...`${f.detail}\n${f.evidence}`.matchAll(/lesson:([\w-]+)/g)].map(m => m[1]);
+/** Which conventions a finding says the change breaks, for the lists its evidence is not in. */
+export const breaksText = (f: { detail: string; evidence: string }) => [...new Set(cited(f))].map(id => ` · 违反约定 lesson:${id}`).join("");
+/**
+ * Setting aside findings that cite a convention in force takes a reason about that convention: `why` names it.
+ * Being a matter of style is none, whoever decides (rule_review, rule_dispute, settle_code_task).
+ */
+export function requireLessonReason(app: App, what: string, findings: number[], why: string) {
+  const broken = new Map<string, string>();
+  for (const finding of findings) {
+    const f = one<{ detail: string; evidence: string }>(app.db, "select detail, evidence from review_findings where id = ?", finding);
+    for (const id of f ? cited(f) : []) {
+      const l = why.includes(id) ? null : one<{ text: string }>(app.db, "select text from repo_lessons where id = ? and state = 'on'", id);
+      if (l) broken.set(id, l.text);
+    }
+  }
+  if (broken.size) throw new HttpError(400, `${what}说的是改动违反了这个仓库启用的约定，不能当个人偏好、写法小事或“不影响功能”放过：\n${[...broken].map(([id, text]) => `- lesson:${id}：${text}`).join("\n")}\n先核对代码。确实违反就照着改；其实没有违反，或者这条约定在这个地方不适用，把 lesson:<编号> 和理由一起写上。`);
 }
 /** Dice overlap of normalized character bigrams; location only boosts a title that already overlaps. */
 export function titleCloseness(a: string, b: string, fileA?: string | null, fileB?: string | null) {
@@ -166,7 +200,7 @@ export function previousLessonMaterial(app: App, space: string, root: string, fi
   }
   const lessons = listLessons(app, space, { states: ["on", "proposed"] }).slice(0, 20);
   if (!lines.length && !lessons.length) return "";
-  return `## 这个仓库以往采纳过的同类问题\n\n仓库：${space}\n${lines.join("\n")}\n${lessons.map(l => `- 已有约定 lesson:${l.id}（${l.state}）：${l.text}`).join("\n")}\n\n标题相近只供对照，由你判断是否同类。确有可复用的约定时用 propose_repo_lesson（space、text、findings；能机械表达才给 pattern 和 paths）；已有的不要重复提。`;
+  return `## 这个仓库以往采纳过的同类问题\n\n仓库：${space}\n${lines.join("\n")}\n${lessons.map(l => `- 已有约定 lesson:${l.id}（${STATE_LABEL[l.state]}）：${l.text}`).join("\n")}\n\n标题相近只供对照，由你判断是否同类。确有可复用的约定时用 propose_repo_lesson（space、text、findings；能机械表达才给 pattern 和 paths）：和待启用的那条是同一件事，带 same_as=它的编号，把这次的依据并过去；都不是填 same_as=${NOT_THERE}。已启用的不用再提，照它裁决就行。`;
 }
 
 export type LessonHit = { lesson: Lesson; file: string; line: number; text: string };

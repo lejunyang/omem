@@ -115,7 +115,7 @@ export async function leadReviewPlan(app: App, run: Run, rc: RoundContext, chang
     `## 可用的评审项\n\n${checks.map((c) => { const h = history.get(c.name) ?? { raised: 0, accepted: 0, rejected: 0 }; const r = recent.get(c.name) ?? { raised: 0, accepted: 0, rejected: 0 }; return `- ${c.name}（${c.label}）：${c.about}${c.guide ? `；本人说：${c.guide}` : ""}；这次交办里提过 ${h.raised} 条，采纳 ${h.accepted}，驳回 ${h.rejected}；这个仓库近 30 天提过 ${r.raised} 条，采纳 ${r.accepted}，驳回 ${r.rejected}`; }).join("\n")}`,
     [must.length ? `本人要求加上的评审项：${must.join("、")}（必须选上）` : "", joining.length ? `满足本人设的加入条件的评审项：${joining.join("、")}` : "", patched ?? ""].filter(Boolean).join("\n"),
     taskWork ? reviewCheckFacts(app, run) : "",
-    `## 交办任务（本人的原话）\n\n${truncate(String(root.input.task ?? ""), 6000)}`,
+    `## 交办任务\n\n${truncate(String(root.input.task ?? ""), 6000)}`,
   ].filter(Boolean).join("\n\n");
   const previous = getRun(app, run.id).output;
   setRunOutput(app, run.id, { reviewPlanDraft: previous.reviewStage === "plan" ? previous.reviewPlanDraft ?? null : null, reviewStage: "plan" });
