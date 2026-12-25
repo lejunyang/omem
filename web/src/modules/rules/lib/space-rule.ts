@@ -87,16 +87,22 @@ export function canEditSpaceRule(r: SharedRule, space: string): r is Rule & { id
   return r.canEdit === true && fullRule(r) && supportedRule(r, space);
 }
 
-// Send the same shape as the global editor, without destinations, history or administrative options.
-export function spaceBody(r: Rule, space: string) {
-  if (!supportedRule(r, space)) throw new Error("这条规则超出了当前空间的编辑范围。");
+/** What saving needs of any rule edited here; the last step has to be one that does something (`ends`: which those are). */
+export function checkDefinition(r: Rule, ends: string) {
   if (!r.name.trim()) throw new Error("请写一个规则名");
   const t = r.trigger;
   if (r.conditions && !complete(r.conditions)) throw new Error("请填完整每条条件，或移除空白条件");
   if (!r.conditions && r.judge !== "ai" && ["message", "chat-new", "doc"].includes(t.event)) throw new Error("请添加触发条件");
   if (t.event === "omem" && !t.omemTypes?.length) throw new Error("请至少选一种事件");
   const last = r.actions.at(-1);
-  if (!last || last.type === "delay" || last.type === "check") throw new Error("最后一步要是真做一件事：通知主人、交给主助手、建事项或开始流程");
+  if (!last || last.type === "delay" || last.type === "check") throw new Error(`最后一步要是真做一件事：${ends}`);
+}
+
+// Send the same shape as the global editor, without destinations, history or administrative options.
+export function spaceBody(r: Rule, space: string) {
+  if (!supportedRule(r, space)) throw new Error("这条规则超出了当前空间的编辑范围。");
+  checkDefinition(r, "通知主人、交给主助手、建事项或开始流程");
+  const t = r.trigger;
   return {
     spaceId: space, name: r.name.trim(), description: r.description.trim() || r.name.trim(), enabled: r.enabled,
     trigger: { event: t.event, once: t.once, waitMinutes: t.waitMinutes, unless: t.unless,

@@ -17,7 +17,7 @@ export type Action =
   | { type: "forward"; to: { chatId: string; name: string; kind: "group" | "p2p" | "origin" }; note: string }
   | { type: "wait-message"; chatId: string; name: string; minutes: number; contains: string; matches: string; onTimeout: "notify" | "none" }
   | { type: "capture" }
-  | { type: "notify"; urgent: boolean }
+  | { type: "notify"; urgent: boolean; quiet?: boolean }
   | { type: "meeting-bot"; bots: string[]; confirm: boolean | Condition; record: boolean; spec: string; space?: string; task: string; answer: boolean; answerFrom?: "all" | "owner"; answerMode?: "draft" | "auto"; answerMax?: number; answerSpoken?: boolean; answerBy?: "assistant" | "guest"; answerNames?: string[]; proactive?: boolean; proactiveMax?: number; meetingKind?: "auto" | "problem" | "review" | "other"; importShared: boolean; leaveWithOwner: boolean; notifyJoinFail?: boolean; listen?: "window" | "after"; listenEvery?: number; listenLines?: number; listenPrefilter?: boolean; listenRollover?: number }
   | { type: "delay"; minutes: number }
   | { type: "check"; question: string }
