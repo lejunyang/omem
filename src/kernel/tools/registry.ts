@@ -27,6 +27,8 @@ export type Tool = {
    * list sits in every session's context, so how to write them is only in the tool's help. Checked in full either way.
    */
   brief?: Record<string, string>;
+  /** Other names models call an argument by, with the tool's own: `slug` for `page`, as page links are written. Taken as given, never listed. */
+  also?: Record<string, string>;
   /** Offered to a run only when this says so for its person (a platform tool, once they connected one). */
   available?: (app: App, userId: string, turn?: Pick<ToolContext, "role" | "runId">) => boolean;
   write?: boolean;
@@ -38,7 +40,7 @@ export type Tool = {
 
 export const tools: Tool[] = [];
 
-export const def = <S extends z.ZodObject>(t: { name: string; description: string; schema: S; write?: boolean; writes?: Writes<z.infer<S>>; available?: Tool["available"]; brief?: { [K in keyof z.infer<S>]?: string }; handler: (ctx: ToolContext, args: z.infer<S>) => Promise<string | ImageToolOutput> | string }) => {
+export const def = <S extends z.ZodObject>(t: { name: string; description: string; schema: S; write?: boolean; writes?: Writes<z.infer<S>>; available?: Tool["available"]; brief?: { [K in keyof z.infer<S>]?: string }; also?: Record<string, keyof z.infer<S> & string>; handler: (ctx: ToolContext, args: z.infer<S>) => Promise<string | ImageToolOutput> | string }) => {
   tools.push(t as unknown as Tool);
 };
 

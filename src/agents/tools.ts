@@ -24,7 +24,7 @@ import { toolList, contextToolNames, toolSchemas, alwaysApprove } from "../kerne
 import type { ImageToolOutput } from "../kernel/tools/mcp-server.ts";
 import { isTaped, recordTool, LIVE_TOOLS } from "../loops/improve/evals/tape.ts";
 import { tools, type Tool } from "../kernel/tools/registry.ts";
-import { issuesText, meant, checkArgNames, argNamesText } from "../kernel/tools/tool-args.ts";
+import { issuesText, meant, settleArgs, argNamesText, renamedText } from "../kernel/tools/tool-args.ts";
 import { plainAgentMarkupDeep } from "../kernel/base/agent-markup.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
 import { memberToolAccess, toolCapability } from "../kernel/identity/tools.ts";
@@ -268,9 +268,10 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     const handoff = name === "run_agent" || name === "ask_agent" || WORK_BOARD_TOOLS.includes(name) || toolCapability(name) === "code.delegate";
     ctx = { ...ctx, spaces, writable, userId: handoff ? member : caller, ...(ctx.sourceSpaces && { sourceSpaces: ctx.sourceSpaces.filter(within) }) };
   }
-  // A name the tool does not know: refused when it is plainly a misspelling of one it has (the call would
-  // otherwise run without it, e.g. read a whole file for from_line); otherwise said after the result.
-  const names = checkArgNames(tool.schema, args);
+  // A name the tool does not know: taken as the one it can only mean; refused when it looks like a misspelling of
+  // one it has and that is not sure (the call would otherwise run without it); otherwise said after the result.
+  const settled = settleArgs(tool, args, LIVE_TOOLS.has(name)), names = settled.left;
+  args = settled.args as typeof args;
   if (names && Object.keys(names.guesses).length) return { text: `参数错误：${argNamesText(name, names)}`, isError: true };
   const parsed = tool.schema.safeParse(args ?? {});
   // Of a tool listed without the full shape of its arguments (Tool.brief): where the shape is.
@@ -325,6 +326,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   const out = await runTool(ctx, tool, name, parsed.data);
   if (checked.note && !out.isError) out.text += checked.note;
   if (names && !out.isError) out.text += `\n\n（忽略了不认识的参数。${argNamesText(name, names)}）`;
+  const renamed = renamedText(settled.renamed);
+  if (renamed && !out.isError) out.text += `\n\n${renamed}`;
   // On the middle rung (approval-ladder.ts): done without asking, and the owner is told what was done.
   if (legacy && (ctx.app.config.approvals.report ?? []).includes(name))
     (await import("../kernel/asks/approval-ladder.ts")).reportDone(ctx.app, { who: ctx.spec ?? ctx.role ?? "助理", userId: ctx.userId, runId: ctx.runId }, name, parsed.data as Record<string, unknown>, out);
