@@ -15,6 +15,7 @@ import type { Direction, Trial, Finding } from "../studies/store.ts";
 import { fixVerified } from "../studies/fix.ts";
 import { flowLog, reviewStages, type ReviewStageDef } from "../flows/review.ts";
 import { UNOPENED_PAGE_DAYS, UNOPENED_PAGE_MIN_SHOWS, unopenedWikiPages } from "../../context/search/search-log.ts";
+import { unsettledDefinitions } from "../../context/metrics/definitions.ts";
 import { distillStats, KIND_LABELS } from "../../context/wiki/distill.ts";
 import { pageSources } from "../../context/wiki/distill/page-sources.ts";
 import { waitingForUse } from "../../context/wiki/upkeep.ts";
@@ -355,7 +356,7 @@ function pageSourceTable(c: Ctx, s: Section) {
 
 /**
  * What the sweep and settled items nominated to keep, and what came of it (wiki/distill.ts): written as a
- * page, an experience, a skill or a data definition, merged into what was there, turned down, left for the owner;
+ * page, an experience, a skill or a data definition, merged into what was there, turned down, short of material;
  * earlier writes sent back after a correction and whether the review changed them; how often what was
  * written was used afterwards; how far the backfill of earlier tasks got.
  */
@@ -398,21 +399,22 @@ export function distillSection(c: Ctx): Section {
   }
   if (rewritten.size) s.metrics.push(metric(c, "distill:rewrittenOnUse", "因为被用到而补改的页", rewritten.size,
     [...rewritten.values()], "页", "按所选日期内实际写回的页面统计。同一页改过多次，明细只列最后一次。"));
-  const STATUS = { pending: "待写", written: "已写", merged: "并进已有", rejected: "否了", owner: "要主人看", insufficient: "材料不足" } as Record<string, string>;
+  const STATUS = { pending: "待写", written: "已写", merged: "并进已有", rejected: "否了", owner: "搁着", insufficient: "材料不足" } as Record<string, string>;
   const ref = (n: (typeof st.rows)[number]) => {
     const out = json<string[]>(n.result, [])[0] ?? "";
     const link = out.startsWith("page:") ? `#/wiki/${out.slice(5).split("/").map(encodeURIComponent).join("/")}` : out.startsWith("mem:") ? (n.batch_run ? `#/runs/${n.batch_run}` : "#/memory") : out.startsWith("src:") ? `#/sources/${encodeURIComponent(out.slice(4))}` : out.startsWith("skill:") ? `#/agents?tab=skills&name=${encodeURIComponent(out.slice(6))}` : n.write_run ? `#/runs/${n.write_run}` : n.batch_run ? `#/runs/${n.batch_run}` : "#/insights";
     return { id: n.id, at: n.created_at, label: `${KIND_LABELS[n.kind] ?? n.kind} · ${STATUS[n.status] ?? n.status}${st.waits.has(n.id) ? `（${st.waits.get(n.id)}）` : ""} · ${truncate(n.conclusion, 60)}`, link };
   };
-  if (st.expired.length) s.metrics.push(metric(c, "distill:expired", "因为没人问而过期的提名", st.expired.length,
-    st.expired.map(n => ({ ...ref(n), at: n.updated_at }))));
+  const unsettled = unsettledDefinitions(c.app, spaces);
+  if (unsettled.length) s.metrics.push(metric(c, "distill:unsettled", "写着待确认的口径条目", unsettled.length,
+    unsettled.map(d => ({ id: d.id, label: d.title, at: d.updated_at, link: `#/sources/${encodeURIComponent(d.id)}` })), "份", "按当前状态统计。已经能搜到，两边的说法都写着；有新依据时助手会接着改，不用你确认。"));
   if (st.rows.length) {
     s.metrics.push(metric(c, "distill:nominated", "提名", st.rows.length, st.rows.map(ref)));
     for (const [kind, label] of [["case", "写成案例"], ["knowledge", "写成知识页"], ["experience", "写成经验"], ["data", "写成口径条目"], ["method", "写成查法技能"]] as const) {
       const xs = st.rows.filter((n) => n.kind === kind && n.status === "written");
       s.metrics.push(metric(c, `distill:written:${kind}`, label, xs.length, xs.map(ref), undefined, undefined, { table: "提名的结果", row: KIND_LABELS[kind], col: "已写" }));
     }
-    for (const [status, label] of [["merged", "并进已有"], ["rejected", "否了"], ["owner", "要主人看"], ["pending", "待写"], ["insufficient", "材料不足"]] as const) {
+    for (const [status, label] of [["merged", "并进已有"], ["rejected", "否了"], ["pending", "待写"], ["insufficient", "材料不足"]] as const) {
       const xs = st.rows.filter((n) => n.status === status);
       const held = xs.filter((n) => st.waits.has(n.id)).length;
       s.metrics.push(metric(c, `distill:${status}`, label, xs.length, xs.map(ref), undefined, held ? `其中 ${held} 条要写成页面的，在等这个空间的收录提纲或样张定下来，明细里写了在等什么。` : undefined));
@@ -426,7 +428,7 @@ export function distillSection(c: Ctx): Section {
     const used = records.filter(r => r.value > 0);
     s.metrics.push(metric(c, "distill:used", "写成后被用上的", used.length, used, undefined, "页面按之后被读的次数，记忆按之后被召回并用上的次数，口径条目按之后被回答或页面引用的次数；明细的值是次数。技能暂无使用次数。"));
     s.metrics.push(metric(c, "distill:uses", "写成后被用的次数", st.used.reduce((n, u) => n + u.uses, 0), records));
-    const pts = s.metrics.filter((m) => m.key.startsWith("distill:written:") || ["distill:merged", "distill:rejected", "distill:owner", "distill:pending", "distill:insufficient"].includes(m.key));
+    const pts = s.metrics.filter((m) => m.key.startsWith("distill:written:") || ["distill:merged", "distill:rejected", "distill:pending", "distill:insufficient"].includes(m.key));
     s.charts.push({ title: "提名最后成了什么", kind: "hbar", labels: pts.map((m) => m.label), series: [{ name: "提名", values: pts.map((m) => m.value!) }], points: pts });
   }
   if (st.rechecks.length) {
@@ -465,7 +467,7 @@ export function distillSection(c: Ctx): Section {
   if (st.backfill.started && st.backfill.all) s.metrics.push(metric(c, "distill:backfill", "以前回扫过的件看过的占比", ratio(st.backfill.done, st.backfill.all), [], "%", `共 ${st.backfill.all} 件，看过 ${st.backfill.done} 件；回扫没有新回答要扫时，每天在回扫的时段里补看几批，最新的先。不受期间限制。`));
   if (c.canReadAllRuns && !c.f.space) pageSourceTable(c, s);
   if (!s.metrics.length && !s.pageSources?.sources.length) s.empty = "这段时间还没有提名。回扫判完一件、事项收尾时，值得留下的会在这里出现。";
-  s.notes.push("过期按过期时间计，其余按提名时间计。结果是提名现在的状态。“写成后被用上”只算写成以后的使用。");
+  s.notes.push("按提名时间计。结果是提名现在的状态。“写成后被用上”只算写成以后的使用。");
   return s;
 }
 

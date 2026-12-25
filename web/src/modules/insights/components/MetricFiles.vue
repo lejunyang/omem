@@ -115,7 +115,7 @@ onBeforeUnmount(() => { ++seq; ++reportSeq; window.removeEventListener("keydown"
                 <li v-for="f in g.list" :key="f.id">
                   <a class="name" :href="`#/sources/${f.id}`" @click="close">{{ f.title }}</a>
                   <span class="muted small path" :title="f.path">{{ f.path }}</span>
-                  <span class="muted small meta">{{ f.lastConfirmed ? `${day(f.lastConfirmed)} 确认` : "没写确认日期" }}<template v-if="f.uses"> · 引用 {{ f.uses }} 次</template></span>
+                  <span class="muted small meta">{{ f.lastConfirmed ? `${day(f.lastConfirmed)} 确认` : "没写确认日期" }}<template v-if="f.unsettled"> · {{ f.unsettled }} 处待确认</template><template v-if="f.uses"> · 引用 {{ f.uses }} 次</template></span>
                 </li>
               </ul>
             </section>

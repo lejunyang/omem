@@ -213,7 +213,7 @@ describe("miss-scout runtime", () => {
     } finally { releaseAll(); await server.close(); app.db.close(); }
   }, 60000);
 
-  it("still requires owner confirmation when a nomination widens the audience", async () => {
+  it("keeps a nomination where its material is when the target would widen the audience", async () => {
     const app = setup(); createSpace(app, { id: "team", name: "项目 A" });
     const [lead] = seed(app); const [job] = await scheduleMissScout(app);
     writePage(app, "team", "guide", { meta: { title: "服务续期" }, body: "先确认服务范围。" }, { commit: false });
@@ -221,7 +221,7 @@ describe("miss-scout runtime", () => {
     const result = await callTool(context, "nominate_distill", { leads: [lead], kind: "knowledge", target: "page:team/guide",
       conclusion: "续期前确认适用条件", detail: "服务续期前确认服务范围、合同期限及适用条件，核对后再执行。" });
     expect(result.isError).toBe(false);
-    expect(one(app.db, "select space_id,status from distill_nominations where run_id=?", job.id)).toEqual({ space_id: "team", status: "owner" });
+    expect(one(app.db, "select space_id,status from distill_nominations where run_id=?", job.id)).toEqual({ space_id: "personal", status: "pending" });
     expect((await callTool(context, "add_asks", { lead, target: "page:team/guide", asks: ["服务怎么续期"] })).isError).toBe(true);
   });
 
