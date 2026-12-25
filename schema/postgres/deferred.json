@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 327,
+  "sqliteVersion": 328,
   "objects": [
     {
       "name": "chunks_fts",
@@ -2548,27 +2548,27 @@
   "unresolvedRowidReferences": [
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 30,
+      "line": 33,
       "sql": "select rowid from ${…} where ${…} = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 35,
+      "line": 38,
       "sql": "insert into ${…}(rowid,${…}) values(?,?,?)"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 36,
+      "line": 39,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 55,
+      "line": 58,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 60,
+      "line": 63,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
@@ -2623,12 +2623,12 @@
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 215,
+      "line": 216,
       "sql": "select rowid as _rowid, * from ${…}"
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 217,
+      "line": 218,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {
