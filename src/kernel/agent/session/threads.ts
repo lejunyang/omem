@@ -5,7 +5,7 @@ import { canReadConversation } from "../../../core/users.ts";
 import { plainAgentMarkup } from "../../base/agent-markup.ts";
 import { noteReply } from "../../../loops/chat/reply-outcomes.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../core/db.ts";
 import { CONVERSATION_TITLE_MAX, HttpError, json, newId, now, truncate, localStamp } from "../../../core/util.ts";
 import { recordCites } from "../../../context/sources/links/cites.ts";
 import { anchorAnswer } from "../../../context/sources/links/cite-anchors.ts";
@@ -433,17 +433,19 @@ export function describeThread(t: Thread & { messages?: number }, timeZone?: str
 
 
 export function ensureConversation(app: App, input: { id?: string; spaceId: string; channel?: string; externalId?: string; title?: string }) {
-  if (input.id) {
-    const c = one<{ id: string }>(app.db, "select id from conversations where id = ?", input.id);
-    if (c) return c.id;
-  }
-  if (input.externalId) {
-    const c = one<{ id: string }>(app.db, "select id from conversations where channel = ? and external_id = ?", input.channel ?? "web", input.externalId);
-    if (c) return c.id;
-  }
-  const id = input.id ?? newId("c");
-  run(app.db, "insert into conversations(id,space_id,channel,title,external_id,created_at,updated_at) values(?,?,?,?,?,?,?)", id, input.spaceId, input.channel ?? "web", input.title ?? "", input.externalId ?? null, now(), now());
-  return id;
+  return withinTx(app.db, () => {
+    if (input.id) {
+      const c = one<{ id: string }>(app.db, "select id from conversations where id = ?", input.id);
+      if (c) return c.id;
+    }
+    if (input.externalId) {
+      const c = one<{ id: string }>(app.db, "select id from conversations where channel = ? and external_id = ?", input.channel ?? "web", input.externalId);
+      if (c) return c.id;
+    }
+    const id = input.id ?? newId("c");
+    run(app.db, "insert into conversations(id,space_id,channel,title,external_id,created_at,updated_at) values(?,?,?,?,?,?,?)", id, input.spaceId, input.channel ?? "web", input.title ?? "", input.externalId ?? null, now(), now());
+    return id;
+  });
 }
 
 /** A run_agent report handed back to the conversation (wakes.ts returnChildReport): the Agent that wrote it. */

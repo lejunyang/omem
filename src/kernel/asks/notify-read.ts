@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all, one } from "../../core/db.ts";
+import { all, one, withinTx } from "../../core/db.ts";
 import { markReadIds } from "./notify.ts";
 import { ownerReadsOf } from "./channel-points.ts";
 import { channelOf } from "../channels/registry.ts";
@@ -29,7 +29,7 @@ export function notificationsOfCard(app: App, messageId: string) {
 
 /** The owner replied to or clicked a notification's card: read. */
 export function markCardRead(app: App, messageId: string | null | undefined) {
-  return messageId ? markReadIds(app, notificationsOfCard(app, messageId)) : 0;
+  return messageId ? withinTx(app.db, () => markReadIds(app, notificationsOfCard(app, messageId))) : 0;
 }
 
 /**

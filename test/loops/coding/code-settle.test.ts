@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { settleCodeWorks } from "../../../src/loops/coding/branch/code-branch.ts";
 import { addTask, listTasks } from "../../../src/loops/coding/tasks/code-tasks.ts";
-import { listCodeWorks } from "../../../src/loops/coding/tasks/code-works.ts";
+import { readCodeWorks } from "../../../src/loops/coding/tasks/code-works.ts";
 import { createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { run } from "../../../src/core/db.ts";
 import { git } from "../../../src/core/git.ts";
@@ -64,7 +64,7 @@ describe("settling coding work finished outside its page", () => {
       const res = await settleCodeWorks(app);
       expect(res.pushed).toEqual([w.id]);
       expect(getRun(app, w.id).output).toMatchObject({ settled: "pushed-outside", pushed: [{ space: "shop", branch: "feat/refund", head: sh(root, "rev-parse", "feat/refund") }] });
-      expect(listCodeWorks(app).find((x) => x.rootId === w.id)).toMatchObject({ stage: { text: "已推送", group: "ended" } });
+      expect((await readCodeWorks(app)).find((x) => x.rootId === w.id)).toMatchObject({ stage: { text: "已推送", group: "ended" } });
       // What it left stays open: the next delegation on the branch carries it on.
       expect(listTasks(app, w.id)[0].state).toBe("todo");
     } finally { app.db.close(); }
@@ -88,13 +88,13 @@ describe("settling coding work finished outside its page", () => {
       run(app.db, "update runs set status = 'cancelled' where id = ?", old.id);
       setRunOutput(app, old.id, { stoppedByOwner: "本人在网页上停下" });
       addTask(app, old.id, { title: "把验收证据挂回事项", kind: "build", state: "owner", question: "要开 write_file", options: ["按原来的要求再做一次"] }, "coder");
-      expect(listCodeWorks(app).find((x) => x.rootId === old.id)!.stage).toMatchObject({ text: "你停下的", group: "idle" });
+      expect((await readCodeWorks(app)).find((x) => x.rootId === old.id)!.stage).toMatchObject({ text: "你停下的", group: "idle" });
       const later = work(app, "主页测试改写成用例文件", hoursAgo(30));
       const res = await settleCodeWorks(app);
       expect(res.superseded).toEqual([old.id]);
       expect(listTasks(app, old.id)[0]).toMatchObject({ state: "wontdo" });
-      expect(listCodeWorks(app).find((x) => x.rootId === old.id)).toMatchObject({ stage: { text: "由新交办接着做", group: "ended" } });
-      expect(listCodeWorks(app).find((x) => x.rootId === later.id)!.stage.group).not.toBe("ended");
+      expect((await readCodeWorks(app)).find((x) => x.rootId === old.id)).toMatchObject({ stage: { text: "由新交办接着做", group: "ended" } });
+      expect((await readCodeWorks(app)).find((x) => x.rootId === later.id)!.stage.group).not.toBe("ended");
     } finally { app.db.close(); }
   });
 });

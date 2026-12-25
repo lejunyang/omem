@@ -453,28 +453,30 @@ const toNote = (r: NoteRow): SourceNote => ({
  * to read instead. `quote` may stand in for the lines: the passage is found in the text.
  */
 export function addSourceNote(app: App, n: { sourceId: string; lineStart?: number | null; lineEnd?: number | null; quote?: string | null; kind: NoteKind; note: string; ref?: string | null; by: "owner" | "member" | "agent"; runId?: string | null }) {
-  const src = one<{ text: string }>(app.db, "select text from sources where id = ?", n.sourceId);
-  if (!src) throw new HttpError(404, `材料不存在：${n.sourceId}`);
-  let start = n.lineStart ?? null;
-  let end = n.lineEnd ?? start;
-  if (n.quote?.trim()) {
-    const q = n.quote.replace(/\s+/g, " ").trim();
-    const lines = src.text.split("\n");
-    const at = lineOfQuote(lines, q, start ?? 1);
-    if (!at) throw new HttpError(400, `quote 在材料里找不到：“${truncate(q, 40)}”。照原文抄一段（可以只抄开头）或改用 from/to 行号`);
-    start = at;
-    end = Math.max(at + lineSpan(lines, at, q) - 1, n.lineEnd && n.lineStart === at ? n.lineEnd : at);
-  }
-  if (start !== null && (end === null || end < start)) throw new HttpError(400, "行号范围不对");
-  // The same range and kind is one note: a later judgement replaces the earlier one (an agent never replaces the owner's, nor adds back a rejected one).
-  const same = one<{ id: number; by: string; status: string }>(app.db, "select id, by, status from source_notes where source_id = ? and kind = ? and coalesce(line_start, 0) = ? and coalesce(line_end, 0) = ?", n.sourceId, n.kind, start ?? 0, end ?? 0);
-  if (same && n.by !== "owner" && same.status === "rejected") return { id: same.id, kept: true, rejected: true, lineStart: start, lineEnd: end };
-  if (same && RANK[same.by as SetBy] > RANK[n.by]) return { id: same.id, kept: true, lineStart: start, lineEnd: end };
-  if (same) run(app.db, "delete from source_notes where id = ?", same.id);
-  const passage = start !== null ? passageOf(src.text, start, end ?? start) : "";
-  const r = run(app.db, "insert into source_notes(source_id, line_start, line_end, kind, note, ref, by, run_id, created_at, quote, quote_hash, status) values(?,?,?,?,?,?,?,?,?,?,?,?)",
-    n.sourceId, start, end, n.kind, n.note, n.ref ?? null, n.by, n.runId ?? null, now(), start !== null ? quoteOf(passage) : null, start !== null ? hashOf(passage) : null, n.by !== "agent" ? "confirmed" : "pending");
-  return { id: Number(r.lastInsertRowid), kept: false, lineStart: start, lineEnd: end };
+  return withinTx(app.db, () => {
+    const src = one<{ text: string }>(app.db, "select text from sources where id = ?", n.sourceId);
+    if (!src) throw new HttpError(404, `材料不存在：${n.sourceId}`);
+    let start = n.lineStart ?? null;
+    let end = n.lineEnd ?? start;
+    if (n.quote?.trim()) {
+      const q = n.quote.replace(/\s+/g, " ").trim();
+      const lines = src.text.split("\n");
+      const at = lineOfQuote(lines, q, start ?? 1);
+      if (!at) throw new HttpError(400, `quote 在材料里找不到：“${truncate(q, 40)}”。照原文抄一段（可以只抄开头）或改用 from/to 行号`);
+      start = at;
+      end = Math.max(at + lineSpan(lines, at, q) - 1, n.lineEnd && n.lineStart === at ? n.lineEnd : at);
+    }
+    if (start !== null && (end === null || end < start)) throw new HttpError(400, "行号范围不对");
+    // The same range and kind is one note: a later judgement replaces the earlier one (an agent never replaces the owner's, nor adds back a rejected one).
+    const same = one<{ id: number; by: string; status: string }>(app.db, "select id, by, status from source_notes where source_id = ? and kind = ? and coalesce(line_start, 0) = ? and coalesce(line_end, 0) = ?", n.sourceId, n.kind, start ?? 0, end ?? 0);
+    if (same && n.by !== "owner" && same.status === "rejected") return { id: same.id, kept: true, rejected: true, lineStart: start, lineEnd: end };
+    if (same && RANK[same.by as SetBy] > RANK[n.by]) return { id: same.id, kept: true, lineStart: start, lineEnd: end };
+    if (same) run(app.db, "delete from source_notes where id = ?", same.id);
+    const passage = start !== null ? passageOf(src.text, start, end ?? start) : "";
+    const r = run(app.db, "insert into source_notes(source_id, line_start, line_end, kind, note, ref, by, run_id, created_at, quote, quote_hash, status) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+      n.sourceId, start, end, n.kind, n.note, n.ref ?? null, n.by, n.runId ?? null, now(), start !== null ? quoteOf(passage) : null, start !== null ? hashOf(passage) : null, n.by !== "agent" ? "confirmed" : "pending");
+    return { id: Number(r.lastInsertRowid), kept: false, lineStart: start, lineEnd: end };
+  });
 }
 
 /** The line where a quote starts (whitespace ignored), nearest to `near`; it may continue over the next lines. */
@@ -499,10 +501,12 @@ function lineSpan(lines: string[], start: number, q: string) {
 }
 
 export function removeSourceNote(app: App, id: number, by: "owner" | "member" | "agent") {
-  const r = one<{ by: string }>(app.db, "select by from source_notes where id = ?", id);
-  if (!r) throw new HttpError(404, "没有这条标注");
-  if (RANK[r.by as SetBy] > RANK[by]) throw new HttpError(403, "本人加的标注只有本人能删");
-  run(app.db, "delete from source_notes where id = ?", id);
+  withinTx(app.db, () => {
+    const r = one<{ by: string }>(app.db, "select by from source_notes where id = ?", id);
+    if (!r) throw new HttpError(404, "没有这条标注");
+    if (RANK[r.by as SetBy] > RANK[by]) throw new HttpError(403, "本人加的标注只有本人能删");
+    run(app.db, "delete from source_notes where id = ?", id);
+  });
 }
 
 /** The owner's call on an agent's note: confirmed notes weigh in full, rejected ones not at all. */
@@ -617,8 +621,10 @@ export function reviewLevelAudit(app: App, spaceId: string, auditId: string, dec
 export function countNoteHits(app: App, ids: number[]) {
   if (!ids.length) return;
   const at = now();
-  const up = stmt(app.db, "insert into source_note_hits(note_id, n, at) values(?, 1, ?) on conflict(note_id) do update set n = n + 1, at = excluded.at");
-  for (const id of new Set(ids)) up.run(id, at);
+  withinTx(app.db, () => {
+    const up = stmt(app.db, "insert into source_note_hits(note_id, n, at) values(?, 1, ?) on conflict(note_id) do update set n = n + 1, at = excluded.at");
+    for (const id of new Set(ids)) up.run(id, at);
+  });
 }
 
 /**

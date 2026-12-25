@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { one, run } from "../../../core/db.ts";
+import { one, run, withinTx } from "../../../core/db.ts";
 import { now, sha256, stableJson, truncate } from "../../../core/util.ts";
 import type { AgentSpec } from "../prompt/specs.ts";
 import { callList } from "../run/run-calls.ts";
@@ -71,9 +71,11 @@ export function guestTurnText(app: App, turn: { id: string; input: string; outpu
 /** A handover runs in this conversation's lane. Once it takes the backend session, a guest cannot
  * resume it and read what the rule's tools return. Keep the guest's turn count for the notice. */
 export function takeGuestSession(app: App, threadId: string) {
-  const [last] = personSessions(app, getThread(app, threadId));
-  if (!last?.session) return;
-  savePersonSession(app, threadId, { ...last, session: null });
-  const [profileId, , , model, effort] = last.key.split("|");
-  return { resumeSessionId: last.session, profileId, model: model || undefined, effort: effort || undefined };
+  return withinTx(app.db, () => {
+    const [last] = personSessions(app, getThread(app, threadId));
+    if (!last?.session) return;
+    savePersonSession(app, threadId, { ...last, session: null });
+    const [profileId, , , model, effort] = last.key.split("|");
+    return { resumeSessionId: last.session, profileId, model: model || undefined, effort: effort || undefined };
+  });
 }

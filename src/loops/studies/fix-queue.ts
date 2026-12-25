@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import type { AppEvent } from "../../core/app.ts";
-import { all, run } from "../../core/db.ts";
+import { all, run, withinTx } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { getItem } from "../../context/items/store.ts";
 import { requirePerm } from "../../kernel/identity/permissions.ts";
@@ -37,10 +37,12 @@ export function queueFixes(app: App, itemId: string, ids: string[], note: string
   return picked.length;
 }
 export function unqueueFix(app: App, itemId: string, id: string, user: string) {
-  assertOwner(app, itemId, user);
-  const f = findings(app, itemId).find((f) => f.id === id);
-  if (!f) throw new HttpError(404, "没有这条发现");
-  run(app.db, "update study_findings set fix_queued_at=null,updated_at=? where id=?", now(), id);
+  withinTx(app.db, () => {
+    assertOwner(app, itemId, user);
+    const f = findings(app, itemId).find((f) => f.id === id);
+    if (!f) throw new HttpError(404, "没有这条发现");
+    run(app.db, "update study_findings set fix_queued_at=null,updated_at=? where id=?", now(), id);
+  });
 }
 /** Where a finding stands in the queue, for the page and read_ledger. */
 export function queuePosition(app: App, itemId: string, id: string) {

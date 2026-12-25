@@ -2,6 +2,7 @@ import type { App } from "../../../../core/app.ts";
 import { LARK_WIKI_NODE_READ, LARK_WIKI_SPACE_READ } from "../../../../kernel/identity/features.ts";
 import { asRuleLarkUser, type RuleLarkUser } from "../auth/lark-user.ts";
 import { all, one, run, stmt } from "../../../../core/db.ts";
+import { backgroundRows } from "../../../../context/search/read-process.ts";
 import { notify } from "../../../../kernel/asks/notify.ts";
 import { gonePlatformItem } from "../../../../kernel/identity/capture/blocks.ts";
 import { can } from "../../../../kernel/identity/permissions.ts";
@@ -552,8 +553,10 @@ async function readCrawl(app: App, id: string) {
           const token = new URL(entry.url).pathname.split("/").pop()!;
           const title = one<{ title: string }>(app.db, "select title from sources where id = ?", r.id)?.title ?? entry.title ?? "";
           const others = c.ids.filter((x) => x !== r.id);
-          for (const p of all<{ id: string }>(app.db, `select id from sources where id in (${others.map(() => "?").join(",")}) and instr(text, ?) > 0`, ...others, token))
-            relinkParent(app, p.id, entry.url, r.id, title);
+          // Reads every other page's text, for each page read: in the read process. Without an answer the links stay links.
+          const linking = await backgroundRows<{ id: string }>(app, "wiki-crawl-links", "select id from sources where id in (select value from json_each(?)) and instr(text, ?) > 0", [JSON.stringify(others), token])
+            .catch((e) => { console.warn("[omem] 抓知识库时没查出哪些页链接到新读的这页：", (e as Error).message); return []; });
+          for (const p of linking) relinkParent(app, p.id, entry.url, r.id, title);
         }
       }
       // Read, already there, or not a doc: whatever kept it from being read before is over.

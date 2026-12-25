@@ -1,6 +1,6 @@
 import type { Db } from "../../../core/db.ts";
 import { postgresTextDdl, postgresTextTables } from "./postgres-text-schema.ts";
-import { all, stmt, exec } from "../../../core/db.ts";
+import { all, stmt, exec, withinTx } from "../../../core/db.ts";
 import { postgresTextOwners, postgresTextRead, postgresTextEmpty, postgresTextMatches, postgresOrQuery } from "./postgres-text-read.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, TextIndexBackend } from "../text-index.ts";
 
@@ -11,15 +11,19 @@ export class PostgresTextIndex implements TextIndexBackend {
   create(kind: TextKind) { exec(this.db, postgresTextDdl(kind)); }
   put(kind: TextKind, records: TextRecord[]) {
     if (!records.length) return;
-    const insert = stmt(this.db, `insert into ${postgresTextTables[kind]}(id,space_id,document)
+    withinTx(this.db, () => {
+      const insert = stmt(this.db, `insert into ${postgresTextTables[kind]}(id,space_id,document)
       values(?,?,setweight(to_tsvector('simple', ?), 'A') || setweight(to_tsvector('simple', ?), 'D'))
       on conflict(id) do update set space_id=excluded.space_id,document=excluded.document`);
-    for (const record of records) insert.run(kind === "chunk" ? Number(record.id) : record.id, record.spaceId, record.titleTerms.join(" "), record.bodyTerms.join(" "));
+      for (const record of records) insert.run(kind === "chunk" ? Number(record.id) : record.id, record.spaceId, record.titleTerms.join(" "), record.bodyTerms.join(" "));
+    });
   }
   remove(kind: TextKind, ids: string[]) {
     if (!ids.length) return;
-    const remove = stmt(this.db, `delete from ${postgresTextTables[kind]} where id = ?`);
-    for (const id of ids) remove.run(kind === "chunk" ? Number(id) : id);
+    withinTx(this.db, () => {
+      const remove = stmt(this.db, `delete from ${postgresTextTables[kind]} where id = ?`);
+      for (const id of ids) remove.run(kind === "chunk" ? Number(id) : id);
+    });
   }
   owners(kind: TextKind, after: string, limit: number, mapped: boolean): TextOwner[] {
     return postgresTextOwners(this.db, postgresTextTables[kind], kind, after, limit, mapped);

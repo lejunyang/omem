@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx } from "../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, OWNER, personalSpaceId, scopeFor } from "../../../core/users.ts";
 import { runUser } from "../../../kernel/identity/run-subjects.ts";
@@ -410,60 +410,62 @@ export type Settlement = { id: string; decision: "page" | "written" | "merged" |
  * for a method batch.
  */
 export function settleNominations(app: App, runId: string, items: Settlement[]) {
-  const me = one<{ kind: string; input: string; space_id: string | null }>(app.db, "select kind, input, space_id from runs where id = ?", runId);
-  if (me?.kind !== "distill") throw new HttpError(400, "settle_nominations 只在沉淀提名的运行里用");
-  const mine = new Set(json<{ ids?: string[] }>(me.input, {}).ids ?? []);
-  const group = json<{ group?: string }>(me.input, {}).group;
-  const space = me.space_id ?? "";
-  const out: string[] = [];
-  const most = app.config.wiki.distill.writing.pagesPerBatch;
-  const planned = () => new Set(all<{ note: string }>(app.db, "select note from distill_nominations where id in (select value from json_each(?)) and status = 'pending' and note like 'page:%'", JSON.stringify([...mine])).map((n) => namedPage(n.note)));
-  // Pages first, so that `later` is weighed against all of them whatever the order.
-  for (const s of [...items].sort((a, b) => Number(a.decision === "later") - Number(b.decision === "later"))) {
-    const n = one<NominationRow>(app.db, "select * from distill_nominations where id = ?", s.id);
-    if (!n || !mine.has(s.id)) { out.push(`${s.id}：不在这一批里`); continue; }
-    if (n.status !== "pending") { out.push(`${s.id}：已经是「${STATUS_LABELS[n.status]}」`); continue; }
-    const note = s.note.trim();
-    if (group === "page" && s.decision === "written") {
-      out.push(`${s.id}：要写的页面用 page 交路径，页面发布后由宿主记为已写`);
-      continue;
+  return withinTx(app.db, () => {
+    const me = one<{ kind: string; input: string; space_id: string | null }>(app.db, "select kind, input, space_id from runs where id = ?", runId);
+    if (me?.kind !== "distill") throw new HttpError(400, "settle_nominations 只在沉淀提名的运行里用");
+    const mine = new Set(json<{ ids?: string[] }>(me.input, {}).ids ?? []);
+    const group = json<{ group?: string }>(me.input, {}).group;
+    const space = me.space_id ?? "";
+    const out: string[] = [];
+    const most = app.config.wiki.distill.writing.pagesPerBatch;
+    const planned = () => new Set(all<{ note: string }>(app.db, "select note from distill_nominations where id in (select value from json_each(?)) and status = 'pending' and note like 'page:%'", JSON.stringify([...mine])).map((n) => namedPage(n.note)));
+    // Pages first, so that `later` is weighed against all of them whatever the order.
+    for (const s of [...items].sort((a, b) => Number(a.decision === "later") - Number(b.decision === "later"))) {
+      const n = one<NominationRow>(app.db, "select * from distill_nominations where id = ?", s.id);
+      if (!n || !mine.has(s.id)) { out.push(`${s.id}：不在这一批里`); continue; }
+      if (n.status !== "pending") { out.push(`${s.id}：已经是「${STATUS_LABELS[n.status]}」`); continue; }
+      const note = s.note.trim();
+      if (group === "page" && s.decision === "written") {
+        out.push(`${s.id}：要写的页面用 page 交路径，页面发布后由宿主记为已写`);
+        continue;
+      }
+      if (s.decision === "page") {
+        if (group !== "page") { out.push(`${s.id}：这一批不写页面，用 written / merged`); continue; }
+        const slug = pagePath(s.page);
+        if (!slug) { out.push(`${s.id}：page 要写页面路径`); continue; }
+        run(app.db, "update distill_nominations set note = ?, updated_at = ? where id = ?", `page:${slug}\n${note}`, now(), s.id);
+        out.push(`${s.id}：写进 ${slug}${pageExists(app, space, slug) ? "（已有的页）" : "（新页）"}：交 submit_plan 时把这一页列进去`);
+        continue;
+      }
+      if (s.decision === "later") {
+        const pages = planned(), slug = pagePath(s.page);
+        if (group !== "page" || !slug) { out.push(`${s.id}：later 只用在页面批次，page 写建议的页面路径`); continue; }
+        if (pages.has(slug)) { out.push(`${s.id}：${slug} 这批就写，用 page 并进去`); continue; }
+        if (pages.size < most) { out.push(`${s.id}：这批还能写 ${most - pages.size} 页，用 page`); continue; }
+        putOff(app, s.id, slug, truncate(note, 300));
+        out.push(`${s.id}：下一批先写，建议写进 ${slug}`);
+        continue;
+      }
+      if (s.decision === "rejected") {
+        if (note.length < 2) { out.push(`${s.id}：否掉要写一句原因`); continue; }
+        run(app.db, "update distill_nominations set status = 'rejected', note = ?, updated_at = ? where id = ?", truncate(note, 300), now(), s.id);
+        out.push(`${s.id}：${STATUS_LABELS.rejected}`);
+        continue;
+      }
+      const result = (s.result ?? []).map((x) => x.trim()).filter(Boolean);
+      if (group === "method" && (result.length !== 1 || !/^skill:[a-z0-9][a-z0-9-]{0,47}$/.test(result[0]) || !findSkill(app, result[0].slice(6)))) {
+        out.push(`${s.id}：result 要写一个已存在的技能 skill:<名称>`);
+        continue;
+      }
+      const bad = group === "method" ? undefined : result.find((x) => !pointsInto(app, x, space));
+      if (!result.length || bad) { out.push(`${s.id}：result 要写这次写成或改进的 ${group === "page" ? "page:<路径>" : group === "data" ? "口径条目 src:<id>" : group === "file" ? "工作文件 src:<id>" : "记忆 mem:<id>"}${bad ? `（${bad} 不在空间 ${space} 里或不存在）` : ""}`); continue; }
+      run(app.db, "update distill_nominations set status = ?, result = ?, note = ?, written_at = ?, updated_at = ? where id = ?", s.decision, JSON.stringify(result), truncate(note, 300), now(), now(), s.id);
+      out.push(`${s.id}：${STATUS_LABELS[s.decision]}`);
     }
-    if (s.decision === "page") {
-      if (group !== "page") { out.push(`${s.id}：这一批不写页面，用 written / merged`); continue; }
-      const slug = pagePath(s.page);
-      if (!slug) { out.push(`${s.id}：page 要写页面路径`); continue; }
-      run(app.db, "update distill_nominations set note = ?, updated_at = ? where id = ?", `page:${slug}\n${note}`, now(), s.id);
-      out.push(`${s.id}：写进 ${slug}${pageExists(app, space, slug) ? "（已有的页）" : "（新页）"}：交 submit_plan 时把这一页列进去`);
-      continue;
-    }
-    if (s.decision === "later") {
-      const pages = planned(), slug = pagePath(s.page);
-      if (group !== "page" || !slug) { out.push(`${s.id}：later 只用在页面批次，page 写建议的页面路径`); continue; }
-      if (pages.has(slug)) { out.push(`${s.id}：${slug} 这批就写，用 page 并进去`); continue; }
-      if (pages.size < most) { out.push(`${s.id}：这批还能写 ${most - pages.size} 页，用 page`); continue; }
-      putOff(app, s.id, slug, truncate(note, 300));
-      out.push(`${s.id}：下一批先写，建议写进 ${slug}`);
-      continue;
-    }
-    if (s.decision === "rejected") {
-      if (note.length < 2) { out.push(`${s.id}：否掉要写一句原因`); continue; }
-      run(app.db, "update distill_nominations set status = 'rejected', note = ?, updated_at = ? where id = ?", truncate(note, 300), now(), s.id);
-      out.push(`${s.id}：${STATUS_LABELS.rejected}`);
-      continue;
-    }
-    const result = (s.result ?? []).map((x) => x.trim()).filter(Boolean);
-    if (group === "method" && (result.length !== 1 || !/^skill:[a-z0-9][a-z0-9-]{0,47}$/.test(result[0]) || !findSkill(app, result[0].slice(6)))) {
-      out.push(`${s.id}：result 要写一个已存在的技能 skill:<名称>`);
-      continue;
-    }
-    const bad = group === "method" ? undefined : result.find((x) => !pointsInto(app, x, space));
-    if (!result.length || bad) { out.push(`${s.id}：result 要写这次写成或改进的 ${group === "page" ? "page:<路径>" : group === "data" ? "口径条目 src:<id>" : group === "file" ? "工作文件 src:<id>" : "记忆 mem:<id>"}${bad ? `（${bad} 不在空间 ${space} 里或不存在）` : ""}`); continue; }
-    run(app.db, "update distill_nominations set status = ?, result = ?, note = ?, written_at = ?, updated_at = ? where id = ?", s.decision, JSON.stringify(result), truncate(note, 300), now(), now(), s.id);
-    out.push(`${s.id}：${STATUS_LABELS[s.decision]}`);
-  }
-  const left = [...mine].filter((id) => one(app.db, "select 1 from distill_nominations where id = ? and status = 'pending' and write_run is null and batch_run is not null and note not like 'page:%'", id));
-  out.push(left.length ? `还没有结论的：${left.join("、")}` : "这一批都有结论了");
-  return out.join("\n");
+    const left = [...mine].filter((id) => one(app.db, "select 1 from distill_nominations where id = ? and status = 'pending' and write_run is null and batch_run is not null and note not like 'page:%'", id));
+    out.push(left.length ? `还没有结论的：${left.join("、")}` : "这一批都有结论了");
+    return out.join("\n");
+  });
 }
 
 function pointsInto(app: App, ref: string, space: string) {

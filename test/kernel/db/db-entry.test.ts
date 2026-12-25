@@ -115,6 +115,23 @@ describe("SQL 入口", () => {
     expect(tx(db, () => { run(db, "insert into things values(?)", 2); return "done"; }, { mode })).toBe("done");
     expect(all(db, "select * from things")).toEqual([{ id: 2 }]);
   });
+  it("事务里再开事务：里层失败只撤里层，外层失败全撤", () => {
+    const db = memory(); exec(db, "create table things(id integer primary key)");
+    const add = (id: number) => run(db, "insert into things values(?)", id);
+    const ids = () => all<{ id: number }>(db, "select id from things order by id").map((r) => r.id);
+    expect(tx(db, () => {
+      add(1);
+      expect(() => tx(db, () => { add(2); tx(db, () => add(3)); throw new Error("里层"); })).toThrow("里层");
+      expect(ids()).toEqual([1]);
+      // A statement that fails takes back what was written with it.
+      expect(() => tx(db, () => { add(4); add(1); })).toThrow(/UNIQUE/);
+      return tx(db, () => { add(5); return "里层的结果"; });
+    })).toBe("里层的结果");
+    expect(inTx(db)).toBe(false);
+    expect(ids()).toEqual([1, 5]);
+    expect(() => tx(db, () => { tx(db, () => add(6)); throw new Error("外层"); })).toThrow("外层");
+    expect(ids()).toEqual([1, 5]);
+  });
   it("入口与句柄执行计时，迭代不计消费者停留时间", () => {
     const db = memory(); exec(db, "create table things(id integer); insert into things values(1),(2)");
     sqliteFunction(db, "identity_value", { deterministic: true }, v => v);

@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -71,13 +73,12 @@ export const early = [
       { migration: 5, static: false, unresolved: true },
     ]);
   });
-  it("仓库的连接、直接调用、动态 SQL 和每种 SQLite 写法只减不增", () => {
-    const inventory = collectInventory();
-    const baseline = JSON.parse(readFileSync(new URL("../../../../scripts/sql-baseline.json", import.meta.url), "utf8")) as Baseline;
-    const comparison = compareBaseline(inventory, baseline);
-    for (const note of comparison.decreases) console.warn(note);
-    expect(comparison.errors, comparison.errors.join("\n")).toEqual([]);
-  }, 120_000);
+  it("仓库的连接、直接调用、动态 SQL 和每种 SQLite 写法只减不增", async () => {
+    // In a process of its own: reading the whole repository here leaves the test runner unanswered, past a minute on a busy machine.
+    const said = await promisify(execFile)(process.execPath, ["--no-warnings", "scripts/sql-inventory.ts", "--check"], { maxBuffer: 1 << 24 })
+      .then(() => "", (e: { stderr?: string; message: string }) => e.stderr || e.message);
+    expect(said, said).toBe("");
+  }, 300_000);
   it("普通模块绕过入口即使更新基线也失败，专用连接同样必须经过入口", () => {
     const inventory = fixture({ "src/core/db.ts": database,
       "src/query.ts": `import { DatabaseSync } from "node:sqlite";

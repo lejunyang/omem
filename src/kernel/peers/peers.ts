@@ -1,3 +1,4 @@
+import { withinTx } from "../../core/db.ts";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname, networkInterfaces } from "node:os";
@@ -122,13 +123,15 @@ export async function serviceRunning(app: App) {
  * of the owner's own devices), or a service account's (another server this one shares with, federation.ts).
  */
 export function invite(app: App, opts: { url?: string; label?: string; userId: string }) {
-  const owner = opts.userId === hostAccount(app).userId;
-  if (!owner && (!opts.userId || !activeUser(findUser(app, opts.userId)))) throw new HttpError(403, "配对需要有效的用户账号");
-  const id = nodeId(app);
-  const urls = opts.url ? [trim(opts.url)] : localUrls(app);
-  const token = createApiToken(app, opts.userId, `${owner ? "peer" : "fed"}:${opts.label ?? "device"}`);
-  const code = "omem1." + Buffer.from(JSON.stringify({ id, urls, token })).toString("base64url");
-  return { id, urls, code };
+  return withinTx(app.db, () => {
+    const owner = opts.userId === hostAccount(app).userId;
+    if (!owner && (!opts.userId || !activeUser(findUser(app, opts.userId)))) throw new HttpError(403, "配对需要有效的用户账号");
+    const id = nodeId(app);
+    const urls = opts.url ? [trim(opts.url)] : localUrls(app);
+    const token = createApiToken(app, opts.userId, `${owner ? "peer" : "fed"}:${opts.label ?? "device"}`);
+    const code = "omem1." + Buffer.from(JSON.stringify({ id, urls, token })).toString("base64url");
+    return { id, urls, code };
+  });
 }
 
 export function decodeInvite(code: string): { id: string; urls: string[]; token: string } {
