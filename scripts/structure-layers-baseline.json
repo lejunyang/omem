@@ -73,7 +73,7 @@
     "kernel:agent>loops:improve": 24,
     "kernel:agent>loops:intake": 10,
     "kernel:agent>loops:mentions": 2,
-    "kernel:agent>loops:rules": 9,
+    "kernel:agent>loops:rules": 8,
     "kernel:agent>loops:situations": 5,
     "kernel:agent>loops:supervise": 12,
     "kernel:asks>context:items": 5,

@@ -7,7 +7,7 @@ import { COMMAND_TIMEOUT_SEC } from "../../../core/util.ts";
 import { catalogProfile } from "../backends/catalog.ts";
 import { localAccount } from "../accounts/accounts.ts";
 import { collectedExecution, ISOLATED_CWD_NOTICE } from "../commands/command-executor.ts";
-import { actingAs } from "../../../loops/rules/acting.ts";
+import { actingAs } from "../../identity/run-subjects.ts";
 import { callResource } from "./credential-outcome.ts";
 import { MemberInstallViewError, memberInstallView } from "./member-install-view.ts";
 import { collectLentOutput } from "./lent-output.ts";
