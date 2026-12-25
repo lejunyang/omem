@@ -48,7 +48,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         return;
       }
       if (component === "embeddings") {
-        const { embedPending, embedPendingMemories, embedPendingAsks, embedPendingPages, embedPendingUses } = await import("../../context/search/vectors/embeddings.ts");
+        const { embedPending, embedPendingMemories, embedPendingAsks, embedPendingFindings, embedPendingPages, embedPendingUses } = await import("../../context/search/vectors/embeddings.ts");
         const named = setup.EMBEDDINGS.find((e) => e.id === (o.model ?? "bge-small-zh"));
         let model = o.model ?? named!.repo;
         if (named) model = o.osdk !== false && setup.osdkAvailable() ? setup.osdkEmbedding(named) : named.repo;
@@ -68,6 +68,7 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         while (await embedPendingAsks(app, 64)) {}
         while (await embedPendingPages(app)) {}
         while (await embedPendingUses(app, 64)) {}
+        while (await embedPendingFindings(app, 64)) {}
         saveConfig(app.config, app.home);
         // model-id-ok: 向量模型名，不是 Agent 的模型
         console.log(`\n向量检索已开启（${model}）。之后新增的材料由服务在后台补齐向量。`);

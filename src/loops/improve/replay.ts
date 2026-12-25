@@ -128,7 +128,7 @@ export async function precheck(app: App, q: Question, candidates?: SkillCandidat
   const base = new Set([q.spaceId, ...relatedIds(app, q.spaceId)]);
   const view: RunView = { asOf: q.asOf, sourceLevels: [...LEVELS] };
   const { userId } = hostAccount(app);
-  const hits = filterHits(app, view, await search(app, q.question.slice(0, 500), { userId, spaces: scopeFor(app, userId, null) ?? undefined, includeIgnored: true, routes: { uses: false }, limit: 30 }).catch(() => []));
+  const hits = filterHits(app, view, await search(app, q.question.slice(0, 500), { userId, spaces: scopeFor(app, userId, null) ?? undefined, includeIgnored: true, routes: { uses: false, findings: false }, limit: 30 }).catch(() => []));
   const skill = (await fittingSkills(app, q, candidates))[0];
   const out: Precheck = { own: 0, ignored: 0, other: 0, pages: 0, ...(skill ? { skill } : {}) };
   for (const h of hits) {

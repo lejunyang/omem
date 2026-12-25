@@ -73,7 +73,7 @@ const corePullTables: Table[] = [
   { name: "item_repairs", key: ["id"] },
   { name: "item_update_proposals", key: ["id"], newer: "sync_updated_at" },
   // 整理结果与画像 (sources/findings.ts, sources/profiles.ts): rows are only added and marked superseded.
-  { name: "source_findings", key: ["id"], newer: "updated_at" },
+  { name: "source_findings", key: ["id"], newer: "updated_at", local: ["embedding"] },
   { name: "profile_facts", key: ["id"], newer: "updated_at" },
   { name: "asks", key: ["id"], newer: "sync_updated_at" },
   { name: "ask_other_recipients", key: ["user_id", "ask_id"] },

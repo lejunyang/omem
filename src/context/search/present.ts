@@ -8,6 +8,7 @@ import { all } from "../../core/db.ts";
 import { json } from "../../core/util.ts";
 import type { Hit } from "./search.ts";
 import { terms } from "./tokenize.ts";
+import { NOTED } from "./vectors/finding-vectors.ts";
 
 /** [start, end) offsets into a string. */
 export type Range = [number, number];
@@ -171,7 +172,8 @@ export function presentHits(app: App, hits: Hit[], query: string): PresentedHit[
     let place = "";
     let title = h.title;
     if (h.type === "chunk") {
-      raw = h.access === "check" ? h.snippet : chunkText.get(h.id) ?? h.snippet;
+      // With what was noted of the lines ahead of them: often that is where the words of the question are.
+      raw = h.access === "check" ? h.snippet : `${h.snippet.startsWith(NOTED) ? `${h.snippet.split("\n")[0]}\n` : ""}${chunkText.get(h.id) ?? h.snippet}`;
       const meta = h.sourceId ? sourceMeta.get(h.sourceId) : undefined;
       const wiki = [meta?.wikiSpaceName, meta?.wikiPath].filter((x): x is string => typeof x === "string" && !!x).join(" / ");
       const heading = h.path && h.path !== h.title ? h.path : "";

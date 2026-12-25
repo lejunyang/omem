@@ -494,7 +494,7 @@ export async function setupInteractive(app: App) {
   }
   if (JSON.stringify(config.embeddings) !== before && config.embeddings.provider !== "none") {
     if (await confirm({ message: "现在为已有材料生成向量？（否则服务会在后台慢慢补）", default: true })) {
-      const { embedPending, embedPendingMemories, embedPendingAsks, embedPendingPages, embedPendingUses } = await import("./context/search/vectors/embeddings.ts");
+      const { embedPending, embedPendingMemories, embedPendingAsks, embedPendingFindings, embedPendingPages, embedPendingUses } = await import("./context/search/vectors/embeddings.ts");
       let n = 0;
       for (let k = await embedPending(app, 64); k; k = await embedPending(app, 64)) {
         n += k;
@@ -504,6 +504,7 @@ export async function setupInteractive(app: App) {
       while (await embedPendingAsks(app, 64)) {}
       while (await embedPendingPages(app)) {}
       while (await embedPendingUses(app, 64)) {}
+      while (await embedPendingFindings(app, 64)) {}
       out("");
     }
   }
