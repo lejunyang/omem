@@ -200,7 +200,7 @@ export function previousLessonMaterial(app: App, space: string, root: string, fi
   }
   const lessons = listLessons(app, space, { states: ["on", "proposed"] }).slice(0, 20);
   if (!lines.length && !lessons.length) return "";
-  return `## 这个仓库以往采纳过的同类问题\n\n仓库：${space}\n${lines.join("\n")}\n${lessons.map(l => `- 已有约定 lesson:${l.id}（${l.state}）：${l.text}`).join("\n")}\n\n标题相近只供对照，由你判断是否同类。确有可复用的约定时用 propose_repo_lesson（space、text、findings；能机械表达才给 pattern 和 paths）；和已有的是同一件事就带 same_as=它的编号，把这次的依据并过去，都不是填 same_as=${NOT_THERE}。`;
+  return `## 这个仓库以往采纳过的同类问题\n\n仓库：${space}\n${lines.join("\n")}\n${lessons.map(l => `- 已有约定 lesson:${l.id}（${STATE_LABEL[l.state]}）：${l.text}`).join("\n")}\n\n标题相近只供对照，由你判断是否同类。确有可复用的约定时用 propose_repo_lesson（space、text、findings；能机械表达才给 pattern 和 paths）：和待启用的那条是同一件事，带 same_as=它的编号，把这次的依据并过去；都不是填 same_as=${NOT_THERE}。已启用的不用再提，照它裁决就行。`;
 }
 
 export type LessonHit = { lesson: Lesson; file: string; line: number; text: string };
