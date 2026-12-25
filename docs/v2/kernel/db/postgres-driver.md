@@ -1,6 +1,6 @@
 # PostgreSQL 驱动与服务入口
 
-`config.json` 的 `database.backend` 选 `postgres`（或环境变量 `OMEM_DATABASE_BACKEND=postgres`）时，服务和它的工作进程都用 PostgreSQL：`App.open` 打开同步门面，`src/core/db.ts` 的执行入口照常使用。默认仍是 SQLite，SQLite 路径不变。
+`config.json` 的 `database.backend` 选 `postgres`（或环境变量 `OMEM_DATABASE_BACKEND=postgres`）时，服务和它的工作进程都用 PostgreSQL：`App.open` 打开同步门面，`src/core/db.ts` 的执行入口照常使用。默认仍是 SQLite，SQLite 路径不变。门面是同步的，换成 PostgreSQL 不会减少主线程停顿；要解决它见[数据库查询离开主线程](async-db.md)。
 
 PostgreSQL 起不来时服务不启动，也不退回 SQLite，免得数据分成两份。初始化、升级和 SQLite 专用功能的去向见下面的[服务入口](#服务入口2026-12-09)。现有测试整套在 PostgreSQL 上还没全过，见[已知缺口](#已知缺口)和 [PostgreSQL 全量测试报告](pg-suite-report.md)。
 
