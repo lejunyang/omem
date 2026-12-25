@@ -16,6 +16,7 @@
 - 后端优先走 ACP（src/kernel/agent/acp/acp.ts）。各家 Agent 的启动命令在 `src/kernel/agent/backends/catalog.ts`；新增 Agent 只加目录条目，不在运行时按 Agent 名特判。差异按能力处理：session config options 与旧式 `session.models`、resume / load、HTTP 或 stdio MCP、权限模式别名（`pickMode`）。
 - `claude-cli` / `codex-cli` 是无 ACP 时的后备，能力是子集。
 - 会话（`src/kernel/agent/session/` 的 threads.ts、sessions.ts 和 inbox.ts）：每会话串行、会话间并行；对话与后台任务分开的并发槽；斜杠命令（`src/loops/chat/commands.ts`）不经过模型。改这里要保持 test/threads.test.ts 通过。
+- 工具写清楚改不改东西：会写的 `write: true`；只读的 `write: false`，Codex 和 Claude Code 据此把一次回答里的几个查询同时跑；提问、交结果这类两样都不是的不写。直接给主助手哪些、在目录里写出哪些的参数，见 `docs/v2/context/recall.md` 第 6 节。
 - 搭档帮查（`src/loops/chat/pair/pair-scout.ts`）默认关，给普通回答补遗漏出处。前台继续接中途的话，跟进继续管长任务，彼此独立。配置、会话命令和两种发法见 `docs/v2/loops/pairing.md`。
 
 ## 3. 界面

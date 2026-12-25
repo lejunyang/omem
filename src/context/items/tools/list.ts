@@ -10,6 +10,7 @@ import { spacesFor } from "../../../kernel/tools/turn.ts";
 export function registerListItemsTool() {
   def({
     name: "list_items",
+    write: false,
     description: "查看事项（待办、等待回复、提醒、关注、待决定、工作线）及其最近进展。每件写出它挂在哪件下面（上层）和下面有几件。active 不含 expired（一段时间没有进展、自动过期的）和 candidate（助手自己建、还等本人决定要不要的候选）；新材料和一件已过期的事项有关时，用 status=expired 找到它再 upsert_item 记进展，它会重新打开，不要另建。自己想新建前可以用 status=candidate 看看是不是已经在候选里。parent 只列挂在这件下面的。",
     schema: z.object({
       status: z.enum(["active", "open", "waiting", "snoozed", "done", "cancelled", "expired", "candidate", "all"]).optional(),

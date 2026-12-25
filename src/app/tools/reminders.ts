@@ -149,7 +149,7 @@ export function registerWakeTools() {
       "唤醒时你所在的会话会开新一轮（接着你的会话），备注作为这一轮的任务；没东西要说时调用 stay_quiet，本人不会收到消息。agent 填档案名时改为唤醒那个 Agent，备注就是交给它的任务，结果发回本会话。只用于你自己的后续工作，消息唤醒只在本人交代的事需要等外部消息时用；提醒本人的事用事项的 remind_at。每个会话最多 5 个待触发的唤醒，最远 7 天。不需要了用 cancel_wake 取消。",
     write: true,
     schema: z.object({
-      note: z.string().describe("醒来后要做什么：查看什么、依据什么判断、接下来怎么办；写清楚，醒来时你可能已经不记得细节"),
+      note: z.string().optional().describe("必填（只有用 on_script: {} 列脚本时不用）：醒来后要做什么，查看什么、依据什么判断、接下来怎么办；写清楚，醒来时你可能已经不记得细节"),
       after: z.string().optional().describe("多久以后：20m、2h、1d，或带时区的 ISO 时间"),
       on_message: wakeOnMessage.optional().describe("出现符合条件的消息时唤醒"),
       on_script: wakeOnScript.optional().describe("脚本的输出满足条件时唤醒"),
@@ -157,13 +157,19 @@ export function registerWakeTools() {
       agent: z.string().optional().describe("唤醒另一个 Agent 档案（默认唤醒自己）"),
       skip_if_owner_replies: z.boolean().optional().describe("after 用：这期间本人在会话里说过话就不唤醒（如“半小时没回就跟进”）"),
     }),
+    brief: {
+      on_message: "出现符合条件的消息时唤醒：{chat_id, contains?, from?, mentions_owner?, include_bots?, expires?, once?}。contains（包含的文字）、from（发送人名字）、mentions_owner 至少写一个；expires 默认 24h，最长 7 天；默认触发一次就删除",
+      on_script: "脚本的输出满足条件时唤醒，如 {script: \"错误数\", args: {页面: \"退款\"}, when: {field: \"json.errors\", op: \"gte\", value: \"100\"}, every: \"5m\"}，要一直盯着的加 keep_watching: true。只传 {} 列出现有的脚本；field、op 能填什么，几个条件怎么组合，怎么先试跑一次，见 omem_help(\"wake\")",
+    },
     handler: async (ctx, a) => {
       if ([a.after, a.on_message, a.on_run_end, a.on_script].filter(Boolean).length !== 1) throw new HttpError(400, "after、on_script、on_message、on_run_end 四选一");
+      const note = a.note?.trim() ?? "";
+      if (!note && !(a.on_script && !a.on_script.script)) throw new HttpError(400, "要写 note：醒来后做什么");
       const conversation = ctx.runId && getRun(ctx.app, ctx.runId).input.conversationId;
       const instance = typeof conversation === "string" && (await import("../../loops/situations/instances.ts")).instanceOfThread(ctx.app, conversation);
       if (instance && (a.agent || a.on_message || a.on_run_end || instance.status !== "active" || instance.closingRun)) throw new HttpError(409, "持续跟进只能在窗口内唤醒本会话复查");
-      if (a.on_message) return wakeOnMessageRule(ctx, a.note, a.agent, a.on_message);
-      if (a.on_script) return wakeOnScriptOutput(ctx, a, a.on_script, instance ? instance.windowUntil : undefined);
+      if (a.on_message) return wakeOnMessageRule(ctx, note, a.agent, a.on_message);
+      if (a.on_script) return wakeOnScriptOutput(ctx, { ...a, note }, a.on_script, instance ? instance.windowUntil : undefined);
       const { scheduleWake, wakeTime, scheduleRoundWake } = await import("../../loops/supervise/wakes.ts");
       if (a.on_run_end) {
         const id = a.on_run_end.run_id;
@@ -171,13 +177,13 @@ export function registerWakeTools() {
         const code = getRun(ctx.app, id);
         for (const space of [code.spaceId, ...((code.input.repos as string[] | undefined) ?? [])]) if (space) inScope(ctx, space, "运行");
         const { target, setBy } = await wakeOrigin(ctx, a.agent);
-        const r = scheduleRoundWake(ctx.app, { target, setBy, note: a.note }, id, a.on_run_end.purpose);
+        const r = scheduleRoundWake(ctx.app, { target, setBy, note }, id, a.on_run_end.purpose);
         return r.existing ? `已经设过同目的的唤醒 ${r.id}，不会重复唤醒。` : `已设唤醒 ${r.id}：编码轮次 ${id} 结束后唤醒。`;
       }
       const at = wakeTime(a.after!);
       if (instance && at >= instance.windowUntil) throw new HttpError(400, "复查时间超出这一次跟进的窗口，先用 update_situation 延长窗口");
       const { target, setBy } = await wakeOrigin(ctx, a.agent);
-      const r = scheduleWake(ctx.app, { at, note: a.note, target, setBy, skipIfOwnerSpoke: a.skip_if_owner_replies });
+      const r = scheduleWake(ctx.app, { at, note, target, setBy, skipIfOwnerSpoke: a.skip_if_owner_replies });
       return `已设唤醒 ${r.id}：${at}${target.spec && !target.resumeRunId ? `唤醒 ${target.spec}` : "唤醒你"}。不需要了用 cancel_wake 取消。`;
     },
   });

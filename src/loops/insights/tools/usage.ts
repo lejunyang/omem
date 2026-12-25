@@ -6,6 +6,7 @@ import { usageQuery, usageStats } from "../usage.ts";
 
 moduleDef("insights")({
   name: "read_usage_stats",
+  write: false,
   description: "查 omem 自己的使用量：运行次数、上报用量的次数、输入和输出 token，按日期和模型汇总。默认查当前成员；查全员和每位成员汇总传 scope=all，需另行授权。查业务指标用 metric_read。",
   schema: usageQuery,
   handler: (ctx, args) => {

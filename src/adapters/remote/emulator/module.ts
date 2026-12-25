@@ -16,7 +16,7 @@ export const emulatorModule: ModuleManifest = {
     "emulator.network": ["global", "模拟器联网", "让自己的模拟器经服务端访问公网网站。还要有上面两种运行方式中的一种。"],
   },
   toolGroups: [
-    { id: "emulator", capability: "ask.send", label: "操作对话获准使用的 Android 模拟器", doc: "emulator", tools: ["emulator_status", "emulator_control"] },
+    { id: "emulator", capability: "ask.send", label: "操作对话获准使用的 Android 模拟器", doc: "emulator", tools: ["emulator_status", "emulator_control"], names: true },
   ],
   routes: {
     rules: {

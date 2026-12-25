@@ -9,7 +9,7 @@ const pickHelp = "add 填 id、instructions（一道是非题，写清哪类情�
 
 export function registerDecisionPlanTools() {
   def({
-    name: "read_decision_plan", schema: planQuery.extend({ task: planQuery.shape.task.optional() }),
+    name: "read_decision_plan", write: false, schema: planQuery.extend({ task: planQuery.shape.task.optional() }),
     description: "不传 task 时列出有哪些判断、各判什么、答了会怎样；传 task 看这一份现在的题、锁定项和各层修改。chat 填会话 id 或材料 id，看这个会话的；space 填空间 id，看那个空间加的题（空间管理者，只有能按空间加题的方案）。scene.questionId 是主问题，combine.order 是它的几种结论，从不管排到要管。",
     handler(ctx, { task, ...rest }) {
       if (!task) {

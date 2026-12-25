@@ -12,6 +12,7 @@ import { classSchema, specAiSchema } from "../../../kernel/agent/ai/ai-policy-sc
 export function registerAgentProfileTools() {
   def({
     name: "list_agents",
+    write: false,
     description: "列出 Agent 档案（可交办的专门 Agent：用途、后端、工具、技能），以及可以教的内置角色（如独立评审 reviewer、编码 coder）。",
     schema: z.object({ include_drafts: z.boolean().optional() }),
     handler: (ctx, a) => {

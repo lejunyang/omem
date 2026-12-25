@@ -47,6 +47,16 @@ describe("rerank", () => {
     expect(kept[0].rerank).toBeUndefined();
   });
 
+  it("puts the ones scored first when there was time for only some, and leaves the others as they were", async () => {
+    const app = library();
+    const fused = (await search(app, "报销", { userId: "owner", types: ["chunk"] })).map((h) => h.uri);
+    app.config.rerank.enabled = true;
+    setRerankerForTests(() => [0.2, 0.7]);
+    const hits = await search(app, "报销", { userId: "owner", types: ["chunk"] });
+    expect(hits.map((h) => h.uri)).toEqual([fused[1], fused[0], fused[2]]);
+    expect(hits.map((h) => h.rerank)).toEqual([0.7, 0.2, undefined]);
+  });
+
   it("returns more than the limit only internally: the first `top` are reranked, then cut", async () => {
     const app = library();
     app.config.rerank = { ...app.config.rerank, enabled: true, top: 5 };

@@ -56,6 +56,14 @@ describe("omem tools offered to agents", () => {
     expect(mcpTools(new Set(few)).map((t) => t.name)).toEqual(few);
   });
 
+  it("marks the tools that only read, which a client may run several of at once", () => {
+    const listed = mcpTools(new Set(toolList().map((t) => t.name))), marked = (n: string) => listed.find((t) => t.name === n)!.annotations?.readOnlyHint;
+    expect(["search", "read_source", "recall", "omem_help"].map(marked)).toEqual([true, true, true, true]);
+    expect(["omem_call", "remember", "ask_user", "say"].map(marked)).toEqual([undefined, undefined, undefined, undefined]);
+    // One left out would make every read after it in the same answer wait. list_ai_backends asks the backends how they are.
+    expect(toolList().filter((t) => /^(?:list|read)_/.test(t.name) && t.write === undefined).map((t) => t.name)).toEqual(["list_ai_backends"]);
+  });
+
   it("omem_call runs only what the run may use, omem_help explains it", async () => {
     const ctx = ctxFor(["search", "recall", "list_memory_folders"]);
     remember(ctx.app, { spaceId: "personal", kind: "fact", content: "项目 A 的发布窗口是每周二。", subject: "项目 A" });
@@ -100,25 +108,39 @@ describe("omem tools offered to agents", () => {
 
   it("lists large parameters briefly where their help can be read, and in full where it cannot", async () => {
     const names = toolList().map((t) => t.name), size = (list: { name: string; inputSchema: unknown }[], n: string) => JSON.stringify(list.find((t) => t.name === n)!.inputSchema).length;
-    const many = mcpTools(new Set(names)), few = mcpTools(new Set(["ask_user", "show", "search"]));
-    for (const n of ["ask_user", "show"]) {
-      expect(size(many, n), n).toBeLessThan(2_500);
-      expect(size(few, n), n).toBeGreaterThan(5_000);
+    const many = mcpTools(new Set(names)), few = mcpTools(new Set(["ask_user", "wake", "upsert_item", "search"]));
+    for (const [n, half] of [["ask_user", 2_500], ["wake", 1_500], ["upsert_item", 3_000]] as const) {
+      expect(size(many, n), n).toBeLessThan(half);
+      expect(size(few, n), n).toBeGreaterThan(size(many, n) * 1.4);
     }
-    // Every kind is named, what each field is for is in the help. The blocks to show also have their fields in the list.
-    const schema = (n: string, p: string) => (toolSchemas(new Set([n]))[0].inputSchema as { properties: Record<string, { items: { anyOf?: unknown[]; oneOf?: unknown[] } }> }).properties[p].items;
-    const kinds = (n: string, p: string) => { const s = schema(n, p); return ((s.oneOf ?? s.anyOf) as { properties: { type: { const: string } } }[]).map((k) => k.properties.type.const); };
-    for (const [n, p] of [["show", "components"], ["ask_user", "fields"]]) {
-      const listed = (many.find((t) => t.name === n)!.inputSchema as { properties: Record<string, { description: string }> }).properties[p].description, help = helpText(toolSchemas(null), n);
-      expect(kinds(n, p).length).toBeGreaterThan(10);
-      for (const k of kinds(n, p)) { expect(listed, `${n}.${p}`).toContain(k); expect(help).toContain(`- type: "${k}"`); }
-    }
-    expect(helpText(toolSchemas(null), "ask_user")).toContain('- type: "choice"：options: string[]，default?: string');
-    expect((many.find((t) => t.name === "show")!.inputSchema as { properties: Record<string, { description: string }> }).properties.components.description).toContain('- type: "fold"：title: string，text: string，open?: boolean');
+    // A text parameter keeps its kind, an object takes anything; both say what the short text says.
+    const listed = (n: string) => (many.find((t) => t.name === n)!.inputSchema as { properties: Record<string, { type: string; description: string }> }).properties;
+    expect(listed("upsert_item").why).toMatchObject({ type: "string", description: expect.stringContaining("新建") });
+    expect(listed("wake").on_script).toMatchObject({ type: "object", description: expect.stringContaining('omem_help("wake")') });
+    // Every kind of field is named there, and what each is for is in the help.
+    const kinds = (n: string, p: string) => { const s = (toolSchemas(new Set([n]))[0].inputSchema as { properties: Record<string, { items: { anyOf?: unknown[]; oneOf?: unknown[] } }> }).properties[p].items; return ((s.oneOf ?? s.anyOf) as { properties: { type: { const: string } } }[]).map((k) => k.properties.type.const); };
+    const help = (n: string) => helpText(toolSchemas(null), n);
+    for (const k of kinds("ask_user", "fields")) { expect(listed("ask_user").fields.description).toContain(k); expect(help("ask_user")).toContain(`- type: "${k}"`); }
+    for (const k of kinds("show", "components")) expect(help("show")).toContain(`- type: "${k}"`);
+    expect(help("ask_user")).toContain('- type: "choice"：options: string[]，default?: string');
     // What is sent is still checked in full.
     const wrong = await callTool(ctxFor(null), "show", { components: [{ type: "chart", labels: ["一"] }] });
     expect(wrong).toMatchObject({ isError: true });
     expect(wrong.text).toContain('omem_help("show")');
+  });
+
+  it("writes the parameters of the often used ones into the index, and only the names of the groups hardly used", async () => {
+    const index = mcpTools(new Set(toolList().map((t) => t.name))).find((t) => t.name === "omem_call")!.description;
+    expect(index).toContain("- metric_record(metric, points: {value, at?, dims?, note?}[])：");
+    expect(index).toContain("- resolve_item_proposal(proposal_id, action: apply|reject, reason)：");
+    expect(index).toContain("- delegate_code：");
+    expect(index).toMatch(/（browser）：browser_tabs、/);
+    expect(index).not.toContain("- browser_tabs");
+    // Asked for, the group says what each does.
+    expect(helpText(toolSchemas(null), "browser")).toContain("- browser_tabs：");
+    // A name omem has under another says which.
+    expect((await callTool(ctxFor(null), "read_file", {})).text).toContain("read_source");
+    expect(helpText(toolSchemas(null), "list_wakes")).toContain("cancel_wake");
   });
 
   it("marks the pages with groups and tools that exist, and no two sections alike", () => {
