@@ -18,7 +18,8 @@ import { labelPattern } from "../../kernel/identity/capture/labels.ts";
 import { materialBlock } from "../../kernel/identity/capture/blocks.ts";
 import { classExclusion, closedClassRules } from "../../kernel/modules/context-classes.ts";
 
-export type SourceKind = "doc" | "code" | "chat" | "note" | "web" | "image" | "conversation" | "event" | "meeting" | "activity" | "work";
+export const SOURCE_KINDS = ["doc", "code", "chat", "note", "web", "image", "conversation", "event", "meeting", "activity", "work"] as const;
+export type SourceKind = (typeof SOURCE_KINDS)[number];
 export type Source = {
   id: string;
   spaceId: string;

@@ -163,7 +163,7 @@ export async function armTask(app: App, q: Question, view: RunView, axis: Replay
   let passive = "";
   try {
     const told = await lessonIdsForTask(app, { role: "assistant", spec: spec ?? undefined, spaceId: q.spaceId, userId, task: q.question, replay: { view, tools: REPLAY_TOOLS } });
-    const hits = await passiveRecall(app, { text: q.question, sourceSpaces: [q.spaceId], spaces: null, userId, spec: spec?.name ?? "assistant", exclude: new Set(told), asOf: q.asOf });
+    const hits = await passiveRecall(app, { text: q.question, sourceSpaces: [q.spaceId], spaces: null, userId, spec: spec?.name ?? "assistant", home: q.spaceId, exclude: new Set(told), asOf: q.asOf });
     const ok = visibleMemories(app, view, hits.map((h) => h.memory.id));
     passive = passiveBlock(hits.filter((h) => ok.has(h.memory.id)), q.kind === "agent" ? "这次任务" : "这条消息");
   } catch {}

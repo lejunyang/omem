@@ -35,6 +35,8 @@ const firstBindings: readonly (readonly [string, Slot, string])[] = [
   ["answers.template", "environment", "AnswerTemplateEnvironmentInput"],
   ["answers.audience", "task", "AnswerAudienceTaskInput"], ["answers.audience", "turn", "AnswerAudienceTurnInput"],
   ["cases.focus", "turn", "CasesFocusTurnInput"],
+  // 对话前列出可能用得上的材料和页面，不在首批里。
+  ["search.opening", "task", "OpeningTaskInput"], ["search.opening", "turn", "OpeningTurnInput"],
   ["cases.near", "task", "CasesNearTaskInput"], ["cases.near", "turn", "CasesNearTurnInput"],
   ["cases.playbook", "task", "CasesPlaybookTaskInput"], ["cases.playbook", "turn", "CasesPlaybookTurnInput"],
   // 仓库经验的 task 注入（N14c）。

@@ -53,6 +53,11 @@ function setOtherThreshold(e: Event) {
   if (!raw) return void saveConfig({ rerank: rest }, "改回按相似度门槛");
   if (Number.isFinite(n)) void saveConfig({ rerank: { ...rest, pluginPassiveThreshold: n } }, "已保存重排门槛");
 }
+/** What a conversation opens with (context/search/opening), and past use as a route of search (context/search/uses): the whole `search` object, a PUT replaces it. */
+function saveSearch(patch: Record<string, unknown>) {
+  void saveConfig({ search: { ...config.value.search, ...patch } }, "已保存检索设置");
+}
+const saveOpening = (patch: Record<string, unknown>) => saveSearch({ opening: { ...config.value.search.opening, ...patch } });
 function savePassive(patch: Record<string, unknown>) {
   const memory = config.value.memory;
   void saveConfig({ memory: { ...memory, passive: { ...memory.passive, ...patch } } }, "已保存相关记忆设置");
@@ -113,19 +118,44 @@ function removeCompare(i: number) {
     <SetGate :keys="['search']" owner><SearchProviders /></SetGate>
 
     <SetCard v-if="featureOn('memory') && config.memory?.passive" id="set-passive-memory" title="对话前带上相关记忆" :keys="['memory']">
-      <template #help>你发消息时，先按这条消息找相似的记忆（事实、约定、人物、决定），相似度过了门槛的最多 {{ config.memory.passive.limit }} 条附在消息后面，助理不用先想起来去查。没过门槛就什么都不加。需要开启向量检索。门槛越高带得越少、越准：0.6 时，有相关记忆的问题约八成能带上，带上的约 96% 相关；无关的问题约一成会带上一两条（bge-small-zh，见 docs/v2/evaluation.md）。</template>
+      <template #help>你发消息时，先按这条消息和它的前文（回复的那条、上一轮问答、所在的事项、群里刚说的）找相似的记忆，相似度过了门槛的最多 {{ config.memory.passive.limit }} 条附在消息后面，助理不用先想起来去查。新记下的、同一个空间里的占一点先：旧的、别处的要更像一些才带。没过门槛就什么都不加。需要开启向量检索。</template>
       <SetRow label="开启" hint="需要开启向量检索">
         <UiCheckbox :model-value="config.memory.passive.enabled" switch aria-label="对话前带上相关记忆" @change="(v) => savePassive({ enabled: v })" />
       </SetRow>
-      <SetRow label="相似度门槛" :hint="config.rerank?.enabled ? '0.4–0.9；开着重排时，只在重排没来得及打分的时候用，而且至少按 0.7' : '0.4–0.9；越高带得越少、越准'" :off="!config.memory.passive.enabled">
+      <SetRow label="相似度门槛" :hint="config.rerank?.enabled && config.memory.passive.rerank ? '0.4–0.9；让重排再筛一遍时，只在它没来得及打分的时候用，而且至少按 0.7' : '0.4–0.9；越高带得越少、越准'" :off="!config.memory.passive.enabled">
         <input class="input set-num" type="number" inputmode="decimal" min="0.4" max="0.9" step="0.025" aria-label="相似度门槛" :value="config.memory.passive.threshold" @change="savePassive({ threshold: Math.max(0.4, Math.min(0.9, Number(($event.target as HTMLInputElement).value) || 0.6)) })" />
       </SetRow>
-      <SetRow v-if="config.rerank?.enabled && config.rerank.provider === 'local'" label="重排门槛" :hint="`先按相似度 0.4 以上取候选，从最像的开始打分，只带过了这个门槛的；3 秒里没排到的不带${rerankMissed}`" :off="!config.memory.passive.enabled">
-        <input class="input set-num" type="number" inputmode="decimal" min="0.05" max="0.95" step="0.05" aria-label="重排门槛" :value="config.rerank.passiveThreshold" @change="saveRerank({ passiveThreshold: Math.max(0.05, Math.min(0.95, Number(($event.target as HTMLInputElement).value) || 0.5)) })" />
+      <SetRow v-if="config.rerank?.enabled" label="让重排再筛一遍" hint="要多等一会儿，带得少。在真实对话上比过：条数差不多时，关着能带到的有用记忆是开着的两倍左右" :off="!config.memory.passive.enabled">
+        <UiCheckbox :model-value="!!config.memory.passive.rerank" switch aria-label="让重排再筛一遍" @change="(v) => savePassive({ rerank: v })" />
       </SetRow>
-      <SetRow v-else-if="config.rerank?.enabled" label="重排门槛" :off="!config.memory.passive.enabled">
-        <template #hint>云端接口和插件的分数不是本机模型的尺度，要按它们的分数另定；空着就只按上面的相似度门槛</template>
-        <input class="input set-num" type="number" inputmode="decimal" step="any" aria-label="重排门槛" placeholder="不用" :value="config.rerank.pluginPassiveThreshold ?? ''" @change="setOtherThreshold" />
+      <template v-if="config.rerank?.enabled && config.memory.passive.rerank">
+        <SetRow v-if="config.rerank.provider === 'local'" label="重排门槛" :hint="`先按相似度 0.4 以上取候选，从最像的开始打分，只带过了这个门槛的；3 秒里没排到的不带${rerankMissed}`" :off="!config.memory.passive.enabled">
+          <input class="input set-num" type="number" inputmode="decimal" min="0.05" max="0.95" step="0.05" aria-label="重排门槛" :value="config.rerank.passiveThreshold" @change="saveRerank({ passiveThreshold: Math.max(0.05, Math.min(0.95, Number(($event.target as HTMLInputElement).value) || 0.5)) })" />
+        </SetRow>
+        <SetRow v-else label="重排门槛" :off="!config.memory.passive.enabled">
+          <template #hint>云端接口和插件的分数不是本机模型的尺度，要按它们的分数另定；空着就只按上面的相似度门槛</template>
+          <input class="input set-num" type="number" inputmode="decimal" step="any" aria-label="重排门槛" placeholder="不用" :value="config.rerank.pluginPassiveThreshold ?? ''" @change="setOtherThreshold" />
+        </SetRow>
+      </template>
+    </SetCard>
+
+    <SetCard v-if="config.search?.opening" id="set-opening-leads" title="对话前列出可能用得上的材料" :keys="['search']">
+      <template #help>你发消息或把任务交给助理时，先按消息和前文（任务按内容）找意思最接近的材料和 Wiki 页面，一条一行（标题、日期、一句话）附在后面；助理对得上的直接打开，不用搜几遍才知道有它。只给线索，不替它读。你看不到的材料不会出现。需要开启向量检索。</template>
+      <SetRow label="开启" hint="需要开启向量检索">
+        <UiCheckbox :model-value="config.search.opening.enabled" switch aria-label="对话前列出可能用得上的材料" @change="(v) => saveOpening({ enabled: v })" />
+      </SetRow>
+      <SetRow label="开头最多几条" hint="0–20；新会话的第一条消息和每个任务带的" :off="!config.search.opening.enabled">
+        <input class="input set-num" type="number" min="0" max="20" aria-label="开头最多几条" :value="config.search.opening.first" @change="(e) => saveOpening({ first: intIn(e, 0, 20, 8) })" />
+      </SetRow>
+      <SetRow label="之后每条消息最多几条" hint="0–20；只列没列过的，0 是只在开头列" :off="!config.search.opening.enabled">
+        <input class="input set-num" type="number" min="0" max="20" aria-label="之后每条消息最多几条" :value="config.search.opening.later" @change="(e) => saveOpening({ later: intIn(e, 0, 20, 3) })" />
+      </SetRow>
+    </SetCard>
+
+    <SetCard v-if="config.search && 'uses' in config.search" id="set-search-uses" title="检索时参考以往用上的材料" :keys="['search']">
+      <template #help>每轮回答结束时记下搜过的话，和回答引用、途中打开的材料。以后有人问得相近，这些材料排得靠前，用得越多越好找。不分是谁问的，但看不到的材料照样不给，结果里也不说以前是谁问的。记录留三个月，访客问的不记。需要开启向量检索。</template>
+      <SetRow label="开启" hint="关了只是不参与排序，记录照常留">
+        <UiCheckbox :model-value="config.search.uses" switch aria-label="检索时参考以往用上的材料" @change="(v) => saveSearch({ uses: v })" />
       </SetRow>
     </SetCard>
 

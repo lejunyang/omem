@@ -53,6 +53,8 @@ const firstBatch = [
   // 技能种类关着时角色或档案自己点名的技能（N8b），不在首批里。
   ["agents.skills", "environment", "AgentsSkillsEnvironmentInput"],
   ["cases.focus", "turn", "CasesFocusTurnInput"],
+  // 对话前列出可能用得上的材料和页面，不在首批里。
+  ["search.opening", "task", "OpeningTaskInput"], ["search.opening", "turn", "OpeningTurnInput"],
   ["cases.near", "task", "CasesNearTaskInput"], ["cases.near", "turn", "CasesNearTurnInput"],
   ["cases.playbook", "task", "CasesPlaybookTaskInput"], ["cases.playbook", "turn", "CasesPlaybookTurnInput"],
   ["repo.lessons", "task", "RepoLessonsTaskInput"],
@@ -141,6 +143,7 @@ describe("事实种类声明", () => {
       ["memory", "memory.lessons", ["environment"], { environment: "LessonsInput" }],
       ["memory", "memory.passive", ["task", "turn"], { task: "PassiveTaskInput", turn: "PassiveTurnInput" }],
       ["metrics", "metrics.focus", ["turn"], { turn: "MetricsFocusTurnInput" }],
+      ["search", "search.opening", ["task", "turn"], { task: "OpeningTaskInput", turn: "OpeningTurnInput" }],
     ]);
     for (const { kind, injection } of injections) expect(injection.condition?.predicate).toMatch(new RegExp(`^${kind}\\.`));
     expect(new Set(injections.map(({ injection }) => injection.id)).size).toBe(injections.length);

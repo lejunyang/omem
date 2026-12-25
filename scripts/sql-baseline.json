@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 780,
+      "count": 782,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -208,8 +208,9 @@
         "src/context/search/read-worker.ts": 2,
         "src/context/search/search.ts": 7,
         "src/context/search/sqlite-text-index.ts": 11,
-        "src/context/search/vectors/embedding-index.ts": 7,
+        "src/context/search/vectors/embedding-index.ts": 8,
         "src/context/search/vectors/embeddings.ts": 3,
+        "src/context/search/vectors/page-vectors.ts": 1,
         "src/context/search/vectors/vectors.ts": 1,
         "src/context/shared/range.ts": 4,
         "src/context/sources/catalog.ts": 2,
@@ -437,7 +438,7 @@
       }
     },
     "json_extract": {
-      "count": 678,
+      "count": 679,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -595,6 +596,7 @@
         "src/kernel/db/migrations/0298.ts": 1,
         "src/kernel/db/migrations/0300.ts": 1,
         "src/kernel/db/migrations/0306.ts": 1,
+        "src/kernel/db/migrations/0319.ts": 1,
         "src/kernel/db/storage-scan.ts": 3,
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/chat-readers.ts": 4,
@@ -751,7 +753,7 @@
       }
     },
     "json_each": {
-      "count": 300,
+      "count": 306,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -790,8 +792,11 @@
         "src/context/search/asks/ask-vectors.ts": 4,
         "src/context/search/asks/asks-backfill.ts": 3,
         "src/context/search/browser/browser-context-query.ts": 2,
+        "src/context/search/opening/opening.ts": 2,
         "src/context/search/search.ts": 6,
         "src/context/search/sqlite-text-index.ts": 1,
+        "src/context/search/uses/uses.ts": 2,
+        "src/context/search/vectors/page-vectors.ts": 1,
         "src/context/search/vectors/vectors.ts": 1,
         "src/context/sources/findings.ts": 2,
         "src/context/sources/intake/archive.ts": 1,
@@ -839,6 +844,7 @@
         "src/kernel/base/media/media.ts": 1,
         "src/kernel/base/message-origins.ts": 2,
         "src/kernel/db/migrations/0306.ts": 1,
+        "src/kernel/db/migrations/0319.ts": 1,
         "src/kernel/db/storage-scan.ts": 2,
         "src/kernel/identity/chat-readers.ts": 7,
         "src/kernel/identity/run-scope.ts": 2,
@@ -919,11 +925,12 @@
       "files": {}
     },
     "json_group_array": {
-      "count": 4,
+      "count": 5,
       "files": {
         "src/adapters/remote/grants.ts": 1,
         "src/context/wiki/miss-leads.ts": 1,
         "src/kernel/agent/session/turn-focus.ts": 1,
+        "src/kernel/db/migrations/0319.ts": 1,
         "src/kernel/identity/shares.ts": 1
       }
     },
@@ -1686,9 +1693,9 @@
         "src/context/memory/passive.ts": 1,
         "src/context/metrics/omem-usage.ts": 1,
         "src/context/search/browser/browser-context-query.ts": 3,
-        "src/context/search/search.ts": 1,
         "src/context/search/vectors/embedding-index.ts": 12,
         "src/context/search/vectors/embeddings.ts": 3,
+        "src/context/search/vectors/near.ts": 1,
         "src/context/sources/store.ts": 1,
         "src/context/wiki/distill.ts": 2,
         "src/context/wiki/distill/nominations.ts": 1,
@@ -1725,9 +1732,10 @@
       }
     },
     "partial-index": {
-      "count": 1,
+      "count": 2,
       "files": {
-        "src/kernel/db/migrations/0300.ts": 1
+        "src/kernel/db/migrations/0300.ts": 1,
+        "src/kernel/db/migrations/0319.ts": 1
       }
     },
     "other-sqlite": {

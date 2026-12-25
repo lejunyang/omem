@@ -119,7 +119,7 @@ async function save() {
 
 <template>
   <SetCard v-if="config.rerank" id="set-rerank" title="重排" :keys="['rerank']">
-    <template #help>检索先按全文和向量取候选，再把问题和排在前面的几条逐条对读、重新排序；对话前带上的记忆也由它判断相关不相关。本机模型（bge-reranker-v2-m3）在公开中文检索集 T2Retrieval 上让排序指标 nDCG@10 提高 3～5 点，代价是每次检索多花 CPU。超时或出错就保持原来的顺序。改这里不用重启服务。</template>
+    <template #help>检索先按全文和向量取候选，再把问题和排在前面的几条逐条对读、重新排序。对话前带上的记忆默认不经过它，要的话在下面“对话前带上相关记忆”里打开“让重排再筛一遍”。本机模型（bge-reranker-v2-m3）在公开中文检索集 T2Retrieval 上让排序指标 nDCG@10 提高 3～5 点，代价是每次检索多花 CPU。超时或出错就保持原来的顺序。改这里不用重启服务。</template>
     <SetRow label="开启重排">
       <template v-if="line.text" #hint><span :class="{ 'sr-bad': line.bad }">{{ line.text }}</span></template>
       <UiCheckbox :model-value="config.rerank.enabled" switch aria-label="开启重排" @change="(v) => saveRerank({ enabled: v })" />

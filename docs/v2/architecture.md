@@ -77,13 +77,15 @@ Channel（渠道）        Web、CLI、MCP、飞书机器人、飞书个人消�
 
 ## 检索
 
-一条路线，三个召回源，RRF 融合：
+一条路线，几个召回源，RRF 融合：
 
 1. 全文通过 `TextIndex`（`src/context/search/text-index.ts`）：SQLite FTS5 的写入、查询和三张行号映射由 `src/context/search/sqlite-text-index.ts` 维护；`src/context/search/tokenize.ts` 生成中文双字和拆开的标识符。候选查询继续走只读检索进程，游标批次由 `src/context/search/text-reindex.ts` 协调；保留现有事务、排序和后置权限过滤。接口与对照见 [C 期报告](kernel/db/text-index-sqlite-report.md)。
 2. 向量（可选）：本地 bge 中文模型（bge-small-zh / bge-base-zh / bge-m3，transformers.js，经 osdk 下载）或内置云端接口、插件向量提供者；SQLite 存 int8 量化后的向量；检索进程里小空间按空间存 int8 矩阵逐条比对（17 万片段常驻约 0.4GB），一万片段以上的空间有 usearch 的 HNSW 图索引，图和向量都在 `cache/vectors` 的文件里按需映射，图给出候选后按同一种打分重排（`src/context/search/vectors/vector-graph.ts`，见 evaluation.md 的“向量图索引对照”）。
 3. 符号名精确匹配（代码）。
+4. 页面和记忆（可选，跟着向量）：问法的向量（`src/context/search/asks/`），和页面正文按标题分段的向量（`src/context/search/vectors/page-vectors.ts`），两样取最近的合成一路。
+5. 以往用过的材料（可选，跟着向量）：相近的问题那时引用或打开过的（`src/context/search/uses/uses.ts`）。这两路的做法和对照见 [context/recall.md](context/recall.md)。
 
-融合后可选重排（`src/context/search/rerank.ts`，默认关）：本地交叉编码器 bge-reranker-v2-m3（ONNX q8，transformers.js，经 osdk 别名 `rerank-m3` 下载）把问题和前 `rerank.top`（默认 20）条逐条打分重新排序，片段读整块（标题路径 + 正文，截到 `maxTokens`）。调用一个接一个排队，超过 `timeoutMs`（含排队）就在下一批前停下、保持融合顺序；模型在服务启动时装进 `rerank.processes`（默认 2）个子进程，`rerank.keepLoaded`（默认开）时一直留着，进程死了一分钟内补上，接连出错时等 1 到 30 分钟再补；关掉就按需加载、闲置五分钟释放。改模型、线程、长度或进程数马上重新安排，不用重启。T2Retrieval 子集 nDCG@10 86.61 → 91.58（evaluation.md）。开着重排时，对话前带上记忆改为：余弦 ≥ 0.4 的最近 20 条交给重排，打分过 `rerank.passiveThreshold`（默认 0.5）的才带上。这一轮最多等重排 3 秒：从最像的开始打分，到点没排到的不带；一条都没排到时按余弦门槛，而且至少 0.7。每次怎么定的记在运行事件 `memories` 里，次数在 设置 → 检索与记忆。重排进程超时后不杀，让它把模型装完，十分钟还没回应才停掉。
+融合后可选重排（`src/context/search/rerank.ts`，默认关）：本地交叉编码器 bge-reranker-v2-m3（ONNX q8，transformers.js，经 osdk 别名 `rerank-m3` 下载）把问题和前 `rerank.top`（默认 20）条逐条打分重新排序，片段读整块（标题路径 + 正文，截到 `maxTokens`）。调用一个接一个排队，超过 `timeoutMs`（含排队）就在下一批前停下、保持融合顺序；模型在服务启动时装进 `rerank.processes`（默认 2）个子进程，`rerank.keepLoaded`（默认开）时一直留着，进程死了一分钟内补上，接连出错时等 1 到 30 分钟再补；关掉就按需加载、闲置五分钟释放。改模型、线程、长度或进程数马上重新安排，不用重启。T2Retrieval 子集 nDCG@10 86.61 → 91.58（evaluation.md）。对话前带上记忆默认不经重排（[context/recall.md](context/recall.md) 第 3 节）；开着重排又打开 `memory.passive.rerank` 时改为：余弦 ≥ 0.4 的最近 20 条交给重排，打分过 `rerank.passiveThreshold`（默认 0.5）的才带上。这一轮最多等重排 3 秒：从最像的开始打分，到点没排到的不带；一条都没排到时按余弦门槛，而且至少 0.7。每次怎么定的记在运行事件 `memories` 里，次数在 设置 → 检索与记忆。重排进程超时后不杀，让它把模型装完，十分钟还没回应才停掉。
 
 ### 回答时常搜到却没人打开的知识页
 
@@ -123,7 +125,7 @@ Channel（渠道）        Web、CLI、MCP、飞书机器人、飞书个人消�
 
 重排请求为 `POST <url>/rerank`，内容是 `{ model, query, documents: string[], top_n }`。接受 `results` 或 `data` 数组，每项的分数接受 `relevance_score` 或 `score`，`index` 对应输入顺序。缺项、重复索引和无效分数使整次作废。候选最多为 `rerank.top`，每条按 `maxTokens × 2` 个 UTF-16 代码单元截断（约按两个字符一个 token 估算）。失败或超时保持融合后的顺序。
 
-被动记忆的 `passiveThreshold` 只用于本地重排。兼容键 `pluginPassiveThreshold` 现在表示所有非本地重排的门槛，可填任意有限分数；空着按原来的余弦门槛筛选，再按外部分数排序。插件回退到本地时使用本地门槛。更换云端或插件重排模型后，要按其分数重新校准门槛。
+被动记忆默认不经过重排，打开 `memory.passive.rerank` 才用下面两个门槛。`passiveThreshold` 只用于本地重排。兼容键 `pluginPassiveThreshold` 现在表示所有非本地重排的门槛，可填任意有限分数；空着按原来的余弦门槛筛选，再按外部分数排序。插件回退到本地时使用本地门槛。更换云端或插件重排模型后，要按其分数重新校准门槛。
 
 检测只发固定示例，不读库里的内容，也不保存配置或向量：
 

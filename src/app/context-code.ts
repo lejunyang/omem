@@ -2,6 +2,7 @@
 import "./context-list.ts";
 import { bindMemoryInjections } from "../context/memory/injection.ts";
 import { bindSkillInjections } from "../context/skills/injection.ts";
+import { bindOpeningInjection } from "../context/search/opening/injection.ts";
 import { bindAgentInjections } from "../kernel/agent/prompt/injection.ts";
 import { bindAnswerInjections } from "../kernel/agent/answer/injection.ts";
 import { registerOutlineInjection } from "../context/wiki/outline/pages.ts";
@@ -16,6 +17,7 @@ import { sealContextBindings } from "../kernel/modules/context-registry.ts";
 
 bindMemoryInjections();
 bindSkillInjections();
+bindOpeningInjection();
 bindAgentInjections();
 bindAnswerInjections();
 registerOutlineInjection();

@@ -34,6 +34,7 @@ it("云端按两种协议重排、按外部分数过门槛，超时和坏响应�
     for (mode of ["results", "data"]) expect((await search(app, "项目资料", opts)).map(h => h.id)).toEqual([b, a]);
     app.config.embeddings.provider = "local";
     setEmbedderForTests(fakeEmbedder());
+    app.config.memory.passive.rerank = true;
     await embedPending(app);
     await embedPendingMemories(app);
     expect((await passiveRecall(app, { text: "项目资料", spaces: ["personal"], userId: "owner", threshold: 0 })).map(h => h.memory.id)).toEqual([b]);
@@ -66,6 +67,7 @@ it("被动记忆只发前五条给云端，超时从全部候选里按更高的�
     for (let i = 0; i < 10; i++) remember(app, { kind: "fact", spaceId: "personal", content: `项目资料第 ${i} 份。` });
     app.config.embeddings.provider = "local";
     setEmbedderForTests(fakeEmbedder());
+    app.config.memory.passive.rerank = true;
     await embedPendingMemories(app);
     const recall = () => passiveRecall(app, { text: "项目资料", spaces: ["personal"], userId: "owner", threshold: 0.5, limit: 10 });
     const cosine = await recall();

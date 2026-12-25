@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { App } from "../../core/app.ts";
 import { all, iterate, run, one, tx } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
+import { conversationOfRun } from "../../kernel/asks/asks.ts";
 import { runDataSince } from "../../kernel/base/retention.ts";
 import { wikiKnowledgePageIds } from "../wiki/checks.ts";
 import { isSearchAnswer } from "./answer.ts";
@@ -9,10 +10,17 @@ import { extractLinks } from "../wiki/store.ts";
 import type { Hit } from "./search.ts";
 import { archiveSearches } from "./search-archive.ts";
 import { searchRun } from "./trace.ts";
+import { recordUses } from "./uses/uses.ts";
 
 export type SearchResult = { kind: Hit["type"]; ref: string; space: string; rank: number; score: number; via: string[] };
 type Entry = { id: string; refs: Set<string>; opened: Set<string>; other: Set<string> };
-type Turn = { userId: string; spaceId: string | null; spaces: number; recent: Entry[]; cited: Set<string> };
+type Turn = {
+  userId: string; spaceId: string | null; spaces: number; recent: Entry[]; cited: Set<string>;
+  /** What later questions put alike are told of (uses/uses.ts): the first searches, and the materials opened. None for a guest: whoever asks from outside does not shape what members find. */
+  uses: { conversationId: string | null; texts: Set<string>; opened: Set<string> } | null;
+};
+/** Searches of one turn kept for later questions. */
+const USE_TEXTS = 6;
 const turns = new WeakMap<App, Map<string, Turn>>();
 const warn = (e: unknown) => console.warn("[omem] 检索使用记录失败：", (e as Error).message);
 
@@ -86,7 +94,8 @@ export function beginSearchLog(app: App, ctx: { id: string; kind: string; input:
   if (!map) turns.set(app, map = new Map());
   try {
     const spaces = one<{ n: number }>(app.db, "select count(*) n from spaces where kind != 'worktree'")!.n;
-    map.set(ctx.id, { userId: ctx.userId, spaceId: ctx.spaceId, spaces, recent: [], cited: new Set() });
+    const conversationId = conversationOfRun(app, ctx.id);
+    map.set(ctx.id, { userId: ctx.userId, spaceId: ctx.spaceId, spaces, recent: [], cited: new Set(), uses: ctx.kind === "guest" ? null : { conversationId, texts: new Set(), opened: new Set() } });
   } catch (e) { warn(e); }
 }
 
@@ -111,6 +120,7 @@ export function recordSearch(app: App, query: string, spaces: string[] | undefin
     const refs = new Set(results.map(h => h.ref));
     const cached = pageCounts.get(app);
     if (cached) countPages(cached.counts, refs, false);
+    if (turn.uses && turn.uses.texts.size < USE_TEXTS) turn.uses.texts.add(query.slice(0, 500));
     turn.recent.push({ id, refs, opened: new Set(), other: new Set() });
     if (turn.recent.length > 30) turn.recent.shift();
   } catch (e) { warn(e); }
@@ -120,6 +130,7 @@ export function recordSearch(app: App, query: string, spaces: string[] | undefin
 export function recordSearchOpen(app: App, runId: string | null, ref: string, related: string[] = []) {
   if (runId) observers.get(app)?.get(runId)?.open([ref, ...related]);
   const turn = runId ? turns.get(app)?.get(runId) : undefined;
+  if (ref.startsWith("src:")) turn?.uses?.opened.add(ref.slice(4));
   if (!turn?.recent.length) return;
   try {
     const refs = [ref, ...related];
@@ -170,6 +181,8 @@ export function finishSearchLog(app: App, runId: string) {
     // Parse JSON so the answer's newlines and quoted links are real text, rather than JSON escapes.
     const strings = (v: unknown): string[] => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
     if (output) for (const text of strings(JSON.parse(output))) recordSearchCites(app, runId, text);
+    const { uses } = turn, sources = [...turn.cited].flatMap(ref => ref.startsWith("src:") ? [ref.slice(4)] : []);
+    if (uses) recordUses(app, { runId, userId: turn.userId, conversationId: uses.conversationId, texts: [...uses.texts], cited: sources, opened: [...uses.opened] });
     // Only citations of returned results count. Use the same intersection for storage and the cache.
     if (!turn.cited.size) return;
     const cited = new Set<string>();
