@@ -279,10 +279,10 @@ class ReadPool {
     if (failed) throw failed;
   }
 
-  /** Reranking processes that could start on a question at once: nothing to do, and the model as set in memory. */
+  /** Reranking processes with the model as set in memory, busy or not. */
   ready(settings: Config["rerank"]) {
     const key = rerankKey(perProcess(settings));
-    return this.workers.filter(w => w.pid !== null && w.pending === 0 && w.model === key).length;
+    return this.workers.filter(w => w.pid !== null && w.model === key).length;
   }
 
   /** Processes with the reranking model in memory. */
