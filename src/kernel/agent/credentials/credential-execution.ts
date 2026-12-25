@@ -11,7 +11,7 @@ import { commandRateLimited, learnOwnerFallback, normalizeOutput, outputApplyUrl
 import { borrowedAiLogin, clearDeniedWrite, callResource, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
 import { routeCredentialCall, type CredentialCallFacts } from "./credential-route.ts";
 export { commandLoginNote } from "./login-note.ts";
-import { availableLogin, canStartLogin, checkCredential, expireCommandCredential, credentialHold, credentialRefreshPending, inviteCredential, ownerLends, sharesWith, startCredentialLogin, usableCredential } from "./credentials.ts";
+import { availableLogin, canStartLogin, checkCredential, expireCommandCredential, credentialHold, credentialRefreshPending, inviteCredential, ownerLends, ownerLoginServes, sharesWith, startCredentialLogin, usableCredential } from "./credentials.ts";
 import { credentialReadOnly, describeCall, noteOperationFactHit, type DescribedOperation } from "../commands/operation-facts.ts";
 import { shownArgv } from "../commands/command-args.ts";
 import { waitForCredential } from "./credential-wait.ts";
@@ -256,8 +256,7 @@ export function ownerLendLine(app: App, ctx: ToolContext, command: string, args:
   const entry = requester === OWNER ? null : credentialCommand(command, args);
   if (!entry || operation?.lendable === false || operation?.effect === "read") return null;
   const { kind, name } = entry.method;
-  if (!deniedWrite(requester, kind, args) || !ownerFallback(app, ctx) || !availableLogin(app, OWNER, kind)
-    || app.config.agents.accountIsolation === "require" || app.config.security.egress.mode === "all-sandboxed") return null;
+  if (!deniedWrite(requester, kind, args) || !ownerFallback(app, ctx) || !ownerLoginServes(app, kind)) return null;
   return `${userName(app, requester)}自己的${name}没有权限执行它：批准就用你的${name}执行这一次（记进审计），下次再要还会问你。`;
 }
 
@@ -266,7 +265,7 @@ async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], di
   const name = userName(app, requester), owner = nameForOthers(app, OWNER);
   const isolated = ctx.commandHomeUser === requester || executor || !!ctx.operation?.dynamic;
   const eligible = () => live() && !method.signal.aborted && activeUser(findUser(app, requester)) && ownerFallback(app, ctx);
-  if (!availableLogin(app, OWNER, kind) || app.config.agents.accountIsolation === "require" || app.config.security.egress.mode === "all-sandboxed")
+  if (!ownerLoginServes(app, kind))
     return { decision: "deny" as const, message: `${name}没有权限执行这条写操作，${owner}的${method.name}在这里也用不了；请${name}自己申请权限` };
   // Already lent on the command gate's card for this very call: no second card.
   const yes = approved || await confirmOwnerWrite(app, runId, requester, method.name,

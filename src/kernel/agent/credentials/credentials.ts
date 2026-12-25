@@ -224,12 +224,12 @@ export async function timed<T>(m: CredentialMethod, ms: number, work: (signal: A
 export const canStartLogin = (app: App, id: string, m: CredentialMethod) => id === OWNER ? !!m.ownerLogin : member(app, id) && sandboxSupport().ok;
 export const sharesWith = (hold: Hold, requester: string) =>
   hold.sharing.scope === "all" || hold.sharing.scope === "members" && hold.sharing.members.includes(requester);
-/** The owner's login works and is lent to this member as it is, nobody asked. */
-export function ownerLends(app: App, id: string, kind: string) {
-  const hold = credentialHold(app, OWNER, kind);
-  return id !== OWNER && app.config.credentials.lending === "auto" && sharesWith(hold, id) && availableLogin(app, OWNER, kind, hold) &&
-    app.config.agents.accountIsolation !== "require" && app.config.security.egress.mode !== "all-sandboxed";
-}
+/** The owner's login works, and the settings let it run other people's commands on this machine. */
+export const ownerLoginServes = (app: App, kind: string) => availableLogin(app, OWNER, kind) &&
+  app.config.agents.accountIsolation !== "require" && app.config.security.egress.mode !== "all-sandboxed";
+/** It serves and is lent to this member as it is, nobody asked. */
+export const ownerLends = (app: App, id: string, kind: string) => app.config.credentials.lending === "auto" &&
+  sharesWith(credentialHold(app, OWNER, kind), id) && ownerLoginServes(app, kind);
 /** The account page, starting this credential's login as it opens. */
 export const loginLink = (kind: string) => `#/account?login=${encodeURIComponent(kind)}`;
 function reminder(app: App, id: string, m: CredentialMethod, state: "expired" | "expiring" | "failed") {
