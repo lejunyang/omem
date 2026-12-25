@@ -163,18 +163,20 @@ export const UNCHECKED_SQL = `(json_extract(meta, '$.wikiMetadataCheckedAt') is 
   and not exists (select 1 from wiki_nodes n where n.token = json_extract(sources.meta, '$.wikiNodeToken') and n.checked_at is not null)))`;
 
 export function startRefresh(app: App, opts: { space?: string; limit?: number; metadataOnly?: boolean; ids?: string[]; unchecked?: boolean } = {}): RefreshState {
-  const rows = all<{ id: string }>(
-    app.db,
-    `select id from sources where kind = 'doc' and deleted_at is null and json_extract(meta, '$.via') = 'lark-cli'
+  return withinTx(app.db, () => {
+    const rows = all<{ id: string }>(
+      app.db,
+      `select id from sources where kind = 'doc' and deleted_at is null and json_extract(meta, '$.via') = 'lark-cli'
        ${opts.space ? "and space_id = ?" : ""} ${opts.ids?.length ? `and id in (${opts.ids.map(() => "?").join(",")})` : ""} ${opts.unchecked ? `and ${UNCHECKED_SQL}` : ""} order by updated_at desc limit ?`,
-    ...(opts.space ? [opts.space] : []),
-    ...(opts.ids?.length ? opts.ids : []),
-    opts.limit ?? 100_000,
-  );
-  if (opts.metadataOnly) clearWikiLocationCache(app);
-  const s: RefreshState = { metadataOnly: opts.metadataOnly, startedAt: new Date().toISOString(), space: opts.space, total: rows.length, todo: rows.map((r) => r.id), done: 0, failed: 0, skipped: 0, changed: {}, errors: [], unreadable: [] };
-  saveRefresh(app, s);
-  return s;
+      ...(opts.space ? [opts.space] : []),
+      ...(opts.ids?.length ? opts.ids : []),
+      opts.limit ?? 100_000,
+    );
+    if (opts.metadataOnly) clearWikiLocationCache(app);
+    const s: RefreshState = { metadataOnly: opts.metadataOnly, startedAt: new Date().toISOString(), space: opts.space, total: rows.length, todo: rows.map((r) => r.id), done: 0, failed: 0, skipped: 0, changed: {}, errors: [], unreadable: [] };
+    saveRefresh(app, s);
+    return s;
+  });
 }
 
 /**
@@ -357,8 +359,10 @@ export async function checkLarkDocs(app: App, opts: { force?: boolean; log?: (s:
     return { checkedAt: new Date().toISOString(), ...(at ? { modifiedAt: new Date(at).toISOString() } : {}) };
   };
   const stamp = (d: (typeof due)[number]) => {
-    const cur = json<Partial<LarkDocMeta>>(one<{ meta: string }>(app.db, "select meta from sources where id = ?", d.id)?.meta, {});
-    run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ ...cur, ...stampOf(d) }), d.id);
+    withinTx(app.db, () => {
+      const cur = json<Partial<LarkDocMeta>>(one<{ meta: string }>(app.db, "select meta from sources where id = ?", d.id)?.meta, {});
+      run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ ...cur, ...stampOf(d) }), d.id);
+    });
   };
   // Not edited since it was read: just note the check. Edited ones are read again below, one by one.
   const edited = due.filter((d) => {

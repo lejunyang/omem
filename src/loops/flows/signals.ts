@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { git, gitAsync } from "../../core/git.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
@@ -196,8 +196,10 @@ async function checkNow(app: App) {
 }
 
 export function recordGitSignal(app: App, itemId: string, stageId: string, type: GitSignal, since: string, { keys, note }: Awaited<ReturnType<typeof inspectGitSignal>>) {
-  const encoded = JSON.stringify(keys), last = lastCheck(app, itemId, stageId, type, since);
-  if (last?.outcome !== note || last.keys !== encoded) run(app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,?,?,?,?,?)", new Date().toISOString(), type, encoded, itemId, stageId, note);
+  withinTx(app.db, () => {
+    const encoded = JSON.stringify(keys), last = lastCheck(app, itemId, stageId, type, since);
+    if (last?.outcome !== note || last.keys !== encoded) run(app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,?,?,?,?,?)", new Date().toISOString(), type, encoded, itemId, stageId, note);
+  });
 }
 
 export async function inspectGitSignal(app: App, itemId: string, type: GitSignal, fetch = true) {

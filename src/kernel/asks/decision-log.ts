@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all, iterate, one, run, tx } from "../../core/db.ts";
+import { all, iterate, one, run, tx, withinTx } from "../../core/db.ts";
 import { activeUser, findUser } from "../../core/users.ts";
 import { storedChannelSemantics } from "../channels/stored-semantics.ts";
 import { writtenBy } from "../identity/chat-readers.ts";
@@ -127,19 +127,21 @@ type TierVote = { group: string; tier: number | null; shadow: boolean; adopted: 
 
 export function recordDecision(app: App, scene: DecisionScene | undefined, question: DecisionQuestion, material: string, r: DecisionResult,
   { ref, sources, userId }: SceneContext, routing?: { taken: string; route: object }, vote?: TierVote): SceneResult {
-  const threshold = vote?.threshold ?? sceneThreshold(app, scene!, userId ?? null);
-  const taken = routing?.taken ?? vote?.taken ?? (scene ? takeDecision(scene, r, threshold) : r.choice);
-  const id = r.id ?? newId("d");
-  if (!r.id) {
-    run(app.db, `insert into decisions(id,at,scene,"by",question,material,probabilities,choice,taken,threshold,ref,sources,route,
+  return withinTx(app.db, () => {
+    const threshold = vote?.threshold ?? sceneThreshold(app, scene!, userId ?? null);
+    const taken = routing?.taken ?? vote?.taken ?? (scene ? takeDecision(scene, r, threshold) : r.choice);
+    const id = r.id ?? newId("d");
+    if (!r.id) {
+      run(app.db, `insert into decisions(id,at,scene,"by",question,material,probabilities,choice,taken,threshold,ref,sources,route,
       group_id,tier,shadow,adopted,task,stop_choice) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    id, vote?.at ?? now(), scene ?? vote!.name, r.by, JSON.stringify(question), material, JSON.stringify(r.probabilities), r.choice,
-    taken, threshold, ref ?? null, JSON.stringify(scene === "heartbeat" || (vote && planWithSources.has(vote.task)) ? [...new Set(sources ?? [])] : []), routing ? JSON.stringify(routing.route) : null,
-    vote?.group ?? null, vote?.tier ?? null, Number(vote?.shadow ?? false), Number(vote?.adopted ?? true), vote?.task ?? null, vote?.stop ?? null);
-  } else if (routing) {
-    run(app.db, "update decisions set taken=?,route=? where id=?", taken, JSON.stringify(routing.route), id);
-  }
-  return { ...r, taken, lowered: taken !== r.choice, id, threshold };
+      id, vote?.at ?? now(), scene ?? vote!.name, r.by, JSON.stringify(question), material, JSON.stringify(r.probabilities), r.choice,
+      taken, threshold, ref ?? null, JSON.stringify(scene === "heartbeat" || (vote && planWithSources.has(vote.task)) ? [...new Set(sources ?? [])] : []), routing ? JSON.stringify(routing.route) : null,
+      vote?.group ?? null, vote?.tier ?? null, Number(vote?.shadow ?? false), Number(vote?.adopted ?? true), vote?.task ?? null, vote?.stop ?? null);
+    } else if (routing) {
+      run(app.db, "update decisions set taken=?,route=? where id=?", taken, JSON.stringify(routing.route), id);
+    }
+    return { ...r, taken, lowered: taken !== r.choice, id, threshold };
+  });
 }
 
 export function describeScene(r: SceneResult, labels: Record<string, string>) {

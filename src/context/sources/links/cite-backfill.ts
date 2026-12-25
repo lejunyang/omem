@@ -80,7 +80,9 @@ export function citeBackfillState(app: App): BackfillState | null {
 function save(app: App, st: BackfillState) {
   st.updatedAt = now();
   const value = JSON.stringify(st);
-  if (!Number(run(app.db, "update kv set value = ? where key = ?", value, KEY).changes)) run(app.db, "insert into kv(key, value) values(?, ?)", KEY, value);
+  withinTx(app.db, () => {
+    if (!Number(run(app.db, "update kv set value = ? where key = ?", value, KEY).changes)) run(app.db, "insert into kv(key, value) values(?, ?)", KEY, value);
+  });
 }
 
 // ------------------------------------------------------------------ materials, in order

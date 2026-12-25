@@ -208,10 +208,10 @@ export function answerTopic(app: App, channel: string, chatId: string, root: str
 export function bindTopicRoot(app: App, channel: string, chatId: string, root: string, topic: string) {
   if (!root || !topic || root === topic) return;
   const key = chatId + "#" + topic;
-  const pending = one<{ id: string }>(app.db,
-    "select id from conversations where channel = ? and external_id = ? and status = 'active'", channel, chatId + "#" + root);
-  if (!pending) return;
   withinTx(app.db, () => {
+    const pending = one<{ id: string }>(app.db,
+      "select id from conversations where channel = ? and external_id = ? and status = 'active'", channel, chatId + "#" + root);
+    if (!pending) return;
     const bound = run(app.db, `update conversations set external_id = ?
       where id = ? and external_id = ? and status = 'active'
         and not exists (select 1 from conversations where channel = ? and external_id = ? and status = 'active')`,

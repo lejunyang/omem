@@ -19,7 +19,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { one, run } from "../../../core/db.ts";
+import { one, run, withinTx } from "../../../core/db.ts";
 import { defaultBaseRef, git, resolveRef } from "../../../core/git.ts";
 import { getSpace, type Space } from "../../../core/spaces.ts";
 import { OWNER, userName } from "../../../core/users.ts";
@@ -556,11 +556,13 @@ export function deliveryPackage(app: App, p: UiProto, v: ProtoVersion): string {
 
 /** `uidesign_proto_handoff`: what the prototyper writes for the delivery package. */
 export function handoffProto(app: App, runId: string, a: HandoffArgs): string {
-  const p = protoOfRun(app, runId);
-  if (!p.version) throw new HttpError(400, "还没有交过版本：先交一版，再交交付说明");
-  const h: ProtoHandoff = { done: a.done, ...(a.not_done ? { notDone: a.not_done } : {}), ...(a.apis?.length ? { apis: a.apis } : {}), ...(a.deviations?.length ? { deviations: a.deviations } : {}), ...(a.note ? { note: a.note } : {}), version: p.version, at: now() };
-  touch(app, p.id, { handoff: JSON.stringify(h) });
-  return `交付说明已记下（第 ${p.version} 版）。确认时宿主把它和场景、改动的文件一起整理成交付包${p.itemId ? `挂在事项 ${p.itemId} 上` : "存成运行产物"}。之后又改了的话，再交一次。`;
+  return withinTx(app.db, () => {
+    const p = protoOfRun(app, runId);
+    if (!p.version) throw new HttpError(400, "还没有交过版本：先交一版，再交交付说明");
+    const h: ProtoHandoff = { done: a.done, ...(a.not_done ? { notDone: a.not_done } : {}), ...(a.apis?.length ? { apis: a.apis } : {}), ...(a.deviations?.length ? { deviations: a.deviations } : {}), ...(a.note ? { note: a.note } : {}), version: p.version, at: now() };
+    touch(app, p.id, { handoff: JSON.stringify(h) });
+    return `交付说明已记下（第 ${p.version} 版）。确认时宿主把它和场景、改动的文件一起整理成交付包${p.itemId ? `挂在事项 ${p.itemId} 上` : "存成运行产物"}。之后又改了的话，再交一次。`;
+  });
 }
 
 /** Give a prototype up: its cards go, its preview stops, its workspace goes back to the pool. */

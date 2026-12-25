@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from "node:crypto";
 import type { App } from "../../../core/app.ts";
-import { one, run } from "../../../core/db.ts";
+import { one, run, withinTx } from "../../../core/db.ts";
 import { createApiToken, getUser } from "../../../core/users.ts";
 import { HttpError, now, sameSecret, sha256 } from "../../../core/util.ts";
 
@@ -24,12 +24,14 @@ const find = (app: App, code: string) => one<Row>(app.db, "select * from cli_log
 const live = (r: Row | undefined): r is Row => !!r && !r.issued_at && Date.parse(r.expires_at) > Date.now();
 
 export function startCliLogin(app: App, client: string) {
-  run(app.db, "delete from cli_logins where expires_at < ?", new Date(Date.now() - CODE_MS).toISOString());
-  const code = human();
-  const secret = randomBytes(24).toString("base64url");
-  const expiresAt = new Date(Date.now() + CODE_MS).toISOString();
-  run(app.db, "insert into cli_logins(code_hash,secret_hash,client,created_at,expires_at) values(?,?,?,?,?)", sha256(code), sha256(secret), client.replace(/[\x00-\x1f]/g, " ").trim().slice(0, 60) || "命令行", now(), expiresAt);
-  return { code, secret, expiresAt };
+  return withinTx(app.db, () => {
+    run(app.db, "delete from cli_logins where expires_at < ?", new Date(Date.now() - CODE_MS).toISOString());
+    const code = human();
+    const secret = randomBytes(24).toString("base64url");
+    const expiresAt = new Date(Date.now() + CODE_MS).toISOString();
+    run(app.db, "insert into cli_logins(code_hash,secret_hash,client,created_at,expires_at) values(?,?,?,?,?)", sha256(code), sha256(secret), client.replace(/[\x00-\x1f]/g, " ").trim().slice(0, 60) || "命令行", now(), expiresAt);
+    return { code, secret, expiresAt };
+  });
 }
 
 /** What the confirmation page shows. */

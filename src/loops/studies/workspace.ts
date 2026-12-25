@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import type { App } from "../../core/app.ts";
-import { all, run } from "../../core/db.ts";
+import { all, run, withinTx } from "../../core/db.ts";
 import { gitAsync, resolveRef } from "../../core/git.ts";
 import { managedCheckout } from "../../kernel/base/repositories.ts";
 import { getSpace, type Space } from "../../core/spaces.ts";
@@ -66,8 +66,10 @@ export async function fixWorkspace(app: App, item: string, work: string) {
   return { cwd: workDirOf(selected[0]), commits, note: `## 交办工作区\n${selected.map((w) => `${w.space}：${workDirOf(w)}（${commits[w.space]}）`).join("\n")}` };
 }
 function saveRefs(app: App, owner: string, refs: WorktreeRef[]) {
-  const r = getRun(app, owner);
-  run(app.db, "update runs set output=? where id=?", JSON.stringify({ ...r.output, worktrees: refs }), owner);
+  withinTx(app.db, () => {
+    const r = getRun(app, owner);
+    run(app.db, "update runs set output=? where id=?", JSON.stringify({ ...r.output, worktrees: refs }), owner);
+  });
 }
 function owned(app: App, owner: string, wt: WorktreeRef) {
   const expected = resolve(app.runsDir, owner, "work", wt.space);

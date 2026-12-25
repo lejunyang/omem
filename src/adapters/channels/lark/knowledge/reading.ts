@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, stmt } from "../../../../core/db.ts";
+import { all, one, run, stmt, withinTx } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError, json, now } from "../../../../core/util.ts";
 import { cliUser } from "../identity/lark-auth.ts";
@@ -264,8 +264,10 @@ export function digestBudget(app: App) {
 /** Docs a crawl read wait here (searchable at once) until the digest hands them to understanding. */
 export function deferDigest(app: App, kbId: string, spaceId: string, sourceIds: string[]) {
   const at = now();
-  const ins = stmt(app.db, "insert or ignore into lark_kb_pending(source_id, kb_id, space_id, read_at) values(?,?,?,?)");
-  for (const id of sourceIds) ins.run(id, kbId, spaceId, at);
+  withinTx(app.db, () => {
+    const ins = stmt(app.db, "insert or ignore into lark_kb_pending(source_id, kb_id, space_id, read_at) values(?,?,?,?)");
+    for (const id of sourceIds) ins.run(id, kbId, spaceId, at);
+  });
 }
 
 /** Material handed over earlier is still waiting to be understood: the nightly digest gives this space no more. */

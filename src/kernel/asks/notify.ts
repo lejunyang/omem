@@ -4,7 +4,7 @@ import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { telemetryRunScope } from "../modules/plugins/telemetry/telemetry-context.ts";
 import type { App } from "../../core/app.ts";
 import { plainAgentMarkup } from "../base/agent-markup.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { addItemEvent, getItem, itemEvents } from "../../context/items/store.ts";
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { canWrite, findUser, OWNER } from "../../core/users.ts";
@@ -692,8 +692,10 @@ export function takeDeferred(app: App, due: (n: Pick<Notification, "userId" | "p
 
 /** Remember the Feishu card a notification went out as (see `replaces`). */
 export function setNotificationCard(app: App, id: string, messageId: string, bot?: string | null) {
-  run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.larkMessageId', ?, '$.larkBot', ?) where id = ?", messageId, bot ?? null, id);
-  markPushed(app, id, "lark", messageId);
+  withinTx(app.db, () => {
+    run(app.db, "update notifications set context = json_set(coalesce(context, '{}'), '$.larkMessageId', ?, '$.larkBot', ?) where id = ?", messageId, bot ?? null, id);
+    markPushed(app, id, "lark", messageId);
+  });
 }
 /** The Feishu card sent for a notification, if any. */
 export function notificationCardOf(app: App, id: string) {

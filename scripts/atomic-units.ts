@@ -40,7 +40,7 @@ export type Report = { units: Unit[]; callbacks: CallbackSite[]; early: { file: 
 
 type Fn = ts.FunctionLikeDeclaration | ts.SourceFile;
 type Step =
-  | { k: "read" | "write" | "throw" | "await"; at: ts.Node }
+  | { k: "read"; at: ts.Node } | { k: "write"; at: ts.Node } | { k: "throw"; at: ts.Node } | { k: "await"; at: ts.Node }
   /** The steps of a `try` with a `catch`: what is thrown there goes no further. */
   | { k: "try"; inner: Step[]; at: ts.Node }
   | { k: "branch"; arms: { steps: Step[]; leaves: boolean }[]; at: ts.Node }

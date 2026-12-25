@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { all, one, run } from "../../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../../core/db.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { OWNER, userName } from "../../../../core/users.ts";
 import { audit } from "../../../../kernel/identity/permissions.ts";
@@ -48,14 +48,16 @@ export function knownBots(app: App): Record<string, string> {
 export function rememberBots(app: App, bots: { appId?: string; name: string }[]) {
   const seen = bots.filter((b): b is BotInvitee => !!b.appId?.startsWith("cli_") && !!b.name.trim());
   if (!seen.length) return;
-  const known = knownBots(app);
-  let changed = false;
-  for (const b of seen)
-    if (known[b.appId] !== b.name) {
-      known[b.appId] = b.name;
-      changed = true;
-    }
-  if (changed) run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KNOWN_BOTS, JSON.stringify(known));
+  withinTx(app.db, () => {
+    const known = knownBots(app);
+    let changed = false;
+    for (const b of seen)
+      if (known[b.appId] !== b.name) {
+        known[b.appId] = b.name;
+        changed = true;
+      }
+    if (changed) run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KNOWN_BOTS, JSON.stringify(known));
+  });
 }
 
 /** omem's own bots: the main one (`self`) and `lark.bots`, with the names they told us. */

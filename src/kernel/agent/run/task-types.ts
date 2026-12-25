@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx } from "../../../core/db.ts";
 import { HttpError, json, now, truncate } from "../../../core/util.ts";
 
 /**
@@ -44,22 +44,24 @@ const appliesTo = (t: TaskType, spaceId: string | null) => !t.spaces.length || (
 export function defineTaskType(app: App, input: { name: string; parent?: string | null; description: string; spaces?: string[]; by: "agent" | "owner"; run?: string | null }): TaskType {
   const name = truncate(input.name.trim(), 40);
   if (name.length < 2) throw new HttpError(400, "类型名至少两个字");
-  const same = listTaskTypes(app, { all: true }).find((t) => norm(t.name) === norm(name) && t.status !== "merged");
-  if (same?.status === "active") throw new HttpError(409, `已有类型「${same.name}」`);
-  if (same?.status === "dropped" && input.by === "agent") throw new HttpError(409, `本人删掉过「${same.name}」${same.ownerNote ? `：${same.ownerNote}` : ""}，不再建`);
-  let parentId: string | null = null;
-  if (input.parent?.trim()) {
-    const parent = resolveTaskType(app, input.parent.trim());
-    if (!parent || parent.status !== "active") throw new HttpError(400, `没有类型「${input.parent}」，上一级要用现有的`);
-    if (parent.parentId) throw new HttpError(400, `「${parent.name}」已经是细类，类型只有两级`);
-    parentId = parent.id;
-  }
-  const at = now();
-  const id = `tt${Date.now().toString(36)}${randomBytes(3).toString("hex")}`;
-  if (same) run(app.db, "delete from task_types where id = ?", same.id);
-  run(app.db, "insert into task_types(id, name, parent_id, description, spaces, status, defined_by, defined_run, created_at, updated_at) values(?,?,?,?,?,?,?,?,?,?)",
-    same?.id ?? id, name, parentId, truncate(input.description.trim(), 200), JSON.stringify(input.spaces ?? []), "active", input.by, input.run ?? null, at, at);
-  return getTaskType(app, same?.id ?? id)!;
+  return withinTx(app.db, () => {
+    const same = listTaskTypes(app, { all: true }).find((t) => norm(t.name) === norm(name) && t.status !== "merged");
+    if (same?.status === "active") throw new HttpError(409, `已有类型「${same.name}」`);
+    if (same?.status === "dropped" && input.by === "agent") throw new HttpError(409, `本人删掉过「${same.name}」${same.ownerNote ? `：${same.ownerNote}` : ""}，不再建`);
+    let parentId: string | null = null;
+    if (input.parent?.trim()) {
+      const parent = resolveTaskType(app, input.parent.trim());
+      if (!parent || parent.status !== "active") throw new HttpError(400, `没有类型「${input.parent}」，上一级要用现有的`);
+      if (parent.parentId) throw new HttpError(400, `「${parent.name}」已经是细类，类型只有两级`);
+      parentId = parent.id;
+    }
+    const at = now();
+    const id = `tt${Date.now().toString(36)}${randomBytes(3).toString("hex")}`;
+    if (same) run(app.db, "delete from task_types where id = ?", same.id);
+    run(app.db, "insert into task_types(id, name, parent_id, description, spaces, status, defined_by, defined_run, created_at, updated_at) values(?,?,?,?,?,?,?,?,?,?)",
+      same?.id ?? id, name, parentId, truncate(input.description.trim(), 200), JSON.stringify(input.spaces ?? []), "active", input.by, input.run ?? null, at, at);
+    return getTaskType(app, same?.id ?? id)!;
+  });
 }
 
 /**

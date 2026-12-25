@@ -1,7 +1,7 @@
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { upkeepRoles } from "../../core/config.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
 import { writtenText } from "../../kernel/base/diagnostics/injection-uses.ts";
 import { privateFilter } from "../../kernel/identity/visibility/private.ts";
@@ -25,19 +25,21 @@ export function recordRecalls(app: App, ids: string[], ctx: { runId: string | nu
   if (!moduleEnabled("memory")) return;
   if (!ids.length) return;
   const purpose = ctx.purpose ?? recallPurpose(ctx.spec);
-  for (const id of ids) {
-    run(
-      app.db,
-      "insert into memory_recalls(memory_id, run_id, agent_profile, agent_spec, used, at, via, purpose) values(?,?,?,?,0,?,?,?)",
-      id,
-      ctx.runId,
-      ctx.profile ?? null,
-      ctx.spec ?? null,
-      now(),
-      ctx.via ?? "recall",
-      purpose,
-    );
-  }
+  withinTx(app.db, () => {
+    for (const id of ids) {
+      run(
+        app.db,
+        "insert into memory_recalls(memory_id, run_id, agent_profile, agent_spec, used, at, via, purpose) values(?,?,?,?,0,?,?,?)",
+        id,
+        ctx.runId,
+        ctx.profile ?? null,
+        ctx.spec ?? null,
+        now(),
+        ctx.via ?? "recall",
+        purpose,
+      );
+    }
+  });
 }
 
 /** A run "used" a memory when it cited it or wrote it into an item/page/message/run output. */

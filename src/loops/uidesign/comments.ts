@@ -17,7 +17,7 @@
  * prototype, or the owner; a key link's holder may only rewrite what they wrote.
  */
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
@@ -461,24 +461,26 @@ export function prototyperUpdate(app: App, runId: string, protoId: string, updat
  * open comments outside the batch that no longer need a separate notice.
  */
 export function settleCommentBatch(app: App, protoId: string, runId: string, seq: number): string {
-  // Count before reopening the current batch so those comments are not counted twice in the message.
-  const otherOpen = pendingCount(app, protoId);
-  clearCommentNotice(app, protoId);
-  const done = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'done' and fixed_in is null order by seq limit ?", protoId, LIST_MAX).map(toComment);
-  const left = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'doing' and batch_run = ? order by seq limit ?", protoId, runId, LIST_MAX).map(toComment);
-  const at = now();
-  for (const c of done) run(app.db, "update uidesign_comments set fixed_in = ?, batch_run = null, updated_at = ? where id = ?", seq, at, c.id);
-  for (const c of left) run(app.db, "update uidesign_comments set status = 'open', batch_run = null, updated_at = ? where id = ?", at, c.id);
-  // Style patches of this turn the prototyper could not write back (already open again, as ordinary comments).
-  const cannot = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'open' and patch is not null order by seq limit ?", protoId, LIST_MAX)
-    .map(toComment).filter((c) => c.patch?.writeback?.runId === runId);
-  if (!done.length && !left.length && !cannot.length && !otherOpen) return "";
-  const lines = ["**这一批批注**"];
-  if (done.length) lines.push(`改了 ${done.length} 条：\n${done.map((c) => `- #${c.seq}（${c.author.name}）${truncate(c.body.split("\n")[0], 60)}${c.reply ? ` → ${truncate(c.reply, 120)}` : ""}`).join("\n")}`);
-  if (cannot.length) lines.push(`样式补丁写不回 ${cannot.length} 条，退成普通批注（补丁留着）：\n${cannot.map((c) => `- #${c.seq}（${c.author.name}）${truncate(c.body.split("\n")[0], 60)}：${truncate(c.patch!.writeback!.note, 160)}`).join("\n")}`);
-  if (left.length) lines.push(`没改 ${left.length} 条，退回待改：\n${left.map((c) => `- #${c.seq}（${c.author.name}）${truncate(c.body.split("\n")[0], 60)}：${c.reply ? truncate(c.reply, 160) : "处理者没说原因"}`).join("\n")}`);
-  if (otherOpen) lines.push(`本轮批次之外还有 ${otherOpen} 条批注待改。可以说“按批注改”。`);
-  return lines.join("\n\n");
+  return withinTx(app.db, () => {
+    // Count before reopening the current batch so those comments are not counted twice in the message.
+    const otherOpen = pendingCount(app, protoId);
+    clearCommentNotice(app, protoId);
+    const done = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'done' and fixed_in is null order by seq limit ?", protoId, LIST_MAX).map(toComment);
+    const left = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'doing' and batch_run = ? order by seq limit ?", protoId, runId, LIST_MAX).map(toComment);
+    const at = now();
+    for (const c of done) run(app.db, "update uidesign_comments set fixed_in = ?, batch_run = null, updated_at = ? where id = ?", seq, at, c.id);
+    for (const c of left) run(app.db, "update uidesign_comments set status = 'open', batch_run = null, updated_at = ? where id = ?", at, c.id);
+    // Style patches of this turn the prototyper could not write back (already open again, as ordinary comments).
+    const cannot = all<Row>(app.db, "select * from uidesign_comments where proto_id = ? and status = 'open' and patch is not null order by seq limit ?", protoId, LIST_MAX)
+      .map(toComment).filter((c) => c.patch?.writeback?.runId === runId);
+    if (!done.length && !left.length && !cannot.length && !otherOpen) return "";
+    const lines = ["**这一批批注**"];
+    if (done.length) lines.push(`改了 ${done.length} 条：\n${done.map((c) => `- #${c.seq}（${c.author.name}）${truncate(c.body.split("\n")[0], 60)}${c.reply ? ` → ${truncate(c.reply, 120)}` : ""}`).join("\n")}`);
+    if (cannot.length) lines.push(`样式补丁写不回 ${cannot.length} 条，退成普通批注（补丁留着）：\n${cannot.map((c) => `- #${c.seq}（${c.author.name}）${truncate(c.body.split("\n")[0], 60)}：${truncate(c.patch!.writeback!.note, 160)}`).join("\n")}`);
+    if (left.length) lines.push(`没改 ${left.length} 条，退回待改：\n${left.map((c) => `- #${c.seq}（${c.author.name}）${truncate(c.body.split("\n")[0], 60)}：${c.reply ? truncate(c.reply, 160) : "处理者没说原因"}`).join("\n")}`);
+    if (otherOpen) lines.push(`本轮批次之外还有 ${otherOpen} 条批注待改。可以说“按批注改”。`);
+    return lines.join("\n\n");
+  });
 }
 
 /** `uidesign_proto_comments`: the list the prototyper and the assistant read. */
@@ -503,19 +505,21 @@ const LARK_KEY = (messageId: string) => `uidesign-lark:${messageId}`;
  */
 export function noteVersionMessage(app: App, p: UiProto, seq: number) {
   if (!p.conversationId) return;
-  const rows = all<{ meta: string }>(app.db, "select meta from messages where conversation_id = ? and role = 'assistant' order by created_at desc limit 5", p.conversationId);
-  for (const r of rows) {
-    let meta: Record<string, unknown>;
-    try {
-      meta = JSON.parse(r.meta || "{}");
-    } catch {
-      continue;
+  withinTx(app.db, () => {
+    const rows = all<{ meta: string }>(app.db, "select meta from messages where conversation_id = ? and role = 'assistant' order by created_at desc limit 5", p.conversationId);
+    for (const r of rows) {
+      let meta: Record<string, unknown>;
+      try {
+        meta = JSON.parse(r.meta || "{}");
+      } catch {
+        continue;
+      }
+      if (meta.uidesignProto !== p.id || meta.version !== seq || typeof meta.larkMessageId !== "string") continue;
+      run(app.db, "delete from kv where key = ?", LARK_KEY(meta.larkMessageId));
+      run(app.db, "insert into kv(key, value) values(?, ?)", LARK_KEY(meta.larkMessageId), JSON.stringify({ proto: p.id, version: seq }));
+      return;
     }
-    if (meta.uidesignProto !== p.id || meta.version !== seq || typeof meta.larkMessageId !== "string") continue;
-    run(app.db, "delete from kv where key = ?", LARK_KEY(meta.larkMessageId));
-    run(app.db, "insert into kv(key, value) values(?, ?)", LARK_KEY(meta.larkMessageId), JSON.stringify({ proto: p.id, version: seq }));
-    return;
-  }
+  });
 }
 
 /** The prototype version a Feishu message is the message of (a reply's parent or its root). */

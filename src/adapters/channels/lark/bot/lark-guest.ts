@@ -1,6 +1,6 @@
 import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run } from "../../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../../core/db.ts";
 import { createSpace, findSpace, spaceFamily } from "../../../../core/spaces.ts";
 import { truncate, zoneMidnight, zonedParts } from "../../../../core/util.ts";
 import { captureSpace } from "../../../../kernel/identity/capture-space.ts";
@@ -150,10 +150,12 @@ export function recentAsks(app: App, senderId: string) {
 }
 
 export function takeSituationGuestAsk(app: App, senderId: string, messageId: string) {
-  if (one(app.db, "select 1 from situation_guest_asks where message_id=?", messageId)) return true;
-  if (recentAsks(app, senderId) >= larkConfig(app).guests.perHour) return false;
-  run(app.db, "insert into situation_guest_asks(message_id,sender_id,at) values(?,?,?)", messageId, senderId, new Date().toISOString());
-  return true;
+  return withinTx(app.db, () => {
+    if (one(app.db, "select 1 from situation_guest_asks where message_id=?", messageId)) return true;
+    if (recentAsks(app, senderId) >= larkConfig(app).guests.perHour) return false;
+    run(app.db, "insert into situation_guest_asks(message_id,sender_id,at) values(?,?,?)", messageId, senderId, new Date().toISOString());
+    return true;
+  });
 }
 
 /** A slash command and a question in the same topic address the same guest lane. */

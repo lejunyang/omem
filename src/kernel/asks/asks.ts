@@ -620,12 +620,14 @@ function runActive(app: App, runId: string | null) {
 
 /** What a person has put into a question without sending it yet (an interactive page's draft). */
 export function saveDraft(app: App, id: string, userId: string, draft: unknown) {
-  const ask = getAsk(app, id);
-  if (ask.userId !== userId) throw new HttpError(404, "没有这个提问");
-  if (ask.status !== "pending") throw new HttpError(409, "这个提问已经处理过了");
-  const json = JSON.stringify(draft ?? null);
-  if (json.length > 20_000) throw new HttpError(400, "草稿太大（最多 20000 字符）");
-  run(app.db, "update asks set draft = ? where id = ?", json, id);
+  withinTx(app.db, () => {
+    const ask = getAsk(app, id);
+    if (ask.userId !== userId) throw new HttpError(404, "没有这个提问");
+    if (ask.status !== "pending") throw new HttpError(409, "这个提问已经处理过了");
+    const json = JSON.stringify(draft ?? null);
+    if (json.length > 20_000) throw new HttpError(400, "草稿太大（最多 20000 字符）");
+    run(app.db, "update asks set draft = ? where id = ?", json, id);
+  });
 }
 
 export function draftOf(app: App, id: string) {
