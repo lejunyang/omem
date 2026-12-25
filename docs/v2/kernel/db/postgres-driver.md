@@ -268,7 +268,7 @@ PostgreSQL 的升级起点固定在第 296 版（`POSTGRES_FIRST_VERSION`）。�
 | 设备间拉取（attach、vacuum into、按文件合并） | `core/pull*.ts` | 打包快照、合并、`omem pull` 一开始就拒绝，说明只支持 SQLite；PostgreSQL 版拉取另做，现在用数据库自己的备份和只读副本 |
 | `omem db`（文件大小、空闲页、vacuum） | `cli-main.ts`、`core/sqlite-file.ts` | 拒绝，提示用数据库自己的工具 |
 | 占用扫描（dbstat） | `core/storage.ts`、`core/storage-scan.ts` | 不扫，在占用页的错误里说明原因 |
-| 设备的只读 SQL（`peer call … sql`） | `core/peer-exec.ts` | 用服务的连接在只读事务里执行（翻译层照常改写） |
+| 设备的只读 SQL（`peer call … sql`） | `kernel/peers/peer-exec.ts` | 在单独的读进程里执行，自己的只读连接加只读事务（翻译层照常改写），最长 60 秒 |
 | 凭据库 | `auth/vault.ts` | 独立的 SQLite 文件，不变 |
 | `sqlite_master` / `pragma table_info` 枚举 | `core/spaces.ts`、`sources/duplicates.ts`、`sources/profile-coverage.ts` | 翻译层改写成 `omem_compat.catalogue()` / `table_info()`，照用；差别见缺口 |
 

@@ -4,6 +4,7 @@ import { now, truncate } from "../../core/util.ts";
 import { hostAccount, requireHostJob } from "../../kernel/identity/space-jobs.ts";
 import { personalContextSpaces } from "../../kernel/identity/context-ownership.ts";
 import { listItems } from "../items/store.ts";
+import { backgroundRows } from "../search/read-process.ts";
 import { chatText } from "./chat-texts.ts";
 import { pageExists, readPage } from "../wiki/store.ts";
 import { changeKinds, changesByAbout, flowLines, itemLines, metricLines, NO_CHANGE, workChanges, type WorkChangeKind } from "./changes.ts";
@@ -151,46 +152,56 @@ export function workFactsChanged(app: App, last: string): boolean {
 
 export type PersonFacts = { id: string; name: string; email: string | null; slug: string; score: number; p2p: number; mentions: number; near: number; last: number; hasCard: boolean; lines: string[] };
 
+type Contact = { id: string; n: number; last: number };
+type ContactKind = "p2p" | "mentions" | "near";
+function contactQueries(me: string | null, sinceMs: number): { kind: ContactKind; sql: string; params: (string | number)[] }[] {
+  return [{
+    kind: "p2p", params: [sinceMs, sinceMs],
+    sql: `select m.sender_id id, count(*) n, max(m.create_ms) last from lark_messages m join lark_cursors c on c.chat_id = m.chat_id
+      where c.kind = 'p2p' and m.sender_kind = 'user' and m.sender_id is not null and m.create_ms > ?
+        and exists (select 1 from lark_messages o where o.chat_id = m.chat_id and o.sender_kind = 'owner' and o.create_ms > ?)
+      group by m.sender_id`,
+  }, ...(me ? [{
+    kind: "mentions" as const, params: [sinceMs, `%${me}%`],
+    sql: "select sender_id id, count(*) n, max(create_ms) last from lark_messages where sender_kind = 'user' and sender_id is not null and create_ms > ? and mentions like ? group by sender_id",
+  }] : []), {
+    kind: "near", params: [sinceMs],
+    sql: `select m.sender_id id, count(*) n, max(m.create_ms) last from lark_messages m left join lark_cursors c on c.chat_id = m.chat_id
+      where coalesce(c.kind, '') != 'p2p' and m.sender_kind = 'user' and m.sender_id is not null and m.create_ms > ?
+        and exists (select 1 from lark_messages o where o.chat_id = m.chat_id and o.sender_kind = 'owner' and o.create_ms between m.create_ms - 1800000 and m.create_ms + 1800000)
+      group by m.sender_id`,
+  }];
+}
 /**
  * How much each person deals with the owner in the window: their messages in private chats with the
  * owner (3 each), times they @-ed the owner in a group (3), and their messages within half an hour of
  * the owner's in the same group (1). People only; bots appear on the cards of who runs them.
  */
-export function peopleScores(app: App, sinceMs: number) {
-  const me = ownerSenderId(app);
-  const p2p = all<{ id: string; n: number; last: number }>(
-    app.db,
-    `select m.sender_id id, count(*) n, max(m.create_ms) last from lark_messages m join lark_cursors c on c.chat_id = m.chat_id
-      where c.kind = 'p2p' and m.sender_kind = 'user' and m.sender_id is not null and m.create_ms > ?
-        and exists (select 1 from lark_messages o where o.chat_id = m.chat_id and o.sender_kind = 'owner' and o.create_ms > ?)
-      group by m.sender_id`,
-    sinceMs, sinceMs,
-  );
-  const mentions = me
-    ? all<{ id: string; n: number; last: number }>(app.db, "select sender_id id, count(*) n, max(create_ms) last from lark_messages where sender_kind = 'user' and sender_id is not null and create_ms > ? and mentions like ? group by sender_id", sinceMs, `%${me}%`)
-    : [];
-  const near = all<{ id: string; n: number; last: number }>(
-    app.db,
-    `select m.sender_id id, count(*) n, max(m.create_ms) last from lark_messages m left join lark_cursors c on c.chat_id = m.chat_id
-      where coalesce(c.kind, '') != 'p2p' and m.sender_kind = 'user' and m.sender_id is not null and m.create_ms > ?
-        and exists (select 1 from lark_messages o where o.chat_id = m.chat_id and o.sender_kind = 'owner' and o.create_ms between m.create_ms - 1800000 and m.create_ms + 1800000)
-      group by m.sender_id`,
-    sinceMs,
-  );
+function scoreContacts(me: string | null, found: { kind: ContactKind; rows: Contact[] }[]) {
   const out = new Map<string, { p2p: number; mentions: number; near: number; last: number }>();
-  const add = (rows: { id: string; n: number; last: number }[], k: "p2p" | "mentions" | "near") => {
+  for (const { kind: k, rows } of found) {
     for (const r of rows) {
       const p = out.get(r.id) ?? { p2p: 0, mentions: 0, near: 0, last: 0 };
       p[k] = r.n;
       p.last = Math.max(p.last, r.last);
       out.set(r.id, p);
     }
-  };
-  add(p2p, "p2p");
-  add(mentions, "mentions");
-  add(near, "near");
+  }
   if (me) out.delete(me);
   return [...out.entries()].map(([id, p]) => ({ id, ...p, score: 3 * p.p2p + 3 * p.mentions + p.near })).filter((p) => p.score >= PERSON_MIN_SCORE).sort((a, b) => b.score - a.score);
+}
+
+/** On the caller's thread, for the coverage script (sources/profile-coverage.ts). */
+export function peopleScores(app: App, sinceMs: number) {
+  const me = ownerSenderId(app);
+  return scoreContacts(me, contactQueries(me, sinceMs).map(({ kind, sql, params }) => ({ kind, rows: all<Contact>(app.db, sql, ...params) })));
+}
+/** Off the main thread, for the nightly run: every message of the window, forty seconds on a large library. */
+async function peopleScoresAside(app: App, sinceMs: number) {
+  const me = ownerSenderId(app);
+  const found: { kind: ContactKind; rows: Contact[] }[] = [];
+  for (const { kind, sql, params } of contactQueries(me, sinceMs)) found.push({ kind, rows: await backgroundRows<Contact>(app, `work-people-${kind}`, sql, params) });
+  return scoreContacts(me, found);
 }
 
 /** kv key: up to which message time a person's card was last brought up to date. */
@@ -200,13 +211,13 @@ const seenKey = (id: string) => `work_state_person:${id}`;
  * The people whose cards are due tonight: those the owner deals with who wrote something new since
  * their card was last updated, most involved first, at most `limit`. Each with the lines to read.
  */
-export function peopleDue(app: App, opts: { since: string; limit: number }): PersonFacts[] {
+export async function peopleDue(app: App, opts: { since: string; limit: number }): Promise<PersonFacts[]> {
   if (opts.limit <= 0) return [];
   const sinceMs = Date.parse(opts.since);
   const me = ownerSenderId(app);
   const out: PersonFacts[] = [];
   const text = chatText("lark");
-  for (const s of peopleScores(app, sinceMs)) {
+  for (const s of await peopleScoresAside(app, sinceMs)) {
     if (out.length >= opts.limit) break;
     const seen = Number(one<{ value: string }>(app.db, "select value from kv where key = ?", seenKey(s.id))?.value ?? 0);
     if (s.last <= seen) continue;
@@ -338,7 +349,7 @@ export async function runWorkState(ctx: RunContext) {
     const at = now();
     const last = one<{ value: string }>(app.db, "select value from kv where key = ?", lastKey)?.value ?? null;
     const since = new Date(Date.now() - app.config.workState.days * DAY).toISOString();
-    return { at, people: peopleDue(app, { since, limit: app.config.workState.people }),
+    return { at, people: await peopleDue(app, { since, limit: app.config.workState.people }),
       fresh: !last || workFactsChanged(app, last) || !pageExists(app, WORK_STATE_SPACE, WORK_STATE_PAGE), facts: workFacts(app, { since, last }), ownerId: ownerSenderId(app) };
   });
   if (!fresh && !people.length) return { quiet: true, summary: "上次整理以来没有新的工作材料" };

@@ -10,9 +10,11 @@ import { sectionList, sectionParams } from "./filters.ts";
 export function registerInsightRoutes(server: FastifyInstance, app: App) {
   // `sections=a,b`: only those are counted; a section's own filters come as `<section>.<key>` (filters.ts).
   server.get("/api/insights", async (req) => {
-    const { insights, insightFilters } = await import("./insights.ts");
+    const { insights, insightFilters, readAhead } = await import("./insights.ts");
     const query = req.query as Record<string, unknown>;
-    return insights(app, who(req), q(insightFilters, req.query), { sections: sectionList(query.sections), params: sectionParams(query) });
+    const filters = q(insightFilters, req.query), sections = sectionList(query.sections);
+    await readAhead(app, who(req), filters, sections);
+    return insights(app, who(req), filters, { sections, params: sectionParams(query) });
   });
   server.get("/api/insights/usage", async (req, reply) => {
     const { usageQuery, usageStats } = await import("./usage.ts");
@@ -57,22 +59,25 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
     return knowledgeGaps(app, { from: f.start, to: f.end, spaceId: f.space });
   });
   server.get("/api/insights/records", async (req) => {
-    const { insightRecords, insightFilters } = await import("./insights.ts");
+    const { insightRecords, insightFilters, readAhead } = await import("./insights.ts");
     const o = q(insightFilters.extend({ metric: z.string().max(800), offset: z.coerce.number().int().min(0).default(0) }), req.query);
+    await readAhead(app, who(req), o, [o.metric.split(":")[0]]);
     return insightRecords(app, who(req), o, o.metric, o.offset, sectionParams(req.query));
   });
   // One number taken apart for the data page's drawer: by day, by scene / agent / space / model / who / where, and its records.
   server.get("/api/insights/breakdown", async (req) => {
-    const { insightBreakdown, insightFilters } = await import("./insights.ts");
+    const { insightBreakdown, insightFilters, readAhead } = await import("./insights.ts");
     const o = q(insightFilters.extend({
       metric: z.string().max(800), offset: z.coerce.number().int().min(0).default(0), q: z.string().max(200).optional(),
       pick: z.union([z.string().max(400), z.array(z.string().max(400)).max(7)]).optional(),
     }), req.query);
+    await readAhead(app, who(req), o, [o.metric.split(":")[0]]);
     return insightBreakdown(app, who(req), o, o.metric, { picks: o.pick === undefined ? [] : [o.pick].flat(), q: o.q, offset: o.offset, params: sectionParams(req.query) });
   });
   server.get("/api/insights/export", async (req, reply) => {
-    const { exportInsights, insightFilters } = await import("./insights.ts");
+    const { exportInsights, insightFilters, readAhead } = await import("./insights.ts");
     const o = q(insightFilters.extend({ format: z.enum(["md", "csv"]).default("md") }), req.query);
+    await readAhead(app, who(req), o);
     return reply.header("content-disposition", `attachment; filename="insights.${o.format}"`).type(o.format === "csv" ? "text/csv; charset=utf-8" : "text/markdown; charset=utf-8").send(exportInsights(app, who(req), o, o.format));
   });
 }

@@ -6,10 +6,9 @@ import { ownFolderNote } from "../../../context/memory/folders.ts";
 import { all } from "../../../core/db.ts";
 import { personalSpaceId } from "../../../core/users.ts";
 import { now } from "../../../core/util.ts";
-import { idleMemories } from "./idle-memories.ts";
 import { DEFAULT_SPEC_TOOLS, type AgentSpec } from "../prompt/specs.ts";
 import { expandTools } from "../../../agents/tool-help.ts";
-import { askVectorMatches, memoryScore } from "../../../context/search/asks/ask-vectors.ts";
+import { askVectorMatches, idleMemoriesAside, memoryScore } from "../../../context/search/asks/ask-vectors.ts";
 import { embeddingSpaces, embedQuery } from "../../../context/search/vectors/embeddings.ts";
 import { asOfContent, memoryWhere, type RunView } from "../../../loops/improve/replay-view.ts";
 import { citeText } from "../../../context/sources/links/cite-anchors.ts";
@@ -108,6 +107,9 @@ export function standingLessons(app: App, spaceId: string, userId: string, own: 
   return lessonSet(app, [...prefs, ...shown], own, exp.length - shown.length, canRecall, userId);
 }
 
+/** How long a run being prepared waits for the idle memories. */
+const IDLE_WAIT_MS = 10_000;
+
 /**
  * For a task: the profile's or role's own preferences, its own experience (whole while small, else
  * the closest to the task), and of the shared lessons only the closest to the task (cosine on memory
@@ -130,7 +132,11 @@ async function taskLessons(app: App, spaceId: string, userId: string, own: strin
   }) : [];
   const questionScores = new Map(asked.map(h => [h.id, h.score]));
   const floor = app.config.memory.lessonFloor;
-  const idle = new Set(idleMemories(app.db, rows, view?.asOf ?? now()).map(r => r.id));
+  // The run is waiting: without an answer in time nothing is left out as idle.
+  const idle = new Set((await idleMemoriesAside(app, rows, view?.asOf ?? now(), IDLE_WAIT_MS).catch((e) => {
+    console.warn("[omem] 挑经验时没查到哪些一直没用上，这次不按它筛：", (e as Error).message);
+    return [];
+  })).map(r => r.id));
   const eligible = (r: Lesson) => !idle.has(r.id);
   /** `whole`: a list this short is told whole (a profile's own experience while it is small). */
   const closest = (list: Lesson[], n: number, whole: number) => {

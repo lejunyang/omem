@@ -1,4 +1,7 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { adoptPending } from "../../../src/context/sources/intake/archive.ts";
+import * as db from "../../../src/core/db.ts";
+import { createSpace } from "../../../src/core/spaces.ts";
 import { testApp } from "../../helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 
@@ -54,4 +57,21 @@ it("finds a source by its address alone through an index", () => {
       if (detail !== null) expect(detail).not.toMatch(/SCAN sources\b/);
     }
   } finally { app.db.close(); }
+});
+
+it("finds the material waiting to be filed from the routes that wait, not from every source", () => {
+  const app = testApp();
+  // Somewhere to file it to: without another space nothing is looked for.
+  createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+  const all = vi.spyOn(db, "all");
+  try {
+    adoptPending(app, 0);
+    const [, sql, ...params] = all.mock.calls.find(([, sql]) => sql.includes("source_routes r"))!;
+    const plan = sqlitePlan(app.db, sql, ...params);
+    // PostgreSQL picks the order from its own statistics.
+    if (!plan) return;
+    expect(plan[0]).toMatch(/^SCAN r\b|^SEARCH r\b/);
+    expect(plan.join("\n")).toMatch(/SEARCH s USING INDEX sqlite_autoindex_sources_\d \(id=\?\)/);
+    expect(plan.join("\n")).not.toMatch(/SCAN s\b/);
+  } finally { all.mockRestore(); app.db.close(); }
 });
