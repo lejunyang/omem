@@ -131,19 +131,24 @@ it("对话前找相关的东西：只授权了部分空间的插件只拿到这�
   const thread = createThread(app, { spaceId: "personal", channel: "web", title: "项目 A 上线", userId: "owner" });
   addMessage(app, thread.id, "user", "谁在管发布");
   addMessage(app, thread.id, "assistant", "小王在管");
-  addMessage(app, thread.id, "user", "现在什么情况");
   const prep = { tools: new Set(["read_source", "read_page"]), recall: { sourceSpace: "personal", spaces: null, agent: null, own: "assistant", userId: "owner" }, profile: { id: "p" }, contextBase: { readable: null }, lessonIds: [] } as unknown as PreparedRun;
-  const asked = async (spaces: { id: string; name: string }[]) => {
+  const asked = async (spaces: { id: string; name: string }[], said: string) => {
+    const message = addMessage(app, thread.id, "user", said);
     undo.splice(0).reverse().forEach(stop => stop());
     registerProcessHooks(manifestSchema.parse({ id: "vector", name: "向量", spaces, permissions: { embedder: true } }), undo).embedder({ id: "small", name: "示例", model: "first", dimensions: 2, embed });
     resetEmbedder();
     embed.mockClear();
-    const run = createRun(app, { kind: "ask", title: "问发布", spaceId: "personal", userId: "owner" });
-    await recallForTurn(app, run.id, thread.id, prep, { said: "现在什么情况", continuing: false, thread, messages: threadMessages(app, thread.id, { limit: 1 }), context: { conversationId: thread.id, candidates: [] } });
+    const turn = createRun(app, { kind: "ask", title: "问发布", spaceId: "personal", userId: "owner" });
+    await recallForTurn(app, turn.id, thread.id, prep, { said, continuing: false, thread, messages: threadMessages(app, thread.id, { limit: 1 }), context: { conversationId: thread.id, candidates: [] } });
+    run(app.db, "delete from messages where id = ?", message);
     return embed.mock.calls.flatMap(([texts]) => texts);
   };
-  expect(await asked([{ id: "personal", name: "个人" }])).toEqual(["现在什么情况"]);
-  expect(await asked([])).toEqual(["现在什么情况\n项目 A 上线\n谁在管发布\n小王在管"]);
+  const some = [{ id: "personal", name: "个人" }];
+  expect(await asked(some, "发布到哪一步了")).toEqual(["发布到哪一步了"]);
+  expect(await asked([], "发布到哪一步了")).toEqual(["发布到哪一步了\n项目 A 上线\n谁在管发布\n小王在管"]);
+  // Nothing in it to look up: what stands around it is, but not where that may not go.
+  expect(await asked(some, "现在什么情况")).toEqual([]);
+  expect(await asked([], "现在什么情况")).toEqual(["项目 A 上线\n谁在管发布\n小王在管"]);
 });
 
 function watchSearchFixture() {

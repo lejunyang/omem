@@ -216,6 +216,21 @@ it("交给助手：发起人、受益人、身份、付费人、空间和能读�
   expect(firings("lin")[0].results[0]).toMatchObject({ ok: false, detail: expect.stringContaining("上限") });
 });
 
+it("只喊一声时按前面说的去找，他进群以前的话不算，任务里也没有", async () => {
+  const { app, said, rule, tell, queued } = setup();
+  await rule("lin", { conditions: { field: "message.text", op: "contains", value: "看一下" }, actions: [{ type: "agent" }] });
+  const e = said("看一下", { message: { topicId: "omt_1" } }), came = Date.parse(e.at) - 60_000;
+  const before = (id: string, text: string, ms: number) => run(app.db, "insert into lark_messages(message_id, chat_id, thread_id, sender_name, content, create_ms) values(?,?,'omt_1','小王',?,?)", id, GROUP, text, ms);
+  before("om_old", "退款口令是三七二十一", came - 1000);
+  before("om_new", "退款按哪天的汇率算", came + 1000);
+  before(e.message!.id, "看一下", Date.parse(e.at));
+  join(app, GROUP, "lin", came);
+  await tell(e);
+  const [job] = queued();
+  expect(job.input.triggers).toEqual([expect.objectContaining({ problem: "退款按哪天的汇率算" })]);
+  expect(JSON.stringify(job.input)).not.toContain("三七二十一");
+});
+
 it("选了能写的空间就在那儿做；不能写了就停下并写明原因", async () => {
   const { app, said, rule, queued, tell, firings } = setup();
   await expect(rule("lin", { actions: [{ type: "agent", space: "secret" }] })).rejects.toThrow("没有这个空间");

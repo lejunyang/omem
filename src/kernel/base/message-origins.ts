@@ -34,6 +34,18 @@ export const heldMessage = (m: string) => `(${m}.content <> '${ERASED}' and (
   or exists (select 1 from sources hs where hs.id = ${m}.source_id and hs.deleted_at is null)
   or (${m}.source_id is null and not exists (select 1 from lark_message_lines hl where hl.message_id = ${m}.message_id))))`;
 
+export type HeldMessage = { sender_kind: string; msg_type: string; content: string; create_ms: number };
+/** The chat's own record before one message: of its topic, or of the chat when it stands in none. Null when it is not on record. */
+export function heldBefore(app: Pick<App, "db">, messageId: string) {
+  const at = one<{ chat_id: string; thread_id: string | null; create_ms: number }>(app.db, "select chat_id, thread_id, create_ms from lark_messages where message_id = ?", messageId);
+  return at && {
+    chatId: at.chat_id, inTopic: !!at.thread_id,
+    read: (order: "asc" | "desc", limit: number) => all<HeldMessage>(app.db,
+      `select sender_kind, msg_type, content, create_ms from lark_messages where chat_id = ?${at.thread_id ? " and thread_id = ?" : ""} and create_ms < ? and message_id <> ? and ${heldMessage("lark_messages")} order by create_ms ${order} limit ?`,
+      ...(at.thread_id ? [at.chat_id, at.thread_id] : [at.chat_id]), at.create_ms, messageId, limit),
+  };
+}
+
 /**
  * After another device's rows came in (peers/pull.ts): messages of a chat not to be collected here, or blocked one by
  * one (identity/capture/blocks.ts), are not taken from them, unless a copy that stands here has them.

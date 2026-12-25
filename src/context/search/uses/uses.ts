@@ -9,8 +9,10 @@ import { pack, storedScore } from "../vectors/vector-codec.ts";
  * What earlier questions came to rest on (docs/v2/context/recall.md): the words a turn searched with, and
  * the materials its answer cited or opened on the way. The next question put alike is told of them first,
  * whoever asked then; who may read each of them is settled for the person asking now, like any search result.
+ * `origin`: the group, the rule or the item of a flow it came from (kernel/agent/session/about.ts), whose next one
+ * opens with what its earlier ones used (opening/opening.ts).
  */
-export type SearchUse = { runId: string; userId: string; conversationId: string | null; texts: readonly string[]; cited: readonly string[]; opened: readonly string[] };
+export type SearchUse = { runId: string; userId: string; conversationId: string | null; origin?: string | null; texts: readonly string[]; cited: readonly string[]; opened: readonly string[] };
 
 /** Past questions looked at, how near the furthest may be and the nearest must be, and what one opened material counts next to a cited one. */
 const NEIGHBOURS = 16;
@@ -27,8 +29,8 @@ export function recordUses(app: App, use: SearchUse) {
   if (!cited.length && !opened.length) return;
   const at = now(), had = new Set(all<{ text: string }>(app.db, "select text from search_uses where run_id = ?", use.runId).map((r) => r.text));
   for (const text of new Set(use.texts.map((t) => t.trim().slice(0, 500)).filter(Boolean)))
-    if (!had.has(text)) run(app.db, "insert into search_uses(run_id, user_id, conversation_id, at, text, cited, opened) values(?,?,?,?,?,?,?)",
-      use.runId, use.userId, use.conversationId, at, text, JSON.stringify(cited), JSON.stringify(opened));
+    if (!had.has(text)) run(app.db, "insert into search_uses(run_id, user_id, conversation_id, origin, at, text, cited, opened) values(?,?,?,?,?,?,?,?)",
+      use.runId, use.userId, use.conversationId, use.origin ?? null, at, text, JSON.stringify(cited), JSON.stringify(opened));
 }
 
 /** The next `limit` texts without a vector (embeddings.ts `embedPendingUses`). A provider kept to some spaces gets none: a question may be about any. */
@@ -44,22 +46,22 @@ export async function embedUses(app: App, spaces: readonly string[] | undefined,
 
 export const anyUses = (app: App) => !!one(app.db, "select 1 from search_uses where embedding is not null limit 1");
 
-export type UseOptions = { limit: number; at: string; spaces?: readonly string[]; /** This conversation's own turns are left out: what they used is in it already. */ conversationId?: string | null };
+export type UseOptions = { limit: number; at: string; spaces?: readonly string[]; /** This conversation's own turns are left out: what they used is in it already. */ conversationId?: string | null; /** Only what came from this place, this near at least. */ from?: { origin: string; near: number } };
 /** A material used before, by the passage of it nearest the question now. */
 export type UseHit = { sourceId: string; chunkId: number; score: number };
 
 /** In the read process. */
 export function scanUses(db: Db, q: Float32Array, opts: UseOptions): UseHit[] {
   if (opts.spaces?.length === 0) return [];
-  const near: { id: number; run: string; score: number }[] = [];
+  const near: { id: number; run: string; score: number }[] = [], { from } = opts;
   for (const r of iterate<{ id: number; run_id: string; embedding: Uint8Array }>(db,
-    "select id, run_id, embedding from search_uses where embedding is not null and at < ? and conversation_id is not ?", opts.at, opts.conversationId ?? "")) {
+    `select id, run_id, embedding from search_uses where ${from ? "origin = ? and " : ""}embedding is not null and at < ? and conversation_id is not ?`, ...(from ? [from.origin] : []), opts.at, opts.conversationId ?? "")) {
     const score = storedScore(q, r.embedding);
-    if (score >= NEAR) near.push({ id: r.id, run: r.run_id, score });
+    if (score >= (from?.near ?? NEAR)) near.push({ id: r.id, run: r.run_id, score });
   }
   near.sort((a, b) => b.score - a.score);
   // Nothing much like it was asked before: what the less alike ones used would be a guess.
-  if (!near.length || near[0].score < NEAREST) return [];
+  if (!near.length || (!from && near[0].score < NEAREST)) return [];
   // A turn counts once, by the search of it nearest the question.
   const turns = new Map<string, (typeof near)[number]>();
   for (const n of near) {
@@ -72,7 +74,7 @@ export function scanUses(db: Db, q: Float32Array, opts: UseOptions): UseHit[] {
   for (const t of turns.values()) {
     const u = used.get(t.id)!;
     const age = (Date.parse(opts.at) - Date.parse(u.at)) / 86400_000;
-    const w = (t.score - 0.3) ** 4 * 0.5 ** (age / HALF_LIFE_DAYS);
+    const w = Math.max(0.05, t.score - 0.3) ** 4 * 0.5 ** (age / HALF_LIFE_DAYS);
     const cited = json<string[]>(u.cited, []);
     for (const id of cited) weights.set(id, (weights.get(id) ?? 0) + w);
     for (const id of json<string[]>(u.opened, [])) if (!cited.includes(id)) weights.set(id, (weights.get(id) ?? 0) + w * OPENED);
