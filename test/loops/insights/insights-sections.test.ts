@@ -28,7 +28,8 @@ vi.mock("../../../src/kernel/agent/ai/ai-keys.ts", async (original) => {
 
 const apps: ReturnType<typeof testApp>[] = [];
 afterEach(async () => {
-  for (const a of apps.splice(0)) { a.db.close(); rmSync(a.home, { recursive: true, force: true }); }
+  // The knowledge section asks a read process; Windows lets go of its file a moment after it is stopped.
+  for (const a of apps.splice(0)) { a.db.close(); rmSync(a.home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
   setModulesForTests(); syncModules({});
   await new Promise<void>(r => setImmediate(r));
 });

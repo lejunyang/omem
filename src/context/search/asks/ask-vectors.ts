@@ -1,8 +1,8 @@
 import type { SQLInputValue } from "node:sqlite";
 import type { App } from "../../../core/app.ts";
 import { all, type Db, iterate } from "../../../core/db.ts";
-import { idleMemories } from "../../../kernel/agent/run/idle-memories.ts";
-import { readProcess, type ReadJob } from "../read-process.ts";
+import { idleMemories, idleParams, IDLE_SQL, type IdleMemory } from "../../../kernel/agent/run/idle-memories.ts";
+import { backgroundRows, readProcess, type ReadJob } from "../read-process.ts";
 import { classExclusion, type ClassRule } from "../../../kernel/modules/context-classes.ts";
 
 export type AskVectorHit = { type: "page" | "memory"; id: string; score: number; matchedAsk?: string };
@@ -103,4 +103,13 @@ export function scanMemoryVectors(db: Db, job: Extract<ReadJob, { op: "memory-ve
     hits.push(...candidates.filter(r => !idle.has(r.id)));
   }
   return hits.slice(0, limit);
+}
+
+/**
+ * idleMemories off the main thread: it reads every recall of ninety days for each candidate, and held the
+ * service for minutes when they were not in memory.
+ */
+export async function idleMemoriesAside(app: App, candidates: { id: string }[] | null, asOf: string, budgetMs?: number): Promise<IdleMemory[]> {
+  if (candidates && !candidates.length) return [];
+  return backgroundRows<IdleMemory>(app, "idle-memories", IDLE_SQL, idleParams(candidates, asOf), budgetMs);
 }

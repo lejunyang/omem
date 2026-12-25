@@ -1,11 +1,4 @@
-import { openSqliteFile, sqliteExec, sqliteOne, all, type Db } from "../../core/db.ts";
-
-/** File inspection uses a separate read-only connection, with no migrations. */
-export function sqliteReadOnlyQuery(path: string, sql: string) {
-  const db = openSqliteFile(path, { readOnly: true });
-  try { return all(db, sql).slice(0, 500); }
-  finally { db.close(); }
-}
+import { openSqliteFile, sqliteExec, sqliteOne, type Db } from "../../core/db.ts";
 
 /** `pragma user_version` of a database file, without opening it for writing or migrating it. */
 export function sqliteFileVersion(path: string): number {

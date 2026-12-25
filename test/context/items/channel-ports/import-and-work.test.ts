@@ -146,7 +146,7 @@ it("关闭飞书后，匹配该地址的插件解析器仍能导入文档", asyn
   }
 });
 
-it("近况的文档链接和人物卡正文等同原解析，关模块后正文为空", () => {
+it("近况的文档链接和人物卡正文等同原解析，关模块后正文为空", async () => {
   const app = setup();
   const docUrl = doc("Plan");
   const source = upsertSource(app, { spaceId: "personal", kind: "doc", uri: docUrl, title: "项目 A 计划", text: "示例计划" });
@@ -167,10 +167,10 @@ it("近况的文档链接和人物卡正文等同原解析，关模块后正文�
   });
 
   expect(workFacts(app, { since }).docs).toEqual([{ id: source.id, title: "项目 A 计划", space: "personal", how: "发过链接", at: rows[0].at }]);
-  expect(peopleDue(app, { since, limit: 2 })[0].lines).toEqual(lines(messageText));
+  expect((await peopleDue(app, { since, limit: 2 }))[0].lines).toEqual(lines(messageText));
 
   app.config.modules.disabled = ["lark"];
   syncModules(app.config);
   expect(workFacts(app, { since }).docs).toEqual([]);
-  expect(peopleDue(app, { since, limit: 2 })[0].lines).toEqual(lines(() => ""));
+  expect((await peopleDue(app, { since, limit: 2 }))[0].lines).toEqual(lines(() => ""));
 });

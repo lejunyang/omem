@@ -14,6 +14,7 @@ import { GROUPS, META, paramsOf, section } from "./meta.ts";
 import { aiOf, context, dayAdd, filterChoices, localDay, metric, normalizeFilters, ORIGIN_LABELS, originOf, refs, runsById, RUN_STATUS, UNKNOWN, type Ctx, type Names } from "./counting.ts";
 import { coverageSection, othersSection, qualitySection, shieldSection, usageSection } from "./sections.ts";
 import { costSection, deliverySection, distillSection, flowsSection, knowledgeSection, sendsSection, studySection } from "./sections-work.ts";
+import { clearIdleReport, loadIdleReport } from "./idle-report.ts";
 import { noticesSection } from "./notices.ts";
 import { tokensSection } from "./tokens.ts";
 import { hasYield, yieldSection } from "./yield.ts";
@@ -60,7 +61,7 @@ function sectionIndex(list: InsightEntry<Ctx>[], owner: boolean): SectionInfo[] 
  */
 type Entry = { at: number; input: Filters; f: Normal; c: Ctx; prev?: Ctx | null; built: Map<string, Section>; options?: ReportOptions; full?: Report; runs?: Map<string, RunRow> };
 const cache = new WeakMap<App, Map<string, Entry>>();
-export function clearInsightsCache(app: App) { cache.delete(app); }
+export function clearInsightsCache(app: App) { cache.delete(app); clearIdleReport(app); }
 const LIFE = 180_000;
 function entryFor(app: App, viewer: string, input: Filters): Entry {
   const f = normalizeFilters(app, input);
@@ -73,6 +74,15 @@ function entryFor(app: App, viewer: string, input: Filters): Entry {
   if (entries.size >= 8) entries.delete(entries.keys().next().value!);
   entries.set(key, e);
   return e;
+}
+/**
+ * What a section needs from the whole library, read in the read process before the sections are built on the
+ * main thread. A request awaits this first; `sections`: the ones it will build, all without it.
+ */
+export async function readAhead(app: App, viewer: string, input: Filters, sections?: string[] | null) {
+  if (sections && !sections.includes("knowledge")) return;
+  const { c, built } = entryFor(app, viewer, input);
+  if (c.owner && !c.f.space && ![...built.keys()].some(k => k.startsWith("knowledge?"))) await loadIdleReport(app);
 }
 /** Whether two periods' answers were swept by the same models (or neither was swept). */
 const sameJudges = (a?: Section, b?: Section) => [...(a?.judges ?? [])].sort().join("\n") === [...(b?.judges ?? [])].sort().join("\n");
