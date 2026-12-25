@@ -1946,6 +1946,8 @@ run(app.db, "insert into ui_views(id,run_id,conversation_id,user_id,title,compon
   { type: "chart", title: "三个仓的发货与退回", kind: "hbar", unit: "单", labels: ["华东仓", "华南仓", "华北仓"], series: [{ name: "发货", values: [42, 31, 18] }, { name: "退回", values: [9, 6, 5] }, { name: "补发", values: [4, 2, 3] }] },
   { type: "chart", title: "三个渠道的退款率", kind: "line", unit: "%", labels: ["第 1 周", "第 2 周", "第 3 周", "第 4 周", "第 5 周", "第 6 周"], series: [{ name: "App", values: [3.1, 3.4, 3.2, 3.8, 4.1, 4.6] }, { name: "小程序", values: [2.2, 2.5, 2.4, 2.6, 2.3, 2.4] }, { name: "网页", values: [4.0, 3.6, 3.3, 3.1, 2.9, 2.7] }] },
   { type: "chart", title: "每周的退款方式", kind: "bar", stack: true, unit: "单", labels: ["第 1 周", "第 2 周", "第 3 周", "第 4 周"], series: [{ name: "原路退回", values: [96, 104, 112, 121] }, { name: "退到余额", values: [41, 38, 47, 52] }, { name: "人工打款", values: [9, 12, 7, 5] }] },
+  { type: "chart", title: "新退款页上线后，退款单第五天开始回落", kind: "line", unit: "单", labels: Array.from({ length: 14 }, (_, i) => `2026-11-${String(i + 1).padStart(2, "0")}`), series: [{ name: "整单退款", values: [30, 34, 29, 41, 38, 22, 19, 36, 30, 27, 25, 24, 15, 6] }, { name: "部分退款", values: [4, 5, 4, 6, 7, 5, 6, 12, 14, 17, 19, 21, 13, 5] }], phases: [{ from: "2026-11-01", to: "2026-11-06", text: "灰度" }, { from: "2026-11-07", to: "2026-11-14", text: "全量" }], marks: [{ at: "2026-11-08", text: "新退款页全量上线" }, { at: "2026-11-09", text: "公告" }, { at: "2026-11-12", series: "部分退款", text: "接近整单" }], partial: "截至 12:00" },
+  { type: "chart", title: "一半人停在“填写原因”这一步", kind: "funnel", unit: "人", labels: ["打开退款页", "选商品", "填写原因", "提交"], series: [{ name: "人", values: [1240, 1040, 520, 468] }] },
   { type: "chart", title: "退款单的构成", kind: "pie", unit: "单", labels: ["整单退款", "部分退款", "仅退运费", "其他"], series: [{ name: "退款单", values: [341, 97, 30, 14] }] },
 ]), new Date().toISOString());
 
@@ -3765,6 +3767,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.waitForTimeout(300);
   } },
   // 发出前检查: the editor after trying a text twice, the outputs in the settings, a run's two versions side by side.
+  { name: "answer-charts", path: "/agents?tab=answers&kind=charts", prepare: async (p) => { await p.locator(".places img").last().waitFor(); await p.waitForTimeout(400); } },
   { name: "answer-check", path: "/agents?tab=answers&kind=templates&id=alert", before: seedChecks, prepare: async (p) => {
     await p.getByLabel("要试的文字").fill("【排查结论】14:05 触发退款接口错误率报警，错误码 PAY_TIMEOUT，共 37 次，本轮核验均已自动重试成功，14:20 后指标回落。支付通道超时，RefundService 重试任务已补上。");
     const go = p.locator(".try .btn").first();

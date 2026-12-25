@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { answerAsk, describeAnswer, getAsk, listAsks, showSuggestions } from "../../../src/kernel/asks/asks.ts";
-import { readFileSync } from "node:fs";
 import { changeText, checkView, metricTone, metricTrend, normalizeAnswers, viewSchema, viewText, type UiField, type ViewComponent } from "../../../src/kernel/asks/ui-blocks.ts";
-import { ACCENT, cardImages, chartSpec, SEQ, SERIES } from "../../../src/adapters/channels/lark/cards/lark-ui.ts";
+import { chartSpec } from "../../../src/adapters/channels/lark/cards/card-charts.ts";
+import { cardImages } from "../../../src/adapters/channels/lark/cards/lark-ui.ts";
+import { chartTheme } from "../../../src/kernel/charts/theme.ts";
 import { buildCard } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { stageCardUi } from "../../../src/loops/flows/stages/card.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
@@ -201,7 +202,7 @@ describe("component blocks", () => {
     expect(tableEl.rows).toEqual([{ c0: "灰度", c1: 48 }, { c0: "一次上线", c1: 482 }]);
     expect(tableEl.header_style).toMatchObject({ bold: true, background_style: "grey" });
     const [bar, pie] = els.filter((e) => e.tag === "chart");
-    expect(bar.chart_spec).toMatchObject({ type: "bar", xField: ["x", "s"], yField: "v", seriesField: "s", color: SERIES });
+    expect(bar.chart_spec).toMatchObject({ type: "bar", xField: ["x", "s"], yField: "v", seriesField: "s", color: chartTheme("lark").series.slice(0, 2) });
     expect(bar.chart_spec.data.values).toContainEqual({ x: "周二", s: "本周", v: 6 });
     expect(pie.chart_spec).toMatchObject({ type: "pie", valueField: "value", categoryField: "type", data: { values: [{ type: "质量 70%", value: 7 }, { type: "其他 30%", value: 3 }] } });
     // A metric is a tile: its label and figure as their own lines on a grey surface.
@@ -213,23 +214,35 @@ describe("component blocks", () => {
     expect(JSON.stringify(els)).not.toContain("https://omem.example.test/#/ui/uv1");
   });
 
-  it("a card's chart has the web's colours and shapes: hairline grid on the value axis, thin marks, a dashed goal", () => {
-    // The card's colours are the light chart tokens of the web, in the same order.
-    const css = readFileSync(new URL("../../../web/src/styles.css", import.meta.url), "utf8");
-    const light = css.slice(css.indexOf(":root {"), css.indexOf("}", css.indexOf(":root {")));
-    expect(SERIES).toEqual(Array.from({ length: 8 }, (_, i) => light.match(new RegExp(`--chart-${i + 1}:\\s*(#[0-9a-f]{6})`))?.[1]));
-    expect(SEQ).toBe(light.match(/--chart-seq-3:\s*(#[0-9a-f]{6})/)?.[1]);
-    expect(ACCENT).toBe(light.match(/--chart-accent:\s*(#[0-9a-f]{6})/)?.[1]);
-    const spec = chartSpec({ type: "chart", title: "退款排行", kind: "hbar", labels: ["尺码", "质量"], series: [{ name: "单", values: [120, 80] }], goal: 100 }) as Record<string, any>;
-    // One series is the single blue; several take the categorical slots.
-    expect(spec).toMatchObject({ type: "bar", direction: "horizontal", barMaxWidth: 10, color: [SEQ], bar: { style: { cornerRadius: [0, 2, 2, 0] } } });
-    expect(spec.axes[0]).toMatchObject({ orient: "bottom", grid: { visible: true }, domainLine: { visible: false } });
-    expect(spec.markLine[0].line.style.lineDash).toEqual([2, 3]);
+  it("a card's chart follows the theme set for messages, or the one the chart asks for", () => {
+    const app = testApp(), theme = chartTheme("lark");
+    const chart = (more: object) => (viewCard(app, { id: "uv9", title: "退款", components: viewSchema.parse([{ type: "chart", title: "退款排行", kind: "hbar", labels: ["尺码", "质量"], series: [{ name: "单", values: [120, 80] }], goal: 100, ...more }]) }).body as { elements: Record<string, any>[] }).elements;
+    const spec = chart({}).find((e) => e.tag === "chart")!.chart_spec;
+    expect(spec).toMatchObject({ type: "bar", direction: "horizontal", barMaxWidth: 12, color: [theme.series[0]], bar: { style: { cornerRadius: [0, 3, 3, 0] } } });
+    expect(spec.markLine[0]).toMatchObject({ x: 100, line: { style: { lineDash: [6, 4] } } });
+    // The dashed line is explained beside the title, not over the bars.
+    expect(JSON.stringify(chart({}))).toContain("虚线是目标 100");
+    expect(chart({ style: "press", color: "绿" }).find((e) => e.tag === "chart")!.chart_spec).toMatchObject({ color: [chartTheme("press", "green").series[0]], bar: { style: { cornerRadius: 0 } } });
+    app.config.answers.charts = { document: "press", message: "soft", color: "teal" };
+    expect(chart({}).find((e) => e.tag === "chart")!.chart_spec.color).toEqual([chartTheme("soft", "teal").series[0]]);
     // A label without a figure is sent as null, which VChart leaves open; it is not a 0.
     const gap = viewSchema.parse([{ type: "chart", title: "每天的退款单", kind: "line", labels: ["周一", "周二"], series: [{ name: "退款", values: [30, null] }] }]);
     expect((chartSpec(gap[0] as never) as Record<string, any>).data.values).toEqual([{ x: "周一", s: "退款", v: 30 }, { x: "周二", s: "退款", v: null }]);
     const pie = chartSpec({ type: "chart", title: "原因", kind: "pie", labels: ["质量", "其他"], series: [{ name: "单", values: [7, 3] }] }) as Record<string, any>;
-    expect(pie).toMatchObject({ innerRadius: 0.64, color: SERIES });
+    expect(pie.color.slice(0, 6)).toEqual(theme.series);
+  });
+
+  it("a chart may point out events, points and phases; ones that are not on it are refused", () => {
+    const chart = (more: object) => viewSchema.parse([{ type: "chart", title: "日访问", kind: "line", labels: ["2026-03-01", "2026-03-02", "2026-03-03"], series: [{ name: "旧页面", values: [30, 41, 12] }], ...more }]);
+    const marked = chart({ marks: [{ at: "2026-03-02", text: "全量上线" }, { at: "2026-03-02", series: "旧页面", text: "最高" }], phases: [{ from: "2026-03-01", to: "2026-03-02", text: "灰度" }], partial: "截至 12:00" });
+    expect(() => checkView(marked)).not.toThrow();
+    expect(viewText(marked)).toContain("- 标注：2026-03-02 全量上线；2026-03-02 旧页面最高。2026-03-01–2026-03-02 灰度。2026-03-03 截至 12:00");
+    expect(() => checkView(chart({ marks: [{ at: "2026-03-09", text: "公告" }] }))).toThrow(/labels 里没有这一项/);
+    expect(() => checkView(chart({ marks: [{ at: "2026-03-02", series: "新页面", text: "反超" }] }))).toThrow(/没有这一组/);
+    expect(() => checkView(chart({ phases: [{ from: "2026-03-03", to: "2026-03-01", text: "灰度" }] }))).toThrow(/起止反了/);
+    expect(() => checkView(chart({ kind: "pie", marks: [{ at: "2026-03-02", text: "公告" }] }))).toThrow(/不能带 marks/);
+    expect(() => checkView(chart({ color: "彩虹" }))).toThrow(/主题色/);
+    expect(() => checkView(chart({ kind: "funnel", series: [{ name: "人", values: [30, null, 12] }] }))).toThrow(/每一步都要有数/);
   });
 
   it("a chart may emphasise one of its labels; one that is not a label is refused", async () => {
@@ -281,7 +294,7 @@ describe("component blocks", () => {
     expect(JSON.stringify(els)).toContain("口径：已支付订单");
     expect(JSON.stringify(rows[2])).toContain("<font color='red'>－</font> 回滚难");
     const [hbar, area] = els.filter((e) => e.tag === "chart").map((e) => e.chart_spec);
-    expect(hbar).toMatchObject({ type: "bar", direction: "horizontal", xField: "v", yField: "x", bar: { style: { cornerRadius: [0, 2, 2, 0] } } });
+    expect(hbar).toMatchObject({ type: "bar", direction: "horizontal", xField: "v", yField: "x", bar: { style: { cornerRadius: [0, 3, 3, 0] } } });
     expect(hbar.markLine[0]).toMatchObject({ x: 100 });
     expect(area).toMatchObject({ type: "area", stack: true, seriesField: "s" });
   });
