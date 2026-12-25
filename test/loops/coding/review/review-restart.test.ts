@@ -55,13 +55,14 @@ it.each(["plan", "checks", "summary", "summary-submitted"])("resumes after %s wi
   const spy = vi.spyOn(runner, "runRole").mockImplementation(async (a, input) => {
     called.push(input.hostSlot ?? input.role);
     if (input.role === "review-lead") { if (phase !== "summary-submitted") setRunOutput(a, r.id, { reviewLeadDraft: { round: 1, verdict: "approve", summary: "通过", rulings: [] } }); }
-    else recordReview(a, { codeRunId: r.id, round: 1, check: input.role, verdict: "approved", summary: "通过", findings: [] });
+    else for (const check of input.checks ?? [input.role]) recordReview(a, { codeRunId: r.id, round: 1, check, verdict: "approved", summary: "通过", findings: [] });
     return { text: "结论：通过", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
   });
   const statuses: string[] = [];
   try {
     await taskReview(next, r.id, { runId: r.id, signal: new AbortController().signal, event: (_type, data) => { statuses.push(String((data as { text?: string }).text ?? "")); } });
-    expect(called).toEqual([...(phase === "plan" ? names : phase === "checks" ? names.slice(2) : []), "review-summary"]);
+    // The checks share one session, led by the first; what was handed in before the restart is not asked for again.
+    expect(called).toEqual([...(phase === "plan" ? names.slice(0, 1) : phase === "checks" ? names.slice(2) : []), "review-summary"]);
     expect(statuses).toContain("沿用这一检查点的评审计划");
     if (before) expect(reviewFor(next, r.id, 1, "reviewer")?.id).toBe(before);
     if (phase === "summary-submitted") expect((getRun(next, r.id).output.reviewLead as { summary: string }).summary).toContain("之前提交的汇总");

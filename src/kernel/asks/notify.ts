@@ -146,6 +146,10 @@ export type Notification = {
   since?: string;
   /** A reply to the person who looked for the owner, drafted by the handling (mentions/mentions.ts): the channel puts it on this notification's own card for the owner to send or drop. */
   replyDraft?: string;
+  /** What the button to `link` says, when the channel's own wording would not tell where it goes. */
+  linkText?: string;
+  /** A button that gets this person a fresh official login link for the credential, onto this very card (agent/credentials). */
+  loginKind?: string;
   /** Screenshots a run handed in (agents/artifacts.ts ids): shown on the card under the text. */
   images?: string[];
   /** What it asks of the owner (NotifyNeed); none on notifications from before, and from callers that tell the owner the old way. */
@@ -210,6 +214,8 @@ export function notify(
     graceDone?: boolean;
     reportTool?: string;
     replyDraft?: string;
+    linkText?: string;
+    loginKind?: string;
     images?: string[];
     view?: "flow" | "long-task";
     /** The `later` notifications this one stands for (releaseLater). */
@@ -300,6 +306,8 @@ export function notify(
     // About items but no one item of theirs (a shared line's changes for its people, items/shared-lines.ts): the kind alone, which core/item-push.ts reads.
     ...(input.entityId ? { entity: input.entity ?? "item", entityId: input.entityId } : input.entity ? { entity: input.entity } : {}),
     ...(input.replyDraft ? { replyDraft: input.replyDraft } : {}),
+    ...(input.linkText ? { linkText: input.linkText } : {}),
+    ...(input.loginKind ? { loginKind: input.loginKind } : {}),
     ...(input.images?.length ? { images: input.images } : {}),
     ...(input.view ? { view: input.view } : {}),
     ...(input.bundle?.length ? { bundle: input.bundle } : {}),
@@ -319,7 +327,7 @@ export function notify(
   if (!muted && !later && push && n.urgency !== "silent" && (!replaced || noCard)) n.daily = !countsDaily(n, input.waited) ? "free" : dailyFull(app, userId) ? "over" : "direct";
   const held = !muted && (later || n.daily === "over");
   if (held) n.held = true;
-  run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, personal: n.personal, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), daily: n.daily, bundle: n.bundle, cause: n.cause, times: n.times, since: n.since, need: n.need, ask: n.ask, did: n.did, options: n.options }));
+  run(app.db, "insert into notifications(id,at,title,body,link,user_id,context) values(?,?,?,?,?,?,?)", n.id, n.at, n.title, n.body, n.link, n.userId, JSON.stringify({ dedupKey: n.dedupKey, askId: n.askId, entity: n.entity, entityId: n.entityId, sourceRefs: n.sourceRefs, eventId: n.eventId, runId: n.runId, agentInitiated: n.agentInitiated, personal: n.personal, reportTool: n.reportTool, urgency: n.urgency, scheduled: n.scheduled, plain: n.plain, digest: n.digest, replaces: n.replaces, tone: n.tone, replyDraft: n.replyDraft, linkText: n.linkText, loginKind: n.loginKind, images: n.images, view: n.view, ...(held ? { held: 1 } : {}), daily: n.daily, bundle: n.bundle, cause: n.cause, times: n.times, since: n.since, need: n.need, ask: n.ask, did: n.did, options: n.options }));
   // The earlier one is now history: read, and no longer waiting for the morning.
   if (replaced) run(app.db, "update notifications set read_at = coalesce(read_at, ?), context = json_remove(json_set(coalesce(context, '{}'), '$.replacedBy', ?), '$.deferred') where id = ?", n.at, n.id, replaced.id);
   // Only for the owner to know: it is on the item's timeline too, where they look when they want it —

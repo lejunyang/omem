@@ -132,6 +132,7 @@ export function registerReviewPlanTools() {
       checks: z.array(z.object({
         name: z.string().min(1).describe("评审项名，照任务里“可用的评审项”抄"),
         focus: z.string().min(1).max(1500).describe("这次请它重点看什么：哪些文件、哪类问题"),
+        session: z.number().int().min(1).max(3).optional().describe("放在第几个评审会话里看，不填是 1：内置评审项都由一个会话一起看。改动很大或风险高、一个会话看不细时，把一部分放到 2（最多 3），由另一个会话同时看"),
       })).min(1).max(12),
       skipped: z.array(z.object({ name: z.string(), reason: z.string().min(1).max(500) })).max(12).optional(),
       second_look: z.array(z.object({

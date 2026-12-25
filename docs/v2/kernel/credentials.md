@@ -30,7 +30,7 @@ omem 给一个团队用以后，Agent 跑的命令行工具（公司内部的命
 
 **本人的登录兜底**（`credentials.ownerFallback`，默认关，只在 `auto` 档生效）：
 
-- **成员缺登录**：给成员发登录链接。本人已开放可用登录时，仍可直接用本人的登录跑只读命令。能判断资源和拒绝结局的命令由宿主代跑；本人的登录也查不到时，继续试下一位，再给申请链接。
+- **成员缺登录**：给成员发登录链接。本人的登录已经查到时，一周发一张带“获取登录链接”按钮的卡，不提前去要链接。本人已开放可用登录时，仍可直接用本人的登录跑只读命令。能判断资源和拒绝结局的命令由宿主代跑；本人的登录也查不到时，继续试下一位，再给申请链接。
 - **失败原因认不出**：成员自己的只读命令非零退出，插件和已有例子都没认出原因时，用本人开放的可用登录原样重跑一次。用法错误直接交回；同一次运行、同一组参数只试一次，最多试五条不同命令。本人成功就交回本次结果并说明用了谁的登录，再检查成员登录并记证据；本人也失败则保留成员原来的结果。
 - **成员没权限**：调用判为只读、能定位资源且插件提供 `precheck` 时，走逐命令借用。本人开放的可用登录优先，仍须通过预检，查不到就试下一位。其他由原有兜底处理。
 - **成员借用本人的 AI 登录**：每天提醒成员一次登录自己的 AI 后端。后端由插件的凭据供给时，直接发起这份凭据的登录；否则指到 **账号 → 我的 AI 账号**。每次换用本人的命令登录，都写运行事件和 `credentials.command` 审计。
@@ -74,7 +74,7 @@ api.credential({
   name: "公司账号",
   describe: "一次授权，供给 acme 命令行和 ×× 后端",
   required: true,                   // 接入清单里标成必做
-  login(ctx, show): Promise<{ user: string; expiresAt?: number }>,   // show({ url, code?, text?, input? })：给这个人看的授权链接；带 input 时在账号页问他，返回他填的或选的
+  login(ctx, show): Promise<{ user: string; expiresAt?: number }>,   // show({ url, code?, text?, input?, expiresInSec? })：给这个人看的授权链接；带 input 时在账号页问他，返回他填的或选的
   ownerLogin?(ctx, show): Promise<{ user: string; expiresAt?: number }>,  // 本人在这台机器上的登录，走工具自己的官方流程（ctx.home 是本机 HOME，不能写 secret）；没有它时本人只能在本机登录
   refresh?(ctx): Promise<{ expiresAt?: number } | null>,              // null：确认需要重新登录；临时故障抛异常，宿主自动重试
   check?(ctx): Promise<{ state: "ok" | "expired" | "missing"; user?: string; expiresAt?: number | null }>,  // 只读；expiresAt 不写时沿用已知的，null 清掉
@@ -110,7 +110,7 @@ api.credential({
 });
 ```
 
-- `show(step)` 的一步（`CredentialStep`）：`url`、`code` 照旧；`text` 是要原样复制的内容（公钥、命令，最多 4000 字，不能放秘密，看页面的人都看得到）；`input`（`CredentialPrompt`：`label`、`hint`、`placeholder`、`secret`、1–8 个 `choices`）让这个人在账号页填一行或选一项，这时 `show` 返回 `Promise<string>`。
+- `show(step)` 的一步（`CredentialStep`）：`url`、`code` 照旧；`expiresInSec` 是官方链接能用多少秒，卡片照它写几分钟内有效，不写按 11 分钟；`text` 是要原样复制的内容（公钥、命令，最多 4000 字，不能放秘密，看页面的人都看得到）；`input`（`CredentialPrompt`：`label`、`hint`、`placeholder`、`secret`、1–8 个 `choices`）让这个人在账号页填一行或选一项，这时 `show` 返回 `Promise<string>`。
   - **只到插件**：答案只交给插件这次登录的 `show` 的返回值，不写数据库、日志、审计、运行事件、`asks` 和飞书。
   - **谁能答**：只有这个人自己的网页会话能答（`POST /api/credentials/:kind/login/input`，`{ id, value }`；`auth.via` 是 `session` 或 `local`，API 令牌一律 403）。别人的会话、错的 `id`、答过的问题都是 409。
   - **只收一次**：每个问题只收一次；选项题只认给出的值；答案限一行、8192 字以内。
@@ -121,6 +121,9 @@ api.credential({
 - 清单声明 `permissions.credential: true`，本人信任插件并选“在 omem 里运行”才生效。声明里的 `install`、`state`、`loginEnv`、匹配规则都进信任指纹。
 - 命令也可用 `memberCommandEnv(ctx, argv)` 在启动前从当前持有人的密钥库读取短期访问令牌。只接收 `loginEnv` 已声明的键；回调只在成员持有仍有效时调用，超过 3 秒或返回无效就不启动。命令在执行器私有目录运行，值只传子进程，不传模型，不写审计；机器本人的登录不走回调。插件应只给核对过的命令参数供给凭据。
 - 已有的 `api.agentLogin` 继续可用；新的插件用 `api.credential`，一种凭据供给多个对象。
+- **先续签，再请人登录**（`renewOrLogin`）：运行要用一份能自动续签的登录时先续一次。续签暂时失败、过期不到 15 分钟的，说明正在续、不发登录卡；被拒绝或失败更久才发起登录。
+- **没完成的重新登录不影响原来那份**：到时间没人点、取消或中途失败时，原来还能用或能续签的登录照用、照续。一个人的登录在等他确认时，别人的续签不排在后面。
+- **登录卡**：官方链接过期或登录没完成，同一张卡片改成“获取登录链接”按钮，点了才去要新链接，仍显示在这张卡上（`src/adapters/channels/lark/bot/actions/kernel.ts`），只有这张卡的收件人能点。
 - 宿主按 `expiresAt` 在到期前续签（沿用现有的十分钟提前量），续签后调 `provide`；每天对每份持有调一次 `check`。
 - 后台发的到期提醒（每天的检查、续签之后、登录完成时的“三天内到期 / 登录过期了 / 授权或检查失败”）只发给近两周用过这份登录的成员：有命令用它成功跑过（`last_used_at`），或这期间登录过（`notified.login` 记登录那天）。两周没用的成员登录只在检查里更新状态，不发私聊；哪次运行真要用它，那次运行当场发起登录或提醒（`inviteCredential`、命令报过期时的 `expireCommandCredential`）。本人的本机登录照常提醒。
 
@@ -143,6 +146,34 @@ api.credential({
 5. **看结局**：交给插件的 `outcome`。说过期的先用 `check` 核实。这里不替他发起登录，也不发提醒，只在他点推送的地方写明原因。
 
 操作规则照常判定，拒绝的不执行。推送用的是空的裸仓库，原仓库的 `pre-push` 钩子不跑，Git LFS 的文件也不会跟着上传。
+
+### 成员的助手拉代码时借主人的 Git
+
+成员没有可用的 Git 登录时，他的助手在沙箱里敲 `git clone`、`fetch`、`pull`、`ls-remote`，由宿主用主人的 SSH 密钥接通（`src/kernel/agent/git/owner-git.ts`，开关 `credentials.ownerGit`，默认开）。条件和[推送用谁的 Git](multi-user.md#推送用谁的-git) 里借主人的一样。
+
+- **密钥不进沙箱**：`git` 仍在成员自己的执行器里跑，看不到主人的 HOME。它连 SSH 时改用挂进去的小程序（`git-ssh-client.ts`），经只给这一条命令开的套接字把请求交给宿主，宿主自己起 `ssh`，再把数据转回去。
+- **只借插件声明的主机**：Git 声明里写了 `hosts` 的才借。别的主机照旧用沙箱自己的 `ssh`，也就是没有登录。
+- **只读**：宿主只认 `git-upload-pack` 和 `git-upload-archive`，路径和主机都校验过才执行。推送回一句说明，请他用编码交办，或者登录自己的 Git。
+- **HTTPS 地址**：主人的 `.gitconfig` 把这个主机改写到 SSH 时，成员的也按同样的规则改写；没有改写就不借。
+- **借用主人 AI 登录的运行也一样**：命令先看他自己的登录，没有就按上面的办法拉取，不会因为“没登录”停下。
+- **留痕**：每次写 `credentials.git` 审计（谁、哪个仓库、`holder` 是主人），同一次运行里每个仓库写一条运行事件。
+
+成员的运行里，提交的作者和提交者固定是他：宿主给运行设 `GIT_AUTHOR_*`、`GIT_COMMITTER_*`，名字和邮箱的取法和交办一样。取不到邮箱时不设。
+
+## 命令在哪
+
+执行器在一个空的根目录里只挂用得到的东西，所以要先知道命令的真实文件和它依赖的安装目录（`src/kernel/agent/commands/program-path.ts`）。按服务的 PATH 从前往后找，不认具体的包管理器：
+
+| PATH 上找到的 | 做法 | 例子 |
+| --- | --- | --- |
+| 程序本身，或指向它的链接 | 直接用 | npm、nvm、fnm、Homebrew、pipx、`uv tool`、系统包 |
+| 转发程序 | 在宿主上问它的管理器 `<管理器> which <命令>`，用答的那个文件 | OneSDK、mise、asdf、volta、pyenv |
+
+- **怎么认出转发程序**：看形状，不看名字。链接到 `<管理器>-shim` 或 `<管理器>-proxy`；`shims` 目录里链接到另一个程序；`shims` 目录里的脚本写着 `exec <管理器> exec …`。
+- **一起挂进去的安装目录**：自己带 Node 或 Python 的那一份安装（npm 前缀、虚拟环境和它用的 Python）。HOME、`~/.local`、系统目录、Agent 可写的目录和数据目录不算。
+- **问不出来时**：接着找 PATH 后面的目录。都没有就报“宿主没有安装命令”，并写明是哪个管理器没答。把真实程序链接到 PATH 里任何一个目录都能解决。
+- **缓存**：第一次等管理器回答，最多 5 秒；之后先用上次的，满一分钟在后台重问一次。
+- **插件**：`api.resolveCommand(name)` 用的是同一套。
 
 ## 运行时用谁的
 
@@ -259,7 +290,7 @@ api.credential({
 
 ## 第二期已接入的命令结果（命令结果识别）
 
-发起人用自己的命令登录时，凭据命令可向本机宿主上报。成功退出且命中资源声明时记“有”。`denied` 记“没有”，返回可用的申请链接；`unauthenticated` 或 `expired` 将对应持有标成过期，并按第一期的通知设置每天提醒一次。失败的原因按这个顺序认：
+发起人用自己的命令登录时，凭据命令可向本机宿主上报。成功退出且命中资源声明时记“有”。`denied` 记“没有”，返回可用的申请链接；`unauthenticated` 或 `expired` 将对应持有标成过期（只有 Agent 这么说、插件没意见，而这份登录能自动续签时，马上续一次、续之前照用），并按第一期的通知设置每天提醒一次。失败的原因按这个顺序认：
 
 - **插件自己的代码（`outcome`，2026-12-04）**：命令登记里可选的函数，和 `judge` / `readOnlyCall` 一样在 omem 进程里运行（3 秒，出错、超时或返回值无效都算“没意见”），上下文是跑这次命令的那份登录。每次执行结束都调用一次（`call` 带 `argv`、`cwd`、退出码、输出末尾、`holder`、`member`），返回 `{ reason: "denied" | "expired" | "unauthenticated" | "failed" | "ok", applyUrl?, resource?, why? }` 或 `null`。纯文字、跨行的 JSON、链接放在哪都由插件自己读。`ok` 表示成功（退出码非 0 也算），`failed` 表示别的失败。
 - **声明的 outcomes（旧的快捷写法）**：插件没有 `outcome` 或它没意见时才看。失败输出先按一个 JSON 对象读取，包含日志时逐行取最后一个能解析的对象；没有整行 JSON 时，再取最后一行里夹在文字中的对象（`错误: {…} (errno=401)`）。之后按声明顺序读取 JSON 字段，再看通用的拒绝说明。两样都有答案时以 `outcome` 为准。
@@ -319,7 +350,7 @@ api.credential({
 - 个人清单在顶层向本人和活跃的非观察者个人账号返回出借方式 `lending` 和候选成员 `candidates`（至多 200 个，只含 id 和显示名）。观察者和服务账号读取自己的清单时，`candidates` 为空数组，响应省略 `lending`。
 - `:kind` 是完整的 `<插件>:<凭据 id>`。登录返回 `{url, code?}` 或 `{done: true}`，之后从自己的清单读取当前状态。出借设置的请求体为 `{"scope":"self"}`、`{"scope":"all"}` 或 `{"scope":"members","members":["member-a"]}`。成员只能操作自己的凭据。
 - 对凭据供给的后端，成员调用 `DELETE /api/me/agent-accounts/:backend` 或本人调用 `DELETE /api/agent-accounts/:user/:backend` 会收到 HTTP 409。响应为 `{error: string}`，逐份列出凭据名称、完整 kind、覆盖的后端和命令，以及当前调用者可用的凭据 DELETE 路径。持有、供给文件、出借和续签保留。调用对应的凭据 DELETE 才会退出整份授权。
-- 设置：`credentials.lending`、`credentials.ownerFallback`、`credentials.confirm.inviteAsOwner`、`agents.accountsDefault`，都只有本人能改，归“安全”区域。
+- 设置：`credentials.lending`、`credentials.ownerFallback`、`credentials.ownerGit`、`credentials.confirm.inviteAsOwner`、`agents.accountsDefault`，都只有本人能改，归“安全”区域。
 - 成员沙箱里只读挂载声明过的 `install`；本人沙箱的默认可写清单加上声明过的 `state`。
 
 ## 分期

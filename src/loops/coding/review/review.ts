@@ -142,7 +142,7 @@ export function namedReviewAI(input: { studyFindingId?: string; reviewExecutions
 /** The models review rounds rotate through from the second round, unless the owner said not to for a delegation. */
 export const rotationSchema = z.array(z.object({ profile: z.string().min(1), model: z.string().optional(), effort: z.string().optional() })).max(12).default([]);
 export const checkSettingSchema = z.object({ label: z.string().trim().min(1).max(12), blocks: z.enum(["blocker", "major", "minor"]), when: reviewCondition.nullable(), guide: z.string().trim().max(2000).default("") });
-export const reviewSettingsSchema = z.object({ checks: z.record(z.string(), checkSettingSchema), rereviewAllEvery: z.number().int().min(1).max(10).default(2), rotation: rotationSchema, excludedModels: excludedReviewModelsSchema, crossFamily: z.enum(["off", "prefer", "require"]).default("prefer") });
+export const reviewSettingsSchema = z.object({ checks: z.record(z.string(), checkSettingSchema), rereviewAllEvery: z.number().int().min(1).max(10).default(2), rotation: rotationSchema, excludedModels: excludedReviewModelsSchema, crossFamily: z.enum(["off", "prefer", "require"]).default("prefer"), sessions: z.enum(["auto", "two", "separate"]).default("auto") });
 
 /** Check names must be review checks: a built-in one or an agent spec that is not a built-in role. */
 export function validateReviewSettings(app: App, input: unknown) {
@@ -156,7 +156,7 @@ export function validateReviewSettings(app: App, input: unknown) {
 }
 
 export function defaultReviewSettings() {
-  return { checks: {}, rereviewAllEvery: 2, rotation: [], crossFamily: "prefer" as const };
+  return { checks: {}, rereviewAllEvery: 2, rotation: [], crossFamily: "prefer" as const, sessions: "auto" as const };
 }
 
 // ---- planning ----------------------------------------------------------------------------------
@@ -164,6 +164,8 @@ export function defaultReviewSettings() {
 /** `focus`: what review-lead asked each check to look at this time (a delegation driven by tasks, code-loop.ts). */
 export type ReviewPlan = {
   checks: string[]; maxRounds: number; reasons: string[]; metrics: ReviewMetrics; focus?: Record<string, string>;
+  /** Which session each check goes to, where review-lead divided them (sessions.ts reviewSessions); a check left out is in the first. */
+  sessions?: Record<string, number>;
   /** Checks review-lead wants another model to look at again, beside the fixes (code-overlap.ts). */
   second?: { name: string; focus: string }[];
   /** The second looks that ran on this stage (`<check>@复看`): they may submit a review too. */
@@ -178,8 +180,9 @@ export const LOOK_MARK = "@复看";
 export const lookName = (check: string) => `${check}${LOOK_MARK}`;
 export const isLook = (name: string) => name.endsWith(LOOK_MARK);
 export const lookBase = (name: string) => (isLook(name) ? name.slice(0, -LOOK_MARK.length) : name);
-/** A check's label, a second look's too (“业务（复看）”). */
-export function checkLabel(infos: Map<string, CheckInfo>, name: string) {
+/** A check's label, a second look's too (“业务（复看）”), and a session's of several checks (`a+b`, sessions.ts sessionName). */
+export function checkLabel(infos: Map<string, CheckInfo>, name: string): string {
+  if (name.includes("+")) return name.split("+").map((n) => checkLabel(infos, n)).join("、");
   const base = infos.get(lookBase(name))?.label ?? lookBase(name);
   return isLook(name) ? `${base}（复看）` : base;
 }

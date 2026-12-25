@@ -11,7 +11,7 @@ import { queueNextCodeRound, maxCodeRounds, saveCodeChain, setChainAwaitingUser 
 import { isOthersReview, worktreesOf, type CodeInput } from "../code.ts";
 import type { RoundReview } from "../code-steer.ts";
 import {
-  blocksAt, checkBrief, namedReviewAI, recordReview, reviewChecks, reviewFor, rotatedExecution, roundFindings, stopReason, suggestionOf, SEVERITY_LABEL, STOP_LABEL,
+  blocksAt, namedReviewAI, recordReview, reviewChecks, reviewFor, roundFindings, stopReason, suggestionOf, SEVERITY_LABEL, STOP_LABEL,
   type LeadResult, type ReviewPlan, type Severity, type StopReason, checkLabel, lookBase, independenceWarnings,
 } from "./review.ts";
 import { runRole, type Actor } from "../../../kernel/agent/run/runner.ts";
@@ -21,6 +21,7 @@ import { createRun, getRun, runUser, type RunContext, reviveReviewedRun, setRunO
 import { readAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { replyOf } from "../../../kernel/agent/types.ts";
 import { reviewHeadsOf, sameReviewHeads } from "./review-resume.ts";
+import { reviewSessions, sessionBrief, sessionExecution, sessionName, sessionTools, type ReviewSession } from "./sessions.ts";
 import { type Out, type RoundContext, chainOf, roundOf, reviewContext, splitChangePoints, type TaskReviewOptions, crossFamilyExecution } from "./context.ts";
 import { REVIEW_RETRY_DELAY_MS, askRetry, onRetryAnswer, reviewDigest, reviewConclusion, flowTakesResult, askDone, onDoneAnswer, escalate, guardDoneAnswer, guardReviewAnswer } from "./decisions.ts";
 
@@ -29,8 +30,8 @@ export { REVIEW_RETRY_DELAY_MS, setReviewRetryDelayForTests, conclusionText, rev
 export { peerReviewTask, acceptPeerSubmission, peerSubmitted } from "./external.ts";
 
 /**
- * One review round of a coding delegation (docs/v2/loops/coding/review.md §4): the planned checks run in their
- * own sessions; with a lead, review-lead rules on the findings (merge, accept / reject), writes the
+ * One review round of a coding delegation (docs/v2/loops/coding/review.md §4): the planned checks run in one
+ * session or a few (sessions.ts); with a lead, review-lead rules on the findings (merge, accept / reject), writes the
  * change request and names what to re-review; the host then queues the next coding round, or stops
  * and asks the owner (round limit, no convergence, a stalemate, a disagreement on the approach).
  * It runs at the end of the coding run, or later as a `review` run (a retry, an outside Agent's submissions).
@@ -53,9 +54,11 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     return !opts.only?.includes(name) && row && row.verdict !== "failed" ? [[name, row] as const] : [];
   }) : []);
   const toRun = plan.checks.filter((n) => !kept.has(n));
+  const sessions = reviewSessions(app, plan, run.input as CodeInput);
+  const apart = !peer && sessions.length < plan.checks.length ? `，分 ${sessions.length} 个会话` : "";
   rc.event("status", { text: kept.size
     ? `${toRun.length ? `重新评审没有完成的项：${toRun.map(label).join("、")}` : "评审项已完成，只接着汇总"}（${[...kept.keys()].map(label).join("、")}沿用这一轮的结论）`
-    : `独立评审中：${plan.checks.map(label).join("、")}（${plan.reasons.join("；")}）` });
+    : `独立评审中：${plan.checks.map(label).join("、")}${apart}（${plan.reasons.join("；")}）` });
   // The requirement split into change points runs as a session of its own next to the checks, whatever
   // the checks are: left to the business check, a long submission would often come without it.
   const splitOnce = () => splitChangePoints(app, run.id, rc).then(() => true, (e) => {
@@ -68,81 +71,94 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
   const noSplit = !!peer || splitKept || (run.input as { roundReview?: RoundReview }).roundReview?.split === false || (!!opts.task && !opts.task.split);
   const split = noSplit ? Promise.resolve(true) : splitOnce();
 
-  // Each check is its own session with read-only tools; one failing does not stop the others.
-  const runCheck = async (name: string) => {
-    if (peer) {
-      const row = reviewFor(app, run.id, round, name);
-      if (!row) throw new Error(`设备 ${peer.caller} 的外部 Agent 没有提交这一项`);
-      const profile = row.profile_id ?? `peer:${peer.caller}`;
-      return { name, text: row.summary, ai: { profile, model: row.model ?? undefined, effort: row.effort ?? undefined }, profileId: profile };
+  // Each session has read-only tools and one or more checks (sessions.ts); one failing does not stop the others.
+  type Done = { name: string; text: string; ai: { profile?: string; model?: string; effort?: string }; profileId?: string };
+  const outcomes = new Map<string, Done | Error>([...kept].map(([name, row]) => [name, { name, text: row.summary, profileId: row.profile_id ?? undefined,
+    ai: { profile: row.profile_id ?? undefined, model: row.model ?? undefined, effort: row.effort ?? undefined } }]));
+  const submitted = (name: string) => reviewFor(app, run.id, round, name)?.id;
+  const runSession = async (session: ReviewSession, names: string[], again: boolean) => {
+    const info = infos.get(names[0])!, tag = sessionName(names);
+    rc.event("status", { phase: "reviewer", check: tag, text: `开始评审：${names.map(label).join("、")}` });
+    const spec = info.builtin ? undefined : readAgentSpec(app, names[0]);
+    const role = (info.builtin ? names[0] : "reviewer") as RoleName;
+    const actor: Actor = spec ? { spec } : { role };
+    const roundReview = (run.input as { roundReview?: RoundReview }).roundReview;
+    // What the owner named for this check comes first; then the model this session takes beside the others or in
+    // a later round (sessions.ts sessionExecution), not on the second try: that model may be another device's,
+    // and the device off; the functional check's older single pick.
+    const execution = namedReviewAI(run.input as CodeInput, names[0]) ?? (again ? null : sessionExecution(app, session, plan, opts.task ? null : round, roundReview?.rotate !== false))
+      ?? (names[0] === "reviewer" ? input.reviewExecution : undefined) ?? crossFamilyExecution(app, run.id, actor);
+    const before = new Map(names.map((n) => [n, submitted(n)]));
+    const handedIn = (n: string) => submitted(n) !== before.get(n);
+    try {
+      const res = await runRole(app, {
+        role,
+        ...(spec ? { spec } : {}),
+        reviewCheck: true,
+        awayReview: true,
+        ...(names.length > 1 ? { checks: names } : {}),
+        execution,
+        spaceId: run.spaceId!,
+        spaces,
+        alsoRead: indexed,
+        task: `${reviewTask}\n\n${sessionBrief(app, names, infos, plan)}${opts.task ? `\n\n${taskCheckBrief(opts.task.tasks())}` : ""}`,
+        runId: rc.runId,
+        ...workspace,
+        signal: rc.signal,
+        // Screenshots of what it checked; not the artifacts folder, which is the coder's (the checks share its run).
+        addTools: ["attach_artifact", "report_tests", ...sessionTools(app, names)],
+        onEvent: (e) => rc.event(e.type, { ...e, phase: "reviewer", check: tag }),
+        profileId: info.builtin ? app.config.agents.roles[names[0]] : undefined,
+        // A task-driven delegation keeps the session: it remembers what it raised and why.
+        ...(opts.task ? { resumeSessionId: opts.task.session(names), persistSession: true } : {}),
+      });
+      opts.task?.onSession(names, res.sessionId, res.contextUsage?.used, res.ai);
+      const text = replyOf(res).trim();
+      // A check that only wrote text (an older customized prompt) still counts, by its verdict line.
+      if (names.length === 1 && !handedIn(names[0])) {
+        const ok = /结论[：:]\s*通过/.test(text) || (!/结论[：:]/.test(text) && /结论[：:]\s*通过/.test(res.text));
+        recordReview(app, { codeRunId: run.id, round, check: names[0], verdict: ok ? "approved" : "changes_requested", summary: truncate(text, 4000), findings: [], ai: res.ai });
+      }
+      for (const name of names) outcomes.set(name, handedIn(name)
+        ? { name, text: names.length === 1 ? text : reviewFor(app, run.id, round, name)!.summary, ai: res.ai, profileId: res.profileId }
+        : new Error("评审会话结束了，这一项没有提交结论"));
+    } catch (e) {
+      // Of a session with several checks, what was handed in before it broke off stands.
+      for (const name of names) {
+        const row = names.length > 1 && handedIn(name) ? reviewFor(app, run.id, round, name)! : null;
+        outcomes.set(name, row ? { name, text: row.summary, profileId: row.profile_id ?? undefined, ai: { profile: row.profile_id ?? undefined, model: row.model ?? undefined, effort: row.effort ?? undefined } } : e as Error);
+      }
     }
-    rc.event("status", { phase: "reviewer", check: name, text: `开始评审：${label(name)}` });
-    const info = infos.get(name)!;
-    const spec = info.builtin ? undefined : readAgentSpec(app, name);
-    const actor: Actor = spec ? { spec } : { role: name as RoleName };
-    // What the owner named for this check comes first; then the round's rotation; the functional check's older single pick.
-    const named = namedReviewAI(run.input as CodeInput, name);
-    const prior = named ?? (opts.task ? null : rotatedExecution(app, round, plan.checks.indexOf(name), (run.input as { roundReview?: RoundReview }).roundReview?.rotate !== false)) ?? (name === "reviewer" ? input.reviewExecution : undefined);
-    const execution = prior ?? crossFamilyExecution(app, run.id, actor);
-    const before = reviewFor(app, run.id, round, name)?.id;
-    const res = await runRole(app, {
-      role: (info.builtin ? name : "reviewer") as RoleName,
-      ...(spec ? { spec } : {}),
-      reviewCheck: true,
-      // Rounds after the first each take another model of the rotation (unless the owner said not to), for a different take.
-      // Not a task-driven delegation's: each check keeps its model and session there, and another
-      // model takes a second look under its own name instead (code-overlap.ts).
-      execution,
-      spaceId: run.spaceId!,
-      spaces,
-      alsoRead: indexed,
-      task: `${reviewTask}\n\n${checkBrief(info, plan)}${plan.focus?.[name] ? `\n\n## 这次请重点看\n\n${plan.focus[name]}` : ""}${opts.task ? `\n\n${taskCheckBrief(opts.task.tasks())}` : ""}`,
-      runId: rc.runId,
-      ...workspace,
-      signal: rc.signal,
-      // Screenshots of what it checked; not the artifacts folder, which is the coder's (the checks share its run).
-      addTools: ["attach_artifact", "report_tests"],
-      onEvent: (e) => rc.event(e.type, { ...e, phase: "reviewer", check: name }),
-      profileId: info.builtin ? app.config.agents.roles[name] : undefined,
-      // A check of a task-driven delegation keeps one session: it remembers what it raised and why.
-      ...(opts.task ? { resumeSessionId: opts.task.session(name), persistSession: true } : {}),
-    });
-    opts.task?.onSession(name, res.sessionId, res.contextUsage?.used);
-    const text = replyOf(res).trim();
-    // A check that only wrote text (an older customized prompt) still counts, by its verdict line.
-    if (reviewFor(app, run.id, round, name)?.id === before) {
-      const ok = /结论[：:]\s*通过/.test(text) || (!/结论[：:]/.test(text) && /结论[：:]\s*通过/.test(res.text));
-      recordReview(app, { codeRunId: run.id, round, check: name, verdict: ok ? "approved" : "changes_requested", summary: truncate(text, 4000), findings: [], ai: res.ai });
-    }
-    return { name, text, ai: res.ai, profileId: res.profileId };
   };
-  const outcomes = await Promise.allSettled(plan.checks.map((name) => {
-    const row = kept.get(name);
-    if (!row) return runCheck(name);
-    const ai = { profile: row.profile_id ?? undefined, model: row.model ?? undefined, effort: row.effort ?? undefined };
-    return Promise.resolve({ name, text: row.summary, ai, profileId: row.profile_id ?? undefined });
-  }));
+  const peerCheck = (name: string) => {
+    const row = reviewFor(app, run.id, round, name);
+    const profile = row?.profile_id ?? `peer:${peer!.caller}`;
+    outcomes.set(name, row ? { name, text: row.summary, ai: { profile, model: row.model ?? undefined, effort: row.effort ?? undefined }, profileId: profile } : new Error(`设备 ${peer!.caller} 的外部 Agent 没有提交这一项`));
+  };
+  const runChecks = (wanted: string[], again = false) => Promise.all(sessions.flatMap((s) => { const names = s.names.filter((n) => wanted.includes(n)); return names.length ? [runSession(s, names, again)] : []; }));
+  if (peer) toRun.forEach(peerCheck);
+  else await runChecks(toRun);
   const splitOk = await split;
   if (rc.signal.aborted) throw new Error("CANCELLED");
-  // A review is worth a second try (a stalled backend, a dropped connection); what fails again goes
-  // to the owner, who decides whether to try once more. The split gets its second try alongside.
-  const retry = plan.checks.flatMap((name, i) => (outcomes[i].status === "rejected" ? [i] : []));
+  // A review is worth a second try (a stalled backend, a dropped connection, a check a session left out);
+  // what fails again goes to the owner, who decides whether to try once more. The split gets its second try alongside.
+  const unfinished = () => plan.checks.flatMap((name) => { const o = outcomes.get(name); return o instanceof Error ? [{ name, error: o.message }] : []; });
+  const retry = unfinished().map((f) => f.name);
   if ((retry.length || !splitOk) && !rc.signal.aborted && !peer) {
-    const what = [...retry.map((i) => label(plan.checks[i])), ...(splitOk ? [] : ["需求拆分"])];
+    const what = [...retry.map(label), ...(splitOk ? [] : ["需求拆分"])];
     rc.event("status", { text: `${what.join("、")}没有完成，${REVIEW_RETRY_DELAY_MS / 1000} 秒后自动重试一次` });
     await new Promise((ok) => { const t = setTimeout(ok, REVIEW_RETRY_DELAY_MS); rc.signal.addEventListener("abort", () => { clearTimeout(t); ok(null); }, { once: true }); });
     if (rc.signal.aborted) throw new Error("CANCELLED");
-    const [again] = await Promise.all([Promise.allSettled(retry.map((i) => runCheck(plan.checks[i]))), splitOk ? null : splitOnce()]);
-    retry.forEach((i, k) => { outcomes[i] = again[k]; });
+    await Promise.all([runChecks(retry, true), splitOk ? null : splitOnce()]);
   }
-  const failed = outcomes.flatMap((o, i) => (o.status === "rejected" ? [{ name: plan.checks[i], error: (o.reason as Error).message }] : []));
+  const failed = unfinished();
   if (failed.length && !rc.signal.aborted && !peer) {
-    const ask = askRetry(app, run, chainOf(app, run), failed.map((f) => ({ name: f.name, check: label(f.name), error: f.error })), { all: failed.length === outcomes.length, partial: !opts.task });
+    const ask = askRetry(app, run, chainOf(app, run), failed.map((f) => ({ name: f.name, check: label(f.name), error: f.error })), { all: failed.length === plan.checks.length, partial: !opts.task });
     setRunOutput(app, run.id, { reviewAskId: ask.id });
   }
-  if (failed.length === outcomes.length) throw new Error(`评审没有完成（已自动重试一次，是否再试已发给本人）：${failed.map((f) => `${label(f.name)}：${f.error}`).join("；")}`);
+  if (failed.length === plan.checks.length) throw new Error(`评审没有完成（已自动重试一次，是否再试已发给本人）：${failed.map((f) => `${label(f.name)}：${f.error}`).join("；")}`);
   for (const f of failed) recordReview(app, { codeRunId: run.id, round, check: f.name, verdict: "failed", summary: f.error, findings: [] });
-  const done = outcomes.flatMap((o) => (o.status === "fulfilled" ? [o.value] : []));
+  const done = plan.checks.flatMap((name) => { const o = outcomes.get(name); return !o || o instanceof Error ? [] : [o]; });
   const single = plan.checks.length === 1 && done.length === 1;
   const reviewText = [single
     ? done[0].text

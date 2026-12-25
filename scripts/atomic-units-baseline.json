@@ -6,8 +6,8 @@
   "early": 0
  },
  "adapters/channels": {
-  "read-write": 304,
-  "write-write": 14,
+  "read-write": 295,
+  "write-write": 13,
   "callbacks": 99,
   "early": 0
  },
@@ -66,19 +66,19 @@
   "early": 1
  },
  "context/items": {
-  "read-write": 158,
+  "read-write": 153,
   "write-write": 2,
   "callbacks": 198,
   "early": 3
  },
  "context/memory": {
   "read-write": 32,
-  "write-write": 4,
+  "write-write": 2,
   "callbacks": 44,
   "early": 0
  },
  "context/metrics": {
-  "read-write": 17,
+  "read-write": 16,
   "write-write": 1,
   "callbacks": 11,
   "early": 0
@@ -90,8 +90,8 @@
   "early": 0
  },
  "context/search": {
-  "read-write": 16,
-  "write-write": 6,
+  "read-write": 14,
+  "write-write": 4,
   "callbacks": 7,
   "early": 3
  },
@@ -108,14 +108,14 @@
   "early": 0
  },
  "context/sources": {
-  "read-write": 135,
-  "write-write": 7,
+  "read-write": 128,
+  "write-write": 5,
   "callbacks": 98,
   "early": 0
  },
  "context/wiki": {
-  "read-write": 87,
-  "write-write": 2,
+  "read-write": 84,
+  "write-write": 1,
   "callbacks": 74,
   "early": 0
  },
@@ -126,25 +126,25 @@
   "early": 0
  },
  "core": {
-  "read-write": 8,
+  "read-write": 3,
   "write-write": 1,
   "callbacks": 3,
   "early": 0
  },
  "kernel/agent": {
-  "read-write": 375,
+  "read-write": 372,
   "write-write": 13,
-  "callbacks": 149,
+  "callbacks": 151,
   "early": 1
  },
  "kernel/asks": {
-  "read-write": 39,
-  "write-write": 2,
+  "read-write": 33,
+  "write-write": 1,
   "callbacks": 25,
   "early": 0
  },
  "kernel/base": {
-  "read-write": 13,
+  "read-write": 12,
   "write-write": 2,
   "callbacks": 3,
   "early": 0
@@ -162,20 +162,20 @@
   "early": 0
  },
  "kernel/identity": {
-  "read-write": 66,
-  "write-write": 3,
+  "read-write": 62,
+  "write-write": 0,
   "callbacks": 28,
   "early": 1
  },
  "kernel/modules": {
-  "read-write": 31,
+  "read-write": 29,
   "write-write": 7,
   "callbacks": 9,
   "early": 0
  },
  "kernel/peers": {
-  "read-write": 28,
-  "write-write": 0,
+  "read-write": 22,
+  "write-write": 1,
   "callbacks": 13,
   "early": 0
  },
@@ -204,15 +204,15 @@
   "early": 0
  },
  "loops/chat": {
-  "read-write": 79,
-  "write-write": 3,
+  "read-write": 78,
+  "write-write": 2,
   "callbacks": 54,
   "early": 0
  },
  "loops/coding": {
-  "read-write": 194,
+  "read-write": 195,
   "write-write": 4,
-  "callbacks": 119,
+  "callbacks": 122,
   "early": 1
  },
  "loops/designs": {
@@ -222,13 +222,13 @@
   "early": 1
  },
  "loops/flows": {
-  "read-write": 188,
+  "read-write": 186,
   "write-write": 5,
   "callbacks": 110,
   "early": 0
  },
  "loops/improve": {
-  "read-write": 98,
+  "read-write": 97,
   "write-write": 4,
   "callbacks": 101,
   "early": 0
@@ -252,31 +252,31 @@
   "early": 0
  },
  "loops/mentions": {
-  "read-write": 36,
+  "read-write": 34,
   "write-write": 0,
   "callbacks": 11,
   "early": 0
  },
  "loops/mocks": {
-  "read-write": 14,
+  "read-write": 13,
   "write-write": 0,
   "callbacks": 0,
   "early": 0
  },
  "loops/rules": {
-  "read-write": 55,
+  "read-write": 54,
   "write-write": 4,
   "callbacks": 30,
   "early": 0
  },
  "loops/situations": {
-  "read-write": 63,
+  "read-write": 62,
   "write-write": 3,
   "callbacks": 18,
   "early": 0
  },
  "loops/studies": {
-  "read-write": 46,
+  "read-write": 43,
   "write-write": 8,
   "callbacks": 21,
   "early": 0
@@ -288,7 +288,7 @@
   "early": 0
  },
  "loops/uidesign": {
-  "read-write": 69,
+  "read-write": 65,
   "write-write": 0,
   "callbacks": 14,
   "early": 0

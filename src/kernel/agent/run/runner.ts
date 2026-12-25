@@ -135,6 +135,10 @@ export type RoleRunInput = {
   preCheck?: boolean;
   /** The check's name when it is not the role's or spec's own: a second look by another model (`<check>@复看`, code-overlap.ts). */
   checkName?: string;
+  /** The checks this one review session covers, when several share it (review/sessions.ts); `submit_review` then says which. */
+  checks?: string[];
+  /** A review session another device's AI may take: it reads the checkout here through `code_workspace`. */
+  awayReview?: boolean;
   /** Distinct phases of one role must not claim each other's turns. */
   hostSlot?: string;
   stageKey?: string;
@@ -294,7 +298,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const eligibility = (profile: AgentProfile) => backendEligibilityReason(app, profile, { userId: input.userId, classId: scope?.classId, cloud: input.spec?.cloud, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper", repositoryCount, protectedCommandWrite: commandWrite, protectedCommands: prefersProtectedCommands(app, { classId: scope?.classId, parentRunId: row?.parent_id }) });
   const cloudWorkspace = (profile: AgentProfile) => !input.requiresLocal && cloudTrees.length === 1 && profile.transport === "doubao" &&
     ["coding", "review"].includes(scope?.classId ?? "") && cloudAccess(app, profile, undefined, input.userId).level === 3 && app.config.agents.cloudTools.git;
-  const workspaceBackend = (profile: AgentProfile) => hasHostTools(profile) || cloudWorkspace(profile);
+  const workspaceBackend = (profile: AgentProfile) => hasHostTools(profile) || cloudWorkspace(profile) || !!(input.awayReview && profile.peer) && backendCapabilities(profile).omemAccess === "mcp";
   const supports = (profile: AgentProfile) => !eligibility(profile) && (!needsHost || workspaceBackend(profile))
     && (!needsAccess || ["mcp", "shell-bridge", "cloud-cli"].includes(backendCapabilities(profile, app, input.userId).omemAccess) || overHttp(profile));
   const told = input.role === "front-desk" ? { text: "", ids: [] } as LessonSet : await lessonsOfTask(app, input);

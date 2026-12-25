@@ -6,7 +6,8 @@ import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, now } from "../../../c
 import { commandError, outputFrame, priorMessageDenial, resultFrame, settled } from "./command-error.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
-import { canStartLogin, credentialHold, credentialOutcomeCall, expireCommandCredential, startCredentialLogin } from "./credentials.ts";
+import { credentialOutcomeCall } from "./credential-hooks.ts";
+import { canStartLogin, credentialHold, expireCommandCredential, startCredentialLogin } from "./credentials.ts";
 import { baseName, failureHint, rememberExecuted, type OutcomeReason } from "../commands/command-record.ts";
 import { commandRateLimited, commandFailedElsewhere, commandSucceeded, learnedTrouble, pluginRecognized } from "../../../loops/improve/command-learning.ts";
 import type { CommandOutcomeCall } from "../../../../packages/plugin-sdk/credential.ts";
@@ -235,7 +236,9 @@ export function takeOwnerLent(runId: string, args: string[]) {
 }
 
 /** Why a credential command failed, as the plugin (its outcome hook or declared outcomes) or the agent's report (report_command_trouble) say. */
-export type CommandTrouble = { reason: "denied" | "expired" | "unauthenticated"; applyUrl: string | null; resource?: string; credential?: string };
+export type CommandTrouble = { reason: "denied" | "expired" | "unauthenticated"; applyUrl: string | null; resource?: string; credential?: string;
+  /** Only the agent read it that way; the plugin had no opinion. */
+  unconfirmed?: true };
 
 type Method = ReturnType<typeof credentialMethods>[number];
 /**
@@ -346,7 +349,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   }
   let notice: string | undefined;
   const login = troubleLogin(method, result);
-  const { credential: _, ...shown } = result;
+  const { credential: _, unconfirmed, ...shown } = result as CommandTrouble & typeof result;
   if (result.reason === "expired" || result.reason === "unauthenticated") {
     const method = login;
     // A conversation is stuck on it: omem starts the login now (the card carries the official link)
@@ -366,7 +369,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       // Do not create a continuation, even temporarily, for a command-only rejection.
       waits = remind && (user === requester || user === OWNER || onBehalf) && canStartLogin(app, user, method) && waitForCredential(app, user, method.kind, runId, requester);
       return remind && (!waits || renews);
-    }, reported);
+    }, reported, unconfirmed);
     if (status !== "confirmed") {
       const detail = status === "valid" ? `${method.name}刚检查过登录，是有效的。本次命令被拒绝，不是登录过期的充分依据。`
         : status === "unknown" ? `${method.name}的登录检查没有确认账号失效。` : `${method.name}正在更新登录或已发生变化。`;

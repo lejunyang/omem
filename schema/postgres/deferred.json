@@ -1051,7 +1051,7 @@
       "references": [
         {
           "file": "src/kernel/asks/decision-log.ts",
-          "line": 247,
+          "line": 249,
           "static": true
         }
       ]
@@ -1380,7 +1380,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 306,
+          "line": 308,
           "static": true
         }
       ]
@@ -1406,7 +1406,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/personal/chats.ts",
-          "line": 366,
+          "line": 368,
           "static": true
         }
       ]
@@ -1437,7 +1437,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/knowledge/reading.ts",
-          "line": 288,
+          "line": 290,
           "static": false
         }
       ]
@@ -1565,7 +1565,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 309,
+          "line": 311,
           "static": true
         }
       ]
@@ -1763,7 +1763,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 302,
+          "line": 304,
           "static": true
         }
       ]
@@ -1900,7 +1900,7 @@
         },
         {
           "file": "src/kernel/modules/plugins/hooks/hooks.ts",
-          "line": 102,
+          "line": 103,
           "static": true
         }
       ]
@@ -2087,7 +2087,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 307,
+          "line": 309,
           "static": true
         },
         {
@@ -2547,22 +2547,22 @@
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 38,
+      "line": 39,
       "sql": "insert into ${…}(rowid,${…}) values(?,?,?)"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 39,
+      "line": 40,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 58,
+      "line": 61,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 63,
+      "line": 66,
       "sql": "delete from ${…} where rowid = ?"
     },
     {

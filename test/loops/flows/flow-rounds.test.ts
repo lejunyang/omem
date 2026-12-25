@@ -5,6 +5,7 @@ import { testApp } from "../../helpers.ts";
 import type { App } from "../../../src/core/app.ts";
 import { run } from "../../../src/core/db.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
+import { getAsk } from "../../../src/kernel/asks/asks.ts";
 import { describeFlow, describeStage, parseFlow, saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { advance, flowReminders, flowView, ownerAction, proposeFlow, reportStage, startFlow, startRound, stopFlow, updateStageBudget } from "../../../src/loops/flows/engine.ts";
 import { getStage, itemFlow, stageLog } from "../../../src/loops/flows/store.ts";
@@ -66,6 +67,26 @@ describe("流程轮次", () => {
     expect(itemFlow(app, id)!.round).toBe(2); expect(s()).toMatchObject({ state: "gated", attempt: 0 });
     expect(s().askId).toBeTruthy();
     await flowReminders(app); expect(itemFlow(app, id)!.round).toBe(2);
+  });
+  it("写了 auto 就按轮数算：接连自己开这么多轮才问，有人做过以后重新数", async () => {
+    // Three stages a round: counted by stages, the second round would already ask.
+    const stages = ["start", "check", "work"].map((id) => stage(id));
+    const { app, id, s } = await setup(stages, { repeat: { from: "start", every: "done", auto: 2 } }, (a) => { a.config.flows.autoAdvance = 1; });
+    const round = async () => { for (const d of stages) await reportStage(app, id, d.id, { state: "skip", note: "本轮不需要" }, { actor: "assistant" }); };
+    await round(); expect(s("start")).toMatchObject({ round: 2, state: "doing" });
+    await round(); expect(s("start")).toMatchObject({ round: 3, state: "doing" });
+    await round(); expect(s("start")).toMatchObject({ round: 4, state: "gated" });
+    expect(getAsk(app, s("start").askId!).question).toContain("已经接连自己开始了 2 轮");
+    // The owner says go on: two more rounds by itself.
+    await ownerAction(app, id, "start", "confirm", "", "owner");
+    await round(); expect(s("start")).toMatchObject({ round: 5, state: "doing" });
+    await round(); expect(s("start")).toMatchObject({ round: 6, state: "doing" });
+    await round(); expect(s("start")).toMatchObject({ round: 7, state: "gated" });
+  });
+  it("auto 只能写在会自己开始下一轮的流程上，说明里写清楚几轮", () => {
+    expect(describeFlow(parseFlow(raw([stage("work")], { repeat: { from: "work", every: "done", auto: 3 } })))).toBe("做完以后开始下一轮，接连自动开始 3 轮后先问你，从「work」起");
+    expect(describeFlow(parseFlow(raw([stage("work")], { repeat: { from: "work", every: "day", auto: 0 } })))).toContain("每次开始前先问你");
+    expect(() => parseFlow(raw([stage("work")], { repeat: { from: "work", auto: 3 } }))).toThrow(/auto 只用于/);
   });
   it.each([{ every: "day" }, { every: ["tue", "fri"] }])("$every 到下一天才开，过期只开一轮，上一轮没完不开新轮", async ({ every }) => {
     const { app, id, s } = await setup([stage("work")], { repeat: { from: "work", every } });

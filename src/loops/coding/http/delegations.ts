@@ -113,6 +113,7 @@ export function registerDelegationHistory(server: FastifyInstance, app: App) {
     const r = getRun(app, (req.params as { id: string }).id);
     if (r.kind !== "code") throw new HttpError(400, "只有编码交办有评审");
     const { checkLabel, lookName, reviewChecks, reviewsOf } = await import("../review/review.ts");
+    const { sessionChecks } = await import("../review/sessions.ts");
     const chain = (r.output as { codeChain?: { rounds: string[] } }).codeChain;
     const { rounds, children } = reviewRounds(app, chain?.rounds ?? [r.id], requestReviewAudience(app, req, who(req)));
     const checks = reviewChecks(app);
@@ -129,12 +130,14 @@ export function registerDelegationHistory(server: FastifyInstance, app: App) {
       const ids = [roundId, ...reviewRuns.map((c) => c.id)];
       for (const e of all<{ c: string; t: string; at: string }>(app.db, `select json_extract(data, '$.check') c, json_extract(data, '$.text') t, at from run_events
           where run_id in (select value from json_each(?)) and type = 'status' and json_extract(data, '$.phase') = 'reviewer' and json_extract(data, '$.verify') is null order by at`, JSON.stringify(ids))) {
-        if (!e.c) continue;
-        const o = (out[e.c] ??= {});
-        o.startedAt ??= e.at;
         // The backend’s name may hold half-width brackets (“Codex (CLI)”); the reason follows in full-width ones.
         const m = /^使用 AI：([^（]+)/.exec(e.t ?? "");
-        if (m) o.ai = m[1].trim();
+        // A session of several checks speaks for each of them.
+        for (const name of e.c ? sessionChecks(e.c) : []) {
+          const o = (out[name] ??= {});
+          o.startedAt ??= e.at;
+          if (m) o.ai = m[1].trim();
+        }
       }
       return out;
     };
@@ -476,7 +479,7 @@ export function registerDelegationActions(server: FastifyInstance, app: App) {
       return { ...c, ai };
     });
     const specs = listAgentSpecs(app).filter((s) => !checks.some((c) => c.name === s.name)).map((s) => ({ name: s.name, description: s.description }));
-    return { rereviewAllEvery: app.config.review.rereviewAllEvery, codeRounds: app.config.agents.autoAdvance.codeRounds, rotation: app.config.review.rotation ?? [], excludedModels: app.config.review.excludedModels ?? [], crossFamily: app.config.review.crossFamily ?? "prefer", checks, specs };
+    return { rereviewAllEvery: app.config.review.rereviewAllEvery, codeRounds: app.config.agents.autoAdvance.codeRounds, rotation: app.config.review.rotation ?? [], excludedModels: app.config.review.excludedModels ?? [], crossFamily: app.config.review.crossFamily ?? "prefer", sessions: app.config.review.sessions ?? "auto", checks, specs };
   });
   server.put("/api/review-settings", async (req) => {
     const { validateReviewSettings } = await import("../review/review.ts");
