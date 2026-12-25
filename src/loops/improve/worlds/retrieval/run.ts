@@ -23,7 +23,7 @@ export type ConfigRun = { config: RetrievalConfig; answers: Answer[] };
 
 /** How many results are looked at, and pooled for judging. */
 export const DEPTH = 20;
-const only = (...on: string[]) => Object.fromEntries(["fts", "text", "vector", "symbol", "plugins", "uses"].map((r) => [r, on.includes(r)])) as NonNullable<SearchOptions["routes"]>;
+const only = (...on: string[]) => Object.fromEntries(["fts", "text", "vector", "symbol", "plugins", "uses", "findings"].map((r) => [r, on.includes(r)])) as NonNullable<SearchOptions["routes"]>;
 
 export const CONFIGS: RetrievalConfig[] = [
   { key: "now", label: "现在的设置" },
@@ -42,6 +42,7 @@ export const LANES: RetrievalConfig[] = ([
   ["memory", "记忆", ["memory"], "text"],
   ["requirement", "需求点", ["requirement"], "text"],
   ["asks", "问法和页面语义", ["page", "memory"], "vector"],
+  ["findings", "整理结果", ["chunk"], "findings"],
   ["plugins", "插件", ["chunk", "page", "memory"], "plugins"],
 ] as const).map(([key, label, types, route]) => ({ key, label, search: { types: [...types], routes: only(route), rerank: false, perSource: 0 } }));
 

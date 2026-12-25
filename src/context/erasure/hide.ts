@@ -172,10 +172,7 @@ function hideRow(app: App, hold: Hold, c: Cited): string[] {
   const row = one<Record<string, string | null>>(app.db, `select ${carrier.text.join(", ")} from ${carrier.table} where id = ?`, id);
   if (!row) return [];
   hold.patch(carrier.table, [{ id }], carrier.blank, Object.keys(carrier.blank({})));
-  if (c.kind === "memory") {
-    run(app.db, "update memories set embedding = null where id = ?", id);
-    reindexMemory(app, c.id);
-  }
+  reindex(app, c);
   return Object.values(row).filter((v): v is string => !!v);
 }
 
@@ -199,9 +196,14 @@ function freeRow(app: App, hold: Hold, c: Cited, gone: Gone) {
   }
   if (!Object.keys(patch).length) return;
   hold.patch(carrier.table, [{ id }], { ...patch, ...("updated_at" in carrier.blank({}) ? { updated_at: now() } : {}) });
-  if (c.kind !== "memory") return;
-  run(app.db, "update memories set embedding = null where id = ?", id);
-  reindexMemory(app, c.id);
+  reindex(app, c);
+}
+
+/** A vector is of the words as they were: made again from what is left. */
+function reindex(app: App, c: Cited) {
+  if (c.kind !== "memory" && c.kind !== "finding") return;
+  run(app.db, `update ${CARRIERS[c.kind].table} set embedding = null where id = ?`, c.id);
+  if (c.kind === "memory") reindexMemory(app, c.id);
 }
 
 /** Every address the deleted materials could come back by. */

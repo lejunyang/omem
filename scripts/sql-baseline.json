@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 807,
+      "count": 814,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -147,7 +147,7 @@
         "src/app/tools/search.ts": 2,
         "src/context/erasure/cited.ts": 8,
         "src/context/erasure/held.ts": 7,
-        "src/context/erasure/hide.ts": 3,
+        "src/context/erasure/hide.ts": 4,
         "src/context/erasure/memories.ts": 1,
         "src/context/erasure/plan.ts": 5,
         "src/context/erasure/rewrite.ts": 1,
@@ -211,6 +211,7 @@
         "src/context/search/uses/uses.ts": 1,
         "src/context/search/vectors/embedding-index.ts": 8,
         "src/context/search/vectors/embeddings.ts": 3,
+        "src/context/search/vectors/finding-vectors.ts": 6,
         "src/context/search/vectors/page-vectors.ts": 1,
         "src/context/search/vectors/vectors.ts": 1,
         "src/context/shared/range.ts": 4,
@@ -769,7 +770,7 @@
       }
     },
     "json_each": {
-      "count": 309,
+      "count": 311,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -812,6 +813,7 @@
         "src/context/search/search.ts": 6,
         "src/context/search/sqlite-text-index.ts": 1,
         "src/context/search/uses/uses.ts": 2,
+        "src/context/search/vectors/finding-vectors.ts": 2,
         "src/context/search/vectors/page-vectors.ts": 1,
         "src/context/search/vectors/vectors.ts": 1,
         "src/context/sources/findings.ts": 2,
@@ -1755,12 +1757,13 @@
       }
     },
     "partial-index": {
-      "count": 4,
+      "count": 5,
       "files": {
         "src/kernel/db/migrations/0300.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
         "src/kernel/db/migrations/0322-0346/0323.ts": 1,
-        "src/kernel/db/migrations/0322-0346/0327.ts": 1
+        "src/kernel/db/migrations/0322-0346/0327.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0328.ts": 1
       }
     },
     "other-sqlite": {

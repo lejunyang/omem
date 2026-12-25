@@ -77,8 +77,8 @@ async function viewSearch(ctx: ToolContext, query: string, opts: Omit<SearchOpti
   const visible = hitFilter(ctx.app, ctx.userId, entryOf);
   if (!view) return visibleHits(ctx.app, ctx.userId, await search(ctx.app, query, { ...opts, userId: ctx.userId, visible, conversationId: conversationOfRun(ctx.app, ctx.runId), ...(entryOf ? { entries: true } : {}) }), entryOf);
   const limit = opts.limit ?? 20;
-  // What later turns used is not known at the time replayed (search/uses/uses.ts).
-  const wide: SearchOptions = { ...opts, userId: ctx.userId, visible, routes: { uses: false }, includeIgnored: true, includeHistory: !!view.asOf || opts.includeHistory, limit: Math.min(120, limit * 3 + 10) };
+  // What later turns used (search/uses/uses.ts), and what was noted of a material since, is not known at the time replayed.
+  const wide: SearchOptions = { ...opts, userId: ctx.userId, visible, routes: { uses: false, findings: false }, includeIgnored: true, includeHistory: !!view.asOf || opts.includeHistory, limit: Math.min(120, limit * 3 + 10) };
   const hits = await cached(view, ["search", query, wide, view.asOf ?? null], () => search(ctx.app, query, wide));
   return visibleHits(ctx.app, ctx.userId, filterHits(ctx.app, view, hits)).slice(0, limit);
 }

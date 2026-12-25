@@ -5,6 +5,7 @@ import { matchedAsk } from "./asks.ts";
 import { nearOwners } from "./vectors/near.ts";
 import { anyUses, useMatches } from "./uses/uses.ts";
 import { embedQuery, embeddingSpaces, vectorSearch } from "./vectors/embeddings.ts";
+import { anyFindings, findingMatches } from "./vectors/finding-vectors.ts";
 import type { PageSection } from "./vectors/page-vectors.ts";
 import { retrieve, pluginHitFilter, type SharedSearchAccess, type Retrieved } from "./providers.ts";
 import { rerankScores } from "./rerank.ts";
@@ -52,6 +53,8 @@ export type Hit = {
   elsewhere?: { sourceId: string; title: string; spaceId: string }[];
   /** The source's text hash (for folding identical documents; not returned). */
   hash?: string;
+  /** What was noted of these lines when they were read (vectors/finding-vectors.ts), the first line of `snippet`. For the reranker; not returned: whoever hides the snippet hides this. */
+  said?: string;
   /** Replay (agents/replay-view.ts): the document or page changed after the question's time. */
   later?: boolean;
   /** The reranker's relevance when it reordered this hit (search/rerank.ts). */
@@ -80,7 +83,7 @@ export type SearchOptions = {
   /** Also return sources marked “ignore” (looking for one on purpose). */
   includeIgnored?: boolean;
   /** Disable individual recall routes (evaluation and debugging). `fts` is the words of materials, `text` those of pages, memories and requirement points. */
-  routes?: { fts?: boolean; text?: boolean; vector?: boolean; symbol?: boolean; plugins?: boolean; uses?: boolean };
+  routes?: { fts?: boolean; text?: boolean; vector?: boolean; symbol?: boolean; plugins?: boolean; uses?: boolean; findings?: boolean };
   /** false: do not retain query diagnostics or attach them to a run (browser context). */
   record?: boolean;
   /** false: the notes that shaped the result are not counted for the review list (a measurement is not someone looking). */
@@ -120,6 +123,8 @@ export type SearchOptions = {
 
 const RRF_K = 60;
 const UNOPENED_PAGE_WEIGHT = 0.7;
+/** Passages taken in by what was noted when they were read, for a search of the usual length. */
+const FINDINGS = 24;
 
 function spaceFilter(column: string, spaces?: string[], exclude: string[] = []) {
   if (!spaces?.length) return exclude.length ? { sql: ` and ${column} not in (${exclude.map(() => "?").join(",")})`, params: exclude } : { sql: "", params: [] as string[] };
@@ -346,7 +351,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   const searchTerms = queryTerms(query);
   const match = searchTerms.length > 0;
 
-  const route = { fts: true, text: true, vector: true, symbol: true, uses: true, ...opts.routes };
+  const route = { fts: true, text: true, vector: true, symbol: true, uses: true, findings: true, ...opts.routes };
   // A folder of the catalog: its sources only.
   const underIds = opts.under ? sourcesUnder(catalog(app, opts.under.space), opts.under.node) : (opts.sourceIds ?? null);
   if (underIds) for (const t of ["page", "memory", "requirement"] as const) types.delete(t);
@@ -461,10 +466,11 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     if (vec.length) lists.push(await passages("vector.hydrate", vec.map((v) => v.chunkId), "语义"));
   }
 
-  // Pages by their questions and their own text, memories by their questions (vectors/near.ts), and what questions put
-  // like this one came to rest on before (uses/uses.ts). A library with none of them keeps the lists and scores it had.
+  // Pages by their questions and their own text, memories by their questions (vectors/near.ts), what questions put
+  // like this one came to rest on before (uses/uses.ts), and passages by what was noted when they were read
+  // (vectors/finding-vectors.ts). A library with none of them keeps the lists and scores it had.
   const near = embeddingSpaces(app, opts.spaces ?? null), kept = !!embeddingSpaces(app, null);
-  if ((route.vector || opts.usesFrom) && app.config.embeddings.provider !== "none" && (!near || near.length)) {
+  if ((route.vector || route.findings || opts.usesFrom) && app.config.embeddings.provider !== "none" && (!near || near.length)) {
     let made: Promise<Float32Array | null> | undefined;
     const vector = () => (made ??= embedQuery(app, query, "query", near, opts.sourceSpaces).catch(() => null));
     const owners = !route.vector ? [] : await nearOwners(app, { vector, types, spaces: near ?? undefined, limit: pool, includeHistory: opts.includeHistory, closed: off.pages });
@@ -480,6 +486,13 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
       const q = await vector();
       const used = q ? await useMatches(app, q, { limit: 24, at: now(), spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom }).catch(() => []) : [];
       if (used.length) lists.push(await passages("uses.hydrate", used.map((u) => u.chunkId), "以往用过"));
+    }
+    if (route.findings && types.has("chunk") && !opts.shared && anyFindings(app)) {
+      const q = await vector();
+      const read = q ? await findingMatches(app, q, { limit: Math.max(FINDINGS, limit), spaces: near ?? undefined, sourceIds: underIds ?? undefined, kinds: opts.sourceKinds, closed: off.sources }).catch(() => []) : [];
+      const said = new Map(read.map((f) => [String(f.chunkId), f.said]));
+      if (read.length) lists.push((await passages("findings.hydrate", read.map((f) => f.chunkId), "整理结果")).map((r) =>
+        said.get(r.hit.id) ? { ...r, hit: { ...r.hit, said: said.get(r.hit.id), snippet: `${said.get(r.hit.id)}\n${r.hit.snippet}` } } : r));
     }
   }
 
@@ -507,6 +520,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
         prev.score += add;
         if (item.hit.matchedAsk) prev.matchedAsk = item.hit.matchedAsk;
         if (item.hit.section !== undefined) Object.assign(prev, { snippet: item.hit.snippet, section: item.hit.section });
+        if (item.hit.said) Object.assign(prev, { snippet: item.hit.snippet, said: item.hit.said });
         if (!prev.via.includes(item.via)) prev.via.push(item.via);
       } else fused.set(item.key, { ...item.hit, score: add, via: [item.via] });
     }
@@ -576,6 +590,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   for (const h of out) {
     delete h.noteIds;
     delete h.hash;
+    delete h.said;
   }
   return out;
 }
@@ -596,7 +611,7 @@ async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOpti
   );
   const candidates = head.map(h => ({
     type: h.type, id: h.id, spaceId: h.spaceId, sourceId: h.sourceId, sourceKind: h.sourceKind,
-    text: `${h.path || h.title}\n${(h.type === "chunk" && h.access !== "check" && chunks.get(h.id)) || h.snippet}`.slice(0, 4000),
+    text: `${h.path || h.title}\n${h.access === "check" || !h.said ? "" : `${h.said}\n`}${(h.type === "chunk" && h.access !== "check" && chunks.get(h.id)) || h.snippet}`.slice(0, 4000),
   }));
   const { scores, provider } = await rerankScores(app, query, candidates, opts);
   if (!scores) return;

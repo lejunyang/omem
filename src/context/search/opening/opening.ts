@@ -10,12 +10,14 @@ import { plainText } from "../present.ts";
 import { type Hit, search } from "../search.ts";
 import { noteTurnWords } from "../search-log.ts";
 import { usedIn } from "../uses/uses.ts";
+import { NOTED } from "../vectors/finding-vectors.ts";
 
 /**
  * What a chat turn opens with (docs/v2/context/recall.md): the materials and Wiki pages closest in meaning to what
  * it is about, a line each. They are leads, not answers: the agent opens the ones that fit, instead of finding out by
  * several searches that they are there. By meaning only: word matches on a paragraph of context bring back whatever
- * is long. Code is left out: what it is about is found by name. With them, what earlier ones from the same place came
+ * is long. Code is left out: what it is about is found by name. A material is found by its own text, and by what was
+ * noted of it when it was read, which is then what its line says. With them, what earlier ones from the same place came
  * to rest on: the next alert a rule fires on, the next stage of an item's flow, a problem much like one reported in the
  * group before.
  */
@@ -26,7 +28,7 @@ const POOL = 40;
 const FLAT = 60;
 /** One from this space counts for more, and one that has not changed for long for down to half. */
 const HERE = 1.3, HALF_LIFE_DAYS = 7;
-const LINE = 120;
+const LINE = 120, NOTE = 180;
 /** A rule fires on much the same thing each time, and a flow stays with its item: theirs count twice, however they are worded. A group talks of all sorts: there, only what was asked much like this. */
 const SENT = { near: 0, weight: 2 }, SAID = { near: 0.6, weight: 1 };
 /** An agent session a rule goes on with knows what it used; a group's other topics it does not. */
@@ -44,21 +46,24 @@ export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: str
   // Each ranked by itself and joined by rank. One search over all of them gives out its places by the passage: the pages,
   // the ones among them this person may not open, and a long document's many passages leave a handful of materials.
   const before = past ? null : usedBefore(o);
-  const ranked = async (type: "chunk" | "page", weight: number, from?: { origin: string; near: number }) => {
+  const ranked = async (type: "chunk" | "page", weight: number, by: "vector" | "findings" | { origin: string; near: number } = "vector") => {
+    const from = typeof by === "string" ? undefined : by;
     const hits = visibleHits(app, o.userId, await search(app, o.about, {
       userId: o.userId, spaces: o.readable ? [...o.readable] : undefined, sourceSpaces: [o.spaceId], visible: hitFilter(app, o.userId), types: [type], sourceKinds: KINDS,
-      routes: { fts: false, text: false, symbol: false, plugins: false, vector: !from, uses: !!from }, usesFrom: from, conversationId: o.conversationId, rerank: false, record: false, countNotes: false, perSource: 1, limit: past ? POOL * 2 : POOL,
+      routes: { fts: false, text: false, symbol: false, plugins: false, vector: by === "vector", findings: by === "findings", uses: !!from }, usesFrom: from, conversationId: o.conversationId, rerank: false, record: false, countNotes: false, perSource: 1, limit: past ? POOL * 2 : POOL,
     }));
     return { weight, hits: past ? past.hits(hits).slice(0, POOL) : hits };
   };
   const lists = await Promise.all([
     ...(o.materials ? [ranked("chunk", 1)] : []), ...(o.pages ? [ranked("page", 1)] : []),
+    // What was noted since is not known to a question answered again.
+    ...(o.materials && !past ? [ranked("chunk", 1, "findings")] : []),
     ...(o.materials && before ? [ranked("chunk", before.weight, { origin: o.origin!, near: before.near })] : []),
   ]);
   const found = new Map<string, { h: Hit; score: number }>();
   for (const { weight, hits } of lists) hits.forEach((h, i) => {
     const ref = h.type === "page" ? `page:${h.id}` : `src:${h.sourceId}`, had = found.get(ref), score = weight / (FLAT + i + 1);
-    if (had) had.score += score;
+    if (had) { had.score += score; if (h.snippet.startsWith(NOTED)) had.h = h; }
     else found.set(ref, { h, score });
   });
   const ids = (type: Hit["type"]) => JSON.stringify([...found.values()].flatMap(({ h }) => (h.type !== type ? [] : [type === "chunk" ? h.sourceId! : h.id])));
@@ -83,7 +88,7 @@ const day = (at: string) => at.slice(5, 10);
 /** What it said then is not known when it changed since (`later`, in a question answered again). */
 const said = (h: Hit, text: string) => h.later ? "提问之后改过，打开看" : clip(text);
 const pageLine = (h: Hit, r: Row) => `页面 ${r.id}「${clip(r.title, 60)}」（${day(r.at)}）：${said(h, r.summary || h.snippet)}${h.section && !h.later ? `（最接近的一节：${clip(h.section, 40)}）` : ""}`;
-const materialLine = (h: Hit, r: Row) => `src:${r.id}#L${h.lineStart}-L${h.lineEnd}「${clip(r.title, 60)}」（${KIND_GROUPS[r.kind] ?? r.kind}，${day(r.at)}）：${said(h, h.snippet)}`;
+const materialLine = (h: Hit, r: Row) => `src:${r.id}#L${h.lineStart}-L${h.lineEnd}「${clip(r.title, 60)}」（${KIND_GROUPS[r.kind] ?? r.kind}，${day(r.at)}）：${h.snippet.startsWith(NOTED) ? clip(h.snippet.split("\n")[0], NOTE) : said(h, h.snippet)}`;
 
 const BY = { task: "按这次任务的内容", turn: "按这条消息和它的前文" };
 export const openingBlock = (slot: keyof typeof BY, leads: readonly TurnLead[]) => `## 可能用得上的材料和页面
