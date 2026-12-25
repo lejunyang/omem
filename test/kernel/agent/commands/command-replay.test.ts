@@ -16,7 +16,7 @@ import { addMessage, ensureConversation } from "../../../../src/kernel/agent/ses
 import { issueToolToken, revokeToolToken } from "../../../../src/agents/tools.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { commandRuleSchema } from "../../../../src/core/config.ts";
-import { one, run } from "../../../../src/core/db.ts";
+import { one, run, dbTurn } from "../../../../src/core/db.ts";
 import { healthReport } from "../../../../src/kernel/base/diagnostics/health.ts";
 import { collectCase } from "../../../../src/loops/improve/evals/cases.ts";
 import { LiveCommandCache, replayIgnoreOptions } from "../../../../src/loops/improve/evals/live-command.ts";
@@ -37,8 +37,11 @@ describe.skipIf(process.platform === "win32")("command replay", () => {
   let removeCredential: () => void;
   const tokens: string[] = [];
   const newRun = async (kind: "ask" | "eval-arm" = "ask") => {
-    const r = await createRun(app, { userId: "owner", kind, spaceId: "personal", title: "示例查询", input: {} });
-    await run(app.db, "update runs set status='done' where id=?", r.id);
+    const r = await dbTurn(async () => {
+      const r = await createRun(app, { userId: "owner", kind, spaceId: "personal", title: "示例查询", input: {} });
+      await run(app.db, "update runs set status='done' where id=?", r.id);
+      return r;
+    });
     return r;
   };
   const path = (dir: string) => [dir, process.env.PATH].join(delimiter);
@@ -359,8 +362,11 @@ describe("command gate bypass watch", () => {
       const dir = join(app.home, "guarded");
       mkdirSync(dir);
       writeFileSync(join(dir, "git"), "");
-      const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例查询", input: {} });
-      await run(app.db, "update runs set status='done' where id=?", r.id);
+      const r = await dbTurn(async () => {
+        const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例查询", input: {} });
+        await run(app.db, "update runs set status='done' where id=?", r.id);
+        return r;
+      });
       const stop = watchCommandGate(app, r.id, dir);
       const execute = async (command: unknown, callId: string) => {
         await addRunEvent(app, r.id, "tool", { id: callId, kind: "execute", status: "in_progress", input: { command } });

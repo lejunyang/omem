@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../src/core/app.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { addRunEvent, createRun, getRun, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { addMessage, ensureConversation } from "../../../src/kernel/agent/session/threads.ts";
 import { collectCase, loadFrozen } from "../../../src/loops/improve/evals/cases.ts";
@@ -106,8 +106,11 @@ describe("evaluation scouts over fake ACP", () => {
     const conv = await ensureConversation(app, { spaceId: "personal" });
     const msg = await addMessage(app, conv, "user", "项目 A 应该怎么处理", null);
     await run(app.db, "update messages set created_at=? where id=?", old, msg);
-    const asked = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
-    await run(app.db, "update runs set status='done',created_at=?,output=? where id=?", old, JSON.stringify({ answer: "旧做法" }), asked.id);
+    const asked = await dbTurn(async () => {
+      const asked = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
+      await run(app.db, "update runs set status='done',created_at=?,output=? where id=?", old, JSON.stringify({ answer: "旧做法" }), asked.id);
+      return asked;
+    });
     caseId = (await collectCase(app, asked.id, { userId: "owner", by: "owner", rubric: ["按新做法处理"] })).id;
   });
   afterAll(async () => {
@@ -160,8 +163,11 @@ describe("evaluation scouts over fake ACP", () => {
     const conv = await ensureConversation(app, { spaceId: "personal" });
     const msg = await addMessage(app, conv, "user", "项目 A 应该怎么处理", null);
     await run(app.db, "update messages set created_at=? where id=?", old, msg);
-    const asked = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
-    await run(app.db, "update runs set status='done',created_at=?,output=? where id=?", old, JSON.stringify({ answer: "旧做法" }), asked.id);
+    const asked = await dbTurn(async () => {
+      const asked = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "项目 A", input: { conversationId: conv, messageIds: [msg] } });
+      await run(app.db, "update runs set status='done',created_at=?,output=? where id=?", old, JSON.stringify({ answer: "旧做法" }), asked.id);
+      return asked;
+    });
     recordTool(app, asked.id, "read_source", { source: frozen }, { text: "按新做法处理。", isError: false }, 1, false);
     const profile = { tool: "read_profile", args: { subject: "person:people/小王" } };
     for (const text of ["第一次画像", "第二次画像"]) recordTool(app, asked.id, profile.tool, profile.args, { text, isError: false }, 1, false);
@@ -225,10 +231,12 @@ describe("evaluation scouts over fake ACP", () => {
     for (const [i, question] of ["项目 A 应该怎么处理", "再核对一次项目 A 的处理方式"].entries()) {
       const at = new Date(Date.now() - (60 - i * 2) * 60_000).toISOString();
       const msg = await addMessage(app, conv, "user", question, null);
-      const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [msg] } });
       await run(app.db, "update messages set created_at=? where id=?", at, msg);
-      await run(app.db, "update runs set status='done',created_at=?,output=? where id=?", at, JSON.stringify({ answer: "旧做法" }), r.id);
-      ids.push(r.id);
+      await dbTurn(async () => {
+        const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: question, input: { conversationId: conv, messageIds: [msg] } });
+        await run(app.db, "update runs set status='done',created_at=?,output=? where id=?", at, JSON.stringify({ answer: "旧做法" }), r.id);
+        ids.push(r.id);
+      });
     }
     const c = await collectCase(app, ids[0], { userId: "owner", by: "owner", scope: "session", rubric: ["按新做法处理"] });
     writeFileSync(planFile, JSON.stringify({ pair: { read: source, delay: 1500 } }));

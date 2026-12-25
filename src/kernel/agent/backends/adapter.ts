@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbAfter } from "../../../core/db.ts";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { promisify } from "node:util";
@@ -208,7 +208,7 @@ export function startTask(id: string, action: AdapterJob["action"], meta: Pick<A
   if (running?.running) throw new HttpError(409, `${id} 正在${running.action === "install" ? "安装" : "升级"}`);
   const job: AdapterJob = { id, action, ...meta, startedAt: new Date().toISOString(), running: true, output: "" };
   jobs.set(id, job);
-  const p = queue.then(async () => dbTurn(async () => {
+  const p = queue.then(async () => dbAfter(async () => {
     try {
       await work(job);
     } catch (e) {

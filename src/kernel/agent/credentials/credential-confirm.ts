@@ -1,7 +1,7 @@
 import { seqFind } from "../../../core/seq.ts";
 import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbAfter } from "../../../core/db.ts";
 import { nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { HttpError, now, untilAbort } from "../../../core/util.ts";
 import { cancelAsk, conversationOfRun, createAsk, registerAskHandler } from "../../asks/asks.ts";
@@ -76,7 +76,7 @@ export async function confirmOwnerWrite(app: App, runId: string, requester: stri
     context: { handler: ownerWrite, askedBy: requester, fromRun: runId, expiresAt, operation } });
   const pending = waitDecision(ask.id, timeout, signal);
   if (thread) void import("../session/inbox.ts").then(({ deliverToThread }) =>
-    dbTurn(async () => deliverToThread(app, thread.id, `已请${await nameForOthers(app, OWNER)}确认用他的账号执行这一条，等他答复（10 分钟内）。`))).catch(() => {});
+    dbAfter(async () => deliverToThread(app, thread.id, `已请${await nameForOthers(app, OWNER)}确认用他的账号执行这一条，等他答复（10 分钟内）。`))).catch(() => {});
   const answer = await pending;
   if (!answer) await cancelAsk(app, ask.id, "本人没批准");
   // The requester reads his run's events: the owner goes by name there.
@@ -155,9 +155,9 @@ export async function confirmCredential(app: App, runId: string, requester: stri
         context: { handler, askedBy: requester, fromRun: runId, expiresAt, lendingKey, ...(exact && { exactHash: exact.argsHash }), ...(chat ? { chatThread: thread!.id } : {}) } });
       const answerPending = waitDecision(ask.id, Math.max(0, deadline - Date.now()), combined);
       if (chat) void channel!.remindInGroup(app, ask, thread!, runId).catch((error: Error) =>
-        dbTurn(() => addRunEvent(app, runId, "status", { text: `群内确认提醒未送达：${error.message}`, askId: ask.id })));
+        dbAfter(() => addRunEvent(app, runId, "status", { text: `群内确认提醒未送达：${error.message}`, askId: ask.id })));
       if (thread) void import("../session/inbox.ts").then(({ deliverToThread }) =>
-        dbTurn(async () => deliverToThread(app, thread.id, `已请 ${await nameForOthers(app, holder)} 确认，等对方答复。`))).catch(() => {});
+        dbAfter(async () => deliverToThread(app, thread.id, `已请 ${await nameForOthers(app, holder)} 确认，等对方答复。`))).catch(() => {});
       const answer = await answerPending;
       if (!answer) await cancelAsk(app, ask.id, signal.aborted ? "请求已取消" : "持有人没同意");
       const detail = { askId: ask.id, runId, requester, holder, kind, resource, choice: answer?.choice ?? null };

@@ -1,4 +1,4 @@
-import { dbTurn } from "../../core/db.ts";
+import { dbEvent } from "../../core/db.ts";
 import { request as httpRequest, type IncomingMessage, type Server } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Duplex } from "node:stream";
@@ -244,7 +244,7 @@ function serveRelay(app: App, req: IncomingMessage, socket: Duplex, head: Buffer
 /** The upgrade paths, on this instance's server (http.ts). Returns true when it took the request. */
 export function attachPeerBack(app: App, server: Server) {
   st(app.home).server = server;
-  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => dbTurn(async () => {
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => dbEvent(async () => {
     const m = BACK_PATH.exec(req.url ?? "");
     if (!m) return;
     if (!await ownerOf(app, req)) return refuse(socket, "401 Unauthorized");
@@ -288,7 +288,7 @@ function dial(app: App, id: string) {
   if (prev) stopDialer(prev);
   const d: Dialer = { id, state: "connecting", since: null, error: null, attempts: 0, socket: null, timer: null, stopped: false };
   dialers.set(id, d);
-  connect(app, d);
+  void connect(app, d);
 }
 
 function retry(app: App, d: Dialer, why: string) {
@@ -298,7 +298,7 @@ function retry(app: App, d: Dialer, why: string) {
   d.error = why;
   const wait = BACKOFF[Math.min(d.attempts, BACKOFF.length - 1)];
   d.attempts++;
-  d.timer = setTimeout(() => connect(app, d), wait);
+  d.timer = setTimeout(() => void connect(app, d), wait);
   d.timer.unref();
 }
 

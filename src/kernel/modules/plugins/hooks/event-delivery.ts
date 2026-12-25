@@ -4,7 +4,7 @@ import { mark } from "../../../base/diagnostics/loop-monitor.ts";
 import { DELIVERY_LEASE_MS, DELIVERY_TIMEOUT_MS, retryFailure } from "../services/delivery-policy.ts";
 import { drainOutlets } from "../services/notifier.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, run, dbTurn } from "../../../../core/db.ts";
+import { all, run, dbAfter } from "../../../../core/db.ts";
 import { subscriptions } from "./process-hooks.ts";
 import type { PluginEventV1 } from "../types.ts";
 
@@ -72,7 +72,7 @@ export function startPluginDelivery(app: App, eventsEnabled = true) {
     busy = true;
     mark("定时：插件投递");
     try {
-      const results = await Promise.allSettled([dbTurn(() => drainOutlets(app)), eventsEnabled && dbTurn(() => deliverPluginEvents(app))]);
+      const results = await Promise.allSettled([dbAfter(() => drainOutlets(app)), eventsEnabled && dbAfter(() => deliverPluginEvents(app))]);
       for (const result of results) if (result.status === "rejected") console.warn("[omem] 插件投递失败", result.reason);
     }
     finally { busy = false; }

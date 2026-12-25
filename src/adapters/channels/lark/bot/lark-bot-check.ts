@@ -1,4 +1,4 @@
-import { dbLater, dbTurn } from "../../../../core/db.ts";
+import { dbLater, dbAfter } from "../../../../core/db.ts";
 import { larkConfig, type LarkConfig } from "../module/config.ts";
 import { rawModuleSection } from "../../../../kernel/modules/config.ts";
 import { featuresOf } from "../../../../kernel/identity/features.ts";
@@ -199,7 +199,7 @@ export async function updateLarkBotByScan(app: App, ref: string, userId: string)
       issued = true;
       resolve({ url, expiresInMinutes: Math.round(expires / 60) });
     }) })
-      .then(async (creds) => dbTurn(async () => {
+      .then(async (creds) => dbAfter(async () => {
         if (!issued || creds.appId !== appId || !await stillMine()) throw new Error("机器人绑定或账号权限已变化");
         const before = await checkLarkApp(creds.appId, creds.appSecret).catch(() => null);
         if (!await stillMine()) throw new Error("机器人绑定或账号权限已变化");
@@ -217,7 +217,7 @@ export async function updateLarkBotByScan(app: App, ref: string, userId: string)
           urgency: gaps.length ? "normal" : "later",
         });
       }))
-      .catch(() => dbTurn(async () => {
+      .catch(() => dbAfter(async () => {
         if (!issued) return resolve({ error: "未能生成扫码链接，请稍后重试" });
         if ((await decisionMakers(app, { action: "assistant.bind", ownerId: userId })).includes(userId))
           await notify(app, { userId, title: "飞书机器人未能更新", body: "请检查扫码是否过期、助手是否仍归你且已启用，然后重试。" });

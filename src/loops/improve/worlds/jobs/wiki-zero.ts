@@ -1,5 +1,5 @@
 import { seqFlatMap, seqMap } from "../../../../core/seq.ts";
-import { one } from "../../../../core/db.ts";
+import { dbTurn, one } from "../../../../core/db.ts";
 import type { Execution } from "../../../../kernel/agent/execution.ts";
 import { cancelRun, type Run } from "../../../../kernel/agent/run/runs.ts";
 import { answerAsk } from "../../../../kernel/asks/asks.ts";
@@ -63,11 +63,13 @@ export async function wikiZero(world: World, { pages: most = Infinity, materials
     const drafted = await done(await generateWiki(app, params));
     const proposal = (await readProposal(app.db, { kind: OUTLINE_KIND, id: drafted.output.outline as string }))!;
     outline = structuredClone(proposal.change as OutlineChange);
-    const { state } = await decideProposal(app, { userId, runId: null }, proposal.ref, { action: "adopt", version: proposal.version });
-    if (state !== "applied") throw new Error(`提纲没有采纳成功（${state}）`);
-
-    enter("samples");
-    let full = await write(JSON.parse((await sampleWrites(app, spaceId))[0].input).generation, "samples");
+    // One turn: the sample pages over the limit are called off before any of them starts.
+    let full = await dbTurn(async () => {
+      const { state } = await decideProposal(app, { userId, runId: null }, proposal.ref, { action: "adopt", version: proposal.version });
+      if (state !== "applied") throw new Error(`提纲没有采纳成功（${state}）`);
+      enter("samples");
+      return write(JSON.parse((await sampleWrites(app, spaceId))[0].input).generation, "samples");
+    });
     if (!full) {
       enter("plan");
       await answerAsk(app, (await outlineProgress(app, spaceId, userId))!.askId!, { choice: 0, by: userId });

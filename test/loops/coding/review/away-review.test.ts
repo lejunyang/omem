@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { run, dbLater } from "../../../../src/core/db.ts";
+import { run, dbLater, dbTurn } from "../../../../src/core/db.ts";
 import { saveConfig } from "../../../../src/core/config.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { __testHandlers, addRunEvent, getRun, runEvents, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
@@ -50,8 +50,12 @@ it("reviews with two sessions at once, one here and one on another device that r
   await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
 
   const review = async () => {
-    const r = await createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "只退未发货的行", fetch: false, othersWork: true }, undefined, "owner");
-    await run(app.db, "update runs set status = 'running' where id = ?", r.id);
+    // Taken here, not by the worker.
+    const r = await dbTurn(async () => {
+      const r = await createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "只退未发货的行", fetch: false, othersWork: true }, undefined, "owner");
+      await run(app.db, "update runs set status = 'running' where id = ?", r.id);
+      return r;
+    });
     await __testHandlers.get("code")!({ app, run: await getRun(app, r.id), signal: new AbortController().signal,
       event: (type, data) => dbLater(() => addRunEvent(app, r.id, type, data)), output: (data) => setRunOutput(app, r.id, data) });
     return r;

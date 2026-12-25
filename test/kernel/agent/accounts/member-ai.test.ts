@@ -30,7 +30,7 @@ import { closeVault } from "../../../../src/kernel/identity/vault.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { allProfiles, configSchema } from "../../../../src/core/config.ts";
 import { setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
-import { all, run } from "../../../../src/core/db.ts";
+import { all, run, dbTurn } from "../../../../src/core/db.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../../../../src/core/users.ts";
 import { registerAgentAccountRoutes } from "../../../../src/kernel/agent/agent-accounts-http.ts";
 import "../../../../src/kernel/agent/jobs.ts";
@@ -221,8 +221,8 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
       { profile: "input-demo", use: "own" }, { profile: "alternate", use: "shared" },
     ] };
     const start = vi.spyOn(accounts, "startLogin").mockResolvedValue({ url: "https://auth.example.test/code", input: true });
-    const r = await createRun(app, { kind: "ask", userId: "ann", title: "贴码授权", notBefore: new Date(Date.now() + 60_000).toISOString(), input: { answer: true } });
-    await run(app.db, "update runs set status='running' where id=?", r.id);
+    const r = await dbTurn(async () => { const r = await createRun(app, { kind: "ask", userId: "ann", title: "贴码授权", notBefore: new Date(Date.now() + 60_000).toISOString(), input: { answer: true } });
+      await run(app.db, "update runs set status='running' where id=?", r.id); return r; });
     const p = allProfiles(app.config).find(p => p.id === "input-demo")!;
     const pick = async () => selectMemberRunAccount(app, p, { userId: "ann", runId: r.id, order: await memberRunOrder(app) });
     try {
@@ -487,8 +487,8 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     order();
     app.config.agents.members.login = "wait";
     await createUser(app, { id: "wait-only", name: "网页成员" });
-    const r = await createRun(app, { kind: "ask", userId: "wait-only", title: "等待成员授权", notBefore: new Date(Date.now() + 60_000).toISOString(), input: {} });
-    await run(app.db, "update runs set status='running' where id=?", r.id);
+    const r = await dbTurn(async () => { const r = await createRun(app, { kind: "ask", userId: "wait-only", title: "等待成员授权", notBefore: new Date(Date.now() + 60_000).toISOString(), input: {} });
+      await run(app.db, "update runs set status='running' where id=?", r.id); return r; });
     await expect(selectMemberRunAccount(app, allProfiles(app.config).find(p => p.id === "codex")!, {
       userId: "wait-only", runId: r.id, order: await memberRunOrder(app), waitForLogin: true,
     })).rejects.toBeInstanceOf(ResumeAfterAiLogin);

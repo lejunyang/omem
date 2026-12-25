@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { run } from "../../../../src/core/db.ts";
+import { run, tx } from "../../../../src/core/db.ts";
 import { hasAllSpaces } from "../../../../src/kernel/identity/permissions.ts";
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { deleteSource, upsertSource } from "../../../../src/context/sources/store.ts";
@@ -63,9 +63,7 @@ it("explicit empty spaces, a federated search and no user give no entry and no t
 
 it("past two thousand shares the last one is still found, by its words and by its id", async () => {
   const { app, own, share } = await setup();
-  await run(app.db, "begin");
-  for (let i = 0; i < 2000; i++) await share("shop", (await upsertSource(app, { spaceId: own, kind: "note", uri: `notes/batch-${i}.md`, title: `批量笔记 ${i}`, text: `示例商城的第 ${i} 份笔记` })).id);
-  await run(app.db, "commit");
+  await tx(app.db, async () => { for (let i = 0; i < 2000; i++) await share("shop", (await upsertSource(app, { spaceId: own, kind: "note", uri: `notes/batch-${i}.md`, title: `批量笔记 ${i}`, text: `示例商城的第 ${i} 份笔记` })).id); });
   const last = await upsertSource(app, { spaceId: own, kind: "note", uri: "notes/last.md", title: "最后一份", text: "独有的蓝莓券核销规则" });
   // Entry ids start with the time: wait for the next millisecond so this one sorts after the others.
   for (const t = Date.now(); Date.now() === t;) { /* next millisecond */ }

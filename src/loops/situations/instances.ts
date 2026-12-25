@@ -5,7 +5,7 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { extend } from "../../kernel/modules/extension-points.ts";
 import { noteSituationHuman, recordSituationMark } from "./marks.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx, dbBegun, dbTurn } from "../../core/db.ts";
+import { all, one, run, withinTx, dbBegun, dbTurn, dbAfter } from "../../core/db.ts";
 import { decideScene, noJudgeAction } from "../../kernel/asks/decision-log.ts";
 import { BELONGING_INSTRUCTIONS, roundOption } from "./belonging.ts";
 import { OWNER, accessibleSpaces, canWrite } from "../../core/users.ts";
@@ -193,7 +193,7 @@ export const serialSituation = <T>(app: App, contextId: string, fn: () => Promis
 function serial<T>(app: App, id: string, fn: () => Promise<T>): Promise<T> {
   let map = tails.get(app);
   if (!map) tails.set(app, map = new Map());
-  const result = (map.get(id) ?? Promise.resolve()).catch(() => {}).then(() => dbTurn(() => fn()));
+  const result = (map.get(id) ?? Promise.resolve()).catch(() => {}).then(() => dbAfter(() => fn()));
   const tail = result.catch(() => {});
   map.set(id, tail);
   void tail.then(() => { if (map.get(id) === tail) map.delete(id); });

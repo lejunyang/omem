@@ -14,7 +14,7 @@ import { setLarkBotClient } from "../../../src/adapters/channels/lark/messages/l
 import { all, one, run } from "../../../src/core/db.ts";
 import { boot } from "../../../src/main.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { testApp, readyHome } from "../../helpers.ts";
+import { testApp, readyHome, until } from "../../helpers.ts";
 
 const stamp = (at: number) => new Date(at).toISOString();
 const REMINDER = "【宿主提醒，不是本人说的】";
@@ -111,6 +111,7 @@ it("waits for injection acknowledgement and leaves an unsupported nudge for the 
     const ack = new Promise<"unsupported">(resolve => { acknowledge = resolve; });
     const steer = vi.fn(() => ack);
     const injecting = injectSayNudge(app, runId, steer);
+    await until(() => steer.mock.calls.length);
     expect(steer.mock.calls).toEqual([[expect.stringContaining("已经进行了 4 分钟")]]);
     expect(await injectSayNudge(app, runId, steer)).toBe(false);
     expect((await result()).text).not.toContain(REMINDER);

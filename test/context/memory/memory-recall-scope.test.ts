@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { roleNames, upkeepRoles } from "../../../src/core/config.ts";
-import { all, run } from "../../../src/core/db.ts";
+import { all, run, dbTurn } from "../../../src/core/db.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { lessonsForTask, lessonIdsForTask, prepareRun, runRole } from "../../../src/kernel/agent/run/runner.ts";
@@ -212,9 +212,12 @@ describe("recall scope over ACP", () => {
       const lesson = await memory(app, "项目 A 周二发布前跑回归测试", { agent: "assistant" });
       const fact = await memory(app, "项目 A 周二发布前跑回归测试，先确认回滚版本。", { kind: "fact" });
       await vectors(app); app.config.memory.passive.threshold = 0.5;
-      const answerRun = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "发布检查", input: { inline: true } });
-      const upkeepRun = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "整理材料", input: { inline: true } });
-      await run(app.db, "update runs set status = 'done' where id in (?,?)", answerRun.id, upkeepRun.id);
+      const [answerRun, upkeepRun] = await dbTurn(async () => {
+        const answerRun = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "发布检查", input: { inline: true } });
+        const upkeepRun = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "整理材料", input: { inline: true } });
+        await run(app.db, "update runs set status = 'done' where id in (?,?)", answerRun.id, upkeepRun.id);
+        return [answerRun, upkeepRun];
+      });
       const result = await runRole(app, { role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试", runId: answerRun.id, profileId: "fake" });
       const echo = JSON.parse(result.text);
       expect(echo.prompt).toContain("按这次任务自动找到的"); expect(echo.prompt).toContain(`mem:${fact.id}`);
@@ -239,8 +242,11 @@ describe("recall scope over ACP", () => {
       // Shared experience: which of it a task is told is decided by vectors, the questions' among them.
       const shared = await memory(app, "项目 A 周二发布前跑回归测试");
       await vectors(app);
-      const r = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "发布检查", input: { inline: true } });
-      await run(app.db, "update runs set status = 'done' where id = ?", r.id);
+      const r = await dbTurn(async () => {
+        const r = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "发布检查", input: { inline: true } });
+        await run(app.db, "update runs set status = 'done' where id = ?", r.id);
+        return r;
+      });
       const result = await runRole(app, { role: "assistant", spaceId: "personal", task: "项目 A 周二发布前跑回归测试", runId: r.id, profileId: "fake" });
       expect(lane.mock.calls.map(([job]) => job.op)).toContain("ask-vectors");
       // Chosen by the memory's own vector, as before there were question vectors.

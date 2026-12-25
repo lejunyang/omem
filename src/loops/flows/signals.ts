@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx, dbTurn, dbStart } from "../../core/db.ts";
+import { all, one, run, withinTx, dbTurn, dbStart, dbAfter } from "../../core/db.ts";
 import { git, gitAsync } from "../../core/git.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { getRun } from "../../kernel/agent/run/runs.ts";
@@ -151,7 +151,7 @@ export function checkGitSignals(app: App): Promise<void> {
   const active = checks.get(app);
   if (active) return active;
   const check = checkStageGitSignals(app)
-    .then(() => dbTurn(() => consumerActive("commit-claim") ? checkUnclaimedCommits(app) : undefined)).finally(() => { checks.delete(app); });
+    .then(() => dbAfter(() => consumerActive("commit-claim") ? checkUnclaimedCommits(app) : undefined)).finally(() => { checks.delete(app); });
   checks.set(app, check);
   return check;
 }

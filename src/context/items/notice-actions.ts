@@ -1,6 +1,6 @@
 import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
-import { one, run, dbTurn } from "../../core/db.ts";
+import { one, run, dbAfter } from "../../core/db.ts";
 import { chatMessagesOf, markReadIds, type NoticeFeedback, type Notification } from "../../kernel/asks/notify.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { canWrite } from "../../core/users.ts";
@@ -80,7 +80,7 @@ export async function answerNotice(app: App, notificationId: string, itemId: str
   // 这类不用提醒: the same lesson 忽略 and a disliking reaction teach (an ignore rule the push consults).
   if (choice === "mute") {
     void import("../../kernel/asks/notify-reactions.ts")
-      .then(({ handleNegativeNotification }) => dbTurn(() => handleNegativeNotification(app, n.id, "ignore")))
+      .then(({ handleNegativeNotification }) => dbAfter(() => handleNegativeNotification(app, n.id, "ignore")))
       .catch((e) => console.warn(`[omem] 学习免提醒规则失败：${(e as Error).message}`));
   }
   return { toast: choice === "option" || choice === "text" ? (runId ? "已交给助手" : "好的") : label, said, ...(runId ? { runId } : {}) };

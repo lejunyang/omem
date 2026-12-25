@@ -1,6 +1,6 @@
 import { seqFind, seqFlatMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { all, dbTurn } from "../../../core/db.ts";
+import { all, dbAfter } from "../../../core/db.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
 import { json } from "../../../core/util.ts";
 import type { Item } from "../../../context/items/store.ts";
@@ -11,7 +11,7 @@ export function withFollowEvidence<T>(app: App, userId: string, work: () => T | 
   let lanes = pending.get(app);
   if (!lanes) pending.set(app, lanes = new Map());
   const before = lanes.get(userId);
-  const result = before ? before.catch(() => {}).then(() => dbTurn(() => work())) : Promise.resolve(work());
+  const result = before ? before.catch(() => {}).then(() => dbAfter(() => work())) : Promise.resolve(work());
   lanes.set(userId, result);
   const clear = () => { if (lanes.get(userId) === result) lanes.delete(userId); };
   void result.then(clear, clear);

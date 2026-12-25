@@ -11,7 +11,7 @@ import { forgetReaders } from "../../../../src/kernel/identity/chat-readers.ts";
 import { lineStateTask } from "../../../../src/loops/intake/listen-assist.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
 import type { App } from "../../../../src/core/app.ts";
-import { all, one, run } from "../../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../../src/core/db.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
@@ -338,7 +338,11 @@ describe("the look at a shared line (listen-assist.ts, lines.ts)", () => {
     expect(task.split("\n").find((x) => x.includes("user_id xl"))).toContain(waiting.id);
     expect(task).toMatch(/for_people/);
 
-    const look = async () => { const r = await createRun(app, { userId: "owner", kind: "agent", spaceId: "proj", title: "看线", input: { lineState: l.id } }); await run(app.db, "update runs set status = 'running' where id = ?", r.id); return r.id; };
+    const look = async () => { const r = await dbTurn(async () => {
+   const r = await createRun(app, { userId: "owner", kind: "agent", spaceId: "proj", title: "看线", input: { lineState: l.id } });
+   await run(app.db, "update runs set status = 'running' where id = ?", r.id);
+   return r;
+ }); return r.id; };
     const personal = (await upsertSource(app, { spaceId: "personal", kind: "note", uri: "notes/mine.md", title: "本人的笔记", text: "只给本人看" })).id;
     await expect(async () => submitLineState(app, await look(), { now: "截至今天，接口在做", next: [{ text: "读笔记", why: "", refs: [`src:${personal}#L1`], kind: "read" }] })).rejects.toThrow(/只能引用空间 proj/);
     await expect(async () => submitLineState(app, await look(), { now: "截至今天，接口在做", for_people: [{ user_id: "xz", text: "和你无关" }] })).rejects.toThrow(/不在这条线上/);
@@ -353,7 +357,11 @@ describe("the look at a shared line (listen-assist.ts, lines.ts)", () => {
     expect(((await getRun(app, again)).output as { lineState?: { parts?: string[] } }).lineState?.parts).toBeUndefined();
     // Not on a line nobody follows.
     const solo = await line(app, "一个人的线");
-    const r = await createRun(app, { userId: "owner", kind: "agent", spaceId: "proj", title: "看线", input: { lineState: solo.id } }); await run(app.db, "update runs set status = 'running' where id = ?", r.id);
+    const r = await dbTurn(async () => {
+      const r = await createRun(app, { userId: "owner", kind: "agent", spaceId: "proj", title: "看线", input: { lineState: solo.id } });
+      await run(app.db, "update runs set status = 'running' where id = ?", r.id);
+      return r;
+    });
     await expect(() => submitLineState(app, r.id, { now: "截至今天", for_people: [{ user_id: "xw", text: "x" }] })).rejects.toThrow(/没有跟进人/);
 
     // 小王's morning card lists what the line says is his.

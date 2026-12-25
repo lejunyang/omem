@@ -161,8 +161,8 @@ export async function dispatchTasks(app: App, roundRunId: string, groups: { task
       input: { role: "coder", helperOf: roundRunId, tasks: g.tasks, note: g.note ?? "", task: (await seqMap(g.tasks, async (s) => `${taskLabel(s)} ${(await getTask(app, rootId, s)).title}`)).join("；") },
       parentId: roundRunId,
       userId: await runUser(app, roundRunId),
+      taken: true,
     });
-    await sql(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
     await app.emit({ type: "run", runId: r.id, status: "running" });
     for (const seq of g.tasks) await updateTask(app, rootId, seq, { coderRun: r.id }, { by: "coder", kind: "coder", text: `分给编码助手 ${n}${g.note?.trim() ? `：${g.note.trim()}` : ""}` });
     const helper: Helper = { runId: r.id, n, tasks: g.tasks, worktrees: [], done: Promise.resolve() };

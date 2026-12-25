@@ -18,7 +18,7 @@ import { rerankStatus, setRerankerForTests } from "../../../src/context/search/r
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import type { Retriever, RetrievalRef } from "../../../src/kernel/modules/plugins/types.ts";
-import { testApp, fakeEmbedder } from "../../helpers.ts";
+import { testApp, fakeEmbedder, until } from "../../helpers.ts";
 
 const undo: (() => void)[] = [];
 afterEach(() => {
@@ -158,7 +158,7 @@ it("全文读进程和召回同时工作，超时、异常和无效结果保留�
   let signal: AbortSignal | undefined;
   let beganBeforeSql = false;
   const lookup = vi.fn<Retriever["search"]>(async ctx => {
-    beganBeforeSql = reader.mock.calls.length === 0;
+    beganBeforeSql = !reader.mock.settledResults.some(r => (r.type as string) !== "incomplete");
     signal = ctx.signal;
     await new Promise(resolve => ctx.signal.addEventListener("abort", resolve, { once: true }));
     return [];
@@ -166,6 +166,7 @@ it("全文读进程和召回同时工作，超时、异常和无效结果保留�
   api.retriever({ id: "lookup", label: "召回", search: lookup });
   app.config.search.retrievers = [{ ...route, timeoutMs: 50 }];
   const pending = search(app, "费用", { userId: "owner" });
+  await until(() => reader.mock.calls.length);
   expect(reader).toHaveBeenCalled();
   expect(signal?.aborted).toBe(false);
   expect(await pending).toEqual(before);

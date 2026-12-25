@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { callTool, registerTool, unregisterTools } from "../../../../../src/agents/tools.ts";
 import type { App } from "../../../../../src/core/app.ts";
-import { all, one, run, dbLater } from "../../../../../src/core/db.ts";
+import { all, one, run, dbLater, dbTurn } from "../../../../../src/core/db.ts";
 import { withOutputs } from "../../../../../src/kernel/agent/answer/check/running.ts";
 import { pruneOutputChecks, runChecks } from "../../../../../src/kernel/agent/answer/check/store.ts";
 import { saveAnswer } from "../../../../../src/kernel/agent/answer/files.ts";
@@ -45,8 +45,11 @@ afterEach(() => {
 
 /** 一次选了模板的运行；`style` 传 null 是没有选过的（写代码、整理记忆）。 */
 async function start(style: Record<string, unknown> | null = { template: "brief", audiences: ["product-ops"], document: "report" }): Promise<RunContext> {
-  const { id } = await createRun(app, { userId: "owner", kind: "agent", title: "看报警", spaceId: "personal", input: {} });
-  await run(app.db, "update runs set status='running' where id=?", id);
+  const id = await dbTurn(async () => {
+    const { id } = await createRun(app, { userId: "owner", kind: "agent", title: "看报警", spaceId: "personal", input: {} });
+    await run(app.db, "update runs set status='running' where id=?", id);
+    return id;
+  });
   if (style) await setRunOutput(app, id, { answerStyle: style });
   return { app, run: await getRun(app, id), signal: abort.signal, event: (type, data) => dbLater(() => addRunEvent(app, id, type, data)), output: data => setRunOutput(app, id, data) };
 }

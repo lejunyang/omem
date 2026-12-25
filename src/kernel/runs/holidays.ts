@@ -146,7 +146,7 @@ export async function refreshHolidays(app: App, calendarId?: string, request: Ho
   }
   // Two requests at a time, bounded by 10 calendars and 10 sources each.
   const queue = [...jobs.values()];
-  await Promise.all([0, 1].map(async () => dbTurn(async () => { for (;;) { const job = queue.shift(); if (!job) return; await fetchYear(app, job.source, job.year, request); } })));
+  await Promise.all([0, 1].map(async () => { for (;;) { const job = queue.shift(); if (!job) return; await fetchYear(app, job.source, job.year, request); } }));
   return holidayStatus(app, calendarId);
 }
 registerScheduleKind("holiday-refresh", app => { void dbTurn(() => refreshHolidays(app)).catch(e => console.warn("[omem] 刷新节假日失败", e)); });

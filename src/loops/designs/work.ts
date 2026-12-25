@@ -1,6 +1,6 @@
 import { seqFind } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
-import { one, run, dbTurn } from "../../core/db.ts";
+import { one, run, dbTurn, dbAfter } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace } from "../../core/spaces.ts";
 import { OWNER } from "../../core/users.ts";
@@ -221,7 +221,7 @@ function refreshFollowCard(app: App, rootId: string) {
   void dbTurn(async () => {
     const task = await (await import("../supervise/supervisor-code.ts")).longTaskForRun(app, rootId);
     if (task?.status === "active") await (await import("../supervise/supervisor-report.ts")).refreshSupervisorCard(app, task.id);
-  }).catch((error) => dbTurn(() => addRunEvent(app, rootId, "warning", { message: `更新跟进的进度卡失败：${String(error)}` })));
+  }).catch((error) => dbAfter(() => addRunEvent(app, rootId, "warning", { message: `更新跟进的进度卡失败：${String(error)}` })));
 }
 
 /**

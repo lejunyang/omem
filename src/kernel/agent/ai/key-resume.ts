@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbEvent } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { endedKeyPauses, pauseOver } from "../backends/capacity.ts";
 import { AiRateLimitWaitExpired, FIRST_TRY_MS } from "./ai-rate-limit.ts";
@@ -21,7 +21,7 @@ export async function goFirst(app: App, provider: string, model: string, wait: {
     let running = trying.get(app);
     if (!running) trying.set(app, running = new Map());
     const tries = running;
-    const other = keys.map(k => tries.get(k)).find(p => p);
+    const other = keys.map(k => tries.get(k)).find(p => p !== undefined);
     if (other) {
       await ended(other, wait);
       continue;
@@ -37,7 +37,7 @@ export async function goFirst(app: App, provider: string, model: string, wait: {
       if (back) await pauseOver(app, keys);
       over();
     };
-    return { sent: () => { clearTimeout(timer); timer = setTimeout(() => dbTurn(() => done(true)), FIRST_TRY_MS); }, done };
+    return { sent: () => { clearTimeout(timer); timer = setTimeout(() => dbEvent(() => done(true)), FIRST_TRY_MS); }, done };
   }
 }
 

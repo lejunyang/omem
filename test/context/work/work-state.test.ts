@@ -15,7 +15,7 @@ import { persistChatMessages, type LarkMessage } from "../../../src/adapters/cha
 import { noteOpenedDocs } from "../../../src/adapters/channels/lark/lark-personal.ts";
 import { rememberPerson } from "../../../src/adapters/channels/lark/identity/lark-people.ts";
 import "../../../src/adapters/channels/lark/messages/lark-mentions.ts";
-import { one, run } from "../../../src/core/db.ts";
+import { one, run, dbTurn } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { mentionChannel } from "../../../src/loops/mentions/channel.ts";
@@ -81,8 +81,11 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
   await noteOpenedDocs(app, ["https://tenant.larkoffice.com/docx/Travel"]);
   const item = await upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "周四前给出退款接口文档", status: "open" });
   await run(app.db, "insert into lark_meetings(meeting_id, topic, status, started_at, ended_at, updated_at) values('m1', '退款改造评审', 'ended', ?, ?, ?)", new Date(base).toISOString(), new Date(base + 3600_000).toISOString(), new Date().toISOString());
-  const asked = await createRun(app, { kind: "ask", spaceId: "personal", title: "查一下退款对账的报表在哪", input: {}, userId: "owner" });
-  await run(app.db, "update runs set status = 'done' where id = ?", asked.id);
+  const asked = await dbTurn(async () => {
+    const asked = await createRun(app, { kind: "ask", spaceId: "personal", title: "查一下退款对账的报表在哪", input: {}, userId: "owner" });
+    await run(app.db, "update runs set status = 'done' where id = ?", asked.id);
+    return asked;
+  });
 
   it("gathers the facts of the window: chats, documents, items, meetings, asks", async () => {
     const f = await workFacts(app, { since: new Date(base - 86400_000).toISOString() });
@@ -161,8 +164,11 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     // A rule naming the chat, and an earlier handling there, go in as well.
     const { saveRule } = await import("../../../src/loops/rules/store.ts");
     await saveRule(app, { name: "讨论群评审", description: "讨论群里有人约评审就看日历", enabled: true, trigger: { event: "message" }, conditions: { all: [{ field: "chat.id", op: "equals", value: "oc_team" }] }, judge: "code", actions: [{ type: "notify" }] } as never, "user", OWNER);
-    const handled = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "处理", input: { mention: { chatId: "oc_team" } } });
-    await run(app.db, "update runs set status = 'done', output = ? where id = ?", JSON.stringify({ answer: "小李约了周三的评审，已经回复" }), handled.id);
+    const handled = await dbTurn(async () => {
+      const handled = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "处理", input: { mention: { chatId: "oc_team" } } });
+      await run(app.db, "update runs set status = 'done', output = ? where id = ?", JSON.stringify({ answer: "小李约了周三的评审，已经回复" }), handled.id);
+      return handled;
+    });
     const again = await triageMaterial(app, "owner", mentionChannel("lark"), { chatId: "oc_team", chatName: "项目 A 讨论群", chatKind: "group", topicId: null, spaceId: "personal", messages: [] });
     expect(again.本人给这个会话设的规则).toContain("讨论群评审");
     expect(again.最近在这个会话里的处理).toContain("小李约了周三的评审");

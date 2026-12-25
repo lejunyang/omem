@@ -2,7 +2,7 @@ import { extensions } from "../../../kernel/modules/extension-points.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { App } from "../../../core/app.ts";
 import { hostCaptureSpace } from "../../../kernel/identity/capture-space.ts";
-import { all, one, run, tx, dbTurn, dbLater } from "../../../core/db.ts";
+import { all, one, run, tx, dbTurn, dbLater, dbEvent } from "../../../core/db.ts";
 import { notifyHost, releaseLater } from "../../../kernel/asks/notify.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { json, now, truncate } from "../../../core/util.ts";
@@ -112,7 +112,7 @@ function startConsumer(app: App, key: string) {
     for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
       const line = buf.slice(0, i).trim();
       buf = buf.slice(i + 1);
-      if (line) dbLater(() => onLine(line));
+      if (line) dbEvent(() => onLine(line));
     }
   });
   proc.stderr!.setEncoding("utf8").on("data", (d: string) => {

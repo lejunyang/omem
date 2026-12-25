@@ -1,4 +1,4 @@
-import { dbTurn, dbTurnAtFirstQuery } from "../../../core/db.ts";
+import { dbTurn, dbTurnAtFirstQuery, dbEvent, dbAfter } from "../../../core/db.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
@@ -140,7 +140,7 @@ export class DeviceReservation {
       const expires = Date.parse(this.info.expiresAt ?? "");
       const now = Date.now();
       if (!Number.isFinite(expires)) {
-        this.timer = setTimeout(() => dbTurn(() => refresh()), 30_000).unref();
+        this.timer = setTimeout(() => dbEvent(() => refresh()), 30_000).unref();
         return;
       }
       if (now >= expires) return end();
@@ -148,21 +148,21 @@ export class DeviceReservation {
       const renewAt = Math.max(expires - renewBefore, this.retryAt);
       // Even while renew is in flight the current deadline still applies.
       const wakeAt = renew && renewAt > now ? Math.min(renewAt, expires) : expires;
-      this.timer = setTimeout(() => dbTurn(() => refresh()), Math.min(wakeAt - now, 30_000)).unref();
+      this.timer = setTimeout(() => dbEvent(() => refresh()), Math.min(wakeAt - now, 30_000)).unref();
       if (renew && renewAt <= now) {
         let ctx;
         try { ctx = await this.writeContext("dn"); } catch { return end(); }
         this.renewing = invoke(this.entry, ctx, "续期", async () =>
           expirySchema.parse(await renew.call(this.entry.def, ctx, { key: this.info.key, minutes: leaseMinutes })))
-          .then(({ expiresAt }) => dbTurn(async () => {
+          .then(({ expiresAt }) => dbAfter(async () => {
             if (expiresAt && !this.expired) this.info.expiresAt = expiresAt;
             await audit(this.app, this.userId, "remote.device.renew", this.provider, { key: this.info.key, ok: true, expiresAt: expiresAt ?? null });
-          }), e => dbTurn(async () => {
+          }), e => dbAfter(async () => {
             await audit(this.app, this.userId, "remote.device.renew", this.provider, { key: this.info.key, ok: false });
             throw e;
           }))
           .catch(e => console.warn(`[omem] ${e.message}`))
-          .finally(() => dbTurn(async () => {
+          .finally(() => dbAfter(async () => {
             this.renewing = undefined;
             this.retryAt = Date.now() + renewRetry;
             await refresh();

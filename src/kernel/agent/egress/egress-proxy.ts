@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbAfter } from "../../../core/db.ts";
 import { createHash } from "node:crypto";
 import * as http from "node:http";
 import * as https from "node:https";
@@ -211,7 +211,7 @@ export async function startProxy(listen: string | { host: string; port: number }
   server.maxConnections = maxConnections;
   server.on("connection", track);
   server.on("connect", (req, socket, head) => {
-    void dbTurn(async () => {
+    void dbAfter(async () => {
       if (!/^(?:[\w.-]+|\[[\da-f:]+\]):\d+$/i.test(req.url ?? "")) throw new Refused("隧道地址无效");
       const url = new URL("https://" + req.url);
       url.hostname = url.hostname.replace(/\.$/, "");

@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { all, one, dbBegun, dbTurn } from "../../../../core/db.ts";
+import { all, one, dbBegun, dbTurn, dbAfter } from "../../../../core/db.ts";
 import { json } from "../../../../core/util.ts";
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { knownResourceFile, messageResourceFile, type ResourceRef } from "./lark-messages.ts";
@@ -67,7 +67,7 @@ export async function fillResourcesInBackground(app: App, chatIds?: string[], no
   const total = (await missingResources(app, chatIds)).length;
   if (!total) return { started: false, reason: "没有缺图片或附件的消息" };
   void dbTurn(() => fillResources(app, chatIds))
-    .then(async (p) => dbTurn(async () => {
+    .then(async (p) => dbAfter(async () => {
       const { notifyHost } = await import("../../../../kernel/asks/notify.ts");
       await notifyHost(app, { title: `飞书图片和附件补拉完成：${p.fetched}/${p.total}`, body: p.failed ? `${p.failed} 个读不到（多半是已过期、被撤回或没有权限）。` : "全部补齐。", ...(notifyConversationId ? { larkConversationId: notifyConversationId } : { urgency: "later" as const }) });
     }))

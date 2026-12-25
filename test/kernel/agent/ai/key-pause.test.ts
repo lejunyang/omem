@@ -10,7 +10,7 @@ import { requestModelText } from "../../../../src/kernel/agent/ai/ai-request.ts"
 import { outOfQuotaList, outOfQuotaUntil } from "../../../../src/kernel/agent/backends/capacity.ts";
 import { noteQuota } from "../../../../src/kernel/agent/run/profiles.ts";
 import { decide, DecisionCooling, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
-import { testApp, testHome } from "../../../helpers.ts";
+import { testApp, testHome, until } from "../../../helpers.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
 const first = { provider: "demo", model: "small" };
@@ -191,7 +191,7 @@ it("一次性调用排队时，同一提供方的决策模型用完额度，出�
   await oneoff(yes);
   const send = vi.fn(yes);
   const pending = oneoff(send);
-  expect(aiRateLimitStats(app, provider)?.windows[0].queued).toBe(1);
+  await until(() => aiRateLimitStats(app, provider)?.windows[0].queued === 1);
   setDecisionFetchForTests(async () => Response.json({ error: { code: "insufficient_quota" } }, { status: 429 }));
   await expect(ask()).rejects.toThrow("429");
   await vi.advanceTimersByTimeAsync(AI_MINUTE);

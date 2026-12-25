@@ -12,7 +12,7 @@ import type { OwnSandbox } from "../../../../src/kernel/agent/sandbox/own-sandbo
 import { sandboxData } from "../../../../src/kernel/agent/sandbox/sandbox-data.ts";
 import { readSandboxAssets } from "../../../../src/kernel/agent/sandbox/sandbox-assets.ts";
 import { readProcess, SearchTimeout } from "../../../../src/context/search/read-process.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, until } from "../../../helpers.ts";
 import { sandboxAssetsFixture } from "./sandbox-assets-fixture.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
@@ -118,6 +118,7 @@ it("排队时撤权或只读进程超时，拒绝使用待挂载的清单", asyn
   await expect(view()).rejects.toThrow("沙箱读取附件和产物失败");
   expect(request).toHaveBeenCalledTimes(1);
   const pending = view();
+  await until(() => request.mock.calls.length > 1);
   await removeMember(app, "team", "reader");
   await expect(pending).rejects.toThrow("可读范围已变化");
   expect((await view()).files).toEqual([]);

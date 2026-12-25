@@ -71,7 +71,7 @@ it("allows retry after failure, rejects concurrent deliveries and stops after fi
   upload.mockRejectedValueOnce(new Error("offline"));
   expect((await send()).isError).toBe(true);
   const results = await Promise.all([send(), send()]);
-  expect(results.filter(r => !r.isError)).toHaveLength(1);
+  expect(results.filter(r => r.text.startsWith("已向提问人私发"))).toHaveLength(1);
   vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301_000);
   expect((await send(2)).isError).toBe(true);
   expect(create).toHaveBeenCalledTimes(1);

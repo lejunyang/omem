@@ -274,7 +274,7 @@ describe("a delegation whose coder ran out of quota", () => {
       const coderPrompts = t.backend.mock.calls.filter(([, p]) => p.id === "coder-ai").map(([, , req]) => String((req as { prompt?: string }).prompt));
       expect(coderPrompts.some(p => p.includes("金额按分计算"))).toBe(true);
       // No new ping for going on: the notification that said it waits now says it went on.
-      const last = (await t.notes()).at(-1)!;
+      const last = (await t.notes()).findLast(n => !n.title.startsWith("有问题等你回答"));
       expect(last).toMatchObject({ title: "交办接着做了：退款金额", urgency: "silent", replaces: (await t.notes())[1].id });
       expect((await t.notes()).filter(n => n.title.startsWith("AI 额度用完") || n.title.startsWith("交办接着做了"))).toHaveLength(3);
     } finally { await t.close(); }

@@ -9,7 +9,7 @@ import { toolList } from "../../../src/agents/tools.ts";
 import { ROLE_TOOLS, TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import type { App } from "../../../src/core/app.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { loadRole } from "../../../src/kernel/agent/run/runner.ts";
 import { __testHandlers, createRun, getRun, listRuns, type Run } from "../../../src/kernel/agent/run/runs.ts";
@@ -195,8 +195,11 @@ it("全开、关闭和再开都能通过真实抽检运行提交材料定级结�
     const source = await upsertSource(app, { spaceId: "personal", uri: `audit-${phase}.md`, kind: "doc", title: "示例材料", text: "示例材料有日常使用价值。" });
     await setAttention(app, [source.id], "reference", "agent");
     if (phase !== "reopened") {
-      const writer = await createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "示例材料整理" });
-      await run(app.db, "update runs set status = 'done' where id = ?", writer.id);
+      const writer = await dbTurn(async () => {
+        const writer = await createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "示例材料整理" });
+        await run(app.db, "update runs set status = 'done' where id = ?", writer.id);
+        return writer;
+      });
       await writePage(app, "personal", `audit-${phase}`, { meta: { title: "抽检示例", kind: "guide" }, body: `示例正文[材料](src:${source.id}#L1-L1)` }, { actor: "agent", runId: writer.id, commit: false });
     }
     app.db.close();
@@ -238,8 +241,11 @@ it("全开、关闭和再开都能通过真实抽检运行提交材料定级结�
 
 /** An answer the sweep already judged (as the distill tests set it up). */
 async function task(app: App, id: string, corrections = 0) {
-  const answer = await createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "退款申请页 UV" });
-  await run(app.db, "update runs set status = 'done', created_at = ? where id = ?", ago(30), answer.id);
+  const answer = await dbTurn(async () => {
+    const answer = await createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "退款申请页 UV" });
+    await run(app.db, "update runs set status = 'done', created_at = ? where id = ?", ago(30), answer.id);
+    return answer;
+  });
   await run(app.db, "insert into reply_outcomes(run_id, at, due_at, label, task_id, swept_at, missing) values(?,?,?,?,?,?,?) on conflict(run_id) do update set label = excluded.label, task_id = excluded.task_id",
     answer.id, ago(30), ago(24), corrections ? "corrected" : "resolved", id, ago(1), corrections ? "用错了表" : null);
   await run(app.db, `insert into reply_tasks(id, place, first_at, last_at, title, topics, outcome, rounds, corrections, run_id, created_at, updated_at)
@@ -321,8 +327,11 @@ it("关闭后重启取消排队的 Wiki 运行，保留页面、提名和生成�
   const writer = queued.find(r => r.kind === "wiki-write")!;
   const resolver = queued.find(r => r.kind === "wiki-resolve")!;
   const generation = await startGeneration(app, { spaceId: "personal", userId: "owner", writes: [{ slug: brief.slug, title: brief.title, runId: writer.id }] });
-  const written = await createRun(app, { kind: "wiki-write", title: "已写好的示例页", userId: "owner", spaceId: "personal", input: { brief } });
-  await run(app.db, "update runs set status = 'done' where id = ?", written.id);
+  const written = await dbTurn(async () => {
+    const written = await createRun(app, { kind: "wiki-write", title: "已写好的示例页", userId: "owner", spaceId: "personal", input: { brief } });
+    await run(app.db, "update runs set status = 'done' where id = ?", written.id);
+    return written;
+  });
   const resolving = await startGeneration(app, { spaceId: "personal", userId: "owner", writes: [{ slug: brief.slug, title: brief.title, runId: written.id }] });
   await run(app.db, "update kv set value = ? where key = ?", JSON.stringify({ ...resolving, resolveRunId: resolver.id }), `wiki-gen:${resolving.id}`);
   await run(app.db, "update runs set input = ? where id = ?", JSON.stringify({ generation: resolving.id, questionIds: ["wq2"] }), resolver.id);

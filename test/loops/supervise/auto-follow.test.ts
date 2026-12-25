@@ -6,14 +6,14 @@ import { editAutoBrief, submitSupervisorReport } from "../../../src/loops/superv
 import { answerAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { settingsPatch } from "../../../src/kernel/identity/settings-sections.ts";
 import type { App } from "../../../src/core/app.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { conversationMessages, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { setupLarkBot } from "../../../src/adapters/channels/lark/bot/lark-bot.ts";
 import { handleCardAction } from "../../../src/adapters/channels/lark/bot/lark-actions.ts";
 import { onLarkSent, setLarkClient, setMentionResolver } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { setChatSettings } from "../../../src/kernel/agent/session/threads.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { testApp, testLarkConfig } from "../../helpers.ts";
+import { testApp, testLarkConfig, rested } from "../../helpers.ts";
 
 const opened: App[] = [];
 async function setup() {
@@ -138,9 +138,12 @@ it("跟进提示发出前任务已经结束：不发，留在原会话", async (
   const post = vi.fn(async () => ({ code: 0, data: { message_id: "om_card" } }));
   await setupLarkBot(app, "main", { request: async () => ({ bot: { open_id: "ou_fixture_bot" } }), im: { message: { create: post, reply: post } } });
   try {
-    const task = (await ensureAutoFollow(app, { ...source, threadId: thread.id }))!;
-    await run(app.db, "update long_tasks set status='ended' where id=?", task.id);
-    await new Promise(r => setImmediate(r));
+    const task = await dbTurn(async () => {
+      const made = (await ensureAutoFollow(app, { ...source, threadId: thread.id }))!;
+      await run(app.db, "update long_tasks set status='ended' where id=?", made.id);
+      return made;
+    });
+    await rested();
     await flushRecoveredReplies(app);
     expect(post).not.toHaveBeenCalled();
     expect((await conversationMessages(app, thread.id))[0].meta).toMatchObject({ autoFollowId: task.id });

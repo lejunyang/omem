@@ -7,7 +7,7 @@ import { embedPending, embedPendingMemories, setEmbedderForTests } from "../../.
 import { rerankScores, rerankStatus, scoreInBatches, setRerankerForTests } from "../../../src/context/search/rerank.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { fakeEmbedder, testApp } from "../../helpers.ts";
+import { fakeEmbedder, testApp, rested } from "../../helpers.ts";
 
 afterEach(() => setRerankerForTests(null));
 
@@ -118,6 +118,7 @@ describe("rerank", () => {
     expect((await passiveRecall(app, ask)).map((h) => h.memory.id)).toEqual([close]);
     setRerankerForTests(() => null);
     await passiveRecall(app, ask);
+    await rested();
 
     const events = (await all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'memories' order by seq", run.id)).map((e) => JSON.parse(e.data));
     expect(events).toEqual([

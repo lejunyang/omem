@@ -786,7 +786,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 52,
+          "line": 53,
           "static": true
         }
       ]
@@ -817,12 +817,12 @@
         },
         {
           "file": "src/loops/coding/code-questions.ts",
-          "line": 75,
+          "line": 76,
           "static": true
         },
         {
           "file": "src/loops/coding/tasks/code-chain.ts",
-          "line": 390,
+          "line": 391,
           "static": false
         }
       ]
@@ -833,7 +833,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/attention.ts",
-          "line": 371,
+          "line": 374,
           "static": true
         }
       ]
@@ -1334,7 +1334,7 @@
       "references": [
         {
           "file": "src/context/items/providers.ts",
-          "line": 104,
+          "line": 105,
           "static": true
         }
       ]
@@ -1380,7 +1380,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 308,
+          "line": 309,
           "static": true
         }
       ]
@@ -1406,7 +1406,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/personal/chats.ts",
-          "line": 370,
+          "line": 371,
           "static": true
         }
       ]
@@ -1437,7 +1437,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/knowledge/reading.ts",
-          "line": 290,
+          "line": 291,
           "static": false
         }
       ]
@@ -1478,12 +1478,12 @@
         },
         {
           "file": "src/loops/situations/watch.ts",
-          "line": 118,
+          "line": 122,
           "static": true
         },
         {
           "file": "src/loops/situations/watch.ts",
-          "line": 119,
+          "line": 123,
           "static": true
         }
       ]
@@ -1565,7 +1565,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 311,
+          "line": 312,
           "static": true
         }
       ]
@@ -1606,12 +1606,12 @@
         },
         {
           "file": "src/adapters/remote/demos.ts",
-          "line": 269,
+          "line": 270,
           "static": true
         },
         {
           "file": "src/kernel/agent/session/inbox.ts",
-          "line": 449,
+          "line": 450,
           "static": true
         },
         {
@@ -1621,12 +1621,12 @@
         },
         {
           "file": "src/loops/chat/conversation-review.ts",
-          "line": 38,
+          "line": 39,
           "static": true
         },
         {
           "file": "src/loops/chat/conversation-review.ts",
-          "line": 43,
+          "line": 44,
           "static": true
         },
         {
@@ -1646,22 +1646,22 @@
         },
         {
           "file": "src/loops/improve/replay/questions.ts",
-          "line": 109,
+          "line": 110,
           "static": true
         },
         {
           "file": "src/loops/improve/replay/questions.ts",
-          "line": 112,
+          "line": 113,
           "static": true
         },
         {
           "file": "src/loops/improve/replay/questions.ts",
-          "line": 115,
+          "line": 116,
           "static": true
         },
         {
           "file": "src/loops/improve/replay/questions.ts",
-          "line": 118,
+          "line": 119,
           "static": true
         },
         {
@@ -1676,7 +1676,7 @@
         },
         {
           "file": "src/loops/situations/chat.ts",
-          "line": 53,
+          "line": 54,
           "static": false
         },
         {
@@ -1727,7 +1727,7 @@
       "references": [
         {
           "file": "src/context/items/changes/change-deadline.ts",
-          "line": 37,
+          "line": 38,
           "static": true
         }
       ]
@@ -1763,7 +1763,7 @@
       "references": [
         {
           "file": "src/context/sources/intake/homing.ts",
-          "line": 304,
+          "line": 305,
           "static": true
         }
       ]
@@ -1774,12 +1774,12 @@
       "references": [
         {
           "file": "src/context/wiki/corrections.ts",
-          "line": 20,
+          "line": 21,
           "static": true
         },
         {
           "file": "src/context/wiki/corrections.ts",
-          "line": 28,
+          "line": 29,
           "static": true
         }
       ]
@@ -1900,7 +1900,7 @@
         },
         {
           "file": "src/kernel/modules/plugins/hooks/hooks.ts",
-          "line": 103,
+          "line": 104,
           "static": true
         }
       ]
@@ -2021,7 +2021,7 @@
       "references": [
         {
           "file": "src/context/items/work/req-tests.ts",
-          "line": 146,
+          "line": 147,
           "static": true
         }
       ]
@@ -2087,27 +2087,27 @@
       "references": [
         {
           "file": "src/context/sources/intake/archive.ts",
-          "line": 309,
+          "line": 312,
           "static": true
         },
         {
           "file": "src/context/sources/jobs/ingest-queue.ts",
-          "line": 82,
+          "line": 83,
           "static": true
         },
         {
           "file": "src/kernel/agent/run/runs.ts",
-          "line": 437,
+          "line": 446,
           "static": false
         },
         {
           "file": "src/loops/chat/conversation-review.ts",
-          "line": 28,
+          "line": 29,
           "static": false
         },
         {
           "file": "src/loops/chat/front-desk.ts",
-          "line": 56,
+          "line": 57,
           "static": true
         },
         {
@@ -2122,17 +2122,17 @@
         },
         {
           "file": "src/loops/coding/code-recovery.ts",
-          "line": 103,
+          "line": 104,
           "static": true
         },
         {
           "file": "src/loops/coding/code-steer.ts",
-          "line": 50,
+          "line": 51,
           "static": true
         },
         {
           "file": "src/loops/improve/evals/turns.ts",
-          "line": 55,
+          "line": 56,
           "static": true
         },
         {
@@ -2152,7 +2152,7 @@
         },
         {
           "file": "src/loops/improve/worlds/products.ts",
-          "line": 32,
+          "line": 33,
           "static": true
         }
       ]
@@ -2193,7 +2193,7 @@
       "references": [
         {
           "file": "src/kernel/agent/run/runs.ts",
-          "line": 317,
+          "line": 322,
           "static": true
         }
       ]
@@ -2234,7 +2234,7 @@
       "references": [
         {
           "file": "src/loops/situations/instances.ts",
-          "line": 49,
+          "line": 50,
           "static": false
         }
       ]
@@ -2350,7 +2350,7 @@
       "references": [
         {
           "file": "src/loops/studies/scope.ts",
-          "line": 20,
+          "line": 21,
           "static": true
         }
       ]
@@ -2371,7 +2371,7 @@
       "references": [
         {
           "file": "src/loops/studies/store.ts",
-          "line": 15,
+          "line": 16,
           "static": true
         }
       ]
@@ -2382,7 +2382,7 @@
       "references": [
         {
           "file": "src/loops/studies/store.ts",
-          "line": 17,
+          "line": 18,
           "static": true
         }
       ]
@@ -2567,27 +2567,27 @@
     },
     {
       "file": "src/context/sources/catalog.ts",
-      "line": 66,
+      "line": 79,
       "sql": "${…} order by rowid"
     },
     {
       "file": "src/context/sources/catalog.ts",
-      "line": 76,
+      "line": 92,
       "sql": "${…} where token in (select value from json_each(?)) order by rowid"
     },
     {
       "file": "src/kernel/agent/run/runs.ts",
-      "line": 437,
+      "line": 446,
       "sql": "select * from runs q where q.status = 'queued' and json_extract(q.input,'$.boardDevice.mode') is not 'remote' and (q.not_before is null or q.not_before <= ?)\n       and (q.kind != 'wake' or json_extract(q.input, '$.onRunEnd.runId') is null\n         or json_extract(q.input, '$.onRunEnd.expiresAt') <= ?\n         or exists (select 1 from runs target where target.id = json_extract(q.input, '$.onRunEnd.runId') and target.status in ('done','failed','cancelled')))\n       and ${…}\n       and (${…})\n       and (not ${…} or q.user_id is null or q.user_id not in (select value from json_each(?)))\n       and ${…}\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))\n       and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'\n         and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))\n     order by ${…}, q.created_at limit 100"
     },
     {
       "file": "src/kernel/db/sql-driver/import-sqlite.ts",
-      "line": 662,
+      "line": 663,
       "sql": "select min(rowid) as lo, max(rowid) as hi from ${…}"
     },
     {
       "file": "src/kernel/db/sql-driver/import-sqlite.ts",
-      "line": 667,
+      "line": 668,
       "sql": "select rowid as k0, ${…} from ${…} where rowid >= ? order by rowid limit 1"
     },
     {
@@ -2627,12 +2627,12 @@
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 216,
+      "line": 217,
       "sql": "select rowid as _rowid, * from ${…}"
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 218,
+      "line": 219,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {

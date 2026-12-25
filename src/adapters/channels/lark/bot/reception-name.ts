@@ -1,6 +1,6 @@
 import { seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, setKv, dbTurn } from "../../../../core/db.ts";
+import { all, one, run, setKv, dbAfter } from "../../../../core/db.ts";
 import { json, truncate } from "../../../../core/util.ts";
 import { askModel, jsonIn } from "../../../../kernel/agent/backends/oneshot.ts";
 import { audit, can, isOwner } from "../../../../kernel/identity/permissions.ts";
@@ -47,7 +47,7 @@ export async function heardInReception(app: App, data: { sender?: { sender_type?
   clearTimeout(before?.timer);
   const timer = setTimeout(() => {
     timers.delete(chatId);
-    void dbTurn(() => nameReceptionGroup(app, chatId)).catch((e) => console.warn(`[omem] 签名建的群没能自动改名：${larkErrorText(e)}`));
+    void dbAfter(() => nameReceptionGroup(app, chatId)).catch((e) => console.warn(`[omem] 签名建的群没能自动改名：${larkErrorText(e)}`));
   }, Math.max(0, Math.min(QUIET_MS, since + LONGEST_WAIT_MS - Date.now())));
   timer.unref();
   timers.set(chatId, { since, timer });

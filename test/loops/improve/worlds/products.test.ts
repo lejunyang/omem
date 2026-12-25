@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import "../../../../src/main.ts";
-import { one, run } from "../../../../src/core/db.ts";
+import { one, run, dbTurn } from "../../../../src/core/db.ts";
 import { now } from "../../../../src/core/util.ts";
 import { addRunEvent, createRun, startWorker, stopWorker } from "../../../../src/kernel/agent/run/runs.ts";
 import { loadRole } from "../../../../src/kernel/agent/run/runner.ts";
@@ -18,8 +18,11 @@ it("puts what a run was told, called and spent in order, by role", async () => {
   await createRun(app, { kind: "wiki-lint", spaceId: "personal", userId: "owner", title: "更早的" });
   await run(app.db, "update runs set created_at = '2020-01-01T00:00:00.000Z'");
   // 时钟拨到冻结之前时，库里那之后真实发生过的运行不是这次的。
-  const later = await createRun(app, { kind: "wiki-lint", spaceId: "personal", userId: "owner", title: "库里后来的" });
-  await run(app.db, "update runs set created_at = '2099-01-01T00:00:00.000Z' where id = ?", later.id);
+  const later = await dbTurn(async () => {
+    const later = await createRun(app, { kind: "wiki-lint", spaceId: "personal", userId: "owner", title: "库里后来的" });
+    await run(app.db, "update runs set created_at = '2099-01-01T00:00:00.000Z' where id = ?", later.id);
+    return later;
+  });
   const after = (await one<{ n: number }>(app.db, "select max(rowid) n from runs"))!.n;
   const { id } = await createRun(app, { kind: "wiki-write", spaceId: "personal", userId: "owner", title: "写作：概览" });
   await run(app.db, "update runs set status = 'done', started_at = ?, roles = '|wiki-writer|wiki-checker|' where id = ?", since, id);

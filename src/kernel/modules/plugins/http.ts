@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbEvent } from "../../../core/db.ts";
 import { seqMap } from "../../../core/seq.ts";
 import { telemetryGrant } from "./telemetry/telemetry-schema.ts";
 import { loadConfig, saveConfig } from "../../../core/config.ts";
@@ -338,7 +338,7 @@ const STREAM = /^\/api\/plugins\/([a-z][a-z0-9]{1,23})\/streams\/([a-z][a-z0-9-]
  * of the owner's. The connection is passed through as it is, frames and all.
  */
 export function attachPluginStreams(app: App, server: Server) {
-  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => dbTurn(async () => {
+  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => dbEvent(async () => {
     const m = STREAM.exec(req.url ?? "");
     if (!m) return;
     const refuse = (status: string) => void socket.end(`HTTP/1.1 ${status}\r\n\r\n`);

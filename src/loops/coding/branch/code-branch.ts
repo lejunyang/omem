@@ -3,7 +3,7 @@ import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { renameMemberGit } from "../../../kernel/agent/git/member-git.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
-import { all, one, dbTurn, dbStart } from "../../../core/db.ts";
+import { all, one, dbStart, dbAfter } from "../../../core/db.ts";
 import { git, gitAsync } from "../../../core/git.ts";
 import { backgroundRows } from "../../../context/search/read-process.ts";
 import { findSpace, getSpace } from "../../../core/spaces.ts";
@@ -429,8 +429,8 @@ async function confirmBranchRunNow(app: App, runId: string, opts: { squash?: str
     return { space: wt.space, path: checkedOutAt(root, wt.branch) ?? root, branch: wt.branch, base: changeBase(root, wt, `refs/heads/${wt.branch}`), head: tipOf(root, wt.branch)! };
   });
   for (const id of new Set([first, runId])) await setRunOutput(app, id, { appliedAt, appliedTo, pushed, confirmNotes: notes });
-  if (pushed.length) void import("../../flows/delivery.ts").then(({ recordFlowPush }) => dbTurn(() => recordFlowPush(app, runId, "owner"))).catch(err => console.warn("推送后记录流程进展失败", err));
-  if (pushed.length) void import("../checks/code-ci.ts").then(({ watchPushLater }) => dbTurn(async () => watchPushLater(app, { userId: await runUser(app, first), runId, pushed }))).catch(err => console.warn("推送后开始盯 CI 失败", err));
+  if (pushed.length) void import("../../flows/delivery.ts").then(({ recordFlowPush }) => dbAfter(() => recordFlowPush(app, runId, "owner"))).catch(err => console.warn("推送后记录流程进展失败", err));
+  if (pushed.length) void import("../checks/code-ci.ts").then(({ watchPushLater }) => dbAfter(async () => watchPushLater(app, { userId: await runUser(app, first), runId, pushed }))).catch(err => console.warn("推送后开始盯 CI 失败", err));
   for (const r of await rounds(app, first)) await cancelHostAsks(app, r.id, [...ROUND_ASKS, "work-deliver"]);
   return { applied: true, spaces: wts.map((w) => w.space), targets: appliedTo, pushed, notes };
 }

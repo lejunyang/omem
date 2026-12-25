@@ -1,4 +1,4 @@
-import { dbTurn, dbTurnAtFirstQuery, dbBegun } from "../../../core/db.ts";
+import { dbTurn, dbTurnAtFirstQuery, dbBegun, dbAfter } from "../../../core/db.ts";
 import { networkInterfaces } from "node:os";
 import { readFileSync } from "node:fs";
 import { isIP, connect } from "node:net";
@@ -138,7 +138,7 @@ async function state(app: App): Promise<State> {
     if (old) await notify(app, s.entries.get(p.id)!);
   }
   for (const [id, e] of s.entries) if (!policies.some((p) => p.id === id)) { e.version++; e.probeAbort?.abort(); s.entries.delete(id); }
-  if (policies.length && !s.timer && !s.closed) s.timer = setInterval(() => { void dbTurn(() => pollNetworkPolicies(app)).catch(() => {}); }, 2000).unref();
+  if (policies.length && !s.timer && !s.closed) s.timer = setInterval(() => { void dbAfter(() => pollNetworkPolicies(app)).catch(() => {}); }, 2000).unref();
   if (!policies.length) { clearInterval(s.timer); s.timer = undefined; }
   return s;
 }

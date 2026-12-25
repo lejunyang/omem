@@ -5,6 +5,7 @@ import { larkConfig, type LarkConfig } from "../src/adapters/channels/lark/modul
 import { App } from "../src/core/app.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
 import { one, run } from "../src/core/db.ts";
+import { turnsIdle } from "../src/kernel/db/turn.ts";
 import { pgMode, recopyTestDatabase, usePostgresHome } from "./postgres-test-db.ts";
 /** `describe.skipIf(sqliteOnly("…"))` for tests of what only a SQLite file has; see test/postgres-test-db.ts. */
 export { pgMode, sqliteOnly } from "./postgres-test-db.ts";
@@ -152,4 +153,16 @@ export async function until<T>(get: () => T | Promise<T>, ms = 5000): Promise<T 
     if (got) return got;
     await new Promise<void>((go) => immediately(go));
   }
+}
+/** Until nothing that was started without waiting for it is still at the database. */
+export async function rested() {
+  for (let quiet = 0; quiet < 5; quiet = turnsIdle() ? quiet + 1 : 0) await new Promise<void>((go) => immediately(go));
+}
+/** On the test's own clock: moved on until `work` is done, however many real rounds its queries take. */
+export async function moving<T>(work: Promise<T>, step = 1000): Promise<T> {
+  const { vi } = await import("vitest");
+  let over = false;
+  work.then(() => { over = true; }, () => { over = true; });
+  while (!over) { await rested(); if (!over) await vi.advanceTimersByTimeAsync(step); }
+  return work;
 }

@@ -7,11 +7,12 @@ import type { Db } from "./sync.ts";
  * between. So whatever may write runs in a turn, and only one turn queries at a time.
  *
  * - It is taken where a piece of work starts, not in every function: a request that may write (app/http/server.ts),
- *   a timer, an event of a process or a socket, and what is started side by side or without waiting for it
+ *   a timer, an event of a process or a socket (dbAfter), and what is started side by side or without waiting for it
  *   (`void dbTurn(() => later())`, `Promise.all(xs.map((x) => dbTurn(async () => …)))`). All it calls is in it.
  * - Only while it queries. As soon as it waits for anything else (the network, a model, a process, a promise of
  *   somebody else's) others get in, and its next query waits until they are through. So it never holds others up for
  *   longer than its own queries take, and two of them cannot wait for each other for ever.
+ * - What comes round by itself later (a timer, an event) is on its own, and after it (dbAfter, dbEvent).
  * - A turn inside a turn is part of it. Several side by side take theirs one after the other, and the outer one's
  *   own next query comes after them: `void dbTurn(…)` has done its first stretch by then, as it always had.
  * - A write outside any turn is a turn of its own; a read outside waits for nobody.
@@ -95,6 +96,9 @@ function finish(t: Turn) {
   if (t.held) { if (!t.busy) release(t); } else t.rested();
 }
 
+/** Nothing of the turn (or transaction) this code runs in for `fn`: what it does is on its own from the start. */
+export const apart = <T>(fn: () => T): T => store.exit(fn);
+
 /** Without waiting, when nobody is in the way. */
 function takeNow(t: Turn): boolean {
   const parent = (t.parent = within(t.parent));
@@ -171,13 +175,22 @@ export function dbLater(fn: () => unknown): void {
   dbTurn(fn).catch((e: unknown) => turnWatch.failed(e));
 }
 
+/**
+ * What comes round by itself later (a timer, an event of a process or a socket, `void import(…).then(…)`) is no part of
+ * the turn that set it up, even while that still runs: it waits until that is through with its queries, as it always
+ * came after them. `dbTurn` there would put it in between.
+ */
+export const dbAfter = <T>(fn: () => T | Promise<T>): Promise<T> => apart(() => dbTurn(fn));
+/** The same where nobody hears of it when it fails (dbLater). */
+export const dbEvent = (fn: () => unknown): void => apart(() => dbLater(fn));
+
 /** For setInterval: each time in a turn of its own, and left out while the last one is still at it. */
 export function oneAtATime(fn: () => unknown): () => Promise<void> {
   let busy = false;
   return async () => {
     if (busy) return;
     busy = true;
-    try { await dbTurn(fn); } finally { busy = false; }
+    try { await dbAfter(fn); } finally { busy = false; }
   };
 }
 
@@ -198,7 +211,5 @@ export function openTxOf(db: Db): OpenTx | null {
   for (let t: Turn | null | undefined = store.getStore(); t; t = t.parent) if (t.tx) return t.tx.db === db ? t.tx : null;
   return null;
 }
-/** Nothing of the turn (or transaction) this code runs in for `fn`: what it does is on its own from the start. */
-export const apart = <T>(fn: () => T): T => store.exit(fn);
 /** Tests: whether anybody has or waits for a turn. */
 export const turnsIdle = () => !root.child && !root.line.length;

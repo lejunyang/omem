@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { createUser } from "../../../src/core/users.ts";
 import { customizeRole, resetRole, roleSourceText, saveRoleOverride } from "../../../src/kernel/agent/prompt/builtin-roles.ts";
 import { loadRole, prepareRun } from "../../../src/kernel/agent/run/runner.ts";
@@ -93,8 +93,11 @@ it("全开、关闭和再开都从真实入口保持档案语义，关闭只停�
     await run(app.db, "insert into kv(key,value) values(?,?)", "profile_review_at:code-review", reviewAt);
 
     for (const status of ["done", "done", "failed"] as const) {
-      const item = await createRun(app, { kind: "agent", title: "代码评审", userId: "owner", spaceId: "personal", input: { spec: "code-review" } });
-      await run(app.db, "update runs set status=?, finished_at=?, error=? where id=?", status, new Date().toISOString(), status === "failed" ? "示例失败" : null, item.id);
+      const item = await dbTurn(async () => {
+        const item = await createRun(app, { kind: "agent", title: "代码评审", userId: "owner", spaceId: "personal", input: { spec: "code-review" } });
+        await run(app.db, "update runs set status=?, finished_at=?, error=? where id=?", status, new Date().toISOString(), status === "failed" ? "示例失败" : null, item.id);
+        return item;
+      });
     }
 
     expect(__testHandlers.has("profile-review")).toBe(true);

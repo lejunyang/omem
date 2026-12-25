@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { one, run, tx, dbTurn } from "../../core/db.ts";
+import { one, run, tx, dbTurn, dbBegun } from "../../core/db.ts";
 import { notify, type Notification } from "./notify.ts";
 import { json, now } from "../../core/util.ts";
 import { isOwner } from "../identity/permissions.ts";
@@ -68,7 +68,8 @@ async function applyNegative(app: App, id: string, via: "reaction" | "ignore") {
   });
 }
 
-/** Event callbacks and the synchronous outcome pass leave model work in the background. */
-export function queueNegativeNotification(app: App, id: string) {
+/** Event callbacks and the outcome pass leave model work in the background, but not what the very next call goes by. */
+export async function queueNegativeNotification(app: App, id: string) {
   void dbTurn(() => handleNegativeNotification(app, id)).catch((e) => console.warn(`[omem] 通知负反馈处理失败：${(e as Error).message}`));
+  await dbBegun();
 }

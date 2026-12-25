@@ -1,7 +1,7 @@
 import { seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
-import { all, one, run, dbLater } from "../../../../core/db.ts";
+import { all, one, run, dbEvent } from "../../../../core/db.ts";
 import { notifyHost } from "../../../../kernel/asks/notify.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError, json, now } from "../../../../core/util.ts";
@@ -316,7 +316,7 @@ export async function startPlan(app: App, id: string, plan: MeetingPlan, opts: {
   // AI Summary off is often only so far: the owner may turn it on once in. Try again quietly for a while.
   const waiting = !anyIn && failed.length > 0 && failed.every((j) => SUMMARY_OFF.test(j.error ?? ""));
   if (waiting && (opts.retry ?? 0) < SUMMARY_RETRIES) {
-    const t = setTimeout(() => dbLater(() => retryJoin(app, id, plan, (opts.retry ?? 0) + 1)), SUMMARY_RETRY_MS);
+    const t = setTimeout(() => dbEvent(() => retryJoin(app, id, plan, (opts.retry ?? 0) + 1)), SUMMARY_RETRY_MS);
     t.unref?.();
   }
   // Each meeting is told on its own: the owner can open AI Summary in this one and the bots come in.

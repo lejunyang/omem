@@ -1,6 +1,6 @@
 import { pairAnswerSent } from "../../../../loops/chat/pair/pair-scout.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, dbTurn } from "../../../../core/db.ts";
+import { all, one, run, dbAfter } from "../../../../core/db.ts";
 import { json, now, sha256, truncate } from "../../../../core/util.ts";
 import { visibleRuns, type RunAudience } from "../../../../kernel/identity/run-scope.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
@@ -144,13 +144,13 @@ export async function onLarkReaction(app: App, bot: string, d: ReactionEvent, ki
   if (actorKind === "member" && onBot && polarity === "negative") {
     const by = await capturedUser(app, ids.open_id ?? null);
     const notificationId = by && await notificationForReaction(app, by, messageId);
-    if (notificationId) queueNegativeNotification(app, notificationId);
+    if (notificationId) await queueNegativeNotification(app, notificationId);
   }
   if (actorKind === "owner" && polarity === "negative") {
     const notificationId = await notificationForReaction(app, (await hostAccount(app)).userId, messageId);
-    if (notificationId) queueNegativeNotification(app, notificationId);
+    if (notificationId) await queueNegativeNotification(app, notificationId);
     // A reply a watched group's handler posted by itself: that group goes back to drafts.
-    if (onBot) void import("../../../../loops/intake/watch-trial.ts").then((t) => dbTurn(() => t.dislikedWatchReply(app, messageId))).catch((e) => console.warn(`[omem] 盯群回复负反馈处理失败：${(e as Error).message}`));
+    if (onBot) void import("../../../../loops/intake/watch-trial.ts").then((t) => dbAfter(() => t.dislikedWatchReply(app, messageId))).catch((e) => console.warn(`[omem] 盯群回复负反馈处理失败：${(e as Error).message}`));
   }
   return { id, polarity, actorKind, onBot };
 }

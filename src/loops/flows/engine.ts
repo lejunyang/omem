@@ -5,7 +5,7 @@ import { continuedUpstream, overrideStageGate } from "./plugins/gates.ts";
 import { spacesWithCapability } from "../../kernel/identity/capabilities.ts";
 import { itemAccess, requireItem } from "../../context/items/access.ts";
 import type { App, AppEvent } from "../../core/app.ts";
-import { all, one, run, dbTurnAtFirstQuery, dbTurn, dbBegun } from "../../core/db.ts";
+import { all, one, run, dbTurnAtFirstQuery, dbTurn, dbBegun, dbEvent } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { getAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
@@ -276,7 +276,7 @@ export function attachFlows(app: App) {
   });
   // Due jobs are taken directly from the deadline index even when every background slot is busy.
   let sweeping = false;
-  const deadlines = setInterval(async () => dbTurn(async () => {
+  const deadlines = setInterval(async () => dbEvent(async () => {
     if (!contextActive("flows") || sweeping) return;
     sweeping = true;
     mark("定时：流程期限");

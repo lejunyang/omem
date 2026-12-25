@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { all, run, withinTx, dbTurn } from "../../../../core/db.ts";
+import { all, run, withinTx, dbAfter } from "../../../../core/db.ts";
 import { HttpError, json, newId, now, stableJson } from "../../../../core/util.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
 import { currentBot } from "../bot-context.ts";
@@ -52,7 +52,7 @@ const queues = new WeakMap<App, Map<string, Promise<unknown>>>();
 export function inDraftOrder<T>(app: App, conversation: string, work: () => Promise<T>) {
   let queue = queues.get(app);
   if (!queue) queues.set(app, queue = new Map());
-  const op = (queue.get(conversation) ?? Promise.resolve()).then(() => dbTurn(() => work()), () => dbTurn(() => work()));
+  const op = (queue.get(conversation) ?? Promise.resolve()).then(() => dbAfter(() => work()), () => dbAfter(() => work()));
   queue.set(conversation, op);
   const done = () => { if (queue.get(conversation) === op) queue.delete(conversation); };
   void op.then(done, done);

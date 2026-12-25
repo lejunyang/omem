@@ -7,7 +7,7 @@ import { inQuietHours, notifyHost } from "../../../../kernel/asks/notify.ts";
 import { HttpError, zonedParts } from "../../../../core/util.ts";
 import { larkActing, larkActor, larkCli, LarkScopeError, onOwnerLoginMissing, OWNER_LOGIN_DOMAINS } from "../lark-cli.ts";
 import { larkOpenIdOf } from "./open-id.ts";
-import { one, run, dbBegun, dbTurn } from "../../../../core/db.ts";
+import { one, run, dbBegun, dbTurn, dbAfter } from "../../../../core/db.ts";
 
 /**
  * The owner's lark-cli login (user identity) and what it may do. lark-cli has its own app and
@@ -101,7 +101,7 @@ export async function requestUserScopes(app: App, scopes: string[], reason: stri
   });
   // Polls until the owner confirms (or the code expires); then the new scopes are in the login.
   void dbTurn(() => larkCli(["auth", "login", "--device-code", code, "--json"], seconds * 1000 + 30_000))
-    .then(async () => dbTurn(async () => {
+    .then(async () => dbAfter(async () => {
       cached = null;
       if (scopes.length > 1) {
         const have = await userScopes(true);

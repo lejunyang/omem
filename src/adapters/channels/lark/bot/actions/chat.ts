@@ -1,4 +1,4 @@
-import { run, dbTurn } from "../../../../../core/db.ts";
+import { run, dbTurn, dbAfter } from "../../../../../core/db.ts";
 import { OWNER } from "../../../../../core/users.ts";
 import { findThread } from "../../../../../kernel/agent/session/threads.ts";
 import { rawCard, safeJson, type CardActionContext, type CardActionHandlers } from "./shared.ts";
@@ -47,7 +47,7 @@ async function handleModelAction(context: CardActionContext) {
     const t = (await findThread(app, inter.conversationId!))!;
     const id = t.settings.profile ?? app.config.agents.default ?? allProfiles(app.config)[0]?.id;
     const p = allProfiles(app.config).find((x) => x.id === id);
-    if (p) void dbTurn(() => probeProfile(p, app, userId)).then((probe) => dbTurn(async () => { if (!probe.error) await saveProbe(app, id, probe); }));
+    if (p) void dbTurn(() => probeProfile(p, app, userId)).then((probe) => dbAfter(async () => { if (!probe.error) await saveProbe(app, id, probe); }));
   }
   await run(app.db, "update card_interactions set status = 'done', handled_at = datetime('now'), handled_by = ? where id = ?", operator, inter.id);
   return { card: rawCard(r.card), toast: { type: "success", content: r.toast } };

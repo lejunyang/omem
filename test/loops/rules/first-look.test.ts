@@ -13,7 +13,7 @@ import { routeWatchedMessages } from "../../../src/adapters/channels/lark/messag
 import { getContext, saveContext } from "../../../src/loops/intake/listen.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { agentProfileSchema, configSchema } from "../../../src/core/config.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { setDecisionFetchForTests } from "../../../src/kernel/asks/decision.ts";
 import { handlingOf } from "../../../src/kernel/runs/handling.ts";
 import { listNotifications } from "../../../src/kernel/asks/notify.ts";
@@ -518,8 +518,11 @@ describe("关注：帮你回复", () => {
     const delivery = done.output.delivered as Delivered;
     expect((await getRun(app, old.id)).status).toBe("cancelled");
     expect(client.sent()).toContain("接着查");
-    const cap = await createRun(app, { userId: "owner", kind: "ask", title: "配额用例", input: { conversationId: context.conversationId }, lane: context.conversationId, notBefore: "2999-01-01T00:00:00Z" });
-    await run(app.db, "update runs set status = 'done' where id = ?", cap.id);
+    const cap = await dbTurn(async () => {
+      const cap = await createRun(app, { userId: "owner", kind: "ask", title: "配额用例", input: { conversationId: context.conversationId }, lane: context.conversationId, notBefore: "2999-01-01T00:00:00Z" });
+      await run(app.db, "update runs set status = 'done' where id = ?", cap.id);
+      return cap;
+    });
     expect((await click(delivery.messageId!, "continue")).toast.content).toContain("这个关注每天的上限");
     await run(app.db, "delete from runs where id = ?", cap.id);
     const clicked = await click(delivery.messageId!, "continue");

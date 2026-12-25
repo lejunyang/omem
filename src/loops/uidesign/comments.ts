@@ -18,7 +18,7 @@
  */
 import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx, dbTurn } from "../../core/db.ts";
+import { all, one, run, withinTx, dbAfter } from "../../core/db.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
@@ -347,7 +347,7 @@ function queueCommentNotice(app: App, protoId: string, comment: UiComment) {
 
 function scheduleCommentNotice(app: App, protoId: string, batch: NoticeBatch, delay: number) {
   batch.timer = setTimeout(() => {
-    void dbTurn(() => flushCommentNotice(app, protoId, batch)).catch((e: Error) => {
+    void dbAfter(() => flushCommentNotice(app, protoId, batch)).catch((e: Error) => {
       if (notices.get(app)?.get(protoId) === batch) clearCommentNotice(app, protoId);
       console.warn(`[omem] 原型的新批注提醒没发出：${e.message}`);
     });

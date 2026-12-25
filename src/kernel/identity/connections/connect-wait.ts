@@ -1,6 +1,6 @@
 import { seqFilter } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { one, run, dbTurn } from "../../../core/db.ts";
+import { one, run, dbAfter } from "../../../core/db.ts";
 import { notify } from "../../asks/notify.ts";
 import { json, now, webLink } from "../../../core/util.ts";
 import { activeUser, findUser, OWNER, userName } from "../../../core/users.ts";
@@ -114,7 +114,7 @@ export async function connectionGranted(app: App, userId: string, provider: stri
   const label = labelOf(provider);
   for (const w of ready) {
     void import("../../agent/session/inbox.ts")
-      .then(({ receive }) => dbTurn(async () => {
+      .then(({ receive }) => dbAfter(async () => {
         if (!await canResumeLogin(app, userId, w.conversationId, w.runId) || !await granted(w, await findConnection(app, userId, provider))) return;
         return receive(app, { conversationId: w.conversationId, text: `[授权] ${await userName(app, userId)}已在${label}完成授权。接着做刚才因为没有授权没做成的事（${w.reason}），做完照常回复。`, userId, fromAsk: true });
       }))

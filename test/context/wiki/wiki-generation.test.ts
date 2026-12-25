@@ -5,7 +5,7 @@ import { createRun, listRuns, startWorker, waitForRun } from "../../../src/kerne
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { one, run } from "../../../src/core/db.ts";
+import { one, run, dbTurn } from "../../../src/core/db.ts";
 import { createSpace, relateSpaces } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -140,9 +140,11 @@ it("exposes the entry to the assistant, keeps writers separate, and rejects a re
 it("takes a plan with directory index and case pages, and an empty plan when nothing needs writing", async () => {
   const { issueToolToken, toolContextForToken } = await import("../../../src/agents/tools.ts");
   const { run } = await import("../../../src/core/db.ts");
-  const planning = await createRun(app, { userId: "owner", kind: "wiki-plan", spaceId: "project", title: "规划 Wiki 目录", input: {} });
-  // Not for the worker: only the tool is under test here.
-  await run(app.db, "update runs set status = 'done' where id = ?", planning.id);
+  const planning = await dbTurn(async () => {
+    const planning = await createRun(app, { userId: "owner", kind: "wiki-plan", spaceId: "project", title: "规划 Wiki 目录", input: {} });
+    await run(app.db, "update runs set status = 'done' where id = ?", planning.id);
+    return planning;
+  });
   const ctx = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: planning.id, spaceId: "project", spaces: null, tools: null, actor: "agent" })))!;
   const page = { question: "怎么查？", outline: "按一次真实的排查讲", entry_points: ["materials:README.md"] };
   const r = await callTool(ctx, "submit_plan", { pages: [{ slug: "cases/index", title: "排查案例", kind: "index", ...page }, { slug: "cases/refund-timeout", title: "退款超时", kind: "case", ...page }] });

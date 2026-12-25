@@ -637,12 +637,12 @@ describe("doubao backend", () => {
     });
     await expect(runBackend(app, profile, {
       cwd: app.home, prompt: "任务", signal: cancel.signal, resumeSessionId, persistSession,
-    }, e => dbLater(async () => {
+    }, e => {
       events.push(e);
-      if (e.type === "session") {
+      if (e.type === "session") dbLater(async () => {
         readyAtReceipt = (await one<{ ready: number }>(app.db, "select ready from session_cleanup where session_id = ?", e.sessionId))?.ready;
-      }
-    }))).rejects.toThrow("CANCELLED");
+      });
+    })).rejects.toThrow("CANCELLED");
     expect(readyAtReceipt).toBe(0);
     expect(events).toContainEqual({ type: "session", sessionId: "late", resumed: false });
     expect(operations).toEqual([

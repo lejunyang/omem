@@ -24,7 +24,7 @@ const warm = () => readProcess(app).request({ op: "sql", sql: "select 1", params
 /** 照顺序给出准备好的回答，记下每次问的是什么。 */
 function answering(...replies: unknown[]) {
   const asked: { title: string; prompt: string }[] = [];
-  const ask = (async (title: string, prompt: () => string) => { asked.push({ title, prompt: prompt() }); return replies[asked.length - 1] ?? null; }) as Ask;
+  const ask = (async (title: string, prompt: () => string | Promise<string>) => { asked.push({ title, prompt: await prompt() }); return replies[asked.length - 1] ?? null; }) as Ask;
   return { ask, asked };
 }
 

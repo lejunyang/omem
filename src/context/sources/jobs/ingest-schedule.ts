@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { run, dbTurn } from "../../../core/db.ts";
+import { run, dbAfter } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
 import { addRunEvent, getRun, ResumeRunAt, runUser, updateQueuedRun, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { evaluateDecisionPlan } from "../../../kernel/asks/decision-plan.ts";
@@ -98,7 +98,7 @@ export async function checkConditions(app: App, runId: string, userId: string, c
     const pending = checking.get(runId) ?? new Set<Promise<void>>();
     checking.set(runId, pending);
     // 和排期的同步事务分开，普通排期不等模型。
-    const check = Promise.resolve().then(async () => dbTurn(async () => {
+    const check = Promise.resolve().then(async () => dbAfter(async () => {
       const { task, group, match } = await evaluateDecisionPlan(app, {
         task: "ingest-condition", questions: [{ id: "condition", type: "yesno", instructions: pace.condition! }],
         context: {}, combine: { mode: "all", threshold: 0 },

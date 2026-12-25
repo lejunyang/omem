@@ -3,7 +3,7 @@ import { redactRecordedJwts } from "../../../adapters/remote/recording/redact.ts
 import { noteRunEvent } from "../run/run-trouble.ts";
 import { noteCommandGateEvent } from "../commands/command-gate-watch.ts";
 import type { App } from "../../../core/app.ts";
-import { all, inTx, one, run, dbTurn } from "../../../core/db.ts";
+import { all, inTx, one, run, dbEvent } from "../../../core/db.ts";
 import { inBackground, isDbBusy } from "../../db/busy.ts";
 import { json, now } from "../../../core/util.ts";
 import { keepPromptTexts } from "../prompt/prompt-log.ts";
@@ -53,7 +53,7 @@ async function writeEvent(app: App, runId: string, type: string, data: unknown, 
     const others = waiting.get(app);
     if (others) return others.push(row), row.seq;
     waiting.set(app, [row]);
-    setTimeout(() => dbTurn(() => storeWaiting(app)), RETRY_MS).unref();
+    setTimeout(() => dbEvent(() => storeWaiting(app)), RETRY_MS).unref();
   }
   return row.seq;
 }
@@ -62,7 +62,7 @@ async function storeWaiting(app: App) {
   const queue = waiting.get(app) ?? [];
   while (queue.length) {
     try { await storeEvent(app, queue[0]); } catch (error) {
-      if (isDbBusy(error)) { setTimeout(() => dbTurn(() => storeWaiting(app)), RETRY_MS).unref(); return; }
+      if (isDbBusy(error)) { setTimeout(() => dbEvent(() => storeWaiting(app)), RETRY_MS).unref(); return; }
       console.error(`[omem] 运行 ${queue[0].runId} 的一条过程没有存下来：`, error);
     }
     queue.shift();

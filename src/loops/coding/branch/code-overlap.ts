@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import type { RoleName } from "../../../core/config.ts";
-import { all, one, run as sql, dbBegun, dbTurn, dbLater } from "../../../core/db.ts";
+import { all, one, run as sql, dbBegun, dbTurn, dbLater, dbAfter } from "../../../core/db.ts";
 import { git, gitAsync } from "../../../core/git.ts";
 import { HttpError, json, now, truncate } from "../../../core/util.ts";
 import { checkCommandOf, latestCheck, worktreesOf } from "../code.ts";
@@ -49,7 +49,7 @@ const turns = new Map<string, Promise<unknown>>();
 /** One turn at a time in a check's session for this work (checks that share a session share the turn): verifying, answering the coder, looking again. */
 export async function withCheck<T>(app: App, rootId: string, check: string, fn: () => Promise<T>): Promise<T> {
   const key = `${rootId}\n${(await workState(app, rootId)).sessions?.[check]?.group ?? check}`;
-  const next = (turns.get(key) ?? Promise.resolve()).then(() => dbTurn(() => fn()), () => dbTurn(() => fn()));
+  const next = (turns.get(key) ?? Promise.resolve()).then(() => dbAfter(() => fn()), () => dbAfter(() => fn()));
   const tail = next.then(() => {}, () => {});
   turns.set(key, tail);
   void tail.then(() => {
@@ -318,7 +318,7 @@ export async function taskFinished(app: App, roundRunId: string, seq: number): P
 function verifyNow(app: App, runId: string, r: OpenRound, check: string) {
   if (r.waiting.has(check)) return;
   r.waiting.add(check);
-  const step = (r.chains.get(check) ?? Promise.resolve()).then(async () => dbTurn(async () => {
+  const step = (r.chains.get(check) ?? Promise.resolve()).then(async () => dbAfter(async () => {
     r.waiting.delete(check);
     const tasks = (await listTasks(app, r.rootId)).filter((x) => x.coderRun === runId && x.verifier === check && x.state === "verify");
     if (!tasks.length || r.signal.aborted) return;
@@ -499,8 +499,9 @@ async function runLook(app: App, rootId: string, look: LookState) {
     input: { role: "reviewer", secondLookOf: reviewed.id, workId: rootId, checks: names, task: title },
     parentId: reviewed.id,
     userId: await runUser(app, reviewed.id),
+    taken: true,
   });
-  await sql(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), child.id);
+  if (saved) await sql(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), child.id);
   await app.emit({ type: "run", runId: child.id, status: "running" });
   const controller = new AbortController();
   const untrack = trackAbort(child.id, controller);

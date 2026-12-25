@@ -7,7 +7,7 @@ import { stagePlugin } from "./flow-plugin-fixture.ts";
 import { forgetPlugin, loadPlugins, trustPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
 import { createRun, registerHandler, getRun, startWorker, stopWorker, updateQueuedRun } from "../../../src/kernel/agent/run/runs.ts";
 import { itemProgress } from "../../../src/loops/chat/progress.ts";
-import { one, run } from "../../../src/core/db.ts";
+import { one, run, dbTurn } from "../../../src/core/db.ts";
 import { saveFlow } from "../../../src/loops/flows/definitions.ts";
 import { flowView, startFlow, stopFlow } from "../../../src/loops/flows/engine.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
@@ -33,7 +33,7 @@ beforeAll(async () => {
     await expect(() => saveFlow(app,flow,"member")).rejects.toThrow("本人确认");
     await saveFlow(app,flow,"owner",true);
     const item = await upsertItem(app,undefined,{title:"恢复作业",spaceId:"personal"},"user");
-    const view = await startFlow(app,item.id,mode,{actor:"owner"});
+    const view = await dbTurn(() => startFlow(app,item.id,mode,{actor:"owner"}));
     const id = view.stages[0].by!, file = join(data,id);
     // Crash snapshot: the external write happened, the running row has no receipt yet.
     writeFileSync(file,id);
@@ -64,7 +64,7 @@ it("宿主恢复两种插件中断的运行，使用原键排队续查并只写�
 });
 it.each(modes)("等待续查时停止会取消已保存的外部作业 %s", async mode => {
   const item = await upsertItem(app,undefined,{title:"等待续查的作业",spaceId:"personal"},"user");
-  const view = await startFlow(app,item.id,mode,{actor:"owner"});
+  const view = await dbTurn(() => startFlow(app,item.id,mode,{actor:"owner"}));
   const id = view.stages[0].by!;
   await vi.waitFor(async () => expect(await getRun(app,id)).toMatchObject({status:"queued",output:{runnerResult:{ref:id,status:"running"}}}));
   await stopFlow(app,item.id, "owner");
@@ -76,7 +76,7 @@ it.each(modes)("后台槽全满时独立巡检仍会取消到期作业 %s", asyn
   const flow = {id:"limited",name:"限时作业",stages:[{id:"job",name:"作业",by:{runner:mode+":job"},budget:{minutes:0.05}}]};
   await saveFlow(app,JSON.stringify(flow),"owner",true);
   const item = await upsertItem(app,undefined,{title:"等待到期",spaceId:"personal"},"user");
-  const view = await startFlow(app,item.id,flow.id,{actor:"owner"});
+  const view = await dbTurn(() => startFlow(app,item.id,flow.id,{actor:"owner"}));
   const id = view.stages[0].by!;
   await vi.waitFor(async () => expect(await getRun(app,id)).toMatchObject({status:"queued",output:{runnerResult:{ref:id,status:"running"}}}));
   let release!: () => void;
@@ -97,7 +97,7 @@ it("处理器到期与同时运行的巡检共用一次外部取消", async () =
   const flow = {id:"concurrent",name:"取消慢作业",stages:[{id:"job",name:"作业",by:{runner:"inprocess:job"},budget:{minutes:0.04}}]};
   await saveFlow(app,JSON.stringify(flow),"owner",true);
   const item = await upsertItem(app,undefined,{title:"取消慢作业",spaceId:"personal"},"user");
-  const view = await startFlow(app,item.id,flow.id,{actor:"owner"});
+  const view = await dbTurn(() => startFlow(app,item.id,flow.id,{actor:"owner"}));
   const id = view.stages[0].by!, path = join(app.home,"plugin-data","inprocess",id);
   await vi.waitFor(async () => expect(await getRun(app,id)).toMatchObject({status:"queued",output:{runnerResult:{ref:id,status:"running"}}}));
   writeFileSync(path+".slow","");

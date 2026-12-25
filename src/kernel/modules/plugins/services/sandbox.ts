@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../../core/db.ts";
+import { dbAfter } from "../../../../core/db.ts";
 import type { TelemetryContext, TelemetrySubscription } from "../../../../../packages/plugin-sdk/telemetry.ts";
 import { fork, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
@@ -222,7 +222,7 @@ export async function startSandbox(
         else p.fail(Object.assign(new Error(m.error), { code: m.code,
           status: Number.isInteger(m.status) && m.status >= 400 && m.status <= 599 ? m.status : undefined }));
       } else if (m.t === "rpc")
-        dbTurn(() => answer(m.op, m.args ?? {})).then(
+        dbAfter(() => answer(m.op, m.args ?? {})).then(
           (value) => child.connected && child.send({ t: "rpc-result", id: m.id, ok: true, value }),
           (e) => child.connected && child.send({ t: "rpc-result", id: m.id, ok: false, error: (e as Error).message }),
         );

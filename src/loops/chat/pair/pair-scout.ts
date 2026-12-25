@@ -6,7 +6,7 @@ import type { AgentProfile, PairDoubleSettings } from "../../../core/config.ts";
 import { startPairWatch, pairWatchClock } from "./pair-watch.ts";
 import type { App, AppEvent } from "../../../core/app.ts";
 import type { PairScoutSettings, PairCheckSettings, PairWatchSettings, PairRewriteSettings } from "../../../core/config.ts";
-import { run, dbTurn, dbLater, dbTurnAtFirstQuery } from "../../../core/db.ts";
+import { run, dbTurn, dbLater, dbTurnAtFirstQuery, dbAfter, dbEvent } from "../../../core/db.ts";
 import { now, truncate } from "../../../core/util.ts";
 import { recordIncident } from "../../../kernel/base/diagnostics/incidents.ts";
 import { isSearchAnswer, recordSearchCites } from "../../../context/search/search-log.ts";
@@ -124,7 +124,7 @@ async function close(p: PairTurn, sent = true) {
   await saveSummary(p);
   if (unchanged) {
     await p.app.emit({ type: "conversation", conversationId: p.rec.conversationId });
-    void p.redraw?.().catch(e => dbTurn(() => addRunEvent(p.app, p.rec.runId, "status", { text: `没改成，飞书上那一行没能换掉：${(e as Error).message}` })));
+    void p.redraw?.().catch(e => dbAfter(() => addRunEvent(p.app, p.rec.runId, "status", { text: `没改成，飞书上那一行没能换掉：${(e as Error).message}` })));
   }
   closePairRecord(p.app, p.rec);
   byRun.get(p.app)?.delete(p.rec.runId);
@@ -135,7 +135,10 @@ export async function stopPair(app: App, threadId: string, userId?: string, exce
   const p = active.get(app)?.get(threadId);
   if (!p || p.rec.runId === exceptRun || (userId && userId !== "owner" && p.rec.userId !== userId)) return false;
   p.stopped = true;
+  // First: what the abort brings about must not settle the second answer as something else.
+  const halted = p.double?.stop();
   p.controller.abort();
+  await halted;
   if (p.revisionId) await run(app.db, "update runs set status='cancelled',finished_at=? where id=? and status='queued'", now(), p.revisionId);
   await close(p);
   return true;
@@ -144,16 +147,15 @@ export async function stopPair(app: App, threadId: string, userId?: string, exce
 async function startReader(p: PairTurn, role: "pair-scout" | "pair-checker", task: string) {
   const isCheck = role === "pair-checker", cfg = (isCheck ? p.checkSettings : p.scoutSettings)!;
   const child = await createRun(p.app, { kind: isCheck ? "pair-check" : "pair-scout", title: `${isCheck ? PAIR_LABELS.check : PAIR_LABELS.scout}：${truncate(p.messages.map(m => m.text).join(" "), 60)}`,
-    spaceId: p.rec.spaceId, userId: p.rec.userId, parentId: p.rec.runId, lane: `pair:${p.rec.conversationId}`,
+    spaceId: p.rec.spaceId, userId: p.rec.userId, parentId: p.rec.runId, lane: `pair:${p.rec.conversationId}`, taken: true,
     input: { conversationId: p.rec.conversationId, spaces: p.rec.spaces, deliver: p.deliver } });
   const r: Reader = { id: child.id, controller: new AbortController(), done: Promise.resolve(), elapsedMs: 0 };
   if (isCheck) p.check = r;
   else { p.scout = r; p.rec.scoutRunId = child.id; }
   bindPairReader(p.app, p.rec, child.id);
-  await run(p.app.db, "update runs set status='running',started_at=? where id=?", now(), child.id);
   await p.app.emit({ type: "run", runId: child.id, status: "running" });
   const started = Date.now(), untrack = trackAbort(child.id, r.controller);
-  const timer = setTimeout(() => dbTurn(async () => { r.error = `超过${isCheck ? PAIR_LABELS.check : PAIR_LABELS.scout}时限`; await failed(p, r.error); r.controller.abort(); }), cfg.budgetSeconds * 1000);
+  const timer = setTimeout(() => dbEvent(async () => { r.error = `超过${isCheck ? PAIR_LABELS.check : PAIR_LABELS.scout}时限`; await failed(p, r.error); r.controller.abort(); }), cfg.budgetSeconds * 1000);
   const signal = AbortSignal.any([p.controller.signal, r.controller.signal]);
   r.done = searchRun.run(child.id, () => dbTurn(async () => {
     try {
@@ -249,9 +251,9 @@ async function revise(p: PairTurn, ctx: RunContext, original: string) {
     return answer;
   } finally { stopObserve(); }
 }
-async function revisionRun(p: PairTurn, original: string) {
+async function revisionRun(p: PairTurn, original: string, taken = false) {
   const r = await createRun(p.app, { kind: "pair-followup", title: await hasGaps(p) ? PAIR_LABELS.revision : PAIR_LABELS.rewrite, spaceId: p.rec.spaceId, userId: p.rec.userId,
-    parentId: p.rec.runId, lane: p.rec.conversationId, input: { conversationId: p.rec.conversationId,
+    parentId: p.rec.runId, lane: p.rec.conversationId, taken, input: { conversationId: p.rec.conversationId,
       pairing: p.scout?.id ?? p.check?.id, answer: original, spaces: p.rec.spaces, ai: (await getRun(p.app, p.rec.runId)).ai ?? undefined } });
   p.revisionId = r.id;
   return r;
@@ -274,7 +276,7 @@ function followUp(p: PairTurn, original: string, readers: Promise<unknown>) {
       await until(p.delivery, signal);
       if (!p.stopped) await revisionRun(p, original);
     } else await close(p);
-  }).catch(e => dbTurn(async () => { await failed(p, (e as Error).message); await close(p); }));
+  }).catch(e => dbAfter(async () => { await failed(p, (e as Error).message); await close(p); }));
 }
 export async function finishPairAnswer(ctx: RunContext, p: PairTurn, original: string): Promise<string> {
   if (p.answered || p.stopped) return original;
@@ -324,8 +326,7 @@ export async function finishPairAnswer(ctx: RunContext, p: PairTurn, original: s
     // 先拦的有缺口：写法跟着这一次一起改，只发改好的那一版。
     if (p.rewrite && await hasGaps(p)) p.rewrite.show = "final";
     if (await hasGaps(p) || p.rewrite?.show === "final") {
-      child = await revisionRun(p, original);
-      await run(p.app.db, "update runs set status='running',started_at=? where id=?", now(), child.id);
+      child = await revisionRun(p, original, true);
       const controller = new AbortController(); untrack = trackAbort(child.id, controller);
       answer = await until(searchRun.run(child.id, () => dbTurn(() => revise(p, { app: p.app, run: child!, signal: AbortSignal.any([signal, controller.signal]),
         event: (type, data) => dbLater(() => addRunEvent(p.app, child!.id, type, data)), output: data => setRunOutput(p.app, child!.id, data) }, original))), signal);
@@ -348,7 +349,7 @@ registerHandler("pair-followup", async ctx => {
   const p = pairForRun(ctx.app, ctx.run.parentId!);
   if (!p || p.stopped) return { quiet: true };
   const original = String(ctx.run.input.answer);
-  const timer = setTimeout(() => dbTurn(async () => { await failed(p, "补答超过时限"); p.controller.abort(); }), budget(p) * 1000);
+  const timer = setTimeout(() => dbEvent(async () => { await failed(p, "补答超过时限"); p.controller.abort(); }), budget(p) * 1000);
   try {
     const answer = await revise(p, { ...ctx, signal: AbortSignal.any([ctx.signal, p.controller.signal]) }, original);
     if (answer === original || p.stopped || p.controller.signal.aborted) return { quiet: true };

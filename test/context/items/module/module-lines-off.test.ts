@@ -10,7 +10,7 @@ import "../../../../src/main.ts";
 import { callTool, toolList, type ToolContext } from "../../../../src/agents/tools.ts";
 import { expandTools, TOOL_GROUPS, unknownGroups } from "../../../../src/agents/tool-help.ts";
 import { registeredRoutes, startServer } from "../../../../src/app/http/server.ts";
-import { all, one, run } from "../../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../../src/core/db.ts";
 import { linesModule } from "../../../../src/context/items/lines/module.ts";
 import { sharedLinesDue } from "../../../../src/context/items/lines/heartbeat.ts";
 import { consumers } from "../../../../src/context/items/consumers.ts";
@@ -147,8 +147,11 @@ async function seed(app: App): Promise<Seeded> {
   await setParent(app, r1.id, l1.id);
   await upsertItem(app, r1.id, { status: "done" }, "user");
   expect((await getItem(app, l1.id)).phase).toBe("watching");
-  const look = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "看线", input: { lineState: l1.id } });
-  await run(app.db, "update runs set status = 'running' where id = ?", look.id);
+  const look = await dbTurn(async () => {
+    const look = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "看线", input: { lineState: l1.id } });
+    await run(app.db, "update runs set status = 'running' where id = ?", look.id);
+    return look;
+  });
   await submitLineState(app, look.id, { now: "截至今天，发布清单已核对", next: [{ text: "改发布后的回执提示", why: "小王说回执看不懂", refs: [], kind: "code" }] });
   await run(app.db, "update runs set status = 'done' where id = ?", look.id);
   for (const id of [l1.id, r1.id]) {
@@ -380,7 +383,7 @@ it("关掉后线的工具、接口、卡、巡检两项都停，父事项和事�
     expect((await lineNextDue(app, late(), "owner"))?.question).toContain("给回访加一条提醒");
     await heartbeat(app);
     expect(told).toHaveBeenCalledOnce();
-    expect(lifecycleDue.mock.results[0].value.ended).toContain(s.l1);
+    expect((await lifecycleDue.mock.results[0].value).ended).toContain(s.l1);
     expect((await getItem(app, s.l1)).status).toBe("done");
     expect((await listRuns(app, { kind: "agent" })).filter(r => r.input.lineState === s.l1 && r.input.lineWrapUp)).toHaveLength(1);
     expect((await lifecycle.flowCompleted(app, s.x))?.phase).toBe("watching");

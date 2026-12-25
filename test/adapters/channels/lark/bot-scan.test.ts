@@ -6,7 +6,7 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { createApiToken, createUser, updateUser } from "../../../../src/core/users.ts";
 import { createAssistant } from "../../../../src/loops/chat/assistants.ts";
-import { testApp, testLarkConfig } from "../../../helpers.ts";
+import { testApp, testLarkConfig, until } from "../../../helpers.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(async () => {
@@ -93,7 +93,7 @@ it("出码前换了主人，原请求拿不到链接", async () => {
   register.mockImplementationOnce(async opts => {
     bot.userId = "admin";
     opts.onQr("https://tenant.larkoffice.com/scan", 600);
-    aborted = !!opts.signal?.aborted;
+    aborted = !!await until(() => opts.signal?.aborted);
     return { appId: "cli_mine", appSecret: "discard" };
   });
   expect(await updateLarkBotByScan(app, "mine", "author")).toHaveProperty("error");

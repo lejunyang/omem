@@ -7,7 +7,7 @@ import { afterEach, expect, it } from "vitest";
 import { callTool, toolList, type ToolContext } from "../../../src/agents/tools.ts";
 import { TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import type { App } from "../../../src/core/app.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { loadRole } from "../../../src/kernel/agent/run/runner.ts";
 import { __testHandlers, createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { receive } from "../../../src/kernel/agent/session/inbox.ts";
@@ -50,7 +50,7 @@ const agent = (app: App, runId: string): ToolContext => ({ app, runId, spaceId: 
 const url = (key: string) => key.split(" ")[1].replace(":id/:action", "re0000000/ignore").replace(":id", "ec0000000");
 
 /** The owner's finished question with a thumbs-down: what the nightly collection picks. */
-async function badAnswer(app: App) {
+const badAnswer = (app: App) => dbTurn(async () => {
   const conversationId = await ensureConversation(app, { spaceId: "personal" });
   const mid = await addMessage(app, conversationId, "user", "项目 A 的退款要几天");
   const job = await createRun(app, { kind: "ask", spaceId: "personal", userId: "owner", title: "项目 A 的退款要几天", input: { conversationId, messageIds: [mid] } });
@@ -61,7 +61,7 @@ async function badAnswer(app: App) {
   await run(app.db, "insert into feedback(id,channel,message_id,run_id,actor_id,actor_kind,emoji,polarity,at) values(?,'lark',?,?,'sample','owner','ThumbsDown','negative',?)",
     "feedback-" + job.id, mid, job.id, at);
   return job;
-}
+});
 
 /** A replay finished just now with one suggestion waiting for the owner. */
 async function finishedReplay(app: App, baseRunId: string) {

@@ -13,7 +13,7 @@ import YAML from "yaml";
 import { callTool, toolList, type ToolContext } from "../../../src/agents/tools.ts";
 import { CODE_STARTERS, CORE_TOOLS, ROLE_TOOLS, TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { git } from "../../../src/core/git.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { now } from "../../../src/core/util.ts";
@@ -147,8 +147,11 @@ async function workspace(app: App) {
   git(dir, ["-c", "user.name=Example", "-c", "user.email=example@example.com", "commit", "-qm", "初始代码"]);
   await createSpace(app, { id: "project-a", name: "项目 A", kind: "repo", rootPath: dir });
   const t = await createThread(app, { channel: "web", spaceId: "project-a", userId: "owner" });
-  const ask = await createRun(app, { userId: "owner", kind: "ask", spaceId: "project-a", title: "交办", input: { conversationId: t.id } });
-  await run(app.db, "update runs set status='done', finished_at=? where id=?", now(), ask.id);
+  const ask = await dbTurn(async () => {
+    const ask = await createRun(app, { userId: "owner", kind: "ask", spaceId: "project-a", title: "交办", input: { conversationId: t.id } });
+    await run(app.db, "update runs set status='done', finished_at=? where id=?", now(), ask.id);
+    return ask;
+  });
   return ask;
 }
 /** A delegation's first round as the worker starts it, the settings wanting a design first. */

@@ -530,8 +530,7 @@ export function spaceSkillNames(settings: Record<string, unknown> | undefined): 
 export async function skillsOutsideScope(app: App, profileSkills: string[] | undefined, readable: string[] | null): Promise<Set<string>> {
   const outside = new Set<string>();
   if (!readable) return outside;
-  const allowed = new Set(profileSkills);
-  const spaces = new Set(readable);
+  const allowed = new Set(profileSkills), spaces = new Set(readable);
   const rows = await all<{ id: string; settings: string }>(app.db, "select id, settings from spaces where instr(settings, '\"skills\"') > 0");
   for (const row of rows) {
     const names = spaces.has(row.id) ? allowed : outside;
@@ -549,9 +548,8 @@ export async function skillsOutsideScope(app: App, profileSkills: string[] | und
  * `compact`: the run is handed the descriptions of the skills close to each message or task
  * (skill-suggest.ts), so the groups are named in one line instead of described one by one.
  */
-export async function skillIndex(app: App, names?: string[], mounted: string[] = [], outsideGiven?: Awaited<ReturnType<typeof skillsOutsideScope>>, compact = false) {
-  const outside = outsideGiven === undefined ? await skillsOutsideScope(app, names, []) : outsideGiven;
-  const { entries, groups } = await skillIndexEntries(app, mounted, outside);
+export async function skillIndex(app: App, names?: string[], mounted: string[] = [], outside?: ReadonlySet<string>, compact = false) {
+  const { entries, groups } = await skillIndexEntries(app, mounted, outside ?? await skillsOutsideScope(app, names, []));
   return skillIndexText(entries, groups, names, compact);
 }
 

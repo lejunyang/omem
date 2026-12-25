@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { one, run, dbTurn } from "../../../core/db.ts";
+import { one, run, dbAfter } from "../../../core/db.ts";
 import { HttpError, json, now } from "../../../core/util.ts";
 import { cancelAsk } from "../../../kernel/asks/asks.ts";
 import { getRun } from "../../../kernel/agent/run/runs.ts";
@@ -15,7 +15,7 @@ export function serial<T>(app: App, id: string, fn: () => Promise<T>): Promise<T
   let map = queues.get(app);
   if (!map) queues.set(app, map = new Map());
   const prev = map.get(id) ?? Promise.resolve();
-  const next = prev.catch(() => {}).then(() => dbTurn(() => fn())).finally(() => dbTurn(async () => {
+  const next = prev.catch(() => {}).then(() => dbAfter(() => fn())).finally(() => dbAfter(async () => {
     // The card shows where the flow stands after the whole operation, once.
     try { await flushProgress(app, id); } catch (e) { console.warn(`[omem] 流程进度没有发出：${(e as Error).message}`); }
   }));

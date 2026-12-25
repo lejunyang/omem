@@ -1,7 +1,7 @@
 import { seqEvery, seqFilter, seqSome } from "../../../../core/seq.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, dbTurn } from "../../../../core/db.ts";
+import { all, one, run, dbTurn, dbAfter } from "../../../../core/db.ts";
 import { resolveIdentity, userName, OWNER, getUser } from "../../../../core/users.ts";
 import { HttpError, json, now, truncate } from "../../../../core/util.ts";
 import { emitChannelEvents, type ChannelEvent } from "../../../../kernel/channels/events.ts";
@@ -314,7 +314,7 @@ export async function onDocEvent(app: App, bot: string, type: string, data: any)
   const wait = Math.max(0, Math.min(QUIET_MS, p.first + MAX_WAIT_MS - Date.now()));
   p.timer = setTimeout(() => {
     pending.delete(token);
-    void dbTurn(() => flush(app, token, p)).catch((e) => console.warn(`[omem] 处理文档变化失败 ${token}：${(e as Error).message}`));
+    void dbAfter(() => flush(app, token, p)).catch((e) => console.warn(`[omem] 处理文档变化失败 ${token}：${(e as Error).message}`));
   }, wait);
   p.timer.unref?.();
 }

@@ -9,7 +9,7 @@ import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { saveSkill } from "../../../src/kernel/agent/prompt/specs.ts";
 import { addMessage, createThread, getThread, type Thread } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { one, run } from "../../../src/core/db.ts";
+import { one, run, dbTurn } from "../../../src/core/db.ts";
 import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { getCase } from "../../../src/loops/improve/evals/cases.ts";
 import { recordCommand, recordTool } from "../../../src/loops/improve/evals/tape.ts";
@@ -34,7 +34,7 @@ describe("owner's conversation review", async () => {
   const authorization = `Bearer ${await createApiToken(app, member.id)}`;
   afterAll(async () => { await releaseAll(); await server.close(); });
 
-  async function past(t: Thread, question: string, answer: string, hour: number, options?: { host?: boolean; member?: boolean; asker?: string; minute?: number; finishMinute?: number }) {
+  const past = (t: Thread, question: string, answer: string, hour: number, options?: { host?: boolean; member?: boolean; asker?: string; minute?: number; finishMinute?: number }) => dbTurn(async () => {
     const q = await addMessage(app, t.id, "user", question, null, options?.asker ? { asker: options.asker } : {});
     const r = await createRun(app, { kind: "ask", spaceId: t.spaceId, title: question, userId: options?.member ? member.id : "owner",
       input: { conversationId: t.id, messageIds: [q], ...(options?.host && { wake: { note: "系统唤醒" } }) } });
@@ -45,7 +45,7 @@ describe("owner's conversation review", async () => {
     await run(app.db, "update runs set status='done', created_at=?, started_at=?, finished_at=?, output=? where id=?",
       at(hour, options?.minute), at(hour, options?.minute), finish, JSON.stringify({ answer }), r.id);
     return r.id;
-  }
+  });
 
   it("opens only for the owner, freezes the segment's IDs, and validates explicit bounds", async () => {
     const t = await createThread(app, { userId: "owner", channel: "web", spaceId: "personal", title: "退款排查" });

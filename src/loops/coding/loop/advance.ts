@@ -5,7 +5,7 @@ import { workBudgetStop, longTaskForRun, signalCodeWork } from "../../supervise/
 import type { App } from "../../../core/app.ts";
 import type { Execution } from "../../../kernel/agent/execution.ts";
 import { aiLine } from "../../../kernel/agent/ai/model-names.ts";
-import { all, one, run, dbBegun, dbTurn, oneAtATime } from "../../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn, oneAtATime, dbAfter } from "../../../core/db.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -144,8 +144,8 @@ async function completed(app: App, rootId: string, run: Run, opts: { asked?: boo
   await setRunOutput(app, run.id, { reviewAskId: ask.id });
   const release = () => void dbTurn(() => releaseHeldConfirms(app)).catch((e) => console.warn("[omem] 确认卡没能发出：", (e as Error).message));
   // A fix of the CI may go out again by itself (agents.codeCi.redeliver); otherwise the card waits for the owner.
-  void import("../checks/code-ci.ts").then((m) => dbTurn(() => m.afterWorkCompleted(app, rootId))).catch((e) => console.warn("[omem] CI 修复后自动推送失败：", (e as Error).message))
-    .then(() => dbTurn(() => (held === "ci" ? releaseAsk(app, ask.id) : false))).catch(() => {});
+  void import("../checks/code-ci.ts").then((m) => dbAfter(() => m.afterWorkCompleted(app, rootId))).catch((e) => console.warn("[omem] CI 修复后自动推送失败：", (e as Error).message))
+    .then(() => dbAfter(() => (held === "ci" ? releaseAsk(app, ask.id) : false))).catch(() => {});
   if (held === "assistant") release();
 }
 

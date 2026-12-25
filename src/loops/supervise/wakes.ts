@@ -1,7 +1,7 @@
 import { seqFilter, seqFind, seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
-import { all, one, run as exec, withinTx, dbTurn } from "../../core/db.ts";
+import { all, one, run as exec, withinTx, dbAfter } from "../../core/db.ts";
 import { activeUser, canWrite, findUser, OWNER, personalSpaceId, turnSpaceFor } from "../../core/users.ts";
 import { HttpError, now, sameJson, truncate, localStamp } from "../../core/util.ts";
 import { addMessage, findThread, guestSender, messagesById } from "../../kernel/agent/session/threads.ts";
@@ -183,7 +183,7 @@ async function deliverWake(app: App, w: WakeInput, userId: string, trigger?: str
       : await addMessage(app, conversationId, "assistant", body, null, { userId, wake: { note: w.note, setAt: w.setAt, trigger: trigger ?? null }, record: true });
     // A turn still running there takes the note at once when its agent takes words mid-turn, else at
     // its next tool call (steer.ts); the queued turn is only for when it ends first.
-    const steer = () => void import("../../kernel/agent/session/sessions.ts").then((m) => dbTurn(() => m.steerLiveTurn(app, conversationId))).catch((e) => console.warn("[omem] 唤醒交给进行中的一轮失败：", (e as Error).message));
+    const steer = () => void import("../../kernel/agent/session/sessions.ts").then((m) => dbAfter(() => m.steerLiveTurn(app, conversationId))).catch((e) => console.warn("[omem] 唤醒交给进行中的一轮失败：", (e as Error).message));
     const waiting = await queuedInLane(app, conversationId, "ask");
     const spaceId = await turnSpaceFor(app, userId, thread.spaceId);
     const bind = async (id: string) => {

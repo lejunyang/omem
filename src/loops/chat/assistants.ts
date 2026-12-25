@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { one, dbTurn } from "../../core/db.ts";
+import { one, dbAfter } from "../../core/db.ts";
 import { OWNER, userName } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { decisionMakers } from "../../kernel/identity/decisions.ts";
@@ -198,11 +198,11 @@ export async function scanNewAssistant(app: App, userId: string, input: { name?:
   const { notify } = await import("../../kernel/asks/notify.ts");
   return await new Promise((resolve) => {
     channel.registerBot({ name: input.name?.trim() || undefined, onQr: (url, expires) => resolve({ url, expiresInMinutes: Math.round(expires / 60) }) })
-      .then(async (creds) => dbTurn(async () => {
+      .then(async (creds) => dbAfter(async () => {
         const a = await createAssistant(app, userId, { ...input, agent, appId: creds.appId, appSecret: creds.appSecret, ownerOpenId: creds.ownerOpenId, brand: creds.brand });
         await notify(app, { title: `助手「${a.name}」已建好`, body: `飞书机器人 ${creds.appId} 已绑定${a.connected ? "并连上" : "，还没连上（看设置 → 渠道 → 机器人权限与事件）"}。在飞书里搜它的名字，私聊它试试。`, userId, link: "#/account" });
       }))
-      .catch((e) => dbTurn(async () => {
+      .catch((e) => dbAfter(async () => {
         const error = (e as Error).message;
         resolve({ error });
         // Past the link: the person no longer has the page's answer to look at.

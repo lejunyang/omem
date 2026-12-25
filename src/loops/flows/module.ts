@@ -1,5 +1,5 @@
 // N13: stage execution belongs to flows; generic item follow-up and takeover do not.
-import { dbTurn } from "../../kernel/db/turn.ts";
+import { dbAfter } from "../../kernel/db/turn.ts";
 import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
 import { cap, STAGE_HOLDER, type RouteRule } from "../../kernel/identity/routes/rule.ts";
 import { consumers } from "./context/consumers.ts";
@@ -100,7 +100,7 @@ export const flowsModule: ModuleManifest = {
       // 每天一遍：最近几件连着把同一处步骤改成一样的，提议模板也这样改。
       await import("./team/template-proposal.ts").then(m => m.reviewTemplates(app)).catch(e => console.warn("[omem] 流程没有复盘完", e));
       // 刚读到的加上过去的时间，各件需求现在有哪些提醒；一句话的标准要问模型，不等它。
-      void import("../../context/items/tracking/signals/round.ts").then(m => dbTurn(() => m.signalRound(app))).catch(e => console.warn("[omem] 需求的提醒没有算完", e));
+      void import("../../context/items/tracking/signals/round.ts").then(m => dbAfter(() => m.signalRound(app))).catch(e => console.warn("[omem] 需求的提醒没有算完", e));
     },
   }],
   askHandlers: ["flow-stage", "flow-auto-start", "flow-plugin-gate", "flow-save", "flow-reconcile-step", "request-accept", "request-ticket", "request-flow", "request-tell", "request-finish"],

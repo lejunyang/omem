@@ -1,5 +1,5 @@
 import type { App, AppEvent } from "../../core/app.ts";
-import { all, one, run, withinTx, dbTurn } from "../../core/db.ts";
+import { all, one, run, withinTx, dbEvent } from "../../core/db.ts";
 import { activeUser, findUser, OWNER } from "../../core/users.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
 import { audit, isOwner } from "../../kernel/identity/permissions.ts";
@@ -46,7 +46,7 @@ async function scheduleExpiry(app: App, grant: TimedGrant) {
   clearTimeout(timers.get(grant.id));
   const delay = Date.parse(grant.expiresAt) - Date.now();
   if (delay > 0) {
-    timers.set(grant.id, setTimeout(() => dbTurn(() => scheduleExpiry(app, grant)), Math.min(delay, 2_147_483_647)).unref());
+    timers.set(grant.id, setTimeout(() => dbEvent(() => scheduleExpiry(app, grant)), Math.min(delay, 2_147_483_647)).unref());
   } else {
     await recordEnd(app, grant, "expired", grant.expiresAt);
     await notifyEnd(app, grant, "expired");

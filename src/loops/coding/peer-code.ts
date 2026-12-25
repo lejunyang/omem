@@ -5,7 +5,7 @@ import { repoLessonsForTask } from "./injection.ts";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { App } from "../../core/app.ts";
-import { all, dbTurn } from "../../core/db.ts";
+import { all, dbAfter } from "../../core/db.ts";
 import { git, resolveRef } from "../../core/git.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { HttpError, stripAnsi, truncate } from "../../core/util.ts";
@@ -213,7 +213,7 @@ ${String(work.last.input.task ?? "")}` : "";
       // Screenshots and reports the command writes to OMEM_ARTIFACTS become the round's artifacts.
       const art = await import("../../kernel/agent/run/artifacts.ts");
       const round = work.last.id;
-      const finished = runShell(command, workDirOf(w), job, 30 * 60_000, { OMEM_ARTIFACTS: art.artifactInbox(app, round) }, await commandPlace(app, round, w)).then(async () => dbTurn(async () => {
+      const finished = runShell(command, workDirOf(w), job, 30 * 60_000, { OMEM_ARTIFACTS: art.artifactInbox(app, round) }, await commandPlace(app, round, w)).then(async () => dbAfter(async () => {
         const taken = await art.collectInbox(app, round, { source: "command", by: `peer:${caller}`, caption: `命令 ${command}` }).catch((e: Error) => ({ made: [], skipped: [e.message] }));
         job.artifacts = art.takenText(taken);
       }));

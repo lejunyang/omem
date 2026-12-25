@@ -169,8 +169,9 @@ describe("重点文档覆盖", () => {
     expect((await listSchedules(app)).find((s) => s.id === 'wiki-coverage')).toMatchObject({ cron: '10 4 * * *', enabled: true });
     await triggerSchedule(app, 'wiki-coverage');
     expect(spy).toHaveBeenCalledWith(app, expect.objectContaining({ spaceId: 'personal', sourceIds: ['night-doc'], autoWrite: true }));
-    expect(spy.mock.results[0].value).toMatchObject({ kind: 'wiki-plan', status: 'queued', input: { sourceIds: ['night-doc'] } });
-    expect(spy.mock.results[0].value.input.focus).toContain('src:night-doc');
+    const planned = await spy.mock.results[0].value;
+    expect(planned).toMatchObject({ kind: 'wiki-plan', status: 'queued', input: { sourceIds: ['night-doc'] } });
+    expect(planned.input.focus).toContain('src:night-doc');
   });
 
   it("夜间补写按各空间主人排队，跳过停用账号，执行前复查空间是否已转交", async () => {

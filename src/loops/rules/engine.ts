@@ -4,7 +4,7 @@ import { moduleConfig } from "../../kernel/modules/config.ts";
 import { extensions } from "../../kernel/modules/extension-points.ts";
 import { RULES_MODULE, ruleCanRun, rulesEnabled, ruleSettings } from "./module/activation.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, dbTurn } from "../../core/db.ts";
+import { all, one, dbAfter } from "../../core/db.ts";
 import { HttpError, json, now, sameJson } from "../../core/util.ts";
 import { readerChats } from "../../kernel/identity/chat-readers.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
@@ -197,7 +197,7 @@ export const ownRulesDone = (app: App) => ownQueue.get(app) ?? Promise.resolve()
  * where they see none, nothing is kept, not even that there was one.
  */
 export function dispatchOwnRules(app: App, events: RuleEvent[]): Promise<void> {
-  const next = ownRulesDone(app).then(async () => dbTurn(async () => {
+  const next = ownRulesDone(app).then(async () => dbAfter(async () => {
     if (!rulesEnabled()) return;
     for (const e of events) {
       const seen = new Map<string, Promise<RuleEvent | null>>();

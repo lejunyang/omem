@@ -1,7 +1,7 @@
 import { seqFilter } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx, withinTx, stmt, dbTurn } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx, stmt, dbEvent } from "../../../core/db.ts";
 import { inBackground } from "../../../kernel/db/busy.ts";
 import { HttpError, json, newId, now, sha256, truncate } from "../../../core/util.ts";
 import { archiveCondition, matchesArchive, type ArchiveCondition } from "./archive.ts";
@@ -245,7 +245,7 @@ export async function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: 
   }
   if (started) return;
   const set = todo;
-  setTimeout(() => dbTurn(async () => {
+  setTimeout(() => dbEvent(async () => {
     pending.delete(app);
     // One space per turn of the loop: a whole pass may build the space's tree (up to half a second on a
     // few thousand sources), and nine spaces in a row froze the service for seconds.
@@ -261,7 +261,7 @@ export async function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: 
           console.warn(`[omem] 目录关注程度没有更新（${s}）：${(e as Error).message}`);
         }
       });
-      if (queue.length) setTimeout(() => dbTurn(() => next()), 200).unref?.();
+      if (queue.length) setTimeout(() => dbEvent(() => next()), 200).unref?.();
     };
     await next();
   }), 3000).unref?.();

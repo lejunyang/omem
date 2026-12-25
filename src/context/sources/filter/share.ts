@@ -1,7 +1,7 @@
 import { seqFlatMap } from "../../../core/seq.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, setKv, tx, dbTurn, dbTurnAtFirstQuery } from "../../../core/db.ts";
+import { all, one, run, setKv, tx, dbTurnAtFirstQuery, dbAfter } from "../../../core/db.ts";
 import { HttpError, json, now } from "../../../core/util.ts";
 import { chatAddress } from "../../../kernel/identity/capture/blocks.ts";
 import { noteChecks } from "../../../kernel/identity/capture/checks.ts";
@@ -268,7 +268,7 @@ export function followOriginals(app: App) {
   let running: Promise<void> | null = null, again = false;
   const go = () => {
     if (running) { again = true; return; }
-    running = new Promise((r) => setTimeout(r, 200)).then(() => dbTurn(() => catchUpAll(app))).then(async (ids) => dbTurn(async () => {
+    running = new Promise((r) => setTimeout(r, 200)).then(() => dbAfter(() => catchUpAll(app))).then(async (ids) => dbAfter(async () => {
       const { scheduleIngest } = await import("../../../kernel/agent/jobs.ts");
       for (const id of ids) { const s = await getSource(app, id); if (!s.deletedAt) await scheduleIngest(app, s.spaceId, [id], "", { origin: "处理过的副本有更新" }); }
     })).catch((e) => console.warn(`[omem] 跟上处理过的副本失败：${(e as Error).message}`)).finally(() => { running = null; if (again) { again = false; go(); } });

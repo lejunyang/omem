@@ -157,9 +157,11 @@ describe("Git operations on applied code", { timeout: 60000 }, () => {
   it("serializes concurrent operations and exposes the same history through continuation rounds", async () => {
     const next = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop", title: "下一轮", input: { continueFrom: id } });
     const preview = await status();
-    const first = act("commit");
-    await expect(actCodeGit(app, next.id, { space: "shop", action: "commit", message: "duplicate", expected_state: preview.state })).rejects.toThrow(/正在提交/);
-    const result = await first;
+    const both = await Promise.allSettled([act("commit"), actCodeGit(app, next.id, { space: "shop", action: "commit", message: "duplicate", expected_state: preview.state })]);
+    // Whichever got there first commits; the other is told that it is at it.
+    expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(String(both.find((r) => r.status === "rejected")!.reason)).toMatch(/正在提交/);
+    const result = both.find((r) => r.status === "fulfilled")!.value;
     expect((await readCodeGit(app, next.id, "shop")).operations[0].head).toBe(result.head);
   });
 

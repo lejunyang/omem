@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { testApp, testLarkConfig } from "../../../helpers.ts";
+import { testApp, testLarkConfig, moving } from "../../../helpers.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { addRunEvent, createRun, flushRunText, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { all, run } from "../../../../src/core/db.ts";
@@ -47,8 +47,7 @@ it.each([false, true])("continues a cloud reply by saved IDs (reply ID known: %s
   vi.useFakeTimers();
   try {
     const interrupted = expect(runBackend(first, profile, { cwd: home, runId: r.id, hostSlot: "assistant", prompt: "读材料" }, () => {})).rejects.toThrow("连接中断");
-    await vi.advanceTimersByTimeAsync(15_000);
-    await interrupted;
+    await moving(interrupted);
   } finally { vi.useRealTimers(); }
   expect(await pendingCloudTurn(first, r.id, "assistant")).toMatchObject({ sessionId: "S1", queryId: "Q1", ...(known ? { replyId: "A1" } : {}) });
   first.db.close();
@@ -107,8 +106,7 @@ it.each(["conversation", "conversation/recheck", "conversation/revise"])("recove
   vi.useFakeTimers();
   try {
     const interrupted = threadTurn(await context(first), thread.id, await threadMessages(first, thread.id), "owner", override, slot).catch(e => e as Error);
-    await vi.advanceTimersByTimeAsync(15_000);
-    expect(await interrupted).toMatchObject({ message: expect.stringContaining("连接中断") });
+    expect(await moving(interrupted)).toMatchObject({ message: expect.stringContaining("连接中断") });
   } finally { vi.useRealTimers(); }
   expect(primaryTurn).toHaveBeenCalledTimes(1);
   expect(await pendingCloudTurn(first, r.id, slot)).toMatchObject({ profileId: cloud.id, sessionId: "S1", queryId: "Q1", replyId: "A1" });

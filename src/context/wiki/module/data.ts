@@ -1,6 +1,6 @@
 // The wiki module's runs, schedules and pulled tables. Names, crons and labels are the ones the core had:
 // rows stored before (runs, schedules a person changed) carry on under this module.
-import { dbTurn } from "../../../kernel/db/turn.ts";
+import { dbAfter } from "../../../kernel/db/turn.ts";
 import type { App } from "../../../core/app.ts";
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 import { bound } from "./bound.ts";
@@ -43,18 +43,18 @@ export const data: Partial<ModuleManifest> = {
     {
       id: "miss-scout", kind: "miss-scout", cron: "30 4 * * *", enabled: false, label: "核查没搜到的问题：每晚最多 60 条新线索，每批 10 条、并行 2，每天默认最多 6 批（config.batchesPerDay 可调）",
       run(app) {
-        void distill().then(async m => dbTurn(async () => {
+        void distill().then(async m => dbAfter(async () => {
           await m.queueLeads(app, true);
           await m.scheduleScout(app, Date.now(), { only: "miss-scout", force: true });
-        })).catch(e => dbTurn(() => failed(app, e, "没搜到问题的核查排队失败", true)));
+        })).catch(e => dbAfter(() => failed(app, e, "没搜到问题的核查排队失败", true)));
       },
     },
     {
       id: "wiki-resolve", kind: "wiki-resolve", cron: "40 5 * * *", enabled: true, label: "Wiki 夜间维护：提议合并重复页，优先查常读页面上的未决问题，长期没人读的页面上的旧问题不再追；按各来源的页面有没有人用，调整新页面的名额",
       run(app) {
-        void import("../verify.ts").then(m => dbTurn(() => m.resolveNightly(app))).catch(e => dbTurn(() => failed(app, e, "夜间处理 Wiki 未决问题失败")));
-        void import("../proposals/merge.ts").then(m => dbTurn(() => m.proposePageMerges(app))).catch(e => dbTurn(() => failed(app, e, "夜间提议合并重复页失败")));
-        void import("../distill/page-sources.ts").then(m => dbTurn(() => m.reviewPageSources(app))).catch(e => dbTurn(() => failed(app, e, "按来源调整新页面的名额失败")));
+        void import("../verify.ts").then(m => dbAfter(() => m.resolveNightly(app))).catch(e => dbAfter(() => failed(app, e, "夜间处理 Wiki 未决问题失败")));
+        void import("../proposals/merge.ts").then(m => dbAfter(() => m.proposePageMerges(app))).catch(e => dbAfter(() => failed(app, e, "夜间提议合并重复页失败")));
+        void import("../distill/page-sources.ts").then(m => dbAfter(() => m.reviewPageSources(app))).catch(e => dbAfter(() => failed(app, e, "按来源调整新页面的名额失败")));
       },
     },
   ],

@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbEvent } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import type { Config } from "../../../core/config.ts";
 import { minuteLimits } from "./key-budget.ts";
@@ -149,7 +149,7 @@ class MinuteQueue {
           }
         }
         head.queued = true;
-        this.timer = setTimeout(() => dbTurn(() => this.pump()), ready - now);
+        this.timer = setTimeout(() => dbEvent(() => this.pump()), ready - now);
         return;
       }
       const held = this.unproven !== null && refusedLevel(head.priority) <= this.unproven;
@@ -179,7 +179,7 @@ class MinuteQueue {
         sent.tokens = actual;
         this.pump();
       };
-      if (held) this.first = { settle, timer: setTimeout(() => dbTurn(() => this.gotThrough(settle)), FIRST_TRY_MS) };
+      if (held) this.first = { settle, timer: setTimeout(() => dbEvent(() => this.gotThrough(settle)), FIRST_TRY_MS) };
       head.resolve(settle);
     }
   }
@@ -195,7 +195,7 @@ class MinuteQueue {
         req.reject(new AiRateLimitWaitExpired());
       }
     }
-    if (next < Infinity) this.timer = setTimeout(() => dbTurn(() => this.pump()), next - now);
+    if (next < Infinity) this.timer = setTimeout(() => dbEvent(() => this.pump()), next - now);
   }
 
   private endFirst(settle: Settle) {

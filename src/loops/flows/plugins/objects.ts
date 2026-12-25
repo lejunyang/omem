@@ -1,7 +1,7 @@
 import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { itemAccess, requireItem } from "../../../context/items/access.ts";
 import type { App } from "../../../core/app.ts";
-import { all, run, dbTurn, dbStart } from "../../../core/db.ts";
+import { all, run, dbTurn, dbStart, dbAfter } from "../../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { HttpError, json, localStamp, now } from "../../../core/util.ts";
 import { addItemEvent, getItem, isClosed, type Item } from "../../../context/items/store.ts";
@@ -86,7 +86,7 @@ export async function objectMaterialBrief(app: App, id: string) {
 const locks = new WeakMap<App, Map<string, Promise<unknown>>>();
 function serial<T>(app: App, id: string, fn: () => Promise<T>) {
   let map = locks.get(app); if (!map) locks.set(app, map = new Map());
-  const next = (map.get(id) ?? Promise.resolve()).catch(() => {}).then(() => dbTurn(() => fn()));
+  const next = (map.get(id) ?? Promise.resolve()).catch(() => {}).then(() => dbAfter(() => fn()));
   map.set(id, next);
   void next.finally(() => { if (map!.get(id) === next) map!.delete(id); }).catch(() => {});
   return next;

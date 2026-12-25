@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx, dbLater } from "../../core/db.ts";
+import { all, one, run, withinTx, dbLater, dbEvent } from "../../core/db.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
 import { OWNER, canWrite, accessibleSpaces } from "../../core/users.ts";
 import { can, canAccessRun } from "../../kernel/identity/permissions.ts";
@@ -235,7 +235,7 @@ export function startResearchPolling(app: App) {
     catch { if (!stopped) console.warn("[omem] 深度调研轮询或交回失败，下次继续"); }
     finally { busy = false; }
   };
-  const timer = setInterval(() => dbLater(() => tick()), 5000); timer.unref();
+  const timer = setInterval(() => dbEvent(() => tick()), 5000); timer.unref();
   dbLater(() => tick());
   app.events.once("close", () => { stopped = true; clearInterval(timer); });
   return () => { stopped = true; clearInterval(timer); };

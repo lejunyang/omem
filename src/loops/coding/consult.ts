@@ -39,11 +39,10 @@ export async function consultAgent(app: App, i: {
       ...(i.extra?.readScope && { spaces: i.extra.readScope }), ...(forAnswer ? { answer: true } : {}), ...(i.input ?? {}) },
     parentId: i.parentRunId,
     userId: i.userId,
+    taken: true,
     ...(i.trigger ? { trigger: i.trigger } : {}),
   });
   i.onStart?.(r.id);
-  // Claimed before the worker's next look (it runs on a microtask after this synchronous step).
-  await run(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), r.id);
   await app.emit({ type: "run", runId: r.id, status: "running" });
   const released = forAnswer ? holdAnswering(r.id) : undefined;
   try {

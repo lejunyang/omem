@@ -1,4 +1,4 @@
-import { openSqliteFile, sqliteExec, all, exec, iterate, tx, dbTurn } from "../../core/db.ts";
+import { openSqliteFile, sqliteExec, all, exec, iterate, tx, dbAfter } from "../../core/db.ts";
 import { openPostgres, readWrite } from "../../kernel/db/sql-driver/open.ts";
 import type { DatabaseTarget } from "../../kernel/db/database.ts";
 import { dirname, join } from "node:path";
@@ -99,7 +99,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
   }
   clearTimeout(idle);
   running++;
-  queue = queue.then(async () => dbTurn(async () => {
+  queue = queue.then(async () => dbAfter(async () => {
     const { id, job } = message;
     const phases: Record<string, { ms: number; status: "ok" }> = {};
     const measure = async <T>(name: string, fn: () => Promise<T>) => {

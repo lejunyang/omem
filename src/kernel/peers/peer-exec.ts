@@ -7,7 +7,7 @@ import { isAbsolute, join } from "node:path";
 import { unpackWorkCommand, workCommands, type WorkCaller } from "../../context/work/peer-work.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { all, dbTurn } from "../../core/db.ts";
+import { all, dbTurn, dbAfter } from "../../core/db.ts";
 import { codeVersion, listPeers, nodeId } from "./peers.ts";
 import { listSchedules, nextRuns, triggerSchedule, upsertSchedule } from "../runs/scheduler.ts";
 import { roleNames } from "../../core/config.ts";
@@ -244,7 +244,7 @@ export const peerCommands: Record<string, Command> = {
       if (!target) throw new HttpError(400, "omem 没有这个飞书应用的 App Secret");
       return await new Promise((resolve) => {
         authorizeDoubao(app.home, target, (url, userCode, expiresIn) => resolve({ appId: target.appId, url, userCode, expiresInMinutes: Math.round(expiresIn / 60) }))
-          .then(async () => dbTurn(async () => {
+          .then(async () => dbAfter(async () => {
             const { notifyHost } = await import("../asks/notify.ts");
             await notifyHost(app, { title: "豆包已授权", body: `应用 ${target.name ?? target.appId} 的豆包授权已保存，可以把后端设为 doubao` });
           }))

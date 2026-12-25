@@ -1,4 +1,4 @@
-import { dbTurn, dbTurnAtFirstQuery, oneAtATime } from "../../../core/db.ts";
+import { dbTurn, dbTurnAtFirstQuery, oneAtATime, dbEvent } from "../../../core/db.ts";
 import { createReadStream } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -71,7 +71,7 @@ export function registerTransport(server: FastifyInstance, app: App) {
   server.get("/phone/:id/*", { compress: false, exposeHeadRoute: false }, serve);
 
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 9 * 1024 * 1024, perMessageDeflate: false });
-  server.server.on("upgrade", (req, socket, head) => dbTurn(async () => {
+  server.server.on("upgrade", (req, socket, head) => dbEvent(async () => {
     if (!req.url?.startsWith("/phone/")) return;
     const m = /^\/phone\/([a-f0-9]{32})\/(control|wisp|adb\/([a-f0-9]{32}))$/.exec(req.url);
     const p = m ? sessions.get(m[1]) : undefined;

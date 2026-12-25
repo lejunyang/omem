@@ -5,7 +5,7 @@ import { createRun, listRuns, startWorker, waitForRun } from "../../../src/kerne
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { all, run } from "../../../src/core/db.ts";
+import { all, run, dbTurn } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { OWNER } from "../../../src/core/users.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -26,8 +26,11 @@ afterAll(() => server.close());
 
 it("assesses someone else's design through ACP/MCP, notifies, reports back, and reassesses with every concern accounted for", async () => {
   const t = await createThread(app, { userId: "owner", spaceId: "shop", channel: "web" });
-  const ask = await createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "跟进方案", input: { conversationId: t.id, messageIds: [] } });
-  await run(app.db, "update runs set status = 'done' where id = ?", ask.id);
+  const ask = await dbTurn(async () => {
+    const ask = await createRun(app, { userId: "owner", kind: "ask", spaceId: "shop", title: "跟进方案", input: { conversationId: t.id, messageIds: [] } });
+    await run(app.db, "update runs set status = 'done' where id = ?", ask.id);
+    return ask;
+  });
   const ctx: ToolContext = { app, runId: ask.id, spaceId: "shop", spaces: null, tools: null, actor: "agent", userId: OWNER };
   const started = await callTool(ctx, "assess_design", { title: "退款改造技术方案", sources: [`src:${doc.id}`], repo_spaces: ["shop-api"], author: "小王", note: "重点看对账" });
   expect(started.isError, started.text).toBe(false);

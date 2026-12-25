@@ -4,7 +4,7 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { audit } from "../../kernel/identity/permissions.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, dbTurn, dbStart, dbLater } from "../../core/db.ts";
+import { all, one, run, dbTurn, dbStart, dbLater, dbEvent, dbAfter } from "../../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { accountHome } from "../../kernel/agent/accounts/accounts.ts";
@@ -295,11 +295,11 @@ export async function borrowProfile(ctx: ToolContext, a: { owner: string; profil
     pending.set(ask.id, { token: ctx.token, runId: ctx.runId, borrower, lender, profile: found.name, dir: found.dir });
     const id = ask.id;
     const unsubscribe = onToolTokenRevoked(ctx.token, async () => { pending.delete(id); await cancelAsk(app, id, "那次运行已经结束"); });
-    setTimeout(() => dbTurn(async () => { unsubscribe(); if (pending.delete(id)) await cancelAsk(app, id, "主人没有回答，已过期"); }), TIMEOUT_MS).unref();
+    setTimeout(() => dbEvent(async () => { unsubscribe(); if (pending.delete(id)) await cancelAsk(app, id, "主人没有回答，已过期"); }), TIMEOUT_MS).unref();
     await audit(app, borrower, "browser.lend.ask", found.name, { askId: id, runId: ctx.runId, lender, sites, access: a.access ?? "read" });
     await addRunEvent(app, ctx.runId, "status", { text: `已请${lenderName}批准借用浏览器资料「${found.name}」（10 分钟内有效）`, askId: id });
     if (thread) void import("../../kernel/agent/session/inbox.ts").then(({ deliverToThread }) =>
-      dbTurn(() => deliverToThread(app, thread.id, `已请${lenderName}批准借用浏览器资料「${found.name}」，等他答复（10 分钟内）。`))).catch(() => {});
+      dbAfter(() => deliverToThread(app, thread.id, `已请${lenderName}批准借用浏览器资料「${found.name}」，等他答复（10 分钟内）。`))).catch(() => {});
   }
   const stop = new AbortController();
   const off = onToolTokenRevoked(ctx.token, () => stop.abort());
@@ -366,7 +366,7 @@ export async function voidLendsAfterRestart(app: App) {
     if (r.lendId && lends.has(r.lendId)) continue;
     await patchAskContext(app, r.id, { endedAt: now(), endedWhy: "服务重启" });
     await audit(app, r.user_id, "browser.lend.end", r.profile, { askId: r.id, runId: r.run_id, borrower: r.borrower, why: "服务重启" });
-    void import("../../kernel/asks/notify.ts").then(({ notify }) => dbTurn(async () => notify(app, { userId: r.user_id, urgency: "silent",
+    void import("../../kernel/asks/notify.ts").then(({ notify }) => dbAfter(async () => notify(app, { userId: r.user_id, urgency: "silent",
       title: `借出结束：浏览器资料「${r.profile}」已收回`, body: `omem 重启了，借给${await nameForOthers(app, r.borrower)}那次运行的借用已作废。` }))).catch(() => {});
   }
 }

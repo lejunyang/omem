@@ -1,4 +1,4 @@
-import { dbBackend, dbTurn, stopDbThreads } from "../../core/db.ts";
+import { dbBackend, dbTurn, stopDbThreads, dbEvent } from "../../core/db.ts";
 import { sqliteFreeBytes, sqliteCompact } from "../../kernel/db/sqlite-file.ts";
 import { stopScheduler } from "../../kernel/runs/scheduler.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -52,8 +52,8 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
         setTimeout(() => process.exit(0), 10_000);
         await dbTurn(async () => { await stopDbThreads(app.db); process.exit(0); });
       };
-      process.once("SIGINT", shutdown);
-      process.once("SIGTERM", shutdown);
+      process.once("SIGINT", () => dbEvent(shutdown));
+      process.once("SIGTERM", () => dbEvent(shutdown));
     });
 
   program

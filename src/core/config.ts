@@ -297,10 +297,11 @@ export function mergeConfig(base: unknown, ours: unknown, theirs: unknown): unkn
  * callback can return a response based on that result. If it throws, the save is not applied.
  */
 export function saveConfig(config: Config, home?: string): Promise<void>;
-export function saveConfig<T>(config: Config, home: string, validate: (candidate: Config) => T): Promise<T>;
-export async function saveConfig<T>(config: Config, home = omemHome(), validate?: (candidate: Config) => T) {
+export function saveConfig<T>(config: Config, home: string, validate: (candidate: Config) => T | Promise<T>): Promise<T>;
+export async function saveConfig<T>(config: Config, home = omemHome(), validate?: (candidate: Config) => T | Promise<T>) {
   const save = prepareConfigSave(config, home);
-  const result = validate?.(save.candidate);
+  // Whatever it refuses is not written.
+  const result = await validate?.(save.candidate);
   await save.write();
   return result;
 }

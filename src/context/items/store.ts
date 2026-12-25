@@ -2,7 +2,7 @@ import { extensions } from "../../kernel/modules/extension-points.ts";
 import type { App } from "../../core/app.ts";
 import { enqueuePluginEvent } from "../../kernel/modules/plugins/hooks/event-store.ts";
 import { lapseItemAsks } from "../../kernel/asks/ask-expiry.ts";
-import { all, one, run, withinTx, dbTurn } from "../../core/db.ts";
+import { all, one, run, withinTx, dbAfter } from "../../core/db.ts";
 import { scopeFor } from "../../core/users.ts";
 import { HttpError, json, newId, now, sameJson } from "../../core/util.ts";
 import { privateFilter, requireOwnSpace, seesPrivateIn, writtenPrivate } from "../../kernel/identity/visibility/private.ts";
@@ -280,7 +280,7 @@ export async function upsertItem(app: App, id: string | undefined, input: ItemIn
   });
   await app.emit({ type: "changed", entity: "item", id, spaceId: old.spaceId });
   // A description rewritten is graded again (items/tracking/classify.ts).
-  if (next.detail !== old.detail) void import("./tracking/classify.ts").then((m) => dbTurn(() => m.gradeRewritten(app, id, old.detail, next.detail))).catch((e) => console.warn(`[omem] 说明改动后定级失败：${(e as Error).message}`));
+  if (next.detail !== old.detail) void import("./tracking/classify.ts").then((m) => dbAfter(() => m.gradeRewritten(app, id, old.detail, next.detail))).catch((e) => console.warn(`[omem] 说明改动后定级失败：${(e as Error).message}`));
   if (!isClosed(next.status) && (reopening || (mode !== "remove" && input.sourceRefs?.length)))
     for (const linked of extensions("ingestLinked")) await linked(app, { refs: reopening ? nextRefs : input.sourceRefs! });
   // What the owner did with an item the assistant made on its own teaches the roles that make them (items/auto-cases.ts).
@@ -295,7 +295,7 @@ export async function upsertItem(app: App, id: string | undefined, input: ItemIn
     }
   }
   // An item that ended gives back the workspaces its delegations still hold (their branches stay).
-  if (closing) void import("../../loops/coding/branch/code-branch.ts").then((m) => dbTurn(() => m.releaseItemWorkspaces(app, id))).catch(() => {});
+  if (closing) void import("../../loops/coding/branch/code-branch.ts").then((m) => dbAfter(() => m.releaseItemWorkspaces(app, id))).catch(() => {});
   // …and what its runs still ask lapses, its notifications count as read (agents/ask-expiry.ts).
   if (closing) await lapseItemAsks(app, id);
   return getItem(app, id);

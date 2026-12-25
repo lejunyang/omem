@@ -105,7 +105,7 @@ export async function runJob(job: ChildJob, start: Boot) {
   const result: JobResult = { status: "done", ms: 0 };
   try {
     const work = jobs[job.name] as (w: World, params: unknown) => Promise<unknown>;
-    result.output = await Promise.race([work(world, job.params), over]);
+    result.output = await Promise.race([dbTurn(() => work(world, job.params)), over]);
   } catch (e) {
     result.status = limit.aborted ? "timeout" : "failed";
     result.error = (e as Error).message;

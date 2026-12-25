@@ -4,7 +4,7 @@ import { cardRunAccount } from "../../../../../kernel/identity/run-subjects.ts";
 import type { Execution } from "../../../../../kernel/agent/execution.ts";
 import { findThread } from "../../../../../kernel/agent/session/threads.ts";
 import type { App } from "../../../../../core/app.ts";
-import { one, run, tx, dbBegun, dbTurn } from "../../../../../core/db.ts";
+import { one, run, tx, dbBegun, dbTurn, dbAfter } from "../../../../../core/db.ts";
 import { sameJson } from "../../../../../core/util.ts";
 import { nameForOthers, OWNER, canWrite } from "../../../../../core/users.ts";
 import { bundledNotifications } from "../../../../../kernel/asks/notify.ts";
@@ -121,7 +121,7 @@ export async function handleContextAction(context: CardActionContext): Promise<C
         );
         if (noteRow) {
           void import("../../../../../kernel/asks/notify-reactions.ts")
-            .then(({ handleNegativeNotification }) => dbTurn(() => handleNegativeNotification(app, noteRow.id, "ignore")))
+            .then(({ handleNegativeNotification }) => dbAfter(() => handleNegativeNotification(app, noteRow.id, "ignore")))
             .catch((e) => console.warn(`[omem] 学习免提醒规则失败：${(e as Error).message}`));
         }
       }

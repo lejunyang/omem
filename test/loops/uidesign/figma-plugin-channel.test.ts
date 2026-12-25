@@ -6,7 +6,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { figmaPluginChannel } from "../../../src/loops/uidesign/figma-plugin/channel.ts";
 import { PAIR_MISSES_PER_MINUTE } from "../../../src/loops/uidesign/figma-plugin/http.ts";
 import { createPairingCode, listPairings, pairingForToken, redeemPairingCode, revokePairing } from "../../../src/loops/uidesign/figma-plugin/pairing.ts";
-import { testApp } from "../../helpers.ts";
+import { testApp, rested } from "../../helpers.ts";
 
 afterEach(() => vi.useRealTimers());
 const hello = (session = randomUUID(), fileName = "退款改造") => ({ session, fileKey: "FILEKEY1", fileName, page: { id: "0:1", name: "页面 1" }, version: "0.1.0" });
@@ -46,6 +46,7 @@ it("任务只发给配对的那个人的插件，结果只有收到任务的插�
   ch.hello(mine, hello(s1));
   ch.hello(his, hello(s2, "小王的稿子"));
   const pending = ch.send({ userId: "owner", runId: null, kind: "selection", args: {}, title: "读选中", timeoutMs: 10_000 });
+  await rested();
   // His plugin does not get my task.
   vi.useFakeTimers();
   const hisPoll = ch.poll(his, s2);
