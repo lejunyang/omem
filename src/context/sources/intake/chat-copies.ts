@@ -189,6 +189,16 @@ export function planCopyRead(app: App, sourceId: string, from: number, claim?: s
   return { chatId, read, skipped };
 }
 
+/** Lines after `after` this run took and did not read: this copy's again, for its next run. */
+export function releaseLines(app: App, sourceId: string, runId: string, after: number) {
+  const chatId = chatOfSource(app, sourceId);
+  if (!chatId) return;
+  for (const line of textOf(app, sourceId).split("\n").slice(after)) {
+    const message = MESSAGE_ID.exec(line)?.[1];
+    if (message) run(app.db, "update chat_reads set run_id = null where chat_id = ? and message_id = ? and source_id = ? and run_id = ?", chatId, message, sourceId, runId);
+  }
+}
+
 /** Which copy reads this message of a group and the run that read it (null: not yet): for tracing a skipped copy back to the reading. */
 export function readerOf(app: App, chatId: string, messageId: string) {
   return one<{ run_id: string | null; source_id: string; at: string }>(app.db, "select run_id, source_id, at from chat_reads where chat_id = ? and message_id = ?", chatId, messageId) ?? null;

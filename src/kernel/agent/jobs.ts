@@ -610,7 +610,6 @@ registerHandler("ingest", ctx => runIngest(ctx, {
       return null;
     },
   }),
-  findings: () => import("../../loops/flows/follow/findings.ts"),
   places: () => import("../../loops/flows/follow/places.ts"),
 }));
 registerHandler("ingest-shadow", runIngestShadow);

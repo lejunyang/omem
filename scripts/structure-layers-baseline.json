@@ -69,7 +69,7 @@
     "kernel:agent>context:work": 9,
     "kernel:agent>loops:chat": 26,
     "kernel:agent>loops:coding": 27,
-    "kernel:agent>loops:flows": 5,
+    "kernel:agent>loops:flows": 4,
     "kernel:agent>loops:improve": 24,
     "kernel:agent>loops:intake": 10,
     "kernel:agent>loops:mentions": 2,

@@ -18,6 +18,7 @@ import { modelTask } from "../../../../src/kernel/modules/host.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
 import { testApp, testHome, testLarkConfig } from "../../../helpers.ts";
 import { answers } from "./precheck-model.ts";
+import { openBatch } from "./results/opened.ts";
 
 const minute = 60_000;
 const epoch = Date.parse("2026-12-01T00:00:00Z");
@@ -59,6 +60,7 @@ beforeEach(() => {
   vi.spyOn(decision, "decideMany").mockImplementation(async (_app, _material, questions) => answers("yes", Object.keys(questions)));
   vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
     addRunEvent(app, input.runId!, "prompt", {});
+    openBatch(app, input.runId!);
     return { text: "已整理", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
   });
   space = "personal";

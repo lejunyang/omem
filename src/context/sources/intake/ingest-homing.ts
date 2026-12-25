@@ -7,7 +7,7 @@ import { addRunEvent, getRun, runUser } from "../../../kernel/agent/run/runs.ts"
 import { canFile, ingestJudges, moveSource, prepareArchive, queueArchive, sourceRoute } from "./archive.ts";
 import { archiveEvidenceFor, noteJudged, previousJudgement, visibleEvidence, type Evidence } from "./homing.ts";
 import { runSpaceLimit } from "../../../kernel/identity/run-subjects.ts";
-import { chatOfSource } from "./chat-copies.ts";
+import { namedSources } from "./ingest-result.ts";
 import { memberOfSpace, shareableNote, teamSpacesFor } from "./member-homing.ts";
 import { getSource, sourceText } from "../store.ts";
 
@@ -191,27 +191,6 @@ export function finishJudging(app: App, runId: string, spaceId: string, starts: 
   return notHere;
 }
 
-/** Sources a call's arguments name: `src:` citations, ids given as they are, and the chats of chat sources (`chat:<id>`, chat_id). */
-function named(app: App, args: unknown, judge: string[], byChatId: boolean) {
-  const chats = new Map<string, string>();
-  for (const r of all<{ id: string; chat: string | null }>(app.db,
-    `select id, json_extract(meta, '$.chatId') chat from sources where kind = 'chat' and id in (${judge.map(() => "?").join(",")})`, ...judge)) {
-    const chat = r.chat ?? (byChatId && chatOfSource(app, r.id));
-    if (chat) chats.set(chat, r.id);
-  }
-  const out = new Set<string>();
-  const visit = (v: unknown) => {
-    if (typeof v === "string") {
-      for (const m of v.matchAll(/src:([A-Za-z0-9_-]+)/g)) out.add(m[1]);
-      if (judge.includes(v)) out.add(v);
-      for (const [chat, id] of chats) if (v.includes(chat)) out.add(id);
-    } else if (Array.isArray(v)) v.forEach(visit);
-    else if (v && typeof v === "object") Object.values(v).forEach(visit);
-  };
-  visit(args);
-  return [...out].filter((id) => judge.includes(id));
-}
-
 /**
  * Before a write of a 整理 run: refused when it is about a source of the batch still waiting to be
  * judged, or one this run filed into another space. Null when the call may go on.
@@ -219,7 +198,7 @@ function named(app: App, args: unknown, judge: string[], byChatId: boolean) {
 export function judgingGate(app: App, runId: string, spaceId: string, tool: string, args: unknown): string | null {
   const judge = json<{ judge?: string[] }>(one<{ input: string }>(app.db, "select input from runs where id = ?", runId)?.input, {}).judge;
   if (!judge?.length) return null;
-  for (const id of named(app, args, judge, tool === "set_reading_pace")) {
+  for (const id of namedSources(app, args, judge, tool === "set_reading_pace")) {
     const s = one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", id);
     if (!s) continue;
     if (s.space_id !== spaceId)

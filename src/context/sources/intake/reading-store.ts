@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, iterate } from "../../../core/db.ts";
-import { HttpError, newId } from "../../../core/util.ts";
+import { all, iterate, one } from "../../../core/db.ts";
+import { HttpError, json, newId } from "../../../core/util.ts";
 import { storedChannelSemantics } from "../../../kernel/channels/stored-semantics.ts";
 import { chatLinesSince } from "../../../kernel/identity/chat-readers.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
@@ -14,7 +14,7 @@ import { getSource, type Source } from "../store.ts";
 import { isPrivateChat } from "./archive.ts";
 import { setReadingTier } from "./attention.ts";
 import { chatOfSource, knownGroup } from "./chat-copies.ts";
-import { ingestKept } from "./ingest-result.ts";
+import { ingestKept, keptSources, openedSources } from "./ingest-result.ts";
 import { clearReadingEmpty, readingPace } from "./reading.ts";
 import { participated, supportsReadingTier } from "./reading-tier.ts";
 
@@ -35,18 +35,22 @@ function groupChat(app: App, source: Source, chat: string) {
   return storedChannelSemantics("lark")?.capturedGroup(app, chat) ?? knownGroup(app, chat);
 }
 
-/** 和连续读空一样，按整批精读的结果算。每个空间倒着查一遍，找到最近一次就停。 */
-function lastKept(app: App, userId: string, spaceId: string, chats: Chat[]) {
+/** 和连续读空一样，只看这一份自己的结果。每个空间倒着查一遍，找到最近一次就停；一直没有结果的会翻到底，所以看过几次运行就让出一下。 */
+async function lastKept(app: App, userId: string, spaceId: string, chats: Chat[]) {
   const missing = new Map(chats.map(chat => [chat.sourceId, chat]));
-  for (const row of iterate<{ id: string; input: string; finished_at: string }>(app.db,
-    `select id,input,finished_at from runs where user_id=? and space_id=? and kind='ingest' and status='done'
+  let looked = 0;
+  // 中间会让出，游标不能一直开着：先只取编号，输入到时候再读。
+  for (const row of all<{ id: string; finished_at: string }>(app.db,
+    `select id,finished_at from runs where user_id=? and space_id=? and kind='ingest' and status='done'
      order by finished_at desc`, userId, spaceId)) {
-    const { readingTiers, sourceIds } = JSON.parse(row.input);
-    const ids: string[] = readingTiers ? Object.keys(readingTiers) : sourceIds;
-    const matches = ids.filter(id => missing.has(id));
-    if (!matches.length || !ingestKept(app, row.id)) continue;
-    for (const id of matches) {
-      missing.get(id)!.lastKeptAt = row.finished_at;
+    const { sourceIds, sourceStarts }: { sourceIds: string[]; sourceStarts?: Record<string, number> } = json(one<{ input: string }>(app.db, "select input from runs where id=?", row.id)?.input, { sourceIds: [] });
+    if (++looked % 20 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+    if (!sourceIds.some(id => missing.has(id)) || !ingestKept(app, row.id)) continue;
+    const opened = openedSources(app, row.id, sourceIds.map(sourceId => ({ sourceId, from: sourceStarts?.[sourceId] ?? 1, to: Infinity })));
+    for (const id of keptSources(app, row.id, [...opened.keys()])) {
+      const chat = missing.get(id);
+      if (!chat) continue;
+      chat.lastKeptAt = row.finished_at;
       missing.delete(id);
     }
     if (!missing.size) break;
@@ -88,7 +92,7 @@ export async function proposeReadingStore(app: App) {
     batches.get(key)!.chats.push({ sourceId: id, title: source.title, empty, lastKeptAt: null, newLines: chatLinesSince(app, id, since).size });
   }
   for (const { userId, spaceId, scope, chats } of batches.values()) {
-    lastKept(app, userId, spaceId, chats);
+    await lastKept(app, userId, spaceId, chats);
     await submitHostProposal(app, userId, {
       ref: { kind, id: newId("p") }, from: scope, to: scope,
       title: `将 ${chats.length} 个长期没有读出结果的会话改为只入库`,
