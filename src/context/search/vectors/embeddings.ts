@@ -15,6 +15,7 @@ import type { Config } from "../../../core/config.ts";
 import type { EntrySource } from "../text-index.ts";
 import type { ClassRule } from "../../../kernel/modules/context-classes.ts";
 import { chunkSkip } from "../context-off.ts";
+import { embedFindings } from "./finding-vectors.ts";
 import { embedPages } from "./page-vectors.ts";
 import { embedUses } from "../uses/uses.ts";
 import { untilAbort } from "../../../core/util.ts";
@@ -241,9 +242,10 @@ export async function embedPendingAsks(app: App, batch = 32): Promise<number> {
   return rows.length;
 }
 
-/** Pages by their own text (page-vectors.ts) and past questions (uses/uses.ts), with the same provider and model gate. Up to `batch` of them. */
+/** Pages by their own text (page-vectors.ts), past questions (uses/uses.ts) and reading results (finding-vectors.ts), with the same provider and model gate. Up to `batch` of them. */
 export const embedPendingPages = (app: App, batch = 8) => embedWith(app, batch, embedPages);
 export const embedPendingUses = (app: App, batch = 32) => embedWith(app, batch, embedUses);
+export const embedPendingFindings = (app: App, batch = 32) => embedWith(app, batch, embedFindings);
 async function embedWith(app: App, batch: number, step: typeof embedPages): Promise<number> {
   const e = await writer(app);
   if (!e) return 0;
