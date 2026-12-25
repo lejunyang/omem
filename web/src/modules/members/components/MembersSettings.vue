@@ -240,7 +240,7 @@ async function toggleLog() {
 }
 const {
   userName, inviteStatus, isOwner, openUser, outletsFor, showInvite, showAhead, showRoles, routines, assistFor,
-  openAssist, listens, listenTitle, liveInvites, names, initial,
+  openAssist, listens, listenTitle, ownRules, ownRulesLine, loadOwnRules, liveInvites, names, initial,
 } = useMemberDetails(users, invites, mayManage);
 onMounted(() => load().catch(fail));
 </script>
@@ -425,6 +425,13 @@ onMounted(() => load().catch(fail));
                 </template>
               </span>
             </div>
+            <div v-if="u.role !== 'owner' && isOwner && !u.disabledAt && ownRules[u.id] !== undefined" class="p-line small">
+              <span class="p-k">他的规则</span>
+              <span class="p-routine">
+                <span class="muted">{{ ownRules[u.id] ? ownRulesLine(ownRules[u.id]!) : "读不到" }}</span>
+                <button v-if="catalog && ownRules[u.id]?.allowed" type="button" class="link-btn" @click="capsFor = u">改权限</button>
+              </span>
+            </div>
             <!-- 他的技能 (components/MemberSkills): his own skills, read only, the owner's to see; nothing when he has none. -->
             <MemberSkills v-if="u.role !== 'owner' && isOwner && featureOn('skills')" :user="u.id" :user-name="u.name" />
             <div v-if="u.role !== 'owner' && mayManage && !u.disabledAt" class="p-line small">
@@ -443,7 +450,7 @@ onMounted(() => load().catch(fail));
         </div>
       </SetCard>
 
-      <MemberCaps v-if="capsFor && catalog && roles" :user="capsFor" :catalog="catalog" :book="roles" :owner="isOwner" @close="capsFor = null" @saved="(d) => capsSaved(capsFor!, d)" />
+      <MemberCaps v-if="capsFor && catalog && roles" :user="capsFor" :catalog="catalog" :book="roles" :owner="isOwner" @close="capsFor = null" @saved="(d) => { void capsSaved(capsFor!, d); if (isOwner && capsFor!.id in ownRules) void loadOwnRules(capsFor!.id); }" />
 
       <slot name="after-members" :refresh="load" />
 

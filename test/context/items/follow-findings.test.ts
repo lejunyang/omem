@@ -22,6 +22,7 @@ import { ingestChatContext } from "../../../src/context/sources/intake/ingest-co
 import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { setItemListening } from "../../../src/loops/intake/listen-items.ts";
 import { testApp, testHome } from "../../helpers.ts";
+import { openBatch } from "../sources/import/results/opened.ts";
 
 const apps: App[] = [];
 const MIN = 60_000;
@@ -65,6 +66,7 @@ async function setup() {
   const digest = async (r: ReturnType<typeof queueIngest>, findings: Record<string, unknown>[]) => {
     run(app.db, "update runs set status='running',started_at=? where id=?", new Date().toISOString(), r.id);
     vi.spyOn(runner, "runRole").mockImplementationOnce(async (_app, input) => {
+      openBatch(app, input.runId!);
       const ctx: ToolContext = { app, runId: input.runId!, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner", role: "ingest" };
       if (findings.length) { const out = await callTool(ctx, "record_findings", { findings }); expect(out.isError, out.text).toBe(false); }
       return { text: "记了整理结果", profileId: "fake", ai: { profile: "fake" } } as unknown as Awaited<ReturnType<typeof runner.runRole>>;

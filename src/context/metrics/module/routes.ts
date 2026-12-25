@@ -16,6 +16,8 @@ import { listDefinitions } from "../definitions.ts";
 import { wakeScripts } from "../../../kernel/runs/script-watch.ts";
 import { nextTake } from "../collect.ts";
 import { changeOf, defineMetric, latestOf, listMetrics, metricPoints, metricTable, metricViewSchema, readMetric, requireMetric, tileSeries, type Metric } from "../metrics.ts";
+import { ofBasis } from "../basis.ts";
+import { trialThreshold } from "../trial.ts";
 import { metricScriptSchema, saveMetric, scriptVersion, takeByScript, takeText } from "../script-take.ts";
 
 /**
@@ -75,7 +77,7 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
     // The last six weeks of points, enough for a tile's course however many ways a metric is split.
     const since = new Date(Date.now() - 42 * 86400_000).toISOString();
     return list.map((m) => {
-      const pts = metricPoints(app, m.id, { since, limit: 4000 });
+      const pts = ofBasis(m, metricPoints(app, m.id, { since, limit: 4000 }));
       const fig = tileSeries(m, pts);
       // Which matter, and which work line above it, the metric watches: the data page groups by the line.
       const line = q.item ? visibleRoot : m.itemId ? rootOf(app, m.itemId) : null;
@@ -116,10 +118,21 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
     }).filter((f) => !under || (f.itemId !== null && under.has(f.itemId)));
   });
 
-  server.get("/api/metrics/:id", async (req) => {
-    const m = requireMetric(app, (req.params as { id: string }).id);
-    const spaces = readable(req);
+  /** One metric to look at, by its id in the address. */
+  const visible = (req: FastifyRequest) => {
+    const m = requireMetric(app, (req.params as { id: string }).id), spaces = readable(req);
     if (spaces && !spaces.includes(m.spaceId)) throw new HttpError(404, "没有这个指标");
+    return m;
+  };
+  // Another threshold, or another figure to compare with, tried on the last month while the form is open.
+  server.get("/api/metrics/:id/trial", async (req) => {
+    const m = visible(req);
+    const q = z.object({ threshold: z.coerce.number().min(0.01).max(10), baseline: z.union([z.literal(""), z.coerce.number()]) }).parse(req.query ?? {});
+    return trialThreshold(app, m, { threshold: q.threshold, baseline: q.baseline === "" ? undefined : q.baseline });
+  });
+
+  server.get("/api/metrics/:id", async (req) => {
+    const m = visible(req);
     const q = z.object({ days: z.coerce.number().int().min(1).max(365).optional() }).parse(req.query ?? {});
     const r = readMetric(app, m.id, { days: q.days });
     return { ...r, metric: shown(r.metric, who(req)) };
@@ -160,6 +173,7 @@ export function registerMetricRoutes(server: FastifyInstance, app: App, who: (re
       query: z.string().max(4000).optional(),
       script: metricScriptSchema.nullable().optional(),
       acceptDiff: z.boolean().optional(),
+      basisChanged: z.boolean().optional(),
       unit: z.string().trim().max(20).optional(),
       why: z.string().trim().max(300).optional(),
       description: z.string().max(2000).optional(),

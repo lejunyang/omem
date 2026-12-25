@@ -4,6 +4,7 @@ import { now, truncate } from "../../core/util.ts";
 import { teamLineResults } from "../../context/items/members/team-line-results.ts";
 import { awaitingReview } from "../../context/memory/quality.ts";
 import type { BatchResult, SkipReason } from "../../context/shared/batch-results.ts";
+import { INGEST_SKIPPED } from "../../context/sources/intake/ingest-result.ts";
 import { effectiveLevel, notesAwaitingReview } from "../../context/sources/intake/attention.ts";
 import { readingPace } from "../../context/sources/intake/reading.ts";
 import type { ReadingStoreChange } from "../../context/sources/intake/reading-store.ts";
@@ -361,10 +362,12 @@ function results(c: Ctx, runs: Map<string, RunRow>) {
   return { counts, writes, reads, materials, tiers, follows, accounts, materialAgent, materialIngest, watchItems };
 }
 
-// 复核和存量整理按条记结果（context/shared/batch-results.ts），一条只算最近一次。等着的是现在的数，不随日期变。
-const BATCHES = { "note-review": "材料标注复核", "memory-review": "记忆复核", digest: "整理存量材料" };
+// 复核、存量整理和新材料精读按条记结果（context/shared/batch-results.ts），一条只算最近一次。等着的是现在的数，不随日期变。
+const BATCHES = { "note-review": "材料标注复核", "memory-review": "记忆复核", digest: "整理存量材料", ingest: "新材料精读" };
 const REVIEWED = { fine: "没问题", changed: "改了", withdrawn: "撤了", unsure: "拿不准" }, DIGESTED = { wrote: "记下了", nothing: "没什么可记" };
-const SKIPPED: Record<SkipReason, string> = { same: "内容和上次看过时一样", gone: "已经被取代或删掉", owner: "本人写的或改过的" };
+const SKIPPED: Partial<Record<SkipReason, string>> = { same: "内容和上次看过时一样", gone: "已经被取代或删掉", owner: "本人写的或改过的" };
+// 并进下一批、先判断归属的还会读，不算筛掉。
+const { judged, copy, moved } = INGEST_SKIPPED, NOT_READ: typeof SKIPPED = { judged, copy, moved };
 function itemResults(c: Ctx, s: Section) {
   const kinds = new Map(visibleRuns(c, c.runs.filter(r => r.kind in BATCHES)).map(r => [r.id, r.kind as keyof typeof BATCHES]));
   const rows = kinds.size ? all<{ target: string; result: BatchResult | ""; skipped: SkipReason | ""; run_id: string; at: string }>(c.app.db,
@@ -372,9 +375,17 @@ function itemResults(c: Ctx, s: Section) {
      where r.created_at >= ? and r.created_at < ? and b.run_id = r.id order by b.at desc, b.target`, c.f.start, c.f.end).filter(b => kinds.has(b.run_id)) : [];
   const access = capabilityAccess(c.app, c.viewer);
   const waiting: Partial<Record<keyof typeof BATCHES, RecordRef[]>> = runFiltered(c.f) ? {} : (() => {
-    const notes = notesAwaitingReview(c.app), materials = visibleMaterials(c, notes.map(n => n.source_id));
+    const notes = notesAwaitingReview(c.app);
+    const queued = all<{ at: string; input: string }>(c.app.db, "select created_at at, input from runs where kind = 'ingest' and status = 'queued'")
+      .flatMap(r => ((JSON.parse(r.input) as Partial<IngestInput>).sourceIds ?? []).map(id => ({ id, source_id: id, created_at: r.at })));
+    const materials = visibleMaterials(c, [...notes, ...queued].map(n => n.source_id));
+    const listed = (rows: { id: string; source_id: string; created_at: string }[]) => rows.flatMap(n => {
+      const m = materials.get(n.source_id);
+      return m ? [{ id: n.id, at: n.created_at, label: m.title, link: `#/sources/${encodeURIComponent(m.id)}` }] : [];
+    });
     return {
-      "note-review": notes.flatMap(n => { const m = materials.get(n.source_id); return m ? [{ id: n.id, at: n.created_at, label: m.title, link: `#/sources/${encodeURIComponent(m.id)}` }] : []; }),
+      "note-review": listed(notes),
+      ingest: listed(queued),
       "memory-review": awaitingReview(c.app).filter(m => (!c.f.space || m.space_id === c.f.space) && access.source("memories.view", m.space_id) && (c.owner || !m.user_id || m.user_id === c.viewer))
         .map(m => ({ id: m.id, at: m.created_at, label: truncate(m.content, 60), link: "#/memory" })),
     };
@@ -382,18 +393,19 @@ function itemResults(c: Ctx, s: Section) {
   for (const [kind, row] of Object.entries(BATCHES) as [keyof typeof BATCHES, string][]) {
     const mine = rows.filter(b => kinds.get(b.run_id) === kind), left = waiting[kind];
     if (!mine.length && !left?.length) continue;
+    const reasons = kind === "ingest" ? NOT_READ : SKIPPED;
     const cell = (key: string, col: string, of: typeof mine, note?: string) =>
-      s.metrics.push(metric(c, `yield:items:${kind}:${key}`, `${row} · ${col}`, of.length, of.map(b => ({ id: b.target, at: b.at, label: `${row} ${b.target}`, link: `#/runs/${b.run_id}`, ...(b.skipped ? { value: SKIPPED[b.skipped] } : {}) })),
+      s.metrics.push(metric(c, `yield:items:${kind}:${key}`, `${row} · ${col}`, of.length, of.map(b => ({ id: b.target, at: b.at, label: `${row} ${b.target}`, link: `#/runs/${b.run_id}`, ...(b.skipped ? { value: reasons[b.skipped] } : {}) })),
         "条", note, { table: "复核和整理的每一条", row, col }));
     if (left) s.metrics.push(metric(c, `yield:items:${kind}:waiting`, `${row} · 等着`, left.length, left, "条", undefined, { table: "复核和整理的每一条", row, col: "等着" }));
-    const looked = mine.filter(b => !b.skipped), names: Record<string, string> = kind === "digest" ? DIGESTED : REVIEWED;
+    const looked = mine.filter(b => !b.skipped), names: Record<string, string> = kind === "digest" || kind === "ingest" ? DIGESTED : REVIEWED;
     cell("looked", "看了", looked.filter(b => b.result in names));
     for (const [result, col] of Object.entries(names)) cell(result, col, looked.filter(b => b.result === result));
     cell("missed", "这次没轮到", looked.filter(b => b.result === "missed"));
     cell("gave-up", "没看成", looked.filter(b => b.result === "gave-up"));
     if (kind === "digest") continue;
-    const skipped = mine.filter(b => b.skipped);
-    cell("skipped", "筛掉", skipped, skipped.length ? `${row}里${Object.entries(SKIPPED).map(([why, words]) => `${words} ${skipped.filter(b => b.skipped === why).length} 条`).join("，")}。` : undefined);
+    const skipped = mine.filter(b => b.skipped && reasons[b.skipped]);
+    cell("skipped", "筛掉", skipped, skipped.length ? `${row}里${Object.entries(reasons).map(([why, words]) => `${words} ${skipped.filter(b => b.skipped === why).length} 条`).join("，")}。` : undefined);
   }
 }
 

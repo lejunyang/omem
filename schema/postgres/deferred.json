@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 323,
+  "sqliteVersion": 327,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1051,7 +1051,7 @@
       "references": [
         {
           "file": "src/kernel/asks/decision-log.ts",
-          "line": 218,
+          "line": 247,
           "static": true
         }
       ]
@@ -2092,7 +2092,7 @@
         },
         {
           "file": "src/context/sources/jobs/ingest-queue.ts",
-          "line": 72,
+          "line": 73,
           "static": true
         },
         {
@@ -2165,6 +2165,11 @@
     {
       "table": "schedules",
       "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "script_checks",
+      "column": "id",
       "references": []
     },
     {

@@ -115,16 +115,18 @@ async function objectRuleEvent(app: App, id: string, change: Change) {
     const readable = accessibleSpaces(app, OWNER);
     // 自动跟上的第一次读到，不是有新单子进来。
     const news = change.first ? all<{ item_id: string }>(app.db, "select item_id from item_materials where kind='object' and ref=? and via is null", id).map((x) => x.item_id) : linkedItems(app, id);
-    const items = news.map((x) => getItem(app, x)).filter((i) => !readable || readable.includes(i.spaceId));
-    if (!items.length) return;
-    const { dispatchRuleEvent } = await import("../../rules/engine.ts");
-    await dispatchRuleEvent(app, {
+    const linked = news.map((x) => getItem(app, x)), items = linked.filter((i) => !readable || readable.includes(i.spaceId));
+    const { dispatchOwnRules, dispatchRuleEvent } = await import("../../rules/engine.ts");
+    const event = (items: Item[]): Parameters<typeof dispatchRuleEvent>[1] => ({
       key: `object:${id}:${change.updated ? "updated" : change.first ? "new" : change.to}:${change.at}`,
       kind: "object",
       at: change.at,
       object: { id, kind: r.kind, label: def.label, title: r.title, change: change.updated ? "updated" : change.first ? "new" : "status", ...(change.note ? { note: change.note } : {}), from: change.from, fromLabel: change.first ? "" : def.statuses[change.from] ?? change.from, to: change.to, toLabel: def.statuses[change.to] ?? change.to, link: r.link, items: items.map((i) => ({ id: i.id, title: i.title, space: i.spaceId })), space: items[0].spaceId },
       via: "object",
     });
+    if (items.length) await dispatchRuleEvent(app, event(items));
+    // 每个人自己的规则另按各人看得到的事项裁（rules/members/sight.ts）。
+    if (linked.length) void dispatchOwnRules(app, [event(linked)]);
   } catch (e) {
     console.warn(`[omem] 对象状态变化没有交给规则：${(e as Error).message}`);
   }

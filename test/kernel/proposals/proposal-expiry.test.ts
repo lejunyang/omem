@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
+import "../../../src/main.ts";
 import { createProposal } from "../../../src/context/profiles/proposals/store.ts";
 import { expireProposals } from "../../../src/loops/improve/proposals/expiry.ts";
 import { all, one, run } from "../../../src/core/db.ts";
+import { insertProposal, readProposal } from "../../../src/kernel/proposals/repository.ts";
+import { ensureDefaultSchedules, triggerSchedule } from "../../../src/kernel/runs/scheduler.ts";
 import { testApp } from "../../helpers.ts";
 
 const ago = (days: number) => new Date(Date.now() - days * 86400_000).toISOString();
@@ -54,4 +57,16 @@ describe("profile proposals expire", () => {
     expect((await expireProposals(app, Date.now() + 17.1 * 86400_000)).expired).toBe(10);
     expect(one<{ n: number }>(app.db, "select count(*) n from profile_proposals where status = 'pending'")!.n).toBe(0);
   });
+});
+
+it("每晚同一次维护也收起统一提议里到期的草稿", async () => {
+  const app = testApp();
+  const home = { level: "personal", userId: "owner", spaceId: "personal" } as const;
+  const { ref } = insertProposal(app.db, { ref: { kind: "reading-store", id: "p-old" }, from: home, to: home, title: "旧草稿", change: { chats: [], exclude: [] },
+    origin: { type: "host", userId: "owner", runId: null }, evidence: { refs: [] }, state: "draft", nativeState: "draft", version: "v1", decision: null, decided: null,
+    expiresAt: ago(1), undoUntil: null, resultRefs: [], createdAt: ago(15) });
+  ensureDefaultSchedules(app);
+  expect(triggerSchedule(app, "profile-review")).toBe(true);
+  await expect.poll(() => readProposal(app.db, ref)?.state, { timeout: 10_000 }).toBe("expired");
+  expect(all(app.db, "select 1 from notifications")).toEqual([]);
 });

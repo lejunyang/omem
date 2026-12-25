@@ -7,6 +7,7 @@ import { classify } from "../../../kernel/modules/context-classes.ts";
 import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { endedMeetings, type EndedMeeting } from "../run-context.ts";
 import { getSource, sourceText, type Source } from "../store.ts";
+import { noteNotRead } from "../intake/ingest-result.ts";
 import type { Reading } from "./ingest-follow.ts";
 import { narrowRun, partOf, putBack, queuedIngest } from "./ingest-queue.ts";
 import { appendedText, type IngestInput } from "./ingest-schedule.ts";
@@ -77,6 +78,7 @@ export function waitForMeetings(ctx: RunContext) {
   if (!ids.length) return false;
   const all_ = ids.length === input.sourceIds.length;
   const again = tx(app.db, () => {
+    noteNotRead(app, job, ids, "merged");
     if (all_ && !queuedIngest(app, job.spaceId!, userId)) return !!run(app.db, "update runs set started_at = null where id = ?", job.id);
     putBack(app, { id: job.id, spaceId: job.spaceId!, userId }, partOf(input, ids), new Date(at + AGAIN).toISOString());
     if (!all_) narrowRun(app, job.id, partOf(input, input.sourceIds.filter((id) => !ids.includes(id))));
