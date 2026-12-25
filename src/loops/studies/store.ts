@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
 import { getItem } from "../../context/items/store.ts";
 import { cancelRun } from "../../kernel/agent/run/runs.ts";
@@ -120,12 +120,14 @@ export function recordFinding(app: App, input: FindingInput, attachment?: string
  * commit, a delegation); any other call reopens it.
  */
 export function setFindingState(app: App, item: string, id: string, state: "confirmed" | "rejected" | "later" | "fixed", reason = "") {
-  const f = findings(app, item).find((f) => f.id === id);
-  if (!f) throw new HttpError(404, "没有这条发现");
-  if (state === "fixed") {
-    if (f.state === "duplicate" || f.state === "rejected") throw new HttpError(409, "不算或重复的发现不用标改好");
-    run(app.db, "update study_findings set state='confirmed',fixed_at=?,fixed_note=?,updated_at=? where id=? and item_id=?", now(), reason, now(), id, item);
-  } else run(app.db, "update study_findings set state=?,state_reason=?,fixed_at=null,fixed_note='',updated_at=? where id=? and item_id=?", state, reason, now(), id, item);
+  withinTx(app.db, () => {
+    const f = findings(app, item).find((f) => f.id === id);
+    if (!f) throw new HttpError(404, "没有这条发现");
+    if (state === "fixed") {
+      if (f.state === "duplicate" || f.state === "rejected") throw new HttpError(409, "不算或重复的发现不用标改好");
+      run(app.db, "update study_findings set state='confirmed',fixed_at=?,fixed_note=?,updated_at=? where id=? and item_id=?", now(), reason, now(), id, item);
+    } else run(app.db, "update study_findings set state=?,state_reason=?,fixed_at=null,fixed_note='',updated_at=? where id=? and item_id=?", state, reason, now(), id, item);
+  });
 }
 /** Closed by a change that passed review and whose failed trials passed when run again (studies/fixes.ts). */
 export function markFixedByChange(app: App, f: Pick<Finding, "id" | "item_id" | "fixed_at" | "state">, note: string) {

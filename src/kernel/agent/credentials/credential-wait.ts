@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { all, iterate, one, run, tx } from "../../../core/db.ts";
+import { all, iterate, one, run, tx, withinTx } from "../../../core/db.ts";
 import { audit } from "../../identity/permissions.ts";
 import { canResumeLogin } from "../../identity/run-subjects.ts";
 import { activeUser, findUser, userName } from "../../../core/users.ts";
@@ -139,11 +139,13 @@ export function waitForBackendLogin(app: App, runId: string, wait: AiLoginWait) 
 
 /** Called only after the provider login and any plugin provisioning have succeeded. */
 export function backendLoginReady(app: App, userId: string, backend: string) {
-  if (!activeUser(findUser(app, userId))) return;
-  run(app.db, `update runs set input = json_set(input, '$.aiLoginWait.ready', json('true')),
+  withinTx(app.db, () => {
+    if (!activeUser(findUser(app, userId))) return;
+    run(app.db, `update runs set input = json_set(input, '$.aiLoginWait.ready', json('true')),
     not_before = case when status = 'queued' then null else not_before end
     where (user_id = ? or user_id is null) and status in ('queued','running')
       and json_extract(input, '$.aiLoginWait.userId') = ?
       and json_extract(input, '$.aiLoginWait.backend') = ?
       and json_extract(input, '$.aiLoginWait.deadline') > ?`, userId, userId, backend, now());
+  });
 }

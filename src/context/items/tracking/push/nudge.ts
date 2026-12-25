@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { all, one, setKv } from "../../../../core/db.ts";
+import { all, one, setKv, withinTx } from "../../../../core/db.ts";
 import { nameForOthers } from "../../../../core/users.ts";
 import { json, sameJson, zonedParts } from "../../../../core/util.ts";
 import { inQuietHours } from "../../../../kernel/asks/notify.ts";
@@ -151,9 +151,11 @@ extend("tracking", "groupNudges", {
   },
   holds: (app, spaceId) => trackingOf(app, spaceId).push.nudge.on,
   take(app, { spaceId, chatId, userId, items }, runId, at) {
-    const day = todayIn(app, at);
-    if (!hereSince(app, spaceId).nudge || !roomIn(app, { kind: "nudge", chatId }, day, true)) return;
-    addPost(app, { spaceId, kind: "nudge", chatId, day, why: whyOf(items), text: groupText(items), items: items.map(i => ({ itemId: i.itemId, userId, text: i.question, key: i.key, title: i.title, lineId: i.lineId, runId })) });
+    withinTx(app.db, () => {
+      const day = todayIn(app, at);
+      if (!hereSince(app, spaceId).nudge || !roomIn(app, { kind: "nudge", chatId }, day, true)) return;
+      addPost(app, { spaceId, kind: "nudge", chatId, day, why: whyOf(items), text: groupText(items), items: items.map(i => ({ itemId: i.itemId, userId, text: i.question, key: i.key, title: i.title, lineId: i.lineId, runId })) });
+    });
   },
 });
 const whyOf = (items: Wanted[]) => [...new Set(items.map(i => (i.key.startsWith("waiting:") ? "有人在等他" : i.key.startsWith("upstream:") ? "他要等的刚做完" : i.key.startsWith("signal:") ? "需求上有提醒" : "很久没有进展，或者快到期了")))].join("；");

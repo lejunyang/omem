@@ -1,7 +1,7 @@
 import { DELIVERY_LEASE_MS, DELIVERY_TIMEOUT_MS, retryFailure } from "./delivery-policy.ts";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run } from "../../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../../core/db.ts";
 import { activeUser, canWrite, findUser, getUser, identitiesOf, identityOwner } from "../../../../core/users.ts";
 import { HttpError, json, now, untilAbort, webLink } from "../../../../core/util.ts";
 import { addNotificationSink, deliveryPlan, stoppedNotice, withDeferredPush, markPushed, notify, type Notification } from "../../../asks/notify.ts";
@@ -75,8 +75,10 @@ export function startNotifierOutlets(app: App) {
     }
   };
   const close = (a: Ask) => {
-    for (const row of all<Delivery>(app.db, "select * from outlet_deliveries where object_id=? and op='ask' and ref is not null", a.id))
-      enqueue(app, row.outlet, a.id, a.userId, "retract", a.id, row.ref);
+    withinTx(app.db, () => {
+      for (const row of all<Delivery>(app.db, "select * from outlet_deliveries where object_id=? and op='ask' and ref is not null", a.id))
+        enqueue(app, row.outlet, a.id, a.userId, "retract", a.id, row.ref);
+    });
   };
   app.events.on("outlet-ask", show);
   app.events.on("outlet-close", close);

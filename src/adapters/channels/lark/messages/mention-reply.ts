@@ -1,6 +1,6 @@
 import type { App } from "../../../../core/app.ts";
 import { saveConfig } from "../../../../core/config.ts";
-import { all, one, run } from "../../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../../core/db.ts";
 import { HttpError, now, truncate } from "../../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import { notifyHost } from "../../../../kernel/asks/notify.ts";
@@ -174,8 +174,10 @@ function take(app: App, askId: string, by: string) {
 
 /** Not sent: the card stays usable for another try. */
 function giveBack(app: App, askId: string) {
-  const c = cardOf(app, askId);
-  if (c) run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", c.id);
+  withinTx(app.db, () => {
+    const c = cardOf(app, askId);
+    if (c) run(app.db, "update card_interactions set status = 'open', handled_at = null, handled_by = null where id = ?", c.id);
+  });
 }
 
 /** Kept with the question for when its card is drawn again (draftAskCard). */

@@ -2,7 +2,7 @@ import { performance } from "node:perf_hooks";
 import { fileSource } from "../filter/share.ts";
 import type { App } from "../../../core/app.ts";
 import { chatBinding } from "../../../kernel/identity/capture-space.ts";
-import { all, one, run, tx } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { nameForOthers, OWNER } from "../../../core/users.ts";
 import { HttpError, json, now, sha256 } from "../../../core/util.ts";
@@ -241,12 +241,14 @@ const QUEUE_SQL = `insert into archive_recheck(source_id, reason, priority, queu
 /** Put sources in the queue (an earlier, more urgent entry stays). Returns how many are queued now. */
 export function queueRecheck(app: App, ids: string[], reason: string, priority: number) {
   let n = 0;
-  for (const id of new Set(ids)) {
-    if (!isEligible(app, id)) continue;
-    run(app.db, QUEUE_SQL, id, reason, priority, now());
-    n++;
-  }
-  return n;
+  return withinTx(app.db, () => {
+    for (const id of new Set(ids)) {
+      if (!isEligible(app, id)) continue;
+      run(app.db, QUEUE_SQL, id, reason, priority, now());
+      n++;
+    }
+    return n;
+  });
 }
 
 /** What the spaces and enabled archive rules say now: a change means everything kept may be judged differently. */

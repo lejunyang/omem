@@ -7,7 +7,7 @@
  */
 import { randomBytes, randomInt } from "node:crypto";
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../core/db.ts";
 import { HttpError, newId, now, sha256 } from "../../../core/util.ts";
 
 export const CODE_MINUTES = 10;
@@ -92,8 +92,10 @@ export function listPairings(app: App, userId: string): FigmaPairing[] {
 
 /** Revoke one of the person's pairings: its token stops working at once. */
 export function revokePairing(app: App, userId: string, id: string) {
-  const row = one<{ id: string }>(app.db, "select id from uidesign_figma_plugins where id = ? and user_id = ? and revoked_at is null", id, userId);
-  if (!row) throw new HttpError(404, "没有这个配对");
-  run(app.db, "update uidesign_figma_plugins set revoked_at = ?, token_hash = null where id = ?", now(), id);
-  return { ok: true };
+  return withinTx(app.db, () => {
+    const row = one<{ id: string }>(app.db, "select id from uidesign_figma_plugins where id = ? and user_id = ? and revoked_at is null", id, userId);
+    if (!row) throw new HttpError(404, "没有这个配对");
+    run(app.db, "update uidesign_figma_plugins set revoked_at = ?, token_hash = null where id = ?", now(), id);
+    return { ok: true };
+  });
 }

@@ -3,7 +3,7 @@ import { captureSpace, chatBinding, hostCaptureSpace as chatSpace, ownerCaptureS
 import { historyDue, historyScan, resetHistoryScan, historyPage, RATE_LIMITED, retryHistoryNow } from "../messages/lark-history.ts";
 import { scheduleIngest } from "../../../../kernel/agent/jobs.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run } from "../../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../../core/db.ts";
 import { json, now } from "../../../../core/util.ts";
 import type { CapturePolicy } from "../../../../core/config.ts";
 import { chatContextOf, setChatSettings, type ChatSettings } from "../../../../kernel/agent/session/threads.ts";
@@ -312,34 +312,36 @@ export function planBackfill(app: App, chatId: string, policy: CapturePolicy, ol
 
 /** Ask for a chat's history back to `days` ago (or everything, days = 0). The backfill loop pulls it. */
 export function requestBackfill(app: App, chatId: string, days: number, ingest = false) {
-  const c = one<{ chat_id: string; oldest_ms: number | null; last_time: number }>(app.db, "select chat_id, oldest_ms, last_time from lark_cursors where chat_id = ?", chatId);
-  const target = days > 0 ? Date.now() - days * 86400_000 : Date.parse("2010-01-01");
-  if (!c) {
-    const lookback = larkConfig(app).capture.lookbackHours * 3600_000;
-    run(
-      app.db,
-      "insert into lark_cursors(chat_id,name,chat_mode,last_time,last_ids,updated_at,oldest_ms,backfill_to_ms,backfill_ingest) values(?,?,?,?,?,?,?,?,?)",
-      chatId,
-      chatId,
-      "",
-      Date.now() - lookback,
-      "[]",
-      now(),
-      Date.now() - lookback,
-      target,
-      ingest ? 1 : 0,
-    );
-  } else {
-    retryHistoryNow(app, chatId);
-    const active = historyScan(app, chatId);
-    if (active && active.phase !== "done" && active.target <= target) {
-      if (ingest) run(app.db, "update lark_cursors set backfill_ingest=1 where chat_id=?", chatId);
-      return backfillStatus(app, chatId);
+  return withinTx(app.db, () => {
+    const c = one<{ chat_id: string; oldest_ms: number | null; last_time: number }>(app.db, "select chat_id, oldest_ms, last_time from lark_cursors where chat_id = ?", chatId);
+    const target = days > 0 ? Date.now() - days * 86400_000 : Date.parse("2010-01-01");
+    if (!c) {
+      const lookback = larkConfig(app).capture.lookbackHours * 3600_000;
+      run(
+        app.db,
+        "insert into lark_cursors(chat_id,name,chat_mode,last_time,last_ids,updated_at,oldest_ms,backfill_to_ms,backfill_ingest) values(?,?,?,?,?,?,?,?,?)",
+        chatId,
+        chatId,
+        "",
+        Date.now() - lookback,
+        "[]",
+        now(),
+        Date.now() - lookback,
+        target,
+        ingest ? 1 : 0,
+      );
+    } else {
+      retryHistoryNow(app, chatId);
+      const active = historyScan(app, chatId);
+      if (active && active.phase !== "done" && active.target <= target) {
+        if (ingest) run(app.db, "update lark_cursors set backfill_ingest=1 where chat_id=?", chatId);
+        return backfillStatus(app, chatId);
+      }
+      run(app.db, "update lark_cursors set backfill_to_ms = ?, backfill_ingest = ? where chat_id = ?", target, ingest ? 1 : 0, chatId);
     }
-    run(app.db, "update lark_cursors set backfill_to_ms = ?, backfill_ingest = ? where chat_id = ?", target, ingest ? 1 : 0, chatId);
-  }
-  resetHistoryScan(app, chatId);
-  return backfillStatus(app, chatId);
+    resetHistoryScan(app, chatId);
+    return backfillStatus(app, chatId);
+  });
 }
 
 export function backfillStatus(app: App, chatId: string) {

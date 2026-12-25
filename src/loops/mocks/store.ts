@@ -102,10 +102,12 @@ export function mockRevisions(app: App, id: string) {
 }
 
 export function revertMockSet(app: App, id: string, revision: number, baseRevision: number, user: string) {
-  const space = getMockSpace(app, id);
-  const row = one<{snapshot: string}>(app.db, "select snapshot from mock_set_revisions where set_id=? and revision=?", id, revision);
-  if (!row) throw new HttpError(404, "找不到这一版 Mock 集");
-  return saveMockSet(app, JSON.parse(row.snapshot), { id, space, baseRevision, user, note: `恢复第 ${revision} 版` });
+  return withinTx(app.db, () => {
+    const space = getMockSpace(app, id);
+    const row = one<{snapshot: string}>(app.db, "select snapshot from mock_set_revisions where set_id=? and revision=?", id, revision);
+    if (!row) throw new HttpError(404, "找不到这一版 Mock 集");
+    return saveMockSet(app, JSON.parse(row.snapshot), { id, space, baseRevision, user, note: `恢复第 ${revision} 版` });
+  });
 }
 
 export function deleteMockSet(app: App, id: string, user: string) {

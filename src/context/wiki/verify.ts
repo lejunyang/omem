@@ -22,7 +22,7 @@ import { kindBrief } from "../../kernel/modules/plugins/catalog/formats.ts";
 import { aiText } from "../../kernel/agent/ai/model-names.ts";
 import { quietReason } from "../../kernel/agent/jobs/role.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { can, requirePerm } from "../../kernel/identity/permissions.ts";
@@ -482,12 +482,14 @@ const patchInput = (app: App, runId: string, patch: Record<string, unknown>) => 
 
 /** A generation's writing runs, queued together: settled (and reported) when the last one ends. */
 export function startGeneration(app: App, input: { id?: string; spaceId: string; userId?: string | null; planRunId?: string; notes?: string[]; notify?: boolean; samples?: SampleSource; writes: { slug: string; title: string; runId: string }[] }) {
-  const g: Generation = { id: input.id ?? newId("wg"), spaceId: input.spaceId, userId: input.userId ?? runUser(app, input.planRunId ?? input.writes[0]?.runId ?? null), planRunId: input.planRunId, startedAt: now(), pages: input.writes.map((w) => ({ slug: w.slug, title: w.title, runs: [w.runId] })), notes: input.notes ?? [] };
-  g.notify = input.notify;
-  g.samples = input.samples;
-  saveGeneration(app, g);
-  for (const w of input.writes) patchInput(app, w.runId, { generation: g.id });
-  return g;
+  return withinTx(app.db, () => {
+    const g: Generation = { id: input.id ?? newId("wg"), spaceId: input.spaceId, userId: input.userId ?? runUser(app, input.planRunId ?? input.writes[0]?.runId ?? null), planRunId: input.planRunId, startedAt: now(), pages: input.writes.map((w) => ({ slug: w.slug, title: w.title, runs: [w.runId] })), notes: input.notes ?? [] };
+    g.notify = input.notify;
+    g.samples = input.samples;
+    saveGeneration(app, g);
+    for (const w of input.writes) patchInput(app, w.runId, { generation: g.id });
+    return g;
+  });
 }
 
 /** Questions the generation's writing runs left (by the run that recorded them). */

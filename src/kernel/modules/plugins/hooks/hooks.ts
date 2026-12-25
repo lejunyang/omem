@@ -69,6 +69,7 @@ export function createHookSecret(app: App, plugin: string, name: string) {
 export function revokeHookSecret(app: App, plugin: string, name: string) {
   return run(app.db, "delete from kv where key=?", kvKey(plugin, name)).changes > 0;
 }
+/** @apart It notes when the secret was last used, which is only shown. */
 export function checkHookSecret(app: App, plugin: string, name: string, secret: string, markUsed = true) {
   const s = stored(app, plugin, name);
   const expected = typeof s?.hash === "string" && /^[0-9a-f]{64}$/.test(s.hash) ? s.hash : "00".repeat(32);
