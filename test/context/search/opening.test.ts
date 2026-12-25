@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import "../../../src/app/module-code.ts";
 import type { App } from "../../../src/core/app.ts";
 import { all, run } from "../../../src/core/db.ts";
@@ -12,7 +12,7 @@ import { taskBlocks, turnRecalled } from "../../../src/kernel/agent/run/context-
 import type { PreparedRun } from "../../../src/kernel/agent/run/runner.ts";
 import { beginSearchLog, finishSearchLog, recordSearch, recordSearchOpen } from "../../../src/context/search/search-log.ts";
 import { searchRun } from "../../../src/context/search/trace.ts";
-import { leadsForTurn, refsIn, type TurnLeadsInput } from "../../../src/kernel/agent/session/leads.ts";
+import { leadsForTask, leadsForTurn, refsIn, type TurnLeadsInput } from "../../../src/kernel/agent/session/leads.ts";
 import { armTask, type Question } from "../../../src/loops/improve/replay.ts";
 import { recallForTask } from "../../../src/kernel/agent/session/recall.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
@@ -120,6 +120,26 @@ describe("what a turn opens with", () => {
     app.config.search.opening.enabled = false;
     expect(await turn(false)).toEqual([]);
     app.db.close();
+  });
+
+  it("waits four seconds for a turn and fifteen for a task, which nobody sits before", async () => {
+    const { app, add } = setup();
+    const cert = add("team", "docs/cert", "证书手册", "网关证书过期时先换证书。");
+    await ready(app);
+    const prep = { tools: new Set(["read_source"]), recall: { sourceSpace: "team", spaces: null, agent: null, own: "assistant", userId: "owner" }, contextBase: { readable: null } } as unknown as PreparedRun;
+    const r = createRun(app, { kind: "ask", title: "问网关", spaceId: "team", userId: "owner" });
+    const about = (text: string) => ({ about: text, problem: text, origin: null, told: "", continuing: false });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      setEmbedderForTests({ ...embedder, embed: (texts) => new Promise((done) => { setTimeout(() => done(embedder.embed(texts)), 6000); }) });
+      const turn = leadsForTurn(app, r.id, "thread-1\n", prep, about("今天连不上网关"));
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(await turn).toEqual([]);
+      const task = leadsForTask(app, r.id, prep, about("查一下为什么连不上网关"));
+      await vi.advanceTimersByTimeAsync(6000);
+      expect((await task).map((l) => l.ref)).toEqual([`src:${cert}`]);
+      expect(all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'leads'", r.id).map((e) => !!JSON.parse(e.data).late)).toEqual([true, false]);
+    } finally { vi.useRealTimers(); app.db.close(); }
   });
 
   it("keeps what a turn was about when it opened one of them without a search, so that the next one like it finds the material", async () => {

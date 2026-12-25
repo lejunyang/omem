@@ -79,7 +79,7 @@ Channel（渠道）        Web、CLI、MCP、飞书机器人、飞书个人消�
 
 一条路线，几个召回源，RRF 融合：
 
-1. 全文通过 `TextIndex`（`src/context/search/text-index.ts`）：SQLite FTS5 的写入、查询和三张行号映射由 `src/context/search/sqlite-text-index.ts` 维护；`src/context/search/tokenize.ts` 生成中文双字和拆开的标识符。候选查询继续走只读检索进程，游标批次由 `src/context/search/text-reindex.ts` 协调；保留现有事务、排序和后置权限过滤。接口与对照见 [C 期报告](kernel/db/text-index-sqlite-report.md)。
+1. 全文通过 `TextIndex`（`src/context/search/text-index.ts`）：SQLite FTS5 的写入、查询和三张行号映射由 `src/context/search/sqlite-text-index.ts` 维护；`src/context/search/tokenize.ts` 生成中文双字和拆开的标识符。候选查询继续走只读检索进程，和其余几路同时查；切片先只按索引排名，再从最好的往下读回，直到范围内的够数。游标批次由 `src/context/search/text-reindex.ts` 协调；保留现有事务、排序和后置权限过滤。接口与对照见 [C 期报告](kernel/db/text-index-sqlite-report.md)。
 2. 向量（可选）：本地 bge 中文模型（bge-small-zh / bge-base-zh / bge-m3，transformers.js，经 osdk 下载）或内置云端接口、插件向量提供者；SQLite 存 int8 量化后的向量；检索进程里小空间按空间存 int8 矩阵逐条比对（17 万片段常驻约 0.4GB），一万片段以上的空间有 usearch 的 HNSW 图索引，图和向量都在 `cache/vectors` 的文件里按需映射，图给出候选后按同一种打分重排（`src/context/search/vectors/vector-graph.ts`，见 evaluation.md 的“向量图索引对照”）。
 3. 符号名精确匹配（代码）。
 4. 页面和记忆（可选，跟着向量）：问法的向量（`src/context/search/asks/`），和页面正文按标题分段的向量（`src/context/search/vectors/page-vectors.ts`），两样取最近的合成一路。

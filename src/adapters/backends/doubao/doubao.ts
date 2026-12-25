@@ -420,8 +420,10 @@ export async function runDoubao(profile: AgentProfile, req: AgentRequest, emit: 
   let modelId = model?.id ?? profile.model;
   if (!req.doubaoTurn && req.strictSelection?.model && profile.model && !model)
     throw new Error(`指定模型 ${profile.model} 不可用，可选：${models.map(m => m.id).join(", ") || "无"}`);
-  if (!req.doubaoTurn && req.strictSelection?.effort && profile.effort && !model?.reasoning_efforts.includes(profile.effort))
-    throw new Error(`模型 ${profile.model ?? "默认模型"} 不支持指定思考强度 ${profile.effort}，可选：${model?.reasoning_efforts.join(", ") || "无"}`);
+  if (!req.doubaoTurn && req.strictSelection?.effort && profile.effort && !model?.reasoning_efforts.includes(profile.effort)) {
+    if (req.strictSelection.effort === true) throw new Error(`模型 ${profile.model ?? "默认模型"} 不支持指定思考强度 ${profile.effort}，可选：${model?.reasoning_efforts.join(", ") || "无"}`);
+    emit({ type: "status", text: `${model?.name ?? profile.model ?? "默认模型"} 没有思考强度 ${profile.effort}，按它的默认` });
+  }
   let agent_config = modelId ? { model_config: { model: modelId, ...(profile.effort && model?.reasoning_efforts.includes(profile.effort) ? { reasoning_effort: profile.effort } : {}) } } : undefined;
   // The standing instructions open a new session; a resumed one already has them. What went is
   // reported once the session is known (a resume that fails becomes a new session).

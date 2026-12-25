@@ -2092,7 +2092,7 @@
         },
         {
           "file": "src/context/sources/jobs/ingest-queue.ts",
-          "line": 73,
+          "line": 82,
           "static": true
         },
         {
@@ -2548,27 +2548,27 @@
   "unresolvedRowidReferences": [
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 30,
+      "line": 33,
       "sql": "select rowid from ${…} where ${…} = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 35,
+      "line": 38,
       "sql": "insert into ${…}(rowid,${…}) values(?,?,?)"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 36,
+      "line": 39,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 55,
+      "line": 58,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 60,
+      "line": 63,
       "sql": "delete from ${…} where rowid = ?"
     },
     {

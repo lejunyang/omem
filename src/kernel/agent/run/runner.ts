@@ -648,7 +648,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
           userId: input.userId, guest: input.guestTurn || input.role === "guest" || input.role === "gatekeeper",
           selection: pinned && i === 0 ? execution : undefined,
           codeReview,
-          strictSelection: input.strictSelection ?? (memberOrder || memberFallback && (profile !== primary || selectedMemberAccount(profile)?.use) ? { model: !!profile.model, effort: !!profile.effort } : pinned && profile.id === primary.id ? { model: !!(login?.pick.model ?? execution?.model ?? personal.model), effort: !!(login?.pick.effort ?? execution?.effort ?? personal.effort) } : undefined),
+          strictSelection: input.strictSelection ?? (memberOrder || memberFallback && (profile !== primary || selectedMemberAccount(profile)?.use) ? { model: !!profile.model, effort: !!profile.effort && (profile === primary && profile.effort === input.effort || "near") } : pinned && profile.id === primary.id ? { model: !!(login?.pick.model ?? execution?.model ?? personal.model), effort: !!(login?.pick.effort ?? execution?.effort ?? personal.effort) } : undefined),
           cwd: prep.cwd, workspace, ownSandbox: prep.isolation.box,
           // The instructions go once per session (see withInstructions); a resumed session gets the task alone.
           system: prep.system, capabilities: prep.capabilities, parts: prep.parts, scene: prep.scene,
