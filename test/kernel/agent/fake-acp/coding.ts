@@ -121,12 +121,14 @@ export async function runTasks({ p, prompt, say, sessions, cwds }: Scenario): Pr
       await say(`结论：${findings.length ? "需要修改" : "通过"}${res.isError ? JSON.stringify(res.content) : ""}`);
       return { stopReason: "end_turn" as const };
     }
-    const check = /你负责的评审项：(\S+)/.exec(prompt)?.[1];
-    if (check) {
+    const checks = checksAsked(prompt);
+    if (checks.length) {
       const later = prompt.includes("上次评审以后");
-      const findings = later ? [] : check === "业务" ? [{ severity: "major", file: "refund.ts", line: 1, title: "已发货行不能退", suggestion: "过滤已发货行" }] : [{ severity: "nit", title: "命名可以更具体" }];
-      await call("submit_review", { verdict: findings.length ? "changes_requested" : "approved", summary: `${check}评审`, findings });
-      await say(`结论：${findings.length ? "需要修改" : "通过"}`);
+      for (const { label, name } of checks) {
+        const findings = later ? [] : label === "业务" ? [{ severity: "major", file: "refund.ts", line: 1, title: "已发货行不能退", suggestion: "过滤已发货行" }] : [{ severity: "nit", title: "命名可以更具体" }];
+        await call("submit_review", { verdict: findings.length ? "changes_requested" : "approved", summary: `${label}评审`, findings, ...(name ? { check: name } : {}) });
+      }
+      await say(`结论：${later ? "通过" : "需要修改"}`);
       return { stopReason: "end_turn" as const };
     }
     // The coder: split first if asked, then each task in its own commit.
@@ -217,6 +219,14 @@ export async function runTasks({ p, prompt, say, sessions, cwds }: Scenario): Pr
   return { stopReason: "end_turn" as const };
 }
 
+/** The checks a review session was given: one (“你负责的评审项：业务”, handed in without a name), or several with their names. */
+export function checksAsked(prompt: string): { label: string; name?: string }[] {
+  const one = /你负责的评审项：(\S+)/.exec(prompt)?.[1];
+  if (one) return [{ label: one }];
+  const several = /这次你负责 \d+ 个评审项：(.+)/.exec(prompt)?.[1];
+  return several ? [...several.matchAll(/([^、（]+)（([\w-]+)）/g)].map((m) => ({ label: m[1], name: m[2] })) : [];
+}
+
 /**
  * review-lead deciding what a review of a delegation that goes by rounds looks at (code-loop.ts
  * leadReviewPlan), in every mode but tasks: FAKE_PLAN names the checks it picks (comma separated);
@@ -245,7 +255,7 @@ export async function planReviewTurn({ p, prompt, say, sessions }: Scenario): Pr
 export async function syncRound({ p, prompt, say, sessions, cwds }: Scenario): Promise<PromptResponse> {
   const cwd = cwds.get(p.sessionId)!;
   const gate = process.env.FAKE_SYNC_GATE!;
-  if (prompt.includes("只输出一个 JSON") || prompt.includes("你负责的评审项：") || prompt.includes("你在裁决第")) {
+  if (prompt.includes("只输出一个 JSON") || checksAsked(prompt).length || prompt.includes("你在裁决第")) {
     await say("{}");
     return { stopReason: "end_turn" as const };
   }
@@ -274,7 +284,7 @@ export async function syncRound({ p, prompt, say, sessions, cwds }: Scenario): P
 // FAKE_MODE=review: the coder edits a file in its worktree; a review check reports with
 // submit_review — the "业务" check asks for a change, the others approve.
 export async function reviewCode({ p, prompt, say, sessions, cwds }: Scenario): Promise<PromptResponse> {
-  const check = /你负责的评审项：(\S+)/.exec(prompt)?.[1];
+  const checks = checksAsked(prompt);
   // Host one-shot judgements (tier estimate, triage): keep the conditions' choice.
   if (prompt.includes("只输出一个 JSON")) {
     await say("{}");
@@ -350,7 +360,7 @@ ${JSON.stringify({ tools, error: res.isError ? res.content : null })}`);
     await say(canResolve ? `合并了两边：${files.join("、")}` : "解决不了");
     return { stopReason: "end_turn" as const };
   }
-  if (!check) {
+  if (!checks.length) {
     // FAKE_CODER_LOG: what the coder was sent, one JSON line per turn.
     if (process.env.FAKE_CODER_LOG) appendFileSync(process.env.FAKE_CODER_LOG, JSON.stringify({ session: p.sessionId, prompt }) + "\n");
     appendFileSync(join(cwds.get(p.sessionId)!, "refund.ts"), `export const round = ${prompt.includes("上一轮评审要求修改") ? 2 : 1};
@@ -363,18 +373,27 @@ ${JSON.stringify({ tools, error: res.isError ? res.content : null })}`);
   await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map((e) => [e.name, e.value])) } as Record<string, string> }));
   try {
     const tools = (await client.listTools()).tools.map((t) => t.name);
-    const asks = check === "业务";
-    // The business check also maps the requirement to the code; a review of an item says it read the materials.
-    const changePoints = asks ? [{ id: "C1", title: "只退未发货的行", status: "partial", requirement: "退款只按未发货的行计算", locations: [{ file: "refund.ts", start: 1, end: 3 }] }] : undefined;
-    const decision = prompt.includes("## 方案：") ? { decision: "D1" } : {};
-    // A re-review (agents/rereview.ts): the business check rules on the earlier findings it raised — the
-    // shipped-lines one fixed, the naming one still there — raises one new finding, and leaves the rest alone.
-    const rereview = prompt.includes("## 这是复审");
-    const prior = rereview && asks ? [...prompt.matchAll(/^- #(\d+) \[\w+\] (.+?) ——/gm)].filter((m) => m[2] !== "可以补一条测试").map((m) => ({ id: Number(m[1]), status: m[2] === "已发货行不能退" ? "fixed" : "still", note: m[2] === "已发货行不能退" ? "新提交里过滤了已发货的行" : "名字还是 refundAmount" })) : undefined;
-    const findings = rereview ? (asks ? [{ severity: "minor", file: "refund.ts", line: 2, title: "复审时发现的新问题" }] : []) : asks ? [{ severity: "major", file: "refund.ts", line: 1, title: "已发货行不能退", suggestion: "过滤已发货行", ...decision }, { severity: "nit", title: "命名可以更具体" }] : [{ severity: "minor", title: "可以补一条测试" }];
-    await client.callTool({ name: "submit_review", arguments: { verdict: asks ? "changes_requested" : "approved", summary: `${check}评审${prompt.includes("## 所属事项") ? "（读了事项材料）" : ""}${rereview && prompt.includes("增量 diff") ? "（看了增量）" : ""}`, findings, change_points: changePoints, ...(prior ? { prior } : {}) } });
-    await say(`结论：${asks ? "需要修改" : "通过"}
-${JSON.stringify({ check, tools })}`);
+    // On another device's AI the code is read through omem: what each read and one attempt to write gave.
+    const read = async (args: Record<string, unknown>) => { const r = await client.callTool({ name: "code_workspace", arguments: args }); return ((r.content as { text?: string }[]) ?? []).map((c) => c.text ?? "").join(""); };
+    const away = tools.includes("code_workspace") ? { away: { file: await read({ action: "read", path: "refund.ts" }), diff: await read({ action: "git", git: "diff", path: "refund.ts" }), write: await read({ action: "write", path: "refund.ts", content: "x" }) } } : {};
+    // FAKE_LEAVE_OUT: a session with several checks ends without handing this one in.
+    const handIn = checks.length > 1 ? checks.filter((c) => c.name !== process.env.FAKE_LEAVE_OUT) : checks;
+    const refused = checks.length > 1 ? await client.callTool({ name: "submit_review", arguments: { verdict: "approved", summary: "没写是哪一项", findings: [] } }) : null;
+    for (const { label: check, name } of handIn) {
+      const asks = check === "业务";
+      // The business check also maps the requirement to the code; a review of an item says it read the materials.
+      const changePoints = asks ? [{ id: "C1", title: "只退未发货的行", status: "partial", requirement: "退款只按未发货的行计算", locations: [{ file: "refund.ts", start: 1, end: 3 }] }] : undefined;
+      const decision = prompt.includes("## 方案：") ? { decision: "D1" } : {};
+      // A re-review (agents/rereview.ts): the business check rules on the earlier findings it raised — the
+      // shipped-lines one fixed, the naming one still there — raises one new finding, and leaves the rest alone.
+      const rereview = prompt.includes("## 这是复审");
+      const prior = rereview && asks ? [...prompt.matchAll(/^- #(\d+) \[\w+\] (.+?) ——/gm)].filter((m) => m[2] !== "可以补一条测试").map((m) => ({ id: Number(m[1]), status: m[2] === "已发货行不能退" ? "fixed" : "still", note: m[2] === "已发货行不能退" ? "新提交里过滤了已发货的行" : "名字还是 refundAmount" })) : undefined;
+      const findings = rereview ? (asks ? [{ severity: "minor", file: "refund.ts", line: 2, title: "复审时发现的新问题" }] : []) : asks ? [{ severity: "major", file: "refund.ts", line: 1, title: "已发货行不能退", suggestion: "过滤已发货行", ...decision }, { severity: "nit", title: "命名可以更具体" }] : [{ severity: "minor", title: "可以补一条测试" }];
+      await client.callTool({ name: "submit_review", arguments: { verdict: asks ? "changes_requested" : "approved", summary: `${check}评审${prompt.includes("## 所属事项") ? "（读了事项材料）" : ""}${rereview && prompt.includes("增量 diff") ? "（看了增量）" : ""}`, findings, change_points: changePoints, ...(name ? { check: name } : {}), ...(prior ? { prior } : {}) } });
+    }
+    const asked = checks.some((c) => c.label === "业务");
+    await say(`结论：${asked ? "需要修改" : "通过"}
+${JSON.stringify({ check: checks.map((c) => c.label).join("、"), tools, ...(refused ? { refused: refused.isError ?? false } : {}), ...away })}`);
   } finally { await client.close(); }
   return { stopReason: "end_turn" as const };
 }

@@ -1,4 +1,7 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
+import { one } from "../../../core/db.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { type BranchSync, checkSyncBranch, syncBranchTool } from "../branch/code-round-sync.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
@@ -13,6 +16,8 @@ import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { beneficiaryFor } from "../../../kernel/identity/run-subjects.ts";
 import { git, defaultBaseRef } from "../../../core/git.ts";
 import { branchIndexes, readRepositoryBranches } from "../branch/worktree-index.ts";
+import { findingComment } from "../review/comment.ts";
+import type { FindingRow } from "../review/review.ts";
 
 /** Git work before coding (src/loops/coding/branch/code-sync.ts). */
 const branchSyncFields = {
@@ -94,18 +99,37 @@ export async function validateReviewChecks(ctx: ToolContext, checks?: string[]) 
   if (unknown.length) throw new HttpError(400, `没有评审项 ${unknown.join("、")}；可选：${reviewChecks(ctx.app).map((x) => `${x.name}（${x.label}）`).join("、")}`);
 }
 
+/** Each finding as a comment ready to post, in a file the run's commands can read: long Markdown does not survive being typed into a command line. */
+function commentFiles(ctx: ToolContext, ids: number[], links: Map<number, string>) {
+  const missing = ids.filter((id) => !links.has(id));
+  if (missing.length) throw new HttpError(400, `这些问题不在这次评审还成立的问题里：${missing.map((id) => `#${id}`).join("、")}`);
+  const rows = [...new Set(ids)].map((id) => one<FindingRow>(ctx.app.db, "select * from review_findings where id = ?", id)!);
+  const dir = join(ctx.app.runsDir, ctx.runId ?? "comments", "scratch", "files");
+  mkdirSync(dir, { recursive: true });
+  const lines = rows.map((f) => {
+    const file = join(dir, `comment-${f.id}.md`);
+    writeFileSync(file, findingComment(f, { id: f.id, link: links.get(f.id) }));
+    return `- #${f.id} ${f.file_path ? `${f.file_path}${f.line ? `:${f.start_line && f.start_line !== f.line ? `${f.start_line}-` : ""}${f.line}` : ""}` : "（没有对应的行，发整体评论）"} → ${file}`;
+  });
+  return `每条评论的正文都排好了，存在下面的文件里。原样发，不改写、不删末尾的编号（复审时靠它对回去）：\n${lines.join("\n")}\n\n`;
+}
+
 export function registerShareReviewTool() {
   moduleDef("coding")({
     name: "share_review",
-    description: "只在用户明确要求分享评审时用。生成只读链接，拿到链接的人无需登录就能看结论、评审总结、每个问题和处理决定，也能看权限范围内随附的代码和材料片段。链接不含评审过程，发起分享的人可在设置 → 分享里撤销。",
+    description: "用户要求分享评审，或者用户定的流程、技能要把评审问题发到合并请求上时用。生成只读链接，拿到链接的人无需登录就能看结论、评审总结、每个问题和处理决定，也能看权限范围内随附的代码和材料片段。链接不含评审过程，发起分享的人可在设置 → 分享里撤销。要发到合并请求时带 comments：每条问题的评论正文（标题、背景、触发条件、问题、修法、直达这一条的链接）由 omem 排好，照着发，不用自己写。",
     write: true,
-    schema: z.object({ run_id: z.string().describe("评审所在的编码交办或分支评审的运行 id") }),
+    schema: z.object({
+      run_id: z.string().describe("评审所在的编码交办或分支评审的运行 id"),
+      comments: z.array(z.number().int().positive()).max(60).optional().describe("要发成评论的问题编号（read_run 列出的 #编号）：每条返回一个存着正文的文件，发评论时读它的内容作正文"),
+    }),
     handler: async (ctx, a) => {
       const r = getRun(ctx.app, a.run_id);
       if (r.spaceId) space(ctx, r.spaceId);
       const { shareReview } = await import("../../../kernel/identity/shares.ts");
       const sh = await shareReview(ctx.app, r.id, beneficiaryFor(ctx), ctx.spaces);
-      return `分享链接：${sh.url}\n里面有 ${sh.findings} 个问题和处理决定，引用的 ${sh.evidence} 处代码和材料能点开，不含评审过程。${sh.expiresAt ? `${sh.expiresAt.slice(0, 10)} 失效。` : ""}发起分享的人可以在设置 → 分享里撤销。`;
+      const comments = a.comments?.length ? commentFiles(ctx, a.comments, sh.links) : "";
+      return `${comments}分享链接：${sh.url}\n里面有 ${sh.findings} 个问题和处理决定，引用的 ${sh.evidence} 处代码和材料能点开，不含评审过程。${sh.expiresAt ? `${sh.expiresAt.slice(0, 10)} 失效。` : ""}发起分享的人可以在设置 → 分享里撤销。`;
     },
   });
 }
