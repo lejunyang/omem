@@ -1,7 +1,7 @@
 import { missTasks, type MissContext, type MissTask } from "../miss-leads.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
-import { findSpace, relatedIds } from "../../../core/spaces.ts";
+import { relatedIds } from "../../../core/spaces.ts";
 import { HttpError, json, localStamp, truncate } from "../../../core/util.ts";
 import { CATALOG_PATH, catalogOf, DEF_DIR, datedSections, listDefinitions } from "../../metrics/definitions.ts";
 import { listPages } from "../store.ts";
@@ -154,8 +154,8 @@ export function readSpacesFor(app: App, space: string, list: NominationRow[]) {
  */
 export function pageSpaces(app: App, space: string, slug?: string) {
   const cited = !slug ? [] : all<{ id: string }>(app.db, `select distinct coalesce(e.space_id, s.space_id) id from pages p join page_cites c on c.page_id = p.id
-    join sources s on s.id = c.source_id left join source_entries e on e.id = c.entry_id where p.space_id = ? and p.slug = ?`, space, slug)
-    .map((r) => r.id).filter((id) => !["personal", "worktree"].includes(findSpace(app, id)?.kind ?? "personal"));
+    join sources s on s.id = c.source_id left join source_entries e on e.id = c.entry_id
+    join spaces sp on sp.id = coalesce(e.space_id, s.space_id) and sp.kind not in ('personal', 'worktree') where p.space_id = ? and p.slug = ?`, space, slug).map((r) => r.id);
   return [...new Set([...relatedIds(app, space), ...cited])].filter((id) => id !== space);
 }
 

@@ -456,7 +456,11 @@ export async function runDistill(ctx: RunContext) {
     return allowed;
   };
   // Beside the nominations' own spaces, which all must stay readable: what any writer of this space reads, as far as this account may.
-  const along = (from: string[], slug?: string) => [...new Set([...from, ...runReadScope(app, ctx.run.id, pageSpaces(app, space, slug)).filter((id) => can(app, userId, "space.read", id))])];
+  const along = (from: string[], slug?: string) => {
+    const spaces = new Set(from);
+    for (const id of runReadScope(app, ctx.run.id, pageSpaces(app, space, slug))) if (can(app, userId, "space.read", id)) spaces.add(id);
+    return [...spaces];
+  };
   const writerScope = runSpaceLimit(app, ctx.run.id);
   const changed: NominationRow[] = [];
   const list = pending.filter(n => {
