@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "../../../src/app/module-code.ts";
 import type { App } from "../../../src/core/app.ts";
-import { all, run } from "../../../src/core/db.ts";
+import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -10,6 +10,7 @@ import { openingLeads } from "../../../src/context/search/opening/opening.ts";
 import { embedPending, embedPendingPages, embedPendingUses, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { taskBlocks, turnRecalled } from "../../../src/kernel/agent/run/context-inputs.ts";
 import type { PreparedRun } from "../../../src/kernel/agent/run/runner.ts";
+import { unpackCandidates } from "../../../src/context/search/candidates.ts";
 import { beginSearchLog, finishSearchLog, recordSearch, recordSearchOpen } from "../../../src/context/search/search-log.ts";
 import { searchRun } from "../../../src/context/search/trace.ts";
 import { leadsForTask, leadsForTurn, refsIn, type TurnLeadsInput } from "../../../src/kernel/agent/session/leads.ts";
@@ -157,6 +158,10 @@ describe("what a turn opens with", () => {
       });
     };
     expect(await turn()).toEqual(["为什么连不上网关"]);
+    // What that opening chose from, and that the one it showed was opened (candidates.ts).
+    const from = one<{ shown: number; list: string; used: string }>(app.db, "select shown, list, used from search_candidates where kind = 'opening'")!;
+    expect(from).toMatchObject({ shown: 1, used: "[[0,1]]" });
+    expect(unpackCandidates(from.list)).toEqual([{ ref: `src:${cert}`, line: 1, age: expect.any(Number), score: expect.any(Number), rerank: null, lanes: { 语义: 0 } }]);
     expect(await turn("网关 证书")).toEqual(["网关 证书"]);
     app.db.close();
   });

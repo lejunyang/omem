@@ -8,7 +8,7 @@ import { KIND_GROUPS } from "../../sources/catalog/placement.ts";
 import { SOURCE_KINDS } from "../../sources/store.ts";
 import { plainText } from "../present.ts";
 import { type Hit, search } from "../search.ts";
-import { noteTurnWords } from "../search-log.ts";
+import { noteTurnWords, recordCandidates } from "../search-log.ts";
 import { usedIn } from "../uses/uses.ts";
 import { NOTED } from "../vectors/finding-vectors.ts";
 
@@ -61,11 +61,11 @@ export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: str
     ...(o.materials && !past ? [ranked("chunk", 0.5, "findings")] : []),
     ...(o.materials && before ? [ranked("chunk", before.weight, { origin: o.origin!, near: before.near }, before.kinds)] : []),
   ]);
-  const found = new Map<string, { h: Hit; score: number }>();
+  const found = new Map<string, { h: Hit; score: number; lanes: Record<string, number> }>();
   for (const { weight, hits } of lists) hits.forEach((h, i) => {
     const ref = h.type === "page" ? `page:${h.id}` : `src:${h.sourceId}`, had = found.get(ref), score = weight / (FLAT + i + 1);
-    if (had) { had.score += score; if (h.snippet.startsWith(NOTED)) had.h = h; }
-    else found.set(ref, { h, score });
+    if (had) { had.score += score; had.lanes[h.via[0]] ??= i; if (h.snippet.startsWith(NOTED)) had.h = h; }
+    else found.set(ref, { h, score, lanes: { [h.via[0]]: i } });
   });
   const ids = (type: Hit["type"]) => JSON.stringify([...found.values()].flatMap(({ h }) => (h.type !== type ? [] : [type === "chunk" ? h.sourceId! : h.id])));
   const rows = new Map<string, Row>([
@@ -74,14 +74,15 @@ export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: str
   ]);
   const at = Date.parse(past?.at ?? now()), gone = o.conversationId ? usedIn(app, o.conversationId) : null;
   const worth = (score: number, r: Row) => score * (0.5 + 0.5 * 0.5 ** (Math.max(0, at - Date.parse(r.at)) / 86_400_000 / HALF_LIFE_DAYS)) * (r.space_id === o.spaceId ? HERE : 1);
-  return [...found]
+  const leads = [...found]
     // One whose Feishu access is still to be checked has no line to show.
-    .flatMap(([ref, { h, score }]) => {
+    .flatMap(([ref, { h, score, lanes }]) => {
       const r = rows.get(ref);
-      return !r || h.access === "check" || gone?.has(h.sourceId ?? "") || o.exclude.has(ref) || (h.type === "page" && o.exclude.has(`[[${h.path}]]`)) ? [] : [{ ref, h, r, worth: worth(score, r) }];
+      return !r || h.access === "check" || gone?.has(h.sourceId ?? "") || o.exclude.has(ref) || (h.type === "page" && o.exclude.has(`[[${h.path}]]`)) ? [] : [{ ref, h, r, lanes, worth: worth(score, r) }];
     })
-    .sort((a, b) => b.worth - a.worth)
-    .slice(0, o.limit)
+    .sort((a, b) => b.worth - a.worth);
+  if (!past) recordCandidates(app, "opening", o.limit, leads.map((l) => ({ ref: l.ref, line: l.h.lineStart, score: l.worth, lanes: l.lanes })), o.runId);
+  return leads.slice(0, o.limit)
     .map(({ ref, h, r }) => ({ ref, text: h.type === "page" ? pageLine(h, r) : materialLine(h, r) }));
 }
 
