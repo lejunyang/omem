@@ -173,6 +173,11 @@ export const peerCommands: Record<string, Command> = {
       return { pushed };
     },
   },
+  "sample-main-thread": {
+    description: "只读：给服务主线程采样一段时间，按函数列出时间花在哪、每次停顿时在跑什么（只有函数名、文件和毫秒数）；开始时主线程会停不到一秒",
+    schema: z.object({ seconds: z.number().int().min(1).max(90).default(30) }),
+    run: async (_app, a) => (await import("../base/diagnostics/cpu-sampling.ts")).sampleMainThread(a.seconds, await packageRoot()),
+  },
   logs: {
     description: "服务日志最后几行（stream=out|err）",
     schema: z.object({ lines: z.number().int().min(1).max(5000).default(200), stream: z.enum(["out", "err"]).default("out") }),

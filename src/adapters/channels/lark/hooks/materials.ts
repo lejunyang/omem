@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { all, one, run } from "../../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../../core/db.ts";
 import { json } from "../../../../core/util.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
 import { extend } from "../../../../kernel/modules/extension-points.ts";
@@ -27,18 +27,20 @@ const lark: ChannelMaterials = {
   channel: "lark",
   mirror(app, from, to, covers, lines) {
     const at = new Map(covers.map((c) => [c.line, c])), only = lines && new Set(lines);
-    const space = one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", to)!.space_id;
-    const raw = (resources: string) => Object.values(json<Record<string, ResourceRef>>(resources, {})).some((f) => f.file && f.type !== "image" && !(f.sourceId && one(app.db, "select 1 from sources where id = ? and space_id = ? and deleted_at is null", f.sourceId, space)));
-    for (const r of all<{ line: number; id: string; redactions: string | null; resources: string }>(app.db, `select l.line, l.message_id id, l.redactions, m.resources
+    withinTx(app.db, () => {
+      const space = one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", to)!.space_id;
+      const raw = (resources: string) => Object.values(json<Record<string, ResourceRef>>(resources, {})).some((f) => f.file && f.type !== "image" && !(f.sourceId && one(app.db, "select 1 from sources where id = ? and space_id = ? and deleted_at is null", f.sourceId, space)));
+      for (const r of all<{ line: number; id: string; redactions: string | null; resources: string }>(app.db, `select l.line, l.message_id id, l.redactions, m.resources
       from lark_message_lines l join lark_messages m on m.message_id = l.message_id where l.source_id = ?`, from)) {
-      if (only && !only.has(r.line)) continue;
-      const c = at.get(r.line);
-      const redactions = c ? coveredAs(app, c.text) : from === to ? null : r.redactions ?? (raw(r.resources) ? coveredAs(app) : null);
-      if (!run(app.db, "update lark_message_lines set line = ?, redactions = ? where source_id = ? and message_id = ?", r.line, redactions, to, r.id).changes)
-        run(app.db, "insert into lark_message_lines(line, redactions, source_id, message_id) values(?,?,?,?)", r.line, redactions, to, r.id);
-      // Covered where it was as it came: the row everyone shares follows once nobody has it so.
-      if (c && from === to && !saidInFull(app, r.id)) run(app.db, "update lark_messages set content = ?, raw_content = null where message_id = ?", c.text, r.id);
-    }
+        if (only && !only.has(r.line)) continue;
+        const c = at.get(r.line);
+        const redactions = c ? coveredAs(app, c.text) : from === to ? null : r.redactions ?? (raw(r.resources) ? coveredAs(app) : null);
+        if (!run(app.db, "update lark_message_lines set line = ?, redactions = ? where source_id = ? and message_id = ?", r.line, redactions, to, r.id).changes)
+          run(app.db, "insert into lark_message_lines(line, redactions, source_id, message_id) values(?,?,?,?)", r.line, redactions, to, r.id);
+        // Covered where it was as it came: the row everyone shares follows once nobody has it so.
+        if (c && from === to && !saidInFull(app, r.id)) run(app.db, "update lark_messages set content = ?, raw_content = null where message_id = ?", c.text, r.id);
+      }
+    });
   },
   covered: (app, source) => all<{ id: string }>(app.db, "select message_id id from lark_message_lines where source_id = ? and redactions is not null order by line", source).map((r) => r.id),
   async reread(app, what) {

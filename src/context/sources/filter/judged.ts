@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../core/db.ts";
 import { personalSpaceId } from "../../../core/users.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { channelMaterialsOf } from "../../../kernel/channels/material-points.ts";
@@ -30,13 +30,15 @@ const copies = (app: App, userId: string, channel: string, chat: string) => all<
   "select id from sources where space_id = ? and kind = 'chat' and deleted_at is null and (uri = ? or uri like ?) order by uri", personalSpaceId(userId), `${channel}:${chat}`, `${channel}:${chat}@%`).map((s) => s.id);
 /** Nothing of it waits any more: it goes where they had it go, from its next message on. */
 export function release(app: App, userId: string, channel: string, chat: string) {
-  if (openIn(app, userId, channel, chat)) return;
-  for (const id of copies(app, userId, channel, chat)) {
-    const { captureScope: _, scopeBy, labels: __, ...meta } = getSource(app, id).meta;
-    if (scopeBy !== "unjudged") continue;
-    const labels = labelsOf(getSource(app, id).meta).filter((l) => l !== UNJUDGED);
-    run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ ...meta, ...(labels.length ? { labels } : {}) }), id);
-  }
+  withinTx(app.db, () => {
+    if (openIn(app, userId, channel, chat)) return;
+    for (const id of copies(app, userId, channel, chat)) {
+      const { captureScope: _, scopeBy, labels: __, ...meta } = getSource(app, id).meta;
+      if (scopeBy !== "unjudged") continue;
+      const labels = labelsOf(getSource(app, id).meta).filter((l) => l !== UNJUDGED);
+      run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ ...meta, ...(labels.length ? { labels } : {}) }), id);
+    }
+  });
 }
 
 /**

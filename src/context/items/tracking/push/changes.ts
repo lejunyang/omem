@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { all, run } from "../../../../core/db.ts";
+import { all, run, withinTx } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { webLink } from "../../../../core/util.ts";
 import { extend } from "../../../../kernel/modules/extension-points.ts";
@@ -39,9 +39,11 @@ function gather(app: App, spaceId: string, fresh: PostItem[], at: Date) {
 
 // 一轮提醒算完说一声新出现了哪几条（signals/round.ts）。
 extend("tracking", "signalsAppeared", (app, { spaceId, itemId, signals }) => {
-  const { change } = trackingOf(app, spaceId).push;
-  if (!change.on || !hereSince(app, spaceId).change) return;
-  gather(app, spaceId, signals.filter(s => change.signals.includes(s.key)).map(s => ({ itemId, key: signalKey(itemId, s), text: `有了提醒「${plainWords(s.label)}」` })), new Date());
+  withinTx(app.db, () => {
+    const { change } = trackingOf(app, spaceId).push;
+    if (!change.on || !hereSince(app, spaceId).change) return;
+    gather(app, spaceId, signals.filter(s => change.signals.includes(s.key)).map(s => ({ itemId, key: signalKey(itemId, s), text: `有了提醒「${plainWords(s.label)}」` })), new Date());
+  });
 });
 
 /** 一个里程碑刚达成（../plan/milestones.ts）。同一个 30 天里只说一次。 */

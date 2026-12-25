@@ -1,7 +1,7 @@
 import { chatBinding } from "../../../kernel/identity/capture-space.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx } from "../../../core/db.ts";
 import { findSpace, getSpace, listSpaces } from "../../../core/spaces.ts";
 import { OWNER } from "../../../core/users.ts";
 import { roleTools } from "../../../kernel/agent/prompt/builtin-roles.ts";
@@ -61,23 +61,25 @@ export function listArchiveRules(app: App): ArchiveRule[] {
 }
 export function saveArchiveRule(app: App, input: unknown, id = newId("ar")) {
   const body = archiveRuleSchema.parse(input);
-  if (getSpace(app, body.target).kind === "worktree") throw new HttpError(400, "不能归档到临时工作区");
-  // Bound condition depth; archive rules do not execute regular expressions on long originals.
-  const validate = (c: ArchiveCondition, depth = 0) => {
-    if (depth > 8) throw new HttpError(400, "条件嵌套不能超过 8 层");
-    if ("all" in c || "any" in c) ("all" in c ? c.all : c.any).forEach(x => validate(x, depth + 1));
-    else if ("not" in c) validate(c.not, depth + 1);
-    else if (c.op === "matches") throw new HttpError(400, "归档条件请使用包含、前缀或后缀，避免对长正文执行正则");
-  };
-  validate(body.conditions);
-  run(app.db, "insert into archive_rules(id,body) values(?,?) on conflict(id) do update set body=excluded.body", id, JSON.stringify(body));
-  return { ...body, id };
+  return withinTx(app.db, () => {
+    if (getSpace(app, body.target).kind === "worktree") throw new HttpError(400, "不能归档到临时工作区");
+    // Bound condition depth; archive rules do not execute regular expressions on long originals.
+    const validate = (c: ArchiveCondition, depth = 0) => {
+      if (depth > 8) throw new HttpError(400, "条件嵌套不能超过 8 层");
+      if ("all" in c || "any" in c) ("all" in c ? c.all : c.any).forEach(x => validate(x, depth + 1));
+      else if ("not" in c) validate(c.not, depth + 1);
+      else if (c.op === "matches") throw new HttpError(400, "归档条件请使用包含、前缀或后缀，避免对长正文执行正则");
+    };
+    validate(body.conditions);
+    run(app.db, "insert into archive_rules(id,body) values(?,?) on conflict(id) do update set body=excluded.body", id, JSON.stringify(body));
+    return { ...body, id };
+  });
 }
 /** Rules match top-down; the order is the table's row order, so reordering rewrites the rows. */
 export function orderArchiveRules(app: App, ids: string[]) {
-  const rows = orderedRules(app);
-  if (ids.length !== rows.length || rows.some((r) => !ids.includes(r.id))) throw new HttpError(409, "归档规则已变化，请刷新后再排序");
   tx(app.db, () => {
+    const rows = orderedRules(app);
+    if (ids.length !== rows.length || rows.some((r) => !ids.includes(r.id))) throw new HttpError(409, "归档规则已变化，请刷新后再排序");
     run(app.db, "delete from archive_rules");
     for (const id of ids) run(app.db, "insert into archive_rules(id, body) values(?, ?)", id, rows.find((r) => r.id === id)!.body);
   });

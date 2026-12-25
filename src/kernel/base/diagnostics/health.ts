@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { getHeapStatistics } from "node:v8";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, setKv } from "../../../core/db.ts";
-import { LONG_STALL_MS, takeLoopWindow, timed, UNTIMED } from "./loop-monitor.ts";
+import { LONG_STALL_MS, takeLoopWindow, timed, UNTIMED, type Parts } from "./loop-monitor.ts";
 import { memoryNow, rssOf } from "./memory-watch.ts";
 import { notifyHost, notifyHostRecurring, type NotifyInput } from "../../asks/notify.ts";
 import { localStamp } from "../../../core/util.ts";
@@ -73,7 +73,7 @@ export const MEM_AVAILABLE_LOW = 0.05;
 
 type Metric = { id: string; name: string; description: string; unit: string };
 const METRICS: Metric[] = [
-  { id: "omem.health.loop", name: "服务主线程卡顿", unit: "", description: "常驻服务的主线程每小时卡住几次、合计多久、最长一次、延迟的 p99（m 分：stalls、stall_ms、long、max_ms、p99_ms）。" },
+  { id: "omem.health.loop", name: "服务主线程卡顿", unit: "", description: "常驻服务的主线程每小时卡住几次、合计多久、最长一次、延迟的 p99（m 分：stalls、stall_ms、long、max_ms、p99_ms）；卡住的时间和全部时间里，查询、git、垃圾回收各占多少毫秒，主线程实际运行了多久（in_stalls_*、all_*）。" },
   { id: "omem.health.loop_source", name: "主线程卡顿的来源", unit: "", description: "每小时的卡顿按来源（最慢的同步步骤，或期间开始的请求、工具、定时任务）分：次数（m=n）和合计毫秒（m=ms）。" },
   { id: "omem.health.search", name: "检索耗时", unit: "", description: "每小时的检索次数、慢检索次数（超过 3 秒或有通道没完成）、合计和最长耗时，以及慢检索各阶段的合计耗时（stage）。" },
   { id: "omem.health.memory", name: "服务内存", unit: "MB", description: "每小时主进程和检索进程的最高内存（RSS），主进程 V8 堆的最高值。" },
@@ -83,6 +83,7 @@ const METRICS: Metric[] = [
 const MAX_KEYS = new Set(["max_ms", "p99_ms", "rss_mb", "heap_mb", "max_wait_s"]);
 
 type Point = { metric: string; dims: Record<string, string>; value: number };
+const PART_KEYS: [keyof Parts, string][] = [["sqlMs", "sql_ms"], ["sqlN", "sql_n"], ["gitMs", "git_ms"], ["gcMs", "gc_ms"], ["cpuMs", "cpu_ms"]];
 
 const hourKey = (t: number) => new Date(Math.floor(t / 3600_000) * 3600_000).toISOString();
 function dayKey(app: App, t: number) {
@@ -141,6 +142,9 @@ function collect(app: App, from: number, to: number, mem: { mainRss: number; hea
   add("omem.health.loop", { m: "long" }, loop.long);
   if (loop.stalls) add("omem.health.loop", { m: "max_ms" }, loop.maxMs);
   add("omem.health.loop", { m: "p99_ms" }, loop.p99Ms);
+  // Added up by the hour: how much of the stalls, and of the main thread altogether, goes to queries.
+  for (const [where, p] of [["in_stalls", loop.parts], ["all", loop.all]] as const)
+    for (const [key, name] of PART_KEYS) if (p[key]) add("omem.health.loop", { m: `${where}_${name}` }, p[key]);
   for (const s of loop.sources.slice(0, 12)) {
     add("omem.health.loop_source", { source: s.name, m: "n" }, s.n);
     add("omem.health.loop_source", { source: s.name, m: "ms" }, s.ms);

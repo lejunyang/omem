@@ -558,8 +558,10 @@ export function noteIngestRead(app: App, userId: string, reads: { sourceId: stri
 }
 export const ingestReadRanges = (app: App, id: string, userId: string) => ingestRead(app, userId, id).r;
 export function markIngestRead(app: App, id: string, from: number, to: number, userId: string) {
-  const version = one<{ updated_at: string }>(app.db, "select updated_at from sources where id = ?", id)?.updated_at ?? "";
-  noteIngestRead(app, userId, [{ sourceId: id, from, to, version }]);
+  withinTx(app.db, () => {
+    const version = one<{ updated_at: string }>(app.db, "select updated_at from sources where id = ?", id)?.updated_at ?? "";
+    noteIngestRead(app, userId, [{ sourceId: id, from, to, version }]);
+  });
 }
 /**
  * Keep the first unread line and its arrival time across appends, even before a poll queues ingest.

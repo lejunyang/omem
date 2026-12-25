@@ -1,16 +1,18 @@
 import { randomBytes } from "node:crypto";
 import type { App } from "../../../core/app.ts";
-import { run } from "../../../core/db.ts";
+import { run, withinTx } from "../../../core/db.ts";
 import { sha256 } from "../../../core/util.ts";
 
 /** The local CLI can write the library. Only the probe route redeems its single-use ticket. */
 export function issueProbeTicket(app: App) {
   const token = "om_probe." + randomBytes(24).toString("base64url");
   const now = Date.now();
-  // The cast sits in a case: kv holds other values (dates, JSON), and a database may test the conditions in any order.
-  run(app.db, "delete from kv where key glob 'cli-probe:*' and case when key glob 'cli-probe:*' then cast(value as integer) end <= ?", now);
-  run(app.db, "insert into kv(key,value) values(?,?)", "cli-probe:" + sha256(token), String(now + 60_000));
-  return token;
+  return withinTx(app.db, () => {
+    // The cast sits in a case: kv holds other values (dates, JSON), and a database may test the conditions in any order.
+    run(app.db, "delete from kv where key glob 'cli-probe:*' and case when key glob 'cli-probe:*' then cast(value as integer) end <= ?", now);
+    run(app.db, "insert into kv(key,value) values(?,?)", "cli-probe:" + sha256(token), String(now + 60_000));
+    return token;
+  });
 }
 
 export function consumeProbeTicket(app: App, token: string) {

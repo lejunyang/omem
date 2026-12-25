@@ -56,8 +56,8 @@ const SCOUTS: { kind: keyof Limits["scouts"]; name: string; unit: string }[] = [
     <SetRow label="写作：口径类一批几条" hint="1–100；口径条目短，一批可以多一些">
       <input class="input set-num" type="number" min="1" max="100" aria-label="口径类一批几条" :value="limits.writing.dataBatch" @change="(e) => setWriting('dataBatch', e, 1, 100, '口径类一批的条数')" />
     </SetRow>
-    <SetRow label="写作：一批最多写几个页面" hint="1–12；多出来的留给下一批">
-      <input class="input set-num" type="number" min="1" max="12" aria-label="一批最多写几个页面" :value="limits.writing.pagesPerBatch" @change="(e) => setWriting('pagesPerBatch', e, 1, 12, '一批最多写的页面数')" />
+    <SetRow label="写作：一批最多写几个页面" hint="1–50；多出来的下一批先写">
+      <input class="input set-num" type="number" min="1" max="50" aria-label="一批最多写几个页面" :value="limits.writing.pagesPerBatch" @change="(e) => setWriting('pagesPerBatch', e, 1, 50, '一批最多写的页面数')" />
     </SetRow>
 
     <template v-for="s in SCOUTS" :key="s.kind">

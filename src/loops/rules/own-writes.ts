@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { one, run } from "../../core/db.ts";
+import { one, run, withinTx } from "../../core/db.ts";
 import { json } from "../../core/util.ts";
 import type { RuleEvent } from "./types.ts";
 
@@ -28,12 +28,14 @@ export function recordIdsIn(...texts: string[]) {
 
 /** lark_write succeeded in a rule's run: remember what it wrote, for the window. */
 export function noteRuleWrite(app: App, tokens: string[], w: Omit<OwnWrite, "at">, at = Date.now()) {
-  for (const token of new Set(tokens.filter(Boolean))) {
-    const kept = writesTo(app, token, at).filter((x) => !(x.ruleId === w.ruleId && x.runId === w.runId));
-    const mine = writesTo(app, token, at).find((x) => x.ruleId === w.ruleId && x.runId === w.runId);
-    const merged: OwnWrite = { ...w, at, records: [...new Set([...(mine?.records ?? []), ...w.records])] };
-    run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", keyOf(token), JSON.stringify([...kept, merged].slice(-20)));
-  }
+  withinTx(app.db, () => {
+    for (const token of new Set(tokens.filter(Boolean))) {
+      const kept = writesTo(app, token, at).filter((x) => !(x.ruleId === w.ruleId && x.runId === w.runId));
+      const mine = writesTo(app, token, at).find((x) => x.ruleId === w.ruleId && x.runId === w.runId);
+      const merged: OwnWrite = { ...w, at, records: [...new Set([...(mine?.records ?? []), ...w.records])] };
+      run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", keyOf(token), JSON.stringify([...kept, merged].slice(-20)));
+    }
+  });
 }
 
 function writesTo(app: App, token: string, at = Date.now()): OwnWrite[] {

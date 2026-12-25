@@ -327,11 +327,13 @@ export function learnedExamples(app: App, plugin: string | null): { examples: Le
 
 /** The owner deletes one: kept as a tombstone so the same evidence does not teach it again. */
 export function deleteExample(app: App, id: string) {
-  const e = one<Example>(app.db, "select * from learned_command_troubles where id=?", id);
-  if (!e || e.disabled) throw new HttpError(404, "没有这个例子");
-  disableExample(app, id, "本人删除");
-  run(app.db, "delete from command_trouble_reports where plugin=? and program=? and kind=? and pattern=?", e.plugin, e.program, e.kind, e.pattern);
-  return { ok: true };
+  return withinTx(app.db, () => {
+    const e = one<Example>(app.db, "select * from learned_command_troubles where id=?", id);
+    if (!e || e.disabled) throw new HttpError(404, "没有这个例子");
+    disableExample(app, id, "本人删除");
+    run(app.db, "delete from command_trouble_reports where plugin=? and program=? and kind=? and pattern=?", e.plugin, e.program, e.kind, e.pattern);
+    return { ok: true };
+  });
 }
 
 /** Retire old plugin-change questions on startup, keeping proposals and examples for history. */

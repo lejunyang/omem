@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { defineMetric, getMetric } from "./metrics.ts";
 
 /**
@@ -103,17 +103,18 @@ function takeDay(app: App, def: Def, day: string, tz: string, at: string) {
 export function refreshTokenDays(app: App, created: Set<string>) {
   const tz = app.config.timezone || "Asia/Shanghai";
   const at = new Date().toISOString();
-  for (const day of new Set([...created].map(t => localDay(tz, new Date(t))))) {
+  // A day at a time: counting them all would hold the write lock over every day.
+  for (const day of new Set([...created].map(t => localDay(tz, new Date(t))))) withinTx(app.db, () => {
     const before = one<{ n: number }>(app.db, "select sum(value) n from metric_points where metric_id='omem.token_runs' and at=?", day);
-    if (!before?.n) continue;
+    if (!before?.n) return;
     const from = dayStart(tz, day);
     const current = one<{ n: number }>(app.db, "select count(*) n from runs where created_at>=? and created_at<? and (ai is not null or profile_id is not null)", from.toISOString(), new Date(+from + 86400_000).toISOString());
-    if (!current || current.n < before.n) continue;
+    if (!current || current.n < before.n) return;
     for (const def of DEFS.filter(d => d.id.startsWith("omem.token"))) {
       run(app.db, "delete from metric_points where metric_id=? and at=?", def.id, day);
       takeDay(app, def, day, tz, at);
     }
-  }
+  });
 }
 
 /** Take the days not yet taken, up to yesterday (at most `maxDays` back). Returns the days taken. */

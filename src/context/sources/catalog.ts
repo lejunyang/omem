@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all } from "../../core/db.ts";
+import { all, one } from "../../core/db.ts";
 import { syncSpan } from "../../kernel/base/diagnostics/loop-monitor.ts";
 import { effectiveLevel, LEVELS, NOTE_ACTIVE_SQL, nodeLevels, scheduleNodeLevels, scheduleNodeLevelsLater, sourceRow, type Level } from "./intake/attention.ts";
 import { type NodeKind, type CatalogNode, type CatalogRow, type Catalog, ROOT, type WikiRow, type WikiData, ROW_SQL, toRow, isWikiUri, nodeOrder, type Chat, type Ctx, addToChat, tokensOf, placeRow, chatsOf } from "./catalog/placement.ts";
@@ -10,8 +10,11 @@ export { sourcesUnder, chainOf, nodePath } from "./catalog/patch.ts";
 
 const caches = new WeakMap<App, Map<string, Catalog>>();
 const listening = new WeakSet<App>();
-/** A cached tree is built again from the database at least this often (changes nobody announced). */
-const CATALOG_TTL_MS = 10 * 60_000;
+/**
+ * Changes nobody announced: a cached tree is compared with its space this often (how many sources, the latest
+ * change), and built again whatever that says after an hour. Built every ten minutes, most trees came out the same.
+ */
+const CATALOG_CHECK_MS = 10 * 60_000, CATALOG_TTL_MS = 60 * 60_000;
 
 // ---- counts for diag ----------------------------------------------------------------------------
 
@@ -26,9 +29,12 @@ const stats = {
   /** What dropped whole trees (`cleared`), and the last few drops with the space they hit ("*": all). */
   clearedBy: {} as Record<string, number>,
   recentClears: [] as { at: string; why: string; space: string }[],
-  /** Why a tree was built whole: none cached, or the cached one was too old. */
+  /** Cached trees compared with the database and kept. */
+  checked: 0,
+  /** Why a tree was built whole: none cached, the cached one was too old, or its space had changed. */
   buildsBy: {} as Record<string, number>,
-  wikiReads: 0,
+  /** The whole `wiki_nodes` table read, and only the nodes written since. */
+  wikiReads: 0, wikiPatched: 0,
 };
 /** For diag (core/peer-exec.ts): how often trees were built whole and how often a change was patched in. */
 export function catalogStats() {
@@ -54,10 +60,26 @@ export function wikiNodesChanged(app: App) {
 
 function wikiData(app: App): WikiData {
   const hit = wikiCaches.get(app);
-  if (hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit;
+  if (hit && Date.now() - hit.at < CATALOG_CHECK_MS) return hit;
   stats.wikiReads++;
   // Both tree builders visit uncaptured siblings in insertion order, including after a title update.
-  const wiki = new Map(all<WikiRow>(app.db, "select token, wiki_space_id, parent_token, title, obj_type, node_type, has_child, error from wiki_nodes order by rowid").map((r) => [r.token, r]));
+  return keepWiki(app, new Map(all<WikiRow>(app.db, `${WIKI_ROW} order by rowid`).map((r) => [r.token, r])), Date.now());
+}
+
+const WIKI_ROW = "select token, wiki_space_id, parent_token, title, obj_type, node_type, has_child, error from wiki_nodes";
+
+/** These nodes were written: only they are read again (the whole table takes a fifth of a second, and a crawl writes some every second). */
+function wikiNodesWritten(app: App, tokens: string[]) {
+  const hit = wikiCaches.get(app);
+  if (!hit) return;
+  // One already there keeps its place in the map, a new one goes last: the order of the table.
+  const rows = tokens.length ? all<WikiRow>(app.db, `${WIKI_ROW} where token in (select value from json_each(?)) order by rowid`, JSON.stringify([...new Set(tokens)])) : [];
+  for (const r of rows) hit.wiki.set(r.token, r);
+  stats.wikiPatched++;
+  keepWiki(app, hit.wiki, hit.at);
+}
+
+function keepWiki(app: App, wiki: Map<string, WikiRow>, at: number): WikiData {
   const wikiNames = new Map(all<{ id: string; name: string }>(app.db, "select id, name from wiki_spaces").map((r) => [r.id, r.name]));
   // A knowledge base the owner is not a member of: Feishu gives neither its name nor the folders above
   // the shared pages (131006). It is titled by the top-most page known in it until the owner names it.
@@ -69,7 +91,7 @@ function wikiData(app: App): WikiData {
     const best = topPage.get(n.wiki_space_id);
     if (!best || depth < best.depth || (depth === best.depth && n.title < best.title)) topPage.set(n.wiki_space_id, { title: n.title, depth });
   }
-  const data = { wiki, wikiNames, topPage, at: Date.now() };
+  const data = { wiki, wikiNames, topPage, at };
   wikiCaches.set(app, data);
   return data;
 }
@@ -171,7 +193,7 @@ export type WikiTouched = { tokens: string[]; near: string[]; spaces: string[]; 
  * are passed over, and spaces with no tree at hand later (`scheduleNodeLevelsLater`).
  */
 export function catalogWikiChanged(app: App, touched: WikiTouched, opts: { moved?: boolean; added?: boolean; leaves?: boolean; what?: string } = {}) {
-  wikiNodesChanged(app);
+  wikiNodesWritten(app, touched.tokens);
   const keys = new Set([...touched.tokens, ...touched.near].map((t) => `wn:${t}`));
   for (const ws of touched.spaces) keys.add(`wiki:${ws}`);
   const kept = new Set<string>();
@@ -225,13 +247,29 @@ export function catalog(app: App, spaceId: string): Catalog {
   let cache = caches.get(app);
   if (!cache) caches.set(app, (cache = new Map()));
   watchCatalog(app);
-  const hit = cache.get(spaceId);
-  if (hit && Date.now() - hit.builtAt < CATALOG_TTL_MS) return hit;
-  const by = hit ? "缓存过期" : "没有缓存";
+  const hit = cache.get(spaceId), at = Date.now();
+  const young = !!hit && at - hit.builtAt < CATALOG_TTL_MS;
+  if (young && (at - hit.checkedAt < CATALOG_CHECK_MS || sameSources(app, hit))) return hit;
+  const by = !hit ? "没有缓存" : young ? "和材料对不上" : "缓存过期";
   stats.buildsBy[by] = (stats.buildsBy[by] ?? 0) + 1;
   const built = buildCatalog(app, spaceId);
   cache.set(spaceId, built);
   return built;
+}
+
+/**
+ * The tree holds as many sources as its space, up to the same latest change. Two subqueries on purpose: asked for in
+ * one, SQLite takes the index without `updated_at` and reads every source's row (17 s for 45,000, against 25 ms).
+ */
+function sameSources(app: App, cat: Catalog) {
+  const now = one<{ n: number; last: string | null }>(app.db, `select (select count(*) from sources where space_id = ? and deleted_at is null) n,
+    (select updated_at from sources where space_id = ? and deleted_at is null order by updated_at desc limit 1) last`, cat.spaceId, cat.spaceId)!;
+  let last: string | null = null;
+  for (const r of cat.rows.values()) if (last === null || r.updated_at > last) last = r.updated_at;
+  if (now.n !== cat.rows.size || now.last !== last) return false;
+  cat.checkedAt = Date.now();
+  stats.checked++;
+  return true;
 }
 
 export function buildCatalog(app: App, spaceId: string): Catalog {
@@ -253,7 +291,7 @@ function build(app: App, spaceId: string): Catalog {
     .sort((a, b) => (a.wiki !== b.wiki ? (a.wiki ? -1 : 1) : a.r.uri < b.r.uri ? -1 : a.r.uri > b.r.uri ? 1 : a.r.id < b.r.id ? -1 : a.r.id > b.r.id ? 1 : 0))
     .map((x) => x.r);
   let w: WikiData | undefined;
-  const cat: Catalog = { spaceId, nodes: new Map(), children: new Map(), nodeOf: new Map(), rows: new Map(rows.map((r) => [r.id, r])), builtAt: Date.now() };
+  const cat: Catalog = { spaceId, nodes: new Map(), children: new Map(), nodeOf: new Map(), rows: new Map(rows.map((r) => [r.id, r])), builtAt: Date.now(), checkedAt: Date.now() };
   const add = (n: Omit<CatalogNode, "sort"> & { sort?: string }) => {
     const have = cat.nodes.get(n.key);
     if (have) {
