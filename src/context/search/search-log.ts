@@ -80,6 +80,12 @@ export function unopenedWikiPages(app: App, at = Date.now(), search?: { hits: Hi
   return pages;
 }
 
+/** The search going on is for a run that answers no one (writing a page, reading in): nobody waits for it. */
+export function searchAside(app: App): boolean {
+  const runId = searchRun.getStore();
+  return !!runId && !turns.get(app)?.get(runId)?.answers;
+}
+
 type SearchObserver = { search(query: string): void; open(refs: string[]): void; cite(refs: string[]): void };
 const observers = new WeakMap<App, Map<string, SearchObserver>>();
 /** Only paired turns subscribe; disabled pairing adds no queries or retained records. */

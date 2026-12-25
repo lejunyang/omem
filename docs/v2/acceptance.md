@@ -6823,6 +6823,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | cr-20 | 对话里搜几次再回答，回答引用其中一份；过后查 `search_candidates` | 每次检索和开场线索各一行：前 40 个候选的编号、行号、各路名次和分数，给出了前几条；引用的那份标 2，只打开的标 1；没有正文也没有搜的词；访客和整理角色的不记 | 测试覆盖（`test/context/search/search-uses.test.ts`、`opening.test.ts`） |
 | cr-21 | 攒两三周后跑 `node scripts/learn-ranking.ts <omem.db> --kind search` | 前四分之三的轮次学权重，后四分之一比较，给出差多少和 95% 的范围；次数不够时直说 | 测试覆盖（`test/context/search/uses/learn-ranking.test.ts`），真实数据等上线后看 |
 | cr-22 | 同一条规则第二次触发，第一次打开过一个代码文件；同一个群里两个相近的问题，前一个打开过代码 | 规则第二次的开头列出那个文件，只写路径；群里的不列代码 | 测试覆盖（`test/context/search/opening.test.ts`） |
+| cr-23 | 重排开着、正批量写页面时，在对话里问一个要查资料的问题；再看 设置 → 检索与记忆 里重排那一行 | 检索几秒内回来，不会等满 10 秒；那一行写“N 次忙不过来、少排了几条”，超时次数基本不涨 | 测试覆盖（`test/context/search/read-pool.test.ts`、`rerank.test.ts`）；线上待看 |
 
 ## 成员自己的规则（2026-12-25，docs/v2/loops/own-rules.md）
 

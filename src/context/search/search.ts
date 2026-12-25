@@ -18,7 +18,7 @@ import { searchRows } from "./read-process.ts";
 import { traceSearch } from "./trace.ts";
 import { withoutPrivate } from "../../kernel/identity/visibility/private.ts";
 import { type Candidate } from "./candidates.ts";
-import { recordCandidates, searchResultRef, unopenedWikiPages } from "./search-log.ts";
+import { recordCandidates, searchAside, searchResultRef, unopenedWikiPages } from "./search-log.ts";
 import { entryScope, projectEntryHits } from "./entry-hits.ts";
 import { andNot, searchOff, sourceColumns, type SearchOff } from "./context-off.ts";
 import { closedClassOf } from "../../kernel/modules/context-classes.ts";
@@ -609,7 +609,7 @@ async function searchInner(app: App, query: string, input: SearchOptions, chosen
 /**
  * Reorder the first `rerank.top` hits by the reranker's relevance (in place). A chunk is read
  * whole, as the agent would read it; other hits by title and snippet. Without scores (off,
- * timed out, failed) the fused order stays.
+ * timed out, failed) the fused order stays; with too much waiting only the first of them are scored, and go before the rest.
  */
 async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOptions, unopened: ReadonlyMap<string, number>) {
   const head = hits.slice(0, app.config.rerank.top);
@@ -624,8 +624,9 @@ async function rerankHits(app: App, query: string, hits: Hit[], opts: SearchOpti
     type: h.type, id: h.id, spaceId: h.spaceId, sourceId: h.sourceId, sourceKind: h.sourceKind,
     text: `${h.path || h.title}\n${h.access === "check" || !h.said ? "" : `${h.said}\n`}${(h.type === "chunk" && h.access !== "check" && chunks.get(h.id)) || h.snippet}`.slice(0, 4000),
   }));
-  const { scores, provider } = await rerankScores(app, query, candidates, opts);
+  const { scores, provider } = await rerankScores(app, query, candidates, { ...opts, aside: searchAside(app) });
   if (!scores) return;
+  head.length = scores.length;
   head.forEach((h, i) => (h.rerank = provider === "local" ? Math.round(scores[i] * 1000) / 1000 : scores[i]));
   // Preserve the provider's raw relevance. External rerankers can also return negative scores.
   const relevance = (h: Hit) => {
