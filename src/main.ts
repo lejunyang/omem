@@ -282,6 +282,7 @@ export async function boot(home?: string, opts: BootOptions = {}) {
       void import("./kernel/agent/prompt/prompt-log.ts").then((m) => m.prunePromptLog(app)).catch((e) => console.warn("[omem] 清理提示词原文失败：", (e as Error).message));
       void import("./context/search/search-log.ts").then((m) => m.pruneSearchLog(app)).catch((e) => console.warn("[omem] 清理检索记录失败：", (e as Error).message));
       void import("./context/search/uses/uses.ts").then((m) => m.pruneUses(app)).catch((e) => console.warn("[omem] 清理以往用过的记录失败：", (e as Error).message));
+      void import("./context/search/candidates.ts").then((m) => m.pruneCandidates(app)).catch((e) => console.warn("[omem] 清理检索候选失败：", (e as Error).message));
       void import("./kernel/base/diagnostics/injection-uses.ts").then((m) => m.pruneInjectionUses(app)).catch((e) => console.warn("[omem] 合并自动带上的内容的使用记录失败：", (e as Error).message));
       void import("./loops/supervise/script-checks.ts").then((m) => m.pruneScriptChecks(app)).catch((e) => console.warn("[omem] 清理脚本检查记录失败：", (e as Error).message));
       void import("./context/search/search-archive.ts").then((m) => m.pruneSearchArchive(app)).catch((e) => console.warn("[omem] 清理归档的检索记录失败：", (e as Error).message));

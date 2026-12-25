@@ -78,21 +78,27 @@ export function formatLessons(told: LessonSet, canRecall: boolean): string {
 /** Preferences a conversation carries whatever it turns out to be about. */
 const STANDING_PREFS = 60;
 /**
- * A profile's own experience is told whole while there is this little of it. Past that a run gets
- * this many: the closest to its task, or for a conversation, having no task yet, the newest. One
- * number for both, so a profile that learns a thirteenth thing is not told fewer than before. The
- * rest it looks up by folder, or passive recall brings it when a message or task is close to it.
+ * How much of a profile's own experience a run is told: the closest to its task, or for a conversation,
+ * having no task yet, the newest. The rest it looks up by folder, or passive recall brings it when a
+ * message or task is close to it.
  */
-const OWN_WHOLE = 12;
+const OWN_TOLD = 12;
 const OWN_PREFS = 16;
 /**
- * Shared preferences and experience a task run is told: the closest to the task, at most this many,
- * and only those at or above `memory.lessonFloor` (a summary of a chat is not told how the owner
- * wants refunds calculated because that happened to be the least distant of what there is).
+ * Shared preferences and experience a task run is told: the closest to the task, at most this many.
+ * Like its own experience, only those at or above `memory.lessonFloor` (a summary of a chat is not told how
+ * the owner wants refunds calculated because that happened to be the least distant of what there is). On 40 real
+ * tasks the ones below it were a quarter of what was told and 2 of the 61 that would have changed a step; telling
+ * only the closest three or four would have lost half of those (docs/v2/context/recall.md).
  */
 const TASK_LESSONS = 8;
 /** A task can be a whole diff; what it is about is at its start. */
 export const ABOUT_CHARS = 2000;
+/**
+ * A task this short reads like a question, and a memory whose question (search/asks) is close to it is let in by that.
+ * Against a longer task a question only orders: of 83 memories let in that way on real tasks, one was of any use.
+ */
+const ASKED_CHARS = 200;
 
 function lessonSet(app: App, rows: Lesson[], own: readonly string[], left: number, canRecall: boolean, userId: string, view?: RunView): LessonSet {
   const folders: string[] = [];
@@ -116,7 +122,7 @@ export function standingLessons(app: App, spaceId: string, userId: string, own: 
   const rows = lessonRows(app, spaceId, userId, own);
   const prefs = rows.filter((r) => r.kind === "preference").slice(0, STANDING_PREFS);
   const exp = rows.filter((r) => r.kind === "experience" && r.agent);
-  const shown = own.flatMap((n) => exp.filter((r) => r.agent === n).slice(0, OWN_WHOLE));
+  const shown = own.flatMap((n) => exp.filter((r) => r.agent === n).slice(0, OWN_TOLD));
   return lessonSet(app, [...prefs, ...shown], own, exp.length - shown.length, canRecall, userId);
 }
 
@@ -124,19 +130,19 @@ export function standingLessons(app: App, spaceId: string, userId: string, own: 
 const IDLE_WAIT_MS = 10_000;
 
 /**
- * For a task: the profile's or role's own preferences, its own experience (whole while small, else
- * the closest to the task), and of the shared lessons only the closest to the task (cosine on memory
- * vectors; the newest without vectors). A coder is not told how the owner swipes back on a phone, and
- * an investigator with hundreds of cases is told the ones like this one, not the last ones it wrote.
+ * For a task: the profile's or role's own preferences, and of its own experience and the shared lessons
+ * the closest to the task (cosine on memory vectors; the newest without vectors). A coder is not told
+ * how the owner swipes back on a phone, and an investigator with hundreds of cases is told the ones
+ * like this one, not the last ones it wrote.
  * A session of several review checks is told as much of each one's own as that check would be alone.
  */
-async function taskLessons(app: App, spaceId: string, userId: string, own: readonly string[], about: string, canRecall: boolean, view?: RunView): Promise<LessonSet> {
+async function taskLessons(app: App, spaceId: string, userId: string, own: readonly string[], description: string, task: string, canRecall: boolean, view?: RunView): Promise<LessonSet> {
   const rows = lessonRows(app, spaceId, userId, own, true, view);
   const mine = rows.filter((r) => r.agent);
   const exp = mine.filter((r) => r.kind === "experience");
   const shared = rows.filter((r) => !r.agent);
   const expOf = (name: string) => exp.filter((r) => r.agent === name);
-  const q = shared.length || own.some((n) => expOf(n).length > OWN_WHOLE) ? await embedQuery(app, about.slice(0, ABOUT_CHARS), "query", [spaceId]).catch(() => null) : null;
+  const q = shared.length || exp.length ? await embedQuery(app, `${description}\n${task}`.slice(0, ABOUT_CHARS), "query", [spaceId]).catch(() => null) : null;
   // The questions' vectors are read in the search process, behind whatever its lane is doing: after a
   // restart that is loading every vector, for minutes on a large library. No answer in time (or the
   // process gone) leaves the memories' own vectors to decide, as before there were question vectors;
@@ -153,21 +159,20 @@ async function taskLessons(app: App, spaceId: string, userId: string, own: reado
     return [];
   })).map(r => r.id));
   const eligible = (r: Lesson) => !idle.has(r.id);
-  /** `whole`: a list this short is told whole (a profile's own experience while it is small). */
-  const closest = (list: Lesson[], n: number, whole: number) => {
-    if (list.length <= whole || !q) return list.filter(eligible).slice(0, n);
+  /** `near` is what lets one in: what it says, or against a short task (or without a vector of its own yet) a question it answers. */
+  const closest = (list: Lesson[], n: number) => {
+    if (!q) return list.filter(eligible).slice(0, n);
     const scored = list.flatMap((r) => {
-      const s = Math.max(memoryScore(r.embedding, q), questionScores.get(r.id) ?? -Infinity);
-      if (s === -Infinity) return [];
-      return [{ r, s }];
+      const said = memoryScore(r.embedding, q), question = questionScores.get(r.id) ?? -Infinity, s = Math.max(said, question);
+      return s === -Infinity ? [] : [{ r, s, near: said === -Infinity || task.length <= ASKED_CHARS ? s : said }];
     });
     // No vectors yet (just written, or the model changed): the newest, as without a model.
     if (!scored.length) return list.filter(eligible).slice(0, n);
-    return scored.filter((x) => x.s >= floor && eligible(x.r)).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.r);
+    return scored.filter((x) => x.near >= floor && eligible(x.r)).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.r);
   };
-  const told = own.flatMap((n) => closest(expOf(n), OWN_WHOLE, OWN_WHOLE));
+  const told = own.flatMap((n) => closest(expOf(n), OWN_TOLD));
   const prefs = own.flatMap((n) => mine.filter((r) => r.agent === n && r.kind === "preference" && eligible(r)).slice(0, OWN_PREFS));
-  return lessonSet(app, [...prefs, ...told, ...closest(shared, TASK_LESSONS, 0)], own, exp.length - told.length, canRecall, userId, view);
+  return lessonSet(app, [...prefs, ...told, ...closest(shared, TASK_LESSONS)], own, exp.length - told.length, canRecall, userId, view);
 }
 
 type LessonInput = { role: RoleName; spec?: AgentSpec; checks?: readonly string[]; spaceId: string; userId: string; task: string; replay?: ReplayArm };
@@ -177,8 +182,8 @@ export async function lessonsOfTask(app: App, input: LessonInput): Promise<Lesso
   if (input.role === "guest") return { text: "", ids: [] };
   const own = ownNames(input);
   const tools = input.spec ? (input.spec.tools.length ? expandTools(input.spec.tools) : DEFAULT_SPEC_TOOLS) : own.flatMap((n) => loadRole(n, app).tools);
-  return taskLessons(app, input.spec?.space && !input.spaceId ? input.spec.space : input.spaceId, input.userId, own, `${input.spec?.description ?? loadRole(input.role, app).description}
-${input.task}`, tools.includes("recall"), input.replay?.view);
+  return taskLessons(app, input.spec?.space && !input.spaceId ? input.spec.space : input.spaceId, input.userId, own,
+    input.spec?.description ?? loadRole(input.role, app).description, input.task, tools.includes("recall"), input.replay?.view);
 }
 
 /** The ids of the lessons a task run is told (a replay records what the original run had in view). */

@@ -348,7 +348,8 @@ export async function startSandbox(
         // The process checks the arguments against its own schema; this one lets them through.
         schema: z.object({}).passthrough(),
         jsonSchema: t.jsonSchema,
-        write: t.write,
+        // Not marked is not a word that it only reads: its author may have left it out.
+        write: t.write || undefined,
         writes: pluginWrites(plugin.id, t, t.jsonSchema.properties ?? {}),
         available: t.whenConnected ? opts.connected : undefined,
         // After act_as in a rule run, the plugin sees the member it works for (acting.ts).

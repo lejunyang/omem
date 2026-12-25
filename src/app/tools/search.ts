@@ -7,7 +7,7 @@ import { embeddingSpaces } from "../../context/search/vectors/embeddings.ts";
 import { backgroundRows, readWatchOrigins, readProcess } from "../../context/search/read-process.ts";
 import { hitFilter, visibleHits, requireReadable, readableSourceIds, hiddenSourceIds } from "../../kernel/identity/visibility.ts";
 import { hiddenPrivate, privateFilter } from "../../kernel/identity/visibility/private.ts";
-import { OWNER } from "../../core/users.ts";
+import { OWNER, scopeFor } from "../../core/users.ts";
 import {
   cached, filterHits, visibleMemories, sourceRows, sourceHidden, TIME_CUT_KINDS, visibleLines, memoryWhere,
   asOfContent,
@@ -86,6 +86,7 @@ async function viewSearch(ctx: ToolContext, query: string, opts: Omit<SearchOpti
 export function registerSourceSearchTools() {
   def({
     name: "search",
+    write: false,
     description:
       "在知识库中检索：材料片段（文档/代码/聊天）、Wiki 页面、记忆、需求点。返回线索而非结论；需要细节时用 read_source / read_page / req_read 补读。查代码名称时直接用标识符。",
     schema: z.object({
@@ -188,6 +189,7 @@ export function registerSourceSearchTools() {
 
   def({
     name: "read_source",
+    write: false,
     description: "读取一个来源的内容：材料 id/路径（search 给的分享条目 id 也行，行号是原件的；可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。材料里标着“材料已改 / 材料已删”的引用，带 as_cited 读引用时的内容。",
     schema: z.object({
       source: z.string({ error: "source 必填，填 search 返回的材料 id 或 msg:<消息 id>" }),
@@ -197,6 +199,8 @@ export function registerSourceSearchTools() {
       as_cited: z.string().max(300).optional().describe("读某份材料引用这个材料时的内容（材料后来改了或删了也能读）：填材料，如 finding:<…>、design:<方案id>@<版本>、sf:<id>、page:<空间>/<路径>、mem:<id>、msg:<回答id>、item-event:<…>；from/to 填引用写的行"),
     }),
     handler: async (ctx, a) => {
+      // An id says itself where it is.
+      if (a.space === "*") a = { ...a, space: undefined };
       if (a.as_cited) return asCitedText(ctx, a.as_cited, a.source, a.from, a.to);
       const messageId = /^msg:(om_[\w-]+)$/.exec(a.source)?.[1];
       if (/^om_[\w-]+$/.test(a.source)) throw new HttpError(400, "这是飞书消息 id；source 填 msg:<消息 id> 读取采集到的原文。");
@@ -302,6 +306,7 @@ export function registerSourceSearchTools() {
 export function registerSourceScanTools() {
   def({
     name: "scan",
+    write: false,
     description:
       "穷举扫描：在空间内所有材料全文与有效记忆里找出包含任一关键词的每一行（不是排序后的前几条）。用于“一共几次 / 列出所有 / 总共花了多少”这类需要汇总多处材料的问题：给多个同义词、单复数、中英文写法。",
     schema: z.object({
@@ -401,10 +406,11 @@ export function registerSourceScanTools() {
 
   def({
     name: "list_sources",
+    write: false,
     description:
       "按目录浏览某空间的材料（不是全文检索）。不给 under 时列出顶层目录（知识库、飞书云文档、各类会话、网站、会议……）；under 给节点 key 列它下面 depth 层（默认 1），每行带节点 key、数量和关注程度。query/kind/level 筛选（level：focus 重点关注 / normal 一般 / reference 仅检索 / ignore 忽略）；给了 query 但没给 under 时按标题/路径平铺列出材料。",
     schema: z.object({
-      space: z.string().optional(),
+      space: z.string().optional().describe("带 query、recent_days 或 label 时可填 * 在能读的所有空间里找"),
       recent_days: z.number().int().min(1).max(30).optional().describe("列出最近几天新增或更新的材料，最新在前，可配 kind 或 query"),
       under: z.string().optional().describe("目录节点 key，如 wiki:<知识库id>、wn:<节点>、chat:group、chat:<会话id>、lark-drive、site:<域名>、dir:<路径>"),
       depth: z.number().int().min(1).max(4).optional(),
@@ -415,13 +421,15 @@ export function registerSourceScanTools() {
       limit: z.number().int().optional(),
     }),
     handler: (ctx, a) => {
-      const sp = space(ctx, a.space);
+      const everywhere = a.space === "*", listed = a.query || a.recent_days || a.label;
+      if (everywhere && (a.under !== undefined || !listed)) throw new HttpError(400, "目录按空间看：space 填一个空间（用 list_spaces 查看），或带上 query 在能读的所有空间里找");
+      const sp = everywhere ? undefined : space(ctx, a.space);
       if (a.recent_days && a.under !== undefined) throw new HttpError(400, "recent_days 按整个空间列出，请去掉 under");
-      if (a.under !== undefined || (!a.query && !a.recent_days && !a.label)) return catalogListing(ctx, sp, a.under ?? "", a.depth ?? 1, { hiddenSources: hiddenSourceIds(ctx.app, ctx.userId, sp), kind: a.kind, level: a.level, q: a.query }, a.limit ?? 200);
-      const r = listSources(ctx.app, { userId: ctx.userId, spaceId: sp, q: a.query, kind: a.kind, level: a.level, label: a.label, updatedSince: a.recent_days ? new Date(Date.now() - a.recent_days * 86400000).toISOString() : undefined, limit: Math.max(1, a.limit ?? 200) });
+      if (sp && (a.under !== undefined || !listed)) return catalogListing(ctx, sp, a.under ?? "", a.depth ?? 1, { hiddenSources: hiddenSourceIds(ctx.app, ctx.userId, sp), kind: a.kind, level: a.level, q: a.query }, a.limit ?? 200);
+      const r = listSources(ctx.app, { userId: ctx.userId, spaceId: sp, spaceIds: sp ? undefined : scopeFor(ctx.app, ctx.userId, ctx.spaces), q: a.query, kind: a.kind, level: a.level, label: a.label, updatedSince: a.recent_days ? new Date(Date.now() - a.recent_days * 86400000).toISOString() : undefined, limit: Math.max(1, a.limit ?? 200) });
       // A replay arm does not see what was captured after the question or levels it was told to leave out.
       if (ctx.view) r.sources = r.sources.filter((s) => !sourceHidden(ctx.view, { captured_at: s.capturedAt, level: s.level?.level ?? null }));
-      return `共 ${r.total} 个材料${r.total > r.sources.length ? `，显示前 ${r.sources.length} 个` : ""}\n` + r.sources.map((s) => `- ${s.id} ${s.uri}${a.recent_days ? `「${s.title}」 ${s.updatedAt.slice(0, 10)}` : ""} (${s.kind}, ${s.lines} 行${s.attention ? `，${LEVEL_LABELS[s.attention as Level]}` : ""})`).join("\n");
+      return `共 ${r.total} 个材料${r.total > r.sources.length ? `，显示前 ${r.sources.length} 个` : ""}\n` + r.sources.map((s) => `- ${s.id} ${sp ? "" : `${s.spaceId}：`}${s.uri}${a.recent_days ? `「${s.title}」 ${s.updatedAt.slice(0, 10)}` : ""} (${s.kind}, ${s.lines} 行${s.attention ? `，${LEVEL_LABELS[s.attention as Level]}` : ""})`).join("\n");
     },
   });
 }
@@ -429,6 +437,7 @@ export function registerSourceScanTools() {
 export function registerRecallTool() {
   moduleDef("memory")({
     name: "recall",
+    write: false,
     description: "查记忆（事实、约定、偏好、经验、人物、决定）。默认只返回当前有效的；include_history=true 时也返回被更正/撤回的旧版本，用于回答“之前怎么约定的”“什么时候改的”。",
     schema: z.object({
       query: z.string().optional(),

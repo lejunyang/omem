@@ -3,8 +3,10 @@ import type { z } from "zod";
 /**
  * What an agent gets back when a tool's arguments are wrong. A misspelt name (`from_line` for `from`,
  * `conversation_id` for `conversation`) used to be dropped without a word: the call then read a whole
- * file, or failed on the missing name with zod's English. Names a tool does not know are told, with the
- * one it probably meant; zod's default messages are said in Chinese with the limit that was crossed.
+ * file, or failed on the missing name with zod's English. A name that can only mean one the tool has is
+ * taken as that one and the call goes on (`renamed`): sending it back cost a turn for nothing, about a
+ * hundred times a day. The others are told, with the one they probably meant; zod's default messages are
+ * said in Chinese with the limit that was crossed.
  */
 
 type Shape = Record<string, unknown>;
@@ -33,13 +35,14 @@ function distance(a: string, b: string) {
   return d[b.length];
 }
 
-/** The known name an unknown one most likely meant, if any. */
-export function meant(unknown: string, names: string[]): string | null {
+type Guess = { name: string; /** The same word (`item` for `item_id`), not just a near spelling. */ same: boolean };
+
+function guess(unknown: string, names: string[]): Guess | null {
   const u = norm(unknown);
   // A bare `id` is the one `…_id` the tool has.
   if (!u) {
     const ids = names.filter((n) => /_id$/.test(n));
-    return ids.length === 1 ? ids[0] : null;
+    return ids.length === 1 ? { name: ids[0], same: true } : null;
   }
   const scored = names.map((n) => {
     const k = norm(n);
@@ -48,28 +51,78 @@ export function meant(unknown: string, names: string[]): string | null {
     const score = k === u ? 0 : k.length >= 3 && u.length >= 3 && (k.includes(u) || u.includes(k)) ? 1 : shorter >= 4 && distance(k, u) <= (shorter >= 7 ? 2 : 1) ? 2 : 9;
     return { n, score };
   }).filter((x) => x.score < 9).sort((a, b) => a.score - b.score);
-  return scored.length && (scored.length === 1 || scored[0].score < scored[1].score) ? scored[0].n : null;
+  return scored.length && (scored.length === 1 || scored[0].score < scored[1].score) ? { name: scored[0].n, same: scored[0].score === 0 } : null;
 }
+
+/** The known name an unknown one most likely meant, if any. */
+export const meant = (unknown: string, names: string[]): string | null => guess(unknown, names)?.name ?? null;
 
 export type ArgCheck = { unknown: string[]; guesses: Record<string, string>; names: string[] };
 
-export function checkArgNames(schema: z.ZodType, args: unknown): ArgCheck | null {
-  const names = argNames(schema);
-  if (!names || !args || typeof args !== "object" || Array.isArray(args)) return null;
-  const unknown = Object.keys(args).filter((k) => !names.includes(k));
-  if (!unknown.length) return null;
-  const guesses: Record<string, string> = {};
-  for (const k of unknown) {
-    const g = meant(k, names);
-    if (g && !(g in (args as Record<string, unknown>))) guesses[k] = g;
+/** A tool's arguments, with the other names models call one by (Tool.also). */
+export type ArgTool = { schema: z.ZodType; also?: Record<string, string> };
+
+/**
+ * The call's arguments under the tool's own names, with what was renamed. Taken: a name the tool lists,
+ * the same word; a near spelling only when the tool just looks something up (`reads`), where a wrong
+ * guess costs nothing.
+ */
+export function settleArgs(tool: ArgTool, args: unknown, reads = false): { args: unknown; renamed: Record<string, string>; left: ArgCheck | null } {
+  const names = argNames(tool.schema);
+  if (!names || !args || typeof args !== "object" || Array.isArray(args)) return { args, renamed: {}, left: null };
+  const out: Record<string, unknown> = { ...args }, renamed: Record<string, string> = {}, guesses: Record<string, string> = {}, unknown: string[] = [];
+  for (const k of Object.keys(args).filter((k) => !names.includes(k))) {
+    const listed = tool.also?.[k], g = listed ? { name: listed, same: true } : guess(k, names);
+    if (g && !(g.name in out) && (g.same || reads)) {
+      out[g.name] = out[k];
+      delete out[k];
+      renamed[k] = g.name;
+      continue;
+    }
+    unknown.push(k);
+    if (g && !(g.name in out)) guesses[k] = g.name;
   }
-  return { unknown, guesses, names };
+  return { args: out, renamed, left: unknown.length ? { unknown, guesses, names } : null };
 }
+
+/** Said after the result of a call whose names were taken for others, so the next one is written right. */
+export const renamedText = (renamed: Record<string, string>) =>
+  Object.keys(renamed).length ? `（${Object.entries(renamed).map(([k, n]) => `参数 ${k} 按 ${n} 理解了`).join("，")}；下次直接写 ${[...new Set(Object.values(renamed))].join("、")}。）` : "";
 
 /** One line about the names the tool does not know: which, what was meant, and what it takes. */
 export function argNamesText(tool: string, c: ArgCheck) {
   const which = c.unknown.map((k) => (c.guesses[k] ? `${k}（应为 ${c.guesses[k]}）` : k)).join("、");
   return `${tool} 没有参数 ${which}。它的参数：${c.names.join("、") || "无"}`;
+}
+
+/** From this limit on a field takes prose; below it, a label or a name. */
+const PROSE = 200;
+const SLACK = 1.5;
+/** Words: an address, a path or an id has neither a space nor Chinese in it, and one over its limit is a mistake. */
+const WORDS = /[\s\u3000-\u9fff\uff00-\uffef]/;
+
+/**
+ * The arguments by the tool's schema, with prose up to half over its limit taken as it is. An agent writes up to the
+ * limit it is told and cannot count: of the texts sent back for their length most were a tenth over, and each came again
+ * whole. The limit told stays the same, and so do those of short fields and of what is not in words.
+ */
+export function parseArgs<S extends z.ZodType>(schema: S, args: unknown): z.ZodSafeParseResult<z.output<S>> {
+  const parsed = schema.safeParse(args);
+  if (parsed.success) return parsed;
+  const at = (o: unknown, path: PropertyKey[]) => path.reduce<unknown>((x, k) => (x as Record<PropertyKey, unknown> | undefined)?.[k], o);
+  const put = (o: unknown, path: PropertyKey[], text: string) => { (at(o, path.slice(0, -1)) as Record<PropertyKey, unknown>)[path.at(-1)!] = text; };
+  const over = parsed.error.issues.map((i) => {
+    const max = i.code === "too_big" && i.origin === "string" ? Number(i.maximum) : 0, text = at(args, i.path);
+    return i.path.length && max >= PROSE && typeof text === "string" && text.trim().length <= max * SLACK && WORDS.test(text.trim()) ? { path: i.path, max, text: text.trim() } : null;
+  });
+  if (over.some((x) => !x)) return parsed;
+  // Everything else is checked with them cut to size, then they go back in whole.
+  const cut = structuredClone(args);
+  for (const x of over) put(cut, x!.path, x!.text.slice(0, x!.max));
+  const again = schema.safeParse(cut);
+  if (!again.success || over.some((x) => typeof at(again.data, x!.path) !== "string")) return parsed;
+  for (const x of over) put(again.data, x!.path, x!.text);
+  return again;
 }
 
 /** zod's issues in Chinese where zod's own wording was left (a tool's own message stays as written). */

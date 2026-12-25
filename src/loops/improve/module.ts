@@ -35,7 +35,7 @@ export const improveModule: ModuleManifest = {
     { name: "eval-judge", file: new URL("./roles/eval-judge.md", import.meta.url), group: "improve", upkeep: true },
   ],
   toolGroups: [
-    { id: "evals", capability: "owner", label: "评测集：收录原问答和评分要点", doc: "agents", tools: ["collect_eval_case"] },
+    { id: "evals", capability: "owner", label: "评测集：收录原问答和评分要点", doc: "agents", tools: ["collect_eval_case"], names: true },
   ],
   consumers: consumers.filter(c => own.has(c.id)),
   ...data, ...http, ...hooks,

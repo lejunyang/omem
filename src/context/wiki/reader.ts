@@ -29,7 +29,9 @@ export async function prepareWikiReading(ctx: RunContext, requested: string[], s
   const indexes = await refreshCodeIndexes(app, codeSpaces(app, spaceId, before), text => ctx.event("status", { text }), undefined, userId);
   if (wikiWriter(ctx) !== userId) throw new HttpError(403, "写作账号已变化");
   const readSpaces = runReadScope(app, run.id, before);
-  if (run.input.distillEvidence && readSpaces.length !== requested.length)
+  // Only the nominations' own spaces are a must; the others it may read along (distill/tasks.ts pageSpaces) drop out quietly.
+  const evidence = Array.isArray(run.input.evidenceSpaces) ? run.input.evidenceSpaces as string[] : requested;
+  if (run.input.distillEvidence && evidence.some(id => !readSpaces.includes(id)))
     throw new HttpError(403, "提名的原始材料已不可读");
   if (sourceIds?.length && !refsVisible(app, userId, sourceIds.map(id => `src:${id}`), readSpaces))
     throw new HttpError(403, "所选材料已不可读");

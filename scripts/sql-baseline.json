@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 822,
+      "count": 823,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -241,6 +241,7 @@
         "src/context/wiki/distill/proposal-provider.ts": 2,
         "src/context/wiki/http/distill.ts": 1,
         "src/context/wiki/http/pages.ts": 1,
+        "src/context/wiki/pages/near.ts": 1,
         "src/context/wiki/pages/storage.ts": 3,
         "src/context/wiki/questions.ts": 5,
         "src/context/wiki/store.ts": 2,
@@ -771,7 +772,7 @@
       }
     },
     "json_each": {
-      "count": 316,
+      "count": 320,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -812,6 +813,7 @@
         "src/context/search/asks/ask-vectors.ts": 4,
         "src/context/search/asks/asks-backfill.ts": 3,
         "src/context/search/browser/browser-context-query.ts": 2,
+        "src/context/search/candidates.ts": 2,
         "src/context/search/opening/opening.ts": 2,
         "src/context/search/search.ts": 6,
         "src/context/search/sqlite-text-index.ts": 1,
@@ -834,7 +836,7 @@
         "src/context/sources/quality/audit.ts": 1,
         "src/context/sources/quality/levels.ts": 1,
         "src/context/sources/run-context.ts": 6,
-        "src/context/sources/store.ts": 1,
+        "src/context/sources/store.ts": 2,
         "src/context/sources/tools/resolve.ts": 1,
         "src/context/sources/work.ts": 1,
         "src/context/wiki/checks.ts": 1,
@@ -845,6 +847,7 @@
         "src/context/wiki/generate.ts": 1,
         "src/context/wiki/miss-leads.ts": 6,
         "src/context/wiki/miss-scout.ts": 1,
+        "src/context/wiki/pages/near.ts": 1,
         "src/context/wiki/pages/storage.ts": 1,
         "src/context/work/agent-work.ts": 1,
         "src/context/work/work-board.ts": 2,
