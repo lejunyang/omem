@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { asPicture, chartKey, chartSpec } from "../../../../../src/adapters/channels/lark/cards/card-charts.ts";
-import { viewCard } from "../../../../../src/adapters/channels/lark/cards/lark-asks.ts";
-import { cardImages, viewFullyDrawn } from "../../../../../src/adapters/channels/lark/cards/lark-ui.ts";
-import { setLarkBotClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
-import { viewSchema, type ChartComponent } from "../../../../../src/kernel/asks/ui-blocks.ts";
-import * as render from "../../../../../src/kernel/charts/render.ts";
-import { testApp } from "../../../../helpers.ts";
+import { asPicture, chartKey, chartSpec } from "../../../../../../src/adapters/channels/lark/cards/card-charts.ts";
+import { viewCard } from "../../../../../../src/adapters/channels/lark/cards/lark-asks.ts";
+import { cardImages, viewFullyDrawn } from "../../../../../../src/adapters/channels/lark/cards/lark-ui.ts";
+import { setLarkBotClient } from "../../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { viewSchema, type ChartComponent } from "../../../../../../src/kernel/asks/ui-blocks.ts";
+import * as render from "../../../../../../src/kernel/charts/render.ts";
+import { testApp } from "../../../../../helpers.ts";
 
-vi.mock("../../../../../src/kernel/charts/render.ts", async (real) => ({ ...await real<typeof render>(), toPng: vi.fn(async () => Buffer.from("png")) }));
+vi.mock("../../../../../../src/kernel/charts/render.ts", async (real) => ({ ...await real<typeof render>(), toPng: vi.fn(async () => Buffer.from("png")) }));
 const days = Array.from({ length: 14 }, (_, i) => `2026-03-${String(i + 1).padStart(2, "0")}`);
 const chart = (more: object = {}) => viewSchema.parse([{ type: "chart", title: "日访问", kind: "line", unit: "人", labels: days, series: [{ name: "旧页面", values: days.map((_, i) => 900 - i * 50) }, { name: "新页面", values: days.map((_, i) => 100 + i * 45) }], ...more }])[0] as ChartComponent;
 const crowded = () => chart({ marks: [2, 5, 8, 11].map((i) => ({ at: days[i], text: `第 ${i} 天的事` })), phases: [{ from: days[0], to: days[6], text: "灰度" }], partial: "截至 12:00" });
