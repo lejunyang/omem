@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 805,
+      "count": 807,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -144,7 +144,7 @@
         "src/app/http/home.ts": 1,
         "src/app/http/runs.ts": 1,
         "src/app/tools/items.ts": 2,
-        "src/app/tools/search.ts": 2,
+        "src/app/tools/search.ts": 3,
         "src/context/erasure/cited.ts": 8,
         "src/context/erasure/held.ts": 7,
         "src/context/erasure/hide.ts": 3,
@@ -287,7 +287,7 @@
         "src/kernel/identity/audit-view.ts": 1,
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/capture/blocks.ts": 5,
-        "src/kernel/identity/chat-readers.ts": 2,
+        "src/kernel/identity/chat-readers.ts": 3,
         "src/kernel/identity/context-ownership.ts": 2,
         "src/kernel/identity/permissions.ts": 1,
         "src/kernel/identity/shares.ts": 1,
@@ -447,7 +447,7 @@
       }
     },
     "json_extract": {
-      "count": 688,
+      "count": 689,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -614,7 +614,7 @@
         "src/kernel/db/migrations/0322-0346/0327.ts": 1,
         "src/kernel/db/storage-scan.ts": 3,
         "src/kernel/identity/capabilities.ts": 1,
-        "src/kernel/identity/chat-readers.ts": 4,
+        "src/kernel/identity/chat-readers.ts": 5,
         "src/kernel/identity/connections/connect-wait.ts": 1,
         "src/kernel/identity/context-ownership.ts": 1,
         "src/kernel/identity/permissions.ts": 1,
