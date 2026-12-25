@@ -11,6 +11,7 @@ import { policyKinds, policyLabel, policyOptions, type Policy } from "../../inta
 import LarkCapturedChats, { type CapturedChat } from "../../intake/components/LarkCapturedChats.vue";
 import ProviderApps from "../../members/components/ProviderApps.vue";
 import CaptureJudge from "../components/CaptureJudge.vue";
+import EveryoneRules from "../components/EveryoneRules.vue";
 import SecretHandling from "../components/SecretHandling.vue";
 import SetCard from "../components/SetCard.vue";
 import SourceParsers from "../../sources/components/SourceParsers.vue";
@@ -36,7 +37,7 @@ const SUBS: { value: Sub; label: string }[] = [
   { value: "platforms", label: "其他平台" },
 ];
 const route = useRoute();
-const fromCard: Record<string, Sub> = { "lark-docs": "docs", "lark-recent-docs": "docs", "lark-kb": "docs", "lark-capture": "capture", platforms: "platforms", "source-parsers": "platforms", secrets: "materials", "materials-plugins": "materials", "materials-redo": "materials", "capture-judge": "materials" };
+const fromCard: Record<string, Sub> = { "lark-docs": "docs", "lark-recent-docs": "docs", "lark-kb": "docs", "lark-capture": "capture", "capture-rules": "capture", platforms: "platforms", "source-parsers": "platforms", secrets: "materials", "materials-plugins": "materials", "materials-redo": "materials", "capture-judge": "materials" };
 const requested = fromCard[String(route.query.card ?? "")] ?? (SUBS.some((s) => s.value === route.query.sub) ? (route.query.sub as Sub) : "docs");
 const sub = ref<Sub>(SUBS.some(entry => entry.value === requested) ? requested : "docs");
 
@@ -288,12 +289,13 @@ onMounted(() => {
             @change="(v) => saveConfig({ lark: { ...config.lark, capture: { ...config.lark.capture, mode: v } } }, '已保存采集范围')"
           />
         </SetRow>
-        <div class="set-pad kinds-head small muted">按会话类型处理：订阅的会话按“保存并整理”，单个会话可以在下面单独设置，优先于类型</div>
+        <div class="set-pad kinds-head small muted">按会话类型处理：订阅的会话按“保存并整理”，单个会话可以在下面单独设置，优先于类型；没另设的成员也按这些来</div>
         <SetRow v-for="{ kind: k, label: l, hint: h } in policyKinds" :key="k" :label="l" :hint="h || undefined">
           <UiSelect :model-value="config.lark.capture.policies?.[k] ?? 'ingest'" size="sm" width="170px" :aria-label="`${l} 的处理方式`" :options="policyOptions" @change="(v) => setKindPolicy(k, v)" />
         </SetRow>
-        <SetRow v-if="isOwner" label="按名字、人或内容定" hint="上面的默认值对没另设的成员也生效；按条件的规则每个人写自己的，只管自己那一份"><RouterLink class="btn ghost sm" to="/account?section=mine">去写我的规则</RouterLink></SetRow>
       </SetCard>
+
+      <EveryoneRules :readonly="!isOwner" />
 
       <SetCard title="飞书会话">
         <template #aside><span class="muted small">{{ captured === null ? "…" : `${captured.length} 个 · 订阅 ${subscribedCount} 个` }}</span></template>

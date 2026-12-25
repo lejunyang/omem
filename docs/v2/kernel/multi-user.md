@@ -600,7 +600,9 @@ connectors:
 | 2 | 具体这个会话、文档、知识库页面（连同子页面）、文件夹、知识库的设置，近的先于远的 | `capture_settings` |
 | 3 | 本人的订阅，按 `ingest` | `kv` 的 `lark_subscriptions` |
 | 4 | 他的规则，按 `ord`，取第一条命中又填了这一项的 | `capture_rules` |
-| 5 | 按类型的默认值：先看免打扰，再看类型。成员的 `users.settings.larkCapture.policies` 盖在实例的 `lark.capture.policies` 上 | 设置 |
+| 5 | 他自己给这一类（先看免打扰，再看类型）选过的处理方式；文档是“不采集我的个人文档库” | `users.settings.larkCapture.policies`、`larkDocs.skipLibrary` |
+| 6 | 主人写给所有人的全局规则，按 `ord`，只有收集这一项 | `capture_rules`，`everyone` 为 1 |
+| 7 | 按类型的默认值，同样先看免打扰，再看类型 | `lark.capture.policies` |
 
 范围的默认：文档 `shared`，本人的群 `shared`（照旧参与归属判断），其余 `mine`。
 
@@ -621,7 +623,7 @@ connectors:
 - `shared`：一对一私聊和成员的会话因此参与归属判断，走归档角色的 `classify_source`。归过去的那份由他的采集接着往里写；他改回 `mine` 或 `private` 后不再写过去，新消息进他的个人空间。
 - 在材料页改一个聊天的范围，同时记成这个会话的单独设置。日程、妙记和文档的范围在第一次收下时定。
 
-**接口和工具**：`/api/lark/my-capture` 一组（`http/my-capture.ts`）列出和修改自己的设置、规则、排序，列出最近的会话和各自的口径来自哪里，试一条规则会命中哪些会话，把贴的链接认成条件里的编号和名字（`POST …/target`），列出没收下的，列出已采集的内容（`GET …/kept`，`personal/kept.ts`：只查本人个人空间，按更新时间一页一页取）。规则条件里的会话和文档可以带 `names`（编号到名字），只用来显示。页面是账号页的“采集设置”（`web/src/modules/members/components/mine/`），本人和成员同一套。工具 `my_capture` 同样只能看和改这次运行为之工作的人自己的，写操作要是他本人这一轮说的。每次改写都写审计（`capture.setting`、`capture.rule.*`）。
+**接口和工具**：`/api/lark/my-capture` 一组（`http/my-capture.ts`）列出和修改自己的设置、规则、排序，列出最近的会话和各自的口径来自哪里，试一条规则会命中哪些会话，把贴的链接认成条件里的编号和名字（`POST …/target`），列出没收下的，列出已采集的内容（`GET …/kept`，`personal/kept.ts`：只查本人个人空间，按更新时间一页一页取）。规则条件里的会话和文档可以带 `names`（编号到名字），只用来显示。页面是账号页的“采集设置”（`web/src/modules/members/components/mine/`），本人和成员同一套。工具 `my_capture` 同样只能看和改这次运行为之工作的人自己的，写操作要是他本人这一轮说的。每次改写都写审计（`capture.setting`、`capture.rule.*`）。全局规则（[capture-privacy.md](../context/capture-privacy.md) 3.8）跟着 `GET /api/lark/my-capture` 的 `everyone` 给每个人看，改要经 `/api/lark/everyone-capture/{rules,order}`，只有主人能调，审计是 `capture.everyone.*`；工具只能看。
 
 **没收下的记录**在 `material_decisions`：哪个会话或哪条消息编号、按哪条规则、什么时候，不记内容，留 90 天，只在本机。`capture_settings` 和 `capture_rules` 随设备同步，取消和删除都留着行。
 

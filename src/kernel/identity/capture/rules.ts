@@ -9,9 +9,10 @@ import { audit } from "../permissions.ts";
 /**
  * What each person decided about their own captured material (docs/v2/context/capture-privacy.md 第 2、3 节): whether
  * it is kept and digested (`collect`) and who it is for (`scope`). A setting for the very chat or document goes
- * first, then their rules in order (each of the two takes the first rule that fills it in), then the default of its
- * kind, which the channel knows. The channel gives the facts: adapters/channels/lark/personal/chats.ts for chats,
- * docs/lark-doc-filter.ts for documents. This is only about their own copy.
+ * first, then their rules in order (each of the two takes the first rule that fills it in), then what they chose for its
+ * kind, then the rules the owner wrote for everyone, then the default of its kind, which the channel knows. The channel
+ * gives the facts: adapters/channels/lark/personal/chats.ts for chats, docs/lark-doc-filter.ts for documents. This is
+ * only about their own copy.
  */
 export const SCOPES = ["private", "mine", "shared"] as const;
 export type CaptureScope = (typeof SCOPES)[number];
@@ -126,17 +127,23 @@ export function saveCaptureSetting(app: App, userId: string, channel: string, pa
   return read()!;
 }
 
-export function captureRules(app: App, userId: string): CaptureRule[] {
-  return all<{ id: string; name: string; conditions: string; collect: CapturePolicy | null; scope: CaptureScope | null; enabled: number }>(app.db,
-    "select id, name, conditions, collect, scope, enabled from capture_rules where user_id = ? and deleted_at is null order by ord, id", userId)
-    .map((r) => ({ ...r, conditions: json<CaptureCondition>(r.conditions, { any: [] }), enabled: !!r.enabled }));
-}
+type RuleRow = Omit<CaptureRule, "conditions" | "enabled"> & { conditions: string; enabled: number };
+const ruleOf = (r: RuleRow): CaptureRule => ({ ...r, conditions: json<CaptureCondition>(r.conditions, { any: [] }), enabled: !!r.enabled });
+export const captureRules = (app: App, userId: string): CaptureRule[] =>
+  all<RuleRow>(app.db, "select id, name, conditions, collect, scope, enabled from capture_rules where user_id = ? and everyone = 0 and deleted_at is null order by ord, id", userId).map(ruleOf);
+/**
+ * What the owner wrote for everyone: a default with conditions. It says how a thing is collected and never who may see
+ * it, and no model reads anyone's messages for it; both of those are each person's own to say.
+ */
+export const everyoneRules = (app: App): CaptureRule[] =>
+  all<RuleRow>(app.db, "select id, name, conditions, collect, scope, enabled from capture_rules where everyone = 1 and deleted_at is null order by ord, id").map(ruleOf);
+const listOf = (app: App, userId: string, everyone: boolean) => (everyone ? everyoneRules(app) : captureRules(app, userId));
 
 /** Whether a model judges anything of this person's: without a rule with a sentence in it, none is ever asked. */
 export const hasSentences = (app: App, userId: string) => captureRules(app, userId).some((r) => r.enabled && !!sentenceOf(r.conditions));
 
-function ownRule(app: App, userId: string, id: string): CaptureRule {
-  const rule = captureRules(app, userId).find((r) => r.id === id);
+function ruleIn(app: App, userId: string, id: string, everyone: boolean): CaptureRule {
+  const rule = listOf(app, userId, everyone).find((r) => r.id === id);
   if (!rule) throw new HttpError(404, "没有这条采集规则，或它不是你的");
   return rule;
 }
@@ -145,10 +152,14 @@ function ownRule(app: App, userId: string, id: string): CaptureRule {
 const audited = (r: CaptureRule | z.infer<typeof captureRuleSchema>) => ({ ...r, conditions: withSentence(r.conditions, "…") });
 const given = <T extends object>(patch: T) => Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
 
-export function saveCaptureRule(app: App, userId: string, patch: z.infer<typeof captureRulePatch>, id?: string): CaptureRule {
-  const old = id ? ownRule(app, userId, id) : undefined;
+/** `everyone`: in the list for everyone, which only the owner may change (the callers see to that); else in `userId`'s own. */
+export function saveCaptureRule(app: App, userId: string, patch: z.infer<typeof captureRulePatch>, id?: string, everyone = false): CaptureRule {
+  const old = id ? ruleIn(app, userId, id, everyone) : undefined;
   if (!old && (!patch.name || !patch.conditions)) throw new HttpError(400, "新规则要有名字和条件");
   const r = captureRuleSchema.parse({ ...old, ...given(patch) });
+  if (everyone && r.scope) throw new HttpError(400, "全局规则只定怎么处理；谁能看到由每个人自己定");
+  if (everyone && !r.collect) throw new HttpError(400, "“怎么处理”要选一个，不然这条规则什么也不改");
+  if (everyone && sentenceOf(r.conditions)) throw new HttpError(400, "全局规则不能写一句话说明：那要把每个人的消息发给模型判断，只有本人能给自己写");
   if (!r.collect && !r.scope) throw new HttpError(400, "“怎么处理”和“谁能看到”至少填一个，不然这条规则什么也不改");
   if (captureFields(r.conditions).filter((f) => f === "about").length > 1) throw new HttpError(400, "一条规则最多写一句话说明：两种情况就写成两条规则，或者写进同一句里");
   const depth = (c: CaptureCondition): number => 1 + Math.max(0, ..."all" in c ? c.all.map(depth) : "any" in c ? c.any.map(depth) : "not" in c ? [depth(c.not)] : [0]);
@@ -157,27 +168,27 @@ export function saveCaptureRule(app: App, userId: string, patch: z.infer<typeof 
   if (r.scope && captureFields(r.conditions).some((f) => OF_ONE_MESSAGE.includes(f)) && CHAT_KINDS.some((kind) => holds(r.conditions, { kind }) !== false))
     throw new HttpError(400, "聊天的范围按整个会话算，不看单独一句话：给范围的规则不能用“内容里的词”“谁说的”“工作时间以外”和一句话说明，除非同时限定类型是文档、日程或妙记");
   const to = id ?? newId("cr");
-  const values = [r.name, JSON.stringify(r.conditions), r.collect, r.scope, Number(r.enabled), now(), userId, to, userId];
-  if (old) run(app.db, "update capture_rules set name = ?, conditions = ?, collect = ?, scope = ?, enabled = ?, updated_at = ?, updated_by = ? where id = ? and user_id = ?", ...values);
-  else run(app.db, `insert into capture_rules(name, conditions, collect, scope, enabled, updated_at, updated_by, id, user_id, ord)
-    values(?,?,?,?,?,?,?,?,?,(select coalesce(max(ord), 0) + 1 from capture_rules where user_id = ?))`, ...values, userId);
-  audit(app, userId, old ? "capture.rule.change" : "capture.rule.add", to, { ...(old ? { from: audited(old) } : {}), to: audited(r) });
+  const values = [r.name, JSON.stringify(r.conditions), r.collect, r.scope, Number(r.enabled), now(), userId, to];
+  if (old) run(app.db, "update capture_rules set name = ?, conditions = ?, collect = ?, scope = ?, enabled = ?, updated_at = ?, updated_by = ? where id = ?", ...values);
+  else run(app.db, `insert into capture_rules(name, conditions, collect, scope, enabled, updated_at, updated_by, id, user_id, everyone, ord)
+    values(?,?,?,?,?,?,?,?,?,?,(select coalesce(max(ord), 0) + 1 from capture_rules where everyone = ? and (everyone = 1 or user_id = ?)))`, ...values, userId, Number(everyone), Number(everyone), userId);
+  audit(app, userId, old ? (everyone ? "capture.everyone.change" : "capture.rule.change") : everyone ? "capture.everyone.add" : "capture.rule.add", to, { ...(old ? { from: audited(old) } : {}), to: audited(r) });
   return { ...r, id: to };
 }
 
-export function removeCaptureRule(app: App, userId: string, id: string): CaptureRule {
-  const old = ownRule(app, userId, id);
+export function removeCaptureRule(app: App, userId: string, id: string, everyone = false): CaptureRule {
+  const old = ruleIn(app, userId, id, everyone);
   run(app.db, "update capture_rules set deleted_at = ?, updated_at = ?, updated_by = ? where id = ?", now(), now(), userId, id);
-  audit(app, userId, "capture.rule.remove", id, { from: audited(old) });
+  audit(app, userId, everyone ? "capture.everyone.remove" : "capture.rule.remove", id, { from: audited(old) });
   return old;
 }
 
-export function orderCaptureRules(app: App, userId: string, ids: string[]): CaptureRule[] {
-  const rules = captureRules(app, userId);
+export function orderCaptureRules(app: App, userId: string, ids: string[], everyone = false): CaptureRule[] {
+  const rules = listOf(app, userId, everyone);
   if (ids.length !== rules.length || rules.some((r) => !ids.includes(r.id))) throw new HttpError(409, "采集规则已经变了，请刷新后再排序");
   tx(app.db, () => ids.forEach((id, i) => run(app.db, "update capture_rules set ord = ?, updated_at = ?, updated_by = ? where id = ?", i + 1, now(), userId, id)));
-  audit(app, userId, "capture.rule.order", userId, { ids });
-  return captureRules(app, userId);
+  audit(app, userId, everyone ? "capture.everyone.order" : "capture.rule.order", userId, { ids });
+  return listOf(app, userId, everyone);
 }
 
 // ---- deciding -----------------------------------------------------------------------
@@ -193,27 +204,36 @@ export type CaptureFacts = {
 };
 /** A rule's sentence still to be judged. */
 export type Sentence = { rule: string; name: string; says: string; hold: boolean };
-export type Origin = { by: "setting" | "default" } | { by: "rule"; rule: string; name: string };
+/** `everyone`: by a rule the owner wrote for everyone, not one of theirs. */
+export type Origin = { by: "setting" | "default" } | { by: "rule"; rule: string; name: string; everyone?: true };
 export type Decided<T> = { value: T } & Origin;
-/** Not kept because they said so, not by the default of its kind. */
+/** What is done when nothing said fits: the default of its kind, or what they chose for that kind (`own`), which the rules for everyone leave alone. */
+export type Fallback<T> = T | { own: T };
+/** Not kept because someone said so, not by the default of its kind. */
 export const refused = (d: Decided<CapturePolicy>) => d.value === "skip" && d.by !== "default";
+/** Said by this person; what holds for everyone is no more than a default to them, and to the plugins they turned on. */
+export const theirWord = (d: Decided<unknown>) => d.by !== "default" && !(d.by === "rule" && d.everyone);
+export const ruleCalled = (d: Extract<Origin, { by: "rule" }>) => `${d.everyone ? "全局" : ""}采集规则“${d.name}”`;
 
 /** One person's settings and rules, read once for a pass over many chats or documents. */
 export function captureBook(app: App, userId: string, channel: string) {
   const settings = new Map(captureSettings(app, userId, channel).map((s) => [s.target, s]));
-  const rules = captureRules(app, userId).filter((r) => r.enabled);
-  function decide<K extends "collect" | "scope">(knob: K, facts: CaptureFacts, fallback: NonNullable<CaptureRule[K]>): Decided<NonNullable<CaptureRule[K]>> {
+  const rules = captureRules(app, userId).filter((r) => r.enabled), forEveryone = everyoneRules(app).filter((r) => r.enabled), every = [...rules, ...forEveryone];
+  /** The rules that count here, in order. */
+  const within = (fallback: Fallback<string>) => (typeof fallback === "string" ? every : rules);
+  function decide<K extends "collect" | "scope">(knob: K, facts: CaptureFacts, fallback: Fallback<NonNullable<CaptureRule[K]>>): Decided<NonNullable<CaptureRule[K]>> {
     type V = NonNullable<CaptureRule[K]>;
     for (const target of facts.target ?? []) {
       const own = settings.get(target)?.[knob];
       if (own) return { value: own as V, by: "setting" };
     }
-    const rule = rules.find((r) => r[knob] && holds(r.conditions, facts));
-    return rule ? { value: rule[knob] as V, by: "rule", rule: rule.id, name: rule.name } : { value: fallback, by: "default" };
+    const rule = within(fallback).find((r) => r[knob] && holds(r.conditions, facts));
+    if (rule) return { value: rule[knob] as V, by: "rule", rule: rule.id, name: rule.name, ...(forEveryone.includes(rule) ? { everyone: true as const } : {}) };
+    return { value: typeof fallback === "object" ? fallback.own : fallback, by: "default" };
   }
   const sentences = new Map(rules.flatMap((r) => { const s = sentenceOf(r.conditions); return s ? [[r.id, s] as const] : []; }));
   /** The sentences that `decide` still turns on: of the rules before the first that surely holds, those only waiting for theirs. */
-  function open<K extends "collect" | "scope">(knob: K, facts: CaptureFacts, fallback: NonNullable<CaptureRule[K]>): Sentence[] {
+  function open<K extends "collect" | "scope">(knob: K, facts: CaptureFacts, fallback: Fallback<NonNullable<CaptureRule[K]>>): Sentence[] {
     if (!sentences.size || (facts.target ?? []).some((t) => settings.get(t)?.[knob])) return [];
     const now: string = decide(knob, facts, fallback).value, out: (Sentence & { value: string })[] = [];
     for (const r of rules) {
@@ -228,29 +248,29 @@ export function captureBook(app: App, userId: string, channel: string) {
   }
   return {
     settings,
-    rules: rules.length,
+    rules: every.length,
     /** The rules a model judges, by id; with none of them, no model is ever asked. */
     sentences,
     open,
     /** Changes with the rules and with what is said of a document: what was left out for its content is looked at again then. */
-    version: one<{ at: string | null }>(app.db, `select max(at) at from (select max(updated_at) at from capture_rules where user_id = ?
+    version: one<{ at: string | null }>(app.db, `select max(at) at from (select max(updated_at) at from capture_rules where user_id = ? or everyone = 1
       union all select max(updated_at) at from capture_settings where user_id = ? and channel = ? and target_kind <> 'chat') said`, userId, userId, channel)?.at ?? "",
     /** Whether any rule turns on this. */
-    uses: (field: CaptureField) => rules.some((r) => captureFields(r.conditions).includes(field)),
+    uses: (field: CaptureField) => every.some((r) => captureFields(r.conditions).includes(field)),
     /** The ids rules name as `target`, for telling which of them a document is in. */
-    targets: () => rules.flatMap((r) => targetsOf(r.conditions)),
-    collect: (facts: CaptureFacts, fallback: CapturePolicy) => decide("collect", facts, fallback),
+    targets: () => every.flatMap((r) => targetsOf(r.conditions)),
+    collect: (facts: CaptureFacts, fallback: Fallback<CapturePolicy>) => decide("collect", facts, fallback),
     scope: (facts: CaptureFacts, fallback: CaptureScope) => decide("scope", facts, fallback),
     /** Whether some of it might be kept once it has been read: a rule that waits for the content counts as if it held. */
-    mayKeep(facts: CaptureFacts, fallback: CapturePolicy): boolean {
+    mayKeep(facts: CaptureFacts, fallback: Fallback<CapturePolicy>): boolean {
       const own = (facts.target ?? []).map((t) => settings.get(t)?.collect).find(Boolean);
       if (own) return own !== "skip";
-      for (const r of rules) {
+      for (const r of within(fallback)) {
         const held = r.collect ? holds(r.conditions, facts) : false;
         if (held !== false && r.collect !== "skip") return true;
         if (held) return false;
       }
-      return fallback !== "skip";
+      return (typeof fallback === "object" ? fallback.own : fallback) !== "skip";
     },
   };
 }
@@ -307,13 +327,13 @@ export function noteNotKept(app: App, userId: string, what: NotKept, why: Origin
 }
 
 /** `sure`: a model judged it, how sure it was; `waits`: it could not tell, or did not answer. */
-export type NotKeptRow = { kind: string; target: string; messageId: string; name: string; by: Origin["by"]; rule: string | null; ruleName: string | null; at: string; sure?: number; waits?: "model" | "doubt" };
+export type NotKeptRow = { kind: string; target: string; messageId: string; name: string; by: Origin["by"]; rule: string | null; ruleName: string | null; /** It is one for everyone. */ everyone?: true; at: string; sure?: number; waits?: "model" | "doubt" };
 export function notKept(app: App, userId: string, channel: string, opts: { limit: number; before?: string }): NotKeptRow[] {
-  return all<NotKeptRow & { result: string; detail: string }>(app.db, `select d.target_kind kind, d.target, d.message_id "messageId", d.name, d.decided_by "by", d.rule_id "rule", r.name "ruleName", d.at, d.result, d.detail
+  return all<Omit<NotKeptRow, "everyone"> & { result: string; detail: string; everyone: number | null }>(app.db, `select d.target_kind kind, d.target, d.message_id "messageId", d.name, d.decided_by "by", d.rule_id "rule", r.name "ruleName", r.everyone, d.at, d.result, d.detail
     from material_decisions d left join capture_rules r on r.id = d.rule_id where d.user_id = ? and d.channel = ? and d.decided_by in ('setting', 'rule', 'default') and d.result in ('skip', 'held', 'out') and d.at < ? order by d.at desc limit ?`,
-    userId, channel, opts.before ?? "9999", opts.limit).map(({ result, detail, ...r }) => {
+    userId, channel, opts.before ?? "9999", opts.limit).map(({ result, detail, everyone, ...r }) => {
     const model = json<{ rule?: string; sure?: number }[]>(detail, []).find((c) => c.rule === r.rule);
-    return { ...r, ...(model?.sure === undefined ? {} : { sure: model.sure }), ...(result === "skip" ? {} : { waits: result === "held" ? "model" as const : "doubt" as const }) };
+    return { ...r, ...(everyone ? { everyone: true as const } : {}), ...(model?.sure === undefined ? {} : { sure: model.sure }), ...(result === "skip" ? {} : { waits: result === "held" ? "model" as const : "doubt" as const }) };
   });
 }
 
