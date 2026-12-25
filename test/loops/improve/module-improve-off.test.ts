@@ -240,15 +240,15 @@ it("关闭后重开同一数据目录，排队的复盘、评测和两臂取消�
     import { openHome } from "./test/helpers.ts";
     import { createRun, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
     import "./src/kernel/agent/jobs.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
-      startWorker(app);
+      await startWorker(app);
       for (const id of ${JSON.stringify(queued)}) {
         const r = await waitForRun(app, id);
         assert.equal(r.status, "cancelled");
         assert.equal(r.error, "模块 improve 已关闭");
       }
-      const later = createRun(app, { kind: "eval", title: "关闭后的评测", userId: "owner", spaceId: "personal", input: {} });
+      const later = await createRun(app, { kind: "eval", title: "关闭后的评测", userId: "owner", spaceId: "personal", input: {} });
       assert.equal((await waitForRun(app, later.id)).error, "模块 improve 已关闭");
     } finally { stopWorker(); app.db.close(); }
   `;

@@ -83,7 +83,7 @@ describe("staying quiet end to end", async () => {
   const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => {
     await releaseAll();
-    server.close();
+    await server.close();
   });
   const t = await createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
   await updateThread(app, t.id, { settings: { profile: "quiet" } });

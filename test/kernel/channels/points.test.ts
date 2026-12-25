@@ -89,7 +89,7 @@ describe("飞书处理者调用既有实现", () => {
   });
 
   it("loginTroubles 只为明确传入的本机账号调用 ownerLoginGone", async () => {
-    const gone = vi.spyOn(cli, "ownerLoginGone").mockReturnValue("已发授权链接");
+    const gone = vi.spyOn(cli, "ownerLoginGone").mockResolvedValue("已发授权链接");
     const handler = loginTroubleHandlers()[0];
     expect(handler.command).toBe("lark-cli");
     expect(await handler.loginGone(app, "owner")).toBe("已发授权链接");
@@ -97,22 +97,22 @@ describe("飞书处理者调用既有实现", () => {
     const member = await createUser(app, { id: "member-a", name: "小王" });
     await expect(async () => await handler.loginGone(app, member.id)).rejects.toThrow("只有这台机器的主人能操作");
     expect(gone).toHaveBeenCalledTimes(1);
-    gone.mockReturnValueOnce(undefined);
+    gone.mockResolvedValueOnce(undefined);
     expect(await handler.loginGone(app, "owner")).toBeUndefined();
   });
 
   it("runFeedback 的五个方法保留原始参数、统计范围和结果", async () => {
     const reaction = { emoji: "LIKE", polarity: "positive", actor_kind: "member", at: "2026-12-01T00:00:00Z", message_id: "message-a" } as const;
     const rows = [reaction];
-    const ofRun = vi.spyOn(feedback, "runReactions").mockReturnValue(rows);
-    const text = vi.spyOn(feedback, "runReactionsText").mockReturnValue("其他用户 LIKE（正面）");
+    const ofRun = vi.spyOn(feedback, "runReactions").mockResolvedValue(rows);
+    const text = vi.spyOn(feedback, "runReactionsText").mockResolvedValue("其他用户 LIKE（正面）");
     const counts = { positive: 1, negative: 0, ack: 0, neutral: 0 };
     const total = { key: "全部", owner: counts, others: counts, guests: counts };
     const statsResult = { days: 7, since: "2026-12-01T00:00:00Z", total, byProfile: [total], byModel: [], lastReactionAt: null, botMessages: 2 };
-    const stats = vi.spyOn(feedback, "feedbackStats").mockReturnValue(statsResult);
+    const stats = vi.spyOn(feedback, "feedbackStats").mockResolvedValue(statsResult);
     const negatives: Awaited<ReturnType<typeof feedback.negativeReactions>> = [{ messageId: "message-b", runId: "run-a", emoji: "DISLIKE", actorKind: "owner", at: reaction.at, conversationId: null, answer: "示例答复" }];
-    const negative = vi.spyOn(feedback, "negativeReactions").mockReturnValue(negatives);
-    const positive = vi.spyOn(feedback, "positiveReactionCount").mockReturnValue(3);
+    const negative = vi.spyOn(feedback, "negativeReactions").mockResolvedValue(negatives);
+    const positive = vi.spyOn(feedback, "positiveReactionCount").mockResolvedValue(3);
     const handler = runFeedbackHandlers()[0];
     expect(handler.channel).toBe("lark");
     expect(await handler.ofRun(app, "run-a")).toBe(rows);
@@ -135,9 +135,9 @@ describe("飞书处理者调用既有实现", () => {
 
   it("guestPolicy 的四个方法分别调用原来的空间和提问判定函数", async () => {
     const spaces = ["project-a"];
-    const read = vi.spyOn(guests, "guestSpaces").mockReturnValue(spaces);
-    const empty = vi.spyOn(guests, "emptyGuestSpace").mockReturnValue("guest");
-    const take = vi.spyOn(guests, "takeSituationGuestAsk").mockReturnValue(false);
+    const read = vi.spyOn(guests, "guestSpaces").mockResolvedValue(spaces);
+    const empty = vi.spyOn(guests, "emptyGuestSpace").mockResolvedValue("guest");
+    const take = vi.spyOn(guests, "takeSituationGuestAsk").mockResolvedValue(false);
     const answers = vi.spyOn(guests, "answersHumanGroupAsk").mockReturnValue(true);
     const handler = guestPolicyHandlers()[0];
     expect(handler.channel).toBe("lark");

@@ -24,9 +24,9 @@ describe("several omem working together", async () => {
   writeFileSync(join(homeB, "config.json"), JSON.stringify({ node: { id: "server-b" } }));
   const a = await boot(await readyHome(homeA), { port: 0, quiet: true, background: false });
   const b = await boot(await readyHome(homeB), { port: 0, quiet: true, background: false });
-  afterAll(() => {
-    a.server.close();
-    b.server.close();
+  afterAll(async () => {
+    await a.server.close();
+    await b.server.close();
   });
   const A = a.app;
   const B = b.app;

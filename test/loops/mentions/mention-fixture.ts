@@ -56,7 +56,7 @@ export async function mentionFixture() {
     setLarkClient(null);
     setDecisionFetchForTests(null);
     await releaseAll();
-    server.close();
+    await server.close();
   });
 
   // The decision model: answers per question, counted.

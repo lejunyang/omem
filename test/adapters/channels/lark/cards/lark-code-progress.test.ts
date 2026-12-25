@@ -37,7 +37,7 @@ it("persists sanitized creation failure, retries the same topic with a stable UU
   await flushCodeProgress(app, ask.id);
   expect((await getRun(app, ask.id)).output.codeProgress).toMatchObject({ status: "failed", attempts: 1, operation: "create" });
   expect(JSON.stringify((await getRun(app, ask.id)).output)).not.toContain("SECRET");
-  startCodeProgress(app, chain); // repeated start must not block eventual recovery
+  await startCodeProgress(app, chain); // repeated start must not block eventual recovery
   await vi.advanceTimersByTimeAsync(3000);
   await flushCodeProgress(app, ask.id);
   expect(reply).toHaveBeenCalledTimes(2);

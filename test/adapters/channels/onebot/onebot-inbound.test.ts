@@ -185,7 +185,7 @@ describe("OneBot 入站空间和群前文", () => {
   it("关闭实例撤销收发和通知登记，并关闭 WebSocket", async () => {
     const inst = channelOf(runtime.app, "onebot")!;
     const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
-    inst.stop!(); inst.stop!();
+    await inst.stop!(); await inst.stop!();
     await closed;
     expect(channelOf(runtime.app, "onebot")).toBeNull();
     expect(await reach(runtime.app, "owner", "onebot")).toBeNull();

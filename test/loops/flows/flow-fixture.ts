@@ -37,7 +37,7 @@ export async function oldOwnerAsk(app: App, itemId: string, stageId: string) {
   await changeStage(app, itemId, stageId, s.state, { askId: ask.id, control: { ...s.control, question: "owner" } }, { actor: "host" }, s.note);
   return ask;
 }
-beforeEach(() => { vi.mocked(decisionReady).mockReturnValue(false); vi.mocked(decide).mockReset(); });
+beforeEach(() => { vi.mocked(decisionReady).mockResolvedValue(false); vi.mocked(decide).mockReset(); });
 afterEach(async () => {
   vi.restoreAllMocks();
   // Drain asynchronous ask display/event callbacks before removing their temporary libraries.

@@ -65,7 +65,7 @@ async function setup() {
     patch: async () => ({ code: 0, data: {} }),
   } } } as never);
   // 成员有自己能用的 AI，判断的结果由用例定，处理只交一句话。
-  vi.spyOn(routine, "accountProblem").mockReturnValue(null);
+  vi.spyOn(routine, "accountProblem").mockResolvedValue(null);
   vi.spyOn(routine, "byHandRunInput").mockReturnValue({} as never);
   const triage = vi.spyOn(triageOf, "triage").mockResolvedValue({ action: "handle", handler: "assistant", what: "退款口径", urgency: "normal", canProgress: true, reason: "查材料", by: "决策模型" } as never);
   const role = vi.spyOn(runner, "runRole").mockResolvedValue({ text: "按未发货的行算，已发货的不退。", profileId: "demo" } as never);

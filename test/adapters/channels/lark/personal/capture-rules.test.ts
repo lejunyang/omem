@@ -177,7 +177,7 @@ it("本人的规则：@ 本人也不破例，历史回溯同样不落库；有�
   const heard = { rules: [] as string[], watch: [] as string[], mentions: [] as string[] };
   vi.spyOn(channelEvents, "emitChannelEvents").mockImplementation(async (_app, batch) => { heard.rules.push(...batch.flatMap((e) => e.message?.id ?? [])); return undefined as never; });
   vi.spyOn(watch, "routeWatchedMessages").mockImplementation(async (_app, _chat, _name, m) => { heard.watch.push(...m.map((x) => x.id)); return 0; });
-  vi.spyOn(mentions, "queueMention").mockImplementation((_app, _chat, m) => { heard.mentions.push(...m.map((x) => x.message_id)); return null; });
+  vi.spyOn(mentions, "queueMention").mockImplementation(async (_app, _chat, m) => { heard.mentions.push(...m.map((x) => x.message_id)); return null; });
   await pollLark(app);
   await expect.poll(() => heard).toEqual({ rules: [kept], watch: [kept], mentions: [kept] });
   expect(read("owner")).toEqual(["oc_in"]);

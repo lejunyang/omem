@@ -26,7 +26,7 @@ describe("per-person agent sessions in one conversation", async () => {
   const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => {
     await releaseAll();
-    server.close();
+    await server.close();
   });
   const a = await createUser(app, { id: "member-a", name: "小王" });
   const b = await createUser(app, { id: "member-b", name: "小林" });

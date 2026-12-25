@@ -83,7 +83,7 @@ describe("several Feishu bots, the same abilities, each its own profile", async 
     setLarkBotClient("reviewer-bot", null);
     setLarkBotClient("main", null);
     await releaseAll();
-    server.close();
+    await server.close();
   });
   const send = async (h: typeof rev, e: ReturnType<typeof event>) => {
     await h.message(e);

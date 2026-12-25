@@ -131,7 +131,7 @@ it("drops results on a profile change and never queries using a masked identity 
   await expect(sharedQuery(ctx,id,input)).rejects.toThrow(/登录/);
   expect(send.mock.calls.some(c=>c[2]==="fetch")).toBe(false);
   state.label = "reader";
-  state.afterFetch = ()=>{ state.label = "other"; };
+  state.afterFetch = async ()=>{ state.label = "other"; };
   await expect(sharedQuery(ctx,id,input)).rejects.toThrow(/登录/);
   expect(send.mock.calls.filter(c=>c[2]==="fetch")).toHaveLength(1);
   await createUser(app, { id:"other", name:"小李" });

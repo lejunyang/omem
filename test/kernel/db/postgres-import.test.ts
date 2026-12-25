@@ -97,10 +97,10 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     writeFileSync(join(dir, "config.json"), JSON.stringify({ port, embeddings: { provider: "none" }, database: { backend: "sqlite", postgres: { ...pg.connection, database, connectionTimeoutMillis: 5000, ...extra } } }));
     return dir;
   };
-  const initialized = (label: string, extra: Record<string, unknown> = {}) => {
+  const initialized = async (label: string, extra: Record<string, unknown> = {}) => {
     const database = pg.createDatabase(label);
     const dir = home(database, extra);
-    initPostgres(loadConfig(dir), dir);
+    await initPostgres(loadConfig(dir), dir);
     return { dir, database };
   };
   // JSON columns typed json / jsonb in the target: the import reads the column types at run time.
@@ -155,7 +155,7 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
   it("refuses what it must not copy into or from", async () => {
     const empty = home(pg.createDatabase("empty"));
     await expect(importSqlite({ home: empty, config: loadConfig(empty), source })).rejects.toThrow(/库是空的.*--init/);
-    const { dir } = initialized("refuse");
+    const { dir } = await initialized("refuse");
     await expect(importSqlite({ home: dir, config: loadConfig(dir), source, sourceVersion: SCHEMA_VERSION + 1 })).rejects.toThrow(/结构版本是 \d+，这一版 omem 是 \d+.*先用这一版 omem 打开一次/);
     // A column only the SQLite file has would be lost: nothing starts.
     const extra = join(mkdtempSync(join(tmpdir(), "omem-pg-import-src-")), "omem.db"); dirs.push(join(extra, ".."));
@@ -172,13 +172,13 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     try { await expect(importSqlite({ home: dir, config: loadConfig(dir), source })).rejects.toThrow(/有 omem 服务在运行/); }
     finally { await new Promise(resolve => server.close(resolve)); }
     // Rows already there: only an --init database is a target.
-    const busy = initialized("busy");
+    const busy = await initialized("busy");
     pg.psql("insert into kv(key, value) values ('mine', '1')", busy.database);
     await expect(importSqlite({ home: busy.dir, config: loadConfig(busy.dir), source })).rejects.toThrow(/表 kv 里已经有数据/);
   }, 180000);
 
   it("stops between batches, refuses service and --init meanwhile, then continues where it stopped", async () => {
-    const { dir, database } = initialized("main");
+    const { dir, database } = await initialized("main");
     jsonColumns(database);
     const config = loadConfig(dir);
     // Stops in the middle of the chunks table, two rows at a time.
@@ -193,7 +193,7 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     const driver = postgresDriver(dir, { database: { ...config.database, backend: "postgres" } });
     try { expect(readSchemaState(driver)).toEqual({ kind: "importing" }); } finally { driver.close(); }
     expect(() => switchTo(dir)).toThrow(/正在从 SQLite 搬入.*--import-sqlite/);
-    expect(() => initPostgres(config, dir)).toThrow(/没搬完的 SQLite 导入/);
+    await expect(() => initPostgres(config, dir)).rejects.toThrow(/没搬完的 SQLite 导入/);
     // Back to SQLite in the config file for the next run (switchTo wrote postgres).
     writeFileSync(join(dir, "config.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(dir, "config.json"), "utf8")), database: config.database }));
 
@@ -255,7 +255,7 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
   }, 300000);
 
   it("starts over with --restart, and refuses to continue from a file that changed", async () => {
-    const { dir } = initialized("restart");
+    const { dir } = await initialized("restart");
     const copy = join(mkdtempSync(join(tmpdir(), "omem-pg-import-src-")), "omem.db"); dirs.push(join(copy, ".."));
     copyFileSync(source, copy);
     const stop = new AbortController();
@@ -273,11 +273,11 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     const refused = loadConfig(empty);
     await expect(setupDatabaseSection(refused, empty, { importSqlite: source, switch: true })).rejects.toThrow(/库是空的/);
     expect(refused.database.backend).toBe("sqlite");
-    const { dir } = initialized("cli");
+    const { dir } = await initialized("cli");
     const kept = loadConfig(dir);
     expect(await setupDatabaseSection(kept, dir, { importSqlite: source })).toBe(true);
     expect(kept.database.backend).toBe("sqlite");
-    const { dir: other } = initialized("cli-switch");
+    const { dir: other } = await initialized("cli-switch");
     const switched = loadConfig(other);
     expect(await setupDatabaseSection(switched, other, { importSqlite: source, switch: true })).toBe(true);
     expect(switched.database).toMatchObject({ backend: "postgres", postgres: { database: expect.any(String) } });
@@ -292,7 +292,7 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     pg.psql(`alter database "${database}" owner to ${role}; alter schema public owner to ${role};`, database);
     vi.stubEnv("OMEM_IMPORT_TEST_PASSWORD", password);
     const dir = home(database, { user: role, passwordEnv: "OMEM_IMPORT_TEST_PASSWORD" });
-    initPostgres(loadConfig(dir), dir);
+    await initPostgres(loadConfig(dir), dir);
     const report = await importSqlite({ home: dir, config: loadConfig(dir), source, textIndex: false });
     expect(report.replication).toBe("triggers-disabled");
     expect(report.check?.ok).toBe(true);
@@ -301,12 +301,12 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
   }, 240000);
 
   it("says so when a value does not fit its PostgreSQL column", async () => {
-    const { dir, database } = initialized("misfit");
+    const { dir, database } = await initialized("misfit");
     pg.psql("alter table archive_recheck alter column reason type bigint using 0", database);
     await expect(importSqlite({ home: dir, config: loadConfig(dir), source })).rejects.toThrow(ImportError);
     await expect(importSqlite({ home: dir, config: loadConfig(dir), source })).rejects.toThrow(/表 archive_recheck 的一行（rowid=\d+）列 reason 的值写不进 PostgreSQL 的 int8/);
     // Every value fits, but a constraint refuses one row: the message names that row.
-    const checked = initialized("misfit-check");
+    const checked = await initialized("misfit-check");
     pg.psql("alter table card_reviews add constraint no_three check (rating <> 3)", checked.database);
     await expect(importSqlite({ home: checked.dir, config: loadConfig(checked.dir), source })).rejects.toThrow(/表 card_reviews 的一行（rowid=\d+）写不进 PostgreSQL（23514）.*拒绝它的是表达式索引、约束或触发器/);
   }, 120000);

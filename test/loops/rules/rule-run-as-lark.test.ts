@@ -145,7 +145,7 @@ it("换身份后读文档、查会话、下载附件和写自己的文件都用�
   const imported = (await one<{ meta: string }>(app.db, "select meta from sources where uri = ?", doc))!;
   const meta = JSON.parse(imported.meta);
   expect(meta).toMatchObject({ capturedBy: member, ruleCapture: true });
-  expect(withLarkDocReader(app, "personal", meta, async () => "would refresh")).toBeNull();
+  expect(await withLarkDocReader(app, "personal", meta, async () => "would refresh")).toBeNull();
   expect((await callTool(ctx, "lark_read", { command: ["sheets", "+cells-get", "--url", shared] })).isError).toBe(false);
   expect((await callTool(ctx, "list_lark_chats", {})).text).toContain("项目 A");
   expect((await callTool(ctx, "lark_message_file", { message_id: "om_sample", file_key: "file_example" })).text).toContain("src:");

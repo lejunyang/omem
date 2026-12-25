@@ -25,7 +25,7 @@ for (const id of ["ann", "bob"]) {
   await storeConnection(app, { userId: id, provider: "lark", accountId: `on_${id}`, accountName: id, scopes: scopesFor("lark", ["messages", "messages-p2p"]), accessToken: "at", refreshToken: "rt", expiresIn: 7200, refreshExpiresIn: 604800 });
 }
 const tokens: Record<string, string> = { ann: await createApiToken(app, "ann", "测试"), owner: await createApiToken(app, "owner", "测试") };
-afterAll(() => { setLarkCliForTests(null); server.close(); });
+afterAll(async () => { setLarkCliForTests(null); await server.close(); });
 
 const chats = [{ chat_id: "oc_lunch", name: "聚餐群", chat_mode: "group" }, { chat_id: "oc_duty", name: "值班群", chat_mode: "group", muted: true }];
 let asked: string[];

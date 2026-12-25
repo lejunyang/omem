@@ -13,7 +13,7 @@ import { listSituations, routeSituation } from "../../../src/loops/situations/in
 let app: Awaited<ReturnType<typeof testApp>>;
 beforeEach(async () => {
   app = await testApp();
-  vi.spyOn(decision, "decisionReady").mockReturnValue(true);
+  vi.spyOn(decision, "decisionReady").mockResolvedValue(true);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -51,7 +51,7 @@ it("已同意为成员做的跟进仍按旧流程归属、预筛，后续信号�
   app.config.firstLook.ladder = "shared";
   app.config.firstLook.situationFollowup = true;
   await createUser(app, { id: "member", name: "小林" });
-  vi.spyOn(runAs, "consented").mockReturnValue(true);
+  vi.spyOn(runAs, "consented").mockResolvedValue(true);
   const { round, signal, row } = await start(false, "member");
   const judge = vi.spyOn(decision, "decide")
     .mockResolvedValueOnce({ choice: round.id, by: "示例模型", probabilities: { [round.id]: 0.9 }, confidence: 0.9 })

@@ -31,7 +31,7 @@ describe("users: identities, spaces, per-user turns and API", async () => {
   const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => {
     await releaseAll();
-    server.close();
+    await server.close();
   });
 
   it("maps channel identities to users and limits spaces", async () => {

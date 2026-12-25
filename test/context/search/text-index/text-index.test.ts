@@ -124,8 +124,8 @@ describe("SQLite text index compatibility", () => {
         expect(await indexState(app)).toEqual(beforePull);
         const { SQLiteTextIndex } = await import("../../../../src/context/search/sqlite-text-index.ts");
         const originalPut = SQLiteTextIndex.prototype.put;
-        const failedPull = vi.spyOn(SQLiteTextIndex.prototype, "put").mockImplementation(function(this: import("../../../../src/context/search/sqlite-text-index.ts").SQLiteTextIndex, kind, records) {
-          originalPut.call(this, kind, records);
+        const failedPull = vi.spyOn(SQLiteTextIndex.prototype, "put").mockImplementation(async function(this: import("../../../../src/context/search/sqlite-text-index.ts").SQLiteTextIndex, kind, records) {
+          await originalPut.call(this, kind, records);
           if (kind === "memory") throw new Error("pull index failed");
         });
         try { await expect(() => mergeLibrary(app, fetched, { dryRun: false, preferRemote: true, log: () => {} })).rejects.toThrow("pull index failed"); }
@@ -248,7 +248,7 @@ describe("TextIndex boundary", () => {
       await (await textIndex(app)).remove("page", ["personal/resume-2"]);
       const before = await indexState(app);
       const original = SQLiteTextIndex.prototype.put;
-      const spy = vi.spyOn(SQLiteTextIndex.prototype, "put").mockImplementationOnce(function(this: import("../../../../src/context/search/sqlite-text-index.ts").SQLiteTextIndex, kind, records) { original.call(this, kind, records); throw new Error("batch failed"); });
+      const spy = vi.spyOn(SQLiteTextIndex.prototype, "put").mockImplementationOnce(async function(this: import("../../../../src/context/search/sqlite-text-index.ts").SQLiteTextIndex, kind, records) { await original.call(this, kind, records); throw new Error("batch failed"); });
       try { await expect(async () => await (await textIndex(app)).reindex("page", { job: "full", after: "", limit: 2 })).rejects.toThrow("batch failed"); }
       finally { spy.mockRestore(); }
       expect(await indexState(app)).toEqual(before);

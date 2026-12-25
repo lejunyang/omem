@@ -151,7 +151,7 @@ it("不同凭据的索引各自验证登录，保留索引类型，禁止浏览�
   } finally { remove(); }
 });
 
-it("登记时拒绝变量冲突、任意环境注入和带路径或凭据的源", () => {
+it("登记时拒绝变量冲突、任意环境注入和带路径或凭据的源", async () => {
   const add = (...downloads: CredentialDownload[]) => registerCredential("other", {
     id: "extra", name: "示例", login: async () => ({ user: "test" }), provides: { downloads },
   });

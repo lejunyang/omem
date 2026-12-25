@@ -22,6 +22,6 @@ it("关注文字和经验路径共享 200 字预算，逐字保留旧模板与�
     expect((render(input) as string).length).toBeLessThanOrEqual(200);
     expect(await allow(input)).toBe(true);
   }
-  expect(render({ ...base, context: null })).toBe("");
+  expect(await render({ ...base, context: null })).toBe("");
   expect(await allow({ ...base, context: null })).toBe(false);
 });

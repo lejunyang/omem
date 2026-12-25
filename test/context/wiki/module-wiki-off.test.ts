@@ -207,14 +207,14 @@ it("全开、关闭和再开都能通过真实抽检运行提交材料定级结�
       import { startServer } from "./src/app/http/server.ts";
       import { startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
       import { openHome } from "./test/helpers.ts";
-      const app = openHome(${JSON.stringify(home)});
+      const app = await openHome(${JSON.stringify(home)});
       const http = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
       try {
         const res = await http.inject({ method: "POST", url: "/api/quality/audit" });
         assert.equal(res.statusCode, 200, res.body);
         const { runId } = res.json();
         assert.ok(runId, res.body);
-        startWorker(app);
+        await startWorker(app);
         const done = await waitForRun(app, runId);
         assert.equal(done.status, "done", done.error);
         assert.equal(done.output.audited, ${off ? 0 : 1});
@@ -346,15 +346,15 @@ it("关闭后重启取消排队的 Wiki 运行，保留页面、提名和生成�
     import { openHome } from "./test/helpers.ts";
     import { createRun, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
     import "./src/kernel/agent/jobs.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
-      startWorker(app);
+      await startWorker(app);
       for (const id of ${JSON.stringify(queued.map(r => r.id))}) {
         const r = await waitForRun(app, id);
         assert.equal(r.status, "cancelled");
         assert.equal(r.error, "模块 wiki 已关闭");
       }
-      const later = createRun(app, { kind: "wiki-lint", title: "关闭后的检查", userId: "owner", spaceId: "personal", input: {} });
+      const later = await createRun(app, { kind: "wiki-lint", title: "关闭后的检查", userId: "owner", spaceId: "personal", input: {} });
       assert.equal((await waitForRun(app, later.id)).error, "模块 wiki 已关闭");
       // Cancellation dispatches both settlement callbacks via dynamic imports.
       await Promise.all([import("./src/context/wiki/distill.ts"), import("./src/context/wiki/verify.ts")]);
@@ -441,10 +441,10 @@ it("重启关闭 Wiki 后旧批次跳过页面且不计次，重开后页面恢�
     import { startServer } from "./src/app/http/server.ts";
     import { runEvents, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
     import { openHome } from "./test/helpers.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     const http = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
     try {
-      startWorker(app);
+      await startWorker(app);
       const mixed = await waitForRun(app, ${JSON.stringify(mixedId)});
       assert.equal(mixed.status, "done", mixed.error);
       const { prompt } = JSON.parse(mixed.output.summary);
@@ -455,7 +455,7 @@ it("重启关闭 Wiki 后旧批次跳过页面且不计次，重开后页面恢�
       assert.equal(pagesOnly.status, "done", pagesOnly.error);
       assert.equal(pagesOnly.output.attempted, 0);
       assert.equal(pagesOnly.output.written, 0);
-      assert.ok(!runEvents(app, pagesOnly.id).some(event => event.type === "session"));
+      assert.ok(!(await runEvents(app, pagesOnly.id)).some(event => event.type === "session"));
     } finally { stopWorker(); await http.close(); app.db.close(); }
   `;
   const worker = spawnSync(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true, encoding: "utf8", timeout: 45_000 });

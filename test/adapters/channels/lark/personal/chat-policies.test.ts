@@ -9,7 +9,7 @@ const { app, server } = await boot(await testHome(), { port: 0, quiet: true, bac
 await createUser(app, { id: "ann", name: "小安" });
 await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "小安", scopes: scopesFor("lark", ["messages"]), accessToken: "at", refreshToken: "rt", expiresIn: 7200, refreshExpiresIn: 604800 });
 const tokens = { ann: await createApiToken(app, "ann", "测试"), owner: await createApiToken(app, "owner", "测试") };
-afterAll(() => { server.close(); });
+afterAll(async () => { await server.close(); });
 
 async function call(who: keyof typeof tokens, path: string, body?: unknown) {
   const r = await fetch(app.baseUrl + path, { headers: { authorization: `Bearer ${tokens[who]}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { method: "PUT", body: JSON.stringify(body) } : {}) });

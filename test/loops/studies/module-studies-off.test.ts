@@ -109,7 +109,7 @@ it("全开时研究的分组、工具、接口、运行种类、拉取顺序、�
     const since = new Date(Date.now() - 86400_000).toISOString(), until = now();
     expect(extensions("briefSections")).toHaveLength(1);
     expect(await extensions("briefSections")[0](app, since, until)).toBe(await studyBrief.studyBrief(app, since, until));
-    vi.spyOn(studyBrief, "studyBrief").mockReturnValue("## 上一轮的探索\n\n### 示例研究 · 第 1 轮");
+    vi.spyOn(studyBrief, "studyBrief").mockResolvedValue("## 上一轮的探索\n\n### 示例研究 · 第 1 轮");
     const brief = await createRun(app, { kind: "brief", title: "简报", userId: "owner" });
     const ctx = { app, run: brief, signal: new AbortController().signal, event() {}, output() {} };
     await __testHandlers.get("brief")!(ctx);
@@ -155,9 +155,9 @@ it("关着重启：旧研究卡失效、排队的派来试验和修复取消、�
     import { getStage } from "./src/loops/flows/store.ts";
     import "./src/kernel/agent/jobs.ts";
     import "./src/loops/flows/engine.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
-      startWorker(app);
+      await startWorker(app);
       for (const id of ${JSON.stringify(cancelled)}) {
         const r = await waitForRun(app, id);
         assert.equal(r.status, "cancelled", id);
@@ -165,7 +165,7 @@ it("关着重启：旧研究卡失效、排队的派来试验和修复取消、�
       }
       const trial = await waitForRun(app, ${JSON.stringify(trialRun)});
       assert.notEqual(trial.status, "cancelled");
-      const s = getStage(app, ${JSON.stringify(other.id)}, "try");
+      const s = await getStage(app, ${JSON.stringify(other.id)}, "try");
       assert.equal(s.state, "blocked");
       assert.equal(s.note, "无法开始：研究功能不可用");
     } finally { stopWorker(); app.db.close(); }

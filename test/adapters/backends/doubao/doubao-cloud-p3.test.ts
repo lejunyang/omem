@@ -447,7 +447,7 @@ it.skipIf(!hasGit).each(["cancelled", "failed"])("revokes held grants and import
   Object.assign(reopened.config, f.app.config);
   const server = await startServer(reopened, { host: "127.0.0.1", port: Number(new URL(f.app.baseUrl).port), quiet: true, secure: false });
   cleanup.push(async () => { await closeAllRunGit(reopened); await server.close(); reopened.db.close(); });
-  stopRun(reopened, f.id, status === "failed" ? "指定失败" : undefined);
+  await stopRun(reopened, f.id, status === "failed" ? "指定失败" : undefined);
   await closeRunGit(reopened, f.id);
   expect((await getRun(reopened, f.id)).status).toBe(status);
   expect(git(f.workspace, ["rev-parse", "HEAD"])).toBe(accepted);

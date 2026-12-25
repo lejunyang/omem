@@ -225,8 +225,8 @@ describe.skipIf(!!reason).each(["maintained", "computed"] as const)("PostgreSQL 
     }
     const before = await all(db, "select id,space_id,title_length,body_length from pages_bm25 order by id"), pages = await all(db, "select id,asks from pages order by id");
     const originalPut = index.put;
-    const put = vi.spyOn(index, "put").mockImplementation(function(kind, records) {
-      originalPut.call(index, kind, records);
+    const put = vi.spyOn(index, "put").mockImplementation(async function(kind, records) {
+      await originalPut.call(index, kind, records);
       throw new Error("batch failed");
     });
     try { await expect(() => rebuild("page")).rejects.toThrow("batch failed"); } finally { put.mockRestore(); }

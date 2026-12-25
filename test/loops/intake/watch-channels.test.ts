@@ -27,7 +27,7 @@ beforeEach(async () => {
   server = Fastify();
   registerListenRoutes(server, app, () => "owner");
   setBotInChatForTests(null);
-  vi.spyOn(sessions, "maybeSummarize").mockImplementation(() => null);
+  vi.spyOn(sessions, "maybeSummarize").mockImplementation(async () => null);
 });
 afterEach(async () => {
   await server.close();

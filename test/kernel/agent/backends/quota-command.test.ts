@@ -103,7 +103,7 @@ describe("declarative quota adapter", () => {
       expect(await quotaAvoid(app, { ...p, model: "sample-small" })).toBeNull();
       expect(await quotaAvoid(app, { ...p, model: "sample-pro2" })).toBeNull();
       app.config.agents.queue = [{ profile: p.id, dailyAfter: 1 }];
-      noteQueueAbandoned(app, p);
+      await noteQueueAbandoned(app, p);
       expect(await outOfQuotaUntil(app, p)).toBe(reset);
       expect((await queueReport(app, p))[0].message).toMatch(/今天排队太多/);
       expect(await refreshQuota(app, { ...p, env: { SAMPLE_QUOTA: "invalid" } })).toEqual(snap);
@@ -128,7 +128,7 @@ describe("declarative quota adapter", () => {
       declarePluginBackends("sample", "示例", [{ ...backend, envNames: env }]); unregister = registerPluginBackends("sample");
       await refreshQuota(app, p, 0);
       app.config.agents.queue = [{ profile: p.id, dailyAfter: 1 }];
-      noteQueueAbandoned(app, p, Date.parse("2026-11-29T17:45:00Z"));
+      await noteQueueAbandoned(app, p, Date.parse("2026-11-29T17:45:00Z"));
       expect(await outOfQuotaUntil(app, p, new Date("2026-11-29T17:45:00Z"))).toBe("2026-11-30T16:00:00.000Z");
     } finally { app.db.close(); }
   });

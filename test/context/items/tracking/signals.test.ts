@@ -176,7 +176,7 @@ describe("团队的标准", () => {
     expect(await labels("S-1")).not.toContain("due");
   });
   it("一句话的走判断方案：一件需求的几条一次问完；事实没变不重复问，过一个工作日、事实变了、改了问法才重问", async () => {
-    vi.spyOn(decision, "decisionReady").mockReturnValue(true);
+    vi.spyOn(decision, "decisionReady").mockResolvedValue(true);
     const asked: string[][] = [];
     let yes = "scope";
     vi.spyOn(decision, "decideMany").mockImplementation(async (_app, material, questions, opts) => {
@@ -208,7 +208,7 @@ describe("团队的标准", () => {
     expect(asked.at(-1)).toEqual(["wait"]);
   });
   it("一句话的没问成：原来的提醒留着，一小时后再试", async () => {
-    vi.spyOn(decision, "decisionReady").mockReturnValue(true);
+    vi.spyOn(decision, "decisionReady").mockResolvedValue(true);
     const ask = vi.spyOn(decision, "decideMany").mockImplementation(async (_a, _m, q) => Object.fromEntries(Object.keys(q).map(id => [id, { choice: "yes", probabilities: { yes: 0.95, no: 0.05 }, confidence: null, by: "测试模型" }])));
     setStory(app, "S-1", { title: "甲", stages: [{ id: "fe" }] });
     await own(standard("wait", { name: "没人管", ask: "是不是没人在推进？" }));
@@ -306,7 +306,7 @@ describe("说“不对”", () => {
     expect(await value()).toBe("3");
   });
   it("插件的提议关掉这一种；一句话的把说不对的几次写成例外", async () => {
-    vi.spyOn(decision, "decisionReady").mockReturnValue(true);
+    vi.spyOn(decision, "decisionReady").mockResolvedValue(true);
     vi.spyOn(decision, "decideMany").mockImplementation(async (_a, _m, q) => Object.fromEntries(Object.keys(q).map(id => [id, { choice: "yes", probabilities: { yes: 0.95, no: 0.05 }, confidence: null, by: "测试模型" }])));
     await own(standard("wait", { name: "没人管", ask: "是不是没人在推进？" }));
     setStory(app, "S-1", { title: "甲", stages: [{ id: "fe", due: "2020-01-01" }] });

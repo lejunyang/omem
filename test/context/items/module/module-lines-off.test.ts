@@ -402,11 +402,11 @@ it("关掉重启的 worker 取消排队的看线和收尾运行，写原因；�
     import { openHome } from "./test/helpers.ts";
     import { startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
     import { disabledRunModule } from "./src/kernel/runs/handlers.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
       // A next step's run is the items' too (a step from a notice card, an item the assistant made): not the lines'.
-      assert.equal(disabledRunModule({ kind: "agent", input: JSON.stringify({ lineNext: "nx_sample" }) }, () => undefined), undefined);
-      startWorker(app);
+      assert.equal(await disabledRunModule({ kind: "agent", input: JSON.stringify({ lineNext: "nx_sample" }) }, () => undefined), undefined);
+      await startWorker(app);
       for (const id of ${JSON.stringify([look.id, wrap.id])}) {
         const old = await waitForRun(app, id);
         assert.equal(old.status, "cancelled"); assert.equal(old.error, "模块 lines 已关闭");

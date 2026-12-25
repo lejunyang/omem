@@ -109,7 +109,7 @@ describe("weeks of material, a day at a time", () => {
       kinds: { updated: { right: 1, stale: 2, unknown: 0, wrong: 0 }, single: { right: 0, stale: 0, unknown: 2, wrong: 0 }, never: { right: 2, stale: 0, unknown: 0, wrong: 1 } },
       weeks: exams.map((e, i) => ({ at: e.at, of: i ? 3 : 2, right: [2, 1, 0][i] })) });
     // 新旧都说到、以新的为准的，算答对。
-    expect(markByWords(questions[0], questions[0].answers[1], [questions[0].answers[0]], "原来是周二，现在改到周四。")).toBe("right");
+    expect(await markByWords(questions[0], questions[0].answers[1], [questions[0].answers[0]], "原来是周二，现在改到周四。")).toBe("right");
   });
 
   it("is cut out of a library: of a chat what was said that day, of a document what it had become by then", async () => {

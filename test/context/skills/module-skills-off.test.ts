@@ -133,7 +133,7 @@ it("关闭撤下技能的工具、注入、接口、整理和晋升提示，接�
   const before = snapshot();
   // Never the agents' real folders: the sweep and the status are stand-ins.
   const tick = vi.spyOn(agentSkills, "tickAgentSkills").mockResolvedValue(null);
-  vi.spyOn(agentSkills, "takeOverStatus").mockReturnValue({ takeOver: true } as unknown as Awaited<ReturnType<typeof agentSkills.takeOverStatus>>);
+  vi.spyOn(agentSkills, "takeOverStatus").mockResolvedValue({ takeOver: true } as unknown as Awaited<ReturnType<typeof agentSkills.takeOverStatus>>);
   const queued = await createRun(app, { kind: "skill-organize", userId: "owner", spaceId: "personal", title: "整理技能分组" });
   app.db.close();
 
@@ -143,9 +143,9 @@ it("关闭撤下技能的工具、注入、接口、整理和晋升提示，接�
     import assert from "node:assert/strict";
     import { openHome } from "./test/helpers.ts";
     import { startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
-      startWorker(app);
+      await startWorker(app);
       const done = await waitForRun(app, ${JSON.stringify(queued.id)});
       assert.equal(done.status, "cancelled");
       assert.equal(done.error, "模块 skills 已关闭");

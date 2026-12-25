@@ -97,7 +97,7 @@ describe("POST /api/browser/context", async () => {
   });
   it("finds clip images and notes by pageUrl, including newly saved text-only clips", async () => {
     await source("clip/example/image.png", "project-a", { pageUrl: "https://CLIPS.example.com/page/?utm_source=mail" }, "image");
-    const ingest = vi.spyOn(jobs, "scheduleIngest").mockReturnValue(null);
+    const ingest = vi.spyOn(jobs, "scheduleIngest").mockResolvedValue(null);
     const clip = await saveClip(app, "owner", clipSchema.parse({ mode: "source", space: "project-a", title: "操作说明", text: "退款操作", pageUrl: "https://clips.example.com/page" }));
     expect(ingest).toHaveBeenCalled();
     const result = await get("https://clips.example.com/page#part");

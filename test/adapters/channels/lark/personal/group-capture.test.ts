@@ -53,7 +53,7 @@ beforeEach(async () => {
   [n, seen.rules, seen.watch, seen.mentions] = [0, [], [], []];
   vi.spyOn(rules, "dispatchRuleEvent").mockImplementation(async (_app, e) => { seen.rules.push(e.message!.id!); return undefined as never; });
   vi.spyOn(watch, "routeWatchedMessages").mockImplementation(async (_app, _chat, _name, m) => { seen.watch.push(...m.map((x) => x.id)); return 0; });
-  vi.spyOn(mentions, "queueMention").mockImplementation((_app, _chat, m) => { seen.mentions.push(...m.map((x) => x.message_id)); return null; });
+  vi.spyOn(mentions, "queueMention").mockImplementation(async (_app, _chat, m) => { seen.mentions.push(...m.map((x) => x.message_id)); return null; });
 });
 afterEach(() => { vi.restoreAllMocks(); bot.stop(); setLarkCliForTests(null); app.db.close(); });
 

@@ -149,7 +149,7 @@ describe("omem 内部事件触发规则", () => {
     expect((await fired(r.id)).map((f) => f.summary)).toEqual([expect.stringContaining("这里的")]);
   });
 
-  it("保存时核对：至少一种事件、只能用 omem 字段、没有群的动作", () => {
+  it("保存时核对：至少一种事件、只能用 omem 字段、没有群的动作", async () => {
     await expect(() => rule([])).rejects.toThrow("至少选一种事件");
     await expect(() => rule(["run.done"], { conditions: { field: "chat.name", op: "contains", value: "x" } })).rejects.toThrow("只能用 omem 的字段");
     await expect(() => rule(["run.done"], { actions: [{ type: "invite-bot" }] })).rejects.toThrow("没有群");

@@ -104,7 +104,7 @@ describe("TraeX model restriction", () => {
       expect(await outOfQuotaList(app)).toEqual([]);
     } finally {
       await releaseAll();
-      server.close();
+      await server.close();
     }
   }, 60_000);
 });

@@ -47,7 +47,7 @@ export async function ownRulesApp() {
     },
     chatMembers: { isInChat: async ({ path }: any) => ({ code: 0, data: { is_in_chat: botGroups.has(path.chat_id) } }) },
   } } as never);
-  vi.spyOn(routine, "accountProblem").mockReturnValue(null);
+  vi.spyOn(routine, "accountProblem").mockResolvedValue(null);
   const role = vi.spyOn(runner, "runRole").mockResolvedValue({ text: "退款按未发货的行算。", profileId: "demo" } as never);
   forgetBotChatsForTests(app);
   registerChannel(app, larkChannelInstance(app, "main"));

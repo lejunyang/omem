@@ -23,9 +23,9 @@ beforeEach(async () => {
   setLarkClient({ im: { message: { create: async () => { requests.push("create"); return { code: 0 }; }, patch: async () => { requests.push("patch"); return { code: 0 }; } } } });
   setLarkCliForTests(async () => ({ code: 0, data: {} }));
   vi.spyOn(bot, "startLarkBot").mockResolvedValue({ stop() {} } as never);
-  vi.spyOn(docs, "resumeRefresh").mockReturnValue(false);
-  vi.spyOn(wiki, "resumeCrawls").mockImplementation(() => {});
-  vi.spyOn(knowledge, "backfillFailures").mockReturnValue(0);
+  vi.spyOn(docs, "resumeRefresh").mockResolvedValue(false);
+  vi.spyOn(wiki, "resumeCrawls").mockImplementation(async () => {});
+  vi.spyOn(knowledge, "backfillFailures").mockResolvedValue(0);
   vi.spyOn(auth, "watchOwnerLogin").mockImplementation(() => {});
   vi.spyOn(auth, "cliUser").mockResolvedValue(null);
 });

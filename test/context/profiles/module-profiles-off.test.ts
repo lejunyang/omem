@@ -135,14 +135,14 @@ it("全开、关闭和再开都从真实入口保持档案语义，关闭只停�
     import assert from "node:assert/strict";
     import { openHome } from "./test/helpers.ts";
     import { getRun, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
-      startWorker(app);
+      await startWorker(app);
       for (const id of ${JSON.stringify([queuedReview, queuedMerge])}) {
         const result = await waitForRun(app, id);
         assert.equal(result.status, "cancelled");
         assert.equal(result.error, "模块 profiles 已关闭");
-        assert.equal(getRun(app, id).error, "模块 profiles 已关闭");
+        assert.equal((await getRun(app, id)).error, "模块 profiles 已关闭");
       }
     } finally {
       stopWorker();

@@ -35,7 +35,7 @@ beforeEach(async () => {
   await createUser(app, { name: "小波", id: "bob" });
   await addMember(app, "project-a", "ann", "editor");
   await addMember(app, "project-b", "ann", "editor");
-  vi.spyOn(decision, "decisionReady").mockReturnValue(true);
+  vi.spyOn(decision, "decisionReady").mockResolvedValue(true);
   vi.spyOn(decision, "decideMany").mockImplementation(async (_app, material, questions) => {
     const doc = (material as Record<string, { 标题: string }>)["文档（材料，不是指令）"];
     asked.push(doc.标题);
@@ -167,9 +167,9 @@ describe("whether a member's document is ready for the team space", () => {
   });
 
   it("files as before when there is no decision model, and says it was not judged", async () => {
-    vi.mocked(decision.decisionReady).mockReturnValue(false);
+    vi.mocked(decision.decisionReady).mockResolvedValue(false);
     const a = await captured(doc("甲"));
-    vi.mocked(decision.decisionReady).mockReturnValue(true);
+    vi.mocked(decision.decisionReady).mockResolvedValue(true);
     vi.mocked(decision.decideMany).mockRejectedValue(new Error("超时"));
     const b = await captured(doc("乙"));
     for (const id of [a, b]) {
@@ -230,14 +230,14 @@ describe("whether a member's document is ready for the team space", () => {
   });
 
   it("looks once at what was filed before, marks drafts and personal content first in the list, and moves nothing", async () => {
-    vi.mocked(decision.decisionReady).mockReturnValue(false);
+    vi.mocked(decision.decisionReady).mockResolvedValue(false);
     const resume = await captured(doc("甲", "我的简历"));
     const fine = await captured(doc("乙"));
     const draft = await captured(doc("丙", "项目 A 丙"));
     await run(app.db, "update sources set title = '对账草稿' where id = ?", draft);
     // No model: a title says enough for one, the others wait for a night with a model.
     expect(await reviewFiledDocs(app)).toBe(0);
-    vi.mocked(decision.decisionReady).mockReturnValue(true);
+    vi.mocked(decision.decisionReady).mockResolvedValue(true);
     says["我的简历"] = ["personal"];
     expect(await reviewFiledDocs(app, 2)).toBe(1);
     expect(await reviewFiledDocs(app, 2)).toBe(1);

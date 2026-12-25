@@ -15,7 +15,7 @@ it("回放的通用模型中转遇到 401 只记 P3 用量，不通知、不暂�
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
     setKey(app.home, "demo", "demo-key");
-    vi.spyOn(availability, "backendAvailable").mockImplementation((...args) => args[0].id === "codex@demo");
+    vi.spyOn(availability, "backendAvailable").mockImplementation(async (...args) => args[0].id === "codex@demo");
     const notify = vi.spyOn(notifications, "notifyHost").mockImplementation(() => { throw new Error("回放发了通知"); });
     const upstream = vi.fn(async () => Response.json({ error: { code: "invalid_api_key" } }, { status: 401 }));
     setRelayFetchForTests(upstream);

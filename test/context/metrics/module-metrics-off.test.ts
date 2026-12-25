@@ -222,13 +222,13 @@ it("关闭后重启的真实 worker 取消指标采集，普通 agent 运行照�
     import { openHome } from "./test/helpers.ts";
     import { registerHandler, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
     import "./src/main.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     registerHandler("agent", async ({ run }) => {
       assert.equal(run.id, ${JSON.stringify(ordinary.id)});
       return { sample: true };
     });
     try {
-      startWorker(app);
+      await startWorker(app);
       const collected = await waitForRun(app, ${JSON.stringify(pending.id)});
       assert.equal(collected.status, "cancelled");
       assert.equal(collected.error, "模块 metrics 已关闭");

@@ -12,7 +12,7 @@ import { close, team, yaml } from "./team-fixture.ts";
 vi.mock("../../../../src/kernel/asks/decision.ts", async (original) => ({ ...await original<typeof import("../../../../src/kernel/asks/decision.ts")>(), decisionReady: vi.fn(() => false), decide: vi.fn() }));
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 let t: Awaited<ReturnType<typeof team>>;
-beforeEach(async () => { t = await team(); vi.mocked(decisionReady).mockReturnValue(false); vi.mocked(decide).mockReset(); });
+beforeEach(async () => { t = await team(); vi.mocked(decisionReady).mockResolvedValue(false); vi.mocked(decide).mockReset(); });
 afterEach(() => close(t));
 
 // 小改动没有方案和评审；常规和大需求有；大需求再加一段灰度。
@@ -130,7 +130,7 @@ it("用到清单里没有的级别只提示；每一段都写了级别的拒绝"
 });
 
 it("一句话的条件判断时，多给需求点和前面阶段的结论", async () => {
-  vi.mocked(decisionReady).mockReturnValue(true);
+  vi.mocked(decisionReady).mockResolvedValue(true);
   vi.mocked(decide).mockResolvedValue({ choice: "no", probabilities: { no: 1 }, reason: "" } as never);
   await saveFlow(t.app, yaml("flow", [{ id: "clarify", name: "澄清", by: "owner", done: "confirm" }, { id: "design", name: "方案", by: "owner", when: "动了数据结构" }, { id: "code", name: "开发", by: "wait" }]), "owner");
   const id = await t.item();

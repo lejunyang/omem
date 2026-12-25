@@ -14,7 +14,7 @@ let app: Awaited<ReturnType<typeof testApp>>;
 const chat = { id: "oc_project", name: "项目 A" };
 beforeEach(async () => {
   app = await testApp();
-  vi.spyOn(decision, "decisionReady").mockReturnValue(true);
+  vi.spyOn(decision, "decisionReady").mockResolvedValue(true);
 });
 afterEach(() => {
   vi.restoreAllMocks();

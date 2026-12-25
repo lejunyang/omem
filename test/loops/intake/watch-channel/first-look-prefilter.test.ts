@@ -54,7 +54,7 @@ async function queuedLook({ addressed = false, capped = false } = {}) {
 }
 
 function decisionModel() {
-  vi.spyOn(decision, "decisionReady").mockReturnValue(true);
+  vi.spyOn(decision, "decisionReady").mockResolvedValue(true);
   return vi.spyOn(decision, "decide").mockResolvedValue({ by: "示例模型", choice: "no", probabilities: { yes: 0.1, no: 0.9 }, confidence: 0.9 });
 }
 

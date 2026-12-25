@@ -57,7 +57,7 @@ it("runs other statements on the connection while an iterator is open, without l
   const { both } = await pair();
   for (const app of both) {
     const seen: Array<[string, number]> = [];
-    for await (const row of iterate(app.db, "select key from kv where key like 'shape-%' order by key") as Iterable<{ key: string }>) {
+    for await (const row of iterate<{ key: string }>(app.db, "select key from kv where key like 'shape-%' order by key")) {
       const count = (await one<{ c: number }>(app.db, "select json_extract(value,'$.count') c from kv where key=?", row.key))!.c;
       await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", `seen-${row.key}`, String(count));
       seen.push([row.key, count]);

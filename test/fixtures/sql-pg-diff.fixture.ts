@@ -21,7 +21,7 @@ it('复用句柄下一例从上一例段后开始',async ()=>{
   expect(await one(db,"select value from kv where key='case'")).toEqual({value:'after'});
   await run(db,"update kv set value='next' where key='case'");
   const rows=iterate(db,"insert into kv(key,value) values('case','duplicate') returning key");
-  expect(()=>rows.next()).toThrow();rows.return!();
+  await expect(rows.next()).rejects.toThrow();await rows.return(undefined);
 });
 it('新句柄首次调用已在事务里时保留快照和提交状态',async ()=>{
   const other=openDb(join(process.env.TMPDIR!,'transaction.sqlite'));

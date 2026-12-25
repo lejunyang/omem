@@ -127,7 +127,7 @@ it("近七天的选择计入类别，包括升级前只有运行类型的记录"
   const { run: sql } = await import("../../../../src/core/db.ts");
   const ids = await seqMap(["ingest", "archive", "ask"], async kind => (await createRun(app, { userId: "owner", kind: kind as "ingest" | "archive" | "ask", title: kind })).id);
   for (const id of ids) await addRunEvent(app, id, "status", { choice: { current: "first · gemini-neon", picked: "second · gpt-sol · low" } });
-  sql(app.db, "update run_events set at='2000-01-01' where run_id=?", ids[2]);
+  await sql(app.db, "update run_events set at='2000-01-01' where run_id=?", ids[2]);
   expect(await policyUsage(app)).toEqual([{ class: "routine", profile: "second", model: "gpt-sol", effort: "low", count: 2 }]);
   app.db.close();
 });

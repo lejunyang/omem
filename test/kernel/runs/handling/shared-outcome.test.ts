@@ -32,7 +32,7 @@ beforeEach(async () => {
     await setRunOutput(app, input.runId!, { firstLook: { outcome: "answered", text: "周五验收。", point: "确认验收日期" } });
     return { ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
   });
-  vi.spyOn(decision, "decisionReady").mockReturnValue(true);
+  vi.spyOn(decision, "decisionReady").mockResolvedValue(true);
 });
 afterEach(() => {
   vi.restoreAllMocks();

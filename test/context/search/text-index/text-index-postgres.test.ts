@@ -190,8 +190,8 @@ describe.skipIf(!!reason)("PostgreSQL TextIndex", () => {
     }
     const before = await all(db, "select id,space_id,cast(document as text) document from pages_text order by id"), pages = await all(db, "select id,asks from pages order by id");
     const originalPut = index.put;
-    const put = vi.spyOn(index, "put").mockImplementation(function(kind, records) {
-      originalPut.call(index, kind, records);
+    const put = vi.spyOn(index, "put").mockImplementation(async function(kind, records) {
+      await originalPut.call(index, kind, records);
       throw new Error("batch failed");
     });
     try { await expect(() => rebuild("page")).rejects.toThrow("batch failed"); } finally { put.mockRestore(); }

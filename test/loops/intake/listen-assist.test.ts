@@ -182,7 +182,7 @@ describe("共同的线不用有关注也每天看一眼", () => {
   it("主人是成员：没开例行推进也没有共享后端时不看；看线的角色有共享后端时用它看，不退回他自己的账号，每天的次数照旧", async () => {
     const { app, line } = await team("xw");
     expect(await assistDue(app)).toEqual([]);
-    const shared = vi.spyOn(memberRunAi, "backgroundShared").mockReturnValue({ id: "team", profile: { id: "team" } as never });
+    const shared = vi.spyOn(memberRunAi, "backgroundShared").mockResolvedValue({ id: "team", profile: { id: "team" } as never });
     // 他自己的线照旧要例行推进开着。
     const own = await upsertItem(app, undefined, { userId: "xw", spaceId: "proj", kind: "line", title: "小王自己的线" }, "user");
     await saveContext(app, { kind: "item", itemId: own.id });
@@ -199,7 +199,7 @@ describe("共同的线不用有关注也每天看一眼", () => {
     await run(app.db, "update users set disabled_at = '2026-12-01' where id = 'xw'");
     expect(await assistDue(app)).toEqual([]);
     await run(app.db, "update users set disabled_at = null where id = 'xw'");
-    shared.mockReturnValue({ id: "team", why: "并发已满" });
+    shared.mockResolvedValue({ id: "team", why: "并发已满" });
     expect(await assistDue(app)).toEqual([]);
   });
 });

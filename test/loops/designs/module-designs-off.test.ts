@@ -183,9 +183,9 @@ it("关着重启：旧确认卡失效、排队的评估取消，直接编码照�
     import { openHome } from "./test/helpers.ts";
     import { startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
     import "./src/kernel/agent/jobs.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
-      startWorker(app);
+      await startWorker(app);
       const r = await waitForRun(app, ${JSON.stringify(assessment)});
       assert.equal(r.status, "cancelled");
       assert.equal(r.error, "模块 designs 已关闭");

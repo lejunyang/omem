@@ -66,7 +66,7 @@ it.skipIf(process.platform === "win32")("执行器经命令名选择扩展点，
   expect(unrelated).not.toHaveBeenCalled();
 });
 
-it.skipIf(process.platform === "win32")("模块开启但依赖未安装，两个挂载入口保留原安装错误", () => {
+it.skipIf(process.platform === "win32")("模块开启但依赖未安装，两个挂载入口保留原安装错误", async () => {
   const error = new Error("未安装 @larksuite/cli；请重新安装 omem 依赖");
   vi.mocked(cliPath.larkCliInstallation).mockImplementation(() => { throw error; });
   expect(() => commandMounts(guarded, "")).toThrow(error);

@@ -37,9 +37,9 @@ beforeEach(async () => {
     return { code: 0, data: { message_id: "om_" + sent.length } };
   };
   setLarkClient({ im: { message: { create, reply: create } } } as never);
-  vi.spyOn(accounts, "memberAccountPlan").mockReturnValue({ kind: "login", entry, reason: "成员没登录示例 AI" });
+  vi.spyOn(accounts, "memberAccountPlan").mockResolvedValue({ kind: "login", entry, reason: "成员没登录示例 AI" });
   vi.spyOn(accounts, "startLogin").mockResolvedValue({ url: "https://auth.example.test/device", code: "DEMO-1234" } as never);
-  vi.spyOn(accounts, "loggedIn").mockReturnValue(false);
+  vi.spyOn(accounts, "loggedIn").mockResolvedValue(false);
 });
 afterEach(() => { vi.restoreAllMocks(); setLarkClient(null); syncModules({}); app.db.close(); });
 

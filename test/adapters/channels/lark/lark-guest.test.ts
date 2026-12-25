@@ -49,7 +49,7 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
   await createSpace(app, { id: "team", name: "项目 A", kind: "project" });
   afterAll(async () => {
     await releaseAll();
-    server.close();
+    await server.close();
   });
   afterEach(() => setLarkCliForTests(null));
 

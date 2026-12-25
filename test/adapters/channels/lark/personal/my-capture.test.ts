@@ -31,7 +31,7 @@ for (const id of ["ann", "bob"]) {
 }
 await addMember(app, "project-a", "ann", "editor");
 const tokens: Record<string, string> = { ann: await createApiToken(app, "ann", "测试"), bob: await createApiToken(app, "bob", "测试"), owner: await createApiToken(app, "owner", "测试") };
-afterAll(() => { setLarkCliForTests(null); server.close(); });
+afterAll(async () => { setLarkCliForTests(null); await server.close(); });
 afterEach(async () => { for (const table of ["capture_settings", "capture_rules", "material_decisions"]) await run(app.db, `delete from ${table}`); });
 
 const ORIGIN = "https://tenant.larkoffice.com";

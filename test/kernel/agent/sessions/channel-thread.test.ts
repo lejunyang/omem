@@ -66,7 +66,7 @@ it("群提示经实例 thread.notes，只传本轮消息和当前 actor", async 
 it("之前的调查经实例 thread.lookedAbout 获取本轮关联消息", async () => {
   const { app, messages, turn, inst } = await setup();
   const thread = larkThread(app); const about = vi.spyOn(thread, "lookedAbout"); inst(thread);
-  const earlier = vi.spyOn(looks, "earlierLooksContext").mockReturnValue("");
+  const earlier = vi.spyOn(looks, "earlierLooksContext").mockResolvedValue("");
   await turn();
   expect(about).toHaveBeenCalledWith("oc_demo", messages);
   expect(earlier).toHaveBeenCalledWith(app, "oc_demo", ["om_now"], "owner");
