@@ -7,7 +7,7 @@ import { run } from "../../../../src/core/db.ts";
 import { saveConfig } from "../../../../src/core/config.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { __testHandlers, addRunEvent, getRun, runEvents, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
-import { addPeer, invite } from "../../../../src/kernel/peers/peers.ts";
+import { addPeer, invite, listPeers, savePeers } from "../../../../src/kernel/peers/peers.ts";
 import { createBranchReview } from "../../../../src/loops/coding/code.ts";
 import { reviewsOf } from "../../../../src/loops/coding/review/review.ts";
 import { setReviewRetryDelayForTests } from "../../../../src/loops/coding/review/review-chain.ts";
@@ -67,9 +67,10 @@ it("reviews with two sessions at once, one here and one on another device that r
   expect(away.away.write).toContain("只能读");
   expect(said("reviewer")).not.toContain("code_workspace");
 
-  // The device is off: its session's check is done by an AI here.
+  // The device is off (nothing answers at its address; closing the server itself would wait for the connections
+  // this process still holds to it): its session's check is done by an AI here.
   setReviewRetryDelayForTests(10);
-  await servers.shift()!.close();
+  savePeers(app, listPeers(app).map((p) => ({ ...p, url: "http://127.0.0.1:9" })));
   const alone = await review();
   expect(by(alone.id)).toEqual({ reviewer: "fake", "review-business": "fake" });
-}, 240_000);
+}, 120_000);
