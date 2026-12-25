@@ -203,7 +203,7 @@ describe("items the assistant makes on its own", () => {
     expect(got[0]).toMatchObject({ handle_run: runId, chat_kind: "item", ask: "候选甲\n候选甲的理由" });
     expect(got.every((x) => x.settled_at)).toBe(true);
     // The owner's reply habits for 有人找你 are not about items.
-    expect(replyStats(app).samples).toBe(0);
+    expect(replyStats(app, "owner").samples).toBe(0);
   });
 
   it("does not make the same candidate twice, nor what the owner just turned down, and leaves a candidate's status to the owner", async () => {

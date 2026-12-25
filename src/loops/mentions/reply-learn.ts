@@ -1,8 +1,9 @@
 import { NOT_MEETING } from "../../context/cases/records.ts";
-import { registeredExtensions } from "../../kernel/modules/extension-points.ts";
+import { extensions, registeredExtensions } from "../../kernel/modules/extension-points.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
+import { isOwner } from "../../kernel/identity/permissions.ts";
 import { mentionChannel, type MentionChannel, type MentionInfo, type MentionMessage } from "./channel.ts";
 
 /**
@@ -11,6 +12,9 @@ import { mentionChannel, type MentionChannel, type MentionInfo, type MentionMess
  * what the owner did with the draft (sent, changed, not sent and why), and what the owner wrote there
  * themselves afterwards — or that they wrote nothing. The host only keeps these facts and shows the
  * nearest ones to the triage and the handler; how to answer stays the model's call.
+ *
+ * A sample is of the person who was looked for (`user_id`): “the owner” below is that person, and each
+ * learns only from their own.
  */
 
 /**
@@ -34,7 +38,7 @@ const WATCH_MS = 24 * 3600_000;
 const RECENT_MS = 60 * 86400_000;
 
 type Row = {
-  id: string; handle_run: string | null; channel: string; chat_id: string; chat_kind: string; chat_name: string; topic_id: string | null;
+  id: string; user_id: string; handle_run: string | null; channel: string; chat_id: string; chat_kind: string; chat_name: string; topic_id: string | null;
   asker_id: string | null; asker_name: string; ask: string; what: string; message_ids: string; last_ms: number;
   draft: string | null; decision: string | null; final: string | null; reason: string | null;
   owner_reply: string | null; settled_at: string | null; created_at: string; note?: string | null;
@@ -47,15 +51,18 @@ const MESSAGES = `${NOT_MEETING} and source != 'item'`;
 /** 关注关着时，“有人找你”仍读写样本、接续和关闭旧问题。提示里的案例和经验由 extensions 按开关提供。 */
 export const mentionRecords = () => registeredExtensions("mentionCases")[0].handler;
 
-/** A message looking for the owner reached the flow (whether or not the owner had seen it by then). Once per mention run. */
-export function noteAsk(app: App, runId: string, channel: MentionChannel, chat: { chatId: string; chatName: string; chatKind: string; topicId: string | null }, messages: MentionMessage[], what = "") {
+/**
+ * A message looking for the owner reached the flow (whether or not the owner had seen it by then). Once per mention run.
+ * A member's is in no 关注: the default one, whose lessons its context feeds, is the owner's.
+ */
+export function noteAsk(app: App, userId: string, runId: string, channel: MentionChannel, chat: { chatId: string; chatName: string; chatKind: string; topicId: string | null }, messages: MentionMessage[], what = "") {
   if (!messages.length) return;
   const last = messages[messages.length - 1];
   run(app.db,
-    `insert into reply_samples(id, channel, chat_id, chat_kind, chat_name, topic_id, asker_id, asker_name, ask, what, message_ids, last_ms, created_at, context_id)
-     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set what = case when excluded.what != '' then excluded.what else reply_samples.what end`,
+    `insert into reply_samples(id, channel, chat_id, chat_kind, chat_name, topic_id, asker_id, asker_name, ask, what, message_ids, last_ms, created_at, context_id, user_id)
+     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set what = case when excluded.what != '' then excluded.what else reply_samples.what end`,
     runId, channel.id, chat.chatId, chat.chatKind, chat.chatName, chat.topicId, last.senderId, last.sender,
-    truncate(messages.map((m) => m.text).join("\n"), 800), what, JSON.stringify(messages.map((m) => m.id)), Math.max(...messages.map((m) => m.atMs)), now(), mentionRecords().defaultContext(app).id);
+    truncate(messages.map((m) => m.text).join("\n"), 800), what, JSON.stringify(messages.map((m) => m.id)), Math.max(...messages.map((m) => m.atMs)), now(), isOwner(app, userId) ? mentionRecords().defaultContext(app).id : null, userId);
 }
 /** The handling that took the sample's messages. */
 export function noteHandling(app: App, mentionRun: string, handleRun: string, what: string) {
@@ -85,7 +92,7 @@ export function noteOwnerAnswered(app: App, handleRun: string, said: { text: str
  * What the owner wrote where they were looked for, after the asker's last message and before now (the
  * channel's `ownerSaid`: the topic, a reply to the message, the private chat): their own answer, if any.
  */
-export function ownerAnswered(app: App, m: Pick<MentionInfo, "channel" | "chatId" | "chatKind" | "topicId" | "messageIds">): { text: string; atMs: number } | null {
+export function ownerAnswered(app: App, userId: string, m: Pick<MentionInfo, "channel" | "chatId" | "chatKind" | "topicId" | "messageIds">): { text: string; atMs: number } | null {
   let channel: MentionChannel;
   try {
     channel = mentionChannel(m.channel);
@@ -93,11 +100,11 @@ export function ownerAnswered(app: App, m: Pick<MentionInfo, "channel" | "chatId
     return null;
   }
   if (!channel.ownerSaid) return null;
-  const asked = channel.messages(app, m.messageIds);
+  const asked = channel.messages(app, userId, m.messageIds);
   if (!asked.length) return null;
   const after = Math.max(...asked.map((x) => x.atMs));
   // Up to a minute ahead: the chat's clock and this one's do not quite agree.
-  return channel.ownerSaid(app, { chatId: m.chatId, chatKind: m.chatKind, topicId: m.topicId, messageIds: m.messageIds }, after, Date.now() + 60_000)[0] ?? null;
+  return channel.ownerSaid(app, userId, { chatId: m.chatId, chatKind: m.chatKind, topicId: m.topicId, messageIds: m.messageIds }, after, Date.now() + 60_000)[0] ?? null;
 }
 
 /**
@@ -115,7 +122,7 @@ export function settleSamples(app: App) {
       continue;
     }
     const until = s.last_ms + WATCH_MS;
-    const said = channel.ownerSaid?.(app, { chatId: s.chat_id, chatKind: s.chat_kind as "p2p" | "group", topicId: s.topic_id, messageIds: JSON.parse(s.message_ids) as string[] }, s.last_ms, until) ?? [];
+    const said = channel.ownerSaid?.(app, s.user_id, { chatId: s.chat_id, chatKind: s.chat_kind as "p2p" | "group", topicId: s.topic_id, messageIds: JSON.parse(s.message_ids) as string[] }, s.last_ms, until) ?? [];
     // What omem sent for the owner (the draft they sent) is not their own wording.
     const own = said.filter((m) => !s.final || flat(m.text, 400) !== flat(s.final, 400));
     const done = Date.now() > until;
@@ -124,13 +131,28 @@ export function settleSamples(app: App) {
   }
 }
 
+/** The samples a person learns from: their own, and for a member only those of chats they are still in. */
+function mine(app: App, userId: string): { sql: string; args: string[]; has: (chatId: string) => boolean } {
+  if (isOwner(app, userId)) return { sql: "user_id = ?", args: [userId], has: () => true };
+  const chats = all<{ channel: string; chat_id: string }>(app.db, "select distinct channel, chat_id from reply_samples where user_id = ? and created_at > ?", userId, new Date(Date.now() - RECENT_MS).toISOString())
+    .filter((c) => mentionChannel(c.channel).inChat(app, userId, c.chat_id)).map((c) => c.chat_id);
+  return { sql: `user_id = ? and ${chats.length ? `chat_id in (${chats.map(() => "?").join(",")})` : "1 = 0"}`, args: [userId, ...chats], has: (id) => chats.includes(id) };
+}
+
+/** Whether this run may read what the person did with earlier messages: the owner's go across every space, a member's are their own. */
+export const readsHistory = (app: App, userId: string, readable: string[] | null) => {
+  const cases = extensions("mentionCases")[0];
+  return !!cases && (isOwner(app, userId) ? cases.globalCaseHistory(app, userId, readable) : cases.caseInputsOn());
+};
+
 const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : 0);
 
 /** How long the owner's replies usually are (their own wording, and drafts they changed before sending); 0 with fewer than five. */
-export function typicalReplyLength(app: App) {
+export function typicalReplyLength(app: App, userId: string) {
+  const own = mine(app, userId);
   const rows = all<{ t: string }>(app.db,
-    `select coalesce(owner_reply, final) t from reply_samples where created_at > ? and (owner_reply is not null or decision = 'edited') order by created_at desc limit 60`,
-    new Date(Date.now() - RECENT_MS).toISOString());
+    `select coalesce(owner_reply, final) t from reply_samples where ${own.sql} and created_at > ? and (owner_reply is not null or decision = 'edited') order by created_at desc limit 60`,
+    ...own.args, new Date(Date.now() - RECENT_MS).toISOString());
   return rows.length < 5 ? 0 : median(rows.map((r) => r.t.length));
 }
 
@@ -146,12 +168,13 @@ function outcome(s: Row) {
 }
 
 /** The samples that say something (a decision, the owner's own reply, or a settled silence), nearest first: this person, this chat, then the rest. */
-function nearest(app: App, to: { askerId: string | null; chatId: string; text?: string }, limit: number) {
+function nearest(app: App, userId: string, to: { askerId: string | null; chatId: string; text?: string }, limit: number) {
   // With the new message: the cases closest to it (same person, same chat, alike in words; channels/listen-cases.ts).
-  if (to.text) return mentionRecords().nearCases(app, { askerId: to.askerId, chatId: to.chatId, text: to.text }, limit * 2).filter((c) => c.chat_kind !== "item").slice(0, limit) as unknown as Row[];
+  const own = mine(app, userId);
+  if (to.text) return mentionRecords().nearCases(app, { userId, askerId: to.askerId, chatId: to.chatId, text: to.text }, isOwner(app, userId) ? limit * 2 : 400).filter((c) => c.chat_kind !== "item" && own.has(c.chat_id)).slice(0, limit) as unknown as Row[];
   const since = new Date(Date.now() - RECENT_MS).toISOString();
   const said = `(decision is not null or owner_reply is not null or settled_at is not null) and ${MESSAGES}`;
-  const pick = (where: string, n: number, ...params: (string | number)[]) => all<Row>(app.db, `select * from reply_samples where created_at > ? and ${said} and ${where} order by created_at desc limit ?`, since, ...params, n);
+  const pick = (where: string, n: number, ...params: (string | number)[]) => all<Row>(app.db, `select * from reply_samples where ${own.sql} and created_at > ? and ${said} and ${where} order by created_at desc limit ?`, ...own.args, since, ...params, n);
   const seen = new Set<string>();
   const out: Row[] = [];
   const add = (rows: Row[]) => {
@@ -175,21 +198,23 @@ const WRONG_MS = 30 * 86400_000;
  * the owner's sentence on what was wrong and what they replied themselves — counter-examples the handler
  * reads first. Empty when there are none.
  */
-export function wrongDrafts(app: App, to: { channel: string; chatKind: string }, limit = 3) {
+export function wrongDrafts(app: App, userId: string, to: { channel: string; chatKind: string }, limit = 3) {
+  const own = mine(app, userId);
   const rows = all<Row>(app.db,
-    `select * from reply_samples where channel = ? and chat_kind = ? and decision = 'dropped' and reason = 'wrong' and decided_at > ? and ${MESSAGES} order by decided_at desc limit ?`,
-    to.channel, to.chatKind, new Date(Date.now() - WRONG_MS).toISOString(), limit);
+    `select * from reply_samples where ${own.sql} and channel = ? and chat_kind = ? and decision = 'dropped' and reason = 'wrong' and decided_at > ? and ${MESSAGES} order by decided_at desc limit ?`,
+    ...own.args, to.channel, to.chatKind, new Date(Date.now() - WRONG_MS).toISOString(), limit);
   return rows.map((s) => `- ${s.asker_name || "对方"}${s.chat_kind === "p2p" ? "（私聊）" : `（${s.chat_name}）`}问「${flat(s.ask, 110)}」→ 你拟的「${flat(s.draft ?? "", 140)}」，本人说结论不对${s.note ? `：「${flat(s.note, 140)}」` : ""}${s.owner_reply ? `；本人自己回的是「${flat(s.owner_reply, 160)}」` : ""}`).join("\n");
 }
 
 /** For the triage: what the owner did with this person's and this chat's earlier messages, in a line or two. */
-export function habitLine(app: App, to: { askerId: string | null; askerName: string; chatId: string; chatKind: string }) {
+export function habitLine(app: App, userId: string, to: { askerId: string | null; askerName: string; chatId: string; chatKind: string }) {
   settleSamples(app);
   const since = new Date(Date.now() - RECENT_MS).toISOString();
+  const own = mine(app, userId);
   const count = (where: string, ...p: string[]) => one<{ n: number; own: number; silent: number; sent: number; dropped: number; no_need: number; self: number }>(app.db,
     `select count(*) n, sum(owner_reply is not null) own, sum(owner_reply is null and settled_at is not null and coalesce(decision, '') not in ('sent', 'edited', 'auto')) silent,
             sum(decision in ('sent', 'edited', 'auto')) sent, sum(decision in ('dropped', 'preempted')) dropped, sum(reason = 'no-need') no_need, sum(reason = 'self' or decision = 'preempted') self
-       from reply_samples where created_at > ? and ${MESSAGES} and ${where}`, since, ...p)!;
+       from reply_samples where ${own.sql} and created_at > ? and ${MESSAGES} and ${where}`, ...own.args, since, ...p)!;
   const why = (c: ReturnType<typeof count>) => [c.no_need ? `${c.no_need} 次本人说不用回` : "", c.self ? `${c.self} 次本人自己回了` : ""].filter(Boolean).join("、");
   const line = (label: string, c: ReturnType<typeof count>) =>
     c.n ? `${label}近 60 天找过本人 ${c.n} 次：本人自己回了 ${c.own ?? 0} 次，没回 ${c.silent ?? 0} 次${(c.sent ?? 0) + (c.dropped ?? 0) ? `；拟好的回复发了 ${c.sent ?? 0} 次、没发 ${c.dropped ?? 0} 次${why(c) ? `（其中 ${why(c)}）` : ""}` : ""}。` : "";
@@ -197,17 +222,17 @@ export function habitLine(app: App, to: { askerId: string | null; askerName: str
 }
 
 /** For the handler: how the owner answers, from their own replies and what they did with earlier drafts. Empty when there is nothing yet. */
-export function replyHabits(app: App, to: { askerId: string | null; chatId: string; text?: string }) {
+export function replyHabits(app: App, userId: string, to: { askerId: string | null; chatId: string; text?: string }) {
   settleSamples(app);
-  const lines = nearest(app, to, 10).map(outcome).filter(Boolean);
+  const lines = nearest(app, userId, to, 10).map(outcome).filter(Boolean);
   if (!lines.length) return "";
   const since = new Date(Date.now() - RECENT_MS).toISOString();
   const d = one<{ n: number; sent: number; edited: number; dropped: number; preempted: number }>(app.db,
     `select count(*) n, sum(decision = 'sent') sent, sum(decision = 'edited') edited, sum(decision = 'dropped') dropped, sum(decision = 'preempted') preempted
-       from reply_samples where created_at > ? and ${MESSAGES} and decision in ('sent', 'edited', 'dropped', 'preempted')`, since)!;
-  const why = all<{ reason: string; n: number }>(app.db, `select reason, count(*) n from reply_samples where created_at > ? and ${MESSAGES} and decision = 'dropped' and reason is not null group by reason order by n desc`, since)
+       from reply_samples where user_id = ? and created_at > ? and ${MESSAGES} and decision in ('sent', 'edited', 'dropped', 'preempted')`, userId, since)!;
+  const why = all<{ reason: string; n: number }>(app.db, `select reason, count(*) n from reply_samples where user_id = ? and created_at > ? and ${MESSAGES} and decision = 'dropped' and reason is not null group by reason order by n desc`, userId, since)
     .map((r) => `${reasonLabel(r.reason)} ${r.n}`).join("、");
-  const len = typicalReplyLength(app);
+  const len = typicalReplyLength(app, userId);
   return [
     ...(len ? [`本人自己的回复通常 ${len} 字左右。`] : []),
     ...(d.n ? [`近 60 天你拟的回复 ${d.n} 条：照发 ${d.sent ?? 0}、改后发 ${d.edited ?? 0}、没发 ${d.dropped ?? 0}${why ? `（${why}）` : ""}${d.preempted ? `，还有 ${d.preempted} 条没等草稿到本人就自己回了` : ""}。`] : []),
@@ -216,13 +241,13 @@ export function replyHabits(app: App, to: { askerId: string | null; chatId: stri
 }
 
 /** Counts for the settings page: what happened to the drafts lately. */
-export function replyStats(app: App) {
+export function replyStats(app: App, userId: string) {
   settleSamples(app);
   const since = new Date(Date.now() - RECENT_MS).toISOString();
   const d = one<{ n: number; drafts: number; sent: number; edited: number; dropped: number; preempted: number; own: number; silent: number }>(app.db,
     `select count(*) n, sum(draft is not null) drafts, sum(decision = 'sent') sent, sum(decision = 'edited') edited, sum(decision = 'dropped') dropped, sum(decision = 'preempted') preempted,
             sum(owner_reply is not null) own, sum(owner_reply is null and settled_at is not null and coalesce(decision, '') not in ('sent', 'edited', 'auto')) silent
-       from reply_samples where created_at > ? and ${MESSAGES}`, since)!;
-  const reasons = Object.fromEntries(all<{ reason: string; n: number }>(app.db, `select reason, count(*) n from reply_samples where created_at > ? and ${MESSAGES} and decision = 'dropped' and reason is not null group by reason`, since).map((r) => [r.reason, r.n]));
-  return { days: 60, samples: d.n, drafts: d.drafts ?? 0, sent: d.sent ?? 0, edited: d.edited ?? 0, dropped: d.dropped ?? 0, preempted: d.preempted ?? 0, ownReplies: d.own ?? 0, noReply: d.silent ?? 0, reasons, typicalLength: typicalReplyLength(app) };
+       from reply_samples where user_id = ? and created_at > ? and ${MESSAGES}`, userId, since)!;
+  const reasons = Object.fromEntries(all<{ reason: string; n: number }>(app.db, `select reason, count(*) n from reply_samples where user_id = ? and created_at > ? and ${MESSAGES} and decision = 'dropped' and reason is not null group by reason`, userId, since).map((r) => [r.reason, r.n]));
+  return { days: 60, samples: d.n, drafts: d.drafts ?? 0, sent: d.sent ?? 0, edited: d.edited ?? 0, dropped: d.dropped ?? 0, preempted: d.preempted ?? 0, ownReplies: d.own ?? 0, noReply: d.silent ?? 0, reasons, typicalLength: typicalReplyLength(app, userId) };
 }

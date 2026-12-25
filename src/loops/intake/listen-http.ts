@@ -18,6 +18,7 @@ import { guestFollowSchema } from "../../kernel/agent/prompt/guest-follow.ts";
 import { conditionSchema } from "../rules/types.ts";
 import { HARD_ACTIVE, HARD_PER_DAY, MAX_WINDOW_MINUTES } from "../situations/limits.ts";
 import { VERDICTS } from "./watch-trial.ts";
+import { markRemind, quietMessages } from "./quiet-marks.ts";
 import { watchChannel } from "./channel-points.ts";
 import { privateFilter } from "../../kernel/identity/visibility/private.ts";
 
@@ -242,6 +243,16 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     const id = (req.params as { id: string }).id;
     if (id === OWNER) throw new HttpError(400, "本人的关注在关注页里看");
     return { allowed: mayListen(app, id), skipped: lastSkip(app, id), contexts: listContexts(app, { userId: id }).map((c) => view(app, c, who(req))) };
+  });
+
+  // 数据页“四个入口各出了什么结论”：判成“不用管”的是哪几条，和“这条该提醒我”。
+  server.get("/api/listen/quiet", async (req) => {
+    owner(req);
+    return quietMessages(app, who(req), parse(z.object({ entry: z.enum(["rule", "watch", "situation", "mention"]) }), req.query).entry);
+  });
+  server.put("/api/listen/quiet/:id", async (req) => {
+    owner(req);
+    return markRemind(app, who(req), (req.params as { id: string }).id, parse(z.object({ remind: z.boolean() }), req.body).remind);
   });
 
   server.get("/api/listen/:id", async (req) => {

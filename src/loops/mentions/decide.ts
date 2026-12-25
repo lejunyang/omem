@@ -1,11 +1,10 @@
 import type { App } from "../../core/app.ts";
 import { createAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
 import { getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
-import { noteHandling } from "../../kernel/runs/handling.ts";
-import { requireHostRun } from "../../kernel/identity/space-jobs.ts";
 import { truncate } from "../../core/util.ts";
 import type { MentionInfo } from "./channel.ts";
 import { mentionRecords } from "./reply-learn.ts";
+import { ledger, requireMentionRun } from "./subject.ts";
 
 /**
  * What a 有人找你 handling (or the fast look before it) leaves to the owner to decide, as a card with
@@ -35,7 +34,7 @@ export function askDecision(app: App, runId: string, m: MentionInfo, d: { title:
   return createAsk(app, {
     runId,
     conversationId: null,
-    userId: requireHostRun(app, runId).userId,
+    userId: requireMentionRun(app, runId).userId,
     kind: "question",
     question: d.question,
     options: options.map((o) => ({ label: o.label })),
@@ -55,7 +54,7 @@ registerAskHandler(MENTION_DECIDE, async (app, ask, context) => {
   if (!m) return;
   if (!option?.then && !own) {
     // Nothing for the assistant to do after it: the owner has it from here.
-    for (const id of m.messageIds) noteHandling(app, { event: id, actor: "mention", decision: "handed", verdict: "owner", runId: c.mentionRun, reason: `本人定了「${option?.label ?? answer}」，不用助手再做` });
+    for (const id of m.messageIds) ledger(app, ask.userId).handled({ event: id, actor: "mention", decision: "handed", verdict: "owner", runId: c.mentionRun, reason: `本人定了「${option?.label ?? answer}」，不用助手再做` });
     mentionRecords().dropProblemOf(app, c.mentionRun, `本人定了「${option?.label ?? answer}」，不再跟`);
     return;
   }

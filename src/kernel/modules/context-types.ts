@@ -90,7 +90,12 @@ export type InjectionPort<I extends InjectionInput = InjectionInput> = {
   mode: I["slot"] extends "environment" | "cold" ? "sync" : "sync" | "async";
   render: (input: I) => I["slot"] extends "environment" | "cold"
     ? string : string | Promise<string>;
-  /** Optional exact count of rendered domain items, from already selected inputs only. */
+  /**
+   * 渲染出来的每一条是什么（`mem:<id>`、`skill:<名>` 这类），从选好的输入或渲染出的文字里认，不再查一次；公共出口据此记条数和后来用没用上
+   * （base/diagnostics/injection-uses.ts）。分不出一条条的整段不写；不算知识的（怎么写回答）给空的。
+   */
+  refs?: (input: I, text: string) => readonly string[] | undefined;
+  /** 有条数、没有各自标识的，只给条数。 */
   renderedItems?: (input: I) => number | undefined;
 };
 

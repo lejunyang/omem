@@ -64,7 +64,13 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
     const { view: visible, edit, detail } = view.access(r);
     if (!visible) throw new HttpError(404, "规则不存在");
     if (!edit) return { ...view.summary(r), canEdit: false };
-    return { ...r, canEdit: true, conditionText: describe(r.conditions), firings: detail ? listFirings(app, id) : [] };
+    const { getMetric } = await import("../../context/metrics/metrics.ts");
+    // A figure is for those who may see the metric, in the log too (the key: rules/omem-events.ts metricMoved).
+    const seen = (key: string) => {
+      const metric = /^metric:([^@]+)@/.exec(key)?.[1];
+      return !metric || can(app, view.actor, "metrics.view", getMetric(app, metric)?.spaceId ?? "");
+    };
+    return { ...r, canEdit: true, conditionText: describe(r.conditions), firings: detail ? listFirings(app, id).filter((f) => seen(f.eventKey)) : [] };
   });
   // What a rule needs from Feishu (meetings: lark-cli and bot permissions), with links to fix the gaps.
   server.get("/api/rules/:id/permissions", async (req) => {

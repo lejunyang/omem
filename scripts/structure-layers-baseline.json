@@ -180,7 +180,7 @@
     "loops:studies>loops:flows": 21,
     "loops:studies>loops:supervise": 6,
     "loops:supervise>loops:chat": 2,
-    "loops:supervise>loops:coding": 8,
+    "loops:supervise>loops:coding": 7,
     "loops:supervise>loops:improve": 1,
     "loops:supervise>loops:rules": 2,
     "loops:supervise>loops:studies": 2,

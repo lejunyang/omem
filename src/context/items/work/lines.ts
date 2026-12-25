@@ -17,7 +17,7 @@ import { setParent } from "../parent.ts";
 import { isShared, leadsLine, personOn, proposeFocus, setPart } from "../members/people.ts";
 import { clearTentative, isTentative, markTentative, tentativeAmong } from "../tentative.ts";
 import { judgePhase, saveWrapUp } from "../changes/lifecycle.ts";
-import { addItemEvent, getItem, isClosed, upsertItem, type LineNow } from "../store.ts";
+import { addItemEvent, getItem, isClosed, upsertItem, type Item, type LineNow } from "../store.ts";
 import { checkParent, descendantIds, rootOf } from "../tree.ts";
 
 /**
@@ -515,3 +515,8 @@ registerAskHandler("line-propose", async (app, ask, ctx) => {
 
 /** The top-level item of an item, as a line (used by the work page and refresh). */
 export const lineOf = (app: App, itemId: string) => getItem(app, rootOf(app, itemId));
+
+/** 现状从什么时候起没有变化；不给 `since` 就去掉（又要看了）。 */
+export function noteUnchanged(app: App, item: Item, since?: string) {
+  if (item.now && item.now.quietSince !== since) run(app.db, "update items set now = ? where id = ?", JSON.stringify({ ...item.now, quietSince: since }), item.id);
+}

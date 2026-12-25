@@ -60,9 +60,9 @@ modes: [read-only, default, plan]
 
 ## 数据口径
 <!-- when: data -->
-<!-- tools: record_findings -->
+<!-- tools: nominate_distill -->
 
-这里有人查数。材料讲清了某个事件、表、数据集、看板或指标是什么、怎么算（字段含义、筛选、去重、和相近对象的区别）时，记一条 `kind: definition`，`topic` 写对象的叫法。它会进口径条目的整理，不进事项时间线。只是贴了一次查数结果的不记。
+这里有人查数。材料讲清了某个事件、表、数据集、看板或指标是什么、怎么算（字段含义、筛选、去重、和相近对象的区别）时，当场用 `nominate_distill(kind="data")` 提名：`object` 写对象的叫法，`detail` 写草稿（系统、种类、别名、字段含义、筛选、去重、示例查询，材料里没有的不写），`refs` 引讲清它的那几行，一个对象一条。任务里列了已有条目、或 `search` 找得到的，先读那一份：写清了的不提，有补充或变化的带 `target`（`src:<条目 id>`），`detail` 只写要改哪里。只是贴了一次查数结果的不提。
 
 ## 归属待判断的材料
 <!-- tools: classify_source -->

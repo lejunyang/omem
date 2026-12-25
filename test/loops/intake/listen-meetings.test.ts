@@ -132,7 +132,7 @@ describe("meetings in 「关注」", () => {
     expect(t.cases(c.id).map((x) => [x.decision, x.reason])).toEqual([["dropped", "never"], ["dropped", "not-this-time"]]);
     // Meeting decisions are cases of the 关注, but not draft corrections, and not near cases for a message.
     expect(correctionsSinceBrief(t.app, getContext(t.app, c.id)!)).toBe(0);
-    expect(nearCases(t.app, { contextId: c.id, text: "复盘会" })).toHaveLength(0);
+    expect(nearCases(t.app, { userId: "owner", contextId: c.id, text: "复盘会" })).toHaveLength(0);
     const rows = all<any>(t.app.db, "select * from reply_samples where context_id = ? order by rowid", c.id);
     expect(casesText(rows)).toContain("会议「周会」，在群「项目 A 群」（小王 发起）：本人说这个会以后不用问");
     expect(casesText(rows)).toContain("本人说这次不用旁听");

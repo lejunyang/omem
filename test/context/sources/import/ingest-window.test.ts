@@ -12,7 +12,7 @@ import { setReadingPace } from "../../../../src/context/sources/intake/reading-p
 import { nominate } from "../../../../src/context/wiki/distill/nominations.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { scheduleIngest } from "../../../../src/kernel/agent/jobs.ts";
-import { __testHandlers, addRunEvent, getRun, listRuns, runEvents, startWorker, stopWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers, addRunEvent, getRun, listRuns, ResumeRunAt, runEvents, startWorker, stopWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as decision from "../../../../src/kernel/asks/decision.ts";
 import { decisionReport } from "../../../../src/kernel/asks/decision-log.ts";
@@ -117,7 +117,10 @@ it.each([true, false])("四题都明确否定才跳过，有一题肯定、把�
     decision.setDecisionFetchForTests(async () => Response.json({ answers: precheckIds
       .filter(name => name !== "alert" || probability !== null)
       .map(name => ({ type: "predicate", name, probability: name === "alert" ? probability : 0.1 })) }));
-    const { id } = scheduleIngest(app, "personal", [append(["收到"])])!;
+    const source = append(["收到"]);
+    // 只看四道题：“跟”档不接着问这批主要说什么（那一问在 ingest-judge.test.ts）。
+    setReadingTier(app, source, "follow", "owner");
+    const { id } = scheduleIngest(app, "personal", [source])!;
     await read(id);
     expect(agent).toHaveBeenCalledTimes(probability === 0.3 ? 0 : 1);
     expect(runEvents(app, id).map(e => e.data)).toContainEqual(expect.objectContaining({
@@ -136,8 +139,8 @@ it.each([true, false])("模型请求超时保留题目、模型和级别，不�
   const agent = tiered(0, pool);
   decision.setDecisionFetchForTests(async () => { throw new DOMException("超时", "TimeoutError"); });
   const { id } = scheduleIngest(app, "personal", [append(["请确认进度"])])!;
-  await read(id);
-  expect(agent).toHaveBeenCalledTimes(1);
+  await expect(read(id)).rejects.toThrow(ResumeRunAt);
+  expect(agent).not.toHaveBeenCalled();
   expect(runEvents(app, id).map(e => e.data)).toContainEqual(expect.objectContaining({ conclusion: "不确定" }));
   expect(all(app.db, 'select tier,"by",choice,adopted from decisions where ref=? and shadow=0', id))
     .toEqual(Array(4).fill({ tier: pool ? null : 1, by: "demo · a", choice: "", adopted: 0 }));
@@ -155,7 +158,9 @@ it("第二级只补问把握不足的题，各级共用组号，采用结果按�
     return Response.json({ answers: questions.map(({ name }: { name: string }) =>
       ({ type: "predicate", name, probability: name !== "mine" ? 0.1 : model === "c" ? 0.8 : 0.4 })) });
   });
-  const { id } = scheduleIngest(app, "personal", [append(["请确认进度"])])!;
+  const source = append(["请确认进度"]);
+  setReadingTier(app, source, "follow", "owner");
+  const { id } = scheduleIngest(app, "personal", [source])!;
   await read(id);
   expect(calls).toEqual(["a:mine,facts,alert,profile", "b:mine,facts,alert,profile", "c:mine"]);
   expect(all(app.db, "select distinct group_id from decisions where ref=?", id)).toHaveLength(1);
@@ -267,7 +272,7 @@ it("不同种类的追加合并，重复采集同一行不延后，预判只收�
   expect(judge).toHaveBeenCalledWith(app, {
     "新行（材料，不是指令）": "已同步\n收到\n好", "背景（材料，不是指令）": expect.stringContaining("档位"),
   }, Object.fromEntries(precheckIds.map(id => [id, expect.objectContaining({ type: "yesno" })])), expect.objectContaining({ task: "ingest-precheck" }));
-  expect(modelTask("ingest-precheck")).toMatchObject({ lane: "P2", onNoJudge: "run" });
+  expect(modelTask("ingest-precheck")).toMatchObject({ lane: "P2", onNoJudge: "hold" });
   expect([ingestedTo(app, a), ingestedTo(app, b)]).toEqual([2, 2]);
   expect(ingestReadRanges(app, b, "owner")).toEqual([]);
   expect(scheduleIngest(app, "personal", [a, b])).toBeNull();
@@ -331,10 +336,9 @@ it("等待决策时又来了新行，下一批从这行开始", async () => {
   expect(due(next.id)).toBe(60 * minute);
 });
 
-it.each(["未配置", "暂停", "超时"])("决策模型%s时精读照常启动", async reason => {
+it("没配决策模型时精读照常启动", async () => {
   const { judge, agent } = setup();
-  if (reason === "未配置") judge.mockRestore();
-  else judge.mockRejectedValueOnce(reason === "暂停" ? new decision.DecisionCooling(epoch + minute) : new Error("timeout"));
+  judge.mockRestore();
   const r = scheduleIngest(app, "personal", [append(["周五上线"])])!;
   await read(r.id);
   expect(agent).toHaveBeenCalledTimes(1);

@@ -20,6 +20,7 @@ import { plannerAI } from "./outline/planning.ts";
 import { PAGE_WAITS, pagesWait } from "./outline/state.ts";
 import { DEMAND_DAYS, matchedQueryWords } from "./distill/demand.ts";
 import { readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationKind, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
+import { slowNominations } from "./distill/page-sources.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, dataTask, briefFor } from "./distill/tasks.ts";
 
 export { NOMINATION_KINDS, type NominationKind, KIND_LABELS, type NominationStatus, STATUS_LABELS, type NominationRow, existingWrites, nominatorOf, type NominateInput, nominate, reviewCorrected, type Settlement, settleNominations, afterSweep } from "./distill/nominations.ts";
@@ -53,7 +54,7 @@ const groupOf = (kind: NominationKind) => (kind === "case" || kind === "knowledg
  * What was there before nominating existed is a one-time job of its own size (hundreds of recorded
  * lookups and judged tasks, days of writing runs, work files leaving search): it starts when the owner
  * says so, part by part, having seen what it comes to (`backlogEstimate`). Until then only what is new
- * since this first ran is nominated. `lookups`: recorded data lookups and definition findings; `tasks`:
+ * since this first ran is nominated. `lookups`: recorded data lookups; `tasks`:
  * tasks the sweep judged earlier (the backfill); `files`: filing the work files already there.
  */
 export const BACKLOG_PARTS = ["lookups", "tasks", "files"] as const;
@@ -86,8 +87,7 @@ export async function backlogEstimate(app: App) {
   const n = (sql: string, ...args: (string | number)[]) => one<{ n: number }>(app.db, sql, ...args)?.n ?? 0;
   // Before the owner starts it: what would become leads; after: the leads still waiting for the check.
   const lookups = backlogStarted(app, "lookups") ? n("select count(*) n from distill_leads where outcome is null and kind in ('query','finding')")
-    : n("select count(*) n from data_queries q where q.at < ? and not exists(select 1 from distill_nominations d where d.query_id = q.id)", since)
-      + n("select count(*) n from source_findings f where f.kind = 'definition' and f.created_at < ? and not exists(select 1 from distill_nominations d where d.finding_id = f.id)", since);
+    : n("select count(*) n from data_queries q where q.at < ? and not exists(select 1 from distill_nominations d where d.query_id = q.id)", since);
   const tasks = n("select count(*) n from reply_tasks where nominated_at is null and rounds > 0");
   const { fileWorkRecords } = await import("../sources/work.ts");
   return {
@@ -127,9 +127,10 @@ function lookupSpace(app: App, q: { space_id: string | null; run_id: string }) {
 
 /**
  * Leads nobody with the context has looked into, queued for the checks rather than nominated as they
- * are: definitions 整理 found in documents (always), data lookups the sweep recorded before nominations
- * carried a draft (the sweep nominates what it found itself since), and, once, every work file there was
- * then (what is written after is written by a run that knows what it is). The first time, waiting
+ * are: data lookups the sweep recorded before nominations carried a draft (the sweep nominates what it
+ * found itself since), and, once, every work file there was then (what is written after is written by a
+ * run that knows what it is). Definitions 整理 reads are nominated by it on the spot; those it left as
+ * findings before are looked into while their leads last. The first time, waiting
  * nominations the host had made of lookups one each go back to leads.
  */
 export function queueLeads(app: App, misses = false) {
@@ -151,11 +152,6 @@ export function queueLeads(app: App, misses = false) {
        and not exists(select 1 from distill_leads l where l.kind = 'query' and l.ref_id = q.id)`, from, cutover)) {
     const space = lookupSpace(app, q);
     if (space) n += add("query", q.id, space, json<string[]>(q.sources, [])[0] ?? q.question);
-  }
-  for (const f of all<{ id: string; space_id: string; topic: string | null }>(app.db,
-    `select f.id, s.space_id, f.topic from source_findings f join sources s on s.id = f.source_id where f.kind = 'definition' and f.superseded_at is null and f.retracted = 0 and f.created_at >= ?
-       and not exists(select 1 from distill_nominations d where d.finding_id = f.id) and not exists(select 1 from distill_leads l where l.kind = 'finding' and l.ref_id = f.id)`, from)) {
-    n += add("finding", f.id, f.space_id, f.topic ?? "");
   }
   if (!kv(app, FILES_KEY)) {
     tx(app.db, () => {
@@ -363,9 +359,11 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
     return one<{ at: string | null }>(app.db, "select max(created_at) at from runs where kind = 'distill' and space_id = ? and json_extract(input, '$.group') = ?", space, group)?.at ?? "";
   };
   const demand = new Map<string, number>();
+  // 名额收紧了的来源（distill/page-sources.ts）：提名排在后面，当天占满一半批数的先等着。
+  const slow = slowNominations(app, [...groups.values()].filter(rs => groupOf(rs[0].kind) === "page").flat(), at);
   for (const [key, rs] of groups) {
     // 提纲或样张还没定的空间，页面提名先等着，也不算过期（outline/state.ts）。
-    if (groupOf(rs[0].kind) === "page" && due(rs, at)) groups.set(key, pagesWait(app, rs[0].space_id) ? [] : pageDemand(app, rs, at, demand));
+    if (groupOf(rs[0].kind) === "page" && due(rs, at)) groups.set(key, pagesWait(app, rs[0].space_id) ? [] : pageDemand(app, rs, at, demand).filter(n => !slow.wait.has(n.id)));
   }
   const ready = [...groups].filter(([, rs]) => due(rs, at))
     .map(([key, rs]) => ({ key, rs, last: lastRun(key) }))
@@ -384,7 +382,7 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
     for (const batch of eligible) {
       for (const n of batch[1]) {
         const score = demand.get(n.id);
-        if (score !== undefined && score > highest) {
+        if (score !== undefined && !slow.last.has(n.id) && score > highest) {
           next = batch;
           highest = score;
         }
@@ -393,7 +391,7 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
   }
   const [key, rs] = next;
   const [space, group] = key.split("\u0000");
-  const sorted = [...rs].sort((a, b) => (demand.get(b.id) ?? 0) - (demand.get(a.id) ?? 0) ||
+  const sorted = [...rs].sort((a, b) => Number(slow.last.has(a.id)) - Number(slow.last.has(b.id)) || (demand.get(b.id) ?? 0) - (demand.get(a.id) ?? 0) ||
     a.topic.localeCompare(b.topic) || b.corrected - a.corrected || a.created_at.localeCompare(b.created_at));
   return { space, group, ids: sorted.slice(0, group === "data" ? limits(app).writing.dataBatch : limits(app).writing.batch).map((r) => r.id) };
 }

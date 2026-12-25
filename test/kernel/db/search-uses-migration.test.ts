@@ -7,7 +7,7 @@ import { all, openDb, run } from "../../../src/core/db.ts";
 it("starts from the searches already kept, with what each turn cited and opened", () => {
   const dir = mkdtempSync(join(tmpdir(), "omem-uses-"));
   try {
-    const old = openDb(join(dir, "omem.db"), { through: 318 });
+    const old = openDb(join(dir, "omem.db"), { through: 321 });
     const at = (n: number) => `2026-12-0${n}T08:00:00.000Z`;
     const turn = (id: string, kind: string, input: object, searches: { q: string; at: string; opened?: string[] }[], cites: string[] = []) => {
       run(old, "insert into runs(id, kind, status, input, created_at) values(?,?,'done',?,?)", id, kind, JSON.stringify(input), at(1));

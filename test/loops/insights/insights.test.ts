@@ -26,7 +26,7 @@ function seed(a: ReturnType<typeof setup>, kind = "ask", opts: { id?: string; at
 function report(a: ReturnType<typeof setup>, f: Filters = {}, viewer = "owner") { return insights(a, viewer, { ...filters, ...f }); }
 function metric(a: ReturnType<typeof setup>, key: string, f: Filters = {}, viewer = "owner") { const r = report(a, f, viewer); expect(r.sections.filter(s => s.error)).toEqual([]); return r.sections.flatMap(s => s.metrics).find(m => m.key === key)!; }
 function sample(a: ReturnType<typeof setup>, id: string, decision: string | null = null, delay?: number, handle?: string) {
-  run(a.db, `insert into reply_samples(id,handle_run,channel,chat_id,chat_kind,ask,last_ms,created_at,decision,owner_reply_at) values(?,?,?,?,?,?,?,?,?,?)`, id, handle ?? null, "lark", "chat-a", "group", "不应返回的本人问题正文", Date.parse("2026-11-05T02:00:00Z"), "2026-11-05T02:00:00.000Z", decision, delay === undefined ? null : new Date(Date.parse("2026-11-05T02:00:00Z") + delay * 1000).toISOString());
+  run(a.db, `insert into reply_samples(id,user_id,handle_run,channel,chat_id,chat_kind,ask,last_ms,created_at,decision,owner_reply_at) values(?,'owner',?,?,?,?,?,?,?,?,?)`, id, handle ?? null, "lark", "chat-a", "group", "不应返回的本人问题正文", Date.parse("2026-11-05T02:00:00Z"), "2026-11-05T02:00:00.000Z", decision, delay === undefined ? null : new Date(Date.parse("2026-11-05T02:00:00Z") + delay * 1000).toISOString());
   clearInsightsCache(a);
 }
 function study(a: ReturnType<typeof setup>, space = "personal") {
@@ -48,7 +48,7 @@ it("研究只数期间记录，结果表、事项与运行明细、模型次数�
   const a = setup(), item = study(a);
   seed(a, "study-trial", { input: { itemId: item.id }, ai: { model: "model-b" } });
   const s = report(a).sections.find(s => s.id === "study")!;
-  expect(report(a).sections.map(s => s.id).slice(5, 8)).toEqual(["delivery", "study", "knowledge"]);
+  expect(report(a).sections.map(s => s.id).slice(6, 9)).toEqual(["delivery", "study", "knowledge"]);
   expect(s.description).toContain("发现多少不代表做得好坏");
   for (const [key, value] of Object.entries({ trials: 4, findings: 5, "findings:confirmed": 1, "findings:rejected": 1, "findings:pending": 2, directions: 2, "directions:done": 1, "directions:dropped": 1, "model:model-a": 2, "model:model-b": 1 }))
     expect(metric(a, `study:${key}`).value).toBe(value);
@@ -95,7 +95,7 @@ it("流程按定义和阶段数在做、等你、卡住的平均小时数和返�
     expect(metric(a, `flows:${key}`).value).toBe(value);
   expect(metric(a, "flows:delivery:code:doing").cell).toEqual({ table: "流程「需求交付」各段（平均每件）", row: "编码", col: "在做" });
   expect(insightRecords(a, "owner", filters, "flows:completed").records.map(r => r.link)).toEqual([`#/items/${item.id}`]);
-  expect(report(a).sections.map(s => s.id).slice(5, 8)).toEqual(["delivery", "flows", "knowledge"]);
+  expect(report(a).sections.map(s => s.id).slice(6, 9)).toEqual(["delivery", "flows", "knowledge"]);
   // From the 4th (local midnight 03T15:00Z): the code stage's first stretch is cut, the clarify stage is outside.
   expect(metric(a, "flows:delivery:code:doing", { from: "2026-11-04" }).value).toBe(16);
   expect(report(a, { from: "2026-11-04" }).sections.find(s => s.id === "flows")!.metrics.some(m => m.key.startsWith("flows:delivery:clarify"))).toBe(false);
@@ -164,7 +164,7 @@ it.each([
   testLarkConfig(a).replyClaim = claim;
   const { sections } = report(a);
   const empty = sections.filter(s => s.id !== "yield");
-  expect(empty).toHaveLength(11);
+  expect(empty).toHaveLength(12);
   for (const s of empty) { expect(s.empty).toBeTruthy(); expect(s.error).toBeUndefined(); expect(s.metrics).toEqual([]); }
   const totals = sections.filter(s => s.id === "yield");
   if (ladder === "legacy") expect(totals).toEqual([]);

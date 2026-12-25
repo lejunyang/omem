@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { run } from "../../../src/core/db.ts";
 import { createUser } from "../../../src/core/users.ts";
 import { pruneSearchLog } from "../../../src/context/search/search-log.ts";
+import { reviewPageSources } from "../../../src/context/wiki/distill/page-sources.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { insights } from "../../../src/loops/insights/insights.ts";
 import { testApp } from "../../helpers.ts";
@@ -66,25 +67,32 @@ it("每类生产者按新建知识页去重，只算每页头 30 天的命中和
   search("before", 32, ["b1"], ["b1"]);
   read("b1", 32);
   pruneSearchLog(app, Date.now() + 60 * 86400_000);
+  reviewPageSources(app);
 
   const [s] = insights(app, "owner", {}, onlyDistill).sections;
   expect(s.empty).toBeUndefined();
   expect(s.charts).toEqual([{
-    title, kind: "hbar", unit: "%",
+    title, kind: "hbar", unit: "%", tabled: true,
     labels: ["wiki-write · 有人问过（6 页）", "wiki-write · 推测会用到（6 页）"],
     series: [{ name: "被搜到", values: [50, 0] }, { name: "被打开", values: [33.3, 0] }],
   }]);
+  // 不满 5 页的只在表里。
+  expect(s.pageSources!.sources.map(p => [p.kind, p.origin, p.pages, p.found, p.opened])).toEqual([
+    ["dream", "guess", 4, 0, 0], ["wiki-write", "asked", 6, 3, 2], ["wiki-write", "guess", 6, 0, 0],
+  ]);
 });
 
-it("满 30 天且满 5 页才出图，只有本人能看全库运行且没筛选时可见", () => {
+it("每天算一次，数据页只读存下的；满 5 页才进报告的图，只有本人能看全库运行且没筛选时可见", () => {
   const member = createUser(app, { id: "member", name: "小林" });
   for (let i = 0; i < 4; i++) page(`p${i}`, "guess", "dream");
   const now = Date.now();
   vi.setSystemTime(now - 30 * day);
   writePage(app, "personal", "fifth", { meta: { title: "项目 A" }, body: "示例正文" }, { runId: "dream", commit: false });
+  reviewPageSources(app);
   vi.setSystemTime(now);
   const chart = (viewer: string, input = {}) => insights(app, viewer, input, onlyDistill).sections[0].charts.find(ch => ch.title === title);
-  expect(chart("owner", { to: ago(1).slice(0, 10) })).toBeUndefined();
+  expect(chart("owner")).toBeUndefined(); // 上次算的时候还没有写成满 30 天的
+  reviewPageSources(app);
   expect(chart("owner")?.labels).toEqual(["dream · 推测会用到（5 页）"]);
   expect(chart("owner", { space: "personal" })).toBeUndefined();
   expect(chart("owner", { model: "demo" })).toBeUndefined();

@@ -1,10 +1,10 @@
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { firedBySchedule } from "../../../kernel/runs/run-trigger.ts";
-import { noteReviewCandidates, NOTE_LABELS } from "../../sources/intake/attention.ts";
+import { noteReviewCandidates, notesAwaitingReview, notesSettledUnseen, NOTE_LABELS } from "../../sources/intake/attention.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { relatedIds } from "../../../core/spaces.ts";
-import { HttpError, json, now, truncate } from "../../../core/util.ts";
+import { HttpError, json, now, sha256, truncate } from "../../../core/util.ts";
 import { can, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { runReadScope } from "../../../kernel/identity/run-subjects.ts";
 import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
@@ -12,7 +12,8 @@ import { sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { citeChanges, citeChangesText, citedForReview, type CiteChange } from "../../sources/links/cite-anchors.ts";
 import { runRole } from "../../../kernel/agent/run/runner.ts";
 import { createRun, listRuns, runUser, type RunContext } from "../../../kernel/agent/run/runs.ts";
-import { markReviewed, similarMemories, spacesWithUnreviewed, unreviewedMemories } from "../quality.ts";
+import { awaitingReview, forNextBatch, markReviewed, proposalsAwaitingReview, similarMemories, unreviewedMemories } from "../quality.ts";
+import { finish, offer, RETRY_AFTER, RETRY_BATCH, seenBefore, skip, unanswered, type Batch, type SkipReason } from "../../shared/batch-results.ts";
 import { getMemory } from "../store.ts";
 import { agent, quietOf } from "../../../kernel/agent/jobs/role.ts";
 
@@ -56,32 +57,68 @@ function reviewDue(app: App, kind: string, spaceId: string, n: number, oldest: s
   return !last || Date.now() - Date.parse(last) >= cfg.maxWaitHours * 3600_000;
 }
 
+/** 连着两批没轮到的，每个空间单独几条再看一次，不等凑够一批。 */
+function retries(app: App, kind: "note-review" | "memory-review", title: string, stuck: { space_id: string; id: string }[]) {
+  const by = new Map<string, string[]>();
+  for (const s of stuck) by.set(s.space_id, [...(by.get(s.space_id) ?? []), s.id]);
+  return [...by].flatMap(([spaceId, ids]) => {
+    const userId = scheduledUser(app, kind, spaceId), retry = ids.slice(0, RETRY_BATCH);
+    return userId ? [createRun(app, { kind, spaceId, userId, title: `${title}（${retry.length}）`, input: { retry } })] : [];
+  });
+}
+
 export function scheduleNoteReview(app: App) {
   const cfg = app.config.notes.review;
   if (!cfg.enabled) return [];
   if (one(app.db, "select 1 from runs where kind = 'note-review' and status in ('queued','running') limit 1")) return [];
-  const spaces = all<{ space_id: string; n: number; oldest: string }>(app.db, `select s.space_id, count(*) n, min(n.created_at) oldest from source_notes n join sources s on s.id = n.source_id
-    where n.by != 'owner' and n.status = 'pending' and n.reviewed_at is null and n.stale_at is null and s.deleted_at is null group by s.space_id`);
-  return spaces
-    .filter((s) => reviewDue(app, "note-review", s.space_id, s.n, s.oldest, cfg))
-    .flatMap((s) => {
-      const userId = scheduledUser(app, "note-review", s.space_id);
-      return userId ? [createRun(app, { kind: "note-review", spaceId: s.space_id, userId, title: `复核材料标注（${s.n}）` })] : [];
+  const waiting = notesAwaitingReview(app), spaces = new Map<string, typeof waiting>();
+  for (const n of waiting) if (n.misses < RETRY_AFTER) (spaces.get(n.space_id) ?? spaces.set(n.space_id, []).get(n.space_id)!).push(n);
+  const due = [...spaces]
+    .filter(([spaceId, ns]) => reviewDue(app, "note-review", spaceId, ns.length, ns[0].created_at, cfg))
+    .flatMap(([spaceId, ns]) => {
+      const userId = scheduledUser(app, "note-review", spaceId);
+      return userId ? [createRun(app, { kind: "note-review", spaceId, userId, title: `复核材料标注（${ns.length}）` })] : [];
     });
+  const stuck = waiting.filter((n) => n.misses >= RETRY_AFTER && sourceVisible(app, scheduledUser(app, "note-review", n.space_id) ?? "", n.source_id) === true);
+  return [...due, ...retries(app, "note-review", "单独再看没轮到的标注", stuck)];
+}
+
+/** 交出去过、还没结果的标注里，等的时候已经被取代、删掉或由人定了的，和从没交出去就这样了的，记下原因。 */
+function settleNotes(app: App, b: Batch) {
+  const before = unanswered(app, b).flatMap((l) => {
+    const n = one<{ status: string; gone: number }>(app.db, `select n.status, case when n.stale_at is not null or s.deleted_at is not null then 1 else 0 end gone
+      from source_notes n join sources s on s.id = n.source_id where n.id = ?`, Number(l.target));
+    return n && n.status === "pending" && !n.gone ? [] : [{ id: l.target, version: l.version, why: n && n.status !== "pending" ? "owner" as const : "gone" as const }];
+  });
+  const settled = [...before, ...notesSettledUnseen(app, b.spaceId).map((n) => ({ ...n, version: "" }))];
+  for (const s of settled) skip(app, b, s, s.why);
+  return settled.length;
 }
 
 export async function reviewNotes(ctx: RunContext) {
   const app = ctx.app;
   const { userId, spaceId } = maintenance(ctx, "note-review");
-  const notes = noteReviewCandidates(app, spaceId, app.config.notes.review.batch, id => sourceVisible(app, userId, id) === true);
-  if (!notes.length) return { quiet: true, summary: "没有待复核的材料标注" };
+  const { retry } = ctx.run.input as { retry?: string[] };
+  const batch = { kind: "note-review", spaceId, runId: ctx.run.id };
+  const found = noteReviewCandidates(app, spaceId, retry ? RETRY_BATCH : app.config.notes.review.batch, id => sourceVisible(app, userId, id) === true, retry);
+  // The same words about the same text were judged before (the note was removed and added again): that verdict stands.
+  const same = found.filter((n) => n.last), notes = found.filter((n) => !n.last);
+  for (const n of same) {
+    run(app.db, "update source_notes set status = ?, reviewed_at = ?, reviewed_by = 'agent', review_note = '内容和上次复核时一样，沿用上次的结论' where id = ?", n.last === "unsure" ? "pending" : "reviewed", now(), n.id);
+    skip(app, batch, { id: String(n.id), version: n.version }, "same", n.last);
+  }
+  const skipped = same.length + settleNotes(app, batch);
+  if (!notes.length) return { quiet: true, skipped, summary: "没有待复核的材料标注" };
+  offer(app, batch, notes.map((n) => ({ id: String(n.id), version: n.version })));
   const task = [`空间 ${spaceId} 待复核的 ${notes.length} 条材料标注：`, ...notes.map((n) =>
     `## 标注 ${n.id} · ${NOTE_LABELS[n.kind]}\n材料：${n.title}（${n.sourceId}）\n行号：${n.lineStart === null ? "整份" : `L${n.lineStart}-L${n.lineEnd ?? n.lineStart}`}\n原文：${n.passage}\n标注：${n.note}\nref：${n.ref ?? "（无）"}`)].join("\n\n");
   const r = await runRole(app, { role: "note-reviewer", userId, spaceId, spaces: [spaceId], readScope: [spaceId], ownAI: true, task, runId: ctx.run.id,
     signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), reuseSession: true });
   run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
-  // An omitted verdict stays eligible for a later batch.
-  return { reviewed: notes.filter((n) => one(app.db, "select 1 from source_notes where id = ? and reviewed_at is not null", n.id)).length, summary: r.text.trim() };
+  // An omitted verdict stays eligible for a later batch; the third time the note is left to the owner, as one the reviewer was unsure of.
+  for (const id of finish(app, ctx.run.id))
+    run(app.db, "update source_notes set reviewed_at = ?, reviewed_by = 'agent', review_note = '看了三次都没有给出结论，留给本人' where id = ? and reviewed_at is null", now(), Number(id));
+  return { reviewed: notes.filter((n) => one(app.db, "select 1 from source_notes where id = ? and reviewed_at is not null", n.id)).length, skipped, summary: r.text.trim() };
 }
 
 // ------------------------------------------------------------- memory review
@@ -97,19 +134,21 @@ export function scheduleMemoryReview(app: App) {
     const had = spaces.get(space);
     spaces.set(space, { n: (had?.n ?? 0) + n, oldest: [had?.oldest, oldest].filter((x): x is string => !!x).sort()[0] ?? null });
   };
-  for (const r of spacesWithUnreviewed(app))
-    add(r.space_id, r.n, one<{ at: string | null }>(app.db, "select min(created_at) at from memories where status = 'active' and created_by = 'agent' and reviewed_at is null and space_id = ?", r.space_id)?.at ?? null);
-  for (const r of all<{ space_id: string; n: number; oldest: string | null }>(app.db, "select space_id, count(*) n, min(at) oldest from shadow_writes where verdict is null and tool in ('remember','supersede') and space_id is not null group by space_id"))
-    add(r.space_id, r.n, r.oldest);
+  const waiting = [...awaitingReview(app), ...proposalsAwaitingReview(app)];
+  for (const w of forNextBatch(waiting)) add(w.space_id, 1, w.created_at);
   // Memories whose cited passage changed (docs/v2/context/cite-anchors.md §4), within the day's allowance. Chosen
-  // here and named in the run's input, so runs queued together cannot overrun the allowance.
+  // here and named in the run's input, so runs queued together cannot overrun the allowance. One left out of the last
+  // batch comes first and was counted already.
+  const changed = (cfg.citedPerDay ? citedForReview(app, 500) : []).map((c) => ({ ...c, misses: missed(app, c.id) }));
+  const again = changed.filter((c) => c.misses > 0 && c.misses < RETRY_AFTER);
+  const fresh = changed.filter((c) => !c.misses).slice(0, Math.max(0, cfg.citedPerDay - citedToday(app)));
   const cited = new Map<string, string[]>();
-  for (const c of citedForReview(app, cfg.citedPerDay - citedToday(app))) {
+  for (const c of [...again, ...fresh]) {
     cited.set(c.spaceId, [...(cited.get(c.spaceId) ?? []), c.id]);
     // A new one not reviewed yet is counted above already.
     if (!one(app.db, "select 1 from memories where id = ? and created_by = 'agent' and reviewed_at is null", c.id)) add(c.spaceId, 1, c.at);
   }
-  return [...spaces]
+  const due = [...spaces].sort((a, b) => b[1].n - a[1].n)
     .filter(([spaceId, s]) => reviewDue(app, "memory-review", spaceId, s.n, s.oldest, cfg))
     .flatMap(([spaceId, s]) => {
       const userId = scheduledUser(app, "memory-review", spaceId);
@@ -117,13 +156,17 @@ export function scheduleMemoryReview(app: App) {
       const ids = cited.get(spaceId) ?? [];
       return [createRun(app, { kind: "memory-review", spaceId, userId, title: ids.length ? `复核记忆（${s.n}，其中 ${ids.length} 条引用的材料变了）` : `复核新记忆（${s.n}）`, input: ids.length ? { cited: ids } : {} })];
     });
+  const stuck = [...changed.map((c) => ({ ...c, space_id: c.spaceId })), ...waiting].filter((w) => w.misses >= RETRY_AFTER);
+  return [...due, ...retries(app, "memory-review", "单独再看没轮到的记忆", stuck.filter((s, i) => stuck.findIndex((x) => x.id === s.id) === i))];
 }
+
+const missed = (app: App, id: string) => one<{ misses: number }>(app.db, "select misses from batch_results where task = 'memory-review' and target = ?", id)?.misses ?? 0;
 
 /** How many memories were sent back to review in the last 24 hours because what they cite changed. */
 function citedToday(app: App) {
   const since = new Date(Date.now() - 86_400_000).toISOString();
-  return all<{ input: string }>(app.db, "select input from runs where kind = 'memory-review' and created_at >= ?", since)
-    .reduce((n, r) => n + (json<{ cited?: string[] }>(r.input, {}).cited?.length ?? 0), 0);
+  return new Set(all<{ input: string }>(app.db, "select input from runs where kind = 'memory-review' and created_at >= ?", since)
+    .flatMap((r) => json<{ cited?: string[] }>(r.input, {}).cited ?? [])).size;
 }
 
 export async function reviewMemories(ctx: RunContext, helpedCounts: (app: App, ids: string[]) => Map<string, number>) {
@@ -156,33 +199,45 @@ export async function reviewMemories(ctx: RunContext, helpedCounts: (app: App, i
     return !id || canSee(id);
   });
   // Memories sent back because a passage they cite changed (scheduleMemoryReview chose them): those still so.
-  const named = new Set((ctx.run.input as { cited?: string[] }).cited ?? []);
+  // `retry`: those two batches in a row left out, a few on their own.
+  const { cited: sent = [], retry } = ctx.run.input as { cited?: string[]; retry?: string[] };
+  const named = new Set(retry ?? sent);
   const cited = named.size ? citedForReview(app, 500, spaceId).filter((c) => named.has(c.id)).map((c) => getMemory(app, c.id)) : [];
   const citedIds = new Set(cited.map((m) => m.id));
-  const mems = [...cited, ...unreviewedMemories(app, spaceId, cfg.batch).filter((m) => !citedIds.has(m.id)).slice(0, Math.max(0, cfg.batch - cited.length))];
-  const proposals = all<{ id: string; tool: string; args: string }>(
-    app.db,
-    "select id, tool, args from shadow_writes where verdict is null and tool in ('remember','supersede') and space_id = ? order by at limit ?",
-    spaceId,
-    Math.max(0, cfg.batch - mems.length),
-  );
-  if (!mems.length && !proposals.length) return { quiet: true, summary: "没有待复核的记忆" };
-  const startedAt = now();
+  const waiting = retry ? awaitingReview(app).filter((m) => m.space_id === spaceId && named.has(m.id)).map((m) => getMemory(app, m.id)) : unreviewedMemories(app, spaceId, cfg.batch);
+  const found = [...cited, ...waiting.filter((m) => !citedIds.has(m.id)).slice(0, Math.max(0, cfg.batch - cited.length))];
+  const undecided = proposalsAwaitingReview(app);
+  const proposals = (retry ? undecided.filter((p) => p.space_id === spaceId && named.has(p.id)) : forNextBatch(undecided, spaceId)).slice(0, Math.max(0, cfg.batch - found.length));
+  const batch = { kind: "memory-review", spaceId, runId: ctx.run.id };
   // Blind and mixed: the reviewer must not know which backend/model wrote what.
   // What nightly replay found about them (agents/replay.ts): taken away and the answer got better (sent
   // back for review, review_note says so) or worse (helped). The reviewer sees it before retracting.
-  const helped = helpedCounts(app, mems.map((m) => m.id));
+  const helped = helpedCounts(app, found.map((m) => m.id));
   const replayNote = (id: string) => {
     const note = one<{ review_note: string | null }>(app.db, "select review_note from memories where id = ?", id)?.review_note;
     return [note?.startsWith("复盘 ") ? `夜间复盘：${note}` : note?.startsWith("回扫 ") ? note : "", helped.get(id) ? `夜间复盘里帮上过忙 ${helped.get(id)} 次（去掉后答得更差）` : ""].filter(Boolean).join("；");
   };
+  const mems = found.map((m) => {
+    const e = { id: m.id, kind: m.kind, subject: m.subject, content: m.content, refs: refs(m.sourceRefs), replaces: m.supersedes, replay: replayNote(m.id), changes: citedIds.has(m.id) ? citeChanges(app, `mem:${m.id}`, canSee) : [] };
+    const { id: _, ...seen } = e;
+    return { ...e, version: sha256(JSON.stringify(seen)) };
+  });
+  // Judged before with nothing about it changed since: that verdict stands.
+  const last = new Map(mems.flatMap((m) => { const r = seenBefore(app, batch.kind, spaceId, m.version); return r ? [[m.id, r] as const] : []; }));
+  for (const m of mems) if (last.has(m.id)) {
+    markReviewed(app, m.id, last.get(m.id) === "unsure" ? "unclear" : "keep", "内容和上次复核时一样，沿用上次的结论", {});
+    skip(app, batch, m, "same", last.get(m.id));
+  }
+  const skipped = last.size + settleMemories(app, batch);
   const entries = [
-    ...mems.map((m) => ({ id: m.id, kind: m.kind, subject: m.subject, content: m.content, refs: refs(m.sourceRefs), replaces: m.supersedes, replay: replayNote(m.id), changes: citedIds.has(m.id) ? citeChanges(app, `mem:${m.id}`, canSee) : [] })),
+    ...mems.filter((m) => !last.has(m.id)),
     ...proposals.map((p) => {
       const a = json<Record<string, any>>(p.args, {});
-      return { id: p.id, kind: a.kind ?? "(更正)", subject: a.subject ?? "", content: String(a.content ?? ""), refs: refs(Array.isArray(a.source_refs) ? a.source_refs : []), replaces: a.memory_id ?? null, replay: "", changes: [] as CiteChange[] };
+      return { id: p.id, kind: a.kind ?? "(更正)", subject: a.subject ?? "", content: String(a.content ?? ""), refs: refs(Array.isArray(a.source_refs) ? a.source_refs : []), replaces: a.memory_id ?? null, replay: "", changes: [] as CiteChange[], version: p.id };
     }),
   ].sort(() => Math.random() - 0.5);
+  if (!entries.length) return { quiet: true, skipped, summary: "没有待复核的记忆" };
+  offer(app, batch, entries);
   // Related spaces: the reviewer may read them and sees what they already hold on the same thing.
   const alikeIn = (e: { content: string; subject: string }) => {
     const alike = similarMemories(app, related, e.content, e.subject, 2, userId);
@@ -213,16 +268,36 @@ export async function reviewMemories(ctx: RunContext, helpedCounts: (app: App, i
     reuseSession: true,
   });
   run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
-  // Whatever the reviewer left without a verdict is not picked up again and again.
   maintenance(ctx, "memory-review");
-  let skipped = 0;
-  for (const m of mems)
-    if (!one(app.db, "select 1 from memories where id = ? and reviewed_at >= ?", m.id, startedAt)) {
-      markReviewed(app, m.id, "unclear", "复核没有给出结论", { agentProfile: r.profileId });
-      skipped++;
-    }
-  for (const p of proposals) run(app.db, "update shadow_writes set verdict = 'unclear' where id = ? and verdict is null", p.id);
-  return { reviewed: entries.length, skipped, ...(cited.length ? { cited: cited.length } : {}), summary: r.text.trim() };
+  // What the reviewer left without a verdict waits for the next batch; the third time it is left as it is.
+  for (const id of finish(app, ctx.run.id)) {
+    if (id.startsWith("sw")) run(app.db, "update shadow_writes set verdict = 'unclear' where id = ? and verdict is null", id);
+    else markReviewed(app, id, "unclear", "看了三次都没有给出结论", { agentProfile: r.profileId });
+  }
+  const answered = one<{ n: number }>(app.db, "select count(*) n from batch_results where run_id = ? and skipped = '' and result not in ('missed','gave-up')", ctx.run.id)!.n;
+  return { reviewed: answered, missed: entries.length - answered, skipped, ...(cited.length ? { cited: cited.length } : {}), summary: r.text.trim() };
+}
+
+/** 等复核时已经被取代、撤回，或者由本人写过、改过的记忆，记下没交给 Agent 看的原因。 */
+function settleMemories(app: App, b: Batch) {
+  const waiting = new Set(citedForReview(app, 500, b.spaceId).map((c) => c.id));
+  const before = unanswered(app, b).filter((l) => !l.target.startsWith("sw")).flatMap((l): { id: string; version: string; why: SkipReason }[] => {
+    const m = one<{ status: string; reviewed_by: string | null; reviewed_at: string | null }>(app.db, "select status, reviewed_by, reviewed_at from memories where id = ?", l.target);
+    if (!m || m.status !== "active") return [{ id: l.target, version: l.version, why: "gone" as const }];
+    if (m.reviewed_by === "user") return [{ id: l.target, version: l.version, why: "owner" as const }];
+    // Sent back for a passage that now reads as it did.
+    return m.reviewed_at && !waiting.has(l.target) ? [{ id: l.target, version: l.version, why: "same" as const }] : [];
+  });
+  const unseen = all<{ id: string; why: "gone" | "owner" }>(app.db, `select m.id, case when m.reviewed_by = 'user' then 'owner' else 'gone' end why from memories m
+    where m.space_id = ? and m.created_at >= ? and m.run_id is not null and (m.reviewed_by = 'user' or (m.created_by = 'agent' and m.reviewed_at is null and m.status != 'active'))
+      and not exists (select 1 from batch_results b where b.task = 'memory-review' and b.target = m.id) order by m.id`,
+    b.spaceId, new Date(Date.now() - 7 * 86_400_000).toISOString()).map((m) => ({ ...m, version: "" }));
+  // What a person wrote stays as written when a passage it cites changes: counted once per change.
+  const own = citedForReview(app, 500, b.spaceId, "user").filter((c) => !one(app.db, "select 1 from batch_results where task = ? and target = ? and version = ?", b.kind, c.id, c.at))
+    .map((c) => ({ id: c.id, version: c.at, why: "owner" as const }));
+  const settled = [...before, ...unseen.filter((m) => !own.some((o) => o.id === m.id)), ...own];
+  for (const s of settled) skip(app, b, s, s.why);
+  return settled.length;
 }
 
 // ------------------------------------------------------------ memory folders

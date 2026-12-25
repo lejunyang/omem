@@ -101,6 +101,8 @@ omem 里每个会话（飞书群、群里的话题、私聊、网页对话）是
 
 几条出口规则，都在 `src/kernel/asks/notify.ts`：
 
+- **每人每天直接推送的上限**（`src/kernel/asks/daily/limit.ts`）：`notify.perDay` 默认 40，0 不限，成员的在 `settings.assist.noticesPerDay`。通知写进库时记 `daily`：`direct` 算数，`over` 是到数后转成 `held` 等下一个汇总时点，`free` 不算也不受限。按产生的那天算，配置时区零点清零。`free` 的有：要回答或审批的（`askId`、`need` 是 decide 或 act、`tone: warning`）、`urgent`、`scheduled`、早上的卡，和 `waited`（本人在对话里要的、有人直接找他的）。改已发出的卡不是新的一条。渠道决定不推的不占数。`laterTimes` 是空的就没有上限。
+
 - **silent 不出网页**：`deliver` 不把 silent 交给任何出口，和时段无关。唯一的例外是带 `replaces` 的 silent：飞书出口只改原来那张卡片，改不了就什么都不发；Telegram、OneBot、插件渠道没有可改的卡片，直接跳过。
 - **清单的每一行**（`summaryLine`）：标题加正文里第一句有内容的话（`gistOf`：跳过只有链接的行、只有标记或标签的行、重复标题的行，去掉引用串和 Markdown 标记，最长 48 字）。标题在有地址可开时是链接：通知自己的外部链接，或配置了 `webUrl` 时的网页地址（没有自己链接的指向通知列表）。夜里攒下的那张清单用同一种行。
 - **later 的新状态**：`replaces` 指向的那条还在等时点，或者只是清单里的一行（没有自己的卡片可改）时，新的一条接着等下一个时点，不立刻单发；指向一张已发卡片时仍然直接改卡片。

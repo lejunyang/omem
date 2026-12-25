@@ -41,10 +41,13 @@ export const distillLimitsSchema = z.object({
 export type DistillLimits = z.infer<typeof distillLimitsSchema>;
 
 const minutes = z.number().int().min(1);
+/** 这一档的精读用哪个 AI：AI 组的 id，或指定一个。不填就和原来一样。 */
+const readingAi = z.union([z.string().trim().min(1), z.object({ profile: z.string().min(1), model: z.string().min(1).optional(), effort: z.string().min(1).optional() }).strict()]).optional();
 const readingTier = (quiet: number, wait: number, limit: number) => z.object({
   quietMinutes: minutes.default(quiet),
   maxWaitMinutes: minutes.default(wait),
   maxRunsPerDay: z.number().int().min(1).default(limit),
+  ai: readingAi,
 }).prefault({});
 
 export const knowledgeFields = {
@@ -81,6 +84,7 @@ export const knowledgeFields = {
         quietMinutes: minutes.optional(),
         maxWaitMinutes: minutes.optional(),
         maxRunsPerDay: z.number().int().min(1).default(6),
+        ai: readingAi,
       }).prefault({}),
       digest: readingTier(240, 720, 2),
     }).prefault({}),
@@ -90,9 +94,9 @@ export const knowledgeFields = {
     tiers: {
       ...s.tiers,
       normal: {
+        ...s.tiers.normal,
         quietMinutes: s.tiers.normal.quietMinutes ?? s.quietMinutes ?? s.chatWaitMinutes ?? 30,
         maxWaitMinutes: s.tiers.normal.maxWaitMinutes ?? s.maxWaitMinutes,
-        maxRunsPerDay: s.tiers.normal.maxRunsPerDay,
       },
     },
     // 事项跟进仍用旧键计算等整理结果的时限。

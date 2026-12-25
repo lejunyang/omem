@@ -75,6 +75,7 @@ cron 依次是分、时、日、月、周，按[时区设置](./schedules#时区
 | `code.applied` | 编码交办已应用 | `flow.stage` | 流程阶段变了 |
 | `code.discarded` | 编码交办已丢弃 | `plugin.signal` | 插件发了信号 |
 | `ask.answered` | 提问被回答 | `browser.watch.changed` | 盯的网页变了 |
+| `metric.crossed` | 工作指标越过门槛 | `metric.back` | 工作指标回到门槛内 |
 
 这类规则自己起的运行，不会再叫醒这类规则。
 
@@ -147,6 +148,8 @@ cron 依次是分、时、日、月、周，按[时区设置](./schedules#时区
 | `omem.item`、`omem.flow`、`omem.stage` | 事项标题、流程 id、阶段 id |
 | `omem.repo`、`omem.branch`、`omem.plugin` | 仓库、分支、插件 id |
 | `omem.newFindings`、`omem.fixed`、`omem.still` | 评审的新问题、已修、仍在的条数 |
+| `omem.side`、`omem.value`、`omem.usual` | 工作指标用的：偏高 `up` 还是偏低 `down`、现在的数、平时的数。变差还是向好在 `omem.kind`（`worse` / `better`） |
+| `omem.change`、`omem.dims`、`omem.day` | 比平时差百分之几（`30` 就是 30%）、按什么拆开的哪一份（如 `平台=新`）、哪天的数 |
 | `omem.watchId`、`omem.label`、`omem.url`、`omem.condition`、`omem.oldText`、`omem.newText` | 盯网页用的：任务、标签、地址、你写的条件、变化前后的文字 |
 :::
 
@@ -306,6 +309,7 @@ console.log(`订单 ${id}：${order.status}，最后更新 ${order.updatedAt}`);
 | **后台通知要不要推给你** | 只留在网页 / 推给你 | 只有全局 |
 | **有人找你时怎么处理** | 不用管 / 简短提醒 / 先查再告诉你 | 全局、某个群、成员 |
 | **群里的新消息要不要细读** | 只存着 / 细读 | 全局、某个群、成员 |
+| **要细读的这批主要说什么** | 闲聊或已知的 / 新事实 / 决定或进展 / 要办的事 / 更正 | 全局、某个群、成员 |
 | **要不要起一次巡检** | 不巡检 / 巡检一次 | 全局、某个群、成员 |
 | **文档要不要移到团队空间** | 留在个人空间 / 移过去 | 全局、某个空间、成员 |
 

@@ -61,7 +61,7 @@ const source = (app: App) => upsertSource(app, { spaceId: "personal", kind: "not
 describe("决策门槛和记录", () => {
   it("旧配置加载默认值；提供的门槛逐项校验", () => {
     const app = setup();
-    expect(app.config.ai.decision.thresholds).toEqual({ route: 0.55, heartbeat: 0.6, watch: 0.6, follow: 0.6, meeting: 0.6, triage: 0.6, progress: 0.7, item: 0.6, firstlook: 0.7, "notify-known": 0.8, "flow-blocker": 0.7, "request-tier": 0.6, situation: 0.5, "wiki-exam": 0.8, "output-check": 0.7, "step-ask": 0.8, "meeting-outcomes": 0.7 });
+    expect(app.config.ai.decision.thresholds).toEqual({ route: 0.55, heartbeat: 0.6, watch: 0.6, follow: 0.6, meeting: 0.6, triage: 0.6, progress: 0.7, item: 0.6, firstlook: 0.7, "notify-known": 0.8, "flow-blocker": 0.7, "request-tier": 0.6, situation: 0.5, "wiki-exam": 0.8, "output-check": 0.7, "step-ask": 0.8, "meeting-outcomes": 0.7, "ingest-kind": 0.7 });
     // A scene that is gone (item-place) in an older config is dropped, not an error.
     expect(configSchema.parse({ ai: { decision: { thresholds: { triage: 0.7, "item-place": 0.8 } } } }).ai.decision.thresholds).not.toHaveProperty("item-place");
     for (const n of [0.49, 1, NaN]) expect(configSchema.safeParse({ ai: { decision: { thresholds: { triage: n } } } }).success).toBe(false);
@@ -105,14 +105,14 @@ it("分诊采用改判动作，直接答复也受门槛约束；交给谁仍是�
   const app = setup();
   const askModel = vi.spyOn(general, "askModel").mockResolvedValue(null);
   fake("ignore", { ignore: 0.58, notify: 0.3, handle: 0.12 });
-  const t = await triage(app, { 材料: "虚构提问" }, { needProgress: false, ref: "mention-demo" });
+  const t = await triage(app, "owner", { 材料: "虚构提问" }, { needProgress: false, ref: "mention-demo" });
   expect(t.action).toBe("notify");
   expect(t.reason).toContain("把握 0.58，不到 0.6，按「简短提醒」处理");
   setDecisionFetchForTests(async () => Response.json({ answers: [
     { type: "choice", name: "triage", choice: "handle", probabilities: [{ value: "handle", probability: 0.9 }] },
     { type: "predicate", name: "progress", probability: 0.65 },
   ] }));
-  const handle = await triage(app, { 材料: "虚构提问" }, { needProgress: true, ref: "mention-demo" });
+  const handle = await triage(app, "owner", { 材料: "虚构提问" }, { needProgress: true, ref: "mention-demo" });
   expect(handle.action).toBe("handle"); expect(handle.canProgress).toBe(false);
   expect(handle.reason).toContain("不到 0.7，按「要本人定」处理");
   expect(askModel).not.toHaveBeenCalled();

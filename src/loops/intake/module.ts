@@ -13,6 +13,8 @@ const rules = {
   "GET /api/listen": "self",
   "GET /api/listen/chats": "self",
   "GET /api/listen/shared-lines": "self",
+  "GET /api/listen/quiet": "owner",
+  "PUT /api/listen/quiet/:id": "owner",
   "GET /api/listen/:id": "self",
   "POST /api/listen": "self",
   "PUT /api/listen/:id": "self",

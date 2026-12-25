@@ -107,6 +107,8 @@ const LABELS: Record<string, string> = {
   "rule.guest": "规则交给访客档案回答", "rule.handover": "访客问答交接给助手", "rule.run-as.command": "规则以成员的身份跑命令", "rule.run-as.grant": "同意规则用自己的身份", "rule.run-as.decline": "不同意规则用自己的身份", "rule.run-as.revoke": "收回规则用自己身份的授权",
   "situation.invite": "把人拉进跟进的群", "source.delete": "删除材料", "source.team_file": "把材料归到团队空间", "source.team_return": "把材料从团队空间收回",
   "tracking.direct": "团队跟踪的通知要不要先确认", "tracking.post": "团队跟踪在群里发了通知", "tracking.push-here": "团队跟踪改由这台设备发", "tracking.settings": "团队跟踪设置", "tracking.source": "团队跟踪的来源",
+  "mentions.self": "改自己的“有人找你”设置",
+  "wiki.source.tighten": "收紧了一类来源的新页面名额", "wiki.source.loosen": "放开了一类来源的新页面名额",
 };
 /** The recorded name in words; a channel's own identities are `<channel>.identity.configured`. Unknown ones stay as recorded. */
 export const auditLabel = (action: string) => LABELS[action] ?? (/^[\w-]+\.identity\.configured$/.test(action) ? "按渠道配置认出了成员" : action);

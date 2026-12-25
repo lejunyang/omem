@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { chatMessagesOf, type NoticeFeedback, type NotifyNeed, type NotifyOption } from "../../kernel/asks/notify.ts";
 import { HttpError, truncate } from "../../core/util.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 
 /**
  * What a background run hands in when it tells the owner about an item (docs/v2/context/item-maintenance.md
@@ -62,8 +63,9 @@ export function checkItemNotice(a: NoticeInput, opts: { background: boolean; str
  * Another path already working on this item or on the chat messages the notification cites: a 有人找你
  * handling (or its triage) still to come or under way, or a 持续跟进 round open on the item. That path
  * tells the owner; this one writes what it read onto the item, where the other picks it up. Null: no one.
+ * `userId`: whom the notification is for; someone looking for another person tells only that person.
  */
-export function busyElsewhere(app: App, runId: string | null | undefined, itemId: string | undefined, refs: string[]): string | null {
+export function busyElsewhere(app: App, userId: string, runId: string | null | undefined, itemId: string | undefined, refs: string[]): string | null {
   if (itemId) {
     const s = one<{ title: string }>(app.db, "select title from situation_instances where item_id = ? and status = 'active'", itemId);
     if (s) return `持续跟进「${truncate(s.title, 40)}」正开着一回在跟这件事`;
@@ -73,16 +75,16 @@ export function busyElsewhere(app: App, runId: string | null | undefined, itemId
   const where = keys.map(() => "(s.kind = ? and s.key = ?)").join(" or ");
   const r = one<{ id: string; kind: string }>(app.db,
     `select r.id, r.kind from runs r join run_scope s on s.run_id = r.id
-      where (${where}) and r.id != ? and r.status in ('queued','running')
+      where (${where}) and r.id != ? and coalesce(r.user_id, ?) = ? and r.status in ('queued','running')
         and (r.kind = 'mention' or (r.kind = 'agent' and json_extract(r.input, '$.mention') is not null))
       limit 1`,
-    ...keys.flat(), runId ?? "");
+    ...keys.flat(), runId ?? "", hostAccount(app).userId, userId);
   if (r) return `“有人找你”${r.kind === "mention" ? "正在分诊" : "正在处理"}这件事（运行 ${r.id}）`;
   // A queued run has no scope rows yet: its input names the messages.
   const ids = keys.filter(([k]) => k === "message").map(([, v]) => v);
   if (ids.length) {
-    const q = all<{ id: string }>(app.db, `select r.id from runs r where r.status = 'queued' and r.kind = 'mention' and r.id != ?
-      and exists (select 1 from json_each(r.input, '$.messageIds') j where j.value in (${ids.map(() => "?").join(",")})) limit 1`, runId ?? "", ...ids)[0];
+    const q = all<{ id: string }>(app.db, `select r.id from runs r where r.status = 'queued' and r.kind = 'mention' and r.id != ? and coalesce(r.user_id, ?) = ?
+      and exists (select 1 from json_each(r.input, '$.messageIds') j where j.value in (${ids.map(() => "?").join(",")})) limit 1`, runId ?? "", hostAccount(app).userId, userId, ...ids)[0];
     if (q) return `“有人找你”正在分诊这件事（运行 ${q.id}）`;
   }
   return null;

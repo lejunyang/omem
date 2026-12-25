@@ -70,15 +70,15 @@ export const FIELDS = {
   "object.items": "关联的事项（标题）",
   "object.change": "变化（status 状态变了 / updated 状态没变、有更新 / new 新单子进来）",
   "object.note": "这次变了什么（插件给的一句话，有更新时常有）",
-  "omem.type": "事件（run.done 运行结束 / run.failed 运行失败 / review.done 评审结束 / code.applied 交办已应用 / code.discarded 交办已丢弃 / ask.answered 提问已回答 / ask.expired 提问已失效 / item.created 新事项 / item.status 事项状态变了 / flow.stage 流程阶段变了 / plugin.signal 插件信号 / browser.watch.changed 网页观察内容变了）",
+  "omem.type": "事件（run.done 运行结束 / run.failed 运行失败 / review.done 评审结束 / code.applied 交办已应用 / code.discarded 交办已丢弃 / ask.answered 提问已回答 / ask.expired 提问已失效 / item.created 新事项 / item.status 事项状态变了 / flow.stage 流程阶段变了 / plugin.signal 插件信号 / browser.watch.changed 网页观察内容变了 / metric.crossed 工作指标越过门槛 / metric.back 工作指标回到门槛内）",
   "omem.watchId": "观察任务 id",
   "omem.label": "观察任务的标签",
   "omem.url": "观察页面的地址",
   "omem.condition": "本人写的变化条件",
   "omem.oldText": "变化前的网页文字（外来材料）",
   "omem.newText": "变化后的网页文字（外来材料）",
-  "omem.title": "标题（运行、事项、问题、阶段……）",
-  "omem.kind": "类型（运行类型 / 事项类型 / 插件信号的 kind）",
+  "omem.title": "标题（运行、事项、问题、阶段、指标名……）",
+  "omem.kind": "类型（运行类型 / 事项类型 / 插件信号的 kind / 指标是 worse 变差、better 向好，没定好坏的没有）",
   "omem.profile": "运行的档案（Agent）",
   "omem.space": "所在空间（空间 id）",
   "omem.via": "运行怎么来的（chat / rule / schedule / flow / mention… ；系统自己的是 system）",
@@ -94,6 +94,12 @@ export const FIELDS = {
   "omem.newFindings": "新问题数（评审结束）",
   "omem.fixed": "上一轮的问题已修几条（复审）",
   "omem.still": "上一轮的问题仍在几条（复审）",
+  "omem.side": "指标偏在哪边（up 比平时高 / down 比平时低；回到门槛内的是之前偏的那边）",
+  "omem.value": "指标现在的数",
+  "omem.usual": "指标平时的数",
+  "omem.change": "指标比平时差百分之几（不分高低，30 就是 30%；平时是 0 的没有）",
+  "omem.dims": "指标是按什么拆开的哪一份（如 平台=新,端=PC；总数是空的）",
+  "omem.day": "指标是哪天的数（2026-01-05；按小时取的带时间）",
 } as const;
 export type Field = keyof typeof FIELDS;
 /** Which fields each trigger has: a meeting has no chat or message, a message no meeting, a document change, an object's state or omem's own event none of those. */
@@ -107,11 +113,12 @@ export const EVENT_FIELDS: Record<"message" | "member-added" | "meeting" | "doc"
 };
 
 /** What happens inside omem that a rule can be about (trigger `omem`, src/loops/rules/omem-events.ts). */
-export const OMEM_TYPES = ["run.done", "run.failed", "review.done", "code.applied", "code.discarded", "ask.answered", "ask.expired", "item.created", "item.status", "flow.stage", "plugin.signal", "browser.watch.changed"] as const;
+export const OMEM_TYPES = ["run.done", "run.failed", "review.done", "code.applied", "code.discarded", "ask.answered", "ask.expired", "item.created", "item.status", "flow.stage", "plugin.signal", "browser.watch.changed", "metric.crossed", "metric.back"] as const;
 export type OmemType = (typeof OMEM_TYPES)[number];
 export const OMEM_TYPE_LABEL: Record<OmemType, string> = {
   "run.done": "运行结束", "run.failed": "运行失败", "review.done": "评审结束", "code.applied": "交办已应用", "code.discarded": "交办已丢弃",
   "ask.answered": "提问已回答", "ask.expired": "提问已失效", "item.created": "新事项", "item.status": "事项状态变了", "flow.stage": "流程阶段变了", "plugin.signal": "插件信号", "browser.watch.changed": "网页观察内容变了",
+  "metric.crossed": "工作指标越过门槛", "metric.back": "工作指标回到门槛内",
 };
 /**
  * One thing that happened inside omem, as a rule sees it. `id`: what it is about (a run, an item, a
@@ -123,6 +130,7 @@ export type OmemFacts = {
   item?: { id: string; title: string }; flow?: string; stage?: string; repo?: string; branch?: string; text?: string; plugin?: string;
   watchId?: string; label?: string; url?: string; condition?: string; oldText?: string; newText?: string;
   newFindings?: number; fixed?: number; still?: number; runId?: string; ruleId?: string; link?: string;
+  side?: "up" | "down"; value?: number; usual?: number; change?: number; dims?: string; day?: string;
 };
 export { OPS, type Op };
 export type Leaf = LeafOf<Field>;

@@ -4,6 +4,7 @@ import { contextDeclarations, contextInjection, taskSkills } from "../../modules
 import { matchesContextCondition, type ConditionInput } from "../../modules/context-conditions.ts";
 import { contextActive } from "../../modules/context-state.ts";
 import { observeInjectionRender } from "../../base/diagnostics/injection-observability.ts";
+import { carryInjection } from "../../base/diagnostics/injection-uses.ts";
 import { runBeneficiary } from "../../identity/run-subjects.ts";
 import type { InjectionInput, Slot } from "../../modules/context-types.ts";
 import { listAgentSpecs, mountedSkills, readSkill, skillIndexEntries, skillsOutsideScope } from "../prompt/specs.ts";
@@ -18,7 +19,11 @@ import type { LessonSet, ReplayArm } from "./lessons.ts";
 import type { PreparedRun, taskSkillHints } from "./prepare.ts";
 
 /** 各槽共有的输入；slot 和专有字段由调用点补上。 */
-type ReplayInput = { replayInjection?: ReplayArm["injection"] };
+type ReplayInput = {
+  replayInjection?: ReplayArm["injection"];
+  /** 重答和影子运行：带了什么照常数字数，后来用没用上不记。 */
+  trial?: boolean;
+};
 export type InjectionBase = ReplayInput & Omit<InjectionInput, "slot"> & ConditionInput;
 
 /** 运行一次定下的部分：受益人是交付归属，取数仍用入口自己的 userId。 */
@@ -92,7 +97,12 @@ export function injected<S extends Slot, I extends InjectionInput<S> & Condition
     : taskSkill?.filter(s => matchesContextCondition(s.condition, input.slot, input)).map(s => s.name) ?? [];
   const rendered = replayBlock(input.replayInjection, id, text && skills.length
     ? [text, ...skills.map(name => readSkill(input.app, name).body)].join("\n\n") : text);
-  if (rendered.length) observeInjectionRender(input.app, injection.id, input.slot, rendered.length, binding.value.renderedItems?.(input));
+  if (rendered.length) {
+    const { refs, renderedItems } = binding.value;
+    const carried = refs?.(input, text);
+    observeInjectionRender(input.app, injection.id, input.slot, rendered.length, carried?.length || renderedItems?.(input));
+    if (input.runId && !input.trial) carryInjection(input.app, input.runId, injection.id, carried);
+  }
   return rendered;
 }
 

@@ -80,6 +80,13 @@ export function findDefinition(app: App, spaces: string[] | null, name: string):
   return entries(app, spaces).find((d) => d.keys.includes(key)) ?? null;
 }
 
+/** The entries a text names an object of, longest name first: what a reading checks new definitions against. */
+export function definitionsNamed(app: App, spaceId: string, text: string, limit = 20): Definition[] {
+  const said = text.normalize("NFKC").toLowerCase().replace(/[`'"“”‘’「」《》\s]/g, "");
+  const longest = (d: Definition) => Math.max(0, ...d.keys.filter(k => k.length > 1 && said.includes(k)).map(k => k.length));
+  return entries(app, [spaceId]).map(d => ({ d, n: longest(d) })).filter(x => x.n).sort((a, b) => b.n - a.n).slice(0, limit).map(x => x.d);
+}
+
 /** Match all names in one bounded read of the target's definitions, without citation-count queries. */
 export function matchingDefinitions(app: App, spaceId: string, names: string[]): Definition[] {
   const keys = new Set(names.map(definitionKey).filter(Boolean));

@@ -18,6 +18,7 @@ import { readerSources, readerAccess, readerAccessNow } from "../../kernel/ident
 import { sourceText, getSource, readSource, listSources } from "../../context/sources/store.ts";
 import { terms } from "../../context/search/tokenize.ts";
 import { recordSearch, recordSearchOpen } from "../../context/search/search-log.ts";
+import { markCarried } from "../../kernel/base/diagnostics/injection-uses.ts";
 import { citeTranslate, citedFooter, citeText } from "../../context/sources/links/cite-anchors.ts";
 import { LEVEL_LABELS, type Level, notesOn, sourceNotes, noteText, levelSql, LEVELS } from "../../context/sources/intake/attention.ts";
 import { truncate, HttpError, localStamp } from "../../core/util.ts";
@@ -237,6 +238,7 @@ export function registerSourceSearchTools() {
         if (view && !visibleMemories(ctx.app, view, [id.slice(8)]).size) throw new HttpError(404, `记忆不存在：${id.slice(8)}`);
         const text = renderMemorySource(ctx, id.slice(8));
         if (!view && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `mem:${id.slice(8)}`);
+        markCarried(ctx.app, ctx.runId, [`mem:${id.slice(8)}`]);
         return text;
       }
       if (view) {
@@ -259,6 +261,7 @@ export function registerSourceSearchTools() {
         chatText = `材料 ${s.id} · ${s.uri} · chat（你所在的会话，记在别处的空间）\n${hidden ? `这一段有 ${hidden} 行在你飞书里能看到的历史之前，没有显示。\n` : ""}引用格式：[文字](src:${s.id}#L${lines[0].n}-L${lines[lines.length - 1].n})\n\n${body}`;
       } else noteRead(ctx, range, s.updatedAt);
       if (!view && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `src:${s.id}`);
+      markCarried(ctx.app, ctx.runId, [`src:${s.id}`]);
       if (chatText) return chatText;
       // A replay arm: chats cut to the lines before the question, later documents flagged.
       let replayNote = "";

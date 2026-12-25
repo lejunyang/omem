@@ -142,9 +142,9 @@ async function captureChats(app: App, userId: string, touched: Map<string, Set<s
       saveCursor(app, userId, chat.chatId, fresh, prev, topics);
       // A group in someone's 关注 (his own, the owner's) gets what his capture saw first: each message once,
       // whichever path sees it first (lark-watch.ts). Private chats are never in a 关注.
-      if (heard.length && chat.mode !== "p2p" && chatListened(app, chat.chatId)) {
-        await dispatchLarkMessages(app, { route: "member", userId, chatId: chat.chatId, name: chat.name, messages: heard });
-      }
+      // Those kept here that look for them go to their 有人找你, when they have it on (lark-mentions.ts).
+      if (heard.length) await dispatchLarkMessages(app, { route: "member", userId, chatId: chat.chatId, name: chat.name, messages: heard, kind: chat.mode === "p2p" ? "p2p" : "group",
+        kept: messages.map((x) => x.m), listened: chat.mode !== "p2p" && chatListened(app, chat.chatId) });
     } catch (e) {
       console.warn(`[omem] 读取 ${userName(app, userId)} 的飞书会话失败 ${chat.name}：${(e as Error).message}`);
     }

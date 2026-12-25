@@ -14,6 +14,7 @@ export type IngestInput = Record<string, unknown> & {
   note?: string; sourceNotes?: Record<string, string>; appendWindow?: AppendWindow;
   readingTiers?: Record<string, ReadingChoice>;
   copyLines?: Record<string, number[]>;
+  copySkips?: Record<string, string>; groupUsers?: Record<string, string[]>;
 };
 export const onlyAppends = (input: IngestInput) => input.appendWindow && input.sourceIds.every(id => id in input.appendWindow!.ends);
 
@@ -29,17 +30,29 @@ export function appendedText(app: App, id: string, lines: number, selected?: num
   return text.slice(pos + 1);
 }
 
-export type AppendWindow = { ends: Record<string, number>; deadlines: Record<string, number>; merged?: boolean };
+export type AppendWindow = {
+  ends: Record<string, number>; deadlines: Record<string, number>; merged?: boolean;
+  /** 决策模型用不了，先不读的材料：从什么时候开始等，什么时候再判。 */
+  held?: Record<string, { since: number; until: number }>;
+};
 type Append = { since: number; last: number; end: number };
 export type Pending = { source: Source; start: number; append?: Append; pin: ReturnType<typeof fixedReadingTier>; fixed?: ReadingChoice; copyLines?: number[] };
 
 /** Each automatic append keeps its own clock, even when a request brings the batch forward. */
-export function appendDeadline(app: App, id: string, start: number, { since, last, end }: Append, tier?: ReadingChoice["tier"]) {
+function appendDeadline(app: App, id: string, start: number, { since, last, end }: Append, tier?: ReadingChoice["tier"]) {
   const { chatLines, chatChars, tiers } = app.config.ingest;
   const { quietMinutes, maxWaitMinutes } = tier ? tiers[tier] : app.config.ingest;
   const lines = end - start + 1;
   if (lines >= chatLines || appendedText(app, id, lines).length >= chatChars) return Date.now();
   return Math.min(last + quietMinutes * 60_000, since + maxWaitMinutes * 60_000);
+}
+
+/** 这份新消息什么时候读。临时条件命中的马上读，在等决策模型恢复的常规和汇总档等到再判的时间。 */
+export function readAt(app: App, window: AppendWindow, id: string, start: number, append: Append, choice?: ReadingChoice) {
+  if (choice?.mode === "condition") return Date.now();
+  const due = appendDeadline(app, id, start, append, choice?.tier);
+  const held = window.held?.[id];
+  return held && choice?.tier !== "follow" ? Math.max(due, held.until) : due;
 }
 
 export function dailyLimit(app: App, input: IngestInput, userId: string) {
@@ -116,7 +129,7 @@ export async function beforeReading(ctx: RunContext) {
   if (pending) await Promise.all(pending);
   const input = (pending ? getRun(app, job.id).input : job.input) as IngestInput;
   if (!input.appendWindow || !Object.values(input.readingTiers ?? {}).some(t => t.expiresAt)) return;
-  const { deadlines, ends } = input.appendWindow;
+  const window = input.appendWindow, { deadlines, ends } = window;
   let changed = false;
   let conditions: Map<string, number> | undefined;
   const userId = runUser(app, job.id);
@@ -132,7 +145,7 @@ export async function beforeReading(ctx: RunContext) {
     const start = input.sourceStarts![id], last = Date.parse(source.updatedAt);
     const reading = scheduledReading(app, source, userId, start, fixedReadingTier(app, id)).choice;
     input.readingTiers![id] = reading;
-    deadlines[id] = appendDeadline(app, id, start, { since: Number(source.meta.unreadSince ?? last), last, end: ends[id] }, reading.tier);
+    deadlines[id] = readAt(app, window, id, start, { since: Number(source.meta.unreadSince ?? last), last, end: ends[id] }, reading);
     changed = true;
   }
   if (!changed) return;

@@ -14,7 +14,7 @@ afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
 
 it("每一份判断都说清判什么、答了会怎样，页面上的说法和服务端一致", () => {
   const app = open(), listed = listDecisionPlans({ app, userId: "owner" });
-  expect(new Set(listed.map(p => p.task))).toEqual(new Set(["ingest-precheck", "heartbeat-precheck", "triage", "notify-known", "doc-homing", "item", "follow", "step-ask", "meeting-outcomes"]));
+  expect(new Set(listed.map(p => p.task))).toEqual(new Set(["ingest-precheck", "ingest-kind", "heartbeat-precheck", "triage", "notify-known", "doc-homing", "item", "follow", "step-ask", "meeting-outcomes"]));
   for (const p of listed) {
     const page = PLAN_TASKS.find(t => t.value === p.task)!;
     expect({ label: page.label, about: page.about, outcomes: page.outcomes ?? null, globalOnly: !!page.globalOnly, spaceLayer: !!page.spaces, perChat: !!page.perChat })

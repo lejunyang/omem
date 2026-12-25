@@ -5,8 +5,8 @@ import { notify } from "../../kernel/asks/notify.ts";
 import { HttpError, json, localStamp, now, truncate } from "../../core/util.ts";
 import { listMetrics, metricsSummary } from "../../context/metrics/metrics.ts";
 import { workUri } from "../../context/sources/work.ts";
-import { listCodeWorks } from "../coding/tasks/code-works.ts";
-import { flaggedMetrics, listenDigest } from "../chat/proactive.ts";
+import { changeKinds, codeLines, flowLines, itemLines, meetingLines, metricLines, NO_CHANGE, workChanges } from "../../context/work/changes.ts";
+import { listenDigest } from "../chat/proactive.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
 import { createRun, listRuns, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { hostAccount, isHostJob, requireHostJob } from "../../kernel/identity/space-jobs.ts";
@@ -19,7 +19,7 @@ import { consumerActive, contextActive } from "../../kernel/modules/context-stat
  * The weekly report (Friday afternoon, schedule `weekly-report`): the brief role in its weekly mode
  * writes the week up as a work file 周报/<YYYY>-W<ww>.md in the personal space, and the owner gets one
  * later-urgency notification linking to it. The material is what omem knows of the week — the 关注
- * and their summaries, items and flows, coding, meetings, metrics, the work state — and last week's
+ * and their summaries, what changed in items, flows, coding, meetings and metrics (context/work/changes.ts), the work state — and last week's
  * report as the owner left it: what they changed there is how they want it written.
  *
  * The run reads and writes that one file; the notification is the host's.
@@ -91,39 +91,6 @@ export function previousReport(app: App, label: string) {
   return { label: prevLabel, id: r.id, text: r.text, edited: !!edits, edits, known: written !== null };
 }
 
-const STATE: Record<string, string> = { pending: "未开始", gated: "等本人同意", doing: "进行中", blocked: "卡住", done: "完成", skipped: "跳过", stale: "要复核" };
-
-/** Flow stages that moved this week, per item, and where each flow stands now. */
-function flowProgress(app: App, since: string, userId: string) {
-  const log = all<{ item_id: string; stage_id: string; to_state: string; at: string; note: string }>(
-    app.db,
-    "select item_id, stage_id, to_state, at, note from item_stage_log where at > ? and item_id in (select id from items where user_id = ? and visibility <> 'private') and to_state in ('done','skipped','blocked','gated') order by at limit 300",
-    since, userId,
-  );
-  const items = [...new Set(log.map((l) => l.item_id))].slice(0, 15);
-  return items.map((id) => {
-    const f = one<{ flow_id: string; definition: string; ended_at: string | null }>(app.db, "select flow_id, definition, ended_at from item_flows where item_id = ?", id);
-    const names = new Map((json<{ stages?: { id: string; name?: string }[] }>(f?.definition ?? "{}", {}).stages ?? []).map((s) => [s.id, s.name ?? s.id]));
-    const title = one<{ title: string }>(app.db, "select title from items where id = ?", id)?.title ?? id;
-    const moved = log.filter((l) => l.item_id === id).map((l) => `${names.get(l.stage_id) ?? l.stage_id} ${STATE[l.to_state] ?? l.to_state}${l.to_state === "blocked" && l.note ? `（${truncate(l.note.replace(/\s+/g, " "), 60)}）` : ""}`);
-    const nowAt = all<{ stage_id: string; state: string }>(app.db, "select stage_id, state from item_stages where item_id = ? and state in ('doing','gated','blocked')", id).map((s) => `${names.get(s.stage_id) ?? s.stage_id} ${STATE[s.state]}`);
-    return `- ${id}「${truncate(title, 50)}」${f ? `（流程 ${f.flow_id}${f.ended_at ? "，已结束" : ""}）` : ""}：${[...new Set(moved)].join("、")}${nowAt.length ? `；现在：${nowAt.join("、")}` : ""}`;
-  });
-}
-
-/** The owner's items that changed this week, with their latest few events. */
-function itemChanges(app: App, since: string, userId: string) {
-  const items = all<{ id: string; kind: string; status: string; title: string; updated_at: string }>(
-    app.db,
-    "select id, kind, status, title, updated_at from items where updated_at > ? and user_id = ? and status != 'candidate' and visibility <> 'private' order by status in ('done','cancelled','expired') desc, updated_at desc limit 30",
-    since, userId,
-  );
-  return items.map((i) => {
-    const events = all<{ kind: string; text: string }>(app.db, "select kind, text from item_events where item_id = ? and at > ? and kind in ('created','status','note','updated','stage') order by at desc limit 3", i.id, since);
-    return `- ${i.id} [${i.kind}/${i.status}] ${truncate(i.title, 60)}${events.length ? `：${events.map((e) => truncate(e.text.replace(/\s+/g, " "), 80)).join("；")}` : ""}`;
-  });
-}
-
 /** Work lines that ended this week with their closing summary, and those that went into 观察 (items/lifecycle.ts). */
 export function linesEnded(app: App, since: string) {
   const { userId } = hostAccount(app);
@@ -143,22 +110,6 @@ export function linesEnded(app: App, since: string) {
   ];
 }
 
-/** Meetings this week, with the summary the meeting's agent wrote at the end when there is one. */
-function meetings(app: App, since: string) {
-  return all<{ meeting_id: string; topic: string; started_at: string; source_id: string | null }>(app.db, "select meeting_id, topic, started_at, source_id from lark_meetings where started_at > ? order by started_at limit 20", since).map((m) => {
-    const final = one<{ a: string | null }>(app.db, "select json_extract(output, '$.answer') a from runs where lane = ? and status = 'done' and json_extract(input, '$.meetingWindow') is null order by created_at desc limit 1", `meeting:${m.meeting_id}`)?.a;
-    return `- ${localStamp(m.started_at, app.config.timezone, { short: true })}「${truncate(m.topic || "无标题", 40)}」${m.source_id ? ` src:${m.source_id}` : ""}${final ? `\n  会后小结：${truncate(final.replace(/\s+/g, " "), 400)}` : ""}`;
-  });
-}
-
-/** Coding delegations and branch reviews that moved this week: where each ended up. */
-function coding(app: App, since: string, userId: string) {
-  return listCodeWorks(app, { forUserId: userId, ended: true, limit: 80 })
-    .filter((w) => w.updatedAt > since)
-    .slice(0, 15)
-    .map((w) => `- ${w.rootId}「${truncate(w.title, 50)}」${w.branchReview ? "（评审分支）" : ""}${w.repos.length ? ` ${w.repos.map((r) => `${r.space}${r.branch ? `@${r.branch}` : ""}`).join("、")}` : ""}：${w.stage.text}${w.stage.group === "ended" ? "" : `，${truncate(w.now, 60)}`}${w.item ? `；事项 ${w.item.id}` : ""}`);
-}
-
 /** The task of the weekly mode: the week's material, the previous report and where to write. */
 export function weeklyTask(app: App, since: string, until: string, label: string) {
   const { userId } = hostAccount(app);
@@ -167,9 +118,10 @@ export function weeklyTask(app: App, since: string, until: string, label: string
   const current = reportFile(app, label);
   const listen = listenDigest(app, since, { examples: 0, summaryChars: 600, knobs: false, when: "本周" });
   const metrics = listMetrics(app, { activeOnly: true }).filter((m) => m.lastAt && m.lastAt > since);
-  const flagged = flaggedMetrics(app, since);
+  const { changes } = workChanges(app, { userId, spaces: personalContextSpaces(app, userId), since, kinds: changeKinds.work, limit: 2000, newest: true, alone: false });
+  const flagged = metricLines(changes);
   const lines = workStateBrief(app, 3000);
-  const section = (title: string, rows: string[]) => `## ${title}\n\n${rows.join("\n") || "（无）"}`;
+  const section = (title: string, rows: string[], none = "（无）") => `## ${title}\n\n${rows.join("\n") || none}`;
   return [
     `# 周报（${label}）`,
     `时间范围：${localStamp(since, app.config.timezone)} 至 ${localStamp(until, app.config.timezone)}。`,
@@ -187,13 +139,13 @@ export function weeklyTask(app: App, since: string, until: string, label: string
     lines ? `## 本人近况（work-state 整理的这几周在推进的线；全文 read_page(space="personal", page="state/work")）\n\n${lines}` : "",
     listen.text ? listen.text.replace(/^### /, "## ") : "",
     contextActive("lines") ? section("本周结束和进入观察的工作线（结束的带收尾小结）", linesEnded(app, since)) : "",
-    section("事项本周的变化（已结束的在前）", itemChanges(app, since, userId)),
-    section("流程进展", flowProgress(app, since, userId)),
+    section("事项本周的变化（已结束的在前）", itemLines(changes).slice(0, 30), NO_CHANGE),
+    section("流程进展", flowLines(app, changes).slice(0, 15), NO_CHANGE),
     section("安静率高的规则（过去 7 天，供本人核对，不自动改规则）", highQuietRules(app, new Date(until))),
-    section("编码交办和评审", coding(app, since, userId)),
-    section("会议", meetings(app, since)),
+    section("编码交办和评审", codeLines(changes).slice(0, 15), NO_CHANGE),
+    section("会议", meetingLines(app, changes).slice(-20), NO_CHANGE),
     metrics.length || flagged.length
-      ? `## 指标（本周取过数的；放图用 metric_read(chart=true) 拿图表块）\n\n${metricsSummary(app, metrics)}${flagged.length ? `\n\n超过门槛的：\n${flagged.map((f) => f.line).join("\n")}` : ""}`
+      ? `## 指标（本周取过数的；放图用 metric_read(chart=true) 拿图表块）\n\n${metricsSummary(app, metrics)}${flagged.length ? `\n\n超过门槛的：\n${flagged.join("\n")}` : ""}`
       : "",
   ]
     .filter(Boolean)

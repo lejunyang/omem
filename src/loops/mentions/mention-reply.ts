@@ -9,9 +9,11 @@ import { mentionChannel, mentionChannels, type MentionInfo } from "./channel.ts"
 import { mentionOf } from "./mentions.ts";
 import { DROP_REASONS, mentionRecords, noteDecision, noteOwnerAnswered, ownerAnswered, reasonLabel, REFUSALS } from "./reply-learn.ts";
 import { afterRefusal, endReplyRest, suggestReplyPromotion } from "./reply-ladder.ts";
+import { mentionStop } from "./subject.ts";
 
 // What a channel's reply (MentionChannel.reply) reads from this loop, in one place.
 export { mentionOf } from "./mentions.ts";
+export { mentionStop } from "./subject.ts";
 export { mentionLinkList, mentionLinks, type MentionLinks } from "./mention-card.ts";
 export { DROP_REASONS } from "./reply-learn.ts";
 export type { MentionChannel, MentionInfo, Replied } from "./channel.ts";
@@ -100,13 +102,13 @@ function draftsOf(m: Pick<MentionInfo, "channel">) {
  * What a draft turned down does from now on, in a sentence for the card (“记下了：…”), and whether it
  * started a rest from drafts for that kind of chat (reply-ladder.ts) — said once, with 还是继续拟.
  */
-export function dropEffect(app: App, m: MentionInfo, reason: string | null, note: string | null): DropEffect {
+export function dropEffect(app: App, userId: string, m: MentionInfo, reason: string | null, note: string | null): DropEffect {
   const place = m.chatKind === "p2p" ? "私聊里找你的消息" : "群里找你的消息";
   // The owner's own words, shown as written (card Markdown's special characters as entities, as lark-send.ts cardText).
   const words = note?.trim() ? truncate(note.trim().replace(/\s+/g, " "), 60).replace(/[&<>*_~`#:[\]()|]/g, (c) => `&#${c.codePointAt(0)};`) : "";
   if (!reason || REFUSALS.includes(reason)) {
     try {
-      const r = afterRefusal(app, m.channel, m.chatKind);
+      const r = afterRefusal(app, userId, m.channel, m.chatKind);
       return { line: r.line, rested: !!r.rested };
     } catch (e) {
       console.warn(`[omem] 回复阶梯：${(e as Error).message}`);
@@ -195,7 +197,7 @@ async function answerRest(app: App, ask: Ask, context: Record<string, unknown>, 
   drafts.take(app, ask.id, by);
   let card: Record<string, unknown>;
   try {
-    card = await keepDrafting(app, payload);
+    card = await keepDrafting(app, ask.userId, payload);
   } catch (e) {
     drafts.giveBack(app, ask.id);
     throw e;
@@ -206,10 +208,10 @@ registerAskHandler(REST_HANDLER, async () => {}, undefined, undefined, undefined
 registerAskAction(REST_HANDLER, () => "照常拟回复");
 
 /** 还是继续拟 on the card that said drafting rests: drafts again for that kind of chat. Returns the card to show. */
-export async function keepDrafting(app: App, payload: { channel?: string; kind?: string; card?: unknown }) {
+export async function keepDrafting(app: App, userId: string, payload: { channel?: string; kind?: string; card?: unknown }) {
   if (!moduleEnabled("mentions")) throw new HttpError(409, "有人找你已关闭，卡片已失效");
   const kind = payload.kind === "p2p" ? "p2p" : "group";
-  const ended = endReplyRest(app, payload.channel, kind);
+  const ended = endReplyRest(app, userId, payload.channel, kind);
   return draftsOf(payload).restEnded(app, { kind, card: payload.card }, ended);
 }
 
@@ -225,23 +227,27 @@ export async function decideMentionReply(app: App, payload: DraftPayload, send: 
   const decided: Decided = { by, at: new Date().toISOString(), timeZone: app.config.timezone };
   if (!m) throw new HttpError(404, "找不到这次处理");
   const drafts = draftsOf(m);
+  const userId = runUser(app, payload.runId);
   if (!send || !text) {
     const known = reason && reason in DROP_REASONS || reason === "verbose" ? reason : null;
     const words = known && !REFUSALS.includes(known) && note?.trim() ? note.trim() : null;
-    audit(app, runUser(app, payload.runId), "lark.mention-reply.drop", m.chatId, { runId: payload.runId, reason: known, ...(words ? { note: truncate(words, 300) } : {}) });
+    audit(app, userId, "lark.mention-reply.drop", m.chatId, { runId: payload.runId, reason: known, ...(words ? { note: truncate(words, 300) } : {}) });
     noteDecision(app, payload.runId, "dropped", null, known, words);
     // The owner keeps this one: what the handling would have followed after the reply is not followed.
     mentionRecords().dropProblemOf(app, payload.runId, `本人没有发这条回复${known ? `（${reasonLabel(known)}）` : ""}，不再跟`);
     const why = known ? reasonLabel(known) : "";
-    const effect = dropEffect(app, m, known, words);
+    const effect = dropEffect(app, userId, m, known, words);
     return drafts.dropped(app, payload, m, { ...decided, verdict: why ? `决定不发（${why}）` : "决定不发", words }, effect, shown);
   }
+  // A member who has turned this off or left since the draft was made: nothing goes out for them any more.
+  const stopped = mentionStop(app, payload.runId);
+  if (stopped) throw new HttpError(409, stopped);
   const unchanged = text === payload.text.trim();
   noteDecision(app, payload.runId, unchanged ? "sent" : "edited", text, null);
   // Enough drafts in a row sent as they were: ask (once) whether such replies may go out by themselves.
   if (unchanged) {
     try {
-      suggestReplyPromotion(app, m.channel, m.chatKind);
+      suggestReplyPromotion(app, userId, m.channel, m.chatKind);
     } catch (e) {
       console.warn(`[omem] 回复阶梯：${(e as Error).message}`);
     }
@@ -271,14 +277,15 @@ export async function settleAnsweredDrafts(app: App, chatId?: string) {
         m = mentionOf(app, d.runId);
       } catch { /* the run is gone */ }
       if (!m || (chatId && m.chatId !== chatId)) continue;
-      const said = ownerAnswered(app, m);
+      const userId = runUser(app, d.runId);
+      const said = ownerAnswered(app, userId, m);
       if (!said) continue;
       // The owner's click and this may meet: whichever closes the card first decides.
       if (!drafts.close(app, d)) continue;
       settled++;
       noteOwnerAnswered(app, d.runId, said, false);
       mentionRecords().dropProblemOf(app, d.runId, "本人在那里自己回了，不再跟");
-      await drafts.answered(app, d, m, said, dropEffect(app, m, "self", null));
+      await drafts.answered(app, d, m, said, dropEffect(app, userId, m, "self", null));
       // Its question closes too: no answer from the web afterwards. The card shows what it says above.
       lapseAsk(app, d.askId, "本人在那里自己回了", "你已经自己回了");
     }

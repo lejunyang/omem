@@ -8,7 +8,7 @@ import { CODE_STARTERS } from "../../agents/tool-help.ts";
 import { lineTimeline } from "../../context/items/changes/changes.ts";
 import { stepBrief } from "../../context/items/changes/change-step-store.ts";
 import { lineEndCases, md } from "../../context/items/changes/lifecycle.ts";
-import { declinedNext, nextOf } from "../../context/items/work/lines.ts";
+import { declinedNext, nextOf, noteUnchanged } from "../../context/items/work/lines.ts";
 import { materialsBrief } from "../../context/items/work/materials.ts";
 import { getItem, isClosed, type Item } from "../../context/items/store.ts";
 import { openWaits, type Waiting } from "../../context/items/tracking/plan/store.ts";
@@ -16,21 +16,25 @@ import { milestoneLines } from "../../context/items/tracking/plan/view.ts";
 import { descendantIds } from "../../context/items/tree.ts";
 import { metricLessons } from "../../context/metrics/metrics.ts";
 import { accountProblem, byHandRunInput, mayLookAtShared, mayRunRoutine, routineRunInput, sharedBackend, sharedLookInput } from "../../context/items/members/member-routine.ts";
-import { nameForOthers, OWNER } from "../../core/users.ts";
+import { accessibleSpaces, nameForOthers, OWNER } from "../../core/users.ts";
+import { listSpaces } from "../../core/spaces.ts";
 import { focusSet, focusText, isShared, leadsLine, linePeople } from "../../context/items/members/people.ts";
 import { openSharedLines } from "../../context/items/members/shared-lines.ts";
+import { changeKinds, changeLines, workChanges } from "../../context/work/changes.ts";
 import { itemContext, listContexts, type ListenContext } from "./listen.ts";
 
 /**
- * Where a line stands (docs/v2/status.md “工作线”): about once a day, or soon after something on it changed, a
- * top-level item's 「关注」 with `assist` on gets a run that reads the line and everything under it
+ * Where a line stands (docs/v2/status.md “工作线”): once something on it changed or a date on it came up, at most
+ * about once a day, a top-level item's 「关注」 with `assist` on gets a run that reads the line and everything under it
  * (state, flow stages, key changes, materials, metrics, what its groups talk about, the last state and
  * the next steps the owner said 不用 to) and hands in `submit_line_state`: one sentence as of today,
  * the people and their roles, the last weeks, at most three next steps. The host stores them; the
  * owner sees the next steps of all lines once a day on one card (items/lines.ts lineNextDue), never a
  * notification from this run. `act`: the read-only part (materials, an observation plan, metrics) is
  * done before handing in. It never codes, posts in groups or changes an item's status, and may stay
- * quiet when nothing changed since the last state.
+ * quiet when nothing changed since the last state. What changed since the last look comes from the shared
+ * list (context/work/changes.ts) and goes into the task; with nothing on it no run starts, and the last
+ * state stays, saying since when nothing changed (`now.quietSince`).
  *
  * A shared line (items/people.ts) gets this look without a 「关注」 too, `suggest` only: several people count on it,
  * whether or not one of them set up reading its groups. A 「关注」 of it with `assist` off still says no.
@@ -49,11 +53,30 @@ const key = (id: string) => `listen_assist:${id}`;
  */
 export const lineStateDenied = (mode: "suggest" | "act") => [...CODE_STARTERS, "apply_code_run", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "lark_send", "lark_card", "request_command_approval", "lark_write", "lark_invite", "lark_chat_create", "lark_chat_manage", "run_agent", "notify", "metric_define", ...(mode === "suggest" ? ["metric_record"] : [])];
 
-/** The latest change on the line or under it, as the item's own `updated_at` does not move when a work item does. */
-function lastMoved(app: App, item: Item) {
-  const ids = [item.id, ...descendantIds(app, item.id)];
-  const r = one<{ at: string | null }>(app.db, `select max(updated_at) at from items where id in (${ids.map(() => "?").join(",")})`, ...ids);
-  return r?.at ?? item.updatedAt;
+/** The line and what is under it, as the look reads them: a shared line only what is kept in its own space. */
+const underLine = (app: App, item: Item) => [item.id, ...descendantIds(app, item.id, isShared(app, item) ? [item.spaceId] : undefined, item.userId)];
+
+/** When the line was last looked at, and that run: what it wrote itself is not news for the next look. */
+function lastLook(app: App, item: Item, c: ListenContext | null) {
+  const at = one<{ value: string | null }>(app.db, "select max(value) value from kv where key in (?, ?)", key(item.id), key(c?.id ?? item.id))?.value;
+  if (!at) return null;
+  const r = one<{ id: string; status: string }>(app.db, "select id, status from runs where lane = ? order by created_at desc, id desc limit 1", lane(item.id));
+  return { at, runId: r?.id, failed: r?.status === "failed" || r?.status === "cancelled" };
+}
+
+/** What changed on the line and under it since then, not counting what the last look wrote. */
+function lineChanges(app: App, item: Item, look: { at: string; runId?: string }, kinds: readonly (typeof changeKinds.work)[number][]) {
+  const spaces = isShared(app, item) ? [item.spaceId] : accessibleSpaces(app, item.userId) ?? listSpaces(app).map((s) => s.id);
+  return workChanges(app, { userId: item.userId, spaces, since: look.at, limit: 200, newest: true, kinds, alone: !isShared(app, item), items: underLine(app, item) })
+    .changes.filter((x) => !x.runId || x.runId !== look.runId);
+}
+
+/** An open item of the line whose due or reminder time came up since the last look: three days ahead, and when it is there. */
+function dateCame(app: App, item: Item, since: string, at: number) {
+  const ids = underLine(app, item), from = Date.parse(since);
+  const passed = (t: number) => t >= from && t <= at;
+  return all<{ due_at: string | null; remind_at: string | null }>(app.db, `select due_at, remind_at from items where id in (${ids.map(() => "?").join(",")}) and status in ('open','waiting','snoozed') and (due_at is not null or remind_at is not null)`, ...ids)
+    .some((x) => x.due_at && [3 * 86400_000, 0].some((ahead) => passed(Date.parse(x.due_at!) - ahead)) || x.remind_at && passed(Date.parse(x.remind_at)));
 }
 
 function queue(app: App, c: ListenContext | null, item: Item, mode: "suggest" | "act", why: string, byHand = false) {
@@ -81,6 +104,7 @@ function queue(app: App, c: ListenContext | null, item: Item, mode: "suggest" | 
       },
     });
     run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key(item.id), now());
+    noteUnchanged(app, item);
     return r;
   });
 }
@@ -118,13 +142,16 @@ export async function assistDue(app: App, at = Date.now()) {
     if ((today.get(item.userId) ?? 0) >= PER_DAY) continue;
     // A member's line: only with the routine on, an account source that can take it, under their daily cap; a shared one also on the role's shared backend (items/member-routine.ts).
     if (!(isShared(app, item) ? mayLookAtShared : mayRunRoutine)(app, item.userId)) continue;
-    const last = one<{ value: string | null }>(app.db, "select max(value) value from kv where key in (?, ?)", key(item.id), key(c?.id ?? item.id))?.value;
-    const changed = !last || lastMoved(app, item) > last || !!one(app.db, `select 1 from item_changes where item_id in (${[item.id, ...descendantIds(app, item.id)].map(() => "?").join(",")}) and at > ? limit 1`, item.id, ...descendantIds(app, item.id), last);
-    const soon = !!item.dueAt && Date.parse(item.dueAt) - at < 3 * 86400_000;
-    const stale = !last || at - Date.parse(last) >= GAP_MS;
-    // A quiet line is looked at only when something moved or its deadline is near.
-    if (!stale || (!changed && !soon && last)) continue;
+    const look = lastLook(app, item, c);
+    if (look && at - Date.parse(look.at) < GAP_MS) continue;
     if (runsInLane(app, lane(item.id)).length) continue;
+    // 编码只看交办走到哪了，走到要紧处会记在事项上：这里不为它每次把所有交办算一遍。
+    const changed = !look || look.failed || lineChanges(app, item, look, ["item", "flow", "metric"]).length > 0;
+    // A quiet line is looked at only when something moved or a date on it came up.
+    if (!changed && !dateCame(app, item, look.at, at)) {
+      if (!item.now?.quietSince) noteUnchanged(app, item, look.at);
+      continue;
+    }
     const r = await queue(app, c, item, mode, changed ? "有新变化" : "截止时间近了");
     created.push(r.id);
     today.set(item.userId, (today.get(item.userId) ?? 0) + 1);
@@ -218,6 +245,8 @@ export async function lineStateTask(app: App, c: ListenContext | null, item: Ite
   // What the owner kept and dropped of the metrics agents proposed, for a run that may propose more.
   const lessons = mode === "act" ? metricLessons(app, { spaces: shared ? [item.spaceId] : [...new Set([item.spaceId, "personal"])] }) : "";
   const people = shared ? await peopleTask(app, item, ids) : "";
+  const look = item.now ? lastLook(app, item, c) : null;
+  const fresh = look && !look.failed ? lineChanges(app, item, look, changeKinds.work) : null;
   return [
     `# 看这条${item.kind === "line" ? "工作线" : "事"}现在的样子：${item.title}（${item.id}）`,
     "",
@@ -230,6 +259,7 @@ export async function lineStateTask(app: App, c: ListenContext | null, item: Ite
     `\n${await materialsBrief(app, item.id, item.userId, { compact: true, spaces: inSpace })}`,
     summary ? `\n## 它的群里最近在聊\n\n${truncate(summary, 1500)}` : "",
     changes.length ? `\n## 关键变化（新的在前，含下面的工作项）\n\n${changes.map((x) => `- ${localStamp(x.at, tz).slice(5)} [${x.type}·${x.origin}]${x.itemId !== item.id ? `「${truncate(x.itemTitle, 30)}」` : ""} ${truncate(x.summary, 160)}${x.steps?.length ? `\n  ${truncate(stepBrief(x.steps), 320)}` : ""}`).join("\n")}` : "\n## 关键变化\n\n（还没有记下的变化）",
+    fresh ? `\n## 上次看过以后的变化（${localStamp(look!.at, tz)} 起，宿主已经查全，早的在前）\n\n${changeLines(app, fresh)}` : "",
     `\n## 数据\n\n${plan ? "已有观测计划。" : "还没有观测计划。"}${metrics.length ? `指标：${metrics.map((m) => `${m.name}${m.status === "proposed" ? "（AI 提议，待本人确认）" : ""}`).join("、")}（metric_read 看变化）。` : "还没有指标。"}${lessons ? `\n\n${lessons}` : ""}`,
     item.now ? `\n## 上次写的现状（${localStamp(item.now.at, tz)}）\n\n${item.now.text}${item.now.people.length ? `\n人：${item.now.people.map((p) => `${p.name}（${p.role}）`).join("、")}` : ""}${item.now.weeks.length ? `\n${item.now.weeks.map((w) => `${w.label}：${w.text}`).join("\n")}` : ""}` : "",
     open.length ? `\n## 还没定的下一步（这次交的会替换没开始的那些）\n\n${open.map((n) => `- [${n.status === "doing" ? "在做" : "没定"}] ${n.text}`).join("\n")}` : "",
@@ -239,7 +269,8 @@ export async function lineStateTask(app: App, c: ListenContext | null, item: Ite
     "",
     "# 要你做的",
     "",
-    "读这条线和下面的工作项（read_item、list_items parent=…、read_source、list_conversations），弄清它现在到哪了、谁在做什么、卡在哪，然后用 submit_line_state 交：",
+    fresh ? "照“上次看过以后的变化”改上次写的现状：没列出来的就是没变，不用逐个工作项去查；只在要核实哪条变化时读它的出处。然后用 submit_line_state 交："
+      : "读这条线和下面的工作项（read_item、list_items parent=…、read_source、list_conversations），弄清它现在到哪了、谁在做什么、卡在哪，然后用 submit_line_state 交：",
     "1. now：一句“截至今天……”，120 字以内，说到哪了、卡在哪、离截止还有多远。只写有依据的事实。",
     "2. people：这条线上的人和各自做什么（负责后端、提需求、测试、评审……），最多 8 个，不写本人。",
     "3. weeks：本周·至今N天、上周、2周前、3周前，每周一句；那周没动静写“暂无进展”。",

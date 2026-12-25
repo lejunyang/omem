@@ -51,7 +51,7 @@ it("immediately demotes a disliked report, resets approvals, and tells the owner
   expect(rungOf(app, "lark_write")).toBe("report");
   expect(listNotifications(app, "owner")).toHaveLength(2);
   expect(askModel).not.toHaveBeenCalled();
-  expect(listIgnoreRules(app)).toEqual([]);
+  expect(listIgnoreRules(app, "owner")).toEqual([]);
 });
 
 it("uses the existing model path once for concurrent reactions, saves the rule, and tells the owner once", async () => {
@@ -69,8 +69,8 @@ it("uses the existing model path once for concurrent reactions, saves the rule, 
     await done;
     expect(askModel).toHaveBeenCalledOnce();
     expect(vi.mocked(askModel).mock.calls[0][1]).toContain(n.body);
-    expect(listIgnoreRules(app)).toHaveLength(1);
-    expect(notice(n.id)).toMatchObject({ negativeHandledAt: expect.any(String), ignoreRule: { id: listIgnoreRules(app)[0].id, rule } });
+    expect(listIgnoreRules(app, "owner")).toHaveLength(1);
+    expect(notice(n.id)).toMatchObject({ negativeHandledAt: expect.any(String), ignoreRule: { id: listIgnoreRules(app, "owner")[0].id, rule } });
     expect(listNotifications(app, "owner").find((r) => r.id !== n.id)).toMatchObject({ urgency: "later", held: 1, body: `你对「${n.title}」这条提醒表示了不满意，以后这类不再提醒：${rule}。不对的话在通知页的忽略规则里删掉。` });
     expect(heard).toEqual([]); // The acknowledgement waits with other later notifications.
     react(n.id + "_card");
@@ -97,7 +97,7 @@ it("records a one-off without a rule or an acknowledgement and never asks the mo
   await handleNegativeNotification(app, n.id);
   expect(notice(n.id).ignoreRule).toBeNull();
   expect(askModel).toHaveBeenCalledOnce();
-  expect(listIgnoreRules(app)).toEqual([]);
+  expect(listIgnoreRules(app, "owner")).toEqual([]);
   expect(listNotifications(app, "owner")).toHaveLength(1);
 });
 
@@ -107,7 +107,7 @@ it.each(["urgent", "off", "member", "guest", "positive", "deleted", "other-user"
   react(n.id + "_card", reason === "member" || reason === "guest" ? reason : "owner", reason === "deleted" ? "deleted" : "created", reason === "positive" ? "THUMBSUP" : "THUMBSDOWN");
   await new Promise((resolve) => setTimeout(resolve, 10));
   expect(askModel).not.toHaveBeenCalled();
-  expect(listIgnoreRules(app)).toEqual([]);
+  expect(listIgnoreRules(app, "owner")).toEqual([]);
   expect(one<{ context: string }>(app.db, "select context from notifications where id = ?", n.id)?.context).not.toContain("negativeHandledAt");
   expect(one<{ n: number }>(app.db, "select count(*) n from notifications")?.n).toBe(1);
 });
@@ -127,6 +127,6 @@ it("an explicit ignore and a later negative reaction share the same per-notifica
   react(n.id + "_card");
   await handleNegativeNotification(app, n.id);
   expect(askModel).toHaveBeenCalledOnce();
-  expect(listIgnoreRules(app)).toHaveLength(1);
+  expect(listIgnoreRules(app, "owner")).toHaveLength(1);
   expect(listNotifications(app, "owner")).toHaveLength(2);
 });

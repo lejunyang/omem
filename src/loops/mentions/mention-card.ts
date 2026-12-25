@@ -2,6 +2,7 @@ import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import type { Notification } from "../../kernel/asks/notify.ts";
 import { json, webLink } from "../../core/util.ts";
+import { runUser } from "../../kernel/identity/run-subjects.ts";
 import type { MentionInfo } from "./channel.ts";
 import { mentionChannel, mentionChannels } from "./channel.ts";
 import { citationUrl, prefetchLarkPositions } from "../../kernel/channels/citations.ts";
@@ -13,7 +14,7 @@ import { citationUrl, prefetchLarkPositions } from "../../kernel/channels/citati
  * send or a decision to make has its own card and carries the same two as a line of links.
  */
 
-type RunRow = { kind: string; input: string };
+type RunRow = { id: string; kind: string; input: string };
 
 /** The citation of the message a run is about: a mention run's newest message, a handling's or a fast look's `mention`. */
 function originRef(app: App, r: RunRow): string | null {
@@ -21,7 +22,7 @@ function originRef(app: App, r: RunRow): string | null {
   if (input.mention) return input.mention.refs?.at(-1) ?? null;
   if (r.kind !== "mention" || !input.messageIds?.length) return null;
   try {
-    return mentionChannel(input.channel).messages(app, input.messageIds).at(-1)?.ref ?? null;
+    return mentionChannel(input.channel).messages(app, runUser(app, r.id), input.messageIds).at(-1)?.ref ?? null;
   } catch {
     return null;
   }
@@ -38,7 +39,7 @@ export type MentionLinks = {
 /** Where a 有人找你 run's reminder leads; null for any other run. */
 export function mentionLinks(app: App, runId: string | null | undefined): MentionLinks | null {
   if (!runId) return null;
-  const r = one<RunRow>(app.db, "select kind, input from runs where id = ?", runId);
+  const r = one<RunRow>(app.db, "select id, kind, input from runs where id = ?", runId);
   if (!r) return null;
   // A handling or a fast look carries `mention` (who looks for the owner, in which chat); the triage run is of kind mention.
   const about = r.kind === "mention" || (r.input.includes('"mention"') && Array.isArray(json<{ mention?: { messageIds?: unknown } }>(r.input, {}).mention?.messageIds));

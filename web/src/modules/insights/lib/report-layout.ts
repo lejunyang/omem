@@ -77,7 +77,7 @@ function tableBlocks(s: Section): Block[] {
 const dayLabels = (labels: string[]) => labels.length > 1 && labels.every(l => /^\d{4}-\d{2}-\d{2}$/.test(l));
 function chartBlocks(s: Section, scenes: readonly string[]): Block[] {
   const shownKeys = new Set(s.metrics.map(m => m.key));
-  return s.charts.filter(c => !(c.points?.length && c.points.every(p => shownKeys.has(p.key)))).map((c: Chart): Block => {
+  return s.charts.filter(c => !c.tabled && !(c.points?.length && c.points.every(p => shownKeys.has(p.key)))).map((c: Chart): Block => {
     const n = c.labels.length, m = c.series.length;
     // Points come label by label, a series after another within a label (or one per label for a single series).
     const at = (i: number, si: number) => c.points?.length === n * m ? c.points[i * m + si]?.link : undefined;

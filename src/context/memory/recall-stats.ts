@@ -3,6 +3,7 @@ import type { App } from "../../core/app.ts";
 import { upkeepRoles } from "../../core/config.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
+import { writtenText } from "../../kernel/base/diagnostics/injection-uses.ts";
 import { privateFilter } from "../../kernel/identity/visibility/private.ts";
 
 /**
@@ -155,10 +156,6 @@ export function memoriesWithRecall(app: App, opts: { viewer?: string; spaceId?: 
 /** Whether a run's output references memory ids, for marking used recalls on completion. */
 export function usedMemoryIds(app: App, runId: string, candidateIds: string[]): string[] {
   if (!candidateIds.length) return [];
-  const hay = [
-    one<{ output: string | null; error: string | null }>(app.db, "select output, error from runs where id = ?", runId)?.output ?? "",
-    ...all<{ text: string }>(app.db, "select text from messages where run_id = ?", runId).map((x) => x.text),
-    ...all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type in ('tool-write','text')", runId).map((x) => x.data),
-  ].join("\n");
+  const hay = writtenText(app, runId);
   return candidateIds.filter((id) => hay.includes(id));
 }

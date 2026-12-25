@@ -114,6 +114,10 @@ function saveMentions(patch: Record<string, unknown>, note = "已保存") {
   const cur = config.value.mentions ?? { enabled: true, p2p: true, delayMinutes: 3, skipWhen: { read: true, reacted: true, replied: true }, timeoutMinutes: 10, guidance: "", noDecision: "general", perDay: { triage: 80, handle: 1000 }, firstLook: false, reply: { lark: { group: "off", p2p: "off", p2pVia: "group", signedVia: "lark-cli" } } };
   void saveConfig({ mentions: { ...cur, ...patch } }, note);
 }
+/** Whether members may have it for themselves, and the most each gets in a day; their own values are on their account page (MyMentions.vue). */
+function saveMentionMembers(patch: Record<string, unknown>, note?: string) {
+  saveMentions({ members: { ...config.value.mentions.members, ...patch } }, note);
+}
 /** Answering the asker is per channel (`mentions.reply.<channel>`); Feishu is the one there is. */
 function saveMentionReply(patch: Record<string, unknown>) {
   const reply = config.value.mentions?.reply ?? {};
@@ -263,6 +267,17 @@ const outcomeOff = computed(() => config.value?.replies?.outcome?.enabled === fa
           <UiCheckbox :model-value="mentionLook.canContinue" switch :disabled="off" aria-label="卡片上带接着查" @change="(v) => saveMentionLook({ canContinue: v }, v ? '帮你回复的卡片上带“接着查”' : '帮你回复的卡片上不带“接着查”')" />
         </SetRow>
       </template>
+
+      <SetRow v-if="moduleOn('lark')" :keys="['mentions.members']" label="允许成员使用">
+        <template #hint><HelpText>打开后，每个成员可以在“我的账号 → 有人找你”里给自己打开，默认都是关的。各人的开关、说明和回复方式互不影响，也不动你的；只看机器人和他都在的群、和他自己采集的聊天，花他能用的 AI；回复只由机器人以自己的身份发。关掉后还没发出去的提醒也不再发。</HelpText></template>
+        <UiCheckbox :model-value="!!config.mentions?.members?.allow" switch aria-label="允许成员使用有人找你" @change="(v) => saveMentionMembers({ allow: v }, v ? '成员可以给自己打开“有人找你”了' : '成员不能用“有人找你”了')" />
+      </SetRow>
+      <SetRow v-if="moduleOn('lark') && config.mentions?.members?.allow" :keys="['mentions.members']" label="每个成员每天最多" hint="分诊几次、替他查几次；成员自己只能设得更少，超过就只发简短提醒">
+        <span class="small muted">分诊</span>
+        <input class="input set-num" type="number" inputmode="numeric" min="0" max="1000" aria-label="每个成员每天最多分诊几次" :value="config.mentions.members.perDay.triage" @change="saveMentionMembers({ perDay: { ...config.mentions.members.perDay, triage: intIn($event, 0, 1000, 30) } })" />
+        <span class="small muted">查</span>
+        <input class="input set-num" type="number" inputmode="numeric" min="0" max="1000" aria-label="每个成员每天最多替他查几次" :value="config.mentions.members.perDay.handle" @change="saveMentionMembers({ perDay: { ...config.mentions.members.perDay, handle: intIn($event, 0, 1000, 10) } })" />
+      </SetRow>
 
       <SetRow label="次数和时限" hint="没有决策模型时怎么分诊、每天最多几次、查多久" :off="off">
         <button class="btn ghost sm" :aria-expanded="showMore" @click="showMore = !showMore">{{ showMore ? "收起" : "展开" }}</button>
