@@ -127,15 +127,15 @@ const asking = ref<Listed | null>(null);
       <Skeleton variant="cards" :rows="4" />
     </template>
     <template v-else>
-      <div v-if="nothing && !full.apply.length" class="card pad"><p class="none">这个范围里没有收过东西，不用删。</p></div>
-      <ImpactBlock v-if="full.targets.length" block="targets" title="要删的" hint="确认以后马上读不到，以后也不再收" :rows="full.targets" :off="off" :disabled="!!busy" @toggle="toggle" />
+      <div v-if="nothing && !full.apply.length" class="card pad"><p class="none">这个范围里没有采集过内容，不用删。</p></div>
+      <ImpactBlock v-if="full.targets.length" block="targets" title="要删的" hint="确认以后马上读不到，以后也不再采集" :rows="full.targets" :off="off" :disabled="!!busy" @toggle="toggle" />
       <template v-if="full.targets.length">
         <ImpactBlock block="only" title="会一起删的" hint="只靠它写出来的" :rows="impact?.only ?? []" :off="off" :loading="!impact || recounting" :disabled="!!busy" empty="没有只靠它写出来的东西。" @toggle="toggle" />
         <ImpactBlock block="shared" title="会去掉这份依据再写的" hint="还有别的依据，留着" :rows="impact?.shared ?? []" :off="off" :loading="!impact || recounting" :disabled="!!busy" empty="没有同时靠它和别的材料写的东西。" @toggle="toggle" />
       </template>
       <section v-if="full.withdraw.length" class="card pad part">
         <h2>只撤你自己那份的<span class="n">{{ full.withdraw.length }}</span></h2>
-        <p class="small muted">别人也采了同一份。以后不再替你收，这份留着给他们用。</p>
+        <p class="small muted">别人也采了同一份。以后不再替你采集，这份留着给他们用。</p>
         <ul><li v-for="r in full.withdraw" :key="r.key">{{ r.title }}<span class="small muted"> · {{ r.space }}</span></li></ul>
       </section>
       <section v-if="full.targets.length" class="card pad part">

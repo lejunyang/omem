@@ -18,7 +18,7 @@ async function takeBack(a: Agreed) {
 <template>
   <p v-if="error" class="error small" role="alert">没取到你答应过自动开始的流程：{{ error }}</p>
   <section v-else-if="list.length" class="stack">
-    <h2 class="section-title">不用问我就自动开始的流程</h2>
+    <h2 class="section-title" data-nav="自动开始的流程">不用问我就自动开始的流程</h2>
     <p class="muted small note">团队打开“定级以后自己开始流程”后，我的事定了级，就用我的身份按这些流程开始。已经在走的不受影响。</p>
     <div class="card pad stack">
       <div v-for="a in list" :key="a.id" class="row wrap agreed">

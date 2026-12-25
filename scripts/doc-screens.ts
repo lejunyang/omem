@@ -1486,7 +1486,7 @@ const seedMyMaterial = async () => { if (!materialDemo) seedMaterial(app, "xiaol
 // 规则 → 我的规则 as 小林 (scripts/doc-screens-own-rules.ts).
 let ownRulesDemo: Promise<string> | undefined;
 const seedMyRules = () => (ownRulesDemo ??= seedOwnRules(app, "xiaolin"));
-// 主动删除 (scripts/doc-screens-erase.ts), after 我的资料.
+// 主动删除 (scripts/doc-screens-erase.ts), after 采集设置.
 let eraseDemo: Promise<EraseDemo> | undefined;
 const seedDeleting = async () => { await seedMyMaterial(); return (eraseDemo ??= seedErasures(app, "xiaolin")); };
 // 发出前检查 (scripts/doc-screens-checks.ts), last: it gives the demo a decision model.
@@ -2933,7 +2933,7 @@ if (serveOnly) {
   console.log(`团队跟踪：${url}/#/tracking/${tracked.space}；空间管理者小周 ${url}/?token=${tracked.manager}#/tracking/${tracked.space}?tab=settings、成员小林 ${url}/?token=${tracked.member}#/tracking/${tracked.space}`);
   await seedMyMaterial();
   console.log(`我的规则：小林 ${url}/?token=${xiaolinToken}#/rules?scope=personal&id=${await seedMyRules()}、主人看他有几条 ${url}/#/settings?tab=members`);
-  console.log(`我的资料：小林 ${url}/?token=${xiaolinToken}#/account?section=mine、本人 ${url}/#/account?section=mine`);
+  console.log(`采集设置：小林 ${url}/?token=${xiaolinToken}#/account?section=mine、本人 ${url}/#/account?section=mine`);
   const erase = await seedDeleting();
   console.log(`主动删除：小林看影响 ${url}/?token=${xiaolinToken}#/erase?chat=${erase.chat}、影响很多 #/erase?src=${erase.notes}、没写好的 #/account?section=mine&tab=log&erasure=${erase.stuck}、还能反悔的 …&erasure=${erase.hidden}；本人删团队的 ${url}/#/erase?src=${erase.team}`);
   await seedChecks();
@@ -3726,7 +3726,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     await p.getByRole("button", { name: /^推进，没发/ }).click();
     await p.waitForTimeout(300);
   } },
-  // 账号 → 我的资料 as 小林: his rules and his recent chats, each with what is done with it and why.
+  // 账号 → 采集设置 as 小林: his rules and his recent chats, each with what is done with it and why.
   { name: "my-material", path: "/account?section=mine", init: { "omem-token": xiaolinToken }, before: seedMyMaterial, prepare: async (p) => {
     await p.locator(".chat").first().waitFor();
     await p.locator(".set-card").filter({ has: p.locator(".rules") }).evaluate(el => el.scrollIntoView({ block: "start" }));
@@ -3753,7 +3753,7 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
     ] } }));
   }, prepare: async (p) => {
     await p.locator(".chat").first().waitFor();
-    await p.getByRole("button", { name: "改规则“招聘和薪资的不收”" }).click();
+    await p.getByRole("button", { name: "改规则“招聘和薪资的不采集”" }).click();
     await p.getByRole("button", { name: "拿最近几条问一次模型" }).click();
     await p.locator(".sentence .tried").waitFor();
     await p.waitForTimeout(300);

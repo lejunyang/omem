@@ -13,14 +13,14 @@ import ErasureSheet from "./ErasureSheet.vue";
 import RequestList from "./RequestList.vue";
 
 /**
- * “我的资料 → 记录”：删过的、别再收的、提过的申请，因为设置没收的（只在接了飞书时有），和插件、账号密码的识别处理过的。看哪一份、打开哪次删除的
+ * “采集设置 → 记录”：删过的、不再采集的、提过的申请，因为设置没采集的（只在接了飞书时有），和插件、账号密码的识别处理过的。看哪一份、打开哪次删除的
  * 回执都记在地址里（`list`、`erasure`），后退能关掉。
  */
 const route = useRoute(), router = useRouter();
-/** 没收的那一份要对着他的规则说是哪一条。 */
+/** 没采集的那一份要对着他的规则说是哪一条。 */
 const { info, failed, load } = useMyMaterial();
 type List = "deleted" | "blocks" | "requests" | "skipped" | "checks";
-const LISTS: { value: List; label: string }[] = [{ value: "deleted", label: "删过的" }, { value: "blocks", label: "别再收" }, { value: "requests", label: "申请删除" }, ...(moduleOn("lark") ? [{ value: "skipped" as const, label: "没收的" }] : []), { value: "checks", label: "处理过的" }];
+const LISTS: { value: List; label: string }[] = [{ value: "deleted", label: "删过的" }, { value: "blocks", label: "不再采集" }, { value: "requests", label: "申请删除" }, ...(moduleOn("lark") ? [{ value: "skipped" as const, label: "没采集的" }] : []), { value: "checks", label: "处理过的" }];
 const list = computed(() => LISTS.find((l) => l.value === route.query.list)?.value ?? "deleted");
 const open = computed(() => (typeof route.query.erasure === "string" ? route.query.erasure : ""));
 const go = (to: List) => router.replace({ query: { section: "mine", tab: "log", ...(to === "deleted" ? {} : { list: to }) } });
