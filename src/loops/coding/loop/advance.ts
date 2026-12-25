@@ -5,7 +5,7 @@ import { workBudgetStop, longTaskForRun, signalCodeWork } from "../../supervise/
 import type { App } from "../../../core/app.ts";
 import type { Execution } from "../../../kernel/agent/execution.ts";
 import { aiLine } from "../../../kernel/agent/ai/model-names.ts";
-import { all, one, run, dbTurn, oneAtATime } from "../../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn, oneAtATime } from "../../../core/db.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -533,7 +533,7 @@ export async function reconcileWaiting(app: App) {
   if (!moduleEnabled("coding")) return { closed: 0, woken: 0, moved: 0 };
   watchTaskDurations(app);
   // Confirm cards held back when the process stopped go out, or wait out what is left of their hold.
-  void dbTurn(() => releaseHeldConfirms(app)).catch((e) => console.warn("[omem] 确认卡没能发出：", (e as Error).message));
+  void dbTurn(() => releaseHeldConfirms(app)).catch((e) => console.warn("[omem] 确认卡没能发出：", (e as Error).message)); await dbBegun();
   let closed = 0;
   // “按评审修改？” cards still open on reviews of someone else's branch (sent before such reviews
   // stopped asking): the code is the author's, there is nothing to decide here.

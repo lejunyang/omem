@@ -5,7 +5,7 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { extend } from "../../kernel/modules/extension-points.ts";
 import { noteSituationHuman, recordSituationMark } from "./marks.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, withinTx, dbTurn } from "../../core/db.ts";
+import { all, one, run, withinTx, dbBegun, dbTurn } from "../../core/db.ts";
 import { decideScene, noJudgeAction } from "../../kernel/asks/decision-log.ts";
 import { BELONGING_INSTRUCTIONS, roundOption } from "./belonging.ts";
 import { OWNER, accessibleSpaces, canWrite } from "../../core/users.ts";
@@ -140,7 +140,7 @@ async function makeInstance(app: App, c: ListenContext, about: string, refs: str
       settings: { itemId: item.id, situation: id, lark: larkScopeOf(c, boundChat), ...(c.spec !== "assistant" ? { spec: c.spec } : {}) } });
     const group = chatId && await one<{ id: string }>(app.db, "select id from sources where uri=? and deleted_at is null order by captured_at limit 1", `lark:${chatId}`);
     await addLocalMaterials(app, item.id, [{ kind: "conversation", ref: thread.id }], userId, "agent");
-    if (group) void dbTurn(() => addMaterials(app, item.id, [{ kind: "source", ref: group.id }], userId, "agent")).catch(e => console.warn(`[omem] 持续跟进没有关联来源群：${e.message}`));
+    if (group) { void dbTurn(() => addMaterials(app, item.id, [{ kind: "source", ref: group.id }], userId, "agent")).catch(e => console.warn(`[omem] 持续跟进没有关联来源群：${e.message}`)); await dbBegun(); }
     await run(app.db, `insert into situation_instances(id,context_id,user_id,item_id,conversation_id,space_id,title,status,started_at,window_until,current,chat_id)
       values(?,?,?,?,?,?,?,'active',?,?,?,?)`, id, c.id, userId, item.id, thread.id, spaceId, title, at.toISOString(), iso(at.getTime() + windowMs(c)), truncate(about, 300), boundChat);
     if (boundChat && c.knobs.quietDays) await run(app.db, "update situation_instances set quiet_until=? where id=?", iso(at.getTime() + c.knobs.quietDays * 86400_000), id);
@@ -372,7 +372,7 @@ export async function finishSituation(app: App, userId: string, id: string, summ
     await run(app.db, "delete from situation_seen where context_id=?", i.id);
   });
   forgetWatch(app);
-  if (i.chatId) void dbTurn(() => closeGroupSteps(app, i.id, "这次跟进已经结束")).catch(e => console.warn(`[omem] 群里的下一步按钮没有收回：${e.message}`));
+  if (i.chatId) { void dbTurn(() => closeGroupSteps(app, i.id, "这次跟进已经结束")).catch(e => console.warn(`[omem] 群里的下一步按钮没有收回：${e.message}`)); await dbBegun(); }
   if (i.closingRun && i.closingRun !== runId && await one(app.db, "select 1 from runs where id=? and status in ('queued','running')", i.closingRun)) await cancelRun(app, i.closingRun);
   return requireInstance(app, userId, id);
 }

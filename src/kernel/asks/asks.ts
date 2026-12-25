@@ -2,7 +2,7 @@ import { seqFilter } from "../../core/seq.ts";
 import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { telemetryRunScope } from "../modules/plugins/telemetry/telemetry-context.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx, withinTx, dbTurn } from "../../core/db.ts";
+import { all, one, run, tx, withinTx, dbBegun, dbTurn } from "../../core/db.ts";
 import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
 import { addressAsk, addressedTo, requireAnswerer, saveAddressedAsk, type AnswerPolicy, type AskAddress } from "./recipients.ts";
 import { OPTION_LABEL_MAX, fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
@@ -216,7 +216,7 @@ export async function createAsk(
   // Suggestions belong under the reply: shown once the run has delivered it (settleAsks / showSuggestions).
   // `held`: something else may settle it within moments (releaseAsk shows it if not); the web lists it meanwhile.
   // `noCard`: never a card of its own; the web lists it and a digest names it (loops/flows/takeover.ts ownerStep).
-  if (kind !== "suggestion" && !input.context?.afterReply && !input.context?.held && !input.context?.noCard) void dbTurn(() => show(app, ask));
+  if (kind !== "suggestion" && !input.context?.afterReply && !input.context?.held && !input.context?.noCard) { void dbTurn(() => show(app, ask)); await dbBegun(); }
   return ask;
 }
 

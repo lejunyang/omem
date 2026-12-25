@@ -1,7 +1,7 @@
 import { beneficiaryFor } from "../../kernel/identity/run-subjects.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../kernel/tools/context.ts";
-import { one, dbTurn } from "../../core/db.ts";
+import { one, dbBegun, dbTurn } from "../../core/db.ts";
 import { HttpError, truncate } from "../../core/util.ts";
 import { delegatableRole } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { WORK_BOARD_TOOLS, CODE_STARTERS, DECISION_PLAN_TOOLS, ROLE_TOOLS } from "../../agents/tool-help.ts";
@@ -157,7 +157,7 @@ async function openDelegatedTopic(ctx: ToolContext, conversationId: string, work
     ? (await one<{ id: string }>(ctx.app.db, "select json_extract(meta, '$.externalId') id from messages where run_id = ? and role = 'user' and json_extract(meta, '$.externalId') is not null order by created_at desc limit 1", ctx.runId!))?.id
       ?? await replyAnchor(ctx.app, ctx.runId, conversationId) ?? undefined
     : undefined;
-  if (anchor) void dbTurn(() => openWorkTopic(ctx.app, work, anchor));
+  if (anchor) { void dbTurn(() => openWorkTopic(ctx.app, work, anchor)); await dbBegun(); }
   return { inChat, anchor };
 }
 

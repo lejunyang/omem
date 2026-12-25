@@ -1,6 +1,6 @@
 // The wiki module's runs, schedules and pulled tables. Names, crons and labels are the ones the core had:
 // rows stored before (runs, schedules a person changed) carry on under this module.
-import { dbTurn } from "../../../core/db.ts";
+import { dbTurn } from "../../../kernel/db/turn.ts";
 import type { App } from "../../../core/app.ts";
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 import { bound } from "./bound.ts";

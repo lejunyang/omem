@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, w
 import { dirname, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { all, one, run, dbTurn } from "../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn } from "../../core/db.ts";
 import { commitLibrary, git } from "../../core/git.ts";
 import { notify, notifyRecurring } from "../../kernel/asks/notify.ts";
 import { OWNER } from "../../core/users.ts";
@@ -667,7 +667,7 @@ export async function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "act
     // Read while it waited for its time of day: it says more now, so it still goes out then.
     await run(app.db, "update notifications set title=?, body=?, read_at=case when json_extract(context,'$.held')=1 then null else read_at end where id=?", title, body, notice.id);
     // The card already in Feishu, if it went out, is redrawn in place: no second message.
-    void dbTurn(() => reviseAsk(app, askId, question)).catch(() => {});
+    void dbTurn(() => reviseAsk(app, askId, question)).catch(() => {}); await dbBegun();
     return askId;
   }
   await run(app.db, "update asks set question=?, ui=? where id=?", question, ui, askId);

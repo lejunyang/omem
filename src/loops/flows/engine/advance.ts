@@ -5,7 +5,7 @@ import { finishStage } from "../plugins/gates.ts";
 import { pollFlowSignal } from "../plugins/signals.ts";
 import type { App } from "../../../core/app.ts";
 import { attachText } from "../../../kernel/agent/run/artifacts.ts";
-import { one, run, dbTurn } from "../../../core/db.ts";
+import { one, run, dbBegun, dbTurn } from "../../../core/db.ts";
 import { decide, decisionReady, describeDecision } from "../../../kernel/asks/decision.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { HttpError, now, webBase } from "../../../core/util.ts";
@@ -132,7 +132,7 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
       if (!(typeof d.by === "object" && "runner" in d.by) && !drivenStage(d) && s.state === "doing" && s.control.runId && d.budget?.minutes !== undefined && !s.control.reported && await usedMinutes(app, s, at) >= d.budget.minutes) {
         const control = await finishUsage(app, s, at);
         const stopped = s.control.runId;
-        void dbTurn(() => stopStageRun(app, s.itemId, stopped));
+        void dbTurn(() => stopStageRun(app, s.itemId, stopped)); await dbBegun();
         await changeStage(app, itemId, d.id, "blocked", { waitingOn: "owner", control: { ...control, reported: true, budgetExceeded: true } }, host, `到了这一段的时间预算（${d.budget.minutes} 分钟）`);
         changed = true; continue;
       }
@@ -222,7 +222,7 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
         catch (e) { await changeStage(app, itemId, d.id, "blocked", { waitingOn: "owner" }, host, `${stageDriver(d)?.failed ?? "无法开始"}：${(e as Error).message}`); }
         continue;
       }
-      if (typeof d.done === "object" && "signal" in d.done && d.done.signal.includes(":")) void dbTurn(() => pollFlowSignal(app, f, d, s)).catch(err => console.warn("流程信号检查失败", err));
+      if (typeof d.done === "object" && "signal" in d.done && d.done.signal.includes(":")) { void dbTurn(() => pollFlowSignal(app, f, d, s)).catch(err => console.warn("流程信号检查失败", err)); await dbBegun(); }
       const carrierKind = typeof d.by === "object" && "object" in d.by ? d.by.object : null;
       const awaitingRevision = carrierKind && carrierKind !== "code-work" && !carrierKind.includes(":") && s.control.feedback && !s.control.reported;
       const followed = carrierKind && !awaitingRevision ? await stageObject(app, item, s, carrierKind, goalOf(d, carrierKind)) : null;

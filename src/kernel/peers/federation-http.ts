@@ -1,5 +1,5 @@
 import { seqMap } from "../../core/seq.ts";
-import { one, dbTurn } from "../../core/db.ts";
+import { one, dbBegun, dbTurn } from "../../core/db.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
@@ -64,7 +64,7 @@ export function registerFederationRoutes(server: FastifyInstance, app: App, who:
   // Starts in the background: a pull can take minutes; the list shows how it went.
   server.post("/api/peer/backups/:peer/run", async (req) => {
     const m = await import("./peer-backup.ts");
-    void dbTurn(() => m.runBackup(app, (req.params as { peer: string }).peer)).catch((e) => console.warn("[omem] 备份出错：", (e as Error).message));
+    void dbTurn(() => m.runBackup(app, (req.params as { peer: string }).peer)).catch((e) => console.warn("[omem] 备份出错：", (e as Error).message)); await dbBegun();
     return { started: true };
   });
   // Writes into mirror spaces waiting for their home (mesh-write.ts): list, send now, drop one.

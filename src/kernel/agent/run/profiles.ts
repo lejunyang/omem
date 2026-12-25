@@ -8,7 +8,7 @@ import { mayUseCredential, selectedCredential } from "../credentials/credentials
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile, type RoleName } from "../../../core/config.ts";
 import { relatedSpaces } from "../../../core/spaces.ts";
-import { all, one, run, withinTx, dbTurn } from "../../../core/db.ts";
+import { all, one, run, withinTx, dbBegun, dbTurn } from "../../../core/db.ts";
 import { HttpError, json, truncate } from "../../../core/util.ts";
 import { resolveRoleProfile } from "../backends/models.ts";
 import { backendAvailable } from "../backends/availability.ts";
@@ -156,7 +156,7 @@ export async function recordIsolation(app: App, runId: string | null, userId: st
   const reason = await unisolatedReason(app, userId, profile);
   if (!reason) return;
   if (app.config.agents.accountIsolation === "require") throw new Error(`这台机器不能隔离成员的运行：${reason}`);
-  if (runId) void dbTurn(() => remindOwnAiLogin(app, userId, profile, runId)).catch(e => console.warn(`[omem] 提醒成员登录自己的 AI 账号失败：${(e as Error).message}`));
+  if (runId) { void dbTurn(() => remindOwnAiLogin(app, userId, profile, runId)).catch(e => console.warn(`[omem] 提醒成员登录自己的 AI 账号失败：${(e as Error).message}`)); await dbBegun(); }
   if (runId) await addRunEvent(app, runId, "status", { text: app.config.agents.ownSandbox.mode === "off" && !await delegationInSandbox(app, runId) ? `这次运行没有隔离：${reason}` : `这次运行没有成员账号隔离：${reason}`, profile: profile.id });
 }
 

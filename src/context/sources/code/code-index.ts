@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { capabilityAccess } from "../../../kernel/identity/capabilities.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn } from "../../../core/db.ts";
 import { git, gitAsync, repoRefsAsync, resolveRefAsync } from "../../../core/git.ts";
 import { remoteKey, remoteKeys } from "../../../kernel/base/repositories.ts";
 import { findSpace, listSpaces, spaceFamily, type Space } from "../../../core/spaces.ts";
@@ -326,7 +326,7 @@ export async function notifyCodeChange(app: App, input: { space?: string; repo?:
   const spaces = await spacesForNotice(app, input);
   const branch = input.branch?.replace(/^refs\/heads\//, "");
   if (spaces.length)
-    void dbTurn(() => refreshRepoSpaces(app, { userId: OWNER, spaces, branch })).catch((e) => console.warn(`[omem] 处理代码变更通知失败：${(e as Error).message}`));
+    { void dbTurn(() => refreshRepoSpaces(app, { userId: OWNER, spaces, branch })).catch((e) => console.warn(`[omem] 处理代码变更通知失败：${(e as Error).message}`)); await dbBegun(); }
   return { spaces, queued: spaces.length > 0 };
 }
 

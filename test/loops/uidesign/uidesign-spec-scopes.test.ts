@@ -103,12 +103,12 @@ describe("一个空间按目录和页面用几份设计规范", async () => {
 
     it("保存时校验规范名、glob 和视口宽度；指到还没建的规范照样能存", async () => {
       const save = (specs: unknown) => () => updateSpace(app, "project-a", { settings: { uidesign: { specs } } });
-      expect(save([{ spec: "Bad Name", paths: ["wap/**"] }])).toThrow(/按目录或页面用的设计规范有误：uidesign\.specs\[0\]\.spec/);
-      expect(save([{ spec: "mobile", paths: [" "] }])).toThrow(/uidesign\.specs\[0\]\.paths\[0\]/);
-      expect(save([{ spec: "mobile", paths: ["../x/**"] }])).toThrow(/相对路径/);
-      expect(save([{ spec: "mobile", maxWidth: -1 }])).toThrow(/正数/);
-      expect(save([{ spec: "mobile" }])).toThrow(/至少写目录、页面地址、视口宽度上限中的一项/);
-      expect(save([{ spec: "mobile", paths: ["wap/**"], extra: 1 }])).toThrow(/uidesign\.specs/);
+      await expect(save([{ spec: "Bad Name", paths: ["wap/**"] }])).rejects.toThrow(/按目录或页面用的设计规范有误：uidesign\.specs\[0\]\.spec/);
+      await expect(save([{ spec: "mobile", paths: [" "] }])).rejects.toThrow(/uidesign\.specs\[0\]\.paths\[0\]/);
+      await expect(save([{ spec: "mobile", paths: ["../x/**"] }])).rejects.toThrow(/相对路径/);
+      await expect(save([{ spec: "mobile", maxWidth: -1 }])).rejects.toThrow(/正数/);
+      await expect(save([{ spec: "mobile" }])).rejects.toThrow(/至少写目录、页面地址、视口宽度上限中的一项/);
+      await expect(save([{ spec: "mobile", paths: ["wap/**"], extra: 1 }])).rejects.toThrow(/uidesign\.specs/);
       await save([{ spec: "not-built-yet", label: " 小程序 ", pages: ["/mini/**"] }])();
       expect((await getSpace(app, "project-a")).settings.uidesign).toEqual({ specs: [{ spec: "not-built-yet", label: "小程序", pages: ["/mini/**"] }] });
       expect(await loadSpec(app, "project-a", { page: "/mini/a" })).toBeNull();

@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbTurn } from "../../../kernel/db/turn.ts";
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 
 export const start: Partial<ModuleManifest> = {

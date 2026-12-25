@@ -1,6 +1,6 @@
 import { recalledRun } from "./recall-mark.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, setKv, dbTurn } from "../../../../core/db.ts";
+import { all, one, run, setKv, dbBegun, dbTurn } from "../../../../core/db.ts";
 import { larkClientFor, setLarkRecallGuard } from "../messages/lark-send.ts";
 import { activeCotMessage, recallCot } from "./lark-cot.ts";
 
@@ -39,7 +39,7 @@ function retryLater(app: App, scope: Scope, messageId: string, ephemeral: boolea
   setTimeout(() => dbTurn(async () => {
     try {
       if (!app.db || (await receipts(app, scope))[messageId] === "done") return;
-      void dbTurn(() => deletePosted(app, scope, messageId, ephemeral, attempt + 1));
+      void dbTurn(() => deletePosted(app, scope, messageId, ephemeral, attempt + 1)); await dbBegun();
     } catch { /* The app closed meanwhile; the receipt stays pending. */ }
   }), wait).unref?.();
 }
@@ -82,7 +82,7 @@ export async function recallSentOutput(app: App, sent: Sent) {
   if (!runId || !chatId) return false;
   const recalled = await marker(app, runId, sent.bot);
   if (recalled?.chatId !== chatId || recalled.messageId === sent.messageId) return false;
-  void dbTurn(() => deletePosted(app, { runId, bot: sent.bot, chatId }, sent.messageId, sent.ephemeral || sent.purpose === "ephemeral"));
+  void dbTurn(() => deletePosted(app, { runId, bot: sent.bot, chatId }, sent.messageId, sent.ephemeral || sent.purpose === "ephemeral")); await dbBegun();
   return true;
 }
 

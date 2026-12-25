@@ -9,7 +9,7 @@ import { auditOperation, currentRules, decide, digest, executableName, fingerpri
 import { randomUUID } from "node:crypto";
 import type { App } from "../../../core/app.ts";
 import { operationRuleSchema, type CommandRule, type OperationRule } from "../../../core/config.ts";
-import { all, one, run, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn } from "../../../core/db.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
 import { canReadRun } from "../../identity/permissions.ts";
 import { hostAccount } from "../../identity/space-jobs.ts";
@@ -290,7 +290,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
         ...(lend ? { ownerLend: lend, keyed: false, remember: undefined, ownerChoices: false, runChoice: false } : {}),
         ...(operation?.dynamic ? { keyed: false, remember: undefined, effectChoices: undefined, ownerChoices: false, runChoice: false, groupChoice: !!group && !lend } : {}) } });
     // The pre-request led to this card: it is used up, and its own card says the command went on to a second approval.
-    if (preNote && await markPre(app, preNote.id, preNote.index, `执行时还要 ${approver.name === "本人" ? await nameForOthers(app, OWNER) : approver.name} 再批一次`, true)) void dbTurn(() => refreshCard(app, preNote.id));
+    if (preNote && await markPre(app, preNote.id, preNote.index, `执行时还要 ${approver.name === "本人" ? await nameForOthers(app, OWNER) : approver.name} 再批一次`, true)) { void dbTurn(() => refreshCard(app, preNote.id)); await dbBegun(); }
     await record(app, runId, actor, "command.ask", { command, args: op.kind === "command" ? shownArgv(op.argv!) : args, cwd, approver: approver.name, result: `等 ${approver.name} 批准（${approver.why}）`, rule: index, askId: ask.id });
     if (rule.approver === "run" && approver.userId !== OWNER) {
       const { userId } = await hostAccount(app);
@@ -355,7 +355,7 @@ async function usePreRequest(app: App, ctx: ToolContext, op: CommandOp, who: Awa
   const settle = async (outcome: string, result: string) => {
     await markPre(app, id, index, outcome);
     await record(app, ctx.runId, who.member, "command.allow", { command: call.command, args: call.shown, cwd: op.cwd, approver: byName, result, rule: p.rule, askId: id });
-    void dbTurn(() => refreshCard(app, id));
+    void dbTurn(() => refreshCard(app, id)); await dbBegun();
   };
   const designated = await approverFor(app, c.rule, c.nominated, who.member);
   if (by === designated.userId) {

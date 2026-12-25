@@ -1,7 +1,7 @@
 import { credentialReadOnly, describeCall, describedCall, type DescribedOperation } from "../commands/operation-facts.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { run, dbTurn } from "../../../core/db.ts";
+import { run, dbBegun, dbTurn } from "../../../core/db.ts";
 import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, now } from "../../../core/util.ts";
 import { commandError, outputFrame, priorMessageDenial, resultFrame, settled } from "./command-error.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
@@ -379,7 +379,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       if (remind) notice = `${method.name}的访问令牌不可用，omem 会先自动续签。不要让对方重新登录；只有续签凭据确认失效才会发授权通知。`;
     } else if (waits) {
       dbTurn(() => startCredentialLogin(app, user, method.kind, `运行 ${command.name} 时${method.name}报告${result.reason === "expired" ? "登录过期" : "没有登录"}。`))
-        .catch(() => { /* Reported to them by the login itself. */ });
+        .catch(() => { /* Reported to them by the login itself. */ }); await dbBegun();
       notice = `已把${method.name}的登录链接发给${await userName(app, user)}，授权完成后这段对话会自动接着做。不要自己发起登录，也不要为等授权设唤醒或轮询；先把这次没查到的告诉对方。`;
     }
   }

@@ -1,6 +1,6 @@
 import type { App } from "../../../../core/app.ts";
 import { saveConfig } from "../../../../core/config.ts";
-import { all, one, run, withinTx, dbTurn } from "../../../../core/db.ts";
+import { all, one, run, withinTx, dbBegun, dbTurn } from "../../../../core/db.ts";
 import { HttpError, now, truncate } from "../../../../core/util.ts";
 import { getRun, setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import { notifyHost } from "../../../../kernel/asks/notify.ts";
@@ -278,7 +278,7 @@ async function sent(app: App, payload: DraftPayload, m: MentionInfo, text: strin
       await settle(card({ title: "没有发出", color: "red", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: `确认发送，但没有发出去：${truncate((e as Error).message.split("\n")[0], 200)}` })] }));
       if ((e as { told?: boolean }).told) return;
       await notifyHost(app, { title: `回复 ${m.senderName} 没有成功`, body: `${(e as Error).message}\n\n这条没有发出去，也不会自动再发。要回的话请你自己在和 ${m.senderName} 的私聊里回。\n\n要发的内容：\n${truncate(text, 1500)}`, runId: payload.runId, link: `#/runs/${payload.runId}` });
-    }));
+    })); await dbBegun();
     return card({ title: "正在经豆包发送", color: "blue", blocks: [{ markdown: truncate(text, 1500) }, ...decidedBlocks({ ...decided, verdict: "确认发送：经豆包以你的身份在私聊里发，发完核对后结果会更新在这张卡片上" })] });
   }
   const r = await sendMentionReply(app, payload.runId, text, "owner", true);

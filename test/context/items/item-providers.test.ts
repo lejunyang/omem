@@ -97,8 +97,8 @@ it("refuses a pull after the subscriber loses write access", async () => {
   await addMember(app, "team", "member", "editor");
   const t = await configureTarget(app, "member", { ...config, spaceId: "team" });
   await addMember(app, "team", "member", "reader");
-  expect(() => syncTarget(app, "member", t.id)).toThrow("没有权限");
-  expect(() => syncTarget(app, "owner", t.id)).toThrow("找不到该订阅");
+  await expect(() => syncTarget(app, "member", t.id)).rejects.toThrow("没有权限");
+  await expect(() => syncTarget(app, "owner", t.id)).rejects.toThrow("找不到该订阅");
   expect(pull).not.toHaveBeenCalled();
 });
 

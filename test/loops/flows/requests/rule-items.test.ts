@@ -52,10 +52,10 @@ it("建事项再开始流程：事项归规则的空间，标题用触发的", a
   expect([await pending(app, "request-flow"), await agents()]).toEqual([[], 0]);
 });
 
-it("存规则时就拦下做不成的", () => {
+it("存规则时就拦下做不成的", async () => {
   const bad = (trigger: object, actions: object[]) => () => rule(trigger, actions);
-  expect(bad({ event: "object" }, [{ type: "start-flow", flow: "gone" }])).toThrow("没有流程 gone");
-  expect(bad({ event: "schedule", cron: "0 9 * * 1" }, [{ type: "start-flow", flow: "plain" }])).toThrow("要有事项");
-  expect(bad({ event: "omem", omemTypes: ["item.created"] }, [{ type: "create-item" }])).toThrow("已经有事项了");
-  expect(bad({ event: "schedule", cron: "0 9 * * 1" }, [{ type: "create-item", title: "周报", owner: "没这个人" }])).toThrow("没有这个成员");
+  await expect(bad({ event: "object" }, [{ type: "start-flow", flow: "gone" }])).rejects.toThrow("没有流程 gone");
+  await expect(bad({ event: "schedule", cron: "0 9 * * 1" }, [{ type: "start-flow", flow: "plain" }])).rejects.toThrow("要有事项");
+  await expect(bad({ event: "omem", omemTypes: ["item.created"] }, [{ type: "create-item" }])).rejects.toThrow("已经有事项了");
+  await expect(bad({ event: "schedule", cron: "0 9 * * 1" }, [{ type: "create-item", title: "周报", owner: "没这个人" }])).rejects.toThrow("没有这个成员");
 });

@@ -1,6 +1,6 @@
 import { seqSome } from "../../../../core/seq.ts";
 import type { App, AppEvent } from "../../../../core/app.ts";
-import { all, one, dbTurn, dbTurnAtFirstQuery } from "../../../../core/db.ts";
+import { all, one, dbBegun, dbTurn, dbTurnAtFirstQuery } from "../../../../core/db.ts";
 import { getRun, stopRequested, stopRun } from "../../../../kernel/agent/run/runs.ts";
 import { cancelAsk } from "../../../../kernel/asks/asks.ts";
 import { messageFeedback } from "../../../../kernel/channels/message-feedback.ts";
@@ -57,7 +57,7 @@ function watchLateChildren(app: App) {
     const trigger = parent && await recalledRun(app, parent);
     if (!trigger) return;
     await markRunRecalled(app, e.runId, trigger);
-    void dbTurn(() => stopRun(app, e.runId));
+    void dbTurn(() => stopRun(app, e.runId)); await dbBegun();
   });
   app.events.on("event", listener);
   app.events.once("close", () => app.events.off("event", listener));
@@ -81,7 +81,7 @@ export function larkTriggerRecall(app: App, bot: string, appId: string) {
       const t = key(m);
       await remember(app, roots(t), id);
       if (!await pending(m)) return false;
-      void dbTurn(() => stopTree(app, t)).catch(e => console.warn("[omem] 清理已撤回消息的机器人回复失败", e));
+      void dbTurn(() => stopTree(app, t)).catch(e => console.warn("[omem] 清理已撤回消息的机器人回复失败", e)); await dbBegun();
       return true;
     },
     async recalled(data: { message_id?: unknown; chat_id?: unknown; tenant_key?: string; app_id?: string } | null) {

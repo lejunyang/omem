@@ -17,7 +17,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, dbTurn, dbTurnAtFirstQuery } from "../../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn, dbTurnAtFirstQuery } from "../../../core/db.ts";
 import { defaultBaseRef, resolveRef } from "../../../core/git.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, canWrite, OWNER, userName } from "../../../core/users.ts";
@@ -92,7 +92,7 @@ async function writeStage(app: App, p: UiProto, stage: ProtoStage, by: string, v
   const stages = [...p.stages.filter((s) => !(s.stage === "confirmed" && stage === "confirmed")), record];
   await run(app.db, "update uidesign_protos set stage = ?, stages = ?, updated_at = ? where id = ?", stage, JSON.stringify(stages), now(), p.id);
   const fresh = await getProto(app, p.id);
-  if (fresh.itemId) void dbTurn(() => timeline(app, fresh, record));
+  if (fresh.itemId) { void dbTurn(() => timeline(app, fresh, record)); await dbBegun(); }
   for (const fn of listeners) {
     try {
       void Promise.resolve(fn(app, fresh, record)).catch((e: Error) => console.warn(`[omem] 原型完成度的挂钩出错：${e.message}`));
@@ -369,7 +369,7 @@ export function watchPromotions(app: App) {
       const { workRootOf } = await import("../../coding/tasks/code-tasks.ts");
       const root = await workRootOf(app, e.runId);
       for (const row of await all<{ id: string }>(app.db, "select id from uidesign_protos where promote_run_id = ? limit 5", root)) await settleProtoPromotion(app, row.id);
-    }).catch((err: Error) => console.warn(`[omem] 原型转正的交办收尾失败：${err.message}`));
+    }).catch((err: Error) => console.warn(`[omem] 原型转正的交办收尾失败：${err.message}`)); await dbBegun();
   });
   app.events.on("event", listener);
   app.events.once("close", () => app.events.off("event", listener));

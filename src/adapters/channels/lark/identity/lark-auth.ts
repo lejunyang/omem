@@ -7,7 +7,7 @@ import { inQuietHours, notifyHost } from "../../../../kernel/asks/notify.ts";
 import { HttpError, zonedParts } from "../../../../core/util.ts";
 import { larkActing, larkActor, larkCli, LarkScopeError, onOwnerLoginMissing, OWNER_LOGIN_DOMAINS } from "../lark-cli.ts";
 import { larkOpenIdOf } from "./open-id.ts";
-import { one, run, dbTurn } from "../../../../core/db.ts";
+import { one, run, dbBegun, dbTurn } from "../../../../core/db.ts";
 
 /**
  * The owner's lark-cli login (user identity) and what it may do. lark-cli has its own app and
@@ -114,7 +114,7 @@ export async function requestUserScopes(app: App, scopes: string[], reason: stri
       await notifyHost(app, { title: "飞书授权已完成", body: `lark-cli 已获得：${key}`, tone: "done", replaces: asked.id });
     }))
     .catch((e) => console.warn(`[omem] 飞书授权没有完成（${key}）：${(e as Error).message}`))
-    .finally(() => pending.delete(key));
+    .finally(() => pending.delete(key)); await dbBegun();
   return { url, reused: false };
 }
 

@@ -153,9 +153,9 @@ it.each(["userId", "loginUserId", "decisionUserId"] as const)("三个现有入�
   const meeting = vi.spyOn(meetings, "meetingAction");
   const cli = vi.fn();
   setLarkCliForTests(cli);
-  expect(() => ruleAction("lark", "invite-bot")!.execute(app, supplied, "oc_project")).toThrow("只有这台机器的主人");
-  expect(() => ruleAction("lark", "capture")!.execute(app, supplied, "oc_project", "项目 A")).toThrow("只有这台机器的主人");
-  expect(() => ruleAction("lark", "meeting-bot")!.execute(app, supplied, request(false), event)).toThrow("只有这台机器的主人");
+  await expect(() => ruleAction("lark", "invite-bot")!.execute(app, supplied, "oc_project")).rejects.toThrow("只有这台机器的主人");
+  await expect(() => ruleAction("lark", "capture")!.execute(app, supplied, "oc_project", "项目 A")).rejects.toThrow("只有这台机器的主人");
+  await expect(() => ruleAction("lark", "meeting-bot")!.execute(app, supplied, request(false), event)).rejects.toThrow("只有这台机器的主人");
   expect(invite).not.toHaveBeenCalled();
   expect(capture).not.toHaveBeenCalled();
   expect(meeting).not.toHaveBeenCalled();

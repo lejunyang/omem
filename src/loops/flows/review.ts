@@ -2,7 +2,7 @@ import { seqFlatMap, seqMap } from "../../core/seq.ts";
 import type { RunHandler } from "../../kernel/runs/handlers.ts";
 import { inlineId } from "./inline.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, dbTurn } from "../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn } from "../../core/db.ts";
 import { json, localStamp, now, truncate } from "../../core/util.ts";
 import { OWNER, scopeFor } from "../../core/users.ts";
 import { flowReviewOn } from "../../kernel/identity/member-assist.ts";
@@ -232,7 +232,7 @@ export async function saveReview(app: App, itemId: string, how: FlowEnd) {
     on conflict(item_id,started_at) do update set flow_id=excluded.flow_id,user_id=excluded.user_id,ended_at=excluded.ended_at,how=excluded.how,review=excluded.review,updated_at=excluded.updated_at`,
     itemId, r.startedAt, r.flowId, item.userId, r.endedAt, how, JSON.stringify(r), now());
   try { if (!inlineId(r.flowId)) await coachIfDue(app, r.flowId, item.userId); } catch (e) { console.warn(`[omem] 流程复盘没有排上：${(e as Error).message}`); }
-  if (flowReviewOn(app, item.userId)) dbTurn(() => tellMember(app, item.userId, r)).catch((e) => console.warn(`[omem] 流程回顾没有告诉成员：${(e as Error).message}`));
+  if (flowReviewOn(app, item.userId)) { dbTurn(() => tellMember(app, item.userId, r)).catch((e) => console.warn(`[omem] 流程回顾没有告诉成员：${(e as Error).message}`)); await dbBegun(); }
   return r;
 }
 

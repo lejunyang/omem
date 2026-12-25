@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { all, apart, exec, inTx, iterate, one, openDb, run, setKv, startDbThreads, stopDbThreads, tx, dbTurn, withinTx, type Db } from "../../../src/core/db.ts";
+import { all, apart, exec, inTx, iterate, one, openDb, run, setKv, startDbThreads, stopDbThreads, tx, dbBegun, dbTurn, withinTx, type Db } from "../../../src/core/db.ts";
 import { turnsIdle } from "../../../src/kernel/db/turn.ts";
 import { isDbBusy } from "../../../src/kernel/db/busy.ts";
 import { openSqliteFile } from "../../../src/kernel/db/sync.ts";
@@ -87,6 +87,22 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
     await dbTurn(async () => { end = Promise.all([dbTurn(async () => { await add(); await later(3); await add(); }), dbTurn(async () => { await add(); await later(1); await add(); })]); });
     await Promise.all([end, dbTurn(add), dbTurn(add)]);
     expect(await value()).toBe(6);
+  });
+
+  it("what was started has done its first stretch before one goes on, in a turn or outside any", async () => {
+    let done = false;
+    const start = async () => { void dbTurn(async () => { await add(); await add(); await later(20); await add(); done = true; }); await dbBegun(); return value(); };
+    expect(await start()).toBe(2);
+    expect(done).toBe(false);
+    expect(await dbTurn(start)).toBe(4);
+    // One that fails or ends at once has nothing more to wait for, and without any there is nothing.
+    void dbTurn(() => { throw new Error("at once"); }).catch(() => {}); await dbBegun();
+    void dbTurn(() => {}); await dbBegun(); await dbBegun();
+    // Behind somebody else's turn it is still the first stretch that is waited for.
+    void dbTurn(async () => { await add(); await all(db, "select 1"); await add(); });
+    expect(await start()).toBe(8);
+    await later(60);
+    expect(await value()).toBe(11);
   });
 
   it("a timer or an event that was set up in a turn has its own", async () => {

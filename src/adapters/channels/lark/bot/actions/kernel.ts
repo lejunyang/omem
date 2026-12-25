@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../../../core/db.ts";
+import { dbBegun, dbTurn } from "../../../../../core/db.ts";
 import { credentialLoginPending, startCredentialLogin } from "../../../../../kernel/agent/credentials/credentials.ts";
 import type { CardActionContext, CardActionHandlers, CardActionResult } from "./shared.ts";
 
@@ -11,7 +11,7 @@ async function fetchLoginLink({ app, inter, operatorUser }: CardActionContext): 
   if (credentialLoginPending(app, userId, kind)) return { toast: { type: "info", content: "正在登录中，用最新那张卡片上的链接" } };
   try {
     // Feishu wants an answer within seconds; how it goes on is shown on the card (settleLoginCard).
-    dbTurn(() => startCredentialLogin(app, userId, kind, undefined, true, notificationId)).catch(() => {});
+    dbTurn(() => startCredentialLogin(app, userId, kind, undefined, true, notificationId)).catch(() => {}); await dbBegun();
   } catch (e) {
     return { toast: { type: "error", content: (e as Error).message.slice(0, 80) } };
   }

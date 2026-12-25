@@ -15,7 +15,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { App } from "../../../core/app.ts";
-import { one, run, withinTx, dbTurn } from "../../../core/db.ts";
+import { one, run, withinTx, dbBegun, dbTurn } from "../../../core/db.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import { keepForGate } from "./conformance-gate.ts";
 import { notifyHostRecurring } from "../../asks/notify.ts";
@@ -353,7 +353,7 @@ export async function conformanceStatus(app: App): Promise<(NamedReport & { stal
   const report = await readReport(app);
   if (!report) return null;
   const cached = fingerprints.get(app);
-  if (!cached) void dbTurn(() => conformanceFingerprint(app)).catch(() => {});
+  if (!cached) { void dbTurn(() => conformanceFingerprint(app)).catch(() => {}); await dbBegun(); }
   return { ...namedReport(report), stale: cached ? cached.value !== report.fingerprint : null };
 }
 

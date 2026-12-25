@@ -3,7 +3,7 @@ import { modules, onModuleSync } from "../modules/sync.ts";
 import { recordIncident } from "../base/diagnostics/incidents.ts";
 import { Cron } from "croner";
 import type { App } from "../../core/app.ts";
-import { all, one, run, oneAtATime, dbTurn } from "../../core/db.ts";
+import { all, one, run, oneAtATime, dbBegun, dbTurn } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
 import { mark } from "../base/diagnostics/loop-monitor.ts";
 import { withTrigger } from "./run-trigger.ts";
@@ -230,7 +230,7 @@ export async function triggerSchedule(app: App, id: string) {
   const s = (await listSchedules(app)).find((x) => x.id === id);
   if (!s) return false;
   const runner = runners.get(s.kind);
-  if (runner) void dbTurn(() => hand(app, s, runner));
+  if (runner) { void dbTurn(() => hand(app, s, runner)); await dbBegun(); }
   await run(app.db, "update schedules set last_run_at = ? where id = ?", now(), s.id);
   return true;
 }

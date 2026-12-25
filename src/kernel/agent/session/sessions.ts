@@ -17,7 +17,7 @@ import { setActing } from "../../../loops/rules/acting.ts";
 import { contextOfConversation, getContext } from "../../../loops/intake/listen.ts";
 import { credentialSucceeded } from "../credentials/credentials.ts";
 import { beginNetworkAttempt, networkEnvironment, networkProfile, refreshForRun } from "../egress/network-policy.ts";
-import { all, one, dbTurn, dbLater } from "../../../core/db.ts";
+import { all, one, dbBegun, dbTurn, dbLater } from "../../../core/db.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { clearDown, downReason, excluded, holdForRun, ModelUnavailableError, pressureRank, queueProfileOf, queueUnavailableReason } from "../backends/capacity.ts";
 import { aiLabel, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChooseResult, type OrderSource } from "../backends/choose-ai.ts";
@@ -420,7 +420,7 @@ ${WAKE_NOTE}`
     const holder = e.key.split("|").find(part => part.startsWith("acct:"))?.slice(5);
     const old = found && holder ? await recordedAccount(app, holder, found) : found;
     // In the background, after the reply: a failure goes to the service log, not the finished run.
-    if (old) void dbTurn(() => retireSession(app, old, session, e.cwd ?? prep.cwd, (ev) => ev.type === "status" && console.warn(`[omem] ${ev.text}`)));
+    if (old) { void dbTurn(() => retireSession(app, old, session, e.cwd ?? prep.cwd, (ev) => ev.type === "status" && console.warn(`[omem] ${ev.text}`))); await dbBegun(); }
   };
   const retireReplaced = async (sessionId: string | undefined) => {
     if (stored?.session && stored.session !== sessionId) await retireEntry(stored);

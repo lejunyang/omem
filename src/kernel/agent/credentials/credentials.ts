@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { z } from "zod";
 import type { CredentialContext, CredentialPrompt, CredentialShow, CredentialStep } from "../../../../packages/plugin-sdk/credential.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn } from "../../../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { HttpError, now, untilAbort, webBase, webLink, zonedParts } from "../../../core/util.ts";
 import { notify } from "../../asks/notify.ts";
@@ -324,7 +324,7 @@ export async function inviteCredential(app: App, id: string, m: CredentialMethod
     return;
   }
   try {
-    dbTurn(() => startCredentialLogin(app, id, m.kind, why)).catch(() => { /* Failure is reported to them by the login itself. */ });
+    dbTurn(() => startCredentialLogin(app, id, m.kind, why)).catch(() => { /* Failure is reported to them by the login itself. */ }); await dbBegun();
   } catch {
     await notify(app, { userId: id, title: `请授权 ${m.name}`, body: why, link: "#/account" });
   }

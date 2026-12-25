@@ -10,7 +10,7 @@ import { asSaidTo } from "./covered.ts";
 import { heldMessage } from "../../../../kernel/base/message-origins.ts";
 import { currentLarkMaterials } from "./recall-material.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, dbTurn } from "../../../../core/db.ts";
+import { all, one, dbBegun, dbTurn } from "../../../../core/db.ts";
 import { hostCaptureSpace } from "../../../../kernel/identity/capture-space.ts";
 import { storedChannelSemantics } from "../../../../kernel/channels/stored-semantics.ts";
 import { channelOf } from "../../../../kernel/channels/registry.ts";
@@ -76,7 +76,7 @@ export async function queueMention(app: App, chat: MentionChat, messages: LarkMe
   const { userId } = await hostAccount(app);
   messages = await currentLarkMaterials(app, chat.id, messages);
   // The owner wrote here: a draft card waiting on a message here may be one they answered themselves (mention-reply.ts).
-  if (messages.some((m) => m.sender?.id === owner && m.msg_type !== "system")) void dbTurn(() => settleAnsweredDrafts(app, chat.id)).catch((e) => console.warn(`[omem] 看你有没有自己回时出错：${(e as Error).message}`));
+  if (messages.some((m) => m.sender?.id === owner && m.msg_type !== "system")) { void dbTurn(() => settleAnsweredDrafts(app, chat.id)).catch((e) => console.warn(`[omem] 看你有没有自己回时出错：${(e as Error).message}`)); await dbBegun(); }
   // single 先排原来的运行，关注让出消息时还能唤醒它。
   if (!singleReply(app) && messages.length && await inboxClaims(app, userId, chat.id, messages[0].message_id).replyContext()) return null;
   const { appId } = larkConfig(app);
@@ -94,7 +94,7 @@ export async function queueMemberMention(app: App, userId: string, chat: Mention
   if (!moduleEnabled("mentions") || !settings.enabled || (chat.kind === "p2p" && !settings.p2p)) return null;
   messages = await currentLarkMaterials(app, chat.id, messages);
   const own = await openIdsOf(app, userId, (await findUser(app, userId))?.email);
-  if (messages.some((m) => m.sender?.id && own.includes(m.sender.id) && m.msg_type !== "system")) void dbTurn(() => settleAnsweredDrafts(app, chat.id)).catch((e) => console.warn(`[omem] 看成员有没有自己回时出错：${(e as Error).message}`));
+  if (messages.some((m) => m.sender?.id && own.includes(m.sender.id) && m.msg_type !== "system")) { void dbTurn(() => settleAnsweredDrafts(app, chat.id)).catch((e) => console.warn(`[omem] 看成员有没有自己回时出错：${(e as Error).message}`)); await dbBegun(); }
   const { appId } = larkConfig(app);
   const found = picked(messages.filter((m) => fromPerson(appId, m, own) && (chat.kind === "p2p" || mentionIds(m).some((id) => own.includes(id)))));
   if (!found.length || (chat.kind === "group" && !(await memberInChatNow(app, userId, chat.id)))) return null;

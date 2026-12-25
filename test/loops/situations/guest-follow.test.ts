@@ -320,8 +320,8 @@ it("没跑起来的按钮还给大家；设置不全时说清楚缺什么", asyn
   expect((await listAsks(app, { conversationId: (await round()).conversationId }))[0]).toMatchObject({ status: "answered", steps: { 0: { by: "member" } } });
 
   const set = (knobs: Record<string, unknown>) => () => saveContext(app, { id: contextId, kind: "situation", knobs: knobs as never });
-  expect(set({ reply: "none" })).toThrow("只记不发");
-  expect(set({ instanceKey: undefined })).toThrow("按群分次");
-  expect(set({ guest: { spec: "没有这份" } })).toThrow();
-  expect(set({ guest: { spec: "duty", settleMinutes: 999 } })).toThrow("访客档案的设置不对");
+  await expect(set({ reply: "none" })).rejects.toThrow("只记不发");
+  await expect(set({ instanceKey: undefined })).rejects.toThrow("按群分次");
+  await expect(set({ guest: { spec: "没有这份" } })).rejects.toThrow();
+  await expect(set({ guest: { spec: "duty", settleMinutes: 999 } })).rejects.toThrow("访客档案的设置不对");
 });

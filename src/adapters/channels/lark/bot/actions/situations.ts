@@ -1,5 +1,5 @@
 import { addMessage, findThread } from "../../../../../kernel/agent/session/threads.ts";
-import { run, dbTurn } from "../../../../../core/db.ts";
+import { run, dbBegun, dbTurn } from "../../../../../core/db.ts";
 import { canWrite } from "../../../../../core/users.ts";
 import { hostAccount } from "../../../../../kernel/identity/space-jobs.ts";
 import { extensions } from "../../../../../kernel/modules/extension-points.ts";
@@ -50,7 +50,7 @@ async function decideDraft(context: CardActionContext) {
         retry = true;
         const sent = await deliverLark({ ...p.target, onReplyGone: "fail" }, p.content, p.delivery).catch(error => { throw situationSendError(error); });
         retry = false;
-        void dbTurn(() => extensions("groupStepsRelease")[0]?.(app, situation.id)).catch((e: Error) => console.warn(`[omem] 下一步按钮没有发到群里：${e.message}`));
+        void dbTurn(() => extensions("groupStepsRelease")[0]?.(app, situation.id)).catch((e: Error) => console.warn(`[omem] 下一步按钮没有发到群里：${e.message}`)); await dbBegun();
         try {
           await recordSituationMark(app, situation, "first-response", { by: "bot", messageId: sent.messageId, elapsedMs: Date.now() - Date.parse(situation.startedAt) }, inter.runId);
         } catch (e) { console.warn("[omem] 草稿已发出，记录首次回应失败", e); }

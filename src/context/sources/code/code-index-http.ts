@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbBegun, dbTurn } from "../../../core/db.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { resolveAuth } from "../../../kernel/identity/http.ts";
@@ -38,7 +38,7 @@ export function registerCodeIndexRoutes(server: FastifyInstance, app: App, who: 
     // A different baseline (or a switch between baseline and directory) is read now; followed branches on the next refresh.
     const moved = (next.mode ?? null) !== (before.mode ?? null) || (next.ref ?? "") !== (before.ref ?? "");
     const added = (next.branches ?? []).some((x) => !(before.branches ?? []).includes(x));
-    if (moved || added) void dbTurn(() => refreshRepoSpaces(app, { userId: who(req), spaces: [id], force: moved })).catch((e) => console.warn(`[omem] 同步 ${id} 失败：${(e as Error).message}`));
+    if (moved || added) { void dbTurn(() => refreshRepoSpaces(app, { userId: who(req), spaces: [id], force: moved })).catch((e) => console.warn(`[omem] 同步 ${id} 失败：${(e as Error).message}`)); await dbBegun(); }
     return codeIndexView(app, id);
   });
 

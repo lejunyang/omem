@@ -3,7 +3,7 @@ import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { renameMemberGit } from "../../../kernel/agent/git/member-git.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
-import { all, one, dbTurn } from "../../../core/db.ts";
+import { all, one, dbBegun, dbTurn } from "../../../core/db.ts";
 import { git, gitAsync } from "../../../core/git.ts";
 import { backgroundRows } from "../../../context/search/read-process.ts";
 import { findSpace, getSpace } from "../../../core/spaces.ts";
@@ -422,7 +422,7 @@ async function confirmBranchRunNow(app: App, runId: string, opts: { squash?: str
     const root = (await getSpace(app, wt.space)).rootPath!;
     await releaseWorktreeAsync(root, first, wt);
   }
-  for (const s of await worktreeSpacesOf(app, first)) void dbTurn(() => dropWorktreeSpace(app, s.id));
+  for (const s of await worktreeSpacesOf(app, first)) { void dbTurn(() => dropWorktreeSpace(app, s.id)); await dbBegun(); }
   const appliedAt = new Date().toISOString();
   const appliedTo = await seqMap(wts, async (wt) => {
     const root = (await getSpace(app, wt.space)).rootPath!;
@@ -451,7 +451,7 @@ export async function releaseBranchRun(app: App, runId: string, opts: { discard?
     const pushed = git(root, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${wt.branch}`]).ok;
     if (!pushed && !checkedOutAt(root, wt.branch) && git(root, ["branch", "-D", wt.branch]).ok) deleted.push(wt.branch);
   }
-  if (opts.discard) for (const s of await worktreeSpacesOf(app, first)) void dbTurn(() => dropWorktreeSpace(app, s.id));
+  if (opts.discard) for (const s of await worktreeSpacesOf(app, first)) { void dbTurn(() => dropWorktreeSpace(app, s.id)); await dbBegun(); }
   return { deleted };
 }
 
@@ -467,7 +467,7 @@ export async function releaseBranchRunAsync(app: App, runId: string, opts: { dis
     const pushed = (await gitAsync(root, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${wt.branch}`])).ok;
     if (!pushed && !checkedOutAt(root, wt.branch) && (await gitAsync(root, ["branch", "-D", wt.branch])).ok) deleted.push(wt.branch);
   }
-  if (opts.discard) for (const s of await worktreeSpacesOf(app, first)) void dbTurn(() => dropWorktreeSpace(app, s.id));
+  if (opts.discard) for (const s of await worktreeSpacesOf(app, first)) { void dbTurn(() => dropWorktreeSpace(app, s.id)); await dbBegun(); }
   return { deleted };
 }
 
@@ -529,7 +529,7 @@ export async function settleCodeWorks(app: App) {
         await cancelHostAsks(app, id, SETTLE_ASKS);
       }
       await releaseBranchRunAsync(app, r.id);
-      for (const s of await worktreeSpacesOf(app, r.id)) void dbTurn(() => dropWorktreeSpace(app, s.id));
+      for (const s of await worktreeSpacesOf(app, r.id)) { void dbTurn(() => dropWorktreeSpace(app, s.id)); await dbBegun(); }
     };
     const pushed = await pushedOutside(app, await remoteOf(app, r.id), first.output, wts);
     if (pushed) {

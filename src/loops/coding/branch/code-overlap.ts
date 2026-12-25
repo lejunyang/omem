@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import type { RoleName } from "../../../core/config.ts";
-import { all, one, run as sql, dbTurn, dbLater } from "../../../core/db.ts";
+import { all, one, run as sql, dbBegun, dbTurn, dbLater } from "../../../core/db.ts";
 import { git, gitAsync } from "../../../core/git.ts";
 import { HttpError, json, now, truncate } from "../../../core/util.ts";
 import { checkCommandOf, latestCheck, worktreesOf } from "../code.ts";
@@ -78,8 +78,8 @@ export async function keepSession(app: App, rootId: string, checks: string | str
   const sessions = { ...before, ...Object.fromEntries(names.map((n) => [n, { id, ...(used !== undefined ? { used } : {}), ...(shared?.group ? { group: shared.group, ...(shared.ai ? { ai: shared.ai } : {}) } : {}) }])) };
   await setWorkState(app, rootId, { sessions });
   const kept = new Set(Object.values(sessions).map((s) => s.id));
-  for (const old of new Set(names.flatMap((n) => before[n]?.id ?? []))) if (!kept.has(old)) void dbTurn(() => retireRecordedSession(app, old, e => dbLater(() => addRunEvent(app, rootId, e.type, e))))
-    .catch(e => console.warn("[omem] 登记旧评审会话清理失败：", (e as Error).message));
+  for (const old of new Set(names.flatMap((n) => before[n]?.id ?? []))) if (!kept.has(old)) { void dbTurn(() => retireRecordedSession(app, old, e => dbLater(() => addRunEvent(app, rootId, e.type, e))))
+    .catch(e => console.warn("[omem] 登记旧评审会话清理失败：", (e as Error).message)); await dbBegun(); }
 }
 
 const aiText = (ai?: { profile: string; model?: string }) => (ai ? [ai.profile, ai.model].filter(Boolean).join(" · ") : "");

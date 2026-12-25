@@ -1,7 +1,7 @@
 import { seqFilter, seqSome } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import type { AppEvent } from "../../core/app.ts";
-import { all, run, withinTx, dbTurn, dbTurnAtFirstQuery } from "../../core/db.ts";
+import { all, run, withinTx, dbBegun, dbTurn, dbTurnAtFirstQuery } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { getItem } from "../../context/items/store.ts";
 import { requirePerm } from "../../kernel/identity/permissions.ts";
@@ -109,10 +109,10 @@ export function attachFixQueue(app: App) {
     try { kind = (await getRun(app, e.runId)).kind; } catch { return; }
     if (kind !== "code" && kind !== "review") return;
     const ids = await pendingItems(app);
-    if (ids.length) void dbTurn(() => tick(ids));
+    if (ids.length) { void dbTurn(() => tick(ids)); await dbBegun(); }
   });
   // Changes that ended while the host was down are settled shortly after it starts.
-  const startup = setTimeout(() => dbTurn(async () => { try { void dbTurn(async () => tick(await pendingItems(app))); } catch { /* closed meanwhile */ } }), 5000);
+  const startup = setTimeout(() => dbTurn(async () => { try { void dbTurn(async () => tick(await pendingItems(app))); await dbBegun(); } catch { /* closed meanwhile */ } }), 5000);
   startup.unref();
   app.events.on("event", listener);
   app.events.once("close", () => { clearTimeout(startup); app.events.off("event", listener); attached.delete(app); });

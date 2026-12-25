@@ -134,13 +134,13 @@ describe("Git operations on applied code", { timeout: 60000 }, () => {
 
   it("rejects switched branches, foreign directories, missing applications, and unfinished merges", async () => {
     sh(path, "switch", "-qc", "feature/other");
-    expect(status).toThrow(/切换分支/); sh(path, "switch", "-q", "feature/refund");
+    await expect(status).rejects.toThrow(/切换分支/); sh(path, "switch", "-q", "feature/refund");
     const mergeHead = sh(path, "rev-parse", "--git-path", "MERGE_HEAD");
     writeFileSync(mergeHead, sh(path, "rev-parse", "HEAD") + "\n");
     await expect(act("commit")).rejects.toThrow(/未完成/); rmSync(mergeHead);
     await setRunOutput(app, id, { appliedTo: [{ space: "shop", path: remote, branch: "feature/refund" }] });
-    expect(status).toThrow(/不属于原仓库/);
-    await setRunOutput(app, id, { appliedAt: null }); expect(status).toThrow(/请先应用/);
+    await expect(status).rejects.toThrow(/不属于原仓库/);
+    await setRunOutput(app, id, { appliedAt: null }); await expect(status).rejects.toThrow(/请先应用/);
   });
 
   it("checks push availability before committing and honors failing commit hooks", async () => {

@@ -31,7 +31,7 @@ it("reports setup failures using the saved rule destination and falls back to th
     expect(await seqMap(runs, async r => (await getRun(app, r.id)).output.ruleFailure)).toEqual([
       expect.objectContaining({ to: "owner" }), expect.objectContaining({ to: "chat" }), expect.objectContaining({ to: "owner" }),
     ]);
-    expect(chats).toEqual(["oc_reports", "oc_unavailable"]);
+    expect(chats.sort()).toEqual(["oc_reports", "oc_unavailable"]);
     expect((await listNotifications(app, "owner")).map(n => n.title).sort()).toEqual(["规则「通知本人」执行失败", "规则「群不可达」执行失败"].sort());
     // The same rule fails again a moment later: the newer state of the notification already sent, not another one.
     const again = await start(inputs[0], 0);

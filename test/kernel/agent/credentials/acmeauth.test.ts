@@ -63,7 +63,7 @@ it.skipIf(process.platform !== "linux")("共享登录目录在本人沙箱关闭
       app.config.agents.ownSandbox.mode = mode;
       for (const ok of [true, false]) {
         setSandboxSupportForTests({ ok, reason: "测试用沙箱" });
-        expect(isolation).toThrow(/后端 demo.*与命令 acme.*~\/\.shared.*分开目录/);
+        await expect(isolation).rejects.toThrow(/后端 demo.*与命令 acme.*~\/\.shared.*分开目录/);
         const alias = { ...profile, id: "alternate", source: profile.id, account: undefined };
         await expect(() => isolation(alias)).rejects.toThrow(/后端 alternate.*与命令 acme.*分开目录/);
       }

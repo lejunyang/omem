@@ -70,8 +70,8 @@ it("个人采集和单群关注要求显式传入本机账号，不借用其他�
   const channel = watchChannel("lark")!;
   const cli = vi.fn();
   setLarkCliForTests(cli);
-  expect(() => channel.watch(app, member.id, "oc_project", { spec: "assistant", on: "all", reply: "none" })).toThrow("只有这台机器的主人");
-  expect(() => channel.unwatch(app, member.id, "oc_project")).toThrow("只有这台机器的主人");
-  expect(() => channel.captureNow(app, member.id, "oc_project", "项目 A")).toThrow("只有这台机器的主人");
+  await expect(() => channel.watch(app, member.id, "oc_project", { spec: "assistant", on: "all", reply: "none" })).rejects.toThrow("只有这台机器的主人");
+  await expect(() => channel.unwatch(app, member.id, "oc_project")).rejects.toThrow("只有这台机器的主人");
+  await expect(() => channel.captureNow(app, member.id, "oc_project", "项目 A")).rejects.toThrow("只有这台机器的主人");
   expect(cli).not.toHaveBeenCalled();
 });
