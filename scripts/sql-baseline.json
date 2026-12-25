@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 807,
+      "count": 809,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -207,7 +207,7 @@
         "src/context/search/read-process.ts": 2,
         "src/context/search/read-worker.ts": 5,
         "src/context/search/search.ts": 7,
-        "src/context/search/sqlite-text-index.ts": 11,
+        "src/context/search/sqlite-text-index.ts": 13,
         "src/context/search/uses/uses.ts": 1,
         "src/context/search/vectors/embedding-index.ts": 8,
         "src/context/search/vectors/embeddings.ts": 3,
@@ -1664,9 +1664,9 @@
       }
     },
     "match": {
-      "count": 1,
+      "count": 2,
       "files": {
-        "src/context/search/sqlite-text-index.ts": 1
+        "src/context/search/sqlite-text-index.ts": 2
       }
     },
     "fts5": {
