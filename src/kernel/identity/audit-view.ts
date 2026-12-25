@@ -70,7 +70,7 @@ const LABELS: Record<string, string> = {
   "agent-accounts.remove-all": "清掉成员的 AI 账号",
   "connection.add": "连接应用", "connection.remove": "断开应用", "connection.capture": "应用的采集设置",
   "connection.feature.on": "打开应用的功能", "connection.feature.off": "关掉应用的功能", "connector.app": "配置连接器",
-  "code.push": "用自己的 Git 推送代码", "source.give_back": "把自动归过来的材料还给原来的人",
+  "code.push": "推送代码", "credentials.git": "用本人的 Git 拉取代码", "source.give_back": "把自动归过来的材料还给原来的人",
   "plugin.hook": "插件回调", "object.action": "对平台上的对象操作",
   "operation.rules": "保存操作规则", "command.rules": "保存命令规则",
   "operation.pack.enable": "启用规则包", "operation.pack.disable": "停用规则包", "operation.approve": "批准了一次操作",

@@ -1,5 +1,5 @@
 import { credentialCommand } from "../credentials/credential-outcome.ts";
-import { judgeCredential } from "../credentials/credentials.ts";
+import { judgeCredential } from "../credentials/credential-hooks.ts";
 import { describeCall, describedCall, type DescribedOperation } from "../commands/operation-facts.ts";
 import { decide, operationWho, type Operation } from "../commands/operation-policy.ts";
 import type { App } from "../../../core/app.ts";

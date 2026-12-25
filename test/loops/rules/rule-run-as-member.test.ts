@@ -145,7 +145,7 @@ it("静默排查的规则也带上以谁的身份运行", async () => {
 
 it("命令判定拿到调用者自己的插件设置，插件全局配置仍是本人的", async () => {
   const { registerCredential, credentialMethod } = await import("../../../src/kernel/agent/credentials/credential-registry.ts");
-  const { judgeCredential } = await import("../../../src/kernel/agent/credentials/credentials.ts");
+  const { judgeCredential } = await import("../../../src/kernel/agent/credentials/credential-hooks.ts");
   const values: Record<string, Record<string, string>> = { owner: { reply: "owner", shared: "本人配的名单" }, ann: { reply: "bot", shared: "" } };
   const drop = registerCredential("fixture", { id: "judged", name: "示例登录", login: async () => ({ user: "demo" }),
     provides: { commands: [{ name: "sample-judged", readOnly: [{ subcommand: ["show"] }], state: [".judged"] }] } },

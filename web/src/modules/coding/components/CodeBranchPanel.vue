@@ -6,7 +6,7 @@ import { fmtTime, relTime, toast } from "../../../store";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiCheckbox from "../../../ui/UiCheckbox.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
-import { loginPage, type PushLogin } from "../lib/push-login";
+import { loginPage, pushAccount, type PushLogin } from "../lib/push-login";
 
 // A delegation's work branches (src/loops/coding/branch/code-branch.ts): the commits each round made, where the
 // branch is checked out, and the one decision left to the owner: confirm, which pushes.
@@ -105,7 +105,7 @@ async function confirmRun() {
   working.value = true;
   try {
     const r = await post<{ pushed: { branch: string }[]; notes: string[] }>(`/api/runs/${props.runId}/apply`, { ...(squash.value && message.value.trim() ? { squash: message.value.trim() } : {}), ...(force.value ? { force: true } : {}), ...(left.value.length ? { spaces: pushing.value.map((b) => b.space) } : {}) });
-    toast(r.pushed.length ? `已${login.value ? "用你自己的 Git " : ""}推送 ${r.pushed.map((p) => p.branch).join("、")}` : r.notes.join("；") || "已确认", "ok");
+    toast(r.pushed.length ? `已${pushAccount(login.value)}推送 ${r.pushed.map((p) => p.branch).join("、")}` : r.notes.join("；") || "已确认", "ok");
     emit("changed");
   } catch (e) {
     toast((e as Error).message, "error");
@@ -120,7 +120,7 @@ const pushState = (b: Branch) => !b.remote ? "没有 origin" : !b.pushed ? "未�
   <section class="card pad block branch-panel" aria-label="工作分支">
     <div class="row wrap head">
       <div class="section-title">工作分支</div>
-      <span v-if="confirmedAt && login" class="muted small">用{{ login.mine ? "你" : login.by }}自己的 Git 推送</span>
+      <span v-if="confirmedAt && login" class="muted small">{{ pushAccount(login) }}推送</span>
       <span v-if="confirmedAt" class="badge ok">已确认 {{ fmtTime(confirmedAt) }}</span>
       <span v-else-if="busy" class="muted small">这一轮结束后可以操作分支</span>
       <button class="btn ghost sm" :disabled="loading" @click="load">刷新</button>
@@ -154,7 +154,7 @@ const pushState = (b: Branch) => !b.remote ? "没有 origin" : !b.pushed ? "未�
         <button class="btn sm primary" :disabled="!onto.trim()" @click="sync">开始</button>
       </div>
     </div>
-    <p v-if="list?.length && !confirmedAt && login && !login.mine" class="confirm muted small">推送由{{ login.by }}自己确认，用{{ login.by }}自己的 Git 登录。</p>
+    <p v-if="list?.length && !confirmedAt && login && !login.mine" class="confirm muted small">推送由{{ login.by }}自己确认，{{ pushAccount(login).trim() }}。</p>
     <div v-else-if="list?.length && !confirmedAt" class="confirm stack">
       <div v-if="multi" class="row wrap pick" role="group" aria-label="要推送的仓库">
         <span class="muted small">推送</span>
@@ -171,7 +171,7 @@ const pushState = (b: Branch) => !b.remote ? "没有 origin" : !b.pushed ? "未�
       </div>
       <div class="row">
         <button class="btn primary sm" :disabled="locked || (squash && !message.trim()) || !pushing.length" @click="confirmRun">确认并推送</button>
-        <span class="muted small">{{ left.length ? `只推 ${pushing.map((b) => spaceName(b.space)).join("、")}，${left.map((b) => spaceName(b.space)).join("、")} 不动。` : "" }}{{ login ? "用你自己的 Git " : "" }}推到 origin 的同名分支，归还工作区；分支保留。</span>
+        <span class="muted small">{{ left.length ? `只推 ${pushing.map((b) => spaceName(b.space)).join("、")}，${left.map((b) => spaceName(b.space)).join("、")} 不动。` : "" }}{{ pushAccount(login) }}推到 origin 的同名分支，归还工作区；分支保留。</span>
       </div>
     </div>
   </section>

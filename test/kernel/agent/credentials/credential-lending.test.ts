@@ -26,7 +26,9 @@ it("兜底打开后：成员没登录时不预检，提醒他授权并用本人�
   expect(result.execution?.code, JSON.stringify(result)).toBe(0);
   expect(result.notice).toContain("这次用");
   expect(verify).not.toHaveBeenCalled();
-  expect(credentialHold(app, "reader", kind).notified.invite).toBeTruthy();
+  // The owner's login answered: one card with a button for the link, no login started for him.
+  expect(credentialHold(app, "reader", kind).notified).toHaveProperty("covered");
+  expect(credentialHold(app, "reader", kind).notified).not.toHaveProperty("invite");
   expect(all(app.db, "select seq from run_events where run_id=? and data like '%兜底%'", runId)).toHaveLength(1);
   // A second command the same day does not ask again.
   const before = all(app.db, "select * from credential_holds where user_id='reader'");
@@ -37,6 +39,7 @@ it("兜底打开后：成员没登录时不预检，提醒他授权并用本人�
   const kept = await gate();
   expect(kept.execution).toBeUndefined();
   expect(kept.notice).not.toContain("这次用");
+  expect(credentialHold(app, "reader", kind).notified).toHaveProperty("invite");
 });
 
 it("只读查询按出借范围用本机的短期登录，成员回调和写操作不拿这份凭据", async () => {
@@ -645,11 +648,11 @@ it.skipIf(!linuxSandbox)("当天授权成功也保留自动邀请去重，过时
   const method = requireCredential(kind);
   let calls = 0;
   setLogin(async () => { calls++; return { user: "demo" }; });
-  inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null, covered: true });
+  inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null, covered: false });
   await vi.waitFor(() => expect(credentialHold(app, "reader", kind).state).toBe("logged-in"));
   const invited = credentialHold(app, "reader", kind).notified.invite;
   expect(invited).toBeTruthy();
-  inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null, covered: true });
+  inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null, covered: false });
   expect(calls).toBe(1);
   expect(credentialHold(app, "reader", kind).notified.invite).toBe(invited);
   // Manual re-authorization remains possible; the automatic invitation is not reset.

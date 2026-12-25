@@ -16,6 +16,7 @@ import { credentialReadOnly, describeCall, noteOperationFactHit, type DescribedO
 import { shownArgv } from "../commands/command-args.ts";
 import { waitForCredential } from "./credential-wait.ts";
 import { digest } from "../commands/operation-policy.ts";
+import { readsOnOwnerGit } from "../git/owner-git.ts";
 import { addRunEvent, getRun } from "../run/runs.ts";
 import { sandboxFailure } from "../run/run-trouble.ts";
 import { sandboxSupport } from "../sandbox/sandbox.ts";
@@ -517,7 +518,7 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
             () => fallbackHolder(caller, entry, active, facts.ownerSaid) === holder, exact);
           if (!active()) return { decision: "deny" as const, message: "运行已停止" };
         }
-        facts.ownLogin = availableLogin(app, requester, kind) ? "available" : "missing";
+        facts.ownLogin = availableLogin(app, requester, kind) || command.name === "git" && readsOnOwnerGit(app, requester, args) ? "available" : "missing";
         const access = route.accessResource ? knownAccess(app, kind, route.accessResource, requester, checked.operation?.dynamic) : undefined;
         facts.knownDenied = access?.allowed === 0;
         applyUrl = access?.apply_url;

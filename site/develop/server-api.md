@@ -119,7 +119,7 @@ export default function register(api) {
 
 ### 能力标记
 
-`api.supportsMemberCommandEnv`、`supportsOwnerCommandEnv`、`supportsMemberModelSources`、`supportsMemberInstallView`、`supportsDynamicCommandDescription`、`supportsDynamicGroup`、`supportsCommandInputs`、`supportsCommandDescribe`、`supportsCommandQueries`、`supportsDownloads`、`supportsOutcomeCredential`、`supportsGitHosts` 都是 `true` 或没有。凭据插件要兼容旧版 omem 时先判断再用对应字段，旧版会拒绝不认识的字段。`api.acceptsCommandLoginEnv(key)` 问某个环境变量名能不能作为命令的登录变量。
+`api.supportsMemberCommandEnv`、`supportsOwnerCommandEnv`、`supportsMemberModelSources`、`supportsMemberInstallView`、`supportsDynamicCommandDescription`、`supportsDynamicGroup`、`supportsCommandInputs`、`supportsCommandDescribe`、`supportsCommandQueries`、`supportsDownloads`、`supportsOutcomeCredential`、`supportsGitHosts` 都是 `true` 或没有。凭据插件要兼容旧版 omem 时先判断再用对应字段，旧版会拒绝不认识的字段。`api.acceptsCommandLoginEnv(key)` 问某个环境变量名能不能作为命令的登录变量。`api.resolveCommand` 和 `show` 的 `expiresInSec` 是一起加的：有前者就能写后者。
 
 ## 工具 api.tool
 

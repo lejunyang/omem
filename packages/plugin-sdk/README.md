@@ -320,12 +320,14 @@ const source: CredentialDownload = {
 - 索引含绝对链接时，可用 `index.accepts(path)` 选出要改写的 UTF-8 JSON 或 HTML，`index.rewrite(body, urlFor)` 返回改写后的文本。先核对原链接的来源，再把相对路径传给 `urlFor`，它只为同一下载源允许的路径生成临时链接。索引最多 8 MiB，包文件默认直接传输。不要把临时链接写进锁文件或分享给别人。
 
 `login(ctx, show)` 的每一步调 `show(step)`（类型 `CredentialStep / CredentialPrompt / CredentialShow`）：
-- **链接和验证码**：`{ url, code? }`，和以前一样。
+- **链接和验证码**：`{ url, code?, expiresInSec? }`。`expiresInSec` 是官方链接能用多少秒，不写按 11 分钟说；宿主有 `api.resolveCommand` 时才能写。
 - **要复制的内容**：`text`，比如一段公钥；不能放秘密。
 - **问这个人**：`input: { label, hint?, placeholder?, secret?, choices? }`，在账号页填一行或选一项，`show` 返回 `Promise<string>`。只有他自己的网页会话能答，每个问题只收一次。答案只交给这次登录，omem 不存、不记、不发飞书。登录结束或下一次 `show` 时，这个 `Promise` 被拒绝。
 - **飞书私聊**：带 `text` 或 `input` 的步骤，私聊里只发账号页的链接。
 
-给 git 登录某个代码平台时，在每条 git 声明上写 `hosts: ["git.example.com"]`（先看 `api.supportsGitHosts`）。成员推送别的主机上的仓库时，omem 就不会叫他来登录这一份。登录只认 SSH 或只认 HTTPS 时，在他账号目录的 `.gitconfig` 里写好 `url.<登录认的地址>.insteadOf`，omem 给的是仓库登记的原样地址。
+给 git 登录某个代码平台时，在每条 git 声明上写 `hosts: ["git.example.com"]`（先看 `api.supportsGitHosts`）。成员推送别的主机上的仓库时，omem 就不会叫他来登录这一份；写了 `hosts`，没登录的成员从这些主机拉代码时才能用本人的登录。登录只认 SSH 或只认 HTTPS 时，在他账号目录的 `.gitconfig` 里写好 `url.<登录认的地址>.insteadOf`，omem 给的是仓库登记的原样地址。
+
+插件要自己启动命令行时用 `api.resolveCommand(name)` 找它，返回 `{ path, real, roots }`；版本管理器的转发程序由 omem 换成真实程序，找不到时抛错。
 
 凭据插件也可以用 `api.tool` 登记自己的工具（比如提交权限申请），规则和其他插件工具一样；工具里 `ctx.credential(<凭据 id>)` 返回调用者自己那份登录的上下文（秘密只读），没登录时是 `null`。离线示例在仓库的 `examples/plugins/acmeauth`，完整说明见 [credentials.md](https://github.com/lejunyang/omem/blob/main/docs/v2/kernel/credentials.md)。
 

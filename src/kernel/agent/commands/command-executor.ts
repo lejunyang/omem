@@ -1,15 +1,15 @@
 // An approval is consumed by a single streaming connection. Only host-selected programs,
 // mounts and environment reach the child. The client supplies stdin, argv and a working directory.
-import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { accessSync, constants, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative } from "node:path";
 import { runDesktop } from "./desktop-executor.ts";
-import { isOsdkShim, toolFile } from "../../../core/tools.ts";
+import { toolFile } from "../../../core/tools.ts";
 import { audit } from "../../identity/permissions.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { COMMAND_TIMEOUT_SEC, HttpError } from "../../../core/util.ts";
@@ -17,7 +17,8 @@ import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { accountEntries, accountHome, accountStatePaths } from "../accounts/accounts.ts";
 import { borrowedAiLogin, credentialCommand, guestCredential } from "../credentials/credential-outcome.ts";
-import { credentialMemberEnv, commandLogin, commandLoginProvider, usableCredential } from "../credentials/credentials.ts";
+import { commandLogin, commandLoginProvider } from "../credentials/credential-hooks.ts";
+import { credentialMemberEnv, usableCredential } from "../credentials/credentials.ts";
 import { commandStateRels, credentialMethods, declaredPaths, type CredentialCommand, type CredentialMethod } from "../credentials/credential-registry.ts";
 import { memberInstallView } from "../credentials/member-install-view.ts";
 import { launchRun } from "../egress/egress-run.ts";
@@ -27,10 +28,12 @@ import { addRunEvent } from "../run/runs.ts";
 import { withPinnedBinds } from "../sandbox/bwrap-spawn.ts";
 import { accountOf, bwrapArgs, egressRelayPath, sandboxSupport, type WorkspaceMounts } from "../sandbox/sandbox.ts";
 import { remoteGit } from "../git/git-command.ts";
+import { lentGit, memberGitEnv, readsOnOwnerGit } from "../git/owner-git.ts";
 import { stop } from "../host/spawn.ts";
 import { onToolTokenRevoked, toolContextForToken } from "../../../agents/tools.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { commandMountHandlers } from "./channel-points.ts";
+import { hostProgram, type HostProgram } from "./program-path.ts";
 import { actingAs } from "../../../loops/rules/acting.ts";
 import { credentialMaskPlan, EXECUTOR_SCRATCH, privateTmpEnv, runDirectoryMountPlan, workspaceMountPlan } from "../sandbox/mount-plan.ts";
 
@@ -49,90 +52,25 @@ const standardLoginEnv: ReadonlyMap<string, readonly string[]> = new Map([
   ["npm", npmLogin], ["pnpm", npmLogin],
 ]);
 
-type Program = { real: string; path: string; managedRoot?: string };
-const sdkLocations = new Map<string, { at: number; root?: string }>();
-
-/** Use the same OneSDK installation as the administrator, never run its shim in a member HOME.
- * The manager's offline location query is bounded and cached; it does not install anything. */
-function selectedSdkRoot(manager: string, data: string, tool: "node" | "python", writable: string[]) {
-  if (writable.some(dir => under(manager, dir))) return;
-  const key = manager + ":" + data + ":" + tool;
-  const prior = sdkLocations.get(key);
-  if (prior && Date.now() - prior.at < 10_000 && (!prior.root || existsSync(prior.root))) return prior.root;
-  let root: string | undefined;
-  try {
-    accessSync(manager, constants.X_OK);
-    if (!statSync(manager).isFile()) return;
-    const reported = execFileSync(manager, ["where", tool, "--offline"], { cwd: homedir(), encoding: "utf8", timeout: 1_000, killSignal: "SIGKILL", maxBuffer: 4_096, stdio: ["ignore", "pipe", "ignore"] }).trim();
-    if (isAbsolute(reported)) {
-      const physical = realpathSync(reported);
-      if (dirname(physical) === join(data, "installs", tool) && statSync(physical).isDirectory()) root = physical;
-    }
-  } catch { /* absent or unavailable; leave ordinary error below */ }
-  sdkLocations.set(key, { at: Date.now(), root });
-  return root;
-}
-
-/** A directly selected launcher may also be inside a versioned SDK. Keep its interpreter and
- * libraries together without mounting the manager's entire data directory or any login files. */
-function directSdkRoot(name: string, file: string, writable: string[]) {
-  const match = /^(.*)\/installs\/(node|python)\/([^/]+)\/(?:bin|lib)\//.exec(file);
-  if (!match || !isOsdkShim(join(match[1], "shims", name))) return;
-  const root = join(match[1], "installs", match[2], match[3]);
-  if (!writable.some(dir => under(root, dir) || under(dir, root))) return root;
-}
-
-function program(name: string, writable: string[]): Program {
-  if (basename(name) !== name || !/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*$/.test(name)) throw new Error("需要命令名");
+function program(app: App, name: string, writable: string[]): HostProgram {
   if (name === "aad") {
     const selected = toolFile("aad");
     if (!selected) throw new Error("宿主没有安装 aad");
     const file = realpathSync(selected);
-    return { real: file, path: file };
+    return { real: file, path: file, roots: [] };
   }
   if (name === "lark-cli") {
     const handler = commandMountHandlers().find(entry => entry.command === name);
     if (!handler) throw new Error("未安装 @larksuite/cli；请重新安装 omem 依赖");
     const file = realpathSync(handler.installation().binary);
-    return { real: file, path: file };
+    return { real: file, path: file, roots: [] };
   }
-  const candidate = (dir: string) => {
-    const realDir = canonical(dir);
-    if (writable.some(path => under(realDir, path)) || dir.endsWith("/guarded")) return null;
-    const file = join(dir, name);
-    try { accessSync(file, constants.X_OK); if (!statSync(file).isFile()) return null; } catch { return null; }
-    return { real: realpathSync(file), path: join(realDir, name) };
-  };
-  for (const dir of (process.env.PATH ?? "").split(":").filter(isAbsolute)) {
-    const found = candidate(dir);
-    if (!found) continue;
-    // The executor does not see osdk's state, so its shim cannot pick a program there.
-    if (!isOsdkShim(found.path)) return { ...found, managedRoot: directSdkRoot(name, found.real, writable) };
-    // A shim on the host's PATH may represent a redirected package-manager global
-    // install. Follow the data directory of that very shim, not a hardcoded HOME,
-    // Node version or an environment supplied by the requesting agent.
-    const shimDir = canonical(dir);
-    if (basename(shimDir) !== "shims") continue;
-    const data = dirname(shimDir);
-    const manager = canonical(join(dirname(found.real), "osdk"));
-    const global = join(data, "global");
-    // Resolve this entry before advancing to the next PATH directory. Otherwise a later
-    // system CLI can incorrectly win over the active OneSDK global install.
-    for (const rel of ["npm/bin", "pnpm/bin", "pnpm", "yarn/node_modules/.bin", "bun/bin", "deno/bin"]) {
-      const installed = candidate(join(global, rel));
-      if (installed && under(installed.real, global) && !isOsdkShim(installed.path) &&
-          !writable.some(path => under(installed.real, path))) return installed;
-    }
-    // Some Python or Node packages are installed into the active SDK itself, not global/npm.
-    for (const tool of ["python", "node"] as const) {
-      const root = selectedSdkRoot(manager, data, tool, writable);
-      if (!root || writable.some(dir => under(root, dir) || under(dir, root))) continue;
-      const installed = candidate(join(root, "bin"));
-      if (installed && under(installed.real, root) && !isOsdkShim(installed.path)) return { ...installed, managedRoot: root };
-    }
-  }
-  throw new Error("宿主没有安装命令 " + name);
+  return hostProgram(name, { writable, keepOut: [app.home] });
 }
+
+/** npm's global settings live inside its prefix: hidden from a member when they hold the administrator's registry login. */
+const npmPrefixLogins = (roots: string[]) => roots.map(root => join(root, "etc/npmrc"))
+  .filter(path => existsSync(path) && /_(?:auth|password)/i.test(readFileSync(path, "utf8")));
 
 function kubeconfigPaths(app: App, user: string, scope: CommandSandbox, value: string) {
   const owner = user === OWNER;
@@ -179,13 +117,14 @@ export function executorMounts(app: App, user: string, scope: CommandSandbox, ca
   const runMounts = runDirectoryMountPlan(dirs, { createRun: true });
   for (const path of runMounts.rw) if (!rw.includes(path)) rw.push(path);
   const writable = scope.own?.plan.rw ?? [...rw, home];
-  const executable = program(call.command, writable);
+  const executable = program(app, call.command, writable);
   const file = executable.real;
   if (writable.some(path => under(file, path))) throw new Error("执行器程序位于 Agent 可写目录");
   const runtime = dirname(dirname(process.execPath));
   if (writable.some(dir => under(runtime, dir) || under(dir, runtime))) throw new Error("执行器运行库位于 Agent 可写目录");
   ro.push(runtime, file);
-  if (executable.managedRoot) ro.push(executable.managedRoot);
+  const roots = executable.roots.filter(root => root !== runtime);
+  ro.push(...roots);
   // Standalone pnpm's bin launcher imports its sibling dist tree (outside node_modules).
   if (call.command === "pnpm" && basename(dirname(file)) === "bin") {
     const root = dirname(dirname(file));
@@ -208,7 +147,7 @@ export function executorMounts(app: App, user: string, scope: CommandSandbox, ca
     if (writable.some(dir => under(dir, modules) || under(modules, dir))) throw new Error("命令依赖与 Agent 可写目录重叠");
     ro.push(modules);
   }
-  const env: NodeJS.ProcessEnv = { HOME: home, PATH: [...(executable.managedRoot ? [join(executable.managedRoot, "bin")] : []), dirname(process.execPath), "/usr/local/bin", "/usr/bin", "/bin"].join(":"), LANG: process.env.LANG ?? "C", ...privateTmpEnv(true), ...runMounts.env };
+  const env: NodeJS.ProcessEnv = { HOME: home, PATH: [...roots.map(root => join(root, "bin")), dirname(process.execPath), "/usr/local/bin", "/usr/bin", "/bin"].join(":"), LANG: process.env.LANG ?? "C", ...privateTmpEnv(true), ...runMounts.env };
   const account = accountOf(scope.profile);
   // A run whose AI account is someone else's (a member's run on the owner's AI login): a declared command
   // takes the requester's own login environment, never the AI account's.
@@ -252,10 +191,11 @@ export function executorMounts(app: App, user: string, scope: CommandSandbox, ca
     env.SSH_AUTH_SOCK = canonical(process.env.SSH_AUTH_SOCK);
     ro.push(env.SSH_AUTH_SOCK); granted.add(env.SSH_AUTH_SOCK);
   }
-  if (git) env.GIT_TERMINAL_PROMPT = "0";
+  if (git) Object.assign(env, { GIT_TERMINAL_PROMPT: "0" }, call.args.includes("pull") ? memberGitEnv(app, user) : {});
   // The root is empty outside the explicit mounts. A login's parent need not be masked
   // if the only visible directory inside it is the selected login itself.
-  const privatePaths = [...(scope.own?.masked ?? account?.masked?.map(canonical) ?? []), ...(scope.own?.state ?? []), ...(scope.own?.stateFiles ?? [])];
+  const privatePaths = [...(scope.own?.masked ?? account?.masked?.map(canonical) ?? []), ...(scope.own?.state ?? []), ...(scope.own?.stateFiles ?? []),
+    ...(user === OWNER ? [] : npmPrefixLogins(roots))];
   const masked = credentialMaskPlan({ hidden: scope.own?.hidden, state: privatePaths, granted: [...granted], roots: [...ro, ...rw] });
   const links = [...(scope.workspace.links ?? [])];
   if (user === OWNER && home !== homedir() && !links.some(link => link.path === homedir()))
@@ -310,17 +250,20 @@ export function executorCwd(scope: CommandSandbox, cwd: string): { cwd: string; 
 
 type Mounts = ReturnType<typeof executorMounts>;
 
-export function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mounts: Mounts, call: Call, user: string, git: boolean, signal: AbortSignal, check?: () => void) {
+export async function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mounts: Mounts, call: Call, user: string, git: boolean, signal: AbortSignal, check?: () => void) {
   const { app, runId } = ctx;
   const support = sandboxSupport();
   if (!support.ok || !support.bwrap) throw new Error("命令执行器需要 Linux 沙箱");
   const { home, ro, rw, file, env, masked, links } = mounts;
-  return launchRun(scope.profile, { app, ownSandbox: scope.own, runId, source: "executor", context: ctx, signal }, (account, own) => {
+  // Without a Git login of their own a member's reads go out on the owner's key, which stays with the host.
+  const lent = git ? await lentGit(app, user, runId) : null;
+  if (lent) Object.assign(env, lent.env);
+  const started = launchRun(scope.profile, { app, ownSandbox: scope.own, runId, source: "executor", context: ctx, signal }, (account, own) => {
     signal.throwIfAborted();
     check?.();
     const network = own?.network ?? account?.network;
     if (network) ro.push(realpathSync(egressRelayPath));
-    const pointers = [...(scope.workspace.pointers ?? [])];
+    const pointers = [...(scope.workspace.pointers ?? []), ...(lent?.mounts ?? [])];
     if (network && git && user === OWNER && !account) {
       const proxy = new URL(import.meta.url.endsWith(".ts") ? "../git/git-ssh-proxy.ts" : "../git/git-ssh-proxy.js", import.meta.url);
       pointers.push({ source: realpathSync(fileURLToPath(proxy)), path: "/tmp/.omem-ssh-proxy.mjs" });
@@ -331,6 +274,8 @@ export function launchExecutor(ctx: ToolContext, scope: CommandSandbox, mounts: 
     return withPinnedBinds(argv, undefined, (args, fds) => spawn(support.bwrap!, args,
       { env, cwd: "/", stdio: ["pipe", "pipe", "pipe", ...fds], detached: true }) as ChildProcessWithoutNullStreams);
   });
+  if (lent) void started.then(child => child.once("close", lent.close), lent.close);
+  return started;
 }
 
 /**
@@ -383,7 +328,8 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
   const npm = call.command === "npm" || call.command === "pnpm";
   const user = ctx.userId;
   // A member's run on the owner's AI login: a declared command runs here as the requester, on his own login.
-  const asRequester = !!entry && borrowedAiLogin(ctx) && usableCredential(app, user, entry.method.kind);
+  const loginOf = (ctx: ToolContext) => !!entry && borrowedAiLogin(ctx) && (usableCredential(app, user, entry.method.kind) || git && readsOnOwnerGit(app, user, call.args));
+  const asRequester = loginOf(ctx);
   const forGuest = ownerApproved && !!entry && !!guestCredential(ctx, call.command, call.args);
   if ((command || standard || git || npm) && !sameCommandIdentity(ctx) && !asRequester && !forGuest)
     throw new Error(commandActor(ctx) && ctx.commandHomeUser === null
@@ -409,7 +355,7 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
     if (!live || (user !== OWNER && !activeUser(findUser(app, user))) || live.runId !== runId || live.commandTurn !== turn || live.commandSandbox !== scope ||
         app.config.security.operationRules !== rules || app.config.security.commandRules !== legacy ||
         registered !== app.config.security.protectedCommands || entry?.method.signal.aborted || (runId && actingAs(runId)) ||
-        (asRequester && !(borrowedAiLogin(live) && usableCredential(app, user, entry!.method.kind)))) throw new Error("运行、身份或规则已变化，请重新执行");
+        (asRequester && !loginOf(live))) throw new Error("运行、身份或规则已变化，请重新执行");
     const isolatedLogin = entry && commandLoginProvider(user, entry.command);
     const executionScope = isolatedLogin ? { ...scope, workspace: { ro: [], rw: [] } } : scope;
     const place = desktop ? { cwd: call.cwd, shared: true } : executorCwd(executionScope, call.cwd);
@@ -434,7 +380,7 @@ export function executionPermit(ctx: ToolContext, token: string, call: Call, own
       const support = sandboxSupport();
       if (!support.ok || !support.bwrap) throw new Error("命令执行器需要 Linux 沙箱");
       audit(app, user, "command.execute", call.command, { runId, ...(forGuest && ctx.role === "guest" ? { argsHash: digest(call.args) } : { argv: call.args }), cwd: call.cwd, ...(asRequester && { holder: user }) });
-      if (asRequester && runId) addRunEvent(app, runId, "status", { holder: user, command: call.command, reason: "这一轮的 AI 借用本人的登录，命令用发起人自己的登录",
+      if (asRequester && runId && usableCredential(app, user, entry!.method.kind)) addRunEvent(app, runId, "status", { holder: user, command: call.command, reason: "这一轮的 AI 借用本人的登录，命令用发起人自己的登录",
         text: `这一轮的 AI 借用${nameForOthers(app, OWNER)}的登录；${call.command} 用${userName(app, user)}自己的${entry!.method.name}运行。` });
       if (desktop) {
         await runDesktop(ctx, token, { home, ro, rw, file, env, masked, links }, call, (mount, network, args, desktopPointers) => {

@@ -93,7 +93,7 @@ function afterLogin(app: App, userId: string, backend: string) {
 // ---------------------------------------------------------------- logging in
 
 /** `input`: the login command waits for the code from the authorization page (`sendLoginInput`). */
-export type AccountLoginReply = { url?: string; code?: string; qr?: string; done?: boolean; input?: boolean };
+export type AccountLoginReply = { url?: string; code?: string; qr?: string; done?: boolean; input?: boolean; renewing?: boolean };
 type Pending = AccountLoginReply & { stop(): void; startedAt: string; method: string; child?: ChildProcessWithoutNullStreams };
 const logins = new Map<string, Pending>();
 const starting = new Map<string, Promise<AccountLoginReply>>();

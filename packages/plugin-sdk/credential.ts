@@ -229,9 +229,10 @@ export type CredentialPrompt = {
  * One step of a login, shown in the person's row on the account page. At least one of `url`, `text` or `input`.
  * `text` is something to copy as it is (a public key, a command; up to 4000 characters, never a secret: anyone
  * looking at the page sees it). A step with `text` or `input` is done on that page, so the Feishu private chat
- * gets a link to it rather than to `url`. Each call replaces the step before it.
+ * gets a link to it rather than to `url`. Each call replaces the step before it. `expiresInSec`: how long the
+ * official link works (whole seconds). The card says so, and offers a new one afterwards; without it the card says 11 minutes.
  */
-export type CredentialStep = { url?: string; code?: string; text?: string; input?: CredentialPrompt };
+export type CredentialStep = { url?: string; code?: string; text?: string; input?: CredentialPrompt; expiresInSec?: number };
 /**
  * `show(step)` with `input` returns what the person entered (only they can, from their own web session); it
  * rejects when the login ends first (11 minutes, cancelled, logged out) or a later `show` replaces the step.
@@ -340,4 +341,11 @@ export type CredentialApi = {
   credential(def: CredentialDef): void;
   /** The owner's values of this plugin's settings; read when needed so a change takes effect without reloading. In-process plugins only. */
   settings(): Record<string, string | number | boolean | string[]>;
+  /**
+   * Where a command really lives on this machine, for a plugin that mounts or runs it itself: PATH decides, and a
+   * tool manager's forwarding shim (which cannot run in a member's HOME) is replaced by the program it stands for.
+   * `real` is the file behind `path`; `roots` are the install directories holding its interpreter and libraries.
+   * Throws when it is not installed. Older hosts omit it.
+   */
+  resolveCommand?(name: string): { path: string; real: string; roots: string[] };
 };
