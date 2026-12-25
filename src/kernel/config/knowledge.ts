@@ -215,17 +215,20 @@ export const knowledgeFields = {
       compare: z.array(z.object({ profile: z.string().min(1), model: z.string().optional(), effort: z.string().optional() })).default([]),
       /**
        * Passive recall: memories whose cosine to the owner's new chat message reaches the
-       * threshold are added to that turn (needs embeddings). Calibrated in docs/v2/evaluation.md.
+       * threshold are added to that turn (needs embeddings). Calibrated in docs/v2/evaluation.md
+       * and docs/v2/context/recall.md. `rerank`: the reranker decides which of the closest are
+       * brought along, when it is on (slower, and fewer of the ones a turn goes on to use).
        */
       passive: z
         .object({
           enabled: z.boolean().default(true),
           threshold: z.number().min(0).max(1).default(0.6),
           limit: z.number().int().min(1).max(20).default(5),
+          rerank: z.boolean().default(false),
         })
-        .default({ enabled: true, threshold: 0.6, limit: 5 }),
+        .default({ enabled: true, threshold: 0.6, limit: 5, rerank: false }),
     })
-    .default({ maxChars: 400, longChars: 180, lessonFloor: 0.55, duplicateThreshold: 0.72, review: { enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24, citedPerDay: 20 }, compare: [], passive: { enabled: true, threshold: 0.6, limit: 5 } }),
+    .default({ maxChars: 400, longChars: 180, lessonFloor: 0.55, duplicateThreshold: 0.72, review: { enabled: true, batch: 30, minBatch: 10, maxWaitHours: 24, citedPerDay: 20 }, compare: [], passive: { enabled: true, threshold: 0.6, limit: 5, rerank: false } }),
   embeddings: z
     .object({
       provider: z.string().regex(/^(none|local|openai|api|plugin:[a-z0-9-]+:[a-z0-9-]+)$/).transform(p => p === "openai" ? "api" : p).default("none"),
@@ -248,10 +251,21 @@ export const knowledgeFields = {
       timeoutMs: z.number().int().min(1).max(15000).default(400),
       limit: z.number().int().min(1).max(100).default(20),
     })).max(32).refine(rows => new Set(rows.map(row => row.provider)).size === rows.length, "召回提供者重复").default([]),
-  }).default({ retrievers: [] }),
+    /** Materials that answers to questions put like this one cited or opened (search/uses/uses.ts) come in as a route of their own. */
+    uses: z.boolean().default(true),
+    /**
+     * The list a chat turn or a task opens with (search/opening/opening.ts): up to `first` materials and pages, a line each,
+     * for a new agent session, and up to `later` new ones on every message after that. 0 leaves it out.
+     */
+    opening: z.object({
+      enabled: z.boolean().default(true),
+      first: z.number().int().min(0).max(20).default(8),
+      later: z.number().int().min(0).max(20).default(3),
+    }).default({ enabled: true, first: 8, later: 3 }),
+  }).default({ retrievers: [], uses: true, opening: { enabled: true, first: 8, later: 3 } }),
   /**
    * Reranking (search/rerank.ts): a cross-encoder reads the question with each of the first `top`
-   * fused hits and reorders them; passive recall keeps only memories it scores at least
+   * fused hits and reorders them; with `memory.passive.rerank` passive recall keeps only memories it scores at least
    * the threshold for the scoring provider. Local scores (transformers.js, ONNX) calibrated in docs/v2/evaluation.md.
    */
   rerank: z

@@ -122,6 +122,14 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
         const { scanAskVectors, scanMemoryVectors } = await import("./asks/ask-vectors.ts");
         result = job.op === "ask-vectors" ? scanAskVectors(db, job.vector, job.options) : scanMemoryVectors(db, job);
       }
+      else if (job.op === "page-vectors") {
+        const { scanPageVectors } = await import("./vectors/page-vectors.ts");
+        result = await measure("page-vectors", async () => scanPageVectors(db, job.vector, job.options));
+      }
+      else if (job.op === "search-uses") {
+        const { scanUses } = await import("./uses/uses.ts");
+        result = await measure("search-uses", async () => scanUses(db, job.vector, job.options));
+      }
       else if (job.op === "browser-context") {
         // The browser reuses this worker for related pages with a much shorter search deadline.
         await import("./text-index.ts");

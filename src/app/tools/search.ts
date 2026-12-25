@@ -24,6 +24,7 @@ import { LEVEL_LABELS, type Level, notesOn, sourceNotes, noteText, levelSql, LEV
 import { truncate, HttpError, localStamp } from "../../core/util.ts";
 import { branchSpaces, runOverlays } from "../../loops/coding/tools/search.ts";
 import { spacesFor, readerOf, ownProfile } from "../../kernel/tools/turn.ts";
+import { conversationOfRun } from "../../kernel/asks/asks.ts";
 import { one, all } from "../../core/db.ts";
 import { storedPath } from "../../kernel/db/stored-files.ts";
 import {
@@ -74,9 +75,10 @@ async function viewSearch(ctx: ToolContext, query: string, opts: Omit<SearchOpti
   const entryOf = entries && !view ? entryResolver(ctx.app) : undefined;
   // Sources the person this run works for may not see (restricted, Feishu access) are left out (src/kernel/identity/visibility.ts).
   const visible = hitFilter(ctx.app, ctx.userId, entryOf);
-  if (!view) return visibleHits(ctx.app, ctx.userId, await search(ctx.app, query, { ...opts, userId: ctx.userId, visible, ...(entryOf ? { entries: true } : {}) }), entryOf);
+  if (!view) return visibleHits(ctx.app, ctx.userId, await search(ctx.app, query, { ...opts, userId: ctx.userId, visible, conversationId: conversationOfRun(ctx.app, ctx.runId), ...(entryOf ? { entries: true } : {}) }), entryOf);
   const limit = opts.limit ?? 20;
-  const wide: SearchOptions = { ...opts, userId: ctx.userId, visible, includeIgnored: true, includeHistory: !!view.asOf || opts.includeHistory, limit: Math.min(120, limit * 3 + 10) };
+  // What later turns used is not known at the time replayed (search/uses/uses.ts).
+  const wide: SearchOptions = { ...opts, userId: ctx.userId, visible, routes: { uses: false }, includeIgnored: true, includeHistory: !!view.asOf || opts.includeHistory, limit: Math.min(120, limit * 3 + 10) };
   const hits = await cached(view, ["search", query, wide, view.asOf ?? null], () => search(ctx.app, query, wide));
   return visibleHits(ctx.app, ctx.userId, filterHits(ctx.app, view, hits)).slice(0, limit);
 }
@@ -160,7 +162,7 @@ export function registerSourceSearchTools() {
         .map((h, i) => {
           const where =
             h.type === "page"
-              ? `页面 ${h.spaceId}/${h.path}「${h.title}」`
+              ? `页面 ${h.spaceId}/${h.path}「${h.title}」${h.section ? ` · ${h.section}` : ""}`
               : h.type === "memory"
                 ? `记忆 ${h.id}（${h.path}${h.status && h.status !== "active" ? "，" + h.status : ""}）${h.title ? "主题：" + h.title : ""}`
                 : h.type === "requirement"

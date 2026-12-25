@@ -381,6 +381,8 @@ cases.near/playbook 的上述迁移行限定 N18 要替换的独立注入段。�
 | `agents.index` | `environment` | `AgentsIndexEnvironmentInput` | K0 |
 | `cases.focus` | `turn` | `CasesFocusTurnInput` | W0 |
 
+2026-12-25 加了一段：`search.opening`，`task` 和 `turn` 槽，输入 `OpeningTaskInput`、`OpeningTurnInput`，绑定在 `src/context/search/opening/injection.ts`。会话和任务在发给模型前经扩展点 `turnLeads` 取好线索再交给它（[recall.md](../context/recall.md) 第 4 节）。
+
 分支改写由 J0 统一完成，下表是已有产物到首批清单的交接差异。F0/S0/H0 保留为旧契约产物，不把它们当成已符合首批表的声明。J0 只改声明形状、注入集合和相关声明断言；M0/K0/W0 分别提供绑定与专有输入，业务取数留在原层。
 
 | 已有分支 / 提交与出处 | J0 改写后的首批声明 |

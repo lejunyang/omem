@@ -79,8 +79,11 @@ describe("主动删除", () => {
     writePage(app, space, "move", { meta: { title: "搬仓库" }, body: `# 搬仓库\n\n周六上午搬。[安排](src:${plan}#L1)\n\n先去前台拿钥匙。[聊天](src:${chat}#L1)` });
     const item = upsertItem(app, undefined, { title: "拿仓库钥匙", spaceId: space, sourceRefs: [`src:${chat}#L1`], userId: "mei" });
     run(app.db, "insert into notifications(id, at, title, body, user_id, context) values('n1',?,'小王','仓库的钥匙放在前台第二个抽屉里','mei','{}')", now());
+    // What the pages were embedded as names their headings, and a past search says what was asked.
+    for (const p of ["keys", "move"]) run(app.db, "insert into page_vectors(page_id, space_id, hash, sections, embedding) values(?,?,'h',?,x'00')", `${space}/${p}`, space, JSON.stringify([{ heading: "钥匙在前台第二个抽屉", from: 1, to: 2, key: "k" }]));
+    run(app.db, "insert into search_uses(run_id, user_id, at, text, cited) values(?,'mei',?,'仓库的钥匙放在前台第二个抽屉里吗',?)", read, now(), JSON.stringify([chat]));
     // Everything but what a change always touches (the time it was changed, and the indexes rebuilt from the rest).
-    const TIMES = /^(updated_at|sync_updated_at|checked_at)$/, REBUILT = ["chunks", "change_log", "vector_log", "erasures", "erasure_items", "erasure_held", "audit_events", "ask_vectors", "page_rowids", "memory_rowids", "page_writes"];
+    const TIMES = /^(updated_at|sync_updated_at|checked_at)$/, REBUILT = ["chunks", "change_log", "vector_log", "erasures", "erasure_items", "erasure_held", "audit_events", "ask_vectors", "page_vectors", "page_rowids", "memory_rowids", "page_writes"];
     const snapshot = () => Object.fromEntries(all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '%fts%' order by name")
       .filter((t) => !REBUILT.includes(t.name))
       .map((t) => [t.name, all(app.db, `select * from "${t.name}"`).map((r) => JSON.stringify(Object.fromEntries(Object.entries(r as object).filter(([k]) => !TIMES.test(k))))).sort()]));
