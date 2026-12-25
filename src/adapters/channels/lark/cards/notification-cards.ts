@@ -107,7 +107,8 @@ export function notificationCard(app: App, n: Notification, images: CardImage[] 
   // 有人找你: its button opens the message itself in Feishu, then what the assistant looked up (mention-card.ts).
   const mention = mentionNotificationCard(app, n, imageBlocks(images));
   if (mention) return mention;
-  const buttons = linkButton(app, n.link);
+  // A login card without a live link: the button gets one onto this card (bot/actions/kernel.ts).
+  const buttons: CardButton[] = n.loginKind ? [{ text: "获取登录链接", value: "credential-login", style: "primary" }] : linkButton(app, n.link, n.linkText);
   return buildCard({
     title: n.title,
     ...(n.tone ? { color: n.tone === "warning" ? "orange" : "green" } : {}),
