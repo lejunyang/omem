@@ -69,7 +69,7 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
   if (othersLogin && reason !== "denied")
     return `${entry.method.name}的插件判断是${KIND_TEXT[reason]}，但这次的输出来自${nameForOthers(app, last.holder)}的登录，他的登录由 omem 自己检查；omem 没有处理。把没查到的告诉对方。`;
   const trouble: CommandTrouble = { reason, applyUrl: reason === "denied" ? plugin?.applyUrl ?? applyUrl : null, ...(plugin?.resource ? { resource: plugin.resource } : {}),
-    ...(plugin?.credential ? { credential: plugin.credential } : {}) };
+    ...(plugin?.credential ? { credential: plugin.credential } : {}), ...(plugin ? {} : { unconfirmed: true as const }) };
   // Going on is the run's own work: it stops when the run ends, and in any case within a command's time limit.
   const live = () => !["done", "failed", "cancelled"].includes(getRun(app, runId).status);
   const { outcome, follow, holder } = await reportedFailure({ ...ctx, runId }, entry, a.args, trouble, last, live, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000), () => {

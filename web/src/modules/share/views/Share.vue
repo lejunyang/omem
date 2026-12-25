@@ -20,7 +20,10 @@ type Evidence = Exclude<ShareItem, { kind: "review" }>;
 const route = useRoute(), router = useRouter();
 const share = ref<Share | null>(null);
 const error = ref("");
-const current = computed(() => (route.params.item !== undefined && route.params.item !== "" ? Number(route.params.item) : null));
+const item = computed(() => String(route.params.item ?? ""));
+const current = computed(() => (/^\d+$/.test(item.value) ? Number(item.value) : null));
+/** `…/share/<token>/f<n>`: one finding of a shared review (a comment on the merge request links here). */
+const linked = computed(() => (/^f\d+$/.test(item.value) ? Number(item.value.slice(1)) : null));
 /** The mark the message showed for it (src/kernel/channels/citations.ts citationMark). */
 const circled = (n: number) => `(${n})`;
 
@@ -65,6 +68,17 @@ function jump(n: number | "summary") {
   document.getElementById(n === "summary" ? "summary" : `finding-${n}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   if (n !== "summary") active.value = n;
 }
+/** The finding the link names: in view without the scroll others animate, and marked. */
+function showFinding(n: number) {
+  if (!review.value) return;
+  filter.value = "all";
+  void nextTick(() => {
+    document.getElementById(`finding-${n}`)?.scrollIntoView({ block: "start" });
+    // After onScroll has had its say: near the end of the page the finding cannot reach the top, and an earlier one would count as read.
+    requestAnimationFrame(() => requestAnimationFrame(() => (active.value = n)));
+  });
+}
+watch(linked, (n) => { if (n !== null) showFinding(n); });
 // The finding being read: the last one whose top has passed the top of the page.
 let frame = 0;
 function onScroll() {
@@ -109,7 +123,8 @@ onMounted(async () => {
     share.value = body as Share;
     document.title = `${share.value.title || "分享"} · omem`;
     await nextTick();
-    if (current.value !== null) {
+    if (linked.value !== null) showFinding(linked.value);
+    else if (current.value !== null) {
       if (review.value) openEvidence(current.value, false);
       else document.getElementById(`item-${current.value}`)?.scrollIntoView({ block: "start" });
     }
@@ -172,7 +187,7 @@ onBeforeUnmount(() => {
         </ul>
         <div v-if="review.summary" class="prose summary" v-html="safe(review.summary)" />
 
-        <section v-for="f in shown" :id="`finding-${f.n}`" :key="f.n" :data-n="f.n" class="card finding" :class="{ quiet: f.decision !== 'fix' }">
+        <section v-for="f in shown" :id="`finding-${f.n}`" :key="f.n" :data-n="f.n" class="card finding" :class="{ quiet: f.decision !== 'fix', on: f.n === linked }">
           <div class="f-head">
             <h2>#{{ f.n }} {{ f.title }}</h2>
             <div class="row wrap tags">
@@ -417,6 +432,10 @@ h1 {
   gap: 10px;
   min-width: 0;
   scroll-margin-top: 16px;
+}
+.finding.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .finding.quiet {
   opacity: 0.8;

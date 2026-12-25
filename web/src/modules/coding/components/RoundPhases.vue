@@ -109,9 +109,11 @@ const toggleSession = (k: string) => { const n = new Set(openSessions.value); n.
 const root = ref<HTMLElement | null>(null);
 watch(() => [props.focus, segments.value.length] as const, async ([f]) => {
   if (!f) return;
-  const want = f === "lead" ? "lead" : `check:${f}`;
-  const i = segments.value.map((s, k) => (s.sessions.includes(want) ? k : -1)).filter((k) => k >= 0).at(-1);
+  // A check's session may be one it shares with others (`check:a+b`).
+  const holds = (s: string) => (f === "lead" ? s === "lead" : s.startsWith("check:") && s.slice(6).split("+").includes(f));
+  const i = segments.value.map((s, k) => (s.sessions.some(holds) ? k : -1)).filter((k) => k >= 0).at(-1);
   if (i === undefined) return;
+  const want = segments.value[i].sessions.find(holds)!;
   openSegs.value = new Set([...openSegs.value, i]);
   openSessions.value = new Set([...openSessions.value, sessionKey(i, want)]);
   await nextTick();

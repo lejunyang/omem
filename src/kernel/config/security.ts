@@ -83,8 +83,13 @@ export const securityFields = {
      * owner's login (if lent to them) answers now — without the precheck that they could read it.
      */
     ownerFallback: z.boolean().default(false),
+    /**
+     * With lending "auto": a member without a Git login of their own clones, fetches and hands coding work over on the
+     * owner's (this machine's) Git, with the commits in the member's name (agent/git/owner-git.ts). Their own login goes first.
+     */
+    ownerGit: z.boolean().default(true),
     confirm: z.object({ inviteAsOwner: z.boolean().default(false) }).default({ inviteAsOwner: false }),
-  }).default({ lending: "auto", ownerFallback: false, confirm: { inviteAsOwner: false } }),
+  }).default({ lending: "auto", ownerFallback: false, ownerGit: true, confirm: { inviteAsOwner: false } }),
   /**
    * omem tools an agent may only use with the owner's OK (e.g. lark_send, apply_code_run, forget):
    * the call waits for approval on a card or in the web, a refusal's reason goes back to the agent.
