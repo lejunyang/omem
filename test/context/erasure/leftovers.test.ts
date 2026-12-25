@@ -8,6 +8,7 @@ import { now } from "../../../src/core/util.ts";
 import { confirm, goOn, preview, undo } from "../../../src/context/erasure/service.ts";
 import { planCopyRead } from "../../../src/context/sources/intake/chat-copies.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
+import { keepCheck } from "../../../src/loops/supervise/script-checks.ts";
 import { recordWikiNodes } from "../../../src/adapters/channels/lark/docs/lark-wiki.ts";
 import { testApp } from "../../helpers.ts";
 import { capture, lin, mei, member, message, wang } from "./fixture.ts";
@@ -58,6 +59,19 @@ describe("删掉以后不留、不漏", () => {
     await goOn(app);
     list();
     expect(titles()).toEqual(["", "值班表"]);
+  });
+
+  it("盯着的脚本查到过这份材料的原文，留下的检查里一起擦掉；别人的不动", async () => {
+    const app = open(), space = member(app, "mei", "小梅"), text = "调薪方案第一条：试用期满以后按新的档位发放";
+    member(app, "lin", "小林");
+    const { id } = upsertSource(app, { spaceId: space, kind: "note", uri: "note:raise", title: "调薪方案", text });
+    for (const userId of ["mei", "lin"]) keepCheck(app, { userId, script: "文档最近改动", args: {}, version: "v1", at: now(), everyMs: 300_000, ok: true, output: JSON.stringify({ changed: 1, last: text }), judged: "unmet", runId: `r_${userId}` });
+    confirm(app, "mei", { scope: { kind: "sources", sources: [{ id }] }, now: true });
+    await goOn(app);
+    const left = Object.fromEntries(all<{ user_id: string; output: string }>(app.db, "select user_id, output from script_checks").map((r) => [r.user_id, r.output]));
+    expect(left.mei).not.toContain("试用期满");
+    expect(JSON.parse(left.mei).changed).toBe(1);
+    expect(left.lin).toContain(text);
   });
 
   it("会话里的附件后来归到别的空间，删会话时也在清单里；别人放进去的不算", () => {
