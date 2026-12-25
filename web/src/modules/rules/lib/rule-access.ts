@@ -54,7 +54,9 @@ export type ScriptWake = {
   name: string; args: Record<string, string | number | boolean>; every: string; condition: string; checks: number; fails: number; waiting: boolean;
   /** Only one that goes on after waking has `keep`. */
   enough?: string; keep?: string; wakes?: number; badSince?: string;
-  recent: { at: string; ok: boolean; met?: boolean; thin?: boolean; text: string }[];
+  /** Where the output says what time its data is from; how many checks did not count, and after how many a break came. */
+  dataAt?: string; thin: number; repeats: number; lates: number; gaps: number;
+  recent: { at: string; ok: boolean; met?: boolean; thin?: boolean; old?: "repeat" | "late"; text: string }[];
 };
 export const WAKE_KIND = { timed: "定时", event: "消息", script: "脚本" } as const;
 export type Wake = { id: string; kind: keyof typeof WAKE_KIND; script?: ScriptWake; note: string; at: string | null; expiresAt: string | null; setBy: { agent: string; runId: string | null }; target: { conversationId?: string; spec?: string }; detail: string };
