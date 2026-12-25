@@ -6,9 +6,9 @@
   "early": 0
  },
  "adapters/channels": {
-  "read-write": 295,
+  "read-write": 300,
   "write-write": 13,
-  "callbacks": 99,
+  "callbacks": 100,
   "early": 0
  },
  "adapters/remote": {
