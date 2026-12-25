@@ -55,9 +55,12 @@
 - 等具体编码轮次结束用 `wake(note, on_run_end: {run_id, purpose?})`，不和 `after` 或 `on_message` 一起传。`run_id` 是这一轮的编码运行 id，不是会话 id；完成、失败和取消都触发。为同一个人设定时，相同会话、同一轮、同一目的的待触发唤醒只保留一个；没传 `purpose` 时按完整备注去重。超过 7 天没结束就不再等。
 
 - `wake(note, after? | on_script? | on_message?: {chat_id, contains?, from?, mentions_owner?, include_bots?, expires?, once?}, agent?, skip_if_owner_replies?)` / `cancel_wake(id?)`：过一段时间（after）、或某个飞书群出现符合条件的消息时（on_message）、或脚本的输出满足条件时（on_script）唤醒，只选一种。omem 里的会话由它的 Agent 接着做；在外部 Agent 里调用要用 `agent` 指定唤醒哪个档案。
-- `on_script: {script, args?, when, enough?, times?, every?, at_most?, keep_watching?}`：宿主每隔 `every`（默认 5m，1m 到 1d）跑一次预查库里的脚本，输出连续 `times` 次满足 `when` 才唤醒，没事时不起模型。要隔一阵就查同样几项时用它，不要用 `after` 隔几分钟醒来自己查。
+- `on_script: {script, args?, when, enough?, data_time?, times?, every?, at_most?, keep_watching?, preview?}`：宿主每隔 `every`（默认 5m，1m 到 1d）跑一次预查库里的脚本，输出连续 `times` 次满足 `when` 才唤醒，没事时不起模型。要隔一阵就查同样几项时用它，不要用 `after` 隔几分钟醒来自己查。
   - `when` 写 `{field, op, value}`，可用 `all` / `any` / `not` 组合。`field`：`text` 整段输出；`json.<路径>` 一个值，如 `json.errors`；`changed` 整段和开始时不一样；`changed.<路径>` 只看这个值变没变（`op: "is", value: true`）。`op` 有 `contains`、`equals`、`matches`、`gte`、`lte`、`is` 等。取不到值算没查成，不当成 0。
   - `enough` 写数够不够判（写法同 `when`，如请求量 `gte` 200）。不满足的那次既不算满足也不算恢复，叫醒时写明有几次。
+  - `data_time` 指出输出里哪个值写着“这是到几点的数据”，如 `json.as_of`。上游没更新的同一份（重复）和比见过的更早的（迟到）都不算，`times` 不会被同一份凑满；连着半小时以上没更新会叫醒一次。取不到算没查成。会晚几分钟更新的监控都该写。
+  - 两次检查隔了超过三个间隔算断档，连续几次从头数，没恢复的异常不因此结束。
+  - `preview: true` 只试算，不设也不改：拿这个脚本、这组参数以前留下的输出从头走一遍，说会叫醒几次、各在什么时候。改条件前拿不准先用它；真改的时候回答里也会带上新旧各几次。一次都没有就是太严或看错了位置，太频繁就提高门槛。
   - `keep_watching: true` 或 `{worse?, again_after?}`：唤醒以后宿主接着盯到 `at_most`，要一直盯着的先用它。同一个异常没恢复不重复唤醒；满足 `worse`（更差的条件）或过了 `again_after`（默认 1h）还没恢复才再唤醒；连续 `times` 次不满足算恢复，唤醒一次，写明起止时间和期间最差的输出。
   - 接着盯的要改条件或间隔，用同一个脚本和参数再设一次，只写要改的：原来那个从下一次检查起用新条件，记录留着，以前的输出不重新判。脚本或参数不同就是新的一个。
   - 设的时候先跑一次：没查成就不设并说明原因；条件已经满足也不设，直接给你输出（写了 `keep_watching` 的照样设上）。不填 `script` 只列出现有脚本。

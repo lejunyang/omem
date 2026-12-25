@@ -73,6 +73,8 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
       "credential_kinds", "credential_holds", "credential_onboarding", "credential_access", "credential_run_grants",
       // Local provider keys and reservations: never replay external calls on a pulled device.
       "web_usage", "web_research_tasks", "model_sends", "injection_renders", "injection_uses",
+      // What the scripts watched on this device printed (loops/supervise/script-checks.ts), to try a condition on.
+      "script_checks",
       // Previews run on this device: what an id was started from and its key links (agents/preview-access.ts).
       "preview_records", "preview_keys",
       // What omem learned from failed commands (agents/command-learning.ts): this device's plugins, logins and repositories.

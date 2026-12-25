@@ -90,6 +90,8 @@ const TRACES: Trace[] = [
   { table: "item_milestones", key: ["id"], text: ["name"], user: "(select i.user_id from items i where i.id = t.item_id)", at: "created_at" },
   // What went (or waits to go) into a group (items/tracking/push/): a nudge may tell a blocker noted from a chat.
   { table: "team_posts", key: ["id"], text: ["items", "why", "text", "snapshot"], at: "created_at" },
+  // What a watched script printed (loops/supervise/script-checks.ts), as in the run that watched it.
+  { table: "script_checks", key: ["id"], text: ["output"], user: "t.user_id", run: "run_id", at: "at" },
 ];
 
 /** Where a sweep has got to. `step`: 0 the runs, then TRACES in order, then the transcripts, the search records put aside, the frozen worlds, the files. */
