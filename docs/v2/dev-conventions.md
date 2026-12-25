@@ -39,6 +39,7 @@
 ## 5. 验证与交付
 
 - 新代码不要再加直接开数据库连接的地方；SQL 一律经 `src/core/db.ts` 的入口函数，不直接 `prepare` / `exec`。新的 SQL 尽量用标准写法；SQLite 特有写法的数量由 `test/kernel/db/dialect/sql-inventory.test.ts` 管着，原因见 `docs/v2/kernel/db/external-services.md`。
+- 先读后写的代码放进 `withinTx`（里面再开 `tx` 也行，里层失败只撤里层）。现在主线程上不会有别人插进来，查询改成异步以后会，见[改造方案](kernel/db/async-db.md)。没标的数量由 `test/structure/atomic-units.test.ts` 管着只减不增，明细用 `node scripts/atomic-units.ts --json <文件>` 看；确实互不相干的（只记最近一次用过的时间）在函数注释里写 `@apart 原因`。
 - 改了大表查询或索引时，按需运行 `pnpm run check:sql-plans`。专项用例放在 `test/sql-plans/*.plan.ts`，由 `vitest.sql-plans.config.ts` 单独收集。`pnpm test`、`pnpm run check` 和日常 CI 都跳过这些用例。
   - 只查静态 SQL 用 `node scripts/sql-plan-guard.ts`。脚本在 SQLite 内存库里运行 `EXPLAIN QUERY PLAN`。新增全表或整索引扫描、附件只按来源查、生成计划失败时会报出位置和 SQL。
   - 先看索引实际用了哪几列。例如，按材料取附件要用到 `target`，只用 `origin` 也会显示 `SEARCH`。确实要遍历全库时，说明为什么、怎样避免阻塞主线程，再用 `node scripts/sql-plan-guard.ts --update-baseline` 更新基线，逐条检查差异并在提交里写明原因。

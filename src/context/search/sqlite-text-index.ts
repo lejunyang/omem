@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all, iterate, one, run, stmt, exec } from "../../core/db.ts";
+import { all, iterate, one, run, stmt, exec, withinTx } from "../../core/db.ts";
 import { levelSql } from "../sources/intake/attention.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, TextIndexBackend } from "./text-index.ts";
 import { textScope } from "./text-scope.ts";
@@ -35,34 +35,38 @@ export class SQLiteTextIndex implements TextIndexBackend {
   put(kind: TextKind, records: TextRecord[]) {
     if (!records.length) return;
     const d = definitions[kind];
-    const insert = stmt(this.db, `insert into ${d.table}(rowid,${d.columns}) values(?,?,?)`);
-    const remove = stmt(this.db, `delete from ${d.table} where rowid = ?`);
-    // Chunks use their actual integer primary key; replacement is bounded by the supplied batch.
-    if (kind === "chunk") {
-      for (const record of records) {
-        remove.run(Number(record.id));
-        insert.run(Number(record.id), record.titleTerms.join(" "), record.bodyTerms.join(" "));
+    withinTx(this.db, () => {
+      const insert = stmt(this.db, `insert into ${d.table}(rowid,${d.columns}) values(?,?,?)`);
+      const remove = stmt(this.db, `delete from ${d.table} where rowid = ?`);
+      // Chunks use their actual integer primary key; replacement is bounded by the supplied batch.
+      if (kind === "chunk") {
+        for (const record of records) {
+          remove.run(Number(record.id));
+          insert.run(Number(record.id), record.titleTerms.join(" "), record.bodyTerms.join(" "));
+        }
+        return;
       }
-      return;
-    }
-    for (const record of records) {
-      const existing = this.mappedRowid(kind, record.id);
-      if (existing !== undefined) remove.run(existing);
-      const rowid = existing ?? Number(run(this.db, `insert into ${d.map}(${d.key}) values(?)`, record.id).lastInsertRowid);
-      insert.run(rowid, record.titleTerms.join(" "), record.bodyTerms.join(" "));
-    }
+      for (const record of records) {
+        const existing = this.mappedRowid(kind, record.id);
+        if (existing !== undefined) remove.run(existing);
+        const rowid = existing ?? Number(run(this.db, `insert into ${d.map}(${d.key}) values(?)`, record.id).lastInsertRowid);
+        insert.run(rowid, record.titleTerms.join(" "), record.bodyTerms.join(" "));
+      }
+    });
   }
   remove(kind: TextKind, ids: string[]) {
     if (!ids.length) return;
     const d = definitions[kind];
-    const remove = stmt(this.db, `delete from ${d.table} where rowid = ?`);
-    for (const id of ids) {
-      const rowid = kind === "chunk" ? Number(id) : this.mappedRowid(kind, id);
-      if (rowid !== undefined) {
-        remove.run(rowid);
-        if (d.map) run(this.db, `delete from ${d.map} where rowid = ?`, rowid);
+    withinTx(this.db, () => {
+      const remove = stmt(this.db, `delete from ${d.table} where rowid = ?`);
+      for (const id of ids) {
+        const rowid = kind === "chunk" ? Number(id) : this.mappedRowid(kind, id);
+        if (rowid !== undefined) {
+          remove.run(rowid);
+          if (d.map) run(this.db, `delete from ${d.map} where rowid = ?`, rowid);
+        }
       }
-    }
+    });
   }
   /** A single bounded read, with mappings kept inside SQLite. */
   owners(kind: TextKind, after: string, limit: number, mapped: boolean): TextOwner[] {

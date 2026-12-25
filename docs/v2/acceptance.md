@@ -6018,11 +6018,11 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 编号 | 做什么 | 应当看到 | 怎么验 |
 | --- | --- | --- | --- |
 | ds-01 | 回扫一件被纠正过的排查，提名 case；同一件同一类再提一次；提名别的件 | `distill_nominations` 多一条待写，没有新页面或记忆；再提只替换不新增；别的件被拒 | `test/context/wiki/distill.test.ts` |
-| ds-02 | 同一空间有 3 条 case 提名，等巡检 | 排出一个 `distill` 运行，角色是 wiki-planner；它定两条写进一页、一条否掉并交计划后，生成一个 wiki-write 运行；页面发布后（核对结束时还有意见的留给本人看），两条提名才记已写并指向那页。材料不足时记 `insufficient` 和所缺依据，材料更新后重新待写 | `test/context/wiki/distill.test.ts`、`test/context/wiki/wiki-verify.test.ts` |
+| ds-02 | 同一空间有 3 条 case 提名，等巡检 | 排出一个 `distill` 运行，角色是 wiki-planner；它定两条写进一页、一条否掉并交计划后，生成一个 wiki-write 运行；页面发布后（核对结束时还有意见的也算），两条提名才记已写并指向那页。材料不足时记 `insufficient` 和所缺依据，材料更新后重新待写 | `test/context/wiki/distill.test.ts`、`test/context/wiki/wiki-verify.test.ts` |
 | ds-02a | 收录、主助手和 Wiki 写作者分别尝试新建知识页，另在网页手工建页 | 收录可改已有页，新知识页由写作角色创建，其他角色提名，回执带查看位置。空知识页、流水账和免责话被退回，新知识页还查出处和同空间知识页重复。拒绝按角色和模型计数。短定义、表格和手工建页通过 | `test/context/wiki/page-admission.test.ts`、`test/context/wiki/page-shape.test.ts` |
 | ds-02b | 首次整理近况和人物卡，规划首页和目录，写入案例页和插件登记的页面 | 这些页面按原有规则直接写入，跳过知识页形态检查和查重。带日期的工作近况可以保存。规划角色直接写首页，计划只列概览时启动一次写作。插件检查照常生效 | `test/context/wiki/page-admission.test.ts`、`test/context/wiki/page-shape.test.ts`、`test/context/wiki/wiki-generation.test.ts`、`test/context/work/work-state.test.ts`、`test/kernel/modules/providers/plugin-formats.test.ts` |
-| ds-02c | 给知识点和案例分别留 5、1、0 次相近查询，推进时钟，再补写重点文档 | 批次和规划任务按 5、1、0 排。等满 30 天且无人问的提名记为否了，数据页按过期时间列明细。0 分文档跳过，满 30 天后仅更新过的文档重排 | `test/context/wiki/distill.test.ts`、`test/context/wiki/wiki-coverage.test.ts` |
-| ds-03 | 个人空间的件提名到业务空间 | 状态直接是“要主人看”；本人在接口上改回待写后才进批 | `test/context/wiki/distill.test.ts` |
+| ds-02c | 给知识点和案例分别留 5、1、0 次相近查询，推进时钟，再补写重点文档 | 批次和规划任务按 5、1、0 排，没人问的等多久都还在队里。0 分文档跳过，满 30 天后仅更新过的文档重排 | `test/context/wiki/distill.test.ts`、`test/context/wiki/wiki-coverage.test.ts` |
+| ds-03 | 个人空间的件提名到业务空间 | 改写在材料原来的个人空间，照常待写，草稿里写明原来要改哪一份；原空间那份不动 | `test/context/wiki/distill.test.ts` |
 | ds-04 | 在有查数记录的空间和没有的空间各开一次对话 | 前者的说明里有“查数前看口径”，后者没有 | `test/context/wiki/distill.test.ts` |
 | ds-05 | `write_file` 用不同大小写或带库名前缀新建同一对象的条目；对条目或目录用 append | 都被拒，前者给出已有条目的路径 | `test/context/wiki/distill.test.ts` |
 | ds-06 | 写 `数据/查数/<日期> x.md` | `search` 搜不到，`read_source` 按 id 或路径读得到；被页面引用后到期不删；本人给它定了关注级别后再写入，级别不变 | `test/context/wiki/distill.test.ts` |
@@ -6095,6 +6095,10 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-24 | 在大库上用 `omem peer call <设备> sql` 跑一条整表统计，同时在网页上翻页；再跑一条一分钟以上的 | 网页照常回应，前一条正常返回（最多 500 行）；后一条到 60 秒停掉，回 504 并提示先看查询计划。写语句一律拒绝 | `test/context/search/off-main.test.ts`；大库部分手动 |
 | hl-25 | 每晚整理工作近况、打开数据页的“知识用上了没有”、起一个会带经验的任务，看服务日志里的“事件循环卡了” | 不再出现闲置记忆、按人统计来往、交办收尾和挑群同步这几条 SQL。后台进程没答上来时任务照常开始，数据页那一块写明没数出来 | `test/context/search/off-main.test.ts`；日志部分手动 |
 | hl-26 | 材料很多的库里，有飞书身份的成员连着打开几篇放在本人空间的飞书文档（公开的、飞书说他能看的、没权限的），再搜一次它们的内容 | 能看的打得开、搜得到，没权限的回没有权限；服务日志的“事件循环卡了”里不出现 `lark_doc_public`、`source_access` 的查询。清单没来得及算完时，搜索结果开头写明这次不含这些文档 | `test/kernel/identity/connections/reader-docs.test.ts`；日志看线上那段 |
+| hl-27 | 看服务日志里的“事件循环卡了”，再看 `omem diag` 的 `eventLoop.parts` | 每行写明查询合计多少毫秒、多少条、哪一条重复最多，git、垃圾回收各多少，主线程实际运行多久；没有单条慢步骤的归到“一条接一条的短查询”“垃圾回收”或“主线程在等” | `test/kernel/base/stall-parts.test.ts` |
+| hl-28 | 服务忙的时候跑 `omem peer call <设备> sample-main-thread '{"seconds":30}'`；采样没结束时再来一次 | 返回按函数排的用时、谁起的头、每次停顿在跑什么，没有参数和内容；第二次回 409。开始那一下主线程停不到一秒 | `test/kernel/base/cpu-sampling.test.ts`，真机手动 |
+| hl-29 | 材料页的目录开着，十几分钟没有新材料；直接改库里一份材料；连着抓一个知识库的几十个节点 | 第一种接着用原来的树（`catalog.checked` 增加）；第二种最晚十分钟重建；第三种 `catalog.wikiReads` 不跟着涨 | `test/context/sources/catalog-incremental.test.ts` |
+| hl-30 | 编码交办很多时打开运行页的“编码”，同时在别处翻页 | 列表照常出来，别处不停顿 | `test/loops/coding/code-works.test.ts`，真机手动 |
 
 ## 整段会话评测、命令录像补全、查法提名、复盘对话（2026-12-04）
 

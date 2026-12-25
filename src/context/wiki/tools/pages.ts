@@ -161,12 +161,12 @@ export function registerWikiLeadTools() {
   def({
     name: "settle_nominations",
     description:
-      "给这批沉淀提名下结论。要写页面一律用 decision=page，填页面路径，再用 submit_plan 交计划。页面发布后由宿主记为写成。其他结论有 written（新写成的非页面内容）、merged（并进已有的或已有内容已覆盖）、rejected（不写）、owner（留给本人）。written / merged 的 result 写本空间的 page:<路径>、mem:<id> 或 src:<id>；查法批次填一个 skill:<技能名>。rejected / owner 的 note 写原因。",
+      "给这批沉淀提名下结论。要写页面一律用 decision=page，填页面路径，再用 submit_plan 交计划。页面发布后由宿主记为写成。其他结论有 written（新写成的非页面内容）、merged（并进已有的或已有内容已覆盖）、rejected（不写，note 写原因）、later（页面批次写满了页数时，值得写的交回下一批，page 写建议的路径）。written / merged 的 result 写本空间的 page:<路径>、mem:<id> 或 src:<id>；查法批次填一个 skill:<技能名>。两边说法定不下来的照样写，写明待确认，不留给人定。",
     write: true,
     schema: z.object({
       items: z.array(z.object({
         id: z.string().max(40),
-        decision: z.enum(["page", "written", "merged", "rejected", "owner"]),
+        decision: z.enum(["page", "written", "merged", "rejected", "later"]),
         page: z.string().max(200).optional(),
         result: z.array(z.string().max(200)).max(6).optional(),
         note: z.string().trim().max(300).default(""),

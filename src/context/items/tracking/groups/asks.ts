@@ -1,5 +1,5 @@
 import type { App } from "../../../../core/app.ts";
-import { one, setKv } from "../../../../core/db.ts";
+import { one, setKv, withinTx } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { nameForOthers } from "../../../../core/users.ts";
 import { HttpError, webLink } from "../../../../core/util.ts";
@@ -76,10 +76,12 @@ registerAskHandler(EXTERNAL_ASK, async (app, ask, ctx) => {
 
 /** 进群后说的一句，和别的推送一样先给人看，点了才发（../push/confirm.ts）。 */
 export function draftHello(app: App, g: Found, by: string | null) {
-  addPost(app, {
-    spaceId: g.space, kind: "hello", chatId: g.id, chatName: g.name, day: todayIn(app, new Date()), why: "机器人刚进群，说明是为哪件需求来的",
-    text: `我是为${titlesOf(g)}来的${by ? `，${nameForOthers(app, by)}让我来的` : ""}；不需要的话把我移出去就行，我不会再自己进来。`,
-    items: g.items.map(i => ({ itemId: i.id, text: "", key: "hello" })),
+  withinTx(app.db, () => {
+    addPost(app, {
+      spaceId: g.space, kind: "hello", chatId: g.id, chatName: g.name, day: todayIn(app, new Date()), why: "机器人刚进群，说明是为哪件需求来的",
+      text: `我是为${titlesOf(g)}来的${by ? `，${nameForOthers(app, by)}让我来的` : ""}；不需要的话把我移出去就行，我不会再自己进来。`,
+      items: g.items.map(i => ({ itemId: i.id, text: "", key: "hello" })),
+    });
   });
 }
 

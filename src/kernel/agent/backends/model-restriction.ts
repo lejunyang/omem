@@ -1,6 +1,6 @@
 import type { App } from "../../../core/app.ts";
 import { builtinProfiles, type AgentProfile } from "../../../core/config.ts";
-import { one, run } from "../../../core/db.ts";
+import { one, run, withinTx } from "../../../core/db.ts";
 import { localStamp } from "../../../core/util.ts";
 import { notify, recurringOf } from "../../asks/notify.ts";
 import { aiLine } from "../ai/model-names.ts";
@@ -50,12 +50,12 @@ export class ModelRestrictedError extends Error {
 
 export function noteModelRestriction(app: App | undefined, p: AgentProfile, canRetry: boolean, at = Date.now()) {
   let until = traeRestrictionEnd(at);
-  if (app?.db && p.model) {
+  if (app?.db && p.model) withinTx(app.db, () => {
     const st = Object.fromEntries(Object.entries(state(app)).filter(([, end]) => Date.parse(end) > at));
     const key = scopeOf(p);
     if (st[key]) until = st[key];
     else run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", KEY, JSON.stringify({ ...st, [key]: until }));
-  }
+  });
   return new ModelRestrictedError(p, until, canRetry);
 }
 

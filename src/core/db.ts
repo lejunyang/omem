@@ -36,10 +36,11 @@ import { v326 } from "../kernel/db/migrations/0322-0346/0326.ts";
 import { v327 } from "../kernel/db/migrations/0322-0346/0327.ts";
 import { v328 } from "../kernel/db/migrations/0322-0346/0328.ts";
 import { v329 } from "../kernel/db/migrations/0322-0346/0329.ts";
+import { v330 } from "../kernel/db/migrations/0322-0346/0330.ts";
 
 export const BASELINE_VERSION = 296;
 /** Append core migrations in order. The first entry upgrades the baseline to version 297. */
-export const migrations: readonly string[] = [...v297, ...v298, ...v299, ...v300, ...v301, ...v302, ...v303, ...v304, ...v305, ...v306, ...v307, ...v308, ...v309, ...v310, ...v311, ...v312, ...v313, ...v314, ...v315, ...v316, ...v317, ...v318, ...v319, ...v320, ...v321, ...v322, ...v323, ...v324, ...v325, ...v326, ...v327, ...v328, ...v329];
+export const migrations: readonly string[] = [...v297, ...v298, ...v299, ...v300, ...v301, ...v302, ...v303, ...v304, ...v305, ...v306, ...v307, ...v308, ...v309, ...v310, ...v311, ...v312, ...v313, ...v314, ...v315, ...v316, ...v317, ...v318, ...v319, ...v320, ...v321, ...v322, ...v323, ...v324, ...v325, ...v326, ...v327, ...v328, ...v329, ...v330];
 export const SCHEMA_VERSION = BASELINE_VERSION + migrations.length;
 
 export function sqliteUpgradeMessage(version: number): string {
@@ -198,7 +199,12 @@ export function withinTx<T>(db: Db, fn: () => T): T {
   return inTx(db) ? fn() : tx(db, fn);
 }
 
+/**
+ * All of `fn`'s writes, or none. Inside another transaction it is a part of that one: thrown out of `fn`, only its
+ * own writes are taken back, and whoever catches the error goes on with the rest (`withinTx` leaves them in).
+ */
 export function tx<T>(db: Db, fn: () => T, options: { mode?: "deferred" | "immediate" } = {}): T {
+  if (inTx(db)) return txPart(db, fn);
   const driver = executionDrivers.get(db);
   // The facade times its own BEGIN (with the writer lock) and COMMIT (kernel/db/sql-driver/index.ts `timing`).
   if (driver) return driver.tx(fn, options);
@@ -215,6 +221,21 @@ export function tx<T>(db: Db, fn: () => T, options: { mode?: "deferred" | "immed
     return result;
   } catch (error) {
     exec(db, "rollback");
+    throw error;
+  }
+}
+
+let parts = 0;
+function txPart<T>(db: Db, fn: () => T): T {
+  const part = `part_${++parts}`;
+  exec(db, `savepoint ${part}`);
+  try {
+    const result = fn();
+    exec(db, `release savepoint ${part}`);
+    return result;
+  } catch (error) {
+    // A full disk ends the whole transaction by itself: there is nothing left to go back to.
+    if (inTx(db)) { exec(db, `rollback to savepoint ${part}`); exec(db, `release savepoint ${part}`); }
     throw error;
   }
 }

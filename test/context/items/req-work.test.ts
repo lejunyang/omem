@@ -205,7 +205,7 @@ describe("a delegation in another repository than the item's code", () => {
     addLocalMaterials(app, item.id, [{ kind: "req", ref: tree.keys.page }], OWNER, "user");
     const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
     const { workItem, materialsBrief, itemsOfRun } = await import("../../../src/context/items/work/materials.ts");
-    const { listCodeWorks } = await import("../../../src/loops/coding/tasks/code-works.ts");
+    const { readCodeWorks } = await import("../../../src/loops/coding/tasks/code-works.ts");
 
     // No code of its own yet: any repository is the item's.
     expect(workItem(app, item.id, ["mock-tool"])).toEqual({ itemId: item.id });
@@ -224,7 +224,7 @@ describe("a delegation in another repository than the item's code", () => {
     expect(input.contextItemId).toBe(item.id);
     expect(itemsOfRun(app, sideId)).toEqual([]);
     expect(itemsOfRun(app, ownId).map((i) => i.id)).toEqual([item.id]);
-    const works = new Map(listCodeWorks(app, {}).map((w) => [w.rootId, w]));
+    const works = new Map((await readCodeWorks(app)).map((w) => [w.rootId, w]));
     expect(works.get(sideId)).toMatchObject({ item: null, background: { id: item.id, title: "订单详情改造" }, reqs: [] });
     expect(works.get(ownId)).toMatchObject({ item: { id: item.id }, background: null });
     expect(reqWork(app, tree.keys.page, OWNER).map((w) => w.rootId)).toEqual([ownId]);

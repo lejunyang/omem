@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { capturePolicy, type CapturePolicy } from "../../../core/config.ts";
-import { all, one, run, tx } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx } from "../../../core/db.ts";
 import { HttpError, json, newId, now } from "../../../core/util.ts";
 import { conditionHolds } from "../../base/conditions.ts";
 import { audit } from "../permissions.ts";
@@ -317,11 +317,13 @@ type NotKept = { channel: string; kind: TargetKind | "event" | "meeting"; target
 /** Which chat, document or message was not kept, and why: never what it said. A chat left out at every poll has one line, written again once a day. */
 export function noteNotKept(app: App, userId: string, what: NotKept, why: Origin) {
   const key = [userId, what.channel, what.kind, what.target, what.messageId ?? ""], rule = why.by === "rule" ? why.rule : null;
-  const last = one<{ by: string; rule: string | null; at: string }>(app.db, `select decided_by "by", rule_id "rule", at from material_decisions
+  withinTx(app.db, () => {
+    const last = one<{ by: string; rule: string | null; at: string }>(app.db, `select decided_by "by", rule_id "rule", at from material_decisions
     where user_id = ? and channel = ? and target_kind = ? and target = ? and message_id = ?`, ...key);
-  if (last && last.by === why.by && last.rule === rule && Date.now() - Date.parse(last.at) < 86400_000) return;
-  if (last) run(app.db, "update material_decisions set result = 'skip', detail = '[]', name = ?, decided_by = ?, rule_id = ?, at = ? where user_id = ? and channel = ? and target_kind = ? and target = ? and message_id = ?", what.name ?? "", why.by, rule, now(), ...key);
-  else run(app.db, "insert into material_decisions(name, result, decided_by, rule_id, at, user_id, channel, target_kind, target, message_id) values(?,'skip',?,?,?,?,?,?,?,?)", what.name ?? "", why.by, rule, now(), ...key);
+    if (last && last.by === why.by && last.rule === rule && Date.now() - Date.parse(last.at) < 86400_000) return;
+    if (last) run(app.db, "update material_decisions set result = 'skip', detail = '[]', name = ?, decided_by = ?, rule_id = ?, at = ? where user_id = ? and channel = ? and target_kind = ? and target = ? and message_id = ?", what.name ?? "", why.by, rule, now(), ...key);
+    else run(app.db, "insert into material_decisions(name, result, decided_by, rule_id, at, user_id, channel, target_kind, target, message_id) values(?,'skip',?,?,?,?,?,?,?,?)", what.name ?? "", why.by, rule, now(), ...key);
+  });
 }
 
 /** `sure`: a model judged it, how sure it was; `waits`: it could not tell, or did not answer. */

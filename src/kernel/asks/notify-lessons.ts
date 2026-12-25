@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { one, run } from "../../core/db.ts";
+import { one, run, withinTx } from "../../core/db.ts";
 import { isOwner } from "../identity/permissions.ts";
 
 /**
@@ -43,26 +43,30 @@ function saveRules(app: App, userId: string, rules: IgnoreRule[]) {
 
 /** Persist a rule the model summarized from an ignore action; duplicates (same rule) are skipped. */
 export function addIgnoreRule(app: App, userId: string, rule: string, example: string): IgnoreRule {
-  const rules = listIgnoreRules(app, userId);
-  const trimmed = rule.trim().slice(0, 300);
-  const existing = rules.find((r) => r.rule === trimmed);
-  if (existing) return existing;
-  const saved: IgnoreRule = { id: `ir_${Date.now().toString(36)}`, rule: trimmed, example, createdAt: new Date().toISOString(), hits: 0 };
-  rules.unshift(saved);
-  saveRules(app, userId, rules);
-  return saved;
+  return withinTx(app.db, () => {
+    const rules = listIgnoreRules(app, userId);
+    const trimmed = rule.trim().slice(0, 300);
+    const existing = rules.find((r) => r.rule === trimmed);
+    if (existing) return existing;
+    const saved: IgnoreRule = { id: `ir_${Date.now().toString(36)}`, rule: trimmed, example, createdAt: new Date().toISOString(), hits: 0 };
+    rules.unshift(saved);
+    saveRules(app, userId, rules);
+    return saved;
+  });
 }
 
 export function recordIgnoreHit(app: App, userId: string, id: string) {
-  const rules = listIgnoreRules(app, userId);
-  const r = rules.find((x) => x.id === id);
-  if (!r) return;
-  r.hits++;
-  saveRules(app, userId, rules);
+  withinTx(app.db, () => {
+    const rules = listIgnoreRules(app, userId);
+    const r = rules.find((x) => x.id === id);
+    if (!r) return;
+    r.hits++;
+    saveRules(app, userId, rules);
+  });
 }
 
 export function deleteIgnoreRule(app: App, userId: string, id: string) {
-  saveRules(app, userId, listIgnoreRules(app, userId).filter((r) => r.id !== id));
+  withinTx(app.db, () => saveRules(app, userId, listIgnoreRules(app, userId).filter((r) => r.id !== id)));
 }
 
 /** 本人标过“这条该提醒我”的消息（loops/intake/quiet-marks.ts）：反过来的例子，免得“不用提醒”越记越宽。 */

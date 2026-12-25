@@ -1,6 +1,6 @@
 import { uptime } from "node:os";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, setKv } from "../../../core/db.ts";
+import { all, one, run, setKv, withinTx } from "../../../core/db.ts";
 import { json, localStamp } from "../../../core/util.ts";
 import { notifyHostRecurring } from "../../asks/notify.ts";
 import { canReadRun } from "../../identity/permissions.ts";
@@ -32,8 +32,10 @@ const save = (app: App, s: Session) => setKv(app.db, KEY, JSON.stringify(s));
 
 /** First thing when asked to stop: what is cut off after this was meant to end. */
 export function noteServiceStopping(app: App) {
-  const s = session(app);
-  if (s) save(app, { ...s, stoppingAt: new Date().toISOString() });
+  withinTx(app.db, () => {
+    const s = session(app);
+    if (s) save(app, { ...s, stoppingAt: new Date().toISOString() });
+  });
 }
 
 const crashSince = (app: App, since: string) => one<{ message: string; at: string }>(app.db,

@@ -1,7 +1,7 @@
 import { heldMessage } from "../../kernel/base/message-origins.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { OWNER } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
@@ -72,12 +72,14 @@ export function situationMarks(app: App, userId: string, contextId: string, from
 }
 export function noteSituationHuman(app: App, i: SituationInstance, person: { id: string; name: string }, at: number, owner = false) {
   if (at <= Date.parse(i.startedAt)) return;
-  const helped = one<{ id: string; started_at: string; scene: string }>(app.db, "select id,started_at,scene from situation_escalations where instance_id=? and status='succeeded' and exists(select 1 from json_each(responders) where json_extract(value,'$.id')=? or ? in (select value from json_each(json_extract(value,'$.ids')))) order by started_at desc limit 1", i.id, person.id, person.id);
-  if (helped && !one(app.db, "select 1 from situation_marks where instance_id=? and kind='escalation' and json_extract(data,'$.escalationId')=? and json_extract(data,'$.status')='responded' limit 1", i.id, helped.id)) {
-    const scene = JSON.parse(helped.scene);
-    recordSituationMark(app, i, "escalation", { escalationId: helped.id, scene: scene.scene, reason: scene.reason, role: scene.role, status: "responded", person, elapsedMs: at - Date.parse(helped.started_at) }, null, at);
-  }
-  if (owner || helped) recordSituationMark(app, i, "first-response", { person, elapsedMs: at - Date.parse(i.startedAt) }, null, at);
+  withinTx(app.db, () => {
+    const helped = one<{ id: string; started_at: string; scene: string }>(app.db, "select id,started_at,scene from situation_escalations where instance_id=? and status='succeeded' and exists(select 1 from json_each(responders) where json_extract(value,'$.id')=? or ? in (select value from json_each(json_extract(value,'$.ids')))) order by started_at desc limit 1", i.id, person.id, person.id);
+    if (helped && !one(app.db, "select 1 from situation_marks where instance_id=? and kind='escalation' and json_extract(data,'$.escalationId')=? and json_extract(data,'$.status')='responded' limit 1", i.id, helped.id)) {
+      const scene = JSON.parse(helped.scene);
+      recordSituationMark(app, i, "escalation", { escalationId: helped.id, scene: scene.scene, reason: scene.reason, role: scene.role, status: "responded", person, elapsedMs: at - Date.parse(helped.started_at) }, null, at);
+    }
+    if (owner || helped) recordSituationMark(app, i, "first-response", { person, elapsedMs: at - Date.parse(i.startedAt) }, null, at);
+  });
 }
 
 export const readSituationReviewArgs = z.object({ kind: z.enum(["shadow", "human"]), after: z.number().int().nonnegative().optional(), message: z.string().optional(), limit: z.number().int().min(1).max(50).default(20) });

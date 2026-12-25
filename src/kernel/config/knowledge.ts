@@ -26,9 +26,9 @@ export const distillLimitsSchema = z.object({
     batch: z.number().int().min(1).max(50).default(10),
     /** 口径类一批最多几条。 */
     dataBatch: z.number().int().min(1).max(100).default(25),
-    /** 一批最多写几个页面，多出来的留给下一批。 */
-    pagesPerBatch: z.number().int().min(1).max(12).default(4),
-  }).default(() => ({ runsPerDay: 8, batch: 10, dataBatch: 25, pagesPerBatch: 4 })),
+    /** 一批最多写几个页面，多出来的下一批先写。默认和一批几条提名一样多，不会写不下。 */
+    pagesPerBatch: z.number().int().min(1).max(50).default(10),
+  }).default(() => ({ runsPerDay: 8, batch: 10, dataBatch: 25, pagesPerBatch: 10 })),
   /** 按核查角色的运行类型：distill-scout 核查口径线索，file-scout 核查以前写的工作文件。 */
   scouts: z.object({ "distill-scout": scoutLimits(20), "file-scout": scoutLimits(8) })
     .default(() => ({ "distill-scout": { batch: 20, perDay: 60, parallel: 3 }, "file-scout": { batch: 8, perDay: 60, parallel: 3 } })),

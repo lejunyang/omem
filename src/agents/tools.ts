@@ -31,7 +31,7 @@ import { memberToolAccess, toolCapability } from "../kernel/identity/tools.ts";
 import { mark } from "../kernel/base/diagnostics/loop-monitor.ts";
 import { actingFor, actingMember } from "../loops/rules/acting.ts";
 import { recordShadow } from "../context/memory/tools/validation.ts";
-import { one } from "../core/db.ts";
+import { one, withinTx } from "../core/db.ts";
 import { ownerAskedThisTurn } from "../kernel/tools/turn.ts";
 import { homeOf, moveHome } from "../kernel/agent/host/home.ts";
 import { preSendCheck, afterToolCall, ownerNews } from "../loops/chat/awareness.ts";
@@ -359,20 +359,22 @@ async function followFrom(ctx: ToolContext, runId: string | undefined): Promise<
 function followWork(ctx: ToolContext, args: Record<string, unknown>): string {
   const ids = [args.run_id, args.work_id].filter((x): x is string => typeof x === "string" && x.startsWith("r"));
   if (!ids.length || !ctx.runId || !ownerAskedThisTurn(ctx)) return "";
-  const me = one<{ input: string }>(ctx.app.db, "select input from runs where id = ?", ctx.runId);
-  const conversationId = me ? (JSON.parse(me.input) as { conversationId?: string }).conversationId : undefined;
-  if (!conversationId) return "";
-  const mine = (id: string) => one<{ user_id: string | null }>(ctx.app.db, "select user_id from conversations where id = ?", id)?.user_id === ctx.userId;
-  if (!mine(conversationId)) return "";
-  const anchor = one<{ id: string | null }>(ctx.app.db, "select json_extract(meta, '$.externalId') id from messages where run_id = ? and role = 'user' and json_extract(meta, '$.externalId') is not null order by created_at desc limit 1", ctx.runId)?.id ?? null;
-  let moved = false;
-  for (const id of ids) {
-    if (!one(ctx.app.db, "select 1 from runs where id = ?", id)) continue;
-    const from = homeOf(ctx.app, id)?.conversationId;
-    if (!from || from === conversationId || !mine(from)) continue;
-    if (moveHome(ctx.app, id, conversationId, anchor)) moved = true;
-  }
-  return moved ? "\n这件事之后的结果、唤醒和汇报都发在这个会话。" : "";
+  return withinTx(ctx.app.db, () => {
+    const me = one<{ input: string }>(ctx.app.db, "select input from runs where id = ?", ctx.runId);
+    const conversationId = me ? (JSON.parse(me.input) as { conversationId?: string }).conversationId : undefined;
+    if (!conversationId) return "";
+    const mine = (id: string) => one<{ user_id: string | null }>(ctx.app.db, "select user_id from conversations where id = ?", id)?.user_id === ctx.userId;
+    if (!mine(conversationId)) return "";
+    const anchor = one<{ id: string | null }>(ctx.app.db, "select json_extract(meta, '$.externalId') id from messages where run_id = ? and role = 'user' and json_extract(meta, '$.externalId') is not null order by created_at desc limit 1", ctx.runId)?.id ?? null;
+    let moved = false;
+    for (const id of ids) {
+      if (!one(ctx.app.db, "select 1 from runs where id = ?", id)) continue;
+      const from = homeOf(ctx.app, id)?.conversationId;
+      if (!from || from === conversationId || !mine(from)) continue;
+      if (moveHome(ctx.app, id, conversationId, anchor)) moved = true;
+    }
+    return moved ? "\n这件事之后的结果、唤醒和汇报都发在这个会话。" : "";
+  });
 }
 
 async function runTool(ctx: ToolContext, tool: Tool, name: string, data: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"] }> {

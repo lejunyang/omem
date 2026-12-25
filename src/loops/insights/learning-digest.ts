@@ -156,10 +156,6 @@ export function learningDigest(app: App, since: string, until = now()): Learning
 
   const sections = appendDigestParts(app, since, until, builtin, counts);
   if (!sections.length) return null;
-  // What only the owner can settle, whenever it came.
-  const waiting = one<{ n: number }>(app.db, "select count(*) n from distill_nominations where status = 'owner'")?.n ?? 0;
-  if (waiting) sections.push(`**等你看**：${waiting} 条提名会让更多人读到材料，留给你决定，在[数据页](#/insights?tab=omem)。`);
-
   const parts = [counts.changes && `改了 ${counts.changes} 处做法`, counts.written && `写成 ${counts.written} 条`, counts.memories && `新记忆 ${counts.memories} 条`, counts.pages && `Wiki ${counts.pages} 页`].filter(Boolean);
   const title = `omem 学到了什么 · ${localStamp(since, app.config.timezone, { short: true })} 起${parts.length ? `：${parts.join("，")}` : ""}`;
   return { title, body: sections.join("\n\n"), counts };

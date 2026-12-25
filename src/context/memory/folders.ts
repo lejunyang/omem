@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx } from "../../core/db.ts";
+import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { getMemory, memoryHistory } from "./store.ts";
 
@@ -94,9 +94,11 @@ export function folderProblems(app: App, spaceId: string, path: string, descript
 export function ensureFolder(app: App, spaceId: string, path: string, description = "", by: "agent" | "user" = "agent", overwrite = false) {
   if (!path) return;
   const at = now();
-  for (const p of ancestors(path)) run(app.db, "insert or ignore into memory_folders(space_id, path, description, created_by, created_at, updated_at) values(?,?,?,?,?,?)", spaceId, p, "", by, at, at);
-  if (description.trim())
-    run(app.db, `update memory_folders set description = ?, updated_at = ? where space_id = ? and path = ? ${overwrite ? "" : "and description = ''"}`, description.trim(), at, spaceId, path);
+  withinTx(app.db, () => {
+    for (const p of ancestors(path)) run(app.db, "insert or ignore into memory_folders(space_id, path, description, created_by, created_at, updated_at) values(?,?,?,?,?,?)", spaceId, p, "", by, at, at);
+    if (description.trim())
+      run(app.db, `update memory_folders set description = ?, updated_at = ? where space_id = ? and path = ? ${overwrite ? "" : "and description = ''"}`, description.trim(), at, spaceId, path);
+  });
 }
 
 /** Put memories (with their earlier versions, so history views agree) into a folder; "" = not filed. */

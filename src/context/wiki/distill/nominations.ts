@@ -1,7 +1,7 @@
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx } from "../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
-import { accessibleSpaces, OWNER, scopeFor } from "../../../core/users.ts";
+import { accessibleSpaces, OWNER, personalSpaceId, scopeFor } from "../../../core/users.ts";
 import { runUser } from "../../../kernel/identity/run-subjects.ts";
 import { canReadRun } from "../../../kernel/identity/permissions.ts";
 import { spaceJobUser } from "../../../kernel/identity/space-jobs.ts";
@@ -35,7 +35,10 @@ import { moduleEnabled } from "../../../kernel/modules/switch.ts";
  * which page, a new case page, or not at all) and written by `wiki-writer` through the usual checked
  * writing run; experiences become memories, methods go into skills, and data definitions become entries
  * under `数据/口径/`, all by `wiki-writer`. Each nomination ends written, merged into what was there, rejected
- * (with a reason) or left for the owner, and points at what it became.
+ * (with a reason) or short of material, and points at what it became. None waits for the owner: what would
+ * reach more people than its material stays where they can already read it (`keptWithin`), and what two
+ * sources disagree on is written with both sides (口径条目's 待确认, a page's open question) until later
+ * evidence settles it.
  *
  * Where a run that answered had already written a memory or a page, and the task was later corrected,
  * those go back to their usual reviewers with what came of it (`reviewCorrected`): memories to the
@@ -46,8 +49,9 @@ export const NOMINATION_KINDS = ["case", "knowledge", "experience", "data", "met
 export type NominationKind = (typeof NOMINATION_KINDS)[number];
 export const KIND_LABELS: Record<NominationKind, string> = { case: "排查案例", knowledge: "知识点", experience: "经验", data: "数据口径", method: "查法", file: "工作文件" };
 
+/** `owner`: set aside, no batch takes it. Only evaluations park other people's nominations there; the owner may send one back (`decideNomination`). */
 export type NominationStatus = "pending" | "written" | "merged" | "rejected" | "owner" | "insufficient";
-export const STATUS_LABELS: Record<NominationStatus, string> = { pending: "待写", written: "已写", merged: "并进了已有的", rejected: "否了", owner: "要主人看", insufficient: "材料不足" };
+export const STATUS_LABELS: Record<NominationStatus, string> = { pending: "待写", written: "已写", merged: "并进了已有的", rejected: "否了", owner: "搁着", insufficient: "材料不足" };
 type Origin = "sweep" | "backfill" | "item" | "queries" | "ingest" | "review" | "run" | "scout";
 export type Existing = { memories?: string[]; pages?: string[]; files?: string[] };
 
@@ -80,8 +84,8 @@ function taskSpace(app: App, runs: string[]) {
 
 /**
  * Whether writing what came from `origin` into `target` lets more people read it than could read the
- * material: anything from a personal space or a one-to-one chat going elsewhere. Such a nomination waits
- * for the owner instead of being written.
+ * material: anything from a personal space or a one-to-one chat going elsewhere. Such a nomination is
+ * written where they can already read it instead.
  */
 function widens(app: App, origin: string, target: string, chatId: string | null) {
   if (origin === target) return false;
@@ -93,6 +97,16 @@ function widens(app: App, origin: string, target: string, chatId: string | null)
   const from = readers(origin), to = readers(target);
   return [...to].some((u) => !from.has(u));
 }
+
+type Place = { space: string; chat: string | null };
+/** Where to write what must not reach more people than its material does: a space the material is in, else the person's own. */
+function keptWithin(app: App, from: Place[], person: string) {
+  const readable = accessibleSpaces(app, person);
+  return [...new Set(from.map((p) => p.space))].find((space) => (!readable || readable.includes(space)) && from.every((p) => !widens(app, p.space, space, p.chat)))
+    ?? personalSpaceId(person);
+}
+/** The target is left behind with the space it is in: the draft says what it was meant for. */
+const apartFrom = (detail: string, target: string) => [detail, `（原来要改 ${target}。材料只能留在这个空间：在这里单独写，需要时链接过去，不改那一份）`].filter(Boolean).join("\n\n");
 
 /**
  * Who may nominate what: a sweep run, the tasks it handed in; a backfill run, the tasks it was given; a
@@ -206,8 +220,8 @@ export function taskCorrection(app: App, taskId: string, refs: Set<string>, reco
 /**
  * Record a nomination. One per task (or item) and kind while it waits: a second one for the same replaces
  * the first. Its space is where the material is, unless the nominator names another that the person it
- * came from may read; one that would let more people read it than could read the material waits for the
- * owner. What the runs wrote back then is kept with it, to be checked rather than written twice.
+ * came from may read; one that would let more people read it than could read the material is written where
+ * the material is (`keptWithin`), apart from what it was to change. What the runs wrote back then is kept with it, to be checked rather than written twice.
  */
 export function nominate(app: App, input: NominateInput): { id: string; status: NominationStatus; note: string } {
   if (!NOMINATION_KINDS.includes(input.kind)) throw new HttpError(400, `kind 只能是 ${NOMINATION_KINDS.join(" / ")}`);
@@ -257,23 +271,31 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   const readable = accessibleSpaces(app, person);
   if (readable && !readable.includes(space)) { note = `${space} 不是这份材料的人能读的空间，留在原空间`; space = origin; }
   // What it changes is where it is written.
-  const target = input.target?.trim() ? checkTarget(app, input.kind, input.target, space, scope) : null;
+  let target = input.target?.trim() ? checkTarget(app, input.kind, input.target, space, scope) : null;
   if (target?.space && target.space !== space) {
     if (readable && !readable.includes(target.space)) throw new HttpError(403, `${target.ref} 在这份材料的人读不到的空间 ${target.space}`);
     space = target.space;
     note = "";
   }
+  // A method goes into a skill as entry points and signals, never the material itself (src/context/wiki/roles/wiki-writer.md
+  // 查法写进技能), so where the conversation happened does not hold it back.
+  let draft = input.detail?.trim() ?? "";
+  const from: Place[] = [{ space: origin, chat: task?.chat_id ?? null },
+    ...[...locations.values()].flatMap((r) => r.space_id ? [{ space: r.space_id, chat: r.chat_id }] : [])];
+  const wide = input.kind !== "method" && from.some((p) => widens(app, p.space, space, p.chat)) ? space : null;
+  if (wide) {
+    space = keptWithin(app, from, person);
+    note = [note, `写进 ${wide} 会让更多人读到材料中的内容，改写在 ${space}`].filter(Boolean).join("；");
+    if (target) { draft = apartFrom(draft, target.ref); target = null; }
+  }
   // A data object that has an entry is changed there, not started again.
   const object = input.object?.trim() || null;
-  if (input.kind === "data" && !target && (input.origin === "run" || input.origin === "scout") && !object) throw new HttpError(400, "数据口径要写 object（事件、表、指标……的名字）");
+  if (input.kind === "data" && !input.target?.trim() && (input.origin === "run" || input.origin === "scout") && !object) throw new HttpError(400, "数据口径要写 object（事件、表、指标……的名字）");
   if (input.kind === "data" && !target && object && input.origin !== "queries" && input.origin !== "ingest") {
     const had = findDefinition(app, [space], object);
-    if (had) throw new HttpError(409, `「${object}」已有口径条目 src:${had.id}（${had.path}）：读出来对照，target 填 src:${had.id}，detail 写要改哪里、改成什么`);
+    if (had && wide) target = { ref: `src:${had.id}`, space };
+    else if (had) throw new HttpError(409, `「${object}」已有口径条目 src:${had.id}（${had.path}）：读出来对照，target 填 src:${had.id}，detail 写要改哪里、改成什么`);
   }
-  // A method goes into a skill as entry points and signals, never the material itself (src/context/wiki/roles/wiki-writer.md
-  // 查法写进技能), so where the conversation happened does not hold it back for the owner.
-  const owner = input.kind !== "method" && (widens(app, origin, space, task?.chat_id ?? null)
-    || [...locations.values()].some((r) => r.space_id && widens(app, r.space_id, space, r.chat_id)));
   const writer = spaceJobUser(app, space)!;
   const writerScope = scopeFor(app, writer, null);
   const evidence = [
@@ -294,8 +316,7 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   const wrong = input.wrong?.trim() || (corrected && task ? taskCorrection(app, task.id, refs, null) : null);
   const typeName = task?.type_id ? one<{ name: string }>(app.db, "select name from task_types where id = ?", task.type_id)?.name : null;
   const topic = input.topic?.trim() || (input.kind === "data" ? input.object?.trim() : null) || typeName || json<string[]>(task?.topics ?? "[]", [])[0] || "";
-  const status: NominationStatus = owner ? "owner" : "pending";
-  if (owner) note = [note, `写进 ${space} 会让更多人读到材料中的内容，留给主人看`].filter(Boolean).join("；");
+  const status: NominationStatus = "pending";
   const at = now();
   // One waiting nomination per thing changed: a second from another run adds its draft and evidence to it.
   type Same = { id: string; detail: string; refs: string; run_id: string | null; by: string | null };
@@ -311,7 +332,6 @@ export function nominate(app: App, input: NominateInput): { id: string; status: 
   const made = input.runId ? one<{ n: number; data: number }>(app.db, "select count(*) n, coalesce(sum(case when kind = 'data' then 1 else 0 end), 0) data from distill_nominations where run_id = ?", input.runId)! : null;
   if (!same && cap && made && (!reading ? made.n : data ? made.data : made.n - made.data) >= cap)
     throw new HttpError(429, `这次运行已经提名了 ${cap} 条：只提最要紧的`);
-  let draft = input.detail?.trim() ?? "";
   if (same && same.run_id !== (input.runId ?? null)) {
     const previous = json<string[]>(same.refs, []);
     const kept = readableRefs(app, writer, writerScope, previous);
@@ -372,58 +392,80 @@ export async function reviewCorrected(app: App, taskId: string, userId: string) 
   return { memories, pages };
 }
 
-export type Settlement = { id: string; decision: "page" | "written" | "merged" | "rejected" | "owner"; page?: string; result?: string[]; note: string };
+/** A path as a role writes it (`[[空间:路径]]`), bare. */
+const pagePath = (raw?: string) => raw?.trim().replace(/^\[\[|\]\]$/g, "").replace(/^[^:]+:/, "") ?? "";
+/** The page a nomination was settled into (`page:<path>`) or is to go into next (`later:<path>`), from its note. */
+export const namedPage = (note: string) => note.replace(/^(page|later):/, "").split("\n")[0].trim();
+/** Back to the queue, checked but not written: the next batch of its space takes it first, with what this one found. */
+export const putOff = (app: App, id: string, slug: string, note: string) =>
+  run(app.db, "update distill_nominations set batch_run = null, note = ?, updated_at = ? where id = ?", `later:${slug}\n${note}`, now(), id);
+
+export type Settlement = { id: string; decision: "page" | "written" | "merged" | "rejected" | "later"; page?: string; result?: string[]; note: string };
 
 /**
  * A writing role's word on the nominations of its batch (`settle_nominations`): the planner names the page
  * one goes into (`page`), or says it is already covered (`merged`, with the page), not worth it
- * (`rejected`) or for the owner; the writer of experiences, methods and data says what it wrote (`written` /
+ * (`rejected`) or, once the batch has all the pages it may write, for the next one (`later`); the writer of experiences, methods and data says what it wrote (`written` /
  * `merged`, with the memory or entry). What it points at must exist in the batch's space, or be a skill
  * for a method batch.
  */
 export function settleNominations(app: App, runId: string, items: Settlement[]) {
-  const me = one<{ kind: string; input: string; space_id: string | null }>(app.db, "select kind, input, space_id from runs where id = ?", runId);
-  if (me?.kind !== "distill") throw new HttpError(400, "settle_nominations 只在沉淀提名的运行里用");
-  const mine = new Set(json<{ ids?: string[] }>(me.input, {}).ids ?? []);
-  const group = json<{ group?: string }>(me.input, {}).group;
-  const space = me.space_id ?? "";
-  const out: string[] = [];
-  for (const s of items) {
-    const n = one<NominationRow>(app.db, "select * from distill_nominations where id = ?", s.id);
-    if (!n || !mine.has(s.id)) { out.push(`${s.id}：不在这一批里`); continue; }
-    if (n.status !== "pending") { out.push(`${s.id}：已经是「${STATUS_LABELS[n.status]}」`); continue; }
-    const note = s.note.trim();
-    if (group === "page" && s.decision === "written") {
-      out.push(`${s.id}：要写的页面用 page 交路径，页面发布后由宿主记为已写`);
-      continue;
-    }
-    if (s.decision === "page") {
-      if (group !== "page") { out.push(`${s.id}：这一批不写页面，用 written / merged`); continue; }
-      const slug = s.page?.trim().replace(/^\[\[|\]\]$/g, "").replace(/^[^:]+:/, "");
-      if (!slug) { out.push(`${s.id}：page 要写页面路径`); continue; }
-      run(app.db, "update distill_nominations set note = ?, updated_at = ? where id = ?", `page:${slug}\n${note}`, now(), s.id);
-      out.push(`${s.id}：写进 ${slug}${pageExists(app, space, slug) ? "（已有的页）" : "（新页）"}：交 submit_plan 时把这一页列进去`);
-      continue;
-    }
-    if (s.decision === "rejected" || s.decision === "owner") {
-      if (note.length < 2) { out.push(`${s.id}：${s.decision === "rejected" ? "否掉" : "留给主人"}要写一句原因`); continue; }
-      run(app.db, "update distill_nominations set status = ?, note = ?, updated_at = ? where id = ?", s.decision, truncate(note, 300), now(), s.id);
+  return withinTx(app.db, () => {
+    const me = one<{ kind: string; input: string; space_id: string | null }>(app.db, "select kind, input, space_id from runs where id = ?", runId);
+    if (me?.kind !== "distill") throw new HttpError(400, "settle_nominations 只在沉淀提名的运行里用");
+    const mine = new Set(json<{ ids?: string[] }>(me.input, {}).ids ?? []);
+    const group = json<{ group?: string }>(me.input, {}).group;
+    const space = me.space_id ?? "";
+    const out: string[] = [];
+    const most = app.config.wiki.distill.writing.pagesPerBatch;
+    const planned = () => new Set(all<{ note: string }>(app.db, "select note from distill_nominations where id in (select value from json_each(?)) and status = 'pending' and note like 'page:%'", JSON.stringify([...mine])).map((n) => namedPage(n.note)));
+    // Pages first, so that `later` is weighed against all of them whatever the order.
+    for (const s of [...items].sort((a, b) => Number(a.decision === "later") - Number(b.decision === "later"))) {
+      const n = one<NominationRow>(app.db, "select * from distill_nominations where id = ?", s.id);
+      if (!n || !mine.has(s.id)) { out.push(`${s.id}：不在这一批里`); continue; }
+      if (n.status !== "pending") { out.push(`${s.id}：已经是「${STATUS_LABELS[n.status]}」`); continue; }
+      const note = s.note.trim();
+      if (group === "page" && s.decision === "written") {
+        out.push(`${s.id}：要写的页面用 page 交路径，页面发布后由宿主记为已写`);
+        continue;
+      }
+      if (s.decision === "page") {
+        if (group !== "page") { out.push(`${s.id}：这一批不写页面，用 written / merged`); continue; }
+        const slug = pagePath(s.page);
+        if (!slug) { out.push(`${s.id}：page 要写页面路径`); continue; }
+        run(app.db, "update distill_nominations set note = ?, updated_at = ? where id = ?", `page:${slug}\n${note}`, now(), s.id);
+        out.push(`${s.id}：写进 ${slug}${pageExists(app, space, slug) ? "（已有的页）" : "（新页）"}：交 submit_plan 时把这一页列进去`);
+        continue;
+      }
+      if (s.decision === "later") {
+        const pages = planned(), slug = pagePath(s.page);
+        if (group !== "page" || !slug) { out.push(`${s.id}：later 只用在页面批次，page 写建议的页面路径`); continue; }
+        if (pages.has(slug)) { out.push(`${s.id}：${slug} 这批就写，用 page 并进去`); continue; }
+        if (pages.size < most) { out.push(`${s.id}：这批还能写 ${most - pages.size} 页，用 page`); continue; }
+        putOff(app, s.id, slug, truncate(note, 300));
+        out.push(`${s.id}：下一批先写，建议写进 ${slug}`);
+        continue;
+      }
+      if (s.decision === "rejected") {
+        if (note.length < 2) { out.push(`${s.id}：否掉要写一句原因`); continue; }
+        run(app.db, "update distill_nominations set status = 'rejected', note = ?, updated_at = ? where id = ?", truncate(note, 300), now(), s.id);
+        out.push(`${s.id}：${STATUS_LABELS.rejected}`);
+        continue;
+      }
+      const result = (s.result ?? []).map((x) => x.trim()).filter(Boolean);
+      if (group === "method" && (result.length !== 1 || !/^skill:[a-z0-9][a-z0-9-]{0,47}$/.test(result[0]) || !findSkill(app, result[0].slice(6)))) {
+        out.push(`${s.id}：result 要写一个已存在的技能 skill:<名称>`);
+        continue;
+      }
+      const bad = group === "method" ? undefined : result.find((x) => !pointsInto(app, x, space));
+      if (!result.length || bad) { out.push(`${s.id}：result 要写这次写成或改进的 ${group === "page" ? "page:<路径>" : group === "data" ? "口径条目 src:<id>" : group === "file" ? "工作文件 src:<id>" : "记忆 mem:<id>"}${bad ? `（${bad} 不在空间 ${space} 里或不存在）` : ""}`); continue; }
+      run(app.db, "update distill_nominations set status = ?, result = ?, note = ?, written_at = ?, updated_at = ? where id = ?", s.decision, JSON.stringify(result), truncate(note, 300), now(), now(), s.id);
       out.push(`${s.id}：${STATUS_LABELS[s.decision]}`);
-      continue;
     }
-    const result = (s.result ?? []).map((x) => x.trim()).filter(Boolean);
-    if (group === "method" && (result.length !== 1 || !/^skill:[a-z0-9][a-z0-9-]{0,47}$/.test(result[0]) || !findSkill(app, result[0].slice(6)))) {
-      out.push(`${s.id}：result 要写一个已存在的技能 skill:<名称>`);
-      continue;
-    }
-    const bad = group === "method" ? undefined : result.find((x) => !pointsInto(app, x, space));
-    if (!result.length || bad) { out.push(`${s.id}：result 要写这次写成或改进的 ${group === "page" ? "page:<路径>" : group === "data" ? "口径条目 src:<id>" : group === "file" ? "工作文件 src:<id>" : "记忆 mem:<id>"}${bad ? `（${bad} 不在空间 ${space} 里或不存在）` : ""}`); continue; }
-    run(app.db, "update distill_nominations set status = ?, result = ?, note = ?, written_at = ?, updated_at = ? where id = ?", s.decision, JSON.stringify(result), truncate(note, 300), now(), now(), s.id);
-    out.push(`${s.id}：${STATUS_LABELS[s.decision]}`);
-  }
-  const left = [...mine].filter((id) => one(app.db, "select 1 from distill_nominations where id = ? and status = 'pending' and write_run is null and note not like 'page:%'", id));
-  out.push(left.length ? `还没有结论的：${left.join("、")}` : "这一批都有结论了");
-  return out.join("\n");
+    const left = [...mine].filter((id) => one(app.db, "select 1 from distill_nominations where id = ? and status = 'pending' and write_run is null and batch_run is not null and note not like 'page:%'", id));
+    out.push(left.length ? `还没有结论的：${left.join("、")}` : "这一批都有结论了");
+    return out.join("\n");
+  });
 }
 
 function pointsInto(app: App, ref: string, space: string) {
@@ -451,13 +493,21 @@ export async function afterSweep(app: App, runId: string, ids?: string[]) {
   return { tasks: tasks.length, memories, pages };
 }
 
-/** The legacy HTTP endpoint and the provider use the same writing-queue decision. */
-export function decideNomination(app: App, id: string, b: { status: "pending" | "rejected"; space?: string; note?: string }) {
-  const n = one<{ status: string; space_id: string }>(app.db, "select status, space_id from distill_nominations where id = ?", id);
+/**
+ * The owner's word on one that is not settled yet: write it (in another space, if they say so), turn it down,
+ * or it is in a page already. The HTTP endpoint and the provider share it.
+ */
+export function decideNomination(app: App, id: string, b: { status: "pending" | "rejected" | "merged"; space?: string; note?: string; page?: string }) {
+  const n = one<{ status: string; space_id: string; target: string | null; detail: string }>(app.db, "select status, space_id, target, detail from distill_nominations where id = ?", id);
   if (!n) throw new HttpError(404, "没有这条提名");
   if (n.status !== "owner" && n.status !== "pending") throw new HttpError(409, "这条提名已经有结论了");
   if (b.space && !one(app.db, "select 1 from spaces where id = ?", b.space)) throw new HttpError(404, `没有空间 ${b.space}`);
-  tx(app.db, () => run(app.db, "update distill_nominations set status = ?, space_id = ?, note = ?, batch_run = null, write_run = null, tries = 0, updated_at = ? where id = ?",
-    b.status, b.space ?? n.space_id, b.note ?? (b.status === "pending" ? "本人让写" : "本人否了"), new Date().toISOString(), id));
+  const space = b.space ?? n.space_id, page = pagePath(b.page), at = now();
+  if (b.status === "merged" && !(page && pageExists(app, space, page))) throw new HttpError(404, `空间 ${space} 没有页面 ${page || "（没写 page）"}`);
+  // What it was to change stays in its own space.
+  const apart = n.target && !n.target.startsWith("skill:") && space !== n.space_id;
+  run(app.db, "update distill_nominations set status = ?, space_id = ?, note = ?, target = ?, detail = ?, result = ?, written_at = ?, batch_run = null, write_run = null, tries = 0, updated_at = ? where id = ?",
+    b.status, space, b.note ?? { pending: "本人让写", rejected: "本人否了", merged: "本人说已经在这页了" }[b.status], apart ? null : n.target, apart ? truncate(apartFrom(n.detail, n.target!), 2000) : n.detail,
+    b.status === "merged" ? JSON.stringify([`page:${space}/${page}`]) : "[]", b.status === "merged" ? at : null, at, id);
   return one<NominationRow>(app.db, "select * from distill_nominations where id = ?", id);
 }
