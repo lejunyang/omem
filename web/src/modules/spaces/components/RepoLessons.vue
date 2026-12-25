@@ -55,7 +55,7 @@ async function remove(lesson: Lesson) {
 <template>
   <section class="stack repo-lessons">
     <div class="row wrap"><strong>学到的约定</strong><button type="button" class="btn sm" :disabled="busy || loading" @click="edit()">手动添加</button></div>
-    <p class="hint">这个仓库里代码该怎么写、不许怎么写。启用的每次都带给编码和评审。你在对话里说“以后别这么写”会直接加进来并启用；评审里同类问题出现在两次交办后也会自动启用。有模式的由宿主检查每轮新增的行。</p>
+    <p class="muted small">启用的每次都带给编码和评审，违反的要改。你在对话里说“以后别这么写”会直接加进来并启用；评审里同类问题在两次交办都出现，也会自动启用。写了模式的，宿主还会检查每轮新增的行。</p>
     <Skeleton v-if="loading" :rows="3" />
     <p v-else-if="error" role="alert">{{ error }} <button type="button" class="btn sm" @click="load(space)">重试</button></p>
     <template v-else>
