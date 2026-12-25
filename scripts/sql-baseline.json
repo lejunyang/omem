@@ -605,7 +605,7 @@
         "src/kernel/db/migrations/0298.ts": 1,
         "src/kernel/db/migrations/0300.ts": 1,
         "src/kernel/db/migrations/0306.ts": 1,
-        "src/kernel/db/migrations/0322.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0322.ts": 1,
         "src/kernel/db/storage-scan.ts": 3,
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/chat-readers.ts": 4,
@@ -857,7 +857,7 @@
         "src/kernel/base/media/media.ts": 1,
         "src/kernel/base/message-origins.ts": 2,
         "src/kernel/db/migrations/0306.ts": 1,
-        "src/kernel/db/migrations/0322.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0322.ts": 1,
         "src/kernel/db/storage-scan.ts": 2,
         "src/kernel/identity/chat-readers.ts": 7,
         "src/kernel/identity/run-scope.ts": 2,
@@ -943,7 +943,7 @@
         "src/adapters/remote/grants.ts": 1,
         "src/context/wiki/miss-leads.ts": 1,
         "src/kernel/agent/session/turn-focus.ts": 1,
-        "src/kernel/db/migrations/0322.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0322.ts": 1,
         "src/kernel/identity/shares.ts": 1
       }
     },
@@ -1750,7 +1750,7 @@
       "count": 2,
       "files": {
         "src/kernel/db/migrations/0300.ts": 1,
-        "src/kernel/db/migrations/0322.ts": 1
+        "src/kernel/db/migrations/0322-0346/0322.ts": 1
       }
     },
     "other-sqlite": {

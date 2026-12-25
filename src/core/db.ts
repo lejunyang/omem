@@ -28,7 +28,7 @@ import { v318 } from "../kernel/db/migrations/0318.ts";
 import { v319 } from "../kernel/db/migrations/0319.ts";
 import { v320 } from "../kernel/db/migrations/0320.ts";
 import { v321 } from "../kernel/db/migrations/0321.ts";
-import { v322 } from "../kernel/db/migrations/0322.ts";
+import { v322 } from "../kernel/db/migrations/0322-0346/0322.ts";
 
 export const BASELINE_VERSION = 296;
 /** Append core migrations in order. The first entry upgrades the baseline to version 297. */
