@@ -56,8 +56,9 @@ export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: str
   };
   const lists = await Promise.all([
     ...(o.materials ? [ranked("chunk", 1)] : []), ...(o.pages ? [ranked("page", 1)] : []),
+    // Half a share: with a full one the chats it finds take the lines of documents that would have been opened.
     // What was noted since is not known to a question answered again.
-    ...(o.materials && !past ? [ranked("chunk", 1, "findings")] : []),
+    ...(o.materials && !past ? [ranked("chunk", 0.5, "findings")] : []),
     ...(o.materials && before ? [ranked("chunk", before.weight, { origin: o.origin!, near: before.near })] : []),
   ]);
   const found = new Map<string, { h: Hit; score: number }>();

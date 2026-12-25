@@ -6776,9 +6776,9 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | qa-3 | 等卡片超过等待时间再批准 | 叫醒的那一轮直接执行，不再弹同一条的第二张卡 | 测试覆盖，飞书卡片待验 |
 | qa-4 | 命令只打印了更新 PATH 的只读警告、缺一个 npm 包、同一子命令对几个服务都没权限 | 警告不通知；缺包的通知写命令自己给的装法；没权限只通知一条 | 测试覆盖 |
 
-## 回答前带上什么、检索多的两路（2026-12-25，docs/v2/context/recall.md）
+## 回答前带上什么、检索多的三路（2026-12-26，docs/v2/context/recall.md）
 
-自动化：`npx vitest run test/context/search/opening.test.ts test/context/search/search-uses.test.ts test/context/search/vectors-pages.test.ts test/kernel/agent/turn-about.test.ts test/kernel/channels/said-before.test.ts test/loops/rules/channel-context/rule-problem.test.ts test/kernel/db/search-uses-migration.test.ts`。
+自动化：`npx vitest run test/context/search/opening.test.ts test/context/search/search-uses.test.ts test/context/search/vectors-pages.test.ts test/context/search/findings test/kernel/agent/turn-about.test.ts test/kernel/channels/said-before.test.ts test/loops/rules/channel-context/rule-problem.test.ts test/kernel/db/search-uses-migration.test.ts`。
 
 | 编号 | 做法 | 预期 | 状态 |
 | --- | --- | --- | --- |
@@ -6796,6 +6796,11 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | cr-12 | 同一条规则触发两次，第一次助理打开过一份手册 | 第二次的开头列出那份手册，换个说法报障也有；别的规则没有 | 测试覆盖，真实规则待验 |
 | cr-13 | 规则在话题中间被触发，或者触发它的那条只喊了一声 | 任务里有“它所在的讨论”，带箭头的是触发的那条 | 测试覆盖，真实规则待验 |
 | cr-14 | 从旧库升级 | 规则和流程以前的运行读过的材料进了 `search_uses`，带着来处；真实库 326 条，1.5 秒 | 测试覆盖迁移，耗时在备份库上量过 |
+| cr-15 | 群里用大白话聊完一件事，精读过之后，用正式的说法去搜 | 命中聊到它的那几行，命中方式写着“整理结果”；摘要先是精读时写的那句话和日期，再是原文 | 测试覆盖，真实库待验 |
+| cr-16 | 让后来才进群的人搜同一件事 | 他进群以前的那几行和那句话都不出现，也看不出有东西被藏起来 | 测试覆盖 |
+| cr-17 | 把那条整理结果标成有误，或者精读时更正它 | 不再凭旧的那句命中；更正后的说法能搜到 | 测试覆盖 |
+| cr-18 | 值班工单群里一个话题从报障到解决，看那个群的整理结果 | 有一条写全了谁遇到什么、什么原因、怎么处理的，引用里有提问和给出结论的那几行，不只写“已解决” | 角色说明已改，真实群待看；改之前三样写全的只有 10%（12-10 到 12-23，2,015 个话题） |
+| cr-19 | 重排开着、两个进程都装好模型时搜一次；再同时搜两次 | 单独一次分给两个进程，运行页里 `rerank` 的耗时约为以前的一半；两次挨着来时后一次排队，两次都有结果 | 测试覆盖（`test/context/search/read-pool.test.ts`），真机待量 |
 
 ## 成员自己的规则（2026-12-25，docs/v2/loops/own-rules.md）
 
