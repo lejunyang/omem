@@ -19,6 +19,7 @@ import { decisionReport } from "../../../../src/kernel/asks/decision-log.ts";
 import { modelTask } from "../../../../src/kernel/modules/host.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 import { answers as answer, precheckIds } from "./precheck-model.ts";
+import { openBatch } from "./opened.ts";
 
 const minute = 60_000;
 const epoch = Date.parse("2026-12-01T00:00:00Z");
@@ -30,9 +31,10 @@ let app: ReturnType<typeof testApp>;
 function setup(home?: string) {
   app = testApp(home);
   vi.useFakeTimers({ now: epoch, toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
-  const agent = vi.spyOn(runner, "runRole").mockResolvedValue({
-    text: "整理完了", profileId: "fake", ai: { profile: "fake" },
-  } as Awaited<ReturnType<typeof runner.runRole>>);
+  const agent = vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
+    openBatch(app, input.runId!);
+    return { text: "整理完了", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
+  });
   if (!home) app.config.ingest.precheckAudit = 0;
   const judge = vi.spyOn(decision, "decideMany").mockResolvedValue(answer("yes"));
   return { agent, judge };
@@ -190,6 +192,7 @@ it.each(["记忆", "整理结果", "事项", "提名", "工作线"])("精读抽�
   const title = "项目 A 周五上线";
   const userId = "owner", spaceId = "personal";
   agent.mockImplementationOnce(async () => {
+    openBatch(app, runId);
     if (kind === "记忆") remember(app, { spaceId, kind: "fact", content: title, runId });
     if (kind === "整理结果") await recordFinding(app, { kind: "decision", summary: title, refs: [`src:${source}#L1`] }, { userId, runId, by: "ingest" });
     if (kind === "事项" || kind === "工作线") upsertItem(app, undefined, { title, userId, spaceId, kind: kind === "事项" ? "todo" : "line" }, "agent", runId);
@@ -215,6 +218,7 @@ it.each([true, false])("抽查时发了提醒并更新画像，三题漏看，�
   const agent = tiered(1, pool);
   const { id } = scheduleIngest(app, "personal", [append(["请确认进度"])])!;
   agent.mockImplementationOnce(async () => {
+    openBatch(app, id);
     addRunEvent(app, id, "tool-write", { name: "update_profile" });
     run(app.db, "insert into notifications(id,at,title,user_id,context) values('notice',?,'提醒','owner',?)",
       new Date().toISOString(), JSON.stringify({ runId: id }));

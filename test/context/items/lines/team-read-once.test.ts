@@ -17,6 +17,7 @@ import { finishFollow, followContexts, followView } from "../../../../src/loops/
 import { docReaderOf } from "../../../../src/context/sources/intake/doc-copies.ts";
 import { appendToSource, upsertSource } from "../../../../src/context/sources/store.ts";
 import { testApp } from "../../../helpers.ts";
+import { openBatch } from "../../sources/import/opened.ts";
 
 /**
  * 团队协作第 3a 期 (docs/v2/context/team-work.md 第 6 节): one 整理 of a group or a document for everyone who is
@@ -71,6 +72,7 @@ async function runIngest(app: App, runId: string, act?: (call: (name: string, ar
   const tasks: string[] = [];
   vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
     tasks.push(input.task);
+    openBatch(app, input.runId!);
     const prepared = runner.prepareRun(app, { actor: { role: "ingest" }, spaceId: input.spaceId, runId: input.runId ?? null });
     try {
       const ctx = toolContextForToken(app, prepared.token)!;

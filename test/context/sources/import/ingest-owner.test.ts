@@ -11,6 +11,7 @@ import { outcomeStats } from "../../../../src/kernel/asks/notify-outcome.ts";
 import { itemLessons } from "../../../../src/context/items/work/auto.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
+import { openBatch } from "./opened.ts";
 
 const apps: App[] = [];
 const setup = () => {
@@ -34,6 +35,7 @@ async function ingestWithAgent(app: App, runId: string) {
   vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
     tasks.push(input.task);
     users.push(input.userId ?? runUser(app, input.runId ?? null));
+    openBatch(app, input.runId!);
     const prepared = runner.prepareRun(app, { actor: { role: "ingest" }, spaceId: input.spaceId, runId: input.runId ?? null });
     try {
       const ctx = toolContextForToken(app, prepared.token)!;

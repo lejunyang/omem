@@ -10,7 +10,7 @@ import { contextActive } from "../../../kernel/modules/context-state.ts";
 import { modelTask } from "../../../kernel/modules/model-tasks.ts";
 import { materialCandidates } from "../../items/members/places.ts";
 import { ingestChatIds, ingestKindPlan, ingestPlan, INGEST_KINDS } from "../ingest-plan.ts";
-import { ingestResult } from "../intake/ingest-result.ts";
+import { ingestResult, noteNotRead } from "../intake/ingest-result.ts";
 import { markIngestedTo } from "../store.ts";
 import type { Reading } from "./ingest-follow.ts";
 import { narrowRun, partOf, putBack, queuedIngest } from "./ingest-queue.ts";
@@ -106,7 +106,7 @@ export function hintText({ kind, item }: Hint) {
 /** 抽查照读之后，把这一级当时的判断标成判对还是漏看。 */
 export function labelPrecheckAudit(ctx: RunContext, { task, group }: Audit) {
   const { app } = ctx;
-  const { kept, ...result } = ingestResult(app, ctx.run.id);
+  const result = ingestResult(app, ctx.run.id);
   const at = now();
   const label = (scene: string, missed: boolean) =>
     run(app.db, "update decisions set label=?, label_why=?, labelled_at=? where group_id=? and scene=? and adopted=1",
@@ -115,7 +115,6 @@ export function labelPrecheckAudit(ctx: RunContext, { task, group }: Audit) {
     if (task === ingestPlan.task) for (const { id } of ingestPlan.questions) label(id, result[id]);
     else label(task, Object.values(result).includes(true));
   });
-  return kept;
 }
 
 /**
@@ -140,6 +139,7 @@ export function holdUnjudged(ctx: RunContext, batch: IngestInput, failure: unkno
   for (const id of ids) rest.appendWindow!.deadlines[id] = held[id].until;
   const due = batchDeadline(app, rest, userId, at);
   const again = tx(app.db, () => {
+    noteNotRead(app, job, ids, "merged");
     for (const id of ids) {
       if (before.has(id)) markIngestedTo(app, id, before.get(id));
       run(app.db, "update chat_reads set run_id = null where source_id = ? and run_id = ?", id, job.id);

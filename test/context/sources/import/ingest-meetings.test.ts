@@ -9,6 +9,7 @@ import { scheduleIngest } from "../../../../src/kernel/agent/jobs.ts";
 import { __testHandlers, addRunEvent, createRun, getRun, ResumeRunAt } from "../../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import { testApp } from "../../../helpers.ts";
+import { openBatch } from "./opened.ts";
 
 let app: ReturnType<typeof testApp>, record: string;
 let agent: { mock: { calls: [unknown, { task: string }][] } };
@@ -17,7 +18,10 @@ const MARK = "已经整理过一遍";
 
 beforeEach(() => {
   app = testApp();
-  agent = vi.spyOn(runner, "runRole").mockResolvedValue({ text: "整理完了", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>) as unknown as typeof agent;
+  agent = vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
+    openBatch(app, input.runId!);
+    return { text: "整理完了", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
+  }) as unknown as typeof agent;
   record = upsertSource(app, { spaceId: "personal", kind: "meeting", uri: "lark:meeting:m_demo", title: "会议：退款评审会", text: "# 会议：退款评审会\n小王：运费跟着商品一起退" }).id;
   const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   run(app.db, "insert into lark_meetings(meeting_id,topic,status,started_at,ended_at,updated_at,chat_id,source_id,space_id,minutes_token,plan) values('m_demo','退款评审会','ended',?,?,?,'oc_refund',?,'personal','tok_demo','{}')", at(90), at(30), at(30), record);
