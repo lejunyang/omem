@@ -2211,6 +2211,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 39a | 用替身记录四条飞书路径调用各入口的顺序和等待点 | 机器人启动规则后等关注。本人采集先等关注和规则事件构造，发出整批事件后就排“有人找你”。成员采集只等关注，搜 @我只排“有人找你”。记录和 `LARK_DISPATCH_ORDER` 都与 `36603a5e5` 一致。 | `test/adapters/channels/lark/messages/dispatch.test.ts` |
 | 39b | 规则发通知，关注批次静默，持续跟进快看答完，“有人找你”先查再请本人决定 | 台账依次记 `notify`、`quiet`、`answered`、`escalate`、`owner`。持续跟进开新一回、并入和影子回复的结论留空。补记前后 `messageClaims` 各字段及消息的处理记录相同。 | `test/kernel/runs/handling.test.ts`、`test/loops/rules/verdict.test.ts`、`test/loops/intake/batch-verdict.test.ts`、`test/loops/situations/situation-instances.test.ts`、`test/loops/mentions/verdict.test.ts` |
 | 39c | “一条消息只让一个入口答”开着时（默认开；设置 → 代你回复 → 有人找你，`lark.replyClaim` 为 `single`，关掉存成 `legacy`），让两路先后收到同一条找本人的消息，分别试等规则、两份帮你回复、持续跟进判无关和只读关注 | 每条消息只有一个入口答复、出草稿或提醒本人。后到的入口可按顺序升级。规则还在等时重启，仍由规则认领。放弃或租约到期后，下一个有机会的入口接手。成员照常处理自己的关注。 | `test/kernel/runs/handling/dispatch-claim.test.ts`、`test/loops/rules/channel-context/dispatch-claim.test.ts`、`test/loops/mentions/dispatch-claim.test.ts`、`test/loops/intake/watch-claims.test.ts` |
+| 39c1 | 把报警规则用的 AI 换成每分钟限额很小的 key，连着来几张报警卡，让第一轮跑过半小时 | 每张卡下面都有结论，末尾有运行 id 和模型。排队的几张轮到时照样查，不会一开始就结束。有人找你没有另发提醒。要是别的入口先接了，运行过程写明是谁 | `test/kernel/runs/handling/claim-renewal.test.ts`、`test/loops/rules/channel-context/dispatch-claim.test.ts`；真实飞书待验 |
 | 39d | 分别用 `legacy` 和 `shared` 跑三种分诊结论，开关帮你回复。再开 `lark.replyClaim=single`，让四个入口依次处理不同消息，试总数和入口份额先用完、跨零点、成员的关注 | 共用时分诊合问，提醒用原文或快看要点。快看答完直接记 `answered`，卡片位置和按钮按入口设置。触顶记 `held`，数据页分别显示快看和深查的用量，次日归零。认领顺序和成员行为照旧 | `test/loops/mentions/shared-ladder.test.ts`、`test/loops/mentions/shared-triage.test.ts`、`test/kernel/runs/handling/ladder.test.ts`、`test/kernel/runs/handling/shared-outcome.test.ts` |
 | 40 | 建 alert-handler 档案，在报警群发 `/watch alert-handler keyword:P[01] draft` | P0/P1 告警交给它处理；它的回复先变成给你的草稿卡片，点“发送”才发出，卡片变成绿色“已发送”；点“不发”卡片变成灰色“没有发送”、按钮消失 | 测试已验（2026-10-31 不发后卡片更新）；待你验 |
 | 40a | 在一个项目群 @ 机器人：“帮我盯一下这个群两天，有人问接口进度就帮我回” | 规则页出现“正在盯的群”，写着主助手、每 10 分钟一批、两天后停止；群里闲聊不触发回复，有人问接口进度时它查完后回复（先给你确认）；有人 @ 你时半分钟内处理；运行列表默认不显示“没事”的批次 | 测试已验；待你验 |
@@ -2958,7 +2959,7 @@ TraeX 与其他 ACP 的清理补验：
 - 让助理发一条需要你授权的通知（`notify` 返回 id），授权完成后它用 `replaces` 发结果：飞书里原卡片变成结果，不另发；网页通知里原通知标为已读。原通知在免打扰时段被暂缓、还没发出时，不再补发它，只发结果。
 - 服务运行时手改 `config.json`（或在另一个终端跑 `omem setup`、`omem agents add`），然后在网页改一项设置：手改的内容还在，网页改的那一项也生效。
 - 回归：`test/kernel/asks/notify/notification-card.test.ts`、`test/kernel/runs/run-writes.test.ts`、`test/kernel/config/config-merge.test.ts`。
-- 飞书里问一个问题：回答卡片底部有小字“id r… · codex · gpt-6.1-sol · low”（按运行记录显示；未指定模型或强度时标“默认模型”或“默认强度”，无 AI 记录时只显示 id；群里别人问、访客和后续投递也有）。触发兜底时显示兜底后的 AI，进度卡片更新失败后新发的答案仍保留尾注。把这行整个复制到 `Ctrl K`：第一行是这次运行，回车打开运行记录，“这次写下”列出新建 / 更新的工作文件、记忆、页面、事项、规则，点开就是。把 `src:…`、`mem:…`、事项 id 粘进去同样直接命中。
+- 飞书里问一个问题：回答卡片底部有小字“id r… · codex · gpt-6.1-sol · low”（按运行记录显示；未指定模型或强度时标“默认模型”或“默认强度”，无 AI 记录时只显示 id；群里别人问、访客、后续投递和规则回在触发消息下的结论也有）。触发兜底时显示兜底后的 AI，进度卡片更新失败后新发的答案仍保留尾注。把这行整个复制到 `Ctrl K`：第一行是这次运行，回车打开运行记录，“这次写下”列出新建 / 更新的工作文件、记忆、页面、事项、规则，点开就是。把 `src:…`、`mem:…`、事项 id 粘进去同样直接命中。
 - 私聊里让助理“先触发一次授权”：发的是可更新的卡片（`lark_card`，不填 chat_id 就发到本私聊），授权完成后原卡片改成结果，不另发通知。
 - 开启访客提问，让一个没登记的同事在群里 @ 机器人提一个会被拒绝的请求（比如改一张表）：群里回“需要机器人的主人同意，已经去问了”；你在群里就看到一张只有你能看见的卡片（不在群里就在私聊收到），写着群、谁、请求和拦下的理由。点“同意这次”：卡片变绿，助理在群里回复那条消息处理它；点“不同意”：卡片变灰，群里没有动静。运行记录页切到“所有空间”能看到这条 guest 运行和“本人同意 / 没有同意”的记录。
 
@@ -4850,6 +4851,8 @@ TraeX 与其他 ACP 的清理补验：
 | PR34 | 两段时间交错；手动移过来的；成员想拿走主人那边的 | 都还不了，写明原因，两份不动 | 同上 |
 | PR35 | 成员说过可以给团队的群被归到团队以后，群里再来新消息；主人的群归到团队以后又改成“留在我这里” | 前者接在团队那份后面，原来的一行不少；后者另存在自己空间，团队那份不动 | `test/context/sources/chat/chat-goes-on.test.ts` |
 | PR36 | 正文被盖得只剩最后一批的群，运行 `omem peer call <设备> lark-chat-text`，再加 `{"apply":true}` | 先列出哪几份、消息和行数各多少，不改；加了以后正文和原来一字不差，行号对得上 | 同上；真实数据待验 |
+| PR37 | 主人在 设置 → 采集 写一条全局规则“名字带‘聚餐’的群不采集”；小王分别给“群”选过处理方式、写一条自己的规则、单独设这个群 | 都没说过的人和主人自己按全局规则不采集，连 @ 他的消息也不读；小王每说一处，就按他说的来，别的成员不变；“没采集的”和会话清单写着是哪条全局规则 | `test/adapters/channels/lark/personal/everyone-capture.test.ts`；演示数据上看过，真实飞书待验 |
+| PR38 | 成员改、删、重排全局规则；主人写一条定“谁能看到”的、一条带一句话说明的 | 成员都是 403，经自己那组接口也碰不到（404），但能在自己的采集设置里看到；主人那两条都是 400 并写明原因；改动写审计 | 同上 |
 
 ## 从个人空间归位：大库上不占住服务（2026-11-12）
 

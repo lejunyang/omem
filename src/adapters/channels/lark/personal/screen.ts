@@ -6,7 +6,7 @@ import { json } from "../../../../core/util.ts";
 import { noteChecks, openIn } from "../../../../kernel/identity/capture/checks.ts";
 import { isTeam, nothingOn } from "../../../../kernel/identity/capture/filters.ts";
 import { judge, noteVerdict, undecided, type ToJudge } from "../../../../kernel/identity/capture/judge.ts";
-import { refused, SCOPES, type CaptureScope } from "../../../../kernel/identity/capture/rules.ts";
+import { refused, SCOPES, theirWord, type CaptureScope } from "../../../../kernel/identity/capture/rules.ts";
 import { screen, secretsIn, type Material, type Piece, type Screened } from "../../../../kernel/identity/capture/screen.ts";
 import { currentLarkMaterials } from "../messages/recall-material.ts";
 import { fmtTime, messageText, parentOf, timeMs, type LarkMessage } from "../messages/lark-messages.ts";
@@ -57,7 +57,7 @@ async function pastPlugins(app: App, from: From): Promise<Heard> {
   const spaceId = from.space(), team = isTeam(app, spaceId);
   const m: Material = { moment: "collect", userId: from.userId, spaceId, team, kind: "chat", from: "lark", title: from.name, about };
   const scope = does && does.scope.by !== "default" ? does.scope.value : null;
-  for (const [i, x] of messages.filter((x) => x.msg_type !== "system").entries()) if (does) pieces[i].said = { collect: does.of(x).by !== "default", scope };
+  for (const [i, x] of messages.filter((x) => x.msg_type !== "system").entries()) if (does) pieces[i].said = { collect: theirWord(does.of(x)), scope };
   const quoted = parentsElsewhere(app, from, spaceId).map((p) => p.piece);
   const found = await screen(app, m, [...pieces, ...quoted]);
   // In a team's space a message said to be its person's alone is not kept at all: there is no telling lines of a chat apart.
