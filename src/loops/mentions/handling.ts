@@ -2,7 +2,7 @@ import { extensions } from "../../kernel/modules/extension-points.ts";
 import { runSpaceLimit } from "../../kernel/identity/run-subjects.ts";
 import { DEFAULT_CONTEXT_ID, type Problem } from "../../context/cases/records.ts";
 import type { App } from "../../core/app.ts";
-import { CODE_STARTERS } from "../../agents/tool-help.ts";
+import { unattendedDenied } from "../../agents/tool-help.ts";
 import { one, run } from "../../core/db.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
@@ -73,7 +73,7 @@ export const HANDED_MS = 6 * 3600_000;
  * as the owner. What it tells the owner is its hand-in (`mention_result`); a `notify` it calls all the
  * same (an Agent 档案 written before the hand-in existed) is taken as that hand-in (notifyAsResult).
  */
-export const mentionDeniedTools = () => [...CODE_STARTERS, "apply_code_run", "code_branch", "clean_code_runs", "set_code_workspaces", "code_git_action", "code_ci", "save_rule", "set_chat_watch", "run_agent", "ask_agent", "lark_write", "lark_invite", "lark_chat_create", "lark_chat_manage", "lark_doc_create", "lark_doc_update", "lark_doc_move", "lark_doc_copy", "lark_doc_authorize"];
+export const mentionDeniedTools = unattendedDenied;
 
 export type MentionWait = { kind: "ahead" | "rules"; keys: string[] } | { kind: "ingest"; sources: string[] } | { kind: "follow"; chatId: string; keys: string[] }
   | { kind: "claim"; keys: string[]; until: number };

@@ -23,7 +23,7 @@ export const contextLevels = {
   requirement: inSpace,
   skill: allLevels,
   agentSpec: ["library"], // the default working space is not a separate copy
-  rule: ["space", "library"], // running for a member does not give them a personal rule
+  rule: allLevels, // a person's own: rules.user_id, outside any space (loops/rules/members/personal.ts)
   case: inSpace,
   codeLesson: ["space"],
 } as const satisfies Record<string, readonly ContextLevel[]>;

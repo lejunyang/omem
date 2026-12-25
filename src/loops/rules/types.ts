@@ -263,7 +263,8 @@ export const actionSchema = z.discriminatedUnion("type", [
     onTimeout: z.enum(["notify", "none"]).default("notify"),
   }),
   z.object({ type: z.literal("capture") }),
-  z.object({ type: z.literal("notify"), urgent: z.boolean().default(false) }),
+  /** `quiet`: only a line among the notifications in omem, never pushed (someone's own rules, members/personal.ts). */
+  z.object({ type: z.literal("notify"), urgent: z.boolean().default(false), quiet: z.boolean().optional().transform((v) => v || undefined) }),
   /**
    * The owner joined a meeting (trigger `meeting`): bring omem's bots in (`bots`: "main" or ids of
    * lark.bots; empty = none, listening as the owner only), after asking the owner on a card unless
@@ -396,7 +397,8 @@ export const ruleInputSchema = z.object({
 export type RuleInput = z.input<typeof ruleInputSchema>;
 /** A rule an agent set to be woken by an event: gone after it fires once (when `once`) or expires. */
 export type Temporary = { expiresAt: string; once: boolean; setBy: { runId: string | null; agent: string; userId?: string }; setAt: string; watch: string };
-export type Rule = z.infer<typeof ruleInputSchema> & { id: string; origin?: { plugin: string; name: string; file: string } | { kind: "situation"; contextId: string; name: string; manual?: boolean; plugin?: never; file?: never } | null; createdAt: string; updatedAt: string; createdBy: string; hits: number; lastFiredAt: string | null; temporary: Temporary | null };
+/** `userId`: whose own rule it is (members/personal.ts); absent, a shared one. */
+export type Rule = z.infer<typeof ruleInputSchema> & { id: string; userId?: string; origin?: { plugin: string; name: string; file: string } | { kind: "situation"; contextId: string; name: string; manual?: boolean; plugin?: never; file?: never } | null; createdAt: string; updatedAt: string; createdBy: string; hits: number; lastFiredAt: string | null; temporary: Temporary | null };
 
 /** What a rule sees of an event, including its own non-channel triggers and action context. */
 export type RuleEvent = Omit<ChannelEvent, "kind" | "via"> & {

@@ -20,8 +20,8 @@ import { FIELDS, OMEM_TYPE_LABEL, OMEM_TYPES, ruleInputSchema, type Rule, type R
  * cannot be pinned down to conditions. Both are single tool-less calls; nothing it writes runs as code.
  */
 
-const LANGUAGE = `条件是 JSON：叶子 {"field": 字段, "op": 运算, "value": 值}，组合 {"all": [...]}、{"any": [...]}、{"not": {...}}。
-字段：${Object.entries(FIELDS).map(([k, v]) => `${k}（${v}）`).join("；")}。
+export const conditionLanguage = (usable: (field: string) => boolean = () => true) => `条件是 JSON：叶子 {"field": 字段, "op": 运算, "value": 值}，组合 {"all": [...]}、{"any": [...]}、{"not": {...}}。
+字段：${Object.entries(FIELDS).filter(([k]) => usable(k)).map(([k, v]) => `${k}（${v}）`).join("；")}。
 运算：${OPS.join(" / ")}（in 的 value 是字符串数组；is 的 value 是 true/false；gte/lte 比数字（如 chat.users、meeting.participantCount，value 用字符串）；matches 是正则，大小写不敏感；其余是字符串，大小写不敏感）。`;
 
 const ACTIONS = `动作（按顺序执行，至少一个）：
@@ -62,7 +62,7 @@ export async function draftRule(app: App, userId: string, description: string, c
     "",
     "JSON 结构：{\"name\": \"十个字以内的名字\", \"trigger\": {\"event\": \"message|chat-new|member-added|schedule|meeting|doc|object|omem\", \"docs\": [\"doc 规则要盯的文档链接（本人给了链接才写）\"], \"objectKind\": \"object 规则的对象类型全名\", \"objectStatuses\": [\"object 规则关心的新状态\"], \"objectChanges\": [\"object 规则关心的变化：status|updated\"], \"omemTypes\": [\"omem 规则关心的事件\"], \"meetingFrom\": \"meeting 规则看哪些会议：joined|group|both\", \"once\": \"event|chat\", \"cron\": \"定时规则的 cron\", \"waitMinutes\": 等几分钟再处理（默认 0）, \"unless\": [\"owner-engaged\", \"answered\"] 中要跳过的情况, \"fast\": 要不要每分钟快速检查（true/false）}, \"conditions\": 条件或 null, \"judge\": \"code|ai|code+ai\", \"judgeWith\": \"decision|general\", \"actions\": [...]}",
     "",
-    LANGUAGE,
+    conditionLanguage(),
     "",
     situationId ? `这是一条持续跟进规则的开始条件：命中后开一次跟进（或并进正在进行的那一次）。只生成 message / doc / object / omem 触发，once=event，不等待、不跳过。唯一动作是 {"type":"context","context":${JSON.stringify(situationId)}}。只写什么时候开始，不要把“同类的事每次都交给这条规则”写成“同一次”。` : ACTIONS,
     "",
@@ -98,7 +98,14 @@ export async function draftRule(app: App, userId: string, description: string, c
     "- 未指定专用档案的任务交给 assistant（主助手），不选择第一个或最接近的档案。本人点名的档案不存在时不要替换，改用 notify 提示缺档案。定时任务允许 reply=auto 发回创建时的会话。",
     "- 本人说“交给某某关注”“放进某某那个关注里处理”，而上面列出了这个关注时，动作用 context（写它的 id）；本人没点名关注就不用 context，点名的关注不在列表里时不要猜，改用 notify 提示没有这个关注。",
   ].join("\n");
-  const out = await askModel(app, prompt, { task: "rule-compile", userId, timeoutMs: 120_000 });
+  const parsed = draftedRule(await askModel(app, prompt, { task: "rule-compile", userId, timeoutMs: 120_000 }), description, current, situationId);
+  return parsed.rule ? { rule: parsed.rule, summary: draftSummary(parsed.rule) } : parsed;
+}
+
+export const draftSummary = (rule: Rule | ReturnType<typeof ruleInputSchema.parse>) => `条件：${describe(rule.conditions)}；判断：${rule.judge}；动作：${rule.actions.map((a) => a.type).join("、")}`;
+
+/** The rule in what the model wrote, or what is wrong with it. */
+export function draftedRule(out: string | null, description: string, current?: Partial<RuleInput>, situationId?: string): { rule: ReturnType<typeof ruleInputSchema.parse>; error?: undefined } | { rule?: undefined; error: string } {
   const response = jsonIn<Record<string, unknown>>(out);
   const raw = response?.rule && typeof response.rule === "object" && !Array.isArray(response.rule) ? response.rule as Record<string, unknown> : response;
   if (!raw) return { error: "模型没有给出可用的规则，请换个说法或手动填写" };
@@ -107,12 +114,11 @@ export async function draftRule(app: App, userId: string, description: string, c
   if (missing.length) return { error: `模型没有生成完整的规则，缺少${missing.join("、")}。请重新生成，或在下方手动填写。` };
   const parsed = ruleInputSchema.safeParse({ ...raw, ...(situationId ? { actions: [{ type: "context", context: situationId }] } : {}), spaceId: current?.spaceId, conversationId: current?.conversationId, description, enabled: current?.enabled ?? false });
   if (!parsed.success) return { error: `模型给出的规则不完整：${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("；")}` };
-  const rule = parsed.data;
-  return { rule, summary: `条件：${describe(rule.conditions)}；判断：${rule.judge}；动作：${rule.actions.map((a) => a.type).join("、")}` };
+  return { rule: parsed.data };
 }
 
 /** The plugin object kinds enabled now, with their states, for the drafting prompt. */
-function objectKindsText() {
+export function objectKindsText() {
   const kinds = pluginObjectKinds();
   return kinds.length ? kinds.map((k) => `${k.kind}（${k.label}：${Object.entries(k.statuses).map(([id, label]) => `${id} ${label}`).join("、")}）`).join("；") : "（还没有启用带对象类型的插件，不要写 object 规则）";
 }
@@ -156,7 +162,7 @@ function omemSummary(o: NonNullable<RuleEvent["omem"]>, textLimit: number) {
   return parts.filter(Boolean).join("，");
 }
 
-export async function aiJudge(app: App, rule: Pick<Rule, "description" | "conditions" | "actions" | "judgeWith" | "spaceId" | "temporary">,
+export async function aiJudge(app: App, rule: Pick<Rule, "description" | "conditions" | "actions" | "judgeWith" | "spaceId" | "temporary" | "userId">,
   e: RuleEvent, discussion = "", previewUser?: string, task: "rule-judge" | "rule-judge-replay" = "rule-judge"): Promise<{ match: boolean; reason: string } | null> {
   const guest = e.sender?.guest && rule.actions.some(a => a.type === "guest");
   const event = eventSummary(e, 8000) + (guest ? `；访客提问${e.chat?.users === undefined ? "" : `，群里有 ${e.chat.users} 位 omem 用户`}` : "");
@@ -172,7 +178,7 @@ export async function aiJudge(app: App, rule: Pick<Rule, "description" | "condit
       : "",
   ].join("\n");
   const general = async () => {
-    const v = jsonIn<{ match?: boolean; reason?: string }>(await askModel(app, prompt, { task, userId: previewUser ?? ruleAccount(app, rule).userId, timeoutMs: 60_000 }));
+    const v = jsonIn<{ match?: boolean; reason?: string }>(await askModel(app, prompt, { task, userId: previewUser ?? ruleAccount(app, rule).userId, memberRouting: !!rule.userId, timeoutMs: 60_000 }));
     return v && typeof v.match === "boolean" ? { yes: v.match, reason: String(v.reason ?? "") } : null;
   };
   const { judgeYesNo } = await import("../../kernel/asks/decision.ts");
