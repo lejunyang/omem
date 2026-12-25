@@ -414,3 +414,22 @@ it("试答里写操作和判不出的命令直接拒绝，不发审批卡", asyn
   expect(listAsks(app)).toEqual([]);
   expect(destinations).toEqual([]);
 });
+
+it("已核对的动态只读查询，未核实权限时只允许批准人用其登录执行原参数一次", async () => {
+  drop();
+  drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }),
+    provides: { commands: [{ name: command, describe: () => ({
+      op: "dynamic-query", dynamic: true, effect: "read",
+    }) }] } });
+  profile();
+  const ctx = turn();
+  const result = gate(ctx, read);
+  const ask = await card();
+  await decideCommandCard(app, { askId: ask.id }, true, userId);
+  expect(await result).toEqual({ decision: "allow", holder: userId });
+  const next = gate(ctx, read);
+  const again = await card();
+  expect(again.id).not.toBe(ask.id);
+  await decideCommandCard(app, { askId: again.id }, false, userId);
+  expect((await next).decision).toBe("deny");
+});

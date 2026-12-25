@@ -402,7 +402,11 @@ export async function approvedExecution(ctx: ToolContext, entry: Entry, args: st
   if (operation?.lendable === false && (holder !== requester && !guestLoan || operation.dynamic)) return { decision: "deny" as const, message: "插件判定这次调用不能借用别人的登录，没有执行。" };
   if (operation?.dynamic && (guestLoan || operation.effect === "read")) {
     const proof = await dynamicReadPermission(app, entry, operation, { requester, runId, holder, args });
-    if (proof === "denied" || (guest || guestLoan) && proof !== "granted")
+    // guestLoan labels only a shared-login automatic query. With no such
+    // label, the gate has consumed an exact grant from this holder; unknown
+    // proof is allowed on that single attempt, but positive denial still wins.
+    if (proof === "denied" || guestLoan && proof !== "granted" ||
+        guest && operation.effect !== "read")
       return { decision: "deny" as const, message: "未能用这份登录核实本次读取权限，这条命令没有执行。" };
   }
   const display = [command.name, ...commandWords(args)].join(" ");

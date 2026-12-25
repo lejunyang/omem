@@ -351,13 +351,25 @@ it("范围未知的读取必须由持有人按原参数同意一次，不消费�
   expect(await changed).toBe(true);
 });
 
-it("没有自己账号的访客不能借命令放行或自动兜底跳过目标资源检查", async () => {
+it("没有自己账号的访客，动态只读但权限未知时必须由持有人逐条批准", async () => {
   const resource = "opaque-project";
-  description.mockReturnValue({ dynamic: true, op: "query", effect: "read", resource });
+  description.mockImplementation(c => ({ dynamic: true, op: "query:" + c.argv.at(-1), effect: "read", resource }));
   app.config.security.operationRules = [{ id: "batch", enabled: true, revision: 1, action: "allow", match: { kind: "command", executable: name } }];
-  expect((await gate("declared", true)).decision).toBe("deny");
+  const query = (target = "project-a") => commandGate(app, context(OWNER, true), {
+    ...command("declared", target), credentialExecution: true,
+  });
+  const first = query();
+  const ask = await card();
+  expect(ask.options.map(o => o.label)).toEqual(["只这一次"]);
+  await answerAsk(app, ask.id, { by: OWNER, choice: 0, approved: true });
+  expect(await first).toEqual({ decision: "allow", holder: OWNER });
+  const second = query("project-b");
+  const next = await card();
+  expect(next.id).not.toBe(ask.id);
+  await answerAsk(app, next.id, { by: OWNER, approved: false });
+  expect((await second).decision).toBe("deny");
   recordAccess(app, plugin, resource, OWNER, false, "precheck");
-  expect(await gate("declared", true)).toMatchObject({ decision: "deny", message: expect.stringContaining("没有这个查询目标") });
+  expect(await query()).toMatchObject({ decision: "deny", message: expect.stringContaining("没有这个查询目标") });
   expect(pending()).toEqual([]);
   expect(auditLog(app).filter(e => e.action === "credentials.command")).toEqual([]);
 });
