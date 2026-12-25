@@ -3649,6 +3649,7 @@ TraeX 与其他 ACP 的清理补验：
 - 对有切片和向量的大库，在包含大量空空间的范围内连续检索两次。向量计数、分页的查询计划命中 `chunks_vector_space`，第二次不再查询已加载的空空间；向空空间写入第一个向量后能搜到，删除、复用切片 ID 或迁移空间后结果跟随变化。
 - 子进程执行长时间同步查询时，网页设置接口仍可响应；排队和执行均受通道时限约束，超时终止正在查询的进程，不继续积压计算，下一次能重建只读进程。向量超时保留全文命中；其他空间不能混进结果，数据库写入在子进程中被拒绝。
 - 让一个 SQL 子进程执行慢查询，同时从网页发起全文检索。检索经另一进程返回命中的材料，慢查询超时后其他进程排队的任务继续完成。诊断列出同通道的全部 PID 和 RSS 合计，服务关闭后子进程都退出（`test/context/search/search-process.test.ts`、`read-pool.test.ts`）。
+- 一次检索里，全文和其余几路同时查，其余几路一个接一个；结果和先后不变，出错照样报给调用方（`search-together.test.ts`）。全文按索引排名后再读回：范围外有很多更靠前的切片时，范围内的一条不少，名次和分数与连表排名一致（`text-index/text-index.test.ts`）。
 - 运行的 `search` 事件记录最多 160 字查询摘要、哈希、空间数、各阶段耗时和是否有通道未完成；服务日志和 `diag.searchLatency` 只含哈希与耗时。`diag.toolLatency` 计入只有 `tool-call` 的运行，同一工具不因同时有 Agent 展示事件而重复计数，原生读文件工具仍计入。
 - 回归：`test/context/search/vectors.test.ts`、`test/context/search/search-process.test.ts`、`test/kernel/runs/run-bulk-slot.test.ts`；升级兼容回归按真实前置版本建立旧库，不假定目标迁移永远是最后一项。
 - 规模：`node scripts/bench-scale.ts --vector-loading`，默认 65 万切片、64 维、130 个空间，57 个有向量；输出冷 / 热加载时间、事件循环最长延迟和缓存规模。`--engine <旧版 vectors.ts> --without-space-index` 在独立临时库运行旧版对照。公开集质量与测量结果见 evaluation.md。
