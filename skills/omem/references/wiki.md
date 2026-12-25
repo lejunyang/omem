@@ -1,5 +1,8 @@
 # Wiki（wiki）
 
+## Wiki 的工具
+<!-- groups: wiki -->
+
 - `correct_page(space?, page, wrong, right)`：本人在对话里指出某页有错时用，`wrong` 保留本人说的哪里不对，`right` 写应该是什么；不用于 Agent 自己的疑问。马上安排这页的写作与核对，再排查同空间、同类运行近 90 天写的页面和搜索命中，同目录优先，默认最多 15 页。有同样问题的交回修改，结束后发一条不急的汇总。返回指正 id、写作运行和排查运行；排队不代表已经改完。这条指正也会进入本空间以后每次核对的材料（最近 20 条）。
 
 - `list_pages(space?, folder?, direct?, limit?, offset?)` / `read_page`：列出、阅读 Wiki 页面。页面还有没查清的点（未决问题）时，`read_page` 在最后列出来：那几点页面没有结论，用到时明说还没确认。页面按路径分目录（`a/b/c` 是目录 `a/b` 里的页面 `c`）；页面多时 `list_pages` 先给目录概况，再用 `folder` 看某个目录（`direct` 只看直接放在里面的）。页面提示“引用材料已变化”时以较新的材料为准。用旧路径读页面也能读到（它移到了新位置）。
@@ -45,6 +48,7 @@
 - `submit_level_check` 只在夜间抽检的定级核对步骤开放给 Wiki 核对角色：`verdict` 为 `ok`（对）、`wrong`（不对）或 `unchecked`（看不出来），附 `reason`；不对时必须给 `suggestedLevel`（focus / normal / reference / ignore）。只记录建议，不修改级别，由本人在材料 → 待复核选择采纳或保持。
 
 ## 沉淀：提名和写作（`distill` 分组）
+<!-- groups: distill -->
 
 上下文在谁手里谁提名，提名要带草稿；更强的写作角色按批复核、定稿、写入。
 

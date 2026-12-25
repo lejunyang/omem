@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 328,
+  "sqliteVersion": 329,
   "objects": [
     {
       "name": "chunks_fts",
@@ -2623,12 +2623,12 @@
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 215,
+      "line": 216,
       "sql": "select rowid as _rowid, * from ${…}"
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 217,
+      "line": 218,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {

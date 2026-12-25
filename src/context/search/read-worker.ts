@@ -141,6 +141,10 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
         const { scanUses } = await import("./uses/uses.ts");
         result = await measure("search-uses", async () => scanUses(db, job.vector, job.options));
       }
+      else if (job.op === "finding-vectors") {
+        const { scanFindings } = await import("./vectors/finding-vectors.ts");
+        result = await measure("finding-vectors", async () => scanFindings(db, job.vector, job.options));
+      }
       else if (job.op === "browser-context") {
         // The browser reuses this worker for related pages with a much shorter search deadline.
         await import("./text-index.ts");

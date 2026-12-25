@@ -66,7 +66,7 @@ export const TABLES: WorldTable[] = [
   { name: "source_routes", rows: bySource },
   { name: "source_locations", rows: bySource },
   { name: "source_notes", rows: bySource },
-  { name: "source_findings", rows: bySource, note: (f, r) => {
+  { name: "source_findings", rows: bySource, drop: ["embedding"], note: (f, r) => {
     add(r.wanted.findings, f.id);
     add(r.wanted.items, f.item_id);
     add(r.wanted.people, ...json<{ id?: string }[]>(f.people as string, []).map((p) => p.id));
