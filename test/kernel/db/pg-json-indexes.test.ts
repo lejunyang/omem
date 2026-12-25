@@ -36,6 +36,8 @@ type Probe = {
 };
 
 const probes: Record<string, Probe> = {
+  runs_agent_work: { from: "src/kernel/agent/session/session-cleanup.ts",
+    sql: "select max(coalesce(finished_at, created_at)) at from runs where json_extract(input, '$.agentWorkId') = ?", params: ["w1"] },
   asks_browser_pending: { from: "src/adapters/remote/bridge/browser-bridge-gate.ts",
     sql: "select id from asks where status='pending' and json_type(context,'$.browser')='object' and json_extract(context,'$.browser.browserId')=? order by created_at", params: ["b1"] },
   asks_egress_pending: { from: "src/kernel/agent/egress/egress-run.ts", whole: true,
