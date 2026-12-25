@@ -39,8 +39,10 @@ export type SentRef = { channel: string; chatId: string; messageId: string; topi
  * first, so what the channel looks up while posting (who an @name is) is looked up as the caller. On Feishu the
  * default instance (`lark`) then posts as the bot in the async context, and `lark:<id>` still as its own bot.
  * Channels with one identity per instance ignore it.
+ * `signed`: an answer that says which run and which AI wrote it, like a conversation's answers do (Feishu: the
+ * small print under the card; a text split into parts carries it on the last one). Other channels ignore it.
  */
-export type SendMeta = { runId?: string | null; conversationId?: string | null; purpose?: string; plain?: boolean; dedupeKey?: string; asCaller?: boolean };
+export type SendMeta = { runId?: string | null; conversationId?: string | null; purpose?: string; plain?: boolean; dedupeKey?: string; asCaller?: boolean; signed?: boolean };
 
 export type ChannelCaps = {
   /** Asks drawn with buttons. forms: a form on the card; edit: the card changes once answered or closed. */

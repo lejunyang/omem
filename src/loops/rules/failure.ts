@@ -26,7 +26,7 @@ async function deliverFailure(app: App, runId: string, summary: string) {
   if (run.kind !== "agent" || !rule) throw new HttpError(400, "这不是规则任务");
   if (run.output.ruleFailure) return "这次运行的失败已经通知，不重复发送。";
   const claims = ruleRunClaims(app, run);
-  if (claims.length && claims.every(c => c.blocked)) return "这条消息已有别的入口处理";
+  if (claims.length && claims.every(c => c.reclaim())) return "这条消息已有别的入口处理";
   for (const claim of claims) claim.finish();
   let to = rule.failureTo ?? "owner";
   const body = `规则「${rule.name}」执行失败：\n${summary}`;
