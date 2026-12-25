@@ -60,7 +60,7 @@ onMounted(() => { if (!chats.value && !listing.value && info.value?.reads.connec
         <button type="button" class="btn ghost sm icon drop" aria-label="去掉这一条" title="去掉这一条" @click="rows = rows.filter((_, at) => at !== i)"><Icon name="x" :size="13" /></button>
         <div v-if="r.field === 'about'" class="sentence">
           <textarea class="input" rows="2" maxlength="400" :value="r.text" placeholder="用一句话说是什么样的内容，比如：聊到招聘和薪资的" aria-label="一句话说明" @input="(e) => change(i, { text: (e.target as HTMLTextAreaElement).value })" />
-          <UiCheckbox size="sm" class="small" :model-value="r.hold ?? false" @change="(hold) => change(i, { hold })">判断不了就先不收，恢复后自动补上</UiCheckbox>
+          <UiCheckbox size="sm" class="small" :model-value="r.hold ?? false" @change="(hold) => change(i, { hold })">判断不了就先不采集，恢复后自动补上</UiCheckbox>
           <span class="hint">每条消息、每篇文档由模型判断一次。别的条件先看，不满足的不发给它。</span>
         </div>
         <div v-if="inputOf(r.field) === 'targets'" class="picks">
