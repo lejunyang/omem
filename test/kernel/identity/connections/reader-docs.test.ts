@@ -25,22 +25,26 @@ beforeAll(() => {
   const answer = (source: string, user: string, allowed: number) => db.run(app.db, "insert into source_access(source_id, user_id, allowed, checked_at) values(?,?,?,?)", source, user, allowed, now);
   // Every combination of: open to the company (yes, no, never checked), each person's answer (yes, no, never asked),
   // how the source is kept (as usual, restricted, private, deleted), and what it is (document, no document id, something else).
+  // Written straight to the table: filing 300 sources one by one took longer than a busy machine gives a hook.
   let n = 0;
+  const add = (id: string, kind: string, uri: string, meta: object, kept: string) => db.run(app.db,
+    `insert into sources(id, space_id, kind, uri, title, hash, text, meta, captured_at, updated_at, deleted_at, visibility) values(?, 'personal', ?, ?, ?, ?, '正文', ?, ?, ?, ?, ?)`,
+    id, kind, uri, id, id, JSON.stringify(meta), now, now, kept === "deleted" ? now : null, kept === "deleted" ? "space" : kept);
+  db.tx(app.db, () => {
   for (const published of [1, 0, null]) for (const wang of [1, 0, null]) for (const lin of [1, null])
-    for (const kept of ["normal", "restricted", "private", "deleted"]) for (const what of ["doc", "doc-without-id", "doc-empty-id", "note"]) {
+    for (const kept of ["space", "restricted", "private", "deleted"]) for (const what of ["doc", "doc-without-id", "doc-empty-id", "note"]) {
       const token = `dox${++n}`;
-      const { id } = upsertSource(app, { spaceId: "personal", kind: what === "note" ? "note" : "doc", uri: `https://tenant.larkoffice.com/docx/${token}`, title: token, text: `${token}\n正文`,
-        meta: what === "doc-without-id" ? {} : { documentId: what === "doc-empty-id" ? "" : token } });
-      if (kept === "deleted") db.run(app.db, "update sources set deleted_at = ? where id = ?", now, id);
-      else if (kept !== "normal") db.run(app.db, "update sources set visibility = ? where id = ?", kept, id);
+      const id = `s-${token}`;
+      add(id, what === "note" ? "note" : "doc", `https://tenant.larkoffice.com/docx/${token}`, what === "doc-without-id" ? {} : { documentId: what === "doc-empty-id" ? "" : token }, kept);
       if (published !== null) open(token, published);
       if (wang !== null) answer(id, "u2", wang);
       if (lin !== null) answer(id, "u3", lin);
     }
   // The same document filed twice, one marked open without an address, one open that is not here.
-  upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/wiki/again", title: "again", text: "again\n正文", meta: { documentId: "dox1" } });
+  add("s-again", "doc", "https://tenant.larkoffice.com/wiki/again", { documentId: "dox1" }, "space");
   open("", 1);
   open("doxElsewhere", 1);
+  });
 });
 afterAll(() => app.db.close());
 
