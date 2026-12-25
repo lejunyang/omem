@@ -32,6 +32,10 @@ export type Tool = {
   also?: Record<string, string>;
   /** Offered to a run only when this says so for its person (a platform tool, once they connected one). */
   available?: (app: App, userId: string, turn?: Pick<ToolContext, "role" | "runId">) => boolean;
+  /**
+   * Whether it changes anything; `false` says for sure that it does not. Those are listed with MCP's `readOnlyHint`, by
+   * which Codex and Claude Code run several of them called in one answer at the same time, and any other tool on its own.
+   */
   write?: boolean;
   writes?: Writes;
   /** The built-in module the tool belongs to (kernel/modules/switch.ts); none for the ones still in agents/tools.ts and for plugins'. */

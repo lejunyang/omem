@@ -59,6 +59,7 @@ function groupsForReader(ctx: ToolContext, reader: ReturnType<typeof sharedReade
 function registerSkillReadTools() {
   def({
     name: "list_skills",
+    write: false,
     description: "列出技能（可复用的做法：步骤、格式、检查清单）。分组里的技能只列分组，group=分组名 列出这一组的技能、用途和是否启用。",
     schema: z.object({ include_drafts: z.boolean().optional(), group: z.string().optional().describe("列出这一组的全部技能（含停用的）") }),
     handler: async (ctx, a) => {
@@ -85,6 +86,7 @@ function registerSkillReadTools() {
 
   def({
     name: "read_skill",
+    write: false,
     description: "读取技能全文（以及它附带的文件列表）。做技能对应的事之前先读。",
     schema: z.object({ name: z.string().describe("技能名，或技能分组名（返回这一组按用途列出的技能）"), file: z.string().optional().describe("读技能目录里的附带文件；分组的 purposes/NN.md 是某个用途下各技能的说明") }),
     handler: async (ctx, a) => {

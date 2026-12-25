@@ -65,8 +65,12 @@ export function toolSchemas(filter?: Set<string> | null) {
 /** What an MCP client lists: the run's core tools, plus omem_help / omem_call for the rest (tool-help.ts). */
 export function mcpTools(filter?: Set<string> | null) {
   const { direct, rest } = splitDirect(toolSchemas(filter));
-  return rest.length ? [...direct.map(inBrief), ...metaSchemas(rest)] : direct;
+  return (rest.length ? [...direct.map(inBrief), ...metaSchemas(rest)] : direct).map(hinted);
 }
+
+/** A tool that changes nothing (Tool.write false) says so in MCP's own words: a client may run several of those at once. */
+const hinted = <T extends { name: string }>(t: T): T & { annotations?: { readOnlyHint: true } } =>
+  t.name === "omem_help" || tools.find((x) => x.name === t.name)?.write === false ? { ...t, annotations: { readOnlyHint: true } } : t;
 
 /**
  * What a run of omem's own lists, marked for Claude Code to load at the start: by default it keeps MCP tools behind a

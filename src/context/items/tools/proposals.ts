@@ -52,6 +52,7 @@ export function registerProposeItemUpdateTool() {
 export function registerItemProposalTools() {
   def({
     name: "list_item_proposals",
+    write: false,
     description: "查看还没处理的跨空间事项进展提案，读来源后决定应用或驳回（本人事项的进展宿主会直接并入，这里通常只有成员的）。",
     schema: z.object({}),
     handler: (ctx) => {

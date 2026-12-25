@@ -286,6 +286,7 @@ function itemTimeline(app: App, id: string, before?: number) {
 export function registerReadItemTool() {
   def({
     name: "read_item",
+    write: false,
     description: "读取一件事项的全貌：完整字段、当前来源、时间线（最近 40 条，更早的用 events_before 往前翻）、材料、工作文件，以及它在哪些会话和群里进行（places：每处最近的一句话或摘要）、正在为它跑的运行（runs）、它的上层（parent）和挂在下面的事项（children）；工作线另有“现在”（now）和还没定的下一步（next）；最近 24 小时为它告诉过本人的（told：时间、标题、要点、本人的反应）。纠正前先读。跨空间发现仍只读。",
     schema: z.object({ item_id: z.string({ error: "请用 item_id 填 list_items 或 search 返回的事项 id" }).describe("事项 id"),
       events_before: z.number().int().positive().optional().describe("往前翻时间线：只看 id 小于它的那些（填上次返回的 earlierEvents.before）") }),

@@ -137,6 +137,7 @@ export function registerShareReviewTool() {
 export function registerBranchHistoryTools() {
   def({
     name: "list_branches",
+    write: false,
     description: "列出代码仓库空间的分支（本地和 origin 上的，按最近提交排序），以及已经建了检索索引的分支。查某个分支上的代码用 search / find_symbol 的 branch 参数。",
     schema: z.object({ space: z.string(), query: z.string().optional().describe("按名字筛选"), fetch: z.boolean().optional().describe("先从 origin 拉取全部分支（git fetch origin）") }),
     handler: async (ctx, a) => {
@@ -156,6 +157,7 @@ export function registerBranchHistoryTools() {
 
   def({
     name: "code_history",
+    write: false,
     description: "查代码仓库里一些文件的历史：它们实现的需求点、改过它们的交办、在它们上面提过的评审问题、最近的提交。改之前看这里以前出过什么问题，评审时看这次有没有重犯。一次最多 20 个文件；业务空间下有几个仓库时路径写 仓库id/路径。",
     schema: z.object({
       space: z.string().describe("代码仓库空间，或挂着仓库的业务空间"),

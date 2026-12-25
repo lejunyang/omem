@@ -86,6 +86,7 @@ async function viewSearch(ctx: ToolContext, query: string, opts: Omit<SearchOpti
 export function registerSourceSearchTools() {
   def({
     name: "search",
+    write: false,
     description:
       "在知识库中检索：材料片段（文档/代码/聊天）、Wiki 页面、记忆、需求点。返回线索而非结论；需要细节时用 read_source / read_page / req_read 补读。查代码名称时直接用标识符。",
     schema: z.object({
@@ -188,6 +189,7 @@ export function registerSourceSearchTools() {
 
   def({
     name: "read_source",
+    write: false,
     description: "读取一个来源的内容：材料 id/路径（search 给的分享条目 id 也行，行号是原件的；可按 from/to 读指定行），也可用 msg:<消息id> 读取会话原话或已采集的飞书消息，或用 mem:<记忆id> 读记忆。材料里标着“材料已改 / 材料已删”的引用，带 as_cited 读引用时的内容。",
     schema: z.object({
       source: z.string({ error: "source 必填，填 search 返回的材料 id 或 msg:<消息 id>" }),
@@ -304,6 +306,7 @@ export function registerSourceSearchTools() {
 export function registerSourceScanTools() {
   def({
     name: "scan",
+    write: false,
     description:
       "穷举扫描：在空间内所有材料全文与有效记忆里找出包含任一关键词的每一行（不是排序后的前几条）。用于“一共几次 / 列出所有 / 总共花了多少”这类需要汇总多处材料的问题：给多个同义词、单复数、中英文写法。",
     schema: z.object({
@@ -403,6 +406,7 @@ export function registerSourceScanTools() {
 
   def({
     name: "list_sources",
+    write: false,
     description:
       "按目录浏览某空间的材料（不是全文检索）。不给 under 时列出顶层目录（知识库、飞书云文档、各类会话、网站、会议……）；under 给节点 key 列它下面 depth 层（默认 1），每行带节点 key、数量和关注程度。query/kind/level 筛选（level：focus 重点关注 / normal 一般 / reference 仅检索 / ignore 忽略）；给了 query 但没给 under 时按标题/路径平铺列出材料。",
     schema: z.object({
@@ -433,6 +437,7 @@ export function registerSourceScanTools() {
 export function registerRecallTool() {
   moduleDef("memory")({
     name: "recall",
+    write: false,
     description: "查记忆（事实、约定、偏好、经验、人物、决定）。默认只返回当前有效的；include_history=true 时也返回被更正/撤回的旧版本，用于回答“之前怎么约定的”“什么时候改的”。",
     schema: z.object({
       query: z.string().optional(),
