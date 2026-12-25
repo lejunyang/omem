@@ -1,11 +1,12 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { setCommandLookForTests } from "../../../../src/kernel/agent/acp/acp.ts";
+import { setCatalogRetryForTests, setCommandLookForTests, setEffortWaitForTests } from "../../../../src/kernel/agent/acp/acp.ts";
 import { runAcp } from "../../../../src/kernel/agent/acp/run-acp.ts";
 import { setCommandProbeForTests } from "../../../../src/kernel/agent/commands/command-activity.ts";
 import { isBackendDown, isRetryableAgentError, noteBreakdown } from "../../../../src/kernel/agent/run/runner.ts";
 import { downReason } from "../../../../src/kernel/agent/backends/capacity.ts";
 import { testApp } from "../../../helpers.ts";
+import { run } from "../../../../src/core/db.ts";
 import { idleTimeoutFor } from "../../../../src/kernel/agent/host/spawn.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import type { AgentEvent } from "../../../../src/kernel/agent/types.ts";
@@ -232,6 +233,38 @@ describe("agent stalls and provider queue", () => {
       app.db.close();
     }
   }, 90_000);
+
+  it("设置里定的强度模型没有时换成最近的一档，人点名的照旧报错；后端根本不让设时按它的默认", async () => {
+    const { saveProbe } = await import("../../../../src/loops/improve/probe.ts");
+    const app = testApp();
+    const waits = setCatalogRetryForTests({ named: [], other: [] });
+    setEffortWaitForTests(50);
+    const status = (events: AgentEvent[]) => events.filter(e => e.type === "status").map(e => (e as { text: string }).text);
+    try {
+      const turn = async (env: Record<string, string>, effort: string, level: true | "near") => {
+        const events: AgentEvent[] = [];
+        await runAcp({ ...fake(env, 8000), model: "m2", effort }, { app, cwd: process.cwd(), prompt: "hi", strictSelection: { model: true, effort: level } }, e => events.push(e));
+        return status(events);
+      };
+      // 会话列出了强度、没有这一档：没检测过也一样。
+      expect((await turn({ FAKE_TRAE: "1" }, "minimal", "near")).join("\n")).toMatch(/没有思考强度 minimal，改用 low/);
+      await expect(turn({ FAKE_TRAE: "1" }, "minimal", true)).rejects.toThrow(/指定 effort=minimal 不可用/);
+      // 检测过这个模型只有 high，会话里没列：启动时就按 high。
+      saveProbe(app, "fake", { at: new Date().toISOString(), agent: "fake", models: ["m2"], efforts: ["high"] });
+      const launched = { FAKE_TRAE: "1", FAKE_LAUNCHED: "m2:high", FAKE_CUT_UNTIL: String(Date.now() + 600_000) };
+      expect(await turn(launched, "medium", "near")).toEqual(expect.arrayContaining([
+        expect.stringMatching(/没有思考强度 medium，改用 high/), "思考强度 high 已在启动时指定（后端这次没有列出思考强度）"]));
+      await expect(turn(launched, "medium", true)).rejects.toThrow(/不支持设置 effort，无法使用指定值 medium/);
+      // 没检测过，会话也一直没有这项设置。
+      run(app.db, "delete from kv where key like 'probe:%'");
+      expect((await turn({ FAKE_TRAE: "1", FAKE_CUT_UNTIL: String(Date.now() + 600_000) }, "high", "near")).join("\n")).toMatch(/不支持设置 effort，使用其默认值/);
+    } finally {
+      setCatalogRetryForTests(waits);
+      setEffortWaitForTests(3_000);
+      app.events.emit("close");
+      app.db.close();
+    }
+  }, 60_000);
 
   it("starts the backend on the named model and level where its catalog entry says how, and takes a session already on the level", async () => {
     const { launchConfigEnv } = await import("../../../../src/kernel/agent/backends/catalog.ts");
