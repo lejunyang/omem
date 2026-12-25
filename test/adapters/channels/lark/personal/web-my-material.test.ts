@@ -52,6 +52,7 @@ it("没写完的、什么都不改的存不了；没起名字时用条件当名�
   expect(conditionProblem(muted)).toBe("");
   expect(draftProblem(muted)).toContain("至少选一个");
   expect(draftProblem({ ...muted, scope: "private" })).toBe("");
+  expect([draftProblem({ ...muted, everyone: true }), draftProblem({ ...muted, everyone: true, collect: "skip" })]).toEqual(["选一种处理方式，不然这条规则什么也不改", ""]);
   expect(draftName(muted, names)).toBe("设了免打扰");
   expect(draftName({ ...muted, name: " 不收免打扰 " }, names)).toBe("不收免打扰");
   const long = newDraft({ rows: [{ ...newRow("name"), text: Array(30).fill("聚餐").join("、") }] });
@@ -82,6 +83,7 @@ it("只管文档的规则拿会话试不出来，要说一声", () => {
 
 it("现在这样是因为什么；时间筛选；挪位置", () => {
   expect(because({ value: "skip", by: "rule", rule: "cr_1", name: "免打扰的不收" }, false)).toBe("规则“免打扰的不收”");
+  expect(because({ value: "skip", by: "rule", rule: "cr_2", name: "聚餐群不采集", everyone: true }, false)).toBe("全局规则“聚餐群不采集”");
   expect(because({ value: "ingest", by: "setting" }, true)).toBe("单独设的");
   expect(because({ value: "ingest", by: "setting" }, false)).toBe("在 设置 → 采集 里订阅了它");
   expect(followOption({ value: "skip", by: "default" }, "不收").label).toBe("不收（默认）");

@@ -3731,7 +3731,13 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   // 账号 → 采集设置 as 小林: his rules and his recent chats, each with what is done with it and why.
   { name: "my-material", path: "/account?section=mine", init: { "omem-token": xiaolinToken }, before: seedMyMaterial, prepare: async (p) => {
     await p.locator(".chat").first().waitFor();
-    await p.locator(".set-card").filter({ has: p.locator(".rules") }).evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.locator(".set-card").filter({ has: p.locator(".rules") }).first().evaluate(el => el.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(300);
+  } },
+  // 设置 → 采集 as the owner: the defaults by kind, and below them the rules for everyone.
+  { name: "capture-rules-everyone", path: "/settings?card=capture-rules", before: seedMyMaterial, prepare: async (p) => {
+    await p.locator("#set-capture-rules .rule").first().waitFor();
+    await p.locator("#set-lark-capture .kinds-head").evaluate(el => el.scrollIntoView({ block: "start" }));
     await p.waitForTimeout(300);
   } },
   // 删材料之前先看影响, and the receipt of one with a page nobody managed to write.
