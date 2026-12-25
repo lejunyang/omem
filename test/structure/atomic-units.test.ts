@@ -1,7 +1,11 @@
-import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import ts from "typescript";
 import { expect, it } from "vitest";
-import { analyze, BASELINE, counts, repoProgram, type Counts } from "../../scripts/atomic-units.ts";
+import { analyze, BASELINE, counts, type Counts, type Report } from "../../scripts/atomic-units.ts";
 
 /** One file of source, with the SQL entry it imports from. */
 function read(code: string) {
@@ -21,6 +25,10 @@ function read(code: string) {
   host.fileExists = (name) => of(name) !== undefined;
   host.readFile = of;
   host.getCurrentDirectory = () => root;
+  // Without these it asks the real disk whether /repo exists, and resolves no import.
+  host.directoryExists = () => true;
+  host.getDirectories = () => [];
+  host.realpath = (path) => path;
   const report = analyze(ts.createProgram(Object.keys(files), options, host), root);
   return { ...report, names: report.units.map((u) => `${u.name} ${u.kind}${u.traits.length ? ` ${u.traits.join("+")}` : ""}`) };
 }
@@ -80,8 +88,11 @@ it("counts queries in the callbacks of lists, and where nothing can be awaited",
   expect(kept.names).toEqual(["register(…) read-write"]);
 });
 
-it("没标成一个整体的代码、回调里和构造函数里的查询，只减不增", () => {
-  const now = counts(analyze(repoProgram(), process.cwd())), was = JSON.parse(readFileSync(BASELINE, "utf8")) as Record<string, Counts>;
+it("没标成一个整体的代码、回调里和构造函数里的查询，只减不增", async () => {
+  // In a process of its own: a minute of reading the whole repository here would leave the test runner unanswered.
+  const file = join(mkdtempSync(join(tmpdir(), "atomic-units-")), "report.json");
+  await promisify(execFile)(process.execPath, ["--no-warnings", "scripts/atomic-units.ts", "--json", file], { maxBuffer: 1 << 24 });
+  const now = counts(JSON.parse(readFileSync(file, "utf8")) as Report), was = JSON.parse(readFileSync(BASELINE, "utf8")) as Record<string, Counts>;
   const more = Object.entries(now).flatMap(([module, c]) => (Object.keys(c) as (keyof Counts)[])
     .filter((k) => c[k] > (was[module]?.[k] ?? 0)).map((k) => `${module} ${k}：${was[module]?.[k] ?? 0} → ${c[k]}`));
   expect(more, "先读后写的代码放进 withinTx；明细：node scripts/atomic-units.ts --json <文件>。确实要涨时用 --update-baseline，在提交说明里写原因").toEqual([]);
