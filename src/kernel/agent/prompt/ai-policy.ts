@@ -239,6 +239,10 @@ export function policyUsage(app: App) {
   return [...totals.values()];
 }
 
+const WAITED_OUT = "等待 AI 超时：";
+/** A run that failed because no AI came free in time: nothing of its work was tried. */
+export const waitedOutAI = (error: string | null | undefined) => !!error?.startsWith(WAITED_OUT);
+
 /** A durable wait frees the worker slot. Re-entry checks availability and the same deadline. */
 export async function waitForPolicy(app: App, scope: PolicyScope, runId: string | null): Promise<never> {
   const { getRun, setRunOutput, addRunEvent, ResumeRunAt } = await import("../run/runs.ts");
@@ -252,7 +256,7 @@ export async function waitForPolicy(app: App, scope: PolicyScope, runId: string 
     // Not being able to say so must not hide why the run failed.
     try { reportAiTimeout(app, scope, runId, runBeneficiary(app, runId)); }
     catch (e) { console.warn(`[omem] 等不到 AI 的提醒没有发出：${(e as Error).message}`); }
-    throw new Error("等待 AI 超时：" + text);
+    throw new Error(WAITED_OUT + text);
   }
   if (saved === undefined) {
     setRunOutput(app, runId, { aiPolicyWaitUntil: deadline });

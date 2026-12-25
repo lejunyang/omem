@@ -677,12 +677,12 @@ async function knownNearMaterial(app: App, userId: string, spaceId: string, spac
   return list.length ? `\n\n和这些材料相近的已有记忆（写之前先对照：同一件事有变化用 supersede，已经记过就不写，沿用已有的主题和叫法）：\n${list.map((x) => x.line).join("\n")}` : "";
 }
 
-/** 有人查数的空间里，新内容提到的对象已经有哪些口径条目：说法变了是改那一份，不是新提一条。 */
+/** 有人查数的空间里，新内容提到的对象已经有哪些口径条目：说法变了是改那一份，不是新提一条；条目里待确认的点一起给出来，读到依据就能定。 */
 function knownDefinitions(app: App, spaceId: string, reading: Reading[]) {
   if (!dataActive(app, [spaceId])) return "";
   const text = reading.map(r => sourceText(app, r.sourceId).split("\n").slice(r.from - 1, r.to).join("\n")).join("\n");
   const found = definitionsNamed(app, spaceId, text);
-  return found.length ? `\n\n这些材料提到的对象已经有口径条目：\n${found.map(d => `- src:${d.id} ${d.path}「${d.object}」${d.lastConfirmed ? `，最近确认 ${d.lastConfirmed}` : ""}`).join("\n")}` : "";
+  return found.length ? `\n\n这些材料提到的对象已经有口径条目：\n${found.map(d => `- src:${d.id} ${d.path}「${d.object}」${d.lastConfirmed ? `，最近确认 ${d.lastConfirmed}` : ""}${d.unsettled.length ? `；待确认：${truncate(d.unsettled.join("；"), 200)}` : ""}`).join("\n")}` : "";
 }
 
 export async function runIngestShadow(ctx: RunContext) {
