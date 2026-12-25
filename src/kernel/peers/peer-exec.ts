@@ -6,8 +6,7 @@ import { isAbsolute, join } from "node:path";
 import { unpackWorkCommand, workCommands, type WorkCaller } from "../../context/work/peer-work.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { all, dbBackend, exec, tx } from "../../core/db.ts";
-import { sqliteReadOnlyQuery } from "../db/sqlite-file.ts";
+import { all } from "../../core/db.ts";
 import { codeVersion, listPeers, nodeId } from "./peers.ts";
 import { listSchedules, nextRuns, triggerSchedule, upsertSchedule } from "../runs/scheduler.ts";
 import { roleNames } from "../../core/config.ts";
@@ -18,7 +17,7 @@ import { memoryHistory, memoryNow } from "../base/diagnostics/memory-watch.ts";
 import { loopStats, timed } from "../base/diagnostics/loop-monitor.ts";
 import { vectorIndex } from "../../context/search/vectors/vectors.ts";
 import { searchLatency } from "../../context/search/trace.ts";
-import { readProcess, readProcessStats } from "../../context/search/read-process.ts";
+import { readProcess, readProcessStats, SearchTimeout } from "../../context/search/read-process.ts";
 import { spawnerStats } from "../runs/spawner.ts";
 import { toolLatencyCached } from "./tool-latency.ts";
 import { tail, sh, restartSoon } from "./maintenance.ts";
@@ -46,6 +45,8 @@ function waitForReset(app: App, root: string, d: Rewritten, upgrade?: { restart:
 /** What diag says for a part it could not get: the part's name and why, never the whole answer lost. */
 export type Missing = { 没拿到: string };
 const PART_MS = 5000;
+/** The `sql` command: rows it answers with, and how long the query may take before it is stopped. */
+const PEER_SQL_ROWS = 500, PEER_SQL_MS = 60_000;
 
 /**
  * One part of diag on its own: a part that throws, or (async) takes longer than `ms`, is "没拿到" with
@@ -318,13 +319,16 @@ export const peerCommands: Record<string, Command> = {
     run: async (app) => (await import("../../adapters/remote/ide/ide-web.ts")).ideWebReport(app),
   },
   sql: {
-    description: "只读查询数据库（select / with / pragma，最多 500 行）",
+    description: `只读查询数据库（select / with / pragma，最多 ${PEER_SQL_ROWS} 行，最长 ${PEER_SQL_MS / 1000} 秒）；在单独的读进程里跑，不占服务主线程`,
     schema: z.object({ query: z.string().min(1).max(5000) }),
-    run: (app, a) => {
+    run: async (app, a) => {
       if (!/^\s*(select|with|pragma\s+table_info|pragma\s+index_list|explain)\b/i.test(a.query) || /;\s*\S/.test(a.query)) throw new HttpError(400, "只允许单条 select / with / pragma table_info 查询");
-      if (dbBackend(app.db) === "sqlite") return sqliteReadOnlyQuery(join(app.home, "omem.db"), a.query);
-      // PostgreSQL: the service's connection, inside a read-only transaction (the server refuses writes).
-      return tx(app.db, () => { exec(app.db, "set transaction read only"); return all(app.db, a.query).slice(0, 500); }, { mode: "deferred" });
+      try {
+        return await readProcess(app, "peer-sql").request<Record<string, unknown>[]>({ op: "peer-sql", sql: a.query, limit: PEER_SQL_ROWS }, PEER_SQL_MS);
+      } catch (e) {
+        if (e instanceof SearchTimeout) throw new HttpError(504, `查询超过 ${PEER_SQL_MS / 1000} 秒，已停止。先用 explain query plan 看它是不是在整表扫描，再加上能走索引的条件`);
+        throw new HttpError(400, (e as Error).message);
+      }
     },
   },
   git: {

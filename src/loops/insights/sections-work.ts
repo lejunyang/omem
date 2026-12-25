@@ -3,7 +3,7 @@ import { all, iterate, one } from "../../core/db.ts";
 import { accessibleSpaces } from "../../core/users.ts";
 import { json, now, truncate } from "../../core/util.ts";
 import { modelSendRows } from "../../kernel/agent/ai/model-sends.ts";
-import { IDLE_MEMORY_DAYS, idleMemories } from "../../kernel/agent/run/idle-memories.ts";
+import { IDLE_MEMORY_DAYS } from "../../kernel/agent/run/idle-memories.ts";
 import { DECISION_SCENES, decisionModelStats } from "../../kernel/asks/decision-log.ts";
 import { injectionObservability } from "../../kernel/base/diagnostics/injection-observability.ts";
 import { injectionUses } from "../../kernel/base/diagnostics/injection-uses.ts";
@@ -20,6 +20,7 @@ import { pageSources } from "../../context/wiki/distill/page-sources.ts";
 import { waitingForUse } from "../../context/wiki/upkeep.ts";
 import { memoryOrigin } from "../../context/wiki/origin.ts";
 import { isWikiMerge } from "../../context/wiki/proposals/merge.ts";
+import { idleReport } from "./idle-report.ts";
 import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
 import { runFiltered } from "./filters.ts";
 import { sceneOf } from "./scenes.ts";
@@ -276,8 +277,9 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
       s.charts.push({ title: "页面被读的情况", kind: "hbar", labels: ["现存页面", "期间读过"], series: [{ name: "页面", values: [pages.length, readPages.length] }], points: [s.metrics[0], point] });
     }
     if (scope === null && !c.f.space && shows("memory")) {
-      const memories = idleMemories(c.app.db, null, now());
-      if (memories.length) s.metrics.push(metric(c, "knowledge:idleMemories", "因为带了没用上而不再自动带的记忆", memories.length,
+      const memories = idleReport(c.app);
+      if (!memories) s.notes.push("一直没用上的记忆这次没数出来，请过几分钟再看。");
+      else if (memories.length) s.metrics.push(metric(c, "knowledge:idleMemories", "因为带了没用上而不再自动带的记忆", memories.length,
         memories.map(m => ({ id: m.id, at: "", label: truncate(m.subject ? `${m.subject} · ${m.content}` : m.content, 100), link: "#/memory", value: m.shown })),
         "条", `明细列出每条记忆最近 ${IDLE_MEMORY_DAYS} 天自动带上的次数。`));
     }

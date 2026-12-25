@@ -99,13 +99,13 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     expect(workFacts(app, { since: new Date().toISOString() }).chats).toEqual([]);
   });
 
-  it("picks the people the owner deals with, with their lines and where their card goes", () => {
-    const due = peopleDue(app, { since: new Date(base - 86400_000).toISOString(), limit: 8 });
+  it("picks the people the owner deals with, with their lines and where their card goes", async () => {
+    const due = await peopleDue(app, { since: new Date(base - 86400_000).toISOString(), limit: 8 });
     expect(due.map((p) => p.name)).toEqual(["小王", "小李"]);
     expect(due[0]).toMatchObject({ slug: "people/小王-wang", email: "wang@example.com", p2p: 2, hasCard: false });
     expect(due[0].lines.join("\n")).toMatch(/本人：按未发货的行算.*src:\w+#L\d+/);
     expect(due[1]).toMatchObject({ mentions: 1 });
-    expect(peopleDue(app, { since: new Date(base - 86400_000).toISOString(), limit: 1 })).toHaveLength(1);
+    expect(await peopleDue(app, { since: new Date(base - 86400_000).toISOString(), limit: 1 })).toHaveLength(1);
   });
 
   it("writes the page and the cards each night, keeps the owner's section, and skips a night with nothing new", async () => {
@@ -128,7 +128,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
     expect(quiet.output).toMatchObject({ quiet: true });
     // A new message from 小王: only his card is due.
     store("oc_wang", "小王", [msg("oc_wang", "wang", "对账报表也按这个改", 2 * 24 * 60 - 30)]);
-    expect(peopleDue(app, { since: new Date(base - 86400_000).toISOString(), limit: 8 }).map((p) => [p.name, p.hasCard])).toEqual([["小王", true]]);
+    expect((await peopleDue(app, { since: new Date(base - 86400_000).toISOString(), limit: 8 })).map((p) => [p.name, p.hasCard])).toEqual([["小王", true]]);
   });
 
   it("moves a card's word on someone's role into their shared profile, and fills in a chat's missing purpose", async () => {

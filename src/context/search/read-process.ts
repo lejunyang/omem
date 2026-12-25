@@ -24,6 +24,7 @@ export type ReadJob =
   | { op: "memory-vectors"; vector: Float32Array; sql: string; params: SQLInputValue[]; threshold: number; limit: number; exclude?: Set<string>; passiveAt?: string; prefer?: import("./asks/ask-vectors.ts").MemoryPreference }
   | BrowserContextJob
   | { op: "sql"; sql: string; params: SQLInputValue[]; stage?: string }
+  | { op: "peer-sql"; sql: string; limit: number }
   | ({ op: "scan-lines"; sql: string; params: SQLInputValue[]; stage?: string } & import("./scan-lines.ts").ScanLinesJob)
   | { op: "watch-origins"; runId: string; granted?: readonly string[] }
   | { op: "prepare"; spaces?: string[] }
@@ -191,12 +192,14 @@ export class ReadProcess {
   }
 }
 
-type Lane = "sql" | "vector" | "rerank" | "embedding" | "sandbox" | "documents" | "diagnostics";
+type Lane = "sql" | "vector" | "rerank" | "embedding" | "sandbox" | "documents" | "diagnostics" | "background" | "peer-sql";
 const cpus = availableParallelism();
 // SQLite readers can run in parallel. Keep one copy of the vector matrices and one background
 // embedding worker. Reranking takes its number from the settings (rerank.processes).
-// Document imports and sandbox startup must not queue each other or interactive text queries.
-const laneSizes = { sql: Math.min(4, Math.max(2, Math.floor(cpus / 16))), vector: 1, embedding: 1, sandbox: 1, documents: 1, diagnostics: 1 };
+// Document imports and sandbox startup must not queue each other or interactive text queries. Upkeep over
+// whole tables (background) and a query typed on another device (peer-sql) take minutes at worst: each has
+// its own, since a request past its deadline stops the process with everything queued behind it.
+const laneSizes = { sql: Math.min(4, Math.max(2, Math.floor(cpus / 16))), vector: 1, embedding: 1, sandbox: 1, documents: 1, diagnostics: 1, background: 2, "peer-sql": 1 };
 /** How long loading the reranking model may take before it counts as failed; the first load can be a download. */
 const RERANK_LOAD_MS = 10 * 60_000;
 /** What a loaded reranking model depends on: with another key it is loaded again. */
@@ -230,11 +233,11 @@ class ReadPool {
   }
 
   private add() {
-    // Diagnostic reports are infrequent. Release the memory used to aggregate a day of events early.
+    // Diagnostic reports, upkeep and queries from other devices are infrequent. Release the memory they took early.
     // A reranking request stops by itself at the first batch past its deadline (rerank.ts); ten minutes leave room for a first download.
     const options = this.lane === "vector" ? { idleMs: 30 * 60_000, killOnTimeout: false }
       : this.lane === "rerank" ? { killOnTimeout: false, hungMs: 10 * 60_000 }
-      : this.lane === "diagnostics" ? { idleMs: 30_000 } : {};
+      : this.lane === "diagnostics" || this.lane === "background" || this.lane === "peer-sql" ? { idleMs: 30_000 } : {};
     const worker = new ReadProcess(this.target, options);
     this.workers.push(worker);
     return worker;
@@ -337,6 +340,17 @@ export function rerankProcesses(app: App) {
 /** Without a grant filter the caller gets all known input spaces, to persist with derived material. */
 export function readWatchOrigins(app: App, runId: string, granted?: readonly string[], timeoutMs?: number) {
   return readProcess(app).request<Origins | undefined>({ op: "watch-origins", runId, granted }, timeoutMs).catch(() => null);
+}
+
+/** How long an upkeep query may take, waiting included. Nobody waits for its answer; past it the job fails and runs again at its next time. */
+export const BACKGROUND_MS = 5 * 60_000;
+/**
+ * A query over a whole table that no one is waiting for on the spot (nightly write-ups, hourly upkeep, counts for
+ * a report), in a process of its own: on the main thread every request, message and timer stops until the disk
+ * has answered. It sees what is committed, so never call it for rows the caller has just written in a transaction.
+ */
+export function backgroundRows<T>(app: App, stage: string, sql: string, params: SQLInputValue[], budgetMs = BACKGROUND_MS): Promise<T[]> {
+  return readProcess(app, "background").request<T[]>({ op: "sql", stage, sql, params }, budgetMs);
 }
 
 export async function searchRows<T>(app: App, stage: string, sql: string, ...params: SQLInputValue[]): Promise<T[]> {

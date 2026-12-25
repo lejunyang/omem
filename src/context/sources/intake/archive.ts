@@ -286,9 +286,11 @@ function armPendingCheck(app: App) {
 export function adoptPending(app: App, olderThanMs = PENDING_GRACE_MS) {
   if (!canFile(app)) return 0;
   const before = new Date(Date.now() - olderThanMs).toISOString();
+  // From the few that wait, never from every source: SQLite keeps the order of a cross join. Starting at
+  // `sources` it read each row past its text (visibility comes after it), a minute on a cold library.
   const ids = all<{ id: string }>(app.db,
-    `select r.source_id id from source_routes r join sources s on s.id = r.source_id join spaces p on p.id=s.space_id
-      where r.pending = 1 and s.deleted_at is null and s.visibility <> 'private' and s.updated_at <= ?
+    `select r.source_id id from source_routes r cross join sources s cross join spaces p
+      where r.pending = 1 and s.id = r.source_id and p.id = s.space_id and s.deleted_at is null and s.visibility <> 'private' and s.updated_at <= ?
         and not exists (select 1 from runs x, json_each(x.input, '$.sourceIds') j
           where x.kind in ('ingest', 'archive') and x.status in ('queued', 'running') and j.value = r.source_id
             and (x.kind='ingest' or (x.space_id=s.space_id and x.user_id=p.owner_id)))
