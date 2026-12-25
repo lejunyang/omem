@@ -112,6 +112,32 @@ function socketPath(dir: string, id: string) {
   return path.length < 100 ? path : join(tmpdir(), `omem-${id}.sock`);
 }
 
+/** Connect to the existing socket, including one fresh attempt at the end of a delayed startup. */
+export async function connectHostSocket(path: string, attach: boolean, stopped: () => boolean, budgetMs = 15_000): Promise<Socket> {
+  const deadline = performance.now() + budgetMs;
+  let finalAttempt = false;
+  for (;;) {
+    if (stopped()) throw new Error("omem 正在停止");
+    try {
+      return await new Promise<Socket>((resolve, reject) => {
+        const s = connect(path);
+        s.once("connect", () => { s.off("error", reject); resolve(s); });
+        s.once("error", reject);
+      });
+    } catch (e) {
+      if (stopped() || finalAttempt || attach) throw new Error(`连不上 Agent 宿主：${(e as Error).message}`);
+      // The ENOENT may have been reported before the host listened, but delivered after
+      // a long synchronous step in omem. Try the current socket once even past the
+      // deadline; never extend the retry loop indefinitely.
+      if (performance.now() >= deadline) finalAttempt = true;
+      else {
+        await new Promise((r) => setTimeout(r, Math.min(100, Math.max(0, deadline - performance.now()))));
+        if (performance.now() >= deadline) finalAttempt = true;
+      }
+    }
+  }
+}
+
 const live = new Set<HostedChild>();
 
 /**
@@ -156,21 +182,7 @@ export class HostedChild extends EventEmitter {
   }
 
   private async open(path: string, key: string, attach: boolean): Promise<HostHello> {
-    const deadline = Date.now() + 15_000;
-    let sock: Socket;
-    for (;;) {
-      try {
-        sock = await new Promise<Socket>((resolve, reject) => {
-          const s = connect(path);
-          s.once("connect", () => { s.off("error", reject); resolve(s); });
-          s.once("error", reject);
-        });
-        break;
-      } catch (e) {
-        if (this.inert || this.exited || Date.now() > deadline || attach) throw new Error(`连不上 Agent 宿主：${(e as Error).message}`);
-        await new Promise((r) => setTimeout(r, 100));
-      }
-    }
+    const sock = await connectHostSocket(path, attach, () => this.inert || this.exited);
     if (this.inert) { sock.destroy(); throw new Error("omem 正在停止"); }
     sock.on("error", () => {});
     let hello: ((h: HostHello) => void) | undefined;
