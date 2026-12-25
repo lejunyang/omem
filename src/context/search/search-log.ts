@@ -80,10 +80,10 @@ export function unopenedWikiPages(app: App, at = Date.now(), search?: { hits: Hi
   return pages;
 }
 
-/** The search going on is for a run that answers no one (writing a page, reading in): nobody waits for it. */
+/** The search going on is for a run nobody waits for (writing a page, reading in), as somebody does for an answer, a rule's run and a flow's stage. */
 export function searchAside(app: App): boolean {
   const runId = searchRun.getStore();
-  return !!runId && !turns.get(app)?.get(runId)?.answers;
+  return !!runId && !turns.get(app)?.has(runId);
 }
 
 type SearchObserver = { search(query: string): void; open(refs: string[]): void; cite(refs: string[]): void };
