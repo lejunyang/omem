@@ -3,6 +3,7 @@ import { all, run } from "../../../src/core/db.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
+import { writePage } from "../../../src/context/wiki/store.ts";
 import { injected, type InjectionBase } from "../../../src/kernel/agent/run/context-inputs.ts";
 import { __testHandlers, createRun, registerHandler, startWorker, stopWorker, waitForRun, type RunContext } from "../../../src/kernel/agent/run/runs.ts";
 import { carriedBy, carryInjection, injectionUses, markCarried, pruneInjectionUses, settleCarried } from "../../../src/kernel/base/diagnostics/injection-uses.ts";
@@ -53,6 +54,19 @@ it("打开、引用、调用过的算用上，按种类记，跑完才计入", a
   expect(uses()).toEqual({ "memory.lessons": { carried: 3, used: 1 }, "skills.index": { carried: 2, used: 1 }, "cases.focus": { carried: 1, used: 1 } });
   expect(carriedBy(app, id).find(r => r.injection === "skills.index")!.refs).toEqual({ "skill:pick-report": 1, "skill:look-around": 0 });
   expect(uses(day(-3), day(-2))).toEqual({});
+});
+
+it("开头列的材料和页面：打开的、引用的算用上；页面按 [[路径]] 引用也认", async () => {
+    const lead = (ref: string) => ({ ref, text: ref });
+    writePage(app, "personal", "ops/gateway", { meta: { title: "网关手册" }, body: "先看日志。" }, { commit: false });
+    const id = await finished(async ({ run: { id } }) => {
+      injected("search.opening", { ...base(id), slot: "turn", leads: ["page:personal/ops/gateway", "page:personal/ops/cert", "page:personal/ops", "src:notes-a1", "src:notes-b2"].map(lead), withTools: true });
+      const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: id, actor: "agent", role: "assistant", spaceId: "personal", spaces: ["personal"], tools: null }))!;
+      await callTool(ctx, "read_page", { page: "ops/gateway" });
+      return "先换证书（[[ops/cert|证书]]），见 [记录](src:notes-b2#L3)。";
+    });
+    expect(uses()).toEqual({ "search.opening": { carried: 5, used: 3 } });
+    expect(carriedBy(app, id)[0].refs).toEqual({ "page:personal/ops/gateway": 1, "page:personal/ops/cert": 1, "page:personal/ops": 0, "src:notes-a1": 0, "src:notes-b2": 1 });
 });
 
 it("只改自己这次运行的，别的运行带过同一条不受影响；失败的运行不计入", async () => {

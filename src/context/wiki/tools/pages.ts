@@ -10,6 +10,7 @@ import { findSpace } from "../../../core/spaces.ts";
 import { upkeepRoles } from "../../../core/config.ts";
 import { run } from "../../../core/db.ts";
 import { recordSearchOpen } from "../../search/search-log.ts";
+import { markCarried } from "../../../kernel/base/diagnostics/injection-uses.ts";
 import { citeText } from "../../sources/links/cite-anchors.ts";
 import { ownProfile, wikiSpace } from "../../../kernel/tools/turn.ts";
 import { canonicalSourceId } from "../../sources/links/duplicates.ts";
@@ -111,6 +112,7 @@ export function registerPageReadTools() {
       if (ctx.actor === "agent" && reading)
         run(ctx.app.db, "insert into page_reads(space_id, slug, day, n) values(?,?,?,1) on conflict(space_id, slug, day) do update set n = n + 1", id, p.slug, new Date().toISOString().slice(0, 10));
       if (!ctx.view && !ctx.shadow) recordSearchOpen(ctx.app, ctx.runId, `page:${id}/${p.slug}`, c.sources.map(s => `src:${s.sourceId}`));
+      markCarried(ctx.app, ctx.runId, [`page:${id}/${p.slug}`]);
       // A share entry's citation (sources/shared/cites.ts) is named by the entry; one revoked or whose original was deleted says which.
       const stale = c.sources.filter((s) => (s.entry ? s.entry === "active" && s.stale : s.stale || s.deleted));
       const closed = c.sources.filter((s) => s.note);

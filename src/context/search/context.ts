@@ -9,7 +9,7 @@ export const contextDeclarations: readonly ContextDeclaration[] = [
     read: {
       tools: ["search", "scan", "find_symbol", "recall"], search: false,
       injections: [{
-        id: "search.opening", slots: ["task", "turn"], inputs: { task: "OpeningTaskInput", turn: "OpeningTurnInput" }, order: 15,
+        id: "search.opening", label: "开头列的材料和页面", slots: ["task", "turn"], inputs: { task: "OpeningTaskInput", turn: "OpeningTurnInput" }, order: 15,
         condition: { predicate: "search.openingAvailable" },
         budgets: [{ unit: "items", max: 8, setting: "search.opening.first" }, { unit: "items", max: 3, setting: "search.opening.later" }],
       }],

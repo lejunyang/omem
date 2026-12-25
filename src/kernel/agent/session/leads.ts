@@ -10,6 +10,8 @@ export type TurnLead = {
   text: string;
 };
 export type TurnLeadsInput = {
+  /** The run they are for; null for one that nothing is kept of. */
+  runId: string | null;
   /** What the turn or the task is about (about.ts). */
   about: string;
   spaceId: string;
@@ -45,7 +47,7 @@ export function refsIn(text: string): Set<string> {
 async function find(app: App, runId: string | null, prep: Pick<PreparedRun, "tools" | "recall" | "contextBase">, turn: Pick<TurnLeadsInput, "about" | "exclude" | "conversationId" | "limit">): Promise<TurnLead[]> {
   const materials = prep.tools.has("read_source"), pages = prep.tools.has("read_page");
   if (!app.config.search.opening.enabled || !turn.limit || !prep.recall || !turn.about || !(materials || pages)) return [];
-  const input: TurnLeadsInput = { ...turn, spaceId: prep.recall.sourceSpace, readable: prep.contextBase.readable, userId: prep.recall.userId, materials, pages };
+  const input: TurnLeadsInput = { ...turn, runId, spaceId: prep.recall.sourceSpace, readable: prep.contextBase.readable, userId: prep.recall.userId, materials, pages };
   const started = Date.now();
   let timer: NodeJS.Timeout | undefined;
   try {

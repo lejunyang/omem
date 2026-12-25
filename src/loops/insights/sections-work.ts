@@ -211,7 +211,7 @@ export function knowledgeSection(c: Ctx, params: Record<string, string> = {}): S
   if (c.owner && !specific) {
     if (!c.f.space && shows(null)) {
       const labels = new Map(contextDeclarations().flatMap(({ declaration }) =>
-        declaration.read.injections.map(i => [i.id, declaration.label] as const)));
+        declaration.read.injections.map(i => [i.id, i.label ?? declaration.label] as const)));
       const results = new Map<string, { win: number; tie: number; loss: number; paired: number; saved: number }>();
       for (const row of all<{ variant: string; cost: string; verdict: "win" | "tie" | "loss" }>(c.app.db,
         "select variant, cost, verdict from replays where axis = 'I1' and verdict in ('win','tie','loss') and at >= ? and at < ? order by at", c.f.start, c.f.end)) {

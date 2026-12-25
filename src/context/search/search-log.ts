@@ -17,7 +17,7 @@ type Entry = { id: string; refs: Set<string>; opened: Set<string>; other: Set<st
 type Turn = {
   userId: string; spaceId: string | null; spaces: number; recent: Entry[]; cited: Set<string>;
   /** What later questions put alike are told of (uses/uses.ts): the first searches, and the materials opened. None for a guest: whoever asks from outside does not shape what members find. */
-  uses: { conversationId: string | null; texts: Set<string>; opened: Set<string> } | null;
+  uses: { conversationId: string | null; texts: Set<string>; opened: Set<string>; /** What the turn itself was about. */ words?: string } | null;
 };
 /** Searches of one turn kept for later questions. */
 const USE_TEXTS = 6;
@@ -97,6 +97,12 @@ export function beginSearchLog(app: App, ctx: { id: string; kind: string; input:
     const conversationId = conversationOfRun(app, ctx.id);
     map.set(ctx.id, { userId: ctx.userId, spaceId: ctx.spaceId, spaces, recent: [], cited: new Set(), uses: ctx.kind === "guest" ? null : { conversationId, texts: new Set(), opened: new Set() } });
   } catch (e) { warn(e); }
+}
+
+/** What the turn is about, in the words its leads were looked up with (opening/opening.ts): kept for later questions when it went straight to one of those and searched for nothing. */
+export function noteTurnWords(app: App, runId: string, words: string) {
+  const uses = turns.get(app)?.get(runId)?.uses;
+  if (uses) uses.words = words;
 }
 
 export function searchResultRef(hit: Hit) {
@@ -182,7 +188,7 @@ export function finishSearchLog(app: App, runId: string) {
     const strings = (v: unknown): string[] => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
     if (output) for (const text of strings(JSON.parse(output))) recordSearchCites(app, runId, text);
     const { uses } = turn, sources = [...turn.cited].flatMap(ref => ref.startsWith("src:") ? [ref.slice(4)] : []);
-    if (uses) recordUses(app, { runId, userId: turn.userId, conversationId: uses.conversationId, texts: [...uses.texts], cited: sources, opened: [...uses.opened] });
+    if (uses) recordUses(app, { runId, userId: turn.userId, conversationId: uses.conversationId, texts: uses.texts.size || !uses.words ? [...uses.texts] : [uses.words], cited: sources, opened: [...uses.opened] });
     // Only citations of returned results count. Use the same intersection for storage and the cache.
     if (!turn.cited.size) return;
     const cited = new Set<string>();
