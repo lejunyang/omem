@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { fieldsSchema, viewSchema, checkFields, checkView } from "../../../kernel/asks/ui-blocks.ts";
+import { fieldsSchema, viewSchema, checkFields, checkView, FIELD_TYPES } from "../../../kernel/asks/ui-blocks.ts";
 import { findUser, accessibleSpaces } from "../../../core/users.ts";
 import { one, all } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -25,6 +25,10 @@ export function registerAskUserTool() {
       to: z.string().max(80).optional().describe("问别人（omem 的用户 id 或名字），只在本人自己的对话里、本人让你去问时用；对方要能看这个会话所在的空间。问题只发给对方，回答回到这里。对方没看过这个会话，第一段用一句话提问，再用空行分开两段。**现在** 写事情从哪来、谁提的、什么现象、已查实什么。**问题** 写卡在哪、为何请对方定。两段都必填"),
       wait_seconds: z.number().int().min(0).max(ASK_WAIT_MAX).optional().describe(`先等多久（默认 40，最多 ${ASK_WAIT_MAX}；表单填得慢，可以给 0 直接结束这一轮）`),
     }),
+    brief: {
+      fields: `要本人一次填好几件事的表，每个字段写 id、label、type：${FIELD_TYPES}。各自怎么写先看 omem_help("ask_user")；只有一件事时不用`,
+      view: `答题时要看的内容（表格、图表、指标、方案对比、时间线、文字），放在问题和字段之间，写法和 show 的 components 一样`,
+    },
     handler: async (ctx, a) => {
       if (ctx.shadow) return "（对比运行）不向本人提问，按你认为最合理的选择继续。";
       if (findUser(ctx.app, ctx.userId)?.role === "observer") {
