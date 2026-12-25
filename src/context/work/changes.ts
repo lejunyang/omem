@@ -137,7 +137,7 @@ const metricChanges = (app: App, q: ChangeQuery): WorkChange[] =>
 
 /** 一件交办只算最近一次：再动了就挪到新的时间上。 */
 const codeChanges = (app: App, q: ChangeQuery): WorkChange[] =>
-  listCodeWorks(app, { forUserId: q.userId, ended: true, limit: 500 })
+  listCodeWorks(app, { forUserId: q.userId, ended: true, limit: 500, changedSince: q.since })
     .filter((w) => w.updatedAt >= q.since && w.updatedAt < until(q) && (!w.spaceId || q.spaces.includes(w.spaceId)) && (!q.items || !!w.item && q.items.includes(w.item.id)))
     .map((w) => ({
       at: w.updatedAt, id: `work:${w.rootId}`, kind: "code", about: w.rootId, title: w.title, refs: [`run:${w.latestId}`],

@@ -3,6 +3,7 @@ import { preCheckOf, type PreCheck } from "../checks/pre-check.ts";
 import { hostAccount } from "../../../kernel/identity/space-jobs.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
+import { readProcess } from "../../../context/search/read-process.ts";
 import { json, localStamp, now } from "../../../core/util.ts";
 import { reqStatuses } from "../../../context/items/work/requirements.ts";
 import { codeDesigns, type CodeDesignSummary } from "../extension-points.ts";
@@ -110,6 +111,8 @@ export type WorkFilter = {
   visibleTo?: RunAudience;
   /** Personal reports include the work done for this person, even when they can see more. */
   forUserId?: string;
+  /** Only works a round of which was started or finished since then. */
+  changedSince?: string;
 };
 
 function workPredicate(viewer: RunAudience) {
@@ -118,7 +121,13 @@ function workPredicate(viewer: RunAudience) {
   return { sql: `${root.sql} and not exists(select 1 from runs x where json_extract(x.input,'$.continueFrom')=runs.id and not ${round.sql})`, params: [...root.params, ...round.params] };
 }
 
-export function listCodeWorks(app: App, f: WorkFilter = {}): CodeWork[] {
+type Query = { sql: string; params: (string | number)[] };
+
+/**
+ * The first runs of the works asked for. What it reads of each is in the run's whole output (54 MB for 530 works,
+ * seconds from a cold disk): on the main thread only with `roots` or `changedSince`, which leave a few.
+ */
+function rootsQuery(app: App, f: WorkFilter): Query | null {
   const where = ["kind = 'code'", "json_extract(input, '$.continueFrom') is null"];
   const params: (string | number)[] = [];
   if (f.forUserId) {
@@ -131,8 +140,12 @@ export function listCodeWorks(app: App, f: WorkFilter = {}): CodeWork[] {
     params.push(...f.spaces, ...f.spaces);
   }
   if (f.roots) {
-    if (!f.roots.length) return [];
+    if (!f.roots.length) return null;
     where.push(`id in (${f.roots.map(() => "?").join(",")})`), params.push(...f.roots);
+  }
+  if (f.changedSince) {
+    where.push("id in (select coalesce(json_extract(x.input, '$.continueFrom'), x.id) from runs x where x.kind = 'code' and (x.created_at >= ? or x.finished_at >= ?))");
+    params.push(f.changedSince, f.changedSince);
   }
   if (f.visibleTo) {
     const filter = workPredicate(f.visibleTo);
@@ -146,8 +159,29 @@ export function listCodeWorks(app: App, f: WorkFilter = {}): CodeWork[] {
       or exists (select 1 from runs x where x.kind = 'code' and json_extract(x.input, '$.continueFrom') = runs.id and (x.id = ? or x.title like ? escape '!')))`);
     params.push(q, like, like, like, q, like);
   }
-  const roots = all<RootRow>(app.db, `select ${ROOT_COLS} from runs where ${where.join(" and ")}`, ...params);
-  const works = buildWorks(app, roots).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+  return { sql: `select ${ROOT_COLS} from runs where ${where.join(" and ")}`, params };
+}
+
+/** On the main thread: for a few works (`roots`, `changedSince`). For the whole list see `readCodeWorks`. */
+export function listCodeWorks(app: App, f: WorkFilter & ({ roots: string[] } | { changedSince: string })): CodeWork[] {
+  const query = rootsQuery(app, f);
+  if (!query) return [];
+  const roots = all<RootRow>(app.db, query.sql, ...query.params);
+  return shown(buildWorks(app, roots, roundsOf(app, roots.map((r) => r.id))), f);
+}
+
+/** The whole list, for a page someone waits for: what is in the runs' outputs is read in the read process. */
+export async function readCodeWorks(app: App, f: WorkFilter = {}): Promise<CodeWork[]> {
+  const read = <T>(query: Query | null) => query ? readProcess(app).request<T[]>({ op: "sql", stage: "code-works", ...query }, 30_000) : [];
+  const roots = await read<RootRow>(rootsQuery(app, f));
+  const rounds = await read<RoundRow>(roundsQuery(roots.map((r) => r.id)));
+  // Two reads a moment apart: a work deleted in between has no rounds left.
+  const there = new Set(rounds.map((r) => r.root));
+  return shown(buildWorks(app, roots.filter((r) => there.has(r.id)), rounds), f);
+}
+
+function shown(all: CodeWork[], f: WorkFilter) {
+  const works = all.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
   const ended = works.filter((w) => w.stage.group === "ended");
   const rest = works.filter((w) => w.stage.group !== "ended");
   return [...rest, ...(f.ended ? ended : ended.slice(0, 10))].slice(0, Math.min(f.limit ?? 300, 500));
@@ -160,30 +194,36 @@ export function codeWork(app: App, runId: string, visibleTo?: WorkFilter["visibl
   const filter = visibleTo && workPredicate(visibleTo);
   const root = all<RootRow>(app.db, `select ${ROOT_COLS} from runs where id = ? ${filter ? "and " + filter.sql : ""}`, r.root, ...filter?.params ?? [])[0];
   if (!root) return null;
-  const [work] = buildWorks(app, [root]);
-  const roundList = roundsOf(app, [root.id]).map((x, i) => ({ id: x.id, round: x.round ?? i + 1, status: x.status, title: x.title, verdict: x.verdict, createdAt: x.created_at, finishedAt: x.finished_at }));
+  const rounds = roundsOf(app, [root.id]);
+  const [work] = buildWorks(app, [root], rounds);
+  const roundList = rounds.map((x, i) => ({ id: x.id, round: x.round ?? i + 1, status: x.status, title: x.title, verdict: x.verdict, createdAt: x.created_at, finishedAt: x.finished_at }));
   const artifacts = all<{ n: number }>(app.db, "select count(*) n from run_artifacts where work_id = ?", root.id)[0]?.n ?? 0;
   const design = codeDesigns().detail(app, root.id);
   return { ...work, task: root.task ?? "", roundList, points: featurePoints(app, work.reqs.map((n) => n.id)), artifacts, preCheck: preCheckOf(app, root.id), design };
 }
 
 function roundsOf(app: App, roots: string[]): RoundRow[] {
-  if (!roots.length) return [];
+  const query = roundsQuery(roots);
+  return query ? all<RoundRow>(app.db, query.sql, ...query.params) : [];
+}
+
+function roundsQuery(roots: string[]): Query | null {
+  if (!roots.length) return null;
   const marks = roots.map(() => "?").join(",");
-  return all<RoundRow>(app.db, `select id, coalesce(json_extract(input, '$.continueFrom'), id) root, status, title, json_extract(input, '$.round') round,
+  return { sql: `select id, coalesce(json_extract(input, '$.continueFrom'), id) root, status, title, json_extract(input, '$.round') round,
       json_extract(output, '$.verdict') verdict, json_extract(output, '$.appliedAt') applied_at, json_extract(output, '$.discardedAt') discarded_at,
       coalesce(json_extract(output, '$.stoppedByOwner'),json_extract(output, '$.stoppedBySupervisor')) stopped, json_extract(output, '$.reviewStage') stage, json_extract(output, '$.designWait.by') design_by,
       json_array_length(json_extract(output, '$.reviewPlan.checks')) plan_checks, created_at, finished_at,
       case when status = 'queued' and not_before > ? then json_extract(output, '$.quotaWait.until') end quota_until
-    from runs where kind = 'code' and (id in (${marks}) or json_extract(input, '$.continueFrom') in (${marks})) order by created_at`, now(), ...roots, ...roots);
+    from runs where kind = 'code' and (id in (${marks}) or json_extract(input, '$.continueFrom') in (${marks})) order by created_at`, params: [now(), ...roots, ...roots] };
 }
 
-function buildWorks(app: App, roots: RootRow[]): CodeWork[] {
+function buildWorks(app: App, roots: RootRow[], roundRows: RoundRow[]): CodeWork[] {
   if (!roots.length) return [];
   const ids = roots.map((r) => r.id);
   const marks = ids.map(() => "?").join(",");
   const rounds = new Map<string, RoundRow[]>(ids.map((id) => [id, []]));
-  for (const x of roundsOf(app, ids)) rounds.get(x.root)?.push(x);
+  for (const x of roundRows) rounds.get(x.root)?.push(x);
   const latest = [...rounds.values()].map((l) => l.at(-1)!.id);
   const lastMarks = latest.map(() => "?").join(",");
   const reviewing = new Set(all<{ parent_id: string }>(app.db, `select distinct parent_id from runs where kind = 'review' and status in ('queued', 'running') and parent_id in (${lastMarks})`, ...latest).map((x) => x.parent_id));

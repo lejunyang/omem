@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 327,
+  "sqliteVersion": 328,
   "objects": [
     {
       "name": "chunks_fts",
@@ -2521,13 +2521,7 @@
     {
       "table": "wiki_nodes",
       "column": "rowid",
-      "references": [
-        {
-          "file": "src/context/sources/catalog.ts",
-          "line": 60,
-          "static": true
-        }
-      ]
+      "references": []
     },
     {
       "table": "wiki_questions",
@@ -2570,6 +2564,16 @@
       "file": "src/context/search/sqlite-text-index.ts",
       "line": 63,
       "sql": "delete from ${…} where rowid = ?"
+    },
+    {
+      "file": "src/context/sources/catalog.ts",
+      "line": 66,
+      "sql": "${…} order by rowid"
+    },
+    {
+      "file": "src/context/sources/catalog.ts",
+      "line": 76,
+      "sql": "${…} where token in (select value from json_each(?)) order by rowid"
     },
     {
       "file": "src/kernel/agent/run/runs.ts",
