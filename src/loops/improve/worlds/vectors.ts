@@ -1,11 +1,12 @@
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
-import { embeddingStatus, embedPending, embedPendingAsks, embedPendingMemories } from "../../../context/search/vectors/embeddings.ts";
+import { embeddingStatus, embedPending, embedPendingAsks, embedPendingMemories, embedPendingPages, embedPendingUses } from "../../../context/search/vectors/embeddings.ts";
+import { pendingPages } from "../../../context/search/vectors/page-vectors.ts";
 import { prepareSkillVectors } from "../../../context/skills/skill-suggest.ts";
 
 const BATCH = 64;
 const waiting = (app: App) => one<{ n: number }>(app.db, `select (select count(*) from chunks where embedding is null and space_id not like 'wt-%')
-  + (select count(*) from memories where embedding is null and status = 'active') + (select count(*) from ask_vectors where embedding is null) n`)!.n;
+  + (select count(*) from memories where embedding is null and status = 'active') + (select count(*) from ask_vectors where embedding is null) + (select count(*) from search_uses where embedding is null) n`)!.n + pendingPages(app);
 
 /**
  * Every vector a run would find in the library it was frozen from: of passages, memories, what pages and memories are
@@ -13,7 +14,7 @@ const waiting = (app: App) => one<{ n: number }>(app.db, `select (select count(*
  * searches by words alone. Ends when none is missing, and says so when the model gives up on the way.
  */
 export async function embedWorld(app: App) {
-  for (const step of [embedPending, embedPendingMemories, embedPendingAsks]) while (await step(app, BATCH)) { /* a batch at a time */ }
+  for (const step of [embedPending, embedPendingMemories, embedPendingAsks, embedPendingPages, embedPendingUses]) while (await step(app, BATCH)) { /* a batch at a time */ }
   const left = waiting(app), skills = await prepareSkillVectors(app);
   // Asks whose memory is no longer in use are never embedded.
   const idle = one<{ n: number }>(app.db, "select count(*) n from ask_vectors a join memories m on a.target_type = 'memory' and m.id = a.target_id where a.embedding is null and m.status <> 'active'")!.n;

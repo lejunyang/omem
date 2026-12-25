@@ -8,8 +8,10 @@ import { getSource, upsertSource } from "../../../../src/context/sources/store.t
 import { startServer } from "../../../../src/app/http/server.ts";
 import { persistChatMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { memoriesFor, routeWatchedMessages, seedContext } from "../../../../src/adapters/channels/lark/messages/lark-watch.ts";
-import { addMessage, findThread, setChatSettings, threadMessages, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { addMessage, createThread, findThread, setChatSettings, threadMessages, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { coldContext, watchedNote } from "../../../../src/kernel/agent/session/sessions.ts";
+import { recallForTurn } from "../../../../src/kernel/agent/session/recall.ts";
+import type { PreparedRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { callTool } from "../../../../src/agents/tools.ts";
 import { receive } from "../../../../src/kernel/agent/session/inbox.ts";
 import { __testHandlers, cancelRun, createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -123,6 +125,27 @@ function personalEmbedder() {
   return embed;
 }
 
+it("对话前找相关的东西：只授权了部分空间的插件只拿到这条消息，没有限制的连前文一起", async () => {
+  const app = fixture(), undo: (() => void)[] = [], embed = vi.fn(async (texts: string[]) => texts.map(() => [1, 0]));
+  cleanup.push(() => undo.reverse().forEach(stop => stop()), () => closeReadProcess(app));
+  const thread = createThread(app, { spaceId: "personal", channel: "web", title: "项目 A 上线", userId: "owner" });
+  addMessage(app, thread.id, "user", "谁在管发布");
+  addMessage(app, thread.id, "assistant", "小王在管");
+  addMessage(app, thread.id, "user", "现在什么情况");
+  const prep = { tools: new Set(["read_source", "read_page"]), recall: { sourceSpace: "personal", spaces: null, agent: null, own: "assistant", userId: "owner" }, profile: { id: "p" }, contextBase: { readable: null }, lessonIds: [] } as unknown as PreparedRun;
+  const asked = async (spaces: { id: string; name: string }[]) => {
+    undo.splice(0).reverse().forEach(stop => stop());
+    registerProcessHooks(manifestSchema.parse({ id: "vector", name: "向量", spaces, permissions: { embedder: true } }), undo).embedder({ id: "small", name: "示例", model: "first", dimensions: 2, embed });
+    resetEmbedder();
+    embed.mockClear();
+    const run = createRun(app, { kind: "ask", title: "问发布", spaceId: "personal", userId: "owner" });
+    await recallForTurn(app, run.id, thread.id, prep, { said: "现在什么情况", continuing: false, thread, messages: threadMessages(app, thread.id, { limit: 1 }), context: { conversationId: thread.id, candidates: [] } });
+    return embed.mock.calls.flatMap(([texts]) => texts);
+  };
+  expect(await asked([{ id: "personal", name: "个人" }])).toEqual(["现在什么情况"]);
+  expect(await asked([])).toEqual(["现在什么情况\n项目 A 上线\n谁在管发布\n小王在管"]);
+});
+
 function watchSearchFixture() {
   const app = fixture();
   const embed = personalEmbedder();
@@ -134,6 +157,8 @@ function watchSearchFixture() {
   const watch = saveContext(app, { userId: "owner", kind: "place", name: "个人关注", spaceId: "personal", chats: ["personal-group"], knobs: { depth: "investigate" } });
   const conversationId = watch.conversationId!;
   async function search(runId: string, space?: string) {
+    // The vectors of the last questions are kept: what is watched here is whether this search may ask for one.
+    resetEmbedder();
     const ctx = { userId: "owner", app, runId, spaceId: "personal", actor: "agent" as const, spaces: ["personal"], tools: new Set(["search"]) };
     const found = await callTool(ctx, "search", { query, space });
     expect(found.isError).toBe(false);

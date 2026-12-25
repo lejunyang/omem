@@ -2,21 +2,21 @@
 
 由 `node scripts/sql-inventory.ts` 生成。扫描 `src/`、`plugins/`、`packages/` 的非测试 TypeScript，不连接数据库。逐条 JSON 用 `--json <路径>` 导出，不提交。
 
-共 **6995** 个 SQL 执行点或迁移项，涉及 **963** 个文件；静态 **6215**（88.8%），动态 **780**（11.2%）。扫描 2120 个文件。SQL 参数入口：`stmt`、`iterate`、`exec`、`sqliteAll`、`sqliteOne`、`sqliteRun`、`sqliteExec`、`all`、`one`、`run`。
+共 **7111** 个 SQL 执行点或迁移项，涉及 **988** 个文件；静态 **6315**（88.8%），动态 **796**（11.2%）。扫描 2151 个文件。SQL 参数入口：`stmt`、`iterate`、`exec`、`sqliteAll`、`sqliteOne`、`sqliteRun`、`sqliteExec`、`all`、`one`、`run`。
 
 执行点按调用位置和迁移数组元素计，不按运行次数，也不把一个 exec/迁移里的多条 SQL 拆开。变量传入即算动态，即使能追到字符串初始化；插值统一记为 `${…}`，额外保留可见静态片段。
 
-方言基线按来源计数：共 **6972** 个像 SQL 的字符串或模板字面量，涉及 **994** 个文件。每种写法在同一个字面量内只计一次，同一来源被多个执行点使用也只计一次；不同位置的相同文本分别计数。数组元素、push、join、对象字段和函数返回值中的 SQL 片段均在自身位置识别，不依赖执行点追踪。
+方言基线按来源计数：共 **7081** 个像 SQL 的字符串或模板字面量，涉及 **1019** 个文件。每种写法在同一个字面量内只计一次，同一来源被多个执行点使用也只计一次；不同位置的相同文本分别计数。数组元素、push、join、对象字段和函数返回值中的 SQL 片段均在自身位置识别，不依赖执行点追踪。
 
 直接 prepare/exec 包含 db.ts 内的参数转发和迁移派发。SQL 参数还沿自定义转发函数追到调用方，带 sql 的类型化任务对象也纳入清点，因此同一执行链可以有多个位置。嵌入的 node:sqlite 子进程脚本另经 AST 扫描，标记 embedded；迁移的 map/join 保留生成模板而不执行代码。
 
-静态、无已识别方言且为 DML 的“只换占位符”候选 **4911**（70.2%）。这是语法筛选估计，类型、排序和数据库语义仍需目标库预编译与回归；动态语句不会被判为完全标准。
+静态、无已识别方言且为 DML 的“只换占位符”候选 **4987**（70.1%）。这是语法筛选估计，类型、排序和数据库语义仍需目标库预编译与回归；动态语句不会被判为完全标准。
 
 ## 按顶层目录
 
 | 目录 | 语句 | 静态 | 动态 | 文件 |
 | --- | ---: | ---: | ---: | ---: |
-| src | 6995 | 6215 | 780 | 963 |
+| src | 7111 | 6315 | 796 | 988 |
 | plugins | 0 | 0 | 0 | 0 |
 | packages | 0 | 0 | 0 | 0 |
 
@@ -27,10 +27,10 @@
 | 写法 | 来源字面量数 | 文件数 | 前 5 个文件（字面量数） |
 | --- | ---: | ---: | --- |
 | json | 33 | 28 | `src/context/sources/work.ts` (2)、`src/kernel/agent/credentials/credential-wait.ts` (2)、`src/kernel/agent/run/runs.ts` (2)、`src/kernel/asks/group/steps.ts` (2)、`src/loops/flows/engine/execution.ts` (2) |
-| json_extract | 678 | 309 | `src/loops/improve/behavior-changes.ts` (14)、`src/adapters/channels/lark/cards/lark-asks.ts` (11)、`src/kernel/asks/ask-expiry.ts` (11)、`src/kernel/asks/asks.ts` (11)、`src/kernel/asks/notify.ts` (11) |
-| json_each | 300 | 159 | `src/context/sources/profiles.ts` (8)、`src/context/wiki/distill.ts` (7)、`src/kernel/identity/chat-readers.ts` (7)、`src/context/search/search.ts` (6)、`src/context/sources/run-context.ts` (6) |
+| json_extract | 686 | 315 | `src/loops/improve/behavior-changes.ts` (14)、`src/adapters/channels/lark/cards/lark-asks.ts` (11)、`src/kernel/asks/ask-expiry.ts` (11)、`src/kernel/asks/asks.ts` (11)、`src/kernel/asks/notify.ts` (11) |
+| json_each | 308 | 165 | `src/context/sources/profiles.ts` (8)、`src/context/wiki/distill.ts` (7)、`src/kernel/identity/chat-readers.ts` (7)、`src/context/search/search.ts` (6)、`src/context/sources/run-context.ts` (6) |
 | json_tree | 0 | 0 | — |
-| json_group_array | 4 | 4 | `src/adapters/remote/grants.ts` (1)、`src/context/wiki/miss-leads.ts` (1)、`src/kernel/agent/session/turn-focus.ts` (1)、`src/kernel/identity/shares.ts` (1) |
+| json_group_array | 5 | 5 | `src/adapters/remote/grants.ts` (1)、`src/context/wiki/miss-leads.ts` (1)、`src/kernel/agent/session/turn-focus.ts` (1)、`src/kernel/db/migrations/0322-0346/0322.ts` (1)、`src/kernel/identity/shares.ts` (1) |
 | json_group_object | 1 | 1 | `src/loops/insights/pairing.ts` (1) |
 | json_object | 5 | 5 | `src/context/items/work/work.ts` (1)、`src/context/search/asks/asks-backfill.ts` (1)、`src/kernel/agent/runs/read.ts` (1)、`src/kernel/asks/notify.ts` (1)、`src/loops/supervise/long-tasks.ts` (1) |
 | json_array | 5 | 3 | `src/loops/flows/blocker-facts.ts` (3)、`src/kernel/agent/session/history.ts` (1)、`src/kernel/base/message-origins.ts` (1) |
@@ -66,13 +66,13 @@
 | highlight | 0 | 0 | — |
 | ifnull | 1 | 1 | `src/kernel/db/sql-dialect/rules.ts` (1) |
 | iif | 0 | 0 | — |
-| instr | 35 | 29 | `src/context/sources/intake/attention.ts` (3)、`src/app/tools/search.ts` (2)、`src/context/sources/work.ts` (2)、`src/kernel/identity/space-candidates.ts` (2)、`src/loops/intake/listen-coach.ts` (2) |
+| instr | 37 | 30 | `src/context/sources/intake/attention.ts` (3)、`src/app/tools/search.ts` (2)、`src/context/sources/work.ts` (2)、`src/kernel/identity/space-candidates.ts` (2)、`src/loops/intake/listen-coach.ts` (2) |
 | printf | 0 | 0 | — |
 | typeof | 3 | 3 | `src/kernel/db/file-refs.ts` (1)、`src/kernel/db/sql-dialect/rules.ts` (1)、`src/kernel/db/sql-driver/import-sqlite.ts` (1) |
 | total | 0 | 0 | — |
 | insert or ignore | 53 | 43 | `src/context/wiki/distill.ts` (4)、`src/context/memory/folders.ts` (3)、`src/loops/situations/instances.ts` (3)、`src/adapters/channels/lark/messages/lark-watch.ts` (2)、`src/context/sources/intake/archive.ts` (2) |
 | insert or replace | 29 | 23 | `src/kernel/base/media/media.ts` (3)、`src/context/search/vectors/embedding-index.ts` (2)、`src/loops/flows/definitions.ts` (2)、`src/loops/flows/signals.ts` (2)、`src/loops/improve/outcome-review.ts` (2) |
-| on conflict | 247 | 165 | `src/adapters/channels/lark/lark-personal.ts` (8)、`src/context/sources/intake/homing.ts` (7)、`src/adapters/channels/lark/auth/lark-readers-sync.ts` (5)、`src/adapters/channels/lark/docs/lark-wiki.ts` (5)、`src/kernel/agent/jobs/periodic.ts` (5) |
+| on conflict | 247 | 166 | `src/adapters/channels/lark/lark-personal.ts` (8)、`src/context/sources/intake/homing.ts` (7)、`src/adapters/channels/lark/auth/lark-readers-sync.ts` (5)、`src/adapters/channels/lark/docs/lark-wiki.ts` (5)、`src/context/sources/intake/archive.ts` (4) |
 | returning | 9 | 9 | `src/adapters/remote/watch/watch-results.ts` (1)、`src/context/items/providers.ts` (1)、`src/kernel/asks/asks.ts` (1)、`src/kernel/db/sql-dialect/lexer.ts` (1)、`src/kernel/db/sql-dialect/shape.ts` (1) |
 | rowid | 102 | 60 | `src/context/search/sqlite-text-index.ts` (8)、`src/kernel/peers/pull-data.ts` (6)、`src/loops/coding/checks/code-ci.ts` (4)、`src/loops/improve/replay/questions.ts` (4)、`src/adapters/channels/lark/identity/lark-people.ts` (3) |
 | glob | 23 | 20 | `src/adapters/channels/lark/board-lark-read.ts` (2)、`src/context/items/members/assigned-sweep.ts` (2)、`src/context/items/work/chat-follow-state.ts` (2)、`src/adapters/channels/lark/docs/import.ts` (1)、`src/adapters/channels/lark/identity/grants.ts` (1) |
@@ -86,7 +86,7 @@
 | vacuum | 5 | 5 | `src/app/cli/service.ts` (1)、`src/kernel/db/sql-dialect/index.ts` (1)、`src/kernel/db/sqlite-file.ts` (1)、`src/kernel/peers/pull-data.ts` (1)、`src/kernel/peers/pull-snapshot.ts` (1) |
 | indexed by | 68 | 33 | `src/context/search/vectors/embedding-index.ts` (12)、`src/loops/improve/outcome-review.ts` (9)、`src/loops/chat/reply-outcomes.ts` (4)、`src/loops/supervise/supervisor.ts` (4)、`src/context/search/browser/browser-context-query.ts` (3) |
 | collate nocase | 3 | 2 | `src/context/search/browser/browser-context-query.ts` (2)、`src/kernel/db/sql-dialect/rules.ts` (1) |
-| partial-index | 1 | 1 | `src/kernel/db/migrations/0300.ts` (1) |
+| partial-index | 2 | 2 | `src/kernel/db/migrations/0300.ts` (1)、`src/kernel/db/migrations/0322-0346/0322.ts` (1) |
 | other-sqlite | 78 | 47 | `src/kernel/peers/pull-snapshot.ts` (7)、`src/kernel/peers/pull-data.ts` (5)、`src/kernel/db/storage-scan.ts` (4)、`src/context/sources/work.ts` (3)、`src/kernel/base/media/media.ts` (3) |
 
 ## 动态语句按文件排行（前 30）
@@ -105,30 +105,30 @@
 | src/loops/coding/tasks/code-works.ts | 9 |
 | src/adapters/channels/lark/hooks/erasure.ts | 8 |
 | src/context/erasure/cited.ts | 8 |
+| src/context/search/vectors/embedding-index.ts | 8 |
 | src/loops/flows/follow/sources.ts | 8 |
 | src/loops/improve/evolution.ts | 8 |
+| src/loops/mentions/reply-learn.ts | 8 |
 | src/context/erasure/held.ts | 7 |
 | src/context/search/search.ts | 7 |
-| src/context/search/vectors/embedding-index.ts | 7 |
 | src/context/work/work-board.ts | 7 |
 | src/kernel/db/sql-driver/import-sqlite.ts | 7 |
 | src/kernel/db/sql-driver/index.ts | 7 |
-| src/loops/mentions/reply-learn.ts | 7 |
 | src/loops/situations/instances.ts | 7 |
 | src/context/items/members/places.ts | 6 |
 | src/context/memory/recall-stats.ts | 6 |
 | src/context/sources/intake/attention.ts | 6 |
 | src/kernel/asks/notify.ts | 6 |
 | src/loops/learn/cards.ts | 6 |
+| src/adapters/channels/lark/messages/lark-mentions.ts | 5 |
 | src/adapters/remote/grants.ts | 5 |
 | src/context/erasure/plan.ts | 5 |
-| src/context/items/members/assigned-sweep.ts | 5 |
 
 ## 直接开连接（4 处）
 
 | 文件 | 行 | 函数 | 嵌入脚本 |
 | --- | ---: | --- | --- |
-| src/core/db.ts | 87 | openSqliteFile | 否 |
+| src/core/db.ts | 91 | openSqliteFile | 否 |
 | src/kernel/peers/pull-snapshot.ts | 34 | 模块顶层 | 是 |
 | src/kernel/peers/pull-snapshot.ts | 70 | 模块顶层 | 是 |
 | src/kernel/peers/pull-snapshot.ts | 73 | 模块顶层 | 是 |
@@ -168,18 +168,18 @@
 
 | 函数 | 调用位置 |
 | --- | ---: |
-| all | 1944 |
+| all | 1986 |
 | dbBackend | 11 |
 | exec | 21 |
 | inTx | 6 |
-| iterate | 46 |
+| iterate | 50 |
 | noteWalUse | 1 |
-| one | 2674 |
+| one | 2698 |
 | openDb | 9 |
 | openSqliteFile | 12 |
 | requireSqlite | 3 |
-| run | 2049 |
-| setKv | 60 |
+| run | 2083 |
+| setKv | 62 |
 | sqlDriverDb | 5 |
 | sqliteAll | 10 |
 | sqliteExec | 11 |
@@ -189,31 +189,32 @@
 | sqliteRun | 3 |
 | sqliteUpgradeMessage | 1 |
 | stmt | 58 |
-| tx | 186 |
+| tx | 196 |
 | walFileBytes | 3 |
 | walFrameBytes | 1 |
-| withinTx | 137 |
+| withinTx | 139 |
 
 ### 显式例外
 
 无。快照子进程的三处连接属于专用模块内的嵌入脚本，保留原样。
 
-## 迁移中的 DDL（22 项迁移）
+## 迁移中的 DDL（26 项迁移）
 
 只统计 SQLite 基线之后追加的迁移，序号沿用 user_version。每项可同时包含 DDL 和数据搬迁。下表按迁移项统计已展开的表达式索引、触发器体和生成模板。经对象字段或函数返回值拼入的片段可能未展开，其方言仍在来源字面量表和基线中计数。
 
 | 写法 | 迁移项数 | 迁移序号 |
 | --- | ---: | --- |
-| json_extract | 3 | 298, 300, 306 |
-| json_each | 1 | 306 |
+| json_extract | 4 | 298, 300, 306, 322 |
+| json_each | 2 | 306, 322 |
+| json_group_array | 1 | 322 |
 | json_set | 1 | 298 |
 | json_remove | 1 | 306 |
 | on conflict | 1 | 306 |
-| partial-index | 1 | 300 |
+| partial-index | 2 | 300, 322 |
 
 ## 覆盖范围
 
-执行点的静态片段通过 TypeScript 符号追踪变量初值、字符串相加、追加、分支和生成回调。SQL 参数沿转发函数向上追踪，包括嵌入模板或相加后再执行的参数；包含 116 个转发调用点和 22 个任务对象。56 个执行位置完全未展开，其他带插值的骨架也在 JSON 中标记 unresolved。
+执行点的静态片段通过 TypeScript 符号追踪变量初值、字符串相加、追加、分支和生成回调。SQL 参数沿转发函数向上追踪，包括嵌入模板或相加后再执行的参数；包含 124 个转发调用点和 22 个任务对象。56 个执行位置完全未展开，其他带插值的骨架也在 JSON 中标记 unresolved。
 
 来源字面量独立扫描，以 SQL 起始关键字、条件/排序等子句，或带 SQL 语法字符的已识别方言筛选。纯表名、纯列名和拼在不同字面量之间才形成的方言词可能漏掉；SQL 形状的示例或数据文本也会保守计入。来源记录含行、列、骨架和写法，在 JSON 的 literals 中，不增加执行点总数。
 

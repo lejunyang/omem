@@ -48,6 +48,7 @@ const TRACES: Trace[] = [
   { table: "memory_rejections", key: ["id"], text: ["content"], run: "run_id", at: "at" },
   { table: "shadow_writes", key: ["id"], text: ["args"], run: "run_id", at: "at" },
   { table: "search_log", key: ["id"], text: ["query"], user: "t.user_id", run: "run_id", at: "at" },
+  { table: "search_uses", key: ["id"], text: ["text"], user: "t.user_id", run: "run_id", at: "at" },
   { table: "distill_leads", key: ["id"], text: ["object", "note", "outcome"], run: "run_id", at: "created_at" },
   { table: "data_queries", key: ["id"], text: ["question", "definition", "result"], run: "run_id", at: "at" },
   { table: "profile_proposals", key: ["id"], text: ["title", "body", "reason"], run: "run_id", at: "created_at" },
@@ -187,7 +188,10 @@ function tablePage(app: App, c: SweepContext, s: Sweep, t: Trace): Sweep {
       const next = passages.scrubStored(v, related);
       if (next !== null) patch[x] = t.whole ? JSON.stringify(REMOVED) : next;
     }
-    if (Object.keys(patch).length && c.hold.patch(t.table, [Object.fromEntries(t.key.map((k) => [k, r[k]]))], patch)) count(s, t.table);
+    if (!Object.keys(patch).length || !c.hold.patch(t.table, [Object.fromEntries(t.key.map((k) => [k, r[k]]))], patch)) continue;
+    // Its vector is of the words as they were: made again from what is left.
+    if (t.table === "search_uses") run(app.db, "update search_uses set embedding = null where id = ?", r.id);
+    count(s, t.table);
   }
   const last = rows.at(-1);
   return onward(s, rows.length < ROWS || !last ? null : t.key.map((k) => last[k]));

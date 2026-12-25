@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 321,
+  "sqliteVersion": 322,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1805,6 +1805,11 @@
       "references": []
     },
     {
+      "table": "page_vectors",
+      "column": "rowid",
+      "references": []
+    },
+    {
       "table": "page_writes",
       "column": "id",
       "references": []
@@ -2170,6 +2175,11 @@
     {
       "table": "search_seen",
       "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "search_uses",
+      "column": "id",
       "references": []
     },
     {
@@ -2608,12 +2618,12 @@
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 213,
+      "line": 215,
       "sql": "select rowid as _rowid, * from ${…}"
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 215,
+      "line": 217,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {

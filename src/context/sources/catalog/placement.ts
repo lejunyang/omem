@@ -72,7 +72,7 @@ export type Catalog = {
 
 export const ROOT = "";
 const CHAT_TYPES: Record<string, string> = { group: "群聊", topic: "话题群", p2p: "单聊", bot: "机器人", other: "其他会话" };
-const KIND_GROUPS: Record<string, string> = {
+export const KIND_GROUPS: Record<string, string> = {
   note: "笔记", work: "工作文件", conversation: "对话", activity: "活动", event: "日程", meeting: "会议与妙记", image: "图片", web: "网页", doc: "文档", code: "代码", chat: "聊天",
 };
 export const DOC_URL = /^https?:\/\/[^/]+\/(docx|wiki|docs)\/([A-Za-z0-9_-]+)/;

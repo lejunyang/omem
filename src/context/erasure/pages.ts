@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import { canonicalSourceId } from "../sources/links/duplicates.ts";
+import { forgetPageVectors } from "../search/vectors/page-vectors.ts";
 import { extractCites, indexPage, pageFile, parsePage, removeIndex, resolveSourceRef, savePageEdit } from "../wiki/pages/storage.ts";
 import type { HeldPage, Hold } from "./held.ts";
 import type { Gone } from "./gone.ts";
@@ -91,6 +92,8 @@ export function hidePage(app: App, hold: Hold, erasureId: string, id: string, on
   const asks = page.meta.asks?.filter((a) => !text.in(a, spaceId));
   hold.keep("page", id, { spaceId, slug, raw, createdAt, parts: covered.parts } satisfies HeldPage);
   savePageEdit(app, spaceId, slug, { ...page.meta, ...(title ? { title } : {}), ...(summary ? { summary } : {}), ...(asks ? { asks } : {}) }, covered.body);
+  // Of the text as it was, its headings among them: made again from what is left.
+  forgetPageVectors(app, id);
   return covered.left;
 }
 

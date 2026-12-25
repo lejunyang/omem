@@ -60,7 +60,7 @@
     "kernel:agent>adapters:remote": 14,
     "kernel:agent>app:app": 2,
     "kernel:agent>context:items": 22,
-    "kernel:agent>context:memory": 12,
+    "kernel:agent>context:memory": 11,
     "kernel:agent>context:metrics": 4,
     "kernel:agent>context:search": 6,
     "kernel:agent>context:skills": 5,
