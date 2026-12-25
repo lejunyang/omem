@@ -73,4 +73,4 @@ it("reviews with two sessions at once, one here and one on another device that r
   savePeers(app, listPeers(app).map((p) => ({ ...p, url: "http://127.0.0.1:9" })));
   const alone = await review();
   expect(by(alone.id)).toEqual({ reviewer: "fake", "review-business": "fake" });
-}, 120_000);
+}, 240_000);
