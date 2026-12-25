@@ -131,7 +131,7 @@ it.each(["failed", "ok"] as const)("插件明确说 %s 时尊重插件，不重�
   expect(fallbackAudits()).toHaveLength(0);
 });
 
-it.each(["expired", "missing"] as const)("本人成功、检查成员登录是 %s：学到登录失效，提醒带上成功结果", async state => {
+it.each(["expired", "missing"] as const)("本人成功、检查成员登录是 %s：学到登录失效，不提醒他", async state => {
   readyUnknown();
   check.mockResolvedValue({ state });
   expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
@@ -139,9 +139,7 @@ it.each(["expired", "missing"] as const)("本人成功、检查成员登录是 %
   expect(out.execution.code).toBe(0);
   expect(examples()).toMatchObject([{ kind: state === "missing" ? "unauthenticated" : "expired" }]);
   expect(credentialHold(app, "reader", kind).state).toBe("expired");
-  const notices = all<{ body: string }>(app.db, "select body from notifications where user_id='reader'");
-  expect(notices.some(n => n.body.includes('结果：') && n.body.includes('sample'))).toBe(true);
-  expect(notices.some(n => n.body.includes('先把这次没查到'))).toBe(false);
+  expect(all(app.db, "select id from notifications where user_id='reader'")).toHaveLength(0);
 });
 
 it("登录检查失败只交回本人成功的结果，不学、不标过期", async () => {

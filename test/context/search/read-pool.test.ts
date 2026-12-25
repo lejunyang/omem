@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { availableParallelism } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeReadProcess, readProcess, SearchTimeout, type ReadJob } from "../../../src/context/search/read-process.ts";
-import { fitRerankProcesses, rerankStatus } from "../../../src/context/search/rerank.ts";
+import { fitRerankProcesses, rerankScores, rerankStatus } from "../../../src/context/search/rerank.ts";
 import { vectorChanges } from "../../../src/context/search/vectors/vectors.ts";
 import { sqliteTestApp } from "../../helpers.ts";
 
@@ -228,6 +228,43 @@ describe("reranking processes kept in memory", () => {
     await load(fitRerankProcesses(app));
     expect(workers).toHaveLength(3);
     expect(rerankStatus(app)).toMatchObject({ processes: { loaded: 2 } });
+  });
+
+  it("shares one question out between the idle processes, and puts the scores back in the order given", async () => {
+    rerank();
+    await load(fitRerankProcesses(app));
+    // 退, 退退, … : the length says which passage it is.
+    const passages = Array.from({ length: 20 }, (_, i) => "退".repeat(((i * 7) % 20) + 1));
+    const candidates = passages.map((text, i) => ({ type: "chunk" as const, id: String(i), spaceId: "personal", text }));
+    const ask = (partial = false) => rerankScores(app, "退款", candidates, { userId: "owner", partial });
+    const given = (w: Worker) => (w.jobs[0]!.job as { passages: string[] }).passages;
+    const answer = (w: Worker) => w.reply(given(w).map((p) => p.length / 100));
+
+    const both = ask();
+    await tick();
+    expect(workers.map((w) => given(w).length)).toEqual([10, 10]);
+    // The long ones are not all in one of them.
+    const chars = workers.map((w) => given(w).join("").length);
+    expect(Math.abs(chars[0] - chars[1])).toBeLessThanOrEqual(10);
+    for (const w of workers) answer(w);
+    await expect(both).resolves.toMatchObject({ scores: passages.map((p) => p.length / 100) });
+
+    // Only one is idle: the second question goes there whole, and so does an answer that may stop halfway.
+    const first = ask(true);
+    await tick();
+    expect(given(workers[0])).toEqual(passages);
+    const second = ask();
+    await tick();
+    expect(given(workers[1])).toHaveLength(20);
+    for (const w of workers) answer(w);
+    await Promise.all([first, second]);
+
+    // One share out of time: no scores at all, the search keeps its order.
+    const late = ask();
+    await tick();
+    answer(workers[0]);
+    workers[1].reply(null);
+    await expect(late).resolves.toMatchObject({ scores: null });
   });
 
   it("drops to the number set, keeping one that is loaded, and lets them go when switched off", async () => {

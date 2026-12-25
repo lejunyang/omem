@@ -94,9 +94,9 @@ posixIt("只有助手说这份登录失效了：马上续签一次，续签前�
   expect(cards()).toEqual([]);
 });
 
-posixIt("本人的登录已经查到：一周提一次，卡片上是按钮，不提前要链接", async () => {
+posixIt("AI 借用了本人的登录：一周提一次，卡片上是按钮，不提前要链接", async () => {
   const { login } = await setUp([]);
-  const m = requireCredential(kind), ask = () => inviteCredential(app, "ann", m, "none", { command: "acme query", applyUrl: null, covered: true });
+  const m = requireCredential(kind), ask = () => inviteCredential(app, "ann", m, "none", { command: "示例 AI", applyUrl: null, borrowedAi: true });
   ask();
   ask();
   expect(cards()).toMatchObject([{ title: "示例授权 可以换成你自己的登录", loginKind: kind, link: "#/account?login=sample%3Asso" }]);

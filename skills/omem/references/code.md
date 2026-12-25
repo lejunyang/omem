@@ -3,6 +3,7 @@
 交办编码（`delegate_code`）和评审已有分支（`review_branch`）不对外部客户端（`omem mcp`、没有运行令牌的 `omem tool`）开放，在 omem 的问答里说或用 `omem delegate` / `omem review-branch`。例外是另一台设备上的 Agent（`omem tool --peer` / `omem mcp --peer`）：它可以 `review_branch`，评审由它自己做，见下面“设备的外部 Agent 评审分支”；也可以 `delegate_code`，代码由它自己写，见“设备的外部 Agent 编码”。
 
 ## 交办
+<!-- groups: coding -->
 
 规则已切换到“为成员做”时，交办、评审和后续调整都按这位成员的权限执行。评审计划、重试和应用确认交给这位成员。原任务属于另一人时，到交办成员的网页会话里看结果。只借登录时，任务仍归本人。
 
@@ -18,6 +19,8 @@
 - 飞书进度缺失时先 `read_run` 看 `codeProgress`，经明确要求后 `retry_code_progress(run_id)` 恢复同一链原卡片，不新开编码任务。
 
 ## 这个仓库学到的约定
+<!-- groups: coding -->
+<!-- tools: propose_repo_lesson -->
 
 - `propose_repo_lesson(space, text, pattern?, paths?, findings?, note?)`：把同类评审问题提炼成一句 10–200 字的仓库约定。`space` 必须是本轮可写的仓库空间。`findings` 传问题 id，宿主校验归属并找到根交办；评审中本次根交办自动加入。是否同类由你判断，标题相近只是线索。
 - 能明确写成违规模式才给 `pattern`（最多 200 字符的 JavaScript 正则源码，不带斜线和标志；宿主仅用 `u`）；`paths` 可给逗号分隔的相对 glob（`*`、`**`、`?`），如 `src/**/*.ts`。没法机械表达就只写约定，不要凑正则。
@@ -26,6 +29,7 @@
 - 本人在仓库空间设置里维护、启停、删除和手动添加，手动添加立即启用。约定和来源随设备拉取携带。
 
 ## 进行中调整
+<!-- groups: coding -->
 
 - 按修改项推进的交办里，`continue_code_run` 默认把话作为交代交给编码 Agent（`when: now` 编码中马上收到，否则随下一轮；不带 `when` 时有待做的项马上开下一轮）。只有本人提了一件新的、能单独验证的修改时传 `new_item: true`，记成修改项（`continue_code_run` 另给一份新预算）。“接着推进”“环境好了”“注意某事”不要记成修改项：它没法用一次提交做完，只会一轮轮算作没改好。等本人决定的项（卡片已经发给本人）只在本人回答后用 `settle_code_task` 转达，本人回答前不动它。修改项、等本人决定的问题、回退在运行页处理。
 - 交给本人看的（`report_task` 的 blocked 理由和 owner 问题、`settle_code_task` 的 owner 问题）按分段写：第一句写卡在什么上或要定什么，之后现在、问题、做法、依据；一整段的会被退回。
@@ -46,6 +50,7 @@
 - `resplit_change_points`：重新整理已有评审的需求拆分（网页“变更”里的变更点），不重跑整个评审；没提到的保持，评审没有拆分时就新拆一份。
 
 ## 方案（design）
+<!-- groups: design -->
 
 方案是一组决定（新增 / 修改 / 删除 / 重构，各有各的栏目），挂在事项上或放在一个空间里，有三种来历：自己的方案（交办编码前写，本人确认）、别人的方案（别人的技术方案文档，提取后评估）、变更说明（编码后补的）。决定和整份方案上可以挂意见：问题、风险、改进、要问作者的，各有 open / resolved / dropped 状态。设计见 docs/v2/loops/coding/coding-plan.md。
 
@@ -85,7 +90,14 @@
 - `review_executions`：`{ <评审项名>: execution }`，键也可以是 `review-lead`（评审负责人）、`split`（需求拆分）。`delegate_code`、`review_branch`（含复审）在发起时带；`continue_code_run`（任一种用法）带上就从这一轮起换，之后的轮次沿用。`review_execution`（只管功能评审）照旧可用，同名时 `review_executions` 优先。点名的 AI 优先于轮换和跨模型的自动选择；没点名的按评审设置。设备的外部 Agent 发起的评审由它自己做，不能带。
 - 网页：分支评审结束后概览上有“复审”（填补充和作者回复）；复审的概览有“上次留下的问题”，原评审的每条问题上显示复审结论和评论的状态。`POST /api/runs/:id/rereview`、`GET /api/runs/:id/prior`、`PUT /api/runs/:id/findings/:fid/external`。
 
+## 别人的技术方案
+<!-- groups: design -->
+<!-- tools: read_design assess_design settle_design -->
+
+- 本人让你跟进别人写的技术方案（“跟进一下这个方案”“看看小王的退款改造方案有什么问题”）→ 先确保文档是材料（飞书文档、网页链接没收进来就 `import_url`），有对应的事项就挂上（没有而这是个大需求，先 `upsert_item` 建一个），再 `assess_design`：`sources` 填文档，`repo_spaces` 填方案要改的仓库（用来核对事实），`author`、`item_id`，本人关心的点写进 `note`。它在后台读文档和代码，完成后结果回到这里：用 `read_design` 看，把“问题”和“要问作者的”整理成几句话给本人（哪个决定、为什么、依据），风险和改进挑要紧的说。发给作者由本人决定：本人要发时仍走现有的消息、文档评论和它们的草稿与批准，不要自己发。文档更新后本人让你再看 → 对同一份方案再 `assess_design` 传 `design_id`，汇报时说清上一版的意见哪些解决了、哪些还在。本人对某条意见说“这条不用管了”“这个已经解决” → `settle_design` 的 `concern` 标状态。
+
 ## 工作分支、确认与 Git
+<!-- groups: coding git -->
 
 - 交办每个仓库一条工作分支：`delegate_code` 不传分支时从远端默认分支的最新提交切出临时分支（没有远端时用本地默认分支），编码 Agent 按功能改名；`from_branch` 接着已有分支提交；`branch` 指定新分支名（本人说了才传）。编码 Agent 按功能提交，一轮剩下没提交的由宿主提交；不要让它 push。同一个分支一次只有一个没确认的交办，新交办默认各开一条分支，可以并行。
 - `name_work_branch(space, name)` 供本轮主编码给宿主分配的临时分支命名。新名字必须空闲，宿主同步更新私有 Git 和接收登记。
@@ -96,11 +108,15 @@
 - `clean_code_runs`：本人要清理交办留下的东西时用。先不带 `confirm` 列出清单：没确认的交办（丢弃后工作区归还，这次新建、没推送、没在别处检出的分支一起删）、`receivers: true` 时以前交办的接收工作区、没有对应交办的遗留工作区，每项写着改了几个文件。本人同意后带 `confirm: true` 和 `run_ids` 再调，只处理这些。进行中的交办不在清单里。
 
 ## 工作区与依赖
+<!-- groups: git -->
+<!-- tools: set_code_workspaces clean_code_runs -->
 
 - 工作区由 omem 自动管：按需建（每个仓库最多 4 个），闲着的收回给新交办，保留 node_modules 等被忽略的文件；事项结束时它的交办占着的工作区自动归还。`set_code_workspaces(space, setup_command?)` 只设准备命令（不设时按锁文件自动选 pnpm / yarn / npm / bun，`none` 不准备），并列出各工作区的状态；命令在这台机器上对所有人的交办生效，要全局的“交办编码”权限，空间角色带的不算。
 - 本人给一个本地仓库路径要交办：先 `connect_repository`。同一仓库（remote 相同）已经有空间时不会新建，返回那个空间；要它改用这个目录，本人同意后带 `space` 和 `relink: true`（那个空间还有没确认的交办时不能改）。业务空间下只有一个仓库时，`repo_spaces` 写业务空间就是它；有几个时写仓库的 id。交办记在仓库所属的业务空间。只能写业务空间的运行（比如流程里某个事项的一段）也能交办到这个业务空间下的仓库；别处的仓库不行。
 
 ## 同步
+<!-- groups: coding git code-handin -->
+<!-- tools: sync_branch -->
 
 普通合并冲突解完，可由主编码暂存并提交合并，再用 `sync_branch(continue: true)` 登记；工作区不能直接提交时仍可用该调用完成。同一会话继续做待做项，不另开同步回合。
 
@@ -113,6 +129,7 @@
 - **同步冲突**：编码 Agent 先试着解决。助手发起的交办中，编码 Agent 的提问和它解不开的冲突交回发起助手；只有助手转交时才给本人发卡片。本人直接发起的交办停在冲突时，照常发“已解决，继续 / 放弃这次同步”卡片。同步产生的提交在应用时快进到目标分支，之后的编码改动照常作为未提交修改应用。
 
 ## 评审角色专用
+<!-- groups: code-handin -->
 
 - `plan_review.repository_checks` 可按仓库空间填写 `{space, mode: "full" | "focused" | "skip", commands?, covers?, reason, reruns_failure?}`。`focused` 点名已有检查命令的子命令或同一测试工具带过滤条件的命令；`covers` 写上次全量通过后覆盖的变更文件，若有未验过的失败项一并补验。`skip` 只用于上次全量通过后仅文档改动或文件树未变。省略按全量；同一提交不重跑已通过的全量。
 - `finish_task(task, validation)` 记逐项真实验证，不必每项跑全量。`finish_task(checkpoint: [{task, validation}])` 可交工作分支上连续、已完成的几项。中途检查点只列这些验证，推送仍走本人确认。本人已明确要求推这一批时可用 `apply_code_run(keep_going: true, checkpoint: 序号)`；不带序号不表示选最新的中途检查点。
@@ -128,6 +145,8 @@
 修改项停下时只等一方：「等助手处理」（编码被挡住、缺外部字段、验证 3 次没过、连续 3 轮没轮到、评审负责人没裁决、编码 Agent 或评审负责人认为要本人定）不发卡片，宿主马上在交办汇报的会话里叫醒发起交办的助手，别的项照常推进；「等你决定」才发卡片给本人。助手用 `settle_code_task` 处理：retry 写清这次怎么做（同一项最多 2 次，在自动推进的轮数内才开下一轮），skip 驳回或写在等什么，later 记成以后再做（问题成立但和这次要的关系不大；评审提的待做项也可以直接 skip 驳回或 later，需求本身的项只有本人能放下），add 新增一项（不填 task，写 `title`，`note` 写完成标准和依据；不经本人同意每次交办最多 5 项），owner 必须带 `question` 和两三个 `options`；没什么要告诉本人的就调用 `stay_quiet`。编码 Agent 和评审负责人转来的“要本人定”的问题，原需求、评审意见或本人之前的话已经定了做法的，助手直接 retry / later / skip（note 写依据），定不了才 owner。同一处助手已经驳回或放下两次、评审又提出的，直接问本人。等本人决定的项（卡片已发）只在本人回答的那一轮转达，后台的一轮不能替本人答；转达后卡片随之关闭，并注明已由助手转达。
 
 ## 截图、录屏和报告（运行产物）
+<!-- groups: code-results code-handin -->
+<!-- tools: attach_artifact report_tests -->
 
 - 交办的编码 Agent、编码助手、宿主跑的检查命令、外部 Agent 用 `code_workspace` 运行的命令，环境变量 `OMEM_ARTIFACTS` 指向这次运行的收件目录。放进去的文件在 `finish_task`（归到正在做的那一项）、这一轮结束、命令跑完时被收走：顶层 `T<编号>/` 子目录归到那一项，其他子目录是分组（`改前/`、`改后/`），带 `index.html` 的目录作为一份报告整个收；隐藏文件和符号链接不收。
 - `attach_artifact(path, caption?, task?, req?, name?)`：按路径交工作区里的文件或目录（只能是这次交办的工作区和自己的收件目录），`caption` 写哪个页面、什么状态、改前改后，`req` 是需求点或测试点 id。编码 Agent、编码助手和评审项可用（评审项没有收件目录，只能按路径交）。
@@ -135,6 +154,7 @@
 - 单个文件最多 200 MB，一个交办合计 4 GB。本人在交办视图“产物”里看；阶段评审和逐项验证的材料列出这些文件在这台机器上的路径，能读图片的可以直接打开。
 
 ## 设备的外部 Agent 评审分支
+<!-- groups: none -->
 
 经 `--peer` 调用时，`review_branch` 的评审项交给调用方自己（用调用方的模型），那台机器不问任何模型：
 
@@ -144,6 +164,7 @@
 4. 每个评审项 `submit_review(run_id, check, …)`；复审时（`review_branch` 带 `rereview_of` 经 `--peer` 调用）旧问题的结论放在 `prior` 里。最后一项交上去后，那台机器按各项的阻断级别汇总结论、通知本人；之后不再接收提交。只有发起评审的那台设备能取材料和提交。
 
 ## 设备的外部 Agent 编码
+<!-- groups: none -->
 
 经 `--peer` 调用时，`delegate_code` 的编码交给调用方自己，那台机器只建工作分支和工作区、装依赖，不问任何模型写代码：
 
@@ -156,6 +177,7 @@
 7. `finish(summary, review)`：排下一轮，提交剩下的改动、运行检查命令、取 diff，再交给评审：`review=peer`（默认）按“设备的外部 Agent 评审分支”的 2–4 步自己评审（`run_id` 用 finish 返回的那一轮），`here` 交给那台机器的评审 Agent。评审要求修改就在同一个工作区接着改，再 `finish`。轮次排队或进行时不能改文件。应用（推送）由本人在网页上确认。
 
 ## 改进循环：宿主度量、留下或回退
+<!-- groups: improve -->
 
 调用者档案或角色需要授予 `group:improve`；本组同时要求编码交办权限。技能说明本身不授予工具权限。
 
@@ -167,7 +189,10 @@
 度量取输出最后一个非空行的最后一个数字，支持负数和小数，数字后可有单位；不解析千位分隔符。度量和检查共用宿主的 shell、工作区、CI / OMEM_BASE / OMEM_ARTIFACTS、命令规则 PATH 和 20 分钟超时。循环不合并、推送或应用到别处的工作区；分支在别处检出时，回退提交留在委托 worktree 并记为待放回，下一次正常委托结算再处理。目标与轮次属于设备本地，不能通过拉取在另一台机器上继续。
 
 ## 编码交办与分支评审
+<!-- groups: coding -->
 
+- 本人中途明确要合并或拉取分支：`continue_code_run(when: "now", task: …)` 同时传 `sync`；只要同步就只传 `sync`。确实要等这一轮结束再做事，用 `wake(on_run_end: {run_id, purpose}, note: …)` 等具体轮次，不要用一两分钟的定时唤醒反复查。
+- 本人要先验部分改动：用 `continue_code_run(when: "now", task: …)` 告诉正在做的编码 Agent 先交哪些项，让它交可单独验证的检查点，不等整轮结束。只有本人明确要推送这一批时才用 `apply_code_run(keep_going: true, checkpoint: …)` 指定检查点；只说先验或先交，等本人点确认。
 - 明确要求实现或修改代码 → `delegate_code`，把背景、目标、验收标准和相关讨论写完整。一个需求要同时改几个仓库（同一项目的前端和接口、SDK 和调用方）时放进同一次交办的 `repo_spaces`，任务里写清各仓库要改什么、怎么对上；从项目空间交办时 `space` 填项目。没有明确要求不要交办。交办的改动在应用前可以用 `search`（`space: "*"`）查到，空间是 `wt-…`。
 - 评审要求修改时，交办会在同一会话里自动安排下一轮（同一编码 Agent 会话、同一 worktree，在这次交办自动推进的轮数内；编码 Agent 估的轮数用完而上一轮还做完了修改项时宿主自己续，本人定的 `max_rounds` 到数就停），不要在第一轮结束时就说“做完了”；本人之后再提调整（“继续改 / 按这个方向修”）→ `continue_code_run` 续在同一次交办上，不要重新 `delegate_code`；新交办默认各开一条工作分支，可以并行；指定的已有分支上已有没确认的交办时 `delegate_code` 会拒绝，新要求续在那次交办上，本人明确要另开时才传 `parallel`。交办还在进行时本人补充或纠正要求 → `continue_code_run` 带 `when: now`（编码 Agent 这一轮就能收到，不用等它结束，也不要只记在工作文件里）；本人说评审从简、只做某几项、别再拆需求、多轮换着模型评审、某一项换个模型 → `continue_code_run` 不写 `task`，只写评审设置（`review_tier` / `review_checks` / `split` / `rotate_models` / `review_executions`）（不开新的一轮，还没开始评审的这一轮就生效，之后的轮次沿用）；本人说先停、这轮不要了 → `stop_code_run`，停下后不会自动续轮。本人说“先应用到原分支再继续改”时，工作分支上的交办每轮已经提交在分支上，告诉本人可以在仓库目录检出这条分支（`code_branch` 的 `checkout_main`）；以前的交办才传 `apply_first: true`。不要把这句话当成编码要求转给编码 Agent。每轮编码前宿主会先拉取工作分支在 origin 上的新提交，不用另传 `sync.pull`。“按评审修改 / 先不改”这类卡片只认按钮、编号或以选项开头的回复，本人在会话里说的别的话是对你说的，要续轮由你判断后调用工具。飞书里每次交办会单独发一张“编码交办”卡片，编码和评审进度都在它的话题里更新；需要本人定夺时在那条话题里问。
 - 问交办的进度或结果 → `list_runs` / `read_run`，说清楚状态、检查是否通过、评审结论、改动规模和工作分支。交办的改动按提交在工作分支上，没有“应用”“提交”两步：本人要改名、在仓库目录检出验证、压缩 → `code_branch`，合并 / 变基别的分支进来 → `continue_code_run` 的 `sync`（不写 `task` 就只同步）；本人说确认 / 推送 → `apply_code_run`（要压缩就传 `squash_message`，覆盖远端只在本人同意时传 `force`），说清推送了哪些分支。以前开始的交办（未提交改动）仍是 `apply_code_run` 应用后，按本人要求先 `code_git_status` 再 `code_git_action` 提交或推送。
@@ -176,7 +201,9 @@
 - 交办编码时，本人说“先出方案”“先给我看看怎么改” → `delegate_code` 传 `design: "always"`；说“不用方案，直接改” → `never`；没说就不传，由编码前检查和设置决定。评估过的别人的方案现在由 omem 来实现、或本人确认过的方案要另开交办 → 传 `design_id`。方案写好后交办停下等确认（卡片发给本人，链接到方案页）：本人在对话里说“方案可以”“D2 按件数算”“D1 别改接口，改在页面上”“换个思路” → `settle_design` 转达（`owner_words: true`；通过用 approve，回答问题放 `answers`，意见用 comment 写清哪个决定、怎么改）；本人说“不等方案了，直接改” → `continue_code_run`，交办不再以方案为基线，直接编码。别人的需求分支出来后要对照方案评审 → `review_branch` 传 `design_id`（或 `item_id`，取事项上最新的方案）：拆分把改到的文件归到各个决定，评审负责人逐个决定写做了没有、偏差、评估时的意见还成不成立，汇报时按决定说。
 
 ## 编码交办：你是发起人
+<!-- groups: coding -->
 
+- 编码 Agent 的提问和停下的 Git 同步先到你这里：能定的用 `settle_code_task` 答复、放弃同步或写清做法再试；确实需要本人定的才转交，用一两句讲清楚。接手时不能直接续轮或推送。
 - **编码 Agent 提问**：运行中交给你，停下时随结果列出未答的问题。`settle_code_task(action: "answer_question", run_id, ask_id, note)` 把答复交回编码侧，当轮可用 `wait_answer` 取，后续轮次也能看到。只有本人能定时用 `ask_owner`，带同一个 `ask_id`，把 `question` 改写成一两句，择需给 `options`；不贴路径和文件清单。
 - **Git 同步停在冲突**：`settle_code_task` 的 `run_id` 填停下的那一轮。`sync_abort` 放弃这次同步，`resume: true` 可接着做原任务；`sync_retry` 的 `note` 写清怎样解决，再试一轮；`sync_owner` 的 `note` 用一两句写为什么只有本人能处理，这时才发卡片。续轮按原交办预算计，处理后旧同步卡片会失效。说不用处理之前，用 `withdraw_ask` 撤掉仍开着的卡片。
 - 编码交办飞书进度缺失时，先 `read_run` 看 `codeProgress` 的状态和脱敏错误；明确要求恢复后用 `retry_code_progress` 重试原卡片，不重建交办、不修改会话锚点。自动推进的轮数用完会停下等本人；本人明确继续再用 `continue_code_run`。
@@ -189,6 +216,7 @@
 - 交付不等于评审问题清零：本人说“先推上去我试试”“推了再接着改” → `apply_code_run` 带 `keep_going`（只推送，交办留着，之后的提交接着在同一分支）；本人试过后提的新问题用 `continue_code_run` 续在同一次交办上。交办已经确认过、又要接着改时，`delegate_code` 传同一条 `from_branch`：上一次留下没做完和记成以后再做的项会自动接上（写在编码任务里），任务里只写这次要做的。
 
 ## 云端 Git 交换仓库
+<!-- groups: none -->
 
 豆包 OpenAPI 已确认到 L3 且开启 Git 后，本轮恰好绑定一个仓库工作区的编码和评审可使用交换仓库。coder 或允许写入的编码角色拿写票；设计、编码前检查和评审拿只读票，用各自的角色工具交结果。
 
@@ -208,6 +236,7 @@ git -c http.extraHeader="X-Omem-Identity: $OMEM_IDENTITY" -c credential.helper='
 - **结束和接续**：成功、失败、取消都收回已推的提交、撤票和清理交换仓库。重启时保留仓库、原票哈希与范围，继续读原回复；收到 503 表示正在接回，可稍后再请求。收到旧票已作废的提示时只使用新一轮提供的连接。凭据助手的 store/erase 不保存或修改任何凭据。
 
 ## 修改项
+<!-- groups: coding -->
 
 助手派出的交办共用长任务的总时长和编码轮数预算。每排入一个编码运行扣一轮，独立助手、评审和单纯的分支评审不单独扣编码轮数。单个交办仍受 `codeRoundsMax` 限制。
 
@@ -227,6 +256,7 @@ git -c http.extraHeader="X-Omem-Identity: $OMEM_IDENTITY" -c credential.helper='
 9. 你做完的项会在你接着做别的项时就被验证；omem 工具的返回里出现“评审在你工作期间的反馈”时，里面说没改好的项、复看新发现的项已经算在你这一轮里，照常逐项改、提交、`finish_task`；说要回退的项这一轮不要再动。
 
 ## 自己写方案
+<!-- groups: design -->
 
 1. **调查**：在工作区里读要改的代码（`search`、`find_symbol`、`read_source`，或直接看文件），找调用方和共用的接口、类型；`code_history` 看这些文件以前出过什么问题；`recall` 查这个模块的约定和经验；有需求树的用 `req_tree` / `req_read` 对上需求点。任务里有编码前检查的结果就从它开始。
 2. **写事实**：只写会改变做法的，每条带依据。
@@ -242,6 +272,7 @@ git -c http.extraHeader="X-Omem-Identity: $OMEM_IDENTITY" -c credential.helper='
 任务里带着上一版和本人的意见时，按意见改出新的一版：意见没提到的决定沿用它的 `id` 和内容；本人回答过的问题照回答写进做法；“换个思路”就重新考虑做法，不是改措辞。`note` 写这一版改了什么。
 
 ## 评估别人的方案
+<!-- groups: design -->
 
 别人的方案是别人的决定。你要做的是看清楚它、核对它、指出问题，不替作者改方案。
 

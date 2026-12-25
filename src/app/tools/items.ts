@@ -300,7 +300,9 @@ export function registerReadItemTool() {
       // What the owner was already told about it lately, and how they took it (owner-now.ts): for a run about to tell them more.
       const told = item.userId === ctx.userId && item.userId === OWNER ? (await import("../../loops/chat/owner-now.ts")).toldOwner(ctx.app, [item.id]).map((t) => ({ at: t.at, title: t.title, gist: t.gist, reaction: t.reaction })) : [];
       const tier = itemTier(ctx.app, item);
-      return JSON.stringify({ item, ...(tier ? { tier: { ...tier.current, options: tier.options.map((o) => `${o.id}=${o.label}`) } } : {}), ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId,"flows.view",item.spaceId) ? flowForAgent((await import("../../loops/flows/engine.ts")).flowView(ctx.app, item.id)) : null, ...itemTimeline(ctx.app, item.id, a.events_before), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
+      // Said here so nobody has to look for proposals that are mostly not there (list_item_proposals).
+      const waiting = one<{ n: number }>(ctx.app.db, "select count(*) n from item_update_proposals where user_id = ? and status = 'pending' and item_id = ?", ctx.userId, item.id)!.n;
+      return JSON.stringify({ item, ...(waiting ? { toCheck: `有 ${waiting} 条别处来的进展等你核对，用 list_item_proposals 看` } : {}), ...(tier ? { tier: { ...tier.current, options: tier.options.map((o) => `${o.id}=${o.label}`) } } : {}), ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow: can(ctx.app,ctx.userId,"flows.view",item.spaceId) ? flowForAgent((await import("../../loops/flows/engine.ts")).flowView(ctx.app, item.id)) : null, ...itemTimeline(ctx.app, item.id, a.events_before), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
     },
   });
 }

@@ -37,7 +37,7 @@ import { pluginSourceSpaces } from "../../modules/plugins/registry.ts";
 import { trimTools } from "../../identity/tools.ts";
 import { listAgentSpecs, DEFAULT_SPEC_TOOLS, skillsOutsideScope, type AgentSpec, type McpServerSpec } from "../prompt/specs.ts";
 import { skillBlock, skillSuggestReady, suggestSkills } from "../../../context/skills/skill-suggest.ts";
-import { expandTools, WEB_TOOL_NAMES } from "../../../agents/tool-help.ts";
+import { DIRECT_ALL, expandTools, WEB_TOOL_NAMES } from "../../../agents/tool-help.ts";
 import { GUEST_ROLES, roleOverlay, rolesDir } from "../prompt/builtin-roles.ts";
 import { guestCommandsNote, guestToolForbidden } from "../prompt/guest-policy.ts";
 import { agentToolEnv } from "../../../agents/tool-cli.ts";
@@ -427,7 +427,8 @@ export function prepareRun(
   const unavailable = access?.mode ? new Set([...toolList().map(t => t.name), "omem_call", "omem_help"].filter(name => !tools.has(name))) : undefined;
   const searchTools = ["search", "scan", "find_symbol"].filter(t => tools.has(t)).join("、");
   const awareness = input.awarenessNote?.(tools.size > 0) ?? "";
-  const scene = sceneWords({ chat: false, ...input.scene, awareness: !!(input.scene?.awareness || awareness), situation: input.scene?.situation || awareness.includes("# 正在进行的跟进\n") }, tools);
+  const scene = sceneWords({ chat: false, ...input.scene, awareness: !!(input.scene?.awareness || awareness), situation: input.scene?.situation || awareness.includes("# 正在进行的跟进\n"),
+    help: !access?.mode && (tools.size > DIRECT_ALL || capabilities.omemAccess === "shell-bridge") }, tools);
   // The sections from the registered context injections, each at its old place in the environment (context-inputs.ts).
   const { lessons: lessonsBlock, mounted, mountedNames, skills, ownSkills, agents, roleSkills: roleSkillsBlock, answerTemplate } = environmentBlocks(injectionBase(app, { contextBase, tools, scene, capabilities }), { told, canRecall: tools.has("recall"), own: spec?.name ?? roleName,
     skillSpaces, namedSkills, skillsOutside, compact: suggest, userId, guest, boardAccess: !!input.boardAccess, shadow: !!input.shadow, replay: !!input.replay, roleName, spec: spec ?? undefined, agentUse, roleSkills, answer: input.answer });

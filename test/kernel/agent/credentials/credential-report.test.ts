@@ -83,7 +83,7 @@ async function report(args: string[], extra: Record<string, unknown>, auth = tok
 }
 const notes = () => all<{ title: string; body: string }>(app.db, "select title, body from notifications where user_id = 'reader' order by at, rowid");
 
-it("成员的只读命令输出纯文本的没权限：提示可以报告；报告后发申请链接，按兜底用本人的登录重查并把结果交回", async () => {
+it("成员的只读命令输出纯文本的没权限：提示可以报告；报告后按兜底用本人的登录重查并把结果交回，不另发申请链接", async () => {
   app.config.credentials.ownerFallback = true;
   const failed = await outcome(read, 1, deniedText);
   expect(failed.reason).toBe("failed");
@@ -93,9 +93,7 @@ it("成员的只读命令输出纯文本的没权限：提示可以报告；报�
   expect(out.text).toContain("申请链接：" + url);
   expect(out.text).toContain("这次用主人的示例账号运行");
   expect(out.text).toContain("sample-owner");
-  const sent = notes().filter((n) => n.title.includes("没有这个资源的权限"));
-  expect(sent).toHaveLength(1);
-  expect(sent[0].body).toContain(url);
+  expect(notes()).toEqual([]);
   expect(all(app.db, "select 1 from audit_events where action = 'credentials.command'")).toHaveLength(1);
   expect(all(app.db, "select 1 from run_events where run_id = ? and data like '%Agent 报告%没有权限%'", runId)).toHaveLength(1);
   // The newest run of the same command is now the owner's, which answered.

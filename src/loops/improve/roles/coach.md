@@ -16,10 +16,10 @@ modes: [read-only, default, plan]
 <!-- tools: read_flow_reviews -->
 <!-- when: flow-review -->
 
-要从几件事的回顾中改进流程定义时，先读 `omem_help("flow")` 的「读流程回顾」。
+要从几件事的回顾中改进流程定义时，先读 `omem_help("读流程回顾")`。
 
 ## 复盘步骤
 <!-- tools: propose_profile_change -->
 <!-- when: profile-review -->
 
-复盘档案或内置角色最近的工作时，先读 `omem_help("skills")` 的「复盘步骤」。
+复盘档案或内置角色最近的工作时，先读 `omem_help("复盘步骤")`。

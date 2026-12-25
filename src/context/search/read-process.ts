@@ -21,6 +21,7 @@ export type ReadJob =
   | { op: "ask-vectors"; vector: Float32Array; options: import("./asks/ask-vectors.ts").AskVectorOptions }
   | { op: "page-vectors"; vector: Float32Array; options: import("./vectors/page-vectors.ts").PageVectorOptions }
   | { op: "search-uses"; vector: Float32Array; options: import("./uses/uses.ts").UseOptions }
+  | { op: "finding-vectors"; vector: Float32Array; options: import("./vectors/finding-vectors.ts").FindingOptions }
   | { op: "memory-vectors"; vector: Float32Array; sql: string; params: SQLInputValue[]; threshold: number; limit: number; exclude?: Set<string>; passiveAt?: string; prefer?: import("./asks/ask-vectors.ts").MemoryPreference }
   | BrowserContextJob
   | { op: "sql"; sql: string; params: SQLInputValue[]; stage?: string }
@@ -276,6 +277,12 @@ class ReadPool {
       }
     }
     if (failed) throw failed;
+  }
+
+  /** Reranking processes that could start on a question at once: nothing to do, and the model as set in memory. */
+  ready(settings: Config["rerank"]) {
+    const key = rerankKey(perProcess(settings));
+    return this.workers.filter(w => w.pid !== null && w.pending === 0 && w.model === key).length;
   }
 
   /** Processes with the reranking model in memory. */

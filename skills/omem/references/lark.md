@@ -3,6 +3,7 @@
 发飞书消息的 `lark_*` 工具和以本人身份写飞书文档的 `lark_doc_*` 只在 omem 自己的运行里可用（外部调用会被拒绝），能发的会话由本次运行限定；草稿模式下回复先变成给本人的确认卡片。
 
 ## 消息与卡片
+<!-- groups: lark-msg -->
 
 访客档案单独列出 `request_command_approval` 后，只能为本轮 `guest.allow` 里的命令申请审批。审批人由档案的 `guest.approver` 决定，默认私发本人，`members` 发到提问的群。提交申请后在本轮原样运行命令，宿主会等批准，每条只放行一次。
 
@@ -33,6 +34,7 @@
 - `listen_triage`：只在关注分诊那一轮（`listen-triage`）里有。一个群同时在几个人的关注里时，宿主把这一批消息和每个关注的目的、说明交给它，它回每个关注一条 `{context, handle, messages?, reason}`：`handle` 为 true 的才会开一轮处理，`messages` 不写就是这个关注收到的全部，`reason` 一句话（没接的会原样显示在那个关注的会话里）。只按关注自己写的目的和说明判断，不读记忆、事项和经验；拿不准就 `handle: true` 交给它自己看。
 
 ## 拉人进群
+<!-- groups: lark-owner -->
 
 - `lark_invite(invites, reason, bots_seen_in?)`：把人或机器人拉进本人所在的群。拉人时机器人在目标群里就由 omem 的机器人拉，不在或拉不进的用本人身份拉；拉机器人用本人身份。`invites` 每项 `{ chat_id, people?, bots? }`，一批群一次调用（最多 20 个群、合计 200 个成员）；`reason` 是给本人看的一句话。
 - 群：`chat_id`（`oc_…`），用 `lark_read` 的 `["im","+chat-search","--query",<群名>]` 查；本人要在群里，单聊不行。
@@ -61,6 +63,7 @@
 - 机器人缺建群权限（`im:chat:create`）时会报错并说明：请本人在 `omem setup` → 渠道 → 飞书 更新机器人权限，不要改用别的办法建群。
 
 ## 规则换身份
+<!-- groups: lark-owner lark-docs -->
 
 规则用 `act_as(user)` 换成已同意的成员后，`lark_read`、`lark_doc_fetch`、`list_lark_chats`、消息附件读取、飞书链接的 `import_url` 和 `lark_wiki_crawl` 都用该成员的飞书连接。知识库爬取续跑时沿用开始时的成员身份。没有可用的连接时，宿主提醒成员授权，本次跳过他。
 
@@ -69,6 +72,7 @@
 机器人负责消息、卡片、表情和发文件，`lark_chat_history` 也以机器人身份读取。文档工具传 `identity: "bot"` 时仍走机器人。调用 `lark_invite` 或修改本人的采集设置前先 `act_as(null)`。
 
 ## 飞书文档
+<!-- groups: lark-docs -->
 
 - 在接活设备上，`lark_doc_fetch` 和 `lark_read` 的 `docs +fetch --doc` 可读任务空间内已归档文档的现文。群记录用 `im +chat-messages-list --chat-id`，指定消息用 `im +messages-mget --message-ids`（逗号分隔，最多 50 条）。按用户保存的 wiki 文档也可用 docx 链接读取，链接可带 `#share-…` 选区。读取整群要求群的归属和各月归档都在范围内。续页时保留原查询参数，添加 `--page-token` 和上页返回的 `page_token`。消息过长时，响应首行单独给出分页信息，其后的正文按长度截断。按消息 ID 读取时，只要本空间仍有有效副本就能读。任一目标未知或越界时整条请求被拒绝。接活任务无法通过这些工具搜索整个飞书账号。
 - `lark_doc_create` / `lark_doc_update` / `lark_doc_move` / `lark_doc_copy`：以本人身份写飞书文档，只在本人要求时用。完整复制知识库文档用 `lark_doc_copy(doc, target, summary, title?)`，调用官方节点复制，保留表格、图片和排版，不把正文重建成新文档，也不递归复制子页面；成功后回读返回的新节点核对，状态不明先查远端。做法和 DocxXML / Markdown 写法在内置技能 `lark-docs`。
@@ -86,6 +90,8 @@
 - 成员已连飞书时，`lark_read` 可补授权整项功能（如「表格与多维表格」）；也可只补当前调用缺的一项权限。读文档评论用 `drive +list-comments`：「文档与知识库」已含 `docs:document.comment:read`，在它加入之前授权的成员只补这一项，不要让成员另开云空间全量权限；发评论、回复和解决评论（`lark_write`）随「让助手写文档」授权（`docs:document.comment:create`、`docs:document.comment:update`）。应用本身未开通时，请应用管理员先开通；连接已授权却仍被拒绝时，请核对文档等资源本身的访问权限。
 
 ## 能看到的知识库（kb-scout）
+<!-- groups: none -->
+<!-- tools: propose_knowledge_mapping -->
 
 omem 每周列出本人能看到的飞书知识库，交给 `kb-scout` 提归属建议。只有本人账号下能查看全部空间的 `kb-scout` 任务可用 `propose_knowledge_mapping`。`kb` 填本次任务列出的 id。
 
@@ -98,6 +104,7 @@ omem 每周列出本人能看到的飞书知识库，交给 `kb-scout` 提归属
 本人开了“建议直接生效”时调用即生效（新建空间、按设置的节奏开始读取），否则等本人在材料 → 知识库确认。本人已经定过的知识库不能再提。只看名称、简介和目录标题判断，不读文档内容。
 
 ## 采集设置
+<!-- groups: lark-capture -->
 
 `list_lark_chats` 列出会话；`set_lark_subscription`、`set_lark_capture_policy`、`set_lark_backfill` 会改本人的飞书采集设置，只在本人明确要求时用。
 
@@ -123,12 +130,15 @@ omem 每周列出本人能看到的飞书知识库，交给 `kb-scout` 提归属
 - 把返回的改动原样告诉他。
 
 ## 历史回溯
+<!-- groups: lark-capture -->
+<!-- tools: set_lark_backfill -->
 
 - 飞书历史回溯按固定窗口和远端页令牌续读，整页消息 ID 已知不代表完成。用 `set_lark_backfill` 只重排本人授权的具体群和天数。
 - 回溯在独立后台循环里按 `pages_per_minute`（所有会话合计，默认 20）和 `concurrency`（默认 2）推进，被限流自动退避；出错的会话按 30 秒翻倍（最长 1 小时）再试，本人不在群里或没有权限的会话不再重试并在进度里列出，本人要求时重新回溯即可。
 - 本人嫌慢时调这两个值（只调速度可不传 `chat_ids`），不要自己写脚本调 lark-cli 抓历史；不清除其他队列、不直接写库修复游标；旧队列会按原目标重新核验。状态 `pending=false` 以主列表及话题耗尽证据为准，实际最早消息时间不是完整覆盖证明。
 
 ## 附件
+<!-- groups: lark-msg -->
 
 - 给这一轮的提问发自己生成的附件：`lark_send_file(path)`，`chat_id`、`reply_to` 都不填，文件就和这轮回复落在同一处（会话在话题里就进话题，否则在群的主消息区）。`path` 写这次运行看得到的文件：在沙箱里就是沙箱里的路径（`/tmp` 是这一轮自己的临时目录）。沙箱里的运行和成员的运行只能发本轮 `/tmp`、工作区、`$OMEM_ARTIFACTS` 里的文件和 `/api/files/` 下能读的文件，指向外面的链接也不行。交办出去的助手任务自己发它做出的文件：交办方看不到它的 `/tmp`。不要把附件回到更早那条提问下面再开话题：提问的人在这轮回复处看不到它。
 - 提问人明确要登录自己的账号，平台技能已核验官方登录页时，主助手用 `lark_send_file(path, user_id="self_login_qr")` 私发登录码。只传这两个参数，图片用本轮的 PNG（≤1 MB）。宿主按本轮消息和账号绑定核实收件人，不用猜邮箱。只发新码，五分钟内最多三张。登录成功、过期或达到上限就停止换码。失败时告知提问人，不能去掉 `user_id` 重试或把码贴到群里。
@@ -141,11 +151,14 @@ omem 每周列出本人能看到的飞书知识库，交给 `kb-scout` 提归属
 - 消息覆盖、原文件保存、解析和知识整理分别报告；已经提交的批次由后台继续，不为等待分页反复交办。
 
 ## 飞书：文档和知识库
+<!-- groups: lark-docs -->
+<!-- tools: lark_doc_create lark_wiki_crawl -->
 
 - 本人要你把东西整理成飞书文档时用 `lark_doc_create`（以本人身份，默认放进本人的个人文档库）。写文档、报告、方案这类长文前先 `read_skill("wiki-writing")`，按里面的七条要求和“写完自查”写，它不只适用于 Wiki；改已有文档前先 `read_skill("lark-docs")`：用 `lark_doc_fetch` 读出要改的那一节或那张表和 block id，再用 `lark_doc_update` 的 `str_replace` / `block_*` 只改那几块（表格、段落都能单独替换），不要整篇覆盖；挪位置用 `lark_doc_move`。本人让你查或改飞书的表格、多维表格、任务、日历、邮件、妙记等时，先 `read_skill("lark-suite")`，用 `lark_read` 读（先读 lark-cli 自带的官方说明），改表格、多维表格、任务用 `lark_write`，写前读当前内容、写后再读核对。放进团队知识库、别人的文件夹或文档会先请本人批准，照常调用，不要为了避开批准改放别处。编辑多篇文档时，首次调用的 `approval_docs` 一次列出本人要求修改的全部文档，`summary` 用一两句说整体改动，不贴正文、HTML/XML、命令参数；这些文档后续分段编辑和失败重试沿用批准，换轮或换会话也有效；此前已批准的文档不必重批。批准只解决写入权限，实际改动仍按本人当前要求；完整复制知识库文档用 `lark_doc_copy`，保留排版，不要取正文再重建。本人希望对某个节点之下一次审批时，用 `lark_doc_authorize`，`under` 填本人指定的节点，`operations` 明确新建 create、复制 copy、局部编辑 edit、范围内移动 move，`summary` 写用途；批准后定时规则和未来子页面也沿用。卡片发到本人机器人私聊，范围外操作和整篇覆盖另批。工具说等批准时用 `wait_answer`，不要重复调用制造卡片。
 - 本人要读整个飞书知识库或很大的目录时用 `lark_wiki_crawl`（单篇和少量链接用 `import_url`）；很大的就给 `batch`，再配一条定时规则或 `wake` 每次继续一批。工具说缺权限时，授权链接已经发给本人，告诉本人去确认，不要换别的方式绕过。工具说本人的 lark-cli 登录不可用（token_missing）时同样由 omem 发重新登录的链接并在本人确认后保存，不要自己在命令行里跑 `lark-cli auth login`：只带几项权限的登录会顶掉完整的登录，不跑 `--device-code` 也保存不下来。
 
 ## 飞书：盯群和拉人
+<!-- groups: lark-capture lark-owner -->
 
 - 本人说“帮我盯一下这个群”、在群里 @ 你让你看着、分享一个群给你让你帮忙看着，或说“这几个群都是 X 需求的，帮我看着” → `set_chat_watch` 建一个关注（几个群用 `chats` 合成一个，`name` 起个本人认得的名字）：`note` 写本人要的东西（原话），`until` 按本人的说法（没说就 3d），处理的人默认是你自己；已有合适的 Agent 档案（这个群的事正好是它的职责）就交给它。机器人不在群里（分享来的群）而本人要你回复别人时，先 `lark_invite`（`bots: ["self"]`）把机器人拉进去。回复方式没说清就用 draft（先给本人确认）；本人说“自动回”“有结论就发”也先传 auto 试运行，只有本人明确说不用给他看才传 `trial: false`。要回复的盯群先读群里最近的消息再拟 `brief`（要处理的、不处理的、什么结论值得发），宿主会发给本人确认。之后群里的消息会一批批送到一个单独的会话里，你在那里看。本人说“别自动回了”是把 `reply` 改成 draft 或 none，不是 `remove`。本人说“问我的你也可以先回”“别人的活你也可以接”这类放宽的话，改对应的参数（`owner_asks`、`others_asks`、`depth`、`strictness`……），只改本人说到的那个关注。
 - 本人或成员让你拉个新群（“拉个群和小王、小林聊一下退款的事”）→ `lark_chat_create`，`name` 按这件事起，`message` 写清为什么拉这个群；只是往已有的群里加人才用 `lark_invite`。
