@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { kindOn, moduleOn } from "../../../lib/caps";
-import RichText from "../../../ui/RichText.vue";
 import { computed, reactive } from "vue";
+import RuleFirings from "../components/RuleFirings.vue";
 import RuleReplay from "../components/RuleReplay.vue";
+import RuleTrial from "../components/RuleTrial.vue";
 import Icon from "../../../ui/Icon.vue";
 import RuleScopes from "../components/RuleScopes.vue";
 import RuleSummary from "../components/RuleSummary.vue";
@@ -30,13 +31,13 @@ import { useRuleActions } from "../lib/rule-actions";
 const follow = reactive<SituationFormValue>(situationForm(null));
 const editor = useRuleEditor(follow);
 const {
-  router, rules, loading, options, selectedId, form, firings, openFirings, longSummary, toggleFiring,
+  router, rules, loading, options, selectedId, form, firings,
   canRunAs, runAsCandidates, RUN_AS_LABEL, runAsOptions, runAsOf, runAsPeople, reaskRunAs, dirty, saving, drafting,
   followDetail, isFollow, loadFollow, unmakeFollow, ruleTabs, ruleTab, setTab,
   onTabKey, manualStart, summary, listError, loadList, mentions, wakes, watches,
   stopWatch, cancelWake, go, touch, flOptions, probeOptions, probeOf, setFirstLook, draft,
-  save, toggle, contextOptions, convertible, toListen, remove, perms, checking, checkPermissions, test, testing,
-  testChat, testAi, chatOptions, runTest, usesModel, judgeWithHint, judgeHint, EXAMPLES, startFrom,
+  save, toggle, contextOptions, convertible, toListen, remove, perms, checking, checkPermissions,
+  testChat, chatOptions, usesModel, judgeWithHint, judgeHint, EXAMPLES, startFrom,
 } = editor;
 const {
   replyOptions, agentReplyOptions, REPLY_HINT, spaceName, spaceOptions, destinationValue, conversationOptions,
@@ -540,41 +541,13 @@ const SPACE_HINT = "消息和第一次看到的群只看这个空间的会话，
           </template>
         </section>
 
-        <section v-if="form.trigger.event === 'message' || meetingRule" class="block">
-          <div class="block-head"><h3>{{ meetingRule ? "用最近的会议试一试" : "用最近的消息试一试" }}</h3><span class="muted small">{{ meetingRule ? "只看不做：omem 记下的你最近加入的会议里哪些会命中" : "只看不做：最近三天采集到的消息里哪些会命中" }}</span></div>
-          <div class="row wrap">
-            <UiSelect v-if="!meetingRule" v-model="testChat" size="sm" width="220px" :options="chatOptions" :search-at="8" aria-label="会话" />
-            <UiCheckbox v-if="form.judge !== 'code'" v-model="testAi" size="sm">请模型判断（抽样 5 条）</UiCheckbox>
-            <button class="btn sm" :disabled="testing" @click="runTest">{{ testing ? "试运行中…" : "试一试" }}</button>
-          </div>
-          <template v-if="test">
-            <p class="muted small">看了 {{ test.checked }} 条，命中 {{ test.matches.length }} 条。{{ test.note }}</p>
-            <div v-for="m in test.matches" :key="m.messageId" class="hit small">
-              <div class="row"><strong class="ellipsis">{{ m.chat }}</strong><span class="muted">· {{ m.sender }} · {{ fmtTime(m.at) }}</span></div>
-              <div class="clamp">{{ m.text }}</div>
-              <div class="muted">{{ m.by === "code" ? "条件" : "模型" }}：<RichText :text="m.reason" /></div>
-              <div v-if="m.action">入会方式：{{ m.action }}</div>
-            </div>
-          </template>
-          <RuleReplay v-if="form.id && dirty && !isFollow && replayDraft" :rule-id="form.id" :rule="replayDraft" :chat-id="testChat" />
-        </section>
+        <RuleTrial v-if="form.trigger.event === 'message' || meetingRule" :key="`trial:${form.id}`" v-model:chat="testChat" :rule="form" path="/api/rules/test" :chats="chatOptions">
+          <RuleReplay v-if="form.id && dirty && !isFollow && replayDraft" :rule-id="form.id" :rule="replayDraft" path="/api/rules/replay" :chat-id="testChat" />
+        </RuleTrial>
 
         </template>
 
-        <section v-if="form.id && (!isFollow || ruleTab === 'firings')" class="block">
-          <div class="block-head"><h3>触发记录</h3><span class="muted small">命中 {{ form.hits ?? 0 }} 次</span></div>
-          <div v-for="f in firings" :key="f.id" class="firing small">
-            <div class="row"><span class="muted">{{ fmtTime(f.at) }}</span><span class="badge">{{ f.judgedBy === "code" ? "条件" : f.judgedBy === "limit" ? "超额" : "模型" }}</span></div>
-            <div class="f-sum" :class="{ open: openFirings.has(f.id) }">{{ f.summary }}</div>
-            <button v-if="longSummary(f.summary)" type="button" class="lnk small" :aria-expanded="openFirings.has(f.id)" @click="toggleFiring(f.id)">{{ openFirings.has(f.id) ? "收起" : "展开全部" }}</button>
-            <div v-if="f.reason" class="muted">判断：<RichText :text="f.reason" /></div>
-            <div v-for="(x, i) in f.results" :key="i" :class="x.ok ? 'ok' : 'err'">
-              {{ x.ok ? "✓" : "✗" }} {{ isFollow && x.action === "context" ? "持续跟进" : ACTION_LABEL[x.action as Action["type"]] ?? x.action }}：{{ x.detail }}
-              <router-link v-if="x.runId" :to="`/runs/${x.runId}`">运行</router-link>
-            </div>
-          </div>
-          <p v-if="!firings.length" class="muted small">还没有触发过。</p>
-        </section>
+        <RuleFirings v-if="form.id && (!isFollow || ruleTab === 'firings')" :key="`firings:${form.id}`" :firings="firings" :hits="form.hits ?? 0" :follow="isFollow" />
       </div>
     </main>
   </div>

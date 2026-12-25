@@ -129,8 +129,9 @@ export function cartesian(doc: Document, d: DrawnSpec, W: number): HTMLElement[]
       const pts = top[si].map((v, i) => [cx(i), y(v)] as [number, number]);
       const peak = hl >= 0 && !missing(si, hl) ? hl : Math.max(0, peakOf(si)), end = lastOf(si);
       // The stretches between gaps, each drawn on its own; a figure alone between two gaps is a dot.
-      const runs: [number, number][][] = [];
-      pts.forEach((p, i) => { if (missing(si, i)) return; if (i && !missing(si, i - 1)) runs[runs.length - 1].push(p); else runs.push([p]); });
+      // Never joined over a mark either: the two sides do not count the same thing.
+      const runs: [number, number][][] = [], parted = new Set(d.marks?.map((m) => d.labels.indexOf(m.label)));
+      pts.forEach((p, i) => { if (missing(si, i)) return; if (i && !missing(si, i - 1) && !parted.has(i)) runs[runs.length - 1].push(p); else runs.push([p]); });
       if (!runs.length) return;
       if (d.kind === "area" && (single || stacked)) {
         // One hairline per label from the floor (or the part below) up to the line: the area is made of countable days.
@@ -249,6 +250,13 @@ export function cartesian(doc: Document, d: DrawnSpec, W: number): HTMLElement[]
     const gy = y(d.goal);
     svg.append(s(doc, "line", { x1: L, x2: W - R, y1: gy, y2: gy, class: "oc-goal" }));
     svg.append(s(doc, "text", { x: W - R, y: gy - 5, "text-anchor": "end", class: "oc-axis" }, `目标 ${compact(d.goal)}`));
+  }
+  for (const mark of d.marks ?? []) {
+    const i = d.labels.indexOf(mark.label);
+    if (i < 1) continue;
+    const x = Math.round(L + band * i) + 0.5, left = x + 6 + textW(mark.text, 10, 1) > W;
+    svg.append(s(doc, "line", { x1: x, x2: x, y1: 2, y2: y0, class: "oc-goal" }));
+    svg.append(s(doc, "text", { x: left ? x - 6 : x + 6, y: 10, "text-anchor": left ? "end" : "start", class: "oc-axis" }, mark.text));
   }
   const cross = s(doc, "line", { x1: 0, x2: 0, y1: T - 10, y2: y0, class: "oc-cross", visibility: "hidden" });
   const focusDot = s(doc, "circle", { r: 4.5, fill: "none", stroke: "var(--ink)", "stroke-width": 1.25, visibility: "hidden" });

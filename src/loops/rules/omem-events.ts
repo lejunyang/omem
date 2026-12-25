@@ -1,4 +1,3 @@
-import { personalRunEnded } from "./members/personal.ts";
 import { RULES_MODULE, rulesEnabled } from "./module/activation.ts";
 import { extend } from "../../kernel/modules/extension-points.ts";
 import type { App, AppEvent } from "../../core/app.ts";
@@ -63,8 +62,9 @@ export async function dispatchOmemEvent(app: App, facts: OmemFacts, at = new Dat
   if (map.size > 2000) for (const [k, t] of map) if (at.getTime() - t >= THROTTLE_MS) map.delete(k);
   event.key = eventId ?? `omem:${dedupe}:${at.toISOString()}`;
   event.omem = facts;
-  const { dispatchRuleEvent } = await import("./engine.ts");
+  const { dispatchOwnRules, dispatchRuleEvent } = await import("./engine.ts");
   await dispatchRuleEvent(app, event);
+  void dispatchOwnRules(app, [event]);
   return true;
 }
 
@@ -84,7 +84,7 @@ async function metricMoved(app: App, m: MetricMove) {
     ...(m.good === null ? {} : { kind: m.good ? "better" : "worse" }), ...(m.percent === null ? {} : { change: m.percent }), ...(m.dims ? { dims: m.dims } : {}),
     ...itemOf(app, m.itemId), ...(m.runId ? { runId: m.runId } : {}),
   }, new Date(), key);
-  return all<{ results: string }>(app.db, "select results from rule_firings where event_key = ?", key).some((f) => json<Firing["results"]>(f.results, []).some(acted));
+  return all<{ results: string }>(app.db, "select f.results from rule_firings f left join rules r on r.id = f.rule_id where f.event_key = ? and r.user_id is null", key).some((f) => json<Firing["results"]>(f.results, []).some(acted));
 }
 extend(RULES_MODULE, "metricMoved", metricMoved);
 
@@ -161,7 +161,7 @@ export function attachOmemEvents(app: App) {
   const listener = (e: AppEvent) => {
     let facts: OmemFacts | null = null;
     try {
-      if (e.type === "run") { facts = runFacts(app, e.runId, e.status); personalRunEnded(app, e.runId, e.status); }
+      if (e.type === "run") facts = runFacts(app, e.runId, e.status);
       else if (e.type === "ask") facts = askFacts(app, e.id, e.status);
       else if (e.type === "omem") facts = e.event;
     } catch (err) {

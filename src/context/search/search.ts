@@ -87,6 +87,8 @@ export type SearchOptions = {
   countNotes?: boolean;
   /** The conversation this is asked in: what its own turns used is not looked up again (uses/uses.ts). */
   conversationId?: string | null;
+  /** Of what was used before (uses/uses.ts), only what came from this place, asked this near at least; found with the vector route off too. */
+  usesFrom?: { origin: string; near: number };
   /** RRF weight of the full-text route when dense vectors are also used. */
   ftsWeight?: number;
   /** Only sources below this catalog node of a space (sources/catalog.ts); pages and memories are left out. */
@@ -468,10 +470,10 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   // Pages by their questions and their own text, memories by their questions (vectors/near.ts), and what questions put
   // like this one came to rest on before (uses/uses.ts). A library with none of them keeps the lists and scores it had.
   const near = embeddingSpaces(app, opts.spaces ?? null), kept = !!embeddingSpaces(app, null);
-  if (route.vector && app.config.embeddings.provider !== "none" && (!near || near.length)) {
+  if ((route.vector || opts.usesFrom) && app.config.embeddings.provider !== "none" && (!near || near.length)) {
     let made: Promise<Float32Array | null> | undefined;
     const vector = () => (made ??= embedQuery(app, query, "query", near, opts.sourceSpaces).catch(() => null));
-    const owners = await nearOwners(app, { vector, types, spaces: near ?? undefined, limit: pool, includeHistory: opts.includeHistory, closed: off.pages });
+    const owners = !route.vector ? [] : await nearOwners(app, { vector, types, spaces: near ?? undefined, limit: pool, includeHistory: opts.includeHistory, closed: off.pages });
     const pages = new Map(owners.filter(h => h.type === "page").map(h => [h.id, h])), memories = owners.filter(h => h.type === "memory").map(h => h.id);
     const byKey = new Map<string, Ranked["hit"]>();
     if (pages.size) for (const r of await pageRows(app, "asks.pages", [...pages.keys()])) byKey.set("page:" + r.id, pageHit(r, query, pages.get(r.id)?.section));
@@ -482,7 +484,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     }));
     if (route.uses && app.config.search.uses && types.has("chunk") && !opts.shared && !kept && anyUses(app)) {
       const q = await vector();
-      const used = q ? await useMatches(app, q, { limit: 24, at: now(), spaces: opts.spaces, conversationId: opts.conversationId }).catch(() => []) : [];
+      const used = q ? await useMatches(app, q, { limit: 24, at: now(), spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom }).catch(() => []) : [];
       if (used.length) lists.push(await passages("uses.hydrate", used.map((u) => u.chunkId), "以往用过"));
     }
   }

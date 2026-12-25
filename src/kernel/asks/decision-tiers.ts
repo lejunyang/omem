@@ -32,11 +32,11 @@ export async function decideByTier(app: App, material: string | Record<string, u
   const deadline = Date.now() + (opts.timeoutMs ?? BACKGROUND_TIMEOUT);
   const batch = questions.map(([name, question]) => {
     const extra = opts.alsoAsk?.get(name);
-    const { scene, ref, sources } = opts.scenes?.[name] ?? { scene: extra?.scene, ref: opts.ref };
+    const { scene, ref, sources, userId } = opts.scenes?.[name] ?? { scene: extra?.scene, ref: opts.ref, userId: extra?.userId };
     const preset = scene && (extra || !opts.planVotes);
     const stop = typeof opts.stop === "function" ? undefined : preset ? DECISION_SCENES[scene].risky
       : extra ? undefined : opts.main && name !== opts.main ? "no" : opts.stop;
-    const threshold = preset ? sceneThreshold(app, scene) : opts.threshold ?? 0;
+    const threshold = preset ? sceneThreshold(app, scene, userId ?? null) : opts.threshold ?? 0;
     return { name, question, scene, ref, sources, stop, threshold, votes: [] as Vote[] };
   });
   const results: Answers = Object.create(null);

@@ -69,10 +69,10 @@ export type DecisionOptions = {
   pick?: DecisionChoice;
   /** 多选一方案只需主问题有结论，加题没答上也保留主问题的选择。 */
   main?: string;
-  /** 和方案一起问的后续处理选项，独立于方案的八道题。 */
-  alsoAsk?: Map<string, { question: DecisionQuestion; scene?: DecisionScene }>;
+  /** 和方案一起问的后续处理选项，独立于方案的八道题。有场景的按它自己的门槛，`userId` 是替谁判。 */
+  alsoAsk?: Map<string, { question: DecisionQuestion; scene?: DecisionScene; userId?: string }>;
   planVotes?: { name: string; answer: DecisionResult; tier: number | null; shadow: boolean }[];
-  scenes?: Record<string, { scene?: DecisionScene; ref?: string; sources?: string[] }>;
+  scenes?: Record<string, { scene?: DecisionScene; ref?: string; sources?: string[]; userId?: string }>;
 };
 const MAX_QUESTIONS = 8;
 

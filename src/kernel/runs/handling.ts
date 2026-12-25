@@ -3,6 +3,8 @@ import { all, one, run, withinTx } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
 import type { Run } from "../agent/run/runs.ts";
 import { runBeneficiary } from "../identity/run-subjects.ts";
+import { readerChats } from "../identity/chat-readers.ts";
+import { hostAccount } from "../identity/space-jobs.ts";
 import { rawModuleSection } from "../modules/config.ts";
 import { extensions, registeredExtensions } from "../modules/extension-points.ts";
 import { mentionSettings } from "./mention-settings.ts";
@@ -123,6 +125,8 @@ function fromRow(app: App, r: Row): Handling | null {
     const label = d.actor === "direct" ? HANDLERS.direct : `关注「${contextName(app, d.by)}」`;
     return { ...base, actor: d.actor, label, decision: (r.decision as HandlingDecision) ?? (d.readOnly ? "read" : "taken"), by: d.by };
   }
+  // 成员自己的规则交给他自己的关注，是他的事，不进这份记录。
+  if (r.channel.startsWith("listen:") && ruleRecords().own(app, r.rule)) return null;
   if (r.channel.startsWith("listen:")) return { ...base, actor: "rule", label: `规则「${ruleRecords().name(app, r.rule)}」交给关注「${contextName(app, r.channel.slice(7))}」`, decision: "handed", by: r.rule };
   if (r.channel === "listen-reply") return { ...base, actor: "watch", label: `关注「${contextName(app, r.rule)}」`, decision: (r.decision as HandlingDecision) ?? "drafted", by: r.rule };
   if (r.channel.endsWith("-mention")) return { ...base, actor: "mention", label: HANDLERS.mention, decision: (r.decision as HandlingDecision) ?? "taken", by: null };
@@ -364,6 +368,34 @@ export function messageClaims(app: App, q: MessageQuery) {
   });
 }
 
+type GroupReply = { messageId: string; chatId: string; userId: string; ruleId: string };
+/** 谁已经在答这条，或者自己接下（返回 null）：接下就记一行，别的成员的规则不再回，同一条规则可以反复问。 */
+function answeredBy(app: App, q: GroupReply): string | null {
+  const host = messageClaims(app, { channel: "lark", messageId: q.messageId, chatId: q.chatId, entry: "mention", userId: hostAccount(app).userId });
+  if (host.addressed) return HANDLERS.direct;
+  const { lease } = host, taken = singleReply(app) ? lease && lease.status !== "released" ? lease.actor : null : host.holder?.actor;
+  if (taken) return HANDLERS[taken];
+  // 他自己的关注在管这个群，或者有人的“有人找你”接了这条。
+  if (messageClaims(app, { channel: "lark", messageId: q.messageId, chatId: q.chatId, entry: "mention", userId: q.userId }).replyContext) return HANDLERS.watch;
+  if (one(app.db, "select 1 from handled_messages where message_id = ? and channel like 'lark-mention%' limit 1", q.messageId)) return HANDLERS.mention;
+  run(app.db, "insert into handled_messages(channel,message_id,rule,at) values('own-reply',?,?,?) on conflict do nothing", q.messageId, q.ruleId, now());
+  return one<{ rule: string }>(app.db, "select rule from handled_messages where channel = 'own-reply' and message_id = ?", q.messageId)!.rule === q.ruleId ? null : HANDLERS.rule;
+}
+
+/** 某人自己的规则想由机器人在群里回这条消息：为什么不能，null 是可以。规则要还能用，他要还在群里，别人都没接。 */
+export function groupReplyStop(app: App, q: GroupReply): string | null {
+  const stop = ruleRecords().ownStop(app, q.ruleId);
+  if (stop) return stop;
+  if (!readerChats(app, q.userId, { fresh: true }).has(q.chatId)) return "你已经不在这个群里了";
+  const by = answeredBy(app, q);
+  return by && `这条已经有人在答：${by}`;
+}
+/** 真要发的那一刻再问一次，中间可能过了很久。不是自己的规则起的运行没有这一问。 */
+export function ownReplyStop(app: App, job: Pick<Run, "input" | "id">): string | null {
+  const { ownReply, rule } = job.input as { ownReply?: { messageId: string; chatId: string }; rule?: { id: string } };
+  return ownReply ? groupReplyStop(app, { ...ownReply, userId: runBeneficiary(app, job.id), ruleId: rule!.id }) : null;
+}
+
 /** 同一次快看或分诊只能为仍归这个入口的消息出卡。 */
 export function replyBatch<T extends { id: string }>(app: App, userId: string, entry: Entry, messages: T[], ruleId?: string) {
   const claims = singleReply(app) ? messages.map(m =>
@@ -378,7 +410,8 @@ export function replyBatch<T extends { id: string }>(app: App, userId: string, e
 
 /** 合并到规则会话的每个触发消息仍有自己的认领。 */
 export function ruleRunClaims(app: App, job: Pick<Run, "input" | "id">) {
-  if (!job.input.rule || !singleReply(app)) return [];
+  // 每个人自己的规则不参加这台机器主人的认领，发之前另问（ownReplyStop）。
+  if (!job.input.rule || (job.input.rule as { own?: boolean }).own || !singleReply(app)) return [];
   const { triggers, silent } = job.input as { triggers?: { messageId: string | null }[]; silent?: { messageId?: string } };
   const userId = runBeneficiary(app, job.id);
   return (triggers ?? (silent ? [silent] : [])).flatMap(t => {

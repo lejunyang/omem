@@ -34,6 +34,8 @@ export type RuleContextChannel = {
   label: string;
   /** 文档规则里的链接是否指向这篇文档；同步匹配。 */
   matchesDoc?(app: App, link: string, token: string): boolean;
+  /** 这个链接指向的文档在 omem 里的材料 id；还没收进来是 null。 */
+  docSource?(app: App, link: string): string | null;
   /** 本机采集账号看到的群机器人；读不到时返回 null。 */
   chatBots?(app: App, chatId: string, replay?: Map<string, ChatBot[] | null>): Promise<ChatBot[] | null>;
   /** 外部应用是不是主机器人的应用；不包含额外机器人。 */

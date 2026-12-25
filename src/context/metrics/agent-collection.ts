@@ -119,7 +119,7 @@ function fixTask(app: App, ms: Metric[]) {
     "这些指标平时由宿主跑脚本取，没取成，宿主会接着试。先弄清是哪一种：",
     "- 本人的登录或权限过期：用 notify 说一次，写清要他做什么。",
     "- 接口、字段变了：参数能解决的用 `metric_define` 改 script 的 args；要改代码的用 `propose_probe` 提整段改好的代码（replace: true），本人保存后自动换上。",
-    "- 和已有的数对不上，或者分法不一样：查清哪边的口径对。脚本不对就改脚本；脚本才对的，用 `metric_define` 原样传 script，带 accept_diff: true。",
+    "- 和已有的数对不上，或者分法不一样：查清哪边的口径对。脚本不对就改脚本；脚本才对的，用 `metric_define` 原样传 script，带 accept_diff: true；两边都没算错、只是口径变了，带 basis_changed: true，以前的数留着，从现在起重新算。",
     "- 数还没出、对方服务临时不可用：不用做什么。",
     "漏掉的日子修好以后宿主会自己补，不用手工补记。",
     ...[...groups].flatMap(([name, list]) => {

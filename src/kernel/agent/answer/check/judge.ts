@@ -47,7 +47,7 @@ export async function judge(app: App, looked: Looked, template: Asker, reader: R
     parts = await Promise.all([put(named.filter(q => !q.request), text), put(named.filter(q => q.request), { 对方要的: request, ...text })]);
   } catch (e) { return { answers: [], problems: [], missing: (e as Error).message }; }
   if (parts.includes(null)) return { answers: [], problems: [], missing: "没有可用的决策模型" };
-  const results: Record<string, DecisionResult> = Object.assign({}, ...parts), threshold = sceneThreshold(app, SCENE);
+  const results: Record<string, DecisionResult> = Object.assign({}, ...parts), threshold = sceneThreshold(app, SCENE, null);
   const answers = named.map((q): Verdict => {
     const r = results[q.name];
     return { ask: q.ask, said: SAID[r.choice as keyof typeof SAID], sure: r.probabilities[r.choice] ?? null, failed: takeDecision(SCENE, r, threshold) === "no" };

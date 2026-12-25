@@ -141,7 +141,7 @@ export const itemPlan = {
     return {
       task: this.task, scene: { name: "item", questionId: this.task }, context: {},
       questions: [{ id: this.task, type: "choice", instructions: INSTRUCTIONS, options: OPTIONS }],
-      combine: { mode: "choice", order: ["skip", "candidate", "keep"], threshold: sceneThreshold(app, "item") },
+      combine: { mode: "choice", order: ["skip", "candidate", "keep"], threshold: sceneThreshold(app, "item", null) },
     };
   },
 };
@@ -160,7 +160,7 @@ export async function gateItem(app: App, p: GateInput, signal?: AbortSignal): Pr
   let failed = "";
   try {
     const { plan } = effectiveDecisionPlan(app, itemPlan.plan(app), p.userId);
-    const r = await decideScenePlan(app, plan, await gateMaterial(app, p), { timeoutMs: 20_000, signal, ref: p.runId ?? undefined });
+    const r = await decideScenePlan(app, plan, await gateMaterial(app, p), { userId: p.userId, timeoutMs: 20_000, signal, ref: p.runId ?? undefined });
     if (r && r.choice in OPTIONS) {
       const added = r.initial && r.initial !== r.taken ? `；按加的判断改成「${itemPlan.outcomes[r.taken as keyof typeof OPTIONS]}」` : "";
       return { keep: r.taken === "keep", skip: r.taken === "skip", how: `决策模型：${describeScene({ ...r, taken: r.initial ?? r.taken }, { keep: "直接建", candidate: "先自己跟着", skip: "不建" })}${added}` };

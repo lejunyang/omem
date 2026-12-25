@@ -7,7 +7,9 @@ import { addMessage, findThread, guestSender, messagesById } from "../../kernel/
 import { homeFor } from "../../kernel/agent/host/home.ts";
 import { inheritedDocTemplate, inheritedTemplate } from "../../kernel/agent/answer/runs.ts";
 import { cancelRun, createRun, getRun, queuedInLane, registerHandler, ResumeRunAt, runUser, setRunOutput, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
-import { changeScriptWake, checkScript, planScriptWake, scriptDetail, scriptView, type OnScript } from "./script-wake.ts";
+import { keepCheck } from "./script-checks.ts";
+import type { OnScript } from "./script-judge.ts";
+import { changeScriptWake, checkScript, planScriptWake, scriptDetail, scriptView } from "./script-wake.ts";
 
 /**
  * Wake-ups an agent sets for itself or for another agent: "look again in 20 minutes", "when someone
@@ -52,7 +54,7 @@ export function pendingWakes(app: App, opts: { userId?: string; conversationId?:
   const timed = queued.filter(r => opts.userId === undefined || (r.user_id ?? runUser(app, r.id)) === opts.userId).map((r) => {
     const w = JSON.parse(r.input) as WakeInput;
     if (w.onScript) {
-      const script = scriptView({ input: w, output: JSON.parse(r.output ?? "{}") });
+      const script = scriptView(app, { id: r.id, input: w, output: JSON.parse(r.output ?? "{}") });
       return { id: r.id, kind: "script" as const, note: w.note, at: r.not_before, expiresAt: w.onScript.until, target: w.target, setBy: w.setBy, detail: scriptDetail(script, app.config.timezone), script };
     }
     return w.onRunEnd
@@ -279,10 +281,11 @@ registerHandler("wake", async (ctx) => {
     const userId = runUser(ctx.app, ctx.run.id);
     const over = wakeOver(ctx.app, w, userId);
     if (over) return { quiet: true, summary: `没有唤醒：${over}` };
-    const { state, next, fire, material } = await checkScript(ctx.app, ctx.run, ctx.signal);
+    const { state, check, next, fire, material } = await checkScript(ctx.app, ctx.run, ctx.signal);
     // What the check found and the turn it starts go in together: cut off in between, one that goes on would take the agent as told.
     const r = withinTx(ctx.app.db, () => {
       if (state) setRunOutput(ctx.app, ctx.run.id, { script: state });
+      if (check) keepCheck(ctx.app, { ...check, userId });
       return fire ? deliverWake(ctx.app, getRun(ctx.app, ctx.run.id).input as WakeInput, userId, fire, material) : {};
     });
     if (next && !r.skipped) throw new ResumeRunAt(Date.parse(next));

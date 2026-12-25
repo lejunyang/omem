@@ -562,7 +562,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const firstWho = pinned ? `原指定的 AI（${aiLabel({ profile: chain[0].id, model: chain[0].model, effort: chain[0].effort })}）` : own ? `自动选中的 AI（${aiLabel({ profile: chain[0].id, model: chain[0].model })}）` : "默认后端";
   // Memories and materials close to the task that its instructions did not carry (session/recall.ts),
   // and the skills close to it, whose descriptions they left out (skill-suggest.ts).
-  const { hits, leads } = await recallForTask(app, input, { kind: runKind, task: runInput.task }, base, told);
+  const { hits, leads } = await recallForTask(app, input, { kind: runKind, input: runInput }, base, told);
   const skillHits = base.skillSuggest ? await taskSkillHints(app, input, base.skillSuggest) : [];
   // A restart cut this run off (runs.ts markRestarted): the first agent turn it starts again
   // continues in the session it was in, when that is the same AI and folder, told what happened.

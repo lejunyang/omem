@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 796,
+      "count": 799,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -208,6 +208,7 @@
         "src/context/search/read-worker.ts": 2,
         "src/context/search/search.ts": 7,
         "src/context/search/sqlite-text-index.ts": 11,
+        "src/context/search/uses/uses.ts": 1,
         "src/context/search/vectors/embedding-index.ts": 8,
         "src/context/search/vectors/embeddings.ts": 3,
         "src/context/search/vectors/page-vectors.ts": 1,
@@ -221,7 +222,7 @@
         "src/context/sources/intake/attention.ts": 6,
         "src/context/sources/intake/chat-brief.ts": 2,
         "src/context/sources/intake/homing.ts": 11,
-        "src/context/sources/intake/ingest-homing.ts": 1,
+        "src/context/sources/intake/ingest-result.ts": 1,
         "src/context/sources/intake/kb-home.ts": 1,
         "src/context/sources/links/cite-anchors.ts": 2,
         "src/context/sources/links/duplicates.ts": 4,
@@ -269,12 +270,13 @@
         "src/kernel/agent/session/turn-focus.ts": 3,
         "src/kernel/asks/ask-expiry.ts": 5,
         "src/kernel/asks/asks.ts": 4,
+        "src/kernel/asks/decision-log.ts": 1,
         "src/kernel/asks/notify.ts": 6,
         "src/kernel/asks/owner-notification-knowledge.ts": 1,
         "src/kernel/base/diagnostics/health.ts": 2,
         "src/kernel/base/diagnostics/incidents.ts": 1,
         "src/kernel/base/diagnostics/policy-health.ts": 1,
-        "src/kernel/base/message-origins.ts": 2,
+        "src/kernel/base/message-origins.ts": 3,
         "src/kernel/db/file-refs.ts": 1,
         "src/kernel/db/sql-driver/import-sqlite.ts": 7,
         "src/kernel/db/sql-driver/index.ts": 7,
@@ -444,7 +446,7 @@
       }
     },
     "json_extract": {
-      "count": 687,
+      "count": 688,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -535,7 +537,7 @@
         "src/context/sources/intake/chat-brief.ts": 1,
         "src/context/sources/intake/chat-copies.ts": 1,
         "src/context/sources/intake/homing.ts": 5,
-        "src/context/sources/intake/ingest-homing.ts": 1,
+        "src/context/sources/intake/ingest-result.ts": 1,
         "src/context/sources/intake/kb-home.ts": 1,
         "src/context/sources/intake/member-homing.ts": 1,
         "src/context/sources/jobs/ingest-meetings.ts": 1,
@@ -607,6 +609,8 @@
         "src/kernel/db/migrations/0306.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
         "src/kernel/db/migrations/0322-0346/0323.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0325.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0327.ts": 1,
         "src/kernel/db/storage-scan.ts": 3,
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/chat-readers.ts": 4,
@@ -738,7 +742,6 @@
         "src/loops/rules/actions.ts": 1,
         "src/loops/rules/confirmation.ts": 1,
         "src/loops/rules/listen/first-look.ts": 1,
-        "src/loops/rules/members/personal.ts": 1,
         "src/loops/rules/omem-events.ts": 1,
         "src/loops/rules/quiet-stats.ts": 2,
         "src/loops/rules/store.ts": 4,
@@ -765,7 +768,7 @@
       }
     },
     "json_each": {
-      "count": 308,
+      "count": 309,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -859,6 +862,7 @@
         "src/kernel/base/message-origins.ts": 2,
         "src/kernel/db/migrations/0306.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0325.ts": 1,
         "src/kernel/db/storage-scan.ts": 2,
         "src/kernel/identity/chat-readers.ts": 7,
         "src/kernel/identity/run-scope.ts": 2,
@@ -939,12 +943,13 @@
       "files": {}
     },
     "json_group_array": {
-      "count": 5,
+      "count": 6,
       "files": {
         "src/adapters/remote/grants.ts": 1,
         "src/context/wiki/miss-leads.ts": 1,
         "src/kernel/agent/session/turn-focus.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0327.ts": 1,
         "src/kernel/identity/shares.ts": 1
       }
     },
@@ -1497,7 +1502,7 @@
         "src/kernel/peers/pull-repos.ts": 1,
         "src/kernel/peers/pull.ts": 1,
         "src/kernel/preview/previews.ts": 1,
-        "src/kernel/runs/handling.ts": 1,
+        "src/kernel/runs/handling.ts": 2,
         "src/kernel/runs/holidays.ts": 2,
         "src/kernel/runs/scheduler.ts": 1,
         "src/loops/chat/reply-outcomes.ts": 1,
@@ -1526,7 +1531,6 @@
         "src/loops/mentions/reply-learn.ts": 1,
         "src/loops/rules/context.ts": 1,
         "src/loops/rules/fast.ts": 1,
-        "src/loops/rules/members/personal.ts": 1,
         "src/loops/rules/own-writes.ts": 1,
         "src/loops/rules/probes/probes.ts": 2,
         "src/loops/rules/run-as.ts": 1,
@@ -1750,11 +1754,12 @@
       }
     },
     "partial-index": {
-      "count": 3,
+      "count": 4,
       "files": {
         "src/kernel/db/migrations/0300.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
-        "src/kernel/db/migrations/0322-0346/0323.ts": 1
+        "src/kernel/db/migrations/0322-0346/0323.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0327.ts": 1
       }
     },
     "other-sqlite": {

@@ -140,9 +140,10 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay i
     let source = "";
     const home = library(app => { source = one<{ id: string }>(app.db, "select id from sources")!.id; });
     const { result, data } = await replay({ home, name: "ingest", params: { spaceId: "materials", sourceIds: [source] }, config: settings({ FAKE_MODE: "background" }) });
-    expect(result).toMatchObject({ status: "done", output: { runs: [{ spaceId: "materials" }] } });
+    // 这个假 Agent 只搜索、不打开材料：没轮到的接着读，三批以后放下，都跑完才算结束。
+    expect(result).toMatchObject({ status: "done", output: { runs: Array(3).fill({ spaceId: "materials" }) } });
     const calls = data<Step[]>("timeline.json").filter(s => s.type === "call");
-    expect(calls.map(s => [s.role, s.what.split(" ")[1], s.failed])).toEqual([["ingest", "search", undefined], ["ingest", "remember", true]]);
+    expect(calls.map(s => [s.role, s.what.split(" ")[1], s.failed])).toEqual(Array(3).fill([["ingest", "search", undefined], ["ingest", "remember", true]]).flat());
   });
 
   it("stops at its limit with everything it started, and says why it ended when it could not go on", async () => {

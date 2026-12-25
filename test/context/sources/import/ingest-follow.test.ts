@@ -21,6 +21,7 @@ import { followContexts, followView, initFollow, recentChanges } from "../../../
 import { setItemListening } from "../../../../src/loops/intake/listen-items.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 import { answers } from "./precheck-model.ts";
+import { openBatch } from "./results/opened.ts";
 
 const chat = { spaceId: "personal", kind: "chat" as const, uri: "lark:oc_project", title: "项目 A", meta: { chatId: "oc_project", chatKind: "group" } };
 let app: ReturnType<typeof testApp>;
@@ -54,6 +55,7 @@ function setup() {
   vi.spyOn(acp, "runAcp").mockImplementation(async (profile, request) => {
     const ctx = toolContextForToken(app, request.mcp!.token)!;
     turns.push({ role: ctx.role, model: profile.model, profile: profile.id, tools: [...ctx.tools!], task: request.prompt.split("# 任务\n\n").at(-1)! });
+    if (ctx.role === "ingest") openBatch(app, ctx.runId!);
     await act(ctx);
     return { agent: profile.id, text: "完成", stopReason: "end_turn" };
   });

@@ -47,6 +47,8 @@ export const state = reactive({
     caps?: string[]; spaceCaps?: Record<string, string[] | "*">; ownSpaceCaps?: Record<string, string[] | "*">;
     /** Built-in modules turned off on this server (src/kernel/modules). Absent from an older server. */
     modulesOff?: string[];
+    /** They have rules of their own, also after the permission for them was taken back. Absent from an older server. */
+    ownRules?: boolean;
   },
 });
 followMe(() => state.me);

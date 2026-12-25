@@ -14,6 +14,8 @@ export type ChartSpec = {
   series: ChartSeries[];
   stack?: boolean;
   goal?: number;
+  /** Not on rows and shares: a dashed line before a label with a word at its top, where what is counted changed. */
+  marks?: { label: string; text: string }[];
   unit?: string;
   note?: string;
   /** A label to emphasise: its mark in the accent colour with the value written beside it. */

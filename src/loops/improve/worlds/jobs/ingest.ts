@@ -16,8 +16,13 @@ export async function ingest(world: World, params: IngestParams) {
 /** null: none of it is read by 整理 (kept for searching only, read already, or the space has it turned off). */
 export async function readIn({ app, since, done }: World, { spaceId, sourceIds, from }: IngestParams) {
   if (!scheduleIngest(app, spaceId, sourceIds, "", { soon: true, from })) return null;
-  const runs = all<{ id: string }>(app.db, "select id from runs where kind = 'ingest' and created_at >= ?", since);
-  // It waits a little for more material; none is coming.
-  for (const { id } of runs) updateQueuedRun(app, id, { notBefore: now() });
-  return Promise.all(runs.map(async r => { const { id, spaceId, output } = await done(r); return { id, spaceId, summary: output.summary, quiet: output.quiet === true }; }));
+  const finished = new Map<string, { id: string; spaceId: string | null; summary: unknown; quiet: boolean }>();
+  // What a run did not get to is read by the next one.
+  for (;;) {
+    const runs = all<{ id: string }>(app.db, "select id from runs where kind = 'ingest' and created_at >= ?", since).filter(r => !finished.has(r.id));
+    if (!runs.length) return [...finished.values()];
+    // It waits a little for more material; none is coming.
+    for (const { id } of runs) updateQueuedRun(app, id, { notBefore: now() });
+    await Promise.all(runs.map(async r => { const { id, spaceId, output } = await done(r); finished.set(r.id, { id, spaceId, summary: output.summary, quiet: output.quiet === true }); }));
+  }
 }

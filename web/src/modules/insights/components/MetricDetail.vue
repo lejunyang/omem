@@ -16,6 +16,7 @@ import { editableMetric } from "../lib/metric-access";
 import { additive, dimName, dimValue, KINDS, kindLabel, notYetLong, origin, SCHEDULE, SCHEDULES, scriptOf, takeForm, when, type Metric, type MetricDetail, type MetricView, type TakeForm, type ViewKind } from "../lib/metrics";
 import MetricTake from "./MetricTake.vue";
 import MetricTakeFields from "./MetricTakeFields.vue";
+import MetricTrial from "./MetricTrial.vue";
 import Chart from "../../../ui/charts/Chart.vue";
 import MetricRow from "../../../ui/charts/MetricRow.vue";
 import RankBars from "../../../ui/charts/RankBars.vue";
@@ -95,7 +96,7 @@ const charts = computed<ChartSpec[]>(() => {
   if (t.series.length > 1 && !m.value.view?.compareBy && additive(m.value)) {
     const kind = m.value.view?.kind;
     const col = m.value.source === "omem" || kind === "bar" || kind === "stack" || !kind;
-    return [{ kind: col ? "bar" : kind === "area" ? "area" : "line", title: `每${per.value}合计`, unit: m.value.unit, caption: col ? `一根一${per.value}` : `一个点一${per.value}`, labels: t.labels, series: [{ name: "合计", values: t.labels.map((_, i) => t.series.every((s) => s.values[i] === null) ? null : t.series.reduce((a, s) => a + (s.values[i] ?? 0), 0)) }] }];
+    return [{ kind: col ? "bar" : kind === "area" ? "area" : "line", title: `每${per.value}合计`, unit: m.value.unit, caption: col ? `一根一${per.value}` : `一个点一${per.value}`, labels: t.labels, series: [{ name: "合计", values: t.labels.map((_, i) => t.series.every((s) => s.values[i] === null) ? null : t.series.reduce((a, s) => a + (s.values[i] ?? 0), 0)) }], marks: t.marks }];
   }
   return d.charts.map((c) => ({ ...c, title: c.title === m.value.name ? undefined : c.title, series: c.series.map((s) => ({ ...s, name: seriesName(s.name) })), labels: c.kind === "pie" ? c.labels.map(seriesName) : c.labels }));
 });
@@ -125,13 +126,14 @@ function viewText(v: MetricView | null) {
   return `${kindLabel(v.kind)}${v.compareBy ? `，按 ${v.compareBy} 分组` : ""}${v.focus ? `，格子上显示“${v.focus}”` : ""}${v.ratio ? "，另画占比" : ""}`;
 }
 const planLink = computed(() => (m.value.planRef ? `[${(m.value.plan?.title ?? "观测计划").replace(/[[\]]/g, "")}](${m.value.planRef})` : ""));
+const basis = computed(() => m.value.changedBasis?.at(-1));
 const longQuery = computed(() => m.value.query.length > 180 || m.value.query.split("\n").length > 3);
 const queryOpen = ref(false);
 
 // ---- 保留 / 改 / 不要
 const saving = ref(false);
 const error = ref("");
-/** The script's figures disagree with the older ones: what was sent, to send again once they are said to be right. */
+/** The script's figures disagree with the older ones, or the unit is another: what was sent, to send again with the answer. */
 const disagreed = ref<Record<string, unknown> | null>(null);
 async function save(body: Record<string, unknown>, dropped = false) {
   if (disposed || !editable.value || saving.value) return false;
@@ -147,7 +149,7 @@ async function save(body: Record<string, unknown>, dropped = false) {
     return true;
   } catch (e) {
     error.value = (e as Error).message;
-    if (body.script && e instanceof ApiError && e.status === 409) disagreed.value = body;
+    if ((body.script || body.unit !== undefined) && e instanceof ApiError && e.status === 409) disagreed.value = body;
     return false;
   } finally {
     saving.value = false;
@@ -160,7 +162,7 @@ async function drop() {
   await save({ status: "dropped", ...(note.trim() ? { note: note.trim() } : {}) }, true);
 }
 
-type Form = { name: string; unit: string; why: string; schedule: string; threshold: number; direction: string; kind: ViewKind; compareBy: string; focus: string; ratio: boolean; take: TakeForm };
+type Form = { name: string; unit: string; why: string; schedule: string; threshold: number; baseline: string; direction: string; kind: ViewKind; compareBy: string; focus: string; ratio: boolean; take: TakeForm };
 const editing = ref<Form | null>(null);
 watch([editable, () => m.value.id], () => setEditing(null));
 function setEditing(f: Form | null) {
@@ -178,16 +180,18 @@ const dimNames = computed(() => [...new Set((detail.value?.points ?? []).flatMap
 const dimValues = (dim: string) => [...new Set((detail.value?.points ?? []).map((p) => p.dims[dim]).filter((v): v is string => !!v))];
 function startEdit() {
   const x = m.value;
-  setEditing({ name: x.name, unit: x.unit, why: x.why, schedule: x.schedule, threshold: x.threshold ?? 0.3, direction: x.direction ?? "neutral", kind: x.view?.kind ?? "line", compareBy: x.view?.compareBy ?? "", focus: x.view?.focus ?? "", ratio: !!x.view?.ratio, take: takeForm(x) });
+  setEditing({ name: x.name, unit: x.unit, why: x.why, schedule: x.schedule, threshold: x.threshold ?? 0.3, baseline: x.baseline === undefined ? "" : String(x.baseline), direction: x.direction ?? "neutral", kind: x.view?.kind ?? "line", compareBy: x.view?.compareBy ?? "", focus: x.view?.focus ?? "", ratio: !!x.view?.ratio, take: takeForm(x) });
   void nextTick(() => root.value?.querySelector<HTMLInputElement>(".edit input")?.focus());
 }
 function submitEdit(andKeep: boolean) {
   const f = editing.value;
   if (!f) return;
+  const baseline = f.baseline.trim();
+  if (baseline && !Number.isFinite(Number(baseline))) { error.value = "和什么数比：写一个数，或者留空"; return; }
   const view: MetricView = { kind: f.kind, ...(f.compareBy ? { compareBy: f.compareBy } : {}), ...(f.compareBy && f.focus ? { focus: f.focus } : {}), ...(f.ratio ? { ratio: true } : {}) };
   let script: Metric["script"] | null | undefined;
   try { script = scriptOf(m.value, f.take); } catch (e) { error.value = (e as Error).message; return; }
-  void save({ name: f.name.trim(), unit: f.unit.trim(), why: f.why.trim(), schedule: f.schedule, threshold: f.threshold, direction: f.direction, view, ...(script !== undefined ? { script } : {}), ...(andKeep ? { status: "active" } : {}) });
+  void save({ name: f.name.trim(), unit: f.unit.trim(), why: f.why.trim(), schedule: f.schedule, threshold: f.threshold, ...(baseline !== String(m.value.baseline ?? "") ? { baseline: baseline ? Number(baseline) : null } : {}), direction: f.direction, view, ...(script !== undefined ? { script } : {}), ...(andKeep ? { status: "active" } : {}) });
 }
 /** Esc from the board: the form first. */
 function escape() {
@@ -231,6 +235,8 @@ defineExpose({ escape });
         <div class="field"><span>取数</span><UiSelect v-model="editing.schedule" :options="SCHEDULES" aria-label="取数频率" /></div>
         <MetricTakeFields v-if="work" v-model="editing.take" :daily="editing.schedule !== 'hourly'" :query="!!metric.query.trim()" />
         <div class="field"><span>变化超过多少告诉你</span><UiSelect v-model="editing.threshold" :options="thresholdOptions" aria-label="门槛" /></div>
+        <label class="field"><span>和什么数比</span><input v-model="editing.baseline" class="input" inputmode="decimal" placeholder="不填：前 7 个点的中位数" /></label>
+        <MetricTrial v-if="metric.lastAt" class="wide" :metric="metric" :threshold="editing.threshold" :baseline="editing.baseline.trim()" />
         <div class="field wide"><span>哪个方向是好的</span><UiSegmented v-model="editing.direction" size="sm" aria-label="哪个方向是好的" :options="[{ value: 'up-good', label: '变多是好' }, { value: 'down-good', label: '变少是好' }, { value: 'neutral', label: '不分好坏' }]" /></div>
         <div class="field"><span>画法</span><UiSelect v-model="editing.kind" :options="KINDS" aria-label="画法" /></div>
         <div v-if="dimNames.length" class="field"><span>按哪个维度分组</span><UiSelect v-model="editing.compareBy" :options="[{ value: '', label: '每种维度组合一条' }, ...dimNames.map((d) => ({ value: d, label: d }))]" aria-label="按哪个维度分组" /></div>
@@ -240,7 +246,10 @@ defineExpose({ escape });
       <p v-if="error" class="err small" role="alert">{{ error }}</p>
       <p v-else-if="saving && editing.take.name" class="muted small" role="status">先跑一次脚本看看取到的数，可能要几十秒…</p>
       <div class="row wrap acts">
-        <button v-if="disagreed" type="button" class="btn sm" :disabled="saving" @click="save({ ...disagreed, acceptDiff: true })">脚本的才对，换成它的数</button>
+        <template v-if="disagreed">
+          <button type="button" class="btn sm" :disabled="saving" @click="save({ ...disagreed, acceptDiff: true })">{{ disagreed.script ? "脚本的才对，换成它的数" : "只是写法改了，数还是那些" }}</button>
+          <button type="button" class="btn sm" :disabled="saving" @click="save({ ...disagreed, basisChanged: true })">口径变了，从现在起按新的算</button>
+        </template>
         <button v-if="metric.status === 'proposed'" type="submit" class="btn primary sm" :disabled="saving">保存并保留</button>
         <button type="button" :class="['btn', 'sm', metric.status === 'proposed' ? 'ghost' : 'primary']" :disabled="saving" @click="submitEdit(false)">{{ metric.status === "proposed" ? "只保存，先不定" : "保存" }}</button>
         <button type="button" class="btn ghost sm" @click="setEditing(null)">取消</button>
@@ -284,6 +293,7 @@ defineExpose({ escape });
         </template>
         <template v-if="metric.script && work"><dt>谁来取</dt><dd>{{ metric.scriptState === "waiting" || metric.scriptState === "gone" ? `脚本「${metric.script.name}」${metric.scriptState === "waiting" ? "等你保存" : "不在预查库里了"}${metric.query ? "，先由 AI 按查法取" : ""}` : `脚本「${metric.script.name}」，不用 AI` }}<span v-if="metric.script.args && Object.keys(metric.script.args).length" class="muted"> · {{ Object.entries(metric.script.args).map(([k, v]) => `${k}=${v}`).join("，") }}</span></dd></template>
         <template v-if="work"><dt>基线</dt><dd>{{ metric.baseline != null ? `${metric.baseline}${unitText}` : "前 7 个点的中位数" }}，变化超过 {{ Math.round((metric.threshold ?? 0.3) * 100) }}%{{ metric.status === "active" ? "告诉你" : "算越过（确认后才告诉你）" }}</dd></template>
+        <template v-if="basis && work"><dt>口径</dt><dd>{{ basis.day }} 起变了，{{ basis.note }}。以前的数只留着看，不和现在的比</dd></template>
         <dt>多久取一次</dt>
         <dd>{{ metric.source === "omem" ? "每天统计一次" : SCHEDULE[metric.schedule] ?? metric.schedule }}{{ metric.status === "paused" ? "（暂停中）" : "" }}<span class="muted">{{ metric.lastAt ? ` · 上次 ${when(metric.lastAt)}` : " · 还没取过" }}{{ metric.nextAt && metric.lastAt ? ` · 下次约 ${when(metric.nextAt)}` : "" }}</span></dd>
         <template v-if="metric.itemId && metric.itemId !== item"><dt>挂在</dt><dd><a :href="`#/work/${metric.itemId}`">{{ metric.itemTitle ?? "事项" }}</a></dd></template>
@@ -293,7 +303,7 @@ defineExpose({ escape });
       </dl>
     </div>
 
-    <MetricTake v-if="metric.scriptState" :metric="metric" :busy="saving" @taken="emit('changed', false)" @accept="save({ script: metric.script, acceptDiff: true })" />
+    <MetricTake v-if="metric.scriptState" :metric="metric" :busy="saving" @taken="emit('changed', false)" @accept="save({ script: metric.script, acceptDiff: true })" @basis="save({ script: metric.script, basisChanged: true })" />
 
     <div v-if="splits.length" class="splits">
       <div v-for="s in splits" :key="s.key" class="split">

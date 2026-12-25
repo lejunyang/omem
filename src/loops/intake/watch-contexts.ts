@@ -3,9 +3,9 @@ import { all, one } from "../../core/db.ts";
 import { json, now } from "../../core/util.ts";
 import { extend } from "../../kernel/modules/extension-points.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
-import { watchBatchLimit } from "./listen-triage.ts";
+import { watchBatchLimit, watchBatchUsesPrefilter } from "./listen-triage.ts";
 import { listenMeetingHead } from "./listen-meetings.ts";
-import { listenRunInput, teamLookPlan } from "./listen-member.ts";
+import { listenRunInput, mayListen, teamLookPlan } from "./listen-member.ts";
 import { followProblemMessages } from "./listen-problems.ts";
 import { prepareWatchBatch, watchDeepLimit, watchRunClaims } from "./watch-trial.ts";
 import { adoptChat, chatListened, contextByIdOrName, contextsOfChat, expireContexts, getContext, itemContext, LISTEN_CHANNEL, listContexts, saveContext } from "./listen.ts";
@@ -42,3 +42,6 @@ declare module "../../kernel/modules/extension-points.ts" {
 
 extend("intake", "watchContexts", watchContexts);
 extend("intake", "meetingBrief", listenMeetingHead);
+// 成员自己的关注里，有会先预筛、又没单独设过严格程度的，才用得上他的门槛（kernel/asks/plans/thresholds.ts）。
+extend("intake", "judgedFor", (app, userId) => mayListen(app, userId) && listContexts(app, { activeOnly: true, userId })
+  .some((c) => watchBatchUsesPrefilter(app, c) && c.knobs.strictness === undefined) ? ["watch"] : []);

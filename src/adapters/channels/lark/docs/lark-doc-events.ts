@@ -208,6 +208,19 @@ const subOfLink = (app: App, link: string) => {
   return one<Sub>(app.db, "select * from lark_doc_subscriptions where link = ? or node_token = ? or file_token = ? limit 1", p.url, p.token, p.token);
 };
 
+/** The captured document a link points at, without asking Feishu; null when omem has not taken it in. */
+export function docSourceOf(app: App, link: string): string | null {
+  const sub = subOfLink(app, link);
+  if (sub) return sourceFor(app, sub.file_token, sub)?.id ?? null;
+  let token: string;
+  try {
+    token = parseLink(link).token;
+  } catch {
+    return null;
+  }
+  return sourceFor(app, one<{ t: string | null }>(app.db, "select obj_token t from wiki_nodes where token = ?", token)?.t || token)?.id ?? null;
+}
+
 let polling = false;
 /**
  * The documents enabled rules list that the bot cannot hear about by event (not their manager, or no
@@ -219,8 +232,9 @@ export async function pollRuleDocs(app: App) {
   if (polling) return 0;
   polling = true;
   try {
-    const { listRules } = await import("../../../../loops/rules/store.ts");
-    const rules = listRules(app, { enabledOnly: true }).filter((r) => r.trigger.event === "doc" && r.trigger.docs?.length);
+    const { listRules, ownRuleRows } = await import("../../../../loops/rules/store.ts");
+    // What a person's own rule lists is captured already (rules/members/personal.ts), and looked at for them the same way.
+    const rules = [...listRules(app, { enabledOnly: true }), ...ownRuleRows(app, { enabledOnly: true })].filter((r) => r.trigger.event === "doc" && r.trigger.docs?.length);
     if (!rules.length) return 0;
     const byEvent = docEventsArrive(app);
     const due = new Map<string, Sub>();
