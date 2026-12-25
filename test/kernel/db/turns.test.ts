@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { all, apart, exec, inTx, iterate, one, openDb, run, setKv, startDbThreads, stopDbThreads, tx, dbBegun, dbStart, dbTurn, withinTx, type Db } from "../../../src/core/db.ts";
+import { all, apart, dbAfter, dbEvent, dbLater, exec, inTx, iterate, one, openDb, run, setKv, startDbThreads, stopDbThreads, tx, dbBegun, dbStart, dbTurn, withinTx, type Db } from "../../../src/core/db.ts";
 import { turnsIdle, turnWatch } from "../../../src/kernel/db/turn.ts";
 import { isDbBusy } from "../../../src/kernel/db/busy.ts";
 import { openSqliteFile } from "../../../src/kernel/db/sync.ts";
@@ -45,6 +45,71 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
     const other = run(db, "update n set v = v + 100 where id = 1");
     await Promise.all([slow, other]);
     expect(await value()).toBe(121);
+  });
+
+  it("what comes round by itself later waits until the turn that set it up is through with its queries; what is started there does not", async () => {
+    const said: string[] = [];
+    let after!: Promise<void>;
+    await dbTurn(async () => {
+      queueMicrotask(() => { after = dbAfter(async () => { await value(); said.push("comes round"); }); });
+      dbEvent(async () => { await value(); said.push("event"); });
+      dbLater(async () => { await value(); said.push("part of it"); });
+      await value();
+      said.push("goes on");
+      await add();
+      said.push("done");
+    });
+    await after;
+    expect(said).toEqual(["part of it", "goes on", "done", "event", "comes round"]);
+  });
+
+  it("keeps its turn while a query is under way that had to wait for something it started", async () => {
+    const said: string[] = [];
+    await Promise.all([dbTurn(async () => {
+      dbLater(value);
+      // Long enough for others to get in, were it not counted as being at the database.
+      await all(db, "with recursive c(x) as (select 1 union all select x + 1 from c where x < 300000) select count(*) from c");
+      said.push("read");
+      await run(db, "update n set v = 1 where id = 1");
+      said.push("written");
+    }), dbTurn(async () => { await value(); said.push("other"); })]);
+    expect(said).toEqual(["read", "written", "other"]);
+  });
+
+  it("whatever is mixed in it, nobody else gets between the queries of a turn that waits for nothing else", async () => {
+    let seed = 7, adds = 0;
+    const roll = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const log: number[] = [], queues: Promise<unknown>[] = [];
+    /** One thing after another, as code does: reads, adds, parts started and left, parts side by side, transactions. */
+    const work = async (who: number, depth: number): Promise<void> => {
+      for (let i = 1 + roll(4); i--;) {
+        const what = roll(depth ? 7 : 3);
+        if (what === 0) { await value(); log.push(who); }
+        else if (what <= 2) { adds++; await add(); log.push(who); }
+        else if (what === 3) dbLater(() => work(who, depth - 1));
+        else if (what === 4) await Promise.all([1, 2, 3].map(() => dbTurn(() => work(who, depth - 1))));
+        else if (what === 5) await withinTx(db, () => work(who, 0));
+        else queues.push(dbAfter(() => work(-who - roll(1000) * 1000, 1)));
+      }
+    };
+    await Promise.all(Array.from({ length: 60 }, (_, i) => dbTurn(() => work(i + 1, 3))));
+    for (let n = 0; n < queues.length; n = queues.length) await Promise.all(queues);
+    for (let quiet = 0; quiet < 5; quiet = turnsIdle() ? quiet + 1 : 0) await later(0);
+    // Each comes once, in one piece, and no addition is lost.
+    const pieces = log.filter((who, i) => who !== log[i - 1]);
+    expect(pieces).toHaveLength(new Set(pieces).size);
+    expect(await value()).toBe(adds);
+    expect(log.length).toBeGreaterThan(200);
+  }, 60_000);
+
+  it("an event nobody waits for says what went wrong and is over", async () => {
+    const failed: unknown[] = [], was = turnWatch.failed;
+    turnWatch.failed = (e) => failed.push((e as Error).message);
+    try {
+      dbEvent(async () => { await run(db, "insert into n(id, v) values(1, 1)"); });
+      await expect(dbAfter(async () => { await value(); throw new Error("known to who asked"); })).rejects.toThrow("known to who asked");
+      expect(failed).toEqual([expect.stringContaining("UNIQUE")]);
+    } finally { turnWatch.failed = was; }
   });
 
   it("lets others in while it waits for something else, and holds again from its next query on", async () => {

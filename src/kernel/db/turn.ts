@@ -196,10 +196,11 @@ export function oneAtATime(fn: () => unknown): () => Promise<void> {
 
 /** One query for the turn this code runs in; `send` is called once it may go. */
 export async function inTurn<T>(t: Turn, name: string, send: () => Promise<T>): Promise<T> {
-  // Something it started is at it: after that, like a part of its own.
-  if (t.held && t.child) return dbTurn(send);
+  // Something it started is at it: after that, like a part of its own (which is busy with it as well).
+  const asPart = () => dbTurn(() => inTurn(store.getStore()!, name, send));
+  if (t.held && t.child) return asPart();
   const waits = ensure(t);
-  if (waits) { await waits; if (t.child) return dbTurn(send); }
+  if (waits) { await waits; if (t.child) return asPart(); }
   t.busy++;
   t.last = name;
   try { return await send(); }
