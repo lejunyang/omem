@@ -23,7 +23,9 @@ import { meetingConfirmation } from "./listen/meeting.ts";
 import { ownAppCheck, ruleContext } from "./channel-points.ts";
 import { createRun, type Run } from "../../kernel/agent/run/runs.ts";
 import { discussion, discussionText, engagement, followedTopic, storedSaid, unfollowTopic, type Followed } from "./context.ts";
-import { claimEvent, deleteRule, endJudging, getRule, listRules, recordFiring, startJudging } from "./store.ts";
+import { claimEvent, deleteRule, endJudging, getRule, listRules, ownRuleRows, recordFiring, ruleById, startJudging } from "./store.ts";
+import { ownRule, ownRuleStop } from "./members/personal.ts";
+import { sightOf } from "./members/sight.ts";
 import { ownWriteOf } from "./own-writes.ts";
 import { CLAIM_ORDER, HANDLERS, messageClaims, noteYield } from "../../kernel/runs/handling.ts";
 import { OMEM_TYPE_LABEL, ruleInputSchema, type Rule, type RuleEvent, type RuleInput } from "./types.ts";
@@ -185,10 +187,46 @@ export async function dispatchRuleEvents(app: App, events: RuleEvent[]) {
   }
 }
 
+const ownQueue = new WeakMap<App, Promise<void>>();
+/** Everything handed to people's own rules so far is done (tests: callers let it go). */
+export const ownRulesDone = (app: App) => ownQueue.get(app) ?? Promise.resolve();
+/**
+ * The same events for people's own rules (members/personal.ts), behind the shared ones and one batch after another, so
+ * nobody else's work waits on them. Each person's rules get the event as that person sees it now (members/sight.ts);
+ * where they see none, nothing is kept, not even that there was one.
+ */
+export function dispatchOwnRules(app: App, events: RuleEvent[]): Promise<void> {
+  const next = ownRulesDone(app).then(async () => {
+    if (!rulesEnabled()) return;
+    for (const e of events) {
+      const seen = new Map<string, Promise<RuleEvent | null>>();
+      for (const rule of ownRuleRows(app, { enabledOnly: true })) {
+        if (rule.trigger.event !== e.kind || !inScope(app, rule, e) || ownRuleStop(app, rule)) continue;
+        const userId = rule.userId!;
+        if (!seen.has(userId)) seen.set(userId, sightOf(app, userId)(e));
+        try {
+          const theirs = await seen.get(userId);
+          if (theirs) await consider(app, rule, theirs);
+        } catch (err) {
+          console.warn(`[omem] 成员自己的规则 ${rule.id} 处理失败：${(err as Error).message}`);
+        }
+      }
+    }
+  }).catch((err) => console.warn(`[omem] 事件没有交给成员自己的规则：${(err as Error).message}`));
+  ownQueue.set(app, next);
+  return next;
+}
+
+/** An enabled rule by id, when something it started earlier comes back: a person's own one only while it may run. */
+function enabledRule(app: App, ruleId: string) {
+  const rule = ruleById(app, ruleId);
+  return rule?.enabled && !(rule.userId && ownRuleStop(app, rule)) ? rule : null;
+}
+
 /** A schedule rule's tick (scheduler kind "rule"). */
 export async function fireScheduledRule(app: App, ruleId: string) {
   if (!rulesEnabled()) return;
-  const rule = listRules(app, { enabledOnly: true }).find((r) => r.id === ruleId);
+  const rule = enabledRule(app, ruleId);
   if (!rule || rule.trigger.event !== "schedule") return;
   const at = new Date().toISOString();
   await consider(app, rule, { key: `schedule:${at.slice(0, 16)}`, kind: "schedule", at, via: "schedule" }).catch((err) => console.warn(`[omem] 规则「${rule.name}」处理失败：${(err as Error).message}`));
@@ -223,7 +261,8 @@ async function consider(app: App, rule: Rule, e: RuleEvent, code?: Decision) {
   if (rule.temporary && rule.temporary.expiresAt < e.at) return;
   // Capture may see a guest question before the bot marks it addressed.
   // 普通规则让访客提问和 @bot，持续跟进自己判断。
-  if (e.kind === "message" && replyEntry(rule) === "rule" && directlyAsked(app, e)) {
+  // 自己的规则照样看：它不抢着答，只是不在群里回（kernel/runs/handling.ts groupReplyStop）。
+  if (e.kind === "message" && !rule.userId && replyEntry(rule) === "rule" && directlyAsked(app, e)) {
     const messageId = e.key.replace(/^lark:/, "");
     noteYield(app, { event: messageId, actor: "rule", to: HANDLERS.direct, reason: "有人 @ 了机器人，由当场回答的那一轮处理，规则不再看" });
     return;
@@ -268,7 +307,7 @@ async function consider(app: App, rule: Rule, e: RuleEvent, code?: Decision) {
     createRun(app, {
       kind: "rule-fire",
       userId,
-      spaceId: rule.spaceId ?? (e.chat ? captureSpace(app, "lark", e.chat.id, userId) : spaceId),
+      spaceId: rule.spaceId ?? (e.chat && !rule.userId ? captureSpace(app, "lark", e.chat.id, userId) : spaceId),
       title: `规则「${rule.name}」：${rule.trigger.waitMinutes} 分钟后看有没有人回应`,
       input: { ruleId: rule.id, ruleSpaceId: rule.spaceId ?? null, key, event: e },
       notBefore: new Date(Date.now() + rule.trigger.waitMinutes * 60_000).toISOString(),
@@ -292,12 +331,17 @@ async function consider(app: App, rule: Rule, e: RuleEvent, code?: Decision) {
  */
 export async function fireAfterWait(app: App, ruleId: string, key: string, e: RuleEvent, later?: { actions: Rule["actions"]; reason?: string; discussion?: string; outputs?: import("./probes/probes.ts").StepOutput[]; items?: string[] }, waiting?: Run) {
   if (!rulesEnabled()) return { summary: "规则模块已关闭，没有执行" };
-  const rule = listRules(app, { enabledOnly: true }).find((r) => r.id === ruleId);
+  const rule = enabledRule(app, ruleId);
   if (!rule) {
     recordBrowserWatchResult(app, e, { status: "no_rule", matched: null, reason: "没有规则处理" }, ruleId);
     return { summary: "规则已停用或删除，没有执行" };
   }
   ruleAccount(app, rule, waiting);
+  if (rule.userId) {
+    const theirs = await sightOf(app, rule.userId)(e);
+    if (!theirs) return { summary: "触发这条规则的内容你现在看不到了，没有执行" };
+    e = theirs;
+  }
   if (!later) return { summary: await act(app, rule, e, key) };
   const results = await runActions(app, rule, e, later.reason ?? "", { discussion: later.discussion, outputs: later.outputs, items: later.items }, later.actions);
   recordBrowserWatchResult(app, e, { status: "processed", matched: true, reason: later.reason ?? "延时到了" }, rule.id, results);
@@ -311,7 +355,7 @@ export async function fireAfterWait(app: App, ruleId: string, key: string, e: Ru
  * with the discussion attached. Returns what happened, for the run log.
  */
 async function act(app: App, rule: Rule, e: RuleEvent, key: string) {
-  const said = e.message ? await discussion(app, e) : [];
+  const said = e.message ? await discussion(app, e, { userId: rule.userId }) : [];
   const talk = discussionText(e, said, 30, app.config.timezone);
   const skip = (why: string) => {
     ruleReply(app, rule, e)?.release(rule.id);
@@ -326,7 +370,7 @@ async function act(app: App, rule: Rule, e: RuleEvent, key: string) {
   let by: Decision["by"] = "code";
   let reason = rule.conditions ? describe(rule.conditions) : "";
   if (rule.judge !== "code") {
-    const limit = takeAiBudget(app, rule.id);
+    const limit = takeAiBudget(app, budgetOf(rule));
     if (limit) return skip(limit);
     const v = await aiJudge(app, rule, e, talk);
     // 模型判为不匹配时只记结论，沿用原来的点火计数。
@@ -376,6 +420,8 @@ type Decision = { match: boolean; by: "code" | "ai" | "code+ai" | "limit"; reaso
 
 /** Model calls a rule may make in an hour when it judges by the model alone (or after conditions). */
 const aiBudget = new Map<string, { hour: number; used: number }>();
+/** All of a person's own rules share one hour's calls. */
+const budgetOf = (rule: Pick<Rule, "id" | "userId">) => rule.userId ? `own:${rule.userId}` : rule.id;
 function takeAiBudget(app: App, ruleId: string) {
   const { aiPerHour } = moduleConfig(app, RULES_MODULE, ruleSettings);
   const hour = Math.floor(Date.now() / 3600_000);
@@ -385,10 +431,10 @@ function takeAiBudget(app: App, ruleId: string) {
   aiBudget.set(ruleId, { hour, used: used + 1 });
 }
 
-export async function judge(app: App, rule: Pick<Rule, "id" | "description" | "conditions" | "judge">, e: RuleEvent, opts: { ai?: boolean; previewUser?: string; replayBots?: Map<string, ChatBot[] | null>; code?: Decision } = {}): Promise<Decision> {
+export async function judge(app: App, rule: Pick<Rule, "id" | "userId" | "description" | "conditions" | "judge">, e: RuleEvent, opts: { ai?: boolean; previewUser?: string; replayBots?: Map<string, ChatBot[] | null>; code?: Decision } = {}): Promise<Decision> {
   // A schedule tick has nothing to look at: it fires (the agent it starts does the looking).
   if (e.kind === "schedule") return { match: true, by: "code", reason: "定时" };
-  const useHost = !opts.previewUser || opts.previewUser === hostAccount(app).userId;
+  const useHost = !rule.userId && (!opts.previewUser || opts.previewUser === hostAccount(app).userId);
   const read = eventReader(e, {
     chatBots: async (id) => {
       if (!useHost) return null;
@@ -411,7 +457,7 @@ export async function judge(app: App, rule: Pick<Rule, "id" | "description" | "c
     }
   }
   if (opts.ai === false) return { match: true, by: rule.judge, reason: "（试运行没有请模型判断）" };
-  const limit = takeAiBudget(app, rule.id);
+  const limit = takeAiBudget(app, budgetOf(rule));
   if (limit) return { match: false, by: "limit", reason: limit };
   const v = await aiJudge(app, rule as Rule, e, "", opts.previewUser);
   return v ? { match: v.match, by: rule.judge, reason: v.reason } : { match: false, by: rule.judge, reason: "模型没有给出判断" };
@@ -454,7 +500,8 @@ export function eventFromRow(app: App, r: MessageRow, owner?: string | null): Ru
   };
 }
 
-type TrialOptions = { chatId?: string; days?: number; limit?: number; ai?: boolean };
+/** `own`: the rule is this person's own: only group messages it could fire on now, as they see them. */
+type TrialOptions = { chatId?: string; days?: number; limit?: number; ai?: boolean; own?: boolean };
 const AI_SAMPLES = 5;
 
 /**
@@ -505,7 +552,12 @@ async function recentRuleMessages(app: App, userId: string, allowed: Set<string>
     return (!allowed || allowed.has(home)) && rules.some(rule => !rule.spaceId || home === rule.spaceId);
   });
   const owner = host && samples.length ? await ruleContext("lark")?.capturedOwnerId?.().catch(() => undefined) : undefined;
-  return { samples, homes, owner };
+  const events = new Map<MessageRow, RuleEvent>(), sight = opts.own ? sightOf(app, userId) : null;
+  for (const r of samples) {
+    const e = eventFromRow(app, r, owner), seen = sight ? await sight(e) : e;
+    if (seen) events.set(r, seen);
+  }
+  return { samples: samples.filter(r => events.has(r)), homes, eventOf: (r: MessageRow) => events.get(r)! };
 }
 
 /**
@@ -521,17 +573,17 @@ export async function testRule(app: App, userId: string, input: RuleInput, opts:
     return testMeetingRule(app, rule);
   }
   if (rule.trigger.event !== "message") return { checked: 0, matches: [], note: "只有“新消息”规则能拿最近的消息试" };
-  const recent = await recentRuleMessages(app, userId, allowed, [rule], opts);
+  const recent = await recentRuleMessages(app, userId, opts.own ? null : allowed, [rule], opts);
   if (!recent) return { checked: 0, matches: [] };
-  const { samples, owner } = recent;
+  const { samples, eventOf } = recent;
   const matches: { messageId: string; chat: string; sender: string; text: string; at: string; reason: string; by: string }[] = [];
   let aiTried = 0;
   for (const r of samples) {
-    const e = eventFromRow(app, r, owner);
+    const e = eventOf(r);
     const wantsAi = rule.judge !== "code";
     const allowAi = !!opts.ai && wantsAi && aiTried < AI_SAMPLES;
     if (rule.judge === "ai" && !allowAi) continue;
-    const d = await judge(app, { ...rule, id: `test:${now()}` }, e, { ai: allowAi, previewUser: userId });
+    const d = await judge(app, { ...rule, id: `test:${now()}`, ...(opts.own && { userId }) }, e, { ai: allowAi, previewUser: userId });
     if (allowAi && d.by !== "code") aiTried++;
     if (d.match) matches.push({ messageId: r.message_id, chat: e.chat!.name, sender: e.sender!.name, text: e.message!.text.slice(0, 200), at: e.at, reason: d.reason, by: d.by });
     if (matches.length >= 50) break;
@@ -550,7 +602,7 @@ type ReplaySample = {
 
 /** 两版共用一批可见消息和五个抽样名额。只比较判断结果和动作配置。 */
 export async function replayRule(app: App, userId: string, oldRule: string | RuleInput, input: RuleInput, opts: TrialOptions = {}) {
-  const old = typeof oldRule === "string" ? getRule(app, oldRule) : ruleInputSchema.parse({ ...oldRule, enabled: false });
+  const old = typeof oldRule === "string" ? opts.own ? ownRule(app, userId, oldRule) : getRule(app, oldRule) : ruleInputSchema.parse({ ...oldRule, enabled: false });
   const next = ruleInputSchema.parse({ ...input, enabled: false });
   const allowed = ruleScope(app, userId);
   if (!ruleVisible(old, allowed) || !ruleVisible(next, allowed)) throw new HttpError(403, "不能访问这条规则涉及的空间");
@@ -564,36 +616,37 @@ export async function replayRule(app: App, userId: string, oldRule: string | Rul
     return result;
   }
 
-  const recent = await recentRuleMessages(app, userId, allowed, [old, next], opts);
+  const recent = await recentRuleMessages(app, userId, opts.own ? null : allowed, [old, next], opts);
   if (!recent) return result;
-  const { samples, homes, owner } = recent;
+  const { samples, homes, eventOf } = recent;
+  const mine = opts.own ? { userId } : {};
   result.checked = samples.length;
   const replayBots = new Map<string, ChatBot[] | null>();
   const budget = `replay:${userId}:${typeof oldRule === "string" ? oldRule : ""}`;
   let sampled = 0;
   for (const row of samples) {
-    const e = eventFromRow(app, row, owner);
+    const e = eventOf(row);
     let needsModel = false;
     let why = "";
     const check = async (rule: ReturnType<typeof ruleInputSchema.parse>) => {
       if (rule.spaceId && rule.spaceId !== homes.get(row.chat_id)) return { match: false, reason: "" };
-      const d = await judge(app, { ...rule, id: budget }, e, { ai: false, previewUser: userId, replayBots });
+      const d = await judge(app, { ...rule, id: budget, ...mine }, e, { ai: false, previewUser: userId, replayBots });
       if (!d.match) return d;
       const { unless, waitMinutes } = rule.trigger;
       // 只读这批消息，避免实时查群把成员入群前的讨论带进判断。
       const said = unless.length || waitMinutes ? samples.filter(m =>
         m.chat_id === row.chat_id && (!waitMinutes || m.create_ms <= row.create_ms + waitMinutes * 60_000)
         && (row.thread_id ? m.thread_id === row.thread_id : m.create_ms >= row.create_ms - 30 * 60_000)
-      ).slice(0, 80).reverse().map(storedSaid) : [];
+      ).slice(0, 80).reverse().map(m => opts.own ? { ...storedSaid(m), kind: eventOf(m).sender!.kind } : storedSaid(m)) : [];
       const g = engagement(e, said);
       if ((unless.includes("owner-engaged") && g.ownerEngaged) || (unless.includes("answered") && g.answered)) return { match: false, reason: "" };
       if (rule.judge === "code") return d;
       needsModel = true;
       if (!opts.ai) why = "未选择请模型判断";
       else if (sampled >= AI_SAMPLES) why = "未抽到";
-      else if (takeAiBudget(app, budget)) why = "回放已到每小时判断上限";
+      else if (takeAiBudget(app, budgetOf({ id: budget, ...mine }))) why = "回放已到每小时判断上限";
       else {
-        const answer = await aiJudge(app, { ...rule, temporary: null }, e, discussionText(e, said, 30, app.config.timezone), userId, "rule-judge-replay");
+        const answer = await aiJudge(app, { ...rule, ...mine, temporary: null }, e, discussionText(e, said, 30, app.config.timezone), userId, "rule-judge-replay");
         if (answer) return answer;
         why = "模型没有给出判断";
       }

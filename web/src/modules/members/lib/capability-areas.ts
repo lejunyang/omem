@@ -35,7 +35,7 @@ export const POINT_GROUPS = [
   { id: "work", label: "工作与事项", areas: ["work", "items", "tracking", "metrics"], keys: [
     "work.view", "items.view", "items.edit", "items.operate", "tracking.manage", "metrics.view", "metrics.edit"] },
   { id: "flows", label: "规则与流程", areas: ["rules", "flows", "schedules"], keys: [
-    "rules.view", "rules.edit", "rules.space.view", "rules.space.edit", "rules.own", "schedules.run", "flows.view", "flows.operate", "flows.edit"] },
+    "rules.view", "rules.edit", "rules.space.view", "rules.space.edit", "rules.own", "rules.own.ai", "schedules.run", "flows.view", "flows.operate", "flows.edit"] },
   { id: "runs", label: "运行与用量", areas: ["runs", "insights"], keys: [
     "runs.operate", "runs.view", "runs.read.all", "insights.team.view", "insights.all.view"] },
   { id: "coding", label: "编码与设计", areas: ["code", "uidesign"], keys: ["code.work.view", "code.review.view", "code.delegate"] },

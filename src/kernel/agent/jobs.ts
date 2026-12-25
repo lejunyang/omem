@@ -16,7 +16,7 @@ import type { RuleTrigger } from "../../loops/rules/actions.ts";
 import { one, run } from "../../core/db.ts";
 import { canReadConversation, turnSpaceFor } from "../../core/users.ts";
 import { notify } from "../asks/notify.ts";
-import { ruleRunClaims } from "../runs/handling.ts";
+import { ownReplyStop, ruleRunClaims } from "../runs/handling.ts";
 import { sameJson, sha256, newId, truncate, localStamp } from "../../core/util.ts";
 import { offerDeadlineChecks, queueDeadlineCheck } from "../../context/items/changes/deadline-check.ts";
 import { ASSIGNED_SWEEP_RULE, isAssignedSweepRule, notifyAssignedSweep } from "../../context/items/members/assigned-sweep.ts";
@@ -342,7 +342,7 @@ async function runAgentTask(ctx: RunContext) {
     threadId?: string;
     agentWorkId?: string;
     consultOf?: string;
-    rule?: { id: string; name: string; runAs?: string[]; runAsAnyone?: boolean };
+    rule?: { id: string; name: string; own?: boolean; runAs?: string[]; runAsAnyone?: boolean };
     lark?: { chats: string[] | null; draft?: boolean; urgent?: boolean; private?: boolean; bot?: string };
     /** A rule's silent investigation: nothing is delivered; the agent posts itself when it decides to. */
     silent?: { chatId: string; messageId: string; topicId: string | null };
@@ -535,9 +535,11 @@ async function runAgentTask(ctx: RunContext) {
   } else if (rule) {
     // Deliver to the rule's configured destination or notify the beneficiary privately.
     for (const claim of claims) claim.finish();
+    // Someone's own rule posts in the group only while they may still see it and nobody else took the message meanwhile.
+    const held = replyAt && ownReplyStop(ctx.app, ctx.run);
     if (ctx.run.input.firstLook) await (await import("./first-look/first-look.ts")).deliverDeep(ctx.app, getRun(ctx.app, ctx.run.id), answer);
     else if (threadId) await deliverToThread(ctx.app, threadId, answer, { runId: ctx.run.id, agent: name, rule: rule.id, ...topLevel });
-    else if (replyAt) {
+    else if (replyAt && !held) {
       // Reply under the trigger, in its topic unless inThread is false. Resolve @names as the bot
       // explicitly selected by the rule, or keep the caller's context for the default channel.
       const bot = lark?.bot && lark.bot !== "main" ? lark.bot : undefined;
@@ -546,7 +548,7 @@ async function runAgentTask(ctx: RunContext) {
       await deliverTo(ctx.app, { channel: bot ? `lark:${bot}` : "lark", chatId: replyAt.chatId, kind: "group",
         replyTo: replyAt.messageId, underMessage: { inThread: replyAt.inThread } }, text, { runId: ctx.run.id, ...(bot ? {} : { asCaller: true }) });
     }
-    else notify(ctx.app, { userId: runBeneficiary(ctx.app, ctx.run.id), title: `${name}（规则「${rule.name}」）`, body: truncate(answer, 3000), runId: ctx.run.id, link: `#/runs/${ctx.run.id}`, agentInitiated: true });
+    else notify(ctx.app, { userId: runBeneficiary(ctx.app, ctx.run.id), title: `${name}（规则「${rule.name}」）`, body: truncate(held ? `（${held}，没有在群里回）\n\n${answer}` : answer, 3000), runId: ctx.run.id, link: `#/runs/${ctx.run.id}`, agentInitiated: true, ...(rule.own ? { personal: true } : {}) });
   } else if (threadId && !agentWorkId && ctx.run.parentId && !(ctx.run.input as { wake?: boolean }).wake) {
     // A plain run_agent from an assistant turn: the report is material for that assistant, not a message (wakes.ts).
     // The owner's own "/as name task" has no parent turn and still answers in the thread.

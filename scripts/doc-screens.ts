@@ -81,6 +81,7 @@ import { seedUiDesign, seedUiDesignShots } from "./doc-screens-uidesign.ts";
 import { type EraseDemo, seedErasures } from "./doc-screens-erase.ts";
 import { seedPairRewrite } from "./doc-screens-rewrite.ts";
 import { seedMaterial } from "./doc-screens-material.ts";
+import { seedOwnRules } from "./doc-screens-own-rules.ts";
 import { seedEffects } from "./doc-screens-effects.ts";
 import { seedTracking } from "./doc-screens-tracking.ts";
 import { seedOutputChecks } from "./doc-screens-checks.ts";
@@ -1482,6 +1483,9 @@ let effectsDemo: Promise<void> | undefined;
 const seedTeamEffects = async () => { await seedTeamTracking(); await (effectsDemo ??= seedEffects(app)); };
 let materialDemo = false;
 const seedMyMaterial = async () => { if (!materialDemo) seedMaterial(app, "xiaolin"); materialDemo = true; };
+// 规则 → 我的规则 as 小林 (scripts/doc-screens-own-rules.ts).
+let ownRulesDemo: Promise<string> | undefined;
+const seedMyRules = () => (ownRulesDemo ??= seedOwnRules(app, "xiaolin"));
 // 主动删除 (scripts/doc-screens-erase.ts), after 我的资料.
 let eraseDemo: Promise<EraseDemo> | undefined;
 const seedDeleting = async () => { await seedMyMaterial(); return (eraseDemo ??= seedErasures(app, "xiaolin")); };
@@ -2928,6 +2932,7 @@ if (serveOnly) {
   const tracked = await trackingDemo!;
   console.log(`团队跟踪：${url}/#/tracking/${tracked.space}；空间管理者小周 ${url}/?token=${tracked.manager}#/tracking/${tracked.space}?tab=settings、成员小林 ${url}/?token=${tracked.member}#/tracking/${tracked.space}`);
   await seedMyMaterial();
+  console.log(`我的规则：小林 ${url}/?token=${xiaolinToken}#/rules?scope=personal&id=${await seedMyRules()}、主人看他有几条 ${url}/#/settings?tab=members`);
   console.log(`我的资料：小林 ${url}/?token=${xiaolinToken}#/account?section=mine、本人 ${url}/#/account?section=mine`);
   const erase = await seedDeleting();
   console.log(`主动删除：小林看影响 ${url}/?token=${xiaolinToken}#/erase?chat=${erase.chat}、影响很多 #/erase?src=${erase.notes}、没写好的 #/account?section=mine&tab=log&erasure=${erase.stuck}、还能反悔的 …&erasure=${erase.hidden}；本人删团队的 ${url}/#/erase?src=${erase.team}`);
@@ -3207,6 +3212,10 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   { name: "delegate-sync", path: "/code", prepare: async (p) => { await p.getByRole("button", { name: "交办" }).first().click(); await p.waitForTimeout(400); await p.locator("textarea").first().fill("把 main 合并进来，再把退款精度改成超出两位小数报错"); await p.getByText("拉取目标分支在 origin 上的新提交").click(); await p.waitForTimeout(300); } },
   { name: "rules", path: `/rules?id=${rule.id}` },
+  { name: "rules-own", path: "/rules?scope=personal", init: { "omem-token": xiaolinToken }, before: async () => void (await seedMyRules()), prepare: async (p) => {
+    await p.getByText("有人问退款先查一下").first().click();
+    await p.getByText("触发记录").waitFor();
+  } },
   { name: "meeting-rule-confirmation", path: `/rules?id=${meetingRule.id}`, prepare: async (p) => { await p.getByText("入会确认", { exact: true }).scrollIntoViewIfNeeded(); } },
   { name: "agents", path: "/agents" },
   { name: "agent-guest", path: "/agents?name=help-desk", prepare: async (p) => { const c = p.locator(".guest-mode .cmd").first(); await c.waitFor(); await p.getByText("从查询清单里选").first().waitFor(); await c.evaluate((e) => e.scrollIntoView({ block: "center" })); } },

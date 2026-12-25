@@ -18,7 +18,8 @@ export function ruleAccess() {
   return {
     globalView, globalEdit, spaceEdit,
     shared: globalView || (shared && inSpace("rules.space.view")) || spaceEdit,
-    personal: signedIn && !!me?.caps?.includes("rules.own"),
+    // 权限收回以后，已有的还看得到、删得掉。The owner's rules are the shared ones.
+    personal: signedIn && me?.role !== "owner" && (!!me?.caps?.includes("rules.own") || !!me?.ownRules),
     wakes: signedIn,
   };
 }
@@ -29,7 +30,7 @@ export function useRuleScope() {
   const access = computed(ruleAccess);
   const choices = computed(() => [
     { value: "shared" as const, label: "共享规则" },
-    { value: "personal" as const, label: "个人规则" },
+    { value: "personal" as const, label: "我的规则" },
     { value: "wakes" as const, label: "临时唤醒" },
   ].filter(o => access.value[o.value]));
   const scope = computed<Scope>(() => {

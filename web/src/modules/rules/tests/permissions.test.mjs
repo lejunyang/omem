@@ -53,6 +53,7 @@ class Element {
   querySelectorAll() { return []; }
   addEventListener(type, handler) { this.events[type] = handler; }
   focus() {}
+  getRootNode() { return root; }
   remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); }
 }
 let root, app, router;
@@ -98,6 +99,9 @@ beforeEach(() => {
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("window", { setTimeout, addEventListener() {}, removeEventListener() {} });
   vi.stubGlobal("HTMLElement", Element);
+  // v-model asks which root an input is in before it writes a new value into it.
+  vi.stubGlobal("Document", class {});
+  vi.stubGlobal("ShadowRoot", class {});
   state.space = "project A";
   state.spaces = [{ id: state.space, name: "项目 A" }];
   state.me = { id: "m", role: "member", perms: [], caps: [], spaceCaps: {}, spaces: [state.space] };
@@ -116,28 +120,73 @@ it("opens and cancels an event wake without a rule lookup or administrative requ
   await click(button("取消唤醒"));
   expect(api.del).toHaveBeenCalledWith("/api/wakes/rule%2F1");
   expect(root.content).not.toContain(wake.note);
-  expect(root.content).not.toContain("个人规则");
+  expect(root.content).not.toContain("我的规则");
 });
 
-it("edits personal rules and sends only the personal payload even when the user can manage global rules", async () => {
+const ownOptions = {
+  fields: { message: { "chat.id": "会话 id", "message.text": "消息内容" }, doc: { "doc.title": "文档标题" }, object: {}, omem: { "omem.kind": "类型（运行类型）", "omem.title": "标题" } },
+  omemTypes: [{ type: "run.done", label: "运行结束" }, { type: "run.failed", label: "运行失败" }], objectKinds: [], chats: [{ id: "oc_a", name: "项目 A 群" }],
+  spaces: [{ id: "personal-m", name: "我的个人空间" }], contexts: [],
+};
+const ownRow = (over = {}) => ({
+  id: "p", name: "进度", description: "有人说进度就告诉我", enabled: true, trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] },
+  conditions: { field: "message.text", op: "contains", value: "进度" }, judge: "code", judgeWith: "decision", actions: [{ type: "notify", urgent: false }],
+  hits: 1, lastFiredAt: "昨天", stopped: null, firings: [{ id: 1, at: "昨天", summary: "进度怎么样了", judgedBy: "code", reason: "", results: [{ action: "notify", ok: true, detail: "已通知" }] }], ...over,
+});
+const own = (over = {}, ...rules) => ({ edit: true, ai: false, max: 32, options: ownOptions, rules, ...over });
+
+it("edits a person's own rules in the shared editor and offers nothing they cannot use", async () => {
   state.me.caps = ["rules.view", "rules.edit", "rules.own"];
-  const item = { id: "p", name: "进度", enabled: true, kinds: ["ask"], event: "run.done", lastAt: "昨天" };
-  api.get.mockResolvedValue([item]);
+  api.get.mockResolvedValue(own({}, ownRow()));
   await mount(Rules, "/rules?scope=personal&id=p");
+  expect(root.content).toContain("进度怎么样了");
+  expect(root.content).toContain("用最近的消息试一试");
+  // 没给“自己的规则里用 AI”：要用 AI 的、别的身份做的都不出现。
+  expect(root.content).not.toMatch(/按说明生成|模型判断|交给助手|第一次看到的群|会议|转发|脚本|通知主人/);
+  expect(named("判断方式")).toBeUndefined();
   await type(named("规则名"), "状态");
-  await click(button("运行失败"));
-  await click(named("编码").parent);
   await click(button("保存"));
-  expect(api.put).toHaveBeenCalledWith("/api/rules/personal/p", { name: "状态", enabled: true, kinds: ["ask", "code"], event: "run.failed" });
+  const { id, hits, lastFiredAt, stopped, firings, ...definition } = ownRow({ name: "状态" });
+  expect(api.put).toHaveBeenCalledWith("/api/rules/personal/p", definition);
   await click(named("启用 进度").parent);
   expect(api.put.mock.calls.at(-1)[1].enabled).toBe(false);
+  await click(button("试一试"));
+  expect(api.post).toHaveBeenCalledWith("/api/rules/personal/test", expect.objectContaining({ rule: expect.objectContaining({ actions: [{ type: "notify", urgent: false }] }) }));
   await click(button("删除"));
   expect(api.del).toHaveBeenCalledWith("/api/rules/personal/p");
   await click(button("新建"));
   await type(named("规则名"), "提醒");
+  const value = root.nodes.find(n => n.props.placeholder === "值");
+  await type(value, "状态");
+  value.props.onChange({ target: value });
   await click(button("保存"));
-  expect(api.post).toHaveBeenCalledWith("/api/rules/personal", { name: "提醒", event: "run.done", enabled: true, kinds: undefined });
+  expect(api.post).toHaveBeenLastCalledWith("/api/rules/personal", expect.objectContaining({ name: "提醒", enabled: true, actions: [{ type: "notify", urgent: false }] }));
   expect(api.get.mock.calls.every(([url]) => url === "/api/rules/personal")).toBe(true);
+});
+
+it("writes an own rule from one sentence when they may use AI", async () => {
+  state.me.caps = ["rules.own", "rules.own.ai"];
+  api.get.mockResolvedValue(own({ ai: true }));
+  await mount(Rules, "/rules?scope=personal&new=1");
+  await type(root.nodes.find(n => n.tag === "textarea"), "有人问进度就让助手查一下");
+  api.post.mockResolvedValueOnce({ rule: { ...ownRow({ name: "查进度" }), actions: [{ type: "agent", spec: "assistant", task: "查进度", reply: "none", ownTopic: false }] } });
+  await click(button("按说明生成"));
+  expect(api.post).toHaveBeenCalledWith("/api/rules/personal/draft", { description: "有人问进度就让助手查一下" });
+  expect(named("规则名").value).toBe("查进度");
+  expect(root.content).toContain("由机器人在群里回");
+  expect(api.put).not.toHaveBeenCalled();
+});
+
+it("keeps rules listed with the reason after the permission is taken back, to read and delete only", async () => {
+  state.me.caps = [];
+  state.me.ownRules = true;
+  api.get.mockResolvedValue(own({ edit: false }, ownRow({ stopped: "你管自己规则的权限被收回了" })));
+  await mount(Rules, "/rules?scope=personal&id=p");
+  expect(root.content).toContain("你管自己规则的权限被收回了");
+  for (const name of ["新建", "保存", "试一试"]) expect(button(name)).toBeUndefined();
+  expect(named("启用 进度")).toBeUndefined();
+  await click(button("删除"));
+  expect(api.del).toHaveBeenCalledWith("/api/rules/personal/p");
 });
 
 it("does not grant personal or shared access from legacy membership and respects a disabled module", async () => {
@@ -209,11 +258,11 @@ it("fails closed for unsupported actions, missing flags and nested space selecto
 it("drops an old personal response when the account changes", async () => {
   state.me.caps = ["rules.own"];
   const deferred = Promise.withResolvers();
-  api.get.mockReturnValueOnce(deferred.promise);
+  api.get.mockReturnValueOnce(deferred.promise).mockResolvedValue(own());
   await mount(Rules, "/rules?scope=personal");
   state.me = { ...state.me, id: "next" };
   await flush();
-  deferred.resolve([{ id: "old", name: "前一个人", kinds: [], event: "run.done", enabled: true }]);
+  deferred.resolve(own({}, ownRow({ id: "old", name: "前一个人" })));
   await flush();
   expect(root.content).not.toContain("前一个人");
   expect(api.get).toHaveBeenCalledTimes(2);
@@ -384,10 +433,8 @@ it("keeps summary rows read-only while the owner can still open a complete legac
   await flush();
   expect(named("规则名").value).toEqual("通知");
   expect(root.content).toContain("试一试");
-  api.get.mockClear();
-  await click(button("个人规则"));
-  expect(api.get.mock.calls).toEqual([["/api/rules/personal"]]);
-  expect(root.content).not.toContain("试一试");
+  // The owner's rules are the shared ones.
+  expect(button("我的规则")).toBeUndefined();
 });
 
 it("never grants creation or editing to space readers, even with a crafted new-rule link", async () => {
