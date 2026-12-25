@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { testApp } from "../../helpers.ts";
-import { callTool, mcpTools, toolList, type ToolContext } from "../../../src/agents/tools.ts";
-import { CORE_TOOLS, DIRECT_ALL, describeParams, expandTools, MERGED_TOOLS, omemSkillDir, ROLE_TOOLS, TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
+import { callTool, mcpTools, toolList, toolSchemas, type ToolContext } from "../../../src/agents/tools.ts";
+import { CORE_TOOLS, DIRECT_ALL, expandTools, helpText, MERGED_TOOLS, omemSkillDir, ROLE_TOOLS, TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import { agentToolEnv, toolArgs } from "../../../src/agents/tool-cli.ts";
+import { helpPage } from "../../../src/kernel/tools/help-pages.ts";
+import { describeParams } from "../../../src/kernel/tools/shapes.ts";
 import { toolCapability } from "../../../src/kernel/identity/tools.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 
@@ -73,6 +75,63 @@ describe("omem tools offered to agents", () => {
     const all = await callTool(ctx, "omem_help", {});
     expect(all.text).toContain("list_memory_folders");
     expect(all.text).not.toContain("delegate_code");
+  });
+
+  it("gives the part of a page that was asked for", () => {
+    const all = toolSchemas(null);
+    // A group's own sections, the others by name; the page's name gives all of it.
+    const delegate = helpText(all, "delegate"), page = helpText(all, "agents");
+    expect(delegate).toContain("\n## 并行任务板\n");
+    expect(delegate).not.toContain("\n## 技能与改进\n");
+    expect(delegate).toMatch(/这一页还有这几节，要看就 omem_help\(topic=节名\)：.*技能与改进/);
+    expect(page).toContain("\n## 技能与改进\n");
+    expect(delegate.length).toBeLessThan(page.length * 0.7);
+    // One section by its name, quotes and the closing bracket left out or not.
+    for (const name of ["按任务选择 AI", "「按任务选择AI」"]) expect(helpText([], name).split("\n")[0]).toBe("## 按任务选择 AI");
+    expect(helpText([], "修复事项的错误关联")).toContain("repair_item_association");
+    expect(helpText([], "任务选择")).toContain("按任务选择 AI");
+    // With a tool's parameters, what to know before using it; the marks themselves are not shown.
+    const flow = helpText(all, "flow_start,stage_reopen");
+    expect(flow).toContain("## flow_start");
+    expect(flow.match(/^## 流程：让一件事自己往前走$/gm)).toHaveLength(1);
+    expect(flow + page).not.toContain("<!-- ");
+    expect(helpText(all.filter((t) => t.name === "search"), "flow_start")).toBe("flow_start：本次不能用或没有这个工具。");
+  });
+
+  it("lists large parameters briefly where their help can be read, and in full where it cannot", async () => {
+    const names = toolList().map((t) => t.name), size = (list: { name: string; inputSchema: unknown }[], n: string) => JSON.stringify(list.find((t) => t.name === n)!.inputSchema).length;
+    const many = mcpTools(new Set(names)), few = mcpTools(new Set(["ask_user", "show", "search"]));
+    for (const n of ["ask_user", "show"]) {
+      expect(size(many, n), n).toBeLessThan(2_500);
+      expect(size(few, n), n).toBeGreaterThan(5_000);
+    }
+    // Every kind is named, what each field is for is in the help. The blocks to show also have their fields in the list.
+    const schema = (n: string, p: string) => (toolSchemas(new Set([n]))[0].inputSchema as { properties: Record<string, { items: { anyOf?: unknown[]; oneOf?: unknown[] } }> }).properties[p].items;
+    const kinds = (n: string, p: string) => { const s = schema(n, p); return ((s.oneOf ?? s.anyOf) as { properties: { type: { const: string } } }[]).map((k) => k.properties.type.const); };
+    for (const [n, p] of [["show", "components"], ["ask_user", "fields"]]) {
+      const listed = (many.find((t) => t.name === n)!.inputSchema as { properties: Record<string, { description: string }> }).properties[p].description, help = helpText(toolSchemas(null), n);
+      expect(kinds(n, p).length).toBeGreaterThan(10);
+      for (const k of kinds(n, p)) { expect(listed, `${n}.${p}`).toContain(k); expect(help).toContain(`- type: "${k}"`); }
+    }
+    expect(helpText(toolSchemas(null), "ask_user")).toContain('- type: "choice"：options: string[]，default?: string');
+    expect((many.find((t) => t.name === "show")!.inputSchema as { properties: Record<string, { description: string }> }).properties.components.description).toContain('- type: "fold"：title: string，text: string，open?: boolean');
+    // What is sent is still checked in full.
+    const wrong = await callTool(ctxFor(null), "show", { components: [{ type: "chart", labels: ["一"] }] });
+    expect(wrong).toMatchObject({ isError: true });
+    expect(wrong.text).toContain('omem_help("show")');
+  });
+
+  it("marks the pages with groups and tools that exist, and no two sections alike", () => {
+    const dir = omemSkillDir()!, groups = new Set(["none", ...TOOL_GROUPS.map((g) => g.id)]), names = new Set(toolList().map((t) => t.name)), titles: string[] = [];
+    for (const doc of new Set(TOOL_GROUPS.map((g) => g.doc!))) {
+      const sharing = new Set(TOOL_GROUPS.filter((g) => g.doc === doc).map((g) => g.id));
+      for (const s of helpPage(dir, doc)!.sections) {
+        titles.push(s.title);
+        expect(s.groups.filter((g) => !groups.has(g) || (g !== "none" && !sharing.has(g))), `${doc} ${s.title}`).toEqual([]);
+        expect(s.tools.filter((t) => !names.has(t)), `${doc} ${s.title}`).toEqual([]);
+      }
+    }
+    expect(titles.filter((t, i) => titles.indexOf(t) !== i)).toEqual([]);
   });
 
   it("maps a merged tool's old name to the tool that does it now", async () => {

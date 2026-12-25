@@ -99,7 +99,7 @@ export async function remindOwnAiLogin(app: App, userId: string, p: AgentProfile
   const methods = credentialKindsForBackend(entry.id);
   if (methods.length) {
     const { inviteCredential } = await import("../credentials/credentials.ts");
-    for (const m of methods) inviteCredential(app, userId, m, "none", { command: entry.name, applyUrl: null, covered: true });
+    for (const m of methods) inviteCredential(app, userId, m, "none", { command: entry.name, applyUrl: null, borrowedAi: true });
     return;
   }
   const { notify } = await import("../../asks/notify.ts");

@@ -3,13 +3,28 @@ import type { RunKind } from "../run/run-kinds.ts";
 
 export { UnknownScene } from "../../modules/context-conditions.ts";
 
-/** `data`: the run's spaces have data work (lookups recorded, a data-source catalog or definitions: data/definitions.ts). */
-export type InstructionScene = { kind?: RunKind; chat: boolean; awareness?: boolean; situation?: boolean; data?: boolean; itemWatch?: boolean };
+/**
+ * `data`: the run's spaces have data work (lookups recorded, a data-source catalog or definitions: data/definitions.ts).
+ * `help`: the run can look a practice up with omem_help, so a section may say where it is instead of all of it.
+ */
+export type InstructionScene = { kind?: RunKind; chat: boolean; awareness?: boolean; situation?: boolean; data?: boolean; itemWatch?: boolean; help?: boolean };
 export function sceneWords(scene: InstructionScene, tools: Set<string>) {
   return [scene.chat ? "chat" : "background", ...(scene.kind ? [scene.kind] : []),
     ...(scene.itemWatch && tools.has("notify") ? ["item-watch"] : []),
     ...(tools.has("remember") || tools.has("supersede") ? ["memory-write"] : []),
-    ...(scene.awareness ? ["awareness"] : []), ...(scene.situation ? ["situation"] : []), ...(scene.data ? ["data"] : [])];
+    ...(scene.awareness ? ["awareness"] : []), ...(scene.situation ? ["situation"] : []), ...(scene.data ? ["data"] : []), ...(scene.help ? ["help"] : [])];
+}
+
+/** A line may end with its own `<!-- tools: a b -->`: left out when the run has none of them. Null when no such line is left. */
+function linesFor(body: string, tools: Set<string>): string | null {
+  let had = 0, kept = 0;
+  const text = body.replace(/^(.*\S)[ \t]*<!-- tools: ([^\n]*?) -->(?:\n|$)/gm, (_, line: string, names: string) => {
+    had++;
+    if (!names.trim().split(/\s+/).some((t) => tools.has(t))) return "";
+    kept++;
+    return `${line}\n`;
+  });
+  return had && !kept ? null : text;
 }
 
 /** Validate every alternative, including a section hidden by a tool or capability. */
@@ -17,9 +32,9 @@ export function toolSections(text: string, tools: Set<string>, localTools = true
   const available = (body: string) => !unavailable || ![...body.matchAll(/\b[a-z][a-z0-9_]*\b/g)].some(([word]) => unavailable.has(word));
   return text.replace(/\r\n/g, "\n").split(/(?=^## )/m).flatMap(part => {
     const header = /^(## [^\n]*\n)((?:<!-- (?:tools|needs|when): [^\n]*? -->\n?)+)/.exec(part);
-    if (!header) return available(part) ? [part] : [];
-    const conditions = parseContextConditions(header[2], header[1]);
-    const body = header[1] + part.slice(header[0].length);
+    const conditions = header ? parseContextConditions(header[2], header[1]) : [];
+    const body = linesFor(header ? header[1] + part.slice(header[0].length) : part, tools);
+    if (body === null) return [];
     if (!conditions.every(condition => matchesStaticCondition(condition, { tools, localTools, scene })) || !available(body)) return [];
     if (conditions.some(condition => condition.when?.length)) matched?.push(body.trimEnd());
     return [body];
