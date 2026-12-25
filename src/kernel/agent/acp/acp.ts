@@ -654,7 +654,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       alive: () => !dead,
       runningCommand: () => busy && [...tools.values()].some((t) => t.kind === "execute" && (t.startedAt ?? 0) >= turnStartedAt && t.status !== "completed" && t.status !== "failed"),
       retargetHost: (runId, slot) => {
-        if (hosted && child instanceof hosted.HostedChild) hosted.retargetHost(opts.app!, child, { runId, slot });
+        if (hosted && child instanceof hosted.HostedChild) void hosted.retargetHost(opts.app!, child, { runId, slot });
       },
       close,
       stopped,

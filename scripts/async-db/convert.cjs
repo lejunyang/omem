@@ -1,7 +1,7 @@
 // 把查库的代码原地改成异步：node --max-old-space-size=12288 scripts/async-db/convert.cjs [报告文件] [--dry]
 // 在“只换了数据库入口”的提交上跑；类型按换之前的入口算（graph.cjs）。
 const g = require("./graph.cjs").load({ tests: true }), u = require("./units.cjs")(g), fs = require("fs"), path = require("path");
-const { ts, K, need, info, isFn, isAsync, fnOf, sym, ck, rel, promised, where, unparen, lib, SYNC_FILES, ENTRY, LOOP, pass, bareT, already } = g;
+const { ts, K, need, info, isFn, isAsync, fnOf, sym, ck, rel, promised, where, unparen, lib, SYNC_FILES, ENTRY, LOOP, pass, bareT, already, later } = g;
 const DRY = process.argv.includes("--dry"), REPORT = process.argv[2]?.startsWith("--") ? null : process.argv[2];
 const report = { files: 0, functions: 0, signatures: 0, awaits: 0, loops: 0, turns: 0, iterates: 0, throws: 0, odd: [], turnAt: [] };
 const odd = (n, what) => report.odd.push(where(n) + " " + what);
@@ -24,15 +24,19 @@ const thrown = n => { if (!ts.isCallExpression(n) || !ts.isPropertyAccessExpress
 
 // ---- 一件事开始的地方：自己拿“这一轮” ----
 const starts = require("./starts.cjs")(g, u).filter(x => (x.w || /^lib (on|once|addEventListener)$/.test(x.kind)) && /^src\//.test(rel(x.n.getSourceFile())));
-const ticks = new Set(), wrapBody = new Set(), wrapCall = new Set(), wrapRef = new Set();
+const lazy = new Set(), ticks = new Set(), wrapBody = new Set(), wrapCall = new Set(), wrapRef = new Set();
 const EVENTS = /^lib (on|once|addEventListener|setTimeout|setInterval|setImmediate|queueMicrotask|execFile|addHook|get|head|all)$/;
 for (const s of starts) { const decl = s.to, from = s.n;
   if (/^lib on(ce)?$/.test(s.kind) && /^process\.on(ce)?$/.test(from.parent.expression?.getText() ?? "")) { odd(from, "进程的事件：退出时等不到别的线程"); continue; }
   if (s.kind === "lib setInterval") { if (!isAsync(isFn(from) ? from : decl) && !promised(isFn(from) ? from : decl)) { ticks.add(from); report.turnAt.push(where(from) + " " + s.kind); continue; } }
   if (s.kind === "start") { const t = ck.getTypeAtLocation(from); if (t.isUnion()) odd(from, "可能没有结果的启动"); let inArgs = false; for (const a of from.arguments) (function v(n) { if (isFn(n)) return; if (newly(n)) inArgs = true; ts.forEachChild(n, v); })(a); if (inArgs) odd(from, "启动时现查的参数"); wrapCall.add(from); report.turnAt.push(where(from) + " " + s.kind); }
   else if (s.kind === "side by side" || EVENTS.test(s.kind)) { if (s.kind === "lib get" && !/fastify/.test(ck.getSymbolAtLocation(s.n.parent.expression)?.declarations?.[0]?.getSourceFile().fileName ?? "")) continue;
-    if (isFn(from)) wrapBody.add(from); else if (/on|once|addEventListener/.test(s.kind) && isFn(decl) && decl.getSourceFile() === from.getSourceFile()) wrapBody.add(decl); else wrapRef.add(from); report.turnAt.push(where(from) + " " + s.kind); } }
+    const bus = rel(ck.getResolvedSignature(from.parent)?.declaration?.getSourceFile() ?? from.getSourceFile()) === "src/core/event-bus.ts", target = isFn(from) ? from : decl; if (bus) { if (isAsync(target) || promised(target)) odd(from, "原来就异步的监听"); lazy.add(target); }
+    if (isFn(from)) wrapBody.add(from); else if (/on|once|addEventListener/.test(s.kind) && isFn(decl) && decl.getSourceFile() === from.getSourceFile()) wrapBody.add(decl); else { if (bus) odd(from, "监听者写在别的文件"); wrapRef.add(from); } report.turnAt.push(where(from) + " " + s.kind); } }
 
+// 只通知的回调：实现要写库的，排到后面写
+const laterFn = new Set(), laterRef = new Set();
+for (const [n, f] of later) if (willAwait(f)) { if (isFn(n)) laterFn.add(n); else laterRef.add(n); }
 function convert(sf) {
   const text = sf.text, file = rel(sf), names = new Map(); // 要引入的：路径 → 名字
   const imp = (f, n) => { (names.get(f) ?? names.set(f, new Set()).get(f)).add(n); return n; };
@@ -78,13 +82,14 @@ function convert(sf) {
   function fn(f) {
     const first = [];
     if (ts.isConstructorDeclaration(f) || ts.isAccessor(f)) { odd(f, K[f.kind]); return raw(f).slice(lead(f).length); }
-    const was = isAsync(f), old = promised(f), wait = waits(f), wrap = wrapBody.has(f); report.functions++;
+    const was = isAsync(f), old = promised(f), wait = waits(f), tell = laterFn.has(f), wrap = tell || wrapBody.has(f); report.functions++;
     const lone = ts.isArrowFunction(f) && !ts.isBlock(f.body); // 表达式箭头函数，只是把一个调用传下去
     const make = !was && !wrap && (wait || (!old && !lone && !isGen(f)));
     let o = "", pos = f.getStart(sf); const body = f.body;
     const at = ts.isFunctionDeclaration(f) || ts.isFunctionExpression(f) ? f.getChildren(sf).find(c => c.kind === K.FunctionKeyword).getStart(sf) : ts.isMethodDeclaration(f) ? (f.asteriskToken ?? f.name).getStart(sf) : f.getStart(sf);
     let put = !make; const upTo = q => { const p = Math.max(q, pos); if (!put && p >= at) { o += text.slice(pos, at) + "async "; pos = at; put = true; } o += text.slice(pos, p); pos = p; };
     f.forEachChild(c => { if (c === body) return;
+      if (c === f.type && tell) { upTo(c.getFullStart()); o += emit(c); pos = c.getEnd(); return; }
       if (c === f.type) { upTo(c.getStart(sf)); const t = c.getText(sf); o += old ? ((ts.isTypeReferenceNode(c) && c.typeName.getText(sf) === "Promise") || !make ? emit(c).trim() : (odd(f, "可能没有 promise 的返回"), `Promise<Awaited<${emit(c).trim()}>>`)) : isGen(f) ? emit(c).trim().replace(/^Generator</, "AsyncGenerator<") : typeText(c, true, false); pos = c.getEnd(); return; }
       if (ts.isParameter(c) && c.initializer && asks(c.initializer)) { const t = givenType(c); if (!t || !ts.isIdentifier(c.name) || !ts.isBlock(body)) odd(c, "参数默认值里查库"); else { const nm = c.name.text, given = nm + "Given"; upTo(c.getStart(sf)); o += `${given}?: ${t}`; pos = c.getEnd(); first.push(`const ${nm} = ${given} === undefined ? ${bare(c.initializer)} : ${given};`); return; } }
       upTo(c.getFullStart()); upTo(c.getStart(sf)); o += bare(c); pos = c.getEnd(); });
@@ -93,10 +98,11 @@ function convert(sf) {
     if (!wrap) return o + inside;
     if (first.length) odd(f, "默认值查库又要拿一轮");
     report.turns++; const inner = ts.isBlock(body) ? bare(body) : ts.isParenthesizedExpression(body) ? bare(body) : bare(body), asyncIn = was || wait || !old || /\bawait\b/.test(inner);
-    const open = `${turnName()}(${asyncIn ? "async " : ""}() => `;
-    return ts.isBlock(body) ? o + lead(body) + `{ return ${open}${inner}); }` : o + lead(body) + open + inner + ")"; }
+    const open = `${tell ? imp("src/core/db.ts", "dbLater") : lazy.has(f) ? imp("src/core/db.ts", "dbTurnAtFirstQuery") : turnName()}(${asyncIn ? "async " : ""}() => `;
+    return ts.isBlock(body) && !ts.isArrowFunction(f) ? o + lead(body) + `{ return ${open}${inner}); }` : o + lead(body) + open + inner + ")"; }
   function emit(n) {
     if (ticks.has(n)) { report.turns++; const s = isFn(n) ? fn(n) : n.getText(sf); return lead(n) + `${imp("src/core/db.ts", "oneAtATime")}(${s})`; }
+    if (laterRef.has(n)) { report.turns++; const t = ts.isShorthandPropertyAssignment(n) ? n.name.text : n.getText(sf), k = g.sigDecls(ts.isShorthandPropertyAssignment(n) ? ck.getTypeOfSymbolAtLocation(ck.getShorthandAssignmentValueSymbol(n), n) : ck.getTypeAtLocation(n))[0]?.parameters.length ?? 0, ps = ["a", "b", "c", "d", "e"].slice(0, k).join(", "); return lead(n) + (ts.isShorthandPropertyAssignment(n) ? t + ": " : "") + `(${ps}) => ${imp("src/core/db.ts", "dbLater")}(() => ${t}(${ps}))`; }
     if (isFn(n) && !ticks.has(n) && (need.has(n) || wrapBody.has(n))) return lead(n) + fn(n);
     if (!isFn(n) && ts.isFunctionLike(n) && need.has(n) && !promised(n) && n.type && !(bareT(n) && !g.callers.has(n))) { report.signatures++; let o = "", pos = n.getFullStart(); const over = ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n); n.forEachChild(c => { o += text.slice(pos, c.getFullStart()); if (c === n.type) o += lead(c) + typeText(c, true, !over); else o += emit(c); pos = c.getEnd(); }); return o + text.slice(pos, n.getEnd()); }
     if (ts.isCallExpression(n)) return lead(n) + call(n);

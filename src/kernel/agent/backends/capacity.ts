@@ -78,8 +78,8 @@ function saveQueueCounts(app: App, counts: Record<string, QueueCount>) {
 }
 const localDay = (app: App, now: number) => new Intl.DateTimeFormat("en-CA", { timeZone: app.config.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 
-/** One record on leaving the queue. A timeout is not evidence of how long a successful wait takes. */
-function recordQueue(app: App, p: AgentProfile, sample: QueueSample | undefined, abandoned: boolean, now = Date.now()) {
+/** One record on leaving the queue; what the agent sends next does not wait for it. A timeout is not evidence of how long a successful wait takes. */
+async function recordQueue(app: App, p: AgentProfile, sample: QueueSample | undefined, abandoned: boolean, now = Date.now()) {
   const day = localDay(app, now);
   const quotas = quotaState(app);
   const counts = Object.fromEntries(Object.entries(queueCounts(app)).filter(([k, c]) => c.day === day || Date.parse(quotas[k]?.until) > now));
@@ -118,22 +118,25 @@ function recordQueue(app: App, p: AgentProfile, sample: QueueSample | undefined,
 }
 
 export function noteQueueAbandoned(app: App, p: AgentProfile, now = Date.now()) {
-  recordQueue(app, p, undefined, true, now);
+  return recordQueue(app, p, undefined, true, now);
 }
 
 /** Only estimate after a real queue event. A slow history alone never disqualifies a model. */
 export function trackQueue(app: App, p: AgentProfile, started: number) {
   const sample: QueueSample = { started };
-  const old = queueCounts(app)[slotKeyOf(p)];
-  const timing = old?.day === localDay(app, started) ? old.timing : undefined;
+  const today = localDay(app, started);
+  let timing: QueueTiming | undefined;
+  const known = (async () => { const old = queueCounts(app)[slotKeyOf(p)]; if (old?.day === today) timing = old.timing; })();
   return {
+    /** Today's waits are read: until then there is only this one to go by. */
+    known,
     finish: (abandoned: boolean) => recordQueue(app, p, sample, abandoned),
     update(position: number, budgetMs?: number, now = Date.now()) {
       if (!(position > 0)) return;
       const first = sample.first ??= { position, at: now };
       const observed = now - first.at;
       const live = observed >= 1000 ? Math.max(0, first.position - position) / observed : 0;
-      const past = timing && timing.samples >= 2 && old.day === localDay(app, now) ? timing.positions / timing.measuredMs : 0;
+      const past = timing && timing.samples >= 2 && today === localDay(app, now) ? timing.positions / timing.measuredMs : 0;
       // Give a short queue time to clear. Prefer the faster estimate, and allow a safety margin.
       const speed = Math.max(live, past);
       if (!speed) return;

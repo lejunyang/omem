@@ -50,7 +50,9 @@ const store = new AsyncLocalStorage<Turn | undefined>();
 
 export type TurnSeen = { waited: number; held: number; last: string };
 /** Told of every turn that is over or given up: the service's figures, and the load tests'. */
-export const turnWatch: { seen?: (t: TurnSeen) => void } = {};
+export const turnWatch: { seen?: (t: TurnSeen) => void; failed: (e: unknown) => void } = {
+  failed: (e) => console.error("[omem] 后写的一步没有做成：", e),
+};
 
 /** Who a turn is part of: not one that has ended and given it up. */
 const within = (t: Turn | null | undefined): Turn => { while (t?.parent && t.over && !t.held) t = t.parent; return t ?? root; };
@@ -121,12 +123,24 @@ export function dbTurn<T>(fn: () => T | Promise<T>): Promise<T> {
   const waits = ensure(t);
   return waits ? waits.then(() => start(t, fn)) : start(t, fn);
 }
+/** The same, but others are waited for only once `fn` queries: for a listener, which looks at most events and leaves them. */
+export function dbTurnAtFirstQuery<T>(fn: () => T | Promise<T>): Promise<T> {
+  return start(new Turn(within(store.getStore())), fn);
+}
 async function start<T>(t: Turn, fn: () => T | Promise<T>): Promise<T> {
   try {
     const p = store.run(t, fn);
     t.check();
     return await p;
   } finally { finish(t); }
+}
+
+/**
+ * Nobody waits for `fn`, and nobody hears of it when it fails: what an agent's output says of a run, a progress line.
+ * In the order it was asked, and before the next query of the turn it was asked in.
+ */
+export function dbLater(fn: () => unknown): void {
+  dbTurn(fn).catch((e: unknown) => turnWatch.failed(e));
 }
 
 /** For setInterval: each time in a turn of its own, and left out while the last one is still at it. */
