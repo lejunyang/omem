@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { sqliteOnly, testApp } from "../../../helpers.ts";
-import { all, run } from "../../../../src/core/db.ts";
+import { all, run, dbBegun } from "../../../../src/core/db.ts";
 import { loadConfig, saveConfig } from "../../../../src/core/config.ts";
 import { mergeLibrary, overwriteLocal } from "../../../../src/kernel/peers/pull.ts";
 import { findPlugin, manifestSchema, readPluginManifests } from "../../../../src/kernel/modules/plugins/registry.ts";
@@ -165,7 +165,7 @@ pullIt.each([false, true])("the real peer pull CLI revokes grants without loadin
     serviceApp.config.plugins.telemetry.pullsample.spaces = ["personal"];
     await saveConfig(serviceApp.config, serviceApp.home);
     registerProcessHooks(manifest, undo).telemetry({ id: "fixture", events: ["content.*"], batch: { maxWaitMs: 60_000 }, handle: async (_, events) => { seen.push(...events); } });
-    emitTelemetry(serviceApp, "content.prompt", { spaceId: "personal", fields: { metrics: {}, content: { prompt: "queued fixture" } } });
+    emitTelemetry(serviceApp, "content.prompt", { spaceId: "personal", fields: { metrics: {}, content: { prompt: "queued fixture" } } }); await dbBegun();
     const result = await promisify(execFile)(process.execPath, ["src/cli-main.ts", "--home", local.home, "peer", "pull", "source", "--only", "", "--yes"], { timeout: 30_000, env: { ...process.env, OMEM_PORT: String(serviceAddress.port) } });
     expect(result.stdout).toContain("合并完成");
     expect((await readSettingsRecord(local, "pullsample", "owner")).url).toBe(newUrl);
@@ -176,7 +176,7 @@ pullIt.each([false, true])("the real peer pull CLI revokes grants without loadin
     expect(findPlugin("pullsample")).toBeNull();
     expect(await all(local.db, "select id from spaces where id = 'seeded'")).toHaveLength(0);
     if (running) {
-      emitTelemetry(serviceApp, "content.prompt", { spaceId: "personal", fields: { metrics: {}, content: { prompt: "later fixture" } } });
+      emitTelemetry(serviceApp, "content.prompt", { spaceId: "personal", fields: { metrics: {}, content: { prompt: "later fixture" } } }); await dbBegun();
       await flushTelemetry(serviceApp);
       expect(seen).toHaveLength(0);
     }

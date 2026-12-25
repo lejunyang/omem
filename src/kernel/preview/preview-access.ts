@@ -173,11 +173,12 @@ const secrets = new WeakMap<App, string>();
 async function secret(app: App): Promise<string> {
   const cached = secrets.get(app);
   if (cached) return cached;
-  let value = (await one<{ value: string }>(app.db, "select value from kv where key = ?", SECRET_KEY))?.value;
+  const stored = async () => (await one<{ value: string }>(app.db, "select value from kv where key = ?", SECRET_KEY))?.value;
+  let value = await stored();
   if (!value) {
-    // Synchronous between the read and the write: nothing else writes it meanwhile.
-    value = randomBytes(32).toString("base64url");
-    await run(app.db, "insert into kv(key, value) values(?, ?)", SECRET_KEY, value);
+    // Two pages opened at once may both find none: the one that is written counts for both.
+    await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do nothing", SECRET_KEY, randomBytes(32).toString("base64url"));
+    value = (await stored())!;
   }
   secrets.set(app, value);
   return value;

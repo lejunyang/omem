@@ -1,6 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { App } from "../../../core/app.ts";
-import { run as runSql, one, dbBegun, dbTurn } from "../../../core/db.ts";
+import { run as runSql, one, dbTurn, dbStart } from "../../../core/db.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { accountEntry, checkFailure, clean, cliOf, type AccountEntry } from "./accounts.ts";
 import { forgetAvailability } from "../backends/availability.ts";
@@ -99,7 +99,7 @@ export async function checkMachineLogin(app: App, backend: string, tell = false)
   known.set(key(app, backend), next);
   await rememberUser(app, backend, r.code === 0 ? user : undefined);
   const view = machineLogin(app, backend);
-  if (tell && view.verifyUrl && !before?.verifyUrl) { void dbTurn(() => tellVerify(app, view)); await dbBegun(); }
+  if (tell && view.verifyUrl && !before?.verifyUrl) { await dbStart(() => tellVerify(app, view)); }
   return view;
 }
 

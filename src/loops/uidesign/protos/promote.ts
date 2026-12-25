@@ -17,7 +17,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, dbBegun, dbTurn, dbTurnAtFirstQuery } from "../../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn, dbTurnAtFirstQuery, dbStart } from "../../../core/db.ts";
 import { defaultBaseRef, resolveRef } from "../../../core/git.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { accessibleSpaces, canWrite, OWNER, userName } from "../../../core/users.ts";
@@ -92,13 +92,10 @@ async function writeStage(app: App, p: UiProto, stage: ProtoStage, by: string, v
   const stages = [...p.stages.filter((s) => !(s.stage === "confirmed" && stage === "confirmed")), record];
   await run(app.db, "update uidesign_protos set stage = ?, stages = ?, updated_at = ? where id = ?", stage, JSON.stringify(stages), now(), p.id);
   const fresh = await getProto(app, p.id);
-  if (fresh.itemId) { void dbTurn(() => timeline(app, fresh, record)); await dbBegun(); }
+  if (fresh.itemId) { await dbStart(() => timeline(app, fresh, record)); }
   for (const fn of listeners) {
-    try {
-      void Promise.resolve(fn(app, fresh, record)).catch((e: Error) => console.warn(`[omem] 原型完成度的挂钩出错：${e.message}`));
-    } catch (e) {
-      console.warn(`[omem] 原型完成度的挂钩出错：${(e as Error).message}`);
-    }
+    void dbTurn(() => fn(app, fresh, record)).catch((e: Error) => console.warn(`[omem] 原型完成度的挂钩出错：${e.message}`));
+    await dbBegun();
   }
   return fresh;
 }

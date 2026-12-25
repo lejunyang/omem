@@ -19,30 +19,30 @@ describe("the folder-level pass runs only when a source's place in the tree chan
     const chat = { spaceId: "proj", kind: "chat" as const, uri: "lark:oc_n", title: "通知群", text: "第一行", meta: { chatId: "oc_n", chatMode: "group" } };
     const a = (await upsertSource(app, chat)).id;
     await setNodeLevel(app, "proj", "chat:oc_n", "ignore", "owner");
-    vi.advanceTimersByTime(4000);
+    await vi.advanceTimersByTimeAsync(4000);
     expect(await level(app, a)).toBe("ignore");
     // A pass would put this back to the chat's level: it is how the test sees whether one ran.
     const mark = () => run(app.db, "update sources set node_level = 'focus' where id = ?", a);
     await mark();
     // New lines in the same chat: nothing moved, no pass.
     for (let i = 0; i < 20; i++) await upsertSource(app, { ...chat, text: `第一行\n新的一行 ${i}` });
-    vi.advanceTimersByTime(4000);
+    await vi.advanceTimersByTimeAsync(4000);
     expect(await level(app, a)).toBe("focus");
     // Asked about directly while it sits where the last pass saw it: no pass either.
     await scheduleNodeLevels(app, "proj", a);
-    vi.advanceTimersByTime(4000);
+    await vi.advanceTimersByTimeAsync(4000);
     expect(await level(app, a)).toBe("focus");
     // Without naming a source the space is passed over as before.
     await scheduleNodeLevels(app, "proj");
-    vi.advanceTimersByTime(4000);
+    await vi.advanceTimersByTimeAsync(4000);
     expect(await level(app, a)).toBe("ignore");
     // Another month of the same chat arrives: a new source, it gets the chat's level.
     const b = (await upsertSource(app, { ...chat, uri: "lark:oc_n@2026-08", title: "通知群（历史）", text: "更早的", meta: { chatId: "oc_n", chatMode: "group", month: "2026-08" } })).id;
-    vi.advanceTimersByTime(4000);
+    await vi.advanceTimersByTimeAsync(4000);
     expect(await level(app, b)).toBe("ignore");
     // A source that moves to another chat's node loses the level.
     await upsertSource(app, { ...chat, uri: "lark:oc_n@2026-08", title: "别的群", text: "更早的，换了地方", meta: { chatId: "oc_other", chatMode: "group", month: "2026-08" } });
-    vi.advanceTimersByTime(4000);
+    await vi.advanceTimersByTimeAsync(4000);
     expect(await level(app, b)).toBeNull();
   });
 
@@ -57,7 +57,7 @@ describe("the folder-level pass runs only when a source's place in the tree chan
     const url = "https://tenant.larkoffice.com/wiki/wikA";
     await upsertSource(app, { spaceId: "proj", kind: "doc", uri: url, title: "《差旅报销制度》", text: "x", meta: { via: "lark-cli", url, wikiNodeToken: "wikA", wikiSpaceId: "ws1" } });
     await upsertSource(app, { spaceId: "side", kind: "note", uri: "note/n1", title: "想法", text: "x" });
-    vi.advanceTimersByTime(4000);
+    await vi.advanceTimersByTimeAsync(4000);
     const first = await catalogModule.catalog(app, "proj");
     const other = await catalogModule.catalog(app, "side");
     await recordWikiNodes(app, [node as never], { spaceName: "制度库" });
@@ -93,7 +93,7 @@ describe("the folder-level pass runs only when a source's place in the tree chan
     await recordWikiNodes(app, [{ ...node, nodeToken: "wikY", spaceId: "ws2", title: "另一个库的首页" } as never], { spaceName: "另一个库" });
     const url = "https://tenant.larkoffice.com/wiki/wikA";
     await upsertSource(app, { spaceId: "proj", kind: "doc", uri: url, title: "《差旅报销制度》", text: "x", meta: { via: "lark-cli", url, wikiNodeToken: "wikA", wikiSpaceId: "ws1" } });
-    vi.advanceTimersByTime(4000);
+    await vi.advanceTimersByTimeAsync(4000);
     await catalogModule.catalog(app, "proj");
     const dropped = catalogModule.catalogStats().dropped["知识库互相挂靠"] ?? 0;
     await recordWikiNodes(app, [{ ...node, nodeToken: "wikX", spaceId: "ws2", parentNodeToken: "wikA", title: "别的库的页" } as never], { spaceName: "另一个库" });
@@ -111,7 +111,7 @@ describe("the folder-level pass runs only when a source's place in the tree chan
     const url = "https://tenant.larkoffice.com/wiki/wikA";
     await upsertSource(app, { spaceId: "proj", kind: "doc", uri: url, title: "《差旅报销制度》", text: "x", meta: { via: "lark-cli", url, wikiNodeToken: "wikA", wikiSpaceId: "ws1" } });
     await recordWikiNodes(app, [node as never], { spaceName: "制度库", error: "无权限" });
-    vi.advanceTimersByTime(4000);
+    await vi.advanceTimersByTimeAsync(4000);
     const first = await catalogModule.catalog(app, "proj");
     // The same unreadable parent, read every minute by a refresh: nothing the tree shows changed.
     const cleared = catalogModule.catalogStats().cleared;

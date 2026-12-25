@@ -1,4 +1,4 @@
-import { dbTurn } from "../../core/db.ts";
+import { dbTurn, dbLater } from "../../core/db.ts";
 import { fork, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { setImmediate } from "node:timers/promises";
@@ -64,13 +64,13 @@ function execute(app: App, queue: Queue, job: ImportJob, progress?: (done: numbe
       } catch (e) { error ??= e as Error; }
       if (error) reject(error); else resolve(result!);
     };
-    const timer = setTimeout(() => void dbTurn(() => finish(new Error("目录导入超过 30 分钟，已保存的文件保留，可重试同步"))), 30 * 60_000);
-    queue.cancel = () => void dbTurn(() => finish(new Error("服务已关闭，目录导入取消")));
-    child.on("error", () => void dbTurn(() => finish(new Error("目录导入进程无法启动"))));
-    child.on("exit", () => void dbTurn(() => finish(new Error("目录导入进程提前退出；已保存的文件保留，可重试同步"))));
+    const timer = setTimeout(() => dbLater(() => finish(new Error("目录导入超过 30 分钟，已保存的文件保留，可重试同步"))), 30 * 60_000);
+    queue.cancel = () => dbLater(() => finish(new Error("服务已关闭，目录导入取消")));
+    child.on("error", () => dbLater(() => finish(new Error("目录导入进程无法启动"))));
+    child.on("exit", () => dbLater(() => finish(new Error("目录导入进程提前退出；已保存的文件保留，可重试同步"))));
     child.on("message", (m: ImportMessage) => {
       const reply = (parsed: unknown) => {
-        if (!finished) child.send({ parsed }, (error) => { if (error) void dbTurn(() => finish(error)); });
+        if (!finished) child.send({ parsed }, (error) => { if (error) dbLater(() => finish(error)); });
       };
       // Plugins run here (sources/filter/intake.ts); the process waits, with no write of its own open.
       if ("bring" in m) void materialIntake().bringIn(app, m.bring, { userId: job.user }).then(result => dbTurn(() => reply({ result })), error => dbTurn(() => reply({ error: String(error.message) })));
@@ -84,11 +84,11 @@ function execute(app: App, queue: Queue, job: ImportJob, progress?: (done: numbe
           if (finished) return;
           vectorIndex().evict([job.spaceId]);
           progress?.(m.progress.done, m.progress.total);
-          child.send({ continue: true }, (e) => { if (e) void dbTurn(() => finish(new Error("目录导入进程通信失败"))); });
-        }).catch((e: Error) => void dbTurn(() => finish(e)));
-      } else if ("error" in m) void dbTurn(() => finish(new Error(m.error)));
-      else void dbTurn(() => finish(undefined, m.result));
+          child.send({ continue: true }, (e) => { if (e) dbLater(() => finish(new Error("目录导入进程通信失败"))); });
+        }).catch((e: Error) => dbLater(() => finish(e)));
+      } else if ("error" in m) dbLater(() => finish(new Error(m.error)));
+      else dbLater(() => finish(undefined, m.result));
     });
-    child.send({ home: app.home, config: app.config, list: parsers.list, job }, (e) => { if (e) void dbTurn(() => finish(new Error("目录导入进程通信失败"))); });
+    child.send({ home: app.home, config: app.config, list: parsers.list, job }, (e) => { if (e) dbLater(() => finish(new Error("目录导入进程通信失败"))); });
   });
 }

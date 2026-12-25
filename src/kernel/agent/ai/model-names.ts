@@ -36,11 +36,13 @@ async function stored(): Promise<Record<string, string>> {
   if (!bound) return Object.fromEntries(unbound);
   if (memo && memo.db === bound.db && Date.now() - memo.at < FRESH_MS) return memo.names;
   let names: Record<string, string> = {};
+  const { db } = bound, before = memo;
   try {
-    const v = JSON.parse((await one<{ value: string }>(bound.db, "select value from kv where key = ?", KV_KEY))?.value ?? "{}");
+    const v = JSON.parse((await one<{ value: string }>(db, "select value from kv where key = ?", KV_KEY))?.value ?? "{}");
     if (v && typeof v === "object") names = v;
   } catch {}
-  memo = { db: bound.db, at: Date.now(), names };
+  // Written or bound to another library while it was read: that one counts.
+  if (memo === before && bound?.db === db) memo = { db, at: Date.now(), names };
   return names;
 }
 

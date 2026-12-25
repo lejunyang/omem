@@ -233,6 +233,8 @@ export async function scheduleNodeLevels(app: App, spaceId?: string, sourceId?: 
   let todo = pending.get(app);
   const fresh = await seqFilter(spaces, async (s) => (todo?.has(s) || await one(app.db, "select 1 from source_node_levels where space_id = ? limit 1", s)));
   if (!fresh.length) return;
+  // The one there was may have gone off meanwhile.
+  todo = pending.get(app);
   const started = !!todo;
   if (!todo) pending.set(app, (todo = new Map()));
   for (const s of fresh) {

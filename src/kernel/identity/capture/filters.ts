@@ -27,9 +27,10 @@ const choices = new WeakMap<App, Map<string, Choices>>();
 async function choicesOf(app: App): Promise<Map<string, Choices>> {
   let known = choices.get(app);
   if (!known) {
-    known = new Map((await all<{ id: string; settings: string }>(app.db, "select id, settings from users where settings like '%\"materialFilters\"%'"))
+    const read = new Map((await all<{ id: string; settings: string }>(app.db, "select id, settings from users where settings like '%\"materialFilters\"%'"))
       .map((u) => [u.id, json<{ materialFilters?: Choices }>(u.settings, {}).materialFilters ?? {}]));
-    choices.set(app, known);
+    known = choices.get(app);
+    if (!known) choices.set(app, known = read);
   }
   return known;
 }

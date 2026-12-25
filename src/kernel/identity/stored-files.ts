@@ -12,6 +12,7 @@ async function ensureFileRefs(app: App) {
   const active = backfills.get(app);
   if (active) return active;
   if (!await one(app.db, "select 1 from stored_file_backfill limit 1")) return;
+  if (backfills.has(app)) return backfills.get(app);
   const entry = new URL(import.meta.url.endsWith(".ts") ? "../db/file-refs-worker.ts" : "../db/file-refs-worker.js", import.meta.url);
   const job = new Promise<void>((resolve, reject) => {
     const worker = new Worker(entry, { workerData: dbBackend(app.db) === "postgres" ? databaseTarget(app) : join(app.home, "omem.db") });

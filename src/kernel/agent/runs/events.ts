@@ -19,10 +19,12 @@ type TextBuffer = { type: string; text: string; tags: Record<string, unknown>; t
 const textBuffers = new Map<string, Map<string, TextBuffer>>();
 
 async function nextSeq(app: App, runId: string) {
-  let s = seqs.get(runId);
-  if (s === undefined) s = Math.max((await one<{ s: number | null }>(app.db, "select max(seq) s from run_events where run_id = ?", runId))?.s ?? 0,
-    ...(waiting.get(app) ?? []).filter(e => e.runId === runId).map(e => e.seq));
-  s++;
+  if (!seqs.has(runId)) {
+    const stored = (await one<{ s: number | null }>(app.db, "select max(seq) s from run_events where run_id = ?", runId))?.s ?? 0;
+    // Another event of the run may have asked at the same time: whoever is back first sets where it goes on from.
+    if (!seqs.has(runId)) seqs.set(runId, Math.max(stored, ...(waiting.get(app) ?? []).filter(e => e.runId === runId).map(e => e.seq)));
+  }
+  const s = seqs.get(runId)! + 1;
   seqs.set(runId, s);
   return s;
 }
@@ -48,6 +50,8 @@ async function writeEvent(app: App, runId: string, type: string, data: unknown, 
   if (queue && !inTx(app.db)) queue.push(row);
   else try { await storeEvent(app, row); } catch (error) {
     if (!isDbBusy(error)) throw error;
+    const others = waiting.get(app);
+    if (others) return others.push(row), row.seq;
     waiting.set(app, [row]);
     setTimeout(() => dbTurn(() => storeWaiting(app)), RETRY_MS).unref();
   }
@@ -79,12 +83,13 @@ async function flushText(app: App, runId: string, stream?: string) {
   const bufs = textBuffers.get(runId);
   if (!bufs) return;
   for (const [key, b] of [...bufs]) {
-    if (stream !== undefined && key !== stream) continue;
+    // Written by another flush while this one was at an earlier stream.
+    if (stream !== undefined && key !== stream || bufs.get(key) !== b) continue;
     clearTimeout(b.timer);
     bufs.delete(key);
     if (b.text) await writeEvent(app, runId, b.type, { ...b.tags, text: b.text });
   }
-  if (!bufs.size) textBuffers.delete(runId);
+  if (!bufs.size && textBuffers.get(runId) === bufs) textBuffers.delete(runId);
 }
 
 /** Streaming text is coalesced so a long answer is a handful of rows, not thousands. */
@@ -111,13 +116,14 @@ export async function addRunEvent(app: App, runId: string, type: string, data: u
     const stream = JSON.stringify(tags);
     // Live listeners still get each delta immediately.
     const delta = () => app.emit({ type: "run-event", runId, seq: -1, event: { type: `${type}-delta`, data: { ...tags, text }, at: now() } });
-    const b = textBuffers.get(runId)?.get(stream);
-    if (b && b.type === type) {
+    const held = () => { const b = textBuffers.get(runId)?.get(stream); return b?.type === type ? b : undefined; };
+    if (!held()) await flushText(app, runId, stream);
+    const b = held();
+    if (b) {
       b.text += text;
       await delta();
       return;
     }
-    await flushText(app, runId, stream);
     let bufs = textBuffers.get(runId);
     if (!bufs) textBuffers.set(runId, (bufs = new Map()));
     bufs.set(stream, { type, text, tags, timer: setTimeout(() => inBackground("保存运行过程", () => flushText(app, runId, stream)), 1500) });

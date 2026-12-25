@@ -42,15 +42,16 @@ async function admitModelSend(app: App, send: Send & { at: number }): Promise<nu
       coalesce(sum(case when outcome <> 'held' then sends else 0 end),0) as sends,
       coalesce(sum(case when outcome = 'held' then sends else 0 end),0) as held
       from model_sends where day=? and lane=?`, day, lane))!;
-    current[lane] = count = { day, ...totals };
+    // Another send may have counted from the same total meanwhile.
+    count = current[lane];
+    if (count?.day !== day) current[lane] = count = { day, ...totals };
   }
   if (!limit || count.sends < limit.perDay) {
-    if (!task.replayOf && count.sends === 0) await budgetAlert(app, lane, count);
-    count.sends++;
+    if (count.sends++ === 0 && !task.replayOf) await budgetAlert(app, lane, count);
     return;
   }
-  await recordModelSend(app, send, "held");
   count.held++;
+  await recordModelSend(app, send, "held");
   if (!task.replayOf) await budgetAlert(app, lane, count, limit.perDay);
   const tomorrow = new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
   return zoneMidnight(tomorrow, app.config.timezone).getTime();

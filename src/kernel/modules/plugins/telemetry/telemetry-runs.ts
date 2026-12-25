@@ -16,7 +16,10 @@ async function summary(app: App, id: string) {
   let map = summaries.get(app);
   if (!map) summaries.set(app, map = new Map());
   let s = map.get(id);
-  if (!s) map.set(id, s = { observedFrom: new Date().toISOString(), scope: await telemetryRunScope(app, id), tools: new Set(), failedTools: 0, usage: { samples: 0 }, queueAt: new Map(), queueMs: 0 });
+  const scope = s ? s.scope : await telemetryRunScope(app, id);
+  // The first of several events that came together made it.
+  s ??= map.get(id);
+  if (!s) map.set(id, s = { observedFrom: new Date().toISOString(), scope, tools: new Set(), failedTools: 0, usage: { samples: 0 }, queueAt: new Map(), queueMs: 0 });
   return s;
 }
 const runRow = (app: App, id: string) => one<RunRow>(app.db,

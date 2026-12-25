@@ -207,12 +207,12 @@ it("CLI 由已打开同一数据目录的本机服务应用，正在运行的定
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(new Date("2026-05-01T10:00:00Z"));
     await restartScheduler(app);
-    vi.advanceTimersByTime(1000);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(fired).toEqual(["activity"]);
     const plan = await previewPresetApplication(app, "owner", "on-call");
     await applyCliPreset(app, "owner", "on-call", plan.revision);
     expect(applied).toHaveBeenCalledOnce();
-    vi.advanceTimersByTime(1000);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(fired).toEqual(["activity", "heartbeat"]);
   } finally { app.db.close(); vi.useRealTimers(); await server.close(); }
 });

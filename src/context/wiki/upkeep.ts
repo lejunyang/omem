@@ -15,7 +15,7 @@ import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { spaceJobUser } from "../../kernel/identity/space-jobs.ts";
-import { all, iterate, one, run, dbTurn } from "../../core/db.ts";
+import { all, iterate, one, run, dbTurn, dbLater } from "../../core/db.ts";
 import { createRun } from "../../kernel/agent/run/runs.ts";
 import { json } from "../../core/util.ts";
 import { getSpace, listSpaces } from "../../core/spaces.ts";
@@ -264,7 +264,7 @@ export function startWikiUpkeep(app: App, opts: { debounceMs?: number; everyMs?:
     if (e.type !== "changed" || e.entity !== "source" || armed) return;
     armed = setTimeout(() => {
       armed = undefined;
-      dbTurn(() => tick());
+      dbLater(() => tick());
     }, debounce);
     armed.unref();
   };

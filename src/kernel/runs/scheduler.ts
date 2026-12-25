@@ -3,7 +3,7 @@ import { modules, onModuleSync } from "../modules/sync.ts";
 import { recordIncident } from "../base/diagnostics/incidents.ts";
 import { Cron } from "croner";
 import type { App } from "../../core/app.ts";
-import { all, one, run, oneAtATime, dbBegun, dbTurn } from "../../core/db.ts";
+import { all, one, run, oneAtATime, dbTurn, dbStart } from "../../core/db.ts";
 import { json, newId, now } from "../../core/util.ts";
 import { mark } from "../base/diagnostics/loop-monitor.ts";
 import { withTrigger } from "./run-trigger.ts";
@@ -163,9 +163,11 @@ let zoneChangedAt = 0;
 export async function restartScheduler(app: App) {
   if (zoneNow && zoneNow !== app.config.timezone) zoneChangedAt = Date.now();
   zoneNow = app.config.timezone;
+  const listed = await listSchedules(app);
+  // Stopped and set up again in one go: two restarts at once would leave the timers of one of them running.
   if (scheduler) stopScheduler(scheduler.app);
   const jobs: Cron[] = [];
-  for (const s of await listSchedules(app)) {
+  for (const s of listed) {
     if (!s.enabled) continue;
     const runner = runners.get(s.kind);
     if (!runner) continue;
@@ -230,7 +232,7 @@ export async function triggerSchedule(app: App, id: string) {
   const s = (await listSchedules(app)).find((x) => x.id === id);
   if (!s) return false;
   const runner = runners.get(s.kind);
-  if (runner) { void dbTurn(() => hand(app, s, runner)); await dbBegun(); }
+  if (runner) { await dbStart(() => hand(app, s, runner)); }
   await run(app.db, "update schedules set last_run_at = ? where id = ?", now(), s.id);
   return true;
 }

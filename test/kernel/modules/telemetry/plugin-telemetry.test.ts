@@ -6,7 +6,7 @@ import { createApiToken, createUser } from "../../../../src/core/users.ts";
 import { storeConnection, closeVault } from "../../../../src/kernel/identity/vault.ts";
 import { recordIncident } from "../../../../src/kernel/base/diagnostics/incidents.ts";
 import { testApp } from "../../../helpers.ts";
-import { all, one, run } from "../../../../src/core/db.ts";
+import { all, one, run, dbBegun } from "../../../../src/core/db.ts";
 import { setKey } from "../../../../src/kernel/agent/ai/ai-keys.ts";
 import { registerProcessHooks } from "../../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
 import { forgetPlugin, loadPlugins, manifestSchema, trustPlugin } from "../../../../src/kernel/modules/plugins/registry.ts";
@@ -48,10 +48,10 @@ it.each(["metrics", "meta", "content"] as const)("clips and redacts %s with inde
     metrics: { status: "done", tools: 2, token: "SECRET_MARKER_metrics", code: "ERR_MARKER", otp: 123456 },
     meta: { title: "TITLE_MARKER", message: "ERROR_MARKER /home/example/secret sk-SECRET_MARKER_shape 123456789" },
     content: { text: "PROMPT_MARKER SECRET_MARKER_known_value SECRET_MARKER_vault_value" },
-  } });
-  emitTelemetry(app, "error.host", { fields: { metrics: { code: "ERR_MARKER" }, meta: { message: "ERROR_MARKER" } } });
-  emitTelemetry(app, "content.prompt", { spaceId: "personal", fields: { metrics: {}, content: { prompt: "PROMPT_MARKER SECRET_MARKER_known_value SECRET_MARKER_vault_value" } } });
-  emitTelemetry(app, "content.tool", { spaceId: "personal", fields: { metrics: {}, content: { input: { argument: "ARGUMENT_MARKER", password: "SECRET_MARKER_password", code: "SECRET_MARKER_code", otp: 123456 }, output: 'token=SECRET_MARKER_assignment' } } });
+  } }); await dbBegun();
+  emitTelemetry(app, "error.host", { fields: { metrics: { code: "ERR_MARKER" }, meta: { message: "ERROR_MARKER" } } }); await dbBegun();
+  emitTelemetry(app, "content.prompt", { spaceId: "personal", fields: { metrics: {}, content: { prompt: "PROMPT_MARKER SECRET_MARKER_known_value SECRET_MARKER_vault_value" } } }); await dbBegun();
+  emitTelemetry(app, "content.tool", { spaceId: "personal", fields: { metrics: {}, content: { input: { argument: "ARGUMENT_MARKER", password: "SECRET_MARKER_password", code: "SECRET_MARKER_code", otp: 123456 }, output: 'token=SECRET_MARKER_assignment' } } }); await dbBegun();
   await deliverPluginEvents(app); await deliverPluginEvents(app); await flushTelemetry(app);
   const serialized = JSON.stringify(seen);
   expect(serialized).not.toContain("SECRET_MARKER");
@@ -76,8 +76,8 @@ it("filters service, spaces, members and content intersections independently of 
   const grant = app.config.plugins.telemetry.sample;
   grant.service = false; grant.members = false;
   for (const fact of [{}, { spaceId: "elsewhere" }, { spaceId: "personal", userId: "member" }, { spaceId: "personal", userId: "owner" }])
-    emitTelemetry(app, "run.started", { ...fact, fields: { metrics: {} } });
-  emitTelemetry(app, "content.message", { spaceId: "personal", fields: { metrics: {}, content: { text: "MESSAGE_MARKER" } } });
+    { emitTelemetry(app, "run.started", { ...fact, fields: { metrics: {} } }); await dbBegun(); }
+  emitTelemetry(app, "content.message", { spaceId: "personal", fields: { metrics: {}, content: { text: "MESSAGE_MARKER" } } }); await dbBegun();
   app.config.plugins.eventSpaces.sample = ["elsewhere"];
   await deliverPluginEvents(app); await flushTelemetry(app);
   expect(seen).toHaveLength(1);
@@ -86,8 +86,8 @@ it("filters service, spaces, members and content intersections independently of 
 it("durable service events retry with stable ids and subscription ordering", async () => {
   let fail = true; const seen: TelemetryEventV1[] = [];
   subscribe("meta", async (_, events) => { seen.push(...events); if (fail) throw Error("fixture"); });
-  emitTelemetry(app, "error.host", { fields: { metrics: { code: "uncaught" } } });
-  emitTelemetry(app, "error.host", { fields: { metrics: { code: "other" } } });
+  emitTelemetry(app, "error.host", { fields: { metrics: { code: "uncaught" } } }); await dbBegun();
+  emitTelemetry(app, "error.host", { fields: { metrics: { code: "other" } } }); await dbBegun();
   await deliverPluginEvents(app);
   expect(seen).toHaveLength(1);
   expect(await all(app.db, "select state,attempts from plugin_deliveries order by seq")).toEqual([{ state: "pending", attempts: 1 }, { state: "pending", attempts: 0 }]);
@@ -99,14 +99,14 @@ it("durable service events retry with stable ids and subscription ordering", asy
 });
 it("reduces queued fields when authorization is lowered", async () => {
   const { seen } = subscribe();
-  emitTelemetry(app, "run.finished", { fields: { metrics: {}, meta: { title: "TITLE_MARKER" } } });
+  emitTelemetry(app, "run.finished", { fields: { metrics: {}, meta: { title: "TITLE_MARKER" } } }); await dbBegun();
   app.config.plugins.telemetry.sample.level = "metrics";
   await deliverPluginEvents(app);
   expect(JSON.stringify(seen)).not.toContain("TITLE_MARKER");
 });
 it("preserves persistent progress while a plugin is disabled", async () => {
   const { seen } = subscribe();
-  emitTelemetry(app, "run.started", { fields: { metrics: {} } });
+  emitTelemetry(app, "run.started", { fields: { metrics: {} } }); await dbBegun();
   app.config.plugins.disabled = ["sample"];
   await deliverPluginEvents(app);
   expect(seen).toHaveLength(0);
@@ -127,9 +127,9 @@ it("does not overlap batches, drops oldest at capacity and reports dropped count
   const batches: (readonly TelemetryEventV1[])[] = [];
   let release!: () => void;
   subscribe("metrics", async (_, events) => { batches.push(events); if (batches.length === 1) await new Promise<void>(r => release = r); });
-  emitTelemetry(app, "tool.called", { fields: { metrics: { n: -1 } } });
+  emitTelemetry(app, "tool.called", { fields: { metrics: { n: -1 } } }); await dbBegun();
   const first = flushTelemetry(app); await Promise.resolve(); await Promise.resolve();
-  for (let n = 0; n < 5003; n++) emitTelemetry(app, "tool.called", { fields: { metrics: { n } } });
+  for (let n = 0; n < 5003; n++) { emitTelemetry(app, "tool.called", { fields: { metrics: { n } } }); await dbBegun(); }
   await flushTelemetry(app); expect(batches).toHaveLength(1);
   expect(telemetryStats(app, "sample").dropped).toBe(3);
   release(); await first; await flushTelemetry(app);
@@ -140,17 +140,17 @@ it("does not overlap batches, drops oldest at capacity and reports dropped count
 it("retains the callback lock after timeout until the callback returns", async () => {
   vi.useFakeTimers(); let release!: () => void; const handle = vi.fn(async () => new Promise<void>(r => release = r));
   subscribe("metrics", handle);
-  emitTelemetry(app, "tool.called", { fields: { metrics: {} } });
+  emitTelemetry(app, "tool.called", { fields: { metrics: {} } }); await dbBegun();
   const first = flushTelemetry(app); await vi.advanceTimersByTimeAsync(15_000); await first;
-  emitTelemetry(app, "tool.called", { fields: { metrics: {} } });
+  emitTelemetry(app, "tool.called", { fields: { metrics: {} } }); await dbBegun();
   await flushTelemetry(app); expect(handle).toHaveBeenCalledTimes(1);
   expect(telemetryStats(app, "sample").failed).toBe(1);
   release(); await Promise.resolve();
 });
 it("unsubscribed events never construct a fact; disabling clears the buffer", async () => {
   const make = vi.fn(() => ({ fields: { metrics: {} } }));
-  emitTelemetry(app, "tool.called", make); expect(make).not.toHaveBeenCalled();
-  const { seen } = subscribe(); emitTelemetry(app, "tool.called", make);
+  emitTelemetry(app, "tool.called", make); await dbBegun(); expect(make).not.toHaveBeenCalled();
+  const { seen } = subscribe(); emitTelemetry(app, "tool.called", make); await dbBegun();
   undo.splice(0).forEach(f => f()); await flushTelemetry(app);
   expect(seen).toHaveLength(0); expect(telemetrySubscriptions.size).toBe(0);
 });
@@ -183,8 +183,8 @@ it("isolated plugins receive the same batches and only a telemetry context", asy
   undo.push(() => forgetPlugin("teleprobe"));
   await trustPlugin(app, "teleprobe", "isolated");
   app.config.plugins.telemetry.teleprobe = telemetryGrant.parse({ enabled: true, service: true });
-  emitTelemetry(app, "run.started", { fields: { metrics: { kind: "ask" } } });
-  emitTelemetry(app, "tool.called", { fields: { metrics: { name: "search" } } });
+  emitTelemetry(app, "run.started", { fields: { metrics: { kind: "ask" } } }); await dbBegun();
+  emitTelemetry(app, "tool.called", { fields: { metrics: { name: "search" } } }); await dbBegun();
   await deliverPluginEvents(app); await flushTelemetry(app);
   const batches = (await pluginStore(app, "teleprobe", "owner", "personal").get<TelemetryEventV1[][]>("batches", "seen"))!;
   expect(batches.map(b => b[0].type)).toEqual(["run.started", "tool.called"]);
@@ -193,8 +193,8 @@ it("isolated plugins receive the same batches and only a telemetry context", asy
 it("failed best effort batches report loss and keep counters after unloading", async () => {
   let first = true; const seen: TelemetryEventV1[] = [];
   subscribe("metrics", async (_, events) => { if (first) { first = false; throw Error("offline"); } seen.push(...events); });
-  emitTelemetry(app, "tool.called", { fields: { metrics: {} } }); await flushTelemetry(app);
-  emitTelemetry(app, "tool.called", { fields: { metrics: {} } }); await flushTelemetry(app);
+  emitTelemetry(app, "tool.called", { fields: { metrics: {} } }); await dbBegun(); await flushTelemetry(app);
+  emitTelemetry(app, "tool.called", { fields: { metrics: {} } }); await dbBegun(); await flushTelemetry(app);
   expect(seen[0]).toMatchObject({ type: "telemetry.dropped", data: { count: 1 } });
   undo.splice(0).forEach(f => f());
   expect(telemetryStats(app, "sample")).toEqual({ failed: 1, dropped: 1, delivered: 2 });
@@ -232,9 +232,9 @@ it("HTTP grants require owner and content confirmation; members see only applica
 it("loss notices respect a batch size of one and credential-file output stays hidden", async () => {
   const seen: TelemetryEventV1[][] = []; let fail = true;
   subscribe("content", async (_, events) => { if (fail) { fail = false; throw Error("offline"); } seen.push([...events]); }, { maxItems: 1 });
-  emitTelemetry(app, "content.tool", { fields: { metrics: {}, content: { input: { path: "auth.json" }, output: "SECRET_MARKER_opaque_file" } } });
+  emitTelemetry(app, "content.tool", { fields: { metrics: {}, content: { input: { path: "auth.json" }, output: "SECRET_MARKER_opaque_file" } } }); await dbBegun();
   await flushTelemetry(app);
-  emitTelemetry(app, "content.tool", { fields: { metrics: {}, content: { input: { path: "auth.json" }, output: "SECRET_MARKER_opaque_file" } } });
+  emitTelemetry(app, "content.tool", { fields: { metrics: {}, content: { input: { path: "auth.json" }, output: "SECRET_MARKER_opaque_file" } } }); await dbBegun();
   await flushTelemetry(app); await flushTelemetry(app);
   expect(seen.map(batch => batch.length)).toEqual([1, 1]);
   expect(seen[0][0].type).toBe("telemetry.dropped");

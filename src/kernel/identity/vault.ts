@@ -1,4 +1,5 @@
-import { openSqliteFile, sqliteExec, one, all, run } from "../../core/db.ts";
+import { openSqliteFile, one, all, run } from "../../core/db.ts";
+import { exec } from "../db/sync.ts";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -47,7 +48,7 @@ function keyOf(home: string) {
   return key;
 }
 
-async function db(app: App) {
+function db(app: App) {
   let d = handles.get(app.home);
   if (d) return d;
   mkdirSync(join(app.home, "secrets"), { recursive: true, mode: 0o700 });
@@ -56,7 +57,7 @@ async function db(app: App) {
   try {
     chmodSync(file, 0o600);
   } catch {}
-  await sqliteExec(d, `pragma journal_mode = wal; pragma busy_timeout = 5000;
+  exec(d, `pragma journal_mode = wal; pragma busy_timeout = 5000;
     create table if not exists connections (
       id text primary key,
       user_id text not null,
@@ -113,26 +114,26 @@ const toConnection = (r: Row): Connection => ({
 });
 
 export async function findConnection(app: App, userId: string, provider: string): Promise<Connection | null> {
-  const r = await one(await db(app), "select * from connections where user_id = ? and provider = ?", userId, provider) as Row | undefined;
+  const r = await one(db(app), "select * from connections where user_id = ? and provider = ?", userId, provider) as Row | undefined;
   return r ? toConnection(r) : null;
 }
 export async function getConnection(app: App, id: string): Promise<Connection | null> {
-  const r = await one(await db(app), "select * from connections where id = ?", id) as Row | undefined;
+  const r = await one(db(app), "select * from connections where id = ?", id) as Row | undefined;
   return r ? toConnection(r) : null;
 }
 export async function listConnections(app: App, userId?: string): Promise<Connection[]> {
-  const rows = (userId ? await all(await db(app), "select * from connections where user_id = ? order by created_at", userId) : await all(await db(app), "select * from connections order by created_at")) as Row[];
+  const rows = (userId ? await all(db(app), "select * from connections where user_id = ? order by created_at", userId) : await all(db(app), "select * from connections order by created_at")) as Row[];
   return rows.map(toConnection);
 }
 export async function connectionSecrets(app: App, id: string): Promise<Secrets | null> {
-  const r = await one(await db(app), "select secret from connections where id = ?", id) as { secret: string } | undefined;
+  const r = await one(db(app), "select secret from connections where id = ?", id) as { secret: string } | undefined;
   return r ? open(app, r.secret) : null;
 }
 
 /** Secret values for outbound telemetry redaction, read together without per-connection queries. */
 export async function telemetrySecrets(app: App): Promise<Secrets[]> {
   if (!existsSync(join(app.home, "secrets", "vault.db"))) return [];
-  const rows = await all(await db(app), "select secret from connections limit 20001") as { secret: string }[];
+  const rows = await all(db(app), "select secret from connections limit 20001") as { secret: string }[];
   if (rows.length > 20000) throw new Error("连接密钥超过上报遮盖上限");
   return rows.map(row => open(app, row.secret));
 }
@@ -150,7 +151,7 @@ export async function storeConnection(
   const scopes = [...new Set([...(old && old.accountId === input.accountId ? old.scopes : []), ...input.scopes])].sort();
   const t = now();
   const refreshExpires = input.refreshToken ? at(input.refreshExpiresIn) : keepRefresh ? old!.refreshExpiresAt : null;
-  await run(await db(app), `insert into connections(id,user_id,provider,account_id,account_name,scopes,status,expires_at,refresh_expires_at,last_error,secret,created_at,updated_at) values(?,?,?,?,?,?,'active',?,?,null,?,?,?)
+  await run(db(app), `insert into connections(id,user_id,provider,account_id,account_name,scopes,status,expires_at,refresh_expires_at,last_error,secret,created_at,updated_at) values(?,?,?,?,?,?,'active',?,?,null,?,?,?)
        on conflict(user_id, provider) do update set account_id = excluded.account_id, account_name = excluded.account_name, scopes = excluded.scopes, status = 'active',
          expires_at = excluded.expires_at, refresh_expires_at = excluded.refresh_expires_at, last_error = null, secret = excluded.secret, updated_at = excluded.updated_at`, old?.id ?? newId("cn"), input.userId, input.provider, input.accountId, input.accountName, JSON.stringify(scopes), at(input.expiresIn), refreshExpires, secret, old?.createdAt ?? t, t);
   markSecretsChanged(app.home);
@@ -162,20 +163,20 @@ export async function replaceTokens(app: App, id: string, t: { accessToken: stri
   const old = await connectionSecrets(app, id);
   const refresh = t.refreshToken ?? old?.refreshToken ?? null;
   const c = await getConnection(app, id);
-  await run(await db(app), "update connections set secret = ?, expires_at = ?, refresh_expires_at = coalesce(?, refresh_expires_at), scopes = coalesce(?, scopes), status = 'active', last_error = null, updated_at = ? where id = ?", seal(app, { accessToken: t.accessToken, refreshToken: refresh }), at(t.expiresIn), t.refreshToken ? at(t.refreshExpiresIn) : null, t.scope ? JSON.stringify([...new Set([...(c?.scopes ?? []), ...t.scope.split(/\s+/).filter(Boolean)])].sort()) : null, now(), id);
+  await run(db(app), "update connections set secret = ?, expires_at = ?, refresh_expires_at = coalesce(?, refresh_expires_at), scopes = coalesce(?, scopes), status = 'active', last_error = null, updated_at = ? where id = ?", seal(app, { accessToken: t.accessToken, refreshToken: refresh }), at(t.expiresIn), t.refreshToken ? at(t.refreshExpiresIn) : null, t.scope ? JSON.stringify([...new Set([...(c?.scopes ?? []), ...t.scope.split(/\s+/).filter(Boolean)])].sort()) : null, now(), id);
   markSecretsChanged(app.home);
 }
 
 /** The access token was turned down before its time: the next use refreshes it (connections.ts). */
 export async function expireAccessToken(app: App, id: string) {
-  await run(await db(app), "update connections set expires_at = ?, updated_at = ? where id = ?", now(), now(), id);
+  await run(db(app), "update connections set expires_at = ?, updated_at = ? where id = ?", now(), now(), id);
 }
 
 export async function markConnection(app: App, id: string, status: ConnectionStatus, error: string | null) {
-  await run(await db(app), "update connections set status = ?, last_error = ?, updated_at = ? where id = ?", status, error?.slice(0, 500) ?? null, now(), id);
+  await run(db(app), "update connections set status = ?, last_error = ?, updated_at = ? where id = ?", status, error?.slice(0, 500) ?? null, now(), id);
 }
 export async function deleteConnection(app: App, id: string) {
-  const deleted = Number((await run(await db(app), "delete from connections where id = ?", id)).changes) > 0;
+  const deleted = Number((await run(db(app), "delete from connections where id = ?", id)).changes) > 0;
   if (deleted) markSecretsChanged(app.home);
   return deleted;
 }

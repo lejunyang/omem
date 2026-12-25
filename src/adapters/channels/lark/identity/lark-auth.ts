@@ -227,7 +227,8 @@ let relogin: { done: Promise<void>; until: number } | null = null;
  */
 export function watchOwnerLogin(app: App) {
   const hhmm = (ms: number) => { const p = zonedParts(ms, app.config.timezone); return `${p.hour}:${String(p.minute).padStart(2, "0")}`; };
-  onOwnerLoginMissing(async () => {
+  // One at a time: two calls that fail together ask for one link.
+  onOwnerLoginMissing(() => dbTurn(async () => {
     if (relogin) return `已把授权链接发给本人（${hhmm(relogin.until)} 前有效），等本人确认；不要自己跑 lark-cli auth login`;
     // A link lasts ten minutes and a notification waits out the quiet hours: ask once they are over
     // (the failures keep coming every minute), not with a link that has expired by morning.
@@ -244,7 +245,7 @@ export function watchOwnerLogin(app: App) {
       .catch((e) => console.warn(`[omem] 发起 lark-cli 重新登录失败：${(e as Error).message}`))
       .finally(() => { if (relogin === current) relogin = null; });
     return "已把重新登录的授权链接发给本人（10 分钟内有效），本人确认后再试；不要自己跑 lark-cli auth login";
-  });
+  }));
 }
 
 async function askOwnerLogin(app: App, expires: (until: number) => void) {

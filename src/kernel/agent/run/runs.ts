@@ -10,7 +10,7 @@ import { SandboxStartError } from "../sandbox/sandbox.ts";
 import { recordRunStart } from "./run-scope.ts";
 import type { App } from "../../../core/app.ts";
 import { enqueuePluginEvent } from "../../modules/plugins/hooks/event-store.ts";
-import { all, one, run, tx, withinTx, dbBegun, dbTurn, oneAtATime, dbLater } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx, dbTurn, oneAtATime, dbLater, dbStart } from "../../../core/db.ts";
 import { HttpError, json, newId, now, localStamp } from "../../../core/util.ts";
 import { scopeFor, userName } from "../../../core/users.ts";
 import { releaseAssignment, runUser } from "../../identity/run-subjects.ts";
@@ -479,6 +479,8 @@ async function watchStalls(app: App) {
   for (const [id, last] of heartbeats) {
     if (last > cutoff) continue;
     const row = await one<{ kind: string; status: string }>(app.db, "select kind, status from runs where id = ?", id);
+    // It moved on while it was looked up.
+    if (heartbeats.get(id) !== last) continue;
     if (!row || row.status !== "running") { heartbeats.delete(id); continue; }
     if (!INTERACTIVE.has(row.kind)) continue; // long background jobs are allowed
     controllers.get(id)?.abort();
@@ -655,7 +657,7 @@ function settleWikiWrite(app: App, r: Run) {
 class RunFailure extends Error {}
 
 export async function cancelRun(app: App, id: string) {
-  void dbTurn(() => stopRun(app, id)); await dbBegun();
+  await dbStart(() => stopRun(app, id));
   return getRun(app, id);
 }
 

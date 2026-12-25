@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { OWNER, userName } from "../../core/users.ts";
@@ -40,20 +41,20 @@ export function larkBy(id: string | null | undefined, name: string, bot = false)
   return { key: id ? `${bot ? "bot" : "lark"}:${id}` : `name:${name}`, name: name || (bot ? "机器人" : "有人") };
 }
 
-// A trigger for runs created during a synchronous step (a schedule's runner): the next createRun without one takes it.
-let ambient: RunTrigger | null = null;
+// A trigger for the runs a step creates (a schedule's runner): a createRun without one takes it, until the step is over.
+const ambient = new AsyncLocalStorage<{ trigger: RunTrigger | null }>();
 export async function withTrigger<T>(trigger: RunTrigger, fn: () => T | Promise<T>): Promise<T> {
-  const prev = ambient;
-  ambient = trigger;
+  const step: { trigger: RunTrigger | null } = { trigger };
   try {
-    return await fn();
+    return await ambient.run(step, fn);
   } finally {
-    ambient = prev;
+    // What it left running goes on without it.
+    step.trigger = null;
   }
 }
 
-/** Whether this synchronous step is a schedule's own firing (not “run now” on the settings page). */
-export const firedBySchedule = () => ambient?.via === "schedule";
+/** Whether this step is a schedule's own firing (not “run now” on the settings page). */
+export const firedBySchedule = () => ambient.getStore()?.trigger?.via === "schedule";
 
 type NewRun = { kind: string; input?: Record<string, unknown>; parentId?: string | null; userId: string; trigger?: RunTrigger | null };
 
@@ -76,7 +77,8 @@ export async function triggerFor(app: App, r: NewRun): Promise<RunTrigger | null
       ...(e?.chat?.name ? { where: e.chat.name } : {}),
     };
   }
-  if (ambient) return ambient;
+  const step = ambient.getStore()?.trigger;
+  if (step) return step;
   // Started by another run (a delegation, a follow-up): whoever was behind that one.
   if (r.parentId) {
     const p = (await one<{ trigger: string | null }>(app.db, "select trigger from runs where id = ?", r.parentId))?.trigger;

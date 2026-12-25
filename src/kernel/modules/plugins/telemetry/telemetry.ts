@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../../core/db.ts";
+import { dbLater } from "../../../../core/db.ts";
 import { telemetryDestinations } from "./telemetry-destinations.ts";
 import { nodeId } from "../../../peers/peers.ts";
 import type { App } from "../../../../core/app.ts";
@@ -105,7 +105,7 @@ export function telemetryPacketEvent(app: App, entry: TelemetryEntry, packet: Te
 
 /** A lazy fact lets the hot path return after a single in-memory set lookup. Nobody waits for the rest of it. */
 export function emitTelemetry(app: App, type: TelemetryType, make: TelemetryFact | (() => TelemetryFact | Promise<TelemetryFact>)) {
-  if (subscribed.has(type)) void dbTurn(() => report(app, type, make));
+  if (subscribed.has(type)) dbLater(() => report(app, type, make));
 }
 async function report(app: App, type: TelemetryType, make: TelemetryFact | (() => TelemetryFact | Promise<TelemetryFact>)) {
   try {

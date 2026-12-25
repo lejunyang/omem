@@ -41,7 +41,7 @@ import { v330 } from "../kernel/db/migrations/0322-0346/0330.ts";
 
 export { dbBackend, noteWalUse, openSqliteFile, requireSqlite, sqlDriverDb, sqliteFunction, SqliteOnlyError, sqliteFilePath, walFileBytes, walFrameBytes } from "../kernel/db/sync.ts";
 export type { Db, DbBackend, SqlChanges, SqlColumn, SqlParams, SqlRow, WalSeen } from "../kernel/db/sync.ts";
-export { apart, dbLater, dbBegun, dbTurn, dbTurnAtFirstQuery, oneAtATime } from "../kernel/db/turn.ts";
+export { apart, dbBegun, dbLater, dbStart, dbTurn, dbTurnAtFirstQuery, oneAtATime } from "../kernel/db/turn.ts";
 
 export const BASELINE_VERSION = 296;
 /** Append core migrations in order. The first entry upgrades the baseline to version 297. */

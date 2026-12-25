@@ -148,7 +148,7 @@ type Leaf = Part & { sourceId: string };
  */
 export type Placement = { parts: Part[]; leaf: Leaf; wiki?: "own" | "plain"; origin?: [string, string] };
 export type Chat = { type: string; title: string; latest: string };
-export type Ctx = { wiki: () => WikiData | Promise<WikiData>; chats: Map<string, Chat>; from: (token: string) => CatalogRow | undefined };
+export type Ctx = { wiki: () => WikiData; chats: Map<string, Chat>; from: (token: string) => CatalogRow | undefined };
 
 /** The knowledge-base page a source is a copy of (branch `wiki`). */
 export const wikiToken = (r: CatalogRow) => {
@@ -228,7 +228,7 @@ function wikiChain(w: WikiData, token: string, wsid: string): Part[] {
   ];
 }
 
-export async function placeRow(r: CatalogRow, ctx: Ctx): Promise<Placement> {
+export function placeRow(r: CatalogRow, ctx: Ctx): Placement {
   const leaf: Leaf = { key: `src:${r.id}`, title: r.title, kind: "source", sourceId: r.id };
   const month = MONTH(r.date) || MONTH(r.captured_at);
   const branch = branchOf(r);
@@ -245,7 +245,7 @@ export async function placeRow(r: CatalogRow, ctx: Ctx): Promise<Placement> {
     const docUrl = DOC_URL.exec(r.url ?? r.uri)!;
     const token = r.wiki_node || (docUrl[1] === "wiki" ? docUrl[2] : "");
     if (token) {
-      const w = await ctx.wiki();
+      const w = ctx.wiki();
       const wsid = wikiSpaceOf(w, r, token);
       const own: Leaf = { key: `wn:${token}`, title: r.title, kind: "wiki-node", sourceId: r.id };
       if (wsid) return { parts: wikiChain(w, token, wsid), leaf: own, wiki: "own", origin: [wsid, (r.url ?? r.uri).replace(/^(https?:\/\/[^/]+).*$/, "$1")] };

@@ -166,7 +166,10 @@ export type Hold = { since: string; label: string; error: string; waits: boolean
 const HOLDS = "material_holds";
 const holds = new WeakMap<App, Map<string, Hold>>();
 export async function holdsNow(app: App): Promise<Map<string, Hold>> {
-  return holds.get(app) ?? holds.set(app, new Map(Object.entries(json<Record<string, Hold>>((await one<{ value: string }>(app.db, "select value from kv where key = ?", HOLDS))?.value, {})))).get(app)!;
+  if (holds.has(app)) return holds.get(app)!;
+  const read = new Map(Object.entries(json<Record<string, Hold>>((await one<{ value: string }>(app.db, "select value from kv where key = ?", HOLDS))?.value, {})));
+  if (!holds.has(app)) holds.set(app, read);
+  return holds.get(app)!;
 }
 export async function saveHolds(app: App) {
   const now = await holdsNow(app);

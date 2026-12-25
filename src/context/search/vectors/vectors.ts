@@ -48,7 +48,7 @@ export interface VectorIndex {
    * nothing else of that space does. `skip`: chunks left out before they take a place (a closed subclass,
    * search/context-off.ts), asked only of rows that would enter the top.
    */
-  search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: (chunkId: number) => boolean | Promise<boolean>): { chunkId: number; score: number }[] | Promise<{ chunkId: number; score: number }[]>;
+  search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: (chunkId: number) => boolean): { chunkId: number; score: number }[] | Promise<{ chunkId: number; score: number }[]>;
   clear(): void;
   evict(spaceIds: string[]): void;
   stats(): { spaces: number; vectors: number; bytes: number };
@@ -201,9 +201,9 @@ export class MemoryIndex implements VectorIndex {
       this.spaces.delete(sp);
       return;
     }
-    let target = m;
-    if (target) removeIds(target, ids);
-    target = await readInto(db, sp, ids, target);
+    const target = await readInto(db, sp, ids, m);
+    // Cleared or given another library while it was read.
+    if (this.db !== db) return;
     if (target !== m) this.spaces.set(sp, target);
     this.counters.patched += ids.size;
     if (!target) return;
@@ -214,12 +214,11 @@ export class MemoryIndex implements VectorIndex {
 
   /** Mask the graph's rows of these ids and keep their current form beside it. */
   private async patchGraph(db: Db, sp: string, e: GraphSpace, ids: Set<number>) {
+    e.delta = await readInto(db, sp, ids, e.delta);
     for (const id of ids) {
       const row = e.graph.rowOf(id);
       if (row >= 0) e.masked.add(row);
     }
-    if (e.delta) removeIds(e.delta, ids);
-    e.delta = await readInto(db, sp, ids, e.delta);
     this.counters.patched += ids.size;
     if (e.masked.size + (e.delta ? count(e.delta) : 0) > GRAPH_REBUILD(e.graph.n)) this.wantGraph(sp);
   }
@@ -522,16 +521,17 @@ function searchGraph(e: GraphSpace, q: Float32Array, limit: number, top: Top, sk
   }
 }
 
-/** Read these ids' current vectors in a space into `m` (made when there is none yet). */
+/** Put these ids' current vectors in a space in the place of the ones in `m` (made when there is none yet); at once, so a search meanwhile sees either. */
 async function readInto(db: Db, sp: string, ids: Set<number>, m: SpaceMatrix | null) {
-  const list = [...ids];
+  const list = [...ids], found: { id: number; embedding: Uint8Array }[] = [];
   for (let i = 0; i < list.length; i += 500) {
     const part = list.slice(i, i + 500);
-    const rows = await all<{ id: number; embedding: Uint8Array }>(db, `select id, embedding from chunks where space_id = ? and embedding is not null and id in (${part.map(() => "?").join(",")})`, sp, ...part);
-    for (const r of rows) {
-      m ??= alloc(dimsOf(r.embedding), rows.length);
-      push(m, r.id, r.embedding);
-    }
+    found.push(...await all<{ id: number; embedding: Uint8Array }>(db, `select id, embedding from chunks where space_id = ? and embedding is not null and id in (${part.map(() => "?").join(",")})`, sp, ...part));
+  }
+  if (m) removeIds(m, ids);
+  for (const r of found) {
+    m ??= alloc(dimsOf(r.embedding), found.length);
+    push(m, r.id, r.embedding);
   }
   return m;
 }

@@ -11,7 +11,12 @@ import { json } from "../../../../core/util.ts";
 export type Covered = { text?: string; bare?: true };
 /** Whether any line was ever covered: asked for every message read, so read once and set with the first one written. */
 const any = new WeakMap<App, boolean>(), COVERED = "lark_covered_lines";
-const anyCovered = async (app: App) => any.get(app) ?? (any.set(app, !!await one(app.db, "select 1 from kv where key = ?", COVERED)), any.get(app)!);
+const anyCovered = async (app: App) => {
+  if (any.has(app)) return any.get(app)!;
+  const covered = !!await one(app.db, "select 1 from kv where key = ?", COVERED);
+  if (!any.has(app)) any.set(app, covered);
+  return any.get(app)!;
+};
 /** For writing one. */
 export async function coveredAs(app: App, text?: string): Promise<string> {
   if (!await anyCovered(app)) await setKv(app.db, COVERED, "1");
