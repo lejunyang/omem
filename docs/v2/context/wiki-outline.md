@@ -93,7 +93,7 @@ order: 1
 | 提纲被拒绝或撤回 | 照常写 |
 | 关了自动整理（`autoOrganize: false`） | 照常写，不起提纲 |
 
-等着的提名不会因为没人问而过期。数据页“留下了什么”的待写明细里写着它在等什么。判断都在 `outline/state.ts` 的 `pagesWait`。
+数据页“留下了什么”的待写明细里写着它在等什么。判断都在 `outline/state.ts` 的 `pagesWait`。
 
 接口（写操作都要能写这个空间的 Wiki，读要能看）：
 

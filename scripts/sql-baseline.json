@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 816,
+      "count": 817,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -188,7 +188,7 @@
         "src/context/memory/quality.ts": 1,
         "src/context/memory/recall-stats.ts": 6,
         "src/context/memory/store.ts": 3,
-        "src/context/metrics/definitions.ts": 2,
+        "src/context/metrics/definitions.ts": 3,
         "src/context/metrics/metrics.ts": 4,
         "src/context/metrics/module/routes.ts": 2,
         "src/context/metrics/omem-usage.ts": 1,
@@ -771,7 +771,7 @@
       }
     },
     "json_each": {
-      "count": 311,
+      "count": 314,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -786,6 +786,7 @@
         "src/app/tools/items.ts": 2,
         "src/context/items/changes/changes.ts": 1,
         "src/context/items/changes/expiry.ts": 4,
+        "src/context/items/changes/update-proposals.ts": 1,
         "src/context/items/members/assigned-sweep.ts": 3,
         "src/context/items/members/member-work.ts": 5,
         "src/context/items/members/places.ts": 2,
@@ -804,7 +805,7 @@
         "src/context/items/work/work-http.ts": 1,
         "src/context/memory/folders.ts": 1,
         "src/context/memory/store.ts": 2,
-        "src/context/metrics/definitions.ts": 3,
+        "src/context/metrics/definitions.ts": 4,
         "src/context/metrics/metrics.ts": 1,
         "src/context/metrics/module/routes.ts": 3,
         "src/context/search/asks/ask-vectors.ts": 4,
@@ -837,7 +838,7 @@
         "src/context/wiki/checks.ts": 1,
         "src/context/wiki/coverage.ts": 2,
         "src/context/wiki/distill.ts": 7,
-        "src/context/wiki/distill/nominations.ts": 6,
+        "src/context/wiki/distill/nominations.ts": 7,
         "src/context/wiki/distill/tasks.ts": 1,
         "src/context/wiki/generate.ts": 1,
         "src/context/wiki/miss-leads.ts": 6,
