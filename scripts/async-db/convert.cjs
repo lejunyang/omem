@@ -26,7 +26,7 @@ const thrown = n => { if (!ts.isCallExpression(n) || !ts.isPropertyAccessExpress
 const starts = require("./starts.cjs")(g, u).filter(x => (x.w || /^lib (on|once|addEventListener)$/.test(x.kind)) && /^src\//.test(rel(x.n.getSourceFile())));
 const lazy = new Set(), ticks = new Set(), wrapBody = new Set(), wrapCall = new Set(), wrapRef = new Set();
 const wrapNow = new Set();
-const EVENTS = /^left (then|catch|finally)$|^lib (on|once|addEventListener|setTimeout|setInterval|setImmediate|queueMicrotask|execFile|addHook|get|head|all)$/;
+const EVENTS = /^left (then|catch|finally|pass)$|^lib (on|once|addEventListener|setTimeout|setInterval|setImmediate|queueMicrotask|execFile|addHook|get|head|all)$/;
 for (const s of starts) { const decl = s.to, from = s.n;
   if (/^lib on(ce)?$/.test(s.kind) && /^process\.on(ce)?$/.test(from.parent.expression?.getText() ?? "")) { odd(from, "进程的事件：退出时等不到别的线程"); continue; }
   if (s.kind === "lib setInterval") { if (!isAsync(isFn(from) ? from : decl) && !promised(isFn(from) ? from : decl)) { ticks.add(from); report.turnAt.push(where(from) + " " + s.kind); continue; } }
@@ -110,7 +110,7 @@ function convert(sf) {
     if (isFn(n) && !ticks.has(n) && (need.has(n) || wrapBody.has(n))) return lead(n) + fn(n);
     if (!isFn(n) && ts.isFunctionLike(n) && need.has(n) && !promised(n) && n.type && !(bareT(n) && !g.callers.has(n))) { report.signatures++; let o = "", pos = n.getFullStart(); const over = ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n); n.forEachChild(c => { o += text.slice(pos, c.getFullStart()); if (c === n.type) o += lead(c) + typeText(c, true, !over); else o += emit(c); pos = c.getEnd(); }); return o + text.slice(pos, n.getEnd()); }
     if (ts.isCallExpression(n)) return lead(n) + call(n);
-    if (wrapRef.has(n)) { report.turns++; const most = g.sigDecls(ck.getContextualType(n))[0]?.parameters.length ?? 9, has = g.sigDecls(ck.getTypeAtLocation(n))[0]?.parameters.length ?? 0; const ps = ["a", "b", "c", "d", "e"].slice(0, Math.min(most, has)).join(", "); return lead(n) + inOp(n, `(${ps}) => ${turnName()}(() => ${n.getText(sf)}(${ps}))`); }
+    if (wrapRef.has(n)) { report.turns++; const cps = g.sigDecls(ck.getContextualType(n))[0]?.parameters, most = !cps || cps.at(-1)?.dotDotDotToken ? 9 : cps.length, has = g.sigDecls(ck.getTypeAtLocation(n))[0]?.parameters.length ?? 0; const ps = ["a", "b", "c", "d", "e"].slice(0, Math.min(most, has)).join(", "); return lead(n) + inOp(n, `(${ps}) => ${turnName()}(() => ${n.getText(sf)}(${ps}))`); }
     if (ts.isForOfStatement(n) && !n.awaitModifier) { if (streamed(n.expression)) { const s = raw(n).slice(lead(n).length); return lead(n) + s.replace(/^for\s*\(/, "for await ("); } }
     // ReturnType<typeof f>，f 变成异步了
     if (ts.isTypeReferenceNode(n) && n.typeName.getText(sf) === "ReturnType" && n.typeArguments?.length === 1) { const a = n.typeArguments[0]; const ds = g.sigDecls(ck.getTypeAtLocation(a)); if (ds.some(willAwait)) return lead(n) + `Awaited<${raw(n).slice(lead(n).length)}>`; }

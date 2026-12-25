@@ -62,7 +62,7 @@ export function registerWriteTools(api: PluginApi) {
       try {
         r = await figmaJson<{ id?: string }>(c, `/v1/files/${encodeURIComponent(key)}/comments`, { method: "POST", body: JSON.stringify(body) });
       } catch (e) {
-        await writeRefused(ctx, e, feature, "发评论");
+        return await writeRefused(ctx, e, feature, "发评论");
       }
       const where = a.reply_to ? `回复了评论 ${a.reply_to}` : node ? `在节点 ${node} 上发了评论` : "对文件发了评论";
       return `已${where}（评论 ${r.id ?? "?"}，以 ${c.account} 的身份${c.shared ? `，用 ${c.shared.ownerName} 共享的连接，正文末尾注明了是你让发的` : ""}）：${node ? nodeLink(key, node) : `https://www.figma.com/design/${key}`}`;
@@ -93,7 +93,7 @@ export function registerWriteTools(api: PluginApi) {
       try {
         r = await figmaJson(c, "/v1/dev_resources", { method: "POST", body: JSON.stringify({ dev_resources: [{ name: a.name, url: a.url, file_key: key, node_id: node }] }) });
       } catch (e) {
-        await writeRefused(ctx, e, feature, "挂开发资源");
+        return await writeRefused(ctx, e, feature, "挂开发资源");
       }
       if (r.errors?.length) throw new Error(`Figma 没挂上：${r.errors.map((x) => x.error).join("；")}`);
       return `已把“${a.name}”挂到节点 ${node} 上（开发资源 ${r.links_created?.[0]?.id ?? "?"}，以 ${c.account} 的身份${c.shared ? `，用 ${c.shared.ownerName} 共享的连接` : ""}）：${nodeLink(key, node)}`;

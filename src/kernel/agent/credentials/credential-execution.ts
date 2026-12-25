@@ -234,7 +234,7 @@ async function ownerRun(ctx: Caller, entry: Entry, args: string[], display: stri
   let told = reason === "denied" ? "" : await asked();
   let url = outcome.applyUrl ?? next?.applyUrl ?? null;
   const other = next?.loan;
-  if (await other?.eligible()) {
+  if (other && await other.eligible()) {
     const loan = await lendExecution(ctx, entry, args, other.resource, display, other.live, runSignal,
       { denied: reason === "denied", skip: OWNER, limit: 1, applyUrl: url });
     if (loan.execution) return loan;

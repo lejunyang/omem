@@ -52,10 +52,12 @@ export async function seqReduce<T, A>(items: Items<T>, fn: (acc: A, value: T, in
 }
 /** `items?.map(…)` with a callback to wait for: nothing for nothing. */
 export async function maybe<T, U>(value: T, fn: (value: NonNullable<T>) => U | Promise<U>): Promise<U | undefined> { return value == null ? undefined : fn(value); }
-/** `text.replace(re, fn)` with an `fn` that has to be waited for (`match`, its groups; no offsets). */
-export async function seqReplace(text: string, re: RegExp, fn: (match: string, ...groups: string[]) => string | Promise<string>): Promise<string> {
+/** `text.replace(re, fn)` with an `fn` that has to be waited for: `match`, its groups, where it was. */
+// The groups' and the offset's types belong to each expression, as in `replace`.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function seqReplace(text: string, re: RegExp, fn: (match: string, ...rest: any[]) => string | Promise<string>): Promise<string> {
   const found = re.global ? [...text.matchAll(re)] : [re.exec(text)].filter((m) => m !== null);
   let out = "", at = 0;
-  for (const m of found) { out += text.slice(at, m.index) + (await fn(m[0], ...m.slice(1))); at = m.index + m[0].length; }
+  for (const m of found) { out += text.slice(at, m.index) + (await fn(m[0], ...m.slice(1), m.index)); at = m.index + m[0].length; }
   return out + text.slice(at);
 }

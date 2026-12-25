@@ -131,7 +131,8 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
       }
       if (!(typeof d.by === "object" && "runner" in d.by) && !drivenStage(d) && s.state === "doing" && s.control.runId && d.budget?.minutes !== undefined && !s.control.reported && await usedMinutes(app, s, at) >= d.budget.minutes) {
         const control = await finishUsage(app, s, at);
-        dbTurn(() => stopStageRun(app, s.itemId, s.control.runId));
+        const stopped = s.control.runId;
+        void dbTurn(() => stopStageRun(app, s.itemId, stopped));
         await changeStage(app, itemId, d.id, "blocked", { waitingOn: "owner", control: { ...control, reported: true, budgetExceeded: true } }, host, `到了这一段的时间预算（${d.budget.minutes} 分钟）`);
         changed = true; continue;
       }

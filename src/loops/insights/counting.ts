@@ -207,14 +207,15 @@ export function metric(c: Ctx, key: string, label: string, value: number | null,
 export const percent = (xs: number[], p: number) => xs.length ? round([...xs].sort((a, b) => a - b)[Math.max(0, Math.ceil(xs.length * p) - 1)]) : null;
 export const median = (xs: number[]) => { const a = [...xs].sort((x, y) => x - y); return a.length ? round((a[Math.floor((a.length - 1) / 2)] + a[Math.floor(a.length / 2)]) / 2) : null; };
 export const usageRuns = (c: Ctx) => c.runs.filter(r => c.f.housekeeping || sceneOf(r) !== "整理（后台）");
-export function grouped(c: Ctx, s: Section, key: string, label: string, rows: RunRow[], by: (r: RunRow) => string, top?: number, name?: (k: string) => string) {
+export async function grouped(c: Ctx, s: Section, key: string, label: string, rows: RunRow[], by: (r: RunRow) => string, top?: number, name?: (k: string) => string | Promise<string>) {
   const groups = new Map<string, RunRow[]>();
   for (const r of rows) { const k = by(r); const g = groups.get(k) ?? []; g.push(r); groups.set(k, g); }
   const sorted = [...groups].sort((a, b) => b[1].length - a[1].length).slice(0, top);
-  const points = sorted.map(([k, rs]) => { const n = name?.(k) ?? k; return metric(c, `${key}:${k}`, `${label} · ${n}`, rs.length, refs(rs), undefined, undefined, { table: label, row: n, col: "次数" }); });
+  const named = await seqMap(sorted, async ([k]) => await name?.(k) ?? k);
+  const points = sorted.map(([k, rs], i) => { const n = named[i]; return metric(c, `${key}:${k}`, `${label} · ${n}`, rs.length, refs(rs), undefined, undefined, { table: label, row: n, col: "次数" }); });
   s.metrics.push(...points);
   const plotted = sorted.slice(0, 12);
-  if (plotted.length) s.charts.push({ title: `${label}${sorted.length > 12 ? "（前 12 项，全部见指标）" : ""}`, kind: "hbar", labels: plotted.map(x => name?.(x[0]) ?? x[0]), series: [{ name: "运行", values: plotted.map(x => x[1].length) }], points: points.slice(0, 12) });
+  if (plotted.length) s.charts.push({ title: `${label}${sorted.length > 12 ? "（前 12 项，全部见指标）" : ""}`, kind: "hbar", labels: named.slice(0, 12), series: [{ name: "运行", values: plotted.map(x => x[1].length) }], points: points.slice(0, 12) });
 }
 
 /** The choices of the shared filters, from the runs the viewer may see in the period (before the run filters). */

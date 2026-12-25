@@ -413,13 +413,14 @@ ${WAKE_NOTE}`
   // A session that is not coming back (replaced, or pushed out by other people): remove it from the
   // backend's own list (Codex, TraeX, Doubao keep every session the owner can browse).
   const retireEntry = async (e: Pick<PersonSession, "key" | "session" | "cwd">) => {
-    if (!e.session) return;
+    const { session } = e;
+    if (!session) return;
     const found = allProfiles(app.config).find((p) => p.id === e.key.split("|")[0]);
     // The session was made with this member's own account: cleaned up with it.
     const holder = e.key.split("|").find(part => part.startsWith("acct:"))?.slice(5);
     const old = found && holder ? await recordedAccount(app, holder, found) : found;
     // In the background, after the reply: a failure goes to the service log, not the finished run.
-    if (old) void dbTurn(() => retireSession(app, old, e.session, e.cwd ?? prep.cwd, (ev) => ev.type === "status" && console.warn(`[omem] ${ev.text}`)));
+    if (old) void dbTurn(() => retireSession(app, old, session, e.cwd ?? prep.cwd, (ev) => ev.type === "status" && console.warn(`[omem] ${ev.text}`)));
   };
   const retireReplaced = async (sessionId: string | undefined) => {
     if (stored?.session && stored.session !== sessionId) await retireEntry(stored);

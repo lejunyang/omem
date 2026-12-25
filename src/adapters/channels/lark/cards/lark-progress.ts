@@ -1,7 +1,7 @@
 import { deliverAnswer } from "../messages/answer.ts";
 import { currentBot, withBot } from "../bot-context.ts";
 import type { App } from "../../../../core/app.ts";
-import { one, oneAtATime, dbTurnAtFirstQuery } from "../../../../core/db.ts";
+import { one, oneAtATime, dbTurnAtFirstQuery, dbTurn } from "../../../../core/db.ts";
 import { buildCard, reactLark, sendLark, unreactLark, updateLarkCard } from "../messages/lark-send.ts";
 
 import { getRun, setRunOutput } from "../../../../kernel/agent/run/runs.ts";
@@ -90,7 +90,7 @@ export async function startReplyProgress(app: App, at: { chatId: string; message
   let timer: ReturnType<typeof setInterval> | undefined;
   const fallback = () => {
     if (closed || pending || opts.fallbackCard === false) return;
-    pending = withBot(bot, () => startProgress(app, at, runId, false)).catch(() => null);
+    pending = withBot(bot, () => dbTurn(() => startProgress(app, at, runId, false))).catch(() => null);
   };
   const begin = async () => {
     if (closed || started) return;

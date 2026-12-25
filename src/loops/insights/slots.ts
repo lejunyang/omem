@@ -109,7 +109,7 @@ export function insightBuilders<C extends { app: App; viewer: string; f: NormalF
   builtin: ((c: C) => Section | Promise<Section>)[],
   metric: (c: C, key: string, label: string, value: number | null, records: RecordRef[], unit?: string, note?: string, cell?: Metric["cell"]) => Metric,
   refs: (runs: RunRow[]) => RecordRef[],
-): ((c: C) => Section)[] {
+): ((c: C) => Section | Promise<Section>)[] {
   const entries = insightEntries<C>(builtin.map((build, i) => ({ id: INSIGHT_SECTION_IDS[i], build })), metric, refs);
   return entries.map(e => builtin.find(b => b === (e.build as unknown)) ?? (async (c: C) => await e.build(c, {})));
 }

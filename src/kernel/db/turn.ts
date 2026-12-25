@@ -20,7 +20,7 @@ export type OpenTx = { db: Db; id: number; parts: number };
 export class Turn {
   parent: Turn | null;
   held = false;
-  /** Its function has ended. What that left running still asks in its name. */
+  /** Its function has ended: what that left running is no longer in it (currentTurn). */
   over = false;
   /** Queries under way for it, and its children that hold or wait for theirs. None: it is waiting for something else. */
   busy = 0;
@@ -56,8 +56,8 @@ export const turnWatch: { seen?: (t: TurnSeen) => void; failed: (e: unknown) => 
 
 /** Who a turn is part of: not one that has ended and given it up. */
 const within = (t: Turn | null | undefined): Turn => { while (t?.parent && t.over && !t.held) t = t.parent; return t ?? root; };
-/** The turn this code runs in; null outside any. */
-export const currentTurn = (): Turn | null => store.getStore() ?? null;
+/** The turn this code runs in; null outside any. What a turn that is over left running is in whatever that one was part of. */
+export const currentTurn = (): Turn | null => { const t = within(store.getStore()); return t === root ? null : t; };
 
 function hold(parent: Turn, t: Turn) {
   parent.child = t;

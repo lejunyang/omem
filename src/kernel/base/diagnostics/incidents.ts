@@ -3,7 +3,7 @@ import { telemetryRunScope } from "../../modules/plugins/telemetry/telemetry-con
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, inTx, one, run, withinTx } from "../../../core/db.ts";
+import { all, dbTurn, inTx, one, run, withinTx } from "../../../core/db.ts";
 import { isDbBusy } from "../../db/busy.ts";
 import { runAudience, spacePredicate, spacesWith } from "../../identity/permissions.ts";
 import { runPredicate } from "../../identity/run-scope.ts";
@@ -97,7 +97,7 @@ export async function listIncidents(app: App, query: z.infer<typeof incidentQuer
 export function installIncidentHandlers(app: App) {
   if (process.env.VITEST || process.env.NODE_ENV === "test") return;
   const survivable = (error: unknown) => { try { return isDbBusy(error) && !inTx(app.db); } catch { return false; } };
-  const handler = async (error: Error, origin: string) => {
+  const note = async (error: Error, origin: string) => {
     if (survivable(error)) {
       console.error("[omem] 数据库忙，有一步没有做成，服务继续：", error);
       await recordIncident(app, { area: "host", code: BUSY_STEP, severity: "error", message: error.message, detail: error.stack });
@@ -105,8 +105,16 @@ export function installIncidentHandlers(app: App) {
     }
     await recordIncident(app, { area: "host", code: origin === "unhandledRejection" ? "unhandled-rejection" : "uncaught",
       severity: origin === "unhandledRejection" ? "error" : "fatal", message: error?.message ?? String(error), detail: error?.stack });
-    console.error(error);
     process.exit(1);
+  };
+  const handler = (error: Error, origin: string) => {
+    const goesOn = survivable(error);
+    if (!goesOn) {
+      console.error(error);
+      // It ends whether or not this can still be written down.
+      setTimeout(() => process.exit(1), 3000);
+    }
+    dbTurn(() => note(error, origin)).catch((e) => { console.error("[omem] 没能记下这次异常：", e); if (!goesOn) process.exit(1); });
   };
   process.on("uncaughtException", handler);
   app.events.once("close", () => process.off("uncaughtException", handler));

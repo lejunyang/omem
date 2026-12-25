@@ -700,16 +700,16 @@ async function finishImport(client: PgClient, tables: string[], replication: Imp
 async function rebuildText(home: string, config: Config, database: Config["database"], facade: ReturnType<typeof postgresDriver>, signal: AbortSignal | undefined, log: (line: string) => void): Promise<boolean> {
   const db = sqlDriverDb(facade);
   const app = new App(home, { ...config, database }, db);
-  const index = PostgresTextSwitch.open(app, db);
-  if (!index.state()?.building) return true;
+  const index = await PostgresTextSwitch.open(app, db);
+  if (!(await index.state())?.building) return true;
   let last = performance.now(), steps = 0;
   for (;;) {
     if (signal?.aborted) throw new ImportStopped();
-    if (index.step(500)) return true;
+    if (await index.step(500)) return true;
     steps++;
     if (performance.now() - last > 15000) {
       last = performance.now();
-      log(`  全文索引：正在建 ${index.state()?.kind ?? ""}（已提交 ${steps} 批，每批最多 500 条）…`);
+      log(`  全文索引：正在建 ${(await index.state())?.kind ?? ""}（已提交 ${steps} 批，每批最多 500 条）…`);
     }
     await new Promise<void>(resolve => setImmediate(resolve));
   }

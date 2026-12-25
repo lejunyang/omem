@@ -133,7 +133,7 @@ export const sessionCommands: Record<string, Command> = {
     help: "在这里继续一个以前的会话（包括它的 Agent 会话）",
     run: async ({ app, thread, args, inb }) => {
       const target = await findThread(app, args.trim());
-      if (!await canReadThread(app, inb.userId, target) || target.userId !== inb.userId) return `找不到会话 ${args}。用 /sessions 查看。`;
+      if (!target || !await canReadThread(app, inb.userId, target) || target.userId !== inb.userId) return `找不到会话 ${args}。用 /sessions 查看。`;
       if (target.settings.conversationReview) return "复盘会话只能在网页里继续。";
       if (target.id === thread.id) return "已经在这个会话里了。";
       await releaseThreadSession(thread.id);
@@ -156,7 +156,7 @@ export const sessionCommands: Record<string, Command> = {
         reply = `已取消关联会话 ${key}。`;
       } else {
         const target = await findThread(app, id);
-        if (!await canReadThread(app, inb.userId, target)) return `找不到会话 ${id}。`;
+        if (!target || !await canReadThread(app, inb.userId, target)) return `找不到会话 ${id}。`;
         if (target.settings.conversationReview) return "不能把私人复盘会话作为其他会话的背景。";
         links.add(target.id);
         await maybeSummarize(app, target.id, 2);

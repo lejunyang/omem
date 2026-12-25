@@ -171,12 +171,15 @@ export async function itemStepOperation(app: App, userId: string, spaceId: strin
  */
 export async function callTool(ctx: ToolContext, name: string, args: unknown): Promise<{ text: string; isError: boolean; image?: ImageToolOutput["image"]; deniedCapability?: string }> {
   if (!ctx.userId?.trim()) return { text: "工具调用缺少使用人。", isError: true };
-  const call = () => withConsultationTool(ctx, () => callForCaller(ctx, name, args));
+  // One that writes is in a turn as a whole, its checks included; the others only where they hold a call back.
+  const own = () => callForCaller(ctx, name, args);
+  const call = () => withConsultationTool(ctx, () => tools.some((t) => t.name === name && t.write) ? dbTurn(own) : own());
   return ctx.runId ? readingForRun(ctx.app, ctx.runId, call) : call();
 }
 
 async function callForCaller(ctx: ToolContext, name: string, args: unknown) {
-  if (name === "omem_help" || name === "omem_call" || ctx.actor !== "agent" || !await isTaped(ctx.app, ctx.runId)) {
+  const { runId } = ctx;
+  if (name === "omem_help" || name === "omem_call" || ctx.actor !== "agent" || !runId || !await isTaped(ctx.app, runId)) {
     const out = await forReader(ctx, await callToolNow(ctx, name, args));
     if (name !== "omem_call" && name !== "omem_help" && ctx.view?.evalTools) {
       ctx.view.evalTools.result(name, args, out);
@@ -187,7 +190,7 @@ async function callForCaller(ctx: ToolContext, name: string, args: unknown) {
   }
   const started = Date.now();
   const out = await forReader(ctx, await callToolNow(ctx, name, args));
-  recordTool(ctx.app, ctx.runId, name, args, out, Date.now() - started, !!tools.find((t) => t.name === name)?.write);
+  recordTool(ctx.app, runId, name, args, out, Date.now() - started, !!tools.find((t) => t.name === name)?.write);
   return out;
 }
 
@@ -290,7 +293,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   if (acting && larkIdentity === "owner") return { text: "这项操作需要本人身份，请先 act_as(null) 换回本人。", isError: true };
   if (larkIdentity === "user") ctx.larkUserId ??= acting ?? ctx.userId;
   if ((ctx.shadow && (tool.write || SHADOW_BLOCKED.has(name))) || (ctx.view && name === "say"))
-    return { text: await recordShadow(ctx, name, parsed.data as Record<string, unknown>), isError: false };
+    return { text: await dbTurn(() => recordShadow(ctx, name, parsed.data as Record<string, unknown>)), isError: false };
   // 整理 judges where its material belongs before writing about it, and writes nothing about what it filed elsewhere (sources/ingest-homing.ts).
   if (tool.write && ctx.role === "ingest" && ctx.runId && name !== "classify_source" && name !== "stay_quiet") {
     const stop = await (await import("../context/sources/intake/ingest-homing.ts")).judgingGate(ctx.app, ctx.runId, ctx.spaceId, name, parsed.data);
@@ -308,14 +311,14 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   const who = await operationWho(ctx);
   const decision = ctx.actor === "agent" ? decide(ctx.app, op, who) : undefined;
   if (decision && (decision.rule || ctx.operationGrant)) {
-    const stopped = await checkToolOperation(ctx, op, who, decision);
+    const stopped = await dbTurn(() => checkToolOperation(ctx, op, who, decision));
     if (stopped) return stopped;
   }
   const legacy = ctx.actor === "agent" && !ctx.approved && (!decision?.rule || decision.action === "log");
   // The owner letting an outside change run by itself covers the owner's own calls: a member's goes out in the member's name, who says so each time.
   const membersOwn = legacy && !await isOwner(ctx.app, caller) && !!pluginChange(name);
   if ((legacy && ctx.app.config.approvals.tools.includes(name)) || membersOwn || (ctx.actor === "agent" && !ctx.approved && alwaysApprove.has(name)))
-    return held(ctx, name, parsed.data);
+    return dbTurn(() => held(ctx, name, parsed.data));
   // A memory, note or page written into a mirror of another node's space is written on its home (core/mesh-write.ts).
   if (tool.write && MIRROR_FORWARDED.has(name)) {
     const { forwardToHome } = await import("../kernel/peers/mesh-write.ts");

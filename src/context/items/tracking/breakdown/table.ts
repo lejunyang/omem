@@ -84,7 +84,7 @@ function circle(rows: Row[]): string[] | null {
  * 一次列全哪里不对。`building` 是马上要建：每件新的都要有负责人。`refs` 是依据能用的那些：提出时核对过，之后材料删了或收了权限，
  * 不挡着人确认。返回照现在的样子补过的表：已有的事项，标题、负责人和日期以它自己的为准。
  */
-export async function checkTable(app: App, line: Item, table: Table, o: { building: boolean; refs: (refs: string[]) => boolean }): Promise<Table> {
+export async function checkTable(app: App, line: Item, table: Table, o: { building: boolean; refs: (refs: string[]) => boolean | Promise<boolean> }): Promise<Table> {
   const have = new Map((await existingRows(app, line)).map(r => [r.item!, r])), people = new Set((await peopleFor(app, line)).map(p => p.id)), { tiers } = await tiersOf(app, line.spaceId);
   const keys = new Set(table.rows.map(r => r.key)), stones = new Set(table.milestones.map(m => m.key)), known = new Set((await milestonesOf(app, line.id)).map(m => m.id)), wrong: string[] = [];
   if (keys.size !== table.rows.length || stones.size !== table.milestones.length) wrong.push("有两行用了同一个编号");
@@ -100,7 +100,7 @@ export async function checkTable(app: App, line: Item, table: Table, o: { buildi
     if (r.milestone && !stones.has(r.milestone)) wrong.push(`「${r.title}」写的里程碑 ${r.milestone} 不在表里`);
     const lost = r.waits.filter(k => !keys.has(k));
     if (lost.length) wrong.push(`「${r.title}」要等的 ${lost.join("、")} 不在表里`);
-    if (r.basis.length && !o.refs(r.basis)) wrong.push(`「${r.title}」的依据里有找不到、读不到，或者不在这个空间里的材料`);
+    if (r.basis.length && !await o.refs(r.basis)) wrong.push(`「${r.title}」的依据里有找不到、读不到，或者不在这个空间里的材料`);
     return [mine ? { ...mine, tier: r.tier, waits: r.waits, milestone: r.milestone, basis: r.basis } : r];
   });
   const fresh = rows.filter(r => !r.item).map(r => r.title), twice = fresh.find((t, i) => fresh.indexOf(t) !== i);

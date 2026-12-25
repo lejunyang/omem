@@ -59,7 +59,8 @@ export async function resumeBlockedNow(app: App, f: ItemFlow, d: FlowStage, s: S
 export async function escalateStage(app: App, f: ItemFlow, d: FlowStage, s: StageRow, feedback: string, at = new Date(), refs = s.evidence) {
   if (!d.ai || !d.escalate || (s.control.escalations ?? 0) >= d.escalate.max) return false;
   await withdraw(app, s);
-  if (s.control.runId) void dbTurn(() => stopStageRun(app, s.itemId, s.control.runId));
+  const stopped = s.control.runId;
+  if (stopped) void dbTurn(() => stopStageRun(app, s.itemId, stopped));
   await changeStage(app, f.itemId, d.id, "pending", { by: null, askId: null, waitingOn: null, control: { ...await finishUsage(app, s, at), escalated: true, escalations: (s.control.escalations ?? 0) + 1, runId: undefined, reported: false, question: undefined, feedback } }, { ...host, runId: s.control.runId }, `换上一档的模型重做：${feedback}`, refs, "escalate");
   return true;
 }

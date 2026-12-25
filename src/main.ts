@@ -1,4 +1,4 @@
-import { dbLater, dbTurn, oneAtATime } from "./core/db.ts";
+import { dbLater, dbTurn, oneAtATime, startDbThreads } from "./core/db.ts";
 import { seqSome } from "./core/seq.ts";
 import { scheduleAsksBackfill } from "./context/search/asks/asks-backfill.ts";
 import { recordIncident, installIncidentHandlers } from "./kernel/base/diagnostics/incidents.ts";
@@ -89,12 +89,17 @@ registerScheduleKind("reading-store", (app) => void import("./context/sources/in
 registerScheduleKind("material-checks", (app) => void import("./context/sources/filter/redo.ts").then((m) => dbTurn(() => m.recover(app))).catch((e) => console.warn(`[omem] 停着的内容没有补上：${(e as Error).message}`)));
 registerScheduleKind("platform-sync", (app) => void import("./kernel/modules/plugins/catalog/platforms.ts").then((m) => dbTurn(() => m.syncWatches(app))).catch((e) => console.warn(`[omem] 平台同步失败：${(e as Error).message}`)));
 
-export type BootOptions = { port?: number; host?: string; quiet?: boolean; background?: boolean };
+/** `threads`: queries run on threads of their own (core/db.ts), so none holds the service up. The service itself; a command that starts one for a moment does without. */
+export type BootOptions = { port?: number; host?: string; quiet?: boolean; background?: boolean; threads?: boolean };
 
 /** Open the library, start the API, the run worker and (optionally) background schedules. */
 
 export async function boot(home?: string, opts: BootOptions = {}) {
   const app = App.open(home);
+  if (opts.threads) startDbThreads(app.db);
+  return dbTurn(() => start(app, opts));
+}
+async function start(app: App, opts: BootOptions) {
   // Settle the disabled interval and old drafts before any listener can process a message or release a notification.
   await (await import("./loops/mentions/state.ts")).syncMentionStartup(app);
   await (await import("./loops/situations/state.ts")).syncSituationStartup(app);
