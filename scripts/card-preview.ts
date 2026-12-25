@@ -17,6 +17,8 @@
  * (omem writes `:` as `&#58;`) are decoded, and a Markdown table, which this renderer leaves as raw `|`
  * text, is drawn as a table component five rows a page, its columns as wide as the client's (on a
  * phone the table scrolls sideways there; here the columns past the edge are cut off).
+ * Charts are drawn by VChart 1.12.3, the version the client ships (7.27 and later), fetched from unpkg; without a
+ * network they stay blank (VCHART_JS=path reads a local copy).
  * The card builder (open.larkoffice.com/cardkit, “导入卡片”) is the closer check when someone is signed in.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -53,14 +55,16 @@ const files = args.filter((a) => a.startsWith("--json=")).map((a) => a.slice(7))
 /** `--site`: redraw the docs site's card pictures (site/features/lark-bot.md) instead. */
 const site = args.includes("--site");
 const SCREENS = resolve("site/public/screens");
-const SITE: Record<string, string> = { "stage-blocked": "lark-card-stage", "design-ready": "lark-card-design", view: "lark-card-view", "mention-decide": "lark-card-mention", "item-decide": "lark-card-item" };
+const SITE: Record<string, string> = { "stage-blocked": "lark-card-stage", "design-ready": "lark-card-design", view: "lark-card-view", "mention-decide": "lark-card-mention", "item-decide": "lark-card-item", "chart-marks": "lark-card-charts" };
 
 let render: (dsl: Card) => string;
 let css: string;
+let hydrate: () => string;
 try {
   const ofc = await import("open-feishu-card");
   render = (dsl) => ofc.renderDslToString(dsl);
   css = ofc.ALL_CSS;
+  hydrate = () => ofc.feishuChartHydrateJs();
 } catch {
   console.error("没有 open-feishu-card：先 pnpm install（它是开发依赖）");
   process.exit(1);
@@ -186,6 +190,24 @@ async function samples(): Promise<Record<string, Card>> {
       { type: "metric", items: [{ label: "退款率", value: "4.8", unit: "%", change: "+0.6pct", good: "down", note: "较上周" }, { label: "退款单", value: 482 }, { label: "平均时长", value: "2.1", unit: "天", change: "-0.4", good: "down" }] },
       { type: "fold", title: "完整检查记录", text: "1. 接口兼容：通过\n2. 开关：通过\n3. 对账：未覆盖\n4. 监控：已加按行退款的告警" },
     ] });
+
+    // Charts in the three themes (docs/v2/kernel/report-charts.md). `charts` is what a report's summary looks like in a card.
+    {
+      const { sample } = await import("./chart-samples.ts");
+      const { viewSchema } = await import("../src/kernel/asks/ui-blocks.ts");
+      type Trend = { labels: string[]; series: { name: string; values: (number | null)[] }[] };
+      const trend = sample("trend").charts[0] as unknown as Trend, weekly = sample("weekly").charts[0] as unknown as Trend, last = (n: number) => ({ labels: trend.labels.slice(-n), series: trend.series.map((s) => ({ ...s, values: s.values.slice(-n) })) });
+      const tickets = weekly.labels.map((_, i) => weekly.series.reduce((a, s) => a + (s.values[i] ?? 0), 0)).slice(-10);
+      for (const [name, theme] of Object.entries({ charts: {}, "charts-press": { style: "press" }, "charts-soft": { style: "soft", color: "青" } })) cards[name] = viewCard(app, { id: "uv_charts", title: "项目 A 周报摘要", components: viewSchema.parse([
+        { type: "chart", title: "新后台在全量后第五天反超", kind: "line", unit: "人", ...last(24), partial: "截至 12:00", marks: [{ at: "2026-12-09", text: "全量" }, { at: "2026-12-14", series: "新后台", text: "首次反超" }], ...theme },
+        { type: "chart", title: "本周工单低于近 16 周均值", kind: "bar", unit: "单", labels: weekly.labels.slice(-10), series: [{ name: "工单", values: tickets }], highlight: "2026-12-25", goal: 16.8, marks: [{ at: "2026-11-27", text: "放假" }], ...theme },
+        { type: "chart", title: "旧后台访问在灰度期降了一成", kind: "line", unit: "人", labels: trend.labels.slice(-24, -1), series: [{ name: "旧后台", values: trend.series[0].values.slice(-24, -1) }], phases: [{ from: "2026-12-02", to: "2026-12-08", text: "灰度" }, { from: "2026-12-09", to: "2026-12-24", text: "全量" }], ...theme },
+        { type: "chart", title: "一半人停在“确认主体”这一步", kind: "funnel", labels: ["看到弹窗", "点击前往", "确认主体", "迁移完成"], series: [{ name: "账号", values: [2480, 2083, 1042, 938] }], ...theme },
+        { type: "chart", title: "工单按原因分", kind: "hbar", unit: "单", labels: ["账号与权限", "页面打不开", "数据对不上", "迁移咨询"], series: [{ name: "工单", values: [41, 27, 22, 19] }], highlight: "账号与权限", ...theme },
+        { type: "chart", title: "每周工单的构成", kind: "bar", stack: true, unit: "单", labels: weekly.labels.slice(-6), series: weekly.series.map((s) => ({ ...s, values: s.values.slice(-6) })), ...theme },
+      ]) });
+      cards["chart-marks"] = { ...cards.charts, body: { ...(cards.charts.body as object), elements: (cards.charts.body as { elements: Card[] }).elements.slice(0, 5) } };
+    }
 
     // 有人找你 (docs/v2/loops/mentions.md “提醒的样子”): the reminder, the one with a reply to send, the one with something to decide.
     {
@@ -400,6 +422,16 @@ const page = (name: string, width: number) => `<!doctype html><meta charset="utf
 body { margin: 0; padding: 16px; background: ${process.env.SCHEME === "dark" ? "#1b1b1f" : "#f2f3f5"}; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
 .frame { width: ${width}px; }</style><div class="frame" id="${name}">${render(decoded(cards[name]) as Card)}</div>`;
 
+/** The cards' charts, drawn where the renderer left room for them. */
+async function drawCharts(name: string) {
+  if (!JSON.stringify(cards[name]).includes('"tag":"chart"')) return;
+  try {
+    await tab.addScriptTag(process.env.VCHART_JS ? { path: process.env.VCHART_JS } : { url: "https://unpkg.com/@visactor/vchart@1.12.3/build/index.min.js" });
+    await tab.addScriptTag({ content: hydrate() });
+    await tab.waitForTimeout(1500);
+  } catch (e) { console.warn(`${name}：没有取到 VChart，图表是空的（${(e as Error).message.split("\n")[0]}）`); }
+}
+
 const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
 const tab = await browser.newPage({ viewport: { width: 640, height: 900 }, deviceScaleFactor: 2, colorScheme: (process.env.SCHEME as "light" | "dark") ?? "light" });
 if (site) {
@@ -407,6 +439,7 @@ if (site) {
   // With --only, just those (a card that changed; the others' pictures stay as they are).
   for (const [name, file] of Object.entries(SITE).filter(([n]) => !only || only.includes(n))) {
     await tab.setContent(page(name, WIDTHS.pc).replace("padding: 16px", "padding: 24px"));
+    await drawCharts(name);
     const box = (await tab.locator(".frame").boundingBox())!;
     await tab.screenshot({ path: join(SCREENS, `${file}.png`), clip: { x: box.x - 20, y: box.y - 20, width: box.width + 40, height: box.height + 40 } });
     console.log(`${name}：${join(SCREENS, `${file}.png`)}`);
@@ -418,6 +451,7 @@ for (const name of names) {
   writeFileSync(join(out, `${name}.json`), JSON.stringify(cards[name], null, 2));
   for (const [kind, width] of Object.entries(WIDTHS)) {
     await tab.setContent(page(name, width));
+    await drawCharts(name);
     await tab.locator(".frame").screenshot({ path: join(out, `${name}-${kind}.png`) });
   }
   console.log(`${name}：${join(out, `${name}-pc.png`)}`);

@@ -47,8 +47,8 @@ export function cartesian(doc: Document, d: DrawnSpec, W: number): HTMLElement[]
   const { min, max, ticks } = sc;
 
   const valued = ladder && n * groups <= 16;
-  const H = W < 480 ? 188 : 216;
-  const T = 26, B = 24;
+  let H = W < 480 ? 188 : 216, T = 26;
+  const B = 24;
   const tickLabels = ticks.map(axisFormat(ticks));
   const L = ticks.length ? Math.ceil(Math.max(...tickLabels.map((t) => textW(t, 10, 1)))) + 12 : 4;
 
@@ -78,6 +78,16 @@ export function cartesian(doc: Document, d: DrawnSpec, W: number): HTMLElement[]
   const y = (v: number) => T + (H - T - B) * (1 - (v - min) / (max - min));
   const band = (W - L - R) / n;
   const cx = (i: number) => L + band * (i + 0.5);
+  // Words over the plot at the marks, each in the first row where nothing is in its way; more rows push the plot down.
+  const words = (d.marks ?? []).flatMap((mark) => {
+    const i = d.labels.indexOf(mark.label);
+    if (i < (mark.on ? 0 : 1)) return [];
+    const x = Math.round(mark.on ? cx(i) : L + band * i) + 0.5, w = textW(mark.text, 10, 1) + 6, left = x + w > W && x - w > 0;
+    return [{ x, text: clip(mark.text, W - 24, 10), left, from: left ? x - w : x, to: left ? x : x + w, row: 0 }];
+  }).sort((a, b) => b.x - a.x);
+  words.forEach((q, k) => { while (words.slice(0, k).some((p) => (p.row === q.row && p.from < q.to + 6 && q.from < p.to + 6) || (p.row >= q.row && p.x > q.from - 2 && p.x < q.to + 2 && p.x !== q.x))) q.row++; });
+  const wordRows = Math.max(0, ...words.map((q) => q.row));
+  T += wordRows * 14; H += wordRows * 14;
   const svg = s(doc, "svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": ariaSummary(d) });
 
   ticks.forEach((t, k) => {
@@ -130,7 +140,7 @@ export function cartesian(doc: Document, d: DrawnSpec, W: number): HTMLElement[]
       const peak = hl >= 0 && !missing(si, hl) ? hl : Math.max(0, peakOf(si)), end = lastOf(si);
       // The stretches between gaps, each drawn on its own; a figure alone between two gaps is a dot.
       // Never joined over a mark either: the two sides do not count the same thing.
-      const runs: [number, number][][] = [], parted = new Set(d.marks?.map((m) => d.labels.indexOf(m.label)));
+      const runs: [number, number][][] = [], parted = new Set(d.marks?.filter((m) => !m.joined).map((m) => d.labels.indexOf(m.label)));
       pts.forEach((p, i) => { if (missing(si, i)) return; if (i && !missing(si, i - 1) && !parted.has(i)) runs[runs.length - 1].push(p); else runs.push([p]); });
       if (!runs.length) return;
       if (d.kind === "area" && (single || stacked)) {
@@ -251,12 +261,10 @@ export function cartesian(doc: Document, d: DrawnSpec, W: number): HTMLElement[]
     svg.append(s(doc, "line", { x1: L, x2: W - R, y1: gy, y2: gy, class: "oc-goal" }));
     svg.append(s(doc, "text", { x: W - R, y: gy - 5, "text-anchor": "end", class: "oc-axis" }, `目标 ${compact(d.goal)}`));
   }
-  for (const mark of d.marks ?? []) {
-    const i = d.labels.indexOf(mark.label);
-    if (i < 1) continue;
-    const x = Math.round(L + band * i) + 0.5, left = x + 6 + textW(mark.text, 10, 1) > W;
-    svg.append(s(doc, "line", { x1: x, x2: x, y1: 2, y2: y0, class: "oc-goal" }));
-    svg.append(s(doc, "text", { x: left ? x - 6 : x + 6, y: 10, "text-anchor": left ? "end" : "start", class: "oc-axis" }, mark.text));
+  for (const q of words) {
+    const top = (wordRows - q.row) * 14;
+    svg.append(s(doc, "line", { x1: q.x, x2: q.x, y1: top + 2, y2: y0, class: "oc-goal" }));
+    svg.append(s(doc, "text", { x: q.left ? q.x - 6 : q.x + 6, y: top + 10, "text-anchor": q.left ? "end" : "start", class: "oc-axis" }, q.text));
   }
   const cross = s(doc, "line", { x1: 0, x2: 0, y1: T - 10, y2: y0, class: "oc-cross", visibility: "hidden" });
   const focusDot = s(doc, "circle", { r: 4.5, fill: "none", stroke: "var(--ink)", "stroke-width": 1.25, visibility: "hidden" });

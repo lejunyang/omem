@@ -15,7 +15,7 @@ export type ChartSpec = {
   stack?: boolean;
   goal?: number;
   /** Not on rows and shares: a dashed line before a label with a word at its top, where what is counted changed. */
-  marks?: { label: string; text: string }[];
+  marks?: { label: string; text: string; /** Through the label itself (something that happened that day) instead of before it. */ on?: boolean; /** The line goes on across it: an event or a phase, not figures counted another way from here. */ joined?: boolean }[];
   unit?: string;
   note?: string;
   /** A label to emphasise: its mark in the accent colour with the value written beside it. */

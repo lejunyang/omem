@@ -23,17 +23,18 @@ export function describeParams(schema: Schema, indent = ""): string {
 /** The kinds a list may hold (fields of a form, blocks to show), each with its fields and their types, without descriptions. */
 export const kindsOf = (list: z.ZodType) => describeKinds(unwrap((z.toJSONSchema(list) as Schema).items as Schema), "", false).join("\n");
 
-/** Things of several kinds told apart by `type`: what all of them have, then one line per kind. Empty for anything else. */
+/** Things of several kinds told apart by their `type` (or `kind`): what all of them have, then one line per kind. Empty for anything else. */
 function describeKinds(item: Schema, indent: string, about: boolean): string[] {
-  const kinds = (((item.anyOf ?? item.oneOf) as Schema[] | undefined) ?? []).filter((k) => propsOf(k).type?.const !== undefined);
+  const any = ((item.anyOf ?? item.oneOf) as Schema[] | undefined) ?? [], named = (by: string) => any.filter((k) => propsOf(k)[by]?.const !== undefined);
+  const by = named("type").length ? "type" : "kind", kinds = named(by);
   if (kinds.length < 2) return [];
-  const same = Object.keys(propsOf(kinds[0])).filter((n) => n !== "type" && kinds.every((k) => JSON.stringify(propsOf(k)[n]) === JSON.stringify(propsOf(kinds[0])[n])));
+  const same = Object.keys(propsOf(kinds[0])).filter((n) => n !== by && kinds.every((k) => JSON.stringify(propsOf(k)[n]) === JSON.stringify(propsOf(kinds[0])[n])));
   const line = (k: Schema, names: string[]) => names.map((n) => member(k, n, about)).join("，");
   return [
     ...(same.length ? [`${indent}- 每种都有：${line(kinds[0], same)}`] : []),
     ...kinds.map((k) => {
-      const own = Object.keys(propsOf(k)).filter((n) => n !== "type" && !same.includes(n));
-      return `${indent}- type: ${JSON.stringify(propsOf(k).type.const)}${about && k.description ? `（${k.description}）` : ""}${own.length ? `：${line(k, own)}` : ""}`;
+      const own = Object.keys(propsOf(k)).filter((n) => n !== by && !same.includes(n));
+      return `${indent}- ${by}: ${JSON.stringify(propsOf(k)[by].const)}${about && k.description ? `（${k.description}）` : ""}${own.length ? `：${line(k, own)}` : ""}`;
     }),
   ];
 }
