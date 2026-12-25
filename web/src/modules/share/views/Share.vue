@@ -74,7 +74,8 @@ function showFinding(n: number) {
   filter.value = "all";
   void nextTick(() => {
     document.getElementById(`finding-${n}`)?.scrollIntoView({ block: "start" });
-    active.value = n;
+    // After onScroll has had its say: near the end of the page the finding cannot reach the top, and an earlier one would count as read.
+    requestAnimationFrame(() => requestAnimationFrame(() => (active.value = n)));
   });
 }
 watch(linked, (n) => { if (n !== null) showFinding(n); });

@@ -477,6 +477,7 @@ create table item_materials (
 - 同时开的第二个会话依次用 `review.rotation` 里的 AI，第一个会话第一轮仍用评审项自己的。列表里放另一台设备的后端（`peer`），两台机器就同时评审。
 - 那台机器上没有检出的代码：会话多一个 `code_workspace`，只读，能 `list / read / grep`，`git` 看这次改动的 diff（按路径过滤、分页）和提交。读的是评审用的那个检出，路径同样限在工作区里（`src/loops/coding/branch/tree-read.ts`）。
 - 它跑不了测试和检查命令，任务里写明了；检查结果照旧由宿主给。
+- 那台机器关着、或者中途断了，没交的评审项重试时改用评审项自己的 AI，不会卡在等它。
 
 **发到外面的评论**（`src/loops/coding/review/comment.ts`）
 

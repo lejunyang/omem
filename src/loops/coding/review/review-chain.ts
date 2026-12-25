@@ -76,7 +76,7 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
   const outcomes = new Map<string, Done | Error>([...kept].map(([name, row]) => [name, { name, text: row.summary, profileId: row.profile_id ?? undefined,
     ai: { profile: row.profile_id ?? undefined, model: row.model ?? undefined, effort: row.effort ?? undefined } }]));
   const submitted = (name: string) => reviewFor(app, run.id, round, name)?.id;
-  const runSession = async (session: ReviewSession, names: string[]) => {
+  const runSession = async (session: ReviewSession, names: string[], again: boolean) => {
     const info = infos.get(names[0])!, tag = sessionName(names);
     rc.event("status", { phase: "reviewer", check: tag, text: `开始评审：${names.map(label).join("、")}` });
     const spec = info.builtin ? undefined : readAgentSpec(app, names[0]);
@@ -84,8 +84,9 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     const actor: Actor = spec ? { spec } : { role };
     const roundReview = (run.input as { roundReview?: RoundReview }).roundReview;
     // What the owner named for this check comes first; then the model this session takes beside the others or in
-    // a later round (sessions.ts sessionExecution); the functional check's older single pick.
-    const execution = namedReviewAI(run.input as CodeInput, names[0]) ?? sessionExecution(app, session, plan, opts.task ? null : round, roundReview?.rotate !== false)
+    // a later round (sessions.ts sessionExecution), not on the second try: that model may be another device's,
+    // and the device off; the functional check's older single pick.
+    const execution = namedReviewAI(run.input as CodeInput, names[0]) ?? (again ? null : sessionExecution(app, session, plan, opts.task ? null : round, roundReview?.rotate !== false))
       ?? (names[0] === "reviewer" ? input.reviewExecution : undefined) ?? crossFamilyExecution(app, run.id, actor);
     const before = new Map(names.map((n) => [n, submitted(n)]));
     const handedIn = (n: string) => submitted(n) !== before.get(n);
@@ -134,7 +135,7 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     const profile = row?.profile_id ?? `peer:${peer!.caller}`;
     outcomes.set(name, row ? { name, text: row.summary, ai: { profile, model: row.model ?? undefined, effort: row.effort ?? undefined }, profileId: profile } : new Error(`设备 ${peer!.caller} 的外部 Agent 没有提交这一项`));
   };
-  const runChecks = (wanted: string[]) => Promise.all(sessions.flatMap((s) => { const names = s.names.filter((n) => wanted.includes(n)); return names.length ? [runSession(s, names)] : []; }));
+  const runChecks = (wanted: string[], again = false) => Promise.all(sessions.flatMap((s) => { const names = s.names.filter((n) => wanted.includes(n)); return names.length ? [runSession(s, names, again)] : []; }));
   if (peer) toRun.forEach(peerCheck);
   else await runChecks(toRun);
   const splitOk = await split;
@@ -148,7 +149,7 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     rc.event("status", { text: `${what.join("、")}没有完成，${REVIEW_RETRY_DELAY_MS / 1000} 秒后自动重试一次` });
     await new Promise((ok) => { const t = setTimeout(ok, REVIEW_RETRY_DELAY_MS); rc.signal.addEventListener("abort", () => { clearTimeout(t); ok(null); }, { once: true }); });
     if (rc.signal.aborted) throw new Error("CANCELLED");
-    await Promise.all([runChecks(retry), splitOk ? null : splitOnce()]);
+    await Promise.all([runChecks(retry, true), splitOk ? null : splitOnce()]);
   }
   const failed = unfinished();
   if (failed.length && !rc.signal.aborted && !peer) {
