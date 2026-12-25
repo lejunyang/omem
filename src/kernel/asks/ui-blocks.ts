@@ -167,7 +167,7 @@ const fieldSchema = z.discriminatedUnion("type", [
 export type UiField = z.infer<typeof fieldSchema> & { group?: string };
 export const fieldsSchema = z.array(fieldSchema).min(1).max(30);
 /** The kinds in a few words, for a tool list where the whole shape would be too long (kernel/tools/registry.ts Tool.brief). */
-export const FIELD_TYPES = "text、textarea、number、choice、multi、scale（1–5 分）、date、datetime、toggle、pick（并排的方案选一个）、checklist（逐条处理）、rank（排先后）、table（填几行）";
+export const FIELD_TYPES = "text、textarea、number、date、datetime、toggle、scale（1–5 分）、choice 和 multi（选项写 options）、pick（并排的方案选一个，方案写 items：id、title、summary、pros、cons）、checklist（逐条处理）和 rank（排先后），条目写 items：id、title、detail、table（填几行，写 columns：id、label、type）";
 
 /** What a question carries besides its text: a form, and what to look at while answering. */
 export type AskUi = {
