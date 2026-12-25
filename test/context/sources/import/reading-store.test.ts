@@ -20,6 +20,7 @@ import { defaultSchedule } from "../../../../src/kernel/runs/scheduler.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
 import { saveRule } from "../../../../src/loops/rules/store.ts";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
+import { openBatch } from "./results/opened.ts";
 
 const day = 86400_000;
 const owner = { userId: "owner", runId: null };
@@ -131,7 +132,8 @@ it("提议带上最近一次有结果的批次时间、近 30 天新增行数和
   markIngestedTo(app, id);
   const at = now();
   const job = createRun(app, { kind: "ingest", userId: owner.userId, spaceId: "personal", title: "整理", input: { sourceIds: [id, b], readingTiers: { [id]: { tier: "digest" } } } });
-  remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 验收通过", runId: job.id });
+  openBatch(app, job.id);
+  remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 验收通过", sourceRefs: [`src:${id}#L1`], runId: job.id });
   run(app.db, "update runs set status='done',finished_at=? where id=?", at, job.id);
   await proposeReadingStore(app);
   const [p] = await pending(owner);

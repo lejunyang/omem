@@ -11,6 +11,7 @@ import { createSpace, relateSpaces } from "../../../../src/core/spaces.ts";
 import { appendToSource, getSource, upsertSource } from "../../../../src/context/sources/store.ts";
 import { persistChatMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { testApp } from "../../../helpers.ts";
+import { openBatch } from "./results/opened.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 const setup = () => { const app = testApp(); apps.push(app); return app; };
@@ -24,6 +25,7 @@ async function start(app: ReturnType<typeof testApp>, id: string) {
   const read: string[] = [];
   vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
     read.push(...[...input.task.matchAll(/材料 (s\w+)：/g)].map(m => m[1]));
+    openBatch(app, input.runId!);
     return { text: "没有要改的", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
   });
   run(app.db, "update runs set status = 'running' where id = ?", id);
