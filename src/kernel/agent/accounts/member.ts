@@ -7,7 +7,7 @@ import { one, run } from "../../../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER } from "../../../core/users.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { outOfQuotaUntil, sourceOf } from "../backends/capacity.ts";
-import { quotaOf, quotaPressure } from "./quota.ts";
+import { quotaless, quotaOf, quotaPressure } from "./quota.ts";
 import { accountOf, sandboxSupport } from "../sandbox/sandbox.ts";
 import { credentialKindsForBackend } from "../credentials/credential-registry.ts";
 import { credentialUse, selectCredential, selectedCredential } from "../credentials/credentials.ts";
@@ -191,6 +191,7 @@ export function memberAccountPlan<P extends AgentProfile>(app: App, userId: stri
   const own = !!entry && supported && loggedIn(app, userId, entry.id);
   const pressure = quotaPressure(app, p);
   const tight = outOfQuotaUntil(app, p) ? "额度已用完" : pressure.plan;
+  const ample = quotaless(p) ? "不报额度" : "额度充足";
   const selected = (profile: P, holder: string, reason: string, ownerPressure?: string): AccountPlan<P> => ({
     kind: "ready", reason, profile: { ...profile, [memberAccountChoice]: { holder, reason, ownerPressure, use } },
   });
@@ -210,9 +211,9 @@ export function memberAccountPlan<P extends AgentProfile>(app: App, userId: stri
       return { kind: "blocked", reason: "后端账号策略或严格隔离不允许借用本人登录" };
     if (tight) return { kind: "blocked", reason: "本人额度紧张（" + tight + "）" };
     if (!pressure.known) return { kind: "blocked", reason: "本人额度未知，跳过借用" };
-    if (quotaOf(app, p)?.error) return { kind: "blocked", reason: "本人额度读取失败，跳过借用" };
+    if (!quotaless(p) && quotaOf(app, p)?.error) return { kind: "blocked", reason: "本人额度读取失败，跳过借用" };
     const loan = selectCredential(app, userId, entry.id, true, supported, true);
-    const reason = "本人 " + entry.name + " 额度充足，借用本人登录" + (p.model ? " · " + p.model : "");
+    const reason = "本人 " + entry.name + ` ${ample}，借用本人登录` + (p.model ? " · " + p.model : "");
     if (loan) return selected({ ...p, [credentialUse]: loan }, OWNER, reason);
     if (credentialKindsForBackend(entry.id).length || app.config.credentials.lending !== "auto")
       return { kind: "blocked", reason: "凭据出借设置不允许借用本人登录" };
@@ -230,9 +231,9 @@ export function memberAccountPlan<P extends AgentProfile>(app: App, userId: stri
     return selected(accountFor(app, userId, p), userId, "成员已登录 " + entry.name + "，按成员 AI 顺序先用自己的账号");
   if (entry && pressure.known && policy === "owner" && app.config.agents.accountIsolation !== "require") {
     const use = selectCredential(app, userId, entry.id, true, supported, true);
-    if (use) return selected({ ...p, [credentialUse]: use }, OWNER, "本人额度充足，借用本人登录");
+    if (use) return selected({ ...p, [credentialUse]: use }, OWNER, `本人${ample}，借用本人登录`);
     if (!credentialKindsForBackend(entry.id).length && app.config.credentials.lending === "auto" && (supported || !accountBlocked(app, userId, p)))
-      return selected(p, OWNER, "本人额度充足，借用本人登录");
+      return selected(p, OWNER, `本人${ample}，借用本人登录`);
   }
   const blocked = accountBlocked(app, userId, p);
   if (blocked) {

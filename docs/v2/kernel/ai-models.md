@@ -61,13 +61,13 @@ Agent 仍是理解、调查、写作和编码的主体。语音、决策、图�
 
 开始排队时 `state` 为 `queued`，`position` 和 `message` 为 null；随后为 `waiting`，位置从 257 降到 253。本次没有预计时长或重置时间字段。`model_quota_low_priority` 是模型额度导致的低优先级标记，本例同时核对到该模型每日额度已用 100%。omem 的每日避让按配置的放弃次数判断。
 
-`traex models --json` 只显示模型说明与当前负载。`traex debug models --remote` 可读每日额度：模型条目的 `business_metadata.internal_daily_usage` 提供 `usagePercent`、`resetTime`（Unix 秒），以及额度总量、已用量和剩余量；没有每日窗口的模型此字段为 null。本机两个模型缓存也有同样的结构。命令行及 ACP 初始化未列出独立的额度读取方法，使用模型目录读取即可，无需模型回合。
+`traex models --json` 只显示模型说明与当前负载。`traex debug models --remote` 可读每日额度：模型条目的 `business_metadata.internal_daily_usage` 提供 `usagePercent`、`resetTime`（Unix 秒），以及额度总量、已用量和剩余量；没有每日窗口的模型此字段为 null。本机两个模型缓存也有同样的结构。命令行及 ACP 初始化未列出独立的额度读取方法，使用模型目录读取即可，无需模型回合。2026-12-25 起 omem 不再读这个字段：只剩一个模型还报每日窗口，读数一直是 0%，没有影响过选择。
 
 目录条目的 `quota` 声明只读命令、参数和字段路径，`quota-command.ts` 将输出映射为带 `model` / `models` 的 `QuotaWindow`，接入既有 `quotaAvoid`。模型名单来自目录，运行时不按后端名或模型名分支。声明同样供受信任插件使用，读取继承账号环境、账号沙箱和网络策略，限 20 秒、1 MiB；失败保留上次窗口和错误。只在提供方报出每日窗口的模型上使用额度避让。
 
 ### 软额度与模型负载（2026-12-05）
 
-TraeX 的每日额度是软额度：用完后仍能请求，只是排队优先级变低。目录条目在 `quota` 上写 `soft: true`，映射里再加 `loadPercent`、`queueSize`、`outQpm`、`totalQpm` 四个字段路径（TraeX 取 `business_metadata.load` 下的 `load_percent`、`queue_size`、`out_qpm`、`total_qpm`）。负载按模型存进同一份额度快照的 `loads`，单独记 `loadReadAt`；某个模型没有额度窗口时也照样留下负载。插件声明的后端写法相同。
+用完后仍能请求、只是排队优先级变低的是软额度，插件声明后端时在 `quota` 上写 `soft: true`。负载在映射里用 `loadPercent`、`queueSize`、`outQpm`、`totalQpm` 四个字段路径声明（TraeX 取 `business_metadata.load` 下的 `load_percent`、`queue_size`、`out_qpm`、`total_qpm`）。负载按模型存进同一份额度快照的 `loads`，单独记 `loadReadAt`；某个模型没有额度窗口时也照样留下负载。插件声明的后端写法相同。
 
 **读取与新鲜度**
 
@@ -83,10 +83,11 @@ TraeX 的每日额度是软额度：用完后仍能请求，只是排队优先�
 | `softQuotaLoadBelow` | 80 | 软额度用完后，负载低于它照常用 |
 | `loadAvoidAbove` | 100 | 负载达到它，有备选时排到后面；也用来解除或延长排队冷却 |
 
-**TraeX 的两档判断**
+**TraeX 只看负载**
 
-- 目录声明 `spentLoadThreshold: 150`，可以按来源用 `softQuotaLoadBelow` 覆盖。只有这个账号、这个模型的有效额度窗口已用完，且负载达到阈值，才把它排到备选。负载未知或额度还有剩余时照常尝试。
-- `skipLoadAbove: 200` 是上限。超过它时，即使这个模型没有额度限制、没有其他候选，也跳过。重新读到负载后，按这两档判断是否解除排队冷却。
+- 映射里不写 `usedPercent`、`resetsAt`、`windowMinutes`，就是不报额度的后端（`quotaless`）：额度视图带 `loadOnly: true`，没有窗口；库里以前存的窗口不再算数。
+- 要求“额度读得到”的地方不拦它：组里的 `quota: ok` 照常可用；成员借用本人登录、成员空间的后台任务用本人账号，只看账号策略和凭据出借设置。
+- `skipLoadAbove: 200` 是上限。超过它时，即使没有其他候选也跳过；不到时负载不影响先后，`loadAvoidAbove` 对它不起作用。重新读到负载后，按这个上限判断是否解除排队冷却。
 - 目录声明 `structuredQueue` 的后端只读排队事件。按登录、模型和本地日期累计成功等待时间、放弃等待时间。收到第一个位置后到排到为止至少一秒，才用这段时间和前进位数计算速度。
 - 至少两次有效记录、本次位置观察满 15 秒后，用今天和本次较快的速度估算剩余时间。超过剩余预算的 1.25 倍就提前切换。位置上限、最长等待和每日放弃上限仍然生效。
 
@@ -102,7 +103,7 @@ TraeX 的每日额度是软额度：用完后仍能请求，只是排队优先�
 
 自动选型交给决策模型的各组说明后面带上候选的现状（额度用完、负载、排队人数、QPM，或“负载未知”），选型记录里被排除的候选写同样的原因。
 
-**接口字段**：额度视图（`GET /api/ai/policy` 的 `backends[].quota`、`GET /api/agents/load` 的 `quota[]`、`list_ai_backends` 的 `quota`、`peer call <设备> agents`）新增 `soft`、`loads`（`[{ model, loadPercent, queueSize, outQpm, totalQpm }]`，过期时数值为 `null`）、`loadReadAt` 和 `loadStale`。
+**接口字段**：额度视图（`GET /api/ai/policy` 的 `backends[].quota`、`GET /api/agents/load` 的 `quota[]`、`list_ai_backends` 的 `quota`、`peer call <设备> agents`）新增 `soft`、`loadOnly`（不报额度时才有）、`loads`（`[{ model, loadPercent, queueSize, outQpm, totalQpm }]`，过期时数值为 `null`）、`loadReadAt` 和 `loadStale`。
 
 ## 按后端选择自身完全访问
 

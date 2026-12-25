@@ -269,7 +269,7 @@ function reveal(kind: string) {
             <img :src="b.qr" :alt="`${b.name} 的授权二维码`" width="180" height="180" />
           </div>
           <div v-if="b.state === 'logged-in' && b.quota" class="row wrap quota small">
-            <span class="muted">额度{{ b.quota.plan ? `（${b.quota.plan}）` : "" }}</span>
+            <span class="muted">{{ b.quota.loadOnly ? "不报额度" : `额度${b.quota.plan ? `（${b.quota.plan}）` : ""}` }}</span>
             <span v-for="w in b.quota.windows" :key="w.name" class="badge" :class="{ warn: w.used >= 80 }">{{ w.name }} 已用 {{ w.used }}%{{ w.resetsIn ? ` · ${w.resetsIn}后重置` : "" }}</span>
             <span v-if="!b.quota.windows.length && b.quota.error" class="muted ellipsis" :title="b.quota.error">读不到：{{ b.quota.error }}</span>
             <span class="spacer" />

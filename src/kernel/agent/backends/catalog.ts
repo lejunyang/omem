@@ -145,9 +145,8 @@ export const acpCatalog: CatalogEntry[] = [
   {
     id: "traex", promptUsage: "turn", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], ownMemoryOff: { args: ["-c", "features.memories=false"] }, extraWritable: "codex-permissions", commandSandbox: ["sandbox", "linux"], archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
     structuredQueue: true, tokenHistory: { format: "codex-rollout", root: "~/.trae", env: "TRAE_HOME", subdir: "cli" },
-    quota: { command: "traex", args: ["debug", "models", "--remote"], soft: true, spentLoadThreshold: 150, skipLoadAbove: 200, mapping: {
-      items: ["models"], model: ["slug"], usedPercent: ["business_metadata", "internal_daily_usage", "usagePercent"],
-      resetsAt: ["business_metadata", "internal_daily_usage", "resetTime"], windowMinutes: 1440, resetUnit: "seconds",
+    quota: { command: "traex", args: ["debug", "models", "--remote"], skipLoadAbove: 200, mapping: {
+      items: ["models"], model: ["slug"],
       loadPercent: ["business_metadata", "load", "load_percent"], queueSize: ["business_metadata", "load", "queue_size"],
       outQpm: ["business_metadata", "load", "out_qpm"], totalQpm: ["business_metadata", "load", "total_qpm"],
     } },

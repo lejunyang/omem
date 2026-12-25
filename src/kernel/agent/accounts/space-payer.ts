@@ -5,7 +5,7 @@ import { accessibleSpaces, OWNER, personalSpaceId, userName } from "../../../cor
 import { accountEntryFor, isAiMember, loggedIn, memberAccountChoice, memberAccountPlan, selectedMemberAccount } from "./accounts.ts";
 import { doubaoTokenSource } from "../../../adapters/backends/doubao/doubao-auth.ts";
 import { excluded } from "../backends/capacity.ts";
-import { quotaAvoid, quotaOf } from "./quota.ts";
+import { quotaAvoid, quotaless, quotaOf } from "./quota.ts";
 import { isInteractiveKind } from "../run/runs.ts";
 import { modelLabel } from "../ai/model-names.ts";
 
@@ -60,6 +60,7 @@ function onTheirAccount(app: App, payer: SpacePayer, p: AgentProfile): AgentProf
 export function ownerMayTakeSpaceWork(app: App, p: AgentProfile, pinned: boolean): string | null {
   if (pinned) return "这次运行指定了 AI，用本人的账号";
   if (p.transport === "doubao" || p.keyRef || !accountEntryFor(app, p)) return "不按人算额度的后端";
+  if (quotaless(p)) return `本人 ${p.name ?? p.id} 不报额度，不按额度拦`;
   const used = ownerUsed(app, p);
   const below = app.config.agents.members.spaceWork?.ownerBelow ?? 70;
   if (used === null) return null;

@@ -532,8 +532,8 @@ key 存在数据目录的 `secrets/ai-keys.json`，不写进 `config.json`，网
 | 配置 | 默认 | 作用 |
 | --- | --- | --- |
 | `loadMaxAgeMinutes` | 3 | 负载读数几分钟内算数，过期按未知 |
-| `softQuotaLoadBelow` | TraeX 150，其他 80 | 额度用完但还能请求时，负载低于它照常用 |
-| `loadAvoidAbove` | 100 | 负载到了它就先试别的。TraeX 另按 200 跳过 |
+| `softQuotaLoadBelow` | 80 | 插件的后端说明额度用完还能请求时，负载低于它照常用 |
+| `loadAvoidAbove` | 100 | 负载到了它就先试别的。TraeX 不看它，只按 200 跳过 |
 
 ### 会话和进程
 

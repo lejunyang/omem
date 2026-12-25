@@ -35,8 +35,15 @@ describe("declarative quota adapter", () => {
     ] });
     const traex = acpCatalog.find(e => e.id === "traex")!.quota!;
     expect(typeof traex).toBe("object");
-    expect(parseCommandQuota({ models: [{ slug: "Sample-Pro", business_metadata: { load: { load_percent: 33, queue_size: null }, internal_daily_usage: null } }] }, traex as typeof spec))
+    // Its daily usage is not read, whatever the command prints.
+    expect(parseCommandQuota({ models: [{ slug: "Sample-Pro", business_metadata: { load: { load_percent: 33, queue_size: null }, internal_daily_usage: { usagePercent: 100, resetTime: 4070995200 } } }] }, traex as typeof spec))
       .toEqual({ windows: [], loads: [{ model: "sample-pro", loadPercent: 33 }] });
+    expect(quotaCommandSchema.parse(traex)).toEqual(traex);
+    // A mapping reads usage with its reset and length, or only the load.
+    const { usedPercent, ...noUsage } = spec.mapping!;
+    expect(quotaCommandSchema.safeParse({ ...spec, mapping: noUsage }).success).toBe(false);
+    expect(quotaCommandSchema.safeParse({ ...spec, mapping: { items: ["models"], model: ["id"], usedPercent } }).success).toBe(false);
+    expect(quotaCommandSchema.safeParse({ ...spec, mapping: { items: ["models"], model: ["id"] } }).success).toBe(false);
   });
 
   it("refreshes once per account, expires load separately and preserves its read time on failure", async () => {
