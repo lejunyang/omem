@@ -23,8 +23,9 @@ export type Tool = {
   /** The arguments as JSON Schema, when the tool checks them elsewhere (an isolated plugin's process). */
   jsonSchema?: Record<string, unknown>;
   /**
-   * Large parameters few calls use, by name with what to say of them in the tool list of a run that has omem_help: the
-   * list sits in every session's context, so how to write them is only in the tool's help. Checked in full either way.
+   * Parameters with a large shape or a long description that few calls use, by name with what to say of them in the tool
+   * list of a run that has omem_help: the list sits in every session's context, so the rest is only in the tool's help.
+   * Checked in full either way.
    */
   brief?: Record<string, string>;
   /** Other names models call an argument by, with the tool's own: `slug` for `page`, as page links are written. Taken as given, never listed. */

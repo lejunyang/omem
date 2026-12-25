@@ -9,18 +9,34 @@ import { PAIR_LABELS } from "../loops/chat/pair/pair-labels.ts";
 import type { Capability } from "../kernel/identity/capabilities.ts";
 import type { GlobalPerm } from "../kernel/identity/permissions.ts";
 import { groupPage, helpPage, namedSection, nearSections } from "../kernel/tools/help-pages.ts";
-import { describeParams } from "../kernel/tools/shapes.ts";
+import { describeParams, signature } from "../kernel/tools/shapes.ts";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Offered as their own MCP tools whenever a run may use them. */
+/**
+ * Offered as their own MCP tools whenever a run may use them. Each sits in every session's context, so a tool is here for
+ * how often runs use it against how long it is (docs/v2/context/recall.md, "工具怎么给"): `show` and `notify`, long and
+ * used by one run in fifty, are behind omem_call; asking the owner and remembering stay whatever they are used.
+ */
 export const CORE_TOOLS = new Set([
-  "list_spaces", "search", "scan", "read_source", "source_outline", "find_symbol", "list_pages", "read_page", "write_page",
-  "recall", "remember", "supersede", "list_items", "read_item", "upsert_item", "notify",
-  "list_conversations", "read_conversation", "list_skills", "read_skill",
-  "ask_user", "wait_answer", "suggest_next", "say", "show", "lark_send",
+  "list_spaces", "search", "scan", "read_source", "find_symbol", "read_page", "write_page",
+  "recall", "remember", "list_items", "read_item", "upsert_item", "list_item_proposals",
+  "list_conversations", "read_conversation", "read_skill",
+  "ask_user", "suggest_next", "say", "stay_quiet", "lark_send",
   "list_sources", "write_file", "list_runs", "read_run", "wake", "cancel_wake",
+]);
+/**
+ * Behind omem_call and still used or looked up by more than one run in two hundred: the index has their parameters, so
+ * that calling one takes no look at omem_help first. For the rest the names would cost more than the looks they save.
+ */
+const SPELLED = new Set([
+  "source_outline", "list_pages", "supersede", "notify", "wait_answer", "withdraw_ask", "list_skills", "list_memory_folders",
+  "track_problem", "report_rule_failure", "list_rules", "resolve_item_proposal", "nominate_distill", "read_findings",
+  "metric_read", "metric_record", "import_url", "who_can",
+  "run_agent", "list_agents", "list_ai_backends", "work_status", "take_over_run", "settle_code_task", "list_flows",
+  "lark_read", "lark_message_file", "lark_chat_history", "lark_doc_fetch", "lark_doc_update", "lark_send_file", "list_lark_chats",
+  "run_protected_command", "report_command_trouble",
 ]);
 /** What a background role exists to hand in: always its own tool, and only for that role. */
 /**
@@ -64,10 +80,10 @@ export const DIRECT_ALL = 30;
  * (test/kernel/tools/tool-help.test.ts); a new tool goes into the group of its purpose, or a new group when none
  * fits, never a catch-all. `doc` is the reference page at skills/omem/references/<doc>.md (several
  * groups share one; plugin groups have none): omem_help(<group>) returns the group's sections of it
- * (kernel/tools/help-pages.ts).
+ * (kernel/tools/help-pages.ts). `names`: hardly ever used, so the index has only the names of its tools.
  */
 export type ToolCapability = Capability | GlobalPerm | "memory.write" | "wiki.write" | "owner";
-export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: string; doc?: string; tools: readonly string[] }[] = [
+export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: string; doc?: string; tools: readonly string[]; names?: boolean }[] = [
   { id: "proposals", capability: "ask.send", label: "提议的统一读取与晋升", doc: "proposals", tools: ["list_proposals", "read_proposal", "propose_promotion"] },
   { id: "web", capability: "search.use", label: "外部搜索与调研", doc: "web", tools: WEB_TOOL_NAMES },
   { id: "flow", capability: "owner", label: "流程：一件事的阶段和关卡", doc: "flows", tools: ["list_flows", "save_flow", "flow_start", "propose_request", "stage_report", "stage_reopen", "change_flow_steps", "note_item_change", "submit_item_step", "claim_commits", "attach_object", "read_flow_reviews", "read_flow_object", "submit_flow_reconcile"] },
@@ -75,19 +91,19 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "collect", capability: "sources.edit", label: "收进材料，找出要删的", doc: "sources", tools: ["import_url", "save_note", "write_file", "move_file", "digest_sources", "digest_results", "set_reading_pace", "lark_wiki_crawl", "find_to_delete"] },
   { id: "curate", capability: "owner", label: "空间与材料治理", doc: "sources", tools: ["create_space", "connect_repository", "relate_spaces", "add_users", "set_source_attention", "annotate_source", "review_notes", "attention_rules", "describe_source", "classify_source", "propose_archive_rule", "record_findings", "revise_source_finding", "update_profile", "submit_level_check"] },
   { id: "track", capability: "items.edit", label: "事项与需求", doc: "items", tools: ["req_tree", "req_read", "save_requirements", "split_requirements", "list_items", "read_item", "upsert_item", "settle_items", "propose_item_update", "list_item_proposals", "resolve_item_proposal", "submit_line_state", "propose_lines", "meeting_outcomes", "sync_assigned_item"] },
-  { id: "notifications", capability: "agents.manage", label: "事项通知排查", doc: "items", tools: ["repair_item_association", "inspect_item_notification", "read_item_repair", "refresh_item_notification", "ignore_notification_rule"] },
+  { id: "notifications", capability: "agents.manage", label: "事项通知排查", doc: "items", tools: ["repair_item_association", "inspect_item_notification", "read_item_repair", "refresh_item_notification", "ignore_notification_rule"], names: true },
   { id: "distill", capability: "memory.write", label: "沉淀：提名该补或该改的知识、核查线索、给提名下结论", doc: "wiki", tools: ["nominate_distill", "settle_leads", "settle_nominations", "add_asks"] },
   { id: "supervise", capability: "items.edit", label: "长任务跟进", doc: "supervise", tools: ["start_long_task", "message_supervisor", "long_task_status", "supervise_report", "record_follow_trial"] },
   { id: "delegate", capability: "owner", label: "交给别的 Agent 与查看运行", doc: "agents", tools: ["list_agents", "run_agent", ...WORK_BOARD_TOOLS, "ask_agent", "list_ai_backends", "propose_ai_policy", "switch_run_ai", "list_runs", "read_run", "take_over_run", "revise_reply_outcome", "review_reply_outcomes"] },
   { id: "pair", capability: "ask.send", label: `${PAIR_LABELS.name} 进展与检查`, doc: "agents", tools: ["pair_progress", "pair_note", "pair_verdict", "pair_look", "pair_merge"] },
   { id: "front", capability: "ask.send", label: "前台轮转交与停止", doc: "agents", tools: ["pass_to_turn", "stop_turn", "start_separate", "hand_to_assistant", "use_owner_login"] },
   { id: "skills", capability: "agents.manage", label: "技能与档案", doc: "agents", tools: ["list_skills", "read_skill", "save_skill", "share_skill", "organize_skills", "save_agent", "propose_profile_change", "read_change", "revise_proposal"] },
-  { id: "browser", capability: "owner", label: "本人的浏览器", doc: "browser", tools: ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_replay", "browser_login_state", "browser_login_propose", "browser_login_switch", "browser_tabs_overview", "browser_tabs_propose", "submit_tab_plan"] },
-  { id: "remote", capability: "owner", label: "远程操作的录制，借用别人的浏览器资料", doc: "remote", tools: ["list_recordings", "read_recording", "propose_operation_rule", "borrow_browser_profile"] },
+  { id: "browser", capability: "owner", label: "本人的浏览器", doc: "browser", tools: ["browser_tabs", "browser_read", "browser_act", "browser_fetch", "browser_wait", "browser_replay", "browser_login_state", "browser_login_propose", "browser_login_switch", "browser_tabs_overview", "browser_tabs_propose", "submit_tab_plan"], names: true },
+  { id: "remote", capability: "owner", label: "远程操作的录制，借用别人的浏览器资料", doc: "remote", tools: ["list_recordings", "read_recording", "propose_operation_rule", "borrow_browser_profile"], names: true },
   { id: "ask", capability: "owner", label: "问人、通知与判断方案", doc: "owner", tools: ["ask_user", "ask_member_progress", "wait_answer", "withdraw_ask", "suggest_next", "say", "show", "ui_page", "notify", "stay_quiet", ...DECISION_PLAN_TOOLS] },
   { id: "wake", capability: "owner", label: "唤醒、规则与在跟的问题", doc: "owner", tools: ["wake", "cancel_wake", "track_problem", "list_rules", "save_rule", "report_rule_failure", "act_as", "save_situation", "start_situation", "update_situation", "escalate_situation", "mark_situation", "propose_situation", "propose_probe", "first_look_outcome"] },
   { id: "coding", capability: "code.delegate", label: "编码交办与跟进", doc: "code", tools: ["propose_repo_lesson", "delegate_code", "review_branch", "share_review", "continue_code_run", "revise_finding", "stop_code_run", "resplit_change_points", "retry_code_progress", "apply_code_run", "settle_code_task"] },
-  { id: "improve", capability: "code.delegate", label: "改进循环：度量、留下或回退", doc: "code", tools: ["improve_start", "improve_round", "improve_status"] },
+  { id: "improve", capability: "code.delegate", label: "改进循环：度量、留下或回退", doc: "code", tools: ["improve_start", "improve_round", "improve_status"], names: true },
   { id: "git", capability: "code.delegate", label: "代码仓库与 Git", doc: "code", tools: ["name_work_branch", "list_branches", "code_branch", "clean_code_runs", "set_code_workspaces", "code_git_status", "code_git_action", "code_history", "sync_branch", "code_ci"] },
   { id: "code-handin", capability: "code.delegate", label: "编码与评审角色交结果", doc: "code", tools: ["review_task", "code_workspace", "submit_review", "submit_change_points", "rule_review", "plan_tasks", "finish_task", "report_task", "ask_reviewer", "dispatch_tasks", "verify_tasks", "plan_review", "rule_dispute", "submit_brief", "submit_design"] },
   { id: "code-results", capability: "code.delegate", label: "编码的验证结果：截图、报告与测试结果", doc: "code", tools: ["attach_artifact", "report_tests"] },
@@ -96,18 +112,18 @@ export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: strin
   { id: "plugins", capability: "owner", label: "插件", doc: "plugins", tools: ["plugin_query", "plugin_put"] },
   // Filled by the plugin of the same id when it loads (connect_list, connect_read…): roles name the group
   // before the plugin is there, and its tools come with it.
-  { id: "english", capability: "owner", label: "英语练习与今日学习", doc: "learning", tools: [] },
-  { id: "connect", capability: "owner", label: "已连接平台的读取与同步", doc: "connect", tools: [] },
+  { id: "english", capability: "owner", label: "英语练习与今日学习", doc: "learning", tools: [], names: true },
+  { id: "connect", capability: "owner", label: "已连接平台的读取与同步", doc: "connect", tools: [], names: true },
   // The built-in GitHub plugin's tools by purpose (PluginTool.group), as the person who connected GitHub.
-  { id: "github", capability: "owner", label: "GitHub：读仓库、PR、issue 和搜索", doc: "github", tools: [] },
-  { id: "github-write", capability: "owner", label: "GitHub：开改 PR 和 issue、评审、评论、分支和发布", doc: "github", tools: [] },
-  { id: "github-ci", capability: "owner", label: "GitHub：检查和 Actions 运行（看日志、重跑、手动触发）", doc: "github", tools: [] },
+  { id: "github", capability: "owner", label: "GitHub：读仓库、PR、issue 和搜索", doc: "github", tools: [], names: true },
+  { id: "github-write", capability: "owner", label: "GitHub：开改 PR 和 issue、评审、评论、分支和发布", doc: "github", tools: [], names: true },
+  { id: "github-ci", capability: "owner", label: "GitHub：检查和 Actions 运行（看日志、重跑、手动触发）", doc: "github", tools: [], names: true },
   // The built-in Figma plugin's tools (plugins/figma), as the caller's Figma connection (or one shared with them).
-  { id: "figma", capability: "owner", label: "Figma：读节点、渲染图、变量和组件", doc: "uidesign", tools: [] },
-  { id: "figma-write", capability: "owner", label: "Figma：在节点上发评论、挂开发资源链接", doc: "uidesign", tools: [] },
+  { id: "figma", capability: "owner", label: "Figma：读节点、渲染图、变量和组件", doc: "uidesign", tools: [], names: true },
+  { id: "figma-write", capability: "owner", label: "Figma：在节点上发评论、挂开发资源链接", doc: "uidesign", tools: [], names: true },
   // Filled by plugins whose object kinds declare actions (github_merge_pull_request…): the same tools as
   // the buttons on an item's object cards, each under its own approval rung (src/loops/flows/object-actions.ts).
-  { id: "object-actions", capability: "owner", label: "平台对象的动作（合并请求的合并……）", doc: "flows", tools: [] },
+  { id: "object-actions", capability: "owner", label: "平台对象的动作（合并请求的合并……）", doc: "flows", tools: [], names: true },
 ];
 
 // Built-in modules bring the groups and marks of their own tools (their manifest, kernel/modules/manifest.ts).
@@ -143,6 +159,13 @@ export const MERGED_TOOLS: Record<string, { into: string; how: string }> = {
   wake_later: { into: "wake", how: "传 after" },
   wake_on_message: { into: "wake", how: "传 on_message" },
   continue_agent_work: { into: "run_agent", how: "传 work_id，或 own_topic=true 且不传 name" },
+};
+
+/** Names models ask for that omem has under another: said to whoever asks, granted to nobody (unlike MERGED_TOOLS). */
+export const OTHER_NAMES: Record<string, string> = {
+  read_file: "omem 里的材料和工作文件用 read_source 读；你自己工作区里的文件用自带的读文件工具",
+  list_files: "omem 里的材料和工作文件用 list_sources 列；你自己工作区里的文件用自带的工具",
+  list_wakes: "待触发的唤醒用 cancel_wake 看，不传 id 就只列出来",
 };
 
 /**
@@ -194,7 +217,8 @@ const summary = (d: string) => {
   return s.length > 60 ? s.slice(0, 59) + "…" : s;
 };
 
-function grouped(tools: ToolInfo[]) {
+/** `index`: what sits in every session (omem_call's description), against the list omem_help gives when asked. */
+function grouped(tools: ToolInfo[], index = false) {
   const names = new Set(tools.map((t) => t.name));
   const out: string[] = [];
   const seen = new Set<string>();
@@ -202,7 +226,8 @@ function grouped(tools: ToolInfo[]) {
     const mine = tools.filter((t) => g.tools.includes(t.name) && !seen.has(t.name));
     if (!mine.length) continue;
     for (const t of mine) seen.add(t.name);
-    out.push(`${g.label}（${g.id}）：\n${mine.map((t) => `- ${t.name}：${summary(t.description)}`).join("\n")}`);
+    out.push(index && g.names ? `${g.label}（${g.id}）：${mine.map((t) => t.name).join("、")}`
+      : `${g.label}（${g.id}）：\n${mine.map((t) => `- ${t.name}${index && SPELLED.has(t.name) ? `(${signature(t.inputSchema)})` : ""}：${summary(t.description)}`).join("\n")}`);
   }
   const other = [...names].filter((n) => !seen.has(n));
   if (other.length) out.push(`其他：\n${other.map((n) => `- ${n}`).join("\n")}`);
@@ -214,12 +239,12 @@ export function metaSchemas(rest: ToolInfo[]): ToolInfo[] {
   return [
     {
       name: "omem_help",
-      description: `查看 omem 工具的用法：topic 填工具名（可用逗号分隔多个）看完整说明和参数；填分组 id（${TOOL_GROUPS.map((g) => g.id).join("、")}，或插件 id）看这一类的做法和要点；填说明里提到的节名只看那一节；不填列出本次能用的全部工具。`,
+      description: `查看 omem 工具的用法：topic 填 omem_call 里的工具名（可用逗号分隔多个）看完整说明和参数，已经单独列出的工具不用查；填分组 id（${TOOL_GROUPS.map((g) => g.id).join("、")}，或插件 id）看这一类的做法和要点；填说明里提到的节名只看那一节；不填列出本次能用的全部工具。`,
       inputSchema: { type: "object", properties: { topic: { type: "string", description: "工具名、分组 id、节名，或不填" } } },
     },
     {
       name: "omem_call",
-      description: `调用下面这些没有单独列出的 omem 工具（权限和直接调用一样）。不确定参数时先 omem_help(topic=工具名)。\n\n${grouped(rest)}`,
+      description: `调用下面这些没有单独列出的 omem 工具（权限和直接调用一样）。括号里写了参数的照着填，带 ? 的可以不填；没写的先 omem_help(topic=工具名)，有分组只列了名字的，先 omem_help(topic=分组 id)。\n\n${grouped(rest, true)}`,
       inputSchema: {
         type: "object",
         properties: { tool: { type: "string", description: "工具名" }, args: { type: "object", description: "该工具的参数（对象）", additionalProperties: true } },
@@ -258,7 +283,7 @@ export function helpText(allowed: ToolInfo[], topic?: string | null): string {
   return [...names
     .map((n) => {
       const x = allowed.find((a) => a.name === n);
-      if (!x) return MERGED_TOOLS[n] ? `${n} 已并入 ${MERGED_TOOLS[n].into}：${MERGED_TOOLS[n].how}。` : `${n}：本次不能用或没有这个工具。`;
+      if (!x) return MERGED_TOOLS[n] ? `${n} 已并入 ${MERGED_TOOLS[n].into}：${MERGED_TOOLS[n].how}。` : OTHER_NAMES[n] ? `${n}：omem 没有这个工具，${OTHER_NAMES[n]}。` : `${n}：本次不能用或没有这个工具。`;
       const params = describeParams(x.inputSchema);
       return `## ${x.name}\n\n${x.description}\n\n参数：\n${params || "（无）"}`;
     }), ...[...about].map((x) => (x.text.length <= WITH_TOOL ? x.text : `做法较长，见 omem_help(topic="${x.title}")。`))]

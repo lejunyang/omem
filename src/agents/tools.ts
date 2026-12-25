@@ -19,7 +19,7 @@ import { toolRuleApprover, toolChannelIdentity, runWithChannelIdentity } from ".
 import { held } from "../kernel/tools/approval.ts";
 import type { App } from "../core/app.ts";
 import type { StepOperation } from "../context/items/changes/change-step-store.ts";
-import { TOOL_GROUPS, helpText, MERGED_TOOLS, WEB_TOOL_NAMES, WORK_BOARD_TOOLS } from "./tool-help.ts";
+import { CORE_TOOLS, DIRECT_ALL, TOOL_GROUPS, helpText, MERGED_TOOLS, OTHER_NAMES, WEB_TOOL_NAMES, WORK_BOARD_TOOLS } from "./tool-help.ts";
 import { toolList, contextToolNames, toolSchemas, alwaysApprove } from "../kernel/tools/catalog.ts";
 import type { ImageToolOutput } from "../kernel/tools/mcp-server.ts";
 import { isTaped, recordTool, LIVE_TOOLS } from "../loops/improve/evals/tape.ts";
@@ -49,7 +49,7 @@ export { calledThrough } from "../kernel/tools/history.ts";
 export { runSendFile } from "../kernel/tools/files.ts";
 export {
   type HostTool, registerTool, unregisterTools, toolAlwaysApproves, toolList, dropUnavailable, contextToolNames,
-  toolSchemas, mcpTools,
+  toolSchemas, mcpTools, atHand,
 } from "../kernel/tools/catalog.ts";
 export {
   issueToolToken, retargetToolToken, trackCommandTurns, outsideCommandTurn, beginCommandTurn, onToolTokenRevoked,
@@ -215,6 +215,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   if (!tool && MERGED_TOOLS[name]) return { text: `工具 ${name} 已并入 ${MERGED_TOOLS[name].into}：${MERGED_TOOLS[name].how}`, isError: true };
   if (!tool) {
     const near = meant(name, [...contextToolNames(ctx)]);
+    if (OTHER_NAMES[name]) return { text: `工具 ${name} 不可用：omem 没有这个工具，${OTHER_NAMES[name]}。`, isError: true };
     return { text: `工具 ${name} 不可用：omem 没有这个工具${near ? `，是不是 ${near}？` : "。"}能用的工具和做法用 omem_help 看。`, isError: true };
   }
   if (ctx.plugin && ["search", "list_sources", "read_source"].includes(name)) {
@@ -274,8 +275,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   args = settled.args as typeof args;
   if (names && Object.keys(names.guesses).length) return { text: `参数错误：${argNamesText(name, names)}`, isError: true };
   const parsed = parseArgs(tool.schema, args ?? {});
-  // Of a tool listed without the full shape of its arguments (Tool.brief): where the shape is.
-  const shape = !parsed.success && parsed.error.issues.some((i) => tool.brief?.[String(i.path[0])]) ? `。每种怎么写见 omem_help("${name}")` : "";
+  // Not listed with the full shape of its arguments (Tool.brief, or behind omem_call): where the shape is.
+  const shape = !parsed.success && (parsed.error.issues.some((i) => tool.brief?.[String(i.path[0])]) || (!CORE_TOOLS.has(name) && contextToolNames(ctx).size > DIRECT_ALL)) ? `。每项怎么写见 omem_help("${name}")` : "";
   if (!parsed.success) return { text: `参数错误：${issuesText(parsed.error.issues)}${names ? `；${argNamesText(name, names)}` : ""}${shape}`, isError: true };
   if (ctx.itemStepOperation) {
     try {

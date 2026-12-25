@@ -84,6 +84,13 @@ export function registerItemUpdateTool() {
       materials_remove: z.array(z.string()).optional().describe("要移除的材料：材料编号，或 kind:ref"),
       for_user: z.string().optional().describe("只在整理有多位 omem 用户的群或文档时：写在这位用户名下（任务里列出的 id）。不带 id 是新建，进他的个人空间（材料在他也能记事项的共享空间里时进那个空间）；带 id 是更新他已有的那件（记进展、改状态）。parent 只能填他自己的线，或任务里列出的共同的线（挂上去他就成了跟进人）。来源只能引用那个群或文档的行"),
     }),
+    brief: {
+      why: "新建、且不是本人这一轮亲口要的事项时必填：一句话说清谁要本人做什么、为什么是他的事，带引用（src:…#L… 或 msg:…）。别人负责的、已经有结果的不建，说不出来也不要建",
+      follow: "新建、且不是本人这一轮亲口要的事项时必填：盯什么结果、出现什么信号算完。只写得出“留意一下”的不要建",
+      my_step: "可选：这件事里你自己能动手的一步，宿主拿 ask 问本人一次，本人点了就开工：{text, kind: read|test|code|ask|data, ask}。写法见 omem_help(\"upsert_item\")",
+      materials_add: "{kind, ref, branch?, base?, note?}：source 填材料 id，repo（可带 branch、base）和 space 填空间 id，conversation、run、req 填各自的 id；note 写这份材料怎么用",
+      for_user: "只在整理有多位 omem 用户的群或文档时用：写在哪位用户名下。写法见 omem_help(\"upsert_item\")",
+    },
     handler: async (ctx, a) => {
       // Written for someone else in a group or document read once for everyone (items/read-for.ts).
       let readFor: { user: string; via: string; said?: string } | null = null;
