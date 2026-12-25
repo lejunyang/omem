@@ -10,7 +10,7 @@ export type Tab = "collect" | "kept" | "log";
 type Patch = { name?: string; collect?: Collect | null; scope?: Scope | null };
 
 /**
- * What the parts of “我的资料” share (components/mine/): the person's settings and rules, their recent chats as Feishu
+ * What the parts of “采集设置” share (components/mine/): the person's settings and rules, their recent chats as Feishu
  * lists them (slow, so asked once and again only when what is done with them may have changed), and the rule being written.
  */
 function create() {

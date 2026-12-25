@@ -11,7 +11,8 @@ import UiSegmented from "../../../../ui/UiSegmented.vue";
 /**
  * 设置 → 安全 → 凭据的出借 (docs/v2/kernel/credentials.md “接口和设置”): how members' credentials are lent
  * (`credentials.lending`), whether the owner's login answers when a member's own gives nothing
- * (`credentials.ownerFallback`), whether the owner's identity may pull a holder into the asking group
+ * (`credentials.ownerFallback`), whether a member without a Git login works on the owner's (`credentials.ownerGit`),
+ * whether the owner's identity may pull a holder into the asking group
  * (`credentials.confirm.inviteAsOwner`), and what a member's run does on a backend they have not logged
  * in to (`agents.accountsDefault`; per backend in 设置 → 成员 → 成员的 AI 账号). Only the owner changes
  * them; whoever may see the security area gets the same card read-only (SetCard `keys`).
@@ -19,7 +20,7 @@ import UiSegmented from "../../../../ui/UiSegmented.vue";
 const KEYS = ["credentials", "agents.accountsDefault"];
 const { config, ownerName, saveConfig } = useSettings();
 /** The server leaves out what only the owner changes when it answers someone else: then the values are not known. */
-const cred = computed<{ lending: Lending; ownerFallback?: boolean; confirm: { inviteAsOwner: boolean } } | null>(() => config.value?.credentials ?? null);
+const cred = computed<{ lending: Lending; ownerFallback?: boolean; ownerGit?: boolean; confirm: { inviteAsOwner: boolean } } | null>(() => config.value?.credentials ?? null);
 const accountsDefault = computed<AccountsDefault | null>(() => config.value?.agents?.accountsDefault ?? null);
 const lendingHint = computed(() => LENDING.find((l) => l.value === cred.value?.lending)?.hint ?? "");
 const defaultHint = computed(() => ACCOUNTS_DEFAULT.find((a) => a.value === accountsDefault.value)?.hint ?? "");
@@ -38,6 +39,10 @@ function setFallback(on: boolean) {
   if (!cred.value) return;
   void saveConfig({ credentials: { ...cred.value, ownerFallback: on } }, on ? `已打开：成员查不到时提醒他授权，先用${ownerName.value}的登录查` : "已关闭：成员查不到时不再用你的登录兜底");
 }
+function setGit(on: boolean) {
+  if (!cred.value) return;
+  void saveConfig({ credentials: { ...cred.value, ownerGit: on } }, on ? "已打开：成员没登录 Git 时用你的，提交署他的名" : "已关闭：成员要登录自己的 Git 才能拉取和推送");
+}
 function setDefault(v: AccountsDefault) {
   void saveConfig({ agents: { accountsDefault: v } }, `成员没登录时：${ACCOUNTS_DEFAULT.find((a) => a.value === v)?.label}`);
 }
@@ -53,6 +58,9 @@ function setDefault(v: AccountsDefault) {
       </SetRow>
       <SetRow label="查不到时用你的登录兜底" hint="成员跑只读命令时先用他自己的登录；没登录、过期或没权限，就提醒他去授权，同时用你的登录接着查，不等他。写操作他自己没权限时，会私聊发卡片问你要不要用你的登录执行那一条" :off="cred.lending !== 'auto'">
         <UiCheckbox :model-value="!!cred.ownerFallback" switch size="sm" :disabled="cred.lending !== 'auto'" aria-label="成员查不到时用你的登录兜底" @change="setFallback" />
+      </SetRow>
+      <SetRow v-if="cred.ownerGit !== undefined" label="成员没登录 Git 时用你的" hint="他不用自己配密钥：拉代码、交办后的推送用这台机器上你的 Git，提交的用户名和邮箱还是他的。密钥不离开这台机器；不能直接推默认分支，每次使用都有审计。他登录了自己的 Git 就用他自己的" :off="cred.lending !== 'auto'">
+        <UiCheckbox :model-value="cred.ownerGit" switch size="sm" :disabled="cred.lending !== 'auto'" aria-label="成员没登录 Git 时用你的" @change="setGit" />
       </SetRow>
       <SetRow label="拉持有人进群" hint="持有人在确认卡上点了“进入群聊”、机器人又拉不进来时，用你的身份把他拉进群" :off="cred.lending === 'off'">
         <UiCheckbox :model-value="cred.confirm.inviteAsOwner" switch size="sm" :disabled="cred.lending === 'off'" aria-label="用你的身份拉持有人进群" @change="setInvite" />

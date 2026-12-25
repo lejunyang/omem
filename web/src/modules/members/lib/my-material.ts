@@ -1,5 +1,5 @@
 /**
- * 账号页“我的资料”（docs/v2/context/capture-privacy.md 第 2、3、8 节）怎么读、怎么改：收集和范围的几档换成人话，
+ * 账号页“采集设置”（docs/v2/context/capture-privacy.md 第 2、3、8 节）怎么读、怎么改：怎么处理、谁能看到的几档换成人话，
  * 规则的条件和一行一条的编辑互转。写法和服务端一样（src/kernel/identity/capture/rules.ts）。
  */
 export type Collect = "skip" | "store" | "involved" | "ingest";
@@ -27,10 +27,10 @@ export type Decided<T> = { value: T } & Origin;
 export type MyChat = { chatId: string; name: string; kind: Kind; muted: boolean; external?: boolean; on: boolean; collect: Decided<Collect>; scope: Decided<Scope> };
 
 export const COLLECT: { value: Collect; label: string; hint: string }[] = [
-  { value: "skip", label: "不收", hint: "不读，也不存" },
-  { value: "store", label: "只存", hint: "能搜到原文，不整理成记忆、事项和 Wiki" },
-  { value: "involved", label: "与我有关时整理", hint: "都存下；有你说的话、@ 你、或你参与的话题时才整理" },
-  { value: "ingest", label: "都整理", hint: "每批新内容都交给助手整理" },
+  { value: "skip", label: "不采集", hint: "不读，也不存" },
+  { value: "store", label: "只保存", hint: "能搜到原文，不整理成记忆、事项和 Wiki" },
+  { value: "involved", label: "与我有关才整理", hint: "都存下；有你说的话、@ 你、或你参与的话题时才整理" },
+  { value: "ingest", label: "保存并整理", hint: "每批新内容都交给助手整理" },
 ];
 export const SCOPE: { value: Scope; label: string; hint: string }[] = [
   { value: "private", label: "仅私下", hint: "只有你能看；只在你和助手私聊、在网页里问时用，群里不用" },
@@ -77,7 +77,7 @@ export const howLabel = (field: Field, how: How) => (field === "about" ? (how ==
 const TEXTS: How[] = ["contains", "!contains", "in", "!in", "startsWith", "!startsWith", "endsWith", "!endsWith"];
 export const howsOf = (field: Field): How[] => (inputOf(field) === "words" ? TEXTS : inputOf(field) === "flag" ? ["is", "!is"] : ["in", "!in"]);
 
-/** 编辑里的一行。`text` 是正在打的几个词，用顿号隔开，或那一句话；类型和具体的会话在 `ids`。`hold`：模型判断不了就先不收。 */
+/** 编辑里的一行。`text` 是正在打的几个词，用顿号隔开，或那一句话；类型和具体的会话在 `ids`。`hold`：模型判断不了就先不采集。 */
 export type Row = { field: Field; how: How; ids: string[]; text: string; hold?: boolean };
 export const newRow = (field: Field = "name"): Row => ({ field, how: howsOf(field)[0], ids: [], text: "" });
 const SEPARATORS = /[,，、]/;
@@ -143,7 +143,7 @@ export function conditionProblem(d: Draft): string {
   const empty = d.rows.find(r => inputOf(r.field) !== "flag" && !valuesOf(r).length);
   return empty ? `“${fieldOf(empty.field).label}”那一条还没写完` : "";
 }
-export const draftProblem = (d: Draft) => conditionProblem(d) || (d.collect || d.scope ? "" : "“怎么收”和“给谁看”至少选一个，不然这条规则什么也不改");
+export const draftProblem = (d: Draft) => conditionProblem(d) || (d.collect || d.scope ? "" : "“怎么处理”和“谁能看到”至少选一个，不然这条规则什么也不改");
 export const draftCondition = (d: Draft, names: Record<string, string>) => (d.rows ? rowsCondition(d.mode, d.rows, names) : d.written!);
 /** 没起名字时用条件当名字。 */
 export function draftName(d: Draft, names: Record<string, string>): string {
@@ -165,7 +165,7 @@ export function moved<T>(list: T[], from: number, to: number): T[] {
   return out;
 }
 
-// ------------------------------------------------------------------ 已经收的、没收的
+// ------------------------------------------------------------------ 已采集的内容、没采集的
 
 export type Kept = { id: string; kind: "chat" | "doc" | "event" | "meeting"; what: Kind; title: string; updatedAt: string; url?: string; scope: Scope; said: boolean; target?: string; labels?: string[] };
 /**
@@ -189,9 +189,9 @@ export function timeRange(value: string, now = Date.now()): { since?: string; un
 /** `sure`：模型判的，有多大把握；`waits`：还没判过，是模型没响应，还是没把握。 */
 export type NotKept = { kind: string; target: string; messageId: string; name: string; by: Origin["by"]; rule: string | null; ruleName: string | null; at: string; sure?: number; waits?: "model" | "doubt" };
 export const percent = (sure: number) => `${Math.round(sure * 100)}%`;
-/** 一句话规则怎么没收的；固定条件定的是空串。 */
-export const judgedText = (r: Pick<NotKept, "sure" | "waits">) => (r.waits === "model" ? "模型没有响应，还没判过，先不收；恢复后自动补上" : r.waits === "doubt" ? `模型没把握（${percent(r.sure ?? 0)}），先没收` : r.sure === undefined ? "" : `模型判的，把握 ${percent(r.sure)}`);
+/** 一句话规则怎么没采集的；固定条件定的是空串。 */
+export const judgedText = (r: Pick<NotKept, "sure" | "waits">) => (r.waits === "model" ? "模型没有响应，还没判过，先不采集；恢复后自动补上" : r.waits === "doubt" ? `模型没把握（${percent(r.sure ?? 0)}），先没采集` : r.sure === undefined ? "" : `模型判的，把握 ${percent(r.sure)}`);
 export const notKeptWhat = (r: NotKept) =>
   r.kind === "chat" ? (r.messageId ? "里面的一条消息" : "整个会话") : r.kind === "event" ? "一个日程" : r.kind === "meeting" ? "一份妙记" : "一篇文档";
-/** 能不能单独设成收：会话和文档可以，日程、妙记只能改规则。 */
+/** 能不能单独设成采集：会话和文档可以，日程、妙记只能改规则。 */
 export const canKeep = (r: Pick<NotKept, "kind">) => r.kind !== "event" && r.kind !== "meeting";

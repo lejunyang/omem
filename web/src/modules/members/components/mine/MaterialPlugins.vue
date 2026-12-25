@@ -26,7 +26,7 @@ async function set(f: MyFilter, on: boolean, before = f.mine?.before ?? false) {
   busy.value = f.key;
   try {
     await put(`/api/my/material-filters/${encodeURIComponent(f.key)}`, on === !!f.owner && !before ? null : { on, before });
-    toast(on ? "从新收的内容开始经过它" : "你的内容不再经过它", "ok");
+    toast(on ? "从新采集的内容开始经过它" : "你的内容不再经过它", "ok");
     await load();
   } catch (e) {
     toast((e as Error).message, "error");
@@ -40,7 +40,7 @@ const who = (f: MyFilter) => (!f.owner ? (f.mine?.on ? "你自己加的" : "没�
   <section v-if="failed || !list || list.length" class="card set-card">
     <header class="set-card-head">
       <h3 class="set-title">正在看我材料的插件</h3>
-      <HelpText>你的内容收进来之前、移到团队空间之前，先给打开的插件看一遍：不收、打码、改给谁看、贴标签。它们会看到原文；做过什么在“记录”里。</HelpText>
+      <HelpText>你的内容采集进来之前、移到团队空间之前，先给打开的插件看一遍：不采集、打码、改谁能看到、贴标签。它们会看到原文；做过什么在“记录”里。</HelpText>
     </header>
     <Skeleton v-if="!list && !failed" class="set-pad" :rows="2" />
     <div v-else-if="failed" class="set-pad row wrap small"><span class="warn-text">没读到：{{ failed }}</span><button type="button" class="btn sm" @click="load">再试一次</button></div>

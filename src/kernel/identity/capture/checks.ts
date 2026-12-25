@@ -10,8 +10,8 @@ import type { MaterialMoment } from "../../../../packages/plugin-sdk/material.ts
  * of them did in `detail`.
  */
 export const CHECK_RESULTS = {
-  held: "没有响应，还没收", later: "先收下，等恢复了再看", skip: "不收", out: "没把握，先没收", doubt: "没把握，先按没有这条规则收下", ask: "移到团队前先问", private: "改成仅私下", mine: "留在自己这里", shared: "可以共享",
-  mask: "打码", rewrite: "改写", store: "收下但不整理", take: "收下", tag: "贴标签",
+  held: "没有响应，还没采集", later: "先采集进来，等恢复了再看", skip: "不采集", out: "没把握，先没采集", doubt: "没把握，先按没有这条规则采集", ask: "移到团队前先问", private: "改成仅私下", mine: "留在自己这里", shared: "可以共享",
+  mask: "打码", rewrite: "改写", store: "只保存，不整理", take: "采集", tag: "贴标签",
 } as const;
 type Result = keyof typeof CHECK_RESULTS;
 /**

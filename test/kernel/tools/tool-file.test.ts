@@ -2,7 +2,8 @@ import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { isOsdkShim, toolCommand, toolFile } from "../../../src/core/tools.ts";
+import { toolCommand, toolFile } from "../../../src/core/tools.ts";
+import { shimManager } from "../../../src/kernel/agent/commands/program-path.ts";
 
 // The command executor runs aad in a sandbox that does not see osdk's state: a shim that works on the
 // host fails there with "no backend provides", so the sandbox needs the installed program itself.
@@ -23,8 +24,8 @@ describe.skipIf(process.platform === "win32")("toolFile", () => {
 
   it("skips osdk's shim that answers on the host and names the installed program", () => {
     expect(toolCommand("aad")).toEqual(["aad"]);
-    expect(isOsdkShim(join(shims, "aad"))).toBe(true);
-    expect(isOsdkShim(join(inst, "aad"))).toBe(false);
+    expect(shimManager(join(shims, "aad"))).toBeNull();
+    expect(shimManager(join(inst, "aad"))).toBeUndefined();
     expect(toolFile("aad")).toBe(join(inst, "aad"));
   });
 });
