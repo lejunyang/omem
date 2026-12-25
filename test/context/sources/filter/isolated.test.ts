@@ -25,7 +25,7 @@ beforeEach(async () => {
   createSpace(app, { id: "team", name: "项目 A", kind: "project" });
   cpSync("examples/plugins/guardkit", join(app.home, "plugins", "guardkit"), { recursive: true });
   await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
-  expect(await trustPlugin(app, "guardkit")).toMatchObject({ runMode: "isolated", permissions: { material: { can: ["不收", "改给谁看", "打码", "贴标签"] } } });
+  expect(await trustPlugin(app, "guardkit")).toMatchObject({ runMode: "isolated", permissions: { material: { can: ["不采集", "改给谁看", "打码", "贴标签"] } } });
   server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
 });
 afterEach(async () => { vi.restoreAllMocks(); forgetPlugin("guardkit"); await server.close(); app.db.close(); });
@@ -37,7 +37,7 @@ it("信任了还不看任何东西；打开以后才经过它，设置页和自�
   expect(sourceText(app, (await bringText(app, "team", { text: "月薪 3.5 万，请查收" }, by)).id)).toBe("月薪 ［已隐去：薪资］，请查收");
   await expect(bringText(app, "team", { text: "请勿留存" }, by)).rejects.toThrow("写着请勿留存");
   expect((await ask("GET", "/api/my/material-filters")).filters).toMatchObject([{ key: KEY, on: true, owner: { spaces: null, force: false }, mine: null }]);
-  expect((await ask("GET", "/api/my/material-checks")).rows.flatMap((r: { checks: { says: string }[] }) => r.checks.map((c) => c.says)).sort()).toEqual(["不收", "打码"]);
+  expect((await ask("GET", "/api/my/material-checks")).rows.flatMap((r: { checks: { says: string }[] }) => r.checks.map((c) => c.says)).sort()).toEqual(["不采集", "打码"]);
   const [f] = (await ask("GET", "/api/materials/filters")).filters;
   expect(f).toMatchObject({ count: 2, averageMs: expect.any(Number) });
 });

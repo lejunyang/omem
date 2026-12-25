@@ -11,13 +11,15 @@ import { createChatAsBot } from "../identity/lark-invite.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
 import { larkClientFor } from "../messages/lark-send.ts";
 import { larkConfig } from "../module/config.ts";
+import { awaitGroupName, keepGroupNames } from "../bot/reception-name.ts";
 
 const token = () => randomBytes(24).toString("hex");
 const code = z.string().regex(/^[0-9a-f]{48}$/);
 const hostKey = (id: string) => "lark.reception.host." + id;
 const linkKey = (key: string) => "lark.reception.link." + sha256(key);
 const read = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value;
-type Link = { key: string; appId: string; openId: string; template: string; count: number };
+/** `rename` / `preview` are absent on links made before they existed: the group is renamed, the text is the default. */
+type Link = { key: string; appId: string; openId: string; template: string; count: number; rename?: boolean; preview?: string };
 const defaultTemplate = "{姓名} · 咨询 {序号}";
 const placeholders = /\{(姓名|日期|时间|序号)\}/g;
 
@@ -45,6 +47,34 @@ function hostOf(app: App, user: string) {
   return { user, openId, appId: cfg.appId, name: nameForOthers(app, user) };
 }
 
+const defaultPreview = (name: string) => `和${name}建群`;
+
+/**
+ * What Feishu shows in place of the address (链接预览, https://open.feishu.cn/document/development-link-preview/link-preview-development-guide):
+ * the owner registers `rule` in the bot's app, Feishu then asks for the text (receptionPreview). A rule names a domain, never an IP.
+ */
+const seenKey = "lark.reception.preview.seen";
+function previewSetup(app: App, appId: string) {
+  const { host, hostname } = new URL(app.config.webUrl!);
+  const named = hostname.includes(".") && !/^[\d.]+$/.test(hostname);
+  return { rule: named ? host + "/lark/r" : null, console: `https://open.feishu.cn/app/${appId}`, seenAt: read(app, seenKey) ?? null };
+}
+
+/** `url.preview.get`: Feishu is about to show a link of ours to someone. Anything but a live signature link keeps its address. */
+export function receptionPreview(app: App, data: { context?: { url?: string } }) {
+  const key = /\/lark\/(?:r\/|#\/reception\/)([0-9a-f]{48})(?![0-9a-f])/.exec(data.context?.url ?? "")?.[1];
+  if (!key) return {};
+  try {
+    const host = recipient(app, key), today = localStamp(Date.now(), app.config.timezone).slice(0, 10);
+    // The settings page says whether the registration works; once a day is enough for that.
+    if (read(app, seenKey) !== today) setKv(app.db, seenKey, today);
+    return { inline: { title: ownLink(app, host.user)?.preview || defaultPreview(host.name) } };
+  } catch (e) {
+    if (e instanceof HttpError) return {};
+    throw e;
+  }
+}
+
 /** A link stays bound to the same person, app and Feishu account even across a reconfiguration. */
 function recipient(app: App, key: string) {
   const user = read(app, linkKey(key));
@@ -60,14 +90,17 @@ function settings(app: App, user: string) {
   const host = hostOf(app, user);
   const active = link && host && link.appId === host.appId && link.openId === host.openId;
   return {
-    url: active ? new URL("/lark/#/reception/" + link.key, app.config.webUrl).href : null,
+    url: active ? new URL("/lark/r/" + link.key, app.config.webUrl).href : null,
     enabled: !!link, template: link?.template ?? defaultTemplate,
     fields: fields(app, nameForOthers(app, user), (link?.count ?? 0) + 1),
+    rename: link?.rename ?? true, preview: link?.preview || defaultPreview(nameForOthers(app, user)),
+    // Registering the address is done in the bot's app, which is the owner's.
+    linkPreview: host && { ...previewSetup(app, host.appId), manage: isOwner(app, user) },
     problem: !host ? "请先设置网页地址、启用飞书机器人，并绑定自己的飞书身份" : link && !active ? "飞书身份已变更，请停用旧链接后重新生成" : null,
   };
 }
 
-function configure(app: App, user: string, { enabled, template }: { enabled: boolean; template?: string }) {
+function configure(app: App, user: string, { enabled, template, rename, preview }: { enabled: boolean; template?: string; rename?: boolean; preview?: string }) {
   return tx(app.db, () => {
     const current = ownLink(app, user);
     if (enabled) {
@@ -78,11 +111,13 @@ function configure(app: App, user: string, { enabled, template }: { enabled: boo
       const count = current?.count ?? 0;
       const format = template ?? current?.template ?? defaultTemplate;
       groupName(format, fields(app, host.name, count + 1));
-      setKv(app.db, hostKey(user), JSON.stringify({ key, appId: host.appId, openId: host.openId, template: format, count }));
+      setKv(app.db, hostKey(user), JSON.stringify({ key, appId: host.appId, openId: host.openId, template: format, count,
+        rename: rename ?? current?.rename ?? true, preview: preview ?? current?.preview } satisfies Link));
       if (!current) setKv(app.db, linkKey(key), user);
     } else if (!enabled && current) {
       run(app.db, "delete from kv where key in (?, ?)", hostKey(user), linkKey(current.key));
     }
+    if (!enabled || rename === false) keepGroupNames(app, user);
     audit(app, user, "lark.reception.link", user, { enabled });
     return settings(app, user);
   });
@@ -114,6 +149,7 @@ async function openGroup(app: App, ticket: Ticket, nonce: string) {
         owner: { openId: host.openId, name: host.name }, people: [], bots: [],
       }, { bot: "main", uuid, requestedBy: host.user });
       ticket.chatId = made.chatId;
+      if (ownLink(app, host.user)?.rename !== false) awaitGroupName(app, made.chatId, { user: host.user, appId: host.appId, name: ticket.name });
     } catch {
       throw new HttpError(502, "机器人暂时无法建群，请稍后重试或直接联系对方");
     }
@@ -144,7 +180,12 @@ export function registerReception(server: FastifyInstance, app: App) {
     return settings(app, who(req));
   });
   server.put("/api/lark/reception", async req =>
-    configure(app, who(req), q(z.object({ enabled: z.boolean(), template: z.string().trim().min(1).max(120).optional() }).strict(), req.body)));
+    configure(app, who(req), q(z.object({ enabled: z.boolean(), template: z.string().trim().min(1).max(120).optional(),
+      rename: z.boolean().optional(), preview: z.string().trim().min(1).max(60).regex(/^[^\r\n]+$/).optional() }).strict(), req.body)));
+
+  // The address in the signature: a path of its own, so Feishu's preview rule covers these links and nothing else of omem.
+  server.get("/lark/r/:key", async (req, reply) =>
+    reply.header("cache-control", "no-store").redirect("/lark/#/reception/" + q(z.object({ key: code }), req.params).key));
 
   // No session or user credentials on these two routes. Only the host can pick the recipient.
   const tickets = new Map<string, Ticket>();

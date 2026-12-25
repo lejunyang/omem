@@ -13,7 +13,7 @@ import SetRow from "./SetRow.vue";
 
 /**
  * 设置 → 采集 → 处理：账号密码、证件号、银行卡号认出来以后怎么办和哪些不管（`materials.secrets`），现在经过哪些插件，
- * 和把已经收的重新处理一遍（docs/v2/context/capture-privacy.md 5.4）。
+ * 和把已采集的内容重新处理一遍（docs/v2/context/capture-privacy.md 5.4）。
  */
 const { config, saveConfig } = useSettings();
 const materials = computed(() => config.value.materials as Materials);
@@ -43,8 +43,8 @@ async function look() {
 }
 async function start() {
   const name = state.spaces.find((s) => s.id === space.value)?.name ?? space.value;
-  if (!(await confirmDialog(`把「${name}」里已经收的重新处理一遍？`, {
-    message: "按现在的设置和插件，一份一份地看。处理过的团队副本从原文重新做；没有原文的从平台重新读，平台上已经没了的恢复不了，做完会列出来。插件说不收的会删掉。", okText: "开始",
+  if (!(await confirmDialog(`把「${name}」里已采集的内容重新处理一遍？`, {
+    message: "按现在的设置和插件，一份一份地看。处理过的团队副本从原文重新做；没有原文的从平台重新读，平台上已经没了的恢复不了，做完会列出来。插件判为不采集的会删掉。", okText: "开始",
   }))) return;
   starting.value = true;
   try { await startRedo({ space: space.value }); } catch (e) { toast((e as Error).message, "error"); }
@@ -56,7 +56,7 @@ onMounted(() => { void look(); if (!filters.value) void load(); });
 
 <template>
   <SetCard id="set-materials-plugins" title="经过哪些插件" :keys="['materials']">
-    <template #help>内容收进来之前、移到团队空间之前，可以先让插件看一遍：不收、打码、改给谁看、贴标签。在 设置 → 插件 的“处理材料”里打开和设置。</template>
+    <template #help>内容保存之前、移到团队空间之前，可以先让插件看一遍：不采集、打码、改谁能看到、贴标签。在 设置 → 插件 的“处理材料”里打开和设置。</template>
     <div class="set-pad small">
       <span v-if="!filters" class="muted">读取中…</span>
       <span v-else-if="!on.length" class="muted">现在没有，内容照原样收。</span>
@@ -91,8 +91,8 @@ onMounted(() => { void look(); if (!filters.value) void load(); });
     </SetRow>
   </SetCard>
 
-  <SetCard id="set-materials-redo" title="已经收的重新处理">
-    <template #help>改了上面的设置、换了插件，只对新收的内容起作用。要让已经收的也照新的来，选一个空间，在后台一份一份地做。</template>
+  <SetCard id="set-materials-redo" title="已采集的内容重新处理">
+    <template #help>改了上面的设置、换了插件，只对新采集的内容起作用。要让以前采集的也照新的来，选一个空间，在后台一份一份地做。</template>
     <SetRow label="哪个空间">
       <span class="row">
         <UiSelect v-model="space" size="sm" width="180px" aria-label="重新处理哪个空间" :options="spaces" />

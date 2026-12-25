@@ -5,9 +5,9 @@ export type PolicyOption = { value: Policy; label: string; hint: string };
 
 export const policyOptions: PolicyOption[] = [
   { value: "ingest", label: "保存并整理", hint: "每批新消息都交给助理整理成记忆和事项" },
-  { value: "involved", label: "与我有关时整理", hint: "保存；你发言、被 @ 或参与的话题有新消息时才整理" },
+  { value: "involved", label: "与我有关才整理", hint: "保存；你发言、被 @ 或参与的话题有新消息时才整理" },
   { value: "store", label: "只保存", hint: "可检索、可引用，不整理" },
-  { value: "skip", label: "不读取", hint: "" },
+  { value: "skip", label: "不采集", hint: "" },
 ];
 export const policyLabel = Object.fromEntries(policyOptions.map((o) => [o.value, o.label])) as Record<Policy, string>;
 export const policyKinds: { kind: PolicyKind; label: string; hint: string }[] = [

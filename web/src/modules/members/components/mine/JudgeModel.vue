@@ -25,14 +25,14 @@ onMounted(() => { if (asks.value && !chats.value && !listing.value && info.value
     <div class="set-row">
       <div class="set-row-text">
         <div class="set-row-label">现在：{{ judge.now.label }}<span v-if="!judge.now.ready" class="badge warn">现在用不了</span></div>
-        <div class="set-row-hint">内容会发到：{{ judge.now.goes.join("、") || "还没设决策模型，哪里也不发" }}。<template v-if="!judge.now.ready">没有模型可用时，新内容先停一小时，之后按没有这条规则收下，标上“还没判过”，不给团队看。</template></div>
+        <div class="set-row-hint">内容会发到：{{ judge.now.goes.join("、") || "还没设决策模型，哪里也不发" }}。<template v-if="!judge.now.ready">没有模型可用时，新内容先停一小时，之后按没有这条规则采集，标上“还没判过”，不给团队看。</template></div>
       </div>
       <div v-if="judge.options.length > 1" class="set-row-ctl"><UiSelect :model-value="judge.now.key" size="sm" width="230px" aria-label="用哪个模型判断" :options="options" @change="(use) => chooseJudge({ use: use === judge.options[0].key ? null : use }, '从新内容开始用它判断')" /></div>
     </div>
     <div class="set-row block">
       <div class="set-row-text">
         <div class="set-row-label">不过模型的会话</div>
-        <div class="set-row-hint">这些会话里的话从不发给模型，一句话规则在那里不起作用，只按固定条件收。</div>
+        <div class="set-row-hint">这些会话里的话从不发给模型，一句话规则在那里不起作用，只按固定条件处理。</div>
       </div>
       <div class="off">
         <span v-for="[id, name] in off" :key="id" class="chip"><span class="ellipsis" :title="name">{{ name || "一个会话" }}</span><button type="button" :aria-label="`${name || '这个会话'}恢复由模型判断`" title="恢复由模型判断" @click="chooseJudge({ chat: { id, name, off: false } }, '恢复由模型判断')"><Icon name="x" :size="11" /></button></span>

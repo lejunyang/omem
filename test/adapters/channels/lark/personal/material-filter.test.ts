@@ -218,7 +218,7 @@ it("机器人收到时没响应：记编号，恢复后按编号重读，规则�
     expect(text()).toContain(`月薪 ［已隐去：薪资］ (${back})`);
     expect(got.rules).toEqual(["月薪 ［已隐去：薪资］"]);
     expect(waiting(app)).toEqual([]);
-    expect(one<{ title: string }>(app.db, "select title from notifications where title like '%没有收下%'")?.title).toContain("1 条消息");
+    expect(one<{ title: string }>(app.db, "select title from notifications where title like '%没有采集%'")?.title).toContain("1 条消息");
     await recover(app);
     expect(text().split("\n")).toHaveLength(1);
   });
