@@ -7,7 +7,7 @@ import { backendAvailable } from "../backends/availability.ts";
 import { MY_AI_ACCOUNTS, accountEntryFor, accountPolicy, claimAiLoginReminder, loginReminderOn, isAiMember, loggedIn, memberAccountChoice, memberAccountPlan, memberAccountUseOf, selectedMemberAccount, startLogin, type AccountEntry, type AccountLoginReply, type AccountPlan, type MemberAccountUse } from "./accounts.ts";
 import { aiLoginWait, backendLoginReady, waitForBackendLogin } from "../credentials/credential-wait.ts";
 import { ResumeAfterAiLogin, addRunEvent, setRunOutput, someoneWaitsOn } from "../run/runs.ts";
-import { canStartLogin, startCredentialLogin } from "../credentials/credentials.ts";
+import { canStartLogin, renewOrLogin } from "../credentials/credentials.ts";
 import { credentialKindsForBackend } from "../credentials/credential-registry.ts";
 import { loginMethodsFor } from "./agent-logins.ts";
 import { aiLoginChannel, type AiLoginWhere } from "./channel-points.ts";
@@ -138,7 +138,7 @@ function beginBackendLogin(app: App, userId: string, entry: AccountEntry, where:
   return {
     canSendCard: !!(reachable && (credential || plugin || (native && !native.input))),
     timeout: credential || plugin ? 660_000 : native?.timeoutMs ?? 600_000,
-    start: () => credential ? startCredentialLogin(app, userId, credential.kind, undefined, false)
+    start: () => credential ? renewOrLogin(app, userId, credential.kind, undefined, false)
       : startLogin(app, userId, entry.id, plugin?.key ?? "native", false),
   };
 }
@@ -155,7 +155,7 @@ function inviteMeanwhile(app: App, userId: string, entry: AccountEntry,
   // Starting a login may take up to a minute to return a link. The run continues during that time.
   void (async () => {
     const reply = await start();
-    if (!reply.done && !loggedIn(app, userId, entry.id)) {
+    if (!reply.done && !reply.renewing && !loggedIn(app, userId, entry.id)) {
       await sendAiLoginCard(app, where, entry.name,
         "请用自己的账号授权。这次先尝试其他可用 AI，授权后下次就能用你自己的。", reply, true);
     }
@@ -331,6 +331,8 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
           const reply = await start();
           o.signal?.throwIfAborted();
           if (reply.done || loggedIn(app, userId, entry.id)) backendLoginReady(app, userId, entry.id);
+          // omem's own renewal continues the run when it succeeds; nobody has to log in.
+          else if (reply.renewing) event(entry.name + " 正在自动续签，续好后接着运行", {});
           else await sendAiLoginCard(app, where, entry.name, plan.reason + "。请用自己的账号授权，完成后这次运行会继续。", reply);
         } catch {
           o.signal?.throwIfAborted();

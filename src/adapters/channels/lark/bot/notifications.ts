@@ -28,6 +28,11 @@ export function larkNotificationOutlet(app: App) {
       allowed: [owner], payload: { source: "mention", notificationId: n.id, ephemeral: !!group }, bot: "main" });
     return sent;
   };
+  /** A login card's button (获取登录链接) acts for the person the card is for (actions/kernel.ts). */
+  const loginButton = (n: Notification, messageId: string, bot?: string | null) => {
+    if (n.loginKind) recordInteraction(app, { messageId, chatId: null, conversationId: null, runId: null, purpose: "credential-login", allowed: [],
+      payload: { kind: n.loginKind, notificationId: n.id, userId: n.userId }, ...(bot ? { bot } : {}) });
+  };
   // Background work tied to a conversation goes there (its Feishu topic, through its bot), never as
   // a private DM; the rest reaches the owner through the main bot.
   const notifyConversation = (n: Notification) => {
@@ -98,6 +103,7 @@ export function larkNotificationOutlet(app: App) {
       try {
         await updateLarkCard(earlier.messageId, notificationCard(app, n, images), earlier.bot);
         setNotificationCard(app, n.id, earlier.messageId, earlier.bot);
+        loginButton(n, earlier.messageId, earlier.bot);
         // An item's card now stands for the newer notification: its buttons act on that one.
         if (n.entity === "item" && n.entityId && !n.digest)
           recordInteraction(app, { messageId: earlier.messageId, chatId: ("chatId" in to ? to.chatId : null) ?? null, conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: n.entityId, notificationId: n.id, userId: n.userId }, ...(earlier.bot ? { bot: earlier.bot } : {}) });
@@ -176,6 +182,7 @@ export function larkNotificationOutlet(app: App) {
     }
     const sent = await sendReminder(n, card, () => sendLark(target, { card }));
     setNotificationCard(app, n.id, sent.messageId, notifyConversation(n)?.bot);
+    loginButton(n, sent.messageId, notifyConversation(n)?.bot);
   });
   return {
     push: (n: Notification) => withDeferredPush(app, n.replaces ? [n.id, n.replaces] : [n.id], () => push(n)),
