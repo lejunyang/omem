@@ -2,8 +2,4 @@
 -- omem setup database --migrate 在一个事务里执行它，并把结构版本记为 328。
 
 -- 新列
-alter table "source_findings" add column "embedding" bytea;
-
--- 索引
-CREATE INDEX source_findings_embedded on source_findings(created_at) where embedding is not null and superseded_at is null and retracted = 0;
-CREATE INDEX source_findings_unembedded on source_findings(created_at) where embedding is null and superseded_at is null and retracted = 0;
+alter table "capture_rules" add column "everyone" bigint not null default 0;

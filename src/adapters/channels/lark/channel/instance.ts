@@ -10,6 +10,7 @@ import { threadMessages } from "../../../../kernel/agent/session/threads.ts";
 import { LARK_SUGGESTION_FALLBACK_MS } from "../../../../kernel/asks/asks.ts";
 import type { ChannelInstance, ChatAddress, SendMeta, SentRef } from "../../../../kernel/channels/contract.ts";
 import { currentBot, withBot } from "../bot-context.ts";
+import { answerNote } from "../bot/messages.ts";
 import type { BotRef } from "../bot/lark-bots.ts";
 import { markLarkSent, ownerReactionsSeen } from "../cards/lark-feedback.ts";
 import { releaseDeferredAsks, type larkAskParts } from "../cards/lark-asks.ts";
@@ -55,7 +56,8 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
   const send = async (to: ChatAddress, markdown: string, meta: SendMeta) => {
     // Posted as the caller's bot: the ref names that bot's channel.
     const speaker = botFor(meta) ?? currentBot();
-    return refOf(to, await sendLark(target(to, meta), meta.plain ? { text: markdown } : { markdown }), speaker === "main" ? "lark" : `lark:${speaker}`);
+    const note = meta.signed ? answerNote(app, meta.runId ?? null) : undefined;
+    return refOf(to, await sendLark(target(to, meta), meta.plain ? { text: markdown } : { markdown, ...(note ? { note } : {}) }), speaker === "main" ? "lark" : `lark:${speaker}`);
   };
   const inChat = async (chatId: string) => {
     try {

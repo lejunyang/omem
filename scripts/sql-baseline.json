@@ -448,7 +448,7 @@
       }
     },
     "json_extract": {
-      "count": 689,
+      "count": 690,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -632,6 +632,7 @@
         "src/kernel/proposals/asks.ts": 1,
         "src/kernel/proposals/repository.ts": 1,
         "src/kernel/proposals/service.ts": 5,
+        "src/kernel/runs/handling.ts": 1,
         "src/kernel/runs/run-trigger.ts": 2,
         "src/kernel/tools/display.ts": 1,
         "src/kernel/tools/turn.ts": 4,
@@ -1763,7 +1764,7 @@
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
         "src/kernel/db/migrations/0322-0346/0323.ts": 1,
         "src/kernel/db/migrations/0322-0346/0327.ts": 1,
-        "src/kernel/db/migrations/0322-0346/0328.ts": 1
+        "src/kernel/db/migrations/0322-0346/0329.ts": 1
       }
     },
     "other-sqlite": {
