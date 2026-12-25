@@ -47,12 +47,13 @@ const said = (m: { at: string; text: string; series?: string }) => (m.series || 
 /** The key a chart's uploaded picture is kept under, beside the pictures a view names by address. */
 export const chartKey = (c: ChartComponent) => `chart:${sha256(JSON.stringify(c)).slice(0, 24)}`;
 
-/** The same chart as a report picture at a message's width. */
+/** The same chart as a report picture at a message's width; a stacked area is stacked columns there. */
 export function chartPicture(c: ChartComponent): PictureSpec {
   const shared = { labels: c.labels, unit: c.unit, marks: c.marks, phases: c.phases, partial: c.partial, lines: c.goal === undefined ? undefined : [{ value: c.goal, text: `目标 ${num(c.goal, c.unit)}` }] };
+  const stack = !!c.stack && c.series.length > 1;
   return {
     title: plainLabel(c.title), note: c.note && plainLabel(c.note), place: "message",
-    charts: [c.kind === "bar" ? { kind: "columns", ...shared, series: c.series, highlight: c.highlight } : { kind: "trend", ...shared, series: c.series, area: c.kind === "area" || undefined }],
+    charts: [c.kind === "bar" || (c.kind === "area" && stack) ? { kind: "columns", ...shared, series: c.series, highlight: c.highlight, beside: !stack || undefined } : { kind: "trend", ...shared, series: c.series, area: c.kind === "area" || undefined }],
   };
 }
 export async function drawChart(app: App, c: ChartComponent): Promise<Buffer> {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { asPicture, chartKey, chartSpec } from "../../../../../../src/adapters/channels/lark/cards/card-charts.ts";
+import { asPicture, chartKey, chartPicture, chartSpec } from "../../../../../../src/adapters/channels/lark/cards/card-charts.ts";
 import { viewCard } from "../../../../../../src/adapters/channels/lark/cards/lark-asks.ts";
 import { cardImages, viewFullyDrawn } from "../../../../../../src/adapters/channels/lark/cards/lark-ui.ts";
 import { setLarkBotClient } from "../../../../../../src/adapters/channels/lark/messages/lark-send.ts";
@@ -55,6 +55,14 @@ describe("charts in a Feishu card", () => {
     expect(JSON.stringify(plain)).toContain("第 8 天的事");
     expect(warn.mock.calls[0][0]).toContain("没有中文字体");
     warn.mockRestore();
+  });
+
+  it("the picture keeps what the card shows: groups side by side, stacks added up", () => {
+    const groups = [{ name: "上周", values: days.map(() => 4) }, { name: "本周", values: days.map(() => 6) }], kind = (c: ChartComponent) => chartPicture(c).charts[0];
+    expect(kind(chart({ kind: "bar", series: groups }))).toMatchObject({ kind: "columns", beside: true });
+    expect(kind(chart({ kind: "bar", series: groups, stack: true }))).toMatchObject({ kind: "columns", beside: undefined });
+    expect(kind(chart({ kind: "area", series: groups, stack: true }))).toMatchObject({ kind: "columns", beside: undefined });
+    expect(kind(chart({ kind: "area", series: groups }))).toMatchObject({ kind: "trend", area: true });
   });
 
   it("a highlighted column keeps its colour and the rest fade; a funnel says what each step keeps", () => {

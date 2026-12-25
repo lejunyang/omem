@@ -20,7 +20,7 @@ description: 把数据画成图：周报和文档里的走势、对比、排行�
 | 要说的 | `make_chart` | `show` |
 | --- | --- | --- |
 | 一段时间里怎么变的 | `trend` | `line`、`area` |
-| 每周、每月的量，这一期高还是低 | `columns` | `bar` |
+| 每周、每月的量，这一期高还是低 | `columns`（几组默认叠成一根，要并排比加 `beside`） | `bar`（叠起来加 `stack`） |
 | 这一期和上一期比，几个指标一起看 | `compare` | `metric` 带 `change` |
 | 就几个数 | `metrics` | `metric` |
 | 谁最多 | `ranking` | `hbar` |
