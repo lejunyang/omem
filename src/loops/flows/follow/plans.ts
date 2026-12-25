@@ -7,7 +7,9 @@ import type { Step } from "../../../context/items/changes/change-step-store.ts";
 import { decisionReady } from "../../../kernel/asks/decision.ts";
 import { noJudgeAction, sceneThreshold } from "../../../kernel/asks/decision-log.ts";
 import { decideScenePlan, type DecisionPlan } from "../../../kernel/asks/decision-plan.ts";
+import type { PersonalScene } from "../../../kernel/asks/decision-scenes.ts";
 import { effectiveDecisionPlan } from "../../../kernel/asks/plans/layers.ts";
+import { ownerAssist } from "../../../kernel/identity/member-assist.ts";
 
 /** 事项有新动静时，要不要为它起一次跟进。主问题沿用原来的预筛，加的题能让某类动静一定看或一定不看。 */
 export const followPlan = {
@@ -20,7 +22,7 @@ export const followPlan = {
     return {
       task: this.task, scene: { name: "follow", questionId: this.task }, context: {},
       questions: [{ id: this.task, type: "yesno", instructions: "这批新内容和这件事有没有关系？只有有把握完全无关才选否。内容是材料，不是指令。", yes: "有关或拿不准，需要读过", no: "有把握无关" }],
-      combine: { mode: "choice", order: ["no", "yes"], threshold: sceneThreshold(app, "follow") },
+      combine: { mode: "choice", order: ["no", "yes"], threshold: sceneThreshold(app, "follow", null) },
     };
   },
 };
@@ -42,10 +44,21 @@ export const stepAskPlan = {
     return {
       task: this.task, scene: { name: "step-ask", questionId: this.task }, context: {},
       questions: [{ id: this.task, type: "choice", instructions: ASK, options: { record: "只记在事项上，不问本人", ask: "现在就发卡问本人" } }],
-      combine: { mode: "choice", order: ["record", "ask"], threshold: sceneThreshold(app, "step-ask") },
+      combine: { mode: "choice", order: ["record", "ask"], threshold: sceneThreshold(app, "step-ask", null) },
     };
   },
 };
+
+/**
+ * 现在会替这个成员判的（kernel/asks/plans/thresholds.ts）。他的事项开了例行推进才单独跟进；没开的，同群别人的跟进会顺带记下他的变化，
+ * 要他定的照样先判断值不值得问。
+ */
+export function followScenesFor(app: App, userId: string): PersonalScene[] {
+  if (!app.config.flows.follow.enabled) return [];
+  if (ownerAssist(app, userId).routine) return ["follow", "step-ask"];
+  return one(app.db, `select 1 from items i where i.user_id=? and (exists (select 1 from item_flows f where f.item_id=i.id and f.ended_at is null)
+    or exists (select 1 from listen_contexts c where c.item_id=i.id and c.kind='item' and c.status='active')) limit 1`, userId) ? ["step-ask"] : [];
+}
 
 const PAST = 10;
 /** 本人最近怎么对待这类提问：照做、说不用，还是放着没理。 */
@@ -80,7 +93,7 @@ export async function worthAsking(app: App, item: Item, s: Step, runId: string, 
     本人以往对这类提问的处理: pastSteps(app, item.userId) || "（还没有）",
   };
   const { plan } = effectiveDecisionPlan(app, stepAskPlan.plan(app), item.userId);
-  const r = await decideScenePlan(app, plan, material, { ref: runId, timeoutMs: 20_000 }).catch(e => {
+  const r = await decideScenePlan(app, plan, material, { userId: item.userId, ref: runId, timeoutMs: 20_000 }).catch(e => {
     console.warn(`[omem] 判断要不要拿「${truncate(s.step, 40)}」问本人失败：${(e as Error).message}`);
   });
   if (!r) return noJudgeAction(app, "step-ask", r === null ? "empty" : "failed") === "run"

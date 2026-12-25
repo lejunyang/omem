@@ -68,7 +68,7 @@ export const ingestKindPlan = {
         { id: "item", type: "choice", aside: true, instructions: "新行主要在说下面哪一件没结的事项？说的是同一件事才选，只是主题相近选 none。", options: { none: "都不是" } },
       ],
       context: { chat: 500, people: 800, items: 1000, findings: 800 },
-      combine: { mode: "choice", threshold: sceneThreshold(app, "ingest-kind"), order: Object.keys(INGEST_KINDS) },
+      combine: { mode: "choice", threshold: sceneThreshold(app, "ingest-kind", null), order: Object.keys(INGEST_KINDS) },
     };
   },
 };

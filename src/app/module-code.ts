@@ -17,9 +17,9 @@ import { ingestKindPlan, ingestPlan, ingestChatIds, resolvePlanChat } from "../c
 import { docHomingPlanSource } from "../context/sources/intake/doc-homing.ts";
 import { heartbeatPlan } from "../loops/supervise/heartbeat-plan.ts";
 import { notifyKnownPlan } from "../kernel/asks/owner-notification-knowledge.ts";
-import { triagePlan } from "../loops/mentions/triage.ts";
+import { mentionScenesFor, triagePlan } from "../loops/mentions/triage.ts";
 import { itemPlan } from "../context/items/work/auto.ts";
-import { followPlan, stepAskPlan } from "../loops/flows/follow/plans.ts";
+import { followPlan, followScenesFor, stepAskPlan } from "../loops/flows/follow/plans.ts";
 import { meetingPlan } from "../loops/improve/meeting-outcomes.ts";
 import { groupUserCount } from "../context/sources/intake/chat-copies.ts";
 import { chatPeople } from "../context/sources/run-context.ts";
@@ -138,6 +138,10 @@ extend("items", "decisionPlan", itemPlan);
 extend("flows", "decisionPlan", followPlan);
 extend("flows", "decisionPlan", stepAskPlan);
 extend("improve", "decisionPlan", meetingPlan);
+// 成员能自己定门槛的，各模块说现在在不在替他判。后台要替谁建事项都先判一次，不看别的开关。关注那一处在 loops/intake/watch-contexts.ts。
+extend("mentions", "judgedFor", mentionScenesFor);
+extend("items", "judgedFor", () => ["item"]);
+extend("flows", "judgedFor", followScenesFor);
 
 // The wiki module (src/context/wiki/module.ts): its tools in the order the core had them, and its three proposal kinds.
 registerPageReadTools();

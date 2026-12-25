@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PERSONAL_SCENES, type PersonalScene } from "../asks/decision-scenes.ts";
 import { sessionOthersSchema, type SessionOthers } from "./conversation.ts";
 import type { MemberAssist } from "./work.ts";
 
@@ -29,7 +30,11 @@ export type MentionPrefs = { [K in MentionPrefKey]: z.infer<typeof mentionPrefFi
 
 type Values = { "sessions.others": SessionOthers } & {
   [K in keyof MemberAssist as `members.assist.${K}`]: MemberAssist[K]
-} & { [K in MentionPrefKey as `mentions.${K}`]: MentionPrefs[K] };
+} & { [K in MentionPrefKey as `mentions.${K}`]: MentionPrefs[K] } & { [K in PersonalScene as `ai.decision.thresholds.${K}`]: number };
+
+/** 判断的门槛按人的那几个场景（名单在 asks/decision-scenes.ts 的 `personal`）。 */
+const thresholdLevels = Object.fromEntries(PERSONAL_SCENES.map((scene) => [`ai.decision.thresholds.${scene}`, personal])) as unknown as
+  { [K in PersonalScene as `ai.decision.thresholds.${K}`]: typeof personal };
 
 /** Other configuration stays at the instance. A per-member limit set by an administrator
  * is part of the instance policy, not a preference the member can change. */
@@ -55,6 +60,7 @@ export const settingLevels = {
   "mentions.to": personal,
   "mentions.reply.group": personal,
   "mentions.reply.promoteAfter": personal,
+  ...thresholdLevels,
 } as const satisfies Record<keyof Values, readonly SettingLevel[]>;
 
 type At<L extends SettingLevel> = {
@@ -89,6 +95,13 @@ export const selfAssistSchema = z.strictObject({
 /** 一个人改自己的“有人找你”（PUT /api/mentions/mine）：null 是改回默认。 */
 export const selfMentionSchema = z.strictObject(Object.fromEntries(
   Object.entries(mentionPrefFields).map(([key, field]) => [key, field.nullable().optional()])) as { [K in MentionPrefKey]: z.ZodOptional<z.ZodNullable<typeof mentionPrefFields[K]>> });
+
+/** 一次判断有多大把握才照做，全局的和每个人自己的是同一个范围。 */
+export const thresholdField = z.number().min(0.5).max(0.99);
+
+/** 成员改自己的门槛（PUT /api/ai/decision/thresholds/mine）：只收按人的场景，null 是改回默认。 */
+export const selfThresholdSchema = z.strictObject(Object.fromEntries(
+  PERSONAL_SCENES.map((scene) => [scene, thresholdField.nullable().optional()])) as { [K in PersonalScene]: z.ZodOptional<z.ZodNullable<typeof thresholdField>> });
 
 export const spaceSettings = {
   sessionOthers: { key: "sessions.others", schema: sessionOthersSchema.nullable() },

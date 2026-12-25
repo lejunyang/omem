@@ -47,6 +47,8 @@ registerScheduleKind("profile-review", (app) => {
   const reviews = import("./context/profiles/profile-jobs.ts").then((m) => m.nightlyProfileReviews(app));
   // Proposals nobody answered for 14 days expire; a notice goes out two days before.
   void import("./loops/improve/proposals/expiry.ts").then((m) => m.expireProposals(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 档案建议过期处理失败：${(e as Error).message}`); });
+  // The unified proposals' own upkeep, same days: remind once, expire, fold away old drafts.
+  void import("./kernel/proposals/service.ts").then((m) => m.sweepProposals(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 提议过期处理失败：${(e as Error).message}`); });
   // People's own skills worth offering to the team (agents/skill-promote.ts): told once each.
   if (consumerActive("skills.promote")) void import("./context/skills/skill-promote.ts").then((m) => m.promoteTick(app)).catch((e) => { recordIncident(app, { area: "scheduler", code: "job-failed", severity: "error", message: String(e) }); console.warn(`[omem] 个人技能的晋升提示失败：${(e as Error).message}`); });
   return reviews;

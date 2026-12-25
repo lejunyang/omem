@@ -50,7 +50,7 @@ import { all, one, run } from "../src/core/db.ts";
 import { audit } from "../src/kernel/identity/permissions.ts";
 import { git } from "../src/core/git.ts";
 import { createSpace, ensurePersonalSpace } from "../src/core/spaces.ts";
-import { addMember, createApiToken, createUser, linkIdentity } from "../src/core/users.ts";
+import { addMember, createApiToken, createUser, linkIdentity, updateUser } from "../src/core/users.ts";
 import { setMemberMentions } from "../src/kernel/runs/mention-settings.ts";
 import { addItemEvent, upsertItem } from "../src/context/items/store.ts";
 import { addMaterials } from "../src/context/items/work/materials.ts";
@@ -3485,6 +3485,27 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   }, prepare: async (p) => {
     await p.locator("#my-mentions .set-row").first().waitFor();
     await p.locator("#my-mentions").evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await p.waitForTimeout(300);
+  } },
+  // 账号 → 判断方案 as 小林 sees it: the threshold he set for himself, and the one his own past judgements suggest.
+  { name: "account-thresholds", path: "/account?card=decision-plan&task=triage", init: { "omem-token": xiaolinToken }, before: async () => {
+    app.config.mentions.members.allow = true;
+    linkIdentity(app, xiaolin.id, "lark", "ou_xiaolin", { kind: "alias" });
+    setMemberMentions(app, xiaolin.id, { enabled: true });
+    updateUser(app, xiaolin.id, { settings: { thresholds: { triage: 0.85 } } });
+    // 26 of his messages judged 不用管 a week ago; the three the model was least sure of turned out to matter.
+    for (let i = 0; i < 26; i++) {
+      const r = createRun(app, { userId: xiaolin.id, kind: "agent", spaceId: "shop", title: `有人找小林：第 ${i + 1} 条` });
+      const missed = i < 3, p = missed ? 0.65 : 0.92;
+      recordDecision(app, "triage", { type: "choice", instructions: "这条消息怎么处理？", options: { ignore: "不用管", notify: "简短提醒", handle: "先查再告诉你" } }, "{}",
+        { choice: "ignore", probabilities: { ignore: p, notify: 1 - p, handle: 0 }, confidence: null, by: "示例云 · demo-judge-mini" }, { ref: r.id, userId: xiaolin.id });
+      run(app.db, "update decisions set at = ?, label = ? where ref = ?", ago(7), missed ? "needed" : "unneeded", r.id);
+      run(app.db, "update runs set status = 'done', quiet = 1 where id = ?", r.id);
+    }
+  }, prepare: async (p) => {
+    const row = p.getByLabel(/有多大把握才照做/).first();
+    await row.waitFor();
+    await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
     await p.waitForTimeout(300);
   } },
   // 设置 → 通知与打扰 → 通知出口: the demo plugin's two outlets under the built-in ones, the second opened.

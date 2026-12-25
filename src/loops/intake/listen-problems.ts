@@ -249,7 +249,7 @@ export function newLines(app: App, p: Problem): NewLine[] {
  * or data, the asker says it still fails or adds a symptom, a new obstacle, or it looks settled and wants
  * confirming. Thanks, “稍等”, talk about something else: no. No decision model, or it fails: look.
  */
-export async function worthLooking(app: App, p: Problem, lines: string, opts: { signal?: AbortSignal; ref?: string } = {}): Promise<{ look: boolean; why: string }> {
+export async function worthLooking(app: App, p: Problem, lines: string, opts: { userId: string; signal?: AbortSignal; ref?: string }): Promise<{ look: boolean; why: string }> {
   const { decisionReady } = await import("../../kernel/asks/decision.ts");
   if (!decisionReady(app, "watch")) return { look: true, why: "没有决策模型，直接看" };
   const { decideScene, describeScene } = await import("../../kernel/asks/decision-log.ts");
@@ -289,7 +289,7 @@ export async function runProblemFollow(ctx: RunContext) {
   if (!rows.length && !ctx.run.input.recheck) return { quiet: true, summary: "没有新消息（找本人的已由“有人找你”处理）" };
   const lines = rows.map((r) => `${r.sender_name || "?"}${r.sender_kind === "owner" ? "（本人）" : ""}：${r.content.replace(/\s+/g, " ").slice(0, 600)}`).join("\n");
   if (rows.length && !ctx.run.input.recheck) {
-    const w = await worthLooking(app, p, lines, { signal: ctx.signal, ref: ctx.run.id });
+    const w = await worthLooking(app, p, lines, { userId: account.userId, signal: ctx.signal, ref: ctx.run.id });
     ctx.event("status", { text: `预筛：${w.look ? "要看" : "不用看"}${w.why ? `（${w.why}）` : ""}` });
     if (!w.look) {
       if (!stillCurrent()) return { quiet: true, summary: "问题已更新" };
