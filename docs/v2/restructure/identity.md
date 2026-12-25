@@ -496,11 +496,11 @@ HTTP 请求通过认证后才有用户身份。本机免登录由认证入口判
 
 ## 8. 哪些接口还只给本人用
 
-启用全部内置模块后，按最终生效的规则逐条核对。`owner` 接口共 **284** 条。飞书消息快捷操作的撤回接口 `POST /api/lark/message-action/recall` 改用全局能力 `lark.recall`，提交时重新核对会话和主机器人身份。查看服务端模拟器画面已改用 `self`，还要检查服务端运行权限和手机归属。现有管理员角色不会因此多拿权限。
+启用全部内置模块后，按最终生效的规则逐条核对。`owner` 接口共 **288** 条。飞书消息快捷操作的撤回接口 `POST /api/lark/message-action/recall` 改用全局能力 `lark.recall`，提交时重新核对会话和主机器人身份。查看服务端模拟器画面已改用 `self`，还要检查服务端运行权限和手机归属。现有管理员角色不会因此多拿权限。
 
 | 类别 | 条数 | 放开前要检查什么 |
 | --- | ---: | --- |
-| 管理员 | 181 | 对应的实例权限。安装工具、修改运行环境和查看私人记录还要单独检查 |
+| 管理员 | 185 | 对应的实例权限。安装工具、修改运行环境和查看私人记录还要单独检查 |
 | 资源主人 | 80 | 连接、设备、技能目录或账号当前归谁，谁可以授权。涉及两个资源时要同时有权操作 |
 | 可放开 | 23 | 逐条检查空间、对象和操作权限。批量列表、统计和导出也要先裁掉不可读的部分 |
 
@@ -539,6 +539,10 @@ HTTP 请求通过认证后才有用户身份。本机免登录由认证入口判
 | `POST /api/presets/:id/apply` | 管理员 | 保存实例级启动设置及待消费定时意图，仅实例主人确认预览版本后提交 |
 | `PUT /api/materials/filters/:key` | 管理员 | 让插件看到采集进来的原文，影响所有成员；成员只管自己的内容，走 `PUT /api/my/material-filters/:key` |
 | `PUT /api/materials/order` | 管理员 | 几个处理插件的先后，影响所有成员 |
+| `POST /api/lark/everyone-capture/rules` | 管理员 | 写一条对所有人的采集都生效的全局规则；成员随 `GET /api/lark/my-capture` 只读看到，自己的规则走 `/api/lark/my-capture/rules` |
+| `PUT /api/lark/everyone-capture/rules/:id` | 管理员 | 改或停用一条全局采集规则，影响所有成员 |
+| `DELETE /api/lark/everyone-capture/rules/:id` | 管理员 | 删掉一条全局采集规则，影响所有成员 |
+| `PUT /api/lark/everyone-capture/order` | 管理员 | 全局采集规则的先后，影响所有成员 |
 | `PUT /api/wiki/page-sources` | 管理员 | 对一类来源的新页面选“不要收紧”，影响全部空间写哪些页面 |
 | `GET /api/insights/output-checks` | 可放开 | 输出检查按途径和模板的次数，全实例一起算，不含原文。放开前按运行的可见范围裁 |
 | `GET /api/evals/results` | 管理员 | 冻结库上的评测结果，标题和数字来自整份冻结下来的空间 |

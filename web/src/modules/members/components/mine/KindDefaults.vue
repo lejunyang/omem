@@ -62,7 +62,7 @@ onMounted(async () => {
     <header class="set-card-head">
       <div class="set-card-title"><h3 class="set-title">按类型的默认</h3></div>
       <HelpText v-if="reads.host">这些默认值也管成员没自己选的那几类，在 设置 → 采集 里改。只想改你自己的，加一条规则。</HelpText>
-      <HelpText v-else>没单独设、也没有规则说到的，按这里来。改了从下一批新内容起生效，已经采集的不变。</HelpText>
+      <HelpText v-else>没单独设、你的规则也没说到的，按这里来。{{ info!.everyone.some((r) => r.enabled) ? "你选过的先于全局规则，写着“默认”的在它后面。" : "" }}改了从下一批新内容起生效，已经采集的不变。</HelpText>
     </header>
     <p v-if="reads.host && kindOn('chats') && (!on('group') || reads.subscribed)" class="set-pad note small">{{ on("group") ? "现在只读你订阅的会话，没订阅的不管设成什么都不读。" : "现在没有打开消息采集，会话都不读。" }}<router-link to="/settings?card=lark-capture">去 设置 → 采集 改</router-link></p>
     <div class="set-pad head small muted" aria-hidden="true"><span>类型</span><span>怎么处理</span><span>谁能看到</span></div>
