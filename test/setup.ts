@@ -9,3 +9,11 @@ ignoreInstalledDoubaoForTests();
 
 // OMEM_TEST_PG_DEBUG=<directory>: record which SQL failed on PostgreSQL in which test (test/postgres-debug.ts).
 if (process.env.OMEM_TEST_PG_DEBUG) await import("./postgres-debug.ts");
+
+// What the service does in the background goes on for a moment after a test has closed its database: that much is not a failure.
+const theirs = process.listeners("unhandledRejection");
+process.removeAllListeners("unhandledRejection");
+process.on("unhandledRejection", (error, promise) => {
+  if ((error as { code?: string } | null)?.code === "ERR_INVALID_STATE" && /database is not open/.test((error as Error).message)) return;
+  for (const told of theirs) told(error, promise);
+});

@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbBegun, dbTurn } from "../../../core/db.ts";
 import { seqFilter, seqFind, seqFlatMap } from "../../../core/seq.ts";
 import { memberSpend } from "../backends/member-spend.ts";
 import type { App } from "../../../core/app.ts";
@@ -161,7 +161,7 @@ async function inviteMeanwhile(app: App, userId: string, entry: AccountEntry,
       await sendAiLoginCard(app, where, entry.name,
         "请用自己的账号授权。这次先尝试其他可用 AI，授权后下次就能用你自己的。", reply, true);
     }
-  }).catch(() => dbTurn(async () => { await remind(); }));
+  }).catch(() => dbTurn(async () => { await remind(); })); await dbBegun();
   return true;
 }
 

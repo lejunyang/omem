@@ -17,7 +17,7 @@ import { isFollowOptOut, retryChannelReply } from "../../../../kernel/agent/sess
 import { chatSettings, findThread } from "../../../../kernel/agent/session/threads.ts";
 import { addRunEvent, getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
-import { one, run, dbTurn } from "../../../../core/db.ts";
+import { one, run, dbBegun, dbTurn } from "../../../../core/db.ts";
 import { setPushChannel } from "../../../../kernel/asks/notify.ts";
 import { registerChannel } from "../../../../kernel/channels/registry.ts";
 import { larkChannelInstance } from "../channel/instance.ts";
@@ -185,7 +185,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     watchAgentBubbles(app);
     watchWorkProgress(app);
     // Thinking bubbles the previous process left spinning (a restart mid-turn) are ended once.
-    void dbTurn(() => closeStaleBubbles(app)).catch((e) => console.warn(`[omem] 没能结束上次留下的思考气泡：${(e as Error).message}`));
+    void dbTurn(() => closeStaleBubbles(app)).catch((e) => console.warn(`[omem] 没能结束上次留下的思考气泡：${(e as Error).message}`)); await dbBegun();
   }
 
   const { nameOf, reply, lookups, groupAnswer } = registerBotReplies(app, ref, client, channel, cfg);
@@ -214,7 +214,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     // It cites the stored line, so a message not kept is not one it takes; the owner's own words still settle the drafts waiting there.
     if ((r || m.senderId === ownerOpenId()) && !m.mentions.includes(botOpenId ?? "")) await queueMention(app, { id: m.chatId, name: before?.title ?? groupName(m.chatId), kind: "group" }, [message], ownerOpenId());
     // The same for each member it @s who has this on for themselves.
-    if (r && !m.mentions.includes(botOpenId ?? "")) void dbTurn(() => queueMentionedMembers(app, { id: m.chatId, name: before?.title ?? groupName(m.chatId), kind: "group" }, message)).catch((e) => console.warn(`[omem] 群里找成员的消息没能排上：${(e as Error).message}`));
+    if (r && !m.mentions.includes(botOpenId ?? "")) { void dbTurn(() => queueMentionedMembers(app, { id: m.chatId, name: before?.title ?? groupName(m.chatId), kind: "group" }, message)).catch((e) => console.warn(`[omem] 群里找成员的消息没能排上：${(e as Error).message}`)); await dbBegun(); }
     if (!r?.id || r.status === "unchanged" || !kept.ingest) return;
     await scheduleIngest(app, spaceId, [r.id], "", { origin: "飞书群新消息" });
   };
@@ -650,7 +650,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     const mentionsBot = !!botOpenId && mentions.includes(botOpenId);
     const request = msg.chat_type !== "p2p" && !fromApp && senderId ? attachmentRequest(msg, senderId, mentionsBot, attachment) : undefined;
     if (msg.chat_type !== "p2p") await learnName(msg.chat_id);
-    void dbTurn(() => learnPeopleFromEvent(data)).catch(() => {});
+    void dbTurn(() => learnPeopleFromEvent(data)).catch(() => {}); await dbBegun();
     await learnPeerIds(app, ref, msg.mentions ?? []);
     const m: Inbound = {
       chatId: msg.chat_id, tenantKey: data.tenant_key,
@@ -678,10 +678,10 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     if (keeps && m.chatType === "group" && (!await nothingOn(app) || await hasSentences(app, (await hostAccount(app)).userId))) m.heard = await heardIn(app, m, ownerOpenId(), groupName(m.chatId));
     const heard = m.heard === undefined ? m : m.heard;
     if (heard && (["image", "file"].includes(msg.message_type) || (m.chatType === "group" && ["media", "audio"].includes(msg.message_type))) && (m.chatType === "group" ? keeps : await who(m)))
-      dbTurn(() => saveResource(msg, heard)).catch((e) => console.warn("[omem] 飞书附件保存失败", e));
+      { dbTurn(() => saveResource(msg, heard)).catch((e) => console.warn("[omem] 飞书附件保存失败", e)); await dbBegun(); }
     // Images pasted into a rich-text message (often the same message that asks): kept like a group's own images.
     if (heard && msg.message_type === "post" && m.chatType === "group" && keeps)
-      for (const key of resourceKeys(msg.content).required) if (key.startsWith("img_")) dbTurn(() => saveResource(msg, heard, key)).catch((e) => console.warn("[omem] 飞书附件保存失败", e));
+      for (const key of resourceKeys(msg.content).required) if (key.startsWith("img_")) { dbTurn(() => saveResource(msg, heard, key)).catch((e) => console.warn("[omem] 飞书附件保存失败", e)); await dbBegun(); }
     // A reply a module claims (one under a prototype version's message is a comment on that version) is
     // not a question for the assistant; one that @s the bot still asks it.
     if (m.parentId && !fromApp && !m.mentionsBot && (m.chatType === "p2p" || keeps)) {

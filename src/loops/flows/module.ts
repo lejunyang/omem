@@ -1,5 +1,5 @@
 // N13: stage execution belongs to flows; generic item follow-up and takeover do not.
-import { dbTurn } from "../../core/db.ts";
+import { dbTurn } from "../../kernel/db/turn.ts";
 import type { ModuleManifest } from "../../kernel/modules/manifest.ts";
 import { cap, STAGE_HOLDER, type RouteRule } from "../../kernel/identity/routes/rule.ts";
 import { consumers } from "./context/consumers.ts";

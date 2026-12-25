@@ -4,7 +4,7 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { audit } from "../../kernel/identity/permissions.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, dbTurn } from "../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn } from "../../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { accountHome } from "../../kernel/agent/accounts/accounts.ts";
@@ -129,7 +129,7 @@ export async function lendsFor(ctx: Pick<ToolContext, "app" | "token" | "runId">
   if (!ctx.token || !ctx.runId) return [];
   const found = [...lends.values()].filter(l => !l.ended && l.token === ctx.token && l.runId === ctx.runId);
   // Someone disabled meanwhile: neither lends nor borrows any more.
-  for (const l of found) if (!await person(ctx.app, l.lender) || !await person(ctx.app, l.borrower)) void dbTurn(() => endLend(ctx.app, l, "有一方的账号已停用"));
+  for (const l of found) if (!await person(ctx.app, l.lender) || !await person(ctx.app, l.borrower)) { void dbTurn(() => endLend(ctx.app, l, "有一方的账号已停用")); await dbBegun(); }
   return found.filter(l => !l.ended);
 }
 

@@ -1,6 +1,6 @@
 import { seqEvery, seqFilter, seqMap, seqSome } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, setKv, tx, dbTurn } from "../../../core/db.ts";
+import { all, one, run, setKv, tx, dbBegun, dbTurn } from "../../../core/db.ts";
 import { personalSpaceId } from "../../../core/users.ts";
 import { HttpError, json, now } from "../../../core/util.ts";
 import { notify, notifyHost } from "../../../kernel/asks/notify.ts";
@@ -143,7 +143,7 @@ export async function startRedo(app: App, by: string, scope: { space?: string; s
   state.total = await count(app, state);
   await setKv(app.db, REDO, JSON.stringify(state));
   await audit(app, by, "capture.redo", s ? `src:${s.id}` : `space:${space}`, { total: state.total });
-  void dbTurn(() => goOn(app));
+  void dbTurn(() => goOn(app)); await dbBegun();
   return state;
 }
 /** From where it got to, a source at a time, with room between them; also after a restart. */

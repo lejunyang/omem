@@ -1,5 +1,5 @@
 // 事项模块的运行和定时。名字、cron 和标签照核心原样：之前存下的运行和改过的定时接着由本模块处理。
-import { dbTurn } from "../../../core/db.ts";
+import { dbTurn } from "../../../kernel/db/turn.ts";
 import type { App } from "../../../core/app.ts";
 import type { ModuleManifest } from "../../../kernel/modules/manifest.ts";
 

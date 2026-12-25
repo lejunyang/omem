@@ -4,7 +4,7 @@ import { join, sep } from "node:path";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
-import { all, run, dbTurn } from "../../../core/db.ts";
+import { all, run, dbBegun, dbTurn } from "../../../core/db.ts";
 import { findUser, listUsers, nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { audit } from "../../identity/permissions.ts";
@@ -60,7 +60,7 @@ async function checkNative(app: App, userId: string, entry: AccountEntry): Promi
   next.method = "native";
   next.checkedAt = now();
   await save(app, userId, backend, next);
-  if (next.verifyUrl && !before.verifyUrl) void dbTurn(() => tellVerify(app, userId, entry, next));
+  if (next.verifyUrl && !before.verifyUrl) { void dbTurn(() => tellVerify(app, userId, entry, next)); await dbBegun(); }
   if (next.state === "logged-in" && before.state !== "logged-in") await afterLogin(app, userId, backend);
   return next;
 }
@@ -88,7 +88,7 @@ export async function checkAccount(app: App, userId: string, backend: string): P
 async function afterLogin(app: App, userId: string, backend: string) {
   await backendLoginReady(app, userId, backend);
   void import("../../../loops/improve/probe.ts").then((m) => dbTurn(() => m.probeAccount(app, userId, backend))).catch(() => {});
-  for (const p of (await accountProfiles(app, userId, backend)).filter((x) => quotaKind(x)).slice(0, 1)) void dbTurn(() => refreshQuota(app, p, 0)).catch(() => {});
+  for (const p of (await accountProfiles(app, userId, backend)).filter((x) => quotaKind(x)).slice(0, 1)) { void dbTurn(() => refreshQuota(app, p, 0)).catch(() => {}); await dbBegun(); }
 }
 
 // ---------------------------------------------------------------- logging in
@@ -201,7 +201,7 @@ async function beginLogin(app: App, userId: string, backend: string, method: str
           if (exit === 0) await afterLogin(app, userId, backend);
           return;
         }
-        void dbTurn(() => checkNative(app, userId, entry)).catch(() => {});
+        void dbTurn(() => checkNative(app, userId, entry)).catch(() => {}); await dbBegun();
       }));
       const { url, code } = found;
       if (notifyPrivate && url) void dbTurn(() => tell(app, userId, entry, entry.name + " 自己的登录", { url, code }, Math.round((spec.timeoutMs ?? 600_000) / 60_000)));
@@ -614,7 +614,7 @@ async function viewOf(app: App, userId: string, e: AccountEntry, withQuota = fal
     if (p) {
       quota = await quotaView(app, p);
       // Kept current while the page is looked at (read again when older than two hours; see 读额度 for now).
-      void dbTurn(() => refreshQuota(app, p, 2 * 3_600_000)).catch(() => {});
+      void dbTurn(() => refreshQuota(app, p, 2 * 3_600_000)).catch(() => {}); await dbBegun();
     }
   }
   return {

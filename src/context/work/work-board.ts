@@ -5,7 +5,7 @@ import { wakeSupervisor } from "../../loops/supervise/supervisor.ts";
 import { workAgentSpec, workCommand, type BoardDevice, type Destination } from "./work-device.ts";
 import type { WorkResult, WorkRequest } from "./peer-work.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx, withinTx, dbTurn } from "../../core/db.ts";
+import { all, one, run, tx, withinTx, dbBegun, dbTurn } from "../../core/db.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { deviceLabels, findPeer, nodeId } from "../../kernel/peers/peers.ts";
 import { addWorkMessage, enqueueCoordination, queueAgentRound, refreshWork, markRound, type AgentWork, type AssistantScope } from "./agent-work.ts";
@@ -205,7 +205,7 @@ export async function cancelBoard(app: App, workId: string, task?: string, attem
 
 // Only live tasks are indexed here. Repair the gap between a run settling and the board consuming it.
 export async function maintainBoards(app: App, restart = false) {
-  if (!restart) void dbTurn(() => pollBoardPeers(app)).catch(e => console.warn("设备任务轮询失败", e.message));
+  if (!restart) { void dbTurn(() => pollBoardPeers(app)).catch(e => console.warn("设备任务轮询失败", e.message)); await dbBegun(); }
   if (!restart && !await one(app.db, `select 1 from agent_work_tasks where status in ${active} and deadline_at<=? limit 1`, now())) return;
   const changed = await tx(app.db, async () => {
     // Read the current attempt under the write lock: another process may have just retried it.

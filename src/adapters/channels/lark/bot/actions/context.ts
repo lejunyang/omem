@@ -4,7 +4,7 @@ import { cardRunAccount } from "../../../../../kernel/identity/run-subjects.ts";
 import type { Execution } from "../../../../../kernel/agent/execution.ts";
 import { findThread } from "../../../../../kernel/agent/session/threads.ts";
 import type { App } from "../../../../../core/app.ts";
-import { one, run, tx, dbTurn } from "../../../../../core/db.ts";
+import { one, run, tx, dbBegun, dbTurn } from "../../../../../core/db.ts";
 import { sameJson } from "../../../../../core/util.ts";
 import { nameForOthers, OWNER, canWrite } from "../../../../../core/users.ts";
 import { bundledNotifications } from "../../../../../kernel/asks/notify.ts";
@@ -158,7 +158,7 @@ export async function handleContextAction(context: CardActionContext): Promise<C
       externalMessageId: messageId,
     });
     await run(app.db, "update card_interactions set handled_at = datetime('now'), handled_by = ? where id = ?", operator, inter.id);
-  }).catch((e) => console.warn("[omem] 卡片操作续聊失败", e));
+  }).catch((e) => console.warn("[omem] 卡片操作续聊失败", e)); await dbBegun();
   return { toast: { type: "info", content: "已收到，处理中" } };
 }
 

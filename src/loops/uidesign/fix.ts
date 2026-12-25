@@ -20,7 +20,7 @@ import { seqMap } from "../../core/seq.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { App, AppEvent } from "../../core/app.ts";
-import { one, dbTurn, dbTurnAtFirstQuery } from "../../core/db.ts";
+import { one, dbBegun, dbTurn, dbTurnAtFirstQuery } from "../../core/db.ts";
 import { git, resolveRef } from "../../core/git.ts";
 import { notify } from "../../kernel/asks/notify.ts";
 import { getSpace } from "../../core/spaces.ts";
@@ -363,7 +363,7 @@ export function watchFixes(app: App) {
       const { workRootOf } = await import("../coding/tasks/code-tasks.ts");
       const root = await workRootOf(app, e.runId);
       if (await fixOf(app, root)) await settleFix(app, root);
-    }).catch((err: Error) => console.warn(`[omem] 只改样式的交办收尾失败：${err.message}`));
+    }).catch((err: Error) => console.warn(`[omem] 只改样式的交办收尾失败：${err.message}`)); await dbBegun();
   });
   app.events.on("event", listener);
   app.events.once("close", () => app.events.off("event", listener));

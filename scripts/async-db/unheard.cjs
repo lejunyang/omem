@@ -1,0 +1,9 @@
+// 异步的函数给了一个返回 void 的回调位置：调用的一方不会等它。列出来逐个看：该等的改成等，只是通知的用 dbLater。
+const ts = require("typescript"), K = ts.SyntaxKind; const cfg = ts.getParsedCommandLineOfConfigFile("tsconfig.json", {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: e => { throw e; } });
+const p = ts.createProgram(cfg.fileNames, cfg.options), ck = p.getTypeChecker(), base = process.cwd().replace(/\\/g, "/") + "/", only = new RegExp(process.argv[2] ?? "^(src|plugins|packages)/");
+const isP = t => (t.isUnion() ? t.types : [t]).some(x => /^Promise(Like)?$/.test(x.getSymbol()?.name ?? ""));
+for (const sf of p.getSourceFiles()) { const f = sf.fileName.replace(base, ""); if (sf.isDeclarationFile || !only.test(f)) continue;
+  (function v(n) { ts.forEachChild(n, v); if (!(ts.isArrowFunction(n) || ts.isFunctionExpression(n) || ts.isMethodDeclaration(n) && ts.isObjectLiteralExpression(n.parent))) return; const own = ck.getSignatureFromDeclaration(n); if (!own || !isP(own.getReturnType())) return;
+    let want; if (ts.isMethodDeclaration(n)) { const ct = ck.getContextualType(n.parent), pr = ct && ck.getPropertyOfType(ck.getNonNullableType(ct), n.name.getText()); want = pr && ck.getTypeOfSymbolAtLocation(pr, n); } else want = ck.getContextualType(n);
+    if (!want) return; const sigs = ck.getNonNullableType(want).getCallSignatures(); if (!sigs.length || !sigs.every(s => s.getReturnType().flags & ts.TypeFlags.Void)) return; const d = sigs[0].declaration; const df = d?.getSourceFile().fileName ?? ""; if (/node_modules|typescript\/lib/.test(df)) return;
+    console.log(f + ":" + (sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1), "|", (ts.isMethodDeclaration(n) || ts.isPropertyAssignment(n.parent) ? (n.name ?? n.parent.name).getText() : ts.isCallExpression(n.parent) ? "→" + n.parent.expression.getText().slice(-40) : "?"), "|", n.getText().replace(/\s+/g, " ").slice(0, 110)); })(sf); }

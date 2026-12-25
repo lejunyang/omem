@@ -1,6 +1,6 @@
 // The Telegram bot's long polling (getUpdates: no public URL needed) and what it does with an incoming
 // message: the host's receiving path (registry.ts receiveMessage) with the space and topic picked here.
-import { dbTurn } from "../../../core/db.ts";
+import { dbBegun, dbTurn } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { resolveIdentity } from "../../../core/users.ts";
 import type { ChannelInstance, InboundMessage } from "../../../kernel/channels/contract.ts";
@@ -52,7 +52,7 @@ export async function pollTelegram(app: App, inst: ChannelInstance, api: Telegra
         if (m.addressed && await resolveIdentity(app, inst.id, m.senderId))
           void api("sendChatAction", { chat_id: m.address.chatId, action: "typing", ...topicParams(m.address.topicId) }).catch(() => {});
         // Not awaited: the next update is read while this turn runs.
-        void dbTurn(() => receiveMessage(app, inst, m)).catch((e) => console.warn("[omem] Telegram 消息处理失败：", (e as Error).message));
+        void dbTurn(() => receiveMessage(app, inst, m)).catch((e) => console.warn("[omem] Telegram 消息处理失败：", (e as Error).message)); await dbBegun();
       }
     } catch (e) {
       if (stopped()) return;

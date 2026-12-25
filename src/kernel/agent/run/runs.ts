@@ -10,7 +10,7 @@ import { SandboxStartError } from "../sandbox/sandbox.ts";
 import { recordRunStart } from "./run-scope.ts";
 import type { App } from "../../../core/app.ts";
 import { enqueuePluginEvent } from "../../modules/plugins/hooks/event-store.ts";
-import { all, one, run, tx, withinTx, dbTurn, oneAtATime, dbLater } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx, dbBegun, dbTurn, oneAtATime, dbLater } from "../../../core/db.ts";
 import { HttpError, json, newId, now, localStamp } from "../../../core/util.ts";
 import { scopeFor, userName } from "../../../core/users.ts";
 import { releaseAssignment, runUser } from "../../identity/run-subjects.ts";
@@ -655,7 +655,7 @@ function settleWikiWrite(app: App, r: Run) {
 class RunFailure extends Error {}
 
 export async function cancelRun(app: App, id: string) {
-  void dbTurn(() => stopRun(app, id));
+  void dbTurn(() => stopRun(app, id)); await dbBegun();
   return getRun(app, id);
 }
 

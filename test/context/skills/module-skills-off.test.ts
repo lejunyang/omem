@@ -289,7 +289,7 @@ it("关着时核心里对技能的直接调用停下，再开照常：播种、�
       // A review's skill change in use at once: refused while off.
       const review = () => applyReviewSkill({ app, runId: null, actor: "agent" }, { target: "researcher", title: "补一条复盘的做法", reason: "复盘",
         content: { name: "review-way", description: "复盘提的做法", body: "先看失败的轮次。" } });
-      if (off) expect(review).toThrow(/技能模块已关闭/);
+      if (off) await expect(review).rejects.toThrow(/技能模块已关闭/);
       else expect((await review()).name).toBe("review-way");
       expect(!!findSkill(app, "review-way")).toBe(!off);
 

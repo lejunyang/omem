@@ -186,11 +186,11 @@ it.skipIf(process.platform === "win32")("checks required state directories and o
     writeFileSync(optional, "{}");
     expect((await plan()).rw).toContain(optional);
     writeFileSync(state, "{}");
-    expect(plan).toThrow(state);
+    await expect(plan).rejects.toThrow(state);
     rmSync(state);
     rmSync(optional);
     mkdirSync(optional);
-    expect(plan).toThrow(optional);
+    await expect(plan).rejects.toThrow(optional);
   } finally {
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true });
   }

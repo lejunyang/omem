@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx, dbTurn } from "../../../core/db.ts";
+import { all, one, run, tx, dbBegun, dbTurn } from "../../../core/db.ts";
 import { defaultBaseRefAsync, fetchBranchAsync, listBranches, git, gitAsync, gitBlobBatchAsync, repoRefsAsync, resolveRefAsync } from "../../../core/git.ts";
 import { findSpace, getSpace, listSpaces, type Space } from "../../../core/spaces.ts";
 import { HttpError, json, now } from "../../../core/util.ts";
@@ -286,7 +286,7 @@ const dropChecks = new Map<string, Promise<void>>();
 
 /** Wait for ancestry and the first slice, leaving a large purge to continue in the background. */
 export async function startDropWorktreeSpace(app: App, id: string) {
-  void dbTurn(() => dropWorktreeSpace(app, id));
+  void dbTurn(() => dropWorktreeSpace(app, id)); await dbBegun();
   await dropChecks.get(id);
 }
 

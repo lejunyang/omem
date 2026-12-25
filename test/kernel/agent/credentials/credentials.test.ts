@@ -500,7 +500,7 @@ it("本人只检查本机 HOME；每日检查在重启后仍去重", async () =>
   expect(check).toHaveBeenCalledOnce();
   expect(check.mock.calls[0]).toBeDefined();
   expect((await myCredentials(app, "owner")).credentials[0]).toMatchObject({ machine: true, login: false, state: "expiring", reason: "用的是这台机器上已有的登录" });
-  expect(() => startCredentialLogin(app, "owner", "sample:sso")).toThrow();
+  await expect(() => startCredentialLogin(app, "owner", "sample:sso")).rejects.toThrow();
   expect(await all(app.db, "select * from notifications where title like '%三天内到期%'")).toHaveLength(1);
   expect(def.check).toBe(check);
 });

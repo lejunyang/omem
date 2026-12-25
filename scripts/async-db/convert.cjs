@@ -42,7 +42,7 @@ for (const [n, f] of later) if (willAwait(f)) { if (isFn(n)) laterFn.add(n); els
 function convert(sf) {
   const text = sf.text, file = rel(sf), names = new Map(); // 要引入的：路径 → 名字
   const imp = (f, n) => { (names.get(f) ?? names.set(f, new Set()).get(f)).add(n); return n; };
-  const turnName = () => imp("src/core/db.ts", "dbTurn"), seq = n => imp("src/core/seq.ts", n);
+  /* 模块清单只引入类型和常量：引入整个入口会和迁移绕成一圈 */ const turnName = () => imp(/\/module(\.ts|\/[\w-]+\.ts)$/.test(sf.fileName) && !/from "[.\/]+core\/db\.ts"/.test(text) ? "src/kernel/db/turn.ts" : "src/core/db.ts", "dbTurn"), seq = n => imp("src/core/seq.ts", n);
   const lead = n => text.slice(n.getFullStart(), n.getStart(sf));
   const raw = n => { let o = "", pos = n.getFullStart(); n.forEachChild(c => { o += text.slice(pos, c.getFullStart()) + emit(c); pos = c.getEnd(); if (c === n.expression && broken(c) && continues(n)) o += ts.isPropertyAccessExpression(n) ? "?" : "?."; }); return o + text.slice(pos, n.getEnd()); };
   const bare = n => emit(n).slice(lead(n).length);

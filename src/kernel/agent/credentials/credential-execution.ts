@@ -1,5 +1,5 @@
 import { seqFlatMap } from "../../../core/seq.ts";
-import { dbTurn } from "../../../core/db.ts";
+import { dbBegun, dbTurn } from "../../../core/db.ts";
 import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../core/users.ts";
@@ -361,7 +361,7 @@ async function askForLogin(ctx: Caller, entry: Entry, display: string) {
   const waits = await canStartLogin(app, requester, method) && await waitForCredential(app, requester, method.kind, runId, requester);
   if (waits) {
     dbTurn(() => startCredentialLogin(app, requester, method.kind, `运行 ${display} 要用你自己的${method.name}，你还没有在 omem 里授权${method.name}。`))
-      .catch(() => { /* Reported to them by the login itself. */ });
+      .catch(() => { /* Reported to them by the login itself. */ }); await dbBegun();
     return `${name}没有可用的${method.name}登录，这条命令没有执行。已把登录链接发给${name}，授权完成后这段对话会自动接着做；` +
       "不要自己发起登录，也不要为等授权设唤醒或轮询，先把这次没做成的告诉对方";
   }

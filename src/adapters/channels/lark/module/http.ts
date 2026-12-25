@@ -1,5 +1,5 @@
 import { seqMap } from "../../../../core/seq.ts";
-import { dbTurn } from "../../../../core/db.ts";
+import { dbTurn } from "../../../../kernel/db/turn.ts";
 import { larkConfig } from "./config.ts";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../../core/app.ts";

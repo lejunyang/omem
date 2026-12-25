@@ -13,7 +13,7 @@ const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "+00
  * replies under their host (`thread_replies`); they are flattened into messages of their own.
  * With `download`, resources are saved under `cwd` and listed on each message.
  */
-export async function fetchMessages(args: string[], startMs: number, endMs: number, opts: { pages?: number; timed?: boolean; cwd?: string; download?: boolean; complete?: boolean; capture?: { app: App; chatId: string }; onPage?: (messages: LarkMessage[]) => void } = {}) {
+export async function fetchMessages(args: string[], startMs: number, endMs: number, opts: { pages?: number; timed?: boolean; cwd?: string; download?: boolean; complete?: boolean; capture?: { app: App; chatId: string }; onPage?: (messages: LarkMessage[]) => void | Promise<void> } = {}) {
   const { pages = 20, timed = true } = opts;
   const out: LarkMessage[] = [];
   let token: string | undefined;
@@ -25,7 +25,7 @@ export async function fetchMessages(args: string[], startMs: number, endMs: numb
       opts.cwd,
     );
     if (!Array.isArray(v.data?.messages)) throw new Error("飞书消息分页缺少 messages，未推进游标");
-    opts.onPage?.(flattenReplies(v.data.messages).filter(m => !m.deleted));
+    await opts.onPage?.(flattenReplies(v.data.messages).filter(m => !m.deleted));
     out.push(...v.data.messages);
     if (!v.data.has_more) break;
     if (!v.data.page_token || v.data.page_token === token) throw new Error("飞书消息分页令牌缺失或重复，未推进游标");

@@ -33,7 +33,12 @@ export class Turn {
   /** What it last asked for: names it when it held others up. */
   last = "";
   private checking = false;
+  /** Told once its first stretch is done (dbBegun). */
+  private begun: (() => void)[] | null = [];
   constructor(parent: Turn | null) { this.parent = parent; }
+
+  first(): Promise<void> | undefined { return this.begun ? new Promise<void>((go) => { this.begun!.push(go); }) : undefined; }
+  rested() { const told = this.begun; this.begun = null; for (const go of told ?? []) go(); }
 
   /** Idle at the end of this round of the event loop: whatever it waits for, it is not the database. */
   check() {
@@ -82,11 +87,12 @@ function release(t: Turn) {
   parent.busy--;
   next(parent);
   parent.check();
+  t.rested();
 }
 function finish(t: Turn) {
   t.over = true;
   // With something it started still at its first stretch, only after that.
-  if (t.held && !t.busy) release(t);
+  if (t.held) { if (!t.busy) release(t); } else t.rested();
 }
 
 /** Without waiting, when nobody is in the way. */
@@ -117,11 +123,21 @@ function ensure(t: Turn): Promise<void> | undefined {
   return (t.taking = take(t).finally(() => { t.taking = null; }));
 }
 
+let latest: Turn | null = null;
 /** Run `fn` without others writing in between its queries (see above). */
 export function dbTurn<T>(fn: () => T | Promise<T>): Promise<T> {
-  const t = new Turn(within(store.getStore()));
+  const t = (latest = new Turn(within(store.getStore())));
   const waits = ensure(t);
   return waits ? waits.then(() => start(t, fn)) : start(t, fn);
+}
+/**
+ * After `void dbTurn(…)`: once its first stretch is done, which is what it does before it waits for anything but the
+ * database. What comes next, here or in the caller, may read what that wrote; the rest of it comes when it comes.
+ */
+export function dbBegun(): Promise<void> {
+  const t = latest;
+  latest = null;
+  return t?.first() ?? Promise.resolve();
 }
 /** The same, but others are waited for only once `fn` queries: for a listener, which looks at most events and leaves them. */
 export function dbTurnAtFirstQuery<T>(fn: () => T | Promise<T>): Promise<T> {

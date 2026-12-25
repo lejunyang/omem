@@ -1,4 +1,4 @@
-import { dbLater, dbTurn, oneAtATime, startDbThreads } from "./core/db.ts";
+import { dbLater, dbBegun, dbTurn, oneAtATime, startDbThreads } from "./core/db.ts";
 import { seqSome } from "./core/seq.ts";
 import { scheduleAsksBackfill } from "./context/search/asks/asks-backfill.ts";
 import { recordIncident, installIncidentHandlers } from "./kernel/base/diagnostics/incidents.ts";
@@ -118,7 +118,7 @@ async function start(app: App, opts: BootOptions) {
   (await import("./kernel/peers/pull-held.ts")).clearHeldSnapshots(app);
   {
     const ci = await import("./context/sources/code/code-index.ts");
-    void dbTurn(() => ci.expireOverlays(app)).then((r) => r.dropped.length && console.log(`[omem] 清理了 ${r.dropped.length} 个过期的分支或交办索引`)).catch((e) => console.warn(`[omem] 清理分支索引失败：${(e as Error).message}`));
+    void dbTurn(() => ci.expireOverlays(app)).then((r) => r.dropped.length && console.log(`[omem] 清理了 ${r.dropped.length} 个过期的分支或交办索引`)).catch((e) => console.warn(`[omem] 清理分支索引失败：${(e as Error).message}`)); await dbBegun();
   }
   const { seedBuiltinSkills } = await import("./kernel/agent/prompt/specs.ts");
   const { packageRoot } = await import("./setup.ts");

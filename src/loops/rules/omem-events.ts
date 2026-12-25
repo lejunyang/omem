@@ -2,7 +2,7 @@ import { RULES_MODULE, rulesEnabled } from "./module/activation.ts";
 import { extend } from "../../kernel/modules/extension-points.ts";
 import type { App, AppEvent } from "../../core/app.ts";
 import type { MetricMove } from "../../context/metrics/moves.ts";
-import { all, one, dbTurn, dbTurnAtFirstQuery } from "../../core/db.ts";
+import { all, one, dbBegun, dbTurn, dbTurnAtFirstQuery } from "../../core/db.ts";
 import { json, sha256, truncate } from "../../core/util.ts";
 import { recordBrowserWatchResult } from "../../adapters/remote/watch/watch-results.ts";
 import type { Firing } from "./store.ts";
@@ -167,7 +167,7 @@ export function attachOmemEvents(app: App) {
     } catch (err) {
       console.warn(`[omem] 内部事件没有交给规则：${(err as Error).message}`);
     }
-    if (facts) void dbTurn(() => dispatchOmemEvent(app, facts, e.type === "omem" && e.at ? new Date(e.at) : new Date(), e.type === "omem" ? e.eventId : undefined)).catch((err) => console.warn(`[omem] 内部事件没有交给规则：${(err as Error).message}`));
+    if (facts) { void dbTurn(() => dispatchOmemEvent(app, facts, e.type === "omem" && e.at ? new Date(e.at) : new Date(), e.type === "omem" ? e.eventId : undefined)).catch((err) => console.warn(`[omem] 内部事件没有交给规则：${(err as Error).message}`)); await dbBegun(); }
   });
   app.events.on("event", listener);
   app.events.once("close", () => { app.events.off("event", listener); attached.delete(app); });
