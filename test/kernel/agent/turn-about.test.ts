@@ -5,7 +5,8 @@ import { passiveRecall } from "../../../src/context/memory/passive.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { setRerankerForTests } from "../../../src/context/search/rerank.ts";
 import { embedPendingMemories, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
-import { aboutTurn, turnWords } from "../../../src/kernel/agent/session/about.ts";
+import { setOff } from "../../../src/kernel/agent/run/set-off.ts";
+import { ABOUT_NOTHING, aboutTask, aboutTurn, turnWords } from "../../../src/kernel/agent/session/about.ts";
 import { addMessage, createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -14,15 +15,47 @@ afterEach(resetEmbedder);
 describe("what a turn is about", () => {
   it("puts what stands around a brief message after it, without names, addresses and references", () => {
     expect(aboutTurn({
-      text: "@小助手 这个现在什么情况", quote: "网关证书今晚过期 https://example.com/a?b=c", titles: ["网关迁移", undefined, "网关迁移"],
+      text: "@小助手 证书这个现在什么情况", quote: "网关证书今晚过期 https://example.com/a?b=c", titles: ["网关迁移", undefined], name: "网关迁移",
       asked: "证书谁在管？", answered: "小王在管，见 [手册](src:abc123#L1-L4)。", around: "10:02 小林: 先看证书\n10:05 小王: 我来换",
-    })).toBe("这个现在什么情况\n网关证书今晚过期\n网关迁移\n证书谁在管？\n小王在管，见 [手册]。\n10:02 小林: 先看证书\n10:05 小王: 我来换");
-    expect(aboutTurn({ text: "", titles: ["网关迁移"], around: "先看证书" })).toBe("");
-    expect(aboutTurn({ text: "", quote: "网关证书今晚过期" })).toBe("网关证书今晚过期");
+    })).toEqual({
+      about: "证书这个现在什么情况\n网关证书今晚过期\n网关迁移\n证书谁在管？\n小王在管，见 [手册]。\n10:02 小林: 先看证书\n10:05 小王: 我来换",
+      problem: "证书这个现在什么情况\n网关证书今晚过期", origin: null,
+    });
+    expect(aboutTurn({ text: "", titles: ["网关迁移"], around: "先看证书" })).toEqual(ABOUT_NOTHING);
+    expect(aboutTurn({ text: "", quote: "网关证书今晚过期" }).about).toBe("网关证书今晚过期");
     // The message keeps its place however long the talk around it is; of that, the latest counts.
-    const long = aboutTurn({ text: "怎么办", around: "早".repeat(5000) + "最后一句" });
-    expect(long.startsWith("怎么办\n")).toBe(true);
+    const long = aboutTurn({ text: "证书怎么换", around: "早".repeat(5000) + "最后一句" }).about;
+    expect(long.startsWith("证书怎么换\n")).toBe(true);
     expect(long.endsWith("最后一句") && long.length < 700).toBe(true);
+  });
+
+  it("finds the problem in the talk when all that is said is to look at it", () => {
+    const before = { chatId: "oc_team", began: "网关今天一直连不上", lately: ["刚才说的先不管", "报的是证书过期", "重启过了没用", "晚上要发布"] };
+    const called = aboutTurn({ text: "@小助手 看一下问题", before, titles: ["值班"], name: "项目 A 值班群" });
+    expect(called.problem).toBe("网关今天一直连不上\n报的是证书过期\n重启过了没用\n晚上要发布");
+    expect(called.about).toBe(`${called.problem}\n值班\n项目 A 值班群`);
+    expect(called.origin).toBe("chat:oc_team");
+    // Asked in so many words, the question itself comes first and is what is kept.
+    const asked = aboutTurn({ text: "@小助手 证书过期了怎么换", before });
+    expect(asked.problem).toBe("证书过期了怎么换\n网关今天一直连不上");
+    expect(asked.about.split("\n").slice(2)).toEqual(before.lately);
+    // What it replies to is the problem, and in a conversation of its own the question before it is.
+    expect(aboutTurn({ text: "看一下", quote: "网关证书今晚过期" }).problem).toBe("网关证书今晚过期");
+    expect(aboutTurn({ text: "再看看", asked: "网关为什么连不上", answered: "证书过期了。" })).toEqual({ about: "网关为什么连不上\n证书过期了。", problem: "网关为什么连不上", origin: null });
+    expect(aboutTurn({ text: "看下进展", titles: ["网关迁移"] }).problem).toBe("看下进展");
+    expect(aboutTurn({ text: "看一下", titles: ["网关迁移"], name: "和小王的私聊" }).problem).toBe("网关迁移");
+    // With nothing around it there is nothing to look up, and nothing to keep.
+    expect(aboutTurn({ text: "看一下", asked: "在吗", name: "和小王的私聊" })).toEqual(ABOUT_NOTHING);
+  });
+
+  it("puts what set a task off ahead of what the host wrote around it", () => {
+    expect(aboutTask("# 规则「值班」触发\n\n本人的规则：有人报障就先查。", { problem: "网关连不上", origin: "rule:r1" })).toEqual({ about: "网关连不上\n# 规则「值班」触发\n\n本人的规则：有人报障就先查。", problem: "网关连不上", origin: "rule:r1" });
+    // A flow's stage has only its task; a task handed over by hand is nobody's report.
+    expect(aboutTask("写网关迁移的方案", { problem: "", origin: "item:i1" }).problem).toBe("写网关迁移的方案");
+    expect(aboutTask("写网关迁移的方案").problem).toBe("");
+    expect(setOff("agent", { rule: { id: "r1" }, triggers: [{ problem: "网关连不上" }, { problem: "" }, { problem: "网关连不上" }, { problem: "域名过期" }] })).toEqual({ problem: "网关连不上\n域名过期", origin: "rule:r1" });
+    expect(setOff("agent", { problem: "有人问网关" })).toEqual({ problem: "有人问网关", origin: null });
+    expect([setOff("flow-stage", { itemId: "i1" }).origin, setOff("ask", { itemId: "i1" }).origin]).toEqual(["item:i1", null]);
   });
 
   it("takes them from the messages, the item and the exchange before", () => {
@@ -37,8 +70,16 @@ describe("what a turn is about", () => {
     say("user", "那现在呢", "2026-12-01T00:05:00.000Z", { quote: { text: "今晚过期" }, context: "群里：先换证书" });
     const last = threadMessages(app, t.id, { limit: 1 });
     expect(turnWords(app, t, last, { item: { id: "i1", title: "网关迁移", via: "linked" } })).toEqual({
-      text: "那现在呢", quote: "今晚过期", titles: ["网关迁移", undefined, "网关"], asked: "证书谁在管", answered: "小王在管", around: "群里：先换证书",
+      text: "那现在呢", quote: "今晚过期", titles: ["网关迁移", undefined], name: "网关", asked: "证书谁在管", answered: "小王在管", around: "群里：先换证书", before: null,
     });
+    // A message on the chat's record: the talk before it is read from there. One that was given no talk around it goes without.
+    const heard = (id: string, text: string, ms: number) => run(app.db, "insert into lark_messages(message_id, chat_id, thread_id, content, create_ms) values(?,'oc_team','omt_1',?,?)", id, text, ms);
+    heard("om_first", "网关今天一直连不上", 1);
+    heard("om_ask", "看一下", 2);
+    say("user", "看一下", "2026-12-01T00:06:00.000Z", { context: "群里的几行", externalId: "om_ask" });
+    expect(turnWords(app, t, threadMessages(app, t.id, { limit: 1 }), {}).before).toEqual({ chatId: "oc_team", began: "网关今天一直连不上", lately: [] });
+    say("user", "看一下", "2026-12-01T00:07:00.000Z", { externalId: "om_ask" });
+    expect(turnWords(app, t, threadMessages(app, t.id, { limit: 1 }), {})).not.toHaveProperty("before");
     app.db.close();
   });
 });

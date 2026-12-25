@@ -22,7 +22,7 @@ import { noteAsk, noteOwnerAnswered, ownerAnswered, settleSamples } from "./repl
 import { afterPreempted } from "./reply-ladder.ts";
 import { mentionTitle, ownerText, pointText } from "./wording.ts";
 import { ledger, mentionStop, requireMentionRun } from "./subject.ts";
-import { RULE_WAIT_MS, AHEAD_WAIT_MS, INGEST_WAIT_MS, FOLLOW_WAIT_MS, HANDED_MS, type MentionWait, type MentionRunInput, type Found, type PickedMessage, spend, capNote, stillThere, laterUrgency, shortReminder, recentHandling, foundLine, replyMode, mentionInfo, messageLines, startHandling, type MentionResult, cardLinks, mentionReplyClaims } from "./handling.ts";
+import { RULE_WAIT_MS, AHEAD_WAIT_MS, INGEST_WAIT_MS, FOLLOW_WAIT_MS, HANDED_MS, type MentionWait, type MentionRunInput, type Found, type PickedMessage, spend, capNote, stillThere, laterUrgency, shortReminder, recentHandling, foundLine, replyMode, mentionInfo, askedFor, messageLines, startHandling, type MentionResult, cardLinks, mentionReplyClaims } from "./handling.ts";
 
 export { mentionDeniedTools, type MentionRunInput, type Found, type PickedMessage, mentionUsage, replyMode, mentionInfo, startHandling, mentionTools, type MentionResult, submitMentionResult, notifyAsResult, continueProblem, continueDecided, cardLinks, mentionOf, replyToAsker } from "./handling.ts";
 
@@ -415,7 +415,7 @@ export async function runMention(ctx: RunContext) {
     if (earlier.status === "queued") {
       const m = prev.input.mention as MentionInfo;
       const more = mentionInfo(channel, input, open, m.reply, m.urgency, m.what, m.from);
-      updateQueuedRun(app, earlier.id, { input: { ...prev.input, task: `${prev.input.task}\n\n# 后来又发了\n\n${messageLines(app, channel, open)}`, mention: { ...m, messageIds: [...new Set([...m.messageIds, ...more.messageIds])], refs: [...new Set([...m.refs, ...more.refs])], lastMessageId: more.lastMessageId } } });
+      updateQueuedRun(app, earlier.id, { input: { ...prev.input, task: `${prev.input.task}\n\n# 后来又发了\n\n${messageLines(app, channel, open)}`, problem: [prev.input.problem, askedFor(app, open)].filter(Boolean).join("\n"), mention: { ...m, messageIds: [...new Set([...m.messageIds, ...more.messageIds])], refs: [...new Set([...m.refs, ...more.refs])], lastMessageId: more.lastMessageId } } });
       return { quiet: true, summary: "同一个人在同一话题又发了消息，并进还没开始的那次处理（在下面的“后续任务”里）", joined: earlier.id };
     }
     // Carrying on with a matter already being handled: not a new one, today's allowance is not touched.

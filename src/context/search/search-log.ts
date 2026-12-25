@@ -5,6 +5,7 @@ import { now } from "../../core/util.ts";
 import { conversationOfRun } from "../../kernel/asks/asks.ts";
 import { runDataSince } from "../../kernel/base/retention.ts";
 import { wikiKnowledgePageIds } from "../wiki/checks.ts";
+import { setOff, type SetOff } from "../../kernel/agent/run/set-off.ts";
 import { isSearchAnswer } from "./answer.ts";
 import { extractLinks } from "../wiki/store.ts";
 import type { Hit } from "./search.ts";
@@ -16,8 +17,10 @@ export type SearchResult = { kind: Hit["type"]; ref: string; space: string; rank
 type Entry = { id: string; refs: Set<string>; opened: Set<string>; other: Set<string> };
 type Turn = {
   userId: string; spaceId: string | null; spaces: number; recent: Entry[]; cited: Set<string>;
+  /** Someone waits for its answer: its searches go into the log. A rule's run and a flow's stage only leave what they used. */
+  answers: boolean;
   /** What later questions put alike are told of (uses/uses.ts): the first searches, and the materials opened. None for a guest: whoever asks from outside does not shape what members find. */
-  uses: { conversationId: string | null; texts: Set<string>; opened: Set<string>; /** What the turn itself was about. */ words?: string } | null;
+  uses: { conversationId: string | null; texts: Set<string>; opened: Set<string>; /** What was asked or reported, and where. */ about?: SetOff } | null;
 };
 /** Searches of one turn kept for later questions. */
 const USE_TEXTS = 6;
@@ -65,7 +68,7 @@ export function unopenedWikiPages(app: App, at = Date.now(), search?: { hits: Hi
   let candidates: string[] | undefined;
   if (search) {
     const runId = searchRun.getStore();
-    if (!runId || !turns.get(app)?.has(runId)) return pages;
+    if (!runId || !turns.get(app)?.get(runId)?.answers) return pages;
     candidates = search.hits.filter(h => h.type === "page" && h.title !== query && h.path !== query && h.id !== query).map(h => h.id);
     if (!candidates.length) return pages;
   }
@@ -89,20 +92,21 @@ export function observeSearchRun(app: App, runId: string, observer: SearchObserv
 export { isSearchAnswer };
 
 export function beginSearchLog(app: App, ctx: { id: string; kind: string; input: Record<string, unknown>; userId: string; spaceId: string | null }) {
-  if (!isSearchAnswer(ctx.kind, ctx.input)) return;
+  const answers = isSearchAnswer(ctx.kind, ctx.input);
+  if (!answers && !setOff(ctx.kind, ctx.input).origin) return;
   let map = turns.get(app);
   if (!map) turns.set(app, map = new Map());
   try {
     const spaces = one<{ n: number }>(app.db, "select count(*) n from spaces where kind != 'worktree'")!.n;
     const conversationId = conversationOfRun(app, ctx.id);
-    map.set(ctx.id, { userId: ctx.userId, spaceId: ctx.spaceId, spaces, recent: [], cited: new Set(), uses: ctx.kind === "guest" ? null : { conversationId, texts: new Set(), opened: new Set() } });
+    map.set(ctx.id, { userId: ctx.userId, spaceId: ctx.spaceId, spaces, recent: [], cited: new Set(), answers, uses: ctx.kind === "guest" ? null : { conversationId, texts: new Set(), opened: new Set() } });
   } catch (e) { warn(e); }
 }
 
-/** What the turn is about, in the words its leads were looked up with (opening/opening.ts): kept for later questions when it went straight to one of those and searched for nothing. */
-export function noteTurnWords(app: App, runId: string, words: string) {
+/** What was asked or reported, as its leads were looked up (opening/opening.ts): kept for later ones from the same place, and wherever the turn went straight to a lead and searched for nothing. */
+export function noteTurnWords(app: App, runId: string, about: SetOff) {
   const uses = turns.get(app)?.get(runId)?.uses;
-  if (uses) uses.words = words;
+  if (uses) uses.about = { problem: about.problem, origin: about.origin };
 }
 
 export function searchResultRef(hit: Hit) {
@@ -117,7 +121,7 @@ export function recordSearch(app: App, query: string, spaces: string[] | undefin
   const runId = searchRun.getStore();
   if (runId) observers.get(app)?.get(runId)?.search(query);
   const turn = runId ? turns.get(app)?.get(runId) : undefined;
-  if (!runId || !turn) return;
+  if (!runId || !turn?.answers) return;
   try {
     const id = randomUUID();
     const results: SearchResult[] = hits.slice(0, 10).map((h, i) => ({ kind: h.type, ref: searchResultRef(h), space: h.spaceId, rank: i + 1, score: h.score, via: h.via }));
@@ -188,7 +192,10 @@ export function finishSearchLog(app: App, runId: string) {
     const strings = (v: unknown): string[] => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
     if (output) for (const text of strings(JSON.parse(output))) recordSearchCites(app, runId, text);
     const { uses } = turn, sources = [...turn.cited].flatMap(ref => ref.startsWith("src:") ? [ref.slice(4)] : []);
-    if (uses) recordUses(app, { runId, userId: turn.userId, conversationId: uses.conversationId, texts: uses.texts.size || !uses.words ? [...uses.texts] : [uses.words], cited: sources, opened: [...uses.opened] });
+    if (uses) {
+      const { problem = "", origin = null } = uses.about ?? {};
+      recordUses(app, { runId, userId: turn.userId, conversationId: uses.conversationId, origin, texts: [...(origin || !uses.texts.size ? [problem] : []), ...uses.texts], cited: sources, opened: [...uses.opened] });
+    }
     // Only citations of returned results count. Use the same intersection for storage and the cache.
     if (!turn.cited.size) return;
     const cited = new Set<string>();

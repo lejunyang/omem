@@ -15,7 +15,9 @@ import { usedIn } from "../uses/uses.ts";
  * What a chat turn opens with (docs/v2/context/recall.md): the materials and Wiki pages closest in meaning to what
  * it is about, a line each. They are leads, not answers: the agent opens the ones that fit, instead of finding out by
  * several searches that they are there. By meaning only: word matches on a paragraph of context bring back whatever
- * is long. Code is left out: what it is about is found by name.
+ * is long. Code is left out: what it is about is found by name. With them, what earlier ones from the same place came
+ * to rest on: the next alert a rule fires on, the next stage of an item's flow, a problem much like one reported in the
+ * group before.
  */
 const KINDS = SOURCE_KINDS.filter((k) => k !== "code");
 /** Fused candidates looked at. */
@@ -23,6 +25,11 @@ const POOL = 40;
 /** One from this space counts for more, and one that has not changed for long for down to half. */
 const HERE = 1.3, HALF_LIFE_DAYS = 7;
 const LINE = 120;
+/** A rule fires on much the same thing each time, and a flow stays with its item: theirs count twice, however they are worded. A group talks of all sorts: there, only what was asked much like this. */
+const SENT = { near: 0, weight: 2 }, SAID = { near: 0.6, weight: 1 };
+/** An agent session a rule goes on with knows what it used; a group's other topics it does not. */
+const usesFrom = (o: Pick<TurnLeadsInput, "origin" | "continuing">) =>
+  !o.origin ? undefined : o.origin.startsWith("chat:") ? { origin: o.origin, ...SAID } : o.continuing ? undefined : { origin: o.origin, ...SENT };
 
 type Row = { id: string; space_id: string; title: string; kind: string; at: string; summary?: string };
 /** One line of it; the ids of chat messages and threads tell nobody anything. */
@@ -31,11 +38,12 @@ const clip = (text: string, n = LINE) => { const t = plainText(text.replace(/\(o
 /** `past`: a question answered again (loops/improve/replay) starts from what the library held when it was asked. */
 export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: string; hits: (hits: Hit[]) => Hit[] }): Promise<TurnLead[]> {
   if (app.config.embeddings.provider === "none") return [];
-  if (o.runId) noteTurnWords(app, o.runId, o.about);
+  if (o.runId) noteTurnWords(app, o.runId, o);
+  const from = past ? undefined : usesFrom(o);
   const found = visibleHits(app, o.userId, await search(app, o.about, {
     userId: o.userId, spaces: o.readable ? [...o.readable] : undefined, sourceSpaces: [o.spaceId], visible: hitFilter(app, o.userId),
     types: [...(o.materials ? ["chunk" as const] : []), ...(o.pages ? ["page" as const] : [])], sourceKinds: KINDS,
-    routes: { fts: false, text: false, symbol: false, plugins: false, uses: false }, rerank: false, record: false, countNotes: false, perSource: 1, limit: past ? POOL * 2 : POOL,
+    routes: { fts: false, text: false, symbol: false, plugins: false, uses: !!from }, usesFrom: from, conversationId: o.conversationId, rerank: false, record: false, countNotes: false, perSource: 1, limit: past ? POOL * 2 : POOL,
   }));
   const hits = past ? past.hits(found).slice(0, POOL) : found;
   const ids = (type: Hit["type"]) => JSON.stringify(hits.flatMap((h) => (h.type !== type ? [] : [type === "chunk" ? h.sourceId! : h.id])));
