@@ -293,8 +293,8 @@ describe("reranking processes kept in memory", () => {
     expect(rerankStatus(app)).toMatchObject({ cut: 2 });
     const busy = { ahead: 20, each: 200 }, o = { budgetMs: 10_000, processes: 2 };
     expect([roomFor(40, o, busy), roomFor(40, { ...o, aside: true }, busy), roomFor(40, { ...o, aside: true }, { ...busy, ahead: 40 })]).toEqual([40, 20, 0]);
-    // A short list costs little and always goes in.
-    expect(roomFor(8, o, { ...busy, ahead: 500 })).toBe(8);
+    // A short list costs little and always goes in, and with nothing waiting a batch does.
+    expect([roomFor(8, o, { ...busy, ahead: 500 }), roomFor(40, o, { ahead: 0, each: 5000 }), roomFor(40, o, { ahead: 8, each: 5000 })]).toEqual([8, 8, 0]);
   });
 
   it("drops to the number set, keeping one that is loaded, and lets them go when switched off", async () => {

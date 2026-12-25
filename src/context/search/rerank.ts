@@ -40,13 +40,14 @@ const load = { ahead: 0, each: 0 };
 const FILL = 0.7;
 const FILL_ASIDE = 0.4;
 /**
- * How many of a question's passages fit in the time. None when it is not even a batch: so few tell little. On 896
- * reranks of a busy night this lost 3% of them instead of 21%, with 3 s to wait instead of 7 (docs/v2/context/recall.md).
+ * How many of a question's passages fit in the time. None when it is not even a batch: so few tell little. With nothing
+ * waiting there is always a batch, or one slow answer could keep all others out and never be measured again. On 896
+ * reranks of a busy night this lost 3% of them instead of 21%, with 3 s to wait instead of 7 (docs/v2/evaluation.md).
  */
 export function roomFor(wanted: number, o: { budgetMs: number; processes: number; aside?: boolean }, { ahead, each } = load): number {
   if (!each || wanted <= BATCH) return wanted;
   const room = Math.floor((o.budgetMs * (o.aside ? FILL_ASIDE : FILL) * o.processes) / each) - ahead;
-  return room < BATCH ? 0 : Math.min(wanted, room);
+  return room >= BATCH ? Math.min(wanted, room) : ahead ? 0 : BATCH;
 }
 /** Automatic memory recall since the service started: how often only some of the candidates, or none, were scored in time. */
 const passive = { turns: 0, partial: 0, missed: 0 };
