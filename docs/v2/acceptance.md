@@ -2117,6 +2117,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 19e-1 | 同一记忆分别被回答、办事与 ingest 整理查看；在“记忆 → 召回”切换排序 | 整理查看单列，不进入回答侧的带上、引用、单条次数；三种途径分别显示带上与引用次数；偏好显示常驻条数，不计从未召回；最近召回正常排序 | 范围测试覆盖；真实使用待验 |
 | 19e-2 | 档案有 30 条偏好、12 条自身经验；再增加第 13 条经验，开启新对话 | 偏好全部常驻；12 条经验时全带，13 条时带最新 12 条与剩余 1 条的目录提示；主助手能看到 assistant 的自身经验，其他档案看不到 | 范围测试覆盖；真实使用待验 |
 | 19e-3 | 档案有 20 条自身经验（只有一条较旧的与任务相近）及超过 8 条相近的共享经验、一条无关的共享经验，开启向量检索后执行任务 | 自身经验只带相近的那一条，共享的带最近的 8 条，无关的不带；经验行写着 `mem:<id>`；目录提示注明余下条数，无 recall 工具时不附目录提示；未复核的 Agent 偏好与经验不带；把 `memory.lessonFloor` 设为 0 时回到按名次取满 12 条 | 范围测试覆盖；真实使用待验 |
+| 19e-4 | 档案只有 3 条自身经验，都和任务不相近；再用一句不到两百字的提问式任务，其中一条经验的问法和它相近、正文不像 | 前一次一条自身经验也不带；后一次带上问法相近的那一条；同样的问法遇到上千字的任务不算 | 测试覆盖（`test/context/memory/memory-recall-scope.test.ts`、`test/kernel/asks/asks-search.test.ts`）；真实任务盲评过 40 个 |
 | 19e-4 | 开新对话问与常驻偏好、已复核共享经验相近的问题；再发起回答侧任务与 ingest 任务 | 对话自动带上共享经验，不重复常驻偏好；回答侧任务有“按这次任务自动找到的”段落，记录 lesson/passive 与 purpose=answer；ingest 不自动附加这一段、不记自动召回 | 假 ACP 范围测试覆盖；真实使用待验 |
 | 19g | `omem setup rerank`（或 setup 向导勾“重排模型”），再到设置 → 检索与记忆 看重排卡片；用 `omem peer call <机器> search '{"query":"项目 A 发布前要做什么"}'` 或网页搜索问一句 | osdk 下载并锁定 rerank-m3，配置里 rerank.enabled 为 true；卡片先显示“还没用过”，检索一次后变成“已加载 · 用过 1 次，上一次 N 秒”；search 的结果带 `rerank` 分数且排序按它；把超时改成 1 秒再问，结果照常返回（保持融合顺序），卡片记一次超时；关掉开关后结果不再带 `rerank` | 测试覆盖；本机 T2 评测已跑；待常驻服务器实测延迟 |
 | 19h | 开着重排和“让重排再筛一遍”、关掉“常驻内存”，隔六分钟以上没人用（重排进程已经退出），连发两条普通消息；再看这两轮运行的 `memories` 事件和 设置 → 检索与记忆 的“重排门槛” | 第一轮可能是 `gate: missed`（模型还在装），带的记忆相似度都不低于 0.7 或一条不带；第二轮是 `rerank` 或 `partial`，只带打过分又过了门槛的；重排进程没有重新启动；设置页写着启动后查过几次、几次只排完一部分、几次没来得及排 | 真实模型在本机验过（不经对话，直接连问检索进程）；`test/context/search/rerank.test.ts`、`read-pool.test.ts`；待常驻服务器看真实对话 |
@@ -2842,8 +2843,10 @@ TraeX 与其他 ACP 的清理补验：
 - 说“以后这类需求先出方案再开发，按这个流程走”：先 `omem_help("流程：让一件事自己往前走")`，再起草流程。说“记一下：退款导出单次最多一万行”：先读“怎么写记忆”，写出的记忆是一句能直接用的结论。
 - `omem tool help 按任务选择AI` 只输出这一节；`omem tool help delegate` 末尾列出同一页其余的节名；`omem tool help flow_start` 在参数后面附上流程的做法；节名写错时列出相近的。
 - 工具清单里 `ask_user` 的 `fields` 只写有哪几种字段，`omem_help("ask_user")` 逐种列出要填什么；`show` 传错时提示去哪看写法。
+- 工具说明（`omem_call`）里，次常用的写着参数名，如 `metric_read(metric, from?, to?, by?)`；浏览器、远程、GitHub 这些分组只列名字。`read_file` 这种没有的名字，报错里直接写该用 `read_source` 还是 Agent 自己的读文件工具。
+- 写法差一点也照做：`read_page` 的目录记错、只有一页叫这个名字，打开那一页并写明；`upsert_item` 在事项的会话里带了 `change_type`，`note` 照记、提示标记没记；`list_sources(space: "*", query: …)` 在能读的所有空间里找。
 - 一件事项有别处来的进展等着核对：`read_item` 的结果里有 `toCheck`，写着几条；没有时不出现。
-- 自动回归：`test/kernel/tools/tool-help.test.ts`、`test/kernel/agent/instructions.test.ts`、`test/kernel/agent/prompt-budget.test.ts`。
+- 自动回归：`test/kernel/tools/tool-help.test.ts`、`tool-args.test.ts`、`test/context/wiki/near-pages.test.ts`、`test/kernel/agent/instructions.test.ts`、`test/kernel/agent/prompt-budget.test.ts`。
 
 ## 交办进行中调整与评审页修正（2026-10-27）
 
@@ -6811,6 +6814,9 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | cr-17 | 把那条整理结果标成有误，或者精读时更正它 | 不再凭旧的那句命中；更正后的说法能搜到 | 测试覆盖 |
 | cr-18 | 值班工单群里一个话题从报障到解决，看那个群的整理结果 | 有一条写全了谁遇到什么、什么原因、怎么处理的，引用里有提问和给出结论的那几行，不只写“已解决” | 角色说明已改，真实群待看；改之前三样写全的只有 10%（12-10 到 12-23，2,015 个话题） |
 | cr-19 | 重排开着、两个进程都装好模型时搜一次；再同时搜两次 | 单独一次分给两个进程，运行页里 `rerank` 的耗时约为以前的一半；两次挨着来时后一次排队，两次都有结果 | 测试覆盖（`test/context/search/read-pool.test.ts`），真机待量 |
+| cr-20 | 对话里搜几次再回答，回答引用其中一份；过后查 `search_candidates` | 每次检索和开场线索各一行：前 40 个候选的编号、行号、各路名次和分数，给出了前几条；引用的那份标 2，只打开的标 1；没有正文也没有搜的词；访客和整理角色的不记 | 测试覆盖（`test/context/search/search-uses.test.ts`、`opening.test.ts`） |
+| cr-21 | 攒两三周后跑 `node scripts/learn-ranking.ts <omem.db> --kind search` | 前四分之三的轮次学权重，后四分之一比较，给出差多少和 95% 的范围；次数不够时直说 | 测试覆盖（`test/context/search/learn-ranking.test.ts`），真实数据等上线后看 |
+| cr-22 | 同一条规则第二次触发，第一次打开过一个代码文件；同一个群里两个相近的问题，前一个打开过代码 | 规则第二次的开头列出那个文件，只写路径；群里的不列代码 | 测试覆盖（`test/context/search/opening.test.ts`） |
 
 ## 成员自己的规则（2026-12-25，docs/v2/loops/own-rules.md）
 
