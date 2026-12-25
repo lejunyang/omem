@@ -180,7 +180,7 @@ async function act(a: ProposalAction) {
   let note = "";
   if (erases.value && (a === "adopt" || a === "reject")) {
     const r = await promptDialog(a === "adopt" ? "同意删除？" : "不同意删除？", a === "adopt"
-      ? { message: "按你的权限删掉：马上读不到，24 小时后擦掉，在这之前你可以在“我的资料 → 记录”里反悔。可以写一句，会告诉申请的人。", placeholder: "可以不写", okText: "同意，删掉", danger: true }
+      ? { message: "按你的权限删掉：马上读不到，24 小时后擦掉，在这之前你可以在“采集设置 → 记录”里反悔。可以写一句，会告诉申请的人。", placeholder: "可以不写", okText: "同意，删掉", danger: true }
       : { message: "写一句为什么，会告诉申请的人。", placeholder: "比如：这份是项目分工，要留着", okText: "不同意" });
     if (r === null) return;
     note = r.trim();

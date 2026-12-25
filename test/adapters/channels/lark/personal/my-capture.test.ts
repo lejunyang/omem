@@ -107,11 +107,11 @@ it("试一条规则：只看会话属性，要看内容才知道的单独列出�
 
 it("和助手说：看、单独设、加规则都只动自己的，每次改写有审计；不是本人这一轮说的不改", async () => {
   const tool = (who: string, args: object, more?: object) => callTool(ctx(who, more), "my_capture", args as Record<string, unknown>);
-  expect((await tool("ann", { action: "chats" })).text).toContain("oc_duty 值班群（免打扰）：不收（默认），跟着我（默认）");
+  expect((await tool("ann", { action: "chats" })).text).toContain("oc_duty 值班群（免打扰）：不采集（默认），跟着我（默认）");
   const set = await tool("ann", { action: "set", target: "oc_group", collect: "skip" });
-  expect(set.text).toContain("收集：不收");
+  expect(set.text).toContain("怎么处理：不采集");
   const rule = await tool("ann", { action: "save_rule", rule: { name: "不收薪资", conditions: { field: "text", op: "contains", value: "薪资" }, collect: "skip" } });
-  expect(rule.text).toContain("「不收薪资」：内容里的词包含 薪资 → 收集：不收");
+  expect(rule.text).toContain("「不收薪资」：内容里的词包含 薪资 → 怎么处理：不采集");
   const [{ id }] = captureRules(app, "ann");
   expect((await tool("bob", { action: "remove_rule", rule_id: id })).isError).toBe(true);
   expect(captureSettings(app, "bob", "lark")).toEqual([]);

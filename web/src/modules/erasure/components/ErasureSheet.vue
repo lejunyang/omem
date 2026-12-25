@@ -48,7 +48,7 @@ async function act(what: "undo" | "now" | "rewrite", said: string) {
   emit("changed");
 }
 async function undo() {
-  if (await confirmDialog("反悔这次删除？", { message: "删掉的都放回原处，页面恢复成原来的样子，“别再收”也一起取消。", okText: "都恢复" })) void act("undo", "都恢复了");
+  if (await confirmDialog("反悔这次删除？", { message: "删掉的都放回原处，页面恢复成原来的样子，“不再采集”也一起取消。", okText: "都恢复" })) void act("undo", "都恢复了");
 }
 async function wipe() {
   if (await confirmDialog("现在就擦掉？", { message: "不等到时间了，马上擦掉原文、索引、附件和由它写出来的内容。擦掉以后不能反悔。", okText: "现在就擦", danger: true })) void act("now", "正在擦");

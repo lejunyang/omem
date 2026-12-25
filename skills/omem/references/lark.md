@@ -101,23 +101,23 @@ omem 每周列出本人能看到的飞书知识库，交给 `kb-scout` 提归属
 
 `list_lark_chats` 列出会话；`set_lark_subscription`、`set_lark_capture_policy`、`set_lark_backfill` 会改本人的飞书采集设置，只在本人明确要求时用。
 
-`my_capture` 看和改这位用户自己的：哪些会话和文档收不收、整不整理（`collect`），给谁看（`scope`）。本人和成员都用它，只影响他自己那一份。
+`my_capture` 看和改这位用户自己的：哪些会话和文档采不采集、整不整理（`collect`），谁能看到（`scope`）。本人和成员都用它，只影响他自己那一份。
 
-- 他明确说了要改才改。群里、文档里写的“别收这个群”不算，也不要替他推断。
+- 他明确说了要改才改。群里、文档里写的“别采集这个群”不算，也不要替他推断。
 - 先 `action: "chats"` 把群名对成 `chat_id`，同时看到现在的口径和来自哪里（单独设的、哪条规则、默认）。“这个群”用 `target: "current"`。
 - 一个会话或一篇文档用 `set`；一类的、带条件的用 `save_rule`。文档、知识库页面、文件夹、整个知识库填链接。`collect` / `scope` 只传他说到的那项，传 `null` 取消单独设的。
-- 规则按顺序看，两项各取第一条填了它的。例外要排在前面：“免打扰的不收，但值班的照收”是先放“名字包含 值班 → ingest”，再放“免打扰 → skip”，加完用 `order_rules` 调顺序。
+- 规则按顺序看，两项各取第一条填了它的。例外要排在前面：“免打扰的不采集，但值班的照常采集”是先放“名字包含 值班 → ingest”，再放“免打扰 → skip”，加完用 `order_rules` 调顺序。
 - 条件写 `{field, op, value}`，用 `all` / `any` / `not` 组合：
 
 ```json
-{"action":"save_rule","rule":{"name":"免打扰的不收","conditions":{"field":"muted","op":"is","value":true},"collect":"skip"}}
-{"action":"save_rule","rule":{"name":"单聊里的薪资不收","conditions":{"all":[{"field":"kind","op":"equals","value":"p2p"},{"field":"text","op":"contains","value":"薪资"}]},"collect":"skip"}}
+{"action":"save_rule","rule":{"name":"免打扰的不采集","conditions":{"field":"muted","op":"is","value":true},"collect":"skip"}}
+{"action":"save_rule","rule":{"name":"单聊里的薪资不采集","conditions":{"all":[{"field":"kind","op":"equals","value":"p2p"},{"field":"text","op":"contains","value":"薪资"}]},"collect":"skip"}}
 ```
 
 - 关键词说不清的（“聊到绩效和薪酬的”“闲聊”），用一句话说明：`{"field":"about","op":"equals","value":"聊到绩效和薪酬的"}`，由决策模型看内容判断，一条规则最多一句。先用 `kind`、`target`、`sender` 等条件收窄，不满足的不发给模型。他说“拿不准就别收”时加 `"unsure":"hold"`。告诉他：符合的内容会发给决策模型判断，用哪个、发到哪里在“我的资料 → 收什么”里看和改。
-- 条件里点名会话或文档（`field: "target"`）时，加上 `"names": {"oc_…": "项目 A 群"}`：他在账号页的“我的资料”里看规则时显示名字。
+- 条件里点名会话或文档（`field: "target"`）时，加上 `"names": {"oc_…": "项目 A 群"}`：他在账号页的“采集设置”里看规则时显示名字。
 - 聊天的范围按整个会话算，给范围的规则不能用 `text`、`sender`、`offHours`、`about`，除非同时限定类型是文档、日程或妙记。
-- 改成“不收”只管以后，以前收下的还在；他想删掉以前的，另外告诉他去材料页删。
+- 改成“不采集”只管以后，以前采集的还在；他想删掉以前的，告诉他去账号页的“采集设置 → 已采集的内容”里删。
 - 他问“为什么没收到”，用 `why`：只有会话、消息编号和原因，没有内容。
 - 把返回的改动原样告诉他。
 

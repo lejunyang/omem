@@ -84,7 +84,7 @@ export function registerLarkAdministrationTools() {
   def({
     name: "set_lark_capture_policy",
     description:
-      "设置某个飞书会话的采集方式（只在本人要求时用）：ingest 保存并整理成记忆/事项；involved 保存，只在本人发言、被 @ 或参与的话题有新消息时整理；store 只保存可检索、不整理；skip 不读取。default 恢复按会话类型的默认值。",
+      "设置某个飞书会话的采集方式（只在本人要求时用）：ingest 保存并整理成记忆/事项；involved 保存，只在本人发言、被 @ 或参与的话题有新消息时整理；store 只保存可检索、不整理；skip 不采集。default 恢复按会话类型的默认值。",
     write: true,
     schema: z.object({ chat_id: z.string(), policy: z.enum(["ingest", "involved", "store", "skip", "default"]) }),
     handler: async (ctx, a) => {

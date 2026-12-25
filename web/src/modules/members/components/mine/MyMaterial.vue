@@ -9,13 +9,13 @@ import KeptTab from "./KeptTab.vue";
 import RuleSheet from "./RuleSheet.vue";
 
 /**
- * 账号页的“我的资料”（docs/v2/context/capture-privacy.md 第 8 节）：每个人自己定飞书内容收什么、给谁看，看已经收了什么、
- * 为什么没收，删过什么。实例主人和成员同一套。没开飞书时只有“记录”。`ownerSees`：omem 的主人能不能看这个人的个人空间。
+ * 账号页的“采集设置”（docs/v2/context/capture-privacy.md 第 8 节）：每个人自己定采集飞书里的哪些内容、谁能看到，看已经采集了什么、
+ * 为什么没采集，删过什么。实例主人和成员同一套。没开飞书时只有“记录”。`ownerSees`：omem 的主人能不能看这个人的个人空间。
  */
 defineProps<{ ownerSees: boolean }>();
 const { info, failed, load, tab, goto } = provideMyMaterial();
 const lark = moduleOn("lark");
-const TABS: { key: Tab; label: string }[] = [...(lark ? [{ key: "collect" as const, label: "收什么" }, { key: "kept" as const, label: "已经收的" }] : []), { key: "log", label: "记录" }];
+const TABS: { key: Tab; label: string }[] = [...(lark ? [{ key: "collect" as const, label: "采集哪些内容" }, { key: "kept" as const, label: "已采集的内容" }] : []), { key: "log", label: "记录" }];
 function onTabKey(e: KeyboardEvent) {
   const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
   if (!step) return;
@@ -28,7 +28,7 @@ onMounted(() => { if (lark) void load(); });
 
 <template>
   <div class="mine">
-    <div class="tabs" role="tablist" aria-label="我的资料的几部分" @keydown="onTabKey">
+    <div class="tabs" role="tablist" aria-label="采集设置的几部分" @keydown="onTabKey">
       <button v-for="t in TABS" :id="`mtab-${t.key}`" :key="t.key" type="button" role="tab" :aria-selected="tab === t.key" :tabindex="tab === t.key ? 0 : -1" :class="{ on: tab === t.key }" @click="goto(t.key)">{{ t.label }}</button>
     </div>
     <div role="tabpanel" :aria-labelledby="`mtab-${tab}`">

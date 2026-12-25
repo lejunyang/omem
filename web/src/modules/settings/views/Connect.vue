@@ -211,14 +211,14 @@ onMounted(() => {
       </SetCard>
 
       <SetCard v-if="isOwner" id="set-lark-recent-docs" title="你最近打开的文档">
-        <template #help>定时采集时读你最近打开过的飞书文档（文档、旧版文档和知识库页面），每篇读一次，之后由文档检查跟进改动；读的时候按上面的层数跟随它的链接。成员各自在账号页的“我的资料”里设自己的。</template>
+        <template #help>定时采集时读你最近打开过的飞书文档（文档、旧版文档和知识库页面），每篇读一次，之后由文档检查跟进改动；读的时候按上面的层数跟随它的链接。成员各自在账号页的“采集设置”里设自己的。</template>
         <SetRow label="读最近打开的文档">
           <UiCheckbox :model-value="config.lark.capture.recentDocs" switch size="sm" aria-label="读最近打开的文档" @change="(v) => saveCapture({ recentDocs: v }, v ? '会读最近打开的文档' : '不再读最近打开的文档')" />
         </SetRow>
         <SetRow label="多少天内打开的" :off="!config.lark.capture.recentDocs">
           <input class="input set-num" type="number" inputmode="numeric" min="1" max="90" aria-label="多少天内打开的" :value="config.lark.capture.recentDocsDays ?? 7" @change="saveCapture({ recentDocsDays: intIn($event, 1, 90, 7) })" />
         </SetRow>
-        <SetRow label="哪些不收、给谁看" hint="个人文档库、单独的文档、文件夹、知识库，和按条件的规则"><RouterLink class="btn ghost sm" to="/account?section=mine">去我的资料设</RouterLink></SetRow>
+        <SetRow label="哪些不采集、谁能看到" hint="个人文档库、单独的文档、文件夹、知识库，和按条件的规则"><RouterLink class="btn ghost sm" to="/account?section=mine">去采集设置</RouterLink></SetRow>
       </SetCard>
 
       <SetCard v-if="isOwner" id="set-lark-kb" title="飞书知识库" :keys="['lark.knowledge']">
@@ -292,6 +292,7 @@ onMounted(() => {
         <SetRow v-for="{ kind: k, label: l, hint: h } in policyKinds" :key="k" :label="l" :hint="h || undefined">
           <UiSelect :model-value="config.lark.capture.policies?.[k] ?? 'ingest'" size="sm" width="170px" :aria-label="`${l} 的处理方式`" :options="policyOptions" @change="(v) => setKindPolicy(k, v)" />
         </SetRow>
+        <SetRow v-if="isOwner" label="按名字、人或内容定" hint="上面的默认值对没另设的成员也生效；按条件的规则每个人写自己的，只管自己那一份"><RouterLink class="btn ghost sm" to="/account?section=mine">去写我的规则</RouterLink></SetRow>
       </SetCard>
 
       <SetCard title="飞书会话">
