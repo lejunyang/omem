@@ -12,6 +12,7 @@ import { readyHome } from "../../../helpers.ts";
 import { ingestChatContext } from "../../../../src/context/sources/intake/ingest-context.ts";
 import { profileFacts, retractProfileFactAs } from "../../../../src/context/sources/profiles.ts";
 import { ingestReadRanges, upsertSource } from "../../../../src/context/sources/store.ts";
+import { openBatch } from "./opened.ts";
 
 /** What 整理 is told about a chat before it reads the new lines (docs/v2/context/source-findings.md), on the real ACP path. */
 describe("ingest task: the chat's profile, people, items and last findings", async () => {
@@ -88,6 +89,7 @@ describe("ingest task: the chat's profile, people, items and last findings", asy
     const queued = createRun(app, { userId: "owner", kind: "ingest", spaceId: "personal", title: "整理新材料（1）", input: { sourceIds: [team.id], sourceStarts: { [team.id]: 2 } } });
     run(app.db, `insert into source_findings(id,source_id,chat_id,kind,summary,refs,people,run_id,"by",created_at,updated_at) values('sf_batch',?,'oc_refund','info','闲聊','[]','[]',?,'ingest',?,?)`,
       team.id, queued.id, new Date().toISOString(), new Date().toISOString());
+    openBatch(app, queued.id);
     const done = await waitForRun(app, queued.id);
     expect(done.error).toBeNull();
     const prompt = promptLog().find((p) => p.includes("新进入的材料"))!;

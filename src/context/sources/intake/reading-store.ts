@@ -14,7 +14,7 @@ import { getSource, type Source } from "../store.ts";
 import { isPrivateChat } from "./archive.ts";
 import { setReadingTier } from "./attention.ts";
 import { chatOfSource, knownGroup } from "./chat-copies.ts";
-import { ingestKept } from "./ingest-result.ts";
+import { ingestKept, keptSources, openedSources } from "./ingest-result.ts";
 import { clearReadingEmpty, readingPace } from "./reading.ts";
 import { participated, supportsReadingTier } from "./reading-tier.ts";
 
@@ -35,18 +35,19 @@ function groupChat(app: App, source: Source, chat: string) {
   return storedChannelSemantics("lark")?.capturedGroup(app, chat) ?? knownGroup(app, chat);
 }
 
-/** 和连续读空一样，按整批精读的结果算。每个空间倒着查一遍，找到最近一次就停。 */
+/** 和连续读空一样，只看这一份自己的结果。每个空间倒着查一遍，找到最近一次就停。 */
 function lastKept(app: App, userId: string, spaceId: string, chats: Chat[]) {
   const missing = new Map(chats.map(chat => [chat.sourceId, chat]));
   for (const row of iterate<{ id: string; input: string; finished_at: string }>(app.db,
     `select id,input,finished_at from runs where user_id=? and space_id=? and kind='ingest' and status='done'
      order by finished_at desc`, userId, spaceId)) {
-    const { readingTiers, sourceIds } = JSON.parse(row.input);
-    const ids: string[] = readingTiers ? Object.keys(readingTiers) : sourceIds;
-    const matches = ids.filter(id => missing.has(id));
-    if (!matches.length || !ingestKept(app, row.id)) continue;
-    for (const id of matches) {
-      missing.get(id)!.lastKeptAt = row.finished_at;
+    const { sourceIds, sourceStarts }: { sourceIds: string[]; sourceStarts?: Record<string, number> } = JSON.parse(row.input);
+    if (!sourceIds.some(id => missing.has(id)) || !ingestKept(app, row.id)) continue;
+    const opened = openedSources(app, row.id, sourceIds.map(sourceId => ({ sourceId, from: sourceStarts?.[sourceId] ?? 1, to: Infinity })));
+    for (const id of keptSources(app, row.id, [...opened.keys()])) {
+      const chat = missing.get(id);
+      if (!chat) continue;
+      chat.lastKeptAt = row.finished_at;
       missing.delete(id);
     }
     if (!missing.size) break;

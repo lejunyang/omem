@@ -26,6 +26,7 @@ import { buildToday } from "../../../../src/context/items/today.ts";
 import { boot } from "../../../../src/main.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { testApp, readyHome } from "../../../helpers.ts";
+import { openBatch } from "../../sources/import/opened.ts";
 
 /**
  * 团队协作第 3b 期 (docs/v2/context/team-work.md 第 5 节): a line several people follow in a shared space, its
@@ -91,6 +92,7 @@ async function runIngest(app: App, runId: string, act: (call: (name: string, arg
   const tasks: string[] = [];
   vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
     tasks.push(input.task);
+    openBatch(app, input.runId!);
     const prepared = runner.prepareRun(app, { actor: { role: "ingest" }, spaceId: input.spaceId, runId: input.runId ?? null });
     try { await act((name, args) => callTool(toolContextForToken(app, prepared.token)!, name, args)); }
     finally { revokeToolToken(prepared.token); }

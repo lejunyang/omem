@@ -11,6 +11,7 @@ import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as decision from "../../../../src/kernel/asks/decision.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 import { answers } from "./precheck-model.ts";
+import { openBatch } from "./opened.ts";
 
 const space = "personal";
 const epoch = Date.parse("2026-12-01T11:00:00Z");
@@ -29,6 +30,7 @@ beforeEach(() => {
   vi.spyOn(decision, "decideMany").mockResolvedValue(answers("yes"));
   vi.spyOn(runner, "runRole").mockImplementation(async (_app, input) => {
     addRunEvent(app, input.runId!, "prompt", {});
+    openBatch(app, input.runId!);
     return { text: "已整理", profileId: "fake", ai: { profile: "fake" } } as Awaited<ReturnType<typeof runner.runRole>>;
   });
 });

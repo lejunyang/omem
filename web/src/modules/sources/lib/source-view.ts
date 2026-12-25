@@ -5,7 +5,7 @@ import { readsAsDocument } from "./sources";
 import { citedDocumentParts } from "../../../lib/cited-document";
 import { promptDialog } from "../../../lib/dialog";
 import type { SourceNote } from "../components/SourceAttention.vue";
-import type { ReadingTierView } from "../components/SourceReadingTier.vue";
+import type { LastIngest, ReadingTierView } from "../components/SourceReadingTier.vue";
 import { chatIdOf } from "../../profiles/lib/findings";
 import { sourceDisplay, type Lines } from "./source-display";
 import { fmtTime, toast } from "../../../store";
@@ -26,6 +26,7 @@ export type Detail = {
   erase?: EraseRight;
   /** Chats only: the reading tier right now (src/context/sources/intake/reading.ts `readingDetails`). */
   readingTier?: ReadingTierView;
+  lastIngest?: LastIngest;
 };
 
 export function useSourceView(detail: Ref<Detail | null>, raw: Ref<boolean>, hl: ComputedRef<{ from: number; to: number } | null>, route: RouteLocationNormalizedLoaded, router: Router) {

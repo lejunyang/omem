@@ -2,6 +2,7 @@ import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { LEVELS, setNodeLevel, sourceNotes } from "../intake/attention.ts";
+import { lastIngest } from "../intake/ingest-result.ts";
 import { readingDetails } from "../intake/reading.ts";
 import { supportsReadingTier } from "../intake/reading-tier.ts";
 import type { App } from "../../../core/app.ts";
@@ -120,7 +121,7 @@ export function registerSourceReadRoutes(server: FastifyInstance, app: App) {
     const within = spacePredicate(spacesWithCapability(app, user, "wiki.view"), "p.space_id");
     const citedBy = all<{ page_id: string; title: string }>(app.db, `select distinct c.page_id, p.title from page_cites c join pages p on p.id = c.page_id where c.source_id = ? and ${within.sql}`, sid, ...within.params);
     const readingTier = supportsReadingTier(r.source) ? readingDetails(app, r.source, user) : undefined;
-    return { ...r, readingTier, erase: eraseRight(app, user, sid), outline: sourceOutline(app, sid), citedBy, notes: sourceNotes(app, sid), ...(cite ? { cite } : {}) };
+    return { ...r, readingTier, lastIngest: lastIngest(app, sid), erase: eraseRight(app, user, sid), outline: sourceOutline(app, sid), citedBy, notes: sourceNotes(app, sid), ...(cite ? { cite } : {}) };
   });
   // 整理结果与画像 (docs/v2/context/source-findings.md): each reader gets the findings and facts whose cited sources they may all see.
   /** Whether this person may mark a finding or fact wrong: they may write the space of every source it cites (as the retract endpoints check). */
