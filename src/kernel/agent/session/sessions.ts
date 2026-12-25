@@ -480,7 +480,7 @@ ${WAKE_NOTE}`
             hostSlot,
             userId, guest: guestTurn,
             capabilities: prep.capabilities,
-            strictSelection: memberOrder || memberFallback && selectedMemberAccount(prep.profile)?.use ? { model: !!prep.profile.model, effort: !!prep.profile.effort } : specified ? { model: !!choice.model, effort: !!choice.effort } : undefined,
+            strictSelection: memberOrder || memberFallback && selectedMemberAccount(prep.profile)?.use ? { model: !!prep.profile.model, effort: !!prep.profile.effort && (prep.profile.effort === choice.effort || "near") } : specified ? { model: !!choice.model, effort: !!choice.effort } : undefined,
             system: prep.system,
             parts: prep.parts,
             scene: prep.scene,
@@ -584,7 +584,7 @@ ${WAKE_NOTE}`
     try {
       const used = curPrep.profile;
       noteCommands(used);
-      const strictSelection = memberOrder || memberFallback && (step > 0 || selectedMemberAccount(used)?.use) ? { model: !!used.model, effort: !!used.effort } : specified && used.id === raw.id ? { model: !!choice.model, effort: !!choice.effort } : undefined;
+      const strictSelection = memberOrder || memberFallback && (step > 0 || selectedMemberAccount(used)?.use) ? { model: !!used.model, effort: !!used.effort && (step === 0 && used.effort === choice.effort || "near" as const) } : specified && used.id === raw.id ? { model: !!choice.model, effort: !!choice.effort } : undefined;
       checkAccount(curPrep);
       if (curPrep.isolation.note) emit({ type: "status", text: curPrep.isolation.note });
       if (used.transport !== "acp") {

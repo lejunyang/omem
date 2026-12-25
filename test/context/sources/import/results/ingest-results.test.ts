@@ -182,6 +182,47 @@ it("重启后同一次运行接着跑：写过东西的不再读，停机时的�
   expect(all(app.db, "select 1 from run_events where run_id=? and type='status' and data like '%不再读第二遍%'", id)).toHaveLength(1);
 });
 
+/** 服务重启：这次运行的 Agent 会话还留着，等它接着做（runs.ts markRestarted）。 */
+const cutOff = (id: string) => run(app.db, `update runs set status='queued', started_at=null,
+  input=json_set(input,'$.restarted',json('{"at":"2026-01-01T00:00:00Z","writes":0,"sessionId":"s1","profileId":"fake","cwd":"."}')) where id=?`, id);
+
+it("重启后要接着原会话做的那次，不并进别的批次，也不收新材料", async () => {
+  const a = chat("a"), b = chat("b"), c = chat("c"), first = schedule(a);
+  run(app.db, "update runs set status='running', started_at=created_at where id=?", first);
+  const second = schedule(b);
+  expect(second).not.toBe(first);
+  cutOff(first);
+  foldQueuedIngest(app);
+  expect(schedule(c)).toBe(second);
+  expect(queued().map(r => (r.input as IngestInput).sourceIds).sort()).toEqual([[a], [b, c]].sort());
+  act = runId => openBatch(app, runId);
+  await read(first);
+  await read(second);
+  expect([a, b, c].map(result)).toEqual([a, b, c].map(() => ["nothing", "L1-L1", 0]));
+});
+
+it("没有会话可接的，重启后照常并成一批", () => {
+  const a = chat("a"), b = chat("b"), first = schedule(a);
+  run(app.db, "update runs set status='running' where id=?", first);
+  schedule(b);
+  run(app.db, "update runs set status='queued', input=json_set(input,'$.restarted',json('{\"at\":\"2026-01-01T00:00:00Z\",\"writes\":0}')) where id=?", first);
+  foldQueuedIngest(app);
+  expect(queued().map(r => (r.input as IngestInput).sourceIds)).toEqual([[a, b]]);
+});
+
+it("没轮到的放回队列时不带上这次的重启标记，下一批不会去接它的会话", async () => {
+  const a = chat("a"), b = chat("b"), first = schedule(a, b);
+  cutOff(first);
+  act = runId => openBatch(app, runId, [a]);
+  await read(first);
+  expect(getRun(app, first).input.restarted).toBeTruthy();
+  const [next] = queued();
+  expect((next.input as IngestInput).sourceIds).toEqual([b]);
+  expect(next.input).not.toHaveProperty("restarted");
+  const c = chat("c");
+  expect(schedule(c)).toBe(next.id);
+});
+
 it("重启前整批都写完了，就不再起 Agent", async () => {
   const a = chat("a"), id = schedule(a);
   act = runId => { openBatch(app, runId); wrote(runId, `src:${a}#L1`); throw new Error("服务停了"); };

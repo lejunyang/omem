@@ -50,6 +50,14 @@ export function modelNotes(option: SessionConfigOption | undefined, available?: 
   return out;
 }
 
+/** Delays before opening a fresh session after a short catalog (acp.ts openAcpOnce cutDown). */
+export let catalogRetryMs = { named: [15_000, 30_000, 60_000, 120_000], other: [15_000, 45_000] };
+export function setCatalogRetryForTests(v: typeof catalogRetryMs) {
+  const before = catalogRetryMs;
+  catalogRetryMs = v;
+  return before;
+}
+
 /** How long a run that named a thinking level waits, within one session, for the agent to list that setting. */
 export let effortWaitMs = 3_000;
 export function setEffortWaitForTests(ms: number) {
