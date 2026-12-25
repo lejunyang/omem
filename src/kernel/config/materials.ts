@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Processing material on its way in (docs/v2/context/capture-privacy.md 第 5 节): which plugins look at it, and passwords and keys. */
 export const MATERIAL_KINDS = { chat: "聊天", doc: "文档和上传的文件", web: "网页和剪藏", event: "日程", meeting: "妙记和会议记录", note: "贴进来的文字" } as const;
 export const MATERIAL_MOMENTS = { collect: "收进来之前", share: "移到团队空间之前" } as const;
-export const MATERIAL_POWERS = { skip: "不收", store: "收下但不整理", scope: "改给谁看", redact: "打码", text: "改写正文", tags: "贴标签" } as const;
+export const MATERIAL_POWERS = { skip: "不采集", store: "只保存，不整理", scope: "改给谁看", redact: "打码", text: "改写正文", tags: "贴标签" } as const;
 const keys = <T extends object>(o: T) => Object.keys(o) as [keyof T & string, ...(keyof T & string)[]];
 /** What a filter declares: in the manifest, in its code, and kept with whoever turned it on, for when it cannot be loaded. */
 export const materialDeclaration = z.object({

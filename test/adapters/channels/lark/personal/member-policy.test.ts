@@ -193,7 +193,7 @@ it("升级时已经打开聊天采集的成员收到一次说明，按“改回�
   const asks = all<{ id: string; user_id: string }>(app.db, "select id, user_id from asks");
   expect(asks.map((a) => a.user_id)).toEqual(["ann"]);
   const [ask] = listAsks(app, { userId: "ann" });
-  expect(ask.question).toContain("你设了免打扰的会话：不读取");
+  expect(ask.question).toContain("你设了免打扰的会话：不采集");
   expect(ask.question).toContain("普通群：保存；你说过话、被 @");
   expect(ask.options.map((o) => o.label)).toEqual(["按新的来", "改回都整理"]);
 

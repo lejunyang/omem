@@ -38,7 +38,7 @@ const verdict = (m: Message) => (m.applies === null ? `没把握 ${percent(m.sur
         <strong class="small">{{ g.chat }}</strong>
         <ul><li v-for="(m, i) in g.messages" :key="i"><span class="badge" :class="{ warn: m.applies === null, accent: m.applies }">{{ verdict(m) }}</span><span class="said" :title="m.text"><b>{{ m.sender }}</b> {{ m.text }}</span></li></ul>
       </div>
-      <p v-if="list.length" class="small muted note">“算”的照这条规则办。没把握的不硬判：先按没有这条规则收下，在“记录”里标出来让你定。</p>
+      <p v-if="list.length" class="small muted note">“算”的照这条规则办。没把握的不硬判：先按没有这条规则采集，在“记录”里标出来让你定。</p>
     </div>
   </div>
 </template>

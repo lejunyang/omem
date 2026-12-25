@@ -1,5 +1,5 @@
 /**
- * Demo data for 账号 → 我的资料 (web/src/modules/members/components/mine), made up: what 小林 and the owner said about
+ * Demo data for 账号 → 采集设置 (web/src/modules/members/components/mine), made up: what 小林 and the owner said about
  * their own Feishu, the chats Feishu would list for them, what was kept, what was filed into 示例商城 and what was not
  * kept. The listing is answered here instead of by lark-cli. scripts/doc-screens.ts calls it before the server starts.
  */
@@ -55,11 +55,11 @@ export function seedMaterial(app: App, member: string) {
   for (const userId of [member, "owner"]) {
     const spaceId = userId === "owner" ? "personal" : `personal-${userId}`;
     const rules = [
-      saveCaptureRule(app, userId, { name: "值班群照收", conditions: { field: "name", op: "contains", value: ["值班", "告警"] }, collect: "ingest" }),
-      saveCaptureRule(app, userId, { name: "免打扰的都不收", conditions: { field: "muted", op: "is", value: true }, collect: "skip" }),
+      saveCaptureRule(app, userId, { name: "值班群照常采集", conditions: { field: "name", op: "contains", value: ["值班", "告警"] }, collect: "ingest" }),
+      saveCaptureRule(app, userId, { name: "免打扰的都不采集", conditions: { field: "muted", op: "is", value: true }, collect: "skip" }),
       saveCaptureRule(app, userId, { name: "面试和薪资只留给我", conditions: { any: [{ field: "name", op: "contains", value: ["面试", "薪资", "绩效"] }, { all: [{ field: "kind", op: "equals", value: "p2p" }, { field: "peer", op: "equals", value: "小李" }] }] }, scope: "private" }),
-      saveCaptureRule(app, userId, { name: "招聘和薪资的不收", conditions: { all: [{ field: "kind", op: "in", value: ["group", "p2p"] }, { field: "about", op: "equals", value: "聊到招聘、面试和薪资的" }] }, collect: "skip" }),
-      saveCaptureRule(app, userId, { name: "说到体检的不收", conditions: { field: "text", op: "contains", value: ["体检", "病假"] }, collect: "skip" }),
+      saveCaptureRule(app, userId, { name: "招聘和薪资的不采集", conditions: { all: [{ field: "kind", op: "in", value: ["group", "p2p"] }, { field: "about", op: "equals", value: "聊到招聘、面试和薪资的" }] }, collect: "skip" }),
+      saveCaptureRule(app, userId, { name: "说到体检的不采集", conditions: { field: "text", op: "contains", value: ["体检", "病假"] }, collect: "skip" }),
       saveCaptureRule(app, userId, { name: "复盘文档可以共享", conditions: { all: [{ field: "kind", op: "equals", value: "doc" }, { field: "name", op: "contains", value: "复盘" }] }, scope: "shared", enabled: false }),
     ];
     saveCaptureSetting(app, userId, "lark", { kind: "chat", target: "oc_mine_wang", name: "小王", scope: "private" });

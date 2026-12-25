@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ownerCalled } from "../../../../lib/owner-name";
+import { state } from "../../../../store";
 import { COLLECT, SCOPE } from "../../lib/my-material";
 import { useMyMaterial } from "../../lib/use-my-material";
 import DocChoices from "./DocChoices.vue";
@@ -8,8 +10,9 @@ import MaterialPlugins from "./MaterialPlugins.vue";
 import RecentChats from "./RecentChats.vue";
 import RuleList from "./RuleList.vue";
 
-/** “收什么”：两件事各有几档、每种类型的默认、规则和判断它们的模型、最近的会话、单独设过的文档、正在看我材料的插件。 */
+/** “采集哪些内容”：两件事各有几档、每种类型的默认、规则和判断它们的模型、最近的会话、单独设过的文档、正在看我材料的插件。 */
 const { info } = useMyMaterial();
+const owner = ownerCalled(state.me);
 </script>
 
 <template>
@@ -18,16 +21,23 @@ const { info } = useMyMaterial();
       <div><strong>{{ info!.reads.expired ? "飞书的授权失效了" : "还没连上你的飞书" }}</strong><p class="small muted">{{ info!.reads.expired ? "重新授权以后，omem 接着上次的地方读。" : "连上以后，omem 才读得到你的会话和文档。规则可以先写好，连上就照着做。" }}</p></div>
       <router-link class="btn primary sm" to="/account?provider=lark">{{ info!.reads.expired ? "去重新授权" : "去连接飞书" }}</router-link>
     </div>
-    <section class="card pad words">
-      <div>
-        <h3>怎么收</h3>
-        <dl><template v-for="o in COLLECT" :key="o.value"><dt>{{ o.label }}</dt><dd>{{ o.hint }}</dd></template></dl>
-      </div>
-      <div>
-        <h3>给谁看</h3>
-        <dl><template v-for="o in SCOPE" :key="o.value"><dt>{{ o.label }}</dt><dd>{{ o.hint }}</dd></template></dl>
-      </div>
-      <p class="order">先看<b>单独设的</b>，再从上往下看<b>规则</b>，都没说到的按<b>类型的默认</b>。</p>
+    <section class="card pad intro">
+      <p>omem 用你的飞书账号读聊天、文档、日程和妙记，存进你的个人空间，助手回答你时就能用上。每份内容定两件事：</p>
+      <ul>
+        <li><b>怎么处理</b>：存不存，要不要再整理成记忆、事项和 Wiki。</li>
+        <li><b>谁能看到</b>：只有你，还是同事也查得到，或者可以移进团队空间。</li>
+      </ul>
+      <p>几处都说到同一份内容时，排在前面的算：</p>
+      <ol class="steps"><li>单独设的会话和文档</li><li>我的规则，从上往下</li><li>按类型的默认</li></ol>
+      <p v-if="info!.reads.host" class="small muted">按类型的默认在 <router-link to="/settings?card=lark-capture">设置 → 采集</router-link> 里改，没另设的成员也按它来。规则只管你自己这一份。</p>
+      <p v-else class="small muted">你没选过的类型，按{{ owner }}定的默认来；你在这里设的盖过它。{{ owner }}设成必须经过的处理插件，你关不掉。</p>
+      <details class="small">
+        <summary>每一档是什么意思</summary>
+        <div class="words">
+          <div><h3>怎么处理</h3><dl><template v-for="o in COLLECT" :key="o.value"><dt>{{ o.label }}</dt><dd>{{ o.hint }}</dd></template></dl></div>
+          <div><h3>谁能看到</h3><dl><template v-for="o in SCOPE" :key="o.value"><dt>{{ o.label }}</dt><dd>{{ o.hint }}</dd></template></dl></div>
+        </div>
+      </details>
     </section>
     <KindDefaults />
     <RuleList />
@@ -42,13 +52,20 @@ const { info } = useMyMaterial();
 .connect { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; border-color: var(--warn); background: var(--warn-soft); }
 .connect > div { flex: 1 1 260px; min-width: 0; }
 .connect p { margin: 2px 0 0; }
-.words { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 28px; }
-.words h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+.intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; font-size: 14px; line-height: 1.7; }
+.intro p, .intro ul { margin: 0; }
+.intro ul { padding-left: 20px; }
+.intro b { font-weight: 600; }
+/* The order things are looked at in, one after the other. */
+.steps { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.steps li { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 4px; border-radius: 999px; background: var(--sunken); font-size: 13px; counter-increment: step; }
+.steps li::before { content: counter(step); display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--panel); font-size: 12px; color: var(--ink-2); }
+.intro summary { width: fit-content; cursor: pointer; color: var(--muted); }
+.words { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 28px; margin-top: 10px; }
+.words h3 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }
 dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: 0; font-size: 13px; line-height: 1.55; }
 dt { font-weight: 550; white-space: nowrap; }
 dd { margin: 0; color: var(--ink-2); }
-.order { grid-column: 1 / -1; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
-.order b { font-weight: 600; color: var(--ink); }
 @media (max-width: 720px) {
   .words { grid-template-columns: minmax(0, 1fr); }
 }

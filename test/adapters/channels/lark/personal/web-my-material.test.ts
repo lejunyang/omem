@@ -105,5 +105,5 @@ it("一句话说明：来回不走样，一条规则只能写一句；套了几�
   expect(conditionProblem(newDraft({ rows: [newRow("about")] }))).toContain("还没写完");
   expect(conditionProblem({ ...draft, rows: [...draft.rows!, { ...newRow("about"), text: "另一句" }] })).toContain("最多写一句");
   expect(draftSentence(draftOf({ id: "cr_1", name: "招聘", conditions: { any: [{ all: [about] }] }, collect: "skip", scope: null, enabled: true, says: "" }))).toBe("聊到招聘、薪资的");
-  expect([judgedText({}), judgedText({ sure: 0.934 }), judgedText({ sure: 0.55, waits: "doubt" }), judgedText({ waits: "model" })]).toEqual(["", "模型判的，把握 93%", "模型没把握（55%），先没收", expect.stringContaining("没有响应")]);
+  expect([judgedText({}), judgedText({ sure: 0.934 }), judgedText({ sure: 0.55, waits: "doubt" }), judgedText({ waits: "model" })]).toEqual(["", "模型判的，把握 93%", "模型没把握（55%），先没采集", expect.stringContaining("没有响应")]);
 });
