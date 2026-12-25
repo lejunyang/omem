@@ -36,7 +36,15 @@ export function definitionKey(name: string) {
   return last.replace(/\.md$/, "");
 }
 
-export type DefinitionHead = { system: string; object: string; kind: string; aliases: string[]; lastConfirmed: string | null };
+export type DefinitionHead = { system: string; object: string; kind: string; aliases: string[]; lastConfirmed: string | null; /** What its 待确认 section lists: sources disagree, and later evidence is to settle it. */ unsettled: string[] };
+
+/** The points of the 待确认 section, one per top-level list line (or paragraph). */
+function unsettledPoints(text: string) {
+  const at = /^#{2,4}[ \t]*待确认[ \t]*$/m.exec(text);
+  if (!at) return [];
+  return text.slice(at.index + at[0].length).split(/^#{1,4}[ \t]/m)[0].split("\n")
+    .filter((l) => /^\S/.test(l)).map((l) => l.replace(/^[-*][ \t]+/, "").trim()).filter(Boolean);
+}
 
 /** What an entry says about itself: its title, the 系统 / 种类 / 别名 / 最近确认 lines, else the path. */
 export function parseDefinition(path: string, text: string): DefinitionHead {
@@ -50,6 +58,7 @@ export function parseDefinition(path: string, text: string): DefinitionHead {
     kind: line("种类"),
     aliases: line("别名").split(/[、,，;；]/).map((a) => a.trim()).filter(Boolean),
     lastConfirmed: confirmed,
+    unsettled: unsettledPoints(text),
   };
 }
 
@@ -71,6 +80,13 @@ export function listDefinitions(app: App, spaces: string[] | null) {
   const list = entries(app, spaces);
   const uses = citeCounts(app, list.map((d) => d.id));
   return list.map((d) => ({ ...d, uses: uses.get(d.id) ?? 0 }));
+}
+
+/** The entries with something in their 待确认 section, latest first. */
+export function unsettledDefinitions(app: App, spaces: string[] | null) {
+  return all<EntryRow>(app.db, `select id, space_id, uri, title, text, updated_at from sources where kind = 'work' and deleted_at is null and visibility <> 'private' and uri like 'work/${DEF_DIR}/%'
+    and text like '%# 待确认%' ${spaces ? "and space_id in (select value from json_each(?))" : ""} order by updated_at desc`, ...(spaces ? [JSON.stringify(spaces)] : []))
+    .filter((r) => unsettledPoints(r.text).length);
 }
 
 /** The entry for an object by any of its names, in these spaces: the same object is one entry. */
