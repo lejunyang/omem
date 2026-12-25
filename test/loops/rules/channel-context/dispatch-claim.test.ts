@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchLarkMessages } from "../../../../src/adapters/channels/lark/messages/dispatch.ts";
 import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
-import { listRuns } from "../../../../src/kernel/agent/run/runs.ts";
+import { cancelRun, listRuns } from "../../../../src/kernel/agent/run/runs.ts";
 import * as scenes from "../../../../src/kernel/asks/decision-log.ts";
 import { listNotifications } from "../../../../src/kernel/asks/notify.ts";
 import type { ChannelEvent } from "../../../../src/kernel/channels/events.ts";
@@ -83,6 +83,21 @@ it("原来等待中的规则挡不住关注批次，现在等完只交给规则�
   await fireAfterWait(app, r.id, e.key, e);
   expect(listRuns(app, { kind: "agent" })).toMatchObject([{ input: { rule: { id: r.id } } }]);
   expect(batch.blocked).toBe(true);
+});
+
+it("原来认领到期就转给有人找你，现在规则起的运行还在排队就续着", async () => {
+  saveRule(app, rule);
+  await capture("om_queued");
+  const [job] = listRuns(app, { kind: "agent" });
+  expect(job.status).toBe("queued");
+  const mention = claims("om_queued", "mention");
+  const at = mention.lease!.expiresAt;
+  vi.spyOn(Date, "now").mockReturnValue(at + 60_000);
+  expect(mention.lease).toMatchObject({ actor: "rule", status: "held" });
+  expect(mention.lease!.expiresAt).toBeGreaterThan(at + 60_000);
+  cancelRun(app, job.id);
+  vi.mocked(Date.now).mockReturnValue(at + 3600_000);
+  expect(mention.lease?.actor).toBe("mention");
 });
 
 it("原来各条等待规则各自退让，现在一条被 unless 跳过，另一条判为不匹配后才交给关注", async () => {

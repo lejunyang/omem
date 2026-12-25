@@ -39,9 +39,11 @@ function threadAddress(inst: ChannelInstance, t: Thread): ChatAddress | null {
  */
 async function post(app: App, inst: ChannelInstance, to: ChatAddress, text: string, meta: SendMeta) {
   let ref: SentRef | null = null;
-  for (const [i, part] of chunkMessage(text, inst.maxLength).entries()) {
+  const parts = chunkMessage(text, inst.maxLength);
+  for (const [i, part] of parts.entries()) {
     if (!live(app, inst)) return null;
-    try { ref = await inst.send(to, part, i && meta.dedupeKey ? { ...meta, dedupeKey: `${meta.dedupeKey}:${i + 1}` } : meta); }
+    const own = i < parts.length - 1 && meta.signed ? { ...meta, signed: false } : meta;
+    try { ref = await inst.send(to, part, i && own.dedupeKey ? { ...own, dedupeKey: `${own.dedupeKey}:${i + 1}` } : own); }
     catch (e) {
       if (!inst.onSendError) throw e;
       inst.onSendError(e);

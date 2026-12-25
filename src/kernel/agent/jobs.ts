@@ -355,7 +355,12 @@ async function runAgentTask(ctx: RunContext) {
   };
   const assignedSweep = name === "assistant" && rule?.id === ASSIGNED_SWEEP_RULE;
   const claims = ruleRunClaims(ctx.app, ctx.run);
-  if (claims.length && claims.every(c => c.blocked)) return { quiet: true };
+  const takers = claims.map(c => c.reclaim());
+  if (takers.length && takers.every(Boolean)) {
+    const summary = `没有处理：触发的消息已由${takers[0]}接手`;
+    ctx.event("status", { text: summary });
+    return { quiet: true, summary };
+  }
   if (assignedSweep && !isAssignedSweepRule(ctx.app, rule?.id)) return { quiet: true };
   // Started while the rule's run for this chat was in progress (rules/actions.ts joinLane): the
   // triggers that joined since come with the task, and it continues that run's session.
@@ -523,7 +528,11 @@ async function runAgentTask(ctx: RunContext) {
     for (const handler of runBubbleHandlers()) await handler?.end(ctx.app, ctx.run.id, { ok: true, quiet });
     if (quiet) return { answer, quiet: true, ai: r.ai, ...(r.sessionId ? { sessionId: r.sessionId } : {}) };
   }
-  if (claims.some(c => c.blocked)) return { answer, quiet: true, ai: r.ai };
+  const taker = claims.map(c => c.reclaim()).find(Boolean);
+  if (taker) {
+    ctx.event("status", { text: `结论没有发出：处理期间触发的消息已由${taker}接手` });
+    return { answer, quiet: true, ai: r.ai };
+  }
   if (silent || meeting || getRun(ctx.app, ctx.run.id).output.ruleFailure) {
     // Whatever it had to say it already posted (or told the owner); the text stays in the run.
   } else if (rule && quietReason(ctx.app, ctx.run.id)) {
@@ -546,7 +555,7 @@ async function runAgentTask(ctx: RunContext) {
       const { resolveCitations } = await import("../channels/common.ts");
       const text = await resolveCitations(ctx.app, answer, { runId: ctx.run.id, chatId: replyAt.chatId });
       await deliverTo(ctx.app, { channel: bot ? `lark:${bot}` : "lark", chatId: replyAt.chatId, kind: "group",
-        replyTo: replyAt.messageId, underMessage: { inThread: replyAt.inThread } }, text, { runId: ctx.run.id, ...(bot ? {} : { asCaller: true }) });
+        replyTo: replyAt.messageId, underMessage: { inThread: replyAt.inThread } }, text, { runId: ctx.run.id, signed: true, ...(bot ? {} : { asCaller: true }) });
     }
     else notify(ctx.app, { userId: runBeneficiary(ctx.app, ctx.run.id), title: `${name}（规则「${rule.name}」）`, body: truncate(held ? `（${held}，没有在群里回）\n\n${answer}` : answer, 3000), runId: ctx.run.id, link: `#/runs/${ctx.run.id}`, agentInitiated: true, ...(rule.own ? { personal: true } : {}) });
   } else if (threadId && !agentWorkId && ctx.run.parentId && !(ctx.run.input as { wake?: boolean }).wake) {
