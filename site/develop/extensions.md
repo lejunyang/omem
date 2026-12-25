@@ -713,7 +713,7 @@ export default function register(api) {
 
 `show(step)` 把下一步要做的事显示在这个人的页面上，并在飞书私聊提醒他：
 
-- **`{ url, code }`**：打开授权链接，填验证码。
+- **`{ url, code, expiresInSec }`**：打开授权链接，填验证码。`expiresInSec` 是官方链接能用多少秒，不写按 11 分钟说；过期以后他能在飞书卡片上重新获取。
 - **`{ text }`**：要复制的内容，例如公钥，最多 4000 字符。不要放密钥。
 - **`{ input }`**：请他填写或选择，`show` 返回他填的值。`input` 可写 `label`、`hint`、`placeholder`、`secret`、`choices`（1–8 项）。只能在他自己的网页上填，不会进聊天、日志和数据库。
 
@@ -729,8 +729,10 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 | `loginEnv` | 登录用的环境变量名 |
 | `memberCommandEnv`、`ownerCommandEnv` | 执行这一条命令时才提供上面这些变量的值，Agent 看不到 |
 | `memberInstallView` | 每条命令把共享安装内容挂到成员的状态目录 |
-| `hosts` | 只用于 `git`：这份登录管哪些代码托管主机 |
+| `hosts` | 只用于 `git`：这份登录管哪些代码托管主机。写了它，没登录的成员从这些主机拉代码时才能用主人的登录 |
 | `queries` | 列出有查询的子命令组，给使用者选访客能跑哪些 |
+
+插件自己要运行命令行时，用 `api.resolveCommand(name)` 找它：返回 `{ path, real, roots }`，分别是运行用的路径、真实文件和它依赖的安装目录。PATH 上是版本管理器的转发程序时，omem 会问管理器真实位置，插件不用认各家的目录。找不到时抛错。
 
 ### 判断一条命令：只读、要不要审批、为什么失败
 

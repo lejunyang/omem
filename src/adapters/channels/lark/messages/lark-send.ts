@@ -722,7 +722,7 @@ export type Interaction = {
   chatId: string | null;
   conversationId: string | null;
   runId: string | null;
-  purpose: "supervisor" | "agent" | "draft" | "model" | "ask" | "guest-approval" | "meeting-join" | "rule-script" | "command-gate" | "meeting-answer" | "watch-brief" | "watch-draft" | "watch-promote" | "listen-meeting" | "probe-proposal" | "first-look" | "pair-rewrite";
+  purpose: "supervisor" | "agent" | "draft" | "model" | "ask" | "guest-approval" | "meeting-join" | "rule-script" | "command-gate" | "meeting-answer" | "watch-brief" | "watch-draft" | "watch-promote" | "listen-meeting" | "probe-proposal" | "first-look" | "pair-rewrite" | "credential-login";
   allowed: string[];
   payload: Record<string, unknown>;
   status: "open" | "done" | "expired";

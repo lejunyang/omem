@@ -26,4 +26,4 @@ const promptSchema = z.object({
     .min(1).max(8).refine(c => new Set(c.map(o => o.value)).size === c.length, "选项的值不能重复").optional(),
 });
 export const stepSchema = z.object({ url: z.httpUrl().max(2000).optional(), code: z.string().max(64).optional(), text: z.string().max(4000).optional(),
-  input: promptSchema.optional() }).refine(s => s.url || s.text || s.input, "登录的一步至少要有链接、文字或输入");
+  expiresInSec: z.number().int().positive().max(86400).optional(), input: promptSchema.optional() }).refine(s => s.url || s.text || s.input, "登录的一步至少要有链接、文字或输入");

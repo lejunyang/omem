@@ -166,12 +166,13 @@ it.skipIf(process.platform === "win32")("aad 和 git 一样另挂一份到 /tmp/
 });
 
 
-it.skipIf(process.platform === "win32")("解析 OneSDK 共享 npm 的真实命令，不挂载宿主 shim 或整个 SDK 数据目录", () => {
+it.skipIf(process.platform === "win32")("版本管理器的转发程序换成它指向的真实命令，不挂载转发程序或管理器的整个数据目录", () => {
   const data = join(root, "osdk"), shims = join(data, "shims"), prefix = join(data, "global/npm");
   const file = join(prefix, "lib/node_modules/sample-tool/bin.js"), bin = join(prefix, "bin/sample-tool");
   const shim = join(root, "manager/osdk-shim");
   for (const dir of [shims, dirname(file), dirname(bin), dirname(shim)]) mkdirSync(dir, { recursive: true });
   writeFileSync(shim, "#!/bin/sh\nexit 127\n", { mode: 0o755 });
+  writeFileSync(join(dirname(shim), "osdk"), `#!/bin/sh\n[ "$*" = "which sample-tool" ] && [ "$(pwd -P)" = "${realpathSync(home)}" ] && echo '${bin}'\n`, { mode: 0o755 });
   writeFileSync(file, "#!/usr/bin/env node\nconsole.log('ok')\n", { mode: 0o755 });
   symlinkSync(shim, join(shims, "sample-tool"));
   symlinkSync(file, bin);
@@ -199,13 +200,14 @@ it.skipIf(process.platform === "win32")("解析 OneSDK 共享 npm 的真实命�
   expect(() => executorMounts(app, "owner", scope, call, undefined, false, false)).toThrow("宿主没有安装命令");
 });
 
-it.skipIf(process.platform === "win32")("解析只在 OneSDK 当前 Python 环境安装的命令，不保留固定版本或整个管理目录", () => {
+it.skipIf(process.platform === "win32")("装在某个 Python 环境里的命令：带上那一份环境，不带管理器的整个目录", () => {
   const data = join(root, "sdk"), shims = join(data, "shims"), manager = join(root, "manager/osdk");
   const shim = join(dirname(manager), "osdk-shim");
   const current = join(data, "installs/python/current"), launcher = join(current, "bin/fixture-python-cli");
   for (const dir of [shims, dirname(manager), dirname(launcher)]) mkdirSync(dir, { recursive: true });
   writeFileSync(shim, "#!/bin/sh\nexit 127\n", { mode: 0o755 });
-  writeFileSync(manager, `#!/bin/sh\n[ "$*" = "where python --offline" ] || exit 1\nprintf '%s\\n' '${current}'\n`, { mode: 0o755 });
+  writeFileSync(manager, `#!/bin/sh\n[ "$*" = "which fixture-python-cli" ] || exit 1\nprintf '%s\\n' '${launcher}'\n`, { mode: 0o755 });
+  writeFileSync(join(current, "bin/python3"), "#!/bin/sh\n", { mode: 0o755 });
   writeFileSync(launcher, "#!/bin/sh\necho fixture\n", { mode: 0o755 });
   symlinkSync(shim, join(shims, "fixture-python-cli"));
   vi.stubEnv("PATH", shims);

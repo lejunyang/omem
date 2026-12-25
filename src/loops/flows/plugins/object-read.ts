@@ -8,7 +8,7 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
 import { canWrite } from "../../../core/users.ts";
 import { HttpError, json } from "../../../core/util.ts";
-import { toolCredentialContext } from "../../../kernel/agent/credentials/credentials.ts";
+import { toolCredentialContext } from "../../../kernel/agent/credentials/credential-hooks.ts";
 import { pluginConnection } from "../../../kernel/identity/connections/connections.ts";
 import { pluginContext } from "../../../kernel/modules/plugins/catalog/blocks.ts";
 import { parseFacts, parseWorkflow } from "../../../kernel/modules/plugins/catalog/object-facts.ts";

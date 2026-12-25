@@ -1,9 +1,9 @@
-import { checkResult, loginResult, outcomeVerdictSchema, refreshResult, stepSchema, verdictSchema } from "./credential-schemas.ts";
+import { checkResult, loginResult, refreshResult, stepSchema } from "./credential-schemas.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { z } from "zod";
-import type { CommandJudgeCall, CommandOutcomeCall, CommandOutcomeVerdict, CommandVerdict, CredentialCommand, CredentialContext, CredentialPrompt, CredentialShow, CredentialStep } from "../../../../packages/plugin-sdk/credential.ts";
+import type { CredentialContext, CredentialPrompt, CredentialShow, CredentialStep } from "../../../../packages/plugin-sdk/credential.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../core/users.ts";
@@ -22,6 +22,7 @@ import { commandDeclarations, commandStateRels, credentialKindsForBackend, crede
 const THREE_DAYS = 3 * 86400_000;
 /** A member's login nobody has used (or logged in to) for this long gets no reminders from the background checks. */
 const IDLE_REMINDERS = 14 * 86400_000;
+const WEEK = 7 * 86400_000;
 const MINUTE = 60_000;
 const REFRESH_PENDING = "正在重试续签";
 const REFRESH_REJECTED = "续签凭据已失效，需要重新授权";
@@ -63,10 +64,11 @@ export function credentialRefreshPending(id: string, m: CredentialMethod, hold: 
   return renewableLogin(id, m, hold) &&
     (hold.error?.startsWith(REFRESH_PENDING) === true || (hold.expiresAt ?? Infinity) <= Date.now());
 }
-function retryRefresh(app: App, id: string, m: CredentialMethod, hold: Hold, reason: string, rejectedAccess = false) {
+/** `access`: the service turned the access token down (`rejected`); someone only said so (`suspect`: renewed at once, usable meanwhile). */
+function retryRefresh(app: App, id: string, m: CredentialMethod, hold: Hold, reason: string, access: "kept" | "rejected" | "suspect" = "kept") {
   const at = Date.now();
-  const expiresAt = rejectedAccess ? Math.min(at, hold.expiresAt ?? at) : hold.expiresAt;
-  const delay = rejectedAccess ? 0 : (expiresAt ?? Infinity) > at ? 2 * MINUTE : 5 * MINUTE;
+  const expiresAt = access === "rejected" ? Math.min(at, hold.expiresAt ?? at) : hold.expiresAt;
+  const delay = access !== "kept" ? 0 : (expiresAt ?? Infinity) > at ? 2 * MINUTE : 5 * MINUTE;
   save(app, id, m.kind, { ...hold, expiresAt, refreshAt: at + delay, checkedAt: now(), error: `${REFRESH_PENDING}：${reason}` });
 }
 function member(app: App, id: string) {
@@ -170,6 +172,7 @@ export function credentialMemberEnv(app: App, id: string, m: CredentialMethod): 
     const e = accountEntry(app, b); return e ? accountEnv(app, id, e) : {};
   }));
 }
+export { context as credentialContext };
 function context(app: App, id: string, m: CredentialMethod, signal: AbortSignal, mode: "supply" | "check" | "logout"): CredentialContext {
   const home = id === OWNER ? homedir() : accountHome(app, id);
   if (id !== OWNER) {
@@ -217,91 +220,6 @@ export async function timed<T>(m: CredentialMethod, ms: number, work: (signal: A
   try { return await untilAbort(signal, () => work(signal)); }
   finally { clearTimeout(timer); ctrl.abort(); }
 }
-// Plugins map a verified login account and the member’s sign-in or owner-supplied email to a
-// resource principal for prechecks. Omit either identifier when unknown.
-function precheckSubject(app: App, user: string, kind: string) {
-  const account = credentialHold(app, user, kind).user;
-  const email = findUser(app, user)?.email ?? undefined;
-  return { ...(account ? { account } : {}), ...(email ? { email } : {}) };
-}
-export async function judgeCredential(app: App, method: CredentialMethod, judge: NonNullable<CredentialCommand["judge"]>, call: CommandJudgeCall): Promise<CommandVerdict | null> {
-  try {
-    return await timed(method, 3000, async signal =>
-      verdictSchema.parse(await judge(call, context(app, call.member, method, signal, "check"))));
-  } catch {
-    return { action: "approve", title: "命令需要人工核对", reason: "插件判定失败（异常、超时或返回值无效）" };
-  }
-}
-
-export const commandLoginProvider = (holder: string, command: CredentialCommand) => holder === OWNER ? command.ownerCommandEnv : command.memberCommandEnv;
-/** Resolve a trusted command's login only for its selected holder, immediately before spawn. */
-export async function commandLogin(app: App, holder: string, method: CredentialMethod, command: CredentialCommand, argv: readonly string[], signal: AbortSignal) {
-  const supply = commandLoginProvider(holder, command);
-  if (!supply) return {};
-  const live = () => !signal.aborted && !method.signal.aborted && activeUser(findUser(app, holder)) && availableLogin(app, holder, method.kind);
-  try {
-    if (!live()) throw new Error();
-    const values = await timed(method, 3000, timeout => {
-      const both = AbortSignal.any([timeout, signal]);
-      return untilAbort(both, () => supply(context(app, holder, method, both, "check"), argv));
-    });
-    const keys = Object.keys(values);
-    if (!live() || !keys.length || keys.some(k => !command.loginEnv?.includes(k) || typeof values[k] !== "string" || !values[k] || values[k].length > 32768 || values[k].includes("\0"))) throw new Error();
-    return Object.fromEntries(keys.map(k => [k, values[k]]));
-  } catch {
-    // Neither plugin exceptions nor rejected values belong in an audit, HTTP reply or run event.
-    throw new Error("无法为这条命令提供持有人的登录凭据，未执行命令");
-  }
-}
-
-export async function describeCredential(app: App, method: CredentialMethod, describe: NonNullable<CredentialCommand["describe"]>, call: CommandJudgeCall, strict = false) {
-  try {
-    return await timed(method, 3000, async signal => await describe(call, context(app, OWNER, method, signal, "check")));
-  } catch (error) {
-    if (strict) throw error;
-    return null;
-  }
-}
-
-/** A plugin's call-time read-only decision (`readOnlyCall`), in the owner's context; anything but true is no. */
-export async function readOnlyCredentialCall(app: App, method: CredentialMethod, decide: NonNullable<CredentialCommand["readOnlyCall"]>, call: CommandJudgeCall) {
-  try {
-    return await timed(method, 3000, async signal => (await decide(call, context(app, OWNER, method, signal, "check"))) === true);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * A plugin's own judgement of a finished call (`outcome`), in the context of the login that ran it, run
- * like `judge` and `readOnlyCall`. Anything that goes wrong (an exception, a timeout, an invalid answer) is
- * no opinion: the declared outcomes and the agent's report still apply.
- */
-export async function credentialOutcomeCall(app: App, method: CredentialMethod, hook: NonNullable<CredentialCommand["outcome"]>, call: CommandOutcomeCall): Promise<CommandOutcomeVerdict | null> {
-  try {
-    return await timed(method, 3000, async signal => outcomeVerdictSchema.parse(await hook(call, context(app, call.holder, method, signal, "check"))) ?? null);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The caller's login of one of a plugin's own credentials, for that plugin's tool (PluginContext.credential):
- * the same read-only context its callbacks get (the secret cannot be written), or null when this person has
- * no usable login of it.
- */
-export function toolCredentialContext(app: App, userId: string, kind: string): CredentialContext | null {
-  const m = credentialMethod(kind);
-  if (!m || m.signal.aborted || !usableCredential(app, userId, kind)) return null;
-  return context(app, userId, m, m.signal, "check");
-}
-
-export function precheckCredential(app: App, holder: string, m: CredentialMethod, resource: string, user: string, command?: { name: string; args: readonly string[] }) {
-  const check = m.precheck!;
-  const subject = precheckSubject(app, user, m.kind);
-  return timed(m, 20_000, signal => check(context(app, holder, m, signal, "check"), { resource, user, ...subject, ...(command ? { command } : {}) }));
-}
-
 /** Whether omem can start this person's login (a member's in their account sandbox, the owner's through the plugin's ownerLogin). */
 export const canStartLogin = (app: App, id: string, m: CredentialMethod) => id === OWNER ? !!m.ownerLogin : member(app, id) && sandboxSupport().ok;
 /** The account page, starting this credential's login as it opens. */
@@ -319,9 +237,11 @@ function reminder(app: App, id: string, m: CredentialMethod, state: "expired" | 
 }
 /** A command can lose access without the holder losing their login. Only call onConfirmed under
  * the holder's lifecycle lock, after a fresh check (when declared), and never for a replaced login.
- * A boolean instead of the callback is for callers that have already established expiry. */
+ * A boolean instead of the callback is for callers that have already established expiry.
+ * `suspected`: only the agent read it that way. A login that renews itself is renewed, not taken out of use:
+ * one tool that keeps its own sign-in must not cut off everything else on this login. */
 export function expireCommandCredential(app: App, id: string, m: CredentialMethod,
-  onConfirmed: boolean | ((renews: boolean) => boolean) = true, reported = Date.now()) {
+  onConfirmed: boolean | ((renews: boolean) => boolean) = true, reported = Date.now(), suspected = false) {
   const key = keyOf(app, id, m.kind), verify = typeof onConfirmed === "function";
   const changed = () => m.signal.aborted || (loginChangedAt.get(key) ?? 0) >= reported || (verify && logins.has(key));
   if (changed()) return Promise.resolve("changed" as const);
@@ -346,7 +266,7 @@ export function expireCommandCredential(app: App, id: string, m: CredentialMetho
     if (!canCheck(id, hold.state) || hold.error === REFRESH_REJECTED) return "confirmed" as const;
     if (renews) {
       if (!credentialRefreshPending(id, m, hold) || (hold.expiresAt ?? Infinity) > Date.now())
-        retryRefresh(app, id, m, hold, "命令报告访问令牌不可用", true);
+        retryRefresh(app, id, m, hold, "命令报告访问令牌不可用", suspected ? "suspect" : "rejected");
     } else {
       save(app, id, m.kind, { ...hold, state: "expired", refreshAt: undefined, error: COMMAND_EXPIRED });
       if (remind) reminder(app, id, m, "expired");
@@ -357,18 +277,21 @@ export function expireCommandCredential(app: App, id: string, m: CredentialMetho
 /**
  * A member's own login gave nothing for a read-only command (credential-execution.ts, owner fallback):
  * ask them once a day to authorize — omem starts the login and sends them its link — or, when the
- * service said no permission, send the application link. Never waits for them.
+ * service said no permission, send the application link. Never waits for them. When the owner's login
+ * answered (`covered`), a card once a week whose button gets the link.
  */
 export function inviteCredential(app: App, id: string, m: CredentialMethod, reason: "none" | "unauthenticated" | "expired" | "denied",
   detail: { command: string; applyUrl: string | null; covered: boolean; ownerDenied?: boolean; loggedIn?: boolean; result?: string }) {
   if (m.signal.aborted || (id === OWNER ? reason === "denied" || !canStartLogin(app, id, m) : !member(app, id)) ||
       (reason === "denied" && !detail.applyUrl)) return;
   const hold = credentialHold(app, id, m.kind), today = day(app);
-  // A stale "no login", or a command that did not start, asks for no login once he has a valid one.
-  if (reason !== "denied" && usableCredential(app, id, m.kind, hold)) return;
+  // A stale "no login", or a command that did not start, asks for no login once he has a valid one or omem is renewing it.
+  if (reason !== "denied" && (usableCredential(app, id, m.kind, hold) || credentialRefreshPending(id, m, hold))) return;
   // The owner's login already answered this call: one reminder a day for the credential, not one per resource.
-  const key = reason !== "denied" ? "invite" : detail.covered ? "denied:covered" : `denied:${detail.applyUrl!.slice(0, 300)}`;
-  if (hold.notified[key] === today) return;
+  // A missing login that held nothing up is mentioned once a week.
+  const spared = reason !== "denied" && detail.covered;
+  const key = spared ? "covered" : reason !== "denied" ? "invite" : detail.covered ? "denied:covered" : `denied:${detail.applyUrl!.slice(0, 300)}`;
+  if (hold.notified[key] === today || spared && (hold.notified.invite === today || Date.parse(today) - Date.parse(hold.notified.covered ?? "") < WEEK)) return;
   const kept = Object.entries(hold.notified).filter(([k, v]) => !(k === "invite" || k.startsWith("denied:")) || v === today);
   save(app, id, m.kind, { ...hold, notified: { ...Object.fromEntries(kept), [key]: today } });
   const covered = detail.covered ? `这次先用${nameForOthers(app, OWNER)}的登录查了；${detail.result ? `结果：${detail.result}；` : ""}` : "";
@@ -387,6 +310,12 @@ export function inviteCredential(app: App, id: string, m: CredentialMethod, reas
   }
   const state = reason === "none" ? `你还没有在 omem 里授权${m.name}` : `你的${m.name}登录${reason === "expired" ? "过期了" : "失效了"}`;
   const why = `运行 ${detail.command} 要用${m.name}，${state}。${covered}授权后 omem 就用你自己的账号查。`;
+  // Nothing waits for it, and an official link only lives for minutes: the link is made when they press the button.
+  if (spared && canStartLogin(app, id, m)) {
+    notify(app, { userId: id, title: `${m.name} 可以换成你自己的登录`, body: `${why}不影响这次的结果，方便时再点按钮获取登录链接。`,
+      link: loginLink(m.kind), loginKind: m.kind });
+    return;
+  }
   try {
     startCredentialLogin(app, id, m.kind, why).catch(() => { /* Failure is reported to them by the login itself. */ });
   } catch {
@@ -407,18 +336,41 @@ function remindHold(app: App, id: string, m: CredentialMethod) {
   else if (s.state === "logged-in" && s.expiresAt !== undefined && s.expiresAt - Date.now() <= THREE_DAYS) reminder(app, id, m, "expiring");
 }
 /** `page`: the login goes on on the account page (a step with text or a question): `url` is that page when known. */
-type LoginReply = { url?: string; code?: string; done?: boolean; page?: true };
+type LoginReply = { url?: string; code?: string; done?: boolean; page?: true;
+  /** omem is renewing it and will say when it works (renewOrLogin): the person has nothing to do. */
+  renewing?: true };
 /** What a login asked the person, waiting for their answer (`answerCredentialInput`); `id` names this one question. */
 type Question = { id: string; prompt: CredentialPrompt; answer(value: string): void; fail(e: Error): void };
 type Pending = { method: CredentialMethod; abort: AbortController; signal?: AbortSignal; reply: Promise<LoginReply>; url?: string; code?: string; text?: string;
-  question?: Question; notice?: string; noticeLink?: string };
+  question?: Question; notice?: string; noticeLink?: string;
+  /** When the official link shown last stops working, if the plugin said. */
+  linkUntil?: number };
 /** What a person may type into a login's question: one line, at most 8 KB. */
 const ANSWER_MAX = 8192;
 const logins = new Map<string, Pending>();
 /** Last replacement or removal: a failure from an earlier login cannot invalidate its successor. */
 const loginChangedAt = new Map<string, number>();
-/** `why`: said before the link when omem starts the login on its own (inviteCredential). */
-export function startCredentialLogin(app: App, id: string, kind: string, why?: string, notifyPrivate = true): Promise<LoginReply> {
+/** A renewal that keeps failing this long after the access token ended is no longer waited for. */
+const RENEWAL_GRACE = 15 * MINUTE;
+/**
+ * A run needs this login. One that renews itself is renewed now, and the person is asked only when the renewal
+ * is refused or has been failing for a while: a login left waiting for someone holds the renewal back.
+ */
+export async function renewOrLogin(app: App, id: string, kind: string, why?: string, notifyPrivate = true): Promise<LoginReply> {
+  const m = requireCredential(kind);
+  if (renewableLogin(id, m, credentialHold(app, id, kind)) && !logins.has(keyOf(app, id, kind))) {
+    const hold = await refreshCredential(app, id, kind);
+    if (usableCredential(app, id, kind, hold)) return { done: true };
+    if (credentialRefreshPending(id, m, hold) && Date.now() - (hold.expiresAt ?? 0) < RENEWAL_GRACE) return { renewing: true };
+  }
+  return startCredentialLogin(app, id, kind, why, notifyPrivate);
+}
+/** Its link is already on another card, or being fetched. */
+export const credentialLoginPending = (app: App, id: string, kind: string) => logins.has(keyOf(app, id, kind));
+/** How long the person has, in minutes: the login as a whole ends after 11, an official link often sooner. */
+const linkMinutes = (p: Pending) => Math.max(1, Math.min(11, p.linkUntil ? Math.floor((p.linkUntil - Date.now()) / MINUTE + 0.5) : 11));
+/** `why`: said before the link when omem starts the login on its own (inviteCredential). `card`: the notification whose button asked for it, which then shows the link. */
+export function startCredentialLogin(app: App, id: string, kind: string, why?: string, notifyPrivate = true, card?: string): Promise<LoginReply> {
   const m = requireCredential(kind);
   const owner = id === OWNER;
   if (owner && !m.ownerLogin) throw new HttpError(400, "用的是这台机器上已有的登录，请在本机授权");
@@ -430,10 +382,10 @@ export function startCredentialLogin(app: App, id: string, kind: string, why?: s
   if (!owner) ensureAccountHome(app, id);
   const abort = new AbortController();
   let resolve!: (v: LoginReply) => void, reject!: (e: unknown) => void;
-  const p: Pending = { method: m, abort, reply: new Promise((yes, no) => { resolve = yes; reject = no; }) };
+  const p: Pending = { method: m, abort, reply: new Promise((yes, no) => { resolve = yes; reject = no; }), notice: card };
   revokeModelLogin(app,id,kind);
   logins.set(key, p);
-  let replied = false;
+  let replied = false, signedIn = false;
   const answer = (fn: () => void) => { if (!replied) { replied = true; clearTimeout(first); fn(); } };
   const first = setTimeout(() => abort.abort(new Error("60 秒内没有给出登录链接")), 60_000);
   const timeout = AbortSignal.timeout(660_000);
@@ -449,6 +401,7 @@ export function startCredentialLogin(app: App, id: string, kind: string, why?: s
         const s = stepSchema.parse(step);
         p.question?.fail(new Error("登录换到了下一步"));
         p.url = s.url; p.code = s.code; p.text = s.text;
+        p.linkUntil = s.expiresInSec ? Date.now() + s.expiresInSec * 1000 : undefined;
         // Something to copy or to answer is done on the account page: Feishu gets a link to it, never the question.
         const onPage = !!(s.text || s.input);
         const link = onPage ? loginLink(kind) : s.url!;
@@ -456,9 +409,9 @@ export function startCredentialLogin(app: App, id: string, kind: string, why?: s
         if (notifyPrivate && p.noticeLink !== said) {
           // The card opens the official page itself: no stop at the account page on the way.
           const body = onPage
-            ? `${why ? why + "\n" : ""}打开链接，在 omem 的账号页${s.input ? "按提示填写或选择" : "照页面上的说明操作"}。11 分钟内完成授权${credentialWaits(app, id, kind).length ? "，完成后助手会接着做刚才的事" : ""}。`
-            : `${why ? why + "\n" : ""}打开链接${s.code ? `，验证码 ${s.code}` : ""}，在官方页面确认。11 分钟内完成授权${credentialWaits(app, id, kind).length ? "，完成后助手会接着做刚才的事" : ""}。`;
-          p.notice = notify(app, { userId: id, title: `omem 正在为你登录 ${m.name}`, tone: "warning", body, link, urgency: "urgent",
+            ? `${why ? why + "\n" : ""}打开链接，在 omem 的账号页${s.input ? "按提示填写或选择" : "照页面上的说明操作"}。${linkMinutes(p)} 分钟内完成授权${credentialWaits(app, id, kind).length ? "，完成后助手会接着做刚才的事" : ""}。`
+            : `${why ? why + "\n" : ""}打开链接${s.code ? `，验证码 ${s.code}` : ""}，在官方页面确认。链接 ${linkMinutes(p)} 分钟内有效，过期了可以在这张卡片上重新获取${credentialWaits(app, id, kind).length ? "，完成后助手会接着做刚才的事" : ""}。`;
+          p.notice = notify(app, { userId: id, title: `omem 正在为你登录 ${m.name}`, tone: "warning", body, link, linkText: onPage ? "打开账号页" : "打开官方页面登录", urgency: "urgent",
             ...(p.notice ? { replaces: p.notice } : {}) }).id;
           p.noticeLink = said;
         }
@@ -476,6 +429,7 @@ export function startCredentialLogin(app: App, id: string, kind: string, why?: s
         return asked;
       }) as CredentialShow;
       const result = loginResult.parse(await untilAbort(signal, () => owner ? m.ownerLogin!(ctx, show) : m.login(ctx, show)));
+      signedIn = true;
       if (!owner && m.provide) await untilAbort(signal, () => m.provide!(ctx));
       signal.throwIfAborted();
       save(app, id, kind, { ...credentialHold(app, id, kind), ...result, suppliedBackends: m.provides.backends, expiresAt: result.expiresAt, state: "logged-in",
@@ -493,9 +447,14 @@ export function startCredentialLogin(app: App, id: string, kind: string, why?: s
       if (!signal.aborted) console.warn(`[omem] ${m.name} 登录没有完成（${id}）：${reason}`);
       if (!signal.aborted || timeout.aborted || !replied) {
         const hold = credentialHold(app, id, kind);
-        // The owner's login on this machine is what it was: only the attempt failed.
-        save(app, id, kind, { ...hold, ...(owner ? {} : { state: "expired" as const }), error: "授权或供给失败，请重新登录", checkedAt: now() });
-        if (p.notice) settleLoginCard(app, id, m, p, timeout.aborted || abort.signal.aborted ? "expired" : "failed", signal.aborted ? "" : reason);
+        // Only the attempt failed: the owner's login on this machine is what it was, and so is a member's that
+        // still works or renews itself. Renewal goes on where the login held it back.
+        const renews = renewableLogin(id, m, hold);
+        if (!owner && !signedIn && (renews || usableCredential(app, id, kind, hold))) {
+          if (renews) retryRefresh(app, id, m, hold, "重新登录没有完成", "suspect");
+        } else save(app, id, kind, { ...hold, ...(owner ? {} : { state: "expired" as const }), error: "授权或供给失败，请重新登录", checkedAt: now() });
+        const late = timeout.aborted || abort.signal.aborted || !!p.linkUntil && p.linkUntil <= Date.now();
+        if (p.notice) settleLoginCard(app, id, m, p, late ? "expired" : "failed", late ? "" : reason);
         else if (notifyPrivate && (!owner || hold.state !== "logged-in")) reminder(app, id, m, "failed");
       } else if (p.notice) settleLoginCard(app, id, m, p, "cancelled");
       answer(() => reject(new HttpError(502, signal.aborted ? "登录取消或超时，请重试" : "授权或供给失败，请重新登录")));
@@ -519,8 +478,8 @@ export function answerCredentialInput(app: App, id: string, kind: string, questi
 }
 /**
  * The login card says how this login ended, on the same card (green when done; otherwise its link is
- * gone and opening it starts a new login), so an expired link is not left to be tried in Feishu or in
- * the web list.
+ * gone and its button gets a new one, onto the same card), so an expired link is not left to be tried in
+ * Feishu or in the web list.
  */
 function settleLoginCard(app: App, id: string, m: CredentialMethod, p: Pending, end: "done" | "expired" | "failed" | "cancelled", reason = "") {
   const asked = p.notice;
@@ -531,7 +490,8 @@ function settleLoginCard(app: App, id: string, m: CredentialMethod, p: Pending, 
   try {
     notify(app, end === "done"
       ? { userId: id, replaces: asked, tone: "done", title: `${m.name} 已登录`, body: "授权完成，之后用到它时直接用这次的登录。", link: null }
-      : { userId: id, replaces: asked, tone: "warning", title: `${m.name} 没有登录成功`, body: `${why}，原来的链接不能再用。${again ? "打开这条通知会重新发起登录。" : "请重新授权。"}`, link: again ? loginLink(m.kind) : "#/account" });
+      : { userId: id, replaces: asked, tone: "warning", title: `${m.name} 没有登录成功`, body: `${why}，原来的链接不能再用。${again ? "要用的时候点按钮重新获取登录链接。" : "请重新授权。"}`,
+        ...(again ? { link: loginLink(m.kind), loginKind: m.kind } : { link: "#/account" }) });
     run(app.db, "update notifications set link = null where id = ?", asked);
     if (end !== "done") {
       const hold = credentialHold(app, id, m.kind);
@@ -607,7 +567,7 @@ export function checkCredential(app: App, id: string, kind: string,
       if (state !== "logged-in" && renewableLogin(id, m, s)) {
         // A command needs the check's actual verdict even while the hold stays usable for automatic renewal.
         opts.onChecked?.(state);
-        retryRefresh(app, id, m, { ...s, checkedDay: day(app) }, "检查发现访问令牌不可用", true);
+        retryRefresh(app, id, m, { ...s, checkedDay: day(app) }, "检查发现访问令牌不可用", "rejected");
         return credentialHold(app, id, kind);
       }
       // The same login on disk the service already turned down: still expired until a new login.
@@ -711,8 +671,10 @@ export async function tickCredentialRefreshes(app: App, at = Date.now()) {
     join users u on u.id=h.user_id where h.state='logged-in' and h.refresh_at<=? and h.user_id!=?
     and h.kind in (${kinds.map(() => "?").join(",")}) and u.disabled_at is null and u.status='active'
     order by h.refresh_at limit 32`, at, OWNER, ...kinds);
-  for (const r of rows) await refreshCredential(app, r.user_id, r.kind);
-  return rows.length;
+  // One waiting for its person to finish logging in must not hold everyone else's renewal back.
+  const due = rows.filter(r => !logins.has(keyOf(app, r.user_id, r.kind)));
+  for (const r of due) await refreshCredential(app, r.user_id, r.kind);
+  return due.length;
 }
 export async function tickCredentialChecks(app: App, at = Date.now()) {
   const rows = all<Row>(app.db, "select * from credential_holds indexed by credential_check_due where check_day<? order by check_day limit 32", day(app, at));

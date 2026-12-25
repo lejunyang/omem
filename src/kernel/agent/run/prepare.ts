@@ -1,3 +1,4 @@
+import { memberGitEnv } from "../git/owner-git.ts";
 import { ownModelProfile } from "../credentials/member-model-launch.ts";
 import { loadRole, roleFromText } from "../load-role.ts";
 import { workRepos } from "../backends/backend-eligibility.ts";
@@ -530,6 +531,8 @@ export function prepareRun(
       ...(tmp && !profile.peer ? sandboxPackageEnv(app, token, toolBase) : {}),
       ...(input.replay?.view.tape ? { OMEM_EVAL_REPLAY: "1" } : {}),
       ...(commandSandbox ? { GIT_ASKPASS: join(app.home, "bin", "sandbox", "bin", "git-askpass"), GIT_TERMINAL_PROMPT: "0" } : {}),
+      // Commits a member's run makes are the member's, also where it works in the owner's HOME.
+      ...(guestTurn ? {} : memberGitEnv(app, userId)),
       ...(input.inbox ? { OMEM_ARTIFACTS: input.inbox } : {}),
       // A run in someone's own account sandbox sees omem's files only through this folder (sandbox.ts sandboxCommand).
       ...(account && input.runId ? { OMEM_RUN_DIR: join(canonical(app.runsDir), input.runId, "scratch") } : {}),

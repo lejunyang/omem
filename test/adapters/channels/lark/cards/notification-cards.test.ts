@@ -47,6 +47,17 @@ it("普通通知保留链接、截图、色彩和顺序", () => {
   expect(notificationCard(app, n, [screenshot, { key: "img_detail", alt: "" }])).toMatchSnapshot("带截图");
 });
 
+it("登录卡：有官方链接时按钮直接打开它；链接用不了时按钮改成重新获取", () => {
+  const app = setup();
+  const live = JSON.stringify(notificationCard(app, { ...base, tone: "warning", link: "https://auth.example.com/device", linkText: "打开官方页面登录" }));
+  expect(live).toContain("打开官方页面登录");
+  expect(live).toContain("https://auth.example.com/device");
+  const ended = JSON.stringify(notificationCard(app, { ...base, tone: "warning", link: "#/account?login=sample%3Asso", loginKind: "sample:sso" }));
+  expect(ended).toContain("获取登录链接");
+  expect(ended).toContain("credential-login");
+  expect(ended).not.toContain("#/account");
+});
+
 it("事项卡保留选项及已回答时的替换文案", () => {
   const app = setup();
   const n: Notification = {

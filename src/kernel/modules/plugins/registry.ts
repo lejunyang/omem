@@ -2,12 +2,13 @@ import { disabledPluginModule, pluginSpecSource } from "../../agent/plugin-specs
 import { modules, onModuleSync } from "../sync.ts";
 import { describeTelemetry, telemetrySubscriptions } from "./telemetry/telemetry.ts";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { hostProgram } from "../../agent/commands/program-path.ts";
 import { authFetch, loginProvider, registerLoginProvider } from "../../identity/connections/providers.ts";
 import { registerAuthenticator } from "../../identity/login/authenticators.ts";
 import { registerAgentLogin } from "../../agent/accounts/agent-logins.ts";
 import { registerCredential } from "../../agent/credentials/credential-registry.ts";
 import { loginEnvSchema } from "../../base/protected-commands.ts";
-import { toolCredentialContext } from "../../agent/credentials/credentials.ts";
+import { toolCredentialContext } from "../../agent/credentials/credential-hooks.ts";
 import { accountCatalog, declarePluginBackends, registerPluginBackends } from "../../agent/backends/catalog.ts";
 import { replaceSubscriptions } from "./hooks/event-store.ts";
 import { registerProcessHooks, rememberGateScopes, stopDeviceProviders, subscriptions } from "./hooks/process-hooks.ts";
@@ -263,10 +264,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       p.connectors.push(registerAgentLogin(manifest.id, def, () => pluginSettings(app, manifest.id, manifest.settings, OWNER)));
       p.logins.push(`${def.backend}:${def.id}`);
     },
-    supportsMemberModelSources: true,
-    supportsMemberCommandEnv: true,
-    supportsOwnerCommandEnv: true,
-    supportsMemberInstallView: true,
+    supportsMemberModelSources: true, supportsMemberCommandEnv: true, supportsOwnerCommandEnv: true, supportsMemberInstallView: true,
     supportsDynamicCommandDescription: true, supportsDynamicGroup: true, supportsCommandInputs: true, supportsCommandDescribe: true, supportsCommandQueries: true,
     supportsDownloads: true,
     supportsOutcomeCredential: true,
@@ -277,6 +275,7 @@ async function loadPluginCode(app: App, p: LoadedPlugin) {
       credentials.push(def);
     },
     settings: () => pluginSettings(app, manifest.id, manifest.settings, OWNER),
+    resolveCommand: name => hostProgram(name, { keepOut: [app.home] }),
     fetch: authFetch,
     platform(def) {
       if (p.source === "data" && !manifest.permissions.platforms.includes(def.provider)) throw new Error(`插件 ${manifest.id} 的平台包 ${def.provider} 没有在 permissions.platforms 里声明`);
