@@ -37,7 +37,7 @@ function setInvite(on: boolean) {
 }
 function setFallback(on: boolean) {
   if (!cred.value) return;
-  void saveConfig({ credentials: { ...cred.value, ownerFallback: on } }, on ? `已打开：成员查不到时提醒他授权，先用${ownerName.value}的登录查` : "已关闭：成员查不到时不再用你的登录兜底");
+  void saveConfig({ credentials: { ...cred.value, ownerFallback: on } }, on ? `已打开：成员查不到时用${ownerName.value}的登录查` : "已关闭：成员查不到时不再用你的登录兜底");
 }
 function setGit(on: boolean) {
   if (!cred.value) return;
@@ -56,7 +56,7 @@ function setDefault(v: AccountsDefault) {
       <SetRow label="出借方式" :hint="lendingHint">
         <UiSegmented :model-value="cred.lending" size="sm" aria-label="凭据的出借方式" :options="LENDING.map((l) => ({ value: l.value, label: l.label, title: l.hint }))" @change="setLending" />
       </SetRow>
-      <SetRow label="查不到时用你的登录兜底" hint="成员跑只读命令时先用他自己的登录；没登录、过期或没权限，就提醒他去授权，同时用你的登录接着查，不等他。写操作他自己没权限时，会私聊发卡片问你要不要用你的登录执行那一条" :off="cred.lending !== 'auto'">
+      <SetRow label="查不到时用你的登录兜底" hint="成员跑只读命令时先用他自己的登录；没登录、过期或没权限，就用你的登录接着查，不打扰他。你的登录也用不了时，才提醒他授权。写操作他自己没权限时，会私聊发卡片问你要不要用你的登录执行那一条" :off="cred.lending !== 'auto'">
         <UiCheckbox :model-value="!!cred.ownerFallback" switch size="sm" :disabled="cred.lending !== 'auto'" aria-label="成员查不到时用你的登录兜底" @change="setFallback" />
       </SetRow>
       <SetRow v-if="cred.ownerGit !== undefined" label="成员没登录 Git 时用你的" hint="他不用自己配密钥：拉代码、交办后的推送用这台机器上你的 Git，提交的用户名和邮箱还是他的。密钥不离开这台机器；不能直接推默认分支，每次使用都有审计。他登录了自己的 Git 就用他自己的" :off="cred.lending !== 'auto'">
