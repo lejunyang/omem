@@ -3,7 +3,7 @@ import { EventBus } from "./event-bus.ts";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadConfig, omemHome, type Config } from "./config.ts";
-import { dbBackend, type Db, dbTurn } from "./db.ts";
+import { dbBackend, type Db, dbTurn, stopDbThreads } from "./db.ts";
 import { openDatabase } from "../kernel/db/database.ts";
 import { disableGitFsmonitor, ensureLibraryRepo } from "./git.ts";
 import { registerCommandHost } from "../kernel/base/protected-commands.ts";
@@ -59,7 +59,7 @@ export class App {
     this.db = db;
     useModelNames(this);
     const close = db.close.bind(db);
-    db.close = () => { stopScheduler(this); close(); this.events.emitNow("close"); };
+    db.close = () => { stopScheduler(this); void stopDbThreads(db); close(); this.events.emitNow("close"); };
     this.libraryDir = join(this.home, "library");
     this.filesDir = join(this.home, "files");
     this.runsDir = join(this.home, "runs");

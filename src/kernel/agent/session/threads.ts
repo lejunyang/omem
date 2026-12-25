@@ -150,7 +150,7 @@ export async function canReadThread(app: App, userId: string | null, t: Thread |
 export async function backgroundThreads(app: App, t: Thread, userId: string | null) {
   const read = async (id: string) => {
     const target = userId ? await findThread(app, id) : null;
-    return await canReadThread(app, userId, target) && !target.settings.conversationReview ? target : null;
+    return target && await canReadThread(app, userId, target) && !target.settings.conversationReview ? target : null;
   };
   const parent = t.parentId ? await read(t.parentId) : null;
   const links = (await seqMap((t.settings.links ?? []).filter(id => id !== t.settings.separatedFrom), read)).filter((target): target is Thread => !!target);

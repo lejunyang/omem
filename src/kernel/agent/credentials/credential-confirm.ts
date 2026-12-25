@@ -93,7 +93,7 @@ const pendingLoans = new WeakMap<App, Set<string>>();
  * resource is already waiting for them (another call asked first); false: no, or not now.
  */
 export async function confirmCredential(app: App, runId: string, requester: string, holder: string, kind: string,
-  resource: string, line: string, signal: AbortSignal, login?: CredentialMethod, eligible = () => true,
+  resource: string, line: string, signal: AbortSignal, login?: CredentialMethod, eligible: () => boolean | Promise<boolean> = () => true,
   exact?: { argsHash: string; unverified: boolean }): Promise<boolean | "pending"> {
   const task = await one<{root: string; title: string}>(app.db, `select root,title from credential_task_runs
     where id=? and status in ('queued','running')`, runId);

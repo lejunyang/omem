@@ -283,7 +283,7 @@ const parked = (path: string) => !!git(path, ["for-each-ref", "--count=1", "--co
  * taken back from that run (its link goes; its next round leases again). Null when none: the
  * caller makes a worktree of its own. The slot keeps whatever is checked out; the caller moves it.
  */
-export async function leaseWorkspace(app: App, repo: Space, runId: string, link: string, log: (text: string) => void, opts: { idle?: (run: string) => boolean } = {}): Promise<{ path: string } | null> {
+export async function leaseWorkspace(app: App, repo: Space, runId: string, link: string, log: (text: string) => void, opts: { idle?: (run: string) => boolean | Promise<boolean> } = {}): Promise<{ path: string } | null> {
   const root = repo.rootPath!;
   const take = async (path: string, from?: string) => {
     const reason = unusable(root, path);
@@ -342,7 +342,7 @@ export async function leaseWorkspace(app: App, repo: Space, runId: string, link:
   for (const path of all.filter((p) => existsSync(p))) {
     const dir = gitDir(path);
     const run = dir ? readLease(join(dir, LEASE))?.run : null;
-    if (!run || run === runId || !opts.idle(run) || dirty(path) || !parked(path)) continue;
+    if (!run || run === runId || !await opts.idle(run) || dirty(path) || !parked(path)) continue;
     const got = await take(path, run);
     if (got) return got;
   }

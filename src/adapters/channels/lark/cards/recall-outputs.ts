@@ -78,10 +78,11 @@ async function deletePosted(app: App, scope: Scope, messageId: string, ephemeral
 
 /** A confirmed SDK send can finish after the original event has already requested cancellation. */
 export async function recallSentOutput(app: App, sent: Sent) {
-  if (!sent.runId || !sent.chatId) return false;
-  const recalled = await marker(app, sent.runId, sent.bot);
-  if (recalled?.chatId !== sent.chatId || recalled.messageId === sent.messageId) return false;
-  void dbTurn(() => deletePosted(app, { runId: sent.runId, bot: sent.bot, chatId: sent.chatId }, sent.messageId, sent.ephemeral || sent.purpose === "ephemeral"));
+  const { runId, chatId } = sent;
+  if (!runId || !chatId) return false;
+  const recalled = await marker(app, runId, sent.bot);
+  if (recalled?.chatId !== chatId || recalled.messageId === sent.messageId) return false;
+  void dbTurn(() => deletePosted(app, { runId, bot: sent.bot, chatId }, sent.messageId, sent.ephemeral || sent.purpose === "ephemeral"));
   return true;
 }
 

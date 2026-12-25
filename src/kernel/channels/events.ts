@@ -106,7 +106,7 @@ export async function emitChannelEvents(app: App, events: ChannelEvent[]): Promi
     if (names.has(name)) continue;
     const listener = subscribe(app);
     names.add(name);
-    app.events.on("channel-events", (a) => dbTurn(() => listener(a)));
+    app.events.on("channel-events", listener);
     app.events.once("close", () => app.events.off("channel-events", listener));
   }
   const pending: Promise<void>[] = [];

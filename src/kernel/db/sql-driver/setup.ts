@@ -25,12 +25,12 @@ export function upgradeDriver(config: Pick<Config, "database">, home: string) {
   if (!status || status.ready) return false;
   installDriver(driverDirectory(home)); return true;
 }
-export function checkPostgres(config: Pick<Config, "database">, home: string) {
+export async function checkPostgres(config: Pick<Config, "database">, home: string) {
   const { connection, deadlineMillis } = postgresOptions(config.database, home);
   const driver = new PostgresDriver({ dir: driverDirectory(home), connection, deadlineMillis });
   try {
     const db = sqlDriverDb(driver);
-    const capabilities = postgresTextCapabilities(db);
+    const capabilities = await postgresTextCapabilities(db);
     const version = one<{version: string}>(db,"select version() as version")!.version;
     const tables = new Set(all(db,`select tablename from pg_catalog.pg_tables where schemaname = 'public' and tablename in (${baselineCheck.tables.map(() => "?").join(",")}) limit ${baselineCheck.tables.length}`, ...baselineCheck.tables).map(row => row.tablename));
     const functions = new Set(all(db,`select distinct p.proname from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace where n.nspname = 'omem_compat' and p.proname in (${baselineCheck.functions.map(() => "?").join(",")}) limit ${baselineCheck.functions.length}`, ...baselineCheck.functions).map(row => row.proname));
@@ -52,10 +52,10 @@ export function describeSchemaState(state: SchemaState, required = requiredVersi
  * (vectors counted as available when an embedding provider is configured); a different choice at the
  * first start rebuilds beside it.
  */
-export function initPostgres(config: Pick<Config, "database" | "embeddings">, home: string) {
+export async function initPostgres(config: Pick<Config, "database" | "embeddings">, home: string) {
   const driver = postgresDriver(home, config);
   try {
-    const capabilities = postgresTextCapabilities(sqlDriverDb(driver));
+    const capabilities = await postgresTextCapabilities(sqlDriverDb(driver));
     const ranking = choosePostgresTextRanking(capabilities, config.embeddings.provider !== "none", config.database.postgres?.textRanking);
     return { ...initSchema(driver, ranking.ranking), ranking };
   } finally { driver.close(); }
@@ -74,12 +74,12 @@ export async function probePostgresTextRanking(app: App) {
     driver = new PostgresDriver({ dir: driverDirectory(app.home), connection, deadlineMillis });
     const db = sqlDriverDb(driver);
     exec(db, "set default_transaction_read_only=on");
-    const capabilities = postgresTextCapabilities(db);
+    const capabilities = await postgresTextCapabilities(db);
     const selection = await resolvePostgresTextRanking(app, capabilities);
     const state = one<{present:number}>(db, "select to_regclass('text_index_state') is not null present")!.present
       ? one<PostgresTextState>(db, "select active,building,kind,cursor from text_index_state where singleton=1") : undefined;
-    recordPostgresTextStatus(app, { selection, state });
+    await recordPostgresTextStatus(app, { selection, state });
   } catch (error) {
-    recordIncident(app, { area: "search", code: "postgres-text-probe", severity: "warn", message: `PostgreSQL 全文排序检测失败：${String(error)}`, fingerprint: "postgres-text-probe" });
+    await recordIncident(app, { area: "search", code: "postgres-text-probe", severity: "warn", message: `PostgreSQL 全文排序检测失败：${String(error)}`, fingerprint: "postgres-text-probe" });
   } finally { driver?.close(); }
 }

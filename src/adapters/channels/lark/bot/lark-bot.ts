@@ -735,7 +735,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   // The owner let a refused guest through: answered like any message to this bot, in the background
   // (the card callback has to answer within seconds).
   onGuestApproved(ref, async (inbound, by) => {
-    processing = withBot(ref, () => handle(inbound as Inbound, { by })).catch((e) => console.warn(`[omem] 飞书机器人 ${ref} 处理同意的访客请求失败`, e));
+    processing = withBot(ref, () => dbTurn(() => handle(inbound as Inbound, { by }))).catch((e) => console.warn(`[omem] 飞书机器人 ${ref} 处理同意的访客请求失败`, e));
   });
   return {
     // Acknowledge at once: Feishu redelivers an event it has not heard back about within a few
@@ -745,7 +745,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
       // Feishu delivering late (a dropped connection, a backlog on its side) shows up only here.
       noteLateDelivery(ref, data.message);
       if (!extra) await heardInReception(app, data);
-      processing = withBot(ref, () => processEvent(data)).catch((e) => console.warn(`[omem] 飞书机器人 ${ref} 处理消息失败`, e));
+      processing = withBot(ref, () => dbTurn(() => processEvent(data))).catch((e) => console.warn(`[omem] 飞书机器人 ${ref} 处理消息失败`, e));
       return {};
     },
     recalled: recall.recalled,

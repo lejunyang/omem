@@ -53,8 +53,8 @@ export async function ownRuleStop(app: App, rule: Pick<Rule, "judge" | "actions"
   if (!activeUser(await findUser(app, userId))) return "账号停用了";
   if (!await mayOwnRules(app, userId)) return "你管自己规则的权限被收回了";
   if (usesAi(rule) && !await mayOwnAiRules(app, userId)) return "这条规则要用 AI，你在自己的规则里用 AI 的权限被收回了";
-  const lost = await seqFind(rule.actions, async (a): Promise<boolean> => a.type === "agent" && !!a.space && !await canWrite(app, userId, a.space));
-  return lost ? `你不能再往空间「${(await findSpace(app, lost.space!))?.name ?? lost.space}」里写了` : null;
+  const lost = await seqFind(rule.actions.flatMap((a) => (a.type === "agent" && a.space ? [a.space] : [])), async (space) => !await canWrite(app, userId, space));
+  return lost ? `你不能再往空间「${(await findSpace(app, lost))?.name ?? lost}」里写了` : null;
 }
 
 /** The 关注 of their own a rule may hand something to. */

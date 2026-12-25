@@ -47,14 +47,14 @@ export function usageSection(c: Ctx): Section {
   if (unknown) s.metrics.push(metric(c, "usage:unknown", "不知道是谁触发的", unknown, refs(rs.filter(r => !r.trigger_by && !r.user_id)), undefined, "较早的记录没有记下是谁触发的，这里不猜。"));
   return s;
 }
-export function coverageSection(c: Ctx): Section {
+export async function coverageSection(c: Ctx): Promise<Section> {
   const s = section("coverage");
   const rs = usageRuns(c);
   if (!rs.length) return { ...s, empty: "这段时间还没有记录。" };
-  grouped(c, s, "coverage:scene", "场景", rs, sceneOf);
-  grouped(c, s, "coverage:space", "空间", rs, r => r.space_id ?? "不属于哪个空间");
-  grouped(c, s, "coverage:profile", "Agent", rs, r => r.spec ?? r.roles?.split("|").filter(Boolean)[0] ?? "没记下是哪个");
-  grouped(c, s, "coverage:chat", "触发会话（前十）", rs.filter(r => r.place), r => r.place!, 10);
+  await grouped(c, s, "coverage:scene", "场景", rs, sceneOf);
+  await grouped(c, s, "coverage:space", "空间", rs, r => r.space_id ?? "不属于哪个空间");
+  await grouped(c, s, "coverage:profile", "Agent", rs, r => r.spec ?? r.roles?.split("|").filter(Boolean)[0] ?? "没记下是哪个");
+  await grouped(c, s, "coverage:chat", "触发会话（前十）", rs.filter(r => r.place), r => r.place!, 10);
   s.notes.push("用途按任务的类型归：对话算问答，交办算编码；说不清的 Agent 任务算排查。名字相同的会话算作一个。较早的记录没有记下在哪里触发的，这里不猜。");
   return s;
 }
@@ -104,7 +104,7 @@ export async function othersSection(c: Ctx): Promise<Section> {
     { ...metric(c, "others:owner", "你自己多久回复（中位数）", median(ownTimes), sampleRefs(c, own), "秒"), samples: ownTimes.length }];
   if (enough) s.charts.push({ title: `已完成样本的用时（机器人 n=${times.length}；本人 n=${ownTimes.length}）`, kind: "hbar", labels: ["机器人完成", "本人自行回复"], unit: "秒", series: [{ name: "中位数", values: [median(times)!, median(ownTimes)!] }], points: s.metrics.filter(m => ["others:median", "others:owner"].includes(m.key)) });
   else s.notes.push(`机器人的回答有 ${times.length} 个样本，你自己的回复有 ${ownTimes.length} 个。任何一边不到 10 个就不画对比，也不下“更快”的结论。`);
-  grouped(c, s, "others:chat", "访客提问所在会话", rs.filter(r => r.place), r => r.place!);
+  await grouped(c, s, "others:chat", "访客提问所在会话", rs.filter(r => r.place), r => r.place!);
   s.notes.push("你自己的回复时间取自“有人找你”的记录：对方的消息到你自己回复之间隔了多久，不读回复的内容。两边是不同的问题，只能当参照，不能直接算成省了多少时间。机器人的时间从任务开始算到任务结束，包含排队。");
   return s;
 }

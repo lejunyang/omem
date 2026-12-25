@@ -190,7 +190,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
   server.post("/api/command-gate/tape", { bodyLimit: TAPE_BODY_LIMIT, onRequest: async req => { await gateCaller(req); } }, async req => {
     const ctx = await gateCaller(req);
     const b = q(z.object({ command: z.string().min(1).max(200), args: z.array(z.string().max(100_000)).max(10_000).default([]), code: z.number().int(), stdout: z.string().max(400_000).default(""), stderr: z.string().max(400_000).default(""), files: tapeFilesSchema.optional(), cut: z.boolean().optional(), ms: z.number().int().nonnegative().optional() }), req.body);
-    if (await isTaped(app, ctx.runId)) recordCommand(app, ctx.runId, b);
+    if (ctx.runId && await isTaped(app, ctx.runId)) recordCommand(app, ctx.runId, b);
     return { ok: true };
   });
   const gateCommand = async (req: FastifyRequest, reply: FastifyReply): Promise<{ decision: string } & Record<string, unknown>> => {

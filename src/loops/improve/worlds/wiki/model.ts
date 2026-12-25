@@ -22,9 +22,10 @@ export type Ask = <T>(title: string, prompt: () => string | Promise<string>) => 
 /** The evaluation's judge asked something else than its usual two questions; the task says what, its instructions leave that to the task's end. */
 export async function asker(app: App, profile: AgentProfile, spaceId: string, signal: AbortSignal): Promise<Ask> {
   const slots = new EvalSlots(AT_ONCE), { userId } = await hostAccount(app);
-  return async <T>(title: string, prompt: () => string) => {
+  return async <T>(title: string, prompt: () => string | Promise<string>) => {
     try {
-      const { text } = await slots.run(signal, () => judgeCall(app, { signal, userId }, { kind: "eval-judge", role: "eval-judge", title, spaceId, input: { mode: "wiki" }, profile, prompt: prompt() }));
+      const asked = await prompt();
+      const { text } = await slots.run(signal, () => judgeCall(app, { signal, userId }, { kind: "eval-judge", role: "eval-judge", title, spaceId, input: { mode: "wiki" }, profile, prompt: asked }));
       return jsonIn<T>(text);
     } catch (e) {
       if (signal.aborted) return null;

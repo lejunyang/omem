@@ -90,9 +90,7 @@ export type InjectionInput<S extends Slot = Slot> = {
 /** 专有输入由提供方扩展；environment / cold 强制同步。 */
 export type InjectionPort<I extends InjectionInput = InjectionInput> = {
   mode: I["slot"] extends "environment" | "cold" ? "sync" : "sync" | "async";
-  render: (input: I) => (I["slot"] extends "environment" | "cold"
-    ? string : string | Promise<string>) | Promise<I["slot"] extends "environment" | "cold"
-    ? string : string | Promise<string>>;
+  render: (input: I) => string | Promise<string>;
   /**
    * 渲染出来的每一条是什么（`mem:<id>`、`skill:<名>` 这类），从选好的输入或渲染出的文字里认，不再查一次；公共出口据此记条数和后来用没用上
    * （base/diagnostics/injection-uses.ts）。分不出一条条的整段不写；不算知识的（怎么写回答）给空的。

@@ -10,7 +10,7 @@ import { objectView } from "../../../loops/flows/plugins/objects.ts";
 import { fixVerified } from "../../../loops/studies/fix.ts";
 import { findings as studyFindings } from "../../../loops/studies/store.ts";
 import { requireItem } from "../access.ts";
-import { findReq, reqStatuses } from "./requirements.ts";
+import { findReq, type ReqNode, reqStatuses } from "./requirements.ts";
 import { testState, testsOf, testsOfWork } from "./req-tests.ts";
 import { visibleBranchIds } from "../members/member-work.ts";
 
@@ -102,7 +102,7 @@ async function chainOf(c: Ctx, itemId: string, seen: Set<string>): Promise<Chain
   };
 
   // 需求
-  const nodes = await seqFilter(await seqMap(await all<{ ref: string }>(app.db, "select ref from item_materials where item_id = ? and kind = 'req' order by id", itemId), (m) => findReq(app, m.ref)), async (n): Promise<boolean> => !!n && n.status === "active" && inSpace(c, n.spaceId) && await can(app, c.userId, "requirements.view", n.spaceId)) as NonNullable<typeof n>[];
+  const nodes = await seqFilter(await seqMap(await all<{ ref: string }>(app.db, "select ref from item_materials where item_id = ? and kind = 'req' order by id", itemId), (m) => findReq(app, m.ref)), async (n): Promise<boolean> => !!n && n.status === "active" && inSpace(c, n.spaceId) && await can(app, c.userId, "requirements.view", n.spaceId)) as ReqNode[];
   const reqIds = nodes.map((n) => n.id);
   const under = await subtrees(app, reqIds);
   const states = await reqStatuses(app, [...under.keys()]);

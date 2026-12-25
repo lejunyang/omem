@@ -426,7 +426,7 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
           if(call.method==='exec'){await exec(db,call.sql);expected.rows=[];}
           else if(call.method==='run'){const v=await run(db,call.sql,...params);expected.changes=encodeValue(v.changes);expected.lastInsertRowid=encodeValue(v.lastInsertRowid);}
           else {
-            const rows=call.method==='iterate'?[...iterate<Record<string,unknown>>(db,call.sql,...params)]:await all<Record<string,unknown>>(db,call.sql,...params);
+            const rows=call.method==='iterate'?await all<Record<string,unknown>>(db,call.sql,...params):await all<Record<string,unknown>>(db,call.sql,...params);
             expected.rows=valueRows(call.method==='get'?rows.slice(0,1):rows);
             if(call.method==='iterate'&&'rows' in call.result)expected.rows=expected.rows.slice(0,call.result.rows);
           }

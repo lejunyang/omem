@@ -155,10 +155,11 @@ export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: A
     const live = active.get(app) ?? new Set<Live>();
     active.set(app, live); live.add(item);
     let unsubscribe: (() => void) | undefined;
+    const stop = () => void dbTurn(() => close?.());
     close = async () => {
       if (!live.delete(item)) return;
       unsubscribe?.();
-      req.signal?.removeEventListener("abort", close!);
+      req.signal?.removeEventListener("abort", stop);
       lifetime.abort();
       proxy.close();
       void rm(dir, { recursive: true, force: true }).catch(() => { });
@@ -170,11 +171,11 @@ export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: A
       unsubscribe = onToolTokenRevoked(req.mcp.token, close);
     }
     req.signal?.throwIfAborted();
-    req.signal?.addEventListener("abort", () => dbTurn(() => close()), { once: true });
+    req.signal?.addEventListener("abort", stop, { once: true });
     const network = { socket, secrets: join(app.home, "secrets"), bundle: tls?.bundle, callbackPort: callback ? Number(new URL(callback.origin).port || 80) : undefined };
     const child = await launch(network);
-    child.once("close", () => dbTurn(() => close()));
-    child.once("error", () => dbTurn(() => close()));
+    child.once("close", stop);
+    child.once("error", stop);
     return child;
   } catch (e) { if (close) await close(); else await rm(dir, { recursive: true, force: true }); throw e; }
 }

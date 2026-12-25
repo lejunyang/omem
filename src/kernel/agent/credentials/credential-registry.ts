@@ -166,7 +166,7 @@ setBackendStateCheck(checkBackendCommandState);
 export const defaultSharingScope = (id: string) => id === OWNER ? "all" : "self";
 
 type Values = Record<string, string | number | boolean | string[]>;
-export async function registerCredential(plugin: string, def: CredentialDef, settings = () => ({} as Values), app?: App, userSettings: (userId: string) => Values | Promise<Values> = async (userId) => (userId === OWNER ? await settings() : {})) {
+export async function registerCredential(plugin: string, def: CredentialDef, settings: () => Values | Promise<Values> = () => ({}), app?: App, userSettings: (userId: string) => Values | Promise<Values> = async (userId) => (userId === OWNER ? await settings() : {})) {
   if (!ID.test(def.id) || !def.name?.trim() || typeof def.login !== "function") throw new Error("凭据需要有效的 id、name 和 login");
   for (const name of ["ownerLogin", "refresh", "check", "logout", "provide", "precheck"] as const)
     if (def[name] !== undefined && typeof def[name] !== "function") throw new Error(`凭据 ${name} 需要回调函数`);

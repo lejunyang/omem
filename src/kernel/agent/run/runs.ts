@@ -537,7 +537,7 @@ async function kick(app: App) {
     // A run is nobody's message handling: it speaks as the bot its conversation belongs to (tools
     // and channels decide), not as whichever bot's event happened to queue it.
     await beginSearchLog(app, { ...r, userId: person });
-    withDefaultChannels(() => searchRun.run(r.id, () => readingForRun(app, r.id, () => withOutputs(ctx, async () => handler(ctx)))))
+    withDefaultChannels(() => searchRun.run(r.id, () => readingForRun(app, r.id, () => withOutputs(ctx, () => dbTurn(async () => handler(ctx))))))
       .finally(() => releaseAssignment(r.id))
       .then((out) => dbTurn(async () => {
         await flushRunText(app, r.id);

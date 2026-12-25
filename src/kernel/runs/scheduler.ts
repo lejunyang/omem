@@ -152,7 +152,7 @@ async function fire(app: App, s: Schedule, runner: Runner) {
     mark(`schedule ${s.kind}`);
     await run(app.db, "update schedules set last_run_at = ? where id = ?", now(), s.id);
     // Runs the runner creates right away say which schedule fired them.
-    void withTrigger({ via: "schedule", source: { kind: "schedule", id: s.id, name: DEFAULTS.find((d) => d.id === s.id)?.label.split(/[：:（]/)[0] ?? s.id } }, () => hand(app, s, runner));
+    void withTrigger({ via: "schedule", source: { kind: "schedule", id: s.id, name: DEFAULTS.find((d) => d.id === s.id)?.label.split(/[：:（]/)[0] ?? s.id } }, () => dbTurn(() => hand(app, s, runner)));
   } catch (e) { await failed(app, s, e); }
 }
 
@@ -169,7 +169,7 @@ export async function restartScheduler(app: App) {
     if (!s.enabled) continue;
     const runner = runners.get(s.kind);
     if (!runner) continue;
-    jobs.push(new Cron(s.cron, { timezone: app.config.timezone, protect: true }, () => fire(app, s, runner)));
+    jobs.push(new Cron(s.cron, { timezone: app.config.timezone, protect: true }, () => dbTurn(() => fire(app, s, runner))));
   }
   // A firing the timer missed (it happened twice for the nightly dream with no trace, and a service
   // that was down at the time misses it too) is made up for within a minute or so.

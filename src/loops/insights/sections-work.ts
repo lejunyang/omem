@@ -566,17 +566,17 @@ export async function sendsSection(c: Ctx): Promise<Section> {
   return s;
 }
 
-export function costSection(c: Ctx): Section {
+export async function costSection(c: Ctx): Promise<Section> {
   const s = section("cost");
   const rs = usageRuns(c);
   if (!rs.length) return { ...s, empty: "这段时间还没有记录。" };
   // Keys keep the recorded backend and model; what a person reads is their names (counting.ts Names).
   const dimensions = [["backend", "后端", (r: RunRow) => aiOf(r).profile ?? UNKNOWN, c.names.backend], ["model", "模型", (r: RunRow) => aiOf(r).model ?? UNKNOWN, c.names.model], ["scene", "场景", sceneOf, (k: string) => k]] as const;
   for (const [key, label, by, name] of dimensions) {
-    grouped(c, s, `cost:${key}`, label, rs, by, undefined, k => k === UNKNOWN ? k : name(k));
+    await grouped(c, s, `cost:${key}`, label, rs, by, undefined, k => k === UNKNOWN ? k : name(k));
     for (const group of new Set(rs.map(by))) {
       const rows = rs.filter(r => by(r) === group && r.started_at && r.finished_at && Date.parse(r.finished_at) >= Date.parse(r.started_at));
-      const shown = group === UNKNOWN ? group : name(group);
+      const shown = group === UNKNOWN ? group : await name(group);
       if (rows.length) s.metrics.push(metric(c, `cost:${key}:hours:${group}`, `${label} ${shown} · 总运行时长`, round(rows.reduce((n, r) => n + (Date.parse(r.finished_at!) - Date.parse(r.started_at!)) / 3600_000, 0)), refs(rows), "小时", undefined, { table: label, row: shown, col: "时长" }));
     }
   }

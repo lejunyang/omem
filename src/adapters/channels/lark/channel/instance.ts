@@ -4,7 +4,7 @@ import { rawModuleSection } from "../../../../kernel/modules/config.ts";
 import { larkMainIds } from "../identity/open-id.ts";
 import { inChat as memberInChat } from "../identity/lark-credential-confirm.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one } from "../../../../core/db.ts";
+import { all, one, dbTurn } from "../../../../core/db.ts";
 import { identitiesOf } from "../../../../core/users.ts";
 import { threadMessages } from "../../../../kernel/agent/session/threads.ts";
 import { LARK_SUGGESTION_FALLBACK_MS } from "../../../../kernel/asks/asks.ts";
@@ -160,7 +160,7 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
       if (options?.reply) return replyProgress(app, bot, to, runId, options.reply.answersOwner);
       const at = await target(to, { runId, purpose: "progress" });
       let markdown = "";
-      const pending = withBot(bot, async () => {
+      const pending = withBot(bot, () => dbTurn(async () => {
         if (at.replyTo) return startProgress(app, { chatId: to.chatId, messageId: at.replyTo, inThread: !!to.topicId }, runId);
         const messageId = await turnCard(app, runId) ?? (await sendLark(at, { card: buildCard({ title: "处理中", blocks: [{ markdown: "正在处理" }] }) })).messageId;
         await setTurnCard(app, runId, messageId);
@@ -172,7 +172,7 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
           },
           fail: (message: string) => updateLarkCard(messageId, buildCard({ title: "没有完成", color: "red", blocks: [{ markdown: message }] }), bot),
         };
-      });
+      }));
       return {
         update: (text) => withBot(bot, async () => { markdown = text; await updateLarkCard((await pending).messageId, buildCard({ title: "处理中", blocks: [{ markdown: text }] }), bot); }),
         close: (ok) => withBot(bot, async () => {

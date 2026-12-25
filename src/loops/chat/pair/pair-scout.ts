@@ -6,7 +6,7 @@ import type { AgentProfile, PairDoubleSettings } from "../../../core/config.ts";
 import { startPairWatch, pairWatchClock } from "./pair-watch.ts";
 import type { App, AppEvent } from "../../../core/app.ts";
 import type { PairScoutSettings, PairCheckSettings, PairWatchSettings, PairRewriteSettings } from "../../../core/config.ts";
-import { run, dbTurn, dbLater } from "../../../core/db.ts";
+import { run, dbTurn, dbLater, dbTurnAtFirstQuery } from "../../../core/db.ts";
 import { now, truncate } from "../../../core/util.ts";
 import { recordIncident } from "../../../kernel/base/diagnostics/incidents.ts";
 import { isSearchAnswer, recordSearchCites } from "../../../context/search/search-log.ts";
@@ -155,7 +155,7 @@ async function startReader(p: PairTurn, role: "pair-scout" | "pair-checker", tas
   const started = Date.now(), untrack = trackAbort(child.id, r.controller);
   const timer = setTimeout(() => dbTurn(async () => { r.error = `超过${isCheck ? PAIR_LABELS.check : PAIR_LABELS.scout}时限`; await failed(p, r.error); r.controller.abort(); }), cfg.budgetSeconds * 1000);
   const signal = AbortSignal.any([p.controller.signal, r.controller.signal]);
-  r.done = searchRun.run(child.id, async () => {
+  r.done = searchRun.run(child.id, () => dbTurn(async () => {
     try {
       const a = p.app.config.agents;
       const chosen = a.roleGroups[role] || a.policy.classes.pair?.use.length || (p.rec.userId !== "owner" && a.members.order.length > 0)
@@ -176,7 +176,7 @@ async function startReader(p: PairTurn, role: "pair-scout" | "pair-checker", tas
       if (!p.rec.closed) await saveSummary(p);
       await p.app.emit({ type: "run", runId: child.id, status });
     }
-  });
+  }));
   return r;
 }
 
@@ -198,13 +198,13 @@ export async function startPair(ctx: RunContext, thread: Thread, messages: Threa
   const p: PairTurn = { app, rec, scoutSettings, checkSettings, rewriteSettings, controller: new AbortController(), holdMs: 0,
     deliver: doubleSettings || scoutSettings?.deliver === "hold" || checkSettings?.deliver === "hold" ? "hold" : "followup",
     incident: false, stopped: false, answered: false, messages, recent, delivery, sent, watch: () => {} };
-  p.watch = async e => {
+  p.watch = e => dbTurnAtFirstQuery(async () => {
     if (e.type !== "run") return;
     if (e.runId === rec.runId && (e.status === "failed" || e.status === "cancelled")) await close(p, false);
     // 新版还没发，提问的人又说话了：先答新的，不再改上一句。
     else if (e.status === "queued" && p.following && p.rewrite?.result === "running" && await askedAgain(p, e.runId)) await stopPair(app, thread.id);
-  };
-  app.events.on("event", (a) => dbTurn(() => p.watch(a)));
+  });
+  app.events.on("event", p.watch);
   let runs = byRun.get(app); if (!runs) byRun.set(app, runs = new Map()); runs.set(ctx.run.id, p);
   let map = active.get(app); if (!map) active.set(app, map = new Map()); map.set(thread.id, p);
   if (doubleSettings) p.double = await startPairDouble(app, rec, doubleSettings, actor!, worker!, p.controller, () => dbLater(() => saveSummary(p)));
@@ -327,8 +327,8 @@ export async function finishPairAnswer(ctx: RunContext, p: PairTurn, original: s
       child = await revisionRun(p, original);
       await run(p.app.db, "update runs set status='running',started_at=? where id=?", now(), child.id);
       const controller = new AbortController(); untrack = trackAbort(child.id, controller);
-      answer = await until(searchRun.run(child.id, () => revise(p, { app: p.app, run: child!, signal: AbortSignal.any([signal, controller.signal]),
-        event: (type, data) => dbLater(() => addRunEvent(p.app, child!.id, type, data)), output: data => setRunOutput(p.app, child!.id, data) }, original)), signal);
+      answer = await until(searchRun.run(child.id, () => dbTurn(() => revise(p, { app: p.app, run: child!, signal: AbortSignal.any([signal, controller.signal]),
+        event: (type, data) => dbLater(() => addRunEvent(p.app, child!.id, type, data)), output: data => setRunOutput(p.app, child!.id, data) }, original))), signal);
       await setRunOutput(p.app, child.id, { answer, quiet: answer === original });
     }
   } catch (e) { error = (e as Error).message; await failed(p, error); }

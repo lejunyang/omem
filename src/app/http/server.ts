@@ -1,4 +1,4 @@
-import { dbTurn } from "../../core/db.ts";
+import { dbTurn, dbTurnAtFirstQuery } from "../../core/db.ts";
 import { closedModuleRoute, enabledModules } from "../../kernel/modules/host.ts";
 import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
@@ -108,6 +108,9 @@ function webDist() {
 }
 
 const bearer = bearerToken;
+/** Requests that only look something up, and the tools: each call of one that writes takes its turn in agents/tools.ts. */
+const NO_TURN = new Set(["/mcp", "/api/tools/:name", "/api/command-gate/tape", "/api/lark/reception/preview", "/api/archive/preview",
+  "/api/erasures/preview", "/api/presets/:id/preview", "/api/work-hours/preview"]);
 /** `METHOD /path` of every /api route registered so far. */
 export const registeredRoutes = new Set<string>();
 
@@ -161,6 +164,12 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   server.addHook("onRoute", (r) => {
     if (r.url.startsWith("/api/")) for (const m of [r.method].flat()) registeredRoutes.add(`${m} ${r.url}`);
   });
+  // What a request may write goes in a turn of its own (kernel/db/turn.ts), taken at its first query. A GET that writes says so itself.
+  server.addHook("onRoute", (r) => {
+    if ([r.method].flat().every((m) => m === "GET" || m === "HEAD" || m === "OPTIONS") || NO_TURN.has(r.url)) return;
+    const own = r.handler;
+    r.handler = function (req, reply) { return dbTurnAtFirstQuery(() => own.call(this, req, reply)); };
+  });
   await server.register(fastifyCompress, { encodings: ["gzip"], threshold: 1024, globalDecompression: false });
   server.addHook("onClose", async () => dbTurn(async () => {
     await stopNetworkPolicies(app);
@@ -185,7 +194,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // token is configured). What each route needs is in src/kernel/identity/routes.ts, checked once the body is
   // parsed (some rules find the space in it).
   server.decorateRequest("userId", null);
-  server.addHook("onRequest", async (req, reply) => dbTurn(async () => {
+  server.addHook("onRequest", async (req, reply) => {
     const route = req.routeOptions.url;
     const path = req.url.split("?")[0];
     // A module that is off: its own routes, and its prefix unless core routes share it (kernel/modules/host.ts).
@@ -222,13 +231,13 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const u = await findUser(app, auth.userId);
     if ((u?.status === "pending" || auth.restricted) && !AUTH_LIMITED.test(req.url))
       return void reply.status(403).send({ error: u?.status === "pending" ? "账号还在等 omem 的主人批准" : "请先绑定主要登录方", code: u?.status === "pending" ? "pending" : "restricted" });
-  }));
-  server.addHook("preHandler", async (req) => dbTurn(async () => {
+  });
+  server.addHook("preHandler", async (req) => {
     const r = req as FastifyRequest & { auth?: RequestAuth; userId: string };
     if (!r.auth || !req.url.startsWith("/api/")) return;
     if (!req.routeOptions.url?.startsWith("/api/")) throw new HttpError(404, "not found");
     await checkRoute(app, req, r.userId);
-  }));
+  });
   registerAuthRoutes(server, app, who, authOf);
   registerProposalRoutes(server, app);
   server.get("/api/modules", async () => enabledModules().map(({ id, label, description }) => ({ id, label, description })));

@@ -267,17 +267,18 @@ export async function visibleHits<H extends { id?: string; sourceId?: string; sn
   const out: H[] = [];
   for (const h of hits) {
     if (h.spaceId && !access.source(types[h.type ?? ""] ?? "sources.view", h.spaceId)) continue;
-    if (!h.sourceId) {
+    const { sourceId } = h;
+    if (!sourceId) {
       out.push(h);
       continue;
     }
-    const { v, entry } = await hitVisible(app, userId, h.sourceId, entryOf);
+    const { v, entry } = await hitVisible(app, userId, sourceId, entryOf);
     if (v === true) out.push(h);
     else if (v === "check") {
       // The title only until Feishu answers: no heading either (it is body text), and `access` keeps a later view
       // (search/present.ts) from reading the text again by the chunk id.
       out.push({ ...h, snippet: "（要先核对你在飞书里对这篇文档的阅读权限，读它时会核对）", access: "check", ...("path" in h ? { path: "" } : {}) });
-      void (entry ? dbTurn(() => sourceReadable(app, userId, entry.originalId, entry.entrySpaceId)) : dbTurn(() => sourceReadable(app, userId, h.sourceId))).catch(() => {});
+      void (entry ? dbTurn(() => sourceReadable(app, userId, entry.originalId, entry.entrySpaceId)) : dbTurn(() => sourceReadable(app, userId, sourceId))).catch(() => {});
     }
   }
   return out;

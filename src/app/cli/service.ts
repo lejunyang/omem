@@ -1,4 +1,4 @@
-import { dbBackend } from "../../core/db.ts";
+import { dbBackend, dbTurn, stopDbThreads } from "../../core/db.ts";
 import { sqliteFreeBytes, sqliteCompact } from "../../kernel/db/sqlite-file.ts";
 import { stopScheduler } from "../../kernel/runs/scheduler.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -28,7 +28,7 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
     .option("--no-background", "只开网页和接口：不启动定时任务、渠道和采集（打开一份备份数据来看时用，配合 --home <目录>）")
     .action(async (o) => {
       const bootAt = Date.now();
-      const { app } = await boot(home(), { port: o.port, host: o.host, background: o.background });
+      const { app } = await boot(home(), { port: o.port, host: o.host, background: o.background, threads: true });
       // A copy opened to look at (--no-background) is not the service: it neither counts nor tells.
       const restarts = await import("../../kernel/base/diagnostics/service-restarts.ts");
       if (o.background !== false) {
@@ -48,7 +48,9 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
         if (held) await (await import("../http/server.ts")).drainToolCalls(5_000);
         const { releaseBackgroundSessions } = await import("../../kernel/agent/session/background-sessions.ts");
         await releaseBackgroundSessions(undefined, true);
-        process.exit(0);
+        // Not between two writes that belong together: the stretch under way ends first (kernel/db/turn.ts), and what is on its way to the threads.
+        setTimeout(() => process.exit(0), 10_000);
+        await dbTurn(async () => { await stopDbThreads(app.db); process.exit(0); });
       };
       process.once("SIGINT", shutdown);
       process.once("SIGTERM", shutdown);

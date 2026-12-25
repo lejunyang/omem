@@ -438,7 +438,7 @@ export async function ruleRunClaims(app: App, job: Pick<Run, "input" | "id">) {
   if (!job.input.rule || (job.input.rule as { own?: boolean }).own || !singleReply(app)) return [];
   const { triggers, silent } = job.input as { triggers?: { messageId: string | null }[]; silent?: { messageId?: string } };
   const userId = await runBeneficiary(app, job.id);
-  return seqFlatMap(triggers ?? (silent ? [silent] : []), async t => {
+  return seqFlatMap<{ messageId?: string | null }, ReturnType<typeof messageClaims>[]>(triggers ?? (silent ? [silent] : []), async t => {
     if (!t.messageId) return [];
     const claims = messageClaims(app, { channel: "lark", messageId: t.messageId, userId, entry: "rule" });
     return await claims.lease() ? [claims] : [];
