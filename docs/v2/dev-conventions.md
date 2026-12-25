@@ -54,6 +54,11 @@
   - 确实要涨时用 `node scripts/structure-layers.ts --update-baseline` 或 `node scripts/structure-inventory.ts --update-baseline`，在提交说明里写原因；降了也顺手更新。
   - **提示词对照**（`test/kernel/agent/context-prompt-equivalence.test.ts`）：二十个分支的 system 和每轮 message 按字节和 `context-prompt-fixtures/` 里的回执比，给之后“按 context 种类声明生成提示词”做基准。有意改了提示词的拼接、角色正文或共同说明后它会失败：用 `UPDATE_PROMPT_FIXTURES=1 npx vitest run test/kernel/agent/context-prompt-equivalence.test.ts` 重新生成，把回执的差异一起提交并在提交说明里写改了哪一段。
 - `pnpm run check`（类型、测试、构建）必须通过。test/fake-acp-agent.ts 走真实的 ACP + MCP 桥接路径（`FAKE_MODE=thread` 测会话，`FAKE_LEGACY=1` 测旧式模型接口），改 Agent 运行时后要保持它通过。飞书相关测试用假客户端和 `setLarkCliForTests`，不连真实账号。
+- 测试的耗时：CI 把 `test/` 分成八片，每台机器 4 个并发，总时长由最慢的一片决定。
+  - **建库**：`testApp()`、`sqliteTestApp()`、`openHome()`、`testHome()`、`readyHome()` 都从一份模板拷贝，模板每次运行建一次。空目录上直接 `App.open` 会重建约 350 张表，慢好几倍，只在测试建库本身时用。
+  - **真实进程**：起服务、命令行子进程、整轮编码或沙箱，一次要几秒到几十秒。同一套启动能验的断言放在一条用例里；“模块关掉以后”这类对照，合在一个文件里共用启动。
+  - **等待**：等条件成立，不写固定的长等待；重试间隔用测试专用的入口调短。
+  - **看哪里慢**：`gh run view --log --job <编号>` 里每个文件后面有毫秒数，排一下就知道。2026-12-25 时最慢的 50 个文件占测试时间的三成。
 - 改检索后用 `scripts/eval-retrieval.ts` 在公开数据（如 T2Retrieval 子集）上对比 nDCG@10，报告实际数字和对照组，不要用少量自选问题代替；规模相关改动用 `scripts/bench-scale.ts`。
 - 改角色说明或工具后，用真实 Agent（Codex gpt-6.1-sol/luna 低 effort，或 Claude Code）跑一两个真实问题检查行为；不要为了验证批量生成知识。
 - 每个完整功能切片通过检查后提交；不 push，除非用户要求。
