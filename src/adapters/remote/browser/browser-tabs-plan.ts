@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { all, one, dbBegun, dbTurn } from "../../../core/db.ts";
+import { all, one, dbStart } from "../../../core/db.ts";
 import { requireHostRun } from "../../../kernel/identity/space-jobs.ts";
 import { OWNER, personalSpaceId } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -35,7 +35,7 @@ export function registerTabPlanRoutes(server: FastifyInstance, app: App, who: (r
     const input = parsed.data;
     await audit(app, user, "browser.tabs.plan", "", { tabs: input.snapshot.tabs.length, instruction: !!input.instruction?.trim() });
     const lane = `tab-plan:${user}`;
-    for (const old of await runsInLane(app, lane)) { void dbTurn(() => stopRun(app, old.id)); await dbBegun(); }
+    for (const old of await runsInLane(app, lane)) { await dbStart(() => stopRun(app, old.id)); }
     const work = await all<{ id: string; title: string }>(app.db, `select id,title from items
       where user_id=? and status in ('open','waiting','snoozed') and phase is null
       order by updated_at desc,id desc limit 20`, user);
@@ -65,7 +65,7 @@ export const submitTabPlanTool = {
     const problems = tabPlanProblems(plan, r.input.snapshot as TabSnapshot);
     const attempts = Number(r.output.attempts ?? 0) + 1;
     await setRunOutput(ctx.app, r.id, { attempts, problems, ...(problems.length ? {} : { plan }) });
-    if (problems.length && attempts >= 2) { void dbTurn(() => stopRun(ctx.app, r.id, "标签页方案两次校验未通过：" + problems.join("；"))); await dbBegun(); }
+    if (problems.length && attempts >= 2) { await dbStart(() => stopRun(ctx.app, r.id, "标签页方案两次校验未通过：" + problems.join("；"))); }
     return JSON.stringify(problems.length ? { accepted: false, problems } : { accepted: true });
   },
 };

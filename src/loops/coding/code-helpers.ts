@@ -75,9 +75,11 @@ export async function resumeHelper(ctx: RunContext) {
   const h: Helper = { runId: r.id, n: saved?.n ?? 1, tasks: r.input.tasks as number[], worktrees: r.output.worktrees as WorktreeRef[] ?? [], done: Promise.resolve() };
   let job = helperJobs.get(r.id);
   if (!job) {
-    await sql(ctx.app.db, "update runs set status = 'running', started_at = coalesce(started_at,?) where id = ?", now(), r.id);
-    const workRoot = await workRootOf(ctx.app, parentId);
-    job = dbTurn(() => runHelper(ctx.app, parentId, workRoot, h, saved?.heads ?? Object.fromEntries(worktrees.map(w => [w.space, w.start ?? w.base])), String(r.input.note ?? ""), round))
+    job = dbTurn(async () => {
+      await sql(ctx.app.db, "update runs set status = 'running', started_at = coalesce(started_at,?) where id = ?", now(), r.id);
+      const workRoot = await workRootOf(ctx.app, parentId);
+      return runHelper(ctx.app, parentId, workRoot, h, saved?.heads ?? Object.fromEntries(worktrees.map(w => [w.space, w.start ?? w.base])), String(r.input.note ?? ""), round);
+    })
       .finally(() => helperJobs.delete(r.id));
     helperJobs.set(r.id, job);
   }

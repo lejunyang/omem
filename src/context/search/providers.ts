@@ -25,9 +25,9 @@ async function invoke<T>(app: App, entry: Entry, userId: string, space: string, 
     recent.set(entry, { lastMs: Math.round(performance.now() - start), lastError: null });
     return result;
   } catch (e) {
-    const first = !recent.get(entry)?.lastError;
     // A plugin may echo a private query or reranking candidate. The status page is host-wide.
     const recipient = (await hostAccount(app)).userId;
+    const first = !recent.get(entry)?.lastError;
     const error = userId === recipient ? String(e instanceof Error ? e.message : e).slice(0, 500) || "提供者调用失败" : "成员调用检索提供者失败";
     recent.set(entry, { lastMs: Math.round(performance.now() - start), lastError: error });
     if (first) {

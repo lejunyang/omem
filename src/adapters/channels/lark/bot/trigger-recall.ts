@@ -1,6 +1,6 @@
 import { seqSome } from "../../../../core/seq.ts";
 import type { App, AppEvent } from "../../../../core/app.ts";
-import { all, one, dbBegun, dbTurn, dbTurnAtFirstQuery } from "../../../../core/db.ts";
+import { all, one, dbBegun, dbTurn, dbTurnAtFirstQuery, dbStart } from "../../../../core/db.ts";
 import { getRun, stopRequested, stopRun } from "../../../../kernel/agent/run/runs.ts";
 import { cancelAsk } from "../../../../kernel/asks/asks.ts";
 import { messageFeedback } from "../../../../kernel/channels/message-feedback.ts";
@@ -57,7 +57,7 @@ function watchLateChildren(app: App) {
     const trigger = parent && await recalledRun(app, parent);
     if (!trigger) return;
     await markRunRecalled(app, e.runId, trigger);
-    void dbTurn(() => stopRun(app, e.runId)); await dbBegun();
+    await dbStart(() => stopRun(app, e.runId));
   });
   app.events.on("event", listener);
   app.events.once("close", () => app.events.off("event", listener));

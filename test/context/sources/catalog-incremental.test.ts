@@ -210,7 +210,7 @@ describe("the cached tree takes source changes in place, exactly as building it 
       const before = catalogStats();
       for (let step = 0; step < 200; step++) {
         await r.pick(ops)();
-        vi.advanceTimersByTime(3500);
+        await vi.advanceTimersByTimeAsync(3500);
         const kept = new Map(await seqMap(spaces, async (s) => [s, await catalog(app, s)]));
         // The trees to compare with read the knowledge-base nodes from the table, not the nodes kept in memory.
         wikiNodesChanged(app);
@@ -273,7 +273,7 @@ describe("source changes that do not need the whole tree", () => {
     const builds = catalogStats().builds;
     for (let i = 0; i < 20; i++) await upsertSource(app, { ...chat, text: `第一行\n新的一行 ${i}` });
     const month = (await upsertSource(app, { ...chat, uri: "lark:oc_n@2026-08", title: "通知群（2026-08 历史）", text: "更早的", meta: { ...chat.meta, month: "2026-08" } })).id;
-    vi.advanceTimersByTime(4000);
+    await vi.advanceTimersByTimeAsync(4000);
     expect(await catalog(app, "proj")).toBe(cat);
     expect(catalogStats().builds).toBe(builds);
     expect(chainOf(cat, month)).toEqual(["chat:group", "chat:oc_n", `src:${month}`]);
@@ -288,7 +288,7 @@ describe("source changes that do not need the whole tree", () => {
     await createSpace(app, { id: "proj", name: "项目 A", kind: "project" });
     const id = (await upsertSource(app, { spaceId: "proj", kind: "note", uri: "note/one", title: "想法", text: "x" })).id;
     const first = await catalog(app, "proj"), at = catalogStats();
-    const later = async (minutes: number) => { vi.advanceTimersByTime(minutes * 60_000); return catalog(app, "proj"); };
+    const later = async (minutes: number) => { await vi.advanceTimersByTimeAsync(minutes * 60_000); return catalog(app, "proj"); };
     expect(await later(11)).toBe(first);
     expect(catalogStats()).toMatchObject({ builds: at.builds, checked: at.checked + 1 });
     // Checked a moment ago: not again.
@@ -431,7 +431,7 @@ describe("knowledge-base pages are patched in place where the build order allows
     expect(await all(app.db, "select node_level from sources where id = ?", copy)).toEqual([{ node_level: "ignore" }]);
     const tree = await catalog(app, "proj");
     await deleteSource(app, first);
-    vi.advanceTimersByTime(4000);
+    await vi.advanceTimersByTimeAsync(4000);
     expect(await catalog(app, "proj")).toBe(tree);
     expect(chainOf(await catalog(app, "proj"), copy).at(-1)).toBe("wn:w3");
     expect(await all(app.db, "select node_level from sources where id = ?", copy)).toEqual([{ node_level: null }]);

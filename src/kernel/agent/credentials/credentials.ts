@@ -385,9 +385,9 @@ export async function startCredentialLogin(app: App, id: string, kind: string, w
   if (!owner && !await member(app, id)) throw new HttpError(400, "只有已启用的成员可以登录凭据");
   const support = sandboxSupport();
   if (!owner && !support.ok) throw new HttpError(400, "成员凭据需要账号沙箱：" + support.reason);
+  if (!owner) await ensureAccountHome(app, id);
   const key = keyOf(app, id, kind), pending = logins.get(key);
   if (pending) return pending.reply;
-  if (!owner) await ensureAccountHome(app, id);
   const abort = new AbortController();
   let resolve!: (v: LoginReply) => void, reject!: (e: unknown) => void;
   const p: Pending = { method: m, abort, reply: new Promise((yes, no) => { resolve = yes; reject = no; }), notice: card };

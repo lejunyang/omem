@@ -424,7 +424,7 @@ const captureOn = async (app: App) => !!(await one<{ enabled: number }>(app.db, 
  * Rate limiting backs off (30 s doubling to 10 min). The poll and set_lark_backfill start it.
  */
 export async function startBackfill(app: App) {
-  if (backfilling || !await captureOn(app)) return;
+  if (backfilling || !await captureOn(app) || backfilling) return;
   backfilling = dbTurn(async () => {
     const owner = await ownerOpenId();
     while (await captureOn(app)) {

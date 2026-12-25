@@ -53,18 +53,20 @@ export const watchOf = (raw: string | null | undefined) => json<string[]>(raw ??
 
 type Watched = { id: string; contextId: string; startedMs: number; watch: string[] };
 const cache = new WeakMap<App, { at: number; list: Watched[] }>();
-const loaded = new WeakSet<App>();
+const loaded = new WeakSet<App>(), changes = new WeakMap<App, number>();
 
 /** The rounds watching something now; empty (and nothing scanned) when none is. */
 export async function watchedRounds(app: App): Promise<Watched[]> {
   if (!moduleEnabled("situations")) return [];
   const hit = cache.get(app);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.list;
+  const asOf = changes.get(app);
   const list = (await seqFilter(await all<{ id: string; contextId: string; startedAt: string; watch: string; windowUntil: string; quietUntil: string | null }>(app.db,
     `select id,context_id contextId,started_at startedAt,watch,window_until windowUntil,quiet_until quietUntil from situation_instances
      where status='active' and closing_run is null and watch!='[]'`), r => situationResumable(app, r))).map(r => ({ id: r.id, contextId: r.contextId, startedMs: Date.parse(r.startedAt), watch: watchOf(r.watch) }))
     .filter(r => r.watch.length);
-  cache.set(app, { at: Date.now(), list });
+  // Not kept when a round started or ended while it was read.
+  if (changes.get(app) === asOf) cache.set(app, { at: Date.now(), list });
   // After a restart: what came in while the process was down is looked for once.
   if (!loaded.has(app)) {
     loaded.add(app);
@@ -75,6 +77,7 @@ export async function watchedRounds(app: App): Promise<Watched[]> {
 
 /** A round started, ended or changed what it watches. */
 export function forgetWatch(app: App) {
+  changes.set(app, (changes.get(app) ?? 0) + 1);
   cache.delete(app);
 }
 

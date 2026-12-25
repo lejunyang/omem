@@ -365,7 +365,7 @@ export async function downReason(app: App, p: AgentProfile, now = Date.now()): P
     const e = m?.queue.get(key);
     const load = e && await loadOf(app, q, now);
     if (e && load?.loadPercent !== undefined && Date.parse(load.readAt) > e.at) {
-      if (!await loadAvoid(app, q, now)) m!.queue.delete(key);
+      if (!await loadAvoid(app, q, now)) { if (m!.queue.get(key) === e) m!.queue.delete(key); }
       else e.until = Math.max(e.until, Date.parse(load.readAt) + DOWN_MS);
     }
   }

@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { all, apart, exec, inTx, iterate, one, openDb, run, setKv, startDbThreads, stopDbThreads, tx, dbBegun, dbTurn, withinTx, type Db } from "../../../src/core/db.ts";
-import { turnsIdle } from "../../../src/kernel/db/turn.ts";
+import { all, apart, exec, inTx, iterate, one, openDb, run, setKv, startDbThreads, stopDbThreads, tx, dbBegun, dbStart, dbTurn, withinTx, type Db } from "../../../src/core/db.ts";
+import { turnsIdle, turnWatch } from "../../../src/kernel/db/turn.ts";
 import { isDbBusy } from "../../../src/kernel/db/busy.ts";
 import { openSqliteFile } from "../../../src/kernel/db/sync.ts";
 
@@ -91,17 +91,25 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
 
   it("what was started has done its first stretch before one goes on, in a turn or outside any", async () => {
     let done = false;
-    const start = async () => { void dbTurn(async () => { await add(); await add(); await later(20); await add(); done = true; }); await dbBegun(); return value(); };
+    const start = async () => { void dbTurn(async () => { await add(); await add(); await later(150); await add(); done = true; }); await dbBegun(); return value(); };
     expect(await start()).toBe(2);
     expect(done).toBe(false);
     expect(await dbTurn(start)).toBe(4);
     // One that fails or ends at once has nothing more to wait for, and without any there is nothing.
     void dbTurn(() => { throw new Error("at once"); }).catch(() => {}); await dbBegun();
     void dbTurn(() => {}); await dbBegun(); await dbBegun();
+    // What fails in it is the caller's, what fails later is written down.
+    await expect(dbStart(async () => { await value(); throw new Error("first"); })).rejects.toThrow("first");
+    const told: unknown[] = [], failed = turnWatch.failed;
+    turnWatch.failed = (e) => told.push((e as Error).message);
+    await dbStart(async () => { await later(5); throw new Error("later"); });
+    await later(20);
+    turnWatch.failed = failed;
+    expect(told).toEqual(["later"]);
     // Behind somebody else's turn it is still the first stretch that is waited for.
     void dbTurn(async () => { await add(); await all(db, "select 1"); await add(); });
     expect(await start()).toBe(8);
-    await later(60);
+    await later(400);
     expect(await value()).toBe(11);
   });
 

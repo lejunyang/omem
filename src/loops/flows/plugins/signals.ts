@@ -76,10 +76,10 @@ export async function pollFlowSignal(app: App, f: ItemFlow, d: FlowStage, s: Sta
   if (!entry) return;
   const item = await getItem(app, f.itemId);
   if (entry.spaces.length && !entry.spaces.includes(item.spaceId)) return;
-  const calls = active.get(app) ?? new Set<string>(), key = JSON.stringify([item.id, s.id]);
-  if (calls.size >= CONCURRENCY || calls.has(key)) return;
   const last = await observation(app, s, type);
   if (last && Date.parse(last.nextAt) > Date.now()) return;
+  const calls = active.get(app) ?? new Set<string>(), key = JSON.stringify([item.id, s.id]);
+  if (calls.size >= CONCURRENCY || calls.has(key)) return;
   active.set(app, calls);
   calls.add(key);
   try {

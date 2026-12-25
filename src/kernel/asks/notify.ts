@@ -5,7 +5,7 @@ import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { telemetryRunScope } from "../modules/plugins/telemetry/telemetry-context.ts";
 import type { App } from "../../core/app.ts";
 import { plainAgentMarkup } from "../base/agent-markup.ts";
-import { all, one, run, withinTx, dbTurn } from "../../core/db.ts";
+import { all, one, run, withinTx, dbBegun, dbTurn } from "../../core/db.ts";
 import { addItemEvent, getItem, itemEvents } from "../../context/items/store.ts";
 import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { canWrite, findUser, OWNER } from "../../core/users.ts";
@@ -341,17 +341,18 @@ export async function notify(
   emitTelemetry(app, "notify.sent", async () => ({ ...await telemetryRunScope(app, n.runId), userId: n.userId,
     entity: { kind: "notification", id: n.id }, fields: { metrics: { kind: n.entity, urgency: n.urgency, held, muted: !!muted }, meta: { title: n.title } } }));
   await app.emit({ type: "notification", id: n.id, title: n.title, body: n.body, link: n.link });
-  if (!held && push && !muted) deliver(app, n);
+  if (!held && push && !muted) await deliver(app, n);
   return n;
 }
 
-const deliver = (app: App, n: Notification, originalUrgency = n.urgency ?? "normal") => {
+const deliver = async (app: App, n: Notification, originalUrgency = n.urgency ?? "normal") => {
   // In-app only, whatever the hour. The one thing a channel may still do with it is edit the card it
   // already sent for the notification this replaces (no ping); channels that cannot edit skip it.
   if (originalUrgency === "silent" && !n.replaces) return;
   for (const sink of sinks) {
-    try { Promise.resolve(sink(n, app, originalUrgency)).catch(e => console.warn("[omem] 通知发送失败", e)); }
-    catch (error) { console.warn("[omem] 通知发送失败", error); }
+    // Each on its way before the next, and nobody waits for it to arrive.
+    void dbTurn(() => sink(n, app, originalUrgency)).catch(e => console.warn("[omem] 通知发送失败", e));
+    await dbBegun();
   }
 };
 
@@ -495,12 +496,12 @@ export async function releaseLater(app: App, at = new Date(), opts: { now?: bool
     released += list.length;
     // One held for the day's number says so, in the list, and is not one more push of its own.
     if (list.length <= LATER_SINGLY && !dailyNote(list)) {
-      for (const n of list) deliver(app, { ...n, urgency: "normal" }, n.urgency);
+      for (const n of list) await deliver(app, { ...n, urgency: "normal" }, n.urgency);
       continue;
     }
     // A long day does not become a wall of lines: the newest ones are named, the rest counted.
     const bundle = await notify(app, { ...laterSummary(app, list), link: "#/notifications", userId, bundle: list.map((n) => n.id) }, { push: false });
-    deliver(app, bundle, "later");
+    await deliver(app, bundle, "later");
     for (const n of list) await markPushed(app, n.id, "bundle");
   }
   return released;

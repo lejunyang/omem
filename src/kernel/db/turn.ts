@@ -139,6 +139,18 @@ export function dbBegun(): Promise<void> {
   latest = null;
   return t?.first() ?? Promise.resolve();
 }
+/**
+ * Starts what nobody waits for to the end, and waits for its first stretch (dbBegun). What goes wrong in that is the
+ * caller's, as it would be had it been called; what goes wrong later is written down.
+ */
+export async function dbStart(fn: () => unknown): Promise<void> {
+  const done = dbTurn(fn), t = latest!, first = t.first();
+  latest = null;
+  done.catch(() => {});
+  await first;
+  if (t.over) await done;
+  else done.catch((e: unknown) => turnWatch.failed(e));
+}
 /** The same, but others are waited for only once `fn` queries: for a listener, which looks at most events and leaves them. */
 export function dbTurnAtFirstQuery<T>(fn: () => T | Promise<T>): Promise<T> {
   return start(new Turn(within(store.getStore())), fn);

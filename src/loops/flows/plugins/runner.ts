@@ -23,6 +23,7 @@ export async function cancelRunnerJob(app: App, r: Run) {
   const output = (await getRun(app, r.id)).output;
   const result = resultSchema.optional().parse(output.runnerResult ?? undefined);
   if (result?.status !== "running" || output.cancelledRunnerRef === result.ref) return;
+  if (cancellations.has(r.id)) return cancellations.get(r.id);
   const cancellation = dbTurn(() => cancelExternalJob(app, r, result.ref)).finally(() => cancellations.delete(r.id));
   cancellations.set(r.id, cancellation);
   return cancellation;

@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { testApp } from "../../../helpers.ts";
-import { all, one, run, dbLater } from "../../../../src/core/db.ts";
+import { all, one, run, dbLater, dbBegun } from "../../../../src/core/db.ts";
 import { createRun, runUser, addRunEvent, flushRunText } from "../../../../src/kernel/agent/run/runs.ts";
 import { runAcp } from "../../../../src/kernel/agent/acp/run-acp.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
@@ -128,7 +128,7 @@ it("a subscription paused after six failures records one incident", async () => 
   const manifest = manifestSchema.parse({ id: "broken", name: "故障探针", permissions: { telemetry: { events: ["run"] } } });
   app.config.plugins.telemetry.broken = telemetryGrant.parse({ enabled: true, service: true });
   registerProcessHooks(manifest, undo).telemetry({ id: "export", events: ["run.*"], handle: async () => { throw Error("fixture"); } });
-  emitTelemetry(app, "run.started", { fields: { metrics: {} } });
+  emitTelemetry(app, "run.started", { fields: { metrics: {} } }); await dbBegun();
   for (let i = 0; i < 6; i++) { await run(app.db, "update plugin_deliveries set due=0"); await deliverPluginEvents(app); }
   expect(await one(app.db, "select count from incidents where code='delivery-paused'")).toEqual({ count: 1 });
 });

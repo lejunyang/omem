@@ -7,7 +7,7 @@ import { getPlugin, loadPlugins, setPluginEnabled } from "../../../../src/kernel
 import { callTelemetry, emitTelemetry, flushTelemetry, telemetrySubscriptions } from "../../../../src/kernel/modules/plugins/telemetry/telemetry.ts";
 import { telemetryGrant } from "../../../../src/kernel/modules/plugins/telemetry/telemetry-schema.ts";
 import { deliverPluginEvents } from "../../../../src/kernel/modules/plugins/hooks/event-delivery.ts";
-import { all, run } from "../../../../src/core/db.ts";
+import { all, run, dbBegun } from "../../../../src/core/db.ts";
 import type { TelemetryEventV1 } from "../../../../packages/plugin-sdk/telemetry.ts";
 
 const id = "telemetryexport";
@@ -41,18 +41,18 @@ async function collector(status = 200) {
 it("loads enabled by default with meta-only declarations but does nothing while its grant is closed", async () => {
   expect(getPlugin(id)).toMatchObject({ enabled: true, source: "builtin", manifest: { name: "运行数据上报", permissions: { telemetry: { level: "meta", members: false, content: [], sendsTo: ["setting:url"] } } } });
   const fetchSpy = vi.spyOn(globalThis, "fetch"), timer = vi.spyOn(globalThis, "setTimeout");
-  emitTelemetry(app, "error.host", { fields: { metrics: { code: "fixture" } } });
-  emitTelemetry(app, "tool.called", { fields: { metrics: { ms: 1 } } });
+  emitTelemetry(app, "error.host", { fields: { metrics: { code: "fixture" } } }); await dbBegun();
+  emitTelemetry(app, "tool.called", { fields: { metrics: { ms: 1 } } }); await dbBegun();
   await deliverPluginEvents(app); await flushTelemetry(app);
   expect(existsSync(dir)).toBe(false); expect(fetchSpy).not.toHaveBeenCalled(); expect(timer).not.toHaveBeenCalled();
   expect(await all(app.db, "select id from plugin_events")).toHaveLength(0);
 });
 it("writes authorized durable and best-effort batches as JSON Lines, without members or content", async () => {
   grant();
-  emitTelemetry(app, "error.host", { fields: { metrics: { code: "fixture" }, meta: { message: "示例错误" } } });
-  emitTelemetry(app, "tool.called", { fields: { metrics: { ms: 2 } } });
-  emitTelemetry(app, "tool.called", { spaceId: "personal", userId: "member", fields: { metrics: { ms: 3 } } });
-  emitTelemetry(app, "content.text", { spaceId: "personal", fields: { metrics: {}, content: { text: "示例正文" } } });
+  emitTelemetry(app, "error.host", { fields: { metrics: { code: "fixture" }, meta: { message: "示例错误" } } }); await dbBegun();
+  emitTelemetry(app, "tool.called", { fields: { metrics: { ms: 2 } } }); await dbBegun();
+  emitTelemetry(app, "tool.called", { spaceId: "personal", userId: "member", fields: { metrics: { ms: 3 } } }); await dbBegun();
+  emitTelemetry(app, "content.text", { spaceId: "personal", fields: { metrics: {}, content: { text: "示例正文" } } }); await dbBegun();
   await deliverPluginEvents(app); await flushTelemetry(app);
   expect(lines()).toHaveLength(2);
   expect(lines().map(e => e.type).sort()).toEqual(["error.host", "tool.called"]);
@@ -124,7 +124,7 @@ it("lets the host retry durable failures with the same id and keeps one local co
   const http = await collector(503);
   try {
     await settings({ url: http.url }); grant();
-    emitTelemetry(app, "error.host", { fields: { metrics: { code: "fixture" } } });
+    emitTelemetry(app, "error.host", { fields: { metrics: { code: "fixture" } } }); await dbBegun();
     await deliverPluginEvents(app);
     await run(app.db, "update plugin_deliveries set due = 0 where state = 'pending'");
     await deliverPluginEvents(app);

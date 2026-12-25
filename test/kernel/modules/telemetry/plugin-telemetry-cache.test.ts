@@ -1,3 +1,4 @@
+import { dbBegun } from "../../../../src/core/db.ts";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -43,9 +44,9 @@ it.each(["metrics", "content"] as const)("reads secrets once for a burst of 500 
   // A frozen clock makes the I/O assertion independent of machine load at the TTL boundary.
   vi.spyOn(Date, "now").mockReturnValue(Date.now());
   const start = performance.now();
-  for (let n = 0; n < 500; n++) emitTelemetry(app, level === "content" ? "content.text" : "tool.called", {
+  for (let n = 0; n < 500; n++) { emitTelemetry(app, level === "content" ? "content.text" : "tool.called", {
     fields: { metrics: { n }, content: { text: `chunk-${n} SECRET_MARKER_connection_99 SECRET_MARKER_file_7` } },
-  });
+  }); await dbBegun(); }
   const elapsed = performance.now() - start;
   expect(secrets).toHaveBeenCalledTimes(1);
   expect(vi.mocked(readdirSync).mock.calls.filter(([dir]) => dir === join(app.home, "secrets"))).toHaveLength(1);

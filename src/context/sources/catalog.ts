@@ -2,8 +2,8 @@ import type { App } from "../../core/app.ts";
 import { all, one, dbTurnAtFirstQuery } from "../../core/db.ts";
 import { syncSpan } from "../../kernel/base/diagnostics/loop-monitor.ts";
 import { effectiveLevel, LEVELS, NOTE_ACTIVE_SQL, nodeLevels, scheduleNodeLevels, scheduleNodeLevelsLater, sourceRow, type Level } from "./intake/attention.ts";
-import { type NodeKind, type CatalogNode, type CatalogRow, type Catalog, ROOT, type WikiRow, type WikiData, ROW_SQL, toRow, isWikiUri, nodeOrder, type Chat, type Ctx, addToChat, tokensOf, placeRow, chatsOf } from "./catalog/placement.ts";
-import { addLeaves, addUncaptured, patchCatalog, sourcesUnder } from "./catalog/patch.ts";
+import { type NodeKind, type CatalogNode, type CatalogRow, type Catalog, ROOT, type WikiRow, type WikiData, ROW_SQL, toRow, isWikiUri, nodeOrder, type Chat, type Ctx, addToChat, tokensOf, placeRow, branchOf, chatsOf } from "./catalog/placement.ts";
+import { addLeaves, addUncaptured, patchCatalog, patchNeedsWiki, sourcesUnder } from "./catalog/patch.ts";
 
 export { type NodeKind, type CatalogNode, type CatalogRow, type Catalog, ROOT, ROW_SQL } from "./catalog/placement.ts";
 export { sourcesUnder, chainOf, nodePath } from "./catalog/patch.ts";
@@ -50,11 +50,23 @@ const cleared = (why: string, space = "*") => {
 
 const wikiCaches = new WeakMap<App, WikiData>();
 
+/** What was written while trees were being read: a tree it may be missing from is for this one look only. */
+type Meanwhile = { all: boolean; spaces: Set<string>; sources: Set<string>; keys: Set<string>; wiki: boolean };
+const reading = new WeakMap<App, Set<Meanwhile>>();
+const told = (app: App, note: (m: Meanwhile) => void) => { for (const m of reading.get(app) ?? []) note(m); };
+async function watching<T>(app: App, read: () => Promise<T>): Promise<[T, Meanwhile]> {
+  const m: Meanwhile = { all: false, spaces: new Set(), sources: new Set(), keys: new Set(), wiki: false };
+  const list = reading.get(app) ?? new Set();
+  reading.set(app, list.add(m));
+  try { return [await read(), m]; } finally { list.delete(m); }
+}
+
 /**
  * `wiki_nodes` / `wiki_spaces` were written: the next tree reads them again. Every space's tree reads the
  * whole table (tens of thousands of nodes after a crawl), and trees are built one space after another.
  */
 export function wikiNodesChanged(app: App) {
+  told(app, (m) => { m.wiki = true; });
   wikiCaches.delete(app);
 }
 
@@ -63,23 +75,28 @@ async function wikiData(app: App): Promise<WikiData> {
   if (hit && Date.now() - hit.at < CATALOG_CHECK_MS) return hit;
   stats.wikiReads++;
   // Both tree builders visit uncaptured siblings in insertion order, including after a title update.
-  return keepWiki(app, new Map((await all<WikiRow>(app.db, `${WIKI_ROW} order by rowid`)).map((r) => [r.token, r])), Date.now());
+  const at = Date.now();
+  const [data, meanwhile] = await watching(app, async () => withNames(app, new Map((await all<WikiRow>(app.db, `${WIKI_ROW} order by rowid`)).map((r) => [r.token, r])), at));
+  if (!meanwhile.wiki) wikiCaches.set(app, data);
+  return data;
 }
 
 const WIKI_ROW = "select token, wiki_space_id, parent_token, title, obj_type, node_type, has_child, error from wiki_nodes";
 
 /** These nodes were written: only they are read again (the whole table takes a fifth of a second, and a crawl writes some every second). */
 async function wikiNodesWritten(app: App, tokens: string[]) {
+  told(app, (m) => { m.wiki = true; });
   const hit = wikiCaches.get(app);
   if (!hit) return;
   // One already there keeps its place in the map, a new one goes last: the order of the table.
   const rows = tokens.length ? await all<WikiRow>(app.db, `${WIKI_ROW} where token in (select value from json_each(?)) order by rowid`, JSON.stringify([...new Set(tokens)])) : [];
   for (const r of rows) hit.wiki.set(r.token, r);
   stats.wikiPatched++;
-  await keepWiki(app, hit.wiki, hit.at);
+  const data = await withNames(app, hit.wiki, hit.at);
+  if (wikiCaches.get(app) === hit) wikiCaches.set(app, data);
 }
 
-async function keepWiki(app: App, wiki: Map<string, WikiRow>, at: number): Promise<WikiData> {
+async function withNames(app: App, wiki: Map<string, WikiRow>, at: number): Promise<WikiData> {
   const wikiNames = new Map((await all<{ id: string; name: string }>(app.db, "select id, name from wiki_spaces")).map((r) => [r.id, r.name]));
   // A knowledge base the owner is not a member of: Feishu gives neither its name nor the folders above
   // the shared pages (131006). It is titled by the top-most page known in it until the owner names it.
@@ -91,9 +108,7 @@ async function keepWiki(app: App, wiki: Map<string, WikiRow>, at: number): Promi
     const best = topPage.get(n.wiki_space_id);
     if (!best || depth < best.depth || (depth === best.depth && n.title < best.title)) topPage.set(n.wiki_space_id, { title: n.title, depth });
   }
-  const data = { wiki, wikiNames, topPage, at };
-  wikiCaches.set(app, data);
-  return data;
+  return { wiki, wikiNames, topPage, at };
 }
 
 // ---- invalidation -------------------------------------------------------------------------------
@@ -109,6 +124,7 @@ export async function catalogChanged(app: App, spaceId?: string, sourceId?: stri
   // Dropping it cost a build, and a whole pass to give the levels just given.
   if (spaceId && sourceId) return;
   cleared(why, spaceId);
+  told(app, (m) => { if (spaceId) m.spaces.add(spaceId); else m.all = true; });
   const c = caches.get(app);
   if (spaceId) c?.delete(spaceId);
   else c?.clear();
@@ -125,10 +141,12 @@ export async function catalogChanged(app: App, spaceId?: string, sourceId?: stri
 export async function catalogSourceChanged(app: App, sourceId: string, opts: { gone?: boolean } = {}) {
   const c = caches.get(app);
   // `gone`: deleted from the table (sources/store.ts purgeSource), nothing to read.
+  if (opts.gone) told(app, (m) => m.sources.add(sourceId));
   if (opts.gone && ![...(c?.values() ?? [])].some((cat) => cat.rows.has(sourceId))) return true;
   const row = opts.gone ? null : await sourceRow(app, sourceId);
   if (!row && ![...(c?.values() ?? [])].some((cat) => cat.rows.has(sourceId))) return false;
   const live = row && !row.deleted_at ? row : null;
+  told(app, (m) => { m.sources.add(sourceId); if (live) m.spaces.add(live.space_id); });
   // Without a tree patched in place, other sources may have moved with this one (a chat's type):
   // the space is passed over whole, as before.
   let patched = false;
@@ -139,7 +157,9 @@ export async function catalogSourceChanged(app: App, sourceId: string, opts: { g
       c!.delete(space);
       continue;
     }
-    const done = await patchCatalog(cat, sourceId, space === live?.space_id ? toRow(live) : null, () => wikiData(app));
+    const now = space === live?.space_id ? toRow(live) : null;
+    const wiki = patchNeedsWiki(cat, sourceId, now) ? await wikiData(app) : null;
+    const done = patchCatalog(cat, sourceId, now, () => wiki!);
     if (done === "same" || "others" in done) {
       stats[done === "same" ? "same" : "patched"]++;
       if (space === live?.space_id) patched = true;
@@ -158,6 +178,7 @@ export async function catalogSourceChanged(app: App, sourceId: string, opts: { g
 }
 /** A space changed (settings, parent, its code index, gone): its tree goes and its folder levels are made sure of. */
 async function catalogSpaceChanged(app: App, spaceId: string) {
+  told(app, (m) => m.spaces.add(spaceId));
   if (caches.get(app)?.delete(spaceId)) cleared(`空间变了（${spaceId}）`, spaceId);
   await scheduleNodeLevels(app, spaceId);
 }
@@ -170,6 +191,7 @@ async function catalogSpaceChanged(app: App, spaceId: string) {
 export async function catalogRenamed(app: App, opts: { added?: boolean; touched?: WikiTouched } = {}) {
   if (opts.touched) return void await catalogWikiChanged(app, opts.touched, { added: opts.added });
   cleared("知识库节点");
+  told(app, (m) => { m.all = true; });
   wikiNodesChanged(app);
   caches.get(app)?.clear();
   if (opts.added) scheduleNodeLevelsLater(app);
@@ -196,6 +218,7 @@ export async function catalogWikiChanged(app: App, touched: WikiTouched, opts: {
   await wikiNodesWritten(app, touched.tokens);
   const keys = new Set([...touched.tokens, ...touched.near].map((t) => `wn:${t}`));
   for (const ws of touched.spaces) keys.add(`wiki:${ws}`);
+  told(app, (m) => { for (const k of keys) m.keys.add(k); });
   const kept = new Set<string>();
   const moves: [string, CatalogRow][] = [];
   const c = caches.get(app);
@@ -208,7 +231,7 @@ export async function catalogWikiChanged(app: App, touched: WikiTouched, opts: {
     }
     // A crawl finds pages nobody has a copy of, one call at a time: their knowledge base's folder is built again.
     if (fresh && opts.leaves) {
-      const done = await addLeaves(cat, await wikiData(app), touched.tokens);
+      const done = addLeaves(cat, await wikiData(app), touched.tokens);
       if (done === true) {
         stats.patched++;
         kept.add(space);
@@ -252,8 +275,9 @@ export async function catalog(app: App, spaceId: string): Promise<Catalog> {
   if (young && (at - hit.checkedAt < CATALOG_CHECK_MS || await sameSources(app, hit))) return hit;
   const by = !hit ? "没有缓存" : young ? "和材料对不上" : "缓存过期";
   stats.buildsBy[by] = (stats.buildsBy[by] ?? 0) + 1;
-  const built = await buildCatalog(app, spaceId);
-  cache.set(spaceId, built);
+  const [built, m] = await watching(app, () => buildCatalog(app, spaceId));
+  const missed = m.all || m.spaces.has(spaceId) || [...m.sources].some((id) => built.rows.has(id)) || [...m.keys].some((k) => built.nodes.has(k));
+  if (!missed) cache.set(spaceId, built);
   return built;
 }
 
@@ -290,7 +314,8 @@ async function build(app: App, spaceId: string): Promise<Catalog> {
     .map((r) => ({ r, wiki: isWikiUri(r.uri) }))
     .sort((a, b) => (a.wiki !== b.wiki ? (a.wiki ? -1 : 1) : a.r.uri < b.r.uri ? -1 : a.r.uri > b.r.uri ? 1 : a.r.id < b.r.id ? -1 : a.r.id > b.r.id ? 1 : 0))
     .map((x) => x.r);
-  let w: WikiData | undefined;
+  // The nodes are read before the tree is put together (only when a page needs them).
+  const w = rows.some((r) => branchOf(r) === "wiki") ? await wikiData(app) : undefined;
   const cat: Catalog = { spaceId, nodes: new Map(), children: new Map(), nodeOf: new Map(), rows: new Map(rows.map((r) => [r.id, r])), builtAt: Date.now(), checkedAt: Date.now() };
   const add = (n: Omit<CatalogNode, "sort"> & { sort?: string }) => {
     const have = cat.nodes.get(n.key);
@@ -312,11 +337,11 @@ async function build(app: App, spaceId: string): Promise<Catalog> {
   // Feishu docs by link token (parent links), and the host of each knowledge base (to capture greyed nodes).
   const byToken = new Map<string, CatalogRow>();
   for (const r of rows) for (const t of tokensOf(r)) byToken.set(t, r);
-  const ctx: Ctx = { wiki: async () => (w ??= await wikiData(app)), chats, from: (t) => byToken.get(t) };
+  const ctx: Ctx = { wiki: () => w!, chats, from: (t) => byToken.get(t) };
   const origins = new Map<string, string>();
 
   for (const r of rows) {
-    const p = await placeRow(r, ctx);
+    const p = placeRow(r, ctx);
     if (p.origin && !origins.has(p.origin[0])) origins.set(p.origin[0], p.origin[1]);
     let parent = ROOT;
     for (const part of p.parts) {

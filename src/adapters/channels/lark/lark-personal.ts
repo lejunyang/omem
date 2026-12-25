@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scheduleIngest } from "../../../kernel/agent/jobs.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, dbBegun, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbStart } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { json, now } from "../../../core/util.ts";
 import { importFile, importUrl } from "../../../context/sources/import.ts";
@@ -344,7 +344,7 @@ async function captureMentions(app: App, endMs: number, touched: Map<string, Set
     // An @ of him is digested whatever the chat's own setting says, unless one of his rules only keeps it.
     if (r.id && heard.policy(m, d.value) !== "store" && (d.by !== "rule" || wantsIngest(d.value, true))) touched.set(r.spaceId, (touched.get(r.spaceId) ?? new Set()).add(r.id));
     // Found ahead of the read of the chat itself, which is what hands messages to the rules.
-    dbTurn(() => dispatchLarkMessages(app, { route: "search", userId, chatId, name, messages: [m], owner })); await dbBegun();
+    await dbStart(() => dispatchLarkMessages(app, { route: "search", userId, chatId, name, messages: [m], owner }));
   }
   await learnPeople(app, found);
   // Searched again from the same time while a plugin keeps some of them waiting; what came in is not doubled.

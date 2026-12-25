@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { request } from "node:http";
 import { resolve } from "node:path";
 import type { App } from "../../core/app.ts";
-import { all, one, run, dbBegun, dbTurn } from "../../core/db.ts";
+import { all, one, run, dbTurn, dbLater, dbStart } from "../../core/db.ts";
 import { scanPorts } from "../base/listening.ts";
 import { commandLine, killPid } from "../base/procs.ts";
 import { findSpace } from "../../core/spaces.ts";
@@ -262,7 +262,7 @@ export async function startPreview(app: App, b: { run: string; space: string; na
       await go();
     });
   } else await go();
-  if (!timer) timer = setInterval(() => void dbTurn(() => tick(app)), 2000).unref();
+  if (!timer) timer = setInterval(() => dbLater(() => tick(app)), 2000).unref();
   return view(p);
 }
 
@@ -390,7 +390,7 @@ async function tick(app: App) {
     // Nothing listens while dependencies install. Then every 2 s while it comes up, every 15 s after.
     if (p.status === "preparing") continue;
     const every = p.status === "starting" || !p.ports.length ? 2000 : 15_000;
-    if (!p.scanning && Date.now() - p.lastScan >= every) { void dbTurn(() => scan(app, p)); await dbBegun(); }
+    if (!p.scanning && Date.now() - p.lastScan >= every) { await dbStart(() => scan(app, p)); }
   }
 }
 

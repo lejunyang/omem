@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbTurn, dbLater } from "../../../core/db.ts";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../core/app.ts";
 import { trustedLocal } from "../../http/origin.ts";
@@ -23,7 +23,7 @@ export async function attachPeerStreams(server: FastifyInstance, app: App) {
         const lend = user ? await (await import("../mesh.ts")).lendAllowed(app, user, new URL(req.url ?? "/", "http://x").searchParams.get("agent") ?? "") : { ok: false as const, reason: undefined };
         if (!lend.ok) return void socket.end(lend.reason ? `HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain; charset=utf-8\r\nconnection: close\r\n\r\n${lend.reason}` : "HTTP/1.1 401 Unauthorized\r\n\r\n");
       }
-      return void dbTurn(() => serveAcp(app, req, socket, head, user ?? OWNER));
+      return dbLater(() => serveAcp(app, req, socket, head, user ?? OWNER));
     }
     const m = /^\/api\/peers\/([^/?]+)(\/.*)$/.exec(req.url ?? "");
     if (!m) return;

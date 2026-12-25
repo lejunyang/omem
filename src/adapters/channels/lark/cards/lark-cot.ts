@@ -5,7 +5,7 @@ import type { App } from "../../../../core/app.ts";
 import { setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 import type { EventBus } from "../../../../core/event-bus.ts";
 import { insertLarkSent } from "./sent-rows.ts";
-import { one, run, dbTurnAtFirstQuery, dbTurn } from "../../../../core/db.ts";
+import { one, run, dbTurnAtFirstQuery, dbTurn, dbLater } from "../../../../core/db.ts";
 
 /**
  * Native "thinking process" bubble for a turn in Feishu, via the `message_cot`
@@ -568,7 +568,7 @@ function schedule(app: App, runId: string, st: State, delay = 700) {
   st.dirty = true;
   if (st.pumping || st.queued || (st.deferred && !st.finish && !st.discard)) return;
   st.queued = true;
-  const t = setTimeout(() => { st.queued = false; void dbTurn(() => pump(app, runId, st)); }, delay);
+  const t = setTimeout(() => { st.queued = false; dbLater(() => pump(app, runId, st)); }, delay);
   t.unref();
   st.timers.push(t);
 }
@@ -589,6 +589,7 @@ export async function startCot(app: App, runId: string, at: { chatId: string; or
   }
   if (!sdkFor(bot) || states.has(runId)) return false;
   const left = (await openBubbles(app))[runId];
+  if (states.has(runId)) return false;
   if (left) {
     const st = adopt(app, runId, left, true);
     st.adopted = false;

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
-import { all, one, run, withinTx, dbLater, dbTurn } from "../../../core/db.ts";
+import { all, one, run, withinTx, dbLater } from "../../../core/db.ts";
 import { accountOf, egressRequested, egressSupport, type SandboxAccount, type SandboxNetwork } from "../sandbox/sandbox.ts";
 import { addRunEvent } from "../run/runs.ts";
 import { modelOnlyContext, onToolTokenRevoked, toolContextForToken } from "../../tools/tokens.ts";
@@ -155,7 +155,7 @@ export async function launchRun<T extends Pick<ChildProcess, "once">>(profile: A
     const live = active.get(app) ?? new Set<Live>();
     active.set(app, live); live.add(item);
     let unsubscribe: (() => void) | undefined;
-    const stop = () => void dbTurn(() => close?.());
+    const stop = () => dbLater(() => close?.());
     close = async () => {
       if (!live.delete(item)) return;
       unsubscribe?.();

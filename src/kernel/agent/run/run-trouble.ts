@@ -187,15 +187,15 @@ export async function reportTrouble(app: App, runId: string, trouble: Trouble) {
   let p = byKey.get(trouble.signature);
   if (!p) byKey.set(trouble.signature, (p = { runs: [], fresh: [], sentAt: 0 }));
   if (p.runs.some(r => r.runId === runId)) return;
-  await recordIncident(app, { area: trouble.area.includes("sandbox") ? "sandbox" : "command", code: trouble.area,
-    severity: trouble.area === "sandbox-minimal" || trouble.area === "sandbox-check" ? "warn" : "error",
-    message: trouble.line, fingerprint: trouble.signature, runId, detail: { command: trouble.command } });
-  const userId = (await one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId))?.user_id ?? null;
-  const seen = { runId, trouble, userId, at: Date.now() };
+  const seen: Occurrence = { runId, trouble, userId: null, at: Date.now() };
   p.runs.push(seen);
   p.fresh.push(seen);
   if (p.runs.length > 20) p.runs.shift();
   if (p.fresh.length > 20) p.fresh.shift();
+  await recordIncident(app, { area: trouble.area.includes("sandbox") ? "sandbox" : "command", code: trouble.area,
+    severity: trouble.area === "sandbox-minimal" || trouble.area === "sandbox-check" ? "warn" : "error",
+    message: trouble.line, fingerprint: trouble.signature, runId, detail: { command: trouble.command } });
+  seen.userId = (await one<{ user_id: string | null }>(app.db, "select user_id from runs where id = ?", runId))?.user_id ?? null;
   if (p.timer) return;
   arm(app, p, Math.max(FIRST_MS, p.sentAt + UPDATE_MS - Date.now()));
 }

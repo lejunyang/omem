@@ -18,15 +18,15 @@ it("keeps a run's events while another process writes, and stores them in order"
   await addRunEvent(app, id, "text", { text: "写到一半的" });
   await addRunEvent(app, id, "text", { text: "回答" });
   // The timer that stores streamed text runs into the lock: it must not throw.
-  vi.advanceTimersByTime(1500);
+  await vi.advanceTimersByTimeAsync(1500);
   await addRunEvent(app, id, "status", { text: "第二步" });
   // The sequence is asked for again while rows still wait.
   forgetRunSequence(id);
   await addRunEvent(app, id, "status", { text: "第三步" });
-  vi.advanceTimersByTime(3000);
+  await vi.advanceTimersByTimeAsync(3000);
   expect((await runEvents(app, id)).filter(e => e.type !== "text").map(e => (e.data as { text: string }).text)).toEqual(["第一步"]);
   other.exec("rollback");
-  vi.advanceTimersByTime(1000);
+  await vi.advanceTimersByTimeAsync(1000);
   const events = (await runEvents(app, id)).filter(e => ["status", "text"].includes(e.type));
   expect(events.map(e => (e.data as { text: string }).text)).toEqual(["第一步", "写到一半的回答", "第二步", "第三步"]);
   expect(new Set(events.map(e => e.seq)).size).toBe(4);
@@ -35,20 +35,20 @@ it("keeps a run's events while another process writes, and stores them in order"
   expect((await runEvents(app, id)).at(-1)).toMatchObject({ type: "text", data: { text: "收尾" } });
 });
 
-it("work on a timer is tried again while busy and never throws", () => {
+it("work on a timer is tried again while busy and never throws", async () => {
   vi.useFakeTimers();
   const said = vi.spyOn(console, "error").mockImplementation(() => {});
   let calls = 0;
   other.exec("begin immediate");
   const work = () => { calls++; app.db.exec("begin immediate"); app.db.exec("rollback"); };
   inBackground("示例", work);
-  vi.advanceTimersByTime(4000);
+  await vi.advanceTimersByTimeAsync(4000);
   expect(calls).toBe(3);
   expect(said).not.toHaveBeenCalled();
   other.exec("rollback");
-  vi.advanceTimersByTime(2000);
+  await vi.advanceTimersByTimeAsync(2000);
   expect(calls).toBe(4);
-  vi.advanceTimersByTime(20_000);
+  await vi.advanceTimersByTimeAsync(20_000);
   expect(calls).toBe(4);
   inBackground("示例", () => { throw new Error("别的错"); });
   expect(said).toHaveBeenCalledTimes(1);

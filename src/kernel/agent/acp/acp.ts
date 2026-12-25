@@ -1,5 +1,5 @@
 import { seqEach } from "../../../core/seq.ts";
-import { dbTurn } from "../../../core/db.ts";
+import { dbTurn, dbLater } from "../../../core/db.ts";
 import { modelLaunchInfo,materializeModelLaunch } from "../credentials/member-model-launch.ts";
 import { rolloutReader } from "./rollout-usage.ts";
 import { pluginBackendStatus } from "../backends/catalog.ts";
@@ -656,7 +656,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       alive: () => !dead,
       runningCommand: () => busy && [...tools.values()].some((t) => t.kind === "execute" && (t.startedAt ?? 0) >= turnStartedAt && t.status !== "completed" && t.status !== "failed"),
       retargetHost: (runId, slot) => {
-        if (hosted && child instanceof hosted.HostedChild) void dbTurn(() => hosted.retargetHost(opts.app!, child, { runId, slot }));
+        if (hosted && child instanceof hosted.HostedChild) dbLater(() => hosted.retargetHost(opts.app!, child, { runId, slot }));
       },
       close,
       stopped,

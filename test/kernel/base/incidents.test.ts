@@ -14,11 +14,11 @@ const failure = { area: "tool" as const, code: "failed", severity: "error" as co
 it("merges cleaned fingerprints within ten minutes and separates areas, codes and windows", async () => {
   vi.useFakeTimers();
   const first = (await recordIncident(app, failure))!;
-  vi.advanceTimersByTime(9 * 60_000);
+  await vi.advanceTimersByTimeAsync(9 * 60_000);
   expect(await recordIncident(app, { ...failure, message: "failed request 987654321" })).toMatchObject({ id: first.id, count: 2, firstAt: first.firstAt });
   await recordIncident(app, { ...failure, area: "host" });
   await recordIncident(app, { ...failure, code: "other" });
-  vi.advanceTimersByTime(11 * 60_000);
+  await vi.advanceTimersByTimeAsync(11 * 60_000);
   expect((await recordIncident(app, failure))?.id).not.toBe(first.id);
   expect(await listIncidents(app, incidentQuery.parse({ area: "tool", limit: 2 }), "owner")).toHaveLength(2);
   expect(await listIncidents(app, incidentQuery.parse({ since: new Date().toISOString() }), "owner")).toHaveLength(1);

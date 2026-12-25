@@ -16,9 +16,10 @@ const tables = { ts_rank: postgresTextTables, bm25: bm25Tables, pg_textsearch: p
 const switches = new WeakMap<App, PostgresTextSwitch>();
 /** The service's coordinator on its own database (textIndex(app) and the start-up selection share it). */
 export async function postgresTextSwitch(app: App): Promise<PostgresTextSwitch> {
-  let index = switches.get(app);
-  if (!index) switches.set(app, index = await PostgresTextSwitch.open(app, app.db));
-  return index;
+  if (switches.has(app)) return switches.get(app)!;
+  const opened = await PostgresTextSwitch.open(app, app.db);
+  if (!switches.has(app)) switches.set(app, opened);
+  return switches.get(app)!;
 }
 /** PostgreSQL coordinator of the three rankings; textIndex(app) uses it when the database is PostgreSQL. */
 export class PostgresTextSwitch implements TextIndexBackend {

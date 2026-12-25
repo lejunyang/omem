@@ -72,9 +72,9 @@ it("同一天只从本账号本模型的排队记录估计，队列下降快就�
   for (let i = 0; i < 2; i++) {
     const w = watch();
     await w.queue.enter();
-    vi.advanceTimersByTime(2000);
+    await vi.advanceTimersByTimeAsync(2000);
     await w.queue.enter(40);
-    vi.advanceTimersByTime(20_000);
+    await vi.advanceTimersByTimeAsync(20_000);
     w.queue.exit();
     w.stop();
   }
@@ -83,17 +83,17 @@ it("同一天只从本账号本模型的排队记录估计，队列下降快就�
   expect(await queueReport(app, { ...mine, model: "other" })).toEqual([]);
   const fast = watch();
   await fast.queue.enter(400);
-  vi.advanceTimersByTime(16_000);
+  await vi.advanceTimersByTimeAsync(16_000);
   await fast.queue.enter(80);
   expect(messages.at(-1)).toContain("预计还需 4 秒");
   expect(fail).not.toHaveBeenCalled();
   fast.stop();
   const slow = watch();
   await slow.queue.enter(400);
-  vi.advanceTimersByTime(14_000);
+  await vi.advanceTimersByTimeAsync(14_000);
   await slow.queue.enter(396);
   expect(fail).not.toHaveBeenCalled();
-  vi.advanceTimersByTime(2000);
+  await vi.advanceTimersByTimeAsync(2000);
   await slow.queue.enter(396);
   expect(fail).toHaveBeenCalledOnce();
   expect(messages.at(-2)).toContain("超过剩余等待时间");

@@ -8,7 +8,7 @@ import { defaultBaseRef, git, isGitRepo } from "../../../core/git.ts";
 import { checkoutBranch } from "../../../kernel/base/repositories.ts";
 import { scheduleSpaceSync } from "../../../kernel/agent/jobs.ts";
 import type { App } from "../../../core/app.ts";
-import { all, dbBegun, dbTurn } from "../../../core/db.ts";
+import { all, dbStart } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { requirePerm } from "../../../kernel/identity/permissions.ts";
@@ -90,7 +90,7 @@ export function registerRepositoryActions(server: FastifyInstance, app: App) {
     const s = await repoFor(app, req, who(req));
     const o = q(z.object({ branch: z.string().min(1) }), req.query);
     const index = (await branchIndexes(app, s.id)).find((x) => x.settings.branch === o.branch);
-    void dbTurn(() => dropWorktreeSpace(app, index?.id ?? "")); await dbBegun();
+    await dbStart(() => dropWorktreeSpace(app, index?.id ?? ""));
     return { ok: true };
   });
   server.post("/api/review-branch", async (req) => {

@@ -4,7 +4,7 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { audit } from "../../kernel/identity/permissions.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, dbBegun, dbTurn } from "../../core/db.ts";
+import { all, one, run, dbTurn, dbStart, dbLater } from "../../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../core/users.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { accountHome } from "../../kernel/agent/accounts/accounts.ts";
@@ -129,7 +129,7 @@ export async function lendsFor(ctx: Pick<ToolContext, "app" | "token" | "runId">
   if (!ctx.token || !ctx.runId) return [];
   const found = [...lends.values()].filter(l => !l.ended && l.token === ctx.token && l.runId === ctx.runId);
   // Someone disabled meanwhile: neither lends nor borrows any more.
-  for (const l of found) if (!await person(ctx.app, l.lender) || !await person(ctx.app, l.borrower)) { void dbTurn(() => endLend(ctx.app, l, "有一方的账号已停用")); await dbBegun(); }
+  for (const l of found) if (!await person(ctx.app, l.lender) || !await person(ctx.app, l.borrower)) { await dbStart(() => endLend(ctx.app, l, "有一方的账号已停用")); }
   return found.filter(l => !l.ended);
 }
 
@@ -216,7 +216,7 @@ async function activate(app: App, req: Pending, mode: LendMode, askId: string) {
     profile: req.profile, dir: req.dir, alias: aliasFor(req.profile), mode, runWide: false, startedAt: Date.now(),
     others: new Set(), allowed: 0, denied: 0, ended: false, reopened: !!desktopViewer(req.token), cleanup: [] };
   lends.set(lend.id, lend);
-  lend.cleanup.push(onToolTokenRevoked(req.token, () => void dbTurn(() => endLend(app, lend, "运行结束"))));
+  lend.cleanup.push(onToolTokenRevoked(req.token, () => dbLater(() => endLend(app, lend, "运行结束"))));
   watchRuns(app);
   // Mounts are made when the executor starts: one already running starts again on the next aad call.
   if (lend.reopened) closeDesktopExecutor(req.token);
@@ -238,7 +238,7 @@ function watchRuns(app: App) {
   listening.add(app);
   app.events.on("event", (e: { type?: string; runId?: string; status?: string }) => {
     if (e.type !== "run" || !e.runId || !["done", "failed", "cancelled"].includes(e.status ?? "")) return;
-    for (const l of [...lends.values()]) if (l.runId === e.runId && !l.ended) void dbTurn(() => endLend(app, l, "运行结束"));
+    for (const l of [...lends.values()]) if (l.runId === e.runId && !l.ended) dbLater(() => endLend(app, l, "运行结束"));
   });
 }
 

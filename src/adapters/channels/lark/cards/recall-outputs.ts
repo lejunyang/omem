@@ -1,6 +1,6 @@
 import { recalledRun } from "./recall-mark.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, setKv, dbBegun, dbTurn } from "../../../../core/db.ts";
+import { all, one, run, setKv, dbTurn, dbStart } from "../../../../core/db.ts";
 import { larkClientFor, setLarkRecallGuard } from "../messages/lark-send.ts";
 import { activeCotMessage, recallCot } from "./lark-cot.ts";
 
@@ -39,7 +39,7 @@ function retryLater(app: App, scope: Scope, messageId: string, ephemeral: boolea
   setTimeout(() => dbTurn(async () => {
     try {
       if (!app.db || (await receipts(app, scope))[messageId] === "done") return;
-      void dbTurn(() => deletePosted(app, scope, messageId, ephemeral, attempt + 1)); await dbBegun();
+      await dbStart(() => deletePosted(app, scope, messageId, ephemeral, attempt + 1));
     } catch { /* The app closed meanwhile; the receipt stays pending. */ }
   }), wait).unref?.();
 }
@@ -51,11 +51,11 @@ async function deletePosted(app: App, scope: Scope, messageId: string, ephemeral
   const key = JSON.stringify([scope.bot, messageId]);
   const existing = pending.get(key);
   if (existing) return existing;
-  await recordReceipt(app, scope, messageId, ephemeral ? "ephemeral" : "pending");
-  await run(app.db, "update card_interactions set status = 'expired' where run_id = ? and bot = ? and chat_id = ? and message_id = ? and status = 'open'",
-    scope.runId, scope.bot, scope.chatId, messageId);
   const gone = ephemeral ? 18051 : 230011;
   const request = dbTurn(async () => {
+    await recordReceipt(app, scope, messageId, ephemeral ? "ephemeral" : "pending");
+    await run(app.db, "update card_interactions set status = 'expired' where run_id = ? and bot = ? and chat_id = ? and message_id = ? and status = 'open'",
+      scope.runId, scope.bot, scope.chatId, messageId);
     try {
       const client = larkClientFor(scope.bot);
       const r = ephemeral
@@ -82,7 +82,7 @@ export async function recallSentOutput(app: App, sent: Sent) {
   if (!runId || !chatId) return false;
   const recalled = await marker(app, runId, sent.bot);
   if (recalled?.chatId !== chatId || recalled.messageId === sent.messageId) return false;
-  void dbTurn(() => deletePosted(app, { runId, bot: sent.bot, chatId }, sent.messageId, sent.ephemeral || sent.purpose === "ephemeral")); await dbBegun();
+  await dbStart(() => deletePosted(app, { runId, bot: sent.bot, chatId }, sent.messageId, sent.ephemeral || sent.purpose === "ephemeral"));
   return true;
 }
 

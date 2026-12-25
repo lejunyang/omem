@@ -4,7 +4,7 @@ import { join, sep } from "node:path";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
-import { all, run, dbBegun, dbTurn } from "../../../core/db.ts";
+import { all, run, dbBegun, dbTurn, dbStart, dbLater } from "../../../core/db.ts";
 import { findUser, listUsers, nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { audit } from "../../identity/permissions.ts";
@@ -60,7 +60,7 @@ async function checkNative(app: App, userId: string, entry: AccountEntry): Promi
   next.method = "native";
   next.checkedAt = now();
   await save(app, userId, backend, next);
-  if (next.verifyUrl && !before.verifyUrl) { void dbTurn(() => tellVerify(app, userId, entry, next)); await dbBegun(); }
+  if (next.verifyUrl && !before.verifyUrl) { await dbStart(() => tellVerify(app, userId, entry, next)); }
   if (next.state === "logged-in" && before.state !== "logged-in") await afterLogin(app, userId, backend);
   return next;
 }
@@ -168,6 +168,8 @@ async function beginLogin(app: App, userId: string, backend: string, method: str
   }
   child.once("close", cleanTmp);
   const pending: Pending = { stop: () => stop(child), startedAt: now(), method: "native", child };
+  // Started twice at once: the later one goes on.
+  logins.get(key)?.stop();
   logins.set(key, pending);
   const current = () => logins.get(key) === pending;
   const urlRe = new RegExp(spec.url);
@@ -204,7 +206,7 @@ async function beginLogin(app: App, userId: string, backend: string, method: str
         void dbTurn(() => checkNative(app, userId, entry)).catch(() => {}); await dbBegun();
       }));
       const { url, code } = found;
-      if (notifyPrivate && url) void dbTurn(() => tell(app, userId, entry, entry.name + " 自己的登录", { url, code }, Math.round((spec.timeoutMs ?? 600_000) / 60_000)));
+      if (notifyPrivate && url) dbLater(() => tell(app, userId, entry, entry.name + " 自己的登录", { url, code }, Math.round((spec.timeoutMs ?? 600_000) / 60_000)));
       resolve(found);
     };
     const firstTimer = setTimeout(() => dbTurn(() => finish(new HttpError(504, "登录命令 60 秒内没有给出链接或二维码"))), 60_000);
@@ -305,6 +307,7 @@ async function startPluginLogin(app: App, userId: string, entry: AccountEntry, k
   const overall = setTimeout(() => ctrl.abort(new Error("登录超时（11 分钟）")), PLUGIN_LOGIN_MS);
   overall.unref?.();
   const pending: Pending = { stop: () => ctrl.abort(new Error("登录已取消")), url: "", startedAt: now(), method: key };
+  logins.get(lk)?.stop();
   logins.set(lk, pending);
   return new Promise((resolve, reject) => {
     let answered = false;
@@ -326,7 +329,7 @@ async function startPluginLogin(app: App, userId: string, entry: AccountEntry, k
       if (pending.url === url && pending.code === code) return;
       pending.url = url;
       pending.code = code;
-      if (notifyPrivate) void dbTurn(() => tell(app, userId, entry, m.label, { url, ...(code ? { code } : {}) }, 11));
+      if (notifyPrivate) dbLater(() => tell(app, userId, entry, m.label, { url, ...(code ? { code } : {}) }, 11));
       answer(() => resolve({ url, ...(code ? { code } : {}) }));
     };
     Promise.resolve()

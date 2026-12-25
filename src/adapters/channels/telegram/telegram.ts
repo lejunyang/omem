@@ -1,7 +1,7 @@
 // Telegram bot channel (docs/v2/restructure/channels.md §2.10): one instance `telegram` on the channel
 // contract. The configured owner (telegram.ownerChatId) and members bound to `telegram` in identities talk
 // to the assistant; a Telegram user's id is also their private chat id, which is where notifications go.
-import { dbBegun, dbTurn } from "../../../core/db.ts";
+import { dbStart } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { identitiesOf } from "../../../core/users.ts";
 import type { Notification } from "../../../kernel/asks/notify.ts";
@@ -124,6 +124,6 @@ export async function startTelegram(app: App) {
   let undo = () => {};
   const { inst, onCallback } = telegramInstance(app, api, () => { stopped = true; undo(); });
   undo = registerChannel(app, inst);
-  void dbTurn(() => pollTelegram(app, inst, api, onCallback, () => stopped)); await dbBegun();
+  await dbStart(() => pollTelegram(app, inst, api, onCallback, () => stopped));
   console.log("[omem] Telegram 机器人已启动");
 }

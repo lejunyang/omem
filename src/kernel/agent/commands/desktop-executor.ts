@@ -212,9 +212,10 @@ export async function runDesktop(ctx: ToolContext, token: string, mounts: Mounts
     output.end(line(2, "[omem] " + refused + "\n") + JSON.stringify([0, 126]) + "\n");
     return;
   }
+  const lent = sessions.has(token) ? [] : await lending.lentMounts(ctx.app, token);
   let session = sessions.get(token);
   if (!session) {
-    session = openDesktop(ctx, token, mounts, start, (await lending.lentMounts(ctx.app, token)).map(({ source, path }) => ({ source, path })));
+    session = openDesktop(ctx, token, mounts, start, lent.map(({ source, path }) => ({ source, path })));
     sessions.set(token, session);
   }
   const socketPath = await session.ready;

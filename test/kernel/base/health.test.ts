@@ -61,7 +61,7 @@ it("keeps hourly points for three months and daily ones for good", async () => {
   const stop = await startHealth(app, { now: () => t });
   try {
     t = T0 + 60_000;
-    vi.advanceTimersByTime(60_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     const left = await all<{ at: string; value: number }>(app.db, "select at, value from metric_points where metric_id = 'omem.health.memory' and value in (80, 100) order by at");
     expect(left.filter((p) => p.at.length > 10).map((p) => p.value)).toEqual([80]);
     expect(left.filter((p) => p.at.length === 10).map((p) => p.value)).toEqual([100, 80]);

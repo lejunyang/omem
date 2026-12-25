@@ -3,7 +3,7 @@ import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { all, dbBegun, dbTurn } from "../../../core/db.ts";
+import { all, dbStart } from "../../../core/db.ts";
 import { git, gitAsync, resolveRef } from "../../../core/git.ts";
 import { cancelHostAsks, ROUND_ASKS } from "../../../kernel/asks/asks.ts";
 import { lapseWorkAsks } from "../../../kernel/asks/ask-expiry.ts";
@@ -153,7 +153,7 @@ async function* worktreeRemoval(app: App, runId: string, opts: { applied?: boole
     }
     if (wt.branch) yield { root, args: ["branch", "-D", wt.branch] };
   }
-  for (const s of await worktreeSpacesOf(app, runId)) { void dbTurn(() => dropWorktreeSpace(app, s.id)); await dbBegun(); }
+  for (const s of await worktreeSpacesOf(app, runId)) { await dbStart(() => dropWorktreeSpace(app, s.id)); }
 }
 
 async function removeWorktrees(app: App, runId: string, opts: { applied?: boolean } = {}) {

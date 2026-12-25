@@ -11,8 +11,8 @@ export async function mentionCutoff(app: App): Promise<number> {
   const seen = cutoffs.get(app);
   if (seen !== undefined) return seen;
   const at = Number((await one<{ value: string }>(app.db, "select value from kv where key = ?", ACCEPT_AFTER))?.value ?? 0);
-  cutoffs.set(app, at);
-  return at;
+  if (!cutoffs.has(app)) cutoffs.set(app, at);
+  return cutoffs.get(app)!;
 }
 
 /** A restart after switching back on must not pick up messages from the disabled interval. */

@@ -108,9 +108,9 @@ it("while the run goes on, the owner is told only after it had time to get past 
     await run(app.db, "update runs set status = 'running' where id = ?", runId);
     const sent = async () => (await all(app.db, "select 1 from notifications where title like '%沙箱%'")).length;
     await addRunEvent(app, runId, "tool", failed("npm error code EROFS", "npm ci"));
-    vi.advanceTimersByTime(5 * 60_000);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(await sent()).toBe(0);
-    vi.advanceTimersByTime(6 * 60_000);
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
     expect(await sent()).toBe(1);
   } finally { vi.useRealTimers(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });

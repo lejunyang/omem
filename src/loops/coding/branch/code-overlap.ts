@@ -456,6 +456,8 @@ export async function startLook(app: App, rootId: string): Promise<{ done: Promi
   if (running) return { done: running };
   const look = (await workState(app, rootId)).look;
   if (!look) return null;
+  const begun = looking.get(rootId);
+  if (begun) return { done: begun };
   const p = dbTurn(() => runLook(app, rootId, look)).catch((e) => console.warn(`[omem] 复看没有完成：${(e as Error).message}`)).finally(() => looking.delete(rootId));
   looking.set(rootId, p);
   return { done: p };
