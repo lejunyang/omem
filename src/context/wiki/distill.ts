@@ -3,7 +3,7 @@ import { missScoutBudget } from "./miss-scout.ts";
 import { queueMissLeads, missReadAccess, skipUnreadableMissLeads } from "./miss-leads.ts";
 import type { App } from "../../core/app.ts";
 import type { RoleName } from "../../core/config.ts";
-import { all, one, run, tx } from "../../core/db.ts";
+import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { hostAccount, requireSpaceJob, spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { runReadScope, runSpaceLimit, runSubjects } from "../../kernel/identity/run-subjects.ts";
 import { personalSpaceId } from "../../core/users.ts";
@@ -76,9 +76,11 @@ export function backlogParts(app: App): Partial<Record<BacklogPart, string>> {
 export const backlogStarted = (app: App, part: BacklogPart) => moduleEnabled("wiki") && !!backlogParts(app)[part];
 export function startBacklog(app: App, parts: BacklogPart[]) {
   const at = now();
-  const next = { ...Object.fromEntries(parts.map((p) => [p, at])), ...backlogParts(app) };
-  run(app.db, "insert or replace into kv(key, value) values(?, ?)", BACKLOG_KEY, JSON.stringify(next));
-  return next;
+  return withinTx(app.db, () => {
+    const next = { ...Object.fromEntries(parts.map((p) => [p, at])), ...backlogParts(app) };
+    run(app.db, "insert or replace into kv(key, value) values(?, ?)", BACKLOG_KEY, JSON.stringify(next));
+    return next;
+  });
 }
 /** What each part of the backlog comes to, for the owner to see before starting it. */
 export async function backlogEstimate(app: App) {
@@ -233,15 +235,17 @@ export const LEAD_OUTCOMES: Record<string, string> = { nominated: "已提名", c
 /** The lead check's word on leads it does not nominate (`settle_leads`). */
 export function settleLeads(app: App, runId: string, items: LeadSettlement[]) {
   const out: string[] = [];
-  for (const s of items) {
-    const note = s.note.trim();
-    if (note.length < 4) { out.push(`${s.id}：note 写一句为什么（已有哪份写了、为什么不是口径或没什么要留、卡在哪）`); continue; }
-    const done = run(app.db, "update distill_leads set outcome = ?, note = ?, settled_at = ? where id = ? and run_id = ? and outcome is null", s.outcome, truncate(note, 300), now(), s.id, runId);
-    out.push(`${s.id}：${Number(done.changes) ? LEAD_OUTCOMES[s.outcome] : "不在这次核查里，或已经有结论"}`);
-  }
-  const left = all<{ id: string }>(app.db, "select id from distill_leads where run_id = ? and outcome is null", runId).map((r) => r.id);
-  out.push(left.length ? `还没有结论的线索：${left.join("、")}` : "这次的线索都有结论了");
-  return out.join("\n");
+  return withinTx(app.db, () => {
+    for (const s of items) {
+      const note = s.note.trim();
+      if (note.length < 4) { out.push(`${s.id}：note 写一句为什么（已有哪份写了、为什么不是口径或没什么要留、卡在哪）`); continue; }
+      const done = run(app.db, "update distill_leads set outcome = ?, note = ?, settled_at = ? where id = ? and run_id = ? and outcome is null", s.outcome, truncate(note, 300), now(), s.id, runId);
+      out.push(`${s.id}：${Number(done.changes) ? LEAD_OUTCOMES[s.outcome] : "不在这次核查里，或已经有结论"}`);
+    }
+    const left = all<{ id: string }>(app.db, "select id from distill_leads where run_id = ? and outcome is null", runId).map((r) => r.id);
+    out.push(left.length ? `还没有结论的线索：${left.join("、")}` : "这次的线索都有结论了");
+    return out.join("\n");
+  });
 }
 
 /** Run kinds `distill-scout`, `file-scout` and `miss-scout`, registered by the wiki module (module/data.ts). */

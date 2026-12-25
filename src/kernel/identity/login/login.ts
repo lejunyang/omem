@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx } from "../../../core/db.ts";
 import { notify, notifyHost } from "../../asks/notify.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { HttpError, json, newId, now, sha256 } from "../../../core/util.ts";
@@ -298,22 +298,24 @@ const toInvite = (r: InviteRow): Invite => ({ id: r.id, role: r.role, spaces: js
 
 /** An invite link: whoever logs in with it gets an account at once (no approval), with this global role and these spaces. */
 export function createInvite(app: App, by: string, input: { role?: string; spaces?: InviteSpace[]; allowAny?: boolean; note?: string; days?: number }) {
-  for (const s of input.spaces ?? []) {
-    requireMembershipSpace(app, s.space);
-    if (findRole(app, s.role)?.scope !== "space") throw new HttpError(400, `不是空间角色：${s.role}`);
-  }
-  const role = input.role ?? "member";
-  const r = findRole(app, role);
-  if (!r || r.scope !== "global" || r.id === "owner") throw new HttpError(400, `不是可以分配的全局角色：${role}`);
-  const token = b64(24);
-  const id = newId("inv");
-  const days = Math.min(Math.max(input.days ?? 7, 1), 90);
-  run(
-    app.db,
-    "insert into invites(id,token_hash,role,spaces,allow_any,note,created_by,created_at,expires_at) values(?,?,?,?,?,?,?,?,?)",
-    id, sha256(token), role, JSON.stringify(input.spaces ?? []), input.allowAny ? 1 : 0, (input.note ?? "").slice(0, 200), by, now(), new Date(Date.now() + days * 86400_000).toISOString(),
-  );
-  return { id, token };
+  return withinTx(app.db, () => {
+    for (const s of input.spaces ?? []) {
+      requireMembershipSpace(app, s.space);
+      if (findRole(app, s.role)?.scope !== "space") throw new HttpError(400, `不是空间角色：${s.role}`);
+    }
+    const role = input.role ?? "member";
+    const r = findRole(app, role);
+    if (!r || r.scope !== "global" || r.id === "owner") throw new HttpError(400, `不是可以分配的全局角色：${role}`);
+    const token = b64(24);
+    const id = newId("inv");
+    const days = Math.min(Math.max(input.days ?? 7, 1), 90);
+    run(
+      app.db,
+      "insert into invites(id,token_hash,role,spaces,allow_any,note,created_by,created_at,expires_at) values(?,?,?,?,?,?,?,?,?)",
+      id, sha256(token), role, JSON.stringify(input.spaces ?? []), input.allowAny ? 1 : 0, (input.note ?? "").slice(0, 200), by, now(), new Date(Date.now() + days * 86400_000).toISOString(),
+    );
+    return { id, token };
+  });
 }
 export const listInvites = (app: App) => all<InviteRow>(app.db, "select * from invites order by created_at desc limit 200").map(toInvite);
 export function revokeInvite(app: App, id: string) {
@@ -344,9 +346,11 @@ function useInvite(app: App, invite: Invite, user: User) {
  */
 export function createLoginLink(app: App, userId: string, channel: string) {
   const code = b64(24);
-  run(app.db, "delete from login_links where expires_at < ?", now());
-  run(app.db, "insert into login_links(code_hash,user_id,channel,created_at,expires_at) values(?,?,?,?,?)", sha256(code), userId, channel, now(), new Date(Date.now() + LINK_MS).toISOString());
-  return code;
+  return withinTx(app.db, () => {
+    run(app.db, "delete from login_links where expires_at < ?", now());
+    run(app.db, "insert into login_links(code_hash,user_id,channel,created_at,expires_at) values(?,?,?,?,?)", sha256(code), userId, channel, now(), new Date(Date.now() + LINK_MS).toISOString());
+    return code;
+  });
 }
 export function peekLoginLink(app: App, code: string) {
   const r = one<{ user_id: string; expires_at: string; used_at: string | null }>(app.db, "select user_id, expires_at, used_at from login_links where code_hash = ?", sha256(code));

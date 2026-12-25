@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { activeUser, findUser, OWNER, personalSpaceId, userName } from "../../core/users.ts";
 import { withConsultation } from "../identity/consultation.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
@@ -29,12 +29,14 @@ export function grantsFor(app: App, userId: string): Grant[] {
 }
 /** Replace a service account's grants. */
 export function setGrants(app: App, userId: string, grants: { kind: string; name: string; daily?: number | null }[]) {
-  const u = findUser(app, userId);
-  if (!u || u.kind !== "service") throw new HttpError(400, "只能给别的 omem 的服务账号授权");
-  for (const g of grants) if (!GRANT_KINDS.includes(g.kind) || !g.name.trim()) throw new HttpError(400, `授权写法不对：${g.kind}:${g.name}`);
-  run(app.db, "delete from peer_grants where user_id = ?", userId);
-  for (const g of grants) run(app.db, "insert or replace into peer_grants(user_id, kind, name, daily, created_at) values(?,?,?,?,?)", userId, g.kind, g.name.trim(), g.daily ?? null, now());
-  return grantsFor(app, userId);
+  return withinTx(app.db, () => {
+    const u = findUser(app, userId);
+    if (!u || u.kind !== "service") throw new HttpError(400, "只能给别的 omem 的服务账号授权");
+    for (const g of grants) if (!GRANT_KINDS.includes(g.kind) || !g.name.trim()) throw new HttpError(400, `授权写法不对：${g.kind}:${g.name}`);
+    run(app.db, "delete from peer_grants where user_id = ?", userId);
+    for (const g of grants) run(app.db, "insert or replace into peer_grants(user_id, kind, name, daily, created_at) values(?,?,?,?,?)", userId, g.kind, g.name.trim(), g.daily ?? null, now());
+    return grantsFor(app, userId);
+  });
 }
 const isOwn = (caller: string) => caller === OWNER;
 
@@ -264,12 +266,14 @@ export function lentToday(app: App, userId: string, backend: string) {
  * The model runs here; the tools stay on the caller's side (its knowledge, its permissions).
  */
 export function lendAllowed(app: App, userId: string, backend: string): { ok: boolean; reason?: string } {
-  const g = grantsFor(app, userId).find((x) => x.kind === "ai" && x.name === backend);
-  if (!g) return { ok: false, reason: `没有借出后端 ${backend}` };
-  const used = lentToday(app, userId, backend);
-  if (g.daily && used >= g.daily) return { ok: false, reason: `今天借用 ${backend} 的次数用完了（每天 ${g.daily} 次）` };
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", lendKey(app, userId, backend), String(used + 1));
-  return { ok: true };
+  return withinTx(app.db, () => {
+    const g = grantsFor(app, userId).find((x) => x.kind === "ai" && x.name === backend);
+    if (!g) return { ok: false, reason: `没有借出后端 ${backend}` };
+    const used = lentToday(app, userId, backend);
+    if (g.daily && used >= g.daily) return { ok: false, reason: `今天借用 ${backend} 的次数用完了（每天 ${g.daily} 次）` };
+    run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", lendKey(app, userId, backend), String(used + 1));
+    return { ok: true };
+  });
 }
 
 /** A space kept on this machine only (settings.local): not shared, not synced, never handed to an AI borrowed from someone else's server. */

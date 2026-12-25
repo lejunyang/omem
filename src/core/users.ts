@@ -1,3 +1,4 @@
+import { withinTx } from "./db.ts";
 import { randomBytes } from "node:crypto";
 import type { App } from "./app.ts";
 import { all, one, run } from "./db.ts";
@@ -266,18 +267,20 @@ export type IdentityKind = "login" | "alias";
 export type Identity = { channel: string; external_id: string; user_id: string; kind: IdentityKind; tenant: string; app_id: string | null; display: string; created_at: string; verified_at: string | null };
 
 export function linkIdentity(app: App, userId: string, channel: string, externalId: string, opts: { kind?: IdentityKind; tenant?: string; appId?: string | null; display?: string; verified?: boolean } = {}) {
-  getUser(app, userId);
-  const kind = opts.kind ?? (channel.startsWith("lark") && externalId.startsWith("ou_") ? "alias" : "login");
-  run(
-    app.db,
-    `insert into identities(channel,external_id,user_id,created_at,kind,tenant,app_id,display,verified_at) values(?,?,?,?,?,?,?,?,?)
+  withinTx(app.db, () => {
+    getUser(app, userId);
+    const kind = opts.kind ?? (channel.startsWith("lark") && externalId.startsWith("ou_") ? "alias" : "login");
+    run(
+      app.db,
+      `insert into identities(channel,external_id,user_id,created_at,kind,tenant,app_id,display,verified_at) values(?,?,?,?,?,?,?,?,?)
      on conflict(channel,external_id) do update set user_id = excluded.user_id, kind = excluded.kind,
        tenant = case when excluded.tenant != '' then excluded.tenant else identities.tenant end,
        app_id = coalesce(excluded.app_id, identities.app_id),
        display = case when excluded.display != '' then excluded.display else identities.display end,
        verified_at = coalesce(excluded.verified_at, identities.verified_at)`,
-    channel, externalId, userId, now(), kind, opts.tenant ?? "", opts.appId ?? null, opts.display ?? "", opts.verified ? now() : null,
-  );
+      channel, externalId, userId, now(), kind, opts.tenant ?? "", opts.appId ?? null, opts.display ?? "", opts.verified ? now() : null,
+    );
+  });
 }
 export function identitiesOf(app: App, userId: string) {
   return all<Identity>(app.db, "select * from identities where user_id = ? order by kind, created_at", userId);
@@ -315,10 +318,12 @@ export function updateUser(app: App, id: string, patch: { name?: string; status?
 // ---- API tokens --------------------------------------------------------------
 
 export function createApiToken(app: App, userId: string, label = "", client = "") {
-  getUser(app, userId);
-  const token = "om_" + randomBytes(24).toString("base64url");
-  run(app.db, "insert into api_tokens(token_hash,user_id,label,created_at,client) values(?,?,?,?,?)", sha256(token), userId, label, now(), client);
-  return token;
+  return withinTx(app.db, () => {
+    getUser(app, userId);
+    const token = "om_" + randomBytes(24).toString("base64url");
+    run(app.db, "insert into api_tokens(token_hash,user_id,label,created_at,client) values(?,?,?,?,?)", sha256(token), userId, label, now(), client);
+    return token;
+  });
 }
 
 /**
@@ -348,9 +353,11 @@ export function listApiTokens(app: App, userId?: string) {
 
 /** Revoke a user's tokens by label (a pairing is `peer:<label>`); returns how many. */
 export function revokeApiTokens(app: App, userId: string, label: string) {
-  const n = all(app.db, "select 1 from api_tokens where user_id = ? and label = ?", userId, label).length;
-  run(app.db, "delete from api_tokens where user_id = ? and label = ?", userId, label);
-  return n;
+  return withinTx(app.db, () => {
+    const n = all(app.db, "select 1 from api_tokens where user_id = ? and label = ?", userId, label).length;
+    run(app.db, "delete from api_tokens where user_id = ? and label = ?", userId, label);
+    return n;
+  });
 }
 
 /**
@@ -367,19 +374,26 @@ export function pairedTokens(app: App) {
 
 export function revokePairedToken(app: App, id: string) {
   if (!/^[0-9a-f]{16}$/.test(id)) return false;
-  const r = one<{ token_hash: string }>(app.db, "select token_hash from api_tokens where user_id = ? and label like 'peer:%' and substr(token_hash, 1, 16) = ?", OWNER, id);
-  if (r) run(app.db, "delete from api_tokens where token_hash = ?", r.token_hash);
-  return !!r;
+  return withinTx(app.db, () => {
+    const r = one<{ token_hash: string }>(app.db, "select token_hash from api_tokens where user_id = ? and label like 'peer:%' and substr(token_hash, 1, 16) = ?", OWNER, id);
+    if (r) run(app.db, "delete from api_tokens where token_hash = ?", r.token_hash);
+    return !!r;
+  });
 }
 
 /** Revoke the token itself (a paired device unpairing, `/api/peer/unpair`); true when it existed. */
 export function revokeTokenValue(app: App, token: string) {
-  const n = all(app.db, "select 1 from api_tokens where token_hash = ?", sha256(token)).length;
-  run(app.db, "delete from api_tokens where token_hash = ?", sha256(token));
-  return n > 0;
+  return withinTx(app.db, () => {
+    const n = all(app.db, "select 1 from api_tokens where token_hash = ?", sha256(token)).length;
+    run(app.db, "delete from api_tokens where token_hash = ?", sha256(token));
+    return n > 0;
+  });
 }
 
-/** The user a bearer token stands for: the configured token is the owner's. */
+/**
+ * The user a bearer token stands for: the configured token is the owner's.
+ * @apart When a token was last used is only shown: each request writes it, and none waits for another over it.
+ */
 export function userForToken(app: App, token: string): string | null {
   if (!token) return null;
   if (app.config.token && sameSecret(token, app.config.token)) return OWNER;

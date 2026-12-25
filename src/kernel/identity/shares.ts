@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { canonicalSourceId } from "../../context/sources/links/duplicates.ts";
 import { HttpError, json, newId, now } from "../../core/util.ts";
 import { scopeFor } from "../../core/users.ts";
@@ -364,7 +364,10 @@ export async function shareReview(app: App, runId: string, userId: string, limit
   return { id, url, findings: findings.length, links: new Map(rows.map((f, k) => [f.id, `${url}/f${k + 1}`])), evidence: evidence.length, expiresAt: expires };
 }
 
-/** What the share page shows; null when the token is unknown, revoked or expired. */
+/**
+ * What the share page shows; null when the token is unknown, revoked or expired.
+ * @apart It counts a view, or empties what has expired: nothing is decided by the count.
+ */
 export function readShare(app: App, token: string) {
   if (!SHARE_TOKEN.test(token)) return null;
   const r = one<{ id: string; title: string; items: string; created_at: string; expires_at: string | null; revoked_at: string | null }>(app.db, "select id, title, items, created_at, expires_at, revoked_at from shares where token_hash = ?", hash(token));
@@ -400,9 +403,11 @@ export function listShares(app: App, userId: string, limit = 200): ShareSummary[
 
 /** Revoke: the link stops working and its copied content is dropped. */
 export function revokeShare(app: App, id: string, userId: string) {
-  const r = one<{ id: string }>(app.db, "select id from shares where id = ? and user_id = ?", id, userId);
-  if (!r) throw new HttpError(404, "分享不存在");
-  run(app.db, "update shares set revoked_at = coalesce(revoked_at, ?), items = '[]' where id = ?", now(), id);
+  withinTx(app.db, () => {
+    const r = one<{ id: string }>(app.db, "select id from shares where id = ? and user_id = ?", id, userId);
+    if (!r) throw new HttpError(404, "分享不存在");
+    run(app.db, "update shares set revoked_at = coalesce(revoked_at, ?), items = '[]' where id = ?", now(), id);
+  });
 }
 
 /** The Feishu message a run's answer went out as, once it is known. */

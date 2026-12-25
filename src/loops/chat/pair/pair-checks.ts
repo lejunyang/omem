@@ -19,8 +19,8 @@ export const pairChecks = (app: App, runId: string) => all<PairCheck>(app.db,
   "select * from pair_checks where run_id=? order by item limit 5", runId);
 export function addPairVerdict(app: App, rec: PairRecord, checkRunId: string, verdict: PairVerdict) {
   if (rec.closed) throw new HttpError(409, "这一轮检查已结束");
-  if (one(app.db, "select 1 from pair_checks where check_run_id=? limit 1", checkRunId)) throw new HttpError(409, "本轮已交清单");
   tx(app.db, () => {
+    if (one(app.db, "select 1 from pair_checks where check_run_id=? limit 1", checkRunId)) throw new HttpError(409, "本轮已交清单");
     for (const i of verdict.items) run(app.db,
       "insert into pair_checks(id,at,run_id,check_run_id,conversation_id,item,result,gap,basis,severity,state) values(?,?,?,?,?,?,?,?,?,?,?)",
       newId("pc"), now(), rec.runId, checkRunId, rec.conversationId, i.item, i.result,

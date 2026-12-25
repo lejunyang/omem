@@ -45,7 +45,10 @@ export function createSession(app: App, userId: string, input: { via: string; re
   return { token, maxAge: days * 86400, idHash: sha256(token) };
 }
 
-/** Who a session token stands for; null when unknown, expired, or the user is disabled. Pending users do have sessions. */
+/**
+ * Who a session token stands for; null when unknown, expired, or the user is disabled. Pending users do have sessions.
+ * @apart It only puts off the session's end, or takes away one that has ended: whichever request does it.
+ */
 export function sessionFor(app: App, token: string | undefined): Session | null {
   if (!token || token.length > 100) return null;
   const idHash = sha256(token);

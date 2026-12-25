@@ -2,7 +2,7 @@ import type { App } from "../../core/app.ts";
 import { audit, isOwner } from "../../kernel/identity/permissions.ts";
 import { runUser } from "../../kernel/identity/run-subjects.ts";
 import { mentionSettings } from "../../kernel/runs/mention-settings.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { now } from "../../core/util.ts";
 import { registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
 import { askToSendDirectly, countFrom, inARow, startOver } from "../../kernel/asks/send-ladder.ts";
@@ -61,17 +61,19 @@ export type ReplyRest = { since: string; until: string; why: string };
 /** The rest from drafts for this kind of chat now in force, or null (an ended one is cleared). */
 export function replyRest(app: App, userId: string, channel: string | undefined, kind: Kind): ReplyRest | null {
   const id = channel ?? "lark";
-  const raw = kv(app, restKey(app, userId, id, kind));
-  if (!raw) return null;
-  let r: ReplyRest | null = null;
-  try {
-    r = JSON.parse(raw) as ReplyRest;
-  } catch { /* cleared below */ }
-  if (r && Date.parse(r.until) > Date.now()) return r;
-  run(app.db, "delete from kv where key = ?", restKey(app, userId, id, kind));
-  // The count starts again from the end of the rest.
-  if (r) startOver(app, keysOf(app, userId, id, kind), r.until);
-  return null;
+  return withinTx(app.db, () => {
+    const raw = kv(app, restKey(app, userId, id, kind));
+    if (!raw) return null;
+    let r: ReplyRest | null = null;
+    try {
+      r = JSON.parse(raw) as ReplyRest;
+    } catch { /* cleared below */ }
+    if (r && Date.parse(r.until) > Date.now()) return r;
+    run(app.db, "delete from kv where key = ?", restKey(app, userId, id, kind));
+    // The count starts again from the end of the rest.
+    if (r) startOver(app, keysOf(app, userId, id, kind), r.until);
+    return null;
+  });
 }
 
 /** The drafts for this kind of chat turned down in a row lately (answered by the owner, or not needed), back to the first one that was not. */

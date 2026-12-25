@@ -1,4 +1,4 @@
-import { monitorEventLoopDelay, performance, type IntervalHistogram } from "node:perf_hooks";
+import { monitorEventLoopDelay, performance, PerformanceObserver, type IntervalHistogram } from "node:perf_hooks";
 
 /**
  * Who held the main thread. Every HTTP request, tool call, schedule, Agent reply and timer runs on
@@ -12,7 +12,8 @@ import { monitorEventLoopDelay, performance, type IntervalHistogram } from "node
  * - marks: what started running (`mark`: an HTTP route, a tool, a schedule). A stall that no span
  *   covers names what began just before it.
  *
- * Both are kept in small rings; nothing here allocates per call unless the step was slow.
+ * Both are kept in small rings. What a stall adds up to is counted apart (`Parts`): most of the time the thread is
+ * held goes to steps too short to be kept one by one, hundreds of small queries in a row above all.
  */
 
 const TICK_MS = 100;
@@ -21,7 +22,13 @@ let stallMs = 500;
 
 type Span = { name: string; ms: number; end: number; detail?: string };
 type Mark = { label: string; t: number };
-export type Stall = { at: string; ms: number; spans: { name: string; ms: number; detail?: string }[]; started: string[] };
+/**
+ * Where a stretch of the main thread's time went: queries and git, whatever their length, and collecting garbage
+ * (part of it falls inside the other two). `cpu`: how long the thread really ran; the rest it waited for the disk, a
+ * child process or its turn on a busy machine. Null where the runtime does not tell one thread's share.
+ */
+export type Parts = { sqlMs: number; sqlN: number; gitMs: number; gcMs: number; cpuMs: number | null };
+export type Stall = { at: string; ms: number; spans: { name: string; ms: number; detail?: string }[]; started: string[]; parts: Parts; repeated?: { name: string; n: number; ms: number } };
 
 const spans: Span[] = [];
 const marks: Mark[] = [];
@@ -32,13 +39,29 @@ const byName = new Map<string, { n: number; totalMs: number; maxMs: number; last
  * many, how long, and under which name. A stall is named by its slowest timed step, else by what
  * started just before it, else it is "没有计时的同步步骤".
  */
-type Window = { stalls: number; stallMs: number; maxMs: number; long: number; sources: Map<string, { n: number; ms: number }> };
-const freshWindow = (): Window => ({ stalls: 0, stallMs: 0, maxMs: 0, long: 0, sources: new Map() });
+type Window = { stalls: number; stallMs: number; maxMs: number; long: number; sources: Map<string, { n: number; ms: number }>; parts: Parts; all: Parts };
+const noParts = (): Parts => ({ sqlMs: 0, sqlN: 0, gitMs: 0, gcMs: 0, cpuMs: null });
+const freshWindow = (): Window => ({ stalls: 0, stallMs: 0, maxMs: 0, long: 0, sources: new Map(), parts: noParts(), all: noParts() });
 let window = freshWindow();
 let windowSince = "";
 /** A stall this long counts as a long one: the owner notices it as the page or the bot not answering. */
 export const LONG_STALL_MS = 3000;
 export const UNTIMED = "没有计时的同步步骤";
+/** A stall with no slow step of its own whose time went, by half or more, to one of these. */
+export const MANY_QUERIES = "一条接一条的短查询", GARBAGE = "垃圾回收", WAITING = "主线程在等（磁盘、子进程或 CPU）";
+/** Since the last tick: what `Parts` adds up, and the queries by their text. */
+let since = noParts();
+const queries = new Map<string, { n: number; ms: number }>();
+let gc: PerformanceObserver | null = null;
+let cpuAt = 0;
+// Node 23.9+; the whole process's time would count the garbage collector's helpers and the thread pool.
+const threadCpu = (process as { threadCpuUsage?: () => { user: number; system: number } }).threadCpuUsage?.bind(process);
+const cpuNow = () => { const c = threadCpu!(); return (c.user + c.system) / 1000; };
+const addParts = (to: Parts, p: Parts) => {
+  to.sqlMs += p.sqlMs; to.sqlN += p.sqlN; to.gitMs += p.gitMs; to.gcMs += p.gcMs;
+  if (p.cpuMs !== null) to.cpuMs = (to.cpuMs ?? 0) + p.cpuMs;
+};
+const rounded = (p: Parts): Parts => ({ sqlMs: Math.round(p.sqlMs), sqlN: p.sqlN, gitMs: Math.round(p.gitMs), gcMs: Math.round(p.gcMs), cpuMs: p.cpuMs === null ? null : Math.round(p.cpuMs) });
 let histogram: IntervalHistogram | null = null;
 let timer: NodeJS.Timeout | null = null;
 let startedAt = "";
@@ -62,6 +85,12 @@ export function mark(label: string) {
 export function noteSync(name: string, start: number, detail?: string) {
   const end = performance.now();
   const ms = end - start;
+  if (name.startsWith("sql ")) {
+    since.sqlMs += ms;
+    since.sqlN++;
+    const q = queries.get(name);
+    if (q) { q.n++; q.ms += ms; } else queries.set(name, { n: 1, ms });
+  } else if (name.startsWith("git ")) since.gitMs += ms;
   if (ms < SPAN_MS) return;
   const label = name.replace(/\s+/g, " ").trim().slice(0, 160);
   push(spans, { name: label, ms: Math.round(ms), end, ...(detail && { detail }) }, 64);
@@ -104,13 +133,24 @@ function tick(expected: number) {
   const now = performance.now();
   const lag = now - expected;
   if (lag > maxLagMs) maxLagMs = lag;
+  // Collections of this stretch whose notice has not been delivered yet: the loop was held until now.
+  for (const e of gc?.takeRecords() ?? []) since.gcMs += e.duration;
+  if (threadCpu) { const c = cpuNow(); since.cpuMs = c - cpuAt; cpuAt = c; }
+  const parts = since;
+  addParts(window.all, parts);
+  since = noParts();
   if (lag >= stallMs) {
     const from = expected - TICK_MS;
     const during = spans.filter((s) => s.end > from).sort((a, b) => b.ms - a.ms).slice(0, 3).map(({ name, ms, detail }) => ({ name, ms, ...(detail && { detail }) }));
     const started = [...new Set(marks.filter((m) => m.t > from).map((m) => m.label))].slice(-5);
-    const stall: Stall = { at: new Date().toISOString(), ms: Math.round(lag), spans: during, started };
+    const top = [...queries].sort((a, b) => b[1].ms - a[1].ms)[0];
+    const repeated = top && top[1].n > 1 && top[1].ms >= lag / 10 ? { name: top[0], n: top[1].n, ms: Math.round(top[1].ms) } : undefined;
+    const stall: Stall = { at: new Date().toISOString(), ms: Math.round(lag), spans: during, started, parts: rounded(parts), ...(repeated && { repeated }) };
     push(stalls, stall, 30);
-    const source = during[0]?.name ?? (started.length ? `${UNTIMED}（期间开始：${started[0]}）` : UNTIMED);
+    addParts(window.parts, parts);
+    // The stretch is the lag and the tick before it; the thread ran for less than half of the lag: it was waiting.
+    const mostly = parts.sqlMs >= lag / 2 ? MANY_QUERIES : parts.gcMs >= lag / 2 ? GARBAGE : parts.cpuMs !== null && parts.cpuMs < lag / 2 && parts.gitMs < lag / 2 ? WAITING : null;
+    const source = during[0]?.name ?? mostly ?? (started.length ? `${UNTIMED}（期间开始：${started[0]}）` : UNTIMED);
     window.stalls++;
     window.stallMs += stall.ms;
     window.maxMs = Math.max(window.maxMs, stall.ms);
@@ -123,10 +163,18 @@ function tick(expected: number) {
       const keep = [...window.sources].sort((a, b) => b[1].ms - a[1].ms).slice(0, 100);
       window.sources = new Map(keep);
     }
-    const who = during.length ? during.map((s) => `${s.name}（${s.ms} ms${s.detail ? `，${s.detail}` : ""}）`).join("；") : "没有计时的同步步骤";
-    console.warn(`[omem] 事件循环卡了 ${stall.ms} ms：${who}${started.length ? `；期间开始的：${started.join("、")}` : ""}`);
+    const who = during.length ? during.map((s) => `${s.name}（${s.ms} ms${s.detail ? `，${s.detail}` : ""}）`).join("；") : mostly ?? UNTIMED;
+    console.warn(`[omem] 事件循环卡了 ${stall.ms} ms：${who}；${partsText(stall)}${started.length ? `；期间开始的：${started.join("、")}` : ""}`);
   }
+  if (queries.size) queries.clear();
   schedule();
+}
+
+/** “合计：查询 340 ms（215 条），…”: what the stall adds up to, for the log line. */
+function partsText({ parts: p, repeated }: Stall) {
+  const of = [`查询 ${p.sqlMs} ms（${p.sqlN} 条${repeated ? `，其中 ${repeated.n} 条是 ${repeated.name.slice(0, 90)}，${repeated.ms} ms` : ""}）`,
+    ...(p.gitMs ? [`git ${p.gitMs} ms`] : []), ...(p.gcMs ? [`垃圾回收 ${p.gcMs} ms`] : []), ...(p.cpuMs === null ? [] : [`主线程实际运行 ${p.cpuMs} ms`])];
+  return `合计：${of.join("，")}`;
 }
 
 /** Start watching (idempotent). `thresholdMs`: a gap this long is logged. */
@@ -136,6 +184,11 @@ export function startLoopMonitor(opts: { thresholdMs?: number } = {}) {
   startedAt = new Date().toISOString();
   histogram = monitorEventLoopDelay({ resolution: 20 });
   histogram.enable();
+  gc = new PerformanceObserver((list) => { for (const e of list.getEntries()) since.gcMs += e.duration; });
+  gc.observe({ entryTypes: ["gc"] });
+  if (threadCpu) cpuAt = cpuNow();
+  since = noParts();
+  queries.clear();
   schedule();
 }
 
@@ -144,6 +197,8 @@ export function stopLoopMonitor() {
   timer = null;
   histogram?.disable();
   histogram = null;
+  gc?.disconnect();
+  gc = null;
 }
 
 /** For diag: the loop's delay since start, recent stalls with their names, and the slowest synchronous steps. */
@@ -156,6 +211,8 @@ export function loopStats() {
     // Since the last health window (core/health.ts starts it over every few minutes), else since start.
     delay: h ? { since: windowSince || startedAt, p50Ms: ms(h.percentile(50)), p99Ms: ms(h.percentile(99)), maxMs: ms(h.max) } : null,
     maxLagMs: Math.round(maxLagMs),
+    // Since the last health window: what the stalls add up to, and the main thread's whole time.
+    parts: { stalls: rounded(window.parts), all: rounded(window.all) },
     stalls: [...stalls].reverse(),
     slowestSync: [...byName].map(([name, s]) => ({ name, ...s })).sort((a, b) => b.maxMs - a.maxMs).slice(0, 15),
     heaviestSync: [...byName].map(([name, s]) => ({ name, ...s })).sort((a, b) => b.totalMs - a.totalMs).slice(0, 10),
@@ -174,7 +231,7 @@ export function takeLoopWindow() {
   const p99Ms = h && h.count ? Math.round(h.percentile(99) / 1e6) : null;
   h?.reset();
   return {
-    stalls: w.stalls, stallMs: w.stallMs, maxMs: w.maxMs, long: w.long, p99Ms,
+    stalls: w.stalls, stallMs: w.stallMs, maxMs: w.maxMs, long: w.long, p99Ms, parts: rounded(w.parts), all: rounded(w.all),
     sources: [...w.sources].map(([name, v]) => ({ name, ...v })).sort((a, b) => b.ms - a.ms).slice(0, 20),
   };
 }
@@ -192,5 +249,7 @@ export function resetLoopStats() {
   marks.length = 0;
   stalls.length = 0;
   byName.clear();
+  queries.clear();
+  since = noParts();
   maxLagMs = 0;
 }

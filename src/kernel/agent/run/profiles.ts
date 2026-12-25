@@ -7,7 +7,7 @@ import { mayUseCredential, selectedCredential } from "../credentials/credentials
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile, type RoleName } from "../../../core/config.ts";
 import { relatedSpaces } from "../../../core/spaces.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../core/db.ts";
 import { HttpError, json, truncate } from "../../../core/util.ts";
 import { resolveRoleProfile } from "../backends/models.ts";
 import { backendAvailable } from "../backends/availability.ts";
@@ -348,10 +348,12 @@ type Restarted = { at: string; writes: number; sessionId?: string; profileId?: s
 
 /** The restart note of a run, once: later agent turns of the same run start as usual. */
 export function takeRestart(app: App, runId: string): Restarted | null {
-  const row = one<{ r: string | null }>(app.db, "select json_extract(input, '$.restarted') r from runs where id = ? and json_extract(input, '$.restarted.used') is null", runId);
-  if (!row?.r) return null;
-  run(app.db, "update runs set input = json_set(input, '$.restarted.used', json('true')) where id = ?", runId);
-  return json<Restarted>(row.r, { at: "", writes: 0 });
+  return withinTx(app.db, () => {
+    const row = one<{ r: string | null }>(app.db, "select json_extract(input, '$.restarted') r from runs where id = ? and json_extract(input, '$.restarted.used') is null", runId);
+    if (!row?.r) return null;
+    run(app.db, "update runs set input = json_set(input, '$.restarted.used', json('true')) where id = ?", runId);
+    return json<Restarted>(row.r, { at: "", writes: 0 });
+  });
 }
 
 /** What the agent is told when it picks up a run a restart cut off: what it already wrote, by the run's own record. */

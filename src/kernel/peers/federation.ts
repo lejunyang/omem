@@ -1,6 +1,6 @@
 import { recordIncident } from "../base/diagnostics/incidents.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { createSpace, findSpace, getSpace, updateSpace } from "../../core/spaces.ts";
 import { HttpError, json, newId, now, slugify } from "../../core/util.ts";
 import { accessibleSpaces, createApiToken, findUser, OWNER } from "../../core/users.ts";
@@ -42,15 +42,17 @@ export function serviceAccount(app: App, label: string) {
 
 /** Grants for a service account (replacing its old ones). */
 export function setShares(app: App, userId: string, shares: { space: string; mode?: ShareMode; kinds?: string[] }[]) {
-  const u = findUser(app, userId);
-  if (!u || u.kind !== "service") throw new HttpError(400, "只能给设备的服务账号设共享");
-  for (const s of shares) {
-    const sp = getSpace(app, s.space);
-    if (sp.kind === "personal" || sp.kind === "worktree") throw new HttpError(400, `个人空间和临时空间不能共享：${s.space}`);
-    if ((sp.settings as { local?: boolean }).local) throw new HttpError(400, `空间 ${sp.name} 设了“仅本机”，不能共享`);
-  }
-  run(app.db, "delete from peer_shares where user_id = ?", userId);
-  for (const s of shares) run(app.db, "insert into peer_shares(user_id,space_id,mode,kinds,created_at) values(?,?,?,?,?)", userId, s.space, s.mode ?? "query", JSON.stringify(s.kinds?.length ? s.kinds : DEFAULT_KINDS), now());
+  withinTx(app.db, () => {
+    const u = findUser(app, userId);
+    if (!u || u.kind !== "service") throw new HttpError(400, "只能给设备的服务账号设共享");
+    for (const s of shares) {
+      const sp = getSpace(app, s.space);
+      if (sp.kind === "personal" || sp.kind === "worktree") throw new HttpError(400, `个人空间和临时空间不能共享：${s.space}`);
+      if ((sp.settings as { local?: boolean }).local) throw new HttpError(400, `空间 ${sp.name} 设了“仅本机”，不能共享`);
+    }
+    run(app.db, "delete from peer_shares where user_id = ?", userId);
+    for (const s of shares) run(app.db, "insert into peer_shares(user_id,space_id,mode,kinds,created_at) values(?,?,?,?,?)", userId, s.space, s.mode ?? "query", JSON.stringify(s.kinds?.length ? s.kinds : DEFAULT_KINDS), now());
+  });
 }
 
 /** What this caller may see: the owner (one of their own devices) their readable spaces, a service account its grants. */
@@ -93,11 +95,13 @@ export function listShareAccounts(app: App) {
 
 /** Stop sharing with a server: its tokens go, the account stays (disabled) for the record. */
 export function revokeShareAccount(app: App, userId: string) {
-  const u = findUser(app, userId);
-  if (!u || u.kind !== "service") throw new HttpError(404, "没有这个服务账号");
-  run(app.db, "delete from api_tokens where user_id = ?", userId);
-  run(app.db, "delete from peer_shares where user_id = ?", userId);
-  run(app.db, "update users set disabled_at = ? where id = ?", now(), userId);
+  withinTx(app.db, () => {
+    const u = findUser(app, userId);
+    if (!u || u.kind !== "service") throw new HttpError(404, "没有这个服务账号");
+    run(app.db, "delete from api_tokens where user_id = ?", userId);
+    run(app.db, "delete from peer_shares where user_id = ?", userId);
+    run(app.db, "update users set disabled_at = ? where id = ?", now(), userId);
+  });
 }
 
 function grant(app: App, userId: string, space: string, mode?: ShareMode) {

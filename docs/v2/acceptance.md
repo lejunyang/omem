@@ -6092,6 +6092,10 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-24 | 在大库上用 `omem peer call <设备> sql` 跑一条整表统计，同时在网页上翻页；再跑一条一分钟以上的 | 网页照常回应，前一条正常返回（最多 500 行）；后一条到 60 秒停掉，回 504 并提示先看查询计划。写语句一律拒绝 | `test/context/search/off-main.test.ts`；大库部分手动 |
 | hl-25 | 每晚整理工作近况、打开数据页的“知识用上了没有”、起一个会带经验的任务，看服务日志里的“事件循环卡了” | 不再出现闲置记忆、按人统计来往、交办收尾和挑群同步这几条 SQL。后台进程没答上来时任务照常开始，数据页那一块写明没数出来 | `test/context/search/off-main.test.ts`；日志部分手动 |
 | hl-26 | 材料很多的库里，有飞书身份的成员连着打开几篇放在本人空间的飞书文档（公开的、飞书说他能看的、没权限的），再搜一次它们的内容 | 能看的打得开、搜得到，没权限的回没有权限；服务日志的“事件循环卡了”里不出现 `lark_doc_public`、`source_access` 的查询。清单没来得及算完时，搜索结果开头写明这次不含这些文档 | `test/kernel/identity/connections/reader-docs.test.ts`；日志看线上那段 |
+| hl-27 | 看服务日志里的“事件循环卡了”，再看 `omem diag` 的 `eventLoop.parts` | 每行写明查询合计多少毫秒、多少条、哪一条重复最多，git、垃圾回收各多少，主线程实际运行多久；没有单条慢步骤的归到“一条接一条的短查询”“垃圾回收”或“主线程在等” | `test/kernel/base/stall-parts.test.ts` |
+| hl-28 | 服务忙的时候跑 `omem peer call <设备> sample-main-thread '{"seconds":30}'`；采样没结束时再来一次 | 返回按函数排的用时、谁起的头、每次停顿在跑什么，没有参数和内容；第二次回 409。开始那一下主线程停不到一秒 | `test/kernel/base/cpu-sampling.test.ts`，真机手动 |
+| hl-29 | 材料页的目录开着，十几分钟没有新材料；直接改库里一份材料；连着抓一个知识库的几十个节点 | 第一种接着用原来的树（`catalog.checked` 增加）；第二种最晚十分钟重建；第三种 `catalog.wikiReads` 不跟着涨 | `test/context/sources/catalog-incremental.test.ts` |
+| hl-30 | 编码交办很多时打开运行页的“编码”，同时在别处翻页 | 列表照常出来，别处不停顿 | `test/loops/coding/code-works.test.ts`，真机手动 |
 
 ## 整段会话评测、命令录像补全、查法提名、复盘对话（2026-12-04）
 

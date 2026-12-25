@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, withinTx } from "../../core/db.ts";
 import { HttpError, newId, now, truncate, localStamp } from "../../core/util.ts";
 import { addRunEvent, cancelRun, getRun, runUser, setRunOutput, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
 import type { QuotaWait } from "./code-recovery.ts";
@@ -133,11 +133,13 @@ export function takeCodeSteering(app: App, runId: string): string | null {
  * review has not been planned yet; otherwise it starts with the next round.
  */
 export function setRoundReview(app: App, runId: string, review: RoundReview) {
-  const r = latestRound(app, runId);
-  const current = r.status === "queued" || (r.status === "running" && !r.output.reviewPlan);
-  const next = { ...((r.input.roundReview ?? {}) as RoundReview), ...review };
-  run(app.db, "update runs set input = json_set(input, '$.roundReview', json(?)) where id = ?", JSON.stringify(next), r.id);
-  return { runId: r.id, current, review: next };
+  return withinTx(app.db, () => {
+    const r = latestRound(app, runId);
+    const current = r.status === "queued" || (r.status === "running" && !r.output.reviewPlan);
+    const next = { ...((r.input.roundReview ?? {}) as RoundReview), ...review };
+    run(app.db, "update runs set input = json_set(input, '$.roundReview', json(?)) where id = ?", JSON.stringify(next), r.id);
+    return { runId: r.id, current, review: next };
+  });
 }
 
 /** Stop the delegation's running round (coding or review) and anything queued for it; no automatic round follows. */
