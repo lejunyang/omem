@@ -20,6 +20,8 @@ function look(i: number, field: Field) {
   const was = rows.value![i], same = inputOf(was.field) === inputOf(field) && inputOf(field) === "words";
   change(i, same ? { field } : newRow(field));
 }
+/** 一句话说明要把消息发给模型判断，只有本人能给自己写。 */
+const fields = computed(() => FIELDS.filter((f) => f.value !== "about" || !draft.value.everyone));
 const hint = (f: Field) => (f === "name" ? "比如 聚餐、面试" : f === "peer" || f === "sender" ? "名字，几个人用顿号隔开" : "几个词用顿号隔开");
 
 const chatOptions = computed(() => (chats.value ?? []).map((c) => ({ value: c.chatId, label: c.name, hint: kindLabel(c.kind) })));
@@ -53,7 +55,7 @@ onMounted(() => { if (!chats.value && !listing.value && info.value?.reads.connec
     <template v-else>
       <UiSegmented v-if="rows.length > 1" :model-value="draft.mode" size="sm" class="mode" aria-label="几条之间怎么算" :options="[{ value: 'all', label: '都满足才算' }, { value: 'any', label: '满足一条就算' }]" @change="(mode) => (draft = { ...draft, mode })" />
       <div v-for="(r, i) in rows" :key="i" class="cond" :class="inputOf(r.field)">
-        <div class="look"><UiSelect :model-value="r.field" size="sm" width="100%" aria-label="看哪一项" :options="FIELDS" @change="(v) => look(i, v)" /></div>
+        <div class="look"><UiSelect :model-value="r.field" size="sm" width="100%" aria-label="看哪一项" :options="fields" @change="(v) => look(i, v)" /></div>
         <div class="how"><UiSelect :model-value="r.how" size="sm" width="100%" aria-label="怎么比" :options="howsOf(r.field).map((h) => ({ value: h, label: howLabel(r.field, h) }))" @change="(how) => change(i, { how })" /></div>
         <input v-if="inputOf(r.field) === 'words'" class="input sm val" maxlength="500" :value="r.text" :placeholder="hint(r.field)" aria-label="比什么" @input="(e) => change(i, { text: (e.target as HTMLInputElement).value })" />
         <div v-else-if="inputOf(r.field) === 'kinds'" class="val"><UiSelect :model-value="r.ids" multiple size="sm" width="100%" placeholder="选几类" aria-label="哪几类" :options="KINDS" @change="(ids) => change(i, { ids })" /></div>

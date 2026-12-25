@@ -13,7 +13,7 @@ export function requireReply(app: App, runId: string | null, target: { chatId?: 
   if (!claims.some(q => q.lease)) return [];
   const ids = target.replyTo ? [target.replyTo] : chatMessagesOf(app, target.sourceRefs ?? []);
   const named = claims.filter(q => ids.includes(q.messageId));
-  const mine = (named.length ? named : claims).filter(q => !q.blocked);
+  const mine = (named.length ? named : claims).filter(q => !q.reclaim());
   if (!mine.length || mine.length < named.length) throw new HttpError(409, "这条消息由别的入口处理");
   return mine;
 }

@@ -52,6 +52,10 @@ export function seedMaterial(app: App, member: string) {
   app.config.ai.decision = { ...app.config.ai.decision, tiers: { 采集筛选: { models: [{ provider: "demo-judge", model: "judge-1" }], agree: "all" } }, routes: { "capture-screen": ["采集筛选"] } };
 
   const day = 86400_000, ago = (days: number) => new Date(Date.now() - days * day).toISOString();
+  // What the owner wrote for everyone: read on each one's own page, changed under 设置 → 采集.
+  saveCaptureRule(app, "owner", { name: "名字带“聚餐”“拼车”的群不采集", conditions: { all: [{ field: "kind", op: "in", value: ["group", "topic"] }, { field: "name", op: "contains", value: ["聚餐", "拼车"] }] }, collect: "skip" }, undefined, true);
+  saveCaptureRule(app, "owner", { name: "项目 A 的群都整理", conditions: { field: "name", op: "contains", value: "项目 A" }, collect: "ingest" }, undefined, true);
+  saveCaptureRule(app, "owner", { name: "工作时间以外的只保存", conditions: { field: "offHours", op: "is", value: true }, collect: "store", enabled: false }, undefined, true);
   for (const userId of [member, "owner"]) {
     const spaceId = userId === "owner" ? "personal" : `personal-${userId}`;
     const rules = [

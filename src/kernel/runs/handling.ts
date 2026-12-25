@@ -199,7 +199,7 @@ type Candidate = { waitMs: number; waiting?: boolean; ruleIds?: string[] };
 // 缺项表示这条到达路没看到，null 表示已经放弃或错过了这一批。两条路共用同一行。
 type Candidates = Partial<Record<Entry, Candidate | null>>;
 type ClaimRow = { actor: Entry; decision: Lease["status"]; rule: string; reason: string | null };
-type Change = { offer: Candidates } | { entry: Entry; action: "finish" | "skip" | "release"; ruleId?: string } | "mention";
+type Change = { offer: Candidates } | { entry: Entry; action: "finish" | "skip" | "release" | "reclaim"; ruleId?: string } | "mention";
 
 export function singleReply(app: App) {
   return (rawModuleSection(app, "lark") as { replyClaim?: string } | undefined)?.replyClaim === "single";
@@ -221,6 +221,20 @@ function leaseOf(app: App, entry: Entry, c: Candidate): Lease {
     expiresAt: Date.now() + c.waitMs + STAGE_MS[entry] + agent };
 }
 
+/** 到期时答复还在路上，每次续这么久。运行安静结束后，后面的入口最多再等这么久。 */
+const RENEW_MS = 10 * minute;
+
+/**
+ * 这个入口为这条消息起的运行还在排队或在跑（台账的结论行记着是哪次运行）。限额排队、同一个群排队都可能比
+ * 认领的时间长，答复还会来。并进了别的运行、换了 AI 重跑的，看接着做的那一次。
+ */
+function atWork(app: App, entry: Entry, messageId: string) {
+  return !!one(app.db, `select 1 from handled_messages h join runs r on r.id = h.run_id
+    left join runs next on next.id = coalesce(json_extract(r.output, '$.steeredInto'), json_extract(r.output, '$.replacedBy'))
+    where h.message_id = ? and h.actor = ? and h.channel like 'handled:%:verdict:%'
+      and (r.status in ('queued','running') or next.status in ('queued','running')) limit 1`, messageId, entry);
+}
+
 const claimChannel = (userId: string) => `claim:lark:${userId}`;
 
 // 在原行换人。at 保留第一次认领的时间，reason 只在释放后真的有人接手时标记一次。
@@ -237,7 +251,8 @@ function changeLease(app: App, userId: string, messageId: string, change?: Chang
   const previous = before?.actor;
   let declined = data?.declined;
   let extend = false;
-  if (expired) {
+  const working = expired && atWork(app, before.actor, messageId);
+  if (expired && !working) {
     candidates[before.actor] = null;
     if (declined) delete declined[before.actor];
   }
@@ -260,6 +275,12 @@ function changeLease(app: App, userId: string, messageId: string, change?: Chang
         if (entry === previous) extend = true;
       }
     }
+  } else if (change.action === "reclaim") {
+    // 到期没人接，或失败放掉后又重试：没人拿着才拿回来。
+    if (before?.status !== "released") return before;
+    candidates[change.entry] = { waitMs: 0 };
+    if (declined) delete declined[change.entry];
+    extend = true;
   } else {
     const { entry, action, ruleId } = change;
     const c = candidates[entry];
@@ -280,7 +301,7 @@ function changeLease(app: App, userId: string, messageId: string, change?: Chang
   if (!before && !actor) return null;
   let lease: Lease;
   if (!actor) lease = { ...before!, status: "released" };
-  else if (before && actor === previous && !extend) lease = finish ? { ...before, status: "done" } : before;
+  else if (before && actor === previous && !extend) lease = finish ? { ...before, status: "done" } : working ? { ...before, expiresAt: Date.now() + RENEW_MS } : before;
   else lease = leaseOf(app, actor, candidates[actor]!);
   const rule = JSON.stringify({ candidates, expiresAt: lease.expiresAt, declined });
   if (row?.decision === lease.status && row.rule === rule && row.actor === lease.actor) return before;
@@ -329,6 +350,12 @@ export function messageClaims(app: App, q: MessageQuery) {
     finish() { change({ entry, action: "finish" }); },
     release(ruleId?: string) { change({ entry, action: "release", ruleId }); },
     skip() { change({ entry, action: "skip" }); },
+    /** 要答了：没人拿着的先拿回来。真有别的入口接手才返回它的名字，这时要让开。 */
+    reclaim(): string | null {
+      if (claims.lease?.status === "released") change({ entry, action: "reclaim" });
+      const lease = claims.lease;
+      return lease && lease.actor !== entry ? HANDLERS[lease.actor] : null;
+    },
     offerMention() { change("mention"); },
     get addressed() { return ruleRecords().addressed(app, key); },
     get claimedByRule() { return ruleRecords().claimedByRule(app, key); },
@@ -364,7 +391,7 @@ export function messageClaims(app: App, q: MessageQuery) {
   // 展开台账快照时只取读到的字段，写入操作留在查询对象上。
   return Object.defineProperties(claims, {
     finish: { enumerable: false }, release: { enumerable: false },
-    skip: { enumerable: false }, offerMention: { enumerable: false },
+    skip: { enumerable: false }, reclaim: { enumerable: false }, offerMention: { enumerable: false },
   });
 }
 
