@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
 import type { Scenario } from "./scenario.ts";
+import { checksAsked } from "./coding.ts";
 
 // FAKE_MODE=uidesign: the design assistant (test/loops/uidesign/uidesign-briefs.test.ts). A new signal carrying
 // `UIDESIGN_CALL:<base64 of {tool, args}>` makes that one omem tool call and says what it returned;
@@ -119,13 +120,13 @@ export async function fixUI({ p, prompt, say, sessions, cwds, fixScripts }: Scen
     await say("{}");
     return { stopReason: "end_turn" as const };
   }
-  const check = /你负责的评审项：(\S+)/.exec(prompt)?.[1];
-  if (check) {
+  const checks = checksAsked(prompt);
+  if (checks.length) {
     const server = sessions.get(p.sessionId)![0] as { command: string; args: string[]; env: { name: string; value: string }[] };
     const client = new Client({ name: "fake-fix-review", version: "1" });
     await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...Object.fromEntries(server.env.map((e) => [e.name, e.value])) } as Record<string, string> }));
     try {
-      await client.callTool({ name: "submit_review", arguments: { verdict: "approved", summary: `${check}：只动了样式`, findings: [] } });
+      for (const { label, name } of checks) await client.callTool({ name: "submit_review", arguments: { verdict: "approved", summary: `${label}：只动了样式`, findings: [], ...(name ? { check: name } : {}) } });
     } finally { await client.close(); }
     await say("结论：通过");
     return { stopReason: "end_turn" as const };

@@ -367,6 +367,9 @@ describe("sharing a review's conclusion", () => {
     await expect(shareReview(app, "r_rev", userId)).rejects.toThrow("看不了这次运行");
     await expect(shareReview(app, "r_rev", "owner", [])).rejects.toThrow("本次任务不能分享这次评审");
     const token = tokenOf(s.url)!;
+    // Each finding has its own link, by the number it has on the page.
+    const ids = Object.fromEntries(all<{ id: number; title: string }>(app.db, "select id, title from review_findings").map((f) => [f.title, f.id]));
+    expect([s.links.get(ids["超时没重试"]), s.links.get(ids["日志太多"])]).toEqual([`${s.url}/f1`, `${s.url}/f2`]);
     const got = readShare(app, token)!;
     expect(got.title).toBe("评审：评审退款分支");
     const it = got.items[0] as Extract<(typeof got.items)[number], { kind: "review" }>;

@@ -15,6 +15,7 @@ import { workDirOf } from "./branch/workspaces.ts";
 import { commandPlace, type CommandPlace, killCommand, startCommand } from "./run/checks.ts";
 import { changeBase } from "./branch/code-branch.ts";
 import { remoteOf } from "./branch/delegation-remote.ts";
+import { locateIn, readTree } from "./branch/tree-read.ts";
 
 /**
  * Coding by an outside Agent on a paired device (delegate_code over `--peer`): this machine makes
@@ -23,7 +24,6 @@ import { remoteOf } from "./branch/delegation-remote.ts";
  * round that runs the checks and the review as for any delegation; nothing here asks a model to code.
  */
 
-const PAGE = 400;
 const MAX_WRITE = 1_000_000;
 /** Arguments appended to an allowed command: no shell syntax, so `sh -c` only sees words. */
 const SAFE_ARG = /^[\w@%+=:,.\/-]+$/;
@@ -54,42 +54,7 @@ function peerWork(app: App, runId: string, caller: string) {
   return { root, peer, all, last: all.at(-1)!, worktrees };
 }
 
-/**
- * A path's real location even when it does not exist yet: the nearest existing ancestor resolved
- * through links (the workspace may sit behind one, e.g. a home directory that is a link) plus the rest.
- */
-function realish(path: string): string {
-  let head = path;
-  const rest: string[] = [];
-  while (!existsSync(head)) {
-    const parent = dirname(head);
-    if (parent === head) return path;
-    rest.unshift(basename(head));
-    head = parent;
-  }
-  return join(realpathSync(head), ...rest);
-}
-
-/** The worktree a path is in (`space/path` when there are several) and the file's absolute path inside it. */
-function locate(work: ReturnType<typeof peerWork>, path: string) {
-  const { worktrees } = work;
-  if (!worktrees.length) throw new HttpError(409, "工作区还在准备，稍后再试（brief 看状态）");
-  let wt = worktrees[0];
-  let rel = path.replace(/\\/g, "/").replace(/^\.?\//, "");
-  if (worktrees.length > 1) {
-    const hit = worktrees.find((w) => rel === w.space || rel.startsWith(`${w.space}/`));
-    if (!hit) throw new HttpError(400, `几个仓库一起改时路径写成 仓库空间id/路径（${worktrees.map((w) => w.space).join("、")}）`);
-    wt = hit;
-    rel = rel.slice(wt.space.length + 1);
-  }
-  const dir = workDirOf(wt);
-  if (isAbsolute(rel) || rel.split("/").includes("..")) throw new HttpError(400, "路径写成仓库里的相对路径");
-  const abs = resolve(dir, rel || ".");
-  const inside = relative(realpathSync(dir), realish(abs));
-  if (inside.startsWith("..") || isAbsolute(inside)) throw new HttpError(400, "路径不在工作区里");
-  if (/(^|\/)\.git(\/|$)/.test(rel)) throw new HttpError(400, "不能动 .git");
-  return { wt, dir, rel, abs };
-}
+const locate = (work: ReturnType<typeof peerWork>, path: string) => locateIn(work.worktrees, path);
 
 /** Editing waits while a round of the delegation is queued or running (checks, review). */
 function editable(work: ReturnType<typeof peerWork>) {
@@ -196,32 +161,10 @@ ${String(work.last.input.task ?? "")}` : "";
       const reviews = work.all.length > 1 ? `\n\n## 各轮\n\n${work.all.map((r, i) => `- 第 ${i + 1} 轮 ${r.id}：${r.status}${r.output.verdict ? `，${r.output.verdict}` : ""}`).join("\n")}\n\n评审要求修改时，在同一个工作区接着改，再 finish。评审结论用 read_run 看。` : "";
       return `# 交办 ${root.id}：${root.title}\n\n状态：${stage}\n\n## 任务\n\n${input.task}${item}${notes}\n\n${repoLessonsForTask(app, root, { repos: worktrees.map(w => w.space) })}\n\n## 工作区\n\n${ws || "（还在准备）"}${multi ? "\n\n路径写成 仓库空间id/路径。" : ""}\n\n## 怎么做\n\n用 action=list / read / grep 看代码，write / edit / delete 改文件，run 运行上面的命令，git 看状态、diff、提交（按功能分几次提交，不用 push）。改完用 action=finish 写一段说明：这台机器提交剩下的改动、运行检查命令，再按 review 交给评审（peer = 你自己用 review_task / submit_review 评审，here = 这台机器的评审 Agent）。跑过的测试用 report_tests（带 run_id）交结果，每个用例写它对应的需求点或测试点 id。${reviews}`;
     }
-    case "list": {
-      const { dir, rel } = locate(work, a.path ?? (multi ? worktrees[0].space : ""));
-      const files = git(dir, ["ls-files", "--cached", "--others", "--exclude-standard", "--", rel || "."]).stdout.split("\n").filter(Boolean);
-      const from = a.from ?? 0;
-      return files.length ? `${files.length} 个文件${files.length > from + 500 ? `（第 ${from + 1}–${from + 500} 个，from=${from + 500} 接着取）` : ""}：\n${files.slice(from, from + 500).join("\n")}` : "没有文件";
-    }
-    case "read": {
-      if (!a.path) throw new HttpError(400, "read 要给 path");
-      const { abs } = locate(work, a.path);
-      if (!existsSync(abs) || !statSync(abs).isFile()) throw new HttpError(404, `没有文件 ${a.path}`);
-      const lines = readFileSync(abs, "utf8").split("\n");
-      const from = Math.max(1, a.from ?? 1);
-      const to = Math.min(lines.length, from + PAGE - 1);
-      return `${a.path}（${lines.length} 行，第 ${from}–${to} 行${to < lines.length ? `，from=${to + 1} 接着读` : ""}）\n${lines.slice(from - 1, to).map((l, i) => `${from + i}\t${l}`).join("\n")}`;
-    }
-    case "grep": {
-      if (!a.pattern) throw new HttpError(400, "grep 要给 pattern");
-      const out: string[] = [];
-      for (const w of worktrees) {
-        const { dir, rel } = a.path ? locate(work, a.path) : { dir: workDirOf(w), rel: "" };
-        if (a.path && dir !== workDirOf(w)) continue;
-        const r = git(dir, ["grep", "-n", "-I", "--untracked", "-E", "-e", a.pattern, "--", rel || "."]);
-        out.push(...r.stdout.split("\n").filter(Boolean).map((l) => (multi ? `${w.space}/${l}` : l)));
-      }
-      return out.length ? `${out.length} 处${out.length > 200 ? "（只列前 200 处，缩小 path 或 pattern）" : ""}：\n${out.slice(0, 200).map((l) => truncate(l, 300)).join("\n")}` : "没有找到";
-    }
+    case "list":
+    case "read":
+    case "grep":
+      return readTree(worktrees, a);
     case "write":
     case "edit":
     case "delete": {
