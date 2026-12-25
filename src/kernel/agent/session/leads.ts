@@ -35,8 +35,8 @@ declare module "../../modules/extension-points.ts" {
   }
 }
 
-/** It waits no longer than this; late, it goes without. */
-const WAIT_MS = 4000;
+/** A turn waits no longer than this, somebody is sitting before it; a task may. Late, either goes without. */
+const WAIT_MS = { turn: 4000, task: 15_000 };
 /** What a thread's current agent session was already given. */
 const leadSeen = new Map<string, Set<string>>();
 
@@ -46,7 +46,7 @@ export function refsIn(text: string): Set<string> {
 }
 
 /** Never for a guest, nor for a run that can open nothing. What was listed is kept with the run (`runId`), to be held against what it went on to use. */
-async function find(app: App, runId: string | null, prep: Pick<PreparedRun, "tools" | "recall" | "contextBase">, turn: Pick<TurnLeadsInput, keyof About | "continuing" | "exclude" | "conversationId" | "limit">): Promise<TurnLead[]> {
+async function find(app: App, runId: string | null, prep: Pick<PreparedRun, "tools" | "recall" | "contextBase">, wait: keyof typeof WAIT_MS, turn: Pick<TurnLeadsInput, keyof About | "continuing" | "exclude" | "conversationId" | "limit">): Promise<TurnLead[]> {
   const materials = prep.tools.has("read_source"), pages = prep.tools.has("read_page");
   if (!app.config.search.opening.enabled || !turn.limit || !prep.recall || !turn.about || !(materials || pages)) return [];
   const input: TurnLeadsInput = { ...turn, runId, spaceId: prep.recall.sourceSpace, readable: prep.contextBase.readable, userId: prep.recall.userId, materials, pages };
@@ -55,7 +55,7 @@ async function find(app: App, runId: string | null, prep: Pick<PreparedRun, "too
   try {
     const found = await Promise.race([
       Promise.all(extensions("turnLeads").map((leads) => leads(app, input))).then((lists) => lists.flat().slice(0, input.limit)),
-      new Promise<null>((resolve) => { timer = setTimeout(resolve, WAIT_MS, null); }),
+      new Promise<null>((resolve) => { timer = setTimeout(resolve, WAIT_MS[wait], null); }),
     ]);
     if (runId) addRunEvent(app, runId, "leads", { refs: found?.map((l) => l.ref) ?? [], ms: Date.now() - started, ...(found ? {} : { late: true }) });
     return found ?? [];
@@ -72,11 +72,11 @@ export async function leadsForTurn(app: App, runId: string, threadId: string, pr
   const { first, later } = app.config.search.opening;
   const seen = (turn.continuing && leadSeen.get(threadId)) || new Set<string>();
   leadSeen.set(threadId, seen);
-  const found = await find(app, runId, prep, { ...turn, exclude: new Set([...seen, ...refsIn(told)]), conversationId: turn.continuing ? threadId.split("\n")[0] : null, limit: turn.continuing ? later : first });
+  const found = await find(app, runId, prep, "turn", { ...turn, exclude: new Set([...seen, ...refsIn(told)]), conversationId: turn.continuing ? threadId.split("\n")[0] : null, limit: turn.continuing ? later : first });
   for (const l of found) seen.add(l.ref);
   return found;
 }
 
 /** For a task: as many as a conversation gets at that point, without those its text names. */
 export const leadsForTask = (app: App, runId: string | null, prep: Pick<PreparedRun, "tools" | "recall" | "contextBase">, { told, ...turn }: Turn) =>
-  find(app, runId, prep, { ...turn, exclude: refsIn(told), conversationId: null, limit: app.config.search.opening[turn.continuing ? "later" : "first"] });
+  find(app, runId, prep, "task", { ...turn, exclude: refsIn(told), conversationId: null, limit: app.config.search.opening[turn.continuing ? "later" : "first"] });
