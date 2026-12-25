@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { ownerCalled } from "../../../../lib/owner-name";
 import { state } from "../../../../store";
 import { COLLECT, SCOPE } from "../../lib/my-material";
@@ -10,9 +11,12 @@ import MaterialPlugins from "./MaterialPlugins.vue";
 import RecentChats from "./RecentChats.vue";
 import RuleList from "./RuleList.vue";
 
-/** “采集哪些内容”：两件事各有几档、每种类型的默认、规则和判断它们的模型、最近的会话、单独设过的文档、正在看我材料的插件。 */
+/** “采集哪些内容”：两件事各有几档、每种类型的默认、规则（自己的，和主人写给所有人的）和判断它们的模型、最近的会话、单独设过的文档、正在看我材料的插件。 */
 const { info } = useMyMaterial();
 const owner = ownerCalled(state.me);
+const everyone = computed(() => info.value!.everyone.some((r) => r.enabled));
+/** 本人那一层类型默认就是全局的；没有全局规则的成员不用知道有这一层。 */
+const steps = computed(() => ["单独设的会话和文档", "我的规则，从上往下", ...(info.value!.reads.host ? ["全局规则，从上往下"] : everyone.value ? ["你给某一类选过的处理方式", "全局规则，从上往下"] : []), "按类型的默认"]);
 </script>
 
 <template>
@@ -28,8 +32,8 @@ const owner = ownerCalled(state.me);
         <li><b>谁能看到</b>：只有你，还是同事也查得到，或者可以移进团队空间。</li>
       </ul>
       <p>几处都说到同一份内容时，排在前面的算：</p>
-      <ol class="steps"><li>单独设的会话和文档</li><li>我的规则，从上往下</li><li>按类型的默认</li></ol>
-      <p v-if="info!.reads.host" class="small muted">按类型的默认在 <router-link to="/settings?card=lark-capture">设置 → 采集</router-link> 里改，没另设的成员也按它来。规则只管你自己这一份。</p>
+      <ol class="steps"><li v-for="s in steps" :key="s">{{ s }}</li></ol>
+      <p v-if="info!.reads.host" class="small muted">全局规则和按类型的默认在 <router-link to="/settings?card=capture-rules">设置 → 采集</router-link> 里改，没另设的成员也按它们来。“我的规则”只管你自己这一份。</p>
       <p v-else class="small muted">你没选过的类型，按{{ owner }}定的默认来；你在这里设的盖过它。{{ owner }}设成必须经过的处理插件，你关不掉。</p>
       <details class="small">
         <summary>每一档是什么意思</summary>
@@ -41,6 +45,10 @@ const owner = ownerCalled(state.me);
     </section>
     <KindDefaults />
     <RuleList />
+    <RuleList v-if="everyone" everyone readonly>
+      <template v-if="info!.reads.host">你写给所有人的，对你自己也生效，排在“我的规则”后面。在 <router-link to="/settings?card=capture-rules">设置 → 采集</router-link> 里改。</template>
+      <template v-else>{{ owner }}写给所有人的，对你采集的这一份也生效，你改不了它。想让某些内容不按它来，写一条自己的规则，或者单独设那个会话。</template>
+    </RuleList>
     <JudgeModel />
     <RecentChats />
     <DocChoices />

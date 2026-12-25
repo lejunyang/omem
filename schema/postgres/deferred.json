@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 328,
+  "sqliteVersion": 329,
   "objects": [
     {
       "name": "chunks_fts",
@@ -1406,7 +1406,7 @@
       "references": [
         {
           "file": "src/adapters/channels/lark/personal/chats.ts",
-          "line": 368,
+          "line": 370,
           "static": true
         }
       ]

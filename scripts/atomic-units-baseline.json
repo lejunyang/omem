@@ -132,9 +132,9 @@
   "early": 0
  },
  "kernel/agent": {
-  "read-write": 372,
-  "write-write": 13,
-  "callbacks": 151,
+  "read-write": 373,
+  "write-write": 14,
+  "callbacks": 153,
   "early": 1
  },
  "kernel/asks": {
@@ -194,7 +194,7 @@
  "kernel/runs": {
   "read-write": 6,
   "write-write": 1,
-  "callbacks": 4,
+  "callbacks": 5,
   "early": 5
  },
  "kernel/tools": {
@@ -266,7 +266,7 @@
  "loops/rules": {
   "read-write": 54,
   "write-write": 4,
-  "callbacks": 30,
+  "callbacks": 31,
   "early": 0
  },
  "loops/situations": {

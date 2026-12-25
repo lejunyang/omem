@@ -1,7 +1,7 @@
 /**
- * 交给 Agent 的一件事下面有哪些运行，按 `runs.input` 的 `agentWorkId` 找（清理会话、督办、进展卡片）。以前没有索引，
- * 每查一次就把整张运行表的输入都解析一遍，在主线程上。
+ * 全局采集规则（docs/v2/context/capture-privacy.md 3.8）：主人写给所有人的那些，和个人规则在同一张表，`everyone` 为 1；
+ * `user_id` 是谁写的。原来的都是个人规则。
  */
 export const v328: readonly string[] = [
-  `create index runs_agent_work on runs(json_extract(input, '$.agentWorkId')) where json_extract(input, '$.agentWorkId') is not null;`,
+  "alter table capture_rules add column everyone integer not null default 0",
 ];
