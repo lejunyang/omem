@@ -3,12 +3,14 @@ import { z } from "zod";
 import { moduleDef } from "../../../kernel/tools/registry.ts";
 import { executionSchema } from "../../../kernel/agent/execution.ts";
 import { toolExecution } from "../../../kernel/tools/named-ai.ts";
+import { theirWords } from "../../../kernel/tools/turn.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { policyScope } from "../../../kernel/agent/prompt/ai-policy.ts";
 import { delegateSpace, space, inScope, canRead } from "../../../kernel/tools/scope.ts";
 import { resolveRef } from "../../../core/git.ts";
 import { longTaskForRun } from "../../../loops/supervise/supervisor-code.ts";
 import { queueCodeWork } from "../../../loops/coding/code-delegate.ts";
+import { conditionSchema, conditionsText } from "../../../loops/coding/run/conditions.ts";
 import { normalizeBranchSync } from "../../../loops/coding/branch/code-round-sync.ts";
 import { reviewAIsSchema, syncSchema, validateReviewChecks, checkedBranchSync, reviewAIsOf } from "../../../loops/coding/tools/reviews.ts";
 import { itemFor } from "../../../context/items/tools/requirements.ts";
@@ -29,7 +31,8 @@ export function registerDelegateCodeTool() {
       review_executions: reviewAIsSchema,
       repo_spaces: z.array(z.string()).min(1).describe("要改的代码仓库空间 id；一个需求要同时改几个仓库（如前端和接口）就都写上。业务空间下只有一个仓库时可以写业务空间"),
       title: z.string().max(80).optional().describe("一句话说清要改什么（如“退款只按已发货行计算”），显示在运行列表和进度卡片上；不传取任务第一行"),
-      task: z.string().describe("完整的任务描述：目标、背景、验收标准、相关讨论；多个仓库时写清各自要改什么、接口怎么对上"),
+      task: z.string().describe("任务描述：目标、背景、相关讨论；多个仓库时写清各自要改什么、接口怎么对上。要做到的条件写在 conditions，不写在这里"),
+      conditions: z.array(conditionSchema).max(40).describe("要做到的条件，一条一项，没有就传 []。本人说过的带 said，材料里有的带 ref；都没有的是你自己补的，宿主会在任务里分开写，说明它不是本人的要求。能不补就不补：本人没提、代码里也看不出需要的校验、兜底、兼容、开关不要写"),
       check_command: z.string().optional().describe("验证命令，如 npm test；对所有仓库生效，除非 check_commands 单独指定"),
       check_commands: z.record(z.string(), z.string()).optional().describe("按仓库空间 id 指定的验证命令"),
       space: z.string().optional().describe("任务所属的空间（如项目空间），默认第一个仓库"),
@@ -86,7 +89,7 @@ export function registerDelegateCodeTool() {
       const r = queueCodeWork(ctx.app, {
         spaceId: home,
         title: truncate(a.title?.trim() || a.task.split("\n")[0], 80),
-        input: { task: a.task, ...(supervised ? { goal } : {}), execution, reviewExecution, reviewExecutions: await reviewAIsOf(ctx, a.review_executions), ...(a.design && a.design !== "auto" ? { design: a.design } : {}), ...(ctx.peer ? { peerCoder: { caller: ctx.peer.caller, session: ctx.peer.session, model: ctx.model ?? undefined } } : {}), ...(!ctx.peer && !a.sync_only && ctx.app.config.agents.autoAdvance.taskLoop ? { taskMode: true, ...(a.max_rounds ? { maxRounds: a.max_rounds } : {}) } : {}), ...(a.pre_check === false ? { preCheck: false } : {}), checkCommand: a.check_command, repos: ids, checks: a.check_commands, reviewChecks: a.review_checks, itemId, contextItemId: scoped.contextItemId, ...(a.from_branch ? { fromBranches: Object.fromEntries(ids.map((id) => [id, a.from_branch!])) } : {}), ...(a.branch ? { branchNames: Object.fromEntries(ids.map((id) => [id, a.branch!])) } : {}), ...(a.sync ? { sync: { ...a.sync, ...normalizeBranchSync(a.sync) }, syncOnly: !!a.sync_only } : {}) },
+        input: { task: [a.task.trim(), conditionsText(a.conditions, theirWords(ctx, "conversation"))].filter(Boolean).join("\n\n"), ...(supervised ? { goal } : {}), execution, reviewExecution, reviewExecutions: await reviewAIsOf(ctx, a.review_executions), ...(a.design && a.design !== "auto" ? { design: a.design } : {}), ...(ctx.peer ? { peerCoder: { caller: ctx.peer.caller, session: ctx.peer.session, model: ctx.model ?? undefined } } : {}), ...(!ctx.peer && !a.sync_only && ctx.app.config.agents.autoAdvance.taskLoop ? { taskMode: true, ...(a.max_rounds ? { maxRounds: a.max_rounds } : {}) } : {}), ...(a.pre_check === false ? { preCheck: false } : {}), checkCommand: a.check_command, repos: ids, checks: a.check_commands, reviewChecks: a.review_checks, itemId, contextItemId: scoped.contextItemId, ...(a.from_branch ? { fromBranches: Object.fromEntries(ids.map((id) => [id, a.from_branch!])) } : {}), ...(a.branch ? { branchNames: Object.fromEntries(ids.map((id) => [id, a.branch!])) } : {}), ...(a.sync ? { sync: { ...a.sync, ...normalizeBranchSync(a.sync) }, syncOnly: !!a.sync_only } : {}) },
         parentId: ctx.runId,
         userId,
       });
