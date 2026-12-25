@@ -70,7 +70,9 @@ export const flowSchema = z.object({
   /** 从哪份流程复制来的，和复制时知识库的提交（team/copy.ts）。 */
   from: z.object({ flow: slug, version: z.string().regex(/^[0-9a-f]{7,64}$/).optional() }).strict().optional(),
   for: z.object({ kinds: z.array(z.enum(["todo", "waiting", "watch", "decision"], { error: "事项类型只能是 todo / waiting / watch / decision" })).optional(), spaces: z.array(text(100)).optional() }).strict().optional(),
-  repeat: z.object({ from: slug, every: z.union([z.enum(["manual", "done", "day"]), z.array(weekdays).min(1, "至少选一个星期").refine((v) => new Set(v).size === v.length, "星期不能重复")]).default("manual") }).strict().optional(),
+  repeat: z.object({ from: slug, every: z.union([z.enum(["manual", "done", "day"]), z.array(weekdays).min(1, "至少选一个星期").refine((v) => new Set(v).size === v.length, "星期不能重复")]).default("manual"),
+    /** 自己接连开始几轮以后，再开新的一轮才先问；不写按 `flows.autoAdvance` 数段。 */
+    auto: z.number({ error: "auto 填 0–50 的整数" }).int("auto 填 0–50 的整数").min(0, "auto 填 0–50 的整数").max(50, "auto 填 0–50 的整数").optional() }).strict().optional(),
   stages: z.array(stageSchema).min(1, "流程至少需要一个阶段").max(20, "流程最多 20 个阶段"),
 }).strict().superRefine((f, ctx) => {
   const seen = new Set<string>();
@@ -96,6 +98,7 @@ export const flowSchema = z.object({
     if (s.budget?.minutes !== undefined && !isRun && !(typeof s.by === "object" && "runner" in s.by)) ctx.addIssue({ code: "custom", path: ["stages", i, "budget"], message: "时间预算只适用于由运行承担的阶段" });
     if (s.escalate && (!isRun || !s.ai)) ctx.addIssue({ code: "custom", path: ["stages", i, "escalate"], message: "升档只适用于写了 ai 的运行阶段" });
   });
+  if (f.repeat?.auto !== undefined && f.repeat.every === "manual") ctx.addIssue({ code: "custom", path: ["repeat", "auto"], message: "auto 只用于会自己开始下一轮的流程（every 不是 manual）" });
   if (f.repeat && !seen.has(f.repeat.from)) ctx.addIssue({ code: "custom", path: ["repeat", "from"], message: "下一轮的起点必须是清单里的阶段 id" });
   if (f.stages.every((s) => s.tiers)) ctx.addIssue({ code: "custom", path: ["stages"], message: "至少有一段不写 tiers：没定级的事项也要有事可做" });
   if (f.repeat && f.stages.find((s) => s.id === f.repeat!.from)?.tiers) ctx.addIssue({ code: "custom", path: ["repeat", "from"], message: "下一轮的起点每一级都要有，不能写 tiers" });
@@ -115,8 +118,9 @@ export function describeFlow(f: FlowDefinition) {
   const r = f.repeat;
   if (!r) return "";
   const start = f.stages.find((s) => s.id === r.from)!.name;
+  const asks = r.auto === undefined ? "连续自动开始到上限先问你" : r.auto ? `接连自动开始 ${r.auto} 轮后先问你` : "每次开始前先问你";
   const names = { mon: "一", tue: "二", wed: "三", thu: "四", fri: "五", sat: "六", sun: "日" };
-  return `${r.every === "manual" ? "做完以后停着，你点了才开始下一轮" : r.every === "done" ? "做完以后开始下一轮，连续自动开始到上限先问你" : r.every === "day" ? "每天开始新的一轮，上一轮没做完就不开新的" : `每周${r.every.map((d) => names[d]).join("、周")}开始新的一轮，上一轮没做完就不开新的`}，从「${start}」起`;
+  return `${r.every === "manual" ? "做完以后停着，你点了才开始下一轮" : r.every === "done" ? `做完以后开始下一轮，${asks}` : `${r.every === "day" ? "每天" : `每周${r.every.map((d) => names[d]).join("、周")}`}开始新的一轮，上一轮没做完就不开新的${r.auto === undefined ? "" : `，${asks}`}`}，从「${start}」起`;
 }
 /** A person ref as the definitions read it with no app at hand: the owner is “你”, the item's owner “事项主人”. */
 const plainPerson = (ref: string) => ref === ITEM_OWNER ? "事项主人" : ref === "owner" ? "你" : roleRefOf(ref) ? `角色「${roleRefOf(ref)}」` : ref;

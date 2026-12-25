@@ -11,6 +11,7 @@ import { itemAccess } from "../../../context/items/access.ts";
 import { createAsk, cancelAsk, cancelHostAsks, registerAskHandler } from "../../../kernel/asks/asks.ts";
 import { enqueuePluginEvent } from "../../../kernel/modules/plugins/hooks/event-store.ts";
 import { addRunEvent, getRun } from "../../../kernel/agent/run/runs.ts";
+import { findingComment } from "./comment.ts";
 import type { FindingRow } from "./review.ts";
 
 export type ReviewExternal = Partial<ThreadState> & { url?: string; ref?: string; revision?: string; object?: string; provider?: string;
@@ -136,7 +137,7 @@ async function publish(app: App, id: string, user: string, object: string, ids: 
       if (!anchor) throw Object.assign(new Error("缺少评审时的提交、文件或行号"), { code: "REVIEW_ANCHOR_OUTDATED" });
       const ctx = entry.context(app, user, review.spaceId!, AbortSignal.timeout(15000));
       const ref = await entry.def.publish({ ...ctx, idempotencyKey: sha256(JSON.stringify([id, fid, object])) },
-        { objectKey: target.key, findingId: fid, anchor, body: [f.title, f.detail, f.owner_suggestion || f.suggestion].filter(Boolean).join("\n\n") });
+        { objectKey: target.key, findingId: fid, anchor, body: findingComment(f) });
       Object.assign(ext, { url: ref.url, ref: ref.id, revision: ref.revision, state: "open", delivery: "published" });
     } catch (e) {
       ext.delivery = (e as {code?: string})?.code === "REVIEW_ANCHOR_OUTDATED" ? "relocate" : "failed";

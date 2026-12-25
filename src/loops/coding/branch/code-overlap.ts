@@ -45,9 +45,9 @@ import { reviewWorkspace, workDirOf } from "./workspaces.ts";
 
 const turns = new Map<string, Promise<unknown>>();
 
-/** One turn at a time in a check's session for this work: verifying, answering the coder, looking again. */
-export function withCheck<T>(rootId: string, check: string, fn: () => Promise<T>): Promise<T> {
-  const key = `${rootId}\n${check}`;
+/** One turn at a time in a check's session for this work (checks that share a session share the turn): verifying, answering the coder, looking again. */
+export function withCheck<T>(app: App, rootId: string, check: string, fn: () => Promise<T>): Promise<T> {
+  const key = `${rootId}\n${workState(app, rootId).sessions?.[check]?.group ?? check}`;
   const next = (turns.get(key) ?? Promise.resolve()).then(fn, fn);
   const tail = next.then(() => {}, () => {});
   turns.set(key, tail);
@@ -63,12 +63,21 @@ export function sessionOf(app: App, rootId: string, check: string) {
   if (!s) return undefined;
   return s.used !== undefined && s.used > app.config.sessions.codeResumeMaxTokens ? undefined : s.id;
 }
-export function keepSession(app: App, rootId: string, check: string, id: string | undefined, used: number | undefined) {
+/** The session a stage review of these checks goes on in: the one the same first check led before; a check that sat in another's session starts afresh. */
+export function sessionFor(app: App, rootId: string, checks: string[]) {
+  const s = workState(app, rootId).sessions?.[checks[0]];
+  return s && (s.group ?? checks[0]) === checks[0] ? sessionOf(app, rootId, checks[0]) : undefined;
+}
+/** After a turn of a check (or of the checks sharing one session): its session is this one now, for whoever shares it. */
+export function keepSession(app: App, rootId: string, checks: string | string[], id: string | undefined, used: number | undefined, ai?: { profile: string; model?: string; effort?: string }) {
   if (!id) return;
-  const w = workState(app, rootId);
-  setWorkState(app, rootId, { sessions: { ...(w.sessions ?? {}), [check]: { id, ...(used !== undefined ? { used } : {}) } } });
-  const old = w.sessions?.[check];
-  if (old && old.id !== id) void retireRecordedSession(app, old.id, e => addRunEvent(app, rootId, e.type, e))
+  const before = workState(app, rootId).sessions ?? {};
+  const names = typeof checks === "string" ? Object.keys(before).filter((n) => n !== checks && before[n].id === before[checks]?.id).concat(checks) : checks;
+  const shared = typeof checks === "string" ? before[checks] : checks.length > 1 ? { group: checks[0], ai } : undefined;
+  const sessions = { ...before, ...Object.fromEntries(names.map((n) => [n, { id, ...(used !== undefined ? { used } : {}), ...(shared?.group ? { group: shared.group, ...(shared.ai ? { ai: shared.ai } : {}) } : {}) }])) };
+  setWorkState(app, rootId, { sessions });
+  const kept = new Set(Object.values(sessions).map((s) => s.id));
+  for (const old of new Set(names.flatMap((n) => before[n]?.id ?? []))) if (!kept.has(old)) void retireRecordedSession(app, old, e => addRunEvent(app, rootId, e.type, e))
     .catch(e => console.warn("[omem] 登记旧评审会话清理失败：", (e as Error).message));
 }
 
@@ -85,8 +94,11 @@ export function checkArgs(app: App, rootId: string, check: string, run: Run) {
   const ai = isLook(check) ? workState(app, rootId).lookAI?.[base] : undefined;
   const spec = info.builtin ? undefined : readAgentSpec(app, base);
   if (isLook(check) && !ai) throw new HttpError(409, `${check} 还没有选定模型`);
+  // A check that sat in a shared session goes on in it, on the AI it runs on.
+  const shared = workState(app, rootId).sessions?.[check];
   const execution: Execution | undefined = ai
     ? { ...ai, source: "user", reason: "评审设置里的轮换模型：换模型复看" }
+    : shared?.group && shared.ai && sessionOf(app, rootId, check) ? { ...shared.ai, source: "auto", reason: "接着评审时的会话" }
     : namedReviewAI(run.input as Parameters<typeof namedReviewAI>[0], base)
       ?? crossFamilyExecution(app, run.id, spec ? { spec } : { role: base as RoleName });
   return {
@@ -104,7 +116,7 @@ type CheckTurn = { run: Run; task: string; cwd?: string; spaces: string[]; index
 
 /** One turn of a check for this work (checkArgs), its session kept for the next. */
 export function runCheck(app: App, rootId: string, check: string, t: CheckTurn) {
-  return withCheck(rootId, check, async () => {
+  return withCheck(app, rootId, check, async () => {
     const worktrees = worktreesOf(app, rootId);
     const res = await runRole(app, {
       ...checkArgs(app, rootId, check, t.run),

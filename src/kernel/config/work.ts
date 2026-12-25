@@ -89,6 +89,8 @@ export const workFields = {
       excludedModels: excludedReviewModelsSchema,
       /** Prefer a different maker than the coder; require only adds a warning when unavailable. */
       crossFamily: z.enum(["off", "prefer", "require"]).optional(),
+      /** Which checks share a session (sessions.ts reviewSessions): auto together, two always two sessions, separate one per check. */
+      sessions: z.enum(["auto", "two", "separate"]).optional(),
       /** The models review rounds rotate through from the second round (unless the owner turned it off for a delegation), and second looks use. */
       rotation: z.array(z.object({ profile: z.string().min(1), model: z.string().optional(), effort: z.string().optional() })).max(12).optional(),
     })

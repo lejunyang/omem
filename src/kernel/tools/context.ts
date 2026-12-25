@@ -74,6 +74,10 @@ export interface ToolContext {
   spec?: string;
   /** A review check running under another name than its role or spec (a second look, `<check>@复看`). */
   check?: string;
+  /** The review checks this session covers when they are several (review/sessions.ts): each hand-in names its own. */
+  checks?: string[];
+  /** This review session runs on another device's AI: `code_workspace` reads the checkout here for it, and only reads. */
+  awayReview?: boolean;
   /** Comparison run: writes are recorded for grading, never applied. */
   shadow?: { parentRunId: string | null };
   /** The plugin whose agent is running (docs/v2/plugins.md): plugin_query / plugin_put work on its records. */
