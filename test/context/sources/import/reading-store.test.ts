@@ -20,7 +20,7 @@ import { defaultSchedule } from "../../../../src/kernel/runs/scheduler.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
 import { saveRule } from "../../../../src/loops/rules/store.ts";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
-import { openBatch } from "./opened.ts";
+import { openBatch } from "./results/opened.ts";
 
 const day = 86400_000;
 const owner = { userId: "owner", runId: null };

@@ -11,7 +11,7 @@ import { outcomeStats } from "../../../../src/kernel/asks/notify-outcome.ts";
 import { itemLessons } from "../../../../src/context/items/work/auto.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
-import { openBatch } from "./opened.ts";
+import { openBatch } from "./results/opened.ts";
 
 const apps: App[] = [];
 const setup = () => {

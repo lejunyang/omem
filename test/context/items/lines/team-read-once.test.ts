@@ -17,7 +17,7 @@ import { finishFollow, followContexts, followView } from "../../../../src/loops/
 import { docReaderOf } from "../../../../src/context/sources/intake/doc-copies.ts";
 import { appendToSource, upsertSource } from "../../../../src/context/sources/store.ts";
 import { testApp } from "../../../helpers.ts";
-import { openBatch } from "../../sources/import/opened.ts";
+import { openBatch } from "../../sources/import/results/opened.ts";
 
 /**
  * 团队协作第 3a 期 (docs/v2/context/team-work.md 第 6 节): one 整理 of a group or a document for everyone who is

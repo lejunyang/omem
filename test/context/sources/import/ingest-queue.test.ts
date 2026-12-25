@@ -11,7 +11,7 @@ import { createSpace, relateSpaces } from "../../../../src/core/spaces.ts";
 import { appendToSource, getSource, upsertSource } from "../../../../src/context/sources/store.ts";
 import { persistChatMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { testApp } from "../../../helpers.ts";
-import { openBatch } from "./opened.ts";
+import { openBatch } from "./results/opened.ts";
 
 const apps: ReturnType<typeof testApp>[] = [];
 const setup = () => { const app = testApp(); apps.push(app); return app; };

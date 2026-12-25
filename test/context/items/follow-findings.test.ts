@@ -22,7 +22,7 @@ import { ingestChatContext } from "../../../src/context/sources/intake/ingest-co
 import { saveContext } from "../../../src/loops/intake/listen.ts";
 import { setItemListening } from "../../../src/loops/intake/listen-items.ts";
 import { testApp, testHome } from "../../helpers.ts";
-import { openBatch } from "../sources/import/opened.ts";
+import { openBatch } from "../sources/import/results/opened.ts";
 
 const apps: App[] = [];
 const MIN = 60_000;
