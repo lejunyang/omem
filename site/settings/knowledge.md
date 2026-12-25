@@ -291,7 +291,7 @@ omem setup rerank --threads 8   # 开启；--off 关闭
 
 | 设置 | 范围（默认加粗） | 什么时候改 |
 | --- | --- | --- |
-| 经验的相似度门槛<br>`memory.lessonFloor` | 0–0.9，**0.55** | 后台任务和交办带的经验不对题时调高。对话不受影响 |
+| 经验的相似度门槛<br>`memory.lessonFloor` | 0–0.9，**0.55** | 后台任务和交办带的经验不对题时调高，档案自己的经验也按它。对话不受影响 |
 | 技能说明按相近程度带<br>`agents.skillSuggest.enabled` | **开** / 关 | 关掉后每次给整份技能目录 |
 | 技能的相似度门槛<br>`agents.skillSuggest.threshold` | 0.3–0.9，**0.55** | |
 | 要比别的技能明显更近<br>`agents.skillSuggest.standout` | 0–8，**3.5** | 技能有 30 个以上时才起作用，0 是只看门槛 |
