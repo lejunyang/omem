@@ -96,7 +96,7 @@
 
 依据可以是 `src:<材料id>#L起-L止`、运行 id（也接受 `run:<id>`）、`code-work:<交办首轮id>` 或 `design:<方案id>`。必须是调用者可读的材料。`done: confirm` 时交结果会另问本人，不能代答。本人说还不行会把理由交给同一承担者重做，第三次仍未通过就卡住；运行结束却没交结果时，只有配了 `escalate` 且本轮次数没用完才换档重做，否则卡住。
 
-定义可写 `repeat: { from: plan, every: manual }`（默认手动；也支持 `done / day / [tue, fri]`）。运行阶段的 `ai` 支持 `strong / standard / cheap` 或 `{ profile, model?, effort? }`，档位在配置 `agents.tiers` 中映射。没配档位沿用角色或档案自己的 AI；配错卡住，额度用完等恢复，不自动换更贵的。阶段还可写 `at: "10:00"`、`window: "23:00-05:00"`，按配置时区限制开始，已运行的不因窗口结束停止。
+定义可写 `repeat: { from: plan, every: manual }`（默认手动；也支持 `done / day / [tue, fri]`）。会自己开始下一轮的可加 `auto: 5`：接连自动开始 5 轮后先问本人；不写就按设置里的段数（`flows.autoAdvance`）问。运行阶段的 `ai` 支持 `strong / standard / cheap` 或 `{ profile, model?, effort? }`，档位在配置 `agents.tiers` 中映射。没配档位沿用角色或档案自己的 AI；配错卡住，额度用完等恢复，不自动换更贵的。阶段还可写 `at: "10:00"`、`window: "23:00-05:00"`，按配置时区限制开始，已运行的不因窗口结束停止。
 
 `budget: { minutes: 240, trials: 8 }` 用于运行和 trials 阶段，分钟本轮累计，升档也计时，排队和等本人确认不计。普通运行阶段用满分钟时卡住等本人，trials 用满试验数或分钟时完成本轮阶段并保留队列；普通运行的 trials 字段只保存。`escalate: { to: strong, max: 2 }` 用于写了 `ai` 的这两类阶段。本人可经 `POST /api/items/:id/flow/stages/:stage/budget` 改副本的 `budget`、`escalate.max`，不改模板；同轮重开不重置已用值，新轮重新计数。
 

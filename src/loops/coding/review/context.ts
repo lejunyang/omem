@@ -267,8 +267,9 @@ export type TaskReviewOptions = {
   split: boolean;
   /** The work's tasks so far (code-tasks.ts taskList): checks do not raise them again, review-lead merges into them. */
   tasks(): string;
-  session(check: string): string | undefined;
-  onSession(check: string, id: string | undefined, used: number | undefined): void;
+  /** The session these checks share (code-overlap.ts sessionFor), and what it became after a turn. */
+  session(checks: string[]): string | undefined;
+  onSession(checks: string[], id: string | undefined, used: number | undefined, ai: { profile: string; model?: string; effort?: string }): void;
 };
 
 /** Only replaces a check's own AI. Rotation and owner choices are resolved by the caller first. */
