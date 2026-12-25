@@ -5,10 +5,12 @@ export type ColumnsSpec = {
   labels: string[]; series: Series[]; unit?: string; height?: number;
   /** The label the headline is about: full colour and a larger figure, the rest faded. */
   highlight?: string;
+  /** Several series stand next to each other (two periods, plan and actual) instead of adding up to one column. */
+  beside?: boolean;
   marks?: Mark[]; phases?: Phase[]; lines?: RefLine[]; partial?: string;
 };
 
-/** Columns, stacked or alone: the total on each, reference lines named at the side, stretches of labels bracketed underneath. */
+/** Columns, alone, stacked or side by side: the total (or each figure) on them, reference lines named at the side, stretches of labels bracketed underneath. */
 export function columns(spec: ColumnsSpec): Drawing {
   return (g, b) => {
     const marks = spec.marks ?? [], words = () => draw(g, b, spec, false);
@@ -18,8 +20,10 @@ export function columns(spec: ColumnsSpec): Drawing {
 
 function draw(g: Pen, { x, y, w }: Box, spec: ColumnsSpec, numbered: boolean) {
   const th = g.th, { labels, series, unit = "" } = spec, n = labels.length, m = series.length;
-  const total = labels.map((_, i) => series.reduce((a, s) => a + (s.values[i] ?? 0), 0)), empty = labels.map((_, i) => series.every((s) => s.values[i] === null));
-  const refs = spec.lines ?? [], low = Math.min(0, ...total), high = Math.max(...total, ...refs.map((r) => r.value), low + 1e-9) * 1.08;
+  const apart = !!spec.beside && m > 1, figures = labels.map((_, i) => series.map((s) => s.values[i] ?? 0));
+  // What stands on a label: the stack's height, or the tallest of the columns next to each other.
+  const total = figures.map((v) => (apart ? Math.max(...v) : v.reduce((a, c) => a + c, 0))), empty = labels.map((_, i) => series.every((s) => s.values[i] === null));
+  const refs = spec.lines ?? [], low = Math.min(0, ...total, ...(apart ? figures.flat() : [])), high = Math.max(...total, ...refs.map((r) => r.value), low + 1e-9) * 1.08;
   const ticks = scale(low, high, 4).ticks.filter((t) => t <= high), tick = axisNum(ticks, unit), min = Math.min(low, ticks[0]);
   const L = x + Math.max(...ticks.map((t) => textWidth(tick(t), 11))) + 10, R = x + w - Math.max(0, ...refs.map((r) => textWidth(r.text, 11.5, 500) + 10));
   const marks = (spec.marks ?? []).map((k) => ({ ...k, i: labels.indexOf(k.at) })).sort((a, b) => a.i - b.i);
@@ -33,18 +37,26 @@ function draw(g: Pen, { x, y, w }: Box, spec: ColumnsSpec, numbered: boolean) {
   for (const r of [...refs].sort((a, b) => b.value - a.value)) { g.line(L, Y(r.value), R, Y(r.value), th.sub, { w: 1.4, dash: "6 4" }); side = Math.max(Y(r.value) + 4, side + 15); g.text(R + 8, side, r.text, { size: 11.5, weight: 500, fill: th.sub }); }
 
   // A figure on every column while they are wide enough; past that on the highlighted, the highest and the last.
-  const wide = Math.max(...total.map((t) => textWidth(num(t, unit), 11.5))) + 4 <= band, top = total.indexOf(Math.max(...total));
+  const each = Math.min(24, (band * 0.78) / m), room = apart ? each + 1 : band;
+  const wide = Math.max(...(apart ? figures.flat() : total).map((t) => textWidth(num(t, unit), 11.5))) + (apart ? 0 : 4) <= room, top = total.indexOf(Math.max(...total));
   const every = Math.max(1, Math.ceil((Math.max(...labels.map((l) => textWidth(shortDay(l), 11))) + 8) / band));
   labels.forEach((l, i) => {
     const cx = L + band * (i + 0.5), dim = hi >= 0 && i !== hi, live = series.map((s, k) => ({ k, v: s.values[i] ?? 0 })).filter((s) => s.v !== 0), down = total[i] < 0;
+    if (apart) {
+      series.forEach((s, k) => {
+        const v = s.values[i], bx = cx - (each * m) / 2 + each * k;
+        if (v !== null && v !== 0) g.bar(bx + 1, Math.min(Y(v), Y(0)), each - 2, Math.abs(Y(v) - Y(0)), dim ? th.tint[k] ?? th.context : seriesColor(th, k, s.muted), v < 0 ? "down" : "up");
+        if (wide || i === hi) g.text(bx + each / 2, (v ?? 0) < 0 ? Y(v!) + 15 : Y(v ?? 0) - 6, v === null ? "—" : num(v, unit), { size: 11.5, weight: i === hi ? 600 : 400, fill: i === hi ? th.ink : th.sub, anchor: "middle", halo: i === last ? th.partial : true });
+      });
+    }
     let base = Y(0);
-    live.forEach(({ k, v }, j) => {
+    if (!apart) live.forEach(({ k, v }, j) => {
       const h = Math.abs(Y(v) - Y(0)), color = dim ? (m > 1 ? th.tint[k] ?? th.context : th.dimBar) : seriesColor(th, k, series[k].muted);
       g.bar(cx - bar / 2, down ? base : base - h, bar, h, color, down ? "down" : j === live.length - 1 ? "up" : "flat");
       if (j) g.line(cx - bar / 2, base, cx + bar / 2, base, th.surface, { w: 2 });
       base += down ? h : -h;
     });
-    if (wide || i === hi || i === top || i === n - 1) {
+    if (!apart && (wide || i === hi || i === top || i === n - 1)) {
       const at = down ? base + 15 : base - 6, words = empty[i] ? "—" : num(total[i], unit), tw = textWidth(words, 12, 600);
       for (const r of refs) if (Math.abs(Y(r.value) - (at - 4)) < 9) g.rect(cx - tw / 2 - 4, Y(r.value) - 2, tw + 8, 4, i === last ? th.partial : th.surface);
       g.text(cx, at, words, { size: i === hi ? 14 : 11.5, weight: i === hi ? 600 : 400, fill: i === hi ? th.ink : th.sub, anchor: "middle", halo: i === last ? th.partial : true });

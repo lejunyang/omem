@@ -84,6 +84,10 @@ export const samples: Record<string, Sample> = {
     title: "值班：量在降，响应时间还没稳住", subtitle: "近 12 周，每周五切周", place: "document", beside: true,
     charts: [{ kind: "columns", heading: "工单量", unit: "单", labels: weeks.slice(-12), highlight: "2026-12-25", series: [{ name: "工单", values: tickets.slice(-12) }] }, { kind: "trend", heading: "平均响应", unit: "小时", labels: weeks.slice(-12), series: [{ name: "本组", values: [5, 7, 6, 8, 9, 6.4, 7, 5.2, 9.8, 8, 9, 6.4] }, { name: "全平台", muted: true, values: [28, 30, 31, 29, 27, 33, 35, 32, 31, 30, 36, 30.5] }], lines: [{ value: 12, text: "目标 12" }] }],
   },
+  beside: {
+    title: "两周对比：周三起本周的工单都比上周少", subtitle: "每天新开的工单", place: "message",
+    charts: [{ kind: "columns", unit: "单", beside: true, labels: fortnight.slice(3, 10), series: [{ name: "上周", values: [6, 7, 9, 8, 7, 2, 1] }, { name: "本周", values: [6, 8, 5, 4, 3, null, null] }], marks: [{ at: fortnight[5], text: "新引导上线" }] }],
+  },
   words: {
     title: "四个地区里只有华南没有恢复", subtitle: "每小时成功率", place: "message",
     charts: [{ kind: "trend", unit: "%", start: 90, labels: ["09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00"], missing: [{ from: "12:00", to: "13:00", text: "埋点中断" }], series: [{ name: "华东", values: [99.2, 99.1, 98.9, null, null, 99, 99.3, 99.2] }, { name: "华南", values: [99, 97.2, 94.1, null, null, 93.2, 92.8, 93.5] }, { name: "华北", values: [99.4, 99.3, 99.2, null, null, 99.4, 99.5, 99.4] }, { name: "西南", values: [98.8, 98.6, 97.5, null, null, 98.4, 98.9, 98.8] }] }],

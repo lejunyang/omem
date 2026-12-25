@@ -41,7 +41,7 @@
 | `kind` | 说什么 | `kind` | 说什么 |
 | --- | --- | --- | --- |
 | `trend` | 走势 | `shares` | 构成的变化 |
-| `columns` | 每周、每月的量 | `progress` | 完成多少、离目标多远 |
+| `columns` | 每周、每月的量；几组叠成一根，或并排（`beside`） | `progress` | 完成多少、离目标多远 |
 | `compare` | 两期对比 | `multiples` | 几个对象各一张小走势图 |
 | `metrics` | 几个大数字 | `heat` | 什么时候最集中 |
 | `ranking` | 排行 | `gantt` | 项目排期 |
