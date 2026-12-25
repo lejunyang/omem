@@ -15,7 +15,10 @@ export function sceneWords(scene: InstructionScene, tools: Set<string>) {
     ...(scene.awareness ? ["awareness"] : []), ...(scene.situation ? ["situation"] : []), ...(scene.data ? ["data"] : []), ...(scene.help ? ["help"] : [])];
 }
 
-/** A line may end with its own `<!-- tools: a b -->`: left out when the run has none of them. Null when no such line is left. */
+/**
+ * A line may end with its own `<!-- tools: a b -->`: left out when the run has none of them. Null when that
+ * leaves nothing of a list of such lines; a section with other lines in its list stays.
+ */
 function linesFor(body: string, tools: Set<string>): string | null {
   let had = 0, kept = 0;
   const text = body.replace(/^(.*\S)[ \t]*<!-- tools: ([^\n]*?) -->(?:\n|$)/gm, (_, line: string, names: string) => {
@@ -24,7 +27,7 @@ function linesFor(body: string, tools: Set<string>): string | null {
     kept++;
     return `${line}\n`;
   });
-  return had && !kept ? null : text;
+  return had && !kept && !/^- /m.test(text) ? null : text;
 }
 
 /** Validate every alternative, including a section hidden by a tool or capability. */

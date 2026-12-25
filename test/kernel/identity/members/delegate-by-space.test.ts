@@ -110,8 +110,8 @@ it("助手的工具：能写的空间里有一个能交办就给，发起时按�
   expect(toolAllowed(app, "wang", "delegate_code")).toBe(true);
   expect(toolAllowed(app, "lin", "delegate_code")).toBe(false);
   const within = toolContextForToken(app, issueToolToken({ runId: null, spaceId: "yi", spaces: ["yi", "api"], tools: null, actor: "agent", userId: "wang" }))!;
-  expect((await callTool(within, "delegate_code", { repo_spaces: ["api"], task: "改接口" })).text).toMatch(/没有你能交办编码的仓库/);
-  const both = await tool("wang", "delegate_code", { repo_spaces: ["web", "api"], task: "前后端一起改" });
+  expect((await callTool(within, "delegate_code", { repo_spaces: ["api"], task: "改接口", conditions: [] })).text).toMatch(/没有你能交办编码的仓库/);
+  const both = await tool("wang", "delegate_code", { repo_spaces: ["web", "api"], task: "前后端一起改", conditions: [] });
   expect(both).toMatchObject({ isError: true });
   expect(both.text).toMatch(/在空间 api 没有权限：交办编码/);
   for (const [name, args] of [["review_branch", { repo_spaces: ["api"], branch: "main" }], ["list_branches", { space: "api" }]] as const) {
@@ -120,7 +120,7 @@ it("助手的工具：能写的空间里有一个能交办就给，发起时按�
     expect(refused.text, name).toMatch(/在空间 api 没有权限：交办编码/);
   }
   expect(codeRuns()).toBe(0);
-  const ok = await tool("wang", "delegate_code", { repo_spaces: ["web"], task: "修正退款" });
+  const ok = await tool("wang", "delegate_code", { repo_spaces: ["web"], task: "修正退款", conditions: [] });
   expect(ok.isError, ok.text).toBe(false);
   expect(all(app.db, "select user_id from runs where kind='code'")).toEqual([{ user_id: "wang" }]);
 });

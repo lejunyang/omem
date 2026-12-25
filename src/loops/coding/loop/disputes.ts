@@ -9,6 +9,7 @@ import { namedReviewAI } from "../review/review.ts";
 import { runRole } from "../../../kernel/agent/run/runner.ts";
 import { getRun, runUser, type Run } from "../../../kernel/agent/run/runs.ts";
 import { workDirOf } from "../branch/workspaces.ts";
+import { requireLessonReason } from "../code-lessons.ts";
 
 // ---- review-lead rules on a dispute ----------------------------------------------------------------
 const ARBITRATE_BRIEF = [
@@ -65,6 +66,7 @@ export function ruleDispute(app: App, rootId: string, seq: number, a: { decision
   if (t.state !== "disputed") throw new HttpError(400, `${taskLabel(seq)} 现在是「${TASK_STATE_LABEL[t.state]}」，没有要裁决的异议`);
   const note = { by: "review-lead", kind: "lead" as const, text: `裁决：${{ coder: "异议成立，不做", reviewer: "照评审的意见改", owner: "交给本人" }[a.decision]}：${a.note.trim()}` };
   if (a.decision === "coder") {
+    requireLessonReason(app, `${taskLabel(seq)} `, t.origin.findings ?? [], a.note);
     updateTask(app, rootId, seq, { state: "wontdo" }, note);
     for (const id of t.origin.findings ?? []) run(app.db, "update review_findings set state = 'rejected', triage_note = ? where id = ?", `评审负责人裁决异议成立：${truncate(a.note, 900)}`, id);
   } else if (a.decision === "reviewer") updateTask(app, rootId, seq, { state: "todo" }, note);
