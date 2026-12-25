@@ -31,7 +31,7 @@ export function registerDistillRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/distill/nominations/:id", async (req) => {
     const id = (req.params as { id: string }).id;
-    const b = z.object({ status: z.enum(["pending", "rejected"]), space: z.string().min(1).optional(), note: z.string().trim().max(300).optional() }).parse(req.body ?? {});
+    const b = z.object({ status: z.enum(["pending", "rejected", "merged"]), page: z.string().trim().min(1).max(200).optional(), space: z.string().min(1).optional(), note: z.string().trim().max(300).optional() }).parse(req.body ?? {});
     const { decideNomination } = await import("../distill/nominations.ts");
     return decideNomination(app, id, b);
   });

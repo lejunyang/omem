@@ -67,6 +67,8 @@ async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
   if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 201) throw new HttpError(400, "提议提供方每批条数须为 1–201");
   if (query.kind !== undefined && query.kind !== kindId) return { entries: [], next: null };
   const { where, params } = visibility(app, caller);
+  // Waiting ones are for whose item it is: the installation owner reads others' once settled, and does not have them piling up.
+  where.push("(p.status<>'pending' or p.user_id=?)"); params.push(caller.userId);
   if (query.state !== undefined) {
     const native = (Object.keys(states) as Row["status"][]).find(state => states[state] === query.state);
     if (!native) return { entries: [], next: null };

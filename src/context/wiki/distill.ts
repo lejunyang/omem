@@ -18,8 +18,9 @@ import { refsIn } from "./questions.ts";
 import { heldPage } from "./outline/gate.ts";
 import { plannerAI } from "./outline/planning.ts";
 import { PAGE_WAITS, pagesWait } from "./outline/state.ts";
+import { waitedOutAI } from "../../kernel/agent/prompt/ai-policy.ts";
 import { DEMAND_DAYS, matchedQueryWords } from "./distill/demand.ts";
-import { readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationKind, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
+import { namedPage, putOff, readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationKind, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
 import { slowNominations } from "./distill/page-sources.ts";
 import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, dataTask, briefFor } from "./distill/tasks.ts";
 
@@ -41,9 +42,7 @@ export const RUNS_PER_DAY = 8;
 /** 这些上限现在都能在设置里改（config.wiki.distill），上面的常量只是默认值。 */
 const limits = (app: App) => app.config.wiki.distill;
 const scoutLimit = (app: App, s: Scout) => ({ batch: s.batch, perDay: s.perDay, parallel: s.parallel, ...(limits(app).scouts as Record<string, Partial<Pick<Scout, "batch" | "perDay" | "parallel">> | undefined>)[s.kind] });
-/** Pages one batch may write: a planner that wants more leaves the rest for the next batch. */
-const PAGES_PER_BATCH = 4;
-/** A nomination a batch left without a word goes back once, then to the owner. */
+/** A nomination left without a word, or whose page did not get written, goes back once; after that it waits for its material to change. */
 const MAX_TRIES = 2;
 
 const groupOf = (kind: NominationKind) => (kind === "case" || kind === "knowledge" ? "page" : kind);
@@ -307,8 +306,7 @@ export async function roleBlocked(app: App, role: RoleName, user?: string): Prom
   }
 }
 
-const EXPIRED_NOTE = "30 天没有人问到这个主题";
-
+/** How much a page nomination was asked for lately: what nobody asked about is written last, never dropped. */
 function pageDemand(app: App, rows: NominationRow[], at: number, demand: Map<string, number>) {
   const since = new Date(at - DEMAND_DAYS * DAY).toISOString();
   const until = new Date(at).toISOString();
@@ -316,19 +314,14 @@ function pageDemand(app: App, rows: NominationRow[], at: number, demand: Map<str
     `select s.query from search_log s join runs r on r.id = s.run_id
      where r.space_id = ? and s.purpose = 'answer' and s.at >= ? and s.at <= ?`,
     rows[0].space_id, since, until).map(s => queryTerms(s.query));
-  return rows.filter(n => {
+  for (const n of rows) {
     const words = new Set(terms(`${n.object ?? ""} ${n.conclusion}`));
     let score = 0;
     for (const query of queries) if (matchedQueryWords(query, words)) score++;
     if (n.created_at > since && (n.corrected || n.origin === "sweep" || n.origin === "backfill" ||
         (n.origin === "scout" && one(app.db, "select 1 from distill_leads where nomination = ? and kind = 'miss'", n.id)))) score++;
-    if (!score && !n.corrected && n.created_at <= since) {
-      run(app.db, "update distill_nominations set status = 'rejected', note = ?, updated_at = ? where id = ?", EXPIRED_NOTE, until, n.id);
-      return false;
-    }
     demand.set(n.id, score);
-    return true;
-  });
+  }
 }
 
 /** Nominations waiting for a batch, by space and group, oldest first. */
@@ -362,8 +355,11 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
   // 名额收紧了的来源（distill/page-sources.ts）：提名排在后面，当天占满一半批数的先等着。
   const slow = slowNominations(app, [...groups.values()].filter(rs => groupOf(rs[0].kind) === "page").flat(), at);
   for (const [key, rs] of groups) {
-    // 提纲或样张还没定的空间，页面提名先等着，也不算过期（outline/state.ts）。
-    if (groupOf(rs[0].kind) === "page" && due(rs, at)) groups.set(key, pagesWait(app, rs[0].space_id) ? [] : pageDemand(app, rs, at, demand).filter(n => !slow.wait.has(n.id)));
+    if (groupOf(rs[0].kind) !== "page" || !due(rs, at)) continue;
+    // 提纲或样张还没定的空间，页面提名先等着（outline/state.ts）。
+    const wait = !!pagesWait(app, rs[0].space_id);
+    if (!wait) pageDemand(app, rs, at, demand);
+    groups.set(key, wait ? [] : rs.filter(n => !slow.wait.has(n.id)));
   }
   const ready = [...groups].filter(([, rs]) => due(rs, at))
     .map(([key, rs]) => ({ key, rs, last: lastRun(key) }))
@@ -391,7 +387,8 @@ export function nextBatch(app: App, at = Date.now()): { space: string; group: st
   }
   const [key, rs] = next;
   const [space, group] = key.split("\u0000");
-  const sorted = [...rs].sort((a, b) => Number(slow.last.has(a.id)) - Number(slow.last.has(b.id)) || (demand.get(b.id) ?? 0) - (demand.get(a.id) ?? 0) ||
+  const checked = (n: NominationRow) => n.note.startsWith("later:");
+  const sorted = [...rs].sort((a, b) => Number(checked(b)) - Number(checked(a)) || Number(slow.last.has(a.id)) - Number(slow.last.has(b.id)) || (demand.get(b.id) ?? 0) - (demand.get(a.id) ?? 0) ||
     a.topic.localeCompare(b.topic) || b.corrected - a.corrected || a.created_at.localeCompare(b.created_at));
   return { space, group, ids: sorted.slice(0, group === "data" ? limits(app).writing.dataBatch : limits(app).writing.batch).map((r) => r.id) };
 }
@@ -487,7 +484,7 @@ export async function runDistill(ctx: RunContext) {
     const plan = (json<{ plan?: { slug: string; title: string; kind: string; question: string; outline: string; entry_points: string[]; section?: string; who?: string }[] }>(one<{ output: string }>(app.db, "select output from runs where id = ?", ctx.run.id)?.output ?? "{}", {}).plan ?? []);
     const into = new Map<string, NominationRow[]>();
     for (const n of rowsOf(app, ids).filter((x) => x.status === "pending" && x.write_run === null && x.note.startsWith("page:"))) {
-      const slug = n.note.slice(5).split("\n")[0].trim();
+      const slug = namedPage(n.note);
       into.set(slug, [...(into.get(slug) ?? []), n]);
     }
     const briefs = [...plan, ...[...into].filter(([slug]) => !plan.some((p) => p.slug === slug)).map(([slug, ns]) => briefFor(ns[0], slug))].slice(0, limits(app).writing.pagesPerBatch);
@@ -511,30 +508,36 @@ export async function runDistill(ctx: RunContext) {
     readable(list);
     summary = r.text.trim();
   }
-  // What the batch left without a word goes back to wait once more, then to the owner.
-  const left = rowsOf(app, ids).filter((n) => n.status === "pending" && !n.write_run);
-  for (const n of left) {
-    const tries = n.tries + 1;
-    run(app.db, "update distill_nominations set batch_run = null, tries = ?, status = ?, note = ?, updated_at = ? where id = ?", tries, tries >= MAX_TRIES ? "owner" : "pending",
-      tries >= MAX_TRIES ? "写作两次都没有给出结论，留给主人看" : n.note.startsWith("page:") ? n.note : "", now(), n.id);
+  // What the batch left without a word goes back to wait once more; pages past its share go first in the next.
+  for (const n of rowsOf(app, ids).filter((n) => n.status === "pending" && !n.write_run)) {
+    const later = n.note.startsWith("later:");
+    if (n.note.startsWith("page:")) putOff(app, n.id, namedPage(n.note), n.note.split("\n").slice(1).join("\n"));
+    else if (!later || n.batch_run) goBack(app, n, "写作两次都没有给出结论", later ? n.note : ""); // without a batch it was put off just now
   }
   const after = rowsOf(app, ids);
   const count = (s: NominationStatus) => after.filter((n) => n.status === s).length;
   if (skipped) summary = [`${skipped} 条因依据读不到没有写。`, summary].filter(Boolean).join("\n");
-  return { quiet: true, nominations: ids.length, written: count("written"), merged: count("merged"), rejected: count("rejected"), owner: count("owner"), writing: after.filter((n) => n.status === "pending" && n.write_run).length, summary: truncate(summary, 1500) };
+  return { quiet: true, nominations: ids.length, written: count("written"), merged: count("merged"), rejected: count("rejected"), insufficient: count("insufficient"), writing: after.filter((n) => n.status === "pending" && n.write_run).length, summary: truncate(summary, 1500) };
+}
+
+/** Another batch takes it; the second time it waits for what it cites to change, with why. */
+function goBack(app: App, n: NominationRow, why: string, note: string) {
+  const tries = n.tries + 1, stop = tries >= MAX_TRIES;
+  run(app.db, "update distill_nominations set write_run = null, batch_run = null, tries = ?, status = ?, note = ?, updated_at = ? where id = ?",
+    tries, stop ? "insufficient" : "pending", stop ? truncate(`${why}，引用的材料有更新时再写`, 300) : note, now(), n.id);
 }
 
 /**
- * A published page counts as written (a new page) or merged (the page was there), unless its check ended
- * with points still open: that one goes to the owner. A space with checks off, or a check that never
- * answered (the nightly audit takes those first), counts as before. A writer that stopped for lack of
- * material leaves the nomination waiting for that material; a failed run waits for another batch, twice failed goes to the owner.
+ * A published page counts as written (a new page) or merged (the page was there), also when its check ended
+ * with points still open: they are on the page (its check record and open questions), where the nightly audit
+ * and later material take them up. A writer that stopped for lack of material leaves the nomination waiting
+ * for that material; a failed run waits for another batch, and one that never got an AI does not count as tried.
  */
 export function settleWriteRun(app: App, r: Run) {
   if (!moduleEnabled("wiki")) return;
   const ids = (r.input as { distill?: string[] }).distill;
   if (!ids?.length || (r.status !== "done" && r.status !== "failed" && r.status !== "cancelled")) return;
-  const { page, published, check, stayQuiet } = r.output, held = heldPage(r);
+  const { page, published, stayQuiet } = r.output, held = heldPage(r);
   const slug = (r.input as { brief?: { slug?: string } }).brief?.slug ?? "";
   const space = r.spaceId ?? "";
   const saved = r.status === "done" && published === true && page;
@@ -547,15 +550,12 @@ export function settleWriteRun(app: App, r: Run) {
       } else if (r.status === "done" && held) {
         // 判了不单独成页，不算没写成。要并进已有页的已经改由那次修改结算（outline/gate.ts）。
         run(app.db, "update distill_nominations set status = 'rejected', note = ?, updated_at = ? where id = ?", truncate(`没有单独成页：${held.reason}`, 300), now(), n.id);
-      } else if (saved && check !== "open") {
-        run(app.db, "update distill_nominations set status = ?, result = ?, written_at = ?, updated_at = ? where id = ?", before ? "merged" : "written", JSON.stringify([`page:${space}/${slug}`]), now(), now(), n.id);
       } else if (saved) {
-        // Published with the checker's points still open: the owner's to look at, not counted as written.
-        run(app.db, "update distill_nominations set status = 'owner', note = ?, updated_at = ? where id = ?", `页面 ${slug} 已发布，核对还有意见，请本人查看`, now(), n.id);
-      } else {
-        const tries = n.tries + 1;
-        run(app.db, "update distill_nominations set write_run = null, batch_run = null, tries = ?, status = ?, note = ?, updated_at = ? where id = ?", tries, tries >= MAX_TRIES ? "owner" : "pending", tries >= MAX_TRIES ? `页面 ${slug} 两次都没有写成，留给主人看` : "", now(), n.id);
-      }
+        run(app.db, "update distill_nominations set status = ?, result = ?, written_at = ?, updated_at = ? where id = ?", before ? "merged" : "written", JSON.stringify([`page:${space}/${slug}`]), now(), now(), n.id);
+      } else if (waitedOutAI(r.error)) {
+        run(app.db, "update distill_nominations set write_run = null where id = ?", n.id);
+        putOff(app, n.id, slug, "上次没等到可用的 AI");
+      } else goBack(app, n, `页面 ${slug} 两次都没有写成`, "");
     }
   });
 }
@@ -588,7 +588,7 @@ export function settleWrites(app: App) {
 // ---------------------------------------------------------------- what came of it (数据页)
 
 /**
- * The numbers the data page shows: nominated, written by sort, merged, rejected, for the owner, earlier
+ * The numbers the data page shows: nominated, written by sort, merged, rejected, short of material, earlier
  * writes sent back after a correction, and how often what was written got used afterwards — pages read,
  * memories recalled and used, entries cited — plus the backfill's progress.
  */
@@ -617,10 +617,7 @@ export function distillStats(app: App, o: { from: string; to: string; spaces: st
       const pending = x.target.startsWith("mem:") ? !!one(app.db, "select 1 from memories where id = ? and reviewed_at is null", x.target.slice(4)) : !!x.run_id && !!one(app.db, "select 1 from runs where id = ? and status in ('queued','running')", x.run_id);
       return { ...x, changed, pending };
     });
-  const expired = all<NominationRow>(app.db, `select * from distill_nominations
-    where status = 'rejected' and kind in ('knowledge','case') and note = ? and updated_at >= ? and updated_at < ?
-    order by updated_at desc`, EXPIRED_NOTE, o.from, o.to).filter(n => !o.spaces || o.spaces.includes(n.space_id));
-  return { rows, expired, done, used, rechecks, waits: waitReasons(app, rows), backfill: backfillProgress(app) };
+  return { rows, done, used, rechecks, waits: waitReasons(app, rows), backfill: backfillProgress(app) };
 }
 
 // ---------------------------------------------------------------- tasks swept before nominating existed
