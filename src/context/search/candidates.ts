@@ -47,6 +47,7 @@ function ages(app: App, refs: readonly string[]): Map<string, number> {
   ].map((r) => [r.ref, Math.max(0, (at - Date.parse(r.at)) / DAY)]));
 }
 
+/** @apart A row of its own: how old each candidate is may be read a moment before. */
 export function keepCandidates(app: App, runId: string, kind: CandidateKind, shown: number, list: readonly Candidate[]) {
   const kept = list.slice(0, KEPT), age = ages(app, kept.map((c) => c.ref));
   run(app.db, "insert into search_candidates(run_id, at, kind, shown, list) values(?,?,?,?,?)", runId, now(), kind, Math.min(shown, kept.length),
