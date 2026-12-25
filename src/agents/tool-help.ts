@@ -8,7 +8,9 @@ import { PAIR_LABELS } from "../loops/chat/pair/pair-labels.ts";
  */
 import type { Capability } from "../kernel/identity/capabilities.ts";
 import type { GlobalPerm } from "../kernel/identity/permissions.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { groupPage, helpPage, namedSection, nearSections } from "../kernel/tools/help-pages.ts";
+import { describeParams } from "../kernel/tools/shapes.ts";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -61,7 +63,8 @@ export const DIRECT_ALL = 30;
  * needs (`group:read` without `group:curate`). Every tool is in exactly one group
  * (test/kernel/tools/tool-help.test.ts); a new tool goes into the group of its purpose, or a new group when none
  * fits, never a catch-all. `doc` is the reference page at skills/omem/references/<doc>.md (several
- * groups share one; plugin groups have none), what omem_help(<group>) returns.
+ * groups share one; plugin groups have none): omem_help(<group>) returns the group's sections of it
+ * (kernel/tools/help-pages.ts).
  */
 export type ToolCapability = Capability | GlobalPerm | "memory.write" | "wiki.write" | "owner";
 export const TOOL_GROUPS: { capability: ToolCapability; id: string; label: string; doc?: string; tools: readonly string[] }[] = [
@@ -211,8 +214,8 @@ export function metaSchemas(rest: ToolInfo[]): ToolInfo[] {
   return [
     {
       name: "omem_help",
-      description: `查看 omem 工具的用法：topic 填工具名（可用逗号分隔多个）看完整说明和参数；填分组 id（${TOOL_GROUPS.map((g) => g.id).join("、")}，或插件 id）看这一类的做法和要点；不填列出本次能用的全部工具。`,
-      inputSchema: { type: "object", properties: { topic: { type: "string", description: "工具名、分组 id，或不填" } } },
+      description: `查看 omem 工具的用法：topic 填工具名（可用逗号分隔多个）看完整说明和参数；填分组 id（${TOOL_GROUPS.map((g) => g.id).join("、")}，或插件 id）看这一类的做法和要点；填说明里提到的节名只看那一节；不填列出本次能用的全部工具。`,
+      inputSchema: { type: "object", properties: { topic: { type: "string", description: "工具名、分组 id、节名，或不填" } } },
     },
     {
       name: "omem_call",
@@ -226,40 +229,10 @@ export function metaSchemas(rest: ToolInfo[]): ToolInfo[] {
   ];
 }
 
-/** Readable parameter list from a JSON Schema: what a model needs to fill the call. */
-export function describeParams(schema: Record<string, unknown>, indent = ""): string {
-  const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
-  const required = new Set((schema.required ?? []) as string[]);
-  const lines: string[] = [];
-  for (const [name, p] of Object.entries(props)) {
-    const s = unwrap(p);
-    const desc = (p.description ?? s.description ?? "") as string;
-    lines.push(`${indent}- ${name}（${typeName(s)}${required.has(name) ? "，必填" : ""}）${desc ? `：${desc}` : ""}`);
-    const item = s.type === "array" ? unwrap((s.items ?? {}) as Record<string, unknown>) : s;
-    if (item.properties && indent.length < 8) lines.push(describeParams(item, indent + "  "));
-  }
-  return lines.join("\n");
-}
+/** A practice given along with a tool's parameters; a longer one is only named. */
+const WITH_TOOL = 1_600;
 
-function unwrap(s: Record<string, unknown>): Record<string, unknown> {
-  const alt = (s.anyOf ?? s.oneOf) as Record<string, unknown>[] | undefined;
-  if (alt) {
-    const real = alt.filter((a) => a.type !== "null");
-    if (real.length === 1) return { ...unwrap(real[0]), description: s.description ?? real[0].description };
-  }
-  return s;
-}
-
-function typeName(s: Record<string, unknown>): string {
-  if (s.enum) return (s.enum as unknown[]).map((v) => JSON.stringify(v)).join(" | ");
-  if (s.const !== undefined) return JSON.stringify(s.const);
-  const alt = (s.anyOf ?? s.oneOf) as Record<string, unknown>[] | undefined;
-  if (alt) return alt.map((a) => typeName(unwrap(a))).join(" | ");
-  if (s.type === "array") return `${typeName(unwrap((s.items ?? {}) as Record<string, unknown>))}[]`;
-  return Array.isArray(s.type) ? s.type.join(" | ") : ((s.type as string) ?? "任意");
-}
-
-/** omem_help: one or more tools in full, an area's reference page, or everything this run may use. */
+/** omem_help: one or more tools in full, an area's sections of its reference page, one section by name, or everything this run may use. */
 export function helpText(allowed: ToolInfo[], topic?: string | null): string {
   const t = topic?.trim();
   if (!t)
@@ -267,25 +240,28 @@ export function helpText(allowed: ToolInfo[], topic?: string | null): string {
   // A group id, or a reference page several groups share.
   const groups = TOOL_GROUPS.filter((g) => g.id === t || g.doc === t);
   if (groups.length) {
-    const dir = omemSkillDir();
-    const docs = [...new Set(groups.map((g) => g.doc ?? g.id))].map((d) => {
-      const file = dir && join(dir, "references", `${d}.md`);
-      return file && existsSync(file) ? readFileSync(file, "utf8").replace(/\r\n/g, "\n").trim() : "";
-    });
+    const dir = omemSkillDir(), asked = new Set(groups.map((g) => g.id));
+    const docs = [...new Set(groups.map((g) => g.doc ?? g.id))].map((d) => { const page = helpPage(dir, d); return page ? groupPage(page, asked) : ""; });
     const lists = groups.map((g) => {
       const mine = allowed.filter((x) => g.tools.includes(x.name));
       return `本次能用的${g.label}工具（${g.id}）：\n${mine.length ? mine.map((x) => `- ${x.name}：${summary(x.description)}`).join("\n") : "（无）"}`;
     });
     return `${docs.filter(Boolean).join("\n\n")}\n\n${lists.join("\n\n")}`.trim();
   }
+  const dir = omemSkillDir(), pages = new Map([...new Set(TOOL_GROUPS.map((g) => g.doc ?? g.id))].flatMap((d) => { const page = helpPage(dir, d); return page ? [[d, page] as const] : []; }));
+  const named = namedSection([...pages.values()], t);
+  if (named) return named.text;
+  if (/[\u4e00-\u9fff]/.test(t)) return `没有「${t}」这一节。${nearSections([...pages.values()], t).map((x, i) => `${i ? "" : "名字相近的："}「${x}」`).join("")}`;
   const names = t.split(/[,，\s]+/).filter(Boolean);
-  return names
+  // The practice that goes with the tools asked about, once each.
+  const about = new Set(names.filter((n) => allowed.some((a) => a.name === n)).flatMap((n) => [...pages.values()].flatMap((p) => p.sections.filter((x) => x.tools.includes(n)))));
+  return [...names
     .map((n) => {
       const x = allowed.find((a) => a.name === n);
       if (!x) return MERGED_TOOLS[n] ? `${n} 已并入 ${MERGED_TOOLS[n].into}：${MERGED_TOOLS[n].how}。` : `${n}：本次不能用或没有这个工具。`;
       const params = describeParams(x.inputSchema);
       return `## ${x.name}\n\n${x.description}\n\n参数：\n${params || "（无）"}`;
-    })
+    }), ...[...about].map((x) => (x.text.length <= WITH_TOOL ? x.text : `做法较长，见 omem_help(topic="${x.title}")。`))]
     .join("\n\n");
 }
 

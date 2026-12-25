@@ -51,6 +51,14 @@ describe("make_chart", () => {
     expect((await callTool(box, "make_chart", { path: join(app.home, "config.json") })).text).toContain("找不到数据文件");
   });
 
+  it("its help lists every kind of chart with its fields", async () => {
+    const { helpText } = await import("../../../src/agents/tool-help.ts"), { toolSchemas } = await import("../../../src/kernel/tools/catalog.ts");
+    const help = helpText(toolSchemas(null), "make_chart");
+    for (const kind of ["trend", "columns", "compare", "metrics", "ranking", "funnel", "waterfall", "shares", "progress", "multiples", "heat", "gantt", "table"]) expect(help).toContain(`- kind: "${kind}"`);
+    expect(help).toContain("milestones?: { at: string");
+    expect(help).toContain("## 数据图表");
+  });
+
   it("says what to change instead of drawing something wrong", async () => {
     const app = testApp(), r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "周报" });
     const wrong = await callTool(ctx(app, r.id), "make_chart", { ...picture, charts: [{ ...picture.charts[0], highlight: "2026-04-01" }] });

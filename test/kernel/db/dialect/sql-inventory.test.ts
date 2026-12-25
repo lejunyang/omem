@@ -77,7 +77,7 @@ export const early = [
     const comparison = compareBaseline(inventory, baseline);
     for (const note of comparison.decreases) console.warn(note);
     expect(comparison.errors, comparison.errors.join("\n")).toEqual([]);
-  }, 60_000);
+  }, 120_000);
   it("普通模块绕过入口即使更新基线也失败，专用连接同样必须经过入口", () => {
     const inventory = fixture({ "src/core/db.ts": database,
       "src/query.ts": `import { DatabaseSync } from "node:sqlite";

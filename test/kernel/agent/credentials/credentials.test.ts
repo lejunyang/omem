@@ -455,7 +455,7 @@ posixIt("提前半小时续签，过了短令牌期限仍重试，恢复不通�
   await checkCredential(app, "ann", kind);
   expect(notices()).toEqual([expect.objectContaining({ title: "示例授权 登录过期了" })]);
 });
-posixIt("成员两周没用过的登录，每日检查不再提醒过期；登录或用过之后照常提醒", async () => {
+posixIt("成员两周没用过、或本人的登录能替他查的，每日检查不提醒过期；用过而本人的登录又借不了时提醒", async () => {
   const kind = "sample:sso";
   let state: "ok" | "expired" = "ok";
   add({ async check() { return { state }; } });
@@ -470,7 +470,11 @@ posixIt("成员两周没用过的登录，每日检查不再提醒过期；登�
   expect(notices()).toHaveLength(0);
   // 一次运行用过它（credential-outcome.ts 记 last_used_at），之后的检查照常提醒。
   run(app.db, "update credential_holds set last_used_at=? where user_id='ann' and kind=?", new Date().toISOString(), kind);
+  app.config.credentials.ownerFallback = true;
   vi.setSystemTime(Date.now() + 86400_000);
+  await checkCredential(app, "ann", kind);
+  expect(notices()).toHaveLength(0);
+  setCredentialSharing(app, "owner", kind, { scope: "self" });
   await checkCredential(app, "ann", kind);
   expect(notices()).toEqual([{ title: "示例授权 登录过期了" }]);
 });

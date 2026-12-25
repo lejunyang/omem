@@ -1,6 +1,7 @@
 # 数据图表、图片生成与二维码（media）
 
 ## 数据图表
+<!-- tools: make_chart -->
 
 - `make_chart`：把数据画成一张排好版的图片，用在飞书文档里、专门要图片时，和 `show` 的 `chart` 表达不了的图形。你只给数据、结论标题和标注，字体、配色、尺寸和标注避让由宿主定。只在运行里可用，不花钱、不调模型。
 - 参数：`title`（一句结论）、`subtitle`、`note`、`charts`（每块一个 `kind`：`trend` 走势、`columns` 柱状、`compare` 两期对比、`metrics` 指标、`ranking` 排行、`funnel` 漏斗、`waterfall` 增减拆解、`shares` 构成、`progress` 进度、`multiples` 小多图、`heat` 热力、`gantt` 排期、`table` 表）、`place`（`message` / `document` / `document_half`）、`beside`（几块并排）。有人指定时才写 `style`（`press` 报刊 / `lark` 飞书原生 / `soft` 柔光面板）和 `color`（蓝、绿……或 `#1c5d99`）。
