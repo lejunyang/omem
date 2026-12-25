@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { all, one, run, stmt, exec } from "../../core/db.ts";
+import { all, iterate, one, run, stmt, exec } from "../../core/db.ts";
 import { levelSql } from "../sources/intake/attention.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextOwner, TextIndexBackend } from "./text-index.ts";
 import { textScope } from "./text-scope.ts";
@@ -7,6 +7,9 @@ import { classExclusion } from "../../kernel/modules/context-classes.ts";
 
 /** A set of ids read from one JSON array parameter (source ids, ids left out, the originals a share entry opens). */
 const ID_SET = "(select value from json_each(?))";
+
+/** How many of the best passages are read back at first for each one wanted, and at most at a time. */
+const AHEAD = 4, MOST = 50_000;
 
 type Database = App["db"];
 const definitions = {
@@ -95,14 +98,15 @@ export class SQLiteTextIndex implements TextIndexBackend {
     const d = definitions[kind], v = args.visibility ?? {}, a = d.alias;
     const space = textScope(kind, a, args, ID_SET);
     if (!args.terms.length || !space) return [];
-    const params: (string | number)[] = [args.terms.map(t => `"${t.replace(/"/g, '""')}"`).join(" OR "), ...space.params];
+    const match = args.terms.map(t => `"${t.replace(/"/g, '""')}"`).join(" OR ");
+    const params: (string | number)[] = [...space.params];
     const scope = space.sql;
     let filter = "";
     let columns: string;
     let join: string;
     if (kind === "chunk") {
       columns = `c.id,c.space_id,c.title,c.path,c.source_id,s.uri,s.kind,s.title stitle,c.line_start,c.line_end,c.text,${levelSql()} attention,s.hash`;
-      join = "join chunks c on c.id = f.rowid join sources s on s.id = c.source_id";
+      join = "chunks c join sources s on s.id = c.source_id";
       if (v.sourceKinds?.length) { filter += ` and s.kind in (${v.sourceKinds.map(() => "?").join(",")})`; params.push(...v.sourceKinds); }
       if (v.sourceIds) { filter += ` and c.source_id in ${ID_SET}`; params.push(JSON.stringify(v.sourceIds)); }
       filter += ` and s.deleted_at is null ${v.includeIgnored ? "" : `and coalesce(${levelSql()}, '') != 'ignore'`}`;
@@ -128,7 +132,34 @@ export class SQLiteTextIndex implements TextIndexBackend {
     }
     const weights = args.weights ?? [d.weight, 1];
     const rank = `bm25(${d.table}, ${weights[0]}, ${weights[1]})`;
-    const rows = all<TextData[K] & { text_score: number }>(this.db, `select ${columns},${rank} text_score from ${d.table} f ${join} where ${d.table} match ? ${scope} ${filter} order by ${rank} limit ?`, ...params, args.limit);
+    if (kind === "chunk") return this.bestChunks(match, rank, `select ${columns} from ${join} where c.id in ${ID_SET} ${scope} ${filter}`, params, args.limit) as unknown as TextMatch<K>[];
+    const rows = all<TextData[K] & { text_score: number }>(this.db, `select ${columns},${rank} text_score from ${d.table} f ${join} where ${d.table} match ? ${scope} ${filter} order by ${rank} limit ?`, match, ...params, args.limit);
     return rows.map(({ text_score, ...data }, rank) => ({ id: String(data.id), rank, score: text_score, data: data as unknown as TextData[K] }));
+  }
+  /**
+   * Passages ranked by the index alone, then read back from the best down until enough of them are in scope: the same
+   * ones, in the same order, as ranking them joined. Joined first, every passage with a common word in it had its row
+   * and its source read, a few hundred thousand of them for the sixty that are kept.
+   */
+  private bestChunks(match: string, rank: string, read: string, params: (string | number)[], limit: number): TextMatch<"chunk">[] {
+    const out: TextMatch<"chunk">[] = [];
+    let batch: { id: number; score: number }[] = [], size = limit * AHEAD;
+    const take = () => {
+      const rows = new Map(all<TextData["chunk"]>(this.db, read, JSON.stringify(batch.map(r => r.id)), ...params).map(r => [r.id, r]));
+      for (const { id, score } of batch) {
+        const data = rows.get(id);
+        if (data && out.length < limit) out.push({ id: String(id), rank: out.length, score, data });
+      }
+      batch = [];
+      size = Math.min(size * 2, MOST);
+    };
+    for (const r of iterate<{ id: number; score: number }>(this.db, `select rowid id, ${rank} score from chunks_fts where chunks_fts match ? order by ${rank}`, match)) {
+      batch.push(r);
+      if (batch.length < size) continue;
+      take();
+      if (out.length >= limit) return out;
+    }
+    if (batch.length) take();
+    return out;
   }
 }

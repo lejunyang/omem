@@ -181,6 +181,32 @@ describe("TextIndex boundary", () => {
     } finally { closeReadProcess(app); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   }, 60_000);
 
+  it("finds the passages in scope however many better ones lie outside it", async () => {
+    const app = sqliteTestApp();
+    try {
+      createSpace(app, { id: "busy", name: "项目 A", kind: "project" });
+      const text = (n: number) => `退款 ${"refundPayment ".repeat(n % 7 + 1)}`;
+      for (let i = 0; i < 90; i++) upsertSource(app, { spaceId: "busy", kind: "doc", uri: `better-${i}`, title: "退款 refundPayment", text: text(i) });
+      const mine = Array.from({ length: 9 }, (_, i) => upsertSource(app, { spaceId: "personal", kind: i % 3 ? "doc" : "note", uri: `mine-${i}`, title: "别的事", text: `${"别的 说明 ".repeat(20 + i)}${text(i)}` }).id);
+      deleteSource(app, mine[1]);
+      run(app.db, "update sources set attention = 'ignore' where id = ?", mine[2]);
+      const { textIndex } = await import("../../../../src/context/search/text-index.ts");
+      const { queryTerms } = await import("../../../../src/context/search/tokenize.ts");
+      const terms = queryTerms("退款 refundPayment"), match = matchQuery("退款 refundPayment")!;
+      // Ranked joined, as it was written before: the same passages in the same order, few or many of them wanted.
+      const joined = (where: string, limit: number, ...params: string[]) => all<{ id: number; score: number }>(app.db, `select c.id,bm25(chunks_fts,4,1) score from chunks_fts f join chunks c on c.id=f.rowid join sources s on s.id=c.source_id
+        where chunks_fts match ? and s.deleted_at is null and coalesce(s.attention,'') != 'ignore' ${where} order by bm25(chunks_fts,4,1) limit ?`, match, ...params, limit).map(r => ({ id: String(r.id), score: r.score }));
+      const found = (limit: number, args: object) => textIndex(app).query("chunk", { terms, limit, ...args }).map(({ id, score }) => ({ id, score }));
+      for (const limit of [1, 2, 5, 60]) {
+        expect(found(limit, { spaces: ["personal"] })).toEqual(joined("and c.space_id = ?", limit, "personal"));
+        expect(found(limit, { spaces: ["personal"], visibility: { sourceKinds: ["note"] } })).toEqual(joined("and c.space_id = ? and s.kind = ?", limit, "personal", "note"));
+        expect(found(limit, {})).toEqual(joined("", limit));
+      }
+      expect(found(60, { spaces: ["personal"] })).toHaveLength(7);
+      expect(textIndex(app).query("chunk", { terms, limit: 60, spaces: ["personal"] }).map(r => r.rank)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  }, 60_000);
+
   it("rebuilds all kinds in bounded batches while preserving mappings and token positions", async () => {
     const app = sqliteTestApp();
     try {
