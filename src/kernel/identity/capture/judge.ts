@@ -6,7 +6,7 @@ import { planRequest, type DecisionPlan } from "../../asks/decision-plan.ts";
 import type { CapturePolicy } from "../../config/channels.ts";
 import { type About, type Check, decisionOn, noteChecks } from "./checks.ts";
 import { judgeOf, TASK, type Judge } from "./judge-model.ts";
-import { captureRules, noteNotKept, sentenceOf, type captureBook, type CaptureFacts, type CaptureScope, type Decided, type Judged, type Sentence } from "./rules.ts";
+import { captureRules, noteNotKept, ruleCalled, sentenceOf, type captureBook, type CaptureFacts, type CaptureScope, type Decided, type Fallback, type Judged, type Sentence } from "./rules.ts";
 import { holdsNow, MaterialHeld, wentWell, wentWrong } from "./screen.ts";
 
 /**
@@ -194,7 +194,7 @@ type Book = ReturnType<typeof captureBook>;
  * One document, event or meeting record, taken whole, once the plugins have seen it. `collect`, `scope`: what happens to
  * it while no rule says anything. `team`: it goes right into a team's space, so without an answer it does not go at all.
  */
-export async function judgeWhole(app: App, w: { userId: string; kind: Exclude<Kind, "chat">; about: Omit<About, "userId">; title: string; text: string; space: string; team: boolean; book: Book; facts: CaptureFacts; collect: CapturePolicy; scope: CaptureScope }): Promise<Judged> {
+export async function judgeWhole(app: App, w: { userId: string; kind: Exclude<Kind, "chat">; about: Omit<About, "userId">; title: string; text: string; space: string; team: boolean; book: Book; facts: CaptureFacts; collect: Fallback<CapturePolicy>; scope: CaptureScope }): Promise<Judged> {
   const { userId, book } = w, id = wholeId(w.about.target, w.text), about = { userId, name: w.title, ...w.about }, of = { userId, id, about, space: w.space };
   const facts = () => ({ ...w.facts, said: saidOf(app, userId, id) });
   const open = () => { const f = facts(); return [...new Map([...book.open("collect", f, w.collect), ...book.open("scope", f, w.scope)].map((s) => [s.rule, s])).values()]; };
@@ -206,7 +206,7 @@ export async function judgeWhole(app: App, w: { userId: string; kind: Exclude<Ki
   const said = noteVerdict(app, of, book, collect);
   if (collect.value === "skip") {
     if (!said) noteNotKept(app, userId, { ...w.about, kind: w.kind, name: w.title }, collect);
-    return { out: collect.by === "rule" ? `采集规则“${collect.name}”` : "按默认不收" };
+    return { out: collect.by === "rule" ? ruleCalled(collect) : "按默认不收" };
   }
   const scope = book.scope(facts(), w.scope);
   noteVerdict(app, of, book, scope);

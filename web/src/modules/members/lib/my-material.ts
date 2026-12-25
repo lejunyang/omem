@@ -14,7 +14,7 @@ export type Rule = { id: string; name: string; conditions: Condition; collect: C
 export type Setting = { kind: "chat" | "doc" | "wiki" | "folder" | "space"; target: string; name: string; url: string; collect: Collect | null; scope: Scope | null };
 /** `GET /api/lark/my-capture`. `reads.host`：实例主人，读什么在 设置 → 采集 里定；成员的是自己的开关。 */
 export type MyCapture = {
-  settings: Setting[]; rules: Rule[]; names: Record<string, string>; defaults: Record<ChatPolicy, Collect>; scopes: Record<Kind, Scope>;
+  settings: Setting[]; rules: Rule[]; /** 主人写给所有人的全局规则。 */ everyone: Rule[]; names: Record<string, string>; defaults: Record<ChatPolicy, Collect>; scopes: Record<Kind, Scope>;
   reads: { host: boolean; connected: boolean; expired: boolean; subscribed: boolean; granted: Read[]; on: Read[] };
   judge: JudgeView;
 };
@@ -22,7 +22,8 @@ export type MyCapture = {
 export type Judge = { key: string; label: string; goes: string[]; ready: boolean };
 /** `options`：主人开放的几个，第一个是他定的；`chosen`：自己选过的；`off`：不过模型的会话，编号到名字。 */
 export type JudgeView = { now: Judge; options: Judge[]; chosen: string | null; off: Record<string, string> };
-type Origin = { by: "setting" | "default" } | { by: "rule"; rule: string; name: string };
+/** `everyone`：是全局规则。 */
+type Origin = { by: "setting" | "default" } | { by: "rule"; rule: string; name: string; everyone?: true };
 export type Decided<T> = { value: T } & Origin;
 export type MyChat = { chatId: string; name: string; kind: Kind; muted: boolean; external?: boolean; on: boolean; collect: Decided<Collect>; scope: Decided<Scope> };
 
@@ -32,6 +33,8 @@ export const COLLECT: { value: Collect; label: string; hint: string }[] = [
   { value: "involved", label: "与我有关才整理", hint: "都存下；有你说的话、@ 你、或你参与的话题时才整理" },
   { value: "ingest", label: "保存并整理", hint: "每批新内容都交给助手整理" },
 ];
+/** 写全局规则时：管的是每个人自己那一份，不是写的人。 */
+export const EVERYONE_COLLECT = COLLECT.map(o => (o.value === "involved" ? { ...o, hint: "都存下；有本人说的话、@ 本人、或本人参与的话题时才整理" } : o));
 export const SCOPE: { value: Scope; label: string; hint: string }[] = [
   { value: "private", label: "仅私下", hint: "只有你能看；只在你和助手私聊、在网页里问时用，群里不用" },
   { value: "mine", label: "跟着我", hint: "你在哪里问助手都能用，包括群里；同事只有在飞书里本来就看得到的才查得到" },
@@ -47,7 +50,7 @@ export const kindLabel = (k: string) => KINDS.find(o => o.value === k)?.label ??
 export const SETTING_KIND: Record<Setting["kind"], string> = { chat: "会话", doc: "文档", wiki: "知识库页面和它下面的", folder: "文件夹", space: "整个知识库" };
 
 /** 一个会话现在这样，是因为什么。主人订阅过的会话也算单独设的，只是要在 设置 → 采集 里取消。 */
-export const because = (d: Decided<unknown>, own: boolean) => (d.by === "rule" ? `规则“${d.name}”` : d.by === "default" ? "按默认" : own ? "单独设的" : "在 设置 → 采集 里订阅了它");
+export const because = (d: Decided<unknown>, own: boolean) => (d.by === "rule" ? `${d.everyone ? "全局" : ""}规则“${d.name}”` : d.by === "default" ? "按默认" : own ? "单独设的" : "在 设置 → 采集 里订阅了它");
 /** 选择框里“不单独设”那一项：没单独设时写着现在是什么，设过的写着能恢复。 */
 export const followOption = (d: Decided<Collect | Scope> | null, label: string) =>
   ({ value: "" as const, label: d && d.by !== "setting" ? `${label}（${d.by === "rule" ? "按规则" : "默认"}）` : "按规则和默认", hint: "不单独设，跟着规则和默认走" });
@@ -130,10 +133,10 @@ export function conditionText(c: Condition, says: string, names: Record<string, 
 
 // ------------------------------------------------------------------ 编辑一条规则
 
-/** 正在写的规则。`rows` 是 null 时条件画不成一行一条，照 `written` 原样存。 */
-export type Draft = { id?: string; name: string; mode: "all" | "any"; rows: Row[] | null; written?: Condition; says?: string; collect: Collect | null; scope: Scope | null };
+/** 正在写的规则。`rows` 是 null 时条件画不成一行一条，照 `written` 原样存。`everyone`：是全局规则，只定怎么处理，也不写一句话说明。 */
+export type Draft = { id?: string; everyone?: boolean; name: string; mode: "all" | "any"; rows: Row[] | null; written?: Condition; says?: string; collect: Collect | null; scope: Scope | null };
 export const newDraft = (patch: Partial<Draft> = {}): Draft => ({ name: "", mode: "all", rows: [newRow()], collect: null, scope: null, ...patch });
-export const draftOf = (r: Rule): Draft => ({ id: r.id, name: r.name, collect: r.collect, scope: r.scope, written: r.conditions, says: r.says, ...(conditionRows(r.conditions) ?? { mode: "all", rows: null }) });
+export const draftOf = (r: Rule, everyone = false): Draft => ({ id: r.id, everyone, name: r.name, collect: r.collect, scope: r.scope, written: r.conditions, says: r.says, ...(conditionRows(r.conditions) ?? { mode: "all", rows: null }) });
 
 /** 条件哪里没写完；空的条件会对上所有会话，不能存。空串是没问题。 */
 export function conditionProblem(d: Draft): string {
@@ -143,7 +146,7 @@ export function conditionProblem(d: Draft): string {
   const empty = d.rows.find(r => inputOf(r.field) !== "flag" && !valuesOf(r).length);
   return empty ? `“${fieldOf(empty.field).label}”那一条还没写完` : "";
 }
-export const draftProblem = (d: Draft) => conditionProblem(d) || (d.collect || d.scope ? "" : "“怎么处理”和“谁能看到”至少选一个，不然这条规则什么也不改");
+export const draftProblem = (d: Draft) => conditionProblem(d) || (d.collect || d.scope ? "" : d.everyone ? "选一种处理方式，不然这条规则什么也不改" : "“怎么处理”和“谁能看到”至少选一个，不然这条规则什么也不改");
 export const draftCondition = (d: Draft, names: Record<string, string>) => (d.rows ? rowsCondition(d.mode, d.rows, names) : d.written!);
 /** 没起名字时用条件当名字。 */
 export function draftName(d: Draft, names: Record<string, string>): string {
@@ -187,7 +190,7 @@ export function timeRange(value: string, now = Date.now()): { since?: string; un
 }
 
 /** `sure`：模型判的，有多大把握；`waits`：还没判过，是模型没响应，还是没把握。 */
-export type NotKept = { kind: string; target: string; messageId: string; name: string; by: Origin["by"]; rule: string | null; ruleName: string | null; at: string; sure?: number; waits?: "model" | "doubt" };
+export type NotKept = { kind: string; target: string; messageId: string; name: string; by: Origin["by"]; rule: string | null; ruleName: string | null; everyone?: true; at: string; sure?: number; waits?: "model" | "doubt" };
 export const percent = (sure: number) => `${Math.round(sure * 100)}%`;
 /** 一句话规则怎么没采集的；固定条件定的是空串。 */
 export const judgedText = (r: Pick<NotKept, "sure" | "waits">) => (r.waits === "model" ? "模型没有响应，还没判过，先不采集；恢复后自动补上" : r.waits === "doubt" ? `模型没把握（${percent(r.sure ?? 0)}），先没采集` : r.sure === undefined ? "" : `模型判的，把握 ${percent(r.sure)}`);

@@ -10,7 +10,7 @@ import { chatContextOf, setChatSettings, type ChatSettings } from "../../../../k
 import { larkActing, larkCli } from "../lark-cli.ts";
 import { larkConfig, type LarkConfig } from "../module/config.ts";
 import { findUser, personalSpaceId } from "../../../../core/users.ts";
-import { captureBook, captureSettings, kindScope, noteNotKept, refused, saveCaptureSetting, type CaptureFacts, type CaptureScope, type Decided } from "../../../../kernel/identity/capture/rules.ts";
+import { captureBook, captureSettings, kindScope, noteNotKept, refused, saveCaptureSetting, type CaptureFacts, type CaptureScope, type Decided, type Fallback } from "../../../../kernel/identity/capture/rules.ts";
 import { saidOf } from "../../../../kernel/identity/capture/judge.ts";
 import { unjudged } from "../../../../kernel/identity/capture/judge-model.ts";
 import { extensions } from "../../../../kernel/modules/extension-points.ts";
@@ -132,13 +132,14 @@ export type ChatFacts = Pick<LarkChat, "chatId" | "kind" | "muted"> & Partial<La
 
 /**
  * What this person's capture does with a chat, and with each message of it (kernel/identity/capture/rules.ts): the
- * chat's own setting, then (the owner's) subscription, then their rules, then do-not-disturb, then its kind. The three
- * ways messages come in all go by it: the owner's capture, the members', and the groups the bot is in. Built once for
- * a pass over many chats.
+ * chat's own setting, then (the owner's) subscription, then their rules, then the rules for everyone, then
+ * do-not-disturb, then its kind; what a member chose for do-not-disturb or for that kind goes before the rules for
+ * everyone. The three ways messages come in all go by it: the owner's capture, the members', and the groups the bot is
+ * in. Built once for a pass over many chats.
  */
 export function chatCapture(app: App, userId: string) {
   const book = captureBook(app, userId, "lark");
-  const policies = kindPoliciesOf(app, userId);
+  const policies = kindPoliciesOf(app, userId), chosen = findUser(app, userId)?.settings.larkCapture?.policies ?? {};
   const host = userId === hostAccount(app).userId;
   const subscribed = new Set(host ? getSubscriptions(app).map((s) => s.chatId) : []);
   const off = book.sentences.size ? unjudged(app, userId) : {};
@@ -146,7 +147,8 @@ export function chatCapture(app: App, userId: string) {
   return (chat: ChatFacts) => {
     const facts: CaptureFacts = { kind: chat.kind === "own-bot" ? "bot" : chat.kind, target: [chat.chatId], name: chat.name, muted: chat.muted, external: chat.external,
       ...(chat.kind === "p2p" ? { peer: [chat.name, chat.peer].filter((x) => x !== undefined) } : {}) };
-    const fallback = chat.kind === "own-bot" ? "skip" : chat.muted ? policies.muted : policies[chat.kind];
+    const like = chat.muted ? "muted" : chat.kind;
+    const fallback: Fallback<CapturePolicy> = chat.kind === "own-bot" || like === "own-bot" ? "skip" : chosen[like] ? { own: chosen[like] } : policies[like];
     // Deleted on purpose with “别再收”: Feishu is not even asked (kernel/identity/capture/blocks.ts).
     const deleted = !!materialBlock(app, { spaceId: personalSpaceId(userId), userId }, { uri: `lark:${chat.chatId}` });
     const fixed: Decided<CapturePolicy> | null = chat.kind === "own-bot" ? { value: "skip", by: "default" } : deleted ? { value: "skip", by: "setting" }

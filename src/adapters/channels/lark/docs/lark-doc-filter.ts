@@ -7,7 +7,7 @@ import { memberHomingByAccess, memberHomingOn, memberHomingWanted, teamSpacesFor
 import { larkCli } from "../lark-cli.ts";
 import { personalLibrary, wikiNode, type WikiNode } from "./lark-wiki.ts";
 import { larkConfig } from "../module/config.ts";
-import { captureBook, captureSettings, noteNotKept, refused, saveCaptureSetting, type CaptureFacts, type Bound, type CaptureScope, type Decided, type Judged } from "../../../../kernel/identity/capture/rules.ts";
+import { captureBook, captureSettings, noteNotKept, refused, ruleCalled, saveCaptureSetting, type CaptureFacts, type Bound, type CaptureScope, type Decided, type Fallback, type Judged } from "../../../../kernel/identity/capture/rules.ts";
 import { judgeWhole, saidOf, wholeId } from "../../../../kernel/identity/capture/judge.ts";
 import type { CapturePolicy } from "../../../../core/config.ts";
 
@@ -210,9 +210,11 @@ export function docRules(app: App, userId: string) {
     const inLibrary = skipLibrary && !!n?.spaceId && n.spaceId === (await (library ??= personalLibrary(app).catch(() => null)));
     return { facts: { kind: "doc", target, name: read?.title ?? n?.title, text: read?.text }, inLibrary };
   }
+  /** “不采集我的个人文档库” is their own switch. */
+  const fallbackOf = (seen: { inLibrary: boolean }): Fallback<CapturePolicy> => (seen.inLibrary ? { own: "skip" } : "ingest");
   const why = (d: Decided<CapturePolicy>, target: string[]) => {
     if (d.by === "default") return "个人文档库";
-    if (d.by === "rule") return `采集规则“${d.name}”`;
+    if (d.by === "rule") return ruleCalled(d);
     const s = said.find((x) => x.collect && target.includes(x.target))!;
     return `${KIND_LABELS[s.kind as keyof typeof KIND_LABELS]}${s.kind !== "doc" && s.name ? `《${s.name}》` : ""}`;
   };
@@ -221,7 +223,7 @@ export function docRules(app: App, userId: string) {
     async skip(url: string, read?: DocRead): Promise<string | null> {
       const seen = quiet ? null : await look(url, read);
       if (!seen) return null;
-      const fallback = seen.inLibrary ? "skip" : "ingest";
+      const fallback = fallbackOf(seen);
       if (!read ? book.mayKeep(seen.facts, fallback) : book.open("collect", seen.facts, fallback).length) return null;
       const d = book.collect(seen.facts, fallback);
       if (d.value !== "skip") return null;
@@ -237,7 +239,7 @@ export function docRules(app: App, userId: string) {
     /** By their own sentences, on what the plugins left of it. */
     async judge(url: string, read: DocRead, to: Bound): Promise<Judged> {
       const seen = book.sentences.size ? await look(url, read) : null;
-      return seen ? judgeWhole(app, { userId, kind: "doc", about: { channel: "lark", kind: "doc", target: url }, ...read, ...to, book, facts: seen.facts, collect: seen.inLibrary ? "skip" : "ingest", scope: "shared" }) : {};
+      return seen ? judgeWhole(app, { userId, kind: "doc", about: { channel: "lark", kind: "doc", target: url }, ...read, ...to, book, facts: seen.facts, collect: fallbackOf(seen), scope: "shared" }) : {};
     },
     /** Of what was just captured, what is to be digested: not what they said to only keep. */
     async digested(docs: ({ id: string; url: string } & DocRead)[]): Promise<string[]> {
