@@ -23,7 +23,7 @@ export const learnModule: ModuleManifest = {
   adopts: { roles: ["tutor"], runKinds: ["tutor", "learn-feed"], schedules: ["learn"] },
   roles: [{ name: "tutor", file: new URL("./roles/tutor.md", import.meta.url), group: "wiki", upkeep: true }],
   toolGroups: [
-    { id: "learning", capability: "owner", label: "学习", doc: "learning", tools: ["create_card", "set_learning_goal", "learning_progress"] },
+    { id: "learning", capability: "owner", label: "学习", doc: "learning", tools: ["create_card", "set_learning_goal", "learning_progress"], names: true },
   ],
   consumers,
   ...data, ...http, ...hooks,

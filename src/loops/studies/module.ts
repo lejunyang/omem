@@ -25,7 +25,7 @@ export const studiesModule: ModuleManifest = {
   ],
   adopts: { runKinds: ["peer-trial"] },
   toolGroups: [
-    { id: "study", capability: "owner", label: "研究：方向、试验和发现", doc: "flows", tools: ["propose_directions", "trial_report", "read_ledger", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction", "study_push"] },
+    { id: "study", capability: "owner", label: "研究：方向、试验和发现", doc: "flows", tools: ["propose_directions", "trial_report", "read_ledger", "record_finding", "revise_study_finding", "queue_study_fixes", "close_direction", "study_push"], names: true },
   ],
   consumers,
   ...data, ...http, ...hooks, ...owned,

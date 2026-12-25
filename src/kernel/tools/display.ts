@@ -5,7 +5,6 @@ import { z } from "zod";
 import { def } from "./registry.ts";
 import { one, run } from "../../core/db.ts";
 import { viewSchema, checkView } from "../asks/ui-blocks.ts";
-import { kindsOf } from "./shapes.ts";
 import { newId, now, HttpError } from "../../core/util.ts";
 import type { ToolContext } from "./context.ts";
 import { artifactRoots, runFile } from "./files.ts";
@@ -54,7 +53,6 @@ export function registerDisplayTools() {
       title: z.string().max(80).optional().describe("这组内容的标题"),
       components: viewSchema.describe("要展示的组件，按顺序"),
     }),
-    brief: { components: `要展示的组件，按顺序，每项写 type 和它的字段（? 可不写）。没用过的先看 omem_help("show")，里面有每个字段的说明。\n${kindsOf(viewSchema)}` },
     handler: async (ctx, a) => {
       if (ctx.shadow) return "（对比运行）不展示。";
       checkView(a.components);
