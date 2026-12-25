@@ -27,7 +27,7 @@ const DAY_MS = 86400_000;
 
 /** chat id → the time their history there starts (null: all of it). */
 type Chats = Map<string, number | null>;
-type Entry = { at: number; chats: Chats; feishu: boolean; chatSources?: Map<string, number | null>; docs?: { readable: Set<string>; linked: Set<string> } };
+type Entry = { at: number; chats: Chats; feishu: boolean; chatSources?: Map<string, number | null>; readable?: Set<string> };
 const cache = new WeakMap<App, Map<string, Entry>>();
 
 /**
@@ -100,9 +100,10 @@ export function readerChats(app: App, userId: string, opts?: { fresh?: boolean }
 /** Forget what was worked out (tests; a sync or a new message changes it within the cache time anyway). */
 export function forgetReaders(app: App) {
   cache.delete(app);
+  lists.delete(app);
 }
 
-const readableSpaces = (app: App, userId: string) => new Set(spacesWithCapability(app, userId, "sources.view") ?? []);
+const readableOf = (app: App, userId: string, e: Entry) => (e.readable ??= new Set(spacesWithCapability(app, userId, "sources.view") ?? []));
 
 /** Copies of their chats in spaces they cannot read, each with where their history starts. */
 function readerChatSources(app: App, userId: string): Map<string, number | null> {
@@ -111,7 +112,7 @@ function readerChatSources(app: App, userId: string): Map<string, number | null>
   if (e.chatSources) return e.chatSources;
   const out = new Map<string, number | null>();
   if (e.chats.size) {
-    const readable = readableSpaces(app, userId);
+    const readable = readableOf(app, userId, e);
     const rows = all<{ id: string; space_id: string; origin_key: string }>(app.db,
       `select id, space_id, origin_key from sources where origin_key in (select value from json_each(?))
          and kind = 'chat' and deleted_at is null and visibility not in ('restricted','private')`,
@@ -148,31 +149,60 @@ function chatAttachments(app: App, chats: Chats, readable: Set<string>): Map<str
   return out;
 }
 
-/** Documents filed where they cannot read that Feishu lets them read, and those linked in their chats not asked about yet. */
-function readerDocs(app: App, userId: string) {
+/** A document this can apply to at all: one of Feishu's, not kept from others by the owner or its person. */
+const READER_DOC = "s.kind = 'doc' and s.deleted_at is null and s.visibility not in ('restricted','private') and coalesce(json_extract(s.meta, '$.documentId'), '') != ''";
+
+/**
+ * One document filed where they cannot read: true when Feishu lets them read it, "check" when it is linked in one of
+ * their chats and Feishu was not asked yet. Looked up by its id: the list of all they may read is tens of
+ * thousands long, and working it out for each check held the service for minutes a day.
+ */
+function readerDoc(app: App, userId: string, sourceId: string): true | "check" | null {
   const e = entry(app, userId);
-  if (!e) return { readable: new Set<string>(), linked: new Set<string>() };
-  if (e.docs) return e.docs;
-  const readable = readableSpaces(app, userId);
-  const outside = (rows: { id: string; space_id: string }[]) => new Set(rows.filter((r) => !readable.has(r.space_id)).map((r) => r.id));
-  const docs = e.feishu
-    ? outside(all<{ id: string; space_id: string }>(app.db,
-      `select s.id, s.space_id from sources s
-         where s.kind = 'doc' and s.deleted_at is null and s.visibility not in ('restricted','private') and coalesce(json_extract(s.meta, '$.documentId'), '') != ''
-           and (exists(select 1 from lark_doc_public p where p.token = json_extract(s.meta, '$.documentId') and p.open = 1)
-             or exists(select 1 from source_access a where a.source_id = s.id and a.user_id = ? and a.allowed = 1))`, userId))
-    : new Set<string>();
-  const linked = e.chats.size
-    ? outside(all<{ id: string; space_id: string }>(app.db,
-      `select distinct s.id, s.space_id from lark_doc_links k
-         join sources s on s.origin_key = 'lark:doc:' || k.token
-       where k.chat_id in (select value from json_each(?)) and s.kind = 'doc' and s.deleted_at is null and s.visibility not in ('restricted','private')
-         and coalesce(json_extract(s.meta, '$.documentId'), '') != ''
+  if (!e?.feishu) return null;
+  const d = one<{ space_id: string; origin_key: string | null; open: number; answer: number | null }>(app.db,
+    `select s.space_id, s.origin_key,
+        (select count(*) from lark_doc_public p where p.token = json_extract(s.meta, '$.documentId') and p.open = 1) open,
+        (select a.allowed from source_access a where a.source_id = s.id and a.user_id = ?) answer
+       from sources s where s.id = ? and ${READER_DOC}`, userId, sourceId);
+  if (!d || readableOf(app, userId, e).has(d.space_id)) return null;
+  if (d.open || d.answer === 1) return true;
+  if (d.answer !== null || !d.origin_key?.startsWith("lark:doc:")) return null;
+  const linked = all<{ chat_id: string }>(app.db, "select distinct chat_id from lark_doc_links where token = ?", d.origin_key.slice("lark:doc:".length));
+  return linked.some((k) => e.chats.has(k.chat_id)) ? "check" : null;
+}
+
+/** Reads rows away from the main thread (context/search/read-process.ts), given by the caller: the kernel does not import it. */
+export type RowReader = <T>(sql: string, params: (string | number | null)[]) => Promise<T[]>;
+type DocRow = { id: string; space_id: string };
+/** The documents of readerDoc as a list, for search. Each hit is checked again on its own, so an older list shows nothing it should not. */
+const LIST_MS = 5 * 60_000;
+/** How long a search waits for a list not read yet; it goes on being read for the next one. */
+const LIST_WAIT_MS = 5_000;
+const lists = new WeakMap<App, Map<string, { at: number; rows: Promise<DocRow[]> }>>();
+
+function docList(app: App, userId: string, chats: Chats, read: RowReader) {
+  let byUser = lists.get(app);
+  if (!byUser) lists.set(app, (byUser = new Map()));
+  const hit = byUser.get(userId);
+  if (hit && Date.now() - hit.at < LIST_MS) return hit.rows;
+  // From what is open, answered or linked, not from every document: SQLite keeps the order of a cross join.
+  // `token || ''`: compared with the bare column, the index on the document id is not used.
+  const rows = read<DocRow>(
+    `select s.id, s.space_id from lark_doc_public p cross join sources s
+       where p.open = 1 and p.token != '' and json_extract(s.meta, '$.documentId') = p.token || '' and ${READER_DOC}
+     union
+     select s.id, s.space_id from source_access a cross join sources s
+       where a.user_id = ? and a.allowed = 1 and s.id = a.source_id and ${READER_DOC}
+     union
+     select s.id, s.space_id from lark_doc_links k cross join sources s
+       where k.chat_id in (select value from json_each(?)) and s.origin_key = 'lark:doc:' || k.token and ${READER_DOC}
          and not exists(select 1 from source_access a where a.source_id = s.id and a.user_id = ?)`,
-      JSON.stringify([...e.chats.keys()]), userId))
-    : new Set<string>();
-  for (const id of docs) linked.delete(id);
-  return (e.docs = { readable: docs, linked });
+    [userId, JSON.stringify([...chats.keys()]), userId]);
+  const kept = { at: Date.now(), rows };
+  byUser.set(userId, kept);
+  rows.catch(() => { if (byUser.get(userId) === kept) byUser.delete(userId); });
+  return rows;
 }
 
 /** The lines of a chat copy from this time on (its messages; a line no message is known for stays hidden). */
@@ -198,9 +228,8 @@ export function readerAccess(app: App, userId: string, sourceId: string): Reader
     const lines = chatLinesSince(app, sourceId, since);
     return lines.size ? { kind: "chat", lines } : null;
   }
-  const docs = readerDocs(app, userId);
-  if (docs.readable.has(sourceId)) return { kind: "doc", allowed: true };
-  return docs.linked.has(sourceId) ? { kind: "doc", allowed: "check" } : null;
+  const allowed = readerDoc(app, userId, sourceId);
+  return allowed ? { kind: "doc", allowed } : null;
 }
 
 /**
@@ -221,13 +250,23 @@ export async function readerAccessNow(app: App, userId: string, sourceId: string
   return !answered || Date.parse(answered) < asked - 1000 ? (a.allowed === true ? a : null) : null;
 }
 
-/** Every source this person may read this way (for search), and their spaces. */
-export function readerSources(app: App, userId: string): { ids: string[]; spaces: string[] } {
-  if (userId === OWNER) return { ids: [], spaces: [] };
-  const docs = readerDocs(app, userId);
-  const ids = [...readerChatSources(app, userId).keys(), ...docs.readable, ...docs.linked];
-  const spaces = ids.length ? all<{ s: string }>(app.db, "select distinct space_id s from sources where id in (select value from json_each(?))", JSON.stringify(ids)).map((r) => r.s) : [];
-  return { ids, spaces };
+/**
+ * Every source this person may read this way, and their spaces: where a search looks. Ask readerAccess about each hit.
+ * `complete` false: the documents could not be read in time, only the chats are in.
+ */
+export async function readerSources(app: App, userId: string, read: RowReader, waitMs = LIST_WAIT_MS): Promise<{ ids: string[]; spaces: string[]; complete: boolean }> {
+  const e = entry(app, userId);
+  if (!e?.feishu) return { ids: [], spaces: [], complete: true };
+  let timer: NodeJS.Timeout | undefined;
+  const docs = await Promise.race([
+    docList(app, userId, e.chats, read).catch((error) => { console.warn("[omem] 没列出这位成员在飞书里能读的文档，这次搜索不含它们：", (error as Error).message); return null; }),
+    new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), waitMs); }),
+  ]).finally(() => clearTimeout(timer));
+  const chats = [...readerChatSources(app, userId).keys()], readable = readableOf(app, userId, e);
+  const outside = (docs ?? []).filter((r) => !readable.has(r.space_id));
+  const spaces = new Set(outside.map((r) => r.space_id));
+  if (chats.length) for (const r of all<{ s: string }>(app.db, "select distinct space_id s from sources where id in (select value from json_each(?))", JSON.stringify(chats))) spaces.add(r.s);
+  return { ids: [...new Set([...chats, ...outside.map((r) => r.id)])], spaces: [...spaces], complete: docs !== null };
 }
 
 /** Lines `from`-`to` all inside what they may read (a document they may read: always). */
