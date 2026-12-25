@@ -275,8 +275,7 @@
         "src/kernel/base/diagnostics/health.ts": 2,
         "src/kernel/base/diagnostics/incidents.ts": 1,
         "src/kernel/base/diagnostics/policy-health.ts": 1,
-        "src/kernel/base/message-origins.ts": 2,
-        "src/kernel/channels/said-before.ts": 1,
+        "src/kernel/base/message-origins.ts": 3,
         "src/kernel/db/file-refs.ts": 1,
         "src/kernel/db/sql-driver/import-sqlite.ts": 7,
         "src/kernel/db/sql-driver/index.ts": 7,
@@ -446,7 +445,7 @@
       }
     },
     "json_extract": {
-      "count": 687,
+      "count": 688,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -609,6 +608,7 @@
         "src/kernel/db/migrations/0306.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
         "src/kernel/db/migrations/0322-0346/0323.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0324.ts": 1,
         "src/kernel/db/storage-scan.ts": 3,
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/chat-readers.ts": 4,
@@ -947,7 +947,7 @@
         "src/context/wiki/miss-leads.ts": 1,
         "src/kernel/agent/session/turn-focus.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
-        "src/kernel/db/migrations/0322-0346/0323.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0324.ts": 1,
         "src/kernel/identity/shares.ts": 1
       }
     },
@@ -1706,7 +1706,7 @@
       }
     },
     "indexed by": {
-      "count": 68,
+      "count": 70,
       "files": {
         "src/adapters/web-search/research.ts": 1,
         "src/context/memory/passive.ts": 1,
@@ -1720,6 +1720,8 @@
         "src/context/wiki/distill/nominations.ts": 1,
         "src/context/wiki/distill/tasks.ts": 1,
         "src/context/wiki/miss-leads.ts": 1,
+        "src/context/wiki/pages/storage.ts": 1,
+        "src/context/wiki/store.ts": 1,
         "src/kernel/agent/credentials/credentials.ts": 2,
         "src/kernel/agent/egress/egress-run.ts": 1,
         "src/kernel/agent/run/own-run.ts": 1,
@@ -1751,11 +1753,12 @@
       }
     },
     "partial-index": {
-      "count": 3,
+      "count": 4,
       "files": {
         "src/kernel/db/migrations/0300.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
-        "src/kernel/db/migrations/0322-0346/0323.ts": 1
+        "src/kernel/db/migrations/0322-0346/0323.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0324.ts": 1
       }
     },
     "other-sqlite": {

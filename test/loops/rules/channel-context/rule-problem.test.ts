@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { App } from "../../../src/core/app.ts";
-import { run } from "../../../src/core/db.ts";
-import { getRun } from "../../../src/kernel/agent/run/runs.ts";
-import { setOff } from "../../../src/kernel/agent/run/set-off.ts";
-import { aboutTask } from "../../../src/kernel/agent/session/about.ts";
-import { runActions } from "../../../src/loops/rules/actions.ts";
-import { discussionText, type Said } from "../../../src/loops/rules/context.ts";
-import { saveRule } from "../../../src/loops/rules/store.ts";
-import type { RuleEvent } from "../../../src/loops/rules/types.ts";
-import { testApp } from "../../helpers.ts";
+import type { App } from "../../../../src/core/app.ts";
+import { run } from "../../../../src/core/db.ts";
+import { getRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { setOff } from "../../../../src/kernel/agent/run/set-off.ts";
+import { aboutTask } from "../../../../src/kernel/agent/session/about.ts";
+import { runActions } from "../../../../src/loops/rules/actions.ts";
+import { discussionText, type Said } from "../../../../src/loops/rules/context.ts";
+import { saveRule } from "../../../../src/loops/rules/store.ts";
+import type { RuleEvent } from "../../../../src/loops/rules/types.ts";
+import { testApp } from "../../../helpers.ts";
 
 let app: App;
 afterEach(() => { app?.events.emit("close"); app?.db.close(); });

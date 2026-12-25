@@ -6762,7 +6762,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 ## 回答前带上什么、检索多的两路（2026-12-25，docs/v2/context/recall.md）
 
-自动化：`npx vitest run test/context/search/opening.test.ts test/context/search/search-uses.test.ts test/context/search/vectors-pages.test.ts test/kernel/agent/turn-about.test.ts test/kernel/channels/said-before.test.ts test/loops/rules/rule-problem.test.ts test/kernel/db/search-uses-migration.test.ts`。
+自动化：`npx vitest run test/context/search/opening.test.ts test/context/search/search-uses.test.ts test/context/search/vectors-pages.test.ts test/kernel/agent/turn-about.test.ts test/kernel/channels/said-before.test.ts test/loops/rules/channel-context/rule-problem.test.ts test/kernel/db/search-uses-migration.test.ts`。
 
 | 编号 | 做法 | 预期 | 状态 |
 | --- | --- | --- | --- |

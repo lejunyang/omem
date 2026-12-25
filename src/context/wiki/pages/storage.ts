@@ -432,7 +432,7 @@ export function listPages(app: App, spaceId: string, viewer?: string): PageSumma
   const rows = all<{ slug: string; title: string; summary: string; kind: string; updated_at: string; stale: number; visibility: string }>(
     app.db,
     `select p.slug, p.title, p.summary, p.kind, p.updated_at, p.visibility,
-      (select count(distinct coalesce(c.entry_id, c.source_id)) from page_cites c join sources s on s.id = c.source_id where c.page_id = p.id and ${citeStale(false)}) stale
+      (select count(distinct coalesce(c.entry_id, c.source_id)) from page_cites c cross join sources s indexed by sources_cite_state where s.id = c.source_id and c.page_id = p.id and ${citeStale(false)}) stale
      from pages p where p.space_id = ? and ${own.sql} order by p.slug`,
     spaceId, ...own.params,
   );

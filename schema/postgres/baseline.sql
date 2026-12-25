@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-pg-schema.ts 生成；不要手改。
--- SQLite 最终结构版本 323；PostgreSQL 16+。先安装 compat.sql。
+-- SQLite 最终结构版本 324；PostgreSQL 16+。先安装 compat.sql。
 begin;
 
 -- table: agent_hosts
@@ -1536,6 +1536,9 @@ CREATE INDEX page_writes_page on page_writes(space_id, slug, at);
 -- index: page_writes_at
 CREATE INDEX page_writes_at on page_writes(at);
 
+-- index: pages_space_slug
+CREATE INDEX pages_space_slug on pages(space_id, slug);
+
 -- index: pages_hash
 CREATE INDEX pages_hash on pages(id, hash);
 
@@ -1819,6 +1822,10 @@ CREATE INDEX progress_tokens on run_events(run_id,seq desc) where type='usage' a
 -- index: run_scope_key
 CREATE INDEX run_scope_key on run_scope(kind, key);
 
+-- index: runs_restarted_pending
+CREATE INDEX runs_restarted_pending on runs(omem_compat.json_extract(input,'$.restarted.sessionId'))
+    where omem_compat.json_extract(input,'$.restarted.sessionId') is not null and omem_compat.json_extract(input,'$.restarted.used') is null;
+
 -- index: runs_user_finish
 CREATE INDEX runs_user_finish on runs(user_id,kind,finished_at);
 
@@ -2041,6 +2048,9 @@ CREATE INDEX source_versions_hash on source_versions(hash);
 
 -- index: source_versions_source
 CREATE INDEX source_versions_source on source_versions(source_id, valid_to);
+
+-- index: sources_cite_state
+CREATE INDEX sources_cite_state on sources(id, deleted_at, hash, kind);
 
 -- index: sources_visibility
 CREATE INDEX sources_visibility on sources(visibility, space_id);
