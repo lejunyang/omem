@@ -2847,7 +2847,7 @@ TraeX 与其他 ACP 的清理补验：
 - 写法差一点也照做：`read_page` 的目录记错、只有一页叫这个名字，打开那一页并写明；`upsert_item` 在事项的会话里带了 `change_type`，`note` 照记、提示标记没记；`list_sources(space: "*", query: …)` 在能读的所有空间里找。
 - 用 Codex 或 Claude Code 问一个要同时搜几样的问题，看运行页的“过程”：同一次回答里的几个 `search`、`read_source` 起止时间重叠；夹在中间的写入仍单独执行。真 Codex 配假模型验过，真实对话待看。
 - 一件事项有别处来的进展等着核对：`read_item` 的结果里有 `toCheck`，写着几条；没有时不出现。
-- 自动回归：`test/kernel/tools/tool-help.test.ts`、`tool-args.test.ts`、`test/context/wiki/near-pages.test.ts`、`test/kernel/agent/instructions.test.ts`、`test/kernel/agent/prompt-budget.test.ts`。
+- 自动回归：`test/kernel/tools/tool-help.test.ts`、`tool-args.test.ts`、`test/context/wiki/pages/near-pages.test.ts`、`test/kernel/agent/instructions.test.ts`、`test/kernel/agent/prompt-budget.test.ts`。
 
 ## 交办进行中调整与评审页修正（2026-10-27）
 
@@ -6820,7 +6820,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | cr-18 | 值班工单群里一个话题从报障到解决，看那个群的整理结果 | 有一条写全了谁遇到什么、什么原因、怎么处理的，引用里有提问和给出结论的那几行，不只写“已解决” | 角色说明已改，真实群待看；改之前三样写全的只有 10%（12-10 到 12-23，2,015 个话题） |
 | cr-19 | 重排开着、两个进程都装好模型时搜一次；再同时搜两次 | 单独一次分给两个进程，运行页里 `rerank` 的耗时约为以前的一半；两次挨着来时后一次排队，两次都有结果 | 测试覆盖（`test/context/search/read-pool.test.ts`），真机待量 |
 | cr-20 | 对话里搜几次再回答，回答引用其中一份；过后查 `search_candidates` | 每次检索和开场线索各一行：前 40 个候选的编号、行号、各路名次和分数，给出了前几条；引用的那份标 2，只打开的标 1；没有正文也没有搜的词；访客和整理角色的不记 | 测试覆盖（`test/context/search/search-uses.test.ts`、`opening.test.ts`） |
-| cr-21 | 攒两三周后跑 `node scripts/learn-ranking.ts <omem.db> --kind search` | 前四分之三的轮次学权重，后四分之一比较，给出差多少和 95% 的范围；次数不够时直说 | 测试覆盖（`test/context/search/learn-ranking.test.ts`），真实数据等上线后看 |
+| cr-21 | 攒两三周后跑 `node scripts/learn-ranking.ts <omem.db> --kind search` | 前四分之三的轮次学权重，后四分之一比较，给出差多少和 95% 的范围；次数不够时直说 | 测试覆盖（`test/context/search/uses/learn-ranking.test.ts`），真实数据等上线后看 |
 | cr-22 | 同一条规则第二次触发，第一次打开过一个代码文件；同一个群里两个相近的问题，前一个打开过代码 | 规则第二次的开头列出那个文件，只写路径；群里的不列代码 | 测试覆盖（`test/context/search/opening.test.ts`） |
 
 ## 成员自己的规则（2026-12-25，docs/v2/loops/own-rules.md）

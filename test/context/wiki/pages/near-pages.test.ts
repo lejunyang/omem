@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
-import "../../../src/app/module-code.ts";
-import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser } from "../../../src/core/users.ts";
-import { writePage } from "../../../src/context/wiki/store.ts";
-import { testApp } from "../../helpers.ts";
+import "../../../../src/app/module-code.ts";
+import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createUser } from "../../../../src/core/users.ts";
+import { writePage } from "../../../../src/context/wiki/store.ts";
+import { testApp } from "../../../helpers.ts";
 
 it("opens the page a wrong path can only mean, and names the ones it may mean", async () => {
   const app = testApp();

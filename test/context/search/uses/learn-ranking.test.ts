@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { compare, fit, pairsOf, type Search } from "../../../scripts/learn-ranking.ts";
+import { compare, fit, pairsOf, type Search } from "../../../../scripts/learn-ranking.ts";
 
 /** Served in the order of the meaning lane; what is used is told by the reranker, and the old ones hardly are. */
 function served(n: number): Search[] {
