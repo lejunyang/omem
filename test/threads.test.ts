@@ -274,8 +274,8 @@ describe("threads: continuity, merging, lanes, commands", async () => {
     const woke = await answer(fired.runId!);
     expect(woke).toMatchObject({ session: first.session, woken: true, msgs: [] });
     expect(sent.at(-1)).toContain(first.session);
-    expect(runEvents(app, a.runId!).find(e => e.type === "prompt")?.data).toMatchObject({ scene: ["chat", "ask", "memory-write", "awareness"] });
-    expect(runEvents(app, fired.runId!).find(e => e.type === "prompt")?.data).toMatchObject({ via: "resumed", scene: ["background", "ask", "memory-write", "awareness"] });
+    expect(runEvents(app, a.runId!).find(e => e.type === "prompt")?.data).toMatchObject({ scene: ["chat", "ask", "memory-write", "awareness", "help"] });
+    expect(runEvents(app, fired.runId!).find(e => e.type === "prompt")?.data).toMatchObject({ via: "resumed", scene: ["background", "ask", "memory-write", "awareness", "help"] });
   }, 60000);
 
   it("handles commands without a model", async () => {

@@ -273,7 +273,9 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   const names = checkArgNames(tool.schema, args);
   if (names && Object.keys(names.guesses).length) return { text: `参数错误：${argNamesText(name, names)}`, isError: true };
   const parsed = tool.schema.safeParse(args ?? {});
-  if (!parsed.success) return { text: `参数错误：${issuesText(parsed.error.issues)}${names ? `；${argNamesText(name, names)}` : ""}`, isError: true };
+  // Of a tool listed without the full shape of its arguments (Tool.brief): where the shape is.
+  const shape = !parsed.success && parsed.error.issues.some((i) => tool.brief?.[String(i.path[0])]) ? `。每种怎么写见 omem_help("${name}")` : "";
+  if (!parsed.success) return { text: `参数错误：${issuesText(parsed.error.issues)}${names ? `；${argNamesText(name, names)}` : ""}${shape}`, isError: true };
   if (ctx.itemStepOperation) {
     try {
       const { checkStepOperation } = await import("../loops/flows/takeover.ts");

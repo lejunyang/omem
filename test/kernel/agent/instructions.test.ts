@@ -44,6 +44,12 @@ describe("what the instructions carry", () => {
     expect(toolSections(text, new Set(), true)).toBe("intro");
   });
 
+  it("leaves out a line whose tools the run lacks, and the section with its last such line", () => {
+    const text = "## 不常做的事\n先看做法：\n\n- 甲 <!-- tools: search scan -->\n- 乙 <!-- tools: remember -->\n\n## 别的\n正文";
+    expect(toolSections(text, new Set(["scan"]))).toBe("## 不常做的事\n先看做法：\n\n- 甲\n\n## 别的\n正文");
+    expect(toolSections(text, new Set(["recall"]))).toBe("## 别的\n正文");
+  });
+
   it("requires all words on one when line, accepts alternate lines and checks hidden words", () => {
     const body = "## 条件\n<!-- tools: search -->\n<!-- when: chat !awareness -->\n<!-- when: background code -->\n正文";
     const render = (...scene: string[]) => toolSections(body, new Set(["search"]), true, scene);
@@ -90,6 +96,14 @@ describe("what the instructions carry", () => {
     const assistant = prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null }).system;
     for (const h of ["## 怎么写记忆", "## 事项与本人的回复", "## 等一会再接着做", "## 按任务选择 AI"]) expect(assistant).toContain(h);
     expect(assistant).not.toContain("<!-- tools:");
+    // Rarely used practices are named and read when needed; what is left out in full is given in full where it cannot be looked up.
+    const lead = "先问三个问题", chat = prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId: null, scene: { chat: true, kind: "ask" } }).system;
+    expect(chat).toContain('`omem_help("怎么写记忆")`');
+    expect(chat).toContain('`omem_help("流程：让一件事自己往前走")`');
+    expect(chat).not.toContain(lead);
+    expect(chat.match(/^## 怎么写记忆$/gm)).toHaveLength(1);
+    expect(helpText([], "怎么写记忆")).toContain(lead);
+    expect(prepareRun(app, { actor: { role: "ingest" }, spaceId: "personal", runId: null, scene: { chat: false, kind: "ingest" } }).system).toContain(lead);
     app.db.close();
   });
 
@@ -115,15 +129,11 @@ describe("what the instructions carry", () => {
     app.db.close();
   });
 
-  it("can open every procedure named by a role in the advertised help group", () => {
+  it("can open every section a role points to, by its name", () => {
     const roles = ["_common", ...roleNames].map(name => readFileSync(roleFile(name), "utf8"));
-    const pointers = roles.flatMap(text => [...text.matchAll(/omem_help\("([^"]+)"\)` 的「([^」]+)」/g)]);
-    expect(pointers.length).toBe(roles.reduce((n, text) => n + (text.match(/omem_help\("/g)?.length ?? 0), 0));
-    expect(pointers.length).toBeGreaterThan(0);
-    for (const [, group, heading] of pointers) {
-      expect(TOOL_GROUPS.some(g => g.id === group), group).toBe(true);
-      expect(helpText([], group).split("\n"), group).toContain("## " + heading);
-    }
+    const names = roles.flatMap(text => [...text.matchAll(/omem_help\("([^"]+)"\)/g)].map((m) => m[1]));
+    expect(names.length).toBeGreaterThan(15);
+    for (const name of names) expect(helpText([], name).split("\n")[0].replace(/（[^（）]*）$/, ""), name).toBe("## " + name);
   });
 
   it("tells a task run its own lessons and only the closest shared ones", async () => {
