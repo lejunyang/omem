@@ -6834,6 +6834,21 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | tr-7 | 给有数的指标换单位，选“口径变了，从现在起按新的算”，再记几天数 | 以前的数都在，图上有一条分界；新的第一个数不提醒，之后只和新的比 | 测试覆盖，演示数据看过 1440 和 390 宽 |
 | tr-8 | 给指标换一个算法不同的脚本，选“口径变了” | 以前的数一个不动，从新的一天起记脚本的数，之后不再报对不上 | 测试覆盖，真实脚本待验 |
 
+## 成员用主人的 Git、登录续签、命令去哪找（2026-12-25，docs/v2/kernel/credentials.md、docs/v2/kernel/multi-user.md）
+
+自动化：`npx vitest run test/loops/coding/sandbox/own-push.test.ts test/kernel/agent/commands/owner-git.test.ts test/kernel/agent/commands/program-path.test.ts test/kernel/agent/credentials/login/credential-renewal.test.ts`。远端是本机目录，登录和管理器是替身；沙箱里的一条只在 Linux 上跑。
+
+| 编号 | 做法 | 预期 | 状态 |
+| --- | --- | --- | --- |
+| og-1 | 没登录 Git 的成员凭空间角色交办，做完点“确认并推送” | 推上去了；远端的作者和提交者是他；确认卡写“用主人的 Git（提交署他的名）”；`code.push` 的 `holder` 是主人 | 测试覆盖，真实代码主机待验 |
+| og-2 | 同上，但推到默认分支；仓库里放一个 `pre-push` 钩子 | 默认分支不推并说明；钩子没有在宿主上跑 | 测试覆盖 |
+| og-3 | 他的助手在沙箱里克隆插件管的主机上的仓库，再拉一次，再推一次 | 前两次成功，沙箱里找不到主人的密钥；推送被拒并说明；别的主机没有登录 | Linux 沙箱测试覆盖，真实代码主机待验 |
+| og-4 | 关掉开关，或出借改成“先问持有人” | 照旧要他登录自己的 Git | 测试覆盖 |
+| lg-1 | 能自动续签的登录，发起重新登录后不去点 | 到时间后原来的登录还能用，之后照常续签 | 测试覆盖 |
+| lg-2 | 登录卡的链接过期后，在卡片上点“获取登录链接” | 几秒后同一张卡片换成新链接；别人点没有用 | 测试覆盖，真实飞书待验 |
+| lg-3 | 成员没登录，主人的登录已经替他查到，同一周多次 | 只收到一张卡，没有提前去要官方链接 | 测试覆盖 |
+| pp-1 | 命令由 OneSDK 安装，PATH 上只有它的转发程序 | 成员能运行；旧版 OneSDK 没有 `which` 时报出是它没答 | 测试覆盖，真实环境待验 |
+
 ## 几项评审合成一个会话、两台机器一起评审（2026-12-25，docs/v2/loops/coding/review.md 末尾一节）
 
 自动化：`npx vitest run test/loops/coding/review/sessions.test.ts test/loops/coding/review/away-review.test.ts test/loops/coding/review/comment.test.ts test/loops/flows/flow-rounds.test.ts test/kernel/identity/shares.test.ts`。

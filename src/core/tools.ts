@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, readdirSync, realpathSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
+import { shimManager } from "../kernel/agent/commands/program-path.ts";
 import { commandExists } from "../kernel/agent/host/spawn.ts";
 
 /**
@@ -114,18 +115,9 @@ export function toolCommand(name: string): string[] | null {
   return spec ? ["osdk", "exec", "--no-deps", "-t", spec, "--", name] : null;
 }
 
-/** osdk's shim: it picks the program from osdk's state under the caller's HOME, which a sandbox does not see. */
-export function isOsdkShim(file: string) {
-  try {
-    return /^osdk-shim(\.exe)?$/i.test(basename(realpathSync(file)));
-  } catch {
-    return false;
-  }
-}
-
 /**
- * The program file a sandbox runs for a directory tool (aad): what `toolCommand` names, past osdk's
- * shim, which inside a sandbox only says "no backend provides" (agents/command-executor.ts).
+ * The program file a sandbox runs for a directory tool (aad): what `toolCommand` names, past a tool
+ * manager's shim, which inside a sandbox has no manager state to look in (kernel/agent/commands/program-path.ts).
  */
 export function toolFile(name: string): string | null {
   const cmd = toolCommand(name);
@@ -138,7 +130,7 @@ export function toolFile(name: string): string | null {
     } catch {
       continue;
     }
-    if (!isOsdkShim(file)) return file;
+    if (shimManager(file) === undefined) return file;
   }
   const dir = DIR_TOOLS.has(name) && commandExists("osdk") ? osdkToolDir(name) : null;
   return dir ? join(dir, name + (process.platform === "win32" ? ".exe" : "")) : null;
