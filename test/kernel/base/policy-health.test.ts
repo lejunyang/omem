@@ -12,7 +12,7 @@ import { applyVerdicts, healthReport } from "../../../src/kernel/base/diagnostic
 import { judgePolicy, judgeQuiet, judgeSources, judgeWaiting } from "../../../src/kernel/base/diagnostics/policy-health.ts";
 
 let app: Awaited<ReturnType<typeof testApp>>;
-const HOUR = 3600_000, DAY = 24 * HOUR, T0 = Date.now();
+const HOUR = 3600_000, DAY = 24 * HOUR, T0 = Math.floor(Date.now() / DAY) * DAY + 3 * HOUR; // 离零点都远：天数按时区里的日期算
 beforeEach(async () => { app = await testApp(); await createUser(app, { id: "lin", name: "小林" }); vi.spyOn(console, "warn").mockImplementation(() => {}); });
 afterEach(() => { setDecisionFetchForTests(null); resetDecisionCooldownForTests(); vi.useRealTimers(); vi.restoreAllMocks(); app.db.close(); });
 const iso = (t: number) => new Date(t).toISOString();

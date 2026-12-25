@@ -91,7 +91,7 @@ it.skipIf(!support.ok)("本人和成员启动沙箱时读取最新的登记清�
     mkdirSync(cwd, { recursive: true });
     const member = await accountRun(app, "member", accountEntry(app, profile.id)!);
     const ownerLaunch = () => ownRun(app, profile, cwd, true);
-    const memberLaunch = () => sandboxCommand({ file: process.execPath, prefix: [] }, [], {}, cwd, member);
+    const memberLaunch = async () => sandboxCommand({ file: process.execPath, prefix: [] }, [], {}, cwd, member);
     app.config.security.protectedCommands = [{ name: "sample-cli", state: [".sample"], loginEnv: [] }];
     for (const launch of [ownerLaunch, memberLaunch]) await expect(launch).rejects.toThrow(/后端 sample.*命令 sample-cli.*重合/);
     app.config.security.protectedCommands = [];

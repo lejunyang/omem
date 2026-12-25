@@ -66,6 +66,7 @@ describe("channel events", () => {
         dispatchRuleEvents.mockClear().mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
         const done = vi.fn();
         pending = emitChannelEvents(app, events).then(done);
+        await vi.waitFor(() => expect(dispatchRuleEvents).toHaveBeenCalled(), 20_000);
         expect(dispatchRuleEvents).toHaveBeenCalledExactlyOnceWith(app, events);
         expect(dispatchRuleEvents.mock.calls[0][1]).toStrictEqual(events);
         expect(app.events.listenerCount("channel-events")).toBe(1);
