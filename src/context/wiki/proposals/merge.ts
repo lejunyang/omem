@@ -49,7 +49,7 @@ export async function proposePageMerges(app: App) {
   const seen = new Set<string>();
   for (const row of all<{ change: string; created_at: string }>(app.db,
     `select change, created_at from proposals where kind = ?
-     and (state in ('draft','pending','rejected') or created_at >= ?)`, KIND, since)) {
+     and (state in ('draft','pending','rejected','expired') or created_at >= ?)`, KIND, since)) {
     const change = JSON.parse(row.change);
     if (!isWikiMerge(change)) continue;
     const { spaceId, keep, merge } = change;

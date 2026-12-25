@@ -386,10 +386,10 @@ it("撤销也按原名单：采纳后新加的管理者看不到撤销、调用�
 });
 
 /** 直接写一条待决定的记录和它的提问（绕开逐条通知，造大量数据用）。 */
-function pendingNote(app: ReturnType<typeof testApp>, id: string, spaceId: string, createdAt: string, expiresAt: string | null = null) {
+function pendingNote(app: ReturnType<typeof testApp>, id: string, spaceId: string, createdAt: string, expiresAt: string | null = null, origin: Proposal["origin"] & { userId: string } = { type: "human", userId: "alice", runId: null }) {
   const decision = { action: "space.manage" as const, spaceId };
   const p = insertProposal(app.db, { ref: { kind: KIND, id }, from: { level: "personal", userId: "alice", spaceId: personalSpaceId("alice") },
-    to: { level: "space", spaceId }, title: id, change: { text: id }, origin: { type: "human", userId: "alice", runId: null },
+    to: { level: "space", spaceId }, title: id, change: { text: id }, origin,
     evidence: { refs: [] }, state: "pending", nativeState: "pending", version: randomUUID(), decision, decided: null,
     expiresAt, undoUntil: null, resultRefs: [], createdAt });
   askDeciders(app, note, p, decision);
@@ -423,6 +423,43 @@ it("待决定很多时翻页不漏：超过一批的候选里夹着已失权的�
   expect(seen).toEqual(expected);
   expect(pages).toBe(6);
   expect((await listVisibleProposals(app, human("carol"), { limit: 200, space: "proj-c" })).entries).toHaveLength(167);
+});
+
+it("攒了一批的第一次维护：每人只收一条提醒，一条都不当场过期；到期后提议人也只收一条，宿主提的和自己就能决定的不另说", async () => {
+  const app = setup();
+  const day = 86400_000, at = Date.now();
+  const old = (id: string, origin?: Proposal["origin"] & { userId: string }) => pendingNote(app, id, "proj-a", new Date(at - 40 * day).toISOString(), new Date(at - 26 * day).toISOString(), origin);
+  for (let i = 0; i < 14; i++) old(`旧提议 ${i}`);
+  old("管理者自己提的", { type: "human", userId: "bob", runId: null });
+  old("宿主提的", { type: "host", userId: "dave", runId: null });
+  const told = (userId: string) => all<{ title: string; body: string; link: string }>(app.db, "select title,body,link from notifications where user_id=? order by at,id", userId);
+  expect(sweepProposals(app, at)).toEqual({ rerouted: 0, reminded: 16, expired: 0, folded: 0 });
+  for (const id of ["bob", "carol"]) {
+    expect(told(id)).toEqual([expect.objectContaining({ title: "16 条提议两天内过期", link: "#/evolution" })]);
+    expect(told(id)[0].body).toContain("- 另有 4 条");
+    expect(told(id)[0].body.match(/^- 笔记：/gm)).toHaveLength(12);
+  }
+  // 提醒以后的两天里，原来的提问照常能答。
+  const first = readProposal(app.db, { kind: KIND, id: "旧提议 0" })!;
+  expect(sweepProposals(app, at + day)).toMatchObject({ reminded: 0, expired: 0 });
+  expect((await decideProposal(app, human("bob"), first.ref, { action: "adopt", version: first.version })).state).toBe("applied");
+  expect(sweepProposals(app, at + 2.1 * day)).toMatchObject({ reminded: 0, expired: 15 });
+  expect(told("alice").map(n => n.title)).toEqual(["你的提议已采纳：旧提议 0", "你有 13 条提议已过期"]);
+  expect(told("bob")).toHaveLength(1);
+  expect(told("dave")).toEqual([]);
+});
+
+it("不通知就提的种类，到期也不提醒，照样留两天再过期", async () => {
+  const app = setup();
+  const day = 86400_000, at = Date.now();
+  note.quiet = true;
+  try {
+    pendingNote(app, "安静的", "proj-a", new Date(at - 13 * day).toISOString(), new Date(at + day).toISOString());
+    expect(sweepProposals(app, at)).toMatchObject({ reminded: 1, expired: 0 });
+    expect(notices(app, "bob")).toEqual([]);
+    expect(sweepProposals(app, at + 1.5 * day)).toMatchObject({ expired: 0 });
+    expect(sweepProposals(app, at + 2.1 * day)).toMatchObject({ expired: 1 });
+  } finally { delete note.quiet; }
 });
 
 it("维护分批续扫：同一种类超过一批的待决定记录，连续几次维护后每一条都提醒到", async () => {

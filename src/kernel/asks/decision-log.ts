@@ -1,10 +1,16 @@
 import type { App } from "../../core/app.ts";
 import { all, iterate, one, run, tx } from "../../core/db.ts";
+import { activeUser, findUser } from "../../core/users.ts";
 import { storedChannelSemantics } from "../channels/stored-semantics.ts";
+import { writtenBy } from "../identity/chat-readers.ts";
+import { runUser } from "../identity/run-subjects.ts";
 import { decide, decideMany, decisionReady, describeDecision, type DecisionOptions, type DecisionQuestion, type DecisionResult } from "./decision.ts";
 import { runClasses, type RunClass } from "../agent/run/run-classes.ts";
-import { completionRate, DECISION_SCENES, type DecisionScene, type DecisionReport, type RouteResults, type RouteClassReport } from "./decision-scenes.ts";
+import { QUIET_HANDLED } from "./notify.ts";
+import { completionRate, DECISION_SCENES, isPersonal, type DecisionScene, type DecisionReport, type RouteResults, type RouteClassReport } from "./decision-scenes.ts";
 import { json, newId, now, untilAbort } from "../../core/util.ts";
+import { resolveSetting } from "../config/setting-levels.ts";
+import { isOwner } from "../identity/permissions.ts";
 import { judgedTasks, modelTask } from "../modules/host.ts";
 
 export { DECISION_SCENES, type DecisionScene } from "./decision-scenes.ts";
@@ -19,7 +25,16 @@ export type DecisionRow = {
 };
 const DAY = 86400_000;
 const iso = (ms: number) => new Date(ms).toISOString();
-export const sceneThreshold = (app: App, scene: DecisionScene) => app.config.ai.decision.thresholds?.[scene] ?? DECISION_SCENES[scene].default;
+/**
+ * 一个场景的门槛。`userId` 是替谁判，不是替某个人判的写 null：成员在按人的场景里用自己设的，没设过和其余情况都用实例设置的
+ * （docs/v2/kernel/ai-models.md）。停用的成员按实例设置。
+ */
+export function sceneThreshold(app: App, scene: DecisionScene, userId: string | null): number {
+  const base = app.config.ai.decision.thresholds?.[scene] ?? DECISION_SCENES[scene].default;
+  if (userId === null || !isPersonal(scene) || isOwner(app, userId)) return base;
+  const user = findUser(app, userId);
+  return resolveSetting(`ai.decision.thresholds.${scene}`, base, { personal: activeUser(user) ? user.settings.thresholds?.[scene] : null }).value;
+}
 
 /** 未配模型时照旧跳级。分级判断没选出答案时，只有显式设置才改变原来的做法。 */
 export function noJudgeAction(app: App, scene: DecisionScene, reason: "failed" | "empty") {
@@ -55,7 +70,8 @@ export function capMaterial(material: Material): string {
   return result;
 }
 
-type SceneContext = { ref?: string; sources?: string[] };
+/** `userId`：替谁判，按人的场景要写（`sceneThreshold`）。 */
+type SceneContext = { ref?: string; sources?: string[]; userId?: string };
 type SceneQuestion = SceneContext & { question: DecisionQuestion; scene?: DecisionScene };
 type SceneAnswers<T> = { [K in keyof T]: T[K] extends { scene: DecisionScene } ? SceneResult : DecisionResult };
 
@@ -66,11 +82,12 @@ type RouteDecision = {
 
 export async function decideScene(app: App, scene: DecisionScene, material: Material, question: DecisionQuestion,
   opts: Omit<DecisionOptions, "task"> & SceneContext & { route?: RouteDecision } = {}): Promise<SceneResult | null> {
-  const { ref, sources, route, ...ask } = opts;
-  const request = () => decide(app, material, question, { ...ask, task: scene, scenes: { q: { scene, ref, sources } } });
+  const { ref, sources, userId, route, ...ask } = opts;
+  const context = { ref, sources, userId };
+  const request = () => decide(app, material, question, { ...ask, task: scene, scenes: { q: { scene, ...context } } });
   if (!route) {
     const answer = await request();
-    return answer ? recordDecision(app, scene, question, capMaterial(material), answer, { ref, sources }) : null;
+    return answer ? recordDecision(app, scene, question, capMaterial(material), answer, context) : null;
   }
   let answer: DecisionResult | null = null;
   let error: unknown;
@@ -81,15 +98,15 @@ export async function decideScene(app: App, scene: DecisionScene, material: Mate
   }
   const result = route.settle(answer, error);
   return recordDecision(app, scene, question, capMaterial(material),
-    answer ?? { choice: "", probabilities: {}, by: route.model, confidence: null }, { ref, sources }, result);
+    answer ?? { choice: "", probabilities: {}, by: route.model, confidence: null }, context, result);
 }
 
 /** Ask together, then apply each question's own scene and record the decisions as a batch. */
 export async function decideSceneMany<T extends Record<string, SceneQuestion>>(app: App, material: Material, questions: T,
   opts: DecisionOptions & SceneContext): Promise<SceneAnswers<T> | null> {
-  const { ref, sources, ...ask } = opts;
+  const { ref, sources, userId, ...ask } = opts;
   const entries = Object.entries(questions);
-  const scenes = Object.fromEntries(entries.map(([name, q]) => [name, { scene: q.scene, ref: q.ref ?? ref, sources: q.sources ?? sources }]));
+  const scenes = Object.fromEntries(entries.map(([name, q]) => [name, { scene: q.scene, ref: q.ref ?? ref, sources: q.sources ?? sources, userId: q.userId ?? userId }]));
   const results = await decideMany(app, material, Object.fromEntries(entries.map(([name, q]) => [name, q.question])), { ...ask, scenes });
   if (!results) return null;
   const recorded = entries.filter(([, q]) => q.scene !== undefined);
@@ -97,7 +114,7 @@ export async function decideSceneMany<T extends Record<string, SceneQuestion>>(a
     const snapshot = capMaterial(material);
     tx(app.db, () => {
       for (const [name, q] of recorded) {
-        results[name] = recordDecision(app, q.scene!, q.question, snapshot, results[name], { ref: q.ref ?? ref, sources: q.sources ?? sources });
+        results[name] = recordDecision(app, q.scene!, q.question, snapshot, results[name], scenes[name]);
       }
     });
   }
@@ -109,8 +126,8 @@ const planWithSources = new Set(["heartbeat-precheck", "ingest-kind"]);
 type TierVote = { group: string; tier: number | null; shadow: boolean; adopted: boolean; task: string; name: string; stop?: string; threshold: number; at: string; taken?: string };
 
 export function recordDecision(app: App, scene: DecisionScene | undefined, question: DecisionQuestion, material: string, r: DecisionResult,
-  { ref, sources }: SceneContext, routing?: { taken: string; route: object }, vote?: TierVote): SceneResult {
-  const threshold = vote?.threshold ?? sceneThreshold(app, scene!);
+  { ref, sources, userId }: SceneContext, routing?: { taken: string; route: object }, vote?: TierVote): SceneResult {
+  const threshold = vote?.threshold ?? sceneThreshold(app, scene!, userId ?? null);
   const taken = routing?.taken ?? vote?.taken ?? (scene ? takeDecision(scene, r, threshold) : r.choice);
   const id = r.id ?? newId("d");
   if (!r.id) {
@@ -139,8 +156,9 @@ export function recordDecisionSweep(app: App, sources: string[], runId: string) 
 type EndedRun = { status: string; finished_at: string | null; input: string; output: string | null };
 const runOf = (app: App, id: string | null) => id ? one<EndedRun>(app.db, "select status, finished_at, input, output from runs where id = ?", id) : undefined;
 const ended = (r: EndedRun | undefined) => !!r?.finished_at && !["queued", "running"].includes(r.status);
-type Notice = { outcome: string | null; context: string };
-const notices = (app: App, ref: string) => all<Notice>(app.db, "select outcome,context from notifications where json_extract(context, '$.runId') = ? and user_id = 'owner' and coalesce(json_extract(context, '$.urgency'), '') != 'silent' and json_extract(context, '$.replacedBy') is null", ref);
+type Notice = { at: string; read_at: string | null; outcome: string | null; context: string };
+/** 一次运行发给它替谁做的那个人的通知。 */
+const notices = (app: App, ref: string) => all<Notice>(app.db, "select at,read_at,outcome,context from notifications where json_extract(context, '$.runId') = ? and user_id = ? and coalesce(json_extract(context, '$.urgency'), '') != 'silent' and json_extract(context, '$.replacedBy') is null", ref, runUser(app, ref));
 const itemChanges = (app: App, ref: string) => all<{ source_refs: string; item_refs: string }>(app.db, "select e.source_refs, i.source_refs item_refs from item_events e join items i on i.id = e.item_id where e.run_id = ? and e.kind != 'reminded'", ref);
 const needed = (why: string): Verdict => ({ label: "needed", why });
 const unneeded = (why: string): Verdict => ({ label: "unneeded", why });
@@ -173,10 +191,29 @@ function labelHeartbeatSkip(app: App, d: DecisionRow): Verdict | null {
   return expired || deleted ? unclear(deleted ? "跳过的来源已删除" : "三天内没有完成补看") : null;
 }
 
-function labelTriageNotify(app: App, d: DecisionRow): Verdict | null {
+/** 这个人自己在这个会话里写过话（不算替他发的），从 `from` 之后一天内。 */
+function wroteWithinDay(app: App, userId: string, chatId: string, from: number) {
+  const theirs = writtenBy(app, userId), stored = storedChannelSemantics("lark");
+  // The day's messages of theirs in this chat are read until the first one that is not sent for them (it carries the signature).
+  for (const r of iterate<{ content: string }>(app.db, `select content from lark_messages where chat_id = ? and create_ms > ? and create_ms <= ? and ${theirs.sql}
+    and msg_type in ('text','post') and trim(content) != ''`, chatId, from, from + DAY, ...theirs.args))
+    if (!stored?.isSyntheticOwnerMessage(app, { text: r.content })) return true;
+  return false;
+}
+
+/** 给成员的通知没有统一标过结果（notify-outcome.ts 只标本人的），这里按同样的看法现算：两天内还在等的是 null。 */
+function memberOutcome(app: App, userId: string, chatId: string | undefined, n: Notice): string | null {
+  if (chatId && wroteWithinDay(app, userId, chatId, Date.parse(n.at))) return "acted";
+  if (Date.now() - Date.parse(n.at) < 2 * DAY) return null;
+  return json<{ quiet?: string }>(n.context, {}).quiet === QUIET_HANDLED ? "known" : n.read_at ? "read" : "unread";
+}
+
+function labelTriageNotify(app: App, d: DecisionRow, userId: string): Verdict | null {
   const r = runOf(app, d.ref);
   const handleRun = json<{ handleRun?: string }>(r?.output ?? null, {}).handleRun;
-  const found = [...(d.ref ? notices(app, d.ref) : []), ...(handleRun ? notices(app, handleRun) : [])];
+  const { chatId } = json<{ chatId?: string }>(r?.input ?? null, {});
+  const found = [d.ref, handleRun].flatMap((id) => id ? notices(app, id) : [])
+    .map((n) => isOwner(app, userId) ? n : { ...n, outcome: memberOutcome(app, userId, chatId, n) });
   if (found.some((n) => n.outcome === "acted")) return needed("提醒后本人处理了");
   if (found.some((n) => n.outcome === null)) return Date.now() - Date.parse(d.at) >= 7 * DAY ? unclear("提醒一直没有结果") : null;
   if (found.some((n) => n.outcome === "negative" || n.outcome === "unread")) return unneeded("提醒后本人没看或表示反感");
@@ -184,22 +221,14 @@ function labelTriageNotify(app: App, d: DecisionRow): Verdict | null {
   return Date.now() - Date.parse(d.at) >= 3 * DAY ? unclear("三天内没有发出提醒") : null;
 }
 
-function labelTriageIgnore(app: App, d: DecisionRow): Verdict | null {
+function labelTriageIgnore(app: App, d: DecisionRow, userId: string): Verdict | null {
   if (Date.now() - Date.parse(d.at) < 2 * DAY) return null;
   const input = json<{ chatId?: string; messageIds?: string[]; channel?: string }>(runOf(app, d.ref)?.input ?? null, {});
   if (!input.chatId || (input.channel && input.channel !== "lark")) return unclear("没有飞书会话和消息时间");
   // Message IDs are bounded by the run input; each lookup uses the primary key.
   const messages = (input.messageIds ?? []).flatMap((id) => one<{ create_ms: number }>(app.db, "select create_ms from lark_messages where message_id = ? and chat_id = ?", id, input.chatId!) ?? []);
   if (!messages.length) return unclear("原消息已不可用");
-  // A reply sent for the owner (it carries the signature, read as stored, the Feishu module on or off) is not theirs.
-  // The day's owner messages in this chat are read until the first one that is.
-  const stored = storedChannelSemantics("lark");
-  const replied = messages.some((m) => {
-    for (const r of iterate<{ content: string }>(app.db, `select content from lark_messages where chat_id = ? and create_ms > ? and create_ms <= ? and sender_kind = 'owner'
-      and msg_type in ('text','post') and trim(content) != ''`, input.chatId!, m.create_ms, m.create_ms + DAY))
-      if (!stored?.isSyntheticOwnerMessage(app, { text: r.content })) return true;
-    return false;
-  });
+  const replied = messages.some((m) => wroteWithinDay(app, userId, input.chatId!, m.create_ms));
   return replied ? needed("忽略后本人在会话里回复了") : unneeded("忽略后一天内本人没有回复");
 }
 
@@ -210,7 +239,7 @@ export function labelDecisions(app: App, { limit = 200 } = {}) {
   const rows = all<DecisionRow>(app.db, `select * from decisions where adopted=1 and label is null and scene in ('heartbeat','triage') and next_label_at <= ? order by next_label_at, at limit ?`, at, size);
   tx(app.db, () => {
     for (const d of rows) {
-      const v = d.scene === "heartbeat" ? (d.taken === "yes" ? labelHeartbeatLook(app, d) : labelHeartbeatSkip(app, d)) : d.taken === "ignore" ? labelTriageIgnore(app, d) : labelTriageNotify(app, d);
+      const v = d.scene === "heartbeat" ? (d.taken === "yes" ? labelHeartbeatLook(app, d) : labelHeartbeatSkip(app, d)) : (d.taken === "ignore" ? labelTriageIgnore : labelTriageNotify)(app, d, runUser(app, d.ref));
       if (v) run(app.db, "update decisions set label=?, label_why=?, labelled_at=? where id=?", v.label, v.why, at, d.id);
       else run(app.db, "update decisions set next_label_at=? where id=?", iso(Date.now() + 15 * 60_000), d.id);
     }
@@ -221,7 +250,6 @@ export function labelDecisions(app: App, { limit = 200 } = {}) {
 }
 
 const THRESHOLDS = [0.5, 0.6, 0.7, 0.8, 0.9];
-const enough = "有结果的记录还不到 20 条，先按现在的门槛";
 function routeReport(app: App, since: string): RouteClassReport[] {
   const rows = all<RouteResults & { classId: RunClass; ordering: "decision" | "static" }>(app.db, `select class_id classId, ordering,
     count(case when outcome='completed' then 1 end) completed, count(outcome) settled, count(*)-count(outcome) pending
@@ -279,27 +307,50 @@ export function decisionModelStats(app: App, from: string, to: string, groupedOn
   return [...models.values()];
 }
 
+/** 事后会标注结果的场景，别的只记录，算不出建议。 */
+const LABELLED: readonly DecisionScene[] = ["heartbeat", "triage", "ingest-kind"];
+const ENOUGH = 20;
+const enough = `有结果的记录还不到 ${ENOUGH} 条，先按现在的门槛`;
+
+/** 各档门槛下照做多少、已知漏看多少，和漏看不超过 5% 的最低一档。`userId` 只数替这个人做的运行里的判断，null 数全部。 */
+function thresholdStats(app: App, scene: DecisionScene, since: string, userId: string | null) {
+  const { risky } = DECISION_SCENES[scene];
+  const args = [scene, since, risky, userId ?? "", userId ?? ""];
+  const labelledRiskyChoices = one<{ n: number }>(app.db, `select count(*) n from decisions
+    where adopted=1 and scene = ? and at >= ? and choice = ? and (? = '' or exists (select 1 from runs r where r.id = decisions.ref and r.user_id = ?)) and label in ('needed','unneeded')`, ...args)!.n;
+  const thresholds = THRESHOLDS.map((threshold) => {
+    const counts = one<{ risky: number; labelled: number; misses: number }>(app.db, `select count(*) risky,
+      coalesce(sum(label in ('needed','unneeded')),0) labelled, coalesce(sum(label = 'needed'),0) misses from decisions
+      where adopted=1 and scene = ? and at >= ? and choice = ? and (? = '' or exists (select 1 from runs r where r.id = decisions.ref and r.user_id = ?)) and json_extract(probabilities, ?) >= ?`, ...args, `$.${risky}`, threshold)!;
+    return { threshold, ...counts };
+  });
+  const suggested = LABELLED.includes(scene) && labelledRiskyChoices >= ENOUGH
+    ? thresholds.find((t) => t.labelled > 0 && t.misses / t.labelled <= 0.05)?.threshold ?? null : null;
+  return { labelledRiskyChoices, thresholds, suggested };
+}
+
+/** 成员自己的门槛旁边的建议：只看最近 30 天替他做的判断，别人的不算进来。 */
+export function ownSuggestion(app: App, scene: DecisionScene, userId: string): { suggested: number | null; note: string } {
+  if (!LABELLED.includes(scene)) return { suggested: null, note: "这类判断事后看不出对错，算不出建议。" };
+  const { labelledRiskyChoices: n, suggested } = thresholdStats(app, scene, iso(Date.now() - 30 * DAY), userId);
+  return { suggested, note: n < ENOUGH ? `再有 ${ENOUGH - n} 条看得出对错的记录，才能给建议。`
+    : suggested === null ? "按你最近的记录，哪一档都会漏掉一些，先按现在的。" : `按你最近 30 天的 ${n} 条记录，可以考虑 ${suggested}。` };
+}
+
 export function decisionReport(app: App, { days = 30 } = {}): DecisionReport {
   days = Math.max(1, Math.min(90, Math.floor(days) || 30));
   const since = iso(Date.now() - days * DAY);
   const scenes = (Object.entries(DECISION_SCENES) as [DecisionScene, typeof DECISION_SCENES[DecisionScene]][]).filter(([scene]) => scene !== "route").map(([scene, s]) => {
     // Aggregates stay in SQLite; no material or questions enter the report.
-    const base = one<{ records: number; risky: number; lowered: number; needed: number; unneeded: number; unclear: number; misses: number; wasted: number; labelledRiskyChoices: number }>(app.db, `select count(*) records,
+    const base = one<{ records: number; risky: number; lowered: number; needed: number; unneeded: number; unclear: number; misses: number; wasted: number }>(app.db, `select count(*) records,
       coalesce(sum(taken = ?),0) risky, coalesce(sum(choice != taken),0) lowered,
       coalesce(sum(label = 'needed'),0) needed, coalesce(sum(label = 'unneeded'),0) unneeded, coalesce(sum(label = 'unclear'),0) unclear,
-      coalesce(sum(taken = ? and label = 'needed'),0) misses, coalesce(sum(taken = ? and label = 'unneeded'),0) wasted,
-      coalesce(sum(choice = ? and label in ('needed','unneeded')),0) labelledRiskyChoices
-      from decisions where adopted=1 and scene = ? and at >= ?`, s.risky, s.risky, s.cautious, s.risky, scene, since)!;
-    const thresholds = THRESHOLDS.map((threshold) => {
-      const counts = one<{ risky: number; labelled: number; misses: number }>(app.db, `select count(*) risky,
-        coalesce(sum(label in ('needed','unneeded')),0) labelled, coalesce(sum(label = 'needed'),0) misses from decisions
-        where adopted=1 and scene = ? and at >= ? and choice = ? and json_extract(probabilities, ?) >= ?`, scene, since, s.risky, `$.${s.risky}`, threshold)!;
-      return { threshold, ...counts };
-    });
-    const suggested = thresholds.find((t) => base.labelledRiskyChoices >= 20 && t.labelled > 0 && t.misses / t.labelled <= 0.05)?.threshold ?? null;
-    const labelsEnabled = scene === "heartbeat" || scene === "triage" || scene === "ingest-kind";
-    return { scene, ...s, threshold: sceneThreshold(app, scene), ...base, labelled: base.needed + base.unneeded + base.unclear, labelsEnabled, thresholds, suggested: labelsEnabled ? suggested : null,
-      suggestion: !labelsEnabled ? "这个场景只记录，不标注结果" : base.labelledRiskyChoices < 20 ? enough : suggested === null ? "已知漏看仍超过 5%，先按现在的门槛" : `可考虑门槛 ${suggested}，只供参考，不会自动修改` };
+      coalesce(sum(taken = ? and label = 'needed'),0) misses, coalesce(sum(taken = ? and label = 'unneeded'),0) wasted
+      from decisions where adopted=1 and scene = ? and at >= ?`, s.risky, s.risky, s.cautious, scene, since)!;
+    const stats = thresholdStats(app, scene, since, null), { suggested } = stats;
+    const labelsEnabled = LABELLED.includes(scene);
+    return { scene, ...s, threshold: sceneThreshold(app, scene, null), ...base, ...stats, labelled: base.needed + base.unneeded + base.unclear, labelsEnabled,
+      suggestion: !labelsEnabled ? "这个场景只记录，不标注结果" : stats.labelledRiskyChoices < ENOUGH ? enough : suggested === null ? "已知漏看仍超过 5%，先按现在的门槛" : `可考虑门槛 ${suggested}，只供参考，不会自动修改` };
   });
   return { days, scenes, routes: routeReport(app, since), models: decisionModelStats(app, since, iso(Date.now() + 1), false), tasks: judgedTasks() };
 }
@@ -311,7 +362,7 @@ export async function replayDecisions(app: App, { scene, model, days = 30, limit
   if (colon < 1 || !model.slice(colon + 1).trim()) throw new Error("模型写成 <提供方 ID>:<模型>");
   const only = { provider: model.slice(0, colon), model: model.slice(colon + 1) };
   const rows = all<DecisionRow>(app.db, "select * from decisions where adopted=1 and scene = ? and at >= ? order by at desc limit ?", scene, iso(Date.now() - Math.max(1, Math.min(90, days)) * DAY), Math.max(1, Math.min(200, Math.floor(limit))));
-  const threshold = sceneThreshold(app, scene);
+  const threshold = sceneThreshold(app, scene, null);
   const original = { misses: 0, wasted: 0 }, candidate = { misses: 0, wasted: 0 };
   let compared = 0, agreement = 0, takenAgreement = 0, errors = 0, consecutive = 0;
   const models = new Set<string>();

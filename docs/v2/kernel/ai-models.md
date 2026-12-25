@@ -355,14 +355,23 @@ omem 统一成“材料 + 问题 + 选项 → 选中的一项和每项概率”�
 
 设置 → 后端与模型 → 决策可分别改 `ai.decision.thresholds` 的各项，只接受 0.5–0.99；旧配置加载时补默认值。分诊的“交给谁”仍直接调用 `decide`，不套场景门槛。
 
+**门槛按人**（2026-12-25）：判的是“要不要打扰这个人、要不要替他做”的场景，成员能给自己另定。
+
+- **名单**写在场景定义的 `personal` 字段：`triage`、`progress`、`item`、`follow`、`step-ask`、`watch`。值是它在账号页跟着哪份判断方案，`watch` 没有方案，单独列。共享整理类不按人。`notify-known`、`meeting-outcomes`、`meeting`、`firstlook`、`situation` 只替本人判，成员轮不到，也不在名单里。
+- **取值**都经 `sceneThreshold(app, 场景, 替谁判)`：本人和共享场景取实例设置；成员取 `users.settings.thresholds` 里自己设的，没设的、账号停用的取实例设置。层级写在 `setting-levels.ts`。
+- **传人**：直接问的（`decideScene`、`decideSceneMany`、`alsoAsk`）带 `userId`；走判断方案的由 `effectiveDecisionPlan` 换成那个人的门槛，试改的回放也按它算。记录里的 `threshold` 就是当时用的那个数，分级模型合议也一样。
+- **成员的接口**：`GET / PUT /api/ai/decision/thresholds/mine`（`src/kernel/asks/plans/thresholds.ts`）。只列现在真的在替他判的，由各模块经扩展点 `judgedFor` 说；没在判的不收新的值，`null` 是改回默认。每次改动写审计 `decision-thresholds.self`。
+- **建议**：和报告用同一个算法，只数替他做的运行里的判断。现在只有 `triage` 标注结果，其余写明算不出。
+
 每次成功判断在 `decisions` 保存时间、场景、实际回答的模型、问题 JSON、材料 JSON、各选项概率、原选择、实际采用的答案、当时门槛和关联运行。巡检另存来源 ID；材料按部分截短，序列化后不超过约 12000 字符。没有可用模型或模型抛错时不写这一条记录。材料是私人数据：和 `quality_audits` 一样，`decisions`、补看关联表 `decision_sweeps` 列在 `test/kernel/peers/pull-complete.test.ts` 的设备本地清单，不参与设备拉取合并。每轮标注最多检查 200 条，未成熟的记录延后 15 分钟再查；每轮另分批清理最多 200 条超过 90 天的记录和补看关联，没有新增全库清理。
 
 结果标注紧接巡检中的 `labelOutcomes`：
 
 - 巡检采用“要看”：用 `ref` 主键取巡检运行，结束后查这个运行发出的非静默通知及事项事件；有提醒或事项变化为 `needed`，正常结束且安静为 `unneeded`，失败或三天没有完成结果为 `unclear`。
 - 巡检采用“不用看”：`swept` 只为实际交给助手的来源保存补看运行。之后按来源和时间查关联；补看运行的通知 `sourceRefs`、事项事件 `source_refs` 或被修改事项的来源引到其中任一来源，为 `needed`；所有来源都正常补看且没被引用，为 `unneeded`。来源删除、三天未完成补看为 `unclear`。分批补看不会因第一批安静就提前判成不需要。
-- 分诊采用“简短提醒 / 先查”：按 mention 运行及其输出的 `handleRun` 找通知，沿用通知的结果。`acted` 为 `needed`，`negative / unread` 为 `unneeded`，`known / read / bundled` 为 `unclear`。通知结果还没标注就等，等满 7 天仍没有结果的记为 `unclear`；被新状态替换掉的通知不算（结果记在替换它的那条上）；72 小时没有通知为 `unclear`。
-- 分诊采用“不用管”：48 小时后，从 mention 运行输入里的会话和消息 ID 取原消息时间；按 `lark_messages(chat_id, create_ms)` 查消息后 24 小时内本人发的文字，排除自动回复署名。有回复为 `needed`，没有为 `unneeded`；原消息不可用为 `unclear`。
+- 分诊按替谁做的来标：通知找发给他的，回复看他自己发的。
+- 分诊采用“简短提醒 / 先查”：按 mention 运行及其输出的 `handleRun` 找通知，沿用通知的结果。成员的通知没有统一标过结果，现算：提醒后一天内在那个会话里说了话算 `acted`，满两天没说话的按看没看过算 `read / unread`。`acted` 为 `needed`，`negative / unread` 为 `unneeded`，`known / read / bundled` 为 `unclear`。通知结果还没标注就等，等满 7 天仍没有结果的记为 `unclear`；被新状态替换掉的通知不算（结果记在替换它的那条上）；72 小时没有通知为 `unclear`。
+- 分诊采用“不用管”：48 小时后，从 mention 运行输入里的会话和消息 ID 取原消息时间；按 `lark_messages(chat_id, create_ms)` 查消息后 24 小时内这个人发的文字，排除自动回复署名。有回复为 `needed`，没有为 `unneeded`；原消息不可用为 `unclear`。
 - 盯群和直接答复只记录，不标注（盯群跳过之后没有补看，直接答复的好坏要看本人对回复的处置），报告里写明。
 
 通知用新增的运行表达式索引，事项事件新增可选 `run_id` 和索引，由 `upsert_item` 写入；不扫描 `runs`、`sources`、`notifications` 或 `lark_messages` 找关联。旧事项事件没有运行关联，不回填历史。

@@ -409,8 +409,11 @@ const transitions = computed(() => (replay.value ? transitionRows(replay.value, 
       </details>
 
       <div v-if="mainId" class="combine">
-        <div class="sub small"><strong>门槛 {{ view.plan.combine.threshold }}</strong></div>
-        <p class="small muted">主问题答“{{ choiceLabel(task, sceneRule?.risky ?? order[0]) }}”的把握不到它，就按“{{ choiceLabel(task, sceneRule?.cautious ?? order[1]) }}”；加的题答“是”的把握到它才算数。{{ owner ? "门槛在下面“决策门槛与结果”里按场景改。" : `门槛由${ownerName}定。` }}</p>
+        <!-- 成员能自己定的那几处由账号页放进来（MyThresholds）；放不进来的写现在按多少、谁定的。 -->
+        <slot name="threshold" :task="task">
+          <div class="sub small"><strong>门槛 {{ view.plan.combine.threshold }}</strong></div>
+          <p class="small muted">主问题答“{{ choiceLabel(task, sceneRule?.risky ?? order[0]) }}”的把握不到它，就按“{{ choiceLabel(task, sceneRule?.cautious ?? order[1]) }}”；加的题答“是”的把握到它才算数。{{ owner ? "门槛在下面“决策门槛与结果”里按场景改。" : `门槛由${ownerName}定。` }}</p>
+        </slot>
       </div>
       <div v-else-if="info.spaces" class="combine">
         <label v-if="scope === 'global'" class="row thr"><span class="small">门槛</span><input v-model="draft.threshold" class="input sm set-num" inputmode="decimal" aria-label="门槛" /><span class="small muted grow">0–1：答“是”或“否”的把握到它才算数</span></label>

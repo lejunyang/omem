@@ -14,7 +14,7 @@ import { createApiToken, createUser, linkIdentity, personalSpaceId } from "../..
 import { now } from "../../../../src/core/util.ts";
 import { createRun, getRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { listNotifications } from "../../../../src/kernel/asks/notify.ts";
-import { decideProposal, listVisibleProposals, readProposalDetail } from "../../../../src/kernel/proposals/service.ts";
+import { decideProposal, listVisibleProposals, readProposalDetail, sweepProposals } from "../../../../src/kernel/proposals/service.ts";
 import type { Proposal } from "../../../../src/kernel/proposals/types.ts";
 import { defaultSchedule } from "../../../../src/kernel/runs/scheduler.ts";
 import { saveContext } from "../../../../src/loops/intake/listen.ts";
@@ -169,6 +169,22 @@ it("采纳才固定并移出等待批次，撤销恢复自动和清零，30 天�
   await proposeReadingStore(app);
   expect(await pending(owner)).toHaveLength(0);
   vi.setSystemTime(Date.now() + 2 * day);
+  await proposeReadingStore(app);
+  expect(chats((await pending(owner))[0])).toHaveLength(2);
+});
+
+it("放到过期没人决定的会话，30 天内不再提；别的会话照提", async () => {
+  chat("a", 12, "personal");
+  await proposeReadingStore(app);
+  const start = Date.now();
+  sweepProposals(app, start + 13 * day);
+  vi.setSystemTime(start + 16 * day);
+  expect(sweepProposals(app)).toMatchObject({ expired: 1 });
+  const other = chat("b", 10, "personal");
+  await proposeReadingStore(app);
+  expect(chats((await pending(owner))[0]).map(c => c.sourceId)).toEqual([other]);
+  run(app.db, "update proposals set state='withdrawn' where state='pending'");
+  vi.setSystemTime(start + 47 * day);
   await proposeReadingStore(app);
   expect(chats((await pending(owner))[0])).toHaveLength(2);
 });

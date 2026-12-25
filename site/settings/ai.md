@@ -291,7 +291,7 @@ key 存在数据目录的 `secrets/ai-keys.json`，不写进 `config.json`，网
 
 ### 决策门槛
 
-把握不到门槛，就按谨慎的做法处理。都在 0.5–0.99 之间，存在 `ai.decision.thresholds`。
+把握不到门槛，就按谨慎的做法处理。都在 0.5–0.99 之间，存在 `ai.decision.thresholds`。`watch`、`follow`、`triage`、`progress`、`item`、`step-ask` 六处，成员能在账号页[给自己另定](./rules#成员给自己定门槛)，没定过的跟着这里。
 
 | 场景 | 键 | 默认 | 到了门槛才 |
 | --- | --- | --- | --- |

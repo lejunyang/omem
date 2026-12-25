@@ -10,7 +10,7 @@ import { listPages, pageContext, pageVersion, readPage, resolveSlug, syncWiki, w
 import { registerProcessHooks } from "../../../src/kernel/modules/plugins/hooks/process-hooks.ts";
 import { manifestSchema } from "../../../src/kernel/modules/plugins/manifest.ts";
 import { listProposals } from "../../../src/kernel/proposals/repository.ts";
-import { decideProposal, readProposalDetail, submitProposal } from "../../../src/kernel/proposals/service.ts";
+import { decideProposal, readProposalDetail, submitProposal, sweepProposals } from "../../../src/kernel/proposals/service.ts";
 import type { Proposal, ProposalAction } from "../../../src/kernel/proposals/types.ts";
 import { ensureDefaultSchedules, triggerSchedule } from "../../../src/kernel/runs/scheduler.ts";
 import { testApp } from "../../helpers.ts";
@@ -134,6 +134,16 @@ it("正文相近且使用一样多时留早建的页，否决后即使阅读量�
   await proposePageMerges(app);
   expect(proposals().map(p => p.state)).toEqual(["rejected"]);
   expect(listPages(app, "personal")).toHaveLength(2);
+});
+
+it("放到过期没人决定的，和否决一样不再提同一对", async () => {
+  for (const slug of ["z", "a"]) writePage(app, "personal", slug, { meta: { title: "交付规则" }, body: "先确认验收人。" }, { commit: false });
+  await proposePageMerges(app);
+  expect(sweepProposals(app, night + 13 * day)).toMatchObject({ reminded: 1 });
+  expect(sweepProposals(app, night + 15.1 * day)).toMatchObject({ expired: 1 });
+  vi.setSystemTime(night + 16 * day);
+  await proposePageMerges(app);
+  expect(proposals().map(p => p.state)).toEqual(["expired"]);
 });
 
 it("连续合并后先撤销第一对，旧别名仍跟原页，过时的引用仍需核对", async () => {

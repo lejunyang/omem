@@ -440,6 +440,8 @@ HTTP 请求通过认证后才有用户身份。本机免登录由认证入口判
 | `PUT /api/ai/decision/plans` | `self` | 有 `settings.manage` 可改全局或会话，成员只能改自己的题。服务端按登录用户确定成员编号 |
 | `POST /api/ai/decision/plans/replay` | `self` | 按保存时的权限试算，只取登录用户自己可读的运行。单会话方案只算该会话单独轻判的批次 |
 | `POST /api/ai/decision/plans/revert` | `self` | 按保存时的权限在 7 天内恢复该层的上一版 |
+| `GET /api/ai/decision/thresholds/mine` | `self` | 成员看自己的判断门槛，只列现在在替他判的。建议只数他自己的记录。本人和只读的人被拒绝 |
+| `PUT /api/ai/decision/thresholds/mine` | `self` | 成员改自己的，只收按人的场景。服务端按登录用户确定成员编号 |
 
 ## 6. 谁能看成员的个人空间
 
