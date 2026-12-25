@@ -164,7 +164,7 @@ export async function settleOwnerSteps(app: App, batches: string[]) {
   };
   for (const { id } of await seqFlatMap(batches, batch => batchRows(app, batch))) {
     const step = !busy.has(id) && await live(id);
-    if (!step) continue;
+    if (!step || busy.has(id)) continue;
     busy.add(id);
     try {
       const refs = await refsOf(app, step.s);

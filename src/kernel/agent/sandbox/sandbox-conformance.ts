@@ -702,7 +702,7 @@ export function scheduleConformance(app: App) {
   setInterval(() => {
     void import("./sandbox-recovery.ts").then(m => dbTurn(() => m.recheckSandboxes(app))).catch(warn);
   }, 60_000).unref();
-  setTimeout(() => { void whenIdle(app, 30).then(() => dbTurn(() => runConformance(app))).catch(warn); }, 3 * 60_000).unref();
+  setTimeout(() => { void dbTurn(() => whenIdle(app, 30)).then(() => dbTurn(() => runConformance(app))).catch(warn); }, 3 * 60_000).unref();
   setInterval(() => {
     void dbTurn(() => conformanceFingerprint(app)).then(fingerprint => dbTurn(async () => (await readReport(app))?.fingerprint === fingerprint ? undefined : whenIdle(app, 5).then(() => runConformance(app))))
       .catch(warn);

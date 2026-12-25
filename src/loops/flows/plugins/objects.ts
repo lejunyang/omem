@@ -1,7 +1,7 @@
 import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { itemAccess, requireItem } from "../../../context/items/access.ts";
 import type { App } from "../../../core/app.ts";
-import { all, run, dbTurn } from "../../../core/db.ts";
+import { all, run, dbTurn, dbStart } from "../../../core/db.ts";
 import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { HttpError, json, localStamp, now } from "../../../core/util.ts";
 import { addItemEvent, getItem, isClosed, type Item } from "../../../context/items/store.ts";
@@ -127,7 +127,7 @@ async function objectRuleEvent(app: App, id: string, change: Change) {
     });
     if (items.length) await dispatchRuleEvent(app, event(items));
     // 每个人自己的规则另按各人看得到的事项裁（rules/members/sight.ts）。
-    if (linked.length) void dispatchOwnRules(app, [event(linked)]);
+    if (linked.length) await dbStart(() => dispatchOwnRules(app, [event(linked)]));
   } catch (e) {
     console.warn(`[omem] 对象状态变化没有交给规则：${(e as Error).message}`);
   }

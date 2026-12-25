@@ -2,7 +2,7 @@ import { seqFind } from "../../core/seq.ts";
 import type { AcpHandle } from "../../kernel/agent/acp/acp.ts";
 import type { App } from "../../core/app.ts";
 import type { RuleTrigger } from "../rules/actions.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, dbTurn, one, run } from "../../core/db.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { addRunEvent, cancelRun, getRun, isAnswer, noteAnswering, passedWorkingRun, queuedInLane, runsInLane, runUser, setRunOutput, stopRequested, updateQueuedRun } from "../../kernel/agent/run/runs.ts";
 import { claimRunNotes } from "../../kernel/agent/run/run-notes.ts";
@@ -20,6 +20,10 @@ import { isTurnAuthor, messagePerson, othersForTurn, othersNote, turnPerson } fr
  * no more tools). Messages picked up leave that turn; an emptied turn is dropped.
  */
 export async function takeSteering(app: App, runId: string, hasSay = true): Promise<string | null> {
+  // One turn: what is found waiting is taken before a live delivery (injectSteering) can find it too.
+  return dbTurn(() => takeWaiting(app, runId, hasSay));
+}
+async function takeWaiting(app: App, runId: string, hasSay: boolean): Promise<string | null> {
   const r = await one<{ kind: string; status: string; lane: string | null; input: string }>(app.db, "select kind, status, lane, input from runs where id = ?", runId);
   if (r?.kind === "agent" && r.status === "running" && r.lane?.startsWith("rule:")) return takeTriggers(app, runId, r.lane, JSON.parse(r.input));
   const claim = await claimSteering(app, runId, hasSay);
@@ -38,9 +42,12 @@ export async function injectSteering(app: App, runId: string, deliver: AcpHandle
     try { if (await deliver(notes.text) === "injected") { await notes.commit(); delivered = true; } }
     finally { notes.lock(false); }
   }
-  const claim = await claimSteering(app, runId, hasSay);
+  const claim = await dbTurn(async () => {
+    const found = await claimSteering(app, runId, hasSay);
+    if (found) injecting.add(runId);
+    return found;
+  });
   if (!claim) return delivered;
-  injecting.add(runId);
   try {
     await claim.recordDelivery();
     if (await deliver(claim.text) !== "injected") return false;

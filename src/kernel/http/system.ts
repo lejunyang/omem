@@ -1,4 +1,4 @@
-import { dbTurn } from "../../core/db.ts";
+import { dbTurn, dbStart } from "../../core/db.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
@@ -24,7 +24,7 @@ export function registerSystemRoutes(server: FastifyInstance, app: App) {
   // Disk usage of the data directory (settings → 占用); the scan runs in a child process.
   const storageView = async (req: FastifyRequest, scan = false) => {
     const m = await import("../db/storage.ts");
-    if (scan) void m.startStorageScan(app);
+    if (scan) await dbStart(() => m.startStorageScan(app));
     const state = await m.storageStatus(app);
     if (who(req) === OWNER) return state;
     const r = state.report;

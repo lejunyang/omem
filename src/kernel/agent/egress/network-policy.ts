@@ -1,4 +1,4 @@
-import { dbTurn, dbTurnAtFirstQuery } from "../../../core/db.ts";
+import { dbTurn, dbTurnAtFirstQuery, dbBegun } from "../../../core/db.ts";
 import { networkInterfaces } from "node:os";
 import { readFileSync } from "node:fs";
 import { isIP, connect } from "node:net";
@@ -252,7 +252,7 @@ export async function pollNetworkPolicies(app: App) {
       if (!await checkLocal(app, e)) return;
       // Remote checks may take seconds. Keep them independent so the next local tick can
       // still stop a backend while its identity request is slow or stuck.
-      if (e.active.size || e.recoverUntil > Date.now()) void check(app, e).catch(() => {});
+      if (e.active.size || e.recoverUntil > Date.now()) { void dbTurn(() => check(app, e)).catch(() => {}); await dbBegun(); }
     })));
   } finally { s.ticking = false; }
 }

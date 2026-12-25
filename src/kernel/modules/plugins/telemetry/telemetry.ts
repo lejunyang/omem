@@ -142,7 +142,7 @@ function schedule(entry: TelemetryEntry, state: State) {
     if (state.queue.length < entry.batch.maxItems) return;
     clearTimeout(state.timer);
   }
-  state.timer = setTimeout(() => { state.timer = undefined; void flushTelemetry(state.app, entry); },
+  state.timer = setTimeout(() => { state.timer = undefined; dbLater(() => flushTelemetry(state.app, entry)); },
     state.queue.length >= entry.batch.maxItems ? 0 : entry.batch.maxWaitMs).unref();
 }
 export function telemetryBusy(app: App, entry: TelemetryEntry) { return stateFor(app, entry).busy; }

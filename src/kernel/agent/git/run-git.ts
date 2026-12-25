@@ -35,7 +35,7 @@ function activeExchanges(app: App) {
     exchanges.set(app, active = new Map());
     app.events.on("event", event => {
       if (event.type === "run" && ["done", "failed", "cancelled"].includes(event.status))
-        void closeRunGit(app, event.runId).catch(error => console.error("Git 交换仓库清理失败", error));
+        void dbTurn(() => closeRunGit(app, event.runId)).catch(error => console.error("Git 交换仓库清理失败", error));
     });
   }
   return active;

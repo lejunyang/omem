@@ -5,7 +5,7 @@ import { plainLabel } from "./card-links.ts";
 import { createHash } from "node:crypto";
 import { botOfChannel, withBot } from "../bot-context.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, dbTurn, dbTurnAtFirstQuery } from "../../../../core/db.ts";
+import { all, one, run, dbTurn, dbTurnAtFirstQuery, dbLater } from "../../../../core/db.ts";
 import { truncate, webBase, webLink } from "../../../../core/util.ts";
 import { getRun, type Run } from "../../../../kernel/agent/run/runs.ts";
 import { findPeer, nodeId } from "../../../../kernel/peers/peers.ts";
@@ -169,7 +169,7 @@ export function watchWorkProgress(app: App, delays = { status: 500, step: 8000 }
     if (cur) clearTimeout(cur.timer);
     const timer = setTimeout(() => {
       timers.delete(workId);
-      void flushWorkProgress(app, workId);
+      dbLater(() => flushWorkProgress(app, workId));
     }, ms);
     timer.unref?.();
     timers.set(workId, { at: due, timer });

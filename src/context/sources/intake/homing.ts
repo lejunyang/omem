@@ -3,7 +3,7 @@ import { performance } from "node:perf_hooks";
 import { fileSource } from "../filter/share.ts";
 import type { App } from "../../../core/app.ts";
 import { chatBinding } from "../../../kernel/identity/capture-space.ts";
-import { all, one, run, tx, withinTx, dbTurn, dbLater } from "../../../core/db.ts";
+import { all, one, run, tx, withinTx, dbTurn, dbLater, dbBegun } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
 import { nameForOthers, OWNER } from "../../../core/users.ts";
 import { HttpError, json, now, sha256 } from "../../../core/util.ts";
@@ -430,7 +430,7 @@ export function sweepHoming(app: App, opts: { budget?: number; maxMs?: number } 
 /** Start a check in the background (HTTP, schedule); false when one is already running. */
 export async function startSweep(app: App, opts: { budget?: number; maxMs?: number } = {}) {
   const started = !current;
-  void sweepHoming(app, opts).catch((e) => console.warn("[omem] 个人空间归位巡检失败：", (e as Error).message));
+  void dbTurn(() => sweepHoming(app, opts)).catch((e) => console.warn("[omem] 个人空间归位巡检失败：", (e as Error).message)); await dbBegun();
   return { started, progress: await sweepProgress(app) };
 }
 export async function sweepProgress(app: App): Promise<SweepProgress | null> {

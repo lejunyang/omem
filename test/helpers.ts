@@ -140,3 +140,16 @@ export function fakeEmbedder(id = "test:chars") {
     },
   };
 }
+
+const immediately = globalThis.setImmediate, clock = performance.now.bind(performance);
+/**
+ * What a call nobody waits for brings about: asked again and again until there is something, on the real clock even
+ * where the test has put another in its place. Undefined after `ms`: the assertion that follows says what is missing.
+ */
+export async function until<T>(get: () => T | Promise<T>, ms = 5000): Promise<T | undefined> {
+  for (const end = clock() + ms; clock() < end;) {
+    const got = await get();
+    if (got) return got;
+    await new Promise<void>((go) => immediately(go));
+  }
+}

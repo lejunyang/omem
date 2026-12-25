@@ -171,6 +171,12 @@ function pictureRequest(data: RawData) {
   } catch { /* Unknown messages are input. */ }
 }
 
+/** The messages of one connection, one after another; not in a turn: a frame or a key press waits for nobody's writes. */
+function inOrder(failed: () => unknown) {
+  let last: Promise<unknown> = Promise.resolve();
+  return (work: () => Promise<unknown>) => { last = last.then(work).catch(failed); };
+}
+
 export function attachRemoteUpgrade(app: App, server: Server) {
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
   server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => dbTurn(async () => {
@@ -220,7 +226,8 @@ export function attachRemoteUpgrade(app: App, server: Server) {
         r.session.device?.refreshLease?.();
         client.resume();
       }));
-      client.on("message", (data, binary) => dbTurn(async () => {
+      const input = inOrder(close);
+      client.on("message", (data, binary) => input(async () => {
         if (!await r.current()) return close();
         const allowed = connection.mode === "operate" ? data : !binary && pictureRequest(data);
         if (allowed && upstream.readyState === WebSocket.OPEN) upstream.send(allowed, { binary });
@@ -228,7 +235,8 @@ export function attachRemoteUpgrade(app: App, server: Server) {
       // A reservation watches permission and login changes, including on silent connections.
       // Avoid reloading all memberships on every video frame. Inputs still check on each message.
       let checkedUntil = 0;
-      upstream.on("message", (data, binary) => dbTurn(async () => {
+      const frames = inOrder(close);
+      upstream.on("message", (data, binary) => frames(async () => {
         const lease = r.session.device?.lease;
         if (lease?.expired) return close();
         if (!lease || r.access.grantId || Date.now() >= checkedUntil) {

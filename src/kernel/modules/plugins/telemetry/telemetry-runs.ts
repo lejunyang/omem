@@ -37,9 +37,10 @@ export async function telemetryRunStatus(app: App, id: string, status: string) {
       if (r?.error) await recordIncident(app, { area: "run", code: "failed", severity: "error", message: r.error, runId: id });
     }
     const type = status === "running" ? "run.started" : status === "queued" ? "run.queued" : "run.finished";
-    if (hasTelemetry(type)) emitTelemetry(app, type, async () => {
-      const r = (await runRow(app, id))!;
-      const s = await summary(app, id), t = Date.parse(r.finished_at ?? new Date().toISOString());
+    // Taken before it is dropped below: the report is made later.
+    const s = hasTelemetry(type) ? await summary(app, id) : null;
+    if (s) emitTelemetry(app, type, async () => {
+      const r = (await runRow(app, id))!, t = Date.parse(r.finished_at ?? new Date().toISOString());
       return { ...s.scope, fields: {
         metrics: { ...identity(r), status, ...(type === "run.queued" ? { queued: true, source: "host" } : {}),
           ...(type === "run.finished" ? {

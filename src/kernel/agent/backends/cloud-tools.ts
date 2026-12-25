@@ -353,16 +353,17 @@ export async function cloudRequest(app: App, secret: string, mode: Access["mode"
       throw error;
     }
     if (identity && (g.access.level ?? 0) >= 2) await cloudIdentityRenewed(app, g.profile, identity);
-    if (!await remaining(g)) throw new HttpError(429, "本次运行的调用次数已用完，请停止重试");
+    if (!(await run(app.db, `insert into cloud_tool_usage(run_id,calls,at) values(?,1,?) on conflict(run_id)
+      do update set calls=calls+1,at=excluded.at where cloud_tool_usage.calls<?`, g.runId, new Date().toISOString(), g.limit)).changes)
+      throw new HttpError(429, "本次运行的调用次数已用完，请停止重试");
+    // The same URL twice at once: the one that got here first has rotated it.
+    if (mode === "url" && grants.get(hash(secret)) !== g) throw new HttpError(401, "凭据无效、已使用或已作废，请停止重试");
   } catch (e) {
     const reason = await logFailure(g, (e as Error).message);
     await addRunEvent(app, g.runId, "tool", { id: randomUUID(), title: "云端工具请求", kind: "omem", via: "cloud-http", status: "failed", output: reason });
     throw e;
   }
-  // Reserve before any await, including rotating the URL so a concurrent replay cannot reuse it.
   const next = mode === "url" ? signedPath(g, rotate(g)) : undefined;
-  await run(app.db, `insert into cloud_tool_usage(run_id,calls,at) values(?,1,?) on conflict(run_id)
-    do update set calls=calls+1,at=excluded.at`, g.runId, new Date().toISOString());
   const user = g.ctx.userId;
   const tools = (g.access.level ?? 0) >= 2 ? new Set(g.ctx.tools) : new Set(app.config.agents.cloudTools.tools.filter(t => g.ctx.tools?.has(t)));
   const id = randomUUID();

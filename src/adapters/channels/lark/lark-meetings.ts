@@ -107,14 +107,14 @@ function startConsumer(app: App, key: string) {
   const c: Consumer = { proc, ready: false, stderr: "", startedAt: Date.now() };
   consumers.set(key, c);
   let buf = "";
-  proc.stdout!.setEncoding("utf8").on("data", (d: string) => dbTurn(async () => {
+  proc.stdout!.setEncoding("utf8").on("data", (d: string) => {
     buf += d;
     for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
       const line = buf.slice(0, i).trim();
       buf = buf.slice(i + 1);
-      if (line) await onLine(line);
+      if (line) dbLater(() => onLine(line));
     }
-  }));
+  });
   proc.stderr!.setEncoding("utf8").on("data", (d: string) => {
     c.stderr = (c.stderr + d).slice(-4000);
     if (/\[event\] ready/.test(d)) {

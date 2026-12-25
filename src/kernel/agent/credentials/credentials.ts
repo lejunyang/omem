@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { z } from "zod";
 import type { CredentialContext, CredentialPrompt, CredentialShow, CredentialStep } from "../../../../packages/plugin-sdk/credential.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, dbBegun, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn, dbStart } from "../../../core/db.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { HttpError, now, untilAbort, webBase, webLink, zonedParts } from "../../../core/util.ts";
 import { notify } from "../../asks/notify.ts";
@@ -401,7 +401,7 @@ export async function startCredentialLogin(app: App, id: string, kind: string, w
   p.signal = signal;
   // A question still open when the login ends (timed out, cancelled, logged out) is answered by no one.
   signal.addEventListener("abort", () => p.question?.fail(new Error("登录已结束")), { once: true });
-  void serial(key, async () => {
+  await dbStart(() => serial(key, async () => {
     try {
       const ctx = await context(app, id, m, signal, owner ? "check" : "supply");
       const show = (async (step: CredentialStep) => {
@@ -467,7 +467,7 @@ export async function startCredentialLogin(app: App, id: string, kind: string, w
       } else if (p.notice) await settleLoginCard(app, id, m, p, "cancelled");
       answer(() => reject(new HttpError(502, signal.aborted ? "登录取消或超时，请重试" : "授权或供给失败，请重新登录")));
     } finally { clearTimeout(first); abort.abort(); p.question?.fail(new Error("登录已结束")); if (logins.get(key) === p) logins.delete(key); }
-  });
+  }));
   return p.reply;
 }
 /**

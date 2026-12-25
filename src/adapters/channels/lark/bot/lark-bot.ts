@@ -17,7 +17,7 @@ import { isFollowOptOut, retryChannelReply } from "../../../../kernel/agent/sess
 import { chatSettings, findThread } from "../../../../kernel/agent/session/threads.ts";
 import { addRunEvent, getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
-import { one, run, dbBegun, dbTurn } from "../../../../core/db.ts";
+import { one, run, dbBegun, dbTurn, dbLater } from "../../../../core/db.ts";
 import { setPushChannel } from "../../../../kernel/asks/notify.ts";
 import { registerChannel } from "../../../../kernel/channels/registry.ts";
 import { larkChannelInstance } from "../channel/instance.ts";
@@ -93,8 +93,8 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
   catch (e) { unregister(); throw e; }
   const dispatcher = new lark.EventDispatcher({ loggerLevel: lark.LoggerLevel.warn }).register({
     "im.chat.member.user.added_v1": (d: unknown) => handlers.memberAdded(d),
-    "im.chat.member.bot.added_v1": (d: unknown) => void handlers.botMoved(d, true),
-    "im.chat.member.bot.deleted_v1": (d: unknown) => void handlers.botMoved(d, false),
+    "im.chat.member.bot.added_v1": (d: unknown) => dbLater(() => handlers.botMoved(d, true)),
+    "im.chat.member.bot.deleted_v1": (d: unknown) => dbLater(() => handlers.botMoved(d, false)),
     "im.chat.updated_v1": (d: unknown) => handlers.chatEvent(d, "updated"),
     "im.chat.disbanded_v1": (d: unknown) => handlers.chatEvent(d, "disbanded"),
     "im.message.receive_v1": handlers.message,
@@ -117,9 +117,9 @@ export async function startLarkBot(app: App, ref: BotRef = "main") {
   const name = extra ? `飞书机器人 ${ref}` : "飞书机器人";
   let droppedAt = 0;
   const ws = new lark.WSClient({ appId, appSecret, domain: lark.Domain.Feishu, loggerLevel: lark.LoggerLevel.warn,
-    onReconnecting: async () => { await recordIncident(app, { area: "channel", code: "ws-disconnected", severity: "warn", message: `${name}的长连接断开，正在重连`, fingerprint: ref }); droppedAt ||= Date.now(); console.warn(`[omem] ${name}的长连接断开，正在重连`); },
-    onReconnected: async () => { await recordIncident(app, { area: "channel", code: "ws-reconnected", severity: "info", message: `${name}的长连接已重连`, fingerprint: ref, detail: { downtimeMs: droppedAt ? Date.now() - droppedAt : 0 } }); console.warn(`[omem] ${name}的长连接已重连${droppedAt ? `（断开 ${Math.round((Date.now() - droppedAt) / 1000)} 秒）` : ""}`); droppedAt = 0; },
-    onError: async (e: Error) => { await recordIncident(app, { area: "channel", code: "ws-error", severity: "error", message: e.message, fingerprint: ref }); console.warn(`[omem] ${name}的长连接出错：${e.message}`); } });
+    onReconnecting: () => dbLater(async () => { await recordIncident(app, { area: "channel", code: "ws-disconnected", severity: "warn", message: `${name}的长连接断开，正在重连`, fingerprint: ref }); droppedAt ||= Date.now(); console.warn(`[omem] ${name}的长连接断开，正在重连`); }),
+    onReconnected: () => dbLater(async () => { await recordIncident(app, { area: "channel", code: "ws-reconnected", severity: "info", message: `${name}的长连接已重连`, fingerprint: ref, detail: { downtimeMs: droppedAt ? Date.now() - droppedAt : 0 } }); console.warn(`[omem] ${name}的长连接已重连${droppedAt ? `（断开 ${Math.round((Date.now() - droppedAt) / 1000)} 秒）` : ""}`); droppedAt = 0; }),
+    onError: (e: Error) => dbLater(async () => { await recordIncident(app, { area: "channel", code: "ws-error", severity: "error", message: e.message, fingerprint: ref }); console.warn(`[omem] ${name}的长连接出错：${e.message}`); }) });
   try { await ws.start({ eventDispatcher: dispatcher }); }
   catch (e) { unregister(); handlers.stop(); throw e; }
   console.log(extra ? `[omem] 飞书机器人 ${ref}（${larkBotInfo(ref)?.name ?? appId}）已连接，回答者：${extra.agent}` : "[omem] 飞书机器人已连接");
@@ -193,7 +193,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
   if (!extra) {
     const outlet = larkNotificationOutlet(app);
     setPushChannel(app, "lark", true);
-    setInterval(() => void outlet.sendDeferred().catch(() => {}), 5 * 60_000).unref();
+    setInterval(() => void dbTurn(() => outlet.sendDeferred()).catch(() => {}), 5 * 60_000).unref();
   }
 
   const lastCapture = new Map<string, string>();

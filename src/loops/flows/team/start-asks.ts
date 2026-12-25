@@ -92,7 +92,7 @@ function soon(app: App, userId: string, ms = GATHER_MS) {
   if (map.has(userId)) return;
   map.set(userId, setTimeout(() => {
     map.delete(userId);
-    void refresh(app, userId).catch((e) => console.warn(`[omem] 请人同意开始流程的卡没有发出：${(e as Error).message}`));
+    void dbTurn(() => refresh(app, userId)).catch((e) => console.warn(`[omem] 请人同意开始流程的卡没有发出：${(e as Error).message}`));
   }, ms).unref());
 }
 /** 在等他答应的几件重新看一遍，再把卡片换成现在的样子。 */

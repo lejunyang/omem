@@ -4,7 +4,7 @@ import { plainLabel } from "./card-links.ts";
 import { botOfChannel, withBot } from "../bot-context.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, dbTurn, dbTurnAtFirstQuery, oneAtATime } from "../../../../core/db.ts";
+import { all, one, run, dbTurn, dbTurnAtFirstQuery, oneAtATime, dbStart } from "../../../../core/db.ts";
 import { type CodeChain, saveCodeChain, trySettleCodeChain, maxCodeRounds } from "../../../../loops/coding/tasks/code-chain.ts";
 import { getThread } from "../../../../kernel/agent/session/threads.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
@@ -374,7 +374,7 @@ function trailing(app: App, askId: string, ms: number) {
   if (map.has(askId)) return;
   const t = setTimeout(() => {
     map!.delete(askId);
-    void flushCodeProgress(app, askId).catch(() => {});
+    void dbTurn(() => flushCodeProgress(app, askId)).catch(() => {});
   }, Math.max(50, ms));
   t.unref();
   map.set(askId, t);
@@ -569,7 +569,7 @@ export async function registerCodeProgress(app: App) {
       if (!saved) return;
       const chain = JSON.parse(saved) as CodeChain;
       dirty.add(chain.askRunId);
-      startCodeProgress(app, chain);
+      await dbStart(() => startCodeProgress(app, chain));
     } catch (error) {
       console.warn(`[omem] 编码进度事件处理失败 ${e.runId}：${error instanceof Error ? error.name : "Error"}`);
     }

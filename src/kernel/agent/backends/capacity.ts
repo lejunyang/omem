@@ -199,10 +199,12 @@ export function backendUsedOf(app: App, p: AgentProfile) {
  * start once its model answered (`pauseOver`) or it ended.
  */
 const firstTry = async (app: App, p: AgentProfile) => {
-  const trying = [...state(app).slots].flatMap(s => s.trying ?? []);
-  return trying.length > 0 && (await pauseKeys(app, p)).some(k => trying.includes(k));
+  const keys = [...state(app).slots].some(s => s.trying?.length) ? await pauseKeys(app, p) : [];
+  return beingTried(app, keys);
 };
-export const hasRoom = async (app: App, p: AgentProfile) => !await firstTry(app, p) && usedOf(app, p) < limitOf(app, p) && backendUsedOf(app, p) < (backendLimitOf(app, p) ?? Infinity);
+const beingTried = (app: App, keys: string[]) => keys.length > 0 && [...state(app).slots].some(s => s.trying?.some(k => keys.includes(k)));
+const placeLeft = (app: App, p: AgentProfile) => usedOf(app, p) < limitOf(app, p) && backendUsedOf(app, p) < (backendLimitOf(app, p) ?? Infinity);
+export const hasRoom = async (app: App, p: AgentProfile) => !await firstTry(app, p) && placeLeft(app, p);
 
 function take(app: App, p: AgentProfile, runId: string | null, trying?: string[]) {
   const s = state(app);
@@ -597,15 +599,25 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
   const s = state(app);
   const marker: Slot = { key: slotKeyOf(usable[0]), runId: opts.runId, waiting: true };
   let told = false;
+  // A place given back while this looks: it looks again instead of sleeping.
+  let freed = false;
+  const noticed = () => { freed = true; };
+  s.wake.add(noticed);
   try {
     for (;;) {
       if (opts.signal?.aborted) throw new Error("CANCELLED");
+      freed = false;
       const candidates = await seqFilter(usable, async p => !await queueUnavailableReason(app, await queueProfileOf(app, p)));
       if (!candidates.length) throw await ModelUnavailableError.of(app, usable);
       // One of them may have run out of quota while this run waited: the others first.
       const open = await seqFilter(candidates, async p => !await outOfQuotaUntil(app, p));
       const free = await seqFind(open.length ? open : candidates, (p) => hasRoom(app, p));
-      if (free) return { index: options.indexOf(free), release: take(app, free, opts.runId, await endedPauses(app, await pauseKeys(app, free))) };
+      if (free) {
+        const keys = await pauseKeys(app, free), trying = await endedPauses(app, keys);
+        // Another run may have taken the last place, or gone first, while this one read that.
+        if (placeLeft(app, free) && !beingTried(app, keys)) return { index: options.indexOf(free), release: take(app, free, opts.runId, trying) };
+        continue;
+      }
       if (opts.noWait) throw new Error("模型没有空位，跳过本次运行");
       if (opts.waitUntil !== undefined && Date.now() >= opts.waitUntil) throw new Error("等待模型空位超时（排队）");
       if (!told) {
@@ -613,6 +625,7 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
         opts.onWait?.(await seqEvery(usable, p => firstTry(app, p)) ? "额度应该已经恢复，先让一个任务试，通了再开始" : `等模型空位：${(await seqMap(usable, async (p) => `${await label(p)} ${usedOf(app, p)}/${limitOf(app, p)}${backendLimitOf(app, p) !== undefined ? `（${p.id} 共 ${backendUsedOf(app, p)}/${backendLimitOf(app, p)}）` : ""}`)).join("，")}`);
         told = true;
       }
+      if (freed || opts.signal?.aborted) continue;
       await new Promise<void>((resolve) => {
         const wake = () => { s.wake.delete(wake); clearTimeout(timer); opts.signal?.removeEventListener("abort", wake); resolve(); };
         // A periodic look as well: limits change in settings without any release.
@@ -622,6 +635,7 @@ export async function acquire(app: App, options: AgentProfile[], opts: { runId: 
       });
     }
   } finally {
+    s.wake.delete(noticed);
     s.slots.delete(marker);
   }
 }

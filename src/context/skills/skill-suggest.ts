@@ -1,4 +1,4 @@
-import { dbTurn } from "../../core/db.ts";
+import { dbTurn, dbStart } from "../../core/db.ts";
 import { seqFilter } from "../../core/seq.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -101,7 +101,7 @@ export async function skillSuggestReady(app: App): Promise<boolean> {
   const list = await candidates(app);
   if (!list.length) return false;
   if (list.every((c) => st.vectors.has(c.hash))) return true;
-  if (!st.building && Date.now() >= st.retryAt) void build(app, st, list);
+  if (!st.building && Date.now() >= st.retryAt) await dbStart(() => build(app, st, list));
   return false;
 }
 

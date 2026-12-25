@@ -1,0 +1,32 @@
+// 同 shared.cjs，但看和改可以各在同一个文件的别的函数里（hasRoom 看名额、take 占名额），而且只看写之前最近的那次看。
+// node scripts/async-db/shared2.cjs <没转的那份目录>
+const ts = require("typescript"), fs = require("fs"), path = require("path"), { execSync } = require("child_process"), K = ts.SyntaxKind; const old = process.argv[2];
+const isFn = n => ts.isArrowFunction(n) || ts.isFunctionExpression(n) || ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n);
+const MUT = /^(set|delete|add|clear|push|splice|unshift|shift|pop)$/;
+function scan(file, text) { const sf = ts.createSourceFile(file, text, 99, true), shared = new Set(), fns = new Map();
+  for (const s of sf.statements) if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name)) { const t = d.initializer?.getText(sf) ?? ""; if (!(s.declarationList.flags & ts.NodeFlags.Const) || /^new (Map|Set|WeakMap|WeakSet)|^\[\]|^\{\}/.test(t)) shared.add(d.name.text); }
+  (function v(n) { ts.forEachChild(n, v); if (ts.isFunctionDeclaration(n) && n.name && n.body) fns.set(n.name.text, n); if (ts.isVariableDeclaration(n) && n.initializer && isFn(n.initializer) && ts.isIdentifier(n.name) && ts.isVariableStatement(n.parent.parent) && ts.isSourceFile(n.parent.parent.parent)) fns.set(n.name.text, n.initializer); })(sf);
+  // 这个函数交回的是哪个共用的东西（const state = app => states.get(app) ?? …）
+  const gives = new Map(); for (const [name, f] of fns) { let hit = null; (function w(n) { if (n !== f && isFn(n)) return; if (ts.isReturnStatement(n) && n.expression) for (const s of shared) if (new RegExp("\\b" + s + "\\b").test(n.expression.getText(sf))) hit ??= s; ts.forEachChild(n, w); })(f); if (!hit && ts.isArrowFunction(f) && !ts.isBlock(f.body)) for (const s of shared) if (new RegExp("\\b" + s + "\\b").test(f.body.getText(sf))) hit ??= s; if (!hit && f.body && f.body.statements?.length <= 6) { const t = f.body.getText(sf); for (const s of shared) if (new RegExp("\\b" + s + "\\.set\\(").test(t) && /return (s|m|x|it|state|entry|made|map)\b/.test(t)) hit ??= s; } if (hit) gives.set(name, hit); }
+  const memo = new Map();
+  function events(name, fn, stack) { if (memo.has(fn)) return memo.get(fn); if (stack.includes(fn) || stack.length > 6) return []; const ev = [], alias = new Map();
+    const key = e => { while (ts.isNonNullExpression(e) || ts.isParenthesizedExpression(e) || ts.isAsExpression(e)) e = e.expression; if (ts.isIdentifier(e)) return shared.has(e.text) ? e.text : alias.get(e.text) ?? null; if (ts.isPropertyAccessExpression(e)) return e.expression.kind === K.ThisKeyword ? "this." + e.name.text : key(e.expression); if (ts.isElementAccessExpression(e)) return key(e.expression); if (ts.isCallExpression(e)) { if (ts.isPropertyAccessExpression(e.expression)) return key(e.expression.expression); if (ts.isIdentifier(e.expression)) return gives.get(e.expression.text) ?? null; } if (ts.isBinaryExpression(e)) return key(e.left); if (ts.isAwaitExpression(e)) return key(e.expression); return null; };
+    (function w(n) { if (n !== fn && isFn(n)) { // 当场用的回调（filter、seqFilter、withinTx…）算在里面，存起来的不算
+          const p = n.parent; if (!(ts.isCallExpression(p) && p.arguments.includes(n)) || /^(setTimeout|setInterval|setImmediate|queueMicrotask|dbLater)$/.test(p.expression.getText(sf)) || /\.(on|once|then|catch|finally|addEventListener)$/.test(p.expression.getText(sf))) return; ts.forEachChild(n, w); return; }
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) { const k = key(n.initializer); if (k) alias.set(n.name.text, k); }
+      if (ts.isAwaitExpression(n)) { ts.forEachChild(n, w); ev.push(["await"]); return; }
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind >= K.FirstAssignment && n.operatorToken.kind <= K.LastAssignment) { const k = key(n.left); w(n.right); if (k && !(ts.isIdentifier(n.left) && alias.has(n.left.text))) ev.push(["write", k, n]); else if (!ts.isIdentifier(n.left)) w(n.left); return; }
+      if (ts.isDeleteExpression(n)) { const k = key(n.expression); if (k) ev.push(["write", k, n]); return; }
+      if ((ts.isPostfixUnaryExpression(n) || ts.isPrefixUnaryExpression(n)) && /\+\+|--/.test(n.getText(sf))) { const k = key(n.operand); if (k) { ev.push(["write", k, n]); return; } }
+      if (ts.isCallExpression(n)) { if (ts.isPropertyAccessExpression(n.expression)) { const k = key(n.expression.expression); if (k && MUT.test(n.expression.name.text)) { n.arguments.forEach(w); ev.push(["write", k, n]); return; } }
+        if (ts.isIdentifier(n.expression) && fns.has(n.expression.text) && fns.get(n.expression.text) !== fn) { n.arguments.forEach(w); const sub = events(n.expression.text, fns.get(n.expression.text), [...stack, fn]); for (const [k, v] of sub) if (k !== "await") ev.push([k, v, n, 1]); return; } }
+      if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) && !(ts.isVariableDeclaration(n.parent) && n.parent.name === n)) { const k = shared.has(n.text) ? n.text : alias.get(n.text); if (k) ev.push(["read", k]); }
+      ts.forEachChild(n, w); })(fn.body);
+    memo.set(fn, ev); return ev; }
+  // 只看写之前最近的那次看：中间有没有等
+  const out = new Map(); for (const [name, f] of fns) { const ev = events(name, f, []), by = new Map(), hits = []; for (const [k, v, n] of ev) { if (k === "await") { for (const s of by.values()) s.waited = true; continue; } const s = by.get(v) ?? by.set(v, {}).get(v); if (k === "read") { s.read = true; s.waited = false; } else { if (s.read && s.waited) hits.push(v + "@" + (sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1)); } } if (hits.length) out.set(name, hits); }
+  return out; }
+let total = 0; for (const f of execSync("git ls-files src plugins", { encoding: "utf8" }).split("\n").filter(f => /\.ts$/.test(f) && !/kernel\/db\/(turn|threads|sync)/.test(f))) { const now = scan(f, fs.readFileSync(f, "utf8")); if (!now.size) continue; let was = new Map(); try { was = scan(f, fs.readFileSync(path.join(old, f), "utf8")); } catch {}
+  // 比没转的那份多出来的才算
+  for (const [name, hits] of now) { const count = (l, v) => l.filter(h => h.split("@")[0] === v).length, prior = was.get(name) ?? []; const more = [...new Set(hits.map(h => h.split("@")[0]))].filter(v => count(hits, v) > count(prior, v)); if (more.length) { total++; console.log(f + " " + name + " " + hits.filter(h => more.includes(h.split("@")[0])).join(" ")); } } }
+console.log(total);

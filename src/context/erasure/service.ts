@@ -207,7 +207,7 @@ export function goOn(app: App): Promise<void> {
 }
 
 /** Without waiting; what the service stopping cuts short, the schedule goes on with. */
-const start = (app: App) => void goOn(app).catch((e) => console.warn(`[omem] 删除还没做完，下一次接着做：${(e as Error).message}`));
+const start = (app: App) => void dbTurn(() => goOn(app)).catch((e) => console.warn(`[omem] 删除还没做完，下一次接着做：${(e as Error).message}`));
 
 const pause = () => new Promise<void>((resolve) => setImmediate(resolve));
 

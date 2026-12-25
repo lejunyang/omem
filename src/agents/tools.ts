@@ -32,7 +32,7 @@ import { memberToolAccess, toolCapability } from "../kernel/identity/tools.ts";
 import { mark } from "../kernel/base/diagnostics/loop-monitor.ts";
 import { actingFor, actingMember } from "../loops/rules/acting.ts";
 import { recordShadow } from "../context/memory/tools/validation.ts";
-import { one, withinTx, dbTurn } from "../core/db.ts";
+import { one, withinTx, dbTurn, dbBegun } from "../core/db.ts";
 import { ownerAskedThisTurn } from "../kernel/tools/turn.ts";
 import { homeOf, moveHome } from "../kernel/agent/host/home.ts";
 import { preSendCheck, afterToolCall, ownerNews } from "../loops/chat/awareness.ts";
@@ -88,7 +88,7 @@ export function watchesFor(ctx: ToolContext) {
   return {
     add: async (input: { provider: string; kind: string; target: string; title?: string; space?: string }) => {
       const w = await addWatch(ctx.app, userId, { ...input, spaceId: await writeSpace(ctx, input.space) });
-      void syncWatches(ctx.app, { id: w.id }).catch((e) => console.warn(`[omem] 平台同步失败（${w.provider} ${w.kind}）：${(e as Error).message}`));
+      void dbTurn(() => syncWatches(ctx.app, { id: w.id })).catch((e) => console.warn(`[omem] 平台同步失败（${w.provider} ${w.kind}）：${(e as Error).message}`)); await dbBegun();
       return w;
     },
     remove: (id: string) => removeWatch(ctx.app, userId, id),

@@ -6,7 +6,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node
 import { join } from "node:path";
 import type { App } from "../../core/app.ts";
 import { HttpError, newId, now } from "../../core/util.ts";
-import { all, dbTurn } from "../../core/db.ts";
+import { all, dbTurn, dbLater, dbBegun, dbStart } from "../../core/db.ts";
 import { capabilityAccess } from "../../kernel/identity/capabilities.ts";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
 import { effectiveGrant, endSessionGrants, grantsFor, recentlyEnded, type Mode } from "./grants.ts";
@@ -194,7 +194,7 @@ export async function startAssist(args: string[], viewer?: DesktopViewer, progra
 function watchAssist(app: App, s: Live) {
   const proc = s.assist.proc;
   proc.on("exit", () => {
-    if (s.assist.proc === proc) void closeSession(app, s.id);
+    if (s.assist.proc === proc) dbLater(() => closeSession(app, s.id));
   });
 }
 
@@ -226,7 +226,7 @@ function add(app: App, s: Omit<Live, "connections" | "idleSince" | "createdAt" |
     for (const x of live.values()) {
       if (x.connections.size) continue;
       const idle = Date.now() - x.idleSince;
-      if (x.origin?.ended ? idle > ENDED_IDLE_MS : !x.origin && idle > IDLE_MS) void closeSession(app, x.id);
+      if (x.origin?.ended ? idle > ENDED_IDLE_MS : !x.origin && idle > IDLE_MS) dbLater(() => closeSession(app, x.id));
     }
   }, 60_000);
   sweeper.unref();
@@ -258,7 +258,7 @@ export function releaseAgentBrowser(app: App, id: string, close: () => Promise<v
   s.release = close;
   if (s.origin) s.origin.ended = true;
   s.idleSince = Date.now();
-  if (!s.connections.size) void closeSession(app, id);
+  if (!s.connections.size) dbLater(() => closeSession(app, id));
 }
 
 export const browserWindowAvailable = () => process.platform !== "linux" || !!process.env.DISPLAY;
@@ -364,7 +364,7 @@ export async function openBrowser(app: App, opts: { url?: string; browser?: stri
       browser: { name: opened.browser, port: Number(opened.port), pageId: String(opened.page_id), url: opts.url ?? null, profile: opts.profile ?? (opts.copyFrom ? `${BROWSER_NAMES[opts.copyFrom.browser]} · ${opts.copyFrom.id}` : null) },
       guarded,
     });
-    mcp.proc.on("exit", () => void closeSession(app, s.id));
+    mcp.proc.on("exit", () => dbLater(() => closeSession(app, s.id)));
     return s;
   } catch (e) {
     await mcp.close();
@@ -390,7 +390,7 @@ export async function attachAgentPage(app: App, opts: {
   // tries every video encoder again (one that never emits a frame waits 15 s), which outlasts the wait here:
   // name the encoders the cached check found, and with no check yet offer pictures only and check once now.
   const probe = await cachedProbe(app);
-  if (!probe && !probeRunning()) void probeVideo(app).catch(e => console.warn(`[omem] 视频编码检查失败：${(e as Error).message}`));
+  if (!probe && !probeRunning()) { void dbTurn(() => probeVideo(app)).catch(e => console.warn(`[omem] 视频编码检查失败：${(e as Error).message}`)); await dbBegun(); }
   const settings = await readSettings(app, opts.userId);
   const assist = await startAssist([...source, ...viewerArgs(probe ? settings : { ...settings, format: "tiles" }, "browser", probe)], opts.viewer);
   const concurrent = existing();
@@ -508,7 +508,7 @@ async function startDevice(app: App, opts: DeviceOptions & { serial: string; lea
   device.refreshLease = await lease?.track(() => s.connections.size > 0, async () => {
     // Wake idle viewers immediately. Keep the serial reserved until queued teardown has finished.
     await app.events.emit("remote-access", s.id);
-    void closeSession(app, s.id);
+    await dbStart(() => closeSession(app, s.id));
   });
   return s;
 }

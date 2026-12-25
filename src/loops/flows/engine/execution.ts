@@ -288,7 +288,7 @@ export async function start(app: App, item: Item, f: ItemFlow, d: FlowStage, s: 
       // A stage a push or merge completes may already be done (the owner pushed before the flow got
       // here): look first, and only ask when the signal is not there yet.
       const attempt = s.attempt + 1, startedAt = f.startedAt;
-      setImmediate(() => void checkStageGitSignals(app).catch(() => undefined).then(() => dbTurn(() => serial(app, item.id, async () => askOwnerNow(app, item.id, d.id, startedAt, attempt)))));
+      setImmediate(() => void dbTurn(() => checkStageGitSignals(app)).catch(() => undefined).then(() => dbTurn(() => serial(app, item.id, async () => askOwnerNow(app, item.id, d.id, startedAt, attempt)))));
     }
     return true;
   }

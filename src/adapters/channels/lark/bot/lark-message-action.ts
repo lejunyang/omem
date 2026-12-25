@@ -3,7 +3,7 @@ import { memberIn } from "../identity/chat-access.ts";
 import { larkConfig } from "../module/config.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
-import { one } from "../../../../core/db.ts";
+import { one, dbStart } from "../../../../core/db.ts";
 import { OWNER, userName } from "../../../../core/users.ts";
 import { larkOpenIdOf } from "../identity/open-id.ts";
 import { HttpError, truncate } from "../../../../core/util.ts";
@@ -497,7 +497,7 @@ async function handOver(app: App, userId: string, h: { chatId: string; chatName:
     const { addRunEvent } = await import("../../../../kernel/agent/runs/events.ts");
     await addRunEvent(app, r.runId, "status", { text: "已用你的飞书身份把机器人拉进当前群", chatId: h.chatId, actingAs: userId });
   }
-  if (r.runId) void showProgress(app, h.chatId, h.opening, r.runId, userId);
+  if (r.runId) await dbStart(() => showProgress(app, h.chatId, h.opening, r.runId!, userId));
   return {
     conversationId: r.thread.id,
     runId: r.runId,

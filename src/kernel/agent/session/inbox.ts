@@ -479,30 +479,34 @@ export async function flushRecoveredReplies(app: App) {
   for (const row of await all<{ key: string; value: string }>(app.db, "select key,value from kv where key glob 'recovered-reply:*' order by key")) {
     const lock = `${app.home}:${row.key}`;
     // An earlier await may let another flush finish a later row from this snapshot.
-    if (recoveringReplies.has(lock) || !await one(app.db, "select 1 from kv where key = ?", row.key)) continue;
-    const { threadId, messageId, at } = JSON.parse(row.value) as { threadId: string; messageId: string; at?: string };
-    const t = await findThread(app, threadId);
-    const send = t && senders.get(t.channel);
-    // The conversation is gone, or its channel never came up (a watched group, a plugin's block: no
-    // sender at all) or kept failing for a day: the reply stays in the conversation, not in the queue.
-    if (!t || (at && Date.now() - Date.parse(at) > RECOVER_FOR_MS)) {
-      if (t) console.warn(`[omem] 恢复会话 ${t.id} 的回复一天内没能发出，不再重试（回复在会话记录里）`);
-      if (t && send) await tellUndelivered(app, t, messageId, at);
-      await run(app.db, "delete from kv where key = ?", row.key);
-      continue;
-    }
-    if (!send) continue;
-    const message = await one<{ text: string; meta: string }>(app.db, "select text,meta from messages where id = ? and conversation_id = ?", messageId, t.id);
-    if (!message) { await run(app.db, "delete from kv where key = ?", row.key); continue; }
-    const meta = JSON.parse(message.meta) as Record<string, unknown>;
-    if (!await moduleAllowsReply(app, t, meta.runId, at)) { await run(app.db, "delete from kv where key = ?", row.key); continue; }
+    if (recoveringReplies.has(lock)) continue;
     recoveringReplies.add(lock);
-    try {
-      await send(t, message.text, meta, messageId);
-      await run(app.db, "update messages set meta = json_set(meta, '$.deliveredAt', ?) where id = ?", now(), messageId);
-      await run(app.db, "delete from kv where key = ?", row.key);
-    } catch (e) {
-      console.warn(`[omem] 恢复会话 ${t.id} 的回复失败：${(e as Error).message}`);
-    } finally { recoveringReplies.delete(lock); }
+    try { await sendRecovered(app, row); } finally { recoveringReplies.delete(lock); }
+  }
+}
+async function sendRecovered(app: App, row: { key: string; value: string }) {
+  if (!await one(app.db, "select 1 from kv where key = ?", row.key)) return;
+  const { threadId, messageId, at } = JSON.parse(row.value) as { threadId: string; messageId: string; at?: string };
+  const t = await findThread(app, threadId);
+  const send = t && senders.get(t.channel);
+  // The conversation is gone, or its channel never came up (a watched group, a plugin's block: no
+  // sender at all) or kept failing for a day: the reply stays in the conversation, not in the queue.
+  if (!t || (at && Date.now() - Date.parse(at) > RECOVER_FOR_MS)) {
+    if (t) console.warn(`[omem] 恢复会话 ${t.id} 的回复一天内没能发出，不再重试（回复在会话记录里）`);
+    if (t && send) await tellUndelivered(app, t, messageId, at);
+    await run(app.db, "delete from kv where key = ?", row.key);
+    return;
+  }
+  if (!send) return;
+  const message = await one<{ text: string; meta: string }>(app.db, "select text,meta from messages where id = ? and conversation_id = ?", messageId, t.id);
+  if (!message) { await run(app.db, "delete from kv where key = ?", row.key); return; }
+  const meta = JSON.parse(message.meta) as Record<string, unknown>;
+  if (!await moduleAllowsReply(app, t, meta.runId, at)) { await run(app.db, "delete from kv where key = ?", row.key); return; }
+  try {
+    await send(t, message.text, meta, messageId);
+    await run(app.db, "update messages set meta = json_set(meta, '$.deliveredAt', ?) where id = ?", now(), messageId);
+    await run(app.db, "delete from kv where key = ?", row.key);
+  } catch (e) {
+    console.warn(`[omem] 恢复会话 ${t.id} 的回复失败：${(e as Error).message}`);
   }
 }

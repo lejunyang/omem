@@ -5,7 +5,7 @@ import { sep } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { tx, dbTurn } from "../../../core/db.ts";
+import { tx, dbTurn, dbBegun } from "../../../core/db.ts";
 import { clearOperationFact, listOperationFacts, operationEffectSchema, operationFactSchema, operationPluginSchema, setOperationFact } from "../commands/operation-facts.ts";
 import { protectedCommandsSchema } from "../../base/protected-commands.ts";
 import { declaredPaths } from "../credentials/credential-registry.ts";
@@ -79,7 +79,7 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
     // The sandbox settings are part of the conformance matrix's fingerprint: run it again for the new ones.
     const conformance = await import("../sandbox/sandbox-conformance.ts");
     (await import("../sandbox/sandbox-recovery.ts")).clearSandboxFaults(app);
-    void conformance.refreshConformance(app).catch(e => console.warn("[omem] 改沙箱设置后重跑兼容矩阵失败：" + e.message));
+    void dbTurn(() => conformance.refreshConformance(app)).catch(e => console.warn("[omem] 改沙箱设置后重跑兼容矩阵失败：" + e.message)); await dbBegun();
     return { ...status, conformance: await conformance.conformanceStatus(app) };
   });
   const requireProtectedCommandOwner = (req: FastifyRequest) => {

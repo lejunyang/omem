@@ -1,6 +1,6 @@
 // The Telegram bot's long polling (getUpdates: no public URL needed) and what it does with an incoming
 // message: the host's receiving path (registry.ts receiveMessage) with the space and topic picked here.
-import { dbBegun, dbTurn } from "../../../core/db.ts";
+import { dbBegun, dbTurn, dbStart } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { resolveIdentity } from "../../../core/users.ts";
 import type { ChannelInstance, InboundMessage } from "../../../kernel/channels/contract.ts";
@@ -44,7 +44,7 @@ export async function pollTelegram(app: App, inst: ChannelInstance, api: Telegra
         offset = u.update_id + 1;
         if (stopped()) return;
         if (u.callback_query) {
-          void onCallback(u.callback_query);
+          await dbStart(() => onCallback(u.callback_query!));
           continue;
         }
         const m = u.message && await inbound(app, inst, u.message, botName);

@@ -93,6 +93,8 @@ export async function waitUntilCredentialReady(app: App, holder: string, kind: s
     const wake = async () => { if (await ready()) finish(true); };
     waiting.add(wake);
     signal.addEventListener("abort", abort, { once: true });
+    // Ready between the look above and this: nobody was there to be told.
+    void wake().catch(() => {});
   });
 }
 

@@ -19,8 +19,12 @@ import type { Condition, Rule, RuleAction, RuleEvent } from "./types.ts";
  */
 export async function pollFastRules(app: App) {
   if (!rulesEnabled()) return 0;
-  const { listRules } = await import("./store.ts");
   if (polling.has(app)) return 0;
+  polling.add(app);
+  try { return await pollOnce(app); } finally { polling.delete(app); }
+}
+async function pollOnce(app: App): Promise<number> {
+  const { listRules } = await import("./store.ts");
   const rules = await seqFilter(await listRules(app, { enabledOnly: true }), async r => {
     if (r.trigger.event !== "message" || !r.trigger.fast) return false;
     try {
@@ -33,38 +37,33 @@ export async function pollFastRules(app: App) {
     }
   });
   if (!rules.length) return 0;
-  polling.add(app);
-  try {
-    const channel = ruleContext("lark");
-    if (!channel) return 0;
-    const { userId } = await ruleAccount(app, rules[0]);
-    const identity = { userId, loginUserId: userId, decisionUserId: userId };
-    if (channel.searchAvailable && !await channel.searchAvailable(app, identity)) return 0;
-    const end = Date.now();
-    const since = Number((await one<{ value: string }>(app.db, "select value from kv where key = 'rule_fast_since_ms'"))?.value ?? end - 2 * 60_000);
-    // Search lags a little behind: look back over the last window too (a message is fired once anyway).
-    const start = Math.max(since - 2 * 60_000, end - 15 * 60_000);
-    const words = [...new Set(rules.flatMap((r) => textWords(r.conditions)))];
-    const queries = words.length ? words : [""];
-    const { dispatchRuleEvent, replyCandidates } = await import("./engine.ts");
-    const seen = new Set<string>();
-    const events: RuleEvent[] = [];
-    for (const e of await channel.search(app, identity, queries, start, end)) {
-      const id = e.message!.id;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      if (e.chat!.kind === "p2p" || e.message!.mentionsOwner) events.push(e);
-    }
-    const ids = new Set(rules.map((r) => r.id));
-    for (const e of events.sort((a, b) => a.at.localeCompare(b.at))) {
-      if (singleReply(app)) await claimMessage(app, userId, e.message!.id, await replyCandidates(app, e, rules));
-      await dispatchRuleEvent(app, e, (r) => ids.has(r.id));
-    }
-    await run(app.db, "insert into kv(key,value) values('rule_fast_since_ms', ?) on conflict(key) do update set value = excluded.value", String(end));
-    return events.length;
-  } finally {
-    polling.delete(app);
+  const channel = ruleContext("lark");
+  if (!channel) return 0;
+  const { userId } = await ruleAccount(app, rules[0]);
+  const identity = { userId, loginUserId: userId, decisionUserId: userId };
+  if (channel.searchAvailable && !await channel.searchAvailable(app, identity)) return 0;
+  const end = Date.now();
+  const since = Number((await one<{ value: string }>(app.db, "select value from kv where key = 'rule_fast_since_ms'"))?.value ?? end - 2 * 60_000);
+  // Search lags a little behind: look back over the last window too (a message is fired once anyway).
+  const start = Math.max(since - 2 * 60_000, end - 15 * 60_000);
+  const words = [...new Set(rules.flatMap((r) => textWords(r.conditions)))];
+  const queries = words.length ? words : [""];
+  const { dispatchRuleEvent, replyCandidates } = await import("./engine.ts");
+  const seen = new Set<string>();
+  const events: RuleEvent[] = [];
+  for (const e of await channel.search(app, identity, queries, start, end)) {
+    const id = e.message!.id;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (e.chat!.kind === "p2p" || e.message!.mentionsOwner) events.push(e);
   }
+  const ids = new Set(rules.map((r) => r.id));
+  for (const e of events.sort((a, b) => a.at.localeCompare(b.at))) {
+    if (singleReply(app)) await claimMessage(app, userId, e.message!.id, await replyCandidates(app, e, rules));
+    await dispatchRuleEvent(app, e, (r) => ids.has(r.id));
+  }
+  await run(app.db, "insert into kv(key,value) values('rule_fast_since_ms', ?) on conflict(key) do update set value = excluded.value", String(end));
+  return events.length;
 }
 const polling = new WeakSet<App>();
 
