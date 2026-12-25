@@ -9,7 +9,7 @@ import { parseDocRule } from "../docs/lark-doc-filter.ts";
 import { defaultScopes } from "./my-capture.ts";
 
 /**
- * What capture has stored of this person's Feishu, for “我的资料 → 已经收的” (docs/v2/context/capture-privacy.md 第 8 节): the
+ * What capture has stored of this person's Feishu, for “采集设置 → 已采集的内容” (docs/v2/context/capture-privacy.md 第 8 节): the
  * chats, documents, events and minutes in their own personal space, 仅私下 ones included, newest first. What went on to a
  * team space is context/sources/intake/member-moves.ts. A chat is one line, whose months put aside go with it.
  */

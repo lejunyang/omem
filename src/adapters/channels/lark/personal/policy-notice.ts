@@ -25,7 +25,7 @@ const KINDS: { kind: keyof KindPolicies; label: string; of: string[] }[] = [
   { kind: "muted", label: "你设了免打扰的会话", of: ["group", "p2p"] },
 ];
 const WHAT: Record<CapturePolicy, string> = {
-  ingest: "保存并整理", involved: "保存；你说过话、被 @，或你参与的话题有新消息时才整理", store: "只保存，能搜到，不整理", skip: "不读取",
+  ingest: "保存并整理", involved: "保存；你说过话、被 @，或你参与的话题有新消息时才整理", store: "只保存，能搜到，不整理", skip: "不采集",
 };
 
 /** `people`: the members whose chats are captured now, and which (group, p2p). Later passes tell nobody. */
@@ -35,13 +35,13 @@ export function tellPolicyChange(app: App, people: { userId: string; types: stri
   for (const { userId, types } of people) {
     const policies = kindPoliciesOf(app, userId);
     const lines = KINDS.filter((k) => k.of.some((t) => types.includes(t))).map((k) => `- ${k.label}：${WHAT[policies[k.kind]]}`);
-    if (types.includes("p2p")) lines.push("- 你和 omem 机器人的对话：不读取");
+    if (types.includes("p2p")) lines.push("- 你和 omem 机器人的对话：不采集");
     createAsk(app, {
       runId: null, userId,
       question: [
         `飞书采集的口径换了。你打开了${types.map((t) => (t === "group" ? "群聊" : "单聊")).join("和")}采集，以前读到的会话每一批都整理，现在按会话类型处理：`,
         lines.join("\n"),
-        "已经存下的不变。想按类型单独改，到 omem 的账号页，在“我的资料”的“收什么”里选。",
+        "已经存下的不变。想按类型单独改，到 omem 的账号页，在“采集设置”的“采集哪些内容”里选。",
       ].join("\n\n"),
       options: [{ label: "按新的来" }, { label: "改回都整理" }], allowText: false,
       context: { handler: HANDLER },

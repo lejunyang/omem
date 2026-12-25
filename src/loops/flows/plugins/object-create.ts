@@ -1,7 +1,8 @@
 import type { App } from "../../../core/app.ts";
 import { HttpError, sha256, webLink } from "../../../core/util.ts";
 import { credentialMethods } from "../../../kernel/agent/credentials/credential-registry.ts";
-import { credentialHold, credentialRefreshPending, loginLink, toolCredentialContext, usableCredential } from "../../../kernel/agent/credentials/credentials.ts";
+import { toolCredentialContext } from "../../../kernel/agent/credentials/credential-hooks.ts";
+import { credentialHold, credentialRefreshPending, loginLink, usableCredential } from "../../../kernel/agent/credentials/credentials.ts";
 import { connectLink } from "../../../kernel/identity/connections/connect-wait.ts";
 import { pluginConnection } from "../../../kernel/identity/connections/connections.ts";
 import { loginProvider } from "../../../kernel/identity/connections/providers.ts";

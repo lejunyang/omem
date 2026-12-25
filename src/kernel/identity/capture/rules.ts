@@ -16,7 +16,7 @@ import { audit } from "../permissions.ts";
 export const SCOPES = ["private", "mine", "shared"] as const;
 export type CaptureScope = (typeof SCOPES)[number];
 export const SCOPE_LABELS: Record<CaptureScope, string> = { private: "仅私下", mine: "跟着我", shared: "可以共享" };
-export const COLLECT_LABELS: Record<CapturePolicy, string> = { skip: "不收", store: "只存", involved: "与我有关时整理", ingest: "都整理" };
+export const COLLECT_LABELS: Record<CapturePolicy, string> = { skip: "不采集", store: "只保存", involved: "与我有关才整理", ingest: "保存并整理" };
 
 export const CAPTURE_KINDS = { group: "群", topic: "话题群", p2p: "和同事的单聊", bot: "机器人发来的通知", doc: "文档", event: "日程", meeting: "妙记" } as const;
 export type CaptureKind = keyof typeof CAPTURE_KINDS;
@@ -149,7 +149,7 @@ export function saveCaptureRule(app: App, userId: string, patch: z.infer<typeof 
   const old = id ? ownRule(app, userId, id) : undefined;
   if (!old && (!patch.name || !patch.conditions)) throw new HttpError(400, "新规则要有名字和条件");
   const r = captureRuleSchema.parse({ ...old, ...given(patch) });
-  if (!r.collect && !r.scope) throw new HttpError(400, "收集和范围至少填一个，不然这条规则什么也不改");
+  if (!r.collect && !r.scope) throw new HttpError(400, "“怎么处理”和“谁能看到”至少填一个，不然这条规则什么也不改");
   if (captureFields(r.conditions).filter((f) => f === "about").length > 1) throw new HttpError(400, "一条规则最多写一句话说明：两种情况就写成两条规则，或者写进同一句里");
   const depth = (c: CaptureCondition): number => 1 + Math.max(0, ..."all" in c ? c.all.map(depth) : "any" in c ? c.any.map(depth) : "not" in c ? [depth(c.not)] : [0]);
   if (depth(r.conditions) > 8) throw new HttpError(400, "条件嵌套不能超过 8 层");

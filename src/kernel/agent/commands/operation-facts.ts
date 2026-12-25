@@ -6,7 +6,7 @@ import { all, one, run, withinTx } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError, now } from "../../../core/util.ts";
 import { credentialArgs, type credentialCommand } from "../credentials/credential-outcome.ts";
-import { describeCredential, readOnlyCredentialCall } from "../credentials/credentials.ts";
+import { describeCredential, readOnlyCredentialCall } from "../credentials/credential-hooks.ts";
 import { addRunEvent } from "../run/runs.ts";
 import type { ToolContext } from "../../tools/context.ts";
 import { commandInputs, type CommandInput } from "./command-inputs.ts";
