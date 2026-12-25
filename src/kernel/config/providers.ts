@@ -3,6 +3,7 @@ import { DECISION_SCENES } from "../asks/decision-scenes.ts";
 import { noJudgeActions } from "../modules/manifest.ts";
 import { modelTask } from "../modules/host.ts";
 import { keyLimitsSchema } from "./key-limits.ts";
+import { thresholdField } from "./setting-levels.ts";
 
 /** Agents that can run with an API key (`ai.providers`) instead of the login on this machine. */
 export const AI_KEY_BACKENDS = ["claude", "claude-cli", "codex", "codex-cli", "opencode"] as const;
@@ -109,24 +110,24 @@ export const providersFields = {
         ).optional(),
         routeMinGap: z.number().min(0).max(1).optional(),
         thresholds: z.object({
-          route: z.number().min(0.5).max(0.99).default(DECISION_SCENES.route.default),
-          heartbeat: z.number().min(0.5).max(0.99).default(DECISION_SCENES.heartbeat.default),
-          watch: z.number().min(0.5).max(0.99).default(DECISION_SCENES.watch.default),
-          follow: z.number().min(0.5).max(0.99).default(DECISION_SCENES.follow.default),
-          meeting: z.number().min(0.5).max(0.99).default(DECISION_SCENES.meeting.default),
-          triage: z.number().min(0.5).max(0.99).default(DECISION_SCENES.triage.default),
-          progress: z.number().min(0.5).max(0.99).default(DECISION_SCENES.progress.default),
-          item: z.number().min(0.5).max(0.99).default(DECISION_SCENES.item.default),
-          "step-ask": z.number().min(0.5).max(0.99).default(DECISION_SCENES["step-ask"].default),
-          "meeting-outcomes": z.number().min(0.5).max(0.99).default(DECISION_SCENES["meeting-outcomes"].default),
-          firstlook: z.number().min(0.5).max(0.99).default(DECISION_SCENES.firstlook.default),
-          "notify-known": z.number().min(0.5).max(0.99).default(DECISION_SCENES["notify-known"].default),
-          "request-tier": z.number().min(0.5).max(0.99).default(DECISION_SCENES["request-tier"].default),
-          "wiki-exam": z.number().min(0.5).max(0.99).default(DECISION_SCENES["wiki-exam"].default),
-          "flow-blocker": z.number().min(0.5).max(0.99).default(DECISION_SCENES["flow-blocker"].default),
-          "output-check": z.number().min(0.5).max(0.99).default(DECISION_SCENES["output-check"].default),
-          "ingest-kind": z.number().min(0.5).max(0.99).default(DECISION_SCENES["ingest-kind"].default),
-          situation: z.number().min(0.5).max(0.99).default(DECISION_SCENES.situation.default),
+          route: thresholdField.default(DECISION_SCENES.route.default),
+          heartbeat: thresholdField.default(DECISION_SCENES.heartbeat.default),
+          watch: thresholdField.default(DECISION_SCENES.watch.default),
+          follow: thresholdField.default(DECISION_SCENES.follow.default),
+          meeting: thresholdField.default(DECISION_SCENES.meeting.default),
+          triage: thresholdField.default(DECISION_SCENES.triage.default),
+          progress: thresholdField.default(DECISION_SCENES.progress.default),
+          item: thresholdField.default(DECISION_SCENES.item.default),
+          "step-ask": thresholdField.default(DECISION_SCENES["step-ask"].default),
+          "meeting-outcomes": thresholdField.default(DECISION_SCENES["meeting-outcomes"].default),
+          firstlook: thresholdField.default(DECISION_SCENES.firstlook.default),
+          "notify-known": thresholdField.default(DECISION_SCENES["notify-known"].default),
+          "request-tier": thresholdField.default(DECISION_SCENES["request-tier"].default),
+          "wiki-exam": thresholdField.default(DECISION_SCENES["wiki-exam"].default),
+          "flow-blocker": thresholdField.default(DECISION_SCENES["flow-blocker"].default),
+          "output-check": thresholdField.default(DECISION_SCENES["output-check"].default),
+          "ingest-kind": thresholdField.default(DECISION_SCENES["ingest-kind"].default),
+          situation: thresholdField.default(DECISION_SCENES.situation.default),
           // An older config may still carry "item-place" (the host's own search for an item's chats, now 整理's
           // call): unknown keys are dropped here, so it loads; its old rows in `decisions` stay as they are.
         }).optional(),

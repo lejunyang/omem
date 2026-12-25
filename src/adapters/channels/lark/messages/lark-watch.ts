@@ -311,7 +311,7 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
       instructions: "这是本人让助手关注的一个或几个群新来的一批消息。助手在这里的用处由关注的目的、说明和经验决定：不一定是找本人的事，也可能是替群里的人解答问题、查东西、排查报上来的问题、跟进之前处理过的事。判断这一批里有没有助手能有效介入的：有人提出新的问题或求助、要查什么、报了问题或异常、和关注的目的相关，选“要看”。对“在跟的问题”里的事，只有这一批给它带来了新东西才选“要看”：等的人回复了或说处理完了、补了信息、数据或截图、提问的人说还不行或有新现象、出现新的卡点、看起来已经解决要确认收尾；已经结了的问题有人又说没解决，也选“要看”。只是闲聊、客套、“稍等”“收到”、进度播报、系统通知、重复已知的情况，没人需要帮忙，选“不用看”。只落在说明里“不处理”那类的、本人的决定和经验里不想要的那类，选“不用看”。拿不准选“要看”。",
       yes: "要看",
       no: "不用看",
-    }, { signal, ref: log?.ref });
+    }, { userId: ctx.userId, signal, ref: log?.ref });
     if (!r) return unjudged;
     // The 关注's own strictness: the least probability that it concerns the brief for it to be looked at.
     const pYes = r.probabilities.yes;

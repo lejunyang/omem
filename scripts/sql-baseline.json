@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 796,
+      "count": 797,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -269,6 +269,7 @@
         "src/kernel/agent/session/turn-focus.ts": 3,
         "src/kernel/asks/ask-expiry.ts": 5,
         "src/kernel/asks/asks.ts": 4,
+        "src/kernel/asks/decision-log.ts": 1,
         "src/kernel/asks/notify.ts": 6,
         "src/kernel/asks/owner-notification-knowledge.ts": 1,
         "src/kernel/base/diagnostics/health.ts": 2,

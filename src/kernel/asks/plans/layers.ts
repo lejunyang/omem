@@ -4,6 +4,7 @@ import { all, one, run, withinTx } from "../../../core/db.ts";
 import { HttpError, newId, now } from "../../../core/util.ts";
 import { audit, isOwner } from "../../identity/permissions.ts";
 import { extensions } from "../../modules/extension-points.ts";
+import { sceneThreshold } from "../decision-log.ts";
 import type { DecisionPlan } from "../decision-plan.ts";
 
 declare module "../../modules/extension-points.ts" {
@@ -22,6 +23,7 @@ declare module "../../modules/extension-points.ts" {
       about: string;
       /** 几种结论的叫法，按不管到要管排。加的题答是时可以指定其中一种；没写的方案，加的题作用固定，写在 about 里。 */
       outcomes?: Record<string, string>;
+      /** 门槛填实例设置的，按人的场景由 `effectiveDecisionPlan` 换成那个人的。 */
       plan(app: App): DecisionPlan;
       chatIds?(app: App, sourceIds: string[]): string[];
       resolveChat(app: App, chat: string, userId: string, spaces: string[] | null): string;
@@ -108,12 +110,18 @@ export function overlayDecisionPlan(base: DecisionPlan, layers: Pick<Layer, "sco
   return { plan, locked: [...locked], disabled };
 }
 
+/** 主问题的门槛按替谁判取。`userId` 为 null 是看全局或某个会话、空间的。 */
+function planFor(app: App, base: DecisionPlan, userId: string | null): DecisionPlan {
+  const { scene, combine } = base;
+  return scene && combine.mode === "choice" ? { ...base, combine: { ...combine, threshold: sceneThreshold(app, scene.name, userId) } } : base;
+}
+
 export function effectiveDecisionPlan(app: App, base: DecisionPlan, userId: string | null, chatId?: string, spaceId?: string) {
   const memberId = userId && isOwner(app, userId) ? null : userId;
   const layers = all<Row>(app.db, `select * from decision_plan_layers where task=? and status='active'
     and (scope='global' or (scope='space' and scope_id=?) or (scope='chat' and scope_id=?) or (scope='member' and scope_id=?))
     order by case scope when 'global' then 1 when 'space' then 2 when 'chat' then 3 else 4 end`, base.task, spaceId ?? null, chatId ?? null, memberId).map(layer);
-  const { plan, locked, disabled } = overlayDecisionPlan(base, layers);
+  const { plan, locked, disabled } = overlayDecisionPlan(planFor(app, base, userId), layers);
   return { plan, locked, layers, disabled: disabled.map(q => ({ ...q, canEnable: memberId === null || q.disabledIn === "member" })) };
 }
 
@@ -203,7 +211,7 @@ function checkCombinations(app: App, target: Target) {
 export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, spaces: string[] | null) {
   const { task, scope, patch } = change;
   const source = planSource(task);
-  const base = source.plan(app);
+  const base = planFor(app, source.plan(app), scope === "member" ? change.scope_id : null);
   const choice = base.combine.mode === "choice" ? base.combine : null;
   const main = choice && base.scene!.questionId;
   if (choice && patch.combine) throw new HttpError(400, "主问题的选项顺序和门槛由场景指定");

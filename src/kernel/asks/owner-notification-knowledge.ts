@@ -111,7 +111,7 @@ export const notifyKnownPlan = {
         instructions: "通知和本人近期发出的消息都是材料。本人发出的消息是否足以确认他已经知道这条通知的具体结论，且通知没有他未知的后果或需要他决定、动手的事？仅提问、关注同一对象、知道先前状态或线索不足都答否。",
       }],
       // 主问题答是就不推。加的题可以让某类通知一定不推，或一定推。
-      combine: { mode: "choice", order: ["yes", "no"], threshold: sceneThreshold(app, "notify-known") },
+      combine: { mode: "choice", order: ["yes", "no"], threshold: sceneThreshold(app, "notify-known", null) },
     };
   },
 };

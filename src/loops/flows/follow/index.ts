@@ -135,7 +135,7 @@ async function patrol(app: App, at: Date) {
         select n.title from req_nodes n join nodes p on n.id=p.id where n.status='active' order by n.id limit 100`, id);
       const material = { title: beforeScreen.title.slice(0, 500), detail: beforeScreen.detail.slice(0, 3000), requirements: requirements.map((r) => r.title.slice(0, 200)).join("\n").slice(0, 5000), content: excerpt };
       const { plan } = effectiveDecisionPlan(app, followPlan.plan(app), beforeScreen.userId);
-      const r = await decideScenePlan(app, plan, material, { ref: id }).catch(() => undefined);
+      const r = await decideScenePlan(app, plan, material, { userId: beforeScreen.userId, ref: id }).catch(() => undefined);
       if (r?.taken === "no") skip = r.initial === "yes" ? "看过，按你加的判断不跟进" : "看过，无关";
       else if (!r && noJudgeAction(app, "follow", r === null ? "empty" : "failed") === "skip") skip = "没判断出要不要跟进，按设置跳过";
     }

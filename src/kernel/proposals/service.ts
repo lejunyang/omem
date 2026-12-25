@@ -563,14 +563,28 @@ function nextBatch(app: App, kind: string, state: "pending" | "draft"): Proposal
   return page.entries;
 }
 
+type Told = { label: string; title: string; askId: string };
+/** One person's proposals of this sweep in one notification; a single one reads as it would alone. */
+function tellTogether(app: App, people: Map<string, Told[]>, alone: (t: Told) => Omit<Parameters<typeof notify>[1], "userId">, many: (n: number) => string, note: string) {
+  for (const [userId, told] of people) notify(app, { userId, urgency: "later", ...(told.length === 1 ? alone(told[0]) : {
+    title: many(told.length), link: "#/evolution",
+    body: [...told.slice(0, 12).map(t => `- ${t.label}：${t.title}`), ...(told.length > 12 ? [`- 另有 ${told.length - 12} 条`] : []), "", note].join("\n"),
+  }) });
+}
+
 /**
- * Periodic upkeep of kernel-table records of enabled kinds: route again when the deciders are gone,
- * remind two days before a pending one expires, expire it no sooner than two days after the reminder
- * (so a host that was off still gives that window), and fold away expired drafts without publishing them.
- * Each call looks at one bounded batch per kind and state; consecutive calls go round all of them.
+ * Nightly upkeep of kernel-table records of enabled kinds (main.ts, with the profile proposals'): route again
+ * when the deciders are gone, remind two days before a pending one expires, expire it no sooner than two days
+ * after the reminder (so what piled up while nothing swept, or a host that was off, still gets that window),
+ * and fold away expired drafts without publishing them. Each person hears once per sweep, however many there
+ * are; a kind that asked quietly expires quietly too, and a proposal's expiry is not told to who could have
+ * decided it, nor for what the host proposed by itself. Each call looks at one bounded batch per kind and
+ * state; consecutive calls go round all of them.
  */
 export function sweepProposals(app: App, at = Date.now()) {
   const counts = { rerouted: 0, reminded: 0, expired: 0, folded: 0 };
+  const reminded = new Map<string, Told[]>(), expired = new Map<string, Told[]>();
+  const tell = (to: Map<string, Told[]>, userId: string, told: Told) => to.set(userId, [...to.get(userId) ?? [], told]);
   for (const kind of listProposalKinds().filter(native)) {
     for (const p of nextBatch(app, kind.id, "pending")) {
       const ask = openProposalAsk(app, p.ref);
@@ -580,18 +594,19 @@ export function sweepProposals(app: App, at = Date.now()) {
         continue;
       }
       const expires = Date.parse(p.expiresAt ?? iso(at + PENDING_DAYS * DAY));
-      const reminded = one<{ value: string }>(app.db, "select value from kv where key=?", reminderKey(p.ref))?.value;
-      if (!reminded) {
+      const remindedAt = one<{ value: string }>(app.db, "select value from kv where key=?", reminderKey(p.ref))?.value;
+      const told: Told = { label: kind.label, title: p.title, askId: ask.id };
+      if (!remindedAt) {
         if (expires - at > REMIND_DAYS * DAY) continue;
-        for (const userId of eligibleDeciders(app, ask)) notify(app, { userId, askId: ask.id, title: `${kind.label}提议两天内过期`,
-          body: p.title, link: `#/ui/${ask.id}`, urgency: "later" });
+        if (!kind.quiet) for (const userId of eligibleDeciders(app, ask)) tell(reminded, userId, told);
         run(app.db, "insert into kv(key,value) values(?,?)", reminderKey(p.ref), iso(at));
         counts.reminded++;
-      } else if (at >= Math.max(expires, Date.parse(reminded) + REMIND_DAYS * DAY)) {
+      } else if (at >= Math.max(expires, Date.parse(remindedAt) + REMIND_DAYS * DAY)) {
+        const { type, userId } = p.origin;
+        if (type !== "host" && userId && activeUser(findUser(app, userId)) && !eligibleDeciders(app, ask).includes(userId)) tell(expired, userId, told);
         lapseAsk(app, ask.id, "提议已过期");
         updateProposalState(app.db, p.ref, p.version, { state: "expired" });
         forgetReminder(app, p.ref);
-        tellProposer(app, p, `你的提议已过期：${p.title}`, "没有人在期限内决定，可以重新提出。");
         counts.expired++;
       }
     }
@@ -602,5 +617,9 @@ export function sweepProposals(app: App, at = Date.now()) {
       counts.folded++;
     }
   }
+  tellTogether(app, reminded, t => ({ askId: t.askId, title: `${t.label}提议两天内过期`, body: t.title, link: `#/ui/${t.askId}` }),
+    n => `${n} 条提议两天内过期`, "到期还没决定的自动过期。");
+  const again = "没有人在期限内决定，可以重新提出。";
+  tellTogether(app, expired, t => ({ title: `你的提议已过期：${t.title}`, body: again }), n => `你有 ${n} 条提议已过期`, again);
   return counts;
 }
