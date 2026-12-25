@@ -2837,7 +2837,12 @@ TraeX 与其他 ACP 的清理补验：
 - 运行中让 Agent 在 shell 里执行 `omem tool help memory`：输出记忆分组的做法和本次能用的记忆工具；执行 `omem tool list_memory_folders`：返回本人的记忆目录。让一个只读角色执行 `omem tool forget memory_id=m_x reason=x`：报“工具 forget 不可用”，退出码 1。
 - 本人在终端里 `omem tool search query=退款`：不需要服务在运行；`omem tool delegate_code task=x`：报不可用。
 - 外部 Claude Code / Codex 配 `omem mcp`：工具列表里有 `search`、`recall` 等和 `omem_help`、`omem_call`，没有 `delegate_code`、`submit_review` 等角色专用工具。
-- 自动回归：`test/kernel/tools/tool-help.test.ts`。
+- 新开一个主助手对话，看运行页上的常驻说明：约 1.45 万字，有“不常做的事，先看做法”一节，没有流程、技术方案、材料定级这些整节，“怎么写记忆”只有一段。精读等工具不超过 30 个的运行仍带“怎么写记忆”全文。
+- 说“以后这类需求先出方案再开发，按这个流程走”：先 `omem_help("流程：让一件事自己往前走")`，再起草流程。说“记一下：退款导出单次最多一万行”：先读“怎么写记忆”，写出的记忆是一句能直接用的结论。
+- `omem tool help 按任务选择AI` 只输出这一节；`omem tool help delegate` 末尾列出同一页其余的节名；`omem tool help flow_start` 在参数后面附上流程的做法；节名写错时列出相近的。
+- 工具清单里 `ask_user` 的 `fields` 只写有哪几种字段，`omem_help("ask_user")` 逐种列出要填什么；`show` 传错时提示去哪看写法。
+- 一件事项有别处来的进展等着核对：`read_item` 的结果里有 `toCheck`，写着几条；没有时不出现。
+- 自动回归：`test/kernel/tools/tool-help.test.ts`、`test/kernel/agent/instructions.test.ts`、`test/kernel/agent/prompt-budget.test.ts`。
 
 ## 交办进行中调整与评审页修正（2026-10-27）
 
