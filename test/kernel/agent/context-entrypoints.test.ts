@@ -147,12 +147,12 @@ describe("运行入口经登记表取 environment 段", () => {
     const owner = prepare(app, { userId: "owner" });
     const member = prepare(app, { userId: "xiaowang" });
     const [ownerInput, memberInput] = seen;
-    expect(ownerInput).toMatchObject({ slot: "environment", userId: "owner", own: "assistant", beneficiary: "owner", spaceId: "project-a", canRecall: true });
+    expect(ownerInput).toMatchObject({ slot: "environment", userId: "owner", own: ["assistant"], beneficiary: "owner", spaceId: "project-a", canRecall: true });
     expect(ownerInput.tools).toBe(owner.tools);
-    expect(ownerInput.told).toEqual(standingLessons(app, "project-a", "owner", "assistant", true));
-    expect(memberInput).toMatchObject({ userId: "xiaowang", own: "assistant", beneficiary: "xiaowang", canRecall: member.tools.has("recall") });
+    expect(ownerInput.told).toEqual(standingLessons(app, "project-a", "owner", ["assistant"], true));
+    expect(memberInput).toMatchObject({ userId: "xiaowang", own: ["assistant"], beneficiary: "xiaowang", canRecall: member.tools.has("recall") });
     expect(memberInput.readable).toEqual(member.contextBase.readable);
-    expect(memberInput.told).toEqual(standingLessons(app, "project-a", "xiaowang", "assistant", member.tools.has("recall")));
+    expect(memberInput.told).toEqual(standingLessons(app, "project-a", "xiaowang", ["assistant"], member.tools.has("recall")));
     expect(memberInput.told.text).toContain("小王：验收结果先写结论。");
     expect(memberInput.told.text).not.toContain("本人：");
 
@@ -160,14 +160,14 @@ describe("运行入口经登记表取 environment 段", () => {
     remember(app, { spaceId: "project-a", kind: "experience", content: "核对员：先对生效日期。", agent: "demo-checker", userId: "owner", createdBy: "user" });
     const spec = { ...agentSpecSchema.parse({ name: "demo-checker", description: "核对项目 A", tools: ["recall"] }), prompt: "核对验收规则。" };
     prepare(app, { actor: { spec }, userId: "owner" });
-    expect(seen[2]).toMatchObject({ userId: "owner", own: "demo-checker" });
+    expect(seen[2]).toMatchObject({ userId: "owner", own: ["demo-checker"] });
     expect(seen[2].told.text).toContain("核对员：先对生效日期。");
     expect(ownerInput.told.text).not.toContain("核对员");
 
     // canRecall is the trimmed tool set's recall.
     const denied = prepare(app, { userId: "owner", denyTools: ["recall"] });
     expect(denied.tools.has("recall")).toBe(false);
-    expect(seen[3]).toMatchObject({ userId: "owner", own: "assistant", canRecall: false });
+    expect(seen[3]).toMatchObject({ userId: "owner", own: ["assistant"], canRecall: false });
   });
 
   it("受益人和取数用户不同时，userId 是入口的取数用户，beneficiary 仍是交付归属", () => {
@@ -179,8 +179,8 @@ describe("运行入口经登记表取 environment 段", () => {
     try {
       const prep = prepare(app, { runId: r.id, userId: "xiaowang" });
       expect(seen).toHaveLength(1);
-      expect(seen[0]).toMatchObject({ runId: r.id, beneficiary: "owner", userId: "xiaowang", own: "assistant", canRecall: prep.tools.has("recall") });
-      expect(seen[0].told).toEqual(standingLessons(app, "project-a", "xiaowang", "assistant", prep.tools.has("recall")));
+      expect(seen[0]).toMatchObject({ runId: r.id, beneficiary: "owner", userId: "xiaowang", own: ["assistant"], canRecall: prep.tools.has("recall") });
+      expect(seen[0].told).toEqual(standingLessons(app, "project-a", "xiaowang", ["assistant"], prep.tools.has("recall")));
     } finally {
       assignRun(app, r.id, null);
     }

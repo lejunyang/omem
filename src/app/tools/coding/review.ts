@@ -136,7 +136,7 @@ export function registerCodeReviewTools() {
         decision: z.enum(["accept", "reject", "merge", "defer"]).describe("defer：只在按修改项推进的交办里用，记成“以后再做”，不挡这次交付，同一分支下一次交办会接上；note 写为什么现在不做"),
         into: z.number().int().optional().describe("merge 时合并到的那条问题编号"),
         task: z.union([z.string(), z.number()]).optional().describe("按修改项推进的交办里，merge 到已有的修改项时填它的编号（如 T5），这时不填 into"),
-        note: z.string().max(1000).optional().describe("理由；驳回必须写"),
+        note: z.string().max(1000).optional().describe("理由；驳回必须写。问题引用了仓库约定 lesson:<id> 时，不能因为是写法小事就驳回或推后：真没违反、或约定在这里不适用，把这个编号和理由一起写上"),
         owner: z.object({ question: z.string().min(1).max(1000), options: z.array(z.string().min(1).max(40)).min(1).max(4) }).optional().describe("只在按修改项推进的交办里用：接受的问题要本人决定时，给本人的问题和两三个选项"),
         goal: z.string().trim().min(1).max(2000).optional().describe("长任务中，此问题对应的目标或完成条件原文；跟进原项时默认继承"),
         follows: z.union([z.string(), z.number()]).optional().describe("按修改项推进的交办里，accept / defer 的问题是某个已完成修改项没改好或改出来的新问题时，填那一项（如 T5）"),
@@ -173,12 +173,16 @@ export function registerCodeReviewTools() {
       }
       const round = (r.input as { round?: number }).round ?? 1;
       const { applyRulings, reviewChecks } = await import("../../../loops/coding/review/review.ts");
+      const { requireLessonReason } = await import("../../../loops/coding/code-lessons.ts");
       for (const x of a.rulings) if (x.decision === "reject" && !x.note?.trim()) throw new HttpError(400, `驳回问题 ${x.id} 要写理由`);
       const { isTaskWork } = await import("../../../loops/coding/tasks/code-tasks.ts");
       const tasks = isTaskWork(ctx.app, r.id);
       if (a.verdict === "revise" && !tasks && !a.change_request?.trim()) throw new HttpError(400, "revise 需要写修改单 change_request");
       for (const x of a.rulings) if (x.owner && x.decision !== "accept") throw new HttpError(400, `问题 ${x.id}：只有接受的问题才交给本人决定`);
       for (const x of a.rulings) if (x.decision === "defer" && !x.note?.trim()) throw new HttpError(400, `问题 ${x.id}：以后再做要写为什么现在不做`);
+      for (const x of a.rulings.filter((x) => x.decision === "reject" || x.decision === "defer"))
+        // What was merged into it goes with it.
+        requireLessonReason(ctx.app, `问题 ${x.id} `, [x.id, ...a.rulings.filter((m) => m.decision === "merge" && m.into === x.id).map((m) => m.id)], x.note ?? "");
       if (!tasks && a.rulings.some((x) => x.decision === "defer" || x.follows !== undefined)) throw new HttpError(400, "defer 和 follows 只在按修改项推进的交办里用");
       if (a.verdict === "escalate" && !a.escalation) throw new HttpError(400, "escalate 需要写 escalation");
       const known = new Set(reviewChecks(ctx.app).map((c) => c.name));

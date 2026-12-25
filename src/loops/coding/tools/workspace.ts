@@ -4,7 +4,8 @@ import { OWNER, scopeFor } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
 import { delegateSpace, inScope, space, writeSpace } from "../../../kernel/tools/scope.ts";
-import { requireDelegateRun, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { isOwner, requireDelegateRun, requirePerm } from "../../../kernel/identity/permissions.ts";
+import { theirWords } from "../../../kernel/tools/turn.ts";
 import { assertBranchSyncIdle } from "../branch/code-round-sync.ts";
 import { findSpace, updateSpace } from "../../../core/spaces.ts";
 import { readCodeGit, codeGitActionSchema, actCodeGit } from "../branch/code-git.ts";
@@ -253,14 +254,26 @@ export function registerCodeReviewTaskTools() {
 
   moduleDef("coding")({
     name: "propose_repo_lesson",
-    description: "把评审里反复采纳的同类问题提炼成这个仓库的约定。宿主不判断是否同类：请先对照依据；能机械检查才给无标志的正则源码 pattern 和逗号分隔的 paths glob。两次不同交办的证据默认自动启用；本人关闭过的不重新启用。",
+    description: "给一个代码仓库写一条约定：代码该怎么写、不许怎么写。启用后在这个仓库每次编码和评审都带上（记忆只按相近程度挑几条，不一定带到）。本人这一轮提的写法要求：带 owner_request（他的原话），当场启用。评审里反复采纳的同类问题：带 findings，两次不同交办的依据才自动启用。能机械检查才给无标志的正则源码 pattern 和逗号分隔的 paths glob。本人关闭过的，只有他自己再提才重新启用。",
     write: true,
-    schema: lessonInput.extend({ space: z.string().min(1), findings: z.array(z.number().int().positive()).max(30).optional(), note: z.string().max(500).optional() }),
+    schema: lessonInput.extend({
+      space: z.string().min(1).describe("代码仓库空间 id"),
+      owner_request: z.string().trim().min(1).max(2000).optional().describe("本人这一轮要求以后都这么写或别这么写的原话，照抄一句；只说这一处怎么改的不算，改那一处就行"),
+      same_as: z.string().trim().min(1).max(80).optional().describe("已有约定里说的是同一件事的那一条的编号；都不是填 none。不填时，仓库已有约定就先列出来给你对照，不写入"),
+      findings: z.array(z.number().int().positive()).max(30).optional().describe("作为依据的评审问题编号"),
+      note: z.string().max(500).optional(),
+    }),
     handler: (ctx, a) => {
       const target = delegateSpace(ctx, a.space);
       const allowed = scopeFor(ctx.app, ctx.userId, ctx.writable ?? ctx.spaces);
       if (allowed && !allowed.includes(target)) throw new HttpError(403, "本次不能修改该仓库空间");
-      return JSON.stringify(proposeLesson(ctx.app, ctx.spec ?? ctx.role ?? ctx.agentProfile ?? "assistant", { ...a, space: target, runId: ctx.runId }));
+      const { owner_request, same_as, ...lesson } = a;
+      if (owner_request && !theirWords(ctx, "turn")(owner_request)) throw new HttpError(400, "owner_request 要照抄本人这一轮说过的一句话；不是他这一轮说的就不要填，先记成待启用");
+      // A repository's conventions are the owner's to set (as on the page, kernel/identity/routes.ts): a member's word is a proposal.
+      const said = isOwner(ctx.app, ctx.userId) ? owner_request : undefined;
+      const { evidence, ...result } = proposeLesson(ctx.app, said ? "owner" : ctx.spec ?? ctx.role ?? ctx.agentProfile ?? "assistant", { ...lesson, space: target, runId: ctx.runId, sameAs: same_as, said });
+      // Whose words and which work it came from stay on the owner's page.
+      return JSON.stringify({ ...result, evidence: evidence.length });
     },
   });
 }
