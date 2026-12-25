@@ -28,7 +28,7 @@
 | **编码交办自动改到第几轮**<br>`agents.autoAdvance.codeRounds` | 1–20，**3** | 评审提的意见超过这个轮数还没改完，就停下等你 |
 | **编码时 AI 额度用完或排不上**<br>`agents.autoAdvance.codeOnQuota` | **换模型接着做**（`switch`）/ 等额度恢复（`wait`）/ 停下等我（`stop`） | 不想让更弱的模型接手，就选等 |
 | **编码前检查**<br>`agents.autoAdvance.preCheck` | **开** / 关 | 小改动居多，想省一次检查 |
-| **连着自己做几段后先问你**<br>`flows.autoAdvance` | 1–20，**3** | 只管会自己开始下一轮的循环流程 |
+| **连着自己做几段后先问你**<br>`flows.autoAdvance` | 1–20，**3** | 只管会自己开始下一轮的循环流程；流程里写了 `repeat.auto` 就按轮数算，不看这个数 |
 | **流程停在等你的阶段，几天后提醒**<br>`flows.staleDays` | 1–365，**2** | 之后每次提醒的间隔加倍 |
 | **助手来问你的事，几天没理就收起**<br>`asks.offerDays` | 1–365，**3** | 你隔几天才看一次卡片，就调大 |
 

@@ -189,7 +189,7 @@ export function gate(app: App, f: ItemFlow, d: FlowStage, s: StageRow, kind: "wh
   const other = !!who && who.waitingOn !== "owner";
   // The title already says it waits for the owner to start; the card says why only when that is not
   // simply how the stage was set up.
-  const why = kind === "when" ? `这一段要做吗？条件是：${d.when}` : limit ? `这份流程会自己开始下一轮，已经连着自己做了 ${f.autoStreak} 段；开始新的一轮前先问你一次。`
+  const why = kind === "when" ? `这一段要做吗？条件是：${d.when}` : limit ? `这份流程会自己开始下一轮，${f.definition.repeat?.auto === undefined ? `已经连着自己做了 ${f.autoStreak} 段；开始新的一轮前先问你一次` : f.definition.repeat.auto ? `已经接连自己开始了 ${f.definition.repeat.auto} 轮；再开新的一轮前先问你一次` : "按设定每次开始前先问你"}。`
     : asksBeforeStart(d) && s.control.rework ? "这一段要重做，按设定开始前先问你。"
     : other ? `这件事是${displayName(app, getItem(app, f.itemId).userId)}的，按流程的设定，这一段开始前由你确认。` : "";
   const askId = question(app, f, d, s, kind, { ask: why, plan: true, before: true }, kind === "when" ? ["要做", "跳过"] : other ? ["开始", "先别做"] : ["开始", "先别做", "跳过这一段"], null, who?.id);

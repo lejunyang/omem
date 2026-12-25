@@ -57,6 +57,11 @@ function closeRound(app: App, f: ItemFlow, at: Date) {
   });
   if (!follow && pause && f.definition.repeat) notify(app, { userId: getItem(app, f.itemId).userId, title: `连着 ${idle} 轮没有新发现`, body: `「${getItem(app, f.itemId).title}」连着 ${idle} 轮没有新发现，要换方向、暂停还是结束由你定。`, urgency: "later", link: `#/items/${f.itemId}` });
 }
+/** Rounds this flow opened by itself since somebody last acted in it: what `repeat.auto` allows without asking. */
+function autoRounds(app: App, f: ItemFlow) {
+  return one<{ n: number }>(app.db, `select count(*) n from item_stage_log where item_id=? and stage_id=? and event='round-auto' and at>=?
+    and id>coalesce((select max(id) from item_stage_log where item_id=? and actor in ('owner','person','user')),0)`, f.itemId, f.definition.repeat!.from, f.startedAt, f.itemId)!.n;
+}
 export function roundNow(app: App, f: ItemFlow, by: FlowActor, at: Date, note = "") {
   if (!f.definition.repeat) throw new HttpError(409, "这份流程没有设置轮次");
   if (!roundComplete(app, f)) throw new HttpError(409, "这一轮还没做完，不能开始下一轮");
@@ -69,13 +74,14 @@ export function roundNow(app: App, f: ItemFlow, by: FlowActor, at: Date, note = 
       const s = getStage(app, f.itemId, d.id);
       withdraw(app, s); dropUpstream(app, s, "开始了新的一轮");
       // The owner's words for the new round ride on its first stage, where the stages after it read them (ownerWords).
-      const said = note && d.id === f.definition.repeat!.from;
-      changeStage(app, f.itemId, d.id, "pending", { round: f.round + 1, attempt: 0, enteredAt: null, doneAt: null, by: null, waitingOn: null, evidence: [], askId: null, control: {} }, by, said ? note : `开始第 ${f.round + 1} 轮`, [], said ? "round-note" : undefined);
+      const first = d.id === f.definition.repeat!.from, said = note && first;
+      changeStage(app, f.itemId, d.id, "pending", { round: f.round + 1, attempt: 0, enteredAt: null, doneAt: null, by: null, waitingOn: null, evidence: [], askId: null, control: {} }, by, said ? note : `开始第 ${f.round + 1} 轮`, [], said ? "round-note" : first && by.actor === "host" ? "round-auto" : undefined);
     }
     if (by.actor === "host" && noStarts) run(app.db, "update item_flows set auto_streak=auto_streak+1 where item_id=?", f.itemId);
     const next = itemFlow(app, f.itemId)!;
     ledgerOf(next)?.followRound(app, next, by.runId, note);
-    if (by.actor === "host" && next.autoStreak >= app.config.flows.autoAdvance) {
+    const auto = f.definition.repeat!.auto;
+    if (by.actor === "host" && (auto === undefined ? next.autoStreak >= app.config.flows.autoAdvance : autoRounds(app, next) > auto)) {
       const d = f.definition.stages[from];
       gate(app, next, d, getStage(app, f.itemId, d.id), "gate", true);
     }

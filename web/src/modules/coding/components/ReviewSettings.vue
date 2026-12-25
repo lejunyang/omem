@@ -23,7 +23,8 @@ type Blocks = "blocker" | "major" | "minor";
 type Pick = { profile: string; model?: string; effort?: string };
 type Backend = { id: string; name?: string; installed: boolean; transport: string; model?: string; effort?: string };
 type Check = { name: string; label: string; blocks: Blocks; when: Condition | null; guide: string; builtin: boolean; about: string; missing: boolean; ai: { profile: string; model?: string; effort?: string } | null };
-type Settings = { rereviewAllEvery: number; codeRounds: number; rotation?: Pick[]; excludedModels?: string[]; crossFamily?: "off" | "prefer" | "require"; checks: Check[]; specs: { name: string; description: string }[] };
+type Sessions = "auto" | "two" | "separate";
+type Settings = { rereviewAllEvery: number; codeRounds: number; rotation?: Pick[]; excludedModels?: string[]; crossFamily?: "off" | "prefer" | "require"; sessions?: Sessions; checks: Check[]; specs: { name: string; description: string }[] };
 
 const route = useRoute();
 const router = useRouter();
@@ -39,6 +40,13 @@ const rereviewAllEvery = ref(2);
 const rotation = ref<Pick[]>([]);
 const excludedModels = ref("");
 const crossFamily = ref<"off" | "prefer" | "require">("prefer");
+// Which checks share a session (review.sessions, src/loops/coding/review/sessions.ts).
+const sessions = ref<Sessions>("auto");
+const SESSION_HELP: Record<Sessions, string> = {
+  auto: "内置的几项由一个会话一起看，每一项照样各交一份结论；改动很大或风险高时，负责人会分一部分给第二个会话同时看。",
+  two: "两项以上就分给两个会话同时看。第二个会话用“换模型复审”列表里的模型，列表里放另一台设备的后端，两台机器就一起评审。",
+  separate: "每一项各开一个会话。各看各的，用的 token 和时间也最多。",
+};
 const backends = ref<Backend[]>([]);
 const options = ref<{ fields: Record<string, string>; descriptions: Record<string, string>; ops: string[] }>({ fields: {}, descriptions: {}, ops: [] });
 const NUMERIC = ["change.lines", "change.codeLines", "change.files", "change.repos"];
@@ -57,6 +65,7 @@ function reset(s: Settings) {
   rereviewAllEvery.value = s.rereviewAllEvery ?? 2;
   excludedModels.value = (s.excludedModels ?? []).join("\n");
   crossFamily.value = s.crossFamily ?? "prefer";
+  sessions.value = s.sessions ?? "auto";
   rotation.value = JSON.parse(JSON.stringify(s.rotation ?? []));
   dirty.value = false;
 }
@@ -88,6 +97,7 @@ async function save() {
     const body = {
       rereviewAllEvery: rereviewAllEvery.value,
       crossFamily: crossFamily.value,
+      sessions: sessions.value,
       excludedModels: excludedModels.value.split("\n").map(line => line.trim()).filter(Boolean),
       rotation: rotation.value.filter((p) => p.profile),
       checks: Object.fromEntries(checks.value.map((c) => [c.name, { label: c.label, blocks: c.blocks, when: c.when, guide: c.guide ?? "" }])),
@@ -208,7 +218,7 @@ const specOptions = computed(() => (saved.value?.specs ?? []).filter((s) => !che
           <span class="spacer" />
           <button v-if="editable" class="btn sm primary" :disabled="saving || !dirty" @click="save">保存</button>
         </header>
-        <p class="muted about">评审要用另一个模型再看一遍时，从这里选模型。列表为空时不复看、不逐轮换模型；默认评审仍可从任务选型候选找别家的模型。</p>
+        <p class="muted about">评审要用另一个模型再看一遍时，从这里选模型。列表为空时不复看、不换模型；默认评审仍可从任务选型候选找别家的模型。</p>
         <section class="block stack">
           <div class="block-head"><h3>评审换模型</h3></div>
           <UiSegmented v-model="crossFamily" class="cross-family" :options="[{ value: 'off', label: '不管' }, { value: 'prefer', label: '尽量换成别家的模型' }, { value: 'require', label: '换不了就标出来' }]" aria-label="评审与编码的模型来源" @update:model-value="touch" />
@@ -223,7 +233,8 @@ const specOptions = computed(() => (saved.value?.specs ?? []).filter((s) => !che
           <div class="block-head"><h3>用在哪里</h3></div>
           <ul class="uses small">
             <li><strong>按修改项推进的交办</strong>：每次阶段评审，评审负责人可以请另一个模型复看风险大的部分，和编码同时进行；它选用列表里和第一次评审不同的模型。</li>
-            <li><strong>按轮推进的交办</strong>：从第 2 轮起各评审项依次换用列表里的下一个；交办时或在运行页上可以关掉。</li>
+            <li><strong>几个会话同时评审</strong>：第一个会话用评审项自己的模型，另外的依次用列表里的。可以选另一台设备的后端：它不用检出代码，经 omem 读这台机器上的，但跑不了测试。</li>
+            <li><strong>按轮推进的交办</strong>：从第 2 轮起依次换用列表里的下一个；交办时或在运行页上可以关掉。</li>
           </ul>
         </section>
         <section class="block">
@@ -259,16 +270,21 @@ const specOptions = computed(() => (saved.value?.specs ?? []).filter((s) => !che
           <span class="spacer" />
           <button v-if="editable" class="btn sm primary" :disabled="saving || !dirty" @click="save">保存</button>
         </header>
-        <p class="muted about">交办编码做完一段，评审负责人先看改了什么，再定这次请哪些评审项、各看什么。每项评审各开一个会话独立进行，要求修改的问题由负责人汇总后交给编码 Agent 再改一轮。</p>
+        <p class="muted about">交办编码做完一段，评审负责人先看改了什么，再定这次看哪些评审项、各看什么。要求修改的问题由负责人汇总后交给编码 Agent 再改一轮。</p>
         <section class="block">
           <div class="block-head"><h3>负责人怎么选</h3></div>
           <ul class="uses small">
-            <li><strong>默认只做功能评审</strong>：几处代码、依赖升级、文案、样式、测试这类小改动，只请功能评审看。</li>
-            <li><strong>有具体理由才加</strong>：说得出改动里哪些文件落在业务、架构、精简等角度上，才加那一项，并写明请它看什么。</li>
+            <li><strong>小改动只做功能评审</strong>：几处代码、依赖升级、文案、样式、测试这类，只看功能。</li>
+            <li><strong>别的改动按角度选</strong>：说得出改动里哪些文件落在业务、架构、精简等角度上，就加那一项，并写明看什么。</li>
             <li><strong>你点名的一定加上</strong>：交办时说了要哪项评审，或在运行页“之后的评审”里选了的，负责人必须选上。</li>
             <li><strong>负责人没定下来时</strong>：只做功能评审，加上你点名的。</li>
           </ul>
           <small class="muted">每项评审的加入条件和说明在左边各评审项里写，负责人选的时候会看到。</small>
+        </section>
+        <section class="block stack">
+          <div class="block-head"><h3>几个会话</h3></div>
+          <UiSegmented v-model="sessions" class="cross-family" :options="[{ value: 'auto', label: '合在一起看' }, { value: 'two', label: '两个会话同时看' }, { value: 'separate', label: '每项各开一个' }]" aria-label="评审项怎么分会话" @update:model-value="touch" />
+          <small class="muted">{{ SESSION_HELP[sessions] }}你自己加的专项评审，和你点名了 AI 的评审项，总是各开一个会话。</small>
         </section>
         <section class="block">
           <div class="block-head"><h3>几轮</h3></div>

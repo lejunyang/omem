@@ -16,6 +16,8 @@ type Parts = { common: number; role: number; environment: number; lessons: numbe
 type Row = { key: string; sent: PromptTurn[]; turns: number; via: string[]; instructions: number; parts?: Parts; message: number; calls: number; start: number; peak: number; total: number; size: number };
 
 const LABEL: Record<string, string> = { coder: "编码", lead: "评审负责人", reviewer: "独立评审", "review-business": "业务评审", "review-arch": "架构评审", "review-history": "历史评审", "review-simplify": "精简评审", "review-style": "规范评审", split: "需求拆分", lookup: "查数的小助手", "business-analyst": "编码前检查", agent: "Agent" };
+/** A session that looked at several checks carries all their names (`a+b`). */
+const who = (key: string) => key.split("+").map((k) => LABEL[k] ?? k).join("、");
 const VIA: Record<string, string> = { system: "作为系统提示", message: "放在第一条消息", resumed: "接上会话，没再发", none: "没有说明" };
 
 const rows = computed(() => {
@@ -72,7 +74,7 @@ const partsText = (p: Parts) =>
     <p class="muted small">每次模型调用都要读一遍当时的整个上下文，累计读入约等于各次调用的上下文之和（大部分命中缓存）。</p>
     <div v-for="r in rows" :key="r.key" class="row-block">
       <div class="head">
-        <b>{{ LABEL[r.key] ?? r.key }}</b>
+        <b>{{ who(r.key) }}</b>
         <span v-if="r.calls" class="muted small">调用 {{ r.calls }} 次 · 上下文 {{ tok(r.start) }} → 峰值 {{ tok(r.peak) }}{{ r.size ? ` / ${tok(r.size)}` : "" }} · 累计 {{ tok(r.total) }}</span>
         <span class="spacer" />
         <button v-if="runId && canRead && r.sent.length" class="btn ghost sm" :title="r.sent.some((t) => t.kept) ? '看发给它的说明和消息原文' : '这次运行没有保留原文'" @click="viewing = r.key">看提示词</button>
@@ -82,7 +84,7 @@ const partsText = (p: Parts) =>
       </div>
       <div v-if="r.parts" class="muted small parts">{{ partsText(r.parts) }}</div>
     </div>
-    <PromptViewer v-if="viewed && runId" :run-id="runId" :who="LABEL[viewed.key] ?? viewed.key" :turns="viewed.sent" @close="viewing = null" />
+    <PromptViewer v-if="viewed && runId" :run-id="runId" :who="who(viewed.key)" :turns="viewed.sent" @close="viewing = null" />
   </details>
 </template>
 

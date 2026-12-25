@@ -204,9 +204,9 @@ export function registerCodeReviewTaskTools() {
   moduleDef("coding")({
     name: "code_workspace",
     description:
-      "设备的外部 Agent 用：在自己用 delegate_code 交办的编码里写代码。action：brief（任务、事项材料、工作分支、本人允许运行的命令、各轮状态）、list（文件）、read（path，from 起 400 行）、grep（pattern 正则，path 限定目录）、write（path + content 整个文件）、edit（path + old + new，old 要唯一，或 replace_all）、delete、run（command 写允许的命令名，args 追加参数如测试文件；最多等 wait 秒，没跑完用 output 取）、output（job）、git（git=status / diff / log / commit + message；merge + ref 把另一条分支合并进来，冲突留在文件里由你改好再 commit，merge-abort 放弃）、import（from_run：把另一次没应用的交办保存的改动导入工作区，先 merge 它基于的提交）、finish（summary：改了什么、怎么验证、还差什么；这台机器提交剩下的改动、运行检查命令，再按 review 交给评审：peer 你自己评审，here 这台机器的评审 Agent）、attach（path + caption：把工作区里的截图、录屏、报告目录交给这次交办，本人在页面上看；run 的命令写到 $OMEM_ARTIFACTS 的文件也会自动收下）。几个仓库时 path 写成 仓库空间id/路径。",
+      "代码不在你这台机器上时，经它读写检出代码的工作区。评审会话只能读：list、read、grep，git=diff（这次的改动，path 只看一个文件或目录）和 git=log，不用填 run_id。设备的外部 Agent 用它在自己 delegate_code 交办的编码里写代码：action：brief（任务、事项材料、工作分支、本人允许运行的命令、各轮状态）、list（文件）、read（path，from 起 400 行）、grep（pattern 正则，path 限定目录）、write（path + content 整个文件）、edit（path + old + new，old 要唯一，或 replace_all）、delete、run（command 写允许的命令名，args 追加参数如测试文件；最多等 wait 秒，没跑完用 output 取）、output（job）、git（git=status / diff / log / commit + message；merge + ref 把另一条分支合并进来，冲突留在文件里由你改好再 commit，merge-abort 放弃）、import（from_run：把另一次没应用的交办保存的改动导入工作区，先 merge 它基于的提交）、finish（summary：改了什么、怎么验证、还差什么；这台机器提交剩下的改动、运行检查命令，再按 review 交给评审：peer 你自己评审，here 这台机器的评审 Agent）、attach（path + caption：把工作区里的截图、录屏、报告目录交给这次交办，本人在页面上看；run 的命令写到 $OMEM_ARTIFACTS 的文件也会自动收下）。几个仓库时 path 写成 仓库空间id/路径。",
     schema: z.object({
-      run_id: z.string().describe("delegate_code 返回的运行 id（之后各轮的 id 也可以）"),
+      run_id: z.string().optional().describe("delegate_code 返回的运行 id（之后各轮的 id 也可以）；评审会话里不填"),
       action: z.enum(["brief", "list", "read", "grep", "write", "edit", "delete", "run", "output", "git", "import", "finish", "attach"]),
       caption: z.string().max(500).optional().describe("attach：一句话说明这份截图、录屏或报告"),
       from_run: z.string().max(80).optional().describe("import：要接过来的另一次（没应用的）交办的运行 id"),
@@ -228,7 +228,9 @@ export function registerCodeReviewTaskTools() {
       review: z.enum(["peer", "here"]).optional().describe("finish 后谁评审，默认 peer（你自己）"),
     }),
     handler: async (ctx, a) => {
-      if (!ctx.peer) throw new HttpError(400, "code_workspace 只给设备的外部 Agent 用；这台机器的编码 Agent 直接在工作区里改");
+      if (ctx.awayReview) return (await import("../branch/tree-read.ts")).readForReview(ctx.app, ctx.runId, a);
+      if (!ctx.peer) throw new HttpError(400, "code_workspace 只给不在这台机器上的 Agent 用；这台机器的编码和评审 Agent 直接在工作区里读写");
+      if (!a.run_id) throw new HttpError(400, "要带 run_id：delegate_code 返回的运行 id");
       const { peerWorkspace } = await import("../peer-code.ts");
       return peerWorkspace(ctx.app, a.run_id, ctx.peer.caller, a);
     },
