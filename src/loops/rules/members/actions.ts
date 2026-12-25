@@ -52,7 +52,7 @@ export function ownAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, rea
   const at = a.reply !== "none" && m && e.chat ? { messageId: m.id, chatId: e.chat.id } : null;
   const held = at && !stop ? groupReplyStop(app, { ...at, userId, ruleId: rule.id }) : null;
   const reply = at && !stop && !held ? a.reply : "none";
-  const slot = reply === "none" ? joinLane(app, rule, a, e, `own-rule:${rule.id}:${e.chat?.id ?? "-"}`, userId, spaceId) : { triggers: [triggerOf(e)] };
+  const slot = reply === "none" ? joinLane(app, rule, a, e, `own-rule:${rule.id}:${e.chat?.id ?? "-"}`, userId, spaceId) : { triggers: [triggerOf(app, e, userId)] };
   if ("joined" in slot) return slot.joined;
   if (stop) return { action: "agent", ok: false, detail: stop };
   const task = [

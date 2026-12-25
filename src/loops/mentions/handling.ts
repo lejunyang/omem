@@ -11,6 +11,8 @@ import { mentionSettings } from "../../kernel/runs/mention-settings.ts";
 import { byHandRunInput } from "../../context/items/members/member-routine.ts";
 import { HttpError, truncate, webLink } from "../../core/util.ts";
 import { createRun, getRun, setRunOutput } from "../../kernel/agent/run/runs.ts";
+import { problemWords } from "../../kernel/agent/session/about.ts";
+import { saidBefore } from "../../kernel/channels/said-before.ts";
 import { takeLadder } from "../../kernel/runs/ladder.ts";
 import { replyBatch, singleReply } from "../../kernel/runs/handling.ts";
 import { mentionChannel, MENTION_FOLLOW_MS, type MentionChannel, type MentionInfo, type MentionMessage, type Replied, type ReplyMode } from "./channel.ts";
@@ -229,6 +231,10 @@ export function mentionInfo(channel: MentionChannel, input: MentionRunInput, ope
   };
 }
 
+/** What they wrote, in words to look things up by, with what their topic began with as far as this person may read it (kernel/agent/session/about.ts). */
+export const askedFor = (app: App, open: MentionMessage[], userId: string) =>
+  problemWords({ text: open.map((m) => m.text).join("\n"), quote: open.map((m) => m.quoted ?? "").join("\n"), before: saidBefore(app, open[0].id, userId) });
+
 export function messageLines(app: App, channel: MentionChannel, open: MentionMessage[]) {
   return open.map((m) => [
     `- ${m.sender}，${localTime(app, m.atMs)}，${channel.label}消息 ${m.id}${m.topicId ? `，话题 ${m.topicId}` : ""}${m.ref ? `，材料 ${m.ref}` : "（没有存进材料）"}`,
@@ -347,6 +353,7 @@ export function startHandling(app: App, channel: MentionChannel, from: { id: str
         : { denyTools: mentionDeniedTools() }),
       lark,
       task,
+      problem: askedFor(app, open, userId),
       mention,
       ...(conversationId ? { conversationId } : {}),
       ...(continues ? { resumeFromRun: continues } : {}),

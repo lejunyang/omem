@@ -7,7 +7,7 @@ import { addMember, createUser } from "../../../src/core/users.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { openingLeads } from "../../../src/context/search/opening/opening.ts";
-import { embedPending, embedPendingPages, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
+import { embedPending, embedPendingPages, embedPendingUses, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { taskBlocks, turnRecalled } from "../../../src/kernel/agent/run/context-inputs.ts";
 import type { PreparedRun } from "../../../src/kernel/agent/run/runner.ts";
 import { beginSearchLog, finishSearchLog, recordSearch, recordSearchOpen } from "../../../src/context/search/search-log.ts";
@@ -39,7 +39,7 @@ function setup() {
   return { app, add };
 }
 const ready = async (app: App) => { while (await embedPending(app)) {} while (await embedPendingPages(app)) {} };
-const ask = (app: App, over: Partial<TurnLeadsInput> = {}) => openingLeads(app, { runId: null, about: "为什么连不上网关", spaceId: "team", readable: null, userId: "owner", materials: true, pages: true, exclude: new Set(), conversationId: null, limit: 8, ...over });
+const ask = (app: App, over: Partial<TurnLeadsInput> = {}) => openingLeads(app, { runId: null, about: "为什么连不上网关", problem: "为什么连不上网关", origin: null, continuing: false, spaceId: "team", readable: null, userId: "owner", materials: true, pages: true, exclude: new Set(), conversationId: null, limit: 8, ...over });
 afterEach(resetEmbedder);
 
 describe("what a turn opens with", () => {
@@ -71,6 +71,19 @@ describe("what a turn opens with", () => {
     app.db.close();
   });
 
+  it("still names a material when there are many pages, and a long document full of near passages", async () => {
+    const { app, add } = setup();
+    // Its passages alone, or the pages alone, would fill a list made of both.
+    add("team", "docs/long", "长文档", Array.from({ length: 70 }, (_, i) => `## 第 ${i} 节\n\n网关证书过期的第 ${i} 种情况。`).join("\n\n"));
+    const pages = (space: string, n: number) => { for (let i = 0; i < n; i++) writePage(app, space, `p${i}`, { meta: { title: `${space} 页面 ${i}` }, body: `网关证书过期，第 ${i} 次。` }, { commit: false }); };
+    pages("team", 30);
+    pages("closed", 30);
+    const guide = add("team", "docs/guide", "接入手册", "网关：接入步骤。");
+    await ready(app);
+    for (const userId of ["owner", "mei"]) expect((await ask(app, { userId })).map((l) => l.ref)).toContain(`src:${guide}`);
+    app.db.close();
+  });
+
   it("leaves out what the person may not read, what is before the agent already, and what the conversation used", async () => {
     const { app, add } = setup();
     const open = add("team", "docs/cert", "证书手册", "网关证书过期时先换证书。"), closed = add("closed", "docs/keys", "密钥清单", "网关证书过期时用这把密钥。");
@@ -93,7 +106,7 @@ describe("what a turn opens with", () => {
     app.config.search.opening = { enabled: true, first: 2, later: 1 };
     const prep = (over: object = {}) => ({ tools: new Set(["read_source", "read_page"]), recall: { sourceSpace: "team", spaces: null, agent: null, own: "assistant", userId: "owner" }, contextBase: { readable: null }, ...over }) as unknown as PreparedRun;
     const r = createRun(app, { kind: "ask", title: "问网关", spaceId: "team", userId: "owner" });
-    const turn = (continuing: boolean, p = prep(), about = "为什么连不上网关") => leadsForTurn(app, r.id, "thread-1\n", p, { about, told: "", continuing });
+    const turn = (continuing: boolean, p = prep(), about = "为什么连不上网关") => leadsForTurn(app, r.id, "thread-1\n", p, { about, problem: about, origin: null, told: "", continuing });
     const first = await turn(false), next = await turn(true), last = await turn(true);
     expect([first.length, next.length, last.length]).toEqual([2, 1, 1]);
     expect(new Set([...first, ...next, ...last].map((l) => l.ref)).size).toBe(4);
@@ -128,6 +141,54 @@ describe("what a turn opens with", () => {
     app.db.close();
   });
 
+  it("opens the next one from the same rule, item or group with what the earlier ones there used", async () => {
+    const { app, add } = setup();
+    const cert = add("team", "docs/cert", "证书手册", "网关证书过期时先换证书。");
+    // Nothing in it is near the question: only its having been used tells of it.
+    const runbook = add("team", "docs/runbook", "值班手册", "先看监控面板，再找当天的值班人。"), code = add("team", "src/gateway.ts", "gateway.ts", "export const a = 1;", { kind: "code" });
+    const prep = { tools: new Set(["read_source"]), recall: { sourceSpace: "team", spaces: null, agent: null, own: "assistant", userId: "owner" }, contextBase: { readable: null }, profile: { id: "p" } } as unknown as PreparedRun;
+    const work = async (kind: "agent" | "flow-stage", input: Record<string, unknown>, over: object = {}) => {
+      const r = createRun(app, { kind, title: "处理", spaceId: "team", userId: "owner", input });
+      beginSearchLog(app, { id: r.id, kind, input, userId: "owner", spaceId: "team" });
+      const { leads } = await recallForTask(app, { runId: r.id, role: "assistant", task: String(input.task), ...over }, { kind, input }, prep, { text: "", ids: [] });
+      searchRun.run(r.id, () => recordSearch(app, "它自己搜的", undefined, []));
+      for (const id of [runbook, code]) recordSearchOpen(app, r.id, `src:${id}`);
+      finishSearchLog(app, r.id);
+      while (await embedPendingUses(app)) {}
+      return leads.map((l) => l.ref);
+    };
+    await ready(app);
+    app.config.search.opening = { enabled: true, first: 1, later: 1 };
+    const rule = (id: string, problem: string) => ({ rule: { id }, triggers: [{ problem }], task: "# 规则触发\n\n有人报网关的问题就先查。" });
+    expect(await work("agent", rule("r1", "连不上网关"))).toEqual([`src:${cert}`]);
+    // What set it off is kept, not what the agent searched with; nobody waited for the answer, so its search is not logged.
+    expect(all(app.db, "select origin, text, opened from search_uses")).toEqual([{ origin: "rule:r1", text: "连不上网关", opened: JSON.stringify([runbook, code]) }]);
+    expect(all(app.db, "select 1 from search_log")).toEqual([]);
+    // First now, however this one is worded; the code is left to be found by name.
+    expect(await work("agent", rule("r1", "域名解析慢"))).toEqual([`src:${runbook}`]);
+    expect(await work("agent", rule("r2", "连不上网关"))).toEqual([`src:${cert}`]);
+    // An agent session that goes on opened it itself.
+    expect(await work("agent", rule("r1", "连不上网关"), { resumeSessionId: "s1" })).toEqual([`src:${cert}`]);
+    // A flow's stages share their item. A task nobody's rule or flow sent leaves nothing behind.
+    expect(await work("flow-stage", { itemId: "i1", task: "写网关迁移的方案" })).toEqual([`src:${cert}`]);
+    expect(await work("flow-stage", { itemId: "i1", task: "评审网关迁移的方案" })).toEqual([`src:${runbook}`]);
+    expect(await work("flow-stage", { itemId: "i2", task: "评审网关迁移的方案" })).toEqual([`src:${cert}`]);
+    const kept = all(app.db, "select 1 from search_uses").length;
+    await work("agent", { task: "查一下为什么连不上网关" });
+    expect(all(app.db, "select 1 from search_uses").length).toBe(kept);
+    // A group: what was asked much like it there, by whoever; not what was unlike it, nor in another group.
+    run(app.db, "update search_uses set origin = 'chat:oc_team', text = '连不上网关', embedding = null where id = (select min(id) from search_uses)");
+    while (await embedPendingUses(app)) {}
+    const asked = async (over: Partial<TurnLeadsInput>) => (await ask(app, { origin: "chat:oc_team", pages: false, limit: 1, ...over })).map((l) => l.ref);
+    expect(await asked({})).toEqual([`src:${runbook}`]);
+    expect(await asked({ about: "网关怎么了" })).toEqual([`src:${runbook}`]);
+    expect(await asked({ about: "域名", exclude: new Set([`src:${cert}`]) })).toEqual([`src:${runbook}`]);
+    expect(await asked({ origin: "chat:oc_other" })).toEqual([`src:${cert}`]);
+    app.config.search.uses = false;
+    expect(await asked({})).toEqual([`src:${cert}`]);
+    app.db.close();
+  });
+
   it("gives a task handed over a list to start from too, without those its text names; coding and upkeep look for themselves", async () => {
     const { app, add } = setup();
     const named = add("team", "docs/a", "证书手册", "网关证书过期时先换证书。"), other = add("team", "docs/b", "排查手册", "网关证书过期后怎么排查。");
@@ -136,7 +197,7 @@ describe("what a turn opens with", () => {
     const task = `查一下为什么连不上网关，先看 [手册](src:${named}#L1)。`;
     const start = async (kind: string, over: object = {}) => {
       const r = createRun(app, { kind: "agent", title: "查网关", spaceId: "team", userId: "owner" });
-      const { leads } = await recallForTask(app, { runId: r.id, role: "assistant", task: `# 这项工作之前的经过\n\n还没有人看过。\n\n${task}`, ...over }, { kind, task }, prep, { text: "", ids: [] });
+      const { leads } = await recallForTask(app, { runId: r.id, role: "assistant", task: `# 这项工作之前的经过\n\n还没有人看过。\n\n${task}`, ...over }, { kind, input: { task } }, prep, { text: "", ids: [] });
       return [leads.map((l) => l.ref), all(app.db, "select 1 from run_events where run_id = ? and type = 'leads'", r.id).length];
     };
     expect(await start("agent")).toEqual([[`src:${other}`], 1]);

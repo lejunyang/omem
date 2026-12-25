@@ -66,6 +66,8 @@ it("关掉关注后，同一话题的新消息仍接续未结问题，本人决�
     expect(recentHandling(app, "owner", { ...input, topicId: "omt_b" }, [next.senderId])).toBeNull();
     expect(recentHandling(app, "owner", input, [next.senderId])?.id).toBe(first.id);
     const follow = startHandling(app, channel, from, { ...input, messageIds: [next.id] }, [next], triage, first.id);
+    // What to look things up by: his words, not the instructions around them.
+    expect([first.input.problem, follow.input.problem]).toEqual([message.text, "周五可以"]);
     expect(follow.input.task).toContain("## 你上次记下的这个问题\n\n- 【在等】项目 A 验收（话题 omt_a）");
     expect(follow.input.task).toContain("  在等：小林确认日期");
     await decideMentionReply(app, { runId: first.id, text: "等确认" }, false, null, "本人");
