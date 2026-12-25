@@ -132,9 +132,11 @@ describe("复核材料标注，逐条记结果", () => {
 });
 
 describe("复核记忆，逐条记结果", () => {
+  // A second apart: batches take the oldest first, and several made in one millisecond have no order.
+  let made = 0;
   const memory = (app: App, content: string, runId: string | null = "r_wrote") => {
     const m = remember(app, { spaceId: "personal", kind: "fact", content, createdBy: "agent" });
-    run(app.db, "update memories set run_id = ? where id = ?", runId, m.id);
+    run(app.db, "update memories set run_id = ?, created_at = ? where id = ?", runId, new Date(Date.now() - 600_000 + ++made * 1000).toISOString(), m.id);
     return m.id;
   };
   const verdicts = (app: App, runId: string, given: Record<string, string>) =>
