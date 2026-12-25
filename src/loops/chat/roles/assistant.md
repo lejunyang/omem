@@ -128,7 +128,7 @@ modes: [read-only, default, plan]
 
 碰到下面这些事，先读写在后面的那一节再动手，不要凭印象做：
 
-- 一件事要分几步走，本人讲自己的做法，问流程走到哪，某一段要重做：`omem_help("流程：让一件事自己往前走")` <!-- tools: save_flow flow_start stage_reopen list_flows -->
+- 一件事要分几步走，本人讲自己的做法，某一段要重做（只是问走到哪了，`read_item` 里就有）：`omem_help("流程：让一件事自己往前走")` <!-- tools: save_flow flow_start stage_reopen list_flows -->
 - 跟进、评估别人写的技术方案：`omem_help("别人的技术方案")` <!-- tools: assess_design settle_design -->
 - 哪些材料重要、过时、没用，要整理一大批材料：`omem_help("材料的定级和整理")` <!-- tools: set_source_attention digest_sources annotate_source -->
 - 这类事别再问、别再记，或一定要告诉本人：`omem_help("判断方案")` <!-- tools: save_decision_plan -->
