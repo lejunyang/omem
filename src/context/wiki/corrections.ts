@@ -75,18 +75,17 @@ export async function correctionCandidates(app: App, correction: Correction, at 
 }
 
 /** Wait for retries too, without occupying the writing task's background slot. */
-function settledGeneration(app: App, id: string, signal: AbortSignal): Promise<Generation> {
-  return new Promise((resolve, reject) => {
-    const cleanup = () => { clearInterval(timer); signal.removeEventListener("abort", abort); };
-    const abort = () => { cleanup(); reject(new Error("CANCELLED")); };
-    const check = () => {
-      const g = getGeneration(app, id);
-      if (g?.reportedAt) { cleanup(); resolve(g); }
-    };
-    const timer = setInterval(check, 500);
-    signal.addEventListener("abort", abort, { once: true });
-    if (signal.aborted) abort(); else check();
-  });
+async function settledGeneration(app: App, id: string, signal: AbortSignal): Promise<Generation> {
+  for (;;) {
+    if (signal.aborted) throw new Error("CANCELLED");
+    const g = getGeneration(app, id);
+    if (g?.reportedAt) return g;
+    await new Promise<void>((resolve) => {
+      const go = () => { clearTimeout(timer); signal.removeEventListener("abort", go); resolve(); };
+      const timer = setTimeout(go, 500);
+      signal.addEventListener("abort", go, { once: true });
+    });
+  }
 }
 
 /** Run kind `wiki-sweep`, registered by the wiki module (module/data.ts). */

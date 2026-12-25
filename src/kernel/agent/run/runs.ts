@@ -701,26 +701,26 @@ export function trackAbort(id: string, controller: AbortController) {
 }
 
 /** Resolve when a run reaches a terminal state (used by CLI and tests). */
-export function waitForRun(app: App, id: string): Promise<Run> {
-  return new Promise((resolve) => {
-    let timer: NodeJS.Timeout | undefined;
-    const finish = (r: Run) => {
-      clearInterval(timer);
-      app.events.off("event", listener);
-      resolve(r);
-    };
-    const check = () => {
+export async function waitForRun(app: App, id: string): Promise<Run> {
+  let changed = false, wake: (() => void) | undefined;
+  const listener = (e: { type: string; runId?: string }) => {
+    if (e.type !== "run" || e.runId !== id) return;
+    changed = true;
+    wake?.();
+  };
+  app.events.on("event", listener);
+  try {
+    for (;;) {
+      changed = false;
       const r = getRun(app, id);
-      if (["done", "failed", "cancelled"].includes(r.status)) finish(r);
-    };
-    const listener = (e: { type: string; runId?: string }) => {
-      if (e.type === "run" && e.runId === id) check();
-    };
-    app.events.on("event", listener);
-    // Another process sharing the library may be the one running it.
-    timer = setInterval(check, 1500);
-    check();
-  });
+      if (["done", "failed", "cancelled"].includes(r.status)) return r;
+      // Another process sharing the library may be the one running it.
+      if (!changed) await new Promise<void>((go) => {
+        const timer = setTimeout(go, 1500);
+        wake = () => { clearTimeout(timer); go(); };
+      });
+    }
+  } finally { app.events.off("event", listener); }
 }
 
 /** The only running turn that may take a front transfer. Otherwise it gets its own ask. */
