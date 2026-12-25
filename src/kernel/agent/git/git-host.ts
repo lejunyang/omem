@@ -15,8 +15,10 @@ export function gitHost(address: string): string | null {
 export function reachesHost(hosts: readonly string[], args: readonly string[]) {
   const address = args.find((arg) => NAMED.test(arg));
   const host = address && gitHost(address)?.toLowerCase();
-  return !host || hosts.some((h) => h.startsWith("*.") ? host.endsWith(h.slice(1).toLowerCase()) : host === h.toLowerCase());
+  return !host || hostCovered(hosts, host);
 }
+export const hostCovered = (hosts: readonly string[], host: string) =>
+  hosts.some((h) => h.startsWith("*.") ? host.toLowerCase().endsWith(h.slice(1).toLowerCase()) : host.toLowerCase() === h.toLowerCase());
 
 /**
  * Where a repository's remote is, for a command run on somebody else's login: as the repository records it, before

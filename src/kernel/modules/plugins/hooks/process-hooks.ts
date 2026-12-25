@@ -4,7 +4,7 @@ import { z } from "zod";
 import { run } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { pluginConnection } from "../../../identity/connections/connections.ts";
-import { toolCredentialContext } from "../../../agent/credentials/credentials.ts";
+import { toolCredentialContext } from "../../../agent/credentials/credential-hooks.ts";
 import type { StageGate, StageRunner, FlowSignal, Notifier, CallContext, ItemProvider, MetricProvider, EmbedderProvider, Retriever, Reranker, ReviewProvider, ProcessApi, Subscription, CiProvider, DeviceProvider, RequestTiers } from "../../../../../packages/plugin-sdk/server.ts";
 import type { PluginManifest } from "../registry.ts";
 
