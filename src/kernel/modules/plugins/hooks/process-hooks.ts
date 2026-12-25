@@ -4,7 +4,7 @@ import { z } from "zod";
 import { run } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { pluginConnection } from "../../../identity/connections/connections.ts";
-import { toolCredentialContext } from "../../../agent/credentials/credential-hooks.ts";
+import { pluginLogins } from "../../../agent/credentials/credential-hooks.ts";
 import type { StageGate, StageRunner, FlowSignal, Notifier, CallContext, ItemProvider, MetricProvider, EmbedderProvider, Retriever, Reranker, ReviewProvider, ProcessApi, Subscription, CiProvider, DeviceProvider, RequestTiers } from "../../../../../packages/plugin-sdk/server.ts";
 import type { PluginManifest } from "../registry.ts";
 
@@ -74,7 +74,7 @@ export function registerProcessHooks(manifest: PluginManifest, undo: (() => void
     const signal = AbortSignal.any([lifetime.signal, callSignal]);
     return {
       userId, spaceId, signal,
-      ...(manifest.permissions.credential ? { credential: (id: string) => toolCredentialContext(app, userId, `${manifest.id}:${id}`) } : {}),
+      ...(manifest.permissions.credential ? { credential: pluginLogins(app, userId, manifest.id) } : {}),
       async connection(provider) {
         signal.throwIfAborted();
         if (!manifest.connectors.some(c => c.provider === provider)) throw new Error("连接未获授权");

@@ -5,7 +5,7 @@ import type { CommandJudgeCall, CommandOutcomeCall, CommandOutcomeVerdict, Comma
 import type { App } from "../../../core/app.ts";
 import { activeUser, findUser, OWNER } from "../../../core/users.ts";
 import { untilAbort } from "../../../core/util.ts";
-import { credentialMethod, type CredentialMethod } from "./credential-registry.ts";
+import { credentialMethod, credentialMethods, type CredentialMethod } from "./credential-registry.ts";
 import { outcomeVerdictSchema, verdictSchema } from "./credential-schemas.ts";
 import { availableLogin, credentialContext, credentialHold, timed, usableCredential } from "./credentials.ts";
 
@@ -86,6 +86,14 @@ export function toolCredentialContext(app: App, userId: string, kind: string): C
   const m = credentialMethod(kind);
   if (!m || m.signal.aborted || !usableCredential(app, userId, kind)) return null;
   return credentialContext(app, userId, m, m.signal, "check");
+}
+
+/**
+ * What `ctx.credential(id)` gives a plugin's code during one call. Looked up beforehand: a plugin gets it at once, without waiting.
+ */
+export function pluginLogins(app: App, userId: string, plugin: string): (id: string) => CredentialContext | null {
+  const own = new Map(credentialMethods().filter((m) => m.plugin === plugin).map((m) => [m.kind, toolCredentialContext(app, userId, m.kind)]));
+  return (id) => { const login = own.get(`${plugin}:${id}`); return login && !login.signal.aborted ? login : null; };
 }
 
 export function precheckCredential(app: App, holder: string, m: CredentialMethod, resource: string, user: string, command?: { name: string; args: readonly string[] }) {

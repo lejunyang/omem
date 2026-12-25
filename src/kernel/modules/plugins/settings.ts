@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
-import { accessibleSpaces } from "../../../core/users.ts";
+import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { readSettingsRecord, writeSettingsRecord } from "./store.ts";
 import { settingSecrets, saveSettingSecrets } from "./setting-secrets.ts";
@@ -72,6 +72,26 @@ export function pluginSettings(app: App, plugin: string, fields: SettingField[],
   return values;
 }
 
+/**
+ * The owner's settings as `api.settings()` gives them: at once, so the ones last read. Read when the plugin loads, after
+ * each save here, and again each time they are asked for (another process may have saved some).
+ */
+const latest = new WeakMap<App, Map<string, PluginSettings>>();
+export async function ownerSettings(app: App, plugin: string, fields: SettingField[]): Promise<() => PluginSettings> {
+  const kept = latest.get(app) ?? latest.set(app, new Map()).get(app)!;
+  let reading = false;
+  const read = async () => {
+    if (reading) return;
+    reading = true;
+    try { kept.set(plugin, pluginSettings(app, plugin, fields, OWNER)); } finally { reading = false; }
+  };
+  await read();
+  return () => {
+    void read().catch((e) => console.warn(`[omem] 插件 ${plugin} 的设置没有重新读到：${(e as Error).message}`));
+    return { ...kept.get(plugin)! };
+  };
+}
+
 export function publicSettings(fields: SettingField[], values: PluginSettings) {
   return Object.fromEntries(fields.map(f => [f.key, f.secret ? { set: !!values[f.key] } : values[f.key]]));
 }
@@ -100,6 +120,7 @@ export function savePluginSettings(app: App, plugin: string, fields: SettingFiel
   if (Object.keys(secrets).length) saveSettingSecrets(app.home, plugin, userId, secrets);
   writeSettingsRecord(app, plugin, userId, spaceId, stored);
   const after = pluginSettings(app, plugin, fields, userId);
+  if (userId === OWNER) latest.get(app)?.set(plugin, after);
   if (before && manifest?.permissions.telemetry) changedTelemetryDestination(app, plugin, manifest.name, manifest.permissions.telemetry, userId, before, after);
   return after;
 }

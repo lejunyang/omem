@@ -106,13 +106,15 @@ export function pluginContext(app: App, env: PluginEnv, c: { userId: string; spa
   const mine = (id: string) => one<Row>(app.db, "select * from plugin_blocks where id = ? and plugin = ? and user_id = ?", id, env.id, c.userId);
   // Keeping a page probe is a module's (the design module's probe-store.ts); none on, no saveProbe.
   const probeKeeper = extensions("pluginProbe")[0];
-  const settings = () => {
+  const readSettings = () => {
     const values = env.settings(app, c.userId);
     const key = env.sourceSetting;
     const selected = materialSpaceScope(env, values);
     if (key && selected) values[key] = c.sourceSpaces ? selected.filter(id => c.sourceSpaces!.includes(id)) : selected;
     return values;
   };
+  // Plugins read them without waiting: as they are when the call starts, and after a save of its own.
+  let settings = readSettings();
   return {
     app,
     plugin: env.id,
@@ -123,16 +125,17 @@ export function pluginContext(app: App, env: PluginEnv, c: { userId: string; spa
     emit: async (signal) => emitPluginSignal(app, env.id, signal),
     conversationId: c.conversationId ?? runConversation(app, c.runId),
     store: pluginStore(app, env.id, c.userId, c.spaceId),
-    settings,
+    settings: () => ({ ...settings }),
     saveSettings: async (patch) => {
       if (!env.saveSettings) throw new HttpError(400, `插件 ${env.id} 没有可保存的设置`);
       const values = env.saveSettings(app, c.userId, patch);
+      settings = readSettings();
       app.emit({ type: "plugin", plugin: env.id, conversationId: "", settings: true });
       return values;
     },
     runAs: async () => (c.runId ? (await import("../../../../loops/rules/run-as.ts")).runAsForRun(app, c.runId) : null),
     materialSources: ids => {
-      const selected = env.sourceSetting && settings()[env.sourceSetting];
+      const selected = env.sourceSetting && settings[env.sourceSetting];
       if (!ids.length || !Array.isArray(selected) || !selected.length) return new Map();
       const allowed = spacesWithCapability(app, c.userId, "sources.view");
       const spaces = selected.filter(id => !allowed || allowed.includes(id));
