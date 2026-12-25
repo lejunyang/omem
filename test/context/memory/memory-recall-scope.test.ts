@@ -159,6 +159,11 @@ describe("memory recall scope", () => {
     // An experience is told with its id, to cite or correct.
     expect(text).toContain(`- 经验 mem:${own[0].id}（本档案）：项目 A 周二发布前跑回归测试`);
     expect(text).toContain("照常写它的 mem:<id>");
+    // The same for a profile that knows two things.
+    const few = [memory(app, "项目 A 周二发布前跑回归测试", { agent: "releaser" }), memory(app, "生日祝福与蛋糕鲜花", { agent: "releaser" })];
+    await embedPendingMemories(app);
+    const releaser = await lessonIdsForTask(app, { ...task(), spec: { ...spec(), name: "releaser" } });
+    expect(few.filter((m) => releaser.includes(m.id))).toEqual([few[0]]);
     // Without a floor the closest fill the places, however far.
     app.config.memory.lessonFloor = 0;
     const loose = await lessonIdsForTask(app, task());

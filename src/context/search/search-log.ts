@@ -118,7 +118,7 @@ export function searchResultRef(hit: Hit) {
 }
 
 /** What a search or a turn's opening chose from (candidates.ts), for the turns whose use is kept. */
-export function recordCandidates(app: App, kind: CandidateKind, shown: number, list: readonly Candidate[], runId = searchRun.getStore()) {
+export function recordCandidates(app: App, kind: CandidateKind, shown: number, list: readonly Candidate[], runId: string | null | undefined = searchRun.getStore()) {
   if (!runId || !list.length || !turns.get(app)?.get(runId)?.uses) return;
   try { keepCandidates(app, runId, kind, shown, list); } catch (e) { warn(e); }
 }

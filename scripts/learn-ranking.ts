@@ -90,7 +90,9 @@ export function compare(searches: readonly Search[], w: Vector) {
     const score = s.list.map((c) => dot(w, featuresOf(c))), places = s.list.map((_, i) => i);
     return { run: s.runId, was: measure(s, places), now: measure(s, places.toSorted((a, b) => score[b] - score[a] || a - b)) };
   });
-  const runs = Map.groupBy(rows, (r) => r.run), ids = [...runs.keys()], mean = (list: typeof rows, f: (r: (typeof rows)[number]) => number) => list.reduce((t, r) => t + f(r), 0) / (list.length || 1);
+  const runs = new Map<string, typeof rows>();
+  for (const r of rows) runs.set(r.run, [...(runs.get(r.run) ?? []), r]);
+  const ids = [...runs.keys()], mean = (list: typeof rows, f: (r: (typeof rows)[number]) => number) => list.reduce((t, r) => t + f(r), 0) / (list.length || 1);
   let seed = 7;
   const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
   return Object.fromEntries((["ndcg", "first", "shown"] as const).map((k) => {
