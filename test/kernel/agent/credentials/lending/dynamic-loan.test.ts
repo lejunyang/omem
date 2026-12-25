@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { args, name, kind, resource, app, token, server, runId, drop, registerFixture, verify, pendingConfirmation, gate } from "../execution-fixture.ts";
 import { answerAsk, listAsks } from "../../../../../src/kernel/asks/asks.ts";
 import { knownAccess, recordAccess } from "../../../../../src/kernel/agent/credentials/credential-access.ts";
-import { setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
+import { createRun, setRunOutput } from "../../../../../src/kernel/agent/run/runs.ts";
 import { callTool, issueToolToken, revokeToolToken, toolContextForToken } from "../../../../../src/agents/tools.ts";
 import { all, run } from "../../../../../src/core/db.ts";
 
@@ -90,6 +90,47 @@ describe("按本次查询核对出借权限", () => {
     verify.mockResolvedValue({ allowed: true, verifiedRead: true });
     expect((await gate()).execution?.code).toBe(0);
     expect(knownAccess(app, kind, scope, "owner", true)?.allowed).toBe(1);
+  });
+
+  it("普通访客的内联查询：权限待确认时一次批准，真实执行入口不会替换参数或隐式再次借用", async () => {
+    dynamic();
+    const guestRun = createRun(app, { userId: "owner", kind: "ask", title: "访客代做", spaceId: "personal" }).id;
+    run(app.db, "update runs set status='running' where id=?", guestRun);
+    const auth = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: null, runId: guestRun,
+      spaceId: "personal", spaces: [], tools: new Set() });
+    try {
+      verify.mockResolvedValue({ allowed: null });
+      app.config.credentials.lending = "auto";
+      const pending = (async () => gate(args, {}, auth))();
+      await vi.waitFor(() => expect(listAsks(app, { status: "pending" })).toHaveLength(1));
+      const ask = listAsks(app, { status: "pending" })[0]!;
+      expect(ask.options.map(o => o.label)).toEqual(["只这一次"]);
+      await answerAsk(app, ask.id, { by: "owner", choice: 0, approved: true });
+      const result = await pending;
+      expect(result.execution?.code, JSON.stringify(result)).toBe(0);
+      expect(JSON.parse(Buffer.from(result.execution.stdout, "base64").toString()).args).toEqual(args);
+
+      verify.mockResolvedValue({ allowed: false });
+      const denied = await gate(args, {}, auth);
+      expect(denied.decision).toBe("deny");
+      expect(denied.execution).toBeUndefined();
+      expect(listAsks(app, { status: "pending" })).toEqual([]);
+    } finally { revokeToolToken(auth); }
+  });
+
+  it("普通访客的内联查询：已核实读取权限才自动用持有人的登录，不弹审批", async () => {
+    dynamic();
+    const guestRun = createRun(app, { userId: "owner", kind: "ask", title: "访客代做", spaceId: "personal" }).id;
+    run(app.db, "update runs set status='running' where id=?", guestRun);
+    const auth = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: null, runId: guestRun,
+      spaceId: "personal", spaces: [], tools: new Set() });
+    try {
+      app.config.credentials.lending = "auto";
+      verify.mockResolvedValue({ allowed: true, verifiedRead: true });
+      const result = await gate(args, {}, auth);
+      expect(result.execution?.code, JSON.stringify(result)).toBe(0);
+      expect(listAsks(app, { status: "pending" })).toEqual([]);
+    } finally { revokeToolToken(auth); }
   });
 
   it("不能识别的自身执行错误不借其他账号重跑，也不写权限判断", async () => {

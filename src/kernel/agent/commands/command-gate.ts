@@ -117,11 +117,23 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     return { decision: "deny", message: "该账号没有这个查询目标的读取权限" };
   const knownRead = guest && call && guestReadsAllowed(app) ? await credentialReadOnly(app, guest, call, operation) : null;
   const guestRead = !!knownRead?.read;
+  const dynamicGuestRead = !!guest && operation?.dynamic === true && operation.effect === "read";
+  let guestProof: "granted" | "denied" | "unknown" | undefined;
   // The owner said in this conversation that the turn may use their login (front-desk.ts useOwnerLogin).
   // Read once per call: a command already waiting on its card is released by that card instead.
   const ownerSaid = !!guest && !!ctx.runId && !!getRun(app, ctx.runId).output.ownerLogin;
   const forGuest = (d: PolicyDecision): PolicyDecision => {
     if (!guest || d.action === "deny") return d;
+    // A known read with no access proof needs the actual login holder's single
+    // consent, even if the command rule allows it or the owner allowed other reads.
+    if (dynamicGuestRead && d.rule && d.action === "approve")
+      return { ...d, rule: { ...d.rule, approval: { ...d.rule.approval, approver: "owner", reuse: "once" } } };
+    if (dynamicGuestRead && req.stage === "before-wrapper") return d;
+    if (dynamicGuestRead && guestProof !== "granted") {
+      return { action: "approve", rule: { id: `guest/${guest.method.kind}/${guest.command.name}`, enabled: true, revision: 1,
+        match: { kind: "command", executable: guest.command.name }, action: "approve",
+        title: `未确认查询权限，是否用你的登录执行这一次 ${guest.command.name}`, approval: { approver: "owner", reuse: "once" } } };
+    }
     if (d.rule && d.action === "approve")
       return d.rule.approval?.approver === "caller" ? { ...d, rule: { ...d.rule, approval: { ...d.rule.approval, approver: "owner" } } } : d;
     if (ownerSaid || guestRead && guestReadsAllowed(app)) return d;
@@ -140,16 +152,27 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     audit(app, who.member, "command.judge", judged.plugin, detail);
     if (ctx.runId) addRunEvent(app, ctx.runId, "status", { text: "插件判定：" + (judged.rule?.title ?? detail.action), ...detail });
   }
+  if (dynamicGuestRead && guest && call && judged.action !== "deny" && req.stage !== "before-wrapper") {
+    if (req.stage !== "wrapper" || !req.holderExecution)
+      return { decision: "deny", message: "这次读取需用持有人的独立登录环境执行，请通过受保护命令入口运行。" };
+    guestProof = await dynamicReadPermission(app, guest, operation,
+      { holder: who.member, requester: who.member, runId: ctx.runId, args: call.argv });
+    if (guestProof === "denied") return { decision: "deny", message: "该账号没有这个查询目标的读取权限" };
+  }
   const decision = forLend(forGuest(judged));
   const policy = decision.rule;
   if (policy?.approval?.approver === "caller" && (ctx.role === "guest" || ctx.commandHomeUser === null))
     return { decision: "deny", message: "访客运行没有调用者审批权限" };
   auditOperation(app, op, who, policy, decision.action, "策略判定");
   // Only probe a holder once their login has been shared for reads or explicitly approved for this call.
-  const allow = async (): Promise<Decision> => {
-    if (guest && operation?.dynamic && operation.effect === "read" && call && req.stage !== "before-wrapper") {
-      const checked = await dynamicReadPermission(app, guest, operation, { holder: who.member, requester: who.member, runId: ctx.runId, args: call.argv });
-      if (checked !== "granted") return { decision: "deny", message: checked === "denied" ? "该账号没有这个查询目标的读取权限" : "没有确认该账号对这个查询目标的读取权限，未借用登录执行" };
+  const allow = async (exactHolderApproval = false): Promise<Decision> => {
+    if (dynamicGuestRead && guest && operation && call && req.stage !== "before-wrapper") {
+      // Re-describe and re-check in approvedExecution before actual execution.
+      // Only a consumed grant by the holder can allow an unknown permission result.
+      if (!exactHolderApproval && guestProof !== "granted")
+        return { decision: "deny", message: "没有确认该账号的读取权限，也没有持有人对本次命令的批准。" };
+      return { decision: "allow", holder: who.member,
+        ...(!exactHolderApproval && { guestLoan: "已核实持有人对本次查询的读取权限，按访客设置执行。" }) };
     }
     if (guest && (guestRead || ownerSaid) && decision.action !== "deny" && decision.action !== "approve" && op.kind === "command") {
       const asker = ctx.runId ? one<{ name: string | null }>(app.db, "select json_extract(trigger, '$.by.name') as name from runs where id = ?", ctx.runId)?.name : undefined;
@@ -203,7 +226,8 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
       const currentRestriction = decide(app, op, who, true);
       if (op.kind !== "command" || credentialCommand(command, op.argv)?.method.kind !== operation.plugin ||
           currentRestriction.action === "deny" || currentRestriction.action === "unavailable" ||
-          (currentRestriction.rule ? currentRestriction.rule.id !== policy.id || currentRestriction.rule.revision !== policy.revision
+          (currentRestriction.rule ? (currentRestriction.rule.id !== policy.id || currentRestriction.rule.revision !== policy.revision) &&
+              !(dynamicGuestRead && policy.id.startsWith("guest/") && currentRestriction.action !== "approve")
             : !decision.plugin && !policy.id.startsWith("guest/"))) return false;
     } else if (decision.plugin ? current.rule || credentialCommand(command, op.kind === "command" ? op.argv : undefined)?.method.kind !== decision.plugin
       : latest.rule?.id !== policy.id || latest.rule.revision !== policy.revision || latest.action !== "approve") return false;
@@ -221,11 +245,12 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
       and json_extract(context,'$.grantUntil') > ? and coalesce(json_extract(context,'$.used'),0)=0
       and (json_extract(context,'$.wrapperTurn') is null or json_extract(context,'$.wrapperTurn') = ?)
       order by json_extract(context,'$.wrapperTurn') is not null desc, answered_at desc limit 1`, key,chain,runId,runId,now(),wrapperTurn);
-    return !!grant && useGrant(app, grant.id, wrapperTurn, req.stage === "before-wrapper" ? ctx.commandTurn : undefined);
+    return !!grant && (!dynamicGuestRead || getAsk(app, grant.id).answeredBy === who.member) &&
+      useGrant(app, grant.id, wrapperTurn, req.stage === "before-wrapper" ? ctx.commandTurn : undefined);
   };
   if (takeGrant()) {
     auditOperation(app, op, who, policy, "allow", "使用已有授权");
-    return allow();
+    return allow(true);
   }
   // An approval the agent asked for in advance on a card in the business chat (request_command_approval).
   let preNote: { text: string; id: string; index: number } | undefined;
@@ -250,7 +275,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     // for this one call (credential-execution.ts), so no second card; only 只这一次.
     const lend = op.kind === "command" && !guest && !egress && runId && approver.userId === OWNER
       ? (await import("../credentials/credential-execution.ts")).ownerLendLine(app, ctx, command, op.argv!, operation) : null;
-    const reason = safeReason(guest ? `替群里的同事${asker ? ` ${asker} ` : ""}运行，用的是你的登录${req.reason ? `；${req.reason}` : ""}` : req.reason);
+    const reason = safeReason(guest ? `替群里的同事${asker ? ` ${asker} ` : ""}运行，用的是你的登录${dynamicGuestRead && guestProof !== "granted" ? "；资源服务未能核实你的读取权限，只请求你批准完整参数对应的这一次查询" : ""}${req.reason ? `；${req.reason}` : ""}` : req.reason);
     ask = pending() ?? await openAsk(app, { runId, key, chain, command, args, cwd, rule, index, approver, reason,
       grant: { beneficiaryId, judge: decision.plugin, judgeReason: decision.reason, keyed: !!(decision.plugin && decision.judgeKey && runId),
         ...(decision.plugin && decision.remember ? { remember: decision.remember, rememberChoice: decision.judgeKey && runId ? 2 : 1 } : {}),
@@ -284,7 +309,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     const allowed = contextOf(app, ask.id).scope === "always" && !decision.plugin ? latest.rule : undefined;
     if ((same && takeGrant()) || (allowed?.id === policy.id && allowed.revision === policy.revision + 1 && allowed.action === "allow")) {
       record(app, runId, actor, "command.allow", { command, args, cwd, approver: approverName, result: `${approverName} 批准，放行`, rule: index, askId: ask.id });
-      return allow();
+      return allow(true);
     }
     return { decision: "deny", message: "授权已失效或已被消费" };
   }
