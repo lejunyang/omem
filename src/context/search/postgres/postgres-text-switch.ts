@@ -17,7 +17,7 @@ const switches = new WeakMap<App, PostgresTextSwitch>();
 /** The service's coordinator on its own database (textIndex(app) and the start-up selection share it). */
 export function postgresTextSwitch(app: App): PostgresTextSwitch {
   let index = switches.get(app);
-  if (!index) switches.set(app, index = new PostgresTextSwitch(app, app.db));
+  if (!index) switches.set(app, index = PostgresTextSwitch.open(app, app.db));
   return index;
 }
 /** PostgreSQL coordinator of the three rankings; textIndex(app) uses it when the database is PostgreSQL. */
@@ -25,10 +25,13 @@ export class PostgresTextSwitch implements TextIndexBackend {
   readonly db: Db;
   readonly app: App;
   private readonly backends: Record<TextRanking, TextIndexBackend>;
-  constructor(app: App, db: Db) {
+  private constructor(app: App, db: Db) {
     this.app = app; this.db = db;
     this.backends = { ts_rank: new PostgresTextIndex(db), bm25: new PostgresBm25TextIndex(db), pg_textsearch: new PostgresPgTextsearchIndex(db) };
+  }
+  static open(app: App, db: Db): PostgresTextSwitch {
     exec(db, postgresTextStateDdl);
+    return new PostgresTextSwitch(app, db);
   }
   state(): PostgresTextState | undefined {
     return one<PostgresTextState>(this.db, "select active,building,kind,cursor from text_index_state where singleton=1");

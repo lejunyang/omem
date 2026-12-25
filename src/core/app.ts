@@ -1,5 +1,5 @@
 import { telemetryRunStatus } from "../kernel/modules/plugins/telemetry/telemetry-runs.ts";
-import { EventEmitter } from "node:events";
+import { EventBus } from "./event-bus.ts";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadConfig, omemHome, type Config } from "./config.ts";
@@ -35,7 +35,7 @@ export type AppEvent =
 
 /** Shared process context. Services take it instead of importing globals. */
 export class App {
-  readonly events = new EventEmitter();
+  readonly events = new EventBus();
   readonly libraryDir: string;
   readonly filesDir: string;
   readonly runsDir: string;
@@ -59,8 +59,7 @@ export class App {
     this.db = db;
     useModelNames(this);
     const close = db.close.bind(db);
-    db.close = () => { stopScheduler(this); close(); this.events.emit("close"); };
-    this.events.setMaxListeners(100);
+    db.close = () => { stopScheduler(this); close(); this.events.emitNow("close"); };
     this.libraryDir = join(this.home, "library");
     this.filesDir = join(this.home, "files");
     this.runsDir = join(this.home, "runs");

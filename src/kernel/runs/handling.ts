@@ -342,9 +342,9 @@ export function messageClaims(app: App, q: MessageQuery) {
   }
   const claims = {
     messageId,
-    get lease() { return userId && q.channel === "lark" && singleReply(app) ? changeLease(app, userId, messageId) : null; },
-    get blocked(): boolean {
-      const lease = this.lease;
+    lease() { return userId && q.channel === "lark" && singleReply(app) ? changeLease(app, userId, messageId) : null; },
+    blocked(): boolean {
+      const lease = this.lease();
       return !!lease && (lease.actor !== entry || lease.status === "released");
     },
     finish() { change({ entry, action: "finish" }); },
@@ -352,58 +352,54 @@ export function messageClaims(app: App, q: MessageQuery) {
     skip() { change({ entry, action: "skip" }); },
     /** 要答了：没人拿着的先拿回来。真有别的入口接手才返回它的名字，这时要让开。 */
     reclaim(): string | null {
-      if (claims.lease?.status === "released") change({ entry, action: "reclaim" });
-      const lease = claims.lease;
+      if (claims.lease()?.status === "released") change({ entry, action: "reclaim" });
+      const lease = claims.lease();
       return lease && lease.actor !== entry ? HANDLERS[lease.actor] : null;
     },
     offerMention() { change("mention"); },
-    get addressed() { return ruleRecords().addressed(app, key); },
-    get claimedByRule() { return ruleRecords().claimedByRule(app, key); },
-    get rule() { return ruleRecords().ruleClaim(app, key, chatId ? `chat:${chatId}` : null, q.since ?? null); },
-    get situation() {
+    addressed() { return ruleRecords().addressed(app, key); },
+    claimedByRule() { return ruleRecords().claimedByRule(app, key); },
+    rule() { return ruleRecords().ruleClaim(app, key, chatId ? `chat:${chatId}` : null, q.since ?? null); },
+    situation() {
       // 关掉持续跟进后仍按库里已有的运行状态判断是否要等。现状如此，统一见后续切片。
       const round = chatId && userId && registeredExtensions("situationClaim")[0].handler(app, userId, chatId, key);
       return round ? { actor: "situation" as const, ...round } : null;
     },
-    get watched() { return !!chatId && extensions("watchContexts").some(w => w.chatListened(app, chatId)); },
-    get replyContext(): string | null {
+    watched() { return !!chatId && extensions("watchContexts").some(w => w.chatListened(app, chatId)); },
+    replyContext(): string | null {
       if (!chatId || !userId) return null;
       return extensions("watchContexts").flatMap(w => w.contextsOfChat(app, chatId, userId)).find(c => c.knobs.reply !== "none")?.id ?? null;
     },
-    get delivery() {
+    delivery() {
       // 有人找你沿用 SQL 的 LIKE，历史台账按字面前缀。现状如此，统一见后续切片。
       const row = one<{ rule: string; reading: number }>(app.db,
         "select rule, rule like 'read:%' as reading from handled_messages where channel = ? and message_id = ?", q.channel, q.messageId);
       return row ? deliveryOf(row.rule, !!row.reading) : null;
     },
-    get holder() { return replyHolder(app, q); },
-    get yieldTo() {
-      const lease = this.lease;
-      if (!lease) return yieldTo(app, q.entry, this.holder);
+    holder() { return replyHolder(app, q); },
+    yieldTo() {
+      const lease = this.lease();
+      if (!lease) return yieldTo(app, q.entry, this.holder());
       if (lease.actor === entry || lease.status === "released") return null;
       return { actor: lease.actor, label: HANDLERS[lease.actor], decision: "taken" as const };
     },
-    get toldOwner() {
+    toldOwner() {
       // 只看关注和规则的回复或草稿，含 listen-reply。现状如此，统一见后续切片。
       return handlingOf(app, q).find(h => (h.actor === "watch" || h.actor === "rule") && (h.decision === "replied" || h.decision === "drafted")) ?? null;
     },
   };
-  // 展开台账快照时只取读到的字段，写入操作留在查询对象上。
-  return Object.defineProperties(claims, {
-    finish: { enumerable: false }, release: { enumerable: false },
-    skip: { enumerable: false }, reclaim: { enumerable: false }, offerMention: { enumerable: false },
-  });
+  return claims;
 }
 
 type GroupReply = { messageId: string; chatId: string; userId: string; ruleId: string };
 /** 谁已经在答这条，或者自己接下（返回 null）：接下就记一行，别的成员的规则不再回，同一条规则可以反复问。 */
 function answeredBy(app: App, q: GroupReply): string | null {
   const host = messageClaims(app, { channel: "lark", messageId: q.messageId, chatId: q.chatId, entry: "mention", userId: hostAccount(app).userId });
-  if (host.addressed) return HANDLERS.direct;
-  const { lease } = host, taken = singleReply(app) ? lease && lease.status !== "released" ? lease.actor : null : host.holder?.actor;
+  if (host.addressed()) return HANDLERS.direct;
+  const lease = host.lease(), taken = singleReply(app) ? lease && lease.status !== "released" ? lease.actor : null : host.holder()?.actor;
   if (taken) return HANDLERS[taken];
   // 他自己的关注在管这个群，或者有人的“有人找你”接了这条。
-  if (messageClaims(app, { channel: "lark", messageId: q.messageId, chatId: q.chatId, entry: "mention", userId: q.userId }).replyContext) return HANDLERS.watch;
+  if (messageClaims(app, { channel: "lark", messageId: q.messageId, chatId: q.chatId, entry: "mention", userId: q.userId }).replyContext()) return HANDLERS.watch;
   if (one(app.db, "select 1 from handled_messages where message_id = ? and channel like 'lark-mention%' limit 1", q.messageId)) return HANDLERS.mention;
   run(app.db, "insert into handled_messages(channel,message_id,rule,at) values('own-reply',?,?,?) on conflict do nothing", q.messageId, q.ruleId, now());
   return one<{ rule: string }>(app.db, "select rule from handled_messages where channel = 'own-reply' and message_id = ?", q.messageId)!.rule === q.ruleId ? null : HANDLERS.rule;
@@ -428,8 +424,8 @@ export function replyBatch<T extends { id: string }>(app: App, userId: string, e
   const claims = singleReply(app) ? messages.map(m =>
     messageClaims(app, { channel: "lark", messageId: m.id, entry, userId })) : [];
   return {
-    get blocked() { return claims.some(c => c.blocked); },
-    get available() { return claims.length ? messages.filter((_, i) => !claims[i].blocked) : messages; },
+    blocked() { return claims.some(c => c.blocked()); },
+    available() { return claims.length ? messages.filter((_, i) => !claims[i].blocked()) : messages; },
     finish() { for (const claim of claims) claim.finish(); },
     release() { for (const claim of claims) claim.release(ruleId); },
   };
@@ -444,7 +440,7 @@ export function ruleRunClaims(app: App, job: Pick<Run, "input" | "id">) {
   return (triggers ?? (silent ? [silent] : [])).flatMap(t => {
     if (!t.messageId) return [];
     const claims = messageClaims(app, { channel: "lark", messageId: t.messageId, userId, entry: "rule" });
-    return claims.lease ? [claims] : [];
+    return claims.lease() ? [claims] : [];
   });
 }
 

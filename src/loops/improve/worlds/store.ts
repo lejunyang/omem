@@ -66,8 +66,8 @@ export function listWorlds(evals: string): Manifest[] {
 }
 
 /** One zstd frame, a line at a time: a table's rows may be more than one string can hold. */
-export async function writeLines(file: string, lines: Iterable<unknown>) {
-  const text = function* () { for (const l of lines) yield `${JSON.stringify(l)}\n`; };
+export async function writeLines(file: string, lines: Iterable<unknown> | AsyncIterable<unknown>) {
+  const text = async function* () { for await (const l of lines) yield `${JSON.stringify(l)}\n`; };
   await pipeline(Readable.from(text()), createZstdCompress(), createWriteStream(file));
 }
 

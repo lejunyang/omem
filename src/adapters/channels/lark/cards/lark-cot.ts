@@ -3,7 +3,7 @@ import { currentBot } from "../bot-context.ts";
 import { larkClientFor } from "../messages/lark-send.ts";
 import type { App } from "../../../../core/app.ts";
 import { setRunOutput } from "../../../../kernel/agent/run/runs.ts";
-import type { EventEmitter } from "node:events";
+import type { EventBus } from "../../../../core/event-bus.ts";
 import { insertLarkSent } from "./sent-rows.ts";
 import { one, run } from "../../../../core/db.ts";
 
@@ -512,7 +512,7 @@ function adopt(app: App, runId: string, b: OpenBubble, goesOn: boolean): State {
 /** Run events for bubbles taken over after a restart that no turn's own progress has claimed. */
 const followed = new WeakSet<object>();
 function follow(app: App) {
-  const events = (app as { events?: EventEmitter }).events;
+  const events = (app as { events?: EventBus }).events;
   if (!events || followed.has(events)) return;
   followed.add(events);
   events.on("event", (e: { type: string; runId?: string; status?: string; event?: { type: string; data: unknown } }) => {

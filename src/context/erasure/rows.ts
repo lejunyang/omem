@@ -65,7 +65,7 @@ export function printsOf(app: App, id: string): { all: Passages; sole: Passages 
 export function contextOf(app: App, e: Row): SweepContext {
   const items = itemsOf(app, e.id), targets = items.filter((i) => i.kind === "source" && i.class === "target");
   return {
-    erasureId: e.id, hold: new Hold(app, e.id, e.erase_at <= now()), ...printsOf(app, e.id), people: peopleOf(app, e.user_id, targets.map((t) => t.space_id)),
+    erasureId: e.id, hold: Hold.open(app, e.id, e.erase_at <= now()), ...printsOf(app, e.id), people: peopleOf(app, e.user_id, targets.map((t) => t.space_id)),
     sources: new Map(targets.map((t) => [t.ref, !detailOf(t).lines])), related: new Set(items.flatMap((i) => (i.kind === "run" ? [i.ref] : []))),
   };
 }

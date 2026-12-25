@@ -10,7 +10,7 @@ export function requireReply(app: App, runId: string | null, target: { chatId?: 
   if (!runId || !singleReply(app)) return [];
   const r = getRun(app, runId);
   const claims = r.kind === "ask" ? extensions("watchContexts")[0]?.watchRunClaims(app, r, target) ?? [] : ruleRunClaims(app, r);
-  if (!claims.some(q => q.lease)) return [];
+  if (!claims.some(q => q.lease())) return [];
   const ids = target.replyTo ? [target.replyTo] : chatMessagesOf(app, target.sourceRefs ?? []);
   const named = claims.filter(q => ids.includes(q.messageId));
   const mine = (named.length ? named : claims).filter(q => !q.reclaim());

@@ -38,7 +38,7 @@ const checked = new WeakMap<NonNullable<ChannelEvent["message"]>, {
 
 function directlyAsked(app: App, e: RuleEvent) {
   if (e.sender?.guest && (e.message?.mentionsBot || e.message?.botWillAnswer)) return true;
-  return messageClaims(app, { channel: "lark", messageId: e.key.replace(/^lark:/, ""), ruleKey: e.key, entry: "rule", userId: null }).addressed;
+  return messageClaims(app, { channel: "lark", messageId: e.key.replace(/^lark:/, ""), ruleKey: e.key, entry: "rule", userId: null }).addressed();
 }
 
 /** 分发只看范围和代码条件。等人回复、等下一步和模型判断都留给原来的规则运行。 */
@@ -409,7 +409,7 @@ async function continueFollowed(app: App, rule: Rule, f: Followed, e: RuleEvent)
   if (one(app.db, "select 1 from runs where lane = ? and status = 'queued'", lane)) return;
   const said = await discussion(app, e);
   const { followUp } = await import("./actions.ts");
-  if (ruleReply(app, rule, e)?.blocked) return;
+  if (ruleReply(app, rule, e)?.blocked()) return;
   const r = await followUp(app, rule, f, e, discussionText(e, said, 30, app.config.timezone), lane);
   if (!r.ok) ruleReply(app, rule, e)?.release(rule.id);
   recordFiring(app, { ruleId: rule.id, eventKey: key, summary: eventSummary(e), judgedBy: "code", reason: "Agent 跟进的话题有新消息", results: [r] });

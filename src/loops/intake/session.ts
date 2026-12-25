@@ -32,7 +32,7 @@ export async function watchedMaterial(app: App, messages: ThreadMessage[], { lis
     const ext = typeof m.meta.externalId === "string" ? m.meta.externalId : null;
     // 规则直接交来的由本关注答，其他消息只让已接手回复的规则，不让等待中的规则。现状如此，统一见后续切片。
     if (!ext || m.meta.rule) return [];
-    const h = messageClaims(app, { channel: "lark", messageId: ext.replace(/^lark:/, ""), entry: "watch", userId: c.userId }).yieldTo;
+    const h = messageClaims(app, { channel: "lark", messageId: ext.replace(/^lark:/, ""), entry: "watch", userId: c.userId }).yieldTo();
     if (!h) return [];
     noteYield(app, { event: ext, actor: "watch", to: h.label, reason: `${h.label}已经接手这条消息的回复` });
     return [`${String(m.meta.speaker ?? "")}的「${m.text.replace(/\n（飞书消息[\s\S]*$/, "").slice(0, 30)}」→ ${h.label}`];

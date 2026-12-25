@@ -85,17 +85,17 @@ it("规则的运行还在排队或在跑，认领到期也不转给有人找你�
   for (const now of ["queued", "running"]) {
     status(id, now);
     expire("om_long");
-    const lease = read("om_long", "mention").lease!;
+    const lease = read("om_long", "mention").lease()!;
     expect(lease).toMatchObject({ actor: "rule", status: "held" });
     // 有人找你按到期时间醒来再看：续到以后，不能停在过去。
     expect(lease.expiresAt).toBeGreaterThan(Date.now());
-    expect(read("om_long", "mention").blocked).toBe(true);
-    expect(read("om_long", "rule").blocked).toBe(false);
+    expect(read("om_long", "mention").blocked()).toBe(true);
+    expect(read("om_long", "rule").blocked()).toBe(false);
   }
   status(id, "done");
-  expect(read("om_long", "mention").lease?.actor).toBe("rule");
+  expect(read("om_long", "mention").lease()?.actor).toBe("rule");
   expire("om_long");
-  expect(read("om_long", "mention").lease?.actor).toBe("mention");
+  expect(read("om_long", "mention").lease()?.actor).toBe("mention");
 });
 
 it("并进另一次运行、换 AI 重跑的，看接着做的那一次", () => {
@@ -106,10 +106,10 @@ it("并进另一次运行、换 AI 重跑的，看接着做的那一次", () => 
     setRunOutput(app, id, { [key]: next.id });
     status(id, "cancelled");
     expire(messageId);
-    expect(read(messageId, "mention").lease?.actor).toBe("rule");
+    expect(read(messageId, "mention").lease()?.actor).toBe("rule");
     status(next.id, "done");
     expire(messageId);
-    expect(read(messageId, "mention").lease?.actor).toBe("mention");
+    expect(read(messageId, "mention").lease()?.actor).toBe("mention");
   }
 });
 
@@ -117,7 +117,7 @@ it("报警排了很久才轮到，认领早就到期放掉了：照样查，结�
   const id = ruleRun(["om_wait"]);
   forgetRun();
   expire("om_wait");
-  expect(read("om_wait", "rule").lease?.status).toBe("released");
+  expect(read("om_wait", "rule").lease()?.status).toBe("released");
   run(app.db, "update runs set ai=? where id=?", JSON.stringify({ profile: "codex", model: "gpt-6.2-sol", effort: "high" }), id);
   const role = answering();
   const { out } = await handle(id);
@@ -137,7 +137,7 @@ it("跑的时候认领到期，结论照样发", async () => {
   answering(() => expire("om_slow"));
   await handle(id);
   expect(sent()).toHaveLength(1);
-  expect(read("om_slow", "mention").lease).toMatchObject({ actor: "rule", status: "done" });
+  expect(read("om_slow", "mention").lease()).toMatchObject({ actor: "rule", status: "done" });
 });
 
 it("真有别的入口接手才让开，运行过程里写明是谁", async () => {
@@ -164,7 +164,7 @@ it("一轮处理几条报警，放掉的那条也能逐条回，同样写着运�
   status(id, "running");
   forgetRun();
   expire("om_second");
-  expect(read("om_second", "rule").lease?.status).toBe("released");
+  expect(read("om_second", "rule").lease()?.status).toBe("released");
   const ctx = toolContextForToken(app, issueToolToken({ userId, runId: id, actor: "agent", tools: null, spaces: null, spaceId: "personal", larkChats: [chatId] }))!;
   for (const reply_to of ["om_second", "om_other"]) {
     run(app.db, "insert into lark_messages(message_id,chat_id,create_ms) values(?,?,?)", reply_to, chatId, Date.now());

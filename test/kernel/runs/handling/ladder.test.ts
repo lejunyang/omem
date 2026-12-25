@@ -115,7 +115,7 @@ it("快看总数先到也回规则原动作，深查也用完时把认领交给�
   claimMessage(app, userId, messageId, { rule: { waitMs: 0, ruleIds: [r.id] }, mention: true });
   const [second] = await runActions(app, r, event(messageId, "oc_other"), "");
   expect(await invoke(getRun(app, second.runId!))).toMatchObject({ deep: { runId: null, detail: "今天的深查次数已到上限" } });
-  expect(messageClaims(app, { channel: "lark", messageId, entry: "mention", userId }).lease?.actor).toBe("mention");
+  expect(messageClaims(app, { channel: "lark", messageId, entry: "mention", userId }).lease()?.actor).toBe("mention");
   expect(fast).not.toHaveBeenCalled();
   expect(held()).toEqual([["agent:assistant", 1], ["first-look:first-look", 2]]);
 });

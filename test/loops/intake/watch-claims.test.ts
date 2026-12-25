@@ -50,7 +50,7 @@ it("原来只读关注也能再提醒一次，现在留给有人找你，关注�
   await dispatchLarkMessages(app, { route: "personal", userId: "owner", owner, chatId, name, kind: "group", ruleEvents: async () => [],
     messages: [{ message_id: "om_ask", msg_type: "text", create_time: String(Date.now()), content: "何时验收？",
       sender: { id: "ou_wang", name: "小王", sender_type: "user" }, mentions: [{ id: owner }] }] });
-  expect(claims("om_ask").lease?.actor).toBe("mention");
+  expect(claims("om_ask").lease()?.actor).toBe("mention");
   expect(listRuns(app, { kind: "mention" })).toHaveLength(1);
   expect(listRuns(app, { kind: "first-look" })).toHaveLength(0);
   expect(threadMessages(app, c.conversationId!)[0].text).toContain("何时验收");
@@ -74,11 +74,11 @@ it("原来等规则时整批都能回复，现在只给可答的那条出草稿�
   expect((await send("om_draft")).text).toContain("草稿");
   expect(sent).toEqual([owner]);
   expect((await callTool(tools, "stay_quiet", { reason: "已交草稿，其余不用回" })).isError).toBe(false);
-  expect(claims("om_draft").lease).toMatchObject({ status: "done", actor: "watch" });
-  expect(claims("om_quiet").lease?.actor).toBe("mention");
-  expect(claims("om_wait").lease?.actor).toBe("rule");
+  expect(claims("om_draft").lease()).toMatchObject({ status: "done", actor: "watch" });
+  expect(claims("om_quiet").lease()?.actor).toBe("mention");
+  expect(claims("om_wait").lease()?.actor).toBe("rule");
   messageClaims(app, { channel: "lark", messageId: "om_wait", entry: "rule", userId: "owner" }).release();
-  expect(claims("om_wait").lease?.actor).toBe("mention");
+  expect(claims("om_wait").lease()?.actor).toBe("mention");
 });
 
 it("原来规则放弃后靠整群设置让位，现在未开跑的关注接手，提醒过本人再静默也保留认领", async () => {
@@ -93,8 +93,8 @@ it("原来规则放弃后靠整群设置让位，现在未开跑的关注接手�
   const tools = handler("owner");
   expect((await callTool(tools, "notify", { title: "验收时间", body: "小王在问验收时间", urgency: "later" })).isError).toBe(false);
   expect((await callTool(tools, "stay_quiet", { reason: "已告诉本人" })).isError).toBe(false);
-  expect(claims("om_wait").lease).toMatchObject({ status: "done", actor: "watch" });
-  expect(claims("om_other").lease?.actor).toBe("rule");
+  expect(claims("om_wait").lease()).toMatchObject({ status: "done", actor: "watch" });
+  expect(claims("om_other").lease()?.actor).toBe("rule");
   expect(all(app.db, "select message_id from handled_messages where actor='watch' and verdict='notify'")).toEqual([{ message_id: "om_wait" }]);
 });
 
@@ -110,7 +110,7 @@ it("原来成员单独看群，现在本人的规则认领了消息，成员仍�
   await routeWatchedMessages(app, chatId, name, [m]);
   expect((await callTool(handler("member"), "lark_send", { reply_to: m.id, markdown: "周五验收" })).isError).toBe(false);
   expect(sent).toEqual(["ou_lin"]);
-  expect(claims(m.id).lease).toMatchObject({ actor: "rule", status: "waiting" });
+  expect(claims(m.id).lease()).toMatchObject({ actor: "rule", status: "waiting" });
 });
 
 it("原来按关注范围投递，现在认领也看点名、关键词、时间和批次窗口", () => {

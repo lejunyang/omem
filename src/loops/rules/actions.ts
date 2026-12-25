@@ -161,7 +161,7 @@ export async function runActions(app: App, rule: Rule, e: RuleEvent, reason: str
     const a = actions[i];
     if (a.type === "guest") continue;
     // 采集、转发和记录材料照常做。交给关注或持续跟进的消息在批次里按原入口读认领。
-    if ((a.type === "agent" || a.type === "wake" || a.type === "notify") && reply?.blocked) continue;
+    if ((a.type === "agent" || a.type === "wake" || a.type === "notify") && reply?.blocked()) continue;
     if (a.type === "delay") {
       const rest = actions.slice(i + 1);
       if (!rest.length) break;

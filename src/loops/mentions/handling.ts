@@ -154,7 +154,7 @@ export function mentionReplyClaims(app: App, userId: string, channel: string | u
 export function shortReminder(app: App, input: Pick<MentionRunInput, "channel" | "chatKind" | "chatName">, messages: MentionMessage[], runId: string, opts: { note?: string; what?: string; urgency?: "normal" | "urgent"; later?: boolean } = {}) {
   const { userId } = requireMentionRun(app, runId);
   const claims = mentionReplyClaims(app, userId, input.channel, messages.map(m => m.id));
-  if (claims.blocked) return null;
+  if (claims.blocked()) return null;
   claims.finish();
   const senders = [...new Set(messages.map((m) => m.sender))];
   const title = mentionTitle({ ...input, senderName: senders[0] ?? "有人" }, opts.what, false, senders);
@@ -514,7 +514,7 @@ export async function replyToAsker(app: App, runId: string | null | undefined, t
     return `已拟好${done ? "（替换了之前拟的）" : ""}，还没有发出：它会附在给本人的提醒下面，本人确认后才发。提醒正文里不要再抄这段回复；最后调用 stay_quiet 的话它不会发出。`;
   }
   const claims = mentionReplyClaims(app, userId, m.channel, m.messageIds);
-  if (claims.blocked) throw new HttpError(409, "这条消息已交给别的入口处理");
+  if (claims.blocked()) throw new HttpError(409, "这条消息已交给别的入口处理");
   claims.finish();
   const r = await reply.send(app, runId, text, "auto");
   noteDraft(app, runId, text, true);

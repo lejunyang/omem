@@ -77,7 +77,7 @@ export function queueMention(app: App, chat: MentionChat, messages: LarkMessage[
   // The owner wrote here: a draft card waiting on a message here may be one they answered themselves (mention-reply.ts).
   if (messages.some((m) => m.sender?.id === owner && m.msg_type !== "system")) void settleAnsweredDrafts(app, chat.id).catch((e) => console.warn(`[omem] 看你有没有自己回时出错：${(e as Error).message}`));
   // single 先排原来的运行，关注让出消息时还能唤醒它。
-  if (!singleReply(app) && messages.length && inboxClaims(app, userId, chat.id, messages[0].message_id).replyContext) return null;
+  if (!singleReply(app) && messages.length && inboxClaims(app, userId, chat.id, messages[0].message_id).replyContext()) return null;
   const { appId } = larkConfig(app);
   const found = picked(messages.filter((m) => looksForOwner(appId, chat.kind, m, owner)));
   return found.length ? queueMentions(app, userId, lark, chat, found, opts) : null;
@@ -229,8 +229,8 @@ const lark: MentionChannel = {
   takenElsewhere(app, userId, chatId, m) {
     // A member's: only their own 关注 on the chat, or the bot answering it. The owner's handling of it is no concern of theirs.
     const claims = inboxClaims(app, userId, chatId, m.id);
-    if (claims.lease) return claims.blocked;
-    return !!claims.replyContext || (isOwner(app, userId) && claims.delivery?.readOnly === false) || claims.addressed;
+    if (claims.lease()) return claims.blocked();
+    return !!claims.replyContext() || (isOwner(app, userId) && claims.delivery()?.readOnly === false) || claims.addressed();
   },
   ruleKey: (id) => `lark:${id}`,
   talkAround,

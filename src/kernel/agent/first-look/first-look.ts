@@ -258,7 +258,7 @@ export async function firstLookRun(ctx: RunContext) {
   if (input.situation && !situation?.lookStillNeeded(app, input.situation.instanceId)) return { quiet: true };
   const stages: Record<string, unknown> = {};
   const listen = input.listen ? await lookParts().listen() : null;
-  let messages = lookClaims(app, input, input.messages).available;
+  let messages = lookClaims(app, input, input.messages).available();
   if (input.messages.length && !messages.length) return { quiet: true, yielded: "这几条由别的入口处理" };
   let held: LookDetails["held"] = [];
   if (listen) {
@@ -553,7 +553,7 @@ export async function deliverFirst(app: App, r: Run, input: FirstLookInput, mess
   const continueDeep = to !== "chat" && canContinue(app, input);
   const buttons: Buttons = { share: to === "ephemeral" && o.outcome !== "owner" && !!share && input.chat?.kind === "group", continueDeep, stop: !input.situation && o.outcome === "escalate", dismiss: to === "ephemeral" };
   const payload = { lookRunId: r.id, stage: "first" as const, share, chatId: input.chat?.id ?? "", replyTo, bot: input.bot, source: input.source };
-  if (claims.blocked) return { to: "none", why: ["已有别的入口接手"], messageId: null, interactionId: null, chatId: payload.chatId, replyTo, at: now() };
+  if (claims.blocked()) return { to: "none", why: ["已有别的入口接手"], messageId: null, interactionId: null, chatId: payload.chatId, replyTo, at: now() };
   claims.finish();
   try {
     const sent = await sendTo(app, r, input, to, body, buttons, payload, why, channel);
@@ -605,7 +605,7 @@ export async function deliverDeep(app: App, deep: Run, answer: string | null, lo
   let sent: { to: Dest | "none"; messageId: string | null } = { to: "none", messageId: null };
   if (answer) {
     const claims = lookClaims(app, input, messages);
-    if (claims.blocked) return;
+    if (claims.blocked()) return;
     claims.finish();
     if (to === "chat") {
       const { resolveCitations } = await import("../../channels/common.ts");

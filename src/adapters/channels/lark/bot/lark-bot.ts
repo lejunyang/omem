@@ -319,7 +319,7 @@ export async function setupLarkBot(app: App, ref: BotRef, client: any) {
     if (m.fromApp) {
       if (m.chatType !== "group" || !larkConfig(app).guests.enabled) return false;
       await ruled;
-      if (messageClaims(app, { channel: "lark", messageId: m.messageId, entry: "direct", userId: null }).claimedByRule) return false;
+      if (messageClaims(app, { channel: "lark", messageId: m.messageId, entry: "direct", userId: null }).claimedByRule()) return false;
     } else if (!guestsAllowed(app, m.chatType)) return false;
     const text = spoken(m);
     if (!text || (!m.fromApp && m.chatType === "group" && await extensions("guestRoundAnswers")[0]?.(app, m.chatId, ruled))) return false;

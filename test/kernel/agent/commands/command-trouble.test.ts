@@ -54,8 +54,8 @@ function wrapper(args: string[], failText: string, name = tool) {
   p.stderr.on("data", (d) => err += d);
   return new Promise<{ code: number | null; err: string }>((resolve) => p.once("close", (code) => resolve({ code, err })));
 }
-const report = (a: Record<string, unknown>, ctx: ToolContext = toolContextForToken(app, token)!) =>
-  callTool(ctx, "report_command_trouble", { command: tool, args: [], why: "输出写着出错了", ...a });
+const report = (a: Record<string, unknown>, ctx?: ToolContext) =>
+  callTool(ctx ?? toolContextForToken(app, token)!, "report_command_trouble", { command: tool, args: [], why: "输出写着出错了", ...a });
 const troubles = () => all<{ title: string; body: string }>(app.db, "select title, body from notifications where title like '命令%' or title like '%沙箱%' order by at, rowid");
 
 it("不归凭据插件的命令失败：垫片记下这次执行，提示每轮每个程序只给一次；报告没登录记给本人", async () => {

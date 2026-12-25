@@ -1,4 +1,3 @@
-import { once } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchLarkMessages, type GroupDispatch } from "../../../../src/adapters/channels/lark/messages/dispatch.ts";
 import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
@@ -62,7 +61,7 @@ async function personal(id: string) {
   const at = new Date().toISOString();
   const event: ChannelEvent = { key: `lark:${id}`, kind: "message", via: "capture", chat, sender, at,
     message: { id, type: "text", text, mentionsOwner: true, mentionsBot: false } };
-  const judged = once(app.events, "rules-judged");
+  const judged = new Promise((heard) => { app.events.once("rules-judged", heard); });
   await dispatchLarkMessages(app, { route: "personal", userId, chatId: chat.id, name: chat.name, kind: "group", owner,
     messages: [{ message_id: id, msg_type: "text", content: text, create_time: at, sender: { ...sender, sender_type: "user" }, mentions: [{ id: owner }] }],
     ruleEvents: async () => [event] });
@@ -101,7 +100,7 @@ it("原来规则还在等时关注能答，现在批次让开，等待结束只�
   const [look] = listRuns(app, { kind: "first-look" });
   expect((await deliver(look)).to).toBe("chat");
   expect(sends).toEqual([{ kind: "reply", runId: look.id }]);
-  expect(read("om_wait", "watch").lease).toMatchObject({ actor: "rule", status: "done" });
+  expect(read("om_wait", "watch").lease()).toMatchObject({ actor: "rule", status: "done" });
 });
 
 it("原来两边的帮你回复能各发一张，机器人先排的关注在采集升级后停下，本人只收规则一张卡", async () => {
@@ -124,16 +123,16 @@ it("原来机器人、采集各按自己的记录决定，现在同一行只能�
   rule(10);
   const id = "om_both", q = read(id, "mention");
   await bot(id);
-  expect(q.lease?.actor).toBe("watch");
+  expect(q.lease()?.actor).toBe("watch");
   await personal(id);
-  const held = q.lease;
+  const held = q.lease();
   expect(held).toMatchObject({ actor: "rule", status: "waiting" });
   await bot(id);
-  expect(q.lease).toEqual(held);
+  expect(q.lease()).toEqual(held);
   await bot(id, true);
-  expect(q.lease?.actor).toBe("direct");
+  expect(q.lease()?.actor).toBe("direct");
   await personal(id);
-  expect(q.lease?.actor).toBe("direct");
+  expect(q.lease()?.actor).toBe("direct");
   expect(all(app.db, "select channel from handled_messages where message_id=? and channel like 'claim:%'", id)).toEqual([{ channel: "claim:lark:owner" }]);
   const next = "om_sent";
   await bot(next);
@@ -141,7 +140,7 @@ it("原来机器人、采集各按自己的记录决定，现在同一行只能�
   const input = first.input as unknown as FirstLookInput;
   await deliverFirst(app, first, input, input.messages.filter(m => m.id === next), answer);
   await personal(next);
-  expect(read(next, "rule").lease).toMatchObject({ actor: "watch", status: "done" });
+  expect(read(next, "rule").lease()).toMatchObject({ actor: "watch", status: "done" });
   expect(sends).toHaveLength(1);
 });
 
@@ -152,9 +151,9 @@ it("原来帮你回复静默后关注仍按旧记录让位，现在未开跑的�
   await personal(id);
   const [look] = listRuns(app, { kind: "first-look" });
   await deliver(look, "quiet");
-  expect(read(id, "watch").lease?.actor).toBe("watch");
+  expect(read(id, "watch").lease()?.actor).toBe("watch");
   read(id, "watch").release();
-  expect(read(id, "mention").lease?.actor).toBe("mention");
+  expect(read(id, "mention").lease()?.actor).toBe("mention");
   expect(sends).toHaveLength(0);
   claimMessage(app, userId, "om_old", { direct: true });
   run(app.db, "update handled_messages set at=? where message_id='om_old'", new Date(Date.now() - 8 * 86400_000).toISOString());

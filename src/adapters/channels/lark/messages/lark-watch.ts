@@ -143,7 +143,7 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
   let n = 0;
   for (const [index, m] of messages.entries()) {
     // 各人的关注共用一条投递记录，这里只认 direct，不查 @bot。现状如此，统一见后续切片。
-    const seen = messageClaims(app, { channel: "lark", messageId: m.id, entry: "watch", userId: null }).delivery;
+    const seen = messageClaims(app, { channel: "lark", messageId: m.id, entry: "watch", userId: null }).delivery();
     if (seen) {
       if (seen.actor === "direct") noteYield(app, { event: m.id, actor: "watch", to: HANDLERS.direct, reason: "有人 @ 了机器人，由当场回答的那一轮处理" });
       continue;
@@ -208,7 +208,7 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
     }
     // 前面的入口仍在等时保留关注批次，等批次开跑再看是否轮到它。
     const fast = (lead ?? takers[0]).knobs.firstLook ? (lead ?? takers[0]) : null;
-    if (fast && !before && !messageClaims(app, { channel: "lark", messageId: m.id, entry: "watch", userId: fast.userId }).blocked)
+    if (fast && !before && !messageClaims(app, { channel: "lark", messageId: m.id, entry: "watch", userId: fast.userId }).blocked())
       (await import("../../../../loops/intake/listen-first-look.ts")).queueListenLook(app, fast, { id: chatId, name: chatName }, { id: m.id, text: m.text, sender: m.sender || SYSTEM_SPEAKER, topicId: m.topicId ?? null, at: at ? new Date(at).toISOString() : now() }, { addressed: fast ? mentioned(m, whoOf(fast)) : anyAddressed });
     n++;
   }
@@ -221,7 +221,7 @@ export async function routeWatchedMessages(app: App, chatId: string, chatName: s
  */
 export function answeredDirectly(app: App, chatId: string, messageId: string) {
   // 只要有人关注这个群就记 direct，包括只读关注。现状如此，统一见后续切片。
-  if (!messageClaims(app, { channel: "lark", chatId, messageId, entry: "direct", userId: null }).watched) return false;
+  if (!messageClaims(app, { channel: "lark", chatId, messageId, entry: "direct", userId: null }).watched()) return false;
   run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values('lark',?,'direct',?)", messageId, now());
   return true;
 }

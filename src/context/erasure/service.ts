@@ -64,7 +64,7 @@ export function carryOut(app: App, e: Pick<Row, "id" | "user_id" | "scope" | "re
       on conflict(id) do update set status = 'hidden', sweep = excluded.sweep, erase_at = excluded.erase_at, erased_at = null, restored_at = null, updated_at = excluded.updated_at`,
       e.id, e.user_id, e.scope, e.reason, JSON.stringify(newSweep(new Date(Date.parse(since) - 86400_000).toISOString())), e.hidden_at, e.erase_at, e.kept, at);
     opts.before?.();
-    const done = hide(app, e.user_id, e.id, plan, new Hold(app, e.id, e.erase_at <= at, opts.quiet));
+    const done = hide(app, e.user_id, e.id, plan, Hold.open(app, e.id, e.erase_at <= at, opts.quiet));
     edited = done.pages;
     keepItems(app, e.id, [...opts.also ?? [], ...done.items]);
     run(app.db, "update erasures set receipt = ? where id = ?", JSON.stringify({ cleared: {}, found: {}, files: 0, beyond: opts.beyond, ...(opts.quiet && { received: true }) } satisfies Receipt), e.id);

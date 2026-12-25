@@ -98,7 +98,7 @@ export function dispatchLarkMessages(app: App, d: Bot | Personal | Member | Sear
       },
       groupAnswer() {
         if (userId) {
-          const lease = messageClaims(app, { channel: "lark", userId, messageId: m.messageId, entry: "direct" }).lease;
+          const lease = messageClaims(app, { channel: "lark", userId, messageId: m.messageId, entry: "direct" }).lease();
           if (lease?.status === "done" && lease.actor !== "direct") {
             const user = d.who(m);
             answered = !user || user === userId;

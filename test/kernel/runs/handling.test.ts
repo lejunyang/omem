@@ -26,11 +26,12 @@ describe("处理归属：谁接手了，后来的让开", () => {
   it("补记四个入口的结论后，认领的每个字段和原来的处理记录都相同", () => {
     const app = fresh();
     const event = "om_results";
-    // getter 在读时查库，每次都在写入前展开。
-    const snapshot = () => ({
-      claims: { ...messageClaims(app, { channel: "lark", messageId: event, userId: "owner", chatId: "oc_a", entry: "mention" }) },
-      history: handlingOf(app, event), text: handlingText(app, event),
-    });
+    const snapshot = () => {
+      const c = messageClaims(app, { channel: "lark", messageId: event, userId: "owner", chatId: "oc_a", entry: "mention" });
+      return { claims: { lease: c.lease(), blocked: c.blocked(), addressed: c.addressed(), claimedByRule: c.claimedByRule(), rule: c.rule(), situation: c.situation(), watched: c.watched(),
+        replyContext: c.replyContext(), delivery: c.delivery(), holder: c.holder(), yieldTo: c.yieldTo(), toldOwner: c.toldOwner() },
+      history: handlingOf(app, event), text: handlingText(app, event) };
+    };
     const before = snapshot();
     noteVerdict(app, { event, actor: "watch", stage: "reply", verdict: "answered" });
     noteVerdict(app, { event, actor: "rule", stage: "notify", verdict: "notify" });

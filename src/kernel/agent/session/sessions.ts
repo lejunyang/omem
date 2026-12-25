@@ -789,7 +789,7 @@ ${WAKE_NOTE}`
   if (answer === null) {
     revokeToolToken(curPrep.token);
     release(threadId);
-    throw new ModelUnavailableError(app, chain);
+    throw ModelUnavailableError.of(app, chain);
   }
   if (!live.get(threadId)) revokeToolToken(curPrep.token);
   const answeredBy = curPrep.profile.name ?? curPrep.profile.id;

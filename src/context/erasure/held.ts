@@ -27,12 +27,15 @@ export class Hold implements ErasureHold {
   private readonly id: string;
   private readonly wiped: boolean;
   private readonly quiet: boolean;
-  constructor(app: App, erasureId: string, wiped = false, quiet = false) {
+  private constructor(app: App, erasureId: string, wiped: boolean, quiet: boolean, seq: number) {
     this.quiet = quiet;
     this.app = app;
     this.id = erasureId;
     this.wiped = wiped;
-    this.seq = one<{ n: number | null }>(app.db, "select max(seq) n from erasure_held where erasure_id = ?", erasureId)?.n ?? 0;
+    this.seq = seq;
+  }
+  static open(app: App, erasureId: string, wiped = false, quiet = false): Hold {
+    return new Hold(app, erasureId, wiped, quiet, one<{ n: number | null }>(app.db, "select max(seq) n from erasure_held where erasure_id = ?", erasureId)?.n ?? 0);
   }
 
   keep(op: string, tbl: string, data: unknown) {

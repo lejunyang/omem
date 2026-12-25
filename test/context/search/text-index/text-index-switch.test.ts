@@ -44,7 +44,7 @@ it.skipIf(!!reason)("keeps the old index, dual writes, resumes after server rest
     copyTextMainTables(app.db,db);
     for(const kind of kinds) {let after="";for(;;){const b=reindexTextBatch(app,rank,kind,{job:"full",after,limit:100},db);if(b.done)break;after=b.nextCursor;}}
     const original=rank.query("chunk",{terms:["退款"],limit:1000}).map(h=>h.id);
-    const index=new PostgresTextSwitch(app,db);
+    const index=PostgresTextSwitch.open(app,db);
     // This fixture has just completed all four ts_rank rebuilds.
     run(db,"insert into text_index_state(singleton,active,building,kind,cursor) values(1,'ts_rank',null,'chunk','')");
     index.select("bm25");
@@ -62,7 +62,7 @@ it.skipIf(!!reason)("keeps the old index, dual writes, resumes after server rest
     restartPostgres(findPostgres()!,pg);
     const driver=new PostgresDriver({dir:process.env.OMEM_SQL_DRIVER_DIR!,connection:pg.connection});
     try {
-      const reopenedDb=sqlDriverDb(driver),resumed=new PostgresTextSwitch(app,reopenedDb);resumed.select("bm25");
+      const reopenedDb=sqlDriverDb(driver),resumed=PostgresTextSwitch.open(app,reopenedDb);resumed.select("bm25");
       expect(resumed.state()).toEqual(saved);await resumed.rebuild();
       expect(resumed.state()).toMatchObject({active:"bm25",building:null});
       expect(one(reopenedDb,"select to_regclass('chunks_text') is null gone")?.gone).toBe(1);
@@ -81,7 +81,7 @@ it.skipIf(!!reason||!runtime)("switches all three rankings and probes extension 
   const app=sqliteTestApp();app.config.embeddings.provider="none";seedTextFixture(app);
   try {await withPgTextsearch(runtime!,async(db,pg)=>{
     copyTextMainTables(app.db,db);
-    const index=new PostgresTextSwitch(app,db);
+    const index=PostgresTextSwitch.open(app,db);
     for(const ranking of ["pg_textsearch","bm25","ts_rank"] as const){
       index.select(ranking);await index.rebuild();expect(index.state()?.active).toBe(ranking);
       if (ranking === "pg_textsearch") expect(one<{n:number}>(db,"select reltuples n from pg_class where oid='chunks_pg_textsearch'::regclass")!.n).toBeGreaterThan(0);
@@ -146,7 +146,7 @@ it.skipIf(!!reason)("prints the selected ranking in setup --check and only reads
 it.skipIf(!!reason)("fully builds an unrecorded index even when all four ts_rank tables already exist",async()=>{
   const app=sqliteTestApp();app.config.embeddings.provider="none";seedTextFixture(app);
   try {await withTextPostgres(async(rank,db)=>{
-    copyTextMainTables(app.db,db);const index=new PostgresTextSwitch(app,db);index.select("ts_rank");
+    copyTextMainTables(app.db,db);const index=PostgresTextSwitch.open(app,db);index.select("ts_rank");
     expect(index.state()).toMatchObject({active:null,building:"ts_rank"});
     expect(index.query("chunk",{terms:["退款"],limit:5})).toEqual([]);
     await index.rebuild();expect(index.state()).toMatchObject({active:"ts_rank",building:null});
@@ -156,7 +156,7 @@ it.skipIf(!!reason)("fully builds an unrecorded index even when all four ts_rank
 it.skipIf(!!reason)("rebuilds pages while an owner writer holds the main row without reversing lock order",async()=>{
   const app=sqliteTestApp();app.config.embeddings.provider="none";seedTextFixture(app);
   try {await withTextPostgres(async(rank,db,pg)=>{
-    copyTextMainTables(app.db,db);const index=new PostgresTextSwitch(app,db);index.select("ts_rank");await index.rebuild();
+    copyTextMainTables(app.db,db);const index=PostgresTextSwitch.open(app,db);index.select("ts_rank");await index.rebuild();
     index.select("bm25");while(index.state()!.kind!=="page") index.step();
     const record=prepareTextBatch(app,rank,"page",{job:"full",after:"",limit:1}).records[0];
     const parentPid=one<{pid:number}>(db,"select pg_backend_pid() pid")!.pid;

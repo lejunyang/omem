@@ -111,7 +111,7 @@ export function prepareWatchBatch(app: App, conversationId: string, messages: Th
   const userId = replyUser(app, c);
   const mine = messages.filter(({ meta }) => {
     const claims = claimsFor(app, c, meta, userId);
-    const blocked = claims.filter(claim => claim.blocked);
+    const blocked = claims.filter(claim => claim.blocked());
     if (c.kind === "situation" || (c.knobs.reply !== "none" && !meta.lead)) {
       for (const claim of blocked) claim.skip();
     }

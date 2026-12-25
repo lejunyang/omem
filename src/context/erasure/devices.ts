@@ -144,10 +144,10 @@ function clean(app: App, from: Incoming): Cleaned[] {
     for (const id of relatedRuns(other, plan)) related.add(id);
     const whose = peopleOf(app, e.user_id, itemsOf(app, e.id).flatMap((i) => (i.kind === "source" && i.class === "target" ? [i.space_id] : [])));
     if (whose) for (const p of whose) people.add(p); else anyone = true;
-    out.push({ e, done: tx(from.db, () => hide(other, e.user_id, e.id, plan, new Hold(other, e.id, true, true), said)) });
+    out.push({ e, done: tx(from.db, () => hide(other, e.user_id, e.id, plan, Hold.open(other, e.id, true, true), said)) });
   }
   if (!out.length) return [];
-  const c = { erasureId: out[0].e.id, hold: new Hold(other, out[0].e.id, true, true), all: Passages.join(out.map((x) => x.done.passages)), sole: Passages.join(out.map((x) => x.done.sole)), people: anyone ? null : people, sources, related };
+  const c = { erasureId: out[0].e.id, hold: Hold.open(other, out[0].e.id, true, true), all: Passages.join(out.map((x) => x.done.passages)), sole: Passages.join(out.map((x) => x.done.sole)), people: anyone ? null : people, sources, related };
   for (let s: Sweep | null = newSweep(""); s;) s = sweepPage(other, c, s);
   for (const f of new Set([...late.flatMap((e) => itemsOf(app, e.id)), ...out.flatMap((x) => x.done.items)].flatMap((i) => (i.kind === "file" ? [i.ref] : []))))
     if (!fileHeld(app, f) && !fileHeld(other, f)) rmSync(join(from.filesDir, f), { force: true });
