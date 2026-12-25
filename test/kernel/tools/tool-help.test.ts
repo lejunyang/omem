@@ -56,6 +56,14 @@ describe("omem tools offered to agents", () => {
     expect(mcpTools(new Set(few)).map((t) => t.name)).toEqual(few);
   });
 
+  it("marks the tools that only read, which a client may run several of at once", () => {
+    const listed = mcpTools(new Set(toolList().map((t) => t.name))), marked = (n: string) => listed.find((t) => t.name === n)!.annotations?.readOnlyHint;
+    expect(["search", "read_source", "recall", "omem_help"].map(marked)).toEqual([true, true, true, true]);
+    expect(["omem_call", "remember", "ask_user", "say"].map(marked)).toEqual([undefined, undefined, undefined, undefined]);
+    // One left out would make every read after it in the same answer wait. list_ai_backends asks the backends how they are.
+    expect(toolList().filter((t) => /^(?:list|read)_/.test(t.name) && t.write === undefined).map((t) => t.name)).toEqual(["list_ai_backends"]);
+  });
+
   it("omem_call runs only what the run may use, omem_help explains it", async () => {
     const ctx = ctxFor(["search", "recall", "list_memory_folders"]);
     remember(ctx.app, { spaceId: "personal", kind: "fact", content: "项目 A 的发布窗口是每周二。", subject: "项目 A" });

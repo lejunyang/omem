@@ -40,6 +40,7 @@ const def = moduleDef("wiki");
 export function registerPageReadTools() {
   def({
     name: "list_pages",
+    write: false,
     description:
       "列出某空间已有的 Wiki 页面（路径、标题、摘要、引用的材料是否已变化）。页面按目录组织（路径 a/b/c 是目录 a/b 里的页面 c）：写新页面前先看有没有可更新的页面、有没有合适的目录。页面很多时先给目录概况，再用 folder 看某个目录。",
     schema: z.object({
@@ -76,6 +77,7 @@ export function registerPageReadTools() {
 
   def({
     name: "read_page",
+    write: false,
     description: "读取 Wiki 页面全文，以及反向链接、引用材料和是否过期；页面还有没查清的点（未决问题，不在正文里）时列在最后。",
     schema: z.object({ page: z.string().describe("页面路径（slug），可写成 space/slug"), space: z.string().optional() }),
     also: { slug: "page", path: "page" },

@@ -22,6 +22,7 @@ export const runOverlays = (ctx: ToolContext) => (ctx.runId ? runOverlaySpaces(c
 export function registerFindSymbolTool() {
   def({
     name: "find_symbol",
+    write: false,
     description:
       "代码导航：按名称（或 Class.method）找定义，以及谁调用它、它调用了谁。已按导入关系解析到具体定义的列在“已解析”，只能按名称匹配的（可能同名误报）单独列出。",
     schema: z.object({ name: z.string(), space: z.string().optional(), branch: z.string().optional().describe("看某个分支上的定义（space 填仓库空间）") }),

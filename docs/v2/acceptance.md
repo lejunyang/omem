@@ -2845,6 +2845,7 @@ TraeX 与其他 ACP 的清理补验：
 - 工具清单里 `ask_user` 的 `fields` 只写有哪几种字段，`omem_help("ask_user")` 逐种列出要填什么；`show` 传错时提示去哪看写法。
 - 工具说明（`omem_call`）里，次常用的写着参数名，如 `metric_read(metric, from?, to?, by?)`；浏览器、远程、GitHub 这些分组只列名字。`read_file` 这种没有的名字，报错里直接写该用 `read_source` 还是 Agent 自己的读文件工具。
 - 写法差一点也照做：`read_page` 的目录记错、只有一页叫这个名字，打开那一页并写明；`upsert_item` 在事项的会话里带了 `change_type`，`note` 照记、提示标记没记；`list_sources(space: "*", query: …)` 在能读的所有空间里找。
+- 用 Codex 或 Claude Code 问一个要同时搜几样的问题，看运行页的“过程”：同一次回答里的几个 `search`、`read_source` 起止时间重叠；夹在中间的写入仍单独执行。真 Codex 配假模型验过，真实对话待看。
 - 一件事项有别处来的进展等着核对：`read_item` 的结果里有 `toCheck`，写着几条；没有时不出现。
 - 自动回归：`test/kernel/tools/tool-help.test.ts`、`tool-args.test.ts`、`test/context/wiki/near-pages.test.ts`、`test/kernel/agent/instructions.test.ts`、`test/kernel/agent/prompt-budget.test.ts`。
 

@@ -20,6 +20,7 @@ function toolRunAudience(ctx: ToolContext) {
 export function registerRunHistoryTools() {
   def({
     name: "list_runs",
+    write: false,
     description: "查看对话、前台回应及后台运行（交办的编码、整理、评审等）的状态。",
     schema: z.object({ kind: z.string().optional(), status: z.string().optional(), limit: z.number().int().optional() }),
     handler: (ctx, a) =>
@@ -31,6 +32,7 @@ export function registerRunHistoryTools() {
 
   def({
     name: "read_run",
+    write: false,
     description: "读取一次运行的进展或结果：总结、检查输出、评审结论、diff 和子运行。本人读问答运行时附带编号的调用目录（录像优先）；calls_from 续列目录，call 读某次调用的全文。任务板报告按提示传 offset 续读。",
     schema: z.object({
       run: z.string().min(1).optional().describe("运行 id（r 开头，也可传 run:<id>）"),
