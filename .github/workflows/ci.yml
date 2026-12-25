@@ -40,7 +40,10 @@ jobs:
           node-version: 24.18.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter @omem-ai/app --filter omem-chrome
+      # tsc needs about 4 GB for src and test together, which is also Node's default limit on these runners.
       - run: pnpm run typecheck
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
 
   test:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
