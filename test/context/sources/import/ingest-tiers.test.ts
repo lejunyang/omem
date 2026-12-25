@@ -11,7 +11,7 @@ import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import * as decision from "../../../../src/kernel/asks/decision.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 import { answers } from "./precheck-model.ts";
-import { openBatch } from "./opened.ts";
+import { openBatch } from "./results/opened.ts";
 
 const space = "personal";
 const epoch = Date.parse("2026-12-01T11:00:00Z");

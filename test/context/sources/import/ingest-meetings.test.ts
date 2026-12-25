@@ -9,7 +9,7 @@ import { scheduleIngest } from "../../../../src/kernel/agent/jobs.ts";
 import { __testHandlers, addRunEvent, createRun, getRun, ResumeRunAt } from "../../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
 import { testApp } from "../../../helpers.ts";
-import { openBatch } from "./opened.ts";
+import { openBatch } from "./results/opened.ts";
 
 let app: ReturnType<typeof testApp>, record: string;
 let agent: { mock: { calls: [unknown, { task: string }][] } };

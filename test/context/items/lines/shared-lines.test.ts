@@ -26,7 +26,7 @@ import { buildToday } from "../../../../src/context/items/today.ts";
 import { boot } from "../../../../src/main.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
 import { testApp, readyHome } from "../../../helpers.ts";
-import { openBatch } from "../../sources/import/opened.ts";
+import { openBatch } from "../../sources/import/results/opened.ts";
 
 /**
  * 团队协作第 3b 期 (docs/v2/context/team-work.md 第 5 节): a line several people follow in a shared space, its

@@ -19,7 +19,7 @@ import { decisionReport } from "../../../../src/kernel/asks/decision-log.ts";
 import { modelTask } from "../../../../src/kernel/modules/host.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 import { answers as answer, precheckIds } from "./precheck-model.ts";
-import { openBatch } from "./opened.ts";
+import { openBatch } from "./results/opened.ts";
 
 const minute = 60_000;
 const epoch = Date.parse("2026-12-01T00:00:00Z");

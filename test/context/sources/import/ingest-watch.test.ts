@@ -19,7 +19,7 @@ import { listNotifications, notify } from "../../../../src/kernel/asks/notify.ts
 import { toldOwner } from "../../../../src/loops/chat/owner-now.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 import { answers } from "./precheck-model.ts";
-import { openBatch } from "./opened.ts";
+import { openBatch } from "./results/opened.ts";
 
 let app: ReturnType<typeof testApp>;
 const turns: { role: ToolContext["role"]; task: string; system: string }[] = [];

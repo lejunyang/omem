@@ -11,7 +11,7 @@ import { planCopyRead, readerOf } from "../../../../src/context/sources/intake/c
 import { getSpace, updateSpace } from "../../../../src/core/spaces.ts";
 import { ingestedTo, sourceLineCount, upsertSource } from "../../../../src/context/sources/store.ts";
 import { testApp } from "../../../helpers.ts";
-import { openBatch } from "../import/opened.ts";
+import { openBatch } from "../import/results/opened.ts";
 
 const apps: App[] = [];
 afterEach(() => { vi.restoreAllMocks(); apps.splice(0).forEach((app) => app.db.close()); });

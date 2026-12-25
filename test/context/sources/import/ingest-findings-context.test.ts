@@ -12,7 +12,7 @@ import { readyHome } from "../../../helpers.ts";
 import { ingestChatContext } from "../../../../src/context/sources/intake/ingest-context.ts";
 import { profileFacts, retractProfileFactAs } from "../../../../src/context/sources/profiles.ts";
 import { ingestReadRanges, upsertSource } from "../../../../src/context/sources/store.ts";
-import { openBatch } from "./opened.ts";
+import { openBatch } from "./results/opened.ts";
 
 /** What 整理 is told about a chat before it reads the new lines (docs/v2/context/source-findings.md), on the real ACP path. */
 describe("ingest task: the chat's profile, people, items and last findings", async () => {

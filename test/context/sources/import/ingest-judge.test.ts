@@ -20,7 +20,7 @@ import { batchChats } from "../../../../src/kernel/asks/plans/layers.ts";
 import { noteVerdict } from "../../../../src/kernel/runs/handling.ts";
 import { testApp } from "../../../helpers.ts";
 import { answers } from "./precheck-model.ts";
-import { openBatch } from "./opened.ts";
+import { openBatch } from "./results/opened.ts";
 
 const minute = 60_000, hour = 60 * minute;
 const epoch = Date.parse("2026-12-01T00:00:00Z");
