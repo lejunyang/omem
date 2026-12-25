@@ -71,6 +71,19 @@ describe("what a turn opens with", () => {
     app.db.close();
   });
 
+  it("still names a material when there are many pages, and a long document full of near passages", async () => {
+    const { app, add } = setup();
+    // Its passages alone, or the pages alone, would fill a list made of both.
+    add("team", "docs/long", "长文档", Array.from({ length: 70 }, (_, i) => `## 第 ${i} 节\n\n网关证书过期的第 ${i} 种情况。`).join("\n\n"));
+    const pages = (space: string, n: number) => { for (let i = 0; i < n; i++) writePage(app, space, `p${i}`, { meta: { title: `${space} 页面 ${i}` }, body: `网关证书过期，第 ${i} 次。` }, { commit: false }); };
+    pages("team", 30);
+    pages("closed", 30);
+    const guide = add("team", "docs/guide", "接入手册", "网关：接入步骤。");
+    await ready(app);
+    for (const userId of ["owner", "mei"]) expect((await ask(app, { userId })).map((l) => l.ref)).toContain(`src:${guide}`);
+    app.db.close();
+  });
+
   it("leaves out what the person may not read, what is before the agent already, and what the conversation used", async () => {
     const { app, add } = setup();
     const open = add("team", "docs/cert", "证书手册", "网关证书过期时先换证书。"), closed = add("closed", "docs/keys", "密钥清单", "网关证书过期时用这把密钥。");
