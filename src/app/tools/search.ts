@@ -77,8 +77,8 @@ async function viewSearch(ctx: ToolContext, query: string, opts: Omit<SearchOpti
   const visible = hitFilter(ctx.app, ctx.userId, entryOf);
   if (!view) return visibleHits(ctx.app, ctx.userId, await search(ctx.app, query, { ...opts, userId: ctx.userId, visible, conversationId: conversationOfRun(ctx.app, ctx.runId), ...(entryOf ? { entries: true } : {}) }), entryOf);
   const limit = opts.limit ?? 20;
-  // What later turns used is not known at the time replayed (search/uses/uses.ts).
-  const wide: SearchOptions = { ...opts, userId: ctx.userId, visible, routes: { uses: false }, includeIgnored: true, includeHistory: !!view.asOf || opts.includeHistory, limit: Math.min(120, limit * 3 + 10) };
+  // What later turns used (search/uses/uses.ts), and what was noted of a material since, is not known at the time replayed.
+  const wide: SearchOptions = { ...opts, userId: ctx.userId, visible, routes: { uses: false, findings: false }, includeIgnored: true, includeHistory: !!view.asOf || opts.includeHistory, limit: Math.min(120, limit * 3 + 10) };
   const hits = await cached(view, ["search", query, wide, view.asOf ?? null], () => search(ctx.app, query, wide));
   return visibleHits(ctx.app, ctx.userId, filterHits(ctx.app, view, hits)).slice(0, limit);
 }
@@ -129,8 +129,9 @@ export function registerSourceSearchTools() {
                 // A piece that also holds earlier talk: shown by the lines they may see only.
                 const shown = sourceText(ctx.app, h.sourceId!).split("\n").map((l, i) => ({ l, n: i + 1 })).filter((x) => x.n >= h.lineStart! && x.n <= (h.lineEnd ?? h.lineStart!) && visible.has(x.n));
                 const snippet = shown.map((x) => x.l).join("\n");
-                // With earlier lines left out, the hit stays only if what they may see matches too: that the hidden part matched is not theirs to learn.
-                const whole = shown.length === (h.lineEnd ?? h.lineStart) - h.lineStart + 1;
+                // With earlier lines left out, or found only by a sentence that may be about some (vectors/finding-vectors.ts), the hit stays
+                // only if what they may see matches too: that the hidden part matched is not theirs to learn.
+                const whole = shown.length === (h.lineEnd ?? h.lineStart) - h.lineStart + 1 && h.via.some((v) => v !== "整理结果");
                 const seen = new Set(terms(snippet));
                 return shown.length && (whole || terms(a.query).some((t) => seen.has(t))) ? [{ ...h, lineStart: shown[0]!.n, lineEnd: shown.at(-1)!.n, snippet }] : [];
               }

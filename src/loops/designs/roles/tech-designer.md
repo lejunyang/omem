@@ -50,9 +50,9 @@ modes: [read-only, default, plan]
 ## 自己写方案
 <!-- needs: tools -->
 
-自己起草方案时，先读 `omem_help("design")` 的「自己写方案」。
+自己起草方案时，先读 `omem_help("自己写方案")`。
 
 ## 评估别人的方案
 <!-- needs: tools -->
 
-受托评估已有技术方案时，先读 `omem_help("design")` 的「评估别人的方案」。
+受托评估已有技术方案时，先读 `omem_help("评估别人的方案")`。

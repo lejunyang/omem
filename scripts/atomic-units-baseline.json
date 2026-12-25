@@ -90,9 +90,9 @@
   "early": 0
  },
  "context/search": {
-  "read-write": 14,
+  "read-write": 15,
   "write-write": 4,
-  "callbacks": 7,
+  "callbacks": 8,
   "early": 3
  },
  "context/shared": {
@@ -132,7 +132,7 @@
   "early": 0
  },
  "kernel/agent": {
-  "read-write": 373,
+  "read-write": 371,
   "write-write": 14,
   "callbacks": 153,
   "early": 1

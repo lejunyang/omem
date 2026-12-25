@@ -1037,10 +1037,10 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 - 用假资源服务和假命令验证代跑。发起人缺少有效登录，命令匹配只读声明，持有人已开放凭据且出借方式为 `auto`。核对预检收到运行令牌标明的发起人、命令名和完整 argv。服务确认该人可读本次返回的数据，插件返回 `allowed: true` 和 `verifiedRead: true` 后，检查执行所用的登录、空目录回收、运行事件和审计。Linux 上在成员沙箱内读取已声明的状态目录，同一 HOME 下的私有文件应不可见。见 `test/kernel/agent/credentials/credential-execution.test.ts`。
 - 有登录的发起人在本地收到 `denied` 之后的借用见上面“只读命令没权限、没登录时借用”。
 - 分别测试预检返回未知、仅有历史成功、预检只返回 `allowed: true`、预检异常、撤回出借、非只读、无法定位资源和 off，均应保留本地执行。
-- 打开 `credentials.ownerFallback`：成员没登录时，只读命令不经预检直接用本人的登录执行，结果交回，运行事件写“兜底”，成员的持有记下当天已提醒，同一天再跑不再提醒；本人的出借设置改成只给自己后只提醒、不执行。成员借用本人 HOME 的运行只返回说明（`report: false`），带全局选项的 `--site cn show …` 同样命中只读声明，非只读命令不处理。Linux 沙箱里，成员自己的登录跑出 `denied` 时记下他无权，再用本人的登录跑成功。成员运行的常驻说明在开关前后分别写“按出借设置”和“改用本人的登录接着查”。见 `test/kernel/agent/credentials/credential-execution.test.ts`。离线示例 `acmeauth` 的预检只用于 `who_can` 查询。
+- 打开 `credentials.ownerFallback`：成员没登录时，只读命令不经预检直接用本人的登录执行，结果交回，运行事件写“兜底”，不提醒成员；本人的出借设置改成只给自己后不执行，提醒他授权，一天一次。成员借用本人 HOME 的运行只返回说明（`report: false`），带全局选项的 `--site cn show …` 同样命中只读声明，非只读命令不处理。Linux 沙箱里，成员自己的登录跑出 `denied` 时记下他无权，再用本人的登录跑成功。成员运行的常驻说明在开关前后分别写“按出借设置”和“改用本人的登录接着查”。见 `test/kernel/agent/credentials/credential-execution.test.ts`。离线示例 `acmeauth` 的预检只用于 `who_can` 查询。
 
 - 用假命令依次输出成功、带申请链接的拒绝、登录缺失和登录过期。核对进程退出码、两个输出流及权限记录；登录有效时让同一接口连续两次拒绝，再让登录检查抛错：命令仍失败，原始错误可见，登录状态不变，无授权通知或待续跑。检查确认失效后，同一账号只提醒一次。看 `test/kernel/agent/credentials/credential-outcome.test.ts`。
-- 插件登记两个凭据：A 提供命令，B 不提供命令；A 的 `unauthenticated` 里一条规则写 `credential: "B"`。命令输出命中这条：B 标成过期、发起的是 B 的登录，A 的持有不变；`denied` 下写 `credential` 时注册被拒；`credential` 写一个没登记的 id 时按 A 处理。成员兜底时收到的是“授权 B”的链接，说明里不再说没有这个资源的权限。看 `test/kernel/agent/credentials/credential-outcome.test.ts`。
+- 插件登记两个凭据：A 提供命令，B 不提供命令；A 的 `unauthenticated` 里一条规则写 `credential: "B"`。命令输出命中这条：B 标成过期、发起的是 B 的登录，A 的持有不变；`denied` 下写 `credential` 时注册被拒；`credential` 写一个没登记的 id 时按 A 处理。成员兜底、本人的登录也查不到时，收到的是“授权 B”的链接，说明里不再说没有这个资源的权限。看 `test/kernel/agent/credentials/credential-outcome.test.ts`。
 - 同一个凭据命令只给写入子命令配操作规则。断开宿主连接后读取仍在本地运行，受保护的写入退出 126。移除插件并删除最后一条规则后，再生成检查垫片目录已清理。
 
 - 向成员 A 开放一种凭据，成员 B 保持私有。两人对同一资源各有记录时，A 查不到 B 的记录和申请链接，本人能查到两人。三十天前的结果按未知处理。
@@ -2838,7 +2838,12 @@ TraeX 与其他 ACP 的清理补验：
 - 运行中让 Agent 在 shell 里执行 `omem tool help memory`：输出记忆分组的做法和本次能用的记忆工具；执行 `omem tool list_memory_folders`：返回本人的记忆目录。让一个只读角色执行 `omem tool forget memory_id=m_x reason=x`：报“工具 forget 不可用”，退出码 1。
 - 本人在终端里 `omem tool search query=退款`：不需要服务在运行；`omem tool delegate_code task=x`：报不可用。
 - 外部 Claude Code / Codex 配 `omem mcp`：工具列表里有 `search`、`recall` 等和 `omem_help`、`omem_call`，没有 `delegate_code`、`submit_review` 等角色专用工具。
-- 自动回归：`test/kernel/tools/tool-help.test.ts`。
+- 新开一个主助手对话，看运行页上的常驻说明：约 1.45 万字，有“不常做的事，先看做法”一节，没有流程、技术方案、材料定级这些整节，“怎么写记忆”只有一段。精读等工具不超过 30 个的运行仍带“怎么写记忆”全文。
+- 说“以后这类需求先出方案再开发，按这个流程走”：先 `omem_help("流程：让一件事自己往前走")`，再起草流程。说“记一下：退款导出单次最多一万行”：先读“怎么写记忆”，写出的记忆是一句能直接用的结论。
+- `omem tool help 按任务选择AI` 只输出这一节；`omem tool help delegate` 末尾列出同一页其余的节名；`omem tool help flow_start` 在参数后面附上流程的做法；节名写错时列出相近的。
+- 工具清单里 `ask_user` 的 `fields` 只写有哪几种字段，`omem_help("ask_user")` 逐种列出要填什么；`show` 传错时提示去哪看写法。
+- 一件事项有别处来的进展等着核对：`read_item` 的结果里有 `toCheck`，写着几条；没有时不出现。
+- 自动回归：`test/kernel/tools/tool-help.test.ts`、`test/kernel/agent/instructions.test.ts`、`test/kernel/agent/prompt-budget.test.ts`。
 
 ## 交办进行中调整与评审页修正（2026-10-27）
 
@@ -6778,9 +6783,9 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | qa-3 | 等卡片超过等待时间再批准 | 叫醒的那一轮直接执行，不再弹同一条的第二张卡 | 测试覆盖，飞书卡片待验 |
 | qa-4 | 命令只打印了更新 PATH 的只读警告、缺一个 npm 包、同一子命令对几个服务都没权限 | 警告不通知；缺包的通知写命令自己给的装法；没权限只通知一条 | 测试覆盖 |
 
-## 回答前带上什么、检索多的两路（2026-12-25，docs/v2/context/recall.md）
+## 回答前带上什么、检索多的三路（2026-12-26，docs/v2/context/recall.md）
 
-自动化：`npx vitest run test/context/search/opening.test.ts test/context/search/search-uses.test.ts test/context/search/vectors-pages.test.ts test/kernel/agent/turn-about.test.ts test/kernel/channels/said-before.test.ts test/loops/rules/channel-context/rule-problem.test.ts test/kernel/db/search-uses-migration.test.ts`。
+自动化：`npx vitest run test/context/search/opening.test.ts test/context/search/search-uses.test.ts test/context/search/vectors-pages.test.ts test/context/search/findings test/kernel/agent/turn-about.test.ts test/kernel/channels/said-before.test.ts test/loops/rules/channel-context/rule-problem.test.ts test/kernel/db/search-uses-migration.test.ts`。
 
 | 编号 | 做法 | 预期 | 状态 |
 | --- | --- | --- | --- |
@@ -6798,6 +6803,11 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | cr-12 | 同一条规则触发两次，第一次助理打开过一份手册 | 第二次的开头列出那份手册，换个说法报障也有；别的规则没有 | 测试覆盖，真实规则待验 |
 | cr-13 | 规则在话题中间被触发，或者触发它的那条只喊了一声 | 任务里有“它所在的讨论”，带箭头的是触发的那条 | 测试覆盖，真实规则待验 |
 | cr-14 | 从旧库升级 | 规则和流程以前的运行读过的材料进了 `search_uses`，带着来处；真实库 326 条，1.5 秒 | 测试覆盖迁移，耗时在备份库上量过 |
+| cr-15 | 群里用大白话聊完一件事，精读过之后，用正式的说法去搜 | 命中聊到它的那几行，命中方式写着“整理结果”；摘要先是精读时写的那句话和日期，再是原文 | 测试覆盖，真实库待验 |
+| cr-16 | 让后来才进群的人搜同一件事 | 他进群以前的那几行和那句话都不出现，也看不出有东西被藏起来 | 测试覆盖 |
+| cr-17 | 把那条整理结果标成有误，或者精读时更正它 | 不再凭旧的那句命中；更正后的说法能搜到 | 测试覆盖 |
+| cr-18 | 值班工单群里一个话题从报障到解决，看那个群的整理结果 | 有一条写全了谁遇到什么、什么原因、怎么处理的，引用里有提问和给出结论的那几行，不只写“已解决” | 角色说明已改，真实群待看；改之前三样写全的只有 10%（12-10 到 12-23，2,015 个话题） |
+| cr-19 | 重排开着、两个进程都装好模型时搜一次；再同时搜两次 | 单独一次分给两个进程，运行页里 `rerank` 的耗时约为以前的一半；两次挨着来时后一次排队，两次都有结果 | 测试覆盖（`test/context/search/read-pool.test.ts`），真机待量 |
 
 ## 成员自己的规则（2026-12-25，docs/v2/loops/own-rules.md）
 
@@ -6855,7 +6865,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | og-4 | 关掉开关，或出借改成“先问持有人” | 照旧要他登录自己的 Git | 测试覆盖 |
 | lg-1 | 能自动续签的登录，发起重新登录后不去点 | 到时间后原来的登录还能用，之后照常续签 | 测试覆盖 |
 | lg-2 | 登录卡的链接过期后，在卡片上点“获取登录链接” | 几秒后同一张卡片换成新链接；别人点没有用 | 测试覆盖，真实飞书待验 |
-| lg-3 | 成员没登录，主人的登录已经替他查到，同一周多次 | 只收到一张卡，没有提前去要官方链接 | 测试覆盖 |
+| lg-3 | 成员没登录或登录过期，主人的登录已经替他查到 | 他一张卡都收不到；主人把出借改成“仅自己”或主人的登录失效后，下一次查询才请他登录 | 测试覆盖 |
+| lg-4 | 成员的 AI 借用了主人的登录，同一周多次 | 只收到一张带“获取登录链接”按钮的卡，没有提前去要官方链接 | 测试覆盖 |
 | pp-1 | 命令由 OneSDK 安装，PATH 上只有它的转发程序 | 成员能运行；旧版 OneSDK 没有 `which` 时报出是它没答 | 测试覆盖，真实环境待验 |
 
 ## 几项评审合成一个会话、两台机器一起评审（2026-12-25，docs/v2/loops/coding/review.md 末尾一节）

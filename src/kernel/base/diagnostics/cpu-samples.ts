@@ -21,9 +21,15 @@ export function summarize(profile: Profiler.Profile, root: string): Sampled {
   const nodes = new Map(profile.nodes.map((n) => [n.id, n]));
   const parent = new Map<number, number>();
   for (const n of profile.nodes) for (const c of n.children ?? []) parent.set(c, n.id);
+  // Thousands of frames, a few hundred files: this runs on the thread that was sampled.
+  const files = new Map<string, string | null>();
   const fileOf = (url: string) => {
-    const path = decodeURIComponent(url).replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1");
-    return path.startsWith(base) && !path.includes("/node_modules/") ? path.slice(base.length) : null;
+    let file = files.get(url);
+    if (file === undefined) {
+      const path = decodeURIComponent(url).replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1");
+      files.set(url, (file = path.startsWith(base) && !path.includes("/node_modules/") ? path.slice(base.length) : null));
+    }
+    return file;
   };
   type Kind = "idle" | "gc" | "sql" | "other";
   const read = (id: number): { kind: Kind; own: Where | null; first: Where | null } => {

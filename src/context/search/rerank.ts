@@ -13,9 +13,9 @@ import { rerankers } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
  * transformers.js) reads the question together with each passage and gives a relevance in 0–1.
  * On T2Retrieval it lifts nDCG@10 of the fused list by 3–5 points (docs/v2/evaluation.md).
  *
- * Each process scores one question at a time. A call that cannot finish within
- * `rerank.timeoutMs` (waiting included) stops at the next batch and returns null, and the
- * caller keeps its own order. With `partial` it goes through the passages as given and returns the
+ * Each process scores one question at a time; a question that finds several of them idle is shared out
+ * between them. A call that cannot finish within `rerank.timeoutMs` (waiting included) stops at the next
+ * batch and returns null, and the caller keeps its own order. With `partial` it goes through the passages as given and returns the
  * scores of those it finished, a shorter list: for a caller that puts the likeliest first.
  */
 type Scorer = { key: string; score(query: string, passages: string[], deadline: number, partial?: boolean): Promise<number[] | null> };
@@ -209,6 +209,23 @@ export async function fitRerankProcesses(app: App): Promise<void> {
   } finally { fitting.delete(app); }
 }
 
+/**
+ * One question's passages over `parts` idle processes, all of them or null. Every n-th by length: none of them
+ * gets all the long ones, and similar lengths still end up in the same batch.
+ */
+async function scoreAcross(passages: string[], parts: number, score: (some: string[]) => Promise<number[] | null>): Promise<number[] | null> {
+  if (parts < 2) return score(passages);
+  const byLength = passages.map((p, i) => ({ i, n: p.length })).sort((a, b) => a.n - b.n).map((x) => x.i);
+  const shares = Array.from({ length: parts }, (_, k) => byLength.filter((_, at) => at % parts === k));
+  const scored = await Promise.all(shares.map((share) => score(share.map((i) => passages[i]))));
+  const out: number[] = [];
+  for (const [k, share] of shares.entries()) {
+    if (!scored[k]) return null;
+    for (const [at, i] of share.entries()) out[i] = scored[k][at];
+  }
+  return out;
+}
+
 async function builtinScores(app: App, query: string, passages: string[], timeoutMs?: number, cfg = app.config.rerank, partial = false) {
   if (testScorer) return rerankLocally(app, query, passages, timeoutMs, cfg, partial);
   const model = cfg.model;
@@ -223,7 +240,11 @@ async function builtinScores(app: App, query: string, passages: string[], timeou
   if (!everReady.has(model)) stats.state = "loading";
   const start = performance.now();
   try {
-    const scores = await searchStage("rerank", () => readProcess(app, "rerank").request<number[] | null>({ op: "rerank", query, passages, config: { rerank: cfg }, timeoutMs: budget, partial }, budget));
+    const pool = readProcess(app, "rerank");
+    // A partial answer counts from the first passage on, so it stays with one process.
+    const parts = partial ? 1 : Math.min(pool.ready(cfg), Math.floor(passages.length / BATCH));
+    const scores = await searchStage("rerank", () => scoreAcross(passages, parts, (some) =>
+      pool.request<number[] | null>({ op: "rerank", query, passages: some, config: { rerank: cfg }, timeoutMs: budget, partial }, budget)));
     stats.lastMs = Math.round(performance.now() - start);
     if (scores) {
       everReady.add(model);

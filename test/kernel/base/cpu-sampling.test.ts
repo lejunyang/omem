@@ -29,7 +29,7 @@ it("gives the time to omem's own functions: queries apart, garbage under who mad
   expect(r.held).toEqual([{ atMs: 100, ms: 350, top: [{ fn: "dueSteps", file: "dist/src/loops/flows/steps.js:20", ms: 350 }] }]);
 });
 
-it("samples this thread from another one; one at a time", async () => {
+it("samples this thread while it works; one at a time", async () => {
   const taking = sampleMainThread(1, process.cwd());
   expect(() => sampleMainThread(1, process.cwd())).toThrow("已经在采样");
   let stop = false;
