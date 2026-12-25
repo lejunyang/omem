@@ -1,5 +1,5 @@
 import { parentPort, workerData } from "node:worker_threads";
-import { openSqliteFile, walFileBytes, walFrameBytes } from "../../core/db.ts";
+import { openSqliteFile, walFileBytes, walFrameBytes } from "./sync.ts";
 import { sqliteCheckpoint } from "./sqlite-file.ts";
 
 /**

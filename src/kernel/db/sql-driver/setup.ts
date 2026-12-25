@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { all, one, exec, sqlDriverDb } from "../../../core/db.ts";
+import { all, one, exec, sqlDriverDb } from "../sync.ts";
 import { postgresTextCapabilities, resolvePostgresTextRanking } from "../../../context/search/postgres/postgres-text-ranking.ts";
 import { recordPostgresTextStatus } from "../../../context/search/postgres/postgres-text-status.ts";
 import type { PostgresTextState } from "../../../context/search/postgres/postgres-text-state.ts";
