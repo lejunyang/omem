@@ -147,7 +147,7 @@ const specOptions = computed(() => (saved.value?.specs ?? []).filter((s) => !che
         <template v-else>
           <div class="group">评审方式</div>
           <button class="li" :class="{ on: overview }" @click="go({})">
-            <span class="grow"><strong>评审负责人按改动定</strong><span class="muted small sub">默认只做功能评审，有具体理由才加别的</span></span>
+            <span class="grow"><strong>评审负责人按改动定</strong><span class="muted small sub">小改动只看功能，别的按改动选</span></span>
           </button>
 
           <div class="group">评审项</div>

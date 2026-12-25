@@ -10,6 +10,7 @@ import { __testHandlers, addRunEvent, getRun, runEvents, setRunOutput } from "..
 import { addPeer, invite } from "../../../../src/kernel/peers/peers.ts";
 import { createBranchReview } from "../../../../src/loops/coding/code.ts";
 import { reviewsOf } from "../../../../src/loops/coding/review/review.ts";
+import { setReviewRetryDelayForTests } from "../../../../src/loops/coding/review/review-chain.ts";
 import { boot } from "../../../../src/main.ts";
 import { readyHome } from "../../../helpers.ts";
 
@@ -48,13 +49,16 @@ it("reviews with two sessions at once, one here and one on another device that r
   git("checkout", "-q", "main");
   createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
 
-  const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "只退未发货的行", fetch: false, othersWork: true }, undefined, "owner");
-  run(app.db, "update runs set status = 'running' where id = ?", r.id);
-  await __testHandlers.get("code")!({ app, run: getRun(app, r.id), signal: new AbortController().signal,
-    event: (type, data) => addRunEvent(app, r.id, type, data), output: (data) => setRunOutput(app, r.id, data) });
-
-  const by = Object.fromEntries(reviewsOf(app, [r.id]).map((x) => [x.check_name, x.profile_id]));
-  expect(by).toEqual({ reviewer: "fake", "review-business": "device-fake" });
+  const review = async () => {
+    const r = createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "只退未发货的行", fetch: false, othersWork: true }, undefined, "owner");
+    run(app.db, "update runs set status = 'running' where id = ?", r.id);
+    await __testHandlers.get("code")!({ app, run: getRun(app, r.id), signal: new AbortController().signal,
+      event: (type, data) => addRunEvent(app, r.id, type, data), output: (data) => setRunOutput(app, r.id, data) });
+    return r;
+  };
+  const by = (id: string) => Object.fromEntries(reviewsOf(app, [id]).map((x) => [x.check_name, x.profile_id]));
+  const r = await review();
+  expect(by(r.id)).toEqual({ reviewer: "fake", "review-business": "device-fake" });
   const said = (check: string) => runEvents(app, r.id).filter((e) => e.type.startsWith("text") && (e.data as { check?: string }).check === check).map((e) => String((e.data as { text?: string }).text)).join("");
   const away = JSON.parse(said("review-business").split("\n").find((l) => l.startsWith("{"))!) as { tools: string[]; away: { file: string; diff: string; write: string } };
   // The branch as it is checked out here, the change, and nothing it could write.
@@ -62,4 +66,10 @@ it("reviews with two sessions at once, one here and one on another device that r
   expect(away.away.diff).toContain("-export const refund = 0;");
   expect(away.away.write).toContain("只能读");
   expect(said("reviewer")).not.toContain("code_workspace");
-}, 120_000);
+
+  // The device is off: its session's check is done by an AI here.
+  setReviewRetryDelayForTests(10);
+  await servers.shift()!.close();
+  const alone = await review();
+  expect(by(alone.id)).toEqual({ reviewer: "fake", "review-business": "fake" });
+}, 240_000);
