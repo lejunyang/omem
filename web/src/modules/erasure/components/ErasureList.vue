@@ -36,7 +36,7 @@ onBeforeUnmount(() => clearInterval(tick));
     <section class="card">
       <Skeleton v-if="!items && !failed" class="pad" :rows="4" />
       <div v-else-if="!items" class="pad row wrap small"><span class="warn-text">没读到：{{ failed }}</span><button type="button" class="btn sm" @click="load()">再试一次</button></div>
-      <p v-else-if="!items.length" class="pad small muted none">你还没有删过东西。在“已经收的”里、材料页上、聊天里和搜索结果里都能选了删，删之前先看会影响什么。</p>
+      <p v-else-if="!items.length" class="pad small muted none">你还没有删过东西。在“已采集的内容”里、材料页上、聊天里和搜索结果里都能选了删，删之前先看会影响什么。</p>
       <button v-for="e in items ?? []" :key="e.id" type="button" class="one" aria-haspopup="dialog" @click="emit('open', e.id)">
         <span class="what">
           <span class="clamp2" :title="erasureTitle(e)">{{ erasureTitle(e) }}</span>

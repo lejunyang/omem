@@ -69,7 +69,7 @@ async function toggle(r: Rule, enabled: boolean) {
   }
 }
 async function remove(r: Rule) {
-  const message = r.scope === "private" ? "已经是仅私下的内容不会自动放开，要放开就去“已经收的”里逐个改。" : r.collect ? "以前按它没收的不会补回来，之后的新内容按后面的规则和默认走。" : "";
+  const message = r.scope === "private" ? "已经是仅私下的内容不会自动放开，要放开就去“已采集的内容”里逐个改。" : r.collect ? "以前按它没采集的不会补回来，之后的新内容按后面的规则和默认走。" : "";
   if (!(await confirmDialog(`删掉规则“${r.name}”？`, { message, okText: "删掉", danger: true }))) return;
   try {
     await del(`/api/lark/my-capture/rules/${r.id}`);
@@ -83,10 +83,10 @@ async function remove(r: Rule) {
 <template>
   <section class="card set-card">
     <header class="set-card-head">
-      <div class="set-card-title"><h3 class="set-title">规则</h3><button type="button" class="btn sm" @click="editing = newDraft()"><Icon name="plus" :size="13" />加一条</button></div>
-      <HelpText>从上往下看，“怎么收”和“给谁看”各取第一条填了它的。单独设过的会话和文档不受规则影响。</HelpText>
+      <div class="set-card-title"><h3 class="set-title">我的规则</h3><button type="button" class="btn sm" @click="editing = newDraft()"><Icon name="plus" :size="13" />加一条</button></div>
+      <HelpText>只管你自己采集的这一份。从上往下看，“怎么处理”和“谁能看到”各取第一条填了它的。单独设过的会话和文档不受规则影响。</HelpText>
     </header>
-    <p v-if="!rules.length" class="set-pad none small">还没有规则。比如“免打扰的都不收，但名字带‘值班’的照收”“和小王的单聊仅私下”，也可以直接跟助手说。</p>
+    <p v-if="!rules.length" class="set-pad none small">还没有规则。比如“免打扰的都不采集，但名字带‘值班’的照常采集”“和小王的单聊仅私下”，也可以直接跟助手说。</p>
     <ol v-else ref="list" class="rules" :class="{ dragging: held }">
       <li v-for="(r, i) in rules" :key="r.id" class="rule" :class="{ off: !r.enabled, held: held === r.id }" :data-rule="r.id">
         <button type="button" class="grip" :disabled="rules.length < 2" :aria-label="`“${r.name}”排第 ${i + 1}，共 ${rules.length} 条；按上下键调先后`" title="拖动，或按上下键，调先后"

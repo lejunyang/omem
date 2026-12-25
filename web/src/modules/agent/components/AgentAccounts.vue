@@ -191,34 +191,6 @@ function reveal(kind: string) {
 </script>
 
 <template>
-  <template v-if="ai && mine?.profiles">
-    <h2 class="section-title">个人 AI 设置</h2>
-    <form class="card pad stack" @submit.prevent="saveAi">
-      <label class="stack tight">
-        默认后端
-        <UiSelect :model-value="ai.profile ?? ''" aria-label="默认后端" :options="accountProfileOptions" @change="(profile) => { if (ai) { ai.profile = profile; ai.model = ''; } }" />
-      </label>
-      <div class="stack tight">
-        默认模型
-        <span v-if="profileGone" class="muted small" role="status">已保存的后端当前不可用。不会自动换用其他后端或方案。</span>
-        <template v-else-if="selectedSource">
-          <UiSelect :model-value="ai.model ?? ''" :options="accountModelOptions" :disabled="!memberModels.length" aria-label="模型" @change="v => { if (ai) ai.model = v; }" />
-          <span v-if="memberModelMessage || !memberBinding" class="small muted" role="status">{{ memberModelMessage || "模型来源暂不可用" }}</span>
-          <div class="row wrap">
-            <button v-if="memberBinding && needsCredential && creds.some(c => c.kind === memberBinding?.source.credentialKind)" type="button" class="btn ghost sm" @click="reveal(memberBinding.source.credentialKind)">去我的凭据连接</button>
-            <button v-if="memberBinding?.source.enabled && memberBinding.source.runtimes[memberBinding.runtime].enabled" type="button" class="btn ghost sm" :disabled="cataloguePhase === 'loading'" @click="refreshMemberModels">刷新我的模型</button>
-          </div>
-        </template>
-        <input v-else v-model="ai.model" class="input" maxlength="200" placeholder="留空时用后端默认模型" spellcheck="false" />
-      </div>
-      <label class="stack tight">
-        选型偏好
-        <textarea v-model="ai.guidance" class="textarea" maxlength="2000" rows="3" placeholder="例如，整理讨论记录时优先用响应快的模型" />
-      </label>
-      <p class="muted small">指定后端或模型后会优先使用该选择。启用任务选型时，偏好会和 omem 主人的说明一起交给决策模型。</p>
-      <div><button class="btn primary" :disabled="savingAi || profileGone || (!!selectedSource && !selectedModelValid)">{{ savingAi ? "正在保存…" : "保存设置" }}</button></div>
-    </form>
-  </template>
   <CredentialList :key="state.me?.id" ref="credList" :backend-names="names" @loaded="(l) => (creds = l)" @changed="() => { void load(); void loadSources(true); }" />
   <div v-for="s in memberSources" :key="s.id" class="card pad stack">
     <strong>{{ s.name }}</strong>
@@ -226,6 +198,8 @@ function reveal(kind: string) {
     <button v-if="creds.some(c => c.kind === s.credentialKind)" class="btn ghost sm" @click="reveal(s.credentialKind)">管理我的凭据（{{ stateLabel(creds.find(c => c.kind === s.credentialKind)!) }}）</button>
     <span v-else class="muted small">此凭据暂不可用</span>
   </div>
+  <!-- The account page puts the connected apps between the credentials and the AI accounts. -->
+  <slot name="apps" />
   <template v-if="mine?.supported">
     <h2 class="section-title">我的 AI 账号</h2>
     <p v-if="mine.owner" class="muted small">普通后端用运行 omem 的这台机器上已有的登录，不用在这里登录。成员没登录时借不借用你的，在 <router-link to="/settings?card=agent-accounts">设置 → 成员 → 成员的 AI 账号</router-link> 里按后端设。</p>
@@ -293,6 +267,34 @@ function reveal(kind: string) {
         </div>
       </div>
     </template>
+  </template>
+  <template v-if="ai && mine?.profiles">
+    <h2 class="section-title">个人 AI 设置</h2>
+    <form class="card pad stack" @submit.prevent="saveAi">
+      <label class="stack tight">
+        默认后端
+        <UiSelect :model-value="ai.profile ?? ''" aria-label="默认后端" :options="accountProfileOptions" @change="(profile) => { if (ai) { ai.profile = profile; ai.model = ''; } }" />
+      </label>
+      <div class="stack tight">
+        默认模型
+        <span v-if="profileGone" class="muted small" role="status">已保存的后端当前不可用。不会自动换用其他后端或方案。</span>
+        <template v-else-if="selectedSource">
+          <UiSelect :model-value="ai.model ?? ''" :options="accountModelOptions" :disabled="!memberModels.length" aria-label="模型" @change="v => { if (ai) ai.model = v; }" />
+          <span v-if="memberModelMessage || !memberBinding" class="small muted" role="status">{{ memberModelMessage || "模型来源暂不可用" }}</span>
+          <div class="row wrap">
+            <button v-if="memberBinding && needsCredential && creds.some(c => c.kind === memberBinding?.source.credentialKind)" type="button" class="btn ghost sm" @click="reveal(memberBinding.source.credentialKind)">去我的凭据连接</button>
+            <button v-if="memberBinding?.source.enabled && memberBinding.source.runtimes[memberBinding.runtime].enabled" type="button" class="btn ghost sm" :disabled="cataloguePhase === 'loading'" @click="refreshMemberModels">刷新我的模型</button>
+          </div>
+        </template>
+        <input v-else v-model="ai.model" class="input" maxlength="200" placeholder="留空时用后端默认模型" spellcheck="false" />
+      </div>
+      <label class="stack tight">
+        选型偏好
+        <textarea v-model="ai.guidance" class="textarea" maxlength="2000" rows="3" placeholder="例如，整理讨论记录时优先用响应快的模型" />
+      </label>
+      <p class="muted small">指定后端或模型后会优先使用该选择。启用任务选型时，偏好会和 omem 主人的说明一起交给决策模型。</p>
+      <div><button class="btn primary" :disabled="savingAi || profileGone || (!!selectedSource && !selectedModelValid)">{{ savingAi ? "正在保存…" : "保存设置" }}</button></div>
+    </form>
   </template>
 </template>
 

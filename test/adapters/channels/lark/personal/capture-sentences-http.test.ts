@@ -82,7 +82,7 @@ it("一条规则最多一句话，写法不对的拒绝；审计里不抄那句�
   for (const bad of [{ all: [about, about] }, { ...about, op: "contains" }, { ...about, value: ["一", "二"] }, { field: "name", op: "contains", value: "甲", unsure: "hold" }]) expect((await add(bad)).status, JSON.stringify(bad)).toBe(400);
   expect((await add(about, { scope: "private" })).body.error).toContain("按整个会话算");
   const { rule } = (await add({ ...about, unsure: "hold" })).body;
-  expect((await call("ann", "GET", "/api/lark/my-capture")).body.rules[0].says).toBe("模型看内容判断“聊到招聘的”（判断不了就先不收）");
+  expect((await call("ann", "GET", "/api/lark/my-capture")).body.rules[0].says).toBe("模型看内容判断“聊到招聘的”（判断不了就先不采集）");
   await call("ann", "PUT", `/api/lark/my-capture/rules/${rule.id}`, { enabled: false });
   await call("ann", "DELETE", `/api/lark/my-capture/rules/${rule.id}`);
   const log = JSON.stringify(all(app.db, "select * from audit_events where action like 'capture.rule%'"));

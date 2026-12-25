@@ -112,13 +112,14 @@ async function create() {
 </script>
 
 <template>
-  <div class="card pad stack">
+  <section class="stack" :class="!own && 'card pad'">
     <div class="row wrap">
-      <strong>{{ own ? "我的助手" : "助手" }}</strong><span class="spacer" />
+      <h2 v-if="own" class="section-title">我的助手</h2><strong v-else>助手</strong><span class="spacer" />
       <button v-if="!adding" class="btn sm" :disabled="!larkEnabled" :title="larkEnabled ? '' : '这台 omem 还没有启用飞书机器人'" @click="adding = true"><Icon name="plus" :size="13" />新建助手</button>
     </div>
     <HelpText>每个助手是一个飞书机器人，属于建它的人：以这个人的身份回答，读他能读的空间，有自己的会话；由一个 Agent 档案（或主助手角色）回答。几个助手在同一个群里时互相知道对方是谁、做什么，可以 @ 对方转交。成员在 账号 → 我的助手 里建自己的；这台 omem 的主人能看到全部，可以给每个助手设每天的次数。</HelpText>
     <p v-if="loaded && !shown.length" class="muted small">{{ own ? "你还没有助手。" : "还没有助手。" }}</p>
+    <div v-if="shown.length" class="as-list" :class="own && 'card'">
     <div v-for="a in shown" :key="a.id" class="as-row">
       <div class="row wrap">
         <strong>{{ a.name }}</strong>
@@ -141,7 +142,8 @@ async function create() {
         </div>
         <label v-if="a.mine" class="field"><span>建它的人在这个应用里的 open_id（每个应用不同，扫码创建时自动填；它靠这个认出主人）<span v-if="a.appId" class="muted mono"> · {{ a.appId }}</span></span><input class="input mono" :value="a.ownerOpenId ?? ''" placeholder="不知道可先私聊这个机器人一句，再看运行日志" @change="save(a, { ownerOpenId: ($event.target as HTMLInputElement).value })" /></label>
       </template>
-      <p v-else class="muted small">{{ a.description || "（没有说明）" }}</p>
+      <p v-else class="muted small desc">{{ a.description || "（没有说明）" }}</p>
+    </div>
     </div>
 
     <div v-if="adding" class="as-new stack">
@@ -165,16 +167,30 @@ async function create() {
         <div class="row"><span class="spacer" /><button class="btn ghost sm" @click="reset">取消</button><button class="btn primary sm" :disabled="busy || (form.how === 'app' && (!form.appId.trim() || !form.appSecret.trim()))" @click="create">{{ form.how === "scan" ? "下一步" : "绑定" }}</button></div>
       </template>
     </div>
-  </div>
+  </section>
 </template>
 
 <style scoped>
 .as-row {
   display: grid;
-  gap: 8px;
-  padding: 10px 0;
+  gap: 4px;
+  padding: 12px 0;
   border-top: 1px solid var(--line);
   min-width: 0;
+}
+.as-list.card > .as-row {
+  padding: 12px 18px;
+}
+.as-list.card > .as-row:first-child {
+  border-top: 0;
+}
+.as-row > .field,
+.as-row > .gap {
+  margin-top: 6px;
+}
+.desc {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .as-new {
   padding: 12px;

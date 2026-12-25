@@ -28,6 +28,10 @@ export default function setup() {
   const root = mkdtempSync(join(base, PREFIX));
   // Workers are forked after this and inherit it; os.tmpdir() reads these.
   for (const name of process.platform === "win32" ? ["TEMP", "TMP"] : ["TMPDIR"]) process.env[name] = root;
+  process.env.OMEM_TEST_ROOT = root;
+  // Every process a test starts (search readers, the CLI, a service) loads the TypeScript sources again: Node
+  // keeps what it compiled here, or a reader needs over four of its five seconds on a busy machine to start.
+  process.env.NODE_COMPILE_CACHE ??= join(root, "compile-cache");
   placeholderAgent(root);
   return () => remove(root);
 }

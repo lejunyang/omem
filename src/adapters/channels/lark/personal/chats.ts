@@ -49,7 +49,7 @@ export function setChatSpace(app: App, chatId: string, spaceId: string) {
 
 export type ChatKind = "p2p" | "bot" | "own-bot" | "group" | "topic";
 export const CHAT_KIND_LABELS: Record<ChatKind, string> = { p2p: "单聊", bot: "机器人单聊", "own-bot": "omem 机器人", group: "群聊", topic: "话题群" };
-export const POLICY_LABELS: Record<CapturePolicy, string> = { ingest: "保存并整理", involved: "保存，与本人有关时整理", store: "只保存", skip: "不读取" };
+export const POLICY_LABELS: Record<CapturePolicy, string> = { ingest: "保存并整理", involved: "保存，与本人有关时整理", store: "只保存", skip: "不采集" };
 /** `external`: with people from outside the company; `peer`: the other side of a one-to-one, by id (its name is the chat's). */
 export type LarkChat = { chatId: string; name: string; mode: string; kind: ChatKind; muted: boolean; external?: boolean; peer?: string };
 type RawChat = { chat_id: string; name: string; chat_mode: string; p2p_target_type?: string; p2p_target_id?: string; external?: boolean };

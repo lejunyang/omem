@@ -1,10 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { larkConfig, type LarkConfig } from "../src/adapters/channels/lark/module/config.ts";
 import { App } from "../src/core/app.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
-import { one } from "../src/core/db.ts";
+import { one, run } from "../src/core/db.ts";
 import { pgMode, recopyTestDatabase, usePostgresHome } from "./postgres-test-db.ts";
 /** `describe.skipIf(sqliteOnly("…"))` for tests of what only a SQLite file has; see test/postgres-test-db.ts. */
 export { pgMode, sqliteOnly } from "./postgres-test-db.ts";
@@ -74,10 +74,37 @@ function holdOffUnlessSet(home: string) {
   writeFileSync(path, JSON.stringify(config));
 }
 
+/**
+ * A new SQLite home gets a copy of a database made once per run (global-setup.ts removes it with the rest):
+ * creating the ~350 tables takes several times as long as copying them, and nearly every test opens its own.
+ * False for a home that has its database already or names another one in its config.
+ */
+function fromTemplate(home: string) {
+  const root = process.env.OMEM_TEST_ROOT, db = join(home, "omem.db"), config = join(home, "config.json");
+  if (!root || !existsSync(home) || existsSync(db) || (existsSync(config) && /"database"/.test(readFileSync(config, "utf8")))) return false;
+  const template = join(root, "template.db");
+  if (!existsSync(template)) {
+    // Workers may get here together: each makes its own and the rename puts one whole file in place.
+    const made = mkdtempSync(join(root, "template-"));
+    App.open(made).db.close();
+    try { renameSync(join(made, "omem.db"), template); } catch (error) { if (!existsSync(template)) throw error; }
+    rmSync(made, { recursive: true, force: true });
+  }
+  copyFileSync(template, db);
+  return true;
+}
+
 function openOn(home: string, backend: "sqlite" | "postgres") {
   // OMEM_TEST_DATABASE=postgres: this home gets its own database in the run's shared PostgreSQL cluster.
   const reused = backend === "postgres" ? usePostgresHome(home) : undefined;
+  const copied = backend === "sqlite" && fromTemplate(home);
   let app = App.open(home);
+  if (copied) {
+    // The two rows a new database dates: as if it had been made just now.
+    const at = new Date().toISOString();
+    run(app.db, "update users set created_at = ? where id = 'owner'", at);
+    run(app.db, "update kv set value = ? where key = 'item_expiry_since'", at);
+  }
   if (reused && one<{ r: string }>(app.db, "select omem_test.reset() as r")!.r !== "ok") {
     // A test before changed its structure: copy the template again.
     app.db.close(); recopyTestDatabase(reused); app = App.open(home);

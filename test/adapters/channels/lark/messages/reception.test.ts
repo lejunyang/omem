@@ -4,6 +4,7 @@ import { startServer } from "../../../../../src/app/http/server.ts";
 import { all } from "../../../../../src/core/db.ts";
 import { createApiToken, createUser, linkIdentity } from "../../../../../src/core/users.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
+import { receptionPreview } from "../../../../../src/adapters/channels/lark/http/reception.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
 
 let app: ReturnType<typeof testApp>;
@@ -33,9 +34,8 @@ async function link(user: string) {
   expect(r.statusCode, r.body).toBe(200);
   const url = new URL(r.json().url);
   expect(url.host).toBe("192.0.2.1:4317");
-  expect(url.pathname).toBe("/lark/");
-  expect(url.hash).toMatch(/^#\/reception\/[a-f0-9]{48}$/);
-  return url.hash.split("/").at(-1)!;
+  expect(url.pathname).toMatch(/^\/lark\/r\/[a-f0-9]{48}$/);
+  return url.pathname.split("/").at(-1)!;
 }
 
 beforeEach(async () => {
@@ -135,4 +135,32 @@ it("retries share failures without creating a second group and limits new anonym
   for (let i = 0; i < 4; i++) expect((await submit(key, (await preview(key)).json().nonce)).statusCode).toBe(200);
   expect((await submit(key, (await preview(key)).json().nonce)).statusCode).toBe(429);
   expect(create).toHaveBeenCalledTimes(5);
+});
+
+it("the address in the signature opens the group page without a session; the old one still works", async () => {
+  const key = await link("owner");
+  const r = await server.inject({ url: "/lark/r/" + key, remoteAddress: "192.0.2.15" });
+  expect([r.statusCode, r.headers.location, r.headers["cache-control"]]).toEqual([302, "/lark/#/reception/" + key, "no-store"]);
+  expect((await server.inject({ url: "/lark/r/other", remoteAddress: "192.0.2.15" })).statusCode).toBe(400);
+});
+
+it("Feishu gets the text to show for a live link and nothing for any other address", async () => {
+  const text = (url: string) => receptionPreview(app, { context: { url } });
+  const key = await link("owner");
+  const state = async () => (await server.inject({ url: base, headers: headers("owner") })).json();
+  // An IP cannot be registered in Feishu.
+  expect((await state()).linkPreview).toEqual({ rule: null, console: "https://open.feishu.cn/app/cli_test", seenAt: null, manage: true });
+  app.config.webUrl = "https://omem.example.com";
+  expect((await state()).linkPreview.rule).toBe("omem.example.com/lark/r");
+  const byDefault = (await state()).preview;
+  expect(byDefault).toMatch(/^和.+建群$/);
+  expect(text("https://omem.example.com/lark/r/" + key)).toEqual({ inline: { title: byDefault } });
+  expect((await state()).linkPreview.seenAt).toMatch(/^\d{4}-\d\d-\d\d$/);
+  const saved = await server.inject({ method: "PUT", url: base, headers: headers("owner"), payload: { enabled: true, preview: "找我聊需求" } });
+  expect(saved.json()).toMatchObject({ preview: "找我聊需求", rename: true });
+  expect(text("https://omem.example.com/lark/r/" + key)).toEqual({ inline: { title: "找我聊需求" } });
+  expect(text("https://omem.example.com/lark/#/reception/" + key)).toEqual({ inline: { title: "找我聊需求" } });
+  for (const url of ["https://omem.example.com/lark/r/" + "0".repeat(48), "https://omem.example.com/#/items", "https://omem.example.com/lark/r/" + key + "ab", ""]) expect(text(url)).toEqual({});
+  expect((await configure("owner", false)).statusCode).toBe(200);
+  expect(text("https://omem.example.com/lark/r/" + key)).toEqual({});
 });

@@ -2,7 +2,7 @@
 import { nextTick, ref, watch } from "vue";
 
 /**
- * The data page's map of its sections, always in view: a column at the left on wide screens (the
+ * A long page's map of its sections (数据, 账号), always in view: a column at the left on wide screens (the
  * groups as small headings, each section a line), a row of chips at the top on narrow ones, scrolling
  * sideways. The section being read is marked; a click jumps to it. The marked one is kept in view
  * inside the nav itself (the page does not move for it).
@@ -28,7 +28,7 @@ watch(() => props.active, id => void nextTick(() => reveal(id)));
   <nav ref="root" class="toc" aria-label="这一页的各块">
     <div v-for="g in groups" :key="g.id" class="grp">
       <span class="grp-title">{{ g.title }}</span>
-      <button v-for="s in g.items" :key="s.id" type="button" class="item" :data-nav="s.id" :aria-current="active === s.id ? 'location' : undefined" @click="emit('jump', s.id)">{{ s.title }}</button>
+      <button v-for="s in g.items" :key="s.id" type="button" class="item" :data-nav="s.id" :aria-current="active === s.id ? 'location' : undefined" @click="emit('jump', s.id)" :title="s.title">{{ s.title }}</button>
     </div>
   </nav>
 </template>
