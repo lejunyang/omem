@@ -92,7 +92,8 @@ export function useReviews(runId: Ref<string>, refreshKey: Ref<string | undefine
     const order = [...(current.value?.plan?.checks ?? []), ...(current.value?.plan?.looks ?? [])];
     return [...list].sort((a, b) => order.indexOf(a.check_name) - order.indexOf(b.check_name));
   });
-  const label = (name: string) => data.value?.labels[name] ?? name;
+  // A session that looked at several checks carries all their names (`a+b`, src/loops/coding/review/sessions.ts).
+  const label = (name: string) => name.split("+").map((n) => data.value?.labels[n] ?? n).join("、");
   const findings = computed(() => {
     const own: (Finding & { check: string; fromRound?: number })[] = reviews.value.flatMap((r) => r.findings.map((f) => ({ ...f, check: r.check_name })));
     // In the latest round, what the owner put off (“暂不改”) in earlier rounds stays in view to take up

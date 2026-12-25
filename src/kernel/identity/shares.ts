@@ -283,8 +283,8 @@ export async function shareReview(app: App, runId: string, userId: string, limit
   if (!last) throw new HttpError(409, "这次评审还没有结论");
   const lastOut = last === r.id ? out : json<typeof out>(one<{ output: string }>(app.db, "select output from runs where id = ?", last)?.output, {});
   const reviews = all<{ id: string }>(app.db, "select id from reviews where code_run_id = ?", last);
-  const rows = all<{ severity: string; title: string; detail: string; suggestion: string; file_path: string | null; line: number | null; state: string; merged_into: number | null; decision: string | null; decision_note: string | null; resolution: string | null }>(app.db,
-    `select severity, title, detail, suggestion, file_path, line, state, merged_into, decision, decision_note, resolution from review_findings where review_id in (${reviews.map(() => "?").join(",")}) and merged_into is null and state in ('open', 'accepted') order by case severity when 'blocker' then 0 when 'major' then 1 when 'minor' then 2 else 3 end, id`, ...reviews.map((x) => x.id));
+  const rows = all<{ id: number; severity: string; title: string; detail: string; suggestion: string; owner_suggestion: string | null; file_path: string | null; line: number | null; state: string; merged_into: number | null; decision: string | null; decision_note: string | null; resolution: string | null }>(app.db,
+    `select id, severity, title, detail, suggestion, owner_suggestion, file_path, line, state, merged_into, decision, decision_note, resolution from review_findings where review_id in (${reviews.map(() => "?").join(",")}) and merged_into is null and state in ('open', 'accepted') order by case severity when 'blocker' then 0 when 'major' then 1 when 'minor' then 2 else 3 end, id`, ...reviews.map((x) => x.id));
 
   // ---- evidence: copied once per place, numbered from 1 (0 is the review itself)
   const scope = last === runId ? rootScope : intersect(rootScope, allowed(last));
@@ -344,7 +344,7 @@ export async function shareReview(app: App, runId: string, userId: string, limit
   const findings: ReviewShareFinding[] = [];
   for (const [k, f] of rows.entries()) {
     const at = f.file_path ? await cite(`${f.file_path}${f.line ? `:${f.line}` : ""}`, `${f.file_path}${f.line ? `:${f.line}` : ""}`) : null;
-    findings.push({ n: k + 1, severity: f.severity, title: stripRefs(f.title), detail: (await linked(f.detail)).slice(0, 8000), suggestion: (await linked(f.suggestion)).slice(0, 4000), file: f.file_path, line: f.line, at, decision: decisionOf(f), note: stripRefs(f.decision_note ?? ""), resolution: f.resolution });
+    findings.push({ n: k + 1, severity: f.severity, title: stripRefs(f.title), detail: (await linked(f.detail)).slice(0, 8000), suggestion: (await linked(f.owner_suggestion?.trim() || f.suggestion)).slice(0, 4000), file: f.file_path, line: f.line, at, decision: decisionOf(f), note: stripRefs(f.decision_note ?? ""), resolution: f.resolution });
   }
   const input = json<{ branches?: Record<string, string | { branch: string; base?: string }>; base?: string }>(r.input, {});
   const branches = Object.entries(input.branches ?? {}).map(([repo, b]) => typeof b === "string" ? { repo, branch: b, base: input.base ?? null } : { repo, branch: b.branch, base: b.base ?? input.base ?? null });
@@ -359,7 +359,9 @@ export async function shareReview(app: App, runId: string, userId: string, limit
   const expires = days > 0 ? new Date(Date.parse(created) + days * 86400_000).toISOString() : null;
   run(app.db, "insert into shares(id, token_hash, user_id, run_id, origin, title, items, created_at, expires_at) values(?,?,?,?,?,?,?,?,?)",
     id, hash(token), userId, r.id, "review", `评审：${r.title}`.slice(0, 120), JSON.stringify([item, ...evidence]), created, expires);
-  return { id, url: `${base}/#/share/${token}`, findings: findings.length, evidence: evidence.length, expiresAt: expires };
+  const url = `${base}/#/share/${token}`;
+  // Each finding opens at its own place on the page (`…/f<n>`, web Share.vue).
+  return { id, url, findings: findings.length, links: new Map(rows.map((f, k) => [f.id, `${url}/f${k + 1}`])), evidence: evidence.length, expiresAt: expires };
 }
 
 /** What the share page shows; null when the token is unknown, revoked or expired. */

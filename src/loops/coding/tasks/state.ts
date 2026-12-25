@@ -74,7 +74,8 @@ export type WorkState = {
   /** Why the loop last stopped at its rounds (code-loop.ts extendBudget), as told to the owner. */
   stopWhy?: string | null;
   paused?: string | null;
-  sessions?: Record<string, { id: string; used?: number }>;
+  /** `group`: the first check of the session it shares with others (review/sessions.ts), and the AI that session runs on; none when it is its own. */
+  sessions?: Record<string, { id: string; used?: number; group?: string; ai?: { profile: string; model?: string; effort?: string } }>;
   stageAt?: number | null;
   stages?: number[];
   reverts?: RevertOp[];

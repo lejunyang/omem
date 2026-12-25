@@ -92,7 +92,7 @@ export async function askReviewer(app: App, codeRunId: string, actorRunId: strin
   const { consultAgent } = await import("../consult.ts");
   let answer = "";
   // Its session takes one turn at a time: an answer waits for a verification it is doing.
-  const reply = await withCheck(rootId, verifier, () => consultAgent(app, {
+  const reply = await withCheck(app, rootId, verifier, () => consultAgent(app, {
     role,
     ...(spec ? { spec } : {}),
     label: `${ctx.label(verifier)}评审`,
