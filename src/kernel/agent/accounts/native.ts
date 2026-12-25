@@ -50,15 +50,15 @@ export function start(app: App, userId: string, entry: AccountEntry, args: strin
 }
 
 /** Run one short command of the backend in the user's sandbox: its exit code and what it printed. */
-export function runShort(app: App, userId: string, entry: AccountEntry, args: string[], timeoutMs = 30_000): Promise<{ code: number | null; out: string }> {
+export async function runShort(app: App, userId: string, entry: AccountEntry, args: string[], timeoutMs = 30_000): Promise<{ code: number | null; out: string }> {
+  let child: ChildProcessWithoutNullStreams;
+  try {
+    child = start(app, userId, entry, args);
+  } catch (e) {
+    return { code: null, out: (e as Error).message };
+  }
   return new Promise((resolve) => {
     let out = "";
-    let child: ChildProcessWithoutNullStreams;
-    try {
-      child = start(app, userId, entry, args);
-    } catch (e) {
-      return resolve({ code: null, out: (e as Error).message });
-    }
     child.stdin.end();
     child.stdout.on("data", (d: Buffer) => (out = (out + d.toString()).slice(-20_000)));
     child.stderr.on("data", (d: Buffer) => (out = (out + d.toString()).slice(-20_000)));

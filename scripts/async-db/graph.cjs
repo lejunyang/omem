@@ -28,7 +28,7 @@ function load(opts = {}) {
   // 实现变成异步，它要满足的签名就得允许异步；反过来不用
   const nameOf = f => { const n = f.name ?? (f.parent && (ts.isVariableDeclaration(f.parent) || ts.isPropertyAssignment(f.parent) || ts.isPropertySignature(f.parent) || ts.isParameter(f.parent) || ts.isTypeAliasDeclaration(f.parent)) ? f.parent.name : null); return n ? n.getText() : "（匿名）"; };
   // 只通知、不等结果的回调：不变成异步，写库的实现自己排队（dbLater）
-  const TELL = /^(emit|emitSetup|Emit|event|onEvent|onStatus|status|log|say|trace|progress|onProgress|onWait|onRetry|onIdle|onSandboxStatus|RelayActivity|onRefused|onQr|onLine|onPage|onRecord|updated|notify)$/;
+  const TELL = /^(emit|emitSetup|Emit|event|onEvent|onStatus|status|log|say|trace|progress|onProgress|onWait|onRetry|onIdle|onSandboxStatus|RelayActivity|onRefused|onQr|onLine|onPage|onRecord|updated)$/;
   const tells = d => !isFn(d) && !!d.type && d.type.kind === K.VoidKeyword && TELL.test(nameOf(d));
   const later = new Map(); // 放到这种位置上的实现：位置 → 实现
   const link = (impl, sig) => { if (impl === sig || !mine(impl) || !mine(sig)) return; get(impl).links.add(sig); };
@@ -54,7 +54,7 @@ function load(opts = {}) {
         if (!kind && bareT(d)) for (const a of n.arguments) { const ds = isFn(a) ? [a] : ts.isIdentifier(a) ? sigDecls(ck.getTypeAtLocation(a)) : []; const want = ds.length ? sigDecls(ck.getContextualType(a)) : []; if (want.some(w => bareT(w))) for (const f of ds) if (mine(f) && !bareT(f)) pass.push({ call: n, f, from: from.f }); }
         if (kind) from.db.push({ n, kind }); else if (d && isSig(d) && mine(d)) from.calls.push({ to: d, n }); }
       // 值放到一个有函数类型的位置：实现 ↔ 签名
-      if (ts.isExpression(n) && (isFn(n) || ts.isIdentifier(n) || ts.isPropertyAccessExpression(n)) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) {
+      if (ts.isExpression(n) && (isFn(n) || ts.isIdentifier(n) || ts.isPropertyAccessExpression(n)) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) && !(n.parent.name === n && !ts.isShorthandPropertyAssignment(n.parent))) {
         const callee = ts.isCallExpression(n.parent) && n.parent.expression === n;
         if (!callee) { let impl = null; if (isFn(n)) impl = n; else { const t = ck.getTypeAtLocation(n); const ds = sigDecls(t); if (ds.length) impl = ds[0]; }
           if (impl) { const want = (() => { try { return ck.getContextualType(n); } catch { return null; } })(); const ds = sigDecls(want); for (const d of ds) { if (mine(d)) link(impl, d); if (tells(d)) later.set(n, impl); } 
