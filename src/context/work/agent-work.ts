@@ -50,21 +50,21 @@ export function workOfRun(app: App, run: Run): AgentWork | null {
 }
 
 /** Work whose ask run is the parent (or ancestor) of `run`. */
-export function workForChild(app: App, run: Run): AgentWork | null {
+export async function workForChild(app: App, run: Run): Promise<AgentWork | null> {
   let id = run.parentId;
   const seen = new Set<string>();
   while (id && !seen.has(id)) {
     seen.add(id);
-    const r = one<{ output: string | null; parent_id: string | null }>(app.db, "select output, parent_id from runs where id = ?", id);
+    const r = await one<{ output: string | null; parent_id: string | null }>(app.db, "select output, parent_id from runs where id = ?", id);
     const w = r?.output ? (JSON.parse(r.output) as { agentWork?: AgentWork }).agentWork : undefined;
-    if (w) return runUser(app, w.askRunId) === runUser(app, run.id) ? w : null;
+    if (w) return await runUser(app, w.askRunId) === await runUser(app, run.id) ? w : null;
     id = r?.parent_id ?? null;
   }
   return null;
 }
 
-export function saveWork(app: App, work: AgentWork, runIds: string[]) {
-  run(app.db, `update runs set output=json_set(coalesce(output,'{}'),'$.agentWork',json(?))
+export async function saveWork(app: App, work: AgentWork, runIds: string[]) {
+  await run(app.db, `update runs set output=json_set(coalesce(output,'{}'),'$.agentWork',json(?))
     where id in (select value from json_each(?))`, JSON.stringify(work), JSON.stringify(runIds));
 }
 
@@ -72,7 +72,7 @@ export function saveWork(app: App, work: AgentWork, runIds: string[]) {
  * Start one piece of multi-agent work: open its work conversation and queue the first agent.
  * `startMessage` is posted into the work conversation as context.
  */
-export function startAgentWork(app: App, input: {
+export async function startAgentWork(app: App, input: {
   askRunId: string;
   rootConversationId: string;
   spaceId: string;
@@ -85,14 +85,14 @@ export function startAgentWork(app: App, input: {
   /** Open a new Feishu topic from this message (the ask), instead of another plain reply. */
   anchorLarkMessageId?: string;
   extraTools?: string[];
-}): { work: AgentWork; runId: string; larkThreadMessageId?: string } {
-  const work = createAgentWork(app, input);
-  const runId = queueAgentRound(app, work, { agent: input.agent, task: input.task, execution: input.execution, assistantScope: input.assistantScope, queuedBy: input.askRunId, extraTools: input.extraTools });
+}): Promise<{ work: AgentWork; runId: string; larkThreadMessageId?: string }> {
+  const work = await createAgentWork(app, input);
+  const runId = await queueAgentRound(app, work, { agent: input.agent, task: input.task, execution: input.execution, assistantScope: input.assistantScope, queuedBy: input.askRunId, extraTools: input.extraTools });
   return { work, runId };
 }
 
-export function createAgentWork(app: App, input: { askRunId: string; rootConversationId: string; spaceId: string; title: string; startMessage: string; agent?: string }): AgentWork {
-  const workThread = createWorkThread(app, { askRunId: input.askRunId, rootId: input.rootConversationId, userId: runUser(app, input.askRunId), spaceId: input.spaceId, title: input.title });
+export async function createAgentWork(app: App, input: { askRunId: string; rootConversationId: string; spaceId: string; title: string; startMessage: string; agent?: string }): Promise<AgentWork> {
+  const workThread = await createWorkThread(app, { askRunId: input.askRunId, rootId: input.rootConversationId, userId: await runUser(app, input.askRunId), spaceId: input.spaceId, title: input.title });
   const work: AgentWork = {
     askRunId: input.askRunId,
     rootConversationId: input.rootConversationId,
@@ -104,18 +104,18 @@ export function createAgentWork(app: App, input: { askRunId: string; rootConvers
     awaitingUser: false,
     runs: 0,
   };
-  saveWork(app, work, [input.askRunId]);
+  await saveWork(app, work, [input.askRunId]);
 
   // Record the request in the work conversation.
-  addWorkMessage(app, work, { role: "user", text: input.startMessage, meta: { agentWork: true, spec: input.agent } });
+  await addWorkMessage(app, work, { role: "user", text: input.startMessage, meta: { agentWork: true, spec: input.agent } });
 
-  followAgentWork(app, work, input.startMessage);
+  await followAgentWork(app, work, input.startMessage);
   return work;
 }
 
-function createWorkThread(app: App, i: { askRunId: string; rootId: string; userId: string; spaceId: string; title: string }) {
-  const root = getThread(app, i.rootId);
-  const item = one<{ id: string | null }>(app.db, "select coalesce(json_extract(output,'$.turnContext.item.id'),json_extract(input,'$.itemId')) id from runs where id=?", i.askRunId);
+async function createWorkThread(app: App, i: { askRunId: string; rootId: string; userId: string; spaceId: string; title: string }) {
+  const root = await getThread(app, i.rootId);
+  const item = await one<{ id: string | null }>(app.db, "select coalesce(json_extract(output,'$.turnContext.item.id'),json_extract(input,'$.itemId')) id from runs where id=?", i.askRunId);
   return createThread(app, {
     spaceId: i.spaceId,
     channel: root.channel,
@@ -128,7 +128,7 @@ function createWorkThread(app: App, i: { askRunId: string; rootId: string; userI
   });
 }
 
-export function addWorkMessage(app: App, work: AgentWork, m: { role: "user" | "assistant"; text: string; runId?: string | null; meta?: Record<string, unknown> }) {
+export async function addWorkMessage(app: App, work: AgentWork, m: { role: "user" | "assistant"; text: string; runId?: string | null; meta?: Record<string, unknown> }) {
   return addMessage(app, work.workConversationId, m.role, m.text, m.runId ?? null, m.meta ?? {});
 }
 
@@ -152,16 +152,16 @@ export type AgentRoundInput = {
 };
 
 /** Keep a supervisor's handoffs in its confirmed work topic. Reports return through onWorkRunSettled. */
-export function queueSupervisedAgent(app: App, runId: string, round: AgentRoundInput) {
-  return withinTx(app.db, () => {
-    const parent = getRun(app, runId);
-    const task = getLongTask(app, String(parent.input.longTaskId));
+export async function queueSupervisedAgent(app: App, runId: string, round: AgentRoundInput) {
+  return withinTx(app.db, async () => {
+    const parent = await getRun(app, runId);
+    const task = await getLongTask(app, String(parent.input.longTaskId));
     if (task.status !== "active" || parent.output.supervisorReport) throw new Error("本轮当前不能派活");
     if (task.sourceKind === "agentWork" && task.sourceId) {
-      const adopted = refreshWork(app, task.sourceId)!;
+      const adopted = (await refreshWork(app, task.sourceId))!;
       return queueAgentRound(app, adopted, { ...round, spaceId: task.spaceId, queuedBy: runId });
     }
-    const thread = getThread(app, task.threadId);
+    const thread = await getThread(app, task.threadId);
     const work: AgentWork = workOfRun(app, parent) ?? {
       askRunId: runId, rootConversationId: thread.parentId ?? thread.id, workConversationId: thread.id,
       larkKey: thread.key, larkMessageId: thread.settings.lastMessageId ?? null, title: task.goal,
@@ -181,61 +181,61 @@ export class AgentWorkBudgetError extends Error {
 }
 
 /** Queue the next agent round inside an existing work conversation. */
-export function queueAgentRound(app: App, work: AgentWork, a: AgentRoundInput, longTaskId?: string): string {
-  return withinTx(app.db, () => {
-    work = refreshWork(app, work.askRunId) ?? work;
+export async function queueAgentRound(app: App, work: AgentWork, a: AgentRoundInput, longTaskId?: string): Promise<string> {
+  return withinTx(app.db, async () => {
+    work = await refreshWork(app, work.askRunId) ?? work;
     if (work.runs >= MAX_AGENT_WORK_RUNS) throw new Error(`多 Agent 循环已达上限 ${MAX_AGENT_WORK_RUNS} 轮`);
-    const task = longTaskId ? getLongTask(app, longTaskId) : recordedAutoFollow(app, "agentWork", work.askRunId);
+    const task = longTaskId ? await getLongTask(app, longTaskId) : await recordedAutoFollow(app, "agentWork", work.askRunId);
     if (task) {
-      const stop = workBudgetStop(app, task);
+      const stop = await workBudgetStop(app, task);
       if (stop) throw new AgentWorkBudgetError(task.id, stop);
     }
-    const r = createRun(app, {
+    const r = await createRun(app, {
       kind: "agent",
-      spaceId: a.spaceId ?? getThread(app, work.workConversationId).spaceId,
+      spaceId: a.spaceId ?? (await getThread(app, work.workConversationId)).spaceId,
       title: truncate(`${a.agent}：${a.task.split("\n")[0]}`, 80),
       userId: a.assistantScope.userId,
       input: { ...(a.resumeFromRun ? { resumeFromRun: a.resumeFromRun, wake: true } : {}), ...(a.denyTools?.length ? { denyTools: a.denyTools } : {}), ...(longTaskId ? { longTaskId } : {}), ...(a.boardDevice ? { boardDevice: a.boardDevice } : {}), ...(a.taskId ? { boardTaskId: a.taskId } : {}), spaces: a.assistantScope.readScope ?? a.assistantScope.spaces, spec: a.agent, task: a.task, execution: a.execution, assistantScope: a.assistantScope, threadId: work.workConversationId, agentWorkId: work.askRunId, ...(a.queuedBy ? { queuedBy: a.queuedBy } : {}), ...(a.extraTools?.length ? { extraTools: a.extraTools } : {}) },
       parentId: work.askRunId,
     });
-    recordAgentRound(app, work, r.id, a.agent);
+    await recordAgentRound(app, work, r.id, a.agent);
     return r.id;
   });
 }
 
-function recordAgentRound(app: App, work: AgentWork, runId: string, agent: string) {
+async function recordAgentRound(app: App, work: AgentWork, runId: string, agent: string) {
   const next: AgentWork = { ...work, runs: work.runs + 1, rounds: [...work.rounds, { runId, agent, status: "queued" }] };
-  saveWork(app, next, [work.askRunId, ...next.rounds.map(r => r.runId)]);
+  await saveWork(app, next, [work.askRunId, ...next.rounds.map(r => r.runId)]);
 }
 
 /** An answer arrived after the worker ended. Consume it and reserve the next round in the same transaction. */
-export function resumeAgentAfterSupervisorAnswer(app: App, worker: Run, answer: string) {
-  const task = longTaskForRun(app, worker.id)!;
-  const stop = workBudgetStop(app, task);
+export async function resumeAgentAfterSupervisorAnswer(app: App, worker: Run, answer: string) {
+  const task = (await longTaskForRun(app, worker.id))!;
+  const stop = await workBudgetStop(app, task);
   if (stop) {
-    wakeSupervisor(app, task.id, `工作运行 ${worker.id} 已收到回答。\n${answer}\n${stop}`, { immediate: true });
+    await wakeSupervisor(app, task.id, `工作运行 ${worker.id} 已收到回答。\n${answer}\n${stop}`, { immediate: true });
     return;
   }
-  const next = createRun(app, { kind: "agent", title: "按助手的回答继续", spaceId: worker.spaceId,
+  const next = await createRun(app, { kind: "agent", title: "按助手的回答继续", spaceId: worker.spaceId,
     parentId: worker.parentId, userId: task.userId, lane: worker.lane, input: { ...worker.input,
       resumeFromRun: worker.id, task: `${worker.input.task ?? ""}\n\n${answer}` } });
   const work = workOfRun(app, worker);
-  if (work) recordAgentRound(app, refreshWork(app, work.askRunId)!, next.id, String(worker.input.spec));
+  if (work) await recordAgentRound(app, (await refreshWork(app, work.askRunId))!, next.id, String(worker.input.spec));
 }
 
 /**
  * The work a conversation belongs to: it is that work's own conversation (a Feishu topic or a web
  * child conversation). With includeRoot, also the latest work started from it.
  */
-export function workInConversation(app: App, conversationId: string, opts: { includeRoot?: boolean } = {}): AgentWork | null {
-  const own = one<{ output: string }>(
+export async function workInConversation(app: App, conversationId: string, opts: { includeRoot?: boolean } = {}): Promise<AgentWork | null> {
+  const own = await one<{ output: string }>(
     app.db,
     "select output from runs where json_extract(output,'$.agentWork.workConversationId') = ? and json_extract(output,'$.agentWork.askRunId') = id order by created_at desc limit 1",
     conversationId,
   );
   if (own) return (JSON.parse(own.output) as { agentWork?: AgentWork }).agentWork ?? null;
   if (!opts.includeRoot) return null;
-  const root = one<{ output: string }>(
+  const root = await one<{ output: string }>(
     app.db,
     "select output from runs where json_extract(output,'$.agentWork.rootConversationId') = ? and json_extract(output,'$.agentWork.askRunId') = id order by created_at desc limit 1",
     conversationId,
@@ -248,14 +248,14 @@ export function workInConversation(app: App, conversationId: string, opts: { inc
  * there and replies in it), otherwise the conversation it was asked from (web, private chats
  * without topics). Never both: the same digest twice is noise.
  */
-export function workDeliveryTarget(app: App, work: AgentWork): string {
-  const key = one<{ external_id: string | null }>(app.db, "select external_id from conversations where id = ?", work.workConversationId)?.external_id ?? "";
+export async function workDeliveryTarget(app: App, work: AgentWork): Promise<string> {
+  const key = (await one<{ external_id: string | null }>(app.db, "select external_id from conversations where id = ?", work.workConversationId))?.external_id ?? "";
   return key.includes("#") ? work.workConversationId : work.rootConversationId;
 }
 
 /** Re-read fresh work from the ask run. */
-export function refreshWork(app: App, askRunId: string): AgentWork | null {
-  const out = one<{ output: string | null }>(app.db, "select output from runs where id = ?", askRunId);
+export async function refreshWork(app: App, askRunId: string): Promise<AgentWork | null> {
+  const out = await one<{ output: string | null }>(app.db, "select output from runs where id = ?", askRunId);
   return out?.output ? (JSON.parse(out.output) as { agentWork?: AgentWork }).agentWork ?? null : null;
 }
 
@@ -270,24 +270,24 @@ export function refreshWork(app: App, askRunId: string): AgentWork | null {
 export const maxAutoTurns = (app: App) => app.config.agents.autoAdvance.turns;
 
 /** Coordination turns the main assistant took since the owner last spoke in the work conversation. */
-export function autoTurnsSinceOwner(app: App, work: AgentWork): number {
-  const lastOwner = one<{ at: string }>(
+export async function autoTurnsSinceOwner(app: App, work: AgentWork): Promise<number> {
+  const lastOwner = (await one<{ at: string }>(
     app.db,
     "select max(created_at) at from messages where conversation_id = ? and role = 'user' and json_extract(meta, '$.command') is null",
     work.workConversationId,
-  )?.at ?? "";
-  return one<{ n: number }>(
+  ))?.at ?? "";
+  return (await one<{ n: number }>(
     app.db,
     "select count(*) n from runs where lane = ? and kind = 'ask' and json_extract(input, '$.coordinate') is not null and created_at > ?",
     work.workConversationId,
     lastOwner,
-  )!.n;
+  ))!.n;
 }
 
-export function markRound(app: App, work: AgentWork, runId: string, status: "done" | "failed") {
+export async function markRound(app: App, work: AgentWork, runId: string, status: "done" | "failed") {
   const round = work.rounds.find(r => r.runId === runId);
   if (round) round.status = status;
-  saveWork(app, work, [work.askRunId, runId, ...work.rounds.map(r => r.runId)]);
+  await saveWork(app, work, [work.askRunId, runId, ...work.rounds.map(r => r.runId)]);
 }
 
 /**
@@ -297,46 +297,46 @@ export function markRound(app: App, work: AgentWork, runId: string, status: "don
  * the owner — the loop runs without the owner pushing it, until it is done or stuck.
  */
 /** A backend without reliable per-worker steering rechecks only the selected finished work. */
-export function queueSettledWorkSupplement(app: App, worker: Run) {
+export async function queueSettledWorkSupplement(app: App, worker: Run) {
   if (worker.input.boardTaskId || worker.status === "cancelled") return;
-  return withinTx(app.db, () => {
-    const additions = waitingWorkSupplements(app, worker);
+  return withinTx(app.db, async () => {
+    const additions = await waitingWorkSupplements(app, worker);
     const scope = worker.input.assistantScope as AssistantScope | undefined;
-    const w = additions[0] && refreshWork(app, additions[0].workId);
+    const w = additions[0] && await refreshWork(app, additions[0].workId);
     if (!w || !scope) return;
     try {
-      const id = queueAgentRound(app, w, { agent: String(worker.input.spec ?? "assistant"), task: workSupplementTask(worker, additions),
+      const id = await queueAgentRound(app, w, { agent: String(worker.input.spec ?? "assistant"), task: workSupplementTask(worker, additions),
         assistantScope: scope, execution: worker.input.execution as Execution | undefined, queuedBy: additions.at(-1)!.coordinatorId, spaceId: worker.spaceId ?? undefined });
-      consumeWorkSupplements(app, worker, additions);
+      await consumeWorkSupplements(app, worker, additions);
       return id;
     } catch { return; } // Budget/authorization changed; keep history and the unapplied supplement.
   });
 }
 
-export function onWorkRunSettled(app: App, run: Run): { work: AgentWork; coordinateRunId?: string } | null {
+export async function onWorkRunSettled(app: App, run: Run): Promise<{ work: AgentWork; coordinateRunId?: string } | null> {
   const workId = (run.input as { agentWorkId?: string }).agentWorkId;
   if (!workId) return null;
-  const work = refreshWork(app, workId);
+  const work = await refreshWork(app, workId);
   if (!work) return null;
   const status = run.status === "done" ? "done" : "failed";
-  markRound(app, work, run.id, status);
+  await markRound(app, work, run.id, status);
   // Rounds of an older version's digest step are bookkeeping only; cancelled rounds wait for the owner.
   if ((run.input as { role?: string }).role || run.status === "cancelled") return { work };
-  if (queueSettledWorkSupplement(app, run)) return { work };
-  const task = consumerActive("supervise.long-tasks") ? longTaskForRun(app, run.id) : null;
+  if (await queueSettledWorkSupplement(app, run)) return { work };
+  const task = consumerActive("supervise.long-tasks") ? await longTaskForRun(app, run.id) : null;
   if (task) {
     const note = `工作运行 ${run.id} ${status === "done" ? "已完成" : "失败"}：${truncate(String(run.output.answer ?? run.error ?? ""), 2000)}`;
-    addWorkMessage(app, work, { role: "assistant", text: note, runId: run.id, meta: { record: true } });
-    return { work, coordinateRunId: wakeSupervisor(app, task.id, note) };
+    await addWorkMessage(app, work, { role: "assistant", text: note, runId: run.id, meta: { record: true } });
+    return { work, coordinateRunId: await wakeSupervisor(app, task.id, note) };
   }
-  return { work, coordinateRunId: queueCoordination(app, work, run) };
+  return { work, coordinateRunId: await queueCoordination(app, work, run) };
 }
 
-function queueCoordination(app: App, work: AgentWork, run: Run): string {
+async function queueCoordination(app: App, work: AgentWork, run: Run): Promise<string> {
   const agent = (run.input as { spec?: string }).spec ?? "Agent";
   const round = work.rounds.filter((r) => r.agent === agent).findIndex((r) => r.runId === run.id) + 1;
   const report = run.status === "done" ? String((run.output as { answer?: string }).answer ?? "").trim() || "（没有输出）" : `这一轮失败了：${run.error ?? "未知错误"}`;
-  const messageId = addWorkMessage(app, work, {
+  const messageId = await addWorkMessage(app, work, {
     role: "assistant",
     text: report,
     runId: run.id,
@@ -345,17 +345,17 @@ function queueCoordination(app: App, work: AgentWork, run: Run): string {
   return enqueueCoordination(app, work, messageId, [run.id], `协调：${agent} 第 ${round} 轮${run.status === "done" ? "完成" : "失败"}`);
 }
 
-export function enqueueCoordination(app: App, work: AgentWork, messageId: string, sourceRunIds: string[], title: string): string {
+export async function enqueueCoordination(app: App, work: AgentWork, messageId: string, sourceRunIds: string[], title: string): Promise<string> {
   // The owner may have written in the topic meanwhile: one turn takes both.
-  const userId = runUser(app, work.askRunId);
-  const waiting = queuedInLane(app, work.workConversationId, "ask");
-  if (waiting && runUser(app, waiting.id) === userId && !waiting.input.afterTurn) {
+  const userId = await runUser(app, work.askRunId);
+  const waiting = await queuedInLane(app, work.workConversationId, "ask");
+  if (waiting && await runUser(app, waiting.id) === userId && !waiting.input.afterTurn) {
     const ids = [...((waiting.input.messageIds as string[] | undefined) ?? []), messageId];
     const coordinate = { workId: work.askRunId, sourceRunIds: [...(((waiting.input.coordinate as { sourceRunIds?: string[] } | undefined)?.sourceRunIds) ?? []), ...sourceRunIds] };
-    if (updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: ids, coordinate } })) return waiting.id;
+    if (await updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: ids, coordinate } })) return waiting.id;
   }
-  const thread = getThread(app, work.workConversationId);
-  const r = createRun(app, {
+  const thread = await getThread(app, work.workConversationId);
+  const r = await createRun(app, {
     kind: "ask",
     spaceId: thread.spaceId,
     userId,
@@ -371,12 +371,12 @@ export function enqueueCoordination(app: App, work: AgentWork, messageId: string
  * What a specialist is told about the work so far, besides its own task: the owner's words in the
  * work conversation and the other rounds' results. It may be a fresh session that never saw them.
  */
-export function workContext(app: App, work: AgentWork, forRunId: string): string {
-  const msgs = all<{ role: string; text: string; meta: string; created_at: string; run_id: string | null }>(
+export async function workContext(app: App, work: AgentWork, forRunId: string): Promise<string> {
+  const msgs = (await all<{ role: string; text: string; meta: string; created_at: string; run_id: string | null }>(
     app.db,
     "select role, text, meta, created_at, run_id from messages where conversation_id = ? order by created_at desc limit 30",
     work.workConversationId,
-  ).reverse();
+  )).reverse();
   const lines = msgs
     .filter((m) => m.run_id !== forRunId)
     .map((m) => {
@@ -392,7 +392,7 @@ export function workContext(app: App, work: AgentWork, forRunId: string): string
 /** Open the work topic on Feishu on first use; updates work with the topic id and message id. */
 export async function openWorkTopic(app: App, work: AgentWork, anchorMessageId: string) {
   if (work.larkKey?.includes("#")) return work;
-  const root = getThread(app, work.rootConversationId);
+  const root = await getThread(app, work.rootConversationId);
   if (!(root.channel === "lark" || root.channel.startsWith("lark:")) || !root.key) return work;
   const { deliverToThread } = await import("../../kernel/agent/session/inbox.ts");
   await deliverToThread(
@@ -401,7 +401,7 @@ export async function openWorkTopic(app: App, work: AgentWork, anchorMessageId: 
     `**${work.title}**\n\n这项工作在这个话题里推进：Agent 的结论和需要你决定的事都在这里，你也可以直接在话题里回复补充要求。`,
     { openTopicFrom: anchorMessageId, agentWorkTopic: work.askRunId },
   );
-  return refreshWork(app, work.askRunId) ?? work;
+  return await refreshWork(app, work.askRunId) ?? work;
 }
 
 /**
@@ -411,10 +411,10 @@ export async function openWorkTopic(app: App, work: AgentWork, anchorMessageId: 
  * makes every later report and coordination reply land in the new conversation. The old work is
  * left in place (its history stays readable) and marked so it is not picked up twice.
  */
-export function forkAgentWorkTo(app: App, opts: { askRunId: string; rootConversationId: string; spaceId: string; title: string; agent: string; task: string; execution?: Execution; assistantScope: AssistantScope; queuedBy?: string | null; extraTools?: string[] }): { work: AgentWork; runId: string } {
-  const prev = refreshWork(app, opts.askRunId);
+export async function forkAgentWorkTo(app: App, opts: { askRunId: string; rootConversationId: string; spaceId: string; title: string; agent: string; task: string; execution?: Execution; assistantScope: AssistantScope; queuedBy?: string | null; extraTools?: string[] }): Promise<{ work: AgentWork; runId: string }> {
+  const prev = await refreshWork(app, opts.askRunId);
   if (!prev) throw new Error("找不到要继续的工作");
-  const workThread = createWorkThread(app, { askRunId: opts.askRunId, rootId: opts.rootConversationId, userId: opts.assistantScope.userId, spaceId: opts.spaceId, title: opts.title });
+  const workThread = await createWorkThread(app, { askRunId: opts.askRunId, rootId: opts.rootConversationId, userId: opts.assistantScope.userId, spaceId: opts.spaceId, title: opts.title });
   const work: AgentWork = {
     ...prev,
     askRunId: opts.askRunId,
@@ -428,18 +428,18 @@ export function forkAgentWorkTo(app: App, opts: { askRunId: string; rootConversa
     runs: 0,
   };
   const retired: AgentWork = { ...prev, awaitingUser: true, supersededBy: opts.askRunId };
-  saveWork(app, retired, [prev.askRunId, ...prev.rounds.map((r) => r.runId)]);
+  await saveWork(app, retired, [prev.askRunId, ...prev.rounds.map((r) => r.runId)]);
   // Queued rounds in the old lane would still coordinate into the old topic: drop them.
-  for (const r of all<{ id: string; status: string }>(app.db, "select id,status from runs where lane = ? and status = 'queued'", prev.workConversationId)) {
-    run(app.db, "update runs set status='cancelled', finished_at=?, error=? where id=?", now(), `本人在新话题继续这项工作（${opts.title.slice(0, 40)}）`, r.id);
+  for (const r of await all<{ id: string; status: string }>(app.db, "select id,status from runs where lane = ? and status = 'queued'", prev.workConversationId)) {
+    await run(app.db, "update runs set status='cancelled', finished_at=?, error=? where id=?", now(), `本人在新话题继续这项工作（${opts.title.slice(0, 40)}）`, r.id);
   }
   // The ask run the owner just sent lives in the new conversation and carries the fork; every
   // work lookup (reports, coordination, code-chain handoffs) follows it into the new conversation.
-  saveWork(app, work, [opts.askRunId]);
+  await saveWork(app, work, [opts.askRunId]);
   // Old ask runs keep the previous work so earlier rounds' reports still resolve where they ran.
-  addWorkMessage(app, work, { role: "user", text: opts.task, meta: { agentWork: true, spec: opts.agent, movedFrom: prev.workConversationId } });
-  followAgentWork(app, work, opts.task);
-  const runId = queueAgentRound(app, work, { agent: opts.agent, task: opts.task, execution: opts.execution, assistantScope: opts.assistantScope, queuedBy: opts.queuedBy, extraTools: opts.extraTools });
+  await addWorkMessage(app, work, { role: "user", text: opts.task, meta: { agentWork: true, spec: opts.agent, movedFrom: prev.workConversationId } });
+  await followAgentWork(app, work, opts.task);
+  const runId = await queueAgentRound(app, work, { agent: opts.agent, task: opts.task, execution: opts.execution, assistantScope: opts.assistantScope, queuedBy: opts.queuedBy, extraTools: opts.extraTools });
   return { work, runId };
 }
 
@@ -458,14 +458,14 @@ export const progressMessages = (app: App) => app.config.agents.progress?.messag
  * Everything else is a milestone and is posted: the result (nothing handed on), a question, a
  * failure to hand on (the cap, an error), a turn that answered the owner.
  */
-export function onlyMovedOn(app: App, turnRunId: string, workId: string, messageIds: string[] = []): boolean {
+export async function onlyMovedOn(app: App, turnRunId: string, workId: string, messageIds: string[] = []): Promise<boolean> {
   if (progressMessages(app) !== "milestones") return false;
-  const work = refreshWork(app, workId);
+  const work = await refreshWork(app, workId);
   if (!work || work.awaitingUser || work.supersededBy) return false;
-  if (!one(app.db, "select 1 from runs where kind = 'agent' and json_extract(input, '$.queuedBy') = ? and json_extract(input, '$.agentWorkId') = ? limit 1", turnRunId, workId)) return false;
-  if (one(app.db, "select 1 from asks where run_id = ? limit 1", turnRunId)) return false;
+  if (!await one(app.db, "select 1 from runs where kind = 'agent' and json_extract(input, '$.queuedBy') = ? and json_extract(input, '$.agentWorkId') = ? limit 1", turnRunId, workId)) return false;
+  if (await one(app.db, "select 1 from asks where run_id = ? limit 1", turnRunId)) return false;
   for (const id of messageIds) {
-    const m = one<{ role: string; meta: string }>(app.db, "select role, meta from messages where id = ?", id);
+    const m = await one<{ role: string; meta: string }>(app.db, "select role, meta from messages where id = ?", id);
     if (!m || m.role !== "user") continue;
     const meta = JSON.parse(m.meta || "{}") as Record<string, unknown>;
     if (!meta.agentReport && !meta.wake && !meta.codeResult && !meta.command) return false;

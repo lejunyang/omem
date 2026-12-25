@@ -14,8 +14,8 @@ const states: Record<NominationRow["status"], ProposalState> = {
 };
 const select = `select n.*,r.user_id run_user from distill_nominations n left join runs r on r.id=n.run_id`;
 // The original HTTP routes are installation-owner-only. Generic reads keep that boundary.
-function authorized(app: App, caller: ProposalCaller) {
-  const access = capabilityAccess(app, caller.userId, null);
+async function authorized(app: App, caller: ProposalCaller) {
+  const access = await capabilityAccess(app, caller.userId, null);
   return access.active && access.preset === "owner";
 }
 function adapt(row: Row): Proposal {
@@ -30,22 +30,22 @@ function adapt(row: Row): Proposal {
     resultRefs: row.status === "written" || row.status === "merged" ? JSON.parse(row.result) : [], createdAt: row.created_at,
   };
 }
-function readRow(app: App, id: string, caller: ProposalCaller) {
-  if (!authorized(app, caller)) throw new HttpError(403, "你不能查看沉淀提名");
-  const row = one<Row>(app.db, `${select} where n.id=?`, id);
+async function readRow(app: App, id: string, caller: ProposalCaller) {
+  if (!await authorized(app, caller)) throw new HttpError(403, "你不能查看沉淀提名");
+  const row = await one<Row>(app.db, `${select} where n.id=?`, id);
   if (!row) throw new HttpError(404, "没有这条提名");
   return row;
 }
-function current(app: App, entry: Proposal, caller: ProposalCaller) {
+async function current(app: App, entry: Proposal, caller: ProposalCaller) {
   if (entry.ref.kind !== kindId) throw new HttpError(400, "沉淀提议种类不匹配");
-  const row = readRow(app, entry.ref.id, caller);
+  const row = await readRow(app, entry.ref.id, caller);
   if (adapt(row).version !== entry.version) throw new ProposalConflictError(entry.ref);
   if (row.status !== "owner") throw new HttpError(409, "这条提名不在等待人工决定");
   return row;
 }
 async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
   if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 201) throw new HttpError(400, "提议提供方每批条数须为 1–201");
-  if (query.kind !== undefined && query.kind !== kindId || !authorized(app, caller)) return { entries: [], next: null };
+  if (query.kind !== undefined && query.kind !== kindId || !await authorized(app, caller)) return { entries: [], next: null };
   const where: string[] = [], params: SqlParams = [];
   if (query.state !== undefined) {
     const native = (Object.keys(states) as NominationRow["status"][]).filter(state => states[state] === query.state);
@@ -58,7 +58,7 @@ async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
     where.push("(n.created_at < ? or (n.created_at=? and (? < ? or (?=? and n.id > ?))))");
     params.push(cursor.createdAt, cursor.createdAt, cursor.kind, kindId, cursor.kind, kindId, cursor.id);
   }
-  const entries = all<Row>(app.db, `${select} ${where.length ? `where ${where.join(" and ")}` : ""} order by n.created_at desc,n.id limit ?`, ...params, query.limit + 1)
+  const entries = (await all<Row>(app.db, `${select} ${where.length ? `where ${where.join(" and ")}` : ""} order by n.created_at desc,n.id limit ?`, ...params, query.limit + 1))
     .map(adapt).sort(compareProposals);
   return { entries: entries.slice(0, query.limit), next: entries.length > query.limit ? encodeProposalCursor(entries[query.limit - 1]) : null };
 }
@@ -67,22 +67,22 @@ async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
 export const distillNominationProposalKind: ProposalKind = {
   id: kindId, label: "沉淀提名", list,
   async read(app, id, caller) {
-    const row = readRow(app, id, caller), proposal = adapt(row);
+    const row = await readRow(app, id, caller), proposal = adapt(row);
     return { proposal, diff: await this.preview(app, proposal), actions: row.status === "owner" ? ["adopt", "reject"] : [],
       originView: { origin: row.origin, by: row.by, note: row.note, batchRun: row.batch_run, writeRun: row.write_run, existing: JSON.parse(row.existing) } };
   },
   decision: () => null,
-  async validate(app, entry, caller) { current(app, entry, caller); },
+  async validate(app, entry, caller) { await current(app, entry, caller); },
   async preview(_app, entry) { return [{ label: "沉淀草稿", before: null, after: (entry.change as { detail: string }).detail }]; },
   async adopt(app, entry, caller) {
-    current(app, entry, caller);
-    decideNomination(app, entry.ref.id, { status: "pending" });
-    return adapt(readRow(app, entry.ref.id, caller));
+    await current(app, entry, caller);
+    await decideNomination(app, entry.ref.id, { status: "pending" });
+    return adapt(await readRow(app, entry.ref.id, caller));
   },
   async reject(app, entry, caller, note) {
-    current(app, entry, caller);
-    decideNomination(app, entry.ref.id, { status: "rejected", note });
-    return adapt(readRow(app, entry.ref.id, caller));
+    await current(app, entry, caller);
+    await decideNomination(app, entry.ref.id, { status: "rejected", note });
+    return adapt(await readRow(app, entry.ref.id, caller));
   },
   summary: entry => ({ text: entry.title, link: "#/data" }),
 };

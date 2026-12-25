@@ -12,22 +12,22 @@ import * as store from "../../../../src/loops/rules/store.ts";
 import { testApp } from "../../../helpers.ts";
 
 it("两版都命中时只报告动作变化，不认领、不点火、不外发", async () => {
-  const app = testApp();
+  const app = await testApp();
   try {
-    run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,msg_type,content,create_ms,mentions) values(?,?,?,?,?,?,?,?)",
+    await run(app.db, "insert into lark_messages(message_id,chat_id,sender_name,sender_kind,msg_type,content,create_ms,mentions) values(?,?,?,?,?,?,?,?)",
       "om_replay", "oc_source", "小王", "user", "text", "项目 A 发布", Date.now(), "[]");
-    const saved = store.saveRule(app, {
+    const saved = await store.saveRule(app, {
       name: "发布提醒", description: "项目 A 发布时通知我", enabled: true,
       conditions: { field: "message.text", op: "contains", value: "发布" }, judge: "code+ai",
       actions: [{ type: "notify" }],
     }, "user", "owner");
-    const snapshot = () => ({
-      rules: all(app.db, "select * from rules"),
-      claims: all(app.db, "select * from rule_handled"),
-      firings: all(app.db, "select * from rule_firings"),
-      handled: all(app.db, "select * from handled_messages"),
+    const snapshot = async () => ({
+      rules: await all(app.db, "select * from rules"),
+      claims: await all(app.db, "select * from rule_handled"),
+      firings: await all(app.db, "select * from rule_firings"),
+      handled: await all(app.db, "select * from handled_messages"),
     });
-    const before = snapshot();
+    const before = await snapshot();
     vi.spyOn(ruleContext("lark") as Required<RuleContextChannel>, "capturedOwnerId").mockResolvedValue("ou_capture");
     vi.spyOn(decision, "judgeYesNo").mockResolvedValue({ yes: true, reason: "项目 A 发布", by: "decision" });
     const forbidden = () => { throw new Error("回放触发了实际操作"); };
@@ -55,7 +55,7 @@ it("两版都命中时只报告动作变化，不认领、不点火、不外发"
     });
     // 点火路径会捕获部分错误，即使异常被吞掉，调用记录也会让测试失败。
     for (const effect of effects) expect(effect).not.toHaveBeenCalled();
-    expect(snapshot()).toEqual(before);
+    expect(await snapshot()).toEqual(before);
   } finally {
     vi.restoreAllMocks();
     app.db.close();

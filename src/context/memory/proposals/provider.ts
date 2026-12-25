@@ -17,16 +17,16 @@ export const memoryPromotionProposalKind: ProposalKind = {
     let source, from: Level, targetSpaceId: string;
     if (to.level === "library") {
       // Space → library: lands in the configured library space (409 without one), adopted by settings managers.
-      source = spaceSource(app, ref.slice(4), caller.userId);
-      targetSpaceId = libraryLanding(app, source.spaceId);
+      source = await spaceSource(app, ref.slice(4), caller.userId);
+      targetSpaceId = await libraryLanding(app, source.spaceId);
       from = { level: "space", spaceId: source.spaceId };
     } else {
-      source = promotionSource(app, ref.slice(4), caller.userId);
-      if (!can(app, caller.userId, "memories.view", to.spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
+      source = await promotionSource(app, ref.slice(4), caller.userId);
+      if (!await can(app, caller.userId, "memories.view", to.spaceId)) throw new HttpError(403, "请选择你能读的目标空间");
       targetSpaceId = to.spaceId;
       from = { level: "personal", userId: caller.userId, spaceId: source.spaceId };
     }
-    const target = promotionTarget(app, targetSpaceId, content.subject);
+    const target = await promotionTarget(app, targetSpaceId, content.subject);
     const { excerpt, draft, ...body } = content;
     const published = publishedExcerpt(source, excerpt);
     const where = to.level === "library" ? "全库" : "团队空间";
@@ -41,25 +41,25 @@ export const memoryPromotionProposalKind: ProposalKind = {
   list: (app, query, caller) => listVisibleProposals(app, caller, { ...query, kind: "memory.promote" }),
   read: (app, id, caller) => readProposalDetail(app, caller, { kind: "memory.promote", id }),
   decision: (_app, p) => promotionDecision(p.to),
-  async validate(app, p) { checkedPromotion(app, p); },
+  async validate(app, p) { await checkedPromotion(app, p); },
   async preview(_app, p) {
     const change = memoryPromotionChange.parse(p.change);
     return [{ label: p.to?.level === "library" ? "全库记忆" : "团队记忆", before: change.target?.content ?? null, after: change.body.content }];
   },
-  commit(app, p, _caller, action, note) {
+  async commit(app, p, _caller, action, note) {
     if (action === "adopt") {
       // Recheck after the async validation, under the same transaction as the result and record.
-      const { change, sourceRefs, target } = checkedPromotion(app, p);
+      const { change, sourceRefs, target } = await checkedPromotion(app, p);
       const input = { ...change.body, spaceId: change.targetSpaceId, sourceRefs, userId: null, agent: null, createdBy: "user" as const };
-      const result = target ? supersedeInTransaction(app, target.id, input) : rememberInTransaction(app, input);
+      const result = target ? await supersedeInTransaction(app, target.id, input) : await rememberInTransaction(app, input);
       return { resultRefs: [`mem:${result.id}`], undoUntil: new Date(Date.now() + 7 * 86400_000).toISOString() };
     }
     if (action === "undo") {
-      const result = getMemory(app, p.resultRefs[0].slice(4));
+      const result = await getMemory(app, p.resultRefs[0].slice(4));
       const { body } = memoryPromotionChange.parse(p.change);
       if (result.status !== "active" || result.content !== body.content || result.subject !== body.subject || result.kind !== body.kind)
         throw new HttpError(409, "晋升成果已被更正或撤回，不能撤销；请在目标空间处理最新版本");
-      retractInTransaction(app, result.id, note);
+      await retractInTransaction(app, result.id, note);
       return { resultRefs: p.resultRefs, undoUntil: null };
     }
   },

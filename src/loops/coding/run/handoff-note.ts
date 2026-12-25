@@ -10,8 +10,8 @@ export type Handoff = { kind: string; runId?: string; workId?: string };
  * The host's own cards and notifications about the round, which the owner has already: the handoff
  * report says only what they do not.
  */
-function hostToldNote(app: App, handoff: Handoff | undefined) {
-  const told = handoff ? hostToldOwner(app, handoff) : [];
+async function hostToldNote(app: App, handoff: Handoff | undefined) {
+  const told = handoff ? await hostToldOwner(app, handoff) : [];
   if (!told.length) return "";
   return `
 本人已经收到宿主关于这一轮的卡片和通知（下面），内容本人看得到：
@@ -21,16 +21,16 @@ ${told.join("\n")}
 `;
 }
 
-export function waitingTasksNote(app: App, handoff: Handoff | undefined, messages: ThreadMessage[]) {
+export async function waitingTasksNote(app: App, handoff: Handoff | undefined, messages: ThreadMessage[]) {
   return handoff?.kind === "code-tasks" && handoff.workId && !messages.some(m => m.meta.codeTasks) &&
-    listTasks(app, handoff.workId).some(t => t.state === "assistant") ? `\n\n${waitingText(app, handoff.workId)}` : "";
+    (await listTasks(app, handoff.workId)).some(t => t.state === "assistant") ? `\n\n${await waitingText(app, handoff.workId)}` : "";
 }
 
-export function handoffNote(app: App, handoff: Handoff, messages: ThreadMessage[], addedTasks: string) {
+export async function handoffNote(app: App, handoff: Handoff, messages: ThreadMessage[], addedTasks: string) {
   return handoff.kind === "code-tasks"
     ? `# 交办里有修改项或提问等你处理
 
-${renderMessages(messages, app)}${addedTasks}
+${await renderMessages(messages, app)}${addedTasks}
 
 交办还在推进，别的项照常在做。上面“等你处理”的项是编码 Agent 和评审处理不了、交给你的（没有问本人）。你是发起交办的人，不是转发的人：先对照“这次交办原来要的”想清楚这一项对本人要的东西重不重要，再逐项用 settle_code_task 处理：
 - retry：你查清楚了原因或换了做法，note 写清编码 Agent 这次具体怎么做（太大的写明先做哪一部分，依赖别的项的写明顺序）；
@@ -42,7 +42,7 @@ ${renderMessages(messages, app)}${addedTasks}
     : handoff.kind === "design"
     ? `# 交办的方案等你确认
 
-${renderMessages(messages, app)}
+${await renderMessages(messages, app)}
 
 本人把没有待定问题的方案交给你确认（设置 → 推进工作 → 方案先行：没有要本人定的由助手确认）。你是发起交办的人：对照本人原来要的和之前说过的话看这份方案（全文用 read_design）——做法是不是本人要的、有没有超出需求、事实和影响有没有漏。
 - 做法对：settle_design approve，交办接着编码；
@@ -52,13 +52,13 @@ ${renderMessages(messages, app)}
 确认了、没有要告诉本人的，调用 stay_quiet 结束这一轮。`
     : `# 编码交办停下了
 
-${renderMessages(messages, app)}
+${await renderMessages(messages, app)}
 
 上面是宿主写的结果：停下的原因、现在等谁、这次交办原来要的和进展。你是发起交办的人，不是转发的人：先对照原来要的判断现在离它多远——本人要的功能能不能用了、还差什么才能交付、剩下的修改项是在补需求还是在磨现在的用法碰不到的边界。
 
 1. 用 settle_code_task 处理“等你处理”的项（retry 写清这次怎么做，later 记成以后再做，skip 写理由，owner 只在要本人取舍时写 question 和 options）；需求已经做完、剩下的待做项和原来要的无关的，也可以 later。你 retry 的项在自动推进的轮数之内会接着开下一轮。
 2. 给本人写一条汇报，用本人的话，不用修改项编号和宿主的说法（“阶段评审”“修改项”“T41–T45”都不要出现，要指某一处就说它是什么问题）：本人要的哪些已经能用、还差什么、你的判断和建议（比如“功能已经齐了，剩下的是并发边界，建议先推上去在真机上试，剩下的记着以后再说”）。发现交办偏离了原来的问题，直接说出来。
 3. 编码 Agent 的提问和 Git 同步冲突先按上面列出的动作处理，只有确实需要本人定的才转交；跟本人说不用处理之前，先撤回还开着的卡片。只有“在等本人决定”的项、宿主问本人要不要先推送，以及轮数用完、本人暂停、运行失败时，才需要本人回复；写清本人要决定的是什么，给的选择是本人看得懂的做法，不是转给编码 Agent 的指令。其余不要让本人确认或回复。
-${hostToldNote(app, handoff)}
+${await hostToldNote(app, handoff)}
 这一轮不能交办、续轮或推送（continue_code_run、apply_code_run 不可用）。`;
 }

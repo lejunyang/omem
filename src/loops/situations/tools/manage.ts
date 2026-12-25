@@ -13,27 +13,27 @@ import { HttpError } from "../../../core/util.ts";
 export function registerSituationTools() {
   def({ name: "save_situation", write: true, schema: saveSituationArgs,
     description: "新建或修改一条持续跟进的规则（一类会反复发生的事，命中后开一次跟进：建事项、窗口内自己复查、结束写小结）：名字、本人给的说明、一句话描述什么时候开始（recognize，宿主编成触发条件；本人在规则页手改过条件的不会被覆盖）、这一次的群里的回复档、同时进行上限、每天新开次数、每一回的窗口和群里静默几天自动结束；修改提供 id，没写的项不变。和本人说话时叫它“持续跟进的规则”。只有本人明确要求才传 owner_requested=true，否则回复后等本人确认。",
-    handler: (ctx, a) => saveFromChat(ctx, a, ownerAskedThisTurn(ctx), sp => writeSpace(ctx, sp, "rules.edit"), runLarkChat(ctx)) });
+    handler: async (ctx, a) => saveFromChat(ctx, a, await ownerAskedThisTurn(ctx), sp => writeSpace(ctx, sp, "rules.edit"), await runLarkChat(ctx)) });
 
   def({ name: "start_situation", write: true, schema: startSituationArgs,
     description: "本人明确说某件事已经开始或现在要开始时，用已有持续跟进规则的名字或 id 和这次的范围手动开一次跟进。不要把假设或询问当开始。",
-    handler: (ctx, a) => startFromChat(ctx, a, ownerAskedThisTurn(ctx), sp => writeSpace(ctx, sp, "items.edit")) });
+    handler: async (ctx, a) => startFromChat(ctx, a, await ownerAskedThisTurn(ctx), sp => writeSpace(ctx, sp, "items.edit")) });
 
   def({ name: "read_situation_review", schema: readSituationReviewArgs,
     description: "分页读本次跟进的影子回复或后来真人答复；after用next，真人分页另带message，more=false才读完。",
-    handler: (ctx, a) => {
-      const i = situationOfRun(ctx.app, ctx.runId, ctx.userId);
+    handler: async (ctx, a) => {
+      const i = await situationOfRun(ctx.app, ctx.runId, ctx.userId);
       if (!i) throw new HttpError(403, "只能读取本次持续跟进的复查材料");
-      space(ctx, i.spaceId);
-      return JSON.stringify(readSituationReview(ctx.app, i, a));
+      await space(ctx, i.spaceId);
+      return JSON.stringify(await readSituationReview(ctx.app, i, a));
     } });
 
   def({ name: "mark_situation", write: true, schema: markSituationArgs,
     description: "这一次跟进记录业务归属、结局或影子回复判定；判断必须带依据，shadow填本次影子编号。",
-    handler: (ctx, a) => {
-      const i = situationOfRun(ctx.app, ctx.runId, ctx.userId);
+    handler: async (ctx, a) => {
+      const i = await situationOfRun(ctx.app, ctx.runId, ctx.userId);
       if (!ctx.runId || !i) throw new HttpError(403, "只能记录本次持续跟进的判断");
-      writeSpace(ctx, i.spaceId, "items.edit");
+      await writeSpace(ctx, i.spaceId, "items.edit");
       return markSituation(ctx.app, i, a, ctx.runId);
     } });
 

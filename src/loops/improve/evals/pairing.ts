@@ -15,8 +15,8 @@ export function sumUsage(usages: EvalUsage[]): EvalUsage {
   return usages.reduce((a, u) => ({ input: a.input + u.input, output: a.output + u.output, cached: a.cached === null || u.cached === null ? null : a.cached + u.cached, reported: a.reported + u.reported, missing: a.missing + u.missing }), emptyUsage());
 }
 /** One indexed row, shared with the live usage statistics; no scan of the event history. */
-export function latestUsage(app: App, runId: string) {
-  const row = one<{ seq: number; data: string }>(app.db, `select seq,data from run_events indexed by progress_tokens where run_id=? and type='usage'
+export async function latestUsage(app: App, runId: string) {
+  const row = await one<{ seq: number; data: string }>(app.db, `select seq,data from run_events indexed by progress_tokens where run_id=? and type='usage'
     and json_type(data,'$.input')='integer' and json_type(data,'$.output')='integer' order by seq desc limit 1`, runId);
   const data = json<{ input: number; output: number; cached?: number }>(row?.data, { input: 0, output: 0 });
   return { seq: row?.seq ?? 0, usage: { input: data.input, output: data.output, cached: data.cached ?? null, reported: row ? 1 : 0, missing: row ? 0 : 1 } satisfies EvalUsage };

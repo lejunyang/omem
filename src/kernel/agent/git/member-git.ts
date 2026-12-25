@@ -44,8 +44,8 @@ function save(file: string, state: State) {
  * Who a member's commits are by: what their Git login set in their account folder, else their omem account's
  * email. Null: neither is known. Read as the sandbox reads it, a link planted there names no other file.
  */
-export function personIdentity(app: App, userId: string): GitIdentity | null {
-  const user = findUser(app, userId);
+export async function personIdentity(app: App, userId: string): Promise<GitIdentity | null> {
+  const user = await findUser(app, userId);
   const config = process.platform === "linux" ? readSandboxConfig(join(accountHome(app, userId), ".gitconfig")).toString() : "";
   const set = (key: string) => config && git(app.home, ["config", "--file", "-", "--no-includes", "--get", key], config).stdout.trim();
   const email = set("user.email") || user?.email;
@@ -53,13 +53,13 @@ export function personIdentity(app: App, userId: string): GitIdentity | null {
 }
 
 /** Who commits made here are by: in a delegation that stays in the sandbox the person who started it, when known; else omem. */
-function committer(app: App, actor: string): GitIdentity {
+async function committer(app: App, actor: string): Promise<GitIdentity> {
   const [runId] = actor.split(/[\\/]/);
-  return (delegationInSandbox(app, runId) && personIdentity(app, runUser(app, runId))) || { name: "omem", email: "omem@localhost" };
+  return (await delegationInSandbox(app, runId) && await personIdentity(app, await runUser(app, runId))) || { name: "omem", email: "omem@localhost" };
 }
 
 /** Only the gitdir is writable in the agent namespace. The pointer and receipt stay host-owned. */
-export function memberGitMount(app: App, actor: string, space: string, tree: string, common: string, branch?: string) {
+export async function memberGitMount(app: App, actor: string, space: string, tree: string, common: string, branch?: string) {
   const root = location(app, actor, space);
   const dir = join(root, "git");
   const pointer = join(root, "pointer");
@@ -88,7 +88,7 @@ export function memberGitMount(app: App, actor: string, space: string, tree: str
       writeFileSync(join(repo, "objects/info/alternates"), join(common, "objects") + "\n");
       const local = ["--git-dir", repo, "--work-tree", tree];
       checked(tmp, [...local, "config", "core.bare", "false"]);
-      const { name, email } = committer(app, actor);
+      const { name, email } = await committer(app, actor);
       checked(tmp, [...local, "config", "user.name", name]);
       checked(tmp, [...local, "config", "user.email", email]);
       checked(tmp, [...local, "symbolic-ref", "HEAD", ref || "refs/heads/work"]);
@@ -345,7 +345,7 @@ export async function receiveMemberGit(app: App, actor: string, space: string, t
     };
     verify();
     rmSync(pack, { force: true });
-    await exportPack(state, root, message, pack, committedOnly, committer(app, actor));
+    await exportPack(state, root, message, pack, committedOnly, await committer(app, actor));
     if (!statSync(pack).size) {
       if (verify() !== state.base) throw new Error("成员分支与待接收的提交不一致");
       return true;

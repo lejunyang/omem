@@ -13,9 +13,9 @@ function ordinaryRef(path: string) {
   return path.startsWith("references/") && /\.(?:md|txt)$/i.test(path) &&
     path.split("/").every(p => p && !p.startsWith(".") && !/secret|credential|password|passwd|private[-_]?key|api[-_]?key|token|bearer|密钥|密码|令牌/i.test(p));
 }
-export function sharedSkillReader(app: App, userId: string, options: { outside?: ReadonlySet<string>; publishedOnly?: boolean } = {}) {
-  const manage = !options.publishedOnly && can(app, userId, "agents.manage");
-  const outside = options.outside ?? (manage ? undefined : skillsOutsideScope(app, undefined, accessibleSpaces(app, userId)));
+export async function sharedSkillReader(app: App, userId: string, options: { outside?: ReadonlySet<string>; publishedOnly?: boolean } = {}) {
+  const manage = !options.publishedOnly && await can(app, userId, "agents.manage");
+  const outside = options.outside ?? (manage ? undefined : await skillsOutsideScope(app, undefined, await accessibleSpaces(app, userId)));
   const groups = loadSkillGroups(app, outside);
   function visible(skill: Skill) {
     return !outside?.has(skill.name) && (manage || (skill.status === "active" && skillEnabled(groups, skill.name)));

@@ -12,10 +12,10 @@ export type LadderKeys = { /** kv：上次问的时间。 */ asked: string; /** 
 
 /** 只看最近这么久的；问过一次以后这么久不再问。 */
 const WINDOW_DAYS = 60, ASK_AGAIN_DAYS = 30, DAY = 86_400_000;
-const kv = (app: App, key: string) => one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value;
+const kv = async (app: App, key: string) => (await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value;
 
-export function countFrom(app: App, keys: Pick<LadderKeys, "reset">) {
-  const window = new Date(Date.now() - WINDOW_DAYS * DAY).toISOString(), reset = kv(app, keys.reset);
+export async function countFrom(app: App, keys: Pick<LadderKeys, "reset">) {
+  const window = new Date(Date.now() - WINDOW_DAYS * DAY).toISOString(), reset = await kv(app, keys.reset);
   return reset && reset > window ? reset : window;
 }
 export const startOver = (app: App, keys: Pick<LadderKeys, "reset">, at = now()) => setKv(app.db, keys.reset, at);
@@ -27,10 +27,10 @@ export function inARow<T>(latestFirst: readonly T[], counts: (x: T) => boolean) 
 }
 
 /** 够 `after` 次了、近一个月没问过，就问一次；`after` 是 0 的从不问。 */
-export function askToSendDirectly(app: App, keys: LadderKeys, after: number, streak: () => number, ask: () => Parameters<typeof createAsk>[1]): Ask | null {
-  if (!after || streak() < after) return null;
-  const last = Date.parse(kv(app, keys.asked) ?? "");
+export async function askToSendDirectly(app: App, keys: LadderKeys, after: number, streak: () => number | Promise<number>, ask: () => Parameters<typeof createAsk>[1] | Promise<Parameters<typeof createAsk>[1]>): Promise<Ask | null> {
+  if (!after || await streak() < after) return null;
+  const last = Date.parse(await kv(app, keys.asked) ?? "");
   if (Number.isFinite(last) && Date.now() - last < ASK_AGAIN_DAYS * DAY) return null;
-  setKv(app.db, keys.asked, now());
-  return createAsk(app, ask());
+  await setKv(app.db, keys.asked, now());
+  return createAsk(app, await ask());
 }

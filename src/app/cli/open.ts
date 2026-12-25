@@ -9,10 +9,10 @@ import { loadProbedModelNames } from "../../loops/improve/probe.ts";
  * personal space, and model names an older version's probes kept (`probe:*`) carried into the one table.
  * Runs are named by the service, not here.
  */
-export function openCliApp(home: string) {
+export async function openCliApp(home: string) {
   const app = App.open(home);
   useProcessZone(app.config.timezone);
-  ensurePersonalSpace(app);
-  loadProbedModelNames(app, false);
+  await ensurePersonalSpace(app);
+  await loadProbedModelNames(app, false);
   return app;
 }

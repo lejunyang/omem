@@ -54,16 +54,16 @@ console.log("echo ready");
 }
 
 describe("plugins with code: trust, services, streams", () => {
-  const apps: ReturnType<typeof testApp>[] = [];
+  const apps: Awaited<ReturnType<typeof testApp>>[] = [];
   afterAll(() => stopPluginServices("probe"));
 
   it("runs a data-directory plugin's code only once trusted, and again only after a change is confirmed", async () => {
-    const app = testApp();
+    const app = await testApp();
     apps.push(app);
     const dir = probePlugin(app.home);
     await loadPlugins(app);
     const p = getPlugin("probe");
-    expect(describePlugin(p)).toMatchObject({ source: "data", trust: "required", tools: [], services: [{ name: "echo", command: "node echo.mjs" }] });
+    expect(await describePlugin(p)).toMatchObject({ source: "data", trust: "required", tools: [], services: [{ name: "echo", command: "node echo.mjs" }] });
     expect(toolList().some((t) => t.name === "probe_ping")).toBe(false);
     expect(findAgentSpec(app, "probe-bot")!.tools).not.toContain("probe_ping");
     // Untrusted: no services either.
@@ -77,7 +77,7 @@ describe("plugins with code: trust, services, streams", () => {
 
       // A tool marked for approval waits for the owner, whatever approvals.tools says.
       app.config.approvals.waitSeconds = 0;
-      const agent = toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", plugin: "probe" }))!;
+      const agent = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", plugin: "probe" })))!;
       expect((await callTool(agent, "probe_click", { x: 3 })).text).toMatch(/需要本人批准/);
 
       // The tool reaches its service, which omem starts on first use.
@@ -87,10 +87,10 @@ describe("plugins with code: trust, services, streams", () => {
       // A change to the code needs confirming again.
       appendFileSync(join(dir, "server.ts"), "// changed\n");
       expect(trustState(app, "probe", dir)).toBe("changed");
-      untrustPlugin(app, "probe");
+      await untrustPlugin(app, "probe");
       expect(toolList().some((t) => t.name === "probe_ping")).toBe(false);
       expect(serviceStatus("probe", p.manifest.services)[0]).toMatchObject({ running: false });
-      expect(describePlugin(p).trust).toBe("required");
+      expect((await describePlugin(p)).trust).toBe("required");
       await trustPlugin(app, "probe");
       expect(trustState(app, "probe", dir)).toBe("trusted");
     } finally {

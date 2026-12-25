@@ -22,8 +22,8 @@ import { testHome, writeHomeConfig } from "../../../helpers.ts";
 const hasPreset = (id: string) => presets.some(p => p.id === id);
 const appHomes = new Set<App>();
 const config = { modules: { disabled: ["items", "lark"] }, context: { disabled: ["definitions"] }, timezone: "Asia/Shanghai" };
-function setup(settings = {}) {
-  const home = testHome(settings, "omem-preset-pack-");
+async function setup(settings = {}) {
+  const home = await testHome(settings, "omem-preset-pack-");
   const app = App.open(home);
   appHomes.add(app);
   return app;
@@ -51,37 +51,37 @@ afterEach(() => {
 });
 
 it("旧版场景包没有预设文件、安装返回也没有新增提示；仅声明依赖时不产生预设文件", async () => {
-  const app = setup();
-  const legacy = packPlugin(app, { id: "oldstyle", name: "旧场景包" });
+  const app = await setup();
+  const legacy = await packPlugin(app, { id: "oldstyle", name: "旧场景包" });
   expect(yaml(legacy.dir)).not.toHaveProperty("scenario");
   expect(existsSync(file(legacy.dir))).toBe(false);
   const old = await installPlugin(app, legacy.dir);
   expect(old).not.toHaveProperty("warnings");
   expect(old).not.toHaveProperty("presetId");
-  const needs = packPlugin(app, { id: "needpages", name: "需要页面", requireContext: ["pages", "pages"] });
+  const needs = await packPlugin(app, { id: "needpages", name: "需要页面", requireContext: ["pages", "pages"] });
   expect(yaml(needs.dir).scenario).toEqual({ requires: { context: ["pages"] } });
   expect(existsSync(file(needs.dir))).toBe(false);
   expect(await installPlugin(app, needs.dir)).not.toHaveProperty("warnings");
 });
 
 it("导出只留下白名单预设引用和去重 ID；安装并加载都不改配置、定时、主体、凭据或启停", async () => {
-  const app = setup(config);
-  ensureDefaultSchedules(app);
-  const member = createUser(app, { id: "fixture-member", name: "合成私人用户" });
-  const connection = storeConnection(app, { userId: member.id, provider: "fixture", accountId: "unshared-fixture-account",
+  const app = await setup(config);
+  await ensureDefaultSchedules(app);
+  const member = await createUser(app, { id: "fixture-member", name: "合成私人用户" });
+  const connection = await storeConnection(app, { userId: member.id, provider: "fixture", accountId: "unshared-fixture-account",
     accountName: "夹具连接", scopes: ["read"], accessToken: "synthetic-vault-access", refreshToken: "synthetic-vault-refresh" });
   setKey(app.home, "demo", "synthetic-key-never-export");
-  const state = () => ({
+  const state = async () => ({
     config: readFileSync(join(app.home, "config.json")),
-    schedules: all(app.db, "select * from schedules order by id"),
-    users: all(app.db, "select * from users order by id"),
-    memberships: all(app.db, "select * from space_members order by space_id,user_id"),
-    connection: getConnection(app, connection.id),
-    connectionSecret: connectionSecrets(app, connection.id),
+    schedules: await all(app.db, "select * from schedules order by id"),
+    users: await all(app.db, "select * from users order by id"),
+    memberships: await all(app.db, "select * from space_members order by space_id,user_id"),
+    connection: await getConnection(app, connection.id),
+    connectionSecret: await connectionSecrets(app, connection.id),
     keys: readFileSync(join(app.home, "secrets", "ai-keys.json")),
   });
-  const before = state();
-  const packed = packPlugin(app, {
+  const before = await state();
+  const packed = await packPlugin(app, {
     id: "scenecore", name: "研发夹具", presetId: "team-development",
     requireModules: ["flows", "wiki", "flows"], requireContext: ["definitions", "flows", "pages", "flows"],
   }, hasPreset);
@@ -97,7 +97,7 @@ it("导出只留下白名单预设引用和去重 ID；安装并加载都不改�
   expect(readPreset(installed.dir)).toEqual(readPreset(packed.dir));
   await reloadPlugin(app, installed.id);
   expect(getPlugin(installed.id).trust).toBe("none");
-  expect(state()).toEqual(before);
+  expect(await state()).toEqual(before);
 
   writeHomeConfig(app.home, {});
   syncModules({});
@@ -107,7 +107,7 @@ it("导出只留下白名单预设引用和去重 ID；安装并加载都不改�
 });
 
 it("收件方遇到未知版本依赖只提示，不让未知预设成为可应用项", async () => {
-  const app = setup();
+  const app = await setup();
   const dir = external(app, "futurepack", { preset: "preset.json", requires: {
     modules: ["future-module", "future-module"], context: ["future-kind"],
   } }, '{"schemaVersion":1,"presetId":"future-preset"}');
@@ -121,21 +121,21 @@ it("收件方遇到未知版本依赖只提示，不让未知预设成为可应�
   expect(existsSync(installed.dir)).toBe(true);
 });
 
-it("导出拒绝任意预设、机器路径、账号和未知 ID，不写包", () => {
-  const app = setup();
+it("导出拒绝任意预设、机器路径、账号和未知 ID，不写包", async () => {
+  const app = await setup();
   const base = { id: "deniedpack", name: "不应写入" };
   for (const patch of [
     { presetId: "secret-token-fixture" }, { presetId: "../preset.json" }, { presetId: "/tmp/preset.json" },
     { requireModules: ["custom-account"] }, { requireContext: ["local-connection"] }, { requireContext: ["someone@example.test"] },
   ]) {
-    expect(() => packPlugin(app, { ...base, ...patch, allow: ["preset.json"] }, hasPreset)).toThrow();
+    await expect(() => packPlugin(app, { ...base, ...patch, allow: ["preset.json"] }, hasPreset)).rejects.toThrow();
     expect(existsSync(join(app.home, "plugins-out", base.id))).toBe(false);
   }
-  expect(() => packPlugin(app, { ...base, presetId: "personal-notes" })).toThrow("只能引用当前版本的内置预设");
+  await expect(() => packPlugin(app, { ...base, presetId: "personal-notes" })).rejects.toThrow("只能引用当前版本的内置预设");
 });
 
 it("导入早于安装拒绝无效相对/绝对路径、任意配置字段、缺文件、过大文件和密钥文本", async () => {
-  const app = setup();
+  const app = await setup();
   for (const [i, fixture] of [
     [{ preset: "../preset.json" }, "{}"],
     [{ preset: "/tmp/preset.json" }, "{}"],
@@ -154,7 +154,7 @@ it("导入早于安装拒绝无效相对/绝对路径、任意配置字段、缺
 });
 
 it.skipIf(process.platform === "win32")("不读取指向包外文件的 preset 符号链接", async () => {
-  const app = setup();
+  const app = await setup();
   const outside = join(app.home, "outside.json");
   writeFileSync(outside, '{"schemaVersion":1,"presetId":"personal-notes"}');
   const dir = external(app, "presetsym", { preset: "preset.json" });
@@ -164,7 +164,7 @@ it.skipIf(process.platform === "win32")("不读取指向包外文件的 preset �
 });
 
 it("通过已有 CLI 与 HTTP 的宿主只读注入传递预设 ID，安装结果只建议应用", async () => {
-  const app = setup(config);
+  const app = await setup(config);
   const program = () => {
     const p = new Command();
     pluginCommands(p, () => app, hasPreset);

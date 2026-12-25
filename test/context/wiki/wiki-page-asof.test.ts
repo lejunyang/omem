@@ -10,18 +10,18 @@ afterEach(() => {
   for (const [k, v] of [["GIT_AUTHOR_DATE", saved.a], ["GIT_COMMITTER_DATE", saved.c]] as const) v === undefined ? delete process.env[k] : (process.env[k] = v);
 });
 
-it("gives a page as it stood at a time from the library history, and nothing before it was written", () => {
-  const app = testApp();
+it("gives a page as it stood at a time from the library history, and nothing before it was written", async () => {
+  const app = await testApp();
   if (!existsSync(join(app.libraryDir, ".git"))) git(app.libraryDir, ["init", "-q"]);
   const at = (iso: string) => { process.env.GIT_AUTHOR_DATE = iso; process.env.GIT_COMMITTER_DATE = iso; };
   at("2026-12-01T01:00:00Z");
-  writePage(app, "personal", "cases/button-disabled", { meta: { title: "按钮置灰" }, body: "原因一：没有分配运营人。" }, { commit: true });
+  await writePage(app, "personal", "cases/button-disabled", { meta: { title: "按钮置灰" }, body: "原因一：没有分配运营人。" }, { commit: true });
   at("2026-12-04T05:48:00Z");
-  writePage(app, "personal", "cases/button-disabled", { meta: { title: "按钮置灰" }, body: "原因一：没有分配运营人。\n原因二：账号被处罚。" }, { commit: true });
+  await writePage(app, "personal", "cases/button-disabled", { meta: { title: "按钮置灰" }, body: "原因一：没有分配运营人。\n原因二：账号被处罚。" }, { commit: true });
 
-  const then = pageAsOf(app, "personal", "cases/button-disabled", "2026-12-04T04:39:07Z");
+  const then = await pageAsOf(app, "personal", "cases/button-disabled", "2026-12-04T04:39:07Z");
   expect(then?.body.trim()).toBe("原因一：没有分配运营人。");
   expect(then?.at).toBe("2026-12-01T01:00:00.000Z");
-  expect(pageAsOf(app, "personal", "cases/button-disabled", "2026-12-04T06:00:00Z")?.body).toContain("账号被处罚");
-  expect(pageAsOf(app, "personal", "cases/button-disabled", "2026-11-01T00:00:00Z")).toBeNull();
+  expect((await pageAsOf(app, "personal", "cases/button-disabled", "2026-12-04T06:00:00Z"))?.body).toContain("账号被处罚");
+  expect(await pageAsOf(app, "personal", "cases/button-disabled", "2026-11-01T00:00:00Z")).toBeNull();
 });

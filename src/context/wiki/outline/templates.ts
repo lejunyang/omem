@@ -43,10 +43,10 @@ extend("wiki", "packOutlines", {
 });
 
 /** 从一套模板开始：只给还没有提纲的空间。 */
-export function applyOutlineSet(app: App, spaceId: string, name: string, userId: string) {
+export async function applyOutlineSet(app: App, spaceId: string, name: string, userId: string) {
   const set = outlineSets().find(s => s.name === name);
   if (!set) throw new HttpError(404, `没有这套模板：${name}`);
   if (listSections(app, spaceId).length) throw new HttpError(409, "这个空间已经有收录提纲了，直接改栏目");
-  writeSections(app, spaceId, set.sections, userId, `套用「${name}」模板`);
+  await writeSections(app, spaceId, set.sections, userId, `套用「${name}」模板`);
   return listSections(app, spaceId);
 }

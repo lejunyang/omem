@@ -22,17 +22,17 @@ export type DraftParams = {
  * freezing is not in the copy: that comes from `askedQuestions` on the library that went on, and the two are put together.
  */
 export async function wikiDraft({ app, since, soon }: World, { spaceId, points, asked, material, none, seed }: DraftParams) {
-  const { userId } = hostAccount(app), judge = evalJudge(app);
+  const { userId } = await hostAccount(app), judge = await evalJudge(app);
   if (!judge.profile) throw new Error(judge.error);
-  const ask = asker(app, judge.profile, spaceId, soon), spaces = [spaceId, ...relatedIds(app, spaceId)];
+  const ask = await asker(app, judge.profile, spaceId, soon), spaces = [spaceId, ...await relatedIds(app, spaceId)];
   // Each from passages of its own: a question about a point that is on the list would only ask the same thing twice.
-  const passages = samplePassages(app, { spaces, userId, count: points + material + none, seed });
+  const passages = await samplePassages(app, { spaces, userId, count: points + material + none, seed });
   const [drafted, made, unanswerable] = await Promise.all([
     draftPoints(app, passages.slice(0, points), ask),
     draftQuestions(app, passages.slice(points, points + material), ask),
     draftUnanswerable(app, passages.slice(points + material), ask, { spaces, userId }),
   ]);
-  const { questions, conversations, seen } = askedQuestions(app, { spaceId, userId, at: since, ...asked });
+  const { questions, conversations, seen } = await askedQuestions(app, { spaceId, userId, at: since, ...asked });
   return {
     points: drafted.items,
     exam: { questions: [...questions, ...made.items, ...unanswerable.items], conversations } satisfies Exam,

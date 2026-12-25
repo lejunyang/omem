@@ -16,35 +16,35 @@ import { testApp } from "../../helpers.ts";
 const servers: FastifyInstance[] = [];
 afterEach(async () => { for (const s of servers.splice(0)) await s.close(); });
 
-function seed() {
-  const app = testApp();
-  createSpace(app, { id: "shop", name: "示例商城", kind: "project" });
-  createUser(app, { id: "wang", name: "小王" });
-  addMember(app, "shop", "wang", "editor");
-  upsertSource(app, { spaceId: "shop", kind: "chat", uri: "lark:oc_demo", title: "退款答疑群", text: "x" });
-  saveOperationRules(app, [{ id: "mr", revision: 1, enabled: true, title: "建合并请求前问本人", match: { kind: "command", executable: "acme", subcommand: ["mr", "create"] }, action: "approve", approval: { approver: "owner", waitSeconds: 60 } }]);
+async function seed() {
+  const app = await testApp();
+  await createSpace(app, { id: "shop", name: "示例商城", kind: "project" });
+  await createUser(app, { id: "wang", name: "小王" });
+  await addMember(app, "shop", "wang", "editor");
+  await upsertSource(app, { spaceId: "shop", kind: "chat", uri: "lark:oc_demo", title: "退款答疑群", text: "x" });
+  await saveOperationRules(app, [{ id: "mr", revision: 1, enabled: true, title: "建合并请求前问本人", match: { kind: "command", executable: "acme", subcommand: ["mr", "create"] }, action: "approve", approval: { approver: "owner", waitSeconds: 60 } }]);
   // Oldest first, as they would be written.
-  audit(app, "owner", "space.member", "shop", { user: "wang", role: "editor" });
-  audit(app, "agent", "lark.mention-reply", "oc_demo", { runId: "r0maaaaaaaaaaaaaaaaa", by: "auto", text: "周四上线后生效。" });
-  audit(app, "owner", "lark.mention-reply.drop", "oc_demo", { reason: "对方撤回了问题" });
-  audit(app, "wang", "command.approve", "acme", { kind: "command", member: "wang", runId: "r0mbbbbbbbbbbbbbbbbb", ruleId: "mr", action: "approve", result: "策略判定", commandLine: "acme mr create" });
-  audit(app, "owner", "command.approve", "acme", { kind: "command", member: "wang", ruleId: "mr", approver: "本人", result: "本人 批准" });
-  audit(app, "wang", "tool.deny", "lark_send", { kind: "tool", member: "wang", ruleId: "gone", action: "deny", result: "denied" });
-  audit(app, "owner", "connection.add", "owner", { provider: "connect-github" });
-  audit(app, "owner", "something.new", "whatever", { result: "照原样" });
+  await audit(app, "owner", "space.member", "shop", { user: "wang", role: "editor" });
+  await audit(app, "agent", "lark.mention-reply", "oc_demo", { runId: "r0maaaaaaaaaaaaaaaaa", by: "auto", text: "周四上线后生效。" });
+  await audit(app, "owner", "lark.mention-reply.drop", "oc_demo", { reason: "对方撤回了问题" });
+  await audit(app, "wang", "command.approve", "acme", { kind: "command", member: "wang", runId: "r0mbbbbbbbbbbbbbbbbb", ruleId: "mr", action: "approve", result: "策略判定", commandLine: "acme mr create" });
+  await audit(app, "owner", "command.approve", "acme", { kind: "command", member: "wang", ruleId: "mr", approver: "本人", result: "本人 批准" });
+  await audit(app, "wang", "tool.deny", "lark_send", { kind: "tool", member: "wang", ruleId: "gone", action: "deny", result: "denied" });
+  await audit(app, "owner", "connection.add", "owner", { provider: "connect-github" });
+  await audit(app, "owner", "something.new", "whatever", { result: "照原样" });
   return app;
 }
 
-it("目标是一次运行时显示它的标题并能点过去", () => {
-  const app = testApp();
-  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款按已发货行分摊" });
-  audit(app, "owner", "share.review", r.id, { share: "sh1" });
-  expect(auditRows(app, "owner").rows[0]).toMatchObject({ text: "分享评审", target: "退款按已发货行分摊", runId: r.id });
+it("目标是一次运行时显示它的标题并能点过去", async () => {
+  const app = await testApp();
+  const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款按已发货行分摊" });
+  await audit(app, "owner", "share.review", r.id, { share: "sh1" });
+  expect((await auditRows(app, "owner")).rows[0]).toMatchObject({ text: "分享评审", target: "退款按已发货行分摊", runId: r.id });
 });
 
-it("每一行用人话说：谁、做了什么、对谁、结果怎样；按类分组，新的在前", () => {
-  const app = seed();
-  const { rows, more } = auditRows(app, "owner");
+it("每一行用人话说：谁、做了什么、对谁、结果怎样；按类分组，新的在前", async () => {
+  const app = await seed();
+  const { rows, more } = await auditRows(app, "owner");
   expect(more).toBe(false);
   expect(rows.map((r) => [r.group, r.actor, r.text, r.target, r.result, r.tone, r.rule])).toEqual([
     ["other", "你", "something.new", "whatever", "照原样", null, null],
@@ -60,28 +60,28 @@ it("每一行用人话说：谁、做了什么、对谁、结果怎样；按类�
   expect(rows[6].detail).toMatchObject({ by: "auto" });
 });
 
-it("按类筛、往前翻；不是本人的看不到记下的原样内容", () => {
-  const app = seed();
-  expect(auditRows(app, "owner", { group: "ops" }).rows.map((r) => r.action)).toEqual(["tool.deny", "command.approve", "command.approve"]);
-  expect(auditRows(app, "owner", { group: "identity" }).rows).toHaveLength(2);
-  expect(auditRows(app, "owner", { group: "access" }).rows.map((r) => r.action)).toEqual(["space.member"]);
-  expect(auditRows(app, "owner", { group: "other" }).rows.map((r) => r.action)).toEqual(["something.new", "connection.add"]);
-  const first = auditRows(app, "owner", { limit: 3 });
+it("按类筛、往前翻；不是本人的看不到记下的原样内容", async () => {
+  const app = await seed();
+  expect((await auditRows(app, "owner", { group: "ops" })).rows.map((r) => r.action)).toEqual(["tool.deny", "command.approve", "command.approve"]);
+  expect((await auditRows(app, "owner", { group: "identity" })).rows).toHaveLength(2);
+  expect((await auditRows(app, "owner", { group: "access" })).rows.map((r) => r.action)).toEqual(["space.member"]);
+  expect((await auditRows(app, "owner", { group: "other" })).rows.map((r) => r.action)).toEqual(["something.new", "connection.add"]);
+  const first = await auditRows(app, "owner", { limit: 3 });
   expect(first.more).toBe(true);
-  const next = auditRows(app, "owner", { limit: 3, before: first.rows[2].id });
+  const next = await auditRows(app, "owner", { limit: 3, before: first.rows[2].id });
   expect(next.rows.map((r) => r.id)).toEqual([first.rows[2].id - 1, first.rows[2].id - 2, first.rows[2].id - 3]);
-  const seen = auditRows(app, "wang");
+  const seen = await auditRows(app, "wang");
   expect(seen.rows.every((r) => Object.keys(r.detail).length === 0)).toBe(true);
   expect(seen.rows.find((r) => r.action === "tool.deny")?.actor).toBe("你的运行");
 });
 
 it("GET /api/security/audit 要能管成员才看得到", async () => {
-  const app = seed();
+  const app = await seed();
   const server = await startServer(app, { port: 0, quiet: true }); servers.push(server);
   const mine = await server.inject("/api/security/audit?group=ops&limit=2");
   expect(mine.statusCode).toBe(200);
   expect(mine.json()).toMatchObject({ more: true, rows: [{ action: "tool.deny" }, { action: "command.approve" }] });
-  const headers = { authorization: `Bearer ${createApiToken(app, "wang", "test")}` };
+  const headers = { authorization: `Bearer ${await createApiToken(app, "wang", "test")}` };
   expect((await server.inject({ url: "/api/security/audit", headers })).statusCode).toBe(403);
   expect((await server.inject("/api/security/audit?group=nope")).statusCode).toBe(400);
 });
@@ -118,9 +118,9 @@ it("代码里会记下的每一种动作都有中文名", () => {
   expect(verbs.has("execute")).toBe(true);
 });
 
-it("保存命令规则不当成跑了一条命令", () => {
-  const app = testApp();
-  audit(app, "owner", "command.rules", "", { count: 2 });
-  audit(app, "owner", "command.protected.settings", "security", {});
-  expect(auditRows(app, "owner").rows.map((r) => [r.group, r.text])).toEqual([["ops", "保存受保护的命令"], ["ops", "保存命令规则"]]);
+it("保存命令规则不当成跑了一条命令", async () => {
+  const app = await testApp();
+  await audit(app, "owner", "command.rules", "", { count: 2 });
+  await audit(app, "owner", "command.protected.settings", "security", {});
+  expect((await auditRows(app, "owner")).rows.map((r) => [r.group, r.text])).toEqual([["ops", "保存受保护的命令"], ["ops", "保存命令规则"]]);
 });

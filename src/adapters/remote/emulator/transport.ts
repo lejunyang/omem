@@ -1,3 +1,4 @@
+import { dbTurn, dbTurnAtFirstQuery, oneAtATime } from "../../../core/db.ts";
 import { createReadStream } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -29,10 +30,10 @@ function samePage(req: IncomingMessage) {
 
 export function registerTransport(server: FastifyInstance, app: App) {
   const sessions = phones(app);
-  function authorize(req: FastifyRequest, reply: FastifyReply) {
+  async function authorize(req: FastifyRequest, reply: FastifyReply) {
     const { id } = req.params as { id: string };
     const phone = sessions.get(id);
-    if (!phone || !samePage(req.raw) || !allowed(app, phone.userId, phone.mode === "host", phone.network)) return;
+    if (!phone || !samePage(req.raw) || !await allowed(app, phone.userId, phone.mode === "host", phone.network)) return;
     if (phone.ticket && req.url === base(phone) + "?launch=" + phone.ticket) {
       phone.ticket = undefined;
       reply.header("set-cookie", cookie(phone));
@@ -42,12 +43,12 @@ export function registerTransport(server: FastifyInstance, app: App) {
     return phone;
   }
   server.post("/phone/:id/session", async (req, reply) => {
-    if (!authorize(req, reply)) return reply.code(404).send();
+    if (!await authorize(req, reply)) return reply.code(404).send();
     return reply.header("x-wasmdroid", "1").send({ ok: true });
   });
   // Register HEAD explicitly. Fastify's automatic HEAD handler replaces the disk length with zero.
   const serve = async (req: FastifyRequest, reply: FastifyReply) => {
-    const p = authorize(req, reply);
+    const p = await authorize(req, reply);
     if (!p) return reply.code(404).send();
     const name = (req.params as { "*": string })["*"] || "index.html";
     if (name === "files/distros/" + image.name) {
@@ -70,12 +71,12 @@ export function registerTransport(server: FastifyInstance, app: App) {
   server.get("/phone/:id/*", { compress: false, exposeHeadRoute: false }, serve);
 
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 9 * 1024 * 1024, perMessageDeflate: false });
-  server.server.on("upgrade", (req, socket, head) => {
+  server.server.on("upgrade", (req, socket, head) => dbTurn(async () => {
     if (!req.url?.startsWith("/phone/")) return;
     const m = /^\/phone\/([a-f0-9]{32})\/(control|wisp|adb\/([a-f0-9]{32}))$/.exec(req.url);
     const p = m ? sessions.get(m[1]) : undefined;
     if (!m || !p || !req.headers.origin || !samePage(req) || cookies(req).omem_phone !== p.clientKey ||
-      !allowed(app, p.userId, p.mode === "host", p.network) || p.ws.size >= 18 ||
+      !await allowed(app, p.userId, p.mode === "host", p.network) || p.ws.size >= 18 ||
       (m[2] === "wisp" && (!p.network || p.relay)) || (m[3] && (!p.bridge || p.mode !== "host"))) return socket.destroy();
     sockets.handleUpgrade(req, socket, head, ws => {
       ws.on("error", () => ws.terminate());
@@ -88,28 +89,28 @@ export function registerTransport(server: FastifyInstance, app: App) {
         relay(ws);
       } else p.bridge!.attach(m[3], ws);
     });
+  }));
+  const check = async (p: Phone) => {
+    if (!await allowed(app, p.userId, p.mode === "host", p.network)) await stop(app, p);
+    else if (p.access !== "off" && !await can(app, p.userId, "ask.send")) await grant(app, p, "off");
+  };
+  const recheck = (user: string) => dbTurnAtFirstQuery(async () => {
+    for (const p of sessions.values()) if (p.userId === user) await check(p);
   });
-  const check = (p: Phone) => {
-    if (!allowed(app, p.userId, p.mode === "host", p.network)) stop(app, p);
-    else if (p.access !== "off" && !can(app, p.userId, "ask.send")) grant(app, p, "off");
-  };
-  const recheck = (user: string) => {
-    for (const p of sessions.values()) if (p.userId === user) check(p);
-  };
   app.events.on("member-access", recheck);
-  const sweep = setInterval(() => {
+  const sweep = setInterval(oneAtATime(async () => {
     for (const p of sessions.values()) {
-      if (Date.now() - p.lastSeen > (p.socket ? 45000 : 60000)) stop(app, p);
+      if (Date.now() - p.lastSeen > (p.socket ? 45000 : 60000)) await stop(app, p);
       else {
-        check(p);
+        await check(p);
         if (sessions.has(p.id)) p.socket?.ping();
       }
     }
-  }, 10000).unref();
-  server.addHook("preClose", async () => {
+  }), 10000).unref();
+  server.addHook("preClose", async () => dbTurn(async () => {
     app.events.off("member-access", recheck);
     clearInterval(sweep);
-    for (const p of sessions.values()) stop(app, p);
+    for (const p of sessions.values()) await stop(app, p);
     sockets.close();
-  });
+  }));
 }

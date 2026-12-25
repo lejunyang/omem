@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { all } from "../../../../core/db.ts";
 import { toItem, type Item, type ItemRow } from "../../store.ts";
@@ -20,13 +21,13 @@ export type Board = Map<string, Piece>;
 const latest = (app: App, days: (string | null | undefined)[]) => days.flatMap(d => (d ? dayOf(app, d) : [])).sort().at(-1) ?? null;
 type Read = { rows: Map<string, OverviewRow>; facts: Map<string, Facts> };
 /** 这几件现在怎么样。`read`：同一轮里各空间只读一遍。 */
-export function piecesOf(app: App, ids: string[], now: Date, read = new Map<string, Read>()): Board {
-  const list = ids.length ? all<ItemRow & { tier: string | null }>(app.db, `select * from items where id in (${ids.map(() => "?").join(",")}) and status<>'candidate' and visibility<>'private' order by created_at,id`, ...ids) : [];
-  return new Map(list.map(r => {
+export async function piecesOf(app: App, ids: string[], now: Date, read = new Map<string, Read>()): Promise<Board> {
+  const list = ids.length ? await all<ItemRow & { tier: string | null }>(app.db, `select * from items where id in (${ids.map(() => "?").join(",")}) and status<>'candidate' and visibility<>'private' order by created_at,id`, ...ids) : [];
+  return new Map(await seqMap(list, async r => {
     let space = read.get(r.space_id);
     if (!space) {
-      const { rows } = trackingOverview(app, r.space_id, null, now.getTime());
-      read.set(r.space_id, space = { rows: new Map(rows.map(x => [x.item.id, x])), facts: new Map(spaceFacts(app, r.space_id, now, rows).map(f => [f.row.item.id, f])) });
+      const { rows } = await trackingOverview(app, r.space_id, null, now.getTime());
+      read.set(r.space_id, space = { rows: new Map(rows.map(x => [x.item.id, x])), facts: new Map((await spaceFacts(app, r.space_id, now, rows)).map(f => [f.row.item.id, f])) });
     }
     const row = space.rows.get(r.id) ?? null, item = toItem(r);
     return [r.id, {
@@ -36,4 +37,4 @@ export function piecesOf(app: App, ids: string[], now: Date, read = new Map<stri
   }));
 }
 /** 推送、线页和拆分的依据都给几个人看，谁的“仅私下”都不算。 */
-export const boardOf = (app: App, lineId: string, now: Date, read?: Map<string, Read>): Board => piecesOf(app, descendantIds(app, lineId, undefined, ""), now, read);
+export const boardOf = async (app: App, lineId: string, now: Date, read?: Map<string, Read>): Promise<Board> => piecesOf(app, await descendantIds(app, lineId, undefined, ""), now, read);

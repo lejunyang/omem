@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -49,25 +50,25 @@ const agent = (app: App, runId: string): ToolContext => ({ app, runId, spaceId: 
 const url = (key: string) => key.split(" ")[1].replace(":id/:action", "re0000000/ignore").replace(":id", "ec0000000");
 
 /** The owner's finished question with a thumbs-down: what the nightly collection picks. */
-function badAnswer(app: App) {
-  const conversationId = ensureConversation(app, { spaceId: "personal" });
-  const mid = addMessage(app, conversationId, "user", "项目 A 的退款要几天");
-  const job = createRun(app, { kind: "ask", spaceId: "personal", userId: "owner", title: "项目 A 的退款要几天", input: { conversationId, messageIds: [mid] } });
-  addMessage(app, conversationId, "assistant", "三天", job.id);
+async function badAnswer(app: App) {
+  const conversationId = await ensureConversation(app, { spaceId: "personal" });
+  const mid = await addMessage(app, conversationId, "user", "项目 A 的退款要几天");
+  const job = await createRun(app, { kind: "ask", spaceId: "personal", userId: "owner", title: "项目 A 的退款要几天", input: { conversationId, messageIds: [mid] } });
+  await addMessage(app, conversationId, "assistant", "三天", job.id);
   const at = new Date().toISOString();
-  run(app.db, "update runs set status='done',finished_at=?,output=?,ai=?,beneficiary_id='owner' where id=?",
+  await run(app.db, "update runs set status='done',finished_at=?,output=?,ai=?,beneficiary_id='owner' where id=?",
     at, JSON.stringify({ answer: "三天" }), JSON.stringify({ profile: "sample", model: "sample", effort: "medium" }), job.id);
-  run(app.db, "insert into feedback(id,channel,message_id,run_id,actor_id,actor_kind,emoji,polarity,at) values(?,'lark',?,?,'sample','owner','ThumbsDown','negative',?)",
+  await run(app.db, "insert into feedback(id,channel,message_id,run_id,actor_id,actor_kind,emoji,polarity,at) values(?,'lark',?,?,'sample','owner','ThumbsDown','negative',?)",
     "feedback-" + job.id, mid, job.id, at);
   return job;
 }
 
 /** A replay finished just now with one suggestion waiting for the owner. */
-function finishedReplay(app: App, baseRunId: string) {
+async function finishedReplay(app: App, baseRunId: string) {
   const at = new Date().toISOString();
-  run(app.db, "insert into replays(id,signal,axis,as_of,base_run_id,at,status,variant,verdict,finished_at) values('rp0000001','negative','S1',?,?,?,'done',?,'win',?)",
+  await run(app.db, "insert into replays(id,signal,axis,as_of,base_run_id,at,status,variant,verdict,finished_at) values('rp0000001','negative','S1',?,?,?,'done',?,'win',?)",
     at, baseRunId, at, JSON.stringify({ question: "项目 A 的退款要几天" }), at);
-  run(app.db, "insert into replay_effects(id,replay_id,target_kind,target_id,effect,note,status,at) values('re0000001','rp0000001','source',null,'level','建议降为仅检索','pending',?)", at);
+  await run(app.db, "insert into replay_effects(id,replay_id,target_kind,target_id,effect,note,status,at) values('re0000001','rp0000001','source',null,'level','建议降为仅检索','pending',?)", at);
   return new Date(Date.now() - 3600_000).toISOString();
 }
 
@@ -77,7 +78,7 @@ afterEach(async () => {
 });
 
 it("全开沿用原规则、定时、角色、工具组、命令和拉取表顺序", async () => {
-  const app = testApp();
+  const app = await testApp();
   const http = await server(app);
   try {
     expect(improveModule.adopts).toEqual({ roles: ["replay-judge", "eval-judge"], runKinds: kinds, schedules: ["replay", "eval-collect"] });
@@ -117,7 +118,7 @@ it("全开沿用原规则、定时、角色、工具组、命令和拉取表顺�
 
 it("关闭后接口、命令、诊断、工具、角色和消费者撤下，再开恢复", async () => {
   for (const config of [closed, {}]) {
-    const app = testApp(testHome(config));
+    const app = await testApp(await testHome(config));
     const http = await server(app);
     const off = config === closed;
     try {
@@ -156,81 +157,81 @@ it("关闭后接口、命令、诊断、工具、角色和消费者撤下，再�
 }, 120000);
 
 it("关闭停止夜间收题和工具录像，定时行和游标原样保留，再开照常收题", async () => {
-  let app = testApp();
+  let app = await testApp();
   const home = app.home;
-  ensureDefaultSchedules(app);
-  run(app.db, "update schedules set enabled=1,cron='35 3 * * *',config='{\"max\":2}' where id='replay'");
-  run(app.db, "update schedules set cron='55 2 * * *' where id='eval-collect'");
+  await ensureDefaultSchedules(app);
+  await run(app.db, "update schedules set enabled=1,cron='35 3 * * *',config='{\"max\":2}' where id='replay'");
+  await run(app.db, "update schedules set cron='55 2 * * *' where id='eval-collect'");
   const stored = () => all(app.db, "select * from schedules where id in ('replay','eval-collect') order by id");
-  const before = stored();
-  badAnswer(app);
-  app.db.close(); writeHomeConfig(home, closed); app = testApp(home);
+  const before = await stored();
+  await badAnswer(app);
+  app.db.close(); writeHomeConfig(home, closed); app = await testApp(home);
   let http = await server(app);
   try {
-    ensureDefaultSchedules(app);
+    await ensureDefaultSchedules(app);
     const listed = (await http.inject("/api/schedules")).json().schedules.map((s: { id: string }) => s.id);
     for (const id of ["replay", "eval-collect"]) {
       expect(listed).not.toContain(id);
       expect(defaultSchedule(id)).toBeUndefined();
-      expect(triggerSchedule(app, id)).toBe(false);
+      expect(await triggerSchedule(app, id)).toBe(false);
       expect((await http.inject({ method: "POST", url: `/api/schedules/${id}/run` })).json()).toEqual({ ok: false });
       expect((await http.inject({ method: "PUT", url: `/api/schedules/${id}`, payload: { enabled: true, cron: "0 1 * * *" } })).statusCode).toBe(404);
     }
     await new Promise<void>(r => setImmediate(r));
-    expect(all(app.db, "select id from eval_cases")).toEqual([]);
-    expect(one(app.db, "select value from kv where key='eval_collect_last'")).toBeUndefined();
-    expect(all(app.db, "select id from runs where kind='replay'")).toEqual([]);
-    expect(stored()).toEqual(before);
+    expect(await all(app.db, "select id from eval_cases")).toEqual([]);
+    expect(await one(app.db, "select value from kv where key='eval_collect_last'")).toBeUndefined();
+    expect(await all(app.db, "select id from runs where kind='replay'")).toEqual([]);
+    expect(await stored()).toEqual(before);
     // An ordinary question still goes in and is queued; its calls are not recorded for the evaluation set.
     const asked = await receive(app, { userId: "owner", channel: "web", chatId: "improve-off", text: "项目 A 的排期？" });
-    expect(getRun(app, asked.runId!)).toMatchObject({ kind: "ask", status: "queued" });
-    expect(disabledRunModule({ kind: "ask", input: "{}" }, () => undefined)).toBeUndefined();
-    expect(isTaped(app, asked.runId)).toBe(false);
+    expect(await getRun(app, asked.runId!)).toMatchObject({ kind: "ask", status: "queued" });
+    expect(await disabledRunModule({ kind: "ask", input: "{}" }, () => undefined)).toBeUndefined();
+    expect(await isTaped(app, asked.runId)).toBe(false);
     expect((await callTool(agent(app, asked.runId!), "list_spaces", {})).isError).toBe(false);
     expect(existsSync(tapePath(app, asked.runId!))).toBe(false);
   } finally { await http.close(); app.db.close(); }
-  writeHomeConfig(home, {}); app = testApp(home);
+  writeHomeConfig(home, {}); app = await testApp(home);
   http = await server(app);
   try {
-    ensureDefaultSchedules(app);
-    expect(stored()).toEqual(before);
+    await ensureDefaultSchedules(app);
+    expect(await stored()).toEqual(before);
     const asked = await receive(app, { userId: "owner", channel: "web", chatId: "improve-on", text: "项目 A 的排期？" });
-    expect(isTaped(app, asked.runId)).toBe(true);
+    expect(await isTaped(app, asked.runId)).toBe(true);
     expect((await callTool(agent(app, asked.runId!), "list_spaces", {})).isError).toBe(false);
     expect(existsSync(tapePath(app, asked.runId!))).toBe(true);
-    expect(triggerSchedule(app, "eval-collect")).toBe(true);
-    await expect.poll(() => all(app.db, "select id from eval_cases where added_by='assistant'").length).toBe(1);
-    expect(one(app.db, "select value from kv where key='eval_collect_last'")).toBeTruthy();
+    expect(await triggerSchedule(app, "eval-collect")).toBe(true);
+    await expect.poll(async () => (await all(app.db, "select id from eval_cases where added_by='assistant'")).length).toBe(1);
+    expect(await one(app.db, "select value from kv where key='eval_collect_last'")).toBeTruthy();
   } finally { await http.close(); app.db.close(); }
 }, 120000);
 
 it("关闭后早上卡片没有昨晚复盘，复盘建议不能采纳，再开照常处理", async () => {
-  let app = testApp();
+  let app = await testApp();
   const home = app.home;
-  const since = finishedReplay(app, badAnswer(app).id);
-  expect(replayDigest(app, since)?.text).toContain("昨晚复盘（1 题）");
+  const since = await finishedReplay(app, (await badAnswer(app)).id);
+  expect((await replayDigest(app, since))?.text).toContain("昨晚复盘（1 题）");
   const effects = () => all(app.db, "select * from replay_effects");
-  const before = effects();
-  app.db.close(); writeHomeConfig(home, closed); app = testApp(home);
+  const before = await effects();
+  app.db.close(); writeHomeConfig(home, closed); app = await testApp(home);
   let http = await server(app);
   try {
-    expect(replayDigest(app, since)).toBeNull();
-    expect(() => resolveEffect(app, "re0000001", "ignore", "owner")).toThrow(/模块 improve 已关闭/);
+    expect(await replayDigest(app, since)).toBeNull();
+    await expect(() => resolveEffect(app, "re0000001", "ignore", "owner")).rejects.toThrow(/模块 improve 已关闭/);
     expect((await http.inject({ method: "POST", url: "/api/replay-effects/re0000001/ignore" })).statusCode).toBe(404);
-    expect(effects()).toEqual(before);
+    expect(await effects()).toEqual(before);
   } finally { await http.close(); app.db.close(); }
-  writeHomeConfig(home, {}); app = testApp(home);
+  writeHomeConfig(home, {}); app = await testApp(home);
   http = await server(app);
   try {
-    expect(replayDigest(app, since)?.effects).toEqual([{ id: "re0000001", label: "建议降为仅检索" }]);
+    expect((await replayDigest(app, since))?.effects).toEqual([{ id: "re0000001", label: "建议降为仅检索" }]);
     expect((await http.inject({ method: "POST", url: "/api/replay-effects/re0000001/ignore" })).json()).toEqual({ status: "ignored", message: "已忽略" });
   } finally { await http.close(); app.db.close(); }
 }, 120000);
 
 it("关闭后重开同一数据目录，排队的复盘、评测和两臂取消并写原因", async () => {
-  let app = testApp();
+  let app = await testApp();
   const home = app.home;
-  const queued = kinds.map(kind => createRun(app, { kind: kind as "replay", title: "排队的复盘或评测", userId: "owner", spaceId: "personal", input: {} }).id);
+  const queued = await seqMap(kinds, async kind => (await createRun(app, { kind: kind as "replay", title: "排队的复盘或评测", userId: "owner", spaceId: "personal", input: {} })).id);
   app.db.close();
   writeHomeConfig(home, closed);
   // The worker is process-wide and starts only once: exercise its real restart path in a child.
@@ -253,14 +254,14 @@ it("关闭后重开同一数据目录，排队的复盘、评测和两臂取消�
   `;
   const worker = spawnSync(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true, encoding: "utf8", timeout: 120000 });
   expect(worker.status, worker.error?.message ?? worker.stderr + worker.stdout).toBe(0);
-  writeHomeConfig(home, {}); app = testApp(home);
+  writeHomeConfig(home, {}); app = await testApp(home);
   try {
-    expect(all(app.db, "select id from runs where status='cancelled'")).toHaveLength(kinds.length + 1);
+    expect(await all(app.db, "select id from runs where status='cancelled'")).toHaveLength(kinds.length + 1);
   } finally { app.db.close(); }
 }, 120000);
 
-it("命令行在模块关闭时拒绝 omem eval 和 omem replay，新文件可单独原生加载", () => {
-  const home = testHome(closed);
+it("命令行在模块关闭时拒绝 omem eval 和 omem replay，新文件可单独原生加载", async () => {
+  const home = await testHome(closed);
   const env = { ...process.env, OMEM_URL: "", OMEM_TOKEN: "", OMEM_HOME: home };
   const cli = (...args: string[]) => spawnSync(process.execPath, ["src/cli.ts", ...args], { env, windowsHide: true, encoding: "utf8", timeout: 120000 });
   for (const args of [["eval", "list"], ["replay", "list"]]) {

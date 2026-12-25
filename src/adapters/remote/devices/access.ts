@@ -1,3 +1,4 @@
+import { seqSome } from "../../../core/seq.ts";
 import type { DeviceContext } from "../../../../packages/plugin-sdk/server.ts";
 import type { App } from "../../../core/app.ts";
 import { accessibleSpaces, personalSpaceId } from "../../../core/users.ts";
@@ -11,29 +12,29 @@ import { deviceProviders } from "../../../kernel/modules/plugins/hooks/process-h
 
 export type ProviderEntry = NonNullable<ReturnType<typeof deviceProviders.get>>;
 
-export function mayUseProviders(app: App, user: string) {
-  const u = capabilityAccess(app, user, null);
+export async function mayUseProviders(app: App, user: string) {
+  const u = await capabilityAccess(app, user, null);
   return u.active && u.kind === "person" && u.preset !== "viewer" && u.preset !== "observer" &&
     !!u.source("remote.devices");
 }
 
 /** An older provider may use a machine login. Only an explicit declaration opens it to members. */
-export function providerSpace(app: App, user: string, entry: ProviderEntry) {
-  if (entry.stopping || !mayUseProviders(app, user) || (entry.def.access !== "members" && !isOwner(app, user))) return;
-  const spaces = accessibleSpaces(app, user);
+export async function providerSpace(app: App, user: string, entry: ProviderEntry) {
+  if (entry.stopping || !await mayUseProviders(app, user) || (entry.def.access !== "members" && !await isOwner(app, user))) return;
+  const spaces = await accessibleSpaces(app, user);
   if (entry.spaces.length) return entry.spaces.find(id => !spaces || spaces.includes(id));
   const personal = personalSpaceId(user);
   return !spaces || spaces.includes(personal) ? personal : spaces[0];
 }
 
-export function hasDeviceProvider(app: App, user: string) {
-  return [...deviceProviders.values()].some(entry => !!providerSpace(app, user, entry));
+export async function hasDeviceProvider(app: App, user: string) {
+  return seqSome([...deviceProviders.values()], async entry => !!await providerSpace(app, user, entry));
 }
 
 /** Only the owning plugin can request this login. It stays bound to the same login until return. */
-export function providerAccount(app: App, user: string, entry: ProviderEntry) {
+export async function providerAccount(app: App, user: string, entry: ProviderEntry) {
   const id = entry.def.memberCredential;
-  if (!id || isOwner(app, user)) return;
+  if (!id || await isOwner(app, user)) return;
   const kind = entry.plugin + ":" + id;
   const method = credentialMethod(kind);
   if (!method || method.plugin !== entry.plugin) throw new HttpError(409, "设备来源尚未注册所需的登录方式");
@@ -42,25 +43,25 @@ export function providerAccount(app: App, user: string, entry: ProviderEntry) {
     lifetime: AbortSignal.any([method.signal, modelLoginLifetime(app, user, kind)]),
   };
 }
-export type ProviderAccount = ReturnType<typeof providerAccount>;
-export const loginCurrent = (app: App, user: string, account: ProviderAccount) =>
-  !account || (!account.lifetime.aborted && usableCredential(app, user, account.kind));
+export type ProviderAccount = Awaited<ReturnType<typeof providerAccount>>;
+export const loginCurrent = async (app: App, user: string, account: ProviderAccount) =>
+  !account || (!account.lifetime.aborted && await usableCredential(app, user, account.kind));
 
 /** Check the caller before even looking for an existing reservation by key. */
-export function requireProvider(app: App, user: string, provider: string) {
+export async function requireProvider(app: App, user: string, provider: string) {
   const entry = deviceProviders.get(provider);
-  const space = entry && providerSpace(app, user, entry);
+  const space = entry && await providerSpace(app, user, entry);
   if (!entry || !space) throw new HttpError(404, "找不到这个设备来源");
-  const account = providerAccount(app, user, entry);
-  if (account && !loginCurrent(app, user, account)) throw new HttpError(403, "请先连接自己的" + account.name);
+  const account = await providerAccount(app, user, entry);
+  if (account && !await loginCurrent(app, user, account)) throw new HttpError(403, "请先连接自己的" + account.name);
   return { entry, space, account };
 }
 
-export function callContext(app: App, user: string, entry: ProviderEntry, space: string, account: ProviderAccount): DeviceContext {
+export async function callContext(app: App, user: string, entry: ProviderEntry, space: string, account: ProviderAccount): Promise<DeviceContext> {
   const timeout = AbortSignal.timeout(30_000);
-  const ctx = entry.context(app, user, space, account ? AbortSignal.any([timeout, account.lifetime]) : timeout);
+  const ctx = await entry.context(app, user, space, account ? AbortSignal.any([timeout, account.lifetime]) : timeout);
   if (!account) return ctx;
-  const login = !account.lifetime.aborted && toolCredentialContext(app, user, account.kind);
+  const login = !account.lifetime.aborted && await toolCredentialContext(app, user, account.kind);
   if (!login) throw new HttpError(403, "请先连接自己的" + account.name);
   return { ...ctx, login: { ...login, signal: ctx.signal } };
 }

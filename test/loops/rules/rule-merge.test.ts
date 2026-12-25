@@ -1,3 +1,4 @@
+import { seqEvery } from "../../../src/core/seq.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -6,7 +7,7 @@ import { agentProfileSchema } from "../../../src/core/config.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { saveAgentSpec } from "../../../src/kernel/agent/prompt/specs.ts";
 import { takeSteering, triggerNote } from "../../../src/loops/chat/steer.ts";
-import { all, run } from "../../../src/core/db.ts";
+import { all, run, dbLater } from "../../../src/core/db.ts";
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { queueRuleSupplement } from "../../../src/loops/rules/actions.ts";
 import { dispatchRuleEvent } from "../../../src/loops/rules/engine.ts";
@@ -30,13 +31,13 @@ const alert = (id: string, text: string, chat = "oc_alerts"): RuleEvent => ({
   via: "test",
 });
 
-function setup(merge?: boolean, mergeReply?: "combined" | "separate") {
-  const app = testApp();
+async function setup(merge?: boolean, mergeReply?: "combined" | "separate") {
+  const app = await testApp();
   saveAgentSpec(app, { name: "alert-analyst", description: "分析报警", prompt: "分析报警。" }, "user");
   setLarkClient({ im: { message: { reply: async () => ({ code: 0, data: { message_id: "om_r" } }) } } });
   // The main bot's channel instance, as startLarkBot registers it: a rule's answer replies through it.
   lark.push(registerChannel(app, larkChannelInstance(app, "main")));
-  const rule = saveRule(app, {
+  const rule = await saveRule(app, {
     name: "报警分析",
     description: "报警卡片开话题分析，直接回复",
     enabled: true,
@@ -56,38 +57,38 @@ it.each([false, true])("keeps the summary of older queued triggers without mater
 });
 
 it("joins triggers that come while the rule's run for that chat is in progress", async () => {
-  const { app, rule, agentRuns } = setup();
+  const { app, rule, agentRuns } = await setup();
   try {
     await dispatchRuleEvent(app, alert("om_1", "CPU 使用率超过 90%"));
-    const [first] = agentRuns();
+    const [first] = await agentRuns();
     expect(first.lane).toBe(`rule:${rule.id}:oc_alerts`);
-    run(app.db, "update runs set status = 'running' where id = ?", first.id);
+    await run(app.db, "update runs set status = 'running' where id = ?", first.id);
     // A burst while it works: one waiting run collects them all.
     await dispatchRuleEvent(app, alert("om_2", "CPU 使用率超过 95%"));
     await dispatchRuleEvent(app, alert("om_3", "接口超时率 12%"));
-    const runs = agentRuns();
+    const runs = await agentRuns();
     expect(runs).toHaveLength(2);
-    const waiting = getRun(app, runs[1].id);
+    const waiting = await getRun(app, runs[1].id);
     expect(waiting.status).toBe("queued");
     expect(waiting.input.resumeFromRun).toBe(first.id);
     expect((waiting.input.triggers as { messageId: string }[]).map((t) => t.messageId)).toEqual(["om_2", "om_3"]);
-    expect(listFirings(app, rule.id).map((f) => f.results[0].detail).find((d) => d.includes("并入"))).toBeTruthy();
+    expect((await listFirings(app, rule.id)).map((f) => f.results[0].detail).find((d) => d.includes("并入"))).toBeTruthy();
     // Another chat is another investigation.
     await dispatchRuleEvent(app, alert("om_9", "磁盘满", "oc_other"));
-    expect(agentRuns()).toHaveLength(3);
+    expect(await agentRuns()).toHaveLength(3);
 
     // The running one takes them at its next tool call; the waiting run is dropped.
-    const note = takeSteering(app, first.id)!;
+    const note = (await takeSteering(app, first.id))!;
     expect(note).toContain("又触发了 2 次");
     expect(note).toContain("om_2");
     expect(note).toContain("om_3");
     expect(note).toContain("reply_to");
-    expect(getRun(app, waiting.id).status).toBe("cancelled");
-    expect(getRun(app, first.id).output.joinedTriggers).toBe(2);
-    expect(takeSteering(app, first.id)).toBeNull();
+    expect((await getRun(app, waiting.id)).status).toBe("cancelled");
+    expect((await getRun(app, first.id)).output.joinedTriggers).toBe(2);
+    expect(await takeSteering(app, first.id)).toBeNull();
     // A trigger after that starts a new waiting run, since the first is still at work.
     await dispatchRuleEvent(app, alert("om_4", "CPU 恢复"));
-    expect(agentRuns().filter((r) => r.status === "queued" && r.lane === first.lane)).toHaveLength(1);
+    expect((await agentRuns()).filter((r) => r.status === "queued" && r.lane === first.lane)).toHaveLength(1);
   } finally {
     setLarkClient(null);
     app.db.close();
@@ -95,29 +96,29 @@ it("joins triggers that come while the rule's run for that chat is in progress",
 });
 
 it("runs what joined after the run ended in that run's agent session, with every trigger in its task", async () => {
-  const { app, agentRuns } = setup();
+  const { app, agentRuns } = await setup();
   const deleted = join(app.home, "deleted.txt");
   app.config.agents.default = "fake";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo", FAKE_DELETE_LOG: deleted } })];
   const server = await startServer(app, { port: 0, quiet: true });
   const exec = async (id: string) => {
-    const out = (await __testHandlers.get("agent")!({ app, run: getRun(app, id), signal: new AbortController().signal, event: (type, data) => addRunEvent(app, id, type, data), output: (data) => setRunOutput(app, id, data) })) as Record<string, unknown>;
-    setRunOutput(app, id, out);
-    flushRunText(app, id);
-    run(app.db, "update runs set status = 'done' where id = ?", id);
+    const out = (await __testHandlers.get("agent")!({ app, run: await getRun(app, id), signal: new AbortController().signal, event: (type, data) => dbLater(() => addRunEvent(app, id, type, data)), output: (data) => setRunOutput(app, id, data) })) as Record<string, unknown>;
+    await setRunOutput(app, id, out);
+    await flushRunText(app, id);
+    await run(app.db, "update runs set status = 'done' where id = ?", id);
     return JSON.parse(String(out.answer)) as { session: string; resumed: boolean; prompt: string };
   };
   try {
     await dispatchRuleEvent(app, alert("om_1", "CPU 使用率超过 90%"));
-    const first = agentRuns()[0];
-    run(app.db, "update runs set status = 'running' where id = ?", first.id);
+    const first = (await agentRuns())[0];
+    await run(app.db, "update runs set status = 'running' where id = ?", first.id);
     await dispatchRuleEvent(app, alert("om_2", "CPU 使用率超过 95%"));
     await dispatchRuleEvent(app, alert("om_3", "接口超时率 12%"));
     // The first ends without another tool call, so nothing was handed to it: the waiting run goes next.
     const a = await exec(first.id);
     await recoverSessionCleanup(app, () => {});
     expect(existsSync(deleted)).toBe(false);
-    const waiting = agentRuns().find((r) => r.status === "queued")!;
+    const waiting = (await agentRuns()).find((r) => r.status === "queued")!;
     const b = await exec(waiting.id);
     expect(b.session).toBe(a.session);
     expect(b.resumed).toBe(true);
@@ -126,7 +127,7 @@ it("runs what joined after the run ended in that run's agent session, with every
     expect(b.prompt).toContain("om_3");
     await recoverSessionCleanup(app, () => {});
     expect(readFileSync(deleted, "utf8").trim()).toBe(a.session);
-    expect(all(app.db, "select session_id from session_cleanup")).toEqual([]);
+    expect(await all(app.db, "select session_id from session_cleanup")).toEqual([]);
   } finally {
     await server.close();
     setLarkClient(null);
@@ -135,16 +136,16 @@ it("runs what joined after the run ended in that run's agent session, with every
 }, 60000);
 
 it("starts every trigger on its own when the rule does not merge", async () => {
-  const { app, agentRuns } = setup(false);
+  const { app, agentRuns } = await setup(false);
   try {
     await dispatchRuleEvent(app, alert("om_1", "CPU 使用率超过 90%"));
-    run(app.db, "update runs set status = 'running' where id = ?", agentRuns()[0].id);
+    await run(app.db, "update runs set status = 'running' where id = ?", (await agentRuns())[0].id);
     await dispatchRuleEvent(app, alert("om_2", "CPU 使用率超过 95%"));
-    const runs = agentRuns();
+    const runs = await agentRuns();
     expect(runs).toHaveLength(2);
     // No lane: they also run side by side, as before.
     expect(runs.map((r) => r.lane)).toEqual([null, null]);
-    expect(takeSteering(app, runs[0].id)).toBeNull();
+    expect(await takeSteering(app, runs[0].id)).toBeNull();
   } finally {
     setLarkClient(null);
     app.db.close();
@@ -152,7 +153,7 @@ it("starts every trigger on its own when the rule does not merge", async () => {
 });
 
 it("queues separate replies in one agent session; a wave waits together in the next run, each trigger still answered on its own", async () => {
-  const { app, rule, agentRuns } = setup(true, "separate");
+  const { app, rule, agentRuns } = await setup(true, "separate");
   const deleted = join(app.home, "deleted.txt");
   app.config.agents.default = "fake";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo", FAKE_DELETE_LOG: deleted } })];
@@ -164,30 +165,30 @@ it("queues separate replies in one agent session; a wave waits together in the n
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     await dispatchRuleEvent(app, alert("om_1", "CPU 使用率超过 90%"));
-    const first = agentRuns()[0];
-    run(app.db, "update runs set status = 'running' where id = ?", first.id);
+    const first = (await agentRuns())[0];
+    await run(app.db, "update runs set status = 'running' where id = ?", first.id);
     // Include a source longer than combined-mode summaries and a trigger in an existing topic.
     const second = alert("om_2", `${"详细材料".repeat(200)}独立核对标记`);
     second.message!.topicId = "omt_second";
     await dispatchRuleEvent(app, second);
-    saveRule(app, { ...rule, temporary: rule.temporary ?? undefined, actions: rule.actions.map((a) => a.type === "agent" ? { ...a, ownTopic: false } : a) });
+    await saveRule(app, { ...rule, temporary: rule.temporary ?? undefined, actions: rule.actions.map((a) => a.type === "agent" ? { ...a, ownTopic: false } : a) });
     await dispatchRuleEvent(app, alert("om_3", "接口超时率 12%"));
-    const runs = agentRuns();
+    const runs = await agentRuns();
     // The third came while the second was still waiting: it joins it instead of queuing one more.
     expect(runs).toHaveLength(2);
     expect(new Set(runs.map((r) => r.lane)).size).toBe(1);
-    expect(getRun(app, runs[1].id).input.resumeFromRun).toBe(first.id);
-    expect((getRun(app, runs[1].id).input.triggers as { messageId: string }[]).map((t) => t.messageId)).toEqual(["om_2", "om_3"]);
-    expect(takeSteering(app, first.id)).toBeNull();
-    expect(runs.slice(1).every((r) => getRun(app, r.id).status === "queued")).toBe(true);
+    expect((await getRun(app, runs[1].id)).input.resumeFromRun).toBe(first.id);
+    expect(((await getRun(app, runs[1].id)).input.triggers as { messageId: string }[]).map((t) => t.messageId)).toEqual(["om_2", "om_3"]);
+    expect(await takeSteering(app, first.id)).toBeNull();
+    expect(await seqEvery(runs.slice(1), async (r) => (await getRun(app, r.id)).status === "queued")).toBe(true);
     let session: string | undefined;
     for (const [i, r] of runs.entries()) {
-      run(app.db, "update runs set status = 'running' where id = ?", r.id);
-      expect(takeSteering(app, r.id)).toBeNull();
-      const out = await __testHandlers.get("agent")!({ app, run: getRun(app, r.id), signal: new AbortController().signal, event: (type, data) => addRunEvent(app, r.id, type, data), output: (data) => setRunOutput(app, r.id, data) }) as Record<string, unknown>;
-      setRunOutput(app, r.id, out);
-      flushRunText(app, r.id);
-      run(app.db, "update runs set status = 'done' where id = ?", r.id);
+      await run(app.db, "update runs set status = 'running' where id = ?", r.id);
+      expect(await takeSteering(app, r.id)).toBeNull();
+      const out = await __testHandlers.get("agent")!({ app, run: await getRun(app, r.id), signal: new AbortController().signal, event: (type, data) => dbLater(() => addRunEvent(app, r.id, type, data)), output: (data) => setRunOutput(app, r.id, data) }) as Record<string, unknown>;
+      await setRunOutput(app, r.id, out);
+      await flushRunText(app, r.id);
+      await run(app.db, "update runs set status = 'done' where id = ?", r.id);
       const result = JSON.parse(String(out.answer)) as { session: string; resumed: boolean; prompt: string };
       if (session) expect(result.session).toBe(session);
       session = result.session;
@@ -204,7 +205,7 @@ it("queues separate replies in one agent session; a wave waits together in the n
       if (i < runs.length - 1) expect(existsSync(deleted)).toBe(false);
     }
     expect(readFileSync(deleted, "utf8").trim()).toBe(session);
-    expect(all(app.db, "select session_id from session_cleanup")).toEqual([]);
+    expect(await all(app.db, "select session_id from session_cleanup")).toEqual([]);
     // The run's own answer goes under its first trigger; the others it answers with lark_send.
     expect(replies).toEqual([{ messageId: "om_1", inThread: true }, { messageId: "om_2", inThread: true }]);
   } finally {
@@ -215,29 +216,29 @@ it("queues separate replies in one agent session; a wave waits together in the n
 }, 60000);
 
 it("separate replies: what someone adds in the running trigger's topic joins that run, apart from the wave waiting behind it", async () => {
-  const { app, agentRuns } = setup(true, "separate");
+  const { app, agentRuns } = await setup(true, "separate");
   try {
     await dispatchRuleEvent(app, alert("om_1", "CPU 使用率超过 90%"));
-    const first = getRun(app, agentRuns()[0].id);
-    run(app.db, "update runs set status = 'running' where id = ?", first.id);
+    const first = await getRun(app, (await agentRuns())[0].id);
+    await run(app.db, "update runs set status = 'running' where id = ?", first.id);
     await dispatchRuleEvent(app, alert("om_2", "接口超时率 12%"));
-    const wave = agentRuns()[1].id;
+    const wave = (await agentRuns())[1].id;
     const front = (n: number) => [{ messageId: `om_add_${n}`, topicId: "omt_1", at: new Date().toISOString(), summary: `补充 ${n}`,
       front: { messageId: `msg:add-${n}`, targetRunId: first.id, sender: "owner", instruction: "照做" } }];
-    const added = queueRuleSupplement(app, first, front(1))!;
-    expect(queueRuleSupplement(app, first, front(2))).toBe(added);
+    const added = (await queueRuleSupplement(app, first, front(1)))!;
+    expect(await queueRuleSupplement(app, first, front(2))).toBe(added);
     expect(added).not.toBe(wave);
     // A new trigger still waits with the wave, never with the additions.
     await dispatchRuleEvent(app, alert("om_3", "磁盘满"));
-    const triggers = (id: string) => (getRun(app, id).input.triggers as { messageId: string }[]).map(t => t.messageId);
-    expect([triggers(wave), triggers(added)]).toEqual([["om_2", "om_3"], ["om_add_1", "om_add_2"]]);
-    const note = takeSteering(app, first.id)!;
+    const triggers = async (id: string) => ((await getRun(app, id)).input.triggers as { messageId: string }[]).map(t => t.messageId);
+    expect([await triggers(wave), await triggers(added)]).toEqual([["om_2", "om_3"], ["om_add_1", "om_add_2"]]);
+    const note = (await takeSteering(app, first.id))!;
     expect(note).toContain("补充了 2 条");
     expect(note).toContain("不是新的触发");
     expect(note).not.toContain("接口超时率");
-    expect(getRun(app, added)).toMatchObject({ status: "cancelled", output: { steeredInto: first.id } });
-    expect(getRun(app, wave).status).toBe("queued");
-    expect(takeSteering(app, first.id)).toBeNull();
+    expect(await getRun(app, added)).toMatchObject({ status: "cancelled", output: { steeredInto: first.id } });
+    expect((await getRun(app, wave)).status).toBe("queued");
+    expect(await takeSteering(app, first.id)).toBeNull();
   } finally {
     setLarkClient(null);
     app.db.close();
@@ -245,30 +246,30 @@ it("separate replies: what someone adds in the running trigger's topic joins tha
 });
 
 it("retires a restarted rule run's replaced session and cleans the last one when the batch ends", async () => {
-  const { app, agentRuns } = setup(true, "separate");
+  const { app, agentRuns } = await setup(true, "separate");
   const deleted = join(app.home, "deleted.txt");
   app.config.agents.default = "fake";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo", FAKE_DELETE_LOG: deleted } })];
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     await dispatchRuleEvent(app, alert("om_1", "检查任务状态"));
-    const [r] = agentRuns();
+    const [r] = await agentRuns();
     const exec = async () => {
-      run(app.db, "update runs set status='running' where id=?", r.id);
-      const out = await __testHandlers.get("agent")!({ app, run: getRun(app, r.id), signal: new AbortController().signal, event: (type, data) => addRunEvent(app, r.id, type, data), output: data => setRunOutput(app, r.id, data) }) as Record<string, unknown>;
-      setRunOutput(app, r.id, out);
+      await run(app.db, "update runs set status='running' where id=?", r.id);
+      const out = await __testHandlers.get("agent")!({ app, run: await getRun(app, r.id), signal: new AbortController().signal, event: (type, data) => dbLater(() => addRunEvent(app, r.id, type, data)), output: data => setRunOutput(app, r.id, data) }) as Record<string, unknown>;
+      await setRunOutput(app, r.id, out);
       return String(out.sessionId);
     };
     const old = await exec();
     // The restart cut the first turn off before its stage was saved (stage-results.ts): the run starts that turn again.
-    setRunOutput(app, r.id, { stageResults: {} });
+    await setRunOutput(app, r.id, { stageResults: {} });
     const next = await exec();
     expect(next).not.toBe(old);
     expect(readFileSync(deleted, "utf8").trim().split("\n")).toEqual([old]);
-    run(app.db, "update runs set status='done' where id=?", r.id);
+    await run(app.db, "update runs set status='done' where id=?", r.id);
     await recoverSessionCleanup(app, () => {});
     expect(readFileSync(deleted, "utf8").trim().split("\n")).toEqual([old, next]);
-    expect(all(app.db, "select session_id from session_cleanup")).toEqual([]);
+    expect(await all(app.db, "select session_id from session_cleanup")).toEqual([]);
   } finally {
     await server.close();
     setLarkClient(null);
@@ -277,15 +278,15 @@ it("retires a restarted rule run's replaced session and cleans the last one when
 }, 60000);
 
 it("does not take a separately queued trigger into an older combined turn", async () => {
-  const { app, rule, agentRuns } = setup();
+  const { app, rule, agentRuns } = await setup();
   try {
     await dispatchRuleEvent(app, alert("om_1", "CPU 使用率超过 90%"));
-    const first = agentRuns()[0];
-    run(app.db, "update runs set status = 'running' where id = ?", first.id);
-    saveRule(app, { ...rule, temporary: rule.temporary ?? undefined, actions: rule.actions.map((a) => a.type === "agent" ? { ...a, mergeReply: "separate" } : a) });
+    const first = (await agentRuns())[0];
+    await run(app.db, "update runs set status = 'running' where id = ?", first.id);
+    await saveRule(app, { ...rule, temporary: rule.temporary ?? undefined, actions: rule.actions.map((a) => a.type === "agent" ? { ...a, mergeReply: "separate" } : a) });
     await dispatchRuleEvent(app, alert("om_2", "接口超时率 12%"));
-    expect(takeSteering(app, first.id)).toBeNull();
-    expect(getRun(app, agentRuns()[1].id).status).toBe("queued");
+    expect(await takeSteering(app, first.id)).toBeNull();
+    expect((await getRun(app, (await agentRuns())[1].id)).status).toBe("queued");
   } finally {
     setLarkClient(null);
     app.db.close();

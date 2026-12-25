@@ -10,8 +10,8 @@ import { setToolResolverForTests } from "../../../../src/core/tools.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
 
-it("migrates the config file without changing ordered legacy approval settings", () => {
-  const { home } = testApp();
+it("migrates the config file without changing ordered legacy approval settings", async () => {
+  const { home } = await testApp();
   const file = join(home, "config.json");
   writeFileSync(file, JSON.stringify({ security: { commandRules: [
     { command: "acme", args: "^read", action: "allow" },
@@ -20,17 +20,17 @@ it("migrates the config file without changing ordered legacy approval settings",
   const config = loadConfig(home);
   expect(config.security.operationRules.map(r => r.action)).toEqual(["allow", "approve"]);
   expect(config.security.operationRules[1]?.approval).toMatchObject({ reuse: "window", approver: "run", approvers: ["owner"] });
-  saveConfig(config, home);
+  await saveConfig(config, home);
   expect(JSON.parse(readFileSync(file, "utf8")).security).toEqual({ egress: config.security.egress, operationRules: config.security.operationRules });
   expect(loadConfig(home).security).toEqual(config.security);
 });
 
 it("protects owner routes, versions edits and keeps scoped rules when adding a command", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
-    createUser(app, { name: "Example", id: "member" });
-    const token = createApiToken(app, "member", "test");
+    await createUser(app, { name: "Example", id: "member" });
+    const token = await createApiToken(app, "member", "test");
     const url = "/api/security/operation-rules";
     for (const method of ["GET", "PUT"] as const) {
       const res = await server.inject({ url, method, headers: { authorization: `Bearer ${token}` } });
@@ -75,7 +75,7 @@ it("protects owner routes, versions edits and keeps scoped rules when adding a c
 });
 
 it("旧设置页保存其他规则仍保留在场审批，显式恢复默认后才按在场放行", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const put = (rules: object[]) => server.inject({ url: "/api/security/operation-rules", method: "PUT", payload: { rules } });

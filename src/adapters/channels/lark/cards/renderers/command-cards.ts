@@ -38,9 +38,9 @@ function preCard(app: App, c: GateContext, state?: CardState) {
 }
 
 /** The approval card (Feishu); `state` once it is settled. */
-export function commandCard(app: App, c: GateContext, runId: string | null, state?: CardState) {
+export async function commandCard(app: App, c: GateContext, runId: string | null, state?: CardState) {
   if (c.pre) return preCard(app, c, state);
-  const info = runInfo(app, runId);
+  const info = await runInfo(app, runId);
   const line = commandLine(c.command, c.shown ?? c.args);
   const guest = c.ruleId?.startsWith("guest/");
   const blocks: Record<string, unknown>[] = [

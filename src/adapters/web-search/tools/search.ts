@@ -31,7 +31,7 @@ export function registerWebSearchTools() {
     schema: z.object({ question: z.string().trim().min(1).max(12000), provider: z.string().optional(), depth: z.enum(["quick", "standard", "deep"]).default("standard"),
       domains: z.array(z.string().regex(/^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$/)).max(20).optional() }),
     handler: async (ctx, a) => {
-      const spaceId = writeSpace(ctx, undefined, "sources.edit");
+      const spaceId = await writeSpace(ctx, undefined, "sources.edit");
       const r = await (await import("../research.ts")).startWebResearch(ctx.app, { ...a, spaceId, userId: ctx.userId, runId: ctx.runId,
         ...(ctx.tools ? { denyTools: toolList().filter(t => !ctx.tools!.has(t.name)).map(t => t.name) } : {}) });
       return JSON.stringify(r);
@@ -42,6 +42,6 @@ export function registerWebSearchTools() {
     name: "web_research_status",
     description: "读本次可访问空间里的深度调研任务状态和报告链接，不重新发起。成员只读自己的任务。",
     schema: z.object({ id: z.string().min(1).max(80) }),
-    handler: async (ctx, a) => JSON.stringify((await import("../research.ts")).researchStatus(ctx.app, a.id, ctx.userId, ctx.spaces)),
+    handler: async (ctx, a) => JSON.stringify(await (await import("../research.ts")).researchStatus(ctx.app, a.id, ctx.userId, ctx.spaces)),
   });
 }

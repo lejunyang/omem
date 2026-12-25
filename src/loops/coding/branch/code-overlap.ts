@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { listLessons } from "../code-lessons.ts";
 import { repoLessonsForTask } from "../injection.ts";
@@ -5,7 +6,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import type { RoleName } from "../../../core/config.ts";
-import { all, one, run as sql } from "../../../core/db.ts";
+import { all, one, run as sql, dbTurn, dbLater } from "../../../core/db.ts";
 import { git, gitAsync } from "../../../core/git.ts";
 import { HttpError, json, now, truncate } from "../../../core/util.ts";
 import { checkCommandOf, latestCheck, worktreesOf } from "../code.ts";
@@ -46,9 +47,9 @@ import { reviewWorkspace, workDirOf } from "./workspaces.ts";
 const turns = new Map<string, Promise<unknown>>();
 
 /** One turn at a time in a check's session for this work (checks that share a session share the turn): verifying, answering the coder, looking again. */
-export function withCheck<T>(app: App, rootId: string, check: string, fn: () => Promise<T>): Promise<T> {
-  const key = `${rootId}\n${workState(app, rootId).sessions?.[check]?.group ?? check}`;
-  const next = (turns.get(key) ?? Promise.resolve()).then(fn, fn);
+export async function withCheck<T>(app: App, rootId: string, check: string, fn: () => Promise<T>): Promise<T> {
+  const key = `${rootId}\n${(await workState(app, rootId)).sessions?.[check]?.group ?? check}`;
+  const next = (turns.get(key) ?? Promise.resolve()).then(() => dbTurn(() => fn()), () => dbTurn(() => fn()));
   const tail = next.then(() => {}, () => {});
   turns.set(key, tail);
   void tail.then(() => {
@@ -58,26 +59,26 @@ export function withCheck<T>(app: App, rootId: string, check: string, fn: () => 
 }
 
 /** A check's session for this work, unless it has grown past the resume limit. */
-export function sessionOf(app: App, rootId: string, check: string) {
-  const s = workState(app, rootId).sessions?.[check];
+export async function sessionOf(app: App, rootId: string, check: string) {
+  const s = (await workState(app, rootId)).sessions?.[check];
   if (!s) return undefined;
   return s.used !== undefined && s.used > app.config.sessions.codeResumeMaxTokens ? undefined : s.id;
 }
 /** The session a stage review of these checks goes on in: the one the same first check led before; a check that sat in another's session starts afresh. */
-export function sessionFor(app: App, rootId: string, checks: string[]) {
-  const s = workState(app, rootId).sessions?.[checks[0]];
-  return s && (s.group ?? checks[0]) === checks[0] ? sessionOf(app, rootId, checks[0]) : undefined;
+export async function sessionFor(app: App, rootId: string, checks: string[]) {
+  const s = (await workState(app, rootId)).sessions?.[checks[0]];
+  return s && (s.group ?? checks[0]) === checks[0] ? await sessionOf(app, rootId, checks[0]) : undefined;
 }
 /** After a turn of a check (or of the checks sharing one session): its session is this one now, for whoever shares it. */
-export function keepSession(app: App, rootId: string, checks: string | string[], id: string | undefined, used: number | undefined, ai?: { profile: string; model?: string; effort?: string }) {
+export async function keepSession(app: App, rootId: string, checks: string | string[], id: string | undefined, used: number | undefined, ai?: { profile: string; model?: string; effort?: string }) {
   if (!id) return;
-  const before = workState(app, rootId).sessions ?? {};
+  const before = (await workState(app, rootId)).sessions ?? {};
   const names = typeof checks === "string" ? Object.keys(before).filter((n) => n !== checks && before[n].id === before[checks]?.id).concat(checks) : checks;
   const shared = typeof checks === "string" ? before[checks] : checks.length > 1 ? { group: checks[0], ai } : undefined;
   const sessions = { ...before, ...Object.fromEntries(names.map((n) => [n, { id, ...(used !== undefined ? { used } : {}), ...(shared?.group ? { group: shared.group, ...(shared.ai ? { ai: shared.ai } : {}) } : {}) }])) };
-  setWorkState(app, rootId, { sessions });
+  await setWorkState(app, rootId, { sessions });
   const kept = new Set(Object.values(sessions).map((s) => s.id));
-  for (const old of new Set(names.flatMap((n) => before[n]?.id ?? []))) if (!kept.has(old)) void retireRecordedSession(app, old, e => addRunEvent(app, rootId, e.type, e))
+  for (const old of new Set(names.flatMap((n) => before[n]?.id ?? []))) if (!kept.has(old)) void dbTurn(() => retireRecordedSession(app, old, e => dbLater(() => addRunEvent(app, rootId, e.type, e))))
     .catch(e => console.warn("[omem] 登记旧评审会话清理失败：", (e as Error).message));
 }
 
@@ -87,27 +88,27 @@ const aiText = (ai?: { profile: string; model?: string }) => (ai ? [ai.profile, 
  * How a check runs for this work: its role or spec, in its session; the owner's review AI for
  * `reviewer`; a second look on the model chosen for it.
  */
-export function checkArgs(app: App, rootId: string, check: string, run: Run) {
+export async function checkArgs(app: App, rootId: string, check: string, run: Run) {
   const base = lookBase(check);
   const info = reviewChecks(app).find((c) => c.name === base);
   if (!info || info.missing) throw new HttpError(404, `评审项 ${base} 已经不在了`);
-  const ai = isLook(check) ? workState(app, rootId).lookAI?.[base] : undefined;
+  const ai = isLook(check) ? (await workState(app, rootId)).lookAI?.[base] : undefined;
   const spec = info.builtin ? undefined : readAgentSpec(app, base);
   if (isLook(check) && !ai) throw new HttpError(409, `${check} 还没有选定模型`);
   // A check that sat in a shared session goes on in it, on the AI it runs on.
-  const shared = workState(app, rootId).sessions?.[check];
+  const shared = (await workState(app, rootId)).sessions?.[check];
   const execution: Execution | undefined = ai
     ? { ...ai, source: "user", reason: "评审设置里的轮换模型：换模型复看" }
-    : shared?.group && shared.ai && sessionOf(app, rootId, check) ? { ...shared.ai, source: "auto", reason: "接着评审时的会话" }
+    : shared?.group && shared.ai && await sessionOf(app, rootId, check) ? { ...shared.ai, source: "auto", reason: "接着评审时的会话" }
     : namedReviewAI(run.input as Parameters<typeof namedReviewAI>[0], base)
-      ?? crossFamilyExecution(app, run.id, spec ? { spec } : { role: base as RoleName });
+      ?? await crossFamilyExecution(app, run.id, spec ? { spec } : { role: base as RoleName });
   return {
     role: (info.builtin ? base : "reviewer") as RoleName,
     ...(spec ? { spec } : {}),
     reviewCheck: true,
     ...(isLook(check) ? { checkName: check } : {}),
     ...(execution ? { execution } : { profileId: info.builtin ? app.config.agents.roles[base] : undefined }),
-    resumeSessionId: sessionOf(app, rootId, check),
+    resumeSessionId: await sessionOf(app, rootId, check),
     persistSession: true,
   };
 }
@@ -117,32 +118,32 @@ type CheckTurn = { run: Run; task: string; cwd?: string; spaces: string[]; index
 /** One turn of a check for this work (checkArgs), its session kept for the next. */
 export function runCheck(app: App, rootId: string, check: string, t: CheckTurn) {
   return withCheck(app, rootId, check, async () => {
-    const worktrees = worktreesOf(app, rootId);
+    const worktrees = await worktreesOf(app, rootId);
     const res = await runRole(app, {
-      ...checkArgs(app, rootId, check, t.run),
+      ...await checkArgs(app, rootId, check, t.run),
       ...(t.addTools ? { addTools: t.addTools } : {}),
       spaceId: t.run.spaceId!,
       spaces: t.spaces,
       alsoRead: t.indexed,
-      task: [t.task, repoLessonsForTask(app, t.run, { repos: worktrees.map(w => w.space) })].filter(Boolean).join("\n\n"),
+      task: [t.task, await repoLessonsForTask(app, t.run, { repos: worktrees.map(w => w.space) })].filter(Boolean).join("\n\n"),
       runId: t.runId,
       ...reviewWorkspace(app, rootId, worktrees, t.cwd),
       signal: t.signal,
       onEvent: t.onEvent,
     });
-    keepSession(app, rootId, check, res.sessionId, res.contextUsage?.used);
+    await keepSession(app, rootId, check, res.sessionId, res.contextUsage?.used);
     return res;
   });
 }
 
 /** What a check of this work may read, without the round's diff (that is reviewContext's). */
 export async function checkScope(app: App, run: Run) {
-  const rootId = workRootOf(app, run.id);
-  const worktrees = worktreesOf(app, rootId);
+  const rootId = await workRootOf(app, run.id);
+  const worktrees = await worktreesOf(app, rootId);
   const input = run.input as { readSpaces?: string[]; itemId?: string };
   const { materialSpaces } = await import("../../../context/items/work/materials.ts");
-  const spaces = [...new Set([run.spaceId!, ...worktrees.map((w) => w.space), ...(input.readSpaces ?? []), ...(input.itemId ? await materialSpaces(app, input.itemId, runUser(app, run.id)) : [])])];
-  const indexed = (run.output.indexedSpaces ?? getRun(app, rootId).output.indexedSpaces ?? []) as string[];
+  const spaces = [...new Set([run.spaceId!, ...worktrees.map((w) => w.space), ...(input.readSpaces ?? []), ...(input.itemId ? await materialSpaces(app, input.itemId, await runUser(app, run.id)) : [])])];
+  const indexed = (run.output.indexedSpaces ?? (await getRun(app, rootId)).output.indexedSpaces ?? []) as string[];
   const infos = new Map(reviewChecks(app).map((c) => [c.name, c]));
   const multi = worktrees.length > 1;
   return { rootId, worktrees, workspace: reviewWorkspace(app, rootId, worktrees), multi, spaces, indexed, infos, label: (n: string) => checkLabel(infos, n) };
@@ -216,17 +217,17 @@ const SNAPSHOT_NOTE = "工作区是这些提交的快照（只读）；编码 Ag
  * What a verification knows about the project's checks for its tasks: the host's last check when it
  * ran on their commits, else that none has yet. The coder's checks are in each task's notes.
  */
-export function verifyChecks(app: App, rootId: string, run: Run, worktrees: WorktreeRef[], tasks: CodeTask[]): string {
+export async function verifyChecks(app: App, rootId: string, run: Run, worktrees: WorktreeRef[], tasks: CodeTask[]): Promise<string> {
   const multi = worktrees.length > 1;
-  const lines = worktrees.flatMap((wt) => {
+  const lines = await seqFlatMap(worktrees, async (wt) => {
     const shas = tasks.flatMap((t) => t.commits[wt.space]?.slice(-1) ?? []);
     if (multi && !shas.length) return [];
     const head = multi ? `### ${wt.space}\n\n` : "";
     const dir = workDirOf(wt);
     const where = `编码工作区（依赖和构建产物在这里）：${dir}`;
-    const command = checkCommandOf(app, run, wt.space) ?? (listLessons(app, wt.space, { states: ["on"] }).some(l => l.pattern) ? "学到的约定" : undefined);
+    const command = await checkCommandOf(app, run, wt.space) ?? ((await listLessons(app, wt.space, { states: ["on"] })).some(l => l.pattern) ? "学到的约定" : undefined);
     if (!command) return [`${head}仓库没有设检查命令：只有编码 Agent 在说明里写的验证，宿主没有复核。\n${where}`];
-    const last = latestCheck(app, rootId, wt.space);
+    const last = await latestCheck(app, rootId, wt.space);
     const covers = !!last?.commit && shas.length > 0 && shas.every((s) => git(dir, ["merge-base", "--is-ancestor", s, last.commit!]).ok);
     if (!covers) return [`${head}这些项提交以后没有宿主检查记录。先看单项验证；待做清空时由评审负责人选仓库检查范围。\n${where}`];
     return [`${head}宿主的检查（${last!.command}）跑在提交 ${last!.commit!.slice(0, 8)}，包含这些项的提交：退出码 ${last!.code}\n${where}\n\n\`\`\`\n${last!.output.slice(-3000)}\n\`\`\``];
@@ -240,13 +241,13 @@ export async function verifyGroup(app: App, o: { run: Run; check: string; tasks:
   const { rootId } = scope;
   const info = scope.infos.get(lookBase(o.check));
   if (!info || info.missing) {
-    for (const t of o.tasks) updateTask(app, rootId, t.seq, { state: "done" }, { by: "host", kind: "host", text: `评审项 ${o.check} 已经不在了，没有逐项验证，交给阶段评审` });
+    for (const t of o.tasks) await updateTask(app, rootId, t.seq, { state: "done" }, { by: "host", kind: "host", text: `评审项 ${o.check} 已经不在了，没有逐项验证，交给阶段评审` });
     return;
   }
   // What the coder handed in for each task (screenshots, reports): the files, for a check that reads images.
   const art = await import("../../../kernel/agent/run/artifacts.ts");
   const shots = (await art.listArtifacts(app, rootId)).filter((a) => a.task !== null);
-  const parts = o.tasks.map((t) => {
+  const parts = await seqMap(o.tasks, async (t) => {
     const said = t.notes.filter((n) => n.kind === "coder").at(-1)?.text;
     const mine = shots.filter((a) => a.task === t.seq);
     const diff = scope.worktrees.map((wt) => {
@@ -255,12 +256,12 @@ export async function verifyGroup(app: App, o: { run: Run; check: string; tasks:
       const body = git(workDirOf(wt), ["diff", "--no-color", `${shas[0]}^`, shas.at(-1)!]).stdout;
       return body.trim() ? `${scope.multi ? `#### ${wt.space}\n\n` : ""}\`\`\`diff\n${truncate(body, 30000)}\n\`\`\`` : "";
     }).filter(Boolean).join("\n\n");
-    return [taskText(app, t), said ? `编码 Agent 的说明：${truncate(said, 2000)}` : "", mine.length ? `#### 这一项交的截图和报告\n\n${art.artifactsText(app, mine, { max: 12 })}` : "", diff ? `#### 这一项的改动\n\n${diff}` : "（这一项没有找到对应的提交，在工作区里看现在的代码）"].filter(Boolean).join("\n\n");
+    return [await taskText(app, t), said ? `编码 Agent 的说明：${truncate(said, 2000)}` : "", mine.length ? `#### 这一项交的截图和报告\n\n${art.artifactsText(app, mine, { max: 12 })}` : "", diff ? `#### 这一项的改动\n\n${diff}` : "（这一项没有找到对应的提交，在工作区里看现在的代码）"].filter(Boolean).join("\n\n");
   });
   try {
     await runCheck(app, rootId, o.check, {
       run: o.run,
-      task: `${VERIFY_BRIEF}${o.snapshot ? `\n${SNAPSHOT_NOTE}` : ""}\n\n${parts.join("\n\n")}\n\n${verifyChecks(app, rootId, o.run, scope.worktrees, o.tasks)}`,
+      task: `${VERIFY_BRIEF}${o.snapshot ? `\n${SNAPSHOT_NOTE}` : ""}\n\n${parts.join("\n\n")}\n\n${await verifyChecks(app, rootId, o.run, scope.worktrees, o.tasks)}`,
       cwd: o.cwd ?? scope.workspace.cwd,
       spaces: scope.spaces,
       indexed: scope.indexed,
@@ -273,7 +274,7 @@ export async function verifyGroup(app: App, o: { run: Run; check: string; tasks:
     if (o.signal.aborted) throw e;
     o.event("status", { text: `${scope.label(o.check)}没能完成验证：${(e as Error).message}` });
   }
-  for (const t of o.tasks) if (getTask(app, rootId, t.seq).state === "verify") updateTask(app, rootId, t.seq, { state: "done" }, { by: "host", kind: "host", text: `${scope.label(o.check)}没有给出验证结论，交给阶段评审` });
+  for (const t of o.tasks) if ((await getTask(app, rootId, t.seq)).state === "verify") await updateTask(app, rootId, t.seq, { state: "done" }, { by: "host", kind: "host", text: `${scope.label(o.check)}没有给出验证结论，交给阶段评审` });
 }
 
 /** A round coding now, in this process: what its checks verify meanwhile and what comes back to it. */
@@ -293,23 +294,23 @@ type OpenRound = {
 };
 const open = new Map<string, OpenRound>();
 
-const headsNow = (app: App, rootId: string) => Object.fromEntries(worktreesOf(app, rootId).map((w) => [w.space, git(workDirOf(w), ["rev-parse", "HEAD"]).stdout.trim()]));
+const headsNow = async (app: App, rootId: string) => Object.fromEntries((await worktreesOf(app, rootId)).map((w) => [w.space, git(workDirOf(w), ["rev-parse", "HEAD"]).stdout.trim()]));
 
 /** code.ts, before the coder's first turn of a task-driven round. */
-export function openRound(app: App, runId: string, ctx: { event: (type: string, data: unknown) => void; signal: AbortSignal }) {
-  open.set(runId, { rootId: workRootOf(app, runId), ...ctx, accepting: true, chains: new Map(), waiting: new Set(), running: new Set(), back: new Map(), snaps: 0 });
+export async function openRound(app: App, runId: string, ctx: { event: (type: string, data: unknown) => void; signal: AbortSignal }) {
+  open.set(runId, { rootId: await workRootOf(app, runId), ...ctx, accepting: true, chains: new Map(), waiting: new Set(), running: new Set(), back: new Map(), snaps: 0 });
 }
 
 /**
  * finish_task (or a first objection) by the round's own coder: when none of the tasks this round has
  * from the same check is still being coded, that check verifies them now. True when it started.
  */
-export function taskFinished(app: App, roundRunId: string, seq: number): boolean {
+export async function taskFinished(app: App, roundRunId: string, seq: number): Promise<boolean> {
   const r = open.get(roundRunId);
   if (!r || !r.accepting) return false;
-  const t = getTask(app, r.rootId, seq);
+  const t = await getTask(app, r.rootId, seq);
   if (t.state !== "verify" || !t.verifier) return false;
-  if (listTasks(app, r.rootId).some((x) => x.coderRun === roundRunId && x.verifier === t.verifier && x.state === "coding")) return false;
+  if ((await listTasks(app, r.rootId)).some((x) => x.coderRun === roundRunId && x.verifier === t.verifier && x.state === "coding")) return false;
   verifyNow(app, roundRunId, r, t.verifier);
   return true;
 }
@@ -317,19 +318,19 @@ export function taskFinished(app: App, roundRunId: string, seq: number): boolean
 function verifyNow(app: App, runId: string, r: OpenRound, check: string) {
   if (r.waiting.has(check)) return;
   r.waiting.add(check);
-  const step = (r.chains.get(check) ?? Promise.resolve()).then(async () => {
+  const step = (r.chains.get(check) ?? Promise.resolve()).then(async () => dbTurn(async () => {
     r.waiting.delete(check);
-    const tasks = listTasks(app, r.rootId).filter((x) => x.coderRun === runId && x.verifier === check && x.state === "verify");
+    const tasks = (await listTasks(app, r.rootId)).filter((x) => x.coderRun === runId && x.verifier === check && x.state === "verify");
     if (!tasks.length || r.signal.aborted) return;
-    const snap = await snapshot(worktreesOf(app, r.rootId), join(app.runsDir, runId, "snap", `v${++r.snaps}`));
+    const snap = await snapshot(await worktreesOf(app, r.rootId), join(app.runsDir, runId, "snap", `v${++r.snaps}`));
     try {
       r.event("status", { text: `${checkLabel(new Map(reviewChecks(app).map((c) => [c.name, c])), check)}验证 ${tasks.map((t) => taskLabel(t.seq)).join("、")}（编码 Agent 接着做别的项）` });
-      await verifyGroup(app, { run: getRun(app, runId), check, tasks, runId, signal: r.signal, event: r.event, cwd: snap.cwd, snapshot: true });
+      await verifyGroup(app, { run: await getRun(app, runId), check, tasks, runId, signal: r.signal, event: r.event, cwd: snap.cwd, snapshot: true });
     } finally {
       await snap.release();
     }
-    afterVerify(app, runId, r, tasks);
-  }).catch((e) => {
+    await afterVerify(app, runId, r, tasks);
+  })).catch((e) => {
     if (!r.signal.aborted) r.event("status", { text: `${check} 的验证没有完成：${(e as Error).message}` });
   });
   r.chains.set(check, step);
@@ -338,23 +339,23 @@ function verifyNow(app: App, runId: string, r: OpenRound, check: string) {
 }
 
 /** What the coder hears about tasks a check just verified; not fixed ones come back to this round when it still takes them. */
-function afterVerify(app: App, runId: string, r: OpenRound, tasks: CodeTask[]) {
-  const reverting = new Set((workState(app, r.rootId).reverts ?? []).map((x) => x.seq));
+async function afterVerify(app: App, runId: string, r: OpenRound, tasks: CodeTask[]) {
+  const reverting = new Set(((await workState(app, r.rootId)).reverts ?? []).map((x) => x.seq));
   for (const before of tasks) {
-    const t = getTask(app, r.rootId, before.seq);
+    const t = await getTask(app, r.rootId, before.seq);
     const said = t.notes.filter((n) => n.kind === "verify").at(-1)?.text ?? "";
     const head = `${taskLabel(t.seq)}「${truncate(t.title, 60)}」${said ? `：${truncate(said, 1500)}` : ""}`;
     if (t.state === "todo" && reverting.has(t.seq)) addRoundFeedback(runId, `- ${head}\n  下一轮开始时先回退这一项再重做，这一轮不要再改它。`);
     else if (t.state === "todo" && r.accepting) {
-      bringBack(app, runId, r, t.seq, "验证没过，交回这一轮接着改");
+      await bringBack(app, runId, r, t.seq, "验证没过，交回这一轮接着改");
       addRoundFeedback(runId, `- ${head}\n  在这一轮接着改，改完照常提交、finish_task。`);
     } else if (t.state === "assistant" || t.state === "owner") addRoundFeedback(runId, `- ${head}\n  试了几次还没改好，交给了${t.state === "assistant" ? "发起交办的助手" : "本人"}，这一轮跳过它。`);
   }
 }
 
-function bringBack(app: App, runId: string, r: OpenRound, seq: number, text: string) {
-  r.back.set(seq, headsNow(app, r.rootId));
-  updateTask(app, r.rootId, seq, { state: "coding", coderRun: runId }, { by: "host", kind: "host", text });
+async function bringBack(app: App, runId: string, r: OpenRound, seq: number, text: string) {
+  r.back.set(seq, await headsNow(app, r.rootId));
+  await updateTask(app, r.rootId, seq, { state: "coding", coderRun: runId }, { by: "host", kind: "host", text });
 }
 
 /**
@@ -369,19 +370,19 @@ export async function settleTurn(app: App, runId: string, more: boolean): Promis
   if (!r) return null;
   r.accepting = more;
   if (more) {
-    const checks = new Set(listTasks(app, r.rootId).filter((x) => x.coderRun === runId && x.state === "verify" && x.verifier).map((x) => x.verifier!));
+    const checks = new Set((await listTasks(app, r.rootId)).filter((x) => x.coderRun === runId && x.state === "verify" && x.verifier).map((x) => x.verifier!));
     for (const c of checks) verifyNow(app, runId, r, c);
   }
   while (r.running.size) await Promise.allSettled([...r.running]);
   const said = takeRoundFeedback(runId);
-  const left = listTasks(app, r.rootId).filter((t) => t.state === "coding" && t.coderRun === runId);
+  const left = (await listTasks(app, r.rootId)).filter((t) => t.state === "coding" && t.coderRun === runId);
   if (!more || !left.length) return null;
   const back = left.filter((t) => r.back.has(t.seq));
   const untouched = left.filter((t) => !r.back.has(t.seq));
   return [
     said ?? "",
-    back.length ? `## 还在你这一轮的项\n\n逐项改、提交、finish_task；拿不准的照常 ask_reviewer 或 report_task。\n\n${back.map((t) => taskText(app, t)).join("\n\n")}` : "",
-    untouched.length ? `## 这一轮还没做的项\n\n这些也是这一轮的，你停下时还没做。接着逐项做：改、验证、提交、finish_task；做不了的用 report_task 说明原因，不要留给下一轮。\n\n${untouched.map((t) => taskText(app, t)).join("\n\n")}` : "",
+    back.length ? `## 还在你这一轮的项\n\n逐项改、提交、finish_task；拿不准的照常 ask_reviewer 或 report_task。\n\n${(await seqMap(back, (t) => taskText(app, t))).join("\n\n")}` : "",
+    untouched.length ? `## 这一轮还没做的项\n\n这些也是这一轮的，你停下时还没做。接着逐项做：改、验证、提交、finish_task；做不了的用 report_task 说明原因，不要留给下一轮。\n\n${(await seqMap(untouched, (t) => taskText(app, t))).join("\n\n")}` : "",
   ].filter(Boolean).join("\n\n");
 }
 
@@ -396,13 +397,13 @@ export async function closeRound(app: App, runId: string) {
   while (r.running.size) await Promise.allSettled([...r.running]);
   open.delete(runId);
   takeRoundFeedback(runId);
-  const worktrees = worktreesOf(app, r.rootId);
+  const worktrees = await worktreesOf(app, r.rootId);
   for (const [seq, heads] of r.back) {
-    const t = getTask(app, r.rootId, seq);
+    const t = await getTask(app, r.rootId, seq);
     if (t.state !== "coding" || t.coderRun !== runId) continue;
     const named = new RegExp(`^Omem-Task:.*\\b${taskLabel(seq)}\\b`, "m");
     const again = worktrees.some((w) => heads[w.space] && named.test(git(workDirOf(w), ["log", "--format=%B", `${heads[w.space]}..HEAD`]).stdout));
-    if (!again) updateTask(app, r.rootId, seq, { state: "todo" }, { by: "host", kind: "host", text: "这一轮没来得及再改，下一轮接着改" });
+    if (!again) await updateTask(app, r.rootId, seq, { state: "todo" }, { by: "host", kind: "host", text: "这一轮没来得及再改，下一轮接着改" });
   }
 }
 
@@ -411,16 +412,16 @@ export async function closeRound(app: App, runId: string) {
 const looking = new Map<string, Promise<void>>();
 
 /** The model a second look of `check` uses in this work: chosen once from review.rotation, not the first look's. */
-function lookAI(app: App, rootId: string, check: string, first: { profile: string | null; model: string | null }) {
-  const w = workState(app, rootId);
+async function lookAI(app: App, rootId: string, check: string, first: { profile: string | null; model: string | null }) {
+  const w = await workState(app, rootId);
   const had = w.lookAI?.[check];
-  if (had && reviewPickAllowed(app, had)) return had;
-  const list = (app.config.review.rotation ?? []).filter((x) => reviewPickAllowed(app, x) && !(x.profile === first.profile && (x.model ?? null) === (first.model ?? null)));
+  if (had && await reviewPickAllowed(app, had)) return had;
+  const list = await seqFilter(app.config.review.rotation ?? [], async (x) => await reviewPickAllowed(app, x) && !(x.profile === first.profile && (x.model ?? null) === (first.model ?? null)));
   if (!list.length) return null;
   const taken = Object.values(w.lookAI ?? {});
   const pick = list.find((x) => !taken.some((t) => t.profile === x.profile && t.model === x.model)) ?? list[taken.length % list.length];
   const ai = { profile: pick.profile, ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) };
-  setWorkState(app, rootId, { lookAI: { ...(w.lookAI ?? {}), [check]: ai } });
+  await setWorkState(app, rootId, { lookAI: { ...(w.lookAI ?? {}), [check]: ai } });
   return ai;
 }
 
@@ -429,33 +430,33 @@ function lookAI(app: App, rootId: string, check: string, first: { profile: strin
  * another model, recorded on the work for startLook. The owner's “不换模型” and an empty
  * review.rotation turn it off.
  */
-export function planLook(app: App, rootId: string, run: Run, plan: ReviewPlan, stage: number, since: Record<string, string> | undefined): LookState | null {
+export async function planLook(app: App, rootId: string, run: Run, plan: ReviewPlan, stage: number, since: Record<string, string> | undefined): Promise<LookState | null> {
   const rotate = (run.input as { roundReview?: RoundReview }).roundReview?.rotate;
   if (rotate === false || !(app.config.review.rotation ?? []).length) return null;
   const chosen = rotate === true
     ? plan.checks.map((name) => ({ name, focus: plan.second?.find((c) => c.name === name)?.focus ?? plan.focus?.[name] ?? "" }))
     : plan.second ?? [];
   const round = Number((run.input as { round?: number }).round ?? 1);
-  const checks = chosen.filter((c) => {
-    const row = reviewFor(app, run.id, round, c.name);
-    return row && row.verdict !== "failed" && !!lookAI(app, rootId, c.name, { profile: row.profile_id, model: row.model });
+  const checks = await seqFilter(chosen, async (c) => {
+    const row = await reviewFor(app, run.id, round, c.name);
+    return row && row.verdict !== "failed" && !!await lookAI(app, rootId, c.name, { profile: row.profile_id, model: row.model });
   });
   if (!checks.length) return null;
-  const worktrees = worktreesOf(app, rootId);
+  const worktrees = await worktreesOf(app, rootId);
   // Without `since` the look reads the whole change, as the first stage review did.
-  const look: LookState = { run: run.id, round, stage, ...(since ? { since } : {}), heads: headsAt(app, rootId, worktrees, stage), checks };
-  setWorkState(app, rootId, { look });
+  const look: LookState = { run: run.id, round, stage, ...(since ? { since } : {}), heads: await headsAt(app, rootId, worktrees, stage), checks };
+  await setWorkState(app, rootId, { look });
   return look;
 }
 
 /** The second look recorded on the work, started unless it runs already; null when there is none. `done` is for whoever waits for its end. */
-export function startLook(app: App, rootId: string): { done: Promise<void> } | null {
+export async function startLook(app: App, rootId: string): Promise<{ done: Promise<void> } | null> {
   if (!moduleEnabled("coding")) return null;
   const running = looking.get(rootId);
   if (running) return { done: running };
-  const look = workState(app, rootId).look;
+  const look = (await workState(app, rootId)).look;
   if (!look) return null;
-  const p = runLook(app, rootId, look).catch((e) => console.warn(`[omem] 复看没有完成：${(e as Error).message}`)).finally(() => looking.delete(rootId));
+  const p = dbTurn(() => runLook(app, rootId, look)).catch((e) => console.warn(`[omem] 复看没有完成：${(e as Error).message}`)).finally(() => looking.delete(rootId));
   looking.set(rootId, p);
   return { done: p };
 }
@@ -464,8 +465,8 @@ export const lookRunning = (rootId: string) => looking.get(rootId) ?? null;
 export async function resumeLook(ctx: RunContext) {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const rootId = String(ctx.run.input.workId);
-  await startLook(ctx.app, rootId)?.done;
-  const r = getRun(ctx.app, ctx.run.id);
+  await (await startLook(ctx.app, rootId))?.done;
+  const r = await getRun(ctx.app, ctx.run.id);
   if (r.status === "failed") throw new Error(r.error!);
   return r.output;
 }
@@ -481,87 +482,87 @@ function lookBrief(label: string, ai: string, first: { title: string; severity: 
 
 /** One second look: the checks on their models, review-lead's ruling, new tasks to the round coding now. */
 async function runLook(app: App, rootId: string, look: LookState) {
-  const reviewed = getRun(app, look.run);
+  const reviewed = await getRun(app, look.run);
   const plan = reviewed.output.reviewPlan as ReviewPlan;
   const infos = new Map(reviewChecks(app).map((c) => [c.name, c]));
-  const ais = workState(app, rootId).lookAI ?? {};
+  const ais = (await workState(app, rootId)).lookAI ?? {};
   const names = look.checks.map((c) => lookName(c.name));
   const title = `复看：${look.checks.map((c) => `${checkLabel(infos, c.name)}（${aiText(ais[c.name])}）`).join("、")}`;
-  const saved = all<{ id: string; input: string }>(app.db, "select id,input from runs where parent_id = ? and status in ('queued','running') order by created_at desc limit 100", reviewed.id)
+  const saved = (await all<{ id: string; input: string }>(app.db, "select id,input from runs where parent_id = ? and status in ('queued','running') order by created_at desc limit 100", reviewed.id))
     .find(r => json<{ secondLookOf?: string }>(r.input, {}).secondLookOf === reviewed.id);
-  const child = saved ? getRun(app, saved.id) : createRun(app, {
+  const child = saved ? await getRun(app, saved.id) : await createRun(app, {
     kind: "agent",
     spaceId: reviewed.spaceId,
     title: truncate(title, 80),
     input: { role: "reviewer", secondLookOf: reviewed.id, workId: rootId, checks: names, task: title },
     parentId: reviewed.id,
-    userId: runUser(app, reviewed.id),
+    userId: await runUser(app, reviewed.id),
   });
-  sql(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), child.id);
-  app.emit({ type: "run", runId: child.id, status: "running" });
+  await sql(app.db, "update runs set status = 'running', started_at = ? where id = ? and status = 'queued'", now(), child.id);
+  await app.emit({ type: "run", runId: child.id, status: "running" });
   const controller = new AbortController();
   const untrack = trackAbort(child.id, controller);
   const event = (type: string, data: unknown) => addRunEvent(app, child.id, type, data);
-  const tell = (text: string) => addRunEvent(app, lastRound(app, rootId).id, "status", { text });
-  tell(`${title}，和修改同时进行`);
+  const tell = async (text: string) => addRunEvent(app, (await lastRound(app, rootId)).id, "status", { text });
+  await tell(`${title}，和修改同时进行`);
   let snap: Awaited<ReturnType<typeof snapshot>> | null = null;
   try {
-    snap = await snapshot(worktreesOf(app, rootId), join(app.runsDir, child.id, "snap"), look.heads, !!saved);
-    setRunOutput(app, reviewed.id, { lookReviewHeads: look.heads, reviewPlan: { ...plan, looks: [...new Set([...(plan.looks ?? []), ...names])] } });
+    snap = await snapshot(await worktreesOf(app, rootId), join(app.runsDir, child.id, "snap"), look.heads, !!saved);
+    await setRunOutput(app, reviewed.id, { lookReviewHeads: look.heads, reviewPlan: { ...plan, looks: [...new Set([...(plan.looks ?? []), ...names])] } });
     const ctx = await reviewContext(app, reviewed.id, undefined, { since: look.since, to: look.heads, dirs: snap.dirs, cwd: snap.cwd });
     const round = look.round;
-    const outcomes = await Promise.allSettled(look.checks.map(async (c) => {
+    const outcomes = await Promise.allSettled(look.checks.map(async (c) => dbTurn(async () => {
       const name = lookName(c.name);
       // Already looked (the server restarted after it submitted): its findings may be tasks by now.
-      if (reviewFor(app, reviewed.id, round, name)) return;
-      const first = roundFindings(app, reviewed.id, round).filter((f) => f.check_name === c.name);
+      if (await reviewFor(app, reviewed.id, round, name)) return;
+      const first = (await roundFindings(app, reviewed.id, round)).filter((f) => f.check_name === c.name);
       const res = await runCheck(app, rootId, name, {
         run: reviewed,
-        task: [ctx.reviewTask, checkBrief(infos.get(c.name)!, plan), lookBrief(checkLabel(infos, c.name), aiText(ais[c.name]), first, c.focus), taskCheckBrief(taskList(app, rootId))].join("\n\n"),
+        task: [ctx.reviewTask, checkBrief(infos.get(c.name)!, plan), lookBrief(checkLabel(infos, c.name), aiText(ais[c.name]), first, c.focus), taskCheckBrief(await taskList(app, rootId))].join("\n\n"),
         cwd: snap!.cwd,
         spaces: ctx.spaces,
         indexed: ctx.indexed,
         runId: child.id,
         signal: controller.signal,
-        onEvent: (e) => event(e.type, { ...e, phase: "reviewer", check: name }),
+        onEvent: (e) => dbLater(() => event(e.type, { ...e, phase: "reviewer", check: name })),
       });
-      if (!reviewFor(app, reviewed.id, round, name)) {
+      if (!await reviewFor(app, reviewed.id, round, name)) {
         const text = replyOf(res).trim();
-        recordReview(app, { codeRunId: reviewed.id, round, check: name, verdict: /结论[：:]\s*通过/.test(text) ? "approved" : "changes_requested", summary: truncate(text, 4000), findings: [], ai: res.ai });
+        await recordReview(app, { codeRunId: reviewed.id, round, check: name, verdict: /结论[：:]\s*通过/.test(text) ? "approved" : "changes_requested", summary: truncate(text, 4000), findings: [], ai: res.ai });
       }
-    }));
-    flushRunText(app, child.id);
+    })));
+    await flushRunText(app, child.id);
     const failed = outcomes.flatMap((o, i) => (o.status === "rejected" ? [`${checkLabel(infos, names[i])}：${(o.reason as Error).message}`] : []));
     if (failed.length === outcomes.length) throw new Error(failed.join("；"));
-    const fresh = roundFindings(app, reviewed.id, round).filter((f) => names.includes(f.check_name) && f.state === "open" && !(f as { task_id?: number | null }).task_id);
+    const fresh = (await roundFindings(app, reviewed.id, round)).filter((f) => names.includes(f.check_name) && f.state === "open" && !(f as { task_id?: number | null }).task_id);
     const made: CodeTask[] = [];
     if (fresh.length && !controller.signal.aborted) {
-      const lead = await stageResult({ app, run: child, signal: controller.signal, event }, "look/ruling", "复看负责人汇总", () => lookRuling(app, rootId, reviewed, round, fresh, ctx.reviewTask, child.id, controller.signal, event));
+      const lead = await stageResult({ app, run: child, signal: controller.signal, event: (a, b) => dbLater(() => event(a, b)) }, "look/ruling", "复看负责人汇总", () => lookRuling(app, rootId, reviewed, round, fresh, ctx.reviewTask, child.id, controller.signal, (a, b) => dbLater(() => event(a, b))));
       const ids = new Set(fresh.map((f) => f.id));
       // Without a ruling only what is still open (never ruled on) becomes a task.
-      const ruled = roundFindings(app, reviewed.id, round).filter((x) => ids.has(x.id) && (lead.by === "lead" || x.state === "open"));
-      made.push(...tasksFromRuling(app, rootId, ruled, lead).filter((t) => !isLater(t)));
+      const ruled = (await roundFindings(app, reviewed.id, round)).filter((x) => ids.has(x.id) && (lead.by === "lead" || x.state === "open"));
+      made.push(...(await tasksFromRuling(app, rootId, ruled, lead)).filter((t) => !isLater(t)));
     }
-    const joined = joinRound(app, rootId, made.filter((t) => getTask(app, rootId, t.seq).state === "todo"));
-    const w = workState(app, rootId);
+    const joined = await joinRound(app, rootId, await seqFilter(made, async (t) => (await getTask(app, rootId, t.seq)).state === "todo"));
+    const w = await workState(app, rootId);
     const stages = [...(w.stages ?? [])];
     if (stages.length) stages[stages.length - 1] += made.length;
-    setWorkState(app, rootId, { look: null, stages });
+    await setWorkState(app, rootId, { look: null, stages });
     const summary = made.length ? `新增 ${made.map((t) => `${taskLabel(t.seq)} ${t.title}`).join("；")}${joined ? "（已交给正在编码的这一轮）" : ""}` : "没有发现新的问题";
-    setRunOutput(app, child.id, { answer: `${summary}${failed.length ? `\n\n没完成：${failed.join("；")}` : ""}`, looks: names });
-    sql(app.db, "update runs set status = 'done', finished_at = ? where id = ?", now(), child.id);
-    app.emit({ type: "run", runId: child.id, status: "done" });
-    tell(`复看完成：${summary}`);
+    await setRunOutput(app, child.id, { answer: `${summary}${failed.length ? `\n\n没完成：${failed.join("；")}` : ""}`, looks: names });
+    await sql(app.db, "update runs set status = 'done', finished_at = ? where id = ?", now(), child.id);
+    await app.emit({ type: "run", runId: child.id, status: "done" });
+    await tell(`复看完成：${summary}`);
   } catch (e) {
     if (isStopping()) return;
-    flushRunText(app, child.id);
+    await flushRunText(app, child.id);
     const cancelled = controller.signal.aborted;
     // Not tried again by itself: the next stage review may ask for another.
-    setWorkState(app, rootId, { look: null });
-    sql(app.db, "update runs set status = ?, error = ?, finished_at = ? where id = ?", cancelled ? "cancelled" : "failed", (e as Error).message, now(), child.id);
-    addRunEvent(app, child.id, "error", { message: (e as Error).message });
-    app.emit({ type: "run", runId: child.id, status: cancelled ? "cancelled" : "failed" });
-    tell(`复看没有完成：${truncate((e as Error).message, 300)}`);
+    await setWorkState(app, rootId, { look: null });
+    await sql(app.db, "update runs set status = ?, error = ?, finished_at = ? where id = ?", cancelled ? "cancelled" : "failed", (e as Error).message, now(), child.id);
+    await addRunEvent(app, child.id, "error", { message: (e as Error).message });
+    await app.emit({ type: "run", runId: child.id, status: cancelled ? "cancelled" : "failed" });
+    await tell(`复看没有完成：${truncate((e as Error).message, 300)}`);
   } finally {
     if (!isStopping()) await snap?.release();
     untrack();
@@ -574,15 +575,15 @@ const LOOK_RULING = [
 ].join("\n");
 
 /** review-lead on what a second look found, next to the tasks the work has. */
-async function lookRuling(app: App, rootId: string, reviewed: Run, round: number, fresh: ReturnType<typeof roundFindings>, reviewTask: string, runId: string, signal: AbortSignal, event: (type: string, data: unknown) => void): Promise<LeadResult> {
+async function lookRuling(app: App, rootId: string, reviewed: Run, round: number, fresh: Awaited<ReturnType<typeof roundFindings>>, reviewTask: string, runId: string, signal: AbortSignal, event: (type: string, data: unknown) => void): Promise<LeadResult> {
   const infos = new Map(reviewChecks(app).map((c) => [c.name, c]));
   const fmt = (f: (typeof fresh)[number]) => `- #${f.id} [${checkLabel(infos, f.check_name)} · ${SEVERITY_LABEL[f.severity]}] ${f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""} ` : ""}${f.title}${f.detail ? `\n  ${truncate(f.detail, 600)}` : ""}${f.suggestion ? `\n  建议：${truncate(f.suggestion, 400)}` : ""}`;
   const host: LeadResult = { round, verdict: "revise", summary: "", changeRequest: "", rerun: [], by: "host" };
-  const models = [...new Set(fresh.map((f) => f.check_name))].map((name) => {
-    const row = reviewFor(app, reviewed.id, round, name);
+  const models = (await seqMap([...new Set(fresh.map((f) => f.check_name))], async (name) => {
+    const row = await reviewFor(app, reviewed.id, round, name);
     return `- ${checkLabel(infos, name)}：${[row?.profile_id, row?.model, row?.effort].filter(Boolean).join(" · ") || "模型未记录"}${row?.independence === "same" ? "（和编码同一家模型）" : ""}`;
-  }).join("\n");
-  setRunOutput(app, reviewed.id, { reviewLeadDraft: null });
+  })).join("\n");
+  await setRunOutput(app, reviewed.id, { reviewLeadDraft: null });
   try {
     const scope = await checkScope(app, reviewed);
     await runRole(app, {
@@ -592,7 +593,7 @@ async function lookRuling(app: App, rootId: string, reviewed: Run, round: number
       spaceId: reviewed.spaceId!,
       spaces: scope.spaces,
       ...scope.workspace,
-      task: [LOOK_RULING, `## 复看所用模型\n\n${models}`, independenceWarnings(app, reviewed.id, round), `## 已有的修改项\n\n${taskList(app, rootId) || "（没有）"}`, thirdFixText(app, rootId), `## 复看提的问题\n\n${fresh.map(fmt).join("\n")}`, TASK_RULING, repoLessonsForTask(app, reviewed, { repos: () => worktreesOf(app, rootId).map(w => w.space), root: rootId, findings: fresh }), reviewTask].filter(Boolean).join("\n\n"),
+      task: [LOOK_RULING, `## 复看所用模型\n\n${models}`, await independenceWarnings(app, reviewed.id, round), `## 已有的修改项\n\n${await taskList(app, rootId) || "（没有）"}`, await thirdFixText(app, rootId), `## 复看提的问题\n\n${fresh.map(fmt).join("\n")}`, TASK_RULING, await repoLessonsForTask(app, reviewed, { repos: async () => (await worktreesOf(app, rootId)).map(w => w.space), root: rootId, findings: fresh }), reviewTask].filter(Boolean).join("\n\n"),
       runId,
       signal,
       onEvent: (e) => event(e.type, { ...e, phase: "lead" }),
@@ -604,17 +605,17 @@ async function lookRuling(app: App, rootId: string, reviewed: Run, round: number
     event("status", { text: `评审负责人没有裁决复看的问题（${(e as Error).message}），都作为修改项` });
     return host;
   }
-  const draft = getRun(app, reviewed.id).output.reviewLeadDraft as (Omit<LeadResult, "by"> | null | undefined);
+  const draft = (await getRun(app, reviewed.id)).output.reviewLeadDraft as (Omit<LeadResult, "by"> | null | undefined);
   return draft && draft.round === round ? { ...draft, by: "lead" } : host;
 }
 
 /** New tasks join the round coding now (the coder hears at its next omem tool call); false when none is. */
-export function joinRound(app: App, rootId: string, tasks: CodeTask[], source?: string): boolean {
+export async function joinRound(app: App, rootId: string, tasks: CodeTask[], source?: string): Promise<boolean> {
   if (!tasks.length) return false;
-  const last = lastRound(app, rootId);
+  const last = await lastRound(app, rootId);
   const r = open.get(last.id);
   if (!r || !r.accepting) return false;
-  for (const t of tasks) bringBack(app, last.id, r, t.seq, `${source ?? "复看新发现"}，交给正在编码的这一轮`);
+  for (const t of tasks) await bringBack(app, last.id, r, t.seq, `${source ?? "复看新发现"}，交给正在编码的这一轮`);
   addRoundFeedback(last.id, `- ${source ?? "复看（另一个模型）新发现"}：${tasks.map((t) => `${taskLabel(t.seq)}「${truncate(t.title, 60)}」`).join("、")}，已经加给你这一轮，和别的项一样逐项改、提交、finish_task。`);
   return true;
 }

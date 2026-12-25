@@ -45,11 +45,11 @@ const connect = (scopes: string[], userId = "owner") => storeConnection(app, { u
 const group = (id: string) => TOOL_GROUPS.find((g) => g.id === id)?.tools ?? [];
 
 beforeAll(async () => {
-  app = testApp();
+  app = await testApp();
   app.config.approvals.waitSeconds = 0;
   app.config.webUrl = "http://omem.test";
   await loadPlugins(app);
-  connect(["read:user", "repo"]);
+  await connect(["read:user", "repo"]);
 });
 afterAll(() => setAuthFetchForTests(null));
 
@@ -82,16 +82,16 @@ describe("跟进角色", () => {
     const { prepareRun } = await import("../../../../src/kernel/agent/run/runner.ts");
     const { revokeToolToken } = await import("../../../../src/agents/tools.ts");
     app.baseUrl = "http://127.0.0.1:1";
-    const prepare = () => {
-      const prep = prepareRun(app, { actor: { role: "supervisor" }, spaceId: "personal", runId: null, scene: { chat: false, kind: "supervise" } });
-      revokeToolToken(prep.token);
+    const prepare = async () => {
+      const prep = await prepareRun(app, { actor: { role: "supervisor" }, spaceId: "personal", runId: null, scene: { chat: false, kind: "supervise" } });
+      await revokeToolToken(prep.token);
       return prep;
     };
-    const on = prepare();
+    const on = await prepare();
     expect([...on.tools].filter((t) => t.startsWith("github_")).sort()).toEqual(["github_checks", "github_pull", "github_run"]);
     expect(on.system).toContain("## 已经开了 PR 的交付");
     await setPluginEnabled(app, "github", false);
-    const off = prepare();
+    const off = await prepare();
     expect([...off.tools].filter((t) => t.startsWith("github_"))).toEqual([]);
     expect(off.system).not.toContain("已经开了 PR 的交付");
     await setPluginEnabled(app, "github", true);
@@ -133,14 +133,14 @@ describe("默认档位", () => {
     expect(rungOf(app, "github_run_cancel")).toBe("report");
     for (const t of ["github_pr_create", "github_comment", "github_branch_create", "github_run_rerun"]) expect(rungOf(app, t), t).toBe("free");
     // The owner's choice stays when the plugin loads again.
-    setRung(app, "github_pr_close", "free");
-    setRung(app, "github_pr_create", "ask");
+    await setRung(app, "github_pr_close", "free");
+    await setRung(app, "github_pr_create", "ask");
     await setPluginEnabled(app, "github", false);
     await setPluginEnabled(app, "github", true);
     expect(rungOf(app, "github_pr_close")).toBe("free");
     expect(rungOf(app, "github_pr_create")).toBe("ask");
-    setRung(app, "github_pr_create", "free");
-    setRung(app, "github_pr_close", "ask");
+    await setRung(app, "github_pr_create", "free");
+    await setRung(app, "github_pr_close", "ask");
   });
 
   it("助手调用每次问的工具时先等本人批准", async () => {
@@ -148,7 +148,7 @@ describe("默认档位", () => {
     const out = await callTool(ctx({ actor: "agent" }), "github_pr_close", { pr: "acme/app#3" });
     expect(out.text).toMatch(/批准|等/);
     expect(calls.filter((c) => c.url.includes("/pulls/3"))).toHaveLength(0);
-    expect(one(app.db, "select 1 from asks where tool = 'github_pr_close' and status = 'pending'")).toBeDefined();
+    expect(await one(app.db, "select 1 from asks where tool = 'github_pr_close' and status = 'pending'")).toBeDefined();
   });
 });
 
@@ -223,14 +223,14 @@ describe("写和审计", () => {
     on("POST", /\/repos\/acme\/app\/pulls$/, () => json({ number: 12, html_url: "https://github.com/acme/app/pull/12", draft: true }, { status: 201 }));
     const out = await callTool(ctx(), "github_pr_create", { repo: "acme/app", head: "feat/refund", title: "退款改造", body: "很长的正文".repeat(100), draft: true });
     expect(out.text).toContain("已开 草稿 PR acme/app#12（feat/refund → main）");
-    const row = auditLog(app).find((a) => a.action === "plugin.tool.write" && a.target === "github_pr_create")!;
+    const row = (await auditLog(app)).find((a) => a.action === "plugin.tool.write" && a.target === "github_pr_create")!;
     expect(row).toMatchObject({ actor: "owner", detail: { plugin: "github", by: "user", ok: true, args: { repo: "acme/app", head: "feat/refund", title: "退款改造", draft: true } } });
     expect(JSON.stringify(row.detail)).not.toContain("很长的正文很长的正文");
     on("POST", /\/repos\/acme\/app\/issues\/12\/comments$/, () => json({ message: "Validation Failed", errors: [{ resource: "IssueComment", field: "body", code: "missing_field" }] }, { status: 422 }));
     const bad = await callTool(ctx(), "github_comment", { target: "acme/app#12", body: "看一下" });
     expect(bad.isError).toBe(true);
     expect(bad.text).toContain("IssueComment body missing_field");
-    expect(auditLog(app).find((a) => a.target === "github_comment")).toMatchObject({ detail: { ok: false } });
+    expect((await auditLog(app)).find((a) => a.target === "github_comment")).toMatchObject({ detail: { ok: false } });
   });
 
   it("合并由对象动作记审计，不重复记；带合并提交的标题和 sha", async () => {
@@ -239,8 +239,8 @@ describe("写和审计", () => {
     const out = await callTool(ctx(), "github_merge_pull_request", { pr: "acme/app#12", method: "squash", title: "退款改造 (#12)", sha: "abc1234" });
     expect(out.text).toContain("已合并 acme/app#12");
     expect(JSON.parse(sent)).toEqual({ merge_method: "squash", commit_title: "退款改造 (#12)", sha: "abc1234" });
-    expect(auditLog(app).filter((a) => a.target === "github_merge_pull_request")).toHaveLength(0);
-    expect(auditLog(app).some((a) => a.action === "object.action" && (a.detail as { tool?: string }).tool === "github_merge_pull_request")).toBe(true);
+    expect((await auditLog(app)).filter((a) => a.target === "github_merge_pull_request")).toHaveLength(0);
+    expect((await auditLog(app)).some((a) => a.action === "object.action" && (a.detail as { tool?: string }).tool === "github_merge_pull_request")).toBe(true);
   });
 
   it("不删默认分支", async () => {
@@ -268,26 +268,26 @@ describe("权限不够", () => {
 
   it("仓库权限不够时不发授权卡片，告诉模型去找管理员", async () => {
     on("POST", /\/repos\/acme\/locked\/issues$/, () => json({ message: "Must have push access to repository" }, { status: 403 }));
-    const before = one<{ n: number }>(app.db, "select count(*) n from notifications")!.n;
+    const before = (await one<{ n: number }>(app.db, "select count(*) n from notifications"))!.n;
     const out = await callTool(ctx(), "github_issue_create", { repo: "acme/locked", title: "示例" });
     expect(out.text).toContain("找仓库管理员");
-    expect(one<{ n: number }>(app.db, "select count(*) n from notifications")!.n).toBe(before);
+    expect((await one<{ n: number }>(app.db, "select count(*) n from notifications"))!.n).toBe(before);
   });
 
   it("成员缺 scope：发带链接的通知，授权回来后原会话接着做", async () => {
     const { createThread } = await import("../../../../src/kernel/agent/session/threads.ts");
     const { createRun } = await import("../../../../src/kernel/agent/run/runs.ts");
     const { connectionGranted } = await import("../../../../src/kernel/identity/connections/connect-wait.ts");
-    createUser(app, { name: "小王", id: "wang" });
-    connect(["read:user"], "wang");
-    const thread = createThread(app, { spaceId: "personal-wang", channel: "web", userId: "wang" });
-    const r = createRun(app, { kind: "agent", spaceId: "personal-wang", title: "看私有仓库", input: { conversationId: thread.id }, userId: "wang" });
+    await createUser(app, { name: "小王", id: "wang" });
+    await connect(["read:user"], "wang");
+    const thread = await createThread(app, { spaceId: "personal-wang", channel: "web", userId: "wang" });
+    const r = await createRun(app, { kind: "agent", spaceId: "personal-wang", title: "看私有仓库", input: { conversationId: thread.id }, userId: "wang" });
     on("GET", /\/repos\/acme\/secret\/pulls\?/, () => json({ message: "Not Found" }, { status: 404 }));
     const out = await callTool(ctx({ actor: "agent", runId: r.id, userId: "wang", spaceId: "personal-wang" }), "github_pulls", { repo: "acme/secret" });
     expect(out.isError).toBe(true);
     expect(out.text).toContain("http://omem.test/#/login?provider=connect-github&features=public%2Cprivate");
     expect(out.text).toContain("自动接着做");
-    const notice = one<{ title: string; link: string }>(app.db, "select title, link from notifications where user_id = 'wang' order by rowid desc limit 1")!;
+    const notice = (await one<{ title: string; link: string }>(app.db, "select title, link from notifications where user_id = 'wang' order by rowid desc limit 1"))!;
     expect(notice.title).toContain("授权");
     expect(notice.link).toContain("provider=connect-github");
     // A write by a connection without repo is asked for before calling GitHub.
@@ -295,10 +295,10 @@ describe("权限不够", () => {
     const write = await callTool(ctx({ actor: "agent", runId: r.id, userId: "wang", spaceId: "personal-wang" }), "github_issue_create", { repo: "acme/secret", title: "示例" });
     expect(write.text).toMatch(/features=[^&\s]*merge/);
     expect(calls).toHaveLength(0);
-    connect(["read:user", "repo"], "wang");
-    connectionGranted(app, "wang", "connect-github");
+    await connect(["read:user", "repo"], "wang");
+    await connectionGranted(app, "wang", "connect-github");
     await expect.poll(() => received.find((m) => m.conversationId === thread.id)?.text).toContain("[授权] 小王已在");
-    expect(one(app.db, "select 1 from kv where key = 'connect_wait:wang'")).toBeUndefined();
+    expect(await one(app.db, "select 1 from kv where key = 'connect_wait:wang'")).toBeUndefined();
   });
 
   it("本人缺 scope 也一样接着做；组织限制给 GitHub 的页面，不登记等授权", async () => {
@@ -306,21 +306,21 @@ describe("权限不够", () => {
     const { createRun } = await import("../../../../src/kernel/agent/run/runs.ts");
     const { connectionGranted } = await import("../../../../src/kernel/identity/connections/connect-wait.ts");
     // Scopes of the same account add up (vault.ts): start over with only reading.
-    deleteConnection(app, findConnection(app, "owner", "connect-github")!.id);
-    connect(["read:user"]);
-    const thread = createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
-    const r = createRun(app, { kind: "agent", spaceId: "personal", title: "开 PR", input: { conversationId: thread.id }, userId: "owner" });
+    await deleteConnection(app, (await findConnection(app, "owner", "connect-github"))!.id);
+    await connect(["read:user"]);
+    const thread = await createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });
+    const r = await createRun(app, { kind: "agent", spaceId: "personal", title: "开 PR", input: { conversationId: thread.id }, userId: "owner" });
     const agent = ctx({ actor: "agent", runId: r.id });
     const out = await callTool(agent, "github_pr_create", { repo: "acme/app", head: "x", base: "main", title: "示例" });
     expect(out.text).toContain("provider=connect-github");
-    connect(["read:user", "repo"]);
-    connectionGranted(app, "owner", "connect-github");
+    await connect(["read:user", "repo"]);
+    await connectionGranted(app, "owner", "connect-github");
     await expect.poll(() => received.find((m) => m.conversationId === thread.id)?.text).toContain("[授权]");
     on("GET", /\/repos\/acme\/org-locked\/issues\?/, () => json({ message: "the `acme` organization has enabled OAuth App access restrictions" }, { status: 403 }));
-    run(app.db, "delete from kv where key = 'connect_wait:owner'");
+    await run(app.db, "delete from kv where key = 'connect_wait:owner'");
     const org = await callTool(agent, "github_issues", { repo: "acme/org-locked" });
     expect(org.text).toContain("https://github.com/settings/applications");
     expect(org.text).toContain("组织");
-    expect(one(app.db, "select 1 from kv where key = 'connect_wait:owner'")).toBeUndefined();
+    expect(await one(app.db, "select 1 from kv where key = 'connect_wait:owner'")).toBeUndefined();
   });
 });

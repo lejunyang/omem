@@ -1,3 +1,4 @@
+import { dbTurn } from "../../core/db.ts";
 import { z } from "zod";
 import { embeddingStatus } from "./vectors/embeddings.ts";
 import { rerankStatus } from "./rerank.ts";
@@ -14,11 +15,11 @@ import type { Hit, HitType, SearchOptions } from "./search.ts";
 type Status = { lastMs: number; lastError: string | null };
 const recent = new WeakMap<object, Status>();
 type Entry = { plugin: string; def: { id: string; label: string }; spaces: readonly string[];
-  context(app: App, userId: string, space: string, signal: AbortSignal): CallContext };
+  context(app: App, userId: string, space: string, signal: AbortSignal): CallContext | Promise<CallContext> };
 
 async function invoke<T>(app: App, entry: Entry, userId: string, space: string, timeout: number, call: (ctx: CallContext) => Promise<T>) {
   const start = performance.now();
-  const ctx = entry.context(app, userId, space, AbortSignal.timeout(timeout));
+  const ctx = await entry.context(app, userId, space, AbortSignal.timeout(timeout));
   try {
     const result = await untilAbort(ctx.signal, () => call(ctx));
     recent.set(entry, { lastMs: Math.round(performance.now() - start), lastError: null });
@@ -26,13 +27,13 @@ async function invoke<T>(app: App, entry: Entry, userId: string, space: string, 
   } catch (e) {
     const first = !recent.get(entry)?.lastError;
     // A plugin may echo a private query or reranking candidate. The status page is host-wide.
-    const recipient = hostAccount(app).userId;
+    const recipient = (await hostAccount(app)).userId;
     const error = userId === recipient ? String(e instanceof Error ? e.message : e).slice(0, 500) || "提供者调用失败" : "成员调用检索提供者失败";
     recent.set(entry, { lastMs: Math.round(performance.now() - start), lastError: error });
     if (first) {
       try {
         const { notify } = await import("../../kernel/asks/notify.ts");
-        notify(app, { userId: recipient, title: `检索提供者调用失败：${entry.def.label}`, body: error, urgency: "later", plain: true });
+        await notify(app, { userId: recipient, title: `检索提供者调用失败：${entry.def.label}`, body: error, urgency: "later", plain: true });
       } catch (error) {
         console.warn("[omem] 检索失败提醒未送达", error);
       }
@@ -49,26 +50,26 @@ export type ReadableHit = Pick<Hit, "type" | "spaceId" | "sourceId" | "sourceKin
 export type SharedSearchAccess = {
   spaces: string[];
   allows(space: string, kind: RetrievalKind): boolean;
-  filter(hits: Iterable<ReadableHit>): (hit: ReadableHit) => boolean;
+  filter(hits: Iterable<ReadableHit>): ((hit: ReadableHit) => boolean) | Promise<(hit: ReadableHit) => boolean>;
 };
-export function pluginHitFilter(app: App, hits: Iterable<ReadableHit>, userId: string, shared?: SharedSearchAccess) {
-  if (shared) return shared.filter(hits);
-  if (hasAllSpaces(app, userId)) return () => true;
-  const access = capabilityAccess(app, userId);
+export async function pluginHitFilter(app: App, hits: Iterable<ReadableHit>, userId: string, shared?: SharedSearchAccess) {
+  if (shared) return await shared.filter(hits);
+  if (await hasAllSpaces(app, userId)) return () => true;
+  const access = await capabilityAccess(app, userId);
   const ids = [...new Set(Array.from(hits).flatMap(h => h.sourceId ?? []))];
-  const readable = ids.length ? readableSourceIds(app, userId, ids) : new Set<string>();
+  const readable = ids.length ? await readableSourceIds(app, userId, ids) : new Set<string>();
   return (h: ReadableHit) => !!access.source(viewCap[h.type], h.spaceId) && (!h.sourceId || readable.has(h.sourceId));
 }
-function memberSearchAccess(app: App, userId: string) {
-  const access = capabilityAccess(app, userId);
+async function memberSearchAccess(app: App, userId: string) {
+  const access = await capabilityAccess(app, userId);
   return { spaces: access.spaces.map(s => s.id), allows: (id: string, k: RetrievalKind) => !!access.source(viewCap[k], id) };
 }
 
 export async function retrieve(app: App, query: string, opts: SearchOptions, types: Set<HitType>, excluded: Set<string>): Promise<Retrieved[]> {
   const { userId } = opts;
-  const access = opts.shared ?? memberSearchAccess(app, userId);
+  const access = opts.shared ?? await memberSearchAccess(app, userId);
   const scope = access.spaces.filter(id => (!opts.spaces || opts.spaces.includes(id)) && !excluded.has(id));
-  const routes = await Promise.all(app.config.search.retrievers.map(async cfg => {
+  const routes = await Promise.all(app.config.search.retrievers.map(async cfg => dbTurn(async () => {
     const entry = retrievers.get(cfg.provider);
     if (!entry) return;
     const requested = kinds.filter(k => types.has(k) && (!cfg.kinds || cfg.kinds.includes(k)));
@@ -81,7 +82,7 @@ export async function retrieve(app: App, query: string, opts: SearchOptions, typ
       return z.array(ref).parse(raw.slice(0, cfg.limit));
     });
     if (refs?.length) return { via: "plugin:" + cfg.provider, refs, spaces, kinds: allowedKinds };
-  }));
+  })));
   return routes.filter((r): r is Retrieved => !!r);
 }
 
@@ -99,10 +100,10 @@ export async function pluginScores(app: App, entry: RegisteredReranker, query: s
   });
 }
 
-export function searchProviderStatus(app: App) {
+export async function searchProviderStatus(app: App) {
   const describe = ([id, entry]: [string, Entry]) => ({ id, label: entry.def.label, plugin: entry.plugin, spaces: entry.spaces,
     ...(recent.get(entry) ?? { lastMs: null, lastError: null }) });
-  return { embeddings: embeddingStatus(app), rerank: rerankStatus(app),
+  return { embeddings: await embeddingStatus(app), rerank: rerankStatus(app),
     embedders: [...embedders].map(([id, e]) => ({ id: "plugin:" + id, name: e.def.name, model: e.def.model,
       dimensions: e.def.dimensions, maxBatch: e.def.maxBatch, maxChars: e.def.maxChars, plugin: e.plugin, spaces: e.spaces })),
     retrievers: [...retrievers].map(describe), rerankers: [...rerankers].map(describe),

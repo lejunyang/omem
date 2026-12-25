@@ -20,13 +20,13 @@ import { accountOf } from "../sandbox/sandbox.ts";
  */
 export type RunAccount = { holder: string; name?: string; login?: string; borrowed?: boolean; reason?: string; key?: true; shared?: true };
 
-export function runAccount(app: App, profile: AgentProfile, userId: string): RunAccount | undefined {
+export async function runAccount(app: App, profile: AgentProfile, userId: string): Promise<RunAccount | undefined> {
   if (profile.peer) return undefined;
   if (profile.transport === "doubao") {
     // The Doubao authorization is the run's person's, unless work in a member's space chose theirs (space-payer.ts).
     const chosen = selectedMemberAccount(profile);
     if (!chosen || chosen.holder === userId) return undefined;
-    return { holder: chosen.holder, ...(chosen.holder !== OWNER ? { name: userName(app, chosen.holder) } : {}), borrowed: true, reason: chosen.reason };
+    return { holder: chosen.holder, ...(chosen.holder !== OWNER ? { name: await userName(app, chosen.holder) } : {}), borrowed: true, reason: chosen.reason };
   }
   if (profile.keyRef) return { holder: OWNER, key: true };
   const choice = selectedMemberAccount(profile);
@@ -35,14 +35,14 @@ export function runAccount(app: App, profile: AgentProfile, userId: string): Run
   const own = accountOf(profile);
   const holder = use?.holder ?? own?.userId ?? choice?.holder ?? OWNER;
   let login: string | undefined;
-  if (use) login = one<{ account_name: string | null }>(app.db, "select account_name from credential_holds where user_id = ? and kind = ?", use.holder, use.kind)?.account_name ?? undefined;
+  if (use) login = (await one<{ account_name: string | null }>(app.db, "select account_name from credential_holds where user_id = ? and kind = ?", use.holder, use.kind))?.account_name ?? undefined;
   else if (own) {
     const entry = accountEntryFor(app, profile);
-    login = entry ? accountState(app, own.userId, entry.id).user : undefined;
-  } else login = machineLoginUser(app, sourceOf(profile));
+    login = entry ? (await accountState(app, own.userId, entry.id)).user : undefined;
+  } else login = await machineLoginUser(app, sourceOf(profile));
   return {
     holder,
-    ...(holder !== OWNER ? { name: userName(app, holder) } : {}),
+    ...(holder !== OWNER ? { name: await userName(app, holder) } : {}),
     ...(login ? { login } : {}),
     ...(holder !== userId ? { borrowed: true } : {}),
     ...(choice?.reason ? { reason: choice.reason } : {}),
@@ -50,15 +50,15 @@ export function runAccount(app: App, profile: AgentProfile, userId: string): Run
 }
 
 /** Keep the payer and the primary model together, even when a later review uses another account. */
-export function recordRunAI(app: App, runId: string | null, profile: AgentProfile, replace: boolean) {
+export async function recordRunAI(app: App, runId: string | null, profile: AgentProfile, replace: boolean) {
   if (!runId) return;
-  const userId = runUser(app, runId);
-  const account = runAccount(app, profile, userId);
+  const userId = await runUser(app, runId);
+  const account = await runAccount(app, profile, userId);
   // An unborrowed cloud authorization belongs to the caller. A peer keeps its own account private.
   const payerId = account?.holder ?? (!profile.peer && profile.transport === "doubao" ? userId : null);
-  const modelName = profile.model ? modelDisplayName(profile.model) : undefined;
+  const modelName = profile.model ? await modelDisplayName(profile.model) : undefined;
   const ai = JSON.stringify({ profile: profile.id, model: profile.model ?? undefined, ...(modelName && modelName !== profile.model ? { modelName } : {}), effort: profile.effort ?? undefined, ...(account ? { account } : {}) });
-  if (replace) run(app.db, "update runs set ai=?, profile_id=?, payer_id=? where id=?", ai, profile.id, payerId, runId);
-  else run(app.db, `update runs set ai=coalesce(ai,?), profile_id=coalesce(profile_id,?),
+  if (replace) await run(app.db, "update runs set ai=?, profile_id=?, payer_id=? where id=?", ai, profile.id, payerId, runId);
+  else await run(app.db, `update runs set ai=coalesce(ai,?), profile_id=coalesce(profile_id,?),
     payer_id=case when ai is null then ? else payer_id end where id=?`, ai, profile.id, payerId, runId);
 }

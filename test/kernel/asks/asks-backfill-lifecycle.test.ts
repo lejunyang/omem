@@ -14,7 +14,7 @@ import { backfillAsks, planAsksBackfill, scheduleAsksBackfill } from "../../../s
 // stopWorker changes module state; keep its case last in this isolated file.
 describe.sequential("backfill attempts across scheduling and service shutdown", () => {
   it("keeps targets after two strict-policy requeues followed by cancellation (real runRole)", async () => {
-    const app = testApp();
+    const app = await testApp();
     const profile = agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath,
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } });
     app.config.agents.profiles = [profile];
@@ -25,22 +25,22 @@ describe.sequential("backfill attempts across scheduling and service shutdown", 
     app.config.agents.capacity.perModel = 1;
     const slot = await acquire(app, [profile], { runId: null });
     try {
-      remember(app, { spaceId: "personal", kind: "experience", content: "核对协议", createdBy: "user" });
-      writePage(app, "personal", "guide", { meta: { title: "服务协议" }, body: "检查声明" }, { commit: false });
-      const expected = planAsksBackfill(app);
-      const job = scheduleAsksBackfill(app)[0];
+      await remember(app, { spaceId: "personal", kind: "experience", content: "核对协议", createdBy: "user" });
+      await writePage(app, "personal", "guide", { meta: { title: "服务协议" }, body: "检查声明" }, { commit: false });
+      const expected = await planAsksBackfill(app);
+      const job = (await scheduleAsksBackfill(app))[0];
       const ctx = { app, run: job, signal: new AbortController().signal, event: vi.fn() } as unknown as RunContext;
       for (let i = 0; i < 2; i++) {
         await expect(backfillAsks(ctx)).rejects.toBeInstanceOf(ResumeRunAt);
         for (const target of job.input.targets as string[]) {
-          expect(JSON.parse(one<{ value: string }>(app.db, "select value from kv where key=?", `asks_backfill:${target}`)!.value))
+          expect(JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key=?", `asks_backfill:${target}`))!.value))
             .toEqual({ runId: job.id });
         }
-        expect(planAsksBackfill(app)).toEqual([]);
+        expect(await planAsksBackfill(app)).toEqual([]);
       }
       expect(ctx.signal.aborted).toBe(false);
-      expect(cancelRun(app, job.id).status).toBe("cancelled");
-      expect(planAsksBackfill(app)).toEqual(expected);
+      expect((await cancelRun(app, job.id)).status).toBe("cancelled");
+      expect(await planAsksBackfill(app)).toEqual(expected);
     } finally {
       slot.release();
       app.db.close();
@@ -48,11 +48,11 @@ describe.sequential("backfill attempts across scheduling and service shutdown", 
   });
 
   it("preserves attempts when a started model fails after stopWorker without an aborted signal", async () => {
-    const app = testApp();
-    const memory = remember(app, { spaceId: "personal", kind: "experience", content: "核对协议", createdBy: "user" });
+    const app = await testApp();
+    const memory = await remember(app, { spaceId: "personal", kind: "experience", content: "核对协议", createdBy: "user" });
     const key = `asks_backfill:mem:${memory.id}`;
-    run(app.db, "insert into kv(key,value) values(?,?)", key, JSON.stringify({ attempts: 1 }));
-    const job = scheduleAsksBackfill(app)[0];
+    await run(app.db, "insert into kv(key,value) values(?,?)", key, JSON.stringify({ attempts: 1 }));
+    const job = (await scheduleAsksBackfill(app))[0];
     const ctx = { app, run: job, signal: new AbortController().signal, event: vi.fn() } as unknown as RunContext;
     const role = vi.spyOn(runner, "runRole").mockImplementationOnce(async (_app, input) => {
       input.onEvent?.({ type: "session", sessionId: "test-session", resumed: false });
@@ -63,7 +63,7 @@ describe.sequential("backfill attempts across scheduling and service shutdown", 
       await expect(backfillAsks(ctx)).rejects.toThrow("ACP connection closed");
       expect(isStopping()).toBe(true);
       expect(ctx.signal.aborted).toBe(false);
-      expect(JSON.parse(one<{ value: string }>(app.db, "select value from kv where key=?", key)!.value))
+      expect(JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key=?", key))!.value))
         .toEqual({ attempts: 1, runId: job.id });
     } finally {
       role.mockRestore();

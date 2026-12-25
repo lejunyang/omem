@@ -12,9 +12,9 @@ type Lane = "P1" | "P2" | "P3";
 type Count = { day: string; sends: number; held: number };
 const counts = new WeakMap<App, Partial<Record<Lane, Count>>>();
 
-function budgetAlert(app: App, lane: Lane, count: Count, perDay?: number) {
+async function budgetAlert(app: App, lane: Lane, count: Count, perDay?: number) {
   const kind = "send-budget";
-  const lanes = openAlerts(app)[kind]?.lanes ?? {};
+  const lanes = (await openAlerts(app))[kind]?.lanes ?? {};
   if (perDay !== undefined) {
     lanes[lane] = { day: count.day, perDay, held: count.held };
   } else {
@@ -24,11 +24,11 @@ function budgetAlert(app: App, lane: Lane, count: Count, perDay?: number) {
   const body = Object.entries(lanes).map(([name, v]) =>
     `${name} 每日上限 ${v.perDay} 次，${v.day === count.day ? "今天" : v.day}拦下了 ${v.held} 次。可在 agents.capacity.lanes.${name}.perDay 调整。`
   ).join("\n");
-  applyVerdicts(app, [{ kind, bad: !!body, title: "后台模型请求到了今天的上限", body, lanes }], 1);
+  await applyVerdicts(app, [{ kind, bad: !!body, title: "后台模型请求到了今天的上限", body, lanes }], 1);
 }
 
 /** 等到真正要发时才占一次。并发请求不能等上一条返回、写完用量才计数。 */
-function admitModelSend(app: App, send: Send & { at: number }): number | undefined {
+async function admitModelSend(app: App, send: Send & { at: number }): Promise<number | undefined> {
   const task = modelTask(send.task);
   const lane = task?.lane;
   if (!lane || lane === "P0") return;
@@ -38,20 +38,20 @@ function admitModelSend(app: App, send: Send & { at: number }): number | undefin
   if (!current) counts.set(app, current = {});
   let count = current[lane];
   if (count?.day !== day) {
-    const totals = one<{ sends: number; held: number }>(app.db, `select
+    const totals = (await one<{ sends: number; held: number }>(app.db, `select
       coalesce(sum(case when outcome <> 'held' then sends else 0 end),0) as sends,
       coalesce(sum(case when outcome = 'held' then sends else 0 end),0) as held
-      from model_sends where day=? and lane=?`, day, lane)!;
+      from model_sends where day=? and lane=?`, day, lane))!;
     current[lane] = count = { day, ...totals };
   }
   if (!limit || count.sends < limit.perDay) {
-    if (!task.replayOf && count.sends === 0) budgetAlert(app, lane, count);
+    if (!task.replayOf && count.sends === 0) await budgetAlert(app, lane, count);
     count.sends++;
     return;
   }
-  recordModelSend(app, send, "held");
+  await recordModelSend(app, send, "held");
   count.held++;
-  if (!task.replayOf) budgetAlert(app, lane, count, limit.perDay);
+  if (!task.replayOf) await budgetAlert(app, lane, count, limit.perDay);
   const tomorrow = new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
   return zoneMidnight(tomorrow, app.config.timezone).getTime();
 }
@@ -61,16 +61,16 @@ export class SendBudgetHeld extends Error {
   constructor(until: number) { super("今天这一档的模型请求到上限了"); this.until = until; }
 }
 
-export function startAgentSend(app: App, site: "agent" | "oneoff", task: string, profile: AgentProfile) {
+export async function startAgentSend(app: App, site: "agent" | "oneoff", task: string, profile: AgentProfile) {
   const attempt = { provider: profile.id, model: profile.model ?? "", at: Date.now() };
-  const until = admitModelSend(app, { site, task, ...attempt });
+  const until = await admitModelSend(app, { site, task, ...attempt });
   if (until) throw new ResumeAfterSendBudget(until);
   return attempt;
 }
 
-export function startHttpSend(app: App, target: Send, send: (at: number) => Promise<Response>) {
+export async function startHttpSend(app: App, target: Send, send: (at: number) => Promise<Response>) {
   const at = Date.now();
-  const until = admitModelSend(app, { ...target, at });
+  const until = await admitModelSend(app, { ...target, at });
   if (!until) return send(at);
   // Thrown, not answered with a made-up 429: the per-minute queue would take that for the provider's and retry.
   throw target.site === "decision" ? new DecisionBudgetHeld(until) : new SendBudgetHeld(until);

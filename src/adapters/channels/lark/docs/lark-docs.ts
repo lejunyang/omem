@@ -1,6 +1,7 @@
+import { seqFilter } from "../../../../core/seq.ts";
 import { existsSync } from "node:fs";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, withinTx } from "../../../../core/db.ts";
+import { all, one, run, withinTx, dbTurn } from "../../../../core/db.ts";
 import { notifyHost } from "../../../../kernel/asks/notify.ts";
 import { json } from "../../../../core/util.ts";
 import { accessibleSpaces, OWNER } from "../../../../core/users.ts";
@@ -57,19 +58,19 @@ export async function retryMissingDocs(app: App, opts: { force?: boolean } = {})
   let tried = 0;
   const due = (m: Missing) => m.gaveUp !== "owner" && (opts.force
     || (!m.gaveUp && !isPermanent(m.error) && m.tries < docRetryMax && Date.now() - (m.lastTry ?? 0) >= docRetryHours * 3600_000));
-  for (const q of missingQueues(app)) {
+  for (const q of await missingQueues(app)) {
     if (q.key === UNATTRIBUTED_MISSING_KEY) continue;
     const reader = q.key.slice(MISSING_PREFIX.length);
     for (const m of json<Missing[]>(q.value, [])) {
-      if (!due(m) || !canReadAs(app, reader, m.spaceId)) continue;
+      if (!due(m) || !await canReadAs(app, reader, m.spaceId)) continue;
       const matches = (d: Missing) => d.spaceId === m.spaceId && d.url === m.url;
       // Claim before calling Feishu. Reload before saving to keep links added by concurrent imports.
-      const claimedAt = withinTx(app.db, () => {
-        const list = missingList(app, q.key);
+      const claimedAt = await withinTx(app.db, async () => {
+        const list = await missingList(app, q.key);
         const current = list.find(matches);
         if (!current || current.lastTry !== m.lastTry || !due(current)) return null;
         current.lastTry = Math.max(Date.now(), (current.lastTry ?? 0) + 1);
-        saveMissing(app, q.key, list);
+        await saveMissing(app, q.key, list);
         return current.lastTry;
       });
       if (claimedAt === null) continue;
@@ -77,16 +78,16 @@ export async function retryMissingDocs(app: App, opts: { force?: boolean } = {})
       let error: string | undefined;
       try {
         const r = await readAs(app, reader, async () => {
-          const { skip, scope, judge } = docRules(app, reader), left = await skip(m.url);
+          const { skip, scope, judge } = await docRules(app, reader), left = await skip(m.url);
           if (left) throw new LeftOut(left);
           return importLarkDocument(app, m.spaceId, m.url, { depth: Math.max(0, docLinkDepth - 1), force: true, unreadable: [], skip, scope, judge });
         });
-        const current = missingList(app, q.key).find(matches);
-        const row = one<{ title: string }>(app.db, "select title from sources where id = ?", r.id);
+        const current = (await missingList(app, q.key)).find(matches);
+        const row = await one<{ title: string }>(app.db, "select title from sources where id = ?", r.id);
         if (current?.gaveUp !== "owner") {
           for (const parent of current?.parents ?? []) {
-            const p = one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", parent);
-            if (p && accessibleSpaces(app, reader)?.includes(p.space_id) !== false) relinkParent(app, parent, m.url, r.id, row?.title ?? m.title);
+            const p = await one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", parent);
+            if (p && (await accessibleSpaces(app, reader))?.includes(p.space_id) !== false) await relinkParent(app, parent, m.url, r.id, row?.title ?? m.title);
           }
         }
         imported.push({ spaceId: m.spaceId, id: r.id });
@@ -94,8 +95,8 @@ export async function retryMissingDocs(app: App, opts: { force?: boolean } = {})
         // Left out by its reader since: no longer waited for.
         if (!(e instanceof LeftOut)) error = (e as Error).message.slice(0, 200);
       }
-      withinTx(app.db, () => {
-        const list = missingList(app, q.key);
+      await withinTx(app.db, async () => {
+        const list = await missingList(app, q.key);
         const index = list.findIndex(matches);
         const current = list[index];
         if (!current || current.lastTry !== claimedAt || current.gaveUp === "owner") return;
@@ -105,7 +106,7 @@ export async function retryMissingDocs(app: App, opts: { force?: boolean } = {})
           current.tries++;
           current.gaveUp = isPermanent(error) ? "gone" : current.tries >= docRetryMax ? "tries" : undefined;
         }
-        saveMissing(app, q.key, list);
+        await saveMissing(app, q.key, list);
       });
     }
   }
@@ -121,8 +122,8 @@ const LINKS_FOLLOWED_SINCE = "2026-10-18T12:00:00Z";
  * How many levels a doc follows when read again: what it was imported with. Docs from before that was
  * recorded: given directly if captured before links were followed at all, else reached as a link (0).
  */
-function storedDepth(app: App, id: string) {
-  const r = one<{ meta: string; captured_at: string }>(app.db, "select meta, captured_at from sources where id = ?", id);
+async function storedDepth(app: App, id: string) {
+  const r = await one<{ meta: string; captured_at: string }>(app.db, "select meta, captured_at from sources where id = ?", id);
   const d = json<Partial<LarkDocMeta>>(r?.meta, {}).depth;
   if (typeof d === "number") return d;
   return r && r.captured_at < LINKS_FOLLOWED_SINCE ? larkConfig(app).capture.docLinkDepth : 0;
@@ -147,12 +148,12 @@ type RefreshState = {
   unreadable: Missing[];
 };
 
-function refreshState(app: App): RefreshState | null {
-  return json(one<{ value: string }>(app.db, "select value from kv where key = ?", REFRESH_KEY)?.value, null);
+async function refreshState(app: App): Promise<RefreshState | null> {
+  return json((await one<{ value: string }>(app.db, "select value from kv where key = ?", REFRESH_KEY))?.value, null);
 }
-function saveRefresh(app: App, s: RefreshState | null) {
-  if (!s) run(app.db, "delete from kv where key = ?", REFRESH_KEY);
-  else run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", REFRESH_KEY, JSON.stringify(s));
+async function saveRefresh(app: App, s: RefreshState | null) {
+  if (!s) await run(app.db, "delete from kv where key = ?", REFRESH_KEY);
+  else await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", REFRESH_KEY, JSON.stringify(s));
 }
 
 /**
@@ -162,9 +163,9 @@ function saveRefresh(app: App, s: RefreshState | null) {
 export const UNCHECKED_SQL = `(json_extract(meta, '$.wikiMetadataCheckedAt') is null or (coalesce(json_extract(meta, '$.wikiNodeToken'), '') != ''
   and not exists (select 1 from wiki_nodes n where n.token = json_extract(sources.meta, '$.wikiNodeToken') and n.checked_at is not null)))`;
 
-export function startRefresh(app: App, opts: { space?: string; limit?: number; metadataOnly?: boolean; ids?: string[]; unchecked?: boolean } = {}): RefreshState {
-  return withinTx(app.db, () => {
-    const rows = all<{ id: string }>(
+export async function startRefresh(app: App, opts: { space?: string; limit?: number; metadataOnly?: boolean; ids?: string[]; unchecked?: boolean } = {}): Promise<RefreshState> {
+  return withinTx(app.db, async () => {
+    const rows = await all<{ id: string }>(
       app.db,
       `select id from sources where kind = 'doc' and deleted_at is null and json_extract(meta, '$.via') = 'lark-cli'
        ${opts.space ? "and space_id = ?" : ""} ${opts.ids?.length ? `and id in (${opts.ids.map(() => "?").join(",")})` : ""} ${opts.unchecked ? `and ${UNCHECKED_SQL}` : ""} order by updated_at desc limit ?`,
@@ -174,7 +175,7 @@ export function startRefresh(app: App, opts: { space?: string; limit?: number; m
     );
     if (opts.metadataOnly) clearWikiLocationCache(app);
     const s: RefreshState = { metadataOnly: opts.metadataOnly, startedAt: new Date().toISOString(), space: opts.space, total: rows.length, todo: rows.map((r) => r.id), done: 0, failed: 0, skipped: 0, changed: {}, errors: [], unreadable: [] };
-    saveRefresh(app, s);
+    await saveRefresh(app, s);
     return s;
   });
 }
@@ -186,23 +187,23 @@ export function startRefresh(app: App, opts: { space?: string; limit?: number; m
  * linked docs, not docs that only changed because their media became local.
  */
 export async function continueRefresh(app: App, opts: { log?: (s: string) => void; stop?: () => boolean } = {}) {
-  const s = refreshState(app);
+  const s = await refreshState(app);
   if (!s) return null;
   while (s.todo.length) {
     if (opts.stop?.()) return s;
     const id = s.todo[0];
-    const row = one<{ space_id: string; uri: string; meta: string; deleted_at: string | null }>(app.db, "select space_id, uri, meta, deleted_at from sources where id = ?", id);
+    const row = await one<{ space_id: string; uri: string; meta: string; deleted_at: string | null }>(app.db, "select space_id, uri, meta, deleted_at from sources where id = ?", id);
     const meta = json<Partial<LarkDocMeta>>(row?.meta, {});
     const reader = meta.capturedBy ?? OWNER;
-    if (!row || row.deleted_at || !canReadAs(app, reader, row.space_id)
+    if (!row || row.deleted_at || !await canReadAs(app, reader, row.space_id)
       || ((s.metadataOnly ? meta.wikiMetadataCheckedAt : meta.fetchedAt) ?? "") >= s.startedAt) s.skipped++;
     else {
       try {
         if (s.metadataOnly) await readAs(app, reader, () => refreshLarkWikiLocation(app, id));
         else {
-          const r = await readAs(app, reader, () => importLarkDocument(app, row.space_id, meta.url ?? row.uri,
-            { force: true, unreadable: s.unreadable, depth: storedDepth(app, id) }));
-          const after = json<Partial<LarkDocMeta>>(one<{ meta: string }>(app.db, "select meta from sources where id = ?", r.id)?.meta, {}).revision;
+          const r = await readAs(app, reader, async () => importLarkDocument(app, row.space_id, meta.url ?? row.uri,
+            { force: true, unreadable: s.unreadable, depth: await storedDepth(app, id) }));
+          const after = json<Partial<LarkDocMeta>>((await one<{ meta: string }>(app.db, "select meta from sources where id = ?", r.id))?.meta, {}).revision;
           const ids = new Set(s.changed[row.space_id] ?? []);
           if (r.status !== "unchanged" && meta.revision && meta.revision !== after) ids.add(r.id);
           for (const x of r.related) ids.add(x);
@@ -216,18 +217,18 @@ export async function continueRefresh(app: App, opts: { log?: (s: string) => voi
       }
     }
     s.todo.shift();
-    saveRefresh(app, s);
+    await saveRefresh(app, s);
     opts.log?.(`${s.total - s.todo.length}/${s.total}`);
   }
-  saveRefresh(app, null);
+  await saveRefresh(app, null);
   return s;
 }
 
 /** Synchronous form for the CLI: start and read everything. */
 export async function refreshLarkDocs(app: App, opts: { space?: string; limit?: number; log?: (s: string) => void } = {}) {
-  startRefresh(app, opts);
+  await startRefresh(app, opts);
   const s = (await continueRefresh(app, { log: opts.log }))!;
-  if (s.unreadable.length) tellUnreadable(app, "重新读取飞书文档", null, s.unreadable);
+  if (s.unreadable.length) await tellUnreadable(app, "重新读取飞书文档", null, s.unreadable);
   return { total: s.total, done: s.done, failed: s.failed, skipped: s.skipped, changed: Object.entries(s.changed).filter(([, ids]) => ids.length).map(([spaceId, ids]) => ({ spaceId, ids })) };
 }
 
@@ -238,46 +239,46 @@ let stopRequested = false;
  * Run (or resume) a refresh without waiting; the owner gets one notification when it is done,
  * including the linked docs that could not be read. `stop` cancels it after the current doc.
  */
-export function refreshInBackground(app: App, opts: { space?: string; limit?: number; stop?: boolean; resume?: boolean; metadataOnly?: boolean; ids?: string[]; unchecked?: boolean } = {}) {
+export async function refreshInBackground(app: App, opts: { space?: string; limit?: number; stop?: boolean; resume?: boolean; metadataOnly?: boolean; ids?: string[]; unchecked?: boolean } = {}) {
   if (opts.stop) {
     stopRequested = !!refreshing;
-    if (!refreshing) saveRefresh(app, null);
+    if (!refreshing) await saveRefresh(app, null);
     return { stopping: stopRequested };
   }
-  if (refreshing) return { started: false, reason: "上一次刷新还没结束", progress: refreshProgress(app) };
-  if (!opts.resume || !refreshState(app)) startRefresh(app, opts);
+  if (refreshing) return { started: false, reason: "上一次刷新还没结束", progress: await refreshProgress(app) };
+  if (!opts.resume || !await refreshState(app)) await startRefresh(app, opts);
   stopRequested = false;
-  refreshing = continueRefresh(app, { stop: () => stopRequested })
-    .then(async (s) => {
+  refreshing = dbTurn(() => continueRefresh(app, { stop: () => stopRequested }))
+    .then(async (s) => dbTurn(async () => {
       if (!s) return;
       if (stopRequested) return saveRefresh(app, null);
       const { scheduleIngest } = await import("../../../../kernel/agent/jobs.ts");
       const changed = Object.entries(s.changed).filter(([, ids]) => ids.length);
-      for (const [spaceId, ids] of changed) scheduleIngest(app, spaceId, ids, "飞书文档有新内容或新链接的文档");
+      for (const [spaceId, ids] of changed) await scheduleIngest(app, spaceId, ids, "飞书文档有新内容或新链接的文档");
       lastResult = { ...s, todo: [], finishedAt: new Date().toISOString() };
       const n = changed.reduce((k, [, ids]) => k + ids.length, 0);
-      notifyHost(app, { title: `${s.metadataOnly ? "飞书目录更新" : "飞书文档重新读取"}完成：${s.done}/${s.total}`, body: s.metadataOnly ? `已更新 ${s.done} 篇目录，${s.failed} 篇未能完整读取。正文和附件保持不变，可重新预览归档。` : `${s.failed ? `${s.failed} 篇读取失败。` : ""}${s.skipped ? `${s.skipped} 篇在本次已作为链接读过，跳过。` : ""}有新内容或新导入的 ${n} 篇已交给整理。`, urgency: "later" });
-      if (s.unreadable.length) tellUnreadable(app, "重新读取飞书文档", null, s.unreadable);
-    })
+      await notifyHost(app, { title: `${s.metadataOnly ? "飞书目录更新" : "飞书文档重新读取"}完成：${s.done}/${s.total}`, body: s.metadataOnly ? `已更新 ${s.done} 篇目录，${s.failed} 篇未能完整读取。正文和附件保持不变，可重新预览归档。` : `${s.failed ? `${s.failed} 篇读取失败。` : ""}${s.skipped ? `${s.skipped} 篇在本次已作为链接读过，跳过。` : ""}有新内容或新导入的 ${n} 篇已交给整理。`, urgency: "later" });
+      if (s.unreadable.length) await tellUnreadable(app, "重新读取飞书文档", null, s.unreadable);
+    }))
     .catch((e) => console.warn("[omem] 刷新飞书文档失败：", (e as Error).message))
     .finally(() => (refreshing = null));
-  return { started: true, progress: refreshProgress(app) };
+  return { started: true, progress: await refreshProgress(app) };
 }
 
 let lastResult: (RefreshState & { finishedAt: string }) | null = null;
 
-export function refreshProgress(app: App) {
-  const s = refreshState(app);
+export async function refreshProgress(app: App) {
+  const s = await refreshState(app);
   if (s) return { metadataOnly: s.metadataOnly, space: s.space, running: !!refreshing, startedAt: s.startedAt, at: `${s.total - s.todo.length}/${s.total}`, done: s.done, failed: s.failed, skipped: s.skipped, errors: s.errors.slice(-10) };
   return lastResult ? { metadataOnly: lastResult.metadataOnly, space: lastResult.space, running: false, startedAt: lastResult.startedAt, finishedAt: lastResult.finishedAt, at: `${lastResult.total}/${lastResult.total}`, done: lastResult.done, failed: lastResult.failed, skipped: lastResult.skipped, errors: lastResult.errors.slice(-10) } : null;
 }
 
 /** At startup: a refresh interrupted by a restart carries on. */
-export function resumeRefresh(app: App) {
-  const s = refreshState(app);
+export async function resumeRefresh(app: App) {
+  const s = await refreshState(app);
   if (!s) return false;
   console.log(`[omem] 继续重新读取飞书文档：${s.total - s.todo.length}/${s.total}`);
-  refreshInBackground(app, { resume: true });
+  await refreshInBackground(app, { resume: true });
   return true;
 }
 
@@ -323,20 +324,19 @@ export function docDue(meta: Partial<LarkDocMeta>, now: number, steps: number[])
 export async function checkLarkDocs(app: App, opts: { force?: boolean; log?: (s: string) => void; progress?: (p: { checked: number; edited: number; read: number }) => void } = {}) {
   const steps = [...larkConfig(app).capture.docRecheckDays].sort((a, b) => a - b);
   const now = Date.now();
-  const rows = all<{ id: string; space_id: string; uri: string; meta: string; updated_at: string }>(
+  const rows = await all<{ id: string; space_id: string; uri: string; meta: string; updated_at: string }>(
     app.db,
     "select id, space_id, uri, meta, updated_at from sources where kind = 'doc' and deleted_at is null and json_extract(meta, '$.via') = 'lark-cli'",
   );
   // Documents whose changes arrive as events (lark-doc-events.ts) are read when they change, once
   // events have been seen to arrive at all (the app may not subscribe to them yet).
   const { subscribedSourceIds, docEventsArrive } = await import("./lark-doc-events.ts");
-  const byEvent = docEventsArrive(app) ? subscribedSourceIds(app) : new Set<string>();
-  const due = rows
+  const byEvent = await docEventsArrive(app) ? await subscribedSourceIds(app) : new Set<string>();
+  const due = (await seqFilter(rows
     .map((r) => ({ ...r, m: json<Partial<LarkDocMeta>>(r.meta, {}) }))
     .filter((r) => !r.m.ruleCapture)
     .map((r) => ({ ...r, reader: r.m.capturedBy ?? OWNER }))
-    .filter((r) => opts.force || (!byEvent.has(r.id) && docDue(r.m, now, steps)))
-    .filter((r) => canReadAs(app, r.reader, r.space_id))
+    .filter((r) => opts.force || (!byEvent.has(r.id) && docDue(r.m, now, steps))), (r) => canReadAs(app, r.reader, r.space_id)))
     .map((r) => ({ ...r, ...normalizeDocUrl(r.m.url ?? r.uri) }));
   if (!due.length) return { checked: 0, edited: 0, changed: [] as { spaceId: string; ids: string[] }[] };
   const groups = new Map<string, typeof due>();
@@ -358,19 +358,19 @@ export async function checkLarkDocs(app: App, opts: { force?: boolean; log?: (s:
     const at = edits.get(d.reader)?.get(d.token);
     return { checkedAt: new Date().toISOString(), ...(at ? { modifiedAt: new Date(at).toISOString() } : {}) };
   };
-  const stamp = (d: (typeof due)[number]) => {
-    withinTx(app.db, () => {
-      const cur = json<Partial<LarkDocMeta>>(one<{ meta: string }>(app.db, "select meta from sources where id = ?", d.id)?.meta, {});
-      run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ ...cur, ...stampOf(d) }), d.id);
+  const stamp = async (d: (typeof due)[number]) => {
+    await withinTx(app.db, async () => {
+      const cur = json<Partial<LarkDocMeta>>((await one<{ meta: string }>(app.db, "select meta from sources where id = ?", d.id))?.meta, {});
+      await run(app.db, "update sources set meta = ? where id = ?", JSON.stringify({ ...cur, ...stampOf(d) }), d.id);
     });
   };
   // Not edited since it was read: just note the check. Edited ones are read again below, one by one.
-  const edited = due.filter((d) => {
+  const edited = await seqFilter(due, async (d) => {
     const checked = edits.get(d.reader);
     if (!checked) return false;
     const at = checked.get(d.token);
     if (at && at > Date.parse(d.m.modifiedAt ?? d.m.fetchedAt ?? d.updated_at)) return true;
-    stamp(d);
+    await stamp(d);
     return false;
   });
   opts.progress?.({ checked: due.length, edited: edited.length, read: 0 });
@@ -378,13 +378,13 @@ export async function checkLarkDocs(app: App, opts: { force?: boolean; log?: (s:
   let read = 0;
   for (const d of edited) {
     try {
-      const r = await withLarkDocReader(app, d.space_id, d.m, () => importLarkDocument(app, d.space_id, d.url, { depth: storedDepth(app, d.id) }));
+      const r = await withLarkDocReader(app, d.space_id, d.m, async () => importLarkDocument(app, d.space_id, d.url, { depth: await storedDepth(app, d.id) }));
       if (!r) continue;
       const ids = changed.get(d.space_id) ?? new Set();
       if (r.status !== "unchanged") ids.add(r.id);
       for (const x of r.related) ids.add(x);
       changed.set(d.space_id, ids);
-      stamp(d);
+      await stamp(d);
       opts.log?.(`有更新：${d.uri}`);
     } catch (e) {
       // Left unstamped: tried again next time.
@@ -403,12 +403,12 @@ export function checkInBackground(app: App, opts: { force?: boolean } = {}) {
   if (checking) return { started: false, reason: "上一次检查还没结束", progress: checkProgress };
   const p: NonNullable<typeof checkProgress> = { startedAt: new Date().toISOString() };
   checkProgress = p;
-  checking = checkLarkDocs(app, { ...opts, progress: (x) => Object.assign(p, x) })
-    .then(async (r) => {
+  checking = dbTurn(() => checkLarkDocs(app, { ...opts, progress: (x) => Object.assign(p, x) }))
+    .then(async (r) => dbTurn(async () => {
       if (!r.changed.length) return;
       const { scheduleIngest } = await import("../../../../kernel/agent/jobs.ts");
-      for (const c of r.changed) scheduleIngest(app, c.spaceId, c.ids, "飞书文档有更新");
-    })
+      for (const c of r.changed) await scheduleIngest(app, c.spaceId, c.ids, "飞书文档有更新");
+    }))
     .catch((e) => {
       p.error = (e as Error).message;
       console.warn("[omem] 检查飞书文档更新失败：", p.error);
@@ -421,21 +421,21 @@ export function checkInBackground(app: App, opts: { force?: boolean } = {}) {
 }
 
 /** Where Feishu docs stand: refresh progress, docs still pointing at Feishu media, local media, unreadable links, checks. */
-export function larkDocsStatus(app: App) {
-  const docs = all<{ text: string; meta: string }>(app.db, "select text, meta from sources where kind = 'doc' and deleted_at is null and json_extract(meta, '$.via') = 'lark-cli'");
+export async function larkDocsStatus(app: App) {
+  const docs = await all<{ text: string; meta: string }>(app.db, "select text, meta from sources where kind = 'doc' and deleted_at is null and json_extract(meta, '$.via') = 'lark-cli'");
   const remote = /\]\(https?:\/\/[\w.-]+\/file\/|<img\s(?![^>]*omem-file:)|<(?:whiteboard|source|sheet)\b/;
   const media = new Set<string>();
   let failedMedia = 0;
   const metas = docs.map((d) => json<Partial<LarkDocMeta>>(d.meta, {}));
   for (const m of metas) for (const f of Object.values(m.media ?? {})) f ? media.add(f) : failedMedia++;
   const steps = larkConfig(app).capture.docRecheckDays;
-  const missing = missingDocs(app, { all: true });
+  const missing = await missingDocs(app, { all: true });
   return {
     docs: docs.length,
     withoutLocalMedia: docs.filter((d) => remote.test(d.text)).length,
     neverLocalized: metas.filter((m) => !m.media).length,
     mediaFiles: media.size,
-    missingMediaFiles: [...media].filter((f) => !hasStoredFile(app, f)).length,
+    missingMediaFiles: (await seqFilter([...media], async (f) => !await hasStoredFile(app, f))).length,
     failedMedia,
     unreadableLinks: {
       retrying: missing.filter((m) => !m.gaveUp).length,
@@ -445,7 +445,7 @@ export function larkDocsStatus(app: App) {
       readerUnknown: missing.filter((m) => m.gaveUp === "reader").length,
     },
     updateChecks: { dueNow: metas.filter((m) => docDue(m, Date.now(), steps)).length, neverChecked: metas.filter((m) => !m.checkedAt).length },
-    refresh: refreshProgress(app),
+    refresh: await refreshProgress(app),
     check: checkProgress ? { running: !!checking, ...checkProgress } : null,
   };
 }

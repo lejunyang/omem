@@ -12,8 +12,8 @@ import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { mockChangeProposalKind as kind } from "../../../src/loops/mocks/proposal-provider.ts";
 import { getMockSet } from "../../../src/loops/mocks/store.ts";
 
-describe("Mock 原表 provider", () => {
-  const app = testApp(), caller = { userId: "editor", runId: null };
+describe("Mock 原表 provider", async () => {
+  const app = await testApp(), caller = { userId: "editor", runId: null };
   const ctx: ToolContext = { app, userId: "owner", runId: null, spaceId: "demo", spaces: ["demo"], actor: "agent", tools: null };
   let server: Awaited<ReturnType<typeof startServer>>, headers: { authorization: string };
   const evidence = { reason: "调整示例", from: { kind: "manual" } };
@@ -28,21 +28,21 @@ describe("Mock 原表 provider", () => {
   const accept = (p: { id: string; setId: string }) => server.inject({ method: "POST", headers, url: `/api/mocks/${p.setId}/proposals/${p.id}/accept` });
 
   beforeAll(async () => {
-    createSpace(app, { id: "demo", name: "项目 A" });
-    for (const id of ["editor", "reader", "outsider"]) createUser(app, { id, name: id });
-    addMember(app, "demo", "editor", "editor");
-    addMember(app, "demo", "reader", "reader");
-    headers = { authorization: "Bearer " + createApiToken(app, "editor", "test") };
+    await createSpace(app, { id: "demo", name: "项目 A" });
+    for (const id of ["editor", "reader", "outsider"]) await createUser(app, { id, name: id });
+    await addMember(app, "demo", "editor", "editor");
+    await addMember(app, "demo", "reader", "reader");
+    headers = { authorization: "Bearer " + await createApiToken(app, "editor", "test") };
     server = await startServer(app, { port: 0, quiet: true });
   });
   afterAll(async () => { await server.close(); app.db.close(); });
 
   it("旧 HTTP 采纳与 provider 采纳回读同一原表，身份缺失原样返回", async () => {
     const p = await make(), detail = await kind.read(app, p.id, caller);
-    expect(can(app, caller.userId, "space.manage", "demo")).toBe(false);
+    expect(await can(app, caller.userId, "space.manage", "demo")).toBe(false);
     expect(detail.actions).toEqual(["adopt", "reject"]);
     expect(detail.proposal).toMatchObject({ state: "pending", nativeState: "pending", origin: { userId: null }, decided: null, decision: null });
-    expect(kind.decision(app, detail.proposal)).toBeNull();
+    expect(await kind.decision(app, detail.proposal)).toBeNull();
     expect(detail.diff[0]).toMatchObject({ before: null });
     expect(detail.originView).toMatchObject({ setId: p.setId });
     expect((await accept(p)).json()).toMatchObject({ status: "accepted", revision: 1 });
@@ -53,7 +53,7 @@ describe("Mock 原表 provider", () => {
     expect((await kind.adopt!(app, await read(next.id), caller)).state).toBe("applied");
     const old = await server.inject(`/api/mocks/${p.setId}/proposals?proposal=${next.id}`);
     expect(old.json().status).toBe("accepted");
-    expect(getMockSet(app, p.setId).revision).toBe(2);
+    expect((await getMockSet(app, p.setId)).revision).toBe(2);
   });
 
   it("未触及条目套新版，同条 guard 返回 409 并保留 pending", async () => {
@@ -65,7 +65,7 @@ describe("Mock 原表 provider", () => {
     expect((await kind.adopt!(app, stale, caller)).state).toBe("applied");
     await expect(kind.adopt!(app, await read(conflict.id), caller)).rejects.toMatchObject({ status: 409 });
     expect((await read(conflict.id)).state).toBe("pending");
-    expect(getMockSet(app, p.setId).content.scenes.map(s => s.label)).toEqual(["新名字", "full"]);
+    expect((await getMockSet(app, p.setId)).content.scenes.map(s => s.label)).toEqual(["新名字", "full"]);
     await kind.reject!(app, await read(conflict.id), caller, "保留当前条目");
     expect((await server.inject(`/api/mocks/${p.setId}/proposals?proposal=${conflict.id}`)).json().status).toBe("rejected");
   });
@@ -93,7 +93,7 @@ describe("Mock 原表 provider", () => {
 
   it("统一游标按时间及 id 分页，过滤状态、空间与种类", async () => {
     const created = [await make(), await make(), await make()];
-    for (const p of created) run(app.db, "update mock_proposals set created_at=? where id=?", "2099-01-01T00:00:00.000Z", p.id);
+    for (const p of created) await run(app.db, "update mock_proposals set created_at=? where id=?", "2099-01-01T00:00:00.000Z", p.id);
     const first = await kind.list(app, { limit: 2, state: "pending", space: "demo" }, caller);
     expect(first.entries.map(p => p.ref.id)).toEqual(created.map(p => p.id).sort().slice(0, 2));
     const next = await kind.list(app, { limit: 1, cursor: first.next!, state: "pending" }, caller);

@@ -100,37 +100,37 @@ export function toolCapability(name: string): ToolCapability {
 }
 
 /** One permission snapshot per call or directory listing. */
-export function memberToolAccess(app: App, userId: string, scope: ToolScope = unrestricted) {
-  const access = capabilityAccess(app, userId);
-  const spaces = scopeFor(app, userId, scope.spaces);
+export async function memberToolAccess(app: App, userId: string, scope: ToolScope = unrestricted) {
+  const access = await capabilityAccess(app, userId);
+  const spaces = await scopeFor(app, userId, scope.spaces);
   const allowedScope = { spaces, writable: scope.writable?.filter(id => !spaces || spaces.includes(id)) };
   const writableInRun = (ids: string[]) => ids.filter(id => (!spaces || spaces.includes(id)) && (!scope.writable || scope.writable.includes(id)));
   const global = new Map<GlobalPerm, boolean>();
   const legacy = new Map<SpacePerm, string[]>();
   let owner: string | undefined;
-  const ownerName = () => (owner ??= nameForOthers(app, OWNER));
-  return (name: string): ToolScope | { deniedCapability: ToolCapability; reason: string } => {
+  const ownerName = async () => (owner ??= await nameForOthers(app, OWNER));
+  return async (name: string): Promise<ToolScope | { deniedCapability: ToolCapability; reason: string }> => {
     const cap = toolCapability(name);
     // A capability granted per person (not per space): say where it is switched on (read only when refused).
-    const denied = () => ({ deniedCapability: cap, reason: cap === "code.delegate"
+    const denied = async () => ({ deniedCapability: cap, reason: cap === "code.delegate"
       ? "本次能写的空间里，没有你能交办编码的仓库：要在仓库或它所属的空间里是“编辑”或“管理”，或有带“交办编码”的角色"
-      : `在本次范围内没有这项权限${isCapability(cap) && globalCapability(cap) ? `：要${ownerName()}在 设置 → 成员 打开“${capabilityLabel(cap)}”` : ""}` });
+      : `在本次范围内没有这项权限${isCapability(cap) && globalCapability(cap) ? `：要${await ownerName()}在 设置 → 成员 打开“${capabilityLabel(cap)}”` : ""}` });
     if (!access.active) return { deniedCapability: cap, reason: "成员账号未启用" };
     if (name.startsWith("web_") && userId !== OWNER && (app.config.web.search.members === "off" || (name === "web_research" && app.config.web.search.members !== "all")))
       return { deniedCapability: cap, reason: "外部搜索已对成员关闭" };
     if (["create_space", "connect_repository"].includes(name) && scope.spaces !== null)
-      return { deniedCapability: cap, reason: `这项操作需要${nameForOthers(app, OWNER)}在不限空间的会话中发起` };
+      return { deniedCapability: cap, reason: `这项操作需要${await nameForOthers(app, OWNER)}在不限空间的会话中发起` };
     // A team's own flow is its managers' to draft (loops/flows/team/access.ts), the shared ones stay the owner's: the handler tells which.
     if (name === "save_flow" && access.preset !== "owner") {
       const writable = writableInRun(access.spaces.filter(s => s.kind !== "personal" && access.source("flows.edit", s.id)).map(s => s.id));
       if (writable.length) return { ...allowedScope, writable };
     }
     if (cap === "owner") return userId === OWNER && access.preset === "owner"
-      ? allowedScope : { deniedCapability: cap, reason: `这项操作仅限${nameForOthers(app, OWNER)}` };
+      ? allowedScope : { deniedCapability: cap, reason: `这项操作仅限${await nameForOthers(app, OWNER)}` };
     if (access.preset === "owner") return allowedScope;
     if (name === "lark_chat_manage" && !access.source("lark.pin") && !access.source("lark.rename"))
       return { deniedCapability: cap, reason: "请在设置 → 成员中授权飞书 Pin 和取消 Pin，或修改群名" };
-    if (name === "save_skill") return access.source("skills.own") || can(app, userId, "agents.manage") ? allowedScope : denied();
+    if (name === "save_skill") return access.source("skills.own") || await can(app, userId, "agents.manage") ? allowedScope : await denied();
     if (name === "list_rules" || name === "save_rule") {
       // A global grant retains its existing scope; a space grant is only for shared
       // rules within that space, with the rule handler enforcing the actual target.
@@ -138,26 +138,26 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
       if (access.source(read ? "rules.view" : "rules.edit")) return allowedScope;
       const permitted = access.spaces.filter(s => (!spaces || spaces.includes(s.id)) &&
         (access.source("rules.space.edit", s.id) || (read && access.source("rules.space.view", s.id)))).map(s => s.id);
-      if (read) return permitted.length ? { ...allowedScope, spaces: permitted } : denied();
+      if (read) return permitted.length ? { ...allowedScope, spaces: permitted } : await denied();
       const writable = writableInRun(permitted);
-      return writable.length ? { ...allowedScope, spaces: writable, writable } : denied();
+      return writable.length ? { ...allowedScope, spaces: writable, writable } : await denied();
     }
     // Retrieval metadata can belong to either kind; the handler checks the target permission.
     if (name === "add_asks") {
-      const writable = writableInRun([...new Set([...(spacesWith(app, userId, "wiki.write") ?? []), ...(spacesWith(app, userId, "memory.write") ?? [])])]);
-      return writable.length ? { ...allowedScope, writable } : denied();
+      const writable = writableInRun([...new Set([...(await spacesWith(app, userId, "wiki.write") ?? []), ...(await spacesWith(app, userId, "memory.write") ?? [])])]);
+      return writable.length ? { ...allowedScope, writable } : await denied();
     }
     if (cap === "memory.write" || cap === "wiki.write") {
-      if (!legacy.has(cap)) legacy.set(cap, writableInRun(spacesWith(app, userId, cap) ?? []));
+      if (!legacy.has(cap)) legacy.set(cap, writableInRun(await spacesWith(app, userId, cap) ?? []));
       const writable = legacy.get(cap)!;
-      return writable.length ? { ...allowedScope, writable } : denied();
+      return writable.length ? { ...allowedScope, writable } : await denied();
     }
     if (!isCapability(cap)) {
       // 交办编码 goes by space too: offered when this run may write one they may delegate in; the call names its repositories.
-      if (!global.has(cap)) global.set(cap, can(app, userId, cap) || (cap === "code.delegate" && writableInRun(delegateSpaces(app, userId) ?? []).length > 0));
-      return global.get(cap) ? allowedScope : denied();
+      if (!global.has(cap)) global.set(cap, await can(app, userId, cap) || (cap === "code.delegate" && writableInRun(await delegateSpaces(app, userId) ?? []).length > 0));
+      return global.get(cap) ? allowedScope : await denied();
     }
-    if (globalCapability(cap)) return access.source(cap) ? allowedScope : denied();
+    if (globalCapability(cap)) return access.source(cap) ? allowedScope : await denied();
     const write = cap.endsWith(".edit") || cap.endsWith(".operate") || cap === "sources.digest";
     const own = cap === "items.view" || cap === "runs.view";
     const capable = access.spaces.filter(s => (!scope.spaces || scope.spaces.includes(s.id)) &&
@@ -165,17 +165,17 @@ export function memberToolAccess(app: App, userId: string, scope: ToolScope = un
       (access.source(cap, s.id, own) || (name === "upsert_item" && access.source("items.operate", s.id)))).map(s => s.id);
     if (write) {
       const writable = writableInRun(capable);
-      return writable.length ? { ...allowedScope, writable } : denied();
+      return writable.length ? { ...allowedScope, writable } : await denied();
     }
-    return capable.length ? { ...allowedScope, spaces: capable } : denied();
+    return capable.length ? { ...allowedScope, spaces: capable } : await denied();
   };
 }
 
-export function toolAllowed(app: App, userId: string, name: string) {
-  return !!userId && !("deniedCapability" in memberToolAccess(app, userId)(name));
+export async function toolAllowed(app: App, userId: string, name: string) {
+  return !!userId && !("deniedCapability" in await (await memberToolAccess(app, userId))(name));
 }
 
-export function trimTools(app: App, userId: string, tools: Set<string>, scope?: ToolScope) {
-  const allowed = memberToolAccess(app, userId, scope);
-  for (const name of tools) if ("deniedCapability" in allowed(name)) tools.delete(name);
+export async function trimTools(app: App, userId: string, tools: Set<string>, scope?: ToolScope) {
+  const allowed = await memberToolAccess(app, userId, scope);
+  for (const name of tools) if ("deniedCapability" in await allowed(name)) tools.delete(name);
 }

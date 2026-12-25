@@ -59,15 +59,15 @@ type EntryPayloadsFit = [
   Fits<OpeningTurnInput, OpeningTurnEntryInput>,
 ];
 
-type App = ReturnType<typeof testApp>;
+type App = Awaited<ReturnType<typeof testApp>>;
 const apps: App[] = [];
 const tokens: string[] = [];
 let restore: (() => void) | undefined;
 
 // The first app loads the real declarations and bindings (app/context-code.ts); each test copies them.
-beforeAll(() => { testApp().db.close(); });
-afterEach(() => {
-  for (const token of tokens.splice(0)) revokeToolToken(token);
+beforeAll(async () => { (await testApp()).db.close(); });
+afterEach(async () => {
+  for (const token of tokens.splice(0)) await revokeToolToken(token);
   for (const app of apps.splice(0)) app.db.close();
   restore?.();
   restore = undefined;
@@ -99,24 +99,24 @@ function swap<I extends InjectionInput>(id: string, slot: Slot, stub: ((input: I
   return seen;
 }
 
-function setup() {
-  const app = testApp();
+async function setup() {
+  const app = await testApp();
   apps.push(app);
   app.baseUrl = "http://127.0.0.1:1";
   app.config.embeddings.provider = "none";
   app.config.agents.ownSandbox.mode = "off";
   app.config.agents.default = "fake";
   app.config.agents.profiles = [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: {}, idleTimeoutMs: 60000 }];
-  createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
-  createUser(app, { id: "xiaowang", name: "小王", role: "member" });
-  addMember(app, "project-a", "xiaowang", "editor");
-  remember(app, { spaceId: "project-a", kind: "preference", content: "本人：验收结果按项写。", userId: "owner", createdBy: "user" });
-  remember(app, { spaceId: "project-a", kind: "preference", content: "小王：验收结果先写结论。", userId: "xiaowang", createdBy: "user" });
+  await createSpace(app, { id: "project-a", name: "项目 A", kind: "project" });
+  await createUser(app, { id: "xiaowang", name: "小王", role: "member" });
+  await addMember(app, "project-a", "xiaowang", "editor");
+  await remember(app, { spaceId: "project-a", kind: "preference", content: "本人：验收结果按项写。", userId: "owner", createdBy: "user" });
+  await remember(app, { spaceId: "project-a", kind: "preference", content: "小王：验收结果先写结论。", userId: "xiaowang", createdBy: "user" });
   return app;
 }
 
-function prepare(app: App, input: Partial<Parameters<typeof prepareRun>[1]> = {}) {
-  const prep = prepareRun(app, { actor: { role: "assistant" }, spaceId: "project-a", runId: null, ...input });
+async function prepare(app: App, input: Partial<Parameters<typeof prepareRun>[1]> = {}) {
+  const prep = await prepareRun(app, { actor: { role: "assistant" }, spaceId: "project-a", runId: null, ...input });
   tokens.push(prep.token);
   return prep;
 }
@@ -129,92 +129,92 @@ describe("入口的专有输入", () => {
 });
 
 describe("运行入口经登记表取 environment 段", () => {
-  it("换成桩后 system 跟着变，段的标题和位置由入口保留", () => {
-    const app = setup();
-    const before = prepare(app, { userId: "owner" }).system;
+  it("换成桩后 system 跟着变，段的标题和位置由入口保留", async () => {
+    const app = await setup();
+    const before = (await prepare(app, { userId: "owner" })).system;
     expect(before).toContain("本人：验收结果按项写。");
     const seen = swap<LessonsEntryInput>("memory.lessons", "environment", () => "## 桩：偏好\n\n记忆桩");
-    const after = prepare(app, { userId: "owner" }).system;
+    const after = (await prepare(app, { userId: "owner" })).system;
     expect(seen).toHaveLength(1);
     expect(after).not.toContain("本人：验收结果按项写。");
     // In the environment, after the space and before the next section, where the preferences were.
     expect(after).toMatch(/\n- 当前空间：project-a[\s\S]*\n\n## 桩：偏好\n\n记忆桩(\n\n## |$)/);
   });
 
-  it("专有输入：userId、own、canRecall 取自入口的真实值，成员的运行拿到成员", () => {
-    const app = setup();
+  it("专有输入：userId、own、canRecall 取自入口的真实值，成员的运行拿到成员", async () => {
+    const app = await setup();
     const seen = swap<LessonsEntryInput>("memory.lessons", "environment", () => "");
-    const owner = prepare(app, { userId: "owner" });
-    const member = prepare(app, { userId: "xiaowang" });
+    const owner = await prepare(app, { userId: "owner" });
+    const member = await prepare(app, { userId: "xiaowang" });
     const [ownerInput, memberInput] = seen;
     expect(ownerInput).toMatchObject({ slot: "environment", userId: "owner", own: "assistant", beneficiary: "owner", spaceId: "project-a", canRecall: true });
     expect(ownerInput.tools).toBe(owner.tools);
-    expect(ownerInput.told).toEqual(standingLessons(app, "project-a", "owner", "assistant", true));
+    expect(ownerInput.told).toEqual(await standingLessons(app, "project-a", "owner", "assistant", true));
     expect(memberInput).toMatchObject({ userId: "xiaowang", own: "assistant", beneficiary: "xiaowang", canRecall: member.tools.has("recall") });
     expect(memberInput.readable).toEqual(member.contextBase.readable);
-    expect(memberInput.told).toEqual(standingLessons(app, "project-a", "xiaowang", "assistant", member.tools.has("recall")));
+    expect(memberInput.told).toEqual(await standingLessons(app, "project-a", "xiaowang", "assistant", member.tools.has("recall")));
     expect(memberInput.told.text).toContain("小王：验收结果先写结论。");
     expect(memberInput.told.text).not.toContain("本人：");
 
     // own = spec?.name ?? roleName: the profile's own experience is chosen by its name.
-    remember(app, { spaceId: "project-a", kind: "experience", content: "核对员：先对生效日期。", agent: "demo-checker", userId: "owner", createdBy: "user" });
+    await remember(app, { spaceId: "project-a", kind: "experience", content: "核对员：先对生效日期。", agent: "demo-checker", userId: "owner", createdBy: "user" });
     const spec = { ...agentSpecSchema.parse({ name: "demo-checker", description: "核对项目 A", tools: ["recall"] }), prompt: "核对验收规则。" };
-    prepare(app, { actor: { spec }, userId: "owner" });
+    await prepare(app, { actor: { spec }, userId: "owner" });
     expect(seen[2]).toMatchObject({ userId: "owner", own: "demo-checker" });
     expect(seen[2].told.text).toContain("核对员：先对生效日期。");
     expect(ownerInput.told.text).not.toContain("核对员");
 
     // canRecall is the trimmed tool set's recall.
-    const denied = prepare(app, { userId: "owner", denyTools: ["recall"] });
+    const denied = await prepare(app, { userId: "owner", denyTools: ["recall"] });
     expect(denied.tools.has("recall")).toBe(false);
     expect(seen[3]).toMatchObject({ userId: "owner", own: "assistant", canRecall: false });
   });
 
-  it("受益人和取数用户不同时，userId 是入口的取数用户，beneficiary 仍是交付归属", () => {
-    const app = setup();
+  it("受益人和取数用户不同时，userId 是入口的取数用户，beneficiary 仍是交付归属", async () => {
+    const app = await setup();
     const seen = swap<LessonsEntryInput>("memory.lessons", "environment", () => "");
     // A rule borrowing the member's identity only: delivered to the owner, fetched as the member.
-    const r = createRun(app, { kind: "agent", title: "核对项目 A", spaceId: "project-a", userId: "owner" });
-    assignRun(app, r.id, "xiaowang");
+    const r = await createRun(app, { kind: "agent", title: "核对项目 A", spaceId: "project-a", userId: "owner" });
+    await assignRun(app, r.id, "xiaowang");
     try {
-      const prep = prepare(app, { runId: r.id, userId: "xiaowang" });
+      const prep = await prepare(app, { runId: r.id, userId: "xiaowang" });
       expect(seen).toHaveLength(1);
       expect(seen[0]).toMatchObject({ runId: r.id, beneficiary: "owner", userId: "xiaowang", own: "assistant", canRecall: prep.tools.has("recall") });
-      expect(seen[0].told).toEqual(standingLessons(app, "project-a", "xiaowang", "assistant", prep.tools.has("recall")));
+      expect(seen[0].told).toEqual(await standingLessons(app, "project-a", "xiaowang", "assistant", prep.tools.has("recall")));
     } finally {
-      assignRun(app, r.id, null);
+      await assignRun(app, r.id, null);
     }
   });
 
-  it("声明了的槽没有登记实现时报清楚的错", () => {
-    const app = setup();
+  it("声明了的槽没有登记实现时报清楚的错", async () => {
+    const app = await setup();
     swap("memory.lessons", "environment", null);
-    expect(() => prepare(app, { userId: "owner" })).toThrow("context 注入 memory.lessons 槽 environment 没有登记实现");
+    await expect(() => prepare(app, { userId: "owner" })).rejects.toThrow("context 注入 memory.lessons 槽 environment 没有登记实现");
   });
 });
 
 describe("会话焦点经登记表取组合与子段", () => {
-  function focusOf(app: App, userId: string) {
-    const item = upsertItem(app, undefined, { title: "核对配送时限", userId, spaceId: "project-a" });
+  async function focusOf(app: App, userId: string) {
+    const item = await upsertItem(app, undefined, { title: "核对配送时限", userId, spaceId: "project-a" });
     return itemFocus(app, item, "explicit", null);
   }
 
-  it("组合换成桩后焦点文本、hash 跟着变", () => {
-    const app = setup();
-    const focus = focusOf(app, "owner");
-    const real = focusBlock(app, focus, "owner");
+  it("组合换成桩后焦点文本、hash 跟着变", async () => {
+    const app = await setup();
+    const focus = await focusOf(app, "owner");
+    const real = await focusBlock(app, focus, "owner");
     swap("items.focus", "turn", () => "# 桩：焦点");
-    const stubbed = focusBlock(app, focus, "owner");
+    const stubbed = await focusBlock(app, focus, "owner");
     expect(stubbed.text).toBe("# 桩：焦点");
     expect(stubbed.hash).not.toBe(real.hash);
   });
 
-  it("成员的焦点子段拿到成员的 id 和可见空间", () => {
-    const app = setup();
+  it("成员的焦点子段拿到成员的 id 和可见空间", async () => {
+    const app = await setup();
     const seen = swap<MetricsFocusTurnInput>("metrics.focus", "turn", () => "越过门槛 · 桩");
-    const block = focusBlock(app, focusOf(app, "xiaowang"), "xiaowang");
+    const block = await focusBlock(app, await focusOf(app, "xiaowang"), "xiaowang");
     expect(seen[0]).toMatchObject({ slot: "turn", beneficiary: "xiaowang", flagged: [] });
-    expect(seen[0].readable).toEqual(accessibleSpaces(app, "xiaowang"));
+    expect(seen[0].readable).toEqual(await accessibleSpaces(app, "xiaowang"));
     expect(block.text).toContain("越过门槛 · 桩");
     expect(block.blocks.map(b => b.name)).toContain("指标");
   });

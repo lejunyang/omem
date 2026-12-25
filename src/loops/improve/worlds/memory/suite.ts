@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../../core/db.ts";
 import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -49,10 +50,10 @@ export async function runSuite(o: SuiteInput): Promise<{ id: string; dir: string
     details.push(detail);
     /** Each question in a replay of its own (`place`: where that one's products go); one that did not go through is noted and gives nothing. */
     const each = async <T extends { id: string }, R>(what: string, list: T[], work: (x: T, place: () => string) => Promise<R>) =>
-      (await Promise.all(list.map(x => slot(() => work(x, () => result.replay(`${what} ${x.id}`, setup.name, n + 1)).catch(e => {
+      (await Promise.all(list.map(x => dbTurn(() => slot(() => work(x, () => result.replay(`${what} ${x.id}`, setup.name, n + 1)).catch(e => {
         notes.push(`“${setup.name}”第 ${n + 1} 次的 ${what} 题 ${x.id} 没跑完，没算进去：${(e as Error).message}`);
         return null;
-      }))))).flatMap((r, i) => r === null ? [] : [{ x: list[i], r }]);
+      })))))).flatMap((r, i) => r === null ? [] : [{ x: list[i], r }]);
     const done = <T>(r: { status: string; output?: T; error?: string }) => { if (r.status !== "done") throw new Error(r.error); return r.output!; };
     const m: Measured = { ms: 0 };
     if (cases.write?.length) {
@@ -73,7 +74,7 @@ export async function runSuite(o: SuiteInput): Promise<{ id: string; dir: string
     if (cases.exam?.length) {
       const answers = await each("连起来考", cases.exam, async (c, place) => {
         const work = mkdtempSync(join(result.dir, "work-")), config = { ...readConfigDocument(home), ...setup.config } as Settings;
-        try { return await runTimeline({ ...c, home: emptyLibrary(join(work, "start"), c.space), mark }, worldSteps({ dir: place, work, spaceId: c.space.id!, config, keys: { ...readKeys(home), ...keys }, timeoutMs })); }
+        try { return await runTimeline({ ...c, home: await emptyLibrary(join(work, "start"), c.space), mark }, worldSteps({ dir: place, work, spaceId: c.space.id!, config, keys: { ...readKeys(home), ...keys }, timeoutMs })); }
         finally { await rm(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); }
       });
       const all = answers.map(({ x, r }) => scoreExams(x.questions, r.exams));
@@ -87,8 +88,8 @@ export async function runSuite(o: SuiteInput): Promise<{ id: string; dir: string
     m.ms = Date.now() - started;
     return m;
   };
-  const measured = await Promise.all(setups.map(async setup => {
-    const runs = await Promise.all(Array.from({ length: o.runs }, (_, n) => once(setup, n)));
+  const measured = await Promise.all(setups.map(async setup => dbTurn(async () => {
+    const runs = await Promise.all(Array.from({ length: o.runs }, (_, n) => dbTurn(() => once(setup, n))));
     if (!cases.recall?.length) return { name: setup.name, runs };
     // Worked out, not asked for: every time the same, so once will do.
     const r = await slot(() => runInWorld({ home, keys, timeoutMs, config: setup.config, at, name: "memory-recall", params: { cases: cases.recall! }, out: result.replay("带入", setup.name, 1) }));
@@ -97,7 +98,7 @@ export async function runSuite(o: SuiteInput): Promise<{ id: string; dir: string
     details.push({ setup: setup.name, recall: r.output!.cases });
     const recall = scoreRecall(r.output!.cases);
     return { name: setup.name, runs: runs.map(m => ({ ...m, recall })) };
-  })).catch(e => { result.fail(e as Error); throw e; });
+  }))).catch(e => { result.fail(e as Error); throw e; });
   const report = summarize(at, measured, notes);
   result.finish({ lines: memoryLines(report), notes, report: { ...report, details }, markdown: renderReport(report) });
   return { id: result.id, dir: result.dir, report };

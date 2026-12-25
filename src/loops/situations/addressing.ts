@@ -5,7 +5,7 @@ import type { ChannelEvent } from "../../kernel/channels/events.ts";
 import { broadcast, situationChats } from "./channel-points.ts";
 import { DEFAULT_WINDOW_MINUTES } from "./limits.ts";
 
-type ListenContext = NonNullable<ReturnType<ExtensionPoints["watchContexts"]["getContext"]>>;
+type ListenContext = NonNullable<Awaited<ReturnType<ExtensionPoints["watchContexts"]["getContext"]>>>;
 type Signal = Pick<ChannelEvent, "at" | "message" | "chat" | "sender"> & { kind: string };
 type Address = {
   id: string; senderId?: string | null; topicId?: string | null; parentId?: string | null; rootId?: string | null;
@@ -25,8 +25,8 @@ export function personalReply(c: ListenContext) {
     (k.firstLook || k.reply === "draft" || k.reply === "auto");
 }
 
-export function markSeen(app: App, contextId: string, key: string, instanceId: string | null, at: string) {
-  return run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", contextId, key, instanceId, at).changes;
+export async function markSeen(app: App, contextId: string, key: string, instanceId: string | null, at: string) {
+  return (await run(app.db, "insert or ignore into situation_seen(context_id,key,instance_id,at) values(?,?,?,?)", contextId, key, instanceId, at)).changes;
 }
 
 function threadKey(chat: string, topic: string) {
@@ -36,44 +36,44 @@ function messageKey(chat: string, id: string) {
   return "other:message:" + JSON.stringify([chat, id]);
 }
 
-function keep(app: App, context: string, key: string, at: string) {
-  if (!markSeen(app, context, key, null, at))
-    run(app.db, "update situation_seen set at=? where context_id=? and key=? and at<?", at, context, key, at);
+async function keep(app: App, context: string, key: string, at: string) {
+  if (!await markSeen(app, context, key, null, at))
+    await run(app.db, "update situation_seen set at=? where context_id=? and key=? and at<?", at, context, key, at);
 }
 
 /** Distinguish an unassigned thread from one the owner took over. A topic may be
  * assigned after the opener. Keep the original date when joining up the two.
  * In the main stream nothing links two messages: what someone adds without an @ goes on with the
  * people they were last talking with there. A newcomer's question still has no addressee. */
-function previousAddress(app: App, c: ListenContext, chat: string, m: Address, at: number) {
+async function previousAddress(app: App, c: ListenContext, chat: string, m: Address, at: number) {
   if (!Number.isFinite(at)) return undefined;
   const since = at - (c.knobs.windowMinutes ?? DEFAULT_WINDOW_MINUTES) * 60_000;
-  const seen = (key: string) => {
-    const t = one<{ key: string; at: string }>(app.db,
+  const seen = async (key: string) => {
+    const t = await one<{ key: string; at: string }>(app.db,
       "select key,at from situation_seen where context_id=? and key in (?,?) and at>=? and at<=? order by at desc,key limit 1",
       c.id, key, "taken:" + key, new Date(since).toISOString(), new Date(at).toISOString());
     return t && { at: t.at, owner: t.key !== key };
   };
   if (m.topicId) {
-    const topic = seen(threadKey(chat, m.topicId));
+    const topic = await seen(threadKey(chat, m.topicId));
     if (topic) return topic;
   }
   if (m.parentId) {
-    const parent = seen(messageKey(chat, m.parentId));
+    const parent = await seen(messageKey(chat, m.parentId));
     if (parent) return parent;
   }
   const chats = situationChats("lark");
   if (!m.topicId && !m.parentId && !m.rootId) {
-    const last = m.senderId ? chats?.lastExchange?.(app, chat, m.senderId, since, at) : undefined;
+    const last = m.senderId ? await chats?.lastExchange?.(app, chat, m.senderId, since, at) : undefined;
     return last && { at: new Date(last.at).toISOString(), owner: last.owner };
   }
-  const root = m.rootId || (m.topicId && chats?.firstInTopic?.(app, chat, m.topicId, since, at));
-  return root && root !== m.id ? seen(messageKey(chat, root)) : undefined;
+  const root = m.rootId || (m.topicId && await chats?.firstInTopic?.(app, chat, m.topicId, since, at));
+  return root && root !== m.id ? await seen(messageKey(chat, root)) : undefined;
 }
 
 /** Preview is read-only. Only a matched rule records a handoff. Never defer an entire group
  * because a different thread has an addressee, or renew a topic's deadline for a bare reply. */
-export function leaveToOthers(app: App, c: ListenContext, e: Signal, remember = false) {
+export async function leaveToOthers(app: App, c: ListenContext, e: Signal, remember = false) {
   const m = e.message;
   if (!personalReply(c) || e.kind !== "message" || !m || e.chat?.kind !== "group" || e.sender?.kind === "bot") return false;
   const chat = e.chat.id, at = Date.parse(e.at);
@@ -82,15 +82,15 @@ export function leaveToOthers(app: App, c: ListenContext, e: Signal, remember = 
   const explicit = recipients(m).length > 0;
   const team = !!c.knobs.teamFirstLook;
   const broadcastOnly = team && !explicit && !!m.mentions?.length;
-  const inherited = direct || explicit || broadcastOnly ? undefined : previousAddress(app, c, chat, { ...m, senderId: e.sender?.id }, at);
+  const inherited = direct || explicit || broadcastOnly ? undefined : await previousAddress(app, c, chat, { ...m, senderId: e.sender?.id }, at);
   if (direct || inherited?.owner) {
     if (remember && (direct || team)) {
       const since = inherited?.at ?? e.at;
       if (topic) {
-        if (direct) run(app.db, "delete from situation_seen where context_id=? and key=? and at<=?", c.id, topic, e.at);
-        keep(app, c.id, "taken:" + topic, since);
+        if (direct) await run(app.db, "delete from situation_seen where context_id=? and key=? and at<=?", c.id, topic, e.at);
+        await keep(app, c.id, "taken:" + topic, since);
       }
-      if (team && (!topic || direct)) keep(app, c.id, "taken:" + messageKey(chat, m.id), since);
+      if (team && (!topic || direct)) await keep(app, c.id, "taken:" + messageKey(chat, m.id), since);
     }
     return false;
   }
@@ -98,23 +98,23 @@ export function leaveToOthers(app: App, c: ListenContext, e: Signal, remember = 
   // With team suggestions enabled an unaddressed question has no recipient.
   // Don't turn it into an owner task or displace an existing topic's addressee.
   if (!since) {
-    if (team && remember) keep(app, c.id, messageKey(chat, m.id), e.at);
+    if (team && remember) await keep(app, c.id, messageKey(chat, m.id), e.at);
     return team;
   }
   if (remember) {
-    if (topic) keep(app, c.id, topic, since);
-    if (!topic || explicit) keep(app, c.id, messageKey(chat, m.id), since);
+    if (topic) await keep(app, c.id, topic, since);
+    if (!topic || explicit) await keep(app, c.id, messageKey(chat, m.id), since);
   }
   return true;
 }
 
 /** Older cards and already queued runs predate the route check. Check their original
  * message too, without network calls or guessing an identity from display names. */
-export function otherTarget(app: App, contextId: string, chatId: string, messageId: string) {
-  const c = extensions("watchContexts")[0]?.getContext(app, contextId);
+export async function otherTarget(app: App, contextId: string, chatId: string, messageId: string) {
+  const c = await extensions("watchContexts")[0]?.getContext(app, contextId);
   if (!c || !personalReply(c)) return false;
-  if (one(app.db, "select 1 from situation_seen where context_id=? and key=?", c.id, messageKey(chatId, messageId))) return true;
-  const m = situationChats("lark")?.audience?.(app, chatId, messageId);
+  if (await one(app.db, "select 1 from situation_seen where context_id=? and key=?", c.id, messageKey(chatId, messageId))) return true;
+  const m = await situationChats("lark")?.audience?.(app, chatId, messageId);
   if (!m || m.mentionsOwner || m.mentionsBot || m.fromOwner) return false;
-  return recipients(m).length > 0 || previousAddress(app, c, chatId, { ...m, id: messageId }, m.at)?.owner === false;
+  return recipients(m).length > 0 || (await previousAddress(app, c, chatId, { ...m, id: messageId }, m.at))?.owner === false;
 }

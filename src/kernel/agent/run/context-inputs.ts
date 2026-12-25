@@ -1,4 +1,5 @@
 // 运行和会话入口按槽取登记的注入实现：这里构造各槽的专有输入；取数的条件和时点照原入口。
+import { maybe, seqFilter, seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { contextDeclarations, contextInjection, taskSkills } from "../../modules/context-registry.ts";
 import { matchesContextCondition, type ConditionInput } from "../../modules/context-conditions.ts";
@@ -29,8 +30,8 @@ export type InjectionBase = ReplayInput & Omit<InjectionInput, "slot"> & Conditi
 /** 运行一次定下的部分：受益人是交付归属，取数仍用入口自己的 userId。 */
 export type ContextBase = ReplayInput & Pick<InjectionInput, "runId" | "beneficiary" | "spaceId" | "readable">;
 
-export function runContextBase(app: App, runId: string | null, userId: string, spaceId: string, readable: string[] | null): ContextBase {
-  return { runId, beneficiary: runId ? runBeneficiary(app, runId) : userId, spaceId, readable };
+export async function runContextBase(app: App, runId: string | null, userId: string, spaceId: string, readable: string[] | null): Promise<ContextBase> {
+  return { runId, beneficiary: runId ? await runBeneficiary(app, runId) : userId, spaceId, readable };
 }
 
 /*
@@ -41,8 +42,8 @@ type MemoryHits = Awaited<ReturnType<typeof passiveForTurn>>;
 type WorkFields = { ownerTurn: boolean; hasItem: boolean; inject: boolean; brief: string };
 /** memory.lessons：预算好的 told，另带入口实际的取数用户和经验归属（own = spec?.name ?? roleName）。 */
 export type LessonsEntryInput = InjectionInput<"environment"> & { told: LessonSet; canRecall: boolean; userId: string; own: string };
-export type SkillsMountedEntryInput = InjectionInput<"environment"> & { mounted: ReturnType<typeof mountedSkills> };
-export type SkillsIndexEntryInput = InjectionInput<"environment"> & ReturnType<typeof skillIndexEntries> & { namedSkills?: readonly string[]; compact: boolean };
+export type SkillsMountedEntryInput = InjectionInput<"environment"> & { mounted: Awaited<ReturnType<typeof mountedSkills>> };
+export type SkillsIndexEntryInput = InjectionInput<"environment"> & Awaited<ReturnType<typeof skillIndexEntries>> & { namedSkills?: readonly string[]; compact: boolean };
 export type SkillsPersonalEntryInput = InjectionInput<"environment"> & { personalSkills: string; guest: boolean; boardAccess: boolean; shadow: boolean; replay: boolean };
 export type PassiveTaskEntryInput = InjectionInput<"task"> & { hits: MemoryHits; canRecall: boolean };
 export type OpeningTaskEntryInput = InjectionInput<"task"> & { leads: readonly TurnLead[]; withTools: boolean };
@@ -82,7 +83,7 @@ function declared(id: string) {
  * 种类没有登记这段注入、或声明它的种类不在有效快照里（context-state.ts）时它不生效（空段），不调 predicate 和 renderer；
  * 声明了这个槽却没有绑定实现时直接报错，不退回旧函数。
  */
-export function injected<S extends Slot, I extends InjectionInput<S> & ConditionInput>(id: string, input: I & ReplayInput): string {
+export async function injected<S extends Slot, I extends InjectionInput<S> & ConditionInput>(id: string, input: I & ReplayInput): Promise<string> {
   const found = declared(id);
   if (!found || !contextActive(found.kind)) return "";
   const { injection } = found;
@@ -90,18 +91,18 @@ export function injected<S extends Slot, I extends InjectionInput<S> & Condition
   const binding = contextInjection<S, I>(id, input.slot);
   if (!binding) throw new Error(`context 注入 ${id} 槽 ${input.slot} 没有登记实现`);
   if (binding.value.mode === "async") throw new Error(`context 注入 ${id} 槽 ${input.slot} 是 async 端口，运行和会话入口同步拼接`);
-  if (!matchesContextCondition(injection.condition ?? {}, input.slot, input)) return "";
-  const text = binding.value.render(input) as string;
+  if (!await matchesContextCondition(injection.condition ?? {}, input.slot, input)) return "";
+  const text = await binding.value.render(input) as string;
   const { taskSkill } = injection;
   const skills = typeof taskSkill === "string" ? [taskSkill]
-    : taskSkill?.filter(s => matchesContextCondition(s.condition, input.slot, input)).map(s => s.name) ?? [];
+    : (await maybe(taskSkill, (xs) => seqFilter(xs, s => matchesContextCondition(s.condition, input.slot, input))))?.map(s => s.name) ?? [];
   const rendered = replayBlock(input.replayInjection, id, text && skills.length
     ? [text, ...skills.map(name => readSkill(input.app, name).body)].join("\n\n") : text);
   if (rendered.length) {
     const { refs, renderedItems } = binding.value;
     const carried = refs?.(input, text);
-    observeInjectionRender(input.app, injection.id, input.slot, rendered.length, carried?.length || renderedItems?.(input));
-    if (input.runId && !input.trial) carryInjection(input.app, input.runId, injection.id, carried);
+    await observeInjectionRender(input.app, injection.id, input.slot, rendered.length, carried?.length || renderedItems?.(input));
+    if (input.runId && !input.trial) await carryInjection(input.app, input.runId, injection.id, carried);
   }
   return rendered;
 }
@@ -128,8 +129,8 @@ export type EnvironmentInputs = {
  * The skills a role or profile names in its own `skills`, in use (as the skill index would list them: active,
  * usable, not switched off in their group), with their text: agents.skills, while the skills kind is off.
  */
-function roleSkillTexts(app: App, names: readonly string[]): AgentsSkillsEnvironmentInput["named"] {
-  const inUse = new Set(skillIndexEntries(app, [], new Set()).entries.map(e => e.name));
+async function roleSkillTexts(app: App, names: readonly string[]): Promise<AgentsSkillsEnvironmentInput["named"]> {
+  const inUse = new Set((await skillIndexEntries(app, [], new Set())).entries.map(e => e.name));
   return [...new Set(names)].filter(name => inUse.has(name)).map(name => readSkill(app, name))
     .map(s => ({ name: s.name, description: s.description, body: s.body, files: s.files }));
 }
@@ -138,88 +139,88 @@ function roleSkillTexts(app: App, names: readonly string[]): AgentsSkillsEnviron
  * environment 槽的八段，按 prepareRun 原来的位置各自拼进环境说明。目录、个人技能和档案目录仍按原入口的条件才去读；
  * mountedNames 另给技能目录排除和逐条建议的已告知集合用。角色自带的技能（agents.skills）只在技能种类关着时才读。
  */
-export function environmentBlocks(base: InjectionBase, input: EnvironmentInputs) {
+export async function environmentBlocks(base: InjectionBase, input: EnvironmentInputs) {
   const { app, tools } = base;
   const env = { ...base, slot: "environment" as const };
   const { guest, boardAccess, shadow, replay, namedSkills } = input;
-  const mounted = guest || !tools.has("read_skill") ? [] : mountedSkills(app, input.skillSpaces);
+  const mounted = guest || !tools.has("read_skill") ? [] : await mountedSkills(app, input.skillSpaces);
   const mountedNames = mounted.map(s => s.name);
   const attached = [...taskSkills()].filter(name => !namedSkills?.includes(name));
-  const index = !tools.has("read_skill") ? { entries: [], groups: {} } : skillIndexEntries(app, [...mountedNames, ...attached], input.skillsOutside ?? skillsOutsideScope(app, namedSkills, []), guest ? namedSkills : undefined);
+  const index = !tools.has("read_skill") ? { entries: [], groups: {} } : await skillIndexEntries(app, [...mountedNames, ...attached], input.skillsOutside ?? await skillsOutsideScope(app, namedSkills, []), guest ? namedSkills : undefined);
   // The person's own skills (personal-skills.ts), in runs for them only: not a guest's turn, a borrowed device, a shadow run or a replay arm.
-  const personalSkills = !tools.has("read_skill") || guest || boardAccess || shadow || replay ? "" : extensions("personalSkillLines").map(lines => lines(app, input.userId)).filter(Boolean).join("\n");
+  const personalSkills = !tools.has("read_skill") || guest || boardAccess || shadow || replay ? "" : (await seqMap(extensions("personalSkillLines"), async lines => await lines(app, input.userId))).filter(Boolean).join("\n");
   const agents = input.roleName === "assistant" && !input.spec && input.agentUse ? listAgentSpecs(app) : [];
   // With the skills kind off the role keeps what it names itself, in full; with it on they are in the directory above.
-  const named = contextActive("skills") || !input.roleSkills.length ? [] : roleSkillTexts(app, input.roleSkills);
-  const outline = injected<"environment", InjectionInput<"environment"> & ConditionInput>("pages.outline", env);
-  const lessons = injected<"environment", LessonsEntryInput & ConditionInput>("memory.lessons", { ...env, userId: input.userId, own: input.own, told: input.told, canRecall: input.canRecall });
+  const named = contextActive("skills") || !input.roleSkills.length ? [] : await roleSkillTexts(app, input.roleSkills);
+  const outline = await injected<"environment", InjectionInput<"environment"> & ConditionInput>("pages.outline", env);
+  const lessons = await injected<"environment", LessonsEntryInput & ConditionInput>("memory.lessons", { ...env, userId: input.userId, own: input.own, told: input.told, canRecall: input.canRecall });
   return {
     mountedNames,
     // 空间 Wiki 的栏目目录排在偏好和经验前面，和它们用同一个位置；没有提纲时这里和原来逐字一样。
     lessons: [outline, lessons].filter(Boolean).join("\n\n"),
-    mounted: injected<"environment", SkillsMountedEntryInput & ConditionInput>("skills.mounted", { ...env, mounted }),
-    skills: injected<"environment", SkillsIndexEntryInput & ConditionInput>("skills.index", { ...env, ...index, namedSkills, compact: input.compact }),
-    ownSkills: injected<"environment", SkillsPersonalEntryInput & ConditionInput>("skills.personal", { ...env, personalSkills, guest, boardAccess, shadow, replay }),
-    agents: injected<"environment", AgentsIndexEnvironmentInput & ConditionInput>("agents.index", { ...env, roleName: input.roleName, spec: input.spec, agentUse: input.agentUse, agents }),
-    roleSkills: injected<"environment", AgentsSkillsEnvironmentInput & ConditionInput>("agents.skills", { ...env, named }),
-    answerTemplate: injected<"environment", AnswerTemplateEnvironmentInput & ConditionInput>("answers.template", { ...env, answer: input.answer }),
+    mounted: await injected<"environment", SkillsMountedEntryInput & ConditionInput>("skills.mounted", { ...env, mounted }),
+    skills: await injected<"environment", SkillsIndexEntryInput & ConditionInput>("skills.index", { ...env, ...index, namedSkills, compact: input.compact }),
+    ownSkills: await injected<"environment", SkillsPersonalEntryInput & ConditionInput>("skills.personal", { ...env, personalSkills, guest, boardAccess, shadow, replay }),
+    agents: await injected<"environment", AgentsIndexEnvironmentInput & ConditionInput>("agents.index", { ...env, roleName: input.roleName, spec: input.spec, agentUse: input.agentUse, agents }),
+    roleSkills: await injected<"environment", AgentsSkillsEnvironmentInput & ConditionInput>("agents.skills", { ...env, named }),
+    answerTemplate: await injected<"environment", AnswerTemplateEnvironmentInput & ConditionInput>("answers.template", { ...env, answer: input.answer }),
   };
 }
 
 /** task 槽：相关记忆、开场线索、相近技能和写给谁看，接在任务正文后面。hits 的引用已由调用方按现在的材料改写（passive.ts citedHits）。 */
-export function taskBlocks(base: InjectionBase, input: { task: string; hits: MemoryHits; canRecall: boolean; suggest: boolean; replay: boolean; skillHits: SkillsSuggestTaskEntryInput["taskHits"]; leads?: readonly TurnLead[]; ingestItems?: { follow: string[]; watch: string[]; recent: string }; answer?: AnswerStyle }): string[] {
+export async function taskBlocks(base: InjectionBase, input: { task: string; hits: MemoryHits; canRecall: boolean; suggest: boolean; replay: boolean; skillHits: SkillsSuggestTaskEntryInput["taskHits"]; leads?: readonly TurnLead[]; ingestItems?: { follow: string[]; watch: string[]; recent: string }; answer?: AnswerStyle }): Promise<string[]> {
   const task = { ...base, slot: "task" as const, task: input.task };
   return [
-    injected<"task", PassiveTaskEntryInput & ConditionInput>("memory.passive", { ...task, hits: input.hits, canRecall: input.canRecall }),
-    injected<"task", OpeningTaskEntryInput & ConditionInput>("search.opening", { ...task, leads: input.leads ?? [], withTools: base.tools.has("read_source") || base.tools.has("read_page") }),
-    injected<"task", SkillsSuggestTaskEntryInput & ConditionInput>("skills.suggest", { ...task, suggest: input.suggest, replay: input.replay, taskHits: input.skillHits }),
-    ...(input.ingestItems ? [injected("items.ingest", { ...task, items: input.ingestItems })] : []),
-    injected<"task", AnswerAudienceTaskInput & ConditionInput>("answers.audience", { ...task, answer: input.answer }),
+    await injected<"task", PassiveTaskEntryInput & ConditionInput>("memory.passive", { ...task, hits: input.hits, canRecall: input.canRecall }),
+    await injected<"task", OpeningTaskEntryInput & ConditionInput>("search.opening", { ...task, leads: input.leads ?? [], withTools: base.tools.has("read_source") || base.tools.has("read_page") }),
+    await injected<"task", SkillsSuggestTaskEntryInput & ConditionInput>("skills.suggest", { ...task, suggest: input.suggest, replay: input.replay, taskHits: input.skillHits }),
+    ...(input.ingestItems ? [await injected("items.ingest", { ...task, items: input.ingestItems })] : []),
+    await injected<"task", AnswerAudienceTaskInput & ConditionInput>("answers.audience", { ...task, answer: input.answer }),
   ];
 }
 
 /** cold 槽：新会话背景里的本人近况和群与人的画像。 */
-export function coldBlocks(base: InjectionBase, work: WorkFields,
-  people: { chatId: string; hasReader: boolean; context: PeopleContextEntryPayload | null }): string[] {
+export async function coldBlocks(base: InjectionBase, work: WorkFields,
+  people: { chatId: string; hasReader: boolean; context: PeopleContextEntryPayload | null }): Promise<string[]> {
   const cold = { ...base, slot: "cold" as const };
   return [
-    injected<"cold", WorkSummaryColdEntryInput & ConditionInput>("work.summary", { ...cold, ...work }),
-    injected<"cold", PeopleContextColdEntryInput & ConditionInput>("people.context", { ...cold, chatId: people.chatId, hasReader: people.hasReader,
+    await injected<"cold", WorkSummaryColdEntryInput & ConditionInput>("work.summary", { ...cold, ...work }),
+    await injected<"cold", PeopleContextColdEntryInput & ConditionInput>("people.context", { ...cold, chatId: people.chatId, hasReader: people.hasReader,
       context: people.context ?? { parts: [], left: 0, heading: false } }),
   ].filter(Boolean);
 }
 
 /** turn 槽：这条消息相关的记忆、开场线索和技能，段之间空一行。hits 的引用已由调用方改写（recall.ts turnHits）。 */
-export function turnRecalled(base: InjectionBase, input: { hits: MemoryHits; withTools: boolean; skillSuggest: boolean; replay: boolean; text: string; skillHits: SkillsSuggestTurnEntryInput["hits"]; leads: readonly TurnLead[] }): string {
+export async function turnRecalled(base: InjectionBase, input: { hits: MemoryHits; withTools: boolean; skillSuggest: boolean; replay: boolean; text: string; skillHits: SkillsSuggestTurnEntryInput["hits"]; leads: readonly TurnLead[] }): Promise<string> {
   const turn = { ...base, slot: "turn" as const };
   return [
-    injected<"turn", PassiveTurnEntryInput & ConditionInput>("memory.passive", { ...turn, hits: input.hits, withTools: input.withTools }),
-    injected<"turn", OpeningTurnEntryInput & ConditionInput>("search.opening", { ...turn, leads: input.leads, withTools: input.withTools }),
-    injected<"turn", SkillsSuggestTurnEntryInput & ConditionInput>("skills.suggest", { ...turn, skillSuggest: input.skillSuggest, replay: input.replay,
+    await injected<"turn", PassiveTurnEntryInput & ConditionInput>("memory.passive", { ...turn, hits: input.hits, withTools: input.withTools }),
+    await injected<"turn", OpeningTurnEntryInput & ConditionInput>("search.opening", { ...turn, leads: input.leads, withTools: input.withTools }),
+    await injected<"turn", SkillsSuggestTurnEntryInput & ConditionInput>("skills.suggest", { ...turn, skillSuggest: input.skillSuggest, replay: input.replay,
       text: input.text, withTools: input.withTools, hits: input.skillHits }),
   ].filter(Boolean).join("\n\n");
 }
 
 /** turn 槽：这一轮写给谁看，放在新消息前面。`seen` 是接着用的会话已经读过的，一样就只写名字。 */
-export function answerTurn(base: InjectionBase, answer: AnswerStyle | undefined, seen: AnswerSeen | undefined): string {
-  const text = injected<"turn", AnswerAudienceTurnInput & ConditionInput>("answers.audience", { ...base, slot: "turn", answer, seen });
+export async function answerTurn(base: InjectionBase, answer: AnswerStyle | undefined, seen: AnswerSeen | undefined): Promise<string> {
+  const text = await injected<"turn", AnswerAudienceTurnInput & ConditionInput>("answers.audience", { ...base, slot: "turn", answer, seen });
   return text && `${text}\n\n---\n\n`;
 }
 
 /** turn 槽：会话开始后近况重新整理过时重发。 */
-export function workTurn(base: InjectionBase, input: Omit<WorkSummaryTurnEntryInput, keyof InjectionInput>): string {
+export async function workTurn(base: InjectionBase, input: Omit<WorkSummaryTurnEntryInput, keyof InjectionInput>): Promise<string> {
   return injected<"turn", WorkSummaryTurnEntryInput & ConditionInput>("work.summary", { ...base, slot: "turn", ...input });
 }
 
 /** 焦点的组合与两个子段。 */
-export function itemsFocusText(base: InjectionBase, parts: FocusEntryParts): string {
+export async function itemsFocusText(base: InjectionBase, parts: FocusEntryParts): Promise<string> {
   return injected<"turn", ItemsFocusEntryInput & ConditionInput>("items.focus", { ...base, slot: "turn", ...parts });
 }
 
-export function metricsFocusText(base: InjectionBase, flagged: readonly string[]): string {
+export async function metricsFocusText(base: InjectionBase, flagged: readonly string[]): Promise<string> {
   return injected<"turn", MetricsFocusEntryInput & ConditionInput>("metrics.focus", { ...base, slot: "turn", flagged });
 }
 
-export function casesFocusText(base: InjectionBase, context: CasesFocusEntryPayload | null): string {
+export async function casesFocusText(base: InjectionBase, context: CasesFocusEntryPayload | null): Promise<string> {
   return injected<"turn", CasesFocusEntryInput & ConditionInput>("cases.focus", { ...base, slot: "turn", context });
 }

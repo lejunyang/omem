@@ -42,40 +42,40 @@ export { ruleDispute, askReviewer } from "./loop/disputes.ts";
  */
 
 export async function taskReview(app: App, codeRunId: string, rc: RoundContext): Promise<{ verdict: string; continuedRunId?: string }> {
-  const run = getRun(app, codeRunId);
-  const rootId = workRootOf(app, run.id);
+  const run = await getRun(app, codeRunId);
+  const rootId = await workRootOf(app, run.id);
   // A second look that went on beside this round finishes first: what it adds belongs to its stage.
   const look = lookRunning(rootId);
   if (look) {
-    setRunOutput(app, run.id, { reviewStage: "look" });
+    await setRunOutput(app, run.id, { reviewStage: "look" });
     rc.event("status", { text: "等复看做完" });
     await untilDone(look, rc.signal);
   }
-  const toVerify = listTasks(app, rootId).filter((t) => t.state === "verify" && t.verifier);
+  const toVerify = (await listTasks(app, rootId)).filter((t) => t.state === "verify" && t.verifier);
   if (toVerify.length) {
-    setRunOutput(app, run.id, { reviewStage: "verify" });
+    await setRunOutput(app, run.id, { reviewStage: "verify" });
     await verifyTasks(app, run, toVerify, rc);
   }
-  const disputed = listTasks(app, rootId).filter((t) => t.state === "disputed");
+  const disputed = (await listTasks(app, rootId)).filter((t) => t.state === "disputed");
   if (disputed.length) {
-    setRunOutput(app, run.id, { reviewStage: "arbitrate" });
+    await setRunOutput(app, run.id, { reviewStage: "arbitrate" });
     await arbitrate(app, run, disputed, rc);
   }
-  const open = listTasks(app, rootId).filter((t) => ["todo", "coding", "verify", "disputed"].includes(t.state));
-  const w = workState(app, rootId);
-  const latest = listCheckpoints(app, rootId).at(-1)?.seq ?? 0;
-  if (!open.length && !(w.reverts ?? []).length && !pendingNotes(app, run.id).length && !hasBranchSyncRequests(app, rootId) && latest > (w.stageAt ?? 0)) {
-    if (brokenChecks(run).length) hostFindings(app, rootId, run);
+  const open = (await listTasks(app, rootId)).filter((t) => ["todo", "coding", "verify", "disputed"].includes(t.state));
+  const w = await workState(app, rootId);
+  const latest = (await listCheckpoints(app, rootId)).at(-1)?.seq ?? 0;
+  if (!open.length && !(w.reverts ?? []).length && !(await pendingNotes(app, run.id)).length && !await hasBranchSyncRequests(app, rootId) && latest > (w.stageAt ?? 0)) {
+    if (brokenChecks(run).length) await hostFindings(app, rootId, run);
     else await stageReview(app, run, rc);
   }
   // A second look the stage asked for goes on beside the next round; with nothing to code it is waited for here.
-  const after = workState(app, rootId);
-  const again = after.paused ? null : startLook(app, rootId);
-  if (again && !listTasks(app, rootId).some((t) => t.state === "todo") && !(after.reverts ?? []).length) {
-    setRunOutput(app, run.id, { reviewStage: "look" });
+  const after = await workState(app, rootId);
+  const again = after.paused ? null : await startLook(app, rootId);
+  if (again && !(await listTasks(app, rootId)).some((t) => t.state === "todo") && !(after.reverts ?? []).length) {
+    await setRunOutput(app, run.id, { reviewStage: "look" });
     await untilDone(again.done, rc.signal);
   }
-  return nextStep(app, getRun(app, run.id), rc);
+  return nextStep(app, await getRun(app, run.id), rc);
 }
 
 /** Wait for `p`, unless the round is stopped first. */
@@ -95,30 +95,30 @@ function untilDone(p: Promise<void>, signal: AbortSignal) {
  * the owner's.
  */
 export async function leadReviewPlan(app: App, run: Run, rc: RoundContext, change: { facts: string; metrics: ReviewMetrics; must: string[]; maxRounds: number; since?: boolean }): Promise<ReviewPlan> {
-  const rootId = workRootOf(app, run.id);
-  const root = getRun(app, rootId);
+  const rootId = await workRootOf(app, run.id);
+  const root = await getRun(app, rootId);
   const taskWork = !!root.input.taskMode;
-  const worktrees = worktreesOf(app, rootId);
+  const worktrees = await worktreesOf(app, rootId);
   const checks = reviewChecks(app).filter((c) => !c.missing);
-  const history = checkHistory(app, rootId);
-  const recent = checkHistory(app, rootId, [...new Set(worktrees.map((w) => w.space))]);
+  const history = await checkHistory(app, rootId);
+  const recent = await checkHistory(app, rootId, [...new Set(worktrees.map((w) => w.space))]);
   const must = change.must.filter((n) => checks.some((c) => c.name === n));
   // Checks whose own condition this change meets (the owner's, or what a profile offers: the interface check on a spec'd repository).
   const joining = checks.filter((c) => c.when && !must.includes(c.name) && matchesReview(c.when, change.metrics)).map((c) => `${c.name}（${c.label}）`);
-  const patched = taskWork ? patchedAgain(app, rootId) : null;
+  const patched = taskWork ? await patchedAgain(app, rootId) : null;
   // The owner said either way (每轮换模型 / 不换模型), or there is no other model: not review-lead's call.
   const lookable = taskWork && (app.config.review.rotation ?? []).length > 0 && (run.input as { roundReview?: { rotate?: boolean } }).roundReview?.rotate === undefined;
   const task = [
     `# 决定这次评审看什么\n\n${taskWork ? "这次交办按修改项推进，待做的修改项都做完了。" : root.input.branches ? "要评审的分支已检出。" : "这一轮编码做完了。"}按角色说明里“决定评审看什么”定评审项，调用一次 \`plan_review\`。${lookable ? "这次可以用 `second_look` 请另一个模型复看。" : ""}${{ auto: "选上的内置评审项由一个会话一起看，要分开时用 `session`。", two: "本人设了固定分两个会话同时看：用 `session` 把内置评审项分到 1 和 2，两边的份量差不多。", separate: "本人设了每个评审项各开一个会话，`session` 不用填。" }[app.config.review.sessions ?? "auto"]}`,
     `## 这一段改动（${change.since ? "上次评审以后" : "从开始到现在"}）\n\n${change.facts}`,
-    taskWork ? `## 修改项\n\n${taskList(app, rootId) || "（没有）"}` : "",
+    taskWork ? `## 修改项\n\n${await taskList(app, rootId) || "（没有）"}` : "",
     `## 可用的评审项\n\n${checks.map((c) => { const h = history.get(c.name) ?? { raised: 0, accepted: 0, rejected: 0 }; const r = recent.get(c.name) ?? { raised: 0, accepted: 0, rejected: 0 }; return `- ${c.name}（${c.label}）：${c.about}${c.guide ? `；本人说：${c.guide}` : ""}；这次交办里提过 ${h.raised} 条，采纳 ${h.accepted}，驳回 ${h.rejected}；这个仓库近 30 天提过 ${r.raised} 条，采纳 ${r.accepted}，驳回 ${r.rejected}`; }).join("\n")}`,
     [must.length ? `本人要求加上的评审项：${must.join("、")}（必须选上）` : "", joining.length ? `满足本人设的加入条件的评审项：${joining.join("、")}` : "", patched ?? ""].filter(Boolean).join("\n"),
-    taskWork ? reviewCheckFacts(app, run) : "",
+    taskWork ? await reviewCheckFacts(app, run) : "",
     `## 交办任务（本人的原话）\n\n${truncate(String(root.input.task ?? ""), 6000)}`,
   ].filter(Boolean).join("\n\n");
-  const previous = getRun(app, run.id).output;
-  setRunOutput(app, run.id, { reviewPlanDraft: previous.reviewStage === "plan" ? previous.reviewPlanDraft ?? null : null, reviewStage: "plan" });
+  const previous = (await getRun(app, run.id)).output;
+  await setRunOutput(app, run.id, { reviewPlanDraft: previous.reviewStage === "plan" ? previous.reviewPlanDraft ?? null : null, reviewStage: "plan" });
   rc.event("status", { text: "评审负责人决定这次评审看什么" });
   try {
     await runRole(app, {
@@ -140,7 +140,7 @@ export async function leadReviewPlan(app: App, run: Run, rc: RoundContext, chang
     if (rc.signal.aborted) throw e;
     rc.event("status", { text: `评审负责人没有完成计划（${(e as Error).message}），只做功能评审${must.length ? "和本人点名的评审项" : ""}` });
   }
-  const draft = getRun(app, run.id).output.reviewPlanDraft as { checks: { name: string; focus: string; session?: number }[]; skipped?: { name: string; reason: string }[]; secondLook?: { name: string; focus: string }[]; summary: string } | null | undefined;
+  const draft = (await getRun(app, run.id)).output.reviewPlanDraft as { checks: { name: string; focus: string; session?: number }[]; skipped?: { name: string; reason: string }[]; secondLook?: { name: string; focus: string }[]; summary: string } | null | undefined;
   if (draft?.checks.length) {
     const names = [...new Set([...draft.checks.map((c) => c.name), ...must])].filter((n) => checks.some((c) => c.name === n));
     return {
@@ -155,46 +155,46 @@ export async function leadReviewPlan(app: App, run: Run, rc: RoundContext, chang
 }
 
 async function planStage(app: App, run: Run, rc: RoundContext, since: Record<string, string> | undefined): Promise<ReviewPlan> {
-  const rootId = workRootOf(app, run.id);
-  const root = getRun(app, rootId);
-  const worktrees = worktreesOf(app, rootId);
+  const rootId = await workRootOf(app, run.id);
+  const root = await getRun(app, rootId);
+  const worktrees = await worktreesOf(app, rootId);
   const facts = worktrees.map((wt) => `${worktrees.length > 1 ? `### ${wt.space}\n\n` : ""}${changeFacts(workDirOf(wt), since?.[wt.space] ?? (wt.commits ? changeBase(workDirOf(wt), wt) : wt.start ?? wt.base))}`).join("\n\n");
   // Checks the owner named when delegating, or picked for the rounds since (运行页“之后的评审”).
   const must = [...new Set([...((root.input.reviewChecks as string[] | undefined) ?? []), ...((run.input as { roundReview?: { checks?: string[] } }).roundReview?.checks ?? [])])];
-  const metrics = reviewMetrics(worktrees, (getRun(app, run.id).output.repos ?? []) as never, String(root.input.task ?? ""), app);
-  return leadReviewPlan(app, run, rc, { facts, metrics, must, maxRounds: workState(app, rootId).until, since: !!since });
+  const metrics = await reviewMetrics(worktrees, ((await getRun(app, run.id)).output.repos ?? []) as never, String(root.input.task ?? ""), app);
+  return leadReviewPlan(app, run, rc, { facts, metrics, must, maxRounds: (await workState(app, rootId)).until, since: !!since });
 }
 
 async function stageReview(app: App, run: Run, rc: RoundContext) {
-  const rootId = workRootOf(app, run.id);
-  const worktrees = worktreesOf(app, rootId);
-  const w = workState(app, rootId);
-  const since = w.stageAt ? headsAt(app, rootId, worktrees, w.stageAt) : undefined;
-  const latest = listCheckpoints(app, rootId).at(-1)?.seq ?? 0;
+  const rootId = await workRootOf(app, run.id);
+  const worktrees = await worktreesOf(app, rootId);
+  const w = await workState(app, rootId);
+  const since = w.stageAt ? await headsAt(app, rootId, worktrees, w.stageAt) : undefined;
+  const latest = (await listCheckpoints(app, rootId)).at(-1)?.seq ?? 0;
   const heads = reviewHeadsOf(worktrees);
-  const saved = getRun(app, run.id).output;
+  const saved = (await getRun(app, run.id)).output;
   const samePlan = saved.reviewCheckpoint === latest && sameReviewHeads(saved.reviewPlanHeads, heads);
   const reuse = saved.reviewPlan && samePlan;
-  if (!samePlan) setRunOutput(app, run.id, { reviewPlan: null, reviewPlanDraft: null, reviewStage: null });
-  setRunOutput(app, run.id, { reviewCheckpoint: latest, reviewPlanHeads: heads });
+  if (!samePlan) await setRunOutput(app, run.id, { reviewPlan: null, reviewPlanDraft: null, reviewStage: null });
+  await setRunOutput(app, run.id, { reviewCheckpoint: latest, reviewPlanHeads: heads });
   const plan = reuse ? saved.reviewPlan as ReviewPlan : await planStage(app, run, rc, since);
   if (reuse) rc.event("status", { text: "沿用这一检查点的评审计划" });
-  setRunOutput(app, run.id, { reviewPlan: plan, reviewCheckpoint: latest, reviewPlanHeads: heads });
-  const workArrived = () => pendingNotes(app, run.id).length || hasBranchSyncRequests(app, rootId) || listTasks(app, rootId).some(task => ["todo", "coding", "verify", "disputed"].includes(task.state));
-  if (workArrived()) return;
-  const draft = getRun(app, run.id).output.reviewPlanDraft as { repositoryChecks?: RepositoryCheckChoice[] } | null;
+  await setRunOutput(app, run.id, { reviewPlan: plan, reviewCheckpoint: latest, reviewPlanHeads: heads });
+  const workArrived = async () => (await pendingNotes(app, run.id)).length || await hasBranchSyncRequests(app, rootId) || (await listTasks(app, rootId)).some(task => ["todo", "coding", "verify", "disputed"].includes(task.state));
+  if (await workArrived()) return;
+  const draft = (await getRun(app, run.id)).output.reviewPlanDraft as { repositoryChecks?: RepositoryCheckChoice[] } | null;
   if (!await runStageChecks(app, run, draft?.repositoryChecks ?? [], rc.signal, rc.event)) {
-    returnFailedTasks(app, run);
+    await returnFailedTasks(app, run);
     return;
   }
   if (run.output.gitOnly) {
-    setWorkState(app, rootId, { stageAt: latest });
+    await setWorkState(app, rootId, { stageAt: latest });
     return;
   }
-  if (workArrived()) return;
+  if (await workArrived()) return;
   rc.event("status", { text: `阶段评审：${plan.checks.join("、")}（${plan.reasons[0] ?? ""}）` });
   // The requirement split once per work (later stages keep it unless the owner asks again).
-  const split = !one(app.db, "select 1 from runs where (id = ? or json_extract(input, '$.continueFrom') = ?) and json_extract(output, '$.changePoints') is not null", rootId, rootId);
+  const split = !await one(app.db, "select 1 from runs where (id = ? or json_extract(input, '$.continueFrom') = ?) and json_extract(output, '$.changePoints') is not null", rootId, rootId);
   const res = await reviewRound(app, run.id, rc, {
     task: {
       since,
@@ -207,20 +207,20 @@ async function stageReview(app: App, run: Run, rc: RoundContext) {
   const lead = res.lead!;
   const round = roundOf(run);
   // A lead's ruling decides; without one (it failed), every finding is worth a task. Set aside ones do not count as left to do.
-  const made = tasksFromRuling(app, rootId, roundFindings(app, run.id, round), lead).filter((t) => !isLater(t)).length;
+  const made = (await tasksFromRuling(app, rootId, await roundFindings(app, run.id, round), lead)).filter((t) => !isLater(t)).length;
   if (lead.verdict === "escalate" && lead.escalation) {
     // The assistant looks first (toDecide): it settles what the requirement and the owner's words already do.
-    const split = addTask(app, rootId, { title: "方案上的分歧", doneWhen: lead.escalation.summary, kind: "owner" }, "review-lead");
-    toDecide(app, rootId, split.seq, { question: lead.escalation.summary, options: lead.escalation.options, why: lead.escalation.summary, from: "评审负责人" }, { by: "review-lead", kind: "lead", text: "方案上有分歧，交出去决定" });
+    const split = await addTask(app, rootId, { title: "方案上的分歧", doneWhen: lead.escalation.summary, kind: "owner" }, "review-lead");
+    await toDecide(app, rootId, split.seq, { question: lead.escalation.summary, options: lead.escalation.options, why: lead.escalation.summary, from: "评审负责人" }, { by: "review-lead", kind: "lead", text: "方案上有分歧，交出去决定" });
   }
   const stages = [...(w.stages ?? []), made];
   // The requirement's own tasks are all done: what is left are review fixes, and the work can go out first.
-  const deliverable = deliverableStage(app, rootId, stages.length - 1, !brokenChecks(run).length);
-  setWorkState(app, rootId, { stageAt: latest, stages, deliverableAt: deliverable });
+  const deliverable = await deliverableStage(app, rootId, stages.length - 1, !brokenChecks(run).length);
+  await setWorkState(app, rootId, { stageAt: latest, stages, deliverableAt: deliverable });
   // Once: the fixes the first review after the requirement asked for are in, and reviews still find
   // more — offer the owner to push what was reviewed and try it while they go on.
-  const fixes = listTasks(app, rootId).filter((t) => t.kind === "fix" && t.state === "todo");
-  if (deliverable != null && stages.length - 1 > deliverable && !w.deliverAsk && fixes.length) setWorkState(app, rootId, { deliverAsk: askDeliver(app, rootId, run, fixes).id });
-  const look = planLook(app, rootId, getRun(app, run.id), plan, latest, since);
+  const fixes = (await listTasks(app, rootId)).filter((t) => t.kind === "fix" && t.state === "todo");
+  if (deliverable != null && stages.length - 1 > deliverable && !w.deliverAsk && fixes.length) await setWorkState(app, rootId, { deliverAsk: (await askDeliver(app, rootId, run, fixes)).id });
+  const look = await planLook(app, rootId, await getRun(app, run.id), plan, latest, since);
   if (look) rc.event("status", { text: `另一个模型复看 ${look.checks.map((c) => c.name).join("、")}，和下一轮的修改同时进行` });
 }

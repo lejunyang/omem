@@ -5,14 +5,14 @@ import { setRunOutput } from "../../../../kernel/agent/run/runs.ts";
 export type RecallMark = { bot: string; chatId: string; messageId: string };
 // This is checked on every outbound post. Read the small indexed receipt, never a whole run transcript.
 const key = (id: string) => "lark-recalled-run:" + id;
-export function recalledRun(app: App, id: string): RecallMark | undefined {
+export async function recalledRun(app: App, id: string): Promise<RecallMark | undefined> {
   if (!app.db) return;
-  const row = one<{value:string}>(app.db, "select value from kv where key=?", key(id));
+  const row = await one<{value:string}>(app.db, "select value from kv where key=?", key(id));
   return row && JSON.parse(row.value);
 }
-export function markRunRecalled(app: App, id: string, recall: RecallMark) {
-  withinTx(app.db, () => {
-    setKv(app.db, key(id), JSON.stringify(recall));
-    setRunOutput(app, id, { larkRecall: recall });
+export async function markRunRecalled(app: App, id: string, recall: RecallMark) {
+  await withinTx(app.db, async () => {
+    await setKv(app.db, key(id), JSON.stringify(recall));
+    await setRunOutput(app, id, { larkRecall: recall });
   });
 }

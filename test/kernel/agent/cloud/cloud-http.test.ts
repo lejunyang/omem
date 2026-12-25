@@ -20,7 +20,7 @@ import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { addRunEvent, createRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
 import { revokeToolToken } from "../../../../src/agents/tools.ts";
 import { sessionPrompt } from "../../../../src/kernel/agent/types.ts";
-import { all, migrations, run } from "../../../../src/core/db.ts";
+import { all, migrations, run, dbLater } from "../../../../src/core/db.ts";
 import { createUser, createApiToken, userForToken } from "../../../../src/core/users.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { testApp } from "../../../helpers.ts";
@@ -64,7 +64,7 @@ function publicIngress(upstream: string) {
 }
 
 it("requires authentication at the upstream when a loopback proxy forwards management requests", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true, secure: false });
   const ingress = await loopbackProxy(app.baseUrl, req => ({ ...req.headers, host: new URL(app.baseUrl).host }));
   try {
@@ -86,13 +86,13 @@ it("requires authentication at the upstream when a loopback proxy forwards manag
 });
 
 it.each([undefined, "local-test-token"])("keeps the global HTTP token local for a settings manager (%s)", async token => {
-  const app = testApp();
+  const app = await testApp();
   app.config.token = token;
   // Settings are read and written by section (auth/settings-sections.ts): this member was given the system section.
-  createUser(app, { id: "editor", name: "成员" });
+  await createUser(app, { id: "editor", name: "成员" });
   for (const capability of ["settings.system.view", "settings.system.edit"])
     app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values('editor',?,'global','','allow','0','owner','0')").run(capability);
-  const headers = { authorization: "Bearer " + createApiToken(app, "editor", "test") };
+  const headers = { authorization: "Bearer " + await createApiToken(app, "editor", "test") };
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true, secure: false });
   try {
     const url = "/api/settings";
@@ -115,25 +115,25 @@ it.each([undefined, "local-test-token"])("keeps the global HTTP token local for 
 });
 
 it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("probes and runs a fake cloud session over %s HTTP with %s credentials", async (mode, credentialIn) => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true, secure: false });
   const ingress = await publicIngress(app.baseUrl);
-  const owner = { authorization: "Bearer " + createApiToken(app, "owner", "test") };
-  createUser(app, { id: "admin-a", name: "管理员", role: "admin" });
-  const admin = { authorization: "Bearer " + createApiToken(app, "admin-a", "test") };
+  const owner = { authorization: "Bearer " + await createApiToken(app, "owner", "test") };
+  await createUser(app, { id: "admin-a", name: "管理员", role: "admin" });
+  const admin = { authorization: "Bearer " + await createApiToken(app, "admin-a", "test") };
   const events = vi.spyOn(console, "error");
   vi.spyOn(doubao, "doubaoApps").mockResolvedValue([{ appId: "fake", secret: "unused" }]);
   const ownerToken = "fake-owner-token";
   doubao.saveDoubaoToken(app.home, { appId: "fake", accessToken: ownerToken, expiresAt: new Date(Date.now() + 7200_000).toISOString(), savedAt: "" });
   const deleted = vi.spyOn(doubao, "deleteDoubaoSession").mockResolvedValue(undefined);
-  const id = createRun(app, { userId: "owner", kind: "ask", title: "读资料" }).id;
-  run(app.db, "update runs set status='running' where id=?", id);
+  const id = (await createRun(app, { userId: "owner", kind: "ask", title: "读资料" })).id;
+  await run(app.db, "update runs set status='running' where id=?", id);
   if (credentialIn === "channel") {
     const base = capabilities.backendCapabilities;
-    const withChannel: typeof base = (p, ...account) => ({ ...base(p, ...account), credentialChannel: true });
+    const withChannel: typeof base = async (p, ...account) => ({ ...await base(p, ...account), credentialChannel: true });
     vi.spyOn(capabilities, "backendCapabilities").mockImplementation(withChannel);
   }
-  const source = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "guide", title: "项目资料", text: "项目 A 的验收记录" });
+  const source = await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "guide", title: "项目资料", text: "项目 A 的验收记录" });
   let mcpToken = "";
   let bearer = "";
   const fake = vi.spyOn(doubao, "runDoubao").mockImplementation(async (_profile, req, emit) => {
@@ -180,7 +180,7 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
     app.config.webUrl = "https://8.8.8.8";
     const cfg = { ...app.config.agents.cloudTools, enabled: true, backends: ["doubao"], credentialIn };
     const update = (headers: Record<string, string>, cloudTools: unknown) => server.inject({ method: "PUT", url: "/api/settings", headers, payload: { agents: { ...app.config.agents, cloudTools } } });
-    const session = createSession(app, "owner", { via: "test" });
+    const session = await createSession(app, "owner", { via: "test" });
     const cookie = { cookie: SESSION_COOKIE + "=" + session.token };
     expect((await server.inject({ url: "/api/cloud-tools", headers: cookie })).statusCode).toBe(200);
     for (const path of ["cloud-tools", "cloud-tools/revoke", "cloud-tools/probe", "cloud-tools/probe/confirm"]) {
@@ -197,10 +197,10 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
     expect((await update(owner, cfg)).statusCode).toBe(200);
     if (credentialIn === "channel") {
       app.config.port = Number(new URL(app.baseUrl).port);
-      saveConfig(app.config, app.home);
+      await saveConfig(app.config, app.home);
       const cli = await promisify(execFile)(process.execPath, ["src/cli.ts", "--home", app.home, "cloud-tools", "probe", "doubao"]);
       expect(JSON.parse(cli.stdout)).toMatchObject({ mode, confirmed: false });
-      expect(all(app.db, "select 1 from kv where key glob 'cli-probe:*'")).toHaveLength(0);
+      expect(await all(app.db, "select 1 from kv where key glob 'cli-probe:*'")).toHaveLength(0);
     }
     const probe = await server.inject({ method: "POST", url: "/api/cloud-tools/probe", headers: owner, payload: { backend: "doubao" } });
     expect(probe.json()).toMatchObject({ mode, level: 1, identity: null, confirmed: false });
@@ -208,17 +208,17 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
     const confirmed = await server.inject({ method: "POST", url: "/api/cloud-tools/probe/confirm", headers: owner, payload: { backend: "doubao", id: probe.json().id } });
     expect(confirmed.statusCode).toBe(200);
     expect(confirmed.json().confirmation).toBe("确认后允许该后端调用配置内的云端工具");
-    const prep = prepareRun(app, { actor: { role: "assistant" }, runId: id, spaceId: "personal", profileId: "doubao" });
+    const prep = await prepareRun(app, { actor: { role: "assistant" }, runId: id, spaceId: "personal", profileId: "doubao" });
     expect(prep.system).toContain("## 云端工具");
     try {
       mcpToken = prep.token;
-      await runBackend(app, prep.profile, { ...prep, runId: id, prompt: "核对材料" }, e => addRunEvent(app, id, e.type, e));
-    } finally { revokeToolToken(prep.token); }
+      await runBackend(app, prep.profile, { ...prep, runId: id, prompt: "核对材料" }, e => dbLater(() => addRunEvent(app, id, e.type, e)));
+    } finally { await revokeToolToken(prep.token); }
     expect(fake).toHaveBeenCalledTimes(credentialIn === "channel" ? 3 : 2);
     expect(deleted).toHaveBeenCalledWith(app.home, expect.anything(), "task-session", ownerToken);
-    const history = runEvents(app, id);
+    const history = await runEvents(app, id);
     expect(JSON.stringify(history)).toContain('"omemAccess":"http"');
-    expect(JSON.stringify([history, all(app.db, "select * from audit_events"), events.mock.calls])).not.toContain(bearer);
+    expect(JSON.stringify([history, await all(app.db, "select * from audit_events"), events.mock.calls])).not.toContain(bearer);
     const status = (await server.inject({ url: "/api/cloud-tools", headers: owner })).json();
     expect(status).toMatchObject({ activeCredentials: 0, recent: [{ runId: id, title: "读资料", calls: 2, errors: 0 }] });
     if (mode === "header") {
@@ -241,7 +241,7 @@ it.each([["header", "message"], ["url", "message"], ["header", "channel"]])("pro
 });
 
 it("expires an unused probe ticket even when the CLI is killed before delivery", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true, secure: false });
   // Hold the CLI request before it reaches the application. SIGKILL skips all CLI cleanup.
   let resolve!: (value: string) => void;
@@ -253,7 +253,7 @@ it("expires an unused probe ticket even when the CLI is killed before delivery",
   relay.listen(0, "127.0.0.1");
   await once(relay, "listening");
   app.config.port = (relay.address() as import("node:net").AddressInfo).port;
-  saveConfig(app.config, app.home);
+  await saveConfig(app.config, app.home);
   const cli = spawn(process.execPath, ["src/cli.ts", "--home", app.home, "cloud-tools", "probe", "doubao"]);
   const stopped = once(cli, "exit");
   try {
@@ -261,13 +261,13 @@ it("expires an unused probe ticket even when the CLI is killed before delivery",
     cli.kill("SIGKILL");
     await stopped;
     const headers = { authorization };
-    expect(all(app.db, "select 1 from api_tokens")).toHaveLength(0);
+    expect(await all(app.db, "select 1 from api_tokens")).toHaveLength(0);
     for (const url of ["/api/settings", "/api/cloud-tools", "/api/cloud-tools/revoke", "/api/cloud-tools/probe/confirm"]) {
       const method = url.endsWith("revoke") || url.endsWith("confirm") ? "POST" : "GET";
       expect((await server.inject({ method, url, headers })).statusCode).toBe(401);
     }
     const probe = { method: "POST" as const, url: "/api/cloud-tools/probe", payload: { backend: "doubao" } };
-    const fresh = { authorization: "Bearer " + issueProbeTicket(app) };
+    const fresh = { authorization: "Bearer " + await issueProbeTicket(app) };
     // The first request reaches the handler (webUrl is unset), and spends the ticket.
     expect((await server.inject({ ...probe, headers: fresh })).statusCode).toBe(400);
     expect((await server.inject({ ...probe, headers: fresh })).statusCode).toBe(401);

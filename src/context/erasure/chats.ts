@@ -15,25 +15,25 @@ type Chat = { id: string; space_id: string; uri: string; title: string; mime: st
  * it quote of it. No line moves, so what cites the others stays right. Returns what the lines said: `own` those of no
  * message with an id, which nobody else can have a copy of.
  */
-export function coverLines(app: App, hold: Hold, id: string, lines: ReadonlySet<number>, messages: Iterable<string>): { own: string[]; said: string[] } {
-  const s = one<Chat>(app.db, "select id, space_id, uri, title, mime, meta, text from sources where id = ?", id)!;
+export async function coverLines(app: App, hold: Hold, id: string, lines: ReadonlySet<number>, messages: Iterable<string>): Promise<{ own: string[]; said: string[] }> {
+  const s = (await one<Chat>(app.db, "select id, space_id, uri, title, mime, meta, text from sources where id = ?", id))!;
   const was = s.text.split("\n"), next = [...was], gone = new Set(messages);
-  maskMessageLines(next, gone, erasureOf(s.uri)?.replies(app, id, gone) ?? new Map(), ERASED);
+  maskMessageLines(next, gone, await erasureOf(s.uri)?.replies(app, id, gone) ?? new Map(), ERASED);
   // A line without a message id: another channel's, or one from before they were kept.
   for (const n of lines) if (was[n - 1] !== undefined && next[n - 1] === was[n - 1]) next[n - 1] = ERASED;
   const changed = next.flatMap((l, i): [number, string, string][] => (l === was[i] ? [] : [[i + 1, was[i], l]]));
-  hold.lines(id, changed);
-  upsertSource(app, { spaceId: s.space_id, kind: "chat", uri: s.uri, title: s.title, mime: s.mime, meta: json(s.meta, {}), previousText: s.text, text: next.join("\n") });
+  await hold.lines(id, changed);
+  await upsertSource(app, { spaceId: s.space_id, kind: "chat", uri: s.uri, title: s.title, mime: s.mime, meta: json(s.meta, {}), previousText: s.text, text: next.join("\n") });
   const out = { own: [] as string[], said: [] as string[] };
   for (const [n, l, is] of changed) if (lines.has(n)) (is === ERASED ? out.own : out.said).push(chatBody(l));
   return out;
 }
 
 /** Puts lines back, those still covered. */
-export function uncoverLines(app: App, id: string, lines: [number, string, string][]) {
-  const s = one<Chat & { kind: SourceKind; deleted_at: string | null }>(app.db, "select id, space_id, kind, uri, title, mime, meta, text, deleted_at from sources where id = ?", id);
+export async function uncoverLines(app: App, id: string, lines: [number, string, string][]) {
+  const s = await one<Chat & { kind: SourceKind; deleted_at: string | null }>(app.db, "select id, space_id, kind, uri, title, mime, meta, text, deleted_at from sources where id = ?", id);
   if (!s || s.deleted_at) return;
   const now = s.text.split("\n");
   for (const [n, was, is] of lines) if (now[n - 1] === is) now[n - 1] = was;
-  upsertSource(app, { spaceId: s.space_id, kind: s.kind, uri: s.uri, title: s.title, mime: s.mime, meta: json(s.meta, {}), previousText: s.text, text: now.join("\n") });
+  await upsertSource(app, { spaceId: s.space_id, kind: s.kind, uri: s.uri, title: s.title, mime: s.mime, meta: json(s.meta, {}), previousText: s.text, text: now.join("\n") });
 }

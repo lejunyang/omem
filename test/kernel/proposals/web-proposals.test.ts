@@ -18,7 +18,7 @@ import { testApp } from "../../helpers.ts";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const web: any = await import("../../../web/src/modules/improve/lib/" + "proposals.ts");
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(async () => { for (const app of apps.splice(0)) app.db.close(); await setImmediate(); });
 
 type Ref = { kind: string; id: string };
@@ -95,12 +95,12 @@ describe("统一提议的网页呈现（web/src/modules/improve/lib/proposals.ts
 });
 
 describe("工作页“需要你处理”与统一提议合并（真实接口）", () => {
-  function setup() {
-    const app = testApp(); apps.push(app);
-    createSpace(app, { id: "project-a", name: "项目 A" });
-    for (const [id, name] of [["writer", "小王"], ["lead", "小林"]]) createUser(app, { id, name });
-    addMember(app, "project-a", "writer", "editor");
-    addMember(app, "project-a", "lead", "manager");
+  async function setup() {
+    const app = await testApp(); apps.push(app);
+    await createSpace(app, { id: "project-a", name: "项目 A" });
+    for (const [id, name] of [["writer", "小王"], ["lead", "小林"]]) await createUser(app, { id, name });
+    await addMember(app, "project-a", "writer", "editor");
+    await addMember(app, "project-a", "lead", "manager");
     const server = Fastify();
     server.addHook("onRequest", async req => { (req as { userId?: string }).userId = String(req.headers["x-user"]); });
     server.setErrorHandler((error: Error, _req, reply) => { reply.status(error instanceof HttpError ? error.status : 500).send({ error: error.message }); });
@@ -115,16 +115,16 @@ describe("工作页“需要你处理”与统一提议合并（真实接口）"
   };
 
   it("事项更新和记忆晋升的提问在“在别的页面等你确认”各出一次、各计一次，采纳后刷新移除；/api/pending 与 /api/work 的 pending 同源", async () => {
-    const { app, server } = setup();
+    const { app, server } = await setup();
     try {
       // 小林's own item gets an update proposal; 小王 offers a memory of his to 小林's space.
-      const item = upsertItem(app, undefined, { userId: "lead", spaceId: "project-a", title: "交付接口" });
-      const doc = upsertSource(app, { spaceId: "project-a", kind: "note", uri: "note:progress", title: "接口进展", text: "接口已交付" });
+      const item = await upsertItem(app, undefined, { userId: "lead", spaceId: "project-a", title: "交付接口" });
+      const doc = await upsertSource(app, { spaceId: "project-a", kind: "note", uri: "note:progress", title: "接口进展", text: "接口已交付" });
       const ctx: ToolContext = { app, userId: "lead", runId: null, spaceId: "project-a", spaces: ["project-a"], actor: "user", tools: null };
       const proposed = await callTool(ctx, "propose_item_update", { item_id: item.id, note: "接口已交付", source_refs: [`src:${doc.id}#L1-L1`] });
       expect(proposed.isError, proposed.text).toBe(false);
       const updateId = /提案 (ip\w+)/.exec(proposed.text)![1];
-      const mem = remember(app, { spaceId: personalSpaceId("writer"), kind: "preference", subject: "答复习惯", content: "答复先写结论，再列依据。", userId: "writer", agent: "assistant", createdBy: "user" });
+      const mem = await remember(app, { spaceId: personalSpaceId("writer"), kind: "preference", subject: "答复习惯", content: "答复先写结论，再列依据。", userId: "writer", agent: "assistant", createdBy: "user" });
       const promoted = await submitProposal(app, { userId: "writer", runId: null }, { kind: "memory.promote",
         input: { source: `mem:${mem.id}`, to: { level: "space", spaceId: "project-a" }, content: { kind: "agreement", subject: "评审答复", content: "团队评审答复先写结论，再列依据。", sourceRefs: [], excerpt: { start: 0, end: mem.content.length } } } });
 
@@ -166,9 +166,9 @@ describe("工作页“需要你处理”与统一提议合并（真实接口）"
   });
 
   it("带旧提问或旧版本的详情地址返回 409，不换成新版本", async () => {
-    const { app, server } = setup();
+    const { app, server } = await setup();
     try {
-      const mem = remember(app, { spaceId: personalSpaceId("writer"), kind: "preference", subject: "答复习惯", content: "答复先写结论，再列依据。", userId: "writer", agent: "assistant", createdBy: "user" });
+      const mem = await remember(app, { spaceId: personalSpaceId("writer"), kind: "preference", subject: "答复习惯", content: "答复先写结论，再列依据。", userId: "writer", agent: "assistant", createdBy: "user" });
       const p = await submitProposal(app, { userId: "writer", runId: null }, { kind: "memory.promote",
         input: { source: `mem:${mem.id}`, to: { level: "space", spaceId: "project-a" }, content: { kind: "agreement", subject: "评审答复", content: "团队评审答复先写结论，再列依据。", sourceRefs: [], excerpt: { start: 0, end: mem.content.length } } } });
       const get = as(server, "lead");

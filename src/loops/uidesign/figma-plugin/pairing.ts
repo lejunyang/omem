@@ -41,61 +41,61 @@ const view = (r: Row): FigmaPairing => ({
 export const normalizeCode = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 /** A new code for this person (the account page shows it once). Earlier codes they did not use yet are dropped. */
-export function createPairingCode(app: App, userId: string, label = ""): { code: string; expiresAt: string } {
-  run(app.db, "delete from uidesign_figma_plugins where user_id = ? and token_hash is null", userId);
-  const count = one<{ n: number }>(app.db, "select count(*) n from uidesign_figma_plugins where user_id = ? and revoked_at is null", userId)?.n ?? 0;
+export async function createPairingCode(app: App, userId: string, label = ""): Promise<{ code: string; expiresAt: string }> {
+  await run(app.db, "delete from uidesign_figma_plugins where user_id = ? and token_hash is null", userId);
+  const count = (await one<{ n: number }>(app.db, "select count(*) n from uidesign_figma_plugins where user_id = ? and revoked_at is null", userId))?.n ?? 0;
   if (count >= MAX_PER_USER) throw new HttpError(409, `已经配对了 ${count} 个插件：先在账号页作废不用的，再生成配对码`);
   let raw = "";
   for (let i = 0; i < 8; i++) raw += CODE_LETTERS[randomInt(CODE_LETTERS.length)];
   const expiresAt = new Date(Date.now() + CODE_MINUTES * 60_000).toISOString();
-  run(app.db, "insert into uidesign_figma_plugins(id,user_id,code_hash,code_expires_at,label,created_at) values(?,?,?,?,?,?)",
+  await run(app.db, "insert into uidesign_figma_plugins(id,user_id,code_hash,code_expires_at,label,created_at) values(?,?,?,?,?,?)",
     newId("fpl"), userId, sha256(raw), expiresAt, label.trim().slice(0, 80), now());
   return { code: `${raw.slice(0, 4)}-${raw.slice(4)}`, expiresAt };
 }
 
 /** The plugin trades a code for its token. A code is good once, for ten minutes. */
-export function redeemPairingCode(app: App, code: string): { token: string; pairingId: string; userId: string } {
+export async function redeemPairingCode(app: App, code: string): Promise<{ token: string; pairingId: string; userId: string }> {
   const raw = normalizeCode(code);
-  const row = raw.length === 8 ? one<{ id: string; user_id: string; code_expires_at: string }>(app.db,
+  const row = raw.length === 8 ? await one<{ id: string; user_id: string; code_expires_at: string }>(app.db,
     "select id, user_id, code_expires_at from uidesign_figma_plugins where code_hash = ? and token_hash is null and revoked_at is null", sha256(raw)) : undefined;
   if (!row) throw new HttpError(401, "配对码不对或已经用过：在 omem 的账号页重新生成一个");
   if (row.code_expires_at < now()) {
-    run(app.db, "delete from uidesign_figma_plugins where id = ?", row.id);
+    await run(app.db, "delete from uidesign_figma_plugins where id = ?", row.id);
     throw new HttpError(401, `配对码已过期（${CODE_MINUTES} 分钟内有效）：在 omem 的账号页重新生成一个`);
   }
   const token = TOKEN_PREFIX + randomBytes(32).toString("base64url");
-  run(app.db, "update uidesign_figma_plugins set token_hash = ?, code_hash = null, code_expires_at = null, paired_at = ?, last_seen_at = ? where id = ?",
+  await run(app.db, "update uidesign_figma_plugins set token_hash = ?, code_hash = null, code_expires_at = null, paired_at = ?, last_seen_at = ? where id = ?",
     sha256(token), now(), now(), row.id);
   return { token, pairingId: row.id, userId: row.user_id };
 }
 
 /** Whose plugin a token is: `{ pairingId, userId }`, or null (unknown, revoked, or a disabled person). */
-export function pairingForToken(app: App, token: string | undefined): { pairingId: string; userId: string } | null {
+export async function pairingForToken(app: App, token: string | undefined): Promise<{ pairingId: string; userId: string } | null> {
   if (!token?.startsWith(TOKEN_PREFIX)) return null;
-  const row = one<{ id: string; user_id: string; status: string | null; disabled_at: string | null }>(app.db,
+  const row = await one<{ id: string; user_id: string; status: string | null; disabled_at: string | null }>(app.db,
     "select p.id, p.user_id, u.status, u.disabled_at from uidesign_figma_plugins p join users u on u.id = p.user_id where p.token_hash = ? and p.revoked_at is null", sha256(token));
   if (!row || row.disabled_at || row.status !== "active") return null;
   return { pairingId: row.id, userId: row.user_id };
 }
 
 /** What the plugin said about itself last (the account page shows it). */
-export function notePairingSeen(app: App, pairingId: string, info: { fileKey?: string | null; fileName?: string; page?: string; version?: string }) {
-  run(app.db, "update uidesign_figma_plugins set last_seen_at = ?, file_key = coalesce(?, file_key), file_name = coalesce(?, file_name), page_name = coalesce(?, page_name), version = coalesce(?, version) where id = ?",
+export async function notePairingSeen(app: App, pairingId: string, info: { fileKey?: string | null; fileName?: string; page?: string; version?: string }) {
+  await run(app.db, "update uidesign_figma_plugins set last_seen_at = ?, file_key = coalesce(?, file_key), file_name = coalesce(?, file_name), page_name = coalesce(?, page_name), version = coalesce(?, version) where id = ?",
     now(), info.fileKey ?? null, info.fileName ?? null, info.page ?? null, info.version ?? null, pairingId);
 }
 
 /** The person's paired plugins, newest first. */
-export function listPairings(app: App, userId: string): FigmaPairing[] {
-  return all<Row>(app.db, `select id, user_id, label, created_at, paired_at, last_seen_at, file_key, file_name, page_name, version from uidesign_figma_plugins
-    where user_id = ? and token_hash is not null and revoked_at is null order by coalesce(last_seen_at, paired_at) desc limit 50`, userId).map(view);
+export async function listPairings(app: App, userId: string): Promise<FigmaPairing[]> {
+  return (await all<Row>(app.db, `select id, user_id, label, created_at, paired_at, last_seen_at, file_key, file_name, page_name, version from uidesign_figma_plugins
+    where user_id = ? and token_hash is not null and revoked_at is null order by coalesce(last_seen_at, paired_at) desc limit 50`, userId)).map(view);
 }
 
 /** Revoke one of the person's pairings: its token stops working at once. */
-export function revokePairing(app: App, userId: string, id: string) {
-  return withinTx(app.db, () => {
-    const row = one<{ id: string }>(app.db, "select id from uidesign_figma_plugins where id = ? and user_id = ? and revoked_at is null", id, userId);
+export async function revokePairing(app: App, userId: string, id: string) {
+  return withinTx(app.db, async () => {
+    const row = await one<{ id: string }>(app.db, "select id from uidesign_figma_plugins where id = ? and user_id = ? and revoked_at is null", id, userId);
     if (!row) throw new HttpError(404, "没有这个配对");
-    run(app.db, "update uidesign_figma_plugins set revoked_at = ?, token_hash = null where id = ?", now(), id);
+    await run(app.db, "update uidesign_figma_plugins set revoked_at = ?, token_hash = null where id = ?", now(), id);
     return { ok: true };
   });
 }

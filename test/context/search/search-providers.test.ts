@@ -27,8 +27,8 @@ afterEach(() => {
   setRerankerForTests(null);
   setEmbedderForTests(null);
 });
-function setup(spaces: string[] = []) {
-  const app = testApp();
+async function setup(spaces: string[] = []) {
+  const app = await testApp();
   undo.push(() => app.db.close());
   const api = registerProcessHooks(manifestSchema.parse({ id: "demo", name: "示例", permissions: { retriever: true, reranker: true },
     spaces: spaces.map(id => ({ id, name: id })) }), undo);
@@ -36,17 +36,17 @@ function setup(spaces: string[] = []) {
 }
 const route = { provider: "demo:lookup", limit: 20, timeoutMs: 400 };
 it("按调用人和空间回读 id，融合重复命中，忽略受限、越界和不存在的记录", async () => {
-  const { app, api } = setup(["team"]);
-  createSpace(app, { id: "team", name: "项目" });
-  createUser(app, { id: "reader", name: "用户" });
-  addMember(app, "team", "reader");
-  const doc = (spaceId: string, text: string) => upsertSource(app, { spaceId, uri: text, title: text, text, kind: "doc" }).id;
-  const good = doc("team", "测试采购");
-  const hidden = doc("team", "受限材料");
-  const other = doc("personal", "私有资料");
-  setVisibility(app, hidden, "restricted");
+  const { app, api } = await setup(["team"]);
+  await createSpace(app, { id: "team", name: "项目" });
+  await createUser(app, { id: "reader", name: "用户" });
+  await addMember(app, "team", "reader");
+  const doc = async (spaceId: string, text: string) => (await upsertSource(app, { spaceId, uri: text, title: text, text, kind: "doc" })).id;
+  const good = await doc("team", "测试采购");
+  const hidden = await doc("team", "受限材料");
+  const other = await doc("personal", "私有资料");
+  await setVisibility(app, hidden, "restricted");
   const chunk = String(app.db.prepare("select id from chunks where source_id=?").get(good)!.id);
-  writePage(app, "team", "intro", { meta: { title: "概览" }, body: "从这里开始" });
+  await writePage(app, "team", "intro", { meta: { title: "概览" }, body: "从这里开始" });
   const page = String(app.db.prepare("select id from pages where slug='intro'").get()!.id);
   const refs: RetrievalRef[] = [good, hidden, other, "missing"].map(id => ({ type: "source", id }));
   refs.push({ type: "chunk", id: chunk }, { type: "page", id: page });
@@ -65,19 +65,19 @@ it("按调用人和空间回读 id，融合重复命中，忽略受限、越界�
   expect(lookup.mock.calls[0][1].spaces).toEqual(["team"]);
   await search(app, "采购", { userId: "owner", spaces: ["personal"] });
   expect(lookup).toHaveBeenCalledTimes(1);
-  expect(searchProviderStatus(app).retrievers[0]).toMatchObject({ id: route.provider, spaces: ["team"], lastMs: expect.any(Number), lastError: null });
+  expect((await searchProviderStatus(app)).retrievers[0]).toMatchObject({ id: route.provider, spaces: ["team"], lastMs: expect.any(Number), lastError: null });
 });
 it("共享设备按共享空间和种类召回，只把可外发的候选交给重排", async () => {
-  const { app, api } = setup(["team"]);
-  createSpace(app, { id: "team", name: "共享项目" });
-  const userId = serviceAccount(app, "另一个设备");
-  setShares(app, userId, [{ space: "team", kinds: ["doc"] }]);
-  const source = (uri: string, kind: "doc" | "chat" = "doc", spaceId = "team") =>
-    upsertSource(app, { uri, kind, spaceId, title: uri, text: uri }).id;
-  const first = source("第一份材料"), second = source("第二份材料");
-  const restricted = source("留在本机的材料");
-  setVisibility(app, restricted, "restricted", [userId]);
-  const refs = [first, second, restricted, source("会话材料", "chat"), source("个人材料", "doc", "personal")];
+  const { app, api } = await setup(["team"]);
+  await createSpace(app, { id: "team", name: "共享项目" });
+  const userId = await serviceAccount(app, "另一个设备");
+  await setShares(app, userId, [{ space: "team", kinds: ["doc"] }]);
+  const source = async (uri: string, kind: "doc" | "chat" = "doc", spaceId = "team") =>
+    (await upsertSource(app, { uri, kind, spaceId, title: uri, text: uri })).id;
+  const first = await source("第一份材料"), second = await source("第二份材料");
+  const restricted = await source("留在本机的材料");
+  await setVisibility(app, restricted, "restricted", [userId]);
+  const refs = [first, second, restricted, await source("会话材料", "chat"), await source("个人材料", "doc", "personal")];
   const lookup = vi.fn<Retriever["search"]>(async () => refs.map(id => ({ type: "source", id })));
   api.retriever({ id: "lookup", label: "召回", search: lookup });
   const score = vi.fn<import("../../../src/kernel/modules/plugins/types.ts").Reranker["score"]>(async (_ctx, req) =>
@@ -97,19 +97,19 @@ it("共享设备按共享空间和种类召回，只把可外发的候选交给�
   expect(score).toHaveBeenCalledTimes(2);
   const texts = score.mock.calls[1][1].candidates.map(c => c.text);
   expect(texts.sort()).toEqual([expect.stringContaining("第一份材料"), expect.stringContaining("第二份材料")]);
-  setShares(app, userId, [{ space: "team", kinds: ["wiki"] }]);
+  await setShares(app, userId, [{ space: "team", kinds: ["wiki"] }]);
   app.config.search.retrievers = [{ ...route, kinds: ["chunk"] }];
   expect(await fedSearch(app, userId, { query: "external" })).toEqual([]);
   expect(lookup).toHaveBeenCalledTimes(1);
 });
 
 it("遵守返回上限和工作区覆盖范围，停用后恢复默认路线", async () => {
-  const { app } = setup();
-  createSpace(app, { id: "project", name: "项目" });
-  createSpace(app, { id: "branch", name: "分支", kind: "worktree" });
-  updateSpace(app, "branch", { settings: { repo: "project" } });
-  const source = (spaceId: string) => upsertSource(app, { spaceId, uri: "a.md", title: "说明", text: spaceId + " 文本", kind: "doc" }).id;
-  const main = source("project"), branch = source("branch");
+  const { app } = await setup();
+  await createSpace(app, { id: "project", name: "项目" });
+  await createSpace(app, { id: "branch", name: "分支", kind: "worktree" });
+  await updateSpace(app, "branch", { settings: { repo: "project" } });
+  const source = async (spaceId: string) => (await upsertSource(app, { spaceId, uri: "a.md", title: "说明", text: spaceId + " 文本", kind: "doc" })).id;
+  const main = await source("project"), branch = await source("branch");
   const unregister: (() => void)[] = [];
   registerProcessHooks(manifestSchema.parse({ id: "sample", name: "示例", permissions: { retriever: true } }), unregister)
     .retriever({ id: "lookup", label: "召回", async search() { return [main, branch].map(id => ({ type: "source", id })); } });
@@ -124,9 +124,9 @@ it("遵守返回上限和工作区覆盖范围，停用后恢复默认路线", a
   expect(await search(app, "unrelated", opts)).toEqual([]);
 });
 it("显式 recall 调用 memory 路线并保留目录和档案裁剪", async () => {
-  const { app, api } = setup();
-  const mem = (folder: string, agent?: string) => remember(app, { kind: "fact", content: "材料放在文件夹" + folder, spaceId: "personal", folder, agent }).id;
-  const keep = mem("资料"), other = mem("进度"), privateId = mem("资料", "other");
+  const { app, api } = await setup();
+  const mem = async (folder: string, agent?: string) => (await remember(app, { kind: "fact", content: "材料放在文件夹" + folder, spaceId: "personal", folder, agent })).id;
+  const keep = await mem("资料"), other = await mem("进度"), privateId = await mem("资料", "other");
   const lookup = vi.fn<Retriever["search"]>(async () => [other, privateId, keep].map(id => ({ type: "memory", id })));
   api.retriever({ id: "lookup", label: "记忆", search: lookup });
   app.config.search.retrievers = [route];
@@ -138,21 +138,21 @@ it("显式 recall 调用 memory 路线并保留目录和档案裁剪", async () 
   expect(lookup.mock.calls[0][1].kinds).toEqual(["memory"]);
 });
 it("检索插件在报错里带回成员的问题，实例通知和状态页都不展示原文", async () => {
-  const { app, api } = setup(["team"]);
-  createSpace(app, { id: "team", name: "项目" });
-  createUser(app, { id: "reader", name: "用户" });
-  addMember(app, "team", "reader");
+  const { app, api } = await setup(["team"]);
+  await createSpace(app, { id: "team", name: "项目" });
+  await createUser(app, { id: "reader", name: "用户" });
+  await addMember(app, "team", "reader");
   api.retriever({ id: "lookup", label: "示例", search: async (_ctx, input) => { throw new Error(input.query); } });
   app.config.search.retrievers = [{ ...route, spaces: ["team"] }];
   await search(app, "私下询问", { userId: "reader", spaces: ["team"] });
-  expect(searchProviderStatus(app).retrievers[0].lastError).toBe("成员调用检索提供者失败");
-  expect(all(app.db, "select user_id,body from notifications where title like '检索提供者调用失败%'"))
+  expect((await searchProviderStatus(app)).retrievers[0].lastError).toBe("成员调用检索提供者失败");
+  expect(await all(app.db, "select user_id,body from notifications where title like '检索提供者调用失败%'"))
     .toEqual([{ user_id: "owner", body: "成员调用检索提供者失败" }]);
 });
 
 it("全文读进程和召回同时工作，超时、异常和无效结果保留原顺序，连续失败只提醒一次", async () => {
-  const { app, api } = setup();
-  upsertSource(app, { spaceId: "personal", uri: "a", title: "费用", text: "费用报销", kind: "doc" });
+  const { app, api } = await setup();
+  await upsertSource(app, { spaceId: "personal", uri: "a", title: "费用", text: "费用报销", kind: "doc" });
   const before = await search(app, "费用", { userId: "owner" });
   const reader = vi.spyOn(readProcess(app), "request");
   let signal: AbortSignal | undefined;
@@ -175,15 +175,15 @@ it("全文读进程和召回同时工作，超时、异常和无效结果保留�
   expect(await search(app, "费用", { userId: "owner" })).toEqual(before);
   lookup.mockResolvedValueOnce([{ type: "memory", id: "" }]);
   expect(await search(app, "费用", { userId: "owner" })).toEqual(before);
-  expect(searchProviderStatus(app).retrievers[0].lastError).toBeTruthy();
+  expect((await searchProviderStatus(app)).retrievers[0].lastError).toBeTruthy();
   expect(app.db.prepare("select count(*) n from notifications where title like '检索提供者调用失败%'").get()?.n).toBe(1);
 });
 it("搜索和被动记忆使用选中的重排，数量、非有限分数或超时回退本地", async () => {
-  const { app, api } = setup();
+  const { app, api } = await setup();
   app.config.embeddings.provider = "local";
   setEmbedderForTests(fakeEmbedder());
-  const a = remember(app, { kind: "fact", spaceId: "personal", content: "项目资料每周更新。" }).id;
-  const b = remember(app, { kind: "fact", spaceId: "personal", content: "项目资料包括计划。" }).id;
+  const a = (await remember(app, { kind: "fact", spaceId: "personal", content: "项目资料每周更新。" })).id;
+  const b = (await remember(app, { kind: "fact", spaceId: "personal", content: "项目资料包括计划。" })).id;
   await embedPending(app);
   while (await embedPendingMemories(app)) {}
   const score = vi.fn<import("../../../src/kernel/modules/plugins/types.ts").Reranker["score"]>(async (_ctx, req) => req.candidates.map(c => Number(c.id === b)));
@@ -201,9 +201,9 @@ it("搜索和被动记忆使用选中的重排，数量、非有限分数或超�
 });
 
 it("本地回退保持三位小数的同分顺序，插件成功时使用原分", async () => {
-  const { app, api } = setup();
+  const { app, api } = await setup();
   for (const content of ["项目资料每周更新。", "项目资料包括计划。"])
-    remember(app, { kind: "fact", spaceId: "personal", content });
+    await remember(app, { kind: "fact", spaceId: "personal", content });
   const opts = { userId: "owner", types: ["memory" as const] };
   const score = vi.fn(async () => [0.8001, 0.8004]);
   api.reranker({ id: "rank", label: "排序", score });
@@ -228,11 +228,11 @@ it("本地回退保持三位小数的同分顺序，插件成功时使用原分"
 });
 
 it("被动记忆按实际评分来源使用门槛，插件可使用负数、大于一和零", async () => {
-  const { app, api } = setup();
+  const { app, api } = await setup();
   app.config.embeddings.provider = "local";
   setEmbedderForTests(fakeEmbedder());
-  const a = remember(app, { kind: "fact", spaceId: "personal", content: "项目资料每周更新。" }).id;
-  remember(app, { kind: "fact", spaceId: "personal", content: "项目资料包括计划。" });
+  const a = (await remember(app, { kind: "fact", spaceId: "personal", content: "项目资料每周更新。" })).id;
+  await remember(app, { kind: "fact", spaceId: "personal", content: "项目资料包括计划。" });
   await embedPending(app);
   while (await embedPendingMemories(app)) {}
   let relevant = 0.8, unrelated = 0.74;

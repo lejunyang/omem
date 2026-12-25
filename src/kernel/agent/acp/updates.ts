@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { Readable } from "node:stream";
 import { agentRunError, type AgentEvent, type TokenCounts } from "../types.ts";
@@ -133,17 +134,17 @@ export function watchQueueLines(stdout: Readable, touch: () => void, emit: (even
   // Tap raw lines: the SDK validates session/update against its schema and drops
   // non-standard kinds (traex queue_begin/queue_end), so queue state is read here.
   let pending = "";
-  stdout.on("data", (chunk: Buffer) => {
+  stdout.on("data", (chunk: Buffer) => dbTurn(async () => {
     pending += chunk.toString("utf8");
     let nl: number;
     while ((nl = pending.indexOf("\n")) >= 0) {
       const line = pending.slice(0, nl);
       pending = pending.slice(nl + 1);
-      if (/queue/i.test(line)) sniffQueue(line);
+      if (/queue/i.test(line)) await sniffQueue(line);
     }
     if (pending.length > 1_000_000) pending = "";
-  });
-  function sniffQueue(line: string) {
+  }));
+  async function sniffQueue(line: string) {
     let msg: { method?: string; params?: { update?: Record<string, unknown> } };
     try {
       msg = JSON.parse(line);
@@ -156,7 +157,7 @@ export function watchQueueLines(stdout: Readable, touch: () => void, emit: (even
     if (!q) return;
     touch();
     emit({ type: "queue", ...q });
-    if (q.queued) queue()?.enter(q.position, q.message);
+    if (q.queued) await queue()?.enter(q.position, q.message);
     else queue()?.exit();
   }
   return sniffQueue;

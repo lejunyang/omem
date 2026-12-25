@@ -1,7 +1,7 @@
 import { deliverAnswer } from "../messages/answer.ts";
 import { currentBot, withBot } from "../bot-context.ts";
 import type { App } from "../../../../core/app.ts";
-import { one } from "../../../../core/db.ts";
+import { one, oneAtATime, dbTurnAtFirstQuery } from "../../../../core/db.ts";
 import { buildCard, reactLark, sendLark, unreactLark, updateLarkCard } from "../messages/lark-send.ts";
 
 import { getRun, setRunOutput } from "../../../../kernel/agent/run/runs.ts";
@@ -15,12 +15,12 @@ const CARD_TEXT_MAX = 18000;
  * opened. What the turn says on the way is appended to it and the answer replaces all of it, so a
  * long turn leaves one message, not a trail of them.
  */
-export function turnCard(app: App, runId: string): string | null {
-  const id = one<{ c: unknown }>(app.db, "select json_extract(output, '$.larkTurnCard') c from runs where id = ?", runId)?.c;
+export async function turnCard(app: App, runId: string): Promise<string | null> {
+  const id = (await one<{ c: unknown }>(app.db, "select json_extract(output, '$.larkTurnCard') c from runs where id = ?", runId))?.c;
   return typeof id === "string" && id ? id : null;
 }
-export function setTurnCard(app: App, runId: string, messageId: string | null) {
-  setRunOutput(app, runId, { larkTurnCard: messageId });
+export async function setTurnCard(app: App, runId: string, messageId: string | null) {
+  await setRunOutput(app, runId, { larkTurnCard: messageId });
 }
 
 /** What a turn said so far, oldest first; when it outgrows one card the oldest lines go. */
@@ -48,11 +48,11 @@ export async function startProgress(app: App, at: { chatId?: string; messageId: 
     if (react) reaction = await reactLark(at.messageId, "OnIt");
   } catch {}
   // The turn already spoke on a card of its own: that one is the status card too.
-  const spoken = turnCard(app, runId);
+  const spoken = await turnCard(app, runId);
   const sent = spoken ? { messageId: spoken } : await sendLark({ chatId: at.chatId, replyTo: at.messageId, inThread: at.inThread, purpose: "progress", runId }, { card: buildCard({
     title: "处理中", color: "wathet", blocks: [{ markdown: "思考气泡暂不可用，任务仍在处理。完成后这里显示结果。" }, { note: `id ${runId}` }],
   }) });
-  if (!spoken) setTurnCard(app, runId, sent.messageId);
+  if (!spoken) await setTurnCard(app, runId, sent.messageId);
   const close = async () => {
     if (reaction) await unreactLark(at.messageId, reaction).catch(() => {});
   };
@@ -62,7 +62,7 @@ export async function startProgress(app: App, at: { chatId?: string; messageId: 
       await close();
       const secs = Math.round((Date.now() - started) / 1000);
       const holder = await deliverAnswer(app, { chatId: at.chatId, replyTo: at.messageId, inThread: at.inThread, runId, uuid: `reply-${runId}` }, sent.messageId, answer, [extra, `${secs} 秒`].filter(Boolean).join(" · "));
-      setTurnCard(app, runId, null);
+      await setTurnCard(app, runId, null);
       await reactLark(at.messageId, "DONE").catch(() => {});
       return holder;
     }),
@@ -78,7 +78,7 @@ export async function startProgress(app: App, at: { chatId?: string; messageId: 
  * `bubble: false` (settings → 思考气泡 off, or not the owner's own message under `own`): only the
  * "on it" reaction, no thinking bubble and no fallback card; the answer is posted as a reply.
  */
-export function startReplyProgress(app: App, at: { chatId: string; messageId: string; inThread: boolean }, runId: string, opts: { bubble?: boolean; fallbackCard?: boolean } = {}) {
+export async function startReplyProgress(app: App, at: { chatId: string; messageId: string; inThread: boolean }, runId: string, opts: { bubble?: boolean; fallbackCard?: boolean } = {}) {
   const bubble = opts.bubble !== false;
   // Updates come from run events (any context): they go through the bot that took the message.
   const bot = currentBot();
@@ -92,27 +92,27 @@ export function startReplyProgress(app: App, at: { chatId: string; messageId: st
     if (closed || pending || opts.fallbackCard === false) return;
     pending = withBot(bot, () => startProgress(app, at, runId, false)).catch(() => null);
   };
-  const begin = () => {
+  const begin = async () => {
     if (closed || started) return;
     started = true;
     beginning = reactLark(at.messageId, "OnIt", bot).then((id) => { working = id; }).catch(() => {});
     if (!bubble) return;
-    const native = startCot(app, runId, { chatId: at.chatId, originMessageId: at.messageId, inThread: at.inThread, bot });
+    const native = await startCot(app, runId, { chatId: at.chatId, originMessageId: at.messageId, inThread: at.inThread, bot });
     if (!native) fallback();
     else {
-      timer = setInterval(() => {
-        if (!closed && cotFailedFor(runId) && getRun(app, runId).status === "running") fallback();
-      }, 15_000);
+      timer = setInterval(oneAtATime(async () => {
+        if (!closed && cotFailedFor(runId) && (await getRun(app, runId)).status === "running") fallback();
+      }), 15_000);
       timer.unref();
     }
   };
-  const listener = (e: { type: string; runId?: string; status?: string; event?: { type: string; data: unknown } }) => {
+  const listener = (e: { type: string; runId?: string; status?: string; event?: { type: string; data: unknown } }) => dbTurnAtFirstQuery(async () => {
     if (closed || e.runId !== runId) return;
-    if (e.type === "run" && e.status === "running") begin();
+    if (e.type === "run" && e.status === "running") await begin();
     if (bubble && e.type === "run-event" && e.event) cotEvent(app, runId, e.event);
-  };
+  });
   app.events.on("event", listener);
-  if (getRun(app, runId).status === "running") begin();
+  if ((await getRun(app, runId)).status === "running") await begin();
   let closing: Promise<Progress | null> | undefined;
   return {
     close(): Promise<Progress | null> {

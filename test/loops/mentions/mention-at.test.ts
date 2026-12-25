@@ -4,7 +4,7 @@ import { realMentions } from "../../../src/adapters/channels/lark/identity/lark-
 import { setLarkClient } from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "../../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => { setLarkClient(null); for (const app of apps.splice(0)) app.db.close(); });
 
 it("@s the asker once: the handler's own “@名字” becomes the real mention, otherwise one goes in front", () => {
@@ -16,7 +16,7 @@ it("@s the asker once: the handler's own “@名字” becomes the real mention,
 });
 
 it("every @名字 the bot posts into a group becomes a real mention when the person is known or in the chat", async () => {
-  const app = testApp(); apps.push(app);
+  const app = await testApp(); apps.push(app);
   const members = [{ member_id: "ou_yf", name: "一帆" }, { member_id: "ou_li", name: "小李" }];
   let scans = 0;
   setLarkClient({ im: { chatMembers: { get: async () => (scans++, { code: 0, data: { items: members, has_more: false } }) } } });
@@ -29,14 +29,14 @@ it("every @名字 the bot posts into a group becomes a real mention when the per
 });
 
 it("an @ already put in front is not followed by the same name again as plain text", async () => {
-  const app = testApp(); apps.push(app);
+  const app = await testApp(); apps.push(app);
   setLarkClient({ im: { chatMembers: { get: async () => ({ code: 0, data: { items: [{ member_id: "ou_w", name: "小王" }], has_more: false } }) } } });
   expect(await realMentions(app, "<at id=ou_w></at> @小王 已改好", "oc_team")).toBe("<at id=ou_w></at> 已改好");
   expect(await realMentions(app, "<at id=ou_w></at> 已改好，@小王 看下", "oc_team")).toBe("<at id=ou_w></at> 已改好，小王 看下");
 });
 
 it("sendLark turns @名字 into real mentions for every path, and leaves code and emails alone", async () => {
-  const app = testApp(); apps.push(app);
+  const app = await testApp(); apps.push(app);
   const { sendLark, setMentionResolver } = await import("../../../src/adapters/channels/lark/messages/lark-send.ts");
   const sent: string[] = [];
   setLarkClient({ im: {
@@ -55,7 +55,7 @@ it("sendLark turns @名字 into real mentions for every path, and leaves code an
 });
 
 it("cards too: @名字 in a card's Markdown, when sent and when the card is updated (the answer written into a progress card)", async () => {
-  const app = testApp(); apps.push(app);
+  const app = await testApp(); apps.push(app);
   const { sendLark, updateLarkCard, buildCard, setMentionResolver } = await import("../../../src/adapters/channels/lark/messages/lark-send.ts");
   const { run } = await import("../../../src/core/db.ts");
   const posted: string[] = [];
@@ -73,7 +73,7 @@ it("cards too: @名字 in a card's Markdown, when sent and when the card is upda
   try {
     await sendLark({ chatId: "oc_ops" }, { card: buildCard({ title: "处理中", blocks: [{ markdown: "请 @杨祺 和 @张欣 看一下" }] }) });
     expect(posted[0]).toContain("<at id=ou_yq></at> 和 <at id=ou_zx></at> 看一下");
-    run(app.db, "insert into lark_sent(message_id, chat_id, purpose, bot, at) values('om_card','oc_ops','progress','main',?)", new Date().toISOString());
+    await run(app.db, "insert into lark_sent(message_id, chat_id, purpose, bot, at) values('om_card','oc_ops','progress','main',?)", new Date().toISOString());
     await updateLarkCard("om_card", buildCard({ blocks: [{ markdown: "@杨祺 申请单已取消，@张欣 跟进一下" }] }));
     expect(posted[1]).toContain("<at id=ou_yq></at> 申请单已取消，<at id=ou_zx></at> 跟进一下");
   } finally {
@@ -82,7 +82,7 @@ it("cards too: @名字 in a card's Markdown, when sent and when the card is upda
 });
 
 it("a card update Lark refuses for frequency is tried again instead of leaving the card stale", async () => {
-  const app = testApp(); apps.push(app);
+  const app = await testApp(); apps.push(app);
   const { updateLarkCard, buildCard, cardRetryWaits } = await import("../../../src/adapters/channels/lark/messages/lark-send.ts");
   const waits = cardRetryWaits.splice(0, cardRetryWaits.length, 1, 1);
   let tries = 0;

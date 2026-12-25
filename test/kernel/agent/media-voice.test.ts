@@ -22,7 +22,7 @@ afterEach(() => {
 
 async function appWithOpenAI(): Promise<App> {
   const home = mkdtempSync(join(tmpdir(), "omem-media-"));
-  const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   servers.push(b.server);
   b.app.config.ai.providers = [{ id: "o", name: "", kind: "openai", backends: [] }];
   setKey(home, "o", "sk-1");
@@ -62,11 +62,11 @@ describe("image generation", () => {
     const app = await appWithOpenAI();
     const skill = listSkills(app).find((s) => s.name === "image-generation")!;
     expect(skill.requires).toEqual(["ai:image"]);
-    expect(skillUsable(app, skill)).toBe(false);
-    expect(skillIndex(app)).not.toContain("image-generation");
+    expect(await skillUsable(app, skill)).toBe(false);
+    expect(await skillIndex(app)).not.toContain("image-generation");
     app.config.ai.image.provider = "o";
-    expect(skillUsable(app, skill)).toBe(true);
-    expect(skillIndex(app)).toContain("image-generation");
+    expect(await skillUsable(app, skill)).toBe(true);
+    expect(await skillIndex(app)).toContain("image-generation");
   });
 });
 
@@ -130,15 +130,15 @@ describe("voice", () => {
   it("keeps the assistant's conversations, without a review run", async () => {
     const app = await appWithOpenAI();
     const t0 = new Date(Date.now() - 5 * 60_000).toISOString();
-    const chat = saveVoiceSession(app, "owner", { api: "live", model: "gpt-live-1", startedAt: t0, transcript: [{ role: "assistant", text: "要查什么？" }, { role: "user", text: "明天的评审几点" }, { role: "user", text: "  " }] });
-    expect(all(app.db, "select id from runs where kind = 'speaking-review'")).toEqual([]);
-    const list = listVoiceSessions(app, "owner");
+    const chat = await saveVoiceSession(app, "owner", { api: "live", model: "gpt-live-1", startedAt: t0, transcript: [{ role: "assistant", text: "要查什么？" }, { role: "user", text: "明天的评审几点" }, { role: "user", text: "  " }] });
+    expect(await all(app.db, "select id from runs where kind = 'speaking-review'")).toEqual([]);
+    const list = await listVoiceSessions(app, "owner");
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ id: chat.id, purpose: "chat", transcript: [{ role: "assistant" }, { role: "user", text: "明天的评审几点" }] });
     // A practice kept by an older omem is not the assistant's.
-    run(app.db, "insert into voice_sessions(id, user_id, purpose, scenario, api, model, transcript, started_at, ended_at) values('voice_old','owner','practice','在餐厅点餐','live','m','[]',?,?)", t0, t0);
-    expect(listVoiceSessions(app, "owner")).toHaveLength(1);
-    expect(listVoiceSessions(app, "someone-else")).toEqual([]);
+    await run(app.db, "insert into voice_sessions(id, user_id, purpose, scenario, api, model, transcript, started_at, ended_at) values('voice_old','owner','practice','在餐厅点餐','live','m','[]',?,?)", t0, t0);
+    expect(await listVoiceSessions(app, "owner")).toHaveLength(1);
+    expect(await listVoiceSessions(app, "someone-else")).toEqual([]);
     expect(existsSync(join(app.home, "secrets", "ai-keys.json"))).toBe(true);
   });
 });

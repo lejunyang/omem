@@ -11,10 +11,10 @@ import { pgMode, testApp } from "../../../helpers.ts";
 // 总时限包含子进程启动和 120 个文件的索引写入。HTTP 响应仍限一秒。
 const importTimeout = pgMode ? 90_000 : 30_000;
 
-function fixture() {
-  const app = testApp();
+async function fixture() {
+  const app = await testApp();
   const root = mkdtempSync(join(tmpdir(), "omem-import-process-"));
-  createSpace(app, { id: "example", name: "示例仓库", kind: "repo", rootPath: root });
+  await createSpace(app, { id: "example", name: "示例仓库", kind: "repo", rootPath: root });
   for (let i = 0; i < 120; i++) {
     const text = Array.from({ length: 60 }, (_, n) => `export function sample${n}(value: number) { return value + ${i}; }`).join("\n");
     writeFileSync(join(root, `sample${i}.ts`), text);
@@ -23,7 +23,7 @@ function fixture() {
 }
 
 it("keeps HTTP responsive during repository parsing and indexing, then syncs changes and tombstones", async () => {
-  const { app, root } = fixture();
+  const { app, root } = await fixture();
   const server = await startServer(app, { port: 0, quiet: true });
   let announce!: () => void;
   const began = new Promise<void>((resolve) => { announce = resolve; });
@@ -40,17 +40,17 @@ it("keeps HTTP responsive during repository parsing and indexing, then syncs cha
     expect(finished).toBe(false);
     expect(await work).toMatchObject({ created: 120, updated: 0, removed: 0 });
     expect(changed).toBe(120);
-    expect(listSources(app, { spaceId: "example", limit: 200 }).total).toBe(120);
-    expect(getSpace(app, "example").settings.lastSync).toBeTruthy();
+    expect((await listSources(app, { spaceId: "example", limit: 200 })).total).toBe(120);
+    expect((await getSpace(app, "example")).settings.lastSync).toBeTruthy();
     writeFileSync(join(root, "sample0.ts"), readFileSync(join(root, "sample0.ts"), "utf8") + "\nexport const changed = true;");
     rmSync(join(root, "sample1.ts"));
     expect(await syncDirectorySpace(app, "example", undefined, "owner")).toMatchObject({ created: 0, updated: 1, removed: 1 });
-    expect(listSources(app, { spaceId: "example", limit: 200 }).total).toBe(119);
+    expect((await listSources(app, { spaceId: "example", limit: 200 })).total).toBe(119);
   } finally { await server.close(); app.db.close(); }
 }, importTimeout);
 
 it("imports ordinary directories in the same isolated path and cancels work when the app closes", async () => {
-  const { app, root } = fixture();
+  const { app, root } = await fixture();
   let closed = false;
   try {
     const report = await importDirectory(app, "personal", root, "owner");

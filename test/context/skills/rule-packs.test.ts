@@ -9,8 +9,8 @@ import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
-describe("owner-managed operation rule packs", () => {
-  const app = testApp();
+describe("owner-managed operation rule packs", async () => {
+  const app = await testApp();
   const skills = join(app.libraryDir, "_skills", "release");
   const plugins = join(app.home, "plugins");
   const plugin = join(plugins, "release");
@@ -29,8 +29,8 @@ describe("owner-managed operation rule packs", () => {
     server = await startServer(app, { port: 0, quiet: true });
   });
   afterAll(async () => { await server?.close(); app.db.close(); });
-  afterEach(() => {
-    saveOperationRules(app, []);
+  afterEach(async () => {
+    await saveOperationRules(app, []);
     copyFileSync(fixture, file);
     copyFileSync(fixture, join(plugin, "operation-rules.yaml"));
   });
@@ -44,9 +44,9 @@ describe("owner-managed operation rule packs", () => {
     server.inject({ method: "POST", url: base + "/" + id + "/" + action, payload });
 
   it("restricts discovery, activation and deactivation even for administrators", async () => {
-    createUser(app, { id: "admin-test", name: "Admin" });
-    setUserRole(app, "admin-test", "admin");
-    const headers = { authorization: "Bearer " + createApiToken(app, "admin-test") };
+    await createUser(app, { id: "admin-test", name: "Admin" });
+    await setUserRole(app, "admin-test", "admin");
+    const headers = { authorization: "Bearer " + await createApiToken(app, "admin-test") };
     for (const action of ["", "/skill:release/enable", "/skill:release/disable"]) {
       const result = await server.inject({ method: action ? "POST" : "GET", url: base + action, headers });
       expect(result.statusCode).toBe(403);
@@ -107,7 +107,7 @@ describe("owner-managed operation rule packs", () => {
     await enable();
     const [a, b, c] = currentRules(app);
     const manual = { ...a, id: "manual", pack: undefined };
-    saveOperationRules(app, [a, b, manual, c]);
+    await saveOperationRules(app, [a, b, manual, c]);
     setRules(["c", "extra", "b"]);
     expect((await view()).diff).toMatchObject({
       removed: [{ id: "a" }], added: [{ id: "extra" }],

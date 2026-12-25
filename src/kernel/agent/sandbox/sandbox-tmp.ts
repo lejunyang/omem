@@ -17,8 +17,8 @@ const du = execFileAsync;
 // Unmounted scopes cannot change until their next acquisition.
 const sizes = new Map<string, { used: number; bytes: number }>();
 
-function scope(app: App, runId: string, user: string, guest: boolean, sender?: string) {
-  const { kind, input } = getRun(app, runId);
+async function scope(app: App, runId: string, user: string, guest: boolean, sender?: string) {
+  const { kind, input } = await getRun(app, runId);
   if (guest) {
     if (kind === "guest" && input.senderId && input.chatId)
       return [user, "guest-chat", input.bot ?? "main", input.senderId, input.chatId];
@@ -27,8 +27,8 @@ function scope(app: App, runId: string, user: string, guest: boolean, sender?: s
     return [user, "guest-run", runId];
   }
   if (kind === "ask" && input.conversationId) return [user, "thread", input.conversationId];
-  if (kind === "code" || kind === "review") return [user, "code", workRootOf(app, runId)];
-  if (kind === "agent" && typeof input.helperOf === "string") return [user, "code", workRootOf(app, input.helperOf)];
+  if (kind === "code" || kind === "review") return [user, "code", await workRootOf(app, runId)];
+  if (kind === "agent" && typeof input.helperOf === "string") return [user, "code", await workRootOf(app, input.helperOf)];
   if (input.itemId && (kind.startsWith("flow-") || kind.startsWith("item-")) && !(Array.isArray(input.items) && input.items.length > 1))
     return [user, "item", input.itemId];
   return [user, "run", runId];
@@ -37,11 +37,11 @@ function scope(app: App, runId: string, user: string, guest: boolean, sender?: s
 function tmpRoot(home: string) { return join(realpathSync(home), "sandbox", "tmp"); }
 
 /** Only files/ is mounted. The host owns the enclosing directory and its last-use timestamp. */
-export function acquireSandboxTmp(app: App, runId: string | null, user: string, guest: boolean, sender?: string) {
+export async function acquireSandboxTmp(app: App, runId: string | null, user: string, guest: boolean, sender?: string) {
   const root = tmpRoot(app.home);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const dir = runId
-    ? join(root, sha256(JSON.stringify(scope(app, runId, user, guest, sender))))
+    ? join(root, sha256(JSON.stringify(await scope(app, runId, user, guest, sender))))
     : mkdtempSync(join(root, "turn-"));
   const last = runId && statSync(dir, { throwIfNoEntry: false });
   if (last && !active.has(dir) && last.mtimeMs < Date.now() - retention)

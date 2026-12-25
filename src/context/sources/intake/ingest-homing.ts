@@ -29,27 +29,27 @@ import { getSource, sourceText } from "../store.ts";
 
 export type Judged = { id: string; hash: string; title: string; evidence?: Partial<Evidence>; again?: string; shareable?: true; member?: string; stay?: string; allowed?: string[] };
 
-const inArchiveRun = (app: App, id: string) =>
-  !!one(app.db, "select 1 from runs where kind='archive' and status in ('queued','running') and exists(select 1 from json_each(runs.input,'$.sourceIds') where value=?)", id);
+const inArchiveRun = async (app: App, id: string) =>
+  !!await one(app.db, "select 1 from runs where kind='archive' and status in ('queued','running') and exists(select 1 from json_each(runs.input,'$.sourceIds') where value=?)", id);
 
 /** The 整理 run whose judgement moved this source last: a restart puts that run back with the source still in its batch. */
-function movedBy(app: App, id: string): string | undefined {
-  const m = one<{ detail: string }>(app.db, "select detail from source_moves where source_id = ? order by id desc limit 1", id);
+async function movedBy(app: App, id: string): Promise<string | undefined> {
+  const m = await one<{ detail: string }>(app.db, "select detail from source_moves where source_id = ? order by id desc limit 1", id);
   return json<{ run?: string }>(m?.detail, {}).run;
 }
 
 /** Left to the 归属判断 run, then read by 整理 from `start` (the archive run schedules it, agents/jobs.ts). */
-export function deferToArchive(app: App, id: string, start?: number) {
-  run(app.db, "update source_routes set ingest=1 where source_id=?", id);
-  queueArchive(app, id, start === undefined ? {} : { start });
+export async function deferToArchive(app: App, id: string, start?: number) {
+  await run(app.db, "update source_routes set ingest=1 where source_id=?", id);
+  await queueArchive(app, id, start === undefined ? {} : { start });
 }
 
 /** Handed to the 整理 of the space it went to, from the line this run would have read it from. */
 async function handOver(app: App, runId: string, id: string, start: number, note: string) {
   // The group-copy ledger (sources/chat-copies.ts) took these lines as read by this run: they are the other run's now.
-  run(app.db, "update chat_reads set run_id = null where source_id = ? and run_id = ?", id, runId);
+  await run(app.db, "update chat_reads set run_id = null where source_id = ? and run_id = ?", id, runId);
   const { scheduleIngest } = await import("../../../kernel/agent/jobs.ts");
-  scheduleIngest(app, getSource(app, id).spaceId, [id], note, { from: { [id]: start } });
+  await scheduleIngest(app, (await getSource(app, id)).spaceId, [id], note, { from: { [id]: start } });
 }
 
 /** What the run is told per source: the parts that say where it belongs, a few of each (the chat's profile is in the task already). */
@@ -87,24 +87,24 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
   const candidates: Judged[] = [];
   const filedHere: string[] = [];
   const said: string[] = [];
-  const filing = canFile(app);
-  const userId = runUser(app, runId);
+  const filing = await canFile(app);
+  const userId = await runUser(app, runId);
   for (const id of sourceIds) {
     let s;
-    try { s = getSource(app, id); } catch { keep.push(id); continue; }
+    try { s = await getSource(app, id); } catch { keep.push(id); continue; }
     // Filed elsewhere by this very run before a restart put it back in the queue: read there, not here.
-    if (s.spaceId !== spaceId && movedBy(app, id) === runId) { filedHere.push(id); continue; }
-    const route = sourceRoute(app, id);
+    if (s.spaceId !== spaceId && await movedBy(app, id) === runId) { filedHere.push(id); continue; }
+    const route = await sourceRoute(app, id);
     if (!route?.pending || s.deletedAt || !filing) { keep.push(id); continue; }
     const start = starts[id] ?? 1;
     try {
-      if (inArchiveRun(app, id)) {
-        deferToArchive(app, id, start);
+      if (await inArchiveRun(app, id)) {
+        await deferToArchive(app, id, start);
         said.push(`材料 ${id} 已在“判断材料归属”里，判断完再整理`);
         continue;
       }
       // Settings may have changed since collection. Deterministic rules still win.
-      const p = prepareArchive(app, { ...s, text: sourceText(app, id), archive: true });
+      const p = await prepareArchive(app, { ...s, text: await sourceText(app, id), archive: true });
       if (p && p.mode !== "fallback") {
         const filed = await fileSource(app, id, p.input.spaceId, p.reason, p.mode, p.ruleId);
         if (p.input.spaceId === spaceId) keep.push(id);
@@ -116,12 +116,12 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
       }
       // The same conversation was already judged to stay here.
       if (p?.decided) {
-        run(app.db, "update source_routes set pending=0, decision_hash=? where source_id=?", s.hash, id);
+        await run(app.db, "update source_routes set pending=0, decision_hash=? where source_id=?", s.hash, id);
         keep.push(id);
         continue;
       }
-      if (!ingestJudges(app, spaceId, userId)) {
-        deferToArchive(app, id, start);
+      if (!await ingestJudges(app, spaceId, userId)) {
+        await deferToArchive(app, id, start);
         said.push(`材料 ${id} 交给“判断材料归属”（这次的整理角色判断不了归属）`);
         continue;
       }
@@ -130,37 +130,37 @@ export async function startJudging(app: App, runId: string, spaceId: string, sou
       keep.push(id);
       continue;
     }
-    const again = previousJudgement(app, id);
+    const again = await previousJudgement(app, id);
     // A member's document (sources/member-homing.ts): only into a team space that member may capture into, else it stays.
-    const member = memberOfSpace(app, s.spaceId);
-    candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}), ...(s.meta.captureScope === "shared" ? { shareable: true as const } : {}), ...(member ? { member: userName(app, member), stay: s.spaceId, allowed: teamSpacesFor(app, member) } : {}) });
+    const member = await memberOfSpace(app, s.spaceId);
+    candidates.push({ id, hash: s.hash, title: s.title, ...(again ? { again } : {}), ...(s.meta.captureScope === "shared" ? { shareable: true as const } : {}), ...(member ? { member: await userName(app, member), stay: s.spaceId, allowed: await teamSpacesFor(app, member) } : {}) });
     keep.push(id);
   }
   if (candidates.length) {
     // The facts the host has on where they belong (sources/homing.ts), for the whole batch at once.
-    const spaces = runSpaceLimit(app, runId);
-    const evidence = archiveEvidenceFor(app, candidates.map((c) => c.id), { userId, scope: spaces });
+    const spaces = await runSpaceLimit(app, runId);
+    const evidence = await archiveEvidenceFor(app, candidates.map((c) => c.id), { userId, scope: spaces });
     for (const c of candidates) {
       const e = evidence.get(c.id)!;
       if (spaces && c.allowed) c.allowed = c.allowed.filter(space => spaces.includes(space));
       const shown = compact(visibleEvidence(e, spaces));
       if (Object.keys(shown).length) c.evidence = shown;
-      noteJudged(app, c.id, e);
+      await noteJudged(app, c.id, e);
     }
   }
   const judge = [...candidates.map((c) => c.id), ...filedHere];
-  run(app.db, "update runs set input = json_set(input, '$.judge', json(?)) where id = ?", JSON.stringify(judge), runId);
-  if (said.length) addRunEvent(app, runId, "status", { text: said.join("；") });
-  if (candidates.length) addRunEvent(app, runId, "status", { text: `${candidates.length} 份材料还没定放在哪个空间，这次整理先判断归属再写` });
+  await run(app.db, "update runs set input = json_set(input, '$.judge', json(?)) where id = ?", JSON.stringify(judge), runId);
+  if (said.length) await addRunEvent(app, runId, "status", { text: said.join("；") });
+  if (candidates.length) await addRunEvent(app, runId, "status", { text: `${candidates.length} 份材料还没定放在哪个空间，这次整理先判断归属再写` });
   return { keep, candidates, section: judgeSection(candidates) };
 }
 
 /** After classify_source filed a source of this 整理 run elsewhere: that space's 整理 reads it, told why. */
 export async function judgedAway(app: App, runId: string, id: string, from: string, reason: string, filed: string) {
-  const starts = getRun(app, runId).input.sourceStarts as Record<string, number> | undefined;
+  const starts = (await getRun(app, runId)).input.sourceStarts as Record<string, number> | undefined;
   // A processed copy has the same lines.
   await handOver(app, runId, filed, starts?.[id] ?? 1, `从 ${from} 归到这里（整理读它时的判断）：${reason}`);
-  addRunEvent(app, runId, "status", { text: `材料 ${id} 归到 ${getSource(app, filed).spaceId}，交给那个空间的整理` });
+  await addRunEvent(app, runId, "status", { text: `材料 ${id} 归到 ${(await getSource(app, filed)).spaceId}，交给那个空间的整理` });
 }
 
 /**
@@ -168,26 +168,26 @@ export async function judgedAway(app: App, runId: string, id: string, from: stri
  * goes to the 归属判断 run and comes back to 整理 from the same line. Returns the sources this run did
  * not read for (left out of what it records as read).
  */
-export function finishJudging(app: App, runId: string, spaceId: string, starts: Record<string, number | undefined>) {
-  const judge = json<{ judge?: string[] }>(one<{ input: string }>(app.db, "select input from runs where id = ?", runId)?.input, {}).judge ?? [];
+export async function finishJudging(app: App, runId: string, spaceId: string, starts: Record<string, number | undefined>) {
+  const judge = json<{ judge?: string[] }>((await one<{ input: string }>(app.db, "select input from runs where id = ?", runId))?.input, {}).judge ?? [];
   const notHere = new Set<string>();
   const left: string[] = [];
   for (const id of judge) {
     let s;
-    try { s = getSource(app, id); } catch { continue; }
+    try { s = await getSource(app, id); } catch { continue; }
     if (s.deletedAt) continue;
     if (s.spaceId !== spaceId) { notHere.add(id); continue; }
-    if (!sourceRoute(app, id)?.pending) continue;
+    if (!(await sourceRoute(app, id))?.pending) continue;
     notHere.add(id);
-    run(app.db, "update chat_reads set run_id = null where source_id = ? and run_id = ?", id, runId);
+    await run(app.db, "update chat_reads set run_id = null where source_id = ? and run_id = ?", id, runId);
     try {
-      deferToArchive(app, id, starts[id] ?? 1);
+      await deferToArchive(app, id, starts[id] ?? 1);
       left.push(id);
     } catch (e) {
       console.warn(`[omem] 材料 ${id} 没能交给归属判断：${(e as Error).message}`);
     }
   }
-  if (left.length) addRunEvent(app, runId, "status", { text: `没判断归属的 ${left.join("、")} 交给“判断材料归属”，判断完再整理` });
+  if (left.length) await addRunEvent(app, runId, "status", { text: `没判断归属的 ${left.join("、")} 交给“判断材料归属”，判断完再整理` });
   return notHere;
 }
 
@@ -195,15 +195,15 @@ export function finishJudging(app: App, runId: string, spaceId: string, starts: 
  * Before a write of a 整理 run: refused when it is about a source of the batch still waiting to be
  * judged, or one this run filed into another space. Null when the call may go on.
  */
-export function judgingGate(app: App, runId: string, spaceId: string, tool: string, args: unknown): string | null {
-  const judge = json<{ judge?: string[] }>(one<{ input: string }>(app.db, "select input from runs where id = ?", runId)?.input, {}).judge;
+export async function judgingGate(app: App, runId: string, spaceId: string, tool: string, args: unknown): Promise<string | null> {
+  const judge = json<{ judge?: string[] }>((await one<{ input: string }>(app.db, "select input from runs where id = ?", runId))?.input, {}).judge;
   if (!judge?.length) return null;
-  for (const id of namedSources(app, args, judge, tool === "set_reading_pace")) {
-    const s = one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", id);
+  for (const id of await namedSources(app, args, judge, tool === "set_reading_pace")) {
+    const s = await one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", id);
     if (!s) continue;
     if (s.space_id !== spaceId)
       return `材料 ${id} 已归到空间 ${s.space_id}，由那个空间的整理读它；这次不为它写记忆、事项、整理结果、画像、页面或标注。去掉对它的引用再写其他材料的。`;
-    if (sourceRoute(app, id)?.pending)
+    if ((await sourceRoute(app, id))?.pending)
       return `材料 ${id} 还没判断归属：先用 classify_source 判断它放在哪个空间（留下也要调用），再为它调用 ${tool}。`;
   }
   return null;

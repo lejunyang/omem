@@ -17,10 +17,10 @@ const MAX_FILE = 1024 * 1024;
 const TIMES = ["created_at", "updated_at", "at"];
 
 /** Whose library it is, for a command that was not told. */
-export function defaultUser(home: string): string {
+export async function defaultUser(home: string): Promise<string> {
   const db = openSqliteFile(join(home, "omem.db"), { readOnly: true });
   try {
-    const owner = one<{ id: string }>(db, "select id from users where role = 'owner' order by created_at limit 1");
+    const owner = await one<{ id: string }>(db, "select id from users where role = 'owner' order by created_at limit 1");
     if (!owner) throw new Error("来源里没有本人的账号，用 --user 写明按谁能看到的来");
     return owner.id;
   } finally { db.close(); }
@@ -40,16 +40,16 @@ export async function freezeWorld(from: { home: string }, evals: string, scope: 
   const config = readConfigDocument(home);
   const db = openSqliteFile(file, { readOnly: true, timeout: 10_000 });
   try {
-    sqliteExec(db, "begin");
-    const createdAt = now(), started = one<{ at: string | null }>(db, "select max(created_at) at from runs")?.at ?? createdAt;
+    await sqliteExec(db, "begin");
+    const createdAt = now(), started = (await one<{ at: string | null }>(db, "select max(created_at) at from runs"))?.at ?? createdAt;
     const library = (config.members as { librarySpace?: string } | undefined)?.librarySpace;
-    const reach = reachOf(db, home, scope, library, started);
+    const reach = await reachOf(db, home, scope, library, started);
     mkdirSync(join(part, "rows"), { recursive: true });
     const tables: Manifest["tables"] = {}, absent: string[] = [];
     // The latest moment anything in it tells of: a run played back there starts from then.
     let at = started;
     for (const t of TABLES) {
-      if (!hasTable(db, t.name)) { absent.push(t.name); continue; }
+      if (!await hasTable(db, t.name)) { absent.push(t.name); continue; }
       const count = { rows: 0, chars: 0 };
       await writeLines(rowsFile(part, t.name), storedRows(db, t, reach, count, keep, (time) => { if (time > at && time <= createdAt) at = time; }));
       tables[t.name] = count;
@@ -59,7 +59,7 @@ export async function freezeWorld(from: { home: string }, evals: string, scope: 
     const { name, user, ...asked } = scope;
     const manifest: Manifest = {
       id, name, scope: asked, user, at, createdAt, spaces: reach.spaces.map(({ row: _, ...s }) => s),
-      schema: Number(sqliteOne<{ user_version: number }>(db, "pragma user_version")!.user_version), omem: packageVersion(), commit: ownCommit(),
+      schema: Number((await sqliteOne<{ user_version: number }>(db, "pragma user_version"))!.user_version), omem: packageVersion(), commit: ownCommit(),
       tables, library: files, absent, settings: keptSettings(config),
     };
     writeFileSync(join(part, "manifest.json"), JSON.stringify(manifest, null, 1));
@@ -72,11 +72,11 @@ export async function freezeWorld(from: { home: string }, evals: string, scope: 
   } finally { db.close(); }
 }
 
-function* storedRows(db: Db, t: WorldTable, r: Reach, count: { rows: number; chars: number }, keep: (text: string) => { $blob: string }, moment: (at: string) => void): Generator<StoredRow> {
-  const columns = all<{ name: string }>(db, "select name from pragma_table_info(?)", t.name).map((c) => c.name).filter((c) => !t.drop?.includes(c));
+async function* storedRows(db: Db, t: WorldTable, r: Reach, count: { rows: number; chars: number }, keep: (text: string) => { $blob: string }, moment: (at: string) => void): AsyncGenerator<StoredRow> {
+  const columns = (await all<{ name: string }>(db, "select name from pragma_table_info(?)", t.name)).map((c) => c.name).filter((c) => !t.drop?.includes(c));
   const [where, list] = t.rows?.(r) ?? ["", []];
   // In the order they were written, which is the order equally good search hits come in.
-  for (const row of iterate<Row>(db, `select ${columns.map((c) => `"${c}"`).join(", ")} from ${t.name} ${where && `where ${where}`} order by rowid`, ...(where ? [JSON.stringify([...list])] : []))) {
+  for await (const row of iterate<Row>(db, `select ${columns.map((c) => `"${c}"`).join(", ")} from ${t.name} ${where && `where ${where}`} order by rowid`, ...(where ? [JSON.stringify([...list])] : []))) {
     if (t.keep && !t.keep(row, r)) continue;
     t.note?.(row, r);
     const out: StoredRow = t.edit ? t.edit(row, r) : { ...row };

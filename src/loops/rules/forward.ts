@@ -34,8 +34,8 @@ async function forwardTarget(app: App, identity: RuleChannelIdentity, label: str
  * The same lookup for 有人找你 (mentions/mention-reply.ts), which replies only for this installation's
  * account; it goes once that flow passes its own identity (B10).
  */
-export function targetChat(app: App, label: string, to: RuleForwardTarget, person?: { id: string; name: string }) {
-  const { userId } = hostAccount(app);
+export async function targetChat(app: App, label: string, to: RuleForwardTarget, person?: { id: string; name: string }) {
+  const { userId } = await hostAccount(app);
   return forwardTarget(app, { userId, loginUserId: userId, decisionUserId: userId }, label, to, person);
 }
 
@@ -43,7 +43,7 @@ export function targetChat(app: App, label: string, to: RuleForwardTarget, perso
 export async function forwardAction(app: App, rule: Rule, a: ForwardAction, e: RuleEvent, got = "") {
   const text = () => forwardText(e, a.note) + (got ? `\n\n**前面的步骤拿到的**\n${got}` : "");
   if (!e.message) throw new HttpError(400, "这次触发没有消息可转发");
-  const identity = ruleIdentity(app, rule);
+  const identity = await ruleIdentity(app, rule);
   // The same message forwarded twice (a retry, a second capture) is posted once.
   const what = e.awaited?.id ?? e.message.id;
   const uuidFor = (chatId: string) => createHash("sha256").update(`${rule.id}:${what}:${chatId}`).digest("hex").slice(0, 32);

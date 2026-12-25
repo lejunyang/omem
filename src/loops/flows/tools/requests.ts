@@ -8,7 +8,7 @@ import { getRun } from "../../../kernel/agent/runs/read.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 
 /** 他这一轮说的最后一句：受理以后记在事项上，上线了回到它下面告诉他。 */
-const saidIn = (ctx: ToolContext) => { const id = ctx.runId && (getRun(ctx.app, ctx.runId).input.messageIds as string[] | undefined)?.at(-1); return id ? `msg:${id}` : null; };
+const saidIn = async (ctx: ToolContext) => { const id = ctx.runId && ((await getRun(ctx.app, ctx.runId)).input.messageIds as string[] | undefined)?.at(-1); return id ? `msg:${id}` : null; };
 
 export function registerProposeRequestTool() {
   moduleDef("flows")({
@@ -27,9 +27,9 @@ export function registerProposeRequestTool() {
     }),
     handler: async (ctx, { space, ...a }) => {
       if (!moduleEnabled("tracking")) throw new HttpError(409, "团队跟踪模块关着，不能受理需求；要记一件事用 upsert_item");
-      if (!ctx.runId || !ownTurn(ctx)) throw new HttpError(403, "只受理正在和你说话的人这一轮亲口说的需求；群里没有 @ 你的话、规则和巡检看到的都不受理");
-      const spaceId = writeSpace(ctx, space, "items.edit");
-      return (await import("../requests/accept.ts")).proposeRequest(ctx.app, { ...a, spaceId, userId: ctx.userId, ref: saidIn(ctx) });
+      if (!ctx.runId || !await ownTurn(ctx)) throw new HttpError(403, "只受理正在和你说话的人这一轮亲口说的需求；群里没有 @ 你的话、规则和巡检看到的都不受理");
+      const spaceId = await writeSpace(ctx, space, "items.edit");
+      return (await import("../requests/accept.ts")).proposeRequest(ctx.app, { ...a, spaceId, userId: ctx.userId, ref: await saidIn(ctx) });
     },
   });
 }

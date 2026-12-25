@@ -18,13 +18,13 @@ export type OnItem = {
 export type Linked = { id: string; kind: string; key: string; title: string; url: string; via: string };
 
 /** 一件事项上挂着的单子，先挂的在前。 */
-export const objectsOn = (app: App, itemId: string) => all<Omit<OnItem, "links"> & { facts: string }>(app.db,
-  "select o.id,o.kind,o.title,o.facts,m.via from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' order by m.id", itemId)
+export const objectsOn = async (app: App, itemId: string) => (await all<Omit<OnItem, "links"> & { facts: string }>(app.db,
+  "select o.id,o.kind,o.title,o.facts,m.via from item_materials m join flow_objects o on o.id=m.ref where m.item_id=? and m.kind='object' order by m.id", itemId))
   .map(({ facts, ...o }): OnItem => ({ ...o, links: json<PluginObjectFacts>(facts, {}).links ?? [] }));
 
 /** 该跟着挂上的全部，近的在前；还没读过的那张，它下面的要等读到才知道。有人摘掉过的不算。 */
-export function linkedTo(app: App, itemId: string, on: OnItem[]): Linked[] {
-  const skipped = new Set(all<{ object_id: string }>(app.db, "select object_id from item_object_skips where item_id=?", itemId).map(r => r.object_id));
+export async function linkedTo(app: App, itemId: string, on: OnItem[]): Promise<Linked[]> {
+  const skipped = new Set((await all<{ object_id: string }>(app.db, "select object_id from item_object_skips where item_id=?", itemId)).map(r => r.object_id));
   const there = new Map(on.map(o => [o.id, o])), found = new Map<string, Linked>();
   let level = on.filter(o => !o.via).map(o => ({ o, path: [o.kind] }));
   for (let n = 0; n < LINK_LEVELS; n++) {
@@ -44,9 +44,9 @@ export function linkedTo(app: App, itemId: string, on: OnItem[]): Linked[] {
 }
 
 /** 到了上限还没跟的，算在它是跟着的那张单子上：编号 → 几张。 */
-export function leftOut(app: App, itemId: string, on: OnItem[]): Map<string, number> {
+export async function leftOut(app: App, itemId: string, on: OnItem[]): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   if (on.filter(o => o.via).length < MAX_LINKED) return out;
-  for (const l of linkedTo(app, itemId, on)) if (!on.some(o => o.id === l.id)) out.set(l.via, (out.get(l.via) ?? 0) + 1);
+  for (const l of await linkedTo(app, itemId, on)) if (!on.some(o => o.id === l.id)) out.set(l.via, (out.get(l.via) ?? 0) + 1);
   return out;
 }

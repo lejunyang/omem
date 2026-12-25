@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, tx } from "../../../core/db.ts";
@@ -65,22 +66,22 @@ const toVersion = (r: VersionRow): ReqVersion => ({
   tests: json(r.tests, []), parentId: r.parent_id, reason: r.reason, sourceRefs: json(r.source_refs, []), by: r.by, runId: r.run_id, at: r.at,
 });
 
-export function findReq(app: App, id: string): ReqNode | null {
-  const r = one<NodeRow>(app.db, "select * from req_nodes where id = ?", id.replace(/^req:/, ""));
+export async function findReq(app: App, id: string): Promise<ReqNode | null> {
+  const r = await one<NodeRow>(app.db, "select * from req_nodes where id = ?", id.replace(/^req:/, ""));
   return r ? toNode(r) : null;
 }
-export function getReq(app: App, id: string): ReqNode {
-  const n = findReq(app, id);
+export async function getReq(app: App, id: string): Promise<ReqNode> {
+  const n = await findReq(app, id);
   if (!n) throw new HttpError(404, `需求点不存在：${id}`);
   return n;
 }
 
 /** The node's ancestors from the root, then the node. */
-export function reqPath(app: App, node: ReqNode): ReqNode[] {
+export async function reqPath(app: App, node: ReqNode): Promise<ReqNode[]> {
   const path = [node];
   let at = node.parentId;
   for (let i = 0; at && i < 20; i++) {
-    const p = findReq(app, at);
+    const p = await findReq(app, at);
     if (!p) break;
     path.unshift(p);
     at = p.parentId;
@@ -90,8 +91,8 @@ export function reqPath(app: App, node: ReqNode): ReqNode[] {
 export const pathText = (path: ReqNode[]) => path.map((n) => n.title).join(" / ");
 
 /** A space's tree (or the part below `under`), in order, as a flat list with depth. */
-export function reqTree(app: App, spaceId: string, opts: { under?: string; depth?: number; tests?: boolean; removed?: boolean } = {}) {
-  const rows = all<NodeRow>(app.db, `select * from req_nodes where space_id = ? ${opts.removed ? "" : "and status = 'active'"} order by seq, created_at`, spaceId).map(toNode);
+export async function reqTree(app: App, spaceId: string, opts: { under?: string; depth?: number; tests?: boolean; removed?: boolean } = {}) {
+  const rows = (await all<NodeRow>(app.db, `select * from req_nodes where space_id = ? ${opts.removed ? "" : "and status = 'active'"} order by seq, created_at`, spaceId)).map(toNode);
   const children = new Map<string | null, ReqNode[]>();
   for (const n of rows) {
     if (n.kind === "test" && opts.tests === false) continue;
@@ -108,24 +109,24 @@ export function reqTree(app: App, spaceId: string, opts: { under?: string; depth
     }
   };
   if (opts.under) {
-    const root = getReq(app, opts.under);
+    const root = await getReq(app, opts.under);
     out.push({ ...root, depth: 0 });
     walk(root.id, 1);
   } else walk(null, 0);
   return out;
 }
 
-export function reqVersions(app: App, id: string) {
-  return all<VersionRow>(app.db, "select * from req_versions where node_id = ? order by version, at", id).map(toVersion);
+export async function reqVersions(app: App, id: string) {
+  return (await all<VersionRow>(app.db, "select * from req_versions where node_id = ? order by version, at", id)).map(toVersion);
 }
-export function reqLinks(app: App, id: string) {
-  const rows = all<{ id: string; from_id: string; to_id: string; kind: string; note: string; created_at: string }>(app.db, "select * from req_links where from_id = ? or to_id = ? order by created_at", id, id);
+export async function reqLinks(app: App, id: string) {
+  const rows = await all<{ id: string; from_id: string; to_id: string; kind: string; note: string; created_at: string }>(app.db, "select * from req_links where from_id = ? or to_id = ? order by created_at", id, id);
   return rows.map((r) => ({ id: r.id, fromId: r.from_id, toId: r.to_id, kind: r.kind, note: r.note, createdAt: r.created_at }) as ReqLink);
 }
-export function reqStatuses(app: App, ids: string[]): Map<string, ReqStatus> {
+export async function reqStatuses(app: App, ids: string[]): Promise<Map<string, ReqStatus>> {
   const out = new Map<string, ReqStatus>();
   if (!ids.length) return out;
-  const rows = all<{ node_id: string; run_id: string; round: number; status: string; locations: string; note: string; at: string }>(
+  const rows = await all<{ node_id: string; run_id: string; round: number; status: string; locations: string; note: string; at: string }>(
     app.db, `select * from req_status where node_id in (${ids.map(() => "?").join(",")}) order by at`, ...ids,
   );
   for (const r of rows) out.set(r.node_id, { nodeId: r.node_id, runId: r.run_id, round: r.round, status: r.status, locations: json(r.locations, []), note: r.note, at: r.at });
@@ -133,26 +134,26 @@ export function reqStatuses(app: App, ids: string[]): Map<string, ReqStatus> {
 }
 
 /** Everything the node page shows: the path, children, history, links (with the other side), latest state. */
-export function reqDetail(app: App, id: string) {
-  const node = getReq(app, id);
-  const children = all<NodeRow>(app.db, "select * from req_nodes where parent_id = ? and status = 'active' order by seq, created_at", node.id).map(toNode);
-  const links = reqLinks(app, node.id).map((l) => {
-    const other = findReq(app, l.fromId === node.id ? l.toId : l.fromId);
-    return { ...l, direction: l.fromId === node.id ? "out" : "in", other: other ? { id: other.id, spaceId: other.spaceId, kind: other.kind, title: pathText(reqPath(app, other)), status: other.status } : null };
+export async function reqDetail(app: App, id: string) {
+  const node = await getReq(app, id);
+  const children = (await all<NodeRow>(app.db, "select * from req_nodes where parent_id = ? and status = 'active' order by seq, created_at", node.id)).map(toNode);
+  const links = await seqMap(await reqLinks(app, node.id), async (l) => {
+    const other = await findReq(app, l.fromId === node.id ? l.toId : l.fromId);
+    return { ...l, direction: l.fromId === node.id ? "out" : "in", other: other ? { id: other.id, spaceId: other.spaceId, kind: other.kind, title: pathText(await reqPath(app, other)), status: other.status } : null };
   });
-  return { node, path: reqPath(app, node).map((n) => ({ id: n.id, kind: n.kind, title: n.title })), children, versions: reqVersions(app, node.id), links, state: reqStatuses(app, [node.id]).get(node.id) ?? null };
+  return { node, path: (await reqPath(app, node)).map((n) => ({ id: n.id, kind: n.kind, title: n.title })), children, versions: await reqVersions(app, node.id), links, state: (await reqStatuses(app, [node.id])).get(node.id) ?? null };
 }
 
 // ---- search -------------------------------------------------------------------------------------
 
-function indexReq(app: App, node: ReqNode) {
-  if (node.status !== "active" || node.kind === "test") textIndex(app).remove("requirement", [node.id]);
-  else textIndex(app).put("requirement", [{ id: node.id, spaceId: node.spaceId, titleTerms: terms(pathText(reqPath(app, node))), bodyTerms: terms(`${node.body}\n${node.acceptance}`) }]);
+async function indexReq(app: App, node: ReqNode) {
+  if (node.status !== "active" || node.kind === "test") await (await textIndex(app)).remove("requirement", [node.id]);
+  else await (await textIndex(app)).put("requirement", [{ id: node.id, spaceId: node.spaceId, titleTerms: terms(pathText(await reqPath(app, node))), bodyTerms: terms(`${node.body}\n${node.acceptance}`) }]);
 }
 /** Rebuild one node's search row (after a pull, or when an ancestor was renamed). */
-export function reindexReq(app: App, id: string) {
-  const n = findReq(app, id);
-  if (n) indexReq(app, n);
+export async function reindexReq(app: App, id: string) {
+  const n = await findReq(app, id);
+  if (n) await indexReq(app, n);
 }
 
 // ---- writes -------------------------------------------------------------------------------------
@@ -200,14 +201,14 @@ function checkParent(kind: ReqKind, parent: ReqNode | null) {
   if (parent && parent.status !== "active") throw new HttpError(400, `上级「${parent.title}」已删除或移除`);
 }
 
-function snapshot(app: App, node: ReqNode, change: ReqChange, w: ReqWriter, extra: { reason?: string; sourceRefs?: string[] } = {}) {
-  run(app.db, `insert into req_versions(id, node_id, version, change, title, body, acceptance, refs, tests, parent_id, reason, source_refs, by, run_id, at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+async function snapshot(app: App, node: ReqNode, change: ReqChange, w: ReqWriter, extra: { reason?: string; sourceRefs?: string[] } = {}) {
+  await run(app.db, `insert into req_versions(id, node_id, version, change, title, body, acceptance, refs, tests, parent_id, reason, source_refs, by, run_id, at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     newId("qv"), node.id, node.version, change, node.title, node.body, node.acceptance, JSON.stringify(node.refs), JSON.stringify(node.tests), node.parentId,
     extra.reason?.trim() ?? "", JSON.stringify(extra.sourceRefs ?? []), w.label ?? w.by, w.runId ?? null, now());
 }
 
-function writeNode(app: App, n: ReqNode) {
-  run(app.db, `update req_nodes set parent_id=?, kind=?, seq=?, title=?, body=?, acceptance=?, refs=?, tests=?, confirmed=?, status=?, version=?, updated_at=? where id=?`,
+async function writeNode(app: App, n: ReqNode) {
+  await run(app.db, `update req_nodes set parent_id=?, kind=?, seq=?, title=?, body=?, acceptance=?, refs=?, tests=?, confirmed=?, status=?, version=?, updated_at=? where id=?`,
     n.parentId, n.kind, n.seq, n.title, n.body, n.acceptance, JSON.stringify(n.refs), JSON.stringify(n.tests), n.confirmed ? 1 : 0, n.status, n.version, n.updatedAt, n.id);
 }
 
@@ -215,11 +216,11 @@ const clean = (s: string | undefined, max: number) => (s ?? "").replace(/\r\n?/g
 const cleanRefs = (refs: string[] | undefined) => [...new Set((refs ?? []).map((r) => r.trim()).filter(Boolean))].slice(0, 30);
 const cleanTests = (tests: ReqTest[] | undefined) => (tests ?? []).map((t) => ({ ...(t.file?.trim() ? { file: t.file.trim().slice(0, 300) } : {}), ...(t.name?.trim() ? { name: t.name.trim().slice(0, 300) } : {}) })).filter((t) => t.file || t.name).slice(0, 20);
 
-function descendants(app: App, id: string): string[] {
+async function descendants(app: App, id: string): Promise<string[]> {
   const out: string[] = [];
   const queue = [id];
   while (queue.length) {
-    const kids = all<{ id: string }>(app.db, "select id from req_nodes where parent_id = ?", queue.shift()!).map((r) => r.id);
+    const kids = (await all<{ id: string }>(app.db, "select id from req_nodes where parent_id = ?", queue.shift()!)).map((r) => r.id);
     out.push(...kids);
     queue.push(...kids);
   }
@@ -231,7 +232,7 @@ function descendants(app: App, id: string): string[] {
  * use as `parent` / `id` (`$key`). `canWrite` / `canRead` are the caller's space checks (tools and the
  * HTTP API pass the user's). Returns the ids touched, in order, with what happened.
  */
-export function saveReqs(app: App, ops: ReqOp[], w: ReqWriter, check: { canWrite: (spaceId: string) => void; canRead: (spaceId: string) => void; defaultSpace: string }) {
+export async function saveReqs(app: App, ops: ReqOp[], w: ReqWriter, check: { canWrite: (spaceId: string) => unknown; canRead: (spaceId: string) => unknown; defaultSpace: string }) {
   if (!ops.length) throw new HttpError(400, "没有要做的修改");
   if (ops.length > 200) throw new HttpError(400, "一次最多 200 项修改");
   const keys = new Map<string, string>();
@@ -239,37 +240,37 @@ export function saveReqs(app: App, ops: ReqOp[], w: ReqWriter, check: { canWrite
   const done: { id: string; what: string }[] = [];
   const touched = new Set<string>();
   const confirmed = w.by === "user";
-  tx(app.db, () => {
+  await tx(app.db, async () => {
     for (const op of ops) {
       if (op.op === "add") {
-        const parent = op.parent ? getReq(app, ref(op.parent)) : null;
-        const spaceId = parent?.spaceId ?? getSpace(app, op.space ?? check.defaultSpace).id;
-        if (op.space && parent && getSpace(app, op.space).id !== parent.spaceId) throw new HttpError(400, `上级「${parent.title}」在空间 ${parent.spaceId}，不能在 ${op.space} 里建它的下级；跨业务的关系用 link`);
-        check.canWrite(spaceId);
+        const parent = op.parent ? await getReq(app, ref(op.parent)) : null;
+        const spaceId = parent?.spaceId ?? (await getSpace(app, op.space ?? check.defaultSpace)).id;
+        if (op.space && parent && (await getSpace(app, op.space)).id !== parent.spaceId) throw new HttpError(400, `上级「${parent.title}」在空间 ${parent.spaceId}，不能在 ${op.space} 里建它的下级；跨业务的关系用 link`);
+        await check.canWrite(spaceId);
         const kind = op.kind ?? (parent?.kind === "test" || parent?.kind === "feature" ? "test" : "feature");
         checkParent(kind, parent);
         const title = clean(op.title, 200);
         if (!title) throw new HttpError(400, "需求点要有标题");
-        const siblings = all<{ id: string; seq: number }>(app.db, `select id, seq from req_nodes where space_id = ? and parent_id ${parent ? "= ?" : "is null"} order by seq`, ...(parent ? [spaceId, parent.id] : [spaceId]));
+        const siblings = await all<{ id: string; seq: number }>(app.db, `select id, seq from req_nodes where space_id = ? and parent_id ${parent ? "= ?" : "is null"} order by seq`, ...(parent ? [spaceId, parent.id] : [spaceId]));
         let seq = (siblings.at(-1)?.seq ?? 0) + 10;
         if (op.after) {
           const at = siblings.findIndex((s) => s.id === ref(op.after!));
           if (at < 0) throw new HttpError(400, `${op.after} 不是同一层的需求点`);
           seq = siblings[at].seq + 1;
-          for (const s of siblings.slice(at + 1)) run(app.db, "update req_nodes set seq = seq + 10 where id = ?", s.id);
+          for (const s of siblings.slice(at + 1)) await run(app.db, "update req_nodes set seq = seq + 10 where id = ?", s.id);
         }
         const t = now();
         const node: ReqNode = { id: newId("q"), spaceId, parentId: parent?.id ?? null, kind, seq, title, body: clean(op.body, 8000), acceptance: clean(op.acceptance, 4000), refs: cleanRefs(op.refs), tests: kind === "test" ? cleanTests(op.tests) : [], confirmed, status: "active", version: 1, createdBy: w.label ?? w.by, createdAt: t, updatedAt: t };
-        run(app.db, `insert into req_nodes(id, space_id, parent_id, kind, seq, title, body, acceptance, refs, tests, confirmed, status, version, created_by, created_at, updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        await run(app.db, `insert into req_nodes(id, space_id, parent_id, kind, seq, title, body, acceptance, refs, tests, confirmed, status, version, created_by, created_at, updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           node.id, node.spaceId, node.parentId, node.kind, node.seq, node.title, node.body, node.acceptance, JSON.stringify(node.refs), JSON.stringify(node.tests), confirmed ? 1 : 0, "active", 1, node.createdBy, t, t);
-        snapshot(app, node, "create", w);
+        await snapshot(app, node, "create", w);
         if (op.key) keys.set(op.key, node.id);
         touched.add(node.id);
         done.push({ id: node.id, what: `新建${REQ_KIND_LABEL[kind]}「${title}」` });
         continue;
       }
-      const node = getReq(app, ref(op.id));
-      check.canWrite(node.spaceId);
+      const node = await getReq(app, ref(op.id));
+      await check.canWrite(node.spaceId);
       if (op.op === "edit") {
         if (op.change === "change" && !op.reason?.trim()) throw new HttpError(400, `「${node.title}」是业务变更：写清为什么变（reason），能找到依据就带上 source_refs`);
         if (node.status !== "active") throw new HttpError(400, `「${node.title}」已删除或移除，先 restore`);
@@ -281,82 +282,82 @@ export function saveReqs(app: App, ops: ReqOp[], w: ReqWriter, check: { canWrite
         if (op.tests !== undefined) next.tests = cleanTests(op.tests);
         if (op.kind !== undefined) next.kind = op.kind;
         if (op.parent !== undefined) {
-          const parent = op.parent ? getReq(app, ref(op.parent)) : null;
+          const parent = op.parent ? await getReq(app, ref(op.parent)) : null;
           if (parent && parent.spaceId !== node.spaceId) throw new HttpError(400, "不能挪到别的空间下面；跨业务的关系用 link");
-          if (parent && (parent.id === node.id || descendants(app, node.id).includes(parent.id))) throw new HttpError(400, "不能挪到自己下面");
+          if (parent && (parent.id === node.id || (await descendants(app, node.id)).includes(parent.id))) throw new HttpError(400, "不能挪到自己下面");
           next.parentId = parent?.id ?? null;
-          if (next.parentId !== node.parentId) next.seq = (one<{ m: number | null }>(app.db, `select max(seq) m from req_nodes where space_id = ? and parent_id ${parent ? "= ?" : "is null"}`, ...(parent ? [node.spaceId, parent.id] : [node.spaceId]))?.m ?? 0) + 10;
+          if (next.parentId !== node.parentId) next.seq = ((await one<{ m: number | null }>(app.db, `select max(seq) m from req_nodes where space_id = ? and parent_id ${parent ? "= ?" : "is null"}`, ...(parent ? [node.spaceId, parent.id] : [node.spaceId])))?.m ?? 0) + 10;
         }
-        checkParent(next.kind, next.parentId ? getReq(app, next.parentId) : null);
+        checkParent(next.kind, next.parentId ? await getReq(app, next.parentId) : null);
         if (next.kind !== "test") next.tests = [];
         next.version = node.version + 1;
         next.confirmed = confirmed;
         next.updatedAt = now();
-        writeNode(app, next);
-        snapshot(app, next, op.change, w, { reason: op.reason, sourceRefs: cleanRefs(op.source_refs) });
+        await writeNode(app, next);
+        await snapshot(app, next, op.change, w, { reason: op.reason, sourceRefs: cleanRefs(op.source_refs) });
         touched.add(next.id);
-        for (const d of descendants(app, next.id)) touched.add(d);
+        for (const d of await descendants(app, next.id)) touched.add(d);
         done.push({ id: next.id, what: `${REQ_CHANGE_LABEL[op.change]}「${next.title}」` });
       } else if (op.op === "delete") {
         if (op.change === "change" && !op.reason?.trim()) throw new HttpError(400, `移除「${node.title}」是业务变更：写清为什么不要了（reason）`);
         const status = op.change === "change" ? "removed" : "deleted";
-        for (const id of [node.id, ...descendants(app, node.id)]) {
-          const n = getReq(app, id);
+        for (const id of [node.id, ...await descendants(app, node.id)]) {
+          const n = await getReq(app, id);
           if (n.status !== "active") continue;
           const next = { ...n, status: status as ReqNode["status"], version: n.version + 1, updatedAt: now() } satisfies ReqNode;
-          writeNode(app, next);
-          snapshot(app, next, op.change === "change" ? "remove" : "delete", w, { reason: id === node.id ? op.reason : `随上级「${node.title}」一起`, sourceRefs: id === node.id ? cleanRefs(op.source_refs) : [] });
+          await writeNode(app, next);
+          await snapshot(app, next, op.change === "change" ? "remove" : "delete", w, { reason: id === node.id ? op.reason : `随上级「${node.title}」一起`, sourceRefs: id === node.id ? cleanRefs(op.source_refs) : [] });
           touched.add(id);
         }
         done.push({ id: node.id, what: `${op.change === "change" ? "移除" : "删除"}「${node.title}」及其下级` });
       } else if (op.op === "restore") {
         if (node.status === "active") continue;
-        const parent = node.parentId ? getReq(app, node.parentId) : null;
+        const parent = node.parentId ? await getReq(app, node.parentId) : null;
         if (parent && parent.status !== "active") throw new HttpError(400, `先恢复上级「${parent.title}」`);
         const next = { ...node, status: "active" as const, version: node.version + 1, confirmed, updatedAt: now() };
-        writeNode(app, next);
-        snapshot(app, next, "restore", w, { reason: op.reason });
+        await writeNode(app, next);
+        await snapshot(app, next, "restore", w, { reason: op.reason });
         touched.add(node.id);
         done.push({ id: node.id, what: `恢复「${node.title}」` });
       } else if (op.op === "confirm") {
         if (w.by !== "user") throw new HttpError(403, "需求点只能由本人确认");
-        for (const id of [node.id, ...descendants(app, node.id)]) {
-          const n = getReq(app, id);
+        for (const id of [node.id, ...await descendants(app, node.id)]) {
+          const n = await getReq(app, id);
           if (n.confirmed || n.status !== "active") continue;
-          writeNode(app, { ...n, confirmed: true, updatedAt: now() });
-          snapshot(app, { ...n, confirmed: true }, "confirm", w);
+          await writeNode(app, { ...n, confirmed: true, updatedAt: now() });
+          await snapshot(app, { ...n, confirmed: true }, "confirm", w);
         }
         done.push({ id: node.id, what: `确认「${node.title}」及其下级` });
       } else if (op.op === "link" || op.op === "unlink") {
-        const to = getReq(app, ref(op.to));
-        check.canRead(to.spaceId);
+        const to = await getReq(app, ref(op.to));
+        await check.canRead(to.spaceId);
         if (to.id === node.id) throw new HttpError(400, "不能关联自己");
         if (op.op === "link") {
-          run(app.db, "insert into req_links(id, from_id, to_id, kind, note, created_at) values(?,?,?,?,?,?) on conflict(from_id, to_id) do update set kind = excluded.kind, note = excluded.note",
+          await run(app.db, "insert into req_links(id, from_id, to_id, kind, note, created_at) values(?,?,?,?,?,?) on conflict(from_id, to_id) do update set kind = excluded.kind, note = excluded.note",
             newId("ql"), node.id, to.id, clean(op.kind, 20) || "relates", clean(op.note, 500), now());
           done.push({ id: node.id, what: `关联「${node.title}」→「${to.title}」${to.spaceId !== node.spaceId ? `（空间 ${to.spaceId}）` : ""}` });
         } else {
-          run(app.db, "delete from req_links where (from_id = ? and to_id = ?) or (from_id = ? and to_id = ?)", node.id, to.id, to.id, node.id);
+          await run(app.db, "delete from req_links where (from_id = ? and to_id = ?) or (from_id = ? and to_id = ?)", node.id, to.id, to.id, node.id);
           done.push({ id: node.id, what: `取消关联「${node.title}」和「${to.title}」` });
         }
       }
     }
-    for (const id of touched) reindexReq(app, id);
+    for (const id of touched) await reindexReq(app, id);
   });
   for (const id of new Set(done.map((d) => d.id))) {
-    const n = findReq(app, id);
-    if (n) app.emit({ type: "changed", entity: "requirement", id, spaceId: n.spaceId });
+    const n = await findReq(app, id);
+    if (n) await app.emit({ type: "changed", entity: "requirement", id, spaceId: n.spaceId });
   }
   return { done, keys: Object.fromEntries(keys) };
 }
 
 /** A round's change points mapped to nodes (`req`): each node's state for that round. */
-export function recordReqStatus(app: App, runId: string, round: number, points: { req?: string; status: string; locations?: { file: string; start?: number; end?: number }[]; implementation?: string }[]) {
+export async function recordReqStatus(app: App, runId: string, round: number, points: { req?: string; status: string; locations?: { file: string; start?: number; end?: number }[]; implementation?: string }[]) {
   for (const p of points) {
     if (!p.req) continue;
-    const node = findReq(app, p.req);
+    const node = await findReq(app, p.req);
     if (!node) continue;
-    run(app.db, `insert into req_status(id, node_id, run_id, round, status, locations, note, at) values(?,?,?,?,?,?,?,?)
+    await run(app.db, `insert into req_status(id, node_id, run_id, round, status, locations, note, at) values(?,?,?,?,?,?,?,?)
       on conflict(node_id, run_id, round) do update set status = excluded.status, locations = excluded.locations, note = excluded.note, at = excluded.at`,
       newId("qs"), node.id, runId, round, p.status, JSON.stringify(p.locations ?? []), truncate(p.implementation ?? "", 500), now());
   }
@@ -372,18 +373,18 @@ const STATUS_LABEL: Record<string, string> = { done: "已实现", partial: "部�
  * business changes since a time, and the other side of cross-business links.
  */
 const COMPACT_REQ_LINES = 60;
-export function reqBrief(app: App, ids: string[], opts: { since?: string; compact?: boolean } = {}) {
-  const roots = ids.map((id) => findReq(app, id)).filter((n): n is ReqNode => !!n && n.status === "active");
+export async function reqBrief(app: App, ids: string[], opts: { since?: string; compact?: boolean } = {}) {
+  const roots = (await seqMap(ids, (id) => findReq(app, id))).filter((n): n is ReqNode => !!n && n.status === "active");
   if (!roots.length) return "";
   const seen = new Set<string>();
   const lines: string[] = [];
   const changed: string[] = [];
   const crossLinks: string[] = [];
-  const states = reqStatuses(app, roots.flatMap((r) => [r.id, ...descendants(app, r.id)]));
+  const states = await reqStatuses(app, await seqFlatMap(roots, async (r) => [r.id, ...await descendants(app, r.id)]));
   for (const root of roots) {
-    const above = reqPath(app, root).slice(0, -1);
+    const above = (await reqPath(app, root)).slice(0, -1);
     if (above.length) lines.push(`${pathText(above)} /`);
-    for (const n of reqTree(app, root.spaceId, { under: root.id })) {
+    for (const n of await reqTree(app, root.spaceId, { under: root.id })) {
       if (seen.has(n.id)) continue;
       seen.add(n.id);
       const pad = "  ".repeat(n.depth);
@@ -396,12 +397,12 @@ export function reqBrief(app: App, ids: string[], opts: { since?: string; compac
       if (n.refs.length) lines.push(`${pad}  依据：${n.refs.join(" ")}`);
       if (n.tests.length) lines.push(`${pad}  对应测试：${n.tests.map((t) => [t.file, t.name].filter(Boolean).join(" › ")).join("；")}`);
       if (opts.since) {
-        const recent = all<VersionRow>(app.db, "select * from req_versions where node_id = ? and change in ('change','remove') and at > ? order by version", n.id, opts.since).map(toVersion);
+        const recent = (await all<VersionRow>(app.db, "select * from req_versions where node_id = ? and change in ('change','remove') and at > ? order by version", n.id, opts.since)).map(toVersion);
         for (const v of recent) changed.push(`- ${n.id}「${n.title}」${v.at.slice(0, 10)}：${v.reason}${v.sourceRefs.length ? `（${v.sourceRefs.join(" ")}）` : ""}`);
       }
-      for (const l of reqLinks(app, n.id)) {
-        const other = findReq(app, l.fromId === n.id ? l.toId : l.fromId);
-        if (other && other.spaceId !== n.spaceId && other.status === "active") crossLinks.push(`- ${n.id}「${n.title}」${l.fromId === n.id ? "→" : "←"} 空间 ${other.spaceId} 的 ${other.id}「${pathText(reqPath(app, other))}」${l.note ? `：${l.note}` : ""}`);
+      for (const l of await reqLinks(app, n.id)) {
+        const other = await findReq(app, l.fromId === n.id ? l.toId : l.fromId);
+        if (other && other.spaceId !== n.spaceId && other.status === "active") crossLinks.push(`- ${n.id}「${n.title}」${l.fromId === n.id ? "→" : "←"} 空间 ${other.spaceId} 的 ${other.id}「${pathText(await reqPath(app, other))}」${l.note ? `：${l.note}` : ""}`);
       }
     }
   }
@@ -421,13 +422,13 @@ export function reqBrief(app: App, ids: string[], opts: { since?: string; compac
  * deleted) and how many were confirmed as written. The req-split task shows the latest ones in the
  * space, the coach's review of req-splitter those on a run's nodes (profile-jobs.ts).
  */
-export function ownerCorrections(app: App, opts: { runId?: string; spaceId?: string; limit?: number }) {
+export async function ownerCorrections(app: App, opts: { runId?: string; spaceId?: string; limit?: number }) {
   const where = opts.runId
     ? "q.id in (select node_id from req_versions where run_id = ? and change = 'create')"
     : "q.space_id = ? and q.created_by != '本人'";
   // Fixes by someone other than the writer: the owner, or an Agent the owner told to fix it (the
   // assistant, the owner's Agent on another device). Business changes are not mistakes and stay out.
-  const raw = all<VersionRow & { space_id: string; kind: string; parent: string | null }>(
+  const raw = await all<VersionRow & { space_id: string; kind: string; parent: string | null }>(
     app.db,
     `select v.*, q.space_id, q.kind, (select title from req_nodes p where p.id = q.parent_id) parent from req_versions v join req_nodes q on q.id = v.node_id
      where ${where} and ((v.by != q.created_by and v.change in ('correct','delete')) or (v.by = '本人' and v.change = 'confirm')) order by v.at desc limit ?`,
@@ -438,11 +439,11 @@ export function ownerCorrections(app: App, opts: { runId?: string; spaceId?: str
   const confirmed = rows.filter((v) => v.change === "confirm").length;
   const lines: string[] = [];
   for (const v of rows.filter((x) => x.change !== "confirm").slice(0, opts.limit ?? 20)) {
-    const before = one<VersionRow>(app.db, "select * from req_versions where node_id = ? and version < ? and change != 'confirm' order by version desc, at desc limit 1", v.nodeId, v.version);
+    const before = await one<VersionRow>(app.db, "select * from req_versions where node_id = ? and version < ? and change != 'confirm' order by version desc, at desc limit 1", v.nodeId, v.version);
     const was = before ? toVersion(before) : null;
     const diff: string[] = [];
     if (was && was.title !== v.title) diff.push(`标题「${was.title}」→「${v.title}」`);
-    if (was && was.parentId !== v.parentId) diff.push(`移到「${v.parentId ? (findReq(app, v.parentId)?.title ?? v.parentId) : "最上层"}」下`);
+    if (was && was.parentId !== v.parentId) diff.push(`移到「${v.parentId ? ((await findReq(app, v.parentId))?.title ?? v.parentId) : "最上层"}」下`);
     if (was && was.body !== v.body) diff.push(`需求改为：${truncate(v.body.replace(/\s+/g, " "), 160)}`);
     if (was && was.acceptance !== v.acceptance) diff.push(`验收改为：${truncate(v.acceptance.replace(/\s+/g, " "), 120)}`);
     const row = raw.find((r) => r.id === v.id)!;

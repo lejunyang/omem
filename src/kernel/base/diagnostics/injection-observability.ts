@@ -4,9 +4,9 @@ import { zonedParts } from "../../../core/util.ts";
 import type { Slot } from "../../modules/context-types.ts";
 
 /** 每个非空块记一次。条数只加已知值，缺条数的块另计。 */
-export function observeInjectionRender(app: App, injection: string, slot: Slot, chars: number, items?: number) {
+export async function observeInjectionRender(app: App, injection: string, slot: Slot, chars: number, items?: number) {
   const day = zonedParts(Date.now(), app.config.timezone).date;
-  run(app.db, `insert into injection_renders(day, injection, slot, blocks, chars, items, blocks_without_items)
+  await run(app.db, `insert into injection_renders(day, injection, slot, blocks, chars, items, blocks_without_items)
     values(?, ?, ?, 1, ?, ?, ?)
     on conflict(day, injection, slot) do update set
       blocks = injection_renders.blocks + 1,
@@ -17,7 +17,7 @@ export function observeInjectionRender(app: App, injection: string, slot: Slot, 
 }
 
 /** 按实例日期取首尾两天在内的合计，同一注入的各槽合在一起。 */
-export function injectionObservability(app: App, from: string, to: string) {
+export async function injectionObservability(app: App, from: string, to: string) {
   return all<{ injection: string; blocks: number; chars: number; items: number; blocksWithoutItems: number }>(app.db,
     `select injection, sum(blocks) as blocks, sum(chars) as chars, sum(items) as items,
        sum(blocks_without_items) as "blocksWithoutItems"

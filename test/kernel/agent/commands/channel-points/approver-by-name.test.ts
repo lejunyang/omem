@@ -17,13 +17,13 @@ import { setLarkClient } from "../../../../../src/adapters/channels/lark/message
  * about (known by email alone) cannot be found while the bot is not connected (it is not started with the module off):
  * the rule then falls back to the owner, as it does with the module on when Feishu cannot find him.
  */
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 const sent: unknown[] = [];
 const batchGetId = vi.fn();
 const client = () => ({ im: { message: { create: async (a: unknown) => (sent.push(a), { code: 0, data: { message_id: "om_" + sent.length } }) } },
   contact: { user: { batchGetId } } });
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   testLarkConfig(app).enabled = true;
   testLarkConfig(app).ownerOpenId = "ou_owner";
   syncModules(app.config);
@@ -32,12 +32,12 @@ beforeEach(() => {
   batchGetId.mockResolvedValue({ code: 0, data: { user_list: [{ user_id: "u_zhou" }] } });
   setLarkClient(client() as never);
   const at = new Date().toISOString();
-  createUser(app, { id: "ann", name: "小安" });
-  run(app.db, "insert into lark_people (name, user_id, updated_at) values (?, ?, ?)", "小安", "u_ann", at);
-  linkIdentity(app, "ann", "lark", "u_ann", { kind: "alias" });
-  createUser(app, { id: "zhou", name: "小周" });
-  run(app.db, "insert into lark_people (name, email, updated_at) values (?, ?, ?)", "小周", "xiaozhou@example.com", at);
-  linkIdentity(app, "zhou", "lark", "u_zhou", { kind: "alias" });
+  await createUser(app, { id: "ann", name: "小安" });
+  await run(app.db, "insert into lark_people (name, user_id, updated_at) values (?, ?, ?)", "小安", "u_ann", at);
+  await linkIdentity(app, "ann", "lark", "u_ann", { kind: "alias" });
+  await createUser(app, { id: "zhou", name: "小周" });
+  await run(app.db, "insert into lark_people (name, email, updated_at) values (?, ?, ?)", "小周", "xiaozhou@example.com", at);
+  await linkIdentity(app, "zhou", "lark", "u_zhou", { kind: "alias" });
 });
 afterEach(() => { vi.restoreAllMocks(); setLarkClient(null); syncModules({}); app.db.close(); });
 
@@ -47,13 +47,13 @@ const off = () => syncModules({ modules: { disabled: ["lark"] } });
 async function approverOf(entry: string) {
   app.config.security.operationRules = [{ id: "deploy", revision: 1, enabled: true, title: "发布前要批准", action: "approve",
     match: { kind: "command", executable: "acmectl" }, approval: { approver: entry, waitSeconds: 1 } }];
-  const runId = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "示例任务", input: {} }).id;
-  run(app.db, "update runs set status='running' where id=?", runId);
+  const runId = (await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "示例任务", input: {} })).id;
+  await run(app.db, "update runs set status='running' where id=?", runId);
   const ctx = { app, runId, userId: "owner", commandHomeUser: "owner", actor: "agent" as const, commandTurn: "turn-1", spaces: [], tools: null, spaceId: "personal" };
   const first = await commandGate(app, ctx, { command: "acmectl", args: ["deploy", entry], cwd: "/srv/project-a" });
   expect(first).toMatchObject({ decision: "pending" });
-  const ask = getAsk(app, first.askId!);
-  const c = JSON.parse(one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)!.context);
+  const ask = await getAsk(app, first.askId!);
+  const c = JSON.parse((await one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id))!.context);
   return { userId: ask.userId, approverName: c.approverName, approverWhy: c.approverWhy, lark: c.lark, ownerChoices: c.ownerChoices };
 }
 

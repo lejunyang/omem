@@ -1,3 +1,4 @@
+import { seqEach, seqFilter, seqMap } from "../../../../core/seq.ts";
 import { ERASED, heldMessage } from "../../../../kernel/base/message-origins.ts";
 import { blockedRefs, materialBlock } from "../../../../kernel/identity/capture/blocks.ts";
 import { type Covered, coveredAs, coveredLines, lineIn, saidIn, saidInFull } from "./covered.ts";
@@ -6,7 +7,7 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 import { noteCapturedMessages } from "../../../../loops/situations/watch.ts";
 import { basename, extname, join } from "node:path";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, tx } from "../../../../core/db.ts";
+import { all, one, run, tx, dbTurn } from "../../../../core/db.ts";
 import { json } from "../../../../core/util.ts";
 import { hasStoredFile } from "../../../../kernel/db/stored-files.ts";
 import { existingChatSpace } from "../../../../kernel/identity/capture-space.ts";
@@ -178,16 +179,16 @@ export function withExtension(path: string) {
  */
 export async function keepResources(app: App, spaceId: string, chatId: string, messages: LarkMessage[], cwd: string, asSources: boolean, strict = false, archive = true) {
   const byMessage = new Map<string, Record<string, ResourceRef>>();
-  for (const m of currentLarkMaterials(app, chatId, messages)) {
+  for (const m of await currentLarkMaterials(app, chatId, messages)) {
     const keys = resourceKeys(messageText(m), m.raw_content, m.msg_type);
-    const saved = one<{ resources: string }>(app.db, "select resources from lark_messages where message_id=?", m.message_id);
+    const saved = await one<{ resources: string }>(app.db, "select resources from lark_messages where message_id=?", m.message_id);
     const refs = json<Record<string, ResourceRef>>(saved?.resources, {});
     byMessage.set(m.message_id, refs);
     for (const r of m.resources ?? []) {
-      if (larkMaterialRecalled(app, chatId, m.message_id)) break;
+      if (await larkMaterialRecalled(app, chatId, m.message_id)) break;
       const optional = keys.optional.has(r.key);
       if (optional) refs[r.key] = { ...refs[r.key], type: r.type ?? "image", optional: true };
-      if (r.error && refs[r.key]?.file && hasStoredFile(app, refs[r.key].file!)) continue;
+      if (r.error && refs[r.key]?.file && await hasStoredFile(app, refs[r.key].file!)) continue;
       if (optional && (r.error || !r.local_path)) continue;
       if (r.error || !r.local_path || !r.key) { if (strict) throw new Error(`附件下载未完成（${m.message_id}）`); continue; }
       const path = existsSync(r.local_path) ? r.local_path : join(cwd, r.local_path);
@@ -195,7 +196,7 @@ export async function keepResources(app: App, spaceId: string, chatId: string, m
       try {
         const file = withExtension(path);
         const name = new RegExp(`<(?:file|video|audio) key="${r.key.replace(/[^\w-]/g, "")}"[^>]*?name="([^"]*)"`).exec(messageText(m))?.[1];
-        const stored = keepOriginal(app, file);
+        const stored = await keepOriginal(app, file);
         const ref: ResourceRef = { ...(refs[r.key]?.file === stored ? refs[r.key] : {}), type: r.type ?? "file", name, file: stored, optional };
         refs[r.key] = ref;
         if (asSources && !optional && !ref.sourceId && needsDocumentConversion(file)) {
@@ -210,7 +211,7 @@ export async function keepResources(app: App, spaceId: string, chatId: string, m
         if (e instanceof LeftOut) {
           const file = refs[r.key]?.file;
           delete refs[r.key];
-          if (file) materialIntake().dropFile(app, file);
+          if (file) await materialIntake().dropFile(app, file);
           continue;
         }
         // A plugin has to look at it first and does not answer: read again later, as a file that takes converting is.
@@ -219,12 +220,12 @@ export async function keepResources(app: App, spaceId: string, chatId: string, m
         console.warn(`[omem] 保存飞书附件失败（${m.message_id}/${r.key}）：${(e as Error).message}`);
       }
     }
-    if (larkMaterialRecalled(app, chatId, m.message_id)) { byMessage.delete(m.message_id); continue; }
+    if (await larkMaterialRecalled(app, chatId, m.message_id)) { byMessage.delete(m.message_id); continue; }
     if (asSources) for (const [key, ref] of Object.entries(refs)) {
-      if (!ref.optional && !keys.optional.has(key) && ref.file && !ref.sourceId && needsDocumentConversion(ref.file) && hasStoredFile(app, ref.file))
+      if (!ref.optional && !keys.optional.has(key) && ref.file && !ref.sourceId && needsDocumentConversion(ref.file) && await hasStoredFile(app, ref.file))
         ref.parse ??= { status: "pending" };
     }
-    if (strict) for (const key of keys.required) if (!refs[key]?.file || !hasStoredFile(app, refs[key].file!))
+    if (strict) for (const key of keys.required) if (!refs[key]?.file || !await hasStoredFile(app, refs[key].file!))
       throw new Error(`附件下载未完成（${m.message_id}/${key}）`);
   }
   return byMessage;
@@ -237,11 +238,11 @@ export async function keepResources(app: App, spaceId: string, chatId: string, m
  * messages as they arrive and the owner's capture reads the same chat later, so each side skips what
  * the other wrote. Both write at the end, so only the tail is searched.
  */
-export function linesWritten(app: App, spaceId: string, uri: string, ids: string[]) {
+export async function linesWritten(app: App, spaceId: string, uri: string, ids: string[]) {
   const out = new Map<string, number>();
-  const src = ids.length ? findSourceByUri(app, spaceId, uri) : undefined;
+  const src = ids.length ? await findSourceByUri(app, spaceId, uri) : undefined;
   if (!src || src.deletedAt) return out;
-  const text = sourceText(app, src.id);
+  const text = await sourceText(app, src.id);
   const from = Math.max(0, text.length - 200_000);
   for (const id of ids) {
     const at = text.indexOf(`(${id})`, from);
@@ -269,18 +270,18 @@ type Row = {
   mentions: string;
 };
 
-export function storeMessages(
+export async function storeMessages(
   app: App,
   chatId: string,
   messages: LarkMessage[],
   opts: { owner?: string; sourceId?: string | null; firstLine?: number; lines?: Map<string, number>; archive?: string | null; resources?: Map<string, Record<string, ResourceRef>> },
 ) {
-  messages = currentLarkMaterials(app, chatId, messages);
+  messages = await currentLarkMaterials(app, chatId, messages);
   if (!messages.length) return;
-  tx(app.db, () => {
+  await tx(app.db, async () => {
     // The row is everyone's: it says what came as long as some copy still does.
-    const others = new Set(messages.filter((m) => m.covered && saidInFull(app, m.message_id, opts.sourceId)).map((m) => m.message_id));
-    messages.forEach((m, i) =>
+    const others = new Set((await seqFilter(messages, async (m) => m.covered && await saidInFull(app, m.message_id, opts.sourceId))).map((m) => m.message_id));
+    await seqEach(messages, (m, i) =>
       run(
         app.db,
         `insert into lark_messages(message_id,chat_id,thread_id,parent_id,sender_id,sender_name,sender_kind,msg_type,content,create_ms,source_id,line,archive,resources,reactions,mentions,raw_content,position)
@@ -312,20 +313,19 @@ export function storeMessages(
         m.raw_content ?? (typeof m.content === "object" ? JSON.stringify(m.content) : typeof m.content === "string" && /^\s*[{[]/.test(m.content) ? m.content : null),
         positionOf(m),
         Number(others.has(m.message_id)), Number(!!m.covered && !others.has(m.message_id)),
-      ),
-    );
+      ));
     // Which documents each message links (src/context/sources/links/doc-links.ts).
-    for (const m of messages) noteDocLinks(app, m.message_id, m.chat_id ?? chatId, messageText(m));
+    for (const m of messages) await noteDocLinks(app, m.message_id, m.chat_id ?? chatId, messageText(m));
     // Its line in this chat source; the same message can be a line of several (each person's copy of a shared chat).
     if (opts.sourceId)
-      messages.forEach((m, i) => {
+      await seqEach(messages, async (m, i) => {
         const line = opts.lines?.get(m.message_id) ?? (opts.firstLine !== undefined ? opts.firstLine + i : null);
-        if (line !== null) run(app.db, "insert into lark_message_lines(source_id,message_id,line,redactions) values(?,?,?,?) on conflict(source_id,message_id) do update set line = excluded.line, redactions = excluded.redactions",
-          opts.sourceId!, m.message_id, line, m.covered ? coveredAs(app, messageText(m)) : null);
+        if (line !== null) await run(app.db, "insert into lark_message_lines(source_id,message_id,line,redactions) values(?,?,?,?) on conflict(source_id,message_id) do update set line = excluded.line, redactions = excluded.redactions",
+          opts.sourceId!, m.message_id, line, m.covered ? await coveredAs(app, messageText(m)) : null);
       });
   });
   // A round of 持续跟进 watching a name these messages mention gets them (situations/watch.ts; nothing is read while none watches).
-  noteCapturedMessages(app, () => messages.map((m) => ({ id: m.message_id, text: messageText(m) })));
+  await noteCapturedMessages(app, () => messages.map((m) => ({ id: m.message_id, text: messageText(m) })));
 }
 
 /** The message's place in its chat, when lark-cli gave one. */
@@ -341,9 +341,9 @@ export async function learnPeople(app: App, messages: LarkMessage[]) {
 }
 
 /** Quoted (replied-to) messages: from what is stored, else fetched once and stored as context. */
-export async function quotedMessages(app: App, chatId: string, messages: LarkMessage[], owner?: string, keeps: (m: LarkMessage) => boolean = () => true, screen: (messages: LarkMessage[]) => Promise<LarkMessage[]> = async (m) => m): Promise<Map<string, Quoted>> {
+export async function quotedMessages(app: App, chatId: string, messages: LarkMessage[], owner?: string, keeps: (m: LarkMessage) => boolean | Promise<boolean> = () => true, screen: (messages: LarkMessage[]) => Promise<LarkMessage[]> = async (m) => m): Promise<Map<string, Quoted>> {
   const out = new Map<string, Quoted>();
-  const inBatch = new Map(currentLarkMaterials(app, chatId, messages).map((m) => [m.message_id, m]));
+  const inBatch = new Map((await currentLarkMaterials(app, chatId, messages)).map((m) => [m.message_id, m]));
   const missing: string[] = [];
   for (const m of messages) {
     const p = parentOf(m);
@@ -353,15 +353,15 @@ export async function quotedMessages(app: App, chatId: string, messages: LarkMes
       out.set(p, { sender: local.sender?.name ?? "?", text: messageText(local) });
       continue;
     }
-    const row = one<{ sender_name: string; content: string }>(app.db, "select sender_name, content from lark_messages where chat_id=? and message_id=?", chatId, p);
+    const row = await one<{ sender_name: string; content: string }>(app.db, "select sender_name, content from lark_messages where chat_id=? and message_id=?", chatId, p);
     if (row) out.set(p, { sender: row.sender_name || "?", text: row.content });
     else missing.push(p);
   }
   for (let i = 0; i < missing.length; i += 50) {
     try {
       const v = await larkCli(["im", "+messages-mget", "--message-ids", missing.slice(i, i + 50).join(","), "--no-reactions", "--as", "user", "--format", "json"]);
-      const got = await screen(currentLarkMaterials(app, chatId, flattenReplies((v.data?.messages ?? []) as LarkMessage[]).filter((m) => missing.includes(m.message_id) && keeps(m))));
-      storeMessages(app, chatId, got, { owner });
+      const got = await screen(await currentLarkMaterials(app, chatId, await seqFilter(flattenReplies((v.data?.messages ?? []) as LarkMessage[]), async (m) => missing.includes(m.message_id) && await keeps(m))));
+      await storeMessages(app, chatId, got, { owner });
       for (const m of got) out.set(m.message_id, { sender: m.sender?.name ?? "?", text: messageText(m) });
     } catch (e) {
       console.warn(`[omem] 读取被引用的飞书消息失败：${(e as Error).message}`);
@@ -396,13 +396,13 @@ export type ChatMessageView = {
 // diagnostics belong to the space that requested conversion.
 export function localResources(app: App, spaceId: string) {
   const visible = new Map<string, boolean>();
-  return (refs: Record<string, ResourceRef>) => {
+  return async (refs: Record<string, ResourceRef>) => {
     const result: Record<string, ResourceRef> = {};
     for (const [key, ref] of Object.entries(refs)) {
       const id = ref.sourceId ?? ref.parse?.runId;
       if (id && !visible.has(id)) visible.set(id, !!(ref.sourceId
-        ? one(app.db, "select 1 from sources where id=? and space_id=? and deleted_at is null", id, spaceId)
-        : one(app.db, "select 1 from runs where id=? and space_id=?", id, spaceId)));
+        ? await one(app.db, "select 1 from sources where id=? and space_id=? and deleted_at is null", id, spaceId)
+        : await one(app.db, "select 1 from runs where id=? and space_id=?", id, spaceId)));
       if (id && !visible.get(id)) {
         const { sourceId, parse, ...original } = ref;
         result[key] = original;
@@ -412,7 +412,7 @@ export function localResources(app: App, spaceId: string) {
   };
 }
 
-const toView = (r: Row, local: ReturnType<typeof localResources>): ChatMessageView => ({
+const toView = async (r: Row, local: ReturnType<typeof localResources>): Promise<ChatMessageView> => ({
   id: r.message_id,
   line: r.line,
   time: new Date(r.create_ms).toISOString(),
@@ -422,20 +422,20 @@ const toView = (r: Row, local: ReturnType<typeof localResources>): ChatMessageVi
   senderKind: r.sender_kind,
   msgType: r.msg_type,
   content: r.content,
-  resources: Object.fromEntries(Object.entries(local(json(r.resources, {}))).map(([k, v]) => [k, { ...v, url: v.file ? `/api/files/${v.file}` : undefined }])),
+  resources: Object.fromEntries(Object.entries(await local(json(r.resources, {}))).map(([k, v]) => [k, { ...v, url: v.file ? `/api/files/${v.file}` : undefined }])),
   reactions: json(r.reactions, []),
   mentions: [],
 });
 
 /** Structured messages of a chat source (empty for sources captured before rows were kept) and the messages they quote. */
 /** The messages kept for a chat source; `from` / `to` limit them to the lines on screen. */
-export function sourceMessages(app: App, sourceId: string, from = 1, to = Number.MAX_SAFE_INTEGER) {
-  const source = one<{ space_id: string; deleted_at: string | null }>(app.db, "select space_id, deleted_at from sources where id=?", sourceId);
+export async function sourceMessages(app: App, sourceId: string, from = 1, to = Number.MAX_SAFE_INTEGER) {
+  const source = await one<{ space_id: string; deleted_at: string | null }>(app.db, "select space_id, deleted_at from sources where id=?", sourceId);
   // A removed chat keeps only its tombstone: the rows behind it are not read through it either.
   if (source?.deleted_at) return { messages: [], quoted: {} };
   const space = source?.space_id;
   const local = localResources(app, space ?? "");
-  const rows = all<Row>(
+  const rows = await all<Row>(
     app.db,
     `select m.*, coalesce(l.line, case when m.source_id = ? then m.line end) line from lark_messages m left join lark_message_lines l on l.message_id = m.message_id and l.source_id = ?
      where (l.source_id is not null or m.source_id = ?) and (coalesce(l.line, case when m.source_id = ? then m.line end) is null or coalesce(l.line, case when m.source_id = ? then m.line end) between ? and ?)
@@ -443,23 +443,23 @@ export function sourceMessages(app: App, sourceId: string, from = 1, to = Number
     sourceId, sourceId, sourceId, sourceId, sourceId, from, to,
   );
   // As this copy has them. One with something covered in it does not show what is quoted from outside it either.
-  const covered = coveredLines(app, sourceId), asHere = (r: Row, c: Covered | null | undefined) => (c ? { ...r, content: c.text ?? r.content, resources: "{}" } : r);
+  const covered = await coveredLines(app, sourceId), asHere = (r: Row, c: Covered | null | undefined) => (c ? { ...r, content: c.text ?? r.content, resources: "{}" } : r);
   if (covered.size) rows.forEach((r, i) => { rows[i] = asHere(r, covered.get(r.message_id)); });
   const parents = new Set(rows.map((r) => r.parent_id).filter((p): p is string => !!p));
   const have = new Set(rows.map((r) => r.message_id));
   const quoted: Record<string, ChatMessageView & { sourceId: string | null }> = {};
   // Deleted from this space on purpose: another person's copy may still have the row (identity/capture/blocks.ts).
-  const gone = blockedRefs(app, { spaceId: space ?? "" }, [...parents]);
+  const gone = await blockedRefs(app, { spaceId: space ?? "" }, [...parents]);
   for (const p of parents) {
     if (have.has(p)) continue;
-    const here = covered.size ? lineIn(app, space!, p) : null;
-    const r = gone.has(p) || here === undefined ? undefined : one<Row>(app.db, `select * from lark_messages where message_id = ? and ${heldMessage("lark_messages")}`, p);
-    if (r) quoted[p] = { ...toView(asHere(r, here), local), sourceId: r.source_id };
+    const here = covered.size ? await lineIn(app, space!, p) : null;
+    const r = gone.has(p) || here === undefined ? undefined : await one<Row>(app.db, `select * from lark_messages where message_id = ? and ${heldMessage("lark_messages")}`, p);
+    if (r) quoted[p] = { ...await toView(asHere(r, here), local), sourceId: r.source_id };
   }
-  const views = rows.map(r => toView(r, local));
+  const views = await seqMap(rows, r => toView(r, local));
   // Mentions: the stored list (text messages) and `@名字(ou_…)` inside cards, resolved to name + email.
   const idsOf = (r: Row) => cliIdsIn(r.content, json<{ id: string }[]>(r.mentions, []).map((x) => x.id));
-  const people = peopleByCliIds(app, [...new Set(rows.flatMap(idsOf))]);
+  const people = await peopleByCliIds(app, [...new Set(rows.flatMap(idsOf))]);
   rows.forEach((r, i) => {
     const seen = new Map<string, { name: string; email: string | null }>();
     // The name as written in the message, so the page can find it there.
@@ -483,15 +483,15 @@ export function sourceMessages(app: App, sourceId: string, from = 1, to = Number
 const pendingResources = new Map<string, Promise<string | null>>();
 /** Keys that could not be read recently: a broken image is not fetched again on every render. */
 const failedResources = new Map<string, number>();
-export function messageResourceFile(app: App, messageId: string, key: string): Promise<string | null> {
-  if (larkResourceRecalled(app, messageId)) return Promise.resolve(null);
+export async function messageResourceFile(app: App, messageId: string, key: string): Promise<string | null> {
+  if (await larkResourceRecalled(app, messageId)) return Promise.resolve(null);
   const cacheKey = `${app.home}:${larkActing()?.userId ?? "owner"}/${messageId}/${key}`;
-  const known = knownResourceFile(app, messageId, key);
+  const known = await knownResourceFile(app, messageId, key);
   if (known) return Promise.resolve(known);
   if ((failedResources.get(cacheKey) ?? 0) > Date.now() - 10 * 60_000) return Promise.resolve(null);
   let p = pendingResources.get(cacheKey);
   if (!p) {
-    p = downloadResource(app, messageId, key)
+    p = dbTurn(() => downloadResource(app, messageId, key))
       .then((f) => (f ? f : (failedResources.set(cacheKey, Date.now()), null)))
       .finally(() => pendingResources.delete(cacheKey));
     pendingResources.set(cacheKey, p);
@@ -499,12 +499,12 @@ export function messageResourceFile(app: App, messageId: string, key: string): P
   return p;
 }
 
-export function knownResourceFile(app: App, messageId: string, key: string): string | null {
-  const row = one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = ?", messageId);
+export async function knownResourceFile(app: App, messageId: string, key: string): Promise<string | null> {
+  const row = await one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = ?", messageId);
   const fromRow = row ? json<Record<string, ResourceRef>>(row.resources, {})[key]?.file : undefined;
-  if (fromRow && hasStoredFile(app, fromRow)) return fromRow;
-  const kv = one<{ value: string }>(app.db, "select value from kv where key = ?", `lark_res:${messageId}/${key}`)?.value;
-  return kv && hasStoredFile(app, kv) ? kv : null;
+  if (fromRow && await hasStoredFile(app, fromRow)) return fromRow;
+  const kv = (await one<{ value: string }>(app.db, "select value from kv where key = ?", `lark_res:${messageId}/${key}`))?.value;
+  return kv && await hasStoredFile(app, kv) ? kv : null;
 }
 
 async function downloadResource(app: App, messageId: string, key: string): Promise<string | null> {
@@ -518,12 +518,12 @@ async function downloadResource(app: App, messageId: string, key: string): Promi
       const res = ((v.data?.messages ?? v.data?.items ?? []) as LarkMessage[]).flatMap((m) => m.resources ?? []).find((r) => r.key === key && !r.error && r.local_path);
       if (res?.local_path) {
         const path = existsSync(res.local_path) ? res.local_path : join(dir, res.local_path);
-        if (existsSync(path)) file = keepOriginal(app, withExtension(path));
+        if (existsSync(path)) file = await keepOriginal(app, withExtension(path));
       }
     } catch (error) {
       if (larkActing()?.ruleId) throw error;
     }
-    if (larkResourceRecalled(app, messageId)) return null;
+    if (await larkResourceRecalled(app, messageId)) return null;
     if (!file && !larkActing()?.ruleId) {
       // The bot reads resources of messages in chats it is a member of.
       const { larkClient } = await import("./lark-send.ts");
@@ -531,20 +531,20 @@ async function downloadResource(app: App, messageId: string, key: string): Promi
         const res = await larkClient().im.messageResource.get({ path: { message_id: messageId, file_key: key }, params: { type: key.startsWith("img_") ? "image" : "file" } });
         const target = join(dir, key.replace(/[^\w-]/g, "_"));
         await res.writeFile(target);
-        file = keepOriginal(app, withExtension(target));
+        file = await keepOriginal(app, withExtension(target));
       } catch {}
     }
-    if (larkResourceRecalled(app, messageId)) return null;
+    if (await larkResourceRecalled(app, messageId)) return null;
     if (!file) {
       console.warn(`[omem] 读取飞书消息资源失败：${messageId}/${key}`);
       return null;
     }
-    const row = one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = ?", messageId);
+    const row = await one<{ resources: string }>(app.db, "select resources from lark_messages where message_id = ?", messageId);
     if (row) {
       const refs = json<Record<string, ResourceRef>>(row.resources, {});
       refs[key] = { ...(refs[key] ?? { type: key.startsWith("img_") ? "image" : "file" }), file };
-      run(app.db, "update lark_messages set resources = ? where message_id = ?", JSON.stringify(refs), messageId);
-    } else run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", `lark_res:${messageId}/${key}`, file);
+      await run(app.db, "update lark_messages set resources = ? where message_id = ?", JSON.stringify(refs), messageId);
+    } else await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", `lark_res:${messageId}/${key}`, file);
     return file;
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -558,7 +558,7 @@ async function downloadResource(app: App, messageId: string, key: string): Promi
  * nothing; left out: as it is), and which messages it does without, so that a quote does not bring one back.
  */
 type PersistInput = { chatId: string; spaceId: string; name: string; chat?: ChatForm; messages: LarkMessage[]; owner?: string; self?: string; resources?: Map<string, Record<string, ResourceRef>>; archive?: string; userId?: string; scope?: CaptureScope | null;
-  keeps?: (m: LarkMessage) => boolean;
+  keeps?: (m: LarkMessage) => boolean | Promise<boolean>;
   /** What a plugin came to on the way in (personal/screen.ts): labels, that `scope` is its word, and what quoted messages say. */
   labels?: string[]; scopeBy?: "plugin" | "unjudged"; quotes?: ReadonlyMap<string, string>;
   /** Messages deleted from this space on purpose, among the batch and what it replies to: not stored, nor quoted. */ gone?: ReadonlySet<string> };
@@ -566,7 +566,7 @@ type PersistInput = { chatId: string; spaceId: string; name: string; chat?: Chat
 export type ChatForm = { mode: string; kind: string };
 const recordedForm = (app: App, chatId: string) => one<ChatForm>(app.db, "select chat_mode mode, kind from lark_cursors where chat_id = ? and chat_mode != ''", chatId);
 /** A chat known to be a group by how it was reached (the bot's group events, the search of @s): a topic group where capture listed it as one. */
-export const groupForm = (app: App, chatId: string): ChatForm => recordedForm(app, chatId) ?? { mode: "group", kind: "group" };
+export const groupForm = async (app: App, chatId: string): Promise<ChatForm> => await recordedForm(app, chatId) ?? { mode: "group", kind: "group" };
 /** What is read of a chat source to place messages in it: never its text, which a busy chat has megabytes of. */
 type ChatSourceRow = { id: string; space_id: string; uri: string; title: string; meta: string };
 type PersistResult = { id: string | undefined; spaceId: string; status: UpsertResult["status"]; written: string[] };
@@ -599,23 +599,23 @@ function lineOfMessage(text: string, starts: number[], id: string, from = 0): nu
 
 /** Both identities use the same chat/message location. Replayed messages update that line. */
 /** `userId`: whose capture it is (the owner's by default). */
-export function persistChatMessages(app: App, input: PersistInput) {
-  const at = { spaceId: liveChatSource(app, input)?.space_id ?? input.spaceId, userId: input.userId }, uri = `lark:${input.chatId}`;
-  if (materialBlock(app, at, { uri })) return { id: undefined, spaceId: input.spaceId, status: "unchanged" as const, written: [] };
-  const gone = blockedRefs(app, at, input.messages.flatMap(m => [m.message_id, parentOf(m)].filter(Boolean)));
-  input = { ...input, gone, messages: currentLarkMaterials(app, input.chatId, input.messages).filter(m => !gone.has(m.message_id)) };
+export async function persistChatMessages(app: App, input: PersistInput) {
+  const at = { spaceId: (await liveChatSource(app, input))?.space_id ?? input.spaceId, userId: input.userId }, uri = `lark:${input.chatId}`;
+  if (await materialBlock(app, at, { uri })) return { id: undefined, spaceId: input.spaceId, status: "unchanged" as const, written: [] };
+  const gone = await blockedRefs(app, at, input.messages.flatMap(m => [m.message_id, parentOf(m)].filter(Boolean)));
+  input = { ...input, gone, messages: (await currentLarkMaterials(app, input.chatId, input.messages)).filter(m => !gone.has(m.message_id)) };
   const inBatch = new Map(input.messages.map(m => [m.message_id, m]));
   if (input.archive) return persistInto(app, input, inBatch);
   // A busy chat's live source is put aside when a new month starts (lark-chat-roll.ts): the messages
   // up to its month still go to it, the later ones to the new live source.
-  const live = liveChatSource(app, input);
-  const until = live ? rollDue(app, { id: live.id, uri: live.uri, meta: json(live.meta, {}) }, input.messages) : null;
+  const live = await liveChatSource(app, input);
+  const until = live ? await rollDue(app, { id: live.id, uri: live.uri, meta: json(live.meta, {}) }, input.messages) : null;
   if (!live || !until) return persistInto(app, input, inBatch);
   const before = input.messages.filter((m) => monthOfTime(m.create_time) <= until);
   const after = input.messages.filter((m) => monthOfTime(m.create_time) > until);
-  const first = before.length ? persistInto(app, { ...input, messages: before }, inBatch) : undefined;
-  rollChatSource(app, live.id);
-  const last = persistInto(app, { ...input, messages: after }, inBatch);
+  const first = before.length ? await persistInto(app, { ...input, messages: before }, inBatch) : undefined;
+  await rollChatSource(app, live.id);
+  const last = await persistInto(app, { ...input, messages: after }, inBatch);
   // `id` stays the chat's live source; `written` also has the one put aside when its last lines came in this batch (to be read by 整理).
   return { ...last, written: [...(first?.written ?? []), ...last.written],
     status: first?.status === "created" || last.status === "created" ? "created" as const : first?.status === "updated" || last.status === "updated" ? "updated" as const : "unchanged" as const };
@@ -623,20 +623,20 @@ export function persistChatMessages(app: App, input: PersistInput) {
 
 /** A member writes only in their selected space. The installation may follow a
  * previous move, but never use another account's personal copy as its own. */
-function liveChatSource(app: App, input: Pick<PersistInput, "chatId" | "spaceId" | "userId" | "scope">) {
+async function liveChatSource(app: App, input: Pick<PersistInput, "chatId" | "spaceId" | "userId" | "scope">) {
   const find = (space: string) => one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where uri=? and space_id=? and deleted_at is null order by captured_at limit 1", `lark:${input.chatId}`, space);
-  const local = find(input.spaceId);
+  const local = await find(input.spaceId);
   if (local || input.userId || input.scope === "mine" || input.scope === "private") return local;
-  const other = existingChatSpace(app, "lark", input.chatId, hostAccount(app).userId);
-  return other ? find(other) : undefined;
+  const other = await existingChatSpace(app, "lark", input.chatId, (await hostAccount(app)).userId);
+  return other ? await find(other) : undefined;
 }
 
 /** `onto`: the copy it turned out to be filed in, whose text was not the one the lines were put after. */
-function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMessage>, onto?: ChatSourceRow): PersistResult {
-  const existing = onto ?? liveChatSource(app, input);
+async function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMessage>, onto?: ChatSourceRow): Promise<PersistResult> {
+  const existing = onto ?? await liveChatSource(app, input);
   const spaceId = existing?.space_id ?? input.spaceId;
-  const form = input.chat ?? recordedForm(app, input.chatId);
-  const theirs = personalSpaceOwner(app, spaceId) === (input.userId ?? hostAccount(app).userId);
+  const form = input.chat ?? await recordedForm(app, input.chatId);
+  const theirs = await personalSpaceOwner(app, spaceId) === (input.userId ?? (await hostAccount(app)).userId);
   const local = localResources(app, spaceId);
   type Target = {
     source?: ChatSourceRow;
@@ -659,26 +659,26 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
   // Lines written as text only (before rows were kept) are of messages older than every row; a newer
   // message without a row is new, or its line was written just before a failed row write (the tail).
   let newestRow: number | null | undefined;
-  const mayBeLegacy = (m: LarkMessage) => {
-    if (newestRow === undefined) newestRow = one<{ ms: number | null }>(app.db, "select max(create_ms) ms from lark_messages where chat_id = ?", input.chatId)?.ms ?? null;
+  const mayBeLegacy = async (m: LarkMessage) => {
+    if (newestRow === undefined) newestRow = (await one<{ ms: number | null }>(app.db, "select max(create_ms) ms from lark_messages where chat_id = ?", input.chatId))?.ms ?? null;
     return newestRow === null || !(timeMs(m.create_time) > newestRow);
   };
   for (const m of input.messages) {
-    const row0 = one<{ source_id: string | null; line: number | null; resources: string }>(app.db, "select source_id,line,resources from lark_messages where chat_id=? and message_id=?", input.chatId, m.message_id);
+    const row0 = await one<{ source_id: string | null; line: number | null; resources: string }>(app.db, "select source_id,line,resources from lark_messages where chat_id=? and message_id=?", input.chatId, m.message_id);
     // Its line in a copy in this space, if any (the row's own columns may be another space's copy).
-    const here = row0 ? one<{ source_id: string; line: number }>(app.db, "select l.source_id, l.line from lark_message_lines l join sources s on s.id = l.source_id where l.message_id = ? and s.space_id = ? and s.deleted_at is null order by s.captured_at limit 1", m.message_id, spaceId) : undefined;
-    const sameSpace = (id: string | null) => !!id && one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", id)?.space_id === spaceId;
-    const row = row0 && { ...row0, source_id: here?.source_id ?? (sameSpace(row0.source_id) ? row0.source_id : null), line: here?.line ?? (sameSpace(row0.source_id) ? row0.line : null) };
+    const here = row0 ? await one<{ source_id: string; line: number }>(app.db, "select l.source_id, l.line from lark_message_lines l join sources s on s.id = l.source_id where l.message_id = ? and s.space_id = ? and s.deleted_at is null order by s.captured_at limit 1", m.message_id, spaceId) : undefined;
+    const sameSpace = async (id: string | null) => !!id && (await one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", id))?.space_id === spaceId;
+    const row = row0 && { ...row0, source_id: here?.source_id ?? (await sameSpace(row0.source_id) ? row0.source_id : null), line: here?.line ?? (await sameSpace(row0.source_id) ? row0.line : null) };
     const resources = { ...json<Record<string, ResourceRef>>(row?.resources, {}), ...input.resources?.get(m.message_id) };
-    if (row?.source_id && !validSources.has(row.source_id)) validSources.set(row.source_id, one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where id=? and deleted_at is null", row.source_id));
-    const legacy = !row?.source_id && mayBeLegacy(m) ? one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where deleted_at is null and space_id=? and (uri=? or uri glob ?) and instr(text,?)>0 limit 1", spaceId, `lark:${input.chatId}`, `lark:${input.chatId}@*`, `(${m.message_id})`) : undefined;
-    const archive = input.archive ? one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where deleted_at is null and space_id=? and uri=? limit 1", spaceId, `lark:${input.chatId}@${input.archive}`) : undefined;
+    if (row?.source_id && !validSources.has(row.source_id)) validSources.set(row.source_id, await one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where id=? and deleted_at is null", row.source_id));
+    const legacy = !row?.source_id && await mayBeLegacy(m) ? await one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where deleted_at is null and space_id=? and (uri=? or uri glob ?) and instr(text,?)>0 limit 1", spaceId, `lark:${input.chatId}`, `lark:${input.chatId}@*`, `(${m.message_id})`) : undefined;
+    const archive = input.archive ? await one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where deleted_at is null and space_id=? and uri=? limit 1", spaceId, `lark:${input.chatId}@${input.archive}`) : undefined;
     const known = row?.source_id ? validSources.get(row.source_id) : undefined;
     const source = known ?? legacy ?? (input.archive ? archive ?? onto : existing);
     const targetKey = source?.id ?? `new:${input.archive ?? "live"}`;
     let target = targets.get(targetKey);
     if (!target) {
-      const text = source ? sourceText(app, source.id) : "";
+      const text = source ? await sourceText(app, source.id) : "";
       const starts = lineStarts(text);
       target = { source, text, starts, had: starts.length, appended: [], changed: false, positions: new Map(), writes: [] };
       targets.set(targetKey, target);
@@ -692,13 +692,13 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     if (index === undefined) index = target.had + target.appended.length;
     const parent = parentOf(m);
     const batchParent = inBatch.get(parent);
-    const stored = !batchParent && parent ? one<{ sender_id: string | null; sender_name: string; content: string; create_ms: number }>(app.db, "select sender_id,sender_name,content,create_ms from lark_messages where message_id=? and chat_id=?", parent, input.chatId) : undefined;
+    const stored = !batchParent && parent ? await one<{ sender_id: string | null; sender_name: string; content: string; create_ms: number }>(app.db, "select sender_id,sender_name,content,create_ms from lark_messages where message_id=? and chat_id=?", parent, input.chatId) : undefined;
     // What this copy has in its place, or a plugin just made of it, goes before the row everyone shares.
-    const said = stored && (saidIn(app, spaceId, parent) ?? input.quotes?.get(parent));
+    const said = stored && (await saidIn(app, spaceId, parent) ?? input.quotes?.get(parent));
     if (stored && said !== undefined) stored.content = said!;
     const quote = input.gone?.has(parent) ? { sender_name: "", content: ERASED } : batchParent ? { sender_name: batchParent.sender?.name ?? "?", content: messageText(batchParent) }
-      : stored && input.keeps?.({ message_id: parent, msg_type: "text", content: stored.content, create_time: String(stored.create_ms), sender: { id: stored.sender_id ?? "", name: stored.sender_name } }) !== false ? stored : undefined;
-    const line = formatLine(m, { owner: theirs ? input.self ?? input.owner : input.owner, resources: local(resources), quoted: quote ? { sender: quote.sender_name, text: quote.content } : null });
+      : stored && await input.keeps?.({ message_id: parent, msg_type: "text", content: stored.content, create_time: String(stored.create_ms), sender: { id: stored.sender_id ?? "", name: stored.sender_name } }) !== false ? stored : undefined;
+    const line = formatLine(m, { owner: theirs ? input.self ?? input.owner : input.owner, resources: await local(resources), quoted: quote ? { sender: quote.sender_name, text: quote.content } : null });
     if (index >= target.had) target.appended[index - target.had] = line;
     else {
       target.lines ??= target.text.split("\n");
@@ -724,7 +724,7 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     // Where the lines no ingest run has read begin (agents/jobs.ts scheduleIngest): without it every
     // new message had the whole chat read again from its first line. A replayed message changes no count.
     const added = target.writes.filter(w => w.line > target.had).map(w => w.line);
-    if (added.length) Object.assign(meta, appendedRange(app, source ? { id: source.id, meta } : null, Math.min(...added)));
+    if (added.length) Object.assign(meta, await appendedRange(app, source ? { id: source.id, meta } : null, Math.min(...added)));
     const uri = source?.uri ?? `lark:${input.chatId}${input.archive ? `@${input.archive}` : ""}`;
     // The newest month of a live source, for putting it aside when the next one begins (lark-chat-roll.ts).
     if (!uri.includes("@") && added.length) {
@@ -736,11 +736,11 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     const text = !target.appended.length ? head : head ? `${head}\n${target.appended.join("\n")}` : target.appended.join("\n");
     let r: UpsertResult;
     try {
-      r = upsertSource(app, { archive: true, captureUserId: input.userId, spaceId: source?.space_id ?? spaceId, uri, title: source?.title ?? (input.archive ? `${input.name}（${input.archive} 历史）` : input.name), kind: "chat", text, previousText: source ? target.text : undefined, goesOn: source?.id ?? null, meta });
+      r = await upsertSource(app, { archive: true, captureUserId: input.userId, spaceId: source?.space_id ?? spaceId, uri, title: source?.title ?? (input.archive ? `${input.name}（${input.archive} 历史）` : input.name), kind: "chat", text, previousText: source ? target.text : undefined, goesOn: source?.id ?? null, meta });
     } catch (e) {
       // Filed where a copy is that was not looked in: after what that has, once. What this batch wrote already is found where it is.
       if (!(e instanceof WrittenElsewhere) || onto) throw e;
-      return persistInto(app, input, inBatch, one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where id = ?", e.id));
+      return persistInto(app, input, inBatch, await one<ChatSourceRow>(app.db, "select id, space_id, uri, title, meta from sources where id = ?", e.id));
     }
     sourceId = r.id;
     if (r.status !== "unchanged") status = status === "created" ? status : r.status;
@@ -748,9 +748,9 @@ function persistInto(app: App, input: PersistInput, inBatch: Map<string, LarkMes
     // The source is written first: on failure the next call recovers each message id from its text.
     for (const w of target.writes) {
       // `archive` marks what a history backfill fetched; a live source put aside (`meta.rolledAt`) was captured live.
-      storeMessages(app, input.chatId, [w.message], { owner: input.owner, sourceId, firstLine: w.line, archive: source?.uri.includes("@") ? (meta.rolledAt ? undefined : source.uri.split("@").pop()) : source ? undefined : input.archive, resources: new Map([[w.message.message_id, w.resources]]) });
+      await storeMessages(app, input.chatId, [w.message], { owner: input.owner, sourceId, firstLine: w.line, archive: source?.uri.includes("@") ? (meta.rolledAt ? undefined : source.uri.split("@").pop()) : source ? undefined : input.archive, resources: new Map([[w.message.message_id, w.resources]]) });
       if (Object.values(w.resources).some(r => r.file && r.parse?.status === "pending" && !r.parse.runId))
-        queueResourceParsing(app, sourceId, w.message.message_id, input.userId);
+        await queueResourceParsing(app, sourceId, w.message.message_id, input.userId);
     }
   }
   return { id: sourceId, spaceId, status, written };

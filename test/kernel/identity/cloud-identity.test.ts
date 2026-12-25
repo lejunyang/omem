@@ -20,8 +20,8 @@ it("validates the fictional plugin's cloud identity and command declarations", (
 });
 
 it("recognizes an existing person, reports expiry and consumes only this source's probe id", async () => {
-  const app = testApp();
-  updateUser(app, "owner", { email: "owner@example.com" });
+  const app = await testApp();
+  await updateUser(app, "owner", { email: "owner@example.com" });
   const expires = Date.now() + 60_000;
   const unregister = registerAuthenticator({ id: "sample-login", label: "示例身份", claims: t => t.startsWith("sample-"),
     verify: async t => t === "sample-valid" ? { externalId: "sample-person", name: "小王", email: "owner@example.com", emailVerified: true, expiresAt: expires } : null });

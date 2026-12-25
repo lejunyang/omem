@@ -11,8 +11,8 @@ import { moduleEnabled } from "../../kernel/modules/switch.ts";
 export function wikiCommands(program: Command, { open: openLibrary, runJob: runAnyJob }: CliRuntime) {
   // The wiki module's commands (src/context/wiki/module.ts): refused while it is off, as cli-main.ts does for a
   // module's own. asks-backfill writes the search's asks and stays available.
-  const open = () => {
-    const app = openLibrary();
+  const open = async () => {
+    const app = await openLibrary();
     if (!moduleEnabled("wiki")) {
       console.error("模块 wiki 已关闭");
       app.db.close();
@@ -20,8 +20,8 @@ export function wikiCommands(program: Command, { open: openLibrary, runJob: runA
     }
     return app;
   };
-  const runJob: CliRuntime["runJob"] = (make, opts) => {
-    open().db.close();
+  const runJob: CliRuntime["runJob"] = async (make, opts) => {
+    (await open()).db.close();
     return runAnyJob(make, opts);
   };
   const wiki = program.command("wiki").description("Wiki：规划、写作、检查");
@@ -60,7 +60,7 @@ export function wikiCommands(program: Command, { open: openLibrary, runJob: runA
     .description("移动或改名一页；整个目录写成 cases/ kb/cases/（旧路径的链接会自动指到新位置）")
     .action(async (sp, from, to) => {
       const { movePages } = await import("../../context/wiki/store.ts");
-      const r = movePages(open(), sp, [{ from, to }], { actor: "user" });
+      const r = await movePages(await open(), sp, [{ from, to }], { actor: "user" });
       console.log(`已移动 ${r.moved.length} 页，改了 ${r.linksFixed} 个页面里的链接。${r.sections.map((s) => `栏目「${s.name}」的目录跟着改成 ${s.to}/。`).join("")}`);
     });
   wiki
@@ -76,18 +76,18 @@ export function wikiCommands(program: Command, { open: openLibrary, runJob: runA
     .option("--repo-root <dir>", "引用材料所在的仓库根目录（默认是空间关联的目录）")
     .action(async (sp, dir, o) => {
       const { exportWiki } = await import("../../context/wiki/store.ts");
-      const r = exportWiki(open(), sp, dir, { repoRoot: o.repoRoot });
+      const r = await exportWiki(await open(), sp, dir, { repoRoot: o.repoRoot });
       console.log(`已导出 ${r.pages} 页到 ${r.outDir}，${r.links} 处材料引用改成了相对链接。`);
     });
   wiki
     .command("show <space> [slug]")
     .description("列出页面或打印一页")
-    .action((sp, slug) => {
-      const app = open();
-      syncWiki(app, sp);
-      if (!slug) for (const p of listPages(app, sp)) console.log(`${p.slug.padEnd(32)} ${p.title}${p.staleSources ? `  (${p.staleSources} 个引用材料已变化)` : ""}`);
+    .action(async (sp, slug) => {
+      const app = await open();
+      await syncWiki(app, sp);
+      if (!slug) for (const p of await listPages(app, sp)) console.log(`${p.slug.padEnd(32)} ${p.title}${p.staleSources ? `  (${p.staleSources} 个引用材料已变化)` : ""}`);
       else {
-        const p = readPage(app, sp, slug);
+        const p = await readPage(app, sp, slug);
         console.log(`# ${p.meta.title}\n\n${p.body}`);
       }
     });

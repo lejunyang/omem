@@ -16,24 +16,24 @@ import { agentRunError, type AgentEvent } from "../../../../src/kernel/agent/typ
 import { testApp } from "../../../helpers.ts";
 
 it.each(["model", "effort"] as const)("a role caller can require its selected %s at the backend request boundary", async key => {
-  const app = testApp(); app.baseUrl = "http://127.0.0.1:1";
+  const app = await testApp(); app.baseUrl = "http://127.0.0.1:1";
   app.config.agents.profiles = [{ id: "selected", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")],
     model: key === "model" ? "claude-opus" : "gpt-6.1-sol", ...(key === "effort" ? { effort: "high" } : {}),
     env: { FAKE_MODE: "echo", FAKE_REVIEW_MODELS: "gpt-6.1-sol" }, idleTimeoutMs: 20_000 }];
   app.config.agents.default = "selected";
-  const selected = app.config.agents.profiles[0], r = createRun(app, { userId: "owner", kind: "ask", title: "核对材料" });
+  const selected = app.config.agents.profiles[0], r = await createRun(app, { userId: "owner", kind: "ask", title: "核对材料" });
   const input = { role: "summarizer" as const, spaceId: "personal", runId: r.id, task: "核对项目 A", selectedProfile: selected, fixedAI: true, requiredTools: [] };
   try {
     await expect(runRole(app, { ...input, strictSelection: { model: true, effort: true } })).rejects.toThrow(key === "model" ? /claude-opus.*不可用/ : /无法使用指定值 high/);
     // Existing callers without the requirement still use the backend's defaults and record its actual model.
     const result = await runRole(app, input);
     expect(result.model).toBe("gpt-6.1-sol"); expect(result.ai.model).toBe("gpt-6.1-sol");
-    expect(getRun(app, r.id).ai).toMatchObject({ profile: "selected", model: "gpt-6.1-sol" });
+    expect((await getRun(app, r.id)).ai).toMatchObject({ profile: "selected", model: "gpt-6.1-sol" });
   } finally { app.db.close(); }
 });
 
 it("moves a role run to the next backend when the first fails before doing anything", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   // A backend that cannot get going: its process says why and exits, as a CLI whose local environment failed would.
   app.config.agents.profiles.push({ id: "broken", name: "broken", transport: "acp", command: process.execPath, args: ["-e", "console.error('Local execution environment preparation failed: ENVIRONMENT_ERROR.'); process.exit(1)"], env: {}, idleTimeoutMs: 20000 });
@@ -50,7 +50,7 @@ it("moves a role run to the next backend when the first fails before doing anyth
 }, 60_000);
 
 it("keeps a run marked fixedAI on its role's own AI: it fails instead of moving to a fallback", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   app.config.agents.profiles.push({ id: "broken", name: "broken", transport: "acp", command: process.execPath, args: ["-e", "console.error('Local execution environment preparation failed: ENVIRONMENT_ERROR.'); process.exit(1)"], env: {}, idleTimeoutMs: 20000 });
   app.config.agents.profiles.push({ id: "spare", name: "spare", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" }, idleTimeoutMs: 60000 });
@@ -63,7 +63,7 @@ it("keeps a run marked fixedAI on its role's own AI: it fails instead of moving 
 }, 60_000);
 
 it.each([true, false])("skips text-only profiles for item upkeep (cloud primary = %s)", async cloudFirst => {
-  const app = testApp();
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   const local = { id: "local", transport: "acp" as const, command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "echo" }, idleTimeoutMs: 20_000 };
   app.config.agents.profiles = [local, { ...local, id: "cloud", transport: "doubao" }];
@@ -76,8 +76,8 @@ it.each([true, false])("skips text-only profiles for item upkeep (cloud primary 
     const nonce = req.prompt.match(/challenge\/([\w-]+)/)![1];
     return { text: fakeCloudReceipt(app, nonce, "header"), agent: "test", stopReason: "end_turn" };
   }, "owner");
-  confirmProbe(app, "cloud", probe.id, "owner");
-  const runId = createRun(app, { userId: "owner", kind: "ask", title: "复核事项" }).id;
+  await confirmProbe(app, "cloud", probe.id, "owner");
+  const runId = (await createRun(app, { userId: "owner", kind: "ask", title: "复核事项" })).id;
   const events: AgentEvent[] = [];
   const r = await runRole(app, { role: "item-follow", spaceId: "personal", runId, task: "复核事项", onEvent: e => events.push(e) });
   expect(r.profileId).toBe("local");
@@ -86,24 +86,24 @@ it.each([true, false])("skips text-only profiles for item upkeep (cloud primary 
 });
 
 it("keeps the item cursor and memory verdict pending when no backend can deliver", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   app.config.agents.default = "doubao";
-  const item = upsertItem(app, undefined, { title: "确认项目 A 排期" });
-  const memory = remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 周五验收。", createdBy: "agent" });
+  const item = await upsertItem(app, undefined, { title: "确认项目 A 排期" });
+  const memory = await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 周五验收。", createdBy: "agent" });
   for (const kind of ["item-settle", "memory-review"] as const) {
-    const run = createRun(app, { userId: "owner", kind, spaceId: "personal", title: "复核", input: { task: "查看进展", checks: [{ id: item.id, latestMs: 42 }] } });
+    const run = await createRun(app, { userId: "owner", kind, spaceId: "personal", title: "复核", input: { task: "查看进展", checks: [{ id: item.id, latestMs: 42 }] } });
     const events: unknown[] = [];
     await expect(__testHandlers.get(kind)!({ app, run, signal: new AbortController().signal, event: (_, e) => events.push(e), output() {} })).rejects.toThrow(/需要 (settle_items|review_memories)/);
     expect(events).toContainEqual(expect.objectContaining({ text: expect.stringMatching(/跳过后端 doubao/) }));
   }
-  expect(one(app.db, "select * from item_checks where item_id = ?", item.id)).toBeUndefined();
-  expect(one(app.db, "select review_verdict, reviewed_at from memories where id = ?", memory.id)).toEqual({ review_verdict: null, reviewed_at: null });
+  expect(await one(app.db, "select * from item_checks where item_id = ?", item.id)).toBeUndefined();
+  expect(await one(app.db, "select review_verdict, reviewed_at from memories where id = ?", memory.id)).toEqual({ review_verdict: null, reviewed_at: null });
   app.db.close();
 });
 
 it("checks explicit hand-in tools against the final role permissions", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   app.config.agents.profiles = [{ id: "local", transport: "acp", command: process.execPath, args: [], env: {}, idleTimeoutMs: 1000 }];
   await expect(runRole(app, { role: "item-follow", profileId: "local", requiredTools: ["settle_items"], denyTools: ["settle_items"], runId: null, spaceId: "personal", task: "复核" })).rejects.toThrow("缺少必需工具：settle_items");
@@ -112,7 +112,7 @@ it("checks explicit hand-in tools against the final role permissions", async () 
 
 
 it("continues a cloud HTTP conversation on the configured fallback after a queue timeout", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   app.config.webUrl = "https://8.8.8.8";
   const cloud = { id: "cloud", transport: "doubao" as const, command: "unused", args: [], env: {}, idleTimeoutMs: 1000 };
@@ -127,7 +127,7 @@ it("continues a cloud HTTP conversation on the configured fallback after a queue
   const probe = await probeCloud(app, "cloud", async (_app, _profile, req) => ({
     text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], "header"), agent: "test", stopReason: "end_turn",
   }), "owner");
-  confirmProbe(app, "cloud", probe.id, "owner");
+  await confirmProbe(app, "cloud", probe.id, "owner");
   const calls: string[] = [];
   const fake = vi.spyOn(doubao, "runDoubao").mockImplementation(async (profile, req) => {
     calls.push(profile.id);
@@ -138,13 +138,13 @@ it("continues a cloud HTTP conversation on the configured fallback after a queue
     return { agent: profile.id, text: "已完成", stopReason: "end_turn" };
   });
   try {
-    const thread = createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: "cloud" } });
-    addMessage(app, thread.id, "user", "查看材料");
-    const r = createRun(app, { userId: "owner", kind: "ask", title: "查看材料", input: { conversationId: thread.id } });
-    run(app.db, "update runs set status='running' where id=?", r.id);
+    const thread = await createThread(app, { userId: "owner", channel: "web", spaceId: "personal", settings: { profile: "cloud" } });
+    await addMessage(app, thread.id, "user", "查看材料");
+    const r = await createRun(app, { userId: "owner", kind: "ask", title: "查看材料", input: { conversationId: thread.id } });
+    await run(app.db, "update runs set status='running' where id=?", r.id);
     const events: unknown[] = [];
     const result = await threadTurn({ app, run: r, signal: new AbortController().signal, event: (_, e) => events.push(e), output() {} },
-      thread.id, threadMessages(app, thread.id), "owner");
+      thread.id, await threadMessages(app, thread.id), "owner");
     expect(result).toMatchObject({ profileId: "spare", text: "已完成" });
     expect(calls).toEqual(["cloud", "spare"]);
     expect(JSON.stringify(events)).toContain("[云端凭据]");

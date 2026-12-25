@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
 import type { App } from "../../../src/core/app.ts";
@@ -22,7 +23,7 @@ const at = (hour: number, days: number) => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(clock(hour, days));
 };
-const open = () => { const app = testApp(); apps.push(app); app.config.timezone = NOON_ZONE; return app; };
+const open = async () => { const app = await testApp(); apps.push(app); app.config.timezone = NOON_ZONE; return app; };
 afterEach(async () => {
   for (const app of apps.splice(0)) { try { await goOn(app); app.db.close(); } catch {} }
   vi.useRealTimers();
@@ -31,198 +32,198 @@ afterEach(async () => {
 
 const LEAK = "小王下个月要调去别的城市，先别告诉大家";
 /** A chat with something private in it, a document, and a page resting on both. */
-function setup(app: App) {
-  const space = member(app, "mei", "小梅");
-  capture(app, "mei", "oc_wang", [message("oc_wang", "w1", LEAK, wang), message("oc_wang", "w2", "值班表改成两周一轮", wang)]);
-  const chat = one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_wang'")!.id;
-  const doc = upsertSource(app, { spaceId: space, kind: "doc", uri: "note/duty", title: "值班", text: "值班两周一轮\n交接在周一上午\n交接单放在共享目录" }).id;
-  writePage(app, space, "duty", { meta: { title: "值班", summary: "值班怎么排" }, body: [
+async function setup(app: App) {
+  const space = await member(app, "mei", "小梅");
+  await capture(app, "mei", "oc_wang", [message("oc_wang", "w1", LEAK, wang), message("oc_wang", "w2", "值班表改成两周一轮", wang)]);
+  const chat = (await one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_wang'"))!.id;
+  const doc = (await upsertSource(app, { spaceId: space, kind: "doc", uri: "note/duty", title: "值班", text: "值班两周一轮\n交接在周一上午\n交接单放在共享目录" })).id;
+  await writePage(app, space, "duty", { meta: { title: "值班", summary: "值班怎么排" }, body: [
     "# 值班", "", `两周一轮，小王调走以后由小林接。[聊天](src:${chat}#L1-L2) [值班](src:${doc}#L1)`, "", "接的人先看交接单。另外周一上午交接。[值班](src:" + doc + "#L2)", "", `小王要去别的城市。[聊天](src:${chat}#L1)`,
   ].join("\n") });
   return { space, chat, doc };
 }
-const runs = (app: App) => all<{ id: string; kind: string; input: string; title: string }>(app.db, "select id, kind, input, title from runs where kind in ('wiki-write', 'memory-review') order by created_at, id").map((r) => ({ ...r, input: JSON.parse(r.input) }));
+const runs = async (app: App) => (await all<{ id: string; kind: string; input: string; title: string }>(app.db, "select id, kind, input, title from runs where kind in ('wiki-write', 'memory-review') order by created_at, id")).map((r) => ({ ...r, input: JSON.parse(r.input) }));
 const tools = async (app: App, runId: string, role: string, tool: string, args: Record<string, unknown>) =>
-  (await callTool(toolContextForToken(app, issueToolToken({ userId: "mei", runId, spaceId: "personal-mei", spaces: null, tools: null, actor: "agent", role }))!, tool, args)).text;
+  (await callTool((await toolContextForToken(app, issueToolToken({ userId: "mei", runId, spaceId: "personal-mei", spaces: null, tools: null, actor: "agent", role })))!, tool, args)).text;
 
 describe("去掉依据后重写", () => {
   it("擦掉之前、反悔之后都不重写；擦掉以后夜里才排，白天不排", async () => {
-    const app = open(), { chat, space } = setup(app);
+    const app = await open(), { chat, space } = await setup(app);
     at(15, 1);
-    const e = confirm(app, "mei", { scope: { kind: "chat", source: chat } });
+    const e = await confirm(app, "mei", { scope: { kind: "chat", source: chat } });
     at(3, 2);
     await goOn(app);
-    expect(runs(app)).toEqual([]);
-    expect(() => rewriteNow(app, "mei", e.id)).toThrow(/还没擦掉/);
+    expect(await runs(app)).toEqual([]);
+    await expect(() => rewriteNow(app, "mei", e.id)).rejects.toThrow(/还没擦掉/);
     // Nothing else goes over the page meanwhile.
-    expect(pagesToCheck(app, space, Date.now() + 86400_000)).toEqual([]);
-    undo(app, "mei", e.id);
+    expect(await pagesToCheck(app, space, Date.now() + 86400_000)).toEqual([]);
+    await undo(app, "mei", e.id);
     at(3, 4);
     await goOn(app);
-    expect(runs(app)).toEqual([]);
-    expect(readPage(app, space, "duty").body).toContain("小王调走以后");
+    expect(await runs(app)).toEqual([]);
+    expect((await readPage(app, space, "duty")).body).toContain("小王调走以后");
 
     at(15, 5);
-    confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
+    await confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
     await goOn(app);
-    expect(runs(app)).toEqual([]);
+    expect(await runs(app)).toEqual([]);
     at(3, 6);
     await goOn(app);
-    expect(runs(app).map((r) => r.kind)).toEqual(["wiki-write"]);
+    expect((await runs(app)).map((r) => r.kind)).toEqual(["wiki-write"]);
     await goOn(app);
-    expect(runs(app)).toHaveLength(1);
+    expect(await runs(app)).toHaveLength(1);
   });
 
   it("一页上几次删除合成一次写；交办里只有剩下的依据，没有原文", async () => {
-    const app = open(), { chat, doc, space } = setup(app);
-    const more = upsertSource(app, { spaceId: space, kind: "doc", uri: "note/key", title: "钥匙", text: "机房的钥匙密码是四个八，不要外传" }).id;
-    const page = readPage(app, space, "duty");
-    writePage(app, space, "duty", { meta: page.meta, body: `${page.body}\n\n机房钥匙的密码四个八。[钥匙](src:${more}#L1)` });
-    const ids = [chat, more].map((id) => confirm(app, "mei", { scope: { kind: "sources", sources: [{ id }] }, now: true }).id);
+    const app = await open(), { chat, doc, space } = await setup(app);
+    const more = (await upsertSource(app, { spaceId: space, kind: "doc", uri: "note/key", title: "钥匙", text: "机房的钥匙密码是四个八，不要外传" })).id;
+    const page = await readPage(app, space, "duty");
+    await writePage(app, space, "duty", { meta: page.meta, body: `${page.body}\n\n机房钥匙的密码四个八。[钥匙](src:${more}#L1)` });
+    const ids = await seqMap([chat, more], async (id) => (await confirm(app, "mei", { scope: { kind: "sources", sources: [{ id }] }, now: true })).id);
     await goOn(app);
-    rewriteNow(app, "mei", ids[0]);
-    const [r, ...rest] = runs(app);
+    await rewriteNow(app, "mei", ids[0]);
+    const [r, ...rest] = await runs(app);
     expect(rest).toEqual([]);
     expect(r.input.erased).toHaveLength(3);
     expect(r.input.instructions).toContain(`剩下的依据是 src:${doc}#L1`);
     expect(r.input.instructions.match(/没有剩下的依据/g)).toHaveLength(2);
     expect(JSON.stringify(r)).not.toMatch(/调走|城市|四个八/);
-    expect(erasure(app, "mei", ids[1]).items.find((i) => i.kind === "page")).toMatchObject({ state: "rewriting", runId: r.id });
+    expect((await erasure(app, "mei", ids[1])).items.find((i) => i.kind === "page")).toMatchObject({ state: "rewriting", runId: r.id });
   });
 
   it("只收下遮住的几段；写回被删的话两次就停，写明是哪一段，再试一次从头算", async () => {
-    const app = open(), { chat, doc, space } = setup(app);
-    const e = confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
+    const app = await open(), { chat, doc, space } = await setup(app);
+    const e = await confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
     await goOn(app);
-    rewriteNow(app, "mei", e.id);
-    const [{ id }] = runs(app);
-    run(app.db, "update runs set status = 'running' where id = ?", id);
-    const was = readPage(app, space, "duty").body;
+    await rewriteNow(app, "mei", e.id);
+    const [{ id }] = await runs(app);
+    await run(app.db, "update runs set status = 'running' where id = ?", id);
+    const was = (await readPage(app, space, "duty")).body;
     const write = (body: string) => tools(app, id, "wiki-writer", "write_page", { space, page: "duty", title: "改了标题", summary: "改了摘要", body });
     expect(await write(was)).toMatch(/还有 2 段没有处理/);
     const bad = was.replace(/^这一段.*$/m, `${LEAK}。[值班](src:${doc}#L1)`).replace(/\n\n这一段.*$/m, "");
     expect(await write(bad)).toMatch(/第 2 段里有整段已经删掉的原文/);
     expect(await write(bad)).toMatch(/交给本人看/);
-    run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", now(), id);
-    (await import("../../../src/context/wiki/verify.ts")).settleWikiRun(app, (await import("../../../src/kernel/agent/run/runs.ts")).getRun(app, id));
+    await run(app.db, "update runs set status = 'done', finished_at = ? where id = ?", now(), id);
+    await (await import("../../../src/context/wiki/verify.ts")).settleWikiRun(app, await (await import("../../../src/kernel/agent/run/runs.ts")).getRun(app, id));
     await goOn(app);
-    expect(readPage(app, space, "duty").body).toBe(was);
-    const stuck = erasure(app, "mei", e.id);
+    expect((await readPage(app, space, "duty")).body).toBe(was);
+    const stuck = await erasure(app, "mei", e.id);
     expect(stuck).toMatchObject({ toRewrite: 0, stuck: 1 });
     expect(stuck.items.find((i) => i.kind === "page")).toMatchObject({ state: "stuck", paragraphs: [2] });
     expect(stuck.receipt.beyond.map((b) => b.what)).toContain("stuck");
     expect(JSON.stringify(stuck)).not.toContain("城市");
     // The person asks once more: this time only the covered paragraphs are taken from what comes back.
-    rewriteNow(app, "mei", e.id);
-    const again = runs(app).at(-1)!;
+    await rewriteNow(app, "mei", e.id);
+    const again = (await runs(app)).at(-1)!;
     expect(again.id).not.toBe(id);
-    run(app.db, "update runs set status = 'running' where id = ?", again.id);
+    await run(app.db, "update runs set status = 'running' where id = ?", again.id);
     expect(await tools(app, again.id, "wiki-writer", "write_page", { space, page: "duty", title: "改了标题", summary: "改了摘要", body: `# 值班\n\n两周轮一次。[值班](src:${doc}#L1)\n\n先看交接单。周一上午要交接。[值班](src:${doc}#L2)\n\n多写的一段。` })).toMatch(/已保存页面/);
-    const draft = JSON.parse(one<{ output: string }>(app.db, "select output from runs where id = ?", again.id)!.output);
+    const draft = JSON.parse((await one<{ output: string }>(app.db, "select output from runs where id = ?", again.id))!.output);
     expect(draft.draft).toMatchObject({ title: "值班", summary: "值班怎么排" });
     expect(draft.draft.body.trim()).toBe(`# 值班\n\n两周轮一次。[值班](src:${doc}#L1)\n\n接的人先看交接单。另外周一上午交接。[值班](src:${doc}#L2)\n\n多写的一段。`);
     expect(draft.checkOnly).toContain("两周轮一次");
   });
 
   it("写的时候同一页又有一次删除或反悔：这次写作作废，从那之后的样子重新写", async () => {
-    const app = open(), { chat, space } = setup(app);
-    const more = upsertSource(app, { spaceId: space, kind: "doc", uri: "note/key", title: "钥匙", text: "机房的钥匙密码是四个八，不要外传" }).id;
-    const page = readPage(app, space, "duty");
-    writePage(app, space, "duty", { meta: page.meta, body: `${page.body}\n\n机房钥匙的密码四个八。[钥匙](src:${more}#L1)` });
-    const first = confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
+    const app = await open(), { chat, space } = await setup(app);
+    const more = (await upsertSource(app, { spaceId: space, kind: "doc", uri: "note/key", title: "钥匙", text: "机房的钥匙密码是四个八，不要外传" })).id;
+    const page = await readPage(app, space, "duty");
+    await writePage(app, space, "duty", { meta: page.meta, body: `${page.body}\n\n机房钥匙的密码四个八。[钥匙](src:${more}#L1)` });
+    const first = await confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
     await goOn(app);
-    const latest = () => ({ ...one<{ status: string; id: string }>(app.db, "select id, status from runs where kind = 'wiki-write' order by created_at desc, id desc limit 1")!, n: runs(app).length });
-    rewriteNow(app, "mei", first.id);
-    const second = confirm(app, "mei", { scope: { kind: "sources", sources: [{ id: more }] } });
-    expect(latest()).toMatchObject({ status: "cancelled", n: 1 });
+    const latest = async () => ({ ...(await one<{ status: string; id: string }>(app.db, "select id, status from runs where kind = 'wiki-write' order by created_at desc, id desc limit 1"))!, n: (await runs(app)).length });
+    await rewriteNow(app, "mei", first.id);
+    const second = await confirm(app, "mei", { scope: { kind: "sources", sources: [{ id: more }] } });
+    expect(await latest()).toMatchObject({ status: "cancelled", n: 1 });
     await goOn(app);
-    rewriteNow(app, "mei", first.id);
-    expect(latest()).toMatchObject({ status: "queued", n: 2 });
-    undo(app, "mei", second.id);
-    expect(latest()).toMatchObject({ status: "cancelled", n: 2 });
-    expect(readPage(app, space, "duty").body).toContain("四个八");
+    await rewriteNow(app, "mei", first.id);
+    expect(await latest()).toMatchObject({ status: "queued", n: 2 });
+    await undo(app, "mei", second.id);
+    expect(await latest()).toMatchObject({ status: "cancelled", n: 2 });
+    expect((await readPage(app, space, "duty")).body).toContain("四个八");
     await goOn(app);
-    expect(erasure(app, "mei", first.id)).toMatchObject({ toRewrite: 1, stuck: 0 });
+    expect(await erasure(app, "mei", first.id)).toMatchObject({ toRewrite: 1, stuck: 0 });
   });
 
   it("隐藏以后，正在跑的运行又照着写了一条：擦掉之前再查一遍，一起删", async () => {
-    const app = open(), { chat, space } = setup(app);
+    const app = await open(), { chat, space } = await setup(app);
     at(15, 1);
-    const e = confirm(app, "mei", { scope: { kind: "chat", source: chat } });
+    const e = await confirm(app, "mei", { scope: { kind: "chat", source: chat } });
     await goOn(app);
-    const later = remember(app, { spaceId: space, kind: "fact", subject: "小王", content: LEAK, sourceRefs: [`src:${chat}#L1`], userId: "mei" });
+    const later = await remember(app, { spaceId: space, kind: "fact", subject: "小王", content: LEAK, sourceRefs: [`src:${chat}#L1`], userId: "mei" });
     at(15, 3);
     await goOn(app);
-    expect(erasure(app, "mei", e.id).status).toBe("erased");
-    expect(one(app.db, "select content, status from memories where id = ?", later.id)).toEqual({ content: "这条内容已删除", status: "retracted" });
-    expect(tablesWith(app, LEAK)).toEqual([]);
+    expect((await erasure(app, "mei", e.id)).status).toBe("erased");
+    expect(await one(app.db, "select content, status from memories where id = ?", later.id)).toEqual({ content: "这条内容已删除", status: "retracted" });
+    expect(await tablesWith(app, LEAK)).toEqual([]);
   });
 
   it("他自己改好的页面和记忆，算重写完，指纹跟着清掉", async () => {
-    const app = open(), { chat, doc, space } = setup(app);
-    const m = remember(app, { spaceId: space, kind: "fact", subject: "值班", content: "值班两周一轮，小王调走", sourceRefs: [`src:${chat}#L1`, `src:${doc}#L1`], userId: "mei" });
-    const e = confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
+    const app = await open(), { chat, doc, space } = await setup(app);
+    const m = await remember(app, { spaceId: space, kind: "fact", subject: "值班", content: "值班两周一轮，小王调走", sourceRefs: [`src:${chat}#L1`, `src:${doc}#L1`], userId: "mei" });
+    const e = await confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
     await goOn(app);
-    expect(unreviewedMemories(app, space)).toEqual([]);
-    expect(erasure(app, "mei", e.id).toRewrite).toBe(2);
-    expect(all(app.db, "select 1 from erasure_prints")).toHaveLength(1);
-    const page = readPage(app, space, "duty");
-    writePage(app, space, "duty", { meta: page.meta, body: `# 值班\n\n两周一轮。[值班](src:${doc}#L1)` }, { actor: "user" });
+    expect(await unreviewedMemories(app, space)).toEqual([]);
+    expect((await erasure(app, "mei", e.id)).toRewrite).toBe(2);
+    expect(await all(app.db, "select 1 from erasure_prints")).toHaveLength(1);
+    const page = await readPage(app, space, "duty");
+    await writePage(app, space, "duty", { meta: page.meta, body: `# 值班\n\n两周一轮。[值班](src:${doc}#L1)` }, { actor: "user" });
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 1000 });
-    updateMemoryText(app, m.id, { content: "值班两周一轮" });
+    await updateMemoryText(app, m.id, { content: "值班两周一轮" });
     await goOn(app);
-    expect(erasure(app, "mei", e.id)).toMatchObject({ toRewrite: 0, rewritten: 2 });
-    expect(erasure(app, "mei", e.id).receipt.beyond.map((b) => b.what)).not.toContain("rewrite");
-    expect(all(app.db, "select 1 from erasure_prints")).toEqual([]);
+    expect(await erasure(app, "mei", e.id)).toMatchObject({ toRewrite: 0, rewritten: 2 });
+    expect((await erasure(app, "mei", e.id)).receipt.beyond.map((b) => b.what)).not.toContain("rewrite");
+    expect(await all(app.db, "select 1 from erasure_prints")).toEqual([]);
   });
 
   it("记忆：剩下的依据没了就停用，旧说法不留；只剩别的依据的，任务里不给原来的说法", async () => {
-    const app = open(), { chat, doc, space } = setup(app);
+    const app = await open(), { chat, doc, space } = await setup(app);
     const fact = (content: string, refs: string[]) => remember(app, { spaceId: space, kind: "fact", subject: "值班", content, sourceRefs: refs, userId: "mei" });
-    const both = fact("值班两周一轮，小王要走了", [`src:${chat}#L1`, `src:${doc}#L1`]), other = upsertSource(app, { spaceId: space, kind: "doc", uri: "note/b", title: "另一篇", text: "另一篇说的也是值班" }).id;
-    const twice = fact("两份都这么说", [`src:${chat}#L1`, `src:${other}#L1`]);
-    confirm(app, "mei", { scope: { kind: "sources", sources: [{ id: other }] }, now: true });
+    const both = await fact("值班两周一轮，小王要走了", [`src:${chat}#L1`, `src:${doc}#L1`]), other = (await upsertSource(app, { spaceId: space, kind: "doc", uri: "note/b", title: "另一篇", text: "另一篇说的也是值班" })).id;
+    const twice = await fact("两份都这么说", [`src:${chat}#L1`, `src:${other}#L1`]);
+    await confirm(app, "mei", { scope: { kind: "sources", sources: [{ id: other }] }, now: true });
     await goOn(app);
-    const e = confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
+    const e = await confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
     await goOn(app);
     // Both of what it rested on are gone, one after the other.
-    expect(one(app.db, "select status, content from memories where id = ?", twice.id)).toEqual({ status: "retracted", content: "这条内容已删除" });
-    expect(one(app.db, "select status, source_refs from memories where id = ?", both.id)).toEqual({ status: "active", source_refs: JSON.stringify([`src:${doc}#L1`]) });
-    rewriteNow(app, "mei", e.id);
-    const review = runs(app).find((r) => r.kind === "memory-review")!;
+    expect(await one(app.db, "select status, content from memories where id = ?", twice.id)).toEqual({ status: "retracted", content: "这条内容已删除" });
+    expect(await one(app.db, "select status, source_refs from memories where id = ?", both.id)).toEqual({ status: "active", source_refs: JSON.stringify([`src:${doc}#L1`]) });
+    await rewriteNow(app, "mei", e.id);
+    const review = (await runs(app)).find((r) => r.kind === "memory-review")!;
     expect(review.input).toEqual({ erased: [both.id] });
     const { erasedTask } = await import("../../../src/context/erasure/memories.ts");
-    const task = erasedTask(app, space, [both.id])!;
+    const task = (await erasedTask(app, space, [both.id]))!;
     expect(task).toContain("值班两周一轮\n".trim());
     expect(task).not.toContain("小王要走了");
-    run(app.db, "update runs set status = 'running' where id = ?", review.id);
+    await run(app.db, "update runs set status = 'running' where id = ?", review.id);
     const verdict = (v: Record<string, unknown>) => tools(app, review.id, "memory-reviewer", "review_memories", { verdicts: [{ memory_id: both.id, reason: "剩下的依据不够", ...v }] });
     expect(await verdict({ verdict: "keep" })).toMatch(/只能 rewrite/);
     expect(await verdict({ verdict: "retract" })).toMatch(/已撤回/);
-    run(app.db, "update runs set status = 'done' where id = ?", review.id);
+    await run(app.db, "update runs set status = 'done' where id = ?", review.id);
     await goOn(app);
-    expect(one(app.db, "select status, content from memories where id = ?", both.id)).toEqual({ status: "retracted", content: "这条内容已删除" });
+    expect(await one(app.db, "select status, content from memories where id = ?", both.id)).toEqual({ status: "retracted", content: "这条内容已删除" });
   });
 
   it("事项的现状清空等下一次看，时间线写明依据已删；整理结果按剩下的重新整理", async () => {
-    const app = open(), { chat, doc, space } = setup(app);
-    const item = upsertItem(app, undefined, { title: "排值班", spaceId: space, sourceRefs: [`src:${doc}#L1`, `src:${chat}#L1`], userId: "mei" });
-    run(app.db, "update items set now = ? where id = ?", JSON.stringify({ text: "小王要走，等小林接", people: [], weeks: [], at: now() }), item.id);
-    run(app.db, "insert into item_events(item_id, at, kind, text, source_refs, actor) values(?,?,'note',?,?,'agent')", item.id, now(), "小王要走，值班两周一轮", JSON.stringify([`src:${chat}#L1`, `src:${doc}#L1`]));
-    run(app.db, "insert into item_changes(id, item_id, at, type, summary, refs, run_id, updated_at) values(?,?,?,'progress',?,?,'r0',?)", newId("ch"), item.id, now(), "小王要走", JSON.stringify([`src:${chat}#L1`, `src:${doc}#L1`]), now());
+    const app = await open(), { chat, doc, space } = await setup(app);
+    const item = await upsertItem(app, undefined, { title: "排值班", spaceId: space, sourceRefs: [`src:${doc}#L1`, `src:${chat}#L1`], userId: "mei" });
+    await run(app.db, "update items set now = ? where id = ?", JSON.stringify({ text: "小王要走，等小林接", people: [], weeks: [], at: now() }), item.id);
+    await run(app.db, "insert into item_events(item_id, at, kind, text, source_refs, actor) values(?,?,'note',?,?,'agent')", item.id, now(), "小王要走，值班两周一轮", JSON.stringify([`src:${chat}#L1`, `src:${doc}#L1`]));
+    await run(app.db, "insert into item_changes(id, item_id, at, type, summary, refs, run_id, updated_at) values(?,?,?,'progress',?,?,'r0',?)", newId("ch"), item.id, now(), "小王要走", JSON.stringify([`src:${chat}#L1`, `src:${doc}#L1`]), now());
     const finding = await recordFinding(app, { kind: "decision", summary: "两周一轮，小王要走", refs: [`src:${chat}#L1`, `src:${doc}#L1`] }, { userId: "mei", runId: null, by: "ingest" });
-    confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
+    await confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
     await goOn(app);
-    expect(one(app.db, "select title, status, now, source_refs from items where id = ?", item.id)).toEqual({ title: "排值班", status: "open", now: null, source_refs: JSON.stringify([`src:${doc}#L1`]) });
-    const events = all(app.db, "select text, source_refs from item_events where item_id = ? and source_refs <> '[]'", item.id);
+    expect(await one(app.db, "select title, status, now, source_refs from items where id = ?", item.id)).toEqual({ title: "排值班", status: "open", now: null, source_refs: JSON.stringify([`src:${doc}#L1`]) });
+    const events = await all(app.db, "select text, source_refs from item_events where item_id = ? and source_refs <> '[]'", item.id);
     expect(events.length).toBeGreaterThan(0);
     for (const e of events) expect(e).toEqual({ text: "这条依据已删除", source_refs: JSON.stringify([`src:${doc}#L1`]) });
-    expect(one(app.db, "select summary from item_changes where item_id = ?", item.id)).toEqual({ summary: "这条依据已删除" });
-    expect(one(app.db, "select summary, retracted from source_findings where id = ?", finding)).toEqual({ summary: "这条内容已删除", retracted: 1 });
-    const ingest = all<{ input: string }>(app.db, "select input from runs where kind = 'ingest' and status = 'queued'").map((r) => JSON.parse(r.input).sourceIds).flat();
+    expect(await one(app.db, "select summary from item_changes where item_id = ?", item.id)).toEqual({ summary: "这条依据已删除" });
+    expect(await one(app.db, "select summary, retracted from source_findings where id = ?", finding)).toEqual({ summary: "这条内容已删除", retracted: 1 });
+    const ingest = (await all<{ input: string }>(app.db, "select input from runs where kind = 'ingest' and status = 'queued'")).map((r) => JSON.parse(r.input).sourceIds).flat();
     expect(ingest).toContain(doc);
-    expect(tablesWith(app, "小王要走")).toEqual([]);
-    expect(textOf(app, chat)).toBe("");
+    expect(await tablesWith(app, "小王要走")).toEqual([]);
+    expect(await textOf(app, chat)).toBe("");
   });
 });
 

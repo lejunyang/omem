@@ -1,10 +1,11 @@
+import { seqEach, seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { requireCodeUser } from "../review-decisions.ts";
 import { repoLessonsForTask } from "../injection.ts";
 import type { App } from "../../../core/app.ts";
 import { citeFinding } from "../../../context/sources/links/cite-anchors.ts";
 import type { RoleName } from "../../../core/config.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
-import { one } from "../../../core/db.ts";
+import { one, dbTurn } from "../../../core/db.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { registerAskHandler, type Ask } from "../../../kernel/asks/asks.ts";
 import { queueNextCodeRound, maxCodeRounds, saveCodeChain, setChainAwaitingUser } from "../tasks/code-chain.ts";
@@ -46,11 +47,11 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
   const peer = input.peerReviewer;
   const reviewHeads = reviewHeadsOf(worktrees);
   const resume = sameReviewHeads(run.output.reviewHeads, reviewHeads);
-  setRunOutput(app, run.id, { reviewStage: "checks", reviewHeads });
-  if (!resume) setRunOutput(app, run.id, { reviewLeadDraft: null, reviewLead: null });
+  await setRunOutput(app, run.id, { reviewStage: "checks", reviewHeads });
+  if (!resume) await setRunOutput(app, run.id, { reviewLeadDraft: null, reviewLead: null });
   // A retry of some checks keeps what the others concluded this round (a check without a usable result runs anyway).
-  const kept = new Map(!peer && (resume || opts.only && !opts.task && !run.output.reviewHeads) ? plan.checks.flatMap((name) => {
-    const row = reviewFor(app, run.id, round, name);
+  const kept = new Map(!peer && (resume || opts.only && !opts.task && !run.output.reviewHeads) ? await seqFlatMap(plan.checks, async (name) => {
+    const row = await reviewFor(app, run.id, round, name);
     return !opts.only?.includes(name) && row && row.verdict !== "failed" ? [[name, row] as const] : [];
   }) : []);
   const toRun = plan.checks.filter((n) => !kept.has(n));
@@ -75,7 +76,7 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
   type Done = { name: string; text: string; ai: { profile?: string; model?: string; effort?: string }; profileId?: string };
   const outcomes = new Map<string, Done | Error>([...kept].map(([name, row]) => [name, { name, text: row.summary, profileId: row.profile_id ?? undefined,
     ai: { profile: row.profile_id ?? undefined, model: row.model ?? undefined, effort: row.effort ?? undefined } }]));
-  const submitted = (name: string) => reviewFor(app, run.id, round, name)?.id;
+  const submitted = async (name: string) => (await reviewFor(app, run.id, round, name))?.id;
   const runSession = async (session: ReviewSession, names: string[], again: boolean) => {
     const info = infos.get(names[0])!, tag = sessionName(names);
     rc.event("status", { phase: "reviewer", check: tag, text: `开始评审：${names.map(label).join("、")}` });
@@ -86,10 +87,10 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     // What the owner named for this check comes first; then the model this session takes beside the others or in
     // a later round (sessions.ts sessionExecution), not on the second try: that model may be another device's,
     // and the device off; the functional check's older single pick.
-    const execution = namedReviewAI(run.input as CodeInput, names[0]) ?? (again ? null : sessionExecution(app, session, plan, opts.task ? null : round, roundReview?.rotate !== false))
-      ?? (names[0] === "reviewer" ? input.reviewExecution : undefined) ?? crossFamilyExecution(app, run.id, actor);
-    const before = new Map(names.map((n) => [n, submitted(n)]));
-    const handedIn = (n: string) => submitted(n) !== before.get(n);
+    const execution = namedReviewAI(run.input as CodeInput, names[0]) ?? (again ? null : await sessionExecution(app, session, plan, opts.task ? null : round, roundReview?.rotate !== false))
+      ?? (names[0] === "reviewer" ? input.reviewExecution : undefined) ?? await crossFamilyExecution(app, run.id, actor);
+    const before = new Map(await seqMap(names, async (n) => [n, await submitted(n)]));
+    const handedIn = async (n: string) => await submitted(n) !== before.get(n);
     try {
       const res = await runRole(app, {
         role,
@@ -101,7 +102,7 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
         spaceId: run.spaceId!,
         spaces,
         alsoRead: indexed,
-        task: `${reviewTask}\n\n${sessionBrief(app, names, infos, plan)}${opts.task ? `\n\n${taskCheckBrief(opts.task.tasks())}` : ""}`,
+        task: `${reviewTask}\n\n${sessionBrief(app, names, infos, plan)}${opts.task ? `\n\n${taskCheckBrief(await opts.task.tasks())}` : ""}`,
         runId: rc.runId,
         ...workspace,
         signal: rc.signal,
@@ -110,33 +111,33 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
         onEvent: (e) => rc.event(e.type, { ...e, phase: "reviewer", check: tag }),
         profileId: info.builtin ? app.config.agents.roles[names[0]] : undefined,
         // A task-driven delegation keeps the session: it remembers what it raised and why.
-        ...(opts.task ? { resumeSessionId: opts.task.session(names), persistSession: true } : {}),
+        ...(opts.task ? { resumeSessionId: await opts.task.session(names), persistSession: true } : {}),
       });
-      opts.task?.onSession(names, res.sessionId, res.contextUsage?.used, res.ai);
+      await opts.task?.onSession(names, res.sessionId, res.contextUsage?.used, res.ai);
       const text = replyOf(res).trim();
       // A check that only wrote text (an older customized prompt) still counts, by its verdict line.
-      if (names.length === 1 && !handedIn(names[0])) {
+      if (names.length === 1 && !await handedIn(names[0])) {
         const ok = /结论[：:]\s*通过/.test(text) || (!/结论[：:]/.test(text) && /结论[：:]\s*通过/.test(res.text));
-        recordReview(app, { codeRunId: run.id, round, check: names[0], verdict: ok ? "approved" : "changes_requested", summary: truncate(text, 4000), findings: [], ai: res.ai });
+        await recordReview(app, { codeRunId: run.id, round, check: names[0], verdict: ok ? "approved" : "changes_requested", summary: truncate(text, 4000), findings: [], ai: res.ai });
       }
-      for (const name of names) outcomes.set(name, handedIn(name)
-        ? { name, text: names.length === 1 ? text : reviewFor(app, run.id, round, name)!.summary, ai: res.ai, profileId: res.profileId }
+      for (const name of names) outcomes.set(name, await handedIn(name)
+        ? { name, text: names.length === 1 ? text : (await reviewFor(app, run.id, round, name))!.summary, ai: res.ai, profileId: res.profileId }
         : new Error("评审会话结束了，这一项没有提交结论"));
     } catch (e) {
       // Of a session with several checks, what was handed in before it broke off stands.
       for (const name of names) {
-        const row = names.length > 1 && handedIn(name) ? reviewFor(app, run.id, round, name)! : null;
+        const row = names.length > 1 && await handedIn(name) ? (await reviewFor(app, run.id, round, name))! : null;
         outcomes.set(name, row ? { name, text: row.summary, profileId: row.profile_id ?? undefined, ai: { profile: row.profile_id ?? undefined, model: row.model ?? undefined, effort: row.effort ?? undefined } } : e as Error);
       }
     }
   };
-  const peerCheck = (name: string) => {
-    const row = reviewFor(app, run.id, round, name);
+  const peerCheck = async (name: string) => {
+    const row = await reviewFor(app, run.id, round, name);
     const profile = row?.profile_id ?? `peer:${peer!.caller}`;
     outcomes.set(name, row ? { name, text: row.summary, ai: { profile, model: row.model ?? undefined, effort: row.effort ?? undefined }, profileId: profile } : new Error(`设备 ${peer!.caller} 的外部 Agent 没有提交这一项`));
   };
-  const runChecks = (wanted: string[], again = false) => Promise.all(sessions.flatMap((s) => { const names = s.names.filter((n) => wanted.includes(n)); return names.length ? [runSession(s, names, again)] : []; }));
-  if (peer) toRun.forEach(peerCheck);
+  const runChecks = (wanted: string[], again = false) => Promise.all(sessions.flatMap((s) => { const names = s.names.filter((n) => wanted.includes(n)); return names.length ? [dbTurn(() => runSession(s, names, again))] : []; }));
+  if (peer) await seqEach(toRun, peerCheck);
   else await runChecks(toRun);
   const splitOk = await split;
   if (rc.signal.aborted) throw new Error("CANCELLED");
@@ -153,25 +154,25 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
   }
   const failed = unfinished();
   if (failed.length && !rc.signal.aborted && !peer) {
-    const ask = askRetry(app, run, chainOf(app, run), failed.map((f) => ({ name: f.name, check: label(f.name), error: f.error })), { all: failed.length === plan.checks.length, partial: !opts.task });
-    setRunOutput(app, run.id, { reviewAskId: ask.id });
+    const ask = await askRetry(app, run, await chainOf(app, run), failed.map((f) => ({ name: f.name, check: label(f.name), error: f.error })), { all: failed.length === plan.checks.length, partial: !opts.task });
+    await setRunOutput(app, run.id, { reviewAskId: ask.id });
   }
   if (failed.length === plan.checks.length) throw new Error(`评审没有完成（已自动重试一次，是否再试已发给本人）：${failed.map((f) => `${label(f.name)}：${f.error}`).join("；")}`);
-  for (const f of failed) recordReview(app, { codeRunId: run.id, round, check: f.name, verdict: "failed", summary: f.error, findings: [] });
+  for (const f of failed) await recordReview(app, { codeRunId: run.id, round, check: f.name, verdict: "failed", summary: f.error, findings: [] });
   const done = plan.checks.flatMap((name) => { const o = outcomes.get(name); return !o || o instanceof Error ? [] : [o]; });
   const single = plan.checks.length === 1 && done.length === 1;
   const reviewText = [single
     ? done[0].text
-    : [...done.map((d) => `### ${label(d.name)}（${reviewFor(app, run.id, round, d.name)?.verdict === "approved" ? "通过" : "需要修改"}）\n\n${d.text}`), ...failed.map((f) => `### ${label(f.name)}（没有完成）\n\n${f.error}`)].join("\n\n"), independenceWarnings(app, run.id, round)].filter(Boolean).join("\n\n");
-  setRunOutput(app, run.id, { review: reviewText, reviewAI: done[0]?.ai, reviewAgent: done[0]?.profileId });
+    : [...await seqMap(done, async (d) => `### ${label(d.name)}（${(await reviewFor(app, run.id, round, d.name))?.verdict === "approved" ? "通过" : "需要修改"}）\n\n${d.text}`), ...failed.map((f) => `### ${label(f.name)}（没有完成）\n\n${f.error}`)].join("\n\n"), await independenceWarnings(app, run.id, round)].filter(Boolean).join("\n\n");
+  await setRunOutput(app, run.id, { review: reviewText, reviewAI: done[0]?.ai, reviewAgent: done[0]?.profileId });
 
   // ---- ruling: review-lead, or the host's simple merge ----------------------------------------
   const priorLead = resume && !toRun.length && (run.output.reviewLead as LeadResult | undefined)?.round === round ? run.output.reviewLead as LeadResult : null;
-  let lead: LeadResult = priorLead ?? hostRuling(app, run.id, round, done.map((d) => ({ name: d.name, text: d.text })), single);
+  let lead: LeadResult = priorLead ?? await hostRuling(app, run.id, round, done.map((d) => ({ name: d.name, text: d.text })), single);
   if (priorLead) rc.event("status", { text: "沿用这一轮已完成的负责人汇总" });
   // An outside Agent's review is ruled by the host's merge: nobody here leads it.
   if (!peer && !priorLead) {
-    setRunOutput(app, run.id, { reviewStage: "lead", reviewLeadDraft: resume && !toRun.length ? run.output.reviewLeadDraft ?? null : null });
+    await setRunOutput(app, run.id, { reviewStage: "lead", reviewLeadDraft: resume && !toRun.length ? run.output.reviewLeadDraft ?? null : null });
     rc.event("status", { text: "评审负责人汇总各评审项的问题" });
     try {
       await runRole(app, {
@@ -182,7 +183,7 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
         spaceId: run.spaceId!,
         spaces,
         alsoRead: indexed,
-        task: leadTask(app, run, plan, reviewTask, failed.map((f) => f.name), opts.task?.tasks()),
+        task: await leadTask(app, run, plan, reviewTask, failed.map((f) => f.name), await opts.task?.tasks()),
         runId: rc.runId,
         ...workspace,
         signal: rc.signal,
@@ -190,7 +191,7 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
         profileId: app.config.agents.roles["review-lead"],
         execution: namedReviewAI(run.input as CodeInput, "review-lead"),
       });
-      const draft = (getRun(app, run.id).output as Out).reviewLeadDraft;
+      const draft = ((await getRun(app, run.id)).output as Out).reviewLeadDraft;
       if (draft && draft.round === round) lead = { ...draft, by: "lead" } as LeadResult;
       else rc.event("status", { text: "评审负责人没有提交裁决，按各评审项的结论合并" });
     } catch (e) {
@@ -199,68 +200,68 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     }
   }
 
-  const warnings = independenceWarnings(app, run.id, round);
+  const warnings = await independenceWarnings(app, run.id, round);
   if (warnings) lead = { ...lead, summary: `${lead.summary}\n${warnings}` };
 
   // A task-driven delegation decides what comes next from its task list (code-loop.ts).
   if (opts.task) {
     lead = { ...lead, round };
-    setRunOutput(app, run.id, { reviewLead: lead, reviewStage: "done" });
+    await setRunOutput(app, run.id, { reviewLead: lead, reviewStage: "done" });
     return { verdict: lead.verdict, lead };
   }
 
   // ---- what next ---------------------------------------------------------------------------
-  let chain = chainOf(app, run);
+  let chain = await chainOf(app, run);
   if (chain && chain.maxRounds !== plan.maxRounds) {
     chain = { ...chain, maxRounds: plan.maxRounds };
-    saveCodeChain(app, chain, chain.askRunId, ...chain.rounds);
+    await saveCodeChain(app, chain, chain.askRunId, ...chain.rounds);
   }
-  const rounds = (chain?.rounds ?? [run.id]).map((id) => getRun(app, id)).filter((r) => roundOf(r) <= round).map((r) => ({ runId: r.id, round: roundOf(r) }));
+  const rounds = (await seqMap(chain?.rounds ?? [run.id], (id) => getRun(app, id))).filter((r) => roundOf(r) <= round).map((r) => ({ runId: r.id, round: roundOf(r) }));
   // A re-review (rereview.ts): the earlier findings nobody looked at are marked so; one that is still there
   // and would block keeps the branch from passing, whatever this review's own findings are.
-  const rere = branchReview ? (await import("./rereview.ts")).settleRereview(app, run.id) : null;
-  if (rere) setRunOutput(app, run.id, { rereview: rere });
+  const rere = branchReview ? await (await import("./rereview.ts")).settleRereview(app, run.id) : null;
+  if (rere) await setRunOutput(app, run.id, { rereview: rere });
   const approved = lead.verdict === "approve" && !rere?.stillBlocking;
   let stop: StopReason | null = null;
-  if (!approved) stop = !peer ? stopReason(app, rounds, maxCodeRounds(app, chain), lead.verdict) : round >= maxCodeRounds(app, chain) ? "auto-limit" : null;
+  if (!approved) stop = !peer ? await stopReason(app, rounds, maxCodeRounds(app, chain), lead.verdict) : round >= maxCodeRounds(app, chain) ? "auto-limit" : null;
   lead = { ...lead, round, ...(stop ? { stop } : {}) };
-  setRunOutput(app, run.id, { reviewLead: lead, reviewStage: "done", reviewStop: stop, verdict: approved ? "approved" : "changes-requested" });
+  await setRunOutput(app, run.id, { reviewLead: lead, reviewStage: "done", reviewStop: stop, verdict: approved ? "approved" : "changes-requested" });
 
   // Reviewing an existing branch ends with the review: nobody here codes on it.
   if (!approved && !stop && chain && !branchReview) {
     // Keep the same delegation going: the coder resumes its session and works the change request.
     const every = app.config.review.rereviewAllEvery;
     const reviewOnly = !peer && (round + 1) % every !== 0 && lead.rerun.length ? lead.rerun : undefined;
-    const next = queueNextCodeRound(app, chain, `评审要求修改（第 ${round} 轮评审）：\n\n${lead.changeRequest.slice(0, 12000)}`, { resumeSessionId: (run.output as Out).coderSessionId, reviewOnly });
+    const next = await queueNextCodeRound(app, chain, `评审要求修改（第 ${round} 轮评审）：\n\n${lead.changeRequest.slice(0, 12000)}`, { resumeSessionId: (run.output as Out).coderSessionId, reviewOnly });
     if (next) {
       rc.event("status", { text: `评审要求修改，已在同一会话安排第 ${next.chain.round} 轮${reviewOnly ? `，下一轮只复审：${reviewOnly.map(label).join("、")}` : ""}` });
-      setRunOutput(app, run.id, { codeChain: next.chain });
+      await setRunOutput(app, run.id, { codeChain: next.chain });
       return { verdict: "changes-requested", continuedRunId: next.run.id };
     }
     stop = "auto-limit";
-    setRunOutput(app, run.id, { reviewStop: stop, reviewLead: { ...lead, stop } });
+    await setRunOutput(app, run.id, { reviewStop: stop, reviewLead: { ...lead, stop } });
   }
-  const others = isOthersReview(getRun(app, run.id));
+  const others = isOthersReview(await getRun(app, run.id));
   const rereLine = rere ? (await import("./rereview.ts")).rereviewLine(rere, others) : "";
-  const digest = `${rereLine ? `${rereLine}\n\n` : ""}${reviewDigest(app, getRun(app, run.id), round, lead)}`;
+  const digest = `${rereLine ? `${rereLine}\n\n` : ""}${await reviewDigest(app, await getRun(app, run.id), round, lead)}`;
   // Named after the work the owner knows (the review's own title, the delegation's), not the round.
-  const name = branchReview ? run.title.replace(/^复审：/, "") : workTitle(app, run.id) || run.title;
+  const name = branchReview ? run.title.replace(/^复审：/, "") : await workTitle(app, run.id) || run.title;
   const title = branchReview ? `分支${rere ? "复审" : "评审"}${approved ? "通过" : "要求修改"}：${name}` : `${approved ? "交办完成，评审通过" : stop ? `交办第 ${round} 轮评审停下来等你决定：${STOP_LABEL[stop]}` : "交办评审要求修改"}：${name}`;
   // The conclusion as the card reads it, for whoever tells it on (a flow's stage, the assistant that asked).
-  setRunOutput(app, run.id, { reviewConclusion: reviewConclusion(app, getRun(app, run.id), round, lead, { title, approved, others, rereview: rereLine }) });
+  await setRunOutput(app, run.id, { reviewConclusion: await reviewConclusion(app, await getRun(app, run.id), round, lead, { title, approved, others, rereview: rereLine }) });
   // Someone else's branch: the review only says what it found. Nobody here is asked “fix it?” — the
   // code is the author's — so there is no card; whoever asked for the review takes the conclusion on.
   // The owner's next step otherwise goes out as a card with buttons, in the conversation that asked for the work.
-  const ask = others ? null : stop && !peer && chain && !branchReview ? escalate(app, run, chain, { ...lead, stop }, digest) : askDone(app, run, chain, { title, digest, approved, branchReview });
-  if (ask) setRunOutput(app, run.id, { reviewAskId: ask.id });
+  const ask = others ? null : stop && !peer && chain && !branchReview ? await escalate(app, run, chain, { ...lead, stop }, digest) : await askDone(app, run, chain, { title, digest, approved, branchReview });
+  if (ask) await setRunOutput(app, run.id, { reviewAskId: ask.id });
   else {
     const { workForChild } = await import("../../../context/work/agent-work.ts");
-    const work = chain?.separate ? null : workForChild(app, run);
+    const work = chain?.separate ? null : await workForChild(app, run);
     // Told by someone else already — the item's flow shows it on its stage card, the assistant that
     // asked reports it in its conversation — it only goes into the web's list.
     const relayed = others && (!!chain || await flowTakesResult(app, input.itemId));
-    notify(app, {
-      title, userId: runUser(app, run.id),
+    await notify(app, {
+      title, userId: await runUser(app, run.id),
       body: digest,
       link: `#/runs/${run.id}`,
       runId: run.id,
@@ -270,13 +271,13 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
     });
   }
   // The item's timeline records the outcome (an item deleted since then has none).
-  if (input.itemId && one(app.db, "select 1 from items where id = ?", input.itemId)) {
+  if (input.itemId && await one(app.db, "select 1 from items where id = ?", input.itemId)) {
     const { addItemEvent } = await import("../../../context/items/store.ts");
     const verdict = `${branchReview ? (rere ? "分支复审" : "分支评审") : `交办第 ${round} 轮评审`}${approved ? "通过" : "要求修改"}`;
-    addItemEvent(app, input.itemId, "note", `${verdict}（${run.id}）${rereLine ? `；${rereLine}` : ""}${lead.summary ? `：${truncate(lead.summary, 400)}` : ""}`);
+    await addItemEvent(app, input.itemId, "note", `${verdict}（${run.id}）${rereLine ? `；${rereLine}` : ""}${lead.summary ? `：${truncate(lead.summary, 400)}` : ""}`);
     // The verdict as a result on the line's timeline (items/changes.ts), once per review run.
     const { addChange } = await import("../../../context/items/changes/changes.ts");
-    addChange(app, { itemId: input.itemId, type: "result", origin: "review", source: `review:${run.id}`, runId: run.id, refs: [`run:${run.id}`], summary: verdict, detail: lead.summary ? truncate(lead.summary, 1000) : null });
+    await addChange(app, { itemId: input.itemId, type: "result", origin: "review", source: `review:${run.id}`, runId: run.id, refs: [`run:${run.id}`], summary: verdict, detail: lead.summary ? truncate(lead.summary, 1000) : null });
   }
   return { verdict: approved ? "approved" : "changes-requested" };
 }
@@ -285,18 +286,18 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
  * Without a lead: every finding at or above its check's blocking level must be fixed; checks
  * that found none pass. The change request lists those, then each asking check's own words.
  */
-function hostRuling(app: App, codeRunId: string, round: number, done: { name: string; text: string }[], single: boolean): LeadResult {
+async function hostRuling(app: App, codeRunId: string, round: number, done: { name: string; text: string }[], single: boolean): Promise<LeadResult> {
   const infos = new Map(reviewChecks(app).map((c) => [c.name, c]));
-  const findings = roundFindings(app, codeRunId, round);
-  const asking = done.map((d) => {
+  const findings = await roundFindings(app, codeRunId, round);
+  const asking = (await seqMap(done, async (d) => {
     const info = infos.get(d.name)!;
-    const row = reviewFor(app, codeRunId, round, d.name)!;
+    const row = (await reviewFor(app, codeRunId, round, d.name))!;
     const mine = findings.filter((f) => f.check_name === d.name);
     const blocking = mine.filter((f) => blocksAt(f.severity, info.blocks));
     // Findings below the check's blocking level do not hold the change, whatever the verdict said.
     const ok = !blocking.length && (row.verdict === "approved" || mine.length > 0);
     return { ...d, label: info.label, ok, blocking };
-  }).filter((v) => !v.ok);
+  })).filter((v) => !v.ok);
   const changeRequest = asking.map((v) => [
     single ? "" : `### ${v.label}`,
     v.blocking.map((f, i) => `${i + 1}. [${SEVERITY_LABEL[f.severity as Severity]}] ${f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""} ` : ""}${f.title}${suggestionOf(f) ? `：${suggestionOf(f)}` : ""}`).join("\n"),
@@ -327,57 +328,57 @@ export const TASK_RULING = [
 /** What a check of a task-driven delegation reads about the tasks already there. */
 export const taskCheckBrief = (list: string) => `## 这次交办已有的修改项\n\n${list || "（没有）"}\n\n已经是修改项的问题（包括等本人决定、以后再做的）不要再提。某一项改过了还有问题，或者有新的情况要补充，照常提问题，在标题里写明是哪一项（如“T3 没改好：……”），评审负责人会把它并到那一项。\n\n先找会让需求的验收标准做不到、或在现在的实际用法下出错的问题。只在假想的用法下出现的（多个客户端并发、协议被故意乱用、极少见的时序），严重程度如实标，并在问题里写清要什么条件才会碰到；不要为了找出问题往越来越深的边界里挖。`;
 
-export function leadTask(app: App, run: Run, plan: ReviewPlan, reviewTask: string, failed: string[], tasks?: string) {
+export async function leadTask(app: App, run: Run, plan: ReviewPlan, reviewTask: string, failed: string[], tasks?: string) {
   const infos = new Map(reviewChecks(app).map((c) => [c.name, c]));
   const round = roundOf(run);
-  const fmt = (f: ReturnType<typeof roundFindings>[number]) => {
+  const fmt = async (f: Awaited<ReturnType<typeof roundFindings>>[number]) => {
     const info = infos.get(lookBase(f.check_name));
     const blocking = info && blocksAt(f.severity, info.blocks);
-    return `- #${f.id} [${checkLabel(infos, f.check_name)} · ${SEVERITY_LABEL[f.severity]}${blocking ? " · 达到阻塞级别" : ""}] ${f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""} ` : ""}${f.title}${f.detail ? `\n  ${citeFinding(app, f.id, truncate(f.detail, 600))}` : ""}${f.owner_suggestion?.trim() ? `\n  建议（本人改写）：${truncate(f.owner_suggestion.trim(), 800)}` : f.suggestion ? `\n  建议：${truncate(f.suggestion, 400)}` : ""}`;
+    return `- #${f.id} [${checkLabel(infos, f.check_name)} · ${SEVERITY_LABEL[f.severity]}${blocking ? " · 达到阻塞级别" : ""}] ${f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""} ` : ""}${f.title}${f.detail ? `\n  ${await citeFinding(app, f.id, truncate(f.detail, 600))}` : ""}${f.owner_suggestion?.trim() ? `\n  建议（本人改写）：${truncate(f.owner_suggestion.trim(), 800)}` : f.suggestion ? `\n  建议：${truncate(f.suggestion, 400)}` : ""}`;
   };
-  const now = roundFindings(app, run.id, round);
-  const chain = chainOf(app, run);
-  const earlier = (chain?.rounds ?? []).map((id) => getRun(app, id)).filter((r) => roundOf(r) < round).map((r) => {
+  const now = await roundFindings(app, run.id, round);
+  const chain = await chainOf(app, run);
+  const earlier = await seqMap((await seqMap(chain?.rounds ?? [], (id) => getRun(app, id))).filter((r) => roundOf(r) < round), async (r) => {
     const l = (r.output as { reviewLead?: LeadResult }).reviewLead;
-    const accepted = roundFindings(app, r.id, roundOf(r)).filter((f) => ["accepted", "open"].includes(f.state));
+    const accepted = (await roundFindings(app, r.id, roundOf(r))).filter((f) => ["accepted", "open"].includes(f.state));
     return `### 第 ${roundOf(r)} 轮\n\n${l ? `结论：${l.verdict}；${l.summary}` : "（没有负责人裁决）"}\n${accepted.map((f) => `- [${infos.get(f.check_name)?.label ?? f.check_name}] ${f.title}`).join("\n") || "- （没有要改的）"}`;
   });
-  const reviews = plan.checks.map((n) => {
-    const row = reviewFor(app, run.id, round, n);
+  const reviews = await seqMap(plan.checks, async (n) => {
+    const row = await reviewFor(app, run.id, round, n);
     return `- ${infos.get(n)?.label ?? n}（${n}）：${row ? `${[row.profile_id, row.model, row.effort].filter(Boolean).join(" · ") || "模型未记录"}${row.independence === "same" ? "（和编码同一家模型）" : ""}；${row.verdict}；${truncate(row.summary.replace(/\s+/g, " "), 300)}` : "没有结果"}`;
   });
   return [
     `## 你在裁决第 ${round} 轮（最多 ${plan.maxRounds} 轮）`,
     `## 各评审项的结论\n\n${reviews.join("\n")}${failed.length ? `\n\n没有完成的评审项：${failed.join("、")}（不要替它们下结论，在 summary 里说明缺了哪项）` : ""}`,
-    independenceWarnings(app, run.id, round),
-    `## 这一轮的问题\n\n${now.map(fmt).join("\n") || "（没有问题）"}`,
+    await independenceWarnings(app, run.id, round),
+    `## 这一轮的问题\n\n${(await seqMap(now, fmt)).join("\n") || "（没有问题）"}`,
     "采纳的问题能提炼成这个仓库可复用的约定时，用 propose_repo_lesson 提议并带上 findings；是否同类由你判断，能机械表达才给 pattern 和 paths。",
-    repoLessonsForTask(app, run, { repos: () => worktreesOf(app, String(run.input.continueFrom ?? run.id)).map(w => w.space), root: String(run.input.continueFrom ?? run.id), findings: now }),
+    await repoLessonsForTask(app, run, { repos: async () => (await worktreesOf(app, String(run.input.continueFrom ?? run.id))).map(w => w.space), root: String(run.input.continueFrom ?? run.id), findings: now }),
     earlier.length ? `## 之前的轮次\n\n${earlier.join("\n\n")}\n\n同一个问题修过还在报时，判断是没修好还是评审要求不合理；连续僵持说明该交给本人（escalate）。` : "",
     tasks !== undefined ? `## 已有的修改项\n\n${tasks || "（没有）"}\n\n${TASK_RULING}` : `## 评审项（下一轮可选择只复审其中受影响的）\n\n${plan.checks.map((n) => `- ${n}（${infos.get(n)?.label ?? n}）：${SEVERITY_LABEL[infos.get(n)?.blocks ?? "major"]}及以上阻塞`).join("\n")}`,
-    tasks !== undefined ? thirdFixText(app, workRootOf(app, run.id)) : "",
+    tasks !== undefined ? await thirdFixText(app, await workRootOf(app, run.id)) : "",
     reviewTask,
   ].filter(Boolean).join("\n\n");
 }
 
 /** A plan confirmation asked before review tiers were removed (2026-12-14): any answer starts the review as planned. */
 async function onPlanAnswer(app: App, ask: Ask, ctx: { codeRunId: string }) {
-  const run = getRun(app, ctx.codeRunId);
-  const chain = chainOf(app, run);
-  if (chain) setChainAwaitingUser(app, chain, false);
-  setRunOutput(app, run.id, { verdict: null, reviewStage: "queued" });
-  createRun(app, { kind: "review", spaceId: run.spaceId, title: `评审：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: ask.choice === null ? ask.answer ?? undefined : undefined }, parentId: run.id, userId: runUser(app, run.id) });
+  const run = await getRun(app, ctx.codeRunId);
+  const chain = await chainOf(app, run);
+  if (chain) await setChainAwaitingUser(app, chain, false);
+  await setRunOutput(app, run.id, { verdict: null, reviewStage: "queued" });
+  await createRun(app, { kind: "review", spaceId: run.spaceId, title: `评审：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: ask.choice === null ? ask.answer ?? undefined : undefined }, parentId: run.id, userId: await runUser(app, run.id) });
 }
 
 async function onEscalationAnswer(app: App, ask: Ask, ctx: { codeRunId: string; labels: string[] }) {
-  const run = getRun(app, ctx.codeRunId);
-  const chain = chainOf(app, run);
+  const run = await getRun(app, ctx.codeRunId);
+  const chain = await chainOf(app, run);
   const lead = (run.output as { reviewLead?: LeadResult }).reviewLead;
   const picked = ask.choice !== null ? ctx.labels[ask.choice] : null;
   if (!chain) return;
   if (picked === "接受现在的改动") {
-    setRunOutput(app, run.id, { verdict: "approved", ...(ask.answeredBy === "supervisor" ? { acceptedBySupervisor: true } : { acceptedByOwner: true }), reviewStop: null });
-    saveCodeChain(app, { ...chain, awaitingUser: false, waitReason: undefined }, chain.askRunId, ...chain.rounds);
+    await setRunOutput(app, run.id, { verdict: "approved", ...(ask.answeredBy === "supervisor" ? { acceptedBySupervisor: true } : { acceptedByOwner: true }), reviewStop: null });
+    await saveCodeChain(app, { ...chain, awaitingUser: false, waitReason: undefined }, chain.askRunId, ...chain.rounds);
     return;
   }
   if (picked === "先停下，我来调整") return;
@@ -386,21 +387,21 @@ async function onEscalationAnswer(app: App, ask: Ask, ctx: { codeRunId: string; 
   const task = picked === "按修改单再改一轮" || picked === null && !ask.answer
     ? `评审要求修改（第 ${lead?.round ?? 1} 轮评审，${who}确认继续）：\n\n${lead?.changeRequest ?? ""}`
     : `${who}决定：${ask.answer ?? picked}\n\n${lead?.changeRequest ? `评审负责人的修改单（按本人的决定取舍）：\n\n${lead.changeRequest}` : ""}`;
-  queueNextCodeRound(app, chain, task, { manual: true, resumeSessionId: (run.output as Out).coderSessionId });
+  await queueNextCodeRound(app, chain, task, { manual: true, resumeSessionId: (run.output as Out).coderSessionId });
 }
 
 registerAskHandler("review-plan", (app, ask, ctx) => onPlanAnswer(app, ask, ctx as { codeRunId: string }), guardReviewAnswer);
 registerAskHandler("review-retry", (app, ask, ctx) => onRetryAnswer(app, ask, ctx as { codeRunId: string; failed?: string[]; labels?: string[] }), guardReviewAnswer);
-registerAskHandler("review-done", (app, ask, ctx) => onDoneAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }), (app, ask, ctx, by, answer) => {
-  guardReviewAnswer(app, ask, ctx, by);
-  guardDoneAnswer(app, ctx, answer);
+registerAskHandler("review-done", (app, ask, ctx) => onDoneAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }), async (app, ask, ctx, by, answer) => {
+  await guardReviewAnswer(app, ask, ctx, by);
+  await guardDoneAnswer(app, ctx, answer);
 });
 registerAskHandler("review-escalation",(app, ask, ctx) => onEscalationAnswer(app, ask, ctx as { codeRunId: string; labels: string[] }), guardReviewAnswer);
 
 // A confirmed plan reviews in a run of its own; the coding run it reviews keeps the results.
 export async function runCodeReview(ctx: RunContext) {
   const { codeRunId, note, splitOnly, revise, only, execution } = ctx.run.input as { codeRunId: string; note?: string; splitOnly?: boolean; revise?: boolean; only?: string[]; execution?: Execution };
-  requireCodeUser(ctx.app, getRun(ctx.app, codeRunId), runUser(ctx.app, ctx.run.id));
+  await requireCodeUser(ctx.app, await getRun(ctx.app, codeRunId), await runUser(ctx.app, ctx.run.id));
   if (splitOnly) {
     await splitChangePoints(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }, { note, revise, execution });
     return { changePoints: true };
@@ -408,8 +409,8 @@ export async function runCodeReview(ctx: RunContext) {
   const { isTaskWork } = await import("../tasks/code-tasks.ts");
   // The round failed only because its first review could not run: this review came through, so it is done again
   // (its result card can be confirmed: code-branch.ts confirms only finished rounds).
-  const revived = <T,>(out: T) => { reviveReviewedRun(ctx.app, codeRunId); return out; };
-  if (isTaskWork(ctx.app, codeRunId)) {
+  const revived = async <T,>(out: T) => { await reviveReviewedRun(ctx.app, codeRunId); return out; };
+  if (await isTaskWork(ctx.app, codeRunId)) {
     const { taskReview } = await import("../code-loop.ts");
     return revived(await taskReview(ctx.app, codeRunId, { runId: ctx.run.id, signal: ctx.signal, event: ctx.event }));
   }

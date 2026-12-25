@@ -14,7 +14,7 @@ import { syncDirectorySpace } from "../../../src/context/sources/import.ts";
 import { findSourceByUri } from "../../../src/context/sources/store.ts";
 import { testApp } from "../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 afterAll(() => app.db.close());
 
 /** A commit date in a past year, so the expected text carries the year whenever the test runs. */
@@ -40,12 +40,12 @@ function remoteRepo() {
 
 const ctx = (space: string, over: Partial<ToolContext> = {}): ToolContext => ({ userId: "owner", app, runId: null, spaceId: space, spaces: null, tools: null, actor: "agent", ...over });
 const read = async (space: string, over: Partial<ToolContext> = {}) =>
-  (await callTool(ctx(space, over), "read_source", { source: findSourceByUri(app, space, "refund.ts")!.id })).text;
+  (await callTool(ctx(space, over), "read_source", { source: (await findSourceByUri(app, space, "refund.ts"))!.id })).text;
 const queued = (space: string) => one(app.db, "select 1 from runs where kind = 'sync' and space_id = ? and status = 'queued'", space);
 
-describe("the basis line of code results", () => {
+describe("the basis line of code results", async () => {
   const { local, other } = remoteRepo();
-  createSpace(app, { id: "shop", name: "商城", kind: "repo", rootPath: local });
+  await createSpace(app, { id: "shop", name: "商城", kind: "repo", rootPath: local });
 
   it("says latest when the index is the main branch just fetched", async () => {
     await syncDirectorySpace(app, "shop", undefined, "owner");
@@ -59,7 +59,7 @@ describe("the basis line of code results", () => {
 
   it("gives the date alone when the last fetch is more than a day old", async () => {
     const old = new Date(Date.now() - 2 * 86400_000);
-    patchState(app, "shop", { fetchedAt: old.toISOString() });
+    await patchState(app, "shop", { fetchedAt: old.toISOString() });
     const head = join(local, ".git", "FETCH_HEAD");
     writeFileSync(head, "", { flag: "a" });
     utimesSync(head, old, old);
@@ -74,16 +74,16 @@ describe("the basis line of code results", () => {
     sh(local, "fetch", "-q");
     // A run outside any conversation reads it without queueing a sync.
     expect(await read("shop")).toContain("依据：2020-03-04 的代码，还没更新到最新”");
-    expect(queued("shop")).toBeUndefined();
-    const chat = createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "问", input: { conversationId: "c-basis" } });
+    expect(await queued("shop")).toBeUndefined();
+    const chat = await createRun(app, { userId: "owner", kind: "agent", spaceId: "shop", title: "问", input: { conversationId: "c-basis" } });
     await read("shop", { runId: chat.id });
     await read("shop", { runId: chat.id });
-    expect(one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'sync' and space_id = 'shop' and status = 'queued'")!.n).toBe(1);
+    expect((await one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'sync' and space_id = 'shop' and status = 'queued'"))!.n).toBe(1);
     // That sync failed: reading on does not queue another each time.
-    sql(app.db, "update runs set status = 'failed' where space_id = 'shop' and kind = 'sync'");
+    await sql(app.db, "update runs set status = 'failed' where space_id = 'shop' and kind = 'sync'");
     await read("shop", { runId: chat.id });
-    expect(queued("shop")).toBeUndefined();
-    sql(app.db, "update runs set status = 'done' where space_id = 'shop'");
+    expect(await queued("shop")).toBeUndefined();
+    await sql(app.db, "update runs set status = 'done' where space_id = 'shop'");
   });
 
   it("names the branch for a branch index and for a directory checked out on another branch", async () => {
@@ -93,8 +93,8 @@ describe("the basis line of code results", () => {
     const idx = await indexBranch(app, "shop", "feature/refund");
     expect(await read(idx.space)).toContain("依据：分支 feature/refund（2020-03-04）”，正文说明是这个分支的代码");
 
-    createSpace(app, { id: "dir", name: "目录", kind: "repo", rootPath: local });
-    updateSpace(app, "dir", { settings: { codeIndex: { mode: "directory" } } });
+    await createSpace(app, { id: "dir", name: "目录", kind: "repo", rootPath: local });
+    await updateSpace(app, "dir", { settings: { codeIndex: { mode: "directory" } } });
     await syncDirectorySpace(app, "dir", undefined, "owner");
     expect(await read("dir")).toContain("依据：分支 feature/refund（2020-03-04）”，正文说明是这个分支的代码");
   });
@@ -103,9 +103,9 @@ describe("the basis line of code results", () => {
     const dir = tmp("plain");
     mkdirSync(join(dir, "src"));
     writeFileSync(join(dir, "refund.ts"), "export const a = 1;\n");
-    createSpace(app, { id: "plain", name: "无版本", kind: "repo", rootPath: dir });
+    await createSpace(app, { id: "plain", name: "无版本", kind: "repo", rootPath: dir });
     await syncDirectorySpace(app, "plain", undefined, "owner");
-    expect(getSpace(app, "plain").settings.lastSync).toBeTruthy();
+    expect((await getSpace(app, "plain")).settings.lastSync).toBeTruthy();
     const text = await read("plain");
     expect(text).toContain("代码来自：按目录索引");
     expect(text).not.toContain("依据写法");

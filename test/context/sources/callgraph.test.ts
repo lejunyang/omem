@@ -19,17 +19,17 @@ function repo(files: Record<string, string>) {
   return root;
 }
 
-const edges = (app: ReturnType<typeof testApp>, space: string) =>
-  all<{ from: string; from_qname: string; to: string; to_qname: string }>(
+const edges = async (app: Awaited<ReturnType<typeof testApp>>, space: string) =>
+  (await all<{ from: string; from_qname: string; to: string; to_qname: string }>(
     app.db,
     `select s.uri as "from", r.from_qname, t.uri as "to", r.to_qname from code_refs r join sources s on s.id = r.source_id join sources t on t.id = r.to_source_id
      where r.space_id = ? and r.kind = 'call' and r.to_qname is not null`,
     space,
-  ).map((e) => `${e.from}#${e.from_qname} -> ${e.to}#${e.to_qname}`);
+  )).map((e) => `${e.from}#${e.from_qname} -> ${e.to}#${e.to_qname}`);
 
 describe("call graph", () => {
   it("resolves TS calls through imports, aliases, re-exports, defaults, namespaces and this", async () => {
-    const app = testApp();
+    const app = await testApp();
     const root = repo({
       "src/util/format.ts": "export function format(x: string) { return x.trim(); }\nexport function other() {}\n",
       "src/util/index.ts": 'export * from "./format.ts";\nexport { other as renamed } from "./format.ts";\n',
@@ -51,9 +51,9 @@ describe("call graph", () => {
         "function helper() {}",
       ].join("\n"),
     });
-    createSpace(app, { id: "r", name: "r", kind: "repo", rootPath: root });
+    await createSpace(app, { id: "r", name: "r", kind: "repo", rootPath: root });
     await syncDirectorySpace(app, "r", undefined, "owner");
-    const e = edges(app, "r");
+    const e = await edges(app, "r");
     expect(e).toContain("src/main.ts#main -> src/util/format.ts#format");
     expect(e).toContain("src/main.ts#main -> src/util/format.ts#other");
     expect(e).toContain("src/main.ts#main -> src/store.ts#Store");
@@ -65,16 +65,16 @@ describe("call graph", () => {
   });
 
   it("resolves Python absolute, relative and package imports", async () => {
-    const app = testApp();
+    const app = await testApp();
     const root = repo({
       "pkg/__init__.py": "from .core import run as start\n",
       "pkg/core.py": "def run():\n    return helper()\n\ndef helper():\n    return 1\n\nclass Engine:\n    def go(self):\n        return self.step()\n\n    def step(self):\n        return 2\n",
       "pkg/util/text.py": "def clean(s):\n    return s.strip()\n",
       "app.py": "from pkg import start\nfrom pkg.core import Engine\nimport pkg.util.text as text\n\ndef main():\n    start()\n    Engine().go()\n    text.clean(' x ')\n",
     });
-    createSpace(app, { id: "py", name: "py", kind: "repo", rootPath: root });
+    await createSpace(app, { id: "py", name: "py", kind: "repo", rootPath: root });
     await syncDirectorySpace(app, "py", undefined, "owner");
-    const e = edges(app, "py");
+    const e = await edges(app, "py");
     expect(e).toContain("app.py#main -> pkg/core.py#run");
     expect(e).toContain("app.py#main -> pkg/core.py#Engine");
     expect(e).toContain("app.py#main -> pkg/util/text.py#clean");
@@ -89,7 +89,7 @@ describe("call graph", () => {
   });
 
   it("resolves Go calls across a package and through imported packages", async () => {
-    const app = testApp();
+    const app = await testApp();
     const root = repo({
       "go.mod": "module example.com/app\n",
       "internal/store/db.go": "package store\n\ntype DB struct{}\n\nfunc Open() *DB { return &DB{} }\n\nfunc (d *DB) Close() error { return nil }\n",
@@ -113,19 +113,19 @@ describe("call graph", () => {
       ].join("\n"),
       "server/helper.go": "package server\n\nfunc (s *Server) helper() {}\n\nfunc newThing() error { return nil }\n",
     });
-    createSpace(app, { id: "go", name: "go", kind: "repo", rootPath: root });
+    await createSpace(app, { id: "go", name: "go", kind: "repo", rootPath: root });
     await syncDirectorySpace(app, "go", undefined, "owner");
-    const e = edges(app, "go");
+    const e = await edges(app, "go");
     expect(e).toContain("server/server.go#Server.Run -> internal/store/db.go#Open");
     expect(e).toContain("server/server.go#Server.Run -> server/helper.go#Server.helper");
     expect(e).toContain("server/server.go#Server.Run -> server/helper.go#newThing");
-    const sym = all<{ qname: string; kind: string }>(app.db, "select qname, kind from symbols where space_id = 'go' order by qname");
+    const sym = await all<{ qname: string; kind: string }>(app.db, "select qname, kind from symbols where space_id = 'go' order by qname");
     expect(sym).toContainEqual({ qname: "DB.Close", kind: "method" });
     expect(sym).toContainEqual({ qname: "Server", kind: "struct" });
   });
 
   it("resolves Rust calls through use paths, modules and impl blocks", async () => {
-    const app = testApp();
+    const app = await testApp();
     const root = repo({
       "src/lib.rs": "pub mod store;\npub mod server;\n",
       "src/store/mod.rs": "pub struct Db;\nimpl Db {\n    pub fn connect() -> Db { Db }\n}\npub fn open() -> Db { Db::connect() }\n",
@@ -147,9 +147,9 @@ describe("call graph", () => {
         "}",
       ].join("\n"),
     });
-    createSpace(app, { id: "rs", name: "rs", kind: "repo", rootPath: root });
+    await createSpace(app, { id: "rs", name: "rs", kind: "repo", rootPath: root });
     await syncDirectorySpace(app, "rs", undefined, "owner");
-    const e = edges(app, "rs");
+    const e = await edges(app, "rs");
     expect(e).toContain("src/server.rs#Server.run -> src/store/mod.rs#open");
     expect(e).toContain("src/server.rs#Server.run -> src/store/mod.rs#Db.connect");
     expect(e).toContain("src/server.rs#Server.run -> src/server.rs#inner.deep");
@@ -160,7 +160,7 @@ describe("call graph", () => {
   });
 
   it("resolves Java and Kotlin calls across packages, implicit this and static imports", async () => {
-    const app = testApp();
+    const app = await testApp();
     const root = repo({
       "src/main/java/com/ex/store/Db.java": "package com.ex.store;\n\npublic class Db {\n  public static Db open() { return new Db(); }\n  public void close() {}\n}\n",
       "src/main/java/com/ex/util/Strings.java": "package com.ex.util;\n\npublic final class Strings {\n  public static String upper(String s) { return s; }\n}\n",
@@ -201,9 +201,9 @@ describe("call graph", () => {
         "fun top() { Main.create().go() }",
       ].join("\n"),
     });
-    createSpace(app, { id: "jvm", name: "jvm", kind: "repo", rootPath: root });
+    await createSpace(app, { id: "jvm", name: "jvm", kind: "repo", rootPath: root });
     await syncDirectorySpace(app, "jvm", undefined, "owner");
-    const e = edges(app, "jvm");
+    const e = await edges(app, "jvm");
     const J = "src/main/java/com/ex";
     expect(e).toContain(`${J}/app/Server.java#Server.run -> ${J}/store/Db.java#Db.open`);
     expect(e).toContain(`${J}/app/Server.java#Server.run -> ${J}/app/Server.java#Server.helper`);
@@ -218,7 +218,7 @@ describe("call graph", () => {
   });
 
   it("resolves Swift calls across the module, extensions and initializers", async () => {
-    const app = testApp();
+    const app = await testApp();
     const root = repo({
       "Sources/App/Server.swift": [
         "import Foundation",
@@ -239,20 +239,20 @@ describe("call graph", () => {
       "Sources/App/Server+Log.swift": "extension Server {\n    func log() {}\n}\n",
       "Sources/App/Store.swift": "struct Store {\n    static let shared = Store()\n    static func make() -> Store { Store() }\n    func save() {}\n}\nstruct Worker {}\n",
     });
-    createSpace(app, { id: "sw", name: "sw", kind: "repo", rootPath: root });
+    await createSpace(app, { id: "sw", name: "sw", kind: "repo", rootPath: root });
     await syncDirectorySpace(app, "sw", undefined, "owner");
-    const e = edges(app, "sw");
+    const e = await edges(app, "sw");
     const S = "Sources/App";
     expect(e).toContain(`${S}/Server.swift#Server.run -> ${S}/Server.swift#Server.helper`);
     expect(e).toContain(`${S}/Server.swift#Server.run -> ${S}/Server+Log.swift#Server.log`);
     expect(e).toContain(`${S}/Server.swift#Server.run -> ${S}/Store.swift#Store.make`);
     expect(e).toContain(`${S}/Server.swift#Server.run -> ${S}/Store.swift#Worker`);
-    const doc = all<{ line_start: number }>(app.db, "select line_start from symbols where space_id = 'sw' and qname = 'Server'");
+    const doc = await all<{ line_start: number }>(app.db, "select line_start from symbols where space_id = 'sw' and qname = 'Server'");
     expect(doc[0].line_start).toBe(4);
   });
 
   it("parses and resolves C/C++/ObjC, C#, PHP, Ruby, Scala, Dart, Lua, Zig, Elixir, OCaml, ReScript, Solidity, Bash and Elisp", async () => {
-    const app = testApp();
+    const app = await testApp();
     const root = repo({
       // C: header + implementation, static helper, struct typedef
       "c/store.h": "#ifndef STORE_H\n#define STORE_H\nint db_open(int x);\n#endif\n",
@@ -300,9 +300,9 @@ describe("call graph", () => {
       "el/store.el": "(defun store-open () t)\n(provide 'store)\n",
       "el/app.el": "(require 'store)\n(defun app-helper (x) x)\n(defun app-run () (app-helper 1) (store-open))\n",
     });
-    createSpace(app, { id: "poly", name: "poly", kind: "repo", rootPath: root });
+    await createSpace(app, { id: "poly", name: "poly", kind: "repo", rootPath: root });
     await syncDirectorySpace(app, "poly", undefined, "owner");
-    const e = edges(app, "poly");
+    const e = await edges(app, "poly");
     const want = [
       "c/main.c#main -> c/store.c#db_open",
       "c/store.c#db_open -> c/store.c#check",
@@ -339,7 +339,7 @@ describe("call graph", () => {
       "el/app.el#app-run -> el/store.el#store-open",
     ];
     expect(want.filter((w) => !e.includes(w))).toEqual([]);
-    const kinds = all<{ qname: string; kind: string }>(app.db, "select qname, kind from symbols where space_id = 'poly'");
+    const kinds = await all<{ qname: string; kind: string }>(app.db, "select qname, kind from symbols where space_id = 'poly'");
     expect(kinds).toContainEqual({ qname: "app.Server", kind: "class" });
     expect(kinds).toContainEqual({ qname: "App.Store.Db", kind: "module" });
     expect(kinds).toContainEqual({ qname: "Server.run", kind: "method" });
@@ -348,12 +348,12 @@ describe("call graph", () => {
 
 describe("scan", () => {
   it("lists every matching line across sources, with dates and memories", async () => {
-    const app = testApp();
+    const app = await testApp();
     const { importText } = await import("../../../src/context/sources/import.ts");
     const { upsertSource } = await import("../../../src/context/sources/store.ts");
     for (let i = 1; i <= 30; i++)
-      upsertSource(app, { spaceId: "personal", kind: "chat", uri: `s${i}.md`, title: `s${i}`, text: `hello\nI went to the gym today (${i})\nbye`, meta: { date: `2026-01-${String(i).padStart(2, "0")}` } });
-    importText(app, "personal", { title: "x", text: "Yoga class on Monday" });
+      await upsertSource(app, { spaceId: "personal", kind: "chat", uri: `s${i}.md`, title: `s${i}`, text: `hello\nI went to the gym today (${i})\nbye`, meta: { date: `2026-01-${String(i).padStart(2, "0")}` } });
+    await importText(app, "personal", { title: "x", text: "Yoga class on Monday" });
     const ctx = { userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" as const };
     const all30 = (await callTool(ctx, "scan", { terms: ["GYM", "yoga"] })).text;
     expect(all30).toMatch(/31 个材料共 31 行命中/);
@@ -362,19 +362,19 @@ describe("scan", () => {
   });
 
   it("writes only the references whose target changed, and lets other writers in between", async () => {
-    const app = sqliteTestApp();
+    const app = await sqliteTestApp();
     const root = repo({ "src/a.ts": 'import { b } from "./b.ts";\nexport function a() { b(); }\n', "src/b.ts": "export function b() {}\n" });
-    createSpace(app, { id: "locks", name: "项目 A", kind: "repo", rootPath: root });
+    await createSpace(app, { id: "locks", name: "项目 A", kind: "repo", rootPath: root });
     await syncDirectorySpace(app, "locks", undefined, "owner");
-    const settled = edges(app, "locks");
+    const settled = await edges(app, "locks");
     expect(settled).toEqual(["src/a.ts#a -> src/b.ts#b"]);
     app.db.exec("create table written(n integer); create trigger written_refs after update on code_refs begin insert into written values (1); end");
-    const written = () => one<{ n: number }>(app.db, "select count(*) n from written")!.n;
+    const written = async () => (await one<{ n: number }>(app.db, "select count(*) n from written"))!.n;
     await resolveCodeRefs(app, "locks");
-    expect(written()).toBe(0);
+    expect(await written()).toBe(0);
 
-    const a = one<{ id: string }>(app.db, "select id from sources where uri = 'src/a.ts'")!.id;
-    tx(app.db, () => { for (let i = 0; i < 2000; i++) run(app.db, "insert into code_refs(source_id,space_id,from_qname,to_name,kind,line,to_source_id) values(?,'locks','a',?,'call',1,'gone')", a, "missing" + i); });
+    const a = (await one<{ id: string }>(app.db, "select id from sources where uri = 'src/a.ts'"))!.id;
+    await tx(app.db, async () => { for (let i = 0; i < 2000; i++) await run(app.db, "insert into code_refs(source_id,space_id,from_qname,to_name,kind,line,to_source_id) values(?,'locks','a',?,'call',1,'gone')", a, "missing" + i); });
     // Every look at the clock is 50 ms later: a transaction ends after a few hundred rows on any machine.
     let clock = 0;
     const slow = vi.spyOn(performance, "now").mockImplementation(() => (clock += 50));
@@ -389,23 +389,23 @@ describe("scan", () => {
     clearInterval(timer);
     slow.mockRestore();
     other.close();
-    expect(written()).toBe(2000);
+    expect(await written()).toBe(2000);
     expect(midway.some(n => n > 0 && n < 2000)).toBe(true);
-    expect(edges(app, "locks")).toEqual(settled);
+    expect(await edges(app, "locks")).toEqual(settled);
   });
 
   it("resolves after an import that stopped before its references were", async () => {
-    const app = testApp();
+    const app = await testApp();
     const root = repo({ "src/a.ts": 'import { b } from "./b.ts";\nexport function a() { b(); }\n', "src/b.ts": "export function b() {}\n" });
-    createSpace(app, { id: "stopped", name: "项目 A", kind: "repo", rootPath: root });
+    await createSpace(app, { id: "stopped", name: "项目 A", kind: "repo", rootPath: root });
     await syncDirectorySpace(app, "stopped", undefined, "owner");
     // As the service going away leaves it: the files are stored, the import never ended, nothing is resolved.
-    run(app.db, "update code_refs set to_source_id = null, to_qname = null");
-    expect(openCodeImport(app, "stopped")).toBe(false);
+    await run(app.db, "update code_refs set to_source_id = null, to_qname = null");
+    expect(await openCodeImport(app, "stopped")).toBe(false);
     const again = await syncDirectorySpace(app, "stopped", undefined, "owner");
     expect(again).toMatchObject({ created: 0, updated: 0 });
-    expect(edges(app, "stopped")).toEqual(["src/a.ts#a -> src/b.ts#b"]);
+    expect(await edges(app, "stopped")).toEqual(["src/a.ts#a -> src/b.ts#b"]);
     // Ended properly: the next one starts clean.
-    expect(openCodeImport(app, "stopped")).toBe(false);
+    expect(await openCodeImport(app, "stopped")).toBe(false);
   });
 });

@@ -31,15 +31,15 @@ export type CodeGitOperation = {
 };
 
 /** Only recorded receiving worktrees are addressable; callers cannot supply a filesystem path. */
-function targetOf(app: App, runId: string, space: string) {
-  const run = getRun(app, runId);
-  const first = getRun(app, String(run.input.continueFrom ?? run.id));
+async function targetOf(app: App, runId: string, space: string) {
+  const run = await getRun(app, runId);
+  const first = await getRun(app, String(run.input.continueFrom ?? run.id));
   // Applied for good, or applied while the work goes on (“先应用到原分支，再接着改”).
   if (run.kind !== "code" || first.kind !== "code" || !(first.output.appliedAt || first.output.partlyAppliedAt))
     throw new HttpError(400, "请先应用编码改动，再提交或推送");
   const target = ((first.output.appliedTo ?? first.output.partlyAppliedTo) as Target[] | undefined)?.find(t => t.space === space);
   if (!target) throw new HttpError(404, "这个运行没有该仓库的接收工作区");
-  const root = findSpace(app, space)?.rootPath;
+  const root = (await findSpace(app, space))?.rootPath;
   if (!root || !existsSync(target.path)) throw new HttpError(409, "接收工作区不存在，请检查仓库位置");
   const commonDir = (path: string) => {
     const r = git(path, ["rev-parse", "--git-common-dir"]);
@@ -61,8 +61,8 @@ function checked(path: string, args: string[]) {
   return r.stdout;
 }
 
-export function readCodeGit(app: App, runId: string, space: string) {
-  const t = targetOf(app, runId, space);
+export async function readCodeGit(app: App, runId: string, space: string) {
+  const t = await targetOf(app, runId, space);
   const head = checked(t.path, ["rev-parse", "HEAD"]).trim();
   const status = checked(t.path, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
   const files: { path: string; index: string; worktree: string }[] = [];
@@ -113,11 +113,11 @@ function mutate(path: string, args: string[]): Promise<{ ok: boolean; error: str
 export async function actCodeGit(app: App, runId: string, input: Action, actor = "user") {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
   const a = codeGitActionSchema.parse(input);
-  const t = targetOf(app, runId, a.space);
+  const t = await targetOf(app, runId, a.space);
   if (busy.has(t.common)) throw new HttpError(409, "这个仓库正在提交或推送，请稍后刷新状态");
   busy.add(t.common);
   try {
-    const before = readCodeGit(app, runId, a.space);
+    const before = await readCodeGit(app, runId, a.space);
     if (a.expected_state !== before.state) throw new HttpError(409, "Git 状态已变化，请刷新并重新检查待提交内容");
     if (before.blockedReason) throw new HttpError(409, before.blockedReason);
     if (a.action !== "push" && (!a.message || !before.staged)) throw new HttpError(400, !a.message ? "请填写提交信息" : "没有已暂存的修改；如已提交，请选择仅推送");
@@ -127,44 +127,44 @@ export async function actCodeGit(app: App, runId: string, input: Action, actor =
     const operation: CodeGitOperation = { id: randomUUID(), at: new Date().toISOString(), space: a.space, branch: t.branch, action: a.action, actor,
       before: before.head, head: before.head, committed: null, pushed: false, ok: false,
       ...(dest !== t.branch ? { to: dest } : {}), ...(a.force ? { forced: true } : {}) };
-    const record = () => {
-      const history = (getRun(app, t.first.id).output.gitOperations ?? []) as CodeGitOperation[];
+    const record = async () => {
+      const history = ((await getRun(app, t.first.id)).output.gitOperations ?? []) as CodeGitOperation[];
       for (const id of new Set([t.first.id, runId])) {
-        setRunOutput(app, id, { gitOperations: [...history.filter(o => o.id !== operation.id), operation] });
-        addRunEvent(app, id, "git-operation", operation);
+        await setRunOutput(app, id, { gitOperations: [...history.filter(o => o.id !== operation.id), operation] });
+        await addRunEvent(app, id, "git-operation", operation);
       }
     };
     // Persist each completed step. A failed push never hides or rolls back a successful commit.
     if (a.action !== "push") {
-      const result = await mutate(t.path, [...(actor === runUser(app, runId) ? commitAs(app, runId) : []), "commit", "-m", a.message!]);
+      const result = await mutate(t.path, [...(actor === await runUser(app, runId) ? await commitAs(app, runId) : []), "commit", "-m", a.message!]);
       operation.head = checked(t.path, ["rev-parse", "HEAD"]).trim();
       if (operation.head !== before.head) operation.committed = operation.head;
-      if (!result.ok) { operation.error = `提交失败：${result.error}`; record(); return operation; }
+      if (!result.ok) { operation.error = `提交失败：${result.error}`; await record(); return operation; }
       operation.ok = a.action === "commit";
-      record();
+      await record();
     }
     if (a.action !== "commit") {
       // Revalidate the recorded target after commit hooks, then push the inspected commit only.
       try {
-        const current = readCodeGit(app, runId, a.space);
+        const current = await readCodeGit(app, runId, a.space);
         if (current.pushTarget !== before.pushTarget || current.head !== operation.head || current.blockedReason)
           throw new HttpError(409, "提交后 Git 状态或推送地址发生变化，请刷新后再推送");
       }
-      catch (error) { operation.ok = false; operation.error = (error as Error).message; record(); return operation; }
+      catch (error) { operation.ok = false; operation.error = (error as Error).message; await record(); return operation; }
       // Force only with a lease: the remote branch must still be what this repository last fetched.
       const known = git(t.path, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${dest}`]).stdout.trim();
       const lease = a.force ? [known ? `--force-with-lease=refs/heads/${dest}:${known}` : `--force-with-lease=refs/heads/${dest}`] : [];
-      const sent = await remoteOf(app, runId).push(t.path, { space: a.space, branch: dest, commit: operation.head, lease, timeoutMs: 120_000 });
+      const sent = await (await remoteOf(app, runId)).push(t.path, { space: a.space, branch: dest, commit: operation.head, lease, timeoutMs: 120_000 });
       const result = { ok: sent.ok, error: sent.ok ? "" : (sent.stderr || sent.stdout).slice(0, 4000) };
       operation.pushed = result.ok;
       operation.ok = result.ok;
       if (!result.ok) operation.error = `${operation.committed ? "本地提交已完成；" : ""}推送失败，可刷新后仅重试推送${/rejected|non-fast-forward|fetch first/i.test(result.error) && !a.force ? "（远端分支有本地没有的提交：变基过的分支要选“强制推送”，否则先同步）" : ""}：${result.error}`;
-      record();
+      await record();
     }
     if (operation.pushed) {
-      (await import("../../flows/delivery.ts")).recordFlowPush(app, t.first.id, actor === "user" || actor === "owner" ? "owner" : actor);
+      await (await import("../../flows/delivery.ts")).recordFlowPush(app, t.first.id, actor === "user" || actor === "owner" ? "owner" : actor);
       // Pushed by hand from the receiving checkout: a failed CI is told, not handed back to the delegation.
-      (await import("../checks/code-ci.ts")).watchPushLater(app, { userId: runUser(app, t.first.id), runId: t.first.id, pushed: [{ space: a.space, branch: dest, head: operation.head }], manual: true });
+      (await import("../checks/code-ci.ts")).watchPushLater(app, { userId: await runUser(app, t.first.id), runId: t.first.id, pushed: [{ space: a.space, branch: dest, head: operation.head }], manual: true });
       await (await import("../../flows/signals.ts")).checkGitSignalsAfterPush(app);
     }
     return operation;

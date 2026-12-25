@@ -1,5 +1,5 @@
 import type { App } from "../../core/app.ts";
-import { one } from "../../core/db.ts";
+import { one, dbTurn } from "../../core/db.ts";
 import { OWNER, userName } from "../../core/users.ts";
 import { HttpError } from "../../core/util.ts";
 import { decisionMakers } from "../../kernel/identity/decisions.ts";
@@ -40,10 +40,10 @@ const ownerOf = (b: AssistantBinding) => b.userId ?? OWNER;
 const channelOf = (id: string) => (id === "main" ? "lark" : `lark:${id}`);
 
 /** Turns today in the conversations of one bot. */
-function todayRuns(app: App, id: string) {
+async function todayRuns(app: App, id: string) {
   const day = new Date().toLocaleDateString("sv-SE", { timeZone: app.config.timezone });
   const since = new Date(`${day}T00:00:00`).toISOString();
-  return one<{ n: number }>(app.db, "select count(*) n from runs r join conversations c on c.id = case when r.kind='front' then json_extract(r.input,'$.conversationId') else r.lane end where r.kind in ('ask','front') and c.channel = ? and r.created_at > ?", channelOf(id), since)?.n ?? 0;
+  return (await one<{ n: number }>(app.db, "select count(*) n from runs r join conversations c on c.id = case when r.kind='front' then json_extract(r.input,'$.conversationId') else r.lane end where r.kind in ('ask','front') and c.channel = ? and r.created_at > ?", channelOf(id), since))?.n ?? 0;
 }
 
 async function botNames() {
@@ -62,12 +62,12 @@ export async function listAssistants(app: App): Promise<Assistant[]> {
   if (!channel) return [];
   const nameOf = await botNames();
   const out: Assistant[] = [];
-  const main = one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value ?? nameOf("main");
+  const main = (await one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'"))?.value ?? nameOf("main");
   const primary = channel.main(app);
   if (primary)
-    out.push({ id: "main", name: main ?? "主助手", description: "本人的主助手：提问、交代事项、交办任务，通知也从这里发", userId: OWNER, userName: userName(app, OWNER), agent: "assistant", enabled: primary.enabled, appId: primary.appId, connected: !!nameOf("main"), dailyRuns: null, todayRuns: todayRuns(app, "main"), ownerOpenId: null });
+    out.push({ id: "main", name: main ?? "主助手", description: "本人的主助手：提问、交代事项、交办任务，通知也从这里发", userId: OWNER, userName: await userName(app, OWNER), agent: "assistant", enabled: primary.enabled, appId: primary.appId, connected: !!nameOf("main"), dailyRuns: null, todayRuns: await todayRuns(app, "main"), ownerOpenId: null });
   for (const b of channel.bindings(app))
-    out.push({ id: b.id, name: b.name ?? nameOf(b.id) ?? b.id, description: describe(app, b), userId: ownerOf(b), userName: userName(app, ownerOf(b)), agent: b.agent, enabled: b.enabled, appId: b.appId, connected: !!nameOf(b.id), dailyRuns: b.dailyRuns ?? null, todayRuns: todayRuns(app, b.id), ownerOpenId: b.ownerOpenId ?? null });
+    out.push({ id: b.id, name: b.name ?? nameOf(b.id) ?? b.id, description: describe(app, b), userId: ownerOf(b), userName: await userName(app, ownerOf(b)), agent: b.agent, enabled: b.enabled, appId: b.appId, connected: !!nameOf(b.id), dailyRuns: b.dailyRuns ?? null, todayRuns: await todayRuns(app, b.id), ownerOpenId: b.ownerOpenId ?? null });
   return out;
 }
 
@@ -79,15 +79,15 @@ export function assistantOwner(app: App, bot: string): string {
 }
 
 /** A turn in this channel would go over the assistant's daily limit: what to tell the sender; null when it may run. */
-export function overDailyLimit(app: App, channel: string): string | null {
+export async function overDailyLimit(app: App, channel: string): Promise<string | null> {
   if (!channel.startsWith("lark:")) return null;
   const b = assistantChannel("lark")?.bindings(app).find((x) => x.id === channel.slice(5));
   if (!b?.dailyRuns) return null;
-  return todayRuns(app, b.id) >= b.dailyRuns ? `这个助手今天的次数用完了（每天 ${b.dailyRuns} 次），明天再来，或找${ownerOf(b) === OWNER ? "它的主人" : userName(app, ownerOf(b))}调整。` : null;
+  return await todayRuns(app, b.id) >= b.dailyRuns ? `这个助手今天的次数用完了（每天 ${b.dailyRuns} 次），明天再来，或找${ownerOf(b) === OWNER ? "它的主人" : await userName(app, ownerOf(b))}调整。` : null;
 }
 
-function save(app: App, channel: AssistantChannel, bots: AssistantBinding[]) {
-  channel.saveBindings(app, bots);
+async function save(app: App, channel: AssistantChannel, bots: AssistantBinding[]) {
+  await channel.saveBindings(app, bots);
 }
 
 function requireAssistantChannel(): AssistantChannel {
@@ -118,8 +118,8 @@ function mine(app: App, channel: AssistantChannel, userId: string, id: string) {
 
 export type NewAssistant = { name?: string; description?: string; agent?: string; appId: string; appSecret: string; ownerOpenId?: string; brand?: "feishu" | "lark" };
 
-function requireBinding(app: App, channel: AssistantChannel, userId: string, appId: string) {
-  if (!decisionMakers(app, { action: "assistant.bind", ownerId: userId }).includes(userId)) throw new HttpError(403, "当前账号不能绑定助手");
+async function requireBinding(app: App, channel: AssistantChannel, userId: string, appId: string) {
+  if (!(await decisionMakers(app, { action: "assistant.bind", ownerId: userId })).includes(userId)) throw new HttpError(403, "当前账号不能绑定助手");
   if (appId === channel.main(app)?.appId || channel.bindings(app).some(b => b.appId === appId)) throw new HttpError(409, "这个飞书应用已经绑定在一个助手上");
 }
 
@@ -128,7 +128,7 @@ export async function createAssistant(app: App, userId: string, input: NewAssist
   const channel = requireAssistantChannel();
   if (!/^cli_[A-Za-z0-9]+$/.test(input.appId)) throw new HttpError(400, "App ID 形如 cli_xxx");
   if (!input.appSecret.trim()) throw new HttpError(400, "需要这个应用的 App Secret");
-  requireBinding(app, channel, userId, input.appId);
+  await requireBinding(app, channel, userId, input.appId);
   const agent = input.agent || "assistant";
   checkAgent(app, agent);
   // The secret is checked against Feishu before anything is saved; its bot name is the default name.
@@ -137,7 +137,7 @@ export async function createAssistant(app: App, userId: string, input: NewAssist
   });
   if (check.error) throw new HttpError(400, "无法验证飞书应用，请检查 App ID、App Secret 和机器人权限");
   // Another request may have bound this app while Feishu checked the secret.
-  requireBinding(app, channel, userId, input.appId);
+  await requireBinding(app, channel, userId, input.appId);
   channel.saveSecret(app.home, { appId: input.appId, appSecret: input.appSecret.trim(), ownerOpenId: input.ownerOpenId, brand: input.brand, name: check.botName });
   const id = newId(app, channel, input.name || check.botName || "", input.appId);
   const bot: AssistantBinding = {
@@ -147,7 +147,7 @@ export async function createAssistant(app: App, userId: string, input: NewAssist
     ...(input.name?.trim() ? { name: input.name.trim() } : {}),
     ...(input.description?.trim() ? { description: input.description.trim() } : {}),
   };
-  save(app, channel, [...channel.bindings(app), bot]);
+  await save(app, channel, [...channel.bindings(app), bot]);
   if (channel.enabled(app)) {
     await channel.startBot(app, id).catch((e) => console.warn(`[omem] 助手 ${id} 的机器人没有连上：`, (e as Error).message));
   }
@@ -158,7 +158,7 @@ export async function createAssistant(app: App, userId: string, input: NewAssist
 export async function updateAssistant(app: App, userId: string, id: string, patch: { name?: string; description?: string; agent?: string; enabled?: boolean; dailyRuns?: number | null; ownerOpenId?: string }) {
   const channel = requireAssistantChannel();
   const b = mine(app, channel, userId, id);
-  if (patch.ownerOpenId !== undefined && !decisionMakers(app, { action: "assistant.bind", ownerId: ownerOf(b) }).includes(userId))
+  if (patch.ownerOpenId !== undefined && !(await decisionMakers(app, { action: "assistant.bind", ownerId: ownerOf(b) })).includes(userId))
     throw new HttpError(403, "只有助手的主人能更改飞书身份");
   if (patch.agent !== undefined) checkAgent(app, patch.agent);
   if (patch.dailyRuns !== undefined && userId !== OWNER) throw new HttpError(403, "每天的次数由这台 omem 的主人设置");
@@ -171,7 +171,7 @@ export async function updateAssistant(app: App, userId: string, id: string, patc
     ...(patch.description !== undefined ? { description: patch.description.trim() || undefined } : {}),
     ...(patch.dailyRuns !== undefined ? { dailyRuns: patch.dailyRuns ?? undefined } : {}),
   };
-  save(app, channel, channel.bindings(app).map((x) => (x.id === id ? next : x)));
+  await save(app, channel, channel.bindings(app).map((x) => (x.id === id ? next : x)));
   if (patch.enabled && !b.enabled && channel.enabled(app)) {
     await channel.startBot(app, id).catch((e) => console.warn(`[omem] 助手 ${id} 的机器人没有连上：`, (e as Error).message));
   }
@@ -179,10 +179,10 @@ export async function updateAssistant(app: App, userId: string, id: string, patc
 }
 
 /** Remove an assistant; its conversations stay. Its bot stops answering at the next restart. */
-export function removeAssistant(app: App, userId: string, id: string) {
+export async function removeAssistant(app: App, userId: string, id: string) {
   const channel = requireAssistantChannel();
   mine(app, channel, userId, id);
-  save(app, channel, channel.bindings(app).filter((x) => x.id !== id));
+  await save(app, channel, channel.bindings(app).filter((x) => x.id !== id));
   return { ok: true };
 }
 
@@ -198,15 +198,15 @@ export async function scanNewAssistant(app: App, userId: string, input: { name?:
   const { notify } = await import("../../kernel/asks/notify.ts");
   return await new Promise((resolve) => {
     channel.registerBot({ name: input.name?.trim() || undefined, onQr: (url, expires) => resolve({ url, expiresInMinutes: Math.round(expires / 60) }) })
-      .then(async (creds) => {
+      .then(async (creds) => dbTurn(async () => {
         const a = await createAssistant(app, userId, { ...input, agent, appId: creds.appId, appSecret: creds.appSecret, ownerOpenId: creds.ownerOpenId, brand: creds.brand });
-        notify(app, { title: `助手「${a.name}」已建好`, body: `飞书机器人 ${creds.appId} 已绑定${a.connected ? "并连上" : "，还没连上（看设置 → 渠道 → 机器人权限与事件）"}。在飞书里搜它的名字，私聊它试试。`, userId, link: "#/account" });
-      })
-      .catch((e) => {
+        await notify(app, { title: `助手「${a.name}」已建好`, body: `飞书机器人 ${creds.appId} 已绑定${a.connected ? "并连上" : "，还没连上（看设置 → 渠道 → 机器人权限与事件）"}。在飞书里搜它的名字，私聊它试试。`, userId, link: "#/account" });
+      }))
+      .catch((e) => dbTurn(async () => {
         const error = (e as Error).message;
         resolve({ error });
         // Past the link: the person no longer has the page's answer to look at.
-        notify(app, { title: "助手没有建成", body: error.slice(0, 300), userId, link: "#/account" });
-      });
+        await notify(app, { title: "助手没有建成", body: error.slice(0, 300), userId, link: "#/account" });
+      }));
   });
 }

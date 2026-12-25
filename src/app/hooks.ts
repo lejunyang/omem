@@ -13,10 +13,10 @@ import { upsertSource } from "../context/sources/store.ts";
  */
 type Turn = { role: "user" | "assistant"; text: string; at?: string };
 
-function spaceForCwd(app: App, cwd?: string) {
+async function spaceForCwd(app: App, cwd?: string) {
   if (cwd) {
     const target = resolve(cwd) + sep;
-    const match = listSpaces(app)
+    const match = (await listSpaces(app))
       .filter((s) => s.rootPath && target.startsWith(resolve(s.rootPath) + sep))
       .sort((a, b) => b.rootPath!.length - a.rootPath!.length)[0];
     if (match) return match.id;
@@ -55,13 +55,13 @@ function render(turns: Turn[]) {
   return turns.map((t) => `**${t.role === "user" ? "本人" : "Agent"}**${t.at ? `（${t.at.slice(0, 16).replace("T", " ")}）` : ""}：${truncate(t.text, 4000)}`).join("\n\n");
 }
 
-export function captureClaudeHook(app: App, payload: { session_id?: string; transcript_path?: string; cwd?: string }) {
+export async function captureClaudeHook(app: App, payload: { session_id?: string; transcript_path?: string; cwd?: string }) {
   if (!payload.transcript_path || !payload.session_id) return null;
   const turns = claudeTranscript(payload.transcript_path);
   if (!turns.some((t) => t.role === "user")) return null;
   const first = turns.find((t) => t.role === "user")!.text;
   return upsertSource(app, {
-    spaceId: spaceForCwd(app, payload.cwd),
+    spaceId: await spaceForCwd(app, payload.cwd),
     kind: "chat",
     uri: `agent:claude:${payload.session_id}`,
     title: `Claude Code：${truncate(first.replace(/\s+/g, " "), 50)}`,
@@ -71,16 +71,16 @@ export function captureClaudeHook(app: App, payload: { session_id?: string; tran
 }
 
 /** Codex `notify` passes one JSON argument per completed turn; turns are appended per working directory and day. */
-export function captureCodexNotify(app: App, payload: { type?: string; cwd?: string; "input-messages"?: string[]; "last-assistant-message"?: string; "thread-id"?: string }) {
+export async function captureCodexNotify(app: App, payload: { type?: string; cwd?: string; "input-messages"?: string[]; "last-assistant-message"?: string; "thread-id"?: string }) {
   if (payload.type !== "agent-turn-complete") return null;
-  const spaceId = spaceForCwd(app, payload.cwd);
+  const spaceId = await spaceForCwd(app, payload.cwd);
   const day = new Date().toISOString().slice(0, 10);
   const key = payload["thread-id"] ?? `${sha256(payload.cwd ?? "").slice(0, 10)}:${day}`;
   const at = new Date().toISOString();
   const turns: Turn[] = [...(payload["input-messages"] ?? []).map((text) => ({ role: "user" as const, text, at })), ...(payload["last-assistant-message"] ? [{ role: "assistant" as const, text: payload["last-assistant-message"], at }] : [])];
   if (!turns.length) return null;
   const uri = `agent:codex:${key}`;
-  const prev = one(app.db, "select text from sources where space_id = ? and uri = ? and deleted_at is null", spaceId, uri) as { text: string } | undefined;
+  const prev = await one(app.db, "select text from sources where space_id = ? and uri = ? and deleted_at is null", spaceId, uri) as { text: string } | undefined;
   return upsertSource(app, {
     spaceId,
     kind: "chat",

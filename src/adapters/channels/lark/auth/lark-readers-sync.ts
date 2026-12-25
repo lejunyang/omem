@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap, seqMap } from "../../../../core/seq.ts";
 import { larkConfig } from "../module/config.ts";
 import type { App } from "../../../../core/app.ts";
 import { noteGroupUsers } from "../../../../kernel/channels/events.ts";
@@ -39,26 +40,26 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
  * them by, or the person `lark_people` records under it, by email or by their other id. (Its `user_id`
  * is Feishu's tenant-wide id, not an account here.)
  */
-function userOfOpenId(app: App, openId: string): string | null {
-  const viaIdentity = (id: string | null) => (id ? one<{ user_id: string }>(app.db, "select user_id from identities where channel = 'lark' and external_id = ?", id)?.user_id ?? null : null);
-  const direct = viaIdentity(openId);
+async function userOfOpenId(app: App, openId: string): Promise<string | null> {
+  const viaIdentity = async (id: string | null) => (id ? (await one<{ user_id: string }>(app.db, "select user_id from identities where channel = 'lark' and external_id = ?", id))?.user_id ?? null : null);
+  const direct = await viaIdentity(openId);
   if (direct) return direct;
-  const p = one<{ email: string | null; cli: string | null; bot: string | null }>(app.db, "select email, cli_open_id cli, bot_open_id bot from lark_people where cli_open_id = ? or bot_open_id = ?", openId, openId);
+  const p = await one<{ email: string | null; cli: string | null; bot: string | null }>(app.db, "select email, cli_open_id cli, bot_open_id bot from lark_people where cli_open_id = ? or bot_open_id = ?", openId, openId);
   if (!p) return null;
-  const byEmail = p.email ? one<{ id: string }>(app.db, "select id from users where lower(email) = lower(?)", p.email)?.id : undefined;
-  return byEmail ?? viaIdentity(p.cli === openId ? p.bot : p.cli);
+  const byEmail = p.email ? (await one<{ id: string }>(app.db, "select id from users where lower(email) = lower(?)", p.email))?.id : undefined;
+  return byEmail ?? await viaIdentity(p.cli === openId ? p.bot : p.cli);
 }
 
 /** Capture and previews see the same person under either the CLI's or the bot's open_id. */
-export function capturedUser(app: App, senderId: string | null) {
-  const user = senderId && userOfOpenId(app, senderId);
-  return user && activeUser(findUser(app, user)) ? user : null;
+export async function capturedUser(app: App, senderId: string | null) {
+  const user = senderId && await userOfOpenId(app, senderId);
+  return user && activeUser(await findUser(app, user)) ? user : null;
 }
 
 /** The Feishu ids of everyone here but the owner, active or not (only to put the chats they spoke in first). */
-function memberOpenIds(app: App) {
-  const users = all<{ id: string; email: string | null }>(app.db, "select id, email from users where id != ?", OWNER);
-  return [...new Set(users.flatMap((u) => openIdsOf(app, u.id, u.email)))];
+async function memberOpenIds(app: App) {
+  const users = await all<{ id: string; email: string | null }>(app.db, "select id, email from users where id != ?", OWNER);
+  return [...new Set(await seqFlatMap(users, (u) => openIdsOf(app, u.id, u.email)))];
 }
 
 async function listMembers(app: App, chatId: string) {
@@ -84,7 +85,7 @@ async function listMembers(app: App, chatId: string) {
 /** Where someone's history in a chat starts, asked as them (their first visible message); null: unknown, so all of it. */
 async function historyStart(app: App, userId: string, chatId: string): Promise<number | null> {
   const { listConnections } = await import("../../../../kernel/identity/vault.ts");
-  if (!listConnections(app, userId).some((c) => c.provider === "lark" && c.status === "active")) return null;
+  if (!(await listConnections(app, userId)).some((c) => c.provider === "lark" && c.status === "active")) return null;
   try {
     const { larkCli } = await import("../lark-cli.ts");
     const { asLarkUser } = await import("./lark-user.ts");
@@ -92,15 +93,15 @@ async function historyStart(app: App, userId: string, chatId: string): Promise<n
     const first = (v?.data?.messages ?? [])[0] as { message_id?: string } | undefined;
     if (!first?.message_id) return null;
     // lark-cli prints the time to the minute; the stored message has it exactly.
-    return one<{ ms: number }>(app.db, "select create_ms ms from lark_messages where message_id = ?", first.message_id)?.ms ?? null;
+    return (await one<{ ms: number }>(app.db, "select create_ms ms from lark_messages where message_id = ?", first.message_id))?.ms ?? null;
   } catch {
     return null;
   }
 }
 
 /** Groups (and topic groups) captured here, the ones never listed and those members spoke in first. */
-function dueChats(app: App, limit: number) {
-  const memberIds = memberOpenIds(app);
+async function dueChats(app: App, limit: number) {
+  const memberIds = await memberOpenIds(app);
   // Each part is one indexed pass: asking per chat whether a member spoke there took seconds on a large library.
   return backgroundRows<{ chat_id: string }>(app, "lark-member-chats",
     `with chats as (select distinct substr(origin_key, 11) chat_id from sources where origin_key >= 'lark:chat:' and origin_key < 'lark:chat;' and deleted_at is null),
@@ -127,23 +128,23 @@ async function syncOneChat(app: App, chat_id: string) {
   const listed = await listMembers(app, chat_id);
   const at = new Date().toISOString();
   if (!listed) {
-    run(app.db, "insert into lark_chat_member_sync(chat_id, checked_at, ok, error) values(?, ?, 0, ?) on conflict(chat_id) do update set checked_at = excluded.checked_at, ok = 0, error = excluded.error", chat_id, at, "列不出成员（本人和机器人都不在群里，或没有权限）");
+    await run(app.db, "insert into lark_chat_member_sync(chat_id, checked_at, ok, error) values(?, ?, 0, ?) on conflict(chat_id) do update set checked_at = excluded.checked_at, ok = 0, error = excluded.error", chat_id, at, "列不出成员（本人和机器人都不在群里，或没有权限）");
     return false;
   }
-  const members = listed.ids.map((id) => userOfOpenId(app, id));
-  const host = hostAccount(app).userId;
-  const had = new Set(all<{ user_id: string }>(app.db, "select user_id from lark_chat_members where chat_id = ?", chat_id).map((r) => r.user_id));
+  const members = await seqMap(listed.ids, (id) => userOfOpenId(app, id));
+  const host = (await hostAccount(app)).userId;
+  const had = new Set((await all<{ user_id: string }>(app.db, "select user_id from lark_chat_members where chat_id = ?", chat_id)).map((r) => r.user_id));
   // Someone disabled stays on the roster they are on (they read nothing), and is not taken in: that asks Feishu as them.
-  const users = new Set(members.filter((u): u is string => !!u && u !== host && (had.has(u) ? findUser(app, u)?.status === "active" : activeUser(findUser(app, u)))));
+  const users = new Set(await seqFilter(members, async (u): Promise<boolean> => !!u && u !== host && (had.has(u) ? (await findUser(app, u))?.status === "active" : activeUser(await findUser(app, u)))) as string[]);
   const starts = new Map<string, number | null>();
   for (const u of users) if (!had.has(u)) starts.set(u, await historyStart(app, u, chat_id));
-  tx(app.db, () => {
+  await tx(app.db, async () => {
     for (const u of users)
-      run(app.db, `insert into lark_chat_members(chat_id, user_id, since_ms, since_checked, listed_at) values(?, ?, ?, ?, ?)
+      await run(app.db, `insert into lark_chat_members(chat_id, user_id, since_ms, since_checked, listed_at) values(?, ?, ?, ?, ?)
           on conflict(chat_id, user_id) do update set listed_at = excluded.listed_at`, chat_id, u, starts.get(u) ?? null, starts.has(u) ? 1 : 0, at);
     // A list cut short says nothing about who left.
-    if (listed.complete) for (const u of had) if (!users.has(u)) run(app.db, "delete from lark_chat_members where chat_id = ? and user_id = ?", chat_id, u);
-    run(app.db, "insert into lark_chat_member_sync(chat_id, checked_at, ok, error) values(?, ?, 1, null) on conflict(chat_id) do update set checked_at = excluded.checked_at, ok = 1, error = null", chat_id, at);
+    if (listed.complete) for (const u of had) if (!users.has(u)) await run(app.db, "delete from lark_chat_members where chat_id = ? and user_id = ?", chat_id, u);
+    await run(app.db, "insert into lark_chat_member_sync(chat_id, checked_at, ok, error) values(?, ?, 1, null) on conflict(chat_id) do update set checked_at = excluded.checked_at, ok = 1, error = null", chat_id, at);
   });
   // The reader table deliberately leaves out the host. Rules count everyone on the roster.
   noteGroupUsers(app, chat_id, members.includes(host) ? [host] : [], listed.complete);
@@ -154,15 +155,15 @@ async function syncOneChat(app: App, chat_id: string) {
  * Whether this member is in the chat: on its roster; where Feishu gives none (a private chat, a group
  * neither the owner nor the bot is in), their own capture reads it.
  */
-export function memberInChat(app: App, userId: string, chatId: string) {
-  if (readerChats(app, userId).has(chatId)) return true;
-  return !one(app.db, "select 1 from lark_chat_member_sync where chat_id = ? and ok = 1", chatId) && !!one(app.db, "select 1 from kv where key = ?", `lark_member_cursor:${userId}:${chatId}`);
+export async function memberInChat(app: App, userId: string, chatId: string) {
+  if ((await readerChats(app, userId)).has(chatId)) return true;
+  return !await one(app.db, "select 1 from lark_chat_member_sync where chat_id = ? and ok = 1", chatId) && !!await one(app.db, "select 1 from kv where key = ?", `lark_member_cursor:${userId}:${chatId}`);
 }
 
 /** The same, asking Feishu for the roster first when they are not on the one kept and it is not just listed (a new group, someone who just joined). */
 export async function memberInChatNow(app: App, userId: string, chatId: string) {
-  if (memberInChat(app, userId, chatId)) return true;
-  const at = one<{ checked_at: string }>(app.db, "select checked_at from lark_chat_member_sync where chat_id = ?", chatId)?.checked_at;
+  if (await memberInChat(app, userId, chatId)) return true;
+  const at = (await one<{ checked_at: string }>(app.db, "select checked_at from lark_chat_member_sync where chat_id = ?", chatId))?.checked_at;
   if (at && at > ago(10 * 60_000)) return false;
   if (await syncOneChat(app, chatId)) forgetReaders(app);
   return memberInChat(app, userId, chatId);
@@ -192,17 +193,17 @@ export async function syncDocPublic(app: App, limit = BUDGET.docs) {
   }, 60_000);
   let changed = 0;
   for (const d of due) {
-    const type = docObjType(app, d.token, d.uri);
+    const type = await docObjType(app, d.token, d.uri);
     const at = new Date().toISOString();
     try {
       const share = await linkShare(d.token, type);
-      run(app.db, `insert into lark_doc_public(token, obj_type, link_share, open, checked_at, ok, error) values(?, ?, ?, ?, ?, 1, null)
+      await run(app.db, `insert into lark_doc_public(token, obj_type, link_share, open, checked_at, ok, error) values(?, ?, ?, ?, ?, 1, null)
         on conflict(token) do update set obj_type = excluded.obj_type, link_share = excluded.link_share, open = excluded.open, checked_at = excluded.checked_at, ok = 1, error = null`,
         d.token, type, share, share && OPEN.has(share) ? 1 : 0, at);
       changed++;
     } catch (e) {
       // Not an answer: what was known stays.
-      run(app.db, `insert into lark_doc_public(token, obj_type, open, checked_at, ok, error) values(?, ?, 0, ?, 0, ?)
+      await run(app.db, `insert into lark_doc_public(token, obj_type, open, checked_at, ok, error) values(?, ?, 0, ?, 0, ?)
         on conflict(token) do update set checked_at = excluded.checked_at, ok = 0, error = excluded.error`, d.token, type, at, (e as Error).message.slice(0, 300));
     }
   }
@@ -214,8 +215,7 @@ export async function syncDocPublic(app: App, limit = BUDGET.docs) {
 export async function syncMemberDocAccess(app: App, limit = BUDGET.checks) {
   const { listConnections } = await import("../../../../kernel/identity/vault.ts");
   const { askFeishuAbout } = await import("../../../../kernel/identity/visibility.ts");
-  const people = [...new Set(listConnections(app).filter((c) => c.provider === "lark" && c.status === "active" && c.userId !== OWNER).map((c) => c.userId))]
-    .filter((u) => findUser(app, u)?.status === "active" && !findUser(app, u)?.disabledAt);
+  const people = await seqFilter([...new Set((await listConnections(app)).filter((c) => c.provider === "lark" && c.status === "active" && c.userId !== OWNER).map((c) => c.userId))], async (u) => (await findUser(app, u))?.status === "active" && !(await findUser(app, u))?.disabledAt);
   if (!people.length) return 0;
   const each = Math.max(1, Math.floor(limit / people.length));
   let asked = 0;
@@ -231,7 +231,7 @@ export async function syncMemberDocAccess(app: App, limit = BUDGET.checks) {
       const before = Date.now();
       await askFeishuAbout(app, u, d.id);
       // No answer (expired connection, missing scope): try this person again in a later batch.
-      const at = one<{ checked_at: string }>(app.db, "select checked_at from source_access where source_id = ? and user_id = ?", d.id, u)?.checked_at;
+      const at = (await one<{ checked_at: string }>(app.db, "select checked_at from source_access where source_id = ? and user_id = ?", d.id, u))?.checked_at;
       if (!at || Date.parse(at) < before - 1000) break;
       asked++;
     }
@@ -256,6 +256,6 @@ async function batch(app: App) {
 }
 
 /** Someone joined a group (the bot's event): list it again at the next batch. */
-export function chatMembersChanged(app: App, chatId: string) {
-  run(app.db, "update lark_chat_member_sync set checked_at = '' where chat_id = ?", chatId);
+export async function chatMembersChanged(app: App, chatId: string) {
+  await run(app.db, "update lark_chat_member_sync set checked_at = '' where chat_id = ?", chatId);
 }

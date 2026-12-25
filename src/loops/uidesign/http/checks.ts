@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -39,21 +40,21 @@ export function registerUiDesignCheckRoutes(server: FastifyInstance, app: App, w
       space: z.string().max(100).optional(), work: z.string().max(80).optional(), run: z.string().max(80).optional(), target: z.string().max(2000).optional(),
       kind: z.enum(["source", "page", "compare"]).optional(), limit: z.coerce.number().int().min(1).max(200).optional(),
     }), req.query);
-    return { checks: listChecks(app, accessibleSpaces(app, who(req)), q) };
+    return { checks: await listChecks(app, await accessibleSpaces(app, who(req)), q) };
   });
 
   server.get("/api/uidesign/checks/:id", async (req) => {
     const { status: s, pairs } = parse(z.strictObject({ status: status.optional(), pairs: z.enum(["1", "true"]).optional() }), req.query);
     const user = who(req);
-    const c = readCheck(app, accessibleSpaces(app, user), (req.params as { id: string }).id);
-    const findings = checkFindings(app, c.id, s);
-    const compare = c.kind === "compare" ? compareView(app, user, c, pairs ? checkFindings(app, c.id) : null) : null;
+    const c = await readCheck(app, await accessibleSpaces(app, user), (req.params as { id: string }).id);
+    const findings = await checkFindings(app, c.id, s);
+    const compare = c.kind === "compare" ? await compareView(app, user, c, pairs ? await checkFindings(app, c.id) : null) : null;
     return { check: c, findings, fix: await fixView(app, user, c), ...(compare ? { compare } : {}) };
   });
 
   server.get("/api/uidesign/findings", async (req) => {
     const q = parse(z.strictObject({ space: z.string().max(100).optional(), status: status.optional(), limit: z.coerce.number().int().min(1).max(500).optional() }), req.query);
-    return { findings: listFindings(app, accessibleSpaces(app, who(req)), q) };
+    return { findings: await listFindings(app, await accessibleSpaces(app, who(req)), q) };
   });
 
   // Batch: [{ id, status, note?, exception? }]; exception (with ignored and a note) proposes the spec exception.
@@ -62,7 +63,7 @@ export function registerUiDesignCheckRoutes(server: FastifyInstance, app: App, w
       updates: z.array(z.strictObject({ id: z.string().min(1).max(80), status, note: z.string().max(1000).optional(), exception: z.boolean().optional() })).min(1).max(500),
     }), req.body);
     const user = who(req);
-    return { results: updateFindings(app, { userId: user, runId: null, conversationId: null }, accessibleSpaces(app, user), updates) };
+    return { results: await updateFindings(app, { userId: user, runId: null, conversationId: null }, await accessibleSpaces(app, user), updates) };
   });
 }
 
@@ -81,30 +82,30 @@ export type FixView = {
 const MAX_FIX_SPACES = 50;
 
 async function fixView(app: App, userId: string, c: UiCheck): Promise<FixView> {
-  const readable = accessibleSpaces(app, userId);
-  const repos = listSpaces(app).filter((s) => s.kind === "repo" && (!readable || readable.includes(s.id))).slice(0, MAX_FIX_SPACES);
+  const readable = await accessibleSpaces(app, userId);
+  const repos = (await listSpaces(app)).filter((s) => s.kind === "repo" && (!readable || readable.includes(s.id))).slice(0, MAX_FIX_SPACES);
   let sandbox: string | null = null;
   if (userId !== OWNER) {
     const { sandboxSupport } = await import("../../../kernel/agent/sandbox/sandbox.ts");
     const sb = sandboxSupport();
     if (!sb.ok) sandbox = `成员发起的要在沙箱里跑，这台机器不能把成员的运行放进沙箱（${sb.reason ?? "没有可用的沙箱"}），请本人发起`;
   }
-  const spaces = repos.map((s): FixTarget => {
+  const spaces = await seqMap(repos, async (s): Promise<FixTarget> => {
     const reason = !s.rootPath ? "这个仓库空间没有关联 Git 目录"
-      : !mayFix(app, userId, s.id) ? "你在这个仓库没有“只改样式的交办”的权限（uidesign.fix），请本人在成员设置里按仓库打开"
+      : !await mayFix(app, userId, s.id) ? "你在这个仓库没有“只改样式的交办”的权限（uidesign.fix），请本人在成员设置里按仓库打开"
       : !fixPathsOf(s)?.length ? "这个仓库还没有配可以改的路径：在空间设置 → 界面设计里填“只改样式的交办可以改的路径”"
       : sandbox;
     return { id: s.id, name: s.name, ok: !reason, ...(reason ? { reason } : {}) };
   });
-  const here = findSpace(app, c.spaceId);
-  return { space: here?.kind === "repo" ? here.id : null, branch: workBranch(app, c), spaces };
+  const here = await findSpace(app, c.spaceId);
+  return { space: here?.kind === "repo" ? here.id : null, branch: await workBranch(app, c), spaces };
 }
 
 /** The work branch of the delegation a check belongs to, in the check's repository (else its first). */
-function workBranch(app: App, c: UiCheck): string | null {
+async function workBranch(app: App, c: UiCheck): Promise<string | null> {
   if (!c.workId) return null;
   try {
-    const wts = (getRun(app, c.workId).output.worktrees ?? []) as { space?: string; branch?: string }[];
+    const wts = ((await getRun(app, c.workId)).output.worktrees ?? []) as { space?: string; branch?: string }[];
     return (wts.find((w) => w.space === c.spaceId) ?? wts[0])?.branch ?? null;
   } catch {
     return null;
@@ -160,12 +161,12 @@ const NO_SPEC: Spec = {
   tolerance: DEFAULT_TOLERANCE, readme: "",
 };
 
-function compareView(app: App, userId: string, c: UiCheck, findings: StoredFinding[] | null): CompareView {
+async function compareView(app: App, userId: string, c: UiCheck, findings: StoredFinding[] | null): Promise<CompareView> {
   const baseline = c.baseline ? readBaseline(c.baseline) : { kind: "other" as const, raw: "" };
   if (baseline.kind === "proto") {
     try {
-      const p = getProto(app, baseline.proto!);
-      const readable = accessibleSpaces(app, userId);
+      const p = await getProto(app, baseline.proto!);
+      const readable = await accessibleSpaces(app, userId);
       baseline.title = !readable || readable.includes(p.spaceId) || readable.includes(p.repoSpaceId) ? p.title : null;
     } catch {
       baseline.title = null;
@@ -185,7 +186,7 @@ function compareView(app: App, userId: string, c: UiCheck, findings: StoredFindi
   const expected = base.source === "figma" ? specNames(base, spec) : base;
 
   // The same anchors compare-check.ts picks: the kept pairs, else the selectors found once on each side.
-  const kept = findPairs(app, key.space, key.baseline, key.page, key.root);
+  const kept = await findPairs(app, key.space, key.baseline, key.page, key.root);
   const person = new Set<string>(), bySel = new Set<string>();
   const k = (p: NodePair) => `${p.expected}\u0001${p.actual}`;
   let anchors: NodePair[] | undefined;

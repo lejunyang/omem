@@ -340,7 +340,7 @@ process.on("message", async (m: Msg) => {
     } else if (m.t === "hook.accept") {
       const accept = hooks.get(m.name)?.accept;
       if (!accept) throw new Error(`回调 ${m.name} 没有 accept`);
-      value = runHookAccept(accept, m.req, m.state);
+      value = await runHookAccept(accept, m.req, m.state);
     } else if (m.t === "hook") {
       const def = hooks.get(m.name);
       if (!def) throw new Error(`没有回调 ${m.name}`);

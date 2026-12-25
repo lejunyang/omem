@@ -76,12 +76,12 @@ export type ModuleManifest = {
   askHandlers?: string[];
   runInputKeys?: string[];
   /** Veto a saved outbound reply owned by this module, even after restart. Non-owned replies must pass. */
-  recoveredReplyAllowed?: (app: App, from: { userId: string; createdAt: number; threadSettings: Readonly<Record<string, unknown>> }) => boolean;
+  recoveredReplyAllowed?: (app: App, from: { userId: string; createdAt: number; threadSettings: Readonly<Record<string, unknown>> }) => boolean | Promise<boolean>;
   roles?: { name: string; file: URL; group: string; upkeep?: boolean }[];
   runKinds?: Record<string, RunHandler>;
   /** 历史计数也要查，按全部内置角色展开，含已关闭模块。 */
   modelTasks?: (roles: readonly string[]) => readonly ModelTask[];
-  schedules?: { id: string; kind: string; cron: string; enabled: boolean; label: string; run(app: App, s: Schedule): unknown }[];
+  schedules?: { id: string; kind: string; cron: string; enabled: boolean; label: string; run(app: App, s: Schedule): unknown | Promise<unknown> }[];
   /** The groups its tools are in (tool-help.ts TOOL_GROUPS): `capability` is a capability or permission name, `doc` the page skills/omem/references/<doc>.md. */
   toolGroups?: { id: string; label: string; capability: string; doc: string; tools: string[] }[];
   /** Hand-in tools are only granted directly. Starters can launch coding or review. Review checks may use the tools marked for review. */
@@ -128,5 +128,5 @@ export type ModuleManifest = {
     privateChat?(app: App): { enabled: boolean; ai: string; group: string };
   };
   /** Sub-commands of the omem command line. */
-  cli?(program: Command, open: () => App): void;
+  cli?(program: Command, open: () => App | Promise<App>): void;
 };

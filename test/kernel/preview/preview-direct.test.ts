@@ -105,13 +105,13 @@ describe("rewriting a preview's own addresses", () => {
     for (const t of ["image/png", "font/woff2", "application/octet-stream", "application/wasm", ""]) expect(isTextual(t)).toBe(false);
   });
 
-  it("reads the port range", () => {
+  it("reads the port range", async () => {
     expect(parsePortRange("4400-4419")).toEqual({ from: 4400, to: 4419 });
     expect(parsePortRange(" 4400 - 4401 ")).toEqual({ from: 4400, to: 4401 });
     expect(parsePortRange("4400")).toEqual({ from: 4400, to: 4400 });
     for (const bad of ["80-90", "4419-4400", "4000-5000", "x", "", undefined]) expect(parsePortRange(bad)).toBeNull();
     // The settings card turns a way off with null or an empty value; the other keys stay.
-    const box = testApp();
+    const box = await testApp();
     box.config.preview = { ...box.config.preview, port: 4320, ports: "4400-4419", host: "omem.example.com" };
     const next = settingsPatch(box.config, { preview: { ...box.config.preview, ports: null, host: "" } }) as { preview: Record<string, unknown> };
     expect(next.preview).toEqual({ idleMinutes: 30, port: 4320 });
@@ -133,29 +133,29 @@ describe("rewriting a preview's own addresses", () => {
 });
 
 describe("prototype scene links", () => {
-  it("open on the preview's own port when its command sets no base path, by path when it does", () => {
-    const box = testApp();
+  it("open on the preview's own port when its command sets no base path, by path when it does", async () => {
+    const box = await testApp();
     const at = new Date().toISOString();
-    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, direct_port) values(?,?,?,?,?,?,?)", "pvdirect00001", "r1", "shop-web", "原型", "", at, 4401);
-    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at) values(?,?,?,?,?,?)", "pvpath0000001", "r1", "shop-web", "原型", "/pv/pvpath0000001/", at);
-    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at) values(?,?,?,?,?,?)", "pvnone0000001", "r1", "shop-web", "原型", "", at);
-    const link = (id: string) => sceneLink(previewShare(box, id), "/refund/1", "pending", "__mock=preset:{scene}");
+    await run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, direct_port) values(?,?,?,?,?,?,?)", "pvdirect00001", "r1", "shop-web", "原型", "", at, 4401);
+    await run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at) values(?,?,?,?,?,?)", "pvpath0000001", "r1", "shop-web", "原型", "/pv/pvpath0000001/", at);
+    await run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at) values(?,?,?,?,?,?)", "pvnone0000001", "r1", "shop-web", "原型", "", at);
+    const link = async (id: string) => sceneLink(await previewShare(box, id), "/refund/1", "pending", "__mock=preset:{scene}");
     try {
       // Both ways on.
       box.config.preview = { ...box.config.preview, port: 4320, host: "omem.example.com", ports: "4400-4419" };
       useDirectRange(box, parsePortRange(box.config.preview.ports));
-      expect(link("pvdirect00001")).toBe("http://omem.example.com:4401/refund/1?__mock=preset:pending");
-      expect(link("pvpath0000001")).toBe("http://omem.example.com:4320/pv/pvpath0000001/refund/1?__mock=preset:pending");
+      expect(await link("pvdirect00001")).toBe("http://omem.example.com:4401/refund/1?__mock=preset:pending");
+      expect(await link("pvpath0000001")).toBe("http://omem.example.com:4320/pv/pvpath0000001/refund/1?__mock=preset:pending");
       expect(sceneLinkHint(box, true)).toMatch(/要登录 omem/);
       // Only the preview port: a command without the base path has no link, and the hint says so as before.
       box.config.preview = { ...box.config.preview, ports: undefined };
       useDirectRange(box, null);
-      expect(link("pvdirect00001")).toBeNull();
-      expect(link("pvnone0000001")).toBeNull();
+      expect(await link("pvdirect00001")).toBeNull();
+      expect(await link("pvnone0000001")).toBeNull();
       expect(sceneLinkHint(box, false)).toMatch(/场景链接只能本人经 omem peer open 打开/);
       // Neither: as before.
       box.config.preview = { ...box.config.preview, port: undefined };
-      expect(previewShare(box, "pvpath0000001")).toBeNull();
+      expect(await previewShare(box, "pvpath0000001")).toBeNull();
       expect(sceneLinkHint(box, false)).toBe("这台 omem 没有开预览端口（preview.port），场景链接只能本人经 omem peer open 打开。");
     } finally {
       useDirectRange(box, null);
@@ -178,12 +178,12 @@ describe("a command that starts several dev servers", () => {
     setTimeout(() => createServer(page("main")).listen(main, "127.0.0.1"), 4000);
   `;
   // One omem for both cases (the previews' timer belongs to the omem that started the first one).
-  let env: { box: ReturnType<typeof testApp>; base: string } | null = null;
+  let env: { box: Awaited<ReturnType<typeof testApp>>; base: string } | null = null;
   async function start(named: boolean) {
     const work = mkdtempSync(join(tmpdir(), "omem-preview-main-"));
     writeFileSync(join(work, "two.mjs"), two);
     if (!env) {
-      const made = testApp();
+      const made = await testApp();
       made.config.token = "owner-secret";
       const server = await startServer(made, { port: 0, host: "127.0.0.1", quiet: true });
       closers.push(() => server.close());
@@ -192,10 +192,10 @@ describe("a command that starts several dev servers", () => {
     const { box, base } = env;
     // The sub application on the lower port: without a named port it is the first one that answers with a page.
     const sub = await freeRange(2), main = sub + 1;
-    const repo = createSpace(box, { name: named ? "示例商城前端" : "示例商城管理台", kind: "repo" });
-    updateSpace(box, repo.id, { settings: { setupCommand: "none", previewCommands: `主站${named ? `@${main}` : ""}: "${process.execPath}" two.mjs ${main} ${sub}` } });
-    const r = createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
-    setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
+    const repo = await createSpace(box, { name: named ? "示例商城前端" : "示例商城管理台", kind: "repo" });
+    await updateSpace(box, repo.id, { settings: { setupCommand: "none", previewCommands: `主站${named ? `@${main}` : ""}: "${process.execPath}" two.mjs ${main} ${sub}` } });
+    const r = await createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    await setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
     const auth = { authorization: "Bearer owner-secret", "content-type": "application/json" };
     const p = (await (await fetch(`${base}/api/previews`, { method: "POST", headers: auth, body: JSON.stringify({ run: r.id, space: repo.id }) })).json()) as { id: string; name: string; mainPort: number | null };
     closers.push(() => fetch(`${base}/api/previews/${p.id}`, { method: "DELETE", headers: auth }).catch(() => null));
@@ -206,49 +206,49 @@ describe("a command that starts several dev servers", () => {
     const { box, p, main, sub } = await start(true);
     expect(p).toMatchObject({ name: "主站", mainPort: main });
     // The sub application listens first: the preview is still “starting” for whoever opens it.
-    await until(async () => { const r = previewRoute(box, p.id, sub); return r.state === "starting" && (await refused(sub)) === false; });
-    expect(previewRoute(box, p.id).state).toBe("starting");
-    const route = await until(async () => { const r = previewRoute(box, p.id); return r.state === "running" ? r : null; });
+    await until(async () => { const r = await previewRoute(box, p.id, sub); return r.state === "starting" && (await refused(sub)) === false; });
+    expect((await previewRoute(box, p.id)).state).toBe("starting");
+    const route = await until(async () => { const r = await previewRoute(box, p.id); return r.state === "running" ? r : null; });
     expect(route).toMatchObject({ port: main, main });
     expect(route.ports).toContain(sub);
     // Its other port is still reachable by number (/~port/).
-    expect(previewRoute(box, p.id, sub)).toMatchObject({ state: "running", port: sub, main });
+    expect(await previewRoute(box, p.id, sub)).toMatchObject({ state: "running", port: sub, main });
   }, 90_000);
 
   it("no named port: the first one that answers with a page, as before", async () => {
     const { box, p, sub } = await start(false);
     expect(p.mainPort).toBeNull();
-    const route = await until(async () => { const r = previewRoute(box, p.id); return r.state === "running" ? r : null; });
+    const route = await until(async () => { const r = await previewRoute(box, p.id); return r.state === "running" ? r : null; });
     expect(route).toMatchObject({ port: sub, main: sub });
   }, 90_000);
 });
 
 describe("a preview made before the previews' own ports were switched on", () => {
   it("gets a port when its link is asked for, and starts again by it; one that was stopped does not", async () => {
-    const box = testApp();
+    const box = await testApp();
     const at = new Date().toISOString();
     const from = await freeRange(3);
     // Ended with omem (a restart) and for being idle: may start again. Stopped by a person: not.
-    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvold00000001", "r1", "shop-web", "原型", "", at, at, "omem");
-    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvold00000002", "r1", "shop-web", "原型", "", at, at, "stopped");
-    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvold00000003", "r1", "shop-web", "原型", "/pv/pvold00000003/", at, at, "idle");
+    await run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvold00000001", "r1", "shop-web", "原型", "", at, at, "omem");
+    await run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvold00000002", "r1", "shop-web", "原型", "", at, at, "stopped");
+    await run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind) values(?,?,?,?,?,?,?,?)", "pvold00000003", "r1", "shop-web", "原型", "/pv/pvold00000003/", at, at, "idle");
     try {
       // The range off: nothing to give.
-      expect(adoptDirectPort(box, "pvold00000001")).toBeNull();
+      expect(await adoptDirectPort(box, "pvold00000001")).toBeNull();
       box.config.preview = { ...box.config.preview, host: "omem.example.com", ports: `${from}-${from + 2}` };
       useDirectRange(box, parsePortRange(box.config.preview.ports));
-      expect(previewShare(box, "pvold00000001")).toMatchObject({ url: null, reason: expect.stringContaining("之前开的") });
-      expect(adoptDirectPort(box, "pvold00000001")).toBe(from);
-      expect(previewRecord(box, "pvold00000001")!.direct_port).toBe(from);
-      expect(previewShare(box, "pvold00000001")).toMatchObject({ url: `http://omem.example.com:${from}/`, via: "direct" });
+      expect(await previewShare(box, "pvold00000001")).toMatchObject({ url: null, reason: expect.stringContaining("之前开的") });
+      expect(await adoptDirectPort(box, "pvold00000001")).toBe(from);
+      expect((await previewRecord(box, "pvold00000001"))!.direct_port).toBe(from);
+      expect(await previewShare(box, "pvold00000001")).toMatchObject({ url: `http://omem.example.com:${from}/`, via: "direct" });
       // Asked again: the same port.
-      expect(adoptDirectPort(box, "pvold00000001")).toBe(from);
+      expect(await adoptDirectPort(box, "pvold00000001")).toBe(from);
       // Stopped by a person, or opened by path: none.
-      expect(adoptDirectPort(box, "pvold00000002")).toBeNull();
-      expect(adoptDirectPort(box, "pvold00000003")).toBeNull();
-      expect(previewRecord(box, "pvold00000002")!.direct_port).toBeNull();
+      expect(await adoptDirectPort(box, "pvold00000002")).toBeNull();
+      expect(await adoptDirectPort(box, "pvold00000003")).toBeNull();
+      expect((await previewRecord(box, "pvold00000002"))!.direct_port).toBeNull();
       // Its link no longer says “made before the ports”: what stands in the way now is its workspace (gone here).
-      expect(resumePreview(box, "pvold00000001")).toMatchObject({ ok: false, reason: expect.stringContaining("工作区") });
+      expect(await resumePreview(box, "pvold00000001")).toMatchObject({ ok: false, reason: expect.stringContaining("工作区") });
     } finally {
       useDirectRange(box, null);
     }
@@ -266,19 +266,19 @@ describe("a preview on its own port", () => {
     copyFileSync(join(import.meta.dirname, "../../fixtures", "preview-direct-server.mjs"), join(work, "server.mjs"));
     const command = `"${process.execPath}" server.mjs`;
 
-    const box = testApp();
+    const box = await testApp();
     box.config.token = "owner-secret";
     const from = await freeRange(2);
     box.config.preview = { ...box.config.preview, ports: `${from}-${from + 1}` };
-    const repo = createSpace(box, { name: "示例商城前端", kind: "repo" });
-    updateSpace(box, repo.id, { settings: { previewCommands: `商城: ${command}` } });
-    const r = createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
-    setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
-    createUser(box, { id: "xiaowang", name: "小王" });
-    addMember(box, repo.id, "xiaowang", "reader");
-    createUser(box, { id: "xiaolin", name: "小林" });
-    const wang = createSession(box, "xiaowang", { via: "lark" }).token;
-    const lin = createSession(box, "xiaolin", { via: "lark" }).token;
+    const repo = await createSpace(box, { name: "示例商城前端", kind: "repo" });
+    await updateSpace(box, repo.id, { settings: { previewCommands: `商城: ${command}` } });
+    const r = await createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    await setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
+    await createUser(box, { id: "xiaowang", name: "小王" });
+    await addMember(box, repo.id, "xiaowang", "reader");
+    await createUser(box, { id: "xiaolin", name: "小林" });
+    const wang = (await createSession(box, "xiaowang", { via: "lark" })).token;
+    const lin = (await createSession(box, "xiaolin", { via: "lark" })).token;
     const server = await startServer(box, { port: 0, host: "127.0.0.1", quiet: true });
     let closed = false;
     closers.push(() => (closed ? undefined : server.close()));
@@ -405,25 +405,25 @@ describe("a preview on its own port", () => {
     expect((await fetch(`${base}/api/me`, { headers: { cookie: `omem_sid=${wang}`, "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors" } })).status).toBe(200);
 
     // The range used up: another repository's preview runs without a port and says why.
-    const other = createSpace(box, { name: "示例商城后台", kind: "repo" });
-    updateSpace(box, other.id, { settings: { previewCommands: `后台: "${process.execPath}" -e "setInterval(function () {}, 1000)"` } });
-    setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }, { space: other.id, path: work, branch: "feat/refund" }] });
-    run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind, direct_port) values(?,?,?,?,?,?,?,?,?)", "pvkept0000000", r.id, other.id, "后台", "", new Date().toISOString(), new Date().toISOString(), "stopped", from + 1);
-    run(box.db, "insert into preview_keys(id, preview_id, key_hash, label, created_by, created_at, expires_at) values(?,?,?,?,?,?,?)", "pkkept", "pvkept0000000", "hash-kept", "", "xiaowang", new Date().toISOString(), new Date(Date.now() + 3600_000).toISOString());
+    const other = await createSpace(box, { name: "示例商城后台", kind: "repo" });
+    await updateSpace(box, other.id, { settings: { previewCommands: `后台: "${process.execPath}" -e "setInterval(function () {}, 1000)"` } });
+    await setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }, { space: other.id, path: work, branch: "feat/refund" }] });
+    await run(box.db, "insert into preview_records(id, run_id, space_id, name, base, started_at, ended_at, end_kind, direct_port) values(?,?,?,?,?,?,?,?,?)", "pvkept0000000", r.id, other.id, "后台", "", new Date().toISOString(), new Date().toISOString(), "stopped", from + 1);
+    await run(box.db, "insert into preview_keys(id, preview_id, key_hash, label, created_by, created_at, expires_at) values(?,?,?,?,?,?,?)", "pkkept", "pvkept0000000", "hash-kept", "", "xiaowang", new Date().toISOString(), new Date(Date.now() + 3600_000).toISOString());
     const crowded = await api<View & { id: string }>("/api/previews", { method: "POST", body: JSON.stringify({ run: r.id, space: other.id }) });
     expect(crowded.direct?.port).toBeNull();
     expect(crowded.direct?.reason).toMatch(/都被别的预览占着/);
     expect((await api<View>(`/api/previews/${crowded.id}`)).share).toMatchObject({ url: null, reason: expect.stringMatching(/都被别的预览占着/) });
     await api(`/api/previews/${crowded.id}`, { method: "DELETE" });
     // Without a live key the ended one's port is taken back.
-    run(box.db, "delete from preview_keys where id = 'pkkept'");
+    await run(box.db, "delete from preview_keys where id = 'pkkept'");
     const roomy = await api<View & { id: string }>("/api/previews", { method: "POST", body: JSON.stringify({ run: r.id, space: other.id }) });
     expect(roomy.direct).toEqual({ port: from + 1, reason: null });
-    expect(previewRecord(box, "pvkept0000000")!.direct_port).toBeNull();
+    expect((await previewRecord(box, "pvkept0000000"))!.direct_port).toBeNull();
     await api(`/api/previews/${roomy.id}`, { method: "DELETE" });
 
     // Stopped for being idle: its port keeps listening, the link starts it again under the same id and port.
-    stopPreview(box, id, "30 分钟没人看，停掉了", "idle");
+    await stopPreview(box, id, "30 分钟没人看，停掉了", "idle");
     const waiting = await get("/", { accept: "text/html" });
     expect(waiting.status).toBe(503);
     expect(await waiting.text()).toContain("预览正在启动");
@@ -432,7 +432,7 @@ describe("a preview on its own port", () => {
       return res.status === 200 ? (JSON.parse(await res.text()) as { url: string }) : null;
     });
     expect(back.url).toBe("/api/back");
-    expect(previewRecord(box, id)!.direct_port).toBe(from);
+    expect((await previewRecord(box, id))!.direct_port).toBe(from);
     expect((await api<View>(`/api/previews/${id}`)).direct).toEqual({ port: from, reason: null });
 
     // Stopped by its owner: the link says so for a while (410).
@@ -451,12 +451,12 @@ describe("a preview on its own port", () => {
   it("is off without preview.ports: previews are the owner's as before", async () => {
     const work = mkdtempSync(join(tmpdir(), "omem-preview-direct-off-"));
     copyFileSync(join(import.meta.dirname, "../../fixtures", "preview-direct-server.mjs"), join(work, "server.mjs"));
-    const box = testApp();
+    const box = await testApp();
     box.config.token = "owner-secret";
-    const repo = createSpace(box, { name: "示例商城前端", kind: "repo" });
-    updateSpace(box, repo.id, { settings: { previewCommands: `"${process.execPath}" server.mjs` } });
-    const r = createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
-    setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
+    const repo = await createSpace(box, { name: "示例商城前端", kind: "repo" });
+    await updateSpace(box, repo.id, { settings: { previewCommands: `"${process.execPath}" server.mjs` } });
+    const r = await createRun(box, { userId: "owner", kind: "code", spaceId: repo.id, title: "退款页改版", input: { task: "退款页改版" } });
+    await setRunOutput(box, r.id, { appliedTo: [{ space: repo.id, path: work, branch: "feat/refund" }] });
     const server = await startServer(box, { port: 0, host: "127.0.0.1", quiet: true });
     closers.push(() => server.close());
     const base = `http://127.0.0.1:${(server.server.address() as { port: number }).port}`;
@@ -464,7 +464,7 @@ describe("a preview on its own port", () => {
     const p = (await (await fetch(`${base}/api/previews`, { method: "POST", headers: auth, body: JSON.stringify({ run: r.id, space: repo.id }) })).json()) as { id: string; direct: unknown; base: string };
     expect(p.base).toBe("/");
     expect(p.direct).toBeNull();
-    expect(previewRecord(box, p.id)!.direct_port).toBeNull();
+    expect((await previewRecord(box, p.id))!.direct_port).toBeNull();
     expect(((await (await fetch(`${base}/api/previews/${p.id}`, { headers: auth })).json()) as { share: unknown }).share).toBeNull();
     expect((await fetch(`${base}/api/previews/${p.id}/keys`, { method: "POST", headers: auth, body: "{}" })).status).toBe(409);
     await fetch(`${base}/api/previews/${p.id}`, { method: "DELETE", headers: auth });

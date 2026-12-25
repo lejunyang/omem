@@ -1,3 +1,4 @@
+import { seqSome } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, iterate, one } from "../../../core/db.ts";
@@ -20,7 +21,7 @@ import { participated, supportsReadingTier } from "./reading-tier.ts";
 
 declare module "../../../kernel/modules/extension-points.ts" {
   interface ExtensionPoints {
-    ingestRulesNaming: (app: App, chatId: string, title: string, limit: number) => string;
+    ingestRulesNaming: (app: App, chatId: string, title: string, limit: number) => string | Promise<string>;
   }
 }
 
@@ -30,9 +31,9 @@ type Chat = { sourceId: string; title: string; empty: number; lastKeptAt: string
 export type ReadingStoreChange = { chats: Chat[]; exclude: string[] };
 
 /** 成员采集的会话可能只有群成员记录，本机采集的会话还可以从采集游标认出单聊。 */
-function groupChat(app: App, source: Source, chat: string) {
-  if (isPrivateChat(app, source) || source.meta.chatKind === "bot") return false;
-  return storedChannelSemantics("lark")?.capturedGroup(app, chat) ?? knownGroup(app, chat);
+async function groupChat(app: App, source: Source, chat: string) {
+  if (await isPrivateChat(app, source) || source.meta.chatKind === "bot") return false;
+  return await storedChannelSemantics("lark")?.capturedGroup(app, chat) ?? await knownGroup(app, chat);
 }
 
 /** 和连续读空一样，只看这一份自己的结果。每个空间倒着查一遍，找到最近一次就停；一直没有结果的会翻到底，所以看过几次运行就让出一下。 */
@@ -40,14 +41,14 @@ async function lastKept(app: App, userId: string, spaceId: string, chats: Chat[]
   const missing = new Map(chats.map(chat => [chat.sourceId, chat]));
   let looked = 0;
   // 中间会让出，游标不能一直开着：先只取编号，输入到时候再读。
-  for (const row of all<{ id: string; finished_at: string }>(app.db,
+  for (const row of await all<{ id: string; finished_at: string }>(app.db,
     `select id,finished_at from runs where user_id=? and space_id=? and kind='ingest' and status='done'
      order by finished_at desc`, userId, spaceId)) {
-    const { sourceIds, sourceStarts }: { sourceIds: string[]; sourceStarts?: Record<string, number> } = json(one<{ input: string }>(app.db, "select input from runs where id=?", row.id)?.input, { sourceIds: [] });
+    const { sourceIds, sourceStarts }: { sourceIds: string[]; sourceStarts?: Record<string, number> } = json((await one<{ input: string }>(app.db, "select input from runs where id=?", row.id))?.input, { sourceIds: [] });
     if (++looked % 20 === 0) await new Promise<void>(resolve => setImmediate(resolve));
-    if (!sourceIds.some(id => missing.has(id)) || !ingestKept(app, row.id)) continue;
-    const opened = openedSources(app, row.id, sourceIds.map(sourceId => ({ sourceId, from: sourceStarts?.[sourceId] ?? 1, to: Infinity })));
-    for (const id of keptSources(app, row.id, [...opened.keys()])) {
+    if (!sourceIds.some(id => missing.has(id)) || !await ingestKept(app, row.id)) continue;
+    const opened = await openedSources(app, row.id, sourceIds.map(sourceId => ({ sourceId, from: sourceStarts?.[sourceId] ?? 1, to: Infinity })));
+    for (const id of await keptSources(app, row.id, [...opened.keys()])) {
       const chat = missing.get(id);
       if (!chat) continue;
       chat.lastKeptAt = row.finished_at;
@@ -62,7 +63,7 @@ export async function proposeReadingStore(app: App) {
   if (!threshold || !contextActive("chats")) return;
   const since = Date.now() - 30 * day;
   const pending = new Set<string>(), undone = new Set<string>();
-  for (const row of all<{ state: string; origin: string; from_scope: string; result_refs: string; change: string }>(app.db,
+  for (const row of await all<{ state: string; origin: string; from_scope: string; result_refs: string; change: string }>(app.db,
     `select state,origin,from_scope,result_refs,change from proposals where kind=? and
       (state='pending' or (state='withdrawn' and decided_at>?) or (state='expired' and updated_at>?))`, kind, new Date(since).toISOString(), new Date(since).toISOString())) {
     const { userId } = JSON.parse(row.origin);
@@ -73,23 +74,23 @@ export async function proposeReadingStore(app: App) {
   }
   const batches = new Map<string, { userId: string; spaceId: string; scope: Level; chats: Chat[] }>();
   type Row = { id: string; space_id: string; owner_id: string; kind: string; reading_empty: number };
-  for (const { id, space_id: spaceId, owner_id: userId, kind: spaceKind, reading_empty: empty } of iterate<Row>(app.db,
+  for await (const { id, space_id: spaceId, owner_id: userId, kind: spaceKind, reading_empty: empty } of iterate<Row>(app.db,
     `select s.id,s.space_id,p.owner_id,p.kind,s.reading_empty from sources s join spaces p on p.id=s.space_id
      where s.kind='chat' and s.deleted_at is null and s.reading_tier is null and s.reading_empty>=?
      order by s.reading_empty desc,s.id`, threshold)) {
     const key = `${userId}/${spaceId}`;
     if (pending.has(key) || undone.has(`${userId}/src:${id}`) || batches.get(key)?.chats.length === 20) continue;
-    if (!can(app, userId, "sources.edit", { kind: "source", id })) continue;
-    const source = getSource(app, id);
-    const chat = chatOfSource(app, id);
-    if (!chat || !supportsReadingTier(source) || !groupChat(app, source, chat)) continue;
-    const pace = readingPace(app, source, userId);
+    if (!await can(app, userId, "sources.edit", { kind: "source", id })) continue;
+    const source = await getSource(app, id);
+    const chat = await chatOfSource(app, id);
+    if (!chat || !supportsReadingTier(source) || !await groupChat(app, source, chat)) continue;
+    const pace = await readingPace(app, source, userId);
     if (pace.tier !== "digest" || pace.demoted.count < threshold) continue;
-    if (participated(app, chat, userId, since) ||
-        extensions("ingestRulesNaming").some(naming => naming(app, chat, source.title, 1))) continue;
+    if (await participated(app, chat, userId, since) ||
+        await seqSome(extensions("ingestRulesNaming"), async naming => await naming(app, chat, source.title, 1))) continue;
     const scope: Level = spaceKind === "personal" ? { level: "personal", spaceId, userId } : { level: "space", spaceId };
     if (!batches.has(key)) batches.set(key, { userId, spaceId, scope, chats: [] });
-    batches.get(key)!.chats.push({ sourceId: id, title: source.title, empty, lastKeptAt: null, newLines: chatLinesSince(app, id, since).size });
+    batches.get(key)!.chats.push({ sourceId: id, title: source.title, empty, lastKeptAt: null, newLines: (await chatLinesSince(app, id, since)).size });
   }
   for (const { userId, spaceId, scope, chats } of batches.values()) {
     await lastKept(app, userId, spaceId, chats);
@@ -125,7 +126,7 @@ export const readingStoreProposalKind: ProposalKind = {
   async preview(_app, p) {
     return [{ label: "精读档位", before: "汇总", after: summary(p) }];
   },
-  commit(app, p, caller, action, note) {
+  async commit(app, p, caller, action, note) {
     if (action !== "adopt" && action !== "undo") return;
     const { chats, exclude } = p.change as ReadingStoreChange;
     const undo = action === "undo";
@@ -134,10 +135,10 @@ export const readingStoreProposalKind: ProposalKind = {
     for (const { sourceId } of chats) {
       const ref = `src:${sourceId}`;
       if (undo ? !p.resultRefs.includes(ref) : omitted.includes(sourceId)) continue;
-      if (!can(app, caller.userId, "sources.edit", { kind: "source", id: sourceId })) throw new HttpError(403, "没有权限修改这份材料的档位");
-      if (!setReadingTier(app, sourceId, undo ? null : "store", "proposal")) continue;
-      if (undo) clearReadingEmpty(app, sourceId);
-      retimeIngest(app, getSource(app, sourceId));
+      if (!await can(app, caller.userId, "sources.edit", { kind: "source", id: sourceId })) throw new HttpError(403, "没有权限修改这份材料的档位");
+      if (!await setReadingTier(app, sourceId, undo ? null : "store", "proposal")) continue;
+      if (undo) await clearReadingEmpty(app, sourceId);
+      await retimeIngest(app, await getSource(app, sourceId));
       resultRefs.push(ref);
     }
     return { resultRefs: undo ? p.resultRefs : resultRefs, undoUntil: undo ? null : new Date(Date.now() + 7 * day).toISOString() };

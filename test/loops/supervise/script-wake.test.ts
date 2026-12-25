@@ -44,12 +44,12 @@ describe("conditions on a script's output", () => {
 });
 
 describe("a wake that waits on a script", () => {
-  let app: ReturnType<typeof testApp>, thread: ReturnType<typeof createThread>, ctx: NonNullable<ReturnType<typeof toolContextForToken>>, file: string;
+  let app: Awaited<ReturnType<typeof testApp>>, thread: Awaited<ReturnType<typeof createThread>>, ctx: NonNullable<Awaited<ReturnType<typeof toolContextForToken>>>, file: string;
   /** What the script prints next. “!” makes it fail. */
   const prints = (text: string) => writeFileSync(file, text);
   const CODE = `import fs from "node:fs";const e=JSON.parse(fs.readFileSync(0,"utf8"));const t=fs.readFileSync(e.args.file,"utf8");if(t==="!"){console.error("连不上");process.exit(2)}fs.appendFileSync(e.args.file+".log","x");console.log(t)`;
   const checked = () => existsSync(`${file}.log`) ? readFileSync(`${file}.log`, "utf8").length : 0;
-  const tick = async (id: string) => __testHandlers.get("wake")!({ app, run: getRun(app, id), signal: new AbortController().signal } as never) as Promise<{ summary: string; runId?: string }>;
+  const tick = async (id: string) => __testHandlers.get("wake")!({ app, run: await getRun(app, id), signal: new AbortController().signal } as never) as Promise<{ summary: string; runId?: string }>;
   const quietTick = async (id: string) => {
     const e = await tick(id).then((r) => new Error(`woke: ${r.summary}`), (e) => e);
     expect(e, e?.message).toBeInstanceOf(ResumeRunAt);
@@ -59,13 +59,13 @@ describe("a wake that waits on a script", () => {
     callTool(ctx, "wake", { note, on_script: { script: "错误数", args: { file }, when: { field: "json.errors", op: "gte", value: "10" }, ...on } });
   const idOf = (text: string) => /已设唤醒 (\S+)：/.exec(text)![1];
 
-  beforeEach(() => {
-    app = testApp();
+  beforeEach(async () => {
+    app = await testApp();
     file = join(mkdtempSync(join(tmpdir(), "omem-script-wake-")), "out.txt");
-    thread = createThread(app, { spaceId: "personal", channel: "web", userId: OWNER });
-    run(app.db, "insert into runs(id,kind,space_id,status,title,input,user_id,created_at) values(?,?,?,?,?,?,?,?)", "r_setter", "ask", "personal", "running", "t", JSON.stringify({ conversationId: thread.id }), OWNER, new Date().toISOString());
-    ctx = toolContextForToken(app, issueToolToken({ userId: OWNER, runId: "r_setter", spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
-    saveProbe(app, { name: "错误数", description: "查一个服务的错误数，参数 file", runtime: "node", code: CODE }, OWNER);
+    thread = await createThread(app, { spaceId: "personal", channel: "web", userId: OWNER });
+    await run(app.db, "insert into runs(id,kind,space_id,status,title,input,user_id,created_at) values(?,?,?,?,?,?,?,?)", "r_setter", "ask", "personal", "running", "t", JSON.stringify({ conversationId: thread.id }), OWNER, new Date().toISOString());
+    ctx = (await toolContextForToken(app, issueToolToken({ userId: OWNER, runId: "r_setter", spaceId: "personal", spaces: null, tools: null, actor: "agent" })))!;
+    await saveProbe(app, { name: "错误数", description: "查一个服务的错误数，参数 file", runtime: "node", code: CODE }, OWNER);
   });
   afterEach(() => new Promise<void>((r) => setImmediate(r)));
 
@@ -77,21 +77,21 @@ describe("a wake that waits on a script", () => {
     expect(r.text).toContain('{"errors":1}');
     const id = idOf(r.text);
     expect(checked()).toBe(1);
-    const before = listRuns(app, {}).length;
+    const before = (await listRuns(app, {})).length;
     const next = await quietTick(id);
     expect(Date.parse(next.at) - Date.now()).toBeGreaterThan(4 * 60_000);
     await quietTick(id);
-    expect(listRuns(app, {}).length).toBe(before);
-    expect(threadMessages(app, thread.id)).toHaveLength(0);
-    expect(queueReason(app, getRun(app, id))).toContain("再查一次");
-    const [w] = pendingWakes(app, { conversationId: thread.id });
+    expect((await listRuns(app, {})).length).toBe(before);
+    expect(await threadMessages(app, thread.id)).toHaveLength(0);
+    expect(await queueReason(app, await getRun(app, id))).toContain("再查一次");
+    const [w] = await pendingWakes(app, { conversationId: thread.id });
     expect(w).toMatchObject({ id, kind: "script", script: { name: "错误数", every: "每 5 分钟", checks: 3, condition: "errors 至少 10" } });
     expect(w.script!.recent[0]).toMatchObject({ ok: true, met: false, text: '{"errors":1}' });
 
     prints('{"errors":31}');
     const fired = await tick(id);
-    expect(getRun(app, fired.runId!)).toMatchObject({ kind: "ask", input: { conversationId: thread.id, wake: true } });
-    const [note] = threadMessages(app, thread.id);
+    expect(await getRun(app, fired.runId!)).toMatchObject({ kind: "ask", input: { conversationId: thread.id, wake: true } });
+    const [note] = await threadMessages(app, thread.id);
     expect(note.text).toContain("错误多了就查原因");
     expect(note.text).toContain("errors 至少 10");
     expect(note.text).toContain('```text\n{"errors":31}\n```');
@@ -124,14 +124,14 @@ describe("a wake that waits on a script", () => {
     await quietTick(id);
     await quietTick(id);
     expect((await tick(id)).summary).toMatch(/连续 3 次没给出能判断的结果：退出码 2：连不上/);
-    expect(threadMessages(app, thread.id)).toHaveLength(1);
+    expect(await threadMessages(app, thread.id)).toHaveLength(1);
   }, 60_000);
 
   it("wakes at the latest time even though nothing happened", async () => {
     prints('{"errors":1}');
     const id = idOf((await set({ at_most: "30m" })).text);
     await quietTick(id);
-    run(app.db, "update runs set input = json_set(input, '$.onScript.until', ?) where id = ?", new Date(Date.now() - 1000).toISOString(), id);
+    await run(app.db, "update runs set input = json_set(input, '$.onScript.until', ?) where id = ?", new Date(Date.now() - 1000).toISOString(), id);
     expect((await tick(id)).summary).toContain("条件一直没满足");
   }, 60_000);
 
@@ -140,7 +140,7 @@ describe("a wake that waits on a script", () => {
     const broken = await set({});
     expect(broken).toMatchObject({ isError: true });
     expect(broken.text).toContain("连不上");
-    saveProbe(app, { name: "写错了", description: "用了 require", runtime: "node", code: `const fs = require("fs");\n${"// 说明\n".repeat(80)}` }, OWNER);
+    await saveProbe(app, { name: "写错了", description: "用了 require", runtime: "node", code: `const fs = require("fs");\n${"// 说明\n".repeat(80)}` }, OWNER);
     expect((await set({ script: "写错了" })).text).toContain("require is not defined");
     prints('{"errors":99}');
     const already = await set({});
@@ -152,39 +152,39 @@ describe("a wake that waits on a script", () => {
     expect((await callTool(ctx, "wake", { note: "看看", on_script: {} })).text).toContain("- 错误数：");
     expect((await set({ every: "10s" })).isError).toBe(true);
     expect((await callTool(ctx, "wake", { note: "两种一起", after: "1h", on_script: { script: "错误数" } })).isError).toBe(true);
-    expect(pendingWakes(app)).toHaveLength(0);
+    expect(await pendingWakes(app)).toHaveLength(0);
   }, 60_000);
 
   it("waits for a proposed script to be saved, then checks it; 不要 wakes the agent to find another way", async () => {
     prints('{"errors":1}');
     const proposal = { name: "新脚本", description: "查错误数", runtime: "node" as const, code: CODE, why: "要反复查" };
     const propose = (name: string) => run(app.db, "insert into kv(key,value) values(?,?)", `rule-probe-proposed:${name}`, new Date().toISOString());
-    propose("新脚本");
+    await propose("新脚本");
     const r = await set({ script: "新脚本" });
     expect(r.text).toContain("等本人保存");
     const id = idOf(r.text);
     await quietTick(id);
     expect(checked()).toBe(0);
-    expect(pendingWakes(app)[0].script).toMatchObject({ waiting: true, checks: 0 });
-    decideProposal(app, { proposal }, "save", "本人");
+    expect((await pendingWakes(app))[0].script).toMatchObject({ waiting: true, checks: 0 });
+    await decideProposal(app, { proposal }, "save", "本人");
     await quietTick(id);
     expect(checked()).toBe(1);
 
-    propose("别的脚本");
+    await propose("别的脚本");
     const other = idOf((await set({ script: "别的脚本" })).text);
-    decideProposal(app, { proposal: { ...proposal, name: "别的脚本" } }, "drop", "本人");
+    await decideProposal(app, { proposal: { ...proposal, name: "别的脚本" } }, "drop", "本人");
     expect((await tick(other)).summary).toContain("不在预查库里");
   }, 60_000);
 
   it("honours skip_if_owner_replies, and says a script nobody saved in time was never run", async () => {
     prints('{"errors":1}');
     const r = await callTool(ctx, "wake", { note: "看一眼", skip_if_owner_replies: true, on_script: { script: "错误数", args: { file }, when: { field: "json.errors", op: "gte", value: "10" } } });
-    addMessage(app, thread.id, "user", "我自己看了", null, { userId: OWNER });
+    await addMessage(app, thread.id, "user", "我自己看了", null, { userId: OWNER });
     prints('{"errors":40}');
     expect((await tick(idOf(r.text))).summary).toContain("本人之后已经说过话");
-    run(app.db, "insert into kv(key,value) values('rule-probe-proposed:新脚本', '1')");
+    await run(app.db, "insert into kv(key,value) values('rule-probe-proposed:新脚本', '1')");
     const id = idOf((await set({ script: "新脚本" })).text);
-    run(app.db, "update runs set input = json_set(input, '$.onScript.until', ?) where id = ?", new Date(Date.now() - 1000).toISOString(), id);
+    await run(app.db, "update runs set input = json_set(input, '$.onScript.until', ?) where id = ?", new Date(Date.now() - 1000).toISOString(), id);
     expect((await tick(id)).summary).toContain("还没保存，一次都没查");
   }, 60_000);
 
@@ -192,17 +192,17 @@ describe("a wake that waits on a script", () => {
     prints("a".repeat(30_000));
     const long = idOf((await set({ when: { field: "changed", op: "is", value: true } })).text);
     await quietTick(long);
-    cancelRun(app, long);
+    await cancelRun(app, long);
     prints("a");
     const id = idOf((await set({ when: { field: "changed", op: "is", value: true } })).text);
     await new Promise((r) => setTimeout(r, 5));
-    saveProbe(app, { ...getProbe(app, "错误数")!, code: CODE.replace("console.log(t)", "console.log('v2 '+t)") }, OWNER);
+    await saveProbe(app, { ...(await getProbe(app, "错误数"))!, code: CODE.replace("console.log(t)", "console.log('v2 '+t)") }, OWNER);
     await quietTick(id);
     prints("b");
     expect((await tick(id)).summary).toContain("输出和开始时不一样");
     prints("a");
     const gone = idOf((await set({ when: { field: "changed", op: "is", value: true } })).text);
-    deleteProbe(app, "错误数", OWNER);
+    await deleteProbe(app, "错误数", OWNER);
     expect((await tick(gone)).summary).toContain("不在预查库里");
   }, 60_000);
 
@@ -211,21 +211,21 @@ describe("a wake that waits on a script", () => {
     const id = idOf((await set({})).text);
     expect((await callTool(ctx, "cancel_wake", {})).text).toContain("[脚本]");
     await expect(cancelWake(app, id, "someone")).rejects.toThrow("没有这个唤醒");
-    run(app.db, "update runs set status='running' where id=?", id);
-    expect(pendingWakes(app).map((w) => w.id)).toEqual([id]);
-    run(app.db, "update runs set status='queued' where id=?", id);
+    await run(app.db, "update runs set status='running' where id=?", id);
+    expect((await pendingWakes(app)).map((w) => w.id)).toEqual([id]);
+    await run(app.db, "update runs set status='queued' where id=?", id);
     await cancelWake(app, id, OWNER);
-    expect(getRun(app, id).status).toBe("cancelled");
+    expect((await getRun(app, id)).status).toBe("cancelled");
     const other = idOf((await set({})).text);
     const n = checked();
-    run(app.db, "delete from conversations where id=?", thread.id);
+    await run(app.db, "delete from conversations where id=?", thread.id);
     expect((await tick(other)).summary).toContain("会话已不存在");
     expect(checked()).toBe(n);
-    cancelRun(app, other);
+    await cancelRun(app, other);
 
-    createUser(app, { id: "reader", name: "小林" });
-    run(app.db, "insert into runs(id,kind,space_id,status,title,input,user_id,created_at) values(?,?,?,?,?,?,?,?)", "r_member", "ask", "personal", "running", "t", "{}", "reader", new Date().toISOString());
-    const member = toolContextForToken(app, issueToolToken({ userId: "reader", runId: "r_member", spaceId: "personal", spaces: null, tools: null, actor: "agent" }))!;
+    await createUser(app, { id: "reader", name: "小林" });
+    await run(app.db, "insert into runs(id,kind,space_id,status,title,input,user_id,created_at) values(?,?,?,?,?,?,?,?)", "r_member", "ask", "personal", "running", "t", "{}", "reader", new Date().toISOString());
+    const member = (await toolContextForToken(app, issueToolToken({ userId: "reader", runId: "r_member", spaceId: "personal", spaces: null, tools: null, actor: "agent" })))!;
     expect((await callTool(member, "wake", { note: "x", agent: "assistant", on_script: { script: "错误数" } })).isError).toBe(true);
   }, 60_000);
 
@@ -240,18 +240,18 @@ describe("a wake that waits on a script", () => {
     __testHandlers.set("heartbeat", async () => { await gate; return {}; });
     __testHandlers.set("ask", async () => ({ quiet: true }));
     try {
-      const long = createRun(app, { userId: OWNER, kind: "heartbeat", title: "长任务" });
-      startWorker(app);
-      await vi.waitFor(() => expect(getRun(app, long.id).status).toBe("running"));
-      run(app.db, "update runs set not_before=? where id=?", new Date(Date.now() - 1000).toISOString(), id);
+      const long = await createRun(app, { userId: OWNER, kind: "heartbeat", title: "长任务" });
+      await startWorker(app);
+      await vi.waitFor(async () => expect((await getRun(app, long.id)).status).toBe("running"));
+      await run(app.db, "update runs set not_before=? where id=?", new Date(Date.now() - 1000).toISOString(), id);
       await vi.waitFor(() => expect(checked()).toBe(2), { timeout: 20_000 });
-      await vi.waitFor(() => expect(getRun(app, id).status).toBe("queued"), { timeout: 20_000 });
-      expect(Date.parse(one<{ not_before: string }>(app.db, "select not_before from runs where id=?", id)!.not_before)).toBeGreaterThan(Date.now());
-      expect(getRun(app, id).output.script).toMatchObject({ checks: 2 });
+      await vi.waitFor(async () => expect((await getRun(app, id)).status).toBe("queued"), { timeout: 20_000 });
+      expect(Date.parse((await one<{ not_before: string }>(app.db, "select not_before from runs where id=?", id))!.not_before)).toBeGreaterThan(Date.now());
+      expect((await getRun(app, id)).output.script).toMatchObject({ checks: 2 });
       prints('{"errors":40}');
-      run(app.db, "update runs set not_before=? where id=?", new Date(Date.now() - 1000).toISOString(), id);
+      await run(app.db, "update runs set not_before=? where id=?", new Date(Date.now() - 1000).toISOString(), id);
       expect((await waitForRun(app, id)).output.summary).toContain("errors 至少 10");
-      expect(getRun(app, long.id).status).toBe("running");
+      expect((await getRun(app, long.id)).status).toBe("running");
     } finally {
       release();
       stopWorker();
@@ -259,14 +259,14 @@ describe("a wake that waits on a script", () => {
     }
   }, 60_000);
 
-  it("does not overwrite code the owner changed after a change was proposed", () => {
-    const base = getProbe(app, "错误数")!.updatedAt;
+  it("does not overwrite code the owner changed after a change was proposed", async () => {
+    const base = (await getProbe(app, "错误数"))!.updatedAt;
     const proposal = { name: "错误数", description: "新说明", runtime: "node" as const, code: "console.log(2)", why: "少查一项", replace: true };
-    expect(decideProposal(app, { proposal: { ...proposal, base: "2020-01-01T00:00:00.000Z" } }, "save", "本人")).toMatchObject({ saved: false });
-    expect(getProbe(app, "错误数")!.code).toBe(CODE);
-    expect(decideProposal(app, { proposal: { ...proposal, base } }, "drop", "本人")).toMatchObject({ saved: false, note: "保留原来的代码" });
-    expect(decideProposal(app, { proposal: { ...proposal, base } }, "save", "本人")).toMatchObject({ saved: true });
-    expect(getProbe(app, "错误数")!.code).toBe("console.log(2)");
-    expect(one(app.db, "select 1 from kv where key like 'rule-probe-proposed:%'")).toBeUndefined();
+    expect(await decideProposal(app, { proposal: { ...proposal, base: "2020-01-01T00:00:00.000Z" } }, "save", "本人")).toMatchObject({ saved: false });
+    expect((await getProbe(app, "错误数"))!.code).toBe(CODE);
+    expect(await decideProposal(app, { proposal: { ...proposal, base } }, "drop", "本人")).toMatchObject({ saved: false, note: "保留原来的代码" });
+    expect(await decideProposal(app, { proposal: { ...proposal, base } }, "save", "本人")).toMatchObject({ saved: true });
+    expect((await getProbe(app, "错误数"))!.code).toBe("console.log(2)");
+    expect(await one(app.db, "select 1 from kv where key like 'rule-probe-proposed:%'")).toBeUndefined();
   });
 });

@@ -10,16 +10,16 @@ import { createUser } from "../../../../src/core/users.ts";
 import { testApp } from "../../../helpers.ts";
 
 const support = sandboxSupport();
-it.skipIf(!support.ok)("成员账号的沙箱看得到本次运行的临时目录：运行中交给它的附件能打开 " + (support.reason ?? ""), () => {
+it.skipIf(!support.ok)("成员账号的沙箱看得到本次运行的临时目录：运行中交给它的附件能打开 " + (support.reason ?? ""), async () => {
   const home = mkdtempSync(join(tmpdir(), "member-run-home-"));
   vi.stubEnv("HOME", home);
-  const app = testApp();
+  const app = await testApp();
   try {
     const profile = agentProfileSchema.parse({ id: "sample", command: process.execPath, transport: "acp",
       account: { owns: [".sample/backend"], dirs: [".sample/backend"] } });
     app.config.agents.profiles = [profile];
-    createUser(app, { id: "member", name: "示例成员" });
-    const member = accountRun(app, "member", accountEntry(app, profile.id)!);
+    await createUser(app, { id: "member", name: "示例成员" });
+    const member = await accountRun(app, "member", accountEntry(app, profile.id)!);
     mkdirSync(member.home, { recursive: true });
     const cwd = join(app.home, "workspaces", "sample");
     mkdirSync(cwd, { recursive: true });

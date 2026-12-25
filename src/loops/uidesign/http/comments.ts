@@ -26,8 +26,8 @@ export function registerUiDesignCommentRoutes(server: FastifyInstance, app: App,
       status: z.enum(["open", "doing", "done", "dropped"]).optional(),
       scene: z.string().max(80).optional(),
     }), req.query);
-    const p = readProto(app, who(req), id(req));
-    return { proto: { id: p.id, title: p.title, version: p.version, status: p.status }, comments: listComments(app, by(req), p.id, q).map((c) => commentView(p, by(req), c)) };
+    const p = await readProto(app, who(req), id(req));
+    return { proto: { id: p.id, title: p.title, version: p.version, status: p.status }, comments: (await listComments(app, by(req), p.id, q)).map((c) => commentView(p, by(req), c)) };
   });
 
   server.post("/api/uidesign/protos/:id/comments", async (req) => {
@@ -47,7 +47,7 @@ export function registerUiDesignCommentRoutes(server: FastifyInstance, app: App,
       note: z.string().max(8000).optional(),
       image: z.object({ data: z.string().max(20_000_000), name: z.string().max(120).optional() }).optional(),
     }), req.body);
-    const p = readProto(app, who(req), id(req));
+    const p = await readProto(app, who(req), id(req));
     const at = b.pageUrl ? previewOfUrl(b.pageUrl) : null;
     const onPage = at && at.preview === p.previewId ? at : null;
     let shot: { id: string; url: string } | null = null;
@@ -57,9 +57,9 @@ export function registerUiDesignCommentRoutes(server: FastifyInstance, app: App,
       shot = await storeCommentImage(app, p, data, b.image.name ?? `批注-${p.id}.png`);
     }
     const body = [b.body.trim(), b.note?.trim() ? `---\n附注（${b.source === "extension" ? "浏览器扩展量的" : "补充"}）：\n${b.note.trim()}` : ""].filter(Boolean).join("\n\n");
-    const c = addComment(app, by(req), p.id, {
+    const c = await addComment(app, by(req), p.id, {
       body, version: b.version, source: b.source,
-      scene: b.scene ?? (onPage ? protoSceneOf(app, p, onPage.path) : null),
+      scene: b.scene ?? (onPage ? await protoSceneOf(app, p, onPage.path) : null),
       selector: b.selector ?? null,
       anchor: b.anchor || onPage ? { ...(b.anchor ?? {}), ...(onPage ? { path: onPage.path } : {}) } : null,
       shotId: shot?.id ?? null,
@@ -70,13 +70,13 @@ export function registerUiDesignCommentRoutes(server: FastifyInstance, app: App,
 
   server.post("/api/uidesign/comments/:id", async (req) => {
     const b = parse(z.object({ status: z.enum(["open", "done", "dropped"]).optional(), body: z.string().max(8000).optional() }), req.body);
-    const c = updateComment(app, by(req), id(req), b);
-    return commentView(readProto(app, who(req), c.protoId), by(req), getComment(app, c.id));
+    const c = await updateComment(app, by(req), id(req), b);
+    return commentView(await readProto(app, who(req), c.protoId), by(req), await getComment(app, c.id));
   });
 
   server.post("/api/uidesign/protos/:id/comments/hand-off", async (req) => {
     const b = parse(z.object({ note: z.string().max(4000).optional() }), req.body);
-    const r = handOffComments(app, who(req), id(req), b.note);
+    const r = await handOffComments(app, who(req), id(req), b.note);
     return { runId: r.runId, comments: r.comments.map((c) => c.seq) };
   });
 
@@ -84,9 +84,9 @@ export function registerUiDesignCommentRoutes(server: FastifyInstance, app: App,
   server.get("/api/uidesign/comment-target", async (req) => {
     const q = parse(z.object({ url: z.string().min(1).max(4000) }), req.query);
     const at = previewOfUrl(q.url);
-    const p = at ? protoByPreview(app, at.preview) : null;
+    const p = at ? await protoByPreview(app, at.preview) : null;
     if (!at || !p) throw new HttpError(404, "这个页面不是原型的预览");
-    readProto(app, who(req), p.id);
-    return { proto: { id: p.id, title: p.title, version: p.version, status: p.status }, scene: protoSceneOf(app, p, at.path) };
+    await readProto(app, who(req), p.id);
+    return { proto: { id: p.id, title: p.title, version: p.version, status: p.status }, scene: await protoSceneOf(app, p, at.path) };
   });
 }

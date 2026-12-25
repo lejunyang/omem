@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { afterEach, expect, it } from "vitest";
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
@@ -13,7 +14,7 @@ import { entriesFixture, find, done, type App } from "./entries-fixture.ts";
 const apps: App[] = [];
 afterEach(() => { apps.splice(0).forEach(done); setRerankerForTests(null); });
 afterEach(() => new Promise<void>(r => setImmediate(r)));
-const setup = () => { const f = entriesFixture(); apps.push(f.app); return f; };
+const setup = async () => { const f = await entriesFixture(); apps.push(f.app); return f; };
 
 /** Search with the reranker on, keeping the passages it was given. */
 async function findRead(app: App, userId: string) {
@@ -21,15 +22,15 @@ async function findRead(app: App, userId: string) {
   app.config.rerank.enabled = true;
   setRerankerForTests((_q, p) => ((passages = p), p.map(() => 0.5)));
   const hits = await find(app, userId);
-  return { hits, passages, presented: presentHits(app, hits, "退款审核") };
+  return { hits, passages, presented: await presentHits(app, hits, "退款审核") };
 }
 
 it("a Feishu document not yet checked: no heading of its body in the hit, the display or the reranker's text", async () => {
-  const { app, own, share } = setup();
-  const doc = upsertSource(app, { spaceId: own, kind: "doc", uri: "https://tenant.larkoffice.com/docx/doc_budget", title: "退款方案",
+  const { app, own, share } = await setup();
+  const doc = await upsertSource(app, { spaceId: own, kind: "doc", uri: "https://tenant.larkoffice.com/docx/doc_budget", title: "退款方案",
     text: "# 退款审核\n## 内部预算金额一百万元\n退款审核要附上预算说明", meta: { documentId: "doc_budget" } });
-  setVisibility(app, doc.id, "lark-access");
-  const entry = share("shop", doc.id);
+  await setVisibility(app, doc.id, "lark-access");
+  const entry = await share("shop", doc.id);
   const { hits, passages, presented } = await findRead(app, "lin");
   const hit = hits.find(h => h.sourceId === entry.id)!;
   expect(hit).toMatchObject({ title: "退款方案", path: "", access: "check" });
@@ -39,12 +40,12 @@ it("a Feishu document not yet checked: no heading of its body in the hit, the di
 });
 
 it("a file from someone's own folders: the file name and symbol, never the folders, in the hit, the display or the reranker's text", async () => {
-  const { app, own, share } = setup();
-  const config = upsertSource(app, { spaceId: own, kind: "code", uri: "private-notes/refund.json", title: "private-notes/refund.json",
+  const { app, own, share } = await setup();
+  const config = await upsertSource(app, { spaceId: own, kind: "code", uri: "private-notes/refund.json", title: "private-notes/refund.json",
     text: '{\n  "说明": "退款审核由客服发起",\n  "上限": 100\n}' });
-  const code = upsertSource(app, { spaceId: own, kind: "code", uri: "private-notes/refund-rules.ts", title: "private-notes/refund-rules.ts",
+  const code = await upsertSource(app, { spaceId: own, kind: "code", uri: "private-notes/refund-rules.ts", title: "private-notes/refund-rules.ts",
     text: "/** 退款审核的金额上限 */\nexport function refundLimit() {\n  return 100;\n}\n" });
-  const configEntry = share("shop", config.id), codeEntry = share("shop", code.id);
+  const configEntry = await share("shop", config.id), codeEntry = await share("shop", code.id);
   const { hits, passages, presented } = await findRead(app, "lin");
   expect(hits.find(h => h.sourceId === configEntry.id)).toMatchObject({ title: "refund.json", path: "refund.json", uri: `src:${configEntry.id}` });
   expect(hits.find(h => h.sourceId === codeEntry.id)).toMatchObject({ title: "refund-rules.ts", path: "refund-rules.ts#refundLimit", uri: `src:${codeEntry.id}` });
@@ -56,15 +57,15 @@ it("a file from someone's own folders: the file name and symbol, never the folde
 });
 
 it("a # in a file name stays part of the name: the folders go, the whole name and symbol stay", async () => {
-  const { app, own, share } = setup();
-  const config = upsertSource(app, { spaceId: own, kind: "code", uri: "private-notes/refund#draft.json", title: "private-notes/refund#draft.json",
+  const { app, own, share } = await setup();
+  const config = await upsertSource(app, { spaceId: own, kind: "code", uri: "private-notes/refund#draft.json", title: "private-notes/refund#draft.json",
     text: '{\n  "说明": "退款审核由客服发起"\n}' });
-  const code = upsertSource(app, { spaceId: own, kind: "code", uri: "private-notes/refund#draft.ts", title: "private-notes/refund#draft.ts",
+  const code = await upsertSource(app, { spaceId: own, kind: "code", uri: "private-notes/refund#draft.ts", title: "private-notes/refund#draft.ts",
     text: "/** 退款审核的金额上限 */\nexport function refundLimit() {\n  return 100;\n}\n" });
   // A title that is the tail of the kept path.
-  const tail = upsertSource(app, { spaceId: own, kind: "code", uri: "archive/private-notes/plan#v2.json", title: "private-notes/plan#v2.json",
+  const tail = await upsertSource(app, { spaceId: own, kind: "code", uri: "archive/private-notes/plan#v2.json", title: "private-notes/plan#v2.json",
     text: '{\n  "退款审核": "二次确认"\n}' });
-  const [configEntry, codeEntry, tailEntry] = [config, code, tail].map(s => share("shop", s.id));
+  const [configEntry, codeEntry, tailEntry] = await seqMap([config, code, tail], s => share("shop", s.id));
   const { hits, passages, presented } = await findRead(app, "lin");
   expect(hits.find(h => h.sourceId === configEntry.id)).toMatchObject({ title: "refund#draft.json", path: "refund#draft.json" });
   expect(hits.find(h => h.sourceId === codeEntry.id)).toMatchObject({ title: "refund#draft.ts", path: "refund#draft.ts#refundLimit" });

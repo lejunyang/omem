@@ -19,7 +19,7 @@ afterAll(async () => {
 async function node(id: string, config: object = {}) {
   const home = mkdtempSync(join(tmpdir(), `omem-peerback-${id}-`));
   writeFileSync(join(home, "config.json"), JSON.stringify(config));
-  const b = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   b.app.config.node = { id };
   b.app.config.token = `owner-${id}`;
   servers.push(b.server);
@@ -40,12 +40,12 @@ describe("calling back a device that dials out", () => {
     const laptop = await node("laptop", { agents: { profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")] }] } });
     const relay = await node("relay");
     const server = await node("server");
-    await addPeer(relay.app, invite(server.app, { userId: "owner", url: server.app.baseUrl! }).code);
-    await addPeer(laptop.app, invite(relay.app, { userId: "owner", url: relay.app.baseUrl! }).code);
-    await addPeer(laptop.app, invite(server.app, { userId: "owner", url: "http://unreachable.invalid" }).code, { via: "relay" });
+    await addPeer(relay.app, (await invite(server.app, { userId: "owner", url: server.app.baseUrl! })).code);
+    await addPeer(laptop.app, (await invite(relay.app, { userId: "owner", url: relay.app.baseUrl! })).code);
+    await addPeer(laptop.app, (await invite(server.app, { userId: "owner", url: "http://unreachable.invalid" })).code, { via: "relay" });
 
-    setServeBack(laptop.app, "relay", true);
-    setServeBack(laptop.app, "server", true);
+    await setServeBack(laptop.app, "relay", true);
+    await setServeBack(laptop.app, "server", true);
     await until(() => backState(laptop.app, "relay").serving?.state === "connected" && backState(laptop.app, "server").serving?.state === "connected");
     await until(() => !!backState(server.app, "laptop").incoming?.online && !!backState(relay.app, "laptop").incoming?.online);
     // The server learned of the laptop from its connection alone.
@@ -71,7 +71,7 @@ describe("calling back a device that dials out", () => {
     // server's service for a stream; tools stay on the server.
     server.app.config.agents.profiles = [{ id: "laptop-fake", name: "Fake（laptop）", transport: "acp", command: "omem", args: [], env: { OMEM_HOME: server.home, OMEM_PORT: new URL(server.app.baseUrl!).port }, idleTimeoutMs: 60_000, peer: { id: "laptop", agent: "fake" } }];
     server.app.config.agents.default = "laptop-fake";
-    saveConfig(server.app.config, server.home);
+    await saveConfig(server.app.config, server.home);
     const { runId } = await ask(server.app, { userId: "owner", text: "反向连接能用吗" });
     const run = await waitForRun(server.app, runId!);
     expect(run.error).toBeNull();
@@ -80,8 +80,8 @@ describe("calling back a device that dials out", () => {
 
     // Off: the laptop says goodbye, the server forgets it, the token is gone.
     const token = findPeer(laptop.app, "server")!.serveBack!.token;
-    setServeBack(laptop.app, "server", false);
-    expect(userForToken(laptop.app, token)).toBeNull();
+    await setServeBack(laptop.app, "server", false);
+    expect(await userForToken(laptop.app, token)).toBeNull();
     await until(() => !findPeer(server.app, "laptop"));
     await expect(peerJson(relay.app, "laptop", "/api/diag")).resolves.toMatchObject({ node: "laptop" });
   }, 120_000);

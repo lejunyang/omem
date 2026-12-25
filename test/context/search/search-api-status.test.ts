@@ -1,3 +1,4 @@
+import { seqMap, seqSome } from "../../../src/core/seq.ts";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, expect, it, vi } from "vitest";
@@ -21,10 +22,10 @@ const close: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => { for (const fn of close.splice(0).reverse()) await fn(); resetEmbedder(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 async function fixture() {
-  const app = testApp();
+  const app = await testApp();
   close.push(() => app.db.close());
   resetEmbedder();
-  upsertSource(app, { spaceId: "personal", kind: "note", uri: "private", title: "库内材料", text: "库内材料不应在检测请求里。" });
+  await upsertSource(app, { spaceId: "personal", kind: "note", uri: "private", title: "库内材料", text: "库内材料不应在检测请求里。" });
   const calls: { path: string; body: Record<string, unknown>; auth: string | undefined }[] = [];
   let fail = "", variant = false;
   const service = createServer(async (req, res) => {
@@ -62,7 +63,7 @@ it("两种检测使用未保存配置和密钥库，只发固定文本并返回�
   expect(calls.slice(1).every(c => c.body.query === RERANK_TEST_QUERY && JSON.stringify(c.body.documents) === JSON.stringify(RERANK_TEST_DOCUMENTS))).toBe(true);
   expect(calls.every(c => c.auth === "Bearer example-private-key")).toBe(true);
   expect(JSON.stringify(calls.map(c => c.body))).not.toContain("库内材料");
-  expect(all(app.db, "select id from chunks where embedding is not null")).toHaveLength(0);
+  expect(await all(app.db, "select id from chunks where embedding is not null")).toHaveLength(0);
 });
 
 it("状态显示积压和错误，HTTP 和坏 JSON 摘要、日志、配置都隐藏密钥", async () => {
@@ -89,11 +90,11 @@ it("状态显示积压和错误，HTTP 和坏 JSON 摘要、日志、配置都�
 
 it("向量状态统计已有分块和有效记忆，停用仍显示，计数走部分索引",async () => {
   const {app,server}=await fixture();
-  const memory=remember(app,{spaceId:"personal",kind:"fact",content:"项目 A 的验收规则",createdBy:"user"});
-  createSpace(app,{id:"wt-demo",name:"工作区"});
-  upsertSource(app,{spaceId:"wt-demo",kind:"note",uri:"worktree",title:"工作区",text:"工作区材料"});
+  const memory=await remember(app,{spaceId:"personal",kind:"fact",content:"项目 A 的验收规则",createdBy:"user"});
+  await createSpace(app,{id:"wt-demo",name:"工作区"});
+  await upsertSource(app,{spaceId:"wt-demo",kind:"note",uri:"worktree",title:"工作区",text:"工作区材料"});
   const vector=Buffer.from(new Float32Array([1,2]).buffer);
-  run(app.db,"update chunks set embedding=?",vector);run(app.db,"update memories set embedding=? where id=?",vector,memory.id);
+  await run(app.db,"update chunks set embedding=?",vector);await run(app.db,"update memories set embedding=? where id=?",vector,memory.id);
   const plans: string[]=[];
   const prepare=app.db.prepare.bind(app.db);
   vi.spyOn(app.db,"prepare").mockImplementation(sql => {
@@ -107,9 +108,9 @@ it("向量状态统计已有分块和有效记忆，停用仍显示，计数走�
     vi.mocked(app.db.prepare).mockRestore();
     const indexes = ["chunks_vector_space", "memories_embedded"];
     // No count reads a table whole; each of these partial indexes serves one of the counts.
-    const pg = plans.map(sql => postgresPlan(app.db, sql, [], indexes, { dropOthers: false })!).join("\n");
+    const pg = (await seqMap(plans, async sql => (await postgresPlan(app.db, sql, [], indexes, { dropOthers: false }))!)).join("\n");
     expect(pg, pg).not.toMatch(/Seq Scan on (chunks|memories)\b/);
-    for (const index of indexes) expect(plans.some(sql => postgresPlan(app.db, sql, [], [index])!.includes(index)), index).toBe(true);
+    for (const index of indexes) expect(await seqSome(plans, async sql => (await postgresPlan(app.db, sql, [], [index]))!.includes(index)), index).toBe(true);
     return;
   }
   expect(plans.filter(p=>/^SCAN (chunks|memories)\b/.test(p) && !p.includes("INDEX"))).toEqual([]);
@@ -151,7 +152,7 @@ it("未传检测配置时使用已保存配置，仍只发固定样例", async (
 it("检测与保存可清除服务商、地址和维度，保存前预览重建", async () => {
   const { app, server, calls, url } = await fixture();
   app.config.embeddings = configSchema.shape.embeddings.parse({ provider: "api", model: "embed", keyRef: "remote", url: "https://example.org/old", dimensions: 2 });
-  saveConfig(app.config, app.home);
+  await saveConfig(app.config, app.home);
   const clear = { url: null, dimensions: null };
   const probe = (payload: object) => server.inject({ method: "POST", url: "/api/search/embeddings/test", payload });
   const save = (embeddings: object, token = "") => server.inject({ method: "PUT", url: "/api/settings?confirmEmbedding=" + token, payload: { embeddings } });
@@ -201,9 +202,9 @@ it("重排检测整体使用请求api，null清掉服务商引用，环境变量
 
 it("有知识设置编辑权的成员仍改不了向量和重排，也调用不了检测", async () => {
   const f = await fixture();
-  createUser(f.app, { id: "editor", name: "编辑", role: "admin" });
+  await createUser(f.app, { id: "editor", name: "编辑", role: "admin" });
   f.app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('editor','settings.knowledge.edit','global','','allow','0','owner')").run();
-  const headers = { authorization: "Bearer " + createApiToken(f.app, "editor") };
+  const headers = { authorization: "Bearer " + await createApiToken(f.app, "editor") };
   for (const key of ["embeddings", "rerank"]) {
     expect((await f.server.inject({ method: "PUT", url: "/api/settings", headers, payload: { [key]: { provider: "api" } } })).statusCode).toBe(403);
     expect((await f.server.inject({ method: "POST", url: "/api/search/" + key + "/test", headers, payload: {} })).statusCode).toBe(403);

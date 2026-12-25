@@ -20,15 +20,15 @@ export const WAITING_MS = 6 * HOUR;
 /** 有过这么多天的新内容，才知道平时隔多久。 */
 const KNOWN_DAYS = 7;
 
-export function judgePolicy(app: App, now = Date.now()): Verdict[] {
-  return [judgeSources(app, now), judgeDecisions(app, now), judgeWaiting(app, now), judgeQuiet(app, now)];
+export async function judgePolicy(app: App, now = Date.now()): Promise<Verdict[]> {
+  return [await judgeSources(app, now), judgeDecisions(app, now), await judgeWaiting(app, now), await judgeQuiet(app, now)];
 }
 
-const members = (app: App) => { const host = hostAccount(app).userId; return listUsers(app).filter((u) => u.id !== host && activeUser(u)); };
+const members = async (app: App) => { const host = (await hostAccount(app)).userId; return (await listUsers(app)).filter((u) => u.id !== host && activeUser(u)); };
 /** 同一件事一天最多告诉一个成员一次。 */
-function tell(app: App, userId: string, v: Pick<Verdict, "kind" | "title" | "body">) {
+async function tell(app: App, userId: string, v: Pick<Verdict, "kind" | "title" | "body">) {
   const cause = `health:${v.kind}`;
-  return !recurringOf(app, cause, userId, 24) && !!notify(app, { userId, title: v.title, body: v.body, tone: "warning", plain: true, cause });
+  return !await recurringOf(app, cause, userId, 24) && !!await notify(app, { userId, title: v.title, body: v.body, tone: "warning", plain: true, cause });
 }
 const hours = (ms: number) => `${Math.floor(ms / HOUR)} 小时`;
 
@@ -41,10 +41,10 @@ type Seen = Record<string, { days: string[]; told?: boolean }>;
 const between = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
 
 /** 本人看整个库，成员看他的个人空间。隔的天数超过平时最长间隔的一倍半（至少两天）才算断了。 */
-export function judgeSources(app: App, now = Date.now()): Verdict {
+export async function judgeSources(app: App, now = Date.now()): Promise<Verdict> {
   const zone = app.config.timezone, today = zonedParts(now, zone).date;
-  const seen = json<Seen>(one<{ value: string }>(app.db, "select value from kv where key = ?", SEEN_KEY)?.value, {});
-  const newest = all<{ space_id: string; kind: keyof typeof KINDS; at: string | null }>(app.db, Object.keys(KINDS)
+  const seen = json<Seen>((await one<{ value: string }>(app.db, "select value from kv where key = ?", SEEN_KEY))?.value, {});
+  const newest = await all<{ space_id: string; kind: keyof typeof KINDS; at: string | null }>(app.db, Object.keys(KINDS)
     .map((k) => `select id space_id, '${k}' kind, (select max(updated_at) from sources where space_id = spaces.id and kind = '${k}') at from spaces`).join(" union all "));
   const lines: string[] = [], starts: string[] = [];
   const look = (key: string, kind: keyof typeof KINDS, at: string | undefined, who: string) => {
@@ -62,13 +62,13 @@ export function judgeSources(app: App, now = Date.now()): Verdict {
   };
   const kinds = Object.keys(KINDS) as (keyof typeof KINDS)[];
   for (const kind of kinds) look(`*:${kind}`, kind, newest.filter((r) => r.kind === kind && r.at).map((r) => r.at!).sort().at(-1), "");
-  for (const u of members(app)) {
+  for (const u of await members(app)) {
     const mine = newest.filter((r) => r.space_id === personalSpaceId(u.id));
     const out = kinds.flatMap((kind) => look(`${u.id}:${kind}`, kind, mine.find((r) => r.kind === kind)?.at ?? undefined, `${u.name}的`) ?? []);
-    if (out.length && tell(app, u.id, { kind: "sources", title: "你的材料好几天没有新内容了", body: [...out.map((x) => x.line), "多半是采集断了：看看 账号 里的飞书连接和浏览器扩展还能不能用。"].join("\n") }))
+    if (out.length && await tell(app, u.id, { kind: "sources", title: "你的材料好几天没有新内容了", body: [...out.map((x) => x.line), "多半是采集断了：看看 账号 里的飞书连接和浏览器扩展还能不能用。"].join("\n") }))
       for (const { s } of out) s.told = true;
   }
-  setKv(app.db, SEEN_KEY, JSON.stringify(seen));
+  await setKv(app.db, SEEN_KEY, JSON.stringify(seen));
   return { kind: "sources", bad: lines.length > 0, at: starts.sort().at(-1), title: "有材料好几天没有新内容了",
     body: [...lines, "多半是采集断了：登录过期、浏览器扩展没连上，或那边连不上。到 设置 里看对应的渠道；真的没有新内容就不用管。"].join("\n") };
 }
@@ -86,12 +86,12 @@ export function judgeDecisions(app: App, now = Date.now()): Verdict {
 
 // ---- 等着判的积压太久 ---------------------------------------------------------------------------
 
-export function judgeWaiting(app: App, now = Date.now()): Verdict {
+export async function judgeWaiting(app: App, now = Date.now()): Promise<Verdict> {
   const before = new Date(now - WAITING_MS).toISOString();
   // 编码任务排队等额度是常事，页面上另有说明。
-  const runs = all<{ user_id: string | null; at: string }>(app.db, `select user_id, case when not_before > created_at then not_before else created_at end at from runs
+  const runs = await all<{ user_id: string | null; at: string }>(app.db, `select user_id, case when not_before > created_at then not_before else created_at end at from runs
     where status = 'queued' and kind != 'code' and created_at <= ? and (not_before is null or not_before <= ?) order by at`, before, before);
-  const held = all<{ user_id: string | null; since: number }>(app.db, `select r.user_id, json_extract(h.value, '$.since') since
+  const held = await all<{ user_id: string | null; since: number }>(app.db, `select r.user_id, json_extract(h.value, '$.since') since
     from runs r, json_each(r.input, '$.appendWindow.held') h where r.status = 'queued' and r.kind = 'ingest' and json_extract(h.value, '$.since') <= ? order by since`, now - WAITING_MS);
   const v: Verdict = { kind: "backlog", bad: runs.length + held.length > 0, title: "后台有事情等了很久还没处理",
     body: [
@@ -99,21 +99,21 @@ export function judgeWaiting(app: App, now = Date.now()): Verdict {
       held.length ? `${held.length} 份材料等决策模型判要不要细读，最早的等了 ${hours(now - held[0].since)}；等满一天就照常读。` : "",
       "多半是 AI 的额度用完了或并行的名额不够：看 运行 页排队的，和 设置 → 后端与模型。",
     ].filter(Boolean).join("\n") };
-  const users = [...new Set([...runs, ...held].map((r) => r.user_id))], only = users.length === 1 && members(app).find((u) => u.id === users[0]);
-  if (only) tell(app, only.id, { ...v, title: "替你整理的材料等了很久还没处理" });
+  const users = [...new Set([...runs, ...held].map((r) => r.user_id))], only = users.length === 1 && (await members(app)).find((u) => u.id === users[0]);
+  if (only) await tell(app, only.id, { ...v, title: "替你整理的材料等了很久还没处理" });
   return v;
 }
 
 // ---- “不用管”的比例突然变高 ---------------------------------------------------------------------
 
 /** 最近一天和之前两周比：按平时的比例该有十条以上要管的，实际不到三分之一。 */
-export function judgeQuiet(app: App, now = Date.now()): Verdict {
+export async function judgeQuiet(app: App, now = Date.now()): Promise<Verdict> {
   const day = new Date(now - DAY).toISOString();
-  const rows = all<{ user_id: string; recent: number; n: number; quiet: number; days: number }>(app.db, `select r.user_id, case when h.at >= ? then 1 else 0 end recent, count(*) n,
+  const rows = await all<{ user_id: string; recent: number; n: number; quiet: number; days: number }>(app.db, `select r.user_id, case when h.at >= ? then 1 else 0 end recent, count(*) n,
       sum(case when h.verdict = 'quiet' then 1 else 0 end) quiet, count(distinct substr(h.at, 1, 10)) days
     from handled_messages h join runs r on r.id = h.run_id
     where h.actor in ('rule','watch','situation','mention') and h.at >= ? and h.verdict is not null and r.user_id is not null group by r.user_id, recent`, day, new Date(now - 15 * DAY).toISOString());
-  const people = members(app), lines: string[] = [];
+  const people = await members(app), lines: string[] = [];
   const percent = (x: { n: number; quiet: number }) => `${Math.round(x.quiet / x.n * 100)}%`;
   for (const last of rows.filter((r) => r.recent)) {
     const usual = rows.find((r) => r.user_id === last.user_id && !r.recent);
@@ -123,7 +123,7 @@ export function judgeQuiet(app: App, now = Date.now()): Verdict {
     const line = `最近一天判过 ${last.n} 条消息，${percent(last)} 判成“不用管”；之前两周是 ${percent(usual)}。`;
     const member = people.find((u) => u.id === last.user_id);
     lines.push(`- ${member ? `${member.name}：` : ""}${line}`);
-    if (member) tell(app, member.id, { kind: "quiet-rate", title: "你的消息突然大多判成了“不用管”", body: `${line}\n刚改过“有人找你”的设置就不用管；不然看看这一天的消息里有没有该提醒你的。` });
+    if (member) await tell(app, member.id, { kind: "quiet-rate", title: "你的消息突然大多判成了“不用管”", body: `${line}\n刚改过“有人找你”的设置就不用管；不然看看这一天的消息里有没有该提醒你的。` });
   }
   // `at` 不是今天：同一次变化只说一遍，两周后它就成了平时的比例。
   return { kind: "quiet-rate", bad: lines.length > 0, at: day, title: "消息突然大多判成了“不用管”",

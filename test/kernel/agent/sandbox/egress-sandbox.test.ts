@@ -15,14 +15,14 @@ import { testApp } from "../../../helpers.ts";
 
 const support = egressSupport();
 it.skipIf(!support.ok)("真实 bubblewrap 中 curl 直连失败、按规则访问、命令回调核对令牌 " + (support.reason ?? ""), async () => {
-  const app = testApp();
+  const app = await testApp();
   app.config.agents.accountIsolation = "require";
   const home = join(app.home, "account");
   mkdirSync(home);
   const seen: string[] = [];
   const upstream = createServer((req, res) => { seen.push(req.url!); res.end("upstream"); });
   const callback = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
-  const runId = createRun(app, { userId: "owner", kind: "ask", title: "代理验证" }).id;
+  const runId = (await createRun(app, { userId: "owner", kind: "ask", title: "代理验证" })).id;
   const token = issueToolToken({ runId, userId: "member", spaceId: "personal", actor: "agent", spaces: [], tools: null });
   try {
     upstream.listen(0, "127.0.0.1"); await once(upstream, "listening");
@@ -61,18 +61,18 @@ it.skipIf(!support.ok)("真实 bubblewrap 中 curl 直连失败、按规则访�
     const second = await launchRun(profile, { app, mcp: { baseUrl, url: baseUrl + "/mcp", token, stdio: { command: "", args: [] } } }, sandbox =>
       launch("/bin/sh", ["-c", script2], { cwd: home, sandbox, env: { OMEM_URL: baseUrl, OMEM_TOKEN: token } }));
     await once(second.stdout, "data");
-    revokeToolToken(token);
+    await revokeToolToken(token);
     second.stdin.end("retry\n");
     expect((await once(second, "exit"))[0]).not.toBe(0);
-    expect(egressStatus(app).runs[0]).toMatchObject({ runId, hosts: [{ count: 2, denied: 1 }] });
-    expect(runEvents(app, runId).filter(r => r.type === "status" && (r.data as {kind?:string}).kind === "egress")).toHaveLength(1);
-  } finally { revokeToolToken(token); upstream.close(); await callback.close(); app.db.close(); }
+    expect((await egressStatus(app)).runs[0]).toMatchObject({ runId, hosts: [{ count: 2, denied: 1 }] });
+    expect((await runEvents(app, runId)).filter(r => r.type === "status" && (r.data as {kind?:string}).kind === "egress")).toHaveLength(1);
+  } finally { await revokeToolToken(token); upstream.close(); await callback.close(); app.db.close(); }
 }, 20000);
 
 it.skipIf(!support.ok)("本人沙箱可经本轮代理访问允许的地址 " + (support.reason ?? ""), async () => {
   const { ownRun } = await import("../../../../src/kernel/agent/run/own-run.ts");
   const { egressRequested } = await import("../../../../src/kernel/agent/sandbox/sandbox.ts");
-  const app = testApp();
+  const app = await testApp();
   const cwd = join(app.home, "workspaces", "fixture");
   mkdirSync(cwd, { recursive: true });
   const profile = catalogProfile({ id: "fixture", name: "fixture", command: "/bin/sh" });
@@ -85,7 +85,7 @@ it.skipIf(!support.ok)("本人沙箱可经本轮代理访问允许的地址 " + 
     app.config.security.egress.mode = "all-sandboxed";
     app.config.agents.ownSandbox.mode = "require";
     app.config.security.operationRules = [{ id: "fixture", revision: 1, enabled: true, action: "allow", match: { kind: "http", host: "127.0.0.1" } }];
-    const box = ownRun(app, profile, cwd, false).box!;
+    const box = (await ownRun(app, profile, cwd, false)).box!;
     // Keep the test independent of the local user's cache and backend state.
     box.state = [];
     box.plan.rw = [cwd];

@@ -20,7 +20,7 @@ export function registerImageTools() {
     handler: async (ctx, a) => {
       const { generateImage } = await import("../base/media/images.ts");
       const img = await generateImage(ctx.app, { prompt: a.prompt, size: a.size, quality: a.quality, background: a.background });
-      if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "image", { name: img.name, url: img.url, model: img.model, prompt: a.prompt.slice(0, 400) });
+      if (ctx.runId) await addRunEvent(ctx.app, ctx.runId, "image", { name: img.name, url: img.url, model: img.model, prompt: a.prompt.slice(0, 400) });
       return [
         `已生成（${img.model}，${Math.round(img.bytes / 1024)} KB）。`,
         `本机路径：${img.path}`,

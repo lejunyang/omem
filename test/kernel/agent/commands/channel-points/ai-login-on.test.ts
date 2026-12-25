@@ -17,18 +17,18 @@ import { setLarkClient } from "../../../../../src/adapters/channels/lark/message
  * did not go out and the account-page fallback are what the direct calls gave (the expectations ai-login-off.test.ts
  * had for them before the owner's decision of 12-18, printed on 2af782d69).
  */
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 const sent: { api: string; a: { params?: unknown; data?: { receive_id?: string; content?: string } } }[] = [];
 let fail = false;
 const entry = { id: "demo-ai", name: "示例 AI", account: { login: { args: ["login"] } } } as unknown as accounts.AccountEntry;
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   testLarkConfig(app).enabled = true;
   testLarkConfig(app).ownerOpenId = "ou_owner";
   syncModules(app.config);
   app.config.agents.members = { ...app.config.agents.members, login: "wait" };
-  createUser(app, { id: "ann", name: "小安" });
-  linkIdentity(app, "ann", "lark", "ou_ann");
+  await createUser(app, { id: "ann", name: "小安" });
+  await linkIdentity(app, "ann", "lark", "ou_ann");
   sent.length = 0;
   fail = false;
   const create = async (a: never) => {
@@ -44,43 +44,43 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); setLarkClient(null); syncModules({}); app.db.close(); });
 
 const profile = () => allProfiles(app.config)[0];
-function memberRun() {
-  const id = createRun(app, { userId: "ann", kind: "ask", spaceId: "personal", title: "示例请求", input: { answer: true } }).id;
-  run(app.db, "update runs set status='running' where id=?", id);
+async function memberRun() {
+  const id = (await createRun(app, { userId: "ann", kind: "ask", spaceId: "personal", title: "示例请求", input: { answer: true } })).id;
+  await run(app.db, "update runs set status='running' where id=?", id);
   return id;
 }
 
-it("飞书模块开着：登录卡经扩展点由飞书发，成员在飞书里认得出时可达", () => {
+it("飞书模块开着：登录卡经扩展点由飞书发，成员在飞书里认得出时可达", async () => {
   expect(aiLoginChannel()).toBeDefined();
-  expect(aiLoginChannel()!.reachable(app, { userId: "ann" })).toBe(true);
-  expect(aiLoginChannel()!.reachable(app, { userId: "owner" })).toBe(false);
+  expect(await aiLoginChannel()!.reachable(app, { userId: "ann" })).toBe(true);
+  expect(await aiLoginChannel()!.reachable(app, { userId: "owner" })).toBe(false);
 });
 
 it("飞书模块开着：成员 AI 登录在私聊发授权卡，并登记等待登录", async () => {
-  const runId = memberRun();
+  const runId = await memberRun();
   await expect(selectMemberRunAccount(app, profile(), { userId: "ann", runId })).rejects.toBeInstanceOf(ResumeAfterAiLogin);
   expect(sent).toHaveLength(1);
   expect(sent[0].a.params).toEqual({ receive_id_type: "open_id" });
   expect(sent[0].a.data?.receive_id).toBe("ou_ann");
   expect(sent[0].a.data?.content).toContain("登录 示例 AI");
   expect(sent[0].a.data?.content).toContain("DEMO-1234");
-  expect(aiLoginWait(app, runId)).toMatchObject({ userId: "ann", backend: "demo-ai", name: "示例 AI" });
+  expect(await aiLoginWait(app, runId)).toMatchObject({ userId: "ann", backend: "demo-ai", name: "示例 AI" });
 });
 
 it("飞书模块开着：授权卡发不出去时，不等登录的运行报“无法在飞书发起”，等登录的退到账号页提醒", async () => {
   fail = true;
-  await expect(selectMemberRunAccount(app, profile(), { userId: "ann", runId: memberRun() }))
+  await expect(selectMemberRunAccount(app, profile(), { userId: "ann", runId: await memberRun() }))
     .rejects.toThrow("无法在飞书发起 示例 AI 登录，请重发请求再试");
-  const waiting = memberRun();
+  const waiting = await memberRun();
   await expect(selectMemberRunAccount(app, profile(), { userId: "ann", runId: waiting, waitForLogin: true })).rejects.toBeInstanceOf(ResumeAfterAiLogin);
-  expect(all<{ title: string; link: string | null }>(app.db, "select title, link from notifications"))
+  expect(await all<{ title: string; link: string | null }>(app.db, "select title, link from notifications"))
     .toContainEqual({ title: "等待登录 示例 AI", link: "#/account" });
 });
 
 it("飞书模块开着：登录等待超时的提示发到成员私聊，并记为已在渠道送达", async () => {
-  const runId = memberRun();
-  waitForBackendLogin(app, runId, { userId: "ann", backend: "demo-ai", name: "示例 AI", pick: { profile: profile().id }, deadline: "2000-01-01T00:00:00.000Z" });
+  const runId = await memberRun();
+  await waitForBackendLogin(app, runId, { userId: "ann", backend: "demo-ai", name: "示例 AI", pick: { profile: profile().id }, deadline: "2000-01-01T00:00:00.000Z" });
   await expect(selectMemberRunAccount(app, profile(), { userId: "ann", runId })).rejects.toThrow("示例 AI 登录等待已超时。这次运行已停止，重发请求可以重新登录。");
   expect(sent.map((c) => [c.a.data?.receive_id, c.a.data?.content])).toEqual([["ou_ann", JSON.stringify({ text: "示例 AI 登录等待已超时。这次运行已停止，重发请求可以重新登录。" })]]);
-  expect(getRun(app, runId)?.output).toMatchObject({ channelDelivered: true });
+  expect((await getRun(app, runId))?.output).toMatchObject({ channelDelivered: true });
 });

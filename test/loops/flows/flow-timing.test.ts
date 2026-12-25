@@ -39,14 +39,14 @@ describe("阶段开始时间纯函数", () => {
   });
   it("推进留未开始并说明等待时刻，巡检到点开始，不重复记录同一等待", async () => {
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(d("2026-11-15T00:00Z"));
-    const app = testApp(); apps.push(app); app.config.timezone = "UTC";
-    saveFlow(app, JSON.stringify({ id: "timing", name: "示例夜间核验", stages: [{ id: "check", name: "核验", by: { run: {} }, at: "01:00", window: "01:00-06:00" }] }), "user");
-    const item = upsertItem(app, undefined, { title: "示例核验", spaceId: "personal" }, "user");
+    const app = await testApp(); apps.push(app); app.config.timezone = "UTC";
+    await saveFlow(app, JSON.stringify({ id: "timing", name: "示例夜间核验", stages: [{ id: "check", name: "核验", by: { run: {} }, at: "01:00", window: "01:00-06:00" }] }), "user");
+    const item = await upsertItem(app, undefined, { title: "示例核验", spaceId: "personal" }, "user");
     await startFlow(app, item.id, "timing", { actor: "owner" });
-    expect(getStage(app, item.id, "check")).toMatchObject({ state: "pending", attempt: 0, control: { waitUntil: "2026-11-15T01:00:00.000Z" } });
-    expect(getStage(app, item.id, "check").note).toContain("01:00");
-    await flowReminders(app, d("2026-11-15T00:59Z")); expect(getStage(app, item.id, "check").state).toBe("pending");
-    await flowReminders(app, d("2026-11-15T01:00Z")); expect(getStage(app, item.id, "check")).toMatchObject({ state: "doing", attempt: 1 });
-    await flowReminders(app, d("2026-11-15T07:00Z")); expect(getStage(app, item.id, "check").state).toBe("doing");
+    expect(await getStage(app, item.id, "check")).toMatchObject({ state: "pending", attempt: 0, control: { waitUntil: "2026-11-15T01:00:00.000Z" } });
+    expect((await getStage(app, item.id, "check")).note).toContain("01:00");
+    await flowReminders(app, d("2026-11-15T00:59Z")); expect((await getStage(app, item.id, "check")).state).toBe("pending");
+    await flowReminders(app, d("2026-11-15T01:00Z")); expect(await getStage(app, item.id, "check")).toMatchObject({ state: "doing", attempt: 1 });
+    await flowReminders(app, d("2026-11-15T07:00Z")); expect((await getStage(app, item.id, "check")).state).toBe("doing");
   });
 });

@@ -16,38 +16,38 @@ it("reports when a reply opens a topic under a message", async () => {
   expect(seen).toEqual([{ root: "om_root", topicId: "omt_new" }, undefined]);
 });
 
-it("a main-stream conversation stops replying to a message that became another conversation's topic root", () => {
-  const app = testApp();
+it("a main-stream conversation stops replying to a message that became another conversation's topic root", async () => {
+  const app = await testApp();
   try {
-    const main = createThread(app, { channel: "lark", key: "oc_dm", spaceId: "personal", userId: "owner" });
-    updateThread(app, main.id, { settings: { lastMessageId: "om_root", lastTopicId: null } });
-    const coding = createThread(app, { channel: "lark", key: "oc_group", spaceId: "personal", userId: "owner" });
-    updateThread(app, coding.id, { settings: { lastMessageId: "om_request" } });
+    const main = await createThread(app, { channel: "lark", key: "oc_dm", spaceId: "personal", userId: "owner" });
+    await updateThread(app, main.id, { settings: { lastMessageId: "om_root", lastTopicId: null } });
+    const coding = await createThread(app, { channel: "lark", key: "oc_group", spaceId: "personal", userId: "owner" });
+    await updateThread(app, coding.id, { settings: { lastMessageId: "om_request" } });
     // /topic (no conversation yet): the main stream lets go of the root, so its later posts go to the chat itself.
-    releaseTopicRoot(app, "oc_dm", "om_root", { conversationId: null, runId: null });
-    expect(getThread(app, main.id).settings.lastMessageId).toBeUndefined();
+    await releaseTopicRoot(app, "oc_dm", "om_root", { conversationId: null, runId: null });
+    expect((await getThread(app, main.id)).settings.lastMessageId).toBeUndefined();
     // A conversation opening a topic under its own request (a coding progress card) keeps it: its answer belongs there.
-    releaseTopicRoot(app, "oc_group", "om_request", { conversationId: coding.id, runId: null });
-    expect(getThread(app, coding.id).settings.lastMessageId).toBe("om_request");
+    await releaseTopicRoot(app, "oc_group", "om_request", { conversationId: coding.id, runId: null });
+    expect((await getThread(app, coding.id)).settings.lastMessageId).toBe("om_request");
   } finally { app.db.close(); }
 });
 
-it("隔离开话题前的两个问题，收到话题 ID 后仍接回各自的会话", () => {
-  const app = testApp();
+it("隔离开话题前的两个问题，收到话题 ID 后仍接回各自的会话", async () => {
+  const app = await testApp();
   try {
     const at = { channel: "lark", chatId: "oc_group", isGroup: true, userId: "owner" };
     const topic = (root: string) => answerTopic(app, at.channel, at.chatId, root);
-    setChatSettings(app, at.channel, at.chatId, { reply: "topic", context: "isolated" });
-    const first = resolveThread(app, { ...at, topicId: topic("om_a") }).thread;
-    const second = resolveThread(app, { ...at, topicId: topic("om_b") }).thread;
+    await setChatSettings(app, at.channel, at.chatId, { reply: "topic", context: "isolated" });
+    const first = (await resolveThread(app, { ...at, topicId: await topic("om_a") })).thread;
+    const second = (await resolveThread(app, { ...at, topicId: await topic("om_b") })).thread;
     expect(first.id).not.toBe(second.id);
-    bindTopicRoot(app, at.channel, at.chatId, "om_a", "omt_a");
-    bindTopicRoot(app, at.channel, at.chatId, "om_b", "omt_b");
-    expect(resolveThread(app, { ...at, topicId: "omt_a" }).thread.id).toBe(first.id);
-    expect(getThread(app, second.id).settings.lastTopicId).toBe("omt_b");
-    setChatSettings(app, at.channel, at.chatId, { context: "chat" });
-    expect(topic("om_c")).toBeUndefined();
-    setChatSettings(app, at.channel, at.chatId, { context: "topic", reply: "flat" });
-    expect(topic("om_d")).toBeUndefined();
+    await bindTopicRoot(app, at.channel, at.chatId, "om_a", "omt_a");
+    await bindTopicRoot(app, at.channel, at.chatId, "om_b", "omt_b");
+    expect((await resolveThread(app, { ...at, topicId: "omt_a" })).thread.id).toBe(first.id);
+    expect((await getThread(app, second.id)).settings.lastTopicId).toBe("omt_b");
+    await setChatSettings(app, at.channel, at.chatId, { context: "chat" });
+    expect(await topic("om_c")).toBeUndefined();
+    await setChatSettings(app, at.channel, at.chatId, { context: "topic", reply: "flat" });
+    expect(await topic("om_d")).toBeUndefined();
   } finally { app.db.close(); }
 });

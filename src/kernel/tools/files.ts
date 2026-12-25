@@ -14,7 +14,7 @@ export async function runArtifactFile(ctx: ToolContext, path: string): Promise<s
   const m = /^(?:https?:\/\/[^/]+)?\/api\/artifacts\/([a-z0-9]+\.[\w-]+)\/([^?#\s]+)$/.exec(path.trim());
   if (!m) return null;
   const art = await import("../agent/run/artifacts.ts");
-  const found = ctx.runId ? art.artifactFile(ctx.app, m[1], m[2]) : null;
+  const found = ctx.runId ? await art.artifactFile(ctx.app, m[1], m[2]) : null;
   const workId = found && ctx.runId ? await art.workOf(ctx.app, ctx.runId) : null;
   if (!found || (found.artifact.runId !== ctx.runId && !(workId && found.artifact.workId === workId))) throw new HttpError(404, `找不到这次运行的产物 ${path}`);
   return found.file;
@@ -42,7 +42,7 @@ export async function runSendFile(ctx: ToolContext, path: string): Promise<strin
   if (stored) {
     const { storedFileReadable } = await import("../identity/stored-files.ts");
     const { storedName } = await import("../db/stored-files.ts");
-    const actual = (await storedFileReadable(ctx.app, user, stored[1])) ? storedName(ctx.app, stored[1]) : null;
+    const actual = (await storedFileReadable(ctx.app, user, stored[1])) ? await storedName(ctx.app, stored[1]) : null;
     if (!actual) throw new HttpError(404, `找不到文件 ${path}`);
     return join(ctx.app.filesDir, actual);
   }
@@ -87,12 +87,12 @@ export async function artifactRoots(ctx: ToolContext): Promise<string[]> {
   const art = await import("../agent/run/artifacts.ts");
   const runId = ctx.runId!;
   const roots = [art.artifactInbox(ctx.app, runId)];
-  const me = getRun(ctx.app, runId);
+  const me = await getRun(ctx.app, runId);
   const own = me.kind === "agent" ? (me.output.worktrees as import("../../loops/coding/branch/worktree-index.ts").WorktreeRef[] | undefined) : undefined;
   const workId = await art.workOf(ctx.app, runId);
   if (!workId && !own) return roots;
   const { worktreesOf } = await import("../../loops/coding/code.ts");
   const { workDirOf } = await import("../../loops/coding/branch/workspaces.ts");
-  const wts = own ?? worktreesOf(ctx.app, workId!);
+  const wts = own ?? await worktreesOf(ctx.app, workId!);
   return [...roots, ...(workId ? [join(ctx.app.runsDir, workId, "work")] : []), ...wts.map((w) => workDirOf(w))];
 }

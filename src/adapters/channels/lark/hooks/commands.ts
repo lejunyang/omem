@@ -11,8 +11,8 @@ extend("lark", "commandMounts", {
 
 extend("lark", "loginTroubles", {
   command: "lark-cli",
-  loginGone(app, userId) {
-    requireHostAccount(app, userId);
+  async loginGone(app, userId) {
+    await requireHostAccount(app, userId);
     return ownerLoginGone();
   },
 });

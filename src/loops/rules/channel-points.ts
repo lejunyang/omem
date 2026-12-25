@@ -33,9 +33,9 @@ export type RuleContextChannel = {
   id: string;
   label: string;
   /** 文档规则里的链接是否指向这篇文档；同步匹配。 */
-  matchesDoc?(app: App, link: string, token: string): boolean;
+  matchesDoc?(app: App, link: string, token: string): boolean | Promise<boolean>;
   /** 这个链接指向的文档在 omem 里的材料 id；还没收进来是 null。 */
-  docSource?(app: App, link: string): string | null;
+  docSource?(app: App, link: string): string | null | Promise<string | null>;
   /** 本机采集账号看到的群机器人；读不到时返回 null。 */
   chatBots?(app: App, chatId: string, replay?: Map<string, ChatBot[] | null>): Promise<ChatBot[] | null>;
   /** 外部应用是不是主机器人的应用；不包含额外机器人。 */
@@ -44,7 +44,7 @@ export type RuleContextChannel = {
   hasOwnApp?(app: App): boolean;
   /** 本机采集账号在采集消息里的发送人 id。 */
   capturedOwnerId?(): Promise<string | undefined>;
-  capturedGuest?(app: App, senderId: string | null): boolean;
+  capturedGuest?(app: App, senderId: string | null): boolean | Promise<boolean>;
   /** 最近记录的会议，按原采集顺序和条数返回。 */
   recentMeetings?(app: App, limit: number): RuleEvent[] | Promise<RuleEvent[]>;
   /** fromCli 的只读讨论列表；存储合并和参与判断仍由规则环节负责。 */

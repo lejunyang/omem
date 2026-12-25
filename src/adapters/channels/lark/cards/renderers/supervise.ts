@@ -6,12 +6,12 @@ import { getLongTask, wakesToday, ownerNotice, type LongTaskNotice } from "../..
 import { buildCard, type CardButton } from "../../messages/lark-send.ts";
 import type { AskRenderer } from "./index.ts";
 
-export function longTaskNoticeCard(app: App, n: LongTaskNotice) {
-  const task = one<{ id: string; status: string; auto: number; stalled: number }>(app.db,
+export async function longTaskNoticeCard(app: App, n: LongTaskNotice) {
+  const task = await one<{ id: string; status: string; auto: number; stalled: number }>(app.db,
     "select id, status, source_kind is not null auto, json_extract(state,'$.stalled') is not null stalled from long_tasks where item_id=?", n.entityId ?? "");
   const closed = !task || task.status === "ended" || task.status === "done";
   // The day's rounds are used up (agents/supervisor.ts wakesToday): only the owner starts one before midnight.
-  const spent = !closed && task.status === "active" && !task.stalled && wakesToday(app, getLongTask(app, task.id)).spent;
+  const spent = !closed && task.status === "active" && !task.stalled && (await wakesToday(app, await getLongTask(app, task.id))).spent;
   const controls: CardButton[] = closed ? [] : [
     ...(spent ? [{ text: "现在跟进一轮", value: `long-task:wake:${task.id}`, style: "primary" as const }] : []),
     // Its AI could not run and it stopped trying (agents/supervisor.ts waitForAi): the owner starts it again.
@@ -31,7 +31,7 @@ export function longTaskNoticeCard(app: App, n: LongTaskNotice) {
     title: n.title,
     color: task?.status === "done" ? "green" : closed || task.status === "paused" ? "grey" : n.tone === "warning" ? "orange" : "blue",
     blocks: [
-      { markdown: resolveCitationsSync(app, n.body, n.runId ? { runId: n.runId } : {}) || " " },
+      { markdown: await resolveCitationsSync(app, n.body, n.runId ? { runId: n.runId } : {}) || " " },
       ...(controls.length || open.length ? [{ buttons: [...controls, ...open] }] : []),
     ],
   });
@@ -39,9 +39,9 @@ export function longTaskNoticeCard(app: App, n: LongTaskNotice) {
 
 
 /** Progress buttons operate on the task and leave the question open. */
-export const supervisorCard: AskRenderer = (app, ask) => {
-  const task = getLongTask(app, String(one<{ task: string }>(app.db, "select json_extract(context,'$.longTaskId') task from asks where id=?", ask.id)!.task));
-  const notice = ownerNotice(app, task);
+export const supervisorCard: AskRenderer = async (app, ask) => {
+  const task = await getLongTask(app, String((await one<{ task: string }>(app.db, "select json_extract(context,'$.longTaskId') task from asks where id=?", ask.id))!.task));
+  const notice = await ownerNotice(app, task);
   const controls = ["ended", "done"].includes(task.status) ? [] : [{ buttons: [
     { text: task.status === "paused" ? "继续" : "暂停", value: task.status === "paused" ? "继续" : "暂停" },
     { text: "加 3 小时", value: "加 3 小时" }, { text: "换跟进的 AI", value: "change-ai" }, { text: "结束", value: "结束", confirm: "确认结束这件长任务？" },

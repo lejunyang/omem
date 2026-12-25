@@ -15,10 +15,10 @@ export function registerSplitRequirementsTool() {
       note: z.string().max(4000).optional().describe("本人的要求：拆到多细、重点、哪些先不拆"),
     }),
     handler: async (ctx, a) => {
-      const item = getItem(ctx.app, itemFor(ctx, a.item_id));
-      const target = writeSpace(ctx, a.space ?? item.spaceId);
+      const item = await getItem(ctx.app, await itemFor(ctx, a.item_id));
+      const target = await writeSpace(ctx, a.space ?? item.spaceId);
       const { startReqSplit } = await import("../tasks/req-split.ts");
-      const r = startReqSplit(ctx.app, { itemId: item.id, space: target, note: a.note, userId: ctx.userId, parentId: ctx.runId });
+      const r = await startReqSplit(ctx.app, { itemId: item.id, space: target, note: a.note, userId: ctx.userId, parentId: ctx.runId });
       return `已开始拆需求点（运行 ${r.id}）：写进空间 ${target} 的需求树，完成后在需求页确认；进度用 read_run 看。`;
     },
   });

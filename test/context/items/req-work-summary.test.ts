@@ -8,18 +8,18 @@ import { OWNER } from "../../../src/core/users.ts";
 import { testApp } from "../../helpers.ts";
 
 describe("coding summaries for requirements", () => {
-  it("loads many rounds with large patches in bounded queries and without returning their bodies to JavaScript", () => {
-    const app = testApp();
+  it("loads many rounds with large patches in bounded queries and without returning their bodies to JavaScript", async () => {
+    const app = await testApp();
     try {
-      const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "退款改造", userId: OWNER }, "user");
+      const item = await upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "退款改造", userId: OWNER }, "user");
       const patch = "+退款明细\n".repeat(30_000);
       for (let i = 0; i < 12; i++) {
-        const root = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: `退款项 ${i}`, input: { task: patch, fromBranches: { repo: `feature/refund-${i}` } } });
-        setRunOutput(app, root.id, { patches: [{ patch }], coderSummary: patch, worktrees: [{ space: "personal", path: "work", commits: true, branch: "work" }] });
-        const round = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: `复验 ${i}`, input: { continueFrom: root.id, task: patch, round: 2 } });
-        setRunOutput(app, round.id, { patches: [{ patch }], verdict: "approved", repos: [{ check: { output: patch } }] });
-        run(app.db, "update runs set status = 'done' where id in (?, ?)", root.id, round.id);
-        addLocalMaterials(app, item.id, [{ kind: "run", ref: root.id }, { kind: "run", ref: round.id }], OWNER, "user");
+        const root = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: `退款项 ${i}`, input: { task: patch, fromBranches: { repo: `feature/refund-${i}` } } });
+        await setRunOutput(app, root.id, { patches: [{ patch }], coderSummary: patch, worktrees: [{ space: "personal", path: "work", commits: true, branch: "work" }] });
+        const round = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: `复验 ${i}`, input: { continueFrom: root.id, task: patch, round: 2 } });
+        await setRunOutput(app, round.id, { patches: [{ patch }], verdict: "approved", repos: [{ check: { output: patch } }] });
+        await run(app.db, "update runs set status = 'done' where id in (?, ?)", root.id, round.id);
+        await addLocalMaterials(app, item.id, [{ kind: "run", ref: root.id }, { kind: "run", ref: round.id }], OWNER, "user");
       }
       const prepare = app.db.prepare.bind(app.db);
       let largestResult = 0;
@@ -38,7 +38,7 @@ describe("coding summaries for requirements", () => {
         });
       });
       try {
-        const works = itemWork(app, item);
+        const works = await itemWork(app, item);
         expect(works).toHaveLength(12);
         expect(works.every((w) => w.rounds.length === 2 && w.verdict === "approved" && w.branchWork && w.stage === "owner")).toBe(true);
         expect(new Set(works.map((w) => w.branch)).size).toBe(12);
@@ -48,21 +48,21 @@ describe("coding summaries for requirements", () => {
     } finally { app.db.close(); }
   });
 
-  it("keeps legacy worktrees, older application records and review stages in the summary", () => {
-    const app = testApp();
+  it("keeps legacy worktrees, older application records and review stages in the summary", async () => {
+    const app = await testApp();
     try {
-      const item = upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "退款验收", userId: OWNER }, "user");
-      const root = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "旧交办", input: {} });
-      setRunOutput(app, root.id, { worktree: "legacy-work", branch: "feature/refund", base: "main" });
-      const round = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "复验", input: { continueFrom: root.id } });
-      run(app.db, "update runs set status = 'done' where id in (?, ?)", root.id, round.id);
-      addLocalMaterials(app, item.id, [{ kind: "run", ref: round.id }], OWNER, "user");
-      expect(itemWork(app, item)[0]).toMatchObject({ branch: "feature/refund", branchWork: false, stage: "owner", rounds: [root.id, round.id] });
-      const review = createRun(app, { userId: runUser(app, round.id), kind: "review", spaceId: "personal", title: "评审", input: {}, parentId: round.id });
-      expect(itemWork(app, item)[0].stage).toBe("reviewing");
-      run(app.db, "update runs set status = 'done' where id = ?", review.id);
-      setRunOutput(app, root.id, { appliedAt: "2026-10-01T00:00:00Z" });
-      expect(itemWork(app, item)[0].stage).toBe("applied");
+      const item = await upsertItem(app, undefined, { spaceId: "personal", kind: "todo", title: "退款验收", userId: OWNER }, "user");
+      const root = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "旧交办", input: {} });
+      await setRunOutput(app, root.id, { worktree: "legacy-work", branch: "feature/refund", base: "main" });
+      const round = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "复验", input: { continueFrom: root.id } });
+      await run(app.db, "update runs set status = 'done' where id in (?, ?)", root.id, round.id);
+      await addLocalMaterials(app, item.id, [{ kind: "run", ref: round.id }], OWNER, "user");
+      expect((await itemWork(app, item))[0]).toMatchObject({ branch: "feature/refund", branchWork: false, stage: "owner", rounds: [root.id, round.id] });
+      const review = await createRun(app, { userId: await runUser(app, round.id), kind: "review", spaceId: "personal", title: "评审", input: {}, parentId: round.id });
+      expect((await itemWork(app, item))[0].stage).toBe("reviewing");
+      await run(app.db, "update runs set status = 'done' where id = ?", review.id);
+      await setRunOutput(app, root.id, { appliedAt: "2026-10-01T00:00:00Z" });
+      expect((await itemWork(app, item))[0].stage).toBe("applied");
     } finally { app.db.close(); }
   });
 });

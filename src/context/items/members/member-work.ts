@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { capabilityAccess } from "../../../kernel/identity/capabilities.ts";
 import { can, canReadRun } from "../../../kernel/identity/permissions.ts";
 import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
@@ -40,7 +41,8 @@ type Row = { id: string; parentId: string | null; userId: string; spaceId: strin
 /** The owner's items a reader of the line does not get to see even with 看事项. */
 const PRIVATE_STATUSES = ["candidate", "waiting", "snoozed"];
 
-export function viewerOf(app: App, userId: string, access = capabilityAccess(app, userId)): Viewer {
+export async function viewerOf(app: App, userId: string, accessGiven?: Awaited<ReturnType<typeof capabilityAccess>>): Promise<Viewer> {
+  const access = accessGiven === undefined ? await capabilityAccess(app, userId) : accessGiven;
   return { userId, shared: new Set(access.range("items.view") ?? []), work: new Set(access.range("work.view") ?? []), own: new Set(access.range("items.view", true) ?? []) };
 }
 
@@ -61,19 +63,19 @@ export function seesLine(v: Viewer, item: Pick<Item, "userId" | "spaceId" | "sta
   return (item.userId === OWNER || shared) && v.work.has(item.spaceId) && !PRIVATE_STATUSES.includes(item.status);
 }
 /** Whether the top-level item with this id is a shared line. */
-const sharedId = (app: App, id: string) => !!sharedLine(app, id);
+const sharedId = async (app: App, id: string) => !!await sharedLine(app, id);
 
 /** Everything under a line, level by level, and which of it this person sees (an item under a hidden one is hidden). */
-export function visibleTree(app: App, v: Viewer, rootId: string) {
-  const shared = sharedId(app, rootId);
-  const own = privateFilter(app, v.userId, "items");
+export async function visibleTree(app: App, v: Viewer, rootId: string) {
+  const shared = await sharedId(app, rootId);
+  const own = await privateFilter(app, v.userId, "items");
   const rows: Row[] = [];
   const visible = new Set<string>([rootId]);
   let level = [rootId];
   const seen = new Set(level);
   for (let depth = 0; depth < MAX_DEPTH + 2 && level.length; depth++) {
-    const next = all<Row>(app.db, `select id, parent_id parentId, coalesce(user_id,'owner') userId, space_id spaceId, status from items
-      where parent_id in (select value from json_each(?)) and ${own.sql} order by created_at, id limit 2000`, JSON.stringify(level), ...own.params).filter((r) => !seen.has(r.id));
+    const next = (await all<Row>(app.db, `select id, parent_id parentId, coalesce(user_id,'owner') userId, space_id spaceId, status from items
+      where parent_id in (select value from json_each(?)) and ${own.sql} order by created_at, id limit 2000`, JSON.stringify(level), ...own.params)).filter((r) => !seen.has(r.id));
     for (const r of next) {
       seen.add(r.id);
       rows.push(r);
@@ -85,13 +87,13 @@ export function visibleTree(app: App, v: Viewer, rootId: string) {
 }
 
 /** The chain and its metrics follow the same visible ancestry as the work page. Caller checks the item itself. */
-export function visibleBranchIds(app: App, item: Item, userId: string) {
-  if (userId === OWNER) return [item.id, ...descendantIds(app, item.id, undefined, userId)];
-  const root = item.parentId ? getItem(app, rootOf(app, item.id)) : item;
-  if (!item.parentId && !lineLike(app, root)) return [item.id];
-  const viewer = viewerOf(app, userId);
-  if (!seesLine(viewer, root, sharedId(app, root.id))) throw new HttpError(404, "事项不存在");
-  const tree = visibleTree(app, viewer, root.id);
+export async function visibleBranchIds(app: App, item: Item, userId: string) {
+  if (userId === OWNER) return [item.id, ...await descendantIds(app, item.id, undefined, userId)];
+  const root = item.parentId ? await getItem(app, await rootOf(app, item.id)) : item;
+  if (!item.parentId && !await lineLike(app, root)) return [item.id];
+  const viewer = await viewerOf(app, userId);
+  if (!seesLine(viewer, root, await sharedId(app, root.id))) throw new HttpError(404, "事项不存在");
+  const tree = await visibleTree(app, viewer, root.id);
   if (!tree.visible.has(item.id)) throw new HttpError(404, "事项不存在");
   const branch = new Set([item.id]);
   for (const row of tree.rows) {
@@ -101,36 +103,36 @@ export function visibleBranchIds(app: App, item: Item, userId: string) {
 }
 
 /** The references this person may follow: their items and the ones they see, the runs they may read. */
-export function scrubTargets(app: App, v: Viewer, targets: Record<string, RefTarget> | undefined) {
+export async function scrubTargets(app: App, v: Viewer, targets: Record<string, RefTarget> | undefined) {
   if (!targets) return undefined;
   const out: Record<string, RefTarget> = {};
   for (const [ref, t] of Object.entries(targets)) {
     if (t.kind === "item") {
-      const r = one<Row>(app.db, "select id, parent_id parentId, coalesce(user_id,'owner') userId, space_id spaceId, status from items where id = ?", t.id);
-      if (r && seesItem(v, r, !!sharedRootOf(app, r.id))) out[ref] = t;
-    } else if (canReadRun(app, v.userId, t.id)) out[ref] = t;
+      const r = await one<Row>(app.db, "select id, parent_id parentId, coalesce(user_id,'owner') userId, space_id spaceId, status from items where id = ?", t.id);
+      if (r && seesItem(v, r, !!await sharedRootOf(app, r.id))) out[ref] = t;
+    } else if (await canReadRun(app, v.userId, t.id)) out[ref] = t;
   }
   return Object.keys(out).length ? out : undefined;
 }
 
-function scrubChange(app: App, v: Viewer, c: ChangeLite): ChangeLite {
+async function scrubChange(app: App, v: Viewer, c: ChangeLite): Promise<ChangeLite> {
   const { refTargets: t, runId, ...rest } = c;
-  const targets = scrubTargets(app, v, t);
-  return { ...rest, ...(targets ? { refTargets: targets } : {}), ...(runId && canReadRun(app, v.userId, runId) ? { runId } : {}) };
+  const targets = await scrubTargets(app, v, t);
+  return { ...rest, ...(targets ? { refTargets: targets } : {}), ...(runId && await canReadRun(app, v.userId, runId) ? { runId } : {}) };
 }
 
-function nextFor(app: App, v: Viewer, item: Item): NextLite[] {
-  return nextOf(app, item.id, ["open", "doing"]).map(({ refTargets: _t, runId, ...n }) => {
-    const targets = scrubTargets(app, v, refTargets(app, n.refs, item.userId));
-    return { ...n, runId: runId && canReadRun(app, v.userId, runId) ? runId : null, ...(targets ? { refTargets: targets } : {}) };
+async function nextFor(app: App, v: Viewer, item: Item): Promise<NextLite[]> {
+  return seqMap(await nextOf(app, item.id, ["open", "doing"]), async ({ refTargets: _t, runId, ...n }) => {
+    const targets = await scrubTargets(app, v, await refTargets(app, n.refs, item.userId));
+    return { ...n, runId: runId && await canReadRun(app, v.userId, runId) ? runId : null, ...(targets ? { refTargets: targets } : {}) };
   });
 }
 
-function changesOf(app: App, v: Viewer, ids: string[], limit: number) {
-  const rows = all<Parameters<typeof changeLite>[1]>(app.db, `select ${CHANGE_COLS} from item_changes c join items i on i.id = c.item_id
+async function changesOf(app: App, v: Viewer, ids: string[], limit: number) {
+  const rows = await all<Parameters<typeof changeLite>[1]>(app.db, `select ${CHANGE_COLS} from item_changes c join items i on i.id = c.item_id
     where c.item_id in (select value from json_each(?)) and c.noise = 0 and c.status in ('noted','confirmed') order by c.at desc, c.id desc limit ?`, JSON.stringify(ids), limit);
   const lines = new Map<string, { id: string; title: string }>();
-  return rows.map((r) => scrubChange(app, v, changeLite(app, r, lines)));
+  return seqMap(rows, async (r) => scrubChange(app, v, await changeLite(app, r, lines)));
 }
 
 function prune(list: Child[], visible: Set<string>): Child[] {
@@ -143,7 +145,7 @@ function prune(list: Child[], visible: Set<string>): Child[] {
 const todayStart = (app: App) => zoneMidnight(zonedParts(new Date(), app.config.timezone).date, app.config.timezone).toISOString();
 /** How someone other than the owner sees a person named: the owner by their own name (“本人” is the owner's word for themselves). */
 export const displayName = (app: App, id: string) => nameForOthers(app, id);
-const person = (app: App, id: string) => ({ id, name: displayName(app, id) });
+const person = async (app: App, id: string) => ({ id, name: await displayName(app, id) });
 
 export type MemberLine = Line & { partial: boolean; mine: boolean; person: { id: string; name: string }; can: { edit: boolean; operate: boolean } };
 
@@ -151,35 +153,35 @@ export type MemberLine = Line & { partial: boolean; mine: boolean; person: { id:
  * A shared line's word for the person reading it (items/people.ts): that it is shared and how many are on
  * it, and, when they are on it, their role and the line's sentence on what is theirs (“你的部分”).
  */
-export function sharedView(app: App, line: Pick<Item, "id" | "parentId" | "kind" | "spaceId">, userId: string) {
-  if (!isShared(app, line)) return {};
-  const people = linePeople(app, line.id);
+export async function sharedView(app: App, line: Pick<Item, "id" | "parentId" | "kind" | "spaceId">, userId: string) {
+  if (!await isShared(app, line)) return {};
+  const people = await linePeople(app, line.id);
   const me = people.find((p) => p.userId === userId);
   return { shared: true, people: people.length, ...(me ? { you: { role: me.role, part: me.part, partAt: me.partAt, focus: me.focus, owner: me.owner, muted: me.muted } } : {}) };
 }
 
-export function memberLineView(app: App, v: Viewer, item: Item): MemberLine {
-  const tree = visibleTree(app, v, item.id);
+export async function memberLineView(app: App, v: Viewer, item: Item): Promise<MemberLine> {
+  const tree = await visibleTree(app, v, item.id);
   const ids = [...tree.visible];
-  const counts = one<{ n: number; today: number; last: string | null }>(app.db,
+  const counts = (await one<{ n: number; today: number; last: string | null }>(app.db,
     `select count(*) n, coalesce(sum(at >= ?), 0) today, max(at) last from item_changes where item_id in (select value from json_each(?)) and noise = 0 and status in ('noted','confirmed')`,
-    todayStart(app), JSON.stringify(ids))!;
+    todayStart(app), JSON.stringify(ids)))!;
   const mine = item.userId === v.userId;
-  const c = mine ? itemContext(app, item.id) : null;
-  const g = item.phase === "watching" && !tree.partial ? guardsOf(app, item) : null;
+  const c = mine ? await itemContext(app, item.id) : null;
+  const g = item.phase === "watching" && !tree.partial ? await guardsOf(app, item) : null;
   return {
     id: item.id, title: item.title, kind: item.kind, status: item.status, dueAt: item.dueAt, spaceId: item.spaceId,
     now: tree.partial ? null : item.now,
     counts: { changes: counts.n, today: counts.today, lastAt: counts.last },
-    timeline: changesOf(app, v, ids, 6).reverse(),
-    next: tree.partial ? [] : nextFor(app, v, item),
-    children: prune(childrenOf(app, item.id, v.userId), tree.visible),
+    timeline: (await changesOf(app, v, ids, 6)).reverse(),
+    next: tree.partial ? [] : await nextFor(app, v, item),
+    children: prune(await childrenOf(app, item.id, v.userId), tree.visible),
     listen: c && c.status === "active" ? { id: c.id, assist: c.knobs.assist ?? "off" } : null,
     phase: item.phase, phaseSince: item.phaseSince, watchUntil: item.watchUntil,
     ...(g ? { watch: { flaggedMetrics: g.flaggedMetrics, openProblems: g.openProblems, openItems: g.openItems } } : {}),
-    partial: tree.partial, mine, person: person(app, item.userId),
-    can: { edit: lineAccess(app, v.userId, item, "write"), operate: lineAccess(app, v.userId, item, "operate") },
-    ...sharedView(app, item, v.userId),
+    partial: tree.partial, mine, person: await person(app, item.userId),
+    can: { edit: await lineAccess(app, v.userId, item, "write"), operate: await lineAccess(app, v.userId, item, "operate") },
+    ...await sharedView(app, item, v.userId),
   };
 }
 
@@ -188,15 +190,15 @@ const IS_LINE = `(i.kind='line' or i.phase='watching' or exists(select 1 from it
   or exists(select 1 from listen_contexts l where l.item_id=i.id and l.kind='item' and l.status='active'))`;
 
 /** The person's ended lines and the owner's they may read, newest first; a search on a partial line's summary does not count. */
-export function memberEnded(app: App, v: Viewer, opts: { before?: string; q?: string; limit?: number } = {}): { items: EndedLine[]; more: boolean } {
+export async function memberEnded(app: App, v: Viewer, opts: { before?: string; q?: string; limit?: number } = {}): Promise<{ items: EndedLine[]; more: boolean }> {
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
-  const own = endedLines(app, v.userId, { ...opts, limit, spaces: [...v.own] });
-  const owner = v.userId === OWNER ? { items: [], more: false } : endedLines(app, OWNER, { ...opts, limit, spaces: [...v.work] });
+  const own = await endedLines(app, v.userId, { ...opts, limit, spaces: [...v.own] });
+  const owner = v.userId === OWNER ? { items: [], more: false } : await endedLines(app, OWNER, { ...opts, limit, spaces: [...v.work] });
   const q = opts.q?.trim().toLowerCase();
-  const rows = [...own.items, ...owner.items.flatMap((e) => {
-    const item = getItem(app, e.id);
-    if (!seesLine(v, item, sharedId(app, item.id))) return [];
-    if (!visibleTree(app, v, e.id).partial) return [e];
+  const rows = [...own.items, ...await seqFlatMap(owner.items, async (e) => {
+    const item = await getItem(app, e.id);
+    if (!seesLine(v, item, await sharedId(app, item.id))) return [];
+    if (!(await visibleTree(app, v, e.id)).partial) return [e];
     // What the summary or the reason says is not theirs to read, nor to find by.
     if (q && !`${item.title}\n${item.detail}`.toLowerCase().includes(q)) return [];
     return [{ ...e, summary: null, reason: null }];
@@ -206,41 +208,40 @@ export function memberEnded(app: App, v: Viewer, opts: { before?: string; q?: st
 
 /** GET /api/work for someone other than the owner: the same shape as the owner's, kept to what they may read. */
 export async function memberOverview(app: App, userId: string) {
-  const v = viewerOf(app, userId);
-  const ownTop = v.own.size ? listItems(app, { status: "active", userId, limit: 2000, spaceIds: [...v.own], topLevel: true }) : [];
-  const ownerTop = v.work.size ? all<{ id: string }>(app.db, `select i.id from items i where coalesce(i.user_id,'owner')='owner' and i.parent_id is null and i.status='open'
-      and i.space_id in (select value from json_each(?)) and ${IS_LINE} order by i.updated_at desc limit 200`, JSON.stringify([...v.work])).map((r) => getItem(app, r.id)) : [];
-  const ownLineIds = new Set(all<{ id: string }>(app.db, `select i.id from items i where i.id in (select value from json_each(?)) and ${IS_LINE}`, JSON.stringify(ownTop.map((i) => i.id))).map((r) => r.id));
-  const lite = (i: Item): ItemLite => ({ id: i.id, title: i.title, kind: i.kind, status: i.status, dueAt: i.dueAt, remindAt: i.remindAt, waitingOn: waitingName(app, i.waitingOn), spaceId: i.spaceId, updatedAt: i.updatedAt });
+  const v = await viewerOf(app, userId);
+  const ownTop = v.own.size ? await listItems(app, { status: "active", userId, limit: 2000, spaceIds: [...v.own], topLevel: true }) : [];
+  const ownerTop = v.work.size ? await seqMap(await all<{ id: string }>(app.db, `select i.id from items i where coalesce(i.user_id,'owner')='owner' and i.parent_id is null and i.status='open'
+      and i.space_id in (select value from json_each(?)) and ${IS_LINE} order by i.updated_at desc limit 200`, JSON.stringify([...v.work])), (r) => getItem(app, r.id)) : [];
+  const ownLineIds = new Set((await all<{ id: string }>(app.db, `select i.id from items i where i.id in (select value from json_each(?)) and ${IS_LINE}`, JSON.stringify(ownTop.map((i) => i.id)))).map((r) => r.id));
+  const lite = async (i: Item): Promise<ItemLite> => ({ id: i.id, title: i.title, kind: i.kind, status: i.status, dueAt: i.dueAt, remindAt: i.remindAt, waitingOn: await waitingName(app, i.waitingOn), spaceId: i.spaceId, updatedAt: i.updatedAt });
   // Shared lines they are on that someone else (not the owner, listed above) keeps (items/people.ts).
   const listed = new Set([...ownTop.map((i) => i.id), ...ownerTop.map((i) => i.id)]);
-  const followed = followedLines(app, userId).filter((id) => !listed.has(id)).map((id) => getItem(app, id)).filter((i) => seesLine(v, i, true));
-  const lines = [...ownTop.filter((i) => ownLineIds.has(i.id)), ...ownerTop.filter((i) => seesLine(v, i, sharedId(app, i.id))), ...followed]
-    .sort((a, b) => Number(b.kind === "line") - Number(a.kind === "line") || b.updatedAt.localeCompare(a.updatedAt))
-    .map((i) => memberLineView(app, v, i));
-  const loose = ownTop.filter((i) => !ownLineIds.has(i.id)).map(lite);
+  const followed = (await seqMap((await followedLines(app, userId)).filter((id) => !listed.has(id)), (id) => getItem(app, id))).filter((i) => seesLine(v, i, true));
+  const lines = await seqMap([...ownTop.filter((i) => ownLineIds.has(i.id)), ...await seqFilter(ownerTop, async (i) => seesLine(v, i, await sharedId(app, i.id))), ...followed]
+    .sort((a, b) => Number(b.kind === "line") - Number(a.kind === "line") || b.updatedAt.localeCompare(a.updatedAt)), (i) => memberLineView(app, v, i));
+  const loose = await seqMap(ownTop.filter((i) => !ownLineIds.has(i.id)), lite);
   const { pending, asks, gates, candidates, changes, drafts, roots } = await pendingView(app, userId);
-  const ended = memberEnded(app, v, { limit: 20 });
+  const ended = await memberEnded(app, v, { limit: 20 });
   return {
     lines, loose, pending,
-    waiting: { total: pending.length, asks, gates, candidates: candidates.map(lite), changes: changes.map((r) => changeLite(app, r, roots)), drafts },
+    waiting: { total: pending.length, asks, gates, candidates: await seqMap(candidates, lite), changes: await seqMap(changes, (r) => changeLite(app, r, roots)), drafts },
     places: [], ended: ended.items, endedMore: ended.more,
     // The routine work on their own lines, and why it does not run (items/member-routine.ts).
-    routine: lineRoutine(app, userId),
+    routine: await lineRoutine(app, userId),
   };
 }
 
 /** GET /api/work/:id for someone other than the owner: one line or work item they may read, kept to what they may read. */
 export async function memberDetail(app: App, id: string, userId: string) {
-  const v = viewerOf(app, userId);
-  const item = one(app.db, "select 1 from items where id = ?", id) ? getItem(app, id) : null;
+  const v = await viewerOf(app, userId);
+  const item = await one(app.db, "select 1 from items where id = ?", id) ? await getItem(app, id) : null;
   if (!item) throw new HttpError(404, "工作线不存在");
-  const root = getItem(app, rootOf(app, id));
-  if (!seesLine(v, root, sharedId(app, root.id))) throw new HttpError(404, "工作线不存在");
-  const tree = visibleTree(app, v, root.id);
+  const root = await getItem(app, await rootOf(app, id));
+  if (!seesLine(v, root, await sharedId(app, root.id))) throw new HttpError(404, "工作线不存在");
+  const tree = await visibleTree(app, v, root.id);
   if (!tree.visible.has(id)) throw new HttpError(404, "工作线不存在");
-  const can = { edit: lineAccess(app, userId, item, "write"), operate: lineAccess(app, userId, item, "operate") };
-  const who = person(app, item.userId);
+  const can = { edit: await lineAccess(app, userId, item, "write"), operate: await lineAccess(app, userId, item, "operate") };
+  const who = await person(app, item.userId);
   // Their own line with nothing of anyone else under it: the owner's page as it is, for them.
   if (root.userId === userId && !tree.partial) {
     const { workDetail } = await import("../work/work-http.ts");
@@ -253,23 +254,23 @@ export async function memberDetail(app: App, id: string, userId: string) {
   const partial = tree.partial && (id === root.id || [...under].some((x) => !tree.visible.has(x)));
   const ids = [id, ...[...under].filter((x) => tree.visible.has(x))];
   const closed = isClosed(item.status);
-  const next = partial ? [] : nextFor(app, v, item);
-  const reason = closed && !partial ? endReason(app, id) : null;
-  const timeline = changesOf(app, v, ids, 200);
+  const next = partial ? [] : await nextFor(app, v, item);
+  const reason = closed && !partial ? await endReason(app, id) : null;
+  const timeline = await changesOf(app, v, ids, 200);
   const shown: Item = { ...item, watch: null, sourceRefs: [], now: partial ? null : item.now };
   let materials: Awaited<ReturnType<typeof materialViews>> = [];
   try { materials = await materialViews(app, id, userId); } catch { /* not an item they may read as one: no materials */ }
-  const f = flowLite(app, id);
+  const f = await flowLite(app, id);
   return {
-    item: shown, ancestors: ancestorIds(app, id).reverse().map((a) => ({ id: a, title: one<{ title: string }>(app.db, "select title from items where id = ?", a)?.title ?? a })),
+    item: shown, ancestors: await seqMap((await ancestorIds(app, id)).reverse(), async (a) => ({ id: a, title: (await one<{ title: string }>(app.db, "select title from items where id = ?", a))?.title ?? a })),
     now: shown.now, next,
-    refTargets: scrubTargets(app, v, textTargets(app, [item.detail, shown.now?.text, shown.now?.summary, reason, ...(shown.now?.weeks ?? []).map((w) => w.text),
+    refTargets: await scrubTargets(app, v, await textTargets(app, [item.detail, shown.now?.text, shown.now?.summary, reason, ...(shown.now?.weeks ?? []).map((w) => w.text),
       ...next.flatMap((n) => [n.text, n.why]), ...timeline.flatMap((c) => [c.summary, c.detail, c.risk, c.next])], item.userId)),
     phase: item.phase, phaseSince: item.phaseSince, watchUntil: item.watchUntil,
     summary: partial ? null : item.now?.summary ?? null,
     ended: closed ? { at: item.closedAt, status: item.status, reason } : null,
     openUnder: ids.filter((x) => x !== id).filter((x) => { const s = tree.rows.find((r) => r.id === x)?.status; return !!s && !isClosed(s) && s !== "candidate"; }).length,
-    children: prune(childrenOf(app, id, v.userId), tree.visible),
+    children: prune(await childrenOf(app, id, v.userId), tree.visible),
     timeline,
     yielded: { count: 0, recent: [] },
     chats: [],
@@ -277,7 +278,7 @@ export async function memberDetail(app: App, id: string, userId: string) {
     listen: null,
     flow: f ? { ...f, waitingOn: f.stages.find((s) => s.id === f.current?.id)?.waitingOn ?? null } : null,
     partial, mine: item.userId === userId, person: who, can,
-    ...(id === root.id ? linePeopleView(app, root, userId, tree.visible) : {}),
+    ...(id === root.id ? await linePeopleView(app, root, userId, tree.visible) : {}),
   };
 }
 
@@ -287,23 +288,23 @@ export async function memberDetail(app: App, id: string, userId: string) {
  * as someone's too (not under the line) shows its title only to its person; the others read that they follow it.
  * `visible`: the items under the line the reader sees (null: all of them).
  */
-export function linePeopleView(app: App, line: Item, userId: string, visible: Set<string> | null) {
-  if (!joinableLine(app, line)) return {};
-  const manage = managesLine(app, line, userId);
-  const people = linePeople(app, line.id);
+export async function linePeopleView(app: App, line: Item, userId: string, visible: Set<string> | null) {
+  if (!await joinableLine(app, line)) return {};
+  const manage = await managesLine(app, line, userId);
+  const people = await linePeople(app, line.id);
   const on = people.some((p) => p.userId === userId);
-  const joins = joinsOf(app, { lineId: line.id }).flatMap((j) => {
+  const joins = await seqFlatMap(await joinsOf(app, { lineId: line.id }), async (j) => {
     const own = j.userId === userId || userId === OWNER;
     if (j.mode !== "linked" && visible && !visible.has(j.itemId)) return [];
-    const title = own || j.mode !== "linked" ? one<{ title: string }>(app.db, "select title from items where id = ?", j.itemId)?.title ?? null : null;
-    return [{ id: j.id, itemId: own || j.mode !== "linked" ? j.itemId : null, userId: j.userId, name: displayName(app, j.userId), mode: j.mode, basis: j.basis, auto: j.auto, at: j.at, title, mine: own }];
+    const title = own || j.mode !== "linked" ? (await one<{ title: string }>(app.db, "select title from items where id = ?", j.itemId))?.title ?? null : null;
+    return [{ id: j.id, itemId: own || j.mode !== "linked" ? j.itemId : null, userId: j.userId, name: await displayName(app, j.userId), mode: j.mode, basis: j.basis, auto: j.auto, at: j.at, title, mine: own }];
   });
   return {
-    ...(people.length && app.config.work.teamLines.ask !== "off" ? { settings: { ask: lineAskOn(app, line.id) } } : {}),
+    ...(people.length && app.config.work.teamLines.ask !== "off" ? { settings: { ask: await lineAskOn(app, line.id) } } : {}),
     people: {
       list: people.map((p) => ({ ...p, ...(p.userId === userId || userId === OWNER ? {} : { part: null, partAt: null }) })),
-      can: { manage, steward: manage || can(app, userId, "space.manage", line.spaceId), join: !on && userId !== line.userId && mayFollow(app, userId, line), owner: userId === OWNER },
-      eligible: manage ? eligiblePeople(app, line) : [],
+      can: { manage, steward: manage || await can(app, userId, "space.manage", line.spaceId), join: !on && userId !== line.userId && await mayFollow(app, userId, line), owner: userId === OWNER },
+      eligible: manage ? await eligiblePeople(app, line) : [],
       joins,
     },
   };
@@ -315,12 +316,12 @@ export function linePeopleView(app: App, line: Item, userId: string, visible: Se
  */
 export function changeFilter(app: App, v: Viewer) {
   const roots = new Map<string, string>(), trees = new Map<string, Set<string> | null>();
-  return (itemId: string) => {
+  return async (itemId: string) => {
     let root = roots.get(itemId);
-    if (!root) { root = rootOf(app, itemId); roots.set(itemId, root); }
+    if (!root) { root = await rootOf(app, itemId); roots.set(itemId, root); }
     if (!trees.has(root)) {
-      const r = one(app.db, "select 1 from items where id = ?", root) ? getItem(app, root) : null;
-      trees.set(root, r && seesLine(v, r, sharedId(app, root)) ? visibleTree(app, v, root).visible : null);
+      const r = await one(app.db, "select 1 from items where id = ?", root) ? await getItem(app, root) : null;
+      trees.set(root, r && seesLine(v, r, await sharedId(app, root)) ? (await visibleTree(app, v, root)).visible : null);
     }
     return !!trees.get(root)?.has(itemId);
   };

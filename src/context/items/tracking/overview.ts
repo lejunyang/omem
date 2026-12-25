@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { nameForOthers } from "../../../core/users.ts";
@@ -101,14 +102,14 @@ export function basisOf<T extends Pick<ObjectLine, "own" | "final" | "follows">>
 }
 
 /** `attached`：同一件事项挂着的全部对象，关联的单子从这里知道现在的状态。 */
-function objectLine(r: Row, columns: Tracking["columns"], person: (p: PluginPerson) => Person, stayed: (since: string) => number, attached: Row[], out: Map<string, number>): ObjectLine & { known: Stage[] } {
+async function objectLine(r: Row, columns: Tracking["columns"], person: (p: PluginPerson) => Person, stayed: (since: string) => number | Promise<number>, attached: Row[], out: Map<string, number>): Promise<ObjectLine & { known: Stage[] }> {
   const facts = json<PluginObjectFacts>(r.o_facts, {}), from = attached.find(o => o.o_id === r.o_via), { label: statusLabel, final } = statusOf(r);
   const w = json<Partial<PluginWorkflow>>(r.o_workflow, {}), workflow = w.id ? w as PluginWorkflow : null;
   const known = r.o_status ? stagesOf(r.o_kind, workflow) : [];
   const now = facts.stages?.length ? facts.stages : r.o_status ? [{ id: r.o_status }] : [];
-  const stages = now.map((s: NonNullable<PluginObjectFacts["stages"]>[number]): StageView => {
+  const stages = await seqMap(now, async (s: NonNullable<PluginObjectFacts["stages"]>[number]): Promise<StageView> => {
     const stage = known.find(k => k.id === s.id) ?? { id: s.id, label: facts.stages?.length ? s.id : statusLabel, group: null };
-    return { ...stage, since: s.since ?? null, due: s.due ?? null, owners: (s.owners ?? []).map(person), column: columnOf(columns, stage), stayedDays: s.since ? stayed(s.since) : null };
+    return { ...stage, since: s.since ?? null, due: s.due ?? null, owners: (s.owners ?? []).map(person), column: columnOf(columns, stage), stayedDays: s.since ? await stayed(s.since) : null };
   });
   return {
     id: r.o_id, kind: r.o_kind, kindLabel: kindLabel(r.o_kind), key: r.o_key, title: r.o_title, link: r.o_link, own: ownTicket(r),
@@ -125,12 +126,12 @@ function objectLine(r: Row, columns: Tracking["columns"], person: (p: PluginPers
 }
 
 /** 列和阶段也只从读者看得到的行里来。`reader` 为 null 是整个空间，只给设置页取阶段清单用。 */
-export function trackingOverview(app: App, spaceId: string, reader: string | null, at = Date.now()) {
-  const levels = tiersOf(app, spaceId);
-  const { columns } = trackingOf(app, spaceId), access = reader === null ? null : capabilityAccess(app, reader);
-  const inside = reader === null || can(app, reader, "space.read", spaceId);
+export async function trackingOverview(app: App, spaceId: string, reader: string | null, at = Date.now()) {
+  const levels = await tiersOf(app, spaceId);
+  const { columns } = await trackingOf(app, spaceId), access = reader === null ? null : await capabilityAccess(app, reader);
+  const inside = reader === null || await can(app, reader, "space.read", spaceId);
   const items = new Map<string, Row[]>();
-  for (const r of all<Row>(app.db, `select i.*, o.id o_id,o.kind o_kind,o.key o_key,o.title o_title,o.status o_status,o.link o_link,o.workflow o_workflow,o.facts o_facts,m.via o_via,
+  for (const r of await all<Row>(app.db, `select i.*, o.id o_id,o.kind o_kind,o.key o_key,o.title o_title,o.status o_status,o.link o_link,o.workflow o_workflow,o.facts o_facts,m.via o_via,
       o.read_at o_read_at,o.unreadable_at o_unreadable_at,o.error o_error, l.provider, l.external_key, l.snapshot,
       case when t.scope='space' and t.space_id=i.space_id then 1 else 0 end team
     from items i join item_materials m on m.item_id=i.id and m.kind='object' join flow_objects o on o.id=m.ref
@@ -138,22 +139,22 @@ export function trackingOverview(app: App, spaceId: string, reader: string | nul
     where i.space_id=? and i.status not in ('candidate','cancelled','expired') and (i.status<>'done' or i.closed_at>?)
     order by i.created_at desc, i.id, case when m.via is null then 0 else 1 end, m.id`, spaceId, new Date(at - ENDED_MS).toISOString())) items.set(r.id, [...(items.get(r.id) ?? []), r]);
   const matchers = new Map<string, Matcher>();
-  const matcher = (plugin: string) => {
-    if (!matchers.has(plugin)) matchers.set(plugin, peopleMatcher(app, spaceId, plugin));
+  const matcher = async (plugin: string) => {
+    if (!matchers.has(plugin)) matchers.set(plugin, await peopleMatcher(app, spaceId, plugin));
     return matchers.get(plugin)!;
   };
-  const stages = new Map<string, KnownStage>(), result: OverviewRow[] = [], signals = signalViewer(app, spaceId, reader);
+  const stages = new Map<string, KnownStage>(), result: OverviewRow[] = [], signals = await signalViewer(app, spaceId, reader);
   for (const attached of items.values()) {
-    const r = attached[0], canOpen = reader === null || itemAccess(app, reader, { userId: r.user_id, spaceId: r.space_id }, "read", access!);
+    const r = attached[0], canOpen = reader === null || await itemAccess(app, reader, { userId: r.user_id, spaceId: r.space_id }, "read", access!);
     const shown = canOpen ? attached : inside && r.team ? attached.filter(ownTicket) : [];
     if (!shown.length) continue;
-    const out = leftOut(app, r.id, attached.map(o => ({ id: o.o_id, kind: o.o_kind, title: o.o_title, via: o.o_via, links: json<PluginObjectFacts>(o.o_facts, {}).links ?? [] })));
-    const found = shown.map(o => {
-      const match = matcher(o.o_kind.split(":")[0]);
+    const out = await leftOut(app, r.id, attached.map(o => ({ id: o.o_id, kind: o.o_kind, title: o.o_title, via: o.o_via, links: json<PluginObjectFacts>(o.o_facts, {}).links ?? [] })));
+    const found = await seqMap(shown, async o => {
+      const match = await matcher(o.o_kind.split(":")[0]);
       return objectLine(o, columns, p => ({ id: p.id, name: personName(p), userId: match(p) }), since => workdaysFrom(app, since, new Date(at)), attached, out);
     });
     const item = toItem(r), p = r.snapshot ? personOf((JSON.parse(r.snapshot) as ExternalItem).assignee) : null;
-    const member = p && matcher(pluginOf(r.provider!))(p), owner = r.team ? member : item.userId;
+    const member = p && (await matcher(pluginOf(r.provider!)))(p), owner = r.team ? member : item.userId;
     const basis = basisOf(found);
     // 流程里的阶段全列出来：外部系统新加了一个，还没有单子走到那里也看得到它没归列。
     for (const o of basis) for (const s of [...o.known, ...o.stages]) {
@@ -164,16 +165,16 @@ export function trackingOverview(app: App, spaceId: string, reader: string | nul
     // 读没读到看人挂上的；自动跟上的有一张读不到，标在它自己那一行，不算整件读不到。
     const placed = found.filter(o => !o.follows), read = placed.map(o => o.readAt), now = basis.flatMap(o => o.stages);
     result.push({
-      item: canOpen ? { id: item.id, title: item.title, canOpen, canEdit: reader === null || itemAccess(app, reader, { userId: r.user_id, spaceId: r.space_id }, "write", access!), status: item.status, dueAt: item.dueAt, parentId: item.parentId }
+      item: canOpen ? { id: item.id, title: item.title, canOpen, canEdit: reader === null || await itemAccess(app, reader, { userId: r.user_id, spaceId: r.space_id }, "write", access!), status: item.status, dueAt: item.dueAt, parentId: item.parentId }
         : { id: item.id, title: found[0].title, canOpen, canEdit: false, status: null, dueAt: null, parentId: null },
-      owner: owner ? { id: owner, name: nameForOthers(app, owner) } : null,
+      owner: owner ? { id: owner, name: await nameForOthers(app, owner) } : null,
       unmatchedOwner: p && !member ? { id: p.id, name: personName(p) } : null,
       // 单子绑了哪几个群，只给打得开事项的人。
       objects: found.map(({ known: _, ...o }) => (canOpen ? o : { ...o, chats: [] })),
       stages: now, columns: [...new Set(now.map(s => s.column))],
       readAt: read.includes(null) ? null : (read as string[]).reduce((a, b) => (a < b ? a : b)),
       unreadable: placed.some(o => !!o.unreadable),
-      tier: tierView(app, r, levels),
+      tier: await tierView(app, r, levels),
       signals: signals(item.id, canOpen),
     });
   }

@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { all, one, run } from "../../../src/core/db.ts";
@@ -16,7 +17,7 @@ import { viewCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts
 import { larkCardMarkdown } from "../../../src/adapters/channels/lark/cards/lark-markdown.ts";
 import { testApp } from "../../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(async () => {
   setLarkCliForTests(null);
   for (const app of apps.splice(0)) app.db.close();
@@ -26,33 +27,33 @@ afterEach(async () => {
 const CHAT = "oc_demo1";
 const tokenOf = (md: string) => /#\/share\/([A-Za-z0-9_-]{43})/.exec(md)?.[1] ?? null;
 
-function fixture() {
-  const app = testApp();
+async function fixture() {
+  const app = await testApp();
   apps.push(app);
   app.config.webUrl = "https://omem.example.test/";
   // A copy anyone with the link opens is made of a shared space's content only; the personal space's opens after a login.
-  createSpace(app, { id: "lib", name: "公共资料" });
-  const code = upsertSource(app, { spaceId: "lib", kind: "code", uri: "src/refund.ts", title: "src/refund.ts", text: Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join("\n") });
-  const work = upsertSource(app, { spaceId: "lib", kind: "work", uri: "work/investigations/refund", title: "退款排查", text: "# 退款排查\n结论见下\n| 时间 | 状态 |\n| --- | --- |\n| 10:00 | 失败 |\n| 10:05 | 成功 |\n依据 [原话](src:abc123def#L1) 和 mem:m0abcdefgh" });
-  const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/docx/Guide", title: "退款说明", text: "申请后需确认" });
-  const chat = upsertSource(app, { spaceId: "lib", kind: "chat", uri: `lark:${CHAT}`, title: "退款改造群", text: "[2026-10-29 09:00] 小王: 退款失败了 (om_a1)\n[2026-10-29 09:01] 小李: 我看看 (om_a2)" });
-  run(app.db, "insert into lark_messages(message_id, chat_id, content, create_ms, source_id, line, position) values('om_a1', ?, '退款失败了', 1, ?, 1, 41)", CHAT, chat.id);
-  run(app.db, "insert into lark_messages(message_id, chat_id, content, create_ms, source_id, line) values('om_a2', ?, '我看看', 2, ?, 2)", CHAT, chat.id);
-  const mem = remember(app, { spaceId: "lib", kind: "fact", content: "退款失败多半是渠道超时，见 [记录](src:abc123def#L2)", sourceRefs: [] });
-  run(app.db, "insert into runs(id, kind, space_id, status, title, created_at, user_id) values('r_owner', 'ask', 'personal', 'done', '问答', '2026-10-29T10:00:00Z', 'owner')");
+  await createSpace(app, { id: "lib", name: "公共资料" });
+  const code = await upsertSource(app, { spaceId: "lib", kind: "code", uri: "src/refund.ts", title: "src/refund.ts", text: Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join("\n") });
+  const work = await upsertSource(app, { spaceId: "lib", kind: "work", uri: "work/investigations/refund", title: "退款排查", text: "# 退款排查\n结论见下\n| 时间 | 状态 |\n| --- | --- |\n| 10:00 | 失败 |\n| 10:05 | 成功 |\n依据 [原话](src:abc123def#L1) 和 mem:m0abcdefgh" });
+  const doc = await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "https://tenant.larkoffice.com/docx/Guide", title: "退款说明", text: "申请后需确认" });
+  const chat = await upsertSource(app, { spaceId: "lib", kind: "chat", uri: `lark:${CHAT}`, title: "退款改造群", text: "[2026-10-29 09:00] 小王: 退款失败了 (om_a1)\n[2026-10-29 09:01] 小李: 我看看 (om_a2)" });
+  await run(app.db, "insert into lark_messages(message_id, chat_id, content, create_ms, source_id, line, position) values('om_a1', ?, '退款失败了', 1, ?, 1, 41)", CHAT, chat.id);
+  await run(app.db, "insert into lark_messages(message_id, chat_id, content, create_ms, source_id, line) values('om_a2', ?, '我看看', 2, ?, 2)", CHAT, chat.id);
+  const mem = await remember(app, { spaceId: "lib", kind: "fact", content: "退款失败多半是渠道超时，见 [记录](src:abc123def#L2)", sourceRefs: [] });
+  await run(app.db, "insert into runs(id, kind, space_id, status, title, created_at, user_id) values('r_owner', 'ask', 'personal', 'done', '问答', '2026-10-29T10:00:00Z', 'owner')");
   return { app, code, work, doc, chat, mem };
 }
 
 describe("citations in messages sent outside omem", () => {
-  it("links words that are part of the sentence and turns trailing references into numbers", () => {
-    const { app, code, work, doc, chat, mem } = fixture();
+  it("links words that are part of the sentence and turns trailing references into numbers", async () => {
+    const { app, code, work, doc, chat, mem } = await fixture();
     const md = [
       `按[退款说明](src:${doc.id}#L1)处理。[日志摘录](src:${work.id}#L3-L5)`,
       `代码在这里。[实现](src:${code.id}#L10-L12) [记录](mem:${mem.id})`,
       `小王说的。[原话](src:${chat.id}#L1-L1) [回复](src:${chat.id}#L2)`,
       "`[不动](src:x)` 和 ```\n[也不动](src:y)\n```",
     ].join("\n");
-    const [out] = resolveCitationsNow(app, [md], { runId: "r_owner", chatId: CHAT });
+    const [out] = await resolveCitationsNow(app, [md], { runId: "r_owner", chatId: CHAT });
     const token = tokenOf(out)!;
     expect(token).toBeTruthy();
     const lines = out.split("\n");
@@ -66,8 +67,8 @@ describe("citations in messages sent outside omem", () => {
     expect(out).not.toContain("(mem:");
 
     // Only the hash is stored; the share holds copies of what was cited and nothing else.
-    expect(one(app.db, "select count(*) n from shares where token_hash = ?", token)).toEqual({ n: 0 });
-    const share = readShare(app, token)!;
+    expect(await one(app.db, "select count(*) n from shares where token_hash = ?", token)).toEqual({ n: 0 });
+    const share = (await readShare(app, token))!;
     expect(share.items.map((i) => [i.kind, i.label, i.mark])).toEqual([["source", "日志摘录", 1], ["source", "实现", 2], ["memory", "记录", 3], ["source", "回复", 5]]);
     const log = share.items[0] as Extract<typeof share.items[number], { kind: "source" }>;
     // Cited lines 3-5 of a table: starts at the table header, a few lines of context after.
@@ -76,48 +77,48 @@ describe("citations in messages sent outside omem", () => {
     const impl = share.items[1] as Extract<typeof share.items[number], { kind: "source" }>;
     expect([impl.start, impl.lines.length, impl.from, impl.to, impl.format, impl.path]).toEqual([7, 9, 10, 12, "code", "src/refund.ts"]);
     expect((share.items[2] as { text: string }).text).toBe("退款失败多半是渠道超时，见 记录");
-    expect(listShares(app, "owner")[0]).toMatchObject({ runId: "r_owner", origin: "飞书 · 退款改造群", labels: ["日志摘录", "实现", "记录", "回复"], views: 1 });
+    expect((await listShares(app, "owner"))[0]).toMatchObject({ runId: "r_owner", origin: "飞书 · 退款改造群", labels: ["日志摘录", "实现", "记录", "回复"], views: 1 });
   });
 
-  it("without a web address or a run, leaves out what it cannot link and keeps inline words", () => {
-    const { app, code, mem } = fixture();
+  it("without a web address or a run, leaves out what it cannot link and keeps inline words", async () => {
+    const { app, code, mem } = await fixture();
     const md = `改动在[退款实现](src:${code.id}#L3)里。[记录](mem:${mem.id}) [[flows/refund|退款流程]] mem:${mem.id}`;
-    expect(resolveCitationsNow(app, [md], {})[0]).toBe("改动在退款实现里。");
+    expect((await resolveCitationsNow(app, [md], {}))[0]).toBe("改动在退款实现里。");
     app.config.webUrl = "";
-    expect(resolveCitationsNow(app, [md], { runId: "r_owner" })[0]).toBe("改动在退款实现里。");
-    expect(all(app.db, "select id from shares")).toHaveLength(0);
+    expect((await resolveCitationsNow(app, [md], { runId: "r_owner" }))[0]).toBe("改动在退款实现里。");
+    expect(await all(app.db, "select id from shares")).toHaveLength(0);
   });
 
-  it("shares wiki pages and sections, but never what the run could not read", () => {
-    const { app, mem } = fixture();
-    createSpace(app, { id: "proj", name: "项目 A" });
-    writePage(app, "proj", "flows/refund", { meta: { title: "退款流程" } as never, body: "# 退款流程\n\n## 申请\n先提交。\n\n## 审核\n客服审核，见 [[other]]。" }, { commit: false });
+  it("shares wiki pages and sections, but never what the run could not read", async () => {
+    const { app, mem } = await fixture();
+    await createSpace(app, { id: "proj", name: "项目 A" });
+    await writePage(app, "proj", "flows/refund", { meta: { title: "退款流程" } as never, body: "# 退款流程\n\n## 申请\n先提交。\n\n## 审核\n客服审核，见 [[other]]。" }, { commit: false });
     // A guest answer read only the project space: the personal memory is not copied.
-    run(app.db, "insert into runs(id, kind, space_id, status, title, input, created_at) values('r_guest', 'guest', 'proj', 'done', '访客', ?, '2026-10-29T10:00:00Z')", JSON.stringify({ spaces: ["proj"] }));
-    const [out] = resolveCitationsNow(app, [`流程见[[proj:flows/refund#审核|审核这一步]]。[记录](mem:${mem.id})`], { runId: "r_guest" });
+    await run(app.db, "insert into runs(id, kind, space_id, status, title, input, created_at) values('r_guest', 'guest', 'proj', 'done', '访客', ?, '2026-10-29T10:00:00Z')", JSON.stringify({ spaces: ["proj"] }));
+    const [out] = await resolveCitationsNow(app, [`流程见[[proj:flows/refund#审核|审核这一步]]。[记录](mem:${mem.id})`], { runId: "r_guest" });
     const token = tokenOf(out)!;
     expect(out).toBe(`流程见[审核这一步](https://omem.example.test/#/share/${token}/0)。`);
-    const share = readShare(app, token)!;
+    const share = (await readShare(app, token))!;
     expect(share.items).toHaveLength(1);
     expect(share.items[0]).toMatchObject({ kind: "page", title: "退款流程", section: "审核", markdown: "## 审核\n客服审核，见 other。" });
   });
 
   it("numbers a card's blocks together in one share and leaves callback values alone", async () => {
-    const { app, code, work } = fixture();
+    const { app, code, work } = await fixture();
     const callback = { tag: "markdown", content: `[x](src:${code.id})` };
     const card = { body: { elements: [{ tag: "markdown", content: `第一段。[a](src:${code.id}#L1)` }, { tag: "markdown", content: `第二段。[b](src:${work.id}#L2)` }, { tag: "button", behaviors: [{ value: callback }] }] } };
     const out = (await resolveCardCitations(app, card, { runId: "r_owner" })) as typeof card;
     expect(out.body.elements[0].content).toMatch(/^第一段。\[\(1\)\]\(https:\/\/omem\.example\.test\/#\/share\/[\w-]+\/0\)$/);
     expect(out.body.elements[1].content).toMatch(/^第二段。\[\(2\)\]\(https:\/\/omem\.example\.test\/#\/share\/[\w-]+\/1\)$/);
     expect(out.body.elements[2].behaviors![0].value).toEqual(callback);
-    expect(all(app.db, "select id from shares")).toHaveLength(1);
+    expect(await all(app.db, "select id from shares")).toHaveLength(1);
   });
 
-  it("resolves links in view tables and structured labels together, respecting the run's scope", () => {
-    const { app, code, doc } = fixture();
+  it("resolves links in view tables and structured labels together, respecting the run's scope", async () => {
+    const { app, code, doc } = await fixture();
     const link = `[依据](src:${doc.id}#L1)`;
     const src = `[实现](src:${code.id}#L1-L2)`;
-    const card = viewCard(app, { id: "uv_links", runId: "r_owner", title: link, components: [
+    const card = await viewCard(app, { id: "uv_links", runId: "r_owner", title: link, components: [
       { type: "callout", tone: "info", text: link },
       { type: "table", columns: ["项目", "依据", "数量"], rows: [
         ["A", `[说明](https://example.org/a?x=1&y=2) ${link} ${src}`, 2],
@@ -136,31 +137,31 @@ describe("citations in messages sent outside omem", () => {
     expect(table.rows[1].c2).toBe(3);
     expect(JSON.stringify(card)).not.toContain("src:");
     expect(JSON.stringify(els).split("[依据](https://tenant.larkoffice.com/docx/Guide)")).toHaveLength(8);
-    expect(all(app.db, "select id from shares")).toHaveLength(1);
+    expect(await all(app.db, "select id from shares")).toHaveLength(1);
     expect(larkCardMarkdown(card)).toEqual(card);
 
-    run(app.db, "update runs set input=? where id='r_owner'", JSON.stringify({ spaces: [] }));
-    const blocked = viewCard(app, { id: "uv_block", runId: "r_owner", title: "结果", components: [
+    await run(app.db, "update runs set input=? where id='r_owner'", JSON.stringify({ spaces: [] }));
+    const blocked = await viewCard(app, { id: "uv_block", runId: "r_owner", title: "结果", components: [
       { type: "table", columns: ["材料"], rows: [[link], [src]] },
     ] });
     expect(JSON.stringify(blocked)).not.toMatch(/src:|tenant\.larkoffice|#\/share/);
-    expect(all(app.db, "select id from shares")).toHaveLength(1);
+    expect(await all(app.db, "select id from shares")).toHaveLength(1);
   });
 
-  it("never shares references hidden by the view layout", () => {
-    const { app, code } = fixture();
+  it("never shares references hidden by the view layout", async () => {
+    const { app, code } = await fixture();
     const ref = `[实现](src:${code.id}#L1-L2)`;
-    const card = viewCard(app, { id: "uv_hidden", runId: "r_owner", title: "结果", components: [
+    const card = await viewCard(app, { id: "uv_hidden", runId: "r_owner", title: "结果", components: [
       { type: "table", columns: ["项目"], rows: [["A", ref]] },
       { type: "list", items: [{ title: ref, url: "https://example.org/guide" }] },
       { type: "markdown", text: "说明".repeat(1600) + ref },
     ] });
     expect(JSON.stringify(card)).toContain("[实现](https://example.org/guide)");
-    expect(all(app.db, "select id from shares")).toHaveLength(0);
+    expect(await all(app.db, "select id from shares")).toHaveLength(0);
   });
 
   it("handles raw card text and Markdown columns named value without touching action payloads", async () => {
-    const { app, doc } = fixture();
+    const { app, doc } = await fixture();
     const ref = `[文档](src:${doc.id}#L1)`;
     const table = { tag: "table", columns: [{ name: "value" }, { name: "md", data_type: "markdown" }], rows: [{ value: ref, md: ref }] };
     const card = { body: { elements: [table] }, behaviors: [{ value: table }] };
@@ -173,7 +174,7 @@ describe("citations in messages sent outside omem", () => {
   });
 
   it("reads a missing message position once with lark-cli before sending", async () => {
-    const { app, chat } = fixture();
+    const { app, chat } = await fixture();
     const calls: string[][] = [];
     setLarkCliForTests(async (args) => {
       calls.push(args);
@@ -187,22 +188,22 @@ describe("citations in messages sent outside omem", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("links a message that came from Feishu to that message", () => {
-    const { app } = fixture();
-    run(app.db, "insert into conversations(id, space_id, channel, title, external_id, created_at, updated_at) values('c1', 'personal', 'lark', '群', ?, 'x', 'x')", `${CHAT}#omt_1`);
-    run(app.db, "insert into messages(id, conversation_id, role, text, meta, created_at) values('msg0abcdefgh', 'c1', 'user', '帮我查一下', ?, 'x')", JSON.stringify({ externalId: "om_a1" }));
-    expect(resolveCitationsNow(app, ["你让我查的。msg:msg0abcdefgh"], {})[0]).toBe(`你让我查的。[(1)](https://applink.feishu.cn/client/chat/open?openChatId=${CHAT}&position=41)`);
+  it("links a message that came from Feishu to that message", async () => {
+    const { app } = await fixture();
+    await run(app.db, "insert into conversations(id, space_id, channel, title, external_id, created_at, updated_at) values('c1', 'personal', 'lark', '群', ?, 'x', 'x')", `${CHAT}#omt_1`);
+    await run(app.db, "insert into messages(id, conversation_id, role, text, meta, created_at) values('msg0abcdefgh', 'c1', 'user', '帮我查一下', ?, 'x')", JSON.stringify({ externalId: "om_a1" }));
+    expect((await resolveCitationsNow(app, ["你让我查的。msg:msg0abcdefgh"], {}))[0]).toBe(`你让我查的。[(1)](https://applink.feishu.cn/client/chat/open?openChatId=${CHAT}&position=41)`);
   });
 
   it("opens earlier messages of the owner's chat with the bot at them, or as a copy when Feishu has no place for them", async () => {
-    const { app } = fixture();
+    const { app } = await fixture();
     // The bot's private chat is not captured: no lark_messages rows, only omem's own messages.
     const DM = "oc_botdm";
-    run(app.db, "insert into conversations(id, space_id, channel, title, external_id, created_at, updated_at) values('c2', 'personal', 'lark', '私聊', ?, 'x', 'x')", DM);
+    await run(app.db, "insert into conversations(id, space_id, channel, title, external_id, created_at, updated_at) values('c2', 'personal', 'lark', '私聊', ?, 'x', 'x')", DM);
     const add = (id: string, role: string, text: string, meta: object) => run(app.db, "insert into messages(id, conversation_id, role, text, meta, created_at) values(?, 'c2', ?, ?, ?, 'x')", id, role, text, JSON.stringify(meta));
-    add("msg0asked0001", "user", "直播卡片查不到", { externalId: "om_q1" });
-    add("msg0record001", "assistant", "编码交办第 4 轮已结束", { record: true });
-    add("msg0nopos0001", "user", "再看看", { externalId: "om_q2" });
+    await add("msg0asked0001", "user", "直播卡片查不到", { externalId: "om_q1" });
+    await add("msg0record001", "assistant", "编码交办第 4 轮已结束", { record: true });
+    await add("msg0nopos0001", "user", "再看看", { externalId: "om_q2" });
     const calls: string[][] = [];
     setLarkCliForTests(async (args) => {
       calls.push(args);
@@ -215,89 +216,89 @@ describe("citations in messages sent outside omem", () => {
     // said in a personal space is not copied for anyone with the link: the conversation's own page, after a login.
     expect(out[1]).toBe("结论在这。[(2)](https://omem.example.test/#/ask/c2)");
     expect(out[2]).toBe("后来又问。[(3)](https://omem.example.test/#/ask/c2)");
-    expect(all(app.db, "select id from shares")).toHaveLength(0);
+    expect(await all(app.db, "select id from shares")).toHaveLength(0);
     // The position is kept on the message: the next answer citing it reads nothing.
     await resolveCitations(app, "你问过。[原话](msg:msg0asked0001)", { chatId: DM });
     expect(calls).toHaveLength(1);
     // From another chat, the bot's chat itself is still the place to look.
-    expect(resolveCitationsNow(app, ["后来又问。[原话](msg:msg0nopos0001)"], { chatId: CHAT })[0]).toBe(`后来又问。[(1)](https://applink.feishu.cn/client/chat/open?openChatId=${DM})`);
+    expect((await resolveCitationsNow(app, ["后来又问。[原话](msg:msg0nopos0001)"], { chatId: CHAT }))[0]).toBe(`后来又问。[(1)](https://applink.feishu.cn/client/chat/open?openChatId=${DM})`);
   });
 });
 
 describe("share links", () => {
   it("keeps a member's share within the initial spaces, including direct links and position lookups", async () => {
-    const { app, doc, chat, mem } = fixture();
-    const userId = createUser(app, { id: "editor", name: "编辑成员" }).id;
-    createSpace(app, { id: "proj", name: "项目 A" });
-    createSpace(app, { id: "later", name: "项目 B" });
-    addMember(app, "proj", userId, "editor");
-    const runId = createRun(app, { kind: "ask", userId, spaceId: "proj", title: "说明" }).id;
-    addMember(app, "later", userId);
-    const add = (spaceId: string) => upsertSource(app, { spaceId, kind: "work", uri: "work/guide", title: "说明", text: spaceId }).id;
-    const local = add("proj"), later = add("later");
-    run(app.db, "insert into conversations(id,space_id,channel,title,external_id,created_at,updated_at) values('c3','later','lark','项目 B',?,'x','x')", CHAT);
-    run(app.db, "insert into messages(id,conversation_id,role,text,meta,created_at) values('m_later','c3','user','消息',?,'x')", JSON.stringify({ externalId: "om_a1" }));
+    const { app, doc, chat, mem } = await fixture();
+    const userId = (await createUser(app, { id: "editor", name: "编辑成员" })).id;
+    await createSpace(app, { id: "proj", name: "项目 A" });
+    await createSpace(app, { id: "later", name: "项目 B" });
+    await addMember(app, "proj", userId, "editor");
+    const runId = (await createRun(app, { kind: "ask", userId, spaceId: "proj", title: "说明" })).id;
+    await addMember(app, "later", userId);
+    const add = async (spaceId: string) => (await upsertSource(app, { spaceId, kind: "work", uri: "work/guide", title: "说明", text: spaceId })).id;
+    const local = await add("proj"), later = await add("later");
+    await run(app.db, "insert into conversations(id,space_id,channel,title,external_id,created_at,updated_at) values('c3','later','lark','项目 B',?,'x','x')", CHAT);
+    await run(app.db, "insert into messages(id,conversation_id,role,text,meta,created_at) values('m_later','c3','user','消息',?,'x')", JSON.stringify({ externalId: "om_a1" }));
     const calls: string[][] = [];
     setLarkCliForTests(async args => { calls.push(args); return {}; });
     const md = `依据。[甲](src:${local}) [乙](src:${later}) [丙](src:${doc.id}) [丁](src:${chat.id}#L2) [戊](msg:m_later) [己](mem:${mem.id})`;
     const out = await resolveCitations(app, md, { runId });
     const token = tokenOf(out)!;
     expect(out).toBe(`依据。[(1)](https://omem.example.test/#/share/${token}/0)`);
-    expect(readShare(app, token)?.items).toMatchObject([{ kind: "source", lines: ["proj"] }]);
+    expect((await readShare(app, token))?.items).toMatchObject([{ kind: "source", lines: ["proj"] }]);
     expect(calls).toEqual([]);
-    expect(listShares(app, "owner")).toEqual([]);
-    const [share] = listShares(app, userId);
+    expect(await listShares(app, "owner")).toEqual([]);
+    const [share] = await listShares(app, userId);
     expect(share.runId).toBe(runId);
-    expect(() => revokeShare(app, share.id, "owner")).toThrow("分享不存在");
-    const pending = prepareShare(app, { runId, refs: [{ ref: `src:${local}`, label: "甲" }] })!;
-    removeMember(app, "proj", userId);
-    expect(() => pending.save()).toThrow("权限已变更");
+    await expect(() => revokeShare(app, share.id, "owner")).rejects.toThrow("分享不存在");
+    const pending = (await prepareShare(app, { runId, refs: [{ ref: `src:${local}`, label: "甲" }] }))!;
+    await removeMember(app, "proj", userId);
+    await expect(() => pending.save()).rejects.toThrow("权限已变更");
     expect(await resolveCitations(app, md, { runId })).toBe("依据。");
     expect(await resolveCitations(app, md, { runId: "missing" })).toBe("依据。");
-    revokeShare(app, share.id, userId);
-    expect(readShare(app, token)).toBeNull();
+    await revokeShare(app, share.id, userId);
+    expect(await readShare(app, token)).toBeNull();
   });
 
-  it("records the beneficiary, distinguishes a borrowed login and cannot replay a released grant", () => {
-    const { app, code } = fixture();
-    const userId = createUser(app, { id: "editor", name: "编辑成员" }).id;
-    createSpace(app, { id: "proj", name: "项目 A" });
-    addMember(app, "proj", userId);
-    const item = upsertSource(app, { spaceId: "proj", kind: "work", uri: "work/guide", title: "说明", text: "说明" });
+  it("records the beneficiary, distinguishes a borrowed login and cannot replay a released grant", async () => {
+    const { app, code } = await fixture();
+    const userId = (await createUser(app, { id: "editor", name: "编辑成员" })).id;
+    await createSpace(app, { id: "proj", name: "项目 A" });
+    await addMember(app, "proj", userId);
+    const item = await upsertSource(app, { spaceId: "proj", kind: "work", uri: "work/guide", title: "说明", text: "说明" });
     const md = [`依据。[甲](src:${item.id}) [乙](src:${code.id})`];
     const runId = "r_owner";
     try {
-      assignRun(app, runId, userId);
-      resolveCitationsNow(app, md, { runId });
-      assignRun(app, runId, userId, true);
-      resolveCitationsNow(app, md, { runId });
-      expect(listShares(app, "owner").map(s => s.labels)).toEqual([["甲", "乙"]]);
-      expect(listShares(app, userId).map(s => s.labels)).toEqual([["甲"]]);
-      const pending = prepareShare(app, { runId, refs: [{ ref: `src:${item.id}`, label: "甲" }] })!;
-      assignRun(app, runId, userId, true);
-      expect(() => pending.save()).toThrow("权限已变更");
+      await assignRun(app, runId, userId);
+      await resolveCitationsNow(app, md, { runId });
+      await assignRun(app, runId, userId, true);
+      await resolveCitationsNow(app, md, { runId });
+      expect((await listShares(app, "owner")).map(s => s.labels)).toEqual([["甲", "乙"]]);
+      expect((await listShares(app, userId)).map(s => s.labels)).toEqual([["甲"]]);
+      const pending = (await prepareShare(app, { runId, refs: [{ ref: `src:${item.id}`, label: "甲" }] }))!;
+      await assignRun(app, runId, userId, true);
+      await expect(() => pending.save()).rejects.toThrow("权限已变更");
     } finally { releaseAssignment(runId); }
-    expect(resolveCitationsNow(app, md, { runId })).toEqual(["依据。"]);
+    expect(await resolveCitationsNow(app, md, { runId })).toEqual(["依据。"]);
   });
 
-  it("revokes and expires: the link stops working and the copy is dropped", () => {
-    const { app, code } = fixture();
-    const token = tokenOf(resolveCitationsNow(app, [`见此。[a](src:${code.id}#L1)`], { runId: "r_owner" })[0])!;
-    const id = listShares(app, "owner")[0].id;
-    revokeShare(app, id, "owner");
-    expect(readShare(app, token)).toBeNull();
-    expect(one<{ items: string; revoked_at: string }>(app.db, "select items, revoked_at from shares where id = ?", id)).toMatchObject({ items: "[]" });
+  it("revokes and expires: the link stops working and the copy is dropped", async () => {
+    const { app, code } = await fixture();
+    const token = tokenOf((await resolveCitationsNow(app, [`见此。[a](src:${code.id}#L1)`], { runId: "r_owner" }))[0])!;
+    const id = (await listShares(app, "owner"))[0].id;
+    await revokeShare(app, id, "owner");
+    expect(await readShare(app, token)).toBeNull();
+    expect(await one<{ items: string; revoked_at: string }>(app.db, "select items, revoked_at from shares where id = ?", id)).toMatchObject({ items: "[]" });
     app.config.shares.expiryDays = 7;
-    const t2 = tokenOf(resolveCitationsNow(app, [`见此。[a](src:${code.id}#L1)`], { runId: "r_owner" })[0])!;
-    expect(readShare(app, t2)).not.toBeNull();
-    run(app.db, "update shares set expires_at = '2000-01-01T00:00:00Z' where expires_at is not null");
-    expect(readShare(app, t2)).toBeNull();
-    expect(listShares(app, "owner").find((s) => s.expiresAt)?.expired).toBe(true);
+    const t2 = tokenOf((await resolveCitationsNow(app, [`见此。[a](src:${code.id}#L1)`], { runId: "r_owner" }))[0])!;
+    expect(await readShare(app, t2)).not.toBeNull();
+    await run(app.db, "update shares set expires_at = '2000-01-01T00:00:00Z' where expires_at is not null");
+    expect(await readShare(app, t2)).toBeNull();
+    expect((await listShares(app, "owner")).find((s) => s.expiresAt)?.expired).toBe(true);
   });
 
   it("is the only route another machine can read without a token, and returns only the snapshot", async () => {
-    const { app, code } = fixture();
-    const token = tokenOf(resolveCitationsNow(app, [`见此。[a](src:${code.id}#L1)`], { runId: "r_owner" })[0])!;
+    const { app, code } = await fixture();
+    const token = tokenOf((await resolveCitationsNow(app, [`见此。[a](src:${code.id}#L1)`], { runId: "r_owner" }))[0])!;
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const remote = { remoteAddress: "192.0.2.7" };
@@ -311,7 +312,7 @@ describe("share links", () => {
       // Anything else still needs a token from another machine: other paths, queries, the owner's list.
       for (const url of [`/api/share/${token}?x=1`, `/api/share/${token}/0`, "/api/shares", `/api/sources/${code.id}`, `/api/share/${token.slice(1)}`])
         expect((await server.inject({ url, ...remote })).statusCode, url).toBe(401);
-      expect((await server.inject({ method: "DELETE", url: `/api/shares/${listShares(app, "owner")[0].id}`, ...remote })).statusCode).toBe(401);
+      expect((await server.inject({ method: "DELETE", url: `/api/shares/${(await listShares(app, "owner"))[0].id}`, ...remote })).statusCode).toBe(401);
       // The owner lists and revokes them.
       const list = (await server.inject({ url: "/api/shares" })).json();
       expect(list.shares).toHaveLength(1);
@@ -326,51 +327,51 @@ describe("share links", () => {
 
 describe("sharing a review's conclusion", () => {
   it("limits a member's review to the evidence available to both the round and the sharing task", async () => {
-    const { app } = fixture();
+    const { app } = await fixture();
     const { recordReview } = await import("../../../src/loops/coding/review/review.ts");
     const { shareReview } = await import("../../../src/kernel/identity/shares.ts");
-    const userId = createUser(app, { id: "editor", name: "编辑成员" }).id;
+    const userId = (await createUser(app, { id: "editor", name: "编辑成员" })).id;
     const ids = ["proj", "outside", "later"];
-    const refs = ids.map(id => {
-      createSpace(app, { id, name: id });
-      addMember(app, id, userId, "editor");
-      const source = upsertSource(app, { spaceId: id, kind: "work", uri: "work/guide", title: id, text: id });
+    const refs = await seqMap(ids, async id => {
+      await createSpace(app, { id, name: id });
+      await addMember(app, id, userId, "editor");
+      const source = await upsertSource(app, { spaceId: id, kind: "work", uri: "work/guide", title: id, text: id });
       return `[${id}](src:${source.id})`;
     });
-    const review = createRun(app, { kind: "code", userId, spaceId: "proj", title: "评审", input: { spaces: ["proj", "outside"] } });
-    recordReview(app, { codeRunId: review.id, round: 1, check: "correctness", verdict: "changes_requested", summary: "评审", findings: [
+    const review = await createRun(app, { kind: "code", userId, spaceId: "proj", title: "评审", input: { spaces: ["proj", "outside"] } });
+    await recordReview(app, { codeRunId: review.id, round: 1, check: "correctness", verdict: "changes_requested", summary: "评审", findings: [
       { severity: "major", title: "重试", detail: refs.join(" "), suggestion: "", evidence: [], confidence: "high" },
     ] });
     const sharing = () => shareReview(app, review.id, userId, ["proj", "later"]);
     const shared = await sharing();
-    expect(readShare(app, tokenOf(shared.url)!)?.items).toMatchObject([{ kind: "review" }, { title: "proj" }]);
-    expect(listShares(app, userId).map(s => s.id)).toEqual([shared.id]);
+    expect((await readShare(app, tokenOf(shared.url)!))?.items).toMatchObject([{ kind: "review" }, { title: "proj" }]);
+    expect((await listShares(app, userId)).map(s => s.id)).toEqual([shared.id]);
     const pending = sharing();
-    removeMember(app, "proj", userId);
+    await removeMember(app, "proj", userId);
     await expect(pending).rejects.toThrow(/权限已变更|看不了这次运行/);
-    expect(listShares(app, userId)).toHaveLength(1);
+    expect(await listShares(app, userId)).toHaveLength(1);
   });
 
   it("copies the verdict, the standing findings and the owner's decisions, and nothing of the run", async () => {
-    const { app, mem } = fixture();
+    const { app, mem } = await fixture();
     const { recordReview } = await import("../../../src/loops/coding/review/review.ts");
     const { shareReview } = await import("../../../src/kernel/identity/shares.ts");
-    run(app.db, "insert into runs(id, kind, space_id, status, title, input, output, created_at, user_id) values('r_rev', 'code', 'lib', 'done', '评审退款分支', ?, ?, '2026-10-29T10:00:00Z', 'owner')",
+    await run(app.db, "insert into runs(id, kind, space_id, status, title, input, output, created_at, user_id) values('r_rev', 'code', 'lib', 'done', '评审退款分支', ?, ?, '2026-10-29T10:00:00Z', 'owner')",
       JSON.stringify({ branches: { shop: { branch: "origin/feat/refund", base: "origin/main" } }, readSpaces: ["lib"] }), JSON.stringify({ verdict: "awaiting-owner", reviewLead: { summary: "两处要改，见 [原话](src:abc123def#L1)" } }));
-    recordReview(app, { codeRunId: "r_rev", round: 1, check: "correctness", verdict: "changes_requested", summary: "过程里的长篇推理", findings: [
+    await recordReview(app, { codeRunId: "r_rev", round: 1, check: "correctness", verdict: "changes_requested", summary: "过程里的长篇推理", findings: [
       { severity: "minor", title: "日志太多", detail: "每次都打", suggestion: "", evidence: [], confidence: "medium" },
       { severity: "major", file: "src/refund.ts", line: 12, title: "超时没重试", detail: `渠道超时直接失败 [refund.ts](src/refund.ts:12-13)，团队约定见 [记忆](mem:${mem.id})，[看不到的](src:nosuchsrc01#L2)`, suggestion: "加一次重试", evidence: ["src/refund.ts:12"], confidence: "high" },
     ] });
-    run(app.db, "update review_findings set decision = 'wontfix', decision_note = '本期不管' where title = '日志太多'");
+    await run(app.db, "update review_findings set decision = 'wontfix', decision_note = '本期不管' where title = '日志太多'");
     const s = await shareReview(app, "r_rev", "owner");
-    const userId = createUser(app, { id: "reader", name: "项目成员" }).id;
+    const userId = (await createUser(app, { id: "reader", name: "项目成员" })).id;
     await expect(shareReview(app, "r_rev", userId)).rejects.toThrow("看不了这次运行");
     await expect(shareReview(app, "r_rev", "owner", [])).rejects.toThrow("本次任务不能分享这次评审");
     const token = tokenOf(s.url)!;
     // Each finding has its own link, by the number it has on the page.
-    const ids = Object.fromEntries(all<{ id: number; title: string }>(app.db, "select id, title from review_findings").map((f) => [f.title, f.id]));
+    const ids = Object.fromEntries((await all<{ id: number; title: string }>(app.db, "select id, title from review_findings")).map((f) => [f.title, f.id]));
     expect([s.links.get(ids["超时没重试"]), s.links.get(ids["日志太多"])]).toEqual([`${s.url}/f1`, `${s.url}/f2`]);
-    const got = readShare(app, token)!;
+    const got = (await readShare(app, token))!;
     expect(got.title).toBe("评审：评审退款分支");
     const it = got.items[0] as Extract<(typeof got.items)[number], { kind: "review" }>;
     expect(it.kind).toBe("review");
@@ -390,8 +391,8 @@ describe("sharing a review's conclusion", () => {
     expect(it.findings[0].detail).toContain("，看不到的");
     expect(it.findings[0].detail).not.toContain("nosuchsrc01");
     expect(JSON.stringify(got)).not.toContain("过程里的长篇推理");
-    expect(listShares(app, "owner")[0]).toMatchObject({ runId: "r_rev", origin: "review" });
-    revokeShare(app, s.id, "owner");
-    expect(readShare(app, token)).toBeNull();
+    expect((await listShares(app, "owner"))[0]).toMatchObject({ runId: "r_rev", origin: "review" });
+    await revokeShare(app, s.id, "owner");
+    expect(await readShare(app, token)).toBeNull();
   });
 });

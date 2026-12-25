@@ -19,12 +19,12 @@ export function setImageFetchForTests(f: Fetch | null) {
   fetcher = f ?? ((...a) => fetch(...a));
 }
 
-export function imageReady(app: App) {
-  return categoryStatus(app.config, "image", app.home).ready;
+export async function imageReady(app: App) {
+  return (await categoryStatus(app.config, "image", app.home)).ready;
 }
 
 export async function generateImage(app: App, o: { prompt: string; size?: string; quality?: string; background?: string; signal?: AbortSignal }): Promise<GeneratedImage> {
-  const st = categoryStatus(app.config, "image", app.home);
+  const st = await categoryStatus(app.config, "image", app.home);
   if (!st.ready) throw new HttpError(409, `图片生成模型不可用：${st.detail}（设置 → 后端与模型 → 图片生成）`);
   const p = app.config.ai.providers.find((x) => x.id === st.provider)!;
   const cfg = app.config.ai.image;

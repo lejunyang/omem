@@ -1,3 +1,4 @@
+import { seqEach } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { capturePolicy, type CapturePolicy } from "../../../core/config.ts";
@@ -108,42 +109,42 @@ function holds(c: CaptureCondition, facts: CaptureFacts): boolean | undefined {
 
 // ---- what they set ------------------------------------------------------------------
 
-export function captureSettings(app: App, userId: string, channel: string): CaptureSetting[] {
+export async function captureSettings(app: App, userId: string, channel: string): Promise<CaptureSetting[]> {
   return all<CaptureSetting>(app.db, `select target_kind kind, target, name, url, collect, scope, updated_at "updatedAt" from capture_settings
     where user_id = ? and channel = ? and (collect is not null or scope is not null) order by target_kind desc, updated_at, target`, userId, channel);
 }
 
 /** `patch`: only what it names changes, null takes that one back. The row stays, so that another device learns of it. `by`: whoever changes it. */
-export function saveCaptureSetting(app: App, userId: string, channel: string, patch: z.infer<typeof captureSettingSchema>, by = userId): CaptureSetting {
+export async function saveCaptureSetting(app: App, userId: string, channel: string, patch: z.infer<typeof captureSettingSchema>, by = userId): Promise<CaptureSetting> {
   const key = [userId, channel, patch.kind, patch.target];
   const read = () => one<CaptureSetting>(app.db, `select target_kind kind, target, name, url, collect, scope, updated_at "updatedAt" from capture_settings
     where user_id = ? and channel = ? and target_kind = ? and target = ?`, ...key);
-  const old = read();
+  const old = await read();
   const next = { name: "", url: "", collect: null, scope: null, ...old, ...given(patch) };
   const values = [next.name, next.url, next.collect, next.scope, now(), by, ...key];
-  if (old) run(app.db, "update capture_settings set name = ?, url = ?, collect = ?, scope = ?, updated_at = ?, updated_by = ? where user_id = ? and channel = ? and target_kind = ? and target = ?", ...values);
-  else run(app.db, "insert into capture_settings(name, url, collect, scope, updated_at, updated_by, user_id, channel, target_kind, target) values(?,?,?,?,?,?,?,?,?,?)", ...values);
-  audit(app, by, "capture.setting", `${channel}:${patch.target}`, { ...(by === userId ? {} : { userId }), name: next.name, from: { collect: old?.collect ?? null, scope: old?.scope ?? null }, to: { collect: next.collect, scope: next.scope } });
-  return read()!;
+  if (old) await run(app.db, "update capture_settings set name = ?, url = ?, collect = ?, scope = ?, updated_at = ?, updated_by = ? where user_id = ? and channel = ? and target_kind = ? and target = ?", ...values);
+  else await run(app.db, "insert into capture_settings(name, url, collect, scope, updated_at, updated_by, user_id, channel, target_kind, target) values(?,?,?,?,?,?,?,?,?,?)", ...values);
+  await audit(app, by, "capture.setting", `${channel}:${patch.target}`, { ...(by === userId ? {} : { userId }), name: next.name, from: { collect: old?.collect ?? null, scope: old?.scope ?? null }, to: { collect: next.collect, scope: next.scope } });
+  return (await read())!;
 }
 
 type RuleRow = Omit<CaptureRule, "conditions" | "enabled"> & { conditions: string; enabled: number };
 const ruleOf = (r: RuleRow): CaptureRule => ({ ...r, conditions: json<CaptureCondition>(r.conditions, { any: [] }), enabled: !!r.enabled });
-export const captureRules = (app: App, userId: string): CaptureRule[] =>
-  all<RuleRow>(app.db, "select id, name, conditions, collect, scope, enabled from capture_rules where user_id = ? and everyone = 0 and deleted_at is null order by ord, id", userId).map(ruleOf);
+export const captureRules = async (app: App, userId: string): Promise<CaptureRule[]> =>
+  (await all<RuleRow>(app.db, "select id, name, conditions, collect, scope, enabled from capture_rules where user_id = ? and everyone = 0 and deleted_at is null order by ord, id", userId)).map(ruleOf);
 /**
  * What the owner wrote for everyone: a default with conditions. It says how a thing is collected and never who may see
  * it, and no model reads anyone's messages for it; both of those are each person's own to say.
  */
-export const everyoneRules = (app: App): CaptureRule[] =>
-  all<RuleRow>(app.db, "select id, name, conditions, collect, scope, enabled from capture_rules where everyone = 1 and deleted_at is null order by ord, id").map(ruleOf);
-const listOf = (app: App, userId: string, everyone: boolean) => (everyone ? everyoneRules(app) : captureRules(app, userId));
+export const everyoneRules = async (app: App): Promise<CaptureRule[]> =>
+  (await all<RuleRow>(app.db, "select id, name, conditions, collect, scope, enabled from capture_rules where everyone = 1 and deleted_at is null order by ord, id")).map(ruleOf);
+const listOf = async (app: App, userId: string, everyone: boolean) => (everyone ? await everyoneRules(app) : await captureRules(app, userId));
 
 /** Whether a model judges anything of this person's: without a rule with a sentence in it, none is ever asked. */
-export const hasSentences = (app: App, userId: string) => captureRules(app, userId).some((r) => r.enabled && !!sentenceOf(r.conditions));
+export const hasSentences = async (app: App, userId: string) => (await captureRules(app, userId)).some((r) => r.enabled && !!sentenceOf(r.conditions));
 
-function ruleIn(app: App, userId: string, id: string, everyone: boolean): CaptureRule {
-  const rule = listOf(app, userId, everyone).find((r) => r.id === id);
+async function ruleIn(app: App, userId: string, id: string, everyone: boolean): Promise<CaptureRule> {
+  const rule = (await listOf(app, userId, everyone)).find((r) => r.id === id);
   if (!rule) throw new HttpError(404, "没有这条采集规则，或它不是你的");
   return rule;
 }
@@ -153,8 +154,8 @@ const audited = (r: CaptureRule | z.infer<typeof captureRuleSchema>) => ({ ...r,
 const given = <T extends object>(patch: T) => Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
 
 /** `everyone`: in the list for everyone, which only the owner may change (the callers see to that); else in `userId`'s own. */
-export function saveCaptureRule(app: App, userId: string, patch: z.infer<typeof captureRulePatch>, id?: string, everyone = false): CaptureRule {
-  const old = id ? ruleIn(app, userId, id, everyone) : undefined;
+export async function saveCaptureRule(app: App, userId: string, patch: z.infer<typeof captureRulePatch>, id?: string, everyone = false): Promise<CaptureRule> {
+  const old = id ? await ruleIn(app, userId, id, everyone) : undefined;
   if (!old && (!patch.name || !patch.conditions)) throw new HttpError(400, "新规则要有名字和条件");
   const r = captureRuleSchema.parse({ ...old, ...given(patch) });
   if (everyone && r.scope) throw new HttpError(400, "全局规则只定怎么处理；谁能看到由每个人自己定");
@@ -169,25 +170,25 @@ export function saveCaptureRule(app: App, userId: string, patch: z.infer<typeof 
     throw new HttpError(400, "聊天的范围按整个会话算，不看单独一句话：给范围的规则不能用“内容里的词”“谁说的”“工作时间以外”和一句话说明，除非同时限定类型是文档、日程或妙记");
   const to = id ?? newId("cr");
   const values = [r.name, JSON.stringify(r.conditions), r.collect, r.scope, Number(r.enabled), now(), userId, to];
-  if (old) run(app.db, "update capture_rules set name = ?, conditions = ?, collect = ?, scope = ?, enabled = ?, updated_at = ?, updated_by = ? where id = ?", ...values);
-  else run(app.db, `insert into capture_rules(name, conditions, collect, scope, enabled, updated_at, updated_by, id, user_id, everyone, ord)
+  if (old) await run(app.db, "update capture_rules set name = ?, conditions = ?, collect = ?, scope = ?, enabled = ?, updated_at = ?, updated_by = ? where id = ?", ...values);
+  else await run(app.db, `insert into capture_rules(name, conditions, collect, scope, enabled, updated_at, updated_by, id, user_id, everyone, ord)
     values(?,?,?,?,?,?,?,?,?,?,(select coalesce(max(ord), 0) + 1 from capture_rules where everyone = ? and (everyone = 1 or user_id = ?)))`, ...values, userId, Number(everyone), Number(everyone), userId);
-  audit(app, userId, old ? (everyone ? "capture.everyone.change" : "capture.rule.change") : everyone ? "capture.everyone.add" : "capture.rule.add", to, { ...(old ? { from: audited(old) } : {}), to: audited(r) });
+  await audit(app, userId, old ? (everyone ? "capture.everyone.change" : "capture.rule.change") : everyone ? "capture.everyone.add" : "capture.rule.add", to, { ...(old ? { from: audited(old) } : {}), to: audited(r) });
   return { ...r, id: to };
 }
 
-export function removeCaptureRule(app: App, userId: string, id: string, everyone = false): CaptureRule {
-  const old = ruleIn(app, userId, id, everyone);
-  run(app.db, "update capture_rules set deleted_at = ?, updated_at = ?, updated_by = ? where id = ?", now(), now(), userId, id);
-  audit(app, userId, everyone ? "capture.everyone.remove" : "capture.rule.remove", id, { from: audited(old) });
+export async function removeCaptureRule(app: App, userId: string, id: string, everyone = false): Promise<CaptureRule> {
+  const old = await ruleIn(app, userId, id, everyone);
+  await run(app.db, "update capture_rules set deleted_at = ?, updated_at = ?, updated_by = ? where id = ?", now(), now(), userId, id);
+  await audit(app, userId, everyone ? "capture.everyone.remove" : "capture.rule.remove", id, { from: audited(old) });
   return old;
 }
 
-export function orderCaptureRules(app: App, userId: string, ids: string[], everyone = false): CaptureRule[] {
-  const rules = listOf(app, userId, everyone);
+export async function orderCaptureRules(app: App, userId: string, ids: string[], everyone = false): Promise<CaptureRule[]> {
+  const rules = await listOf(app, userId, everyone);
   if (ids.length !== rules.length || rules.some((r) => !ids.includes(r.id))) throw new HttpError(409, "采集规则已经变了，请刷新后再排序");
-  tx(app.db, () => ids.forEach((id, i) => run(app.db, "update capture_rules set ord = ?, updated_at = ?, updated_by = ? where id = ?", i + 1, now(), userId, id)));
-  audit(app, userId, everyone ? "capture.everyone.order" : "capture.rule.order", userId, { ids });
+  await tx(app.db, () => seqEach(ids, (id, i) => run(app.db, "update capture_rules set ord = ?, updated_at = ?, updated_by = ? where id = ?", i + 1, now(), userId, id)));
+  await audit(app, userId, everyone ? "capture.everyone.order" : "capture.rule.order", userId, { ids });
   return listOf(app, userId, everyone);
 }
 
@@ -216,9 +217,9 @@ export const theirWord = (d: Decided<unknown>) => d.by !== "default" && !(d.by =
 export const ruleCalled = (d: Extract<Origin, { by: "rule" }>) => `${d.everyone ? "全局" : ""}采集规则“${d.name}”`;
 
 /** One person's settings and rules, read once for a pass over many chats or documents. */
-export function captureBook(app: App, userId: string, channel: string) {
-  const settings = new Map(captureSettings(app, userId, channel).map((s) => [s.target, s]));
-  const rules = captureRules(app, userId).filter((r) => r.enabled), forEveryone = everyoneRules(app).filter((r) => r.enabled), every = [...rules, ...forEveryone];
+export async function captureBook(app: App, userId: string, channel: string) {
+  const settings = new Map((await captureSettings(app, userId, channel)).map((s) => [s.target, s]));
+  const rules = (await captureRules(app, userId)).filter((r) => r.enabled), forEveryone = (await everyoneRules(app)).filter((r) => r.enabled), every = [...rules, ...forEveryone];
   /** The rules that count here, in order. */
   const within = (fallback: Fallback<string>) => (typeof fallback === "string" ? every : rules);
   function decide<K extends "collect" | "scope">(knob: K, facts: CaptureFacts, fallback: Fallback<NonNullable<CaptureRule[K]>>): Decided<NonNullable<CaptureRule[K]>> {
@@ -253,8 +254,8 @@ export function captureBook(app: App, userId: string, channel: string) {
     sentences,
     open,
     /** Changes with the rules and with what is said of a document: what was left out for its content is looked at again then. */
-    version: one<{ at: string | null }>(app.db, `select max(at) at from (select max(updated_at) at from capture_rules where user_id = ? or everyone = 1
-      union all select max(updated_at) at from capture_settings where user_id = ? and channel = ? and target_kind <> 'chat') said`, userId, userId, channel)?.at ?? "",
+    version: (await one<{ at: string | null }>(app.db, `select max(at) at from (select max(updated_at) at from capture_rules where user_id = ? or everyone = 1
+      union all select max(updated_at) at from capture_settings where user_id = ? and channel = ? and target_kind <> 'chat') said`, userId, userId, channel))?.at ?? "",
     /** Whether any rule turns on this. */
     uses: (field: CaptureField) => every.some((r) => captureFields(r.conditions).includes(field)),
     /** The ids rules name as `target`, for telling which of them a document is in. */
@@ -315,29 +316,29 @@ const KEEP_DAYS = 90;
 type NotKept = { channel: string; kind: TargetKind | "event" | "meeting"; target: string; messageId?: string; name?: string };
 
 /** Which chat, document or message was not kept, and why: never what it said. A chat left out at every poll has one line, written again once a day. */
-export function noteNotKept(app: App, userId: string, what: NotKept, why: Origin) {
+export async function noteNotKept(app: App, userId: string, what: NotKept, why: Origin) {
   const key = [userId, what.channel, what.kind, what.target, what.messageId ?? ""], rule = why.by === "rule" ? why.rule : null;
-  withinTx(app.db, () => {
-    const last = one<{ by: string; rule: string | null; at: string }>(app.db, `select decided_by "by", rule_id "rule", at from material_decisions
+  await withinTx(app.db, async () => {
+    const last = await one<{ by: string; rule: string | null; at: string }>(app.db, `select decided_by "by", rule_id "rule", at from material_decisions
     where user_id = ? and channel = ? and target_kind = ? and target = ? and message_id = ?`, ...key);
     if (last && last.by === why.by && last.rule === rule && Date.now() - Date.parse(last.at) < 86400_000) return;
-    if (last) run(app.db, "update material_decisions set result = 'skip', detail = '[]', name = ?, decided_by = ?, rule_id = ?, at = ? where user_id = ? and channel = ? and target_kind = ? and target = ? and message_id = ?", what.name ?? "", why.by, rule, now(), ...key);
-    else run(app.db, "insert into material_decisions(name, result, decided_by, rule_id, at, user_id, channel, target_kind, target, message_id) values(?,'skip',?,?,?,?,?,?,?,?)", what.name ?? "", why.by, rule, now(), ...key);
+    if (last) await run(app.db, "update material_decisions set result = 'skip', detail = '[]', name = ?, decided_by = ?, rule_id = ?, at = ? where user_id = ? and channel = ? and target_kind = ? and target = ? and message_id = ?", what.name ?? "", why.by, rule, now(), ...key);
+    else await run(app.db, "insert into material_decisions(name, result, decided_by, rule_id, at, user_id, channel, target_kind, target, message_id) values(?,'skip',?,?,?,?,?,?,?,?)", what.name ?? "", why.by, rule, now(), ...key);
   });
 }
 
 /** `sure`: a model judged it, how sure it was; `waits`: it could not tell, or did not answer. */
 export type NotKeptRow = { kind: string; target: string; messageId: string; name: string; by: Origin["by"]; rule: string | null; ruleName: string | null; /** It is one for everyone. */ everyone?: true; at: string; sure?: number; waits?: "model" | "doubt" };
-export function notKept(app: App, userId: string, channel: string, opts: { limit: number; before?: string }): NotKeptRow[] {
-  return all<Omit<NotKeptRow, "everyone"> & { result: string; detail: string; everyone: number | null }>(app.db, `select d.target_kind kind, d.target, d.message_id "messageId", d.name, d.decided_by "by", d.rule_id "rule", r.name "ruleName", r.everyone, d.at, d.result, d.detail
+export async function notKept(app: App, userId: string, channel: string, opts: { limit: number; before?: string }): Promise<NotKeptRow[]> {
+  return (await all<Omit<NotKeptRow, "everyone"> & { result: string; detail: string; everyone: number | null }>(app.db, `select d.target_kind kind, d.target, d.message_id "messageId", d.name, d.decided_by "by", d.rule_id "rule", r.name "ruleName", r.everyone, d.at, d.result, d.detail
     from material_decisions d left join capture_rules r on r.id = d.rule_id where d.user_id = ? and d.channel = ? and d.decided_by in ('setting', 'rule', 'default') and d.result in ('skip', 'held', 'out') and d.at < ? order by d.at desc limit ?`,
-    userId, channel, opts.before ?? "9999", opts.limit).map(({ result, detail, everyone, ...r }) => {
+    userId, channel, opts.before ?? "9999", opts.limit)).map(({ result, detail, everyone, ...r }) => {
     const model = json<{ rule?: string; sure?: number }[]>(detail, []).find((c) => c.rule === r.rule);
     return { ...r, ...(everyone ? { everyone: true as const } : {}), ...(model?.sure === undefined ? {} : { sure: model.sure }), ...(result === "skip" ? {} : { waits: result === "held" ? "model" as const : "doubt" as const }) };
   });
 }
 
 /** Hourly, with the other logs (main.ts). */
-export function pruneNotKept(app: App, at = Date.now()) {
-  return Number(run(app.db, "delete from material_decisions where at < ?", new Date(at - KEEP_DAYS * 86400_000).toISOString()).changes);
+export async function pruneNotKept(app: App, at = Date.now()) {
+  return Number((await run(app.db, "delete from material_decisions where at < ?", new Date(at - KEEP_DAYS * 86400_000).toISOString())).changes);
 }

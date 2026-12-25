@@ -15,23 +15,23 @@ const revert = savePlan.pick({ task: true, scope: true, chat: true, space: true,
 export function registerDecisionPlanRoutes(server: FastifyInstance, app: App) {
   const path = "/api/ai/decision/plans";
   const caller = (userId: string) => ({ app, userId, spaces: null });
-  const visible = (memberId: string | null, view: ReturnType<typeof readDecisionPlan>["view"]) =>
+  const visible = (memberId: string | null, view: Awaited<ReturnType<typeof readDecisionPlan>>["view"]) =>
     memberId === null ? view : { ...view, layers: view.layers.filter(l => l.scope === "member" || l.scope === "space") };
   const save = async (userId: string, args: z.infer<typeof savePlan>) => {
     const view = await saveDecisionPlan(caller(userId), args, "user");
-    return visible(isOwner(app, userId) ? null : userId, view);
+    return visible(await isOwner(app, userId) ? null : userId, view);
   };
   server.get(path, async req => {
     const userId = who(req);
-    if (!planEditor(app, userId)) throw new HttpError(403, "只有本人和成员可以查看判断方案");
+    if (!await planEditor(app, userId)) throw new HttpError(403, "只有本人和成员可以查看判断方案");
     const args = q(planQuery, req.query);
-    const { view, chatId } = readDecisionPlan(caller(userId), args);
-    const memberId = isOwner(app, userId) ? null : userId;
-    return { ...visible(memberId, view), history: decisionPlanHistory(app, view.plan.task, memberId, chatId, args.space) };
+    const { view, chatId } = await readDecisionPlan(caller(userId), args);
+    const memberId = await isOwner(app, userId) ? null : userId;
+    return { ...visible(memberId, view), history: await decisionPlanHistory(app, view.plan.task, memberId, chatId, args.space) };
   });
   server.get(path + "/tasks", async req => {
     const userId = who(req);
-    if (!planEditor(app, userId)) throw new HttpError(403, "只有本人和成员可以查看判断方案");
+    if (!await planEditor(app, userId)) throw new HttpError(403, "只有本人和成员可以查看判断方案");
     return listDecisionPlans({ app, userId });
   });
   server.put(path, async req => save(who(req), q(savePlan, req.body)));
@@ -42,9 +42,9 @@ export function registerDecisionPlanRoutes(server: FastifyInstance, app: App) {
   server.post(path + "/revert", async req => save(who(req), { ...q(revert, req.body), revert: true }));
   // 成员自己的门槛，每个按人的场景一个数。本人的是全局那份（设置里的 ai.decision.thresholds）。
   const mine = "/api/ai/decision/thresholds/mine";
-  server.get(mine, async req => ({ scenes: myThresholds(app, who(req)) }));
+  server.get(mine, async req => ({ scenes: await myThresholds(app, who(req)) }));
   server.put(mine, async req => {
-    setMyThresholds(app, who(req), q(selfThresholdSchema, req.body));
-    return { scenes: myThresholds(app, who(req)) };
+    await setMyThresholds(app, who(req), q(selfThresholdSchema, req.body));
+    return { scenes: await myThresholds(app, who(req)) };
   });
 }

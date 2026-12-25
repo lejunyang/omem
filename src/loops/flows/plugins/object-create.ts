@@ -1,3 +1,4 @@
+import { seqSome } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { HttpError, sha256, webLink } from "../../../core/util.ts";
 import { credentialMethods } from "../../../kernel/agent/credentials/credential-registry.ts";
@@ -27,15 +28,15 @@ export type LoginGap = { text: string; link?: { text: string; url: string } };
 export const needLogin = (gap: LoginGap) => new HttpError(409, [gap.text, gap.link?.url].filter(Boolean).join(" "));
 /** 他现在为什么不能在这个系统里建单；能建是 null。 */
 export async function loginGap(app: App, def: Creatable, userId: string): Promise<LoginGap | null> {
-  if (!toolAllowed(app, userId, def.create.tool)) return { text: `建${def.label}的工具没有开放给你，请 omem 的主人在插件里开放给成员。` };
+  if (!await toolAllowed(app, userId, def.create.tool)) return { text: `建${def.label}的工具没有开放给你，请 omem 的主人在插件里开放给成员。` };
   const methods = credentialMethods().filter((m) => m.plugin === def.plugin);
   const { getPlugin } = await import("../../../kernel/modules/plugins/registry.ts"), p = getPlugin(def.plugin);
   const providers = [...new Set([...p.providers, ...p.platforms, ...p.manifest.connectors.map((c) => c.provider)])];
   // 两样都没有的插件用各人自己填的设置，能不能用只有它知道。
   if (!methods.length && !providers.length) return null;
-  if (methods.some((m) => usableCredential(app, userId, m.kind)) || providers.some((x) => findConnection(app, userId, x)?.status === "active")) return null;
+  if (await seqSome(methods, (m) => usableCredential(app, userId, m.kind)) || await seqSome(providers, async (x) => (await findConnection(app, userId, x))?.status === "active")) return null;
   const [m] = methods;
-  if (m && credentialRefreshPending(userId, m, credentialHold(app, userId, m.kind))) return { text: `你的「${m.name}」登录正在自动续签，稍后再点一次。` };
+  if (m && credentialRefreshPending(userId, m, await credentialHold(app, userId, m.kind))) return { text: `你的「${m.name}」登录正在自动续签，稍后再点一次。` };
   const name = m?.name ?? loginProvider(providers[0])?.label ?? providers[0];
   return { text: `建单要用你自己的「${name}」登录，你还没有连接。先连上，再回来点一次。`, link: { text: `连接「${name}」`, url: m ? webLink(app, loginLink(m.kind)) : connectLink(app, [], [], providers[0]) } };
 }
@@ -56,9 +57,9 @@ export async function findMade(app: App, def: Creatable, who: Who, key: string):
   if (!def.create.find) return undefined;
   const { getPlugin } = await import("../../../kernel/modules/plugins/registry.ts");
   const ctx = {
-    ...pluginContext(app, getPlugin(def.plugin).env, { ...who, actor: "user" }),
+    ...await pluginContext(app, getPlugin(def.plugin).env, { ...who, actor: "user" }),
     connection: async (provider: string) => pluginConnection(app, who.userId, provider),
-    credential: pluginLogins(app, who.userId, def.plugin),
+    credential: await pluginLogins(app, who.userId, def.plugin),
   };
   const link = await timed(() => def.create.find!(ctx, key));
   return link ? linkIn(def, link) : null;

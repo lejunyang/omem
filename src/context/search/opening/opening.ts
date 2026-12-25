@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { all } from "../../../core/db.ts";
+import { all, dbTurn } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
 import type { TurnLead, TurnLeadsInput } from "../../../kernel/agent/session/leads.ts";
 import { hitFilter, visibleHits } from "../../../kernel/identity/visibility.ts";
@@ -40,7 +40,7 @@ type Row = { id: string; space_id: string; title: string; kind: string; at: stri
 const clip = (text: string, n = LINE) => { const t = plainText(text.replace(/\(om_\w+\)|\s·\s话题 omt_\w+/g, "")).replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 /** `past`: a question answered again (loops/improve/replay) starts from what the library held when it was asked. */
-export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: string; hits: (hits: Hit[]) => Hit[] }): Promise<TurnLead[]> {
+export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: string; hits: (hits: Hit[]) => Hit[] | Promise<Hit[]> }): Promise<TurnLead[]> {
   if (app.config.embeddings.provider === "none") return [];
   if (o.runId) noteTurnWords(app, o.runId, o);
   // Each ranked by itself and joined by rank. One search over all of them gives out its places by the passage: the pages,
@@ -48,18 +48,18 @@ export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: str
   const before = past ? null : usedBefore(o);
   const ranked = async (type: "chunk" | "page", weight: number, by: "vector" | "findings" | { origin: string; near: number } = "vector") => {
     const from = typeof by === "string" ? undefined : by;
-    const hits = visibleHits(app, o.userId, await search(app, o.about, {
-      userId: o.userId, spaces: o.readable ? [...o.readable] : undefined, sourceSpaces: [o.spaceId], visible: hitFilter(app, o.userId), types: [type], sourceKinds: KINDS,
+    const hits = await visibleHits(app, o.userId, await search(app, o.about, {
+      userId: o.userId, spaces: o.readable ? [...o.readable] : undefined, sourceSpaces: [o.spaceId], visible: await hitFilter(app, o.userId), types: [type], sourceKinds: KINDS,
       routes: { fts: false, text: false, symbol: false, plugins: false, vector: by === "vector", findings: by === "findings", uses: !!from }, usesFrom: from, conversationId: o.conversationId, rerank: false, record: false, countNotes: false, perSource: 1, limit: past ? POOL * 2 : POOL,
     }));
-    return { weight, hits: past ? past.hits(hits).slice(0, POOL) : hits };
+    return { weight, hits: past ? (await past.hits(hits)).slice(0, POOL) : hits };
   };
   const lists = await Promise.all([
-    ...(o.materials ? [ranked("chunk", 1)] : []), ...(o.pages ? [ranked("page", 1)] : []),
+    ...(o.materials ? [dbTurn(() => ranked("chunk", 1))] : []), ...(o.pages ? [dbTurn(() => ranked("page", 1))] : []),
     // Half a share: with a full one the chats it finds take the lines of documents that would have been opened.
     // What was noted since is not known to a question answered again.
-    ...(o.materials && !past ? [ranked("chunk", 0.5, "findings")] : []),
-    ...(o.materials && before ? [ranked("chunk", before.weight, { origin: o.origin!, near: before.near })] : []),
+    ...(o.materials && !past ? [dbTurn(() => ranked("chunk", 0.5, "findings"))] : []),
+    ...(o.materials && before ? [dbTurn(() => ranked("chunk", before.weight, { origin: o.origin!, near: before.near }))] : []),
   ]);
   const found = new Map<string, { h: Hit; score: number }>();
   for (const { weight, hits } of lists) hits.forEach((h, i) => {
@@ -69,10 +69,10 @@ export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: str
   });
   const ids = (type: Hit["type"]) => JSON.stringify([...found.values()].flatMap(({ h }) => (h.type !== type ? [] : [type === "chunk" ? h.sourceId! : h.id])));
   const rows = new Map<string, Row>([
-    ...all<Row>(app.db, "select id, space_id, title, kind, captured_at at from sources where id in (select value from json_each(?))", ids("chunk")).map((r) => [`src:${r.id}`, r] as const),
-    ...all<Row>(app.db, "select id, space_id, title, kind, updated_at at, summary from pages where id in (select value from json_each(?))", ids("page")).map((r) => [`page:${r.id}`, r] as const),
+    ...(await all<Row>(app.db, "select id, space_id, title, kind, captured_at at from sources where id in (select value from json_each(?))", ids("chunk"))).map((r) => [`src:${r.id}`, r] as const),
+    ...(await all<Row>(app.db, "select id, space_id, title, kind, updated_at at, summary from pages where id in (select value from json_each(?))", ids("page"))).map((r) => [`page:${r.id}`, r] as const),
   ]);
-  const at = Date.parse(past?.at ?? now()), gone = o.conversationId ? usedIn(app, o.conversationId) : null;
+  const at = Date.parse(past?.at ?? now()), gone = o.conversationId ? await usedIn(app, o.conversationId) : null;
   const worth = (score: number, r: Row) => score * (0.5 + 0.5 * 0.5 ** (Math.max(0, at - Date.parse(r.at)) / 86_400_000 / HALF_LIFE_DAYS)) * (r.space_id === o.spaceId ? HERE : 1);
   return [...found]
     // One whose Feishu access is still to be checked has no line to show.

@@ -1,5 +1,6 @@
+import { seqFlatMap, seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one } from "../../../core/db.ts";
+import { all, one, dbTurn } from "../../../core/db.ts";
 import { getSpace } from "../../../core/spaces.ts";
 import { nameForOthers } from "../../../core/users.ts";
 import { HttpError, stableJson, webLink } from "../../../core/util.ts";
@@ -37,46 +38,46 @@ type Picked = { id: string; by: string };
  */
 type Pending = { facts: Facts; tier: Picked; tickets: Ticket[]; agreed: string[]; ref: string | null; print?: string; shown?: string };
 
-const tierIn = (app: App, p: Pending): Tier => {
-  const tier = tiersOf(app, p.facts.spaceId).tiers.find((t) => t.id === p.tier.id);
+const tierIn = async (app: App, p: Pending): Promise<Tier> => {
+  const tier = (await tiersOf(app, p.facts.spaceId)).tiers.find((t) => t.id === p.tier.id);
   if (!tier) throw new HttpError(409, "这个级别已经不在清单里了，让他重新说一遍");
   return tier;
 };
 /** 谁要点头，按先后；`owner` 只问负责人时，单子也用负责人的登录建。 */
 const nodders = (tier: Tier, f: Facts) => [...new Set(tier.confirm === "requester" ? [f.requesterId!] : tier.confirm === "owner" ? [f.ownerId] : [f.requesterId!, f.ownerId])];
 const creatorOf = (tier: Tier, f: Facts) => nodders(tier, f)[0];
-const drafts = (app: App, tier: Tier, p: Pending) => tier.create.flatMap((kind) => {
+const drafts = (app: App, tier: Tier, p: Pending) => seqFlatMap(tier.create, async (kind) => {
   const def = creatable(kind);
-  return def ? [{ def, draft: draftTicket(app, def, p.facts, null, p.tickets.find((t) => t.kind === kind)) }] : [];
+  return def ? [{ def, draft: await draftTicket(app, def, p.facts, null, p.tickets.find((t) => t.kind === kind)) }] : [];
 });
 
-const shownOf = (tier: Tier, list: ReturnType<typeof drafts>) => stableJson({ flow: tier.flow, confirm: tier.confirm, tickets: list.map(({ draft }) => draft) });
+const shownOf = (tier: Tier, list: Awaited<ReturnType<typeof drafts>>) => stableJson({ flow: tier.flow, confirm: tier.confirm, tickets: list.map(({ draft }) => draft) });
 
 export type RequestInput = { title: string; detail: string; done: string; owner?: string; due?: string; tier?: string; spaceId: string; userId: string; ref: string | null; another?: boolean };
 
 /** 同一个空间里同标题的、或者同一段话已经受理过的。 */
-function same(app: App, input: RequestInput): string | null {
-  const asked = all<{ id: string; user_id: string; context: string }>(app.db, "select id,user_id,context from asks where status='pending' and context like ?", `%"handler":"${ASK}"%`)
+async function same(app: App, input: RequestInput): Promise<string | null> {
+  const asked = (await all<{ id: string; user_id: string; context: string }>(app.db, "select id,user_id,context from asks where status='pending' and context like ?", `%"handler":"${ASK}"%`))
     .map((a) => ({ ...a, p: (JSON.parse(a.context) as { pending: Pending }).pending }))
     .find(({ p }) => p.facts.spaceId === input.spaceId && (p.facts.title.trim() === input.title || !input.another && !!input.ref && p.ref === input.ref));
-  if (asked) return `「${asked.p.facts.title}」的受理卡已经发了，在等${asked.user_id === input.userId ? "他自己" : nameForOthers(app, asked.user_id)}点：${webLink(app, `#/ui/${asked.id}`)}`;
-  const item = one<{ id: string }>(app.db, `select id from items where space_id=? and (trim(title)=? and status not in ('done','cancelled','expired','candidate')
+  if (asked) return `「${asked.p.facts.title}」的受理卡已经发了，在等${asked.user_id === input.userId ? "他自己" : await nameForOthers(app, asked.user_id)}点：${webLink(app, `#/ui/${asked.id}`)}`;
+  const item = await one<{ id: string }>(app.db, `select id from items where space_id=? and (trim(title)=? and status not in ('done','cancelled','expired','candidate')
     or source_refs like ?) order by created_at desc limit 1`, input.spaceId, input.title, input.ref && !input.another ? `%"${input.ref}"%` : "");
   if (!item) return null;
-  const it = getItem(app, item.id), sees = itemAccess(app, input.userId, it, "read");
-  return `「${it.title}」已经有了，归${nameForOthers(app, it.userId)}${sees ? `，现在是 ${it.status}：${webLink(app, `#/items/${encodeURIComponent(it.id)}`)}` : ""}`;
+  const it = await getItem(app, item.id), sees = await itemAccess(app, input.userId, it, "read");
+  return `「${it.title}」已经有了，归${await nameForOthers(app, it.userId)}${sees ? `，现在是 ${it.status}：${webLink(app, `#/items/${encodeURIComponent(it.id)}`)}` : ""}`;
 }
 
 /** 受理一件需求：返回给助手的话。发了卡、已经有一样的、还要问他什么，都写在里面。 */
 export async function proposeRequest(app: App, raw: RequestInput): Promise<string> {
   const input = { ...raw, title: raw.title.trim() };
-  const dup = same(app, input);
+  const dup = await same(app, input);
   if (dup) return `没有发新的受理卡：${dup}。把这一张告诉他；他说的确实是另一件，就换个能区分的标题${input.another ? "" : "、带 another: true"}再调一次。`;
-  const owner = input.owner ? usablePerson(app, input.owner).id : input.userId;
-  if (!can(app, owner, "space.read", input.spaceId)) throw new HttpError(400, `${nameForOthers(app, owner)}进不去「${getSpace(app, input.spaceId).name}」，不能交给他做`);
+  const owner = input.owner ? (await usablePerson(app, input.owner)).id : input.userId;
+  if (!await can(app, owner, "space.read", input.spaceId)) throw new HttpError(400, `${await nameForOthers(app, owner)}进不去「${(await getSpace(app, input.spaceId)).name}」，不能交给他做`);
   if (input.due && !DAY.test(input.due)) throw new HttpError(400, "due 写成 2026-12-30 这样");
   const facts: Facts = { title: input.title, detail: input.detail.trim(), done: input.done.trim(), due: input.due ?? null, ownerId: owner, requesterId: input.userId, spaceId: input.spaceId };
-  const { tiers } = tiersOf(app, input.spaceId);
+  const { tiers } = await tiersOf(app, input.spaceId);
   let tier: Picked;
   if (input.tier) {
     if (!tiers.some((t) => t.id === input.tier)) throw new HttpError(400, `没有级别 ${input.tier}，可选：${tiers.map((t) => `${t.id}（${t.label}）`).join("、")}`);
@@ -89,27 +90,27 @@ export async function proposeRequest(app: App, raw: RequestInput): Promise<strin
     tier = { id: found.tier, by: found.by };
   }
   const ask = await sendCard(app, { facts, tier, tickets: [], agreed: [], ref: input.ref }), his = ask.userId === input.userId;
-  return `受理卡已经发给${his ? "他" : nameForOthers(app, ask.userId)}（${ask.id}），上面写了级别、流程和会建哪几张单。告诉他${his ? "点一次头就开始" : `要${nameForOthers(app, ask.userId)}点头才开始`}，${DAYS} 天没人点就作废；点之前什么都不会建，不要替他建事项或单子，也不用等。`;
+  return `受理卡已经发给${his ? "他" : await nameForOthers(app, ask.userId)}（${ask.id}），上面写了级别、流程和会建哪几张单。告诉他${his ? "点一次头就开始" : `要${await nameForOthers(app, ask.userId)}点头才开始`}，${DAYS} 天没人点就作废；点之前什么都不会建，不要替他建事项或单子，也不用等。`;
 }
 
 /** 发给下一个要点头的人。第一张能改字段；后面的人只答行不行，要改就重提。 */
 async function sendCard(app: App, p: Pending): Promise<Ask> {
-  const tier = tierIn(app, p), who = nodders(tier, p.facts).find((id) => !p.agreed.includes(id))!, creator = creatorOf(tier, p.facts);
-  const { tiers } = tiersOf(app, p.facts.spaceId), list = drafts(app, tier, p), first = !p.agreed.length;
+  const tier = await tierIn(app, p), who = nodders(tier, p.facts).find((id) => !p.agreed.includes(id))!, creator = creatorOf(tier, p.facts);
+  const { tiers } = await tiersOf(app, p.facts.spaceId), list = await drafts(app, tier, p), first = !p.agreed.length;
   // 流程算做的人开始的：他点了头就不再另问，所以会用他的身份做什么也写在卡上。
-  const flow = readFlow(app, tier.flow), stages = stagesFor(flow.stages, tier.id), steps = stages.map((s) => s.name).join(" → ");
-  const split = splits(app, tier, p.facts.spaceId), mine = creator === who ? "你自己" : nameForOthers(app, creator);
-  const f = p.facts, name = (id: string) => id === who ? "你" : nameForOthers(app, id);
+  const flow = await readFlow(app, tier.flow), stages = stagesFor(flow.stages, tier.id), steps = stages.map((s) => s.name).join(" → ");
+  const split = await splits(app, tier, p.facts.spaceId), mine = creator === who ? "你自己" : await nameForOthers(app, creator);
+  const f = p.facts, name = async (id: string) => id === who ? "你" : await nameForOthers(app, id);
   // 要用他的登录而他还没连接：先给连接的入口，连好了再点。
-  const gaps = creator === who ? (await Promise.all(list.map(({ def }) => loginGap(app, def, who)))).filter((g) => !!g) : [];
+  const gaps = creator === who ? (await Promise.all(list.map(({ def }) => dbTurn(() => loginGap(app, def, who))))).filter((g) => !!g) : [];
   const links = [...new Map(gaps.flatMap((g) => g.link ? [[g.link.url, g.link] as const] : [])).values()];
   const unbuilt = tier.create.filter((kind) => !creatable(kind));
   const question = [
-    `${first && who === f.requesterId ? "这件需求照下面这样办吗？" : `${nameForOthers(app, f.requesterId)}提了一件需求，归${name(f.ownerId)}做，行吗？`}`,
+    `${first && who === f.requesterId ? "这件需求照下面这样办吗？" : `${await nameForOthers(app, f.requesterId)}提了一件需求，归${await name(f.ownerId)}做，行吗？`}`,
     first ? "" : [`**${f.title}**`, f.detail, `怎么算做完：${f.done}`, f.due ? `截止：${f.due}` : ""].filter(Boolean).join("\n\n"),
-    split ? `**级别**：${tier.label}，要拆成几件一起跟。点头以后建一条共同的线，助手去读需求文档和群里的讨论，给${name(f.ownerId)}一张拆分表；${name(f.ownerId)}改好、确认了才建下面的几件，每件按自己的级别走流程。`
-      : `**级别**：${tier.label}。走流程「${flow.name}」：${steps}\n\n${flowWords(app, flow, name(f.ownerId), stages)}`,
-    list.length ? `**会替${mine === "你自己" ? "你" : mine}建 ${list.length} 张单，用${mine}的登录**：\n\n${list.map(({ def, draft }) => `**${def.label}**\n${ticketLines(app, def, draft, f).join("\n")}`).join("\n\n")}` : "**不替你建外部的单子**",
+    split ? `**级别**：${tier.label}，要拆成几件一起跟。点头以后建一条共同的线，助手去读需求文档和群里的讨论，给${await name(f.ownerId)}一张拆分表；${await name(f.ownerId)}改好、确认了才建下面的几件，每件按自己的级别走流程。`
+      : `**级别**：${tier.label}。走流程「${flow.name}」：${steps}\n\n${await flowWords(app, flow, await name(f.ownerId), stages)}`,
+    list.length ? `**会替${mine === "你自己" ? "你" : mine}建 ${list.length} 张单，用${mine}的登录**：\n\n${(await seqMap(list, async ({ def, draft }) => `**${def.label}**\n${(await ticketLines(app, def, draft, f)).join("\n")}`)).join("\n\n")}` : "**不替你建外部的单子**",
     [...new Set(gaps.map((g) => g.text))].join("\n\n"),
     unbuilt.length ? `建不了的：${unbuilt.join("、")}（插件没有启用，或者不支持建单）` : "",
     first ? `下面的内容可以直接改，单子跟着改。只建这里列出的单子，别的都会另外问你。${DAYS} 天没点就作废，什么都不建。` : `${DAYS} 天没点就作废，什么都不建。`,
@@ -118,7 +119,7 @@ async function sendCard(app: App, p: Pending): Promise<Ask> {
     { id: "title", type: "text", label: "标题", required: true, default: f.title },
     { id: "detail", type: "textarea", label: "做什么", required: true, default: f.detail },
     { id: "done", type: "textarea", label: "怎么算做完", required: true, default: f.done },
-    { id: "owner", type: "text", label: "谁来做", required: true, default: nameForOthers(app, f.ownerId), help: "写 omem 里的名字" },
+    { id: "owner", type: "text", label: "谁来做", required: true, default: await nameForOthers(app, f.ownerId), help: "写 omem 里的名字" },
     { id: "due", type: "text", label: "什么时候要", required: false, help: "写成 2026-12-30 这样，可以空着", ...(f.due ? { default: f.due } : {}) },
     { id: "tier", type: "choice", label: "级别", required: true, options: tiers.map((t) => t.label), default: tier.label, help: "改了级别会按新的重发一张" },
     ...list.flatMap(({ def, draft }, i) => ticketFields(def, draft, `t${i}_`, false)),
@@ -133,12 +134,12 @@ async function sendCard(app: App, p: Pending): Promise<Ask> {
 }
 
 /** 这一级要拆成多件、挂在一条共同的线下。个人空间里没有共同的线，照一件跟。 */
-const splits = (app: App, tier: Tier, spaceId: string) => tier.split === "line" && isSharedSpace(app, spaceId);
+const splits = async (app: App, tier: Tier, spaceId: string) => tier.split === "line" && await isSharedSpace(app, spaceId);
 
 /** 他答完以后走到哪一步。卡上填的不对就抛出原因，卡片留着。 */
 type Outcome = { to: "no" } | { to: "again" | "next" | "go"; p: Pending };
-function outcome(app: App, ask: Ask, ctx: Record<string, unknown>): Outcome {
-  const p = ctx.pending as Pending, agreed = [...p.agreed, ask.userId], tier = tierIn(app, p), list = drafts(app, tier, p), same = shownOf(tier, list) === p.shown;
+async function outcome(app: App, ask: Ask, ctx: Record<string, unknown>): Promise<Outcome> {
+  const p = ctx.pending as Pending, agreed = [...p.agreed, ask.userId], tier = await tierIn(app, p), list = await drafts(app, tier, p), same = shownOf(tier, list) === p.shown;
   let next: Pending;
   if (p.agreed.length) {
     if (ask.choice !== 0) return { to: "no" };
@@ -150,62 +151,62 @@ function outcome(app: App, ask: Ask, ctx: Record<string, unknown>): Outcome {
     if (v.decide !== YES) return { to: "no" };
     const due = v.due?.trim() || null;
     if (due && !DAY.test(due)) throw new HttpError(400, "“什么时候要”写成 2026-12-30 这样");
-    const ownerId = v.owner!.trim() === nameForOthers(app, p.facts.ownerId) ? p.facts.ownerId : usablePerson(app, v.owner!).id;
-    if (!can(app, ownerId, "space.read", p.facts.spaceId)) throw new HttpError(400, `${v.owner}进不去「${getSpace(app, p.facts.spaceId).name}」，不能交给他做`);
+    const ownerId = v.owner!.trim() === await nameForOthers(app, p.facts.ownerId) ? p.facts.ownerId : (await usablePerson(app, v.owner!)).id;
+    if (!await can(app, ownerId, "space.read", p.facts.spaceId)) throw new HttpError(400, `${v.owner}进不去「${(await getSpace(app, p.facts.spaceId)).name}」，不能交给他做`);
     const facts: Facts = { ...p.facts, title: v.title!, detail: v.detail!, done: v.done!, due, ownerId };
     if (!same) return { to: "again", p: { ...p, facts } };
     const filled = list.map(({ def, draft }, i) => readTicket(def, draft, `t${i}_`, v, false));
-    const picked = v.tier === tier.label ? tier : tiersOf(app, facts.spaceId).tiers.find((t) => t.label === v.tier)!;
+    const picked = v.tier === tier.label ? tier : (await tiersOf(app, facts.spaceId)).tiers.find((t) => t.label === v.tier)!;
     if (picked.id !== tier.id) return { to: "again", p: { ...p, facts, tier: { id: picked.id, by: `person:${ask.userId}` }, tickets: filled } };
-    const tickets = drafts(app, tier, { ...p, facts, tickets: filled }).map(({ def, draft: { kind, values, own, missing } }): Ticket => {
+    const tickets = (await drafts(app, tier, { ...p, facts, tickets: filled })).map(({ def, draft: { kind, values, own, missing } }): Ticket => {
       if (missing.length) throw new HttpError(400, `${def.label}的${missing.map((m) => `「${m.label}」`).join("、")}还没有：${missing.some((m) => m.from === "owner") ? `${v.owner}在那边的账号还没对上，请管理者在团队跟踪的设置里指定，或者换个人` : "在卡片上填好"}`);
       return { kind, values, own };
     });
     next = { ...p, facts, tickets, agreed };
   }
-  return { to: nodders(tierIn(app, next), next.facts).every((id) => agreed.includes(id)) ? "go" : "next", p: next };
+  return { to: nodders(await tierIn(app, next), next.facts).every((id) => agreed.includes(id)) ? "go" : "next", p: next };
 }
 
 /** 都点了头：事项、级别、同意的单子和去做的那次运行一起写下。 */
-function accept(app: App, p: Pending, ask: Ask) {
-  const { facts: f } = p, tier = tierIn(app, p), who = nameForOthers(app, f.requesterId), refs = p.ref ? [p.ref] : [];
-  const item = upsertItem(app, undefined, { spaceId: f.spaceId, userId: f.ownerId, title: f.title, detail: composeDetail(f), dueAt: dueAtOf(app, f.due), sourceRefs: refs, note: `${who}提的需求，点头以后建的` }, "user");
-  addItemEvent(app, item.id, "request", `受理：${who}提的，${p.agreed.map((id) => nameForOthers(app, id)).join("、")}点的头，级别「${tier.label}」`, f.requesterId!, refs);
-  acceptTier(app, item.id, tier.id, p.tier.by);
+async function accept(app: App, p: Pending, ask: Ask) {
+  const { facts: f } = p, tier = await tierIn(app, p), who = await nameForOthers(app, f.requesterId), refs = p.ref ? [p.ref] : [];
+  const item = await upsertItem(app, undefined, { spaceId: f.spaceId, userId: f.ownerId, title: f.title, detail: composeDetail(f), dueAt: dueAtOf(app, f.due), sourceRefs: refs, note: `${who}提的需求，点头以后建的` }, "user");
+  await addItemEvent(app, item.id, "request", `受理：${who}提的，${(await seqMap(p.agreed, (id) => nameForOthers(app, id))).join("、")}点的头，级别「${tier.label}」`, f.requesterId!, refs);
+  await acceptTier(app, item.id, tier.id, p.tier.by);
   const creator = creatorOf(tier, f);
-  agreeTickets(app, item.id, p.tickets, creator, ask.id);
-  const kinds = p.tickets.map((t) => t.kind), line = splits(app, tier, f.spaceId) ? upgrade(app, item.id, f.ownerId) : null;
-  if (!line) queueTickets(app, item, kinds, creator, { flow: tier.flow, nods: { users: p.agreed, print: p.print! } });
-  else if (kinds.length) queueTickets(app, item, kinds, creator);
-  audit(app, ask.userId, "request.accept", item.id, { ask: ask.id, requester: f.requesterId, agreed: p.agreed, tier: tier.id, tickets: p.tickets, creator });
+  await agreeTickets(app, item.id, p.tickets, creator, ask.id);
+  const kinds = p.tickets.map((t) => t.kind), line = await splits(app, tier, f.spaceId) ? await upgrade(app, item.id, f.ownerId) : null;
+  if (!line) await queueTickets(app, item, kinds, creator, { flow: tier.flow, nods: { users: p.agreed, print: p.print! } });
+  else if (kinds.length) await queueTickets(app, item, kinds, creator);
+  await audit(app, ask.userId, "request.accept", item.id, { ask: ask.id, requester: f.requesterId, agreed: p.agreed, tier: tier.id, tickets: p.tickets, creator });
   if (!line) return `受理了：[${item.title}](${webLink(app, `#/items/${encodeURIComponent(item.id)}`)})`;
-  return `受理了：[${item.title}](${webLink(app, `#/work/${encodeURIComponent(line.id)}`)})。${splitNow(app, line)}`;
+  return `受理了：[${item.title}](${webLink(app, `#/work/${encodeURIComponent(line.id)}`)})。${await splitNow(app, line)}`;
 }
 /** 让助手去拆，返回写在卡上的话。 */
-function splitNow(app: App, line: Item) {
-  try { startBreakdown(app, line); return `助手去读材料拆成几件了，拆好请${nameForOthers(app, line.userId)}确认`; }
+async function splitNow(app: App, line: Item) {
+  try { await startBreakdown(app, line); return `助手去读材料拆成几件了，拆好请${await nameForOthers(app, line.userId)}确认`; }
   catch (e) { return `助手没能去拆：${(e as Error).message}。在线页上可以再点“拆成多件”`; }
 }
 
 registerAskHandler(ASK, async (app, ask, ctx) => {
-  const r = outcome(app, ask, ctx), { facts } = ctx.pending as Pending;
+  const r = await outcome(app, ask, ctx), { facts } = ctx.pending as Pending;
   if (r.to === "again" || r.to === "next") {
     const sent = await sendCard(app, r.p);
-    setAskResult(app, ask.id, r.to === "again" ? r.p.tier.id !== (ctx.pending as Pending).tier.id ? `级别改成了「${tierIn(app, r.p).label}」，要建的单子也跟着变了，重新发了一张` : "发卡以后，这一级的流程或要建的单子改过，按现在的重新发了一张" : `在等${nameForOthers(app, sent.userId)}点头`);
+    await setAskResult(app, ask.id, r.to === "again" ? r.p.tier.id !== (ctx.pending as Pending).tier.id ? `级别改成了「${(await tierIn(app, r.p)).label}」，要建的单子也跟着变了，重新发了一张` : "发卡以后，这一级的流程或要建的单子改过，按现在的重新发了一张" : `在等${await nameForOthers(app, sent.userId)}点头`);
   } else if (r.to === "no") {
-    setAskResult(app, ask.id, "没有受理，什么都没有建");
-    if (ask.userId !== facts.requesterId) notify(app, { userId: facts.requesterId!, title: `${nameForOthers(app, ask.userId)}没有接「${facts.title}」`, body: ask.answer ?? "没有说原因。", urgency: "normal" });
+    await setAskResult(app, ask.id, "没有受理，什么都没有建");
+    if (ask.userId !== facts.requesterId) await notify(app, { userId: facts.requesterId!, title: `${await nameForOthers(app, ask.userId)}没有接「${facts.title}」`, body: ask.answer ?? "没有说原因。", urgency: "normal" });
   }
-}, (_app, ask, _ctx, by) => { if (by !== ask.userId) throw new HttpError(403, "只有这张卡问的人能点头"); }, undefined, (app, ask, ctx) => {
-  const r = outcome(app, ask, ctx);
-  return r.to === "go" ? accept(app, r.p, ask) : undefined;
+}, (_app, ask, _ctx, by) => { if (by !== ask.userId) throw new HttpError(403, "只有这张卡问的人能点头"); }, undefined, async (app, ask, ctx) => {
+  const r = await outcome(app, ask, ctx);
+  return r.to === "go" ? await accept(app, r.p, ask) : undefined;
 }, async (app, _ask, ctx, by, answer) => {
   if (Date.parse(String(ctx.expiresAt)) <= Date.now()) throw new HttpError(409, `${DAYS} 天没有人点，这张卡已经作废了：重新说一遍就行`);
-  const r = outcome(app, answer, ctx);
+  const r = await outcome(app, answer, ctx);
   if (r.to !== "go" && r.to !== "next") return;
-  const tier = tierIn(app, r.p);
+  const tier = await tierIn(app, r.p);
   if (creatorOf(tier, r.p.facts) !== by) return;
-  for (const { def } of drafts(app, tier, r.p)) {
+  for (const { def } of await drafts(app, tier, r.p)) {
     const gap = await loginGap(app, def, by);
     if (gap) throw needLogin(gap);
   }

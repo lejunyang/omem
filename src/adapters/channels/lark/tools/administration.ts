@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import { def as coreDef, moduleDef } from "../../../../kernel/tools/registry.ts";
 import { z } from "zod";
 import { one, all } from "../../../../core/db.ts";
@@ -17,14 +18,11 @@ export function registerLarkAdministrationTools() {
     schema: z.object({}),
     handler: async (ctx) => {
       const { listLarkChats, getSubscriptions, capturePolicyFor, CHAT_KIND_LABELS, POLICY_LABELS } = await import("../lark-personal.ts");
-      const subs = new Map(getSubscriptions(ctx.app).map((s) => [s.chatId, s]));
+      const subs = new Map((await getSubscriptions(ctx.app)).map((s) => [s.chatId, s]));
       const chats = await listLarkChats(ctx.app);
       return (
-        chats
-          .map(
-            (c) =>
-              `- ${c.chatId} ${c.name}（${CHAT_KIND_LABELS[c.kind]}${c.muted ? "，免打扰" : ""}；采集：${POLICY_LABELS[capturePolicyFor(ctx.app, c, ctx.larkUserId ?? ctx.userId)]}）${subs.has(c.chatId) ? ` 已订阅 → 空间 ${subs.get(c.chatId)!.spaceId}` : ""}`,
-          )
+        (await seqMap(chats, async (c) =>
+              `- ${c.chatId} ${c.name}（${CHAT_KIND_LABELS[c.kind]}${c.muted ? "，免打扰" : ""}；采集：${POLICY_LABELS[await capturePolicyFor(ctx.app, c, ctx.larkUserId ?? ctx.userId)]}）${subs.has(c.chatId) ? ` 已订阅 → 空间 ${subs.get(c.chatId)!.spaceId}` : ""}`))
           .join("\n") || "（没有会话）"
       );
     },
@@ -54,21 +52,21 @@ export function registerLarkAdministrationTools() {
         const b = larkConfig(ctx.app).capture.backfill;
         if (a.pages_per_minute !== undefined) b.pagesPerMinute = a.pages_per_minute;
         if (a.concurrency !== undefined) b.concurrency = a.concurrency;
-        saveConfig(ctx.app.config, ctx.app.home);
+        await saveConfig(ctx.app.config, ctx.app.home);
         out.push(`回溯速度改为每分钟 ${b.pagesPerMinute} 页、同时 ${b.concurrency} 个会话（已保存，立即生效）。`);
       }
       if (a.days !== undefined) {
-        for (const id of a.chat_ids!) m.requestBackfill(ctx.app, id, a.days, !!a.ingest);
+        for (const id of a.chat_ids!) await m.requestBackfill(ctx.app, id, a.days, !!a.ingest);
         out.push(`已安排 ${a.chat_ids!.length} 个会话回溯${a.days ? `往前 ${a.days} 天` : "全部历史"}${a.ingest ? "，完成后整理" : "（只保存，可检索）"}。`);
       }
       if (a.files) {
         const { fillResourcesInBackground } = await import("../messages/lark-messages.ts");
-        const input = ctx.runId ? one<{ input: string }>(ctx.app.db, "select input from runs where id = ?", ctx.runId)?.input : undefined;
-        const r = fillResourcesInBackground(ctx.app, a.chat_ids!, input ? (JSON.parse(input) as { conversationId?: string }).conversationId : undefined);
+        const input = ctx.runId ? (await one<{ input: string }>(ctx.app.db, "select input from runs where id = ?", ctx.runId))?.input : undefined;
+        const r = await fillResourcesInBackground(ctx.app, a.chat_ids!, input ? (JSON.parse(input) as { conversationId?: string }).conversationId : undefined);
         out.push(r.started ? `开始补拉 ${r.total} 个缺的图片和附件，完成后通知本人。` : `没有补拉：${r.reason}。`);
       }
-      m.startBackfill(ctx.app);
-      const o = m.backfillOverview(ctx.app);
+      await m.startBackfill(ctx.app);
+      const o = await m.backfillOverview(ctx.app);
       const perHour = o.pagesPerMinute * 60;
       out.push(
         `总体进度：要回溯 ${o.requested} 个会话，完成 ${o.done}，进行中 ${o.inProgress}，未开始 ${o.notStarted}，出错待重试 ${o.failing}。` +
@@ -89,7 +87,7 @@ export function registerLarkAdministrationTools() {
     schema: z.object({ chat_id: z.string(), policy: z.enum(["ingest", "involved", "store", "skip", "default"]) }),
     handler: async (ctx, a) => {
       const { setCapturePolicy, POLICY_LABELS } = await import("../lark-personal.ts");
-      setCapturePolicy(ctx.app, a.chat_id, a.policy === "default" ? null : a.policy);
+      await setCapturePolicy(ctx.app, a.chat_id, a.policy === "default" ? null : a.policy);
       return a.policy === "default" ? `会话 ${a.chat_id} 恢复默认采集方式` : `会话 ${a.chat_id} 的采集方式改为：${POLICY_LABELS[a.policy]}`;
     },
   });
@@ -101,8 +99,8 @@ export function registerLarkAdministrationTools() {
     schema: z.object({ chat_id: z.string(), name: z.string(), subscribe: z.boolean(), space: z.string().optional() }),
     handler: async (ctx, a) => {
       const { setSubscribed } = await import("../lark-personal.ts");
-      setSubscribed(ctx.app, { chatId: a.chat_id, name: a.name }, a.subscribe, a.subscribe ? writeSpace(ctx, a.space) : undefined);
-      return a.subscribe ? `已订阅「${a.name}」，采集到空间 ${space(ctx, a.space)}（需要在定时任务中开启飞书采集）` : `已取消订阅「${a.name}」`;
+      await setSubscribed(ctx.app, { chatId: a.chat_id, name: a.name }, a.subscribe, a.subscribe ? await writeSpace(ctx, a.space) : undefined);
+      return a.subscribe ? `已订阅「${a.name}」，采集到空间 ${await space(ctx, a.space)}（需要在定时任务中开启飞书采集）` : `已取消订阅「${a.name}」`;
     },
   });
 
@@ -118,21 +116,21 @@ export function registerLarkAdministrationTools() {
     handler: async (ctx, a) => {
       if (ctx.userId !== OWNER) throw new HttpError(403, "只有本人能登记用户");
       // A colleague's words in the group do not add people or hand out spaces.
-      const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+      const r = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       const said = r?.kind === "ask" ? ((r.input.messageIds as string[] | undefined) ?? []) : [];
-      if (said.length && all<{ asker: string | null }>(ctx.app.db, `select json_extract(meta, '$.asker') asker from messages where id in (${said.map(() => "?").join(",")}) and role = 'user'`, ...said).every((m) => m.asker))
+      if (said.length && (await all<{ asker: string | null }>(ctx.app.db, `select json_extract(meta, '$.asker') asker from messages where id in (${said.map(() => "?").join(",")}) and role = 'user'`, ...said)).every((m) => m.asker))
         throw new HttpError(403, "登记用户只听本人的：这一轮的消息来自群里的同事");
-      const spaces = (a.spaces ?? []).map((s) => {
-        const found = findSpace(ctx.app, s.space) ?? one<{ id: string }>(ctx.app.db, "select id from spaces where name = ?", s.space);
+      const spaces = await seqMap(a.spaces ?? [], async (s) => {
+        const found = await findSpace(ctx.app, s.space) ?? await one<{ id: string }>(ctx.app.db, "select id from spaces where name = ?", s.space);
         if (!found) throw new HttpError(400, `没有空间「${s.space}」；用 list_spaces 查看`);
-        requireMembershipSpace(ctx.app, found.id);
+        await requireMembershipSpace(ctx.app, found.id);
         return { id: found.id, role: s.role };
       });
       const { addMember, createUser, emailHolder, getUser, identityOwner, linkIdentity, updateUser } = await import("../../../../core/users.ts");
       const { resolveMention } = await import("../identity/lark-people.ts");
       // The chat this turn is in: names are looked up among its members, as an @ would be.
-      const conv = runThread(ctx);
-      const ext = conv ? one<{ external_id: string | null; channel: string }>(ctx.app.db, "select external_id, channel from conversations where id = ?", conv) : undefined;
+      const conv = await runThread(ctx);
+      const ext = conv ? await one<{ external_id: string | null; channel: string }>(ctx.app.db, "select external_id, channel from conversations where id = ?", conv) : undefined;
       const chat = ext?.channel === "lark" ? (ext.external_id ?? "").split("#")[0] || null : null;
       const lines: string[] = [];
       for (const who of a.people) {
@@ -149,14 +147,14 @@ export function registerLarkAdministrationTools() {
               email = u?.enterprise_email || u?.email || null;
             } catch { /* no email: they can still log in with Feishu */ }
           }
-          const existing = identityOwner(ctx.app, "lark", p.userId) ?? emailHolder(ctx.app, email)?.id ?? null;
-          const user = existing ? getUser(ctx.app, existing) : createUser(ctx.app, { name: p.name, email: email ?? null });
+          const existing = await identityOwner(ctx.app, "lark", p.userId) ?? (await emailHolder(ctx.app, email))?.id ?? null;
+          const user = existing ? await getUser(ctx.app, existing) : await createUser(ctx.app, { name: p.name, email: email ?? null });
           // An account added earlier by email takes the bot's open_id too: they are not a guest from the first message.
-          if (p.userId.startsWith("ou_") && !identityOwner(ctx.app, "lark", p.userId)) linkIdentity(ctx.app, user.id, "lark", p.userId, { kind: "alias", appId: larkConfig(ctx.app).appId ?? null, display: p.name });
+          if (p.userId.startsWith("ou_") && !await identityOwner(ctx.app, "lark", p.userId)) await linkIdentity(ctx.app, user.id, "lark", p.userId, { kind: "alias", appId: larkConfig(ctx.app).appId ?? null, display: p.name });
           const { rememberPerson } = await import("../identity/lark-people.ts");
-          rememberPerson(ctx.app, p.userId.startsWith("ou_") ? { botOpenId: p.userId, email, name: p.name } : { userId: p.userId, email, name: p.name });
-          if (existing && email && !user.email && !emailHolder(ctx.app, email, user.id)) updateUser(ctx.app, user.id, { email });
-          for (const s of spaces) addMember(ctx.app, s.id, user.id, s.role);
+          await rememberPerson(ctx.app, p.userId.startsWith("ou_") ? { botOpenId: p.userId, email, name: p.name } : { userId: p.userId, email, name: p.name });
+          if (existing && email && !user.email && !await emailHolder(ctx.app, email, user.id)) await updateUser(ctx.app, user.id, { email });
+          for (const s of spaces) await addMember(ctx.app, s.id, user.id, s.role);
           lines.push(`- ${existing ? "已是用户" : "已登记"} ${user.name}（${user.id}${email ? `，${email}` : "，没拿到邮箱，用飞书登录"}）${spaces.length ? `：${spaces.map((s) => `${s.id} ${s.role}`).join("、")}` : ""}`);
         } catch (e) {
           lines.push(`- ${who}：没登记（${(e as Error).message}）`);

@@ -165,11 +165,11 @@ export async function verifySandboxLaunch(profile: AgentProfile, req: AgentLaunc
     grants, stable(workspace.ro), stable(workspace.rw)]));
   const before = failures(app).get(key);
   const paused = before && before.retryAt > Date.now();
-  const note = (text: string, status: string) => {
-    if (runId) addRunEvent(app, runId, "status", { text, sandboxRecovery: status });
+  const note = async (text: string, status: string) => {
+    if (runId) await addRunEvent(app, runId, "status", { text, sandboxRecovery: status });
   };
   if (paused && !before.minimal) {
-    note("相同沙箱连续启动失败，暂停重复启动，稍后自动复查。", "paused");
+    await note("相同沙箱连续启动失败，暂停重复启动，稍后自动复查。", "paused");
     throw Object.assign(new SandboxStartError(before.reason + "。已暂停重复启动，稍后自动复查。"), { paused: true });
   }
   const minimal = minimalProbe(input, scope);
@@ -184,7 +184,7 @@ export async function verifySandboxLaunch(profile: AgentProfile, req: AgentLaunc
     await probeSandbox(profile.command, probe, signal);
     if (included.length) {
       const account = (sandbox ?? ownSandbox)!;
-      const active = applyGrants(app, { ...target, home: account.home, masked: account.masked }).grants;
+      const active = (await applyGrants(app, { ...target, home: account.home, masked: account.masked })).grants;
       if (included.some(g => !active.some(h => h.id === g.id && h.path === g.path && h.access === g.access)))
         throw new SandboxStartError("预检期间挂载授权已变化");
     }
@@ -195,8 +195,8 @@ export async function verifySandboxLaunch(profile: AgentProfile, req: AgentLaunc
     try {
       await check(input, grants);
       failures(app).delete(key);
-      if (before) note("沙箱预检已通过，恢复原挂载。", "restored");
-      touchGrantHits(app, runId ?? null, grants.map(g => g.id));
+      if (before) await note("沙箱预检已通过，恢复原挂载。", "restored");
+      await touchGrantHits(app, runId ?? null, grants.map(g => g.id));
       return;
     } catch (error) {
       if (!(error instanceof SandboxStartError)) throw error;
@@ -209,8 +209,8 @@ export async function verifySandboxLaunch(profile: AgentProfile, req: AgentLaunc
       useMinimal(scope, input, minimal, req.ownSandbox);
       if (!paused) remember(app, key, target, reason, true);
       const text = "本轮已跳过附加挂载，基础沙箱预检通过。授权和隔离设置不变。请在设置 → 安全 → 运行的沙箱检查挂载。" + reason;
-      note(text, "minimal");
-      if (runId) reportTrouble(app, runId, { area: "sandbox-minimal", signature: "sandbox-mount:" + key, line: text });
+      await note(text, "minimal");
+      if (runId) await reportTrouble(app, runId, { area: "sandbox-minimal", signature: "sandbox-mount:" + key, line: text });
       return;
     } catch (error) {
       if (!(error instanceof SandboxStartError)) throw error;
@@ -218,6 +218,6 @@ export async function verifySandboxLaunch(profile: AgentProfile, req: AgentLaunc
     }
   }
   const count = remember(app, key, target, reason, false);
-  if (count >= 2) note("基础沙箱连续启动失败，暂停相同配置 1 分钟。可在设置 → 安全 → 运行的沙箱重新检查。", "paused");
+  if (count >= 2) await note("基础沙箱连续启动失败，暂停相同配置 1 分钟。可在设置 → 安全 → 运行的沙箱重新检查。", "paused");
   throw new SandboxStartError(reason);
 }

@@ -1,3 +1,4 @@
+import { seqSome } from "../../core/seq.ts";
 import { allProfiles } from "../../core/config.ts";
 import { HttpError } from "../../core/util.ts";
 import { modelDisplayName } from "../agent/ai/ai-keys.ts";
@@ -35,32 +36,32 @@ function has(text: string, name: string) {
 /** Whose model it is says nothing about which one. */
 const VENDORS = new Set(["gpt", "claude", "gemini", "openai", "model"]);
 
-export function saysAI(app: Pick<App, "config">, said: string, ai: Named) {
+export async function saysAI(app: Pick<App, "config">, said: string, ai: Named) {
   const profile = allProfiles(app.config).find(p => p.id === ai.profile);
   const text = said.toLowerCase();
   if (profile && [...automaticNames(profile), backendLabel(profile.id)].some(n => has(text, n))) return true;
   if (!ai.model) return false;
-  const names = [ai.model, modelDisplayName(ai.model)];
+  const names = [ai.model, await modelDisplayName(ai.model)];
   // “6.1 sol” for gpt-6.1-sol: the word that tells it apart is enough.
   return names.some(n => has(text, n) || words(n).some(w => /^[a-z]{3,}$/.test(w) && !VENDORS.has(w) && has(text, w)));
 }
 
-export function namedByOwner(ctx: ToolContext, ai: Named & { source?: string } | undefined): boolean {
-  if (!ai || (ai.source ?? "user") !== "user" || !isOwner(ctx.app, ctx.userId) || !ownerAskedThisTurn(ctx)) return false;
-  const conversation = runThread(ctx);
+export async function namedByOwner(ctx: ToolContext, ai: Named & { source?: string } | undefined): Promise<boolean> {
+  if (!ai || (ai.source ?? "user") !== "user" || !await isOwner(ctx.app, ctx.userId) || !await ownerAskedThisTurn(ctx)) return false;
+  const conversation = await runThread(ctx);
   if (!conversation) return false;
   const at = Date.now();
-  return conversationUserMessages(ctx.app, ctx.userId, conversation, { since: new Date(at - WITHIN_MS).toISOString(), before: new Date(at + 60_000).toISOString(), limit: 500 })
-    .slice(-WORDS).some(m => saysAI(ctx.app, m.text, ai));
+  return seqSome((await conversationUserMessages(ctx.app, ctx.userId, conversation, { since: new Date(at - WITHIN_MS).toISOString(), before: new Date(at + 60_000).toISOString(), limit: 500 }))
+    .slice(-WORDS), m => saysAI(ctx.app, m.text, ai));
 }
 
 /** `validateExecution` for a tool's `execution` argument. */
-export function toolExecution(ctx: ToolContext, ai: Execution | undefined, userId: string, scope: PolicyScope | undefined) {
-  const named = namedByOwner(ctx, ai);
+export async function toolExecution(ctx: ToolContext, ai: Execution | undefined, userId: string, scope: PolicyScope | undefined) {
+  const named = await namedByOwner(ctx, ai);
   try {
-    return validateExecution(ctx.app, ai, userId, false, scope, named);
+    return await validateExecution(ctx.app, ai, userId, false, scope, named);
   } catch (e) {
-    if (named || !isOwner(ctx.app, userId) || !(e instanceof HttpError) || !e.message.startsWith("所选 AI 不符合规则")) throw e;
+    if (named || !await isOwner(ctx.app, userId) || !(e instanceof HttpError) || !e.message.startsWith("所选 AI 不符合规则")) throw e;
     throw new HttpError(e.status, `${e.message}。本人在这个会话里亲口点了这个后端或模型的名字才能越过：没点过就换一个，或者问本人`);
   }
 }

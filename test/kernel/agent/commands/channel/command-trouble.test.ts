@@ -9,12 +9,12 @@ import * as cli from "../../../../../src/adapters/channels/lark/lark-cli.ts";
 import { syncModules } from "../../../../../src/kernel/modules/host.ts";
 import { testApp } from "../../../../helpers.ts";
 
-let app: ReturnType<typeof testApp>, ctx: ToolContext;
+let app: Awaited<ReturnType<typeof testApp>>, ctx: ToolContext;
 const args = ["im", "+chat-messages-list"];
 
-beforeEach(() => {
-  app = testApp();
-  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例" }).id;
+beforeEach(async () => {
+  app = await testApp();
+  const runId = (await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例" })).id;
   ctx = { app, userId: "owner", actor: "agent", role: "assistant", runId, commandHomeUser: "owner", spaceId: "personal", spaces: null,
     tools: new Set(["report_command_trouble"]) };
 });
@@ -55,8 +55,8 @@ it("权限拒绝不判断本人的登录", async () => {
 });
 
 it("成员自己的命令登录不触发本人重登", async () => {
-  const member = createUser(app, { id: "member-a", name: "小王" });
-  const runId = createRun(app, { userId: member.id, kind: "ask", title: "示例" }).id;
+  const member = await createUser(app, { id: "member-a", name: "小王" });
+  const runId = (await createRun(app, { userId: member.id, kind: "ask", title: "示例" })).id;
   ctx = { ...ctx, runId, userId: member.id, commandHomeUser: member.id };
   const gone = vi.spyOn(cli, "ownerLoginGone");
   const login = vi.spyOn(points.loginTroubleHandlers().find(entry => entry.command === "lark-cli")!, "loginGone");
@@ -66,8 +66,8 @@ it("成员自己的命令登录不触发本人重登", async () => {
 });
 
 it("成员发起的命令借本机账号登录，仍按持有人判断并返回原重登结果", async () => {
-  const member = createUser(app, { id: "member-a", name: "小王" });
-  const runId = createRun(app, { userId: member.id, kind: "ask", title: "示例" }).id;
+  const member = await createUser(app, { id: "member-a", name: "小王" });
+  const runId = (await createRun(app, { userId: member.id, kind: "ask", title: "示例" })).id;
   ctx = { ...ctx, runId, userId: member.id, commandHomeUser: "owner" };
   const login = vi.spyOn(points.loginTroubleHandlers().find(entry => entry.command === "lark-cli")!, "loginGone");
   const gone = vi.spyOn(cli, "ownerLoginGone").mockReturnValue("已发授权链接");

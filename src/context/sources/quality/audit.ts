@@ -1,3 +1,4 @@
+import { seqEach, seqFilter, seqFlatMap, seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one, run } from "../../../core/db.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
@@ -71,15 +72,15 @@ export type Candidate = {
 
 const daysAgo = (at: number, days: number) => new Date(at - days * 86400_000).toISOString();
 
-function wikiWritePriority(app: App, spaceId: string, slug: string, kind: string, runId: string) {
-  const check = pageChecks(app, spaceId, slug).find(c => c.runId === runId);
+async function wikiWritePriority(app: App, spaceId: string, slug: string, kind: string, runId: string) {
+  const check = (await pageChecks(app, spaceId, slug)).find(c => c.runId === runId);
   if (check?.status === "unchecked") return { rank: 0, why: "写作时没有核对完" };
   if (check?.status === "passed" || classify("pages", { slug, kind }).length || pageKind(spaceId, kind)) return null;
   if (check?.status === "off") return { rank: 1, why: "这个空间关了核对" };
   if (check?.status === "open") return { rank: 1, why: `核对后仍有 ${check.open.length} 条意见照发` };
 
   // Only the brief's page gets a check record. A split page was first written by this same run.
-  const writer = one<{ input: string }>(app.db,
+  const writer = await one<{ input: string }>(app.db,
     `select r.input from runs r join pages p on p.space_id = r.space_id
      where r.id = ? and p.id = ?
        and r.id = (select w.run_id from page_writes w where w.space_id = p.space_id and w.slug = p.slug
@@ -89,15 +90,15 @@ function wikiWritePriority(app: App, spaceId: string, slug: string, kind: string
 }
 
 /** Recent agent writes and frequently returned, unused pages. Check a version once (twice if unfinished). */
-export function auditCandidates(app: App, at = Date.now(), spaces: string[] | null = null, writerRuns?: string[]): Candidate[] {
+export async function auditCandidates(app: App, at = Date.now(), spaces: string[] | null = null, writerRuns?: string[]): Promise<Candidate[]> {
   // Pages are checked by the wiki module's checker: while it is off only levels are audited.
   if (!moduleEnabled("wiki")) return [];
   const cfg = app.config.quality.audit;
   if (writerRuns && !writerRuns.length) return [];
-  const unopened = writerRuns ? new Map<string, number>() : unopenedWikiPages(app, at);
+  const unopened = writerRuns ? new Map<string, number>() : await unopenedWikiPages(app, at);
   // An older page can first reach the threshold long after the usual write window.
   const sinceWrite = daysAgo(at, cfg.lookbackDays);
-  const rows = all<{ space_id: string; slug: string; at: string; run_id: string | null; kind: string | null; ai: string | null; page_kind: string | null }>(
+  const rows = await seqFlatMap(await all<{ space_id: string; slug: string; at: string; run_id: string | null; kind: string | null; ai: string | null; page_kind: string | null }>(
     app.db,
     `with requested as (select value from json_each(?))
      select w.space_id, w.slug, w.at, w.run_id, r.kind, r.ai, p.kind as page_kind
@@ -110,38 +111,38 @@ export function auditCandidates(app: App, at = Date.now(), spaces: string[] | nu
        and not exists (select 1 from quality_audits a where a.space_id = w.space_id and a.target = w.slug and a.written_at >= w.at and a.verdict != 'unchecked')
        and (? = 1 or (select count(*) from quality_audits a where a.space_id = w.space_id and a.target = w.slug and a.written_at >= w.at and a.verdict = 'unchecked') < 2)`,
     JSON.stringify(writerRuns ?? [...unopened.keys()]), Number(!!writerRuns), Number(!!writerRuns), sinceWrite, Number(!!writerRuns),
-  ).flatMap((r) => {
+  ), async (r) => {
     if (r.kind === "quality-audit" || (spaces && !spaces.includes(r.space_id))) return [];
     const kind = r.page_kind ?? "page";
     if (!kind || kind === "index" || kind === "log" || r.slug === "index" || r.slug.endsWith("/index")) return [];
     // A manual catch-up follows the specified version even outside the sampling window.
     if (writerRuns) {
-      if (r.kind !== "wiki-write" || !pageChecks(app, r.space_id, r.slug).some(c => c.runId === r.run_id && c.status === "unchecked")) return [];
+      if (r.kind !== "wiki-write" || !(await pageChecks(app, r.space_id, r.slug)).some(c => c.runId === r.run_id && c.status === "unchecked")) return [];
       return [{ ...r, priority: { rank: 0, why: "写作时没有核对完" }, onlyUnopened: false }];
     }
-    const priority = r.at > sinceWrite && r.kind === "wiki-write" ? wikiWritePriority(app, r.space_id, r.slug, kind, r.run_id!) : null;
+    const priority = r.at > sinceWrite && r.kind === "wiki-write" ? await wikiWritePriority(app, r.space_id, r.slug, kind, r.run_id!) : null;
     const onlyUnopened = r.at <= sinceWrite || (r.kind === "wiki-write" && !priority);
     if (onlyUnopened && !unopened.has(`${r.space_id}/${r.slug}`)) return [];
     return [{ ...r, priority, onlyUnopened }];
   });
   if (!rows.length) return [];
   const reads = new Map(
-    all<{ space_id: string; slug: string; n: number }>(app.db, "select space_id, slug, sum(n) n from page_reads where day >= ? group by space_id, slug", daysAgo(at, READ_DAYS).slice(0, 10)).map((r) => [`${r.space_id}/${r.slug}`, r.n]),
+    (await all<{ space_id: string; slug: string; n: number }>(app.db, "select space_id, slug, sum(n) n from page_reads where day >= ? group by space_id, slug", daysAgo(at, READ_DAYS).slice(0, 10))).map((r) => [`${r.space_id}/${r.slug}`, r.n]),
   );
   const since = daysAgo(at, SIBLING_DAYS);
-  const wrongRuns = new Set(all<{ writer_run: string }>(app.db, "select distinct writer_run from quality_audits where category = 'page' and verdict = 'wrong' and writer_run is not null and at > ?", since).map((r) => r.writer_run));
+  const wrongRuns = new Set((await all<{ writer_run: string }>(app.db, "select distinct writer_run from quality_audits where category = 'page' and verdict = 'wrong' and writer_run is not null and at > ?", since)).map((r) => r.writer_run));
   const correctedRuns = new Set(
-    all<{ run_id: string }>(
+    (await all<{ run_id: string }>(
       app.db,
       `select distinct a.run_id from page_writes a join page_writes u on u.space_id = a.space_id and u.slug = a.slug and u.actor = 'user' and u.at > a.at
        where a.actor = 'agent' and a.run_id is not null and u.at > ?`,
       since,
-    ).map((r) => r.run_id),
+    )).map((r) => r.run_id),
   );
   const out: Candidate[] = [];
   for (const r of rows) {
     const key = `${r.space_id}/${r.slug}`;
-    if (findSpace(app, r.space_id)?.kind === "worktree") continue;
+    if ((await findSpace(app, r.space_id))?.kind === "worktree") continue;
     const n = reads.get(key) ?? 0;
     const shows = unopened.get(key);
     const priority = r.onlyUnopened ? undefined : r.priority?.rank ?? (r.run_id && wrongRuns.has(r.run_id) ? 0 : r.run_id && correctedRuns.has(r.run_id) ? 1 : undefined);
@@ -211,29 +212,29 @@ export type PipelineStats = {
   flagged: boolean;
 };
 
-export const flaggedPipelines = (app: App): string[] => json<string[]>(one<{ value: string }>(app.db, "select value from kv where key = ?", FLAGGED)?.value ?? "", []);
+export const flaggedPipelines = async (app: App): Promise<string[]> => json<string[]>((await one<{ value: string }>(app.db, "select value from kv where key = ?", FLAGGED))?.value ?? "", []);
 
-export function pipelineStats(app: App, at = Date.now()): PipelineStats[] {
-  const flagged = new Set(flaggedPipelines(app));
-  return all<{ pipeline: string; audited: number; ok: number; style: number; wrong: number; unchecked: number }>(
+export async function pipelineStats(app: App, at = Date.now()): Promise<PipelineStats[]> {
+  const flagged = new Set(await flaggedPipelines(app));
+  return (await all<{ pipeline: string; audited: number; ok: number; style: number; wrong: number; unchecked: number }>(
     app.db,
     `select case when category = 'level' then 'level' else pipeline end pipeline, count(*) audited, sum(verdict = 'ok') ok, sum(verdict = 'style') style, sum(verdict = 'wrong') wrong, sum(verdict = 'unchecked') unchecked
      from quality_audits where at > ? group by case when category = 'level' then 'level' else pipeline end order by audited desc`,
     daysAgo(at, app.config.quality.audit.days),
-  ).map((r) => {
+  )).map((r) => {
     const judged = r.ok + r.style + r.wrong;
     return { ...r, accuracy: judged ? (r.ok + r.style) / judged : null, flagged: r.pipeline !== "level" && flagged.has(r.pipeline) };
   });
 }
 
 /** Flags follow the figures: on below the threshold, off once back at it, both only with enough judged pages. */
-export function updateFlags(app: App, at = Date.now()): { flagged: string[]; added: PipelineStats[]; cleared: PipelineStats[] } {
+export async function updateFlags(app: App, at = Date.now()): Promise<{ flagged: string[]; added: PipelineStats[]; cleared: PipelineStats[] }> {
   const cfg = app.config.quality.audit;
-  const before = new Set(flaggedPipelines(app));
+  const before = new Set(await flaggedPipelines(app));
   const after = new Set(before);
   const added: PipelineStats[] = [];
   const cleared: PipelineStats[] = [];
-  for (const s of pipelineStats(app, at)) {
+  for (const s of await pipelineStats(app, at)) {
     // The audit only sees selected exceptions from wiki-write, so it cannot flag the whole pipeline.
     if (s.pipeline === "level" || s.pipeline === "wiki-write") continue;
     if (s.accuracy === null || s.ok + s.style + s.wrong < cfg.minSamples) continue;
@@ -241,7 +242,7 @@ export function updateFlags(app: App, at = Date.now()): { flagged: string[]; add
     if (s.accuracy >= cfg.threshold && before.has(s.pipeline)) after.delete(s.pipeline), cleared.push(s);
   }
   const flagged = [...after].sort();
-  run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", FLAGGED, JSON.stringify(flagged));
+  await run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", FLAGGED, JSON.stringify(flagged));
   return { flagged, added, cleared };
 }
 
@@ -276,70 +277,70 @@ const toAudit = (r: Row): AuditRow => ({
   auditRun: r.audit_run, verdict: r.verdict as Verdict, wrong: r.wrong, style: r.style, findings: json<Finding[]>(r.findings, []), why: r.why, fixRun: r.fix_run,
 });
 
-export function recentAudits(app: App, limit = 60): AuditRow[] {
-  return all<Row>(app.db, "select * from quality_audits order by at desc limit ?", Math.max(1, Math.min(limit, 500))).map(toAudit);
+export async function recentAudits(app: App, limit = 60): Promise<AuditRow[]> {
+  return (await all<Row>(app.db, "select * from quality_audits order by at desc limit ?", Math.max(1, Math.min(limit, 500)))).map(toAudit);
 }
 
 /** An audit as the page shows it: the writer's and the checker's AI by name beside the IDs it keeps. */
-const shownAudit = (a: AuditRow) => ({ ...a, writerAiLabel: aiTextLabel(a.writerAi), checkerAiLabel: aiTextLabel(a.checkerAi) });
+const shownAudit = async (a: AuditRow) => ({ ...a, writerAiLabel: await aiTextLabel(a.writerAi), checkerAiLabel: await aiTextLabel(a.checkerAi) });
 
 /** What the quality page shows. */
-export function qualityOverview(app: App) {
-  const spaces = accessibleSpaces(app, hostAccount(app).userId);
-  return { settings: app.config.quality.audit, pipelines: pipelineStats(app), flagged: flaggedPipelines(app), recent: recentAudits(app).map(shownAudit), waiting: auditCandidates(app, Date.now(), spaces).length };
+export async function qualityOverview(app: App) {
+  const spaces = await accessibleSpaces(app, (await hostAccount(app)).userId);
+  return { settings: app.config.quality.audit, pipelines: await pipelineStats(app), flagged: await flaggedPipelines(app), recent: await seqMap(await recentAudits(app), shownAudit), waiting: (await auditCandidates(app, Date.now(), spaces)).length };
 }
 
-export function auditUnderway(app: App) {
-  const { userId } = hostAccount(app);
-  return !!one(app.db, "select 1 from runs where kind='quality-audit' and status in ('queued','running') and coalesce(user_id,?)=? limit 1", userId, userId);
+export async function auditUnderway(app: App) {
+  const { userId } = await hostAccount(app);
+  return !!await one(app.db, "select 1 from runs where kind='quality-audit' and status in ('queued','running') and coalesce(user_id,?)=? limit 1", userId, userId);
 }
 
 /** The installation authorizes the audit. A sampled writer is provenance, never the auditor. */
-export function scheduleAudit(app: App, caller?: string, writerRuns?: string[]) {
+export async function scheduleAudit(app: App, caller?: string, writerRuns?: string[]) {
   if (!app.config.quality.audit.enabled) return null;
-  const { userId, spaceId } = caller === undefined ? hostAccount(app) : requireHostAccount(app, caller);
-  if (auditUnderway(app)) return null;
-  const spaces = accessibleSpaces(app, userId);
+  const { userId, spaceId } = caller === undefined ? await hostAccount(app) : await requireHostAccount(app, caller);
+  if (await auditUnderway(app)) return null;
+  const spaces = await accessibleSpaces(app, userId);
   if (writerRuns) {
-    const pending = auditCandidates(app, Date.now(), spaces, writerRuns);
+    const pending = await auditCandidates(app, Date.now(), spaces, writerRuns);
     if (!pending.length) return null;
     return createRun(app, { kind: "quality-audit", userId, spaceId, title: `补核 Wiki 页面（${pending.length} 页）`,
       input: { writerRuns: pending.map(c => c.runId) } });
   }
-  if (!auditCandidates(app, Date.now(), spaces).length && !levelCandidates(app, Math.min(1, app.config.quality.audit.levels), spaces).length) return null;
+  if (!(await auditCandidates(app, Date.now(), spaces)).length && !(await levelCandidates(app, Math.min(1, app.config.quality.audit.levels), spaces)).length) return null;
   return createRun(app, { kind: "quality-audit", userId, spaceId, title: "抽检页面与定级" });
 }
 
 // A queued or resumed check must not publish findings or queue a rewrite against a replacement page.
-function currentPage(app: App, spaceId: string, slug: string, at: string, writer: string | null) {
-  const row = one<{ at: string; actor: string; run_id: string | null }>(app.db,
+async function currentPage(app: App, spaceId: string, slug: string, at: string, writer: string | null) {
+  const row = await one<{ at: string; actor: string; run_id: string | null }>(app.db,
     "select at, actor, run_id from page_writes where space_id=? and slug=? order by id desc limit 1", spaceId, slug);
   return row?.actor === "agent" && row.at === at && row.run_id === writer;
 }
 
 registerHandler("quality-audit", async (ctx: RunContext) => {
   const app = ctx.app;
-  const { userId } = requireHostAccount(app, runUser(app, ctx.run.id));
-  const spaces = runSpaceLimit(app, ctx.run.id);
+  const { userId } = await requireHostAccount(app, await runUser(app, ctx.run.id));
+  const spaces = await runSpaceLimit(app, ctx.run.id);
   const cfg = app.config.quality.audit;
   const { writerRuns } = (ctx.run.input ?? {}) as { writerRuns?: string[] };
   const { picks, levels } = await stageResult(ctx, "audit/samples", "抽检样本", async () => writerRuns ? {
-    picks: auditCandidates(app, Date.now(), spaces, writerRuns), levels: [],
+    picks: await auditCandidates(app, Date.now(), spaces, writerRuns), levels: [],
   } : ({
-    picks: pickSamples(auditCandidates(app, Date.now(), spaces), { max: cfg.max, perPipeline: cfg.perPipeline, strictMax: cfg.strictMax, flagged: new Set(flaggedPipelines(app)) }),
-    levels: levelCandidates(app, cfg.levels, spaces),
+    picks: pickSamples(await auditCandidates(app, Date.now(), spaces), { max: cfg.max, perPipeline: cfg.perPipeline, strictMax: cfg.strictMax, flagged: new Set(await flaggedPipelines(app)) }),
+    levels: await levelCandidates(app, cfg.levels, spaces),
   }));
   if (!picks.length && !levels.length) return { quiet: true, summary: "没有要抽检的页面或定级" };
   const done: AuditRow[] = [];
   for (const c of picks) {
     ctx.signal.throwIfAborted();
-    requireHostAccount(app, runUser(app, ctx.run.id));
-    const scope = runReadScope(app, ctx.run.id, [c.spaceId, ...relatedIds(app, c.spaceId)]);
-    if (!scope.includes(c.spaceId) || !currentPage(app, c.spaceId, c.slug, c.writtenAt, c.runId)) continue;
+    await requireHostAccount(app, await runUser(app, ctx.run.id));
+    const scope = await runReadScope(app, ctx.run.id, [c.spaceId, ...await relatedIds(app, c.spaceId)]);
+    if (!scope.includes(c.spaceId) || !await currentPage(app, c.spaceId, c.slug, c.writtenAt, c.runId)) continue;
     const row = await stageResult(ctx, `audit/page/${c.spaceId}/${c.slug}`, `《${c.slug}》抽检`, async () => {
       let page;
       try {
-        page = readPage(app, c.spaceId, c.slug);
+        page = await readPage(app, c.spaceId, c.slug);
       } catch {
         return null;
       }
@@ -352,14 +353,14 @@ registerHandler("quality-audit", async (ctx: RunContext) => {
         ctx.event("status", { text: `这一页没核完：${truncate((e as Error).message, 160)}` });
       }
       ctx.signal.throwIfAborted();
-      requireHostAccount(app, runUser(app, ctx.run.id));
-      if (!runReadScope(app, ctx.run.id, [c.spaceId]).length || !currentPage(app, c.spaceId, c.slug, c.writtenAt, c.runId)) return null;
+      await requireHostAccount(app, await runUser(app, ctx.run.id));
+      if (!(await runReadScope(app, ctx.run.id, [c.spaceId])).length || !await currentPage(app, c.spaceId, c.slug, c.writtenAt, c.runId)) return null;
       const v = verdictOf(got?.findings ?? null);
       const row: AuditRow = {
         id: newId("qa"), at: now(), pipeline: c.pipeline, spaceId: c.spaceId, target: page.slug, writtenAt: c.writtenAt, writerRun: c.runId, writerAi: c.ai, checkerAi: got?.ai ?? "",
         auditRun: ctx.run.id, verdict: v.verdict, wrong: v.wrong, style: v.style, findings: got?.findings ?? [], why: c.why, fixRun: null,
       };
-      run(
+      await run(
         app.db,
         "insert into quality_audits(id, at, pipeline, space_id, target, written_at, writer_run, writer_ai, checker_ai, audit_run, verdict, wrong, style, findings, why) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         row.id, row.at, row.pipeline, row.spaceId, row.target, row.writtenAt, row.writerRun, row.writerAi, row.checkerAi, row.auditRun, row.verdict, row.wrong, row.style, JSON.stringify(row.findings), row.why,
@@ -372,19 +373,19 @@ registerHandler("quality-audit", async (ctx: RunContext) => {
   const levelDone = [];
   for (const c of levels) {
     ctx.signal.throwIfAborted();
-    if (!runReadScope(app, ctx.run.id, [c.spaceId]).length) continue;
+    if (!(await runReadScope(app, ctx.run.id, [c.spaceId])).length) continue;
     ctx.event("status", { text: `抽检定级 ${c.spaceId}/${c.key}` });
     const checked = await stageResult(ctx, `audit/level/${c.spaceId}/${c.key}`, `《${c.key}》定级抽检`, () => auditLevel(ctx, c));
     if (checked) levelDone.push(checked);
   }
   const levelResult = { audited: levelDone.length, wrong: levelDone.filter((r) => r.verdict === "wrong").length, unchecked: levelDone.filter((r) => r.verdict === "unchecked").length };
   const fixing = cfg.fix === "off" ? [] : await stageResult(ctx, "audit/fixes", "抽检修改批次", () => sendBack(ctx, done.filter((r) => r.verdict === "wrong" || (cfg.fix === "all" && r.verdict === "style"))));
-  requireHostAccount(app, runUser(app, ctx.run.id));
-  const flags = updateFlags(app);
-  const text = reportText(app, done, fixing.length, flags, levelResult);
+  await requireHostAccount(app, await runUser(app, ctx.run.id));
+  const flags = await updateFlags(app);
+  const text = await reportText(app, done, fixing.length, flags, levelResult);
   const count = (v: Verdict) => done.filter((r) => r.verdict === v).length;
   try {
-    notify(app, {
+    await notify(app, {
       userId,
       title: levelResult.audited ? `抽检 ${done.length} 页、${levelResult.audited} 条定级，${count("wrong")} 页有事实问题、${levelResult.wrong} 条定级不对` : count("wrong") ? `抽检 ${done.length} 页，${count("wrong")} 页有事实问题` : `抽检 ${done.length} 页，没有事实问题`,
       body: text,
@@ -405,17 +406,17 @@ async function sendBack(ctx: RunContext, rows: AuditRow[]): Promise<AuditRow[]> 
   const { sendPagesBack } = await import("../../wiki/generate.ts");
   const sent: AuditRow[] = [];
   for (const spaceId of new Set(rows.map((r) => r.spaceId))) {
-    const { userId } = requireHostAccount(app, runUser(app, ctx.run.id));
-    const readable = runReadScope(app, ctx.run.id, [spaceId, ...relatedIds(app, spaceId)]);
+    const { userId } = await requireHostAccount(app, await runUser(app, ctx.run.id));
+    const readable = await runReadScope(app, ctx.run.id, [spaceId, ...await relatedIds(app, spaceId)]);
     if (!readable.includes(spaceId)) continue;
-    const here = rows.filter(r => r.spaceId === spaceId && currentPage(app, spaceId, r.target, r.writtenAt, r.writerRun));
+    const here = await seqFilter(rows, async r => r.spaceId === spaceId && await currentPage(app, spaceId, r.target, r.writtenAt, r.writerRun));
     if (!here.length) continue;
     const focus = "夜间抽检在下面几页里发现了问题。你负责的是任务开头写的那一页：只改它名下列出的这些，事实以材料和代码为准，其余内容原样保留；别的页不用管。";
     try {
-      const g = sendPagesBack(app, { spaceId, userId, readable, pages: here.map((r) => ({ slug: r.target, findings: r.findings })), focus, parentId: ctx.run.id });
-      here.forEach((r, i) => {
+      const g = await sendPagesBack(app, { spaceId, userId, readable, pages: here.map((r) => ({ slug: r.target, findings: r.findings })), focus, parentId: ctx.run.id });
+      await seqEach(here, async (r, i) => {
         r.fixRun = g.writeRuns?.[i] ?? null;
-        run(app.db, "update quality_audits set fix_run = ? where id = ?", r.fixRun, r.id);
+        await run(app.db, "update quality_audits set fix_run = ? where id = ?", r.fixRun, r.id);
       });
       sent.push(...here);
     } catch (e) {
@@ -427,7 +428,7 @@ async function sendBack(ctx: RunContext, rows: AuditRow[]): Promise<AuditRow[]> 
 
 const pct = (x: number | null) => (x === null ? "—" : `${Math.round(x * 100)}%`);
 
-export function reportText(app: App, done: AuditRow[], fixing: number, flags: { added: PipelineStats[]; cleared: PipelineStats[] }, levels = { audited: 0, wrong: 0 }) {
+export async function reportText(app: App, done: AuditRow[], fixing: number, flags: { added: PipelineStats[]; cleared: PipelineStats[] }, levels = { audited: 0, wrong: 0 }) {
   const cfg = app.config.quality.audit;
   const n = (v: Verdict) => done.filter((r) => r.verdict === v).length;
   const lines = [
@@ -435,7 +436,7 @@ export function reportText(app: App, done: AuditRow[], fixing: number, flags: { 
     `抽检了 ${done.length} 页：${n("wrong")} 页有事实问题${fixing ? `（${fixing} 页已交回修改）` : ""}，${n("style")} 页只有写法问题，${n("ok")} 页没有问题${n("unchecked") ? `，${n("unchecked")} 页没核完` : ""}。`,
     ...done.filter((r) => r.verdict === "wrong").map((r) => `- [[${r.spaceId}:${r.target}]]（${r.pipeline} 写的）：${truncate(r.findings.find((f) => FACT_KINDS.has(f.kind))?.problem ?? "", 120)}`),
   ];
-  const stats = pipelineStats(app).filter((s) => s.pipeline !== "level" && s.accuracy !== null);
+  const stats = (await pipelineStats(app)).filter((s) => s.pipeline !== "level" && s.accuracy !== null);
   if (stats.length) lines.push(`近 ${cfg.days} 天没有事实问题的比例：${stats.map((s) => `${s.pipeline} ${pct(s.accuracy)}（${s.ok + s.style + s.wrong} 页）`).join("，")}。`);
   for (const s of flags.added) lines.push(`${s.pipeline} 写的页面近 ${cfg.days} 天 ${s.ok + s.style + s.wrong} 页里 ${s.wrong} 页有事实问题，低于 ${pct(cfg.threshold)}：从现在起它写的每一页都核（每晚最多 ${cfg.strictMax} 页），回到 ${pct(cfg.threshold)} 以上再恢复抽检。`);
   for (const s of flags.cleared) lines.push(`${s.pipeline} 写的页面回到 ${pct(s.accuracy)}，恢复抽检。`);

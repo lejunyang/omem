@@ -11,18 +11,18 @@ export function registerDecisionPlanTools() {
   def({
     name: "read_decision_plan", schema: planQuery.extend({ task: planQuery.shape.task.optional() }),
     description: "不传 task 时列出有哪些判断、各判什么、答了会怎样；传 task 看这一份现在的题、锁定项和各层修改。chat 填会话 id 或材料 id，看这个会话的；space 填空间 id，看那个空间加的题（空间管理者，只有能按空间加题的方案）。scene.questionId 是主问题，combine.order 是它的几种结论，从不管排到要管。",
-    handler(ctx, { task, ...rest }) {
+    async handler(ctx, { task, ...rest }) {
       if (!task) {
         if (ctx.role !== "assistant" || ctx.spec) throw new HttpError(403, "只有主助手可以列出判断方案");
-        return JSON.stringify(listDecisionPlans(ctx).map(({ task, label, about, outcomes }) => ({ task, 判什么: label, 说明: about, 结论: outcomes })), null, 2);
+        return JSON.stringify((await listDecisionPlans(ctx)).map(({ task, label, about, outcomes }) => ({ task, 判什么: label, 说明: about, 结论: outcomes })), null, 2);
       }
       const args = { task, ...rest }, source = planSource(task);
       // 接手消息的后台主助手只读自己的方案。工具清单还会按后端能力裁剪。
       const assistant = ctx.role === "assistant" &&
-        !(ctx.runId && one(ctx.app.db, "select 1 from runs where id=? and kind='agent'", ctx.runId));
+        !(ctx.runId && await one(ctx.app.db, "select 1 from runs where id=? and kind='agent'", ctx.runId));
       if (ctx.spec || (!assistant && (!source.proposer || ctx.role !== source.proposer)))
         throw new HttpError(403, "只有主助手和执行这份方案的角色可以查看判断方案");
-      const { disabled, ...view } = readDecisionPlan(ctx, args).view;
+      const { disabled, ...view } = (await readDecisionPlan(ctx, args)).view;
       if (!disabled.length) return JSON.stringify(view);
       const scope = { global: "全局", space: "空间", chat: "会话", member: "个人" };
       const lines = disabled.map(q => `${q.id}（${scope[q.disabledIn]}层停用，${q.canEnable ? "可恢复" : "由本人恢复"}）${q.instructions}`);
@@ -45,7 +45,7 @@ export function registerDecisionPlanTools() {
       if (!source.proposer || ctx.role !== source.proposer || ctx.spec) throw new HttpError(403, `只有执行「${source.label}」的角色可以提议改它`);
       if (args.scope === "chat") {
         if (!args.chat) throw new HttpError(400, "请指定会话 id 或材料 id");
-        args.chat = source.resolveChat(ctx.app, args.chat, ctx.userId, ctx.spaces);
+        args.chat = await source.resolveChat(ctx.app, args.chat, ctx.userId, ctx.spaces);
       }
       const p = await submitProposal(ctx.app, { userId: ctx.userId, runId: ctx.runId }, { kind: "decision-plan", input: args });
       return JSON.stringify({ ref: p.ref, state: p.state, change: p.change });

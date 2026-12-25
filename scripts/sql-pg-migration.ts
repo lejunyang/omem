@@ -22,7 +22,7 @@ import { splitStatements } from "./sql-pg-check.ts";
 import { modules } from "../src/kernel/modules/host.ts";
 import { migrateModules } from "../src/kernel/modules/migrations.ts";
 
-function schemaThrough(version: number, module?: string): CheckSchema {
+async function schemaThrough(version: number, module?: string): Promise<CheckSchema> {
   const dir = mkdtempSync(join(tmpdir(), "omem-pg-migration-"));
   try {
     const db = openDb(join(dir, "fresh.sqlite"), { through: module ? SCHEMA_VERSION : version });
@@ -30,7 +30,7 @@ function schemaThrough(version: number, module?: string): CheckSchema {
       const list = modules(), index = list.findIndex(m => m.id === module);
       migrateModules(db, [...list.slice(0, index), { ...list[index], migrations: list[index].migrations!.slice(0, version) }]);
     }
-    try { return inspectSchema(db); } finally { db.close(); }
+    try { return await inspectSchema(db); } finally { db.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 /** Top-level comma-separated parts of `create table "t" (...)`. */
@@ -49,12 +49,12 @@ function tableParts(sql: string): string[] {
 }
 const DATA = new Set(["insert", "update", "delete", "replace", "with"]);
 
-export function generateMigration(version: number, module?: string): { sql: string; manual: string[] } {
+export async function generateMigration(version: number, module?: string): Promise<{ sql: string; manual: string[] }> {
   const chain = module ? modules().find(m => m.id === module)?.migrations : migrations;
   if (!chain) throw new Error(`没有模块 ${module} 的迁移链`);
   const base = module ? 0 : BASELINE_VERSION;
   if (!Number.isInteger(version) || version <= base || version > base + chain.length) throw new Error(`没有第 ${version} 版 ${module ?? "SQLite"} 迁移（当前版本 ${base + chain.length}）`);
-  const before = schemaThrough(version - 1, module), after = schemaThrough(version, module);
+  const before = await schemaThrough(version - 1, module), after = await schemaThrough(version, module);
   const key = (o: SchemaObject) => `${o.kind}:${o.kind === "foreign-key" ? o.sql : o.name}`;
   const old = new Map(before.objects.map(o => [key(o), o])), now = new Map(after.objects.map(o => [key(o), o]));
   const manual: string[] = [], dropViews: string[] = [], create: string[] = [], alter: string[] = [], indexes: string[] = [], views: string[] = [], keys: string[] = [], dropTables: string[] = [];
@@ -110,7 +110,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   }
   let incomplete = false;
   for (const version of versions) {
-    const { sql, manual } = generateMigration(version, module);
+    const { sql, manual } = await generateMigration(version, module);
     const file = join(root, "schema/postgres", ...(module ? ["modules", module] : ["migrations"]), migrationName(version));
     mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, sql);
     console.log(`${manual.length ? "需要手写" : "已生成"} ${file}${manual.length ? `：${manual.length} 处 TODO` : ""}`);

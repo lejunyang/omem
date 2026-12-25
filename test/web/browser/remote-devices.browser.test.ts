@@ -11,14 +11,14 @@ import { syncModules } from "../../../src/kernel/modules/host.ts";
 import { testApp } from "../../helpers.ts";
 
 it.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("成员从设备页进入运行中的手机，停止再启动沿用原来的存档设置", async () => {
-  const app = testApp(), id = "sam";
+  const app = await testApp(), id = "sam";
   const image = vi.spyOn(release, "installed").mockResolvedValue(true);
   try {
     app.config.token = "demo-admin";
     app.config.auth.enabled = true;
-    createUser(app, { id, name: "测试成员" });
-    createSession(app, id, { via: "link" });
-    const memberToken = createApiToken(app, id);
+    await createUser(app, { id, name: "测试成员" });
+    await createSession(app, id, { via: "link" });
+    const memberToken = await createApiToken(app, id);
     const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true, secure: false });
     try {
       const grant = await server.inject({

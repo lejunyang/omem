@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { receive } from "../../../src/kernel/agent/session/inbox.ts";
 import { getRun } from "../../../src/kernel/agent/run/runs.ts";
@@ -28,7 +29,7 @@ vi.mock("../../../src/kernel/channels/common.ts", async importOriginal => ({
   },
 }));
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
   setLarkClient(null);
   setLarkCliForTests(null);
@@ -44,7 +45,7 @@ const signal = (id: string, text = "项目 A 的进展", kind: "owner" | "user" 
 });
 
 async function setup(knobs: { batchMinutes?: number; claimChat?: boolean; probes?: string[]; perDay?: number } = {}) {
-  const app = testApp();
+  const app = await testApp();
   apps.push(app);
   testLarkConfig(app).appId = "cli_bot";
   testLarkConfig(app).ownerOpenId = "ou_owner";
@@ -56,15 +57,15 @@ async function setup(knobs: { batchMinutes?: number; claimChat?: boolean; probes
     rule: { trigger: { event: "message", once: "event", waitMinutes: 0, unless: [] }, judge: "code", conditions: { field: "message.text", op: "contains", value: "项目 A" } },
   });
   await dispatchRuleEvent(app, signal("om_start"));
-  const [i] = listSituations(app, "owner", { contextId: c.id });
+  const [i] = await listSituations(app, "owner", { contextId: c.id });
   const turns = () => all<{ id: string; status: string; not_before: string | null }>(app.db,
     "select id,status,not_before from runs where lane=? and kind='ask' order by rowid", i.conversationId);
-  const first = turns()[0].id;
-  run(app.db, "update runs set status='done' where id=?", first);
+  const first = (await turns())[0].id;
+  await run(app.db, "update runs set status='done' where id=?", first);
   return { app, c, i, first, turns };
 }
 
-async function mentionFixture(app: ReturnType<typeof testApp>, messageId: string, opts: { member?: boolean; fromApp?: boolean; sameName?: boolean } = {}) {
+async function mentionFixture(app: Awaited<ReturnType<typeof testApp>>, messageId: string, opts: { member?: boolean; fromApp?: boolean; sameName?: boolean } = {}) {
   const sender = opts.fromApp ? "cli_other" : opts.member ? "ou_member" : "ou_guest";
   const senderType = opts.fromApp ? "app" : "user";
   const text = "项目 A 的进展怎么样？";
@@ -88,7 +89,7 @@ async function mentionFixture(app: ReturnType<typeof testApp>, messageId: string
   return {
     async capture(ruleId: string) {
       expect(await captureChatNow(app, chat.id, chat.name)).toBe(1);
-      await vi.waitFor(() => expect(one(app.db, "select 1 from rule_firings where rule_id=? and event_key=?", ruleId, `lark:${messageId}`)).toBeTruthy());
+      await vi.waitFor(async () => expect(await one(app.db, "select 1 from rule_firings where rule_id=? and event_key=?", ruleId, `lark:${messageId}`)).toBeTruthy());
     },
     async bot() {
       await bot.message({ sender: { sender_type: senderType, sender_id: { open_id: sender } }, message: {
@@ -110,8 +111,8 @@ describe("持续跟进的规则信号让给当场回答", () => {
   ] as const)("%s", async (_label, claimChat, sender, captureFirst) => {
     const { app, c, i, turns } = await setup({ claimChat });
     if (sender === "member") {
-      createUser(app, { id: "member", name: "小王" });
-      linkIdentity(app, "member", "lark", "ou_member");
+      await createUser(app, { id: "member", name: "小王" });
+      await linkIdentity(app, "member", "lark", "ou_member");
     } else if (!claimChat) {
       testLarkConfig(app).guests.enabled = true;
       testLarkConfig(app).guests.ownerPresent = "free";
@@ -121,21 +122,21 @@ describe("持续跟进的规则信号让给当场回答", () => {
     const fixture = await mentionFixture(app, id, { member: sender === "member" });
     if (captureFirst) {
       await fixture.capture(situationRuleId(c.id));
-      expect(addressed(app, `lark:${id}`)).toBe(false);
-      expect(turns()).toHaveLength(1);
+      expect(await addressed(app, `lark:${id}`)).toBe(false);
+      expect(await turns()).toHaveLength(1);
     }
     await fixture.bot();
     if (!captureFirst) await fixture.capture(situationRuleId(c.id));
-    expect(addressed(app, `lark:${id}`)).toBe(true);
-    expect(handlingOf(app, id)).toContainEqual(expect.objectContaining({ actor: "rule", decision: "yielded", reason: expect.stringContaining("让给当场回答") }));
-    expect(one(app.db, "select instance_id from situation_seen where context_id=? and key=?", c.id, `lark:${id}`)).toEqual({ instance_id: claimChat ? i.id : null });
-    expect(turns()).toHaveLength(claimChat ? 2 : 1);
-    const received = threadMessages(app, i.conversationId).slice(1);
+    expect(await addressed(app, `lark:${id}`)).toBe(true);
+    expect(await handlingOf(app, id)).toContainEqual(expect.objectContaining({ actor: "rule", decision: "yielded", reason: expect.stringContaining("让给当场回答") }));
+    expect(await one(app.db, "select instance_id from situation_seen where context_id=? and key=?", c.id, `lark:${id}`)).toEqual({ instance_id: claimChat ? i.id : null });
+    expect(await turns()).toHaveLength(claimChat ? 2 : 1);
+    const received = (await threadMessages(app, i.conversationId)).slice(1);
     if (claimChat) {
       expect(received).toEqual([expect.objectContaining({ meta: expect.objectContaining({ situationQuestion: expect.objectContaining({ messageId: id }) }) })]);
     } else {
       expect(received).toEqual([]);
-      expect(all(app.db, "select id from messages where json_extract(meta,'$.externalId')=?", id)).toHaveLength(1);
+      expect(await all(app.db, "select id from messages where json_extract(meta,'$.externalId')=?", id)).toHaveLength(1);
     }
   });
 
@@ -149,35 +150,35 @@ describe("持续跟进的规则信号让给当场回答", () => {
     const id = "om_not_answered";
     const fixture = await mentionFixture(app, id, { fromApp, sameName });
     await fixture.capture(situationRuleId(c.id));
-    expect(turns()).toHaveLength(2);
-    expect(threadMessages(app, i.conversationId)).toContainEqual(expect.objectContaining({ meta: expect.objectContaining({ situationEvent: `lark:${id}` }) }));
-    expect(handlingOf(app, id).some(h => h.decision === "yielded")).toBe(false);
+    expect(await turns()).toHaveLength(2);
+    expect(await threadMessages(app, i.conversationId)).toContainEqual(expect.objectContaining({ meta: expect.objectContaining({ situationEvent: `lark:${id}` }) }));
+    expect((await handlingOf(app, id)).some(h => h.decision === "yielded")).toBe(false);
   });
 });
 
 describe("持续跟进的下一轮", () => {
   it("运行时连续信号只攒成一个固定窗口；本人和提问仍可单独并入正在跑的一轮", async () => {
     const { app, i, first, turns } = await setup({ batchMinutes: 5, claimChat: true });
-    run(app.db, "update runs set status='running' where id=?", first);
+    await run(app.db, "update runs set status='running' where id=?", first);
     const at = Date.now();
     const blocked = vi.fn(async () => "injected" as const);
     for (let n = 0; n < 5; n++) {
       vi.setSystemTime(at + n * 1000);
       await dispatchRuleEvent(app, signal(`om_burst_${n}`, `项目 A 例行消息 ${n}`));
       expect(await injectSteering(app, first, blocked)).toBe(false);
-      expect(takeSteering(app, first)).toBeNull();
+      expect(await takeSteering(app, first)).toBeNull();
     }
     expect(blocked).not.toHaveBeenCalled();
-    const [active, waiting] = turns();
-    expect(turns()).toEqual([expect.objectContaining({ id: first, status: "running" }), expect.objectContaining({ status: "queued" })]);
+    const [active, waiting] = await turns();
+    expect(await turns()).toEqual([expect.objectContaining({ id: first, status: "running" }), expect.objectContaining({ status: "queued" })]);
     expect(Date.parse(waiting.not_before!)).toBe(at + 120_000);
-    const ids = getRun(app, waiting.id).input.messageIds;
+    const ids = (await getRun(app, waiting.id)).input.messageIds;
     expect(ids).toHaveLength(5);
-    expect(getRun(app, active.id).output.steered).toBeUndefined();
+    expect((await getRun(app, active.id)).output.steered).toBeUndefined();
 
     await dispatchRuleEvent(app, signal("om_owner_note", "项目 A 本人补充", "owner"));
-    expect(Date.parse(turns()[1].not_before!)).toBe(Date.now());
-    const ownerText = takeSteering(app, first);
+    expect(Date.parse((await turns())[1].not_before!)).toBe(Date.now());
+    const ownerText = await takeSteering(app, first);
     expect(ownerText).toContain("本人补充");
     expect(ownerText).not.toContain("例行消息");
     expect(await claimSituationQuestion(app, { chatId: chat.id, messageId: "om_ask", senderId: "ou_member", senderName: "小王", userId: "member", text: "进展如何？", bot: "main" })).toBe(true);
@@ -186,21 +187,21 @@ describe("持续跟进的下一轮", () => {
       expect(text).not.toContain("例行消息");
       return "injected";
     })).toBe(true);
-    expect(turns().map(r => r.status)).toEqual(["running", "queued"]);
-    expect(getRun(app, waiting.id).input.messageIds).toEqual(ids);
-    expect(getRun(app, waiting.id).output.steeredInto).toBeUndefined();
+    expect((await turns()).map(r => r.status)).toEqual(["running", "queued"]);
+    expect((await getRun(app, waiting.id)).input.messageIds).toEqual(ids);
+    expect((await getRun(app, waiting.id)).output.steeredInto).toBeUndefined();
   });
 
   it("例行信号照关注的批次算每天上限和预筛；开始、本人和提问不受限，提问那一轮有人在等", async () => {
     const { app, i, turns } = await setup({ claimChat: true, perDay: 1 });
-    const waiting = () => turns().filter(r => r.status === "queued").map(r => getRun(app, r.id));
+    const waiting = async () => seqMap((await turns()).filter(r => r.status === "queued"), r => getRun(app, r.id));
     await dispatchRuleEvent(app, signal("om_routine", "项目 A 例行消息"));
     await dispatchRuleEvent(app, signal("om_owner", "项目 A 本人补充", "owner"));
     // Nobody waits on these turns (runs.ts: background work).
-    expect(waiting().length).toBeGreaterThan(0);
-    expect(waiting().every(r => r.input.answer === undefined)).toBe(true);
+    expect((await waiting()).length).toBeGreaterThan(0);
+    expect((await waiting()).every(r => r.input.answer === undefined)).toBe(true);
     expect(await claimSituationQuestion(app, { chatId: chat.id, messageId: "om_ask", senderId: "ou_member", senderName: "小王", userId: null, text: "进展如何？", bot: "main" })).toBe(true);
-    const messages = threadMessages(app, i.conversationId);
+    const messages = await threadMessages(app, i.conversationId);
     const meta = (event: string) => messages.find(m => m.meta.situationEvent === event)!.meta;
     expect(meta("lark:om_start")).toMatchObject({ situationStart: true, addressed: true });
     expect(meta("lark:om_routine")).toMatchObject({ situationRoutine: true });
@@ -215,7 +216,7 @@ describe("持续跟进的下一轮", () => {
     expect(await prefilterBatch(app, i.conversationId, routine)).toMatch(/到了这个关注每天的上限（1）/);
     expect(await prefilterBatch(app, i.conversationId, [...routine, question])).toBeNull();
     // Someone asked: the turn that has the question (the waiting one it joined, or its own) is an answer now.
-    expect(waiting().find(r => (r.input.messageIds as string[]).includes(question.id))?.input.answer).toBe(true);
+    expect((await waiting()).find(r => (r.input.messageIds as string[]).includes(question.id))?.input.answer).toBe(true);
   });
 
   it("信号不带未命中的预查，保留成功、失败和超时的预查", async () => {
@@ -225,10 +226,10 @@ describe("持续跟进的下一轮", () => {
       ["check", "需要预查", "console.log('查到演练状态')"],
       ["fail", "需要预查", "console.error('查询失败'); process.exit(1)"],
       ["timeout", "需要预查", "setTimeout(() => {}, 5000)"],
-    ]) saveProbe(app, { name, description: `${name} 的说明`, match, runtime: "node", code, timeoutSec: 1 }, "owner");
+    ]) await saveProbe(app, { name, description: `${name} 的说明`, match, runtime: "node", code, timeoutSec: 1 }, "owner");
     await dispatchRuleEvent(app, signal("om_no_probe", "项目 A 普通消息"));
     await dispatchRuleEvent(app, signal("om_probes", "项目 A 需要预查"));
-    const [, plain, checked] = threadMessages(app, i.conversationId);
+    const [, plain, checked] = await threadMessages(app, i.conversationId);
     expect(plain.text).not.toContain("预查结果");
     expect(checked.text).not.toContain("other 的说明");
     expect(checked.text).not.toContain("消息不匹配它的条件");

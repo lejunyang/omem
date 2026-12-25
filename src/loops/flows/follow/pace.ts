@@ -1,3 +1,4 @@
+import { seqSome } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { localStamp, now } from "../../../core/util.ts";
@@ -20,9 +21,9 @@ export const lastHandled = (app: App, itemId: string, kind: "item-follow" | "ite
     order by created_at desc, id desc limit 1`, ...lanes, kind, itemId);
 
 /** 要攒到什么时候；不用等为 null。 */
-export function heldUntil(app: App, item: Item, last: Handled | undefined, at: Date) {
+export async function heldUntil(app: App, item: Item, last: Handled | undefined, at: Date) {
   const until = last ? Date.parse(last.created_at) + app.config.flows.follow.gapMinutes * 60_000 : 0;
-  return until > at.getTime() && !nearDeadline(app, item.id, at) ? new Date(until) : null;
+  return until > at.getTime() && !await nearDeadline(app, item.id, at) ? new Date(until) : null;
 }
 
 /** 写给人看的一行：上次什么时候处理的，这次攒到什么时候。 */
@@ -32,16 +33,16 @@ export function heldWords(app: App, last: Handled, until: Date) {
 }
 
 /** 引用的聊天行里有他自己说的话，或者有人点了他的名。 */
-export function aimedAt(app: App, userId: string, refs: (string | LineRef)[]) {
-  return refs.some((r) => {
+export async function aimedAt(app: App, userId: string, refs: (string | LineRef)[]) {
+  return seqSome(refs, async (r) => {
     const ref = typeof r === "string" ? parseLineRef(r) : r;
-    return !!ref && theirsOrNamed(app, userId, ref);
+    return !!ref && await theirsOrNamed(app, userId, ref);
   });
 }
 
 /** 任务里的一段：上次处理到现在，这件事和下面的事项还变了什么，上次那轮自己记的不算。 */
-export function sinceLast(app: App, item: Item, last: { id?: string; created_at: string }, spaces: string[]) {
-  const { changes } = workChanges(app, { userId: item.userId, spaces, since: last.created_at, until: now(), limit: 200, newest: true, kinds: changeKinds.work, alone: true,
-    items: [item.id, ...descendantIds(app, item.id, spaces, item.userId)] });
+export async function sinceLast(app: App, item: Item, last: { id?: string; created_at: string }, spaces: string[]) {
+  const { changes } = await workChanges(app, { userId: item.userId, spaces, since: last.created_at, until: now(), limit: 200, newest: true, kinds: changeKinds.work, alone: true,
+    items: [item.id, ...await descendantIds(app, item.id, spaces, item.userId)] });
   return `## 上次处理以后这件事的变化（${localStamp(last.created_at, app.config.timezone)} 起，宿主已经查全，早的在前；没列的就是没变，不用再逐个查）\n${changeLines(app, changes.filter((c) => !c.runId || c.runId !== last.id), 20)}`;
 }

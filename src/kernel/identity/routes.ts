@@ -486,20 +486,20 @@ async function locate(app: App, req: FastifyRequest, at: string): Promise<string
   const { through, value } = named(req, at);
   if (!value) return null;
   if (!through) return value;
-  if (through === "src") return resourceSpace(app, "source", aliasTarget(app, value) ?? value) ?? null;
-  if (through === "mem") return resourceSpace(app, "memory", value) ?? null;
+  if (through === "src") return await resourceSpace(app, "source", await aliasTarget(app, value) ?? value) ?? null;
+  if (through === "mem") return await resourceSpace(app, "memory", value) ?? null;
   const lookup = moduleLookups.get(routeKey(req));
   if (lookup) return lookup(app, through, value);
-  if (through === "metric") return one<{space_id:string}>(app.db,"select space_id from metrics where id=? or name=? order by created_at limit 1",value,value)?.space_id ?? null;
+  if (through === "metric") return (await one<{space_id:string}>(app.db,"select space_id from metrics where id=? or name=? order by created_at limit 1",value,value))?.space_id ?? null;
   if (through === "item" || through === "design" || through === "req")
-    return resourceSpace(app, through === "req" ? "requirement" : through, value) ?? null;
-  if (through === "note") return one<{ space_id: string }>(app.db, "select s.space_id from source_notes n join sources s on s.id = n.source_id where n.id = ?", Number(value))?.space_id ?? null;
+    return await resourceSpace(app, through === "req" ? "requirement" : through, value) ?? null;
+  if (through === "note") return (await one<{ space_id: string }>(app.db, "select s.space_id from source_notes n join sources s on s.id = n.source_id where n.id = ?", Number(value)))?.space_id ?? null;
   return null;
 }
 
-const reviewAudiences = new WeakMap<FastifyRequest, ReturnType<typeof runAudience>>();
-export function requestReviewAudience(app: App, req: FastifyRequest, userId: string) {
-  if (!reviewAudiences.has(req)) reviewAudiences.set(req, runAudience(app, userId, "code.review.view"));
+const reviewAudiences = new WeakMap<FastifyRequest, Awaited<ReturnType<typeof runAudience>>>();
+export async function requestReviewAudience(app: App, req: FastifyRequest, userId: string) {
+  if (!reviewAudiences.has(req)) reviewAudiences.set(req, await runAudience(app, userId, "code.review.view"));
   return reviewAudiences.get(req);
 }
 
@@ -509,10 +509,10 @@ export const routeKey = (req: FastifyRequest) => `${req.method} ${req.routeOptio
  * Throws when this user may not use this route. A source a route names
  * must also be one this person may read (restricted ones, Feishu access: src/kernel/identity/visibility.ts).
  */
-export function requireAskAccess(app: App, userId: string, id: string) {
-  if (one<{role:string}>(app.db, "select role from users where id=?", userId)?.role !== "observer") return;
-  requirePerm(app, userId, "ask.send");
-  const ordinary = one(app.db, `select 1 from asks a join conversations c on c.id=a.conversation_id
+export async function requireAskAccess(app: App, userId: string, id: string) {
+  if ((await one<{role:string}>(app.db, "select role from users where id=?", userId))?.role !== "observer") return;
+  await requirePerm(app, userId, "ask.send");
+  const ordinary = await one(app.db, `select 1 from asks a join conversations c on c.id=a.conversation_id
     join runs r on r.id=a.run_id and r.kind='ask' and coalesce(json_extract(r.input,'$.conversationId'),json_extract(r.input,'$.threadId'))=c.id
     where a.id=? and a.kind='question' and a.tool is null and a.args is null
     and json_extract(a.context,'$.handler') is null
@@ -525,35 +525,35 @@ export function requireAskAccess(app: App, userId: string, id: string) {
 
 const NAMED: Record<string, PrivateKind> = { src: "source", mem: "memory", item: "item" };
 /** What someone keeps 仅私下 is as missing as an unknown id, for the owner too: whatever the route does with it. */
-function requireNotPrivate(app: App, req: FastifyRequest, userId: string, at: string) {
+async function requireNotPrivate(app: App, req: FastifyRequest, userId: string, at: string) {
   const { through, value } = named(req, at);
   const kind = through && NAMED[through];
-  if (kind && value && isHiddenPrivate(app, userId, kind, kind === "source" ? aliasTarget(app, value) ?? value : value)) throw new HttpError(404, "要找的内容不存在");
+  if (kind && value && await isHiddenPrivate(app, userId, kind, kind === "source" ? await aliasTarget(app, value) ?? value : value)) throw new HttpError(404, "要找的内容不存在");
 }
 
 export async function checkRoute(app: App, req: FastifyRequest, userId: string) {
-  const owner = isOwner(app, userId);
+  const owner = await isOwner(app, userId);
   const rule = ROUTE_RULES[routeKey(req)] ?? ROUTE_RULES[`* ${req.routeOptions.url}`];
-  if (rule && typeof rule === "object" && "at" in rule) requireNotPrivate(app, req, userId, rule.at);
+  if (rule && typeof rule === "object" && "at" in rule) await requireNotPrivate(app, req, userId, rule.at);
   if (owner && app.config.members.ownerSeesPersonal) return;
   if (owner) {
     // Global administration still works. Even owner-only routes can name one space or run.
     const url = req.routeOptions.url ?? "";
     const { id } = (req.params ?? {}) as { id?: string };
-    if (id && /^\/api\/runs\/:id(?:\/|$)/.test(url) && !canReadRun(app, userId, id)) throw new HttpError(404, "运行不存在");
-    if (id && /^\/api\/spaces\/:id(?:\/|$)/.test(url) && !can(app, userId, "space.read", id)) throw new HttpError(404, "空间不存在");
+    if (id && /^\/api\/runs\/:id(?:\/|$)/.test(url) && !await canReadRun(app, userId, id)) throw new HttpError(404, "运行不存在");
+    if (id && /^\/api\/spaces\/:id(?:\/|$)/.test(url) && !await can(app, userId, "space.read", id)) throw new HttpError(404, "空间不存在");
     if (!rule || typeof rule === "string" || "member" in rule || "g" in rule || "code" in rule) {
       // Global routes such as archive preview and bulk edits can still target a space.
       for (const bag of [req.params, req.query, req.body] as ({ space?: unknown; spaceId?: unknown } | null)[]) {
         for (const value of [bag?.space, bag?.spaceId])
-          if (typeof value === "string" && value && !can(app, userId, "space.read", value)) throw new HttpError(403, "没有这个空间的权限");
+          if (typeof value === "string" && value && !await can(app, userId, "space.read", value)) throw new HttpError(403, "没有这个空间的权限");
       }
       return;
     }
   }
   if (!rule) throw new HttpError(403, "这个接口只对 omem 的主人开放");
   if (rule === "handler") return; // The handler checks individual settings keys or the live session grant.
-  if (rule === "self" && !["GET", "HEAD", "OPTIONS"].includes(req.method) && one<{ role: string }>(app.db, "select role from users where id=?", userId)?.role === "observer") {
+  if (rule === "self" && !["GET", "HEAD", "OPTIONS"].includes(req.method) && (await one<{ role: string }>(app.db, "select role from users where id=?", userId))?.role === "observer") {
     const path = routeKey(req);
     if (path === "POST /api/asks/:id/answer" || path === "POST /api/asks/:id/dismiss") {
       return requireAskAccess(app, userId, (req.params as {id:string}).id);
@@ -565,74 +565,74 @@ export async function checkRoute(app: App, req: FastifyRequest, userId: string) 
   if ("member" in rule) return requireMemberAction(app, userId, rule.member, rule.target ? (req.params as { id: string }).id : undefined);
   if ("g" in rule) return requirePerm(app, userId, rule.g);
   if ("code" in rule) {
-    if (!mayDelegateSomewhere(app, userId)) throw new HttpError(403, "没有能交办编码的空间：要在有仓库的空间里是“编辑”或“管理”，或有带“交办编码”的角色");
-    if (rule.code === "run") requireDelegateRun(app, userId, (req.params as { id: string }).id);
+    if (!await mayDelegateSomewhere(app, userId)) throw new HttpError(403, "没有能交办编码的空间：要在有仓库的空间里是“编辑”或“管理”，或有带“交办编码”的角色");
+    if (rule.code === "run") await requireDelegateRun(app, userId, (req.params as { id: string }).id);
     return;
   }
   if ("run" in rule) {
-    if (!canReadRun(app, userId, String((req.params as { id?: string }).id ?? ""))) throw new HttpError(404, "运行不存在");
+    if (!await canReadRun(app, userId, String((req.params as { id?: string }).id ?? ""))) throw new HttpError(404, "运行不存在");
     return;
   }
   if ("cap" in rule && globalCapability(rule.cap)) return requirePerm(app, userId, rule.cap);
   if ("cap" in rule && rule.at === "own-list") {
-    if (capabilityAccess(app,userId).range(rule.cap,true)?.length === 0) throw new HttpError(403,"没有可查看的空间");
+    if ((await capabilityAccess(app,userId)).range(rule.cap,true)?.length === 0) throw new HttpError(403,"没有可查看的空间");
     return;
   }
   if ("cap" in rule && rule.at === "list") {
-    if (spacesWithCapability(app, userId, rule.cap)?.length === 0) throw new HttpError(403, "没有可查看的空间");
+    if ((await spacesWithCapability(app, userId, rule.cap))?.length === 0) throw new HttpError(403, "没有可查看的空间");
     return;
   }
   if ("cap" in rule && rule.at === "run:p.id") {
     const id = (req.params as { id: string }).id;
-    const audience = rule.cap === "code.review.view" ? requestReviewAudience(app, req, userId) : runAudience(app, userId, rule.cap);
-    if (!canAccessRun(app, userId, id, rule.cap, audience)) throw new HttpError(rule.cap === "runs.operate" ? 403 : 404, "没有这次运行的权限");
+    const audience = rule.cap === "code.review.view" ? await requestReviewAudience(app, req, userId) : await runAudience(app, userId, rule.cap);
+    if (!await canAccessRun(app, userId, id, rule.cap, audience)) throw new HttpError(rule.cap === "runs.operate" ? 403 : 404, "没有这次运行的权限");
     return;
   }
   if ("cap" in rule && rule.at === "item-new") return requirePerm(app, userId, "items.edit", (req.body as { space?: string })?.space ?? personalSpaceId(userId));
   // The handler checks every requested change and the item's ownership together.
   if ("cap" in rule && rule.at === "item-update") return;
   if ("cap" in rule && rule.at === "item:p.id" && rule.cap.startsWith("items.")) {
-    if (!can(app, userId, rule.cap, { kind: "item", id: String((req.params as { id: string }).id) })) throw new HttpError(req.method === "GET" ? 404 : 403, "事项不可访问");
+    if (!await can(app, userId, rule.cap, { kind: "item", id: String((req.params as { id: string }).id) })) throw new HttpError(req.method === "GET" ? 404 : 403, "事项不可访问");
     return;
   }
   // The person a flow stage is handed to: theirs to answer without operating the item's flow; the engine
   // decides which of done / confirm / hold / 补录 is theirs (loops/flows/engine.ts stageCaller).
   if (!owner && "cap" in rule && rule.assignee) {
     const { id, stage } = req.params as { id?: string; stage?: string };
-    if (id && stage && holdsStage(app, id, stage, userId, routeKey(req).endsWith("/record"))) return;
+    if (id && stage && await holdsStage(app, id, stage, userId, routeKey(req).endsWith("/record"))) return;
   }
   const space = await locate(app, req, rule.at);
   // Some owner views accept an omitted space. Their handlers filter the entire list.
   if (owner && !space && !rule.at.includes(":")) return;
   // Metadata writes hide inaccessible targets just like their detail reads.
-  if ("s" in rule && rule.visible && (!space || !can(app, userId, rule.visible, space))) throw new HttpError(404, "要找的内容不存在");
+  if ("s" in rule && rule.visible && (!space || !await can(app, userId, rule.visible, space))) throw new HttpError(404, "要找的内容不存在");
   if ("cap" in rule && rule.cap === "flows.view" && rule.at === "item:p.id") {
-    if (!space || !can(app, userId, rule.cap, space)) throw new HttpError(404, "事项不存在");
+    if (!space || !await can(app, userId, rule.cap, space)) throw new HttpError(404, "事项不存在");
     return;
   }
   // A detail lookup must give the same response for an unknown ID and a hidden one.
   if (req.method === "GET" && "cap" in rule && rule.at.includes(":")) {
     // A source of one of their groups filed in a space they cannot read (auth/chat-readers.ts): its text only, cut by the handler.
-    if ((routeKey(req) === "GET /api/sources/:id" || routeKey(req) === "GET /api/sources/:id/messages") && space && !can(app, userId, rule.cap, space)) {
+    if ((routeKey(req) === "GET /api/sources/:id" || routeKey(req) === "GET /api/sources/:id/messages") && space && !await can(app, userId, rule.cap, space)) {
       const id = (req.params as { id: string }).id;
-      if (await readerAccessNow(app, userId, aliasTarget(app, id) ?? id)) return;
+      if (await readerAccessNow(app, userId, await aliasTarget(app, id) ?? id)) return;
     }
-    if (!space || !can(app, userId, rule.cap, space)) throw new HttpError(404, "要找的内容不存在");
+    if (!space || !await can(app, userId, rule.cap, space)) throw new HttpError(404, "要找的内容不存在");
     if (rule.at.startsWith("src:")) {
       const id = (req.params as { id: string }).id;
-      if (!await sourceReadable(app, userId, aliasTarget(app, id) ?? id)) throw new HttpError(404, "要找的内容不存在");
+      if (!await sourceReadable(app, userId, await aliasTarget(app, id) ?? id)) throw new HttpError(404, "要找的内容不存在");
     }
     return;
   }
   if (!space) throw new HttpError(rule.at.includes(":") ? 404 : 400, rule.at.includes(":") ? "要找的内容不存在" : "要指定空间");
-  requirePerm(app, userId, "cap" in rule ? rule.cap : rule.s, space);
+  await requirePerm(app, userId, "cap" in rule ? rule.cap : rule.s, space);
   if (rule.at === "note:p.id") {
-    const note = one<{ source_id: string }>(app.db, "select source_id from source_notes where id=?", (req.params as { id: string }).id);
+    const note = await one<{ source_id: string }>(app.db, "select source_id from source_notes where id=?", (req.params as { id: string }).id);
     if (!note) throw new HttpError(404, "标注不存在");
     await requireReadable(app, userId, note.source_id);
   }
   if (rule.at.startsWith("src:")) {
     const id = String((req.params as { id?: string }).id ?? "");
-    await requireReadable(app, userId, aliasTarget(app, id) ?? id);
+    await requireReadable(app, userId, await aliasTarget(app, id) ?? id);
   }
 }

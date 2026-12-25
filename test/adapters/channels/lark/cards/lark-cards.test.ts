@@ -9,13 +9,13 @@ import { rememberPerson } from "../../../../../src/adapters/channels/lark/identi
 import { buildCard, setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
   setLarkClient(null);
   for (const app of apps.splice(0)) app.db.close();
 });
-function fresh() {
-  const app = testApp();
+async function fresh() {
+  const app = await testApp();
   apps.push(app);
   testLarkConfig(app).ownerOpenId = "ou_owner";
   return app;
@@ -93,7 +93,7 @@ it("puts many buttons in even rows that fit a phone, and gives a long one a row 
 
 let sinkRegistered = false;
 it("@s the person who has to answer an ask card in a group, not in a private chat", async () => {
-  const app = fresh();
+  const app = await fresh();
   if (!sinkRegistered) {
     registerLarkAsks(app, () => "ou_owner");
     sinkRegistered = true;
@@ -101,10 +101,10 @@ it("@s the person who has to answer an ask card in a group, not in a private cha
   app.config.notify.quietStart = app.config.notify.quietEnd;
   const posted = poster();
   const ask = async (key: string, kind: "question" | "approval" = "question") => {
-    const t = createThread(app, { channel: "lark", key, spaceId: "personal", userId: "owner" });
-    const r = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问", input: { conversationId: t.id } });
+    const t = await createThread(app, { channel: "lark", key, spaceId: "personal", userId: "owner" });
+    const r = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "问", input: { conversationId: t.id } });
     const before = posted.length;
-    createAsk(app, { userId: "owner", runId: r.id, conversationId: t.id, kind, question: kind === "approval" ? "要删掉旧事项" : "发布改到周四还是周五？", options: kind === "approval" ? [] : [{ label: "周四" }, { label: "周五" }], tool: kind === "approval" ? "forget" : undefined, args: kind === "approval" ? {} : undefined });
+    await createAsk(app, { userId: "owner", runId: r.id, conversationId: t.id, kind, question: kind === "approval" ? "要删掉旧事项" : "发布改到周四还是周五？", options: kind === "approval" ? [] : [{ label: "周四" }, { label: "周五" }], tool: kind === "approval" ? "forget" : undefined, args: kind === "approval" ? {} : undefined });
     await expect.poll(() => posted.length).toBe(before + 1);
     return { thread: t, card: posted.at(-1)!.card };
   };
@@ -115,20 +115,20 @@ it("@s the person who has to answer an ask card in a group, not in a private cha
   expect(first(group.card)).toBe("<at id=ou_owner></at> 发布改到周四还是周五？");
   expect(first((await ask("oc_team2", "approval")).card)).toBe("<at id=ou_owner></at> 要删掉旧事项");
   // The owner's private chat with the bot, or a conversation known not to be a group: no @.
-  run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_dm')");
+  await run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_dm')");
   expect(JSON.stringify((await ask("oc_dm")).card)).not.toContain("<at");
-  const other = createThread(app, { channel: "lark", key: "oc_member_dm", spaceId: "personal", userId: "owner" });
-  updateThread(app, other.id, { settings: { group: false } });
+  const other = await createThread(app, { channel: "lark", key: "oc_member_dm", spaceId: "personal", userId: "owner" });
+  await updateThread(app, other.id, { settings: { group: false } });
   expect(JSON.stringify((await ask("oc_member_dm")).card)).not.toContain("<at");
 });
 
 it("lark_card @s the people who may act on it in a group, only with ids this bot knows", async () => {
-  const app = fresh();
+  const app = await fresh();
   const posted = poster();
-  const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_g" });
-  const r = createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] } });
-  const ctx = toolContextForToken(app, issueToolToken({ userId: "owner", runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g", "oc_dm"] }))!;
-  rememberPerson(app, { botOpenId: "ou_wang", name: "小王" });
+  const t = await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark-watch", key: "oc_g" });
+  const r = await createRun(app, { userId: "owner", kind: "ask", title: "x", input: { conversationId: t.id, messageIds: [] } });
+  const ctx = (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", larkChats: ["oc_g", "oc_dm"] })))!;
+  await rememberPerson(app, { botOpenId: "ou_wang", name: "小王" });
   const card = { title: "谁来处理", blocks: [{ markdown: "线上告警需要认领" }, { buttons: [{ text: "我来", value: "claim" }] }] };
   expect((await callTool(ctx, "lark_card", { chat_id: "oc_g", ...card, allowed: ["owner", "ou_wang", "ou_stranger"] })).isError).toBeFalsy();
   const elements = posted.at(-1)!.card.body.elements;
@@ -137,7 +137,7 @@ it("lark_card @s the people who may act on it in a group, only with ids this bot
   // Nothing to act on, or a private chat: no @.
   await callTool(ctx, "lark_card", { chat_id: "oc_g", title: "通知", blocks: [{ markdown: "已发布" }], allowed: ["owner"] });
   expect(JSON.stringify(posted.at(-1)!.card)).not.toContain("<at");
-  run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_dm')");
+  await run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_dm')");
   await callTool(ctx, "lark_card", { chat_id: "oc_dm", ...card, allowed: ["owner"] });
   expect(JSON.stringify(posted.at(-1)!.card)).not.toContain("<at");
 });

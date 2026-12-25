@@ -32,19 +32,19 @@ setAuthFetchForTests((async (url: string | URL | Request, init?: RequestInit) =>
 }) as typeof fetch);
 
 describe("platform packs", async () => {
-  const app = testApp();
+  const app = await testApp();
   afterAll(() => setAuthFetchForTests(null));
   await loadPlugins(app);
-  createUser(app, { name: "小安", id: "ann" });
+  await createUser(app, { name: "小安", id: "ann" });
   const connect = (provider: string) => storeConnection(app, { userId: "ann", provider, accountId: "a", accountName: "小安", scopes: [], accessToken: `tok-${provider}`, expiresIn: 3600 });
-  const ctx = () => toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal-ann", spaces: null, tools: null, actor: "agent", userId: "ann" }))!;
+  const ctx = async () => (await toolContextForToken(app, issueToolToken({ runId: null, spaceId: "personal-ann", spaces: null, tools: null, actor: "agent", userId: "ann" })))!;
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const r = await callTool(ctx(), name, args);
+    const r = await callTool(await ctx(), name, args);
     if (r.isError) throw new Error(r.text);
     return r.text;
   };
 
-  it("gives a platform its own features, each asking for its scopes", () => {
+  it("gives a platform its own features, each asking for its scopes", async () => {
     expect(featuresOf("connect-figma").map((f) => f.id)).toEqual(["design", "comments", "projects", "versions", "library", "variables", "dev", "comments-write", "dev-write"]);
     const asked = featuresOf("connect-figma").flatMap((f) => f.scopes);
     // `projects:read` is deprecated at Figma: an app made today cannot be given it, and asking for it fails the whole authorization.
@@ -55,24 +55,24 @@ describe("platform packs", async () => {
     // The owner is told which scopes to give the app on the platform's side.
     const fields = setAppConfig(app, "connect-figma", { clientId: "fid", clientSecret: "fsec" });
     expect(fields.find((f) => f.key === "scopes")?.help).toContain("file_content:read、file_metadata:read、file_comments:read、folders:read、file_versions:read");
-    const url = new URL(beginLogin(app, { provider: "connect-figma", purpose: "connect", redirectUri: "https://omem.test/cb", userId: "ann", scopes: ["file_content:read", "file_comments:read"] }));
+    const url = new URL(await beginLogin(app, { provider: "connect-figma", purpose: "connect", redirectUri: "https://omem.test/cb", userId: "ann", scopes: ["file_content:read", "file_comments:read"] }));
     // Figma separates scopes with commas.
     expect(url.searchParams.get("scope")).toContain("file_content:read,file_comments:read");
   });
 
-  it("asks again for what a connection already has when one more feature is turned on", () => {
-    createUser(app, { name: "小林", id: "lin" });
-    expect(scopesToKeep(app, "lin", "connect-figma")).toEqual([]);
+  it("asks again for what a connection already has when one more feature is turned on", async () => {
+    await createUser(app, { name: "小林", id: "lin" });
+    expect(await scopesToKeep(app, "lin", "connect-figma")).toEqual([]);
     // A new authorization takes the old one's place: without these the features already on would stop working.
-    storeConnection(app, { userId: "lin", provider: "connect-figma", accountId: "l", accountName: "小林", scopes: ["current_user:read", "file_content:read", "file_metadata:read", "projects:read"], accessToken: "tok", expiresIn: 3600 });
+    await storeConnection(app, { userId: "lin", provider: "connect-figma", accountId: "l", accountName: "小林", scopes: ["current_user:read", "file_content:read", "file_metadata:read", "projects:read"], accessToken: "tok", expiresIn: 3600 });
     // A scope no feature names any more is left behind.
-    expect(scopesToKeep(app, "lin", "connect-figma")).toEqual(["current_user:read", "file_content:read", "file_metadata:read"]);
+    expect(await scopesToKeep(app, "lin", "connect-figma")).toEqual(["current_user:read", "file_content:read", "file_metadata:read"]);
     // Feishu's new token carries what was granted before.
-    expect(scopesToKeep(app, "lin", "lark")).toEqual([]);
+    expect(await scopesToKeep(app, "lin", "lark")).toEqual([]);
   });
 
   it("reads a Figma file as pages, frames, their text and the comments on them", async () => {
-    connect("connect-figma");
+    await connect("connect-figma");
     // More in figma-pages.test.ts: the file is read page by page, never whole.
     const home = { id: "1:0", name: "首页", type: "CANVAS", children: [{ id: "2:0", name: "申请退款", type: "FRAME", children: [{ id: "2:1", name: "按钮", type: "TEXT", characters: "提交申请" }, { id: "2:2", name: "隐藏", type: "TEXT", characters: "看不到", visible: false }, { id: "2:3", name: "主按钮", type: "COMPONENT", children: [] }] }] };
     routes = [
@@ -90,11 +90,11 @@ describe("platform packs", async () => {
     expect(text).toContain("组件：主按钮");
     expect(text).toContain("小王 · 2026-11-01 10:00：按钮再大一点（在“首页 · 申请退款”）");
     expect(text).toContain("  - 小安");
-    expect(one<{ uri: string }>(app.db, "select uri from sources where uri = ?", "figma:file/K1")).toBeTruthy();
+    expect(await one<{ uri: string }>(app.db, "select uri from sources where uri = ?", "figma:file/K1")).toBeTruthy();
   });
 
   it("imports GitHub issues in pages under one connected account, skips PRs, and resumes incrementally", async () => {
-    connect("connect-github");
+    await connect("connect-github");
     const issue = { number: 1, title: "修订文案", state: "open", html_url: "https://github.com/acme/docs/issues/1", updated_at: "2026-11-01T01:00:00Z" };
     const since: (string | null)[] = [];
     routes = [[/repos\/acme\/docs\/issues\?/, c => {
@@ -104,21 +104,21 @@ describe("platform packs", async () => {
       return [issue];
     }]];
     const config = { provider: "github:issues", target: "acme/docs", spaceId: "personal-ann" };
-    const t = configureTarget(app, "ann", config);
+    const t = await configureTarget(app, "ann", config);
     await syncTarget(app, "ann", t.id);
-    const links = all<{ item_id: string }>(app.db, "select item_id from external_item_links");
+    const links = await all<{ item_id: string }>(app.db, "select item_id from external_item_links");
     expect(links).toHaveLength(1);
-    expect(providerState(app, "ann", links[0].item_id)?.external.key).toBe("acme/docs#1");
+    expect((await providerState(app, "ann", links[0].item_id))?.external.key).toBe("acme/docs#1");
     await syncTarget(app, "ann", t.id);
     expect(since).toEqual([null, null, expect.any(String), expect.any(String)]);
-    expect(() => configureTarget(app, "ann", { ...config, mode: "direct" })).toThrow("只支持导入");
-    storeConnection(app, { userId: "ann", provider: "connect-github", accountId: "b", accountName: "乙", scopes: [], accessToken: "other", expiresIn: 3600 });
+    await expect(() => configureTarget(app, "ann", { ...config, mode: "direct" })).rejects.toThrow("只支持导入");
+    await storeConnection(app, { userId: "ann", provider: "connect-github", accountId: "b", accountName: "乙", scopes: [], accessToken: "other", expiresIn: 3600 });
     await expect(syncTarget(app, "ann", t.id)).rejects.toThrow("连接账号已变化");
     expect(since).toHaveLength(4);
   });
 
   it("keeps a watched GitHub repository in sync from where it stopped", async () => {
-    connect("connect-github");
+    await connect("connect-github");
     // Inside the first sync's window (the last 30 days) whatever day the test runs.
     const updated = new Date(Date.now() - 86400_000).toISOString();
     routes = [
@@ -129,10 +129,10 @@ describe("platform packs", async () => {
     expect(await tool("connect_watch", { provider: "github", kind: "repo", target: "acme/app", title: "主仓库" })).toMatch(/已盯着/);
     await syncWatches(app, { force: true });
     const src = () => one<{ text: string }>(app.db, "select text from sources where uri = ?", "github:issue/acme/app#7");
-    expect(src()?.text).toContain("## 讨论\n\n### wang");
-    const w = listWatches(app, "ann")[0];
+    expect((await src())?.text).toContain("## 讨论\n\n### wang");
+    const w = (await listWatches(app, "ann"))[0];
     expect(w.lastError).toBeNull();
-    expect(one<{ cursor: string }>(app.db, "select cursor from platform_watches where id = ?", w.id)?.cursor).toBe(updated);
+    expect((await one<{ cursor: string }>(app.db, "select cursor from platform_watches where id = ?", w.id))?.cursor).toBe(updated);
     // Nothing new: the issue is not read again.
     const reads = calls.filter((c) => /issues\/7$/.test(c.url)).length;
     await syncWatches(app, { force: true });
@@ -142,7 +142,7 @@ describe("platform packs", async () => {
 
   it("refuses to watch into a space the person cannot write", async () => {
     await expect(tool("connect_watch", { provider: "github", kind: "repo", target: "acme/app", space: "personal" })).rejects.toThrow(/无权|不能/);
-    expect(all(app.db, "select * from platform_watches where space_id = 'personal'")).toHaveLength(0);
+    expect(await all(app.db, "select * from platform_watches where space_id = 'personal'")).toHaveLength(0);
   });
 
   it("turns mail bodies and HTML into Markdown", () => {
