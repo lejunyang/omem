@@ -15,7 +15,7 @@ onMounted(load);
 
 <template>
   <div id="set-capture-rules">
-    <RuleList v-if="info" everyone :readonly="readonly">按名字、类型、谁说的这些条件，给所有人定怎么处理，先于上面按类型的默认，从上往下取第一条对得上的。每个人单独设的、自己写的规则、自己给类型选过的，都先于它；成员在自己的“采集设置”里看得到这些规则。</RuleList>
+    <RuleList v-if="info" everyone :readonly="readonly">按条件给所有人定怎么处理，先于上面按类型的默认；每个人自己设过的先于它。从上往下取第一条对得上的。“自己设过的”是单独设的会话和文档、自己写的规则、自己给类型选过的处理方式。成员在自己的“采集设置”里看得到这些规则，改不了。</RuleList>
     <section v-else class="card set-card">
       <header class="set-card-head"><div class="set-card-title"><h3 class="set-title">全局规则</h3></div></header>
       <div v-if="failed" class="set-pad row wrap small"><span class="warn-text">没读到：{{ failed }}</span><button type="button" class="btn sm" @click="load">再试一次</button></div>
