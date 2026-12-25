@@ -12,7 +12,7 @@ export type MetricChange = { value: number; base: number | null; rel: number | n
 export type MetricStatus = "active" | "paused" | "proposed" | "dropped";
 export type Metric = {
   id: string; name: string; unit: string; source: string; query: string; schedule: string; description: string; why: string; direction?: string; status: MetricStatus;
-  baseline?: number; threshold?: number; lastAt: string | null; nextAt: string | null; change: MetricChange | null; spark: number[]; figure: string | null; groups: number;
+  baseline?: number; threshold?: number; changedBasis?: { day: string; note: string }[]; lastAt: string | null; nextAt: string | null; change: MetricChange | null; spark: number[]; figure: string | null; groups: number;
   latest: { label: string; values: { name: string; value: number }[] } | null; points: number; view: MetricView | null;
   planRef: string | null; plan: { id: string; title: string } | null; definedBy: "owner" | "agent" | "omem"; definedRun: string | null; confirmedAt: string | null; createdAt: string;
   itemId: string | null; itemTitle: string | null; lineId: string | null; lineTitle: string | null; spaceId: string;
@@ -51,7 +51,9 @@ export function scriptOf(m: Metric, f: TakeForm): Metric["script"] | null | unde
   return { name: f.name, ...(args && Object.keys(args).length ? { args } : {}), ...(f.after.trim() ? { after: f.after.trim() } : {}), ...(f.onChange === "tell" ? { on_change: "tell" as const } : {}) };
 }
 export const HOST_DROPPED = "助手自己收掉的：";
-export type MetricTable = { labels: string[]; series: { name: string; values: (number | null)[] }[] };
+export type MetricTable = { labels: string[]; series: { name: string; values: (number | null)[] }[]; marks?: { label: string; text: string }[] };
+/** When another threshold or baseline would have told, and the present ones, over the days with figures (src/context/metrics/trial.ts). */
+export type ThresholdTrial = { now: string[]; next: string[]; days: number };
 export type MetricDetail = { kind: ViewKind; charts: import("@omem-ai/plugin-sdk/charts").ChartSpec[]; table: MetricTable; points: { at: string; value: number; dims: Record<string, string> }[] };
 /** `definition`: a data definition (数据/口径/<系统>/<对象>.md) with its system, last confirmed day and how often it was cited. */
 export type DataFile = { id: string; title: string; path: string; kind: "catalog" | "plan" | "note" | "report" | "definition"; itemId: string | null; spaceId: string; updatedAt: string; process?: boolean; system?: string; lastConfirmed?: string | null; uses?: number };
