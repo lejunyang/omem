@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
 import { git, gitAsync } from "../../../core/git.ts";
+import { backgroundRows } from "../../../context/search/read-process.ts";
 import { findSpace, getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
 import { cancelHostAsks, ROUND_ASKS } from "../../../kernel/asks/asks.ts";
@@ -506,9 +507,9 @@ const SETTLE_ASKS = [...ROUND_ASKS, "work-deliver", "code-task", "code-sync"];
 export async function settleCodeWorks(app: App) {
   if (!moduleEnabled("coding")) return { pushed: [], superseded: [] };
   const since = new Date(Date.now() - 60 * 86400_000).toISOString();
-  const roots = all<{ id: string; created_at: string; open: number }>(app.db, `select id, created_at,
+  const roots = await backgroundRows<{ id: string; created_at: string; open: number }>(app, "code-settle", `select id, created_at,
       (json_extract(output, '$.appliedAt') is null and json_extract(output, '$.discardedAt') is null and json_extract(output, '$.supersededBy') is null) open
-    from runs where kind = 'code' and json_extract(input, '$.continueFrom') is null and json_extract(input, '$.branches') is null and created_at > ? order by created_at`, since);
+    from runs where kind = 'code' and json_extract(input, '$.continueFrom') is null and json_extract(input, '$.branches') is null and created_at > ? order by created_at`, [since]);
   const branchesOf = (id: string) => ((getRun(app, id).output.worktrees ?? []) as WorktreeRef[]).map((w) => `${w.space}\0${w.targetBranch ?? w.branch}`);
   const out = { pushed: [] as string[], superseded: [] as string[] };
   for (const r of roots.filter((x) => x.open)) {

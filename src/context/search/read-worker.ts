@@ -1,4 +1,4 @@
-import { openSqliteFile, sqliteExec, all } from "../../core/db.ts";
+import { openSqliteFile, sqliteExec, all, exec, iterate, tx } from "../../core/db.ts";
 import { openPostgres, readWrite } from "../../kernel/db/sql-driver/open.ts";
 import type { DatabaseTarget } from "../../kernel/db/database.ts";
 import { dirname, join } from "node:path";
@@ -60,6 +60,16 @@ async function graphOptions(): Promise<import("./vectors/vectors.ts").GraphOptio
     }),
   };
 }
+/**
+ * A query typed on another device (kernel/peers/peer-exec.ts `sql`): its first rows. The SQLite file is open
+ * read-only. PostgreSQL: a read-only transaction besides the session's default, which such a query could change.
+ */
+function peerRows(sql: string, limit: number) {
+  if (pg) return tx(db, () => { exec(db, "set transaction read only"); return all(db, sql).slice(0, limit); }, { mode: "deferred" });
+  const rows: unknown[] = [];
+  for (const row of iterate(db, sql)) if (rows.push(row) >= limit) break;
+  return rows;
+}
 // The vector lane holds the loaded matrices: it waits longer before giving their memory back.
 const idleMs = Number(process.argv[3]) || 300_000;
 process.removeAllListeners("warning");
@@ -101,6 +111,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       bound(message.deadline);
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => all(db, job.sql, ...job.params));
+      else if (job.op === "peer-sql") result = peerRows(job.sql, job.limit);
       else if (job.op === "tool-latency") {
         const { toolLatency } = await import("../../kernel/peers/tool-latency.ts");
         result = toolLatency({ db });
@@ -176,7 +187,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
     } catch (e) {
       // statement_timeout: the job ran out of its budget (the service may not have noticed yet).
       const timeout = (e as { sqlState?: string }).sqlState === "57014";
-      process.send?.({ id: message.id, error: `检索查询失败：${(e as Error).message.slice(0, 300)}`, timeout });
+      process.send?.({ id: message.id, error: `${message.job.op === "peer-sql" ? "查询失败" : "检索查询失败"}：${(e as Error).message.slice(0, 300)}`, timeout });
     }
     finally { running--; armIdle(); }
   });

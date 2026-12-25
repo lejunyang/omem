@@ -6077,6 +6077,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-21 | 常驻服务上改一篇知识库文档的标题、新收一篇、删一篇；只有空间 A 收了某知识库的文档时爬取这个知识库；在目录上设关注程度 | `/api/diag` 的 catalog 里 builds 不增加、patched 增加，dropped 里没有“知识库文档”；空间 B 的树保持缓存，不出现它的“定时：目录关注程度”整空间重算；设关注程度后 3 秒内没有“目录树：整棵重建”；删掉 /wiki/ 副本、同节点的 /docx/ 副本成为节点后它的目录关注程度按新位置更新 | `test/context/sources/catalog-incremental.test.ts`、`test/context/sources/node-levels-pass.test.ts` |
 | hl-22 | 给普通空间和含知识库页面的空间分别重建目录，子节点先于父节点入库 | 普通空间不读知识库。其余空间共用父子索引，同名节点保留插入顺序，反向链仍只补 64 轮 | `test/context/sources/catalog-incremental.test.ts` |
 | hl-23 | 用不同域名、带查询参数和片段的链接找已有文档，另放一份更新的归档副本 | 独立进程按空间查文档索引，支持链接、节点标识和文档标识。只在追踪归档时比较迁出的副本，排除已删和无关材料。超时要报错 | `test/adapters/channels/lark/docs/doc-lookup.test.ts`、`test/sql-plans/reads.plan.ts` |
+| hl-24 | 在大库上用 `omem peer call <设备> sql` 跑一条整表统计，同时在网页上翻页；再跑一条一分钟以上的 | 网页照常回应，前一条正常返回（最多 500 行）；后一条到 60 秒停掉，回 504 并提示先看查询计划。写语句一律拒绝 | `test/context/search/off-main.test.ts`；大库部分手动 |
+| hl-25 | 每晚整理工作近况、打开数据页的“知识用上了没有”、起一个会带经验的任务，看服务日志里的“事件循环卡了” | 不再出现闲置记忆、按人统计来往、交办收尾和挑群同步这几条 SQL。后台进程没答上来时任务照常开始，数据页那一块写明没数出来 | `test/context/search/off-main.test.ts`；日志部分手动 |
 
 ## 整段会话评测、命令录像补全、查法提名、复盘对话（2026-12-04）
 

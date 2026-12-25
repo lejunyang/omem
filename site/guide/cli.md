@@ -193,7 +193,7 @@ omem peer url <设备> <新地址>                             # 对方换了地
 omem peer commands [<设备>]                              # 那台能执行哪些远程命令
 omem peer open <设备>                                    # 在本机浏览器免令牌打开对方网页（并按原端口号转发交办预览）
 omem link                                               # 打印带令牌的局域网访问链接
-omem peer call <设备> <命令> ['{"参数":…}']               # 在配对设备上执行白名单远程命令（如 update、logs、sql 等）
+omem peer call <设备> <命令> ['{"参数":…}']               # 在配对设备上执行白名单远程命令（如 update、logs、sql 等；sql 只读，最多 500 行、60 秒）
 omem tool --peer <设备> <工具名> [参数…]                  # 用本机的 Agent 模型读写和整理配对设备上的知识库（mcp 同样支持 --peer）
 
 # 跨服务空间共享与单向数据拉取

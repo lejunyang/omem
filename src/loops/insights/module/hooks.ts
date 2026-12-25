@@ -7,7 +7,11 @@ export const hooks: Partial<ModuleManifest> = {
     insights: {
       description: "数据页的统计：用了多少、用在哪、质量、交付、知识和时间（只读；不含消息正文）",
       schema: insightFilters.strict(),
-      run: async (app, args) => (await import("../insights.ts")).insights(app, "owner", args),
+      run: async (app, args) => {
+        const { insights, readAhead } = await import("../insights.ts");
+        await readAhead(app, "owner", args);
+        return insights(app, "owner", args);
+      },
     },
   } }] },
 };

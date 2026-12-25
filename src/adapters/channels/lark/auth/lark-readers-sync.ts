@@ -6,7 +6,7 @@ import { all, one, run, tx } from "../../../../core/db.ts";
 import { activeUser, findUser, OWNER } from "../../../../core/users.ts";
 import { forgetReaders, openIdsOf, readerChats } from "../../../../kernel/identity/chat-readers.ts";
 import { docObjType } from "../../../../kernel/identity/visibility.ts";
-import { readProcess } from "../../../../context/search/read-process.ts";
+import { backgroundRows, readProcess } from "../../../../context/search/read-process.ts";
 
 /**
  * Keeps up who can see what in Feishu, for reading captured chats and documents beyond the space they
@@ -102,7 +102,7 @@ async function historyStart(app: App, userId: string, chatId: string): Promise<n
 function dueChats(app: App, limit: number) {
   const memberIds = memberOpenIds(app);
   // Each part is one indexed pass: asking per chat whether a member spoke there took seconds on a large library.
-  return all<{ chat_id: string }>(app.db,
+  return backgroundRows<{ chat_id: string }>(app, "lark-member-chats",
     `with chats as (select distinct substr(origin_key, 11) chat_id from sources where origin_key >= 'lark:chat:' and origin_key < 'lark:chat;' and deleted_at is null),
      spoke as (select distinct chat_id from lark_messages where sender_id in (select value from json_each(?))),
      p2p as (select chat_id from lark_cursors where chat_mode = 'p2p'
@@ -113,12 +113,12 @@ function dueChats(app: App, limit: number) {
        and (y.checked_at is null or y.checked_at < case when coalesce(k.last_time, 0) > ? then ? else ? end)
      order by y.checked_at is not null, spoke.chat_id is null, coalesce(k.last_time, 0) desc, y.checked_at
      limit ?`,
-    JSON.stringify(memberIds), Date.now() - 30 * DAY_MS, ago(DAY_MS), ago(7 * DAY_MS), limit);
+    [JSON.stringify(memberIds), Date.now() - 30 * DAY_MS, ago(DAY_MS), ago(7 * DAY_MS), limit]);
 }
 
 export async function syncChatMembers(app: App, limit = BUDGET.chats) {
   let changed = 0;
-  for (const { chat_id } of dueChats(app, limit)) if (await syncOneChat(app, chat_id)) changed++;
+  for (const { chat_id } of await dueChats(app, limit)) if (await syncOneChat(app, chat_id)) changed++;
   if (changed) forgetReaders(app);
   return changed;
 }

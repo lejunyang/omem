@@ -42,6 +42,7 @@
 - 改了大表查询或索引时，按需运行 `pnpm run check:sql-plans`。专项用例放在 `test/sql-plans/*.plan.ts`，由 `vitest.sql-plans.config.ts` 单独收集。`pnpm test`、`pnpm run check` 和日常 CI 都跳过这些用例。
   - 只查静态 SQL 用 `node scripts/sql-plan-guard.ts`。脚本在 SQLite 内存库里运行 `EXPLAIN QUERY PLAN`。新增全表或整索引扫描、附件只按来源查、生成计划失败时会报出位置和 SQL。
   - 先看索引实际用了哪几列。例如，按材料取附件要用到 `target`，只用 `origin` 也会显示 `SEARCH`。确实要遍历全库时，说明为什么、怎样避免阻塞主线程，再用 `node scripts/sql-plan-guard.ts --update-baseline` 更新基线，逐条检查差异并在提交里写明原因。
+  - 主线程上的 SQL 是同步的，跑多久服务就停多久，PostgreSQL 也一样（同步门面在等）。没人当场等的整表查询用 `backgroundRows`（`src/context/search/read-process.ts`）放到读进程，写明等不到时怎么办；它只看得到已提交的数据，不要在事务里用。必须当场返回的，从行数少的那张表查起，或补能覆盖查询的索引。`sources` 的正文排在 `visibility`、`deleted_at` 前面，不走覆盖索引时，每读一行这两列都要先读过正文。
   - 动态拼出的 SQL 用虚构数据录制。在改动前后各用一个新文件跑 `OMEM_SQL_RECORD=<临时文件> pnpm exec vitest run <测试路径>`，再跑 `node scripts/sql-plan-guard.ts --record <改后文件> --before <改前文件>`。两份记录都用当前结构生成计划。省略 `--before` 可查看这一轮的全部风险。录制文件留在仓库外。
   - 对频繁执行的查询，在专项用例里用 `sqlitePlan` 和 `postgresPlan` 核对过滤列，增加行数后检查 SQL 调用次数。规模压测另行运行，例如 `node scripts/bench-scale.ts --sandbox-data`。分别增加无关数据和可见数据，对比首轮、热态 p95 和主线程定时器最大间隔。
 - SQLite 的核心迁移从第 296 版[基线](kernel/db/external-services.md#sqlite-基线与升级)接着编号。每版新建一个文件，如 `src/kernel/db/migrations/0297.ts`；一个目录最多 25 个文件，第 322 版起放 `migrations/0322-0346/`，满了再开下一个。只在 `src/core/db.ts` 的 `migrations` 末尾追加。当前结构版本 `SCHEMA_VERSION` 等于 `BASELINE_VERSION + migrations.length`。
