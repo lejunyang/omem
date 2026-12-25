@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 321,
+  "sqliteVersion": 322,
   "objects": [
     {
       "name": "chunks_fts",
@@ -2160,6 +2160,11 @@
     {
       "table": "schedules",
       "column": "rowid",
+      "references": []
+    },
+    {
+      "table": "script_checks",
+      "column": "id",
       "references": []
     },
     {

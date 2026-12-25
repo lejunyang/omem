@@ -207,6 +207,7 @@
     "runs",
     "sandbox_grants",
     "schedules",
+    "script_checks",
     "search_log",
     "search_seen",
     "session_cleanup",

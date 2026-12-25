@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { get } from "../../../api";
 import { fmtTime, relTime } from "../../../store";
 import Icon from "../../../ui/Icon.vue";
@@ -14,10 +14,22 @@ function toggleFiring(id: number) {
   if (!openFirings.value.delete(id)) openFirings.value.add(id);
 }
 const HOW = { timed: "到时间", event: "等到符合条件的消息", script: "脚本的输出满足条件" };
-const checkOf = (c: { ok: boolean; met?: boolean; thin?: boolean }) => !c.ok ? "没查成" : c.thin ? "量不够" : c.met ? "满足" : "没满足";
+type Check = NonNullable<Wake["script"]>["recent"][number];
+const OLD = { repeat: "重复", late: "迟到" };
+const checkOf = (c: Check) => !c.ok ? "没查成" : c.old ? OLD[c.old] : c.thin ? "量不够" : c.met ? "满足" : "没满足";
+/** The checks that did not count, and the breaks, each only when there was one. */
+const aside = computed(() => {
+  const s = props.selectedWake.script;
+  if (!s) return "";
+  const not = [s.thin ? `${s.thin} 次量不够` : "", s.repeats ? `${s.repeats} 次重复（数据没更新）` : "", s.lates ? `${s.lates} 次迟到（比见过的数据还早）` : ""].filter(Boolean);
+  return [not.length ? `${not.join("、")}，都没算` : "", s.gaps ? `中间断过 ${s.gaps} 次，连续几次从头数` : ""].filter(Boolean).join("；");
+});
+const FEW = 12, allChecks = ref(false);
+const checks = computed(() => props.selectedWake.script?.recent.slice(0, allChecks.value ? undefined : FEW) ?? []);
 // The temporary rule's history is available only to global rule editors.
 type History = { canEdit?: boolean; conditionText?: string; firings?: Firing[] };
 const wakeRule = ref<History>();
+watch(() => props.selectedWake.id, () => { allChecks.value = false; });
 watch(() => props.selectedWake, async (w, _, cleanup) => {
   wakeRule.value = undefined;
   if (!ruleAccess().globalEdit || w.kind !== "event") return;
@@ -44,7 +56,7 @@ watch(() => props.selectedWake, async (w, _, cleanup) => {
       <div class="block-head"><h3>什么时候</h3></div>
       <div v-if="selectedWake.kind === 'timed'" class="small">{{ fmtTime(selectedWake.at!) }}（{{ relTime(selectedWake.at!) }}）</div>
       <template v-else-if="selectedWake.script">
-        <div class="small">脚本「{{ selectedWake.script.name }}」{{ selectedWake.script.every }}查一次，等到 {{ selectedWake.script.condition }}，就唤醒<template v-if="selectedWake.script.enough">；{{ selectedWake.script.enough }}</template></div>
+        <div class="small">脚本「{{ selectedWake.script.name }}」{{ selectedWake.script.every }}查一次，等到 {{ selectedWake.script.condition }}，就唤醒<template v-if="selectedWake.script.enough">；{{ selectedWake.script.enough }}</template><template v-if="selectedWake.script.dataAt">；按输出里的 {{ selectedWake.script.dataAt }} 认数据是几点的，同一份不算两次</template></div>
         <div v-if="Object.keys(selectedWake.script.args).length" class="small args">参数：<span v-for="(v, k) in selectedWake.script.args" :key="k"><code>{{ k }}</code> {{ v }}</span></div>
         <template v-if="selectedWake.script.keep">
           <div class="small">唤醒以后接着盯：{{ selectedWake.script.keep }}</div>
@@ -60,11 +72,13 @@ watch(() => props.selectedWake, async (w, _, cleanup) => {
     </section>
     <section v-if="selectedWake.script" class="block">
       <div class="block-head"><h3>最近几次检查</h3><span class="muted small">{{ selectedWake.script.waiting ? "等你在卡片上保存脚本，保存后开始查" : `共 ${selectedWake.script.checks} 次${selectedWake.at ? `，下次 ${fmtTime(selectedWake.at)}` : ""}` }}</span></div>
-      <div v-for="c in selectedWake.script.recent" :key="c.at" class="check small">
+      <p v-if="aside" class="muted small aside">{{ aside }}。</p>
+      <div v-for="c in checks" :key="c.at" class="check small">
         <span class="muted">{{ fmtTime(c.at) }}</span>
         <span class="badge" :class="{ warn: !c.ok, accent: c.met }">{{ checkOf(c) }}</span>
         <code class="out">{{ c.text }}</code>
       </div>
+      <button v-if="selectedWake.script.recent.length > FEW" type="button" class="lnk small" :aria-expanded="allChecks" @click="allChecks = !allChecks">{{ allChecks ? "收起" : `看最近 ${selectedWake.script.recent.length} 次` }}</button>
     </section>
     <section class="block">
       <div class="block-head"><h3>谁设的、唤醒谁</h3></div>
@@ -88,6 +102,7 @@ watch(() => props.selectedWake, async (w, _, cleanup) => {
 
 <style scoped src="../styles/rules.css"></style>
 <style scoped>
+.aside { margin: 0 0 4px; }
 .args { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
 .check { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); }
 .check .badge { justify-self: start; }
