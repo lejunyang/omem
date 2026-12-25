@@ -222,6 +222,14 @@ export async function timed<T>(m: CredentialMethod, ms: number, work: (signal: A
 }
 /** Whether omem can start this person's login (a member's in their account sandbox, the owner's through the plugin's ownerLogin). */
 export const canStartLogin = (app: App, id: string, m: CredentialMethod) => id === OWNER ? !!m.ownerLogin : member(app, id) && sandboxSupport().ok;
+export const sharesWith = (hold: Hold, requester: string) =>
+  hold.sharing.scope === "all" || hold.sharing.scope === "members" && hold.sharing.members.includes(requester);
+/** The owner's login works and is lent to this member as it is, nobody asked. */
+export function ownerLends(app: App, id: string, kind: string) {
+  const hold = credentialHold(app, OWNER, kind);
+  return id !== OWNER && app.config.credentials.lending === "auto" && sharesWith(hold, id) && availableLogin(app, OWNER, kind, hold) &&
+    app.config.agents.accountIsolation !== "require" && app.config.security.egress.mode !== "all-sandboxed";
+}
 /** The account page, starting this credential's login as it opens. */
 export const loginLink = (kind: string) => `#/account?login=${encodeURIComponent(kind)}`;
 function reminder(app: App, id: string, m: CredentialMethod, state: "expired" | "expiring" | "failed") {
@@ -275,26 +283,22 @@ export function expireCommandCredential(app: App, id: string, m: CredentialMetho
   });
 }
 /**
- * A member's own login gave nothing for a read-only command (credential-execution.ts, owner fallback):
- * ask them once a day to authorize — omem starts the login and sends them its link — or, when the
- * service said no permission, send the application link. Never waits for them. When the owner's login
- * answered (`covered`), a card once a week whose button gets the link.
+ * A member's own login gave nothing and the owner's did not answer for it (credential-execution.ts): ask them
+ * once a day to authorize — omem starts the login and sends them its link — or, when the service said no
+ * permission, send the application link. Never waits for them. `borrowedAi`: their turn ran on the owner's AI
+ * login (accounts/member.ts); a card once a week whose button gets the link.
  */
 export function inviteCredential(app: App, id: string, m: CredentialMethod, reason: "none" | "unauthenticated" | "expired" | "denied",
-  detail: { command: string; applyUrl: string | null; covered: boolean; ownerDenied?: boolean; loggedIn?: boolean; result?: string }) {
+  detail: { command: string; applyUrl: string | null; ownerDenied?: boolean; loggedIn?: boolean; borrowedAi?: boolean }) {
   if (m.signal.aborted || (id === OWNER ? reason === "denied" || !canStartLogin(app, id, m) : !member(app, id)) ||
       (reason === "denied" && !detail.applyUrl)) return;
   const hold = credentialHold(app, id, m.kind), today = day(app);
   // A stale "no login", or a command that did not start, asks for no login once he has a valid one or omem is renewing it.
   if (reason !== "denied" && (usableCredential(app, id, m.kind, hold) || credentialRefreshPending(id, m, hold))) return;
-  // The owner's login already answered this call: one reminder a day for the credential, not one per resource.
-  // A missing login that held nothing up is mentioned once a week.
-  const spared = reason !== "denied" && detail.covered;
-  const key = spared ? "covered" : reason !== "denied" ? "invite" : detail.covered ? "denied:covered" : `denied:${detail.applyUrl!.slice(0, 300)}`;
-  if (hold.notified[key] === today || spared && (hold.notified.invite === today || Date.parse(today) - Date.parse(hold.notified.covered ?? "") < WEEK)) return;
+  const { borrowedAi } = detail, key = borrowedAi ? "covered" : reason !== "denied" ? "invite" : `denied:${detail.applyUrl!.slice(0, 300)}`;
+  if (hold.notified[key] === today || borrowedAi && (hold.notified.invite === today || Date.parse(today) - Date.parse(hold.notified.covered ?? "") < WEEK)) return;
   const kept = Object.entries(hold.notified).filter(([k, v]) => !(k === "invite" || k.startsWith("denied:")) || v === today);
   save(app, id, m.kind, { ...hold, notified: { ...Object.fromEntries(kept), [key]: today } });
-  const covered = detail.covered ? `这次先用${nameForOthers(app, OWNER)}的登录查了；${detail.result ? `结果：${detail.result}；` : ""}` : "";
   if (reason === "denied" && detail.ownerDenied) {
     notify(app, { userId: id, title: `${m.name}：这个资源要申请权限`,
       body: `运行 ${detail.command} 时，用${nameForOthers(app, OWNER)}的账号也没有这个资源的权限。可前往 ${detail.applyUrl} 用你自己的账号申请` +
@@ -303,15 +307,13 @@ export function inviteCredential(app: App, id: string, m: CredentialMethod, reas
   }
   if (reason === "denied") {
     notify(app, { userId: id, title: `${m.name}：你没有这个资源的权限`,
-      body: `运行 ${detail.command} 时资源服务说你没有权限。${covered}` + (detail.covered
-        ? `不影响这次的结果，今天别的资源再遇到也一样先用${nameForOthers(app, OWNER)}的登录查，不再逐条提醒。想以后用自己的账号查，可前往 ${detail.applyUrl} 申请。`
-        : `需要以后用你自己的账号查，可前往 ${detail.applyUrl} 申请。`), link: "#/account" });
+      body: `运行 ${detail.command} 时资源服务说你没有权限。需要以后用你自己的账号查，可前往 ${detail.applyUrl} 申请。`, link: "#/account" });
     return;
   }
   const state = reason === "none" ? `你还没有在 omem 里授权${m.name}` : `你的${m.name}登录${reason === "expired" ? "过期了" : "失效了"}`;
-  const why = `运行 ${detail.command} 要用${m.name}，${state}。${covered}授权后 omem 就用你自己的账号查。`;
+  const why = `运行 ${detail.command} 要用${m.name}，${state}。${borrowedAi ? `这次先借用了${nameForOthers(app, OWNER)}的登录；授权后就用你自己的账号和额度。` : "授权后 omem 就用你自己的账号查。"}`;
   // Nothing waits for it, and an official link only lives for minutes: the link is made when they press the button.
-  if (spared && canStartLogin(app, id, m)) {
+  if (borrowedAi && canStartLogin(app, id, m)) {
     notify(app, { userId: id, title: `${m.name} 可以换成你自己的登录`, body: `${why}不影响这次的结果，方便时再点按钮获取登录链接。`,
       link: loginLink(m.kind), loginKind: m.kind });
     return;
@@ -325,13 +327,14 @@ export function inviteCredential(app: App, id: string, m: CredentialMethod, reas
 /**
  * Reminders from the daily check, a refresh or a finished login (not from a command that needs the login now):
  * a member hears about a login only while it is in use (used by a command, or logged in, within two weeks). One idle longer stays quiet; when a run needs it
- * again, that run starts the login (inviteCredential, expireCommandCredential).
+ * again, that run starts the login (inviteCredential, expireCommandCredential). Nor is he told while the
+ * owner's login answers his reads (本人的登录兜底); a write that needs his own starts its login.
  */
-const idleHold = (id: string, s: Hold) => id !== OWNER &&
-  ![s.lastUsedAt, s.notified.login].some(at => at && Date.now() - Date.parse(at) < IDLE_REMINDERS);
+const quietHold = (app: App, id: string, m: CredentialMethod, s: Hold) => id !== OWNER && (app.config.credentials.ownerFallback && ownerLends(app, id, m.kind) ||
+  ![s.lastUsedAt, s.notified.login].some(at => at && Date.now() - Date.parse(at) < IDLE_REMINDERS));
 function remindHold(app: App, id: string, m: CredentialMethod) {
   const s = credentialHold(app, id, m.kind);
-  if (renewableLogin(id, m, s) || idleHold(id, s)) return;
+  if (renewableLogin(id, m, s) || quietHold(app, id, m, s)) return;
   if (s.state === "expired" || s.expiresAt !== undefined && s.expiresAt <= Date.now()) reminder(app, id, m, "expired");
   else if (s.state === "logged-in" && s.expiresAt !== undefined && s.expiresAt - Date.now() <= THREE_DAYS) reminder(app, id, m, "expiring");
 }
@@ -586,7 +589,7 @@ export function checkCredential(app: App, id: string, kind: string,
       }
     } catch {
       save(app, id, kind, { ...credentialHold(app, id, kind), checkedAt: now(), checkedDay: day(app), error: s.error === REFRESH_REJECTED ? s.error : "检查失败，请稍后重试" });
-      if (opts.remind !== false && !renewableLogin(id, m, s) && s.error !== REFRESH_REJECTED && !idleHold(id, s)) reminder(app, id, m, "failed");
+      if (opts.remind !== false && !renewableLogin(id, m, s) && s.error !== REFRESH_REJECTED && !quietHold(app, id, m, s)) reminder(app, id, m, "failed");
     }
     if (opts.remind !== false) remindHold(app, id, m);
     return credentialHold(app, id, kind);
