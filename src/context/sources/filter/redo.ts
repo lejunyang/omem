@@ -214,8 +214,8 @@ function together(rows: Waiting[]): Waiting[][] {
 async function takeUp(app: App, rows: Waiting[]) {
   const [r] = rows, spaceId = r.checks.find((c) => c.space)?.space ?? (r.userId ? personalSpaceId(r.userId) : "");
   const channel = channelMaterialsOf(`${r.channel}:`);
-  const lost = (n: number, why: string) => { if (n) (r.userId ? notify : notifyHost)(app, { title: `「${r.name}」有 ${r.kind === "chat" || r.kind === HEARD ? `${n} 条消息` : "一份内容"}没有收下`, body: `${why}，恢复后去飞书重读，已经读不到了。`, urgency: "silent", userId: r.userId ?? hostAccount(app).userId }); };
-  if (byRule(r)) lost(await judgeWaiting(app, rows), `${LABEL}没有响应的时候先没收的`);
+  const lost = (n: number, why: string) => { if (n) (r.userId ? notify : notifyHost)(app, { title: `「${r.name}」有 ${r.kind === "chat" || r.kind === HEARD ? `${n} 条消息` : "一份内容"}没有采集`, body: `${why}，恢复后去飞书重读，已经读不到了。`, urgency: "silent", userId: r.userId ?? hostAccount(app).userId }); };
+  if (byRule(r)) lost(await judgeWaiting(app, rows), `${LABEL}没有响应的时候先没采集的`);
   if (byRule(r) && (r.result !== "later" || !r.checks.some((c) => !c.rule && c.result === "later"))) return;
   if (r.result === "held") {
     // What a poll reads is read again by the poll, whose cursor stayed; what someone brought in by hand was theirs to try again.
@@ -238,8 +238,8 @@ function tellHolds(app: App, at: number) {
     if (h.told || !h.waits || at - Date.parse(h.since) < TELL_AFTER_MS) continue;
     h.told = told = true;
     const since = new Date(h.since).toLocaleString("zh-CN", { timeZone: app.config.timezone, hour12: false });
-    const text = isJudge(key) ? { title: `${LABEL}没有响应，有内容停着没收`, body: `从 ${since} 起：${h.error}。\n要它判断的内容先不收，也不往前读。满一小时还没好，就当没有这条规则先收下，标上“还没判过”，不给团队看；恢复后补判，该不收的会删掉。`, urgency: "normal" as const }
-      : { title: `处理插件“${h.label}”没有响应，有内容停着没收`, body: `从 ${since} 起：${h.error}。\n要经它处理的内容先不收，也不往前读，它恢复后自动补上。`, urgency: "normal" as const };
+    const text = isJudge(key) ? { title: `${LABEL}没有响应，有内容停着没采集`, body: `从 ${since} 起：${h.error}。\n要它判断的内容先不采集，也不往前读。满一小时还没好，就当没有这条规则先保存，标上“还没判过”，不给团队看；恢复后补判，按规则不该采集的会删掉。`, urgency: "normal" as const }
+      : { title: `处理插件“${h.label}”没有响应，有内容停着没采集`, body: `从 ${since} 起：${h.error}。\n要经它处理的内容先不采集，也不往前读，它恢复后自动补上。`, urgency: "normal" as const };
     const host = hostAccount(app).userId;
     notifyHost(app, { ...text, link: isJudge(key) ? "#/account?section=mine" : "#/settings?tab=plugins" });
     for (const userId of h.users) if (userId !== host) notify(app, { ...text, link: "#/account?section=mine", userId });

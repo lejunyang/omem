@@ -193,7 +193,7 @@ export function describeCondition(c: CaptureCondition, named = (id: string) => i
   if ("all" in c) return c.all.map(inside).join("，并且");
   if ("any" in c) return c.any.map(inside).join("，或者");
   if ("not" in c) return `不是（${describeCondition(c.not, named)}）`;
-  if (c.field === "about") return `模型看内容判断“${c.value}”${c.unsure === "hold" ? "（判断不了就先不收）" : ""}`;
+  if (c.field === "about") return `模型看内容判断“${c.value}”${c.unsure === "hold" ? "（判断不了就先不采集）" : ""}`;
   const label: string = CAPTURE_FIELDS[c.field as CaptureField];
   if (c.op === "is") return c.value ? label : `不是${label}`;
   const values = [c.value].flat().map(String);
@@ -201,5 +201,5 @@ export function describeCondition(c: CaptureCondition, named = (id: string) => i
 }
 export const because = (o: Origin) => (o.by === "setting" ? "单独设的" : o.by === "rule" ? `规则“${o.name}”` : "默认");
 export const describeKnobs = (r: { collect: CapturePolicy | null; scope: CaptureScope | null }) =>
-  [r.collect && `收集：${COLLECT_LABELS[r.collect]}`, r.scope && `范围：${SCOPE_LABELS[r.scope]}`].filter(Boolean).join("，") || "没有单独设";
+  [r.collect && `怎么处理：${COLLECT_LABELS[r.collect]}`, r.scope && `谁能看到：${SCOPE_LABELS[r.scope]}`].filter(Boolean).join("，") || "没有单独设";
 export const describeSetting = (s: CaptureSetting) => `${s.name || s.url || s.target}（${s.target}）：${describeKnobs(s)}`;

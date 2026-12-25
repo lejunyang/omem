@@ -66,7 +66,7 @@ export const captureSentenceProposalKind: ProposalKind = {
     if (action !== "adopt" && action !== "undo") return;
     const { rule: id, before, after } = p.change as Change, undo = action === "undo", [from, to] = undo ? [after, before] : [before, after];
     const now = captureRules(app, caller.userId).find((r) => r.id === id);
-    if (!now || !sameJson(now.conditions, from)) throw new HttpError(409, "这条规则后来又改过，到“我的资料 → 收什么”里直接改");
+    if (!now || !sameJson(now.conditions, from)) throw new HttpError(409, "这条规则后来又改过，到“采集设置 → 采集哪些内容”里直接改");
     saveCaptureRule(app, caller.userId, { conditions: to }, id);
     return { resultRefs: [id], undoUntil: undo ? null : new Date(Date.now() + UNDO_MS).toISOString() };
   },

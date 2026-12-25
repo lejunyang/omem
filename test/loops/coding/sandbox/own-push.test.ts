@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
@@ -9,10 +9,10 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { all, run as sql } from "../../../../src/core/db.ts";
 import { git } from "../../../../src/core/git.ts";
 import { createSpace, getSpace } from "../../../../src/core/spaces.ts";
-import { addMember, createApiToken, createUser, OWNER } from "../../../../src/core/users.ts";
+import { addMember, createApiToken, createUser, nameForOthers, OWNER } from "../../../../src/core/users.ts";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import * as executor from "../../../../src/kernel/agent/commands/command-executor.ts";
-import { credentialHold, registerCredential } from "../../../../src/kernel/agent/credentials/credentials.ts";
+import { credentialHold, registerCredential, setCredentialSharing } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { remoteAddress } from "../../../../src/kernel/agent/git/git-host.ts";
 import { memberGitMount } from "../../../../src/kernel/agent/git/member-git.ts";
 import { createRun, getRun, runEvents, setRunOutput, type Run } from "../../../../src/kernel/agent/run/runs.ts";
@@ -110,6 +110,8 @@ beforeEach(() => {
   vi.stubEnv("GIT_CONFIG_GLOBAL", join(base, "host.gitconfig"));
   gitconfig(["https://git.example.com/", "git@git.example.com:"], join(accountHome(app, "wang"), "remote"));
   check.mockReset().mockResolvedValue({ state: "ok" });
+  // What his own login does and what is missing without one; the owner's Git standing in has its own cases below.
+  app.config.credentials.ownerGit = false;
   setSandboxSupportForTests({ ok: true, bwrap: "fixture" });
   vi.spyOn(executor, "collectedExecution").mockImplementation(executed);
 }, 60_000);
@@ -314,7 +316,7 @@ describe("只凭空间角色交办的，用发起人自己的 Git", () => {
     for (const token of ["zhao", OWNER]) {
       const r = await as(token, "POST", `/api/runs/${d.id}/apply`, {});
       expect(r.statusCode, token).toBe(403);
-      expect(r.json().error).toBe("这次交办用小王自己的 Git 登录推送，只能由小王自己确认");
+      expect(r.json().error).toBe("这次交办以小王的名义推送，只能由小王自己确认");
     }
     const ask = askConfirm(app, getRun(app, d.id), null, "做完了", "一个提交");
     await expect(answerAsk(app, ask.id, { choice: 0, by: "lin" })).rejects.toThrow();
@@ -353,6 +355,69 @@ describe("只凭空间角色交办的，用发起人自己的 Git", () => {
     };
     expect(review("wang")).toBe(false);
     expect(review(OWNER)).toBe(true);
+  }, 120_000);
+});
+
+describe("没有自己的 Git 登录时用本人的（credentials.ownerGit）", () => {
+  const owner = () => nameForOthers(app, OWNER);
+  beforeEach(() => { app.config.credentials.ownerGit = true; plugin(); });
+
+  it("推送走这台机器的 Git，提交仍是他的名字，只有他自己能确认；写审计和运行事件", async () => {
+    const d = delegation();
+    expect(branchStatus(app, d.id)[0].login).toMatchObject({ state: "ready", by: "小王", lent: owner(), text: "" });
+    const ask = askConfirm(app, getRun(app, d.id), null, "做完了", "一个提交");
+    expect(ask.question).toContain(`确认后用${owner()}的 Git（提交署小王的名）推到 origin`);
+    expect(ask.question).not.toContain("要先登录 Git");
+    expect((await as("zhao", "POST", `/api/runs/${d.id}/apply`, {})).statusCode).toBe(403);
+    const res = await as("wang", "POST", `/api/runs/${d.id}/apply`, {});
+    expect(res.statusCode, res.body).toBe(200);
+    expect(tip(host, `refs/heads/${d.branch}`)).toBe(d.head);
+    expect(g(host, "log", "-1", "--format=%an <%ae> %cn <%ce>", d.branch)).toBe("小王 <wang@example.com> 小王 <wang@example.com>");
+    expect(calls).toEqual([]);
+    expect(tip(wang, `refs/heads/${d.branch}`)).toBe("");
+    expect(audits("code.push")).toMatchObject([{ actor: "wang", holder: OWNER, space: "shop", repository: REMOTE, branch: d.branch, commit: d.head, result: "ok" }]);
+    expect(audits("credentials.git").every(a => a.actor === "wang" && a.holder === OWNER)).toBe(true);
+    expect(runEvents(app, d.id).map(e => (e.data as { text?: string }).text)).toContain(`用${owner()}的 Git 推送 shop 的 ${d.branch}（${d.head.slice(0, 8)}），提交署小王的名`);
+  }, 120_000);
+
+  it("默认分支不直接推；仓库自带的钩子不在这台机器上跑", async () => {
+    const d = delegation(), hooks = join(base, "hooks"), ran = join(base, "hook-ran");
+    mkdirSync(hooks);
+    writeFileSync(join(hooks, "pre-push"), `#!/bin/sh\necho ran > '${slash(ran)}'\n`, { mode: 0o755 });
+    g(root, "config", "core.hooksPath", slash(hooks));
+    const remote = remoteOf(app, d.id), what = { space: "shop", commit: d.head, lease: [] };
+    expect(await remote.push(root, { ...what, branch: "main" })).toMatchObject({ ok: false, stderr: expect.stringContaining("不能直接推到默认分支 main") });
+    expect(tip(host, "refs/heads/main")).toBe(hostMain);
+    expect(await remote.push(root, { ...what, branch: "review/refund" })).toMatchObject({ ok: true });
+    expect(existsSync(ran)).toBe(false);
+  }, 120_000);
+
+  it("他登录了自己的 Git 就用他自己的", async () => {
+    logIn();
+    const d = delegation();
+    expect(branchStatus(app, d.id)[0].login?.lent).toBeUndefined();
+    expect((await as("wang", "POST", `/api/runs/${d.id}/apply`, {})).statusCode).toBe(200);
+    expect(tip(wang, `refs/heads/${d.branch}`)).toBe(d.head);
+    hostUntouched(d.branch);
+  }, 120_000);
+
+  it("开关关了、不直接借、没分享给他、账号要求隔离、所有沙箱都限出网：照旧要他自己登录", () => {
+    const d = delegation(), state = () => branchStatus(app, d.id)[0].login?.state, { credentials, agents, security } = app.config;
+    expect(state()).toBe("ready");
+    credentials.ownerGit = false;
+    expect(state()).toBe("missing");
+    credentials.ownerGit = true;
+    for (const lending of ["confirm", "off"] as const) { credentials.lending = lending; expect(state(), lending).toBe("missing"); }
+    credentials.lending = "auto";
+    setCredentialSharing(app, OWNER, "corp:git", { scope: "members", members: ["lin"] });
+    expect(state()).toBe("missing");
+    setCredentialSharing(app, OWNER, "corp:git", { scope: "members", members: ["lin", "wang"] });
+    expect(state()).toBe("ready");
+    agents.accountIsolation = "require";
+    expect(state()).toBe("missing");
+    agents.accountIsolation = "prefer";
+    security.egress.mode = "all-sandboxed";
+    expect(state()).toBe("missing");
   }, 120_000);
 });
 

@@ -20,7 +20,7 @@ export function registerFindToDeleteTool() {
     schema: z.object({ source: z.string().trim().min(1).max(200).optional(), person: z.string().trim().min(1).max(200).optional(), from: at, to: at }),
     handler: (ctx, a) => {
       const { app, userId } = ctx;
-      if (ctx.runId && !answersAlone(app, ctx.runId)) throw new HttpError(403, "删除只在他和你的私聊或网页里说，群里说的不听：请他私聊你，或者自己到账号页的“我的资料”里删");
+      if (ctx.runId && !answersAlone(app, ctx.runId)) throw new HttpError(403, "删除只在他和你的私聊或网页里说，群里说的不听：请他私聊你，或者自己到账号页的“采集设置 → 已采集的内容”里删");
       if (a.source && a.person) throw new HttpError(400, "source 和 person 只填一个");
       if (!a.from !== !a.to) throw new HttpError(400, "from 和 to 要一起填");
       const when = a.from && a.to ? { from: new Date(a.from).toISOString(), to: new Date(a.to).toISOString() } : null;

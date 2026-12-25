@@ -14,8 +14,8 @@ import { scopeQuery } from "../../../../../../src/kernel/base/erase-scope";
 import TeamDocuments from "../TeamDocuments.vue";
 
 /**
- * 已经收的：在自己个人空间里的（GET /api/lark/my-capture/kept，一页一页拿），和归到团队空间的（TeamDocuments.vue，能移回）。
- * 每行右边是这一份能做的事：给谁看、删除。删除都先去看会影响什么（modules/erasure/views/Erase.vue），也能勾几份一起删。
+ * 已采集的内容：在自己个人空间里的（GET /api/lark/my-capture/kept，一页一页拿），和归到团队空间的（TeamDocuments.vue，能移回）。
+ * 每行右边是这一份能做的事：谁能看到、删除。删除都先去看会影响什么（modules/erasure/views/Erase.vue），也能勾几份一起删。
  */
 const props = defineProps<{ ownerSees: boolean }>();
 const { team, goto, decide, info } = useMyMaterial();
@@ -53,8 +53,8 @@ const busy = ref("");
 async function setScope(k: Kept, scope: Scope) {
   busy.value = k.id;
   if (k.target) {
-    // 会话和文档：以后收的也照这样。
-    if (await decide(k.target, { name: k.title, scope }, `${scopeLabel(scope)}：这份和以后收的都这样`)) Object.assign(k, { scope, said: true });
+    // 会话和文档：以后采集的也照这样。
+    if (await decide(k.target, { name: k.title, scope }, `${scopeLabel(scope)}：这份和以后采集的都这样`)) Object.assign(k, { scope, said: true });
   } else {
     try {
       await put("/api/range", { kind: "source", id: k.id, range: scope });
@@ -93,7 +93,7 @@ const erase = (list: Kept[]) => router.push({ path: "/erase", query: scopeQuery(
       <section class="card">
         <Skeleton v-if="!items && !failed" class="pad" :rows="6" />
         <div v-else-if="failed" class="pad row wrap small"><span class="warn-text">没读到：{{ failed }}</span><button type="button" class="btn sm" @click="load()">再试一次</button></div>
-        <p v-else-if="!items!.length" class="pad small muted none">{{ kind || time || label || find.trim() ? "没有对得上的。换个条件看看。" : "还没有从你的飞书收来的东西。在“收什么”里打开以后，新的内容会列在这里。" }}</p>
+        <p v-else-if="!items!.length" class="pad small muted none">{{ kind || time || label || find.trim() ? "没有对得上的。换个条件看看。" : "还没有从你的飞书采集过内容。在“采集哪些内容”里打开以后，新的内容会列在这里。" }}</p>
         <div v-for="k in items ?? []" :key="k.id" class="kept" :class="{ picking }" :aria-busy="busy === k.id">
           <UiCheckbox v-if="picking" :model-value="isPicked(k)" :aria-label="`选中${k.title}`" @change="(on) => pick(k, on)" />
           <div class="what">
@@ -102,7 +102,7 @@ const erase = (list: Kept[]) => router.push({ path: "/erase", query: scopeQuery(
             <span class="small muted meta"><span>{{ kindLabel(k.what) }}</span><span>在你的个人空间</span><span>{{ whoReads(k, owner) }}</span><span :title="fmtTime(k.updatedAt)">{{ relTime(k.updatedAt) }}更新</span><span v-if="k.url"><a :href="k.url" target="_blank" rel="noopener noreferrer">打开原文</a></span></span>
           </div>
           <div class="acts">
-            <UiSelect :model-value="k.scope" size="sm" width="124px" :disabled="!!busy" :aria-label="`${k.title}给谁看`" :options="scopesFor(k)" @change="(v) => setScope(k, v)" />
+            <UiSelect :model-value="k.scope" size="sm" width="124px" :disabled="!!busy" :aria-label="`${k.title}谁能看到`" :options="scopesFor(k)" @change="(v) => setScope(k, v)" />
             <button v-if="!picking" type="button" class="btn ghost sm icon danger" title="删除" :aria-label="`删除${k.title}`" @click="erase([k])"><Icon name="trash" :size="14" /></button>
           </div>
         </div>

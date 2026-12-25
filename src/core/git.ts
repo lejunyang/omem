@@ -291,10 +291,10 @@ async function fetchQueueKey(dir: string, timeoutMs: number): Promise<string> {
 }
 
 /** `fetchBranch` off the main thread, serialized by shared Git directory within this process. */
-export function fetchBranchAsync(dir: string, name: string, timeoutMs = 120_000): Promise<GitResult> {
+export function fetchBranchAsync(dir: string, name: string, timeoutMs = 120_000, before: string[] = []): Promise<GitResult> {
   return queuedFetch(dir, timeoutMs, async () => {
     if (!(await gitAsync(dir, ["remote", "get-url", "origin"], { timeoutMs })).ok) return { ok: false, stdout: "", stderr: "没有名为 origin 的远端" };
-    return gitAsync(dir, fetchArgs(name), { timeoutMs });
+    return gitAsync(dir, [...before, ...fetchArgs(name)], { timeoutMs });
   });
 }
 

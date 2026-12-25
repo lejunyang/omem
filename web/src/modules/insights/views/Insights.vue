@@ -22,7 +22,7 @@ import EntryVerdicts from "../components/EntryVerdicts.vue";
 import CarriedKnowledge from "../components/CarriedKnowledge.vue";
 import PageSources from "../components/PageSources.vue";
 import ReportSection from "../components/ReportSection.vue";
-import InsightsNav from "../components/InsightsNav.vue";
+import PageNav from "../../../ui/PageNav.vue";
 import InsightsFilters from "../components/InsightsFilters.vue";
 import LazyBlock from "../components/LazyBlock.vue";
 import OutputCheckInsights from "../components/OutputCheckInsights.vue";
@@ -374,7 +374,7 @@ const answered = computed(() => loader.block("shield").section?.metrics.find(m =
         </section>
 
         <div class="layout">
-          <InsightsNav :groups="navGroups" :active="active" @jump="jump" />
+          <PageNav :groups="navGroups" :active="active" @jump="jump" />
           <div ref="contentEl" class="content">
             <section v-for="g in groups" :key="g.id" class="group" :aria-labelledby="`g-${g.id}`">
               <h2 :id="`g-${g.id}`" class="eyebrow">{{ g.title }}</h2>

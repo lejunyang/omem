@@ -7,7 +7,8 @@ import { OWNER, userName } from "../../../core/users.ts";
 import { audit } from "../../identity/permissions.ts";
 import { addRunEvent } from "../run/runs.ts";
 import { credentialMethods, type CredentialMethod } from "./credential-registry.ts";
-import { availableLogin, checkCredential, credentialHold, precheckCredential, toolCredentialContext, usableCredential } from "./credentials.ts";
+import { precheckCredential, toolCredentialContext } from "./credential-hooks.ts";
+import { availableLogin, checkCredential, credentialHold, usableCredential } from "./credentials.ts";
 
 const retryDeniedAfter = 5 * 60_000;
 const cutoff = (dynamic = false) => new Date(Date.now() - (dynamic ? retryDeniedAfter : 30 * 86400_000)).toISOString();

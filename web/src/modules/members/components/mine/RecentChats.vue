@@ -10,7 +10,7 @@ import { because, COLLECT, collectLabel, draftOf, followOption, kindLabel, SCOPE
 import { useMyMaterial } from "../../lib/use-my-material";
 
 /**
- * 最近的会话：现在怎么收、给谁看、因为什么，逐个改，能恢复成按规则和默认。清单是现问飞书的，只有名字和属性，不看里面说了
+ * 最近的会话：现在怎么处理、谁能看到、因为什么，逐个改，能恢复成按规则和默认。清单是现问飞书的，只有名字和属性，不看里面说了
  * 什么；单独设过、但不在最近里的会话接在后面。
  */
 const { info, chats, chatsFailed, listing, listChats, decide, editing } = useMyMaterial();
@@ -29,13 +29,13 @@ const ruleOf = (id: string) => info.value!.rules.find((r) => r.id === id);
 function why(r: Row) {
   if (!r.chat) return [];
   const { collect, scope } = r.chat, rule = (d: MyChat["collect"] | MyChat["scope"]) => (d.by === "rule" ? ruleOf(d.rule) : undefined);
-  const parts = [{ what: "怎么收", text: because(collect, !!r.collect), rule: rule(collect) }, { what: "给谁看", text: because(scope, !!r.scope), rule: rule(scope) }];
+  const parts = [{ what: "怎么处理", text: because(collect, !!r.collect), rule: rule(collect) }, { what: "谁能看到", text: because(scope, !!r.scope), rule: rule(scope) }];
   return parts[0].text === parts[1].text ? [{ ...parts[0], what: "" }] : parts;
 }
 async function set(r: Row, patch: { collect?: Collect | null; scope?: Scope | null }) {
   busy.value = r.id;
-  const note = patch.collect === "skip" ? "以后不收了；以前收下的还在" : patch.collect ? `以后${collectLabel(patch.collect)}` : patch.scope ? `${scopeLabel(patch.scope)}，以前收下的也一起改了`
-    : patch.collect === null ? "怎么收恢复成按规则和默认" : "给谁看恢复成按规则和默认；已经是仅私下的不会自动放开";
+  const note = patch.collect === "skip" ? "以后不采集了；以前采集的还在" : patch.collect ? `以后${collectLabel(patch.collect)}` : patch.scope ? `${scopeLabel(patch.scope)}，以前采集的也一起改了`
+    : patch.collect === null ? "“怎么处理”恢复成按规则和默认" : "“谁能看到”恢复成按规则和默认；已经是仅私下的不会自动放开";
   await decide(r.id, { name: r.name, ...patch }, note);
   busy.value = "";
 }
@@ -61,7 +61,7 @@ onMounted(() => { if (!chats.value && !listing.value && info.value!.reads.connec
     <div v-else-if="chats && !rows.length" class="set-pad small muted">最近没有会话。</div>
     <div v-else-if="rows.length && !shown.length" class="set-pad small muted">没有名字对得上的会话。</div>
     <div v-if="shown.length" class="scroller" :class="{ stale: listing }">
-      <div class="cols small muted" aria-hidden="true"><span>会话</span><span>怎么收</span><span>给谁看</span></div>
+      <div class="cols small muted" aria-hidden="true"><span>会话</span><span>怎么处理</span><span>谁能看到</span></div>
       <VirtualList :items="shown" :item-key="(r) => r.id" :estimate="62">
         <template #default="{ item: r }">
           <div class="chat" :aria-busy="busy === r.id">
@@ -76,8 +76,8 @@ onMounted(() => { if (!chats.value && !listing.value && info.value!.reads.connec
                 </template>
               </span>
             </div>
-            <UiSelect :model-value="r.collect ?? ''" size="sm" width="100%" :disabled="!!busy" :aria-label="`${r.name}怎么收`" :options="collectOptions(r)" @change="(v) => set(r, { collect: v || null })" />
-            <UiSelect :model-value="r.scope ?? ''" size="sm" width="100%" :disabled="!!busy" :aria-label="`${r.name}给谁看`" :options="scopeOptions(r)" @change="(v) => set(r, { scope: v || null })" />
+            <UiSelect :model-value="r.collect ?? ''" size="sm" width="100%" :disabled="!!busy" :aria-label="`${r.name}怎么处理`" :options="collectOptions(r)" @change="(v) => set(r, { collect: v || null })" />
+            <UiSelect :model-value="r.scope ?? ''" size="sm" width="100%" :disabled="!!busy" :aria-label="`${r.name}谁能看到`" :options="scopeOptions(r)" @change="(v) => set(r, { scope: v || null })" />
           </div>
         </template>
       </VirtualList>
