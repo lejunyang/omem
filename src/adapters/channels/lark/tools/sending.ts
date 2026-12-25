@@ -30,6 +30,8 @@ function answersTrigger(ctx: ToolContext, replyTo?: string) {
 }
 
 export async function larkPost(ctx: ToolContext, t: LarkTargetArgs, content: import("../messages/lark-send.ts").Content, opts: { allowed?: string[]; waitForAction?: boolean } = {}) {
+  // 纯文本不认加粗、也放不下末尾那行小字：规则回自己的触发消息时一律按 Markdown 发。
+  if ("text" in content && answersTrigger(ctx, t.reply_to)) content = { markdown: content.text };
   const originalContent = content;
   const send = await import("../messages/lark-send.ts");
   const lastQuestion = situationQuestionOfRun(ctx.app, ctx.runId);

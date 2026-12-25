@@ -151,7 +151,7 @@
 | `propose_operation_rule` | recording_id+request_id，或 method+host+path；body?/action/approver/title | 操作规则 ask；remote 组主助手，handler 限安装者运行 | `src/adapters/remote/tools/browser.ts` · 定义 · 78–86；`operation-rule.ts` · `proposalSchema` · 13–25 |
 | `propose_probe` | name/description、match?、runtime/code/why、timeout_sec?/direct? | 预查 ask；wake 组主助手，限安装者运行 | `src/loops/rules/tools/manage.ts` · `registerProposeProbeTool` · 77–103 |
 | `propose_situation` | name/note/recognize、item_id、steps[3–6]、until、gist | 持续跟进教学 ask；wake 组，handler 只准事项收尾来源 | `src/loops/situations/tools/manage.ts` · 定义 · 48–50；`tools.ts` · `proposeSituationArgs/proposeFromSettle` · 30–31、115 起 |
-| `propose_repo_lesson` | space、text、pattern?/paths?/findings?/note? | repo_lessons；coach、review-lead；主助手 coding 组可授予 | `src/loops/coding/tools/workspace.ts` · 定义 · 242–255 |
+| `propose_repo_lesson` | space、text、owner_request?/same_as?、pattern?/paths?/findings?/note? | repo_lessons；coach、review-lead；主助手 coding 组可授予，带本人这一轮的原话时直接启用 | `src/loops/coding/tools/workspace.ts` · 定义 · 242–255 |
 | `propose_directions` | item、note?、directions[0–3]：goal/approach/acceptance、env?/thirdParty?/estimate?、trials(object/check/features?) | 研究阶段交结果；主助手排除，研究运行追加 | `src/app/tools/studies.ts` · `registerStudyTools` · 17–23；`src/loops/studies/schema.ts` · `proposalSchema` · 10–13 |
 | `propose_lines` | lines（线名、why/goal、事项/群/文档） | 工作线交结果并直接归并；只准 work-state、固定用户、有 run | `src/context/items/tools/lines.ts` · 定义 · 70–76；`src/context/items/work/line-schemas.ts` · `proposeSchema` · 50–60 |
 | `uidesign_spec_propose` | space?/spec?、change(kind、reason、evidence?、path/value 等) | 规范提议；uidesign 组，主助手可授予 | `src/loops/uidesign/tools/spec.ts` · 定义 · 49–55；`spec-proposals.ts` · `specProposalInput` · 28–53 |

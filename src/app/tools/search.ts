@@ -23,7 +23,7 @@ import { citeTranslate, citedFooter, citeText } from "../../context/sources/link
 import { LEVEL_LABELS, type Level, notesOn, sourceNotes, noteText, levelSql, LEVELS } from "../../context/sources/intake/attention.ts";
 import { truncate, HttpError, localStamp } from "../../core/util.ts";
 import { branchSpaces, runOverlays } from "../../loops/coding/tools/search.ts";
-import { spacesFor, readerOf, ownProfile } from "../../kernel/tools/turn.ts";
+import { spacesFor, readerOf, ownProfile, ownProfiles } from "../../kernel/tools/turn.ts";
 import { conversationOfRun } from "../../kernel/asks/asks.ts";
 import { one, all } from "../../core/db.ts";
 import { storedPath } from "../../kernel/db/stored-files.ts";
@@ -448,6 +448,8 @@ export function registerRecallTool() {
     }),
     handler: async (ctx, a) => {
       const sp = spacesFor(ctx, a.space ?? "*");
+      // A running spec or role only sees shared memories and its own; the main assistant may name one to inspect.
+      const own = a.agent ? [a.agent] : ownProfiles(ctx);
       const query = a.query?.replace(/[*?%\s]+/g, " ").trim();
       const folder = a.folder === undefined ? undefined : a.folder.trim() === "未归档" ? null : normalizeFolder(a.folder) || undefined;
       // A replay arm sees memories as they were at the question's time (replay-view.ts): no history, no later versions.
@@ -458,7 +460,7 @@ export function registerRecallTool() {
         : [];
       let mems = query
         ? hits.map((h) => getMemory(ctx.app, h.id))
-        : listMemories(ctx.app, { viewer: ctx.userId, spaceIds: sp ?? undefined, status: a.include_history || view?.asOf ? "all" : "active", subject: a.subject, tag: a.tag, folder, agent: a.agent ?? ownProfile(ctx) ?? undefined, limit: (a.limit ?? (folder !== undefined ? 200 : 50)) + 1, offset: a.offset });
+        : listMemories(ctx.app, { viewer: ctx.userId, spaceIds: sp ?? undefined, status: a.include_history || view?.asOf ? "all" : "active", subject: a.subject, tag: a.tag, folder, agent: own.length ? own : undefined, limit: (a.limit ?? (folder !== undefined ? 200 : 50)) + 1, offset: a.offset });
       if (view) {
         const ok = visibleMemories(ctx.app, view, mems.map((m) => m.id));
         mems = mems.filter((m) => ok.has(m.id)).map((m) => ({ ...m, status: "active" as const, content: asOfContent(view, m.content), validTo: null, supersededBy: null, supersedes: view.asOf ? null : m.supersedes }));
@@ -468,9 +470,7 @@ export function registerRecallTool() {
       if (a.tag) mems = mems.filter((m) => m.tags?.includes(a.tag!));
       if (folder === null) mems = mems.filter((m) => !m.folder);
       else if (folder) mems = mems.filter((m) => m.folder === folder || m.folder.startsWith(folder + "/"));
-      // A running spec or role only sees shared memories and its own; the main assistant may name one to inspect.
-      const scopeSpec = a.agent ?? ownProfile(ctx);
-      if (scopeSpec) mems = mems.filter((m) => !m.agent || m.agent === scopeSpec);
+      if (own.length) mems = mems.filter((m) => !m.agent || own.includes(m.agent));
       if (query) mems = mems.slice(0, 20);
       const limit = a.limit ?? (folder !== undefined ? 200 : 50);
       const more = !query && mems.length > limit;
