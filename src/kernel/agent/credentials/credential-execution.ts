@@ -2,7 +2,7 @@ import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../core/users.ts";
 import { commandLine } from "../commands/command-gate.ts";
-import { actingAs } from "../../../loops/rules/acting.ts";
+import { actingAs } from "../../identity/run-subjects.ts";
 import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
 import { authorizeDynamicRead } from "./dynamic-loan.ts";
 import { dynamicReadPermission, holderCanRead, recheckDenied, recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
