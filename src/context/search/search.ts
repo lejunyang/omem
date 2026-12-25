@@ -87,6 +87,8 @@ export type SearchOptions = {
   countNotes?: boolean;
   /** The conversation this is asked in: what its own turns used is not looked up again (uses/uses.ts). */
   conversationId?: string | null;
+  /** Of what was used before (uses/uses.ts), only what came from this place: how near it must be asked at least, and what it counts next to the other routes. */
+  usesFrom?: { origin: string; near: number; weight: number };
   /** RRF weight of the full-text route when dense vectors are also used. */
   ftsWeight?: number;
   /** Only sources below this catalog node of a space (sources/catalog.ts); pages and memories are left out. */
@@ -482,7 +484,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
     }));
     if (route.uses && app.config.search.uses && types.has("chunk") && !opts.shared && !kept && anyUses(app)) {
       const q = await vector();
-      const used = q ? await useMatches(app, q, { limit: 24, at: now(), spaces: opts.spaces, conversationId: opts.conversationId }).catch(() => []) : [];
+      const used = q ? await useMatches(app, q, { limit: 24, at: now(), spaces: opts.spaces, conversationId: opts.conversationId, from: opts.usesFrom }).catch(() => []) : [];
       if (used.length) lists.push(await passages("uses.hydrate", used.map((u) => u.chunkId), "以往用过"));
     }
   }
@@ -504,7 +506,7 @@ async function searchInner(app: App, query: string, input: SearchOptions): Promi
   for (const list of lists)
     for (const item of list) {
       const prev = fused.get(item.key);
-      const add = (item.via === "全文" ? ftsWeight : 1) / (RRF_K + item.rank + 1);
+      const add = (item.via === "全文" ? ftsWeight : item.via === "以往用过" ? opts.usesFrom?.weight ?? 1 : 1) / (RRF_K + item.rank + 1);
       if (prev) {
         prev.score += add;
         if (item.hit.matchedAsk) prev.matchedAsk = item.hit.matchedAsk;

@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 796,
+      "count": 798,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -208,6 +208,7 @@
         "src/context/search/read-worker.ts": 2,
         "src/context/search/search.ts": 7,
         "src/context/search/sqlite-text-index.ts": 11,
+        "src/context/search/uses/uses.ts": 1,
         "src/context/search/vectors/embedding-index.ts": 8,
         "src/context/search/vectors/embeddings.ts": 3,
         "src/context/search/vectors/page-vectors.ts": 1,
@@ -275,6 +276,7 @@
         "src/kernel/base/diagnostics/incidents.ts": 1,
         "src/kernel/base/diagnostics/policy-health.ts": 1,
         "src/kernel/base/message-origins.ts": 2,
+        "src/kernel/channels/said-before.ts": 1,
         "src/kernel/db/file-refs.ts": 1,
         "src/kernel/db/sql-driver/import-sqlite.ts": 7,
         "src/kernel/db/sql-driver/index.ts": 7,
@@ -444,7 +446,7 @@
       }
     },
     "json_extract": {
-      "count": 686,
+      "count": 687,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -606,6 +608,7 @@
         "src/kernel/db/migrations/0300.ts": 1,
         "src/kernel/db/migrations/0306.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0323.ts": 1,
         "src/kernel/db/storage-scan.ts": 3,
         "src/kernel/identity/capabilities.ts": 1,
         "src/kernel/identity/chat-readers.ts": 4,
@@ -938,12 +941,13 @@
       "files": {}
     },
     "json_group_array": {
-      "count": 5,
+      "count": 6,
       "files": {
         "src/adapters/remote/grants.ts": 1,
         "src/context/wiki/miss-leads.ts": 1,
         "src/kernel/agent/session/turn-focus.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0323.ts": 1,
         "src/kernel/identity/shares.ts": 1
       }
     },
@@ -1747,10 +1751,11 @@
       }
     },
     "partial-index": {
-      "count": 2,
+      "count": 3,
       "files": {
         "src/kernel/db/migrations/0300.ts": 1,
-        "src/kernel/db/migrations/0322-0346/0322.ts": 1
+        "src/kernel/db/migrations/0322-0346/0322.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0323.ts": 1
       }
     },
     "other-sqlite": {

@@ -6762,7 +6762,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 ## 回答前带上什么、检索多的两路（2026-12-25，docs/v2/context/recall.md）
 
-自动化：`npx vitest run test/context/search/opening.test.ts test/context/search/search-uses.test.ts test/context/search/vectors-pages.test.ts test/kernel/agent/turn-about.test.ts test/kernel/db/search-uses-migration.test.ts`。
+自动化：`npx vitest run test/context/search/opening.test.ts test/context/search/search-uses.test.ts test/context/search/vectors-pages.test.ts test/kernel/agent/turn-about.test.ts test/kernel/channels/said-before.test.ts test/loops/rules/rule-problem.test.ts test/kernel/db/search-uses-migration.test.ts`。
 
 | 编号 | 做法 | 预期 | 状态 |
 | --- | --- | --- | --- |
@@ -6775,6 +6775,11 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | cr-7 | 让主助手把一件调查交给某个档案办，打开那次运行 | 任务正文后面有“可能用得上的材料和页面”，正文里已经写了编号的不重复列；编码交办没有这一段 | 测试覆盖，真实库待验 |
 | cr-8 | 过两周看数据页的“知识用上了没有” | 线索和自动带的记忆各有一行，写着带了几条、用上几条；打开过的材料和页面、回答里引用过的都算用上 | 测试覆盖（`test/kernel/agent/injection-uses.test.ts`），真实比例上线后看 |
 | cr-9 | 在复盘计划里加上“关掉一种注入”，拿一个旧问题再答一遍 | 基线那次的开头有“可能用得上的材料和页面”，只列提问那时已有的，后来改过的只写标题；轮到关掉它时另一次没有这一段 | 测试覆盖（`test/context/search/opening.test.ts`），真实模型待验 |
+| cr-10 | 群里的话题：小王先说“网关今天一直连不上”，中间几句“收到”、表情，值班的人再 @ 机器人说“看一下问题” | 开头列的是和网关有关的材料；`search_uses` 里这一轮记的是“网关今天一直连不上”，没有“看一下问题”，`origin` 是这个群 | 测试覆盖，真实群待验 |
+| cr-11 | 群里没有前文时只说“看一下” | 不列、不记；助理照常自己去读群消息 | 测试覆盖 |
+| cr-12 | 同一条规则触发两次，第一次助理打开过一份手册 | 第二次的开头列出那份手册，换个说法报障也有；别的规则没有 | 测试覆盖，真实规则待验 |
+| cr-13 | 规则在话题中间被触发，或者触发它的那条只喊了一声 | 任务里有“它所在的讨论”，带箭头的是触发的那条 | 测试覆盖，真实规则待验 |
+| cr-14 | 从旧库升级 | 规则和流程以前的运行读过的材料进了 `search_uses`，带着来处；真实库 326 条，1.5 秒 | 测试覆盖迁移，耗时在备份库上量过 |
 
 ## 接着盯和指标越线触发规则（2026-12-25，docs/v2/loops/script-wake.md、rules.md）
 

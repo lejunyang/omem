@@ -163,7 +163,7 @@ export async function armTask(app: App, q: Question, view: RunView, axis: Replay
   const head = `这是一次重答：下面的问题是在 ${when} 提的，把现在当作那个时间照常回答。这次只能读：写入、发消息、交办都用不了，也不需要；直接回答问题，引用照常写 src:/mem:。`;
   // What a run is given unasked (kernel/agent/session/recall.ts), looked up with the question and the talk before it
   // and as the library stood then: memories, without the ones the arm's own instructions will carry…
-  const about = q.kind === "agent" ? aboutTask(q.question) : aboutTurn({ text: q.question, around: vectorsKeptToSpaces(app) ? undefined : q.context });
+  const words = q.kind === "agent" ? aboutTask(q.question) : aboutTurn({ text: q.question, around: vectorsKeptToSpaces(app) ? undefined : q.context }), { about } = words;
   let passive = "", leads = "";
   try {
     const told = await lessonIdsForTask(app, { role: "assistant", spec: spec ?? undefined, spaceId: q.spaceId, userId, task: q.question, replay: { view, tools: REPLAY_TOOLS } });
@@ -175,7 +175,7 @@ export async function armTask(app: App, q: Question, view: RunView, axis: Replay
   const { enabled, first } = app.config.search.opening;
   if (enabled && first && about) try {
     const found = await cached(view, ["opening", about, !!view.noPages, view.sourceLevels ?? null], () => openingLeads(app, {
-      runId: null, about, spaceId: q.spaceId, readable: null, userId, materials: true, pages: !view.noPages,
+      ...words, runId: null, continuing: false, spaceId: q.spaceId, readable: null, userId, materials: true, pages: !view.noPages,
       exclude: refsIn([q.question, q.context, q.dialogue].join("\n")), conversationId: null, limit: first,
     }, { at: q.asOf, hits: (hits) => filterHits(app, view, hits) }));
     if (found.length) leads = openingBlock(q.kind === "agent" ? "task" : "turn", found);
