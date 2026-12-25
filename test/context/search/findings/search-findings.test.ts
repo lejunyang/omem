@@ -1,19 +1,21 @@
 import { afterEach, describe, expect, it } from "vitest";
-import "../../../src/app/module-code.ts";
-import type { App } from "../../../src/core/app.ts";
-import { all, one, run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser } from "../../../src/core/users.ts";
-import { recordFinding, reviseFinding, type FindingInput } from "../../../src/context/sources/findings.ts";
-import { upsertSource } from "../../../src/context/sources/store.ts";
-import { openingLeads } from "../../../src/context/search/opening/opening.ts";
-import { presentHits } from "../../../src/context/search/present.ts";
-import { search } from "../../../src/context/search/search.ts";
-import { embedPending, embedPendingFindings, embedPendingPages, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
-import { embeddedVectorCounts, pendingVectorCount } from "../../../src/context/search/vectors/embedding-index.ts";
-import { pendingFindings } from "../../../src/context/search/vectors/finding-vectors.ts";
-import { hitFilter } from "../../../src/kernel/identity/visibility.ts";
-import { testApp } from "../../helpers.ts";
+import "../../../../src/app/module-code.ts";
+import { persistChatMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
+import { callTool } from "../../../../src/agents/tools.ts";
+import type { App } from "../../../../src/core/app.ts";
+import { all, one, run } from "../../../../src/core/db.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createUser, linkIdentity, personalSpaceId } from "../../../../src/core/users.ts";
+import { recordFinding, reviseFinding, type FindingInput } from "../../../../src/context/sources/findings.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { openingLeads } from "../../../../src/context/search/opening/opening.ts";
+import { presentHits } from "../../../../src/context/search/present.ts";
+import { search } from "../../../../src/context/search/search.ts";
+import { embedPending, embedPendingFindings, embedPendingPages, resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
+import { embeddedVectorCounts, pendingVectorCount } from "../../../../src/context/search/vectors/embedding-index.ts";
+import { pendingFindings } from "../../../../src/context/search/vectors/finding-vectors.ts";
+import { hitFilter } from "../../../../src/kernel/identity/visibility.ts";
+import { testApp } from "../../../helpers.ts";
 
 // What was said in the chat is far from the question; what was noted of it is near.
 const NEAR: [RegExp, number][] = [[/付款回调超时/, 1], [/网关证书/, 0.8], [/排班/, 0.1]];
@@ -70,6 +72,27 @@ describe("materials by what was noted when they were read", () => {
     await ready(app);
     expect((await found(app, "lin", "付款回调超时怎么处理")).map((h) => h.sourceId)).toEqual([chat]);
     expect((await found(app, "mei", "付款回调超时怎么处理")).map((h) => h.sourceId).sort()).toEqual([chat, secret].sort());
+    app.db.close();
+  });
+
+  it("tells a newcomer nothing of the talk before they came", async () => {
+    const { app, note } = setup();
+    linkIdentity(app, "lin", "lark", "ou_lin");
+    const at = (i: number) => Date.now() - 86_400_000 + i * 60_000;
+    persistChatMessages(app, { chatId: "oc_2", spaceId: "closed", name: "项目群", messages: Array.from({ length: 70 }, (_, i) => ({
+      message_id: `om_${i}`, create_time: String(at(i)), msg_type: "text", content: JSON.stringify({ text: i < 30 ? `早先第 ${i} 条` : `后来第 ${i} 条` }), sender: { id: "ou_wu", name: "小吴" },
+    })) });
+    const chat = one<{ id: string }>(app.db, "select id from sources where uri = 'lark:oc_2'")!.id;
+    run(app.db, "insert into lark_chat_members(chat_id, user_id, since_ms, since_checked, listed_at) values('oc_2', 'lin', ?, 1, ?)", at(30), new Date().toISOString());
+    // About what was said before; it also cites a line they may read. Only the sentence leads there: the passages have no vectors.
+    await note({ summary: "付款回调超时是网关升级引起的。", refs: [`src:${chat}#L50`, `src:${chat}#L5`] });
+    await ready(app);
+    run(app.db, "update chunks set embedding = null where source_id = ?", chat);
+    const mine = personalSpaceId("lin"), look = async (query: string) => (await callTool({ app, runId: null, spaceId: mine, spaces: [mine], tools: null, actor: "agent", userId: "lin" }, "search", { query })).text;
+    expect(await look("付款回调超时")).not.toContain(chat);
+    const seen = await look("付款回调超时 后来第 50 条");
+    expect([seen.includes(chat), seen.includes("网关升级"), seen.includes("早先")]).toEqual([true, false, false]);
+    expect((await found(app, "mei", "付款回调超时"))[0].snippet).toContain("网关升级");
     app.db.close();
   });
 
