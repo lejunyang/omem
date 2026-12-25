@@ -200,10 +200,11 @@ export function scopeFor(app: App, userId: string, requested: string[] | null): 
  * owner without a lookup. A channel that registers a configured identity (kernel/identity/channel-ids) has its
  * owner's id recorded in `identities` first (`ensureConfiguredIdentity`).
  */
-const channelOwners = new Map<string, { app: App; owner: () => string }>();
+type ChannelOwner = { app: App; owner: () => string };
+const channelOwners = new Map<string, ChannelOwner>();
 /** Plugin channels read their owner's binding from current settings; unloading removes it. */
 export function registerChannelOwner(app: App, channel: string, owner: () => string) {
-  const entry = { app, owner };
+  const entry: ChannelOwner = { app, owner };
   channelOwners.set(channel, entry);
   return () => { if (channelOwners.get(channel) === entry) channelOwners.delete(channel); };
 }

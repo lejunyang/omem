@@ -75,7 +75,8 @@ export async function resumeHelper(ctx: RunContext) {
   let job = helperJobs.get(r.id);
   if (!job) {
     sql(ctx.app.db, "update runs set status = 'running', started_at = coalesce(started_at,?) where id = ?", now(), r.id);
-    job = runHelper(ctx.app, parentId, workRootOf(ctx.app, parentId), h, saved?.heads ?? Object.fromEntries(worktrees.map(w => [w.space, w.start ?? w.base])), String(r.input.note ?? ""), round)
+    const workRoot = workRootOf(ctx.app, parentId);
+    job = runHelper(ctx.app, parentId, workRoot, h, saved?.heads ?? Object.fromEntries(worktrees.map(w => [w.space, w.start ?? w.base])), String(r.input.note ?? ""), round)
       .finally(() => helperJobs.delete(r.id));
     helperJobs.set(r.id, job);
   }

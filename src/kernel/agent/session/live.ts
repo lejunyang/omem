@@ -31,6 +31,11 @@ export function release(threadId: string) {
   revokeToolToken(l.token);
 }
 
+/** The process exits: nothing more can be waited for, the agents end with it. */
+export function closeAll() {
+  for (const l of live.values()) l.handle.close();
+}
+
 export function releaseAll() {
   for (const id of [...live.keys()]) release(id);
 }

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { all, apart, exec, inTx, iterate, one, openDb, run, setKv, startDbThreads, stopDbThreads, tx, turn, withinTx, type Db } from "../../../src/core/db.ts";
+import { all, apart, exec, inTx, iterate, one, openDb, run, setKv, startDbThreads, stopDbThreads, tx, dbTurn, withinTx, type Db } from "../../../src/core/db.ts";
 import { turnsIdle } from "../../../src/kernel/db/turn.ts";
 import { isDbBusy } from "../../../src/kernel/db/busy.ts";
 import { openSqliteFile } from "../../../src/kernel/db/sync.ts";
@@ -38,10 +38,10 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
   });
 
   it("without a turn two can read the same and one is lost; with it none is", async () => {
-    await Promise.all(Array.from({ length: 20 }, () => turn(add)));
+    await Promise.all(Array.from({ length: 20 }, () => dbTurn(add)));
     expect(await value()).toBe(20);
     // A write by itself does not slip into another's turn either.
-    const slow = turn(async () => { const v = await value(); await all(db, "select 1"); await run(db, "update n set v = ? where id = 1", v + 1); });
+    const slow = dbTurn(async () => { const v = await value(); await all(db, "select 1"); await run(db, "update n set v = ? where id = 1", v + 1); });
     const other = run(db, "update n set v = v + 100 where id = 1");
     await Promise.all([slow, other]);
     expect(await value()).toBe(121);
@@ -51,8 +51,8 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
     const said: string[] = [];
     let go!: () => void;
     const gate = new Promise<void>((r) => (go = r));
-    const first = turn(async () => { await value(); said.push("first reads"); await gate; await value(); said.push("first again"); await add(); });
-    const second = turn(async () => { await value(); said.push("second"); await add(); go(); });
+    const first = dbTurn(async () => { await value(); said.push("first reads"); await gate; await value(); said.push("first again"); await add(); });
+    const second = dbTurn(async () => { await value(); said.push("second"); await add(); go(); });
     await Promise.all([first, second]);
     expect(said).toEqual(["first reads", "second", "first again"]);
     expect(await value()).toBe(2);
@@ -62,18 +62,18 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
     let a!: () => void, b!: () => void;
     const pa = new Promise<void>((r) => (a = r)), pb = new Promise<void>((r) => (b = r));
     await Promise.all([
-      turn(async () => { await add(); a(); await pb; await add(); }),
-      turn(async () => { await add(); b(); await pa; await add(); }),
+      dbTurn(async () => { await add(); a(); await pb; await add(); }),
+      dbTurn(async () => { await add(); b(); await pa; await add(); }),
     ]);
     expect(await value()).toBe(4);
   });
 
   it("takes the turns inside one one after the other, and goes on after what it started has begun", async () => {
-    await turn(() => Promise.all(Array.from({ length: 10 }, () => turn(add))));
+    await dbTurn(() => Promise.all(Array.from({ length: 10 }, () => dbTurn(add))));
     expect(await value()).toBe(10);
     let end!: Promise<void>;
-    const saw = await turn(async () => {
-      end = turn(async () => { await add(); await add(); await later(5); await add(); });
+    const saw = await dbTurn(async () => {
+      end = dbTurn(async () => { await add(); await add(); await later(5); await add(); });
       return await value();
     });
     // Its first stretch is over before the starter's next query; the rest comes when it comes.
@@ -84,17 +84,17 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
 
   it("goes on by itself when who started it is done", async () => {
     let end!: Promise<unknown>;
-    await turn(async () => { end = Promise.all([turn(async () => { await add(); await later(3); await add(); }), turn(async () => { await add(); await later(1); await add(); })]); });
-    await Promise.all([end, turn(add), turn(add)]);
+    await dbTurn(async () => { end = Promise.all([dbTurn(async () => { await add(); await later(3); await add(); }), dbTurn(async () => { await add(); await later(1); await add(); })]); });
+    await Promise.all([end, dbTurn(add), dbTurn(add)]);
     expect(await value()).toBe(6);
   });
 
   it("a timer or an event that was set up in a turn has its own", async () => {
     let end!: Promise<unknown>;
-    await turn(async () => { await add(); end = new Promise((r) => setTimeout(() => r(turn(add)), 3)); await add(); });
-    void apart(() => turn(add));
+    await dbTurn(async () => { await add(); end = new Promise((r) => setTimeout(() => r(dbTurn(add)), 3)); await add(); });
+    void apart(() => dbTurn(add));
     await end;
-    await turn(() => {});
+    await dbTurn(() => {});
     expect(await value()).toBe(4);
   });
 
@@ -138,7 +138,7 @@ describe.each([["on threads", true], ["where it is asked", false]])("queries %s"
     const other = openSqliteFile(join(dir, "omem.db"), { timeout: 0 });
     other.exec("begin immediate");
     if (!threads) db.exec("pragma busy_timeout = 0");
-    const wait = turn(add).then(() => null, (e: unknown) => e);
+    const wait = dbTurn(add).then(() => null, (e: unknown) => e);
     if (threads) { await later(50); other.exec("rollback"); expect(await wait).toBeNull(); }
     else { expect(isDbBusy(await wait)).toBe(true); other.exec("rollback"); }
     other.close();

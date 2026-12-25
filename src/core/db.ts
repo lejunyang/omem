@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import * as sync from "../kernel/db/sync.ts";
 import { openSqliteFile, sqliteFilePath, sqliteFiles, type Db, type SqlChanges, type SqlColumn, type SqlParams, type SqlRow } from "../kernel/db/sync.ts";
 import { DbThreads } from "../kernel/db/threads.ts";
-import { currentTurn, inTurn, openTxOf, turn } from "../kernel/db/turn.ts";
+import { currentTurn, inTurn, openTxOf, dbTurn } from "../kernel/db/turn.ts";
 import { migrateModules } from "../kernel/modules/migrations.ts";
 import { v297 } from "../kernel/db/migrations/0297.ts";
 import { v298 } from "../kernel/db/migrations/0298.ts";
@@ -39,9 +39,9 @@ import { v328 } from "../kernel/db/migrations/0322-0346/0328.ts";
 import { v329 } from "../kernel/db/migrations/0322-0346/0329.ts";
 import { v330 } from "../kernel/db/migrations/0322-0346/0330.ts";
 
-export { dbBackend, noteWalUse, openSqliteFile, requireSqlite, sqlDriverDb, SqliteOnlyError, sqliteFilePath, walFileBytes, walFrameBytes } from "../kernel/db/sync.ts";
+export { dbBackend, noteWalUse, openSqliteFile, requireSqlite, sqlDriverDb, sqliteFunction, SqliteOnlyError, sqliteFilePath, walFileBytes, walFrameBytes } from "../kernel/db/sync.ts";
 export type { Db, DbBackend, SqlChanges, SqlColumn, SqlParams, SqlRow, WalSeen } from "../kernel/db/sync.ts";
-export { apart, turn } from "../kernel/db/turn.ts";
+export { apart, dbTurn, oneAtATime } from "../kernel/db/turn.ts";
 
 export const BASELINE_VERSION = 296;
 /** Append core migrations in order. The first entry upgrades the baseline to version 297. */
@@ -133,7 +133,7 @@ async function send(db: Db, how: How, sql: string, params: SqlParams, writes: bo
 function ask(db: Db, how: How, sql: string, params: SqlParams): Promise<unknown> {
   const writes = how === "run" || how === "exec" || WRITES.test(sql), t = currentTurn();
   if (t) return inTurn(t, sql, () => send(db, how, sql, params, writes));
-  return writes ? turn(() => ask(db, how, sql, params)) : send(db, how, sql, params, writes);
+  return writes ? dbTurn(() => ask(db, how, sql, params)) : send(db, how, sql, params, writes);
 }
 
 export function all<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): Promise<T[]> { return ask(db, "all", sql, params) as Promise<T[]>; }
@@ -187,7 +187,7 @@ export async function withinTx<T>(db: Db, fn: () => T | Promise<T>): Promise<T> 
  * with the rest (`withinTx` leaves them in). Nothing but queries is waited for in here: others' writes wait for its end.
  */
 export function tx<T>(db: Db, fn: () => T | Promise<T>, options: { mode?: "deferred" | "immediate" } = {}): Promise<T> {
-  return turn(async () => {
+  return dbTurn(async () => {
     const t = currentTurn()!, c = connOf(db), outer = openTxOf(db);
     if (outer) {
       const part = `part_${++outer.parts}`;

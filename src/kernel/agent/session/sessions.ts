@@ -49,7 +49,7 @@ import { workStateBrief, workStateStamp } from "../../../context/work/work-state
 import { peopleChatsPayload, speakersOfChat } from "../../../context/sources/run-context.ts";
 import { awarenessNote } from "../../../loops/chat/awareness.ts";
 import type { Execution } from "../execution.ts";
-import { type Live, live, liveFor, release, releaseAll, keepAlive, sessionForTurn, sessionKeys } from "./live.ts";
+import { type Live, live, liveFor, closeAll, release, keepAlive, sessionForTurn, sessionKeys } from "./live.ts";
 import { recallForTurn, turnHits } from "./recall.ts";
 import { answerTurn, coldBlocks, injectionBase, turnRecalled, workTurn } from "../run/context-inputs.ts";
 import { conversationAnswer, NOTHING_SEEN, seenOf } from "../answer/runs.ts";
@@ -71,7 +71,7 @@ export { threadActor, renderMessages, coldContext, sinceLastTurn } from "./histo
  * can recover the full history. Rebuild from the summary after sessions.maxTurns turns.
  */
 
-process.once("exit", releaseAll);
+process.once("exit", closeAll);
 
 /**
  * A batch from the groups a 「关注」 reads (channels/listen.ts): what the owner wants from it, how its knobs

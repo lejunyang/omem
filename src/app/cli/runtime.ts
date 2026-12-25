@@ -23,6 +23,7 @@ export async function runningServer(app: App) {
   }
 }
 
+type Made = Run | Run[] | { runId: string | null; reply?: string | null };
 export function cliRuntime(program: Command) {
   const home = () => (program.opts().home ? resolve(program.opts().home) : omemHome());
   // Commands this one starts (a device's agent bridge, `omem peer acp`) use the same data directory.
@@ -59,7 +60,7 @@ export function cliRuntime(program: Command) {
     } catch {}
   }
 
-  async function runJob(make: (app: App, userId: string) => Run | Run[] | { runId: string | null; reply?: string | null } | Promise<Run[] | { runId: string | null; reply?: string | null }>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
+  async function runJob(make: (app: App, userId: string) => Made | Promise<Made>, opts: { stream?: boolean; children?: boolean; answer?: boolean } = {}) {
     const local = open();
     const remote = await runningServer(local);
     const booted = remote ? null : await boot(home(), { port: 0, quiet: true, background: false });
