@@ -1,6 +1,6 @@
 // An approval is consumed by a single streaming connection. Only host-selected programs,
 // mounts and environment reach the child. The client supplies stdin, argv and a working directory.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
@@ -49,7 +49,40 @@ const standardLoginEnv: ReadonlyMap<string, readonly string[]> = new Map([
   ["npm", npmLogin], ["pnpm", npmLogin],
 ]);
 
-function program(name: string, writable: string[]) {
+type Program = { real: string; path: string; managedRoot?: string };
+const sdkLocations = new Map<string, { at: number; root?: string }>();
+
+/** Use the same OneSDK installation as the administrator, never run its shim in a member HOME.
+ * The manager's offline location query is bounded and cached; it does not install anything. */
+function selectedSdkRoot(manager: string, data: string, tool: "node" | "python", writable: string[]) {
+  if (writable.some(dir => under(manager, dir))) return;
+  const key = manager + ":" + data + ":" + tool;
+  const prior = sdkLocations.get(key);
+  if (prior && Date.now() - prior.at < 10_000 && (!prior.root || existsSync(prior.root))) return prior.root;
+  let root: string | undefined;
+  try {
+    accessSync(manager, constants.X_OK);
+    if (!statSync(manager).isFile()) return;
+    const reported = execFileSync(manager, ["where", tool, "--offline"], { cwd: homedir(), encoding: "utf8", timeout: 1_000, killSignal: "SIGKILL", maxBuffer: 4_096, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    if (isAbsolute(reported)) {
+      const physical = realpathSync(reported);
+      if (dirname(physical) === join(data, "installs", tool) && statSync(physical).isDirectory()) root = physical;
+    }
+  } catch { /* absent or unavailable; leave ordinary error below */ }
+  sdkLocations.set(key, { at: Date.now(), root });
+  return root;
+}
+
+/** A directly selected launcher may also be inside a versioned SDK. Keep its interpreter and
+ * libraries together without mounting the manager's entire data directory or any login files. */
+function directSdkRoot(name: string, file: string, writable: string[]) {
+  const match = /^(.*)\/installs\/(node|python)\/([^/]+)\/(?:bin|lib)\//.exec(file);
+  if (!match || !isOsdkShim(join(match[1], "shims", name))) return;
+  const root = join(match[1], "installs", match[2], match[3]);
+  if (!writable.some(dir => under(root, dir) || under(dir, root))) return root;
+}
+
+function program(name: string, writable: string[]): Program {
   if (basename(name) !== name || !/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*$/.test(name)) throw new Error("需要命令名");
   if (name === "aad") {
     const selected = toolFile("aad");
@@ -63,7 +96,6 @@ function program(name: string, writable: string[]) {
     const file = realpathSync(handler.installation().binary);
     return { real: file, path: file };
   }
-  const globalBins: { root: string; dir: string }[] = [];
   const candidate = (dir: string) => {
     const realDir = canonical(dir);
     if (writable.some(path => under(realDir, path)) || dir.endsWith("/guarded")) return null;
@@ -75,20 +107,29 @@ function program(name: string, writable: string[]) {
     const found = candidate(dir);
     if (!found) continue;
     // The executor does not see osdk's state, so its shim cannot pick a program there.
-    if (!isOsdkShim(found.path)) return found;
+    if (!isOsdkShim(found.path)) return { ...found, managedRoot: directSdkRoot(name, found.real, writable) };
     // A shim on the host's PATH may represent a redirected package-manager global
     // install. Follow the data directory of that very shim, not a hardcoded HOME,
     // Node version or an environment supplied by the requesting agent.
     const shimDir = canonical(dir);
     if (basename(shimDir) !== "shims") continue;
-    const root = join(dirname(shimDir), "global");
-    for (const rel of ["npm/bin", "pnpm/bin", "pnpm", "yarn/node_modules/.bin", "bun/bin", "deno/bin"])
-      globalBins.push({ root, dir: join(root, rel) });
-  }
-  for (const { root, dir } of globalBins) {
-    const found = candidate(dir);
-    if (found && under(found.real, root) && !isOsdkShim(found.path) && !writable.some(path => under(found.real, path)))
-      return found;
+    const data = dirname(shimDir);
+    const manager = canonical(join(dirname(found.real), "osdk"));
+    const global = join(data, "global");
+    // Resolve this entry before advancing to the next PATH directory. Otherwise a later
+    // system CLI can incorrectly win over the active OneSDK global install.
+    for (const rel of ["npm/bin", "pnpm/bin", "pnpm", "yarn/node_modules/.bin", "bun/bin", "deno/bin"]) {
+      const installed = candidate(join(global, rel));
+      if (installed && under(installed.real, global) && !isOsdkShim(installed.path) &&
+          !writable.some(path => under(installed.real, path))) return installed;
+    }
+    // Some Python or Node packages are installed into the active SDK itself, not global/npm.
+    for (const tool of ["python", "node"] as const) {
+      const root = selectedSdkRoot(manager, data, tool, writable);
+      if (!root || writable.some(dir => under(root, dir) || under(dir, root))) continue;
+      const installed = candidate(join(root, "bin"));
+      if (installed && under(installed.real, root) && !isOsdkShim(installed.path)) return { ...installed, managedRoot: root };
+    }
   }
   throw new Error("宿主没有安装命令 " + name);
 }
@@ -144,6 +185,7 @@ export function executorMounts(app: App, user: string, scope: CommandSandbox, ca
   const runtime = dirname(dirname(process.execPath));
   if (writable.some(dir => under(runtime, dir) || under(dir, runtime))) throw new Error("执行器运行库位于 Agent 可写目录");
   ro.push(runtime, file);
+  if (executable.managedRoot) ro.push(executable.managedRoot);
   // Standalone pnpm's bin launcher imports its sibling dist tree (outside node_modules).
   if (call.command === "pnpm" && basename(dirname(file)) === "bin") {
     const root = dirname(dirname(file));
@@ -166,7 +208,7 @@ export function executorMounts(app: App, user: string, scope: CommandSandbox, ca
     if (writable.some(dir => under(dir, modules) || under(modules, dir))) throw new Error("命令依赖与 Agent 可写目录重叠");
     ro.push(modules);
   }
-  const env: NodeJS.ProcessEnv = { HOME: home, PATH: [dirname(process.execPath), "/usr/local/bin", "/usr/bin", "/bin"].join(":"), LANG: process.env.LANG ?? "C", ...privateTmpEnv(true), ...runMounts.env };
+  const env: NodeJS.ProcessEnv = { HOME: home, PATH: [...(executable.managedRoot ? [join(executable.managedRoot, "bin")] : []), dirname(process.execPath), "/usr/local/bin", "/usr/bin", "/bin"].join(":"), LANG: process.env.LANG ?? "C", ...privateTmpEnv(true), ...runMounts.env };
   const account = accountOf(scope.profile);
   // A run whose AI account is someone else's (a member's run on the owner's AI login): a declared command
   // takes the requester's own login environment, never the AI account's.

@@ -186,8 +186,42 @@ it.skipIf(process.platform === "win32")("解析 OneSDK 共享 npm 的真实命�
   expect(plan.ro).not.toContain(data);
   expect(plan.ro).not.toContain(shim);
   expect(plan.links).toContainEqual({ path: bin, target: file });
+  // Preserve the administrator's PATH order even when a later old system install exists.
+  const systemBin = join(root, "system");
+  mkdirSync(systemBin);
+  writeFileSync(join(systemBin, "sample-tool"), "#!/bin/sh\necho old\n", { mode: 0o755 });
+  vi.stubEnv("PATH", [shims, systemBin].join(":"));
+  expect(executorMounts(app, "owner", scope, call, undefined, false, false).file).toBe(bin);
+  vi.stubEnv("PATH", shims);
   // A global launcher is not a grant to arbitrary files outside its install.
   rmSync(bin);
   symlinkSync(shim, bin);
   expect(() => executorMounts(app, "owner", scope, call, undefined, false, false)).toThrow("宿主没有安装命令");
+});
+
+it.skipIf(process.platform === "win32")("解析只在 OneSDK 当前 Python 环境安装的命令，不保留固定版本或整个管理目录", () => {
+  const data = join(root, "sdk"), shims = join(data, "shims"), manager = join(root, "manager/osdk");
+  const shim = join(dirname(manager), "osdk-shim");
+  const current = join(data, "installs/python/current"), launcher = join(current, "bin/fixture-python-cli");
+  for (const dir of [shims, dirname(manager), dirname(launcher)]) mkdirSync(dir, { recursive: true });
+  writeFileSync(shim, "#!/bin/sh\nexit 127\n", { mode: 0o755 });
+  writeFileSync(manager, `#!/bin/sh\n[ "$*" = "where python --offline" ] || exit 1\nprintf '%s\\n' '${current}'\n`, { mode: 0o755 });
+  writeFileSync(launcher, "#!/bin/sh\necho fixture\n", { mode: 0o755 });
+  symlinkSync(shim, join(shims, "fixture-python-cli"));
+  vi.stubEnv("PATH", shims);
+  const profile = agentProfileSchema.parse({ id: "fixture", command: process.execPath, transport: "acp" });
+  const scope = { profile, workspace: { ro: [], rw: [] } };
+  const call = { command: "fixture-python-cli", args: [], cwd: home };
+  const plan = executorMounts(app, "owner", scope, call, undefined, false, false);
+  expect(plan.file).toBe(launcher);
+  expect(plan.ro).toContain(current);
+  expect(plan.ro).not.toContain(data);
+  expect(plan.ro).not.toContain(shim);
+  expect(plan.env.PATH?.split(":")[0]).toBe(join(current, "bin"));
+  // A direct PATH entry for the same launcher also mounts the active Python dependencies.
+  vi.stubEnv("PATH", join(current, "bin"));
+  const direct = executorMounts(app, "owner", scope, call, undefined, false, false);
+  expect(direct.ro).toContain(current);
+  // A manager may never authorize an Agent-writable runtime root.
+  expect(() => executorMounts(app, "owner", { profile, workspace: { ro: [], rw: [current] } }, call, undefined, false, false)).toThrow();
 });
