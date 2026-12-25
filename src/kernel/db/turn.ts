@@ -1,0 +1,152 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { Db } from "./sync.ts";
+
+/**
+ * Whose turn it is (docs/v2/kernel/db/async-db.md §3). Queries run on other threads, so a function waits at every one of
+ * them, and others run meanwhile. What reads and then writes what follows from it must not have that happen in
+ * between. So whatever may write runs in a turn, and only one turn queries at a time.
+ *
+ * - It is taken where a piece of work starts, not in every function: a request that may write (app/http/server.ts),
+ *   a timer, an event of a process or a socket, and what is started side by side or without waiting for it
+ *   (`void turn(() => later())`, `Promise.all(xs.map((x) => turn(async () => …)))`). All it calls is in it.
+ * - Only while it queries. As soon as it waits for anything else (the network, a model, a process, a promise of
+ *   somebody else's) others get in, and its next query waits until they are through. So it never holds others up for
+ *   longer than its own queries take, and two of them cannot wait for each other for ever.
+ * - A turn inside a turn is part of it. Several side by side take theirs one after the other, and the outer one's
+ *   own next query comes after them: `void turn(…)` has done its first stretch by then, as it always had.
+ * - A write outside any turn is a turn of its own; a read outside waits for nobody.
+ */
+export type OpenTx = { db: Db; id: number; parts: number };
+export class Turn {
+  parent: Turn | null;
+  held = false;
+  /** Its function has ended. What that left running still asks in its name. */
+  over = false;
+  /** Queries under way for it, and its children that hold or wait for theirs. None: it is waiting for something else. */
+  busy = 0;
+  child: Turn | null = null;
+  line: { turn: Turn; go: () => void }[] = [];
+  taking: Promise<void> | null = null;
+  tx: OpenTx | null = null;
+  asked = 0;
+  since = 0;
+  /** What it last asked for: names it when it held others up. */
+  last = "";
+  private checking = false;
+  constructor(parent: Turn | null) { this.parent = parent; }
+
+  /** Idle at the end of this round of the event loop: whatever it waits for, it is not the database. */
+  check() {
+    if (!this.parent || !this.held || this.busy || this.checking) return;
+    this.checking = true;
+    soon(() => { this.checking = false; if (this.held && !this.busy) release(this); });
+  }
+}
+// The real one, whatever a test puts in its place.
+const soon = globalThis.setImmediate;
+const root = new Turn(null);
+root.held = true;
+const store = new AsyncLocalStorage<Turn | undefined>();
+
+export type TurnSeen = { waited: number; held: number; last: string };
+/** Told of every turn that is over or given up: the service's figures, and the load tests'. */
+export const turnWatch: { seen?: (t: TurnSeen) => void } = {};
+
+/** Who a turn is part of: not one that has ended and given it up. */
+const within = (t: Turn | null | undefined): Turn => { while (t?.parent && t.over && !t.held) t = t.parent; return t ?? root; };
+/** The turn this code runs in; null outside any. */
+export const currentTurn = (): Turn | null => store.getStore() ?? null;
+
+function hold(parent: Turn, t: Turn) {
+  parent.child = t;
+  t.parent = parent;
+  t.held = true;
+  t.since = performance.now();
+  if (!t.asked) t.asked = t.since;
+  t.check();
+}
+function next(parent: Turn) {
+  if (parent.child) return;
+  const w = parent.line.shift();
+  if (w) { hold(parent, w.turn); w.go(); }
+}
+const seen = (t: Turn) => turnWatch.seen?.({ waited: t.since - t.asked, held: performance.now() - t.since, last: t.last });
+function release(t: Turn) {
+  const parent = t.parent!;
+  t.held = false;
+  if (parent === root) seen(t);
+  t.asked = 0;
+  parent.child = null;
+  parent.busy--;
+  next(parent);
+  parent.check();
+}
+function finish(t: Turn) {
+  t.over = true;
+  // With something it started still at its first stretch, only after that.
+  if (t.held && !t.busy) release(t);
+}
+
+/** Without waiting, when nobody is in the way. */
+function takeNow(t: Turn): boolean {
+  const parent = (t.parent = within(t.parent));
+  if (!parent.held && (parent.taking || !takeNow(parent))) return false;
+  if (parent.child) return false;
+  parent.busy++;
+  hold(parent, t);
+  return true;
+}
+async function take(t: Turn): Promise<void> {
+  for (;;) {
+    const parent = (t.parent = within(t.parent));
+    if (!parent.held) { await ensure(parent); continue; }
+    parent.busy++;
+    if (!parent.child) { hold(parent, t); return; }
+    await new Promise<void>((go) => { parent.line.push({ turn: t, go }); });
+    return;
+  }
+}
+/** Holding its turn again, after it was given up. */
+function ensure(t: Turn): Promise<void> | undefined {
+  if (t.held) return undefined;
+  if (t.taking) return t.taking;
+  t.asked = performance.now();
+  if (takeNow(t)) return undefined;
+  return (t.taking = take(t).finally(() => { t.taking = null; }));
+}
+
+/** Run `fn` without others writing in between its queries (see above). */
+export function turn<T>(fn: () => T | Promise<T>): Promise<T> {
+  const t = new Turn(within(store.getStore()));
+  const waits = ensure(t);
+  return waits ? waits.then(() => start(t, fn)) : start(t, fn);
+}
+async function start<T>(t: Turn, fn: () => T | Promise<T>): Promise<T> {
+  try {
+    const p = store.run(t, fn);
+    t.check();
+    return await p;
+  } finally { finish(t); }
+}
+
+/** One query for the turn this code runs in; `send` is called once it may go. */
+export async function inTurn<T>(t: Turn, name: string, send: () => Promise<T>): Promise<T> {
+  // Something it started is at it: after that, like a part of its own.
+  if (t.held && t.child) return turn(send);
+  const waits = ensure(t);
+  if (waits) { await waits; if (t.child) return turn(send); }
+  t.busy++;
+  t.last = name;
+  try { return await send(); }
+  finally { t.busy--; t.check(); }
+}
+
+/** The transaction this code runs in, if it is on `db`. */
+export function openTxOf(db: Db): OpenTx | null {
+  for (let t: Turn | null | undefined = store.getStore(); t; t = t.parent) if (t.tx) return t.tx.db === db ? t.tx : null;
+  return null;
+}
+/** Nothing of the turn (or transaction) this code runs in for `fn`: what it does is on its own from the start. */
+export const apart = <T>(fn: () => T): T => store.exit(fn);
+/** Tests: whether anybody has or waits for a turn. */
+export const turnsIdle = () => !root.child && !root.line.length;

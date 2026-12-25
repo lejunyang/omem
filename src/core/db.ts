@@ -1,7 +1,8 @@
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type FunctionOptions } from "node:sqlite";
-import { noteSync, sqlName } from "../kernel/base/diagnostics/loop-monitor.ts";
-import { SQL_RECORDING, recordSql, recordCall, recordIterator } from "../kernel/db/sql-record.ts";
+import { readFileSync } from "node:fs";
+import * as sync from "../kernel/db/sync.ts";
+import { openSqliteFile, sqliteFilePath, sqliteFiles, type Db, type SqlChanges, type SqlColumn, type SqlParams, type SqlRow } from "../kernel/db/sync.ts";
+import { DbThreads } from "../kernel/db/threads.ts";
+import { currentTurn, inTurn, openTxOf, turn } from "../kernel/db/turn.ts";
 import { migrateModules } from "../kernel/modules/migrations.ts";
 import { v297 } from "../kernel/db/migrations/0297.ts";
 import { v298 } from "../kernel/db/migrations/0298.ts";
@@ -38,6 +39,10 @@ import { v328 } from "../kernel/db/migrations/0322-0346/0328.ts";
 import { v329 } from "../kernel/db/migrations/0322-0346/0329.ts";
 import { v330 } from "../kernel/db/migrations/0322-0346/0330.ts";
 
+export { dbBackend, noteWalUse, openSqliteFile, requireSqlite, sqlDriverDb, SqliteOnlyError, sqliteFilePath, walFileBytes, walFrameBytes } from "../kernel/db/sync.ts";
+export type { Db, DbBackend, SqlChanges, SqlColumn, SqlParams, SqlRow, WalSeen } from "../kernel/db/sync.ts";
+export { apart, turn } from "../kernel/db/turn.ts";
+
 export const BASELINE_VERSION = 296;
 /** Append core migrations in order. The first entry upgrades the baseline to version 297. */
 export const migrations: readonly string[] = [...v297, ...v298, ...v299, ...v300, ...v301, ...v302, ...v303, ...v304, ...v305, ...v306, ...v307, ...v308, ...v309, ...v310, ...v311, ...v312, ...v313, ...v314, ...v315, ...v316, ...v317, ...v318, ...v319, ...v320, ...v321, ...v322, ...v323, ...v324, ...v325, ...v326, ...v327, ...v328, ...v329, ...v330];
@@ -47,124 +52,13 @@ export function sqliteUpgradeMessage(version: number): string {
   return `这份库是第 ${version} 版，比基线（${BASELINE_VERSION}）旧；先用并基线之前的版本（dbece9793）打开一次升到 ${BASELINE_VERSION}`;
 }
 
-/**
- * The application's database handle. SQLite is `DatabaseSync` itself; an external database (PostgreSQL)
- * is an adapter with the same members the SQL entry below uses (`prepare`, `exec`, `isTransaction`,
- * `isOpen`, `close`). Modules never call either directly: they go through the entry functions.
- */
-export type Db = DatabaseSync;
-export type DbBackend = "sqlite" | "postgres";
-/** The synchronous facade an external backend provides (kernel/db/sql-driver/index.ts). */
-type DriverExecution = {
-  stmt(sql: string): SqlStatement; exec(sql: string): void;
-  readonly inTx: boolean;
-  begin(options?: { mode?: "deferred" | "immediate" }): void;
-  commit(): void; rollback(): void;
-  tx<T>(fn: () => T, options?: { mode?: "deferred" | "immediate" }): T;
-  close?(): void;
-};
-const executionDrivers = new WeakMap<Db, DriverExecution>();
-/** A feature that only exists for the SQLite file (vacuum, attach, dbstat, registered SQL functions). */
-export class SqliteOnlyError extends Error {
-  /** The HTTP answer when a route reaches it (app/http/server.ts reads statusCode). */
-  readonly statusCode = 409;
-  constructor(what: string) { super(`${what}只在 SQLite 数据库上可用；当前数据库是 PostgreSQL`); this.name = "SqliteOnlyError"; }
-}
-export function sqlDriverDb(driver: DriverExecution): Db {
-  let open = true;
-  const db = {
-    prepare: (sql: string) => driver.stmt(sql),
-    get isTransaction() { return driver.inTx; },
-    get isOpen() { return open; },
-    exec(sql: string) {
-      if (/^begin(?: immediate)?$/i.test(sql)) driver.begin(/immediate/i.test(sql) ? { mode: "immediate" } : { mode: "deferred" });
-      else if (/^commit$/i.test(sql)) driver.commit();
-      else if (/^rollback$/i.test(sql)) driver.rollback();
-      else driver.exec(sql);
-    },
-    close() { if (!open) return; open = false; driver.close?.(); },
-    function(name: string) { throw new SqliteOnlyError(`应用注册的 SQL 函数 ${name} `); },
-  } as unknown as Db;
-  executionDrivers.set(db, driver);
-  return db;
-}
-export function dbBackend(db: Db): DbBackend { return executionDrivers.has(db) ? "postgres" : "sqlite"; }
-/** Refuse a SQLite-file feature on another backend with a readable reason, before any SQL runs. */
-export function requireSqlite(db: Db, what: string) { if (executionDrivers.has(db)) throw new SqliteOnlyError(what); }
-const sqliteOnly = requireSqlite;
-
-/** Open a SQLite file without application migrations or connection pragmas. `timeout`: busy timeout in ms. */
-export function openSqliteFile(path: string, options: { readOnly?: boolean; timeout?: number } = {}): Db {
-  const start = performance.now();
-  try { return new DatabaseSync(path, options); }
-  finally { noteSync("sqlite open file", start); }
-}
-
-/**
- * The file each application connection opened (openDb), for the WAL size beside it. Only SQLite
- * connections are here; the PostgreSQL facade never is.
- */
-const sqliteFiles = new WeakMap<Db, string>();
-/** The application database file behind `db`; null for PostgreSQL, `:memory:` and other connections. */
-export function sqliteFilePath(db: Db): string | null {
-  const path = sqliteFiles.get(db);
-  return path && path !== ":memory:" ? path : null;
-}
-/** Size of the `-wal` file beside the database (0 when there is none). */
-export function walFileBytes(path: string): number {
-  try { return statSync(`${path}-wal`).size; } catch { return 0; }
-}
-/**
- * Bytes one WAL frame takes (page size + 24-byte frame header), from the WAL file's own header (the
- * page size is at byte 8, big-endian; 1 means 65536). Null when there is no WAL or no header yet.
- */
-export function walFrameBytes(path: string): number | null {
-  let fd: number | null = null;
-  try {
-    fd = openSync(`${path}-wal`, "r");
-    const head = Buffer.alloc(32);
-    if (readSync(fd, head, 0, 32, 0) < 32) return null;
-    const page = head.readUInt32BE(8);
-    return (page === 1 ? 65536 : page) + 24;
-  } catch {
-    return null;
-  } finally {
-    if (fd !== null) closeSync(fd);
-  }
-}
-/**
- * What core/wal-checkpoint.ts saw at its last checkpoint: frames in the WAL (`used`) and frames not yet
- * copied into the database (`pending`), in bytes. The WAL file itself keeps its size between resets (up
- * to journal_size_limit), so its size says little about how much of it is in use.
- */
-export type WalSeen = { usedBytes: number; pendingBytes: number; at: number };
-const walSeen = new WeakMap<Db, WalSeen>();
-export function noteWalUse(db: Db, seen: WalSeen) { walSeen.set(db, seen); }
-/** A write or commit this slow gets the WAL size in its stall line: a checkpoint inside a commit shows as a full WAL. */
-const WAL_NOTE_MS = 200;
-const walMb = (bytes: number) => (bytes / 2 ** 20).toFixed(1);
-/**
- * Only after a slow write: how much of the WAL was in use and not yet copied back at the checkpointer's
- * last look (a few seconds old at most while it runs), and one stat of the file now (none on the fast path).
- */
-function walDetail(db: Db, start: number): string | undefined {
-  if (performance.now() - start < WAL_NOTE_MS) return undefined;
-  const path = sqliteFilePath(db);
-  if (!path) return undefined;
-  const file = `文件 ${walMb(walFileBytes(path))} MB`;
-  const seen = walSeen.get(db);
-  return seen
-    ? `WAL 已用 ${walMb(seen.usedBytes)} MB、未写回 ${walMb(seen.pendingBytes)} MB（${Math.max(0, Math.round((Date.now() - seen.at) / 1000))} 秒前），${file}`
-    : `WAL ${file}`;
-}
-
 /** `through` is an absolute core version. A peer snapshot must already have a version, even if empty. */
 export function openDb(path: string, options: { through?: number; snapshot?: boolean } = {}): Db {
   const db = openSqliteFile(path, { timeout: 5000 });
   try {
-    let version = sqliteOne<{ user_version: number }>(db, "pragma user_version")!.user_version;
+    let version = sync.sqliteOne<{ user_version: number }>(db, "pragma user_version")!.user_version;
     // Changing journal_mode writes the file, so reject old databases first.
-    if (version < BASELINE_VERSION && (version !== 0 || options.snapshot || sqliteOne(db, "select 1 from sqlite_schema limit 1"))) {
+    if (version < BASELINE_VERSION && (version !== 0 || options.snapshot || sync.sqliteOne(db, "select 1 from sqlite_schema limit 1"))) {
       throw new Error(sqliteUpgradeMessage(version));
     }
     // synchronous = NORMAL: in WAL mode a commit no longer waits for fsync (the WAL is synced at
@@ -173,16 +67,16 @@ export function openDb(path: string, options: { through?: number; snapshot?: boo
     // automatic checkpoint inside a commit (on this thread) is only the fallback that keeps the WAL
     // bounded when that worker is not running (about 40 MB of 4 KB pages, instead of SQLite's 1000).
     // journal_size_limit: a WAL that grew past 64 MB is cut back to it when it starts over.
-    exec(db, "pragma journal_mode = wal; pragma foreign_keys = on; pragma synchronous = normal; pragma wal_autocheckpoint = 10000; pragma journal_size_limit = 67108864;");
+    sync.exec(db, "pragma journal_mode = wal; pragma foreign_keys = on; pragma synchronous = normal; pragma wal_autocheckpoint = 10000; pragma journal_size_limit = 67108864;");
     sqliteFiles.set(db, path);
     while (version < (options.through ?? SCHEMA_VERSION)) {
       const next = version === 0 ? BASELINE_VERSION : version + 1;
       const sql = version === 0
         ? readFileSync(new URL("../kernel/db/baseline.sql", import.meta.url), "utf8").replaceAll("\r\n", "\n")
         : migrations[version - BASELINE_VERSION];
-      tx(db, () => {
-        exec(db, sql);
-        exec(db, `pragma user_version = ${next}`);
+      sync.tx(db, () => {
+        sync.exec(db, sql);
+        sync.exec(db, `pragma user_version = ${next}`);
       });
       version = next;
     }
@@ -194,180 +88,138 @@ export function openDb(path: string, options: { through?: number; snapshot?: boo
   }
 }
 
-/** Join the caller's transaction when composing synchronous store operations. */
-export function withinTx<T>(db: Db, fn: () => T): T {
-  return inTx(db) ? fn() : tx(db, fn);
-}
-
 /**
- * All of `fn`'s writes, or none. Inside another transaction it is a part of that one: thrown out of `fn`, only its
- * own writes are taken back, and whoever catches the error goes on with the rest (`withinTx` leaves them in).
+ * The SQL entry: every query answers with a promise. A service's database is on threads of its own
+ * (`startDbThreads`); any other connection (a command, a reader process, a test, PostgreSQL's facade) runs a statement
+ * at once where it was asked, in the same order and with the same results.
+ *
+ * What reads and then writes what follows from it runs in a `turn` or a `tx` (kernel/db/turn.ts): others get in at every query.
  */
-export function tx<T>(db: Db, fn: () => T, options: { mode?: "deferred" | "immediate" } = {}): T {
-  if (inTx(db)) return txPart(db, fn);
-  const driver = executionDrivers.get(db);
-  // The facade times its own BEGIN (with the writer lock) and COMMIT (kernel/db/sql-driver/index.ts `timing`).
-  if (driver) return driver.tx(fn, options);
-  // Both can hold the main thread: waiting for another process's write lock (busy_timeout, up to
-  // 5 s), and the commit's sync to disk. Timed so a stall names them.
-  let start = performance.now();
-  db.exec(options.mode === "deferred" ? "begin" : "begin immediate");
-  noteSync(options.mode === "deferred" ? "sql begin" : "sql begin immediate（等写锁）", start);
-  try {
-    const result = fn();
-    start = performance.now();
-    db.exec("commit");
-    noteSync("sql commit", start, walDetail(db, start));
-    return result;
-  } catch (error) {
-    exec(db, "rollback");
-    throw error;
-  }
+type Conn = { threads: DbThreads | null; txOpen: boolean; line: (() => void)[] };
+const conns = new WeakMap<Db, Conn>();
+const connOf = (db: Db): Conn => { let c = conns.get(db); if (!c) conns.set(db, (c = { threads: null, txOpen: false, line: [] })); return c; };
+
+/** From here on the main thread only sends this database's queries. Off with OMEM_DB_THREADS=0: they run where they are asked, as before. */
+export function startDbThreads(db: Db): boolean {
+  const path = sqliteFilePath(db), c = connOf(db);
+  if (!path || process.env.OMEM_DB_THREADS === "0") return false;
+  c.threads ??= new DbThreads(path);
+  return true;
+}
+/** After what was asked so far. Queries go back to running where they are asked, on the connection itself. */
+export async function stopDbThreads(db: Db): Promise<void> {
+  const c = connOf(db), threads = c.threads;
+  c.threads = null;
+  await threads?.close();
+}
+export const dbThreads = (db: Db) => connOf(db).threads;
+
+const closeTx = (c: Conn) => { c.txOpen = false; for (const go of c.line.splice(0)) go(); };
+/** Behind the open transaction: on its connection, everything would be part of it. */
+const behindTx = async (c: Conn) => { while (c.txOpen) await new Promise<void>((go) => { c.line.push(go); }); };
+
+type How = "all" | "get" | "run" | "exec";
+const WRITES = /^\s*(?:insert|update|delete|replace|create|drop|alter|savepoint|release|rollback|vacuum|analyze|reindex|attach|detach|pragma)\b|^\s*with\b[\s\S]*\b(?:insert into|update|delete from)\b/i;
+function here(db: Db, how: How, sql: string, params: SqlParams): unknown {
+  return how === "all" ? sync.all(db, sql, ...params) : how === "get" ? sync.one(db, sql, ...params) : how === "run" ? sync.run(db, sql, ...params) : sync.exec(db, sql);
+}
+async function send(db: Db, how: How, sql: string, params: SqlParams, writes: boolean): Promise<unknown> {
+  const c = connOf(db);
+  if (openTxOf(db)) return c.threads ? c.threads.write(how, sql, params, "tx") : here(db, how, sql, params);
+  if (c.txOpen && (writes || !c.threads)) await behindTx(c);
+  if (!c.threads) return here(db, how, sql, params);
+  return writes ? c.threads.write(how, sql, params, "alone") : c.threads.read(how as "all" | "get", sql, params);
+}
+function ask(db: Db, how: How, sql: string, params: SqlParams): Promise<unknown> {
+  const writes = how === "run" || how === "exec" || WRITES.test(sql), t = currentTurn();
+  if (t) return inTurn(t, sql, () => send(db, how, sql, params, writes));
+  return writes ? turn(() => ask(db, how, sql, params)) : send(db, how, sql, params, writes);
 }
 
-let parts = 0;
-function txPart<T>(db: Db, fn: () => T): T {
-  const part = `part_${++parts}`;
-  exec(db, `savepoint ${part}`);
-  try {
-    const result = fn();
-    exec(db, `release savepoint ${part}`);
-    return result;
-  } catch (error) {
-    // A full disk ends the whole transaction by itself: there is nothing left to go back to.
-    if (inTx(db)) { exec(db, `rollback to savepoint ${part}`); exec(db, `release savepoint ${part}`); }
-    throw error;
-  }
-}
-
-export function inTx(db: Db): boolean {
-  return db.isTransaction;
-}
-
-export type SqlRow = Record<string, SQLOutputValue>;
-export type SqlParams = SQLInputValue[] | [Record<string, SQLInputValue>, ...SQLInputValue[]];
-export type SqlChanges = { changes: number | bigint; lastInsertRowid: number | bigint };
-export type SqlColumn = { column: string | null; database: string | null; name: string; table: string | null; type: string | null };
-/** A reusable statement owned by the SQL entry, with no driver methods exposed. */
-export interface SqlStatement {
-  all(...params: SqlParams): SqlRow[];
-  get(...params: SqlParams): SqlRow | undefined;
-  run(...params: SqlParams): SqlChanges;
-  iterate(...params: SqlParams): IterableIterator<SqlRow>;
-  columns(): SqlColumn[];
-}
-
-export function stmt(db: Db, sql: string): SqlStatement {
-  const name = sqlName(sql);
-  const start = performance.now();
-  const statement = (() => {
-    try { return db.prepare(sql); }
-    finally { noteSync(name, start); }
-  })();
-  let readAll = statement.all.bind(statement) as (...params: SqlParams) => SqlRow[];
-  let readOne = statement.get.bind(statement) as (...params: SqlParams) => SqlRow | undefined;
-  let write = statement.run.bind(statement) as (...params: SqlParams) => SqlChanges;
-  let rows = statement.iterate.bind(statement) as (...params: SqlParams) => IterableIterator<SqlRow>;
-  if (SQL_RECORDING) {
-    recordSql("stmt", sql);
-    const actualAll = readAll, actualOne = readOne, actualWrite = write, actualRows = rows;
-    readAll = (...params) => recordCall(db, "stmt", "all", sql, params, () => actualAll(...params));
-    readOne = (...params) => recordCall(db, "stmt", "get", sql, params, () => actualOne(...params));
-    write = (...params) => recordCall(db, "stmt", "run", sql, params, () => actualWrite(...params));
-    rows = (...params) => recordIterator(db, sql, params, actualRows(...params)) as IterableIterator<SqlRow>;
-  }
-  return {
-    all(...params) {
-      const start = performance.now();
-      try { return readAll(...params); } finally { noteSync(name, start); }
-    },
-    get(...params) {
-      const start = performance.now();
-      try { return readOne(...params); } finally { noteSync(name, start); }
-    },
-    run(...params) {
-      const start = performance.now();
-      try { return write(...params); } finally { noteSync(name, start, walDetail(db, start)); }
-    },
-    iterate(...params) {
-      const start = performance.now();
-      let iterator: IterableIterator<SqlRow>;
-      try { iterator = rows(...params); } finally { noteSync(name, start); }
-      const timed: IterableIterator<SqlRow> = {
-        [Symbol.iterator]() { return this; },
-        next() {
-          const start = performance.now();
-          try { return iterator.next(); } finally { noteSync(name, start); }
-        },
-        return() {
-          const start = performance.now();
-          try { return iterator.return!(); } finally { noteSync(name, start); }
-        },
-      };
-      return timed;
-    },
-    columns() {
-      const start = performance.now();
-      try { return statement.columns(); } finally { noteSync(name, start); }
-    },
-  };
-}
-
-export function iterate<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): IterableIterator<T> {
-  return stmt(db, sql).iterate(...params) as IterableIterator<T>;
-}
-
+export function all<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): Promise<T[]> { return ask(db, "all", sql, params) as Promise<T[]>; }
+export function one<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): Promise<T | undefined> { return ask(db, "get", sql, params) as Promise<T | undefined>; }
+export function run(db: Db, sql: string, ...params: SqlParams): Promise<SqlChanges> { return ask(db, "run", sql, params) as Promise<SqlChanges>; }
 /** Execute scripts and DDL; parameters belong in run/stmt. */
-export function exec(db: Db, sql: string): void {
-  const start = performance.now();
-  try { if (SQL_RECORDING) recordCall(db,"exec","exec",sql,[],()=>db.exec(sql)); else db.exec(sql); } finally { noteSync(sqlName(sql), start, walDetail(db, start)); }
+export function exec(db: Db, sql: string): Promise<void> { return ask(db, "exec", sql, []) as Promise<void>; }
+/** With replace=false, reserve a durable key exactly once. */
+export async function setKv(db: Db, key: string, value: string, replace = true): Promise<boolean> {
+  return (await run(db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value where ?=1",
+    key, value, Number(replace))).changes === 1;
+}
+/** One statement asked again and again. */
+export interface SqlStatement {
+  all(...params: SqlParams): Promise<SqlRow[]>;
+  get(...params: SqlParams): Promise<SqlRow | undefined>;
+  run(...params: SqlParams): Promise<SqlChanges>;
+  iterate(...params: SqlParams): AsyncGenerator<SqlRow>;
+}
+export function stmt(db: Db, sql: string): SqlStatement {
+  return { all: (...p) => all(db, sql, ...p), get: (...p) => one(db, sql, ...p), run: (...p) => run(db, sql, ...p), iterate: (...p) => iterate(db, sql, ...p) };
+}
+/** Row by row, for what is too much to hold at once: `for await (const row of iterate(…))`. */
+export async function* iterate<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): AsyncGenerator<T> {
+  const c = connOf(db);
+  if (openTxOf(db) && c.threads) { yield* await all<T>(db, sql, ...params); return; }
+  if (!c.threads) { if (c.txOpen && !openTxOf(db)) await behindTx(c); yield* sync.iterate<T>(db, sql, ...params); return; }
+  const pieces = c.threads.scan(sql, params);
+  try {
+    for (;;) {
+      const t = currentTurn(), piece = await (t ? inTurn(t, sql, () => pieces.next()) : pieces.next());
+      if (piece.done) return;
+      yield* piece.value as T[];
+    }
+  } finally { await pieces.return(undefined); }
 }
 
 /** SQLite file management and catalogue reads, separate from portable SQL. Refused on other backends. */
-export function sqliteAll<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T[] {
-  sqliteOnly(db, "SQLite 目录与文件查询"); return all<T>(db, sql, ...params);
-}
-export function sqliteOne<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T | undefined {
-  sqliteOnly(db, "SQLite 目录与文件查询"); return one<T>(db, sql, ...params);
-}
-export function sqliteRun(db: Db, sql: string, ...params: SqlParams): SqlChanges {
-  sqliteOnly(db, "SQLite 文件操作"); return run(db, sql, ...params);
-}
-export function sqliteExec(db: Db, sql: string): void { sqliteOnly(db, "SQLite 文件操作"); exec(db, sql); }
-export function sqliteFunction(db: Db, name: string, options: FunctionOptions, fn: (...args: SQLOutputValue[]) => SQLInputValue): void {
-  sqliteOnly(db, `应用注册的 SQL 函数 ${name} `);
-  const start = performance.now();
-  try { db.function(name, options, fn); } finally { noteSync(`sqlite function ${name}`, start); }
-}
+export async function sqliteAll<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): Promise<T[]> { sync.requireSqlite(db, "SQLite 目录与文件查询"); return all<T>(db, sql, ...params); }
+export async function sqliteOne<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): Promise<T | undefined> { sync.requireSqlite(db, "SQLite 目录与文件查询"); return one<T>(db, sql, ...params); }
+export async function sqliteRun(db: Db, sql: string, ...params: SqlParams): Promise<SqlChanges> { sync.requireSqlite(db, "SQLite 文件操作"); return run(db, sql, ...params); }
+export async function sqliteExec(db: Db, sql: string): Promise<void> { sync.requireSqlite(db, "SQLite 文件操作"); return exec(db, sql); }
 
-// Each call is timed (core/loop-monitor.ts): a query that holds the main thread is named in the stall log.
-export function all<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T[] {
-  const start = performance.now();
-  try {
-    if (SQL_RECORDING) return recordCall(db, "all", "all", sql, params, () => (db.prepare(sql).all as (...params: SqlParams) => SqlRow[])(...params)) as T[];
-    const statement = db.prepare(sql); return (statement.all as (...params: SqlParams) => SqlRow[])(...params) as T[];
-  }
-  finally { noteSync(sqlName(sql), start); }
-}
-export function one<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): T | undefined {
-  const start = performance.now();
-  try {
-    if (SQL_RECORDING) return recordCall(db, "one", "get", sql, params, () => (db.prepare(sql).get as (...params: SqlParams) => SqlRow | undefined)(...params)) as T | undefined;
-    const statement = db.prepare(sql); return (statement.get as (...params: SqlParams) => SqlRow | undefined)(...params) as T | undefined;
-  }
-  finally { noteSync(sqlName(sql), start); }
-}
-export function run(db: Db, sql: string, ...params: SqlParams) {
-  const start = performance.now();
-  try {
-    if (SQL_RECORDING) return recordCall(db, "run", "run", sql, params, () => (db.prepare(sql).run as (...params: SqlParams) => SqlChanges)(...params));
-    const statement = db.prepare(sql); return (statement.run as (...params: SqlParams) => SqlChanges)(...params);
-  }
-  finally { noteSync(sqlName(sql), start, walDetail(db, start)); }
-}
+export const inTx = (db: Db): boolean => !!openTxOf(db);
+/** Join the caller's transaction when composing store operations. */
+export async function withinTx<T>(db: Db, fn: () => T | Promise<T>): Promise<T> { return inTx(db) ? fn() : tx(db, fn); }
 
-/** With replace=false, reserve a durable key exactly once. */
-export function setKv(db: Db, key: string, value: string, replace = true) {
-  return run(db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value where ?=1",
-    key, value, Number(replace)).changes === 1;
+/**
+ * All of `fn`'s writes, or none; its own queries only, nobody else's come in between. Inside another transaction it is a
+ * part of that one: thrown out of `fn`, only its own writes are taken back, and whoever catches the error goes on
+ * with the rest (`withinTx` leaves them in). Nothing but queries is waited for in here: others' writes wait for its end.
+ */
+export function tx<T>(db: Db, fn: () => T | Promise<T>, options: { mode?: "deferred" | "immediate" } = {}): Promise<T> {
+  return turn(async () => {
+    const t = currentTurn()!, c = connOf(db), outer = openTxOf(db);
+    if (outer) {
+      const part = `part_${++outer.parts}`;
+      await exec(db, `savepoint ${part}`);
+      try {
+        const result = await fn();
+        await exec(db, `release savepoint ${part}`);
+        return result;
+      } catch (error) {
+        // A full disk ends the whole transaction by itself: there is nothing left to go back to.
+        await exec(db, `rollback to savepoint ${part}`).then(() => exec(db, `release savepoint ${part}`)).catch(() => {});
+        throw error;
+      }
+    }
+    const say = (what: "begin" | "commit" | "rollback") => inTurn(t, what, async () => {
+      if (!c.threads) return what === "begin" ? sync.begin(db, options.mode) : what === "commit" ? sync.commit(db) : sync.exec(db, "rollback");
+      await c.threads.write("exec", what === "begin" && options.mode !== "deferred" ? "begin immediate" : what, [], what === "begin" ? "begin" : "tx");
+    });
+    if (c.txOpen) await behindTx(c);
+    c.txOpen = true;
+    try {
+      await say("begin");
+      t.tx = { db, id: ++txs, parts: 0 };
+      try {
+        const result = await fn();
+        await say("commit");
+        return result;
+      } catch (error) {
+        await say("rollback").catch(() => {});
+        throw error;
+      }
+    } finally { t.tx = null; closeTx(c); }
+  });
 }
+let txs = 0;
