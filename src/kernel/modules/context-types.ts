@@ -18,6 +18,8 @@ export type Condition = {
 
 export type Injection = {
   id: string;
+  /** 给人看的名字，和种类的名字不是一回事时才写。 */
+  label?: string;
   /** 非空且不重复，一个逻辑 ID 只声明一次。 */
   slots: readonly Slot[];
   /** 每槽的 payload 名，键恰好覆盖 slots。 */

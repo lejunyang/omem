@@ -299,10 +299,11 @@ function carriedText(app: App, ref: string) {
   if (ref.startsWith("case:")) return one<{ ask: string }>(app.db, "select ask from reply_samples where id = ?", id)?.ask;
   if (ref.startsWith("lesson:")) return one<{ text: string }>(app.db, "select text from repo_lessons where id = ?", id)?.text;
   if (ref.startsWith("src:")) return one<{ title: string }>(app.db, "select title from sources where id = ?", id)?.title;
+  if (ref.startsWith("page:")) return one<{ title: string }>(app.db, "select title from pages where id = ?", id)?.title;
 }
 /** 记忆和页面以外、自动带进提示的内容（kernel/base/diagnostics/injection-uses.ts）。成串的目录（技能、档案）只列打开过的，分不出条的整段放在最后一行。 */
 function carriedLines(app: App, runId: string) {
-  const lines: string[] = [], blocks: string[] = [], labels = new Map(contextDeclarations().flatMap(({ declaration }) => declaration.read.injections.map(i => [i.id, declaration.label] as const)));
+  const lines: string[] = [], blocks: string[] = [], labels = new Map(contextDeclarations().flatMap(({ declaration }) => declaration.read.injections.map(i => [i.id, i.label ?? declaration.label] as const)));
   for (const { injection, refs } of carriedBy(app, runId)) {
     const own = Object.keys(refs).filter(ref => !ref.startsWith("mem:"));
     for (const ref of own.length > 8 ? own.filter(ref => refs[ref]) : own) {

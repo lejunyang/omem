@@ -6,7 +6,7 @@ import { zonedParts } from "../../../core/util.ts";
  * 自动带进提示的内容，这次运行里后来用上没有。带的时候在注入的公共出口记（agent/run/context-inputs.ts），一次运行、一种注入一行，
  * 用没用上只在这次运行自己的行里改，别的运行带过同一条不受影响。
  *
- * 一条的标识是 `mem:<id>`、`src:<id>`、`skill:<名>`、`agent:<名>`、`case:<id>`、`lesson:<id>`。运行里打开、调用了它，或者写出来的文字引用了它，
+ * 一条的标识是 `mem:<id>`、`src:<id>`、`page:<空间>/<路径>`、`skill:<名>`、`agent:<名>`、`case:<id>`、`lesson:<id>`。运行里打开、调用了它，或者写出来的文字引用了它，
  * 算用上；没有的算没用上。分不出一条条的整段（近况、焦点）记成一条 `block:<注入 id>`，只有回扫能说它用上没有（loops/improve/outcome-review.ts），
  * 没说之前不计入。跑完的运行才计入，满 30 天按天合起来，数据页照样能看以前的日期。
  */
@@ -54,12 +54,20 @@ export function writtenText(app: App, runId: string) {
   ].join("\n");
 }
 
+/** 文字里有没有引用这一条：页面看 [[路径]] 和 [[空间:路径]]，别的看编号。 */
+function citedIn(text: string, ref: string) {
+  const id = ref.slice(ref.indexOf(":") + 1);
+  if (!ref.startsWith("page:")) return text.includes(id);
+  const at = id.indexOf("/"), names = [id.slice(at + 1), `${id.slice(0, at)}:${id.slice(at + 1)}`];
+  return names.some(name => ["]]", "|", "#"].some(end => text.includes(`[[${name}${end}`)));
+}
+
 /** 运行跑完：引用过的算用上，这次的计入统计。技能和档案写出名字不算用，读了、调了才算。 */
 export function settleCarried(app: App, runId: string) {
   const open = rowsOf(app, runId).flatMap(r => Object.keys(r.refs).filter(ref => r.refs[ref] === 0 && !/^(skill|agent):/.test(ref)));
   if (open.length) {
     const text = writtenText(app, runId);
-    markCarried(app, runId, open.filter(ref => text.includes(ref.slice(ref.indexOf(":") + 1))));
+    markCarried(app, runId, open.filter(ref => citedIn(text, ref)));
   }
   run(app.db, "update injection_uses set done = 1 where run_id = ?", runId);
 }
