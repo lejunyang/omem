@@ -51,8 +51,8 @@ function nativeWorker(body: string) {
 
 it("先存入 runs 的旧名运行在接管后由模块处理，开关开恢复同一处理者", () => {
   nativeWorker(`
-    const app = testApp();
-    insertOldRun(app, "old-queued");
+    const app = await testApp();
+    await insertOldRun(app, "old-queued");
     setModulesForTests([m]);
     runKinds.push(kind);
     assert.throws(() => syncModules({}), /sample.*old-check/);
@@ -60,7 +60,7 @@ it("先存入 runs 的旧名运行在接管后由模块处理，开关开恢复�
     syncModules({});
     assert.equal(handlers.get(kind), handler);
     try {
-      startWorker(app);
+      await startWorker(app);
       const first = await waitForRun(app, "old-queued");
       assert.equal(first.status, "done");
       assert.deepEqual(first.output, { checked: true });
@@ -69,7 +69,7 @@ it("先存入 runs 的旧名运行在接管后由模块处理，开关开恢复�
       syncModules({});
       syncModules({});
       assert.equal(handlers.get(kind), handler);
-      const next = createRun(app, { kind, title: "再次校对", userId: "owner" });
+      const next = await createRun(app, { kind, title: "再次校对", userId: "owner" });
       assert.equal((await waitForRun(app, next.id)).status, "done");
       assert.equal(calls, 2);
     } finally { stopWorker(); app.db.close(); }
@@ -78,19 +78,19 @@ it("先存入 runs 的旧名运行在接管后由模块处理，开关开恢复�
 
 it("模块关闭后重开同一数据目录，原排队和延期运行取消且不回落核心处理者", () => {
   nativeWorker(`
-    let app = testApp();
+    let app = await testApp();
     const home = app.home;
     setModulesForTests([m]);
     syncModules({});
-    insertOldRun(app, "restart-queued");
-    insertOldRun(app, "restart-deferred", new Date(Date.now() + 3600000).toISOString());
+    await insertOldRun(app, "restart-queued");
+    await insertOldRun(app, "restart-deferred", new Date(Date.now() + 3600000).toISOString());
     app.db.close();
     writeHomeConfig(home, { modules: { disabled: [m.id] } });
-    app = openHome(home);
+    app = await openHome(home);
     let coreCalls = 0;
     handlers.set(kind, async () => { coreCalls++; return { core: true }; });
     try {
-      startWorker(app);
+      await startWorker(app);
       for (const id of ["restart-queued", "restart-deferred"]) {
         const row = await waitForRun(app, id);
         assert.equal(row.status, "cancelled");
@@ -100,8 +100,8 @@ it("模块关闭后重开同一数据目录，原排队和延期运行取消且�
       assert.equal(coreCalls, 0);
       syncModules({});
       assert.equal(handlers.get(kind), handler);
-      assert.equal(getRun(app, "restart-queued").status, "cancelled");
-      assert.equal(getRun(app, "restart-deferred").status, "cancelled");
+      assert.equal((await getRun(app, "restart-queued")).status, "cancelled");
+      assert.equal((await getRun(app, "restart-deferred")).status, "cancelled");
     } finally { stopWorker(); app.db.close(); }
   `);
 });
@@ -284,7 +284,7 @@ it("同一模块开关开后角色分组、运行处理者和定时均与首次�
   nativeWorker(`
     const { roleFile, roleGroups, upkeepRoles } = await import(${url("src/kernel/agent/role-catalog.ts")});
     const { defaultSchedule, ensureDefaultSchedules, listSchedules, triggerSchedule } = await import(${url("src/kernel/runs/scheduler.ts")});
-    const app = testApp();
+    const app = await testApp();
     const file = new URL("file:///editor.md");
     let ticks = 0;
     m.adopts.roles = ["old-editor"];
@@ -293,29 +293,29 @@ it("同一模块开关开后角色分组、运行处理者和定时均与首次�
     m.schedules = [{ id: "old-daily", kind: "old-tick", cron: "17 3 * * *", enabled: true, label: "每天校对", run() { ticks++; } }];
     setModulesForTests([m]);
     syncModules({});
-    ensureDefaultSchedules(app);
+    await ensureDefaultSchedules(app);
     const groups = structuredClone(roleGroups);
     const upkeep = [...upkeepRoles];
     const defaults = defaultSchedule("old-daily");
-    const schedules = listSchedules(app);
+    const schedules = await listSchedules(app);
     try {
-      startWorker(app);
+      await startWorker(app);
       syncModules({ modules: { disabled: [m.id] } });
       assert.throws(() => roleFile("old-editor"), e => e.status === 404);
       assert.equal(handlers.has(kind), false);
-      assert.equal(triggerSchedule(app, "old-daily"), false);
+      assert.equal(await triggerSchedule(app, "old-daily"), false);
       syncModules({});
       syncModules({});
-      ensureDefaultSchedules(app);
+      await ensureDefaultSchedules(app);
       assert.equal(roleFile("old-editor"), file);
       assert.deepEqual(roleGroups, groups);
       assert.deepEqual([...upkeepRoles], upkeep);
       assert.equal(handlers.get(kind), handler);
       assert.deepEqual(defaultSchedule("old-daily"), defaults);
-      assert.deepEqual(listSchedules(app), schedules);
-      const next = createRun(app, { kind, title: "再次校对", userId: "owner" });
+      assert.deepEqual(await listSchedules(app), schedules);
+      const next = await createRun(app, { kind, title: "再次校对", userId: "owner" });
       assert.equal((await waitForRun(app, next.id)).status, "done");
-      assert.equal(triggerSchedule(app, "old-daily"), true);
+      assert.equal(await triggerSchedule(app, "old-daily"), true);
       assert.equal(calls, 1);
       assert.equal(ticks, 1);
     } finally { stopWorker(); app.db.close(); }

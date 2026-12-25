@@ -19,7 +19,7 @@ describe("a 关注's meeting: what the listening agent noted, end to end", async
   const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => {
     await releaseAll();
-    server.close();
+    await server.close();
   });
 
   it("goes into the 关注's conversation, unless the window stayed quiet", async () => {

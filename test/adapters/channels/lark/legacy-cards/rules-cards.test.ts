@@ -27,9 +27,9 @@ beforeEach(async () => {
   setLarkCliForTests(async () => ({ code: 0, data: {} }));
   // Exercise module startup with a local client and no recovery jobs.
   vi.spyOn(bot, "startLarkBot").mockResolvedValue({ stop() {} } as never);
-  vi.spyOn(docs, "resumeRefresh").mockReturnValue(false);
-  vi.spyOn(wiki, "resumeCrawls").mockImplementation(() => {});
-  vi.spyOn(knowledge, "backfillFailures").mockReturnValue(0);
+  vi.spyOn(docs, "resumeRefresh").mockResolvedValue(false);
+  vi.spyOn(wiki, "resumeCrawls").mockImplementation(async () => {});
+  vi.spyOn(knowledge, "backfillFailures").mockResolvedValue(0);
   vi.spyOn(auth, "watchOwnerLogin").mockImplementation(() => {});
   vi.spyOn(auth, "cliUser").mockResolvedValue(null);
 });

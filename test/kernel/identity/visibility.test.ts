@@ -32,9 +32,9 @@ describe("who may see a source", async () => {
     const allowed = String(url).includes("/doc_ok/") && auth === "Bearer at_ann";
     return new Response(JSON.stringify({ code: 0, data: { auth_result: allowed } }));
   }) as typeof fetch);
-  afterAll(() => {
+  afterAll(async () => {
     setAuthFetchForTests(null);
-    server.close();
+    await server.close();
   });
   const base = app.baseUrl!;
 

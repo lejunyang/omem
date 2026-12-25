@@ -15,7 +15,7 @@ beforeEach(async () => {
   app = await testApp();
   testLarkConfig(app).enabled = true;
   testLarkConfig(app).capture.attachments = false;
-  vi.spyOn(sessions, "maybeSummarize").mockImplementation(() => null);
+  vi.spyOn(sessions, "maybeSummarize").mockImplementation(async () => null);
 });
 afterEach(() => {
   setLarkCliForTests(null);

@@ -185,7 +185,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     app.db.close();
     // The process is gone at that moment: nothing of it cleans up.
     const code = `const { App } = await import(${JSON.stringify(new URL("../../../src/core/app.ts", import.meta.url).href)}); const { carryOut } = await import(${JSON.stringify(new URL("../../../src/context/erasure/history/carry-out.ts", import.meta.url).href)}); const { findErased } = await import(${JSON.stringify(new URL("../../../src/context/erasure/history/find.ts", import.meta.url).href)});
-      const app = App.open(process.argv[1]); carryOut(app, findErased(app, app.libraryDir), { on: (s) => { if (s === ${JSON.stringify(at)}) process.kill(process.pid, "SIGKILL"); } }); console.log("done");`;
+      const app = App.open(process.argv[1]); await carryOut(app, await findErased(app, app.libraryDir), { on: (s) => { if (s === ${JSON.stringify(at)}) process.kill(process.pid, "SIGKILL"); } }); console.log("done");`;
     const r = spawnSync(process.execPath, ["--no-warnings", "--input-type=module", "-e", code, app.home], { encoding: "utf8" });
     expect(r.stdout, r.stderr).not.toContain("done");
     const again = await open(app.home), found = files(again.libraryDir);

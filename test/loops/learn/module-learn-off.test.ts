@@ -110,18 +110,18 @@ it("重启关闭后所有学习入口撤下，旧队列取消并写原因，再�
     import { openHome } from "./test/helpers.ts";
     import { createRun, getRun, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
     import "./src/kernel/agent/jobs.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
-      startWorker(app);
+      await startWorker(app);
       for (const id of ${JSON.stringify(queued)}) {
         const r = await waitForRun(app, id);
         assert.equal(r.status, "cancelled");
         assert.equal(r.error, "模块 learn 已关闭");
       }
       for (const kind of ["tutor", "learn-feed"]) {
-        const r = createRun(app, { kind, title: "关闭后出卡", userId: "owner", spaceId: "personal" });
+        const r = await createRun(app, { kind, title: "关闭后出卡", userId: "owner", spaceId: "personal" });
         assert.equal((await waitForRun(app, r.id)).status, "cancelled");
-        assert.equal(getRun(app, r.id).error, "模块 learn 已关闭");
+        assert.equal((await getRun(app, r.id)).error, "模块 learn 已关闭");
       }
     } finally { stopWorker(); app.db.close(); }
   `;

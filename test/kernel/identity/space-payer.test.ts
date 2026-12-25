@@ -66,12 +66,12 @@ describe("background work in a member's personal space", () => {
     await expect((() => start(fallback))()).resolves.not.toThrow();
     const credential = { holder: member.id, requester: member.id, backend: codex.id, kind: "example" };
     const use = (holder: string, requester: string) => ({ ...own, [credentials.credentialUse]: { ...credential, holder, requester } });
-    const valid = vi.spyOn(credentials, "mayUseCredential").mockReturnValue(true);
+    const valid = vi.spyOn(credentials, "mayUseCredential").mockResolvedValue(true);
     try {
       await expect((() => start(use(member.id, member.id)))()).resolves.not.toThrow();
       await expect(() => start(use("other", member.id))).rejects.toThrow(/凭据/);
       await expect(() => start(use(member.id, "other"))).rejects.toThrow(/凭据/);
-      valid.mockReturnValue(false);
+      valid.mockResolvedValue(false);
       await expect(() => start(use(member.id, member.id))).rejects.toThrow(/凭据/);
     } finally { valid.mockRestore(); }
     await expect(() => recordIsolation(app, null, "owner", own)).rejects.toThrow();

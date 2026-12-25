@@ -94,7 +94,7 @@ describe("answers in groups and where thinking bubbles go", async () => {
     setCotSdk(null);
     setLarkBotClient("main", null);
     await releaseAll();
-    server.close();
+    await server.close();
   });
   const send = async (e: ReturnType<typeof event>) => {
     await bot.message(e);

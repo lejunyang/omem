@@ -156,9 +156,9 @@ describe("someone looking for the owner: free checks, a small triage, then maybe
     const m = msg("@本人 这个配置在哪改？", { thread_id: `omt_ingest_${status}` });
     const pending = await futureIngest((await store([m])).id!);
     const first = (await queueMention(app, group, [m], "ou_owner"))!;
-    const listener = (e: AppEvent) => {
+    const listener = async (e: AppEvent) => {
       if (e.type === "run-event" && e.runId === first.id && e.event.type === "status" && (e.event.data as { text: string }).text === "等这几条消息的整理结束") {
-        stopRun(app, pending.id, status === "failed" ? "整理失败" : undefined);
+        await stopRun(app, pending.id, status === "failed" ? "整理失败" : undefined);
       }
     };
     app.events.on("event", listener);

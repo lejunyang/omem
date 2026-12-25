@@ -56,7 +56,7 @@ describe("飞书访客提问和成员进群", async () => {
     bot.stop();
     setLarkCliForTests(null);
     await releaseAll();
-    server.close();
+    await server.close();
   });
   await linkIdentity(app, (await createUser(app, { id: "member", name: "小林" })).id, "lark", "ou_member");
   const profile = { prompt: "查值班手册。", tools: ["search"], guest: {} };

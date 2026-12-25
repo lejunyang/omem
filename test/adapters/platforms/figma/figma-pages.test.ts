@@ -177,7 +177,7 @@ describe("Figma pages", async () => {
 
   it("keeps a watched file page by page, and the whole-file source kept before goes", async () => {
     // Kept whole before pages were.
-    savePlatformDoc(app, { userId: "ann", spaceId: "personal-ann", provider: "connect-figma", kind: "file", id: "K1", doc: { title: "示例商城规范", text: "旧的整份大纲" } });
+    await savePlatformDoc(app, { userId: "ann", spaceId: "personal-ann", provider: "connect-figma", kind: "file", id: "K1", doc: { title: "示例商城规范", text: "旧的整份大纲" } });
     expect(await tool("connect_watch", { provider: "figma", kind: "file", target: "https://www.figma.com/design/K1/x", title: "规范" })).toMatch(/已盯着/);
     await syncWatches(app, { force: true });
     const w = (await listWatches(app, "ann"))[0];

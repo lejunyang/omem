@@ -41,13 +41,13 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
     if (originalDirectory === undefined) delete process.env.OMEM_SQL_DRIVER_DIR; else process.env.OMEM_SQL_DRIVER_DIR = originalDirectory;
     expect(existsSync(pg.dir)).toBe(false);
   }, 30000);
-  it("connects, checks the complete baseline, and reads a small query", () => {
+  it("connects, checks the complete baseline, and reads a small query", async () => {
     expect(driver.get("select 1 as n")).toEqual({ n: 1 });
     // Configuration never stores a password; the Windows cluster's random one arrives through the configured environment variable.
     const { password, ...connection } = driverOptions().connection;
     if (password) process.env.OMEM_TEST_PG_PASSWORD = password;
-    const check = (() => {
-      try { return checkPostgres({ database: databaseSchema.parse({ backend: "postgres", postgres: { ...connection, passwordEnv: "OMEM_TEST_PG_PASSWORD" } }) }, pg.dir); }
+    const check = await (async () => {
+      try { return await checkPostgres({ database: databaseSchema.parse({ backend: "postgres", postgres: { ...connection, passwordEnv: "OMEM_TEST_PG_PASSWORD" } }) }, pg.dir); }
       finally { delete process.env.OMEM_TEST_PG_PASSWORD; }
     })();
     expect(check.version).toMatch(/^PostgreSQL 16/); expect(check.missingTables).toEqual([]); expect(check.missingFunctions).toEqual([]);

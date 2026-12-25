@@ -104,7 +104,7 @@ describe("委托审批：本人的运行用成员的飞书身份写文档", () =
     expect((await answerAsk(app, second.ask.id, { by: member, approved: true, deferEffects: true })).status).toBe("answered");
     await updateUser(app, member, { disabled: true });
     // Even with the answer list not checked again, the executor itself refuses.
-    vi.spyOn(recipients, "requireAnswerer").mockImplementation(() => undefined);
+    vi.spyOn(recipients, "requireAnswerer").mockImplementation(async () => undefined);
     await vi.waitFor(async () => expect((await getAsk(app, second.ask.id)).result).toBe(`失败：${STALE}`));
     expect(seen).toHaveLength(0);
   });

@@ -32,7 +32,7 @@ describe("threads: continuity, merging, lanes, commands", async () => {
   const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => {
     await releaseAll();
-    server.close();
+    await server.close();
   });
   const answer = async (runId: string | null) => {
     const r = await waitForRun(app, runId!);

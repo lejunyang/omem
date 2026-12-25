@@ -310,14 +310,14 @@ it("关掉重启的 worker 取消排队的收尾和临期预查，写原因，�
     import "./src/main.ts";
     import { openHome } from "./test/helpers.ts";
     import { createRun, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
-      startWorker(app);
+      await startWorker(app);
       for (const id of ${JSON.stringify([settle.id, check.id])}) {
         const old = await waitForRun(app, id);
         assert.equal(old.status, "cancelled"); assert.equal(old.error, "模块 items 已关闭");
       }
-      const next = createRun(app, { kind: "item-settle", userId: "owner", spaceId: "personal", title: "关着时排的收尾", input: { expiring: [], task: "" } });
+      const next = await createRun(app, { kind: "item-settle", userId: "owner", spaceId: "personal", title: "关着时排的收尾", input: { expiring: [], task: "" } });
       const cancelled = await waitForRun(app, next.id);
       assert.equal(cancelled.status, "cancelled"); assert.equal(cancelled.error, "模块 items 已关闭");
     } finally { stopWorker(); app.db.close(); }

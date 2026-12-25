@@ -23,9 +23,9 @@ describe("sharing between servers", async () => {
   const a = await boot(await readyHome(homeA), { port: 0, quiet: true, background: false });
   const b = await boot(await readyHome(homeB), { port: 0, quiet: true, background: false });
   stopWorker();
-  afterAll(() => {
-    a.server.close();
-    b.server.close();
+  afterAll(async () => {
+    await a.server.close();
+    await b.server.close();
   });
   const A = a.app;
   const B = b.app;

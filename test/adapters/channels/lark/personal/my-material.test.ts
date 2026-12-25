@@ -24,7 +24,7 @@ await linkIdentity(app, "ann", "lark", "ou_ann", { appId: "cli_omem" });
 await storeConnection(app, { userId: "ann", provider: "lark", accountId: "on_ann", accountName: "ann", scopes: scopesFor("lark", ["messages", "docs"]), accessToken: "at", refreshToken: "rt", expiresIn: 7200, refreshExpiresIn: 604800 });
 await setChatCapture(app, "ann", { group: true });
 const tokens: Record<string, string> = Object.fromEntries(await seqMap(["ann", "bob", "owner"], async (id) => [id, await createApiToken(app, id, "测试")]));
-afterAll(() => { setLarkCliForTests(null); server.close(); });
+afterAll(async () => { setLarkCliForTests(null); await server.close(); });
 afterEach(async () => { for (const table of ["capture_settings", "capture_rules", "sources", "source_moves"]) await run(app.db, `delete from ${table}`); });
 
 const ORIGIN = "https://tenant.larkoffice.com";

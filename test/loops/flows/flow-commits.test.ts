@@ -158,7 +158,7 @@ describe("没人认领的提交", () => {
     await run(t.app.db, "update items set status='open',user_id='someone' where id=?", item.id);
     await expect(() => claimCommits(t.app, r.id, args)).rejects.toThrow("本人可写");
     await run(t.app.db, "update items set user_id='owner' where id=?", item.id);
-    const noWrite = vi.spyOn(users, "canWrite").mockReturnValue(false);
+    const noWrite = vi.spyOn(users, "canWrite").mockResolvedValue(false);
     await expect(() => claimCommits(t.app, r.id, args)).rejects.toThrow("本人可写"); noWrite.mockRestore();
     expect((await callTool(ctx, "claim_commits", args)).isError).toBe(false);
     const fake = await createRun(t.app, { userId: "owner", kind: "commit-claim", title: "另一个批次", input: r.input });

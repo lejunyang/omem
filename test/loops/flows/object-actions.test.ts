@@ -234,7 +234,7 @@ describe("规则：对象状态变化", () => {
     expect(await listFirings(app, elsewhere.id)).toHaveLength(0);
     expect(await listFirings(app, titled.id)).toHaveLength(1);
   });
-  it("保存时核对对象类型、状态、字段和动作", () => {
+  it("保存时核对对象类型、状态、字段和动作", async () => {
     await expect(() => rule({ objectKind: "missing:change" })).rejects.toThrow("没有这种对象");
     await expect(() => rule({ objectKind: kind, objectStatuses: ["gone"] })).rejects.toThrow("没有这些状态");
     await expect(() => rule({ objectStatuses: ["merged"] })).rejects.toThrow("先选是哪种对象");

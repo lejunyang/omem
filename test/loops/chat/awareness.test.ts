@@ -44,7 +44,7 @@ describe("runs that know about each other and about the owner", async () => {
   afterAll(async () => {
     setLarkCliForTests(null);
     await releaseAll();
-    server.close();
+    await server.close();
   });
   beforeEach(() => {
     writeFileSync(prompts, "");

@@ -12,7 +12,7 @@ describe("independent driver SQL entries", () => {
     } };
     const db = sqlDriverDb(driver);
     expect(await all(db, "select id from example")).toEqual([{ id: 1 }]);
-    expect(stmt(db, "select id from example").columns()).toEqual([]);
+    expect(await stmt(db, "select id from example").all()).toEqual([{ id: 1 }]);
     await tx(db, async () => { expect(inTx(db)).toBe(true); await run(db, "insert into example values(?)", 1); });
     expect(inTx(db)).toBe(false);
     expect(driver.begin).toHaveBeenCalledTimes(1);

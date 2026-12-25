@@ -177,7 +177,7 @@ async function hourWithout(minutes = 61) {
 
 it("关掉一小时：按没有这条规则收下，标着还没判过，不归队；恢复后补判，该不收的三处都没有", async () => {
   const seen: string[] = [];
-  vi.spyOn(mentions, "queueMention").mockImplementation((_app, _chat, list) => { seen.push(...list.map((m) => String(m.content))); return null; });
+  vi.spyOn(mentions, "queueMention").mockImplementation(async (_app, _chat, list) => { seen.push(...list.map((m) => String(m.content))); return null; });
   await sentence();
   const gone = say("招聘的薪资范围定了"), kept = say("方案定了");
   await hourWithout(50);

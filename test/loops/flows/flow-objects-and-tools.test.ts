@@ -207,7 +207,7 @@ describe("对象与工具", () => {
   it("本人完成上一段时写的话已经定了下一段：下一段任务带上原话；拿不准就等新依据", async () => {
     const flow = [stage("a", { by: "wait" }), stage("pick", { by: "owner", note: "在评审概览里定每个问题", done: "定好了要发的问题" }), stage("send", { note: "把定为改的问题发到合并请求" })];
     const { app, item, s } = await setup(flow, { autoAdvance: 20 });
-    vi.mocked(decisionReady).mockReturnValue(true);
+    vi.mocked(decisionReady).mockResolvedValue(true);
     vi.mocked(decide).mockResolvedValue({ choice: "yes", probabilities: { yes: 0.9, no: 0.1 }, confidence: 0.9, by: "test" });
     await ownerAction(app, item.id, "a", "done", "问题都认可，发到 MR 吧", "owner");
     expect(vi.mocked(decide).mock.calls[0][2]).toMatchObject({ type: "yesno" });

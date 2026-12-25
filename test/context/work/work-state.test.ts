@@ -54,7 +54,7 @@ describe("work state: facts, the nightly write-up, and where it is read", async 
   const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => {
     await releaseAll();
-    server.close();
+    await server.close();
   });
 
   const base = Date.now() - 2 * 86400_000;

@@ -346,18 +346,18 @@ it("六个一起关走真实重启：入口都撤下，排队的运行取消并�
     import { getStage } from "./src/loops/flows/store.ts";
     import "./src/kernel/agent/jobs.ts";
     import { attachFlows } from "./src/loops/flows/engine.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
       // As the service's start-up does (src/main.ts): the flows follow their runs.
       attachFlows(app);
-      startWorker(app);
+      await startWorker(app);
       for (const [id, module] of ${JSON.stringify(cancelled)}) {
         const r = await waitForRun(app, id);
         assert.equal(r.status, "cancelled", id);
         assert.equal(r.error, "模块 " + module + " 已关闭", id);
       }
       assert.notEqual((await waitForRun(app, ${JSON.stringify(trialRun)})).status, "cancelled");
-      assert.deepEqual([getStage(app, ${JSON.stringify(tried.id)}, "try").state, getStage(app, ${JSON.stringify(tried.id)}, "try").note], ["blocked", "无法开始：研究功能不可用"]);
+      assert.deepEqual([(await getStage(app, ${JSON.stringify(tried.id)}, "try")).state, (await getStage(app, ${JSON.stringify(tried.id)}, "try")).note], ["blocked", "无法开始：研究功能不可用"]);
       // The run made earlier for a design cannot run (flows/objects.ts stageOfRun).
       const write = await waitForRun(app, ${JSON.stringify(writeRun)});
       assert.deepEqual([write.status, write.error], ["failed", "方案功能不可用"]);

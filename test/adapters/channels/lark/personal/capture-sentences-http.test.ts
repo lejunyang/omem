@@ -35,7 +35,7 @@ beforeEach(() => {
   });
 });
 afterEach(async () => { model.stop(); await run(app.db, "delete from capture_rules"); await updateUser(app, "ann", { settings: { captureJudge: undefined } }); app.config.materials.judge = { use: "follow", provider: "", model: "" }; });
-afterAll(() => { setLarkCliForTests(null); server.close(); });
+afterAll(async () => { setLarkCliForTests(null); await server.close(); });
 
 async function call(who: string, method: string, path: string, body?: unknown) {
   const r = await fetch(`${app.baseUrl}${path}`, { method, headers: { authorization: `Bearer ${tokens[who]}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });

@@ -150,7 +150,7 @@ describe("usage quota", () => {
       expect(answer).toMatch(/（guarded 触发了风控，拒绝回答这次请求（判定可能违反提供方关于开发竞品模型的条款），这次改由 spare 回答。）$/);
     } finally {
       await releaseAll();
-      server.close();
+      await server.close();
     }
   }, 60_000);
 
@@ -168,7 +168,7 @@ describe("usage quota", () => {
       expect(await outOfQuotaList(app)).toEqual([]);
     } finally {
       await releaseAll();
-      server.close();
+      await server.close();
     }
   }, 60_000);
 
@@ -195,7 +195,7 @@ describe("usage quota", () => {
       expect(second.some((t) => /额度用完了/.test(t))).toBe(false);
     } finally {
       await releaseAll();
-      server.close();
+      await server.close();
     }
   }, 60_000);
 
@@ -239,7 +239,7 @@ describe("usage quota", () => {
       }
     } finally {
       await releaseAll();
-      server.close();
+      await server.close();
     }
   }, 60_000);
 });

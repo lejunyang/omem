@@ -20,7 +20,7 @@ describe("an agent process killed by a signal", async () => {
   const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => {
     await releaseAll();
-    server.close();
+    await server.close();
   });
   const turn = async () => {
     const t = await createThread(app, { spaceId: "personal", channel: "web", userId: "owner" });

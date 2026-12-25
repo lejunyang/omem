@@ -89,7 +89,7 @@ describe("the owner's say", async () => {
     await moveSource(app, id, "project-a", "旁证都指向项目 A", "ai", undefined, undefined, { citedBy: [{ space: "project-a" }] });
     const entry = (await homingOverview(app)).moved[0];
     expect(entry).toMatchObject({ sourceId: id, from: "personal", to: "project-a", mode: "ai", returnable: true, detail: { citedBy: [{ space: "project-a" }] } });
-    returnSource(app, id);
+    await returnSource(app, id);
     expect((await getSource(app, id)).spaceId).toBe("personal");
     expect((await sourceRoute(app, id))?.mode).toBe("manual");
     expect((await homingOverview(app)).moved[0].returnable).toBe(false);
@@ -163,7 +163,7 @@ describe("working files follow the work", async () => {
     expect(await followWorkFiles(app)).toBe(1);
     expect((await getSource(app, f.id)).spaceId).toBe("project-b");
     expect((await homingOverview(app)).moved[0]).toMatchObject({ sourceId: f.id, mode: "follow", returnable: true });
-    returnSource(app, f.id);
+    await returnSource(app, f.id);
     expect((await getSource(app, f.id)).spaceId).toBe("personal");
     expect(await followWorkFiles(app)).toBe(0);
   });

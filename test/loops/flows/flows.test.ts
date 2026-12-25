@@ -106,7 +106,7 @@ describe("阶段推进", () => {
     expect((await s("a")).state).toBe("skipped"); expect((await s("b")).state).toBe("doing"); expect((await s("c")).state).toBe("doing");
   });
   it("条件由决策模型判否时跳过，并记概率", async () => {
-    vi.mocked(decisionReady).mockReturnValue(true);
+    vi.mocked(decisionReady).mockResolvedValue(true);
     vi.mocked(decide).mockResolvedValue({ choice: "no", probabilities: { no: 0.95, yes: 0.05 }, confidence: null, by: "测试模型" });
     const { app, item, s } = await setup([stage("a", { when: "这次跨模块吗" }), stage("b")]);
     expect((await s("a")).state).toBe("skipped"); expect((await s("b")).state).toBe("doing");
@@ -118,7 +118,7 @@ describe("阶段推进", () => {
     expect((await s("a")).state).toBe("gated"); expect((await getAsk(app, (await s("a")).askId!)).question).toContain("这一段要做吗");
     await answerAsk(app, (await s("a")).askId!, { choice: 0, by: "owner" }); expect((await s("a")).state).toBe("doing");
     await reopenStage(app, item.id, "a", "范围变化", [], owner); expect((await s("a")).state).toBe("doing"); expect((await s("a")).askId).toBeNull();
-    vi.mocked(decisionReady).mockReturnValue(true); vi.mocked(decide).mockRejectedValue(new Error("不可用"));
+    vi.mocked(decisionReady).mockResolvedValue(true); vi.mocked(decide).mockRejectedValue(new Error("不可用"));
     const second = await setup([stage("a", { when: "需要方案吗" })]);
     expect((await second.s("a")).state).toBe("gated");
   });
@@ -151,7 +151,7 @@ describe("阶段推进", () => {
     await done(app, item.id, "a");
     // What the counting version left behind: "b" asked to start because of the count.
     const { stopRun } = await import("../../../src/kernel/agent/run/runs.ts");
-    stopRun(app, (await s("b")).control.runId!);
+    await stopRun(app, (await s("b")).control.runId!);
     const ask = await createAsk(app, { runId: null, userId: "owner", question: "「b」等你确认开始", options: [{ label: "开始" }, { label: "先别做" }, { label: "跳过这一段" }], allowText: true, context: { handler: "flow-stage", itemId: item.id, stageId: "b", startedAt: (await itemFlow(app, item.id))!.startedAt, round: 1, kind: "gate" } });
     await run(app.db, "update item_stages set state='gated',ask_id=?,waiting_on='owner',control=? where item_id=? and stage_id='b'", ask.id, JSON.stringify({ question: "gate", gateLimit: true }), item.id);
     await advance(app, item.id);

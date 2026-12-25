@@ -57,7 +57,7 @@ describe("connections", async () => {
   afterAll(async () => {
     setLarkCliForTests(null);
     await releaseAll();
-    server.close();
+    await server.close();
   });
   const base = app.baseUrl!;
   await createUser(app, { name: "小安", id: "ann" });

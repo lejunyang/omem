@@ -17,7 +17,7 @@ it("hands a message to the running turn through the agent's steering, without a 
     sessions: { mergeMs: 0, liveMinutes: 5, maxLive: 2, maxTurns: 40, idleHours: 12 },
   }));
   const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
-  afterAll(async () => { await releaseAll(); server.close(); });
+  afterAll(async () => { await releaseAll(); await server.close(); });
   const first = await receive(app, { userId: "owner", channel: "web", conversationId: "c_live", text: "查一下登录失败的原因" });
   // Wait until the agent is in the turn.
   for (let i = 0; i < 100 && !liveSessionInfo(first.thread.id)?.busy; i++) await new Promise((r) => setTimeout(r, 50));

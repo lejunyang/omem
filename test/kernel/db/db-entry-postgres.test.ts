@@ -113,9 +113,9 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
 
   it("initializes an empty database once, then the service opens it", async () => {
     mainHome = home(db.entry);
-    const result = initPostgres(loadConfig(mainHome), mainHome);
+    const result = await initPostgres(loadConfig(mainHome), mainHome);
     expect(result).toMatchObject({ version: SCHEMA_VERSION, ranking: { ranking: "bm25" } });
-    expect(() => initPostgres(loadConfig(mainHome), mainHome)).toThrow(/已经初始化过/);
+    await expect(() => initPostgres(loadConfig(mainHome), mainHome)).rejects.toThrow(/已经初始化过/);
     main = open(mainHome);
     expect(dbBackend(main.db)).toBe("postgres");
     await ensurePersonalSpace(main);
@@ -127,7 +127,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     pg.psql("create table stray(id integer)", db.spare);
     const spare = home(db.spare);
     expect(() => App.open(spare)).toThrow(/已有 1 张表，但没有 omem 的结构版本记录/);
-    expect(() => initPostgres(loadConfig(spare), spare)).toThrow(/不是空的/);
+    await expect(() => initPostgres(loadConfig(spare), spare)).rejects.toThrow(/不是空的/);
     pg.psql("drop table stray", db.spare);
   }, 120000);
 
@@ -269,7 +269,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
 
   it("matches browser addresses the same way as SQLite", async () => {
     const dir = home(db.browser);
-    initPostgres(loadConfig(dir), dir);
+    await initPostgres(loadConfig(dir), dir);
     // The SQLite side on purpose, also when the whole run is on PostgreSQL.
     const pgApp = open(dir), sqlite = App.open(mkdtempSync(join(tmpdir(), "omem-sqlite-home-")));
     try {

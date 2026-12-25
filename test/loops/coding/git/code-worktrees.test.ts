@@ -220,8 +220,7 @@ describe("delegated coding across repositories", () => {
       // Nothing more at once: the space is no longer the run's index, its rows go later.
       expect(await findSpace(app, space)).not.toBeNull();
       expect(await worktreeSpacesOf(app, a.id)).toEqual([]);
-      expect(dropWorktreeSpace(app, space)).toBe(done);
-      await done;
+      await Promise.all([done, dropWorktreeSpace(app, space)]);
       expect(await findSpace(app, space)).toBeNull();
       expect(await count()).toBe(0);
 

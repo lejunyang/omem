@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { all, exec, openSqliteFile, stmt } from "../../../../src/core/db.ts";
+import { all, exec, openSqliteFile } from "../../../../src/core/db.ts";
+import { stmt as syncStmt } from "../../../../src/kernel/db/sync.ts";
 import { translate } from "../../../../src/kernel/db/sql-dialect/index.ts";
 import { inspectSchema } from "../../../../scripts/sql-pg-schema.ts";
 import { findPostgres, withPostgres, installSchema } from "../../../../scripts/sql-pg-check.ts";
@@ -52,7 +53,7 @@ describe("SQLite 输出列形状", () => {
     try {
       await exec(db, "create table things(id integer primary key,label text); insert into things values(1,'a')");
       for (const sql of ["select 1, (1+2), count(*) from things", "select t.id, rowid, (id), +id from things t", "select :name, ?2", "select 1 /* middle */ + 2", "select 'a'", "select * from (select id,id from things) q"]) {
-        const actual = stmt(db, sql).columns().map(c => c.name);
+        const actual = syncStmt(db, sql).columns().map(c => c.name);
         const translated = translate(sql, "postgres", { tables });
         for (const name of actual) expect(translated.sql.includes(`"${name.replaceAll('"','""')}"`) || name === "id").toBe(true);
       }

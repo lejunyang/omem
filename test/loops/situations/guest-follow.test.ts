@@ -140,7 +140,7 @@ it("催促不重查；关键信息变了接着发一条新的；访客档案说�
   await say(0, "小李", "导出失败，编号 1001");
   await tick(2);
   await answer(3, "编号 1001 的配额用完了。");
-  vi.spyOn(decision, "decisionReady").mockReturnValue(true);
+  vi.spyOn(decision, "decisionReady").mockResolvedValue(true);
   const decide = vi.spyOn(decision, "decide").mockResolvedValue({ choice: "no", probabilities: { yes: 0.1, no: 0.9 }, by: "假的", confidence: 0.9 } as never);
   await say(10, "小李", "有人看吗");
   await tick(12);
@@ -241,7 +241,7 @@ it("影子只记下来，草稿先给本人确认，确认的卡片能发出去"
   expect(posted()).toHaveLength(0);
   expect(JSON.parse((await one<{ data: string }>(app.db, "select data from situation_marks where kind='shadow'"))!.data)).toMatchObject({ by: "guest", evidence: "编号 1001 的配额用完了。" });
   await saveContext(app, { id: contextId, kind: "situation", knobs: { reply: "draft" } });
-  vi.spyOn(decision, "decisionReady").mockReturnValue(false);
+  vi.spyOn(decision, "decisionReady").mockResolvedValue(false);
   await say(10, "小李", "编号写错了，是 1002");
   await tick(12);
   await answer(13, "编号 1002 没有问题。");

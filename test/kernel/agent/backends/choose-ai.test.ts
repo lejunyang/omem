@@ -369,7 +369,7 @@ describe("moving on when a backend breaks down", () => {
       expect(second.r.profileId).toBe("spare");
     } finally {
       await releaseAll();
-      server.close();
+      await server.close();
     }
   }, 60_000);
 
@@ -432,7 +432,7 @@ describe("moving on when a backend breaks down", () => {
       expect(texts.some((t) => /dying 出错（Agent 退出码 1/.test(t) && /改用 spare/.test(t))).toBe(true);
     } finally {
       await releaseAll();
-      server.close();
+      await server.close();
     }
   }, 60_000);
 });

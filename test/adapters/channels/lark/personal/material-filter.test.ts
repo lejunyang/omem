@@ -55,7 +55,7 @@ beforeEach(async () => {
   filter = addFilter(app, {}, { on: "all", before: true });
   vi.spyOn(events, "emitChannelEvents").mockImplementation(async (_app, list) => { for (const e of list) if (e.message) got.rules.push(e.message.text!); return undefined as never; });
   vi.spyOn(rules, "dispatchRuleEvent").mockImplementation(async (_app, e) => { got.rules.push(e.message!.text!); return undefined as never; });
-  vi.spyOn(mentions, "queueMention").mockImplementation((_app, _chat, list) => { got.mentions.push(...list.map((m) => String(m.content))); return null; });
+  vi.spyOn(mentions, "queueMention").mockImplementation(async (_app, _chat, list) => { got.mentions.push(...list.map((m) => String(m.content))); return null; });
   vi.spyOn(watch, "routeWatchedMessages").mockImplementation(async (_app, _chat, _name, list) => { got.watch.push(...list.map((m) => m.text)); return 0; });
   setLarkCliForTests(async (args) => {
     if (args[0] === "auth") return { data: { identities: { user: { openId: "ou_owner" } } } };

@@ -207,7 +207,7 @@ it("组合保留剩余额规则，指标按 235 字预算进入一次而不平�
   expect(result.blocks[1]).toEqual({ name: "工作线", chars: 300 });
   expect(result.blocks[2].chars).toBeLessThan(235);
   expect(result.blocks.map(b => b.name)).not.toContain("关注");
-  expect(contextInjection<"turn", ItemsFocusTurnInput>("items.focus", "turn")!.value.render(input)).toBe(result.text);
+  expect(await contextInjection<"turn", ItemsFocusTurnInput>("items.focus", "turn")!.value.render(input)).toBe(result.text);
   expect(await contextPredicate<"turn", ItemsFocusTurnInput>("items.focus", "turn")!.value(input)).toBe(true);
 });
 

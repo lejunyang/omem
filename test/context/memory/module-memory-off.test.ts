@@ -326,9 +326,9 @@ it("关闭后重启同一数据目录的 worker 取消三种排队运行并写�
     import { openHome } from "./test/helpers.ts";
     import { startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
     import "./src/kernel/agent/jobs.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
-      startWorker(app);
+      await startWorker(app);
       for (const id of ${JSON.stringify(queued)}) {
         const r = await waitForRun(app, id);
         assert.equal(r.status, "cancelled");

@@ -39,7 +39,7 @@ describe("question writing tools", () => {
     await run(ctx.app.db, "update memories set review_verdict='keep', reviewed_at='2026-12-01', embedding=? where id=?", new Uint8Array([1, 2]), m.id);
     const before = await getMemory(ctx.app, m.id);
     const events: unknown[] = [];
-    ctx.app.emit = e => { events.push(e); };
+    ctx.app.emit = async e => { events.push(e); };
     const p = await writePage(ctx.app, "personal", "guides/protocol", { meta: { title: "入口校验", aliases: ["old"] }, body: "正文\n\n## 本人补充\n\n保留补充" });
     for (const target of [`mem:${m.id}`, `page:${p.id}`]) {
       expect((await callTool(ctx, "add_asks", { target, asks: [ask, ask + "？"] })).isError).toBe(false);

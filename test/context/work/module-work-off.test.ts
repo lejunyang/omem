@@ -175,10 +175,10 @@ it("已有近况页的本人对话和晨报经真实入口，关闭不带近况�
       import { createRun, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
       import { releaseAll } from "./src/kernel/agent/session/sessions.ts";
       import { closeReadProcess } from "./src/context/search/read-process.ts";
-      const app = openHome(${JSON.stringify(home)});
+      const app = await openHome(${JSON.stringify(home)});
       const http = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
       try {
-        startWorker(app);
+        await startWorker(app);
         const reply = await http.inject({ method: "POST", url: "/api/ask", payload: { text: "今天先做什么？", space: "personal" } });
         assert.equal(reply.statusCode, 200, reply.body);
         const answer = await waitForRun(app, reply.json().runId);
@@ -186,13 +186,13 @@ it("已有近况页的本人对话和晨报经真实入口，关闭不带近况�
         const prompt = JSON.parse(answer.output.answer).prompt;
         assert.equal(prompt.includes("## 本人近况\\n\\n"), ${disabled.length === 0}, prompt);
         assert.equal(prompt.includes(${JSON.stringify(summary)}), ${disabled.length === 0}, prompt);
-        const brief = createRun(app, { kind: "brief", userId: "owner", spaceId: "personal", title: "晨报" });
+        const brief = await createRun(app, { kind: "brief", userId: "owner", spaceId: "personal", title: "晨报" });
         const done = await waitForRun(app, brief.id);
         assert.equal(done.status, "done", done.error);
         const material = JSON.parse(done.output.summary).prompt;
         assert.equal(material.includes("本人近况（他这段时间"), ${disabled.length === 0}, material);
         assert.equal(material.includes(${JSON.stringify(summary)}), ${disabled.length === 0}, material);
-      } finally { stopWorker(); releaseAll(); closeReadProcess(app); await http.close(); app.db.close(); }
+      } finally { stopWorker(); await releaseAll(); closeReadProcess(app); await http.close(); app.db.close(); }
     `);
   }
 }, 180_000);
@@ -210,12 +210,12 @@ it("关闭重启的 worker 取消旧排队与新排队运行，写原因并保�
       import "./src/main.ts";
       import { openHome } from "./test/helpers.ts";
       import { createRun, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
-      const app = openHome(${JSON.stringify(home)});
+      const app = await openHome(${JSON.stringify(home)});
       try {
-        startWorker(app);
+        await startWorker(app);
         const old = await waitForRun(app, ${JSON.stringify(queued.id)});
         assert.equal(old.status, "cancelled"); assert.equal(old.error, "模块 work 已关闭");
-        const next = createRun(app, { kind: "work-state", userId: "owner", spaceId: "personal", title: "关闭后整理" });
+        const next = await createRun(app, { kind: "work-state", userId: "owner", spaceId: "personal", title: "关闭后整理" });
         const cancelled = await waitForRun(app, next.id);
         assert.equal(cancelled.status, "cancelled"); assert.equal(cancelled.error, "模块 work 已关闭");
       } finally { stopWorker(); app.db.close(); }
@@ -249,38 +249,38 @@ it("关闭后经工具创建 Agent 工作会话和派活看板，HTTP 仍读工�
     import { createThread, threadMessages } from "./src/kernel/agent/session/threads.ts";
     import { callTool } from "./src/agents/tools.ts";
     import { workInConversation } from "./src/context/work/agent-work.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     const http = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
     try {
-      const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
+      const thread = await createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
       const origin = title => createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title, input: { conversationId: thread.id } });
       const ctx = r => ({ app, runId: r.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" });
-      const ask = origin("核对项目 A");
+      const ask = await origin("核对项目 A");
       const dispatched = await callTool(ctx(ask), "dispatch_work", { title: "分别核对", tasks: [{ title: "资料", goal: "读资料", accept: "给出结论" }, { title: "回执", goal: "读回执", accept: "给出回执" }] });
       assert.ok(!dispatched.isError, dispatched.text);
       const boardReply = await http.inject("/api/agent-work/" + ask.id + "/board");
       assert.equal(boardReply.statusCode, 200, boardReply.body);
       const board = boardReply.json();
       assert.equal(board.tasks.length, 2); assert.equal(board.tasks[0].title, "资料");
-      assert.equal(workInConversation(app, board.workConversationId).askRunId, ask.id);
-      assert.ok(threadMessages(app, board.workConversationId).length > 0);
-      const second = origin("继续调研");
+      assert.equal((await workInConversation(app, board.workConversationId)).askRunId, ask.id);
+      assert.ok((await threadMessages(app, board.workConversationId)).length > 0);
+      const second = await origin("继续调研");
       const delegated = await callTool(ctx(second), "run_agent", { name: "assistant", own_topic: true, task: "核对项目 A 的资料" });
       assert.ok(!delegated.isError, delegated.text);
       const detail = (await http.inject("/api/runs/" + second.id)).json();
       assert.ok(detail.run.output.agentWork.workConversationId);
       const work = detail.run.output.agentWork;
-      assert.ok(threadMessages(app, work.workConversationId).length > 0);
-      run(app.db, "update runs set status='done' where id in (?,?)", ask.id, second.id);
-      startWorker(app);
+      assert.ok((await threadMessages(app, work.workConversationId)).length > 0);
+      await run(app.db, "update runs set status='done' where id in (?,?)", ask.id, second.id);
+      await startWorker(app);
       for (const id of [...board.tasks.map(t => t.attempts[0].runId), work.rounds[0].runId]) {
         const done = await waitForRun(app, id);
         assert.equal(done.status, "done", done.error);
       }
       const finished = (await http.inject("/api/agent-work/" + ask.id + "/board")).json();
       assert.ok(finished.tasks.every(t => t.status === "done"));
-      assert.ok(threadMessages(app, work.workConversationId).some(m => m.role === "assistant"));
-    } finally { stopWorker(); releaseAll(); closeReadProcess(app); await http.close(); app.db.close(); }
+      assert.ok((await threadMessages(app, work.workConversationId)).some(m => m.role === "assistant"));
+    } finally { stopWorker(); await releaseAll(); closeReadProcess(app); await http.close(); app.db.close(); }
   `);
 }, 120_000);
 

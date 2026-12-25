@@ -120,14 +120,14 @@ describe("provider queue policy", () => {
     app.config.agents.queue = [{ profile: "shared", dailyAfter: 2 }];
     const profile = { ...fake("alias"), source: "shared" };
     try {
-      noteQueueAbandoned(app, profile);
+      await noteQueueAbandoned(app, profile);
       expect(await excluded(app, profile)).toBe(false);
       const restarted = await testApp(app.home);
       restarted.config.timezone = app.config.timezone;
       restarted.config.agents.queue = app.config.agents.queue;
       try {
         expect((await queueReport(restarted, profile))[0].abandonedToday).toBe(1);
-        noteQueueAbandoned(restarted, { ...profile, id: "another-alias" });
+        await noteQueueAbandoned(restarted, { ...profile, id: "another-alias" });
       } finally { restarted.db.close(); }
       expect(await excluded(app, profile)).toBe(true);
       expect(await excludedReason(app, profile)).toBe("今天排队太多，明天 0 点再用");
@@ -151,10 +151,10 @@ describe("provider queue policy", () => {
     const p = fake("queued");
     const now = Date.parse("2026-11-01T04:30:00Z");
     try {
-      noteQueueAbandoned(app, p, now - 3_600_000);
-      noteQueueAbandoned(app, p, now);
+      await noteQueueAbandoned(app, p, now - 3_600_000);
+      await noteQueueAbandoned(app, p, now);
       expect((await queueReport(app, p, now))[0].abandonedToday).toBe(1);
-      noteQueueAbandoned(app, p, now);
+      await noteQueueAbandoned(app, p, now);
       expect(await outOfQuotaUntil(app, p, new Date(now))).toBe("2026-11-02T05:00:00.000Z");
       expect(await queueReport(app, p, Date.parse("2026-11-02T05:00:00Z"))).toEqual([]);
     } finally { app.db.close(); }
@@ -166,7 +166,7 @@ describe("provider queue policy", () => {
     app.config.agents.queue = [{ profile: "queued", dailyAfter: 1 }];
     app.config.agents.capacity.limits = [{ profile: "spare", max: 0 }];
     try {
-      noteQueueAbandoned(app, queued);
+      await noteQueueAbandoned(app, queued);
       await expect(acquire(app, [queued], { runId: null })).rejects.toThrow(/当前没有可用模型.*queued.*今天排队太多.*恢复/);
       expect(usedOf(app, queued)).toBe(0);
       // Existing explicit use of a model with limit 0 stays available, without reviving the queued one.
@@ -188,7 +188,7 @@ describe("provider queue policy", () => {
     app.config.agents.tiers = { standard: { profile: "queued" }, strong: { profile: "spare" } };
     app.config.agents.queue = [{ profile: "queued", dailyAfter: 1 }];
     try {
-      noteQueueAbandoned(app, queued);
+      await noteQueueAbandoned(app, queued);
       const result = await runRole(app, { role: "summarizer", spaceId: "personal", runId: null, task: "总结",
         codingRecovery: { freshTask: () => "继续本轮", onSession() {} } });
       expect(result.profileId).toBe("spare");
@@ -247,7 +247,7 @@ describe("provider queue policy", () => {
     try {
       const active = await acquire(app, [queued], { runId: null });
       const waiting = acquire(app, [queued], { runId: null });
-      noteQueueAbandoned(app, queued);
+      await noteQueueAbandoned(app, queued);
       active.release();
       await expect(waiting).rejects.toThrow(/当前没有可用模型.*今天排队太多/);
       expect(usedOf(app, queued)).toBe(0);
@@ -305,12 +305,12 @@ describe("provider queue policy", () => {
     const owner = { ...fake("queued"), model: undefined };
     const member = { ...owner, ownAccount: { userId: "member", backend: "queued", home: app.home, env: {}, hide: [], ro: [] } };
     try {
-      noteQueueAbandoned(app, member);
+      await noteQueueAbandoned(app, member);
       expect(await excluded(app, member)).toBe(true);
       expect(await excluded(app, owner)).toBe(false);
       expect(await queueReport(app)).toEqual([]);
       expect((await queueReport(app, member))[0]).toMatchObject({ model: "", abandonedToday: 1, until: expect.any(String) });
-      noteQueueAbandoned(app, owner);
+      await noteQueueAbandoned(app, owner);
       expect(await excluded(app, owner)).toBe(true);
       expect(await excluded(app, fake("queued"))).toBe(false);
       await clearOutOfQuota(app, "queued|");
@@ -367,7 +367,7 @@ describe("provider queue policy", () => {
       expect(sourceOf(target)).toBe("codex-cli");
       expect(sourceOf(otherSource)).toBe("codex");
       for (const p of [target, counterpart, otherSource, otherModel]) {
-        noteQueueAbandoned(app, p);
+        await noteQueueAbandoned(app, p);
         await noteFailure(app, p, "queue", "queue wait");
       }
       const otherReason = await downReason(app, otherSource);
@@ -457,7 +457,7 @@ describe("provider queue policy", () => {
       const saved = await server.inject({ method: "PUT", url: "/api/settings", payload: { agents: { queue } } });
       expect(saved.statusCode).toBe(200);
       expect(loadConfig(app.home).agents.queue).toEqual(queue);
-      noteQueueAbandoned(app, fake("queued"));
+      await noteQueueAbandoned(app, fake("queued"));
       expect((await server.inject({ url: "/api/agents/load" })).json().queue).toMatchObject([{ source: "queued", model: "m1", abandonedToday: 1, message: "今天排队太多，明天 0 点再用", until: expect.any(String) }]);
       expect((await server.inject({ method: "DELETE", url: "/api/agents/quota/" + encodeURIComponent("queued|m1") })).statusCode).toBe(200);
       expect(await excluded(app, fake("queued"))).toBe(false);
@@ -531,7 +531,7 @@ describe("provider queue policy", () => {
     try {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date("2026-11-29T15:40:00Z"));
-      noteQueueAbandoned(app, actual);
+      await noteQueueAbandoned(app, actual);
       await noteFailure(app, actual, "queue", "original queue");
       const until = (await outOfQuotaUntil(app, actual))!;
       vi.setSystemTime(new Date("2026-11-29T15:58:00Z"));

@@ -196,7 +196,7 @@ describe("持续跟进每条规则的窗口和按群分次", () => {
     expect(rounds).toHaveLength(2);
     vi.mocked(decide).mockResolvedValueOnce(null);
     expect((await routeSituation(app, c, event("absent"), "rule")).detail).toContain(`并入正在进行的跟进 ${rounds[0].id}`);
-    vi.mocked(decisionReady).mockReturnValueOnce(true);
+    vi.mocked(decisionReady).mockResolvedValueOnce(true);
     vi.mocked(decide).mockResolvedValueOnce(null);
     expect((await routeSituation(app, c, event("no-vote"), "rule")).detail).toContain("开始一次跟进");
     app.db.close();

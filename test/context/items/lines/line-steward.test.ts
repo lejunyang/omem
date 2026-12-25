@@ -53,7 +53,7 @@ it("主人、代理和空间管理员能指定代理，一条线只有一位；�
 });
 
 it("代理改线的设置、目标和阶段，加人、定下一步，用他自己的账号去做；别的跟进人都不行，线下别人的事项也不归代理改", async () => {
-  vi.spyOn(memberRunAi, "routineUseProblem").mockReturnValue(null);
+  vi.spyOn(memberRunAi, "routineUseProblem").mockResolvedValue(null);
   const child = await upsertItem(app, undefined, { userId: "xz", spaceId: "proj", title: "写用例" }, "user");
   await run(app.db, "update items set parent_id=? where id=?", line.id, child.id);
   await setSteward(app, line.id, "xl", true, "xw");

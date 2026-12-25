@@ -40,7 +40,7 @@ beforeAll(async () => {
   await say("om_2", 5, "小李", "更正一下，编号是 1002");
   await say("om_3", 30, "小王", "原因找到了，是配额用完");
 }, 60_000);
-afterAll(async () => { setLarkClient(null); await releaseAll(); server.close(); });
+afterAll(async () => { setLarkClient(null); await releaseAll(); await server.close(); });
 
 it("按时间一步步答：每步只看到当时已有的消息，同一个会话接着答，什么都不发", async () => {
   const { id } = await startGuestTrial(app, { spec: "duty", chatId, steps: [{ until: iso(2) }, { until: iso(6), note: "编号变了就重新查。" }] });
