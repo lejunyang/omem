@@ -169,6 +169,7 @@
     "implementation | search.indexes | write | sources | src/context/search/vectors/embedding-index.ts | - | SQL write chunks": 1,
     "implementation | search.indexes | write | sources | src/context/search/vectors/embedding-index.ts | - | SQL write source_findings": 1,
     "implementation | search.indexes | write | sources | src/context/search/vectors/embeddings.ts | - | SQL write chunks": 1,
+    "implementation | search.indexes | write | sources | src/context/search/vectors/finding-vectors.ts | - | SQL write source_findings": 2,
     "implementation | situations.follow | read | requirements | src/loops/situations/chat.ts | - | 封装 read src/context/items/work/materials.ts:addMaterials": 1,
     "implementation | situations.follow | read | requirements | src/loops/situations/instances.ts | - | 封装 read src/context/items/work/materials.ts:addMaterials": 1,
     "implementation | situations.follow | read | requirements | src/loops/situations/watch.ts | - | 封装 read src/context/items/work/materials.ts:addMaterials": 1,
@@ -202,5 +203,5 @@
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read item_materials": 1,
     "implementation | wiki.coverage | read | items | src/context/wiki/coverage.ts | - | SQL read items": 1
   },
-  "ambiguities": 1732
+  "ambiguities": 1724
 }
