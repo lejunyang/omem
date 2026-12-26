@@ -6,7 +6,9 @@ import type { App } from "../../core/app.ts";
 import type { ToolContext } from "./context.ts";
 import { OWNER } from "../../core/users.ts";
 import { extensions } from "../modules/extension-points.ts";
-import { trimTools } from "../identity/tools.ts";
+import { toolCapability, trimTools } from "../identity/tools.ts";
+import { readersFor } from "../identity/run-subjects.ts";
+import { toolChannelIdentity } from "./channel-points.ts";
 import { withConsultationTool } from "../identity/consultation.ts";
 
 export type HostTool = Tool;
@@ -48,8 +50,15 @@ export async function contextToolNames(ctx: ToolContext) {
   return withConsultationTool(ctx, () => namesForCaller(ctx));
 }
 
+/** A member's login has its own channel checks. Other owner-only reads cannot serve a second reader. */
+export function ownerOnlyRead(tool: Tool) {
+  return toolCapability(tool.name) === "owner" &&
+    (tool.readsOwnerData || (tool.write === false && !toolChannelIdentity(tool.name, {})));
+}
+
 async function namesForCaller(ctx: ToolContext) {
-  const names = new Set(toolList(ctx.tools).map(tool => tool.name));
+  const shared = readersFor(ctx).length > 1;
+  const names = new Set(toolList(ctx.tools).filter(tool => !shared || !ownerOnlyRead(tool)).map(tool => tool.name));
   // Modules may preserve hand-in tools for a member's specialized run.
   const fixKept = ctx.userId !== OWNER ? await seqFilter([...names], (t) => seqSome(extensions("runToolGrants"), async (grant) => await grant(ctx.app, ctx.userId, ctx.runId, t))) : [];
   await trimTools(ctx.app, ctx.userId, names, ctx);

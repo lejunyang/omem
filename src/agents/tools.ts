@@ -21,7 +21,7 @@ import { held } from "../kernel/tools/approval.ts";
 import type { App } from "../core/app.ts";
 import type { StepOperation } from "../context/items/changes/change-step-store.ts";
 import { CORE_TOOLS, DIRECT_ALL, TOOL_GROUPS, helpText, MERGED_TOOLS, OTHER_NAMES, WEB_TOOL_NAMES, WORK_BOARD_TOOLS } from "./tool-help.ts";
-import { toolList, contextToolNames, toolSchemas, alwaysApprove } from "../kernel/tools/catalog.ts";
+import { toolList, contextToolNames, toolSchemas, alwaysApprove, ownerOnlyRead } from "../kernel/tools/catalog.ts";
 import type { ImageToolOutput } from "../kernel/tools/mcp-server.ts";
 import { isTaped, recordTool, LIVE_TOOLS } from "../loops/improve/evals/tape.ts";
 import { tools, type Tool } from "../kernel/tools/registry.ts";
@@ -262,7 +262,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   const member = readersFor(ctx)[1];
   if (member && member !== caller) {
     const as = await (await memberToolAccess(ctx.app, member, ctx))(name);
-    if ("deniedCapability" in as && as.deniedCapability !== "owner") return {
+    if ("deniedCapability" in as && (as.deniedCapability !== "owner" || ownerOnlyRead(tool))) return {
       text: `工具 ${name} 不可用：以${await userName(ctx.app, member)}的身份${as.reason}（${as.deniedCapability}）。请勿重试。`,
       deniedCapability: as.deniedCapability, isError: true,
     };

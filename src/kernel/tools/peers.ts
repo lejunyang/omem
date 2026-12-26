@@ -5,6 +5,7 @@ export function registerPeerTools() {
   // Other omem servers this one follows (core/federation.ts): searched live; a result to cite is brought here first.
   def({
     name: "peer_search",
+    readsOwnerData: true,
     description: "检索其他 omem 服务向这台共享的空间（设置 → 设备里订阅的）。返回对方的材料、页面、记忆片段；要引用某个材料，先用 peer_read 把它取到本机，再引用本机的 src:<id>。对方不在线时会说明。",
     schema: z.object({ query: z.string().min(1), peer: z.string().optional().describe("只查这一台"), limit: z.number().int().min(1).max(20).optional() }),
     handler: async (ctx, a) => {
@@ -18,6 +19,7 @@ export function registerPeerTools() {
 
   def({
     name: "peer_read",
+    readsOwnerData: true,
     description: "把另一台 omem 服务共享的一个材料取到本机（放进它订阅对应的只读镜像空间），返回本机的材料 id，之后用 read_source 读、按本机 id 引用。",
     schema: z.object({ peer: z.string(), source: z.string().describe("对方的材料 id（peer_search 结果里的）") }),
     write: true,

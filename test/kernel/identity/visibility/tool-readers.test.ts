@@ -1,19 +1,21 @@
 import { expect, it, vi } from "vitest";
-import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
-import { setRange } from "../../../src/context/shared/range.ts";
-import { upsertSource } from "../../../src/context/sources/store.ts";
-import { all, run } from "../../../src/core/db.ts";
-import { createSpace } from "../../../src/core/spaces.ts";
-import { addMember, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
-import { createRun } from "../../../src/kernel/agent/run/runs.ts";
-import { assignRun, readersFor, releaseAssignment } from "../../../src/kernel/identity/run-subjects.ts";
-import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
-import * as access from "../../../src/kernel/identity/visibility/doc-access.ts";
+import { callTool, contextToolNames, toolList, type ToolContext } from "../../../../src/agents/tools.ts";
+import { setRange } from "../../../../src/context/shared/range.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { all, run } from "../../../../src/core/db.ts";
+import { createSpace } from "../../../../src/core/spaces.ts";
+import { addMember, createUser, personalSpaceId, removeMember } from "../../../../src/core/users.ts";
+import { recordAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
+import * as credentials from "../../../../src/kernel/agent/credentials/credential-registry.ts";
+import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { assignRun, readersFor, releaseAssignment } from "../../../../src/kernel/identity/run-subjects.ts";
+import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
+import * as access from "../../../../src/kernel/identity/visibility/doc-access.ts";
 import {
   hiddenPrivateFor, hiddenSourceIdsFor, hitFilterFor, privateFilterFor, readableSourceIdsFor, requireReadableFor,
   sourceReadableFor, spacesWithCapabilityFor, visibleHitsFor,
-} from "../../../src/kernel/identity/visibility/readers.ts";
-import { testApp } from "../../helpers.ts";
+} from "../../../../src/kernel/identity/visibility/readers.ts";
+import { testApp } from "../../../helpers.ts";
 
 it("一次工具调用只用开始时的读者，下一次重新核对成员、空间和运行范围", async () => {
   const app = await testApp();
@@ -117,6 +119,86 @@ it("共同读取按双方权限过滤受限材料、仅私下内容和分享条�
     expect(await visible()).toEqual([]);
   } finally {
     channel.mockRestore();
+    app.db.close();
+  }
+});
+
+it("为成员做时不调用仅限本人的数据工具，借登录和切回本人仍能用，切换和渠道工具不受影响", async () => {
+  const app = await testApp();
+  const member = (await createUser(app, { id: "reader", name: "小林" })).id;
+  const rule = { id: "rule_demo", runAs: [member], runAsFor: "member" };
+  const { id } = await createRun(app, { kind: "agent", title: "核对", userId: "owner", input: { rule } });
+  const calls: Record<string, Record<string, string>> = {
+    peer_search: { query: "项目" }, peer_read: { peer: "sample", source: "demo" },
+    plugin_query: { collection: "examples" }, learning_progress: {}, read_ledger: { item: "example" },
+    list_recordings: {}, read_recording: { id: "demo" },
+  };
+  // Only the access checks run here. Never reach a peer, a browser or a real plugin.
+  const tools = toolList(new Set(Object.keys(calls)));
+  const handlers = tools.map(t => vi.spyOn(t, "handler").mockReturnValue("可见"));
+  const ctx: ToolContext = {
+    app, runId: id, actor: "agent", userId: "owner", spaceId: "personal", spaces: null,
+    tools: new Set([...Object.keys(calls), "act_as", "list_lark_chats"]),
+  };
+  try {
+    expect(tools).toHaveLength(Object.keys(calls).length);
+    await assignRun(app, id, member);
+    const normal = await contextToolNames(ctx);
+    for (const name of Object.keys(calls)) expect(normal.has(name), name).toBe(true);
+    expect((await callTool(ctx, "plugin_query", calls.plugin_query)).text).toContain("可见");
+    for (const handler of handlers) handler.mockClear();
+
+    await assignRun(app, id, member, true);
+    for (const [name, args] of Object.entries(calls))
+      expect(await callTool(ctx, name, args), name).toMatchObject({ isError: true, deniedCapability: "owner" });
+    for (const handler of handlers) expect(handler).not.toHaveBeenCalled();
+    expect(await contextToolNames(ctx)).toEqual(new Set(["act_as", "list_lark_chats"]));
+    expect(await callTool(ctx, "act_as", { user: null })).toMatchObject({ isError: false });
+    expect(await contextToolNames(ctx)).toEqual(normal);
+    expect((await callTool(ctx, "list_recordings", {})).text).toContain("可见");
+  } finally {
+    for (const handler of handlers) handler.mockRestore();
+    releaseAssignment(id);
+    app.db.close();
+  }
+});
+
+it("查询凭据权限只列双方可见的持有人和申请链接，代办没有记录时不额外预检", async () => {
+  const app = await testApp();
+  const { id } = await createRun(app, { kind: "agent", title: "核对访问权限", userId: "owner" });
+  const methods = vi.spyOn(credentials, "credentialMethods").mockReturnValue([]);
+  try {
+    const member = (await createUser(app, { id: "reader", name: "小林" })).id;
+    await createUser(app, { id: "lender", name: "小王" });
+    await createUser(app, { id: "other", name: "小李" });
+    const kind = "demo:account";
+    await run(app.db, "insert into credential_holds(user_id,kind,state,sharing) values(?,?,'logged-in',?)",
+      "lender", kind, JSON.stringify({ scope: "members", members: [member] }));
+    await recordAccess(app, kind, "example", "lender", true, "demo");
+    await recordAccess(app, kind, "example", member, true, "demo");
+    await recordAccess(app, kind, "example", "other", false, "demo", "https://example.test/private");
+    const ctx: ToolContext = {
+      app, runId: id, actor: "agent", userId: "owner", spaceId: "personal", spaces: null, tools: new Set(["who_can"]),
+    };
+    const query = async (resource: string) => {
+      const out = await callTool(ctx, "who_can", { resource, kind });
+      expect(out.isError, out.text).toBe(false);
+      return JSON.parse(out.text);
+    };
+    await assignRun(app, id, member);
+    expect((await query("example")).applyUrl).toBe("https://example.test/private");
+    await assignRun(app, id, member, true);
+    const known = await query("example");
+    expect(known).toMatchObject({ denied: [], applyUrl: null });
+    expect(known.allowed.map((r: { name: string }) => r.name).sort()).toEqual(["小林", "小王"]);
+    methods.mockClear();
+    expect(await query("unknown")).toMatchObject({ allowed: [], denied: [], applyUrl: null });
+    expect(methods).not.toHaveBeenCalled();
+    await assignRun(app, id, null);
+    expect((await query("example")).denied).toMatchObject([{ name: "小李" }]);
+  } finally {
+    methods.mockRestore();
+    releaseAssignment(id);
     app.db.close();
   }
 });

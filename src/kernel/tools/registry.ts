@@ -37,6 +37,8 @@ export type Tool = {
    * which Codex and Claude Code run several of them called in one answer at the same time, and any other tool on its own.
    */
   write?: boolean;
+  /** Reads owner-only data even though the call may have effects (e.g. importing a remote source). */
+  readsOwnerData?: boolean;
   writes?: Writes;
   /** The built-in module the tool belongs to (kernel/modules/switch.ts); none for the ones still in agents/tools.ts and for plugins'. */
   module?: string;
@@ -45,7 +47,7 @@ export type Tool = {
 
 export const tools: Tool[] = [];
 
-export const def = <S extends z.ZodObject>(t: { name: string; description: string; schema: S; write?: boolean; writes?: Writes<z.infer<S>>; available?: Tool["available"]; brief?: { [K in keyof z.infer<S>]?: string }; also?: Record<string, keyof z.infer<S> & string>; handler: (ctx: ToolContext, args: z.infer<S>) => Promise<string | ImageToolOutput> | string }) => {
+export const def = <S extends z.ZodObject>(t: { name: string; description: string; schema: S; write?: boolean; readsOwnerData?: boolean; writes?: Writes<z.infer<S>>; available?: Tool["available"]; brief?: { [K in keyof z.infer<S>]?: string }; also?: Record<string, keyof z.infer<S> & string>; handler: (ctx: ToolContext, args: z.infer<S>) => Promise<string | ImageToolOutput> | string }) => {
   tools.push(t as unknown as Tool);
 };
 
