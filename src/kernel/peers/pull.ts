@@ -170,7 +170,13 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
     mkdirSync(join(home, "files"), { recursive: true });
     if (existsSync(files)) copyDirContents(files, join(home, "files"));
     // Attachments not transferred because this machine had them: from the backup.
-    if (typeof fetched !== "string") for (const name of fetched.reused ?? []) if (existsSync(join(backup, "files", name)) && !existsSync(join(home, "files", name))) cpSync(join(backup, "files", name), join(home, "files", name));
+    if (typeof fetched !== "string") for (const name of fetched.reused ?? []) {
+      const dest = join(home, "files", name);
+      if (existsSync(dest)) continue;
+      const original = join(backup, "files", name);
+      if (!existsSync(original)) throw new Error("本机要复用的附件已不存在，请重新拉取");
+      cpSync(original, dest);
+    }
     if (existsSync(join(dir, "runs"))) cpSync(join(dir, "runs"), join(home, "runs"), { recursive: true });
     const db = openDb(join(home, "omem.db"));
     try {

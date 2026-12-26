@@ -108,11 +108,13 @@ function selective(dir: string) {
 async function pullMissingFiles(fetched: Fetched, names: string[], opts: FetchOptions, batch: (names: string[], archive: string) => Promise<void>) {
   const log = opts.log ?? (() => {});
   const filesDir = fetched.filesDir;
-  const valid = names.filter((n) => FILE_NAME.test(n));
-  const missing = valid.filter((n) => !opts.haveFile?.(n));
-  fetched.reused = valid.filter((n) => opts.haveFile?.(n));
+  const missing: string[] = [], reused: string[] = [];
+  for (const name of names) {
+    if (FILE_NAME.test(name)) (opts.haveFile?.(name) ? reused : missing).push(name);
+  }
+  fetched.reused = reused;
   log(`附件：对方 ${names.length} 个，本机缺 ${missing.length} 个${opts.dryRun ? "（预览，不下载）" : ""}`);
-  if (opts.dryRun || !missing.length) return missing.length;
+  if (opts.dryRun || !missing.length) return;
   let done = 0;
   for (const [i, names] of fileBatches(missing, fetched.reused).entries()) {
     const archive = `files-${i}.tar`;
@@ -121,7 +123,11 @@ async function pullMissingFiles(fetched: Fetched, names: string[], opts: FetchOp
     done = Math.min(missing.length, done + names.length);
     if (missing.length > names.length) log(`  已拉 ${done}/${missing.length}`);
   }
-  return missing.length;
+  // An attachment removed after listing can leave a valid tar with files missing.
+  fetched.fetchedFiles = readdirSync(filesDir);
+  const got = new Set(fetched.fetchedFiles);
+  const absent = missing.filter(name => !got.has(name));
+  if (absent.length) throw new Error(`附件没有传全，缺少 ${absent.length} 个，请重新拉取`);
 }
 
 /**
@@ -184,7 +190,6 @@ tar -cf - -C "$T" . -C "$H" "$@"`;
       const names = readFileSync(join(dir, "files.txt"), "utf8").split("\n").filter(Boolean);
       rmSync(join(dir, "files.txt"));
       await pullMissingFiles(fetched, names, opts, async (batch, archive) => ssh(`${prelude}cd "$H/files" && tar -cf - -T -`, archive, batch.join("\n") + "\n"));
-      fetched.fetchedFiles = readdirSync(fetched.filesDir);
     }
     return fetched;
   } catch (e) {
@@ -407,6 +412,7 @@ export async function fetchPeer(app: App, peerId: string, opts: FetchOptions = {
         if (existsSync(join(app.filesDir, name))) cpSync(join(app.filesDir, name), join(fetched.filesDir, name));
         else await download(`/api/files/${encodeURIComponent(name)}`, join(fetched.filesDir, name));
       }
+      fetched.fetchedFiles = readdirSync(fetched.filesDir);
       log("对方版本较旧：已补拉附件，代码仓库需要先升级对方再拉取。");
     } else if (selection.parts.includes("files") && selective(dir)) {
       // A newer peer left attachments out of the snapshot: list them and fetch only the missing ones.
@@ -420,7 +426,6 @@ export async function fetchPeer(app: App, peerId: string, opts: FetchOptions = {
       await pullMissingFiles(fetched, names, opts, (batch, archive) =>
         patiently(opts, "拉这一批附件", () => download("/api/peer/files", archive, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ names: batch }), timeoutMs: 10 * 60_000 })));
     } else if (!selective(dir)) log("对方版本较旧，发来了全部内容；只合并选中的部分。");
-    fetched.fetchedFiles = readdirSync(fetched.filesDir);
     return fetched;
   } catch (e) { await recordIncident(app, { area: "sync", code: "fetch-peer-failed", severity: "error", message: String(e) }); rmSync(dir, { recursive: true, force: true }); throw e; }
 }

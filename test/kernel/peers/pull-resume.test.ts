@@ -139,6 +139,23 @@ describe("pulling a snapshot over a link that breaks", async () => {
     expect(heldOnDisk()).toEqual([]);
   }, 60_000);
 
+  pullIt("rejects an incomplete batch when a listed attachment disappears before it is packed", async () => {
+    const present = "1111111111111111.pdf", gone = "2222222222222222.pdf";
+    for (const name of [present, gone]) writeFileSync(join(A.filesDir, name), name);
+    const haveFile = vi.fn((name: string) => name === present);
+    try {
+      const pull = fetchPeer(B, "server", {
+        selection: { parts: ["files"], strip: true }, ...quick, haveFile,
+        log(line) { if (line.startsWith("附件：")) rmSync(join(A.filesDir, gone)); },
+      });
+      await expect(pull.then(cleanupFetched)).rejects.toThrow(/附件.*缺少 1 个/);
+      expect(haveFile).toHaveBeenCalledTimes(2);
+      expect(heldOnDisk()).toEqual([]);
+    } finally {
+      for (const name of [present, gone]) rmSync(join(A.filesDir, name), { force: true });
+    }
+  });
+
   pullIt("gives up once nothing has got through for the time allowed, saying how far it came", async () => {
     link.cutDataAfter = 0;
     await expect(fetchPeer(B, "server", { selection: { parts: [], strip: true }, ...quick, stallMs: 300 })).rejects.toThrow(/快照传到 0\.0 MB \/ .* MB 后 .*没再收到数据/);
