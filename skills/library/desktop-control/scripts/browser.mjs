@@ -54,6 +54,10 @@ const has = (flag) => rest.includes(flag);
 const lentRoot = process.env.OMEM_BROWSER_LENT_ROOT;
 const LENT = "借-";
 const dirOf = (n) => {
+  if (process.env.OMEM_BROWSER_PRIVATE && process.env.OMEM_BROWSER_EXECUTOR) {
+    if (n !== process.env.OMEM_BROWSER_PRIVATE || !/^@[a-z][a-z0-9]{1,23}:[a-z][a-z0-9-]{0,31}$/.test(n)) fail("invalid private profile");
+    return join(root, n);
+  }
   if (!/^[\p{L}\p{N}_-]{1,40}$/u.test(n ?? "")) fail("profile name: letters, digits, _ and - (up to 40)");
   if (lentRoot && existsSync(join(lentRoot, n))) return join(lentRoot, n);
   if (n.startsWith(LENT)) fail(`[omem] 「${n}」是借来的资料名，这一轮没有借到它（借用只在批准的那次运行里有效）。要用别人的资料，先用 omem 工具 borrow_browser_profile 请资料的主人批准。`);
@@ -235,7 +239,7 @@ async function open() {
     const days = temp ? parseInt(temp, 10) : 0;
     writeFileSync(join(dir, ".omem-profile.json"), JSON.stringify({ createdAt: new Date().toISOString(), ...(days ? { expiresAt: new Date(Date.now() + days * 86_400_000).toISOString() } : {}) }, null, 2));
   }
-  const url = opt("--url")[0];
+  const url = opt("--url")[0] ?? rest.find(v => v.startsWith("--url="))?.slice(6);
   // Attach aad assist (which owns the request gate) on a blank page before the first navigation.
   const deferred = process.env.OMEM_BROWSER_EXECUTOR && url;
   const target = deferred ? "about:blank" : url;
@@ -301,7 +305,7 @@ async function close() {
 }
 
 async function list() {
-  const out = [];
+  const out = process.env.OMEM_BROWSER_EXECUTOR ? JSON.parse(process.env.OMEM_BROWSER_LOGINS || "[]") : [];
   if (existsSync(root)) for (const e of readdirSync(root, { withFileTypes: true })) {
     if (!e.isDirectory() || e.name.startsWith("@")) continue;
     let meta = {};

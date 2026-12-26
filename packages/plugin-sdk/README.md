@@ -300,6 +300,10 @@ const checks: PluginSlotBlock<Checks> = {
 - `outcomes`：旧的快捷写法，几条 JSON 字段匹配；没有 `outcome` 或它返回 `null` 时才看。`outcomes.applyHosts` 可以写申请链接允许的域名（`example.com`、`*.example.com`）：从命令输出、助手报告里读到的其他域名的链接不会给人看；`outcome` 自己返回的链接不受限。
 - `replay`：可选，告诉评测怎么比对命令录像、什么时候可以重查。
 
+**给成员的专用浏览器提供登录**。宿主支持 `api.supportsBrowserLogin` 时，受信任的进程内插件可声明 `provides.browser: CredentialBrowser`。指定固定 HTTPS 源 `origin`，在 `session(ctx)` 里核实成员自己的登录，只返回稳定的 `subject` 和登录所需的 Cookie。登录缺失或已过期返回 `null`，无法核验则抛错。时间戳用毫秒。
+
+需要在飞书卡片里直接打开官方登录页时，提供 `prepareLogin(ctx)`，只签发短时链接。成员同意后，宿主用新上下文调用返回的 `complete(ctx)`。不要在准备链接时完成登录、轮询或交出会话。授权和出借分开，详见 `site/develop/extensions.md`。
+
 **给成员提供下载源**。在 `api.supportsDownloads` 为真时，凭据可在 `provides.downloads` 里登记多个 `CredentialDownload`。下面的例子只允许读取一个包的索引和安装包，登录过程已经把这名成员的令牌存入 `ctx.secret`。
 
 ```ts

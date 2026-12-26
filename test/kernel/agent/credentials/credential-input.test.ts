@@ -110,7 +110,8 @@ posixIt("一步里有要复制的文字时也在账号页做；问题随登录�
 });
 
 posixIt("答案只能从本人的网页会话提交：令牌（含本人的）不行，别人的会话碰不到他的登录", async () => {
-  await add();
+  const origin = "https://login.example.test";
+  await add({ provides: { browser: { origin, session: async () => ({ subject: "ann", cookies: [{ name: "sid", value: TOKEN }] }) } } });
   const { startServer } = await import("../../../../src/app/http/server.ts");
   const server = await startServer(app, { port: 0, quiet: true });
   try {
@@ -131,6 +132,16 @@ posixIt("答案只能从本人的网页会话提交：令牌（含本人的）�
     expect((await server.inject({ method: "POST", url, headers: await session("ann"), payload: { id: ask.id, value: TOKEN } })).statusCode).toBe(200);
     await until(async () => (await credentialHold(app, "ann", kind)).state === "logged-in");
     expect(seen.token).toBe(TOKEN);
+    const browser = (headers: Record<string, string>, payload: object = { action: "allow", origin }) =>
+      server.inject({ method: "PUT", url: "/api/credentials/" + kind + "/browser", headers, payload });
+    expect((await browser({ authorization: "Bearer " + await createApiToken(app, "ann") })).statusCode).toBe(403);
+    expect((await browser(await session("owner"))).statusCode).toBe(403);
+    expect((await browser(await session("bob"), { action: "allow", origin, userId: "ann" })).statusCode).toBe(400);
+    expect((await browser(await session("ann"), { action: "allow", origin: "https://other.example.test" })).statusCode).toBe(403);
+    const read = await server.inject({ url: "/api/credentials", headers: await session("ann") });
+    expect(read.json().credentials.find((c: CredentialDef & { kind: string }) => c.kind === kind).browser.enabled).toBe(false);
+    expect((await browser(await session("ann"))).json()).toEqual({ enabled: true });
+    expect((await server.inject({ url: "/api/credentials", headers: await session("ann") })).body).not.toContain(TOKEN);
   } finally { await server.close(); }
 });
 

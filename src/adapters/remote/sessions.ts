@@ -1,5 +1,7 @@
 import { seqFlatMap, seqSome } from "../../core/seq.ts";
 import WebSocket from "ws";
+import { loginProfile, type BrowserLease } from "../../kernel/agent/credentials/browser/grants.ts";
+import { prepareManualLogin } from "./browser/login.ts";
 import type { DesktopViewer } from "../../kernel/agent/commands/desktop-executor.ts";
 import type { ChildProcess } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -44,6 +46,8 @@ type Live = {
   browser?: { name: string; port: number; pageId: string; url: string | null; profile: string | null };
   /** Browser sessions others work in: everything it fetches goes through browser-guard.ts, never to this machine. */
   guarded?: boolean;
+  login?: BrowserLease;
+  unwatchLogin?: () => void;
   /** Desktop sessions: the one window shared, when not the whole screen; a recording watches it. */
   window?: string;
   device?: { serial: string; model: string | null; lease?: DeviceReservation; refreshLease?: () => void };
@@ -80,6 +84,10 @@ export const sessionView = (s: Live, hideEndpoint = false) => ({
 });
 
 export async function viewerAccess(app: App, s: Live, user: string) {
+  if (s.login) {
+    if (user !== s.userId || !await s.login.valid() || (!s.origin && !await mayBrowse(app, user))) throw new HttpError(403, "只能查看自己的专用浏览器");
+    return { mode: "operate" as Mode, grantId: null, expiresAt: null, masked: true };
+  }
   if (s.device?.lease?.expired) throw new HttpError(404, "远程会话已经结束");
   if (s.device?.lease && s.userId === user) {
     if (!await s.device.lease.authorized()) throw new HttpError(403, "没有使用这个设备来源的权限");
@@ -119,7 +127,7 @@ export const lentSessions = (lendId: string) => [...live.values()].filter(s => s
 export async function listSessions(app: App, user: string) {
   const desktop = await mayBrowse(app, user);
   const access = await capabilityAccess(app, user, null);
-  const sessions = [...live.values()].filter(s => !s.device?.lease?.expired);
+  const sessions = [...live.values()].filter(s => !s.device?.lease?.expired && (!s.login || s.userId === user && !s.login.signal.aborted));
   const manages = (s: Live) => s.userId === user || (user === OWNER && s.kind === "browser");
   const ownsAgentPage = access.active && ownsAgentBrowser(user);
   const lends = await seqSome(sessions, s => lentBy(app, s, user));
@@ -149,7 +157,7 @@ export async function listSessions(app: App, user: string) {
     return [{
       ...sessionView(s, memberDevice), ownerId: s.userId, ownerName: owners.get(s.userId), mine, grant: grant ?? null,
       runId: s.origin?.runId ?? null, spaceId: s.origin?.spaceId ?? null, lentOut: lent ? s.lend!.id : null,
-      ...(manager && !memberDevice ? { connections, grants: assigned.map(g => ({ ...g, connected: connected.has(g.userId) })) } : {}),
+      ...(manager && !memberDevice && !s.login ? { connections, grants: assigned.map(g => ({ ...g, connected: connected.has(g.userId) })) } : {}),
     }];
   });
   const shown = new Set(active.map(s => s.id));
@@ -221,6 +229,12 @@ export async function stopAssist(assist: Awaited<ReturnType<typeof startAssist>>
 function add(app: App, s: Omit<Live, "connections" | "idleSince" | "createdAt" | "id">) {
   const session: Live = { ...s, id: newId("rs"), createdAt: now(), connections: new Set(), idleSince: Date.now() };
   live.set(session.id, session);
+  if (s.login) {
+    const revoke = () => dbEvent(() => closeSession(app, session.id));
+    s.login.signal.addEventListener("abort", revoke, { once: true });
+    session.unwatchLogin = () => s.login?.signal.removeEventListener("abort", revoke);
+    if (s.login.signal.aborted) { revoke(); throw new HttpError(409, "浏览器授权已失效"); }
+  }
   watchAssist(app, session);
   sweeper ??= setInterval(() => {
     for (const x of live.values()) {
@@ -294,6 +308,12 @@ export async function openBrowser(app: App, opts: { url?: string; browser?: stri
   if (opts.visible && !browserWindowAvailable()) throw new HttpError(409, "后台服务没有连接到 X11 桌面。请取消显示电脑窗口，或从桌面终端重启 omem 服务。");
   if (opts.url && !/^https?:\/\//.test(opts.url)) throw new HttpError(400, "网址要以 http:// 或 https:// 开头");
   if (guarded && opts.url) await checkGuardedUrl(opts.url);
+  const privateName = opts.profile && loginProfile.test(opts.profile) ? opts.profile : undefined;
+  if (privateName) {
+    if (!guarded || !await mayBrowse(app, opts.userId) || opts.copyFrom || opts.visible || opts.closeRunning || opts.forMembers ||
+        opts.temporaryDays || opts.url && !opts.url.startsWith("https://")) throw new HttpError(403, "专用浏览器只支持自己的 HTTPS 会话");
+    opts = { ...opts, profile: undefined };
+  }
   if (opts.profile) {
     checkName(opts.profile);
     opts = { ...opts, profile: resolveName(profilesRoot(app, opts.userId), opts.profile) };
@@ -319,8 +339,11 @@ export async function openBrowser(app: App, opts: { url?: string; browser?: stri
     }
   }
   const mcp = await new AadMcp(["--allow-input", ...(opts.copyFrom ? ["--allow-profile-copy"] : [])], guarded ? await guardedBrowserEnv() : undefined).start();
+  let login: Awaited<ReturnType<typeof prepareManualLogin>> | undefined;
   try {
-    const args: Record<string, unknown> = { headless: !opts.visible, ...(opts.url ? { url: opts.url } : {}) };
+    if (privateName) login = await prepareManualLogin(app, opts.userId, privateName);
+    login?.lease.signal.addEventListener("abort", () => { void mcp.close(); }, { once: true });
+    const args: Record<string, unknown> = { headless: !opts.visible, ...(opts.url && !login ? { url: opts.url } : {}) };
     if (opts.profile) {
       const dir = profileDir(app, opts.profile, opts.userId);
       if (!existsSync(dir)) {
@@ -352,6 +375,11 @@ export async function openBrowser(app: App, opts: { url?: string; browser?: stri
       throw new HttpError(409, `${BROWSER_NAMES[opts.copyFrom.browser]} 正开着这份资料${pids ? `（PID ${pids}）` : ""}，复制不了登录。关掉它再试，或勾选“先关闭占用这份资料的浏览器”。`);
     }
     if (!opened) throw failure ?? new HttpError(502, "没能打开浏览器");
+    if (login) {
+      await login.install(Number(opened.port), String(opened.page_id));
+      if (opts.url) await devtoolsNavigate(Number(opened.port), String(opened.page_id), opts.url);
+      if (!await login.lease.valid()) throw new HttpError(409, "浏览器授权已失效");
+    }
     const source = ["--browser-port", String(opened.port), "--page", String(opened.page_id)];
     const assist = await startAssist([...source, ...(opts.viewer ?? [])]);
     const s = add(app, {
@@ -361,12 +389,14 @@ export async function openBrowser(app: App, opts: { url?: string; browser?: stri
       assist,
       source,
       mcp,
-      browser: { name: opened.browser, port: Number(opened.port), pageId: String(opened.page_id), url: opts.url ?? null, profile: opts.profile ?? (opts.copyFrom ? `${BROWSER_NAMES[opts.copyFrom.browser]} · ${opts.copyFrom.id}` : null) },
+      browser: { name: opened.browser, port: Number(opened.port), pageId: String(opened.page_id), url: opts.url ?? null, profile: privateName ?? opts.profile ?? (opts.copyFrom ? `${BROWSER_NAMES[opts.copyFrom.browser]} · ${opts.copyFrom.id}` : null) },
+      ...(login && { login: login.lease, release: async () => login?.end() }),
       guarded,
     });
     mcp.proc.on("exit", () => dbEvent(() => closeSession(app, s.id)));
     return s;
   } catch (e) {
+    login?.end();
     await mcp.close();
     throw e;
   }
@@ -401,7 +431,7 @@ export async function attachAgentPage(app: App, opts: {
   const session = add(app, { userId: opts.userId, kind: "browser", source, assist, title: opts.profile,
     origin: { runId: opts.runId, spaceId: opts.spaceId, detach: opts.detach },
     browser: { name: "chrome", profile: opts.profile, port: opts.port, pageId: opts.pageId, url: null }, guarded: !!opts.guarded,
-    ...(opts.lend ? { lend: opts.lend } : {}) });
+    login: opts.viewer?.login?.lease, ...(opts.lend ? { lend: opts.lend } : {}) });
   return { session, added: true };
 }
 
@@ -549,6 +579,7 @@ async function finishSession(app: App, id: string) {
   const s = live.get(id);
   if (!s) return;
   live.delete(id);
+  s.unwatchLogin?.();
   s.origin?.detach();
   await endSessionGrants(app, id);
   await app.events.emit("remote-access", id);
@@ -625,6 +656,7 @@ const workflowName = (id: string) => `omem-${id}`;
 
 export async function startRecording(app: App, sessionId: string, opts: { goal: string; window?: string; conversationId?: string | null; userId: string }): Promise<Recording> {
   const s = getSession(sessionId, opts.userId);
+  if (s.login) throw new HttpError(403, "专用浏览器不能录制");
   if (s.kind === "device") throw new HttpError(400, "设备会话暂不支持录制");
   if (s.recording) throw new HttpError(409, "这个会话正在录制");
   const id = newId("rec");
@@ -695,6 +727,7 @@ export async function navigate(app: App, sessionId: string, url: string, userId:
   if ((await viewerAccess(app, s, userId)).mode !== "operate") throw new HttpError(403, "需要这个会话的操作授权");
   if (s.kind === "device") throw new HttpError(400, "设备会话没有可导航的网址");
   if (s.kind !== "browser") throw new HttpError(400, "只有浏览器会话有地址");
+  if (s.login && !url.startsWith("https://")) throw new HttpError(400, "请使用 HTTPS 网址");
   if (!/^https?:\/\//.test(url)) throw new HttpError(400, "网址要以 http:// 或 https:// 开头");
   if (s.guarded) await checkGuardedUrl(url);
   await goTo(s, url);

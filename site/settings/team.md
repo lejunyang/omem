@@ -203,7 +203,7 @@
 
 列出每个成员连接了哪些应用、登录了哪些命令行，状态怎么样。有人离开或登录泄露时，可以在这里替他退出。
 
-<Shot src="account-credentials" caption="账号页的凭据：每份登录的状态，谁能借用" />
+<Shot src="account-credentials" caption="只有成员自己能同意浏览器使用这份登录。原凭据的出借范围另设" />
 
 ### 成员自己能设的
 

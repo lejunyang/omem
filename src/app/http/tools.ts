@@ -1,4 +1,6 @@
 import { downloadRequest } from "../../kernel/agent/credentials/downloads.ts";
+import { loginProfile } from "../../kernel/agent/credentials/browser/grants.ts";
+import { ownBrowserRun } from "../../kernel/agent/credentials/browser/requests.ts";
 import { noteLiveToolInput } from "../../loops/chat/live-progress.ts";
 import { digest, executableName } from "../../kernel/agent/commands/operation-policy.ts";
 import { shellToolRuns } from "../../adapters/backends/doubao/doubao-cli.ts";
@@ -363,16 +365,18 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
   server.post("/api/remote/agent-browser", async req => {
     const ctx = await gateCaller(req);
     if (!ctx.browserProfilesRoot || !ctx.runId) throw new HttpError(403, "只有本机受管运行可以登记浏览器");
-    const b = q(z.object({ profile: z.string().regex(/^[\p{L}\p{N}_-]{1,40}$/u), pageId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }).strict(), req.body);
+    const b = q(z.object({ profile: z.string().regex(/^[\p{L}\p{N}_-]{1,40}$/u).or(z.string().regex(loginProfile)), pageId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) }).strict(), req.body);
+    const login = loginProfile.test(b.profile);
+    if (login && !await ownBrowserRun(ctx)) throw new HttpError(403, "只有成员自己的任务可以打开专用浏览器");
     const { registerAgentBrowser } = await import("../../adapters/remote/browser/agent-browser.ts");
-    const viewer = ctx.commandSandbox && (await import("../../kernel/agent/commands/desktop-executor.ts")).desktopViewer(bearer(req));
+    const viewer = ctx.commandSandbox && (await import("../../kernel/agent/commands/desktop-executor.ts")).desktopViewer(bearer(req), login ? b.profile : undefined);
     if (ctx.commandSandbox && !viewer) throw new HttpError(409, "请先在本轮桌面执行器打开浏览器");
     const token = bearer(req);
     // A profile someone lent to this run (remote/lending.ts) registers under its alias, from its owner's real directory.
     const { lendForAlias, LENT_ROOT } = await import("../../adapters/remote/lending.ts");
     const lend = await lendForAlias(ctx, b.profile);
     const lent = lend && { id: lend.id, lender: lend.lender, mode: lend.mode, dir: lend.dir, launchDir: join(LENT_ROOT, lend.alias) };
-    return registerAgentBrowser(app, { ...b, viewer, root: ctx.browserProfilesRoot, userId: ctx.userId, runId: ctx.runId, spaceId: ctx.spaceId,
+    return registerAgentBrowser(app, { ...b, viewer, root: viewer?.login?.root ?? ctx.browserProfilesRoot, userId: ctx.userId, runId: ctx.runId, spaceId: ctx.spaceId,
       onRunEnd: release => onToolTokenRevoked(token, release), ...(lent ? { lent } : {}) });
   });
   server.get("/api/operation-gate/http", async (req) => dbTurn(async () => (await import("../../kernel/agent/commands/http-gate.ts")).httpScope(app, await gateCaller(req))));

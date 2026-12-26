@@ -16,7 +16,7 @@ const ID = /^[a-z][a-z0-9-]{0,31}$/;
 const registry = new Map<string, CredentialMethod>();
 export type CredentialMethod = Omit<CredentialDef, "provides"> & {
   plugin: string; kind: string;
-  provides: { backends: string[]; commands: CredentialCommand[]; downloads?: CredentialDownload[] };
+  provides: CredentialDef["provides"] & { backends: string[]; commands: CredentialCommand[] };
   settings(): Record<string, string | number | boolean | string[]> | Promise<Record<string, string | number | boolean | string[]>>;
   /** One person's own values of the plugin's settings (plugin settings are kept per person). */
   userSettings(userId: string): Record<string, string | number | boolean | string[]> | Promise<Record<string, string | number | boolean | string[]>>;
@@ -33,6 +33,15 @@ const outcome = z.union([
 ]);
 const hostPattern = (message: string) => z.string().max(253).regex(/^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i, message);
 const providesSchema = z.object({
+  browser: z.object({
+    origin: z.string().url().refine(value => {
+      if (!URL.canParse(value)) return false;
+      const url = new URL(value);
+      return url.protocol === "https:" && !url.port && url.origin === value && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(url.hostname);
+    }, "浏览器登录需要固定的 HTTPS 源"),
+    session: z.custom<NonNullable<CredentialDef["provides"]["browser"]>["session"]>(v => typeof v === "function"),
+    prepareLogin: z.custom<NonNullable<CredentialDef["provides"]["browser"]>["prepareLogin"]>(v => typeof v === "function").optional(),
+  }).strict().optional(),
   downloads: z.array(z.object({
     origin: z.string().url().refine(value => {
       if (!URL.canParse(value)) return false;

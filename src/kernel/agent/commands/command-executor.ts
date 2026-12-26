@@ -380,7 +380,8 @@ export async function executionPermit(ctx: ToolContext, token: string, call: Cal
       }
       const support = sandboxSupport();
       if (!support.ok || !support.bwrap) throw new Error("命令执行器需要 Linux 沙箱");
-      await audit(app, user, "command.execute", call.command, { runId, ...(forGuest && ctx.role === "guest" ? { argsHash: digest(call.args) } : { argv: call.args }), cwd: call.cwd, ...(asRequester && { holder: user }) });
+      const hideArgs = forGuest && ctx.role === "guest" || desktop && call.args[0] === "omem-browser" && call.args[2]?.startsWith("@");
+      await audit(app, user, "command.execute", call.command, { runId, ...(hideArgs ? { argsHash: digest(call.args) } : { argv: call.args }), cwd: call.cwd, ...(asRequester && { holder: user }) });
       if (asRequester && runId && await usableCredential(app, user, entry!.method.kind)) await addRunEvent(app, runId, "status", { holder: user, command: call.command, reason: "这一轮的 AI 借用本人的登录，命令用发起人自己的登录",
         text: `这一轮的 AI 借用${await nameForOthers(app, OWNER)}的登录；${call.command} 用${await userName(app, user)}自己的${entry!.method.name}运行。` });
       if (desktop) {

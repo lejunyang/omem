@@ -86,7 +86,7 @@ export type CardField = (
   | { type: "date" | "datetime"; name: string; label?: string; placeholder?: string; required?: boolean }
   | { type: "checkbox"; name: string; label: string; checked?: boolean }
 ) & { group?: string };
-export type CardButton = { text: string; value?: string; style?: "primary" | "danger" | "default"; url?: string; confirm?: string };
+export type CardButton = { text: string; value?: string; style?: "primary" | "danger" | "default"; url?: string; openOnCallback?: string; confirm?: string };
 export type CardBlock =
   | { markdown: string }
   | { fields: { label: string; value: string }[] }
@@ -241,9 +241,9 @@ function button(b: CardButton, i: number, inForm = false): Record<string, unknow
   if (b.confirm) base.confirm = { title: plain("确认"), text: plain(b.confirm) };
   if (b.url) return { ...base, behaviors: [{ type: "open_url", default_url: b.url }] };
   if (inForm) return { ...base, form_action_type: "submit" };
-  return { ...base, behaviors: [{ type: "callback", value: { action: b.value ?? b.text } }] };
+  const open = b.openOnCallback ? [{ type: "open_url", default_url: b.openOnCallback }] : [];
+  return { ...base, behaviors: [{ type: "callback", value: { action: b.value ?? b.text } }, ...open] };
 }
-
 /** Build a Card 2.0 JSON from a small, safe description. */
 export function buildCard(spec: CardSpec): Record<string, unknown> {
   const elements: Record<string, unknown>[] = [];

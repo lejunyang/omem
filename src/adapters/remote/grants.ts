@@ -5,7 +5,7 @@ import { HttpError, newId, now } from "../../core/util.ts";
 import { audit, isOwner } from "../../kernel/identity/permissions.ts";
 
 export type Mode = "view" | "operate";
-type Session = { id: string; userId: string; kind: string; guarded?: boolean };
+type Session = { id: string; userId: string; kind: string; guarded?: boolean; login?: unknown };
 type Grant = { id: string; sessionId: string; userId: string; userName: string; mode: Mode; expiresAt: string };
 const columns = "g.id,g.session_id sessionId,g.user_id userId,u.name userName,g.mode,g.expires_at expiresAt";
 const joined = "from remote_grants g join users u on u.id=g.user_id";
@@ -92,7 +92,7 @@ export async function effectiveGrant(app: App, session: Session, user: string) {
 }
 
 type Edit = { userId?: string; mode?: Mode; hours?: number };
-const canShare = (session: Session) => session.kind === "browser" || session.kind === "device";
+const canShare = (session: Session) => !session.login && (session.kind === "browser" || session.kind === "device");
 
 export async function changeGrant(app: App, s: Session, actor: string, edit: Edit | null, id?: string) {
   if (s.kind === "device" && (actor !== s.userId || !await isOwner(app, actor))) throw new HttpError(403, "仅本人能交接自己打开的设备会话");

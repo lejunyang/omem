@@ -11,6 +11,10 @@ import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { credentialHold, registerCredential, setCredentialSharing, startCredentialLogin } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { launchRun } from "../../../../src/kernel/agent/egress/egress-run.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
+import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
+import { myCredentials } from "../../../../src/kernel/agent/credentials/credentials.ts";
+import { decideBrowserLogin } from "../../../../src/kernel/agent/credentials/browser/requests.ts";
 import { getSession, closeSession } from "../../../../src/adapters/remote/sessions.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
 import { accountOf, egressSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
@@ -169,6 +173,10 @@ const fs = require("node:fs"), path = require("node:path");
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const unregister = await registerCredential("fixture", { id: "ai", name: "示例登录", provides: { backends: ["traex"] },
     login: async ctx => ({ user: ctx.userId }) }, undefined, app);
+  const origin = "https://login.example.test";
+  const noLogin = vi.fn(async () => { throw new Error("未获授权"); });
+  const drop = await registerCredential("fixture", { id: "web", name: "示例网页登录", login: noLogin,
+    provides: { browser: { origin, session: noLogin } } }, undefined, app);
   let token: string | undefined;
   try {
     await setCredentialSharing(app, "owner", "fixture:ai", { scope: "self" });
@@ -180,18 +188,31 @@ const fs = require("node:fs"), path = require("node:path");
     app.config.security.operationRules = [{ id: "borrower", enabled: true, revision: 1, action: "deny", scope: { members: [borrower] },
       match: { kind: "http", source: "browser", host: "borrower.test" } }];
     const spaceId = personalSpaceId(borrower);
-    const job = await createRun(app, { kind: "agent", spaceId, title: "借用账号的浏览器", userId: borrower });
+    const conversationId = (await createThread(app, { userId: borrower, spaceId, channel: "web" })).id;
+    const job = await createRun(app, { kind: "agent", taken: true, spaceId, title: "借用账号的浏览器", userId: borrower, input: { conversationId } });
     const prep = await prepareRun(app, { actor: { role: "assistant" }, spaceId, runId: job.id, profile, cwd });
     token = prep.token;
     expect(prep.mcp.env?.OMEM_BROWSER_PROFILES).toBe(profileDir(borrower));
     const lenderMarker = join(profileDir(lender), "marker");
     const child = await launchRun(profile, { app, mcp: prep.mcp }, account =>
-      launch("/bin/sh", ["-ec", 'exec aad "$1"', "sh", lenderMarker], { cwd, sandbox: account, workspace: prep.workspace, env: prep.mcp.env }));
+      launch("/bin/sh", ["-ec", 'aad omem-browser list; aad omem-browser open @fixture:web --url https://shop.example.test; exec aad "$1"', "sh", lenderMarker],
+        { cwd, sandbox: account, workspace: prep.workspace, env: prep.mcp.env }));
     let out = "", err = "";
     child.stdout.on("data", b => out += b); child.stderr.on("data", b => err += b);
     child.stdin.end();
     expect((await once(child, "close"))[0], err).toBe(0);
-    expect(JSON.parse(out)).toEqual({ before: borrower, seesLender: false, watch: [{ host: "borrower.test", methods: null }] });
+    const [profiles, pending, ordinary] = out.trim().split("\n").map(line => JSON.parse(line));
+    expect(profiles).toContainEqual(expect.objectContaining({ profile: "@fixture:web", enabled: false }));
+    expect(pending).toMatchObject({ profile: "@fixture:web", pending: true });
+    expect(err).not.toContain("report_command_trouble");
+    expect(ordinary).toEqual({ before: borrower, seesLender: false, watch: [{ host: "borrower.test", methods: null }] });
+    const browser = async (id: string) => (await myCredentials(app, id)).credentials.find(c => c.kind === "fixture:web")!.browser!;
+    expect((await browser(lender)).request).toBeUndefined();
+    const request = (await browser(borrower)).request!;
+    expect(request.target).toBe("shop.example.test");
+    expect(await credentialWaits(app, borrower, "browser/fixture:web")).toMatchObject([{ conversationId }]);
+    await decideBrowserLogin(app, borrower, "fixture:web", { action: "deny", origin, requestId: request.id });
+    expect(noLogin).not.toHaveBeenCalled();
     expect(readFileSync(join(profileDir(borrower), "marker"), "utf8")).toBe("updated");
     expect(readFileSync(lenderMarker, "utf8")).toBe(lender);
     // A page on this machine: refused before a browser starts, saying for whom and that no setting lifts it.
@@ -204,7 +225,7 @@ const fs = require("node:fs"), path = require("node:path");
     expect(refusal).toContain("[omem] 这一轮是替member-a运行的：浏览器不能访问运行 omem 的这台机器上的地址（127.0.0.1）");
   } finally {
     if (token) await revokeToolToken(token);
-    await server.close(); unregister(); vi.unstubAllEnvs(); app.db.close();
+    await server.close(); drop(); unregister(); vi.unstubAllEnvs(); app.db.close();
     rmSync(root, { recursive: true, force: true }); rmSync(app.home, { recursive: true, force: true });
   }
 }, 30000);

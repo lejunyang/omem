@@ -2,6 +2,8 @@ import { dbTurn } from "../../core/db.ts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { can, isOwner } from "../../kernel/identity/permissions.ts";
+import type { RequestAuth } from "../../kernel/identity/http.ts";
+import { browserProfilesFor, loginProfile } from "../../kernel/agent/credentials/browser/grants.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { installed as emulatorInstalled } from "./emulator/release.ts";
 import { allowed as canEmulate } from "./emulator/sessions.ts";
@@ -110,7 +112,8 @@ export async function registerRemoteRoutes(server: FastifyInstance, app: App, wh
       ((desktop && (status.installed || device.installed)) || await emulatorInstalled(app.home));
     return { available: status.installed, version: status.version,
       device: { available: device.installed, version: device.version, providers: await hasDeviceProvider(app, user) },
-      emulator, sessions: await listSessions(app, user), profiles: may ? profiles(app, user) : [], mayBrowse: may, desktop, windowAvailable: browserWindowAvailable() };
+      emulator, sessions: await listSessions(app, user), profiles: may ? profiles(app, user) : [],
+      browserLogins: may ? (await browserProfilesFor(app, user)).filter(p => p.enabled) : [], mayBrowse: may, desktop, windowAvailable: browserWindowAvailable() };
   });
   server.get("/api/remote/devices", async req => dbTurn(async () => {
     const userId = who(req);
@@ -188,7 +191,7 @@ export async function registerRemoteRoutes(server: FastifyInstance, app: App, wh
       kind: z.enum(["browser", "desktop"]),
       url: z.string().max(2048).optional(),
       browser: z.enum(["chrome", "edge", "brave"]).optional(),
-      profile: z.string().max(40).optional(),
+      profile: z.string().max(40).or(z.string().regex(loginProfile)).optional(),
       keepDays: z.number().int().min(1).max(365).optional(),
       copyFrom: z.object({ browser: z.enum(["chrome", "edge", "brave"]), id: z.string().min(1).max(100) }).optional(),
       closeRunning: z.boolean().optional(),
@@ -202,6 +205,10 @@ export async function registerRemoteRoutes(server: FastifyInstance, app: App, wh
     // Someone other than the owner only ever gets a browser, never this machine's screen.
     if (b.kind === "desktop" || b.copyFrom || b.forMembers) await ownerOnly(userId);
     await browses(userId);
+    if (b.profile && loginProfile.test(b.profile)) {
+      const auth = (req as FastifyRequest & { auth?: RequestAuth }).auth;
+      if (auth?.via !== "session" || auth.restricted || auth.userId !== userId) throw new HttpError(403, "请在自己的远程页打开专用浏览器");
+    }
     const settings = await readSettings(app, userId);
     const viewer = viewerArgs(settings, b.kind, await cachedProbe(app));
     const s = b.kind === "browser"
