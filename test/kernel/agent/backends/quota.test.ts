@@ -7,7 +7,7 @@ import { runEvents, waitForRun } from "../../../../src/kernel/agent/run/runs.ts"
 import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
 import { getThread, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { boot } from "../../../../src/main.ts";
-import { reconcileAccountQuota, outOfQuotaUntil, clearOutOfQuota, dailyCapReached, excluded, isQuotaMessage, markOutOfQuota, outOfQuotaList, perDayOf, quotaResetAt, usedToday } from "../../../../src/kernel/agent/backends/capacity.ts";
+import { reconcileAccountQuota, outOfQuotaUntil, clearOutOfQuota, dailyCapReached, excluded, isQuotaMessage, markOutOfQuota, outOfQuotaList, perDayOf, quotaResetAt, usedToday, msSinceMidnight } from "../../../../src/kernel/agent/backends/capacity.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { run, dbTurn } from "../../../../src/core/db.ts";
 import { isRetryableAgentError, runRole } from "../../../../src/kernel/agent/run/runner.ts";
@@ -27,6 +27,16 @@ describe("usage quota", () => {
     // Nothing usable: an hour.
     expect(quotaResetAt("You've hit your usage limit.", at)).toEqual(new Date(2026, 10, 4, 11, 30));
     expect(isRetryableAgentError(new Error("Internal error：{\"codexErrorInfo\":\"usageLimitExceeded\"}"))).toBe(true);
+  });
+
+  it.each([
+    ["2026-03-08T06:30:00Z", "2026-03-09T04:00:00Z", 23],
+    ["2026-11-01T04:30:00Z", "2026-11-02T05:00:00Z", 25],
+  ] as const)("uses the local day across a clock change starting at %s", (at, reset, hours) => {
+    const zone = "America/New_York";
+    expect(quotaResetAt("daily limit reached", new Date(at), zone)).toEqual(new Date(reset));
+    expect(msSinceMidnight(zone, Date.parse(reset) - 1)).toBe(hours * 3_600_000 - 1);
+    expect(quotaResetAt("weekly limit · resets 9pm", new Date(at), zone)).toEqual(new Date(Date.parse(reset) - 3 * 3_600_000));
   });
 
   it("a fresh Codex reading releases only an older account hold", async () => {
@@ -93,6 +103,10 @@ describe("usage quota", () => {
     expect(await usedToday(app, big, now)).toBe(2);
     expect(await dailyCapReached(app, big, now)).toContain("每天 2 次");
     expect(await excluded(app, big)).toBe(true);
+    // Even a fresh cache entry from just before midnight belongs to yesterday.
+    const midnight = quotaResetAt("daily limit", new Date(now), app.config.timezone).getTime();
+    expect(await usedToday(app, big, midnight - 1)).toBe(2);
+    expect(await usedToday(app, big, midnight)).toBe(0);
     // Another model of the same backend is not capped.
     expect(await excluded(app, { ...big, model: "small-model" })).toBe(false);
   });

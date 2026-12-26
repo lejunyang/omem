@@ -2,6 +2,7 @@ import { seqEvery, seqFilter, seqFind, seqFindIndex, seqFlatMap, seqMap } from "
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import type { App } from "../../../core/app.ts";
 import { Cron } from "croner";
+import { validZone, zoneMidnight, zonedParts } from "../../../core/util.ts";
 import { all, one, run, withinTx } from "../../../core/db.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { backendAvailable } from "./availability.ts";
@@ -77,7 +78,10 @@ async function queueCounts(app: App): Promise<Record<string, QueueCount>> {
 async function saveQueueCounts(app: App, counts: Record<string, QueueCount>) {
   await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", QUEUE_KEY, JSON.stringify(counts));
 }
-const localDay = (app: App, now: number) => new Intl.DateTimeFormat("en-CA", { timeZone: app.config.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+const localDay = (app: App, now: number) => zonedParts(now, app.config.timezone).date;
+// Go by the wall clock. A day containing a daylight-saving change can have 23 or 25 hours.
+const nextClock = (at: Date, timezone?: string, hour = 0, minute = 0) =>
+  new Cron(`${minute} ${hour} * * *`, { paused: true, timezone }).nextRun(at)!;
 
 /** One record on leaving the queue; what the agent sends next does not wait for it. A timeout is not evidence of how long a successful wait takes. */
 async function recordQueue(app: App, p: AgentProfile, sample: QueueSample | undefined, abandoned: boolean, now = Date.now()) {
@@ -108,7 +112,7 @@ async function recordQueue(app: App, p: AgentProfile, sample: QueueSample | unde
   if (!abandoned) return;
   const threshold = queueRulesOf(app, p).dailyAfter;
   if (threshold !== undefined && entry.abandonedToday >= threshold) {
-    const midnight = new Cron("0 0 * * *", { paused: true, timezone: app.config.timezone }).nextRun(new Date(now))!;
+    const midnight = nextClock(new Date(now), app.config.timezone);
     const model = p.model?.toLowerCase();
     const reset = model && (await quotaOf(app, p))?.windows.find(w => w.windowMinutes === 1440 && w.resetsAt && Date.parse(w.resetsAt) > now &&
       (w.models ? w.models.includes(model) : w.model === model))?.resetsAt;
@@ -275,14 +279,15 @@ export async function excludedReason(app: App, p: AgentProfile): Promise<string 
 export function perDayOf(app: App, p: AgentProfile): number | undefined {
   return limitsFor(app, p).find((l) => l.model && l.model === p.model && l.perDay !== undefined)?.perDay;
 }
-const dayCounts = new WeakMap<App, Map<string, { at: number; n: number }>>();
+const dayCounts = new WeakMap<App, Map<string, { at: number; day: string; n: number }>>();
 export async function usedToday(app: App, p: AgentProfile, now = Date.now()): Promise<number> {
   let m = dayCounts.get(app);
   if (!m) { m = new Map(); dayCounts.set(app, m); }
   const k = keyOf(p);
   const hit = m.get(k);
-  if (hit && now - hit.at < 30_000) return hit.n;
-  const since = new Date(now - msSinceMidnight(app.config.timezone, now)).toISOString();
+  const day = localDay(app, now);
+  if (hit?.day === day && now >= hit.at && now - hit.at < 30_000) return hit.n;
+  const since = zoneMidnight(day, app.config.timezone).toISOString();
   const ids = [...new Set([p.id, sourceOf(p), ...allProfiles(app.config).filter((q) => sourceOf(q) === sourceOf(p)).map((q) => q.id)])];
   const n = (await one<{ n: number }>(
     app.db,
@@ -291,7 +296,7 @@ export async function usedToday(app: App, p: AgentProfile, now = Date.now()): Pr
     JSON.stringify(ids),
     p.model ?? "",
   ))?.n ?? 0;
-  m.set(k, { at: now, n });
+  m.set(k, { at: now, day, n });
   return n;
 }
 export async function dailyCapReached(app: App, p: AgentProfile, now = Date.now()): Promise<string | null> {
@@ -304,8 +309,7 @@ export async function dailyCapReached(app: App, p: AgentProfile, now = Date.now(
 /** How long since midnight in a time zone (the owner's day for daily caps and daily quotas). */
 export function msSinceMidnight(timeZone: string, now = Date.now()): number {
   try {
-    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "numeric", second: "numeric", hourCycle: "h23" }).formatToParts(new Date(now)).map((x) => [x.type, x.value]));
-    return ((Number(parts.hour) % 24) * 3600 + Number(parts.minute) * 60 + Number(parts.second)) * 1000 + (now % 1000);
+    return now - zoneMidnight(zonedParts(now, timeZone).date, timeZone).getTime();
   } catch {
     const d = new Date(now);
     return now - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -545,19 +549,17 @@ export function isModelQuotaMessage(text: string, model: string) {
  * per day without a time resets at the owner's next midnight; anything else in an hour.
  */
 export function quotaResetAt(message: string, at = new Date(), timeZone?: string): Date {
-  const fallback = DAILY.test(message) && timeZone ? new Date(at.getTime() + 86_400_000 - msSinceMidnight(timeZone, at.getTime())) : null;
+  const fallback = DAILY.test(message) && timeZone ? nextClock(at, timeZone) : null;
   const ok = (d: Date) => d.getTime() > at.getTime() && d.getTime() - at.getTime() < 8 * 86_400_000;
   const tail = /try again (at|in) ([^.\n]+)/i.exec(message);
   const resets = /resets in ((?:\d+[dhms]\s*)+)(?=[.\s]|$)/i.exec(message);
   // Claude: “You've hit your weekly limit · resets 9pm (Asia/Shanghai)”, “5-hour limit reached ∙ resets 2:30am”: the next such hour in that zone.
-  const clock = !tail && !resets ? /resets (\d{1,2})(?::(\d{2}))?\s*([ap]m)(?:\s*\(([^)]+)\))?/i.exec(message) : null;
+  const clock = !tail && !resets ? /resets (1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap]m)(?:\s*\(([^)]+)\))?/i.exec(message) : null;
   let d: Date | null = null;
   if (clock) {
     const hour = (Number(clock[1]) % 12) + (clock[3].toLowerCase() === "pm" ? 12 : 0);
-    const zone = clock[4] ?? timeZone;
-    const midnight = zone ? at.getTime() - msSinceMidnight(zone, at.getTime()) : new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
-    const next = midnight + (hour * 60 + Number(clock[2] ?? 0)) * 60_000;
-    d = new Date(next > at.getTime() ? next : next + 86_400_000);
+    const zone = validZone(clock[4]) ? clock[4] : timeZone;
+    d = nextClock(at, zone, hour, Number(clock[2] ?? 0));
   } else if (tail?.[1].toLowerCase() === "in" || (!tail && resets)) {
     const unit: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
     let ms = 0;
