@@ -142,14 +142,14 @@ function where(f: CardFilter, extra: string[] = []) {
   return { sql: `where ${w.join(" and ")}`, params: p };
 }
 
-export async function dueCards(app: App, filter: CardFilter, limit = 50) {
+export async function dueCards(app: App, filter: CardFilter, limit = 50, dueBy = now()) {
   const w = where(filter, ["suspended = 0", "due_at <= ?"]);
-  return (await all<Row>(app.db, `select * from cards c ${w.sql} order by due_at limit ?`, now(), ...w.params, limit)).map(toCard);
+  return (await all<Row>(app.db, `select * from cards c ${w.sql} order by due_at limit ?`, dueBy, ...w.params, limit)).map(toCard);
 }
 
-export async function listCards(app: App, filter: CardFilter) {
+export async function listCards(app: App, filter: CardFilter, limit = 1000, offset = 0) {
   const w = where(filter);
-  return (await all<Row>(app.db, `select * from cards c ${w.sql} order by created_at desc limit 1000`, ...w.params)).map(toCard);
+  return (await all<Row>(app.db, `select * from cards c ${w.sql} order by created_at desc, id desc limit ? offset ?`, ...w.params, limit, offset)).map(toCard);
 }
 
 /** rating: 1 again, 2 hard, 3 good, 4 easy */
@@ -176,10 +176,10 @@ function startOfToday(app: App) {
   return zoneMidnight(zonedParts(new Date(), app.config.timezone).date, app.config.timezone).toISOString();
 }
 
-export async function studyStats(app: App, f: CardFilter) {
+export async function studyStats(app: App, f: CardFilter, dueBy = now()) {
   const filter = where(f);
   const counts = (await one<{ total: number; due: number }>(app.db,
-    `select count(*) total, count(case when suspended=0 and due_at <= ? then 1 end) due from cards c ${filter.sql}`, now(), ...filter.params))!;
+    `select count(*) total, count(case when suspended=0 and due_at <= ? then 1 end) due from cards c ${filter.sql}`, dueBy, ...filter.params))!;
   const today = (await one<{ n: number }>(app.db, `select count(*) n from card_reviews r join cards c on c.id = r.card_id ${filter.sql} and r.at >= ?`, ...filter.params, startOfToday(app)))?.n ?? 0;
   return { ...counts, reviewedToday: today };
 }
