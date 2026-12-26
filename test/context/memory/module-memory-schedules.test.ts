@@ -4,7 +4,7 @@ import { one, run } from "../../../src/core/db.ts";
 import { __testHandlers, listRuns, type Run } from "../../../src/kernel/agent/run/runs.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { ensureDefaultSchedules, restartScheduler, triggerSchedule, upsertSchedule } from "../../../src/kernel/runs/scheduler.ts";
-import { testApp } from "../../helpers.ts";
+import { rested, testApp } from "../../helpers.ts";
 
 const apps: App[] = [];
 const beforeFire = {
@@ -52,6 +52,7 @@ async function memory(app: App, ageHours = 0) {
 async function fire(app: App) {
   await restartScheduler(app);
   await vi.advanceTimersByTimeAsync(60_000);
+  await rested();
 }
 
 async function expectScheduled(app: App, r: Run, id: ScheduleId) {

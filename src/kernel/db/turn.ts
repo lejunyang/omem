@@ -47,7 +47,7 @@ export class Turn {
   private begun: (() => void)[] | null = [];
   constructor(parent: Turn | null) {
     this.parent = parent; this.born = txOver(parent);
-    if (parent && turnWatch.seen) Error.captureStackTrace(this.from = {}, Turn);
+    if (parent && turnWatch.seen) this.from = setUpAt ?? here(Turn);
   }
   /** Whose turn it needs to have its own. */
   above(): Turn { return this.loose && !(this.born && txOver(this.parent) === this.born) ? root : within(this.parent); }
@@ -62,6 +62,16 @@ export class Turn {
     soon(() => { this.checking = false; if (this.held && !this.busy) release(this); });
   }
 }
+/** Where the code that asks is: past our own frames and those of the async storage, of which there are up to seven. */
+function here(above: unknown): { stack?: string } {
+  const at: { stack?: string } = {}, limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 16;
+  Error.captureStackTrace(at, above as () => void);
+  Error.stackTraceLimit = limit;
+  return at;
+}
+/** A timer's own stack does not say whose it is: where it was set up, while its turn is made (oneAtATime). */
+let setUpAt: { stack?: string } | null = null;
 /** The transaction open around it. */
 const txOver = (t: Turn | null | undefined): OpenTx | null => { for (; t; t = t.parent) if (t.tx) return t.tx; return null; };
 // The real one, whatever a test puts in its place.
@@ -203,11 +213,15 @@ export const dbEvent = (fn: () => unknown): void => apart(() => dbLater(fn));
 
 /** For setInterval: each time in a turn of its own, and left out while the last one is still at it. */
 export function oneAtATime(fn: () => unknown): () => Promise<void> {
+  const at = here(oneAtATime);
   let busy = false;
   return async () => {
     if (busy) return;
     busy = true;
-    try { await dbAfter(fn); } finally { busy = false; }
+    setUpAt = at;
+    let done: Promise<unknown>;
+    try { done = dbAfter(fn); } finally { setUpAt = null; }
+    try { await done; } finally { busy = false; }
   };
 }
 
