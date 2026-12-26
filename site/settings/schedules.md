@@ -146,7 +146,7 @@
 
 ### 复核记忆和标注
 
-两个任务各有一份设置，分别在 `memory.review` 和 `notes.review` 下。手动“立即运行”不等。
+两个任务各有一份设置，分别在 `memory.review` 和 `notes.review` 下。手动“立即运行”不等。复核开关和每批标注数在[检索与记忆 → 记忆质量](./knowledge#记忆质量)里改。
 
 | 设置 | 能选什么（默认加粗） |
 | --- | --- |
@@ -168,7 +168,7 @@
 | --- | --- |
 | **攒够几行**<br>`ingest.chatLines` | 1–500，**300** |
 | **或攒够几个字**<br>`ingest.chatChars` | **30000**。可填 1–200000 |
-| **事项跟进等整理多久**<br>`ingest.chatWaitMinutes` | 1–240 分钟，**15**，另加固定的 45 分钟。整理没读完的，到时间跟进自己读。下面“常规”档没单独设过安静时间时，也按这个数 |
+| **事项跟进等整理多久**<br>`ingest.chatWaitMinutes` | 1–240 分钟，**15**，另加固定的 45 分钟。整理没读完的，到时间跟进自己读。要改常规档的等待时间，在下面“聊天按档位读”里调 |
 
 没攒够时实际等多久，看这个群在下面的哪一档。
 
@@ -199,7 +199,7 @@
 
 ## 深度定制
 
-下面几项只能改 `config.json`，保存后重启服务。例子里是默认值：
+下面几项在 `config.json` 里改，保存后重启服务。例子里是默认值。
 
 ```json
 {
@@ -209,8 +209,7 @@
   "workState": { "briefChars": 500 },
   "wiki": { "questions": { "nightly": 20, "expireDays": 45 } },
   "archive": { "nightly": 60 },
-  "memory": { "review": { "enabled": true, "batch": 30 } },
-  "notes": { "review": { "batch": 20 } }
+  "memory": { "review": { "batch": 30 } }
 }
 ```
 
@@ -222,8 +221,7 @@
 | `workState.briefChars` | 近况摘要最多带多少字，100–2000 |
 | `wiki.questions` | 每晚最多处理几个未决问题，多少天没答案就收起 |
 | `archive.nightly` | 每晚最多归档几份材料，0–500 |
-| `memory.review.enabled` | 要不要复核新记忆 |
-| `memory.review.batch`、`notes.review.batch` | 一次复核最多看几条 |
+| `memory.review.batch` | 一次复核最多看几条记忆，1–100 |
 
 ### 自己加一个定时
 

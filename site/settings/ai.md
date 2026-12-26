@@ -17,8 +17,8 @@
 
 ## 装好后通常要设的
 
-1. **确认有一个能用的后端**：在“通用 → 后端”点开一个，“这台机器的登录”显示“已登录”即可。没装的在“其他支持的 Agent”里有安装命令，装完第一次用前要登录。
-2. **只有 API key 时**：到“API key”添加，勾上要生成的后端，点“检查”。
+1. **用本机登录的账号**时，在“通用 → 后端”点开一个，确认“这台机器的登录”显示“已登录”。没装的在“其他支持的 Agent”里有安装命令。
+2. **用 API key 跑 Agent** 时，先在运行 omem 的机器上装好[对应的命令](#api-key)，再到“API key”添加密钥，勾上要生成的后端，点“检查”。
 3. **选默认 AI**：“默认 AI 与组”里的“默认 Agent”。默认是“自动（第一个已安装的）”，装了几个以后建议指定一个。
 4. **加至少一个兜底**：“排队与兜底 → 添加兜底”。一个都没有时，后端失败就直接报错。
 5. **把强 / 标准 / 省三个组填上**：“规则 → AI 组”。流程阶段、任务板和规则都会用到它们。
@@ -61,8 +61,8 @@
 
 | 类型 | 名称 |
 | --- | --- |
-| **ACP 与命令行都有** | Codex、Claude Code |
-| **ACP** | TraeX、Gemini CLI、Antigravity CLI、GitHub Copilot CLI、Qwen Code、Cursor Agent、OpenCode、goose、Kimi Code、Kilo、Auggie、Cline、CodeBuddy Code、Qoder CLI、iFlow CLI、Factory Droid、Grok Build、MiniMax Code、Amp、Mistral Vibe、Junie、Devin、pi、DeepAgents、Kiro CLI、IBM Bob、GLM |
+| **ACP 与命令行都有** | Codex、TraeX、Claude Code |
+| **ACP** | Gemini CLI、Antigravity CLI、GitHub Copilot CLI、Qwen Code、Cursor Agent、OpenCode、goose、Kimi Code、Kilo、Auggie、Cline、CodeBuddy Code、Qoder CLI、iFlow CLI、Factory Droid、Grok Build、MiniMax Code、Amp、Mistral Vibe、Junie、Devin、pi、DeepAgents、Kiro CLI、IBM Bob、GLM |
 | **豆包** | 豆包命令行（CLI）、豆包 OpenAPI（云端） |
 
 别的 Agent 只要支持 ACP，也能用下面的“添加 Agent”接进来。`omem agents --all` 列出全部后端和安装方法。
@@ -240,7 +240,17 @@ key 存在数据目录的 `secrets/ai-keys.json`，不写进 `config.json`，网
 | 火山方舟 | Codex、Claude Code、OpenCode 后端，决策（System One） |
 | 第三方（OpenAI 兼容） | Codex、Claude Code、OpenCode 后端 |
 
-添加时选提供方、填 key，勾“同时生成后端”。生成的后端叫 `codex@<编号>`，和本机登录的并存，额度分开算。之后能改的：
+添加时选提供方、填 key，勾“同时生成后端”。生成的后端名如 `codex@<编号>`，和本机登录的并存，额度分开算。
+
+用 key 跑 Agent 时，omem 仍会在本机启动程序。确认服务进程能找到所选的命令。只用 key 做决策、语音或图片生成时，omem 直接调用接口。
+
+| 生成的后端 | ACP 命令 | 命令行版 | 接口要求 |
+| --- | --- | --- | --- |
+| Codex | `codex-acp` | `codex` | OpenAI Responses |
+| Claude Code | `claude-agent-acp` | `claude` | Anthropic 格式 |
+| OpenCode | `opencode` | 无 | OpenAI 或 Anthropic 格式 |
+
+添加后可以改这些设置。
 
 - **后端可用的模型 / 接入点**（第三方和方舟）：第一个是默认。方舟的 key 只能用接入点时，填控制台里建的 `ep-…`。加完会马上检查，标出背后的模型。
 - **用在哪些角色**：在模型那一行直接选，等于把这些角色的默认 AI 改成它。
