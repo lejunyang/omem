@@ -206,7 +206,9 @@ describe("词法 SQL 方言", () => {
     expect(translate("select json_array(json(label)) j from things", "postgres").sql).toBe(`select omem_compat.json_minify(jsonb_build_array(coalesce(to_jsonb((label)::jsonb),'null'::jsonb))) "j" from things`);
     expect(translate("select instr(json(label), 'x') from things", "postgres").sql).toContain("omem_compat.instr(omem_compat.json(label), 'x')");
   });
-  it("MySQL 预留接口明确返回未实现", () => expect(translate("select ?", "mysql").unsupported[0].code).toBe("dialect-not-implemented"));
+  it("MySQL 保留位置占位符", () => expect(translate("select ?", "mysql")).toMatchObject({
+    sql: 'select ? as "?"', mysql: { slots: [1] }, unsupported: [],
+  }));
 });
 
 it("数值常量只在条件边界比较非零，不改变 SELECT/BETWEEN/参数", () => {

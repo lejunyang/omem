@@ -11,7 +11,7 @@
 | 没有 `returning` | 源码里 54 处 | 引擎在同一个事务里补，见第 4 节 |
 | 没有条件索引 | 结构版本 331 有 144 个条件索引，其中 33 个唯一 | 唯一的改成函数索引 `((case when 条件 then 列 end))`，普通的改成去掉条件的索引 |
 | `text` 列不能当键，联合键最长 3,072 字节 | 主键和唯一键大多是文本 | 见第 2 节“键” |
-| 函数索引的结果不能是 `text` | 38 个取 JSON 字段的索引 | 外面套 `cast(… as char(191))` 并写明排序规则，查询一侧翻译成同一个表达式才用得上 |
+| 函数索引的结果不能是 `text` | 38 个取 JSON 字段的索引 | 外面套 `left(…,191)` 并写明排序规则，查询一侧翻译成同一个表达式才用得上 |
 | 触发器不能改正在写的那张表 | 有几个触发器写自己的表 | 补列用 `before` 直接改 `new.列`，Mock 旧版本通过父键级联删除 |
 | 外键级联删除不触发子表的触发器 | 靠触发器维护的派生数据会漏删 | 子表有删除触发器的，父表加 `before delete` 触发器显式删子行 |
 | 建表改表会提交当前事务，不能回滚 | 初始化和升级做不到“要么全做要么不做” | 见第 5 节 |
@@ -23,7 +23,7 @@
 
 ## 2. 表结构
 
-- **连接的会话参数**用 `sql_mode='ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION'`（不要 `ONLY_FULL_GROUP_BY`），字符集 `utf8mb4`、排序规则 `utf8mb4_0900_bin`（区分大小写，不补空格，按码点排，和 SQLite 一致），时区 `+00:00`，隔离级别读已提交，`cte_max_recursion_depth`、`group_concat_max_len` 调大。
+- **连接的会话参数**用 `sql_mode='ANSI_QUOTES,PIPES_AS_CONCAT,NO_BACKSLASH_ESCAPES,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION'`（不要 `ONLY_FULL_GROUP_BY`），字符集 `utf8mb4`、排序规则 `utf8mb4_0900_bin`（区分大小写，不补空格，按码点排，和 SQLite 一致），时区 `+00:00`，隔离级别读已提交，`cte_max_recursion_depth`、`group_concat_max_len` 调大。
 - **库里只有一个 schema**，兼容函数不另放一个库，名字统一以 `omem_` 开头。
 - **类型**按 `integer` → `bigint`、`real` → `double`、`blob` → `longblob` 转换。`text` 见“键”，不参与索引的一律 `longtext`。
 - **JSON 列存 `longtext`**。`json` 类型会改成员顺序和空白，读回来和写进去的不一样。存文本和 SQLite 一致，JSON 函数照样能用。
@@ -40,7 +40,7 @@
 
 | 字符上限 | 列数 | 选取依据 |
 | --- | ---: | --- |
-| 40 | 145 | 时间和日期，列名匹配 `(_at\|^at\|_day\|^day\|^date\|_until\|valid_to\|valid_from\|not_before)$` |
+| 40 | 150 | 时间和日期，列名匹配 `(_at\|^at\|_day\|^day\|^date\|_until\|valid_to\|valid_from\|not_before)$` |
 | 64 | 70 | 代码限定的状态、种类、权限范围和写入来源等，清单见下表 |
 | 191 | 678 | 其余标识和业务键，包括 `id`、`channel`、`target`、`ref`、`key`、`slug`、`holder` 等 |
 
@@ -119,6 +119,22 @@ MySQL 9.7.4 在 `longtext` 表达式默认值生效前计算 JSON 索引，空�
 MySQL 没有 `update of`，触发器用 `old`、`new` 判断列值变化。SQLite 在语句指定列但值相同时也会触发。M2 要处理这类显式同值赋值，尤其是变更日志和向量日志。M3 读回 `returning` 时还要区分 SQLite 的 AFTER 补列和 MySQL 的 BEFORE 补列。
 
 ## 3. 翻译
+
+### 查询与结果
+
+`translate(sql, "mysql", context)` 按需装载 `schema/mysql/columns.json`。两种后端共用词法、列来源、星号展开、输出列名和表达式边界。调用方先检查 `unsupported`，有条目就停下。
+
+| 位置 | 译法 |
+| --- | --- |
+| 参数 | `mysql.slots` 按译文里的问号顺序给出 `parameters` 从 1 开始的位置。`{json:n}` 先对第 n 个绑定值做 JSON 编码，保留数字和字符串的区别 |
+| 结果 | `columns` 是输出列名。`json` 列解析一次，布尔变成 1 或 0，数组和对象压成紧凑文本。`compact` 列把 JSON 整体压成文本 |
+| JSON | 标量比较区分数字、文本和 NULL，判真用数字前缀。`json_each` 用 `json_table` 按序号展开数组，按键取对象成员 |
+| JSON 索引 | 生成器和查询共用 `jsonIndexValue`。`left(取值,191)` 与参数前 191 字符比较，再比较完整值。9.7.4 在同一批数据上对 `cast(... as char(191))` 做全表扫描 |
+| 文本 | `LIKE`、`NOCASE` 只折叠 ASCII 大写字母，`GLOB` 译成区分大小写的正则。`length` 计字符，`substr` 换算起点和负长度，`||` 由会话模式处理 |
+| 数字和日期 | 整数除法用 `div`，多参数极值用 `greatest` 和 `least`，按 UTC 计算秒数、儒略日和三位毫秒 |
+| 查询 | 展开 `filter` 和 NULL 排序，递归文本种子扩大长度，`cross join` 固定次序。`rowid` 按表取别名，表目录从 `information_schema` 读取 |
+
+### 写入
 
 - 入口还是 `translate(sql, dialect, context)`，按方言选规则。词法、列来源、输出形状这些和方言无关的部分共用，不复制一份 PostgreSQL 的。
 - `json_extract` 的结果按 SQLite 的约定回来。字符串去引号，数字是数字，布尔是 0 / 1，JSON 的 null 是 NULL，对象和数组是 JSON 文本。能在编译时判断上下文的（和数字比、和字符串比、判空）用内置函数直接写，判断不了的用兼容函数。

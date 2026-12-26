@@ -7,6 +7,7 @@ import {
 } from "./sql-schema.ts";
 import { generateTriggers } from "./sql-mysql-triggers.ts";
 
+import { jsonIndexValue } from "../src/kernel/db/sql-dialect/mysql/json.ts";
 const root = resolve(import.meta.dirname, "..");
 type Index = CheckTable["indexes"][number];
 const collation = "utf8mb4_0900_bin";
@@ -34,6 +35,10 @@ const unbounded = new Set([
   "plugin_records.key", "plugin_records.id",
 ]);
 
+const recent: Record<string,string> = {
+  sources:"updated_at", source_access:"checked_at", source_reads:"at", source_viewers:"at",
+  file_variants:"created_at", run_artifacts:"created_at", source_locations:"sync_updated_at",
+};
 function columnLengths(table: CheckTable, tables: Map<string, CheckTable>) {
   const indexed = new Set(table.indexes.flatMap(i => i.columns.map(c => c.name)));
   const lengths: Record<string, number | null> = {};
@@ -44,7 +49,7 @@ function columnLengths(table: CheckTable, tables: Map<string, CheckTable>) {
     const name = fk ? fk.to ?? parent!.primaryKey[fk.seq] : c.name;
     const qualified = `${parent?.name ?? table.name}.${name}`;
     const key = c.pk || indexed.has(c.name) || fk;
-    const length = c.type !== "TEXT" || !key || unbounded.has(name) || unbounded.has(qualified) ? null
+    const length = c.type !== "TEXT" || !key && recent[table.name] !== c.name || unbounded.has(name) || unbounded.has(qualified) ? null
       : timeColumn.test(name) ? widths.time : fixed.has(name) || fixed.has(qualified) ? widths.fixed : widths.other;
     lengths[c.name] = length;
     if (length) bytes += 4 * length + (4 * length > 255 ? 2 : 1);
@@ -53,10 +58,10 @@ function columnLengths(table: CheckTable, tables: Map<string, CheckTable>) {
   return lengths;
 }
 
-function expression(sql: string, table: CheckTable) {
+function expression(sql: string, table: CheckTable, prefix?: {width:number;collation:string}) {
   // 9.7 在 LONGTEXT 表达式默认值生效前先计算索引。此时空串对应空对象，路径取值为 NULL。
   return tokenize(sql).tokens.map(t => table.columns.includes(word(t)) ? q(word(t)) : t.text).join("")
-    .replace(/json_extract\(([^,]+),\s*('[^']+')\)/gi, "json_unquote(nullif(json_extract(nullif($1,''),$2),cast('null' as json))) collate utf8mb4_0900_bin")
+    .replace(/json_extract\(([^,]+),\s*('[^']+')\)/gi, (_, doc, path) => jsonIndexValue(doc, path, prefix))
     .replace(/\blength\(/gi, "char_length(");
 }
 
@@ -130,7 +135,7 @@ function indexes(table: CheckTable, defs: string[], lengths: Record<string, numb
         terms.push(p.sql + prefix + p.desc);
       } else {
         const col = p.nocase ? "utf8mb4_0900_as_ci" : collation;
-        terms.push((p.numeric ? `(${p.sql})` : `(cast(${p.sql} as char(${p.width}) character set utf8mb4) collate ${col})`) + p.desc);
+        terms.push((p.numeric ? `(${p.sql})` : `(${expression(p.expr, table, {width:p.width,collation:col})})`) + p.desc);
       }
     }
     defs.push(`key ${q(index.name + (index.unique ? "_prefix" : ""))} (${terms})`);
@@ -161,6 +166,8 @@ function createTable(table: CheckTable, constraints: string[], tables: Map<strin
   if (addedRowid) defs.push('"rowid" bigint not null auto_increment unique');
   for (const check of table.checks) defs.push(`check (${expression(check, table)})`);
   const uniqueIndexes = indexes(table, defs, maxLengths);
+  if (recent[table.name]) defs.push(`key "recent_${table.name}" (${q(recent[table.name])})`);
+  if (table.name==="runs") defs.push('key "runs_kind_time" ("kind","created_at")');
   defs.push(...constraints);
   const sql = `create table ${q(table.name)} (\n  ${defs.join(",\n  ")}\n) engine=InnoDB default charset=utf8mb4 collate=${collation};`;
   return { sql, metadata: { addedRowid, uniqueIndexes, maxLengths } };
