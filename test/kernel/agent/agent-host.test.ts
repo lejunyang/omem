@@ -295,6 +295,34 @@ it("finishes a turn started before a restart under the next omem: same agent pro
   expect(await all(app.db, "select id from agent_hosts")).toEqual([]);
 });
 
+it("接回来的一轮上下文满了，也写交接换新会话接着做，不把收尾的话当成回答", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "omem-held-full-"));
+  const env = { FAKE_MODE: "long", FAKE_STEPS: "8", FAKE_GAP_FILE: join(dir, "go"), FAKE_PROMPT_LOG: join(dir, "prompts.log") };
+  // 每步 2 万 token，十万就满，不许压缩。
+  const limited = (app: App) => {
+    useKeyHome(app.home);
+    setKey(app.home, "example", "example-key");
+    app.config.agents.profiles[0] = { ...app.config.agents.profiles[0], model: "ep-example", keyRef: "example", keyVars: ["OMEM_AI_KEY"], keyModels: ["ep-example"], keyLimits: { tpm: 400_000, compactTimes: 0 } };
+  };
+  const first = await startTurn(env, { configure: limited });
+  await until(() => first.seen.some((e) => e.type === "tool"));
+  await first.stop();
+  const app = await comeBack(first.home, first.port, env);
+  limited(app);
+  writeFileSync(env.FAKE_GAP_FILE, "go");
+  const seen: AgentEvent[] = [];
+  const result = await runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: first.runId, onEvent: (e) => seen.push(e) });
+  expect(seen.some((e) => e.type === "status" && e.text.includes("接回重启前仍在运行"))).toBe(true);
+  expect(result.text).toBe("做完了，共 8 步。");
+  expect(seen.flatMap((e) => e.type === "text" ? [e.text] : []).join("")).toBe("做完了，共 8 步。");
+  const [, ask, second] = readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string);
+  expect(ask).toContain("写一份交接");
+  expect(second).toMatch(/<handover>\n交接：做到第 \d+ 步\n<\/handover>/);
+  expect(second).toContain("改退款按钮");
+  // 满了的那个进程先退掉，新会话才接它的位置。
+  await until(async () => !alive(first.row.agent_pid) && !(await all(app.db, "select id from agent_hosts")).length);
+});
+
 it("holds a permission the agent asks for while omem is away and gives it to the next one", async () => {
   const dir = mkdtempSync(join(tmpdir(), "omem-gap-"));
   const env = { FAKE_MODE: "gap", FAKE_GAP_FILE: join(dir, "go"), FAKE_GAP_ASK: "1" };

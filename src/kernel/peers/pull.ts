@@ -27,6 +27,7 @@ import { commitLibrary, git } from "../../core/git.ts";
 import { listSpaces } from "../../core/spaces.ts";
 import { columns, copyForMerge, dropSyncTriggers, mergeEntryRevocations, pauseImportedLongTasks, prepareData, pullTables, RANGE_COLUMNS, rewriteLibrary, type Row } from "./pull-data.ts";
 import { historiesApart, learnRewritings, type Apart } from "./library-history.ts";
+import { takeOwnFiles, takeOwnTables } from "./pull-own.ts";
 import { installRepositories, readManifest, registerPulledRepositories, relocate } from "./pull-repos.ts";
 import { now, sha256 } from "../../core/util.ts";
 import { PULL_PARTS, type Fetched, type PullPart } from "./pull-transfer.ts";
@@ -289,7 +290,7 @@ export const PULL_SQLITE_ONLY = "设备间拉取（按 SQLite 文件打包、合
 /** 对方的库比这台的程序新：合并只取两边都有的表和列，少了什么要说出来。 */
 export const newerThanHere = (version: number) => version > SCHEMA_VERSION
   ? `对方的库是第 ${version} 版，这台的 omem 只到第 ${SCHEMA_VERSION} 版：新加的表和列这次没带上，先更新这台再拉` : "";
-export async function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun?: boolean; log?: (s: string) => void; preferRemote?: boolean } = {}): Promise<MergeReport> {
+export async function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun?: boolean; log?: (s: string) => void; preferRemote?: boolean; /** Take what stays with a device otherwise, whole (pull-own.ts): for the copy a backup keeps. */ own?: boolean } = {}): Promise<MergeReport> {
   requireSqlite(app.db, PULL_SQLITE_ONLY);
   const log = opts.log ?? (() => {});
   const dir = typeof fetched === "string" ? fetched : fetched.dbDir;
@@ -303,6 +304,8 @@ export async function mergeLibrary(app: App, fetched: Fetched | string, opts: { 
   const tally = (name: string) => (report[name] ??= { added: 0, updated: 0, kept: 0 });
   const db = app.db;
   const protectedRuns = (await all<{ id: string }>(db, "select id from runs where status in ('queued','running')")).map((r) => r.id);
+  const own = !!opts.own && !!readManifest(dir)?.own;
+  if (opts.own && !own) log("对方的 omem 还不会给凭据类型、判断方案和评测题：备份里先没有这几样，先更新对方");
   const deletions = [] as Awaited<ReturnType<PeerErasure["incoming"]>>[];
   if (!opts.dryRun) {
     const theirs = openDb(databasePath);
@@ -434,6 +437,7 @@ export async function mergeLibrary(app: App, fetched: Fetched | string, opts: { 
         const total = Number((await one(db, `select count(*) n from r.${t.name}`) as { n: number }).n);
         Object.assign(tally(t.name), { added: Number(added), updated, kept: total - Number(added) - updated });
       }
+      if (own) log(`对方自己的：${await takeOwnTables(db)}`);
       await dropBlockedMessages(app);
       // Directory entries from chat senders are portable; existing identities remain authoritative.
       for (const p of await all<Row>(db, "select * from r.lark_people")) {
@@ -451,6 +455,7 @@ export async function mergeLibrary(app: App, fetched: Fetched | string, opts: { 
     });
   } catch (e) { if (!(e instanceof DryRun)) { await recordIncident(app, { area: "sync", code: "merge-failed", severity: "error", message: String(e) }); throw e; } }
   finally { await sqliteExec(db, "detach database r"); }
+  if (own && !opts.dryRun) takeOwnFiles(dir, app.home);
   if (!opts.dryRun) {
     for (const { manifest, declared, before } of destinations)
       await changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, await pluginSettings(app, manifest.id, manifest.settings, OWNER));

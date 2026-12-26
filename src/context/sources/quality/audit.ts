@@ -11,6 +11,7 @@ import { createRun, registerHandler, type RunContext } from "../../../kernel/age
 import { stageResult } from "../../../loops/coding/tasks/stage-results.ts";
 import { readPage } from "../../wiki/store.ts";
 import { UNOPENED_PAGE_DAYS, unopenedWikiPages } from "../../search/search-log.ts";
+import { wikiWritesItself } from "../../wiki/auto-writing.ts";
 import { checkPublished, FACT_KINDS, pageChecks, type Finding } from "../../wiki/verify.ts";
 import { auditLevel, levelCandidates } from "./levels.ts";
 import { aiText, aiTextLabel } from "../../../kernel/agent/ai/model-names.ts";
@@ -379,7 +380,7 @@ registerHandler("quality-audit", async (ctx: RunContext) => {
     if (checked) levelDone.push(checked);
   }
   const levelResult = { audited: levelDone.length, wrong: levelDone.filter((r) => r.verdict === "wrong").length, unchecked: levelDone.filter((r) => r.verdict === "unchecked").length };
-  const fixing = cfg.fix === "off" ? [] : await stageResult(ctx, "audit/fixes", "抽检修改批次", () => sendBack(ctx, done.filter((r) => r.verdict === "wrong" || (cfg.fix === "all" && r.verdict === "style"))));
+  const fixing = cfg.fix === "off" || !wikiWritesItself(app) ? [] : await stageResult(ctx, "audit/fixes", "抽检修改批次", () => sendBack(ctx, done.filter((r) => r.verdict === "wrong" || (cfg.fix === "all" && r.verdict === "style"))));
   await requireHostAccount(app, await runUser(app, ctx.run.id));
   const flags = await updateFlags(app);
   const text = await reportText(app, done, fixing.length, flags, levelResult);

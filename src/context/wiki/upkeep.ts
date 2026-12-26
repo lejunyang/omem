@@ -23,6 +23,7 @@ import { backupOnly } from "../../kernel/base/node-mode.ts";
 import { kindList } from "../../kernel/modules/plugins/catalog/formats.ts";
 import type { SearchResult } from "../search/search-log.ts";
 import { awaitsRewrite } from "../shared/erased.ts";
+import { wikiWritesItself } from "./auto-writing.ts";
 import { isWikiKnowledgePage } from "./checks.ts";
 import { sectionRechecks } from "./outline/pages.ts";
 import { APPEND_ONLY, changedPages, organizeNeeds, staleDetail, type Page } from "./store.ts";
@@ -197,7 +198,7 @@ export async function runWikiUpkeep(app: App, at = Date.now(), onlySpace?: strin
       }
     }
     // 2. Pages without a fitting folder.
-    if (space.settings.autoOrganize !== false && !await busy(app, "wiki-organize", spaceId)) {
+    if (wikiWritesItself(app) && space.settings.autoOrganize !== false && !await busy(app, "wiki-organize", spaceId)) {
       const last = await lastRun(app, "wiki-organize", spaceId);
       const idle = last?.status === "done" && (json<{ moved?: number }>(last.output, {}).moved ?? 1) === 0;
       if (!last || at - Date.parse(last.at) >= (idle ? ORGANIZE_IDLE_GAP_MS : ORGANIZE_GAP_MS)) {

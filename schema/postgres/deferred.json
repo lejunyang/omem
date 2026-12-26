@@ -2547,42 +2547,42 @@
   "unresolvedRowidReferences": [
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 33,
+      "line": 36,
       "sql": "select rowid from ${…} where ${…} = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 41,
+      "line": 44,
       "sql": "delete from ${…} where rowid in (select value from json_each(?))"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 42,
+      "line": 45,
       "sql": "insert into ${…}(rowid,${…}) select json_extract(value,'$[0]'), json_extract(value,'$[1]'), json_extract(value,'$[2]') from json_each(?)"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 46,
+      "line": 49,
       "sql": "insert into ${…}(rowid,${…}) values(?,?,?)"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 47,
+      "line": 50,
       "sql": "delete from ${…} where rowid = ?"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 62,
+      "line": 65,
       "sql": "select rowid from ${…} where ${…} in (select value from json_each(?))"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 63,
+      "line": 66,
       "sql": "delete from ${…} where rowid in (select value from json_each(?))"
     },
     {
       "file": "src/context/search/sqlite-text-index.ts",
-      "line": 64,
+      "line": 67,
       "sql": "delete from ${…} where rowid in (select value from json_each(?))"
     },
     {
@@ -2642,17 +2642,17 @@
     },
     {
       "file": "src/kernel/peers/pull-snapshot.ts",
-      "line": 37,
+      "line": 39,
       "sql": "select type, name, sql from src.sqlite_master where sql is not null and name not like 'sqlite_%' order by rowid"
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 218,
+      "line": 219,
       "sql": "select rowid as _rowid, * from ${…}"
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 220,
+      "line": 221,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {

@@ -62,6 +62,10 @@ it("新空间的页面提名先等提纲：起一次规划，不重复起；别�
   await createSpace(app, { id: "depot", name: "示例仓库" });
   await writePage(app, "depot", "about", { meta: { title: "关于", summary: "" }, body: "示例。" }, { actor: "user" });
   const ids = await three("shop"), other = await three("depot");
+  // 关掉自动写 Wiki：提纲和写作都不起，提名留着。
+  app.config.wiki.autoWrite = false;
+  expect(await distill.scheduleDistill(app)).toEqual([]);
+  app.config.wiki.autoWrite = true;
   const started = await distill.scheduleDistill(app);
   expect(started.map(r => [r.kind, r.spaceId])).toEqual([["wiki-plan", "shop"], ["distill", "depot"]]);
   expect(JSON.parse((await runs("wiki-plan"))[0].input)).toMatchObject({ auto: true });

@@ -20,7 +20,9 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
     .option("--dry-run", "只统计合并结果，不写入（附件只数缺多少）")
     .option("--full", "拉完整的数据库；默认从同一台机器再次拉取时，材料和运行事件只取上次成功之后变过的")
     .option("--prefer-remote", "知识库的页面两边都改过时用对方的版本，本机的另存为同名 .local.md（给别的设备做备份的目录用；默认保留本机的）")
+    .option("--own", "连对方自己的凭据类型、判断方案改动和评测题也拿来，整份换成对方的（只给备份目录用，要和 --to 一起写）")
     .action(async (host: string, o) => {
+      if (o.own && (!o.to || o.overwrite)) throw new Error("--own 要和 --to <备份目录> 一起用，不能和 --overwrite 一起用。");
       if (o.overwrite && o.dryRun) throw new Error("--overwrite 不能与 --dry-run 同时使用；预览合并时只加 --dry-run。");
       if (o.overwrite && o.only !== undefined) throw new Error("--overwrite 总是完整拉取，不能和 --only 一起用。");
       const { fetchPeer, fetchRemote, finishErasures, mergeLibrary, overwriteLocal, cleanupFetched, parseParts, PULL_PARTS, PULL_PART_LABELS, PULL_SQLITE_ONLY } = await import("../pull.ts");
@@ -51,6 +53,7 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
         const what = ["数据库", ...parts.map((p) => PULL_PART_LABELS[p].replace(/（.*/, ""))].join("、");
         if (!(await confirm({ message: `从 ${host} 拉取 ${what} 到 ${to}${o.dryRun ? "（预览）" : ""}？`, default: true }))) return;
       }
+      if (o.own && resolve(to) === resolve(local.home)) throw new Error("--own 会把目录里原有的评测题和判断方案整份换掉，只能用在备份目录，不能是这台自己的数据目录。");
       const target = resolve(to) === resolve(local.home) ? local : App.open(to);
       // Before fetching anything: only SQLite data directories can take a pull.
       requireSqlite(target.db, PULL_SQLITE_ONLY);
@@ -67,7 +70,7 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
       const since = last && !Number.isNaN(Date.parse(last)) ? new Date(Date.parse(last) - 3600_000).toISOString() : undefined;
       if (since) log(`上次从 ${host} 拉取成功是 ${new Date(last!).toLocaleString("zh-CN", { hour12: false })}：材料和运行事件只取那之后变过的（--full 拉完整的）。`);
       const fetchOpts = {
-        selection: { parts: o.overwrite ? [...PULL_PARTS] : parts, strip: !o.overwrite, ...(since ? { since } : {}) },
+        selection: { parts: o.overwrite ? [...PULL_PARTS] : parts, strip: !o.overwrite, ...(since ? { since } : {}), ...(o.own ? { own: true } : {}) },
         log,
         dryRun: o.dryRun,
         haveFile: (n: string) => existsSync(join(target.filesDir, n)),
@@ -81,7 +84,7 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
           console.log(`已用 ${host} 的数据替换 ${target.home}。原数据在 ${backup}；配置、密钥、令牌和采集游标保留。任务规则和定时任务已停用，请按需启用。`);
           return;
         }
-        const r = await mergeLibrary(target, fetched, { dryRun: o.dryRun, log, preferRemote: !!o.preferRemote });
+        const r = await mergeLibrary(target, fetched, { dryRun: o.dryRun, log, preferRemote: !!o.preferRemote, own: !!o.own });
         if (!o.dryRun) await finishErasures(target);
         if (!o.dryRun && targetService) {
           const response = await fetch(`${targetService}/api/plugins/telemetry/reload`, {
