@@ -14,7 +14,7 @@ import { findSpace } from "../../core/spaces.ts";
 import { HttpError, now } from "../../core/util.ts";
 import { accessibleSpaces, addMember, createUser, emailHolder, findUser, getUser, identitiesOf, listUsers, ownTokens, OWNER, removeMember, requireAssignableRole, revokeOwnToken, setUserRole, unlinkIdentity, updateUser, userForToken } from "../../core/users.ts";
 import { AUDIT_GROUPS, auditRows } from "./audit-view.ts";
-import { audit, auditLog, can, deleteRole, findRole, GLOBAL_PERMS, listRoles, PERM_HINTS, requirePerm, saveRole, SPACE_PERMS } from "./permissions.ts";
+import { audit, auditLog, can, deleteRole, findRole, GLOBAL_PERMS, listRoles, PERM_HINTS, requirePerm, ROLE_ID, saveRole, SPACE_PERMS } from "./permissions.ts";
 import { connectionsOf, connectWithCredentials, disconnect, scopesToKeep, setChatCapture, setFeatureOff } from "./connections/connections.ts";
 import { appView, setAppConfig } from "./login/apps.ts";
 import { listWatches, removeWatch, syncWatches } from "../modules/plugins/catalog/platforms.ts";
@@ -653,8 +653,8 @@ export function registerAuthRoutes(server: FastifyInstance, app: App, who: (req:
   const permissions = z.array(z.string());
   server.post("/api/access/roles", roleRequest, async (req) => {
     ownerOnly(req, "建角色");
-    const b = parse(z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).optional(), name: z.string().min(1).max(40), scope: z.enum(["global", "space"]), description: z.string().max(200).optional(), permissions }), req.body);
-    const r = await saveRole(app, b);
+    const b = parse(z.object({ id: z.string().regex(ROLE_ID).optional(), name: z.string().min(1).max(40), scope: z.enum(["global", "space"]), description: z.string().max(200).optional(), permissions }), req.body);
+    const r = await saveRole(app, b, { createOnly: true });
     await audit(app, who(req), "role.save", r.id, { permissions: r.permissions });
     return r;
   });

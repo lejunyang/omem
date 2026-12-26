@@ -8,7 +8,7 @@ import { capabilityAccess, ownerSeesAllSpaces, assistKey, declaredCapability, is
 import { sandboxSupport } from "../agent/sandbox/sandbox.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
-import { HttpError, json, now, slugify } from "../../core/util.ts";
+import { HttpError, json, newId, now, slugify } from "../../core/util.ts";
 
 /**
  * Roles and permissions (docs/v2/kernel/multi-user.md, “角色与权限”). A permission is an action; global
@@ -74,6 +74,7 @@ export const PERM_HINTS: { global: Record<GlobalPerm, string>; space: Record<Spa
 const SPACE_LIST = Object.keys(SPACE_PERMS) as SpacePerm[];
 const everySpace = (perms: SpacePerm[]) => perms.map((p) => `${p}@*`);
 
+export const ROLE_ID = /^[a-z][a-z0-9-]{1,31}$/;
 export type RoleScope = "global" | "space";
 export type Role = { id: string; name: string; scope: RoleScope; description: string; permissions: string[]; builtin: boolean };
 
@@ -131,11 +132,18 @@ function validPermissions(scope: RoleScope, perms: string[], saved: string[]) {
   return [...unique];
 }
 
-export async function saveRole(app: App, input: { id?: string; name: string; scope: RoleScope; description?: string; permissions: string[] }) {
-  const id = input.id ?? (slugify(input.name).replace(/[^a-z0-9-]/g, "") || `role-${Date.now().toString(36)}`);
-  if (BUILTIN.has(id)) throw new HttpError(400, "内置角色不能改，复制一份再改");
-  const old = await one<RoleRow>(app.db, "select * from roles where id = ?", id);
-  const perms = validPermissions(input.scope, input.permissions, old ? toRole(old).permissions : []);
+export async function saveRole(app: App, input: { id?: string; name: string; scope: RoleScope; description?: string; permissions: string[] }, options: { createOnly?: boolean } = {}) {
+  // The UI sends only a name when creating a role. Distinct names can have the same slug.
+  const slug = slugify(input.name);
+  let id = input.id ?? (ROLE_ID.test(slug) ? slug : newId("role-"));
+  let old = await findRole(app, id);
+  while (old && !input.id) {
+    id = newId("role-");
+    old = await findRole(app, id);
+  }
+  if (old?.builtin) throw new HttpError(400, "内置角色不能改，复制一份再改");
+  if (old && options.createOnly) throw new HttpError(409, `角色已存在：${id}，请换一个角色 ID`);
+  const perms = validPermissions(input.scope, input.permissions, old?.permissions ?? []);
   if (old && old.scope !== input.scope) throw new HttpError(400, "角色的类型不能改");
   await run(
     app.db,
