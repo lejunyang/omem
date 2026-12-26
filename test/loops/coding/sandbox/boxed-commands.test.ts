@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,18 +8,20 @@ import { revokeToolToken } from "../../../../src/agents/tools.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { run as sql } from "../../../../src/core/db.ts";
-import { createSpace, getSpace } from "../../../../src/core/spaces.ts";
+import { createSpace, getSpace, updateSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
 import { hideLinkedFolders } from "../../../../src/kernel/agent/run/own-run.ts";
 import { prepareRun } from "../../../../src/kernel/agent/run/runner.ts";
-import { runEvents, type Run } from "../../../../src/kernel/agent/run/runs.ts";
+import { runEvents, setRunOutput, type Run } from "../../../../src/kernel/agent/run/runs.ts";
 import { ownMounts, ownSandboxEnv } from "../../../../src/kernel/agent/sandbox/own-sandbox.ts";
 import { accountOf, bwrapArgs, egressRequested, publicEnv, sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { hostAccount } from "../../../../src/kernel/identity/space-jobs.ts";
 import type { WorktreeRef } from "../../../../src/loops/coding/branch/worktree-index.ts";
 import { leaseWorkspace } from "../../../../src/loops/coding/branch/workspaces.ts";
 import { prepareTree, repositoryCommand } from "../../../../src/loops/coding/code.ts";
+import { checkoutBranch } from "../../../../src/loops/coding/run/worktrees.ts";
+import { peerWorkspace } from "../../../../src/loops/coding/peer-code.ts";
 import { createCodeRound } from "../../../../src/loops/supervise/supervisor-code.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -151,7 +153,7 @@ describe.skipIf(!support.ok)("真沙箱里跑 " + (support.reason ?? ""), () => 
 
     // The owner uses the same repository command path, without making the delegation a member's.
     const { userId } = await hostAccount(app);
-    const own = await createCodeRound(app, { kind: "code", userId, spaceId: "jia", title: "本人交办", input: { task: "改", repos: ["web"] } });
+    const own = await createCodeRound(app, { kind: "code", userId, spaceId: "jia", title: "本人交办", input: { task: "改", repos: ["web"], peerCoder: { caller: "laptop" } } });
     expect(own.input.executor).toBe("host");
     await sql(app.db, "update runs set status = 'running' where id = ?", own.id);
     app.config.agents.ownSandbox.mode = "require";
@@ -167,6 +169,45 @@ describe.skipIf(!support.ok)("真沙箱里跑 " + (support.reason ?? ""), () => 
     for (const file of ["owner-setup", "owner-check"]) expect(existsSync(join(home, file))).toBe(false);
     expect((await runEvents(app, own.id)).map(e => e.data)).toEqual(expect.arrayContaining(["setup", "check"].map(operation =>
       expect.objectContaining({ operation, executor: "sandbox", userId }))));
+
+    // Pause a successful sandbox command after it commits. A host edit must survive
+    // the failed handoff, and the commit must still be readable after cleanup.
+    const script = 'echo saved > saved.txt && git add saved.txt && git commit -qm saved && git rev-parse HEAD > ready && while ! test -f release; do sleep .05; done';
+    const interrupt = async (round: string, dir: string, job: Promise<string>, change: () => void) => {
+      let tip: string;
+      try {
+        tip = await vi.waitFor(() => {
+          const id = readFileSync(join(dir, "ready"), "utf8").trim();
+          expect(id).toMatch(/^[a-f0-9]{40,64}$/);
+          return id;
+        }, { timeout: 15_000 });
+        change();
+      } finally { writeFileSync(join(dir, "release"), ""); }
+      const result = await job;
+      expect(result).toContain(tip);
+      expect(result).not.toContain(SECRET);
+      expect(result).not.toContain(app.home);
+      expect(readdirSync(join(app.runsDir, round, "commands"))).toEqual([]);
+      expect(git(dir, "show", tip + ":saved.txt")).toBe("saved");
+      expect(git(dir, "for-each-ref", "--contains", tip)).toBe("");
+      expect((await runEvents(app, round)).map(e => e.data)).toContainEqual(expect.objectContaining({ recoveryCommit: tip }));
+      return result;
+    };
+    const result = await interrupt(run.id, wt.slot!, check(script).then(c => `${c.code} ${c.output}`),
+      () => { git(wt.slot!, "commit", "-q", "--allow-empty", "-m", "concurrent"); });
+    expect(result).toMatch(/^1 .*宿主工作树分支或预期基点已变化/s);
+    expect(git(wt.slot!, "log", "-1", "--format=%s")).toBe("concurrent");
+
+    await setRunOutput(app, own.id, { worktrees: [tree] });
+    await sql(app.db, "update runs set status = 'done' where id = ?", own.id);
+    await updateSpace(app, "web", { settings: { peerCommands: "save: " + script } });
+    const peer = await interrupt(own.id, slot, peerWorkspace(app, own.id, "laptop", { action: "run", command: "save" }), () => {
+      writeFileSync(join(slot, "host.txt"), "staged");
+      git(slot, "add", "host.txt");
+    });
+    expect(peer).toMatch(/退出码 1.*宿主暂存区已变化/s);
+    expect(git(slot, "show", ":host.txt")).toBe("staged");
+    expect(git(slot, "rev-parse", "HEAD")).toBe(verified.commit);
   }, 120_000);
 
   it("换不掉宿主的 Git 要看的 .git，评审已有分支时也一样", async () => {
@@ -178,6 +219,24 @@ describe.skipIf(!support.ok)("真沙箱里跑 " + (support.reason ?? ""), () => 
       expect(tried.output.includes("writable")).toBe(tree.commits);
       expect(readFileSync(join(wt.slot!, ".git"), "utf8")).toBe(pointer);
     }
+
+    // Branch reviews keep HEAD at the merge base and the reviewed commit staged.
+    writeFileSync(join(wt.path, "a.txt"), "changed\n");
+    writeFileSync(join(wt.path, "added.txt"), "added\n");
+    git(wt.slot!, "add", "a.txt", "added.txt");
+    git(wt.slot!, "commit", "-qm", "待评审的改动");
+    const { userId } = await hostAccount(app);
+    app.config.agents.ownSandbox.mode = "require";
+    const review = await createCodeRound(app, { kind: "code", userId, spaceId: "jia", title: "评审", input: { task: "评审", repos: ["web"] } });
+    await sql(app.db, "update runs set status = 'running' where id = ?", review.id);
+    const path = join(app.runsDir, review.id, "work", "web");
+    const tree = await checkoutBranch(app, await getSpace(app, "web"), review.id, { branch: "topic", base: "main" }, path, false, () => {});
+    const staged = git(tree.path, "diff", "--cached", "--name-status");
+    expect(staged).toBe("M\ta.txt\nA\tadded.txt");
+    const seen = await repositoryCommand(app, review, tree, 'git rev-parse HEAD && git diff --cached --name-status && git diff --quiet && git remote -v', new AbortController().signal);
+    expect(seen.code, seen.output).toBe(0);
+    expect(seen.output.trim()).toBe(tree.base + "\n" + staged);
+    expect(git(tree.path, "diff", "--cached", "--name-status")).toBe(staged);
   }, 120_000);
 
   it("超时和取消时整个进程树一起停", async () => {

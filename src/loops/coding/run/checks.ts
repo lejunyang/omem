@@ -8,7 +8,7 @@ import { audit } from "../../../kernel/identity/permissions.ts";
 import { all } from "../../../core/db.ts";
 import { git } from "../../../core/git.ts";
 import { HttpError, stripAnsi } from "../../../core/util.ts";
-import { receiveMemberGit } from "../../../kernel/agent/git/member-git.ts";
+import { MemberGitConflict, receiveMemberGit } from "../../../kernel/agent/git/member-git.ts";
 import { addRunEvent, getRun, runUser, type Run } from "../../../kernel/agent/run/runs.ts";
 import { sandboxSupport } from "../../../kernel/agent/sandbox/sandbox.ts";
 import type { StartedCommand } from "../../../kernel/agent/sandbox/sandbox-command.ts";
@@ -37,18 +37,26 @@ export async function commandPlace(app: App, runId: string, wt: WorktreeRef): Pr
   const scope = await repositorySandbox(app, runId);
   if (!scope) return;
   const actor = join(runId, "commands", randomUUID());
+  let mounted = false;
   return {
     async start(command, cwd, env, signal, watch) {
       const workspace = await repositoryMounts(app, actor, scope.userId, wt);
+      mounted = true;
       const { startSandboxed } = await import("../../../kernel/agent/sandbox/sandbox-command.ts");
       await startSandboxed({ app, runId, ...scope, spaceId: wt.space, workspace }, command, cwd, env, signal, watch);
     },
     async end() {
+      let tip: string | undefined;
       try {
-        if (wt.commits) await receiveMemberGit(app, actor, wt.space, wt.path, "", true);
+        if (mounted && wt.commits && !await receiveMemberGit(app, actor, wt.space, wt.path, "", { onCommandTip: id => { tip = id; } }))
+          throw new Error("缺少命令的 Git 接收登记");
         return "";
       } catch (e) {
-        return `\n[omem] 命令里做的提交没有接到工作分支上：${(e as Error).message}`;
+        const why = e instanceof MemberGitConflict ? e.message : "Git 交接未完成";
+        const text = `${why}，无法确认命令里的提交已接到工作分支上。` +
+          (tip ? `已校验的提交 ${tip} 可在本地仓库用 git show 核对。请在 Git 清理前创建分支保留，先不要重复执行命令。` : "请先检查工作区和暂存区。");
+        await addRunEvent(app, runId, "status", { text, space: wt.space, ...(tip && { recoveryCommit: tip }) }).catch(() => {});
+        return "\n[omem] " + text;
       } finally {
         await rm(join(app.runsDir, actor), { recursive: true, force: true }).catch(logCleanupError);
       }
@@ -72,21 +80,30 @@ export function killCommand(child: StartedCommand) {
   else try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
 }
 
-export function shell(command: string, cwd: string, signal: AbortSignal, timeoutMs = 20 * 60_000, env: Record<string, string> = {}, place?: CommandPlace): Promise<{ code: number; output: string; ms: number }> {
+type CommandStream = { limit: number; update: (output: string) => void };
+
+export function shell(command: string, cwd: string, signal: AbortSignal, timeoutMs = 20 * 60_000, env: Record<string, string> = {}, place?: CommandPlace, stream?: CommandStream): Promise<{ code: number; output: string; ms: number }> {
   const started = Date.now();
   return new Promise((resolve) => {
     let ended = false;
-    const end = async (code: number, output: string) => {
+    const limit = stream?.limit ?? 20_000;
+    let output = "";
+    const end = async (code: number, note: string) => {
       // A failed spawn emits both error and close. Receive and remove the Git directory only once.
       if (ended) return;
       ended = true;
       const ms = Date.now() - started;
-      resolve({ code, output: output + (await place?.end() ?? ""), ms });
+      let failure = "";
+      try { failure = await place?.end() ?? ""; }
+      catch { failure = "\n[omem] 命令工作区交接失败。"; }
+      resolve({ code: failure && code === 0 ? 1 : code, output: stripAnsi(output + note + failure).slice(-limit), ms });
     };
     startCommand(command, cwd, env, signal, place, (child) => {
-      let output = "";
       const add = (d: Buffer) => {
-        output = (output + d.toString()).slice(-20000);
+        if (ended) return;
+        const chunk = d.toString();
+        output = (output + (stream ? stripAnsi(chunk) : chunk)).slice(-limit);
+        stream?.update(output);
       };
       child.stdout.on("data", add);
       child.stderr.on("data", add);
@@ -98,7 +115,7 @@ export function shell(command: string, cwd: string, signal: AbortSignal, timeout
       child.on("close", (code) => {
         clearTimeout(timer);
         signal.removeEventListener("abort", abort);
-        void end(timedOut ? -1 : code ?? -1, stripAnsi(output) + (timedOut ? "\n命令超时" : ""));
+        void end(timedOut ? -1 : code ?? -1, timedOut ? "\n命令超时" : "");
       });
       child.on("error", (e) => {
         clearTimeout(timer);

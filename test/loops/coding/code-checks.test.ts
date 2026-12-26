@@ -49,6 +49,24 @@ describe("the host's checks as the reviewers' evidence", () => {
     expect([result.code, starts, ends]).toEqual([-1, 0, 1]);
   });
 
+  it("keeps streamed output and a nonzero exit when receiving the command failed", async () => {
+    for (const code of [0, 9]) {
+      let live = "";
+      const result = await shell("unused", tmpdir(), new AbortController().signal, undefined, {}, {
+        start: async (_command, _cwd, _env, _signal, watch) => {
+          const { spawn } = await import("node:child_process");
+          watch(spawn(process.execPath, ["-e", `process.stdout.write("x".repeat(32000) + "last"); process.exitCode = ${code}`]));
+        },
+        end: async () => { throw new Error("private-failure"); },
+      }, { limit: 30_000, update: output => { live = output; } });
+      expect(live).toHaveLength(30_000);
+      expect(live.endsWith("last")).toBe(true);
+      expect(result.code).toBe(code || 1);
+      expect(result.output).toHaveLength(30_000);
+      expect(result.output.endsWith("last\n[omem] 命令工作区交接失败。")).toBe(true);
+    }
+  });
+
   it("tells a verification whether the host's last check ran on the tasks' commits", async () => {
     const app = await testApp();
     const { dir, t1, t2, wt } = repo();
