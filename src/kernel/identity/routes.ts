@@ -323,6 +323,8 @@ export const ROUTE_RULES: Record<string, RouteRule> = {
   "PUT /api/plugins/:id/telemetry": "owner",
   "PUT /api/materials/filters/:key": "owner",
   "PUT /api/materials/order": "owner",
+  "GET /api/guard": "owner",
+  "POST /api/guard/try": "owner",
   "POST /api/plugins/telemetry/reload": "owner",
   "PUT /api/plugins/:id/icon": cap("settings.ai.edit"),
   "GET /api/agents": cap("agents.view"),

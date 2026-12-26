@@ -284,7 +284,7 @@ const providerOptions = computed(() => {
   if (!cat.value || !view.value) return [];
   const kinds = view.value.kinds[cat.value] ?? [];
   const opts = providers.value.filter((p) => kinds.includes(p.kind)).map((p) => ({ value: p.id, label: p.name || p.id, hint: `${KIND_LABEL[p.kind]}${p.hasKey ? "" : " · 没有 key"}` }));
-  if (cat.value === "decision") opts.push({ value: "startlux", label: "StartLux-Decision（本机）", hint: "本地判官，和注入标记共用" });
+  if (cat.value === "decision") opts.push({ value: "startlux", label: "StartLux-Decision（本机）", hint: "本机模型，和访客、外来内容检查共用" });
   return [{ value: "", label: "不使用" }, ...opts];
 });
 /** Detected models of the chosen provider for one field (`image`, `voice.live`, `voice.transcribe`, `decision`…). */
