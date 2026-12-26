@@ -1,3 +1,5 @@
+import { mkdirSync, renameSync, rmdirSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
@@ -48,6 +50,20 @@ it("插件给谁看由本人定；成员只管自己的，看得到谁打开的"
   expect((await ask("wang", "PUT", `/api/my/material-filters/${encodeURIComponent(filter.key)}`, { on: false })).status).toBe(200);
   expect((await ask("wang", "GET", "/api/my/material-filters")).body.filters).toMatchObject([{ on: false, mine: { on: false } }]);
   expect((await ask("lin", "GET", "/api/my/material-filters")).body.filters).toMatchObject([{ on: true, mine: null }]);
+
+  // 保存失败不能让服务在内存里关掉处理插件，或使用未保存的顺序。
+  const config = join(app.home, "config.json"), backup = join(app.home, "before.json");
+  const before = structuredClone(app.config.materials);
+  renameSync(config, backup);
+  mkdirSync(config);
+  try {
+    expect((await ask("owner", "PUT", url, { on: "off" })).status).toBeGreaterThanOrEqual(400);
+    expect((await ask("owner", "PUT", "/api/materials/order", { keys: [filter.key] })).status).toBeGreaterThanOrEqual(400);
+    expect(app.config.materials).toEqual(before);
+  } finally {
+    rmdirSync(config);
+    renameSync(backup, config);
+  }
 });
 
 it("账号密码的处理在设置里改，不动插件那部分；插件那部分走不了设置接口", async () => {

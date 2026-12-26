@@ -53,6 +53,11 @@ export function registerMaterialFilterRoutes(server: FastifyInstance, app: App) 
       };
     }) };
   });
+  async function saveMaterials(materials: App["config"]["materials"]) {
+    const next = { ...app.config, materials };
+    await saveConfig(next, app.home);
+    Object.assign(app.config, next);
+  }
   server.put("/api/materials/filters/:key", async (req) => {
     const key = keyOf(req), found = materialFilters.get(key), old = app.config.materials.filters[key];
     const b = q(materialFilterPatch, req.body);
@@ -61,15 +66,13 @@ export function registerMaterialFilterRoutes(server: FastifyInstance, app: App) 
     for (const space of b.spaces ?? []) if (!await findSpace(app, space)) throw new HttpError(400, `没有空间 ${space}`);
     // What it declares now is kept with it: what the owner saw when he turned it on, and what waits when it cannot be loaded.
     const next = materialFilterSetting.parse({ ...old, ...(found ? { ...declared(found.def), label: found.def.label } : {}), ...b });
-    app.config.materials = { ...app.config.materials, filters: { ...app.config.materials.filters, [key]: next } };
-    await saveConfig(app.config, app.home);
+    await saveMaterials({ ...app.config.materials, filters: { ...app.config.materials.filters, [key]: next } });
     await audit(app, who(req), "materials.filter", key, { from: old ?? null, to: next });
     return { ok: true };
   });
   server.put("/api/materials/order", async (req) => {
     const { keys } = q(z.object({ keys: z.array(z.string()).max(200) }), req.body);
-    app.config.materials = { ...app.config.materials, order: keys };
-    await saveConfig(app.config, app.home);
+    await saveMaterials({ ...app.config.materials, order: keys });
     return { ok: true };
   });
 
