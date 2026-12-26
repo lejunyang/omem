@@ -15,14 +15,14 @@ export function roleCommands(program: Command, { open, runJob }: CliRuntime) {
     .description("列出内置角色和自定义状态")
     .action(async () => {
       const { listRoleStates } = await import("../../kernel/agent/prompt/builtin-roles.ts");
-      for (const r of listRoleStates(open())) console.log(`${r.customized ? (r.sourceChanged ? "△" : "✎") : " "} ${r.name.padEnd(16)} ${r.description}`);
+      for (const r of listRoleStates(await open())) console.log(`${r.customized ? (r.sourceChanged ? "△" : "✎") : " "} ${r.name.padEnd(16)} ${r.description}`);
       console.log("\n✎ 已自定义（知识库 _roles/ 下）；△ 自定义之后源码有更新：omem roles merge <名> 或 omem roles reset <名>");
     });
   roles
     .command("customize <name>")
     .description("把源码版本复制到知识库，之后在网页 Agent 页或该文件里改")
     .action(async (name: string) => {
-      const app = open();
+      const app = await open();
       const { customizeRole } = await import("../../kernel/agent/prompt/builtin-roles.ts");
       customizeRole(app, name);
       console.log(`已复制到 ${app.libraryDir}/_roles/${name}.md`);
@@ -32,7 +32,7 @@ export function roleCommands(program: Command, { open, runJob }: CliRuntime) {
     .description("恢复为源码版本（自定义的内容留在知识库 Git 历史里）")
     .action(async (name: string) => {
       const { resetRole } = await import("../../kernel/agent/prompt/builtin-roles.ts");
-      resetRole(open(), name);
+      resetRole(await open(), name);
       console.log(`${name} 已恢复为源码版本`);
     });
   roles
@@ -41,7 +41,7 @@ export function roleCommands(program: Command, { open, runJob }: CliRuntime) {
     .action(async (name: string) => {
       const { mergeRole } = await import("../../kernel/agent/prompt/builtin-roles.ts");
       const { scheduleRoleMerge } = await import("../../context/profiles/profile-jobs.ts");
-      const app = open();
+      const app = await open();
       const r = mergeRole(app, name);
       if (!r.conflicts) return void console.log(`${name} 已合并，没有冲突`);
       if (!moduleEnabled("profiles")) {
@@ -54,19 +54,19 @@ export function roleCommands(program: Command, { open, runJob }: CliRuntime) {
     });
 }
 
-export function agentCommands(program: Command, open: () => App) {
+export function agentCommands(program: Command, open: () => App | Promise<App>) {
   const agents = program.command("agents").description("Agent 后端：列出、从 ACP 注册表添加");
   agents
     .command("list", { isDefault: true })
     .description("列出 Agent 配置（✓ 已安装）")
     .option("--all", "也列出未安装的")
     .action(async (o) => {
-      const app = open();
+      const app = await open();
       const { catalogEntry, installHint } = await import("../../kernel/agent/backends/catalog.ts");
-      const all = listAgentProfiles(app, hostAccount(app).userId);
+      const all = await listAgentProfiles(app, (await hostAccount(app)).userId);
       for (const p of all.filter((p) => p.installed))
         // model-id-ok: 配置里写的 ID，名字跟在括号里
-        console.log(p.transport === "doubao" ? `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} 豆包 OpenAPI（omem doubao status）` : `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} ${p.command} ${p.args.join(" ")}${p.model ? `  model=${p.model}${modelLabel(p.model, p.id) !== p.model ? `（${modelLabel(p.model, p.id)}）` : ""}` : ""}${p.effort ? ` effort=${p.effort}` : ""}`);
+        console.log(p.transport === "doubao" ? `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} 豆包 OpenAPI（omem doubao status）` : `✓ ${p.id.padEnd(12)} ${p.transport.padEnd(10)} ${p.command} ${p.args.join(" ")}${p.model ? `  model=${p.model}${await modelLabel(p.model, p.id) !== p.model ? `（${await modelLabel(p.model, p.id)}）` : ""}` : ""}${p.effort ? ` effort=${p.effort}` : ""}`);
       const missing = all.filter((p) => !p.installed);
       if (o.all) for (const p of missing) {
         if (p.transport === "doubao") { console.log(`· ${p.id.padEnd(12)} 豆包 OpenAPI：omem doubao auth 授权后可用`); continue; }
@@ -95,7 +95,7 @@ export function agentCommands(program: Command, open: () => App) {
     .option("--via <how>", "global | npx | uvx | binary")
     .option("--default", "设为默认 Agent")
     .action(async (id: string, o) => {
-      const app = open();
+      const app = await open();
       const { catalogEntry, catalogProfile, npxProfile, fetchRegistry } = await import("../../kernel/agent/backends/catalog.ts");
       const { addRegistryAgent } = await import("../../setup.ts");
       const { saveConfig } = await import("../../core/config.ts");
@@ -116,21 +116,21 @@ export function agentCommands(program: Command, open: () => App) {
         p = await addRegistryAgent(agent, app.config, app.home, o.via);
       }
       if (o.default) app.config.agents.default = p.id;
-      saveConfig(app.config, app.home);
+      await saveConfig(app.config, app.home);
       console.log(`✓ ${p.id} → ${p.command} ${p.args.join(" ")}\n第一次使用前，先在终端直接运行该 Agent 登录一次。`);
     });
 }
 
-export function hookCommand(program: Command, open: () => App) {
+export function hookCommand(program: Command, open: () => App | Promise<App>) {
   program
     .command("hook <agent> [payload]")
     .description("记录编码 Agent 的会话：claude（Stop 钩子，从标准输入读 JSON）或 codex（notify，JSON 作为参数）")
     .action(async (agent, payload) => {
       const { captureClaudeHook, captureCodexNotify } = await import("../hooks.ts");
-      const app = open();
+      const app = await open();
       try {
-        if (agent === "claude") captureClaudeHook(app, JSON.parse(readFileSync(0, "utf8") || "{}"));
-        else if (agent === "codex") captureCodexNotify(app, JSON.parse(payload ?? "{}"));
+        if (agent === "claude") await captureClaudeHook(app, JSON.parse(readFileSync(0, "utf8") || "{}"));
+        else if (agent === "codex") await captureCodexNotify(app, JSON.parse(payload ?? "{}"));
         else throw new Error("agent 只能是 claude 或 codex");
       } catch (e) {
         // Hooks must never break the agent that calls them.

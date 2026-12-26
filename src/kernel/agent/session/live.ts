@@ -1,5 +1,5 @@
 import { selectedCredential } from "../credentials/credentials.ts";
-import { one } from "../../../core/db.ts";
+import { one, dbTurn } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { truncate } from "../../../core/util.ts";
 import { turnSpaceFor, userName } from "../../../core/users.ts";
@@ -22,13 +22,13 @@ export const liveFor = (threadId: string, person: string | null) => {
   return l && person && l.person === person ? l : undefined;
 };
 
-export function release(threadId: string) {
+export async function release(threadId: string) {
   const l = live.get(threadId);
   if (!l) return;
   live.delete(threadId);
   clearTimeout(l.timer);
   l.handle.close();
-  revokeToolToken(l.token);
+  await revokeToolToken(l.token);
 }
 
 /** The process exits: nothing more can be waited for, the agents end with it. */
@@ -36,16 +36,16 @@ export function closeAll() {
   for (const l of live.values()) l.handle.close();
 }
 
-export function releaseAll() {
-  for (const id of [...live.keys()]) release(id);
+export async function releaseAll() {
+  for (const id of [...live.keys()]) await release(id);
 }
 
 export function liveSessionInfo(threadId: string) {
   const l = live.get(threadId);
   return l ? { agent: l.handle.agent, sessionId: l.handle.sessionId, idleSeconds: Math.round((Date.now() - l.lastUsed) / 1000), busy: l.busy } : null;
 }
-export function releaseThreadSession(threadId: string) {
-  release(threadId);
+export async function releaseThreadSession(threadId: string) {
+  await release(threadId);
 }
 
 /**
@@ -56,10 +56,10 @@ export function releaseThreadSession(threadId: string) {
 export async function steerLiveTurn(app: App, threadId: string) {
   const l = live.get(threadId);
   if (!l?.busy || !l.handle.alive()) return false;
-  const running = one<{ id: string }>(app.db, "select id from runs where lane = ? and kind = 'ask' and status = 'running' limit 1", threadId);
+  const running = await one<{ id: string }>(app.db, "select id from runs where lane = ? and kind = 'ask' and status = 'running' limit 1", threadId);
   if (!running) return false;
   const { injectSteering } = await import("../../../loops/chat/steer.ts");
-  const ctx = toolContextForToken(app, l.token);
+  const ctx = await toolContextForToken(app, l.token);
   return injectSteering(app, running.id, text => l.handle.steer(text), !!ctx && ctx.runId === running.id && sayAllowed(ctx));
 }
 
@@ -70,62 +70,62 @@ export async function steerLiveTurn(app: App, threadId: string) {
  * tool result, carries the reminder instead.
  */
 export async function nudgeLiveTurns(app: App) {
-  await Promise.all([...live.values()].map(async l => {
+  await Promise.all([...live.values()].map(async l => dbTurn(async () => {
     if (!l.busy || !l.handle.alive() || l.handle.runningCommand?.()) return;
-    const ctx = toolContextForToken(app, l.token);
+    const ctx = await toolContextForToken(app, l.token);
     if (ctx?.runId && sayAllowed(ctx)) await injectSayNudge(app, ctx.runId, text => l.handle.steer(text));
-  }));
+  })));
 }
 
-export function keepAlive(app: App, l: Live) {
+export async function keepAlive(app: App, l: Live) {
   clearTimeout(l.timer);
   l.lastUsed = Date.now();
   const minutes = app.config.sessions.liveMinutes;
   if (minutes <= 0) return release(l.threadId);
-  l.timer = setTimeout(() => {
-    release(l.threadId);
-    maybeSummarize(app, l.threadId, 3);
-  }, minutes * 60_000);
+  l.timer = setTimeout(() => dbTurn(async () => {
+    await release(l.threadId);
+    await maybeSummarize(app, l.threadId, 3);
+  }), minutes * 60_000);
   l.timer.unref();
   // Least recently used goes first when too many are open.
   const max = app.config.sessions.maxLive;
   const idle = [...live.values()].filter((x) => !x.busy).sort((a, b) => a.lastUsed - b.lastUsed);
   while (live.size > max && idle.length) {
     const victim = idle.shift()!;
-    release(victim.threadId);
-    maybeSummarize(app, victim.threadId, 3);
+    await release(victim.threadId);
+    await maybeSummarize(app, victim.threadId, 3);
   }
 }
 
 /** Queue a summary refresh when enough has happened since the last one. */
-export function maybeSummarize(app: App, threadId: string, minNew = 10) {
-  const t = findThread(app, threadId);
+export async function maybeSummarize(app: App, threadId: string, minNew = 10) {
+  const t = await findThread(app, threadId);
   if (!t) return null;
-  const fresh = threadMessages(app, threadId, { after: t.summaryAt, limit: minNew + 1 }).filter((m) => !m.meta.command);
+  const fresh = (await threadMessages(app, threadId, { after: t.summaryAt, limit: minNew + 1 })).filter((m) => !m.meta.command);
   if (fresh.length < minNew) return null;
   const lane = `summary:${threadId}`;
-  if (runsInLane(app, lane).length) return null;
-  const spaceId = turnSpaceFor(app, t.userId, t.spaceId);
+  if ((await runsInLane(app, lane)).length) return null;
+  const spaceId = await turnSpaceFor(app, t.userId, t.spaceId);
   return createRun(app, { kind: "thread-summary", title: `整理会话摘要：${truncate(t.title, 30)}`, spaceId, userId: t.userId, lane, input: { threadId } });
 }
 
-export function sessionForTurn(app: App, t: Thread, guestSenderId: ReturnType<typeof guestSender>, userId: string, space: string) {
+export async function sessionForTurn(app: App, t: Thread, guestSenderId: ReturnType<typeof guestSender>, userId: string, space: string) {
   // A turn answering a colleague in a group (ownerPresent gated / free) runs with the guest setting.
   const guestTurn = guestSenderId !== undefined;
   // Whose agent session this turn continues (person-sessions.ts): never another person's. A colleague
   // is told apart by their Feishu id; several unidentified askers get no session to come back to.
   const person = guestTurn ? (guestSenderId ? `guest:${guestSenderId}` : null) : userId;
-  const stored = person ? personSessions(app, t).find((e) => e.person === person) : undefined;
+  const stored = person ? (await personSessions(app, t)).find((e) => e.person === person) : undefined;
   // A running backend remembers the previous prompt. Rotate it if access to linked history changed.
   let historyScope: string | undefined;
   if (t.parentId || t.settings.links?.length) {
-    const { parent, links } = backgroundThreads(app, t, guestTurn ? null : userId);
+    const { parent, links } = await backgroundThreads(app, t, guestTurn ? null : userId);
     historyScope = JSON.stringify([parent?.id, ...links.map(link => link.id)]);
   }
   const mine = stored && (!stored.state.space || stored.state.space === space)
     && stored.state.historyScope === historyScope ? stored : undefined;
   const maxTurns = app.config.sessions.maxTurns;
-  const who = guestTurn ? "提问的同事" : userId === "owner" ? "本人" : userName(app, userId);
+  const who = guestTurn ? "提问的同事" : userId === "owner" ? "本人" : await userName(app, userId);
   return { guestTurn, person, stored, mine, historyScope, maxTurns, who };
 }
 

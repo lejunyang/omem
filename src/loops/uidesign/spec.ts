@@ -458,15 +458,15 @@ export function spaceSpecSetting(settings: Record<string, unknown> | undefined):
  * `uidesign.specs`, going from a branch or delegation index to its repository and from a repository
  * to its business space. A space with either one does not mix in what the one above says.
  */
-function specHolder(app: App, spaceId: string): { space: Space; spec: string | null; scopes: SpecScope[] } | null {
-  let s: Space | null = findSpace(app, spaceId);
+async function specHolder(app: App, spaceId: string): Promise<{ space: Space; spec: string | null; scopes: SpecScope[] } | null> {
+  let s: Space | null = await findSpace(app, spaceId);
   for (let hops = 0; s && hops < 4; hops++) {
     const spec = spaceSpecSetting(s.settings);
     const scopes = spaceScopesSetting(s.settings);
     if (spec || scopes.length) return { space: s, spec, scopes };
     const repo = s.kind === "worktree" ? (s.settings as { repo?: unknown }).repo : null;
     const next: string | null = typeof repo === "string" ? repo : s.parentId;
-    s = next ? findSpace(app, next) : null;
+    s = next ? await findSpace(app, next) : null;
   }
   return null;
 }
@@ -480,8 +480,8 @@ export type SpecChoice = { name: string; from: string; label?: string; scope?: S
  * With `where`, the first entry of `uidesign.specs` that takes the place, else `uidesign.spec`; without
  * it, `uidesign.spec` (the default one). null: no spec there.
  */
-export function specNameFor(app: App, spaceId: string, where?: SpecWhere): SpecChoice | null {
-  const h = specHolder(app, spaceId);
+export async function specNameFor(app: App, spaceId: string, where?: SpecWhere): Promise<SpecChoice | null> {
+  const h = await specHolder(app, spaceId);
   if (!h) return null;
   if (where) {
     const e = h.scopes.find((x) => scopeTakes(x, where));
@@ -494,8 +494,8 @@ export function specNameFor(app: App, spaceId: string, where?: SpecWhere): SpecC
 export type SpaceSpec = { name: string; label?: string; paths?: string[]; pages?: string[]; maxWidth?: number; default: boolean; from: string };
 
 /** Every spec this space can use, as its settings (or the ones it follows) say: the scoped ones in order, then the default. */
-export function spaceSpecs(app: App, spaceId: string): SpaceSpec[] {
-  const h = specHolder(app, spaceId);
+export async function spaceSpecs(app: App, spaceId: string): Promise<SpaceSpec[]> {
+  const h = await specHolder(app, spaceId);
   if (!h) return [];
   const out: SpaceSpec[] = h.scopes.map((e) => ({ name: e.spec, ...(e.label ? { label: e.label } : {}), ...(e.paths ? { paths: e.paths } : {}), ...(e.pages ? { pages: e.pages } : {}), ...(e.maxWidth ? { maxWidth: e.maxWidth } : {}), default: false, from: h.space.id }));
   if (h.spec) out.push({ name: h.spec, default: true, from: h.space.id });
@@ -503,7 +503,7 @@ export function spaceSpecs(app: App, spaceId: string): SpaceSpec[] {
 }
 
 /** Whether a space has any spec at all (the default one or a scoped one). */
-export const hasSpaceSpec = (app: App, spaceId: string) => !!specHolder(app, spaceId);
+export const hasSpaceSpec = async (app: App, spaceId: string) => !!await specHolder(app, spaceId);
 
 /** What a scoped spec covers, for people: `移动端 H5：wap/**、/m/**、≤500px`. */
 export function scopeText(e: Pick<SpaceSpec, "label" | "paths" | "pages" | "maxWidth" | "default">): string {
@@ -516,8 +516,8 @@ export function scopeText(e: Pick<SpaceSpec, "label" | "paths" | "pages" | "maxW
  * A spec named by a person or an Agent for this space (a tool's `spec` parameter): it must be one the
  * space can use. Throws 400 listing them otherwise.
  */
-export function pickSpaceSpec(app: App, spaceId: string, name: string): SpaceSpec {
-  const list = spaceSpecs(app, spaceId);
+export async function pickSpaceSpec(app: App, spaceId: string, name: string): Promise<SpaceSpec> {
+  const list = await spaceSpecs(app, spaceId);
   const hit = list.find((s) => s.name === name.trim());
   if (hit) return hit;
   throw new HttpError(400, list.length
@@ -536,8 +536,8 @@ export function loadSpecNamed(app: App, name: string): Spec | null {
  * that is not in the library. `where` picks among `uidesign.specs` as `specNameFor` does. A spec whose
  * files do not read throws SpecError (the file and field): a checker should say so rather than pass everything.
  */
-export function loadSpec(app: App, spaceId: string, where?: SpecWhere): Spec | null {
-  const which = specNameFor(app, spaceId, where);
+export async function loadSpec(app: App, spaceId: string, where?: SpecWhere): Promise<Spec | null> {
+  const which = await specNameFor(app, spaceId, where);
   return which ? loadSpecNamed(app, which.name) : null;
 }
 
@@ -545,10 +545,10 @@ export function loadSpec(app: App, spaceId: string, where?: SpecWhere): Spec | n
 export type SpecUse = { id: string; name: string; default: boolean; label?: string; paths?: string[]; pages?: string[]; maxWidth?: number };
 
 /** The spaces whose own settings name each spec, by default or for a scope. */
-export function specSpaces(app: App): Map<string, SpecUse[]> {
+export async function specSpaces(app: App): Promise<Map<string, SpecUse[]>> {
   const out = new Map<string, SpecUse[]>();
   const add = (n: string, u: SpecUse) => out.set(n, [...(out.get(n) ?? []), u]);
-  for (const s of listSpaces(app)) {
+  for (const s of await listSpaces(app)) {
     for (const e of spaceScopesSetting(s.settings)) add(e.spec, { id: s.id, name: s.name, default: false, ...(e.label ? { label: e.label } : {}), ...(e.paths ? { paths: e.paths } : {}), ...(e.pages ? { pages: e.pages } : {}), ...(e.maxWidth ? { maxWidth: e.maxWidth } : {}) });
     const n = spaceSpecSetting(s.settings);
     if (n) add(n, { id: s.id, name: s.name, default: true });
@@ -561,12 +561,12 @@ export function specSpaces(app: App): Map<string, SpecUse[]> {
  * settings or by following its business space), and what those extend. null: every spec (the owner,
  * or anyone who reads every space).
  */
-export function visibleSpecs(app: App, userId: string): Set<string> | null {
-  const readable = accessibleSpaces(app, userId);
+export async function visibleSpecs(app: App, userId: string): Promise<Set<string> | null> {
+  const readable = await accessibleSpaces(app, userId);
   if (readable === null) return null;
   const out = new Set<string>();
   for (const id of readable) {
-    for (const s of spaceSpecs(app, id)) if (SPEC_NAME.test(s.name) && specExists(app, s.name)) for (const n of specChain(app, s.name)) out.add(n);
+    for (const s of await spaceSpecs(app, id)) if (SPEC_NAME.test(s.name) && specExists(app, s.name)) for (const n of specChain(app, s.name)) out.add(n);
   }
   return out;
 }
@@ -583,7 +583,7 @@ function dependents(app: App, name: string): string[] {
  * every spec that extends it, must read with the new content first: otherwise nothing is written and
  * the SpecError says where. Returns the commit (null without Git or when nothing changed).
  */
-export function writeSpecFile(app: App, name: string, rel: string, content: string, actor: string, message?: string) {
+export async function writeSpecFile(app: App, name: string, rel: string, content: string, actor: string, message?: string) {
   checkSpecName(name);
   checkSpecFile(rel);
   if (Buffer.byteLength(content) > 1_000_000) throw new HttpError(413, "规范文件超过 1 MB");
@@ -595,12 +595,12 @@ export function writeSpecFile(app: App, name: string, rel: string, content: stri
   writeFileSync(file, content.endsWith("\n") ? content : `${content}\n`);
   forgetSpecCache();
   const commit = commitLibrary(app.libraryDir, message ?? `${actor}: update ui design spec ${name} ${rel}`, [`${SPEC_DIR}/${name}`]);
-  app.emit({ type: "changed", entity: "uidesign-spec", id: name });
+  await app.emit({ type: "changed", entity: "uidesign-spec", id: name });
   return { spec: name, file: rel, commit };
 }
 
 /** Validate the proposed absence before removing the file, so a failed check leaves the library untouched. */
-export function deleteSpecFile(app: App, name: string, rel: string, actor: string) {
+export async function deleteSpecFile(app: App, name: string, rel: string, actor: string) {
   const file = specPath(app, name, checkSpecFile(rel));
   if (!statSync(file, { throwIfNoEntry: false })?.isFile()) throw new HttpError(404, `设计规范 ${name} 没有文件 ${rel}`);
   const overlay: Overlay = new Map([[`${name}/${rel}`, null]]);
@@ -625,12 +625,12 @@ export function deleteSpecFile(app: App, name: string, rel: string, actor: strin
     const result = git(app.libraryDir, ["commit", "-q", "--only", "-m", `${actor}: 删除设计规范 ${name} 的 ${rel}`, "--", path]);
     if (result.ok) commit = git(app.libraryDir, ["rev-parse", "HEAD"]).stdout.trim() || null;
   }
-  app.emit({ type: "changed", entity: "uidesign-spec", id: name });
+  await app.emit({ type: "changed", entity: "uidesign-spec", id: name });
   return { spec: name, file: rel, commit };
 }
 
 /** tokens.json from a whole Tokens (what `figma_tokens` reads out of a Figma file). */
-export function writeSpecTokens(app: App, name: string, tokens: Tokens | TokensFile, actor: string) {
+export async function writeSpecTokens(app: App, name: string, tokens: Tokens | TokensFile, actor: string) {
   const parsed = check(name, SPEC_FILES.tokens, tokensFileSchema, tokens);
   return writeSpecFile(app, name, SPEC_FILES.tokens, JSON.stringify({ version: 1, ...parsed }, null, 2), actor, `${actor}: import tokens into ui design spec ${name}`);
 }

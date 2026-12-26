@@ -35,7 +35,7 @@ async function check(entry: CatalogEntry, executable: string) {
     mkdirSync(process.env.HOME + "/.grok");
     writeFileSync(process.env.HOME + "/.grok/config.toml", '[model]\napi_key = "xai-fixture"\n');
   }
-  const box = ownRun(app, profile, cwd, false).box;
+  const box = (await ownRun(app, profile, cwd, false)).box;
   if (!box) throw new Error("需要本人沙箱");
   const acp = entry.id === "doubao-cli" ? doubaoAcpProfile(profile) : profile;
   const child = launch(acp.command, acp.args, { cwd, ownSandbox: box, env: profile.env });

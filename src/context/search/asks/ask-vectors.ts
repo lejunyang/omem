@@ -24,7 +24,7 @@ export function memoryScore(blob: Uint8Array | null, q: Float32Array): number {
 }
 
 /** Called in the read process: only question owners become new semantic candidates. */
-export function scanAskVectors(db: Db, q: Float32Array, opts: AskVectorOptions): AskVectorHit[] {
+export async function scanAskVectors(db: Db, q: Float32Array, opts: AskVectorOptions): Promise<AskVectorHit[]> {
   if (opts.spaces?.length === 0 || opts.ids?.length === 0) return [];
   const where = ["a.embedding is not null", "(a.target_type='page' or m.id is not null)"];
   const params: SQLInputValue[] = [];
@@ -38,7 +38,7 @@ export function scanAskVectors(db: Db, q: Float32Array, opts: AskVectorOptions):
   const rows = iterate(db, `select a.target_type,a.target_id,a.ask,a.embedding,m.embedding body_embedding
     from ask_vectors a left join memories m on a.target_type='memory' and m.id=a.target_id${closed ? " left join pages p on a.target_type='page' and p.id=a.target_id" : ""}
     where ${where.join(" and ")}`, ...params);
-  for (const row of rows) {
+  for await (const row of rows) {
     const r = row as { target_type: "page" | "memory"; target_id: string; ask: string; embedding: Uint8Array; body_embedding: Uint8Array | null };
     const key = r.target_type + ":" + r.target_id;
     const own = memoryScore(r.body_embedding, q), ask = memoryScore(r.embedding, q);
@@ -64,14 +64,14 @@ function farther(row: { space_id?: string; created_at?: string }, p: MemoryPrefe
 }
 
 /** Passive recall keeps its original row order (including tie order), and hydrates questions in bounded batches. */
-export function scanMemoryVectors(db: Db, job: Extract<ReadJob, { op: "memory-vectors" }>): MemoryVectorHit[] {
+export async function scanMemoryVectors(db: Db, job: Extract<ReadJob, { op: "memory-vectors" }>): Promise<MemoryVectorHit[]> {
   const { vector: q, sql, params, threshold, limit, exclude, passiveAt, prefer } = job;
   const scored: MemoryVectorHit[] = [];
   type Row = { id: string; embedding: Uint8Array | null; space_id?: string; created_at?: string };
   const iterator = iterate<Row>(db, sql, ...params);
   let batch: Row[] = [];
-  const flush = () => {
-    const asks = all<{ target_id: string; ask: string; embedding: Uint8Array }>(db,
+  const flush = async () => {
+    const asks = await all<{ target_id: string; ask: string; embedding: Uint8Array }>(db,
       "select target_id,ask,embedding from ask_vectors where target_type='memory' and target_id in (select value from json_each(?)) and embedding is not null", JSON.stringify(batch.map(r => r.id)));
     const byId = new Map<string, { score: number; matchedAsk: string }>();
     for (const r of asks) {
@@ -86,12 +86,12 @@ export function scanMemoryVectors(db: Db, job: Extract<ReadJob, { op: "memory-ve
     }
     batch = [];
   };
-  for (const row of iterator) {
+  for await (const row of iterator) {
     if (exclude?.has(row.id)) continue;
     batch.push(row);
-    if (batch.length === 256) flush();
+    if (batch.length === 256) await flush();
   }
-  if (batch.length) flush();
+  if (batch.length) await flush();
   scored.sort((a, b) => b.score - a.score);
   if (!passiveAt) return scored.slice(0, limit);
   // Filter before cutting the vector pool, including when the pool goes on to reranking.
@@ -99,7 +99,7 @@ export function scanMemoryVectors(db: Db, job: Extract<ReadJob, { op: "memory-ve
   const size = Math.max(64, limit);
   for (let i = 0; i < scored.length && hits.length < limit; i += size) {
     const candidates = scored.slice(i, i + size);
-    const idle = new Set(idleMemories(db, candidates, passiveAt).map(r => r.id));
+    const idle = new Set((await idleMemories(db, candidates, passiveAt)).map(r => r.id));
     hits.push(...candidates.filter(r => !idle.has(r.id)));
   }
   return hits.slice(0, limit);

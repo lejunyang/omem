@@ -4,7 +4,7 @@ import { closeReadProcess } from "../../../src/context/search/read-process.ts";
 import { testApp } from "../../helpers.ts";
 
 it("recalls every paraphrase in the synthetic fixture while preserving title retrieval", async () => {
-  const app = testApp();
+  const app = await testApp();
   try {
     const { before, after } = await evaluateAsks(app);
     expect(app.config.embeddings.provider).toBe("none");

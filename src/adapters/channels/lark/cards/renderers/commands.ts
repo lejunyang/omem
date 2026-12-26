@@ -7,8 +7,8 @@ type QueryApproval = {
   fields: string[]; audience: string; rule: string;
 };
 
-const queryApproval: AskRenderer = (app, ask) => {
-  const row = one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id);
+const queryApproval: AskRenderer = async (app, ask) => {
+  const row = await one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id);
   const { query, expiresAt } = JSON.parse(row?.context ?? "{}") as { query?: QueryApproval; expiresAt: string };
   const until = new Date(expiresAt);
   const pending = ask.status === "pending" && until.getTime() > Date.now();

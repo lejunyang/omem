@@ -47,7 +47,7 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
   // Someone else's login answered (a fallback or a loan): a borrower's run may say it was refused, not that the login is gone.
   const othersLogin = last.holder !== requester && !last.onBehalf;
   if (othersLogin && said !== "denied")
-    throw new HttpError(409, `这次的输出来自${nameForOthers(app, last.holder)}的登录，他的登录状态由 omem 自己检查，不用报告；把没查到的告诉对方`);
+    throw new HttpError(409, `这次的输出来自${await nameForOthers(app, last.holder)}的登录，他的登录状态由 omem 自己检查，不用报告；把没查到的告诉对方`);
   const { applyUrl, dropped } = checkedApplyUrl(a, last.output, said);
   last.reported = true;
   const words = [entry.command.name, ...commandWords(a.args, 4)].join(" ");
@@ -56,35 +56,35 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
   const plugin = await pluginOutcome(app, entry, { holder: last.holder, runId, command: last.command, args: last.args, cwd: last.cwd, code: last.code, output: last.output },
     { kind: said, ...(applyUrl ? { applyUrl } : {}), ...(a.resource ? { resource: a.resource } : {}), why: a.why }, description);
   if (!plugin && description?.dynamic) {
-    addRunEvent(app, runId, "status", { text: "本次查询的失败原因未经插件确认，保留原错误和登录状态，未借用其他账号。", commandTrouble: { kind: entry.method.kind, holder: last.holder, check: "unconfirmed" } });
+    await addRunEvent(app, runId, "status", { text: "本次查询的失败原因未经插件确认，保留原错误和登录状态，未借用其他账号。", commandTrouble: { kind: entry.method.kind, holder: last.holder, check: "unconfirmed" } });
     return "没有证据确认这次查询是登录或权限问题，保留原错误，不切换账号、不发登录提醒。";
   }
   if (plugin && (plugin.reason === "failed" || plugin.reason === "ok")) {
-    addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，${entry.method.name}的插件判断不是：${plugin.why ?? (plugin.reason === "ok" ? "这次执行成功了" : "别的失败")}`.slice(0, 600),
+    await addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，${entry.method.name}的插件判断不是：${plugin.why ?? (plugin.reason === "ok" ? "这次执行成功了" : "别的失败")}`.slice(0, 600),
       commandTrouble: { kind: entry.method.kind, holder: last.holder, reason: said, plugin: plugin.reason } });
     return `${entry.method.name}的插件看了这次输出，判断${plugin.reason === "ok" ? "这次执行没有失败" : "不是没登录、登录过期或没权限"}${plugin.why ? "：" + plugin.why : ""}。omem 没有按“${KIND_TEXT[said]}”处理，照常处理这次失败。`;
   }
   const judged = plugin?.reason === "failed" || plugin?.reason === "ok" ? undefined : plugin?.reason;
   const reason: CommandTrouble["reason"] = judged ?? said;
   if (othersLogin && reason !== "denied")
-    return `${entry.method.name}的插件判断是${KIND_TEXT[reason]}，但这次的输出来自${nameForOthers(app, last.holder)}的登录，他的登录由 omem 自己检查；omem 没有处理。把没查到的告诉对方。`;
+    return `${entry.method.name}的插件判断是${KIND_TEXT[reason]}，但这次的输出来自${await nameForOthers(app, last.holder)}的登录，他的登录由 omem 自己检查；omem 没有处理。把没查到的告诉对方。`;
   const trouble: CommandTrouble = { reason, applyUrl: reason === "denied" ? plugin?.applyUrl ?? applyUrl : null, ...(plugin?.resource ? { resource: plugin.resource } : {}),
     ...(plugin?.credential ? { credential: plugin.credential } : {}), ...(plugin ? {} : { unconfirmed: true as const }) };
   // Going on is the run's own work: it stops when the run ends, and in any case within a command's time limit.
-  const live = () => !["done", "failed", "cancelled"].includes(getRun(app, runId).status);
-  const { outcome, follow, holder } = await reportedFailure({ ...ctx, runId }, entry, a.args, trouble, last, live, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000), () => {
-    addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}${judged && reason !== said ? `，插件判断是${KIND_TEXT[reason]}` : plugin ? "，插件确认" : ""}：${a.why}`.slice(0, 600),
+  const live = async () => !["done", "failed", "cancelled"].includes((await getRun(app, runId)).status);
+  const { outcome, follow, holder } = await reportedFailure({ ...ctx, runId }, entry, a.args, trouble, last, live, AbortSignal.timeout(COMMAND_TIMEOUT_SEC * 1000), async () => {
+    await addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}${judged && reason !== said ? `，插件判断是${KIND_TEXT[reason]}` : plugin ? "，插件确认" : ""}：${a.why}`.slice(0, 600),
       commandTrouble: { kind: entry.method.kind, holder: last.holder, reason, applyUrl: trouble.applyUrl, resource: plugin?.resource ?? a.resource ?? null, ...(plugin ? { plugin: plugin.reason } : {}) } });
     // The plugin had no opinion: what happens next (the same command on another login, a renewed login) may prove the
     // agent right, and then omem recognizes this output itself (command-learning.ts). Kept before going on, which may prove it.
-    if (!plugin) rememberReport(app, { plugin: entry.method.kind, program: baseName(last.command), words: commandWords(a.args, 4).join(" "), kind: reason, argsHash: last.key,
+    if (!plugin) await rememberReport(app, { plugin: entry.method.kind, program: baseName(last.command), words: commandWords(a.args, 4).join(" "), kind: reason, argsHash: last.key,
       holder: last.holder, runId, output: last.output, why: a.why, applyUrl: trouble.applyUrl });
   });
   if (outcome.reason === "failed") {
-    addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，未按账号失效处理。`, commandTrouble: { kind: entry.method.kind, holder, reason, check: "unconfirmed" } });
+    await addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，未按账号失效处理。`, commandTrouble: { kind: entry.method.kind, holder, reason, check: "unconfirmed" } });
     return outcome.notice!;
   }
-  const lines = [`已按${KIND_TEXT[reason]}处理（${holder === requester ? "这次用的是" + userName(app, holder) + "自己的登录" : "这次用的是" + nameForOthers(app, holder) + "的登录"}）。`];
+  const lines = [`已按${KIND_TEXT[reason]}处理（${holder === requester ? "这次用的是" + await userName(app, holder) + "自己的登录" : "这次用的是" + await nameForOthers(app, holder) + "的登录"}）。`];
   if (judged && reason !== said) lines.unshift(`${entry.method.name}的插件看了这次输出，判断是${KIND_TEXT[reason]}（你报告的是${KIND_TEXT[said]}），按插件的判断处理。`);
   if (dropped) lines.push(dropped);
   if (outcome.applyUrl) lines.push(`申请链接：${outcome.applyUrl}`);

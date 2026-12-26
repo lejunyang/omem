@@ -7,9 +7,9 @@ import { runForest, visibleRuns, type Forest, type Reader } from "./progress-run
 import { flushRunText, type Run } from "../../kernel/agent/run/runs.ts";
 import { OWNER } from "../../core/users.ts";
 
-export function seesProgress(app: App, id: string, reader: Reader) {
-  const visible = visibleRuns(app, reader);
-  return !!one(app.db, `select 1 from runs r where r.id=? and ${visible.sql}`, id, ...visible.params);
+export async function seesProgress(app: App, id: string, reader: Reader) {
+  const visible = await visibleRuns(app, reader);
+  return !!await one(app.db, `select 1 from runs r where r.id=? and ${visible.sql}`, id, ...visible.params);
 }
 
 // Keep the latest ten distinct calls; look farther back to pair starts and finishes without loading output.
@@ -18,11 +18,11 @@ const TOOL_EVENTS = 100;
 const TOOL_STATES: Record<string, string> = { pending: "等待", in_progress: "进行中", completed: "完成", failed: "失败" };
 
 type ToolStep = { seq: number; at: string; title: string; status?: string; end?: string };
-function recentTools(app: App, runId: string, reader: Reader) {
-  const rows = all<{ seq: number; at: string; type: string; id?: string; title?: string; name?: string; status?: string; phase?: string; ok?: number }>(app.db,
+async function recentTools(app: App, runId: string, reader: Reader) {
+  const rows = (await all<{ seq: number; at: string; type: string; id?: string; title?: string; name?: string; status?: string; phase?: string; ok?: number }>(app.db,
     `select seq, at, type, json_extract(data,'$.id') id, json_extract(data,'$.title') title, json_extract(data,'$.name') name,
       json_extract(data,'$.status') status, json_extract(data,'$.phase') phase, json_extract(data,'$.ok') ok
-      from run_events where run_id=? and type in ('tool','tool-call') order by seq desc limit ?`, runId, TOOL_EVENTS).reverse();
+      from run_events where run_id=? and type in ('tool','tool-call') order by seq desc limit ?`, runId, TOOL_EVENTS)).reverse();
   const steps = new Map<string, ToolStep>();
   const calls: ToolStep[] = [];
   const open = new Map<string, ToolStep[]>();
@@ -66,44 +66,44 @@ function recentTools(app: App, runId: string, reader: Reader) {
 }
 
 /** A turn has at most eight interim messages (say.ts), newest first. */
-export function interimMessages(app: App, runId: string, conversationId: string) {
+export async function interimMessages(app: App, runId: string, conversationId: string) {
   return all<{ at: string; text: string }>(app.db, `select created_at at, text from messages
     where conversation_id=? and role='assistant' and json_extract(meta,'$.interim')=1 and json_extract(meta,'$.runId')=? order by rowid desc`, conversationId, runId);
 }
 
-export function interimProgress(app: App, runId: string, conversationId: string) {
-  const interim = interimMessages(app, runId, conversationId).slice(0, 5);
+export async function interimProgress(app: App, runId: string, conversationId: string) {
+  const interim = (await interimMessages(app, runId, conversationId)).slice(0, 5);
   return interim.length ? `最近说过的进展（新到旧）：\n${truncate(interim.map(m => `- ${m.at} ${truncate(m.text, 300)}`).join("\n"), 680)}` : "";
 }
 
 /** Plan and visible progress only: no thoughts, raw arguments or tool output. */
-export function liveProgress(app: App, r: Run, reader: Reader, conversationId?: string) {
-  if (!seesProgress(app, r.id, reader)) return "";
-  const plan = one<{ data: string }>(app.db, "select data from run_events where run_id=? and type='plan' order by seq desc limit 1", r.id);
+export async function liveProgress(app: App, r: Run, reader: Reader, conversationId?: string) {
+  if (!await seesProgress(app, r.id, reader)) return "";
+  const plan = await one<{ data: string }>(app.db, "select data from run_events where run_id=? and type='plan' order by seq desc limit 1", r.id);
   const entries = json<{ entries?: { content: string; status: string }[] }>(plan?.data, {}).entries ?? [];
-  flushRunText(app, r.id);
-  const tail = all<{ text: string }>(app.db, "select substr(json_extract(data,'$.text'),-500) text from run_events where run_id=? and type='text' order by seq desc limit 64", r.id)
+  await flushRunText(app, r.id);
+  const tail = (await all<{ text: string }>(app.db, "select substr(json_extract(data,'$.text'),-500) text from run_events where run_id=? and type='text' order by seq desc limit 64", r.id))
     .reverse().map(e => e.text).join("").trim().slice(-500);
   const labels: Record<string, string> = { pending: "待开始", in_progress: "进行中", completed: "已完成" };
   return [
-    conversationId && interimProgress(app, r.id, conversationId),
+    conversationId && await interimProgress(app, r.id, conversationId),
     entries.length && `最近的计划：\n${truncate(entries.slice(0, 10).map(e => `- [${labels[e.status] ?? e.status}] ${truncate(e.content, 110)}`).join("\n"), 650)}`,
-    truncate(recentTools(app, r.id, reader), 1200),
+    truncate(await recentTools(app, r.id, reader), 1200),
     tail && `边做边写的话（末尾，未定稿）：${tail}`,
   ].filter(Boolean).join("\n\n");
 }
 
 /** Include ordinary child runs as well as the structured boards, code work and reviews. */
-export function workTreeText(app: App, id: string, reader: Reader, graph?: Forest) {
+export async function workTreeText(app: App, id: string, reader: Reader, graph?: Forest) {
   try {
-    const forest = graph ?? runForest(app, [id], reader);
+    const forest = graph ?? await runForest(app, [id], reader);
     if (!forest.nodes.has(id)) return "";
     const depths = new Map([[id, 0]]);
     for (const [parent, depth] of depths) for (const child of forest.children.get(parent) ?? []) {
       if (!depths.has(child)) depths.set(child, depth + 1);
     }
     const nodes = [...forest.nodes.values()].filter(n => n.id !== id).reverse();
-    const views = runProgress(app, id, reader, false, forest);
+    const views = await runProgress(app, id, reader, false, forest);
     return [views.length && progressText(views), ...nodes.slice(0, 24).map(n => {
       const parent = n.parent ?? n.first;
       return `- ${n.id} [${n.status}] ${truncate(n.title, 120)}${parent && forest.nodes.has(parent) ? ` ← ${parent}` : ""}${depths.has(n.id) ? ` · 第 ${depths.get(n.id)} 层` : ""}`;

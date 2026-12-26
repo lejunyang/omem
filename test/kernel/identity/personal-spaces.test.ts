@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { rmSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
@@ -22,7 +23,7 @@ import { writePage } from "../../../src/context/wiki/store.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 
 describe("personal space visibility", async () => {
-  const home = testHome();
+  const home = await testHome();
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
   stopWorker();
   afterAll(async () => {
@@ -32,22 +33,22 @@ describe("personal space visibility", async () => {
     await setImmediate();
     rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
-  const member = createUser(app, { id: "reader", name: "小林" }).id;
-  const admin = createUser(app, { id: "manager", name: "小王", role: "admin" }).id;
+  const member = (await createUser(app, { id: "reader", name: "小林" })).id;
+  const admin = (await createUser(app, { id: "manager", name: "小王", role: "admin" })).id;
   const personal = personalSpaceId(member);
-  const team = createSpace(app, { id: "shared", name: "项目 A" }).id;
-  addMember(app, team, member, "reader");
-  const tokens = new Map(["owner", member, admin].map(id => [id, createApiToken(app, id)]));
+  const team = (await createSpace(app, { id: "shared", name: "项目 A" })).id;
+  await addMember(app, team, member, "reader");
+  const tokens = new Map(await seqMap(["owner", member, admin], async id => [id, await createApiToken(app, id)]));
   const headers = (user: string) => ({ authorization: `Bearer ${tokens.get(user)}` });
   const get = (url: string, user = "owner") => server.inject({ url, headers: headers(user) });
   const change = (user: string, enabled: boolean) => server.inject({ method: "PUT", url: "/api/settings", headers: headers(user),
     payload: { members: { ownerSeesPersonal: enabled } } });
   const secret = "私人阅读摘录";
-  const src = upsertSource(app, { spaceId: personal, kind: "note", uri: "note:private", title: secret, text: secret });
-  const shared = upsertSource(app, { spaceId: team, kind: "note", uri: "note:shared", title: "共享笔记", text: "共享笔记" });
-  const memory = remember(app, { spaceId: personal, kind: "fact", content: secret });
-  const item = upsertItem(app, undefined, { userId: member, spaceId: personal, title: secret, kind: "decision" });
-  writePage(app, personal, "private", { meta: { title: secret }, body: secret });
+  const src = await upsertSource(app, { spaceId: personal, kind: "note", uri: "note:private", title: secret, text: secret });
+  const shared = await upsertSource(app, { spaceId: team, kind: "note", uri: "note:shared", title: "共享笔记", text: "共享笔记" });
+  const memory = await remember(app, { spaceId: personal, kind: "fact", content: secret });
+  const item = await upsertItem(app, undefined, { userId: member, spaceId: personal, title: secret, kind: "decision" });
+  await writePage(app, personal, "private", { meta: { title: secret }, body: secret });
   const initial = app.config.members.ownerSeesPersonal;
   beforeEach(() => { app.config.members.ownerSeesPersonal = false; });
 
@@ -56,7 +57,7 @@ describe("personal space visibility", async () => {
     expect((await change(admin, true)).statusCode).toBe(403);
     expect((await change(member, true)).statusCode).toBe(403);
     expect((await change("owner", true)).statusCode).toBe(200);
-    expect(accessibleSpaces(app, "owner")).toBeNull();
+    expect(await accessibleSpaces(app, "owner")).toBeNull();
     expect((await get(`/api/sources/${src.id}`)).statusCode).toBe(200);
     expect((await get(`/api/sources/${src.id}`, admin)).statusCode).toBe(404);
     expect((await get("/api/auth/account", member)).json().ownerSeesPersonal).toBe(true);
@@ -68,25 +69,25 @@ describe("personal space visibility", async () => {
   });
 
   it("separates instance administration from grants on other personal spaces", async () => {
-    expect(can(app, "owner", "users.manage")).toBe(true);
+    expect(await can(app, "owner", "users.manage")).toBe(true);
     for (const perm of ["space.read", "source.write", "memory.write", "wiki.write", "capture.route", "space.manage"] as const) {
-      expect(can(app, "owner", perm, personal)).toBe(false);
-      expect(spacesWith(app, "owner", perm)).not.toContain(personal);
-      expect(can(app, "owner", perm, "personal")).toBe(true);
-      expect(can(app, "owner", perm, team)).toBe(true);
+      expect(await can(app, "owner", perm, personal)).toBe(false);
+      expect(await spacesWith(app, "owner", perm)).not.toContain(personal);
+      expect(await can(app, "owner", perm, "personal")).toBe(true);
+      expect(await can(app, "owner", perm, team)).toBe(true);
     }
-    expect(can(app, "owner", "runs.view", personal)).toBe(false);
-    expect(can(app, "owner", "runs.view", team)).toBe(true);
-    expect(can(app, member, "space.manage", personal)).toBe(true);
-    expect(accessibleSpaces(app, member)).not.toContain("personal");
-    expect(scopeFor(app, "owner", [personal, team])).toEqual([team]);
+    expect(await can(app, "owner", "runs.view", personal)).toBe(false);
+    expect(await can(app, "owner", "runs.view", team)).toBe(true);
+    expect(await can(app, member, "space.manage", personal)).toBe(true);
+    expect(await accessibleSpaces(app, member)).not.toContain("personal");
+    expect(await scopeFor(app, "owner", [personal, team])).toEqual([team]);
     const me = (await get("/api/me")).json();
     for (const list of [me.spaces, me.writes, me.manages, me.wiki, me.spaceCaps["sources.view"], me.ownSpaceCaps["items.view"]]) {
       expect(list).toContain(team);
       expect(list).not.toContain(personal);
     }
-    expect(sharesFor(app, "owner").map(s => s.space)).not.toContain(personal);
-    expect(sharesFor(app, "owner").map(s => s.space)).toContain(team);
+    expect((await sharesFor(app, "owner")).map(s => s.space)).not.toContain(personal);
+    expect((await sharesFor(app, "owner")).map(s => s.space)).toContain(team);
   });
 
   it("denies direct reads and writes, including owner-only endpoints", async () => {
@@ -108,9 +109,9 @@ describe("personal space visibility", async () => {
   });
 
   it("filters catalogs before limits and hides personal sources from search and home", async () => {
-    expect(sourceVisible(app, "owner", src.id)).toBe(false);
+    expect(await sourceVisible(app, "owner", src.id)).toBe(false);
     const hit = { sourceId: src.id, snippet: secret };
-    expect(visibleHits(app, "owner", [hit, { spaceId: personal, snippet: secret, type: "memory" }])).toEqual([]);
+    expect(await visibleHits(app, "owner", [hit, { spaceId: personal, snippet: secret, type: "memory" }])).toEqual([]);
     for (const url of ["/api/spaces", "/api/home", "/api/memories", "/api/items", "/api/sources", "/api/search?q=" + encodeURIComponent(secret)]) {
       const result = await get(url);
       expect(result.statusCode, url).toBe(200);
@@ -123,8 +124,8 @@ describe("personal space visibility", async () => {
   });
 
   it("hides private messages and membership metadata, preserving the member's own conversation", async () => {
-    const thread = createThread(app, { userId: member, channel: "web", spaceId: personal, title: secret });
-    const msg = addMessage(app, thread.id, "user", secret, null, { command: true });
+    const thread = await createThread(app, { userId: member, channel: "web", spaceId: personal, title: secret });
+    const msg = await addMessage(app, thread.id, "user", secret, null, { command: true });
     for (const path of [`/api/messages/${msg}`, `/api/conversations/${thread.id}`]) {
       expect((await get(path)).statusCode).toBe(404);
       expect((await get(path, member)).body).toContain(secret);
@@ -142,22 +143,22 @@ describe("personal space visibility", async () => {
     expect(edit.body).not.toContain(secret);
     const link = await server.inject({ method: "POST", url: `/api/spaces/${team}/related`, headers: headers("owner"), payload: { space: personal } });
     expect(link.statusCode).toBe(403);
-    expect(sandboxData(app, "owner").spaces).not.toContain(personal);
-    expect(sandboxData(app, "owner").spaces).toContain(team);
-    expect(sweepJudge(app).blocked).toContain("全库回扫");
+    expect((await sandboxData(app, "owner")).spaces).not.toContain(personal);
+    expect((await sandboxData(app, "owner")).spaces).toContain(team);
+    expect((await sweepJudge(app)).blocked).toContain("全库回扫");
   });
 
-  it("refuses to prepare a queued job in a personal space after losing access", () => {
+  it("refuses to prepare a queued job in a personal space after losing access", async () => {
     app.config.members.ownerSeesPersonal = true;
-    const job = createRun(app, { userId: "owner", kind: "ask", spaceId: personal, title: "整理摘录" });
+    const job = await createRun(app, { userId: "owner", kind: "ask", spaceId: personal, title: "整理摘录" });
     app.config.members.ownerSeesPersonal = false;
-    expect(() => prepareRun(app, { runId: job.id, actor: { role: "assistant" }, spaceId: personal })).toThrow("空间不存在");
-    expect(() => prepareRun(app, { userId: member, runId: null, actor: { role: "assistant" }, spaceId: "personal" })).toThrow("空间不存在");
+    await expect(() => prepareRun(app, { runId: job.id, actor: { role: "assistant" }, spaceId: personal })).rejects.toThrow("空间不存在");
+    await expect(() => prepareRun(app, { userId: member, runId: null, actor: { role: "assistant" }, spaceId: "personal" })).rejects.toThrow("空间不存在");
   });
 
   it("restricts an existing event stream without reconnecting", async () => {
     app.config.members.ownerSeesPersonal = true;
-    const job = createRun(app, { userId: member, kind: "ask", spaceId: personal, title: secret });
+    const job = await createRun(app, { userId: member, kind: "ask", spaceId: personal, title: secret });
     const abort = new AbortController();
     const response = await fetch(app.baseUrl + "/api/events", { signal: abort.signal, headers: headers("owner") });
     const reader = response.body!.getReader();
@@ -171,14 +172,14 @@ describe("personal space visibility", async () => {
       return data;
     };
     try {
-      app.emit({ type: "run", runId: job.id, status: "before" });
+      await app.emit({ type: "run", runId: job.id, status: "before" });
       await until("before");
       app.config.members.ownerSeesPersonal = false;
-      app.emit({ type: "run", runId: job.id, status: "hidden" });
-      app.emit({ type: "changed", entity: "source", id: src.id });
-      app.emit({ type: "changed", entity: "item", id: item.id });
-      app.emit({ type: "changed", entity: "space", id: personal });
-      app.emit({ type: "changed", entity: "space", id: team });
+      await app.emit({ type: "run", runId: job.id, status: "hidden" });
+      await app.emit({ type: "changed", entity: "source", id: src.id });
+      await app.emit({ type: "changed", entity: "item", id: item.id });
+      await app.emit({ type: "changed", entity: "space", id: personal });
+      await app.emit({ type: "changed", entity: "space", id: team });
       const events = await until(team);
       for (const key of [job.id, src.id, item.id, personal]) expect(events).not.toContain(key);
     } finally { abort.abort(); }
@@ -187,25 +188,25 @@ describe("personal space visibility", async () => {
   it("rechecks active tool tokens and mixed run history after a change", async () => {
     app.config.members.ownerSeesPersonal = true;
     const token = issueToolToken({ userId: "owner", runId: null, spaceId: team, spaces: null, tools: null, actor: "user" });
-    const previous = createRun(app, { userId: "owner", kind: "ask", spaceId: team, title: "旧的全库任务" });
-    const mixed = createRun(app, { userId: member, kind: "ask", spaceId: team, title: secret, input: { spaces: [personal, team] } });
-    const restricted = createRun(app, { userId: member, kind: "ask", spaceId: team, title: "共享任务", input: { spaces: [team] } });
-    const tool = (name: string, args = {}) => callTool(toolContextForToken(app, token)!, name, args);
+    const previous = await createRun(app, { userId: "owner", kind: "ask", spaceId: team, title: "旧的全库任务" });
+    const mixed = await createRun(app, { userId: member, kind: "ask", spaceId: team, title: secret, input: { spaces: [personal, team] } });
+    const restricted = await createRun(app, { userId: member, kind: "ask", spaceId: team, title: "共享任务", input: { spaces: [team] } });
+    const tool = async (name: string, args = {}) => callTool((await toolContextForToken(app, token))!, name, args);
     expect((await tool("read_source", { source: src.id })).text).toContain(secret);
-    expect(canReadRun(app, "owner", mixed.id)).toBe(true);
+    expect(await canReadRun(app, "owner", mixed.id)).toBe(true);
     app.config.members.ownerSeesPersonal = false;
-    expect(runSpaceLimit(app, previous.id)).not.toContain(personal);
-    expect(canReadRun(app, "owner", previous.id)).toBe(false);
-    expect(canReadRun(app, "owner", mixed.id)).toBe(false);
-    expect(canReadRun(app, "owner", restricted.id)).toBe(true);
-    expect(canReadRun(app, member, mixed.id)).toBe(true);
+    expect(await runSpaceLimit(app, previous.id)).not.toContain(personal);
+    expect(await canReadRun(app, "owner", previous.id)).toBe(false);
+    expect(await canReadRun(app, "owner", mixed.id)).toBe(false);
+    expect(await canReadRun(app, "owner", restricted.id)).toBe(true);
+    expect(await canReadRun(app, member, mixed.id)).toBe(true);
     expect((await get(`/api/runs/${mixed.id}`)).statusCode).toBe(404);
     expect((await get("/api/runs")).body).not.toContain(secret);
     expect((await tool("list_spaces")).text).not.toContain(personal);
     expect((await tool("read_source", { source: src.id })).isError).toBe(true);
-    const next = createRun(app, { userId: "owner", kind: "ask", spaceId: team, title: "新的任务" });
-    expect(canReadRun(app, "owner", next.id)).toBe(true);
+    const next = await createRun(app, { userId: "owner", kind: "ask", spaceId: team, title: "新的任务" });
+    expect(await canReadRun(app, "owner", next.id)).toBe(true);
     app.config.members.ownerSeesPersonal = true;
-    expect(runSpaceLimit(app, next.id)).not.toContain(personal);
+    expect(await runSpaceLimit(app, next.id)).not.toContain(personal);
   });
 });

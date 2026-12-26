@@ -18,20 +18,20 @@ const label = (s: string | null | undefined, max = 64) =>
   cardText(truncate((s ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(), max));
 
 /** Only the confirmation card gets this context. Delivery keeps the original target and body. */
-export function draftReplyCard(app: App, draft: {
+export async function draftReplyCard(app: App, draft: {
   chat: string | null; target: Target; preview: string; deliveryNote: string;
   member: string | null; situationName?: string; revision?: string;
 }) {
   const { chat, target, member } = draft;
   const blocks: CardBlock[] = [];
   if (chat) {
-    const row = target.replyTo ? one<Reply>(app.db,
+    const row = target.replyTo ? await one<Reply>(app.db,
       `select m.message_id, m.sender_name, m.content, m.position, m.thread_id, m.source_id, s.title
        from lark_messages m left join sources s on s.id = m.source_id and s.deleted_at is null
        where m.message_id = ? and m.chat_id = ?`, target.replyTo, chat) : undefined;
     // A member approving a draft must not see an excerpt from someone else's private capture.
-    const reply = row && (!member || (row.source_id && row.title && sourceVisible(app, member, row.source_id) === true)) ? asSaidTo(app, member ?? hostAccount(app).userId, [row])[0] : undefined;
-    const name = member ? reply?.title : chatName(app, chat);
+    const reply = row && (!member || (row.source_id && row.title && await sourceVisible(app, member, row.source_id) === true)) ? (await asSaidTo(app, member ?? (await hostAccount(app)).userId, [row]))[0] : undefined;
+    const name = member ? reply?.title : await chatName(app, chat);
     const title = name && name !== chat ? label(name) : "";
     const open = reply?.position != null ? "查看原消息" : reply?.thread_id ? "查看话题" : "打开会话";
     const url = chatLink(chat, reply?.position, reply?.thread_id);
@@ -44,7 +44,7 @@ export function draftReplyCard(app: App, draft: {
   } else {
     const id = target.userId;
     const person = id && !member && (!target.bot || target.bot === "main")
-      ? one<{ name: string }>(app.db, "select name from lark_people where bot_open_id = ?", id) : null;
+      ? await one<{ name: string }>(app.db, "select name from lark_people where bot_open_id = ?", id) : null;
     const to = label(person?.name) || `未识别的联系人${id ? `（尾号 ${cardText(id.slice(-6))}）` : ""}`;
     blocks.push({ markdown: `将私聊发送给${to}${draft.deliveryNote}` });
   }

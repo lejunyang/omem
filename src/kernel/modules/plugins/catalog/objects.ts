@@ -154,7 +154,7 @@ async function auditedCall(plugin: string, tool: string, ctx: ToolContext, args:
     // Written with someone else's connection shared with the caller: the row names its owner too.
     const { sharedUsesOf } = await import("../../../identity/connections/connection-sharing.ts");
     const shared = sharedUsesOf(ctx);
-    audit(ctx.app, ctx.userId, "plugin.tool.write", tool, {
+    await audit(ctx.app, ctx.userId, "plugin.tool.write", tool, {
       plugin,
       by: ctx.actor,
       ...(shared.length ? { connectionOwner: shared[0].owner, sharedConnections: shared } : {}),
@@ -166,7 +166,7 @@ async function auditedCall(plugin: string, tool: string, ctx: ToolContext, args:
     // The run shows it too, among its steps: what was written where, done or refused.
     if (ctx.runId) {
       const { addRunEvent } = await import("../../../agent/run/runs.ts");
-      addRunEvent(ctx.app, ctx.runId, "status", { text: `${tool}${error ? " 没写成" : " 已写入"}：${said.length > 160 ? `${said.slice(0, 159)}…` : said}`, write: { plugin, tool, ok: !error } });
+      await addRunEvent(ctx.app, ctx.runId, "status", { text: `${tool}${error ? " 没写成" : " 已写入"}：${said.length > 160 ? `${said.slice(0, 159)}…` : said}`, write: { plugin, tool, ok: !error } });
     }
   } catch (e) {
     console.warn(`[omem] ${tool} 没有写进审计：${(e as Error).message}`);

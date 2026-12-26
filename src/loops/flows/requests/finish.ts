@@ -22,9 +22,9 @@ import { ticketRows } from "./tickets.ts";
 const TELL_ASK = "request-tell", FINISH_ASK = "request-finish", TOLD = "request-told";
 
 /** 他当初在群里说的那句话：机器人回到它下面。私聊、网页上说的没有。 */
-function groupPlace(app: App, item: Item): ChatAddress | null {
+async function groupPlace(app: App, item: Item): Promise<ChatAddress | null> {
   const id = item.sourceRefs.find((r) => r.startsWith("msg:"))?.slice(4);
-  const m = id ? one<{ meta: string; channel: string; external_id: string | null; settings: string }>(app.db, "select m.meta,c.channel,c.external_id,c.settings from messages m join conversations c on c.id=m.conversation_id where m.id=?", id) : undefined;
+  const m = id ? await one<{ meta: string; channel: string; external_id: string | null; settings: string }>(app.db, "select m.meta,c.channel,c.external_id,c.settings from messages m join conversations c on c.id=m.conversation_id where m.id=?", id) : undefined;
   const messageId = json<{ externalId?: string }>(m?.meta, {}).externalId;
   if (!m?.external_id || !messageId || !json<{ group?: boolean }>(m.settings, {}).group) return null;
   const [chatId, topicId] = m.external_id.split("#");
@@ -35,29 +35,29 @@ function groupPlace(app: App, item: Item): ChatAddress | null {
  * 一个对象到了终态：它是发布单这类（插件写了 `shipped`）、又挂在受理来的事项上，就收尾。自动跟上来好几张的，等全部走完；另有人挂了
  * 一张的，看那一张。
  */
-export function noteShipped(app: App, objectId: string, status: string) {
-  const read = objectRow(app, objectId), def = read && pluginObjectKind(read.kind);
+export async function noteShipped(app: App, objectId: string, status: string) {
+  const read = await objectRow(app, objectId), def = read && pluginObjectKind(read.kind);
   if (!read || !def?.shipped || !def.final.includes(status)) return;
-  for (const itemId of linkedItems(app, objectId)) {
-    const { rows, together } = objectsOfKind(app, itemId, read.kind);
+  for (const itemId of await linkedItems(app, objectId)) {
+    const { rows, together } = await objectsOfKind(app, itemId, read.kind);
     if (together ? rows.some((x) => !def.final.includes(x.status)) : !rows.some((x) => x.id === objectId)) continue;
     const r = together ? rows.find((x) => def.shipped!.includes(x.status)) ?? read : read, out = def.shipped.includes(r.status);
-    const requester = requesterOf(app, itemId);
-    if (!requester || one(app.db, "select 1 from item_events where item_id=? and kind=? and text like '已上线%'", itemId, TOLD)) continue;
-    const item = getItem(app, itemId), result = `${def.label}《${r.title}》${def.statuses[r.status]}`;
-    addItemEvent(app, itemId, TOLD, `${out ? "已上线" : "没有上线"}：${result}，告诉${nameForOthers(app, requester)}`, "host", [`object:${r.id}`]);
-    tellRequester(app, item, requester, `你提的「${item.title}」${out ? "上线了" : "这次没有上线"}：${result}。${r.link}`);
-    if (out) offerFinish(app, item, result);
+    const requester = await requesterOf(app, itemId);
+    if (!requester || await one(app.db, "select 1 from item_events where item_id=? and kind=? and text like '已上线%'", itemId, TOLD)) continue;
+    const item = await getItem(app, itemId), result = `${def.label}《${r.title}》${def.statuses[r.status]}`;
+    await addItemEvent(app, itemId, TOLD, `${out ? "已上线" : "没有上线"}：${result}，告诉${await nameForOthers(app, requester)}`, "host", [`object:${r.id}`]);
+    await tellRequester(app, item, requester, `你提的「${item.title}」${out ? "上线了" : "这次没有上线"}：${result}。${r.link}`);
+    if (out) await offerFinish(app, item, result);
   }
 }
 
 /** 群里的话先给实例主人看过再发；他是私聊或在网页上说的，就直接通知他本人。 */
-function tellRequester(app: App, item: Item, requester: string, text: string) {
-  const to = groupPlace(app, item);
-  if (!to) return void notify(app, { userId: requester, title: item.title, body: text, link: `#/items/${encodeURIComponent(item.id)}` });
-  createAsk(app, {
-    runId: null, conversationId: null, userId: hostAccount(app).userId, allowText: false, options: [{ label: "发" }, { label: "不发" }],
-    question: `回到${nameForOthers(app, requester)}当初提需求的那句话下面，由机器人告诉他结果吗？\n\n${text}`,
+async function tellRequester(app: App, item: Item, requester: string, text: string) {
+  const to = await groupPlace(app, item);
+  if (!to) return void await notify(app, { userId: requester, title: item.title, body: text, link: `#/items/${encodeURIComponent(item.id)}` });
+  await createAsk(app, {
+    runId: null, conversationId: null, userId: (await hostAccount(app)).userId, allowText: false, options: [{ label: "发" }, { label: "不发" }],
+    question: `回到${await nameForOthers(app, requester)}当初提需求的那句话下面，由机器人告诉他结果吗？\n\n${text}`,
     ui: { head: { title: "告诉提需求的人", subtitle: item.title } },
     context: { handler: TELL_ASK, itemId: item.id, to, text },
   });
@@ -65,19 +65,19 @@ function tellRequester(app: App, item: Item, requester: string, text: string) {
 registerAskHandler(TELL_ASK, async (app, ask, ctx) => {
   if (ask.choice !== 0) return;
   const sent = await sendTo(app, ctx.to as ChatAddress, String(ctx.text), { plain: true, dedupeKey: ask.id }).catch((e: Error) => e);
-  setAskResult(app, ask.id, sent instanceof Error ? `没发出去：${sent.message}` : sent ? "告诉他了" : "没发出去：渠道没有连上");
+  await setAskResult(app, ask.id, sent instanceof Error ? `没发出去：${sent.message}` : sent ? "告诉他了" : "没发出去：渠道没有连上");
 }, (_app, ask, _ctx, by) => { if (by !== ask.userId) throw new HttpError(403, "只有被问的人能回答"); });
 
 /** 替他建的单子还没到“上线了”的，问建单的那个人要不要推过去；用他自己的登录，点了才做。 */
-function offerFinish(app: App, item: Item, result: string) {
-  for (const t of ticketRows(app, item.id)) {
-    const o = t.object_id ? objectRow(app, t.object_id) : undefined, def = o && pluginObjectKind(o.kind);
+async function offerFinish(app: App, item: Item, result: string) {
+  for (const t of await ticketRows(app, item.id)) {
+    const o = t.object_id ? await objectRow(app, t.object_id) : undefined, def = o && pluginObjectKind(o.kind);
     const action = def?.actions?.find((a) => !a.ships && a.to && def.shipped?.includes(a.to) && (!a.statuses || a.statuses.includes(o!.status)));
     if (!o || !def || !action || def.final.includes(o.status)) continue;
-    createAsk(app, {
+    await createAsk(app, {
       runId: null, conversationId: null, userId: t.user_id, allowText: false, options: [{ label: action.label }, { label: "先不动" }],
       question: `${result}了，要把${def.label}《${o.title}》推到「${def.statuses[action.to!]}」吗？\n\n它现在是「${def.statuses[o.status]}」。点“${action.label}”就用你自己的登录改，只改这一张。${action.confirm ? `\n\n${action.confirm}` : ""}`,
-      ui: { head: { title: `${def.label}该收尾了`, subtitle: `${findSpace(app, item.spaceId)?.name ?? item.spaceId} · ${item.title}` }, links: [{ text: `看${def.label}`, url: o.link }, { text: "看这件事", url: webLink(app, `#/items/${encodeURIComponent(item.id)}`) }] },
+      ui: { head: { title: `${def.label}该收尾了`, subtitle: `${(await findSpace(app, item.spaceId))?.name ?? item.spaceId} · ${item.title}` }, links: [{ text: `看${def.label}`, url: o.link }, { text: "看这件事", url: webLink(app, `#/items/${encodeURIComponent(item.id)}`) }] },
       context: { handler: FINISH_ASK, itemId: item.id, object: o.id, action: action.id },
     });
   }
@@ -86,5 +86,5 @@ registerAskHandler(FINISH_ASK, async (app, ask, ctx) => {
   if (ask.choice !== 0) return;
   const { pressAction } = await import("../object-actions.ts");
   const done = await pressAction(app, String(ctx.itemId), String(ctx.object), String(ctx.action), ask.userId).catch((e: Error) => ({ ok: false, message: e.message, object: null }));
-  setAskResult(app, ask.id, done.ok ? `改好了，现在是「${done.object?.statusLabel}」` : `没有改成：${done.message}`);
+  await setAskResult(app, ask.id, done.ok ? `改好了，现在是「${done.object?.statusLabel}」` : `没有改成：${done.message}`);
 }, (_app, ask, _ctx, by) => { if (by !== ask.userId) throw new HttpError(403, "只有用他登录建单的人能改这张单子"); });

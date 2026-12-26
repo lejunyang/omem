@@ -5,7 +5,7 @@ import { systemZone, validZone, zoneMidnight, zonedParts } from "../../../src/co
 import { dayKey, fromWallDate, setTimeZone, toWallDate } from "../../../web/src/lib/time.ts";
 import { testApp } from "../../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
   for (const app of apps.splice(0)) app.db.close();
   setTimeZone(undefined);
@@ -28,18 +28,18 @@ it("falls back to the machine's zone for a name it does not know, keeps one it d
   expect(configSchema.parse({ timezone: "UTC" }).timezone).toBe("UTC");
 });
 
-it("quiet hours and the later slots follow config.timezone", () => {
-  const app = testApp();
+it("quiet hours and the later slots follow config.timezone", async () => {
+  const app = await testApp();
   apps.push(app);
   app.config.notify.quietStart = 23;
   app.config.notify.quietEnd = 8;
   app.config.notify.laterTimes = ["09:30", "18:30"];
   const at = new Date("2026-11-16T02:00:00Z"); // 10:00 in Shanghai, 02:00 in UTC
   app.config.timezone = "Asia/Shanghai";
-  expect(inQuietHours(app, at)).toBe(false);
+  expect(await inQuietHours(app, at)).toBe(false);
   expect(laterSlot(app, at)).toBe("2026-11-16 09:30");
   app.config.timezone = "UTC";
-  expect(inQuietHours(app, at)).toBe(true);
+  expect(await inQuietHours(app, at)).toBe(true);
   expect(laterSlot(app, at)).toBeNull();
 });
 

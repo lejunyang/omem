@@ -21,15 +21,15 @@ export type RunAnswerStyle = { template: string; audiences: string[]; document?:
 export type Picked = { template: Template; audience: Audience | undefined; mode: Exclude<CheckMode, "off"> };
 
 /** 这次运行写到这条途径上要不要查、按哪份查；不查是 null。内容取现在的：会话开着时可能改过。`always`：不管模板和途径怎么设都查（改稿）。 */
-export function pickFor(app: App, runId: string, { output, kind, own }: Pick<Writes, "output" | "kind" | "own">, always = false): Picked | null {
-  const row = one<{ output: string }>(app.db, "select output from runs where id = ?", runId);
+export async function pickFor(app: App, runId: string, { output, kind, own }: Pick<Writes, "output" | "kind" | "own">, always = false): Promise<Picked | null> {
+  const row = await one<{ output: string }>(app.db, "select output from runs where id = ?", runId);
   if (!row) return null;
   const style = json<{ answerStyle?: RunAnswerStyle }>(row.output, {}).answerStyle, set = app.config.answers.outputs[output];
   const template = templateOf(app, kind === "document" ? style?.document : style?.template, set?.template);
   const mode = always ? "revise" : set?.mode ?? template?.check ?? "off";
   if (!template || mode === "off") return null;
   // 发给本人的通知按他自己那一种查，不按群里的人。
-  const readers = own ? [answerPreference(app, runBeneficiary(app, runId)).effective.id] : style?.audiences ?? [];
+  const readers = own ? [(await answerPreference(app, await runBeneficiary(app, runId))).effective.id] : style?.audiences ?? [];
   const [audience, ...others] = readers.flatMap(id => findAnswer(app, "audiences", id) ?? []);
   // 写给别的几种人的各是折叠的一段，小标题就是他们。
   const fold = [...template.fold, ...others.flatMap(({ name }) => [name, `给${name}`])];
@@ -40,8 +40,8 @@ const templateOf = (app: App, ...ids: (string | undefined)[]) => ids.map(id => i
 
 /** 查一遍，由决策模型判。太短的、没有要判的问题、没问成的都算没查，返回 null；没问成的写进运行记录。 */
 export async function review(app: App, text: string, { template, audience }: Pick<Picked, "template" | "audience">, runId: string): Promise<Judged | null> {
-  const looked = inspect(text, template), found = looked && await judge(app, looked, template, audience, requestOf(app, runId), runId);
-  if (found?.missing) addRunEvent(app, runId, "status", { text: `写法没查成：${found.missing}` });
+  const looked = inspect(text, template), found = looked && await judge(app, looked, template, audience, await requestOf(app, runId), runId);
+  if (found?.missing) await addRunEvent(app, runId, "status", { text: `写法没查成：${found.missing}` });
   return found?.answers.length ? found : null;
 }
 
@@ -56,9 +56,9 @@ export const outputLabel = (output: string) => output === ANSWER.output ? ANSWER
 /** 给人看的名字：途径的，和模板的（已经删掉的只剩 id）。 */
 const named = (app: App, r: { output: string; template: string }) => ({ label: outputLabel(r.output), templateName: findAnswer(app, "templates", r.template)?.name ?? r.template });
 /** 数据页：按途径和模板看查了多少、没过多少、改好多少。 */
-export const checkInsights = (app: App, days: number) => checkStats(app, days).map(r => ({ ...r, ...named(app, r) }));
+export const checkInsights = async (app: App, days: number) => (await checkStats(app, days)).map(r => ({ ...r, ...named(app, r) }));
 /** 运行页：这次查过的每一处，两版都在。 */
-export const checksOfRun = (app: App, runId: string) => runChecks(app, runId).map(c => ({ ...c, ...named(app, c) }));
+export const checksOfRun = async (app: App, runId: string) => (await runChecks(app, runId)).map(c => ({ ...c, ...named(app, c) }));
 
 /** 所有途径（含插件登记的）和现在的设置。`template` 是给这条途径指定的那份；消息类没指定时跟着运行选的。 */
 export function listOutputs(app: App) {

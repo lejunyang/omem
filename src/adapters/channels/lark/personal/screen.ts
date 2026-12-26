@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import type { CapturePolicy } from "../../../../core/config.ts";
@@ -31,18 +32,18 @@ export type Heard = {
   /** The same for messages only fetched because one of these replies to them. */
   cover(messages: LarkMessage[]): Promise<LarkMessage[]>;
 };
-type From = { /** Null: a chat bound to a team's space, the team's own. */ userId: string | null; chatId: string; name: string; does: ChatCapture | null; /** Where it goes; asked only when something is turned on. */ space: () => string; messages: LarkMessage[] };
+type From = { /** Null: a chat bound to a team's space, the team's own. */ userId: string | null; chatId: string; name: string; does: ChatCapture | null; /** Where it goes; asked only when something is turned on. */ space: () => string | Promise<string>; messages: LarkMessage[] };
 
 const coveredBy = (m: LarkMessage, s: Screened | undefined): LarkMessage => (!s ? m : { ...m, ...(s.text === undefined ? {} : { content: s.text, raw_content: undefined, covered: true as const }), ...(s.tags.length ? { labels: s.tags } : {}) });
 
 const piecesOf = (messages: LarkMessage[]): Piece[] => messages.filter((m) => m.msg_type !== "system").map((m) => ({ id: m.message_id, text: messageText(m), sender: m.sender?.name ?? "", at: fmtTime(m.create_time) }));
 
 /** With nothing turned on: only what passwords and keys there are is labelled. No waiting, and nothing written unless there are some. */
-export const labelsNow = (app: App, from: Pick<From, "userId" | "chatId" | "name" | "messages">): { labels?: string[] } => { const found = secretsNow(app, from); return found.size ? { labels: labels(found) } : {}; };
-function secretsNow(app: App, from: Pick<From, "userId" | "chatId" | "name" | "messages">) {
+export const labelsNow = async (app: App, from: Pick<From, "userId" | "chatId" | "name" | "messages">): Promise<{ labels?: string[] }> => { const found = await secretsNow(app, from); return found.size ? { labels: labels(found) } : {}; };
+async function secretsNow(app: App, from: Pick<From, "userId" | "chatId" | "name" | "messages">) {
   const about = { channel: "lark", kind: "chat", target: from.chatId };
   const found = secretsIn(app, { moment: "collect", userId: from.userId, spaceId: "", team: false, kind: "chat", from: "lark", title: from.name, about }, piecesOf(from.messages));
-  for (const [id, f] of found) noteChecks(app, { userId: from.userId, ...about, messageId: id, name: from.name }, [{ moment: "collect", by: "secret", label: "账号密码", result: "tag", tags: f.tags }]);
+  for (const [id, f] of found) await noteChecks(app, { userId: from.userId, ...about, messageId: id, name: from.name }, [{ moment: "collect", by: "secret", label: "账号密码", result: "tag", tags: f.tags }]);
   return found;
 }
 
@@ -51,21 +52,21 @@ export async function hear(app: App, from: From): Promise<Heard> {
   return from.userId && from.does?.book.sentences.size ? judged(app, { ...from, userId: from.userId, does: from.does }, heard) : heard;
 }
 async function pastPlugins(app: App, from: From): Promise<Heard> {
-  const now = nothingOn(app) && secretsNow(app, from);
+  const now = await nothingOn(app) && await secretsNow(app, from);
   if (now) return { messages: now.size ? from.messages.map((m) => coveredBy(m, now.get(m.message_id))) : from.messages, store: now.size ? { labels: labels(now) } : {}, scope: null, policy: (_, said) => said, cover: async (more) => more };
   const { messages, does } = from, about = { channel: "lark", kind: "chat", target: from.chatId }, pieces = piecesOf(messages);
-  const spaceId = from.space(), team = isTeam(app, spaceId);
+  const spaceId = await from.space(), team = await isTeam(app, spaceId);
   const m: Material = { moment: "collect", userId: from.userId, spaceId, team, kind: "chat", from: "lark", title: from.name, about };
   const scope = does && does.scope.by !== "default" ? does.scope.value : null;
-  for (const [i, x] of messages.filter((x) => x.msg_type !== "system").entries()) if (does) pieces[i].said = { collect: theirWord(does.of(x)), scope };
-  const quoted = parentsElsewhere(app, from, spaceId).map((p) => p.piece);
+  for (const [i, x] of messages.filter((x) => x.msg_type !== "system").entries()) if (does) pieces[i].said = { collect: theirWord(await does.of(x)), scope };
+  const quoted = (await parentsElsewhere(app, from, spaceId)).map((p) => p.piece);
   const found = await screen(app, m, [...pieces, ...quoted]);
   // In a team's space a message said to be its person's alone is not kept at all: there is no telling lines of a chat apart.
   const out = (id: string) => { const f = found.get(id); return f?.keep === "skip" || (team && !!f?.scope && f.scope !== "shared"); };
   const kept = messages.filter((x) => !out(x.message_id)).map((x) => coveredBy(x, found.get(x.message_id)));
   const said = kept.flatMap((x) => found.get(x.message_id)?.scope ?? []);
   // One of them said so before: it holds for the chat, whatever this batch is about.
-  const before = does && !scope ? from.userId && pluginScope(app, from.userId, from.chatId) : null;
+  const before = does && !scope ? from.userId && await pluginScope(app, from.userId, from.chatId) : null;
   const strictest = SCOPES.find((s) => said.includes(s) || before === s) ?? null;
   return {
     messages: kept, scope: strictest !== scope ? strictest : null,
@@ -80,16 +81,16 @@ async function pastPlugins(app: App, from: From): Promise<Heard> {
 const labels = (found: Map<string, Screened>) => [...new Set([...found.values()].flatMap((f) => f.tags))];
 
 /** What these reply to that is on record, but not from this copy: its words have not been looked at for it. */
-function parentsElsewhere(app: App, from: Pick<From, "chatId" | "messages">, spaceId: string): { piece: Piece; message: LarkMessage }[] {
+async function parentsElsewhere(app: App, from: Pick<From, "chatId" | "messages">, spaceId: string): Promise<{ piece: Piece; message: LarkMessage }[]> {
   const here = new Set(from.messages.map((m) => m.message_id));
-  const parents = [...new Set(currentLarkMaterials(app, from.chatId, from.messages).map(parentOf).filter((p) => p && !here.has(p)))];
-  return parents.flatMap((id) => all<{ content: string; sender: string; at: number }>(app.db, `select content, sender_name sender, create_ms at from lark_messages m where chat_id = ? and message_id = ?
-    and not exists (select 1 from lark_message_lines l join sources s on s.id = l.source_id where l.message_id = m.message_id and s.space_id = ?)`, from.chatId, id, spaceId)
+  const parents = [...new Set((await currentLarkMaterials(app, from.chatId, from.messages)).map(parentOf).filter((p) => p && !here.has(p)))];
+  return seqFlatMap(parents, async (id) => (await all<{ content: string; sender: string; at: number }>(app.db, `select content, sender_name sender, create_ms at from lark_messages m where chat_id = ? and message_id = ?
+    and not exists (select 1 from lark_message_lines l join sources s on s.id = l.source_id where l.message_id = m.message_id and s.space_id = ?)`, from.chatId, id, spaceId))
     .map((r) => ({ piece: { id, text: r.content, sender: r.sender, quiet: true as const }, message: { message_id: id, msg_type: "text", content: r.content, create_time: String(r.at), sender: { id: "", name: r.sender } } })));
 }
 
-function pluginScope(app: App, userId: string, chatId: string): CaptureScope | null {
-  const meta = json<{ captureScope?: CaptureScope; scopeBy?: string }>(one<{ meta: string }>(app.db, "select meta from sources where space_id = ? and uri = ?", personalSpaceId(userId), `lark:${chatId}`)?.meta, {});
+async function pluginScope(app: App, userId: string, chatId: string): Promise<CaptureScope | null> {
+  const meta = json<{ captureScope?: CaptureScope; scopeBy?: string }>((await one<{ meta: string }>(app.db, "select meta from sources where space_id = ? and uri = ?", personalSpaceId(userId), `lark:${chatId}`))?.meta, {});
   return meta.scopeBy === "plugin" ? meta.captureScope ?? null : null;
 }
 
@@ -104,39 +105,39 @@ async function judged(app: App, from: Theirs, heard: Heard): Promise<Heard> {
   for (const id of open) quotes.set(id, NOT_YET);
   // Some of it waits for a model: the chat stays with them till then.
   const { does, chatId, userId } = from, scope = heard.scope ?? does.scope.value;
-  const waits = scope !== "private" && openIn(app, userId, "lark", chatId);
+  const waits = scope !== "private" && await openIn(app, userId, "lark", chatId);
   return {
     ...heard, messages: heard.messages.filter((m) => came.get(m.message_id) !== "out"), scope: waits ? "unjudged" : heard.scope, store: { ...heard.store, quotes },
     async cover(more) {
       const covered = await heard.cover(more);
       await ask(app, from, covered, covered);
-      return covered.filter((m) => !refused(does.of(m)) && !does.asks(m).length);
+      return seqFilter(covered, async (m) => !refused(await does.of(m)) && !(await does.asks(m)).length);
     },
   };
 }
 
-const outcome = (from: Theirs, id: string) => ({ userId: from.userId, id, about: { userId: from.userId, channel: "lark", kind: "chat", target: from.chatId, messageId: id, name: from.name }, space: from.space() });
+const outcome = async (from: Theirs, id: string) => ({ userId: from.userId, id, about: { userId: from.userId, channel: "lark", kind: "chat", target: from.chatId, messageId: id, name: from.name }, space: await from.space() });
 async function ask(app: App, from: Theirs, messages: LarkMessage[], open: LarkMessage[]) {
-  const pieces = open.flatMap((m): ToJudge[] => {
-    const sentences = from.does.asks(m);
-    return sentences.length ? [{ id: m.message_id, text: messageText(m), sender: m.sender?.name ?? "", about: outcome(from, m.message_id).about, ask: sentences }] : [];
+  const pieces = await seqFlatMap(open, async (m): Promise<ToJudge[]> => {
+    const sentences = await from.does.asks(m);
+    return sentences.length ? [{ id: m.message_id, text: messageText(m), sender: m.sender?.name ?? "", about: (await outcome(from, m.message_id)).about, ask: sentences }] : [];
   });
-  if (pieces.length) await judge(app, { userId: from.userId, kind: "chat", title: from.name, pieces, before: earlier(app, from, messages) });
+  if (pieces.length) await judge(app, { userId: from.userId, kind: "chat", title: from.name, pieces, before: await earlier(app, from, messages) });
 }
 /**
  * What became of each message a sentence of theirs decides about: `out`, not kept; `open`, kept though not judged yet.
  * The others are not in it. What goes right into a team's space, and what only a sentence would have kept, waits.
  */
 export async function judgeMessages(app: App, from: Theirs, messages: LarkMessage[]): Promise<Map<string, "out" | "open" | "kept">> {
-  const { does } = from, came = new Map<string, "out" | "open" | "kept">(), open = messages.filter((m) => does.asks(m).length);
+  const { does } = from, came = new Map<string, "out" | "open" | "kept">(), open = await seqFilter(messages, async (m) => (await does.asks(m)).length);
   if (!open.length) return came;
   await ask(app, from, messages, open);
-  const team = isTeam(app, from.space());
+  const team = await isTeam(app, await from.space());
   for (const m of open) {
-    const left = does.asks(m), d = does.of(m), o = outcome(from, m.message_id);
-    if (left.length) came.set(m.message_id, undecided(app, o, left, !team && d.value !== "skip") ? "open" : "out");
+    const left = await does.asks(m), d = await does.of(m), o = await outcome(from, m.message_id);
+    if (left.length) came.set(m.message_id, await undecided(app, o, left, !team && d.value !== "skip") ? "open" : "out");
     else {
-      if (!noteVerdict(app, o, does.book, d) && refused(d)) does.note(m);
+      if (!await noteVerdict(app, o, does.book, d) && refused(d)) await does.note(m);
       came.set(m.message_id, refused(d) ? "out" : "kept");
     }
   }
@@ -144,18 +145,18 @@ export async function judgeMessages(app: App, from: Theirs, messages: LarkMessag
 }
 
 /** Said in this chat just before these, as this person's copy has it. */
-function earlier(app: App, from: Theirs, messages: LarkMessage[]): string[] {
+async function earlier(app: App, from: Theirs, messages: LarkMessage[]): Promise<string[]> {
   const first = Math.min(...messages.map((m) => timeMs(m.create_time)));
-  return all<{ sender: string; content: string; redactions: string | null }>(app.db, `select m.sender_name sender, m.content, l.redactions from lark_messages m
+  return (await all<{ sender: string; content: string; redactions: string | null }>(app.db, `select m.sender_name sender, m.content, l.redactions from lark_messages m
     join lark_message_lines l on l.message_id = m.message_id join sources s on s.id = l.source_id where m.chat_id = ? and m.create_ms < ? and s.space_id = ? and s.deleted_at is null
-    order by m.create_ms desc limit 4`, from.chatId, first, from.space()).reverse()
+    order by m.create_ms desc limit 4`, from.chatId, first, await from.space())).reverse()
     .map((r) => `${r.sender}：${(json<{ text?: string }>(r.redactions, {}).text ?? r.content).replace(/\s+/g, " ").slice(0, 200)}`);
 }
 /** What these reply to, on record out of someone else's copy only: judged for this one before it is quoted here. Gives what nobody could tell. */
 async function judgeQuoted(app: App, from: Theirs, messages: LarkMessage[]): Promise<string[]> {
   const asked = messages.filter((m) => parentOf(m));
   if (!asked.length) return [];
-  const quoted = parentsElsewhere(app, { chatId: from.chatId, messages }, from.space()).map((p) => p.message);
-  await ask(app, from, messages, quoted.filter((m) => from.does.asks(m).length));
-  return quoted.filter((m) => from.does.asks(m).length).map((m) => m.message_id);
+  const quoted = (await parentsElsewhere(app, { chatId: from.chatId, messages }, await from.space())).map((p) => p.message);
+  await ask(app, from, messages, await seqFilter(quoted, async (m) => (await from.does.asks(m)).length));
+  return (await seqFilter(quoted, async (m) => (await from.does.asks(m)).length)).map((m) => m.message_id);
 }

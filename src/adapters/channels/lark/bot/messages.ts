@@ -9,7 +9,7 @@ import { backendLabel, modelLabel } from "../../../../kernel/agent/ai/model-name
 import { resourceKeys } from "../docs/lark-resource-keys.ts";
 import { getRun } from "../../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run, setKv } from "../../../../core/db.ts";
+import { all, one, run, setKv, dbTurn } from "../../../../core/db.ts";
 import { resolveCitations } from "../../../../kernel/channels/common.ts";
 import { sayCard, setTurnCard, turnCard } from "../cards/lark-progress.ts";
 import { type Target, updateLarkCard } from "../messages/lark-send.ts";
@@ -48,49 +48,49 @@ export const sdkLogger = {
  * saying "处理中" and keeps what was said, and the notice goes out as a message people are told about.
  */
 export async function endTurnCard(app: App, runId: string, chatId: string) {
-  const card = turnCard(app, runId);
+  const card = await turnCard(app, runId);
   if (!card) return;
-  setTurnCard(app, runId, null);
-  const said = all<{ text: string; created_at: string }>(app.db, `select text, created_at from messages
+  await setTurnCard(app, runId, null);
+  const said = await all<{ text: string; created_at: string }>(app.db, `select text, created_at from messages
     where conversation_id = ? and role = 'assistant' and json_extract(meta, '$.interim') = 1 and json_extract(meta, '$.runId') = ?
-    order by created_at, rowid`, getRun(app, runId).lane, runId);
+    order by created_at, rowid`, (await getRun(app, runId)).lane, runId);
   if (!said.length) return;
-  const lines = await Promise.all(said.map(async (m) => ({ at: m.created_at, markdown: await resolveCitations(app, m.text, { runId, chatId }) })));
+  const lines = await Promise.all(said.map(async (m) => dbTurn(async () => ({ at: m.created_at, markdown: await resolveCitations(app, m.text, { runId, chatId }) }))));
   await updateLarkCard(card, sayCard(lines, app.config.timezone, true)).catch(() => {});
 }
 
 /** A replacement run finishes the same message, even when the turn started outside the bot inbox. */
-export function transferTurnCard(app: App, previous: string | null, next: string) {
+export async function transferTurnCard(app: App, previous: string | null, next: string) {
   if (!previous || previous === next) return;
-  const card = turnCard(app, previous);
-  if (card) { setTurnCard(app, previous, null); setTurnCard(app, next, card); }
+  const card = await turnCard(app, previous);
+  if (card) { await setTurnCard(app, previous, null); await setTurnCard(app, next, card); }
 }
 
 /** Finish a bot reply, including turns started by a private-chat command or another bot. */
 export async function postBotAnswer(app: App, runId: string | null, to: { chatId: string; replyTo?: string; inThread?: boolean }, markdown: string, note?: string) {
-  if (runId && getRun(app, runId).status !== "done") await endTurnCard(app, runId, to.chatId);
-  const card = runId ? turnCard(app, runId) : null;
+  if (runId && (await getRun(app, runId)).status !== "done") await endTurnCard(app, runId, to.chatId);
+  const card = runId ? await turnCard(app, runId) : null;
   const holder = await deliverAnswer(app, { ...to, replyTo: to.replyTo ?? card ?? undefined, runId,
     uuid: runId ? `reply-${runId}` : undefined }, card, markdown, note, rewriteLine(app, runId, note));
-  if (card && runId) setTurnCard(app, runId, null);
+  if (card && runId) await setTurnCard(app, runId, null);
   return holder;
 }
 
 /** Feedback, quotes and share links must point to the message that actually holds the answer. */
-export function rememberBotAnswer(app: App, runId: string | null, chatId: string, messageId: string) {
-  markLarkSent(app, messageId, { purpose: "answer", runId, chatId, bot: currentBot() });
+export async function rememberBotAnswer(app: App, runId: string | null, chatId: string, messageId: string) {
+  await markLarkSent(app, messageId, { purpose: "answer", runId, chatId, bot: currentBot() });
   if (!runId) return;
-  run(app.db, "update messages set meta = json_set(meta, '$.larkMessageId', ?) where run_id = ? and role = 'assistant'", messageId, runId);
-  attachShareMessage(app, runId, messageId);
+  await run(app.db, "update messages set meta = json_set(meta, '$.larkMessageId', ?) where run_id = ? and role = 'assistant'", messageId, runId);
+  await attachShareMessage(app, runId, messageId);
 }
 
-export function answerNote(app: App, runId: string | null) {
+export async function answerNote(app: App, runId: string | null) {
   if (!runId) return undefined;
-  const r = getRun(app, runId);
+  const r = await getRun(app, runId);
   const profile = r.ai?.profile ?? r.profileId;
   const pair = r.output.pairing as PairDisplay | undefined;
   return [`id ${r.id}`, ...(profile ? [
-    backendLabel(profile), modelLabel(r.ai?.model, profile) || "默认模型", r.ai?.effort || "默认强度",
+    backendLabel(profile), await modelLabel(r.ai?.model, profile) || "默认模型", r.ai?.effort || "默认强度",
   ] : []), ...(pair && pairingLine(pair) ? [pairingLine(pair)] : [])].join(" · ");
 }
 
@@ -202,7 +202,7 @@ export async function describeLarkContent(app: App, msg: { messageId: string; ty
   if (msg.type === "share_chat" && typeof c.chat_id === "string") {
     const chatId = c.chat_id;
     const name = await look.chatName(chatId).catch(() => null);
-    const src = one<{ id: string }>(app.db, "select id from sources where uri = ? and deleted_at is null order by updated_at desc limit 1", `lark:${chatId}`);
+    const src = await one<{ id: string }>(app.db, "select id from sources where uri = ? and deleted_at is null order by updated_at desc limit 1", `lark:${chatId}`);
     const where = src ? `已采集为材料 [${name ?? chatId}](src:${src.id})` : "还没有采集：要读它的消息，用 set_lark_subscription 订阅、set_lark_backfill 回溯";
     return `[分享群聊]「${name ?? "读不到群名"}」chat_id=${chatId}，${where}`;
   }
@@ -258,8 +258,8 @@ export function noteLateDelivery(ref: string, message: { message_id: string; cre
   if (lateMs > LATE_DELIVERY_MS) console.warn(`[omem] 飞书机器人 ${ref} 收到的消息晚了 ${Math.round(lateMs / 1000)} 秒（${message.message_id}）`);
 }
 
-export function firstDelivery(app: App, messageId: string, channel = "lark-bot") {
-  return run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values(?,?,'',?)", channel, messageId, new Date().toISOString()).changes > 0;
+export async function firstDelivery(app: App, messageId: string, channel = "lark-bot") {
+  return (await run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,at) values(?,?,'',?)", channel, messageId, new Date().toISOString())).changes > 0;
 }
 
 /**
@@ -268,12 +268,12 @@ export function firstDelivery(app: App, messageId: string, channel = "lark-bot")
  * conversation), other messages of the topic to reply under (its root first, then the latest, the
  * bot's own included), and who wrote the gone message as the posting bot knows them.
  */
-export function goneReplyPlace(app: App, replyTo: string, to: Target): GoneReplyPlace | null {
-  const m = one<{ chat_id: string; thread_id: string | null; sender_id: string | null; sender_kind: string }>(app.db,
+export async function goneReplyPlace(app: App, replyTo: string, to: Target): Promise<GoneReplyPlace | null> {
+  const m = await one<{ chat_id: string; thread_id: string | null; sender_id: string | null; sender_kind: string }>(app.db,
     "select chat_id, thread_id, sender_id, sender_kind from lark_messages where message_id = ?", replyTo);
-  const s = one<{ chat_id: string | null; conversation_id: string | null }>(app.db, "select chat_id, conversation_id from lark_sent where message_id = ?", replyTo);
+  const s = await one<{ chat_id: string | null; conversation_id: string | null }>(app.db, "select chat_id, conversation_id from lark_sent where message_id = ?", replyTo);
   const convId = to.conversationId ?? s?.conversation_id ?? null;
-  const conv = convId ? one<{ external_id: string | null; topic: string | null; last: string | null }>(app.db,
+  const conv = convId ? await one<{ external_id: string | null; topic: string | null; last: string | null }>(app.db,
     "select external_id, json_extract(settings, '$.lastTopicId') topic, json_extract(settings, '$.lastMessageId') last from conversations where id = ?", convId) : null;
   const [convChat, convTopic] = (conv?.external_id ?? "").split("#");
   const chatId = to.chatId ?? m?.chat_id ?? s?.chat_id ?? (convChat || null);
@@ -281,23 +281,23 @@ export function goneReplyPlace(app: App, replyTo: string, to: Target): GoneReply
   const topic = m?.thread_id ?? (to.inThread ? (conv?.topic ?? convTopic ?? null) : null);
   const others: string[] = [];
   if (topic) {
-    others.push(...all<{ message_id: string }>(app.db, `select message_id from lark_messages where chat_id = ? and thread_id = ? and message_id != ?
-      order by (parent_id is null or parent_id = '') desc, create_ms desc limit 4`, chatId, topic, replyTo).map((r) => r.message_id));
-    if (convId) others.push(...all<{ message_id: string }>(app.db, "select message_id from lark_sent where conversation_id = ? and message_id != ? order by at desc limit 2", convId, replyTo).map((r) => r.message_id));
+    others.push(...(await all<{ message_id: string }>(app.db, `select message_id from lark_messages where chat_id = ? and thread_id = ? and message_id != ?
+      order by (parent_id is null or parent_id = '') desc, create_ms desc limit 4`, chatId, topic, replyTo)).map((r) => r.message_id));
+    if (convId) others.push(...(await all<{ message_id: string }>(app.db, "select message_id from lark_sent where conversation_id = ? and message_id != ? order by at desc limit 2", convId, replyTo)).map((r) => r.message_id));
     if (conv?.last && conv.last !== replyTo) others.push(conv.last);
   }
   // The asker, in the ids of the bot that posts (main: its open_id; another bot: the tenant user_id); not in a private chat, nor a bot.
   let asker: string | null = null;
-  if (m?.sender_id && m.sender_kind !== "app" && !larkPrivateChat(app, chatId)) {
-    const p = one<{ bot_open_id: string | null; user_id: string | null }>(app.db, "select bot_open_id, user_id from lark_people where bot_open_id = ? or cli_open_id = ? limit 1", m.sender_id, m.sender_id);
+  if (m?.sender_id && m.sender_kind !== "app" && !await larkPrivateChat(app, chatId)) {
+    const p = await one<{ bot_open_id: string | null; user_id: string | null }>(app.db, "select bot_open_id, user_id from lark_people where bot_open_id = ? or cli_open_id = ? limit 1", m.sender_id, m.sender_id);
     asker = (!to.bot || to.bot === "main" ? p?.bot_open_id : p?.user_id) ?? null;
   }
   return { chatId, topic, others: [...new Set(others)], asker };
 }
 
-export function kv(app: App, key: string, value?: string) {
-  if (value === undefined) return one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value;
-  setKv(app.db, key, value);
+export async function kv(app: App, key: string, value?: string) {
+  if (value === undefined) return (await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value;
+  await setKv(app.db, key, value);
   return value;
 }
 
@@ -309,9 +309,9 @@ export function kv(app: App, key: string, value?: string) {
  * it, so their next post goes to the chat itself. The conversation (or run) that opened the topic keeps
  * it: its answer belongs there (a coding progress card opens a topic under the request).
  */
-export function releaseTopicRoot(app: App, chatId: string, root: string, by: { conversationId: string | null; runId: string | null }) {
-  const opener = by.conversationId ?? (by.runId ? (one<{ c: string | null }>(app.db, "select json_extract(input, '$.conversationId') c from runs where id = ?", by.runId)?.c ?? null) : null);
-  run(
+export async function releaseTopicRoot(app: App, chatId: string, root: string, by: { conversationId: string | null; runId: string | null }) {
+  const opener = by.conversationId ?? (by.runId ? ((await one<{ c: string | null }>(app.db, "select json_extract(input, '$.conversationId') c from runs where id = ?", by.runId))?.c ?? null) : null);
+  await run(
     app.db,
     "update conversations set settings = json_remove(settings, '$.lastMessageId') where external_id = ? and status = 'active' and json_extract(settings, '$.lastMessageId') = ? and (? is null or id != ?)",
     chatId,

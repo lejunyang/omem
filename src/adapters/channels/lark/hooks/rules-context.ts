@@ -20,7 +20,7 @@ extend("lark", "ruleContext", {
     return !!appId && externalId === appId;
   },
   capturedOwnerId: () => ownerOpenId(),
-  capturedGuest: (app, id) => !capturedUser(app, id),
+  capturedGuest: async (app, id) => !await capturedUser(app, id),
   recentMeetings: (app, limit) => recentMeetingEvents(app, limit),
   discussion: (app, identity, chatId, topicId, sinceMs) => asLarkUser(app, identity.loginUserId, () => fromCli(app, chatId, topicId, sinceMs)),
   searchAvailable: (app, identity) => asLarkUser(app, identity.loginUserId, async () => !!await ownerOpenId()),

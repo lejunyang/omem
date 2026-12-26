@@ -4,7 +4,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
 it("negotiates gzip for JSON and static assets and leaves SSE streaming", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const plain = await server.inject({ url: "/api/settings" });

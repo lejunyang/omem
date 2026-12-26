@@ -1,3 +1,4 @@
+import { seqEach } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all, type Db, iterate, one, run, tx } from "../../../core/db.ts";
 import { json } from "../../../core/util.ts";
@@ -21,21 +22,21 @@ const since = (at = Date.now()) => new Date(at - DAYS * 86_400_000).toISOString(
 const inSpaces = (spaces?: readonly string[]) => (spaces ? ` and exists(select 1 from sources s where s.id = source_findings.source_id and s.space_id in (${spaces.map(() => "?").join(",") || "null"}))` : "");
 
 const waiting = (spaces?: readonly string[]) => `from source_findings where embedding is null and ${CURRENT} and created_at >= ?${inSpaces(spaces)}`;
-export const pendingFindings = (app: App, spaces?: readonly string[]) => one<{ n: number }>(app.db, `select count(*) n ${waiting(spaces)}`, since(), ...(spaces ?? []))!.n;
-export const embeddedFindings = (app: App, spaces?: readonly string[]) =>
-  one<{ n: number }>(app.db, `select count(*) n from source_findings where embedding is not null and ${CURRENT}${inSpaces(spaces)}`, ...(spaces ?? []))!.n;
-export const anyFindings = (app: App) => !!one(app.db, `select 1 from source_findings where embedding is not null and ${CURRENT} limit 1`);
+export const pendingFindings = async (app: App, spaces?: readonly string[]) => (await one<{ n: number }>(app.db, `select count(*) n ${waiting(spaces)}`, since(), ...(spaces ?? [])))!.n;
+export const embeddedFindings = async (app: App, spaces?: readonly string[]) =>
+  (await one<{ n: number }>(app.db, `select count(*) n from source_findings where embedding is not null and ${CURRENT}${inSpaces(spaces)}`, ...(spaces ?? [])))!.n;
+export const anyFindings = async (app: App) => !!await one(app.db, `select 1 from source_findings where embedding is not null and ${CURRENT} limit 1`);
 
 /** The newest `limit` without a vector (embeddings.ts `embedPendingFindings`); once none is left, those too old to be looked at give theirs back. */
 export async function embedFindings(app: App, spaces: readonly string[] | undefined, limit: number, encode: (texts: string[]) => Promise<Float32Array[] | null>): Promise<number> {
-  const rows = all<{ id: string; topic: string | null; summary: string }>(app.db, `select id, topic, summary ${waiting(spaces)} order by created_at desc limit ?`, since(), ...(spaces ?? []), limit);
+  const rows = await all<{ id: string; topic: string | null; summary: string }>(app.db, `select id, topic, summary ${waiting(spaces)} order by created_at desc limit ?`, since(), ...(spaces ?? []), limit);
   if (!rows.length) {
-    run(app.db, `update source_findings set embedding = null where id in (select id from source_findings where embedding is not null and ${CURRENT} and created_at < ? limit 500)`, since());
+    await run(app.db, `update source_findings set embedding = null where id in (select id from source_findings where embedding is not null and ${CURRENT} and created_at < ? limit 500)`, since());
     return 0;
   }
   const vectors = await encode(rows.map((r) => (r.topic ? `${r.topic}\n${r.summary}` : r.summary)));
   if (!vectors) return 0;
-  tx(app.db, () => rows.forEach((r, i) => run(app.db, "update source_findings set embedding = ? where id = ? and summary = ?", pack(vectors[i]), r.id, r.summary)));
+  await tx(app.db, () => seqEach(rows, (r, i) => run(app.db, "update source_findings set embedding = ? where id = ? and summary = ?", pack(vectors[i]), r.id, r.summary)));
   return rows.length;
 }
 
@@ -49,13 +50,13 @@ export type FindingHit = { chunkId: number; score: number; said?: string };
 type Lines = { from: number; to: number };
 
 /** In the read process. */
-export function scanFindings(db: Db, q: Float32Array, o: FindingOptions): FindingHit[] {
+export async function scanFindings(db: Db, q: Float32Array, o: FindingOptions): Promise<FindingHit[]> {
   if (o.spaces?.length === 0) return [];
   const only = o.sourceIds && new Set(o.sourceIds), asked = new Map<string, boolean>();
-  const covered = (id: string) => {
+  const covered = async (id: string) => {
     let ok = asked.get(id);
     if (ok === undefined) {
-      const s = one<{ space_id: string; kind: string; uri: string }>(db, "select space_id, kind, uri from sources where id = ? and deleted_at is null", id);
+      const s = await one<{ space_id: string; kind: string; uri: string }>(db, "select space_id, kind, uri from sources where id = ? and deleted_at is null", id);
       ok = !!s && (!only || only.has(id)) && (!o.spaces || o.spaces.includes(s.space_id)) && (!o.kinds || o.kinds.includes(s.kind)) && !o.closed?.some((r) => matchesClassRule(r, s));
       asked.set(id, ok);
     }
@@ -65,22 +66,22 @@ export function scanFindings(db: Db, q: Float32Array, o: FindingOptions): Findin
   const keep = o.limit * 4, near: { id: string; source: string; score: number }[] = [];
   const cut = () => { near.sort((a, b) => b.score - a.score); near.length = Math.min(near.length, keep); };
   let floor = NEAR;
-  for (const r of iterate<{ id: string; source_id: string; embedding: Uint8Array }>(db, `select id, source_id, embedding from source_findings where embedding is not null and ${CURRENT} and created_at >= ?`, since())) {
+  for await (const r of iterate<{ id: string; source_id: string; embedding: Uint8Array }>(db, `select id, source_id, embedding from source_findings where embedding is not null and ${CURRENT} and created_at >= ?`, since())) {
     const score = storedScore(q, r.embedding);
-    if (score < floor || !covered(r.source_id)) continue;
+    if (score < floor || !await covered(r.source_id)) continue;
     near.push({ id: r.id, source: r.source_id, score });
     if (near.length >= keep * 4) { cut(); floor = near[near.length - 1].score; }
   }
   cut();
   if (!near.length) return [];
   const ids = JSON.stringify(near.map((n) => n.id));
-  const rows = new Map(all<{ id: string; refs: string; summary: string; created_at: string }>(db, "select id, refs, summary, created_at from source_findings where id in (select value from json_each(?))", ids).map((r) => [r.id, r]));
+  const rows = new Map((await all<{ id: string; refs: string; summary: string; created_at: string }>(db, "select id, refs, summary, created_at from source_findings where id in (select value from json_each(?))", ids)).map((r) => [r.id, r]));
   // Where the lines are now (sources/links/cite-anchors.ts). Changed since, or gone: the sentence is about what no longer stands there.
-  const placed = new Map(all<{ holder: string; source_id: string; line_start: number; line_end: number; cur_start: number | null; cur_end: number | null; state: string }>(db,
-    "select holder, source_id, line_start, line_end, cur_start, cur_end, state from cite_anchors where holder in (select 'sf:' || value from json_each(?))", ids).map((a) => [`${a.holder.slice(3)} ${a.source_id} ${a.line_start}-${a.line_end}`, a]));
+  const placed = new Map((await all<{ holder: string; source_id: string; line_start: number; line_end: number; cur_start: number | null; cur_end: number | null; state: string }>(db,
+    "select holder, source_id, line_start, line_end, cur_start, cur_end, state from cite_anchors where holder in (select 'sf:' || value from json_each(?))", ids)).map((a) => [`${a.holder.slice(3)} ${a.source_id} ${a.line_start}-${a.line_end}`, a]));
   const passages = new Map<string, { id: number; line_start: number; line_end: number }[]>();
-  const holding = (source: string, at: Lines) => {
-    if (!passages.has(source)) passages.set(source, all(db, "select id, line_start, line_end from chunks where source_id = ? order by ord", source));
+  const holding = async (source: string, at: Lines) => {
+    if (!passages.has(source)) passages.set(source, await all(db, "select id, line_start, line_end from chunks where source_id = ? order by ord", source));
     let best: { id: number; lines: number } | null = null;
     for (const c of passages.get(source)!) {
       const lines = Math.min(at.to, c.line_end) - Math.max(at.from, c.line_start) + 1;
@@ -96,7 +97,7 @@ export function scanFindings(db: Db, q: Float32Array, o: FindingOptions): Findin
     if (!own) continue;
     const at = placed.get(`${n.id} ${own.source} ${own.from}-${own.to}`);
     if (at?.state === "changed" || at?.state === "gone") continue;
-    const chunkId = holding(n.source, at?.state === "moved" && at.cur_start && at.cur_end ? { from: at.cur_start, to: at.cur_end } : own);
+    const chunkId = await holding(n.source, at?.state === "moved" && at.cur_start && at.cur_end ? { from: at.cur_start, to: at.cur_end } : own);
     if (chunkId !== undefined && !found.has(chunkId))
       found.set(chunkId, { chunkId, score: n.score, ...(refs.every((r) => r.source === n.source) ? { said: `${NOTED}${row.created_at.slice(5, 10)}）：${row.summary.replace(/\s+/g, " ").trim()}` } : {}) });
   }

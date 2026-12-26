@@ -35,7 +35,7 @@ async function start(config: Record<string, unknown>) {
   const home = mkdtempSync(join(tmpdir(), "omem-larkapp-"));
   process.env.OMEM_TEST_LARK_SECRET = "test-secret";
   writeFileSync(join(home, "config.json"), JSON.stringify({ webUrl: "https://omem.example.test/", lark: { appId: "cli_test", appSecretEnv: "OMEM_TEST_LARK_SECRET", ownerOpenId: "ou_owner", webApp: true }, ...config }));
-  return boot(readyHome(home), { port: 0, quiet: true, background: false });
+  return boot(await readyHome(home), { port: 0, quiet: true, background: false });
 }
 const post = (base: string, code: string) => fetch(`${base}/api/auth/lark/app`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.9" }, body: JSON.stringify({ code }) });
 

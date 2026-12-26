@@ -124,8 +124,8 @@ export const larkProvider = {
   },
   /** A colleague's own grant for an edit they asked for (identity/grants.ts): the link the assistant sent them. */
   grant: {
-    read(app: App, ticket: string) {
-      const t = readGrant(app, ticket);
+    async read(app: App, ticket: string) {
+      const t = await readGrant(app, ticket);
       return t ? { externalId: t.openId } : null;
     },
     scopes: grantScopes,

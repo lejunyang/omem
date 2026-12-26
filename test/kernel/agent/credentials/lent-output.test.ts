@@ -14,11 +14,11 @@ import { testApp } from "../../../helpers.ts";
 
 const name = "acme-output";
 const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: name });
-let app: ReturnType<typeof testApp>, server: Awaited<ReturnType<typeof startServer>> | undefined;
+let app: Awaited<ReturnType<typeof testApp>>, server: Awaited<ReturnType<typeof startServer>> | undefined;
 let runId: string, privateTmp: string, owner: string, unregister: (() => void) | undefined;
 
 beforeEach(async () => {
-  app = testApp();
+  app = await testApp();
   owner = mkdtempSync(join(tmpdir(), "fixture-owner-"));
   const bin = join(app.home, "fake-bin");
   privateTmp = join(app.home, "fixture-tmp");
@@ -61,9 +61,9 @@ if (process.argv.includes("--many")) {
   if (process.platform === "win32") writeFileSync(join(bin, name + ".cmd"), `@node "%~dp0\\${program}" %*\r\n`);
   else chmodSync(script, 0o755);
 
-  createUser(app, { id: "reader", name: "小王" });
-  runId = createRun(app, { userId: "reader", kind: "ask", spaceId: "personal-reader", title: "示例", input: {} }).id;
-  unregister = registerCredential("fixture", {
+  await createUser(app, { id: "reader", name: "小王" });
+  runId = (await createRun(app, { userId: "reader", kind: "ask", spaceId: "personal-reader", title: "示例", input: {} })).id;
+  unregister = await registerCredential("fixture", {
     id: "account", name: "示例账号", login: async () => ({ user: "demo" }),
     provides: { commands: [{ name, state: ["state"], readOnly: [{ subcommand: ["show"] }],
       describe: ({ argv }) => argv.includes("--non-lendable") ? { op: "project.show", effect: "read", lendable: false } : null,
@@ -105,11 +105,11 @@ async function borrow(args: string[], sandbox?: { privateTmp?: string }, retryUn
     const scratch = Buffer.from(execution.stdout, "base64").toString().trim();
     expect(existsSync(scratch)).toBe(false);
     return Buffer.from(execution.stderr, "base64").toString();
-  } finally { revokeToolToken(token); }
+  } finally { await revokeToolToken(token); }
 }
 
-function outputEvent() {
-  return all<{ data: string }>(app.db, "select data from run_events where run_id=? and data like '%lentOutput%'", runId)
+async function outputEvent() {
+  return (await all<{ data: string }>(app.db, "select data from run_events where run_id=? and data like '%lentOutput%'", runId))
     .map(row => JSON.parse(row.data).lentOutput);
 }
 
@@ -123,7 +123,7 @@ it("闸门交回隔离目录中新写的文件，跳过链接、顶层隐藏项�
   const file = join(output, "results", "data.json");
   expect(readFileSync(file, "utf8")).toBe('{"ok":true}');
   if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
-  expect(outputEvent()).toMatchObject([{ files: 1, bytes: 11 }]);
+  expect(await outputEvent()).toMatchObject([{ files: 1, bytes: 11 }]);
 });
 
 it("同时执行单文件、总大小和文件数限制，并报告跳过数", async () => {
@@ -135,7 +135,7 @@ it("同时执行单文件、总大小和文件数限制，并报告跳过数", a
   expect(files).toHaveLength(50);
   expect(files).not.toContain("000-huge");
   expect(files).not.toContain("015");
-  expect(outputEvent()).toEqual([{ files: 50, bytes: 100 * 1024 ** 2, skipped: 7 }]);
+  expect(await outputEvent()).toEqual([{ files: 50, bytes: 100 * 1024 ** 2, skipped: 7 }]);
 });
 
 it("无沙箱时将文件交回本轮的运行目录", async () => {
@@ -152,7 +152,7 @@ it("有沙箱但拿不到本轮私有临时目录时保留重定向提示", asyn
   expect(stderr).toContain("要保存输出请用重定向");
   expect(stderr).not.toContain("lent-output");
   expect(existsSync(join(app.runsDir, runId, "scratch", "lent-output"))).toBe(false);
-  expect(outputEvent()).toEqual([]);
+  expect(await outputEvent()).toEqual([]);
 });
 
 it("插件标为不可借的调用，即使命中静态只读声明，认不出的失败也不用本人登录重跑", async () => {
@@ -164,6 +164,6 @@ it("插件标为不可借的调用，即使命中静态只读声明，认不出�
     const prior = await server!.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
       payload: { command: name, args: ["show", "--non-lendable"], code: 9, output, stderr: Buffer.from(output).toString("base64") } });
     expect(prior.json().retryUnknown).toBeFalsy();
-  } finally { revokeToolToken(token); }
-  expect(outputEvent()).toEqual([]);
+  } finally { await revokeToolToken(token); }
+  expect(await outputEvent()).toEqual([]);
 });

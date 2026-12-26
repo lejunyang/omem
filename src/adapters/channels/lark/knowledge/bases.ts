@@ -125,12 +125,12 @@ export function setKbThrottleForTests(ms: number) {
 export const pause = () => (throttleMs ? new Promise((r) => setTimeout(r, throttleMs)) : Promise.resolve());
 
 export const ROW = "select * from wiki_spaces";
-export function getKb(app: App, id: string): KnowledgeBase | null {
-  const r = one<Row>(app.db, `${ROW} where id = ? and discovered_at is not null`, id);
+export async function getKb(app: App, id: string): Promise<KnowledgeBase | null> {
+  const r = await one<Row>(app.db, `${ROW} where id = ? and discovered_at is not null`, id);
   return r ? toKb(r) : null;
 }
-export function mustKb(app: App, id: string) {
-  const kb = getKb(app, id);
+export async function mustKb(app: App, id: string) {
+  const kb = await getKb(app, id);
   if (!kb) throw new HttpError(404, `没有这个知识库：${id}（先运行发现）`);
   return kb;
 }

@@ -10,7 +10,7 @@ import { fakeJudge } from "./fake-judge.ts";
 const samples = JSON.parse(readFileSync(new URL("../../../fixtures/capture-sentences.json", import.meta.url), "utf8")) as Samples;
 let app: App;
 let model: ReturnType<typeof fakeJudge>;
-beforeEach(() => { app = testApp(); });
+beforeEach(async () => { app = await testApp(); });
 afterEach(() => { model?.stop(); app.db.close(); });
 
 it("样本是 200 条虚构的消息，每句话都有符合的和不符合的", () => {
@@ -35,14 +35,14 @@ it("算漏掉和误伤：全答对是零，全说不符合就全漏；每次最�
   expect([first.missed.length, first.wrong.length]).toEqual([first.fits, 0]);
 });
 
-it("只问还会改变结果的：前面的规则已经定了、结果一样的，都不问", () => {
+it("只问还会改变结果的：前面的规则已经定了、结果一样的，都不问", async () => {
   const add = (name: string, conditions: CaptureCondition, does: object) => saveCaptureRule(app, "owner", { name, conditions, ...does });
   const about = (value: string): CaptureCondition => ({ field: "about", op: "equals", value });
-  add("一", about("甲"), { collect: "ingest" });
-  add("二", { all: [{ field: "sender", op: "equals", value: "小王" }, about("乙")] }, { collect: "skip" });
-  add("三", { field: "text", op: "contains", value: "体检" }, { collect: "skip" });
-  add("四", about("丙"), { collect: "skip" });
-  const book = captureBook(app, "owner", "lark"), facts = { kind: "group" as const, sender: ["小王"], text: "你好" };
+  await add("一", about("甲"), { collect: "ingest" });
+  await add("二", { all: [{ field: "sender", op: "equals", value: "小王" }, about("乙")] }, { collect: "skip" });
+  await add("三", { field: "text", op: "contains", value: "体检" }, { collect: "skip" });
+  await add("四", about("丙"), { collect: "skip" });
+  const book = await captureBook(app, "owner", "lark"), facts = { kind: "group" as const, sender: ["小王"], text: "你好" };
   const open = (more: object = {}, fallback: "ingest" | "store" = "ingest") => book.open("collect", { ...facts, ...more }, fallback).map((s) => s.says);
   expect(open()).toEqual(["甲", "乙", "丙"]);
   expect(open({ sender: ["小林"] })).toEqual(["甲", "丙"]);

@@ -221,7 +221,7 @@ async function imageBytes(url: string, app?: App): Promise<Buffer> {
   const stored = STORED_IMAGE.exec(url);
   if (stored) {
     const { storedPath } = await import("../../../../kernel/db/stored-files.ts");
-    const file = app ? storedPath(app, stored[1]) : null;
+    const file = app ? await storedPath(app, stored[1]) : null;
     if (!file) throw new Error("图片文件不见了");
     image = readFileSync(file);
   } else {
@@ -297,9 +297,9 @@ function visibleComponents(view: ViewComponent[], linked?: boolean, images?: Map
  * (`linked`, the caller adds the button) the page is left out, otherwise it is named in a line.
  * `images`: the `img_key` of each image's address (`cardImages`).
  */
-export function viewCardBlocks(app: App, view: ViewComponent[], opts: { linked?: boolean; images?: Map<string, CardImage>; cite?: CiteOptions } = {}): CardBlock[] {
+export async function viewCardBlocks(app: App, view: ViewComponent[], opts: { linked?: boolean; images?: Map<string, CardImage>; cite?: CiteOptions } = {}): Promise<CardBlock[]> {
   const out: CardBlock[] = [];
-  for (const c of resolveView(app, visibleComponents(view, opts.linked, opts.images), opts.cite ?? {})) {
+  for (const c of await resolveView(app, visibleComponents(view, opts.linked, opts.images), opts.cite ?? {})) {
     if (c.type === "table") {
       if (c.title) out.push(caption(c.title));
       out.push({ element: linkTable(table(c)) });
@@ -356,8 +356,8 @@ export function viewSummary(title: string, view: ViewComponent[]): string | unde
 }
 
 /** Where a view shown in a Feishu conversation goes: its chat, or the topic it was asked in. */
-export function viewTarget(app: App, conversationId: string): Target | null {
-  const t = one<{ channel: string; external_id: string | null; last: string | null; topic: string | null }>(app.db, "select channel, external_id, json_extract(settings, '$.lastTopicId') topic, json_extract(settings, '$.lastMessageId') last from conversations where id = ?", conversationId);
+export async function viewTarget(app: App, conversationId: string): Promise<Target | null> {
+  const t = await one<{ channel: string; external_id: string | null; last: string | null; topic: string | null }>(app.db, "select channel, external_id, json_extract(settings, '$.lastTopicId') topic, json_extract(settings, '$.lastMessageId') last from conversations where id = ?", conversationId);
   if (!t?.external_id || !(t.channel === "lark" || t.channel.startsWith("lark:"))) return null;
   const bot = botOfChannel(t.channel);
   const [chatId, topic] = t.external_id.split("#");

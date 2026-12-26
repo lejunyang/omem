@@ -78,13 +78,13 @@ function taskFrom(row: Row): LongTask {
     budget: JSON.parse(row.budget), notifications: JSON.parse(row.notifications), notes: JSON.parse(row.notes) };
 }
 
-export function getLongTask(app: App, id: string): LongTask {
-  const row = one<Row>(app.db, `select ${columns} from long_tasks where id=?`, id);
+export async function getLongTask(app: App, id: string): Promise<LongTask> {
+  const row = await one<Row>(app.db, `select ${columns} from long_tasks where id=?`, id);
   if (!row) throw new HttpError(404, "没有这个长任务");
   return taskFrom(row);
 }
-export function longTaskInThread(app: App, threadId: string): LongTask | null {
-  const row = one<Row>(app.db, `select ${columns} from long_tasks where thread_id=?`, threadId);
+export async function longTaskInThread(app: App, threadId: string): Promise<LongTask | null> {
+  const row = await one<Row>(app.db, `select ${columns} from long_tasks where thread_id=?`, threadId);
   return row ? taskFrom(row) : null;
 }
 
@@ -99,10 +99,10 @@ function parse<T>(schema: z.ZodType<T>, input: unknown): T {
  * first line. A bracketed aside at the end and whatever follows the first clause go when it is long; the goal
  * itself can be a brief of a thousand characters and is never cut to make a name.
  */
-export function longTaskName(app: App, task: Pick<LongTask, "sourceKind" | "sourceId" | "goal">) {
+export async function longTaskName(app: App, task: Pick<LongTask, "sourceKind" | "sourceId" | "goal">) {
   const title = !task.sourceId ? null : task.sourceKind === "study"
-    ? one<{ title: string }>(app.db, "select title from items where id=?", task.sourceId)?.title
-    : one<{ title: string }>(app.db, "select title from runs where id=?", task.sourceId)?.title;
+    ? (await one<{ title: string }>(app.db, "select title from items where id=?", task.sourceId))?.title
+    : (await one<{ title: string }>(app.db, "select title from runs where id=?", task.sourceId))?.title;
   const MAX = 24;
   const line = (title?.trim() || task.goal).split("\n").map(l => l.replace(/^[\s#>*-]+/, "").replace(/[*`]/g, "").trim()).find(Boolean) ?? "";
   let name = line.replace(/…$/, "");
@@ -112,58 +112,58 @@ export function longTaskName(app: App, task: Pick<LongTask, "sourceKind" | "sour
 }
 
 /** The follow-up AI as cards, notices and `/跟进` show it: the model by name (kernel/agent/ai/model-names.ts). */
-export function followAiLabel(ai: SupervisorAi) {
+export async function followAiLabel(ai: SupervisorAi) {
   return aiLine(ai);
 }
 
-function supervisorAi(app: App, userId: string, ai?: SupervisorAi): SupervisorAi {
-  const pick = ai ?? app.config.longTasks.supervisor ?? groupPick(app, "strong", userId, policyScope(app, "supervise"), true);
+async function supervisorAi(app: App, userId: string, ai?: SupervisorAi): Promise<SupervisorAi> {
+  const pick = ai ?? app.config.longTasks.supervisor ?? await groupPick(app, "strong", userId, policyScope(app, "supervise"), true);
   if (!pick) throw new HttpError(400, "请指定跟进的 AI，或配置“长任务跟进用的 AI”或强模型档位");
   const profile = allProfiles(app.config).find(p => p.id === pick.profile);
   // Keep the chosen model even when the backend is temporarily down. The supervisor queues that exact choice.
-  const e = validateExecution(app, { profile: pick.profile, model: pick.model ?? profile?.model,
-    effort: pick.effort ?? profile?.effort, source: "user", reason: "负责跟进的助手" }, userId, true, policyScope(app, "supervise"))!;
+  const e = (await validateExecution(app, { profile: pick.profile, model: pick.model ?? profile?.model,
+    effort: pick.effort ?? profile?.effort, source: "user", reason: "负责跟进的助手" }, userId, true, policyScope(app, "supervise")))!;
   return { profile: e.profile, model: e.model, effort: e.effort };
 }
 
-export function startLongTask(app: App, input: z.input<typeof startLongTaskSchema> & { userId: string }, source?: { kind: FollowKind; id: string; generation?: number }): LongTask {
+export async function startLongTask(app: App, input: z.input<typeof startLongTaskSchema> & { userId: string }, source?: { kind: FollowKind; id: string; generation?: number }): Promise<LongTask> {
   requireLongTasks();
   const { userId, ...args } = input;
   const { spaceId, threadId, goal, ...settings } = parse(startLongTaskSchema, args);
-  requireTaskWrite(app, { userId, spaceId });
-  getSpace(app, spaceId);
-  const parent = threadId ? getThread(app, threadId) : null;
+  await requireTaskWrite(app, { userId, spaceId });
+  await getSpace(app, spaceId);
+  const parent = threadId ? await getThread(app, threadId) : null;
   if (parent && ((!source && parent.spaceId !== spaceId) || parent.userId !== userId)) throw new HttpError(403, "发起会话不属于当前用户和空间");
-  const ai = supervisorAi(app, userId, settings.ai);
+  const ai = await supervisorAi(app, userId, settings.ai);
   const budget = { dailyWakes: 40, codeRounds: app.config.agents.autoAdvance.codeRoundsMax, hours: 8, ...settings.budget };
   const notifications = { milestones: true, owner: true, ...settings.notifications };
   const title = truncate(goal.trim(), 100);
-  return withinTx(app.db, () => {
-    const item = upsertItem(app, undefined, { kind: "watch", title, detail: goal, spaceId, userId }, "user");
+  return withinTx(app.db, async () => {
+    const item = await upsertItem(app, undefined, { kind: "watch", title, detail: goal, spaceId, userId }, "user");
     const lark = parent && parent.channel.startsWith("lark");
-    const thread = createThread(app, { spaceId, userId, title, parentId: parent?.id,
+    const thread = await createThread(app, { spaceId, userId, title, parentId: parent?.id,
       channel: parent?.channel ?? "web", key: lark ? parent.key?.split("#")[0] : null,
       settings: { itemId: item.id, links: parent ? [parent.id] : [], ...(lark && { isolatedTopic: true,
         lastMessageId: parent.settings.lastMessageId, group: parent.settings.group, lark: parent.settings.lark }) } });
     const id = newId("lt"), at = now();
-    run(app.db, `insert into long_tasks(id,space_id,user_id,thread_id,item_id,goal,ai,brief,budget,notifications,created_at,updated_at,status,source_kind,source_id,source_generation)
+    await run(app.db, `insert into long_tasks(id,space_id,user_id,thread_id,item_id,goal,ai,brief,budget,notifications,created_at,updated_at,status,source_kind,source_id,source_generation)
       values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, spaceId, userId, thread.id, item.id, goal, JSON.stringify(ai),
       JSON.stringify(initialBrief), JSON.stringify(budget), JSON.stringify(notifications), at, at, source ? "active" : "draft", source?.kind ?? null, source?.id ?? null, source?.generation ?? 1);
-    wakeSupervisor(app, id, source ? `已接管现有工作 ${source.kind} ${source.id}。请为它起草首版任务书，写入报告的 brief，直接生效。现有工作照常推进，避免重复派活。` : "长任务已创建，请起草任务书", { immediate: true });
+    await wakeSupervisor(app, id, source ? `已接管现有工作 ${source.kind} ${source.id}。请为它起草首版任务书，写入报告的 brief，直接生效。现有工作照常推进，避免重复派活。` : "长任务已创建，请起草任务书", { immediate: true });
     return getLongTask(app, id);
   });
 }
 
-function requireTaskWrite(app: App, task: Pick<LongTask, "spaceId" | "userId">) {
-  if (!canWrite(app, task.userId, task.spaceId) || !itemAccess(app, task.userId, task, "write"))
+async function requireTaskWrite(app: App, task: Pick<LongTask, "spaceId" | "userId">) {
+  if (!await canWrite(app, task.userId, task.spaceId) || !await itemAccess(app, task.userId, task, "write"))
     throw new HttpError(403, "需要长任务所在空间的编辑权限");
 }
 
-function closeFollowNotice(app: App, task: LongTask) {
+async function closeFollowNotice(app: App, task: LongTask) {
   if (!task.sourceKind) return;
-  const row = one<{ thread: string }>(app.db, `update messages set meta=json_remove(meta,'$.autoFollowId')
+  const row = await one<{ thread: string }>(app.db, `update messages set meta=json_remove(meta,'$.autoFollowId')
     where id=(select json_extract(state,'$.notice') from long_tasks where id=?) returning conversation_id as thread`, task.id);
-  if (row) app.emit({ type: "conversation", conversationId: row.thread });
+  if (row) await app.emit({ type: "conversation", conversationId: row.thread });
 }
 
 function requireOpen(task: LongTask) {
@@ -172,12 +172,12 @@ function requireOpen(task: LongTask) {
 
 /** Caller has authenticated the owner of this task (HTTP, command or confirmation card). Budget fields are new totals. */
 export async function changeLongTask(app: App, id: string, command: LongTaskCommand): Promise<LongTask> {
-  const task = saveLongTaskChange(app, id, command);
+  const task = await saveLongTaskChange(app, id, command);
   if (command.action === "detach") {
     const { restoreWorkerQuestions } = await import("../../kernel/asks/asks.ts");
     if (task.sourceKind === "study" && task.sourceId) {
       const { resumeStudyWithoutFollow } = await import("../studies/auto-follow.ts");
-      resumeStudyWithoutFollow(app, task.sourceId);
+      await resumeStudyWithoutFollow(app, task.sourceId);
     }
     await restoreWorkerQuestions(app, task.id);
   }
@@ -188,11 +188,11 @@ export async function changeLongTask(app: App, id: string, command: LongTaskComm
   return task;
 }
 
-function saveLongTaskChange(app: App, id: string, command: LongTaskCommand): LongTask {
+async function saveLongTaskChange(app: App, id: string, command: LongTaskCommand): Promise<LongTask> {
   const c = parse(longTaskCommandSchema, command);
-  return withinTx(app.db, () => {
-    const task = getLongTask(app, id);
-    requireTaskWrite(app, task);
+  return withinTx(app.db, async () => {
+    const task = await getLongTask(app, id);
+    await requireTaskWrite(app, task);
     if (c.action !== "end" && c.action !== "pause" && c.action !== "detach") requireLongTasks();
     if (c.action === "detach" && task.sourceKind && task.status === "ended") return task;
     requireOpen(task);
@@ -204,8 +204,8 @@ function saveLongTaskChange(app: App, id: string, command: LongTaskCommand): Lon
       case "detach": {
         if (!task.sourceKind) throw new HttpError(409, "请在自动跟进的任务上使用此操作");
         note = "本人选择不用跟进，工作按原来的方式继续";
-        run(app.db, "update long_tasks set status='ended',updated_at=? where id=?", at, id);
-        upsertItem(app, task.itemId, { status: "cancelled", note }, "user");
+        await run(app.db, "update long_tasks set status='ended',updated_at=? where id=?", at, id);
+        await upsertItem(app, task.itemId, { status: "cancelled", note }, "user");
         break;
       }
       case "pause":
@@ -213,17 +213,17 @@ function saveLongTaskChange(app: App, id: string, command: LongTaskCommand): Lon
       case "end": {
         const status = c.action === "end" ? "ended" : c.action === "pause" ? "paused" : task.confirmedAt || task.sourceKind ? "active" : "draft";
         // “再试一次” on a follow-up whose AI could not run: nothing about the task changes, a round starts again.
-        if (c.action === "resume" && status === task.status && supervisorState(app, id).stalled) {
-          wakeSupervisor(app, id, "本人让跟进再试一次", { immediate: true, owner: true });
+        if (c.action === "resume" && status === task.status && (await supervisorState(app, id)).stalled) {
+          await wakeSupervisor(app, id, "本人让跟进再试一次", { immediate: true, owner: true });
           return getLongTask(app, id);
         }
         if (status === task.status) return task;
         if (c.action === "resume" && task.status !== "paused") throw new HttpError(409, "只有暂停的长任务可以继续");
         note = { end: "本人结束了长任务", pause: "本人暂停了长任务", resume: "本人继续了长任务" }[c.action];
-        run(app.db, "update long_tasks set status=?,updated_at=? where id=?", status, at, id);
-        upsertItem(app, task.itemId, { status: c.action === "end" ? "cancelled" : c.action === "pause" ? "snoozed" : "open", note }, "user");
+        await run(app.db, "update long_tasks set status=?,updated_at=? where id=?", status, at, id);
+        await upsertItem(app, task.itemId, { status: c.action === "end" ? "cancelled" : c.action === "pause" ? "snoozed" : "open", note }, "user");
         // The timed check ended with the pause (checkSupervisorTimer): the task looks for new facts again from here.
-        if (status === "active") scheduleSupervisorTimer(app, task, "check", new Date(Date.now() + app.config.longTasks.checkMinutes * 60_000).toISOString());
+        if (status === "active") await scheduleSupervisorTimer(app, task, "check", new Date(Date.now() + app.config.longTasks.checkMinutes * 60_000).toISOString());
         break;
       }
       case "wake":
@@ -233,70 +233,70 @@ function saveLongTaskChange(app: App, id: string, command: LongTaskCommand): Lon
         break;
       case "supplement":
         note = c.text;
-        run(app.db, "update long_tasks set supplements=json_insert(supplements,'$[#]',json_object('at',?,'text',?)),updated_at=? where id=?", at, c.text, at, id);
+        await run(app.db, "update long_tasks set supplements=json_insert(supplements,'$[#]',json_object('at',?,'text',?)),updated_at=? where id=?", at, c.text, at, id);
         break;
       case "budget": {
         const budget = { ...task.budget, ...c.budget };
         note = `本人调整了预算：${budget.hours} 小时、${budget.codeRounds} 轮、每天唤醒 ${budget.dailyWakes} 次`;
-        run(app.db, "update long_tasks set budget=?,updated_at=? where id=?", JSON.stringify(budget), at, id);
+        await run(app.db, "update long_tasks set budget=?,updated_at=? where id=?", JSON.stringify(budget), at, id);
         break;
       }
       case "ai": {
-        const ai = supervisorAi(app, task.userId, c.ai);
-        note = "本人更换跟进的 AI：" + followAiLabel(ai);
-        run(app.db, "update long_tasks set ai=?,updated_at=? where id=?", JSON.stringify(ai), at, id);
+        const ai = await supervisorAi(app, task.userId, c.ai);
+        note = "本人更换跟进的 AI：" + await followAiLabel(ai);
+        await run(app.db, "update long_tasks set ai=?,updated_at=? where id=?", JSON.stringify(ai), at, id);
         break;
       }
     }
     if (c.action === "supplement" || c.action === "budget" || c.action === "ai")
-      addItemEvent(app, task.itemId, c.action, note, "user");
-    if (c.action === "detach" || c.action === "end") closeFollowNotice(app, task);
-    wakeSupervisor(app, id, note, { immediate: true, owner: true });
+      await addItemEvent(app, task.itemId, c.action, note, "user");
+    if (c.action === "detach" || c.action === "end") await closeFollowNotice(app, task);
+    await wakeSupervisor(app, id, note, { immediate: true, owner: true });
     return getLongTask(app, id);
   });
 }
 
 /** Apply only the fields accepted on the owner's confirmation card. Drafts stay inert until there is a completion criterion. */
-export function confirmLongTaskBrief(app: App, id: string, changes: Partial<Brief>, budget?: Budget): LongTask {
+export async function confirmLongTaskBrief(app: App, id: string, changes: Partial<Brief>, budget?: Budget): Promise<LongTask> {
   requireLongTasks();
   const patch = parse(briefSchema.partial(), changes);
-  return withinTx(app.db, () => {
-    const task = getLongTask(app, id);
+  return withinTx(app.db, async () => {
+    const task = await getLongTask(app, id);
     requireOpen(task);
-    requireTaskWrite(app, task);
+    await requireTaskWrite(app, task);
     const brief = { ...task.brief, ...patch };
     if (!brief.doneWhen.some(s => s.trim())) throw new HttpError(400, "请填写至少一条完成条件");
     if (budget && (budget.hours !== task.budget.hours || budget.codeRounds !== task.budget.codeRounds || budget.dailyWakes !== task.budget.dailyWakes))
-      saveLongTaskChange(app, id, { action: "budget", budget });
+      await saveLongTaskChange(app, id, { action: "budget", budget });
     const at = now();
-    run(app.db, "update long_tasks set brief=?, confirmed_at=?, status=case when status='draft' then 'active' else status end, updated_at=? where id=?",
+    await run(app.db, "update long_tasks set brief=?, confirmed_at=?, status=case when status='draft' then 'active' else status end, updated_at=? where id=?",
       JSON.stringify(brief), at, at, id);
     const note = "本人确认了任务书";
-    addItemEvent(app, task.itemId, "brief", note, "user");
-    wakeSupervisor(app, id, note, { immediate: true, owner: true });
+    await addItemEvent(app, task.itemId, "brief", note, "user");
+    await wakeSupervisor(app, id, note, { immediate: true, owner: true });
     return getLongTask(app, id);
   });
 }
 
 /** Called after validating the supervisor's run and report, inside the same transaction as the card proposal. */
-export function saveLongTaskReport(app: App, id: string, runId: string, report: SupervisorReport, progressText: string) {
-  withinTx(app.db, () => {
-    const task = getLongTask(app, id);
+export async function saveLongTaskReport(app: App, id: string, runId: string, report: SupervisorReport, progressText: string) {
+  await withinTx(app.db, async () => {
+    const task = await getLongTask(app, id);
     requireOpen(task);
-    requireTaskWrite(app, task);
+    await requireTaskWrite(app, task);
     if (task.status === "paused" || (report.status === "done" && task.status !== "active"))
       throw new HttpError(409, "当前长任务状态不能提交这份报告");
-    if (one(app.db, "select 1 from runs where id=? and json_type(output,'$.supervisorReport') is not null", runId))
+    if (await one(app.db, "select 1 from runs where id=? and json_type(output,'$.supervisorReport') is not null", runId))
       throw new HttpError(409, "本轮已经交过报告");
     const note: SupervisorNote = { at: now(), runId, stage: report.stage, plan: report.progress.next, decisions: report.decisions,
       actions: report.actions, setAside: report.setAside ?? [], overruled: report.overruled ?? [] };
-    setRunOutput(app, runId, { supervisorReport: report, progressText });
-    run(app.db, `update long_tasks set notes=json_insert(notes,'$[#]',json(?)), updated_at=?,
+    await setRunOutput(app, runId, { supervisorReport: report, progressText });
+    await run(app.db, `update long_tasks set notes=json_insert(notes,'$[#]',json(?)), updated_at=?,
       status=case when ?='done' then 'done' else status end where id=?`, JSON.stringify(note), note.at, report.status, id);
-    addItemEvent(app, task.itemId, "supervise", progressText, "supervisor", [`run:${runId}`], runId);
+    await addItemEvent(app, task.itemId, "supervise", progressText, "supervisor", [`run:${runId}`], runId);
     if (report.status === "done") {
-      closeFollowNotice(app, task);
-      upsertItem(app, task.itemId, { status: "done" }, "agent", runId);
+      await closeFollowNotice(app, task);
+      await upsertItem(app, task.itemId, { status: "done" }, "agent", runId);
     }
   });
 }

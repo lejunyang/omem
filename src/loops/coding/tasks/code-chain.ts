@@ -1,3 +1,4 @@
+import { seqFilter, seqFind, seqMap, seqSome } from "../../../core/seq.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { workBudgetStop, createCodeRound, longTaskForRun, signalCodeWork } from "../../supervise/supervisor-code.ts";
 import type { Execution } from "../../../kernel/agent/execution.ts";
@@ -47,45 +48,45 @@ export type CodeChain = {
 };
 
 /** Keep the work and its checkout, without sending a member's result back into another user's thread. */
-function separateChain(app: App, r: Run, existing?: CodeChain) {
+async function separateChain(app: App, r: Run, existing?: CodeChain) {
   if (r.kind !== "code") return null;
-  return withinTx(app.db, () => {
+  return withinTx(app.db, async () => {
     const rootId = existing?.rounds[0] ?? r.id;
-    const root = getRun(app, rootId);
+    const root = await getRun(app, rootId);
     const previous = (root.output.codeChain as CodeChain | undefined) ?? existing;
-    const userId = runUser(app, r.id);
+    const userId = await runUser(app, r.id);
     const rounds = previous?.rounds ?? [root.id];
-    if (rounds.some(id => runUser(app, id) !== userId)) return null;
+    if (await seqSome(rounds, async id => await runUser(app, id) !== userId)) return null;
     if (previous?.separate) return previous;
-    const thread = createThread(app, { spaceId: turnSpaceFor(app, userId, root.spaceId!), userId, channel: "web", title: root.title });
+    const thread = await createThread(app, { spaceId: await turnSpaceFor(app, userId, root.spaceId!), userId, channel: "web", title: root.title });
     const chain: CodeChain = {
       round: 1, rounds, lastCodeRunId: root.id, awaitingUser: false, ...previous,
       separate: true, askRunId: root.id, conversationId: thread.id, larkKey: null, larkMessageId: null,
     };
-    saveCodeChain(app, chain, ...rounds);
+    await saveCodeChain(app, chain, ...rounds);
     return chain;
   });
 }
 
 /** Load the chain a coding run belongs to, building the first round from its parent ask. */
-export function codeChainFor(app: App, run: Run): CodeChain | null {
+export async function codeChainFor(app: App, run: Run): Promise<CodeChain | null> {
   const existing = (run.output as { codeChain?: CodeChain } | null)?.codeChain;
   if (existing) {
-    const user = runUser(app, run.id);
-    if (runUser(app, existing.rounds[0]) !== user) return null;
-    return runUser(app, existing.askRunId) === user ? existing : separateChain(app, run, existing);
+    const user = await runUser(app, run.id);
+    if (await runUser(app, existing.rounds[0]) !== user) return null;
+    return await runUser(app, existing.askRunId) === user ? existing : await separateChain(app, run, existing);
   }
   if (!run.parentId) return null;
-  const parent = one<{ input: string; output: string | null }>(app.db, "select input, output from runs where id = ?", run.parentId);
+  const parent = await one<{ input: string; output: string | null }>(app.db, "select input, output from runs where id = ?", run.parentId);
   if (!parent) return null;
-  const conversationId = (JSON.parse(parent.input) as { conversationId?: string }).conversationId ?? (run.input.longTaskId ? longTaskForRun(app, run.id)?.threadId : undefined);
+  const conversationId = (JSON.parse(parent.input) as { conversationId?: string }).conversationId ?? (run.input.longTaskId ? (await longTaskForRun(app, run.id))?.threadId : undefined);
   const prev = parent.output ? (JSON.parse(parent.output) as { codeChain?: CodeChain }).codeChain : undefined;
   if (!conversationId && !prev) return null;
-  if (runUser(app, run.id) !== runUser(app, run.parentId)) return separateChain(app, run);
+  if (await runUser(app, run.id) !== await runUser(app, run.parentId)) return separateChain(app, run);
   // The parent may carry no conversation of its own and only the chain (a delegation started after a push, on
   // the delegation it follows): the chain's conversation is the one to look at then.
-  const larkKey = prev?.larkKey ?? (() => {
-    const t = getThread(app, conversationId ?? prev!.conversationId);
+  const larkKey = prev?.larkKey ?? await (async () => {
+    const t = await getThread(app, conversationId ?? prev!.conversationId);
     return t?.channel === "lark" || t?.channel.startsWith("lark:") ? (t.settings.lastTopicId && t.key ? `${t.key.split("#")[0]}#${t.settings.lastTopicId}` : t.key ?? null) : null;
   })();
   const chain: CodeChain = {
@@ -98,14 +99,14 @@ export function codeChainFor(app: App, run: Run): CodeChain | null {
     lastCodeRunId: run.id,
     awaitingUser: false,
   };
-  saveCodeChain(app, chain, run.id, chain.askRunId);
+  await saveCodeChain(app, chain, run.id, chain.askRunId);
   return chain;
 }
 
 /** Keep the chain on the ask run and every coding round, so a restart or any round finds it. */
-export function saveCodeChain(app: App, chain: CodeChain, ...runIds: string[]) {
+export async function saveCodeChain(app: App, chain: CodeChain, ...runIds: string[]) {
   for (const id of new Set(runIds)) {
-    run(app.db, "update runs set output=json_set(coalesce(output,'{}'),'$.codeChain',json(?)) where id=?", JSON.stringify(chain), id);
+    await run(app.db, "update runs set output=json_set(coalesce(output,'{}'),'$.codeChain',json(?)) where id=?", JSON.stringify(chain), id);
   }
 }
 
@@ -117,27 +118,27 @@ export const maxCodeRounds = (app: App, chain?: CodeChain | null) => chain?.maxR
  * worktrees (continueFrom) and the same coding Agent session (resumeSessionId), with the
  * reviewer's change request as its task. Returns null while waiting for the owner.
  */
-export function queueNextCodeRound(
+export async function queueNextCodeRound(
   app: App,
   chain: CodeChain,
   task: string,
   opts: { resumeSessionId?: string; manual?: boolean; handOffBy?: string; execution?: Execution; reviewExecution?: Execution; reviewExecutions?: Record<string, Execution>; reviewOnly?: string[]; roundReview?: RoundReview; extraInput?: Record<string, unknown>; afterSyncStop?: { maxRounds: number } } = {},
-): { run: Run; chain: CodeChain; handedOff?: true } | null {
+): Promise<{ run: Run; chain: CodeChain; handedOff?: true } | null> {
   if (!moduleEnabled("coding")) return null;
   // Round 1 + automatic continuations up to maxCodeRounds; further rounds need continue_code_run.
   // Reload under a write lock: stale callers and separate MCP processes cannot queue duplicates.
   const expectedLastRunId = chain.lastCodeRunId;
-  return withinTx(app.db, () => {
-    chain = (getRun(app, chain.rounds[0]).output.codeChain as CodeChain | undefined) ?? chain;
-    const current = getRun(app, chain.lastCodeRunId!);
+  return withinTx(app.db, async () => {
+    chain = ((await getRun(app, chain.rounds[0])).output.codeChain as CodeChain | undefined) ?? chain;
+    const current = await getRun(app, chain.lastCodeRunId!);
     const root = String(current.input.continueFrom ?? current.id);
-    if (one(app.db, "select key from kv where key = :key and case when key = :key then cast(value as integer) end >= :cutoff", { key: `improve-lock:${root}`, cutoff: Date.now() - 45 * 60000 }))
+    if (await one(app.db, "select key from kv where key = :key and case when key = :key then cast(value as integer) end >= :cutoff", { key: `improve-lock:${root}`, cutoff: Date.now() - 45 * 60000 }))
       throw new HttpError(409, "宿主正在度量或回退这次交办，结束后再续轮");
-    if (chain.rounds.some((id) => { const out = getRun(app, id).output; return out.appliedAt || out.discardedAt; }))
+    if (await seqSome(chain.rounds, async (id) => { const out = (await getRun(app, id)).output; return out.appliedAt || out.discardedAt; }))
       throw new HttpError(409, "原交办已应用或丢弃，工作区已释放，不能续轮");
     if (opts.manual && ["queued", "running"].includes(current.status)) {
       if (opts.handOffBy && ["queued", "coding"].includes(roundStage(current))) {
-        addCodeNote(app, current.id, task, opts.handOffBy);
+        await addCodeNote(app, current.id, task, opts.handOffBy);
         return { run: current, chain, handedOff: true };
       }
       throw new HttpError(409, `第 ${chain.round} 轮 ${current.id} 仍为 ${current.status}，不能重复启动`);
@@ -145,26 +146,26 @@ export function queueNextCodeRound(
     if (!opts.manual && ((!opts.afterSyncStop && chain.awaitingUser) || chain.round >= (opts.afterSyncStop?.maxRounds ?? maxCodeRounds(app, chain)))) return null;
     if (!opts.manual && current.id !== expectedLastRunId) return null;
     if (!opts.manual && current.status !== "running" && current.status !== "done") return null;
-    const last = one<{ space_id: string | null; input: string }>(app.db, "select space_id, input from runs where id = ?", chain.lastCodeRunId!);
+    const last = await one<{ space_id: string | null; input: string }>(app.db, "select space_id, input from runs where id = ?", chain.lastCodeRunId!);
     if (!last) return null;
     const input = JSON.parse(last.input) as { execution?: Execution; reviewExecution?: Execution; reviewExecutions?: Record<string, Execution>; task: string; checkCommand?: string; repos?: string[]; checks?: Record<string, string>; reviewChecks?: string[]; roundReview?: RoundReview; readSpaces?: string[]; itemId?: string; contextItemId?: string; fromReview?: string; taskMode?: boolean };
-    const supervisor = !opts.manual && longTaskForRun(app, current.id);
+    const supervisor = !opts.manual && await longTaskForRun(app, current.id);
     if (supervisor) {
-      const stop = workBudgetStop(app, supervisor, root);
+      const stop = await workBudgetStop(app, supervisor, root);
       if (stop) {
-        signalCodeWork(app, root, stop);
+        await signalCodeWork(app, root, stop);
         return null;
       }
     }
     // What the owner added while the last round ran and nobody delivered yet goes with this round's task.
-    const notes = pendingNotes(app, chain.lastCodeRunId!);
+    const notes = await pendingNotes(app, chain.lastCodeRunId!);
     const roundNotes = notes.length ? notesText(notes, app.config.timezone) : null;
     if (notes.length) {
       task = `${task}\n\n${notesText(notes, app.config.timezone)}`;
-      markNotesDelivered(app, chain.lastCodeRunId!, notes);
+      await markNotesDelivered(app, chain.lastCodeRunId!, notes);
     }
     const next: CodeChain = { ...chain, ...(opts.afterSyncStop ? { maxRounds: opts.afterSyncStop.maxRounds } : {}), round: chain.round + 1, awaitingUser: false, waitReason: undefined, rounds: [...chain.rounds] };
-    const r = createCodeRound(app, {
+    const r = await createCodeRound(app, {
       kind: "code",
       spaceId: last.space_id,
       title: `交办第 ${next.round} 轮：${task.split("\n")[0].slice(0, 60)}`,
@@ -195,71 +196,71 @@ export function queueNextCodeRound(
         round: next.round,
       },
       parentId: chain.askRunId,
-      userId: workOwner(app, chain.rounds[0]),
+      userId: await workOwner(app, chain.rounds[0]),
     });
     next.rounds.push(r.id);
     next.lastCodeRunId = r.id;
-    saveCodeChain(app, next, r.id, chain.askRunId, ...chain.rounds);
+    await saveCodeChain(app, next, r.id, chain.askRunId, ...chain.rounds);
     // The work moved on: what the earlier rounds asked the owner (plan, result, a stop) is answered.
-    for (const id of chain.rounds) cancelHostAsks(app, id, ROUND_ASKS);
+    for (const id of chain.rounds) await cancelHostAsks(app, id, ROUND_ASKS);
     return { run: r, chain: next };
   });
 }
 
 /** No automatic round while waiting for the owner; their answer resumes the chain. */
-export function setChainAwaitingUser(app: App, chain: CodeChain, waiting: boolean) {
-  const fresh = getRun(app, chain.rounds[0]).output.codeChain as CodeChain | undefined;
+export async function setChainAwaitingUser(app: App, chain: CodeChain, waiting: boolean) {
+  const fresh = (await getRun(app, chain.rounds[0])).output.codeChain as CodeChain | undefined;
   const next = { ...(fresh ?? chain), awaitingUser: waiting };
-  saveCodeChain(app, next, chain.askRunId, ...chain.rounds);
+  await saveCodeChain(app, next, chain.askRunId, ...chain.rounds);
   return next;
 }
 
 /** Coding runs of one chain in order. */
-export function codeChainRounds(app: App, askRunId: string): Run[] {
-  const bound = one<{ rounds: string | null }>(app.db, `select json_extract(output,'$.codeChain.rounds') rounds
+export async function codeChainRounds(app: App, askRunId: string): Promise<Run[]> {
+  const bound = await one<{ rounds: string | null }>(app.db, `select json_extract(output,'$.codeChain.rounds') rounds
     from runs where id=? and kind='code' and json_extract(output,'$.codeChain.askRunId')=id`, askRunId);
-  if (bound?.rounds) return (JSON.parse(bound.rounds) as string[]).map(id => getRun(app, id));
+  if (bound?.rounds) return seqMap(JSON.parse(bound.rounds) as string[], id => getRun(app, id));
   const out: Run[] = [];
-  const userId = runUser(app, askRunId);
-  const walk = (id: string, seen: Set<string>) => {
+  const userId = await runUser(app, askRunId);
+  const walk = async (id: string, seen: Set<string>) => {
     if (seen.has(id)) return;
     seen.add(id);
-    for (const c of all<{ id: string }>(app.db, "select id from runs where parent_id = ? order by created_at", id)) {
-      const r = getRun(app, c.id);
-      if (r.kind === "code" && runUser(app, r.id) !== userId) continue;
+    for (const c of await all<{ id: string }>(app.db, "select id from runs where parent_id = ? order by created_at", id)) {
+      const r = await getRun(app, c.id);
+      if (r.kind === "code" && await runUser(app, r.id) !== userId) continue;
       if (r.kind === "code") out.push(r);
-      walk(c.id, seen);
+      await walk(c.id, seen);
     }
   };
-  walk(askRunId, new Set());
+  await walk(askRunId, new Set());
   return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 /** Persist user intervention even with no connected bot; no automatic restart of the chain. */
-export function settleCodeChain(app: App, runId: string) {
-  const before = getRun(app, runId);
+export async function settleCodeChain(app: App, runId: string) {
+  const before = await getRun(app, runId);
   if (!before.output.codeChain || !["done", "failed", "cancelled"].includes(before.status)) return;
-  tx(app.db, () => {
-    const r = getRun(app, runId);
-    const chain = codeChainFor(app, r);
+  await tx(app.db, async () => {
+    const r = await getRun(app, runId);
+    const chain = await codeChainFor(app, r);
     if (!chain || chain.lastCodeRunId !== r.id || !["done", "failed", "cancelled"].includes(r.status)) return;
     // The design waits to be confirmed (designs/work.ts): the confirmation is the next step, asked already; nothing to hand off.
     if (r.status === "done" && r.output.verdict === "awaiting-design") return;
     const approved = r.status === "done" && r.output.verdict === "approved";
     // Coding is done and the review plan waits for the owner: no handoff yet, the plan ask is it.
     if (r.status === "done" && r.output.verdict === "awaiting-plan") {
-      const next = setChainAwaitingUser(app, chain, true);
+      const next = await setChainAwaitingUser(app, chain, true);
       next.waitReason = "plan";
-      saveCodeChain(app, next, next.askRunId, ...next.rounds);
+      await saveCodeChain(app, next, next.askRunId, ...next.rounds);
       return;
     }
     if (approved) {
       const next = { ...chain, awaitingUser: false, waitReason: undefined };
-      saveCodeChain(app, next, next.askRunId, ...next.rounds);
+      await saveCodeChain(app, next, next.askRunId, ...next.rounds);
     } else {
-      const next = setChainAwaitingUser(app, chain, true);
+      const next = await setChainAwaitingUser(app, chain, true);
       next.waitReason = r.output.stoppedByOwner || r.output.stoppedBySupervisor ? "stopped" : r.status !== "done" ? "failed" : r.output.verdict === "no-changes" ? "no-changes" : (r.output.reviewStop as CodeChain["waitReason"]) ?? (chain.round >= maxCodeRounds(app, chain) ? "auto-limit" : "review");
-      saveCodeChain(app, next, next.askRunId, ...next.rounds);
+      await saveCodeChain(app, next, next.askRunId, ...next.rounds);
     }
     // The originating assistant can consume the result on its next turn. Do not wake a
     // tool-enabled assistant here: that would bypass the automatic round budget.
@@ -270,34 +271,34 @@ export function settleCodeChain(app: App, runId: string) {
       const branchReview = !!(r.input as { branches?: unknown }).branches;
       // Someone else's branch (code.ts isOthersReview): said by the review's starter, else told from the commits.
       const othersReview = branchReview && !!((r.input as { othersWork?: boolean }).othersWork ?? r.output.othersWork);
-      const taskWork = isTaskWork(app, r.id);
+      const taskWork = await isTaskWork(app, r.id);
       const rootId = chain.rounds[0];
       const conflict = r.output.syncConflict as CodeSyncConflict[] | undefined;
       const sync = r.output.verdict === "sync-conflict" && conflict?.length ? syncConflictText(r.id, conflict) : "";
-      const questions = codeQuestionsText(app, pendingCodeQuestions(app, rootId));
-      const next = approved || sync ? "" : branchReview ? (othersReview ? "这是别人的分支，评审只出结论，没有卡片问本人：用几句话把结论和最要紧的几个问题告诉本人（这些是给作者改的），不要提议在这条分支上修改。" : "只有评审意见，没有改动；本人要按意见修改时用 delegate_code 传 from_branch 基于该分支交办。") : taskWork ? stopText(app, workRootOf(app, r.id), r) : "等待本人处理；明确继续时用 continue_code_run 复用原任务。";
-      const waiting = taskWork ? [goalText(app, rootId), waitingText(app, rootId)].filter(Boolean).join("\n\n") : "";
+      const questions = await codeQuestionsText(app, await pendingCodeQuestions(app, rootId));
+      const next = approved || sync ? "" : branchReview ? (othersReview ? "这是别人的分支，评审只出结论，没有卡片问本人：用几句话把结论和最要紧的几个问题告诉本人（这些是给作者改的），不要提议在这条分支上修改。" : "只有评审意见，没有改动；本人要按意见修改时用 delegate_code 传 from_branch 基于该分支交办。") : taskWork ? await stopText(app, await workRootOf(app, r.id), r) : "等待本人处理；明确继续时用 continue_code_run 复用原任务。";
+      const waiting = taskWork ? [await goalText(app, rootId), await waitingText(app, rootId)].filter(Boolean).join("\n\n") : "";
       const text = [`${branchReview ? `分支评审 ${r.id}` : `编码交办第 ${chain.round} 轮 ${r.id}`} 已结束：${r.status}${r.output.verdict ? `（${r.output.verdict}）` : ""}。${next}`, sync, questions, String(r.output.review ?? r.output.coderSummary ?? "").slice(0, 12000), waiting].filter(Boolean).join("\n\n");
-      const to = reportConversation(app, chain, r);
-      run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
+      const to = await reportConversation(app, chain, r);
+      await run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
         messageId, to, "assistant", text, r.id, JSON.stringify({ codeResult: r.id, record: true }), now());
-      anchorAnswer(app, messageId);
-      run(app.db, "update conversations set updated_at=? where id=?", now(), to);
-      setRunOutput(app, r.id, { codeResultMessageId: messageId });
+      await anchorAnswer(app, messageId);
+      await run(app.db, "update conversations set updated_at=? where id=?", now(), to);
+      await setRunOutput(app, r.id, { codeResultMessageId: messageId });
     }
   });
 }
 
 /** Bookkeeping must never change a run's outcome or interrupt terminal event delivery. */
-export function trySettleCodeChain(app: App, runId: string): boolean {
+export async function trySettleCodeChain(app: App, runId: string): Promise<boolean> {
   try {
-    settleCodeChain(app, runId);
+    await settleCodeChain(app, runId);
   } catch (error) {
     console.warn(`[omem] 编码交办收尾失败 ${runId}：${error instanceof Error ? error.name : "Error"}`);
     return false;
   }
   try {
-    withinTx(app.db, () => wakeAssistantForCodeResult(app, runId));
+    await withinTx(app.db, () => wakeAssistantForCodeResult(app, runId));
   } catch (error) {
     console.warn(`[omem] 编码交办结果交给主助手失败 ${runId}：${(error as Error).message}`);
   }
@@ -311,9 +312,9 @@ export const CODE_HANDOFF_DENY = ["delegate_code", "review_branch", "continue_co
  * Why a task-driven delegation stopped and who it waits on, said by the host for the assistant's
  * turn: the one limit that stopped it (and the setting behind it), or the party the rest waits on.
  */
-function stopText(app: App, rootId: string, r: Run): string {
-  const w = workState(app, rootId);
-  const tasks = listTasks(app, rootId);
+async function stopText(app: App, rootId: string, r: Run): Promise<string> {
+  const w = await workState(app, rootId);
+  const tasks = await listTasks(app, rootId);
   const mine = tasks.filter((t) => t.state === "assistant").length;
   const owner = tasks.filter((t) => t.state === "owner").length;
   const left = tasks.filter((t) => t.state === "todo").length;
@@ -331,11 +332,11 @@ function stopText(app: App, rootId: string, r: Run): string {
 }
 
 /** The ask run that already takes the assistant's turn for this work (queued or running), if any. */
-function assistantTurnFor(app: App, rootId: string) {
-  const waiting = all<{ id: string; status: string }>(app.db, "select id, status from runs where kind = 'ask' and status in ('queued', 'running') and json_extract(input, '$.handoff.workId') = ? order by created_at desc", rootId);
+async function assistantTurnFor(app: App, rootId: string) {
+  const waiting = await all<{ id: string; status: string }>(app.db, "select id, status from runs where kind = 'ask' and status in ('queued', 'running') and json_extract(input, '$.handoff.workId') = ? order by created_at desc", rootId);
   if (!waiting.length) return;
-  const userId = runUser(app, rootId);
-  return waiting.find(turn => runUser(app, turn.id) === userId);
+  const userId = await runUser(app, rootId);
+  return seqFind(waiting, async turn => await runUser(app, turn.id) === userId);
 }
 
 /**
@@ -343,37 +344,37 @@ function assistantTurnFor(app: App, rootId: string) {
  * else the topic it was moved to, else the one it was asked from. Results, handoffs to the assistant
  * and cards all go there; the Feishu progress card stays where it was posted.
  */
-export function reportConversation(app: App, chain: CodeChain, r?: Run) {
+export async function reportConversation(app: App, chain: CodeChain, r?: Run) {
   if (chain.separate) return chain.conversationId;
-  const home = chain.askRunId ? homeOf(app, chain.askRunId) : null;
+  const home = chain.askRunId ? await homeOf(app, chain.askRunId) : null;
   if (home && home.movedAt !== undefined) return home.conversationId;
-  const work = (r ? workForChild(app, r) : null) ?? (chain.askRunId ? refreshWork(app, chain.askRunId) : null);
+  const work = (r ? await workForChild(app, r) : null) ?? (chain.askRunId ? await refreshWork(app, chain.askRunId) : null);
   return work?.workConversationId ?? chain.conversationId;
 }
 
 /** A conversational delegation that is still handled by its originating assistant, not a long task. */
-export function codeAssistantFor(app: App, r: Run) {
+export async function codeAssistantFor(app: App, r: Run) {
   if (r.kind !== "code" || r.input.branches || r.input.manual || r.input.peerCoder) return null;
   const chain = r.output.codeChain as CodeChain | undefined;
   const rootId = chain?.rounds[0];
   if (!chain || !rootId || !chain.rounds.includes(r.id)) return null;
-  const root = rootId === r.id ? r : getRun(app, rootId);
-  if (root.input.manual || longTaskForRun(app, r.id)) return null;
-  const origin = one<{ kind: string }>(app.db, "select kind from runs where id=?", chain.askRunId);
-  const originConversation = conversationOfRun(app, chain.askRunId);
-  const userId = runUser(app, r.id);
-  if (origin?.kind !== "ask" || !originConversation || runUser(app, chain.askRunId) !== userId) return null;
-  const conversationId = reportConversation(app, chain, r);
+  const root = rootId === r.id ? r : await getRun(app, rootId);
+  if (root.input.manual || await longTaskForRun(app, r.id)) return null;
+  const origin = await one<{ kind: string }>(app.db, "select kind from runs where id=?", chain.askRunId);
+  const originConversation = await conversationOfRun(app, chain.askRunId);
+  const userId = await runUser(app, r.id);
+  if (origin?.kind !== "ask" || !originConversation || await runUser(app, chain.askRunId) !== userId) return null;
+  const conversationId = await reportConversation(app, chain, r);
   return { chain, rootId, originConversation, conversationId, userId };
 }
 
 /** Includes the original topic and the one the owner chose for later reports. */
-export function codeAssistantIn(app: App, callerId: string | null, userId: string, r: Run) {
-  const target = codeAssistantFor(app, r);
-  const conversation = conversationOfRun(app, callerId);
+export async function codeAssistantIn(app: App, callerId: string | null, userId: string, r: Run) {
+  const target = await codeAssistantFor(app, r);
+  const conversation = await conversationOfRun(app, callerId);
   if (!target || target.userId !== userId || !conversation ||
     (conversation !== target.originConversation && conversation !== target.conversationId) ||
-    !one(app.db, "select 1 from runs where id=? and kind='ask'", callerId) || runUser(app, callerId) !== userId) return null;
+    !await one(app.db, "select 1 from runs where id=? and kind='ask'", callerId) || await runUser(app, callerId) !== userId) return null;
   return target;
 }
 
@@ -386,18 +387,18 @@ function syncConflictText(runId: string, conflicts: CodeSyncConflict[]) {
   ].join("\n");
 }
 
-function pendingCodeQuestions(app: App, rootId: string, onlyNew = false) {
-  return all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.codeQuestionWorkId')=?
+async function pendingCodeQuestions(app: App, rootId: string, onlyNew = false) {
+  return (await all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.codeQuestionWorkId')=?
     ${onlyNew ? "and json_extract(context,'$.codeQuestionHandedOff') is null" : ""}
     and not exists (select 1 from asks owner where owner.status='pending' and json_extract(owner.context,'$.codeQuestionId')=asks.id)
-    order by created_at, rowid`, rootId).map(a => a.id);
+    order by created_at, rowid`, rootId)).map(a => a.id);
 }
 
-function codeQuestionsText(app: App, ids: string[]) {
+async function codeQuestionsText(app: App, ids: string[]) {
   if (!ids.length) return "";
   return ["## 编码 Agent 的未答提问（没有给本人发卡片）",
-    ...ids.map(id => {
-      const ask = getAsk(app, id);
+    ...await seqMap(ids, async id => {
+      const ask = await getAsk(app, id);
       return [`- ${id}（运行 ${ask.runId}）：${truncate(ask.question, 1500)}`,
         ask.options.length ? `  选项：${ask.options.map(o => o.label).join(" / ")}` : "",
         ask.ui?.fields?.length ? truncate(fieldsText(ask.ui.fields), 1500) : ""].filter(Boolean).join("\n");
@@ -407,50 +408,50 @@ function codeQuestionsText(app: App, ids: string[]) {
 }
 
 /** Queue or extend the same assistant turn while the code is in flight. A terminal round carries its own list. */
-export function wakeAssistantForCodeQuestions(app: App, rootId: string) {
+export async function wakeAssistantForCodeQuestions(app: App, rootId: string) {
   if (!moduleEnabled("coding")) return;
-  return withinTx(app.db, () => {
-    const chain = getRun(app, rootId).output.codeChain as CodeChain | undefined;
+  return withinTx(app.db, async () => {
+    const chain = (await getRun(app, rootId)).output.codeChain as CodeChain | undefined;
     if (!chain?.lastCodeRunId) return;
-    const r = getRun(app, chain.lastCodeRunId);
+    const r = await getRun(app, chain.lastCodeRunId);
     if (r.status !== "queued" && r.status !== "running") return;
-    const target = codeAssistantFor(app, r);
-    const ids = pendingCodeQuestions(app, rootId, true);
+    const target = await codeAssistantFor(app, r);
+    const ids = await pendingCodeQuestions(app, rootId, true);
     if (!target || !ids.length) return;
-    const waiting = assistantTurnFor(app, rootId);
+    const waiting = await assistantTurnFor(app, rootId);
     if (waiting?.status === "running") return;
     const { conversationId, userId } = target;
-    const queued = waiting ? getRun(app, waiting.id) : null;
+    const queued = waiting ? await getRun(app, waiting.id) : null;
     if (queued && queued.lane !== conversationId) return;
     const messageId = newId("msg");
-    run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
-      messageId, conversationId, "assistant", `编码交办 ${rootId} 还在推进。\n\n${codeQuestionsText(app, ids)}`, r.id, JSON.stringify({ codeQuestionWake: rootId, record: true }), now());
-    anchorAnswer(app, messageId);
-    run(app.db, "update conversations set updated_at=? where id=?", now(), conversationId);
+    await run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
+      messageId, conversationId, "assistant", `编码交办 ${rootId} 还在推进。\n\n${await codeQuestionsText(app, ids)}`, r.id, JSON.stringify({ codeQuestionWake: rootId, record: true }), now());
+    await anchorAnswer(app, messageId);
+    await run(app.db, "update conversations set updated_at=? where id=?", now(), conversationId);
     if (queued) {
-      updateQueuedRun(app, queued.id, { input: { ...queued.input, messageIds: [...(queued.input.messageIds as string[]), messageId] } });
+      await updateQueuedRun(app, queued.id, { input: { ...queued.input, messageIds: [...(queued.input.messageIds as string[]), messageId] } });
     } else {
-      createRun(app, {
-        kind: "ask", spaceId: getThread(app, conversationId).spaceId, title: "编码交办：编码 Agent 有提问",
+      await createRun(app, {
+        kind: "ask", spaceId: (await getThread(app, conversationId)).spaceId, title: "编码交办：编码 Agent 有提问",
         input: { conversationId, messageIds: [messageId], handoff: { kind: "code-tasks", runId: r.id, workId: rootId }, denyTools: CODE_HANDOFF_DENY },
         lane: conversationId, parentId: chain.askRunId, userId,
       });
     }
-    for (const id of ids) run(app.db, "update asks set context=json_set(context,'$.codeQuestionHandedOff',1) where id=?", id);
+    for (const id of ids) await run(app.db, "update asks set context=json_set(context,'$.codeQuestionHandedOff',1) where id=?", id);
   });
 }
 
 /** A running handoff may have missed new questions or the terminal result. */
-export function finishCodeAssistantTurn(app: App, turn: Run) {
+export async function finishCodeAssistantTurn(app: App, turn: Run) {
   const handoff = turn.input.handoff as Handoff | undefined;
   if (turn.kind !== "ask" || !handoff?.workId || !["code-tasks", "code"].includes(handoff.kind)) return;
-  const chain = getRun(app, handoff.workId).output.codeChain as CodeChain | undefined;
+  const chain = (await getRun(app, handoff.workId)).output.codeChain as CodeChain | undefined;
   if (!chain?.lastCodeRunId) return;
-  const last = getRun(app, chain.lastCodeRunId);
-  if (!codeAssistantFor(app, last)) return;
-  if (last.status === "queued" || last.status === "running") wakeAssistantForCodeQuestions(app, handoff.workId);
+  const last = await getRun(app, chain.lastCodeRunId);
+  if (!await codeAssistantFor(app, last)) return;
+  if (last.status === "queued" || last.status === "running") await wakeAssistantForCodeQuestions(app, handoff.workId);
   else if (last.output.codeResultMessageId && !last.output.codeResultHandedOff)
-    withinTx(app.db, () => wakeAssistantForCodeResult(app, last.id));
+    await withinTx(app.db, () => wakeAssistantForCodeResult(app, last.id));
 }
 
 /**
@@ -458,13 +459,13 @@ export function finishCodeAssistantTurn(app: App, turn: Run) {
  * private chat): from now on it reports there. Kept on the ask run that started it, apart from the
  * chain, so a round saving an older copy of the chain does not undo it. True when it moved.
  */
-export function followOwner(app: App, runId: string, conversationId: string | undefined, userId: string): boolean {
+export async function followOwner(app: App, runId: string, conversationId: string | undefined, userId: string): Promise<boolean> {
   if (!conversationId) return false;
-  const chain = codeChainFor(app, getRun(app, runId));
+  const chain = await codeChainFor(app, await getRun(app, runId));
   if (!chain?.askRunId) return false;
-  const owner = (id: string) => one<{ user_id: string | null }>(app.db, "select user_id from conversations where id = ?", id)?.user_id ?? null;
-  if (owner(conversationId) !== userId || owner(chain.conversationId) !== userId) return false;
-  if (reportConversation(app, chain) === conversationId) return false;
+  const owner = async (id: string) => (await one<{ user_id: string | null }>(app.db, "select user_id from conversations where id = ?", id))?.user_id ?? null;
+  if (await owner(conversationId) !== userId || await owner(chain.conversationId) !== userId) return false;
+  if (await reportConversation(app, chain) === conversationId) return false;
   // Where the whole work is followed moves, not only this delegation's reports: wake-ups and other
   // rounds started from the same request follow too.
   return moveHome(app, chain.askRunId, conversationId, null, { pin: true });
@@ -476,29 +477,29 @@ export function followOwner(app: App, runId: string, conversationId: string | un
  * not wait for the work to stop — and settles each (settle_code_task); nothing reaches the owner
  * unless it passes a question on. One turn per work at a time: a later one picks up what came since.
  */
-export function wakeAssistantForTasks(app: App, rootId: string): string | null {
+export async function wakeAssistantForTasks(app: App, rootId: string): Promise<string | null> {
   if (!moduleEnabled("coding")) return null;
-  return withinTx(app.db, () => {
-    const last = one<{ id: string }>(app.db, "select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) order by created_at desc limit 1", rootId, rootId);
+  return withinTx(app.db, async () => {
+    const last = await one<{ id: string }>(app.db, "select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) order by created_at desc limit 1", rootId, rootId);
     if (!last) return null;
-    const r = getRun(app, last.id);
-    const chain = r.output.codeChain ? codeChainFor(app, r) : null;
-    if (!chain || !listTasks(app, rootId).some(t => t.state === "assistant")) return null;
+    const r = await getRun(app, last.id);
+    const chain = r.output.codeChain ? await codeChainFor(app, r) : null;
+    if (!chain || !(await listTasks(app, rootId)).some(t => t.state === "assistant")) return null;
     // Each transition to "assistant" has already notified the supervisor, including the question id.
-    if (longTaskForRun(app, rootId) || assistantTurnFor(app, rootId)) return null;
-    const conversationId = reportConversation(app, chain, r);
+    if (await longTaskForRun(app, rootId) || await assistantTurnFor(app, rootId)) return null;
+    const conversationId = await reportConversation(app, chain, r);
     const messageId = newId("msg");
-    run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
-      messageId, conversationId, "assistant", `编码交办 ${rootId} 还在推进，有修改项等你处理。\n\n${waitingText(app, rootId)}`, r.id, JSON.stringify({ codeTasks: rootId, record: true }), now());
-    anchorAnswer(app, messageId);
-    return createRun(app, {
+    await run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
+      messageId, conversationId, "assistant", `编码交办 ${rootId} 还在推进，有修改项等你处理。\n\n${await waitingText(app, rootId)}`, r.id, JSON.stringify({ codeTasks: rootId, record: true }), now());
+    await anchorAnswer(app, messageId);
+    return (await createRun(app, {
       kind: "ask",
-      spaceId: getThread(app, conversationId).spaceId,
+      spaceId: (await getThread(app, conversationId)).spaceId,
       title: "编码交办：修改项等助手处理",
       input: { conversationId, messageIds: [messageId], handoff: { kind: "code-tasks", runId: r.id, workId: rootId }, denyTools: CODE_HANDOFF_DENY },
       lane: conversationId,
-      parentId: chain.askRunId, userId: runUser(app, r.id),
-    }).id;
+      parentId: chain.askRunId, userId: await runUser(app, r.id),
+    })).id;
   });
 }
 
@@ -508,14 +509,14 @@ export function wakeAssistantForTasks(app: App, rootId: string): string | null {
  * came out and what is left, and does what it can without coding tools (those would bypass the
  * automatic round limit). The progress card still shows the details. Once per final round.
  */
-function wakeAssistantForCodeResult(app: App, runId: string) {
+async function wakeAssistantForCodeResult(app: App, runId: string) {
   if (!moduleEnabled("coding")) return;
-  const r = getRun(app, runId);
-  const chain = r.output.codeChain ? codeChainFor(app, r) : null;
+  const r = await getRun(app, runId);
+  const chain = r.output.codeChain ? await codeChainFor(app, r) : null;
   const messageId = r.output.codeResultMessageId as string | undefined;
   if (!chain && !r.output.codeResultHandedOff && ["done", "failed", "cancelled"].includes(r.status)) {
-    if (signalCodeWork(app, runId, `编码轮结束：${r.status}，${r.output.verdict ?? r.error ?? ""}`))
-      setRunOutput(app, runId, { codeResultHandedOff: true });
+    if (await signalCodeWork(app, runId, `编码轮结束：${r.status}，${r.output.verdict ?? r.error ?? ""}`))
+      await setRunOutput(app, runId, { codeResultHandedOff: true });
     return;
   }
   if (!chain || !messageId || r.output.codeResultHandedOff || chain.lastCodeRunId !== r.id || r.output.verdict === "awaiting-plan" || r.output.verdict === "awaiting-design") return;
@@ -523,41 +524,41 @@ function wakeAssistantForCodeResult(app: App, runId: string) {
   if (r.output.stoppedByOwner) return;
   // An automatic next round is already queued: nothing to tell yet.
   if (r.status === "done" && r.output.verdict === "changes-requested" && chain.round < maxCodeRounds(app, chain) && !chain.awaitingUser) return;
-  const supervised = signalCodeWork(app, runId, `第 ${chain.round} 轮结束：${r.status}，${r.output.reviewStop ?? r.output.verdict ?? r.error ?? ""}`, ["not-converging", "stalemate", "polishing"].includes(String(r.output.reviewStop)));
-  const rootId = isTaskWork(app, r.id) ? workRootOf(app, r.id) : chain.rounds[0];
-  const waiting = assistantTurnFor(app, rootId);
-  const conversationId = reportConversation(app, chain, r);
-  if (!supervised && waiting && codeAssistantFor(app, r) &&
-    (waiting.status === "running" || getRun(app, waiting.id).lane !== conversationId)) return;
-  setRunOutput(app, runId, { codeResultHandedOff: true });
+  const supervised = await signalCodeWork(app, runId, `第 ${chain.round} 轮结束：${r.status}，${r.output.reviewStop ?? r.output.verdict ?? r.error ?? ""}`, ["not-converging", "stalemate", "polishing"].includes(String(r.output.reviewStop)));
+  const rootId = await isTaskWork(app, r.id) ? await workRootOf(app, r.id) : chain.rounds[0];
+  const waiting = await assistantTurnFor(app, rootId);
+  const conversationId = await reportConversation(app, chain, r);
+  if (!supervised && waiting && await codeAssistantFor(app, r) &&
+    (waiting.status === "running" || (await getRun(app, waiting.id)).lane !== conversationId)) return;
+  await setRunOutput(app, runId, { codeResultHandedOff: true });
   if (supervised) return;
   // The owner moved this work to another conversation (new Feishu topic): the handoff goes there.
   let movedMessageId = messageId;
-  const written = one<{ text: string; conversation_id: string }>(app.db, "select text, conversation_id from messages where id = ?", messageId);
+  const written = await one<{ text: string; conversation_id: string }>(app.db, "select text, conversation_id from messages where id = ?", messageId);
   if (written && written.conversation_id !== conversationId) {
     const handoffText = written.text;
     if (handoffText) {
       movedMessageId = newId();
-      run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
+      await run(app.db, "insert into messages(id,conversation_id,role,text,run_id,meta,created_at) values(?,?,?,?,?,?,?)",
         movedMessageId, conversationId, "assistant", handoffText, r.id, JSON.stringify({ codeResult: r.id, record: true, movedFrom: written.conversation_id }), now());
-      anchorAnswer(app, movedMessageId);
+      await anchorAnswer(app, movedMessageId);
     }
   }
   const handoff = { kind: "code", runId, workId: rootId };
   // An unstarted turn takes the result too: one turn, which now also reports.
-  if (waiting?.status === "queued" && getRun(app, waiting.id).lane === conversationId) {
-    const q = getRun(app, waiting.id);
-    const ids = ((q.input.messageIds as string[] | undefined) ?? []).filter(id =>
-      !one(app.db, "select 1 from messages where id=? and json_extract(meta,'$.codeQuestionWake') is not null", id));
-    if (updateQueuedRun(app, q.id, { input: { ...q.input, messageIds: [...ids, movedMessageId], handoff }, title: `编码交办第 ${chain.round} 轮结束：${r.status}` })) return;
+  if (waiting?.status === "queued" && (await getRun(app, waiting.id)).lane === conversationId) {
+    const q = await getRun(app, waiting.id);
+    const ids = await seqFilter((q.input.messageIds as string[] | undefined) ?? [], async id =>
+      !await one(app.db, "select 1 from messages where id=? and json_extract(meta,'$.codeQuestionWake') is not null", id));
+    if (await updateQueuedRun(app, q.id, { input: { ...q.input, messageIds: [...ids, movedMessageId], handoff }, title: `编码交办第 ${chain.round} 轮结束：${r.status}` })) return;
   }
-  createRun(app, {
+  await createRun(app, {
     kind: "ask",
-    spaceId: getThread(app, conversationId).spaceId,
+    spaceId: (await getThread(app, conversationId)).spaceId,
     title: `编码交办第 ${chain.round} 轮结束：${r.status}${r.output.verdict ? `（${r.output.verdict}）` : ""}`,
     input: { conversationId, messageIds: [movedMessageId], handoff, denyTools: CODE_HANDOFF_DENY },
     lane: conversationId,
-    parentId: chain.askRunId, userId: runUser(app, r.id),
+    parentId: chain.askRunId, userId: await runUser(app, r.id),
   });
 }
 
@@ -569,21 +570,21 @@ type Handoff = { kind: string; runId?: string; workId?: string };
  * result already (a wake-up the assistant set to check on the round fired while it finished). The
  * handoff turn then has nothing to add. Returns that turn's id.
  */
-export function reportedSince(app: App, conversationId: string, handoff: Handoff, self: string): string | null {
+export async function reportedSince(app: App, conversationId: string, handoff: Handoff, self: string): Promise<string | null> {
   if (handoff.kind !== "code" || !handoff.runId) return null;
-  const r = getRun(app, handoff.runId);
+  const r = await getRun(app, handoff.runId);
   const finished = r.finishedAt;
   if (!finished || (r.output.verdict === "sync-conflict" && r.output.syncConflict) ||
-    (handoff.workId && pendingCodeQuestions(app, handoff.workId).length)) return null;
+    (handoff.workId && (await pendingCodeQuestions(app, handoff.workId)).length)) return null;
   const names = [handoff.runId, handoff.workId].filter((x): x is string => !!x);
-  const turns = all<{ id: string; input: string }>(app.db,
+  const turns = await all<{ id: string; input: string }>(app.db,
     `select id, input from runs where kind = 'ask' and status = 'done' and id != ? and json_extract(input, '$.conversationId') = ?
        and json_extract(input, '$.handoff') is null and finished_at > ? and coalesce(json_extract(output, '$.quiet'), 0) = 0 order by finished_at desc limit 5`,
     self, conversationId, finished);
   for (const t of turns) {
     const ids = ((JSON.parse(t.input) as { messageIds?: string[] }).messageIds ?? []);
     if (!ids.length) continue;
-    const said = all<{ text: string }>(app.db, `select text from messages where id in (${ids.map(() => "?").join(",")})`, ...ids).map((m) => m.text).join("\n");
+    const said = (await all<{ text: string }>(app.db, `select text from messages where id in (${ids.map(() => "?").join(",")})`, ...ids)).map((m) => m.text).join("\n");
     if (names.some((n) => said.includes(n))) return t.id;
   }
   return null;
@@ -594,19 +595,19 @@ export function reportedSince(app: App, conversationId: string, handoff: Handoff
  * “先推送验证” offer, questions on the work's tasks) and notifications (paused, out of rounds). The
  * handoff turn reports only what these do not say.
  */
-export function hostToldOwner(app: App, handoff: Handoff): string[] {
+export async function hostToldOwner(app: App, handoff: Handoff): Promise<string[]> {
   if (handoff.kind !== "code" || !handoff.runId) return [];
-  const r = getRun(app, handoff.runId);
-  const target = codeAssistantFor(app, r);
+  const r = await getRun(app, handoff.runId);
+  const target = await codeAssistantFor(app, r);
   type Card = { id: string; question: string; options: string };
-  const asks = all<Card>(app.db,
+  const asks = await all<Card>(app.db,
     "select id, question, options from asks where status = 'pending' and created_at >= ? and json_extract(context, '$.notificationOnly') is not 1 and json_extract(context, '$.handler') is not null and (run_id = ? or json_extract(context, '$.rootId') = ? or json_extract(context, '$.workId') = ?)",
     r.createdAt, handoff.runId, handoff.workId ?? "", handoff.workId ?? "");
-  const older = target ? all<Card>(app.db, `select id, question, options from asks where status='pending' and kind='question' and user_id=?
+  const older = target ? await all<Card>(app.db, `select id, question, options from asks where status='pending' and kind='question' and user_id=?
     and json_extract(context,'$.notificationOnly') is not 1 and coalesce(json_extract(context,'$.handler'),'') in ('','code-sync','code-question')
     and run_id in (select value from json_each(?))`, target.userId, JSON.stringify(target.chain.rounds)) : [];
   const cards = [...new Map([...asks, ...older].map(card => [card.id, card])).values()];
-  const notes = all<{ title: string; body: string }>(app.db,
+  const notes = await all<{ title: string; body: string }>(app.db,
     // A silent one is only a line in the web's list: the owner was not told by it.
     "select title, body from notifications where at >= ? and coalesce(json_extract(context, '$.urgency'), 'normal') != 'silent' and (link like ? or link like ? or json_extract(context, '$.runId') = ?)",
     r.createdAt, `%${handoff.runId}%`, `%${handoff.workId ?? handoff.runId}%`, handoff.runId);

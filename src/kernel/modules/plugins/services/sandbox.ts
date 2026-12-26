@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../../core/db.ts";
 import type { TelemetryContext, TelemetrySubscription } from "../../../../../packages/plugin-sdk/telemetry.ts";
 import { fork, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
@@ -62,7 +63,7 @@ const CALL_MS = 5 * 60_000;
 export async function startSandbox(
   app: App,
   plugin: { id: string; dir: string; server: string; services: { name: string }[] },
-  opts: Omit<import("../types.ts").ProcessApi, "metricProvider" | "ciProvider"> & { prefix: string; packageRoot: string; connected: (app: App, userId: string) => boolean; settings: (userId: string) => Record<string, unknown>; saveSettings: (userId: string, patch: Record<string, unknown>) => Record<string, unknown>; services: (name: string) => Parameters<typeof ensureService>[2] | undefined },
+  opts: Omit<import("../types.ts").ProcessApi, "metricProvider" | "ciProvider"> & { prefix: string; packageRoot: string; connected: (app: App, userId: string) => boolean | Promise<boolean>; settings: (userId: string) => Record<string, unknown> | Promise<Record<string, unknown>>; saveSettings: (userId: string, patch: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>; services: (name: string) => Parameters<typeof ensureService>[2] | undefined },
 ): Promise<Sandbox> {
   const data = join(app.home, "plugin-data", plugin.id);
   mkdirSync(data, { recursive: true });
@@ -165,11 +166,11 @@ export async function startSandbox(
       case "settings.save": {
         const patch = a.patch;
         if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("设置要写成对象");
-        return opts.saveSettings(need().userId, patch);
+        return await opts.saveSettings(need().userId, patch);
       }
       case "runAs": {
         const runId = need().runId;
-        return runId ? (await import("../../../../loops/rules/run-as.ts")).runAsForRun(app, runId) : null;
+        return runId ? await (await import("../../../../loops/rules/run-as.ts")).runAsForRun(app, runId) : null;
       }
       case "saveSource":
         return saveSourceFor(need(), a.input);
@@ -221,7 +222,7 @@ export async function startSandbox(
         else p.fail(Object.assign(new Error(m.error), { code: m.code,
           status: Number.isInteger(m.status) && m.status >= 400 && m.status <= 599 ? m.status : undefined }));
       } else if (m.t === "rpc")
-        answer(m.op, m.args ?? {}).then(
+        dbTurn(() => answer(m.op, m.args ?? {})).then(
           (value) => child.connected && child.send({ t: "rpc-result", id: m.id, ok: true, value }),
           (e) => child.connected && child.send({ t: "rpc-result", id: m.id, ok: false, error: (e as Error).message }),
         );
@@ -318,9 +319,9 @@ export async function startSandbox(
   const undo: (() => void)[] = [];
   for (const { workflows, batches, assesses, finds, ...def } of declared.objects ?? []) {
     // The object may be read as someone a team subscription names (flows/plugins/object-read.ts): the caller's ctx decides which connection.
-    const invoke = (t: string) => (ctx: PluginContext, arg: string | string[] | PluginAssessFacts) => {
+    const invoke = (t: string) => async (ctx: PluginContext, arg: string | string[] | PluginAssessFacts) => {
       const toolCtx: ToolContext = { app, userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, spaces: [ctx.spaceId], tools: new Set() };
-      return ask({ t, kind: def.kind, arg, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: opts.settings(ctx.userId) } }, toolCtx, undefined, undefined, undefined, ctx.connection);
+      return ask({ t, kind: def.kind, arg, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: await opts.settings(ctx.userId) } }, toolCtx, undefined, undefined, undefined, ctx.connection);
     };
     undo.push(registerObject(plugin.id, {
       ...def,
@@ -334,9 +335,9 @@ export async function startSandbox(
   }
   for (const def of declared.hooks ?? []) undo.push(registerHook(plugin.id, {
     ...def,
-    handle: (ctx, req) => {
+    handle: async (ctx, req) => {
       const toolCtx: ToolContext = { app, userId: ctx.userId, spaceId: ctx.spaceId, runId: null, actor: ctx.actor, spaces: [ctx.spaceId], tools: new Set() };
-      return ask({ t: "hook", name: def.name, req, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: null, actor: ctx.actor, conversationId: null, settings: opts.settings(ctx.userId) } }, toolCtx);
+      return ask({ t: "hook", name: def.name, req, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: null, actor: ctx.actor, conversationId: null, settings: await opts.settings(ctx.userId) } }, toolCtx);
     },
   }, def.accepts ? (req, state) => ask({ t: "hook.accept", name: def.name, req, state }) : undefined));
   for (const t of declared.tools) {
@@ -353,7 +354,7 @@ export async function startSandbox(
         writes: pluginWrites(plugin.id, t, t.jsonSchema.properties ?? {}),
         available: t.whenConnected ? opts.connected : undefined,
         // After act_as in a rule run, the plugin sees the member it works for (acting.ts).
-        handler: withObjectActions(plugin.id, t.name, (call, args) => { const ctx = asActing(call); return ask({ t: "call", tool: t.name, args, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: opts.settings(ctx.userId) } }, ctx).then(String); }),
+        handler: withObjectActions(plugin.id, t.name, async (call, args) => { const ctx = asActing(call); return ask({ t: "call", tool: t.name, args, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: await opts.settings(ctx.userId) } }, ctx).then(String); }),
       },
       { approval: t.approval },
     );

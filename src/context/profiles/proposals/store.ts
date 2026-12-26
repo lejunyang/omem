@@ -51,24 +51,24 @@ export function profileExists(app: App, name: string) {
   return isBuiltinRole(name) || !!findAgentSpec(app, name);
 }
 
-export function createProposal(app: App, input: { target: string; kind: ProposalKind; title: string; reason: string; content: unknown; runId: string | null }) {
+export async function createProposal(app: App, input: { target: string; kind: ProposalKind; title: string; reason: string; content: unknown; runId: string | null }) {
   if (!profileExists(app, input.target)) throw new HttpError(404, `没有 Agent 档案或内置角色 ${input.target}`);
   const content = proposalContent[input.kind].parse(input.content);
   // Said 不要 to this change of this profile before, and it reads the same (items/choices.ts): not proposed again.
   const share = input.kind === "share" ? proposalContent.share.parse(content) : null;
-  const reviewers = share ? decisionMakers(app, shareDecision(share.to)) : [OWNER];
+  const reviewers = share ? await decisionMakers(app, shareDecision(share.to)) : [OWNER];
   for (const userId of reviewers) {
-    const said = mayPropose(app, userId, "profile", proposalTarget(input), share ? offeredVersion(share) : contentVersion(JSON.stringify(content)));
+    const said = await mayPropose(app, userId, "profile", proposalTarget(input), share ? offeredVersion(share) : contentVersion(JSON.stringify(content)));
     if (!said.ok) throw new HttpError(409, `${said.why}：同样的改动不再提，内容变了才可以再提`);
   }
   // Names and titles need not be unique. A new offer only replaces the same person's earlier version.
-  const pending = all<{ id: string; body: string }>(app.db, "select id,body from profile_proposals where target=? and kind=? and title=? and status='pending'", input.target, input.kind, input.title);
+  const pending = await all<{ id: string; body: string }>(app.db, "select id,body from profile_proposals where target=? and kind=? and title=? and status='pending'", input.target, input.kind, input.title);
   const same = share ? pending.find(p => {
     const prior = proposalContent.share.safeParse(JSON.parse(p.body));
     return prior.success && prior.data.from === share.from && prior.data.source === share.source && prior.data.to === share.to && prior.data.name === share.name;
   }) : pending[0];
   const id = same?.id ?? newId("pp");
-  run(
+  await run(
     app.db,
     `insert into profile_proposals(id, target, kind, title, body, reason, status, run_id, created_at) values(?,?,?,?,?,?,'pending',?,?)
      on conflict(id) do update set body = excluded.body, reason = excluded.reason, run_id = excluded.run_id, created_at = excluded.created_at, expiry_notice_at = null`,

@@ -1,6 +1,7 @@
 // Telegram bot channel (docs/v2/restructure/channels.md §2.10): one instance `telegram` on the channel
 // contract. The configured owner (telegram.ownerChatId) and members bound to `telegram` in identities talk
 // to the assistant; a Telegram user's id is also their private chat id, which is where notifications go.
+import { dbTurn } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { identitiesOf } from "../../../core/users.ts";
 import type { Notification } from "../../../kernel/asks/notify.ts";
@@ -74,18 +75,18 @@ function telegramInstance(app: App, api: TelegramApi, stop: () => void) {
     owner: () => cfg.ownerChatId,
     unboundHint: (senderId) => `这个机器人还没有绑定主人。请在 omem 配置中设置 telegram.ownerChatId 为 ${senderId}，然后重启服务。`,
     send,
-    direct: (userId) => {
-      const chatId = userId === "owner" ? cfg.ownerChatId : identitiesOf(app, userId).find((i) => i.channel === ID)?.external_id;
+    direct: async (userId) => {
+      const chatId = userId === "owner" ? cfg.ownerChatId : (await identitiesOf(app, userId)).find((i) => i.channel === ID)?.external_id;
       return chatId ? { channel: ID, chatId, kind: "p2p" } : null;
     },
     edit: (ref, markdown) => editText(api, ref, markdown),
     // Like the text default, except that a newer state of a notification edits the messages the earlier one went out as.
     notice: async (n: Notification) => {
-      const to = inst.direct(n.userId);
+      const to = await inst.direct(n.userId);
       if (!to) return;
       const parts = chunkMessage(`${n.title}\n${n.body}`, MAX);
       const mine = (r: SentRef) => r.chatId === to.chatId;
-      const earlier = n.replaces ? noticeRefs(app, n.replaces) : { parts: [], stale: [] };
+      const earlier = n.replaces ? await noticeRefs(app, n.replaces) : { parts: [], stale: [] };
       const old = earlier.parts.filter(mine);
       // Out of date once this state is shown: what earlier states left behind, and the earlier messages it does not reuse.
       const outdated = earlier.stale.filter(mine);
@@ -105,7 +106,7 @@ function telegramInstance(app: App, api: TelegramApi, stop: () => void) {
         for (const part of parts) ids.push((await send(to, part)).messageId);
         outdated.push(...old);
       }
-      keepNoticeRefs(app, n.id, to.chatId, ids, await retire(outdated));
+      await keepNoticeRefs(app, n.id, to.chatId, ids, await retire(outdated));
     },
     stop,
   };
@@ -123,6 +124,6 @@ export async function startTelegram(app: App) {
   let undo = () => {};
   const { inst, onCallback } = telegramInstance(app, api, () => { stopped = true; undo(); });
   undo = registerChannel(app, inst);
-  void pollTelegram(app, inst, api, onCallback, () => stopped);
+  void dbTurn(() => pollTelegram(app, inst, api, onCallback, () => stopped));
   console.log("[omem] Telegram 机器人已启动");
 }

@@ -254,11 +254,11 @@ export async function installPlugin(app: App, spec: string, opts: { build?: stri
 }
 
 /** Remove an installed plugin's directory (only one this installer put there). */
-export function removeInstalled(app: App, id: string) {
+export async function removeInstalled(app: App, id: string) {
   const dir = checkedTarget(app, id);
   if (!installInfo(dir)) throw new HttpError(400, `插件 ${id} 不是装进来的，不删除；要删就自己删 ${dir}`);
   rmSync(dir, { recursive: true, force: true });
-  removeSeededAnswers(app, id);
-  forgetPluginHooks(app, id);
-  retireCredentialPlugin(app, id);
+  await removeSeededAnswers(app, id);
+  await forgetPluginHooks(app, id);
+  await retireCredentialPlugin(app, id);
 }

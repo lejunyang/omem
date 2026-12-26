@@ -48,15 +48,15 @@ async function run({ app, userId, runId }: GitPerson, dir: string, args: string[
     // A fetch writes packs and its one ref; settings, hooks and the borrowed objects stay as made here, so what the
     // command leaves can be read by this machine's Git (upload-pack is made for repositories nobody vouches for).
     const workspace = { ro: [temp, objects], rw: receive ? [join(temp, "objects", "pack"), join(temp, "refs")] : [] };
-    const account = { ...localAccount(app, userId, method.kind), env: credentialMemberEnv(app, userId, method) };
+    const account = { ...await localAccount(app, userId, method.kind), env: credentialMemberEnv(app, userId, method) };
     const profile = { ...catalogProfile({ id: method.kind, name: method.name, command: "git" }), ownAccount: account };
     const ctx: ToolContext = { app, runId, userId, commandHomeUser: userId, spaceId: "", spaces: [], tools: new Set(), actor: "agent", commandSandbox: { profile, workspace } };
     const signal = AbortSignal.any([method.signal, AbortSignal.timeout(TIMEOUT_MS)]);
-    const { child } = await collectedExecution(ctx, { command: "git", args, cwd: temp }, command, method, signal, (cwd) => {
-      if (!activeUser(findUser(app, userId)) || !usableCredential(app, userId, method.kind)) throw new Error("登录或账号刚刚变化了，再试一次");
-      const { action } = decide(app, { kind: "command", executable: "git", argv: args, cwd }, operationWho(ctx));
+    const { child } = await collectedExecution(ctx, { command: "git", args, cwd: temp }, command, method, signal, async (cwd) => {
+      if (!activeUser(await findUser(app, userId)) || !await usableCredential(app, userId, method.kind)) throw new Error("登录或账号刚刚变化了，再试一次");
+      const { action } = decide(app, { kind: "command", executable: "git", argv: args, cwd }, await operationWho(ctx));
       if (action === "deny" || action === "unavailable") throw new Error(`操作规则不允许 git ${args[0]}`);
-      audit(app, userId, "command.execute", "git", { runId, argv: args, cwd, holder: userId });
+      await audit(app, userId, "command.execute", "git", { runId, argv: args, cwd, holder: userId });
     });
     child.stdin!.end();
     const { execution, output } = await collect(child, signal);

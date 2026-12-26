@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type { AgentProfile, Config } from "../../../core/config.ts";
@@ -298,11 +299,11 @@ export const clefModel = (model: string) => model.trim().replace(/^@cf\/cloudfla
  */
 export type CategoryStatus = { ready: boolean; detail: string; provider?: string; model?: string; media?: DecisionMedia[] };
 
-export function categoryStatus(config: Config, cat: Category, home?: string): CategoryStatus {
+export async function categoryStatus(config: Config, cat: Category, home?: string): Promise<CategoryStatus> {
   if (cat !== "decision") return statusOf(config, cat, config.ai[cat], home);
   // Several decision models may be named: usable when any of them is. Says which one is asked first
   // (core/decision.ts decides the order per call) and how many more stand behind it.
-  const all = decisionStatuses(config, home);
+  const all = await decisionStatuses(config, home);
   if (!all.length) return { ready: false, detail: "没有选择提供方" };
   const ok = all.filter((s) => s.ready);
   if (!ok.length) return all[0];
@@ -325,21 +326,21 @@ export function decisionChoices(config: Config): DecisionChoice[] {
 }
 
 /** Whether one decision model (named in settings or not yet) is usable now. */
-export const decisionStatus = (config: Config, c: DecisionChoice, home?: string, tier = false): CategoryStatus & DecisionChoice => {
-  const s = statusOf(config, "decision", c, home, tier);
+export const decisionStatus = async (config: Config, c: DecisionChoice, home?: string, tier = false): Promise<CategoryStatus & DecisionChoice> => {
+  const s = await statusOf(config, "decision", c, home, tier);
   return { ...s, provider: c.provider, model: s.model ?? c.model };
 };
 
 /** Each named decision model and whether it is usable now, in the order settings list them. */
-export function decisionStatuses(config: Config, home?: string): (CategoryStatus & DecisionChoice)[] {
-  return decisionChoices(config).map((c) => {
-    const s = statusOf(config, "decision", c, home);
+export async function decisionStatuses(config: Config, home?: string): Promise<(CategoryStatus & DecisionChoice)[]> {
+  return seqMap(decisionChoices(config), async (c) => {
+    const s = await statusOf(config, "decision", c, home);
     // `model` is the one that will be asked: the provider's default when settings leave it empty.
     return { ...s, provider: c.provider, model: s.model ?? c.model };
   });
 }
 
-function statusOf(config: Config, cat: Category, c: { provider: string; model: string; api?: string }, home?: string, tier = false): CategoryStatus {
+async function statusOf(config: Config, cat: Category, c: { provider: string; model: string; api?: string }, home?: string, tier = false): Promise<CategoryStatus> {
   if (cat === "decision" && c.provider === "startlux") {
     const ready = !!config.guard.modelDir;
     return { ready, detail: ready ? "本机的 StartLux-Decision" : "本机模型还没装：在这台机器上运行 omem setup guard", provider: "startlux", model: "StartLux-Decision" };
@@ -356,7 +357,7 @@ function statusOf(config: Config, cat: Category, c: { provider: string; model: s
   const model = c.model || (home ? modelChoices(home, p, field).default : builtinDefault(field, p.kind));
   if (!model) return { ready: false, detail: "要填写模型" };
   const media = cat === "decision" ? decisionMedia(p.kind, model) : [];
-  return { ready: true, detail: `${p.name || p.id} · ${modelLabel(model)}`, provider: p.id, model, ...(media.length ? { media } : {}) };
+  return { ready: true, detail: `${p.name || p.id} · ${await modelLabel(model)}`, provider: p.id, model, ...(media.length ? { media } : {}) };
 }
 
 // ------------------------------------------------------------------ detected models

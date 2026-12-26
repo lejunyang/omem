@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
@@ -14,9 +15,9 @@ import { createRun, type RunContext, runUser } from "../../../kernel/agent/run/r
  * the owner's to customize on the Agent page (its guide, its model, skills attached to it, e.g. one that
  * also creates the test cases on an internal test platform), so the host only gives it the item.
  */
-export function startReqSplit(app: App, opts: { itemId: string; space?: string; note?: string; userId: string; parentId?: string | null }) {
+export async function startReqSplit(app: App, opts: { itemId: string; space?: string; note?: string; userId: string; parentId?: string | null }) {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
-  const item = getItem(app, opts.itemId);
+  const item = await getItem(app, opts.itemId);
   if (item.userId !== opts.userId) throw new HttpError(403, "只能拆自己的事项");
   return createRun(app, {
     kind: "req-split",
@@ -30,11 +31,11 @@ export function startReqSplit(app: App, opts: { itemId: string; space?: string; 
 
 export async function runReqSplit(ctx: RunContext) {
   const { itemId, note } = ctx.run.input as { itemId: string; note?: string };
-  const user = runUser(ctx.app, ctx.run.id);
+  const user = await runUser(ctx.app, ctx.run.id);
   const spaceId = ctx.run.spaceId!;
-  const tree = reqTree(ctx.app, spaceId, { tests: false, depth: 4 });
+  const tree = await reqTree(ctx.app, spaceId, { tests: false, depth: 4 });
   // How the owner fixed earlier splits in this space: the same kind of thing should come out right now.
-  const fixes = ownerCorrections(ctx.app, { spaceId, limit: 15 });
+  const fixes = await ownerCorrections(ctx.app, { spaceId, limit: 15 });
   const task = [
     `给事项 ${itemId} 拆需求点，写进空间 ${spaceId} 的需求树。`,
     await materialsBrief(ctx.app, itemId, user),
@@ -53,7 +54,7 @@ export async function runReqSplit(ctx: RunContext) {
     onEvent: (e) => ctx.event(e.type, e),
     userId: user,
   });
-  run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
+  await run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   const scoped = await scopeItem(ctx.app, ctx.run.id, itemId, user);
   return { summary: r.text.trim(), scoped };
 }
@@ -62,13 +63,13 @@ export async function runReqSplit(ctx: RunContext) {
 async function scopeItem(app: App, runId: string, itemId: string, userId: string) {
   const { all } = await import("../../../core/db.ts");
   const { findReq, reqPath } = await import("../../../context/items/work/requirements.ts");
-  const touched = all<{ node_id: string }>(app.db, "select distinct node_id from req_versions where run_id = ?", runId).map((r) => findReq(app, r.node_id)).filter((n) => !!n && n.status === "active");
+  const touched = (await seqMap(await all<{ node_id: string }>(app.db, "select distinct node_id from req_versions where run_id = ?", runId), (r) => findReq(app, r.node_id))).filter((n) => !!n && n.status === "active");
   const ids = new Set(touched.map((n) => n!.id));
   // A node whose ancestor was also touched is covered by it; otherwise the node itself (a feature
   // added under an existing page scopes just that feature, not the whole page).
-  const tops = touched.filter((n) => !reqPath(app, n!).slice(0, -1).some((a) => ids.has(a.id))).map((n) => n!.id);
+  const tops = (await seqFilter(touched, async (n) => !(await reqPath(app, n!)).slice(0, -1).some((a) => ids.has(a.id)))).map((n) => n!.id);
   if (!tops.length) return 0;
   const { addLocalMaterials } = await import("../../../context/items/work/materials.ts");
-  addLocalMaterials(app, itemId, tops.map((ref) => ({ kind: "req" as const, ref })), userId, "agent");
+  await addLocalMaterials(app, itemId, tops.map((ref) => ({ kind: "req" as const, ref })), userId, "agent");
   return tops.length;
 }

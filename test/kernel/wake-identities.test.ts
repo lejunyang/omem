@@ -12,19 +12,19 @@ import { endActing, setActing } from "../../src/loops/rules/acting.ts";
 import { startServer } from "../../src/app/http/server.ts";
 import { testApp } from "../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
 
-function team() {
-  const app = testApp();
+async function team() {
+  const app = await testApp();
   apps.push(app);
   const spaceId = "project";
-  createSpace(app, { id: spaceId, name: "项目 A" });
+  await createSpace(app, { id: spaceId, name: "项目 A" });
   for (const id of ["editor", "manager"]) {
-    createUser(app, { id, name: id, role: id === "manager" ? "admin" : "member" });
-    addMember(app, spaceId, id, "editor");
+    await createUser(app, { id, name: id, role: id === "manager" ? "admin" : "member" });
+    await addMember(app, spaceId, id, "editor");
   }
-  const thread = createThread(app, { channel: "web", spaceId, userId: "owner" });
+  const thread = await createThread(app, { channel: "web", spaceId, userId: "owner" });
   const target = { conversationId: thread.id };
   const origin = (userId: string) => createRun(app, { userId, spaceId, kind: "agent", title: "核对", input: { spec: "sample" } });
   const wake = (id: string): WakeInput => ({ target, note: "检查下一轮", setAt: new Date().toISOString(), setBy: { runId: id, agent: "sample" } });
@@ -33,117 +33,117 @@ function team() {
 }
 
 it("共享会话只把唤醒并进同一人的普通提问，备注关联实际接收的运行", async () => {
-  const { app, ask, origin, wake, thread } = team();
+  const { app, ask, origin, wake, thread } = await team();
   const first = await ask("owner");
-  const source = origin("editor");
-  const own = fireWake(app, wake(source.id)).runId!;
+  const source = await origin("editor");
+  const own = (await fireWake(app, wake(source.id))).runId!;
   expect(own).not.toBe(first.runId);
-  expect(runUser(app, own)).toBe("editor");
-  expect(getRun(app, own)).toMatchObject({ spaceId: "project", parentId: source.id, input: { userId: "editor", wake: true } });
-  expect(getRun(app, first.runId!).input.messageIds).toEqual([first.messageId]);
-  const joined = fireWake(app, wake(source.id));
+  expect(await runUser(app, own)).toBe("editor");
+  expect(await getRun(app, own)).toMatchObject({ spaceId: "project", parentId: source.id, input: { userId: "editor", wake: true } });
+  expect((await getRun(app, first.runId!)).input.messageIds).toEqual([first.messageId]);
+  const joined = await fireWake(app, wake(source.id));
   expect(joined.runId).toBe(own);
-  const notes = threadMessages(app, thread.id).filter(m => m.meta.wake);
+  const notes = (await threadMessages(app, thread.id)).filter(m => m.meta.wake);
   expect(notes).toHaveLength(2);
   for (const note of notes) {
     expect(note.meta.userId).toBe("editor");
-    expect(one(app.db, "select run_id from messages where id=?", note.id)).toEqual({ run_id: own });
+    expect(await one(app.db, "select run_id from messages where id=?", note.id)).toEqual({ run_id: own });
   }
 });
 
 it("按回复跳过唤醒只看受益人自己说过的话，访客排队的提问不接收唤醒", async () => {
-  const { app, thread, origin, wake, target } = team();
-  const input = { ...wake(origin("editor").id), setAt: new Date(Date.now() - 10_000).toISOString(), skipIfOwnerSpoke: true };
-  addMessage(app, thread.id, "user", "我会看一下", null, {});
-  const first = fireWake(app, input);
+  const { app, thread, origin, wake, target } = await team();
+  const input = { ...wake((await origin("editor")).id), setAt: new Date(Date.now() - 10_000).toISOString(), skipIfOwnerSpoke: true };
+  await addMessage(app, thread.id, "user", "我会看一下", null, {});
+  const first = await fireWake(app, input);
   expect(first.runId).toBeTruthy();
-  cancelRun(app, first.runId!);
-  addMessage(app, thread.id, "user", "我来处理", null, { userId: "editor" });
-  expect(fireWake(app, input).skipped).toBeTruthy();
+  await cancelRun(app, first.runId!);
+  await addMessage(app, thread.id, "user", "我来处理", null, { userId: "editor" });
+  expect((await fireWake(app, input)).skipped).toBeTruthy();
   const guest = await receive(app, { ...target, userId: "owner", text: "查进度", asker: "访客", askerId: "guest" });
   expect(guest.runId).toBeTruthy();
-  const fired = fireWake(app, wake(origin("owner").id));
+  const fired = await fireWake(app, wake((await origin("owner")).id));
   expect(fired.runId).not.toBe(guest.runId);
-  run(app.db, "update runs set status='running' where id=?", guest.runId);
-  expect(takeSteering(app, guest.runId!)).toBeNull();
+  await run(app.db, "update runs set status='running' where id=?", guest.runId);
+  expect(await takeSteering(app, guest.runId!)).toBeNull();
 });
 
 it("正在回答的成员收不到另一人的唤醒，同一成员可以接续旧运行", async () => {
-  const { app, ask, origin, wake } = team();
+  const { app, ask, origin, wake } = await team();
   const first = await ask("editor");
   // Legacy rows may have the user only on the run, outside the input.
-  const initial = getRun(app, first.runId!);
+  const initial = await getRun(app, first.runId!);
   const { userId, ...input } = initial.input;
   expect(userId).toBe("editor");
-  run(app.db, "update runs set status='running', input=? where id=?", JSON.stringify(input), initial.id);
-  const other = fireWake(app, wake(origin("owner").id)).runId!;
-  expect(takeSteering(app, initial.id)).toBeNull();
-  expect(getRun(app, other).status).toBe("queued");
-  cancelRun(app, other);
-  const same = fireWake(app, wake(initial.id)).runId!;
-  expect(takeSteering(app, initial.id)).toContain("检查下一轮");
-  expect(getRun(app, same).output.steeredInto).toBe(initial.id);
+  await run(app.db, "update runs set status='running', input=? where id=?", JSON.stringify(input), initial.id);
+  const other = (await fireWake(app, wake((await origin("owner")).id))).runId!;
+  expect(await takeSteering(app, initial.id)).toBeNull();
+  expect((await getRun(app, other)).status).toBe("queued");
+  await cancelRun(app, other);
+  const same = (await fireWake(app, wake(initial.id))).runId!;
+  expect(await takeSteering(app, initial.id)).toContain("检查下一轮");
+  expect((await getRun(app, same)).output.steeredInto).toBe(initial.id);
 });
 
-it("已批准的一步、移交给指定运行的消息、指定 AI 的提问都不接收额外指令", () => {
-  const { app, origin, wake, thread } = team();
-  const source = origin("editor");
+it("已批准的一步、移交给指定运行的消息、指定 AI 的提问都不接收额外指令", async () => {
+  const { app, origin, wake, thread } = await team();
+  const source = await origin("editor");
   for (const special of [{ itemStepApproval: "step" }, { passedOn: { frontRunId: "front" } }, { turnAi: { profile: "sample" } }, { aiLoginWait: true }]) {
-    const queued = createRun(app, { kind: "ask", title: "限定任务", spaceId: "project", lane: thread.id, userId: "editor",
+    const queued = await createRun(app, { kind: "ask", title: "限定任务", spaceId: "project", lane: thread.id, userId: "editor",
       input: { conversationId: thread.id, messageIds: ["original"], ...special } });
-    const fired = fireWake(app, wake(source.id)).runId!;
+    const fired = (await fireWake(app, wake(source.id))).runId!;
     expect(fired).not.toBe(queued.id);
-    expect(getRun(app, queued.id).input.messageIds).toEqual(["original"]);
-    cancelRun(app, queued.id);
-    cancelRun(app, fired);
+    expect((await getRun(app, queued.id)).input.messageIds).toEqual(["original"]);
+    await cancelRun(app, queued.id);
+    await cancelRun(app, fired);
   }
 });
 
-it("交给另一档案时使用成员的个人空间，同名档案也不能借用别人的会话或权限", () => {
-  const { app, origin, wake } = team();
-  const source = origin("editor");
-  const other = origin("owner");
-  run(app.db, "update runs set input=? where id=?", JSON.stringify({ spec: "sample", lark: { chats: ["demo"] }, fullAccess: true }), other.id);
-  setRunOutput(app, other.id, { sessionId: "other-session" });
+it("交给另一档案时使用成员的个人空间，同名档案也不能借用别人的会话或权限", async () => {
+  const { app, origin, wake } = await team();
+  const source = await origin("editor");
+  const other = await origin("owner");
+  await run(app.db, "update runs set input=? where id=?", JSON.stringify({ spec: "sample", lark: { chats: ["demo"] }, fullAccess: true }), other.id);
+  await setRunOutput(app, other.id, { sessionId: "other-session" });
   for (const target of [{ spec: "second" }, { spec: "sample", resumeRunId: other.id }]) {
-    const id = fireWake(app, { ...wake(source.id), target }).runId!;
-    expect(runUser(app, id)).toBe("editor");
-    expect(getRun(app, id).spaceId).toBe("personal-editor");
-    for (const key of ["lark", "fullAccess", "resumeSessionId"]) expect(getRun(app, id).input).not.toHaveProperty(key);
+    const id = (await fireWake(app, { ...wake(source.id), target })).runId!;
+    expect(await runUser(app, id)).toBe("editor");
+    expect((await getRun(app, id)).spaceId).toBe("personal-editor");
+    for (const key of ["lark", "fullAccess", "resumeSessionId"]) expect((await getRun(app, id)).input).not.toHaveProperty(key);
   }
   const same = { ...wake(source.id), target: { spec: "sample", resumeRunId: source.id } };
-  setRunOutput(app, source.id, { sessionId: "own-session" });
-  expect(getRun(app, fireWake(app, same).runId!)).toMatchObject({ spaceId: "project", input: { resumeSessionId: "own-session" } });
-  removeMember(app, "project", "editor");
-  expect(fireWake(app, same).skipped).toBeTruthy();
-  expect(fireWake(app, wake(source.id)).skipped).toBeTruthy();
-  expect(fireWake(app, { ...wake(source.id), target: { ...wake(source.id).target, spec: "second" } }).skipped).toMatch(/无权/);
-  expect(fireWake(app, { ...wake(source.id), target: { conversationId: "removed", spec: "second" } }).skipped).toMatch(/不存在/);
-  updateUser(app, "editor", { disabled: true });
-  expect(fireWake(app, { ...wake(source.id), target: { spec: "second" } }).skipped).toBeTruthy();
+  await setRunOutput(app, source.id, { sessionId: "own-session" });
+  expect(await getRun(app, (await fireWake(app, same)).runId!)).toMatchObject({ spaceId: "project", input: { resumeSessionId: "own-session" } });
+  await removeMember(app, "project", "editor");
+  expect((await fireWake(app, same)).skipped).toBeTruthy();
+  expect((await fireWake(app, wake(source.id))).skipped).toBeTruthy();
+  expect((await fireWake(app, { ...wake(source.id), target: { ...wake(source.id).target, spec: "second" } })).skipped).toMatch(/无权/);
+  expect((await fireWake(app, { ...wake(source.id), target: { conversationId: "removed", spec: "second" } })).skipped).toMatch(/不存在/);
+  await updateUser(app, "editor", { disabled: true });
+  expect((await fireWake(app, { ...wake(source.id), target: { spec: "second" } })).skipped).toBeTruthy();
 });
 
 it("子任务没有父运行时，交回报告仍归子任务的成员", async () => {
-  const { app, thread, origin } = team();
-  const child = origin("editor");
-  const wake = returnChildReport(app, child, thread.id, "sample", "核实", "核实完成");
+  const { app, thread, origin } = await team();
+  const child = await origin("editor");
+  const wake = await returnChildReport(app, child, thread.id, "sample", "核实", "核实完成");
   const result = await __testHandlers.get("wake")!({ app, run: wake, event() {}, output() {}, signal: new AbortController().signal });
   const id = String(result?.runId);
-  expect(runUser(app, id)).toBe("editor");
-  expect(getRun(app, id).input).toMatchObject({ userId: "editor", wake: true });
+  expect(await runUser(app, id)).toBe("editor");
+  expect((await getRun(app, id)).input).toMatchObject({ userId: "editor", wake: true });
 });
 
 it("同一会话按用户限制和去重。管理档案的成员只列出、取消自己的唤醒", async () => {
-  const { app, origin, wake } = team();
-  const own = wake(origin("manager").id), other = wake(origin("editor").id);
-  const code = createRun(app, { kind: "code", title: "项目 A", spaceId: "project", userId: "editor" });
-  const waiting = scheduleRoundWake(app, other, code.id);
-  const mine = scheduleRoundWake(app, own, code.id);
+  const { app, origin, wake } = await team();
+  const own = wake((await origin("manager")).id), other = wake((await origin("editor")).id);
+  const code = await createRun(app, { kind: "code", title: "项目 A", spaceId: "project", userId: "editor" });
+  const waiting = await scheduleRoundWake(app, other, code.id);
+  const mine = await scheduleRoundWake(app, own, code.id);
   expect(mine.id).not.toBe(waiting.id);
-  expect(scheduleRoundWake(app, own, code.id)).toEqual({ id: mine.id, existing: true });
-  for (let i = 0; i < 4; i++) scheduleWake(app, { ...other, at: wakeTime("1h") });
-  expect(() => scheduleWake(app, { ...other, at: wakeTime("1h") })).toThrow(/上限/);
-  const headers = { authorization: "Bearer " + createApiToken(app, "manager") };
+  expect(await scheduleRoundWake(app, own, code.id)).toEqual({ id: mine.id, existing: true });
+  for (let i = 0; i < 4; i++) await scheduleWake(app, { ...other, at: wakeTime("1h") });
+  await expect(() => scheduleWake(app, { ...other, at: wakeTime("1h") })).rejects.toThrow(/上限/);
+  const headers = { authorization: "Bearer " + await createApiToken(app, "manager") };
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const list = await server.inject({ url: "/api/wakes", headers });
@@ -151,29 +151,29 @@ it("同一会话按用户限制和去重。管理档案的成员只列出、取�
     const cancel = (id: string) => server.inject({ method: "DELETE", url: "/api/wakes/" + id, headers });
     expect((await cancel(waiting.id)).statusCode).toBe(404);
     expect((await cancel(mine.id)).statusCode).toBe(200);
-    expect(getRun(app, waiting.id).status).toBe("queued");
-    expect(getRun(app, mine.id).status).toBe("cancelled");
+    expect((await getRun(app, waiting.id)).status).toBe("queued");
+    expect((await getRun(app, mine.id)).status).toBe("cancelled");
   } finally { await server.close(); }
 });
 
 it("规则只借登录时唤醒归本人，为成员做时按设定那一刻的受益人排队和执行", async () => {
-  const { app, thread } = team();
-  const parent = createRun(app, { title: "项目 A", kind: "ask", spaceId: "project", userId: "owner", input: { conversationId: thread.id } });
+  const { app, thread } = await team();
+  const parent = await createRun(app, { title: "项目 A", kind: "ask", spaceId: "project", userId: "owner", input: { conversationId: thread.id } });
   const token = issueToolToken({ runId: parent.id, userId: "owner", spaceId: "project", spaces: null, tools: null, actor: "agent" });
-  const ctx = toolContextForToken(app, token)!;
+  const ctx = (await toolContextForToken(app, token))!;
   try {
     for (const forMember of [false, true]) {
-      setActing(app, parent.id, "editor", forMember);
+      await setActing(app, parent.id, "editor", forMember);
       const result = await callTool(ctx, "wake", { note: "等待反馈", after: "5m" });
       endActing(parent.id);
       expect(result.isError, result.text).not.toBe(true);
-      const id = pendingWakes(app)[0].id;
+      const id = (await pendingWakes(app))[0].id;
       const expected = forMember ? "editor" : "owner";
-      expect(runUser(app, id)).toBe(expected);
-      const fired = await __testHandlers.get("wake")!({ app, run: getRun(app, id), event() {}, output() {}, signal: new AbortController().signal });
-      expect(runUser(app, String(fired?.runId))).toBe(expected);
-      cancelRun(app, id);
-      for (const queued of listRuns(app, { kind: "ask" })) if (queued.id !== parent.id) cancelRun(app, queued.id);
+      expect(await runUser(app, id)).toBe(expected);
+      const fired = await __testHandlers.get("wake")!({ app, run: await getRun(app, id), event() {}, output() {}, signal: new AbortController().signal });
+      expect(await runUser(app, String(fired?.runId))).toBe(expected);
+      await cancelRun(app, id);
+      for (const queued of await listRuns(app, { kind: "ask" })) if (queued.id !== parent.id) await cancelRun(app, queued.id);
     }
-  } finally { endActing(parent.id); revokeToolToken(token); }
+  } finally { endActing(parent.id); await revokeToolToken(token); }
 });

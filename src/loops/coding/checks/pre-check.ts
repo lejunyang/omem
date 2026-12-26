@@ -39,14 +39,14 @@ export type Brief = z.infer<typeof briefSchema>;
 export type PreCheck = Brief & { at: string; by: { profile: string; model?: string; effort?: string } | null };
 
 /** The brief of a delegation (kept on its first run), or null. */
-export function preCheckOf(app: App, rootId: string): PreCheck | null {
-  const v = getRun(app, rootId).output.preCheck as PreCheck | undefined;
+export async function preCheckOf(app: App, rootId: string): Promise<PreCheck | null> {
+  const v = (await getRun(app, rootId)).output.preCheck as PreCheck | undefined;
   return v && typeof v.summary === "string" ? v : null;
 }
 
 /** What submit_brief stores: on the delegation's first run, before the coder starts. */
-export function savePreCheck(app: App, rootId: string, brief: Brief) {
-  setRunOutput(app, rootId, { preCheck: { ...brief, at: new Date().toISOString(), by: null } satisfies PreCheck });
+export async function savePreCheck(app: App, rootId: string, brief: Brief) {
+  await setRunOutput(app, rootId, { preCheck: { ...brief, at: new Date().toISOString(), by: null } satisfies PreCheck });
 }
 
 const list = (items: string[]) => items.map((x) => `- ${x}`).join("\n");
@@ -116,13 +116,13 @@ export async function runPreCheck(app: App, o: { run: Run; task: string; spaces:
       signal: stop.signal,
       onEvent: (e) => o.event(e.type, { ...e, phase: "pre-check" }),
     });
-    const pc = preCheckOf(app, o.run.id);
+    const pc = await preCheckOf(app, o.run.id);
     if (!pc) {
       o.event("status", { phase: "pre-check", text: `编码前检查没有交结果，直接开始编码：${truncate(String(res.text ?? ""), 300)}` });
       return null;
     }
     const done = { ...pc, by: res.ai };
-    setRunOutput(app, o.run.id, { preCheck: done });
+    await setRunOutput(app, o.run.id, { preCheck: done });
     o.event("status", { phase: "pre-check", text: `编码前检查：${preCheckLine(done)}` });
     return done;
   } catch (e) {

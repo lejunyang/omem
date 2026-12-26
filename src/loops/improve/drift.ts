@@ -6,10 +6,10 @@ import type { CodeTask } from "../coding/tasks/code-tasks.ts";
 import type { LongTask } from "../supervise/long-tasks.ts";
 import { wakeSupervisor } from "../supervise/supervisor.ts";
 
-export function checkTaskDuration(app: App, task: CodeTask): string | null {
+export async function checkTaskDuration(app: App, task: CodeTask): Promise<string | null> {
   if (task.origin.deadline && Date.now() > Date.parse(task.origin.deadline)) return `T${task.seq} 超过指定时限 ${task.origin.deadline}`;
   if (!task.origin.startedAt) return null;
-  const durations = all(app.db, `select (julianday(json_extract(origin,'$.finishedAt'))-julianday(json_extract(origin,'$.startedAt')))*86400000 ms
+  const durations = await all(app.db, `select (julianday(json_extract(origin,'$.finishedAt'))-julianday(json_extract(origin,'$.startedAt')))*86400000 ms
     from code_tasks where work_id=? and state='done' and id!=? and (julianday(json_extract(origin,'$.finishedAt'))-julianday(json_extract(origin,'$.startedAt')))*86400000>0 order by ms`, task.workId, task.id) as { ms: number }[];
   if (!durations.length) return null;
   const middle = Math.floor(durations.length / 2);
@@ -25,12 +25,12 @@ export function inScope(scope: string[], repo: string, path: string) {
   });
 }
 
-export function checkCheckpoint(app: App, task: LongTask, work: string, seq: number, repo: string, dir: string, middle: string, head: string) {
+export async function checkCheckpoint(app: App, task: LongTask, work: string, seq: number, repo: string, dir: string, middle: string, head: string) {
   if (middle === head) return;
   const paths = git(dir, ["diff", "--name-only", "--no-renames", "-z", middle, head]);
   const outside = paths.ok && task.brief.scope.length ? paths.stdout.split("\0").filter(p => p && !inScope(task.brief.scope, repo, p)) : [];
   if (outside.length) {
     const note = `交办 ${work} 检查点 ${seq}（${middle} → ${head}）\n超出任务书范围：${outside.slice(0, 20).map(p => repo + "/" + p).join("、")}`;
-    wakeSupervisor(app, task.id, note, { immediate: true, drift: true });
+    await wakeSupervisor(app, task.id, note, { immediate: true, drift: true });
   }
 }

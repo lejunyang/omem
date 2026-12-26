@@ -35,6 +35,6 @@ export function diffObject(app: App, def: RegisteredObject, old: Seen, next: See
 }
 
 /** 记进每件关联事项的变化：上级线的时间线、线上的人收到的变化和“要不要重看这条线”都从这里取。 */
-export function recordObjectChange(app: App, id: string, itemIds: string[], at: string, summary: string, type: ChangeType) {
-  for (const itemId of itemIds) recordChange(app, { itemId, type, summary, origin: "object", source: `object:${id}@${at}` });
+export async function recordObjectChange(app: App, id: string, itemIds: string[], at: string, summary: string, type: ChangeType) {
+  for (const itemId of itemIds) await recordChange(app, { itemId, type, summary, origin: "object", source: `object:${id}@${at}` });
 }

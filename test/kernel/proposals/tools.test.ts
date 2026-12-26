@@ -12,17 +12,17 @@ import { fixtureKind, promotionInput, proposalUsers } from "./fixtures.ts";
 
 const kind = fixtureKind("tool.note");
 const names = ["list_proposals", "read_proposal", "propose_promotion"];
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
-function context(spaces: string[] | null = ["team-a"]): ToolContext {
-  const app = testApp();
+async function context(spaces: string[] | null = ["team-a"]): Promise<ToolContext> {
+  const app = await testApp();
   apps.push(app);
-  proposalUsers(app);
+  await proposalUsers(app);
   return { app, userId: "author", runId: null, spaceId: "team-a", spaces, tools: new Set(names), actor: "agent" };
 }
 
-it("三个工具恰好在proposals分组，内置角色里只有主助手携带，也没有决定工具", () => {
-  const ctx = context();
+it("三个工具恰好在proposals分组，内置角色里只有主助手携带，也没有决定工具", async () => {
+  const ctx = await context();
   expect(expandTools(["group:proposals"])).toEqual(names);
   for (const name of names) expect(TOOL_GROUPS.filter(group => group.tools.includes(name))).toHaveLength(1);
   for (const role of roleNames) for (const name of names) {
@@ -33,7 +33,7 @@ it("三个工具恰好在proposals分组，内置角色里只有主助手携带�
 });
 
 it("晋升工具拒绝未知种类、无创建能力和不合登记schema的内容", async () => {
-  const ctx = context();
+  const ctx = await context();
   const input = { ...promotionInput(), kind: kind.id };
   for (const value of [{ ...input, kind: "missing" }, { ...input, kind: "skill.share" },
     { ...input, content: { text: 42 } }, { ...input, content: { text: "" } }]) {
@@ -45,7 +45,7 @@ it("晋升工具拒绝未知种类、无创建能力和不合登记schema的内�
 });
 
 it("模型不能传来源人、决定名单和源版本，本轮工具身份是来源人", async () => {
-  const ctx = context();
+  const ctx = await context();
   for (const extra of [{ from: { userId: "manager" } }, { origin: { userId: "manager" } },
     { approvers: ["manager"] }, { sourceVersion: "v1" }]) {
     expect((await callTool(ctx, "propose_promotion", { kind: kind.id, ...promotionInput(), ...extra })).isError).toBe(true);
@@ -59,9 +59,9 @@ it("模型不能传来源人、决定名单和源版本，本轮工具身份是�
 });
 
 it("读取与晋升限定在本轮空间，合并各空间页不重复并保持稳定游标", async () => {
-  const ctx = context(["team-a"]);
+  const ctx = await context(["team-a"]);
   const p = await submitProposal(ctx.app, { userId: ctx.userId, runId: null }, { kind: kind.id, input: promotionInput() });
-  for (let i = 0; i < 6; i++) insertProposal(ctx.app.db, { ...p, ref: { kind: kind.id, id: `scope-${i}` },
+  for (let i = 0; i < 6; i++) await insertProposal(ctx.app.db, { ...p, ref: { kind: kind.id, id: `scope-${i}` },
     from: { level: "space", spaceId: "team-b" }, to: { level: "space", spaceId: i % 2 ? "team-a" : "team-b" },
     createdAt: "2090-01-01T00:00:00.000Z", origin: { ...p.origin, userId: "author" } });
   const page = await callTool(ctx, "list_proposals", { kind: kind.id, limit: 2 });
@@ -75,7 +75,7 @@ it("读取与晋升限定在本轮空间，合并各空间页不重复并保持�
   ctx.writable = [];
   expect((await callTool(ctx, "propose_promotion", { kind: kind.id, ...promotionInput() })).isError).toBe(true);
   ctx.spaces = ["team-a", "team-b"];
-  addMember(ctx.app, "team-b", "author", "reader");
+  await addMember(ctx.app, "team-b", "author", "reader");
   const both = await callTool(ctx, "list_proposals", { kind: kind.id, limit: 4 });
   const entries = JSON.parse(both.text) as ProposalPage;
   expect(entries.entries.map(p => p.ref.id)).toEqual(["scope-0", "scope-1", "scope-2", "scope-3"]);

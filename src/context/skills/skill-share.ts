@@ -24,10 +24,10 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,47}$/;
  * Offer `input.source`, one of `userId`'s own skills, to the team. Returns the proposal's id, or
  * `applied` when the person manages skills and it became a team skill at once.
  */
-export function proposeShare(app: App, userId: string, input: ShareInput, runId: string | null): { id: string | null; applied: boolean; name: string; where: string } {
+export async function proposeShare(app: App, userId: string, input: ShareInput, runId: string | null): Promise<{ id: string | null; applied: boolean; name: string; where: string }> {
   const to = input.to === "all" ? SHARE_ALL : input.to;
-  checkShareTarget(app, userId, to);
-  if (!mayOwnSkills(app, userId)) throw new HttpError(403, "你还不能提个人技能");
+  await checkShareTarget(app, userId, to);
+  if (!await mayOwnSkills(app, userId)) throw new HttpError(403, "你还不能提个人技能");
   const own = readPersonalSkill(app, userId, input.source);
   const name = input.name?.trim() || own.name;
   if (!NAME.test(name)) throw new HttpError(400, `名称不合法：${name}（小写字母、数字、连字符）`);
@@ -41,18 +41,18 @@ export function proposeShare(app: App, userId: string, input: ShareInput, runId:
     references,
     note: input.note?.trim() ?? "",
   });
-  checkShare(app, content);
-  const reviewers = decisionMakers(app, shareDecision(to));
+  await checkShare(app, content);
+  const reviewers = await decisionMakers(app, shareDecision(to));
   if (!reviewers.length) throw new HttpError(409, "当前没有人可以采纳这个技能");
-  const where = shareWhere(app, to);
-  if (can(app, userId, "agents.manage") && reviewers.includes(userId)) {
-    applyProposalContent(app, "assistant", "share", content, undefined, userId);
+  const where = await shareWhere(app, to);
+  if (await can(app, userId, "agents.manage") && reviewers.includes(userId)) {
+    await applyProposalContent(app, "assistant", "share", content, undefined, userId);
     return { id: null, applied: true, name, where };
   }
-  const who = userName(app, userId);
-  return withinTx(app.db, () => {
-    const id = createProposal(app, { target: "assistant", kind: "share", title: `${who} 的技能「${name}」提给${where}`, reason: content.note, content, runId });
-    requestShareReview(app, id, content);
+  const who = await userName(app, userId);
+  return withinTx(app.db, async () => {
+    const id = await createProposal(app, { target: "assistant", kind: "share", title: `${who} 的技能「${name}」提给${where}`, reason: content.note, content, runId });
+    await requestShareReview(app, id, content);
     return { id, applied: false, name, where };
   });
 }

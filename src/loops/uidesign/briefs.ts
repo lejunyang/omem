@@ -14,6 +14,7 @@
  * where the assistant takes it to the group. The row keeps what the data page will count: `covered`,
  * the time from the question to the brief, and whether the designer overturned it.
  */
+import { seqFlatMap } from "../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -116,33 +117,33 @@ export async function submitBrief(call: BriefCall, a: BriefArgs) {
   if (a.covered !== "choice" && a.prototype_in) throw new HttpError(400, "只有 covered=choice 时填 prototype_in：有几种做法才并排做原型");
   if (a.options && new Set(a.options.map((o) => o.label)).size !== a.options.length) throw new HttpError(400, "options 里做法的名字不能重复");
   const { situationOfRun } = await import("../situations/chat.ts");
-  const situation = situationOfRun(app, runId, requester);
-  const conversationId = conversationOfRun(app, runId);
-  const runAt = one<{ created_at: string }>(app.db, "select created_at from runs where id = ?", runId)?.created_at ?? null;
+  const situation = await situationOfRun(app, runId, requester);
+  const conversationId = await conversationOfRun(app, runId);
+  const runAt = (await one<{ created_at: string }>(app.db, "select created_at from runs where id = ?", runId))?.created_at ?? null;
   const askedAt = situation?.startedAt ?? runAt;
   const at = now();
   const leadMs = askedAt ? Math.max(0, Date.parse(at) - Date.parse(askedAt)) : null;
   const id = newId("udb");
   const body: Body = { background: a.background, flow: a.flow, states: a.states, options: a.options ?? [], ...(a.answer ? { answer: a.answer } : {}) };
   const status: BriefStatus = a.covered === "yes" ? "answered" : "waiting";
-  run(app.db, `insert into uidesign_briefs(id,space_id,run_id,conversation_id,chat_id,asked_by,item_id,designer,requester,title,covered,pattern,decide,body,status,ask_id,overturned,decision,asked_at,lead_ms,created_at,updated_at,decided_at)
+  await run(app.db, `insert into uidesign_briefs(id,space_id,run_id,conversation_id,chat_id,asked_by,item_id,designer,requester,title,covered,pattern,decide,body,status,ask_id,overturned,decision,asked_at,lead_ms,created_at,updated_at,decided_at)
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,null,0,null,?,?,?,?,null)`,
     id, spaceId, runId, conversationId, a.chat ?? situation?.chatId ?? null, a.askedBy, a.item_id ?? situation?.itemId ?? null, designer, requester,
     a.title, a.covered, a.pattern ?? null, a.decide ?? null, JSON.stringify(body), status, askedAt, leadMs, at, at);
   // A brief handed in again for the same thing (corrected, more found out) takes the old one's place.
   if (conversationId) {
-    for (const old of all<{ id: string; ask_id: string | null }>(app.db, "select id, ask_id from uidesign_briefs where conversation_id = ? and title = ? and id != ? and status in ('answered','waiting') limit 20", conversationId, a.title, id)) {
-      run(app.db, "update uidesign_briefs set status = 'replaced', updated_at = ? where id = ?", at, old.id);
-      if (old.ask_id) cancelAsk(app, old.ask_id, "助手交了新的简报");
+    for (const old of await all<{ id: string; ask_id: string | null }>(app.db, "select id, ask_id from uidesign_briefs where conversation_id = ? and title = ? and id != ? and status in ('answered','waiting') limit 20", conversationId, a.title, id)) {
+      await run(app.db, "update uidesign_briefs set status = 'replaced', updated_at = ? where id = ?", at, old.id);
+      if (old.ask_id) await cancelAsk(app, old.ask_id, "助手交了新的简报");
     }
   }
-  const brief = getBrief(app, id);
-  const ask = createAsk(app, {
+  const brief = await getBrief(app, id);
+  const ask = await createAsk(app, {
     runId, conversationId, userId: designer, ...card(brief), allowText: true,
-    context: { handler: HANDLER, briefId: id, ...(designer !== requester ? { askedBy: requester, toName: userName(app, designer) } : {}) },
+    context: { handler: HANDLER, briefId: id, ...(designer !== requester ? { askedBy: requester, toName: await userName(app, designer) } : {}) },
   });
-  run(app.db, "update uidesign_briefs set ask_id = ? where id = ?", ask.id, id);
-  const who = designer === OWNER ? "本人" : userName(app, designer);
+  await run(app.db, "update uidesign_briefs set ask_id = ? where id = ?", ask.id, id);
+  const who = designer === OWNER ? "本人" : await userName(app, designer);
   // The ways made side by side in the repository (protos.ts): the card is replaced once they can be opened.
   let proto = "";
   if (call.protoRepo) {
@@ -191,37 +192,37 @@ function card(b: UiBrief): { question: string; options: AskOption[]; ui: { view:
   };
 }
 
-export function getBrief(app: App, id: string): UiBrief {
-  const r = one<Row>(app.db, "select * from uidesign_briefs where id = ?", id);
+export async function getBrief(app: App, id: string): Promise<UiBrief> {
+  const r = await one<Row>(app.db, "select * from uidesign_briefs where id = ?", id);
   if (!r) throw new HttpError(404, `没有这份简报：${id}`);
   return toBrief(r);
 }
 
 /** For the web (and later the data page): a person's readable spaces only. */
-export function listBriefs(app: App, userId: string, opts: { spaceId?: string; status?: BriefStatus; limit?: number } = {}): UiBrief[] {
-  const spaces = accessibleSpaces(app, userId);
+export async function listBriefs(app: App, userId: string, opts: { spaceId?: string; status?: BriefStatus; limit?: number } = {}): Promise<UiBrief[]> {
+  const spaces = await accessibleSpaces(app, userId);
   if (opts.spaceId && spaces && !spaces.includes(opts.spaceId)) throw new HttpError(403, "不能看这个空间");
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   const status = opts.status ?? null;
   const inSpace = (spaceId: string) => all<Row>(app.db,
     "select * from uidesign_briefs where space_id = ? and (? is null or status = ?) order by created_at desc limit ?", spaceId, status, status, limit);
   // The owner reads every space; a member's spaces one at a time (each by its index), newest first overall.
-  const rows = opts.spaceId ? inSpace(opts.spaceId)
-    : spaces ? spaces.flatMap(inSpace).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, limit)
-    : all<Row>(app.db, "select * from uidesign_briefs where (? is null or status = ?) order by created_at desc limit ?", status, status, limit);
+  const rows = opts.spaceId ? await inSpace(opts.spaceId)
+    : spaces ? (await seqFlatMap(spaces, inSpace)).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, limit)
+    : await all<Row>(app.db, "select * from uidesign_briefs where (? is null or status = ?) order by created_at desc limit ?", status, status, limit);
   return rows.map(toBrief);
 }
 
-export function readBrief(app: App, userId: string, id: string): UiBrief {
-  const b = getBrief(app, id);
-  const spaces = accessibleSpaces(app, userId);
+export async function readBrief(app: App, userId: string, id: string): Promise<UiBrief> {
+  const b = await getBrief(app, id);
+  const spaces = await accessibleSpaces(app, userId);
   if (spaces && !spaces.includes(b.spaceId)) throw new HttpError(404, `没有这份简报：${id}`);
   return b;
 }
 
 /** The ways a brief still waits on a choice between, by label (what a prototype's scenes name); null otherwise. */
-export function waitingOptions(app: App, id: string): string[] | null {
-  const r = one<Row>(app.db, "select * from uidesign_briefs where id = ?", id);
+export async function waitingOptions(app: App, id: string): Promise<string[] | null> {
+  const r = await one<Row>(app.db, "select * from uidesign_briefs where id = ?", id);
   if (!r || r.covered !== "choice" || r.status !== "waiting") return null;
   return toBrief(r).options.map((o) => o.label);
 }
@@ -230,14 +231,14 @@ export function waitingOptions(app: App, id: string): string[] | null {
 async function tellRound(app: App, b: UiBrief, text: string, title: string) {
   if (!b.conversationId) {
     const { notify } = await import("../../kernel/asks/notify.ts");
-    notify(app, { userId: b.requester, title, body: text, link: b.runId ? `#/runs/${b.runId}` : null });
+    await notify(app, { userId: b.requester, title, body: text, link: b.runId ? `#/runs/${b.runId}` : null });
     return;
   }
   const { instanceOfThread, deliverSituation } = await import("../situations/instances.ts");
-  const i = instanceOfThread(app, b.conversationId);
+  const i = await instanceOfThread(app, b.conversationId);
   if (i && i.status === "active") {
     const { getContext } = await import("../intake/listen.ts");
-    const c = getContext(app, i.contextId);
+    const c = await getContext(app, i.contextId);
     if (c && await deliverSituation(app, i, c, text, { attended: true, ...(i.chatId ? { chatId: i.chatId } : {}) })) return;
   }
   const { receive } = await import("../../kernel/agent/session/inbox.ts");
@@ -250,7 +251,7 @@ async function tellRound(app: App, b: UiBrief, text: string, title: string) {
  * by one that carries them, and the round is told (the assistant may say so in the group; it does not pick).
  */
 export async function protoOptionsReady(app: App, p: { id: string; title: string; briefId: string | null }, v: { seq: number; scenes: { option?: string; title?: string; name: string; url: string | null; opened: boolean | null; shot?: { url: string } | null }[] }) {
-  const r = p.briefId ? one<Row>(app.db, "select * from uidesign_briefs where id = ?", p.briefId) : null;
+  const r = p.briefId ? await one<Row>(app.db, "select * from uidesign_briefs where id = ?", p.briefId) : null;
   if (!r || r.covered !== "choice" || r.status !== "waiting") return;
   const before = toBrief(r);
   const options = before.options.map((o) => {
@@ -262,15 +263,15 @@ export async function protoOptionsReady(app: App, p: { id: string; title: string
   const made = options.filter((o, i) => o.proto !== before.options[i].proto || o.image !== before.options[i].image);
   if (!made.length) return;
   const at = now();
-  run(app.db, "update uidesign_briefs set body = ?, updated_at = ? where id = ?", JSON.stringify({ ...(JSON.parse(r.body) as Body), options }), at, r.id);
-  const b = getBrief(app, r.id);
-  if (r.ask_id) cancelAsk(app, r.ask_id, "几种做法的原型做好了，换成带预览的卡片");
-  const ask = createAsk(app, {
+  await run(app.db, "update uidesign_briefs set body = ?, updated_at = ? where id = ?", JSON.stringify({ ...(JSON.parse(r.body) as Body), options }), at, r.id);
+  const b = await getBrief(app, r.id);
+  if (r.ask_id) await cancelAsk(app, r.ask_id, "几种做法的原型做好了，换成带预览的卡片");
+  const ask = await createAsk(app, {
     runId: b.runId, conversationId: b.conversationId, userId: b.designer, ...card(b), allowText: true,
-    context: { handler: HANDLER, briefId: b.id, ...(b.designer !== b.requester ? { askedBy: b.requester, toName: userName(app, b.designer) } : {}) },
+    context: { handler: HANDLER, briefId: b.id, ...(b.designer !== b.requester ? { askedBy: b.requester, toName: await userName(app, b.designer) } : {}) },
   });
-  run(app.db, "update uidesign_briefs set ask_id = ? where id = ?", ask.id, b.id);
-  const who = b.designer === OWNER ? "本人" : userName(app, b.designer);
+  await run(app.db, "update uidesign_briefs set ask_id = ? where id = ?", ask.id, b.id);
+  const who = b.designer === OWNER ? "本人" : await userName(app, b.designer);
   const lines = options.map((o) => `- ${o.label}${o.proto ? `：${o.proto}` : "：这一种没做出能打开的场景"}`);
   await tellRound(app, b, [
     `[原型] 简报「${b.title}」的 ${options.length} 种做法已经并排做成原型（${p.id} 第 ${v.seq} 版）：`,
@@ -286,14 +287,14 @@ export async function protoOptionsReady(app: App, p: { id: string; title: string
 async function narrowProto(app: App, b: UiBrief, decision: string | null): Promise<string> {
   if (b.covered !== "choice" || !decision) return "";
   const { getProto, protoVersions, versionOptions, continueProto } = await import("./protos/index.ts");
-  const row = one<{ id: string }>(app.db, "select id from uidesign_protos where brief_id = ? and status in ('drafting','review') order by created_at desc limit 1", b.id);
+  const row = await one<{ id: string }>(app.db, "select id from uidesign_protos where brief_id = ? and status in ('drafting','review') order by created_at desc limit 1", b.id);
   if (!row) return "";
-  const p = getProto(app, row.id);
-  const latest = protoVersions(app, p.id).find((v) => v.seq === p.version);
+  const p = await getProto(app, row.id);
+  const latest = (await protoVersions(app, p.id)).find((v) => v.seq === p.version);
   if (latest && !versionOptions(latest).length) return "";
-  const who = b.designer === OWNER ? "本人" : userName(app, b.designer);
+  const who = b.designer === OWNER ? "本人" : await userName(app, b.designer);
   try {
-    continueProto(app, b.designer, p.id, `设计同学${who}定了：${decision}\n把原型收敛成这一种：去掉其余做法的代码和切做法的地址参数，场景只留这一种的（不用再写 option），把它该有的状态补全，再交一版给设计同学确认。`);
+    await continueProto(app, b.designer, p.id, `设计同学${who}定了：${decision}\n把原型收敛成这一种：去掉其余做法的代码和切做法的地址参数，场景只留这一种的（不用再写 option），把它该有的状态补全，再交一版给设计同学确认。`);
     return `\n原型 ${p.id} 会按这个选择收敛成一种，做好后${who}会收到“确认这一版”的卡片。`;
   } catch (e) {
     return `\n原型 ${p.id} 还没能按这个选择收敛（${(e as Error).message}）：等处理者交了这一版，请本人或设计同学在原型页让它只留选定的那一种。`;
@@ -301,8 +302,8 @@ async function narrowProto(app: App, b: UiBrief, decision: string | null): Promi
 }
 
 /** What the designer said, as the assistant reads it in its conversation. */
-function answerText(app: App, b: UiBrief, ask: Ask) {
-  const who = b.designer === OWNER ? "本人" : userName(app, b.designer);
+async function answerText(app: App, b: UiBrief, ask: Ask) {
+  const who = b.designer === OWNER ? "本人" : await userName(app, b.designer);
   const said = ask.answer?.trim() || "（没有写字）";
   if (b.covered === "yes") return `[设计同学] ${who}对简报「${b.title}」点了“不对，我来看”：${said}\n规范的答复先不要发；在群里告诉${b.askedBy}设计同学会亲自看，等${who}的结论再答。`;
   if (b.covered === "choice") return `[设计同学] ${who}对简报「${b.title}」选了：${said}\n按这个结论在群里答复${b.askedBy}，把结论记到事项。`;
@@ -310,14 +311,14 @@ function answerText(app: App, b: UiBrief, ask: Ask) {
 }
 
 registerAskHandler(HANDLER, async (app, ask, context) => {
-  const r = one<Row>(app.db, "select * from uidesign_briefs where id = ?", String(context.briefId));
+  const r = await one<Row>(app.db, "select * from uidesign_briefs where id = ?", String(context.briefId));
   if (!r || r.ask_id !== ask.id || ask.status !== "answered") return;
   const b = toBrief(r);
   const at = now();
   const decision = ask.answer?.trim() || null;
-  if (b.covered === "yes") run(app.db, "update uidesign_briefs set status = 'overturned', overturned = 1, decision = ?, decided_at = ?, updated_at = ? where id = ?", decision, at, at, b.id);
-  else run(app.db, "update uidesign_briefs set status = 'decided', decision = ?, decided_at = ?, updated_at = ? where id = ?", decision, at, at, b.id);
-  const text = answerText(app, b, ask) + await narrowProto(app, b, decision);
+  if (b.covered === "yes") await run(app.db, "update uidesign_briefs set status = 'overturned', overturned = 1, decision = ?, decided_at = ?, updated_at = ? where id = ?", decision, at, at, b.id);
+  else await run(app.db, "update uidesign_briefs set status = 'decided', decision = ?, decided_at = ?, updated_at = ? where id = ?", decision, at, at, b.id);
+  const text = await answerText(app, b, ask) + await narrowProto(app, b, decision);
   // A 持续跟进's round: into that round, not screened out (situations/instances.ts deliverSituation).
   await tellRound(app, b, text, `设计同学回复了「${truncate(b.title, 40)}」`);
 }, (_app, ask, _context, by) => {

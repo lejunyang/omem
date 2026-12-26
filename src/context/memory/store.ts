@@ -97,18 +97,18 @@ const toMemory = (r: Row): Memory => ({
   ...(r.visibility === "private" ? { visibility: "private" as const } : {}),
 });
 
-function index(app: App, id: string, spaceId: string, subject: string, content: string, asks: string[] = [], tags: string[] = []) {
-  textIndex(app).put("memory", [{ id, spaceId, titleTerms: terms([subject, ...asks, ...tags].join(" ")), bodyTerms: terms(content) }]);
+async function index(app: App, id: string, spaceId: string, subject: string, content: string, asks: string[] = [], tags: string[] = []) {
+  await (await textIndex(app)).put("memory", [{ id, spaceId, titleTerms: terms([subject, ...asks, ...tags].join(" ")), bodyTerms: terms(content) }]);
 }
 
 /** Rebuild one stored memory's full-text row (merging libraries). */
-export function reindexMemory(app: App, id: string) {
-  const m = one<{ space_id: string; subject: string; content: string; asks: string; tags: string }>(app.db, "select space_id, subject, content, asks, tags from memories where id = ?", id);
-  if (m) index(app, id, m.space_id, m.subject, m.content, json(m.asks, []), json(m.tags, []));
+export async function reindexMemory(app: App, id: string) {
+  const m = await one<{ space_id: string; subject: string; content: string; asks: string; tags: string }>(app.db, "select space_id, subject, content, asks, tags from memories where id = ?", id);
+  if (m) await index(app, id, m.space_id, m.subject, m.content, json(m.asks, []), json(m.tags, []));
 }
 
-export function getMemory(app: App, id: string): Memory {
-  const r = one<Row>(app.db, "select * from memories where id = ?", id);
+export async function getMemory(app: App, id: string): Promise<Memory> {
+  const r = await one<Row>(app.db, "select * from memories where id = ?", id);
   if (!r) throw new HttpError(404, `记忆不存在：${id}`);
   return toMemory(r);
 }
@@ -133,17 +133,17 @@ export type RememberInput = {
   folder?: string;
 };
 
-export function remember(app: App, input: RememberInput): Memory {
-  const m = tx(app.db, () => rememberInTransaction(app, input));
-  app.emit({ type: "changed", entity: "memory", id: m.id, spaceId: input.spaceId });
+export async function remember(app: App, input: RememberInput): Promise<Memory> {
+  const m = await tx(app.db, () => rememberInTransaction(app, input));
+  await app.emit({ type: "changed", entity: "memory", id: m.id, spaceId: input.spaceId });
   return m;
 }
 
 /** Synchronous write boundary; the caller owns the transaction and its completion. */
-export function rememberInTransaction(app: App, input: RememberInput): Memory {
+export async function rememberInTransaction(app: App, input: RememberInput): Promise<Memory> {
   const id = newId("m");
   const at = now();
-  run(
+  await run(
     app.db,
     "insert into memories(id,space_id,kind,subject,content,status,valid_from,source_refs,created_by,created_at,updated_at,user_id,agent_profile,model,effort,run_id,agent,tags,folder,reviewed_at,review_verdict,reviewed_by,asks) values(?,?,?,?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     id,
@@ -171,9 +171,9 @@ export function rememberInTransaction(app: App, input: RememberInput): Memory {
     JSON.stringify(cleanAsks(input.asks, input.subject ?? "", 5)),
   );
   // Written from something 仅私下, it is so too; a preference says what the person wants, wherever it was heard.
-  if (input.kind !== "preference" && writtenPrivate(app, input.spaceId, input.sourceRefs ?? [], input.runId)) run(app.db, "update memories set visibility='private', visibility_at=? where id=?", at, id);
-  reindexMemory(app, id);
-  anchorHolder(app, `mem:${id}`);
+  if (input.kind !== "preference" && await writtenPrivate(app, input.spaceId, input.sourceRefs ?? [], input.runId)) await run(app.db, "update memories set visibility='private', visibility_at=? where id=?", at, id);
+  await reindexMemory(app, id);
+  await anchorHolder(app, `mem:${id}`);
   return getMemory(app, id);
 }
 
@@ -182,19 +182,19 @@ export function rememberInTransaction(app: App, input: RememberInput): Memory {
  * superseded and linked to its replacement, so "what did we agree before"
  * and "what holds now" are both answerable.
  */
-export function supersede(app: App, oldId: string, input: Omit<RememberInput, "spaceId" | "kind"> & { kind?: MemoryKind; reason?: string }): Memory {
-  const m = tx(app.db, () => supersedeInTransaction(app, oldId, input));
-  app.emit({ type: "changed", entity: "memory", id: m.id, spaceId: m.spaceId });
+export async function supersede(app: App, oldId: string, input: Omit<RememberInput, "spaceId" | "kind"> & { kind?: MemoryKind; reason?: string }): Promise<Memory> {
+  const m = await tx(app.db, () => supersedeInTransaction(app, oldId, input));
+  await app.emit({ type: "changed", entity: "memory", id: m.id, spaceId: m.spaceId });
   return m;
 }
 
 /** Same-space correction in the caller's transaction, preserving the original inheritance rules. */
-export function supersedeInTransaction(app: App, oldId: string, input: Omit<RememberInput, "spaceId" | "kind"> & { kind?: MemoryKind; reason?: string }): Memory {
-  const old = getMemory(app, oldId);
+export async function supersedeInTransaction(app: App, oldId: string, input: Omit<RememberInput, "spaceId" | "kind"> & { kind?: MemoryKind; reason?: string }): Promise<Memory> {
+  const old = await getMemory(app, oldId);
   if (old.status !== "active") throw new HttpError(409, `记忆 ${oldId} 已不是当前有效状态（${old.status}），请先读取最新版本：${old.supersededBy ?? ""}`);
   const id = newId("m");
   const at = now();
-  run(
+  await run(
     app.db,
     "insert into memories(id,space_id,kind,subject,content,status,valid_from,supersedes,source_refs,created_by,created_at,updated_at,agent_profile,model,effort,run_id) values(?,?,?,?,?,'active',?,?,?,?,?,?,?,?,?,?)",
     id,
@@ -214,28 +214,28 @@ export function supersedeInTransaction(app: App, oldId: string, input: Omit<Reme
     input.runId ?? null,
   );
   // A correction keeps whose memory it was, its agent scope, tags and folder; the owner's own edits need no review.
-  run(app.db, "update memories set user_id = o.user_id, agent = o.agent, tags = o.tags, folder = o.folder from (select user_id, agent, tags, folder from memories where id = ?) o where memories.id = ?", oldId, id);
-  if (input.createdBy === "user") run(app.db, "update memories set reviewed_at = ?, review_verdict = 'keep', reviewed_by = 'user' where id = ?", at, id);
-  run(app.db, "update memories set status='superseded', valid_to=?, superseded_by=?, updated_at=? where id=?", input.validFrom ?? at, id, at, oldId);
+  await run(app.db, "update memories set user_id = o.user_id, agent = o.agent, tags = o.tags, folder = o.folder from (select user_id, agent, tags, folder from memories where id = ?) o where memories.id = ?", oldId, id);
+  if (input.createdBy === "user") await run(app.db, "update memories set reviewed_at = ?, review_verdict = 'keep', reviewed_by = 'user' where id = ?", at, id);
+  await run(app.db, "update memories set status='superseded', valid_to=?, superseded_by=?, updated_at=? where id=?", input.validFrom ?? at, id, at, oldId);
   // …and its range: the person's own choice, else 仅私下 when the old version was or what corrects it is.
-  if ((input.kind ?? old.kind) !== "preference") run(app.db, "update memories set visibility = case when o.visibility_by is null and ? = 1 then 'private' else o.visibility end, visibility_by = o.visibility_by, visibility_at = o.visibility_at from (select visibility, visibility_by, visibility_at from memories where id = ?) o where memories.id = ?",
-    Number(writtenPrivate(app, old.spaceId, input.sourceRefs ?? [], input.runId)), oldId, id);
-  run(app.db, "update memories set asks=? where id=?", JSON.stringify(cleanAsks(input.asks ?? old.asks, input.subject ?? old.subject, 5)), id);
-  reindexMemory(app, id);
-  anchorHolder(app, `mem:${id}`);
+  if ((input.kind ?? old.kind) !== "preference") await run(app.db, "update memories set visibility = case when o.visibility_by is null and ? = 1 then 'private' else o.visibility end, visibility_by = o.visibility_by, visibility_at = o.visibility_at from (select visibility, visibility_by, visibility_at from memories where id = ?) o where memories.id = ?",
+    Number(await writtenPrivate(app, old.spaceId, input.sourceRefs ?? [], input.runId)), oldId, id);
+  await run(app.db, "update memories set asks=? where id=?", JSON.stringify(cleanAsks(input.asks ?? old.asks, input.subject ?? old.subject, 5)), id);
+  await reindexMemory(app, id);
+  await anchorHolder(app, `mem:${id}`);
   return getMemory(app, id);
 }
 
-export function retract(app: App, id: string, reason = "") {
-  const m = retractInTransaction(app, id, reason);
-  app.emit({ type: "changed", entity: "memory", id, spaceId: m.spaceId });
+export async function retract(app: App, id: string, reason = "") {
+  const m = await retractInTransaction(app, id, reason);
+  await app.emit({ type: "changed", entity: "memory", id, spaceId: m.spaceId });
   return m;
 }
 
 /** Retraction without dispatching an event before the caller's transaction finishes. */
-export function retractInTransaction(app: App, id: string, reason = "") {
-  getMemory(app, id);
-  run(app.db, "update memories set status='retracted', valid_to=?, updated_at=?, content = content || ? where id=?", now(), now(), reason ? `\n（撤回原因：${reason}）` : "", id);
+export async function retractInTransaction(app: App, id: string, reason = "") {
+  await getMemory(app, id);
+  await run(app.db, "update memories set status='retracted', valid_to=?, updated_at=?, content = content || ? where id=?", now(), now(), reason ? `\n（撤回原因：${reason}）` : "", id);
   return getMemory(app, id);
 }
 
@@ -243,9 +243,9 @@ export function cleanTags(tags?: string[]) {
   return [...new Set((tags ?? []).map((t) => t.trim().replace(/^#/, "")).filter(Boolean))].slice(0, 12);
 }
 
-export function updateMemoryText(app: App, id: string, patch: { content?: string; subject?: string; kind?: MemoryKind; tags?: string[]; asks?: string[] }) {
-  const m = getMemory(app, id);
-  run(
+export async function updateMemoryText(app: App, id: string, patch: { content?: string; subject?: string; kind?: MemoryKind; tags?: string[]; asks?: string[] }) {
+  const m = await getMemory(app, id);
+  await run(
     app.db,
     "update memories set content=?, subject=?, kind=?, tags=?, asks=?, updated_at=?, created_by='user', reviewed_at=?, review_verdict='keep', reviewed_by='user', embedding=null where id=?",
     patch.content ?? m.content,
@@ -257,36 +257,36 @@ export function updateMemoryText(app: App, id: string, patch: { content?: string
     now(),
     id,
   );
-  if ((patch.kind ?? m.kind) === "preference" && m.visibility) run(app.db, "update memories set visibility='space', visibility_by=null, visibility_at=? where id=?", now(), id);
-  reindexMemory(app, id);
-  anchorHolder(app, `mem:${id}`);
-  app.emit({ type: "changed", entity: "memory", id, spaceId: m.spaceId });
+  if ((patch.kind ?? m.kind) === "preference" && m.visibility) await run(app.db, "update memories set visibility='space', visibility_by=null, visibility_at=? where id=?", now(), id);
+  await reindexMemory(app, id);
+  await anchorHolder(app, `mem:${id}`);
+  await app.emit({ type: "changed", entity: "memory", id, spaceId: m.spaceId });
   return getMemory(app, id);
 }
 
 /** Retrieval metadata leaves the version, review verdict and body vector intact. */
-export function addMemoryAsks(app: App, id: string, asks: string[]) {
-  const m = getMemory(app, id);
+export async function addMemoryAsks(app: App, id: string, asks: string[]) {
+  const m = await getMemory(app, id);
   return replaceMemoryAsks(app, id, [...(m.asks ?? []), ...asks]);
 }
 
 /** Replace questions without editing or creating a version of the memory itself. */
-export function replaceMemoryAsks(app: App, id: string, asks: string[]) {
-  const m = getMemory(app, id);
+export async function replaceMemoryAsks(app: App, id: string, asks: string[]) {
+  const m = await getMemory(app, id);
   const merged = cleanAsks(asks, m.subject, 5);
   if (JSON.stringify(merged) === JSON.stringify(m.asks ?? [])) return m;
-  run(app.db, "update memories set asks=?, updated_at=? where id=?", JSON.stringify(merged), now(), id);
-  reindexMemory(app, id);
-  app.emit({ type: "changed", entity: "memory", id, spaceId: m.spaceId });
+  await run(app.db, "update memories set asks=?, updated_at=? where id=?", JSON.stringify(merged), now(), id);
+  await reindexMemory(app, id);
+  await app.emit({ type: "changed", entity: "memory", id, spaceId: m.spaceId });
   return getMemory(app, id);
 }
 
 /** `viewer`: who the list is given to (仅私下 ones only to their own person, src/kernel/identity/visibility/private.ts); left out by upkeep that shows it to nobody. */
-export function listMemories(app: App, opts: { viewer?: string; spaceId?: string; /** only these spaces (what someone other than the owner can read) */ spaceIds?: string[]; status?: string; kind?: string; subject?: string; tag?: string; /** that folder and everything under it; null = not filed */ folder?: string | null; agent?: string | readonly string[] | null; /** "visible" (default): shared + that spec; "own": that spec only */ agentScope?: "own" | "visible"; review?: "pending" | "keep" | "rewrite" | "retract"; limit?: number; offset?: number }) {
+export async function listMemories(app: App, opts: { viewer?: string; spaceId?: string; /** only these spaces (what someone other than the owner can read) */ spaceIds?: string[]; status?: string; kind?: string; subject?: string; tag?: string; /** that folder and everything under it; null = not filed */ folder?: string | null; agent?: string | readonly string[] | null; /** "visible" (default): shared + that spec; "own": that spec only */ agentScope?: "own" | "visible"; review?: "pending" | "keep" | "rewrite" | "retract"; limit?: number; offset?: number }) {
   const where: string[] = [];
   const params: string[] = [];
   if (opts.viewer) {
-    const own = privateFilter(app, opts.viewer, "memories");
+    const own = await privateFilter(app, opts.viewer, "memories");
     where.push(own.sql);
     params.push(...own.params);
   }
@@ -308,27 +308,27 @@ export function listMemories(app: App, opts: { viewer?: string; spaceId?: string
   if (opts.status && opts.status !== "all") where.push("status = ?"), params.push(opts.status);
   if (opts.kind) where.push("kind = ?"), params.push(opts.kind);
   if (opts.subject) where.push("subject like ?"), params.push(`%${opts.subject}%`);
-  return all<Row>(app.db, `select * from memories ${where.length ? "where " + where.join(" and ") : ""} order by updated_at desc, id desc limit ? offset ?`, ...params, opts.limit ?? 200, opts.offset ?? 0).map(toMemory);
+  return (await all<Row>(app.db, `select * from memories ${where.length ? "where " + where.join(" and ") : ""} order by updated_at desc, id desc limit ? offset ?`, ...params, opts.limit ?? 200, opts.offset ?? 0)).map(toMemory);
 }
 
 /** The full chain of versions that a memory belongs to, oldest first; for `viewer`, without the ones kept from them (仅私下). */
-export function memoryHistory(app: App, id: string, viewer?: string): Memory[] {
-  let first = getMemory(app, id);
+export async function memoryHistory(app: App, id: string, viewer?: string): Promise<Memory[]> {
+  let first = await getMemory(app, id);
   const guard = new Set<string>();
   while (first.supersedes && !guard.has(first.supersedes)) {
     guard.add(first.id);
-    first = getMemory(app, first.supersedes);
+    first = await getMemory(app, first.supersedes);
   }
   const chain = [first];
-  while (chain[chain.length - 1].supersededBy) chain.push(getMemory(app, chain[chain.length - 1].supersededBy!));
-  const hidden = viewer ? hiddenPrivate(app, viewer, "memory", chain.map(m => m.id)) : null;
+  while (chain[chain.length - 1].supersededBy) chain.push(await getMemory(app, chain[chain.length - 1].supersededBy!));
+  const hidden = viewer ? await hiddenPrivate(app, viewer, "memory", chain.map(m => m.id)) : null;
   return hidden?.size ? chain.filter(m => !hidden.has(m.id)) : chain;
 }
 
 /** Tags of active memories in one space, in these spaces, or everywhere, as `viewer` may see them. */
-export function memoryTags(app: App, spaceId?: string, spaceIds?: string[], viewer?: string) {
+export async function memoryTags(app: App, spaceId?: string, spaceIds?: string[], viewer?: string) {
   const spaces = spaceId ? [spaceId] : spaceIds;
-  const own = viewer ? privateFilter(app, viewer, "memories") : { sql: "1=1", params: [] };
+  const own = viewer ? await privateFilter(app, viewer, "memories") : { sql: "1=1", params: [] };
   return all<{ tag: string; n: number }>(
     app.db,
     `select j.value tag, count(*) n from memories, json_each(memories.tags) j where status = 'active' ${spaces ? `and space_id in (${spaces.map(() => "?").join(",") || "null"})` : ""} and ${own.sql} group by j.value order by n desc limit 100`,
@@ -337,7 +337,7 @@ export function memoryTags(app: App, spaceId?: string, spaceIds?: string[], view
   );
 }
 
-export function memorySubjects(app: App, spaceId?: string) {
+export async function memorySubjects(app: App, spaceId?: string) {
   return all<{ subject: string; n: number }>(
     app.db,
     `select subject, count(*) n from memories where status = 'active' ${spaceId ? "and space_id = ?" : ""} and subject != '' group by subject order by n desc limit 200`,

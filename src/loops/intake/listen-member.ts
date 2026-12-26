@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { capabilityAccess, LISTEN_OWN } from "../../kernel/identity/capabilities.ts";
@@ -22,12 +23,12 @@ import { watchChannel } from "./channel-points.ts";
  */
 
 /** Whether this person may keep 关注 of his own (the owner always). */
-export function mayListen(app: App, userId: string) {
-  return capabilityAccess(app, userId, null).source(LISTEN_OWN) !== null;
+export async function mayListen(app: App, userId: string) {
+  return (await capabilityAccess(app, userId, null)).source(LISTEN_OWN) !== null;
 }
 
-export function requireListen(app: App, userId: string) {
-  if (!mayListen(app, userId)) throw new HttpError(403, "本人还没给你“观察自己的群”：请本人在 设置 → 成员 里打开");
+export async function requireListen(app: App, userId: string) {
+  if (!await mayListen(app, userId)) throw new HttpError(403, "本人还没给你“观察自己的群”：请本人在 设置 → 成员 里打开");
 }
 
 /** The knobs a member's 关注 may not have, put back: no direct replies (drafts to him), no meetings, no asking to go direct. */
@@ -71,9 +72,9 @@ export async function botInGroup(app: App, chatId: string): Promise<boolean> {
 const CURSOR_PREFIX = (userId: string) => `lark_member_cursor:${userId}:`;
 
 /** The chats his own capture keeps (lark-member-capture.ts: a cursor per chat). One range read on the key. */
-export function capturedChats(app: App, userId: string): string[] {
+export async function capturedChats(app: App, userId: string): Promise<string[]> {
   const prefix = CURSOR_PREFIX(userId);
-  return all<{ key: string }>(app.db, "select key from kv where key >= ? and key < ? limit 500", prefix, `${prefix}￿`).map((r) => r.key.slice(prefix.length));
+  return (await all<{ key: string }>(app.db, "select key from kv where key >= ? and key < ? limit 500", prefix, `${prefix}￿`)).map((r) => r.key.slice(prefix.length));
 }
 
 const MAX_CANDIDATES = 200;
@@ -86,13 +87,13 @@ export type ObservableChat = { id: string; name: string; via: "capture" | "bot" 
  */
 export async function observableChats(app: App, userId: string): Promise<ObservableChat[]> {
   const channel = watchChannel("lark");
-  const groupName = (id: string) => channel?.groupName(app, id) ?? id;
+  const groupName = async (id: string) => await channel?.groupName(app, id) ?? id;
   const out = new Map<string, ObservableChat>();
-  for (const id of capturedChats(app, userId)) if (knownGroup(app, id)) out.set(id, { id, name: groupName(id), via: "capture" });
-  const theirs = [...readerChats(app, userId).keys()].filter((id) => !out.has(id)).slice(0, MAX_CANDIDATES);
+  for (const id of await capturedChats(app, userId)) if (await knownGroup(app, id)) out.set(id, { id, name: await groupName(id), via: "capture" });
+  const theirs = [...(await readerChats(app, userId)).keys()].filter((id) => !out.has(id)).slice(0, MAX_CANDIDATES);
   for (const id of theirs) {
-    if (!knownGroup(app, id) || !(await botInGroup(app, id))) continue;
-    out.set(id, { id, name: groupName(id), via: "bot" });
+    if (!await knownGroup(app, id) || !(await botInGroup(app, id))) continue;
+    out.set(id, { id, name: await groupName(id), via: "bot" });
   }
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name, "zh"));
 }
@@ -100,9 +101,9 @@ export async function observableChats(app: App, userId: string): Promise<Observa
 /** Why he may not watch this group, or null. */
 export async function cannotObserve(app: App, userId: string, chatId: string): Promise<string | null> {
   if (!/^oc_[\w-]+$/.test(chatId)) return `不是飞书群的 id：${chatId}`;
-  if (!knownGroup(app, chatId)) return "只能关注群，私聊和还认不出是群的会话不行";
-  if (capturedChats(app, userId).includes(chatId)) return null;
-  if (!readerChats(app, userId).has(chatId)) return "你不在这个群里（按飞书最近一次列出的群成员）";
+  if (!await knownGroup(app, chatId)) return "只能关注群，私聊和还认不出是群的会话不行";
+  if ((await capturedChats(app, userId)).includes(chatId)) return null;
+  if (!(await readerChats(app, userId)).has(chatId)) return "你不在这个群里（按飞书最近一次列出的群成员）";
   if (!(await botInGroup(app, chatId))) return "这个群你没有采集，机器人也不在里面：在 账号 里打开群聊采集，或把机器人拉进群";
   return null;
 }
@@ -115,7 +116,7 @@ export async function requireObservable(app: App, userId: string, chats: string[
 }
 
 /** At routing time (no question to Feishu): he still captures the group or is in it. */
-export const stillReads = (app: App, userId: string, chatId: string) => userId === OWNER || readerChats(app, userId).has(chatId) || capturedChats(app, userId).includes(chatId);
+export const stillReads = async (app: App, userId: string, chatId: string) => userId === OWNER || (await readerChats(app, userId)).has(chatId) || (await capturedChats(app, userId)).includes(chatId);
 
 // ---- whether a member's 关注 may run now ----------------------------------------------------
 
@@ -126,14 +127,14 @@ const SKIP = (userId: string) => `listen_skip:${userId}`;
  * switch; a matter's (a member's line, phase 1) goes with the line's routine. Both need an account source
  * that can take a run and room under his daily cap; joining a batch already queued costs nothing more.
  */
-export function memberRunBlock(app: App, c: Pick<ListenContext, "userId" | "kind">, opts: { joining?: boolean } = {}): string | null {
+export async function memberRunBlock(app: App, c: Pick<ListenContext, "userId" | "kind">, opts: { joining?: boolean } = {}): Promise<string | null> {
   if (c.userId === OWNER) return null;
-  const u = findUser(app, c.userId);
+  const u = await findUser(app, c.userId);
   if (!u || u.disabledAt || u.status !== "active") return "这个账号不能用";
-  if (c.kind === "item" ? !ownerAssist(app, c.userId).routine : !mayListen(app, c.userId)) return c.kind === "item" ? "例行推进没打开" : "本人没给“观察自己的群”";
+  if (c.kind === "item" ? !ownerAssist(app, c.userId).routine : !await mayListen(app, c.userId)) return c.kind === "item" ? "例行推进没打开" : "本人没给“观察自己的群”";
   if (!opts.joining) {
     const a = ownerAssist(app, c.userId);
-    const today = routineToday(app, c.userId);
+    const today = await routineToday(app, c.userId);
     if (today >= a.perDay) return `今天的例行推进和关注已经排了 ${today} 次，到了每天 ${a.perDay} 次的上限`;
   }
   return accountProblem(app, c.userId);
@@ -141,21 +142,21 @@ export function memberRunBlock(app: App, c: Pick<ListenContext, "userId" | "kind
 
 /** A project rule can offer one private suggestion. It grants no right to monitor chats,
  * borrow logins, or run a member's own watch. Account sources and daily caps still apply. */
-export function teamLookPlan(app: App, userId: string, queued = false) {
+export async function teamLookPlan(app: App, userId: string, queued = false) {
   const policy = ownerAssist(app, userId);
-  if (routineToday(app, userId) + (queued ? 0 : 1) > policy.perDay || accountProblem(app, userId)) return null;
+  if (await routineToday(app, userId) + (queued ? 0 : 1) > policy.perDay || await accountProblem(app, userId)) return null;
   return routineRunInput(app, userId);
 }
 
 /** Kept for his 关注 page: why his 关注 did not run (overwritten, once per reason is enough). */
-export function noteSkip(app: App, userId: string, reason: string) {
+export async function noteSkip(app: App, userId: string, reason: string) {
   if (userId === OWNER) return;
   const value = JSON.stringify({ at: now(), reason });
-  if (!run(app.db, "update kv set value = ? where key = ?", value, SKIP(userId)).changes) run(app.db, "insert into kv(key, value) values(?, ?)", SKIP(userId), value);
+  if (!(await run(app.db, "update kv set value = ? where key = ?", value, SKIP(userId))).changes) await run(app.db, "insert into kv(key, value) values(?, ?)", SKIP(userId), value);
 }
 
-export function lastSkip(app: App, userId: string): { at: string; reason: string } | null {
-  const v = one<{ value: string }>(app.db, "select value from kv where key = ?", SKIP(userId))?.value;
+export async function lastSkip(app: App, userId: string): Promise<{ at: string; reason: string } | null> {
+  const v = (await one<{ value: string }>(app.db, "select value from kv where key = ?", SKIP(userId)))?.value;
   try {
     return v ? (JSON.parse(v) as { at: string; reason: string }) : null;
   } catch {
@@ -173,9 +174,9 @@ export const listenRunInput = (app: App, userId: string) => ({ ...routineRunInpu
 export const OWN_WATCH_TOOLS: readonly string[] = ["lark_send", "track_problem"];
 
 /** Whether this run is the member's own 关注 at work (his run, in the conversation of a 关注 of his he may keep). */
-export function ownWatchRun(app: App, userId: string, runId: string | null | undefined): boolean {
+export async function ownWatchRun(app: App, userId: string, runId: string | null | undefined): Promise<boolean> {
   if (userId === OWNER || !runId) return false;
-  const r = one<{ input: string; user_id: string | null }>(app.db, "select input, user_id from runs where id = ?", runId);
+  const r = await one<{ input: string; user_id: string | null }>(app.db, "select input, user_id from runs where id = ?", runId);
   if (!r || r.user_id !== userId) return false;
   let conv: unknown;
   try {
@@ -184,10 +185,10 @@ export function ownWatchRun(app: App, userId: string, runId: string | null | und
   } catch {
     return false;
   }
-  const c = typeof conv === "string" ? contextOfConversation(app, conv) : null;
+  const c = typeof conv === "string" ? await contextOfConversation(app, conv) : null;
   if (!c || c.userId !== userId || c.kind === "situation" || c.kind === "default") return false;
-  const u = findUser(app, userId);
-  return !!u && !u.disabledAt && u.status === "active" && (c.kind === "item" ? ownerAssist(app, userId).routine : mayListen(app, userId));
+  const u = await findUser(app, userId);
+  return !!u && !u.disabledAt && u.status === "active" && (c.kind === "item" ? ownerAssist(app, userId).routine : await mayListen(app, userId));
 }
 
 // ---- whom a message is for, per 关注 -------------------------------------------------------
@@ -198,12 +199,12 @@ export type Person = { ids: string[]; name: string; label: string; owner: boolea
  * The person a 关注 is for, as a message names them: the owner (capture's and the bot's ids, and what
  * lark_people links to them, so a member's capture also sees the owner named), or the member.
  */
-export function personOf(app: App, userId: string, ownerIds: (string | undefined)[]): Person {
+export async function personOf(app: App, userId: string, ownerIds: (string | undefined)[]): Promise<Person> {
   if (userId === OWNER) {
     const known = ownerIds.filter((x): x is string => !!x);
-    const linked = known.flatMap((id) => all<{ cli: string | null; bot: string | null }>(app.db, "select cli_open_id cli, bot_open_id bot from lark_people where bot_open_id = ? or cli_open_id = ?", id, id));
+    const linked = await seqFlatMap(known, (id) => all<{ cli: string | null; bot: string | null }>(app.db, "select cli_open_id cli, bot_open_id bot from lark_people where bot_open_id = ? or cli_open_id = ?", id, id));
     return { ids: [...new Set([...known, ...linked.flatMap((p) => [p.cli, p.bot]).filter((x): x is string => !!x)])], name: "", label: "本人", owner: true };
   }
-  const u = findUser(app, userId);
-  return { ids: openIdsOf(app, userId, u?.email), name: u?.name ?? "", label: userName(app, userId), owner: false };
+  const u = await findUser(app, userId);
+  return { ids: await openIdsOf(app, userId, u?.email), name: u?.name ?? "", label: await userName(app, userId), owner: false };
 }

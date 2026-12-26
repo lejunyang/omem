@@ -28,16 +28,16 @@ export function selectTextRanking(facts: TextRankingFacts): TextRankingSelection
 }
 export type PostgresTextCapabilities = { serverVersion: number; extensionInstalled: boolean; extensionUsable: boolean; extensionVersion: string | null; preloaded: boolean };
 /** Bounded catalog reads; --check never installs an extension or modifies server settings. */
-export function postgresTextCapabilities(db: Db): PostgresTextCapabilities {
-  const server = one<{ version: string; preloaded: number }>(db,
-    "select current_setting('server_version_num') version,exists(select 1 from pg_settings where name='pg_textsearch.default_limit') preloaded")!;
-  const rows = all<{ version: string; installed: number; can_create: number }>(db, `select a.version,
+export async function postgresTextCapabilities(db: Db): Promise<PostgresTextCapabilities> {
+  const server = (await one<{ version: string; preloaded: number }>(db,
+    "select current_setting('server_version_num') version,exists(select 1 from pg_settings where name='pg_textsearch.default_limit') preloaded"))!;
+  const rows = await all<{ version: string; installed: number; can_create: number }>(db, `select a.version,
     exists(select 1 from pg_extension e where e.extname=a.name) installed,
     (select rolsuper from pg_roles where rolname=current_user) or
     ((not a.superuser or a.trusted) and has_database_privilege(current_database(),'CREATE') and has_schema_privilege('public','CREATE')) can_create
     from pg_available_extension_versions a join pg_available_extensions d on d.name=a.name and d.default_version=a.version
     where a.name='pg_textsearch' limit 1`);
-  const installed = one<{ version: string; usable: number }>(db, `select e.extversion version,
+  const installed = await one<{ version: string; usable: number }>(db, `select e.extversion version,
     has_schema_privilege(n.oid,'USAGE') and n.nspname=any(current_schemas(false))
     and to_regprocedure(format('%I.to_bm25query(text,text)',n.nspname)) is not null usable
     from pg_extension e join pg_namespace n on n.oid=e.extnamespace where e.extname='pg_textsearch' limit 1`);

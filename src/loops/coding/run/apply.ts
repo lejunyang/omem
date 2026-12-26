@@ -1,8 +1,9 @@
+import { seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { all } from "../../../core/db.ts";
+import { all, dbTurn } from "../../../core/db.ts";
 import { git, gitAsync, resolveRef } from "../../../core/git.ts";
 import { cancelHostAsks, ROUND_ASKS } from "../../../kernel/asks/asks.ts";
 import { lapseWorkAsks } from "../../../kernel/asks/ask-expiry.ts";
@@ -26,20 +27,20 @@ export type AppliedTarget = { space: string; path: string; branch: string | null
 type ApplyTarget = AppliedTarget & { root: string; file: string; create: boolean; newBranch?: boolean; start?: string; syncHead?: string; startCommit?: string };
 
 /** Resolve the original branch without switching the user's checkout or writing anything. */
-function applyTargets(app: App, runId: string): ApplyTarget[] {
-  const r = getRun(app, runId);
-  const first = getRun(app, String(r.input.continueFrom ?? r.id));
+async function applyTargets(app: App, runId: string): Promise<ApplyTarget[]> {
+  const r = await getRun(app, runId);
+  const first = await getRun(app, String(r.input.continueFrom ?? r.id));
   if (r.kind !== "code" || r.status !== "done") throw new HttpError(400, "只能应用已完成的编码运行");
   if (isBranchReview(r)) throw new HttpError(400, "分支评审只给评审意见，没有可应用的改动；要改，基于该分支交办编码（from_branch）");
   if (r.output.appliedAt || first.output.appliedAt) throw new HttpError(409, "这次交办已经应用过");
   if (r.output.discardedAt || first.output.discardedAt) throw new HttpError(409, "这次交办已经丢弃");
   if ((first.output.syncPending as unknown[] | undefined)?.length) throw new HttpError(409, "还有没处理完的 Git 冲突，先在提醒卡片里继续或放弃这次同步");
-  const wts = worktreesOf(app, first.id);
-  const withPatch = patchFiles(app, runId).filter(p => readFileSync(p.file, "utf8").trim());
+  const wts = await worktreesOf(app, first.id);
+  const withPatch = (await patchFiles(app, runId)).filter(p => readFileSync(p.file, "utf8").trim());
   // A space with only sync commits (a merge, a pull) is applied too, by fast-forward.
   const all = [...withPatch, ...wts.filter(w => w.syncHead && !withPatch.some(p => p.space === w.space)).map(w => ({ space: w.space, file: "" }))];
-  const targets = all.map((p): ApplyTarget => {
-    const root = getSpace(app, p.space).rootPath;
+  const targets = await seqMap(all, async (p): Promise<ApplyTarget> => {
+    const root = (await getSpace(app, p.space)).rootPath;
     if (!root) throw new HttpError(400, `空间 ${p.space} 没有关联目录`);
     const wt = wts.find(w => w.space === p.space);
     // Worked on in the main directory: the changes are already where they would be applied.
@@ -86,16 +87,16 @@ function applyTargets(app: App, runId: string): ApplyTarget[] {
  * Folders an editor can open for a coding run (docs/v2/adapters/ide.md): its worktrees while they exist (a
  * reused slot by its own path), and where the change landed once applied.
  */
-export function codeFolders(app: App, runId: string): { space: string; path: string; kind: "work" | "applied"; branch: string | null }[] {
-  const r = getRun(app, runId);
+export async function codeFolders(app: App, runId: string): Promise<{ space: string; path: string; kind: "work" | "applied"; branch: string | null }[]> {
+  const r = await getRun(app, runId);
   if (r.kind !== "code") return [];
   const rootId = String(r.input.continueFrom ?? r.id);
-  const applied = (getRun(app, rootId).output.appliedTo ?? r.output.appliedTo) as AppliedTarget[] | undefined;
+  const applied = ((await getRun(app, rootId)).output.appliedTo ?? r.output.appliedTo) as AppliedTarget[] | undefined;
   if (applied?.length) return applied.filter((t) => existsSync(t.path)).map((t) => ({ space: t.space, path: t.path, kind: "applied", branch: t.branch }));
-  return worktreesOf(app, rootId).flatMap((w) => {
+  return seqFlatMap(await worktreesOf(app, rootId), async (w) => {
     if (existsSync(w.path)) return [{ space: w.space, path: workDirOf(w), kind: "work" as const, branch: w.branch || w.ref || null }];
     // A work branch between rounds: where it is checked out, if anywhere.
-    const root = w.commits ? findSpace(app, w.space)?.rootPath : null;
+    const root = w.commits ? (await findSpace(app, w.space))?.rootPath : null;
     const at = root ? checkedOutAt(root, w.branch) : null;
     return at ? [{ space: w.space, path: at, kind: "work" as const, branch: w.branch }] : [];
   });
@@ -105,7 +106,7 @@ export function codeFolders(app: App, runId: string): { space: string; path: str
  * The delegations whose folder (worktree, reused slot or applied target) `folder` is, newest first,
  * with their rounds: how an editor opened on that folder finds its run (docs/v2/adapters/ide.md).
  */
-export function codeRunsAt(app: App, folder: string, userId: string | null) {
+export async function codeRunsAt(app: App, folder: string, userId: string | null) {
   const norm = (p: string) => {
     let r = resolve(p);
     try {
@@ -114,36 +115,36 @@ export function codeRunsAt(app: App, folder: string, userId: string | null) {
     return process.platform === "win32" ? r.toLowerCase() : r;
   };
   const want = norm(folder);
-  const roots = all<{ id: string; user_id: string | null }>(app.db, "select id, user_id from runs where kind = 'code' and json_extract(input, '$.continueFrom') is null order by created_at desc limit 300");
+  const roots = await all<{ id: string; user_id: string | null }>(app.db, "select id, user_id from runs where kind = 'code' and json_extract(input, '$.continueFrom') is null order by created_at desc limit 300");
   const out: { id: string; rounds: string[]; title: string; status: string; space: string | null; folder: "work" | "applied" }[] = [];
   for (const root of roots) {
     if (userId && root.user_id !== userId) continue;
-    const hit = codeFolders(app, root.id).find((f) => norm(f.path) === want);
+    const hit = (await codeFolders(app, root.id)).find((f) => norm(f.path) === want);
     if (!hit) continue;
-    const rounds = all<{ id: string }>(app.db, "select id from runs where id = ? or (kind = 'code' and json_extract(input, '$.continueFrom') = ?) order by created_at", root.id, root.id).map((x) => x.id);
-    const last = getRun(app, rounds.at(-1)!);
+    const rounds = (await all<{ id: string }>(app.db, "select id from runs where id = ? or (kind = 'code' and json_extract(input, '$.continueFrom') = ?) order by created_at", root.id, root.id)).map((x) => x.id);
+    const last = await getRun(app, rounds.at(-1)!);
     out.push({ id: last.id, rounds, title: last.title, status: last.status, space: last.spaceId, folder: hit.kind });
   }
   return out;
 }
 
 /** Preview for the confirmation dialog; creating branch worktrees happens only on apply. */
-export function codeApplyTargets(app: App, runId: string): AppliedTarget[] {
-  const wts = worktreesOf(app, String(getRun(app, runId).input.continueFrom ?? runId));
+export async function codeApplyTargets(app: App, runId: string): Promise<AppliedTarget[]> {
+  const wts = await worktreesOf(app, String((await getRun(app, runId)).input.continueFrom ?? runId));
   // A work branch is pushed, not applied: where it is checked out (or the repository), and its name.
-  if (isBranchWork(wts)) return wts.filter((w) => w.commits).map((w) => {
-    const root = findSpace(app, w.space)?.rootPath ?? "";
+  if (isBranchWork(wts)) return seqMap(wts.filter((w) => w.commits), async (w) => {
+    const root = (await findSpace(app, w.space))?.rootPath ?? "";
     return { space: w.space, path: (root && checkedOutAt(root, w.branch)) || root, branch: w.branch };
   });
-  return applyTargets(app, runId).map(({ space, path, branch }) => ({ space, path, branch }));
+  return (await applyTargets(app, runId)).map(({ space, path, branch }) => ({ space, path, branch }));
 }
 
 /** Remove the run's worktrees and branches, and the temporary index of what they changed. */
-function* worktreeRemoval(app: App, runId: string, opts: { applied?: boolean } = {}) {
-  const leasedBy = String(getRun(app, runId).input.continueFrom ?? runId);
-  for (const wt of worktreesOf(app, runId)) {
+async function* worktreeRemoval(app: App, runId: string, opts: { applied?: boolean } = {}) {
+  const leasedBy = String((await getRun(app, runId)).input.continueFrom ?? runId);
+  for (const wt of await worktreesOf(app, runId)) {
     if (wt.commits) continue;
-    const root = findSpace(app, wt.space)?.rootPath;
+    const root = (await findSpace(app, wt.space))?.rootPath;
     if (!root || !existsSync(root)) continue;
     // A reusable slot is reset and kept for the next run; the main directory keeps an applied run's changes.
     if (!releaseWorkspace(leasedBy, wt, { keep: opts.applied && wt.inPlace })) {
@@ -152,15 +153,15 @@ function* worktreeRemoval(app: App, runId: string, opts: { applied?: boolean } =
     }
     if (wt.branch) yield { root, args: ["branch", "-D", wt.branch] };
   }
-  for (const s of worktreeSpacesOf(app, runId)) void dropWorktreeSpace(app, s.id);
+  for (const s of await worktreeSpacesOf(app, runId)) void dbTurn(() => dropWorktreeSpace(app, s.id));
 }
 
-function removeWorktrees(app: App, runId: string, opts: { applied?: boolean } = {}) {
-  for (const { root, args } of worktreeRemoval(app, runId, opts)) git(root, args);
+async function removeWorktrees(app: App, runId: string, opts: { applied?: boolean } = {}) {
+  for await (const { root, args } of worktreeRemoval(app, runId, opts)) git(root, args);
 }
 
 async function removeWorktreesAsync(app: App, runId: string, opts: { applied?: boolean } = {}) {
-  for (const { root, args } of worktreeRemoval(app, runId, opts)) await gitAsync(root, args);
+  for await (const { root, args } of worktreeRemoval(app, runId, opts)) await gitAsync(root, args);
 }
 
 /**
@@ -174,14 +175,14 @@ async function removeWorktreesAsync(app: App, runId: string, opts: { applied?: b
  */
 export async function applyCodeRun(app: App, runId: string, opts: { keepWorking?: boolean; squash?: string; force?: boolean; spaces?: string[] } = {}) {
   if (!moduleEnabled("coding")) throw new HttpError(404, "模块 coding 已关闭");
-  const r = getRun(app, runId);
-  if (isBranchWork(worktreesOf(app, String(r.input.continueFrom ?? r.id)))) {
+  const r = await getRun(app, runId);
+  if (isBranchWork(await worktreesOf(app, String(r.input.continueFrom ?? r.id)))) {
     // The commits are on the branch already (and in the main directory when it has the branch).
     if (opts.keepWorking) return { applied: false, spaces: [] as string[], targets: [] as AppliedTarget[] };
     if (r.kind !== "code" || isBranchReview(r)) throw new HttpError(400, "只有编码交办能确认");
     return confirmBranchRun(app, runId, { squash: opts.squash, force: opts.force, spaces: opts.spaces });
   }
-  const targets = applyTargets(app, runId);
+  const targets = await applyTargets(app, runId);
   if (!targets.length) throw new HttpError(404, "没有可应用的改动");
   const created: (ApplyTarget & { createdHead: string })[] = [];
   const forwarded: { target: ApplyTarget; before: string }[] = [];
@@ -231,14 +232,14 @@ export async function applyCodeRun(app: App, runId: string, opts: { keepWorking?
     throw error;
   }
   // The patch is still uncommitted here; preserve its receiving base for later Git observations.
-  const appliedTo = targets.map(({ space, path, branch }) => {
-    const wt = worktreesOf(app, String(r.input.continueFrom ?? r.id)).find((w) => w.space === space);
+  const appliedTo = await seqMap(targets, async ({ space, path, branch }) => {
+    const wt = (await worktreesOf(app, String(r.input.continueFrom ?? r.id))).find((w) => w.space === space);
     return { space, path, branch, base: wt?.inPlace ? wt.start ?? wt.base : git(path, ["rev-parse", "HEAD"]).stdout.trim() };
   });
   const appliedAt = new Date().toISOString();
   const firstId = String(r.input.continueFrom ?? r.id);
   if (opts.keepWorking) {
-    const wts = worktreesOf(app, firstId);
+    const wts = await worktreesOf(app, firstId);
     for (const wt of wts) {
       // The main directory's branch is the owner's: nothing committed there, the work just goes on.
       if (!targets.some((t) => t.space === wt.space) || wt.inPlace) continue;
@@ -249,39 +250,39 @@ export async function applyCodeRun(app: App, runId: string, opts: { keepWorking?
       wt.start = git(wt.path, ["rev-parse", "HEAD"]).stdout.trim();
       wt.syncHead = undefined;
     }
-    setRunOutput(app, firstId, { worktrees: wts, partlyAppliedTo: appliedTo, partlyAppliedAt: appliedAt });
+    await setRunOutput(app, firstId, { worktrees: wts, partlyAppliedTo: appliedTo, partlyAppliedAt: appliedAt });
     // Shown on the run page like a full apply (where it landed, commit there); the work goes on.
-    setRunOutput(app, runId, { appliedTo, partlyAppliedAt: appliedAt });
-    cancelHostAsks(app, runId, ROUND_ASKS);
+    await setRunOutput(app, runId, { appliedTo, partlyAppliedAt: appliedAt });
+    await cancelHostAsks(app, runId, ROUND_ASKS);
     return { applied: true, spaces: applied, targets: appliedTo };
   }
-  for (const id of new Set([firstId, runId])) setRunOutput(app, id, { appliedAt, appliedTo });
+  for (const id of new Set([firstId, runId])) await setRunOutput(app, id, { appliedAt, appliedTo });
   await removeWorktreesAsync(app, runId, { applied: true });
-  for (const id of workRoundIds(app, firstId)) cancelHostAsks(app, id, ROUND_ASKS);
+  for (const id of await workRoundIds(app, firstId)) await cancelHostAsks(app, id, ROUND_ASKS);
   // Questions its agents still had open lapse with it (ask-expiry.ts).
-  lapseWorkAsks(app, firstId);
+  await lapseWorkAsks(app, firstId);
   return { applied: true, spaces: applied, targets: appliedTo };
 }
 
-export function discardCodeRun(app: App, runId: string) {
-  const r = getRun(app, runId);
-  if (getRun(app, String(r.input.continueFrom ?? r.id)).output.appliedAt && isBranchWork(worktreesOf(app, runId))) throw new HttpError(409, "这次交办已经确认过");
-  releaseBranchRun(app, runId, { discard: true });
-  removeWorktrees(app, runId);
-  finishDiscard(app, runId, r);
+export async function discardCodeRun(app: App, runId: string) {
+  const r = await getRun(app, runId);
+  if ((await getRun(app, String(r.input.continueFrom ?? r.id))).output.appliedAt && isBranchWork(await worktreesOf(app, runId))) throw new HttpError(409, "这次交办已经确认过");
+  await releaseBranchRun(app, runId, { discard: true });
+  await removeWorktrees(app, runId);
+  await finishDiscard(app, runId, r);
 }
 
-function finishDiscard(app: App, runId: string, r: Run) {
-  setRunOutput(app, runId, { discardedAt: new Date().toISOString() });
-  for (const id of workRoundIds(app, String(r.input.continueFrom ?? r.id))) cancelHostAsks(app, id, [...ROUND_ASKS, "code-sync", "work-deliver", "design-confirm"]);
-  lapseWorkAsks(app, runId);
+async function finishDiscard(app: App, runId: string, r: Run) {
+  await setRunOutput(app, runId, { discardedAt: new Date().toISOString() });
+  for (const id of await workRoundIds(app, String(r.input.continueFrom ?? r.id))) await cancelHostAsks(app, id, [...ROUND_ASKS, "code-sync", "work-deliver", "design-confirm"]);
+  await lapseWorkAsks(app, runId);
 }
 
 /** Background cleanup waits for Git without blocking other runs. */
 export async function discardCodeRunAsync(app: App, runId: string) {
-  const r = getRun(app, runId);
-  if (getRun(app, String(r.input.continueFrom ?? r.id)).output.appliedAt && isBranchWork(worktreesOf(app, runId))) throw new HttpError(409, "这次交办已经确认过");
+  const r = await getRun(app, runId);
+  if ((await getRun(app, String(r.input.continueFrom ?? r.id))).output.appliedAt && isBranchWork(await worktreesOf(app, runId))) throw new HttpError(409, "这次交办已经确认过");
   await releaseBranchRunAsync(app, runId, { discard: true });
   await removeWorktreesAsync(app, runId);
-  finishDiscard(app, runId, r);
+  await finishDiscard(app, runId, r);
 }

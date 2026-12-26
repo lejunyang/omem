@@ -15,12 +15,12 @@ const task = "heartbeat-precheck", path = "/api/ai/decision/plans";
 const global = { task, scope: "global" as const };
 const today = { id: "today", instructions: "新材料里有没有需要我今天处理的事？" };
 const add = { ...global, add: [today], reason: "关注今天的安排" };
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 const requests: { names: string[]; data: Record<string, string> }[] = [];
 let positive: string[];
 
-beforeEach(() => {
-  app = testApp(testHome({ ai: {
+beforeEach(async () => {
+  app = await testApp(await testHome({ ai: {
     providers: [{ id: "demo", kind: "openai" }], decision: { provider: "demo", model: "demo" },
   } }));
   setKey(app.home, "demo", "test-key");
@@ -39,10 +39,10 @@ afterEach(() => {
 });
 
 const editor = (userId: string) => ({ app, userId, spaces: null });
-const patrol = (userId: string) => createRun(app, { userId, kind: "heartbeat", spaceId: personalSpaceId(userId), title: "巡检" }).id;
-function source(userId: string, uri: string, kind: "chat" | "doc" = "chat"): Fresh {
+const patrol = async (userId: string) => (await createRun(app, { userId, kind: "heartbeat", spaceId: personalSpaceId(userId), title: "巡检" })).id;
+async function source(userId: string, uri: string, kind: "chat" | "doc" = "chat"): Promise<Fresh> {
   const spaceId = personalSpaceId(userId);
-  const s = upsertSource(app, { spaceId, kind, uri, title: "项目 A", text: "周五前确认验收" });
+  const s = await upsertSource(app, { spaceId, kind, uri, title: "项目 A", text: "周五前确认验收" });
   return { id: s.id, kind, uri, title: "项目 A", space_id: spaceId };
 }
 const judge = (ref: string, fresh: Fresh[]) =>
@@ -59,7 +59,7 @@ it("四个方案接口共用巡检门槛，新增题一起问，记录页逐题�
     });
     const saved = await server.inject({ method: "PUT", url: path, payload: { ...add, context: { preview: 2, sent: 3, extra: 2 } } });
     expect(saved.json().plan.questions.map((q: { id: string }) => q.id)).toEqual(["related", "today"]);
-    const ref = patrol("owner"), fresh = [source("owner", "lark:oc_a")];
+    const ref = await patrol("owner"), fresh = [await source("owner", "lark:oc_a")];
     expect((await judge(ref, fresh)).look).toBe(true);
     expect(requests).toHaveLength(1);
     expect(requests[0].names).toEqual(["related", "today"]);
@@ -74,14 +74,14 @@ it("四个方案接口共用巡检门槛，新增题一起问，记录页逐题�
     expect(rows[0].group_id).toBe(rows[1].group_id);
     expect(await records("&scene=today")).toMatchObject([{ task, questionId: "today", choice: "yes", adopted: true, runId: ref }]);
     expect(await records("&scene=related")).toMatchObject([{ task, questionId: "related", choice: "no", taken: "yes", threshold: 0.75 }]);
-    const report = decisionReport(app);
+    const report = await decisionReport(app);
     expect(report.tasks).toContainEqual({ id: task, label: "要不要起一次巡检" });
     expect(report.scenes.find(s => s.scene === "heartbeat")).toMatchObject({ records: 1, risky: 0 });
     const preview = await server.inject({ method: "POST", url: path + "/replay", payload: { ...global, disable: ["today"] } });
     expect(preview.json()).toMatchObject({ recomputed: 1, less: 1, more: 0 });
     expect(requests).toHaveLength(1);
     positive = [];
-    expect((await judge(patrol("owner"), fresh)).look).toBe(false);
+    expect((await judge(await patrol("owner"), fresh)).look).toBe(false);
     const reverted = await server.inject({ method: "POST", url: path + "/revert", payload: { ...global, reason: "恢复" } });
     expect(reverted.json().plan.questions).toHaveLength(1);
     expect((await read()).json().history[0].state).toBe("reverted");
@@ -91,9 +91,9 @@ it("四个方案接口共用巡检门槛，新增题一起问，记录页逐题�
 });
 
 it("成员只能停用未锁题，个人题跟随运行所属人，停用和恢复保留题号", async () => {
-  const member = createUser(app, { id: "lin", name: "小林" }).id;
+  const member = (await createUser(app, { id: "lin", name: "小林" })).id;
   const server = await startServer(app, { port: 0, quiet: true });
-  const headers = { authorization: "Bearer " + createApiToken(app, member) };
+  const headers = { authorization: "Bearer " + await createApiToken(app, member) };
   const mine = (patch: object) => server.inject({ method: "PUT", url: path, headers, payload: { task, scope: "mine", reason: "跟进评审", ...patch } });
   try {
     await saveDecisionPlan(editor("owner"), { ...add, locked: ["related"] }, "user");
@@ -101,9 +101,9 @@ it("成员只能停用未锁题，个人题跟随运行所属人，停用和恢�
     const review = { id: "review", instructions: "有评审吗？" };
     const saved = (await mine({ add: [review], disable: ["today"] })).json();
     expect(saved.disabled).toMatchObject([{ id: "today", canEnable: true }]);
-    expect((await judge(patrol(member), [source(member, "lark:oc_a")])).look).toBe(false);
+    expect((await judge(await patrol(member), [await source(member, "lark:oc_a")])).look).toBe(false);
     expect(requests[0].data["上次巡检以来的新材料"]).toContain("周五前确认验收");
-    expect((await judge(patrol("owner"), [source("owner", "lark:oc_a")])).look).toBe(true);
+    expect((await judge(await patrol("owner"), [await source("owner", "lark:oc_a")])).look).toBe(true);
     expect(requests.map(r => r.names)).toEqual([["related", "review"], ["related", "today"]]);
     const restored = (await mine({ enable: ["today"] })).json();
     expect(restored.replay).toMatchObject({ recomputed: 0, unavailable: 1 });
@@ -115,10 +115,10 @@ it("成员只能停用未锁题，个人题跟随运行所属人，停用和恢�
 });
 
 it("同一会话才套用会话层，混入其他会话或文档都排除，按会话回放也一样", async () => {
-  const a = source("owner", "lark:oc_a"), b = source("owner", "lark:oc_b"), doc = source("owner", "doc:project", "doc");
+  const a = await source("owner", "lark:oc_a"), b = await source("owner", "lark:oc_b"), doc = await source("owner", "doc:project", "doc");
   const chat = { ...add, scope: "chat" as const, chat: a.id };
   await saveDecisionPlan(editor("owner"), chat, "user");
-  for (const fresh of [[a], [a, b], [doc, a], [b]]) await judge(patrol("owner"), fresh);
+  for (const fresh of [[a], [a, b], [doc, a], [b]]) await judge(await patrol("owner"), fresh);
   expect(requests.map(r => r.names)).toEqual([["related", "today"], ["q"], ["q"], ["q"]]);
   const replay = await previewDecisionPlan(editor("owner"), { task, scope: "chat", chat: "oc_a", disable: ["today"] });
   expect(replay).toMatchObject({ recomputed: 1, less: 1, unavailable: 0 });
@@ -132,7 +132,7 @@ it("停用内置题后保留新题的 id，按组回放和记录详情都能读�
   try {
     const caller = editor("owner");
     await saveDecisionPlan(caller, { ...add, disable: ["related"] }, "user");
-    const ref = patrol("owner"), doc = source("owner", "doc:project", "doc");
+    const ref = await patrol("owner"), doc = await source("owner", "doc:project", "doc");
     positive = [];
     expect((await judge(ref, [doc])).look).toBe(false);
     expect(requests[0].names).toEqual(["today"]);
@@ -166,23 +166,23 @@ it("分级按修改后的门槛升级，独立置信度不改变原场景的概�
       return [name, { type: "choice", choice: "no", probabilities: { yes: 1 - no, no }, confidence: 0.4 }];
     })) });
   });
-  const ref = patrol("owner");
-  expect((await judge(ref, [source("owner", "lark:oc_a")])).look).toBe(false);
+  const ref = await patrol("owner");
+  expect((await judge(ref, [await source("owner", "lark:oc_a")])).look).toBe(false);
   expect(await previewDecisionPlan(caller, global)).toMatchObject({ recomputed: 1, more: 0, less: 0 });
   expect(asked).toEqual([["related", "today"], ["today"]]);
-  expect(one(app.db, "select count(distinct group_id) groups_count,count(*) votes,sum(adopted) adopted from decisions where ref=?", ref))
+  expect(await one(app.db, "select count(distinct group_id) groups_count,count(*) votes,sum(adopted) adopted from decisions where ref=?", ref))
     .toEqual({ groups_count: 1, votes: 3, adopted: 2 });
 });
 
 it("旧单题按记录分组，分级只认采用票。新增题最多补问 30 组，单独记在巡检回放名下", async () => {
-  const ref = patrol("owner"), chat = source("owner", "lark:oc_a");
+  const ref = await patrol("owner"), chat = await source("owner", "lark:oc_a");
   const q = { type: "yesno" as const, instructions: "值得看吗？", yes: "要看", no: "不用看" };
   const answer = { choice: "no", probabilities: { yes: 0.1, no: 0.9 }, by: "旧模型", confidence: null };
   const opts = { ref, sources: [chat.id] };
-  for (let i = 0; i < 30; i++) recordDecision(app, "heartbeat", q, JSON.stringify({ 批次: String(i) }), answer, opts);
+  for (let i = 0; i < 30; i++) await recordDecision(app, "heartbeat", q, JSON.stringify({ 批次: String(i) }), answer, opts);
   const vote = { task: "heartbeat", name: "q", group: "dg-old", at: new Date().toISOString(), threshold: 0.6, tier: 1, shadow: false, adopted: true };
-  recordDecision(app, "heartbeat", q, "{}", answer, opts, undefined, vote);
-  recordDecision(app, "heartbeat", q, "{}", { ...answer, choice: "yes" }, opts, undefined, { ...vote, shadow: true, adopted: false });
+  await recordDecision(app, "heartbeat", q, "{}", answer, opts, undefined, vote);
+  await recordDecision(app, "heartbeat", q, "{}", { ...answer, choice: "yes" }, opts, undefined, { ...vote, shadow: true, adopted: false });
   const server = await startServer(app, { port: 0, quiet: true });
   try {
     const list = await server.inject({ url: "/api/ai/decision/records?task=" + task + "&scene=related&limit=50" });
@@ -193,14 +193,14 @@ it("旧单题按记录分组，分级只认采用票。新增题最多补问 30 
   } finally {
     await server.close();
   }
-  const member = createUser(app, { id: "lin", name: "小林" }).id;
-  recordDecision(app, "heartbeat", q, "{}", answer, { ...opts, ref: patrol(member) });
+  const member = (await createUser(app, { id: "lin", name: "小林" })).id;
+  await recordDecision(app, "heartbeat", q, "{}", answer, { ...opts, ref: await patrol(member) });
   const caller = editor("owner");
   expect(await previewDecisionPlan(caller, { task, scope: "chat", chat: chat.id, combine: { threshold: 0.95 } }))
     .toMatchObject({ recomputed: 31, more: 31, unavailable: 0 });
   expect(requests).toHaveLength(0);
   expect(await previewDecisionPlan(caller, { ...global, add: [today] })).toMatchObject({ recomputed: 30, more: 30, unavailable: 1 });
   expect(requests.map(r => r.names)).toEqual(Array.from({ length: 30 }, () => ["today"]));
-  expect(all(app.db, "select task,lane,sends from model_sends")).toEqual([{ task: task + "-replay", lane: "P3", sends: 30 }]);
-  expect(one(app.db, "select count(*) n from decisions")).toEqual({ n: 33 });
+  expect(await all(app.db, "select task,lane,sends from model_sends")).toEqual([{ task: task + "-replay", lane: "P3", sends: 30 }]);
+  expect(await one(app.db, "select count(*) n from decisions")).toEqual({ n: 33 });
 });

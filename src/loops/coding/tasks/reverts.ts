@@ -12,12 +12,12 @@ import { taskLabel, workState, setWorkState, listTasks, getTask, addTask, update
  * A task to revert before the next round codes: automatically when its verification found it broke
  * something (once per task), or on the owner's word. The task goes back to do, with the reason.
  */
-export function scheduleRevert(app: App, rootId: string, seq: number, reason: string, by: string, opts: { redo?: boolean } = {}) {
-  const t = getTask(app, rootId, seq);
+export async function scheduleRevert(app: App, rootId: string, seq: number, reason: string, by: string, opts: { redo?: boolean } = {}) {
+  const t = await getTask(app, rootId, seq);
   if (!Object.values(t.commits).some((l) => l.length)) throw new HttpError(409, `${taskLabel(seq)} 还没有提交，没有可回退的`);
-  const w = workState(app, rootId);
+  const w = await workState(app, rootId);
   if ((w.reverts ?? []).some((r) => r.seq === seq)) return t;
-  setWorkState(app, rootId, { reverts: [...(w.reverts ?? []), { seq, reason, by } as RevertOp] });
+  await setWorkState(app, rootId, { reverts: [...(w.reverts ?? []), { seq, reason, by } as RevertOp] });
   const redo = opts.redo ?? true;
   return updateTask(app, rootId, seq, { state: redo ? "todo" : "reverted" }, { by, kind: "revert", text: `${redo ? "回退后重做" : "回退"}：${reason}` });
 }
@@ -27,16 +27,16 @@ export function scheduleRevert(app: App, rootId: string, seq: number, reason: st
  * Checked now so a mistake is refused at once: the checkpoint exists, the revision is a commit of
  * the repository, the patch is a Git diff of one of the work's repositories.
  */
-export function scheduleWorkRevert(app: App, rootId: string, worktrees: WorktreeRef[], op: Omit<RevertOp, "by" | "reason"> & { reason?: string }, by: string) {
+export async function scheduleWorkRevert(app: App, rootId: string, worktrees: WorktreeRef[], op: Omit<RevertOp, "by" | "reason"> & { reason?: string }, by: string) {
   const reason = op.reason?.trim() || "本人要求回退";
   let entry: RevertOp;
   if (op.checkpoint !== undefined) {
-    if (!listCheckpoints(app, rootId).some((c) => c.seq === op.checkpoint) && op.checkpoint !== 0) throw new HttpError(404, `没有检查点 ${op.checkpoint}`);
-    assertCheckpointRevert(app, worktrees, headsAt(app, rootId, worktrees, op.checkpoint));
+    if (!(await listCheckpoints(app, rootId)).some((c) => c.seq === op.checkpoint) && op.checkpoint !== 0) throw new HttpError(404, `没有检查点 ${op.checkpoint}`);
+    await assertCheckpointRevert(app, worktrees, await headsAt(app, rootId, worktrees, op.checkpoint));
     entry = { checkpoint: op.checkpoint, reason, by };
   } else if (op.file) {
     const wt = worktrees.find((w) => w.space === op.file!.space);
-    const dir = wt && gitDirOf(app, wt);
+    const dir = wt && await gitDirOf(app, wt);
     if (!dir) throw new HttpError(404, `这次交办没有改 ${op.file.space}`);
     if (!/^[0-9a-f]{7,64}$/.test(op.file.rev) || git(dir, ["cat-file", "-t", op.file.rev]).stdout.trim() !== "commit") throw new HttpError(400, `${op.file.rev} 不是这个仓库里的提交`);
     if (op.file.path.split("/").includes("..") || op.file.path.startsWith("/")) throw new HttpError(400, "文件路径不对");
@@ -46,7 +46,7 @@ export function scheduleWorkRevert(app: App, rootId: string, worktrees: Worktree
     if (!/^diff --git /.test(op.patch.text) || !/^@@ /m.test(op.patch.text)) throw new HttpError(400, "要回退的不是一段 Git 改动");
     entry = { patch: op.patch, reason, by };
   } else throw new HttpError(400, "要回退什么：检查点、文件或一段改动");
-  const w = workState(app, rootId);
+  const w = await workState(app, rootId);
   return setWorkState(app, rootId, { reverts: [...(w.reverts ?? []), entry] });
 }
 
@@ -66,12 +66,12 @@ function commitsInHistory(dir: string, commits: string[], head: string) {
  * Whether a task's change can be taken back alone: no later commit of the work touches its files.
  * Otherwise reverting it would take later work with it, so the fix goes forward instead.
  */
-export function revertsCleanly(app: App, rootId: string, worktrees: WorktreeRef[], seq: number): boolean {
-  const t = getTask(app, rootId, seq);
+export async function revertsCleanly(app: App, rootId: string, worktrees: WorktreeRef[], seq: number): Promise<boolean> {
+  const t = await getTask(app, rootId, seq);
   for (const wt of worktrees) {
     const shas = t.commits[wt.space] ?? [];
     if (!shas.length) continue;
-    const dir = gitDirOf(app, wt);
+    const dir = await gitDirOf(app, wt);
     if (!dir || !commitsInHistory(dir, shas, "HEAD")) return false;
     const files = new Set(shas.flatMap((s) => git(dir, ["show", "--name-only", "--format=", s]).stdout.split("\n").filter(Boolean)));
     const later = git(dir, ["log", "--name-only", "--format=", `${shas.at(-1)}..HEAD`]).stdout.split("\n").filter(Boolean);
@@ -84,20 +84,20 @@ export function revertsCleanly(app: App, rootId: string, worktrees: WorktreeRef[
  * Before the coder starts: revert the scheduled tasks' commits in the worktrees, one commit per task
  * (`Omem-Revert: T3`). One that does not apply cleanly is left alone and goes forward as a fix.
  */
-export function applyReverts(app: App, rootId: string, worktrees: WorktreeRef[], log: (text: string) => void, identity: (dir: string) => string[]) {
-  const w = workState(app, rootId);
+export async function applyReverts(app: App, rootId: string, worktrees: WorktreeRef[], log: (text: string) => void, identity: (dir: string) => string[]) {
+  const w = await workState(app, rootId);
   const pending = w.reverts ?? [];
   if (!pending.length) return [];
   const done: string[] = [];
   const commit = (dir: string, message: string) => git(dir, [...identity(dir), "commit", "-q", "--no-verify", "-m", message]).ok;
   for (const r of pending) {
     if (r.seq === undefined) {
-      const ok = applyOtherRevert(app, rootId, worktrees, r, commit);
+      const ok = await applyOtherRevert(app, rootId, worktrees, r, commit);
       log(ok ? `已${revertLabel(r)}` : `没能${revertLabel(r)}，改成一个修改项交给编码 Agent`);
       if (ok) done.push(revertLabel(r));
       continue;
     }
-    const t = getTask(app, rootId, r.seq);
+    const t = await getTask(app, rootId, r.seq);
     let ok = true;
     let reason = "回退和后来的改动冲突";
     const made: { dir: string; head: string }[] = [];
@@ -124,23 +124,23 @@ export function applyReverts(app: App, rootId: string, worktrees: WorktreeRef[],
     }
     if (!ok) {
       for (const m of made) git(m.dir, ["reset", "-q", "--hard", m.head]);
-      updateTask(app, rootId, r.seq, {}, { by: "host", kind: "revert", text: `${reason}，没有回退；这一轮在现在的代码上改` });
+      await updateTask(app, rootId, r.seq, {}, { by: "host", kind: "revert", text: `${reason}，没有回退；这一轮在现在的代码上改` });
       log(`${taskLabel(r.seq)}：${reason}，没有回退`);
       continue;
     }
     const kept = Object.fromEntries(Object.keys(t.commits).map((space) => [space, [] as string[]]));
-    updateTask(app, rootId, r.seq, { commits: kept, reverts: t.reverts + 1 }, { by: "host", kind: "revert", text: `已回退之前的提交：${Object.values(t.commits).flat().map((s) => s.slice(0, 8)).join("、")}` });
+    await updateTask(app, rootId, r.seq, { commits: kept, reverts: t.reverts + 1 }, { by: "host", kind: "revert", text: `已回退之前的提交：${Object.values(t.commits).flat().map((s) => s.slice(0, 8)).join("、")}` });
     log(`已回退 ${taskLabel(r.seq)}「${truncate(t.title, 40)}」`);
     done.push(revertLabel(r));
   }
-  setWorkState(app, rootId, { reverts: [] });
+  await setWorkState(app, rootId, { reverts: [] });
   return done;
 }
 
 /** Back to a checkpoint undoes only this delegation's commits (code-branch.ts assertOwnRange). */
-function assertCheckpointRevert(app: App, worktrees: WorktreeRef[], heads: Record<string, string>) {
+async function assertCheckpointRevert(app: App, worktrees: WorktreeRef[], heads: Record<string, string>) {
   for (const wt of worktrees) {
-    const dir = wt.commits ? gitDirOf(app, wt) : null;
+    const dir = wt.commits ? await gitDirOf(app, wt) : null;
     if (dir && heads[wt.space]) assertOwnRange(dir, wt, heads[wt.space], tipRef(wt));
   }
 }
@@ -150,12 +150,12 @@ function assertCheckpointRevert(app: App, worktrees: WorktreeRef[], heads: Recor
  * reverses everything after it in one go, and the tasks done after it are marked reverted; a hunk
  * that no longer applies becomes a task for the coder, with the hunk and the reason.
  */
-function applyOtherRevert(app: App, rootId: string, worktrees: WorktreeRef[], r: RevertOp, commit: (dir: string, message: string) => boolean): boolean {
+async function applyOtherRevert(app: App, rootId: string, worktrees: WorktreeRef[], r: RevertOp, commit: (dir: string, message: string) => boolean): Promise<boolean> {
   const trailer = `\n\n${truncate(r.reason, 1500)}\n\nOmem-Revert: ${revertLabel(r)}`;
   if (r.checkpoint !== undefined) {
-    const heads = headsAt(app, rootId, worktrees, r.checkpoint);
+    const heads = await headsAt(app, rootId, worktrees, r.checkpoint);
     try {
-      assertCheckpointRevert(app, worktrees, heads);
+      await assertCheckpointRevert(app, worktrees, heads);
     } catch {
       return false;
     }
@@ -172,8 +172,8 @@ function applyOtherRevert(app: App, rootId: string, worktrees: WorktreeRef[], r:
       }
       changed = true;
     }
-    if (changed) for (const t of listTasks(app, rootId)) {
-      if ((t.checkpoint ?? 0) > r.checkpoint && ["done", "verify"].includes(t.state)) updateTask(app, rootId, t.seq, { state: "reverted" }, { by: r.by, kind: "revert", text: `${revertLabel(r)}：${r.reason}` });
+    if (changed) for (const t of await listTasks(app, rootId)) {
+      if ((t.checkpoint ?? 0) > r.checkpoint && ["done", "verify"].includes(t.state)) await updateTask(app, rootId, t.seq, { state: "reverted" }, { by: r.by, kind: "revert", text: `${revertLabel(r)}：${r.reason}` });
     }
     return true;
   }
@@ -194,6 +194,6 @@ function applyOtherRevert(app: App, rootId: string, worktrees: WorktreeRef[], r:
   if (wt && applied?.ok && commit(wt.path, `${revertLabel(r)}${trailer}`)) return true;
   if (wt) git(wt.path, ["reset", "-q", "--hard", "HEAD"]);
   // It no longer applies as it is: the coder takes it back by hand.
-  addTask(app, rootId, { title: `按本人的要求回退：${revertLabel(r).replace(/^回退 /, "")}`, doneWhen: `把下面这段改动退回去（代码已经变过，按意思回退，不要整段覆盖）。原因：${r.reason}\n\n\`\`\`diff\n${truncate(text, 6000)}\n\`\`\``, kind: "owner", origin: { note: r.reason } }, r.by);
+  await addTask(app, rootId, { title: `按本人的要求回退：${revertLabel(r).replace(/^回退 /, "")}`, doneWhen: `把下面这段改动退回去（代码已经变过，按意思回退，不要整段覆盖）。原因：${r.reason}\n\n\`\`\`diff\n${truncate(text, 6000)}\n\`\`\``, kind: "owner", origin: { note: r.reason } }, r.by);
   return false;
 }

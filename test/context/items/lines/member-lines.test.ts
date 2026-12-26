@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +28,7 @@ import { readyHome } from "../../../helpers.ts";
 describe("members' work lines", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-member-lines-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({}));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(async () => {
     setSandboxSupportForTests(undefined);
     await server.close();
@@ -36,15 +37,15 @@ describe("members' work lines", async () => {
     try { rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* Windows may still hold a file of the account folder. */ }
   });
   const base = app.baseUrl!;
-  createSpace(app, { id: "proj", name: "项目 A" });
-  createSpace(app, { id: "other", name: "项目 B" });
-  createUser(app, { id: "xw", name: "小王" });
-  createUser(app, { id: "yl", name: "小林" });
-  createUser(app, { id: "obs", name: "观察者", role: "observer" });
-  addMember(app, "proj", "xw", "contributor");
-  addMember(app, "proj", "yl", "contributor");
-  addMember(app, "proj", "obs", "reader");
-  const tokens: Record<string, string> = Object.fromEntries(["xw", "yl", "obs"].map((u) => [u, createApiToken(app, u, "test")]));
+  await createSpace(app, { id: "proj", name: "项目 A" });
+  await createSpace(app, { id: "other", name: "项目 B" });
+  await createUser(app, { id: "xw", name: "小王" });
+  await createUser(app, { id: "yl", name: "小林" });
+  await createUser(app, { id: "obs", name: "观察者", role: "observer" });
+  await addMember(app, "proj", "xw", "contributor");
+  await addMember(app, "proj", "yl", "contributor");
+  await addMember(app, "proj", "obs", "reader");
+  const tokens: Record<string, string> = Object.fromEntries(await seqMap(["xw", "yl", "obs"], async (u) => [u, await createApiToken(app, u, "test")]));
   const call = (user: string | null, path: string, init: RequestInit & { json?: unknown } = {}) =>
     fetch(base + path, {
       ...init, ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : {}),
@@ -63,23 +64,23 @@ describe("members' work lines", async () => {
   const under = (child: string, parent: string) => sqlRun(app.db, "update items set parent_id = ? where id = ?", parent, child);
   const now = (id: string, text: string) => sqlRun(app.db, "update items set now = ? where id = ?", JSON.stringify({ text, people: [{ name: "小周", role: "后端" }], weeks: [{ label: "本周", text }], at: new Date().toISOString(), runId: null }), id);
   // The owner's line in 项目 A with one item in 项目 B under it: partial for everyone but the owner.
-  const mixed = item({ spaceId: "proj", kind: "line", title: "退款改造" });
-  const seen = item({ spaceId: "proj", kind: "todo", title: "退款接口联调" });
-  const away = item({ spaceId: "other", kind: "todo", title: "隐藏的合同评审" });
-  under(seen.id, mixed.id); under(away.id, mixed.id);
-  now(mixed.id, "截至今天合同评审卡住了");
-  addChange(app, { itemId: seen.id, type: "decision", summary: "接口按新版走", origin: "owner" });
-  addChange(app, { itemId: away.id, type: "blocker", summary: "隐藏变化：合同条款没谈拢", origin: "owner" });
-  sqlRun(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,created_at,updated_at) values('nx-mixed',?,?,?,'[]','ask','open',?,?)", mixed.id, "去问合同进度", "隐藏的理由", new Date().toISOString(), new Date().toISOString());
+  const mixed = await item({ spaceId: "proj", kind: "line", title: "退款改造" });
+  const seen = await item({ spaceId: "proj", kind: "todo", title: "退款接口联调" });
+  const away = await item({ spaceId: "other", kind: "todo", title: "隐藏的合同评审" });
+  await under(seen.id, mixed.id); await under(away.id, mixed.id);
+  await now(mixed.id, "截至今天合同评审卡住了");
+  await addChange(app, { itemId: seen.id, type: "decision", summary: "接口按新版走", origin: "owner" });
+  await addChange(app, { itemId: away.id, type: "blocker", summary: "隐藏变化：合同条款没谈拢", origin: "owner" });
+  await sqlRun(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,created_at,updated_at) values('nx-mixed',?,?,?,'[]','ask','open',?,?)", mixed.id, "去问合同进度", "隐藏的理由", new Date().toISOString(), new Date().toISOString());
   // The owner's line in 项目 A with everything in 项目 A: whole for the observer.
-  const whole = item({ spaceId: "proj", kind: "line", title: "会员体系" });
-  const wholeChild = item({ spaceId: "proj", kind: "todo", title: "会员等级表" });
-  under(wholeChild.id, whole.id);
-  now(whole.id, "截至今天等级表定了");
+  const whole = await item({ spaceId: "proj", kind: "line", title: "会员体系" });
+  const wholeChild = await item({ spaceId: "proj", kind: "todo", title: "会员等级表" });
+  await under(wholeChild.id, whole.id);
+  await now(whole.id, "截至今天等级表定了");
   // The owner's line in the owner's personal space: nobody else's.
-  const personal = item({ spaceId: "personal", kind: "line", title: "本人自己的线" });
+  const personal = await item({ spaceId: "personal", kind: "line", title: "本人自己的线" });
   // Another member's line in the same space.
-  const ylLine = item({ spaceId: "proj", kind: "line", title: "小林的线", userId: "yl" });
+  const ylLine = await item({ spaceId: "proj", kind: "line", title: "小林的线", userId: "yl" });
 
   it("gives the observer the lines of readable spaces, whole only where nothing under them is hidden", async () => {
     const work = await get("obs", "/api/work");
@@ -105,16 +106,16 @@ describe("members' work lines", async () => {
   });
 
   it("链路和指标只计算工作线上可见分支，直接请求隐藏子项也不可读", async () => {
-    const line = item({ spaceId: "proj", kind: "line", title: "联调验证" });
-    const visible = item({ spaceId: "proj", title: "可见工作" });
-    const hidden = item({ spaceId: "proj", title: "等本人处理", status: "waiting" });
-    const nested = item({ spaceId: "proj", title: "等待项的子项" });
-    under(visible.id, line.id);
-    under(hidden.id, line.id);
-    under(nested.id, hidden.id);
+    const line = await item({ spaceId: "proj", kind: "line", title: "联调验证" });
+    const visible = await item({ spaceId: "proj", title: "可见工作" });
+    const hidden = await item({ spaceId: "proj", title: "等本人处理", status: "waiting" });
+    const nested = await item({ spaceId: "proj", title: "等待项的子项" });
+    await under(visible.id, line.id);
+    await under(hidden.id, line.id);
+    await under(nested.id, hidden.id);
     for (const child of [visible, hidden, nested]) {
-      defineMetric(app, { itemId: child.id, spaceId: "proj", name: child.title, query: "日报" });
-      sqlRun(app.db, "insert into study_findings(id,item_id,kind,title,repro,trials,state,round,created_at,updated_at) values(?,?,'defect',?,'步骤','[]','new',1,?,?)",
+      await defineMetric(app, { itemId: child.id, spaceId: "proj", name: child.title, query: "日报" });
+      await sqlRun(app.db, "insert into study_findings(id,item_id,kind,title,repro,trials,state,round,created_at,updated_at) values(?,?,'defect',?,'步骤','[]','new',1,?,?)",
         child.id, child.id, child.title, child.createdAt, child.createdAt);
     }
     const chain = await get("obs", `/api/items/${line.id}/chain`);
@@ -150,10 +151,10 @@ describe("members' work lines", async () => {
     expect(JSON.stringify(acts)).not.toContain("隐藏变化");
     expect(JSON.stringify(acts)).toContain("接口按新版走");
     expect((await call("obs", `/api/work/activities?line=${personal.id}`)).status).toBe(403);
-    const ended = item({ spaceId: "proj", kind: "line", title: "旧版下线" });
-    const endedAway = item({ spaceId: "other", kind: "todo", title: "隐藏的收尾" });
-    under(endedAway.id, ended.id);
-    sqlRun(app.db, "update items set status = 'done', closed_at = ?, now = ? where id = ?", new Date().toISOString(), JSON.stringify({ text: "x", people: [], weeks: [], at: new Date().toISOString(), runId: null, summary: "隐藏的小结" }), ended.id);
+    const ended = await item({ spaceId: "proj", kind: "line", title: "旧版下线" });
+    const endedAway = await item({ spaceId: "other", kind: "todo", title: "隐藏的收尾" });
+    await under(endedAway.id, ended.id);
+    await sqlRun(app.db, "update items set status = 'done', closed_at = ?, now = ? where id = ?", new Date().toISOString(), JSON.stringify({ text: "x", people: [], weeks: [], at: new Date().toISOString(), runId: null, summary: "隐藏的小结" }), ended.id);
     const list = await get("obs", "/api/work/ended");
     const row = list.items.find((e: { id: string }) => e.id === ended.id);
     expect(row).toBeTruthy();
@@ -181,7 +182,7 @@ describe("members' work lines", async () => {
     expect((await call("xw", `/api/items/${todo.id}/parent`, { method: "PUT", json: { parent: made.id } })).status).toBe(200);
     const step = await call("xw", `/api/work/${made.id}/next`, { method: "POST", json: { text: "和小周对一遍字段", kind: "ask" } });
     expect(step.status).toBe(200);
-    now(made.id, "截至今天字段梳理了一半");
+    await now(made.id, "截至今天字段梳理了一半");
     const work = await get("xw", "/api/work");
     const mine = work.lines.find((l: { id: string }) => l.id === made.id);
     expect(mine).toMatchObject({ partial: false, mine: true });
@@ -202,8 +203,8 @@ describe("members' work lines", async () => {
 
   it("refuses a member every change to the owner's lines", async () => {
     const own = await (await call("xw", "/api/items", { method: "POST", json: { kind: "todo", space: "proj", title: "我的待办" } })).json();
-    const change = addChange(app, { itemId: whole.id, type: "info", summary: "本人的变化", origin: "owner" })!;
-    sqlRun(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,created_at,updated_at) values('nx-whole',?,'本人的下一步','','[]','read','open',?,?)", whole.id, new Date().toISOString(), new Date().toISOString());
+    const change = (await addChange(app, { itemId: whole.id, type: "info", summary: "本人的变化", origin: "owner" }))!;
+    await sqlRun(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,created_at,updated_at) values('nx-whole',?,'本人的下一步','','[]','read','open',?,?)", whole.id, new Date().toISOString(), new Date().toISOString());
     for (const [method, path, json] of [
       ["POST", `/api/work/${whole.id}/next`, { text: "替本人写" }],
       ["PUT", `/api/work/${whole.id}/phase`, { phase: "watching" }],
@@ -220,16 +221,16 @@ describe("members' work lines", async () => {
   });
 
   it("gives a member their own 等我的, the owner theirs, and 今天 as it reads for each", async () => {
-    const mine = item({ spaceId: "proj", kind: "todo", title: "小王的发布", userId: "xw" });
-    const ownerItem = item({ spaceId: "proj", kind: "todo", title: "本人的发布" });
+    const mine = await item({ spaceId: "proj", kind: "todo", title: "小王的发布", userId: "xw" });
+    const ownerItem = await item({ spaceId: "proj", kind: "todo", title: "本人的发布" });
     const at = new Date().toISOString();
     const def = JSON.stringify({ name: "发布", stages: [{ id: "ship", name: "上线" }] });
     for (const i of [mine, ownerItem]) {
-      sqlRun(app.db, "insert into item_flows(item_id,flow_id,definition,started_at,started_by,updated_at) values(?,?,?,?,?,?)", i.id, "flow", def, at, i.userId, at);
-      sqlRun(app.db, "insert into item_stages(item_id,stage_id,state,since,updated_at) values(?,'ship','gated',?,?)", i.id, at, at);
+      await sqlRun(app.db, "insert into item_flows(item_id,flow_id,definition,started_at,started_by,updated_at) values(?,?,?,?,?,?)", i.id, "flow", def, at, i.userId, at);
+      await sqlRun(app.db, "insert into item_stages(item_id,stage_id,state,since,updated_at) values(?,'ship','gated',?,?)", i.id, at, at);
     }
-    const theirs = createAsk(app, { runId: null, conversationId: null, userId: "xw", question: "小王要回答的问题？" });
-    const owners = createAsk(app, { userId: "owner", runId: null, conversationId: null, question: "本人要回答的问题？" });
+    const theirs = await createAsk(app, { runId: null, conversationId: null, userId: "xw", question: "小王要回答的问题？" });
+    const owners = await createAsk(app, { userId: "owner", runId: null, conversationId: null, question: "本人要回答的问题？" });
     const p = (await get("xw", "/api/pending")) as { id: string; href: string }[];
     const ids = p.map((x) => x.id);
     expect(ids).toEqual(expect.arrayContaining([`ask:${theirs.id}`, `stage:${mine.id}:ship`]));
@@ -249,22 +250,22 @@ describe("members' work lines", async () => {
   });
 
   it("does not run the routine work on a member's line unless the owner turned it on and an allowed account source can take it", async () => {
-    const line = item({ spaceId: "proj", kind: "line", title: "小王要每天看的线", userId: "xw" });
-    saveContext(app, { kind: "item", itemId: line.id, name: line.title });
-    const ownerLine = item({ spaceId: "proj", kind: "line", title: "本人要每天看的线" });
-    saveContext(app, { kind: "item", itemId: ownerLine.id, name: ownerLine.title });
-    const looks = (ids: string[]) => ids.map((id) => getRun(app, id).input.lineState);
-    let ran = looks(await assistDue(app));
+    const line = await item({ spaceId: "proj", kind: "line", title: "小王要每天看的线", userId: "xw" });
+    await saveContext(app, { kind: "item", itemId: line.id, name: line.title });
+    const ownerLine = await item({ spaceId: "proj", kind: "line", title: "本人要每天看的线" });
+    await saveContext(app, { kind: "item", itemId: ownerLine.id, name: ownerLine.title });
+    const looks = (ids: string[]) => seqMap(ids, async (id) => (await getRun(app, id)).input.lineState);
+    let ran = await looks(await assistDue(app));
     expect(ran).toContain(ownerLine.id);
     expect(ran).not.toContain(line.id);
-    expect(lineRoutine(app, "xw")).toMatchObject({ on: false, ready: false });
+    expect(await lineRoutine(app, "xw")).toMatchObject({ on: false, ready: false });
     // Only the owner turns it on (members.assist); a member may not, through either route.
     expect((await call("xw", "/api/work/routine", { method: "PUT", json: { on: true } })).status).toBe(403);
     expect((await call("xw", "/api/members/assist", { method: "PUT", json: { people: { xw: { routine: true } } } })).status).toBe(403);
     // Turned on with only their own account allowed, but none logged in: still nothing, and the page says why.
     expect((await call(null, "/api/members/assist", { method: "PUT", json: { people: { xw: { routine: true, uses: ["own"] } } } })).status).toBe(200);
     setSandboxSupportForTests({ ok: true } as never);
-    ran = looks(await assistDue(app));
+    ran = await looks(await assistDue(app));
     expect(ran).not.toContain(line.id);
     const routine = (await get("xw", "/api/work")).routine;
     expect(routine).toMatchObject({ on: true, ready: false });
@@ -274,20 +275,20 @@ describe("members' work lines", async () => {
     const backend = accountEntries(app)[0];
     expect(backend).toBeTruthy();
     mkdirSync(accountHome(app, "xw"), { recursive: true });
-    sqlRun(app.db, "insert into kv(key,value) values(?,?)", `agent_account:xw:${backend.id}`, JSON.stringify({ state: "logged-in" }));
-    expect(lineRoutine(app, "xw").ready).toBe(true);
+    await sqlRun(app.db, "insert into kv(key,value) values(?,?)", `agent_account:xw:${backend.id}`, JSON.stringify({ state: "logged-in" }));
+    expect((await lineRoutine(app, "xw")).ready).toBe(true);
     const ids = await assistDue(app);
-    const look = ids.map((id) => getRun(app, id)).find((r) => r.input.lineState === line.id)!;
+    const look = (await seqMap(ids, (id) => getRun(app, id))).find((r) => r.input.lineState === line.id)!;
     expect(look).toBeTruthy();
     expect((app.db.prepare("select user_id u from runs where id = ?").get(look.id) as { u: string }).u).toBe("xw");
     expect(look.input).toMatchObject({ routine: true, accountUses: ["own"] });
     // Someone else may not switch it for them; the owner may.
     expect((await call("yl", "/api/work/routine", { method: "PUT", json: { on: false, user: "xw" } })).status).toBe(403);
     expect((await call(null, "/api/work/routine", { method: "PUT", json: { on: false, user: "xw" } })).status).toBe(200);
-    expect(lineRoutine(app, "xw").on).toBe(false);
+    expect((await lineRoutine(app, "xw")).on).toBe(false);
     // Nor the wrap-up after it ends.
-    expect(queueWrapUp(app, getItem(app, line.id))).toBeNull();
-    expect(listRuns(app, { kind: "agent" }).filter((r) => r.input.lineState === line.id)).toHaveLength(1);
+    expect(await queueWrapUp(app, await getItem(app, line.id))).toBeNull();
+    expect((await listRuns(app, { kind: "agent" })).filter((r) => r.input.lineState === line.id)).toHaveLength(1);
   });
 
   it("a member reads what the owner turned on for them and turns push or the daily card off; the owner's settings stay his", async () => {

@@ -75,12 +75,12 @@ export function effortsFor(probe: ProbeInfo | null | undefined, model?: string |
 /** `probe:<profile>`, and `probe:<profile>@acct:<user>` for one user's own account (plans differ: so may the models). */
 const probeKey = (profileId: string, userId?: string) => `probe:${profileId}${userId ? `@acct:${userId}` : ""}`;
 
-export function cachedProbe(app: Pick<App, "db">, profileId: string, userId?: string): ProbeInfo | null {
-  const row = one(app.db, "select value from kv where key = ?", probeKey(profileId, userId)) as { value: string } | undefined;
+export async function cachedProbe(app: Pick<App, "db">, profileId: string, userId?: string): Promise<ProbeInfo | null> {
+  const row = await one(app.db, "select value from kv where key = ?", probeKey(profileId, userId)) as { value: string } | undefined;
   if (!row) return null;
   try {
     const probe = withKeyListing(profileId, JSON.parse(row.value) as ProbeInfo);
-    rememberModelNames(probe.modelNames);
+    await rememberModelNames(probe.modelNames);
     return probe;
   } catch {
     return null;
@@ -113,10 +113,10 @@ function withKeyListing(profileId: string, p: ProbeInfo): ProbeInfo {
 }
 
 /** Read cached model choices in one key-index lookup, without starting accounts or backends. */
-export function cachedProbeViews(app: App, ids: string[], userId: string) {
+export async function cachedProbeViews(app: App, ids: string[], userId: string) {
   const keys = ids.flatMap(id => userId === OWNER ? [probeKey(id)] : [probeKey(id), probeKey(id, userId)]);
-  const rows = new Map(all<{ key: string; value: string }>(app.db,
-    "select key,value from kv where key in (select value from json_each(?))", JSON.stringify(keys)).map(r => [r.key, r.value]));
+  const rows = new Map((await all<{ key: string; value: string }>(app.db,
+    "select key,value from kv where key in (select value from json_each(?))", JSON.stringify(keys))).map(r => [r.key, r.value]));
   const cloud = new Set(allProfiles(app.config).filter(p => p.transport === "doubao").map(p => p.id));
   return new Map(ids.map(id => {
     const raw = rows.get(probeKey(id, userId === OWNER ? undefined : userId)) ?? (cloud.has(id) && userId !== OWNER ? undefined : rows.get(probeKey(id)));
@@ -126,14 +126,14 @@ export function cachedProbeViews(app: App, ids: string[], userId: string) {
   }));
 }
 
-export function saveProbe(app: Pick<App, "db">, profileId: string, probe: ProbeInfo, userId?: string) {
-  const row = one<{ value: string }>(app.db, "select value from kv where key = ?", probeKey(profileId, userId));
+export async function saveProbe(app: Pick<App, "db">, profileId: string, probe: ProbeInfo, userId?: string) {
+  const row = await one<{ value: string }>(app.db, "select value from kv where key = ?", probeKey(profileId, userId));
   let before: ProbeInfo | null = null;
   try { before = row ? JSON.parse(row.value) as ProbeInfo : null; } catch {}
   probe = withRenames(before, probe);
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", probeKey(profileId, userId), JSON.stringify(probe));
-  rememberModelNames(probe.modelNames);
-  if (probe.modelNames && Object.keys(probe.modelNames).length) nameRunModels(app, probe.modelNames);
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", probeKey(profileId, userId), JSON.stringify(probe));
+  await rememberModelNames(probe.modelNames);
+  if (probe.modelNames && Object.keys(probe.modelNames).length) await nameRunModels(app, probe.modelNames);
 }
 
 /**
@@ -164,8 +164,8 @@ function withRenames(before: ProbeInfo | null, probe: ProbeInfo): ProbeInfo {
  * The ID `value` is listed under now when it was renamed: from the probe's renames, the display name the
  * probe gave it, or the name a run once recorded for it (`run-model-names`), when that name is offered.
  */
-export function renamedModel(app: Pick<App, "db">, known: ProbeInfo | null | undefined, value: string, offered: readonly string[]): string | null {
-  const recorded = (() => { try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = 'run-model-names'")?.value ?? "{}") as Record<string, string>; } catch { return {}; } })();
+export async function renamedModel(app: Pick<App, "db">, known: ProbeInfo | null | undefined, value: string, offered: readonly string[]): Promise<string | null> {
+  const recorded = await (async () => { try { return JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = 'run-model-names'"))?.value ?? "{}") as Record<string, string>; } catch { return {}; } })();
   for (const map of [known?.renamed, known?.modelNames, recorded])
     for (const [id, name] of Object.entries(map ?? {})) {
       if (!sameModel(id, value)) continue;
@@ -176,13 +176,13 @@ export function renamedModel(app: Pick<App, "db">, known: ProbeInfo | null | und
 }
 
 /** Every probe's model names, for showing IDs as names from the start (main.ts, once at startup); `backfill` also names old runs. */
-export function loadProbedModelNames(app: Pick<App, "db">, backfill = true) {
-  for (const r of all<{ key: string; value: string }>(app.db, "select key,value from kv where key >= 'probe:' and key < 'probe;'")) {
+export async function loadProbedModelNames(app: Pick<App, "db">, backfill = true) {
+  for (const r of await all<{ key: string; value: string }>(app.db, "select key,value from kv where key >= 'probe:' and key < 'probe;'")) {
     let p: ProbeInfo | null = null;
     try { p = JSON.parse(r.value) as ProbeInfo; } catch { continue; }
     if (!p?.modelNames || !Object.keys(p.modelNames).length) continue;
-    rememberModelNames(p.modelNames);
-    if (backfill) nameRunModels(app, p.modelNames);
+    await rememberModelNames(p.modelNames);
+    if (backfill) await nameRunModels(app, p.modelNames);
   }
 }
 
@@ -191,50 +191,50 @@ export function loadProbedModelNames(app: Pick<App, "db">, backfill = true) {
  * once per ID and name, whichever backend recorded it (Doubao's CLI and OpenAPI share IDs). Only `ai`
  * changes: a run's times stay, so syncing (pull-data.ts, by those times) does not take the rows again.
  */
-export function nameRunModels(app: Pick<App, "db">, names: Record<string, string>) {
+export async function nameRunModels(app: Pick<App, "db">, names: Record<string, string>) {
   const doneKey = "run-model-names";
-  const done = (() => { try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key=?", doneKey)?.value ?? "{}") as Record<string, string>; } catch { return {}; } })();
+  const done = await (async () => { try { return JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key=?", doneKey))?.value ?? "{}") as Record<string, string>; } catch { return {}; } })();
   const fresh = Object.entries(names).filter(([id, name]) => name && name !== id && done[id] !== name);
   if (!fresh.length) return 0;
   let changed = 0;
-  tx(app.db as Db, () => {
+  await tx(app.db as Db, async () => {
     for (const [id, name] of fresh) {
-      for (const r of all<{ id: string; ai: string }>(app.db, "select id, ai from runs where ai like ?", `%"model":${JSON.stringify(id)}%`)) {
+      for (const r of await all<{ id: string; ai: string }>(app.db, "select id, ai from runs where ai like ?", `%"model":${JSON.stringify(id)}%`)) {
         let ai: { model?: string; modelName?: string } | null = null;
         try { ai = JSON.parse(r.ai); } catch { continue; }
         if (ai?.model !== id || ai.modelName === name) continue;
-        run(app.db, "update runs set ai = ? where id = ?", JSON.stringify({ ...ai, modelName: name }), r.id);
+        await run(app.db, "update runs set ai = ? where id = ?", JSON.stringify({ ...ai, modelName: name }), r.id);
         changed++;
       }
     }
-    run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", doneKey, JSON.stringify({ ...done, ...Object.fromEntries(fresh) }));
+    await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value=excluded.value", doneKey, JSON.stringify({ ...done, ...Object.fromEntries(fresh) }));
   });
   return changed;
 }
 
 /** Local backends may share the installed catalog. A cloud grant has its own model list. */
-export function probeFor(app: App, p: AgentProfile, userId?: string): ProbeInfo | null {
-  if (p.transport === "doubao") return userId ? cachedProbe(app, p.id, userId === OWNER ? undefined : userId) : null;
+export async function probeFor(app: App, p: AgentProfile, userId?: string): Promise<ProbeInfo | null> {
+  if (p.transport === "doubao") return userId ? await cachedProbe(app, p.id, userId === OWNER ? undefined : userId) : null;
   const a = accountOf(p);
-  return (a ? cachedProbe(app, p.id, a.userId) : null) ?? cachedProbe(app, p.id);
+  return (a ? await cachedProbe(app, p.id, a.userId) : null) ?? await cachedProbe(app, p.id);
 }
 
 /** Add a live session's confirmed ID to an older cached model catalog. */
-export function recordModelId(app: App, p: AgentProfile, model: string) {
-  const known = probeFor(app, p);
+export async function recordModelId(app: App, p: AgentProfile, model: string) {
+  const known = await probeFor(app, p);
   if (!known || known.error || known.models.includes(model)) return;
-  saveProbe(app, p.id, {
+  await saveProbe(app, p.id, {
     ...known,
     models: [...known.models, model],
   }, accountOf(p)?.userId);
 }
 
 /** The models a user sees for a backend: their own account's when they are logged in to it, else the machine's. */
-export function userProbe(app: App, userId: string | undefined, profileId: string): ProbeInfo | null {
+export async function userProbe(app: App, userId: string | undefined, profileId: string): Promise<ProbeInfo | null> {
   if (userId && userId !== OWNER) {
     const p = allProfiles(app.config).find((x) => x.id === profileId);
     if (p?.transport === "doubao") return cachedProbe(app, profileId, userId);
-    if (p && accountOf(accountFor(app, userId, p))) return cachedProbe(app, profileId, userId) ?? cachedProbe(app, profileId);
+    if (p && accountOf(await accountFor(app, userId, p))) return await cachedProbe(app, profileId, userId) ?? await cachedProbe(app, profileId);
   }
   return cachedProbe(app, profileId);
 }
@@ -242,9 +242,9 @@ export function userProbe(app: App, userId: string | undefined, profileId: strin
 /** Probe each installed profile of this backend with one user's own account, and keep what it found under that account. */
 export async function probeAccount(app: App, userId: string, backend: string) {
   const { accountProfiles } = await import("../../kernel/agent/accounts/accounts.ts");
-  for (const p of accountProfiles(app, userId, backend)) {
+  for (const p of await accountProfiles(app, userId, backend)) {
     const probe = await probeProfile(p, app, userId);
-    if (!probe.error) saveProbe(app, p.id, probe, userId);
+    if (!probe.error) await saveProbe(app, p.id, probe, userId);
   }
 }
 
@@ -261,7 +261,7 @@ async function probeOn(profile: AgentProfile, app?: App, signal?: AbortSignal, u
   // vendor, and each model's thinking levels are what the key's listing says (Ark: `effort.supported_levels`).
   // Nothing to start. A model the listing says nothing about (an endpoint ID) gets none: the provider's default.
   if (profile.keyModels) {
-    const own = app ? cachedProbe(app, profile.id.split("@")[0]) : null;
+    const own = app ? await cachedProbe(app, profile.id.split("@")[0]) : null;
     const info = profile.keyRef ? listedModelsOf(profile.keyRef)?.info ?? {} : {};
     const listed = profile.keyRef ? listedModelsOf(profile.keyRef) : null;
     // An endpoint ID: the levels of the listed model it answered as when checked.

@@ -9,7 +9,7 @@ import { testApp } from "../../../helpers.ts";
 // An agent's page starts `aad assist` at once (it holds the page's request gate). Started with the codecs on
 // "auto" it tries every video encoder again, 15 s for one that never emits a frame, longer than the wait for it.
 it("助手开的浏览器起 aad assist 时用检查过的编码器；还没检查过时只给图片编码并在后台检查一次", async () => {
-  const app = testApp(), root = mkdtempSync(join(tmpdir(), "assist-args-"));
+  const app = await testApp(), root = mkdtempSync(join(tmpdir(), "assist-args-"));
   const log = join(root, "calls"), aad = join(root, "aad");
   writeFileSync(log, "");
   writeFileSync(aad, `#!/usr/bin/env node
@@ -32,7 +32,7 @@ server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ websocket: "ws:
     expect(assist.slice(0, 5)).toEqual(["assist", "--browser-port", "9222", "--page", "P1"]);
     expect(assist[assist.indexOf("--codecs") + 1]).toBe("tiles,webp,jpeg");
     expect(assist).not.toContain("--encoder");
-    await expect.poll(() => cachedProbe(app)?.encoders).toEqual({ h264: "libx264", vp9: "libvpx-vp9" });
+    await expect.poll(async () => (await cachedProbe(app))?.encoders).toEqual({ h264: "libx264", vp9: "libvpx-vp9" });
 
     const second = await attach("P2");
     opened.push(second.session.id);

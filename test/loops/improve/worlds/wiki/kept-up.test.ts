@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../../src/core/seq.ts";
 import { describe, expect, it } from "vitest";
 import { one } from "../../../../../src/core/db.ts";
 import { createSpace } from "../../../../../src/core/spaces.ts";
@@ -18,9 +19,9 @@ import { testApp } from "../../../../helpers.ts";
 const page = (slug: string, body: string, aliases?: string[]): WikiPage => ({ slug, meta: { title: slug, kind: "guide", ...(aliases && { aliases }) }, body, cites: [] });
 const wiki = (...pages: WikiPage[]): WikiCopy => ({ spaceId: "p", sections: [], pages });
 
-describe("changes made up for a Wiki", () => {
-  const app = testApp();
-  createSpace(app, { id: "p", name: "项目 A", kind: "project" });
+describe("changes made up for a Wiki", async () => {
+  const app = await testApp();
+  await createSpace(app, { id: "p", name: "项目 A", kind: "project" });
   const texts: Record<string, string> = {
     "退款.md": "# 退款\n\n签收后 7 天内可以自己提退款申请。\n运费由平台承担。",
     "发货.md": "# 发货\n\n如果仓库缺货，订单会在 48 小时后自动取消。\n补货后重新下单。",
@@ -33,25 +34,25 @@ describe("changes made up for a Wiki", () => {
     // 两处写着同一句：改一处，材料自己就对不上了。
     "发票.md": "发票在 3 天内开出。\n\n再说一遍：发票在 3 天内开出。",
   };
-  const id = Object.fromEntries(Object.entries(texts).map(([uri, text]) => { importText(app, "p", { uri, text }); return [uri, one<{ id: string }>(app.db, "select id from sources where uri = ?", uri)!.id]; }));
+  const id = Object.fromEntries(await seqMap(Object.entries(texts), async ([uri, text]) => { await importText(app, "p", { uri, text }); return [uri, (await one<{ id: string }>(app.db, "select id from sources where uri = ?", uri))!.id]; }));
   const write = (slug: string, body: string) => writePage(app, "p", slug, { meta: { title: slug, kind: "guide" }, body });
-  write("退款", `签收后 7 天内能自己退款。[说明](src:${id["退款.md"]}#L3-L3)`);
-  write("发货", `缺货的订单 48 小时后自动取消。[说明](src:${id["发货.md"]}#L3-L3)`);
-  write("签到", `连续签到 30 天会送一张券。[说明](src:${id["签到.md"]}#L3-L3)`);
-  write("客服", `人工客服早上 9 点上班。[说明](src:${id["客服.md"]}#L3-L3)`);
-  write("版本", `网关跑在 Node 20 上，兼容 Koa 2.x 的插件，支持 \`route.json\` 和 \`deploy.yml\`。[说明](src:${id["版本.md"]}#L3-L3)`);
-  write("录音", `录音 2'15''--3'03''。[说明](src:${id["录音.md"]}#L3-L3)`);
-  write("网页", `结算说明很长，每月 5 号结算。[说明](src:${id["网页.md"]}#L3-L3)`);
-  write("发票", `发票 3 天内开出。[说明](src:${id["发票.md"]}#L1-L1)`);
+  await write("退款", `签收后 7 天内能自己退款。[说明](src:${id["退款.md"]}#L3-L3)`);
+  await write("发货", `缺货的订单 48 小时后自动取消。[说明](src:${id["发货.md"]}#L3-L3)`);
+  await write("签到", `连续签到 30 天会送一张券。[说明](src:${id["签到.md"]}#L3-L3)`);
+  await write("客服", `人工客服早上 9 点上班。[说明](src:${id["客服.md"]}#L3-L3)`);
+  await write("版本", `网关跑在 Node 20 上，兼容 Koa 2.x 的插件，支持 \`route.json\` 和 \`deploy.yml\`。[说明](src:${id["版本.md"]}#L3-L3)`);
+  await write("录音", `录音 2'15''--3'03''。[说明](src:${id["录音.md"]}#L3-L3)`);
+  await write("网页", `结算说明很长，每月 5 号结算。[说明](src:${id["网页.md"]}#L3-L3)`);
+  await write("发票", `发票 3 天内开出。[说明](src:${id["发票.md"]}#L1-L1)`);
   // 引用了那一行，页面里却没说到那个数。
-  write("运费", `运费的事问客服。[说明](src:${id["退款.md"]}#L4-L4)`);
+  await write("运费", `运费的事问客服。[说明](src:${id["退款.md"]}#L4-L4)`);
   const make = (seed: number, count = 4) => makeChanges(app, { spaceId: "p", userId: "owner", count, seed });
 
-  it("changes only what a page does say and the document says once, the same way for the same seed", () => {
+  it("changes only what a page does say and the document says once, the same way for the same seed", async () => {
     const seen = new Set<string>();
     for (let seed = 1; seed <= 12; seed++) {
-      const cases = make(seed);
-      expect(make(seed)).toEqual(cases);
+      const cases = await make(seed);
+      expect(await make(seed)).toEqual(cases);
       expect(new Set(cases.map(c => c.materials[0].uri)).size).toBe(cases.length);
       for (const { what, page: slug, materials: [m], claims } of cases) {
         seen.add(`${what} ${m.uri} ${slug}`);
@@ -73,18 +74,18 @@ describe("changes made up for a Wiki", () => {
     expect(said(m)).toEqual({ was: "签收后 7 天内可以退。", now: `签收后 ${m.to} 天内可以退。` });
   });
 
-  it("finds what a later library has that an earlier one had not, of a chat the lines added", () => {
-    const [then, later] = [testApp(), testApp()];
+  it("finds what a later library has that an earlier one had not, of a chat the lines added", async () => {
+    const [then, later] = [await testApp(), await testApp()];
     for (const a of [then, later]) {
-      createSpace(a, { id: "p", name: "项目 A", kind: "project" });
-      importText(a, "p", { uri: "不变.md", text: "一直这样。" });
-      importText(a, "p", { uri: "规则.md", text: "期限 7 天。" });
-      appendToSource(a, { spaceId: "p", uri: "群聊", title: "值班群", kind: "chat", lines: ["小王：早"] });
+      await createSpace(a, { id: "p", name: "项目 A", kind: "project" });
+      await importText(a, "p", { uri: "不变.md", text: "一直这样。" });
+      await importText(a, "p", { uri: "规则.md", text: "期限 7 天。" });
+      await appendToSource(a, { spaceId: "p", uri: "群聊", title: "值班群", kind: "chat", lines: ["小王：早"] });
     }
-    upsertSource(later, { spaceId: "p", uri: "规则.md", title: "规则.md", kind: "note", text: "期限 10 天。" });
-    appendToSource(later, { spaceId: "p", uri: "群聊", title: "值班群", kind: "chat", lines: ["小林：期限改了", "小王：好"] });
-    importText(later, "p", { uri: "新的.md", text: "刚写的。" });
-    expect(materialsBetween(then, later, ["p"]).map(m => [m.uri, m.text]).sort()).toEqual([["新的.md", "刚写的。"], ["规则.md", "期限 10 天。"], ["群聊", "小林：期限改了\n小王：好"]].sort());
+    await upsertSource(later, { spaceId: "p", uri: "规则.md", title: "规则.md", kind: "note", text: "期限 10 天。" });
+    await appendToSource(later, { spaceId: "p", uri: "群聊", title: "值班群", kind: "chat", lines: ["小林：期限改了", "小王：好"] });
+    await importText(later, "p", { uri: "新的.md", text: "刚写的。" });
+    expect((await materialsBetween(then, later, ["p"])).map(m => [m.uri, m.text]).sort()).toEqual([["新的.md", "刚写的。"], ["规则.md", "期限 10 天。"], ["群聊", "小林：期限改了\n小王：好"]].sort());
   });
 });
 

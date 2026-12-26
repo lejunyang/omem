@@ -19,20 +19,20 @@ export function registerReplyCases(fixture: MentionFixture) {
 
   it("answering the asker: off refuses; in a group the bot replies in the topic, brought in when missing; audited", async () => {
     testLarkConfig(app).enabled = true;
-    await expect(replyToAsker(app, handling({ reply: "off" }), "好的")).rejects.toThrow(/没有打开/);
+    await expect(replyToAsker(app, await handling({ reply: "off" }), "好的")).rejects.toThrow(/没有打开/);
     bot.inChat = false;
     forgetChatBots("oc_team");
-    const id = handling({ reply: "auto" });
+    const id = await handling({ reply: "auto" });
     expect(await replyToAsker(app, id, "周四可以上线。")).toContain("已回复对方");
     expect(cli.some((a) => a.includes("chat.members"))).toBe(true);
-    expect(sent[0]).toMatchObject({ to: `reply:${(getRun(app, id).input.mention as MentionInfo).lastMessageId}`, inThread: true });
+    expect(sent[0]).toMatchObject({ to: `reply:${((await getRun(app, id)).input.mention as MentionInfo).lastMessageId}`, inThread: true });
     expect(sent[0].content).toContain("周四可以上线");
-    expect(getRun(app, id).output.mentionReply).toMatchObject({ via: "group", by: "auto" });
-    expect(one(app.db, "select 1 from audit_events where action = 'lark.mention-reply' and json_extract(detail, '$.runId') = ?", id)).toBeTruthy();
+    expect((await getRun(app, id)).output.mentionReply).toMatchObject({ via: "group", by: "auto" });
+    expect(await one(app.db, "select 1 from audit_events where action = 'lark.mention-reply' and json_extract(detail, '$.runId') = ?", id)).toBeTruthy();
     await expect(replyToAsker(app, id, "再说一次")).rejects.toThrow(/已经回复过/);
     // The bot is there now: no invitation.
     cli.length = 0;
-    await replyToAsker(app, handling({ reply: "auto" }), "好的");
+    await replyToAsker(app, await handling({ reply: "auto" }), "好的");
     expect(cli.some((a) => a.includes("chat.members"))).toBe(false);
   });
 
@@ -40,53 +40,53 @@ export function registerReplyCases(fixture: MentionFixture) {
     testLarkConfig(app).enabled = true;
     const p2p = { chatId: "oc_p2p2", chatKind: "p2p" as const, chatName: "小王", reply: "auto" as const };
     app.config.mentions.reply.lark.p2pVia = "group";
-    await replyToAsker(app, handling(p2p), "我看一下");
-    await replyToAsker(app, handling(p2p), "看完了");
+    await replyToAsker(app, await handling(p2p), "我看一下");
+    await replyToAsker(app, await handling(p2p), "看完了");
     expect(cli.filter((a) => a.includes("+chat-create"))).toHaveLength(1);
     expect(sent.every((s) => s.to.startsWith("oc_made"))).toBe(true);
     // The reply is kept in the new group's conversation: someone carrying on there (a fresh session) sees it.
-    await vi.waitFor(() => expect(one(app.db, "select 1 from messages m join conversations c on c.id = m.conversation_id where c.external_id like 'oc_made%' and m.role = 'assistant' and m.text like '%看完了%'")).toBeTruthy());
-    const conv = one<{ id: string }>(app.db, "select m.conversation_id id from messages m join conversations c on c.id = m.conversation_id where c.external_id like 'oc_made%' and m.text like '%看完了%'")!.id;
-    expect(coldContext(app, getThread(app, conv), undefined, [], false, "owner")).toContain("看完了");
+    await vi.waitFor(async () => expect(await one(app.db, "select 1 from messages m join conversations c on c.id = m.conversation_id where c.external_id like 'oc_made%' and m.role = 'assistant' and m.text like '%看完了%'")).toBeTruthy());
+    const conv = (await one<{ id: string }>(app.db, "select m.conversation_id id from messages m join conversations c on c.id = m.conversation_id where c.external_id like 'oc_made%' and m.text like '%看完了%'"))!.id;
+    expect(await coldContext(app, await getThread(app, conv), undefined, [], false, "owner")).toContain("看完了");
     app.config.mentions.reply.lark.p2pVia = "signed";
-    const id = handling(p2p);
+    const id = await handling(p2p);
     await replyToAsker(app, id, "下午给你结论");
     const send = cli.find((a) => a.includes("+messages-send"))!;
     expect(send).toEqual(expect.arrayContaining(["--as", "user", "--chat-id", "oc_p2p2"]));
     expect(send[send.indexOf("--markdown") + 1]).toContain(testLarkConfig(app).commands.signature);
-    expect(getRun(app, id).output.mentionReply).toMatchObject({ via: "signed" });
+    expect((await getRun(app, id)).output.mentionReply).toMatchObject({ via: "signed" });
     app.config.mentions.reply.lark.p2pVia = "group";
   });
 
   it("draft: held until the handling ends, then one card with the reminder; sent edited, or dropped", async () => {
     testLarkConfig(app).enabled = true;
-    run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
+    await run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
     bot.inChat = true;
     forgetChatBots("oc_team");
-    const id = handling({ reply: "draft" });
+    const id = await handling({ reply: "draft" });
     // Nothing goes out while the handling runs: no draft card ahead of the reminder.
     expect(await replyToAsker(app, id, "周四可以上线。")).toContain("附在给本人的提醒下面");
     expect(sent).toHaveLength(0);
-    expect(getRun(app, id).output.mentionReply).toEqual({ pending: "周四可以上线。" });
+    expect((await getRun(app, id)).output.mentionReply).toEqual({ pending: "周四可以上线。" });
     // Drafted again: the later one stands.
     await replyToAsker(app, id, "周四下午可以上线。");
-    expect(getRun(app, id).output.mentionReply).toEqual({ pending: "周四下午可以上线。" });
+    expect((await getRun(app, id)).output.mentionReply).toEqual({ pending: "周四下午可以上线。" });
     // The reminder's card carries it (the Feishu sink): one card, reminder on top, the draft under it.
-    const m = getRun(app, id).input.mention as MentionInfo;
+    const m = (await getRun(app, id)).input.mention as MentionInfo;
     const r = await draftMentionReply(app, id, m, "周四下午可以上线。", { title: "小王问上线时间：周四可以", markdown: "查了排期，周四下午能上。" }, { chatId: "oc_owner" });
     expect(sent).toHaveLength(1);
     expect(sent[0].content).toContain("小王问上线时间：周四可以");
     expect(sent[0].content).toContain("拟好的回复");
-    const inter = one<{ id: string; payload: string }>(app.db, "select id, payload from card_interactions where id = ?", r.id)!;
+    const inter = (await one<{ id: string; payload: string }>(app.db, "select id, payload from card_interactions where id = ?", r.id))!;
     const decided = await decideMentionReply(app, JSON.parse(inter.payload), true, "周四下午三点可以上线。", "本人");
     expect(sent[1].content).toContain("周四下午三点可以上线");
     // The decided card keeps what the reminder said.
     expect(JSON.stringify(decided)).toContain("查了排期，周四下午能上。");
-    expect(one(app.db, "select 1 from audit_events where action = 'lark.mention-reply' and actor = 'owner' and json_extract(detail, '$.runId') = ?", id)).toBeTruthy();
+    expect(await one(app.db, "select 1 from audit_events where action = 'lark.mention-reply' and actor = 'owner' and json_extract(detail, '$.runId') = ?", id)).toBeTruthy();
     // On its own card (the handling told the owner itself): dropped.
-    const dropped = handling({ reply: "draft" });
-    const d = await draftMentionReply(app, dropped, getRun(app, dropped).input.mention as MentionInfo, "算了");
-    const i2 = one<{ payload: string }>(app.db, "select payload from card_interactions where id = ?", d.id)!;
+    const dropped = await handling({ reply: "draft" });
+    const d = await draftMentionReply(app, dropped, (await getRun(app, dropped)).input.mention as MentionInfo, "算了");
+    const i2 = (await one<{ payload: string }>(app.db, "select payload from card_interactions where id = ?", d.id))!;
     const card = await decideMentionReply(app, JSON.parse(i2.payload), false, null, "本人");
     expect(JSON.stringify(card)).toContain("决定不发");
     expect(sent).toHaveLength(3);
@@ -94,27 +94,27 @@ export function registerReplyCases(fixture: MentionFixture) {
 
   /** A draft card for a handling that never runs, with its sample (reply-learn.ts) as a real handling leaves it. */
   const draftOnCard = async (text: string, chat: Partial<MentionInfo> = {}) => {
-    const id = handling({ reply: "draft", ...chat });
-    const m = getRun(app, id).input.mention as MentionInfo;
+    const id = await handling({ reply: "draft", ...chat });
+    const m = (await getRun(app, id)).input.mention as MentionInfo;
     const lark = mentionChannel("lark");
-    noteAsk(app, "owner", `ma_${id}`, lark, { chatId: m.chatId, chatName: m.chatName, chatKind: m.chatKind, topicId: null }, lark.messages(app, "owner", m.messageIds));
-    noteHandling(app, `ma_${id}`, id, "问上线时间");
-    noteDraft(app, id, text);
+    await noteAsk(app, "owner", `ma_${id}`, lark, { chatId: m.chatId, chatName: m.chatName, chatKind: m.chatKind, topicId: null }, await lark.messages(app, "owner", m.messageIds));
+    await noteHandling(app, `ma_${id}`, id, "问上线时间");
+    await noteDraft(app, id, text);
     const r = await draftMentionReply(app, id, m, text, { title: "小王问上线时间：周四可以", markdown: "查了排期，周四下午能上。" }, { chatId: "oc_owner" });
-    return { id, m, r, payload: JSON.parse(one<{ payload: string }>(app.db, "select payload from card_interactions where id = ?", r.id)!.payload) };
+    return { id, m, r, payload: JSON.parse((await one<{ payload: string }>(app.db, "select payload from card_interactions where id = ?", r.id))!.payload) };
   };
   /** The reply ladder as new: no rest, no count (reply-ladder.ts). */
-  const freshLadder = () => {
-    run(app.db, "delete from kv where key like 'reply_rest:%' or key like 'reply_streak_reset:%'");
-    run(app.db, "update reply_samples set decided_at = '2000-01-01' where decided_at is not null");
+  const freshLadder = async () => {
+    await run(app.db, "delete from kv where key like 'reply_rest:%' or key like 'reply_streak_reset:%'");
+    await run(app.db, "update reply_samples set decided_at = '2000-01-01' where decided_at is not null");
   };
-  const sample = (id: string) => one<{ decision: string | null; reason: string | null; note: string | null; owner_reply: string | null }>(app.db, "select decision, reason, note, owner_reply from reply_samples where handle_run = ?", id)!;
+  const sample = async (id: string) => (await one<{ decision: string | null; reason: string | null; note: string | null; owner_reply: string | null }>(app.db, "select decision, reason, note, owner_reply from reply_samples where handle_run = ?", id))!;
 
   it("draft card: 不发 says why in a dropdown with a sentence, says what it does from now on", async () => {
     testLarkConfig(app).enabled = true;
     app.config.mentions.reply.lark.group = "draft";
-    run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
-    freshLadder();
+    await run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
+    await freshLadder();
     const a = await draftOnCard("周四可以上线。");
     // One form: the text, the dropdown of reasons and a sentence; 发送 and 不发.
     const shown = sent[sent.length - 1].content;
@@ -128,10 +128,10 @@ export function registerReplyCases(fixture: MentionFixture) {
     expect(card).toContain("决定不发（结论不对）");
     expect(card).toContain("记下了");
     expect(card).toContain("排期改到下周了");
-    expect(sample(a.id)).toMatchObject({ decision: "dropped", reason: "wrong", note: "排期改到下周了" });
-    expect(one(app.db, "select 1 from audit_events where action = 'lark.mention-reply.drop' and json_extract(detail, '$.note') = '排期改到下周了'")).toBeTruthy();
+    expect(await sample(a.id)).toMatchObject({ decision: "dropped", reason: "wrong", note: "排期改到下周了" });
+    expect(await one(app.db, "select 1 from audit_events where action = 'lark.mention-reply.drop' and json_extract(detail, '$.note') = '排期改到下周了'")).toBeTruthy();
     // Read first by the next handling of this kind of chat.
-    expect(wrongDrafts(app, "owner", { channel: "lark", chatKind: "group" })).toContain("排期改到下周了");
+    expect(await wrongDrafts(app, "owner", { channel: "lark", chatKind: "group" })).toContain("排期改到下周了");
     // 不发 with nothing picked: 不用回, and the card says how far that is from resting drafts.
     const b = await draftOnCard("周四可以。");
     const none = JSON.stringify(await click(b.r.messageId, { tag: "button", name: "drop", value: {}, form_value: { reply: "周四可以。", reason: "", why: "" } }));
@@ -141,52 +141,52 @@ export function registerReplyCases(fixture: MentionFixture) {
     const c = await draftOnCard("周四可以上线，已经确认过排期。");
     const verbose = JSON.stringify(await click(c.r.messageId, { tag: "button", name: "submit", form_value: { f_send: "不发", f_reason: "太啰嗦" } }));
     expect(verbose).toContain("决定不发（太啰嗦）");
-    expect(sample(c.id)).toMatchObject({ decision: "dropped", reason: "verbose" });
+    expect(await sample(c.id)).toMatchObject({ decision: "dropped", reason: "verbose" });
     app.config.mentions.reply.lark.group = "off";
-    freshLadder();
+    await freshLadder();
   });
 
   it("the owner answered there themselves while the draft card waited: the card turns grey by itself, nothing to click; five in a row rest drafts, 还是继续拟 undoes it", async () => {
     testLarkConfig(app).enabled = true;
     app.config.mentions.reply.lark.group = "draft";
-    run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
-    freshLadder();
+    await run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_owner') on conflict(key) do update set value = excluded.value");
+    await freshLadder();
     const ownerWrites = async (text: string) => {
       // Strictly after the message it answers, and before the next one asked.
       await new Promise((r) => setTimeout(r, 5));
       const mine = msg(text, { sender: { id: "ou_owner", name: "勒", sender_type: "user" }, mentions: [] });
-      store([mine]);
-      queueMention(app, group, [mine], "ou_owner");
+      await store([mine]);
+      await queueMention(app, group, [mine], "ou_owner");
     };
     let last: Awaited<ReturnType<typeof draftOnCard>> | null = null;
     for (let i = 1; i <= 5; i++) {
       last = await draftOnCard(`第 ${i} 次：周四可以上线。`);
       const before = sent.length;
       await ownerWrites(`周四吧 ${i}`);
-      await vi.waitFor(() => expect(one<{ status: string }>(app.db, "select status from card_interactions where id = ?", last!.r.id)!.status).toBe("done"));
+      await vi.waitFor(async () => expect((await one<{ status: string }>(app.db, "select status from card_interactions where id = ?", last!.r.id))!.status).toBe("done"));
       await vi.waitFor(() => expect(sent.length).toBeGreaterThan(before));
-      await vi.waitFor(() => expect(one(app.db, "select status, json_extract(context,'$.lapsed') reason from asks where id=(select json_extract(payload,'$.askId') from card_interactions where id=?)", last!.r.id))
+      await vi.waitFor(async () => expect(await one(app.db, "select status, json_extract(context,'$.lapsed') reason from asks where id=(select json_extract(payload,'$.askId') from card_interactions where id=?)", last!.r.id))
         .toEqual({ status: "cancelled", reason: "本人在那里自己回了" }));
       const patched = sent[sent.length - 1];
       expect(patched.to).toBe(`patch:${last.r.messageId}`);
       expect(patched.content).toContain("你已经自己回了");
       expect(patched.content).toContain(`周四吧 ${i}`);
       expect(patched.content).toContain("拟好的回复没有发");
-      expect(sample(last.id)).toMatchObject({ decision: "dropped", reason: "self", owner_reply: `周四吧 ${i}` });
+      expect(await sample(last.id)).toMatchObject({ decision: "dropped", reason: "self", owner_reply: `周四吧 ${i}` });
       if (i < 5) expect(patched.content).not.toContain("还是继续拟");
       await new Promise((r) => setTimeout(r, 5));
     }
     // The fifth in a row: drafts rest for group chats, said once on that card with a way back.
     expect(sent[sent.length - 1].content).toContain("还是继续拟");
-    expect(replyRest(app, "owner", "lark", "group")).toBeTruthy();
-    const undo = one<{ message_id: string }>(app.db, "select message_id from card_interactions where (select json_extract(context,'$.handler') from asks where id=json_extract(card_interactions.payload,'$.askId')) = 'mention-reply-rest' and status = 'open' and run_id = ?", last!.id)!;
+    expect(await replyRest(app, "owner", "lark", "group")).toBeTruthy();
+    const undo = (await one<{ message_id: string }>(app.db, "select message_id from card_interactions where (select json_extract(context,'$.handler') from asks where id=json_extract(card_interactions.payload,'$.askId')) = 'mention-reply-rest' and status = 'open' and run_id = ?", last!.id))!;
     const back = JSON.stringify(await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: undo.message_id }, action: { tag: "button", value: { action: "keep-drafting" } } }));
     expect(back).toContain("照常拟回复");
     expect(back).not.toContain("keep-drafting");
-    expect(replyRest(app, "owner", "lark", "group")).toBeNull();
-    expect(one(app.db, "select 1 from audit_events where action = 'mention-reply.rest-end'")).toBeTruthy();
+    expect(await replyRest(app, "owner", "lark", "group")).toBeNull();
+    expect(await one(app.db, "select 1 from audit_events where action = 'mention-reply.rest-end'")).toBeTruthy();
     app.config.mentions.reply.lark.group = "off";
-    freshLadder();
+    await freshLadder();
   });
 
   it("the owner answered there before the handling ended: no draft card, what it found waits for the day's summary", async () => {
@@ -197,25 +197,25 @@ export function registerReplyCases(fixture: MentionFixture) {
     decision.action = "handle";
     decision.progress = 0.1;
     app.config.mentions.reply.lark.group = "draft";
-    freshLadder();
+    await freshLadder();
     app.config.agents.default = "handle-reply";
     // The owner answers in the topic after the triage looked (an answer before it is skipWhen.replied's, off here).
     const skip = app.config.mentions.skipWhen;
     app.config.mentions.skipWhen = { ...skip, replied: false };
     const m = msg("@勒 退款口径定了吗？", { thread_id: "omt_self1" });
-    store([m, msg("按行算", { sender: { id: "ou_owner", name: "勒", sender_type: "user" }, mentions: [], thread_id: "omt_self1", create_time: String(Date.now() + 1000) })]);
-    const looked = await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id);
+    await store([m, msg("按行算", { sender: { id: "ou_owner", name: "勒", sender_type: "user" }, mentions: [], thread_id: "omt_self1", create_time: String(Date.now() + 1000) })]);
+    const looked = await waitForRun(app, (await queueMention(app, group, [m], "ou_owner"))!.id);
     app.config.mentions.skipWhen = skip;
-    const h = handlingOf(looked.id);
+    const h = await handlingOf(looked.id);
     await waitForRun(app, h.id);
-    expect(getRun(app, h.id).output.mentionReply).toMatchObject({ dropped: "按未发货的行算，已发货的不退。", why: "本人已经自己回了" });
-    const n = notifiedBy(h.id)!;
+    expect((await getRun(app, h.id)).output.mentionReply).toMatchObject({ dropped: "按未发货的行算，已发货的不退。", why: "本人已经自己回了" });
+    const n = (await notifiedBy(h.id))!;
     expect(JSON.parse(n.context).replyDraft).toBeUndefined();
     expect(JSON.parse(n.context).urgency).toMatch(/later|silent/);
-    expect(one(app.db, "select 1 from card_interactions c join asks a on a.id=json_extract(c.payload,'$.askId') where c.purpose='ask' and json_extract(a.context,'$.handler')='mention-reply' and c.run_id=?", h.id)).toBeUndefined();
-    expect(sample(h.id)).toMatchObject({ decision: "preempted", owner_reply: "按行算" });
+    expect(await one(app.db, "select 1 from card_interactions c join asks a on a.id=json_extract(c.payload,'$.askId') where c.purpose='ask' and json_extract(a.context,'$.handler')='mention-reply' and c.run_id=?", h.id)).toBeUndefined();
+    expect(await sample(h.id)).toMatchObject({ decision: "preempted", owner_reply: "按行算" });
     app.config.mentions.reply.lark.group = "off";
-    freshLadder();
+    await freshLadder();
     app.config.agents.default = "handle";
   }, 90000);
 
@@ -229,21 +229,21 @@ export function registerReplyCases(fixture: MentionFixture) {
     app.config.mentions.reply.lark.group = "draft";
     app.config.agents.default = "handle-reply";
     const m = msg("@勒 退款口径定了吗？", { thread_id: "omt_d1" });
-    store([m]);
-    const h = handlingOf((await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id)).id);
+    await store([m]);
+    const h = await handlingOf((await waitForRun(app, (await queueMention(app, group, [m], "ou_owner"))!.id)).id);
     await waitForRun(app, h.id);
-    expect(getRun(app, h.id).output.mentionReply).toEqual({ pending: "按未发货的行算，已发货的不退。" });
-    expect(JSON.parse(notifiedBy(h.id)!.context).replyDraft).toBe("按未发货的行算，已发货的不退。");
+    expect((await getRun(app, h.id)).output.mentionReply).toEqual({ pending: "按未发货的行算，已发货的不退。" });
+    expect(JSON.parse((await notifiedBy(h.id))!.context).replyDraft).toBe("按未发货的行算，已发货的不退。");
     // No card of the handling's own: the reminder (the channel's sink) is the one message.
-    expect(one(app.db, "select 1 from card_interactions c join asks a on a.id=json_extract(c.payload,'$.askId') where c.purpose='ask' and json_extract(a.context,'$.handler')='mention-reply' and c.run_id=?", h.id)).toBeUndefined();
+    expect(await one(app.db, "select 1 from card_interactions c join asks a on a.id=json_extract(c.payload,'$.askId') where c.purpose='ask' and json_extract(a.context,'$.handler')='mention-reply' and c.run_id=?", h.id)).toBeUndefined();
     app.config.agents.default = "handle-reply-quiet";
     const m2 = msg("@勒 退款口径？", { thread_id: "omt_d2" });
-    store([m2]);
-    const h2 = handlingOf((await waitForRun(app, queueMention(app, group, [m2], "ou_owner")!.id)).id);
+    await store([m2]);
+    const h2 = await handlingOf((await waitForRun(app, (await queueMention(app, group, [m2], "ou_owner"))!.id)).id);
     await waitForRun(app, h2.id);
-    expect(getRun(app, h2.id).output.mentionReply).toMatchObject({ dropped: "按未发货的行算。" });
-    expect(notifiedBy(h2.id)).toBeUndefined();
-    expect(one(app.db, "select 1 from card_interactions c join asks a on a.id=json_extract(c.payload,'$.askId') where c.purpose='ask' and json_extract(a.context,'$.handler')='mention-reply' and c.run_id=?", h2.id)).toBeUndefined();
+    expect((await getRun(app, h2.id)).output.mentionReply).toMatchObject({ dropped: "按未发货的行算。" });
+    expect(await notifiedBy(h2.id)).toBeUndefined();
+    expect(await one(app.db, "select 1 from card_interactions c join asks a on a.id=json_extract(c.payload,'$.askId') where c.purpose='ask' and json_extract(a.context,'$.handler')='mention-reply' and c.run_id=?", h2.id)).toBeUndefined();
     app.config.mentions.reply.lark.group = "off";
     app.config.agents.default = "handle";
   }, 90000);
@@ -254,8 +254,8 @@ export function registerReplyCases(fixture: MentionFixture) {
     app.config.mentions.reply.lark.group = "auto";
     try {
       const a = msg("@本人 退款口径是什么 [answered]", { thread_id: "omt_fl1" });
-      store([a]);
-      const ran = await waitForRun(app, queueMention(app, group, [a], "ou_owner")!.id);
+      await store([a]);
+      const ran = await waitForRun(app, (await queueMention(app, group, [a], "ou_owner"))!.id);
       expect(ran.output.handleRun).toBeUndefined();
       const look = await waitForRun(app, String(ran.output.lookRun));
       expect(look.status, look.error ?? "").toBe("done");
@@ -264,20 +264,20 @@ export function registerReplyCases(fixture: MentionFixture) {
       // The look read what the triage gathered, and every space the owner can.
       expect(look.input).toMatchObject({ source: "mention", spaces: null, mention: { lastMessageId: a.message_id, reply: "draft" } });
       // Even with replies on auto, its answer is only a draft under the reminder.
-      const told = notifiedBy(look.id)!;
+      const told = (await notifiedBy(look.id))!;
       expect(told.title).toBe("小王 在「项目 A 讨论群」找你：问退款口径");
       expect(JSON.parse(told.context).replyDraft).toBe("快速结论 answered");
-      expect(one(app.db, "select handle_run from reply_samples where id = ?", ran.id)).toMatchObject({ handle_run: look.id });
-      expect(one(app.db, "select decision from handled_messages where channel = 'handled:mention' and message_id = ?", a.message_id)).toMatchObject({ decision: "drafted" });
+      expect(await one(app.db, "select handle_run from reply_samples where id = ?", ran.id)).toMatchObject({ handle_run: look.id });
+      expect(await one(app.db, "select decision from handled_messages where channel = 'handled:mention' and message_id = ?", a.message_id)).toMatchObject({ decision: "drafted" });
 
       const b = msg("@本人 接口一直报 500，帮忙查下", { thread_id: "omt_fl2" });
-      store([b]);
-      const ran2 = await waitForRun(app, queueMention(app, group, [b], "ou_owner")!.id);
+      await store([b]);
+      const ran2 = await waitForRun(app, (await queueMention(app, group, [b], "ou_owner"))!.id);
       const look2 = await waitForRun(app, String(ran2.output.lookRun));
       expect(look2.output).toMatchObject({ outcome: "escalate", delivered: { to: "none" } });
-      expect(notifiedBy(look2.id)).toBeUndefined();
-      const h = getRun(app, String((look2.output.deep as { runId: string }).runId));
-      expect(getRun(app, ran2.id).output.handleRun).toBe(h.id);
+      expect(await notifiedBy(look2.id)).toBeUndefined();
+      const h = await getRun(app, String((look2.output.deep as { runId: string }).runId));
+      expect((await getRun(app, ran2.id)).output.handleRun).toBe(h.id);
       expect(h.kind).toBe("agent");
       expect(String(h.input.task)).toContain("# 帮你回复已经看过的");
       expect(String(h.input.task)).toContain("还要查：查日志");
@@ -286,12 +286,12 @@ export function registerReplyCases(fixture: MentionFixture) {
       await waitForRun(app, h.id);
 
       const c = msg("@本人 好的收到 [quiet]", { thread_id: "omt_fl3" });
-      store([c]);
-      const ran3 = await waitForRun(app, queueMention(app, group, [c], "ou_owner")!.id);
+      await store([c]);
+      const ran3 = await waitForRun(app, (await queueMention(app, group, [c], "ou_owner"))!.id);
       const look3 = await waitForRun(app, String(ran3.output.lookRun));
       expect(look3.output).toMatchObject({ outcome: "quiet", delivered: { to: "none" } });
-      expect(notifiedBy(look3.id)).toBeUndefined();
-      expect(getRun(app, ran3.id).output.handleRun).toBeUndefined();
+      expect(await notifiedBy(look3.id)).toBeUndefined();
+      expect((await getRun(app, ran3.id)).output.handleRun).toBeUndefined();
     } finally {
       app.config.mentions.firstLook = false;
       app.config.mentions.reply.lark.group = "off";
@@ -308,16 +308,16 @@ export function registerReplyCases(fixture: MentionFixture) {
     app.config.agents.default = "handle-reply";
     decision.progress = 0.9;
     const m = msg("@勒 退款按什么口径？", { thread_id: "omt_r" });
-    store([m]);
-    const h = handlingOf((await waitForRun(app, queueMention(app, group, [m], "ou_owner")!.id)).id);
+    await store([m]);
+    const h = await handlingOf((await waitForRun(app, (await queueMention(app, group, [m], "ou_owner"))!.id)).id);
     expect((h.input.mention as MentionInfo).reply).toBe("auto");
     await waitForRun(app, h.id);
-    expect(getRun(app, h.id).output.mentionReply).toMatchObject({ via: "group", by: "auto" });
-    expect(notifiedBy(h.id)!.body).toContain("已替你回复对方");
+    expect((await getRun(app, h.id)).output.mentionReply).toMatchObject({ via: "group", by: "auto" });
+    expect((await notifiedBy(h.id))!.body).toContain("已替你回复对方");
     decision.progress = 0.1;
     const m2 = msg("@勒 能给我开权限吗？", { thread_id: "omt_r2" });
-    store([m2]);
-    const h2 = handlingOf((await waitForRun(app, queueMention(app, group, [m2], "ou_owner")!.id)).id);
+    await store([m2]);
+    const h2 = await handlingOf((await waitForRun(app, (await queueMention(app, group, [m2], "ou_owner"))!.id)).id);
     expect((h2.input.mention as MentionInfo).reply).toBe("draft");
     await waitForRun(app, h2.id);
     app.config.mentions.reply.lark.group = "off";

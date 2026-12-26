@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
@@ -31,15 +32,15 @@ const nameSlug = (name: string) => name.trim().replace(SLUG_BAD, "-").replace(/^
  * address book shares (the same person is often several rows: seen by lark-cli, seen by the bot).
  * `namesakes`: more than one email under the name, so the name alone does not tell who it is.
  */
-export function personEmail(app: App, p: { id?: string | null; name: string; email?: string | null }): { email: string | null; namesakes: boolean } {
-  const emails = all<{ email: string }>(app.db, "select distinct email from lark_people where name = ? and email is not null", p.name.trim()).map((r) => r.email);
+export async function personEmail(app: App, p: { id?: string | null; name: string; email?: string | null }): Promise<{ email: string | null; namesakes: boolean }> {
+  const emails = (await all<{ email: string }>(app.db, "select distinct email from lark_people where name = ? and email is not null", p.name.trim())).map((r) => r.email);
   if (p.email) return { email: p.email, namesakes: emails.length > 1 };
-  const own = p.id ? one<{ email: string | null }>(app.db, "select email from lark_people where (cli_open_id = ? or bot_open_id = ? or user_id = ?) and email is not null", p.id, p.id, p.id)?.email : null;
+  const own = p.id ? (await one<{ email: string | null }>(app.db, "select email from lark_people where (cli_open_id = ? or bot_open_id = ? or user_id = ?) and email is not null", p.id, p.id, p.id))?.email : null;
   if (own) return { email: own, namesakes: emails.length > 1 };
   if (emails.length === 1) return { email: emails[0], namesakes: false };
   // Namesakes, and this id has no email: the one of them who ever wrote anything is who it is (the
   // others are names seen in a member list), when that is exactly one.
-  const spoke = all<{ email: string }>(app.db, "select distinct p.email from lark_people p where p.name = ? and p.email is not null and p.cli_open_id is not null and exists (select 1 from lark_messages m where m.sender_id = p.cli_open_id)", p.name.trim()).map((r) => r.email);
+  const spoke = (await all<{ email: string }>(app.db, "select distinct p.email from lark_people p where p.name = ? and p.email is not null and p.cli_open_id is not null and exists (select 1 from lark_messages m where m.sender_id = p.cli_open_id)", p.name.trim())).map((r) => r.email);
   return spoke.length === 1 ? { email: spoke[0], namesakes: true } : { email: null, namesakes: emails.length > 1 };
 }
 
@@ -47,8 +48,8 @@ export function personEmail(app: App, p: { id?: string | null; name: string; ema
  * Where a person's card is: people/<name>-<the email's local part> (a Feishu email is the one stable
  * name for a person), people/<name> when no email is known; with namesakes and no email, the id's tail.
  */
-export function personSlug(app: App, p: { id?: string | null; name: string; email?: string | null }): string {
-  const { email, namesakes } = personEmail(app, p);
+export async function personSlug(app: App, p: { id?: string | null; name: string; email?: string | null }): Promise<string> {
+  const { email, namesakes } = await personEmail(app, p);
   const tag = (email ? email.split("@")[0] : namesakes && p.id ? p.id.slice(-6) : "").replace(SLUG_BAD, "-");
   return checkSlug(`${PEOPLE_DIR}/${nameSlug(p.name)}${tag ? `-${tag}` : ""}`);
 }
@@ -63,8 +64,8 @@ export const MERGED_SECTION = "合并进来的旧卡";
  * paths kept as aliases so links still open. The people involved are marked due for the next night,
  * so work-state folds the old text in. Cards whose path tells nobody (an unknown tail) stay as they are.
  */
-export function mergePersonCards(app: App, opts: { dryRun?: boolean } = {}) {
-  const rows = all<{ slug: string; title: string }>(app.db, "select slug, title from pages where space_id = ? and slug like ?", WORK_STATE_SPACE, `${PEOPLE_DIR}/%`);
+export async function mergePersonCards(app: App, opts: { dryRun?: boolean } = {}) {
+  const rows = await all<{ slug: string; title: string }>(app.db, "select slug, title from pages where space_id = ? and slug like ?", WORK_STATE_SPACE, `${PEOPLE_DIR}/%`);
   const groups = new Map<string, { slug: string; ids: string[] }[]>();
   for (const r of rows) {
     const rest = r.slug.slice(PEOPLE_DIR.length + 1);
@@ -74,16 +75,16 @@ export function mergePersonCards(app: App, opts: { dryRun?: boolean } = {}) {
     if (tag === null) continue;
     let who: { id?: string | null; name: string; email?: string | null } = { name };
     if (tag) {
-      const byEmail = one<{ email: string; cli_open_id: string | null }>(app.db, "select email, cli_open_id from lark_people where email like ? escape '\\' and name = ?", `${tag.replace(/[%_\\]/g, "\\$&")}@%`, name);
+      const byEmail = await one<{ email: string; cli_open_id: string | null }>(app.db, "select email, cli_open_id from lark_people where email like ? escape '\\' and name = ?", `${tag.replace(/[%_\\]/g, "\\$&")}@%`, name);
       // An id's tail: the sender's id as it was then, lark-cli's open_id or the bot's (open_id, user_id).
       const like = `%${tag.replace(/[%_\\]/g, "\\$&")}`;
-      const byId = byEmail ? undefined : one<{ email: string | null; id: string }>(app.db,
+      const byId = byEmail ? undefined : await one<{ email: string | null; id: string }>(app.db,
         "select email, coalesce(case when cli_open_id like ?1 escape '\\' then cli_open_id end, case when bot_open_id like ?1 escape '\\' then bot_open_id end, user_id) id from lark_people where name = ?2 and (cli_open_id like ?1 escape '\\' or bot_open_id like ?1 escape '\\' or user_id like ?1 escape '\\')", like, name);
       if (!byEmail && !byId) continue;
       who = byEmail ? { name, id: byEmail.cli_open_id, email: byEmail.email } : { name, id: byId!.id, email: byId!.email };
     }
-    const target = personSlug(app, who);
-    const ids = all<{ cli_open_id: string }>(app.db, "select cli_open_id from lark_people where name = ? and cli_open_id is not null" + (who.email ? " and (email = ? or email is null)" : ""), ...(who.email ? [name, who.email] : [name])).map((x) => x.cli_open_id);
+    const target = await personSlug(app, who);
+    const ids = (await all<{ cli_open_id: string }>(app.db, "select cli_open_id from lark_people where name = ? and cli_open_id is not null" + (who.email ? " and (email = ? or email is null)" : ""), ...(who.email ? [name, who.email] : [name]))).map((x) => x.cli_open_id);
     (groups.get(target) ?? groups.set(target, []).get(target)!).push({ slug: r.slug, ids });
   }
   const done: { to: string; from: string[] }[] = [];
@@ -92,10 +93,10 @@ export function mergePersonCards(app: App, opts: { dryRun?: boolean } = {}) {
     done.push({ to, from: cards.map((c) => c.slug).filter((s) => s !== to) });
     if (opts.dryRun) continue;
     if (cards.length === 1) {
-      movePages(app, WORK_STATE_SPACE, [{ from: cards[0].slug, to }], { message: `work-state: move ${cards[0].slug} to ${to}` });
+      await movePages(app, WORK_STATE_SPACE, [{ from: cards[0].slug, to }], { message: `work-state: move ${cards[0].slug} to ${to}` });
       continue;
     }
-    const pages = cards.map((c) => ({ ...c, page: readPage(app, WORK_STATE_SPACE, c.slug) }));
+    const pages = await seqMap(cards, async (c) => ({ ...c, page: await readPage(app, WORK_STATE_SPACE, c.slug) }));
     const keep = pages.find((p) => p.slug === to) ?? [...pages].sort((a, b) => b.page.body.length - a.page.body.length)[0];
     const others = pages.filter((p) => p !== keep);
     // The owner's sections are put together here (an agent's rewrite keeps that section as it is, so it could not).
@@ -107,9 +108,9 @@ export function mergePersonCards(app: App, opts: { dryRun?: boolean } = {}) {
     const old = others.map((p) => `### ${p.slug}\n\n${cut(p.page.body).rest.replace(/^(#{2,5}) /gm, "#$1 ")}`).join("\n\n");
     const body = `${cut(keep.page.body).rest}\n\n## ${MERGED_SECTION}\n\n${old}${mine ? `\n\n## ${OWNER_SECTION}\n\n${mine}` : ""}\n`;
     const aliases = [...new Set([...pages.flatMap((p) => [p.slug, ...((p.page.meta.aliases as string[] | undefined) ?? [])])])].filter((a) => a !== to);
-    for (const p of pages) if (p.slug !== to) deletePage(app, WORK_STATE_SPACE, p.slug, "work-state");
-    writePage(app, WORK_STATE_SPACE, to, { meta: { ...keep.page.meta, aliases }, body }, { actor: "agent", message: `work-state: merge ${others.map((p) => p.slug).join(", ")} into ${to}` });
-    for (const id of new Set(cards.flatMap((c) => c.ids))) run(app.db, "delete from kv where key = ?", `work_state_person:${id}`);
+    for (const p of pages) if (p.slug !== to) await deletePage(app, WORK_STATE_SPACE, p.slug, "work-state");
+    await writePage(app, WORK_STATE_SPACE, to, { meta: { ...keep.page.meta, aliases }, body }, { actor: "agent", message: `work-state: merge ${others.map((p) => p.slug).join(", ")} into ${to}` });
+    for (const id of new Set(cards.flatMap((c) => c.ids))) await run(app.db, "delete from kv where key = ?", `work_state_person:${id}`);
   }
   return done;
 }
@@ -144,18 +145,18 @@ export function keepOwnerSection(before: string, after: string): string {
 // ------------------------------------------------------------------ reading it back
 
 /** The page, or null when there is none yet, or its person keeps it 仅私下 and others hear this answer. */
-function pageOrNull(app: App, slug: string) {
+async function pageOrNull(app: App, slug: string) {
   try {
-    return pageExists(app, WORK_STATE_SPACE, slug) ? openPage(app, spaceJobUser(app, WORK_STATE_SPACE)!, WORK_STATE_SPACE, slug) : null;
+    return pageExists(app, WORK_STATE_SPACE, slug) ? await openPage(app, (await spaceJobUser(app, WORK_STATE_SPACE))!, WORK_STATE_SPACE, slug) : null;
   } catch {
     return null;
   }
 }
 
 /** The work state in a few hundred characters: the page's 摘要 section (else its summary line), capped. */
-export function workStateBrief(app: App, chars = app.config.workState.briefChars, withTools = true): string {
+export async function workStateBrief(app: App, chars = app.config.workState.briefChars, withTools = true): Promise<string> {
   if (!moduleEnabled("work")) return "";
-  const p = pageOrNull(app, WORK_STATE_PAGE);
+  const p = await pageOrNull(app, WORK_STATE_PAGE);
   if (!p) return "";
   const s = sectionOf(p.body, SUMMARY_SECTION);
   const text = (s ? s.text.replace(/^##[^\n]*\n/, "") : String(p.meta.summary ?? "")).trim();
@@ -163,26 +164,26 @@ export function workStateBrief(app: App, chars = app.config.workState.briefChars
 }
 
 /** When the page last changed (its file time), to tell whether a running conversation saw this version. */
-export function workStateStamp(app: App): string | null {
+export async function workStateStamp(app: App): Promise<string | null> {
   if (!moduleEnabled("work")) return null;
-  return pageOrNull(app, WORK_STATE_PAGE)?.updatedAt ?? null;
+  return (await pageOrNull(app, WORK_STATE_PAGE))?.updatedAt ?? null;
 }
 
 /** A person's card: by their captured id (lark-cli open_id), else by name. */
-export function personCard(app: App, who: { id?: string | null; name?: string | null }): { slug: string; title: string; summary: string; body: string } | null {
-  const known = who.id ? one<{ name: string; email: string | null }>(app.db, "select name, email from lark_people where cli_open_id = ?", who.id) : undefined;
+export async function personCard(app: App, who: { id?: string | null; name?: string | null }): Promise<{ slug: string; title: string; summary: string; body: string } | null> {
+  const known = who.id ? await one<{ name: string; email: string | null }>(app.db, "select name, email from lark_people where cli_open_id = ?", who.id) : undefined;
   const name = known?.name || who.name?.trim();
   if (!name) return null;
-  for (const slug of new Set([personSlug(app, { id: who.id, name, email: known?.email }), personSlug(app, { name }), checkSlug(`${PEOPLE_DIR}/${nameSlug(name)}`)])) {
-    const p = pageOrNull(app, slug);
+  for (const slug of new Set([await personSlug(app, { id: who.id, name, email: known?.email }), await personSlug(app, { name }), checkSlug(`${PEOPLE_DIR}/${nameSlug(name)}`)])) {
+    const p = await pageOrNull(app, slug);
     if (p) return { slug: p.slug, title: p.meta.title, summary: String(p.meta.summary ?? ""), body: p.body };
   }
   return null;
 }
 
 /** One line for where a person is named: their card's summary and where to read it. */
-export function personLine(app: App, who: { id?: string | null; name?: string | null }): string {
-  const c = personCard(app, who);
+export async function personLine(app: App, who: { id?: string | null; name?: string | null }): Promise<string> {
+  const c = await personCard(app, who);
   return c ? `${c.summary ? truncate(c.summary, 120) : c.title}（人物卡 personal:${c.slug}）` : "";
 }
 
@@ -191,8 +192,8 @@ export function personLine(app: App, who: { id?: string | null; name?: string | 
  * that chat). `describe`: what is said of each, by default their card (the owner's runs); a member's or
  * a guest's run passes what it may see of their shared profile (sources/run-context.ts personBrief).
  */
-export function peopleInChat(app: App, chatId: string, limit = 5, describe: (who: { id: string; name: string }) => string = (who) => personLine(app, who)): string[] {
-  const rows = all<{ sender_id: string; sender_name: string }>(
+export async function peopleInChat(app: App, chatId: string, limit = 5, describe: (who: { id: string; name: string }) => string | Promise<string> = (who) => personLine(app, who)): Promise<string[]> {
+  const rows = await all<{ sender_id: string; sender_name: string }>(
     app.db,
     "select sender_id, max(sender_name) sender_name from lark_messages where chat_id = ? and sender_kind = 'user' and sender_id is not null and create_ms > ? group by sender_id order by count(*) desc limit 30",
     chatId, Date.now() - 14 * DAY,
@@ -200,7 +201,7 @@ export function peopleInChat(app: App, chatId: string, limit = 5, describe: (who
   const out: string[] = [];
   for (const r of rows) {
     if (out.length >= limit) break;
-    const line = describe({ id: r.sender_id, name: r.sender_name });
+    const line = await describe({ id: r.sender_id, name: r.sender_name });
     if (line) out.push(`- ${r.sender_name}：${line}`);
   }
   return out;

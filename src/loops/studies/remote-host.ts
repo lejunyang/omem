@@ -63,7 +63,7 @@ async function remotesOf(root: string) {
 /** This device's checkout of a repository, recognized by a remote address in common (https / ssh / scp forms, `.git`, case). */
 export async function findRepoByRemotes(app: App, keys: string[]): Promise<{ space: Space; remotes: string[] } | null> {
   const wanted = new Set(keys.map(remoteKey));
-  for (const s of listSpaces(app).filter((s) => s.kind === "repo" && !!s.rootPath && existsSync(s.rootPath))) {
+  for (const s of (await listSpaces(app)).filter((s) => s.kind === "repo" && !!s.rootPath && existsSync(s.rootPath))) {
     const hit = (await remotesOf(s.rootPath!)).filter((x) => wanted.has(x.key));
     if (hit.length) return { space: s, remotes: [...new Set(hit.map((x) => x.name))] };
   }
@@ -90,7 +90,7 @@ export async function acceptPeerTrial(app: App, caller: string, body: unknown) {
     repos.push({ space: found.space.id, commit: r.commit, remotes: found.remotes });
   }
   const spaces = [...new Set(repos.map((r) => r.space))];
-  const created = createRun(app, {
+  const created = await createRun(app, {
     kind: "peer-trial", userId, spaceId: spaces[0] ?? personalSpaceId(userId), title: truncate(`${req.from.title} · ${req.trial.object} × ${req.trial.check}（${req.from.node} 派来的试验）`, 120),
     input: { request: req, repos, spaces } satisfies Input,
     trigger: { via: "peer", by: { key: `user:${userId}`, name: "你" }, where: req.from.node, source: { kind: "peer", id: req.from.node, name: req.from.node } },
@@ -98,26 +98,26 @@ export async function acceptPeerTrial(app: App, caller: string, body: unknown) {
   return { node: nodeId(app), runId: created.id };
 }
 
-function peerRun(app: App, caller: string, id: string) {
+async function peerRun(app: App, caller: string, id: string) {
   requireOwnDevice(caller);
-  const r = one<{ id: string }>(app.db, "select id from runs where id=? and kind='peer-trial'", id);
-  if (!r || runUser(app, id) !== caller) throw new HttpError(404, `没有派来的试验运行 ${id}`);
+  const r = await one<{ id: string }>(app.db, "select id from runs where id=? and kind='peer-trial'", id);
+  if (!r || await runUser(app, id) !== caller) throw new HttpError(404, `没有派来的试验运行 ${id}`);
   return getRun(app, id);
 }
 
 /** GET /api/peer/trial/:id: how the run stands; once it has ended, the report with its evidence files. */
-export function peerTrialResult(app: App, caller: string, id: string): PeerTrialResult {
-  const r = peerRun(app, caller, id);
+export async function peerTrialResult(app: App, caller: string, id: string): Promise<PeerTrialResult> {
+  const r = await peerRun(app, caller, id);
   const end = r.finishedAt ? Date.parse(r.finishedAt) : Date.now();
   const minutes = r.startedAt ? Math.max(0, (end - Date.parse(r.startedAt)) / 60_000) : 0;
   const ended = ["done", "failed", "cancelled"].includes(r.status);
   const report = r.output.trialReport as Report | undefined;
-  return { node: nodeId(app), status: r.status, minutes, error: r.error, ai: r.ai, report: ended && report ? { ...report, evidence: undefined, ...evidenceFiles(app, report.evidence) } as PeerTrialResult["report"] : null };
+  return { node: nodeId(app), status: r.status, minutes, error: r.error, ai: r.ai, report: ended && report ? { ...report, evidence: undefined, ...await evidenceFiles(app, report.evidence) } as PeerTrialResult["report"] : null };
 }
-export function evidenceFiles(app: App, ids: string[]) {
+export async function evidenceFiles(app: App, ids: string[]) {
   const files: { name: string; size: number; truncated: boolean; data: string }[] = [], omitted: string[] = [];
   let total = 0;
-  for (const a of artifactsByIds(app, ids)) {
+  for (const a of await artifactsByIds(app, ids)) {
     const path = artifactPath(app, a);
     if (a.kind === "site" || !existsSync(path)) { omitted.push(`${a.name} 是一个目录或已不在，没有带回`); continue; }
     const textual = a.kind === "text" || /^text\/|json/.test(a.mime);
@@ -133,15 +133,15 @@ export function evidenceFiles(app: App, ids: string[]) {
 }
 
 /** POST /api/peer/trial/:id/cancel: the owner's device stopped the trial (the flow stopped, the stage reopened, the budget ran out). */
-export function cancelPeerTrialRun(app: App, caller: string, id: string) {
-  const r = peerRun(app, caller, id);
-  if (["queued", "running"].includes(r.status)) cancelRun(app, id);
-  return { status: getRun(app, id).status };
+export async function cancelPeerTrialRun(app: App, caller: string, id: string) {
+  const r = await peerRun(app, caller, id);
+  if (["queued", "running"].includes(r.status)) await cancelRun(app, id);
+  return { status: (await getRun(app, id)).status };
 }
 
 /** trial_report in a trial sent here: kept with the run (files only: this device's src: ids do not open on the other one). */
 export async function reportPeerTrial(app: App, runId: string, report: TrialReport, by: string) {
-  const r = peerRun(app, runUser(app, runId), runId), input = r.input as Input;
+  const r = await peerRun(app, await runUser(app, runId), runId), input = r.input as Input;
   if (r.kind !== "peer-trial" || r.status !== "running") throw new HttpError(409, "这个试验已不是进行中的运行");
   if (report.trial !== input.request.trial.id) throw new HttpError(403, `这次运行只做试验 ${input.request.trial.id}`);
   const evidence: string[] = [];
@@ -153,16 +153,16 @@ export async function reportPeerTrial(app: App, runId: string, report: TrialRepo
   }
   if (report.evidence_text) evidence.push((await attachText(app, runId, report.evidence_text, { source: "agent", by, caption: "试验证据" })).id);
   const kept: Report = { result: resultSchema.parse(report.result), summary: report.summary, unsure: !!report.unsure, findings: report.findings ?? [], evidence };
-  setRunOutput(app, runId, { trialReport: kept });
+  await setRunOutput(app, runId, { trialReport: kept });
   return `已记下试验结果；${input.request.from.node} 会来取结果和证据。`;
 }
-export const isPeerTrialRun = (app: App, runId: string | null | undefined) => !!runId && !!one(app.db, "select 1 from runs where id=? and kind='peer-trial'", runId);
+export const isPeerTrialRun = async (app: App, runId: string | null | undefined) => !!runId && !!await one(app.db, "select 1 from runs where id=? and kind='peer-trial'", runId);
 
 /** The commit each repository was confirmed on, in a workspace of this run's: fetched once from the matching remotes when missing. */
 async function prepare(app: App, owner: string, repos: Input["repos"]) {
   const out: { space: string; dir: string; commit: string }[] = [];
   for (const r of repos) {
-    const repo = getSpace(app, r.space), root = repo.rootPath!;
+    const repo = await getSpace(app, r.space), root = repo.rootPath!;
     const has = async () => (await gitAsync(root, ["cat-file", "-e", `${r.commit}^{commit}`], { timeoutMs: 10_000 })).ok;
     if (!(await has())) {
       for (const remote of r.remotes) {
@@ -180,16 +180,16 @@ async function prepare(app: App, owner: string, repos: Input["repos"]) {
 /** The run of a trial sent here (run kind `peer-trial`, registered by the studies module: module/data.ts). */
 export async function runPeerTrial(ctx: RunContext) {
   const { app } = ctx, r = ctx.run, input = r.input as Input, req = input.request;
-  const userId = requireOwnDevice(runUser(app, r.id));
-  const blocked = (summary: string) => {
-    ctx.output({ trialReport: { result: "blocked", summary, unsure: false, findings: [], evidence: [] } satisfies Report });
+  const userId = requireOwnDevice(await runUser(app, r.id));
+  const blocked = async (summary: string) => {
+    await ctx.output({ trialReport: { result: "blocked", summary, unsure: false, findings: [], evidence: [] } satisfies Report });
     return { text: summary };
   };
   const limit = AbortSignal.timeout(req.minutes * 60_000);
   try {
     let dirs: Awaited<ReturnType<typeof prepare>>;
     try { dirs = await prepare(app, r.id, input.repos); }
-    catch (e) { return blocked(`无法在 ${nodeId(app)} 上准备试验工作区：${(e as Error).message}`); }
+    catch (e) { return await blocked(`无法在 ${nodeId(app)} 上准备试验工作区：${(e as Error).message}`); }
     const notes: string[] = [];
     const name = req.agent ?? "assistant";
     const builtin = (roleNames as readonly string[]).includes(name);
@@ -199,12 +199,12 @@ export async function runPeerTrial(ctx: RunContext) {
     if (req.skill) {
       try {
         const s = readSkill(app, req.skill);
-        if (s.status === "active" && skillUsable(app, s)) skill = `\n\n## 这一轮的技能：${s.name}\n${s.body}`;
+        if (s.status === "active" && await skillUsable(app, s)) skill = `\n\n## 这一轮的技能：${s.name}\n${s.body}`;
         else notes.push(`这台的技能 ${req.skill} 没有启用，照任务做。`);
       } catch { notes.push(`这台没有技能 ${req.skill}，照任务做。`); }
     }
-    const pick = req.tier ? groupPick(app, req.tier, userId, policyScope(app, "study-trial"), false, hasHostTools) : undefined;
-    const execution = pick ? validateExecution(app, { ...pick, source: "flow", reason: `${req.from.node} 派来的试验写了档位 ${req.tier}` }, userId, false, policyScope(app, "study-trial")) : undefined;
+    const pick = req.tier ? await groupPick(app, req.tier, userId, policyScope(app, "study-trial"), false, hasHostTools) : undefined;
+    const execution = pick ? await validateExecution(app, { ...pick, source: "flow", reason: `${req.from.node} 派来的试验写了档位 ${req.tier}` }, userId, false, policyScope(app, "study-trial")) : undefined;
     const task = trialTask({
       header: `## ${req.from.node} 上的研究派来的一个试验：${req.from.title}`,
       dir: req.direction, env: req.env,
@@ -228,7 +228,7 @@ export async function runPeerTrial(ctx: RunContext) {
       return { text: result.text, ai: result.ai, sessionId: result.sessionId };
     } catch (e) {
       if (!limit.aborted || ctx.signal.aborted) throw e;
-      if (!getRun(app, r.id).output.trialReport) ctx.output({ trialReport: { result: "unclear", summary: `到了 ${req.minutes} 分钟的时间上限，试验停下了，没有交结果`, unsure: true, findings: [], evidence: [] } satisfies Report });
+      if (!(await getRun(app, r.id)).output.trialReport) await ctx.output({ trialReport: { result: "unclear", summary: `到了 ${req.minutes} 分钟的时间上限，试验停下了，没有交结果`, unsure: true, findings: [], evidence: [] } satisfies Report });
       return { text: "到了时间上限" };
     }
   } finally {

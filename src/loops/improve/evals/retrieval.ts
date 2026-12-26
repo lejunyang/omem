@@ -1,3 +1,4 @@
+import { seqFind, seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { scopeFor } from "../../../core/users.ts";
 import { truncate } from "../../../core/util.ts";
@@ -33,10 +34,10 @@ const dcg = (grades: number[]) => grades.reduce((s, g, i) => s + (2 ** g - 1) / 
 
 export async function evalRetrieval(app: App, opts: RetrievalOptions): Promise<RetrievalReport> {
   const { userId } = opts;
-  const cases: EvalCase[] = opts.caseIds?.length ? opts.caseIds.map((id) => getCase(app, id, userId)) : resolveSet(app, opts.set ?? "default", userId);
+  const cases: EvalCase[] = opts.caseIds?.length ? await seqMap(opts.caseIds, (id) => getCase(app, id, userId)) : await resolveSet(app, opts.set ?? "default", userId);
   const rows: RetrievalRow[] = [];
   let withoutEvidence = 0;
-  const spaces = scopeFor(app, userId, null) ?? undefined;
+  const spaces = await scopeFor(app, userId, null) ?? undefined;
   for (const c of cases) {
     const gold = c.materials.gold;
     const total = gold.sources.length + gold.memories.length + gold.pages.length;
@@ -46,16 +47,16 @@ export async function evalRetrieval(app: App, opts: RetrievalOptions): Promise<R
     }
     const started = performance.now();
     const found = await search(app, c.question.slice(0, 500), { spaces, userId, limit: 50, record: false, countNotes: false, ...(opts.rerank === false ? { rerank: false } : {}), ...(opts.routes ? { routes: opts.routes } : {}), ...(opts.ftsWeight !== undefined ? { ftsWeight: opts.ftsWeight } : {}) }).catch(() => []);
-    const hits = filterHits(app, { asOf: c.asOf }, found);
+    const hits = await filterHits(app, { asOf: c.asOf }, found);
     const ms = performance.now() - started;
     const seen = new Set<string>();
-    const ranked: { key: string | null; grade: number }[] = hits.map((h) => {
+    const ranked: { key: string | null; grade: number }[] = await seqMap(hits, async (h) => {
       let key: string | null = null;
       let grade = 0;
       if (h.type === "memory" && gold.memories.includes(h.id)) [key, grade] = [`mem:${h.id}`, 2];
       else if (h.type === "page" && gold.pages.includes(h.id)) [key, grade] = [`page:${h.id}`, 2];
       else if (h.sourceId) {
-        const g = gold.sources.find((s) => s.id === canonicalSourceId(app, h.sourceId!));
+        const g = await seqFind(gold.sources, async (s) => s.id === await canonicalSourceId(app, h.sourceId!));
         if (g) {
           const from = h.lineStart ?? 1;
           const to = h.lineEnd ?? from;

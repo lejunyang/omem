@@ -14,17 +14,17 @@ type AgentAction = Extract<RuleAction, { type: "agent" }>;
 export async function fallbackRuleAgent(app: App, input: FirstLookInput) {
   const { id, action, event, reason } = input.rule!;
   const { findRule } = await import("../store.ts");
-  const rule = findRule(app, id);
+  const rule = await findRule(app, id);
   if (!rule?.enabled) return { runId: null, detail: "规则已停用或删除，没有起深查" };
   const { runRuleAgent } = await import("../actions.ts");
   const res = await runRuleAgent(app, rule, action, event, reason, input);
-  if (!res.ok) ruleReply(app, rule, event)?.release(id);
+  if (!res.ok) await (await ruleReply(app, rule, event))?.release(id);
   return { runId: res.runId ?? null, detail: res.detail };
 }
 
 export async function deepRule(app: App, r: Run, input: FirstLookInput, d: Delivered, material: string, requested = false) {
   const { findRule } = await import("../store.ts");
-  const rule = findRule(app, input.rule!.id);
+  const rule = await findRule(app, input.rule!.id);
   if (!rule || !rule.enabled) return { runId: null, detail: "规则已停用或删除，没有起深查" };
   if (requested && !rule.actions.some((action) => sameJson(action, input.rule!.action))) return { runId: null, detail: "规则动作已修改，请重新触发" };
   const { deepAgent } = await import("../actions.ts");
@@ -38,10 +38,10 @@ export async function deepRule(app: App, r: Run, input: FirstLookInput, d: Deliv
 }
 
 /** First looks a rule started today. */
-export function ruleLooksToday(app: App, ruleId: string) {
+export async function ruleLooksToday(app: App, ruleId: string) {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
-  return one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'first-look' and json_extract(input, '$.rule.id') = ? and created_at >= ?", ruleId, start.toISOString())?.n ?? 0;
+  return (await one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'first-look' and json_extract(input, '$.rule.id') = ? and created_at >= ?", ruleId, start.toISOString()))?.n ?? 0;
 }
 
 /**
@@ -51,13 +51,13 @@ export function ruleLooksToday(app: App, ruleId: string) {
  */
 export async function ruleFirstLook(app: App, rule: Rule, a: AgentAction, e: RuleEvent, reason: string, extra: { discussion?: string; outputs?: string }) {
   if (!e.chat || !e.message) return null;
-  if (ruleLooksToday(app, rule.id) >= app.config.firstLook.rulePerDay) {
-    if (app.config.firstLook.ladder === "shared") noteLadderHeld(app, ruleAccount(app, rule).userId, "quick");
+  if (await ruleLooksToday(app, rule.id) >= app.config.firstLook.rulePerDay) {
+    if (app.config.firstLook.ladder === "shared") await noteLadderHeld(app, (await ruleAccount(app, rule)).userId, "quick");
     return null;
   }
   const { captureSpace } = await import("../../../kernel/identity/capture-space.ts");
   const { createRun } = await import("../../../kernel/agent/run/runs.ts");
-  const { userId } = ruleAccount(app, rule);
+  const { userId } = await ruleAccount(app, rule);
   const input: FirstLookInput = {
     source: "rule",
     userId,
@@ -72,9 +72,9 @@ export async function ruleFirstLook(app: App, rule: Rule, a: AgentAction, e: Rul
     ...(extra.outputs ? { outputs: extra.outputs } : {}),
     rule: { id: rule.id, name: rule.name, action: a, event: e, reason },
   };
-  const r = createRun(app, {
+  const r = await createRun(app, {
     kind: "first-look",
-    spaceId: a.space ?? rule.spaceId ?? captureSpace(app, "lark", e.chat.id, userId),
+    spaceId: a.space ?? rule.spaceId ?? await captureSpace(app, "lark", e.chat.id, userId),
     title: truncate(`帮你回复（规则「${rule.name}」）：${e.message.text.replace(/\s+/g, " ") || eventSummary(e)}`, 80),
     input,
     userId,

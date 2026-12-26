@@ -23,10 +23,10 @@ export function visibleProposalSource(viewer: RunAudience | undefined, table: "p
  * The proposals that reach the deciders reach them as they reach the owner: a source the host account can see now
  * (the expiry notice picks them the same way, src/loops/improve/proposals/expiry.ts). Without a host, none.
  */
-export function routedProposalSource(app: App, table: "p" | "profile_proposals" = "p") {
+export async function routedProposalSource(app: App, table: "p" | "profile_proposals" = "p") {
   let host: string;
-  try { host = hostAccount(app).userId; } catch { return { sql: "0=1", params: [] }; }
-  return visibleProposalSource(runAudience(app, host), table);
+  try { host = (await hostAccount(app)).userId; } catch { return { sql: "0=1", params: [] }; }
+  return visibleProposalSource(await runAudience(app, host), table);
 }
 
 export const profileChangeKind = "profile.change";
@@ -48,9 +48,9 @@ type Filter = {
  * someone who decides prompt and settings proposals (deciders.ts) reads those waiting and those they decided, never
  * the ones a review applied, undid or revised (the profile's learning history). Personal shares have their own recipients.
  */
-export function profileChanges(app: App, reader: { userId: string; audience?: RunAudience }, query: Filter) {
+export async function profileChanges(app: App, reader: { userId: string; audience?: RunAudience }, query: Filter) {
   const { userId } = reader;
-  const source = visibleProposalSource(reader.audience ?? runAudience(app, userId));
+  const source = visibleProposalSource(reader.audience ?? await runAudience(app, userId));
   const where: string[] = [], params: (string | number)[] = [];
   if (canReadProfileDetails(userId)) {
     where.push(source.sql, "p.kind <> 'share'");
@@ -58,8 +58,8 @@ export function profileChanges(app: App, reader: { userId: string; audience?: Ru
   } else {
     const own = `(${source.sql} and p.kind = 'skill' and json_extract(p.body,'$.from') = ?)`;
     params.push(...source.params, userId);
-    if (decidesProfileChanges(app, userId)) {
-      const routed = routedProposalSource(app);
+    if (await decidesProfileChanges(app, userId)) {
+      const routed = await routedProposalSource(app);
       where.push(`(${own} or (p.kind in (${CAPABILITY_KINDS.map(() => "?").join(",")}) and (p.status = 'pending' or p.resolved_by = ?) and (${source.sql} or ${routed.sql})))`);
       params.push(...CAPABILITY_KINDS, userId, ...source.params, ...routed.params);
     } else where.push(own);

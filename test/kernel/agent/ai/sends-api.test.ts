@@ -4,8 +4,8 @@ import { createApiToken, createUser } from "../../../../src/core/users.ts";
 import { modelSendStats, recordModelSend } from "../../../../src/kernel/agent/ai/model-sends.ts";
 import { testApp } from "../../../helpers.ts";
 
-describe("GET /api/runs/sends", () => {
-  const app = testApp();
+describe("GET /api/runs/sends", async () => {
+  const app = await testApp();
   const url = "/api/runs/sends";
   const target = { provider: "demo", model: "small" };
   let server: Awaited<ReturnType<typeof startServer>>;
@@ -16,11 +16,11 @@ describe("GET /api/runs/sends", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-19T15:00:00Z")); // Local midnight on the 20th.
     const turn = { ...target, site: "decision", task: "triage", at: Date.now() } as const;
-    recordModelSend(app, turn, "ok", { input: 5, output: 1 });
-    recordModelSend(app, turn, "ok", { input: 7, output: 2 });
-    recordModelSend(app, { ...turn, at: Date.now() - 1 }, "refused");
-    recordModelSend(app, { ...turn, site: "oneoff", at: Date.parse("2026-12-13T15:00:00Z") }, "ok", { input: 3, output: 4 });
-    recordModelSend(app, { ...turn, site: "oneoff", task: "embed", at: Date.parse("2026-12-13T14:59:59Z") }, "failed");
+    await recordModelSend(app, turn, "ok", { input: 5, output: 1 });
+    await recordModelSend(app, turn, "ok", { input: 7, output: 2 });
+    await recordModelSend(app, { ...turn, at: Date.now() - 1 }, "refused");
+    await recordModelSend(app, { ...turn, site: "oneoff", at: Date.parse("2026-12-13T15:00:00Z") }, "ok", { input: 3, output: 4 });
+    await recordModelSend(app, { ...turn, site: "oneoff", task: "embed", at: Date.parse("2026-12-13T14:59:59Z") }, "failed");
   });
 
   afterAll(async () => {
@@ -56,8 +56,8 @@ describe("GET /api/runs/sends", () => {
   });
 
   it("admits members like the model filter and withholds instance-wide totals", async () => {
-    const member = createUser(app, { id: "member-a", name: "小王" });
-    const headers = { authorization: "Bearer " + createApiToken(app, member.id, "test") };
+    const member = await createUser(app, { id: "member-a", name: "小王" });
+    const headers = { authorization: "Bearer " + await createApiToken(app, member.id, "test") };
     const filters = await server.inject({ url: "/api/runs/ais", headers });
     const sends = await server.inject({ url, headers });
     expect(filters.statusCode).toBe(200);
@@ -66,14 +66,14 @@ describe("GET /api/runs/sends", () => {
   });
 });
 
-it("按发送时的通道汇总，未登记任务和向量调用都记空通道", () => {
-  const app = testApp();
+it("按发送时的通道汇总，未登记任务和向量调用都记空通道", async () => {
+  const app = await testApp();
   try {
     const target = { provider: "demo", model: "small", at: Date.now() };
-    recordModelSend(app, { ...target, site: "agent", task: "ingest:ingest" }, "ok", { input: 8, output: 3 });
-    recordModelSend(app, { ...target, site: "oneoff", task: "unknown" }, "failed", { input: 2 });
-    recordModelSend(app, { ...target, site: "oneoff", task: "embed" }, "ok", { input: 5 });
-    const { daily, byLane, byTask } = modelSendStats(app, 1);
+    await recordModelSend(app, { ...target, site: "agent", task: "ingest:ingest" }, "ok", { input: 8, output: 3 });
+    await recordModelSend(app, { ...target, site: "oneoff", task: "unknown" }, "failed", { input: 2 });
+    await recordModelSend(app, { ...target, site: "oneoff", task: "embed" }, "ok", { input: 5 });
+    const { daily, byLane, byTask } = await modelSendStats(app, 1);
     expect(daily.map(r => [r.task, r.lane])).toEqual([["ingest:ingest", "P2"], ["embed", ""], ["unknown", ""]]);
     expect(byLane).toEqual([
       { lane: "P2", sends: 1, tokens_in: 8, tokens_out: 3, perDay: null, held: 0 },
@@ -83,18 +83,18 @@ it("按发送时的通道汇总，未登记任务和向量调用都记空通道"
   } finally { app.db.close(); }
 });
 
-it("按通道列出今天的上限和所选天数内拦下的次数，各项发送小计都只算发出的请求", () => {
-  const app = testApp();
+it("按通道列出今天的上限和所选天数内拦下的次数，各项发送小计都只算发出的请求", async () => {
+  const app = await testApp();
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
     app.config.timezone = "UTC";
     app.config.agents.capacity.lanes = { P2: { perDay: 1 }, P3: { perDay: 2 } };
     const turn = { site: "decision", provider: "demo", model: "small", task: "heartbeat", at: Date.now() } as const;
-    recordModelSend(app, turn, "refused");
-    recordModelSend(app, turn, "held");
-    recordModelSend(app, { ...turn, at: turn.at - 86_400_000 }, "held");
-    recordModelSend(app, { ...turn, site: "agent", task: "digest:distiller" }, "held");
-    const { daily, byLane, byTask, bySite } = modelSendStats(app, 2);
+    await recordModelSend(app, turn, "refused");
+    await recordModelSend(app, turn, "held");
+    await recordModelSend(app, { ...turn, at: turn.at - 86_400_000 }, "held");
+    await recordModelSend(app, { ...turn, site: "agent", task: "digest:distiller" }, "held");
+    const { daily, byLane, byTask, bySite } = await modelSendStats(app, 2);
     expect(daily.filter(r => r.outcome === "held")).toHaveLength(3);
     expect(byLane).toEqual(expect.arrayContaining([
       { lane: "P2", sends: 1, tokens_in: 0, tokens_out: 0, perDay: 1, held: 2 },
@@ -102,7 +102,7 @@ it("按通道列出今天的上限和所选天数内拦下的次数，各项发�
     ]));
     expect(byTask).toMatchObject([{ task: "heartbeat", sends: 1 }]);
     expect(bySite).toMatchObject([{ site: "decision", sends: 1 }]);
-    expect(modelSendStats(app, 1).byLane.find(r => r.lane === "P2")?.held).toBe(1);
+    expect((await modelSendStats(app, 1)).byLane.find(r => r.lane === "P2")?.held).toBe(1);
   } finally {
     vi.useRealTimers();
     app.db.close();

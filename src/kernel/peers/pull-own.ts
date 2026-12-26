@@ -16,14 +16,14 @@ export const OWN_TABLES = {
 } as const;
 
 /** Within the merge's transaction, the snapshot attached as `r`. What was taken, in words. */
-export function takeOwnTables(db: DatabaseSync): string {
+export async function takeOwnTables(db: DatabaseSync): Promise<string> {
   const taken: string[] = [];
   for (const [table, label] of Object.entries(OWN_TABLES)) {
-    const theirs = columns(db, table, "r");
-    const cols = columns(db, table).filter((c) => theirs.includes(c)).map((c) => `"${c}"`).join(",");
-    run(db, `delete from main.${table}`);
-    if (cols) run(db, `insert into main.${table}(${cols}) select ${cols} from r.${table}`);
-    taken.push(`${label} ${one<{ n: number }>(db, `select count(*) n from main.${table}`)!.n}`);
+    const theirs = await columns(db, table, "r");
+    const cols = (await columns(db, table)).filter((c) => theirs.includes(c)).map((c) => `"${c}"`).join(",");
+    await run(db, `delete from main.${table}`);
+    if (cols) await run(db, `insert into main.${table}(${cols}) select ${cols} from r.${table}`);
+    taken.push(`${label} ${(await one<{ n: number }>(db, `select count(*) n from main.${table}`))!.n}`);
   }
   return taken.join("、");
 }

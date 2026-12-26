@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
@@ -48,26 +49,26 @@ export function resolveSettings(fields: SettingField[], stored: Record<string, u
   return Object.fromEntries(fields.map((f) => [f.key, coerce(f, stored[f.key]) ?? (f.type === "source-spaces" ? [] : f.default)]));
 }
 
-function spaceOptions(app: App, userId: string, ids?: string[]) {
-  const allowed = accessibleSpaces(app, userId);
+async function spaceOptions(app: App, userId: string, ids?: string[]) {
+  const allowed = await accessibleSpaces(app, userId);
   return all<{ value: string; label: string }>(app.db, `select id as value, name as label from spaces where kind != 'worktree'
     ${ids ? "and id in (select value from json_each(?))" : ""}
     ${allowed ? "and id in (select value from json_each(?))" : ""} order by name, id`,
     ...(ids ? [JSON.stringify(ids)] : []), ...(allowed ? [JSON.stringify(allowed)] : []));
 }
 
-export function settingsFields(app: App, fields: SettingField[], userId: string) {
-  return fields.map(f => f.type === "source-spaces" ? { ...f, default: [], options: spaceOptions(app, userId) } : f);
+export async function settingsFields(app: App, fields: SettingField[], userId: string) {
+  return seqMap(fields, async f => f.type === "source-spaces" ? { ...f, default: [], options: await spaceOptions(app, userId) } : f);
 }
 
-export function pluginSettings(app: App, plugin: string, fields: SettingField[], userId: string) {
-  const stored = readSettingsRecord(app, plugin, userId);
+export async function pluginSettings(app: App, plugin: string, fields: SettingField[], userId: string) {
+  const stored = await readSettingsRecord(app, plugin, userId);
   const secrets = fields.some(f => f.secret) ? settingSecrets(app.home, plugin, userId) : {};
   const values = resolveSettings(fields, { ...stored, ...Object.fromEntries(fields.filter(f => f.secret).map(f => [f.key, secrets[f.key] ?? ""])) });
   for (const f of fields) {
     if (f.type !== "source-spaces") continue;
     const ids = values[f.key] as string[];
-    if (ids.length) values[f.key] = spaceOptions(app, userId, ids).map(o => o.value);
+    if (ids.length) values[f.key] = (await spaceOptions(app, userId, ids)).map(o => o.value);
   }
   return values;
 }
@@ -83,7 +84,7 @@ export async function ownerSettings(app: App, plugin: string, fields: SettingFie
   const read = async () => {
     if (reading) return;
     reading = true;
-    try { kept.set(plugin, pluginSettings(app, plugin, fields, OWNER)); } finally { reading = false; }
+    try { kept.set(plugin, await pluginSettings(app, plugin, fields, OWNER)); } finally { reading = false; }
   };
   await read();
   return () => {
@@ -97,9 +98,9 @@ export function publicSettings(fields: SettingField[], values: PluginSettings) {
 }
 
 /** Save a change; a value that does not fit its field is refused with the field's name. */
-export function savePluginSettings(app: App, plugin: string, fields: SettingField[], userId: string, spaceId: string, patch: Record<string, unknown>, manifest?: Pick<PluginManifest, "name" | "permissions">) {
-  const before = manifest?.permissions.telemetry ? pluginSettings(app, plugin, fields, userId) : null;
-  const stored = readSettingsRecord(app, plugin, userId);
+export async function savePluginSettings(app: App, plugin: string, fields: SettingField[], userId: string, spaceId: string, patch: Record<string, unknown>, manifest?: Pick<PluginManifest, "name" | "permissions">) {
+  const before = manifest?.permissions.telemetry ? await pluginSettings(app, plugin, fields, userId) : null;
+  const stored = await readSettingsRecord(app, plugin, userId);
   const secrets: Record<string, string> = {};
   for (const f of fields) if (f.secret) delete stored[f.key];
   for (const [k, v] of Object.entries(patch)) {
@@ -112,15 +113,15 @@ export function savePluginSettings(app: App, plugin: string, fields: SettingFiel
     }
     const c = coerce(f, v);
     if (c === null) throw new HttpError(400, `“${f.label}”的值不合适：${f.secret ? "密钥格式不合适" : JSON.stringify(v)}`);
-    if (Array.isArray(c) && spaceOptions(app, userId, c).length !== c.length)
+    if (Array.isArray(c) && (await spaceOptions(app, userId, c)).length !== c.length)
       throw new HttpError(400, `“${f.label}”含有不可选的空间`);
     if (f.secret) secrets[k] = c as string;
     else stored[k] = c;
   }
   if (Object.keys(secrets).length) saveSettingSecrets(app.home, plugin, userId, secrets);
-  writeSettingsRecord(app, plugin, userId, spaceId, stored);
-  const after = pluginSettings(app, plugin, fields, userId);
+  await writeSettingsRecord(app, plugin, userId, spaceId, stored);
+  const after = await pluginSettings(app, plugin, fields, userId);
   if (userId === OWNER) latest.get(app)?.set(plugin, after);
-  if (before && manifest?.permissions.telemetry) changedTelemetryDestination(app, plugin, manifest.name, manifest.permissions.telemetry, userId, before, after);
+  if (before && manifest?.permissions.telemetry) await changedTelemetryDestination(app, plugin, manifest.name, manifest.permissions.telemetry, userId, before, after);
   return after;
 }

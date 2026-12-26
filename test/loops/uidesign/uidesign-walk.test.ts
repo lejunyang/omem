@@ -15,7 +15,7 @@ import { parseWalkProbe, walkTarget, type WalkAnswer } from "../../../src/loops/
 import { registerUiDesignWalkRoutes } from "../../../src/loops/uidesign/http/walk.ts";
 import { testApp } from "../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 const web = Fastify();
 registerUiDesignWalkRoutes(web, app, (req) => String(req.headers["x-user"] ?? OWNER));
 
@@ -37,20 +37,20 @@ const post = async (payload: Record<string, unknown>, user = OWNER) => {
   return { status: res.statusCode, body: res.json() as WalkAnswer & { error?: string } };
 };
 
-beforeAll(() => {
+beforeAll(async () => {
   cpSync(join(import.meta.dirname, "../../fixtures", "uidesign", "example-spec"), join(app.libraryDir, "_uidesign", "example-shop"), { recursive: true });
   mkdirSync(join(app.libraryDir, "_uidesign", "broken"), { recursive: true });
   writeFileSync(join(app.libraryDir, "_uidesign", "broken", "tokens.json"), "{ not json");
   commitLibrary(app.libraryDir, "test: specs");
-  createSpace(app, { id: "shop", name: "示例商城" });
-  updateSpace(app, "shop", { settings: { uidesign: { spec: "example-shop" }, sites: [{ host: "shop.example.test" }] } });
-  createSpace(app, { id: "plain", name: "没有规范的空间" });
-  updateSpace(app, "plain", { settings: { sites: [{ host: "plain.example.test" }] } });
-  createSpace(app, { id: "bad", name: "规范坏了" });
-  updateSpace(app, "bad", { settings: { uidesign: { spec: "broken" } } });
-  createUser(app, { id: "lin", name: "小林" });
-  createUser(app, { id: "wang", name: "小王" });
-  addMember(app, "shop", "lin", "editor");
+  await createSpace(app, { id: "shop", name: "示例商城" });
+  await updateSpace(app, "shop", { settings: { uidesign: { spec: "example-shop" }, sites: [{ host: "shop.example.test" }] } });
+  await createSpace(app, { id: "plain", name: "没有规范的空间" });
+  await updateSpace(app, "plain", { settings: { sites: [{ host: "plain.example.test" }] } });
+  await createSpace(app, { id: "bad", name: "规范坏了" });
+  await updateSpace(app, "bad", { settings: { uidesign: { spec: "broken" } } });
+  await createUser(app, { id: "lin", name: "小林" });
+  await createUser(app, { id: "wang", name: "小王" });
+  await addMember(app, "shop", "lin", "editor");
 });
 afterAll(async () => {
   await web.close();
@@ -71,7 +71,7 @@ describe("走查这一页：POST /api/uidesign/walk", () => {
     const color = done.findings.find((f) => f.rule === "token-color")!;
     expect(color).toMatchObject({ kind: "page", status: "open", sel: "body > div.refund-card > h3", tag: "h3", text: "申请退款", level: "error" });
     expect(done.findings.some((f) => f.rule === "spacing-scale" && f.sel === "body > div.refund-card")).toBe(true);
-    const [kept] = listChecks(app, ["shop"], { target: "https://shop.example.test/refund/1" });
+    const [kept] = await listChecks(app, ["shop"], { target: "https://shop.example.test/refund/1" });
     expect(kept).toMatchObject({ id: done.page.id, kind: "page", spaceId: "shop", spec: "example-shop", probeId: done.probe, createdBy: OWNER });
   });
 
@@ -79,7 +79,7 @@ describe("走查这一页：POST /api/uidesign/walk", () => {
     const first = (await post({ url: "https://shop.example.test/refund/2", probe: collected() })).body as Done;
     const color = first.findings.find((f) => f.rule === "token-color")!;
     const { updateFindings } = await import("../../../src/loops/uidesign/checks.ts");
-    updateFindings(app, { userId: OWNER, runId: null, conversationId: null }, null, [{ id: color.id, status: "ignored", note: "品牌色" }]);
+    await updateFindings(app, { userId: OWNER, runId: null, conversationId: null }, null, [{ id: color.id, status: "ignored", note: "品牌色" }]);
     const again = (await post({ url: "https://shop.example.test/refund/2?from=list", probe: collected() })).body as Done;
     expect(again.findings.find((f) => f.rule === "token-color")).toMatchObject({ status: "ignored", note: "品牌色" });
     expect(again.page.summary.ignored).toBe(1);
@@ -99,7 +99,7 @@ describe("走查这一页：POST /api/uidesign/walk", () => {
     expect((await post({ url: "https://shop.example.test/refund/1", space: "shop" }, "wang")).status).toBe(403);
     const lin = (await post({ url: "https://shop.example.test/refund/1", probe: collected() }, "lin")).body as Done;
     expect(lin).toMatchObject({ state: "done", space: { id: "shop" } });
-    expect(listChecks(app, ["shop"], { target: "https://shop.example.test/refund/1" })[0].createdBy).toBe("lin");
+    expect((await listChecks(app, ["shop"], { target: "https://shop.example.test/refund/1" }))[0].createdBy).toBe("lin");
     // Without a readable binding the site does not resolve for wang: he is asked to pick, with nothing to pick from.
     expect((await post({ url: "https://shop.example.test/refund/1" }, "wang")).body).toMatchObject({ state: "choose-space", reason: "none", spaces: [] });
   });
@@ -116,14 +116,14 @@ describe("走查这一页：POST /api/uidesign/walk", () => {
 
   it("原型的预览页：认出场景，确认的版本有这个场景的快照时可以对照", async () => {
     mkdirSync(join(app.home, "shop-web"), { recursive: true });
-    createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: join(app.home, "shop-web"), parentId: "shop" });
-    updateSpace(app, "shop-web", { settings: { uidesign: { repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", paths: ["src/**"] } } } });
+    await createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: join(app.home, "shop-web"), parentId: "shop" });
+    await updateSpace(app, "shop-web", { settings: { uidesign: { repoProto: { command: "原型", sceneParam: "__mock=preset:{scene}", paths: ["src/**"] } } } });
     const baseProbe: Probe = { source: "server", url: "http://127.0.0.1:4320/pv/pvwalk1/refund/1?__mock=preset:pending", viewport: [1280, 800], dpr: 1, scene: "pending", at: now(), root: ROOT };
     const pending = saveProbe(app, null, baseProbe, "shop-web");
     const at = now();
-    run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at)
+    await run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at)
       values('udpwalk1','shop','shop-web','退款撤回弹窗','加撤回入口',?,null,null,null,null,'repo','proto/udpwalk1',null,'confirmed',1,1,'pvwalk1',null,null,null,null,?,?)`, OWNER, at, at);
-    run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
+    await run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
       values('udv-walk1','udpwalk1',1,'abc',null,'第一版',?,'{}','[]',0,null,?,?,?,?)`,
     JSON.stringify([{ name: "pending", path: "/refund/1", url: null, opened: true, probe: pending }, { name: "failed", path: "/refund/1", url: null, opened: true }]), OWNER, at, at, at);
 
@@ -140,7 +140,7 @@ describe("走查这一页：POST /api/uidesign/walk", () => {
     const done = (await post({ url, probe: collected(changed, url), baseline: "proto:udpwalk1:pending" })).body as Done;
     expect(done.compare).toMatchObject({ baseline: "proto:udpwalk1:1:pending", outcome: expect.any(String) });
     expect(done.findings.some((f) => f.kind === "compare")).toBe(true);
-    expect(listChecks(app, null, { kind: "compare", space: "shop-web" })[0]).toMatchObject({ id: done.compare!.id, baseline: "proto:udpwalk1:1:pending", scene: "pending" });
+    expect((await listChecks(app, null, { kind: "compare", space: "shop-web" }))[0]).toMatchObject({ id: done.compare!.id, baseline: "proto:udpwalk1:1:pending", scene: "pending" });
     // A baseline that does not read: the page check stands, the reason comes back.
     const missing = (await post({ url, probe: collected(changed, url), baseline: "proto:udpwalk1:nosuch" })).body as Done;
     expect(missing.state).toBe("done");

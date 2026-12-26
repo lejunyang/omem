@@ -12,17 +12,17 @@ const SOURCED_ROLES = new Set(["ingest", "dreamer", "heartbeat", "curator"]);
  * go through the write-time checks, so models are compared on the same rules; rejected ones
  * are logged as rejections and the model is told, exactly like a live run.
  */
-export function recordShadow(ctx: ToolContext, name: string, args: Record<string, unknown>) {
+export async function recordShadow(ctx: ToolContext, name: string, args: Record<string, unknown>) {
   if (name === "remember" || name === "supersede") {
-    const old = name === "supersede" ? (() => { try { return getMemory(ctx.app, String(args.memory_id)); } catch { return null; } })() : null;
+    const old = name === "supersede" ? await (async () => { try { return await getMemory(ctx.app, String(args.memory_id)); } catch { return null; } })() : null;
     const spaceId = old?.spaceId ?? (typeof args.space === "string" ? args.space : ctx.spaceId);
-    const problems = memoryProblems(ctx, { spaceId, kind: (args.kind as MemoryKind) ?? old?.kind ?? "fact", content: String(args.content ?? ""), subject: (args.subject as string) ?? old?.subject, sourceRefs: (args.source_refs as string[]) ?? [], replacing: old?.id });
+    const problems = await memoryProblems(ctx, { spaceId, kind: (args.kind as MemoryKind) ?? old?.kind ?? "fact", content: String(args.content ?? ""), subject: (args.subject as string) ?? old?.subject, sourceRefs: (args.source_refs as string[]) ?? [], replacing: old?.id });
     if (problems.length) {
-      logRejection(ctx.app, spaceId, { tool: name, kind: String(args.kind ?? old?.kind ?? ""), content: String(args.content ?? "") }, problems, { ...provenance(ctx), shadow: true });
+      await logRejection(ctx.app, spaceId, { tool: name, kind: String(args.kind ?? old?.kind ?? ""), content: String(args.content ?? "") }, problems, { ...provenance(ctx), shadow: true });
       return formatProblems(problems);
     }
   }
-  run(
+  await run(
     ctx.app.db,
     "insert into shadow_writes(id,run_id,parent_run_id,space_id,tool,args,agent_profile,model,effort,at) values(?,?,?,?,?,?,?,?,?,?)",
     newId("sw"),
@@ -41,7 +41,7 @@ export function recordShadow(ctx: ToolContext, name: string, args: Record<string
 
 export const provenance = (ctx: ToolContext) => ({ runId: ctx.runId, agentProfile: ctx.agentProfile, model: ctx.model, effort: ctx.effort });
 
-export function memoryProblems(ctx: ToolContext, m: { spaceId: string; kind: MemoryKind; content: string; subject?: string; sourceRefs?: string[]; replacing?: string }): MemoryProblem[] {
+export async function memoryProblems(ctx: ToolContext, m: { spaceId: string; kind: MemoryKind; content: string; subject?: string; sourceRefs?: string[]; replacing?: string }): Promise<MemoryProblem[]> {
   if (ctx.actor === "user") return [];
   return checkMemory(ctx.app, { ...m, requireSource: !!ctx.role && SOURCED_ROLES.has(ctx.role), ignoreRunId: ctx.shadow?.parentRunId });
 }

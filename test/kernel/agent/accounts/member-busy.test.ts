@@ -13,13 +13,13 @@ import { testApp } from "../../../helpers.ts";
 
 const member = "wang";
 const login = agentProfileSchema.parse({ id: "login", command: process.execPath, transport: "acp", account: { owns: [".demo"], tokenEnv: "DEMO_TOKEN" }, model: "local" });
-const app = testApp();
-createUser(app, { id: member, name: "小王" });
+const app = await testApp();
+await createUser(app, { id: member, name: "小王" });
 Object.assign(app.config.agents, { profiles: [login], default: login.id });
 app.config.agents.members.order = [{ profile: login.id, use: "own" }];
 setSandboxSupportForTests({ ok: true, bwrap: "unused-fixture" });
-ensureAccountHome(app, member, accountEntry(app, login.id)!);
-run(app.db, "insert into kv(key,value) values('agent_account:wang:login','{\"state\":\"logged-in\"}')");
+await ensureAccountHome(app, member, accountEntry(app, login.id)!);
+await run(app.db, "insert into kv(key,value) values('agent_account:wang:login','{\"state\":\"logged-in\"}')");
 afterAll(() => {
   setSandboxSupportForTests(undefined);
   app.db.close();
@@ -28,20 +28,20 @@ afterAll(() => {
 });
 
 it.each([["按成员顺序选", false], ["后台静默选", true]])("成员自己的登录只是占满了：%s时等空位，不直接失败，后台先不再起新的；出了故障照旧报出来", async (_name, quiet) => {
-  const choose = () => selectMemberRunAccount(app, login, { userId: member, runId: null, quiet, order: memberRunOrder(app) });
+  const choose = async () => selectMemberRunAccount(app, login, { userId: member, runId: null, quiet, order: await memberRunOrder(app) });
   const start = () => startingAccount(app, "wiki-writer", member);
-  expect(start()).toEqual({ payer: member });
+  expect(await start()).toEqual({ payer: member });
   const taken: (() => void)[] = [];
   for (let i = 0; i < app.config.agents.capacity.perModel; i++) taken.push((await acquire(app, [await choose()], { runId: null })).release);
 
   const waiting = await choose();
   expect(waiting.id).toBe(login.id);
   await expect(acquire(app, [waiting], { runId: null, noWait: true })).rejects.toThrow("没有空位");
-  expect(start()).toHaveProperty("problem");
+  expect(await start()).toHaveProperty("problem");
 
   markDown(app, waiting, "测试故障");
   await expect(choose()).rejects.toThrow();
-  clearDown(app, waiting);
+  await clearDown(app, waiting);
   for (const release of taken) release();
-  expect(start()).toEqual({ payer: member });
+  expect(await start()).toEqual({ payer: member });
 });

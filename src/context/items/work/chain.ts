@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { can, runAudience } from "../../../kernel/identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
@@ -79,17 +80,17 @@ type Ctx = { app: App; userId: string; spaces: string[] | null; owner: boolean }
 const inSpace = (c: Ctx, space: string | null | undefined) => !c.spaces || !space || c.spaces.includes(space);
 
 /** The requirement nodes under each of `roots` (each with itself), active only. */
-function subtrees(app: App, roots: string[]) {
+async function subtrees(app: App, roots: string[]) {
   const under = new Map<string, string>();
   if (!roots.length) return under;
-  const rows = all<{ root: string; id: string }>(app.db, `with recursive sub(root, id) as (select value, value from json_each(?)
+  const rows = await all<{ root: string; id: string }>(app.db, `with recursive sub(root, id) as (select value, value from json_each(?)
     union select sub.root, n.id from req_nodes n join sub on n.parent_id = sub.id where n.status = 'active') select root, id from sub limit 2000`, JSON.stringify(roots));
   for (const r of rows) if (!under.has(r.id)) under.set(r.id, r.root);
   return under;
 }
 
 /** One item's own chain, without what `seen` holds already (a line's earlier children). */
-function chainOf(c: Ctx, itemId: string, seen: Set<string>): ChainSegments & { more: number } {
+async function chainOf(c: Ctx, itemId: string, seen: Set<string>): Promise<ChainSegments & { more: number }> {
   const { app } = c;
   let more = 0;
   const take = (list: ChainEntry[]) => {
@@ -101,13 +102,11 @@ function chainOf(c: Ctx, itemId: string, seen: Set<string>): ChainSegments & { m
   };
 
   // 需求
-  const nodes = all<{ ref: string }>(app.db, "select ref from item_materials where item_id = ? and kind = 'req' order by id", itemId)
-    .map((m) => findReq(app, m.ref))
-    .filter((n): n is NonNullable<typeof n> => !!n && n.status === "active" && inSpace(c, n.spaceId) && can(app, c.userId, "requirements.view", n.spaceId));
+  const nodes = await seqFilter(await seqMap(await all<{ ref: string }>(app.db, "select ref from item_materials where item_id = ? and kind = 'req' order by id", itemId), (m) => findReq(app, m.ref)), async (n): Promise<boolean> => !!n && n.status === "active" && inSpace(c, n.spaceId) && await can(app, c.userId, "requirements.view", n.spaceId)) as NonNullable<typeof n>[];
   const reqIds = nodes.map((n) => n.id);
-  const under = subtrees(app, reqIds);
-  const states = reqStatuses(app, [...under.keys()]);
-  const tests = testsOf(app, [...under.keys()], 20);
+  const under = await subtrees(app, reqIds);
+  const states = await reqStatuses(app, [...under.keys()]);
+  const tests = await testsOf(app, [...under.keys()], 20);
   const reqs: ChainEntry[] = nodes.map((n) => {
     const own = states.get(n.id);
     const parts = [...under].filter(([, root]) => root === n.id).map(([id]) => id).filter((id) => id !== n.id);
@@ -119,22 +118,22 @@ function chainOf(c: Ctx, itemId: string, seen: Set<string>): ChainSegments & { m
   });
 
   // 发现
-  const fs = studyFindings(app, itemId).filter((f) => f.state !== "duplicate");
+  const fs = (await studyFindings(app, itemId)).filter((f) => f.state !== "duplicate");
   const findingHref = c.owner ? `#/work/${encodeURIComponent(itemId)}?tab=flow` : `#/items/${encodeURIComponent(itemId)}/flow`;
 
   // 交付: the works done for the item, and those a finding or a design started.
-  const designs = listDesigns(app, { item: itemId, spaces: c.spaces, limit: 50 });
-  const linked = all<{ id: string }>(app.db, `select distinct coalesce(json_extract(r.input, '$.continueFrom'), r.id) id from item_materials m join runs r on r.id = m.ref
-    where m.item_id = ? and m.kind = 'run' and r.kind = 'code' limit 100`, itemId).map((r) => r.id);
+  const designs = await listDesigns(app, { item: itemId, spaces: c.spaces, limit: 50 });
+  const linked = (await all<{ id: string }>(app.db, `select distinct coalesce(json_extract(r.input, '$.continueFrom'), r.id) id from item_materials m join runs r on r.id = m.ref
+    where m.item_id = ? and m.kind = 'run' and r.kind = 'code' limit 100`, itemId)).map((r) => r.id);
   const roots = [...new Set([...linked, ...fs.map((f) => f.work_id), ...designs.map((d) => d.workId)].filter((x): x is string => !!x))];
-  const works: CodeWork[] = roots.length ? listCodeWorks(app, { roots, ended: true, visibleTo: runAudience(app, c.userId, "code.work.view") }) : [];
+  const works: CodeWork[] = roots.length ? await listCodeWorks(app, { roots, ended: true, visibleTo: await runAudience(app, c.userId, "code.work.view") }) : [];
   const workKeys = new Set(works.map((w) => `work:${w.rootId}`));
   // A work's designs that are not the item's own (a design written for the delegation).
-  for (const w of works) for (const d of listDesigns(app, { work: w.rootId, spaces: c.spaces, limit: 5 })) if (!designs.some((x) => x.id === d.id)) designs.push(d);
+  for (const w of works) for (const d of await listDesigns(app, { work: w.rootId, spaces: c.spaces, limit: 5 })) if (!designs.some((x) => x.id === d.id)) designs.push(d);
 
-  const findings: ChainEntry[] = fs.map((f) => {
+  const findings: ChainEntry[] = await seqMap(fs, async (f) => {
     const [status, cls] = FINDING_STATE[f.state] ?? [f.state, ""];
-    const v = f.work_id ? fixVerified(app, f).verified : null;
+    const v = f.work_id ? (await fixVerified(app, f)).verified : null;
     return {
       key: `finding:${f.id}`, kind: "finding", title: f.title, status, cls,
       now: [FINDING_KIND[f.kind] ?? f.kind, f.round ? `第 ${f.round} 轮` : "", f.work_id && workKeys.has(`work:${f.work_id}`) ? (v ? VERIFIED[v] : "已发起修改") : ""].filter(Boolean).join(" · "),
@@ -142,8 +141,8 @@ function chainOf(c: Ctx, itemId: string, seen: Set<string>): ChainSegments & { m
     };
   });
 
-  const designEntries: ChainEntry[] = designs.filter((d) => d.origin !== "derived" || d.revision > 0).map((d) => {
-    const body = findDesign(app, d.id)?.body;
+  const designEntries: ChainEntry[] = await seqMap(designs.filter((d) => d.origin !== "derived" || d.revision > 0), async (d) => {
+    const body = (await findDesign(app, d.id))?.body;
     const named = new Set((body?.decisions ?? []).flatMap((x) => x.reqs ?? []).map((r) => r.replace(/^req:/, "")));
     const asked = d.counts.questions;
     return {
@@ -155,7 +154,7 @@ function chainOf(c: Ctx, itemId: string, seen: Set<string>): ChainSegments & { m
 
   // Which work each round belongs to, for the review states and tests reported on the item's nodes.
   const roundOf = new Map<string, string>();
-  if (works.length) for (const r of all<{ id: string; root: string }>(app.db, `select id, coalesce(json_extract(input, '$.continueFrom'), id) root from runs
+  if (works.length) for (const r of await all<{ id: string; root: string }>(app.db, `select id, coalesce(json_extract(input, '$.continueFrom'), id) root from runs
     where kind = 'code' and (id in (select value from json_each(?)) or json_extract(input, '$.continueFrom') in (select value from json_each(?)))`, JSON.stringify(roots), JSON.stringify(roots))) roundOf.set(r.id, r.root);
   const reqOfWork = new Map<string, Set<string>>();
   const mark = (work: string | undefined | null, node: string) => {
@@ -164,11 +163,11 @@ function chainOf(c: Ctx, itemId: string, seen: Set<string>): ChainSegments & { m
     if (!reqOfWork.has(work)) reqOfWork.set(work, new Set());
     reqOfWork.get(work)!.add(`req:${root}`);
   };
-  if (under.size && roundOf.size) for (const s of all<{ node_id: string; run_id: string }>(app.db, `select node_id, run_id from req_status where node_id in (select value from json_each(?))`, JSON.stringify([...under.keys()]))) mark(roundOf.get(s.run_id), s.node_id);
+  if (under.size && roundOf.size) for (const s of await all<{ node_id: string; run_id: string }>(app.db, `select node_id, run_id from req_status where node_id in (select value from json_each(?))`, JSON.stringify([...under.keys()]))) mark(roundOf.get(s.run_id), s.node_id);
   for (const list of tests.values()) for (const t of list) mark(t.workId, t.nodeId ?? "");
 
-  const workEntries: ChainEntry[] = works.map((w) => {
-    const t = testState(testsOfWork(app, { workId: w.rootId }));
+  const workEntries: ChainEntry[] = await seqMap(works, async (w) => {
+    const t = testState(await testsOfWork(app, { workId: w.rootId }));
     const links = [
       ...reqOfWork.get(w.rootId) ?? [],
       ...fs.filter((f) => f.work_id === w.rootId).map((f) => `finding:${f.id}`),
@@ -181,8 +180,8 @@ function chainOf(c: Ctx, itemId: string, seen: Set<string>): ChainSegments & { m
     };
   });
   // Platform objects (a merge request): their status at the platform, linked to nothing.
-  for (const o of all<{ ref: string }>(app.db, "select ref from item_materials where item_id = ? and kind = 'object' order by id desc limit 20", itemId)) {
-    const v = objectView(app, o.ref);
+  for (const o of await all<{ ref: string }>(app.db, "select ref from item_materials where item_id = ? and kind = 'object' order by id desc limit 20", itemId)) {
+    const v = await objectView(app, o.ref);
     if (v) workEntries.push({ key: `object:${v.id}`, kind: "object", title: v.title, status: v.statusLabel, cls: v.final ? "ok" : "", now: v.label, href: v.link, links: [] });
   }
   return { reqs: take(reqs), findings: take(findings), designs: take(designEntries), works: take(workEntries), more };
@@ -191,22 +190,22 @@ function chainOf(c: Ctx, itemId: string, seen: Set<string>): ChainSegments & { m
 const empty = (s: ChainSegments) => !s.reqs.length && !s.findings.length && !s.designs.length && !s.works.length;
 
 /** GET /api/items/:id/chain: the item's chain, or a line's children's chains grouped by child. */
-export function itemChain(app: App, itemId: string, userId: string): ItemChain {
-  const item = requireItem(app, itemId, userId, "read");
-  const c: Ctx = { app, userId, spaces: accessibleSpaces(app, userId), owner: userId === OWNER };
-  const ids = visibleBranchIds(app, item, userId).slice(0, CHAIN_MAX.children + 1);
-  const titles = new Map(all<{ id: string; title: string }>(app.db,
-    "select id,title from items where id in (select value from json_each(?))", JSON.stringify(ids)).map(r => [r.id, r.title]));
+export async function itemChain(app: App, itemId: string, userId: string): Promise<ItemChain> {
+  const item = await requireItem(app, itemId, userId, "read");
+  const c: Ctx = { app, userId, spaces: await accessibleSpaces(app, userId), owner: userId === OWNER };
+  const ids = (await visibleBranchIds(app, item, userId)).slice(0, CHAIN_MAX.children + 1);
+  const titles = new Map((await all<{ id: string; title: string }>(app.db,
+    "select id,title from items where id in (select value from json_each(?))", JSON.stringify(ids))).map(r => [r.id, r.title]));
   const seen = new Set<string>();
   const groups: ChainGroup[] = [];
   let moreGroups = 0;
   for (const id of ids) {
     if (groups.length >= CHAIN_MAX.groups) {
       // Counted only: a full chain for each would be the work the cap is there to avoid.
-      if (!empty(chainOf(c, id, new Set(seen)))) moreGroups++;
+      if (!empty(await chainOf(c, id, new Set(seen)))) moreGroups++;
       continue;
     }
-    const s = chainOf(c, id, seen);
+    const s = await chainOf(c, id, seen);
     if (!empty(s)) groups.push({ item: { id, title: titles.get(id)! }, ...s });
   }
   const every = groups.flatMap((g) => [...g.reqs, ...g.findings, ...g.designs, ...g.works]);

@@ -30,12 +30,12 @@ export function memoryVersion(m: Memory) {
     status: m.status, validFrom: m.validFrom, validTo: m.validTo, supersededBy: m.supersededBy }));
 }
 
-export function promotionSource(app: App, id: string, userId: string) {
-  const spaceId = one<{ space_id: string }>(app.db, "select space_id from memories where id=?", id)?.space_id;
-  const home = spaceId ? spaceHome(app, spaceId) : null;
-  if (!spaceId || home?.level !== "personal" || home.userId !== userId || !can(app, userId, "memories.view", spaceId))
+export async function promotionSource(app: App, id: string, userId: string) {
+  const spaceId = (await one<{ space_id: string }>(app.db, "select space_id from memories where id=?", id))?.space_id;
+  const home = spaceId ? await spaceHome(app, spaceId) : null;
+  if (!spaceId || home?.level !== "personal" || home.userId !== userId || !await can(app, userId, "memories.view", spaceId))
     throw new HttpError(403, "只能提出自己个人空间里的记忆");
-  const source = getMemory(app, id);
+  const source = await getMemory(app, id);
   if (source.status !== "active") throw new HttpError(409, "源记忆已被更正或撤回，请重新提出晋升");
   return source;
 }
@@ -45,24 +45,24 @@ export function promotionSource(app: App, id: string, userId: string) {
  * (another member's preference in the space is not theirs to publish). Personal memories go to a team
  * space first.
  */
-export function spaceSource(app: App, id: string, userId: string) {
-  const row = one<{ space_id: string; user_id: string | null }>(app.db, "select space_id,user_id from memories where id=?", id);
-  const home = row ? spaceHome(app, row.space_id) : null;
-  if (!row || home?.level !== "space" || !can(app, userId, "memories.view", row.space_id))
+export async function spaceSource(app: App, id: string, userId: string) {
+  const row = await one<{ space_id: string; user_id: string | null }>(app.db, "select space_id,user_id from memories where id=?", id);
+  const home = row ? await spaceHome(app, row.space_id) : null;
+  if (!row || home?.level !== "space" || !await can(app, userId, "memories.view", row.space_id))
     throw new HttpError(403, "全库只接受你能读的团队空间里的记忆；个人记忆请先提到团队空间");
   if (row.user_id !== null && row.user_id !== userId) throw new HttpError(403, "这是别的成员自己的记忆，不能替 ta 提到全库");
-  const source = getMemory(app, id);
+  const source = await getMemory(app, id);
   if (source.status !== "active") throw new HttpError(409, "源记忆已被更正或撤回，请重新提出晋升");
   return source;
 }
 
-export function promotionTarget(app: App, spaceId: string, subject: string) {
-  if (spaceHome(app, spaceId)?.level !== "space") throw new HttpError(400, "记忆晋升的目标须为团队空间");
+export async function promotionTarget(app: App, spaceId: string, subject: string) {
+  if ((await spaceHome(app, spaceId))?.level !== "space") throw new HttpError(400, "记忆晋升的目标须为团队空间");
   // The existing space/status index bounds the query; two rows suffice to detect an ambiguous topic.
-  const rows = all<{ id: string }>(app.db, `select id from memories where space_id=? and status='active'
+  const rows = await all<{ id: string }>(app.db, `select id from memories where space_id=? and status='active'
     and subject=? and user_id is null and agent is null order by id limit 2`, spaceId, subject);
   if (rows.length > 1) throw new HttpError(409, "目标空间有多条同主题记忆，请先在空间内整理再提出晋升");
-  return rows.length ? getMemory(app, rows[0].id) : null;
+  return rows.length ? await getMemory(app, rows[0].id) : null;
 }
 
 export function publishedExcerpt(source: Memory, range: { start: number; end: number }) {
@@ -73,17 +73,17 @@ export function publishedExcerpt(source: Memory, range: { start: number; end: nu
 }
 
 /** Every other reference must be ordinary shared evidence in the destination, readable by its readers. */
-function checkEvidence(app: App, spaceId: string, refs: string[]) {
+async function checkEvidence(app: App, spaceId: string, refs: string[]) {
   for (const ref of new Set(refs)) {
     const match = /^(src|mem):([\w-]+)(?:#L\d+(?:-L\d+)?)?$/.exec(ref);
     if (!match) throw new HttpError(422, "团队版依据须为目标空间可读的 src: 或 mem: 引用");
     const [, kind, id] = match;
     if (kind === "src") {
-      const source = one<{ space_id: string; deleted_at: string | null }>(app.db,
+      const source = await one<{ space_id: string; deleted_at: string | null }>(app.db,
         "select space_id,deleted_at from sources where id=?", id);
-      if (source?.space_id === spaceId && !source.deleted_at && !keptHere(app, id)) continue;
+      if (source?.space_id === spaceId && !source.deleted_at && !await keptHere(app, id)) continue;
     } else {
-      const memory = one<{ space_id: string; user_id: string | null; agent: string | null }>(app.db,
+      const memory = await one<{ space_id: string; user_id: string | null; agent: string | null }>(app.db,
         "select space_id,user_id,agent from memories where id=?", id);
       if (memory?.space_id === spaceId && memory.user_id === null && memory.agent === null) continue;
     }
@@ -92,36 +92,36 @@ function checkEvidence(app: App, spaceId: string, refs: string[]) {
 }
 
 /** The record's source as it is now: personal → team space, or team space → library (the proposer must still read it). */
-function currentSource(app: App, p: Proposal, change: z.infer<typeof memoryPromotionChange>) {
+async function currentSource(app: App, p: Proposal, change: z.infer<typeof memoryPromotionChange>) {
   if (p.from.level === "personal" && p.to?.level === "space" && p.to.spaceId === change.targetSpaceId)
     return promotionSource(app, change.sourceId, p.from.userId);
   if (p.from.level === "space" && p.to?.level === "library") {
-    checkLibraryLanding(app, change.targetSpaceId);
+    await checkLibraryLanding(app, change.targetSpaceId);
     if (!p.origin.userId) throw new HttpError(403, "提到全库的提议要有提议人");
     return spaceSource(app, change.sourceId, p.origin.userId);
   }
   throw new HttpError(400, "记忆只支持个人到团队空间、团队空间到全库的晋升");
 }
 
-export function checkedPromotion(app: App, p: Proposal) {
+export async function checkedPromotion(app: App, p: Proposal) {
   const change = memoryPromotionChange.parse(p.change);
-  const source = currentSource(app, p, change);
+  const source = await currentSource(app, p, change);
   if (p.from.level === "library" || source.spaceId !== p.from.spaceId || memoryVersion(source) !== change.sourceVersion)
     throw new HttpError(409, "源记忆版本已变化，请重新提出晋升");
   if (source.kind === "preference" && change.body.kind !== "agreement" && change.body.kind !== "experience")
     throw new HttpError(422, "个人偏好须改写为团队约定或经验（agreement/experience）");
   if (source.kind !== "preference" && change.body.kind !== source.kind)
     throw new HttpError(422, `团队版须保持源记忆种类（${source.kind}）`);
-  const target = promotionTarget(app, change.targetSpaceId, change.body.subject);
+  const target = await promotionTarget(app, change.targetSpaceId, change.body.subject);
   if (target?.id !== change.target?.id || (target && memoryVersion(target) !== change.target?.version))
     throw new HttpError(409, "目标同主题记忆已变化，请重新提出晋升");
   if (stableJson(p.evidence.published) !== stableJson([publishedExcerpt(source, change.excerpt)]))
     throw new HttpError(409, "公开摘录与源记忆版本不一致，请重新提出晋升");
   const inline = [...`${change.body.subject}\n${change.body.content}`.matchAll(/(?:src|mem):[\w-]+(?:#L\d+(?:-L\d+)?)?/g)].map(m => m[0]);
   const links = [...`${change.body.subject}\n${change.body.content}`.matchAll(/msg:[\w-]+|\[\[[^\]]+\]\]/g)].map(m => m[0]);
-  checkEvidence(app, change.targetSpaceId, [...change.body.sourceRefs, ...inline, ...links]);
+  await checkEvidence(app, change.targetSpaceId, [...change.body.sourceRefs, ...inline, ...links]);
   const sourceRefs = [...new Set([`mem:${source.id}`, ...change.body.sourceRefs])];
-  const problems = checkMemory(app, { ...change.body, spaceId: change.targetSpaceId, sourceRefs, replacing: target?.id, requireSource: true });
+  const problems = await checkMemory(app, { ...change.body, spaceId: change.targetSpaceId, sourceRefs, replacing: target?.id, requireSource: true });
   if (problems.length) throw new HttpError(422, formatProblems(problems));
   return { change, sourceRefs, target };
 }

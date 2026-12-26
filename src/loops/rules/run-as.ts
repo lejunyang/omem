@@ -1,3 +1,4 @@
+import { seqFind, seqMap } from "../../core/seq.ts";
 import { rulesEnabled } from "./module/activation.ts";
 import { can, audit } from "../../kernel/identity/permissions.ts";
 import { cancelAsk, createAsk, registerAskHandler } from "../../kernel/asks/asks.ts";
@@ -27,12 +28,12 @@ type Row = { rule_id: string; user_id: string; status: RunAsStatus; reason: stri
 export const MAX_RUN_AS = 20;
 
 /** Why this person cannot be asked (null: they can). */
-export function runAsBlocker(app: App, userId: string): string | null {
+export async function runAsBlocker(app: App, userId: string): Promise<string | null> {
   if (userId === OWNER) return "本人的身份不用另外同意";
-  const u = findUser(app, userId);
+  const u = await findUser(app, userId);
   if (!activeUser(u)) return "没有可用的 omem 账号";
-  if (!can(app, userId, "ask.send")) return "没有使用助手（机器人）的权限";
-  if (!channelDirectId(app, "lark", userId)) return "没有关联飞书账号，机器人联系不到他";
+  if (!await can(app, userId, "ask.send")) return "没有使用助手（机器人）的权限";
+  if (!await channelDirectId(app, "lark", userId)) return "没有关联飞书账号，机器人联系不到他";
   return null;
 }
 
@@ -44,52 +45,52 @@ export const runAsAnyone = (rule: Pick<Rule, "actions">) => rule.actions.some((a
 const rowOf = (app: App, ruleId: string, userId: string) =>
   one<Row>(app.db, "select * from rule_run_as where rule_id = ? and user_id = ?", ruleId, userId);
 
-function put(app: App, ruleId: string, userId: string, status: RunAsStatus, reason: string | null, askId: string | null = null) {
-  run(app.db, `insert into rule_run_as(rule_id,user_id,status,reason,ask_id,updated_at) values(?,?,?,?,?,?)
+async function put(app: App, ruleId: string, userId: string, status: RunAsStatus, reason: string | null, askId: string | null = null) {
+  await run(app.db, `insert into rule_run_as(rule_id,user_id,status,reason,ask_id,updated_at) values(?,?,?,?,?,?)
     on conflict(rule_id,user_id) do update set status=excluded.status, reason=excluded.reason, ask_id=excluded.ask_id, updated_at=excluded.updated_at`,
     ruleId, userId, status, reason, askId, now());
 }
 
 /** Each listed person's state, in the rule's order. */
-export function runAsOf(app: App, rule: Pick<Rule, "id" | "actions">): RunAsEntry[] {
+export async function runAsOf(app: App, rule: Pick<Rule, "id" | "actions">): Promise<RunAsEntry[]> {
   // Anyone: those listed, then everyone this rule has asked so far.
-  const asked = runAsAnyone(rule) ? all<{ user_id: string }>(app.db, "select user_id from rule_run_as where rule_id = ? order by updated_at", rule.id).map((r) => r.user_id) : [];
-  return [...new Set([...runAsMembers(rule), ...asked])].map((userId) => {
-    const r = rowOf(app, rule.id, userId);
-    const blocked = r?.status === "granted" ? runAsBlocker(app, userId) : null;
+  const asked = runAsAnyone(rule) ? (await all<{ user_id: string }>(app.db, "select user_id from rule_run_as where rule_id = ? order by updated_at", rule.id)).map((r) => r.user_id) : [];
+  return seqMap([...new Set([...runAsMembers(rule), ...asked])], async (userId) => {
+    const r = await rowOf(app, rule.id, userId);
+    const blocked = r?.status === "granted" ? await runAsBlocker(app, userId) : null;
     // The card lapsed unanswered (ask-expiry.ts): still waiting, and the owner can ask again.
-    const lapsed = r?.status === "pending" && r.ask_id && one(app.db, "select 1 from asks where id = ? and status != 'pending'", r.ask_id) ? "提问已失效，可以再问一次" : null;
-    return { userId, name: userName(app, userId), status: blocked ? "unavailable" : r?.status ?? "pending", reason: blocked ?? lapsed ?? r?.reason ?? null, updatedAt: r?.updated_at ?? null };
+    const lapsed = r?.status === "pending" && r.ask_id && await one(app.db, "select 1 from asks where id = ? and status != 'pending'", r.ask_id) ? "提问已失效，可以再问一次" : null;
+    return { userId, name: await userName(app, userId), status: blocked ? "unavailable" : r?.status ?? "pending", reason: blocked ?? lapsed ?? r?.reason ?? null, updatedAt: r?.updated_at ?? null };
   });
 }
 
 /** Agreed and still able to: the only people a run may switch to. */
-export function consented(app: App, ruleId: string, userId: string) {
-  return rowOf(app, ruleId, userId)?.status === "granted" && !runAsBlocker(app, userId);
+export async function consented(app: App, ruleId: string, userId: string) {
+  return (await rowOf(app, ruleId, userId))?.status === "granted" && !await runAsBlocker(app, userId);
 }
 
 /** The group the rule was set up from (its 发到 conversation, when that is a Feishu group of the owner's). */
-function askIn(app: App, rule: Pick<Rule, "conversationId">) {
+async function askIn(app: App, rule: Pick<Rule, "conversationId">) {
   if (!rule.conversationId) return null;
   try {
-    const t = getThread(app, rule.conversationId);
+    const t = await getThread(app, rule.conversationId);
     return (t.channel === "lark" || t.channel.startsWith("lark:")) && t.settings.group ? t.id : null;
   } catch {
     return null;
   }
 }
 
-function ask(app: App, rule: Rule, userId: string, privately = false) {
-  const blocked = runAsBlocker(app, userId);
+async function ask(app: App, rule: Rule, userId: string, privately = false) {
+  const blocked = await runAsBlocker(app, userId);
   if (blocked) return put(app, rule.id, userId, "unavailable", blocked);
   const task = rule.actions.flatMap((a) => (a.type === "agent" && (a.runAs?.includes(userId) || a.runAsAnyone) && a.task ? [a.task] : [])).join("\n");
-  const q = createAsk(app, {
+  const q = await createAsk(app, {
     runId: null,
     // Asked when first needed (runAsAnyone): the owner's group is not theirs, so in their private chat.
-    conversationId: privately ? null : askIn(app, rule),
+    conversationId: privately ? null : await askIn(app, rule),
     userId,
     question: [
-      `${nameForOthers(app, OWNER)}的规则「${rule.name}」想在运行时用你的身份做事：${rule.description}`,
+      `${await nameForOthers(app, OWNER)}的规则「${rule.name}」想在运行时用你的身份做事：${rule.description}`,
       task ? `要做的：${task.slice(0, 500)}` : "",
       "同意后，这条规则的助手轮到你时，会用你的登录运行插件登记过的命令（比如研发平台的命令行）、用你的飞书连接读写。你自己的飞书文件可直接写，其他文件和任务由机器人私聊请你批准。助手用机器人发消息。以你的身份写入会留下审计和运行记录。你随时可以在 omem 的“账号”页撤回。",
     ].filter(Boolean).join("\n\n"),
@@ -97,34 +98,34 @@ function ask(app: App, rule: Rule, userId: string, privately = false) {
     allowText: false,
     context: { handler: "rule-run-as", ruleId: rule.id, userId },
   });
-  put(app, rule.id, userId, "pending", null, q.id);
+  await put(app, rule.id, userId, "pending", null, q.id);
 }
 
 /**
  * After a rule is saved: ask the people newly listed (and those who could not be asked before), forget
  * the ones taken off. Someone who said no or withdrew is not asked again until the owner asks (reask).
  */
-export function syncRunAs(app: App, rule: Rule) {
+export async function syncRunAs(app: App, rule: Rule) {
   const listed = runAsMembers(rule), anyone = runAsAnyone(rule);
-  for (const r of all<Row>(app.db, "select * from rule_run_as where rule_id = ?", rule.id)) {
+  for (const r of await all<Row>(app.db, "select * from rule_run_as where rule_id = ?", rule.id)) {
     if (listed.includes(r.user_id) || anyone) continue;
-    if (r.status === "pending" && r.ask_id) cancelAsk(app, r.ask_id, "规则不再以他的身份运行");
-    run(app.db, "delete from rule_run_as where rule_id = ? and user_id = ?", rule.id, r.user_id);
+    if (r.status === "pending" && r.ask_id) await cancelAsk(app, r.ask_id, "规则不再以他的身份运行");
+    await run(app.db, "delete from rule_run_as where rule_id = ? and user_id = ?", rule.id, r.user_id);
   }
   if (!rulesEnabled()) return;
   for (const userId of listed) {
-    const r = rowOf(app, rule.id, userId);
-    if (!r || r.status === "unavailable") ask(app, rule, userId);
+    const r = await rowOf(app, rule.id, userId);
+    if (!r || r.status === "unavailable") await ask(app, rule, userId);
   }
 }
 
 /** The owner asks someone again (after a no, a withdrawal, or once they can be reached). */
-export function reaskRunAs(app: App, rule: Rule, userId: string) {
-  const r = rowOf(app, rule.id, userId);
+export async function reaskRunAs(app: App, rule: Rule, userId: string) {
+  const r = await rowOf(app, rule.id, userId);
   if (!runAsMembers(rule).includes(userId) && !(runAsAnyone(rule) && r)) throw new HttpError(400, "这条规则没有列这个人");
-  if (r?.status === "granted" && !runAsBlocker(app, userId)) throw new HttpError(409, "他已经同意了");
-  if (r?.status === "pending" && r.ask_id) cancelAsk(app, r.ask_id, "重新问了一次");
-  ask(app, rule, userId, !runAsMembers(rule).includes(userId));
+  if (r?.status === "granted" && !await runAsBlocker(app, userId)) throw new HttpError(409, "他已经同意了");
+  if (r?.status === "pending" && r.ask_id) await cancelAsk(app, r.ask_id, "重新问了一次");
+  await ask(app, rule, userId, !runAsMembers(rule).includes(userId));
   return runAsOf(app, rule);
 }
 
@@ -133,52 +134,52 @@ export function reaskRunAs(app: App, rule: Rule, userId: string) {
  * asked once, privately, like a rule's `runAsAnyone`; anyone asked before for this rule is let go. Its
  * rounds switch to them only after they agreed (situationMember).
  */
-export function syncSituationMember(app: App, ruleId: string, member: string | null) {
-  for (const r of all<Row>(app.db, "select * from rule_run_as where rule_id = ?", ruleId)) {
+export async function syncSituationMember(app: App, ruleId: string, member: string | null) {
+  for (const r of await all<Row>(app.db, "select * from rule_run_as where rule_id = ?", ruleId)) {
     if (r.user_id === member) continue;
-    if (r.status === "pending" && r.ask_id) cancelAsk(app, r.ask_id, "规则不再为他做");
-    run(app.db, "delete from rule_run_as where rule_id = ? and user_id = ?", ruleId, r.user_id);
+    if (r.status === "pending" && r.ask_id) await cancelAsk(app, r.ask_id, "规则不再为他做");
+    await run(app.db, "delete from rule_run_as where rule_id = ? and user_id = ?", ruleId, r.user_id);
   }
   if (!member) return;
-  const r = rowOf(app, ruleId, member);
-  if (!r || r.status === "unavailable") ask(app, storedRule(app, ruleId), member, true);
+  const r = await rowOf(app, ruleId, member);
+  if (!r || r.status === "unavailable") await ask(app, await storedRule(app, ruleId), member, true);
 }
 
-export function forgetRunAs(app: App, ruleId: string) {
-  for (const r of all<Row>(app.db, "select * from rule_run_as where rule_id = ? and status = 'pending'", ruleId)) if (r.ask_id) cancelAsk(app, r.ask_id, "规则已删除");
-  run(app.db, "delete from rule_run_as where rule_id = ?", ruleId);
+export async function forgetRunAs(app: App, ruleId: string) {
+  for (const r of await all<Row>(app.db, "select * from rule_run_as where rule_id = ? and status = 'pending'", ruleId)) if (r.ask_id) await cancelAsk(app, r.ask_id, "规则已删除");
+  await run(app.db, "delete from rule_run_as where rule_id = ?", ruleId);
 }
 
 /** The rules that asked to use this person's identity, for their account page. */
-export function myRunAs(app: App, userId: string) {
-  return all<Row & { name: string; description: string }>(app.db,
-    "select r.*, rules.name, rules.description from rule_run_as r join rules on rules.id = r.rule_id where r.user_id = ? order by r.updated_at desc", userId)
+export async function myRunAs(app: App, userId: string) {
+  return (await all<Row & { name: string; description: string }>(app.db,
+    "select r.*, rules.name, rules.description from rule_run_as r join rules on rules.id = r.rule_id where r.user_id = ? order by r.updated_at desc", userId))
     .map((r) => ({ ruleId: r.rule_id, name: r.name, description: r.description, status: r.status, updatedAt: r.updated_at, askId: r.status === "pending" ? r.ask_id : null }));
 }
 
 /** The person themselves withdraws (or, with grant, agrees from the account page to a pending ask). */
-export function decideRunAs(app: App, ruleId: string, userId: string, grant: boolean, by: string) {
+export async function decideRunAs(app: App, ruleId: string, userId: string, grant: boolean, by: string) {
   if (by !== userId) throw new HttpError(403, "只有本人能决定自己的身份给不给用");
   if (grant && !rulesEnabled()) throw new HttpError(409, "规则模块已关闭，只能撤回同意");
-  const r = rowOf(app, ruleId, userId);
+  const r = await rowOf(app, ruleId, userId);
   if (!r) throw new HttpError(404, "这条规则没有请你同意");
-  if (r.status === "pending" && r.ask_id) cancelAsk(app, r.ask_id, grant ? "已在账号页同意" : "已在账号页拒绝");
-  record(app, ruleId, userId, grant ? "granted" : r.status === "granted" ? "revoked" : "declined");
+  if (r.status === "pending" && r.ask_id) await cancelAsk(app, r.ask_id, grant ? "已在账号页同意" : "已在账号页拒绝");
+  await record(app, ruleId, userId, grant ? "granted" : r.status === "granted" ? "revoked" : "declined");
 }
 
-function record(app: App, ruleId: string, userId: string, status: "granted" | "declined" | "revoked") {
-  put(app, ruleId, userId, status, null);
-  audit(app, userId, `rule.run-as.${status === "granted" ? "grant" : status === "declined" ? "decline" : "revoke"}`, ruleId);
-  const rule = one<{ name: string }>(app.db, "select name from rules where id = ?", ruleId);
+async function record(app: App, ruleId: string, userId: string, status: "granted" | "declined" | "revoked") {
+  await put(app, ruleId, userId, status, null);
+  await audit(app, userId, `rule.run-as.${status === "granted" ? "grant" : status === "declined" ? "decline" : "revoke"}`, ruleId);
+  const rule = await one<{ name: string }>(app.db, "select name from rules where id = ?", ruleId);
   const verb = status === "granted" ? "同意" : status === "declined" ? "不同意" : "撤回了同意，不再允许";
-  notify(app, { userId: OWNER, title: `${userName(app, userId)}${verb}规则「${rule?.name ?? ruleId}」以他的身份运行`, link: `#/rules/${ruleId}`, urgency: "later" });
+  await notify(app, { userId: OWNER, title: `${await userName(app, userId)}${verb}规则「${rule?.name ?? ruleId}」以他的身份运行`, link: `#/rules/${ruleId}`, urgency: "later" });
 }
 
 registerAskHandler("rule-run-as", async (app, q, context) => {
   const ruleId = String(context.ruleId), userId = String(context.userId);
-  const r = rowOf(app, ruleId, userId);
+  const r = await rowOf(app, ruleId, userId);
   if (!r || r.ask_id !== q.id || r.status !== "pending") return;
-  record(app, ruleId, userId, q.choice === 0 ? "granted" : "declined");
+  await record(app, ruleId, userId, q.choice === 0 ? "granted" : "declined");
 }, (_app, q, context, by, answer) => {
   if (by !== context.userId || by !== q.userId) throw new HttpError(403, "只有被问的人能回答");
   if (answer?.choice === 0 && !rulesEnabled()) throw new HttpError(409, "规则模块已关闭，只能撤回同意");
@@ -190,43 +191,43 @@ export { actingAs, endActing };
 type RunRule = { id: string; runAs?: string[]; runAsAnyone?: boolean; runAsFor?: "member" };
 
 /** A person the run names: an id, a Feishu open_id of theirs, or a name only one active member has. */
-function resolvePerson(app: App, rule: RunRule, to: string): string | null {
-  const listed = (rule.runAs ?? []).find((id) => id === to || userName(app, id) === to);
+async function resolvePerson(app: App, rule: RunRule, to: string): Promise<string | null> {
+  const listed = await seqFind(rule.runAs ?? [], async (id) => id === to || await userName(app, id) === to);
   if (listed || !rule.runAsAnyone) return listed ?? null;
-  if (findUser(app, to)) return to;
-  const byLark = /^ou_[A-Za-z0-9]+$/.test(to) ? identityOwner(app, "lark", to) : null;
+  if (await findUser(app, to)) return to;
+  const byLark = /^ou_[A-Za-z0-9]+$/.test(to) ? await identityOwner(app, "lark", to) : null;
   if (byLark) return byLark;
-  const named = listUsers(app).filter((u) => u.id !== OWNER && activeUser(u) && u.name === to);
+  const named = (await listUsers(app)).filter((u) => u.id !== OWNER && activeUser(u) && u.name === to);
   if (named.length > 1) throw new HttpError(409, `有 ${named.length} 个成员叫 ${to}：用 id 或飞书 open_id 指明是谁`);
   return named[0]?.id ?? null;
 }
 
-export function switchIdentity(app: App, runId: string, rule: RunRule, to: string | null) {
+export async function switchIdentity(app: App, runId: string, rule: RunRule, to: string | null) {
   if (!to) {
-    setActing(app, runId, null);
+    await setActing(app, runId, null);
     return null;
   }
-  const userId = resolvePerson(app, rule, to);
+  const userId = await resolvePerson(app, rule, to);
   if (!userId || userId === OWNER) throw new HttpError(403, rule.runAsAnyone ? `找不到成员 ${to}：跳过他，继续下一个` : `这条规则没有列 ${to}：只能换成规则页“以谁的身份运行”里的人`);
-  if (!consented(app, rule.id, userId)) {
-    const r = rowOf(app, rule.id, userId);
+  if (!await consented(app, rule.id, userId)) {
+    const r = await rowOf(app, rule.id, userId);
     // Anyone: someone not asked yet (or who could not be reached before) is asked now, privately.
     if (rule.runAsAnyone && (!r || r.status === "unavailable")) {
-      ask(app, storedRule(app, rule.id), userId, true);
-      const after = rowOf(app, rule.id, userId);
+      await ask(app, await storedRule(app, rule.id), userId, true);
+      const after = await rowOf(app, rule.id, userId);
       throw new HttpError(403, after?.status === "pending"
-        ? `已在私聊里请${userName(app, userId)}同意这条规则用他的身份；这次跳过他，他同意后下次就能用`
-        : `${userName(app, userId)}${after?.reason ?? "现在不能用"}：跳过他，继续下一个`);
+        ? `已在私聊里请${await userName(app, userId)}同意这条规则用他的身份；这次跳过他，他同意后下次就能用`
+        : `${await userName(app, userId)}${after?.reason ?? "现在不能用"}：跳过他，继续下一个`);
     }
-    throw new HttpError(403, `${userName(app, userId)}${r?.status === "pending" ? "还没同意" : r?.status === "declined" ? "没有同意" : r?.status === "revoked" ? "撤回了同意" : runAsBlocker(app, userId) ?? "不能用"}：跳过他，继续下一个`);
+    throw new HttpError(403, `${await userName(app, userId)}${r?.status === "pending" ? "还没同意" : r?.status === "declined" ? "没有同意" : r?.status === "revoked" ? "撤回了同意" : await runAsBlocker(app, userId) ?? "不能用"}：跳过他，继续下一个`);
   }
-  setActing(app, runId, userId, rule.runAsFor === "member");
+  await setActing(app, runId, userId, rule.runAsFor === "member");
   return userId;
 }
 
 /** The rule as saved, for the consent card (the run's input carries only its id and who it may act as). */
-function storedRule(app: App, id: string): Rule {
-  const r = one<{ id: string; name: string; description: string; actions: string; conversation_id: string | null }>(app.db,
+async function storedRule(app: App, id: string): Promise<Rule> {
+  const r = await one<{ id: string; name: string; description: string; actions: string; conversation_id: string | null }>(app.db,
     "select id, name, description, actions, conversation_id from rules where id = ?", id);
   if (!r) throw new HttpError(404, "规则已删除");
   return { id: r.id, name: r.name, description: r.description, actions: JSON.parse(r.actions), conversationId: r.conversation_id } as Rule;
@@ -239,8 +240,8 @@ function storedRule(app: App, id: string): Rule {
  */
 export type RunAsView = { ruleId: string; anyone: boolean; forMember: boolean; acting: string | null; members: (RunAsEntry & { usable: boolean; larkOpenId: string | null })[] };
 
-export function runAsForRun(app: App, runId: string): RunAsView | null {
-  const r = one<{ input: string; user_id: string }>(app.db, "select input, user_id from runs where id = ?", runId);
+export async function runAsForRun(app: App, runId: string): Promise<RunAsView | null> {
+  const r = await one<{ input: string; user_id: string }>(app.db, "select input, user_id from runs where id = ?", runId);
   const rule = r && r.user_id === OWNER ? (JSON.parse(r.input) as { rule?: RunRule }).rule : undefined;
   if (!rule?.id || !(rule.runAs?.length || rule.runAsAnyone)) return null;
   const actions = [{ type: "agent", runAs: rule.runAs, runAsAnyone: rule.runAsAnyone }] as Rule["actions"];
@@ -249,6 +250,6 @@ export function runAsForRun(app: App, runId: string): RunAsView | null {
     anyone: !!rule.runAsAnyone,
     forMember: rule.runAsFor === "member",
     acting: actingAs(runId),
-    members: runAsOf(app, { id: rule.id, actions }).map((p) => ({ ...p, usable: consented(app, rule.id, p.userId), larkOpenId: channelDirectId(app, "lark", p.userId) ?? null })),
+    members: await seqMap(await runAsOf(app, { id: rule.id, actions }), async (p) => ({ ...p, usable: await consented(app, rule.id, p.userId), larkOpenId: await channelDirectId(app, "lark", p.userId) ?? null })),
   };
 }

@@ -10,8 +10,8 @@ import type { CliRuntime } from "./runtime.ts";
 
 export function workCommands(program: Command, { open, runJob }: CliRuntime) {
   // The items module's commands (src/context/items/module.ts): refused while it is off.
-  const openItems = () => {
-    const app = open();
+  const openItems = async () => {
+    const app = await open();
     if (!moduleEnabled("items")) {
       console.error("模块 items 已关闭");
       app.db.close();
@@ -23,9 +23,9 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
     .command("items")
     .description("查看事项")
     .option("-a, --all", "包括已完成")
-    .action(() => {
-      const app = openItems();
-      for (const i of listItems(app, { viewer: hostAccount(app).userId, status: program.commands.find((c) => c.name() === "items")!.opts().all ? "all" : "active" }))
+    .action(async () => {
+      const app = await openItems();
+      for (const i of await listItems(app, { viewer: (await hostAccount(app)).userId, status: program.commands.find((c) => c.name() === "items")!.opts().all ? "all" : "active" }))
         console.log(`${i.id}  [${i.kind}/${i.status}] ${i.title}${i.dueAt ? `  截止 ${i.dueAt}` : ""}${i.remindAt ? `  提醒 ${i.remindAt}` : ""}${i.waitingOn ? `  等待 ${i.waitingOn}` : ""}`);
     });
   program
@@ -34,8 +34,8 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
     .option("--remind <iso>", "提醒时间（ISO）")
     .option("--due <iso>", "截止时间（ISO）")
     .option("--kind <kind>", "todo | waiting | reminder | watch | decision", "todo")
-    .action((title: string[], o) => {
-      const i = upsertItem(openItems(), undefined, { title: title.join(" "), kind: o.kind, remindAt: o.remind, dueAt: o.due }, "user");
+    .action(async (title: string[], o) => {
+      const i = await upsertItem(await openItems(), undefined, { title: title.join(" "), kind: o.kind, remindAt: o.remind, dueAt: o.due }, "user");
       console.log(`已创建 ${i.id}`);
     });
 
@@ -43,9 +43,9 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
     .command("memory")
     .description("列出当前有效的记忆")
     .option("-s, --space <id>")
-    .action((o) => {
-      const app = open();
-      for (const m of listMemories(app, { viewer: hostAccount(app).userId, spaceId: o.space, status: "active" })) console.log(`${m.id}  [${m.kind}] ${m.subject ? m.subject + "：" : ""}${m.content}`);
+    .action(async (o) => {
+      const app = await open();
+      for (const m of await listMemories(app, { viewer: (await hostAccount(app)).userId, spaceId: o.space, status: "active" })) console.log(`${m.id}  [${m.kind}] ${m.subject ? m.subject + "：" : ""}${m.content}`);
     });
 
   program
@@ -98,18 +98,18 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
     .option("--resume <job>", "继续任务")
     .option("--stop <job>", "停止任务")
     .action(async (sp: string | undefined, o) => {
-      const app = open();
+      const app = await open();
       const d = await import("../../context/memory/digest.ts");
-      const { userId } = hostAccount(app);
+      const { userId } = await hostAccount(app);
       const control = o.pause ? ["paused", o.pause] : o.resume ? ["active", o.resume] : o.stop ? ["stopped", o.stop] : null;
       const pace = { parallel: o.parallel, batch: o.batch, chars: o.chars, after: o.after };
-      if (o.pace) d.updateDigestJob(app, userId, o.pace, pace);
-      else if (control) d.setDigestStatus(app, userId, control[1], control[0] as "active");
+      if (o.pace) await d.updateDigestJob(app, userId, o.pace, pace);
+      else if (control) await d.setDigestStatus(app, userId, control[1], control[0] as "active");
       else if (sp) {
         if (!o.mode) throw new Error("要整理时给出 --mode triage 或 --mode digest");
-        d.createDigestJob(app, userId, { mode: o.mode, space: sp, title: o.title, goal: o.goal ?? "", agent: o.agent, ...pace, filter: { chat_id: o.chat, title_contains: o.titleContains, wiki_path_contains: o.wikiPath, kind: o.kind } });
+        await d.createDigestJob(app, userId, { mode: o.mode, space: sp, title: o.title, goal: o.goal ?? "", agent: o.agent, ...pace, filter: { chat_id: o.chat, title_contains: o.titleContains, wiki_path_contains: o.wikiPath, kind: o.kind } });
       }
-      console.log(d.digestStatusText(app, d.digestsFor(app, userId)));
+      console.log(await d.digestStatusText(app, await d.digestsFor(app, userId)));
       if (sp && !control && !o.pace) console.log("\n任务在后台服务里一批一批地跑（定时任务 digest，每 10 分钟补排）。");
     });
 
@@ -121,10 +121,10 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
     .option("--base <name>", "建索引时对照的基线分支")
     .option("--drop <name>", "删掉一个分支的检索索引")
     .action(async (sp: string, o) => {
-      const app = open();
+      const app = await open();
       const { branchIndexes, dropWorktreeSpace, indexBranch } = await import("../../loops/coding/branch/worktree-index.ts");
       const { defaultBaseRef, fetchBranch, listBranches } = await import("../../core/git.ts");
-      const root = getSpace(app, sp).rootPath;
+      const root = (await getSpace(app, sp)).rootPath;
       if (!root) throw new Error(`空间 ${sp} 没有关联 Git 仓库`);
       if (o.fetch) fetchBranch(root, "*");
       if (o.index) {
@@ -132,31 +132,31 @@ export function workCommands(program: Command, { open, runJob }: CliRuntime) {
         return void console.log(`分支 ${r.branch} 的索引${r.refreshed ? "已更新" : "已是最新"}（空间 ${r.space}，${r.commit.slice(0, 8)}，相对 ${r.baseRef}）：${r.files} 个文件，删除 ${r.deleted} 个`);
       }
       if (o.drop) {
-        const s = branchIndexes(app, sp).find((x) => x.settings.branch === o.drop);
+        const s = (await branchIndexes(app, sp)).find((x) => x.settings.branch === o.drop);
         if (!s) throw new Error(`没有分支 ${o.drop} 的索引`);
         await dropWorktreeSpace(app, s.id);
         return void console.log(`已删除分支 ${o.drop} 的索引`);
       }
-      const indexed = new Set(branchIndexes(app, sp).map((s) => s.settings.branch));
+      const indexed = new Set((await branchIndexes(app, sp)).map((s) => s.settings.branch));
       console.log(`默认基线：${defaultBaseRef(root) ?? "（无）"}`);
       for (const b of listBranches(root, 80)) console.log(`${indexed.has(b.name) ? "●" : " "} ${b.name.padEnd(40)} ${b.commit.slice(0, 8)}  ${b.at.slice(0, 10)}  ${b.subject.slice(0, 60)}`);
       if (indexed.size) console.log(`\n● 已建检索索引：omem search --space ${sp} --branch <分支> <问题>`);
     });
 }
 
-export function runCommand(program: Command, open: () => App) {
+export function runCommand(program: Command, open: () => App | Promise<App>) {
   program
     .command("run <runId>")
     .description("查看一次运行")
     .option("--cancel-login-wait", "撤销这次已停止运行的凭据续跑，不影响同账号的其他会话")
     .action(async (id, o) => {
-      const app = open();
+      const app = await open();
       try {
-        const r = getRun(app, id);
+        const r = await getRun(app, id);
         if (!o.cancelLoginWait) return console.log(JSON.stringify(r, null, 2));
         if (r.status === "running" || r.status === "queued") throw new Error("先停止运行，再撤销登录等待。");
         const { cancelCredentialWaits } = await import("../../kernel/agent/credentials/credential-wait.ts");
-        console.log(JSON.stringify({ run: id, status: r.status, removed: cancelCredentialWaits(app, id) }));
+        console.log(JSON.stringify({ run: id, status: r.status, removed: await cancelCredentialWaits(app, id) }));
       } finally { app.db.close(); }
     });
 }

@@ -10,12 +10,12 @@ import { runRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 it("sends space material and drops unreachable directories from the first OpenAPI message", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "cloud", transport: "doubao", command: "test" })];
   app.config.agents.default = "cloud";
   seedBuiltinSkills(app, process.cwd());
-  createSpace(app, { id: "project-a", name: "项目 A" });
+  await createSpace(app, { id: "project-a", name: "项目 A" });
   testLarkConfig(app).appId = "cli_test";
   saveLarkSecret(app.home, { appId: "cli_test", appSecret: "test" });
   saveDoubaoToken(app.home, { appId: "cli_test", accessToken: "test", expiresAt: new Date(Date.now() + 3600000).toISOString(), savedAt: "" });

@@ -1,3 +1,4 @@
+import { seqFind, seqFlatMap, seqMap, seqSome } from "../../core/seq.ts";
 import { ownerCorrections } from "../items/work/requirements.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -75,7 +76,7 @@ const LISTEN_LANE = "lane in (select id from conversations where channel = 'list
  * Select only readable evidence before applying any quota. Reserve part of
  * the assistant's sample for mentions and watched chats that needed a correction.
  */
-function recentRuns(app: App, name: string, since: string, reader: ProfileReader, limit = 12): EvidenceRun[] {
+async function recentRuns(app: App, name: string, since: string, reader: ProfileReader, limit = 12): Promise<EvidenceRun[]> {
   const visible = visibleRuns(reader.audience);
   const kinds = ROLE_RUNS[name] ?? [];
   const handled = `(quiet = 0 or ${CASE_SIGNAL})`;
@@ -86,7 +87,7 @@ function recentRuns(app: App, name: string, since: string, reader: ProfileReader
     role: `kind in (${kinds.map(() => "?").join(",")}) and quiet = 0`,
     spec: "kind = 'agent' and json_extract(input, '$.spec') = ?",
   };
-  function take(group: keyof typeof filters, count: number) {
+  async function take(group: keyof typeof filters, count: number) {
     if (group === "role" && !kinds.length) return [];
     const args = group === "role" ? kinds : group === "spec" ? [name] : [];
     const first = group === "mentions" || group === "listen" ? CASE_SIGNAL + " desc," : "";
@@ -97,26 +98,26 @@ function recentRuns(app: App, name: string, since: string, reader: ProfileReader
   let rows: EvidenceRun[];
   if (name === "assistant") {
     const share = Math.max(1, Math.ceil(limit / 4));
-    const mentions = take("mentions", share);
-    const listen = take("listen", share);
-    const asks = take("asks", Math.max(1, limit - mentions.length - listen.length));
+    const mentions = await take("mentions", share);
+    const listen = await take("listen", share);
+    const asks = await take("asks", Math.max(1, limit - mentions.length - listen.length));
     rows = [...asks, ...mentions, ...listen];
   } else {
-    rows = take(isBuiltinRole(name) ? "role" : "spec", limit);
+    rows = await take(isBuiltinRole(name) ? "role" : "spec", limit);
   }
   return rows.sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
 /** Which of the assistant's kinds of work a run was: someone looking for the owner, a 关注's handling, or neither. */
-function workOf(app: App, r: EvidenceRun): { label: string; contextId: string | null } | null {
+async function workOf(app: App, r: EvidenceRun): Promise<{ label: string; contextId: string | null } | null> {
   if (r.kind === "agent" && json<{ mention?: unknown }>(r.input, {}).mention) return { label: "有人找你", contextId: DEFAULT_CONTEXT_ID };
   if (r.kind !== "ask" || !r.lane) return null;
-  const c = contextOfConversation(app, r.lane);
+  const c = await contextOfConversation(app, r.lane);
   return c ? { label: `关注「${c.name}」的处理`, contextId: c.id } : null;
 }
 
 /** The cases a run handled (reply_samples.handle_run): what was asked, what it did, what the owner made of it. */
-function runCases(app: App, runId: string) {
+async function runCases(app: App, runId: string) {
   return all<CaseLite>(
     app.db,
     `select id, context_id, chat_id, chat_kind, chat_name, settled_at, asker_id, asker_name, ask, draft, decision, final, reason, owner_reply, verdict, note, scene, checked, created_at
@@ -134,16 +135,16 @@ function resultOf(name: string, r: EvidenceRun) {
 }
 
 /** The conversation a run answered in, and what the owner said there afterwards. */
-function ownerAfter(app: App, r: EvidenceRun, reader: ProfileReader) {
+async function ownerAfter(app: App, r: EvidenceRun, reader: ProfileReader) {
   const input = JSON.parse(r.input) as { conversationId?: string; threadId?: string };
   let conv = input.conversationId ?? input.threadId;
   if (!conv) {
-    const parent = one<{ id: string; input: string }>(app.db, "select p.id, p.input from runs c join runs p on p.id = c.parent_id where c.id = ?", r.id);
-    if (parent && reader.audience && !canAccessRun(app, reader.userId, parent.id, "runs.view", reader.audience)) return [];
+    const parent = await one<{ id: string; input: string }>(app.db, "select p.id, p.input from runs c join runs p on p.id = c.parent_id where c.id = ?", r.id);
+    if (parent && reader.audience && !await canAccessRun(app, reader.userId, parent.id, "runs.view", reader.audience)) return [];
     conv = parent ? (JSON.parse(parent.input) as { conversationId?: string }).conversationId : undefined;
   }
   if (!conv || !r.finished_at) return [];
-  const thread = one<{ space_id: string; user_id: string }>(app.db, "select space_id,user_id from conversations where id=?", conv);
+  const thread = await one<{ space_id: string; user_id: string }>(app.db, "select space_id,user_id from conversations where id=?", conv);
   if (!thread || thread.user_id !== reader.userId || (reader.spaces && !reader.spaces.includes(thread.space_id))) return [];
   const until = new Date(Date.parse(r.finished_at) + 6 * 3600_000).toISOString();
   // A correction made in the same millisecond the run was marked done still counts (timestamps are
@@ -152,47 +153,47 @@ function ownerAfter(app: App, r: EvidenceRun, reader: ProfileReader) {
 }
 
 /** A split's nodes as the owner left them: what was corrected or deleted, how many confirmed as written. */
-function reqFixesText(app: App, runId: string) {
-  const f = ownerCorrections(app, { runId, limit: 12 });
+async function reqFixesText(app: App, runId: string) {
+  const f = await ownerCorrections(app, { runId, limit: 12 });
   if (!f.lines.length && !f.confirmed) return "它写的需求点本人还没有处理";
   return `之后本人对它写的需求点：确认 ${f.confirmed} 个${f.lines.length ? `；修改或删除：\n${f.lines.join("\n")}` : "，没有修改"}`;
 }
 
 /** The task for the coach: who the profile is, what it knows, and the evidence since last time. */
-export function reviewTask(app: App, name: string, since: string, reviewId?: string) {
-  const reader = profileReader(app, reviewId);
-  const d = profileDetail(app, name, reader);
+export async function reviewTask(app: App, name: string, since: string, reviewId?: string) {
+  const reader = await profileReader(app, reviewId);
+  const d = await profileDetail(app, name, reader);
   const identity = isBuiltinRole(name) ? (() => { const r = loadRole(name, app); return `内置角色 ${name}${r.customized ? "（本人自定义过）" : ""}：${r.description}\n工具：${r.tools.join(", ") || "无"}\n\n${r.body.trim()}`; })() : (() => { const s = readAgentSpec(app, name); return `Agent 档案 ${name}：${s.description}\n工具：${s.tools.join(", ") || "默认只读"}\n\n${s.prompt}`; })();
-  const runs = recentRuns(app, name, since, reader);
+  const runs = await recentRuns(app, name, since, reader);
   // The 关注 the assistant's runs worked for: their lessons go along once, to check the runs against.
   const contexts = new Set<string>();
   const feedback = runFeedbackHandlers();
-  const evidence = runs.map((r) => {
-    const work = name === "assistant" ? workOf(app, r) : null;
+  const evidence = await seqMap(runs, async (r) => {
+    const work = name === "assistant" ? await workOf(app, r) : null;
     if (work?.contextId) contexts.add(work.contextId);
     // A 关注's conversation is the group's messages: what the owner made of the run is in its cases.
     const inGroup = !!work && work.contextId !== DEFAULT_CONTEXT_ID;
-    const said = inGroup ? [] : ownerAfter(app, r, reader);
-    const cases = work ? runCases(app, r.id) : [];
+    const said = inGroup ? [] : await ownerAfter(app, r, reader);
+    const cases = work ? await runCases(app, r.id) : [];
     return [
       `### ${r.id}（${r.kind}/${r.status}${work ? ` · ${work.label}` : ""}，${localStamp(r.created_at, app.config.timezone)}）${r.title}`,
       r.error ? `错误：${truncate(r.error, 300)}` : "",
       `产出：${truncate(resultOf(name, r).trim() || (r.quiet ? "（没有回复，stay_quiet）" : "（无）"), 1500)}`,
-      ...(name === "req-splitter" ? [reqFixesText(app, r.id)] : []),
+      ...(name === "req-splitter" ? [await reqFixesText(app, r.id)] : []),
       ...(work ? [cases.length ? `它处理的案例（本人的取舍、自己回的话、在网页上的纠正）：\n${casesText(cases)}` : "它处理的消息还没有记成案例"] : []),
       said.length ? `之后本人说：\n${said.map((m) => `- msg:${m.id}（${localStamp(m.created_at, app.config.timezone)}）${truncate(m.text.replace(/\s+/g, " "), 400)}`).join("\n")}` : inGroup ? "" : "之后本人没有说什么",
-      (() => {
-        const reactions = feedback.map((handler) => handler.textOfRun(app, r.id)).filter(Boolean).join("、");
+      await (async () => {
+        const reactions = (await seqMap(feedback, async (handler) => await handler.textOfRun(app, r.id))).filter(Boolean).join("、");
         return reactions ? `飞书里对它的回复加的表情：${reactions}（确认收到类表情只表示看到了，不算好坏）` : "";
       })(),
     ].filter(Boolean).join("\n");
   });
   // Nightly replay's single-variable comparisons on its questions (agents/replay.ts): reference, small samples.
-  const replayed = replayCoachText(app, name, reader.audience);
-  const lessons = [...contexts].slice(0, 4).flatMap((id) => {
-    const c = getContext(app, id);
+  const replayed = await replayCoachText(app, name, reader.audience);
+  const lessons = await seqFlatMap([...contexts].slice(0, 4), async (id) => {
+    const c = await getContext(app, id);
     if (!c) return [];
-    const text = playbookOf(app, c, 1500);
+    const text = await playbookOf(app, c, 1500);
     return [`## 「${c.name}」${c.id}\n\n${[briefText(c), text ? `经验（listen-coach 按案例写的）：\n${text}` : "（还没有经验）"].filter(Boolean).join("\n\n")}`];
   });
   return {
@@ -211,40 +212,40 @@ export function reviewTask(app: App, name: string, since: string, reviewId?: str
 
 // Both jobs read the private copy of the role or its learning history. Check retries too,
 // before reading the files or reusing a saved review prompt.
-function privateProfileUser(app: App, runId: string) {
-  const userId = runUser(app, runId);
+async function privateProfileUser(app: App, runId: string) {
+  const userId = await runUser(app, runId);
   if (!canReadProfileDetails(userId)) throw new HttpError(403, "只有本人能合并内置角色或复盘档案");
   return userId;
 }
 
 export async function runProfileReview(ctx: RunContext) {
-  const userId = privateProfileUser(ctx.app, ctx.run.id);
-  if (!canReadRun(ctx.app, userId, ctx.run.id)) throw new HttpError(403, "档案复盘的读取权限已变化，请重新发起");
+  const userId = await privateProfileUser(ctx.app, ctx.run.id);
+  if (!await canReadRun(ctx.app, userId, ctx.run.id)) throw new HttpError(403, "档案复盘的读取权限已变化，请重新发起");
   const { target } = ctx.run.input as { target: string };
   const key = `profile_review_at:${target}`;
   const prepared = await stageResult(ctx, "profile/review/input", "档案复盘材料", async () => {
-    const since = one<{ value: string }>(ctx.app.db, "select value from kv where key = ?", key)?.value ?? new Date(Date.now() - 14 * 86400_000).toISOString();
-    const { runs, task } = reviewTask(ctx.app, target, since, ctx.run.id);
+    const since = (await one<{ value: string }>(ctx.app.db, "select value from kv where key = ?", key))?.value ?? new Date(Date.now() - 14 * 86400_000).toISOString();
+    const { runs, task } = await reviewTask(ctx.app, target, since, ctx.run.id);
     return { runs, task, at: now() };
   });
   const { runs, task } = prepared;
   if (!runs) return { quiet: true, summary: "上次复盘以来没有它的运行" };
-  const before = one<{ n: number }>(ctx.app.db, "select count(*) n from profile_proposals where target = ? and status = 'pending'", target)!.n;
+  const before = (await one<{ n: number }>(ctx.app.db, "select count(*) n from profile_proposals where target = ? and status = 'pending'", target))!.n;
   // Reviewing a profile is not the place to redraft a flow definition (loops/flows/review.ts does that, with the flow's reviews).
   const r = await runRole(ctx.app, { role: "coach", stageKey: "profile/review", spaceId: personalSpaceId(userId), task, runId: ctx.run.id, signal: ctx.signal, denyTools: ["save_flow", "read_flow_reviews"], onEvent: (e) => ctx.event(e.type, e) });
-  run(ctx.app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, prepared.at);
-  run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
-  const reason = quietReason(ctx.app, ctx.run.id);
+  await run(ctx.app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, prepared.at);
+  await run(ctx.app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
+  const reason = await quietReason(ctx.app, ctx.run.id);
   const summary = r.text.trim() || reason || "";
-  const after = one<{ n: number }>(ctx.app.db, "select count(*) n from profile_proposals where target = ? and status = 'pending'", target)!.n;
+  const after = (await one<{ n: number }>(ctx.app.db, "select count(*) n from profile_proposals where target = ? and status = 'pending'", target))!.n;
   // With 今天 on, the proposals wait for the morning card (items/today.ts profilePart).
-  if (after > before && !todayOn(ctx.app)) notify(ctx.app, { userId, runId: ctx.run.id, title: `${target} 有 ${after - before} 条改进建议待确认`, body: truncate(summary, 600), link: `#/agents?tab=agents&name=${target}`, urgency: "later" });
+  if (after > before && !todayOn(ctx.app)) await notify(ctx.app, { userId, runId: ctx.run.id, title: `${target} 有 ${after - before} 条改进建议待确认`, body: truncate(summary, 600), link: `#/agents?tab=agents&name=${target}`, urgency: "later" });
   // Whoever else decides prompt and settings changes hears of this review's, whatever 今天 says: the titles and a link
   // to the unified detail, not the review's summary or its run (the profile's learning history stays the owner's).
-  const fresh = after > before ? all<{ id: string; kind: string; title: string }>(ctx.app.db,
-    "select id, kind, title from profile_proposals where target = ? and status = 'pending' and run_id = ? order by created_at, id", target, ctx.run.id)
+  const fresh = after > before ? (await all<{ id: string; kind: string; title: string }>(ctx.app.db,
+    "select id, kind, title from profile_proposals where target = ? and status = 'pending' and run_id = ? order by created_at, id", target, ctx.run.id))
     .filter((p) => decidedByCapability(p.kind)) : [];
-  if (fresh.length) notifyProfileDeciders(ctx.app, { owner: null, others: {
+  if (fresh.length) await notifyProfileDeciders(ctx.app, { owner: null, others: {
     title: `${target} 有 ${fresh.length} 条档案改动提议等决定`,
     body: [...fresh.slice(0, 12).map((p) => `- ${p.kind === "prompt" ? "提示词" : "设置"}：${p.title}`), ...(fresh.length > 12 ? [`- 另有 ${fresh.length - 12} 条`] : []),
       "", "打开提议看改动前后的差异，再采纳或不采纳。"].join("\n"),
@@ -254,10 +255,10 @@ export async function runProfileReview(ctx: RunContext) {
 }
 
 /** Queue a review of one profile (the page's button, or the nightly pass). */
-export function scheduleProfileReview(app: App, target: string) {
+export async function scheduleProfileReview(app: App, target: string) {
   const lane = `profile-review:${target}`;
-  const { userId } = hostAccount(app);
-  const queued = runsInLane(app, lane).find(r => runUser(app, r.id) === userId && canReadRun(app, userId, r.id));
+  const { userId } = await hostAccount(app);
+  const queued = await seqFind(await runsInLane(app, lane), async r => await runUser(app, r.id) === userId && await canReadRun(app, userId, r.id));
   if (queued) return queued;
   return createRun(app, { kind: "profile-review", userId, spaceId: personalSpaceId(userId), title: `复盘 ${target}`, lane, input: { target } });
 }
@@ -266,28 +267,28 @@ export function scheduleProfileReview(app: App, target: string) {
  * Nightly: profiles with at least three runs since their last review (and an owner reaction
  * or a failure among them) get one; at most three a night.
  */
-export function nightlyProfileReviews(app: App) {
+export async function nightlyProfileReviews(app: App) {
   if (!moduleEnabled("profiles")) return 0;
   const names = [...listAgentSpecs(app).map((s) => s.name), ...listRoleStates(app).map((r) => r.name).filter((n) => ROLE_RUNS[n])];
-  const reader = profileReader(app);
+  const reader = await profileReader(app);
   const feedback = runFeedbackHandlers();
   let queued = 0;
   for (const name of names) {
     if (queued >= 3) break;
-    const since = one<{ value: string }>(app.db, "select value from kv where key = ?", `profile_review_at:${name}`)?.value ?? new Date(Date.now() - 14 * 86400_000).toISOString();
-    const runs = recentRuns(app, name, since, reader, 30);
+    const since = (await one<{ value: string }>(app.db, "select value from kv where key = ?", `profile_review_at:${name}`))?.value ?? new Date(Date.now() - 14 * 86400_000).toISOString();
+    const runs = await recentRuns(app, name, since, reader, 30);
     if (runs.length < 3) continue;
-    if (!runs.some((r) => r.status === "failed" || ownerAfter(app, r, reader).length || r.corrected ||
-      feedback.some((handler) => handler.ofRun(app, r.id).some((x) => x.actor_kind === "owner" && (x.polarity === "negative" || x.polarity === "positive"))))) continue;
-    scheduleProfileReview(app, name);
+    if (!await seqSome(runs, async (r) => r.status === "failed" || (await ownerAfter(app, r, reader)).length || r.corrected ||
+      await seqSome(feedback, async (handler) => (await handler.ofRun(app, r.id)).some((x) => x.actor_kind === "owner" && (x.polarity === "negative" || x.polarity === "positive"))))) continue;
+    await scheduleProfileReview(app, name);
     queued++;
   }
   return queued;
 }
 
-export function scheduleRoleMerge(app: App, role: string) {
+export async function scheduleRoleMerge(app: App, role: string) {
   if (!moduleEnabled("profiles")) throw new HttpError(409, "档案复盘已关闭，有冲突的合并要打开后再做");
-  const { userId } = hostAccount(app);
+  const { userId } = await hostAccount(app);
   return createRun(app, { kind: "role-merge", userId, spaceId: personalSpaceId(userId), title: `合并内置角色 ${role} 的源码更新`, lane: `role-merge:${role}`, input: { role } });
 }
 
@@ -297,7 +298,7 @@ export function scheduleRoleMerge(app: App, role: string) {
  * writes the merged file. Checked like any role edit before it is saved.
  */
 export async function runRoleMerge(ctx: RunContext) {
-  const userId = privateProfileUser(ctx.app, ctx.run.id);
+  const userId = await privateProfileUser(ctx.app, ctx.run.id);
   const { role } = ctx.run.input as { role: string };
   const first = mergeRole(ctx.app, role);
   if (!first.conflicts) return { summary: `${role} 已自动合并源码更新，没有冲突` };
@@ -325,6 +326,6 @@ export async function runRoleMerge(ctx: RunContext) {
   if (!out) throw new Error("模型没有给出合并结果；可以在 Agent 页手动编辑，或恢复源码版本");
   const text = out.replace(/^```[a-z]*\n?/i, "").replace(/\n?```\s*$/, "").trim();
   resolveRoleMerge(ctx.app, role, `${text}\n`, "agent");
-  notify(ctx.app, { userId, runId: ctx.run.id, title: `内置角色 ${role} 已合并源码更新`, body: `有 ${first.conflicts} 处冲突由模型合并，请在 Agent 页核对（知识库 Git 里有合并前的版本）。`, link: `#/agents?tab=agents&name=${role}`, urgency: "later" });
+  await notify(ctx.app, { userId, runId: ctx.run.id, title: `内置角色 ${role} 已合并源码更新`, body: `有 ${first.conflicts} 处冲突由模型合并，请在 Agent 页核对（知识库 Git 里有合并前的版本）。`, link: `#/agents?tab=agents&name=${role}`, urgency: "later" });
   return { summary: `${first.conflicts} 处冲突已由模型合并`, merged: true };
 }

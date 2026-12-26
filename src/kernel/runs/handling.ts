@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap, seqMap, seqSome } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
@@ -73,30 +74,30 @@ const actorOf = (origin: string): Handler | null =>
 export { actorOf as handlerOfOrigin };
 
 type LedgerNote = { event: string; actor: Handler | "situation"; verdict?: Verdict | null; by?: string | null; runId?: string | null; changeId?: string | null; reason?: string | null };
-function writeHandling(app: App, channel: string, h: LedgerNote, decision: HandlingDecision | null) {
-  run(app.db, `insert into handled_messages(channel,message_id,rule,run_id,at,actor,decision,change_id,reason,verdict) values(?,?,?,?,?,?,?,?,?,?)
+async function writeHandling(app: App, channel: string, h: LedgerNote, decision: HandlingDecision | null) {
+  await run(app.db, `insert into handled_messages(channel,message_id,rule,run_id,at,actor,decision,change_id,reason,verdict) values(?,?,?,?,?,?,?,?,?,?)
     on conflict(channel,message_id) do update set actor = excluded.actor, verdict = excluded.verdict, decision = excluded.decision, change_id = coalesce(excluded.change_id, change_id),
       run_id = coalesce(excluded.run_id, run_id), reason = coalesce(excluded.reason, reason), at = excluded.at`,
     channel, h.event, h.by ?? "", h.runId ?? null, now(), h.actor, decision, h.changeId ?? null, h.reason ? truncate(h.reason, 300) : null, h.verdict ?? null);
 }
 
 /** A path noted something from an event: what it decided, and the change or run it became. */
-export function noteHandling(app: App, h: LedgerNote & { decision: HandlingDecision; stage?: "deep" }) {
+export async function noteHandling(app: App, h: LedgerNote & { decision: HandlingDecision; stage?: "deep" }) {
   if (!h.event) return;
   // 持续跟进沿用关注的回复键。认领和页面按 channel 读，数据页按 actor 区分入口。
   const actor = h.actor === "situation" ? "watch" : h.actor;
-  writeHandling(app, `handled:${actor}${h.stage ? `:${h.stage}` : ""}`, h, h.decision);
+  await writeHandling(app, `handled:${actor}${h.stage ? `:${h.stage}` : ""}`, h, h.decision);
 }
 
 /** 只补结论。每条消息按入口、阶段和规则或关注分开记，保留已有的回复和让位记录。 */
-export function noteVerdict(app: App, h: { event: string; actor: VerdictEntry; stage: string; verdict: Verdict | null; runId?: string; by?: string }) {
-  writeHandling(app, `handled:${h.actor}:verdict:${h.stage}${h.by ? `:${h.by}` : ""}`, h, null);
+export async function noteVerdict(app: App, h: { event: string; actor: VerdictEntry; stage: string; verdict: Verdict | null; runId?: string; by?: string }) {
+  await writeHandling(app, `handled:${h.actor}:verdict:${h.stage}${h.by ? `:${h.by}` : ""}`, h, null);
 }
 
 /** A path stepped aside for an event: for whom, why. Once per path and event (the first reason stays). */
-export function noteYield(app: App, y: { event: string; actor: Handler; to: string; reason: string; runId?: string | null }) {
+export async function noteYield(app: App, y: { event: string; actor: Handler; to: string; reason: string; runId?: string | null }) {
   if (!y.event) return;
-  run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,run_id,at,actor,decision,reason) values(?,?,?,?,?,?,'yielded',?)",
+  await run(app.db, "insert or ignore into handled_messages(channel,message_id,rule,run_id,at,actor,decision,reason) values(?,?,?,?,?,?,'yielded',?)",
     `yield:${y.actor}`, y.event, truncate(y.to, 120), y.runId ?? null, now(), y.actor, truncate(y.reason, 300));
 }
 
@@ -110,7 +111,7 @@ function deliveryOf(rule: string, readOnly = rule.startsWith("read:")) {
   return { actor: "watch" as const, readOnly, by: readOnly ? rule.slice(5) : rule };
 }
 
-function fromRow(app: App, r: Row): Handling | null {
+async function fromRow(app: App, r: Row): Promise<Handling | null> {
   const base = { runId: r.run_id, changeId: r.change_id, reason: r.reason, at: r.at };
   if (r.channel.startsWith("yield:")) {
     const actor = r.channel.slice(6) as Handler;
@@ -122,13 +123,13 @@ function fromRow(app: App, r: Row): Handling | null {
   }
   if (r.channel === "lark") {
     const d = deliveryOf(r.rule);
-    const label = d.actor === "direct" ? HANDLERS.direct : `关注「${contextName(app, d.by)}」`;
+    const label = d.actor === "direct" ? HANDLERS.direct : `关注「${await contextName(app, d.by)}」`;
     return { ...base, actor: d.actor, label, decision: (r.decision as HandlingDecision) ?? (d.readOnly ? "read" : "taken"), by: d.by };
   }
   // 成员自己的规则交给他自己的关注，是他的事，不进这份记录。
-  if (r.channel.startsWith("listen:") && ruleRecords().own(app, r.rule)) return null;
-  if (r.channel.startsWith("listen:")) return { ...base, actor: "rule", label: `规则「${ruleRecords().name(app, r.rule)}」交给关注「${contextName(app, r.channel.slice(7))}」`, decision: "handed", by: r.rule };
-  if (r.channel === "listen-reply") return { ...base, actor: "watch", label: `关注「${contextName(app, r.rule)}」`, decision: (r.decision as HandlingDecision) ?? "drafted", by: r.rule };
+  if (r.channel.startsWith("listen:") && await ruleRecords().own(app, r.rule)) return null;
+  if (r.channel.startsWith("listen:")) return { ...base, actor: "rule", label: `规则「${await ruleRecords().name(app, r.rule)}」交给关注「${await contextName(app, r.channel.slice(7))}」`, decision: "handed", by: r.rule };
+  if (r.channel === "listen-reply") return { ...base, actor: "watch", label: `关注「${await contextName(app, r.rule)}」`, decision: (r.decision as HandlingDecision) ?? "drafted", by: r.rule };
   if (r.channel.endsWith("-mention")) return { ...base, actor: "mention", label: HANDLERS.mention, decision: (r.decision as HandlingDecision) ?? "taken", by: null };
   // Delivery bookkeeping (a bot's first delivery of an event), not a handling.
   return null;
@@ -138,21 +139,21 @@ function fromRow(app: App, r: Row): Handling | null {
  * Everything recorded about one event, oldest first: who took it, what it became, who stepped aside.
  * Indexed lookups (handled_messages by message id, rule claims by key); a handful of rows.
  */
-export function handlingOf(app: App, event: string | MessageQuery): Handling[] {
+export async function handlingOf(app: App, event: string | MessageQuery): Promise<Handling[]> {
   const id = typeof event === "string" ? event.replace(/^lark:/, "") : event.messageId;
   const key = typeof event === "string" ? `lark:${id}` : claimKey(event);
   // 分发认领和补记的结论不占处理记录的 40 个名额。
-  const out = all<Row>(app.db, "select * from handled_messages where message_id = ? and channel not like 'handled:%:verdict:%' and channel not like 'claim:lark:%' order by at limit 40", id).map((r) => fromRow(app, r)).filter((h): h is Handling => !!h);
+  const out = (await seqMap(await all<Row>(app.db, "select * from handled_messages where message_id = ? and channel not like 'handled:%:verdict:%' and channel not like 'claim:lark:%' order by at limit 40", id), (r) => fromRow(app, r))).filter((h): h is Handling => !!h);
   const rules = ruleRecords();
   // 台账把持续跟进的信号规则也列作规则，按原消息和 follow 两种键查。现状如此，统一见后续切片。
-  for (const { ruleId, at, direct, fired } of rules.history(app, key)) {
+  for (const { ruleId, at, direct, fired } of await rules.history(app, key)) {
     if (direct) {
       if (!out.some(h => h.actor === "direct")) out.push({ actor: "direct", label: HANDLERS.direct, decision: "taken", by: null, runId: null, changeId: null, reason: null, at });
       continue;
     }
     const skipped = fired && /"action":"skip"/.test(fired.results);
     const decision = !fired ? "taken" : skipped ? "ignored" : handsOnReply(fired.results) ? "handed" : "acted";
-    out.push({ actor: "rule", label: `规则「${rules.name(app, ruleId)}」`, decision, by: ruleId,
+    out.push({ actor: "rule", label: `规则「${await rules.name(app, ruleId)}」`, decision, by: ruleId,
       runId: null, changeId: null, reason: fired?.reason ? truncate(fired.reason, 200) : null, at });
   }
   return out.sort((a, b) => a.at.localeCompare(b.at));
@@ -173,8 +174,8 @@ function handsOnReply(results: string) {
 }
 
 /** The one answering this message, by REPLY_ORDER: the earliest path that took it (not only read it, noted it or did something else with it). */
-export function replyHolder(app: App, event: string | MessageQuery): Handling | null {
-  const taken = handlingOf(app, event).filter((h) => h.decision !== "yielded" && h.decision !== "read" && h.decision !== "noted" && h.decision !== "ignored" && h.decision !== "acted" && REPLY_ORDER.includes(h.actor));
+export async function replyHolder(app: App, event: string | MessageQuery): Promise<Handling | null> {
+  const taken = (await handlingOf(app, event)).filter((h) => h.decision !== "yielded" && h.decision !== "read" && h.decision !== "noted" && h.decision !== "ignored" && h.decision !== "acted" && REPLY_ORDER.includes(h.actor));
   return taken.sort((a, b) => REPLY_ORDER.indexOf(a.actor) - REPLY_ORDER.indexOf(b.actor))[0] ?? null;
 }
 
@@ -184,10 +185,10 @@ export function replyHolder(app: App, event: string | MessageQuery): Handling | 
  * it may still decline, and the message would be left unanswered (有人找你 waits for it on its own,
  * mentions.ts).
  */
-export function yieldTo(app: App, actor: Handler | "situation", event: string | Handling | null): Handling | null {
+export async function yieldTo(app: App, actor: Handler | "situation", event: string | Handling | null): Promise<Handling | null> {
   const mine = REPLY_ORDER.findIndex(a => a === actor);
   if (mine < 0) return null;
-  const h = typeof event === "string" ? replyHolder(app, event) : event;
+  const h = typeof event === "string" ? await replyHolder(app, event) : event;
   if (!h || REPLY_ORDER.indexOf(h.actor) >= mine) return null;
   // 先选第一条，再看规则是不是 handed，不往下找第二条。现状如此，统一见后续切片。
   return h.actor === "rule" && h.decision !== "handed" ? null : h;
@@ -210,8 +211,8 @@ const minute = 60_000;
 // Agent 排队按实例上限，运行按默认空闲超时 10 分钟。直接回答在交给会话时结案。
 const STAGE_MS = { direct: 0, rule: 8 * minute, situation: 7 * minute, watch: 5 * minute,
   mention: (4 + 8 + 5 + 3) * minute }; // 搜 @、规则、跟进、整理
-function mentionWindow(app: App, userId: string) {
-  const { delayMinutes, timeoutMinutes } = mentionSettings(app, userId);
+async function mentionWindow(app: App, userId: string) {
+  const { delayMinutes, timeoutMinutes } = await mentionSettings(app, userId);
   return { waitMs: minute * (delayMinutes + timeoutMinutes + app.config.notify.firstNudgeDelayMinutes) };
 }
 
@@ -228,8 +229,8 @@ const RENEW_MS = 10 * minute;
  * 这个入口为这条消息起的运行还在排队或在跑（台账的结论行记着是哪次运行）。限额排队、同一个群排队都可能比
  * 认领的时间长，答复还会来。并进了别的运行、换了 AI 重跑的，看接着做的那一次。
  */
-function atWork(app: App, entry: Entry, messageId: string) {
-  return !!one(app.db, `select 1 from handled_messages h join runs r on r.id = h.run_id
+async function atWork(app: App, entry: Entry, messageId: string) {
+  return !!await one(app.db, `select 1 from handled_messages h join runs r on r.id = h.run_id
     left join runs next on next.id = coalesce(json_extract(r.output, '$.steeredInto'), json_extract(r.output, '$.replacedBy'))
     where h.message_id = ? and h.actor = ? and h.channel like 'handled:%:verdict:%'
       and (r.status in ('queued','running') or next.status in ('queued','running')) limit 1`, messageId, entry);
@@ -238,9 +239,9 @@ function atWork(app: App, entry: Entry, messageId: string) {
 const claimChannel = (userId: string) => `claim:lark:${userId}`;
 
 // 在原行换人。at 保留第一次认领的时间，reason 只在释放后真的有人接手时标记一次。
-function changeLease(app: App, userId: string, messageId: string, change?: Change): Lease | null {
+async function changeLease(app: App, userId: string, messageId: string, change?: Change): Promise<Lease | null> {
   const channel = claimChannel(userId);
-  const row = one<ClaimRow>(app.db, "select actor,decision,rule,reason from handled_messages where channel=? and message_id=?", channel, messageId);
+  const row = await one<ClaimRow>(app.db, "select actor,decision,rule,reason from handled_messages where channel=? and message_id=?", channel, messageId);
   const data = row ? JSON.parse(row.rule) as { candidates: Candidates; expiresAt: number; declined?: Partial<Record<Entry, string[]>> } : null;
   const before: Lease | null = row && data ? { actor: row.actor, status: row.decision, expiresAt: data.expiresAt } : null;
   if (before?.status === "done") return before;
@@ -251,14 +252,14 @@ function changeLease(app: App, userId: string, messageId: string, change?: Chang
   const previous = before?.actor;
   let declined = data?.declined;
   let extend = false;
-  const working = expired && atWork(app, before.actor, messageId);
+  const working = expired && await atWork(app, before.actor, messageId);
   if (expired && !working) {
     candidates[before.actor] = null;
     if (declined) delete declined[before.actor];
   }
   let finish = false;
   if (change === "mention") {
-    if (row && !("mention" in candidates)) candidates.mention = mentionWindow(app, userId);
+    if (row && !("mention" in candidates)) candidates.mention = await mentionWindow(app, userId);
   } else if ("offer" in change) {
     for (const entry of CLAIM_ORDER) {
       const offer = change.offer[entry];
@@ -306,15 +307,15 @@ function changeLease(app: App, userId: string, messageId: string, change?: Chang
   const rule = JSON.stringify({ candidates, expiresAt: lease.expiresAt, declined });
   if (row?.decision === lease.status && row.rule === rule && row.actor === lease.actor) return before;
   const takeover = previous && actor && actor !== previous && !candidates[previous];
-  if (row) run(app.db, "update handled_messages set actor=?, decision=?, rule=?, reason=? where channel=? and message_id=?",
+  if (row) await run(app.db, "update handled_messages set actor=?, decision=?, rule=?, reason=? where channel=? and message_id=?",
     lease.actor, lease.status, rule, takeover ? "handoff" : row.reason, channel, messageId);
-  else run(app.db, "insert into handled_messages(channel,message_id,at,actor,decision,rule) values(?,?,?,?,?,?)",
+  else await run(app.db, "insert into handled_messages(channel,message_id,at,actor,decision,rule) values(?,?,?,?,?,?)",
     channel, messageId, now(), lease.actor, lease.status, rule);
-  if (before && (previous !== lease.actor || before.status !== lease.status)) app.events.emit("reply-claim", messageId);
+  if (before && (previous !== lease.actor || before.status !== lease.status)) await app.events.emit("reply-claim", messageId);
   return lease;
 }
 
-export function claimMessage(app: App, userId: string, messageId: string, facts: {
+export async function claimMessage(app: App, userId: string, messageId: string, facts: {
   direct?: boolean; rule?: Candidate; situation?: Candidate; watchMs?: number | null; mention?: boolean;
 }) {
   const offer: Candidates = {};
@@ -322,14 +323,14 @@ export function claimMessage(app: App, userId: string, messageId: string, facts:
   if (facts.rule) offer.rule = facts.rule;
   if (facts.situation) offer.situation = facts.situation;
   if (facts.watchMs != null) offer.watch = { waitMs: facts.watchMs };
-  if (facts.mention) offer.mention = mentionWindow(app, userId);
+  if (facts.mention) offer.mention = await mentionWindow(app, userId);
   if (Object.keys(offer).length) return withinTx(app.db, () => changeLease(app, userId, messageId, { offer }));
 }
 
-export function replyCounts(app: App, userId: string) {
+export async function replyCounts(app: App, userId: string) {
   const end = Date.now();
-  const counts = one<{ claims: number; handoffs: number }>(app.db, `select count(*) as claims, count(case when reason='handoff' then 1 end) as handoffs
-    from handled_messages where channel=? and at between ? and ?`, claimChannel(userId), new Date(end - 7 * 86400_000).toISOString(), new Date(end).toISOString())!;
+  const counts = (await one<{ claims: number; handoffs: number }>(app.db, `select count(*) as claims, count(case when reason='handoff' then 1 end) as handoffs
+    from handled_messages where channel=? and at between ? and ?`, claimChannel(userId), new Date(end - 7 * 86400_000).toISOString(), new Date(end).toISOString()))!;
   return { claims7d: counts.claims, handoffs7d: counts.handoffs };
 }
 
@@ -337,55 +338,55 @@ export function replyCounts(app: App, userId: string) {
 export function messageClaims(app: App, q: MessageQuery) {
   const { chatId, userId, messageId, entry } = q;
   const key = claimKey(q);
-  function change(action: Change) {
-    if (userId && q.channel === "lark" && singleReply(app)) withinTx(app.db, () => changeLease(app, userId, messageId, action));
+  async function change(action: Change) {
+    if (userId && q.channel === "lark" && singleReply(app)) await withinTx(app.db, () => changeLease(app, userId, messageId, action));
   }
   const claims = {
     messageId,
-    lease() { return userId && q.channel === "lark" && singleReply(app) ? changeLease(app, userId, messageId) : null; },
-    blocked(): boolean {
-      const lease = this.lease();
+    async lease() { return userId && q.channel === "lark" && singleReply(app) ? await changeLease(app, userId, messageId) : null; },
+    async blocked(): Promise<boolean> {
+      const lease = await this.lease();
       return !!lease && (lease.actor !== entry || lease.status === "released");
     },
-    finish() { change({ entry, action: "finish" }); },
-    release(ruleId?: string) { change({ entry, action: "release", ruleId }); },
-    skip() { change({ entry, action: "skip" }); },
+    async finish() { await change({ entry, action: "finish" }); },
+    async release(ruleId?: string) { await change({ entry, action: "release", ruleId }); },
+    async skip() { await change({ entry, action: "skip" }); },
     /** 要答了：没人拿着的先拿回来。真有别的入口接手才返回它的名字，这时要让开。 */
-    reclaim(): string | null {
-      if (claims.lease()?.status === "released") change({ entry, action: "reclaim" });
-      const lease = claims.lease();
+    async reclaim(): Promise<string | null> {
+      if ((await claims.lease())?.status === "released") await change({ entry, action: "reclaim" });
+      const lease = await claims.lease();
       return lease && lease.actor !== entry ? HANDLERS[lease.actor] : null;
     },
-    offerMention() { change("mention"); },
-    addressed() { return ruleRecords().addressed(app, key); },
-    claimedByRule() { return ruleRecords().claimedByRule(app, key); },
-    rule() { return ruleRecords().ruleClaim(app, key, chatId ? `chat:${chatId}` : null, q.since ?? null); },
-    situation() {
+    async offerMention() { await change("mention"); },
+    async addressed() { return ruleRecords().addressed(app, key); },
+    async claimedByRule() { return ruleRecords().claimedByRule(app, key); },
+    async rule() { return ruleRecords().ruleClaim(app, key, chatId ? `chat:${chatId}` : null, q.since ?? null); },
+    async situation() {
       // 关掉持续跟进后仍按库里已有的运行状态判断是否要等。现状如此，统一见后续切片。
-      const round = chatId && userId && registeredExtensions("situationClaim")[0].handler(app, userId, chatId, key);
+      const round = chatId && userId && await registeredExtensions("situationClaim")[0].handler(app, userId, chatId, key);
       return round ? { actor: "situation" as const, ...round } : null;
     },
-    watched() { return !!chatId && extensions("watchContexts").some(w => w.chatListened(app, chatId)); },
-    replyContext(): string | null {
+    async watched() { return !!chatId && await seqSome(extensions("watchContexts"), w => w.chatListened(app, chatId)); },
+    async replyContext(): Promise<string | null> {
       if (!chatId || !userId) return null;
-      return extensions("watchContexts").flatMap(w => w.contextsOfChat(app, chatId, userId)).find(c => c.knobs.reply !== "none")?.id ?? null;
+      return (await seqFlatMap(extensions("watchContexts"), w => w.contextsOfChat(app, chatId, userId))).find(c => c.knobs.reply !== "none")?.id ?? null;
     },
-    delivery() {
+    async delivery() {
       // 有人找你沿用 SQL 的 LIKE，历史台账按字面前缀。现状如此，统一见后续切片。
-      const row = one<{ rule: string; reading: number }>(app.db,
+      const row = await one<{ rule: string; reading: number }>(app.db,
         "select rule, rule like 'read:%' as reading from handled_messages where channel = ? and message_id = ?", q.channel, q.messageId);
       return row ? deliveryOf(row.rule, !!row.reading) : null;
     },
-    holder() { return replyHolder(app, q); },
-    yieldTo() {
-      const lease = this.lease();
-      if (!lease) return yieldTo(app, q.entry, this.holder());
+    async holder() { return replyHolder(app, q); },
+    async yieldTo() {
+      const lease = await this.lease();
+      if (!lease) return yieldTo(app, q.entry, await this.holder());
       if (lease.actor === entry || lease.status === "released") return null;
       return { actor: lease.actor, label: HANDLERS[lease.actor], decision: "taken" as const };
     },
-    toldOwner() {
+    async toldOwner() {
       // 只看关注和规则的回复或草稿，含 listen-reply。现状如此，统一见后续切片。
-      return handlingOf(app, q).find(h => (h.actor === "watch" || h.actor === "rule") && (h.decision === "replied" || h.decision === "drafted")) ?? null;
+      return (await handlingOf(app, q)).find(h => (h.actor === "watch" || h.actor === "rule") && (h.decision === "replied" || h.decision === "drafted")) ?? null;
     },
   };
   return claims;
@@ -393,30 +394,30 @@ export function messageClaims(app: App, q: MessageQuery) {
 
 type GroupReply = { messageId: string; chatId: string; userId: string; ruleId: string };
 /** 谁已经在答这条，或者自己接下（返回 null）：接下就记一行，别的成员的规则不再回，同一条规则可以反复问。 */
-function answeredBy(app: App, q: GroupReply): string | null {
-  const host = messageClaims(app, { channel: "lark", messageId: q.messageId, chatId: q.chatId, entry: "mention", userId: hostAccount(app).userId });
-  if (host.addressed()) return HANDLERS.direct;
-  const lease = host.lease(), taken = singleReply(app) ? lease && lease.status !== "released" ? lease.actor : null : host.holder()?.actor;
+async function answeredBy(app: App, q: GroupReply): Promise<string | null> {
+  const host = messageClaims(app, { channel: "lark", messageId: q.messageId, chatId: q.chatId, entry: "mention", userId: (await hostAccount(app)).userId });
+  if (await host.addressed()) return HANDLERS.direct;
+  const lease = await host.lease(), taken = singleReply(app) ? lease && lease.status !== "released" ? lease.actor : null : (await host.holder())?.actor;
   if (taken) return HANDLERS[taken];
   // 他自己的关注在管这个群，或者有人的“有人找你”接了这条。
-  if (messageClaims(app, { channel: "lark", messageId: q.messageId, chatId: q.chatId, entry: "mention", userId: q.userId }).replyContext()) return HANDLERS.watch;
-  if (one(app.db, "select 1 from handled_messages where message_id = ? and channel like 'lark-mention%' limit 1", q.messageId)) return HANDLERS.mention;
-  run(app.db, "insert into handled_messages(channel,message_id,rule,at) values('own-reply',?,?,?) on conflict do nothing", q.messageId, q.ruleId, now());
-  return one<{ rule: string }>(app.db, "select rule from handled_messages where channel = 'own-reply' and message_id = ?", q.messageId)!.rule === q.ruleId ? null : HANDLERS.rule;
+  if (await messageClaims(app, { channel: "lark", messageId: q.messageId, chatId: q.chatId, entry: "mention", userId: q.userId }).replyContext()) return HANDLERS.watch;
+  if (await one(app.db, "select 1 from handled_messages where message_id = ? and channel like 'lark-mention%' limit 1", q.messageId)) return HANDLERS.mention;
+  await run(app.db, "insert into handled_messages(channel,message_id,rule,at) values('own-reply',?,?,?) on conflict do nothing", q.messageId, q.ruleId, now());
+  return (await one<{ rule: string }>(app.db, "select rule from handled_messages where channel = 'own-reply' and message_id = ?", q.messageId))!.rule === q.ruleId ? null : HANDLERS.rule;
 }
 
 /** 某人自己的规则想由机器人在群里回这条消息：为什么不能，null 是可以。规则要还能用，他要还在群里，别人都没接。 */
-export function groupReplyStop(app: App, q: GroupReply): string | null {
-  const stop = ruleRecords().ownStop(app, q.ruleId);
+export async function groupReplyStop(app: App, q: GroupReply): Promise<string | null> {
+  const stop = await ruleRecords().ownStop(app, q.ruleId);
   if (stop) return stop;
-  if (!readerChats(app, q.userId, { fresh: true }).has(q.chatId)) return "你已经不在这个群里了";
-  const by = answeredBy(app, q);
+  if (!(await readerChats(app, q.userId, { fresh: true })).has(q.chatId)) return "你已经不在这个群里了";
+  const by = await answeredBy(app, q);
   return by && `这条已经有人在答：${by}`;
 }
 /** 真要发的那一刻再问一次，中间可能过了很久。不是自己的规则起的运行没有这一问。 */
-export function ownReplyStop(app: App, job: Pick<Run, "input" | "id">): string | null {
+export async function ownReplyStop(app: App, job: Pick<Run, "input" | "id">): Promise<string | null> {
   const { ownReply, rule } = job.input as { ownReply?: { messageId: string; chatId: string }; rule?: { id: string } };
-  return ownReply ? groupReplyStop(app, { ...ownReply, userId: runBeneficiary(app, job.id), ruleId: rule!.id }) : null;
+  return ownReply ? await groupReplyStop(app, { ...ownReply, userId: await runBeneficiary(app, job.id), ruleId: rule!.id }) : null;
 }
 
 /** 同一次快看或分诊只能为仍归这个入口的消息出卡。 */
@@ -424,30 +425,30 @@ export function replyBatch<T extends { id: string }>(app: App, userId: string, e
   const claims = singleReply(app) ? messages.map(m =>
     messageClaims(app, { channel: "lark", messageId: m.id, entry, userId })) : [];
   return {
-    blocked() { return claims.some(c => c.blocked()); },
-    available() { return claims.length ? messages.filter((_, i) => !claims[i].blocked()) : messages; },
-    finish() { for (const claim of claims) claim.finish(); },
-    release() { for (const claim of claims) claim.release(ruleId); },
+    async blocked() { return seqSome(claims, c => c.blocked()); },
+    async available() { return claims.length ? await seqFilter(messages, async (_, i) => !await claims[i].blocked()) : messages; },
+    async finish() { for (const claim of claims) await claim.finish(); },
+    async release() { for (const claim of claims) await claim.release(ruleId); },
   };
 }
 
 /** 合并到规则会话的每个触发消息仍有自己的认领。 */
-export function ruleRunClaims(app: App, job: Pick<Run, "input" | "id">) {
+export async function ruleRunClaims(app: App, job: Pick<Run, "input" | "id">) {
   // 每个人自己的规则不参加这台机器主人的认领，发之前另问（ownReplyStop）。
   if (!job.input.rule || (job.input.rule as { own?: boolean }).own || !singleReply(app)) return [];
   const { triggers, silent } = job.input as { triggers?: { messageId: string | null }[]; silent?: { messageId?: string } };
-  const userId = runBeneficiary(app, job.id);
-  return (triggers ?? (silent ? [silent] : [])).flatMap(t => {
+  const userId = await runBeneficiary(app, job.id);
+  return seqFlatMap(triggers ?? (silent ? [silent] : []), async t => {
     if (!t.messageId) return [];
     const claims = messageClaims(app, { channel: "lark", messageId: t.messageId, userId, entry: "rule" });
-    return claims.lease() ? [claims] : [];
+    return await claims.lease() ? [claims] : [];
   });
 }
 
 const DECISION: Record<HandlingDecision, string> = { replied: "回复了", drafted: "起草了回复", noted: "记成了变化", ignored: "判断不用管", handed: "交给了别处", acted: "做了别的动作（转发、通知这类），没有接手回复", taken: "接手了", read: "只读了", yielded: "让开了" };
 /** A few short lines for a person or an agent: “关注「项目 A」接手了；跟进记成了变化 ic…；有人找你让开了（因为…）”. */
-export function handlingText(app: App, event: string, limit = 6, except: Handler[] = []): string {
-  const list = handlingOf(app, event).filter((h) => !except.includes(h.actor)).slice(-limit);
+export async function handlingText(app: App, event: string, limit = 6, except: Handler[] = []): Promise<string> {
+  const list = (await handlingOf(app, event)).filter((h) => !except.includes(h.actor)).slice(-limit);
   return list.map((h) => `${h.label}${DECISION[h.decision] ?? h.decision}${h.changeId ? `（变化 ${h.changeId}）` : ""}${h.decision === "yielded" && h.by ? `，因为${h.by}已经在处理` : ""}${h.reason ? `：${h.reason}` : ""}`).join("；");
 }
 
@@ -471,10 +472,10 @@ const CONCLUDED = { quiet: "不用管", notify: "已提醒本人", answered: "�
  * 规则、关注、持续跟进和有人找你已经给过结论的行，写成“L12–L15 不用管；L18 已提醒本人”，没有就是空的。
  * 只取替这个人运行时下的结论，一条消息有几个时取最要紧的。`only` 是这个副本要读的行。
  */
-export function verdictsOfLines(app: App, sourceId: string, from: number, to: number, userId: string, only?: number[]): string {
-  const lines = messageLines(app, sourceId, from, to, 400).filter(l => !only || only.includes(l.line));
+export async function verdictsOfLines(app: App, sourceId: string, from: number, to: number, userId: string, only?: number[]): Promise<string> {
+  const lines = (await messageLines(app, sourceId, from, to, 400)).filter(l => !only || only.includes(l.line));
   const order = Object.keys(CONCLUDED), best = new Map<string, number>();
-  for (const r of all<{ message_id: string; verdict: string }>(app.db, `select h.message_id, h.verdict from handled_messages h join runs r on r.id = h.run_id
+  for (const r of await all<{ message_id: string; verdict: string }>(app.db, `select h.message_id, h.verdict from handled_messages h join runs r on r.id = h.run_id
     where h.verdict is not null and r.user_id = ? and h.message_id in (select message_id from lark_message_lines where source_id = ? and line between ? and ?
       union select message_id from lark_messages where source_id = ? and line between ? and ?)`, userId, sourceId, from, to, sourceId, from, to)) {
     const rank = order.indexOf(r.verdict);
@@ -495,20 +496,20 @@ export function verdictsOfLines(app: App, sourceId: string, from: number, to: nu
  * For read_source on a chat: the lines between `from` and `to` whose message someone handled, each with
  * what became of it (“L12 关注「项目 A」接手了；跟进记成了变化 ic…”). At most `limit` lines; "" when none.
  */
-export function handlingOfLines(app: App, sourceId: string, from: number, to: number, limit = 8): string {
-  const lines = messageLines(app, sourceId, from, to, 400);
+export async function handlingOfLines(app: App, sourceId: string, from: number, to: number, limit = 8): Promise<string> {
+  const lines = await messageLines(app, sourceId, from, to, 400);
   if (!lines.length) return "";
   const ids = [...new Set(lines.map((l) => l.message_id))];
   const marks = ids.map(() => "?").join(",");
   const had = new Set([
-    ...all<{ message_id: string }>(app.db, `select distinct message_id from handled_messages where message_id in (${marks}) and channel not like 'lark-bot%' and channel not like 'handled:%:verdict:%' and channel not like 'claim:lark:%'`, ...ids).map((r) => r.message_id),
-    ...ruleRecords().claimedKeys(app, ids.map(id => `lark:${id}`)).map(key => key.slice(5)),
+    ...(await all<{ message_id: string }>(app.db, `select distinct message_id from handled_messages where message_id in (${marks}) and channel not like 'lark-bot%' and channel not like 'handled:%:verdict:%' and channel not like 'claim:lark:%'`, ...ids)).map((r) => r.message_id),
+    ...(await ruleRecords().claimedKeys(app, ids.map(id => `lark:${id}`))).map(key => key.slice(5)),
   ]);
   const out: string[] = [];
   for (const l of lines) {
     if (out.length >= limit) break;
     if (!had.has(l.message_id)) continue;
-    const text = handlingText(app, l.message_id, 4);
+    const text = await handlingText(app, l.message_id, 4);
     if (text) out.push(`L${l.line} ${text}`);
     had.delete(l.message_id);
   }
@@ -516,9 +517,9 @@ export function handlingOfLines(app: App, sourceId: string, from: number, to: nu
 }
 
 /** How many times paths stepped aside on the events behind these changes, with who and why (the timeline's 让开). */
-export function yieldsOf(app: App, events: string[], limit = 20): { event: string; actor: Handler; label: string; to: string; reason: string; at: string }[] {
+export async function yieldsOf(app: App, events: string[], limit = 20): Promise<{ event: string; actor: Handler; label: string; to: string; reason: string; at: string }[]> {
   const ids = [...new Set(events.map((e) => e.replace(/^lark:/, "")))].slice(0, 100);
   if (!ids.length) return [];
-  return all<Row>(app.db, `select * from handled_messages where message_id in (${ids.map(() => "?").join(",")}) and channel like 'yield:%' order by at desc limit ?`, ...ids, limit)
+  return (await all<Row>(app.db, `select * from handled_messages where message_id in (${ids.map(() => "?").join(",")}) and channel like 'yield:%' order by at desc limit ?`, ...ids, limit))
     .map((r) => ({ event: r.message_id, actor: r.channel.slice(6) as Handler, label: HANDLERS[r.channel.slice(6) as Handler] ?? r.channel.slice(6), to: r.rule, reason: r.reason ?? "", at: r.at }));
 }

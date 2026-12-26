@@ -19,9 +19,9 @@ export type Operation =
   | { kind: "file"; operation: "read"|"write"|"delete"|"rename"; path: string }
   | { kind: "tool"; server?: string; name: string; args: unknown };
 export type OperationWho = { member: string; role?: string; profile?: string; space?: string; backend?: string; runId?: string|null; skill?: string; guest?: true; guestSpec?: string };
-export function operationWho(ctx: ToolContext): OperationWho {
+export async function operationWho(ctx: ToolContext): Promise<OperationWho> {
   // 门卫和访客档案共用一次运行，只有回答的角色使用档案的命令权限。
-  const guestSpec = ctx.role === "guest" && ctx.runId ? getRun(ctx.app, ctx.runId).input.guestSpec as string | undefined : undefined;
+  const guestSpec = ctx.role === "guest" && ctx.runId ? (await getRun(ctx.app, ctx.runId)).input.guestSpec as string | undefined : undefined;
   // A rule run working for a member it switched to (act_as, runAsFor member): rules and `approver: caller` see that member.
   return { member: beneficiaryFor(ctx), role: ctx.role, profile: ctx.spec, space: ctx.spaceId, backend: ctx.agentProfile, runId: ctx.runId,
     ...(guestSpec && { guest: true, guestSpec }) };
@@ -37,14 +37,14 @@ export function currentRules(app: App) {
   const { operationRules, commandRules } = app.config.security;
   return operationRules.length || !commandRules.length ? operationRules : migrateCommands(commandRules);
 }
-export function saveOperationRules(app: App, input: OperationRule[]) {
+export async function saveOperationRules(app: App, input: OperationRule[]) {
   const prior = new Map(currentRules(app).map(r => [r.id,r]));
   const rules = operationRulesSchema.parse(input).map(r => {
     const old = prior.get(r.id);
     return { ...r, revision: old ? old.revision + Number(!isDeepStrictEqual(old, { ...r, revision: old.revision })) : Math.max(1, Date.now()) };
   });
   const next = { ...app.config, security: { ...app.config.security, operationRules: rules, commandRules: rules.flatMap(r => legacyCommand(r) ?? []) } };
-  saveConfig(next, app.home);
+  await saveConfig(next, app.home);
   Object.assign(app.config, next);
   return rules;
 }
@@ -175,9 +175,9 @@ export function fingerprint(op: Operation, rule: OperationRule) {
   if (op.kind === "command") return digest([op.kind, executableName(op.executable), op.argv, op.cwd]);
   return digest(op.kind === "tool" ? [op.kind,op.server ?? "omem",op.name,op.args] : op);
 }
-export function auditOperation(app: App, op: Operation, who: OperationWho, rule: OperationRule|undefined, action: string, result: string, approver?: string) {
+export async function auditOperation(app: App, op: Operation, who: OperationWho, rule: OperationRule|undefined, action: string, result: string, approver?: string) {
   const target = op.kind === "command" ? op.executable : op.kind === "file" ? op.path : op.kind === "tool" ? op.name : op.method + " " + new URL(op.url).host + new URL(op.url).pathname;
-  audit(app, who.member, op.kind+"."+action, target.slice(0,300), { kind: op.kind, member: who.member, runId: who.runId, ruleId: rule?.id, revision: rule?.revision, action, result, approver,
+  await audit(app, who.member, op.kind+"."+action, target.slice(0,300), { kind: op.kind, member: who.member, runId: who.runId, ruleId: rule?.id, revision: rule?.revision, action, result, approver,
     ...(op.kind === "http" && { source: op.source }),
     ...(op.kind === "command" ? { argsHash: digest(op.argv ?? []), commandLine: [op.executable,...(rule?.match.kind === "command" ? rule.match.subcommand ?? [] : [])].join(" ").slice(0,200) } : {}) });
 }

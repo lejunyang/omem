@@ -25,38 +25,38 @@ import { clearSandboxFaults, probeSandbox, type SandboxTarget } from "./sandbox-
  */
 export async function checkSandboxTarget(app: App, target: SandboxTarget, runId?: string | null) {
   const { userId, spaceId, profileId } = target;
-  const space = findSpace(app, spaceId);
+  const space = await findSpace(app, spaceId);
   const profile = allProfiles(app.config).find(p => p.id === profileId && !p.peer);
-  if (!space || !profile || !activeUser(findUser(app, userId)) || !can(app, userId, "space.read", spaceId)) return "skipped";
-  const owner = isOwner(app, userId);
+  if (!space || !profile || !activeUser(await findUser(app, userId)) || !await can(app, userId, "space.read", spaceId)) return "skipped";
+  const owner = await isOwner(app, userId);
   const entry = accountEntryFor(app, profile);
-  if (!owner && (!existsSync(accountHome(app, userId)) || (entry ? !loggedIn(app, userId, entry.id) : app.config.agents.accountIsolation !== "require")))
+  if (!owner && (!existsSync(accountHome(app, userId)) || (entry ? !await loggedIn(app, userId, entry.id) : app.config.agents.accountIsolation !== "require")))
     return "skipped";
-  let tmp: ReturnType<typeof acquireSandboxTmp> | undefined;
+  let tmp: Awaited<ReturnType<typeof acquireSandboxTmp>> | undefined;
   try {
     if (!sandboxSupport().ok) return "skipped";
     const cwd = canonical(space.rootPath ?? spaceDir(app, spaceId));
     // Never turn a worktree or scratch path from an old run into an ordinary writable mount.
     if (target.cwd && cwd !== canonical(target.cwd)) return "skipped";
-    const sandbox = owner ? undefined : entry ? accountRun(app, userId, entry, false) : localAccount(app, userId, profile.id);
-    const ownSandbox = owner ? ownRun(app, profile, cwd, true, null, { userId, spaceId, kind: null }).box : undefined;
+    const sandbox = owner ? undefined : entry ? await accountRun(app, userId, entry, false) : await localAccount(app, userId, profile.id);
+    const ownSandbox = owner ? (await ownRun(app, profile, cwd, true, null, { userId, spaceId, kind: null })).box : undefined;
     if (!sandbox && !ownSandbox) return "skipped";
     if (ownSandbox?.dataView && "load" in ownSandbox.dataView) ownSandbox.dataView = await ownSandbox.dataView.load();
-    const grants = sandbox && applyGrants(app, { userId, spaceId, home: sandbox.home, masked: sandbox.masked });
-    tmp = acquireSandboxTmp(app, null, userId, false);
+    const grants = sandbox && await applyGrants(app, { userId, spaceId, home: sandbox.home, masked: sandbox.masked });
+    tmp = await acquireSandboxTmp(app, null, userId, false);
     const workspace: WorkspaceMounts = ownSandbox?.plan ?? { ...workspaceMountPlan({ ro: [], rw: cwd === "/tmp" ? [] : [cwd] }, grants), grants: grants?.grants };
     workspace.privateTmp = tmp.path;
     if (egressRequested(app.config, sandbox ? { ownAccount: sandbox } : profile, owner))
       (sandbox ?? ownSandbox)!.network = { socket: "/dev/null", secrets: join(app.home, "secrets") };
     const env = agentToolEnv(app.home, "", "", commandGateDir(app, true), profile.env);
     await probeSandbox(sandboxExecutable(profile), { sandbox, ownSandbox, env, cwd, workspace });
-    if (runId) addRunEvent(app, runId, "status", { text: "挂载授权变更后，沙箱启动预检通过。", sandboxRecovery: "checked" });
+    if (runId) await addRunEvent(app, runId, "status", { text: "挂载授权变更后，沙箱启动预检通过。", sandboxRecovery: "checked" });
     return "ok";
   } catch (error) {
     if (runId) {
       const text = "挂载授权变更后，沙箱预检未通过。下轮会检查能否去掉附加挂载。请在设置 → 安全 → 运行的沙箱检查授权。" + (error as Error).message.slice(0, 220);
-      addRunEvent(app, runId, "status", { text, sandboxRecovery: "failed" });
-      reportTrouble(app, runId, { area: "sandbox-check", signature: "sandbox-check:" + profileId, line: text });
+      await addRunEvent(app, runId, "status", { text, sandboxRecovery: "failed" });
+      await reportTrouble(app, runId, { area: "sandbox-check", signature: "sandbox-check:" + profileId, line: text });
     }
     return "failed";
   } finally { tmp?.release(); }
@@ -64,7 +64,7 @@ export async function checkSandboxTarget(app: App, target: SandboxTarget, runId?
 
 export async function checkGrantChange(app: App, grant: Pick<SandboxGrant, "askId" | "runId">) {
   if (!grant.askId) return "skipped";
-  const row = one<{ context: string; profile_id: string | null }>(app.db,
+  const row = await one<{ context: string; profile_id: string | null }>(app.db,
     "select a.context, r.profile_id from asks a left join runs r on r.id = a.run_id where a.id = ?", grant.askId);
   if (!row?.context) return "skipped";
   const { subject, spaceId, profileId = row.profile_id } = JSON.parse(row.context);

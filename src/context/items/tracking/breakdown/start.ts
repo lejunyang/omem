@@ -13,23 +13,23 @@ import { tiersOf } from "../tiers.ts";
 import { laneOf, openBreakdown } from "./state.ts";
 
 /** 让助手去读需求文档和群里的讨论，交一张拆分表（docs/v2/loops/team-tracking.md 4.2）。为这条线做，只读团队空间，和看线用同一套账号。 */
-export function startBreakdown(app: App, line: Item, note = ""): string {
-  if (openBreakdown(app, line.id)) throw new HttpError(409, "已经有一张拆分表在等确认，先看过它");
-  const [busy] = runsInLane(app, laneOf(line.id));
+export async function startBreakdown(app: App, line: Item, note = ""): Promise<string> {
+  if (await openBreakdown(app, line.id)) throw new HttpError(409, "已经有一张拆分表在等确认，先看过它");
+  const [busy] = await runsInLane(app, laneOf(line.id));
   if (busy) return busy.id;
-  const problem = sharedBackend(app, line.userId) ? null : accountProblem(app, line.userId);
+  const problem = await sharedBackend(app, line.userId) ? null : await accountProblem(app, line.userId);
   if (problem) throw new HttpError(409, problem);
-  return createRun(app, {
+  return (await createRun(app, {
     kind: "agent", spaceId: line.spaceId, lane: laneOf(line.id), userId: line.userId, title: `拆「${truncate(line.title, 40)}」`,
     input: {
-      spec: "assistant", task: breakdownTask(app, line, note), lineBreakdown: line.id, ...byHandRunInput(app, line.userId), sharedLine: true,
+      spec: "assistant", task: await breakdownTask(app, line, note), lineBreakdown: line.id, ...byHandRunInput(app, line.userId), sharedLine: true,
       assistantScope: { spaces: [line.spaceId], userId: line.userId, denyTools: [...nextDenied("read"), "upsert_item", "run_agent", "propose_request"], lark: { chats: [], draft: true } },
     },
-  }).id;
+  })).id;
 }
 
-export function breakdownTask(app: App, line: Item, note: string) {
-  const { tiers } = tiersOf(app, line.spaceId), people = peopleFor(app, line), have = existingRows(app, line), stones = milestonesOf(app, line.id), { columns } = trackingOf(app, line.spaceId);
+export async function breakdownTask(app: App, line: Item, note: string) {
+  const { tiers } = await tiersOf(app, line.spaceId), people = await peopleFor(app, line), have = await existingRows(app, line), stones = await milestonesOf(app, line.id), { columns } = await trackingOf(app, line.spaceId);
   const nameOf = (id: string | null) => people.find(p => p.id === id)?.name ?? "没定";
   return [
     `# 把「${line.title}」拆成几件（${line.id}）`,

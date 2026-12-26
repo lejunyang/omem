@@ -11,23 +11,23 @@ import { addMessage, createThread } from "../../../../../src/kernel/agent/sessio
 import { encodeQr, qrPng } from "../../../../../src/kernel/base/media/qr.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
   setLarkClient(null);
   vi.restoreAllMocks();
   for (const app of apps.splice(0)) app.db.close();
 });
 
-function setup(sender = "ou_member") {
-  const app = testApp();
+async function setup(sender = "ou_member") {
+  const app = await testApp();
   apps.push(app);
-  const userId = createUser(app, { name: "小林", id: "member" }).id;
-  linkIdentity(app, userId, "lark", "ou_member", { kind: "alias" });
+  const userId = (await createUser(app, { name: "小林", id: "member" })).id;
+  await linkIdentity(app, userId, "lark", "ou_member", { kind: "alias" });
   const spaceId = "personal";
-  const thread = createThread(app, { userId, channel: "lark", spaceId, key: "oc_team#topic", settings: { group: true } });
-  const message = addMessage(app, thread.id, "user", "请用我的账号查询", null, { userId, externalId: "om_ask", larkSenderId: sender });
-  const runId = createRun(app, { userId, kind: "ask", spaceId, title: "查订单", input: { userId, conversationId: thread.id, messageIds: [message] } }).id;
-  run(app.db, "update runs set status='running' where id=?", runId);
+  const thread = await createThread(app, { userId, channel: "lark", spaceId, key: "oc_team#topic", settings: { group: true } });
+  const message = await addMessage(app, thread.id, "user", "请用我的账号查询", null, { userId, externalId: "om_ask", larkSenderId: sender });
+  const runId = (await createRun(app, { userId, kind: "ask", spaceId, title: "查订单", input: { userId, conversationId: thread.id, messageIds: [message] } })).id;
+  await run(app.db, "update runs set status='running' where id=?", runId);
   const upload = vi.fn().mockResolvedValue({ image_key: "img_demo" });
   const create = vi.fn().mockResolvedValue({ code: 0, data: { message_id: "om_done" } });
   setLarkClient({ im: { image: { create: upload }, message: { create } } } as unknown as Parameters<typeof setLarkClient>[0]);
@@ -41,7 +41,7 @@ function setup(sender = "ou_member") {
 }
 
 it("keeps the group scope for ordinary files and sends at most three distinct login images to the verified sender", async () => {
-  const { send, upload, create } = setup();
+  const { send, upload, create } = await setup();
   expect((await send(1, { user_id: "ou_member" })).isError).toBe(true);
   expect((await send()).text).toContain("第 1/3 张");
   expect((await send()).text).toContain("未重复");
@@ -54,10 +54,10 @@ it("keeps the group scope for ordinary files and sends at most three distinct lo
 });
 
 it("never falls back to the group, a guest, another account, a draft or a background task", async () => {
-  const { send, upload } = setup("ou_other");
+  const { send, upload } = await setup("ou_other");
   expect((await send()).isError).toBe(true);
   expect(upload).not.toHaveBeenCalled();
-  const own = setup();
+  const own = await setup();
   for (const extra of [{ chat_id: "oc_team" }, { reply_to: "om_ask" }, { only_to: ["小林"] }])
     expect((await own.send(1, extra)).isError).toBe(true);
   for (const ctx of [{ larkDraft: true }, { role: "guest" }, { larkChats: [] }, { runId: null }, { commandHomeUser: "other" }, { larkBot: "other" }])
@@ -67,7 +67,7 @@ it("never falls back to the group, a guest, another account, a draft or a backgr
 });
 
 it("allows retry after failure, rejects concurrent deliveries and stops after five minutes", async () => {
-  const { send, upload, create } = setup();
+  const { send, upload, create } = await setup();
   upload.mockRejectedValueOnce(new Error("offline"));
   expect((await send()).isError).toBe(true);
   const results = await Promise.all([send(), send()]);

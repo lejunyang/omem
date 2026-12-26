@@ -39,8 +39,8 @@ const ruleWith = (...actions: unknown[]): Rule => ({
   actions: actions.map(a => actionSchema.parse(a)) as RuleAction[],
 } as unknown as Rule);
 
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   testLarkConfig(app).enabled = true;
   testLarkConfig(app).appId = "cli_project";
   mkdirSync(join(app.libraryDir, "_agents"), { recursive: true });
@@ -123,13 +123,13 @@ function fakeLark() {
   lark.push(registerChannel(app, larkChannelInstance(app, "main")));
   return { sent, cli };
 }
-const audits = () => one<{ n: number }>(app.db, "select count(*) n from audit_events")!.n;
+const audits = async () => (await one<{ n: number }>(app.db, "select count(*) n from audit_events"))!.n;
 
 it("forward 经飞书处理者找目标：拉机器人进群、建三人群只建一次，审计和搬迁前一样不写", async () => {
   const { sent, cli } = fakeLark();
   const groups = vi.spyOn(forwardGroups, "forwardGroup");
   const execute = vi.spyOn(ruleAction("lark", "forward")!, "execute");
-  const before = audits();
+  const before = await audits();
 
   const toGroup = ruleWith({ type: "forward", to: { chatId: "oc_duty", name: "值班群", kind: "group" }, note: "" });
   expect(await runActions(app, toGroup, message, "")).toEqual([
@@ -139,7 +139,7 @@ it("forward 经飞书处理者找目标：拉机器人进群、建三人群只�
   expect(cli.filter(a => a.includes("chat.members"))).toHaveLength(1);
 
   const toPerson = ruleWith({ type: "forward", to: { chatId: "oc_wang", name: "小王", kind: "p2p" }, note: "" });
-  run(app.db, "insert into lark_messages(message_id, chat_id, sender_id, sender_name, sender_kind, msg_type, content, create_ms, mentions) values('om_p','oc_wang','ou_wang','小王','user','text','在吗',1,'[]')");
+  await run(app.db, "insert into lark_messages(message_id, chat_id, sender_id, sender_name, sender_kind, msg_type, content, create_ms, mentions) values('om_p','oc_wang','ou_wang','小王','user','text','在吗',1,'[]')");
   const first = await runActions(app, toPerson, message, "");
   expect(first[0]).toMatchObject({ ok: true, detail: "已转发到「小王」，已用你的身份建群「项目 A：小王」（你、小王 和机器人）" });
   const again = await runActions(app, toPerson, { ...message, key: "lark:om_b", message: { ...message.message!, id: "om_b" } }, "");
@@ -147,7 +147,7 @@ it("forward 经飞书处理者找目标：拉机器人进群、建三人群只�
   expect(cli.filter(a => a.includes("+chat-create"))).toHaveLength(1);
   expect(sent.map(s => s.chat)).toEqual(["oc_duty", "oc_made", "oc_made"]);
   expect(new Set(sent.map(s => s.uuid)).size).toBe(3);
-  expect(audits()).toBe(before);
+  expect(await audits()).toBe(before);
 
   const identity = { userId: "owner", loginUserId: "owner", decisionUserId: "owner" };
   expect(execute).toHaveBeenCalledTimes(3);

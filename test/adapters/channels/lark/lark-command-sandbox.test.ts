@@ -14,7 +14,7 @@ import { testApp } from "../../../helpers.ts";
 
 const support = sandboxSupport();
 it.skipIf(!support.ok)("飞书 CLI 由同身份执行器读写两处登录，Agent 看不到模拟凭据 " + (support.reason ?? ""), async () => {
-  const app = testApp();
+  const app = await testApp();
   const root = mkdtempSync(join(tmpdir(), "lark-sandbox-"));
   const home = join(root, "home"), cwd = join(root, "work"), pkg = join(root, "cli");
   const binary = join(pkg, "bin/lark-cli"), script = join(pkg, "scripts/run.js");
@@ -29,7 +29,7 @@ it.skipIf(!support.ok)("飞书 CLI 由同身份执行器读写两处登录，Age
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   app.config.agents.ownSandbox.mode = "require";
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
-  const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd });
+  const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd });
   const box = prep.isolation.box!;
   box.plan.ro.push(home); // Make the fake HOME visible under /tmp before applying its login masks.
   try {
@@ -39,7 +39,7 @@ it.skipIf(!support.ok)("飞书 CLI 由同身份执行器读写两处登录，Age
     expect((await once(child, "close"))[0], stderr).toBe(0);
     expect(readFileSync(join(login, "state"), "utf8")).toBe("renewed\n");
   } finally {
-    revokeToolToken(prep.token); await server.close(); vi.restoreAllMocks(); vi.unstubAllEnvs();
+    await revokeToolToken(prep.token); await server.close(); vi.restoreAllMocks(); vi.unstubAllEnvs();
     app.db.close(); rmSync(root, { recursive: true, force: true }); rmSync(app.home, { recursive: true, force: true });
   }
 });

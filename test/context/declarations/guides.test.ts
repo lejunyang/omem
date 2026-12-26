@@ -114,7 +114,7 @@ describe("H0 指南声明", () => {
     { target: "reviewer", spec: undefined, role: "reviewer", agent: undefined },
     { target: "sample-profile", spec: undefined, role: undefined, agent: "sample-profile" },
   ])("save_skill 默认挂到 $target，写种类同时覆盖技能和档案", async ({ target, spec, role, agent }) => {
-    const app = testApp();
+    const app = await testApp();
     try {
       saveAgentSpec(app, { name: "sample-profile", description: "示例档案", prompt: "按材料回答。" }, "user");
       const result = await callTool({
@@ -130,34 +130,34 @@ describe("H0 指南声明", () => {
     } finally { app.db.close(); }
   });
 
-  it("存储表在经过现有迁移的临时数据库中存在", () => {
+  it("存储表在经过现有迁移的临时数据库中存在", async () => {
     const db = openDb(":memory:");
     try {
-      const tables = new Set(all<{ name: string }>(db, "select name from sqlite_master where type = 'table'").map(r => r.name));
+      const tables = new Set((await all<{ name: string }>(db, "select name from sqlite_master where type = 'table'")).map(r => r.name));
       for (const d of guides) for (const table of [...d.storage.tables ?? [], ...(d.storage.subsetOf ?? []).flatMap(s => s.tables)]) expect(tables.has(table), `${d.id}: ${table}`).toBe(true);
     } finally { db.close(); }
   });
 
   it("通用回复改判和 outcome-review 的真实写表不归 cases", async () => {
-    const app = testApp();
+    const app = await testApp();
     const writes = vi.spyOn(dbEntry, "run");
     const writtenTables = () => [...new Set(writes.mock.calls.flatMap(([, sql]) =>
       [...sql.matchAll(/\b(?:update|insert into)\s+(reply_\w+)/gi)].map(m => m[1])))].sort();
     try {
-      const thread = createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
-      addMessage(app, thread.id, "user", "项目 A 的排期在哪？");
-      const answer = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查排期", input: { conversationId: thread.id } });
-      addMessage(app, thread.id, "assistant", "排期在项目 A 的文档里。", answer.id);
-      run(app.db, 'update reply_outcomes set label = ?, "by" = ?, confidence = ? where run_id = ?', "unrelated", "示例判官", 0.9, answer.id);
+      const thread = await createThread(app, { userId: "owner", spaceId: "personal", channel: "web" });
+      await addMessage(app, thread.id, "user", "项目 A 的排期在哪？");
+      const answer = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查排期", input: { conversationId: thread.id } });
+      await addMessage(app, thread.id, "assistant", "排期在项目 A 的文档里。", answer.id);
+      await run(app.db, 'update reply_outcomes set label = ?, "by" = ?, confidence = ? where run_id = ?', "unrelated", "示例判官", 0.9, answer.id);
       writes.mockClear();
       const ctx = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" } as const;
       const revised = await callTool(ctx, "revise_reply_outcome", { run_id: answer.id, label: "resolved", why: "提问的人确认找到了排期。" });
       expect(revised.isError, revised.text).toBe(false);
       expect(writtenTables()).toEqual(["reply_outcomes"]);
-      expect(one<{ revised_label: string }>(app.db, "select revised_label from reply_outcomes where run_id = ?", answer.id)?.revised_label).toBe("resolved");
+      expect((await one<{ revised_label: string }>(app.db, "select revised_label from reply_outcomes where run_id = ?", answer.id))?.revised_label).toBe("resolved");
       expect(contextKindsForTool("revise_reply_outcome", "write")).not.toContain("cases");
 
-      const sweep = createRun(app, { userId: "owner", kind: "outcome-review", spaceId: "personal", title: "回扫排期答复", input: { picks: [{ runId: answer.id }] } });
+      const sweep = await createRun(app, { userId: "owner", kind: "outcome-review", spaceId: "personal", title: "回扫排期答复", input: { picks: [{ runId: answer.id }] } });
       writes.mockClear();
       const reviewed = await callTool({ ...ctx, runId: sweep.id, role: "outcome-reviewer" }, "review_reply_outcomes", { tasks: [{
         title: "查项目 A 排期", type: "排期查询", new_type: { description: "查项目排期的文档位置" }, outcome: "done",
@@ -165,7 +165,7 @@ describe("H0 指南声明", () => {
       }] });
       expect(reviewed.isError, reviewed.text).toBe(false);
       expect(writtenTables()).toEqual(["reply_outcomes", "reply_tasks"]);
-      const task = one<{ title: string }>(app.db, "select title from reply_tasks where run_id = ?", sweep.id);
+      const task = await one<{ title: string }>(app.db, "select title from reply_tasks where run_id = ?", sweep.id);
       expect(task?.title).toBe("查项目 A 排期");
       expect(contextKindsForTool("review_reply_outcomes", "write")).not.toContain("cases");
       expect(cases[0].maintenance).not.toContain(sweep.kind);

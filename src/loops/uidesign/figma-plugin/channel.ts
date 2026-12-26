@@ -49,8 +49,8 @@ const POLL_MS = 25_000;
 /** Results carry node trees and a few images. */
 export const RESULT_LIMIT = 24 * 1024 * 1024;
 
-export function offlineText(app: App, userId: string) {
-  return `${userName(app, userId) || "你"}的 Figma 插件没开着：请在 Figma 里从菜单启动 omem 插件（Plugins → omem），开着的时候才能读选中、画图和标注`;
+export async function offlineText(app: App, userId: string) {
+  return `${await userName(app, userId) || "你"}的 Figma 插件没开着：请在 Figma 里从菜单启动 omem 插件（Plugins → omem），开着的时候才能读选中、画图和标注`;
 }
 
 export class FigmaPluginChannel {
@@ -146,9 +146,9 @@ export class FigmaPluginChannel {
   }
 
   /** The open plugin a call goes to: the one with this file (key or name) when asked, else the most recently active. */
-  pick(userId: string, file?: string) {
+  async pick(userId: string, file?: string) {
     const list = this.open(userId);
-    if (!list.length) throw new HttpError(409, offlineText(this.app, userId));
+    if (!list.length) throw new HttpError(409, await offlineText(this.app, userId));
     if (!file?.trim()) return list[0];
     const want = file.trim();
     const hit = list.find((c) => c.fileKey === want || c.fileName === want || (c.fileKey && want.includes(`/${c.fileKey}`)));
@@ -160,10 +160,10 @@ export class FigmaPluginChannel {
    * Give a task to one of the person's open plugins and wait for its result. A plugin that is not open
    * answers at once (no waiting); a task not answered in time fails and the plugin is told to drop it.
    */
-  send(input: { userId: string; runId: string | null; kind: CanvasTaskKind; args: Record<string, unknown>; title: string; file?: string; timeoutMs: number }): Promise<CanvasResult> {
-    let target: ReturnType<FigmaPluginChannel["pick"]>;
+  async send(input: { userId: string; runId: string | null; kind: CanvasTaskKind; args: Record<string, unknown>; title: string; file?: string; timeoutMs: number }): Promise<CanvasResult> {
+    let target: Awaited<ReturnType<FigmaPluginChannel["pick"]>>;
     try {
-      target = this.pick(input.userId, input.file);
+      target = await this.pick(input.userId, input.file);
     } catch (e) {
       return Promise.resolve({ ok: false, error: (e as Error).message });
     }

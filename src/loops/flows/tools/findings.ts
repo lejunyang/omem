@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import {
   PERSON_ROLES, type Writer as FindingWriter, type Finding, RECORDED_KINDS, recordFinding, listFindings,
@@ -22,11 +23,11 @@ const findingPerson = z.object({ id: z.string().trim().min(1).describe("飞书 o
 const lineRefs = z.array(z.string()).min(1).max(20).describe("引用，src:<材料id>#L起-L止，至少一条");
 
 /** Who writes, as sources/findings.ts records it: the run's profile or role, or the person. */
-function findingWriter(ctx: ToolContext): FindingWriter {
+async function findingWriter(ctx: ToolContext): Promise<FindingWriter> {
   const userId = ctx.userId;
   return {
     userId, runId: ctx.runId, by: ctx.actor === "user" ? `user:${userId}` : (ctx.spec ?? ctx.role ?? ctx.agentProfile ?? "agent"), scope: ctx.spaces,
-    itemScope: itemScope(ctx.app, userId, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null,
+    itemScope: (await itemScope(ctx.app, userId, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces)).spaceIds ?? null,
   };
 }
 
@@ -51,10 +52,10 @@ async function findingToItem(ctx: ToolContext, itemId: string, kind: string, sum
 async function wholeChatToItem(ctx: ToolContext, findingId: string, itemId: string | undefined) {
   if (!itemId) return "whole_chat 要和 item_id 一起用，没有挂群";
   const userId = ctx.userId;
-  const item = findItem(ctx.app, itemId);
-  const readable = itemScope(ctx.app, userId, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces).spaceIds ?? null;
+  const item = await findItem(ctx.app, itemId);
+  const readable = (await itemScope(ctx.app, userId, ctx.itemDiscoverySpaces === undefined ? ctx.spaces : ctx.itemDiscoverySpaces)).spaceIds ?? null;
   if (!item || item.userId !== userId || (readable && !readable.includes(item.spaceId))) return "没有挂群：不能发现该事项";
-  const row = one<{ chat_id: string | null; refs: string }>(ctx.app.db, "select chat_id, refs from source_findings where id = ?", findingId);
+  const row = await one<{ chat_id: string | null; refs: string }>(ctx.app.db, "select chat_id, refs from source_findings where id = ?", findingId);
   if (!row?.chat_id) return "引用的不是群聊，没有挂群";
   const { linkChatFromFinding } = await import("../follow/places.ts");
   const r = await linkChatFromFinding(ctx.app, { findingId, itemId, chatId: row.chat_id, userId, runId: ctx.runId, refs: JSON.parse(row.refs) as string[] });
@@ -78,8 +79,8 @@ export function registerFindingTools() {
       })).min(1).max(50),
     }),
     handler: async (ctx, a) => {
-      writeSpace(ctx);
-      const w = findingWriter(ctx);
+      await writeSpace(ctx);
+      const w = await findingWriter(ctx);
       const out: string[] = [];
       for (const [i, f] of a.findings.entries()) {
         try {
@@ -104,19 +105,19 @@ export function registerFindingTools() {
       since: z.string().optional().describe("ISO 时间，只要这之后记的"), before: z.string().optional().describe("ISO 时间，只要这之前记的（翻页）"),
       limit: z.number().int().min(1).max(200).optional(), include_revised: z.boolean().optional(),
     }),
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       if (!a.item_id && !a.source && !a.chat_id) throw new HttpError(400, "给 item_id、source 或 chat_id 之一");
       const userId = ctx.userId;
-      const list = listFindings(ctx.app, userId, { item: a.item_id, source: a.source?.replace(/^src:/, "").replace(/#.*$/, ""), chat: a.chat_id, since: a.since, before: a.before, limit: a.limit ?? 50, scope: ctx.spaces });
+      const list = await listFindings(ctx.app, userId, { item: a.item_id, source: a.source?.replace(/^src:/, "").replace(/#.*$/, ""), chat: a.chat_id, since: a.since, before: a.before, limit: a.limit ?? 50, scope: ctx.spaces });
       if (!list.length) return "没有整理结果（或你看不到它们引用的材料）。";
-      return list.map((f) => {
-        const line = citeText(ctx.app, `sf:${f.id}`, findingLine(f, ctx.app.config.timezone));
+      return (await seqMap(list, async (f) => {
+        const line = await citeText(ctx.app, `sf:${f.id}`, findingLine(f, ctx.app.config.timezone));
         if (!a.include_revised || !f.revises) return line;
-        const chain = findingChain(ctx.app, f.id, userId, ctx.spaces);
+        const chain = await findingChain(ctx.app, f.id, userId, ctx.spaces);
         const reason = chain.find((x) => x.id === f.id)?.reason;
         const older = chain.filter((x) => x.id !== f.id && x.createdAt <= f.createdAt);
         return `${line}${reason ? `\n  修订依据：${reason}` : ""}\n  之前的版本：\n${older.map((x) => `    · ${x.id} [${x.kind}] ${x.summary}（${x.by}${x.reason ? `；当时的修订依据：${x.reason}` : ""}）`).join("\n")}`;
-      }).join("\n");
+      })).join("\n");
     },
   });
 
@@ -135,10 +136,10 @@ export function registerFindingTools() {
       reason: z.string().trim().min(1).max(500).describe("依据：读材料看到了什么"),
     }),
     handler: async (ctx, a) => {
-      writeSpace(ctx);
-      const w = findingWriter(ctx);
-      const old = currentFinding(ctx.app, a.finding_id, w.userId, ctx.spaces);
-      requireReadBefore(ctx.app, ctx.runId, w.userId, JSON.parse(old.refs) as string[], a.refs ?? []);
+      await writeSpace(ctx);
+      const w = await findingWriter(ctx);
+      const old = await currentFinding(ctx.app, a.finding_id, w.userId, ctx.spaces);
+      await requireReadBefore(ctx.app, ctx.runId, w.userId, JSON.parse(old.refs) as string[], a.refs ?? []);
       const id = await reviseFinding(ctx.app, old.id, { retract: a.wrong, reason: a.reason, patch: { kind: a.kind, summary: a.summary, refs: a.refs, itemId: a.item_id, topic: a.topic } }, w);
       if (a.wrong) return `已把 ${old.id} 标为误判（${id}），之后不再给别的运行`;
       const itemId = a.item_id === undefined ? old.item_id : a.item_id;
@@ -166,16 +167,16 @@ export function registerFindingTools() {
     handler: async (ctx, a) => {
       // Profiles of people and groups are the people kind (src/context/sources/context.ts): not written while it is off.
       requireContextOpen("people", "写画像");
-      writeSpace(ctx);
-      const w = findingWriter(ctx);
+      await writeSpace(ctx);
+      const w = await findingWriter(ctx);
       if ((a.revises || a.retract) && !a.reason) throw new HttpError(400, "修订或标有误要写 reason（依据）");
       if (a.retract) {
         if (!a.revises) throw new HttpError(400, "retract 要和 revises（那条事实的 id）一起用");
-        const old = currentFact(ctx.app, a.revises, w.userId, ctx.spaces);
-        requireReadBefore(ctx.app, ctx.runId, w.userId, JSON.parse(old.refs) as string[]);
-        return `已把 ${old.id} 标为有误（${retractProfileFact(ctx.app, old.id, a.reason!, w)}）`;
+        const old = await currentFact(ctx.app, a.revises, w.userId, ctx.spaces);
+        await requireReadBefore(ctx.app, ctx.runId, w.userId, JSON.parse(old.refs) as string[]);
+        return `已把 ${old.id} 标为有误（${await retractProfileFact(ctx.app, old.id, a.reason!, w)}）`;
       }
-      if (a.revises) requireReadBefore(ctx.app, ctx.runId, w.userId, [], a.refs);
+      if (a.revises) await requireReadBefore(ctx.app, ctx.runId, w.userId, [], a.refs);
       const r = await writeProfileFact(ctx.app, { subject: a.subject, aspect: a.aspect, kindCode: a.kind_code, topic: a.topic ?? null, text: a.text, refs: a.refs, itemId: a.item_id, revises: a.revises ?? null, reason: a.reason ?? null }, w);
       return r.action === "merged" ? `这条事实已有（${r.id}，${r.subject}），补上了引用` : r.action === "revised" ? `已修订 ${a.revises} → ${r.id}（${r.subject}）` : `已记下 ${r.id}（${r.subject}）`;
     },
@@ -186,12 +187,12 @@ export function registerFindingTools() {
     write: false,
     description: "读群或人的画像：subject 写 chat:<群 id> 或 person:<open_id / 邮箱 / 人物卡页面 people/…>。只给你能看到全部引用材料的事实。过期的默认不给（include_stale 时带上并标出）：最近在谈的事两周、人在做的事三周、谁在推和关键人物一个月没有新引用，或在做的事指向的事项已经结束。",
     schema: z.object({ subject: z.string().trim().min(1), include_stale: z.boolean().optional() }),
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       requireContextOpen("people", "读画像");
-      const p = readProfile(ctx.app, ctx.userId, a.subject, { includeStale: a.include_stale, scope: ctx.spaces });
+      const p = await readProfile(ctx.app, ctx.userId, a.subject, { includeStale: a.include_stale, scope: ctx.spaces });
       const head = `${p.subject}${p.name ? `「${p.name}」` : ""}`;
       if (!p.facts.length) return `${head}：还没有你能看到的画像事实。`;
-      return `${head}\n${p.facts.map((f) => citeText(ctx.app, `pf:${f.id}`, `- ${f.id} [${f.aspect}${f.topic ? `：${f.topic}` : ""}] ${f.text}${f.itemId ? `（事项 ${f.itemId}）` : ""}${f.stale ? "（过期）" : ""}\n  ${f.refs.join(" ")} · 更新于 ${f.updatedAt.slice(0, 10)} · ${f.by}`)).join("\n")}`;
+      return `${head}\n${(await seqMap(p.facts, (f) => citeText(ctx.app, `pf:${f.id}`, `- ${f.id} [${f.aspect}${f.topic ? `：${f.topic}` : ""}] ${f.text}${f.itemId ? `（事项 ${f.itemId}）` : ""}${f.stale ? "（过期）" : ""}\n  ${f.refs.join(" ")} · 更新于 ${f.updatedAt.slice(0, 10)} · ${f.by}`))).join("\n")}`;
     },
   });
 }

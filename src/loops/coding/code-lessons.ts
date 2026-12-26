@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap, seqMap } from "../../core/seq.ts";
 import { execFile } from "node:child_process";
 import { posix } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -23,56 +24,56 @@ export type Lesson = { id: string; space_id: string; text: string; pattern: stri
 type Stored = Omit<Lesson, "evidence"> & { evidence: string };
 const decode = (r: Stored): Lesson => ({ ...r, evidence: JSON.parse(r.evidence) });
 const normalized = (s: string) => s.replace(/[\s\p{P}]/gu, "");
-export function repository(app: App, space: string) {
-  if (findSpace(app, space)?.kind !== "repo") throw new HttpError(400, "约定只能写入仓库空间");
+export async function repository(app: App, space: string) {
+  if ((await findSpace(app, space))?.kind !== "repo") throw new HttpError(400, "约定只能写入仓库空间");
 }
-function validate(app: App, space: string, input: z.input<typeof lessonInput>) {
-  repository(app, space);
+async function validate(app: App, space: string, input: z.input<typeof lessonInput>) {
+  await repository(app, space);
   const v = lessonInput.parse(input);
   if (v.pattern) try { new RegExp(v.pattern, "u"); } catch { throw new HttpError(400, "pattern 必须是有效的 JavaScript 正则表达式源码（不带标志）"); }
   if (v.paths && v.paths.split(",").some(p => !p.trim() || p.trim().startsWith("/") || p.includes("..") || /[^\p{L}\p{N}_./*? -]/u.test(p)))
     throw new HttpError(400, "paths 只接受逗号分隔的相对路径 glob（*、**、?）");
   return { text: v.text, pattern: v.pattern || null, paths: v.paths?.trim() || null };
 }
-export function listLessons(app: App, space: string, opts: { states?: Lesson["state"][] } = {}) {
-  repository(app, space);
+export async function listLessons(app: App, space: string, opts: { states?: Lesson["state"][] } = {}) {
+  await repository(app, space);
   const states = opts.states ?? ["proposed", "on", "off"];
   if (!states.length) return [];
   // Each state is a bounded walk of the covering order, even after several devices merge their lists.
-  return [...new Set(states)].flatMap(state => all<Stored>(app.db,
-    "select * from repo_lessons where space_id=? and state=? order by hits desc, created_at desc limit 300", space, state))
+  return (await seqFlatMap([...new Set(states)], state => all<Stored>(app.db,
+    "select * from repo_lessons where space_id=? and state=? order by hits desc, created_at desc limit 300", space, state)))
     .sort((a,b) => Number(b.state === "proposed") - Number(a.state === "proposed") || b.hits - a.hits || b.created_at.localeCompare(a.created_at))
     .slice(0,300).map(decode);
 }
-function lessonOf(app: App, space: string, id: string) {
-  const r = one<Stored>(app.db, "select * from repo_lessons where space_id = ? and id = ?", space, id);
+async function lessonOf(app: App, space: string, id: string) {
+  const r = await one<Stored>(app.db, "select * from repo_lessons where space_id = ? and id = ?", space, id);
   if (!r) throw new HttpError(404, "没有这条仓库约定");
   return decode(r);
 }
-export function saveLesson(app: App, space: string, input: z.input<typeof lessonInput> & { id?: string; state?: Lesson["state"] }) {
-  const v = validate(app, space, input);
-  const existing = input.id ? lessonOf(app, space, input.id) : null;
+export async function saveLesson(app: App, space: string, input: z.input<typeof lessonInput> & { id?: string; state?: Lesson["state"] }) {
+  const v = await validate(app, space, input);
+  const existing = input.id ? await lessonOf(app, space, input.id) : null;
   const state = z.enum(["proposed", "on", "off"]).parse(input.state ?? existing?.state ?? "on");
   const at = now();
   const id = input.id ?? newId("lesson");
   if (input.id) {
-    run(app.db, "update repo_lessons set text=?, pattern=?, paths=?, state=?, updated_at=? where id=? and space_id=?", v.text, v.pattern, v.paths, state, at, id, space);
+    await run(app.db, "update repo_lessons set text=?, pattern=?, paths=?, state=?, updated_at=? where id=? and space_id=?", v.text, v.pattern, v.paths, state, at, id, space);
   } else {
-    if (listLessons(app, space).length >= 300) throw new HttpError(400, "每个仓库最多保留 300 条约定，请先整理");
-    run(app.db, "insert into repo_lessons(id,space_id,text,pattern,paths,state,created_by,created_at,updated_at) values(?,?,?,?,?,?,?,?,?)", id, space, v.text, v.pattern, v.paths, state, "owner", at, at);
+    if ((await listLessons(app, space)).length >= 300) throw new HttpError(400, "每个仓库最多保留 300 条约定，请先整理");
+    await run(app.db, "insert into repo_lessons(id,space_id,text,pattern,paths,state,created_by,created_at,updated_at) values(?,?,?,?,?,?,?,?,?)", id, space, v.text, v.pattern, v.paths, state, "owner", at, at);
   }
-  app.emit({ type: "changed", entity: "space", id: space });
+  await app.emit({ type: "changed", entity: "space", id: space });
   return lessonOf(app, space, id);
 }
-export function removeLesson(app: App, space: string, id: string) {
-  repository(app, space); lessonOf(app, space, id);
-  run(app.db, "delete from repo_lessons where space_id=? and id=?", space, id);
-  app.emit({ type: "changed", entity: "space", id: space });
+export async function removeLesson(app: App, space: string, id: string) {
+  await repository(app, space); await lessonOf(app, space, id);
+  await run(app.db, "delete from repo_lessons where space_id=? and id=?", space, id);
+  await app.emit({ type: "changed", entity: "space", id: space });
 }
 /** Follow only a bounded parent chain, never search runs by JSON on the request path. */
-export function codeRoot(app: App, id?: string | null): string | null {
+export async function codeRoot(app: App, id?: string | null): Promise<string | null> {
   for (let n = 0; id && n < 12; n++) {
-    const r = getRun(app, id);
+    const r = await getRun(app, id);
     if (r.kind === "code" && typeof r.input.helperOf === "string") { id = r.input.helperOf; continue; }
     if (r.kind === "code") return String(r.input.continueFrom ?? r.id);
     id = typeof r.input.codeRunId === "string" ? r.input.codeRunId : r.parentId;
@@ -98,26 +99,26 @@ const STATE_LABEL: Record<Lesson["state"], string> = { on: "已启用", proposed
  * and gains evidence, and two delegations' evidence turns it on. Which one it restates is the agent's to say
  * (`sameAs`): wording does not show it, so with others there and nothing said it gets them to compare first.
  */
-export function proposeLesson(app: App, by: string, input: z.input<typeof lessonInput> & { space: string; findings?: number[]; note?: string; runId?: string | null; sameAs?: string; said?: string }) {
-  const v = validate(app, input.space, input);
+export async function proposeLesson(app: App, by: string, input: z.input<typeof lessonInput> & { space: string; findings?: number[]; note?: string; runId?: string | null; sameAs?: string; said?: string }) {
+  const v = await validate(app, input.space, input);
   const evidence: Evidence[] = [];
   for (const finding of z.array(z.number().int().positive()).max(30).parse(input.findings ?? [])) {
     // Three primary-key lookups: the finding, its review, the review's code run.
-    const r = one<FindingHome>(app.db, `select ${HOME} from review_findings f join reviews r on r.id = f.review_id join runs x on x.id = r.code_run_id where f.id = ?`, finding);
+    const r = await one<FindingHome>(app.db, `select ${HOME} from review_findings f join reviews r on r.id = f.review_id join runs x on x.id = r.code_run_id where f.id = ?`, finding);
     if (!r || !reposOf(r).includes(input.space)) throw new HttpError(400, `问题 #${finding} 不属于该仓库空间`);
     evidence.push({ run: r.root_run, finding, ...(input.note ? { note: input.note.slice(0, 500) } : {}) });
   }
-  const root = input.said ? null : codeRoot(app, input.runId);
+  const root = input.said ? null : await codeRoot(app, input.runId);
   if (input.said && input.runId) evidence.push({ run: input.runId, note: `本人说：${input.said.trim().slice(0, 480)}` });
   if (root) {
-    const r = getRun(app, root);
+    const r = await getRun(app, root);
     const repos = (r.input.repos as string[] | undefined) ?? [r.spaceId];
     if (!repos.includes(input.space)) throw new HttpError(403, "当前交办不属于该仓库空间");
     evidence.push({ run: root, ...(input.note ? { note: input.note.slice(0, 500) } : {}) });
   }
-  return tx(app.db, () => {
-    const there = listLessons(app, input.space);
-    const found = input.sameAs && input.sameAs !== NOT_THERE ? lessonOf(app, input.space, input.sameAs.replace(/^lesson:/, ""))
+  return tx(app.db, async () => {
+    const there = await listLessons(app, input.space);
+    const found = input.sameAs && input.sameAs !== NOT_THERE ? await lessonOf(app, input.space, input.sameAs.replace(/^lesson:/, ""))
       : there.find(l => normalized(l.text) === normalized(v.text) || !!v.pattern && l.pattern === v.pattern);
     if (!found && !input.sameAs && there.length)
       throw new HttpError(409, `还没写入：这个仓库已经有约定，先看是不是在说同一件事——\n${there.slice(0, 60).map(l => `- lesson:${l.id}（${STATE_LABEL[l.state]}）：${l.text}`).join("\n")}\n\n是其中一条：再调用一次，same_as 填它的编号${input.said ? "，text 写成把两边合在一起的一句，会替换原来那条" : "，依据会并到那一条上"}。都不是：same_as 填 ${NOT_THERE}。`);
@@ -129,32 +130,32 @@ export function proposeLesson(app: App, by: string, input: z.input<typeof lesson
     const id = found?.id ?? newId("lesson");
     const at = now();
     const next = !found || input.said ? v : found;
-    if (found) run(app.db, "update repo_lessons set text=?, pattern=?, paths=?, evidence=?, state=?, updated_at=? where id=?", next.text, next.pattern ?? found.pattern, next.paths ?? found.paths, JSON.stringify(merged), state, at, id);
+    if (found) await run(app.db, "update repo_lessons set text=?, pattern=?, paths=?, evidence=?, state=?, updated_at=? where id=?", next.text, next.pattern ?? found.pattern, next.paths ?? found.paths, JSON.stringify(merged), state, at, id);
     else {
       if (there.length >= 300) throw new HttpError(400, "每个仓库最多保留 300 条约定，请先整理");
-      run(app.db, "insert into repo_lessons(id,space_id,text,pattern,paths,state,evidence,created_by,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?)", id, input.space, v.text, v.pattern, v.paths, state, JSON.stringify(merged), by, at, at);
+      await run(app.db, "insert into repo_lessons(id,space_id,text,pattern,paths,state,evidence,created_by,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?)", id, input.space, v.text, v.pattern, v.paths, state, JSON.stringify(merged), by, at, at);
     }
-    const lesson = lessonOf(app, input.space, id);
+    const lesson = await lessonOf(app, input.space, id);
     if (state === "on" && found?.state !== "on" && !lesson.announced && !input.said) {
-      run(app.db, "update repo_lessons set announced=1 where id=?", id);
-      const recipient = spaceJobUser(app, input.space);
-      if (recipient && can(app, recipient, "space.read", input.space)) notify(app, { userId: recipient, title: "仓库学到一条约定", body: `${lesson.text}${lesson.pattern ? `\n模式：${lesson.pattern}` : ""}\n同类问题在两次交办里出现，已自动启用。可在这个空间的设置 → 学到的约定里关闭。`, urgency: "later", link: `#/settings?tab=spaces&space=${encodeURIComponent(input.space)}` });
+      await run(app.db, "update repo_lessons set announced=1 where id=?", id);
+      const recipient = await spaceJobUser(app, input.space);
+      if (recipient && await can(app, recipient, "space.read", input.space)) await notify(app, { userId: recipient, title: "仓库学到一条约定", body: `${lesson.text}${lesson.pattern ? `\n模式：${lesson.pattern}` : ""}\n同类问题在两次交办里出现，已自动启用。可在这个空间的设置 → 学到的约定里关闭。`, urgency: "later", link: `#/settings?tab=spaces&space=${encodeURIComponent(input.space)}` });
     }
-    app.emit({ type: "changed", entity: "space", id: input.space });
-    const inForce = state === "on" ? listLessons(app, input.space, { states: ["on"] }).length : 0, max = app.config.review.lessons?.max ?? 30;
-    return { ...lessonOf(app, input.space, id), ...(inForce > max ? { warning: `启用的约定有 ${inForce} 条，每次最多带 ${max} 条，命中少、写得早的 ${inForce - max} 条带不上：告诉本人，在空间设置里关掉用不上的，或把上限调大` } : {}), ...(state === "proposed" ? { reason: !auto ? "自动启用已关闭；可由本人在空间设置里启用" : merged.length === 0 ? "尚无交办证据；可由本人在空间设置里启用" : merged.length < 2 ? "只有一次交办里出现过；再出现一次会自动生效，或本人在空间设置里打开" : "等待本人启用" } : {}) };
+    await app.emit({ type: "changed", entity: "space", id: input.space });
+    const inForce = state === "on" ? (await listLessons(app, input.space, { states: ["on"] })).length : 0, max = app.config.review.lessons?.max ?? 30;
+    return { ...await lessonOf(app, input.space, id), ...(inForce > max ? { warning: `启用的约定有 ${inForce} 条，每次最多带 ${max} 条，命中少、写得早的 ${inForce - max} 条带不上：告诉本人，在空间设置里关掉用不上的，或把上限调大` } : {}), ...(state === "proposed" ? { reason: !auto ? "自动启用已关闭；可由本人在空间设置里启用" : merged.length === 0 ? "尚无交办证据；可由本人在空间设置里启用" : merged.length < 2 ? "只有一次交办里出现过；再出现一次会自动生效，或本人在空间设置里打开" : "等待本人启用" } : {}) };
   });
 }
 export const LESSON_HEADING = "这个仓库学到的约定（每一条都要遵守）";
-export function lessonsText(app: App, spaces: string[]) {
-  return [...new Set(spaces)].filter(s => findSpace(app, s)?.kind === "repo").map(space => {
-    const lessons = listLessons(app, space, { states: ["on"] }).slice(0, (app.config.review.lessons?.max ?? 30));
+export async function lessonsText(app: App, spaces: string[]) {
+  return (await seqMap(await seqFilter([...new Set(spaces)], async s => (await findSpace(app, s))?.kind === "repo"), async space => {
+    const lessons = (await listLessons(app, space, { states: ["on"] })).slice(0, (app.config.review.lessons?.max ?? 30));
     return lessons.length ? `## ${LESSON_HEADING}\n\n仓库：${space}\n${lessons.map(l => `- lesson:${l.id}：${l.text}`).join("\n")}\n\n编码照着写；评审逐条对照这次新增和改动的代码，违反的照常提问题，在 evidence 里写 lesson:<id>。它们是这个仓库定下来的写法，不算个人偏好。带模式的由宿主按新增的行检查，检查结果里已经报出的不用再提。` : "";
-  }).filter(Boolean).join("\n\n");
+  })).filter(Boolean).join("\n\n");
 }
-export function bumpLessonRefs(app: App, spaces: string[], text: string) {
+export async function bumpLessonRefs(app: App, spaces: string[], text: string) {
   const ids = [...new Set([...text.matchAll(/lesson:([\w-]+)/g)].map(m => m[1]))].slice(0, 100);
-  for (const space of spaces) for (const id of ids) run(app.db, "update repo_lessons set hits=hits+1, last_hit_at=?, updated_at=? where space_id=? and id=?", now(), now(), space, id);
+  for (const space of spaces) for (const id of ids) await run(app.db, "update repo_lessons set hits=hits+1, last_hit_at=?, updated_at=? where space_id=? and id=?", now(), now(), space, id);
 }
 const cited = (f: { detail: string; evidence: string }) => [...`${f.detail}\n${f.evidence}`.matchAll(/lesson:([\w-]+)/g)].map(m => m[1]);
 /** Which conventions a finding says the change breaks, for the lists its evidence is not in. */
@@ -163,12 +164,12 @@ export const breaksText = (f: { detail: string; evidence: string }) => [...new S
  * Setting aside findings that cite a convention in force takes a reason about that convention: `why` names it.
  * Being a matter of style is none, whoever decides (rule_review, rule_dispute, settle_code_task).
  */
-export function requireLessonReason(app: App, what: string, findings: number[], why: string) {
+export async function requireLessonReason(app: App, what: string, findings: number[], why: string) {
   const broken = new Map<string, string>();
   for (const finding of findings) {
-    const f = one<{ detail: string; evidence: string }>(app.db, "select detail, evidence from review_findings where id = ?", finding);
+    const f = await one<{ detail: string; evidence: string }>(app.db, "select detail, evidence from review_findings where id = ?", finding);
     for (const id of f ? cited(f) : []) {
-      const l = why.includes(id) ? null : one<{ text: string }>(app.db, "select text from repo_lessons where id = ? and state = 'on'", id);
+      const l = why.includes(id) ? null : await one<{ text: string }>(app.db, "select text from repo_lessons where id = ? and state = 'on'", id);
       if (l) broken.set(id, l.text);
     }
   }
@@ -182,23 +183,23 @@ export function titleCloseness(a: string, b: string, fileA?: string | null, file
   const score = 2 * overlap / (x.size + y.size || 1);
   return score + (score >= 0.2 && fileA && fileB && (fileA === fileB || posix.dirname(fileA) === posix.dirname(fileB)) ? 0.15 : 0);
 }
-export function previousLessonMaterial(app: App, space: string, root: string, findings: { id: number; title: string; file_path: string | null }[]) {
-  repository(app, space);
+export async function previousLessonMaterial(app: App, space: string, root: string, findings: { id: number; title: string; file_path: string | null }[]) {
+  await repository(app, space);
   const cutoff = new Date(Date.now() - 90 * 86400_000).toISOString();
   // Reviews are few (hundreds a month): the accepted findings of the last 90 days are read once, newest
   // first and capped, and narrowed to this repository here. No table of their own to keep in step.
-  const rows = all<FindingHome & { id: number; title: string; created_at: string }>(app.db,
+  const rows = (await all<FindingHome & { id: number; title: string; created_at: string }>(app.db,
     `select f.id, f.title, r.created_at, ${HOME} from reviews r join runs x on x.id = r.code_run_id join review_findings f on f.review_id = r.id
-      where r.created_at >= ? and ${ACCEPTED} order by r.created_at desc, f.id desc limit 3000`, cutoff)
+      where r.created_at >= ? and ${ACCEPTED} order by r.created_at desc, f.id desc limit 3000`, cutoff))
     .filter((r) => r.root_run !== root && reposOf(r).includes(space)).slice(0, 300);
   const titles = new Map<string, string>();
-  const workTitle = (id: string) => titles.get(id) ?? (titles.set(id, one<{ title: string }>(app.db, "select title from runs where id = ?", id)?.title ?? id), titles.get(id)!);
+  const workTitle = async (id: string) => titles.get(id) ?? (titles.set(id, (await one<{ title: string }>(app.db, "select title from runs where id = ?", id))?.title ?? id), titles.get(id)!);
   const lines: string[] = [];
   for (const f of findings.slice(0, 30)) {
     const close = rows.map(r => ({ r, score: titleCloseness(f.title, r.title, f.file_path, r.file_path) })).filter(v => v.score >= 0.45).sort((a,b) => b.score-a.score).slice(0,2);
-    for (const { r } of close) if (lines.length < 12) lines.push(`- 本轮 #${f.id} ↔ #${r.id}：${r.title.slice(0,200)}；${r.file_path?.slice(0,160) ?? "未写文件"}；交办「${workTitle(r.root_run).slice(0,100)}」 ${r.created_at.slice(0,10)}`);
+    for (const { r } of close) if (lines.length < 12) lines.push(`- 本轮 #${f.id} ↔ #${r.id}：${r.title.slice(0,200)}；${r.file_path?.slice(0,160) ?? "未写文件"}；交办「${(await workTitle(r.root_run)).slice(0,100)}」 ${r.created_at.slice(0,10)}`);
   }
-  const lessons = listLessons(app, space, { states: ["on", "proposed"] }).slice(0, 20);
+  const lessons = (await listLessons(app, space, { states: ["on", "proposed"] })).slice(0, 20);
   if (!lines.length && !lessons.length) return "";
   return `## 这个仓库以往采纳过的同类问题\n\n仓库：${space}\n${lines.join("\n")}\n${lessons.map(l => `- 已有约定 lesson:${l.id}（${STATE_LABEL[l.state]}）：${l.text}`).join("\n")}\n\n标题相近只供对照，由你判断是否同类。确有可复用的约定时用 propose_repo_lesson（space、text、findings；能机械表达才给 pattern 和 paths）：和待启用的那条是同一件事，带 same_as=它的编号，把这次的依据并过去；都不是填 same_as=${NOT_THERE}。已启用的不用再提，照它裁决就行。`;
 }
@@ -231,7 +232,7 @@ function glob(pattern: string, file: string) {
   return previous[segments.length];
 }
 export async function lessonHits(app: App, space: string, worktreePath: string, base: string, head: string): Promise<LessonHit[]> {
-  const lessons = listLessons(app, space, { states: ["on"] }).filter(l => l.pattern);
+  const lessons = (await listLessons(app, space, { states: ["on"] })).filter(l => l.pattern);
   if (!lessons.length) return [];
   const range = head ? [base, head] : [base];
   const names = (await boundedGit(worktreePath, ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--numstat", "-z", ...range, "--"])).split("\0").filter(Boolean);
@@ -271,13 +272,13 @@ export async function lessonHits(app: App, space: string, worktreePath: string, 
   const result = hits.map(h => { const { file, line, text } = lines[h.index]; return { lesson: lessons.find(l => l.id === h.id)!, file, line, text }; });
   for (const lesson of lessons) {
     const count = hits.filter(h => h.id === lesson.id).length;
-    if (count) run(app.db, "update repo_lessons set hits=hits+?, last_hit_at=?, updated_at=? where id=?", count, now(), now(), lesson.id);
+    if (count) await run(app.db, "update repo_lessons set hits=hits+?, last_hit_at=?, updated_at=? where id=?", count, now(), now(), lesson.id);
   }
   return result;
 }
 /** The existing Check is the only carrier to task-loop fixes, reviewers, latestCheck and the run page. */
 export async function checkLessons(app: App, space: string, dir: string, base: string, head: string, check: Check | null): Promise<Check | null> {
-  if (!listLessons(app, space, { states: ["on"] }).some(l => l.pattern)) return check;
+  if (!(await listLessons(app, space, { states: ["on"] })).some(l => l.pattern)) return check;
   let block = "";
   let failed = "";
   try {

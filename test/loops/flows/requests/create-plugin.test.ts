@@ -48,10 +48,10 @@ export default (api) => {
 }
 /** 一件要建工单的事项，走到那一段，点了“建”。 */
 async function open(title: string) {
-  saveFlow(app, yaml("desk", [{ id: "ticket", name: "建工单", by: { object: "deskflow:ticket", create: true } }]), "owner");
-  const id = upsertItem(app, undefined, { title, spaceId: "team", userId: "wang" }, "user").id;
+  await saveFlow(app, yaml("desk", [{ id: "ticket", name: "建工单", by: { object: "deskflow:ticket", create: true } }]), "owner");
+  const id = (await upsertItem(app, undefined, { title, spaceId: "team", userId: "wang" }, "user")).id;
   await startFlow(app, id, "desk", { actor: "owner", userId: "wang" });
-  await submit(app, card(app, "request-ticket", "wang"));
+  await submit(app, await card(app, "request-ticket", "wang"));
   await work(app);
   return id;
 }
@@ -59,19 +59,19 @@ async function open(title: string) {
 it("隔离运行的插件也能建单，断开以后按幂等键认回来", async () => {
   await desk(true);
   const fine = await open("换一台显示器");
-  expect(itemObjects(app, fine, "wang")).toMatchObject([{ title: "工单 1", status: "open" }]);
+  expect(await itemObjects(app, fine, "wang")).toMatchObject([{ title: "工单 1", status: "open" }]);
   const lost = await open("断开的那张");
-  expect(itemObjects(app, lost, "wang")).toMatchObject([{ title: "工单 2" }]);
-  expect(pending(app, "request-ticket")).toEqual([]);
+  expect(await itemObjects(app, lost, "wang")).toMatchObject([{ title: "工单 2" }]);
+  expect(await pending(app, "request-ticket")).toEqual([]);
 });
 
 it("没有 find 的插件断在半路：不自己重试，请他先去看一眼", async () => {
   await desk(false);
   const id = await open("断开的那张");
-  const ask = card(app, "request-ticket", "wang");
+  const ask = await card(app, "request-ticket", "wang");
   expect(ask.question).toMatch(/没建成：连接断开了。不能确定建成没有。先到系统里看一眼/);
-  expect(tickets(app)).toMatchObject([{ state: "asking", object_id: null }]);
-  expect(itemObjects(app, id, "wang")).toEqual([]);
+  expect(await tickets(app)).toMatchObject([{ state: "asking", object_id: null }]);
+  expect(await itemObjects(app, id, "wang")).toEqual([]);
 });
 
 it("create 的写法不对就装不上；流程里只有能建的对象写得了 create: true", () => {
@@ -90,14 +90,14 @@ it("create 的写法不对就装不上；流程里只有能建的对象写得了
 });
 
 it("助手自己调建单、改单子的工具：每次先问；主人放开的只算他自己的；连着同意 5 次问要不要自动，上线合并的不问", async () => {
-  signIn(app, "wang");
-  signIn(app, "owner");
+  await signIn(app, "wang");
+  await signIn(app, "owner");
   expect(toolList().some((t) => t.name === "demoflow_story_create")).toBe(true);
   expect(rungOf(app, "demoflow_story_create")).toBe("ask");
-  setRung(app, "demoflow_story_create", "free");
+  await setRung(app, "demoflow_story_create", "free");
   app.config.approvals.waitSeconds = 0;
-  const call = (userId: string) => {
-    const r = createRun(app, { kind: "agent", spaceId: "team", title: "x", userId, input: {} });
+  const call = async (userId: string) => {
+    const r = await createRun(app, { kind: "agent", spaceId: "team", title: "x", userId, input: {} });
     return callTool({ app, runId: r.id, spaceId: "team", spaces: ["team"], writable: ["team"], tools: null, actor: "agent", role: "assistant", userId }, "demoflow_story_create", { title: "越过受理卡", idempotency_key: "k" });
   };
   expect((await call("wang")).text).toContain("需要本人批准");
@@ -105,13 +105,13 @@ it("助手自己调建单、改单子的工具：每次先问；主人放开的�
   expect((await call("owner")).isError).toBe(false);
   expect(created(app).map((c) => c.by)).toEqual(["owner"]);
 
-  const five = (tool: string) => {
-    setRung(app, tool, "ask");
-    for (let i = 0; i < 5; i++) run(app.db, "insert into asks(id,user_id,kind,question,options,allow_text,tool,status,approved,consumed,created_at,answered_at,context) values(?,'owner','approval','','[]',1,?,'answered',1,1,?,?,'{}')", `${tool}${i}`, tool, new Date().toISOString(), new Date().toISOString());
+  const five = async (tool: string) => {
+    await setRung(app, tool, "ask");
+    for (let i = 0; i < 5; i++) await run(app.db, "insert into asks(id,user_id,kind,question,options,allow_text,tool,status,approved,consumed,created_at,answered_at,context) values(?,'owner','approval','','[]',1,?,'answered',1,1,?,?,'{}')", `${tool}${i}`, tool, new Date().toISOString(), new Date().toISOString());
   };
-  five("demoflow_story_online");
-  expect(suggestPromotion(app, { tool: "demoflow_story_online", userId: "owner" }, () => true)).toBeNull();
-  const asked = suggestPromotion(app, { tool: "demoflow_story_online", userId: "owner" }, () => true, 5)!;
-  expect(getAsk(app, asked.id).question).toContain("最近 5 次你都批准了");
+  await five("demoflow_story_online");
+  expect(await suggestPromotion(app, { tool: "demoflow_story_online", userId: "owner" }, () => true)).toBeNull();
+  const asked = (await suggestPromotion(app, { tool: "demoflow_story_online", userId: "owner" }, () => true, 5))!;
+  expect((await getAsk(app, asked.id)).question).toContain("最近 5 次你都批准了");
   expect(pluginObjectKind(STORY)!.actions![0].to).toBe("online");
 });

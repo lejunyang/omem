@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../../core/db.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import YAML from "yaml";
@@ -69,14 +70,14 @@ export async function linkPlugin(app: App, input: string) {
 }
 
 /** Drop a link (the directory itself is left alone) and the trust that went with it. */
-export function unlinkPlugin(app: App, id: string) {
+export async function unlinkPlugin(app: App, id: string) {
   const all = readLinks(app);
   if (!all[id]) return false;
   delete all[id];
   writeLinks(app, all);
   setTrust(app, id, null);
-  forgetPluginHooks(app, id);
-  retireCredentialPlugin(app, id);
+  await forgetPluginHooks(app, id);
+  await retireCredentialPlugin(app, id);
   return true;
 }
 
@@ -191,13 +192,13 @@ export function watchLinkedPlugins(app: App, opts: { delayMs?: number } = {}) {
     clearTimeout(timers.get(key));
     timers.set(key, setTimeout(() => {
       timers.delete(key);
-      if (!stopped) void Promise.resolve().then(fn).catch((e) => console.warn(`[omem] 开发中的插件 ${key}：${(e as Error).message}`));
+      if (!stopped) void Promise.resolve().then(() => dbTurn(() => fn())).catch((e) => console.warn(`[omem] 开发中的插件 ${key}：${(e as Error).message}`));
     }, delay));
   };
   const reload = (id: string) => later(id, async () => {
     const { reloadLinked } = await import("../registry.ts");
     const p = await reloadLinked(app, id);
-    app.emit({ type: "plugin", plugin: id, conversationId: "" });
+    await app.emit({ type: "plugin", plugin: id, conversationId: "" });
     console.log(p ? `[omem] 开发中的插件 ${id} 有改动，已重新加载` : `[omem] 插件 ${id} 的链接去掉了`);
   });
   const watchDir = (id: string, dir: string) => watching.set(id, { dir, w: watchTree(dir, () => reload(id)) });

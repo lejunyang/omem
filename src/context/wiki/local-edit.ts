@@ -27,32 +27,32 @@ export function applyEdits(body: string, edits: PageEdit[]) {
   return body;
 }
 
-const localOnly = (app: App, runId: string | null | undefined, slug: string) => {
-  const input = runId ? json<{ edit?: boolean; brief?: { slug: string } }>(one<{ input: string }>(app.db, "select input from runs where id = ? and kind = 'wiki-write'", runId)?.input, {}) : {};
+const localOnly = async (app: App, runId: string | null | undefined, slug: string) => {
+  const input = runId ? json<{ edit?: boolean; brief?: { slug: string } }>((await one<{ input: string }>(app.db, "select input from runs where id = ? and kind = 'wiki-write'", runId))?.input, {}) : {};
   return !!input.edit && input.brief?.slug === slug;
 };
 
 /** 模型交来的一页：整页，或在现在这一版（有草稿就是草稿）上改几处。 */
-export function pageSent<T extends { title?: string; summary?: string; body?: string; edits?: PageEdit[] }>(app: App, runId: string | null | undefined, slug: string, now: () => Page | null, sent: T): T & Page {
+export async function pageSent<T extends { title?: string; summary?: string; body?: string; edits?: PageEdit[] }>(app: App, runId: string | null | undefined, slug: string, now: () => Page | null | Promise<Page | null>, sent: T): Promise<T & Page> {
   // 排队时页面被删了，就按新页写。
-  const only = localOnly(app, runId, slug) && !!now();
+  const only = await localOnly(app, runId, slug) && !!await now();
   if (!sent.edits?.length) {
     if (only) throw new HttpError(400, "这一页只改指出的几处：用 edits 交，每处写原文和改后的文字，不交整页 body。");
     if (!sent.title || !sent.summary || sent.body === undefined) throw new HttpError(400, "写整页要有 title、summary 和 body；只改几处用 edits。");
     return sent as T & Page;
   }
   if (sent.body !== undefined) throw new HttpError(400, "edits 和 body 只用一个：改几处用 edits，整页重写用 body。");
-  const draft = runId ? draftOf(app, runId) : null, page = draft?.slug === slug ? draft : now();
+  const draft = runId ? await draftOf(app, runId) : null, page = draft?.slug === slug ? draft : await now();
   if (!page) throw new HttpError(404, `还没有页面 ${slug}，新页用 body 交整页。`);
   const body = applyEdits(page.body, sent.edits);
-  if (only) noteChanged(app, runId!, now()?.body ?? "", body);
+  if (only) await noteChanged(app, runId!, (await now())?.body ?? "", body);
   return { ...sent, title: sent.title ?? page.title, summary: sent.summary ?? page.summary, body };
 }
 
 /** 核对时只看这些段。 */
-function noteChanged(app: App, runId: string, before: string, after: string) {
+async function noteChanged(app: App, runId: string, before: string, after: string) {
   const had = new Set(before.split("\n")), changed = after.split("\n").filter((l) => l.trim() && !had.has(l));
-  setRunOutput(app, runId, { checkOnly: `这一页只按抽检的意见改了几处，别的段落没有动。只核对${changed.length ? `下面这几段：原来指出的问题改对了没有，新写的说法有没有依据。别处的问题不用提：\n${changed.map((l) => `- ${l}`).join("\n")}` : "删掉几句之后前后还通不通，别处的问题不用提。"}` });
+  await setRunOutput(app, runId, { checkOnly: `这一页只按抽检的意见改了几处，别的段落没有动。只核对${changed.length ? `下面这几段：原来指出的问题改对了没有，新写的说法有没有依据。别处的问题不用提：\n${changed.map((l) => `- ${l}`).join("\n")}` : "删掉几句之后前后还通不通，别处的问题不用提。"}` });
 }
 
 const list = (findings: Finding[]) => findings.map((f, i) => `${i + 1}. [${f.kind}] “${f.quote}”\n   问题：${f.problem}\n   依据：${f.basis}${f.fix ? `\n   建议：${f.fix}` : ""}`).join("\n");

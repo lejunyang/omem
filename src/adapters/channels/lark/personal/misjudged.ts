@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { personalSpaceId } from "../../../../core/users.ts";
@@ -18,7 +19,7 @@ import { describeCondition } from "./my-capture.ts";
 /** `applies`: whether the rule is for this one (context/sources/filter/judged.ts). `gone`: it was not kept, and cannot be read any more. */
 export async function sayApplies(app: App, userId: string, what: { kind: string; target: string; messageId: string; rule: string }, applies: boolean): Promise<{ gone: boolean; proposed: boolean }> {
   const { gone, wrong } = await materialIntake().sayApplies(app, userId, { channel: "lark", ...what }, applies);
-  return { gone, proposed: wrong && await proposeSentence(app, userId, captureRules(app, userId).find((r) => r.id === what.rule)!) };
+  return { gone, proposed: wrong && await proposeSentence(app, userId, (await captureRules(app, userId)).find((r) => r.id === what.rule)!) };
 }
 
 // ---- writing the sentence another way ----------------------------------------------------
@@ -27,19 +28,19 @@ const KIND = "capture-sentence", ENOUGH = 3, UNDO_MS = 7 * 86400_000;
 type Change = { rule: string; name: string; before: CaptureCondition; after: CaptureCondition; cases: string[] };
 
 /** What the misjudged ones are, for telling them apart: a few words of a message, a document's title. */
-function wordsOf(app: App, userId: string, r: { kind: string; target: string; messageId: string; name: string }): string {
+async function wordsOf(app: App, userId: string, r: { kind: string; target: string; messageId: string; name: string }): Promise<string> {
   if (!r.messageId) return r.name ? `《${truncate(r.name, 40)}》` : "";
-  const text = saidIn(app, personalSpaceId(userId), r.messageId) ?? one<{ content: string }>(app.db, "select content from lark_messages where message_id = ?", r.messageId)?.content ?? "";
+  const text = await saidIn(app, personalSpaceId(userId), r.messageId) ?? (await one<{ content: string }>(app.db, "select content from lark_messages where message_id = ?", r.messageId))?.content ?? "";
   return truncate(text.replace(/\s+/g, " ").trim(), 40);
 }
 async function proposeSentence(app: App, userId: string, rule: CaptureRule): Promise<boolean> {
-  const earlier = all<{ state: string; created_at: string; change: string }>(app.db, "select state, created_at, change from proposals where kind = ? order by created_at desc", KIND).find((p) => (JSON.parse(p.change) as Change).rule === rule.id);
+  const earlier = (await all<{ state: string; created_at: string; change: string }>(app.db, "select state, created_at, change from proposals where kind = ? order by created_at desc", KIND)).find((p) => (JSON.parse(p.change) as Change).rule === rule.id);
   if (earlier?.state === "pending") return false;
-  const wrong = all<{ kind: string; target: string; messageId: string; name: string; detail: string }>(app.db, `select target_kind kind, target, message_id "messageId", name, detail from material_decisions
-    where user_id = ? and channel = 'lark' and decided_by = 'rule' and rule_id = ? and at > ? order by at desc limit 200`, userId, rule.id, earlier?.created_at ?? "")
+  const wrong = (await all<{ kind: string; target: string; messageId: string; name: string; detail: string }>(app.db, `select target_kind kind, target, message_id "messageId", name, detail from material_decisions
+    where user_id = ? and channel = 'lark' and decided_by = 'rule' and rule_id = ? and at > ? order by at desc limit 200`, userId, rule.id, earlier?.created_at ?? ""))
     .filter((r) => json<Check[]>(r.detail, []).some((c) => c.rule === rule.id && c.wrong));
   if (wrong.length < ENOUGH) return false;
-  const cases = wrong.flatMap((r) => wordsOf(app, userId, r) || []).slice(0, 5), says = sentenceOf(rule.conditions)!.says;
+  const cases = (await seqFlatMap(wrong, async (r) => await wordsOf(app, userId, r) || [])).slice(0, 5), says = sentenceOf(rule.conditions)!.says;
   if (!cases.length) return false;
   const after = withSentence(rule.conditions, truncate(`${says}（下面这几种不算：${cases.map((c) => `“${c}”`).join("、")}）`, SENTENCE));
   const home: Level = { level: "personal", userId, spaceId: personalSpaceId(userId) };
@@ -62,12 +63,12 @@ export const captureSentenceProposalKind: ProposalKind = {
     const { before, after, cases } = p.change as Change;
     return [{ label: "条件", before: describeCondition(before), after: describeCondition(after) }, { label: "你说判错的", before: null, after: cases.join("\n") }];
   },
-  commit(app, p, caller, action) {
+  async commit(app, p, caller, action) {
     if (action !== "adopt" && action !== "undo") return;
     const { rule: id, before, after } = p.change as Change, undo = action === "undo", [from, to] = undo ? [after, before] : [before, after];
-    const now = captureRules(app, caller.userId).find((r) => r.id === id);
+    const now = (await captureRules(app, caller.userId)).find((r) => r.id === id);
     if (!now || !sameJson(now.conditions, from)) throw new HttpError(409, "这条规则后来又改过，到“采集设置 → 采集哪些内容”里直接改");
-    saveCaptureRule(app, caller.userId, { conditions: to }, id);
+    await saveCaptureRule(app, caller.userId, { conditions: to }, id);
     return { resultRefs: [id], undoUntil: undo ? null : new Date(Date.now() + UNDO_MS).toISOString() };
   },
   summary(p) {

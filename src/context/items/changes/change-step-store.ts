@@ -1,3 +1,4 @@
+import { seqEach } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
 import { all, run } from "../../../core/db.ts";
@@ -51,27 +52,27 @@ const STEP_LABEL: Record<string, string> = {
   done: "已处理", checked: "已回查，仍在等", declined: "不执行", suggested: "仅建议", blocked: "未完成", submitted: "已调用，见结果", skipped: "未接手",
   noted: "只记着，没来问", lapsed: "没等到回答，收起了", executed: "已执行", failed: "执行失败", uncertain: "不确定，需要核对",
 };
-export function stepsOf(app: App, changeId: string) {
+export async function stepsOf(app: App, changeId: string) {
   return all<Step>(app.db, "select * from item_change_steps where change_id=? order by id", changeId);
 }
-export function stepViews(app: App, changeId: string) {
-  return stepsOf(app, changeId).map(s => ({ id: s.id, who: s.who, step: s.step, doneWhen: s.done_when, waitingFor: s.waiting_for, checkAt: s.check_at,
+export async function stepViews(app: App, changeId: string) {
+  return (await stepsOf(app, changeId)).map(s => ({ id: s.id, who: s.who, step: s.step, doneWhen: s.done_when, waitingFor: s.waiting_for, checkAt: s.check_at,
     status: s.state, statusLabel: STEP_LABEL[s.state], result: s.result, refs: json<string[]>(s.refs, []), runId: s.run_id }));
 }
-export function stepBrief(steps: ReturnType<typeof stepViews>) {
+export function stepBrief(steps: Awaited<ReturnType<typeof stepViews>>) {
   return steps.map(s => `下一步（${s.statusLabel}）：${s.waitingFor ? `等${s.waitingFor}，` : ""}${s.step}${s.checkAt ? `；回查 ${s.checkAt}` : ""}${s.result ? `；${s.result} ${s.refs.join(" ")}` : ""}`).join("\n");
 }
 
 /** The first declaration wins even when a batch is retried or another writer had already noted the change. */
-export function saveChangeSteps(app: App, itemId: string, changeId: string, batchId: string, anchor: string, steps: StepInput[] = []) {
-  if (!steps.length || stepsOf(app, changeId).length) return;
-  steps.forEach((s, i) => run(app.db, `insert into item_change_steps(id,change_id,batch_id,anchor,item_id,who,step,done_when,waiting_for,check_at,state,updated_at)
+export async function saveChangeSteps(app: App, itemId: string, changeId: string, batchId: string, anchor: string, steps: StepInput[] = []) {
+  if (!steps.length || (await stepsOf(app, changeId)).length) return;
+  await seqEach(steps, (s, i) => run(app.db, `insert into item_change_steps(id,change_id,batch_id,anchor,item_id,who,step,done_when,waiting_for,check_at,state,updated_at)
     values(?,?,?,?,?,?,?,?,?,?,?,?)`, `${changeId}:${i + 1}`, changeId, batchId, anchor, itemId, s.who, s.step, s.done_when,
   s.who === "other" ? s.waiting_for : null, s.who === "other" ? new Date(s.check_at).toISOString() : null, s.who === "other" ? "waiting" : "pending", now()));
 }
 
 /** These steps belong to a stage or another item, including any later checks. */
-export function settleUnqueuedSteps(app: App, changeId: string, state: "flow" | "skipped", result: string) {
-  run(app.db, "update item_change_steps set state=?,result=?,updated_at=? where change_id=? and state in ('pending','waiting')",
+export async function settleUnqueuedSteps(app: App, changeId: string, state: "flow" | "skipped", result: string) {
+  await run(app.db, "update item_change_steps set state=?,result=?,updated_at=? where change_id=? and state in ('pending','waiting')",
     state, result, now(), changeId);
 }

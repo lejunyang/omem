@@ -12,8 +12,8 @@ import { encodeProposalCursor, listMergedProposals } from "../../../src/kernel/p
 import { uiDesignSpecProposalKind as kind } from "../../../src/loops/uidesign/module/proposal-provider.ts";
 import { readSpec, readSpecFile, writeSpecFile } from "../../../src/loops/uidesign/spec.ts";
 
-describe("设计规范原表 provider", () => {
-  const app = testApp(), caller = { userId: "editor", runId: null };
+describe("设计规范原表 provider", async () => {
+  const app = await testApp(), caller = { userId: "editor", runId: null };
   const ctx: ToolContext = { app, userId: "owner", runId: null, spaceId: "demo", spaces: ["demo"], actor: "agent", tools: null };
   let server: Awaited<ReturnType<typeof startServer>>;
   let headers: { authorization: string };
@@ -32,27 +32,27 @@ describe("设计规范原表 provider", () => {
 
   beforeAll(async () => {
     for (const id of ["demo", "other"]) {
-      createSpace(app, { id, name: id });
-      updateSpace(app, id, { settings: { uidesign: { spec: "example-spec" } } });
+      await createSpace(app, { id, name: id });
+      await updateSpace(app, id, { settings: { uidesign: { spec: "example-spec" } } });
     }
-    writeSpecFile(app, "example-spec", "tokens.json", JSON.stringify({ version: 1, space: [0, 8], radius: [0, 4] }), "owner");
-    for (const id of ["editor", "reader", "outsider"]) createUser(app, { id, name: id });
-    addMember(app, "demo", "editor", "reader");
-    addMember(app, "demo", "reader", "reader");
-    addMember(app, "other", "outsider", "reader");
+    await writeSpecFile(app, "example-spec", "tokens.json", JSON.stringify({ version: 1, space: [0, 8], radius: [0, 4] }), "owner");
+    for (const id of ["editor", "reader", "outsider"]) await createUser(app, { id, name: id });
+    await addMember(app, "demo", "editor", "reader");
+    await addMember(app, "demo", "reader", "reader");
+    await addMember(app, "other", "outsider", "reader");
     for (const id of ["editor", "outsider"])
-      run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,'uidesign.spec.edit','global','','allow','0','owner','0')", id);
-    headers = { authorization: "Bearer " + createApiToken(app, "editor", "test") };
+      await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,'uidesign.spec.edit','global','','allow','0','owner','0')", id);
+    headers = { authorization: "Bearer " + await createApiToken(app, "editor", "test") };
     server = await startServer(app, { port: 0, quiet: true });
   });
   afterAll(async () => { await server.close(); app.db.close(); });
 
   it("原能力用户经旧 HTTP 采纳，provider 映射状态并保留决定人与 commit", async () => {
     const p = await propose("space", [0, 8, 16]), detail = await kind.read(app, p.id, caller);
-    expect(can(app, caller.userId, "space.manage", "demo")).toBe(false);
+    expect(await can(app, caller.userId, "space.manage", "demo")).toBe(false);
     expect(detail.actions).toEqual(["adopt", "reject"]);
     expect(detail.proposal).toMatchObject({ state: "pending", nativeState: "pending", origin: { userId: "owner" }, evidence: { refs: ["src:s_demo#L3-L9"] }, decision: null });
-    expect(kind.decision(app, detail.proposal)).toBeNull();
+    expect(await kind.decision(app, detail.proposal)).toBeNull();
     expect(detail.diff[0].before).toContain('"space"');
     expect(JSON.parse(detail.diff[0].after!).space).toEqual([0, 8, 16]);
     expect(kind.summary(detail.proposal).link).toBe("#/uidesign/specs/example-spec");
@@ -95,7 +95,7 @@ describe("设计规范原表 provider", () => {
 
   it("原接口处理后版本冲突，旧数据未记创建者时返回 null", async () => {
     const p = await propose("radius", [0, 3]);
-    run(app.db, "update uidesign_spec_proposals set created_by='' where id=?", p.id);
+    await run(app.db, "update uidesign_spec_proposals set created_by='' where id=?", p.id);
     const oldVersion = await read(p.id);
     expect(oldVersion.origin.userId).toBeNull();
     await server.inject({ method: "POST", headers, url: url(p.id) });
@@ -115,15 +115,15 @@ describe("设计规范原表 provider", () => {
   });
 
   it("可读提议空间也要能看到原规范", async () => {
-    createSpace(app, { id: "temporary", name: "项目 B" });
-    addMember(app, "temporary", "editor", "reader");
-    updateSpace(app, "temporary", { settings: { uidesign: { spec: "temporary-spec" } } });
-    writeSpecFile(app, "temporary-spec", "tokens.json", JSON.stringify({ space: [0, 8] }), "owner");
+    await createSpace(app, { id: "temporary", name: "项目 B" });
+    await addMember(app, "temporary", "editor", "reader");
+    await updateSpace(app, "temporary", { settings: { uidesign: { spec: "temporary-spec" } } });
+    await writeSpecFile(app, "temporary-spec", "tokens.json", JSON.stringify({ space: [0, 8] }), "owner");
     const result = await callTool({ ...ctx, spaceId: "temporary", spaces: ["temporary"] }, "uidesign_spec_propose", { change: { kind: "token", path: "space", value: [0, 16], reason: "调整示例" } });
     expect(result.isError, result.text).toBe(false);
     const p = { id: /已记下提议 ([^：\s]+)/.exec(result.text)![1] };
     const original = await read(p.id);
-    updateSpace(app, "temporary", { settings: {} });
+    await updateSpace(app, "temporary", { settings: {} });
     await expect(kind.read(app, p.id, caller)).rejects.toMatchObject({ status: 404 });
     await expect(kind.adopt!(app, original, caller)).rejects.toMatchObject({ status: 404 });
     expect((await kind.list(app, { space: "temporary", limit: 10 }, caller)).entries).toEqual([]);
@@ -131,7 +131,7 @@ describe("设计规范原表 provider", () => {
 
   it("分页按统一游标处理同时间记录，并过滤状态与空间", async () => {
     const created = [await propose("space", [0, 18]), await propose("radius", [0, 5]), await propose("space", [0, 20])];
-    for (const p of created) run(app.db, "update uidesign_spec_proposals set created_at=? where id=?", "2099-01-01T00:00:00.000Z", p.id);
+    for (const p of created) await run(app.db, "update uidesign_spec_proposals set created_at=? where id=?", "2099-01-01T00:00:00.000Z", p.id);
     const first = await kind.list(app, { limit: 2, state: "pending", space: "demo" }, caller);
     expect(first.entries.map(p => p.ref.id)).toEqual(created.map(p => p.id).sort().slice(0, 2));
     const next = await kind.list(app, { limit: 1, state: "pending", cursor: first.next! }, caller);

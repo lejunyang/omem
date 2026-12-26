@@ -24,7 +24,7 @@ const put = (user: string, id: string, stages: object[] = wait, rest: object = {
 const ids = async (user: string) => (await t.call(user, "GET", "/flows")).json().flows.map((f: { id: string; canEdit: boolean }) => `${f.id}${f.canEdit ? "*" : ""}`);
 
 it("空间管理者改得了自己空间的，改不了通用的和别的空间的；别的空间看不到", async () => {
-  saveFlow(t.app, yaml("shared", wait), "owner");
+  await saveFlow(t.app, yaml("shared", wait), "owner");
   expect((await put("lead", "ours", wait, { space: "team" })).statusCode).toBe(200);
   expect((await put("boss", "theirs", wait, { space: "other" })).statusCode).toBe(200);
 
@@ -56,16 +56,16 @@ it("空间管理者改得了自己空间的，改不了通用的和别的空间�
 });
 
 it("自定义空间角色勾了“改流程”就能改", async () => {
-  saveRole(t.app, { id: "flow-keeper", name: "管流程的", scope: "space", permissions: ["space.read", "flows.edit"] });
-  createUser(t.app, { id: "keeper", name: "小吴" });
-  addMember(t.app, "team", "keeper", "flow-keeper");
+  await saveRole(t.app, { id: "flow-keeper", name: "管流程的", scope: "space", permissions: ["space.read", "flows.edit"] });
+  await createUser(t.app, { id: "keeper", name: "小吴" });
+  await addMember(t.app, "team", "keeper", "flow-keeper");
   expect((await put("keeper", "ours", wait, { space: "team" })).statusCode).toBe(200);
   expect((await put("keeper", "theirs", wait, { space: "other" })).statusCode).toBe(403);
 });
 
 it("归空间的流程只能用在它和它下面的仓库空间，实例主人也一样", async () => {
-  saveFlow(t.app, yaml("ours", wait, { space: "team" }), "owner");
-  const here = t.item(), repo = t.item("网页改动", "lin", "team-web"), elsewhere = t.item("别处的事", "owner", "other");
+  await saveFlow(t.app, yaml("ours", wait, { space: "team" }), "owner");
+  const here = await t.item(), repo = await t.item("网页改动", "lin", "team-web"), elsewhere = await t.item("别处的事", "owner", "other");
   expect((await t.call("lin", "POST", `/items/${here}/flow`, { flow: "ours" })).statusCode).toBe(200);
   expect((await t.call("lin", "GET", `/items/${repo}/flow`)).json().suits.map((f: { id: string }) => f.id)).toEqual(["ours"]);
   expect((await t.call("lin", "POST", `/items/${repo}/flow`, { flow: "ours" })).statusCode).toBe(200);
@@ -73,9 +73,9 @@ it("归空间的流程只能用在它和它下面的仓库空间，实例主人�
   await expect(startFlow(t.app, elsewhere, "ours", { actor: "owner", userId: "owner" })).rejects.toThrow("这份流程归「项目 A」");
   // 别的空间的级别也选不到它。
   const level = (id: string) => ({ id, label: id, hint: id, flow: "ours", split: "none" as const, create: [], confirm: "owner" as const, follow: "light" as const });
-  expect(() => saveTracking(t.app, "other", "owner", { tiers: [level("small"), level("big")] })).toThrow("流程 ours 不存在");
-  saveTracking(t.app, "team", "owner", { tiers: [level("small"), level("big")] });
-  expect(() => saveFlow(t.app, yaml("nowhere", wait, { space: "team", for: { spaces: ["other"] } }), "owner")).toThrow("哪里都用不上");
+  await expect(() => saveTracking(t.app, "other", "owner", { tiers: [level("small"), level("big")] })).rejects.toThrow("流程 ours 不存在");
+  await saveTracking(t.app, "team", "owner", { tiers: [level("small"), level("big")] });
+  await expect(() => saveFlow(t.app, yaml("nowhere", wait, { space: "team", for: { spaces: ["other"] } }), "owner")).rejects.toThrow("哪里都用不上");
 });
 
 it("带插件执行动作的，管理者提交以后要实例主人批准才存", async () => {
@@ -89,16 +89,16 @@ it("带插件执行动作的，管理者提交以后要实例主人批准才存"
   try {
     const job = (fail: boolean) => [{ id: "job", name: "跑作业", by: { runner: "stagekit:job", with: { fail } }, tiers: ["normal"] }, { id: "do", name: "开发", by: "wait", needs: [] }];
     const { askId } = (await put("lead", "ours", job(false), { space: "team" })).json();
-    const ask = getAsk(t.app, askId);
+    const ask = await getAsk(t.app, askId);
     expect(ask.userId).toBe("owner");
     expect(ask.question).toContain("归「项目 A」，小周提交的");
     expect(listFlows(t.app)).toEqual([]);
     expect((await t.call("lead", "GET", "/flows")).json().drafts).toMatchObject([{ askId, yours: false, id: "ours" }]);
     await expect(answerAsk(t.app, askId, { choice: 0, by: "lead" })).rejects.toThrow();
     await answerAsk(t.app, askId, { choice: 0, by: "owner" });
-    expect(runnerApproved(t.app, listFlows(t.app)[0].definition!)).toBe(true);
+    expect(await runnerApproved(t.app, listFlows(t.app)[0].definition!)).toBe(true);
     // 主人只是批准，写的人还是提交的小周。
-    expect(flowEditedBy(t.app, listFlows(t.app)[0].definition!)).toBe("lead");
+    expect(await flowEditedBy(t.app, listFlows(t.app)[0].definition!)).toBe("lead");
     // 每改一次动作都要再批。
     expect((await put("lead", "ours", job(true), { space: "team" })).json().askId).toEqual(expect.any(String));
   } finally { forgetPlugin("stagekit"); vi.unstubAllEnvs(); }
@@ -110,14 +110,14 @@ it("管理者能让助理起草自己空间的流程，卡发给他自己", asyn
   expect((await callTool(ctx("lead"), "save_flow", { yaml: yaml("shared", wait) })).isError).toBe(true);
   const said = await callTool(ctx("lead"), "save_flow", { yaml: yaml("ours", wait, { space: "team" }) });
   const id = /ask\w+/.exec(said.text)![0];
-  expect(getAsk(t.app, id)).toMatchObject({ userId: "lead", question: expect.stringContaining("归「项目 A」") });
+  expect(await getAsk(t.app, id)).toMatchObject({ userId: "lead", question: expect.stringContaining("归「项目 A」") });
   await answerAsk(t.app, id, { choice: 0, by: "lead" });
   expect(listFlows(t.app).map((f) => f.id)).toEqual(["ours"]);
 });
 
 it("从通用流程复制一份，模板后来改了什么看得出来，两份各改各的", async () => {
   const template = (name: string) => `# 团队都用的\nid: delivery-x\nname: 交付\nfor: { spaces: [team, other] }\nstages:\n  - { id: do, name: ${name}, by: wait }\n`;
-  saveFlow(t.app, template("开发"), "owner");
+  await saveFlow(t.app, template("开发"), "owner");
   expect((await t.call("lin", "POST", "/flows/delivery-x/copy", { space: "team", id: "ours", name: "我们的" })).statusCode).toBe(403);
   expect((await t.call("lead", "POST", "/flows/delivery-x/copy", { space: "other", id: "ours", name: "我们的" })).statusCode).toBe(403);
   expect((await t.call("lead", "POST", "/flows/delivery-x/copy", { space: "team", id: "ours", name: "我们的" })).json()).toMatchObject({ id: "ours", name: "我们的", space: "team", from: { flow: "delivery-x" } });
@@ -129,18 +129,18 @@ it("从通用流程复制一份，模板后来改了什么看得出来，两份�
 
   const source = async () => (await t.call("lin", "GET", "/flows/ours/source")).json().source;
   expect(await source()).toMatchObject({ flow: "delivery-x", name: "交付", changed: false });
-  saveFlow(t.app, template("开发和自测"), "owner");
+  await saveFlow(t.app, template("开发和自测"), "owner");
   expect(await source()).toMatchObject({ changed: true, before: template("开发"), after: template("开发和自测") });
   expect(listFlows(t.app).find((f) => f.id === "ours")!.raw).toBe(raw);
   expect((await t.call("lin", "GET", "/flows/delivery-x/source")).json().source).toBeNull();
 
   // 打包给别处用时不带这里的空间和来源。
-  const pack = packPlugin(t.app, { id: "shoppack", name: "示例", agents: [], flows: ["ours"], out: join(t.app.home, "out", "shoppack") });
+  const pack = await packPlugin(t.app, { id: "shoppack", name: "示例", agents: [], flows: ["ours"], out: join(t.app.home, "out", "shoppack") });
   expect(YAML.parse(readFileSync(join(pack.dir, "flows", "ours.yaml"), "utf8"))).toEqual({ id: "ours", name: "我们的", stages: [{ id: "do", name: "开发", by: "wait" }] });
 
   // 没写适用范围的、只写了事项类型的都照样能复制。
-  saveFlow(t.app, yaml("plain", wait), "owner");
-  saveFlow(t.app, yaml("todos", wait, { for: { kinds: ["todo"], spaces: ["team"] } }), "owner");
+  await saveFlow(t.app, yaml("plain", wait), "owner");
+  await saveFlow(t.app, yaml("todos", wait, { for: { kinds: ["todo"], spaces: ["team"] } }), "owner");
   expect((await t.call("lead", "POST", "/flows/plain/copy", { space: "team", id: "plain-2", name: "照抄" })).json()).toMatchObject({ id: "plain-2", space: "team" });
   expect((await t.call("lead", "POST", "/flows/todos/copy", { space: "team", id: "todos-2", name: "照抄" })).json().for).toEqual({ kinds: ["todo"] });
 });

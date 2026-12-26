@@ -165,10 +165,10 @@ export function readConfigDocument(home: string): Record<string, unknown> {
 }
 
 /** The file a save goes to: the target of config.json when it is a symlink, so the atomic rename replaces what it points at. */
-function withConfigWriter<T>(home: string, write: (path: string) => T): T {
+async function withConfigWriter<T>(home: string, write: (path: string) => T | Promise<T>): Promise<T> {
   mkdirSync(home, { recursive: true });
   const logical = configPath(realpathSync(home));
-  return write(existsSync(logical) ? realpathSync(logical) : logical);
+  return await write(existsSync(logical) ? realpathSync(logical) : logical);
 }
 
 function writeConfigDocument(target: string, document: Record<string, unknown>) {
@@ -192,10 +192,10 @@ function writeConfigDocument(target: string, document: Record<string, unknown>) 
 }
 
 /** Apply an already-authorized, synchronous change to the latest persisted fields, leaving other fields alone. */
-export function editConfigDocument<T>(home: string, edit: (raw: Record<string, unknown>) => { changed: boolean; result: T }): T {
-  return withConfigWriter(home, path => {
+export async function editConfigDocument<T>(home: string, edit: (raw: Record<string, unknown>) => { changed: boolean; result: T } | Promise<{ changed: boolean; result: T }>): Promise<T> {
+  return withConfigWriter(home, async path => {
     const raw = configObject(configBytes(path));
-    const { changed, result } = edit(raw);
+    const { changed, result } = await edit(raw);
     if (changed) {
       writeConfigDocument(path, raw);
       markSecretsChanged(home);
@@ -296,12 +296,12 @@ export function mergeConfig(base: unknown, ours: unknown, theirs: unknown): unkn
  * becomes the merged result (callers then copy it into `app.config`). A synchronous validation
  * callback can return a response based on that result. If it throws, the save is not applied.
  */
-export function saveConfig(config: Config, home?: string): void;
-export function saveConfig<T>(config: Config, home: string, validate: (candidate: Config) => T): T;
-export function saveConfig<T>(config: Config, home = omemHome(), validate?: (candidate: Config) => T) {
+export function saveConfig(config: Config, home?: string): Promise<void>;
+export function saveConfig<T>(config: Config, home: string, validate: (candidate: Config) => T): Promise<T>;
+export async function saveConfig<T>(config: Config, home = omemHome(), validate?: (candidate: Config) => T) {
   const save = prepareConfigSave(config, home);
   const result = validate?.(save.candidate);
-  save.write();
+  await save.write();
   return result;
 }
 
@@ -328,11 +328,11 @@ export function prepareConfigSave(config: Config, home: string) {
   }
   if (parsed && process.env.OMEM_PORT) parsed.port = Number(process.env.OMEM_PORT);
   const candidate = parsed ?? config;
-  function write() {
+  async function write() {
     const security = candidate.security;
     const persisted: Record<string, unknown> = { ...(merged as Config), security: { egress: security.egress, operationRules: security.operationRules,
       ...(security.protectedCommands.length > 0 && { protectedCommands: security.protectedCommands }) } };
-    withConfigWriter(home, target => {
+    await withConfigWriter(home, target => {
       if (configBytes(target) !== before) throw new HttpError(409, "设置已在别处修改，请重新读取后再保存");
       writeConfigDocument(target, persisted);
     });

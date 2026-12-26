@@ -67,10 +67,10 @@ export const nodeLink = (key: string, id: string) => `https://www.figma.com/desi
  * A call refused for missing access: with a feature to turn on, the person is told with a link that
  * asks for it (and the conversation goes on once they authorize); otherwise the plain reason.
  */
-export function refused(ctx: PluginContext, e: unknown, what: string, feature: string, label: string): string | never {
+export async function refused(ctx: PluginContext, e: unknown, what: string, feature: string, label: string): Promise<string | never> {
   const status = (e as { status?: number }).status;
   if (status !== 403) throw e;
   const reason = `${what}被 Figma 拒绝（403）：要在账号页给 Figma 打开“${label}”，或这个文件你没有权限`;
-  if (ctx.needAccess) return ctx.needAccess({ provider: PROVIDER, features: [feature], reason });
+  if (ctx.needAccess) return await ctx.needAccess({ provider: PROVIDER, features: [feature], reason });
   throw new Error(`${reason}。${(e as Error).message}`);
 }

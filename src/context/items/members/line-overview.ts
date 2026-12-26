@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { nameForOthers } from "../../../core/users.ts";
@@ -31,7 +32,7 @@ type Row = ItemRow & {
 
 // 近况和问进度都是给别人看的，谁的“仅私下”事项都不算。只登记了跟进人的 linked 事项不在树上。先按事项汇总时间线，再关联会话，避免事件和会话相乘。
 // 进展沿用事项收尾的人工操作和带来源的记录，排除系统自动跟群等带来源的事件。需求的提醒（tracking/signals/facts.ts）也按这个口径，改时一起改。
-function overviewRows(app: App, lineId: string, forAsk: boolean) {
+async function overviewRows(app: App, lineId: string, forAsk: boolean) {
   return all<Row>(app.db, `with recursive branch(id, depth) as (
       select id, 0 from items where id = ?
       union all select i.id, b.depth + 1 from items i join branch b on i.parent_id = b.id where i.status <> 'candidate' and i.visibility <> 'private'
@@ -62,8 +63,8 @@ function overviewRows(app: App, lineId: string, forAsk: boolean) {
 }
 
 /** 和 chatOpenItems 一样看聊天材料、有效发现和来源引用。线自己加的群适用于全线，子项的群只算在自己身上。 */
-function linkedChats(app: App, line: Item, open: Item[], rows: Row[], forAsk: boolean) {
-  const { added, dropped } = chatFollowChoices(app, line.id);
+async function linkedChats(app: App, line: Item, open: Item[], rows: Row[], forAsk: boolean) {
+  const { added, dropped } = await chatFollowChoices(app, line.id);
   const linked = new Map<string, Map<string, number>>();
   linked.set(line.id, new Map([...added].map(chat => [chat, 0])));
   if ((!forAsk && added.size) || !open.length) return linked;
@@ -90,7 +91,7 @@ function linkedChats(app: App, line: Item, open: Item[], rows: Row[], forAsk: bo
   }
   const ids = [...new Set([...sources.values()].flat())];
   if (ids.length) {
-    const chats = new Map(chatSourceLinks(app, ids).map(s => [s.id, larkChatOfUri(s.uri)]));
+    const chats = new Map((await chatSourceLinks(app, ids)).map(s => [s.id, larkChatOfUri(s.uri)]));
     for (const [id, refs] of sources) for (const ref of refs) {
       const chat = chats.get(ref);
       if (chat) link(id, chat);
@@ -100,10 +101,10 @@ function linkedChats(app: App, line: Item, open: Item[], rows: Row[], forAsk: bo
 }
 
 /** 有关联话题的先比较话题发言时间。只挂了群时，才比较整群的最近消息。 */
-function recentGroups(app: App, linked: Map<string, Map<string, number>>) {
+async function recentGroups(app: App, linked: Map<string, Map<string, number>>) {
   const ids = [...new Set([...linked.values()].flatMap(chats => [...chats.keys()]))].filter(id => id.startsWith("oc_"));
   const result = new Map<string, string>();
-  const latest = new Map(ids.map(id => [id, lastGroupMessage(app, id)]));
+  const latest = new Map(await seqMap(ids, async id => [id, await lastGroupMessage(app, id)]));
   for (const [id, chats] of linked) {
     let last = -1, latestConversation = 0;
     for (const [chat, at] of chats) {
@@ -123,20 +124,20 @@ function recentGroups(app: App, linked: Map<string, Map<string, number>>) {
  * 线所在空间里的事项全部算进汇总，不管看的人读不读得到：线的主人是成员时，别人“等待 / 稍后”的事也要数上、问到。
  * 别的空间里的（包括成员个人空间的）只算看的人自己读得到的。`visible` 是他读得到的那些，明细只列这些。
  */
-function overviewData(app: App, line: Item, viewerId: string, now: number, stallDays: number, spaces: readonly string[] | null | undefined, forAsk: boolean) {
+async function overviewData(app: App, line: Item, viewerId: string, now: number, stallDays: number, spaces: readonly string[] | null | undefined, forAsk: boolean) {
   const lineId = line.id;
-  const access = capabilityAccess(app, viewerId);
-  if (!itemAccess(app, viewerId, line, "read", access)) {
+  const access = await capabilityAccess(app, viewerId);
+  if (!await itemAccess(app, viewerId, line, "read", access)) {
     if (forAsk) return null;
     throw new HttpError(404, "工作线不存在");
   }
   if (spaces && !spaces.includes(line.spaceId)) throw new HttpError(403, "这条线不在这次运行能用的空间里");
   requireOpenClass("items", line, `读工作线 ${line.id}`);
-  const members = all<{ user_id: string; name: string }>(app.db,
+  const members = await all<{ user_id: string; name: string }>(app.db,
     `select p.user_id, coalesce(u.name, p.user_id) as name from item_people p left join users u on u.id = p.user_id
       where p.item_id = ? order by p.user_id = ? desc, p.added_at, p.user_id`, lineId, line.userId);
-  if (!joinableLine(app, line) || !members.length) throw new HttpError(400, "这不是共同的线。请选择团队空间里已有跟进人的顶层工作线。");
-  const viewer = access.preset === "owner" ? null : viewerOf(app, viewerId, access);
+  if (!await joinableLine(app, line) || !members.length) throw new HttpError(400, "这不是共同的线。请选择团队空间里已有跟进人的顶层工作线。");
+  const viewer = access.preset === "owner" ? null : await viewerOf(app, viewerId, access);
   if (viewer && !seesLine(viewer, line, true)) throw new HttpError(404, "工作线不存在");
 
   const zone = app.config.timezone;
@@ -144,12 +145,12 @@ function overviewData(app: App, line: Item, viewerId: string, now: number, stall
   const monday = new Date(Date.UTC(year, month - 1, day - (weekday + 6) % 7)).toISOString().slice(0, 10);
   const weekStart = zoneMidnight(monday, zone).getTime();
   const soon = now + 3 * DAY;
-  const person = (userId: string, name: string) => ({
-    userId, name: nameForOthers(app, userId, name), open: 0, stalled: 0, waiting: 0, dueSoon: 0, closedThisWeek: 0,
+  const person = async (userId: string, name: string) => ({
+    userId, name: await nameForOthers(app, userId, name), open: 0, stalled: 0, waiting: 0, dueSoon: 0, closedThisWeek: 0,
   });
-  const people = new Map(members.map(p => [p.user_id, person(p.user_id, p.name)]));
+  const people = new Map(await seqMap(members, async p => [p.user_id, await person(p.user_id, p.name)]));
 
-  const rows = overviewRows(app, lineId, forAsk);
+  const rows = await overviewRows(app, lineId, forAsk);
   const unique = new Map<string, Row>();
   const together = new Set<string>();
   for (const row of rows) {
@@ -165,10 +166,10 @@ function overviewData(app: App, line: Item, viewerId: string, now: number, stall
     if (row.id === lineId) continue;
     const item = toItem(row);
     if (spaces && !spaces.includes(item.spaceId)) continue;
-    if (itemAccess(app, viewerId, item, "read", access) && visible.has(row.parent_id!) && (!viewer || seesItem(viewer, item, true))) visible.add(item.id);
+    if (await itemAccess(app, viewerId, item, "read", access) && visible.has(row.parent_id!) && (!viewer || seesItem(viewer, item, true))) visible.add(item.id);
     else if (item.spaceId !== line.spaceId) continue;
     counted.add(item.id);
-    if (!people.has(item.userId)) people.set(item.userId, person(item.userId, row.user_name));
+    if (!people.has(item.userId)) people.set(item.userId, await person(item.userId, row.user_name));
     if (isClosed(item.status)) {
       const closed = item.closedAt && Date.parse(item.closedAt);
       if (closed && closed >= weekStart && closed <= now) people.get(item.userId)!.closedThisWeek++;
@@ -178,7 +179,7 @@ function overviewData(app: App, line: Item, viewerId: string, now: number, stall
   const names = new Map<string, string | null>();
   for (const { name, userId } of people.values()) names.set(name, names.has(name) ? null : userId);
   const waits = new Map<string, Wait>();
-  const items: Detail[] = [], links = openWaits(app, open.map(i => i.id), new Date(now));
+  const items: Detail[] = [], links = await openWaits(app, open.map(i => i.id), new Date(now));
   const wait = (from: string, to: string, id: string) => {
     const key = JSON.stringify([from, to]), w = waits.get(key) ?? { from, to, itemIds: [] };
     if (!w.itemIds.includes(id)) waits.set(key, { ...w, itemIds: [...w.itemIds, id] });
@@ -205,7 +206,7 @@ function overviewData(app: App, line: Item, viewerId: string, now: number, stall
   const due = (i: Detail) => i.dueAt ? Date.parse(i.dueAt) : Infinity;
   items.sort((a, b) => Number(due(b) < now) - Number(due(a) < now) || b.stalledDays - a.stalledDays ||
     Number(due(b) <= soon) - Number(due(a) <= soon) || due(a) - due(b));
-  return { people, waits, items, visible, counted, open, together, linked: linkedChats(app, line, open, rows, forAsk) };
+  return { people, waits, items, visible, counted, open, together, linked: await linkedChats(app, line, open, rows, forAsk) };
 }
 
 /**
@@ -213,11 +214,11 @@ function overviewData(app: App, line: Item, viewerId: string, now: number, stall
  * `signals` 是哪几件上有提醒，插件和团队标准给的（tracking/signals/）。
  */
 /** `stallDays` left out: the same threshold the daily asking uses (`work.teamLines.stallDays`), so the page and the asking agree. */
-export function teamLineOverview(app: App, lineId: string, viewerId: string, now = Date.now(), stallDays = app.config.work.teamLines.stallDays, spaces?: readonly string[] | null) {
-  const line = getItem(app, lineId);
-  const { people, waits, items, visible, counted, open, linked } = overviewData(app, line, viewerId, now, stallDays, spaces, false)!;
+export async function teamLineOverview(app: App, lineId: string, viewerId: string, now = Date.now(), stallDays = app.config.work.teamLines.stallDays, spaces?: readonly string[] | null) {
+  const line = await getItem(app, lineId);
+  const { people, waits, items, visible, counted, open, linked } = (await overviewData(app, line, viewerId, now, stallDays, spaces, false))!;
   const seen = items.filter(i => visible.has(i.id));
-  const signals = signalViewer(app, line.spaceId, viewerId), flagged = seen.map(i => [i.id, signals(i.id, true)] as const).filter(([, list]) => list.length);
+  const signals = await signalViewer(app, line.spaceId, viewerId), flagged = seen.map(i => [i.id, signals(i.id, true)] as const).filter(([, list]) => list.length);
   const noChat = linked.get(lineId)!.size ? [] : open.filter(i => visible.has(i.id) && !linked.has(i.id)).map(i => i.id);
   return {
     line: { id: line.id, title: line.title, ownerId: line.userId, spaceId: line.spaceId },
@@ -227,16 +228,16 @@ export function teamLineOverview(app: App, lineId: string, viewerId: string, now
       const itemIds = w.itemIds.filter(id => visible.has(id)), hidden = w.itemIds.length - itemIds.length;
       return { ...w, itemIds, ...(hidden ? { hidden } : {}) };
     }), noChat, ...(flagged.length ? { signals: Object.fromEntries(flagged) } : {}), generatedAt: new Date(now).toISOString(),
-    ...(app.config.work.teamLines.ask === "off" ? {} : { asks: teamLineAskCounts(app, lineId, counted, now) }),
+    ...(app.config.work.teamLines.ask === "off" ? {} : { asks: await teamLineAskCounts(app, lineId, counted, now) }),
   };
 }
 
 /** 巡看线所在空间里挂着的全部事项。只有其他人也参与的事才问线主人。 */
-export function teamLineProgressItems(app: App, line: Item, now: number, stallDays: number) {
-  const data = overviewData(app, line, line.userId, now, stallDays, [line.spaceId], true);
+export async function teamLineProgressItems(app: App, line: Item, now: number, stallDays: number) {
+  const data = await overviewData(app, line, line.userId, now, stallDays, [line.spaceId], true);
   if (!data) return [];
   const { items, open, linked, together } = data;
-  const groups = recentGroups(app, linked);
+  const groups = await recentGroups(app, linked);
   for (const item of open) if (item.userId !== line.userId) together.add(item.parentId!);
   return items.filter(i => i.status !== "snoozed" && (i.ownerId !== line.userId || together.has(i.id) ||
     (i.blockedBy && i.blockedBy !== line.userId))).map(i => ({ ...i, chatId: groups.get(i.id) ?? groups.get(line.id) ?? null }));

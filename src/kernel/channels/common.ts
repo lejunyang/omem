@@ -21,7 +21,7 @@ export async function answerFromChannel(
   input: Inbound & { channel: string; chatId: string },
   hooks: { onStart?: (runId: string) => void | Promise<void>; onMerged?: () => void | Promise<void>; onCard?: (card: Record<string, unknown>) => void | Promise<void> } = {},
 ): Promise<string | null> {
-  if (input.userId) maybeSendCredentialOnboarding(app, input.userId);
+  if (input.userId) await maybeSendCredentialOnboarding(app, input.userId);
   const r = await receive(app, input);
   if (r.card) await hooks.onCard?.(r.card);
   if (r.reply !== null && r.reply !== "[card]") return r.reply;
@@ -31,7 +31,7 @@ export async function answerFromChannel(
     return null;
   }
   // Front bursts queue one reply; only the oldest of their inbound channel calls sends it.
-  const started = getRun(app, r.runId);
+  const started = await getRun(app, r.runId);
   if (started.kind === "front" && (started.input.messageIds as string[])[0] !== r.messageId) {
     await hooks.onMerged?.();
     return null;
@@ -51,7 +51,7 @@ export async function answerFromChannel(
     return null;
   }
   const answer = done.status === "done" ? String(done.output.answer ?? "") : done.status === "cancelled" ? "已停止"
-    : failureReply(app, done.id, done.error ?? done.status, input);
+    : await failureReply(app, done.id, done.error ?? done.status, input);
   const note = r.started === "renewed" ? "（距上次对话较久，已开始新会话并带上之前的摘要；/resume 可回到原会话）\n\n" : "";
   return note + (await resolveCitations(app, answer, { runId: done.id, chatId: input.chatId }));
 }
@@ -61,14 +61,14 @@ export async function answerFromChannel(
  * whose quota ran out): only the owner, in a chat only they read, gets it as it is. Anyone else, or any
  * group, gets one plain line, and the owner gets the reason privately.
  */
-export function failureReply(app: App, runId: string, error: string, input: Inbound) {
-  const { userId } = hostAccount(app);
+export async function failureReply(app: App, runId: string, error: string, input: Inbound) {
+  const { userId } = await hostAccount(app);
   const owner = input.userId === userId;
   if (owner && input.isGroup !== true) return `处理失败：${error}`;
-  if (!canReadRun(app, userId, runId)) return "这次没处理成，稍后可以再 @ 我试一次。";
-  notify(app, { userId, title: "有一轮没处理成", body: error, runId, link: `#/runs/${runId}`, plain: true });
+  if (!await canReadRun(app, userId, runId)) return "这次没处理成，稍后可以再 @ 我试一次。";
+  await notify(app, { userId, title: "有一轮没处理成", body: error, runId, link: `#/runs/${runId}`, plain: true });
   return owner ? `这次没处理成，原因已经私下发给你（运行 ${runId}）。`
-    : `这次没处理成，已经告诉${nameForOthers(app, userId)}了，稍后可以再 @ 我试一次。`;
+    : `这次没处理成，已经告诉${await nameForOthers(app, userId)}了，稍后可以再 @ 我试一次。`;
 }
 
 export { citationUrl, externalUrl, localPathLinks, resolveCardCitations, resolveCitations, resolveCitationsSync } from "./citations.ts";
@@ -100,13 +100,13 @@ export function chunkMessage(text: string, max: number) {
  * title, followed by short excerpts of the cited lines. Sources without an external URL keep
  * their excerpt as plain text.
  */
-export function notificationOrigins(app: App, refs: string[], userId: string) {
+export async function notificationOrigins(app: App, refs: string[], userId: string) {
   const groups = new Map<string, { url: string | null; title: string; excerpts: string[] }>();
   for (const ref of refs) {
     if (!/^(src|mem|msg):/.test(ref)) continue;
-    const ex = refExcerpt(app, ref, undefined, userId);
+    const ex = await refExcerpt(app, ref, undefined, userId);
     if (!ex) continue;
-    const url = /^(src|msg):/.test(ref) ? citationUrl(app, ref) : null;
+    const url = /^(src|msg):/.test(ref) ? await citationUrl(app, ref) : null;
     // Lines of one chat share an entry (opening at the first one cited).
     const key = url?.replace(/&position=\d+$/, "") ?? ref.replace(/#.*$/, "");
     const g = groups.get(key) ?? { url, title: ex.title, excerpts: [] };

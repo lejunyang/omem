@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { all, dbBackend, exec, one, run, sqliteAll } from "../../../src/core/db.ts";
@@ -179,14 +180,14 @@ describe("JSON expression indexes of the PostgreSQL baseline", () => {
     }
   });
 
-  it("each can serve its query on PostgreSQL", () => {
-    const app = testApp();
+  it("each can serve its query on PostgreSQL", async () => {
+    const app = await testApp();
     try {
       if (dbBackend(app.db) !== "postgres") return;
       const failed: string[] = [];
       for (const [name, probe] of Object.entries(probes)) {
         let plan: string;
-        try { plan = postgresPlan(app.db, probe.sql, probe.params as never, [name, ...probe.with ?? []])!; }
+        try { plan = (await postgresPlan(app.db, probe.sql, probe.params as never, [name, ...probe.with ?? []]))!; }
         catch (error) { failed.push(`${name}: ${(error as Error).message}`); continue; }
         if (!(probe.whole ? readsIndex(plan, name) : usesIndex(plan, name))) failed.push(`${name}:\n${probe.sql}\n${plan}`);
       }
@@ -194,11 +195,11 @@ describe("JSON expression indexes of the PostgreSQL baseline", () => {
     } finally { app.db.close(); }
   });
 
-  it("the unused ones are still unused", () => {
-    const app = testApp();
+  it("the unused ones are still unused", async () => {
+    const app = await testApp();
     try {
       for (const [name, probe] of Object.entries(unused)) {
-        const plan = sqlitePlan(app.db, probe.sql, ...probe.params as never[])?.join("\n") ?? postgresPlan(app.db, probe.sql, probe.params as never, [name])!;
+        const plan = (await sqlitePlan(app.db, probe.sql, ...probe.params as never[]))?.join("\n") ?? (await postgresPlan(app.db, probe.sql, probe.params as never, [name]))!;
         expect(readsIndex(plan, name), `${name} 已经能用上，挪到 probes：\n${plan}`).toBe(false);
       }
     } finally { app.db.close(); }
@@ -206,29 +207,29 @@ describe("JSON expression indexes of the PostgreSQL baseline", () => {
 });
 
 describe.skipIf(!pgMode)("compat functions of an existing PostgreSQL database", () => {
-  it("rebuild the JSON indexes when an upgrade changes a function they are built from", () => {
-    const app = testApp(), pg = sharedPostgres()!;
-    const database = one<{ name: string }>(app.db, "select current_database() as name")!.name;
+  it("rebuild the JSON indexes when an upgrade changes a function they are built from", async () => {
+    const app = await testApp(), pg = sharedPostgres()!;
+    const database = (await one<{ name: string }>(app.db, "select current_database() as name"))!.name;
     const password = process.env.OMEM_POSTGRES_PASSWORD;
     const driver = new PostgresDriver({ dir: process.env.OMEM_SQL_DRIVER_DIR!, deadlineMillis: 120000,
       connection: { host: pg.host, ...(pg.port ? { port: pg.port } : {}), user: pg.user, database, connectionTimeoutMillis: 10000, ...(password ? { password } : {}) } });
     // Read through the index only: a sequential scan would compute the expression afresh and hide a stale index.
-    const throughIndex = () => {
-      exec(app.db, "begin");
+    const throughIndex = async () => {
+      await exec(app.db, "begin");
       try {
-        exec(app.db, "set local enable_seqscan = off");
-        expect(all(app.db, "explain select id from runs where json_extract(input, '$.itemId') = 'item-a'").map(r => String(Object.values(r)[0])).join("\n")).toMatch(/progress_runs_item/);
-        return all<{ id: string }>(app.db, "select id from runs where json_extract(input, '$.itemId') = 'item-a'").map(r => r.id);
-      } finally { exec(app.db, "rollback"); }
+        await exec(app.db, "set local enable_seqscan = off");
+        expect((await all(app.db, "explain select id from runs where json_extract(input, '$.itemId') = 'item-a'")).map(r => String(Object.values(r)[0])).join("\n")).toMatch(/progress_runs_item/);
+        return (await all<{ id: string }>(app.db, "select id from runs where json_extract(input, '$.itemId') = 'item-a'")).map(r => r.id);
+      } finally { await exec(app.db, "rollback"); }
     };
     try {
       // An older release's json_scalar: the row's index entry is computed with it.
       driver.nativeScript("create or replace function omem_compat.json_scalar(value jsonb) returns text language sql immutable strict as $$ select upper(value #>> '{}') $$");
-      run(app.db, "insert into runs(id, kind, created_at, input) values ('r-old', 'ask', '2026-12-09', ?)", JSON.stringify({ itemId: "item-a" }));
+      await run(app.db, "insert into runs(id, kind, created_at, input) values ('r-old', 'ask', '2026-12-09', ?)", JSON.stringify({ itemId: "item-a" }));
       const result = refreshCompat(driver);
       expect(result.changed).toEqual(["omem_compat.json_scalar(jsonb)"]);
       expect(result.reindexed).toEqual(expect.arrayContaining(["progress_runs_item", "runs_insights", "sources_page_url"]));
-      expect(throughIndex()).toEqual(["r-old"]);
+      expect(await throughIndex()).toEqual(["r-old"]);
       // Nothing changed the second time: no rebuild.
       expect(refreshCompat(driver)).toEqual({ changed: [], reindexed: [] });
     } finally { driver.close(); app.db.close(); }
@@ -236,18 +237,18 @@ describe.skipIf(!pgMode)("compat functions of an existing PostgreSQL database", 
 });
 
 describe("foreign keys of the PostgreSQL baseline", () => {
-  it("match SQLite's, with the same columns and actions", () => {
-    const sqlite = sqliteTestApp(), app = testApp();
+  it("match SQLite's, with the same columns and actions", async () => {
+    const sqlite = await sqliteTestApp(), app = await testApp();
     try {
       const actions: Record<string, string> = { "NO ACTION": "a", RESTRICT: "r", CASCADE: "c", "SET NULL": "n", "SET DEFAULT": "d" };
-      const tables = sqliteAll<{ name: string }>(sqlite.db, "select name from sqlite_schema where type='table' and name not like 'sqlite_%'");
-      const primaryKey = (table: string) => sqliteAll<{ name: string; pk: number }>(sqlite.db, `pragma table_info("${table}")`).filter(c => c.pk).sort((a, b) => a.pk - b.pk).map(c => c.name);
+      const tables = await sqliteAll<{ name: string }>(sqlite.db, "select name from sqlite_schema where type='table' and name not like 'sqlite_%'");
+      const primaryKey = async (table: string) => (await sqliteAll<{ name: string; pk: number }>(sqlite.db, `pragma table_info("${table}")`)).filter(c => c.pk).sort((a, b) => a.pk - b.pk).map(c => c.name);
       const expected: string[] = [];
       for (const { name } of tables) {
-        const keys = sqliteAll<{ id: number; seq: number; table: string; from: string; to: string | null; on_update: string; on_delete: string }>(sqlite.db, `pragma foreign_key_list("${name}")`);
+        const keys = await sqliteAll<{ id: number; seq: number; table: string; from: string; to: string | null; on_update: string; on_delete: string }>(sqlite.db, `pragma foreign_key_list("${name}")`);
         for (const id of new Set(keys.map(k => k.id))) {
           const group = keys.filter(k => k.id === id).sort((a, b) => a.seq - b.seq), { table, on_update, on_delete } = group[0];
-          const to = group.map((k, n) => k.to ?? primaryKey(table)[n]);
+          const to = await seqMap(group, async (k, n) => k.to ?? (await primaryKey(table))[n]);
           expected.push(`${name}(${group.map(k => k.from).join(",")}) -> ${table}(${to.join(",")}) on update ${actions[on_update]} on delete ${actions[on_delete]}`);
         }
       }
@@ -255,10 +256,10 @@ describe("foreign keys of the PostgreSQL baseline", () => {
       if (dbBackend(app.db) !== "postgres") return;
       const names = (rel: string, keys: string) => `(select string_agg(a.attname, ',' order by k.n) from unnest(${keys}) with ordinality k(attnum, n)
           join pg_attribute a on a.attrelid = ${rel} and a.attnum = k.attnum)`;
-      const actual = all<{ child: string; columns: string; parent: string; target: string; upd: string; del: string }>(app.db, `select c.conrelid::regclass::text as child,
+      const actual = (await all<{ child: string; columns: string; parent: string; target: string; upd: string; del: string }>(app.db, `select c.conrelid::regclass::text as child,
           ${names("c.conrelid", "c.conkey")} as columns, c.confrelid::regclass::text as parent, ${names("c.confrelid", "c.confkey")} as target,
           c.confupdtype::text as upd, c.confdeltype::text as del
-        from pg_constraint c join pg_namespace s on s.oid = c.connamespace where c.contype = 'f' and s.nspname = current_schema()`)
+        from pg_constraint c join pg_namespace s on s.oid = c.connamespace where c.contype = 'f' and s.nspname = current_schema()`))
         .map(r => ({ ...r, child: r.child.replaceAll('"', ""), parent: r.parent.replaceAll('"', "") }))
         // Tables only PostgreSQL has (the BM25 text index) have no SQLite side to compare with.
         .filter(r => tables.some(t => t.name === r.child))

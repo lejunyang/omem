@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import { z } from "zod";
 import { hostMatches } from "../../../kernel/agent/commands/operation-policy.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
@@ -101,7 +102,7 @@ export const tabsTool = {
     const browsers = browserBridge(ctx.app).list().filter(b => !id || b.browserId === id);
     if (!browsers.length) return offline();
     const deadline = Date.now() + ctx.app.config.browserBridge.timeoutSeconds * 1000;
-    const results = await Promise.all(browsers.map(async b => ({ ...b, ...await getTabs(ctx, b, deadline) })));
+    const results = await Promise.all(browsers.map(async b => dbTurn(async () => ({ ...b, ...await getTabs(ctx, b, deadline) }))));
     return material(ctx, { ok: true, result: { browsers: results } }, deadline);
   },
 };
@@ -147,10 +148,10 @@ export const replayTool = {
   name: "browser_replay", description: "回放技能的固定浏览器步骤，对不上时交回现场；from 按步骤 id 续放。", write: true,
   schema: replaySchema,
   async handler(ctx: ToolContext, a: z.infer<typeof replaySchema>) {
-    if (ctx.boardAccess && skillsOutsideScope(ctx.app, ctx.profileSkills, ctx.spaces).has(a.skill)) throw new HttpError(404, `没有名为 ${a.skill} 的技能`);
+    if (ctx.boardAccess && (await skillsOutsideScope(ctx.app, ctx.profileSkills, ctx.spaces)).has(a.skill)) throw new HttpError(404, `没有名为 ${a.skill} 的技能`);
     const skill = readSkill(ctx.app, a.skill);
     if (skill.status !== "active" || !skillEnabled(loadSkillGroups(ctx.app), a.skill)) throw new HttpError(400, "请本人先启用这个技能");
-    if (!skillUsable(ctx.app, skill)) throw new HttpError(400, "这个技能所需的能力还没配置，请先读技能的前提");
+    if (!await skillUsable(ctx.app, skill)) throw new HttpError(400, "这个技能所需的能力还没配置，请先读技能的前提");
     if (!skill.files.includes(BROWSER_STEPS_FILE)) throw new HttpError(400, "技能没有固定浏览器步骤，请 read_skill 后用 browser_act 执行");
     const data = validateBrowserSteps(readSkillFile(ctx.app, a.skill, BROWSER_STEPS_FILE));
     const params = replayArguments(data, a.inputs, a.from);

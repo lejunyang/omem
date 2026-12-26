@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, run } from "../../core/db.ts";
 import { HttpError, json, now } from "../../core/util.ts";
@@ -11,35 +12,35 @@ import { captureBaseline } from "./workspace.ts";
 import { assertOwner, direction, findings, trial, type Finding } from "./store.ts";
 
 /** What the trials run again after this finding's change say: null until every rerun has finished. */
-export function fixVerified(app: App, f: Pick<Finding, "id" | "work_id">) {
-  const reruns = all<{ id: string; result: string | null; state: string }>(app.db, "select id,result,state from study_trials where fix_of=? and work_id=? order by seq", f.id, f.work_id);
+export async function fixVerified(app: App, f: Pick<Finding, "id" | "work_id">) {
+  const reruns = await all<{ id: string; result: string | null; state: string }>(app.db, "select id,result,state from study_trials where fix_of=? and work_id=? order by seq", f.id, f.work_id);
   const verified = reruns.some((t) => t.result === "failed") ? "failed" : !reruns.length || reruns.some((t) => ["queued", "running"].includes(t.state)) ? null : reruns.every((t) => t.result === "passed") ? "passed" : reruns.some((t) => t.result === "blocked") ? "blocked" : "unclear";
   return { verified, reruns: reruns.map((t) => t.id) };
 }
-export function findingFix(app: App, f: Finding) {
-  const w = f.work_id ? codeWork(app, f.work_id) : null;
-  return w ? { workId: w.rootId, status: w.stage.key, active: w.stage.group === "active", link: `#/runs/${w.latestId}`, ...fixVerified(app, f) } : null;
+export async function findingFix(app: App, f: Finding) {
+  const w = f.work_id ? await codeWork(app, f.work_id) : null;
+  return w ? { workId: w.rootId, status: w.stage.key, active: w.stage.group === "active", link: `#/runs/${w.latestId}`, ...await fixVerified(app, f) } : null;
 }
 export async function fixFinding(app: App, itemId: string, finding: string, note: string | undefined, user: string) {
-  assertOwner(app, itemId, user);
-  for (const repo of studyScope(app, itemId).repos) requirePerm(app, user, "code.delegate", repo.id);
-  const item = getItem(app, itemId);
-  if (!canWrite(app, user, item.spaceId)) throw new HttpError(403, "事项空间不可写");
+  await assertOwner(app, itemId, user);
+  for (const repo of (await studyScope(app, itemId)).repos) await requirePerm(app, user, "code.delegate", repo.id);
+  const item = await getItem(app, itemId);
+  if (!await canWrite(app, user, item.spaceId)) throw new HttpError(403, "事项空间不可写");
   return queueFindingFix(app, itemId, finding, note);
 }
 /** The owner action and unattended stages share enqueueing, baseline selection and ledger writes. */
 export async function queueFindingFix(app: App, itemId: string, finding: string, note?: string) {
-  const item = getItem(app, itemId), scope = studyScope(app, itemId);
+  const item = await getItem(app, itemId), scope = await studyScope(app, itemId);
   if (!scope.allowCode) throw new HttpError(409, "先在研究范围里打开可以改代码");
-  const f = findings(app, itemId).find((f) => f.id === finding);
+  const f = (await findings(app, itemId)).find((f) => f.id === finding);
   if (!f) throw new HttpError(404, "没有这条发现");
   if (!["new", "confirmed", "later"].includes(f.state)) throw new HttpError(409, "这条发现的状态不能发起修改");
   if (f.fixed_at) throw new HttpError(409, "这条发现已标为改好");
-  const previous = f.work_id ? codeWork(app, f.work_id) : null;
+  const previous = f.work_id ? await codeWork(app, f.work_id) : null;
   if (previous && previous.stage.group !== "ended") throw new HttpError(409, "这条发现已有进行中的交办");
   if (!scope.repos.length) throw new HttpError(409, "先在研究范围里登记仓库");
-  const evidence = json<string[]>(f.trials, []).map((id) => trial(app, id));
-  const startCommits = evidence.length ? json<Record<string, string>>(direction(app, evidence[0].direction_id).baseline, {}) : {};
+  const evidence = await seqMap(json<string[]>(f.trials, []), (id) => trial(app, id));
+  const startCommits = evidence.length ? json<Record<string, string>>((await direction(app, evidence[0].direction_id)).baseline, {}) : {};
   const missing = scope.repos.filter((repo) => !startCommits[repo.id]);
   let fallbackNote = "";
   if (missing.length) {
@@ -60,7 +61,7 @@ export async function queueFindingFix(app: App, itemId: string, finding: string,
     "照这条发现的复现办法验收，交代改前和改后的结果。只处理挡住验收的问题和本次引入的回归；无关旧问题或可选改进另记，不作为续轮理由。\n改动只留在这次交办的分支上，不合并、不推送。",
   ].filter(Boolean).join("\n\n");
   // Called under studyOperation's per-item lock, so two clicks cannot create two works.
-  const r = queueCodeWork(app, { spaceId: item.spaceId, userId: item.userId, title: f.title.slice(0, 80), input: { itemId, studyFindingId: f.id, repos: scope.repos.map((r) => r.id), task, startCommits, ...fixExecutions(scope) } });
-  run(app.db, "update study_findings set work_id=?,state='confirmed',updated_at=? where id=?", r.id, now(), f.id);
+  const r = await queueCodeWork(app, { spaceId: item.spaceId, userId: item.userId, title: f.title.slice(0, 80), input: { itemId, studyFindingId: f.id, repos: scope.repos.map((r) => r.id), task, startCommits, ...fixExecutions(scope) } });
+  await run(app.db, "update study_findings set work_id=?,state='confirmed',updated_at=? where id=?", r.id, now(), f.id);
   return findingFix(app, { ...f, work_id: r.id });
 }

@@ -14,20 +14,20 @@ import { testApp } from "../../../helpers.ts";
 afterEach(() => { vi.restoreAllMocks(); setJudgeUrlForTests(null); });
 
 it("counts a request to the local decision model once", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.config.guard = { ...app.config.guard, modelDir: "/nowhere", judge: { use: "local", provider: "", model: "" } };
   setJudgeUrlForTests("https://example.org");
   vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ answers: { c1: { type: "choice", probabilities: { 没有: 0.8, "看着像，但不算": 0.1, 有: 0.1 } } } }));
   try {
     expect(await scoreText(app, "material", "材料", [GUARD_CHECKS.at(-1)!])).toEqual({ injection: 0.1 });
-    expect(all(app.db, "select site,task,provider,model,outcome,sends from model_sends")).toEqual([
+    expect(await all(app.db, "select site,task,provider,model,outcome,sends from model_sends")).toEqual([
       { site: "decision", task: "injection-guard", provider: "startlux", model: "StartLux-Decision", outcome: "ok", sends: 1 },
     ]);
   } finally { app.db.close(); }
 });
 
 it("counts each search request, keeping input-only usage but never estimating a split from total tokens", async () => {
-  const app = testApp();
+  const app = await testApp();
   const connection = { apiKeyEnv: "DEMO_KEY", url: "https://example.org/v1", timeoutMs: 5000 };
   vi.spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(Response.json({ data: [{ embedding: [1, 0] }], usage: { prompt_tokens: 7, total_tokens: 7 } }))
@@ -35,7 +35,7 @@ it("counts each search request, keeping input-only usage but never estimating a 
   try {
     await testEmbedding(app, { ...app.config.embeddings, ...connection, provider: "api", model: "vec", dimensions: 2 });
     await apiScores(app, { ...app.config.rerank, api: { ...connection, model: "rank" } }, "问题", ["材料"], 5000);
-    expect(all(app.db, "select task,provider,model,outcome,sends,tokens_in,tokens_out from model_sends where site='oneoff' order by task")).toEqual([
+    expect(await all(app.db, "select task,provider,model,outcome,sends,tokens_in,tokens_out from model_sends where site='oneoff' order by task")).toEqual([
       { task: "embed", provider: "example.org", model: "vec", outcome: "ok", sends: 1, tokens_in: 7, tokens_out: 0 },
       { task: "rerank", provider: "example.org", model: "rank", outcome: "ok", sends: 1, tokens_in: 0, tokens_out: 0 },
     ]);
@@ -43,7 +43,7 @@ it("counts each search request, keeping input-only usage but never estimating a 
 });
 
 it("counts media calls and model probes by configured provider, including quota errors and plain text replies", async () => {
-  const app = testApp();
+  const app = await testApp();
   const provider = { id: "demo", kind: "openai" as const, name: "", backends: [] };
   app.config.ai.providers = [provider];
   app.config.ai.image.provider = app.config.ai.voice.provider = provider.id;
@@ -56,10 +56,10 @@ it("counts media calls and model probes by configured provider, including quota 
   try {
     await expect(generateImage(app, { prompt: "项目 A", signal: AbortSignal.abort() })).rejects.toMatchObject({ name: "AbortError" });
     await expect(generateImage(app, { prompt: "项目 A" })).rejects.toThrow("403");
-    clearOutOfQuota(app, `key:${provider.id}`);
+    await clearOutOfQuota(app, `key:${provider.id}`);
     expect(await transcribe(app, Buffer.from("audio"), "audio/webm")).toBe("文字");
     await tryBackendModel({ baseUrl: "https://example.org", model: "demo" }, "key", fetch, provider.kind, { app, provider });
-    expect(all(app.db, "select task,outcome,sends,tokens_in,tokens_out from model_sends where site='oneoff' and provider='demo' order by task")).toEqual([
+    expect(await all(app.db, "select task,outcome,sends,tokens_in,tokens_out from model_sends where site='oneoff' and provider='demo' order by task")).toEqual([
       { task: "image", outcome: "refused", sends: 1, tokens_in: 0, tokens_out: 0 },
       { task: "model-test", outcome: "ok", sends: 1, tokens_in: 4, tokens_out: 1 },
       { task: "voice", outcome: "ok", sends: 1, tokens_in: 0, tokens_out: 0 },

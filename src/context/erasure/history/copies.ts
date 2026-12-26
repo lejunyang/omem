@@ -1,3 +1,4 @@
+import { seqFilter, seqMap, seqSome } from "../../../core/seq.ts";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { App } from "../../../core/app.ts";
@@ -31,34 +32,34 @@ function under(dir: string, depth: number): string[] {
 }
 
 /** Of a database, the deletions whose materials it still has the text of. */
-function holds(file: string, deletions: readonly Deletion[]): string[] {
+async function holds(file: string, deletions: readonly Deletion[]): Promise<string[]> {
   const db = openSqliteFile(file, { readOnly: true });
   try {
-    return deletions.filter((d) => [...d.targets].some(([id, lines]) => {
-      const text = one<{ text: string }>(db, "select text from sources where id = ?", id)?.text ?? "";
+    return (await seqFilter(deletions, (d) => seqSome([...d.targets], async ([id, lines]) => {
+      const text = (await one<{ text: string }>(db, "select text from sources where id = ?", id))?.text ?? "";
       if (!lines) return text !== "";
       const at = text.split("\n");
       return lines.some(([a, b]) => at.slice(a - 1, b).some((l) => l && !l.startsWith(ERASED)));
-    })).map((d) => d.id);
+    }))).map((d) => d.id);
   } finally { db.close(); }
 }
 
-export function listCopies(app: App): Copy[] {
-  const deletions = wipedDeletions(app), beside = dirname(app.home), live = [join(app.home, "omem.db"), app.libraryDir].map((p) => resolve(p));
+export async function listCopies(app: App): Promise<Copy[]> {
+  const deletions = await wipedDeletions(app), beside = dirname(app.home), live = [join(app.home, "omem.db"), app.libraryDir].map((p) => resolve(p));
   const places = new Map<string, string | undefined>(readdirSync(beside).filter((n) => n.startsWith(`${basename(app.home)}.bak-`)).map((n) => [join(beside, n), undefined]));
   for (const b of app.config.backups) places.set(resolve(b.to), b.peer);
   const files = [...places].flatMap(([dir, device]) => under(dir, 2).map((path) => ({ path, device: dirname(path) === dir ? device : undefined })));
   files.push(...under(app.home, 3).filter((p) => !live.includes(resolve(p))).map((path) => ({ path, device: undefined })));
   // What a page here says to this day, because the person left it, is not something a copy gives away.
-  const stands = new Set(files.length ? findErased(app, app.libraryDir).left.filter((l) => l.why === "now").map((l) => `${l.deletion}\n${l.path}`) : []);
-  return files.map(({ path, device }) => {
+  const stands = new Set(files.length ? (await findErased(app, app.libraryDir)).left.filter((l) => l.why === "now").map((l) => `${l.deletion}\n${l.path}`) : []);
+  return seqMap(files, async ({ path, device }) => {
     const name = basename(path), root = name === "library" || name === "omem.db" ? dirname(path) : path, library = join(dirname(path), "library");
     const copy: Copy = { path: root, at: statSync(path).mtime.toISOString(), deletions: null, history: false, ...(device ? { device } : {}) };
     try {
-      const plan = root !== path && existsSync(join(library, ".git")) ? findErased(app, library) : null;
+      const plan = root !== path && existsSync(join(library, ".git")) ? await findErased(app, library) : null;
       const pages = plan ? [...plan.found, ...plan.left.filter((l) => l.why === "now" && !stands.has(`${l.deletion}\n${l.path}`))].map((f) => f.deletion) : [];
       copy.history = pages.length > 0;
-      copy.deletions = [...new Set([...(name === "library" ? [] : holds(path, deletions)), ...pages])];
+      copy.deletions = [...new Set([...(name === "library" ? [] : await holds(path, deletions)), ...pages])];
     } catch (e) { copy.problem = (e as Error).message; }
     return copy;
   });

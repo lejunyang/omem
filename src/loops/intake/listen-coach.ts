@@ -1,3 +1,4 @@
+import { seqSome } from "../../core/seq.ts";
 import { intakeEnabled, requireIntake } from "./enabled.ts";
 import { beforeBehavior, noteBehavior } from "../improve/behavior-changes.ts";
 import { situationCases } from "../situations/instances.ts";
@@ -26,17 +27,17 @@ const COACH_GAP_MS = 12 * 3600_000;
 const lane = (id: string) => `listen-coach:${id}`;
 
 /** Cases the owner had a say in, since the last lessons (or all). */
-function freshCases(app: App, c: ListenContext) {
-  const cases = one<{ n: number }>(app.db, "select count(*) n from reply_samples where context_id = ? and (decision in ('sent','edited','dropped','disliked') or owner_reply is not null or verdict is not null) and max(created_at, coalesce(decided_at, ''), coalesce(owner_reply_at, '')) > ?", c.id, c.playbookAt ?? "")?.n ?? 0;
+async function freshCases(app: App, c: ListenContext) {
+  const cases = (await one<{ n: number }>(app.db, "select count(*) n from reply_samples where context_id = ? and (decision in ('sent','edited','dropped','disliked') or owner_reply is not null or verdict is not null) and max(created_at, coalesce(decided_at, ''), coalesce(owner_reply_at, '')) > ?", c.id, c.playbookAt ?? ""))?.n ?? 0;
   // Problems followed to their end (listen-problems.ts) teach how far to follow: each counts as a case.
-  const closed = one<{ n: number }>(app.db, "select count(*) n from listen_problems where context_id = ? and state = 'closed' and closed_at > ?", c.id, c.playbookAt ?? "")?.n ?? 0;
-  const ended = c.kind === "situation" ? one<{ n: number }>(app.db, "select count(*) n from situation_instances where context_id=? and user_id=? and status='ended' and ended_at>?", c.id, c.userId, c.playbookAt ?? "")?.n ?? 0 : 0;
+  const closed = (await one<{ n: number }>(app.db, "select count(*) n from listen_problems where context_id = ? and state = 'closed' and closed_at > ?", c.id, c.playbookAt ?? ""))?.n ?? 0;
+  const ended = c.kind === "situation" ? (await one<{ n: number }>(app.db, "select count(*) n from situation_instances where context_id=? and user_id=? and status='ended' and ended_at>?", c.id, c.userId, c.playbookAt ?? ""))?.n ?? 0 : 0;
   return cases + closed + ended;
 }
 
 /** Problems it followed: how many rounds each took, what it waited for, how it ended (the newest first). */
-function problemsMaterial(app: App, c: ListenContext) {
-  const rows = all<{ title: string; state: string; known: string; awaiting: string; done_when: string; conclusion: string; rounds: number; created_at: string; updated_at: string; closed_at: string | null }>(app.db,
+async function problemsMaterial(app: App, c: ListenContext) {
+  const rows = await all<{ title: string; state: string; known: string; awaiting: string; done_when: string; conclusion: string; rounds: number; created_at: string; updated_at: string; closed_at: string | null }>(app.db,
     `select title, state, known, awaiting, done_when, conclusion, rounds, created_at, updated_at, closed_at from listen_problems
       where context_id = ? and (state = 'closed' or updated_at < ?) order by coalesce(closed_at, updated_at) desc limit 30`,
     c.id, new Date(Date.now() - 2 * 86400_000).toISOString());
@@ -51,13 +52,13 @@ function problemsMaterial(app: App, c: ListenContext) {
 
 // Coaching uses examples from the local inbox. Member-owned watches have their own
 // handling and feedback but cannot use that inbox to generate a playbook.
-function coachAccount(app: App, c: ListenContext, runId?: string) {
-  const account = requireHostAccount(app, c.userId);
+async function coachAccount(app: App, c: ListenContext, runId?: string) {
+  const account = await requireHostAccount(app, c.userId);
   const spaceId = c.spaceId ?? account.spaceId;
   const fileSpace = c.kind === "situation" ? account.spaceId : spaceId;
   if (runId) {
-    const { runSpace } = requireHostRun(app, runId);
-    const allowed = runReadScope(app, runId, [spaceId, fileSpace]);
+    const { runSpace } = await requireHostRun(app, runId);
+    const allowed = await runReadScope(app, runId, [spaceId, fileSpace]);
     if ((runSpace !== null && runSpace !== spaceId) || !allowed.includes(spaceId) || !allowed.includes(fileSpace))
       throw new HttpError(403, "关注的空间已变化，不能沿用上一次整理");
   }
@@ -65,41 +66,41 @@ function coachAccount(app: App, c: ListenContext, runId?: string) {
 }
 
 /** Queue listen-coach for a 关注 (by hand, or when it is due). Returns the run, or null when one is waiting. */
-export function queueCoach(app: App, contextId: string) {
+export async function queueCoach(app: App, contextId: string) {
   if (!intakeEnabled()) return null;
-  const c = requireContext(app, contextId);
-  const { userId, spaceId } = coachAccount(app, c);
-  if (runsInLane(app, lane(c.id)).some(r => r.kind === "listen-coach" && runUser(app, r.id) === userId && (!r.spaceId || r.spaceId === spaceId))) return null;
+  const c = await requireContext(app, contextId);
+  const { userId, spaceId } = await coachAccount(app, c);
+  if (await seqSome(await runsInLane(app, lane(c.id)), async r => r.kind === "listen-coach" && await runUser(app, r.id) === userId && (!r.spaceId || r.spaceId === spaceId))) return null;
   return createRun(app, { kind: "listen-coach", userId, spaceId, lane: lane(c.id), title: `整理关注「${c.name}」的经验`, input: { contextId: c.id } });
 }
 
 /** Heartbeat: 关注 with enough new cases and no lessons for a while get their coach run. */
-export function coachDue(app: App) {
+export async function coachDue(app: App) {
   if (!intakeEnabled()) return;
-  defaultContext(app);
+  await defaultContext(app);
   let n = 0;
   // The owner's 关注 (and 有人找你): a member's own are not coached yet (listen-member.ts).
-  for (const c of listContexts(app, { userId: hostAccount(app).userId })) {
+  for (const c of await listContexts(app, { userId: (await hostAccount(app)).userId })) {
     if (c.status !== "active") continue;
     if (c.playbookAt && Date.now() - Date.parse(c.playbookAt) < COACH_GAP_MS) continue;
-    if (freshCases(app, c) < COACH_AFTER) continue;
-    if (queueCoach(app, c.id)) n++;
+    if (await freshCases(app, c) < COACH_AFTER) continue;
+    if (await queueCoach(app, c.id)) n++;
   }
   return n;
 }
 
-export function coachTask(app: App, c: ListenContext) {
-  const rows = all<CaseLite>(
+export async function coachTask(app: App, c: ListenContext) {
+  const rows = await all<CaseLite>(
     app.db,
     `select id, context_id, chat_id, chat_kind, chat_name, settled_at, asker_id, asker_name, ask, draft, decision, final, reason, owner_reply, verdict, note, scene, checked, created_at
      from reply_samples where context_id = ? and (decision is not null or owner_reply is not null or verdict is not null) order by created_at desc limit 80`,
     c.id,
   );
-  const playbook = playbookOf(app, c, 12000, { demos: false });
-  const shown = demoLessonsOf(app, c, 6000);
-  const problems = problemsMaterial(app, c);
-  const situations = c.kind === "situation" ? situationCases(app, c, 30) : [];
-  const declined = declinedStandards(app, c.id);
+  const playbook = await playbookOf(app, c, 12000, { demos: false });
+  const shown = await demoLessonsOf(app, c, 6000);
+  const problems = await problemsMaterial(app, c);
+  const situations = c.kind === "situation" ? await situationCases(app, c, 30) : [];
+  const declined = await declinedStandards(app, c.id);
   return [
     `# 关注「${c.name}」（${c.id}）`,
     "",
@@ -123,10 +124,10 @@ export function coachTask(app: App, c: ListenContext) {
 
 export async function runListenCoach(ctx: RunContext) {
   const { runRole } = await import("../../kernel/agent/run/runner.ts");
-  const c = getContext(ctx.app, String(ctx.run.input.contextId));
+  const c = await getContext(ctx.app, String(ctx.run.input.contextId));
   if (!c) return { quiet: true, summary: "关注已删除" };
-  const { userId, spaceId } = coachAccount(ctx.app, c, ctx.run.id);
-  const r = await runRole(ctx.app, { role: "listen-coach", spaceId, task: coachTask(ctx.app, c), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
+  const { userId, spaceId } = await coachAccount(ctx.app, c, ctx.run.id);
+  const r = await runRole(ctx.app, { role: "listen-coach", spaceId, task: await coachTask(ctx.app, c), runId: ctx.run.id, userId, signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e) });
   return { quiet: true, text: r.text };
 }
 
@@ -160,30 +161,30 @@ const render = (c: ListenContext, scenes: string[], notes?: string) => [
 /** listen-coach's hand-in (tool submit_playbook): write the lessons, file the cases; a new brief and lessons that make it answer less are proposed. */
 export async function submitPlaybook(app: App, runId: string | null, input: { scenes: Scene[]; case_scenes?: { case: string; scene: string }[]; brief?: { handle: string[]; skip: string[]; valid: string }; notes?: string; change_effect?: string; change_reason?: string }, actor: "agent" | "user" = "agent") {
   requireIntake();
-  const contextId = runId ? (one<{ c: string | null }>(app.db, "select json_extract(input, '$.contextId') c from runs where id = ? and kind = 'listen-coach'", runId)?.c ?? null) : null;
+  const contextId = runId ? ((await one<{ c: string | null }>(app.db, "select json_extract(input, '$.contextId') c from runs where id = ? and kind = 'listen-coach'", runId))?.c ?? null) : null;
   if (!runId || !contextId) throw new HttpError(403, "只有整理关注经验的运行可以交经验");
-  const c = requireContext(app, contextId);
-  const { fileSpace } = coachAccount(app, c, runId);
+  const c = await requireContext(app, contextId);
+  const { fileSpace } = await coachAccount(app, c, runId);
   const ids = [...new Set([...input.scenes.flatMap((s) => s.cases ?? []), ...(input.case_scenes ?? []).map((x) => x.case)])];
   const known = new Map(
-    (ids.length ? all<CaseLite>(app.db, `select * from reply_samples where context_id = ? and id in (${ids.map(() => "?").join(",")})`, c.id, ...ids) : []).map((x) => [x.id, x]),
+    (ids.length ? await all<CaseLite>(app.db, `select * from reply_samples where context_id = ? and id in (${ids.map(() => "?").join(",")})`, c.id, ...ids) : []).map((x) => [x.id, x]),
   );
   const tracking = { app, runId, actor };
   const lessons = { kind: "playbook", id: c.id } as const;
-  const beforeLessons = beforeBehavior(tracking, lessons);
+  const beforeLessons = await beforeBehavior(tracking, lessons);
   const scenes = input.scenes.map((s) => ({ name: s.name, text: renderScene(s, known) }));
-  const tighter = tighterScenes(app, c, scenes), held = new Map(tighter.map((x) => [x.name, x.before]));
+  const tighter = await tighterScenes(app, c, scenes), held = new Map(tighter.map((x) => [x.name, x.before]));
   // 让它少回的几段先不写进去：原来有的照原来的留着。
   const text = render(c, scenes.flatMap((x) => held.has(x.name) ? held.get(x.name) ?? [] : [x.text]), input.notes);
   const path = playbookPath(c);
-  const r = writeWorkFile(app, { spaceId: fileSpace, path, title: `关注「${c.name}」的经验`, text, runId });
-  for (const s of input.scenes) for (const id of s.cases ?? []) if (known.has(id)) run(app.db, "update reply_samples set scene = ? where id = ?", s.name, id);
-  for (const x of input.case_scenes ?? []) if (known.has(x.case)) run(app.db, "update reply_samples set scene = ? where id = ?", x.scene, x.case);
-  saveContext(app, { id: c.id, kind: c.kind, playbookAt: now(), playbookFile: path });
+  const r = await writeWorkFile(app, { spaceId: fileSpace, path, title: `关注「${c.name}」的经验`, text, runId });
+  for (const s of input.scenes) for (const id of s.cases ?? []) if (known.has(id)) await run(app.db, "update reply_samples set scene = ? where id = ?", s.name, id);
+  for (const x of input.case_scenes ?? []) if (known.has(x.case)) await run(app.db, "update reply_samples set scene = ? where id = ?", x.scene, x.case);
+  await saveContext(app, { id: c.id, kind: c.kind, playbookAt: now(), playbookFile: path });
   // 改判断说明、让它少回的放成提议等本人定；这里的通知只说已经写进去的。
   const brief = c.kind === "default" || c.kind === "situation" ? null : input.brief ?? null;
   const proposed = await proposeStandard(app, c, runId, fileSpace, { brief, scenes: tighter, why: input.change_reason ?? "整理了近期的案例" });
-  noteBehavior(tracking, lessons, c.name, beforeLessons, { change_effect: proposed ? "按近期案例补充了经验：什么时候算、查什么、怎么回。会让它少回少提醒的部分没有直接生效。" : input.change_effect, change_reason: input.change_reason ?? "整理了近期的案例" });
+  await noteBehavior(tracking, lessons, c.name, beforeLessons, { change_effect: proposed ? "按近期案例补充了经验：什么时候算、查什么、怎么回。会让它少回少提醒的部分没有直接生效。" : input.change_effect, change_reason: input.change_reason ?? "整理了近期的案例" });
   const unknown = ids.filter((id) => !known.has(id));
   return `已写好 ${path}（${input.scenes.length} 个场景，${r.lines} 行），${known.size} 个案例标了场景。${unknown.length ? `这些 id 不是这个关注的案例，没有标：${unknown.join("、")}。` : ""}${proposed}`;
 }
@@ -197,9 +198,9 @@ export async function submitPlaybook(app: App, runId: string | null, input: { sc
  * The case id of the owner's message `messageId` in 关注 `contextId`: `rs_own_<message>`, or with the
  * 关注 appended when another 关注 holding the same group already took that one.
  */
-function ownCaseId(app: App, messageId: string, contextId: string) {
+async function ownCaseId(app: App, messageId: string, contextId: string) {
   const base = `rs_own_${messageId}`;
-  const held = one<{ context_id: string | null }>(app.db, "select context_id from reply_samples where id = ?", base);
+  const held = await one<{ context_id: string | null }>(app.db, "select context_id from reply_samples where id = ?", base);
   return !held || held.context_id === contextId ? base : `${base}_${contextId}`;
 }
 
@@ -209,16 +210,16 @@ function ownCaseId(app: App, messageId: string, contextId: string) {
  * becomes a case of this 关注, paired with what it answered (the quoted message, else the latest message
  * from someone else shortly before). Read-only towards Feishu; the coach is queued when it found enough.
  */
-export function learnFromHistory(app: App, contextId: string, opts: { chats: string[]; days: number }) {
+export async function learnFromHistory(app: App, contextId: string, opts: { chats: string[]; days: number }) {
   requireIntake();
-  const c = requireContext(app, contextId);
-  coachAccount(app, c);
+  const c = await requireContext(app, contextId);
+  await coachAccount(app, c);
   const since = Date.now() - Math.min(Math.max(opts.days, 1), 60) * 86400_000;
   const chats = [...new Set(opts.chats)].slice(0, 300);
   let added = 0, seen = 0;
   for (const chatId of chats) {
-    const name = one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", chatId)?.name ?? chatId;
-    const mine = all<{ message_id: string; parent_id: string | null; content: string; create_ms: number }>(
+    const name = (await one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", chatId))?.name ?? chatId;
+    const mine = await all<{ message_id: string; parent_id: string | null; content: string; create_ms: number }>(
       app.db,
       "select message_id, parent_id, content, create_ms from lark_messages where chat_id = ? and create_ms > ? and sender_kind = 'owner' and msg_type in ('text','post') and trim(content) != '' order by create_ms limit 100",
       chatId, since,
@@ -226,16 +227,16 @@ export function learnFromHistory(app: App, contextId: string, opts: { chats: str
     for (const m of mine) {
       seen++;
       type Asked = { message_id: string; sender_name: string; sender_kind: string; content: string };
-      const quoted = m.parent_id ? one<Asked>(app.db, "select message_id, sender_name, sender_kind, content from lark_messages where message_id = ?", m.parent_id) : undefined;
+      const quoted = m.parent_id ? await one<Asked>(app.db, "select message_id, sender_name, sender_kind, content from lark_messages where message_id = ?", m.parent_id) : undefined;
       // Unquoted, it answers the latest thing someone else said shortly before (two hours at most).
       const asked = quoted && quoted.sender_kind !== "owner" && quoted.sender_kind !== "app"
         ? quoted
-        : one<Asked>(app.db, "select message_id, sender_name, sender_kind, content from lark_messages where chat_id = ? and create_ms < ? and create_ms > ? and sender_kind = 'user' and trim(content) != '' order by create_ms desc limit 1", chatId, m.create_ms, m.create_ms - 2 * 3600_000);
+        : await one<Asked>(app.db, "select message_id, sender_name, sender_kind, content from lark_messages where chat_id = ? and create_ms < ? and create_ms > ? and sender_kind = 'user' and trim(content) != '' order by create_ms desc limit 1", chatId, m.create_ms, m.create_ms - 2 * 3600_000);
       if (!asked) continue;
-      const id = ownCaseId(app, m.message_id, c.id);
-      if (one(app.db, "select 1 from reply_samples where id = ? or (context_id = ? and instr(message_ids, ?) > 0)", id, c.id, asked.message_id)) continue;
+      const id = await ownCaseId(app, m.message_id, c.id);
+      if (await one(app.db, "select 1 from reply_samples where id = ? or (context_id = ? and instr(message_ids, ?) > 0)", id, c.id, asked.message_id)) continue;
       const at = new Date(m.create_ms).toISOString();
-      run(
+      await run(
         app.db,
         `insert into reply_samples(id,channel,chat_id,chat_kind,chat_name,asker_name,ask,message_ids,last_ms,owner_reply,owner_reply_at,settled_at,created_at,context_id,source,user_id)
          values(?,'lark',?,'group',?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -245,19 +246,19 @@ export function learnFromHistory(app: App, contextId: string, opts: { chats: str
       added++;
     }
   }
-  const coach = added >= COACH_AFTER ? queueCoach(app, c.id) : null;
+  const coach = added >= COACH_AFTER ? await queueCoach(app, c.id) : null;
   return { chats: chats.length, ownerMessages: seen, added, coachRunId: coach?.id ?? null };
 }
 
-export function collectOwnerReplies(app: App) {
+export async function collectOwnerReplies(app: App) {
   const key = "listen_owner_replies_ms";
-  const from = Number(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? Date.now() - 3600_000);
+  const from = Number((await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value ?? Date.now() - 3600_000);
   let latest = from;
   let n = 0;
   // The owner's replies teach the owner's 关注 only.
-  for (const c of listContexts(app, { activeOnly: true, userId: hostAccount(app).userId })) {
+  for (const c of await listContexts(app, { activeOnly: true, userId: (await hostAccount(app)).userId })) {
     if (!c.chats.length) continue;
-    const mine = all<{ message_id: string; chat_id: string; parent_id: string | null; content: string; create_ms: number }>(
+    const mine = await all<{ message_id: string; chat_id: string; parent_id: string | null; content: string; create_ms: number }>(
       app.db,
       `select message_id, chat_id, parent_id, content, create_ms from lark_messages where sender_kind = 'owner' and parent_id is not null and create_ms > ?
        and chat_id in (${c.chats.map(() => "?").join(",")}) order by create_ms limit 200`,
@@ -265,25 +266,25 @@ export function collectOwnerReplies(app: App) {
     );
     for (const m of mine) {
       latest = Math.max(latest, m.create_ms);
-      const asked = one<{ sender_name: string; sender_kind: string; content: string }>(app.db, "select sender_name, sender_kind, content from lark_messages where message_id = ?", m.parent_id!);
+      const asked = await one<{ sender_name: string; sender_kind: string; content: string }>(app.db, "select sender_name, sender_kind, content from lark_messages where message_id = ?", m.parent_id!);
       if (!asked || asked.sender_kind === "owner" || asked.sender_kind === "app") continue;
-      const existing = one<{ id: string }>(app.db, "select id from reply_samples where context_id = ? and instr(message_ids, ?) > 0", c.id, m.parent_id!);
+      const existing = await one<{ id: string }>(app.db, "select id from reply_samples where context_id = ? and instr(message_ids, ?) > 0", c.id, m.parent_id!);
       if (existing) {
-        run(app.db, "update reply_samples set owner_reply = coalesce(owner_reply, ?), owner_reply_at = coalesce(owner_reply_at, ?) where id = ?", truncate(m.content, 800), new Date(m.create_ms).toISOString(), existing.id);
+        await run(app.db, "update reply_samples set owner_reply = coalesce(owner_reply, ?), owner_reply_at = coalesce(owner_reply_at, ?) where id = ?", truncate(m.content, 800), new Date(m.create_ms).toISOString(), existing.id);
         continue;
       }
       const at = now();
-      const name = one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", m.chat_id)?.name ?? m.chat_id;
-      run(
+      const name = (await one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", m.chat_id))?.name ?? m.chat_id;
+      await run(
         app.db,
         `insert into reply_samples(id,channel,chat_id,chat_kind,chat_name,asker_name,ask,message_ids,last_ms,owner_reply,owner_reply_at,settled_at,created_at,context_id,source,user_id)
          values(?,'lark',?,'group',?,?,?,?,?,?,?,?,?,?,?,?) on conflict(id) do nothing`,
-        ownCaseId(app, m.message_id, c.id), m.chat_id, name, asked.sender_name, truncate(asked.content, 800), JSON.stringify([m.parent_id]), m.create_ms,
+        await ownCaseId(app, m.message_id, c.id), m.chat_id, name, asked.sender_name, truncate(asked.content, 800), JSON.stringify([m.parent_id]), m.create_ms,
         truncate(m.content, 800), new Date(m.create_ms).toISOString(), at, at, c.id, c.kind === "item" ? "item" : "watch", c.userId,
       );
       n++;
     }
   }
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, String(latest));
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key, String(latest));
   return n;
 }

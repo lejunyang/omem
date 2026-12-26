@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { App } from "../../core/app.ts";
-import { one, run } from "../../core/db.ts";
+import { one, run, dbTurn } from "../../core/db.ts";
 import { json, localStamp, now } from "../../core/util.ts";
 import { decisionChoices } from "../../kernel/agent/ai/ai-keys.ts";
 import { decideMany, DecisionCooling, decisionReady, type DecisionQuestion } from "../../kernel/asks/decision.ts";
@@ -53,13 +53,13 @@ export async function scoreText(app: App, of: Of, text: string, checks: GuardChe
 async function marksOf(app: App, of: Of, text: string, opts: { signal?: AbortSignal; within?: number }): Promise<Mark[] | null> {
   const checks = checksOn(app, of), { judge, threshold } = app.config.guard;
   // 没配决策模型的安装就是没有这一项，不算出错。
-  if (!checks.length || (judge.use === "follow" && !decisionReady(app, "injection-guard"))) return null;
+  if (!checks.length || (judge.use === "follow" && !await decisionReady(app, "injection-guard"))) return null;
   try {
     const scores = await scoreText(app, of, text, checks, opts);
-    worked(app);
+    await worked(app);
     return checks.filter((c) => scores[c.id] >= threshold).map((c) => ({ score: Math.round(scores[c.id] * 100) / 100, what: c.name, tell: c.tell, ...(of === "guest" && c.guest === "refuse" ? { refuse: true } : {}) }));
   } catch (e) {
-    if (!opts.signal?.aborted) failed(app, e as Error);
+    if (!opts.signal?.aborted) await failed(app, e as Error);
     return null;
   }
 }
@@ -71,7 +71,7 @@ export async function checkMaterial(app: App, kind: string, text: string, opts: 
   if (!guardsKind(app, kind) || !text.trim()) return null;
   // 有人在等，只看几段：上下文看最近的，网页从头看。本机模型一段就要好几秒，只看一段。
   const all = pieces(text, maxChars(app)), few = isLocal(app) ? 1 : 6;
-  const got = (await Promise.all((kind === "context" ? all.slice(-few) : all.slice(0, few)).map((t) => marksOf(app, "material", t, opts)))).filter((m) => m !== null);
+  const got = (await Promise.all((kind === "context" ? all.slice(-few) : all.slice(0, few)).map((t) => dbTurn(() => marksOf(app, "material", t, opts))))).filter((m) => m !== null);
   if (!got.length) return null;
   const best = new Map<string, Mark>();
   for (const m of got.flat()) if (m.score > (best.get(m.what)?.score ?? 0)) best.set(m.what, m);
@@ -85,14 +85,14 @@ function pieces(text: string, max: number) {
 }
 
 const troubles = new WeakMap<App, { since: number; n: number; warned: number }>(), fine = new WeakSet<App>();
-function worked(app: App) {
+async function worked(app: App) {
   // 启动后第一次、出过错后第一次查成：收起还开着的提醒。
   if (fine.has(app)) return;
   fine.add(app);
   troubles.delete(app);
-  applyVerdicts(app, [{ kind: ALERT, bad: false, title: TITLE, body: "" }], 1);
+  await applyVerdicts(app, [{ kind: ALERT, bad: false, title: TITLE, body: "" }], 1);
 }
-function failed(app: App, e: Error) {
+async function failed(app: App, e: Error) {
   const at = Date.now(), t = troubles.get(app) ?? { since: at, n: 0, warned: 0 };
   troubles.set(app, t);
   fine.delete(app);
@@ -102,7 +102,7 @@ function failed(app: App, e: Error) {
     console.warn(`[omem] 访客和外来内容没查成：${e.message}`);
   }
   if (t.n < 3 || at - t.since < BLOCKED_MS) return;
-  applyVerdicts(app, [{ kind: ALERT, bad: true, title: TITLE, body: [
+  await applyVerdicts(app, [{ kind: ALERT, bad: true, title: TITLE, body: [
     `从 ${localStamp(t.since, app.config.timezone, { short: true })} 起试了 ${t.n} 次都没查成：${e.message.slice(0, 200)}`,
     `${e instanceof DecisionCooling ? `要到 ${localStamp(e.until, app.config.timezone, { short: true })} 才恢复。` : ""}这期间访客的话和进来的内容都没查，访客仍然只能读开放给他的资料。到 设置 → 安全 → 访客和外来内容检查 换一个模型，或先关掉。`,
   ].join("\n") }], 1, { repeatDaily: true });
@@ -146,7 +146,7 @@ const named = (flags: GuardFlag[] = []) => flags.map((f) => ({ ...f, what: f.wha
  * 别的材料改了哪段看哪段。
  */
 export async function guardSource(app: App, sourceId: string, fresh?: number): Promise<GuardFlag[]> {
-  const row = one<{ kind: string; text: string; meta: string }>(app.db, "select kind, text, meta from sources where id = ? and deleted_at is null", sourceId);
+  const row = await one<{ kind: string; text: string; meta: string }>(app.db, "select kind, text, meta from sources where id = ? and deleted_at is null", sourceId);
   if (!row || !guardsKind(app, row.kind)) return [];
   const lines = row.text.split("\n"), grows = row.kind === "chat" || row.kind === "conversation";
   const meta = json<{ guard?: Kept; appendedFrom?: number }>(row.meta, {});
@@ -161,13 +161,13 @@ export async function guardSource(app: App, sourceId: string, fresh?: number): P
   const todo = all.filter((w) => !seen.has(w.key)).slice(0, WINDOWS);
   if (!todo.length && grows) return [];
   let next = 0, stop = false;
-  await Promise.all(Array.from({ length: Math.min(AT_ONCE, todo.length) }, async () => {
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, todo.length) }, async () => dbTurn(async () => {
     while (!stop && next < todo.length) {
       const w = todo[next++], marks = await marksOf(app, "material", w.text, {});
       if (marks) found.set(w.key, marks);
       else stop = true;
     }
-  }));
+  })));
   if (todo.length && !found.size) return [];
   const at = (w: (typeof all)[number], marks: Mark[] = []) => marks.map((m) => ({ ...m, lineStart: w.start, lineEnd: w.end }));
   let kept: Kept, marked: GuardFlag[];
@@ -182,12 +182,12 @@ export async function guardSource(app: App, sourceId: string, fresh?: number): P
       seen: Object.fromEntries(all.flatMap((w) => { const m = found.get(w.key) ?? seen.get(w.key); return m ? [[w.key, m]] : []; })) };
   }
   // 看的时候材料可能又变了：只改 guard 这一项。
-  run(app.db, "update sources set meta = json_set(meta, '$.guard', json(?)) where id = ?", JSON.stringify({ checkedAt: now(), ...kept }), sourceId);
+  await run(app.db, "update sources set meta = json_set(meta, '$.guard', json(?)) where id = ?", JSON.stringify({ checkedAt: now(), ...kept }), sourceId);
   return marked;
 }
 
-export function sourceFlags(app: App, sourceId: string, from = 1, to = Infinity): GuardFlag[] {
-  const row = one<{ meta: string }>(app.db, "select meta from sources where id = ?", sourceId);
+export async function sourceFlags(app: App, sourceId: string, from = 1, to = Infinity): Promise<GuardFlag[]> {
+  const row = await one<{ meta: string }>(app.db, "select meta from sources where id = ?", sourceId);
   return named(json<{ guard?: Kept }>(row?.meta ?? "{}", {}).guard?.flags).filter((f) => f.lineEnd >= from && f.lineStart <= to);
 }
 

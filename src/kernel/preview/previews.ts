@@ -1,10 +1,11 @@
+import { seqMap } from "../../core/seq.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { request } from "node:http";
 import { resolve } from "node:path";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, dbTurn } from "../../core/db.ts";
 import { scanPorts } from "../base/listening.ts";
 import { commandLine, killPid } from "../base/procs.ts";
 import { findSpace } from "../../core/spaces.ts";
@@ -110,14 +111,14 @@ function view(p: Preview, logChars = 8000): PreviewView {
   return { ...rest, ports: p.ports.map((x) => ({ ...x })), hint: previewHint(log), log: log.slice(-logChars) };
 }
 
-function remember(app: App) {
+async function remember(app: App) {
   const running = [...previews.values()].filter(live).map((p) => ({ id: p.id, pid: p.pid, command: p.current, folder: p.folder }));
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY, JSON.stringify(running));
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", KEY, JSON.stringify(running));
 }
 
 /** Preview processes a previous omem left running (it stopped without stopping them). */
-export function stopLeftovers(app: App) {
-  const raw = one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value;
+export async function stopLeftovers(app: App) {
+  const raw = (await one<{ value: string }>(app.db, "select value from kv where key = ?", KEY))?.value;
   let left: { pid: number; command: string }[] = [];
   try {
     left = JSON.parse(raw ?? "[]");
@@ -127,13 +128,13 @@ export function stopLeftovers(app: App) {
     // Only if the pid still runs that command: it may have been reused by something else.
     if (l.pid > 1 && commandLine(l.pid).includes(l.command.slice(0, 60))) killPid(l.pid);
   }
-  remember(app);
+  await remember(app);
   // Ones that were running when omem went away: their links start them again.
-  run(app.db, "update preview_records set ended_at = ?, end_kind = 'omem' where ended_at is null", isoNow());
+  await run(app.db, "update preview_records set ended_at = ?, end_kind = 'omem' where ended_at is null", isoNow());
   // Old ones go, unless a key link still opens them.
   const old = new Date(Date.now() - 30 * 86400_000).toISOString();
-  run(app.db, "delete from preview_keys where expires_at < ? or revoked_at < ?", old, old);
-  run(app.db, "delete from preview_records where ended_at < ? and not exists (select 1 from preview_keys k where k.preview_id = preview_records.id)", old);
+  await run(app.db, "delete from preview_keys where expires_at < ? or revoked_at < ?", old, old);
+  await run(app.db, "delete from preview_records where ended_at < ? and not exists (select 1 from preview_keys k where k.preview_id = preview_records.id)", old);
 }
 
 /**
@@ -141,32 +142,32 @@ export function stopLeftovers(app: App) {
  * recorded), or any other run that holds workspaces of its own (`output.worktrees`, like a prototype
  * working in a leased workspace).
  */
-const rootOf = (app: App, runId: string) => {
-  const r = getRun(app, runId);
+const rootOf = async (app: App, runId: string) => {
+  const r = await getRun(app, runId);
   if (r.kind === "code") return String(r.input.continueFrom ?? r.id);
-  if (worktreesOf(app, r.id).length) return r.id;
+  if ((await worktreesOf(app, r.id)).length) return r.id;
   throw new HttpError(400, "只有交办编码或带工作区的运行能预览");
 };
 
 /** The folders a run can preview: a delegation's worktrees or applied targets; another run's own workspaces. */
-function previewFolders(app: App, root: string): ReturnType<typeof codeFolders> {
-  if (getRun(app, root).kind === "code") return codeFolders(app, root);
-  return worktreesOf(app, root).filter((w) => existsSync(w.path)).map((w) => ({ space: w.space, path: workDirOf(w), kind: "work" as const, branch: w.branch || null }));
+async function previewFolders(app: App, root: string): Promise<Awaited<ReturnType<typeof codeFolders>>> {
+  if ((await getRun(app, root)).kind === "code") return codeFolders(app, root);
+  return (await worktreesOf(app, root)).filter((w) => existsSync(w.path)).map((w) => ({ space: w.space, path: workDirOf(w), kind: "work" as const, branch: w.branch || null }));
 }
 
 const norm = (p: string) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
 
 /** What a delegation can preview: each repository's folder and its preview commands. */
-export function previewTargets(app: App, runId: string) {
-  const root = rootOf(app, runId);
-  return previewFolders(app, root).map((f) => {
-    const space = findSpace(app, f.space);
+export async function previewTargets(app: App, runId: string) {
+  const root = await rootOf(app, runId);
+  return seqMap(await previewFolders(app, root), async (f) => {
+    const space = await findSpace(app, f.space);
     return { space: f.space, spaceName: space?.name ?? f.space, folder: f.path, kind: f.kind, branch: f.branch, commands: space ? previewCommands(space.settings) : [] };
   });
 }
 
-export function listPreviews(app: App, runId?: string): PreviewView[] {
-  const root = runId ? rootOf(app, runId) : null;
+export async function listPreviews(app: App, runId?: string): Promise<PreviewView[]> {
+  const root = runId ? await rootOf(app, runId) : null;
   return [...previews.values()].filter((p) => !root || p.run === root).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map((p) => view(p, root ? 4000 : 0));
 }
 
@@ -176,14 +177,14 @@ export function getPreview(id: string, logChars = 8000): PreviewView {
   return view(p, logChars);
 }
 
-function end(app: App, p: Preview, status: PreviewStatus, reason: string | null, kind: PreviewEnd, code: number | null = null) {
+async function end(app: App, p: Preview, status: PreviewStatus, reason: string | null, kind: PreviewEnd, code: number | null = null) {
   if (p.status === "exited" || p.status === "stopped") return;
   Object.assign(p, { status, reason, exitCode: code, endedAt: new Date().toISOString(), ports: [], endKind: kind });
   // The group: what the command started in the background goes too (`a & b`). Never an unknown pid (killPid refuses it too).
   if (p.pid > 1) killPid(p.pid);
   children.delete(p.id);
-  remember(app);
-  if (app.db.isOpen) run(app.db, "update preview_records set ended_at = ?, end_kind = ? where id = ?", p.endedAt, kind, p.id);
+  await remember(app);
+  if (app.db.isOpen) await run(app.db, "update preview_records set ended_at = ?, end_kind = ? where id = ?", p.endedAt, kind, p.id);
   if (app.db.isOpen) changed(app);
   // Ended ones stay listed a while, so the page can say why; then they go.
   setTimeout(() => {
@@ -192,15 +193,15 @@ function end(app: App, p: Preview, status: PreviewStatus, reason: string | null,
 }
 
 /** `kind`: why, for whether its link may start it again (only `idle` and `omem` do). */
-export function stopPreview(app: App, id: string, reason = "你停掉了", kind: PreviewEnd = "stopped"): PreviewView {
+export async function stopPreview(app: App, id: string, reason = "你停掉了", kind: PreviewEnd = "stopped"): Promise<PreviewView> {
   const p = previews.get(id);
   if (!p) throw new HttpError(404, "没有这个预览");
-  end(app, p, "stopped", reason, kind);
+  await end(app, p, "stopped", reason, kind);
   return view(p);
 }
 
-export function stopAllPreviews(app: App) {
-  for (const p of previews.values()) end(app, p, "stopped", "omem 停止了", "omem");
+export async function stopAllPreviews(app: App) {
+  for (const p of previews.values()) await end(app, p, "stopped", "omem 停止了", "omem");
   if (timer) clearInterval(timer);
   timer = null;
 }
@@ -212,23 +213,23 @@ export const usesPreviewBase = (command: string) => /\bOMEM_PREVIEW_BASE\b/.test
 export const previewBasePath = (id: string) => `/pv/${id}/`;
 
 /** `id`: start a preview that ended under this id again (its link opens it; agents/preview-access.ts). */
-export function startPreview(app: App, b: { run: string; space: string; name?: string }, id = `pv${randomBytes(6).toString("hex")}`): PreviewView {
-  const root = rootOf(app, b.run);
-  const target = previewTargets(app, root).find((t) => t.space === b.space);
+export async function startPreview(app: App, b: { run: string; space: string; name?: string }, id = `pv${randomBytes(6).toString("hex")}`): Promise<PreviewView> {
+  const root = await rootOf(app, b.run);
+  const target = (await previewTargets(app, root)).find((t) => t.space === b.space);
   if (!target) throw new HttpError(409, "这次交办在这个仓库没有工作区（可能已经收回、应用或丢弃）");
   if (!target.commands.length) throw new HttpError(400, `${target.spaceName} 还没设预览命令：在空间设置里填“预览命令”`);
   const cmd = b.name ? target.commands.find((c) => c.name === b.name) : target.commands[0];
   if (!cmd) throw new HttpError(404, `没有名为 ${b.name} 的预览命令`);
   // The project's ports are fixed: one preview per repository.
-  for (const p of previews.values()) if (p.space === b.space && live(p)) end(app, p, "stopped", "同一个仓库开了另一个预览", "replaced");
+  for (const p of previews.values()) if (p.space === b.space && live(p)) await end(app, p, "stopped", "同一个仓库开了另一个预览", "replaced");
   // Dependencies first, by the same rule as coding: when this folder never ran the setup command, or its lockfiles changed.
-  const repo = findSpace(app, b.space);
+  const repo = await findSpace(app, b.space);
   const setup = repo ? setupCommandFor(repo, target.folder) : null;
   const setupAs = setup ? setupKey(target.folder, setup) : null;
   const now = Date.now();
   const base = pathPreviews(app) && usesPreviewBase(cmd.command) ? previewBasePath(id) : "/";
   // Started again under the same id: it keeps its own port (its links name it).
-  const kept = previewRecord(app, id)?.direct_port ?? null;
+  const kept = (await previewRecord(app, id))?.direct_port ?? null;
   const p: Preview = {
     id, run: root, space: b.space, folder: target.folder, branch: target.branch, name: cmd.name, command: cmd.command,
     status: setupAs ? "preparing" : "starting", ports: [], startedAt: new Date(now).toISOString(), endedAt: null, exitCode: null, reason: null, base, mainPort: cmd.port ?? null, direct: null,
@@ -236,32 +237,32 @@ export function startPreview(app: App, b: { run: string; space: string; name?: s
   };
   previews.set(id, p);
   // Started again under the same id: the record is renewed (its key links stay).
-  run(app.db, "delete from preview_records where id = ?", id);
-  run(app.db, "insert into preview_records(id, run_id, space_id, name, base, started_at) values(?,?,?,?,?,?)", id, root, b.space, cmd.name, base === "/" ? "" : base, p.startedAt);
+  await run(app.db, "delete from preview_records where id = ?", id);
+  await run(app.db, "insert into preview_records(id, run_id, space_id, name, base, started_at) values(?,?,?,?,?,?)", id, root, b.space, cmd.name, base === "/" ? "" : base, p.startedAt);
   // Not opened by path: its own port, when that way is on.
   if (base === "/" && directRange(app)) {
-    p.direct = allocateDirect(app, id, kept);
-    if (p.direct.port) run(app.db, "update preview_records set direct_port = ? where id = ?", p.direct.port, id);
+    p.direct = await allocateDirect(app, id, kept);
+    if (p.direct.port) await run(app.db, "update preview_records set direct_port = ? where id = ?", p.direct.port, id);
   }
   changed(app);
-  const go = () => {
+  const go = async () => {
     Object.assign(p, { status: "starting", commandAt: Date.now() });
-    launch(app, p, cmd.command, (code) => {
+    await launch(app, p, cmd.command, async (code) => {
       const ports = p.everPorts ? "" : "，没有开出端口（看输出）";
-      end(app, p, "exited", code === 0 ? `命令结束了${ports}` : `命令退出（${code ?? "被终止"}）${ports}`, "exited", code);
+      await end(app, p, "exited", code === 0 ? `命令结束了${ports}` : `命令退出（${code ?? "被终止"}）${ports}`, "exited", code);
     });
   };
   if (setup && setupAs) {
     const started = Date.now();
-    launch(app, p, setup, (code) => {
+    await launch(app, p, setup, async (code) => {
       if (p.status !== "preparing") return;
       if (code !== 0) return end(app, p, "exited", `准备命令失败（退出码 ${code ?? "被终止"}）`, "exited", code);
       setupDone(target.folder, setupAs);
       p.log = `${p.log}\n[omem] 依赖已准备，用时 ${Math.round((Date.now() - started) / 1000)} 秒\n`;
-      go();
+      await go();
     });
-  } else go();
-  if (!timer) timer = setInterval(() => void tick(app), 2000).unref();
+  } else await go();
+  if (!timer) timer = setInterval(() => void dbTurn(() => tick(app)), 2000).unref();
   return view(p);
 }
 
@@ -287,7 +288,7 @@ export function previewEnv(base: NodeJS.ProcessEnv = process.env, p?: { id: stri
 }
 
 /** Run one command of the preview in its folder (its own process group), output into its log. */
-function launch(app: App, p: Preview, command: string, exited: (code: number | null) => void) {
+async function launch(app: App, p: Preview, command: string, exited: (code: number | null) => unknown) {
   const isWin = process.platform === "win32";
   p.log = `${p.log}$ ${command}\n`.slice(-LOG_MAX);
   let child: ChildProcess;
@@ -314,14 +315,14 @@ function launch(app: App, p: Preview, command: string, exited: (code: number | n
   child.stdout?.on("data", add);
   child.stderr?.on("data", add);
   let done = false;
-  child.on("error", (e) => {
+  child.on("error", (e) => dbTurn(async () => {
     add(Buffer.from(`\n${e.message}\n`));
-    if (!done) (done = true), end(app, p, "exited", "命令没能运行", "exited", -1);
-  });
-  child.on("exit", (code) => {
-    if (!done) (done = true), exited(code);
-  });
-  remember(app);
+    if (!done) (done = true), await end(app, p, "exited", "命令没能运行", "exited", -1);
+  }));
+  child.on("exit", (code) => dbTurn(async () => {
+    if (!done) (done = true), await exited(code);
+  }));
+  await remember(app);
 }
 
 /** Whether `/` on the port answers with a web page (checked once per port). */
@@ -356,9 +357,9 @@ async function scan(app: App, p: Preview) {
     for (const x of p.ports) if (x.page === null || (x.page === false && Date.now() - p.commandAt < 180_000)) x.page = await isPage(x.hosts[0], x.port, p.base);
     const now = Date.now();
     if (p.status === "starting") {
-      if (now - p.commandAt > STARTUP_MS) end(app, p, "stopped", `${STARTUP_MS / 60_000} 分钟还没有监听任何端口，停掉了`, "failed");
+      if (now - p.commandAt > STARTUP_MS) await end(app, p, "stopped", `${STARTUP_MS / 60_000} 分钟还没有监听任何端口，停掉了`, "failed");
     } else if (p.ports.some((x) => x.connections > 0)) p.idleSince = now;
-    else if (now - p.idleSince > idleMs(app)) end(app, p, "stopped", `${Math.round(idleMs(app) / 60_000)} 分钟没人看，停掉了`, "idle");
+    else if (now - p.idleSince > idleMs(app)) await end(app, p, "stopped", `${Math.round(idleMs(app) / 60_000)} 分钟没人看，停掉了`, "idle");
   } catch (e) {
     p.log = (p.log + `\n[omem] 查端口失败：${(e as Error).message}\n`).slice(-LOG_MAX);
   } finally {
@@ -378,18 +379,18 @@ async function tick(app: App) {
     // The workspace went back to the pool, or the change was applied or dropped.
     let here = true;
     try {
-      here = previewFolders(app, p.run).some((f) => norm(f.path) === norm(p.folder));
+      here = (await previewFolders(app, p.run)).some((f) => norm(f.path) === norm(p.folder));
     } catch {
       here = false;
     }
     if (!here) {
-      end(app, p, "stopped", "交办的工作区已经收回", "gone");
+      await end(app, p, "stopped", "交办的工作区已经收回", "gone");
       continue;
     }
     // Nothing listens while dependencies install. Then every 2 s while it comes up, every 15 s after.
     if (p.status === "preparing") continue;
     const every = p.status === "starting" || !p.ports.length ? 2000 : 15_000;
-    if (!p.scanning && Date.now() - p.lastScan >= every) void scan(app, p);
+    if (!p.scanning && Date.now() - p.lastScan >= every) void dbTurn(() => scan(app, p));
   }
 }
 
@@ -407,14 +408,14 @@ export function previewDial(id: string, port: number): { hosts: string[]; opened
 export type PreviewRecord = { id: string; run_id: string; space_id: string; name: string; base: string; started_at: string; ended_at: string | null; end_kind: PreviewEnd | null; direct_port: number | null };
 
 /** What a preview id was started from: kept after it ends, so its link can start it again. */
-export function previewRecord(app: App, id: string): PreviewRecord | null {
-  const r = one<PreviewRecord>(app.db, "select id, run_id, space_id, name, base, started_at, ended_at, end_kind, direct_port from preview_records where id = ?", id);
+export async function previewRecord(app: App, id: string): Promise<PreviewRecord | null> {
+  const r = await one<PreviewRecord>(app.db, "select id, run_id, space_id, name, base, started_at, ended_at, end_kind, direct_port from preview_records where id = ?", id);
   return r ? { ...r, direct_port: r.direct_port == null ? null : Number(r.direct_port) } : null;
 }
 
 /** The space a preview belongs to, running or ended: who may open it is decided by this space. */
-export function previewSpace(app: App, id: string): string | null {
-  return previews.get(id)?.space ?? previewRecord(app, id)?.space_id ?? null;
+export async function previewSpace(app: App, id: string): Promise<string | null> {
+  return previews.get(id)?.space ?? (await previewRecord(app, id))?.space_id ?? null;
 }
 
 /**
@@ -428,7 +429,7 @@ export type PreviewRoute =
   | { state: "ended"; reason: string | null; resumable: boolean }
   | { state: "unknown" };
 
-export function previewRoute(app: App, id: string, port?: number): PreviewRoute {
+export async function previewRoute(app: App, id: string, port?: number): Promise<PreviewRoute> {
   const p = previews.get(id);
   if (p && live(p)) {
     if (p.status !== "running" || !p.ports.length) return { state: "starting", base: p.base };
@@ -438,7 +439,7 @@ export function previewRoute(app: App, id: string, port?: number): PreviewRoute 
     const x = (port ? p.ports.find((q) => q.port === port) : null) ?? main;
     return { state: "running", base: p.base, port: x.port, hosts: x.hosts, ports: p.ports.map((q) => q.port), main: main.port, opened: () => (p.idleSince = Date.now()) };
   }
-  const r = previewRecord(app, id);
+  const r = await previewRecord(app, id);
   if (!r) return p ? { state: "ended", reason: p.reason, resumable: false } : { state: "unknown" };
   return { state: "ended", reason: p?.reason ?? null, resumable: !!r.end_kind && RESUMABLE.includes(r.end_kind) && (!!r.base || !!r.direct_port) };
 }
@@ -448,14 +449,14 @@ export function previewRoute(app: App, id: string, port?: number): PreviewRoute 
  * who may see it opens its link: only while its workspace is still there, its command still exists
  * and still opens by path, and no other preview of the repository runs now (that one would be stopped).
  */
-export function resumePreview(app: App, id: string): { ok: true } | { ok: false; reason: string } {
-  const r = previewRecord(app, id);
+export async function resumePreview(app: App, id: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const r = await previewRecord(app, id);
   if (!r || !r.end_kind || !RESUMABLE.includes(r.end_kind)) return { ok: false, reason: "这个预览已经停了" };
   const busy = [...previews.values()].find((p) => p.space === r.space_id && live(p) && p.id !== id);
   if (busy) return { ok: false, reason: "这个仓库现在开着另一个预览（同一仓库同时只能开一个）" };
-  let target: ReturnType<typeof previewTargets>[number] | undefined;
+  let target: Awaited<ReturnType<typeof previewTargets>>[number] | undefined;
   try {
-    target = previewTargets(app, r.run_id).find((t) => t.space === r.space_id);
+    target = (await previewTargets(app, r.run_id)).find((t) => t.space === r.space_id);
   } catch {
     target = undefined;
   }
@@ -465,7 +466,7 @@ export function resumePreview(app: App, id: string): { ok: true } | { ok: false;
   const byPath = pathPreviews(app) && usesPreviewBase(cmd.command);
   if (!byPath && !(r.direct_port && directRange(app))) return { ok: false, reason: "这个预览已经停了：它的预览命令没有用 OMEM_PREVIEW_BASE，不能经链接打开" };
   try {
-    startPreview(app, { run: r.run_id, space: r.space_id, name: r.name }, id);
+    await startPreview(app, { run: r.run_id, space: r.space_id, name: r.name }, id);
     return { ok: true };
   } catch (e) {
     return { ok: false, reason: (e as Error).message };
@@ -520,20 +521,20 @@ export function noteDirectListening(app: App, id: string, port: number) {
  * holds, else the one of the longest-ended preview no live key link opens (that one's old link stops
  * working). None left: why, and the preview runs on without one.
  */
-function allocateDirect(app: App, id: string, kept: number | null): { port: number | null; reason: string | null } {
+async function allocateDirect(app: App, id: string, kept: number | null): Promise<{ port: number | null; reason: string | null }> {
   const range = directRange(app)!;
   const busy = busyPorts.get(app) ?? new Set<number>();
   if (kept && kept >= range.from && kept <= range.to) return { port: kept, reason: null };
-  const held = new Set(all<{ direct_port: number }>(app.db, "select direct_port from preview_records where direct_port between ? and ? and id <> ?", range.from, range.to, id).map((r) => Number(r.direct_port)));
+  const held = new Set((await all<{ direct_port: number }>(app.db, "select direct_port from preview_records where direct_port between ? and ? and id <> ?", range.from, range.to, id)).map((r) => Number(r.direct_port)));
   for (let n = range.from; n <= range.to; n++) if (!held.has(n) && !busy.has(n)) return { port: n, reason: null };
-  const old = all<{ id: string; direct_port: number }>(app.db,
+  const old = (await all<{ id: string; direct_port: number }>(app.db,
     `select r.id, r.direct_port from preview_records r
       where r.direct_port between ? and ? and r.ended_at is not null and r.id <> ?
         and not exists (select 1 from preview_keys k where k.preview_id = r.id and k.revoked_at is null and k.expires_at > ?)
-      order by r.ended_at limit 50`, range.from, range.to, id, isoNow())
+      order by r.ended_at limit 50`, range.from, range.to, id, isoNow()))
     .find((r) => !busy.has(Number(r.direct_port)) && !(previews.has(r.id) && live(previews.get(r.id)!)));
   if (old) {
-    run(app.db, "update preview_records set direct_port = null where id = ?", old.id);
+    await run(app.db, "update preview_records set direct_port = null where id = ?", old.id);
     return { port: Number(old.direct_port), reason: null };
   }
   return { port: null, reason: `直通端口（preview.ports ${range.from}-${range.to}）都被别的预览占着（开着的，或停了但还有没过期的钥匙链接）：这个预览只能本人看。作废用不着的钥匙链接，或在设置里放宽端口范围` };
@@ -544,37 +545,37 @@ function allocateDirect(app: App, id: string, kept: number | null): { port: numb
  * now, kept on its record (a running one's listener follows; one that ended for being idle or with omem
  * starts again when its link is opened). Its port, or null: it opens by path, ended for good, or none is left.
  */
-export function adoptDirectPort(app: App, id: string): number | null {
+export async function adoptDirectPort(app: App, id: string): Promise<number | null> {
   if (!directRange(app) || !app.db.isOpen) return null;
-  const r = previewRecord(app, id);
+  const r = await previewRecord(app, id);
   if (!r || r.base) return null;
   if (r.direct_port) return r.direct_port;
   const p = previews.get(id);
   const running = !!p && live(p);
   if (!running && !(r.end_kind && RESUMABLE.includes(r.end_kind))) return null;
-  const got = allocateDirect(app, id, null);
+  const got = await allocateDirect(app, id, null);
   if (!got.port) return null;
-  run(app.db, "update preview_records set direct_port = ? where id = ?", got.port, id);
+  await run(app.db, "update preview_records set direct_port = ? where id = ?", got.port, id);
   if (running) p.direct = got;
   changed(app);
   return got.port;
 }
 
 /** The preview that holds this port of the range, or null. */
-export function previewByDirectPort(app: App, port: number): string | null {
-  return one<{ id: string }>(app.db, "select id from preview_records where direct_port = ? order by started_at desc limit 1", port)?.id ?? null;
+export async function previewByDirectPort(app: App, port: number): Promise<string | null> {
+  return (await one<{ id: string }>(app.db, "select id from preview_records where direct_port = ? order by started_at desc limit 1", port))?.id ?? null;
 }
 
 /**
  * The previews whose own port should listen now: running or starting ones, ones a link starts again
  * (ended for being idle or with omem), and ones that ended a moment ago (their link says they stopped).
  */
-export function directListeners(app: App): { id: string; port: number }[] {
+export async function directListeners(app: App): Promise<{ id: string; port: number }[]> {
   const range = directRange(app);
   if (!range || !app.db.isOpen) return [];
   const linger = new Date(Date.now() - DIRECT_LINGER_MS).toISOString();
-  return all<{ id: string; direct_port: number; ended_at: string | null; end_kind: PreviewEnd | null }>(app.db,
-    "select id, direct_port, ended_at, end_kind from preview_records where direct_port between ? and ?", range.from, range.to)
+  return (await all<{ id: string; direct_port: number; ended_at: string | null; end_kind: PreviewEnd | null }>(app.db,
+    "select id, direct_port, ended_at, end_kind from preview_records where direct_port between ? and ?", range.from, range.to))
     .filter((r) => !r.ended_at || (!!r.end_kind && RESUMABLE.includes(r.end_kind)) || r.ended_at > linger)
     .map((r) => ({ id: r.id, port: Number(r.direct_port) }));
 }

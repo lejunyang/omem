@@ -8,7 +8,7 @@ import { quotaKey, quotaKind } from "../../../../src/kernel/agent/accounts/quota
 import { allProfiles } from "../../../../src/core/config.ts";
 import { testApp } from "../../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 afterAll(() => app.db.close());
 
 // A CLI that keeps its login where FAKE_STATE points (as Codex keeps it in CODEX_HOME): login waits for a pasted code.
@@ -41,7 +41,7 @@ async function loginAs(source: string, who: string) {
 describe("more than one login of the owner's for a backend", () => {
   it("adds a backend with a folder of its own, logs it in there, and removes it with every reference", async () => {
     expect(canAddLogin(app, "fakeslot")).toBe(true);
-    const added = addLogin(app, "fakeslot", "owner");
+    const added = await addLogin(app, "fakeslot", "owner");
     expect(added).toMatchObject({ id: "fakeslot-2", source: "fakeslot#2" });
     const p = allProfiles(app.config).find(x => x.id === "fakeslot-2")!;
     expect(p).toMatchObject({ command: "fake-slot-acp", args: ["acp"], model: "m1", source: "fakeslot#2" });
@@ -57,7 +57,7 @@ describe("more than one login of the owner's for a backend", () => {
     expect(await checkMachineLogin(app, "fakeslot")).toMatchObject({ state: "none" });
 
     // A third gets the next number; quota is kept apart per login.
-    expect(addLogin(app, "fakeslot", "owner").id).toBe("fakeslot-3");
+    expect((await addLogin(app, "fakeslot", "owner")).id).toBe("fakeslot-3");
     expect(quotaKey(p)).toBe("fakeslot#2");
 
     app.config.agents.roles = { ...app.config.agents.roles, assistant: "fakeslot-2" };

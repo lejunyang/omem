@@ -24,7 +24,7 @@ import type { Spec } from "../../../src/loops/uidesign/types.ts";
 import { testApp } from "../../helpers.ts";
 
 const lintSpec = JSON.parse(readFileSync(join(import.meta.dirname, "../../fixtures", "uidesign", "lint-spec.json"), "utf8")) as Spec;
-const app = testApp();
+const app = await testApp();
 let repoDir = "";
 let server: Awaited<ReturnType<typeof startServer>>;
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
@@ -52,39 +52,39 @@ beforeAll(async () => {
   gitIn("add", "-A");
   gitIn("commit", "-q", "-m", "退款撤回");
   gitIn("checkout", "-q", "main");
-  createSpace(app, { id: "shop", name: "示例商城" });
-  createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repoDir, parentId: "shop" });
-  updateSpace(app, "shop-web", { settings: { setupCommand: "none" } });
-  createSpace(app, { id: "shop-admin", name: "示例商城后台", kind: "repo", rootPath: repoDir, parentId: "shop" });
+  await createSpace(app, { id: "shop", name: "示例商城" });
+  await createSpace(app, { id: "shop-web", name: "示例商城前端", kind: "repo", rootPath: repoDir, parentId: "shop" });
+  await updateSpace(app, "shop-web", { settings: { setupCommand: "none" } });
+  await createSpace(app, { id: "shop-admin", name: "示例商城后台", kind: "repo", rootPath: repoDir, parentId: "shop" });
   setLintSpecForTests(() => lintSpec);
-  createUser(app, { id: "lin", name: "小林" });
-  addMember(app, "shop", "lin", "editor");
-  addMember(app, "shop-web", "lin", "editor");
-  addMember(app, "shop-admin", "lin", "editor");
+  await createUser(app, { id: "lin", name: "小林" });
+  await addMember(app, "shop", "lin", "editor");
+  await addMember(app, "shop-web", "lin", "editor");
+  await addMember(app, "shop-admin", "lin", "editor");
   await loadPlugins(app, undefined, (m) => m.id === "uidesign");
   server = await startServer(app, { port: 0, quiet: true });
-  startWorker(app);
+  await startWorker(app);
 }, 60_000);
 afterAll(async () => {
   stopWorker();
-  releaseAll();
+  await releaseAll();
   setLintSpecForTests(null);
   setSandboxSupportForTests(undefined);
   await server?.close();
 });
 
-const grant = (user: string, space: string) => {
+const grant = async (user: string, space: string) => {
   const at = new Date().toISOString();
-  run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?)", user, "uidesign.fix", "space", space, "allow", at, "owner", at);
+  await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,?,?,?,?)", user, "uidesign.fix", "space", space, "allow", at, "owner", at);
 };
 
 describe("只改样式的交办", () => {
   it("设置 fixPaths 时校验；没配的仓库、没有能力的成员、不能进沙箱都被拒", async () => {
-    expect(() => updateSpace(app, "shop-web", { settings: { ...getSpace(app, "shop-web").settings, uidesign: { fixPaths: ["../x"] } } })).toThrow(/相对路径/);
+    await expect(async () => updateSpace(app, "shop-web", { settings: { ...(await getSpace(app, "shop-web")).settings, uidesign: { fixPaths: ["../x"] } } })).rejects.toThrow(/相对路径/);
     // Not set yet: no style-only delegation in this repository.
     await expect(startFix(app, { userId: "owner", repoSpace: "shop-web", branch: "feature/refund", request: "撤回按钮间距改小" })).rejects.toThrow(/uidesign\.fixPaths/);
-    updateSpace(app, "shop-web", { settings: { ...getSpace(app, "shop-web").settings, uidesign: { fixPaths: "src/**/*.css" } } });
-    expect((getSpace(app, "shop-web").settings.uidesign as { fixPaths: string[] }).fixPaths).toEqual(["src/**/*.css"]);
+    await updateSpace(app, "shop-web", { settings: { ...(await getSpace(app, "shop-web")).settings, uidesign: { fixPaths: "src/**/*.css" } } });
+    expect(((await getSpace(app, "shop-web")).settings.uidesign as { fixPaths: string[] }).fixPaths).toEqual(["src/**/*.css"]);
     await expect(startFix(app, { userId: "owner", repoSpace: "shop-web", branch: "nope", request: "x" })).rejects.toThrow(/没有分支 nope/);
     await expect(startFix(app, { userId: "owner", repoSpace: "shop-web", branch: "feature/refund" })).rejects.toThrow(/request|findings/);
 
@@ -94,9 +94,9 @@ describe("只改样式的交办", () => {
     expect(refused.isError).toBe(true);
     await expect(startFix(app, { userId: "lin", repoSpace: "shop-web", branch: "feature/refund", request: "x" })).rejects.toThrow(/uidesign\.fix/);
     // Given on another repository only: still not here.
-    grant("lin", "shop-admin");
+    await grant("lin", "shop-admin");
     await expect(startFix(app, { userId: "lin", repoSpace: "shop-web", branch: "feature/refund", request: "x" })).rejects.toThrow(/uidesign\.fix/);
-    grant("lin", "shop-web");
+    await grant("lin", "shop-web");
     setSandboxSupportForTests({ ok: false, reason: "测试机没有沙箱" });
     await expect(startFix(app, { userId: "lin", repoSpace: "shop-web", branch: "feature/refund", request: "x" })).rejects.toThrow(/沙箱/);
     // The machine could, but the coding run is not in one: it stops before the coder writes anything.
@@ -107,7 +107,7 @@ describe("只改样式的交办", () => {
     const failed = await waitForRun(app, runId);
     expect(failed.status).toBe("failed");
     expect(String(failed.error)).toContain("没进沙箱");
-    expect(runUser(app, runId)).toBe("lin");
+    expect(await runUser(app, runId)).toBe("lin");
     setSandboxSupportForTests(undefined);
   }, 180_000);
 
@@ -115,8 +115,8 @@ describe("只改样式的交办", () => {
     // A finding from an earlier check of the branch: the color is not a token.
     const found = lintSources([{ path: "src/refund.css", text: CSS }], lintSpec).findings.filter((f) => f.rule === "token-color");
     expect(found.length).toBeGreaterThan(0);
-    const check = recordCheck(app, { spaceId: "shop-web", runId: null, kind: "source", target: "work:walkthrough", outcome: "errors", findings: found, by: "owner" });
-    const findingIds = checkFindings(app, check.id).filter((f) => f.rule === "token-color").map((f) => f.id);
+    const check = await recordCheck(app, { spaceId: "shop-web", runId: null, kind: "source", target: "work:walkthrough", outcome: "errors", findings: found, by: "owner" });
+    const findingIds = (await checkFindings(app, check.id)).filter((f) => f.rule === "token-color").map((f) => f.id);
     const before = gitIn("rev-parse", "feature/refund");
 
     const fixed = CSS.replace("#333333", "var(--text)");
@@ -133,7 +133,7 @@ describe("只改样式的交办", () => {
     const runId = /运行 (\S+?)。/.exec(res.text)![1];
     const branch = /工作分支 (fix\/\S+?)（/.exec(res.text)![1];
     expect(branch).toMatch(/^fix\/refund-/);
-    const root = getRun(app, runId);
+    const root = await getRun(app, runId);
     expect(root.input).toMatchObject({ taskMode: false, preCheck: false, design: "never", fromBranches: { "shop-web": branch }, uidesignFix: { repo: "shop-web", from: "feature/refund", branch, paths: ["src/**/*.css"], findings: findingIds, by: "owner" } });
     const task = String(root.input.task);
     for (const part of ["# 只改样式", "只改样式：样式文件", "src/**/*.css", "这一轮的改动整轮作废", `工作分支是 ${branch}`, "token-color src/refund.css:2", "color: #333333"]) expect(task, part).toContain(part);
@@ -150,12 +150,12 @@ describe("只改样式的交办", () => {
     expect(gitIn("show", `${branch}:src/refund.css`)).toContain("var(--text)");
     expect(gitIn("rev-parse", "feature/refund")).toBe(before);
     expect(gitIn("rev-parse", "main")).not.toBe(gitIn("rev-parse", branch));
-    expect(getRun(app, runId).output.fixStrikes).toBe(0);
+    expect((await getRun(app, runId)).output.fixStrikes).toBe(0);
 
     // Done: the findings checked again in its workspace, the ones gone marked fixed (once).
     await settleFix(app, runId);
-    expect(checkFindings(app, check.id).filter((f) => findingIds.includes(f.id)).map((f) => f.status)).toEqual(findingIds.map(() => "fixed"));
-    expect(getRun(app, runId).output.fixRecheck).toMatchObject({ fixed: findingIds, still: [] });
+    expect((await checkFindings(app, check.id)).filter((f) => findingIds.includes(f.id)).map((f) => f.status)).toEqual(findingIds.map(() => "fixed"));
+    expect((await getRun(app, runId)).output.fixRecheck).toMatchObject({ fixed: findingIds, still: [] });
     expect(await settleFix(app, runId)).toBe(false);
   }, 240_000);
 
@@ -172,7 +172,7 @@ describe("只改样式的交办", () => {
     expect(r.status).toBe("failed");
     expect(String(r.error)).toContain("连续 2 次改了允许范围以外的文件");
     expect(String(r.error)).toContain("src/refund.ts");
-    expect(getRun(app, runId).output).toMatchObject({ fixStrikes: 2, fixStopped: { files: [{ space: "shop-web", files: ["src/refund.ts"] }] } });
+    expect((await getRun(app, runId)).output).toMatchObject({ fixStrikes: 2, fixStopped: { files: [{ space: "shop-web", files: ["src/refund.ts"] }] } });
     // Nothing of it stayed: the branch is where it was cut, the workspace clean.
     expect(gitIn("rev-parse", branch)).toBe(gitIn("rev-parse", "feature/refund"));
     const [wt] = r.output.worktrees as { path: string }[];

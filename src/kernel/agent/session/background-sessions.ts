@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../../../core/app.ts";
 import { openAcp, type AcpHandle } from "../acp/acp.ts";
@@ -28,7 +29,7 @@ async function release(app: App, entry: Live, force = false) {
   pools.get(app)?.delete(entry);
   if (!pools.get(app)?.size) pools.delete(app);
   clearTimeout(entry.timer);
-  revokeToolToken(entry.token);
+  await revokeToolToken(entry.token);
   entry.releasing = force ? (async () => { entry.handle.close(); await entry.handle.stopped; })() : entry.handle.discard();
   await entry.releasing;
 }
@@ -36,12 +37,12 @@ async function release(app: App, entry: Live, force = false) {
 export async function releaseBackgroundSessions(app?: App, shutdown = false) {
   if (shutdown) {
     for (const [owner, pool] of pools) if (!app || owner === app) {
-      for (const entry of pool) { clearTimeout(entry.timer); entry.handle.close(); revokeToolToken(entry.token); }
+      for (const entry of pool) { clearTimeout(entry.timer); entry.handle.close(); await revokeToolToken(entry.token); }
       pools.delete(owner);
     }
     return;
   }
-  await Promise.all([...pools].filter(([owner]) => !app || owner === app).flatMap(([owner, pool]) => [...pool].map((entry) => release(owner, entry))));
+  await Promise.all([...pools].filter(([owner]) => !app || owner === app).flatMap(([owner, pool]) => [...pool].map((entry) => dbTurn(() => release(owner, entry)))));
 }
 
 process.once("exit", () => {
@@ -56,7 +57,7 @@ export function tooFull(usage: { used: number; size: number }, config: { maxCont
 /** Only recurring jobs opt in. Conversations, coding chains and blind comparisons stay independent. */
 export async function backgroundTurn(app: App, prep: PreparedRun, req: AgentRequest, task: string, runId: string | null, emit: (e: AgentEvent) => void): Promise<AgentResult> {
   try {
-    return await withNetworkPolicy(app, prep.profile, { signal: req.signal, runId }, (profile, signal) => pooledTurn(app, { ...prep, profile }, { ...req, signal, env: { ...req.env, ...networkEnvironment(app, profile) } }, task, runId, quotaEvents(app, profile, emit)));
+    return await withNetworkPolicy(app, prep.profile, { signal: req.signal, runId }, async (profile, signal) => pooledTurn(app, { ...prep, profile }, { ...req, signal, env: { ...req.env, ...await networkEnvironment(app, profile) } }, task, runId, quotaEvents(app, profile, emit)));
   } finally {
     afterTurn(app, prep.profile);
   }
@@ -66,7 +67,7 @@ async function pooledTurn(app: App, prep: PreparedRun, req: AgentRequest, task: 
   req = { ...req, cleanup: await sessionCleanup(app, prep.profile, req, emit) };
   const config = app.config.sessions.background;
   if (req.ownSandbox || accountOf(prep.profile) || !config.enabled || config.maxLive === 0 || config.liveMinutes === 0) return runAcp(prep.profile, { ...req, app }, emit);
-  const ctx = toolContextForToken(app, prep.token);
+  const ctx = await toolContextForToken(app, prep.token);
   if (!ctx) throw new Error("后台会话的工具权限已失效");
   const { app: _app, runId: _run, token: _token, ...scope } = ctx;
   // Whose account the agent runs with (a member's own, agents/accounts.ts, or the machine's): never shared across accounts.
@@ -96,15 +97,15 @@ async function pooledTurn(app: App, prep: PreparedRun, req: AgentRequest, task: 
       pools.set(app, pool);
       pool.add(entry);
       emit({ type: "status", text: "新建后台会话" });
-    } catch (e) { revokeToolToken(token); throw e; }
+    } catch (e) { await revokeToolToken(token); throw e; }
   }
-  const networkStop = () => {
-    if (req.signal?.reason instanceof NetworkUnavailableError) { revokeToolToken(entry!.token); entry!.handle.close(); }
-  };
+  const networkStop = () => dbTurn(async () => {
+    if (req.signal?.reason instanceof NetworkUnavailableError) { await revokeToolToken(entry!.token); entry!.handle.close(); }
+  });
   req.signal?.addEventListener("abort", networkStop, { once: true });
   try {
     if (runId && req.hostSlot) entry.handle.retargetHost?.(runId, req.hostSlot);
-    if (req.signal?.aborted) { networkStop(); throw new Error("CANCELLED"); }
+    if (req.signal?.aborted) { await networkStop(); throw new Error("CANCELLED"); }
     const prompt = continuing
       ? sessionPrompt({ resumed: true }, req, `（${prep.now}）\n\n# 本轮独立任务\n\n${task}\n\n只处理本轮列出的材料；历史任务不重复执行，旧材料需要时重新读取。`, emit)
       : sessionPrompt(entry.handle, req, req.prompt, emit);
@@ -116,7 +117,7 @@ async function pooledTurn(app: App, prep: PreparedRun, req: AgentRequest, task: 
       await release(app, entry);
     } else {
       entry.busy = false;
-      entry.timer = setTimeout(() => { void release(app, entry!); }, config.liveMinutes * 60_000);
+      entry.timer = setTimeout(() => { void dbTurn(() => release(app, entry!)); }, config.liveMinutes * 60_000);
       entry.timer.unref();
       const idle = [...pool].filter((e) => !e.busy).sort((a, b) => a.usedAt - b.usedAt);
       while (pool.size > config.maxLive && idle.length) await release(app, idle.shift()!);
@@ -125,7 +126,7 @@ async function pooledTurn(app: App, prep: PreparedRun, req: AgentRequest, task: 
   } catch (e) {
     await release(app, entry, req.signal?.reason instanceof NetworkUnavailableError);
     // Its context was full for good: the rest of the turn goes on in a session of its own.
-    if (e instanceof SessionHandover && !req.leaveFull?.()) {
+    if (e instanceof SessionHandover && !await req.leaveFull?.()) {
       emit({ type: "status", text: `${e.message}，换一个新会话接着做。交接：\n${truncate(e.note, 1500)}` });
       return runAcp(prep.profile, { ...req, app }, emit, e.note);
     }

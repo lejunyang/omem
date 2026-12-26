@@ -17,10 +17,10 @@ registerAssistantChannel("lark", {
     return appId ? { appId, enabled } : null;
   },
   bindings: app => structuredClone(larkConfig(app).bots),
-  saveBindings(app, bindings) {
+  async saveBindings(app, bindings) {
     const next = structuredClone(app.config);
     Object.assign(next, { lark: { ...larkConfig(app), bots: bindings } });
-    saveConfig(next, app.home);
+    await saveConfig(next, app.home);
     Object.assign(app.config, next);
   },
   botInfo: ref => larkBotInfo(ref),
@@ -34,7 +34,7 @@ registerAssistantChannel("lark", {
 });
 
 registerChatWatch("lark", { channel: "lark", watch: watchChat, unwatch: unwatchChat,
-  topicGroup: (app, chatId) => !!one(app.db, "select 1 from lark_cursors where chat_id = ? and chat_mode = 'topic'", chatId),
+  topicGroup: async (app, chatId) => !!await one(app.db, "select 1 from lark_cursors where chat_id = ? and chat_mode = 'topic'", chatId),
   // With chatContext's default channel (`lark`) also for another bot's conversation, as front-separate.ts read it before.
   chatContext: (app, chatId, topicId) => chatContext(app, chatId, topicId) });
 registerChatModelCard("lark", { channel: "lark", modelCard });

@@ -8,7 +8,7 @@ export type CardActionContext = {
   inter: Interaction;
   askHandler?: string | null;
   operator: string;
-  operatorUser: () => string | null;
+  operatorUser: () => string | null | Promise<string | null>;
   messageId: string;
   action: any;
   value: any;

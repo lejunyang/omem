@@ -40,10 +40,10 @@ const RULES = [
 ].join("\n");
 
 /** 有提纲时规划多看到的一段；没有提纲时是空的。`samples`：这次每个栏目只先写一页样张。 */
-export function planSections(app: App, spaceId: string, planned: PlannedPage[] = [], samples = false) {
+export async function planSections(app: App, spaceId: string, planned: PlannedPage[] = [], samples = false) {
   const sections = listSections(app, spaceId);
   if (!sections.length) return "";
-  const counts = sectionCounts(app, spaceId);
+  const counts = await sectionCounts(app, spaceId);
   return [
     "## 收录提纲\n\n这个空间按下面的栏目收页面，页面分哪几类、放哪个目录都以它为准。角色说明里的“典型结构”是给没有提纲的空间用的，这次不照它。",
     ...sections.map(s => sectionText(s, `（现有 ${counts.get(s.id) ?? 0} 页）`, [field("样张", s.sample ? `[[${s.sample}]]` : "")])),
@@ -79,17 +79,17 @@ export function checkPlan(app: App, spaceId: string, pages: { slug: string; titl
 /**
  * 这个角色默认用哪一组 AI。人指定过的以人为准：给这个角色设的、这一类运行只许用的，以及成员自己的默认 AI 和给成员排的顺序。
  */
-function tierAI(app: App, role: RoleName, tier: "strong" | "cheap", kind: string, userId: string) {
-  const { roles, roleModels, roleGroups, policy, members } = app.config.agents, own = memberAi(app, userId);
+async function tierAI(app: App, role: RoleName, tier: "strong" | "cheap", kind: string, userId: string) {
+  const { roles, roleModels, roleGroups, policy, members } = app.config.agents, own = await memberAi(app, userId);
   const scope = policyScope(app, kind);
   if (roles[role] || roleModels[role] || roleGroups[role] || (scope && policy.classes[scope.classId]?.use.length)
-    || own.profile || own.model || own.effort || (isAiMember(app, userId) && members.order.length)) return {};
-  const pick = groupPick(app, tier, userId, scope);
+    || own.profile || own.model || own.effort || (await isAiMember(app, userId) && members.order.length)) return {};
+  const pick = await groupPick(app, tier, userId, scope);
   return pick ? { profileId: pick.profile, model: pick.model, effort: pick.effort } : {};
 }
 
 /** 规划定的是整套页面，用强的那一组；这次运行点名的 AI 优先。 */
-export const plannerAI = (app: App, run: Pick<Run, "kind" | "input">, userId: string) => run.input.ai ? {} : tierAI(app, "wiki-planner", "strong", run.kind, userId);
+export const plannerAI = async (app: App, run: Pick<Run, "kind" | "input">, userId: string) => run.input.ai ? {} : await tierAI(app, "wiki-planner", "strong", run.kind, userId);
 /** 判整页只看一页和一段说明，用省的那一组。运行点名的 AI 是给写作的，不用在这里。 */
 export const gateAI = (app: App, kind: string, userId: string) => tierAI(app, "wiki-gate", "cheap", kind, userId);
 
@@ -120,10 +120,10 @@ export function draftOutlineTask(isNew: boolean, focus: string | undefined) {
 type Brief = { slug: string; section?: string; who?: string };
 
 /** 写作者多看到的一段：这一页归哪个栏目、照什么模板写。空间没有提纲，或这页不在任何栏目里时是空的。 */
-export function writeSection(app: App, spaceId: string, brief: Brief, sample = false) {
+export async function writeSection(app: App, spaceId: string, brief: Brief, sample = false) {
   const sections = listSections(app, spaceId);
   if (!sections.length) return "";
-  const kept = pageExists(app, spaceId, brief.slug) ? readPage(app, spaceId, brief.slug).meta.section : undefined;
+  const kept = pageExists(app, spaceId, brief.slug) ? (await readPage(app, spaceId, brief.slug)).meta.section : undefined;
   const s = sections.find(s => s.id === brief.section) ?? sections.find(s => s.id === kept);
   if (!s) return "";
   return [

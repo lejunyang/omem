@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { json, truncate } from "../../core/util.ts";
@@ -13,22 +14,22 @@ import { hostAccount } from "../../kernel/identity/space-jobs.ts";
  */
 export type DigestGroup = { memories: { id: string; content: string; spaceId: string; sourceId: string | null }[]; sources: { id: string; title: string }[] };
 
-export function digestExperienceCount(app: App) {
-  return one<{ n: number }>(app.db,
+export async function digestExperienceCount(app: App) {
+  return (await one<{ n: number }>(app.db,
     `select count(*) n from memories m join runs r on r.id = m.run_id where m.status = 'active' and m.kind = 'experience'
-       and r.kind = 'digest' and m.space_id in (select id from spaces where kind <> 'personal' or owner_id = ?)`, hostAccount(app).userId)!.n;
+       and r.kind = 'digest' and m.space_id in (select id from spaces where kind <> 'personal' or owner_id = ?)`, (await hostAccount(app)).userId))!.n;
 }
 
-export function digestMergeGroups(app: App, opts: { groups?: number; perGroup?: number; threshold?: number } = {}): DigestGroup[] {
+export async function digestMergeGroups(app: App, opts: { groups?: number; perGroup?: number; threshold?: number } = {}): Promise<DigestGroup[]> {
   const groups = opts.groups ?? 4;
   const perGroup = opts.perGroup ?? 8;
   const threshold = opts.threshold ?? SAME_TOPIC;
-  const rows = all<{ id: string; space_id: string; content: string; source_refs: string; embedding: Uint8Array | null; agent: string | null }>(
+  const rows = (await all<{ id: string; space_id: string; content: string; source_refs: string; embedding: Uint8Array | null; agent: string | null }>(
     app.db,
     `select m.id, m.space_id, m.content, m.source_refs, m.embedding, m.agent from memories m join runs r on r.id = m.run_id
       where m.status = 'active' and m.kind = 'experience' and r.kind = 'digest' and m.space_id in (select id from spaces where kind <> 'personal' or owner_id = ?) order by m.created_at`,
-    hostAccount(app).userId,
-  ).map((r) => ({ ...r, source: json<string[]>(r.source_refs, []).map((x) => /^src:([A-Za-z0-9_-]+)/.exec(x)?.[1]).find(Boolean) ?? null }));
+    (await hostAccount(app)).userId,
+  )).map((r) => ({ ...r, source: json<string[]>(r.source_refs, []).map((x) => /^src:([A-Za-z0-9_-]+)/.exec(x)?.[1]).find(Boolean) ?? null }));
   const vec = (r: (typeof rows)[number]) => (r.embedding ? new Float32Array(r.embedding.buffer, r.embedding.byteOffset, r.embedding.byteLength / 4) : null);
   const clusters: (typeof rows)[] = [];
   // Merging never crosses spaces or profiles.
@@ -58,25 +59,24 @@ export function digestMergeGroups(app: App, opts: { groups?: number; perGroup?: 
       clusters.push(group);
     }
   }
-  const title = (id: string) => one<{ title: string }>(app.db, "select title from sources where id = ?", id)?.title ?? id;
-  return clusters
+  const title = async (id: string) => (await one<{ title: string }>(app.db, "select title from sources where id = ?", id))?.title ?? id;
+  return seqMap(clusters
     .sort((a, b) => b.length - a.length)
-    .slice(0, groups)
-    .map((c) => {
+    .slice(0, groups), async (c) => {
       const members = c.slice(0, perGroup);
       const sources = [...new Set(members.map((m) => m.source).filter((x): x is string => !!x))];
       return {
         memories: members.map((r) => ({ id: r.id, content: truncate(r.content, 200), spaceId: r.space_id, sourceId: r.source })),
-        sources: sources.map((id) => ({ id, title: title(id) })),
+        sources: await seqMap(sources, async (id) => ({ id, title: await title(id) })),
       };
     });
 }
 
 /** The dreamer's task section; empty when there is nothing to merge. */
-export function digestMergeText(app: App) {
-  const groups = digestMergeGroups(app);
+export async function digestMergeText(app: App) {
+  const groups = await digestMergeGroups(app);
   if (!groups.length) return "";
-  const total = digestExperienceCount(app);
+  const total = await digestExperienceCount(app);
   return [
     `存量整理（digest）写的经验记忆还有 ${total} 条有效，多数只是复述一个材料，应该进它的知识页。本轮先处理下面 ${groups.length} 组（意思相近，可能来自不同材料；宿主只负责找），排在第 1 步“重复记忆”之前：`,
     ...groups.map((g, i) => `- 第 ${i + 1} 组（材料：${g.sources.map((s) => `src:${s.id}「${s.title}」`).join("、") || "未注明"}）：\n${g.memories.map((m) => `  - ${m.id}「${m.content}」${m.sourceId ? `（src:${m.sourceId}）` : ""}`).join("\n")}`),

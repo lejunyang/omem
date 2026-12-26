@@ -1,3 +1,4 @@
+import { seqMap, seqSome } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { can } from "../../kernel/identity/permissions.ts";
@@ -14,7 +15,7 @@ import { listSections } from "./outline/sections.ts";
 import { isNewWiki, requireNoOpenOutline } from "./outline/state.ts";
 
 /** Chat, HTTP and CLI enter the same planning/writing pipeline. */
-export function generateWiki(app: App, input: {
+export async function generateWiki(app: App, input: {
   spaceId: string;
   focus?: string;
   autoWrite?: boolean;
@@ -46,33 +47,33 @@ export function generateWiki(app: App, input: {
   notify?: boolean;
 }) {
   const { userId } = input;
-  const allowed = scopeFor(app, userId, input.readable ?? null);
-  const checkRead = (id: string) => {
-    if (!findSpace(app, id)) throw new HttpError(404, `没有空间 ${id}；用 list_spaces 查看`);
+  const allowed = await scopeFor(app, userId, input.readable ?? null);
+  const checkRead = async (id: string) => {
+    if (!await findSpace(app, id)) throw new HttpError(404, `没有空间 ${id}；用 list_spaces 查看`);
     if (allowed && !allowed.includes(id)) throw new HttpError(403, `本次任务不能访问空间 ${id}`);
     return id;
   };
-  const spaceId = checkRead(input.spaceId);
-  if (!can(app, userId, "wiki.write", spaceId) || (input.writable && !input.writable.includes(spaceId)) || findSpace(app, spaceId)!.kind === "worktree")
+  const spaceId = await checkRead(input.spaceId);
+  if (!await can(app, userId, "wiki.write", spaceId) || (input.writable && !input.writable.includes(spaceId)) || (await findSpace(app, spaceId))!.kind === "worktree")
     throw new HttpError(403, `本次任务不能写入空间 ${spaceId} 的 Wiki`);
-  const sources = input.sourceSpaces ?? relatedIds(app, spaceId).filter(id => !allowed || allowed.includes(id));
-  const readSpaces = [...new Set([spaceId, ...sources.map(checkRead)])];
+  const sources = input.sourceSpaces ?? (await relatedIds(app, spaceId)).filter(id => !allowed || allowed.includes(id));
+  const readSpaces = [...new Set([spaceId, ...await seqMap(sources, checkRead)])];
   let focus = input.focus;
   if (input.sourceIds?.length) {
     if (input.pages?.length) throw new HttpError(400, "sourceIds 与 pages 不能同时使用");
     const ids = [...new Set(input.sourceIds)];
-    const selected = all<{ id: string; title: string }>(app.db,
+    const selected = await all<{ id: string; title: string }>(app.db,
       "select id, title from sources where space_id = ? and deleted_at is null and id in (select value from json_each(?))", spaceId, JSON.stringify(ids));
-    if (selected.length !== ids.length || ids.some(id => sourceVisible(app, userId, id) !== true))
+    if (selected.length !== ids.length || await seqSome(ids, async id => await sourceVisible(app, userId, id) !== true))
       throw new HttpError(404, "所选材料不在目标空间、已删除或不可读");
     focus = [focus, "只围绕以下材料规划要补写或新建的页面，先阅读材料；已有同题页面就补进去并引用，不要另起整套目录。", ...selected.map((s) => `- src:${s.id}「${s.title}」`)].filter(Boolean).join("\n");
   }
   if (input.pages?.length) {
     if (!input.focus?.trim()) throw new HttpError(400, "更新指定页面要在 focus 里写清改什么");
-    const existing = new Map(listPages(app, spaceId).map((p) => [p.slug, p]));
+    const existing = new Map((await listPages(app, spaceId)).map((p) => [p.slug, p]));
     const missing = input.pages.filter((slug) => !existing.has(slug));
     if (missing.length) throw new HttpError(404, `空间 ${spaceId} 没有页面 ${missing.join("、")}；新页面走规划（不传 pages）`);
-    const runs = [...new Set(input.pages)].map((slug) => {
+    const runs = await seqMap([...new Set(input.pages)], async (slug) => {
       const p = existing.get(slug)!;
       return createRun(app, {
         kind: "wiki-write", spaceId, title: `写作：${p.title}`, userId, parentId: input.parentId,
@@ -80,13 +81,13 @@ export function generateWiki(app: App, input: {
       });
     });
     // Reported together when the last of them ends (verify.ts).
-    const generation = startGeneration(app, { spaceId, userId, notify: input.notify, writes: runs.map((r) => ({ slug: (r.input as { brief: { slug: string } }).brief.slug, title: r.title.replace(/^写作：/, ""), runId: r.id })) });
+    const generation = await startGeneration(app, { spaceId, userId, notify: input.notify, writes: runs.map((r) => ({ slug: (r.input as { brief: { slug: string } }).brief.slug, title: r.title.replace(/^写作：/, ""), runId: r.id })) });
     return Object.assign(runs[0], { writeRuns: runs.map((r) => r.id), generation: generation.id });
   }
   if (input.outline && listSections(app, spaceId).length) throw new HttpError(409, "这个空间已经有收录提纲了，直接改栏目");
   // 新空间先交提纲提议（outline/proposal.ts），一次只有一份等着决定。
-  const drafting = input.outline || isNewWiki(app, spaceId);
-  if (drafting) requireNoOpenOutline(app, spaceId);
+  const drafting = input.outline || await isNewWiki(app, spaceId);
+  if (drafting) await requireNoOpenOutline(app, spaceId);
   return createRun(app, {
     kind: "wiki-plan", spaceId, title: drafting ? "起草收录提纲" : "规划 Wiki 目录", userId, parentId: input.parentId,
     input: { focus, sourceIds: input.sourceIds, ...(input.auto && { auto: true }), ...(input.outline && { outline: true }), planned: input.planned, autoWrite: input.autoWrite ?? true, readSpaces, ai: input.ai },
@@ -94,7 +95,7 @@ export function generateWiki(app: App, input: {
 }
 
 /** Published checks and correction sweeps use the same checked writing handoff, and change only what was found. */
-export function sendPagesBack(app: App, input: { spaceId: string; pages: { slug: string; findings: import("./verify.ts").Finding[] }[]; focus: string; userId: string; parentId: string; readable?: string[] | null; notify?: boolean }) {
+export async function sendPagesBack(app: App, input: { spaceId: string; pages: { slug: string; findings: import("./verify.ts").Finding[] }[]; focus: string; userId: string; parentId: string; readable?: string[] | null; notify?: boolean }) {
   const focus = [input.focus, ...input.pages.map((p) => `## ${p.slug}\n${p.findings.map((f) => `- [${f.kind}] “${f.quote}”：${f.problem}\n  依据：${f.basis}${f.fix ? `\n  建议：${f.fix}` : ""}`).join("\n")}`)].join("\n\n");
-  return generateWiki(app, { ...input, pages: input.pages.map((p) => p.slug), focus, edit: true }) as ReturnType<typeof generateWiki> & { writeRuns: string[]; generation: string };
+  return await generateWiki(app, { ...input, pages: input.pages.map((p) => p.slug), focus, edit: true }) as Awaited<ReturnType<typeof generateWiki>> & { writeRuns: string[]; generation: string };
 }

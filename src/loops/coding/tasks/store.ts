@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { longTaskForRun, signalCodeWork } from "../../supervise/supervisor-code.ts";
 import { checkCheckpoint, checkTaskDuration } from "../../improve/drift.ts";
 import { commitWorktree } from "../../../kernel/agent/git/member-git.ts";
@@ -28,8 +29,8 @@ const toTask = (r: Row): CodeTask => ({
 // ---- the work a run belongs to -------------------------------------------------------------------
 
 /** The first run of the delegation a code or review run belongs to. */
-export function workRootOf(app: App, runId: string): string {
-  const r = getRun(app, runId);
+export async function workRootOf(app: App, runId: string): Promise<string> {
+  const r = await getRun(app, runId);
   if (r.kind === "review" && typeof r.input.codeRunId === "string") return workRootOf(app, r.input.codeRunId);
   return String(r.input.continueFrom ?? r.id);
 }
@@ -38,10 +39,10 @@ export function workRootOf(app: App, runId: string): string {
  * What the owner knows the work by: the delegation's own title, which its first run carries. A later
  * round is titled by what it does (“交办第 3 轮：修改项 T2”), which five delegations a day share.
  */
-export function workTitle(app: App, runId: string): string {
-  const id = one<{ id: string }>(app.db, "select id from runs where id = ?", runId)?.id;
+export async function workTitle(app: App, runId: string): Promise<string> {
+  const id = (await one<{ id: string }>(app.db, "select id from runs where id = ?", runId))?.id;
   if (!id) return "";
-  return one<{ title: string }>(app.db, "select title from runs where id = ?", workRootOf(app, id))?.title ?? getRun(app, id).title;
+  return (await one<{ title: string }>(app.db, "select title from runs where id = ?", await workRootOf(app, id)))?.title ?? (await getRun(app, id)).title;
 }
 /** “第 3 轮” for a later round of the work, nothing for its first: said in the text, not the title. */
 export function roundText(r: Run): string {
@@ -50,10 +51,10 @@ export function roundText(r: Run): string {
 }
 
 /** Whether a delegation is driven by tasks (set when it was started; older ones keep rounds). */
-export function isTaskWork(app: App, runId: string): boolean {
-  const id = one<{ id: string }>(app.db, "select id from runs where id = ?", runId)?.id;
+export async function isTaskWork(app: App, runId: string): Promise<boolean> {
+  const id = (await one<{ id: string }>(app.db, "select id from runs where id = ?", runId))?.id;
   if (!id) return false;
-  return !!getRun(app, workRootOf(app, id)).input.taskMode;
+  return !!(await getRun(app, await workRootOf(app, id))).input.taskMode;
 }
 
 export const taskLabel = (seq: number) => `T${seq}`;
@@ -64,17 +65,17 @@ export function parseTaskRef(ref: string | number): number {
   return n;
 }
 
-export function workState(app: App, rootId: string): WorkState {
-  const root = getRun(app, rootId);
+export async function workState(app: App, rootId: string): Promise<WorkState> {
+  const root = await getRun(app, rootId);
   const w = root.output.work as WorkState | undefined;
   if (w) return w;
   const given = Number(root.input.maxRounds) || null;
   const budget = clampBudget(app, given);
   return { budget, until: budget, ...(given ? { budgetBy: "owner" as const } : {}) };
 }
-export function setWorkState(app: App, rootId: string, patch: Partial<WorkState>): WorkState {
-  const next = { ...workState(app, rootId), ...patch };
-  setRunOutput(app, rootId, { work: next });
+export async function setWorkState(app: App, rootId: string, patch: Partial<WorkState>): Promise<WorkState> {
+  const next = { ...await workState(app, rootId), ...patch };
+  await setRunOutput(app, rootId, { work: next });
   return next;
 }
 
@@ -86,31 +87,31 @@ export function clampBudget(app: App, rounds: number | undefined | null) {
 }
 
 /** The coder's estimate of how many rounds the work takes, unless the owner gave a budget. */
-export function estimateBudget(app: App, rootId: string, rounds: number) {
-  const w = workState(app, rootId);
+export async function estimateBudget(app: App, rootId: string, rounds: number) {
+  const w = await workState(app, rootId);
   if (w.budgetBy === "owner") return w;
   const budget = clampBudget(app, rounds);
   return setWorkState(app, rootId, { budget, budgetBy: "coder", until: w.until > w.budget ? Math.max(budget, w.until) : budget });
 }
 
 /** The owner acted (answered, added a task, said go on): from the current round there is a whole budget again. */
-export function renewBudget(app: App, rootId: string, round: number) {
-  const w = workState(app, rootId);
+export async function renewBudget(app: App, rootId: string, round: number) {
+  const w = await workState(app, rootId);
   return setWorkState(app, rootId, { until: Math.max(w.until, round + w.budget), paused: null, since: round, stopWhy: null });
 }
 
 // ---- tasks ----------------------------------------------------------------------------------------
-export function listTasks(app: App, rootId: string): CodeTask[] {
-  return ownCommits(app, rootId, recordedTasks(app, rootId));
+export async function listTasks(app: App, rootId: string): Promise<CodeTask[]> {
+  return ownCommits(app, rootId, await recordedTasks(app, rootId));
 }
 /** Stored task history; listing progress does not inspect the live Git worktree. */
-export function recordedTasks(app: App, rootId: string): CodeTask[] {
-  return all<Row>(app.db, "select * from code_tasks where work_id = ? order by seq", rootId).map(toTask);
+export async function recordedTasks(app: App, rootId: string): Promise<CodeTask[]> {
+  return (await all<Row>(app.db, "select * from code_tasks where work_id = ? order by seq", rootId)).map(toTask);
 }
-export function getTask(app: App, rootId: string, seq: number): CodeTask {
-  const r = one<Row>(app.db, "select * from code_tasks where work_id = ? and seq = ?", rootId, seq);
+export async function getTask(app: App, rootId: string, seq: number): Promise<CodeTask> {
+  const r = await one<Row>(app.db, "select * from code_tasks where work_id = ? and seq = ?", rootId, seq);
   if (!r) throw new HttpError(404, `这次交办没有修改项 ${taskLabel(seq)}`);
-  return ownCommits(app, rootId, [toTask(r)])[0];
+  return (await ownCommits(app, rootId, [toTask(r)]))[0];
 }
 
 /**
@@ -119,14 +120,14 @@ export function getTask(app: App, rootId: string, seq: number): CodeTask {
  * the comparison base already contains is not the work's: it is left out wherever tasks are read
  * (shown, reverted).
  */
-function ownCommits(app: App, rootId: string, tasks: CodeTask[]): CodeTask[] {
+async function ownCommits(app: App, rootId: string, tasks: CodeTask[]): Promise<CodeTask[]> {
   if (!tasks.some((t) => Object.values(t.commits).some((l) => l.length))) return tasks;
-  const root = one<{ output: string }>(app.db, "select output from runs where id = ?", rootId);
+  const root = await one<{ output: string }>(app.db, "select output from runs where id = ?", rootId);
   if (!root) return tasks;
-  const wts = ((JSON.parse(root.output) as { worktrees?: WorktreeRef[] }).worktrees ?? []).map((w) => withDiffBase(app, rootId, w));
+  const wts = await seqMap((JSON.parse(root.output) as { worktrees?: WorktreeRef[] }).worktrees ?? [], (w) => withDiffBase(app, rootId, w));
   for (const wt of wts) {
     const listed = [...new Set(tasks.flatMap((t) => t.commits[wt.space] ?? []))];
-    const dir = wt.commits && wt.diffBase && listed.length ? gitDirOf(app, wt) : null;
+    const dir = wt.commits && wt.diffBase && listed.length ? await gitDirOf(app, wt) : null;
     if (!dir) continue;
     const base = changeBase(dir, wt, tipRef(wt));
     const after = git(dir, ["rev-list", "--ignore-missing", "--stdin"], `${[...listed, `^${base}`].join("\n")}\n`);
@@ -138,22 +139,22 @@ function ownCommits(app: App, rootId: string, tasks: CodeTask[]): CodeTask[] {
 }
 
 export type NewTask = { title: string; doneWhen?: string; kind: TaskKind; origin?: CodeTask["origin"]; state?: TaskState; question?: string; options?: string[]; verifier?: string | null };
-export function addTask(app: App, rootId: string, t: NewTask, by: string): CodeTask {
-  const seq = (one<{ n: number | null }>(app.db, "select max(seq) as n from code_tasks where work_id = ?", rootId)?.n ?? 0) + 1;
+export async function addTask(app: App, rootId: string, t: NewTask, by: string): Promise<CodeTask> {
+  const seq = ((await one<{ n: number | null }>(app.db, "select max(seq) as n from code_tasks where work_id = ?", rootId))?.n ?? 0) + 1;
   const at = now();
-  const task = !t.origin?.goal && t.kind !== "fix" ? longTaskForRun(app, rootId) : null;
-  const origin = task ? { ...t.origin, goal: getRun(app, rootId).input.goal ?? task.goal } : t.origin;
-  run(app.db, "insert into code_tasks(work_id, seq, title, done_when, kind, origin, state, question, options, verifier, created_by, created_at, updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+  const task = !t.origin?.goal && t.kind !== "fix" ? await longTaskForRun(app, rootId) : null;
+  const origin = task ? { ...t.origin, goal: (await getRun(app, rootId)).input.goal ?? task.goal } : t.origin;
+  await run(app.db, "insert into code_tasks(work_id, seq, title, done_when, kind, origin, state, question, options, verifier, created_by, created_at, updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
     rootId, seq, truncate(t.title.trim(), 200), (t.doneWhen ?? "").trim(), t.kind, JSON.stringify(origin ?? {}), t.state ?? "todo", t.question ?? null, t.options?.length ? JSON.stringify(t.options) : null, t.verifier ?? null, by, at, at);
-  app.emit({ type: "changed", entity: "code-task", id: rootId });
+  await app.emit({ type: "changed", entity: "code-task", id: rootId });
   return getTask(app, rootId, seq);
 }
 
 export type TaskPatch = Partial<Pick<CodeTask, "title" | "doneWhen" | "origin" | "state" | "question" | "options" | "answer" | "verifier" | "coderRun" | "attempts" | "reverts" | "commits" | "checkpoint">>;
-export function updateTask(app: App, rootId: string, seq: number, patch: TaskPatch, note?: Omit<TaskNote, "at">): CodeTask {
-  const t = getTask(app, rootId, seq);
+export async function updateTask(app: App, rootId: string, seq: number, patch: TaskPatch, note?: Omit<TaskNote, "at">): Promise<CodeTask> {
+  const t = await getTask(app, rootId, seq);
   const next = { ...t, ...patch };
-  const supervised = longTaskForRun(app, rootId);
+  const supervised = await longTaskForRun(app, rootId);
   const newQuestion = next.state === "assistant" && (!next.origin.questionId || t.state !== "assistant" || next.question !== t.question || !sameJson(next.options, t.options));
   if (supervised && newQuestion) next.origin = { ...next.origin, questionId: newId("q") };
   if (supervised && next.state !== t.state) {
@@ -161,23 +162,23 @@ export function updateTask(app: App, rootId: string, seq: number, patch: TaskPat
     if (next.state === "done") next.origin = { ...next.origin, finishedAt: now() };
   }
   const notes = note ? [...t.notes, { at: now(), ...note }] : t.notes;
-  run(app.db, "update code_tasks set title=?, done_when=?, origin=?, state=?, question=?, options=?, answer=?, verifier=?, coder_run=?, attempts=?, reverts=?, commits=?, checkpoint=?, notes=?, updated_at=? where id=?",
+  await run(app.db, "update code_tasks set title=?, done_when=?, origin=?, state=?, question=?, options=?, answer=?, verifier=?, coder_run=?, attempts=?, reverts=?, commits=?, checkpoint=?, notes=?, updated_at=? where id=?",
     next.title, next.doneWhen, JSON.stringify(next.origin), next.state, next.question, next.options.length ? JSON.stringify(next.options) : null, next.answer, next.verifier, next.coderRun, next.attempts, next.reverts, JSON.stringify(next.commits), next.checkpoint, JSON.stringify(notes), now(), t.id);
-  app.emit({ type: "changed", entity: "code-task", id: rootId });
-  const updated = getTask(app, rootId, seq);
+  await app.emit({ type: "changed", entity: "code-task", id: rootId });
+  const updated = await getTask(app, rootId, seq);
   if (supervised) {
     const events: string[] = [];
     if (next.attempts >= MAX_ATTEMPTS && next.attempts > t.attempts) events.push(`已尝试 ${next.attempts} 次`);
     if (next.reverts > t.reverts || next.state === "reverted" && t.state !== "reverted") events.push("已回退");
-    if (next.origin.follows !== t.origin.follows && followDepth(app, rootId, seq) > MAX_FOLLOW_DEPTH) events.push("跟进修复超过两层");
+    if (next.origin.follows !== t.origin.follows && await followDepth(app, rootId, seq) > MAX_FOLLOW_DEPTH) events.push("跟进修复超过两层");
     if (!t.origin.slow && next.state !== t.state && next.state === "done") {
-      const slow = checkTaskDuration(app, updated);
+      const slow = await checkTaskDuration(app, updated);
       if (slow) events.push(slow);
     }
     if (events.length || next.state === "done" && t.state !== "done")
-      signalCodeWork(app, rootId, `T${seq} ${next.title}：${events.join("；") || "已完成"}`, !!events.length);
+      await signalCodeWork(app, rootId, `T${seq} ${next.title}：${events.join("；") || "已完成"}`, !!events.length);
     if (newQuestion)
-      signalCodeWork(app, rootId, `修改项问题 task:${updated.id}:${updated.origin.questionId} · T${seq} ${next.title}\n${next.question}\n${next.options.join(" / ")}`);
+      await signalCodeWork(app, rootId, `修改项问题 task:${updated.id}:${updated.origin.questionId} · T${seq} ${next.title}\n${next.question}\n${next.options.join(" / ")}`);
   }
   return updated;
 }
@@ -186,24 +187,24 @@ export function updateTask(app: App, rootId: string, seq: number, patch: TaskPat
  * A task that did not come out right goes back to be done again; after MAX_ATTEMPTS it goes to the
  * initiating assistant to investigate; the rest of the work goes on.
  */
-export function retryTask(app: App, rootId: string, seq: number, note: Omit<TaskNote, "at">): CodeTask {
-  const t = getTask(app, rootId, seq);
+export async function retryTask(app: App, rootId: string, seq: number, note: Omit<TaskNote, "at">): Promise<CodeTask> {
+  const t = await getTask(app, rootId, seq);
   const attempts = t.attempts + 1;
   if (attempts >= MAX_ATTEMPTS) return toAssistant(app, rootId, seq, `改了 ${attempts} 次，验证还是没通过（每次的意见在“之前的情况”里）。`, note, { attempts });
   return updateTask(app, rootId, seq, { attempts, state: "todo" }, note);
 }
 
 /** The work reports to an assistant (it was delegated from a conversation), which settles what holds a task up. */
-export function hasAssistant(app: App, rootId: string) {
-  return !!(lastRound(app, rootId).output as { codeChain?: unknown }).codeChain || !!longTaskForRun(app, rootId);
+export async function hasAssistant(app: App, rootId: string) {
+  return !!((await lastRound(app, rootId)).output as { codeChain?: unknown }).codeChain || !!await longTaskForRun(app, rootId);
 }
 
 /**
  * A task the coder and the checks cannot move on goes to the assistant that started the work, with
  * what happened (`why`, facts only); with no assistant (started on the web), to the owner.
  */
-export function toAssistant(app: App, rootId: string, seq: number, why: string, note?: Omit<TaskNote, "at">, patch: TaskPatch = {}): CodeTask {
-  if (hasAssistant(app, rootId)) return updateTask(app, rootId, seq, { ...patch, state: "assistant", question: why, options: [] }, note);
+export async function toAssistant(app: App, rootId: string, seq: number, why: string, note?: Omit<TaskNote, "at">, patch: TaskPatch = {}): Promise<CodeTask> {
+  if (await hasAssistant(app, rootId)) return updateTask(app, rootId, seq, { ...patch, state: "assistant", question: why, options: [] }, note);
   return updateTask(app, rootId, seq, { ...patch, state: "owner", question: why, options: [RETRY_AS_ASKED] }, note);
 }
 const RETRY_AS_ASKED = "按原来的要求再做一次";
@@ -213,21 +214,21 @@ const RETRY_AS_ASKED = "按原来的要求再做一次";
  * assistant settles first. Once a follow-up takes the work on, those tasks go to it and the owner's cards
  * close; what the follow-up cannot settle it passes on to the owner. Returns how many tasks moved.
  */
-export function handOwnerTasksToFollow(app: App, rootId: string) {
-  if ((lastRound(app, rootId).output as { codeChain?: unknown }).codeChain || !longTaskForRun(app, rootId)) return 0;
-  const asks = { ...(workState(app, rootId).asks ?? {}) };
+export async function handOwnerTasksToFollow(app: App, rootId: string) {
+  if (((await lastRound(app, rootId)).output as { codeChain?: unknown }).codeChain || !await longTaskForRun(app, rootId)) return 0;
+  const asks = { ...((await workState(app, rootId)).asks ?? {}) };
   let moved = 0;
-  for (const t of listTasks(app, rootId).filter(x => x.state === "owner")) {
+  for (const t of (await listTasks(app, rootId)).filter(x => x.state === "owner")) {
     const card = asks[String(t.seq)];
     // An answer already given is the owner's: it is being applied.
-    if (card && one(app.db, "select 1 from asks where id=? and status='answered'", card)) continue;
-    if (card) lapseAsk(app, card, "交给跟进助手先判断");
+    if (card && await one(app.db, "select 1 from asks where id=? and status='answered'", card)) continue;
+    if (card) await lapseAsk(app, card, "交给跟进助手先判断");
     delete asks[String(t.seq)];
-    updateTask(app, rootId, t.seq, { state: "assistant", options: t.options.filter(o => o !== RETRY_AS_ASKED) },
+    await updateTask(app, rootId, t.seq, { state: "assistant", options: t.options.filter(o => o !== RETRY_AS_ASKED) },
       { by: "host", kind: "host", text: "交给了跟进，这一项先由跟进助手判断" });
     moved++;
   }
-  if (moved) setWorkState(app, rootId, { asks });
+  if (moved) await setWorkState(app, rootId, { asks });
   return moved;
 }
 
@@ -238,11 +239,11 @@ export function handOwnerTasksToFollow(app: App, rootId: string) {
  * and waking the assistant for the same task at once had the assistant answer a card the owner had
  * just received. With no assistant (started on the web), the owner is asked.
  */
-export function toDecide(app: App, rootId: string, seq: number, q: { question: string; options: string[]; why: string; from?: string }, note?: Omit<TaskNote, "at">): CodeTask {
-  if (longTaskForRun(app, rootId)) return updateTask(app, rootId, seq, { state: "assistant", question: q.question, options: q.options }, note);
-  if (!hasAssistant(app, rootId)) return updateTask(app, rootId, seq, { state: "owner", question: q.question, options: q.options }, note);
+export async function toDecide(app: App, rootId: string, seq: number, q: { question: string; options: string[]; why: string; from?: string }, note?: Omit<TaskNote, "at">): Promise<CodeTask> {
+  if (await longTaskForRun(app, rootId)) return updateTask(app, rootId, seq, { state: "assistant", question: q.question, options: q.options }, note);
+  if (!await hasAssistant(app, rootId)) return updateTask(app, rootId, seq, { state: "owner", question: q.question, options: q.options }, note);
   // The assistant set this part aside ASSISTANT_OVERRULES times and it is raised again: the owner settles it.
-  const overruled = overrules(app, rootId, seq);
+  const overruled = await overrules(app, rootId, seq);
   if (overruled >= ASSISTANT_OVERRULES) {
     return updateTask(app, rootId, seq, { state: "owner", question: `${q.question}\n\n（助手已经 ${overruled} 次驳回或放下这一处，${q.from ?? "评审"}仍要改；双方的理由在“之前的情况”里。）`, options: q.options }, note);
   }
@@ -254,14 +255,14 @@ export function toDecide(app: App, rootId: string, seq: number, q: { question: s
 export const ASSISTANT_OVERRULES = 2;
 
 /** What the assistant set aside on this part: its skip / later notes on the task and the ones it follows. */
-export function overrules(app: App, rootId: string, seq: number): number {
+export async function overrules(app: App, rootId: string, seq: number): Promise<number> {
   let n = 0;
   const seen = new Set<number>();
-  for (let t: CodeTask | null = getTask(app, rootId, seq); t && !seen.has(t.seq); ) {
+  for (let t: CodeTask | null = await getTask(app, rootId, seq); t && !seen.has(t.seq); ) {
     seen.add(t.seq);
     n += t.notes.filter((x) => x.kind === "assistant" && /^(不做|以后再做)：/.test(x.text)).length;
     const up: number | undefined = t.origin.follows;
-    t = up && one(app.db, "select 1 from code_tasks where work_id = ? and seq = ?", rootId, up) ? getTask(app, rootId, up) : null;
+    t = up && await one(app.db, "select 1 from code_tasks where work_id = ? and seq = ?", rootId, up) ? await getTask(app, rootId, up) : null;
   }
   return n;
 }
@@ -273,8 +274,8 @@ const NOT_REACHED = "轮编码 Agent 停下时还没做这一项";
  * that failed, so it waits for the next round as it was. A task left alone round after round is
  * stuck on something nobody said: it goes to whoever started the work, like one held up (blocked).
  */
-export function notReached(app: App, rootId: string, seq: number, round: number): CodeTask {
-  const t = getTask(app, rootId, seq);
+export async function notReached(app: App, rootId: string, seq: number, round: number): Promise<CodeTask> {
+  const t = await getTask(app, rootId, seq);
   const note = { by: "host", kind: "host" as const, text: `第 ${round} ${NOT_REACHED}` };
   let times = 1;
   for (const n of [...t.notes].reverse()) {
@@ -286,22 +287,22 @@ export function notReached(app: App, rootId: string, seq: number, round: number)
 }
 
 /** A finding taken up as a task: its check verifies it, the finding remembers the task. */
-export function taskForFinding(app: App, rootId: string, f: { id: number; title: string; suggestion: string; owner_suggestion?: string | null; check_name: string; file_path: string | null }, by: string, owner?: { question: string; options: string[] }, goal?: string): CodeTask {
-  const existing = one<{ task_id: number | null }>(app.db, "select task_id from review_findings where id = ?", f.id)?.task_id;
+export async function taskForFinding(app: App, rootId: string, f: { id: number; title: string; suggestion: string; owner_suggestion?: string | null; check_name: string; file_path: string | null }, by: string, owner?: { question: string; options: string[] }, goal?: string): Promise<CodeTask> {
+  const existing = (await one<{ task_id: number | null }>(app.db, "select task_id from review_findings where id = ?", f.id))?.task_id;
   if (existing) {
-    const t = one<Row>(app.db, "select * from code_tasks where id = ?", existing);
+    const t = await one<Row>(app.db, "select * from code_tasks where id = ?", existing);
     if (t && t.work_id === rootId) return toTask(t);
   }
-  const t = addTask(app, rootId, {
+  const t = await addTask(app, rootId, {
     title: f.title,
     doneWhen: f.owner_suggestion?.trim() || f.suggestion,
     kind: "fix",
-    origin: { findings: [f.id], ...(goal ? { goal } : longTaskForRun(app, rootId) ? { unmapped: true } : {}), ...(f.file_path ? { files: [f.file_path] } : {}) },
+    origin: { findings: [f.id], ...(goal ? { goal } : await longTaskForRun(app, rootId) ? { unmapped: true } : {}), ...(f.file_path ? { files: [f.file_path] } : {}) },
     verifier: f.check_name,
     ...(owner ? { state: "owner", question: owner.question, options: owner.options } : {}),
   }, by);
-  if (t.origin.unmapped) signalCodeWork(app, rootId, `T${t.seq} ${t.title} 来源不明：评审问题 #${f.id} 未对应任务书目标`, true);
-  run(app.db, "update review_findings set task_id = ?, decision = coalesce(decision, 'fix') where id = ?", t.id, f.id);
+  if (t.origin.unmapped) await signalCodeWork(app, rootId, `T${t.seq} ${t.title} 来源不明：评审问题 #${f.id} 未对应任务书目标`, true);
+  await run(app.db, "update review_findings set task_id = ?, decision = coalesce(decision, 'fix') where id = ?", t.id, f.id);
   return t;
 }
 
@@ -313,18 +314,18 @@ export const JOINABLE: TaskState[] = ["todo", "coding", "verify", "disputed", "a
  * gains it, no second task asks the same. A settled task does not: a problem still there after
  * it is a new task.
  */
-export function joinTask(app: App, rootId: string, findingId: number, seq: number): CodeTask {
-  const t = getTask(app, rootId, seq);
+export async function joinTask(app: App, rootId: string, findingId: number, seq: number): Promise<CodeTask> {
+  const t = await getTask(app, rootId, seq);
   if (!JOINABLE.includes(t.state)) throw new HttpError(400, `${taskLabel(seq)} 现在是“${TASK_STATE_LABEL[t.state]}”，不能再并进去；问题还在就接受为新的一项，在 note 里写是哪一项没改好`);
   const findings = [...new Set([...(t.origin.findings ?? []), findingId])];
-  run(app.db, "update code_tasks set origin = ?, updated_at = ? where id = ?", JSON.stringify({ ...t.origin, findings }), now(), t.id);
-  run(app.db, "update review_findings set task_id = ?, decision = coalesce(decision, 'fix') where id = ?", t.id, findingId);
-  app.emit({ type: "changed", entity: "code-task", id: rootId });
+  await run(app.db, "update code_tasks set origin = ?, updated_at = ? where id = ?", JSON.stringify({ ...t.origin, findings }), now(), t.id);
+  await run(app.db, "update review_findings set task_id = ?, decision = coalesce(decision, 'fix') where id = ?", t.id, findingId);
+  await app.emit({ type: "changed", entity: "code-task", id: rootId });
   return getTask(app, rootId, seq);
 }
 
 /** The work's tasks as checks and review-lead read them: label, state, title. */
-export const taskList = (app: App, rootId: string) => listTasks(app, rootId).map((t) => `- ${taskLabel(t.seq)} [${stateLabel(t)}]${t.origin.follows ? `（接着 ${taskLabel(t.origin.follows)}）` : ""} ${t.title}${t.origin.goal ? `（任务书：${t.origin.goal}）` : t.origin.unmapped ? "（来源不明）" : ""}${setAsideWhy(t)}`).join("\n");
+export const taskList = async (app: App, rootId: string) => (await listTasks(app, rootId)).map((t) => `- ${taskLabel(t.seq)} [${stateLabel(t)}]${t.origin.follows ? `（接着 ${taskLabel(t.origin.follows)}）` : ""} ${t.title}${t.origin.goal ? `（任务书：${t.origin.goal}）` : t.origin.unmapped ? "（来源不明）" : ""}${setAsideWhy(t)}`).join("\n");
 
 /** Why the assistant set a task aside, for the reviews: they raise it again only with something new. */
 function setAsideWhy(t: CodeTask) {
@@ -334,12 +335,12 @@ function setAsideWhy(t: CodeTask) {
 }
 
 /** How many follow-up fixes deep a task is: 0 for one of its own, 1 for a fix of it, 2 for a fix of that… */
-export function followDepth(app: App, rootId: string, seq: number): number {
+export async function followDepth(app: App, rootId: string, seq: number): Promise<number> {
   let depth = 0;
   const seen = new Set<number>();
-  for (let t = getTask(app, rootId, seq); t.origin.follows && !seen.has(t.seq); depth++) {
+  for (let t = await getTask(app, rootId, seq); t.origin.follows && !seen.has(t.seq); depth++) {
     seen.add(t.seq);
-    const next = one<Row>(app.db, "select * from code_tasks where work_id = ? and seq = ?", rootId, t.origin.follows);
+    const next = await one<Row>(app.db, "select * from code_tasks where work_id = ? and seq = ?", rootId, t.origin.follows);
     if (!next) return depth + 1;
     t = toTask(next);
   }
@@ -347,10 +348,10 @@ export function followDepth(app: App, rootId: string, seq: number): number {
 }
 
 /** The lead sees the whole chain before deciding whether this spot needs a different approach. */
-export function thirdFixText(app: App, rootId: string): string {
-  const tasks = listTasks(app, rootId);
+export async function thirdFixText(app: App, rootId: string): Promise<string> {
+  const tasks = await listTasks(app, rootId);
   const bySeq = new Map(tasks.map((t) => [t.seq, t]));
-  const chains = tasks.filter((t) => followDepth(app, rootId, t.seq) >= 3).map((t) => {
+  const chains = (await seqFilter(tasks, async (t) => await followDepth(app, rootId, t.seq) >= 3)).map((t) => {
     const chain: string[] = [];
     const seen = new Set<number>();
     for (let at: CodeTask | undefined = t; at && !seen.has(at.seq); at = at.origin.follows ? bySeq.get(at.origin.follows) : undefined) {
@@ -363,8 +364,8 @@ export function thirdFixText(app: App, rootId: string): string {
 }
 
 /** Set a task aside: it does not hold the work up, and the next delegation on the branch takes it up again. */
-export function deferTask(app: App, rootId: string, seq: number, why: string, note: Omit<TaskNote, "at">): CodeTask {
-  const t = getTask(app, rootId, seq);
+export async function deferTask(app: App, rootId: string, seq: number, why: string, note: Omit<TaskNote, "at">): Promise<CodeTask> {
+  const t = await getTask(app, rootId, seq);
   return updateTask(app, rootId, seq, { state: "wontdo", answer: why, origin: { ...t.origin, later: true } }, note);
 }
 
@@ -373,34 +374,34 @@ export function deferTask(app: App, rootId: string, seq: number, why: string, no
  * gave none): each a task its check verifies; set aside when the lead deferred it; a follow-up of the
  * task it names, and past MAX_FOLLOW_DEPTH handed to the assistant instead of coded again.
  */
-export function tasksFromRuling(app: App, rootId: string, findings: (FindingRow & { check_name: string })[], lead: Pick<LeadResult, "by" | "owner" | "follows" | "goals">): CodeTask[] {
+export async function tasksFromRuling(app: App, rootId: string, findings: (FindingRow & { check_name: string })[], lead: Pick<LeadResult, "by" | "owner" | "follows" | "goals">): Promise<CodeTask[]> {
   const made: CodeTask[] = [];
   for (const f of findings) {
     const take = lead.by === "lead" ? f.state === "accepted" : f.state === "open" || f.state === "accepted";
     if (!take) continue;
     const owner = f.decision === "later" ? undefined : lead.owner?.[String(f.id)];
     const follows = lead.follows?.[String(f.id)];
-    const existed = !!one(app.db, "select 1 from review_findings where id = ? and task_id is not null", f.id);
-    const parent = follows && one(app.db, "select 1 from code_tasks where work_id=? and seq=?", rootId, follows) ? getTask(app, rootId, follows) : null;
-    let t = taskForFinding(app, rootId, f, "review-lead", undefined, lead.goals?.[String(f.id)] ?? parent?.origin.goal);
-    if (parent && parent.seq !== t.seq && !t.origin.follows) t = updateTask(app, rootId, t.seq, { origin: { ...t.origin, follows } });
+    const existed = !!await one(app.db, "select 1 from review_findings where id = ? and task_id is not null", f.id);
+    const parent = follows && await one(app.db, "select 1 from code_tasks where work_id=? and seq=?", rootId, follows) ? await getTask(app, rootId, follows) : null;
+    let t = await taskForFinding(app, rootId, f, "review-lead", undefined, lead.goals?.[String(f.id)] ?? parent?.origin.goal);
+    if (parent && parent.seq !== t.seq && !t.origin.follows) t = await updateTask(app, rootId, t.seq, { origin: { ...t.origin, follows } });
     const lead_ = { by: "review-lead", kind: "lead" as const };
     if (existed && f.decision !== "later") {
       // Already a task (ruled before): left as it is.
     } else if (owner) {
       // review-lead's question for the owner: the assistant looks first (toDecide).
-      t = toDecide(app, rootId, t.seq, { question: owner.question, options: owner.options, why: f.triage_note.trim() || f.title, from: "评审负责人" }, { ...lead_, text: `要本人决定：${owner.question}` });
-    } else if (f.decision !== "later" && t.state === "todo" && overrules(app, rootId, t.seq)) {
+      t = await toDecide(app, rootId, t.seq, { question: owner.question, options: owner.options, why: f.triage_note.trim() || f.title, from: "评审负责人" }, { ...lead_, text: `要本人决定：${owner.question}` });
+    } else if (f.decision !== "later" && t.state === "todo" && await overrules(app, rootId, t.seq)) {
       // Raised again on a part the assistant set aside: not coded behind its back.
-      t = toDecide(app, rootId, t.seq, { question: `评审负责人又提出了你之前放下的这一处：${t.title}`, options: ["照评审的意见改", "不改"], why: f.triage_note.trim() || f.title, from: "评审负责人" }, { ...lead_, text: "又提出了助手放下过的这一处" });
+      t = await toDecide(app, rootId, t.seq, { question: `评审负责人又提出了你之前放下的这一处：${t.title}`, options: ["照评审的意见改", "不改"], why: f.triage_note.trim() || f.title, from: "评审负责人" }, { ...lead_, text: "又提出了助手放下过的这一处" });
     }
     if (f.decision === "later") {
       const why = f.triage_note.trim() || "和这次的需求关系不大";
-      t = deferTask(app, rootId, t.seq, why, { by: "review-lead", kind: "lead", text: `以后再做：${why}` });
-    } else if (t.state === "todo" && followDepth(app, rootId, t.seq) > MAX_FOLLOW_DEPTH) {
+      t = await deferTask(app, rootId, t.seq, why, { by: "review-lead", kind: "lead", text: `以后再做：${why}` });
+    } else if (t.state === "todo" && await followDepth(app, rootId, t.seq) > MAX_FOLLOW_DEPTH) {
       const chain: number[] = [];
-      for (let x = t; x.origin.follows && !chain.includes(x.origin.follows); x = getTask(app, rootId, x.origin.follows)) chain.unshift(x.origin.follows);
-      t = toAssistant(app, rootId, t.seq, `这一处已经连着修了 ${chain.length} 层（${[...chain, t.seq].map(taskLabel).join(" → ")}），每次修完，评审又在新改的代码里找出问题。先判断它对这次的需求还重要吗：重要就想清楚换什么做法再 retry，换做法时可以给这一轮另选一个更强的编码 AI（execution），它从新的会话开始，不带着前几次修补的思路；只是现在的用法碰不到的边界情况，就 later 记成以后再做。`);
+      for (let x = t; x.origin.follows && !chain.includes(x.origin.follows); x = await getTask(app, rootId, x.origin.follows)) chain.unshift(x.origin.follows);
+      t = await toAssistant(app, rootId, t.seq, `这一处已经连着修了 ${chain.length} 层（${[...chain, t.seq].map(taskLabel).join(" → ")}），每次修完，评审又在新改的代码里找出问题。先判断它对这次的需求还重要吗：重要就想清楚换什么做法再 retry，换做法时可以给这一轮另选一个更强的编码 AI（execution），它从新的会话开始，不带着前几次修补的思路；只是现在的用法碰不到的边界情况，就 later 记成以后再做。`);
     }
     made.push(t);
   }
@@ -410,9 +411,9 @@ export function tasksFromRuling(app: App, rootId: string, findings: (FindingRow 
 // ---- commits and checkpoints ---------------------------------------------------------------------
 
 /** Where a worktree's Git commands run now: the worktree while it exists, else the repository. */
-export function gitDirOf(app: App, wt: WorktreeRef): string | null {
+export async function gitDirOf(app: App, wt: WorktreeRef): Promise<string | null> {
   if (existsSync(wt.path)) return wt.path;
-  const root = one<{ root_path: string | null }>(app.db, "select root_path from spaces where id = ?", wt.space)?.root_path;
+  const root = (await one<{ root_path: string | null }>(app.db, "select root_path from spaces where id = ?", wt.space))?.root_path;
   return root ?? null;
 }
 
@@ -431,8 +432,8 @@ export function commitsByTask(dir: string, from: string, to = "HEAD"): { sha: st
   });
 }
 
-export function listCheckpoints(app: App, rootId: string): Checkpoint[] {
-  return all<{ seq: number; heads: string; tasks: string; by: string; label: string; created_at: string }>(app.db, "select * from code_checkpoints where work_id = ? order by seq", rootId)
+export async function listCheckpoints(app: App, rootId: string): Promise<Checkpoint[]> {
+  return (await all<{ seq: number; heads: string; tasks: string; by: string; label: string; created_at: string }>(app.db, "select * from code_checkpoints where work_id = ? order by seq", rootId))
     .map((r) => ({ seq: r.seq, heads: JSON.parse(r.heads), tasks: JSON.parse(r.tasks), by: r.by, label: r.label, createdAt: r.created_at }));
 }
 
@@ -445,10 +446,10 @@ export function startHeads(worktrees: WorktreeRef[]): Record<string, string> {
 export const tipRef = (wt: WorktreeRef) => (existsSync(wt.path) ? "HEAD" : wt.pending ?? `refs/heads/${wt.branch}`);
 
 /** Checkpoint 0 for a diff up to `to` (default: where the branch is now): on a work branch, where its changes start (changeBase). */
-function startAt(app: App, worktrees: WorktreeRef[], to: Record<string, string> = {}): Record<string, string> {
+async function startAt(app: App, worktrees: WorktreeRef[], to: Record<string, string> = {}): Promise<Record<string, string>> {
   const heads = startHeads(worktrees);
   for (const wt of worktrees) {
-    const dir = wt.commits ? gitDirOf(app, wt) : null;
+    const dir = wt.commits ? await gitDirOf(app, wt) : null;
     if (dir) heads[wt.space] = changeBase(dir, wt, to[wt.space] ?? tipRef(wt));
   }
   return heads;
@@ -458,29 +459,29 @@ function startAt(app: App, worktrees: WorktreeRef[], to: Record<string, string> 
  * Where the work branch is now, as a numbered checkpoint. A ref under refs/omem keeps its commits
  * alive whatever happens to the branch later (squash, rebase, revert).
  */
-export function recordCheckpoint(app: App, rootId: string, worktrees: WorktreeRef[], by: string, tasks: number[], label: string, exactHeads?: Record<string, string>): Checkpoint | null {
+export async function recordCheckpoint(app: App, rootId: string, worktrees: WorktreeRef[], by: string, tasks: number[], label: string, exactHeads?: Record<string, string>): Promise<Checkpoint | null> {
   const heads: Record<string, string> = exactHeads ?? {};
   for (const wt of exactHeads ? [] : worktrees) {
-    const dir = gitDirOf(app, wt);
+    const dir = await gitDirOf(app, wt);
     const h = dir ? git(dir, ["rev-parse", "HEAD"]).stdout.trim() : "";
     if (h) heads[wt.space] = h;
   }
   if (!Object.keys(heads).length) return null;
-  const previous = listCheckpoints(app, rootId);
+  const previous = await listCheckpoints(app, rootId);
   const last = previous.at(-1);
   if (last && sameJson(last.heads, heads)) return last;
   const seq = (last?.seq ?? 0) + 1;
-  run(app.db, "insert into code_checkpoints(work_id, seq, heads, tasks, by, label, created_at) values(?,?,?,?,?,?,?)", rootId, seq, JSON.stringify(heads), JSON.stringify(tasks), by, label, now());
-  const task = longTaskForRun(app, rootId);
+  await run(app.db, "insert into code_checkpoints(work_id, seq, heads, tasks, by, label, created_at) values(?,?,?,?,?,?,?)", rootId, seq, JSON.stringify(heads), JSON.stringify(tasks), by, label, now());
+  const task = await longTaskForRun(app, rootId);
   for (const wt of worktrees) {
-    const dir = gitDirOf(app, wt);
+    const dir = await gitDirOf(app, wt);
     if (task && dir && heads[wt.space]) {
       const base = wt.start ?? wt.base;
-      checkCheckpoint(app, task, rootId, seq, wt.space, dir, last?.heads[wt.space] ?? base, heads[wt.space]);
+      await checkCheckpoint(app, task, rootId, seq, wt.space, dir, last?.heads[wt.space] ?? base, heads[wt.space]);
     }
     if (dir && heads[wt.space]) git(dir, ["update-ref", `refs/omem/${rootId}/cp${seq}`, heads[wt.space]]);
   }
-  return listCheckpoints(app, rootId).at(-1)!;
+  return (await listCheckpoints(app, rootId)).at(-1)!;
 }
 
 /**
@@ -490,8 +491,8 @@ export function recordCheckpoint(app: App, rootId: string, worktrees: WorktreeRe
  * never counted as a task's change, and the coder is told to keep it. Uncommitted changes from a
  * failed round or an earlier attempt of this round are unfinished work and stay as they are.
  */
-export function recordOutsideChanges(app: App, rootId: string, runId: string, worktrees: WorktreeRef[], identity: (dir: string) => string[], opts: { captureOwnerEdits: boolean; round: number }): { checkpoint: Checkpoint; files: string[]; owner: boolean } | null {
-  const last = listCheckpoints(app, rootId).at(-1);
+export async function recordOutsideChanges(app: App, rootId: string, runId: string, worktrees: WorktreeRef[], identity: (dir: string) => string[], opts: { captureOwnerEdits: boolean; round: number }): Promise<{ checkpoint: Checkpoint; files: string[]; owner: boolean } | null> {
+  const last = (await listCheckpoints(app, rootId)).at(-1);
   if (!last) return null;
   let owner = false;
   if (opts.captureOwnerEdits) for (const wt of worktrees) {
@@ -509,14 +510,14 @@ export function recordOutsideChanges(app: App, rootId: string, runId: string, wo
     for (const f of git(wt.path, ["diff", "--name-only", at, now]).stdout.split("\n").filter(Boolean)) files.push(worktrees.length > 1 ? `${wt.space}/${f}` : f);
   }
   if (!moved) return null;
-  const cp = recordCheckpoint(app, rootId, worktrees, owner ? "owner" : "branch", [], owner ? `本人的修改（第 ${opts.round} 轮开始前）` : `分支上的其他提交（第 ${opts.round} 轮开始前）`);
+  const cp = await recordCheckpoint(app, rootId, worktrees, owner ? "owner" : "branch", [], owner ? `本人的修改（第 ${opts.round} 轮开始前）` : `分支上的其他提交（第 ${opts.round} 轮开始前）`);
   return cp ? { checkpoint: cp, files, owner } : null;
 }
 
 /** The heads a checkpoint number stands for: 0 is where the work started. */
-export function headsAt(app: App, rootId: string, worktrees: WorktreeRef[], seq: number | null | undefined, to?: Record<string, string>): Record<string, string> {
+export async function headsAt(app: App, rootId: string, worktrees: WorktreeRef[], seq: number | null | undefined, to?: Record<string, string>): Promise<Record<string, string>> {
   if (!seq) return startAt(app, worktrees, to);
-  const cp = listCheckpoints(app, rootId).find((c) => c.seq === seq);
+  const cp = (await listCheckpoints(app, rootId)).find((c) => c.seq === seq);
   if (!cp) throw new HttpError(404, `没有检查点 ${seq}`);
   return { ...startHeads(worktrees), ...cp.heads };
 }
@@ -526,14 +527,14 @@ export function headsAt(app: App, rootId: string, worktrees: WorktreeRef[], seq:
  * then the round's tasks settle — finished ones to verification (or done, when the next stage review
  * covers them), untouched ones back to do with one more attempt — and a checkpoint is recorded.
  */
-export function settleCodingRound(app: App, rootId: string, runId: string, worktrees: WorktreeRef[], round: number, helpers: string[] = []) {
-  const before = listCheckpoints(app, rootId).at(-1);
+export async function settleCodingRound(app: App, rootId: string, runId: string, worktrees: WorktreeRef[], round: number, helpers: string[] = []) {
+  const before = (await listCheckpoints(app, rootId)).at(-1);
   // The round's own tasks and its helpers' (code-helpers.ts).
   const coders = new Set([runId, ...helpers]);
-  const roundTasks = listTasks(app, rootId).filter((t) => t.coderRun && coders.has(t.coderRun));
+  const roundTasks = (await listTasks(app, rootId)).filter((t) => t.coderRun && coders.has(t.coderRun));
   const touched = new Set<number>();
   for (const wt of worktrees) {
-    const dir = gitDirOf(app, wt);
+    const dir = await gitDirOf(app, wt);
     if (!dir) continue;
     // The first round has no checkpoint before it: its commits start after its sync (syncHead), not at the branch's old start.
     const from = before?.heads[wt.space] ?? wt.syncHead ?? wt.start ?? wt.base;
@@ -541,25 +542,25 @@ export function settleCodingRound(app: App, rootId: string, runId: string, workt
       if (c.revert) continue;
       const named = c.tasks.length ? c.tasks : roundTasks.length === 1 ? [roundTasks[0].seq] : [];
       for (const seq of named) {
-        const t = one<Row>(app.db, "select * from code_tasks where work_id = ? and seq = ?", rootId, seq);
+        const t = await one<Row>(app.db, "select * from code_tasks where work_id = ? and seq = ?", rootId, seq);
         if (!t) continue;
         const task = toTask(t);
         const list = task.commits[wt.space] ?? [];
-        if (!list.includes(c.sha)) updateTask(app, rootId, seq, { commits: { ...task.commits, [wt.space]: [...list, c.sha] } });
+        if (!list.includes(c.sha)) await updateTask(app, rootId, seq, { commits: { ...task.commits, [wt.space]: [...list, c.sha] } });
         touched.add(seq);
       }
     }
   }
   for (const t of roundTasks) {
-    const task = getTask(app, rootId, t.seq);
+    const task = await getTask(app, rootId, t.seq);
     if (task.state === "coding") {
-      if (touched.has(t.seq)) updateTask(app, rootId, t.seq, { state: task.verifier ? "verify" : "done" }, { by: "host", kind: "host", text: "有这一项的提交，但编码 Agent 没有用 finish_task 说明" });
-      else notReached(app, rootId, t.seq, round);
+      if (touched.has(t.seq)) await updateTask(app, rootId, t.seq, { state: task.verifier ? "verify" : "done" }, { by: "host", kind: "host", text: "有这一项的提交，但编码 Agent 没有用 finish_task 说明" });
+      else await notReached(app, rootId, t.seq, round);
     }
   }
-  const finished = listTasks(app, rootId).filter((t) => t.coderRun && coders.has(t.coderRun) && ["verify", "done"].includes(t.state)).map((t) => t.seq);
-  const cp = recordCheckpoint(app, rootId, worktrees, runId, finished, `第 ${round} 轮${finished.length ? `：${finished.map(taskLabel).join("、")}` : ""}`);
-  if (cp) for (const seq of finished) if (getTask(app, rootId, seq).checkpoint === null) updateTask(app, rootId, seq, { checkpoint: cp.seq });
+  const finished = (await listTasks(app, rootId)).filter((t) => t.coderRun && coders.has(t.coderRun) && ["verify", "done"].includes(t.state)).map((t) => t.seq);
+  const cp = await recordCheckpoint(app, rootId, worktrees, runId, finished, `第 ${round} 轮${finished.length ? `：${finished.map(taskLabel).join("、")}` : ""}`);
+  if (cp) for (const seq of finished) if ((await getTask(app, rootId, seq)).checkpoint === null) await updateTask(app, rootId, seq, { checkpoint: cp.seq });
   return { checkpoint: cp, finished };
 }
 
@@ -569,7 +570,7 @@ export function settleCodingRound(app: App, rootId: string, runId: string, workt
  * Returns the repositories committed in.
  */
 export async function commitTask(app: App, actor: string, rootId: string, seq: number, worktrees: WorktreeRef[], identity: (dir: string) => string[]): Promise<string[]> {
-  const t = getTask(app, rootId, seq);
+  const t = await getTask(app, rootId, seq);
   const made: string[] = [];
   const message = `${truncate(t.title, 72)}\n\nOmem-Task: ${taskLabel(seq)}`;
   for (const wt of worktrees) {
@@ -582,19 +583,19 @@ export async function commitTask(app: App, actor: string, rootId: string, seq: n
  * The commits on the work branch since the last checkpoint that name `seq`, on the task now (the
  * round settles the rest at its end): its check verifies it while the round goes on (code-overlap.ts).
  */
-export function attributeCommits(app: App, rootId: string, worktrees: WorktreeRef[], seq: number) {
-  const before = listCheckpoints(app, rootId).at(-1);
+export async function attributeCommits(app: App, rootId: string, worktrees: WorktreeRef[], seq: number) {
+  const before = (await listCheckpoints(app, rootId)).at(-1);
   for (const wt of worktrees) {
-    const dir = gitDirOf(app, wt);
+    const dir = await gitDirOf(app, wt);
     if (!dir) continue;
-    const t = getTask(app, rootId, seq);
+    const t = await getTask(app, rootId, seq);
     const list = t.commits[wt.space] ?? [];
     const mine = commitsByTask(dir, before?.heads[wt.space] ?? wt.syncHead ?? wt.start ?? wt.base).filter((c) => !c.revert && c.tasks.includes(seq) && !list.includes(c.sha)).map((c) => c.sha);
-    if (mine.length) updateTask(app, rootId, seq, { commits: { ...t.commits, [wt.space]: [...list, ...mine] } });
+    if (mine.length) await updateTask(app, rootId, seq, { commits: { ...t.commits, [wt.space]: [...list, ...mine] } });
   }
 }
 
-export function lastRound(app: App, rootId: string): Run {
-  const r = one<{ id: string }>(app.db, "select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) order by created_at desc limit 1", rootId, rootId);
+export async function lastRound(app: App, rootId: string): Promise<Run> {
+  const r = await one<{ id: string }>(app.db, "select id from runs where kind = 'code' and (id = ? or json_extract(input, '$.continueFrom') = ?) order by created_at desc limit 1", rootId, rootId);
   return getRun(app, r!.id);
 }
