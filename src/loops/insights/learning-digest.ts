@@ -1,5 +1,9 @@
 import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
-import { normalizeFilters } from "./insights.ts";
+import { dayAdd, normalizeFilters, runsById } from "./counting.ts";
+import { accessibleSpaces } from "../../core/users.ts";
+import { hostAccount } from "../../kernel/identity/space-jobs.ts";
+import { runAudience } from "../../kernel/identity/permissions.ts";
+import { visibleRuns } from "../../kernel/identity/run-scope.ts";
 import { appendDigestParts } from "./slots.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -32,6 +36,15 @@ function resultLink(out: string) {
   return "#/insights?tab=omem";
 }
 
+type Located = { space_id: string; origin_space?: string | null };
+type Count<K extends string> = Located & { kind: K; n: number };
+
+function totals<K extends string>(entries: Count<K>[]) {
+  const values = new Map<K, number>();
+  for (const { kind, n } of entries) values.set(kind, (values.get(kind) ?? 0) + n);
+  return [...values].map(([kind, n]) => ({ kind, n })).sort((a, b) => b.n - a.n);
+}
+
 export type LearningDigest = { title: string; body: string; counts: Record<string, number> } | null;
 
 export async function learningDigest(app: App, since: string, until = now()): Promise<LearningDigest> {
@@ -40,19 +53,39 @@ export async function learningDigest(app: App, since: string, until = now()): Pr
   const add = (id: string, text: string) => builtin.push({ id, text });
   const counts: Record<string, number> = {};
 
-  // The sweep: answers read again a day later, and earlier tasks read for nominations.
-  const swept = (await one<{ n: number }>(app.db, "select count(*) n from reply_outcomes where swept_at >= ? and swept_at < ?", ...between))?.n ?? 0;
-  const backfilled = (await one<{ n: number }>(app.db, "select coalesce(sum(json_array_length(input, '$.nominate')), 0) n from runs where kind = 'outcome-review' and status = 'done' and json_extract(input, '$.nominate') is not null and finished_at >= ? and finished_at < ?", ...between))?.n ?? 0;
-  const nominated = await all<{ kind: NominationKind; n: number }>(app.db, "select kind, count(*) n from distill_nominations where created_at >= ? and created_at < ? group by kind order by n desc", ...between);
-  const settled = await all<{ kind: NominationKind; status: string; conclusion: string; result: string | null }>(app.db,
-    "select kind, status, conclusion, result from distill_nominations where status in ('written','merged') and updated_at >= ? and updated_at < ? order by updated_at desc", ...between);
-  const rejected = (await one<{ n: number }>(app.db, "select count(*) n from distill_nominations where status = 'rejected' and updated_at >= ? and updated_at < ?", ...between))?.n ?? 0;
-  // Whenever nominated: what still waits for a writer, so a writer that falls behind shows.
-  const queued = await all<{ kind: NominationKind; n: number }>(app.db, "select kind, count(*) n from distill_nominations where status = 'pending' group by kind order by n desc");
-  // The lead check: data lookups and definitions found, looked into before anything is nominated.
-  const leads = await all<{ outcome: string; n: number }>(app.db, "select outcome, count(*) n from distill_leads where kind <> 'miss' and settled_at >= ? and settled_at < ? group by outcome order by n desc", ...between);
-  const files = (await one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind = 'file' and settled_at >= ? and settled_at < ?", ...between))?.n ?? 0;
-  const leadsLeft = (await one<{ n: number }>(app.db, "select count(*) n from distill_leads where kind <> 'miss' and outcome is null"))?.n ?? 0;
+  const { userId } = await hostAccount(app);
+  const spaces = await accessibleSpaces(app, userId);
+  const allowed = spaces && new Set(spaces);
+  const readable = (r: Located) => !allowed || allowed.has(r.space_id) && (!r.origin_space || allowed.has(r.origin_space));
+  const audience = await runAudience(app, userId);
+
+  // 回扫和改动可能跨空间。与进化页一样，合并过的改动也要能读到每一次运行。
+  type Change = { title?: string; name?: string; notes?: { effect?: string }[]; undone?: string; change?: { runIds?: string[] } };
+  const changed = (await all<{ id: string; context: string }>(app.db,
+    "select id, context from asks where user_id = ? and json_extract(context, '$.handler') = 'behavior-change' and created_at >= ? and created_at < ? order by created_at desc", userId, ...between))
+    .map(c => ({ id: c.id, context: json<Change>(c.context, {}) }));
+  const answers = await all<{ run_id: string }>(app.db, "select run_id from reply_outcomes where swept_at >= ? and swept_at < ?", ...between);
+  const batches = await all<{ id: string; n: number }>(app.db, "select id, json_array_length(input, '$.nominate') n from runs where kind = 'outcome-review' and status = 'done' and json_extract(input, '$.nominate') is not null and finished_at >= ? and finished_at < ?", ...between);
+  const runs = audience && await runsById({ app, runFilter: visibleRuns(audience) }, [...new Set([
+    ...answers.map(r => r.run_id), ...batches.map(r => r.id), ...changed.flatMap(r => r.context.change?.runIds ?? []),
+  ])]);
+  const visible = (id: string) => !runs || runs.has(id);
+  const changes = changed.filter(r => (r.context.change?.runIds ?? []).every(visible));
+  const swept = answers.filter(r => visible(r.run_id)).length;
+  const backfilled = batches.reduce((n, r) => visible(r.id) ? n + r.n : n, 0);
+
+  // 提名可能跨空间，来源和写入目标都可见才列进摘要。
+  const nominated = totals((await all<Count<NominationKind>>(app.db,
+    "select space_id, origin_space, kind, count(*) n from distill_nominations where created_at >= ? and created_at < ? group by space_id, origin_space, kind", ...between)).filter(readable));
+  const settled = (await all<Located & { kind: NominationKind; conclusion: string; result: string | null }>(app.db,
+    "select space_id, origin_space, kind, conclusion, result from distill_nominations where status in ('written','merged') and updated_at >= ? and updated_at < ? order by updated_at desc", ...between)).filter(readable);
+  const rejected = (await all<Located & { n: number }>(app.db, "select space_id, origin_space, count(*) n from distill_nominations where status = 'rejected' and updated_at >= ? and updated_at < ? group by space_id, origin_space", ...between)).filter(readable).reduce((n, r) => n + r.n, 0);
+  const queued = totals((await all<Count<NominationKind>>(app.db, "select space_id, origin_space, kind, count(*) n from distill_nominations where status = 'pending' group by space_id, origin_space, kind")).filter(readable));
+  const checkedLeads = (await all<Count<string> & { files: number }>(app.db,
+    "select space_id, outcome as kind, count(*) n, sum(case when kind='file' then 1 else 0 end) files from distill_leads where kind <> 'miss' and settled_at >= ? and settled_at < ? group by space_id, outcome", ...between)).filter(readable);
+  const leads = totals(checkedLeads);
+  const files = checkedLeads.reduce((n, r) => n + r.files, 0);
+  const leadsLeft = (await all<Located & { n: number }>(app.db, "select space_id, count(*) n from distill_leads where kind <> 'miss' and outcome is null group by space_id")).filter(readable).reduce((n, r) => n + r.n, 0);
   counts.swept = swept;
   counts.nominated = nominated.reduce((n, r) => n + r.n, 0);
   counts.written = settled.length;
@@ -60,7 +93,7 @@ export async function learningDigest(app: App, since: string, until = now()): Pr
     const head = [
       swept && `回扫读了 ${swept} 次回答`,
       backfilled && `补扫了 ${backfilled} 件以前的问答`,
-      leads.length && `核查线索 ${leads.reduce((n, r) => n + r.n, 0)} 条${files ? `（其中工作文件 ${files} 份）` : ""}（${leads.map((r) => `${LEAD_OUTCOMES[r.outcome] ?? r.outcome} ${r.n}`).join("、")}${leadsLeft ? `，还有 ${leadsLeft} 条等核查` : ""}）`,
+      leads.length && `核查线索 ${leads.reduce((n, r) => n + r.n, 0)} 条${files ? `（其中工作文件 ${files} 份）` : ""}（${leads.map((r) => `${LEAD_OUTCOMES[r.kind] ?? r.kind} ${r.n}`).join("、")}${leadsLeft ? `，还有 ${leadsLeft} 条等核查` : ""}）`,
       counts.nominated && `提名 ${counts.nominated} 条（${nominated.map((r) => `${KIND_LABELS[r.kind]} ${r.n}`).join("、")}）`,
       (settled.length || rejected) && `写成或并入 ${settled.length} 条${rejected ? `，否掉 ${rejected} 条` : ""}`,
       queued.length && `还在等写的：${queued.map((r) => `${KIND_LABELS[r.kind]} ${r.n}`).join("、")}`,
@@ -79,12 +112,10 @@ export async function learningDigest(app: App, since: string, until = now()): Pr
   }
 
   // Skills, rules, profiles, roles, watches: each change has its notice and can be taken back on 进化.
-  const changes = await all<{ id: string; status: string; context: string }>(app.db,
-    "select id, status, context from asks where user_id = 'owner' and json_extract(context, '$.handler') = 'behavior-change' and created_at >= ? and created_at < ? order by created_at desc", ...between);
   counts.changes = changes.length;
   if (changes.length) {
     const shown = changes.slice(0, SHOW).map((c) => {
-      const s = json<{ title?: string; name?: string; notes?: { effect?: string }[]; undone?: string }>(c.context, {});
+      const s = c.context;
       const effect = s.notes?.at(-1)?.effect;
       return `- [${line(s.title ?? s.name ?? "改动", 40)}](#/ui/${c.id})${effect ? `：${line(effect, 80)}` : ""}${s.undone ? "（已撤回）" : ""}`;
     });
@@ -92,10 +123,13 @@ export async function learningDigest(app: App, since: string, until = now()): Pr
   }
 
   // Memories the agents wrote, and the ones they replaced or took back.
-  const memories = await all<{ kind: string; space_id: string; subject: string; content: string }>(app.db,
-    "select kind, space_id, subject, content from memories where created_by = 'agent' and created_at >= ? and created_at < ? and status = 'active' order by created_at desc", ...between);
-  const replaced = (await one<{ superseded: number; retracted: number }>(app.db,
-    "select coalesce(sum(status = 'superseded'), 0) superseded, coalesce(sum(status = 'retracted'), 0) retracted from memories where updated_at >= ? and updated_at < ? and status in ('superseded', 'retracted')", ...between))!;
+  const memories = (await all<{ kind: string; space_id: string; subject: string; content: string }>(app.db,
+    "select kind, space_id, subject, content from memories where created_by = 'agent' and created_at >= ? and created_at < ? and status = 'active' and visibility <> 'private' order by created_at desc", ...between)).filter(readable);
+  const replaced = { superseded: 0, retracted: 0 };
+  for (const r of await all<Located & { status: keyof typeof replaced; n: number }>(app.db,
+    "select space_id, status, count(*) n from memories where updated_at >= ? and updated_at < ? and status in ('superseded', 'retracted') and visibility <> 'private' group by space_id, status", ...between)) {
+    if (readable(r)) replaced[r.status] += r.n;
+  }
   counts.memories = memories.length;
   if (memories.length || replaced.superseded || replaced.retracted) {
     const byKind = new Map<string, number>();
@@ -108,10 +142,10 @@ export async function learningDigest(app: App, since: string, until = now()): Pr
   }
 
   // Wiki pages the agents wrote: new ones by name, rewrites counted.
-  const pages = await all<{ space_id: string; slug: string; first: number; title: string | null }>(app.db,
+  const pages = (await all<{ space_id: string; slug: string; first: number; title: string | null }>(app.db,
     `select w.space_id, w.slug, not exists (select 1 from page_writes e where e.space_id = w.space_id and e.slug = w.slug and e.at < ?) first, p.title
        from page_writes w left join pages p on p.id = w.space_id || '/' || w.slug
-      where w.actor = 'agent' and w.at >= ? and w.at < ? and coalesce(p.visibility, 'space') <> 'private' group by w.space_id, w.slug, p.title order by max(w.at) desc`, since, ...between);
+      where w.actor = 'agent' and w.at >= ? and w.at < ? and coalesce(p.visibility, 'space') <> 'private' group by w.space_id, w.slug, p.title order by max(w.at) desc`, since, ...between)).filter(readable);
   counts.pages = pages.length;
   if (pages.length) {
     const fresh = pages.filter((p) => p.first);
@@ -121,20 +155,27 @@ export async function learningDigest(app: App, since: string, until = now()): Pr
 
   // Cases for the evaluation set.
   const cases = (await one<{ mine: number; picked: number }>(app.db,
-    "select coalesce(sum(added_by = 'owner'), 0) mine, coalesce(sum(added_by = 'assistant'), 0) picked from eval_cases where created_at >= ? and created_at < ? and status != 'deleted'", ...between))!;
+    "select coalesce(sum(added_by = 'owner'), 0) mine, coalesce(sum(added_by = 'assistant'), 0) picked from eval_cases where user_id = ? and created_at >= ? and created_at < ? and status != 'deleted'", userId, ...between))!;
   counts.cases = cases.mine + cases.picked;
   if (counts.cases) add("cases", `**评测集**：新收 ${counts.cases} 道题${cases.picked ? `（助手挑的 ${cases.picked} 道，没有参考答案的可以在[评测集](#/evolution?tab=evals)里补）` : ""}。`);
 
   // Calendar yesterday in the configured timezone, independent of when the previous digest ran.
   const today = localStamp(until, app.config.timezone).slice(0, 10);
-  const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86400_000).toISOString().slice(0, 10);
+  const yesterday = dayAdd(today, -1);
   const period = normalizeFilters(app, { from: yesterday, to: yesterday });
-  const misses = await searchMissSummary(app, { from: period.start, to: period.end });
-  const funnel = await searchFunnel(app, { from: period.start, to: until, spaces: null });
-  const checked = (await one<{ n: number; asks: number; nominated: number; gaps: number }>(app.db, `select count(*) n,
+  const misses = await searchMissSummary(app, { from: period.start, to: period.end, audience });
+  const funnel = await searchFunnel(app, { from: period.start, to: until, spaces, audience });
+  const checked = { n: 0, asks: 0, nominated: 0, gaps: 0 };
+  for (const row of await all<Located & typeof checked>(app.db, `select space_id, count(*) n,
     coalesce(sum(coalesce(json_extract(miss,'$.asksAdded'),0)>0),0) asks,
     coalesce(sum(outcome='nominated'),0) nominated,coalesce(sum(outcome='nothing'),0) gaps
-    from distill_leads where kind='miss' and outcome <> 'skipped' and settled_at>=? and settled_at<?`, period.start, period.end))!;
+    from distill_leads where kind='miss' and outcome <> 'skipped' and settled_at>=? and settled_at<? group by space_id`, period.start, period.end)) {
+    if (!readable(row)) continue;
+    checked.n += row.n;
+    checked.asks += row.asks;
+    checked.nominated += row.nominated;
+    checked.gaps += row.gaps;
+  }
   if (checked.n) {
     counts.missChecked = checked.n;
     counts.missAsksAdded = checked.asks;

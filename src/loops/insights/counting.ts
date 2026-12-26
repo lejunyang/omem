@@ -8,7 +8,7 @@ import { all } from "../../core/db.ts";
 import { allProfiles } from "../../core/config.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { runAudience } from "../../kernel/identity/permissions.ts";
-import { visibleRuns } from "../../kernel/identity/run-scope.ts";
+import { visibleRuns, type RunAudience } from "../../kernel/identity/run-scope.ts";
 import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
 import { HttpError, localStamp } from "../../core/util.ts";
 import { askerOf, CLEAR_LABELS, replyOutcomes, USEFUL_LABELS } from "../chat/reply-outcomes.ts";
@@ -33,7 +33,7 @@ export type Ctx = {
   /** 只在计算上一段时指向本期。两段的查看人、空间和运行筛选相同。 */
   current?: Ctx;
   app: App; viewer: string; owner: boolean; canReadAllRuns: boolean; f: Normal; runs: RunRow[]; base: RunRow[]; ids: Set<string>; records: Map<string, RecordRef[]>;
-  runFilter: ReturnType<typeof visibleRuns>; link: (key: string) => string; names: Names;
+  audience?: RunAudience; runFilter: ReturnType<typeof visibleRuns>; link: (key: string) => string; names: Names;
 };
 export const round = (n: number) => Math.round(n * 10) / 10;
 export const ratio = (n: number, d: number) => d ? round(100 * n / d) : null;
@@ -169,7 +169,7 @@ export function matchesFilters(f: Normal, r: RunRow) {
     && (!f.origin || originOf(r) === f.origin) && (!f.chat || r.place === f.chat);
 }
 /** 记录写下时，关联的运行可能在所选日期之前就已启动。 */
-export async function runsById(c: Ctx, missing: string[]) {
+export async function runsById(c: Pick<Ctx, "app" | "runFilter">, missing: string[]) {
   const extra = new Map<string, RunRow>();
   for (let i = 0; i < missing.length; i += 500) {
     const ids = missing.slice(i, i + 500);
@@ -191,7 +191,7 @@ export async function context(app: App, viewer: string, f: Normal): Promise<Ctx>
   }
   const base = await all<RunRow>(app.db, `${DAILY_SQL} and ${runFilter.sql}`, f.start, f.end, ...runFilter.params);
   const runs = base.filter(r => matchesFilters(f, r));
-  return { app, viewer, owner, canReadAllRuns: !audience, f, runs, base, ids: new Set(runs.map(r => r.id)), records: new Map(), runFilter, names: names(app, base),
+  return { app, viewer, owner, canReadAllRuns: !audience, f, runs, base, ids: new Set(runs.map(r => r.id)), records: new Map(), audience, runFilter, names: names(app, base),
     link: key => `#/insights?${queryString(f)}&detail=${encodeURIComponent(key)}` };
 }
 

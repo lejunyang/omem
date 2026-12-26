@@ -5,6 +5,8 @@ import type { App } from "../../core/app.ts";
 import { HttpError } from "../../core/util.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { checkInsights } from "../../kernel/agent/answer/check/outputs.ts";
+import { runAudience } from "../../kernel/identity/permissions.ts";
+import { visibleRuns } from "../../kernel/identity/run-scope.ts";
 import { q, who } from "../../kernel/http/request.ts";
 import { sectionList, sectionParams } from "./filters.ts";
 
@@ -44,20 +46,27 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
     const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true, space: true }), req.query));
     const scope = await accessibleSpaces(app, who(req));
     if (f.space && scope && !scope.includes(f.space)) throw new HttpError(403, "没有这个空间的阅读权限");
-    return searchFunnel(app, { from: f.start, to: f.end, spaces: f.space ? [f.space] : scope, ...(who(req) === OWNER ? {} : { userId: who(req) }) });
+    return searchFunnel(app, { from: f.start, to: f.end, spaces: f.space ? [f.space] : scope, ...(who(req) === OWNER ? { audience: await runAudience(app, who(req)) } : { userId: who(req) }) });
   });
   server.get("/api/insights/search-misses", async (req) => {
     const { normalizeFilters, insightFilters } = await import("./insights.ts");
     const { searchMisses } = await import("./search-funnel.ts");
     const o = q(insightFilters.pick({ from: true, to: true }).extend({ limit: z.coerce.number().int().min(1).max(200).default(50) }), req.query);
     const f = normalizeFilters(app, o);
-    return searchMisses(app, { from: f.start, to: f.end, limit: o.limit });
+    return searchMisses(app, { from: f.start, to: f.end, limit: o.limit, audience: await runAudience(app, who(req)) });
   });
   server.get("/api/insights/knowledge-gaps", async (req) => {
     const { normalizeFilters, insightFilters } = await import("./insights.ts");
     const { knowledgeGaps } = await import("../../context/wiki/miss-leads.ts");
     const f = normalizeFilters(app, q(insightFilters.pick({ from: true, to: true, space: true }), req.query));
-    return knowledgeGaps(app, { from: f.start, to: f.end, spaceId: f.space });
+    const scope = await accessibleSpaces(app, who(req));
+    if (f.space && scope && !scope.includes(f.space)) throw new HttpError(403, "没有这个空间的阅读权限");
+    const result = await knowledgeGaps(app, { from: f.start, to: f.end, spaceId: f.space });
+    const audience = await runAudience(app, who(req));
+    if (!audience) return result;
+    const { runsById } = await import("./counting.ts");
+    const runs = await runsById({ app, runFilter: visibleRuns(audience) }, [...new Set(result.gaps.map(g => g.runId))]);
+    return { ...result, gaps: result.gaps.filter(g => (!scope || scope.includes(g.spaceId)) && runs.has(g.runId)) };
   });
   server.get("/api/insights/records", async (req) => dbRead(async () => {
     const { insightRecords, insightFilters, readAhead } = await import("./insights.ts");

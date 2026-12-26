@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { all, run } from "../../../src/core/db.ts";
+import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
+import { insightRecords } from "../../../src/loops/insights/insights.ts";
 import { learningDigest, learningDigestDue } from "../../../src/loops/insights/learning-digest.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -46,4 +48,29 @@ describe("学到了什么", () => {
     expect(await learningDigestDue(app)).toBeNull();
     expect(await all(app.db, "select id from notifications where title like 'omem 学到了什么%'")).toHaveLength(1);
   });
+});
+
+it("主人关闭查看成员个人空间后，早报不再列出该空间的页面、记忆和提名", async () => {
+  const app = await testApp();
+  const member = await createUser(app, { id: "reader", name: "小林" });
+  const hidden = personalSpaceId(member.id);
+  const at = ago(1);
+  for (const [id, space] of [["shared", "personal"], ["hidden", hidden]]) {
+    await run(app.db, "insert into memories(id,space_id,kind,content,created_by,created_at,updated_at) values(?,?,'fact',?,'agent',?,?)", id, space, id, at, at);
+    await writePage(app, space, id, { meta: { title: id }, body: "示例" }, { actor: "agent" });
+    await run(app.db, "insert into distill_nominations(id,kind,conclusion,why,space_id,origin_space,status,origin,created_at,updated_at) values(?,'knowledge',?,'',?,?,'written','sweep',?,?)", id, id, space, space, at, at);
+  }
+  await run(app.db, "insert into distill_nominations(id,kind,conclusion,space_id,origin_space,status,origin,created_at,updated_at) values('moved','knowledge','hidden-origin','personal',?,'written','sweep',?,?)", hidden, at, at);
+  await run(app.db, "insert into runs(id,user_id,kind,created_at,space_id,scope,status) values('mixed',?,'ask',?,'personal',?,'done')", member.id, at, JSON.stringify(["personal", hidden]));
+  await run(app.db, "insert into asks(id,user_id,kind,context,created_at) values('edit','owner','choice',?,?)",
+    JSON.stringify({ handler: "behavior-change", title: "hidden-change", change: { runIds: ["mixed"] } }), at);
+  await run(app.db, "insert into reply_outcomes(run_id,at,due_at,swept_at) values('mixed',?,?,?)", at, at, at);
+  const digest = () => learningDigest(app, ago(24), ago(-1));
+  expect((await digest())?.counts).toMatchObject({ changes: 1, swept: 1, pages: 2, memories: 2, nominated: 3, written: 3 });
+  app.config.members.ownerSeesPersonal = false;
+  const limited = await digest();
+  expect(limited?.counts).toMatchObject({ changes: 0, swept: 0, pages: 1, memories: 1, nominated: 1, written: 1 });
+  expect(limited?.body).toContain("shared");
+  expect(limited?.body).not.toContain("hidden");
+  expect((await insightRecords(app, "owner", {}, "distill:nominated")).records.map(r => r.id)).toEqual(["shared"]);
 });
