@@ -1,3 +1,4 @@
+import * as queries from "../../../../src/core/db.ts";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { sqliteTestApp } from "../../../helpers.ts";
 import { all, one, run, type Db } from "../../../../src/core/db.ts";
@@ -74,13 +75,12 @@ describe.skipIf(!!reason)("PostgreSQL vector search with entry originals", () =>
   });
 
   it("reads the originals' chunks through chunks_source, without scanning all chunks", async () => {
-    const statements: string[] = [];
-    const prepare = pgDb.prepare.bind(pgDb);
-    const spy = vi.spyOn(pgDb, "prepare").mockImplementation((sql: string) => {
-      if (/from chunks where source_id/.test(sql)) statements.push(sql);
-      return prepare(sql);
-    });
-    try { await top(pgDb); } finally { spy.mockRestore(); }
+    const spy = vi.spyOn(queries, "iterate");
+    let statements: string[];
+    try {
+      await top(pgDb);
+      statements = spy.mock.calls.filter(([db, sql]) => db === pgDb && /from chunks where source_id/.test(sql)).map(([, sql]) => sql);
+    } finally { spy.mockRestore(); }
     expect(statements).toHaveLength(1);
     // Twenty originals, as a team sharing a handful of documents would have.
     const ids = JSON.stringify([original, ...Array.from({ length: 19 }, (_, i) => `filler-${i * 7 + 1}`)]);

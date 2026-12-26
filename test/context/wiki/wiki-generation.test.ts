@@ -49,7 +49,7 @@ it("rejects inaccessible inputs, read-only targets and missing tool permissions 
 
 it("runs planning and writing through ACP/MCP, preserving requirements, user and read/write boundaries", async () => {
   const origin = await createRun(app, { userId: "owner", kind: "ask", spaceId: "project", title: "发起问答" });
-  app.db.prepare("update runs set status = 'done' where id = ?").run(origin.id);
+  await run(app.db, "update runs set status = 'done' where id = ?", origin.id);
   const focus = "当前代码优先，旧文档需辨别，使用流程图，草稿只作线索。";
   const receipt = await callTool({ ...ctx, runId: origin.id }, "generate_wiki", { focus, source_spaces: ["materials"] });
   expect(receipt.isError).toBe(false);
@@ -94,7 +94,7 @@ it("asks the page gate over ACP/MCP before the first check of a page nobody name
 it("lets a checked distillation writer read the numbered query evidence over ACP/MCP", async () => {
   const { recordCommand } = await import("../../../src/loops/improve/evals/tape.ts");
   const evidence = await createRun(app, { userId: "owner", kind: "ask", spaceId: "materials", title: "查退款失败" });
-  app.db.prepare("update runs set status = 'done' where id = ?").run(evidence.id);
+  await run(app.db, "update runs set status = 'done' where id = ?", evidence.id);
   recordCommand(app, evidence.id, { command: "demo-cli", args: ["logs", "--since", "20m"], code: 0, stdout: "REFUND_IN_PROGRESS", stderr: "" });
   const { id } = await nominate(app, { userId: "owner", origin: "run", runId: evidence.id, space: "project", kind: "knowledge", conclusion: "退款要先查单据状态" });
   const writing = await createRun(app, { userId: "owner", kind: "wiki-write", spaceId: "project", title: "沉淀：退款查询", input: {

@@ -1,3 +1,4 @@
+import * as queries from "../../../src/core/db.ts";
 import { describe, expect, it, vi } from "vitest";
 import { createRun, runUser, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { addLocalMaterials } from "../../../src/context/items/work/materials.ts";
@@ -21,30 +22,17 @@ describe("coding summaries for requirements", () => {
         await run(app.db, "update runs set status = 'done' where id in (?, ?)", root.id, round.id);
         await addLocalMaterials(app, item.id, [{ kind: "run", ref: root.id }, { kind: "run", ref: round.id }], OWNER, "user");
       }
-      const prepare = app.db.prepare.bind(app.db);
-      let largestResult = 0;
-      const spy = vi.spyOn(app.db, "prepare").mockImplementation((sql) => {
-        const stmt = prepare(sql);
-        return new Proxy(stmt, {
-          get(target, key) {
-            const value = Reflect.get(target, key, target);
-            if (key === "all" || key === "get") return (...args: unknown[]) => {
-              const rows = value.apply(target, args);
-              largestResult = Math.max(largestResult, JSON.stringify(rows)?.length ?? 0);
-              return rows;
-            };
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        });
-      });
+      const many = vi.spyOn(queries, "all"), single = vi.spyOn(queries, "one");
       try {
         const works = await itemWork(app, item);
         expect(works).toHaveLength(12);
         expect(works.every((w) => w.rounds.length === 2 && w.verdict === "approved" && w.branchWork && w.stage === "owner")).toBe(true);
         expect(new Set(works.map((w) => w.branch)).size).toBe(12);
-        expect(spy.mock.calls.length).toBeLessThanOrEqual(6);
+        const rows = await Promise.all([...many.mock.results, ...single.mock.results].map(result => result.value));
+        const largestResult = Math.max(...rows.map(result => JSON.stringify(result)?.length ?? 0));
+        expect(rows.length).toBeLessThanOrEqual(6);
         expect(largestResult).toBeLessThan(32_000);
-      } finally { spy.mockRestore(); }
+      } finally { many.mockRestore(); single.mockRestore(); }
     } finally { app.db.close(); }
   });
 

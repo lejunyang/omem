@@ -106,11 +106,11 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
   // JSON columns typed json / jsonb in the target: the import reads the column types at run time.
   const jsonColumns = (database: string) => pg.psql(`alter table audit_events alter column detail drop default, alter column detail type jsonb using detail::jsonb, alter column detail set default '{}';
     alter table asks alter column options drop default, alter column options type json using options::json, alter column options set default '[]';`, database);
-  const switchTo = (dir: string) => {
+  const switchTo = async (dir: string) => {
     const config = JSON.parse(readFileSync(join(dir, "config.json"), "utf8"));
     config.database.backend = "postgres";
     writeFileSync(join(dir, "config.json"), JSON.stringify(config));
-    const app = App.open(dir); apps.push(app); return app;
+    const app = await App.open(dir); apps.push(app); return app;
   };
   const sqliteCount = async (table: string) => { const db = openSqliteFile(source, { readOnly: true }); try { return Number((await one<{ n: number }>(db, `select count(*) n from ${table}`))!.n); } finally { db.close(); } };
 
@@ -191,8 +191,8 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     expect(stopped.tables.find(t => t.table === "sources")).toMatchObject({ state: "done", rows: counts.sources });
     expect(Number(pg.psql("select count(*) from chunks", database).trim())).toBe(6);
     const driver = postgresDriver(dir, { database: { ...config.database, backend: "postgres" } });
-    try { expect(readSchemaState(driver)).toEqual({ kind: "importing" }); } finally { driver.close(); }
-    expect(() => switchTo(dir)).toThrow(/正在从 SQLite 搬入.*--import-sqlite/);
+    try { expect(await readSchemaState(driver)).toEqual({ kind: "importing" }); } finally { await driver.close(); }
+    await expect(() => switchTo(dir)).rejects.toThrow(/正在从 SQLite 搬入.*--import-sqlite/);
     await expect(() => initPostgres(config, dir)).rejects.toThrow(/没搬完的 SQLite 导入/);
     // Back to SQLite in the config file for the next run (switchTo wrote postgres).
     writeFileSync(join(dir, "config.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(dir, "config.json"), "utf8")), database: config.database }));
@@ -215,7 +215,7 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     expect(JSON.parse(readFileSync(join(dir, REPORT_FILE), "utf8")).state).toBe("done");
 
     // The service opens it like any database it initialized itself.
-    const main = switchTo(dir);
+    const main = await switchTo(dir);
     for (const [name, n] of Object.entries(counts)) if (name !== "kv") expect(Number((await one<{ n: number }>(main.db, `select count(*) n from ${name}`))!.n), name).toBe(n);
     expect(await one(main.db, "select value from kv where key='import-nul'")).toEqual({ value: "ab" });
     expect(pg.psql("select priority from archive_recheck where source_id='big'", database).trim()).toBe("9007199254740993");

@@ -16,12 +16,12 @@ export async function withTextPostgres<T>(fn: (index: PostgresTextIndex, db: Db,
   if (reason) throw new Error(reason);
   return withPostgres(findPostgres()!, async pg => {
     await pg.psql(readFileSync(new URL("../schema/postgres/compat.sql", import.meta.url), "utf8") + "\n" + readFileSync(new URL("../schema/postgres/baseline.sql", import.meta.url), "utf8"), true);
-    const driver = new PostgresDriver({ dir: process.env.OMEM_SQL_DRIVER_DIR!, connection: { ...pg.connection, statement_timeout: 20000 }, deadlineMillis: 30000 });
+    const driver = new PostgresDriver({ dir: process.env.OMEM_SQL_DRIVER_DIR!, connection: { ...pg.connection, statement_timeout: 20000 }, deadlineMillis: 30000, single: true });
     try {
       const db = sqlDriverDb(driver), index = new PostgresTextIndex(db);
       for (const kind of ["chunk", "page", "memory", "requirement"] as const) await index.create(kind);
       return await fn(index, db, pg);
-    } finally { driver.close(); }
+    } finally { await driver.close(); }
   });
 }
 /** Public/fictional experiment data only; bounded keyset copy, never a service database. */

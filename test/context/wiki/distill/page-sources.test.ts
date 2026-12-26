@@ -1,3 +1,4 @@
+import * as queries from "../../../../src/core/db.ts";
 import { seqEach, seqMap } from "../../../../src/core/seq.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../../src/main.ts";
@@ -150,10 +151,10 @@ describe("各来源的新页面名额", () => {
 
   it("统计走索引，不整表扫写入、阅读和检索记录", async () => {
     await used(await written(3, "guess"));
-    const prepare = vi.spyOn(app.db, "prepare");
+    const many = vi.spyOn(queries, "all"), other = vi.spyOn(queries, "iterate");
     await reviewPageSources(app);
-    const sql = prepare.mock.calls.map(([query]) => String(query));
-    prepare.mockRestore();
+    const sql = [...many.mock.calls, ...other.mock.calls].filter(([db]) => db === app.db).map(([, sql]) => sql);
+    many.mockRestore(); other.mockRestore();
     const pages = await queryPlan(app.db, sql.find(q => q.includes("with paths"))!, []);
     const log = await queryPlan(app.db, sql.find(q => q.includes("from search_log"))!, [new Date(start).toISOString()]);
     if (pages.sqlite === null) return;

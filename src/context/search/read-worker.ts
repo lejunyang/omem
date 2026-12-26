@@ -13,7 +13,7 @@ const home = postgres ? postgres.home : dirname(process.argv[2]);
 // PostgreSQL: every transaction starts read-only, so SQL sent here cannot change data. The text query alone
 // runs in its own read-write transaction: it takes the index coordinator's share lock (FOR SHARE), and the
 // coordinator makes sure its state table exists.
-const pg = postgres ? openPostgres(postgres.home, postgres, { readOnly: true }) : undefined;
+const pg = postgres ? await openPostgres(postgres.home, postgres, { readOnly: true }) : undefined;
 const db = pg ? pg.db : openSqliteFile(process.argv[2], { readOnly: true });
 // Reuse one backend for text jobs only. Opening it on PostgreSQL must be inside readWrite.
 const indexApp = { home, db } as App;
@@ -21,13 +21,13 @@ const indexApp = { home, db } as App;
  * `fn` in a transaction that may write, on this connection opened read-only: PostgreSQL refuses row locks
  * (`select … for share`) and DDL in a read-only transaction, and `set transaction` must come first in it.
  */
-const readWrite = <T>(driver: PostgresDriver, fn: () => Promise<T>) => tx(db, () => { driver.native("set transaction read write"); return fn(); }, { mode: "deferred" });
+const readWrite = <T>(driver: PostgresDriver, fn: () => Promise<T>) => tx(db, async () => { await driver.native("set transaction read write"); return fn(); }, { mode: "deferred" });
 /**
  * The service stops this process when a request runs past its deadline; PostgreSQL would go on running the
  * query. Each job sets statement_timeout to what is left of its budget (and a second more), so the server
  * stops too.
  */
-const bound = (deadline?: number) => { if (pg && deadline) pg.driver.native(`set statement_timeout = ${Math.max(1000, Math.round(deadline - Date.now()) + 1000)}`); };
+const bound = async (deadline?: number) => { if (pg && deadline) await pg.driver.setStatementTimeout(Math.max(1000, Math.round(deadline - Date.now()) + 1000)); };
 // SQL reads do not load the vector engine. Its matrices are initialized only for vector jobs.
 let vectors: typeof import("./vectors/vectors.ts") | undefined;
 async function vectorEngine() {
@@ -114,7 +114,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       return result;
     };
     try {
-      bound(message.deadline);
+      await bound(message.deadline);
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => all(db, job.sql, ...job.params));
       else if (job.op === "peer-sql") result = await peerRows(job.sql, job.limit);

@@ -2,8 +2,8 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { SQLOutputValue } from "node:sqlite";
-import { openSqliteFile, sqliteAll, sqliteOne, sqlDriverDb, type Db, type SqlRow } from "../sync.ts";
-import { BASELINE_VERSION, SCHEMA_VERSION, sqliteUpgradeMessage } from "../../../core/db.ts";
+import { openSqliteFile, sqliteAll, sqliteOne, type Db, type SqlRow } from "../sync.ts";
+import { BASELINE_VERSION, SCHEMA_VERSION, sqlDriverDb, sqliteUpgradeMessage } from "../../../core/db.ts";
 import type { Config } from "../../../core/config.ts";
 import { App } from "../../../core/app.ts";
 import { postgresOptions } from "./config.ts";
@@ -454,7 +454,7 @@ export async function importSqlite(options: ImportOptions): Promise<ImportReport
     try { return await fn(); } finally { report.phases[name] = (report.phases[name] ?? 0) + Math.round(performance.now() - start); }
   };
   const src = openSqliteFile(file, { readOnly: true });
-  const facade = postgresDriver(home, { database });
+  const driver = postgresDriver(home, { database });
   let client: PgClient | undefined;
   try {
     report.source.version = Number(sqliteOne<{ user_version: number }>(src, "pragma user_version")!.user_version);
@@ -467,7 +467,7 @@ export async function importSqlite(options: ImportOptions): Promise<ImportReport
     client = await connect(home, database);
     const others = Number((await client.query("select count(*) as n from pg_catalog.pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and backend_type = 'client backend'")).rows[0].n);
     if (others) throw new ImportError(`还有 ${others} 个别的连接在用这个 PostgreSQL 库；停掉连着它的 omem 服务或其他程序再搬`);
-    const state = readSchemaState(facade);
+    const state = await readSchemaState(driver);
     const required = requiredVersion();
     if (state.kind === "empty") throw new ImportError(`PostgreSQL 库是空的：先运行 ${INIT_COMMAND}`);
     if (state.kind === "foreign") throw new ImportError(`PostgreSQL 库里有 ${state.tables} 张表，但不是 omem 初始化的；换一个库，${INIT_COMMAND} 之后再搬`);
@@ -542,7 +542,7 @@ export async function importSqlite(options: ImportOptions): Promise<ImportReport
       const start = performance.now();
       report.textIndex = { ranking, done: false, ms: 0 };
       try {
-        report.textIndex.done = await phase("text", () => rebuildText(home, config, database, facade, options.signal, log));
+        report.textIndex.done = await phase("text", () => rebuildText(home, config, database, driver, options.signal, log));
       } catch (error) {
         report.textIndex.note = error instanceof ImportStopped ? "停下了；服务启动后会在后台接着建" : `没建完：${(error as Error).message}；服务启动后会在后台接着建`;
       }
@@ -557,7 +557,7 @@ export async function importSqlite(options: ImportOptions): Promise<ImportReport
   } finally {
     report.finishedAt = new Date().toISOString();
     try { writeReport(home, report); } catch { /* The report is a convenience; the progress table is the record. */ }
-    src.close(); facade.close();
+    src.close(); await driver.close();
     await client?.end().catch(() => {});
   }
 }
@@ -697,8 +697,8 @@ async function finishImport(client: PgClient, tables: string[], replication: Imp
 }
 
 /** The service's own coordinator builds the index batch by batch; its cursor survives an interruption. */
-async function rebuildText(home: string, config: Config, database: Config["database"], facade: ReturnType<typeof postgresDriver>, signal: AbortSignal | undefined, log: (line: string) => void): Promise<boolean> {
-  const db = sqlDriverDb(facade);
+async function rebuildText(home: string, config: Config, database: Config["database"], driver: ReturnType<typeof postgresDriver>, signal: AbortSignal | undefined, log: (line: string) => void): Promise<boolean> {
+  const db = sqlDriverDb(driver);
   const app = new App(home, { ...config, database }, db);
   const index = await PostgresTextSwitch.open(app, db);
   if (!(await index.state())?.building) return true;

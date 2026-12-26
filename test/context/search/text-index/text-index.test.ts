@@ -263,7 +263,7 @@ describe("TextIndex boundary", () => {
       const result = await (await textIndex(app)).reindex("page", { job: "full", after: "", limit: 2 });
       expect(result).toEqual({ scanned: 2, indexed: 1, nextCursor: "personal/resume-1", done: false });
       app.db.close();
-      app = App.open(home);
+      app = await App.open(home);
       expect(await all(app.db, "select * from page_rowids where page_id='personal/resume-2'")).toEqual([]);
       await (await textIndex(app)).rebuild("page");
       expect(await all(app.db, "select * from page_rowids where page_id='personal/resume-0'")).toEqual([]);

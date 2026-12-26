@@ -85,7 +85,7 @@ try {
     const home = await library("whole"), made = await once("wiki-draft", home, { spaceId, points: n("points", 40), asked: { days: n("days", 30), limit: n("asked", 30) }, material: n("material", 30), none: n("none", 10), seed: n("seed", 1) });
     savePoints(evals, id, made.points);
     saveExam(evals, id, made.exam);
-    const app = App.open(home);
+    const app = await App.open(home);
     const { refused, asked: seen } = made;
     try { console.log(`知识点 ${made.points.length} 条、考题 ${made.exam.questions.length} 道（看过 ${seen} 次问答；行号对不上或查到答案的扔掉了 ${refused.points + refused.material + refused.none} 条）。去勾一遍：${await exportPoints(evals, id, c => citedText(app, c))}`); } finally { app.db.close(); }
   } else if (what === "points") {
@@ -93,7 +93,7 @@ try {
     console.log(`读回 ${points.length} 条，确认过的 ${points.filter(p => p.confirmed).length} 条`);
   } else if (what === "changes") {
     const home = await library("whole"), real = !o.later ? [] : await (async () => {
-      const [then, later] = [App.open(home), App.open(await library("later", [], o.later))];
+      const [then, later] = [await App.open(home), await App.open(await library("later", [], o.later))];
       try { return await materialsBetween(then, later, [spaceId]); } finally { then.db.close(); later.db.close(); }
     })();
     const { cases } = await once("wiki-changes", home, { spaceId, ...(real.length ? { real } : { made: { count: n("count", 12), seed: n("seed", 1) } }) });
@@ -108,7 +108,7 @@ try {
     if (!cases.length) throw new Error("还没有更新题，先跑 changes");
     report(await runUpdates({ ...await measure(await library("whole"), 60), spaceId, userId, cases }));
   } else if (what === "growth") {
-    const exam = { ...asked(), ai: ai() }, home = await library("whole", ["conversations"]), app = App.open(home);
+    const exam = { ...asked(), ai: ai() }, home = await library("whole", ["conversations"]), app = await App.open(home);
     const { space, days, uris } = await (async () => {
       try {
         const { id, name, kind } = await getSpace(app, spaceId), rows = await all<{ id: string; uri: string; at: string }>(app.db, "select id, uri, captured_at at from sources where space_id = ? and deleted_at is null order by captured_at", spaceId);

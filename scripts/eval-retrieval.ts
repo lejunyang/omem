@@ -36,7 +36,7 @@ const rerank = flag("--rerank");
 
 const read = (p: string) => readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
 const fresh = !existsSync(join(home, "omem.db"));
-const app = App.open(home);
+const app = await App.open(home);
 await ensurePersonalSpace(app);
 app.config.embeddings.provider = vector ? "local" : "none";
 if (opt("--model", "")) app.config.embeddings = { ...app.config.embeddings, model: opt("--model", ""), family: undefined };

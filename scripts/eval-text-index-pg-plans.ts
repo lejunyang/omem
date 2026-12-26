@@ -17,7 +17,7 @@ const parse = <T>(file: string): T[] => readFileSync(file,"utf8").trim().split("
 const docs=parse<{id:string;text:string;title?:string}>(corpus), queries=parse<{id:string;text:string;rels:Record<string,number>}>(questions).slice(0,400);
 const corpusSha256=createHash("sha256").update(readFileSync(corpus)).digest("hex");
 const querySha256=createHash("sha256").update(readFileSync(questions)).digest("hex");
-const app=App.open(home); await ensurePersonalSpace(app); app.config.embeddings.provider="none";
+const app=await App.open(home); await ensurePersonalSpace(app); app.config.embeddings.provider="none";
 const slowIds = new Set(["10884","6132","10252","13622","9742","14387"]);
 const result: Record<string,unknown>={documents:docs.length,questions:queries.length,corpusSha256,querySha256};
 try {

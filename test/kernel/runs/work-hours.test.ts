@@ -1,3 +1,4 @@
+import * as queries from "../../../src/core/db.ts";
 import Fastify from "fastify";
 import { checkRoute } from "../../../src/kernel/identity/routes.ts";
 import { changedSettings, settingsView } from "../../../src/kernel/identity/settings-sections.ts";
@@ -168,12 +169,12 @@ describe("工作时间设置与计算", () => {
     expect((await calendarDays(app, c.id, 2026)).map(d => [d.date, d.off, d.sources])).toEqual([["2026-11-27", false, ["manual:remove"]], ["2026-11-28", true, ["manual:add"]]]);
   });
   it("跨年计算按口径和年缓存节假日表，设置变化后失效", async () => {
-    const app = await fixture(); const spy = vi.spyOn(app.db, "prepare");
+    const app = await fixture(); const spy = vi.spyOn(queries, "all");
     for (let i = 0; i < 200; i++) await workedMs(app, "duty", "2026-11-27T10:00:00+08:00", "2026-11-27T21:00:00+08:00");
-    expect(spy.mock.calls.filter(([sql]) => sql.includes("from holiday_days"))).toHaveLength(1);
+    expect(spy.mock.calls.filter(([db, sql]) => db === app.db && sql.includes("from holiday_days"))).toHaveLength(1);
     app.config.workHours.calendars[0].holidays.add.push("2026-11-27");
     expect(await workedMs(app, "duty", "2026-11-27T10:00:00+08:00", "2026-11-27T21:00:00+08:00")).toBe(0);
-    expect(spy.mock.calls.filter(([sql]) => sql.includes("from holiday_days"))).toHaveLength(2);
+    expect(spy.mock.calls.filter(([db, sql]) => db === app.db && sql.includes("from holiday_days"))).toHaveLength(2);
   });
   it("跨纽约夏令时，跳过的小时不算，重复的小时都算", async () => {
     const app = await fixture(), c = app.config.workHours.calendars[1]; c.timeZone = "America/New_York";

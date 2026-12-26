@@ -94,7 +94,7 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("a replay i
     expect(first.read("prompts/001-wiki-planner.md")).toContain("2026年3月2日");
     // 冻结库本身没有动过。
     expect(readdirSync(home).sort()).toEqual(files);
-    const app = App.open(home);
+    const app = await App.open(home);
     expect(await all(app.db, "select status from runs where kind = 'wiki-lint'")).toEqual([{ status: "queued" }]);
     app.db.close();
   });

@@ -62,7 +62,7 @@ it("无引用的同话题补充只进入原工作一次；不向三个活跃块�
     expect(await workContext(app, work, attempts[0])).not.toContain("取消退款");
     const home = app.home;
     app.db.close();
-    app = App.open(home);
+    app = await App.open(home);
     await run(app.db, "update runs set status='done', output=? where id=?", JSON.stringify({ answer: "旧报告" }), attempts[1]);
     // Simulate an old assessor arriving before the settlement hook registers the replacement.
     await run(app.db, "update agent_work_tasks set status='done' where id=?", blocks[1]);

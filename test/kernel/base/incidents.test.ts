@@ -72,7 +72,7 @@ it.each(["setImmediate(() => { throw new Error('fixture uncaught'); })", "Promis
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
     import { App } from './src/core/app.ts';
     import { installIncidentHandlers } from './src/kernel/base/diagnostics/incidents.ts';
-    const app = App.open(process.env.INCIDENT_TEST_HOME);
+    const app = await App.open(process.env.INCIDENT_TEST_HOME);
     installIncidentHandlers(app);
     ${failure};
   `], { cwd: root, env: { ...env, INCIDENT_TEST_HOME: app.home }, encoding: "utf8" });
@@ -91,7 +91,7 @@ it("a write the database is too busy to take loses that step, not the service", 
     import { App } from './src/core/app.ts';
     import { run } from './src/core/db.ts';
     import { installIncidentHandlers } from './src/kernel/base/diagnostics/incidents.ts';
-    const app = App.open(process.env.INCIDENT_TEST_HOME);
+    const app = await App.open(process.env.INCIDENT_TEST_HOME);
     installIncidentHandlers(app);
     app.db.exec('pragma busy_timeout = 20');
     const other = new DatabaseSync(join(app.home, 'omem.db'));

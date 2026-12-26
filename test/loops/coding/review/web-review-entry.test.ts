@@ -99,7 +99,7 @@ it("冷启动后打开角色和档案表单，已选插件后端显示来源和�
   await saveConfig(saved.config,saved.home);
   saveAgentSpec(saved,{name:"demo",description:"核对材料",agent:id,prompt:"核对材料"},"user");
   saved.db.close();
-  const host = Host.open(saved.home);
+  const host = await Host.open(saved.home);
   const server = await startServer(host,{port:0,quiet:true});
   const me: Me = {role:"owner",perms:[],spaces:["personal"],caps:[],spaceCaps:{}};
   followMe(() => me);

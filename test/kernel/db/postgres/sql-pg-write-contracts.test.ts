@@ -125,12 +125,12 @@ describe.skipIf(!!reason)("PostgreSQL 写契约与 SQLite 一致", () => {
     }).catch(failed);
     await started;
   }, 120000);
-  afterAll(async () => { driver?.close(); release?.(); await fixture; }, 30000);
+  afterAll(async () => { await driver?.close(); release?.(); await fixture; }, 30000);
   /** Each case runs on a fresh SQLite database and on fresh copies of the test tables in PostgreSQL. */
   async function both<T>(body: (db: Db) => T | Promise<T>): Promise<{ sqlite: T; postgres: T }> {
     const lite = openSqliteFile(":memory:"); await exec(lite, "pragma foreign_keys=on;" + SQLITE_DDL);
     await pg.psql("drop table if exists wc_items, wc_notes, wc_up, wc_parent, wc_child, wc_log, wc_guarded cascade; drop function if exists wc_parent_log; drop function if exists wc_guarded_log;" + PG_DDL, true);
-    driver?.close(); driver = open();
+    await driver?.close(); driver = open();
     try { return { sqlite: await body(lite), postgres: await body(sqlDriverDb(driver)) }; } finally { lite.close(); }
   }
 
@@ -160,15 +160,15 @@ describe.skipIf(!!reason)("PostgreSQL 写契约与 SQLite 一致", () => {
     const other = pg.psql(`do $$ begin for i in 1..3000 loop insert into wc_items(label) values('other'); end loop; end $$;`, true);
     const explicit: number[] = [];
     for (let n = 0; n < 150; n++) {
-      const top = Number(driver.get("select coalesce(max(id),0) as m from wc_items")!.m);
+      const top = Number((await driver.get("select coalesce(max(id),0) as m from wc_items"))!.m);
       const id = top + (n % 3 === 0 ? 5000 : 3);
-      driver.run("insert into wc_items(id,label) values(?,'explicit')", id); explicit.push(id);
+      await driver.run("insert into wc_items(id,label) values(?,'explicit')", id); explicit.push(id);
     }
     await other;
-    const rows = driver.all("select id from wc_items order by id").map(r => Number(r.id));
+    const rows = (await driver.all("select id from wc_items order by id")).map(r => Number(r.id));
     expect(rows.length).toBe(3150); expect(new Set(rows).size).toBe(rows.length);
     expect(explicit.every(id => rows.includes(id))).toBe(true);
-    expect(driver.run("insert into wc_items(label) values('last')").lastInsertRowid).toBeGreaterThan(Math.max(...rows));
+    expect((await driver.run("insert into wc_items(label) values('last')")).lastInsertRowid).toBeGreaterThan(Math.max(...rows));
   }, 60000);
 
   it("REPLACE：多个唯一键同时冲突、省略列默认值、新 rowid、changes、外键级联、插入触发器只触发插入、RETURNING", async () => {
@@ -194,9 +194,9 @@ describe.skipIf(!!reason)("PostgreSQL 写契约与 SQLite 一致", () => {
 
   it("REPLACE 进有删除触发器的表在 PostgreSQL 上拒绝执行，不悄悄触发删除触发器", async () => {
     await both(() => undefined);
-    driver.run("insert into wc_guarded(k,v) values('g','1')");
-    driver.close(); driver = new PostgresDriver({ dir: installation!, connection: connection(pg), deadlineMillis: 10000, tables: [...tables.slice(0, 5), { ...tables[5], uniqueKeys: [["k"], ["v"]] }] });
-    expect(() => driver.run("insert or replace into wc_guarded(k,v) values('g','2')")).toThrow(SqlDriverError);
+    await driver.run("insert into wc_guarded(k,v) values('g','1')");
+    await driver.close(); driver = new PostgresDriver({ dir: installation!, connection: connection(pg), deadlineMillis: 10000, tables: [...tables.slice(0, 5), { ...tables[5], uniqueKeys: [["k"], ["v"]] }] });
+    await expect(() => driver.run("insert or replace into wc_guarded(k,v) values('g','2')")).rejects.toThrow(SqlDriverError);
   });
 
   it("写契约一：多行 INSERT、INSERT…SELECT、冲突忽略、UPSERT 两个分支、失败语句和回滚之后的连接历史", async () => {
@@ -229,14 +229,14 @@ describe.skipIf(!!reason)("PostgreSQL 写契约与 SQLite 一致", () => {
     await both(() => undefined);
     const sql = "insert into wc_up(k,x) values('race',2) on conflict(k) do update set x=excluded.x";
     for (const end of ["commit", "rollback"] as const) {
-      driver.run("insert into wc_up(k,x) values(?,0)", `before-${end}`);
-      const before = driver.run("update wc_up set x=x where 0").lastInsertRowid;
+      await driver.run("insert into wc_up(k,x) values(?,0)", `before-${end}`);
+      const before = (await driver.run("update wc_up set x=x where 0")).lastInsertRowid;
       const other = pg.psql(`begin; insert into wc_up(k,x) values('race-${end}',1); select pg_sleep(0.8); ${end};`, true);
       // Wait until the other session holds its uncommitted row, then collide with it.
-      for (let n = 0; n < 200 && !Number(driver.get("select count(*) as n from pg_stat_activity where query like '%pg_sleep(0.8)%' and pid<>pg_backend_pid()")!.n); n++) await new Promise(r => setTimeout(r, 10));
-      const result = driver.run(sql.replace("'race'", `'race-${end}'`));
+      for (let n = 0; n < 200 && !Number((await driver.get("select count(*) as n from pg_stat_activity where query like '%pg_sleep(0.8)%' and pid<>pg_backend_pid()"))!.n); n++) await new Promise(r => setTimeout(r, 10));
+      const result = await driver.run(sql.replace("'race'", `'race-${end}'`));
       await other;
-      const row = driver.get("select id,x from wc_up where k=?", `race-${end}`)!;
+      const row = (await driver.get("select id,x from wc_up where k=?", `race-${end}`))!;
       expect(row.x).toBe(2);
       if (end === "commit") expect(result).toEqual({ changes: 1, lastInsertRowid: before });
       else expect(result).toEqual({ changes: 1, lastInsertRowid: row.id });
@@ -264,7 +264,7 @@ describe.skipIf(!!reason)("PostgreSQL 写契约与 SQLite 一致", () => {
     let lite: Db, remote: Db;
     beforeAll(async () => {
       lite = openDb(":memory:");
-      driver?.close(); driver = new PostgresDriver({ dir: installation!, connection: connection(pg), deadlineMillis: 10000 }); remote = sqlDriverDb(driver);
+      await driver?.close(); driver = new PostgresDriver({ dir: installation!, connection: connection(pg), deadlineMillis: 10000 }); remote = sqlDriverDb(driver);
       for (const db of [lite, remote]) {
         // Migrations seed some kv rows in SQLite; start every table empty so both sides allocate from 1.
         for (const [table] of cases) await run(db, `delete from ${table}`);

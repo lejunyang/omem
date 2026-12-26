@@ -183,7 +183,7 @@ describe("omem plugin link", () => {
     const home = app.home;
     app.db.close();
     await overwriteLocal(home, { dbDir: theirs, libraryDir: join(theirs, "library"), filesDir: join(theirs, "files"), fetchedFiles: readdirSync(join(theirs, "files")) });
-    app = App.open(home);
+    app = await App.open(home);
     expect(readLinks(app)).toEqual({ devnotes: expect.objectContaining({ dir: r.dir }) });
     expect(trustState(app, "devnotes", r.dir, true)).toBe("trusted");
     rmSync(other.home, { recursive: true, force: true });

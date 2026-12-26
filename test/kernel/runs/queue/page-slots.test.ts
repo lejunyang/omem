@@ -1,5 +1,5 @@
 import { seqMap } from "../../../../src/core/seq.ts";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { run } from "../../../../src/core/db.ts";
 import { createUser } from "../../../../src/core/users.ts";
 import { createRun, getRun, queueReason, registerHandler, startWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -27,7 +27,7 @@ it("一个账号同时写的页面比模型的位子少一个，多的留在队�
     expect(await queueReason(app, await getRun(app, batch[1].id))).toBe("等前面的页面写完：一个账号同时最多写 2 页，正在写 2 页");
     release.get(asked.id)!();
     await waitForRun(app, asked.id);
-    await new Promise<void>(resolve => setImmediate(resolve));
+    await vi.waitUntil(() => release.has(batch[1].id));
     expect(await status(...batch)).toEqual(["running", "running", "queued"]);
   } finally {
     for (const r of [...batch, asked, wang]) {

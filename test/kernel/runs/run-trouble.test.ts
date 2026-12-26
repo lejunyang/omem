@@ -1,7 +1,7 @@
 import { seqMap } from "../../../src/core/seq.ts";
 import { rmSync } from "node:fs";
 import { expect, it, vi } from "vitest";
-import { all, run } from "../../../src/core/db.ts";
+import { all, dbTurn, run } from "../../../src/core/db.ts";
 import { registerCredential } from "../../../src/kernel/agent/credentials/credentials.ts";
 import { credentialOutcome } from "../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { addRunEvent, createRun } from "../../../src/kernel/agent/run/runs.ts";
@@ -109,9 +109,9 @@ it("while the run goes on, the owner is told only after it had time to get past 
     const sent = async () => (await all(app.db, "select 1 from notifications where title like '%沙箱%'")).length;
     await addRunEvent(app, runId, "tool", failed("npm error code EROFS", "npm ci"));
     await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(await sent()).toBe(0);
+    expect(await dbTurn(sent)).toBe(0);
     await vi.advanceTimersByTimeAsync(6 * 60_000);
-    expect(await sent()).toBe(1);
+    expect(await dbTurn(sent)).toBe(1);
   } finally { vi.useRealTimers(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 

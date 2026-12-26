@@ -12,7 +12,7 @@ let db: Db;
 if (target.startsWith("{")) {
   const { openPostgresDb } = await import("../../../kernel/db/sql-driver/open.ts");
   const t = JSON.parse(target);
-  db = openPostgresDb(t.home, t);
+  db = await openPostgresDb(t.home, t);
 } else {
   db = openSqliteFile(target, { readOnly: true, timeout: 5000 });
 }

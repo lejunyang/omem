@@ -66,7 +66,7 @@ export async function gateUpgrade(home: string, matrix?: (home: string, commands
 
 async function runMatrix(home: string, commands: string[]) {
   const [{ App }, m] = await Promise.all([import("../../../core/app.ts"), import("./sandbox-conformance.ts")]);
-  const app = App.open(home);
+  const app = await App.open(home);
   try {
     const report = await m.runConformance(app, { force: true, deps: { open: (a, plan, scratch, phase) => m.realConformanceDeps.open(a, plan, scratch, phase, commands), notify: () => {} } });
     return { report, failures: m.failuresOf(report) };

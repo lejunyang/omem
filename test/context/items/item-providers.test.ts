@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { storeConnection } from "../../../src/kernel/identity/vault.ts";
 import { answerAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
-import { all } from "../../../src/core/db.ts";
+import { exec, all } from "../../../src/core/db.ts";
 import { addMember, createApiToken, createUser } from "../../../src/core/users.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { configureTarget, decideProviderWrite, providerState, syncTarget } from "../../../src/context/items/providers.ts";
@@ -243,7 +243,7 @@ it.each([[true, "open"], [false, "cancelled"]] as const)("候选导入后选择�
 
 it("includes the provider URL in created and status events without the imported body", async () => {
   app.config.plugins.eventSpaces.demo = ["personal"];
-  app.db.exec("insert into plugin_subscriptions values ('demo','demo:test','item.created'),('demo','demo:test','item.status')");
+  await exec(app.db, "insert into plugin_subscriptions values ('demo','demo:test','item.created'),('demo','demo:test','item.status')");
   const t = await configureTarget(app, "owner", { ...config, importMode: "direct" });
   items = [{ ...ext, summary: "仅供事项详情" }];
   await syncTarget(app, "owner", t.id);

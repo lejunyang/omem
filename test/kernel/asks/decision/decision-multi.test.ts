@@ -132,6 +132,8 @@ it("waits when a decision can make its deadline and skips an upstream minute ref
   const only = { provider: "a", model: "m-a" };
   const pending = decide(app, "材料", q, { task: "decision-test", only, timeoutMs: 2000 });
   expect(requests).toBe(0);
+  // Wait for the real database reads before advancing the simulated minute.
+  await vi.waitUntil(() => aiRateLimitStats(app, p)?.windows[0]?.queued === 1, { interval: 0 });
   await vi.advanceTimersByTimeAsync(1000);
   expect(await pending).toMatchObject({ choice: "yes" });
   expect(aiRateLimitStats(app, p)).toMatchObject({ waits: { count: 1, ms: 1000 }, windows: [{ requests: 1, tokens: 14 }] });

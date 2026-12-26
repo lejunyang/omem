@@ -12,6 +12,7 @@ export interface Transport {
   /** Runs a multi-statement script; returns the rows of its results whose last two columns are the insert-history pair. */
   script(sql: string): Promise<WireValue[][]>;
   cursor(sql: string, values: WireValue[]): Promise<Cursor>;
+  destroy(): void;
   cancel(): Promise<void>;
   close(): Promise<void>;
   readonly transaction: TxState;
@@ -19,10 +20,3 @@ export interface Transport {
 /** Future plugin module contract only; registration/trust/loading are not implemented. */
 export type TransportModule = { module: string; dialect: "postgres" | "mysql" };
 export type TransportProvider = { open(config: Record<string, unknown>): Promise<Transport> };
-export type Request = { method: "execute"; sql: string; values: WireValue[] }
-  | { method: "describe" | "script"; sql: string }
-  | { method: "cursor-open"; sql: string; values: WireValue[] }
-  | { method: "cursor-read"; id: number; count: number }
-  | { method: "cursor-close"; id: number }
-  | { method: "cancel" | "close" };
-export type Response = { result?: Result; columns?: Column[]; rows?: WireValue[][]; cursor?: number; transaction: TxState };

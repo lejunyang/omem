@@ -16,7 +16,7 @@ const { scoreSentences } = await import("./eval/capture-sentences.ts");
 await import("../src/app/module-list.ts");
 
 const home = process.env.OMEM_HOME ?? join(homedir(), ".omem"), args = process.argv.slice(2), scratch = mkdtempSync(join(tmpdir(), "omem-judge-"));
-const app = App.open(scratch);
+const app = await App.open(scratch);
 try {
   const { ai, guard } = loadConfig(home), named = args[args.indexOf("--model") + 1]?.split("/");
   Object.assign(app.config, { ai, guard });
