@@ -1,4 +1,4 @@
-import { testLarkConfig } from "../../../helpers.ts";
+import { rested, testLarkConfig } from "../../../helpers.ts";
 import { at, joined, confirmAt30, setup } from "./meeting-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 import { handleCardAction } from "../../../../src/adapters/channels/lark/bot/lark-actions.ts";
@@ -315,10 +315,12 @@ describe("meetings the owner joins", () => {
       expect(first?.body).toContain("自动再拉一次");
       // Still off a minute later: tried again, nothing new said.
       await vi.advanceTimersByTimeAsync(60_000);
+      await rested();
       expect(joins).toHaveLength(2);
       expect(await listNotifications(app, "owner")).toHaveLength(1);
       summaryOn = true;
       await vi.advanceTimersByTimeAsync(60_000);
+      await rested();
       expect(joins).toHaveLength(3);
       // The card that said it could not get in now says it is in (green), instead of a second message.
       const settled = (await listNotifications(app, "owner")).find((n) => n.title.includes("已入会")) as { replaces?: string; tone?: string } | undefined;
@@ -327,6 +329,7 @@ describe("meetings the owner joins", () => {
       expect(await listNotifications(app, "owner")).toHaveLength(1);
       // In now: no more tries.
       await vi.advanceTimersByTimeAsync(120_000);
+      await rested();
       expect(joins).toHaveLength(3);
     } finally {
       vi.useRealTimers();
