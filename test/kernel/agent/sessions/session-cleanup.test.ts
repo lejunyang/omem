@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,7 +10,7 @@ import { sessionCleanup, recoverSessionCleanup, retireRecordedSession, retryFail
 import { sandboxSupport, setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { saveDoubaoToken, setDoubaoFetchForTests } from "../../../../src/adapters/backends/doubao/doubao.ts";
 import { saveLarkSecret } from "../../../../src/adapters/channels/lark/lark-setup.ts";
-import { testApp, testLarkConfig } from "../../../helpers.ts";
+import { nodeChild, rested, testApp, testLarkConfig } from "../../../helpers.ts";
 import { agentProfileSchema, saveConfig } from "../../../../src/core/config.ts";
 import { keepSession } from "../../../../src/loops/coding/branch/code-overlap.ts";
 import { createRun, markRestarted, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
@@ -49,7 +48,7 @@ describe("durable Doubao cleanup", () => {
   });
   it("recovers a session after the owning process exits, waits until idle, then deletes once", async () => {
     const original = await authorized();
-    execFileSync(process.execPath, [resolve("test/kernel/agent/sessions/session-cleanup-child.ts"), original.home], { timeout: 10000, stdio: "pipe" });
+    await nodeChild([resolve("test/kernel/agent/sessions/session-cleanup-child.ts"), original.home], { timeout: 10000 });
     expect(await pending(original)).toMatchObject([{ session_id: "s-1", ready: 0, app_id: "cli_bot" }]);
     // A fresh App reads only the persisted state; no live turn or in-memory id survives.
     const app = await App.open(original.home); opened.push(app);
@@ -319,7 +318,7 @@ describe("unified ACP cleanup", () => {
   });
   it.each([true, false])("recovers a crashed host using advertised deletion or configured archive (protocol=%s)", async protocol => {
     const { app, deleted } = await acpApp(protocol);
-    execFileSync(process.execPath, [resolve("test/kernel/agent/sessions/session-cleanup-child.ts"), app.home, "fake-acp"], { timeout: 10000, stdio: "pipe" });
+    await nodeChild([resolve("test/kernel/agent/sessions/session-cleanup-child.ts"), app.home, "fake-acp"], { timeout: 10000 });
     const records = await pending(app);
     expect(records).toHaveLength(1);
     await recoverSessionCleanup(app, () => {});
@@ -330,7 +329,7 @@ describe("unified ACP cleanup", () => {
 
   it("keeps retained sessions across process exit, but retires a review session when replaced", async () => {
     const { app, deleted, profile } = await acpApp(true);
-    execFileSync(process.execPath, [resolve("test/kernel/agent/sessions/session-cleanup-child.ts"), app.home, "fake-acp", "keep"], { timeout: 10000, stdio: "pipe" });
+    await nodeChild([resolve("test/kernel/agent/sessions/session-cleanup-child.ts"), app.home, "fake-acp", "keep"], { timeout: 10000 });
     const old = (await pending(app))[0].session_id;
     expect((await pending(app))[0].ready).toBe(-1);
     await recoverSessionCleanup(app, () => {});
@@ -341,7 +340,8 @@ describe("unified ACP cleanup", () => {
     await next.created("next-review");
     await keepSession(app, root.id, "reviewer", "next-review", 1000);
     await vi.waitFor(() => expect(deleted()).toEqual([old]));
-    expect(await pending(app)).toMatchObject([{ session_id: "next-review", ready: -1 }]);
+    await vi.waitFor(async () => expect(await pending(app)).toMatchObject([{ session_id: "next-review", ready: -1 }]));
+    await rested();
   });
 
   it("retries archive failures, and refuses a changed executable or account configuration", async () => {

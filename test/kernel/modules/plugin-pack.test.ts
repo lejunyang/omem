@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import YAML from "yaml";
 import { afterEach, describe, expect, it } from "vitest";
-import { testApp as openTestApp } from "../../helpers.ts";
+import { nodeChild, testApp as openTestApp } from "../../helpers.ts";
 import { createSpace, findSpace, getSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { saveAgentSpec, saveSkill } from "../../../src/kernel/agent/prompt/specs.ts";
 import { listMcpServers, saveMcpServer } from "../../../src/kernel/agent/mcp-servers.ts";
@@ -380,8 +380,7 @@ describe("场景包与插件带来的配置", () => {
     saveAgentSpec(app, { name: "helper", description: "示例商城", prompt: "处理项目 A。" }, "user");
     await createSpace(app, { id: "project-a", name: "项目 A" });
     await createSpace(app, { id: "learning-a", name: "学习 A", kind: "learning" });
-    const output = spawnSync(process.execPath, [resolve("src/cli.ts"), "--home", app.home, "plugin", "pack", "--id", "clipack", "--name", "示例商城", "--agents", "helper", "--space", "project-a", "--space", "learning-a"], { encoding: "utf8", timeout: 20_000 });
-    expect(output.status, output.stderr).toBe(0);
+    await nodeChild([resolve("src/cli.ts"), "--home", app.home, "plugin", "pack", "--id", "clipack", "--name", "示例商城", "--agents", "helper", "--space", "project-a", "--space", "learning-a"], { timeout: 20_000 });
     expect(readFileSync(join(app.home, "plugins-out/clipack/agents/helper.md"), "utf8")).toContain("处理项目 A。");
     expect(YAML.parse(readFileSync(join(app.home, "plugins-out/clipack/plugin.yaml"), "utf8")).spaces.map((s: { id: string }) => s.id)).toEqual(["project-a", "learning-a"]);
   }, 60_000);
