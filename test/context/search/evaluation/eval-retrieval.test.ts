@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
-import { checkedCorpus, fillVectors, judgedQueries, retrievalNumbers, scoreRanking, titleOf } from "../../../scripts/eval/retrieval.ts";
-import { resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
-import { embeddingId, storedModel } from "../../../src/context/search/vectors/embedding-index.ts";
-import { upsertSource } from "../../../src/context/sources/store.ts";
-import { fakeEmbedder, testApp } from "../../helpers.ts";
+import { checkedCorpus, fillVectors, judgedQueries, retrievalNumbers, scoreRanking, titleOf } from "../../../../scripts/eval/retrieval.ts";
+import { resetEmbedder, setEmbedderForTests } from "../../../../src/context/search/vectors/embeddings.ts";
+import { embeddingId, storedModel } from "../../../../src/context/search/vectors/embedding-index.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { fakeEmbedder, testApp } from "../../../helpers.ts";
 
 it.each(["--limit", "--fts-weight", "--rerank-top", "--rerank-tokens"])("rejects a missing or invalid %s", (name) => {
   expect(() => retrievalNumbers([name])).toThrow(name);

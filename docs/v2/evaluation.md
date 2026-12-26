@@ -60,6 +60,8 @@ node scripts/eval-retrieval.ts .scratch/bench/t2retrieval/corpus.jsonl .scratch/
 - `avgMs`、`p95Ms` 统计每问调用 `search` 的耗时，含首次启动读进程，不含建库和补向量。
 - `partialQueries` 统计检索记录中有通道超时或报错的题数。开向量时看 `vectorQueries`（向量返回过候选），开重排时看 `rerankedQueries`（结果里至少一条有重排分）。这些题仍按实际返回的顺序计分。
 
+只检查脚本的参数、语料复用和计分，跑 `pnpm exec vitest run test/context/search/evaluation/eval-retrieval.test.ts`。测试用虚构语料和假向量，无需下载模型。
+
 转换（`scripts/bench/cmteb_to_jsonl.py`，原来的 `prep-t2.py` 并进了这里）：读 `C-MTEB/T2Retrieval` 的 corpus/queries parquet 和 `C-MTEB/T2Retrieval-qrels` 的 dev，`random.seed(7)` 抽 400 个有正例的问题，加 15,000 篇随机干扰文档，写成 JSONL（`{"id","text"}` 与 `{"id","text","rels":{docId:grade}}`）。步骤和种子没变，抽出来的子集和上表一致。
 2026-10-30，材料治理第一期（目录档继承、标注按比例和复核状态生效、被引用加分、相同内容折叠）前后，同一份 17,086 篇语料和 400 个问题：全文 nDCG@10 69.01 → 69.01（Recall@10 67.47、Recall@50 78.17、MRR@10 79.78 不变），全文 + 向量（权重 0.5）86.61 → 86.61（Recall@10 85.55、Recall@50 95.60、MRR@10 93.67 不变）。公开集没有关注程度、标注和引用，这组数字说明新规则在没有这些信号时不改变排序；它们对真实材料的效果要在常驻服务器上看复核和命中。耗时这次在高负载的机器上测，前后不可比（同一代码两次 FTS 平均 51 ms 和 72 ms），单独测新增的引用和标注查询每次约 0.15 ms。
 
