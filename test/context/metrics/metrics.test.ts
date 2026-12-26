@@ -3,7 +3,7 @@ import { metricProviders } from "../../../src/kernel/modules/plugins/hooks/proce
 import type { MetricProvider } from "../../../packages/plugin-sdk/server.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createRun, listRuns } from "../../../src/kernel/agent/run/runs.ts";
 import { threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
@@ -160,6 +160,7 @@ describe("metrics", () => {
 
   it("插件重采带时区的日值，沿用旧版同一时刻的记录，其他维度和小时值不动", async () => {
     const app = await testApp(), providerId = "sample:day";
+    onTestFinished(() => app.db.close());
     const date = day(1), midnight = `${date}T00:00:00+08:00`, utc = new Date(midnight).toISOString();
     const pc = { 端: "电脑" }, mobile = { 端: "手机" };
     metricProviders.set(providerId, {

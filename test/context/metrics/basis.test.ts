@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { all } from "../../../src/core/db.ts";
 import { localStamp } from "../../../src/core/util.ts";
@@ -47,6 +47,7 @@ describe("改门槛先试算", () => {
 
   it("同批的日期和零点合并成一个日值，不同维度各保留自己的值，试算只提醒一次", async () => {
     const app = await testApp(), m = await visits(app, { baseline: 100, threshold: 0.5 });
+    onTestFinished(() => app.db.close());
     const day = back(today(app), 1), midnight = `${day}T00:00:00+08:00`;
     const pc = { 端: "电脑" }, mobile = { 端: "手机" };
     await recordPoints(app, m.id, [

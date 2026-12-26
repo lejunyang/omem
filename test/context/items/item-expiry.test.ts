@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { all, one, run } from "../../../src/core/db.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { sendItemDigests, sweepItems } from "../../../src/kernel/agent/jobs.ts";
@@ -46,6 +46,7 @@ describe("items close themselves", () => {
 
   it("截止和提醒取较晚的时间，保留或恢复的提醒不在下一轮立即过期", async () => {
     const app = await testApp();
+    onTestFinished(() => app.db.close());
     const future = ago(-3);
     const todo = await upsertItem(app, undefined, { title: "交完材料再确认", dueAt: ago(5), remindAt: future });
     await age(app, todo.id, 25);
@@ -73,6 +74,7 @@ describe("items close themselves", () => {
 
   it("旧待办的提醒送达后，仍保留到次日", async () => {
     const app = await testApp();
+    onTestFinished(() => app.db.close());
     await applyBacklog(app, "owner");
     const todo = await upsertItem(app, undefined, { title: "核对入账", dueAt: ago(5), remindAt: ago(0) });
     await age(app, todo.id, 25);
@@ -89,6 +91,7 @@ describe("items close themselves", () => {
 
   it("旧提醒里无法识别的日期不阻断整批收尾", async () => {
     const app = await testApp();
+    onTestFinished(() => app.db.close());
     const reminder = await upsertItem(app, undefined, { title: "等确认日期", kind: "reminder", remindAt: "待定", dueAt: ago(-4) });
     const other = await upsertItem(app, undefined, { title: "清理旧清单" });
     await age(app, other.id, 20);
