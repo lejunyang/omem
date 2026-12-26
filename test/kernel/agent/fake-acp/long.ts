@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { Scenario } from "./scenario.ts";
 
 /** Each session: tokens held, steps done (a new session starts from the handover's step), and whether its turn was cancelled. */
@@ -7,7 +8,8 @@ export const cancelLong = (sessionId: string) => { const s = state.get(sessionId
 /**
  * FAKE_MODE=long: a task of FAKE_STEPS tool calls, 20K tokens of context each. Compacts itself at the limit
  * in CODEX_CONFIG (model_auto_compact_token_limit) as Codex does, before the next step. Told by omem to write
- * a handover, or to write up what it has, it does.
+ * a handover, or to write up what it has, it does. FAKE_GAP_FILE: after its first step it waits for that file
+ * (a turn that spans a restart of omem).
  */
 export async function longTask({ p, prompt, say, conn }: Scenario) {
   const id = p.sessionId, limit = JSON.parse(process.env.CODEX_CONFIG ?? "{}").model_auto_compact_token_limit ?? Infinity;
@@ -31,6 +33,7 @@ export async function longTask({ p, prompt, say, conn }: Scenario) {
     await update({ sessionUpdate: "tool_call_update", toolCallId: call, status: "completed" });
     // Where a cancel reaches it.
     await new Promise((done) => setTimeout(done, 15));
+    while (s.done === 1 && process.env.FAKE_GAP_FILE && !existsSync(process.env.FAKE_GAP_FILE)) await new Promise((done) => setTimeout(done, 50));
     if (s.cancelled) return { stopReason: "cancelled" as const };
   }
   await say(`做完了，共 ${s.done} 步。`);
