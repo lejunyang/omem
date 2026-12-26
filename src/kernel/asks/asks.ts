@@ -47,7 +47,7 @@ export type Ask = {
   approved: boolean | null;
   /** What the approved tool returned, or the host's receipt for its own decision. */
   result: string | null;
-  /** The agent already has the answer (waited for it, or the owner's message carried it). */
+  /** The answer belongs to a host handler or has already reached the agent. */
   consumed: boolean;
   /** Put in front of the owner (suggestions wait for the reply to be delivered first). */
   shownAt: string | null;
@@ -265,27 +265,20 @@ export async function restoreWorkerQuestions(app: App, taskId: string) {
 async function show(app: App, ask: Ask) {
   await app.events.emit("outlet-ask", ask);
   if (!(await run(app.db, "update asks set shown_at = coalesce(shown_at, ?) where id = ? and status = 'pending'", now(), ask.id)).changes) return;
-  // Asked of someone else: only they see it (their Feishu private chat, else their notifications), never the
-  // asker's chat. One message: the card says whose assistant asks, a notice beside it would only repeat it.
-  if (ask.askedBy) {
-    for (const s of sinks) {
-      try {
-        if (await s.show(app, ask)) return;
-      } catch (e) {
-        console.warn(`[omem] 提问 ${ask.id} 发送失败：${(e as Error).message}`);
-      }
-    }
-    const { notify } = await import("./notify.ts");
-    const { nameForOthers } = await import("../../core/users.ts");
-    await notify(app, { askId: ask.id, userId: ask.userId, title: `${await nameForOthers(app, ask.askedBy)} 的助手请你回答`, body: truncate(ask.question, 300), link: `#/ui/${ask.id}` });
-    return;
-  }
   for (const s of sinks) {
     try {
       if (await s.show(app, ask)) return;
     } catch (e) {
       console.warn(`[omem] 提问 ${ask.id} 发送失败：${(e as Error).message}`);
     }
+  }
+  // Asked of someone else: only they see it (their Feishu private chat, else their notifications), never the
+  // asker's chat. One message: the card says whose assistant asks, a notice beside it would only repeat it.
+  if (ask.askedBy) {
+    const { notify } = await import("./notify.ts");
+    const { nameForOthers } = await import("../../core/users.ts");
+    await notify(app, { askId: ask.id, userId: ask.userId, title: `${await nameForOthers(app, ask.askedBy)} 的助手请你回答`, body: truncate(ask.question, 300), link: `#/ui/${ask.id}` });
+    return;
   }
   // No card for it: the web shows asks itself; text chats get a numbered list (a number picks);
   // an ask with no conversation is a notification pointing to the web.
@@ -404,7 +397,7 @@ export async function lapseAsk(app: App, id: string, reason: string, as?: string
   const ask = await getAsk(app, id), context = JSON.parse(r.context ?? "{}");
   if (ask.handler) await askLapses.get(ask.handler)?.(app, ask, context, reason);
   if (context.codeQuestionWorkId) {
-    for (const w of [...(waiters.get(id) ?? [])]) await w(ask);
+    await wakeWaiters(ask);
     for (const relay of await all<{ id: string }>(app.db, "select id from asks where status='pending' and json_extract(context,'$.codeQuestionId')=?", id)) await lapseAsk(app, relay.id, reason);
   } else await closed(app, ask);
   return true;
@@ -447,6 +440,8 @@ export async function redrawAsk(app: App, id: string) {
 }
 
 async function closed(app: App, ask: Ask) {
+  // A cancellation may carry the old question with just its status patched. Waiters need the saved result.
+  if (ask.status === "cancelled" && isAwaited(ask.id)) await wakeWaiters(await getAsk(app, ask.id));
   await app.events.emit("outlet-close", ask);
   await app.emit({ type: "ask", id: ask.id, status: ask.status, conversationId: ask.conversationId });
   await nudgePlugin(app, ask.conversationId);
@@ -454,24 +449,27 @@ async function closed(app: App, ask: Ask) {
 }
 
 const waiters = new Map<string, Set<(a: Ask) => unknown>>();
+async function wakeWaiters(ask: Ask) {
+  for (const done of [...(waiters.get(ask.id) ?? [])]) await done(ask);
+}
 
 /** Wait up to `ms` for an answer; marks it consumed when it arrives while waiting. */
 export async function waitForAnswer(app: App, id: string, ms: number, requester?: string): Promise<Ask> {
   const first = await getAsk(app, id, requester);
-  if (first.status !== "pending") return Promise.resolve(await consume(app, first));
+  if (first.status !== "pending") return consume(app, first);
   return new Promise((resolve) => {
     const set = waiters.get(id) ?? new Set();
     waiters.set(id, set);
     const done = async (a: Ask) => {
+      if (!set.delete(done)) return;
       clearTimeout(timer);
-      set.delete(done);
       if (!set.size) waiters.delete(id);
       const answer = requester && requester === a.askedBy && requester !== a.userId ? await getAsk(app, id, requester) : a;
       resolve(a.status === "pending" ? a : await consume(app, answer));
     };
     const timer = setTimeout(() => dbEvent(async () => done(await getAsk(app, id))), ms);
     set.add(done); // Then a last look: an answer that came since the first one found nobody to tell.
-    void dbTurn(async () => { const a = await getAsk(app, id); if (a.status !== "pending" && set.has(done)) await done(a); }).catch(() => {});
+    void dbTurn(async () => { const a = await getAsk(app, id); if (a.status !== "pending") await done(a); }).catch(() => {});
   });
 }
 
@@ -557,7 +555,8 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
       approved === null ? null : approved ? 1 : 0,
       now(),
       input.by,
-      action || input.viaMessage || before.kind === "suggestion" ? 1 : 0,
+      // Claim a host answer before its deferred handler runs, so settleAsks cannot send it to the agent.
+      action || handler || input.viaMessage || before.kind === "suggestion" ? 1 : 0,
       result ?? null,
       id,
     )).changes;
@@ -582,7 +581,6 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
     if (!context.notificationOnly) await closed(app, ask);
     if (action) return ask;
     if (handler) {
-      await run(app.db, "update asks set consumed = 1 where id = ?", id);
       await handler.handle(app, ask, context);
       const settled = await getAsk(app, id);
       if (context.notificationOnly) await closed(app, settled);
@@ -597,8 +595,7 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
       }
       return ask;
     }
-    const set = waiters.get(id);
-    if (set?.size) for (const w of [...set]) await w(ask);
+    if (isAwaited(id)) await wakeWaiters(ask);
     else if (!context.codeQuestionWorkId && !ask.consumed && !await runActive(app, ask.runId)) await deliverAnswer(app, ask);
     return getAsk(app, id);
   };
@@ -665,6 +662,8 @@ const DEAD_END = "回答记下了。提问的任务已经结束，需要接着�
 
 /** An answer nobody waited for: a message in the conversation, so the next turn has it. */
 async function deliverAnswer(app: App, ask: Ask) {
+  // The run can end while answerAsk is still closing the card. Only one of them delivers the answer.
+  const claim = async () => (await run(app.db, "update asks set consumed=1 where id=? and consumed=0", ask.id)).changes;
   if (ask.answeredBy === "supervisor" && ask.runId) {
     const { getRun } = await import("../agent/run/runs.ts");
     const worker = await getRun(app, ask.runId);
@@ -674,10 +673,10 @@ async function deliverAnswer(app: App, ask: Ask) {
       const { resumeAgentAfterSupervisorAnswer } = await import("../../context/work/agent-work.ts");
       if (typeof code !== "string") {
         await withinTx(app.db, async () => {
-          if ((await run(app.db, "update asks set consumed=1 where id=? and consumed=0", ask.id)).changes)
+          if (await claim())
             await resumeAgentAfterSupervisorAnswer(app, worker, describeAnswer(ask));
         });
-      } else if ((await run(app.db, "update asks set consumed=1 where id=? and consumed=0", ask.id)).changes) {
+      } else if (await claim()) {
         try { await workNote(app, code, describeAnswer(ask), "supervisor"); }
         catch (e) {
           await run(app.db, "update asks set consumed=0 where id=?", ask.id);
@@ -688,7 +687,7 @@ async function deliverAnswer(app: App, ask: Ask) {
     }
   }
   if (ask.askedBy && ask.askedBy !== ask.userId) ask = await getAsk(app, ask.id, ask.askedBy);
-  await run(app.db, "update asks set consumed = 1 where id = ?", ask.id);
+  if (!await claim()) return;
   if (!ask.conversationId) {
     // A background agent asked and ended before the answer came: it starts again with the answer as its next step.
     const { createRun, getRun } = await import("../agent/run/runs.ts");

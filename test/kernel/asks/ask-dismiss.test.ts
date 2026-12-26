@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
+import { cancelAsk, createAsk, getAsk, isAwaited, waitForAnswer } from "../../../src/kernel/asks/asks.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
@@ -12,7 +12,11 @@ describe("the owner drops a question they do not need answered", () => {
       const plain = await createAsk(app, { runId: null, userId: "owner", question: "下一步要不要整理成草稿？", options: [{ label: "整理" }], allowText: false });
       const gate = await createAsk(app, { runId: null, userId: "owner", question: "轮到「验收」了，开始吗？", options: [{ label: "开始" }], allowText: false, context: { handler: "flow-stage" } });
       const dismiss = (id: string) => fetch(`${base}/api/asks/${id}/dismiss`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      const waiting = waitForAnswer(app, plain.id, 30_000);
+      await expect.poll(() => isAwaited(plain.id)).toBe(true);
       expect((await dismiss(plain.id)).status).toBe(200);
+      expect(isAwaited(plain.id)).toBe(false);
+      expect(await waiting).toMatchObject({ status: "cancelled", lapsed: "本人说不用了" });
       expect((await getAsk(app, plain.id)).status).toBe("cancelled");
       expect((await dismiss(plain.id)).status).toBe(409);
       expect((await dismiss(gate.id)).status).toBe(409);
@@ -24,6 +28,21 @@ describe("the owner drops a question they do not need answered", () => {
     } finally {
       await server.close();
     }
+  });
+
+  it("收回提问立即结束所有等待，后面再查的结果相同", async () => {
+    const app = await testApp();
+    try {
+      const a = await createAsk(app, { runId: null, userId: "owner", question: "先处理哪件事？" });
+      const waits = [waitForAnswer(app, a.id, 30_000), waitForAnswer(app, a.id, 30_000)];
+      await expect.poll(() => isAwaited(a.id)).toBe(true);
+      await cancelAsk(app, a.id, "已有安排");
+      expect(isAwaited(a.id)).toBe(false);
+      const closed = await getAsk(app, a.id);
+      expect(closed).toMatchObject({ status: "cancelled", result: "已有安排" });
+      expect(await Promise.all(waits)).toEqual([closed, closed]);
+      expect(await waitForAnswer(app, a.id, 0)).toEqual(closed);
+    } finally { app.db.close(); }
   });
 
   it("restates a waiting question in sections, and refuses a wall of text", async () => {
