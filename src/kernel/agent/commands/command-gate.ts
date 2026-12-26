@@ -8,7 +8,7 @@ import { auditOperation, currentRules, decide, digest, executableName, fingerpri
 import { randomUUID } from "node:crypto";
 import type { App } from "../../../core/app.ts";
 import { operationRuleSchema, type CommandRule, type OperationRule } from "../../../core/config.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../core/db.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
 import { canReadRun } from "../../identity/permissions.ts";
 import { hostAccount } from "../../identity/space-jobs.ts";
@@ -352,9 +352,13 @@ async function usePreRequest(app: App, ctx: ToolContext, op: CommandOp, who: Ret
     message: `${byName} 在群里拒绝了这条命令${ask.answer ? `，理由：${ask.answer}` : ""}。没有执行；不要改用其他路径或方式绕过，按理由调整做法，或把情况告诉提问的人。` } };
   const final = c.stage !== "before-wrapper";
   const consume = () => usePreCommand(app, id, index, c.stage === "wrapper" ? ctx.commandTurn ?? null : null, c.stage === "before-wrapper" ? ctx.commandTurn : undefined);
-  const settle = (outcome: string, result: string) => {
-    markPre(app, id, index, outcome);
-    record(app, ctx.runId, who.member, "command.allow", { command: call.command, args: call.shown, cwd: op.cwd, approver: byName, result, rule: p.rule, askId: id });
+  const settle = (outcome: string, result: string, failed = false) => {
+    withinTx(app.db, () => {
+      markPre(app, id, index, outcome, false, failed);
+      record(app, ctx.runId, who.member, failed ? "command.failed" : "command.allow", {
+        command: call.command, args: call.shown, cwd: op.cwd, approver: byName, result, rule: p.rule, askId: id, argsHash: call.argsHash,
+      });
+    });
     void refreshCard(app, id);
   };
   const designated = await approverFor(app, c.rule, c.nominated, who.member);
@@ -374,16 +378,31 @@ async function usePreRequest(app: App, ctx: ToolContext, op: CommandOp, who: Ret
   if (why) return { text: `${byName} 已在群里批准了这条命令；${why}，所以还要再批一次`, id, index };
   // His own rules and the plugin's verdict for him still apply: a refusal for him stays a refusal.
   const forHolder = await commandPolicy(app, op, { ...who, member: by });
-  if (forHolder.action === "deny") return { decision: { decision: "deny", message: `omem 的命令规则「${forHolder.rule?.title || forHolder.rule?.id}」不允许用${byName}的登录执行这条命令。` } };
+  if (forHolder.action === "deny") {
+    if (usePreCommand(app, id, index, ctx.commandTurn ?? null))
+      settle("未执行，批准人的命令规则不允许", `${byName} 的命令规则拒绝了本次执行`, true);
+    return { decision: { decision: "deny", message: `omem 的命令规则「${forHolder.rule?.title || forHolder.rule?.id}」不允许用${byName}的登录执行这条命令。` } };
+  }
   // The wrapper asks again right after; it is the one that takes the approval and has omem run the call.
   if (!final) return { decision: { decision: "allow" } };
   if (!consume()) return;
-  settle(`已放行，用${byName}的登录执行`, `按 ${byName} 在群里的批准放行，用 ${byName} 的登录执行`);
-  return { decision: { decision: "allow", holder: by } };
+  // Consume before dispatch, but report success only after the command and outcome check finish.
+  return { decision: { decision: "allow", holder: by, preApproval: {
+    approvedBy: by,
+    finish(failure) {
+      const outcome = failure ? `执行失败，${failure}` : `用${byName}的登录执行成功`;
+      settle(outcome, `${byName} 在群里批准，${outcome}`, !!failure);
+    },
+  } } };
 }
 
+const cardUpdates = new Map<string, Promise<void>>();
 async function refreshCard(app: App, id: string) {
-  try { await closeCard(app, getAsk(app, id), contextOf(app, id)); } catch { /* The card stays as it was. */ }
+  // A slower patch for the first command must not erase a later command's result.
+  const next = (cardUpdates.get(id) ?? Promise.resolve()).then(() => closeCard(app, getAsk(app, id), contextOf(app, id))).catch(() => {});
+  cardUpdates.set(id, next);
+  await next;
+  if (cardUpdates.get(id) === next) cardUpdates.delete(id);
 }
 
 /** Approvers as the card needs them: omem members with a Feishu id this bot can @ and match clicks against. */
@@ -469,7 +488,7 @@ export async function requestCommandApproval(ctx: ToolContext, a: { calls: Appro
   const ask = createPreAsk(app, runId, people.find((p) => p.userId === who.member)?.userId ?? people[0].userId, context);
   const sent = await commandApprovals()!.sendPre(app, { askId: ask.id, context, runId, chatId: a.chatId, target: a.target, bot, mentions,
     allowed: [...new Set(people.flatMap((p) => p.larkIds))] });
-  for (const p of commands) record(app, runId, who.member, "command.ask", { command: p.command, args: p.shown, cwd: p.cwd ?? "", approver: names, result: `等 ${names} 在群里批准（Agent 预先请求）`, rule: context.rule, askId: ask.id });
+  for (const p of commands) record(app, runId, who.member, "command.ask", { command: p.command, args: p.shown, argsHash: p.argsHash, cwd: p.cwd ?? "", approver: names, result: `等 ${names} 在群里批准（Agent 预先请求）`, rule: context.rule, askId: ask.id });
   setTimeout(() => void expireCommandAsks(app).catch(() => {}), hours * 3600_000 + 1000).unref();
   // What each approver's click leads to, so the agent can tell the people in the chat.
   const designated = await approverFor(app, first.rule, undefined, who.member);
@@ -492,9 +511,9 @@ async function preAnswered(app: App, ask: Ask, c: GateContext, by: string) {
   audit(app, ask.answeredBy ?? "", ask.approved ? "operation.approve" : "operation.reject", c.command, { kind: c.kind, ruleId: c.ruleId, revision: c.revision, member: c.member,
     runId: ask.runId, approver: ask.answeredBy, approverWhy: c.pre!.guestSpec ? c.approverWhy : "群里的审批卡片", result: ask.approved ? "批准" : "拒绝", argsHashes: calls.map((x) => x.argsHash), chatId: c.pre!.chatId, pre: true });
   if (!c.pre!.guestSpec) for (const x of calls) record(app, ask.runId, ask.answeredBy ?? "", ask.approved ? "command.approve" : "command.reject", { command: x.command, args: x.shown, cwd: x.cwd ?? "", approver: by,
-    result: ask.approved ? `${by} 在群里批准` : `${by} 在群里拒绝${ask.answer ? `：${truncate(ask.answer, 200)}` : ""}`, rule: c.rule, askId: ask.id });
+    argsHash: x.argsHash, result: ask.approved ? `${by} 在群里批准` : `${by} 在群里拒绝${ask.answer ? `：${truncate(ask.answer, 200)}` : ""}`, rule: c.rule, askId: ask.id });
   const fresh = getAsk(app, ask.id);
-  await closeCard(app, fresh, c).catch(() => {});
+  await refreshCard(app, ask.id);
   if (signalDecision(fresh) || c.pre!.guestSpec) return;
   const list = calls.map((x) => `\`${truncate(commandLine(x.command, x.shown), 300)}\`${x.cwd ? `（目录 ${x.cwd}）` : ""}`).join("、");
   const these = calls.length > 1 ? `这 ${calls.length} 条命令` : "这条命令";
@@ -624,7 +643,7 @@ export async function decideCommandCard(app: App, payload: { askId?: string }, a
       : choice === 2 && ask.options[1]?.label === "以后不再审批" ? 1 : choice;
     ask = await answerAsk(app, id, { approved: approve, by, choice: ask.options.length ? index : undefined, viaCommandCard: true });
   }
-  return { context: c, runId: ask.runId, state: settled(app, ask) };
+  return { context: c.pre ? contextOf(app, id) : c, runId: ask.runId, state: settled(app, ask) };
 }
 
 /** Pending approvals past their time: closed, the card says so, and whoever asked hears of it. */

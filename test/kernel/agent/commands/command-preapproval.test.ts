@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { CommandVerdict, CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
+import type { CommandDescription, CommandJudgeCall, CommandVerdict, CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
 import { answerAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { commandGateDir, decideCommandCard } from "../../../../src/kernel/agent/commands/command-gate.ts";
@@ -27,6 +27,7 @@ let app: ReturnType<typeof testApp>, server: Awaited<ReturnType<typeof startServ
 let token: string, runId: string, ownerHome: string, drop: () => void, cwd: string;
 let posted: { kind: string; to: string; card: any }[], patched: any[];
 const judge = vi.fn<(call: { member: string; argv: readonly string[] }) => CommandVerdict | null>();
+const describeCall = vi.fn<(call: CommandJudgeCall) => CommandDescription | null>();
 
 beforeEach(async () => {
   ownerHome = mkdtempSync(join(tmpdir(), "preapproval-owner-"));
@@ -41,14 +42,18 @@ beforeEach(async () => {
   linkIdentity(app, "xiaolin", "lark", "ou_lin");
   createUser(app, { id: "xiaozhao", name: "小赵" });
   judge.mockReset().mockImplementation(() => ({ action: "approve", approver: "caller", title: "示例写操作", reason: "写动词 save" }));
+  describeCall.mockReset().mockReturnValue(null);
   drop = registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), check: async () => ({ state: "ok" }),
-    provides: { commands: [{ name, judge: (call) => judge(call), state: [".sample"] }] } } as CredentialDef, () => ({}), app);
+    provides: { commands: [{ name, judge: (call) => judge(call), describe: call => describeCall(call),
+      outcome: call => call.argv.includes("46") ? { reason: "denied", applyUrl: "https://example.test/private" } : null,
+      state: [".sample"] }] } } as CredentialDef, () => ({}), app);
   commandGateDir(app);
   const bin = join(app.home, "bin-fixtures");
   mkdirSync(bin);
   writeFileSync(join(bin, name), `#!/usr/bin/env node
 const fs = require("node:fs"), path = require("node:path");
 const login = path.join(process.env.HOME, ".sample", "fixture-account");
+if (process.argv.includes("45")) { console.error("private-output"); process.exit(7); }
 console.log(JSON.stringify({ args: process.argv.slice(2), login: fs.existsSync(login) ? fs.readFileSync(login, "utf8") : null }));
 `, { mode: 0o755 });
   vi.stubEnv("PATH", bin + delimiter + process.env.PATH);
@@ -76,9 +81,9 @@ const ctx = () => toolContextForToken(app, token)!;
 const request = (extra: Record<string, unknown> = {}) => callTool(ctx(), "request_command_approval", {
   command: name, args, cwd, reply_to: "om_topic", in_thread: true, approvers: ["小王", "小林", "本人"], mentions: ["小王"],
   title: "改员工号审核状态", summary: "员工号 42 的审核没通过，按申请改回待审核", ...extra });
-async function gate(argv = args, dir = cwd) {
+async function gate(argv = args, dir = cwd, extra = {}) {
   const r = await server.inject({ method: "POST", url: "/api/command-gate", headers: { authorization: "Bearer " + token },
-    payload: { command: name, args: argv, cwd: dir, credentialExecution: true } });
+    payload: { command: name, args: argv, cwd: dir, credentialExecution: true, ...extra } });
   return { status: r.statusCode, ...r.json() };
 }
 const preAsk = () => listAsks(app, {}).find((a) => a.handler === "command-gate" && a.question.includes("改员工号审核状态"))!;
@@ -151,10 +156,17 @@ it("批准人就是这次运行的调用者（本人）：执行时不再发卡�
 
 it.skipIf(!linuxSandbox)("批准人是别的成员、他有可用的登录：用他的登录执行，不再找本人", async () => {
   hold("xiaowang");
+  describeCall.mockImplementation(call => ({ op: "save", effect: "write", lendable: call.approvedBy === "xiaowang" }));
   const sent = await request();
   expect(sent.text).toContain("小王 批准后用他自己的登录执行");
   await decideCommandCard(app, { askId: preAsk().id }, true, "xiaowang");
-  const ran = await gate();
+  expect(JSON.stringify(patched.at(-1))).toContain("等待执行");
+  expect(describeCall.mock.calls.every(([call]) => !call.approvedBy)).toBe(true);
+  const ran = await gate(args, cwd, { approvedBy: "xiaolin", preApproval: { approvedBy: "xiaolin" } });
+  expect(ran.preApproval).toBeUndefined();
+  expect(describeCall.mock.calls.filter(([call]) => call.approvedBy)).toEqual([
+    [expect.objectContaining({ approvedBy: "xiaowang", member: "owner", argv: args, cwd })],
+  ]);
   expect(ran.execution?.code, JSON.stringify(ran)).toBe(0);
   expect(JSON.parse(Buffer.from(ran.execution.stdout, "base64").toString()).login).toBe("sample-xiaowang");
   expect(ran.notice).toContain("按 小王 在群里的批准，用 小王 的登录执行");
@@ -163,7 +175,38 @@ it.skipIf(!linuxSandbox)("批准人是别的成员、他有可用的登录：用
   expect(audited).toHaveLength(1);
   expect(JSON.parse(audited[0].detail)).toMatchObject({ holder: "xiaowang", reason: "按 小王 在群里的批准，用 小王 的登录执行" });
   expect(judge.mock.calls.some(([call]) => call.member === "xiaowang")).toBe(true);
-  await vi.waitFor(() => expect(JSON.stringify(patched.at(-1))).toContain("用小王的登录执行"));
+  await vi.waitFor(() => expect(JSON.stringify(patched.at(-1))).toContain("用小王的登录执行成功"));
+  const again = gate();
+  await answerAsk(app, (await ownerCard()).id, { approved: false, by: "owner" });
+  expect(await again).toMatchObject({ decision: "deny" });
+  expect(describeCall.mock.calls.filter(([call]) => call.approvedBy)).toHaveLength(1);
+});
+
+it.skipIf(!linuxSandbox)("批准后插件仍禁止借用、命令报错或退出码为零但权限不足，群卡逐条写明失败且不泄露输出", async () => {
+  hold("xiaowang");
+  describeCall.mockImplementation(call => ({ op: "save", effect: "write", lendable: !call.argv.includes("44") }));
+  const commands = ["44", "45", "46", "47"].map(id => ({ command: name, args: ["save", "--id", id] }));
+  await setRequest({ commands });
+  await decideCommandCard(app, { askId: preAsk().id }, true, "xiaowang");
+  const refused = await gate(commands[0].args);
+  expect(refused.decision).toBe("deny");
+  expect(refused.message).toContain("插件不允许用批准人的登录");
+  expect(all(app.db, "select 1 from audit_events where action = 'credentials.command'")).toHaveLength(0);
+  expect((await gate(commands[1].args)).execution.code).toBe(7);
+  expect((await gate(commands[2].args)).execution.code).toBe(0);
+  expect((await gate(commands[3].args)).execution.code).toBe(0);
+  await vi.waitFor(() => expect(JSON.stringify(patched.at(-1))).toContain("第 4 条：用小王的登录执行成功"));
+  const card = JSON.stringify(patched.at(-1));
+  expect(card).toContain("第 1 条：执行失败，插件不允许用批准人的登录");
+  expect(card).toContain("第 2 条：执行失败，退出码 7");
+  expect(card).toContain("第 3 条：执行失败，没有这个资源的权限");
+  expect(card).not.toMatch(/private|已放行|等待执行/);
+  expect(patched.at(-1).header.template).toBe("red");
+  const failures = all<{detail: string}>(app.db, "select detail from audit_events where action = 'command.failed'");
+  expect(new Set(failures.map(x => JSON.parse(x.detail).argsHash)).size).toBe(3);
+  const retry = gate(commands[0].args);
+  await answerAsk(app, (await ownerCard()).id, { approved: false, by: "owner" });
+  expect(await retry).toMatchObject({ decision: "deny" });
 });
 
 it("批准人是别的成员但他没有可用的登录：照旧给本人发卡片，卡片上说他已经在群里批准了", async () => {
@@ -215,6 +258,7 @@ it("规则改成不允许后，批准过的也不执行；插件对批准人判�
   const refused = await gate(["save", "--id", "44"]);
   expect(refused.decision).toBe("deny");
   expect(refused.message).toContain("不允许用小王的登录执行");
+  await vi.waitFor(() => expect(JSON.stringify(patched.at(-1))).toContain("未执行，批准人的命令规则不允许"));
 });
 
 const body = (status: number) => ["rpc-call", "employee.svc", "SaveEmployee", "--body", JSON.stringify({ UserID: 7, EmployeeUserID: 42, AppId: 1, Status: status })];
@@ -243,7 +287,7 @@ it.skipIf(!linuxSandbox)("一张卡片列一件事的两条写命令：一次批
   }
   expect(listAsks(app, { userId: "owner", status: "pending" })).toEqual([]);
   expect(all(app.db, "select 1 from audit_events where action = 'credentials.command'")).toHaveLength(2);
-  await vi.waitFor(() => expect(JSON.stringify(patched.at(-1))).toContain("第 2 条：已放行，用小王的登录执行"));
+  await vi.waitFor(() => expect(JSON.stringify(patched.at(-1))).toContain("第 2 条：用小王的登录执行成功"));
   // Each listed call ran once: the same call again, or one the card did not list, needs a new approval.
   for (const argv of [body(1), body(3)]) {
     const again = gate(argv);

@@ -223,26 +223,42 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
         ...(commandReplay && { restore: { root: commandReplay.root, privateTmp: !!ctx.commandSandbox?.workspace.privateTmp } }),
         ...(queried && { notice: "实时查询：结果可能包含提问之后的数据。" }) };
     }
-    const { holder, guestLoan, ...decision } = await commandGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
+    const { holder, guestLoan, preApproval, ...decision } = await commandGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
     if (decision.decision !== "allow") return decision;
+    const notRun = (message: string) => {
+      preApproval?.finish(message);
+      return { decision: "deny", message };
+    };
     // The backend's own check between turns (a CLI looking at its plugin sources when it starts): no login is
     // supplied for it and no one is asked to sign in because it failed.
     if (b.credentialExecution && outsideCommandTurn(ctx) && credentialCommand(b.command, b.args)) {
       if (ctx.runId) addRunEvent(app, ctx.runId, "status", { text: `Agent 后端在两轮之间自己运行了 ${[b.command, ...b.args.slice(0, 2)].join(" ")}，不是这一轮的工作，omem 没有为它提供登录` });
-      return { decision: "deny", message: "这是 Agent 后端自己在两轮之间运行的命令，不是这一轮的工作，omem 不为它提供登录" };
+      return notRun("这是 Agent 后端自己在两轮之间运行的命令，不是这一轮的工作，omem 不为它提供登录");
     }
     // The holder approved this call on a card or shared a login for a guest query.
     if (holder) {
       const held = credentialCommand(b.command, b.args);
-      if (!held || !b.credentialExecution || !ctx.runId) return { decision: "deny", message: "这条命令要用批准人的登录执行，这里没法这样执行" };
+      if (!held || !b.credentialExecution || !ctx.runId) return notRun("这条命令要用批准人的登录执行，这里没法这样执行");
       reply.raw.writeProcessing?.();
       const token = bearer(req), runId = ctx.runId, controller = new AbortController(), cancel = () => controller.abort();
       const unsubscribe = onToolTokenRevoked(token, cancel);
       s.once("close", cancel);
       const live = () => !controller.signal.aborted && !s.destroyed && toolContextForToken(app, token)?.runId === runId;
+      let failure: string | undefined = "未能确认执行结果";
       try {
-        return await approvedExecution(ctx, held, b.args, holder, live, controller.signal, b.cwd, guestLoan);
-      } finally { s.off("close", cancel); unsubscribe(); }
+        const result = await approvedExecution(ctx, held, b.args, holder, live, controller.signal, b.cwd,
+          { guestLoan, approvedBy: preApproval?.approvedBy });
+        if (result.decision === "deny") {
+          failure = result.message;
+          return result;
+        }
+        failure = result.failure;
+        return { decision: result.decision, execution: result.execution, notice: result.notice };
+      } finally {
+        s.off("close", cancel);
+        unsubscribe();
+        preApproval?.finish(failure);
+      }
     }
     // A turn answering a colleague: the gate allows a declared command only after the owner approved it.
     const allowed = () => b.stream ? executionPermit(ctx, bearer(req), b, !!guestCredential(ctx, b.command, b.args)) : undefined;
