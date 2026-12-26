@@ -8,7 +8,7 @@ import { relayOnly } from "../../base/node-mode.ts";
 import { hostAccount } from "../../identity/space-jobs.ts";
 import { one, run, dbTurn, dbAfter } from "../../../core/db.ts";
 import type { AgentProfile } from "../../../core/config.ts";
-import { catalogEntry } from "../backends/catalog.ts";
+import { catalogEntry, cliScript, nodeLauncher } from "../backends/catalog.ts";
 import { codexNoPluginPrefetch } from "../backends/codex-launch.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
 import { reconcileAccountQuota, sourceOf } from "../backends/capacity.ts";
@@ -245,9 +245,14 @@ export function parseCodexRateLimits(r: { rateLimits?: CodexSnapshot; rateLimits
   return { plan, windows };
 }
 
-/** The `codex` that answers app-server requests: on PATH, else the one the codex-acp package carries. */
+/** Prefer the configured CLI, then `codex` on PATH or the one the codex-acp package carries. */
 export function codexCommand(p: AgentProfile): { command: string; args: string[] } | null {
-  if (p.transport === "codex-cli" && resolveCommand(p.command)) return { command: p.command, args: [] };
+  if (p.transport === "codex-cli" && resolveCommand(p.command)) {
+    if (!nodeLauncher(p.command)) return { command: p.command, args: [] };
+    // Without a fixed entry point, Node would treat "app-server" as a local script.
+    const script = cliScript(p);
+    return script ? { command: p.command, args: [script] } : null;
+  }
   if (resolveCommand("codex")) return { command: "codex", args: [] };
   const found = resolveCommand(p.command);
   if (!found) return null;

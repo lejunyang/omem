@@ -357,11 +357,13 @@ export function extraWritableArgs(profile: Pick<AgentProfile, "source" | "id" | 
     "-c", `permissions.omem.filesystem={${paths.map(p => `${JSON.stringify(p)}="write"`).join(",")}}`];
 }
 
+export const nodeLauncher = (command: string) => /^(?:node|nodejs)(?:\.exe)?$/i.test(basename(command));
+
 /** The fixed path of a CLI installed as a Node script. Never forward an arbitrary
  * configured command line to the unattended check (it may start a real session). */
 export function cliScript(profile: AgentProfile) {
   const [file] = profile.args;
-  if (profile.transport === "codex-cli" && /^(?:node|nodejs)$/.test(basename(profile.command)) &&
+  if (profile.transport === "codex-cli" && nodeLauncher(profile.command) &&
     profile.args.length === 1 && file && isAbsolute(file) && /\.[cm]?js$/i.test(file)) return file;
 }
 
@@ -370,7 +372,7 @@ export function commandSandboxArgs(profile: AgentProfile, dirs: (string | undefi
   const entry = entryForProfile(profile);
   if (profile.transport === "codex-cli" && entry?.cliSandbox) {
     const script = cliScript(profile);
-    if (!script && (profile.args.length || /^(?:node|nodejs)$/.test(basename(profile.command)))) return;
+    if (!script && (profile.args.length || nodeLauncher(profile.command))) return;
     return [...(script ? [script] : []), ...entry.cliSandbox, "-c", 'sandbox_mode="workspace-write"', "-c", "sandbox_workspace_write.writable_roots=" + JSON.stringify(writableRoots(dirs))];
   }
   if (profile.transport === "acp" && entry?.commandSandbox) return [...entry.commandSandbox, ...extraWritableArgs(profile, dirs)];
