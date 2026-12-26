@@ -99,8 +99,11 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     await page.getByText("评审第 1 条").waitFor();
     await page.goto(origin + "/#/share/review/99");
     await page.locator(".evidence").waitFor({ state: "hidden" });
+    await page.goto(origin + "/#/share/review/1");
+    await page.locator(".evidence").getByText("评审第 1 条").waitFor();
     await page.goto(origin + "/#/share/review/f1");
     await page.locator("#finding-1.on").waitFor();
+    expect(await page.locator(".evidence").count()).toBe(0);
     await page.getByRole("link", { name: "demo.js:2" }).click();
     await page.getByText("评审第 1 条").waitFor();
     await page.keyboard.press("Escape");
@@ -351,5 +354,26 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     await retry.reply({});
     expect(await dialog.count()).toBe(0);
     expect(saves).toEqual(["下周四交付", "下周五交付"]);
+  });
+
+  it("离开登录页后，旧会话的结果不能把人从分享页带走", async () => {
+    const old = await hold("/api/auth/session?*");
+    await page.route("**/api/share/demo", r => r.fulfill({ json: share("新分享") }));
+    await page.goto(origin + "/#/login?return=/notifications");
+    await old.pending;
+    await page.goto(origin + "/#/share/demo");
+    await page.getByRole("heading", { name: "新分享" }).waitFor();
+    await old.reply({ ...session, user: { status: "active" } });
+    await page.waitForLoadState("networkidle");
+    expect(new URL(page.url()).hash).toBe("#/share/demo");
+  });
+
+  it("离开登录页时取消尚未输入的令牌，不在下一页继续询问", async () => {
+    await page.route("**/api/auth/session?*", r => r.fulfill({ json: session }));
+    await page.goto(origin + "/#/login");
+    await page.getByRole("button", { name: "输入令牌" }).click();
+    await page.getByRole("alertdialog").waitFor();
+    await notifications();
+    expect(await page.getByRole("alertdialog").count()).toBe(0);
   });
 });
