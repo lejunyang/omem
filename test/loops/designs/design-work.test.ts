@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import "../../../src/kernel/agent/jobs.ts";
-import { answerAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
+import { addAskSink, answerAsk, getAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { codeChainFor, trySettleCodeChain } from "../../../src/loops/coding/tasks/code-chain.ts";
 import { listTasks } from "../../../src/loops/coding/tasks/code-tasks.ts";
 import { codeWork } from "../../../src/loops/coding/tasks/code-works.ts";
@@ -19,7 +19,7 @@ import { designChanges, designDiff } from "../../../src/loops/designs/changes.ts
 import { createDesign, decideDesign, designForWork, getDesign, setDesignWork, submitRevision } from "../../../src/loops/designs/store.ts";
 import { designDigest, designStage } from "../../../src/loops/designs/work.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { testApp } from "../../helpers.ts";
+import { rested, testApp } from "../../helpers.ts";
 
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
 
@@ -193,6 +193,11 @@ describe("designs and delegations without an agent", async () => {
     return submitRevision(app, d.id, { decisions: [{ kind: "change", title: "退款金额改由订单服务计算", concerns: [{ level: "problem", text: "对账读的是落库前的金额" }] }] });
   };
 
+  const submitRemoval = (id: string, runId: string) => submitRevision(app, id, { decisions: [{
+    kind: "remove", title: "删除重复合计",
+    fields: { removes: { brief: "页面合计" }, users: { brief: "退款页" }, fallback: { brief: "改用接口" }, cleanup: { brief: "不涉及" } },
+  }] }, { runId });
+
   it.each([
     { action: null, disconnect: true },
     { action: "approve", disconnect: true },
@@ -206,7 +211,7 @@ describe("designs and delegations without an agent", async () => {
     await run(app.db, "update runs set status = 'running' where id = ?", r.id);
     const agent = vi.spyOn(runner, "runRole").mockImplementation(async () => {
       const d = (await designForWork(app, r.id))!;
-      await submitRevision(app, d.id, { decisions: [{ kind: "remove", title: "删除重复合计", fields: { removes: { brief: "页面合计" }, users: { brief: "退款页" }, fallback: { brief: "改用接口" }, cleanup: { brief: "不涉及" } } }] }, { runId: r.id });
+      await submitRemoval(d.id, r.id);
       if (!d.revision && action) await decideDesign(app, d.id, { action, text: "考虑对账", by: "owner" });
       if (disconnect) throw new Error("交稿后连接断开");
       return { text: "已交稿", ai: { profile: "fake" }, profileId: "fake", sessionId: "draft" } as Awaited<ReturnType<typeof runner.runRole>>;
@@ -233,6 +238,45 @@ describe("designs and delegations without an agent", async () => {
       }
     } finally {
       agent.mockRestore();
+    }
+  });
+
+  it.each([
+    { when: "show", design: "drafting", runStatus: "queued", cardStatus: "cancelled" },
+    { when: "finishing", design: "approved", runStatus: "queued", cardStatus: "answered" },
+    { when: "pending", design: "review", runStatus: "done", cardStatus: "pending" },
+    { when: "cancelled", design: "approved", runStatus: "cancelled", cardStatus: "answered" },
+  ])("settles a confirmation when the design round ends ($when)", async ({ when, design, runStatus, cardStatus }) => {
+    const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop-api", title: "退款", taken: true });
+    const own = await createDesign(app, { spaceId: "shop-api", title: "退款", origin: "own", workId: r.id, userId: OWNER });
+    await submitRemoval(own.id, r.id);
+    let cardId = "";
+    const off = addAskSink({ async show(_app, card) {
+      if (card.runId !== r.id) return false;
+      cardId = card.id;
+      if (when === "show") await decideDesign(app, own.id, { action: "comment", text: "考虑对账", by: "owner" });
+      return true;
+    } });
+    try {
+      const stage = await designStage(app, { run: r, task: "退款", spaces: ["shop-api"], cwd: dir, signal: new AbortController().signal, event: () => {}, pre: null });
+      await rested();
+      expect(stage.wait).toBe(true);
+      expect(cardId).toBeTruthy();
+      if (when === "finishing" || when === "cancelled") await answerAsk(app, cardId, { choice: 0, by: OWNER });
+      expect((await getDesign(app, own.id)).status).toBe(design);
+      expect((await getRun(app, r.id)).status).toBe("running");
+      // The worker persists the handler's result and emits the terminal event only after the handler returns.
+      await setRunOutput(app, r.id, { verdict: "awaiting-design" });
+      const status = when === "cancelled" ? "cancelled" : "done";
+      await run(app.db, "update runs set status = ? where id = ?", status, r.id);
+      await app.emit({ type: "run", runId: r.id, status });
+      await rested();
+      const end = await getRun(app, r.id);
+      expect(end.status).toBe(runStatus);
+      if (runStatus === "queued") expect(end.output).toMatchObject({ verdict: null, designWait: null });
+      expect((await getAsk(app, cardId)).status).toBe(cardStatus);
+    } finally {
+      off();
     }
   });
 
