@@ -120,6 +120,8 @@ describe("a long task on a rate-limited key", () => {
     expect(sessions).toBe(MAX_HANDOVERS + 1);
     expect(result.text).toContain("先写到这里");
     expect(p.prompts().at(-1)).toContain("这一轮就做到这里");
+    // Everything already sent through tools: it may end without a word instead of posting a summary.
+    expect(p.prompts().at(-1)).toContain("只调 stay_quiet 结束");
   });
 
   it("in a conversation answers with what it has, and says the session is worn", async () => {

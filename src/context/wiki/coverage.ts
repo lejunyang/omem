@@ -10,6 +10,7 @@ import { effectiveLevel, levelSql } from "../sources/intake/attention.ts";
 import { citeCounts } from "../sources/links/cites.ts";
 import { docTokens } from "../sources/links/doc-links.ts";
 import { tightKinds } from "./distill/page-sources.ts";
+import { wikiWritesItself } from "./auto-writing.ts";
 import { generateWiki } from "./generate.ts";
 import { outlineHeld } from "./outline/state.ts";
 
@@ -95,10 +96,11 @@ function uncovered(app: App, where: CoverageFilter, limit: number): Uncovered[] 
   }).sort((a, b) => b.score - a.score || b.updatedAt.localeCompare(a.updatedAt) || a.sourceId.localeCompare(b.sourceId)).slice(0, limit);
 }
 
-/** Manual runs use the same candidates, retry window and per-space cap; autoOrganize gates nightly runs only. */
+/** Manual runs use the same candidates, retry window and per-space cap; autoOrganize and `wiki.autoWrite` gate nightly runs only. */
 export function runCoverage(app: App, opts: { nightly: true } | { spaceId: string; userId: string }) {
   const { nightly, perSpace } = app.config.wiki.coverage;
   const auto = "nightly" in opts;
+  if (auto && !wikiWritesItself(app)) return [];
   const spaces = auto ? listSpaces(app).filter(s => s.settings.autoOrganize !== false && !outlineHeld(app, s.id)) : [getSpace(app, opts.spaceId)];
   if (!auto && ["repo", "worktree"].includes(spaces[0].kind)) throw new HttpError(400, "代码空间不运行重点文档补写");
   // 夜里补写的页面由规划或写作的运行建，来由都是推测；这类名额收紧时一晚少写一半（distill/page-sources.ts）。本人手动补写的不受影响。
