@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import "../../../../src/kernel/agent/jobs.ts";
 import { answerAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
-import { codeChainFor, trySettleCodeChain, type CodeChain } from "../../../../src/loops/coding/tasks/code-chain.ts";
+import { codeChainFor, queueNextCodeRound, trySettleCodeChain, type CodeChain } from "../../../../src/loops/coding/tasks/code-chain.ts";
 import { recordReview, roundFindings, stopReason, applyRulings, blockingAccepted, type LeadResult } from "../../../../src/loops/coding/review/review.ts";
 import { __testHandlers, addRunEvent, createRun, runUser, getRun, listRuns, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
@@ -135,7 +135,13 @@ describe("review-lead", () => {
       // The owner accepts the change as it is.
       await answerAsk(app, decide.id, { choice: decide.options.findIndex((o) => o.label === "接受现在的改动"), by: "owner" });
       expect((await getRun(app, r2.id)).output).toMatchObject({ verdict: "approved", acceptedByOwner: true });
-      expect(((await getRun(app, ask.id)).output.codeChain as CodeChain).awaitingUser).toBe(false);
+      const chain = (await getRun(app, ask.id)).output.codeChain as CodeChain;
+      expect(chain.awaitingUser).toBe(false);
+      // The previous round reviewed a subset. The third must recover the full original plan.
+      const next = await queueNextCodeRound(app, chain, "再核对整笔退款", { manual: true });
+      expect(next!.run.input.reviewOnly).toBeUndefined();
+      await work(app, next!.run.id);
+      expect((await getRun(app, next!.run.id)).output.reviewPlan).toMatchObject({ checks: ["reviewer", "review-business", "review-style"] });
     } finally {
       await server.close();
       app.db.close();

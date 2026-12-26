@@ -750,7 +750,7 @@ ${input.task}
     return taskReview(app, run.id, { runId: run.id, signal: ctx.signal, event: ctx.event });
   }
   const { fixedReviewPlan } = await import("./review/review.ts");
-  const previousPlan = (await maybe(chain?.rounds.filter((id) => id !== run.id), (xs) => seqMap(xs, async (id) => (await getRun(app, id)).output.reviewPlan as ReviewPlan | undefined)))?.filter(Boolean).at(-1);
+  const previousChecks = continueFrom ? await (await import("./review/review-fix.ts")).previousReviewChecks(app, run.id, chain?.rounds) : undefined;
   // The owner's choice for this round on (read now: it may have been set while the round coded).
   const owned = ((await getRun(app, run.id)).input as { roundReview?: RoundReview }).roundReview;
   const metrics = await reviewMetrics(worktrees, results, input.task, app);
@@ -764,9 +764,9 @@ ${input.task}
   } else if (input.peerReviewer) {
     // The outside Agent reviews and nobody here rules: the functional check and the owner's.
     plan = fixedReviewPlan(app, metrics, ["reviewer", ...named], { maxRounds, reasons: [`由设备 ${input.peerReviewer.caller} 的外部 Agent 评审`] });
-  } else if (previousPlan) {
+  } else if (previousChecks) {
     // Later rounds keep the checks the first one chose, with what the owner named since.
-    plan = fixedReviewPlan(app, metrics, [...previousPlan.checks, ...named], { maxRounds, reasons: ["沿用上一轮的评审项"] });
+    plan = fixedReviewPlan(app, metrics, [...previousChecks, ...named], { maxRounds, reasons: ["沿用最近一次完整评审的评审项"] });
     if (input.reviewOnly?.length) {
       // Named by review-lead, or the checks whose findings the owner chose to fix (review-fix.ts).
       const only = plan.checks.filter((c) => input.reviewOnly!.includes(c));
