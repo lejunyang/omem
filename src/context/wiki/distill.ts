@@ -301,8 +301,8 @@ export async function scout(ctx: RunContext) {
 
 // ---------------------------------------------------------------- batches
 
-/** Whose quota a role's run for this account would start on now, or why no AI can take it. */
-async function roleAccount(app: App, role: RoleName, userId: string): Promise<{ payer: string } | { problem: string }> {
+/** Whose quota a role's run for this account would start on now and how many pages at a time, or why no AI can take it. */
+async function roleAccount(app: App, role: RoleName, userId: string): Promise<{ payer: string; pages: number } | { problem: string }> {
   try {
     return await (await import("../../kernel/agent/run/profiles.ts")).startingAccount(app, role, userId);
   } catch (e) {
@@ -395,9 +395,9 @@ async function waitingLine(app: App, at: number): Promise<Line> {
   return { turns: turns.sort((a, b) => a.last.localeCompare(b.last)), demand, slow };
 }
 
-/** The batch whose turn it is, leaving out the accounts in `skip`. */
-function pickBatch(app: App, { turns, demand, slow }: Line, skip?: ReadonlySet<string>): Batch | null {
-  const eligible = turns.filter(t => !skip?.has(t.userId));
+/** The batch whose turn it is, leaving out the spaces and the people in `skip`. */
+function pickBatch(app: App, { turns, demand, slow }: Line, skip?: { spaces: ReadonlySet<string>; users: ReadonlySet<string> }): Batch | null {
+  const eligible = turns.filter(t => !skip?.spaces.has(t.rs[0].space_id) && !skip?.users.has(t.userId));
   // 轮到页面才比较这个账号各空间的最高分，同分沿用轮转顺序。
   let next = eligible[0];
   if (!next) return null;
@@ -434,8 +434,9 @@ async function startOutlines(app: App, at: number): Promise<Run[]> {
 /**
  * Called on the patrol's tick: settle what writing runs finished, queue new leads and the next lead check,
  * and queue the next writing batches. A space is written for the account it belongs to, on the AI that account
- * may use. An account has one batch at a time, its pages included, and a day's share counted on whose quota it
- * spends; several accounts write side by side, and one that cannot start now leaves its turn to the next in line.
+ * may use, one batch at a time with its pages, so that a plan sees the pages of the one before. Whose quota it spends
+ * bounds the rest: a day's share, and no further batch while the pages still to come keep that AI busy
+ * (`pagesAtOnce`). Several batches are written side by side, and one that cannot start leaves its turn to the next in line.
  */
 export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]> {
   // The patrol calls this from the core; with the wiki module off nothing is checked or written.
@@ -446,22 +447,29 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   if (!wikiWritesItself(app)) return started;
   started.push(...await startOutlines(app, at));
   const { runsPerDay, parallel } = limits(app).writing;
-  const writing = await all<{ user_id: string; payer: string | null }>(app.db, `select distinct r.user_id, coalesce(r.payer_id, b.payer_id) payer from runs r left join runs b on b.id = r.parent_id
-    where r.status in ('queued','running') and (r.kind = 'distill' or b.kind = 'distill')`);
-  let room = parallel - new Set(writing.map(r => r.user_id)).size;
+  const writing = await all<{ batch: string | null; space_id: string; payer: string; plans: string | null }>(app.db, `select case when r.kind = 'distill' then r.id when b.kind = 'distill' then b.id end batch,
+    r.space_id, coalesce(r.payer_id, b.payer_id, r.user_id) payer, case when r.kind = 'distill' then r.input end plans
+    from runs r left join runs b on b.id = r.parent_id where r.status in ('queued','running') and r.kind in ('distill','wiki-write','wiki-resolve')`);
+  const batches = writing.filter(r => r.batch);
+  let room = parallel - new Set(batches.map(r => r.batch)).size;
   if (!runsPerDay || room <= 0) return started;
+  // 每个账号还要写几页：排队和在写的，加上还在规划的（一条提名最多一页；别的类别一批只占一个位子）。
+  const ahead = new Map<string, number>(), add = (payer: string, n: number) => ahead.set(payer, (ahead.get(payer) ?? 0) + n);
+  const toCome = (b: { group?: string; ids?: string[] }) => b.group === "page" ? b.ids?.length ?? 1 : 1;
+  for (const r of writing) add(r.payer, toCome(json(r.plans, {})));
   const today = new Map((await all<{ payer: string; n: number }>(app.db, "select coalesce(payer_id, user_id) payer, count(*) n from runs where kind = 'distill' and created_at >= ? group by 1",
     new Date(at - DAY).toISOString())).map(r => [r.payer, r.n]));
-  const taken = new Set(writing.flatMap(r => [r.user_id, r.payer ?? r.user_id]));
+  const skip = { spaces: new Set(batches.map(r => r.space_id)), users: new Set<string>() };
   const line = await waitingLine(app, at);
-  for (let next = pickBatch(app, line, taken); next && room > 0; next = pickBatch(app, line, taken)) {
+  for (let next = pickBatch(app, line, skip); next && room > 0; next = pickBatch(app, line, skip)) {
     const { space, userId } = next;
-    taken.add(userId);
+    skip.spaces.add(space);
     const ai = await roleAccount(app, "wiki-writer", userId);
-    if ("problem" in ai || (ai.payer !== userId && taken.has(ai.payer)) || (today.get(ai.payer) ?? 0) >= runsPerDay) continue;
+    if ("problem" in ai || (ahead.get(ai.payer) ?? 0) >= ai.pages || (today.get(ai.payer) ?? 0) >= runsPerDay) { skip.users.add(userId); continue; }
     if (userId !== await spaceJobUser(app, space) || !await can(app, userId, "space.read", space)) continue;
-    taken.add(ai.payer);
     started.push(await startBatch(app, next, userId));
+    add(ai.payer, toCome(next));
+    today.set(ai.payer, (today.get(ai.payer) ?? 0) + 1);
     room--;
   }
   return started;
