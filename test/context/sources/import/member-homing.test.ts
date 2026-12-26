@@ -187,12 +187,15 @@ describe("a member's documents becoming team knowledge", () => {
     const meta = { wikiSpaceId: "kb" };
     const a = await upsertSource(app, doc("草稿", meta));
     const b = await upsertSource(app, doc("乙", meta));
+    const hidden = await upsertSource(app, doc("丙", meta));
+    await run(app.db, "update sources set attention = 'ignore' where id = ?", hidden.id);
     const original = await upsertSource(app, { ...doc("乙", meta, "project-a"), uri: "https://tenant.larkoffice.com/wiki/node-b", archive: false });
     await sweepMemberHoming(app);
     expect((await getSource(app, a.id)).spaceId).toBe("personal-ann");
     await setDocCapture(app, "ann", { teamHoming: true });
     expect(await sweepMemberHoming(app, 0)).toBe(0);
     expect(await listRuns(app, {})).toHaveLength(0);
+    expect((await getSource(app, hidden.id)).spaceId).toBe("personal-ann");
     expect(await getSource(app, a.id)).toMatchObject({ spaceId: "project-a", visibility: "lark-access" });
     expect(await getSource(app, b.id)).toMatchObject({ id: original.id, spaceId: "project-a" });
     expect(await one(app.db, "select evidence from source_viewers where source_id=? and user_id='ann'", original.id)).toEqual({ evidence: "captured" });

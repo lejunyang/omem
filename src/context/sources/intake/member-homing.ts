@@ -103,7 +103,8 @@ export async function fileForMember(app: App, member: string, s: Pick<Source, "i
 const KB_NIGHTLY = 300;
 type Candidate = { id: string; space: string };
 
-/** File mapped documents first. The archivist's separate budget goes to new leads before the backlog. */
+/** File mapped documents first. The archivist's separate budget goes to new leads before the backlog.
+ * One marked “忽略” stays out of search where it is: it is not carried into a team space. */
 export async function sweepMemberHoming(app: App, limit = app.config.archive.nightly) {
   const { MEMBER_PENDING, queueArchive } = await import("./archive.ts");
   const { DRAFT_QUIET_DAYS, lastChanged, leftAlone } = await import("./doc-homing.ts");
@@ -126,7 +127,7 @@ export async function sweepMemberHoming(app: App, limit = app.config.archive.nig
       `select s.id, s.hash, s.meta, s.captured_at, s.updated_at, r.mode, r.reason, r.pending, r.decision_hash, r.verdict, r.suggested,
           case when r.verdict in ('unsure', 'readers') then (select m.detail from source_moves m where m.source_id = s.id order by m.id desc limit 1) end detail
         from sources s left join source_routes r on r.source_id = s.id
-        where s.space_id = ? and s.kind = 'doc' and s.deleted_at is null and s.visibility <> 'private'
+        where s.space_id = ? and s.kind = 'doc' and s.deleted_at is null and s.visibility <> 'private' and coalesce(s.attention, '') <> 'ignore'
           and coalesce(r.mode, '') <> 'manual' and coalesce(r.verdict, '') <> 'proposed'
           and (json_extract(s.meta, '$.wikiSpaceId') in (select id from wiki_spaces where status = 'mapped' union select wiki_space_id from wiki_node_homes)
             or r.verdict in ('unsure', 'draft', 'readers') or r.source_id is null or (r.mode = 'binding' and r.reason = '采集入口指定空间' and r.decision_hash is null))
