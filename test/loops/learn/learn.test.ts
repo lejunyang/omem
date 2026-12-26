@@ -141,6 +141,73 @@ describe("learning goals", () => {
     } finally { role.mockRestore(); app.db.close(); }
   });
 
+  it("拒绝无效的提醒时间和新卡数，设为零只提醒复习", async () => {
+    const app = await testApp();
+    try {
+      const userId = "owner", spaceId = "personal";
+      const goal = await upsertGoal(app, undefined, { userId, spaceId, title: "练习", remindAt: "0:00", dailyNew: 0 });
+      for (const remindAt of ["", "24:00", "13:60", "8:99"])
+        await expect(upsertGoal(app, goal.id, { userId, remindAt })).rejects.toThrow("提醒时间");
+      for (const dailyNew of [-1, 1.5, 101])
+        await expect(upsertGoal(app, goal.id, { userId, dailyNew })).rejects.toThrow("新卡");
+      await createCard(app, { userId, spaceId, front: "例句", back: "释义", goalId: goal.id });
+      await learningTick(app);
+      expect(await listRuns(app, { kind: "learn-feed" })).toHaveLength(0);
+      expect((await listNotifications(app, userId)).some(n => n.body.includes("1 张卡到期"))).toBe(true);
+    } finally { app.db.close(); }
+  });
+
+  it("出卡执行中不再排队，失败不跳过材料，卡片备好后再提醒", async () => {
+    const app = await testApp();
+    const role = vi.spyOn(runner, "runRole").mockRejectedValueOnce(new Error("出卡失败"))
+      .mockResolvedValue({ text: "已出卡", profileId: "fake" } as Awaited<ReturnType<typeof runner.runRole>>);
+    try {
+      const userId = "owner", spaceId = "personal";
+      const goal = await upsertGoal(app, undefined, { userId, spaceId, title: "练习", remindAt: "00:00" });
+      await upsertSource(app, { spaceId, kind: "note", uri: "note:practice", title: "例题", text: "练习" });
+      const job = await createRun(app, { kind: "learn-feed", userId, spaceId, title: "出卡", taken: true, input: { goalId: goal.id } });
+      const feed = () => __testHandlers.get("learn-feed")!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
+      await learningTick(app);
+      expect(await listRuns(app, { kind: "learn-feed" })).toHaveLength(1);
+      expect((await getGoal(app, goal.id)).lastRemindedAt).toBeNull();
+      await expect(feed()).rejects.toThrow("出卡失败");
+      expect((await getGoal(app, goal.id)).lastFedAt).toBeNull();
+      await run(app.db, "update runs set status='failed' where id=?", job.id);
+      await learningTick(app);
+      expect(await listRuns(app, { kind: "learn-feed" })).toHaveLength(1);
+      await feed();
+      expect(role.mock.calls[1][1].task).toContain("例题");
+      expect((await getGoal(app, goal.id)).lastFedAt).toBeTruthy();
+      await feed();
+      expect(role).toHaveBeenCalledTimes(2);
+      await createCard(app, { userId, spaceId, front: "例句", back: "释义", goalId: goal.id });
+      await learningTick(app);
+      await learningTick(app);
+      expect((await listNotifications(app, userId)).filter(n => n.body.includes("1 张卡到期"))).toHaveLength(1);
+    } finally { role.mockRestore(); app.db.close(); }
+  });
+
+  it("23:59 的提醒在跨过午夜的那次检查补上，每晚只发一次", async () => {
+    const app = await testApp();
+    app.config.timezone = "America/New_York";
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-03-08T04:57:00Z") }); // 3 月 7 日 23:57
+    try {
+      const userId = "owner", spaceId = "personal";
+      const goal = await upsertGoal(app, undefined, { userId, spaceId, title: "睡前练习", remindAt: "23:59", dailyNew: 0 });
+      await createCard(app, { userId, spaceId, front: "例句", back: "释义", goalId: goal.id });
+      const reminders = async () => (await listNotifications(app, userId)).filter(n => n.title.includes(goal.title));
+      await learningTick(app);
+      expect(await reminders()).toHaveLength(0);
+      vi.setSystemTime(new Date("2026-03-08T05:12:00Z"));
+      await learningTick(app);
+      await learningTick(app);
+      expect(await reminders()).toHaveLength(1);
+      vi.setSystemTime(new Date("2026-03-09T04:12:00Z")); // 夏令时，次日 00:12
+      await learningTick(app);
+      expect(await reminders()).toHaveLength(2);
+    } finally { vi.useRealTimers(); app.db.close(); }
+  });
+
   it("feeds once a day, reminds at the goal's time, and tracks progress", async () => {
     const app = await testApp();
     app.config.timezone = "UTC";
