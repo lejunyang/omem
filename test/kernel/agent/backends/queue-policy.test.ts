@@ -504,6 +504,7 @@ describe("provider queue policy", () => {
       expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(4);
       app.config.agents.queue[0].maxPosition = 2;
       app.config.agents.queue[0].dailyAfter = 1;
+      profile.env.FAKE_QUEUE = "3000";
       await expect(turn("Model One")).rejects.toMatchObject({ kind: "queue", model: "m1" });
       expect(await queueReport(app)).toMatchObject([{ model: "m1", abandonedToday: 1 }]);
       expect(await excluded(app, { ...profile, model: "m1" })).toBe(true);
@@ -630,6 +631,8 @@ describe("provider queue policy", () => {
       }
       expect(await downReason(app, actual)).toBeNull();
       app.config.agents.queue[0].maxPosition = 2;
+      // Long enough to be given up while it still queues.
+      profile.env.FAKE_QUEUE = "3000";
       await expect(turn()).rejects.toMatchObject({ kind: "queue", model });
       expect(await queueReport(app)).toEqual([expect.objectContaining({ source: "codex", model, abandonedToday: 2, until: reset })]);
       await expect(turn()).rejects.toMatchObject({ kind: "unavailable", model });
