@@ -3,7 +3,8 @@ import type { Db, SqlParams } from "./sync.ts";
 export type How = "all" | "get" | "run" | "exec";
 export type WriteMode = "alone" | "tx" | "begin";
 export interface DbEngine {
-  read(how: "all" | "get", sql: string, params: SqlParams): Promise<unknown>;
+  /** `first`: for whoever holds the turn (turn.ts). All who want to write wait for it, so it does not wait for those who only read. */
+  read(how: "all" | "get", sql: string, params: SqlParams, first?: boolean): Promise<unknown>;
   write(how: How, sql: string, params: SqlParams, as: WriteMode): Promise<unknown>;
   scan(sql: string, params: SqlParams): AsyncGenerator<unknown[]>;
   queued(): { reads: number; readers: number[]; writer: number };
@@ -18,9 +19,12 @@ export const threadWatch: { spent?: (s: Spent) => void } = {};
 const READERS = 3, MOST_READERS = 8, PATIENCE_MS = 200, QUIET_MS = 60_000;
 type Reader = { close(): Promise<void> };
 type Slot<T> = { reader: T; busy: boolean; quiet?: NodeJS.Timeout };
-type Waiting<T> = { go: (slot: Slot<T>) => void; fail: (error: Error) => void };
+type Waiting<T> = { go: (slot: Slot<T>) => void; fail: (error: Error) => void; first: boolean };
 
-/** A slow query occupies just its reader. The first idle reader takes the oldest request. */
+/**
+ * A slow query occupies just its reader. The first idle reader takes the oldest request, `first` ones before all others.
+ * When even `MOST_READERS` are all at something slow, a `first` one still gets a reader of its own.
+ */
 export class Readers<T extends Reader> {
   private readonly create: () => T;
   private readonly slots: Slot<T>[];
@@ -35,14 +39,14 @@ export class Readers<T extends Reader> {
   private look() {
     this.looking ??= setTimeout(() => {
       this.looking = undefined;
-      if (!this.line.length || this.slots.length >= MOST_READERS) return;
+      if (!this.line.length || this.slots.length >= MOST_READERS + Number(this.line[0].first)) return;
       const slot = { reader: this.create(), busy: true };
       this.slots.push(slot);
       this.line.shift()!.go(slot);
       if (this.line.length) this.look();
     }, PATIENCE_MS).unref();
   }
-  async use(fn: (reader: T, line: number) => Promise<unknown>) {
+  async use(fn: (reader: T, line: number) => Promise<unknown>, first = false) {
     if (this.closed) throw new Error("database is not open");
     let slot = this.slots.find(s => !s.busy), line = 0;
     if (slot) {
@@ -50,7 +54,7 @@ export class Readers<T extends Reader> {
       clearTimeout(slot.quiet);
     } else {
       const asked = performance.now();
-      slot = await new Promise<Slot<T>>((go, fail) => { this.line.push({ go, fail }); this.look(); });
+      slot = await new Promise<Slot<T>>((go, fail) => { this.line[first ? "unshift" : "push"]({ go, fail, first }); this.look(); });
       line = performance.now() - asked;
     }
     try { return await fn(slot.reader, line); }

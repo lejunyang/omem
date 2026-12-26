@@ -126,12 +126,12 @@ const WRITES = /^\s*(?:insert|update|delete|replace|create|drop|alter|savepoint|
 function here(db: Db, how: How, sql: string, params: SqlParams): unknown {
   return how === "all" ? sync.all(db, sql, ...params) : how === "get" ? sync.one(db, sql, ...params) : how === "run" ? sync.run(db, sql, ...params) : sync.exec(db, sql);
 }
-async function send(db: Db, how: How, sql: string, params: SqlParams, writes: boolean): Promise<unknown> {
+async function send(db: Db, how: How, sql: string, params: SqlParams, writes: boolean, first: boolean): Promise<unknown> {
   const c = connOf(db);
   const tx = openTxOf(db);
   if (!tx && c.txOpen && (writes || !c.engine)) await behindTx(c);
   if (!c.engine) return here(db, how, sql, params);
-  const result = tx || writes ? c.engine.write(how, sql, params, tx ? "tx" : "alone") : c.engine.read(how as "all" | "get", sql, params);
+  const result = tx || writes ? c.engine.write(how, sql, params, tx ? "tx" : "alone") : c.engine.read(how as "all" | "get", sql, params, first);
   if (!SQL_RECORDING) return result;
   const entry = how === "get" ? "one" : how, frames = recordSql(entry, sql);
   return result.then(
@@ -141,9 +141,9 @@ async function send(db: Db, how: How, sql: string, params: SqlParams, writes: bo
 }
 function ask(db: Db, how: How, sql: string, params: SqlParams): Promise<unknown> {
   const writes = how === "run" || how === "exec" || WRITES.test(sql), t = currentTurn();
-  if (t) return inTurn(t, sql, () => send(db, how, sql, params, writes));
+  if (t) return inTurn(t, sql, () => send(db, how, sql, params, writes, true));
   if (writes) mayWrite(sql);
-  return writes ? dbTurn(() => ask(db, how, sql, params)) : send(db, how, sql, params, writes);
+  return writes ? dbTurn(() => ask(db, how, sql, params)) : send(db, how, sql, params, writes, false);
 }
 
 export function all<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): Promise<T[]> { return ask(db, "all", sql, params) as Promise<T[]>; }

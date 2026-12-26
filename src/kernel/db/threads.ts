@@ -83,8 +83,8 @@ export class DbThreads implements DbEngine {
     this.scanner = new Thread(path, "scan");
     this.readers = new Readers(() => new Thread(path, "read"));
   }
-  read(how: "all" | "get", sql: string, params: SqlParams): Promise<unknown> {
-    return this.readers.use((r, line) => r.ask({ how, sql, params: params as SQLInputValue[] }, line));
+  read(how: "all" | "get", sql: string, params: SqlParams, first?: boolean): Promise<unknown> {
+    return this.readers.use((r, line) => r.ask({ how, sql, params: params as SQLInputValue[] }, line), first);
   }
   /** `alone`: a write that belongs to no transaction, which may share a commit with those beside it. `tx`: part of the open one. */
   write(how: How, sql: string, params: SqlParams, as: WriteMode): Promise<unknown> {

@@ -29,6 +29,7 @@ export class PostgresDriver implements DbEngine {
   private readonly writer: Connection;
   private readonly readers?: Readers<Connection>;
   private readonly scans = new Set<Connection>();
+  private idleScan?: Connection;
   private readonly tables: TableShape[];
   private readonly metadata: MetadataProvider;
   private readonly cache = new Map<string, Plan>();
@@ -79,9 +80,9 @@ export class PostgresDriver implements DbEngine {
     const out = await rows(result.columns, result.rows, plan, how === "get" ? 1 : undefined);
     return how === "get" ? out[0] : out;
   }
-  read(how: "all" | "get", sql: string, params: SqlParams) {
+  read(how: "all" | "get", sql: string, params: SqlParams, first?: boolean) {
     const ask = (conn: Connection, line: number) => conn.ask("read", sql, () => this.query(conn, how, sql, params), line);
-    return this.readers && !this.manualTransaction ? this.readers.use(ask) : ask(this.writer, 0);
+    return this.readers && !this.manualTransaction ? this.readers.use(ask, first) : ask(this.writer, 0);
   }
   write(how: How, sql: string, params: SqlParams, as: WriteMode): Promise<unknown> {
     if (how === "exec") {
@@ -97,11 +98,12 @@ export class PostgresDriver implements DbEngine {
     }
     return this.writer.ask("write", sql, () => this.query(this.writer, how, sql, params));
   }
-  /** Each live portal owns its connection, including when the consumer starts a nested scan. */
+  /** Each live portal owns its connection, including when the consumer starts a nested scan. One is kept for the next scan. */
   async *scan(sql: string, params: SqlParams) {
     if (this.closing) throw new SqlDriverError("disconnected");
     const plan = this.plan(sql), values = reorderParameters(plan.translation.parameters, params);
-    const conn = new Connection(this.options);
+    const conn = this.idleScan ?? new Connection(this.options);
+    this.idleScan = undefined;
     this.scans.add(conn);
     try {
       const cursor = await conn.ask("scan", sql, () => conn.call(t => t.cursor(plan.sql, values)));
@@ -116,18 +118,22 @@ export class PostgresDriver implements DbEngine {
       }
     } finally {
       this.scans.delete(conn);
-      await conn.close();
+      if (this.closing || this.idleScan || !conn.connected) await conn.close();
+      else this.idleScan = conn;
     }
   }
   queued() { return { ...(this.readers?.queued() ?? { reads: 0, readers: [] }), writer: this.writer.load }; }
   close() {
-    return this.closing ??= Promise.all([this.writer.close(), this.readers?.close(), ...Array.from(this.scans, s => s.close())]).then(() => {});
+    return this.closing ??= Promise.all([this.writer.close(), this.readers?.close(), this.idleScan?.close(), ...Array.from(this.scans, s => s.close())]).then(() => {});
   }
 
   /** Explicit session operations for schema management and driver scripts. */
   async setStatementTimeout(ms: number) {
-    // The serial read worker also opens a separate session for each scan.
+    // Scans have a session of their own. The next one starts with this limit.
     this.options.connection.statement_timeout = ms;
+    const idle = this.idleScan;
+    this.idleScan = undefined;
+    await idle?.close();
     await this.native(`set statement_timeout = ${ms}`);
   }
   native(sql: string, values: WireValue[] = []): Promise<SqlRow[]> {

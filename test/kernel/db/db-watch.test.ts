@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { all, dbRead, dbThreads, dbTurn, oneAtATime, exec, one, openDb, run, startDbThreads, stopDbThreads, type Db } from "../../../src/core/db.ts";
 import { dbStats, resetDbStats, startDbWatch, takeDbWindow } from "../../../src/kernel/base/diagnostics/db-watch.ts";
+import { Readers } from "../../../src/kernel/db/engine.ts";
 import { threadWatch } from "../../../src/kernel/db/threads.ts";
 import { turnWatch } from "../../../src/kernel/db/turn.ts";
 
@@ -28,6 +29,33 @@ it("a few slow queries at once do not keep the small ones waiting", async () => 
   expect(dbThreads(db)!.queued().readers.length).toBe(4);
   await Promise.all(slow);
 }, 60_000);
+
+it("whoever holds the turn goes before those who only read, and has a reader even when all are at something slow", async () => {
+  const read = vi.spyOn(dbThreads(db)!, "read"), sql = "select v from n where id = 1";
+  await one(db, sql);
+  await dbRead(() => one(db, sql));
+  await dbTurn(() => one(db, sql));
+  expect(read.mock.calls.map((c) => c[3])).toEqual([false, false, true]);
+
+  vi.useFakeTimers();
+  try {
+    let made = 0;
+    const ends: (() => void)[] = [], order: string[] = [];
+    const readers = new Readers(() => (made++, { close: async () => {} }));
+    const slow = Array.from({ length: 8 }, () => readers.use(() => new Promise<void>((end) => ends.push(end))));
+    await vi.advanceTimersByTimeAsync(5000);
+    const reads = [1, 2].map((n) => readers.use(async () => { order.push(`read ${n}`); }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([made, order]).toEqual([8, []]);
+    const turn = readers.use(async () => { order.push("turn"); }, true);
+    await vi.advanceTimersByTimeAsync(250);
+    await Promise.all([turn, ...reads]);
+    expect([made, order]).toEqual([9, ["turn", "read 1", "read 2"]]);
+    for (const end of ends) end();
+    await Promise.all(slow);
+    await readers.close();
+  } finally { vi.useRealTimers(); }
+});
 
 it("counts queries, slow ones by name, and how long writers waited for each other", async () => {
   const size = await slowly(600), told = vi.spyOn(console, "warn").mockImplementation(() => {});
