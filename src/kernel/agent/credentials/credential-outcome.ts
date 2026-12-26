@@ -143,11 +143,30 @@ export function callResource(command: CredentialCommand, args: string[], operati
   return operation?.dynamic ? operation.resource : commandResource(command, args);
 }
 
-/** Only a concrete resource and a live precheck can qualify a read for resource lending. */
-export function readResource(entry: NonNullable<ReturnType<typeof credentialCommand>>, args: string[],
-  checked: Awaited<ReturnType<typeof credentialReadOnly>> & { operation: DescribedOperation | null }) {
-  if (!entry.method.signal.aborted && entry.method.precheck && checked.read && checked.operation?.lendable !== false && (checked.declared || checked.operation))
-    return callResource(entry.command, args, checked.operation);
+type CheckedRead = Awaited<ReturnType<typeof credentialReadOnly>> & { operation: DescribedOperation | null };
+const noRetry = {
+  inactive: "凭据插件已停用",
+  dynamic: "这次操作需要插件单独确认",
+  restricted: "这项操作不允许借用登录",
+  notRead: "无法确认这条命令只读",
+  resource: "无法确定要核验的资源",
+  precheck: "凭据插件没有提供读取权限预检",
+} as const;
+type ReadBlock = keyof typeof noRetry;
+
+/** Use the same criteria for the agent's explanation and the actual resource loan. */
+function readTarget(entry: NonNullable<ReturnType<typeof credentialCommand>>, args: string[], checked: CheckedRead):
+  { resource: string; blocked?: never } | { resource?: never; blocked: ReadBlock } {
+  if (entry.method.signal.aborted) return { blocked: "inactive" };
+  if (checked.operation?.lendable === false) return { blocked: "restricted" };
+  if (!checked.read || !checked.declared && !checked.operation) return { blocked: "notRead" };
+  const resource = callResource(entry.command, args, checked.operation);
+  if (!resource) return { blocked: "resource" };
+  return entry.method.precheck ? { resource } : { blocked: "precheck" };
+}
+
+export function readResource(entry: NonNullable<ReturnType<typeof credentialCommand>>, args: string[], checked: CheckedRead) {
+  return readTarget(entry, args, checked).resource;
 }
 
 function parseObject(s: string): object | undefined {
@@ -210,38 +229,28 @@ export function classifyFailure(command: CredentialCommand, output: string, fail
 }
 
 /**
- * A member's write command his own login had no permission for, by member, command kind and exact
+ * A member's write command his own login had no permission for, by member, credential kind, executable and exact
  * arguments, for a day: running the very same command again asks the owner whether it may run on his
  * login this once (credential-execution.ts ownerWriteExecution). Kept in memory: after a restart the
  * member's login is simply tried first again.
  */
 const deniedWrites = new Map<string, number>();
 const DENIED_WRITE_MS = 86_400_000;
-const deniedKey = (user: string, kind: string, args: string[]) => [user, kind, digest(args)].join("\n");
-export function deniedWrite(user: string, kind: string, args: string[]) {
-  const at = deniedWrites.get(deniedKey(user, kind, args));
+const deniedKey = (user: string, kind: string, command: string, args: string[]) => digest([user, kind, executableName(command), args]);
+export function deniedWrite(user: string, kind: string, command: string, args: string[]) {
+  const at = deniedWrites.get(deniedKey(user, kind, command, args));
   return !!at && Date.now() - at < DENIED_WRITE_MS;
 }
-export function clearDeniedWrite(user: string, kind: string, args: string[]) { deniedWrites.delete(deniedKey(user, kind, args)); }
+export function clearDeniedWrite(user: string, kind: string, command: string, args: string[]) { deniedWrites.delete(deniedKey(user, kind, command, args)); }
 
 /** Only for explaining a failure. Git lends the SSH connection separately, never the whole command on this basis. */
 export function gitRemoteRead(command: string, args: string[]) {
   return executableName(command) === "git" && remoteGit(args, "read");
 }
 
-/**
- * The owner approved, on the command gate's card that already said so (command-gate.ts ownerLend), that this
- * call of a member's run uses his login: ownerWriteExecution takes that yes instead of a second card. In
- * memory, once, for half an hour; after a restart the owner is simply asked on the lending card.
- */
-const lentOnGate = new Map<string, number>();
-const lentKey = (runId: string, argsHash: string) => [runId, argsHash].join("\n");
-/** `argsHash`: the gate's digest of the argv (the card keeps no arguments in the clear). */
-export function noteOwnerLent(runId: string, argsHash: string) { lentOnGate.set(lentKey(runId, argsHash), Date.now()); }
-export function takeOwnerLent(runId: string, args: string[]) {
-  const key = lentKey(runId, digest(args)), at = lentOnGate.get(key);
-  lentOnGate.delete(key);
-  return !!at && Date.now() - at < 30 * 60_000;
+/** A gate card that also lends the owner's login is bound to one complete invocation. */
+export function writeLoanKey(runId: string, member: string, kind: string, command: string, args: string[], cwd: string) {
+  return digest([runId, member, kind, executableName(command), args, cwd]);
 }
 
 /** Why a credential command failed, as the plugin (its outcome hook or declared outcomes) or the agent's report (report_command_trouble) say. */
@@ -283,16 +292,19 @@ export async function pluginOutcome(app: App, entry: NonNullable<ReturnType<type
  * `verdict`: the agent's reading of a failure omem did not recognize (credential-report.ts), acted on as if the
  * plugin had said so (the plugin's hook was asked about the report first); the execution itself was recorded when it ended.
  */
-export async function credentialOutcome(app: App, user: string, runId: string, req: z.infer<typeof outcomeSchema> & { retryOf?: string }, remind = true, onBehalf = false,
+export async function credentialOutcome(app: App, user: string, runId: string, req: z.infer<typeof outcomeSchema> & { retryOf?: string; expectedMethod?: Method }, remind = true, onBehalf = false,
   verdict?: CommandTrouble, reported = Date.now()): Promise<{ reason?: OutcomeReason; applyUrl?: string | null; notice?: string; why?: string; unrecognized?: boolean; executionId?: string;
     /** The login the failure is about when it is not the command's own credential (troubleLogin). */
     login?: Method }> {
   const entry = credentialCommand(req.command, req.args);
+  // Host executions know which registration ran the command. An empty result for an unregistered
+  // wrapper command must never stand for a successful loan, including after a plugin reload.
+  if (req.expectedMethod && entry?.method !== req.expectedMethod) return { reason: "failed" };
   if (!entry) return {};
   const { method, command } = entry;
   // A failed internal retry is audited separately. The agent sees the requester's
   // original error, so it keeps its place in the history, even across parallel calls.
-  const record = (reason?: OutcomeReason) => req.retryOf && (reason || req.code !== 0) ? undefined : rememberExecuted(runId, { holder: user, command: req.command, args: req.args, cwd: req.cwd ?? "",
+  const record = (reason?: OutcomeReason) => req.retryOf && reason ? undefined : rememberExecuted(runId, { holder: user, command: req.command, args: req.args, cwd: req.cwd ?? "",
     code: req.code, output: req.output, plugin: method.kind, sandbox: false, reason, remind, onBehalf });
   const canAskOwner = remind && user !== OWNER && app.config.credentials.ownerFallback;
   const member = command.describe ? await runBeneficiary(app, runId) : user;
@@ -300,6 +312,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   const described = command.describe ? await describeCall(app, entry, call) : null;
   // The plugin's code first; without an answer from it, the declared JSON fields.
   const hook = verdict ? null : await pluginOutcome(app, entry, { holder: user, runId, command: req.command, args: req.args, cwd: req.cwd, code: req.code, output: req.output }, undefined, described);
+  if (method.signal.aborted) return { reason: "failed" };
   const seen = { plugin: method.kind, program: baseName(req.command), argsHash: digest(req.args), holder: user, runId };
   if (hook && hook.reason !== "ok" && hook.reason !== "failed") await pluginRecognized(app, seen.plugin, seen.program, req.output);
   const frame = !verdict && (!hook || hook.reason === "denied" && !hook.applyUrl) ? resultFrame(req.output, req.code) : undefined;
@@ -315,16 +328,21 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   }
   // A new protocol signal may start a resource precheck, never the legacy no-precheck
   // fallback, a write approval or a dynamic query. The gate still rechecks the exact call.
-  let diagnosticDenial = common?.reason === "denied" && !priorMessageDenial(frame, req.code) && !verdict && !hook && !declaredResult;
-  if (diagnosticDenial && !described?.dynamic && (!described || described.effect === "read")) {
-    const checked = await credentialReadOnly(app, entry, call, described, false);
-    if (readResource(entry, req.args, { ...checked, operation: described })) diagnosticDenial = false;
+  let diagnosticDenial: ReadBlock | undefined;
+  if (common?.reason === "denied" && !priorMessageDenial(frame, req.code) && !verdict && !hook && !declaredResult) {
+    if (described?.dynamic) diagnosticDenial = "dynamic";
+    else if (described && described.effect !== "read") diagnosticDenial = "notRead";
+    else {
+      const checked = await credentialReadOnly(app, entry, call, described, false);
+      diagnosticDenial = readTarget(entry, req.args, { ...checked, operation: described }).blocked;
+    }
   }
   // An authentication error is evidence about this request, not the account. Only
   // a matching, previously confirmed login example can ask the credential to check itself.
   const learned = described?.dynamic || verdict || hook || declaredResult || (common?.definitive && !common.authentication) ? null :
     await learnedTrouble(app, { ...seen, code: req.code, output: req.output }, common?.authentication ? ["expired", "unauthenticated"] : undefined);
   const succeeded = !verdict && (hook ? hook.reason === "ok" : req.code === 0 && !declaredResult && !common);
+  if (method.signal.aborted) return { reason: "failed" };
   const resource = (verdict ?? hook)?.resource ?? callResource(command, req.args, described);
   if (req.retryOf) {
     const latest = executedCommands(runId, req.command, req.args)[0];
@@ -355,9 +373,9 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   if (result.reason === "failed") {
     if (diagnosticDenial) {
       const url = user === await runBeneficiary(app, runId) ? result.applyUrl : null;
-      const message = "当前账号没有这个资源的权限。这次调用不满足自动换登录重查的条件。";
+      const message = `当前账号没有这个资源的权限。${noRetry[diagnosticDenial]}，不满足自动换登录重查的条件。`;
       await recordIncident(app, { area: "command", code: "access", severity: "warn", runId, message,
-        fingerprint: `access:${method.kind}:${command.name}`, detail: { command: command.name } });
+        fingerprint: `access:${method.kind}:${command.name}:${diagnosticDenial}`, detail: { command: command.name, blocked: diagnosticDenial } });
       return { reason: "failed", applyUrl: url, notice: message + (url ? `可以前往 ${new URL(url).host} 申请：${url}` : "") };
     }
     // A plugin can explain a local failure without expiring the shared credential. Keep a lender's
@@ -366,6 +384,8 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       return user === await runBeneficiary(app, runId) ? { ...result, notice: hook.why } : { reason: "failed" };
     if (!hook && !declaredResult && common?.authentication)
       return { reason: "failed", notice: "这条命令未通过认证，不能据此判断账号已过期。" };
+    if (!hook && !declaredResult && common?.network)
+      return { reason: "failed", notice: "网络或服务暂时不可用，保留当前登录和权限记录。" };
     if (!hook && !declaredResult && common?.definitive)
       return { reason: "failed", notice: "命令返回了错误，未确认是账号或权限问题。" };
     const hint = recorded && !recorded.loginBlocked ? failureHint(runId, recorded) : undefined;
@@ -419,7 +439,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       notice = "远端仓库拒绝了读取。请核对仓库地址和读取权限。";
     } else if (!read && description?.lendable !== false) {
       for (const [key, at] of deniedWrites) if (Date.now() - at >= DENIED_WRITE_MS) deniedWrites.delete(key);
-      deniedWrites.set(deniedKey(user, method.kind, req.args), Date.now());
+      deniedWrites.set(deniedKey(user, method.kind, command.name, req.args), Date.now());
       const effect = description?.effect === "unknown" ? "还未认定这条命令的性质。" : "这是写操作。";
       notice = (notice ? notice + " " : "") + `${effect}可以先让${await userName(app, user)}自己申请权限；要请${await nameForOthers(app, OWNER)}用他的${method.name}执行这一次，就原样再运行同一条命令，omem 会发卡片请他批准（只对这一次有效）。`;
     }

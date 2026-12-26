@@ -13,7 +13,7 @@ const base: CredentialCallFacts = {
   borrowedAi: false,
   reportsOutcomes: true,
   deniedWrite: false,
-  ownerApproval: "missing",
+  ownerApproval: false,
   fallbackContext: true,
   ownerFallbackEnabled: false,
   lending: "auto",
@@ -31,8 +31,7 @@ const cases: [string, Partial<CredentialCallFacts>, Route][] = [
   ["先取上一次未识别的结果", { retryUnknown: true, retryDenied: true, lending: "off" }, { kind: "retry-unknown" }],
   ["关掉出借后拒绝无权重试", { retryDenied: true, lending: "off" }, { kind: "deny", reason: "lending-changed" }],
   ["没有资源权限记录时拒绝无权重试", { retryDenied: true }, { kind: "deny", reason: "no-loan" }],
-  ["预先消耗闸门批准", { deniedWrite: true, ownerFallbackEnabled: true, ownerApproval: "unchecked" }, { kind: "take-owner-approval" }],
-  ["已取得批准的只读调用", { deniedWrite: true, ownerFallbackEnabled: true, ownerApproval: "granted" }, { kind: "owner-write", approved: true }],
+  ["已取得批准的只读调用", { deniedWrite: true, ownerFallbackEnabled: true, ownerApproval: true }, { kind: "owner-write", approved: true }],
   ["曾被拒的写调用还需要本人批准", { readOnly: false, deniedWrite: true, ownerFallbackEnabled: true }, { kind: "owner-write", approved: false }],
   ["先查登录和资源权限", { ownLogin: "unchecked" }, { kind: "check-login", accessResource: "project:sample" }],
   ["没有可借资源时只查登录", { ownLogin: "unchecked", pluginActive: false }, { kind: "check-login", accessResource: "" }],
@@ -49,7 +48,7 @@ it.each(cases)("%s", (_name, facts, expected) => {
 
 type Change = { [K in keyof CredentialCallFacts]: [K, CredentialCallFacts[K]] }[keyof CredentialCallFacts];
 const denied = { knownDenied: true };
-const writeApproval = { deniedWrite: true, ownerFallbackEnabled: true, ownerApproval: "granted" } as const;
+const writeApproval = { deniedWrite: true, ownerFallbackEnabled: true, ownerApproval: true } as const;
 const executor = { borrowedAi: true, executor: true, hasSandbox: true };
 const changes: [Partial<CredentialCallFacts>, Change, Route["kind"], Route["kind"]][] = [
   [writeApproval, ["caller", "owner"], "owner-write", "unhandled"],
@@ -63,7 +62,7 @@ const changes: [Partial<CredentialCallFacts>, Change, Route["kind"], Route["kind
   [{}, ["borrowedAi", true], "unhandled", "requester-login"],
   [denied, ["reportsOutcomes", false], "lend-denied", "unhandled"],
   [writeApproval, ["deniedWrite", false], "owner-write", "owner-fallback"],
-  [writeApproval, ["ownerApproval", "missing"], "owner-write", "owner-fallback"],
+  [writeApproval, ["ownerApproval", false], "owner-write", "owner-fallback"],
   [writeApproval, ["fallbackContext", false], "owner-write", "unhandled"],
   [writeApproval, ["ownerFallbackEnabled", false], "owner-write", "unhandled"],
   [denied, ["lending", "off"], "lend-denied", "unhandled"],
@@ -83,19 +82,19 @@ it("每个事实都有单变量用例", () => {
   expect(new Set(changes.map(([, [field]]) => field))).toEqual(new Set(Object.keys(base)));
 });
 
-it("枚举 4608 种主要事实组合并核对执行边界", () => {
+it("枚举 6144 种主要事实组合并核对执行边界", () => {
   const callers = ["inactive", "guest", "owner", "member"] as const;
   const lendingModes = ["off", "confirm", "auto"] as const;
-  const approvals = ["unchecked", "missing", "granted"] as const;
+  const approvals = [false, true] as const;
   const others = new Set<Route["kind"]>(["lend-denied", "lend-missing", "owner-fallback"]);
   let checked = 0;
   for (const caller of callers) for (const lending of lendingModes) for (const ownerApproval of approvals) {
-    for (let mask = 0; mask < 128; mask++) {
+    for (let mask = 0; mask < 256; mask++) {
       const bit = (n: number) => !!(mask & (1 << n));
       const facts: CredentialCallFacts = {
         ...base, caller, lending, ownerApproval,
         readOnly: bit(0), lendable: bit(1), borrowedAi: caller === "member" && bit(2),
-        deniedWrite: bit(3), ownerFallbackEnabled: bit(3), ownerSaid: bit(4),
+        deniedWrite: bit(3), ownerFallbackEnabled: bit(7), ownerSaid: bit(4),
         ownLogin: bit(5) ? "missing" : "available", knownDenied: !bit(5),
         retryUnknown: bit(6), retryDenied: !bit(6) && bit(4),
         reportsOutcomes: caller === "owner" || caller === "member" && !bit(2),
@@ -107,14 +106,14 @@ it("枚举 4608 种主要事实组合并核对执行边界", () => {
       if (route.kind === "owner-write") {
         expect(facts.lendable).toBe(true);
         // Without a prior approval this route still has to obtain one before execution.
-        expect(route.approved).toBe(ownerApproval === "granted");
+        expect(route.approved).toBe(ownerApproval);
       }
       if (caller === "inactive") expect(route.kind).toBe("unhandled");
       if (caller === "guest" && !facts.retryUnknown) expect(["check-login", "deny", "unhandled"]).toContain(route.kind);
       if (lending === "off") expect(["lend-denied", "lend-missing"]).not.toContain(route.kind);
     }
   }
-  expect(checked).toBe(4608);
+  expect(checked).toBe(6144);
 });
 
 it("沿用未识别失败的入口，具体重跑条件由执行阶段复查", () => {

@@ -322,6 +322,16 @@ it("插件能直接说明命令失败的原因，保留有效登录，借用时�
   expect(await notes()).toHaveLength(0);
   const borrowed = await credentialOutcome(app, "lender", runId, { command: name, args: read, code: 1, output: loginText });
   expect(borrowed).toEqual({ reason: "failed" });
+  for (const reason of ["failed", "ok"] as const) {
+    const privateNote = "出借人独立配置的诊断";
+    await withHook(call => call.reported ? { reason, why: privateNote } : null);
+    await credentialOutcome(app, "lender", runId, { command: name, args: read, code: 1, output: loginText });
+    const out = await report(read, { kind: "denied" });
+    expect(out.isError, out.text).toBe(false);
+    expect(out.text).toContain("插件看了这次输出");
+    expect(out.text).not.toContain(privateNote);
+    expect(await all(app.db, "select data from run_events where run_id=? and data like ?", runId, "%" + privateNote + "%")).toEqual([]);
+  }
 });
 
 it("Agent 报告后插件不同意：不按报告处理，把插件的判断告诉 Agent", async () => {
@@ -353,8 +363,14 @@ it("通用拒绝也走已有只读资源的重查流程，写入、缺资源和�
   for (const args of [write, ["show"]]) {
     const r = await outcome(args, 0, denied);
     expect(r).toMatchObject({ reason: "failed", notice: expect.stringContaining("不满足自动换登录") });
+    expect(r.notice).toContain(args === write ? "无法确认这条命令只读" : "无法确定要核验的资源");
     expect(r.retryDenied || r.retryUnknown).toBeFalsy();
   }
+  const skipped = await all<{ detail: string }>(app.db, "select detail from incidents where code='access' and run_id=?", runId);
+  expect(skipped.map(row => JSON.parse(row.detail).blocked).sort()).toEqual(["notRead", "resource"]);
+  const offline = await outcome(read, 1, "Error: connect ETIMEDOUT");
+  expect(offline.notice).toContain("网络或服务暂时不可用");
+  expect(offline.retryDenied || offline.retryUnknown).toBeFalsy();
   const query = ["show", "--project", "sample"];
   for (const message of ["API error: Unauthorized", "Error: HTTP 429", "EACCES: permission denied, open '/tmp/a'",
     "HTTP 403: token expired", "HTTP 403: Rate limit exceeded", '{"ok":false,"error":{"message":"[Errno 13] Permission denied: file"}}']) {
@@ -416,6 +432,7 @@ it("退出码零但协议明确失败仍能报告，认证、服务端和插件�
     expect((await report(read, { kind: "denied" })).text).toMatch(/明确诊断|成功/);
   };
   await blocked(1, "HTTP 401");
+  await blocked(1, '{"progress":1}\nHTTP 401');
   await blocked(0, '{"ok":false,"error":{"code":503}}');
   await withHook(() => ({ reason: "ok" }));
   await blocked(4, deniedText);

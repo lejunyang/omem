@@ -1,4 +1,5 @@
 import { seqSome } from "../../core/seq.ts";
+import { once } from "node:events";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
@@ -9,14 +10,14 @@ import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../core
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { accountHome } from "../../kernel/agent/accounts/accounts.ts";
 import { cancelAsk, conversationOfRun, createAsk, getAsk, registerAskHandler, setAskResult, type Ask } from "../../kernel/asks/asks.ts";
-import { findMember, gateOperation, signalDecision, waitDecision, type Decision } from "../../kernel/agent/commands/command-gate.ts";
+import { findMember, gateOperation, type Decision } from "../../kernel/agent/commands/command-gate.ts";
 import { threadLine } from "../../kernel/agent/credentials/credential-confirm.ts";
 import { closeDesktopExecutor, desktopViewer } from "../../kernel/agent/commands/desktop-executor.ts";
 import { browserRuleWatch, parsedBody, type HttpGateRequest, type HttpWatch } from "../../kernel/agent/commands/http-gate.ts";
 import { digest, operationWho, ruleApplies } from "../../kernel/agent/commands/operation-policy.ts";
 import { canonical, under } from "../../kernel/agent/sandbox/own-sandbox.ts";
 import { rootRun } from "../../loops/chat/progress-runs.ts";
-import { addRunEvent } from "../../kernel/agent/run/runs.ts";
+import { addRunEvent, stopRequested } from "../../kernel/agent/run/runs.ts";
 import { findThread } from "../../kernel/agent/session/threads.ts";
 import { onToolTokenRevoked, toolContextForToken } from "../../agents/tools.ts";
 import type { ToolContext } from "../../kernel/tools/context.ts";
@@ -67,8 +68,10 @@ export type Lend = {
   reopened: boolean;
   cleanup: (() => void)[];
 };
-type Pending = { token: string; runId: string; borrower: string; lender: string; profile: string; dir: string };
+type BorrowRequest = { app: App; key: string; token: string; runId: string; borrower: string; lender: string; profile: string; dir: string };
 
+type Pending = BorrowRequest & { finished: AbortSignal; cleanup: () => void; invalid?: string };
+const opening = new Map<string, { token: string; card: Promise<Ask | string> }>();
 const lends = new Map<string, Lend>();
 const pending = new Map<string, Pending>();
 const listening = new WeakSet<App>();
@@ -173,9 +176,40 @@ async function patchAskContext(app: App, id: string, patch: Record<string, unkno
   if (r) await run(app.db, "update asks set context = ? where id = ?", JSON.stringify({ ...(JSON.parse(r.context ?? "{}") as object), ...patch }), id);
 }
 
+function finishPending(id: string) {
+  const req = pending.get(id);
+  pending.delete(id);
+  req?.cleanup();
+}
+
+async function cancelPending(id: string, why: string) {
+  const req = pending.get(id);
+  if (!req || req.invalid) return;
+  req.invalid = why;
+  try { await cancelAsk(req.app, id, why); }
+  finally { finishPending(id); }
+}
+
+function registerPending(id: string, req: BorrowRequest, expiresAt: string) {
+  watchRuns(req.app);
+  const finished = new AbortController();
+  const off = onToolTokenRevoked(req.token, () => cancelPending(id, "那次运行已经结束"));
+  const timer = setTimeout(() => dbEvent(() => cancelPending(id, "主人没有回答，已过期")), Math.max(0, Date.parse(expiresAt) - Date.now())).unref();
+  pending.set(id, { ...req, finished: finished.signal, cleanup: () => { clearTimeout(timer); off(); finished.abort(); } });
+}
+
 registerAskHandler(HANDLER, async (app, ask, context) => {
+  try { await applyAnswer(app, ask, context); }
+  finally { finishPending(ask.id); }
+}, async (app, ask, context, by, answer) => {
+  if (by !== ask.userId) throw new HttpError(403, "只有资料的主人能回答");
+  if (String(context.expiresAt) <= now()) throw new HttpError(409, "借用请求已过期");
+  if (answer.choice === null) throw new HttpError(400, "请选择借不借");
+  if (!await person(app, String(context.lender)) || !await person(app, String(context.borrower))) throw new HttpError(409, "停用的用户不能借也不能被借");
+});
+
+async function applyAnswer(app: App, ask: Ask, context: Record<string, unknown>) {
   const req = pending.get(ask.id);
-  pending.delete(ask.id);
   const mode = CHOICES[ask.choice ?? 0] ?? null;
   await audit(app, ask.answeredBy ?? String(context.lender), "browser.lend.answer", String(context.profile), {
     askId: ask.id, runId: context.runId, borrower: context.borrower, lender: context.lender, mode: mode ?? "refused" });
@@ -189,25 +223,22 @@ registerAskHandler(HANDLER, async (app, ask, context) => {
       }
     }
   } else if (req) await addRunEvent(app, req.runId, "status", { text: `${await nameForOthers(app, req.lender)} 没有借出浏览器资料「${req.profile}」`, askId: ask.id });
-  signalDecision(await getAsk(app, ask.id));
-}, async (app, ask, context, by, answer) => {
-  if (by !== ask.userId) throw new HttpError(403, "只有资料的主人能回答");
-  if (String(context.expiresAt) <= now()) throw new HttpError(409, "借用请求已过期");
-  if (answer.choice === null) throw new HttpError(400, "请选择借不借");
-  if (!await person(app, String(context.lender)) || !await person(app, String(context.borrower))) throw new HttpError(409, "停用的用户不能借也不能被借");
-});
+}
+
+async function running(req: BorrowRequest) {
+  const ctx = await toolContextForToken(req.app, req.token);
+  return ctx?.runId === req.runId && ctx.userId === req.borrower && !stopRequested(req.runId) &&
+    (await one<{ status: string }>(req.app.db, "select status from runs where id = ?", req.runId))?.status === "running";
+}
 
 async function activate(app: App, req: Pending, mode: LendMode, askId: string) {
-  const live = async () => {
-    const ctx = await toolContextForToken(app, req.token);
-    if (!ctx || ctx.runId !== req.runId || (await one<{ status: string }>(app.db, "select status from runs where id = ?", req.runId))?.status !== "running")
-      throw new Error("那次运行已经结束");
-  };
-  await live();
+  if (!await running(req)) throw new Error("那次运行已经结束");
   // Opened or lent meanwhile: still one browser at a time.
   const busy = await whyBusy(app, req.lender, req.dir, req.profile);
   if (busy) throw new Error(busy);
-  await live();
+  if (!await person(app, req.lender) || !await person(app, req.borrower)) throw new Error("有一方的账号已停用");
+  if (!await running(req) || req.invalid || pending.get(askId) !== req) throw new Error("那次运行已经结束");
+  if (lenderProfile(app, req.lender, req.profile)?.dir !== req.dir) throw new Error("原来的资料目录已变更");
   if (lendOfDir(req.dir)) throw new Error("这份资料已经借给了别的运行");
   // No browser has it now (just checked): a port file left by an earlier one would make the gate ask a dead
   // port which browser is the lent one. From here the file is there only while the lent browser runs.
@@ -217,7 +248,6 @@ async function activate(app: App, req: Pending, mode: LendMode, askId: string) {
     others: new Set(), allowed: 0, denied: 0, ended: false, reopened: !!desktopViewer(req.token), cleanup: [] };
   lends.set(lend.id, lend);
   lend.cleanup.push(onToolTokenRevoked(req.token, () => dbLater(() => endLend(app, lend, "运行结束"))));
-  watchRuns(app);
   // Mounts are made when the executor starts: one already running starts again on the next aad call.
   if (lend.reopened) closeDesktopExecutor(req.token);
   await patchAskContext(app, askId, { lendId: lend.id, activatedAt: now() });
@@ -236,8 +266,12 @@ function aliasFor(profile: string) {
 function watchRuns(app: App) {
   if (listening.has(app)) return;
   listening.add(app);
+  app.events.on("outlet-close", (ask: Ask) => {
+    if (ask.handler === HANDLER && ask.status === "cancelled") finishPending(ask.id);
+  });
   app.events.on("event", (e: { type?: string; runId?: string; status?: string }) => {
     if (e.type !== "run" || !e.runId || !["done", "failed", "cancelled"].includes(e.status ?? "")) return;
+    for (const [id, req] of pending) if (req.app === app && req.runId === e.runId) dbLater(() => cancelPending(id, "那次运行已经结束"));
     for (const l of [...lends.values()]) if (l.runId === e.runId && !l.ended) dbLater(() => endLend(app, l, "运行结束"));
   });
 }
@@ -249,11 +283,14 @@ const modeHint = (mode: LendMode, lender: string) => mode === "read"
 
 async function lendText(app: App, lend: Lend) {
   const lender = await nameForOthers(app, lend.lender);
+  if (lend.ended) return "这次浏览器资料借用已经结束。";
   return `${lender}把浏览器资料「${lend.profile}」借给了这次运行（${MODE_LABEL[lend.mode]}）。用 \`aad omem-browser open ${lend.alias} [--url 网址]\` 打开它（只在这次运行里有效，不要按${lender}的资料名直接打开，那会新建一份空资料）。${modeHint(lend.mode, lender)}；${lender}自己的操作规则照样生效，审批发给${lender}。出网仍按这一轮的规则。运行结束时浏览器会关掉，登录写回${lender}的资料。${lend.reopened ? "本轮之前开的浏览器已经随执行器关掉，要用的话重新打开。" : ""}`;
 }
 
+type BorrowArgs = { owner: string; profile: string; reason: string; sites: string[]; access?: "read" | "write" };
+
 /** borrow_browser_profile. */
-export async function borrowProfile(ctx: ToolContext, a: { owner: string; profile: string; reason: string; sites: string[]; access?: "read" | "write" }) {
+export async function borrowProfile(ctx: ToolContext, a: BorrowArgs) {
   const { app } = ctx;
   if (!ctx.runId || !ctx.token || !ctx.commandSandbox || !ctx.browserProfilesRoot)
     throw new HttpError(409, "这次运行没有沙箱里的桌面执行器，借不了浏览器资料");
@@ -270,49 +307,76 @@ export async function borrowProfile(ctx: ToolContext, a: { owner: string; profil
   const writable = [ctx.browserProfilesRoot, ...(ctx.commandSandbox.own?.plan.rw ?? ctx.commandSandbox.workspace.rw)];
   if (writable.some(root => under(found.dir, canonical(root)) || under(canonical(root), found.dir)))
     return `${lenderName}的「${found.name}」在这次运行本来就能写的目录里，借用不了（单独挂进来会和它冲突）。请${lenderName}来做这一步。`;
-  const mine = (await lendsFor(ctx)).find(l => l.dir === found.dir);
+  // Only coalesce the work of opening a card. Each tool call has its own wait, even after a previous timeout.
+  const key = digest([ctx.runId, lender, found.dir]);
+  const req = { app, key, token: ctx.token, runId: ctx.runId, borrower, lender, profile: found.name, dir: found.dir };
+  let start = opening.get(key);
+  if (!start) {
+    start = { token: ctx.token, card: openCard(req, a, lenderName).finally(() => opening.delete(key)) };
+    opening.set(key, start);
+  }
+  if (start.token !== ctx.token) return "这次运行已有另一个执行器正在请求借用这份资料。";
+  const card = await start.card;
+  if (typeof card === "string") return card;
+  // An answer can be saved before activation. Wait for activation or cancellation, including a token
+  // revoked after the answer was saved. A caller timing out leaves the card open for the next call.
+  const waiting = pending.get(card.id);
+  if (waiting) await once(AbortSignal.any([waiting.finished, AbortSignal.timeout(WAIT_MS)]), "abort");
+  return answerText(app, ctx, await getAsk(app, card.id), lenderName, found.name);
+}
+
+async function openCard(req: BorrowRequest, a: BorrowArgs, lenderName: string): Promise<Ask | string> {
+  const { app, runId, borrower, lender, dir, profile, key: lendKey } = req;
+  if (!await running(req)) return "这次运行已经结束，借用请求已作废。";
+  const prior = [...pending].find(([, p]) => p.app === app && p.key === lendKey);
+  if (prior) return prior[1].token === req.token ? getAsk(app, prior[0]) : "这次运行已有另一个执行器正在请求借用这份资料。";
+  const mine = (await lendsFor(req)).find(l => l.dir === dir);
   if (mine) return lendText(app, mine);
-  const busy = await whyBusy(app, lender, found.dir, found.name);
-  if (busy) return `现在借不了${lenderName}的「${found.name}」：${busy}。同一份资料同一时间只能有一个浏览器在用，过一会儿再试，或请${lenderName}先关掉。`;
-  const lendKey = digest([ctx.runId, lender, found.dir]);
+  const busy = await whyBusy(app, lender, dir, profile);
+  if (busy) return `现在借不了${lenderName}的「${profile}」：${busy}。同一份资料同一时间只能有一个浏览器在用，过一会儿再试，或请${lenderName}先关掉。`;
   // Said no in this run already: no second card for the same thing.
   const refused = (await asksOf(app, HANDLER, "answered", lender)).find(r => r.ctx.lendKey === lendKey && !r.choice);
-  if (refused) return answerText(app, ctx, await getAsk(app, refused.id), lenderName, found.name);
+  if (refused) return getAsk(app, refused.id);
   const waiting = (await asksOf(app, HANDLER, "pending", lender)).find(r => r.ctx.lendKey === lendKey);
-  let ask: Ask | undefined = waiting ? await getAsk(app, waiting.id) : undefined;
-  if (ask && !pending.has(ask.id)) { await cancelAsk(app, ask.id, "借用请求已作废"); ask = undefined; }
-  if (!ask) {
-    const title = (await one<{ title: string }>(app.db, "select title from runs where id = ?", ctx.runId))?.title ?? "";
-    const conversation = await conversationOfRun(app, ctx.runId) ?? await conversationOfRun(app, await rootRun(app, ctx.runId, { user: OWNER }) ?? null);
-    const thread = conversation ? await findThread(app, conversation) : null;
-    const expiresAt = new Date(Date.now() + TIMEOUT_MS).toISOString();
-    const sites = a.sites.map(s => truncate(s.trim(), 200)).filter(Boolean).slice(0, 10);
-    const borrowerName = await nameForOthers(app, borrower);
-    ask = await createAsk(app, { runId: null, userId: lender, allowText: false, options: OPTIONS,
-      question: `${borrowerName}想在一次运行里借用你的浏览器资料「${found.name}」，用你在里面的登录。只借这一次运行，运行结束就收回、关掉浏览器。\n任务：${title}${threadLine(thread)}\n资料：${found.name}\n要去的网站：${sites.join("、") || "（没写）"}\n想要：${a.access === "write" ? "可写" : "只读"}\n为什么（Agent 填写）：${truncate(a.reason, 600)}\n\n只读：写请求一律拒绝。逐条问我：每个写请求发卡给你批。不管选哪种，你自己的操作规则照样生效。`,
-      ui: { head: { title: `把浏览器资料「${found.name}」借给${borrowerName}这一次运行？`, tag: { text: "10 分钟内有效", tone: "warning" } } },
-      context: { handler: HANDLER, lendKey, runId: ctx.runId, borrower, lender, profile: found.name, sites, expiresAt } });
-    pending.set(ask.id, { token: ctx.token, runId: ctx.runId, borrower, lender, profile: found.name, dir: found.dir });
+  if (waiting) await cancelAsk(app, waiting.id, "借用请求已作废");
+  const title = (await one<{ title: string }>(app.db, "select title from runs where id = ?", runId))?.title ?? "";
+  const conversation = await conversationOfRun(app, runId) ?? await conversationOfRun(app, await rootRun(app, runId, { user: OWNER }) ?? null);
+  const thread = conversation ? await findThread(app, conversation) : null;
+  const expiresAt = new Date(Date.now() + TIMEOUT_MS).toISOString();
+  const sites = a.sites.map(s => truncate(s.trim(), 200)).filter(Boolean).slice(0, 10);
+  const borrowerName = await nameForOthers(app, borrower);
+  let registered: string | undefined;
+  try {
+    const ask = await createAsk(app, { runId: null, userId: lender, allowText: false, options: OPTIONS,
+      question: `${borrowerName}想在一次运行里借用你的浏览器资料「${profile}」，用你在里面的登录。只借这一次运行，运行结束就收回、关掉浏览器。\n任务：${title}${threadLine(thread)}\n资料：${profile}\n要去的网站：${sites.join("、") || "（没写）"}\n想要：${a.access === "write" ? "可写" : "只读"}\n为什么（Agent 填写）：${truncate(a.reason, 600)}\n\n只读：写请求一律拒绝。逐条问我：每个写请求发卡给你批。不管选哪种，你自己的操作规则照样生效。`,
+      ui: { head: { title: `把浏览器资料「${profile}」借给${borrowerName}这一次运行？`, tag: { text: "10 分钟内有效", tone: "warning" } } },
+      context: { handler: HANDLER, lendKey, runId, borrower, lender, profile, sites, expiresAt } }, id => {
+      registered = id;
+      registerPending(id, req, expiresAt);
+    });
     const id = ask.id;
-    const unsubscribe = onToolTokenRevoked(ctx.token, async () => { pending.delete(id); await cancelAsk(app, id, "那次运行已经结束"); });
-    setTimeout(() => dbEvent(async () => { unsubscribe(); if (pending.delete(id)) await cancelAsk(app, id, "主人没有回答，已过期"); }), TIMEOUT_MS).unref();
-    await audit(app, borrower, "browser.lend.ask", found.name, { askId: id, runId: ctx.runId, lender, sites, access: a.access ?? "read" });
-    await addRunEvent(app, ctx.runId, "status", { text: `已请${lenderName}批准借用浏览器资料「${found.name}」（10 分钟内有效）`, askId: id });
-    if (thread) void import("../../kernel/agent/session/inbox.ts").then(({ deliverToThread }) =>
-      dbAfter(() => deliverToThread(app, thread.id, `已请${lenderName}批准借用浏览器资料「${found.name}」，等他答复（10 分钟内）。`))).catch(() => {});
+    // A revocation can predate registration or happen while the insert is still in flight.
+    if (!await running(req)) {
+      finishPending(id);
+      await cancelAsk(app, id, "那次运行已经结束");
+      return "这次运行已经结束，借用请求已作废。";
+    }
+    await audit(app, borrower, "browser.lend.ask", profile, { askId: id, runId, lender, sites, access: a.access ?? "read" });
+    await addRunEvent(app, runId, "status", { text: `已请${lenderName}批准借用浏览器资料「${profile}」（10 分钟内有效）`, askId: id });
+    if (thread && pending.has(id)) void import("../../kernel/agent/session/inbox.ts").then(({ deliverToThread }) =>
+      dbAfter(() => deliverToThread(app, thread.id, `已请${lenderName}批准借用浏览器资料「${profile}」，等他答复（10 分钟内）。`))).catch(() => {});
+    return ask;
+  } catch (error) {
+    if (registered) await cancelPending(registered, "借用请求未能送达");
+    throw error;
   }
-  const stop = new AbortController();
-  const off = onToolTokenRevoked(ctx.token, () => stop.abort());
-  const answered = await waitDecision(ask.id, WAIT_MS, stop.signal).finally(off);
-  const settled = answered ?? await getAsk(app, ask.id);
-  return answerText(app, ctx, settled, lenderName, found.name);
 }
 
 async function answerText(app: App, ctx: ToolContext, ask: Ask, lenderName: string, profile: string) {
-  if (ask.status === "pending")
+  if (ask.status === "pending" || pending.has(ask.id))
     return `还在等${lenderName}批准（卡片 10 分钟内有效）。先做别的；过一会儿用同样的参数再调用一次 borrow_browser_profile，会接着等这张卡，不会再发一张。不要按${lenderName}的资料名直接打开，那会新建一份空资料。`;
-  if (ask.status === "cancelled") return `${lenderName}没有在时限内回答，借用请求已作废（${ask.result ?? "已过期"}）。需要的话再请一次，或请${lenderName}来做这一步。`;
-  const lend = [...lends.values()].find(l => l.askId === ask.id && !l.ended && l.token === ctx.token);
+  if (ask.status === "cancelled") return `借用请求已作废（${ask.result ?? "已取消"}）。请确认任务仍在进行，或请${lenderName}来做这一步。`;
+  const lend = (await lendsFor(ctx)).find(l => l.askId === ask.id);
   if (lend) return lendText(app, lend);
   if (!CHOICES[ask.choice ?? 0]) return `${lenderName}没有借出「${profile}」。不要换别的办法用他的登录；告诉提问的人这一步需要${lenderName}来做或另想办法。`;
   return `${lenderName}同意了，但没有借成：${ask.result ?? "运行已结束"}。`;
@@ -330,6 +394,11 @@ export async function endLend(app: App, lend: Lend, why: string) {
   const ctx = await toolContextForToken(app, lend.token);
   if (!ctx || ctx.runId === lend.runId) closeDesktopExecutor(lend.token);
   await Promise.all(lentSessions(lend.id).map(id => dbTurn(() => closeSession(app, id).catch(() => {}))));
+  if (lend.mode === "ask") {
+    const ruleId = lendRuleId(lend);
+    for (const card of await asksOf(app, "command-gate", "pending", lend.lender, ruleId))
+      if (card.ctx.ruleId === ruleId) await cancelAsk(app, card.id, "这次浏览器资料借用已经结束");
+  }
   const minutes = Math.max(1, Math.round((Date.now() - lend.startedAt) / 60_000));
   const borrower = await nameForOthers(app, lend.borrower);
   const counts = `写请求放行 ${lend.allowed} 次、拒绝 ${lend.denied} 次`;
@@ -506,6 +575,8 @@ export async function lendGate(app: App, ctx: ToolContext, req: HttpGateRequest,
   const decision = await gateOperation(app, ctx, { kind: "http", source: "browser", method, url: url.href, body: parsedBody(req) },
     { page: [req.page?.title, req.page?.url].filter(Boolean).join(" · "),
       lend: { lender: lend.lender, ...(ask ? { ask: { ruleId: lendRuleId(lend), host: url.hostname, title: `借给${await nameForOthers(app, lend.borrower)}的浏览器资料「${lend.profile}」里的写请求` } } : {}) } }, req.session);
+  if (decision.decision === "allow" && (!(await lendsFor(ctx)).includes(lend) || (await toolContextForToken(app, lend.token))?.runId !== lend.runId || stopRequested(lend.runId) || lend.ended))
+    return { decision: "deny", message: "这次浏览器资料借用已经结束，请求没有发出。" };
   if (write) { if (decision.decision === "allow") lend.allowed++; else lend.denied++; }
   return decision;
 }
@@ -516,5 +587,6 @@ export function setLendWaitForTests(ms: number) { WAIT_MS = ms; }
 /** Tests: forget every lend, as a restarted omem would. */
 export function forgetLendsForTests() {
   for (const l of lends.values()) for (const undo of l.cleanup.splice(0)) undo();
-  lends.clear(); pending.clear();
+  lends.clear();
+  for (const id of pending.keys()) finishPending(id);
 }

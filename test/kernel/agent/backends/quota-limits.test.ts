@@ -1,7 +1,10 @@
+import { join, resolve } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { AgentProfile } from "../../../../src/core/config.ts";
+import { cliScript } from "../../../../src/kernel/agent/backends/catalog.ts";
 import { acquire } from "../../../../src/kernel/agent/backends/capacity.ts";
-import { claudeRateLimitEvent, noteRateLimit, parseClaudeUsage, parseCodexRateLimits, parseResetText, perDayLeft, quotaAvoid, quotaEvents, quotaView } from "../../../../src/kernel/agent/accounts/quota.ts";
+import { refreshQuota, claudeRateLimitEvent, codexCommand, noteRateLimit, parseClaudeUsage, parseCodexRateLimits, parseResetText, perDayLeft, quotaAvoid, quotaEvents, quotaView } from "../../../../src/kernel/agent/accounts/quota.ts";
 import type { AgentEvent } from "../../../../src/kernel/agent/types.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -25,6 +28,51 @@ describe("plan usage limits", () => {
       },
     });
     expect(plus.windows.map((w) => [w.name, w.usedPercent, w.model])).toEqual([["5h", 40, undefined], ["7d", 10, undefined], ["7d · GPT-Spark", 5, "gpt-spark"]]);
+  });
+
+  it("recognizes Node launchers with a platform suffix and an absolute script", () => {
+    const script = resolve("launcher.cjs");
+    for (const command of ["node", "nodejs", "node.exe", "Node.EXE"]) {
+      const cli = p("codex", undefined, { transport: "codex-cli", command, args: [script] });
+      expect(cliScript(cli)).toBe(script);
+      expect(cliScript({ ...cli, args: ["-e", "noop"] })).toBeUndefined();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("keeps only the fixed Node CLI entry point before Codex app-server", async () => {
+    const app = await testApp();
+    try {
+      const script = join(app.home, "fake codex.mjs");
+      const profile = p("codex", undefined, { transport: "codex-cli", command: process.execPath, args: [script] });
+      writeFileSync(script, `
+        import { createInterface } from "node:readline";
+        if (process.argv[2] !== "app-server") process.exit(1);
+        for await (const line of createInterface({ input: process.stdin })) {
+          const { id, method } = JSON.parse(line);
+          if (method === "initialize") console.log(JSON.stringify({ id, result: {} }));
+          if (method === "account/rateLimits/read") console.log(JSON.stringify({ id, result: {
+            rateLimits: { primary: { usedPercent: 17, windowDurationMins: 300 } }
+          } }));
+        }
+      `);
+      expect(codexCommand(profile)).toEqual({ command: process.execPath, args: [script] });
+      expect(codexCommand({ ...profile, args: [script, "exec"] })).toBeNull();
+      expect(codexCommand({ ...profile, args: ["relative.js"] })).toBeNull();
+      expect(await refreshQuota(app, profile, 0)).toMatchObject({ via: "codex-app-server", windows: [{ name: "5h", usedPercent: 17 }] });
+    } finally { app.db.close(); }
+  });
+
+  it("opens the Claude quota probe without persistence even when /usage is unsupported", async () => {
+    const app = await testApp();
+    const meta = join(app.home, "meta.jsonl");
+    const profile = p("claude", undefined, { command: process.execPath, args: [resolve("test/fake-acp-agent.ts")],
+      idleTimeoutMs: 10_000, env: { FAKE_MODE: "quota", FAKE_SESSION_META: meta } });
+    try {
+      const result = await refreshQuota(app, profile, 0);
+      expect(result?.error).toContain("不支持 /usage");
+      expect(await refreshQuota(app, profile)).toEqual(result);
+      expect(JSON.parse(readFileSync(meta, "utf8"))).toEqual({ claudeCode: { options: { persistSession: false } } });
+    } finally { app.db.close(); }
   });
 
   it("reads Claude's /usage answer", () => {

@@ -1,5 +1,6 @@
 import { dbBackend, dbTurn, stopDbThreads, dbEvent } from "../../core/db.ts";
 import { sqliteFreeBytes, sqliteCompact } from "../../kernel/db/sqlite-file.ts";
+import { relayOnly } from "../../kernel/base/node-mode.ts";
 import { stopScheduler } from "../../kernel/runs/scheduler.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -28,10 +29,11 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
     .option("--no-background", "只开网页和接口：不启动定时任务、渠道和采集（打开一份备份数据来看时用，配合 --home <目录>）")
     .action(async (o) => {
       const bootAt = Date.now();
-      const { app } = await boot(home(), { port: o.port, host: o.host, background: o.background, threads: true });
+      const { app, server } = await boot(home(), { port: o.port, host: o.host, background: o.background, threads: true });
       // A copy opened to look at (--no-background) is not the service: it neither counts nor tells.
       const restarts = await import("../../kernel/base/diagnostics/service-restarts.ts");
-      if (o.background !== false) {
+      const relay = relayOnly(app);
+      if (!relay && o.background !== false) {
         inBackground("记录这次启动", () => restarts.noteServiceStarted(app, bootAt));
         restarts.keepServiceAlive(app);
       }
@@ -39,6 +41,12 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
       const shutdown = async () => {
         if (stopping) return;
         stopping = true;
+        if (relay) {
+          setTimeout(() => process.exit(0), 10_000).unref();
+          await server.close();
+          await dbTurn(() => app.db.close());
+          process.exit(0);
+        }
         try { await restarts.noteServiceStopping(app); } catch (e) { console.warn(`[omem] 没记下这次是正常停止：${(e as Error).message}`); }
         stopScheduler(app);
         (await import("../../kernel/agent/run/runs.ts")).stopWorker();
@@ -116,7 +124,7 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
       if (!["start", "stop", "restart", "status"].includes(a)) throw new Error("用法：omem service start | stop | restart | status | logs | enable | disable");
       const s = await manageService(home(), a as "start");
       console.log(formatService(s));
-      if (a === "status") {
+      if (a === "status" && !s.relay) {
         try { for (const l of await (await import("../../kernel/base/diagnostics/health.ts")).healthLines(await open())) console.log(l); }
         catch (e) { console.log(`服务状态：没拿到（${(e as Error).message}）`); }
       }

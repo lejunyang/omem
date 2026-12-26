@@ -1,6 +1,6 @@
 import { seqEvery, seqFilter, seqFind, seqMap } from "../../../core/seq.ts";
 import { redactBody } from "../../../adapters/remote/recording/redact.ts";
-import { credentialCommand, guestCredential, noteOwnerLent } from "../credentials/credential-outcome.ts";
+import { credentialCommand, guestCredential, writeLoanKey } from "../credentials/credential-outcome.ts";
 import { answerOperationFact, credentialReadOnly, describeCall, noteOperationFactHit, operationFactText } from "./operation-facts.ts";
 import { dynamicReadPermission, knownAccess } from "../credentials/credential-access.ts";
 import { sandboxSupport } from "../sandbox/sandbox.ts";
@@ -26,7 +26,7 @@ import { gateGuestCommand, requestGuestApproval } from "../command-gate/guest.ts
 
 export { GATE_EXIT, gateBurst, gatePaths, remoteOnlyGit, syncCommandGate, GATE_SCRIPT, commandGateDir, withGatePath } from "../command-gate/wrapper.ts";
 export { matchCommandRule, commandLine, findMember, withEntry, approverChoices } from "../command-gate/policy.ts";
-export { type BrowserCheck, type Decision, signalDecision, waitDecision, releaseGuestCards } from "../command-gate/requests.ts";
+export { type BrowserCheck, type Decision, answerOf, signalDecision, releaseGuestCards } from "../command-gate/requests.ts";
 
 /**
  * Command rules (docs/v2/kernel/command-gate.md): before an agent's process runs a protected command, a
@@ -166,6 +166,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     return { decision: "deny", message: "访客运行没有调用者审批权限" };
   await auditOperation(app, op, who, policy, decision.action, "策略判定");
   // Only probe a holder once their login has been shared for reads or explicitly approved for this call.
+  let ownerWrite: Decision["ownerWrite"];
   const allow = async (exactHolderApproval = false): Promise<Decision> => {
     if (dynamicGuestRead && guest && operation && call && req.stage !== "before-wrapper") {
       // Re-describe and re-check in approvedExecution before actual execution.
@@ -183,7 +184,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
       await audit(app, OWNER, "credentials.command", guest.method.kind, { ...detail, asker: asker ?? null });
       if (ctx.runId) await addRunEvent(app, ctx.runId, "status", { ...detail, text: `替群里的同事${asker ? ` ${asker} ` : ""}运行${what} ${guest.command.name}，用的是${await nameForOthers(app, OWNER)}的${guest.method.name}。` });
     }
-    return { decision: "allow" };
+    return ownerWrite ? { decision: "allow", ownerWrite } : { decision: "allow" };
   };
   if (decision.action === "deny") return { decision: "deny", message: !policy && decision.reason ? decision.reason : `omem 的${op.kind === "command" ? "命令规则" : "操作规则"}「${policy?.title || policy?.id}」不允许 Agent 执行这项操作。` };
   // The shell line that starts this command may only now be writing the file it names (`cat > q.sql; tool --file q.sql`):
@@ -220,6 +221,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   const group = decision.plugin && operation?.dynamic && operation.effect === "unknown" && !guest && !egress && runId ? operation.group : undefined;
   const runKey = group ? digest(["group-v1", decision.plugin, group, policy.id, policy.approval?.approver, who.member])
     : digest([who.member, policy.id, policy.revision, ...(decision.plugin ? [...judgedScope, target] : [])]);
+  const loanKey = entry && runId && op.kind === "command" ? writeLoanKey(runId, who.member, entry.method.kind, command, op.argv!, cwd) : undefined;
   const takeGrant = async () => {
     const current = egress ? egress.evaluate() : decide(app, op, who);
     const latest = forLend(forGuest(current));
@@ -240,14 +242,21 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     if (reusable) return true;
     // A reserved grant can only finish at the wrapper during the prompt that reserved it.
     const wrapperTurn = req.stage === "wrapper" ? ctx.commandTurn ?? null : null;
-    const grant = await one<{id:string}>(app.db, `select id from asks where json_extract(context,'$.key')=? and json_extract(context,'$.chain')=?
+    const grant = await one<{id:string; context:string; answered_by:string}>(app.db, `select id,context,answered_by from asks where json_extract(context,'$.key')=? and json_extract(context,'$.chain')=?
       and status='answered' and approved=1 and coalesce(json_extract(context,'$.scope'),'once')='once'
       and (run_id is ? or json_extract(context,'$.retryRunId')=? or json_extract(context,'$.reuse')='window')
       and json_extract(context,'$.grantUntil') > ? and coalesce(json_extract(context,'$.used'),0)=0
       and (json_extract(context,'$.wrapperTurn') is null or json_extract(context,'$.wrapperTurn') = ?)
       order by json_extract(context,'$.wrapperTurn') is not null desc, answered_at desc limit 1`, key,chain,runId,runId,now(),wrapperTurn);
-    return !!grant && (!dynamicGuestRead || (await getAsk(app, grant.id)).answeredBy === who.member) &&
-      await useGrant(app, grant.id, wrapperTurn, req.stage === "before-wrapper" ? ctx.commandTurn : undefined);
+    if (!grant || dynamicGuestRead && grant.answered_by !== who.member) return false;
+    const saved = safeJson(grant.context) as GateContext;
+    // A broad plugin key or a reusable command approval must never authorize another loan.
+    if (saved.ownerLend && (!loanKey || saved.ownerLendKey !== loanKey || saved.reuse !== "once" ||
+        grant.answered_by !== (await hostAccount(app)).userId || !saved.grantUntil || saved.grantUntil <= now())) return false;
+    if (!await useGrant(app, grant.id, wrapperTurn, req.stage === "before-wrapper" ? ctx.commandTurn : undefined)) return false;
+    if (saved.ownerLend && req.stage === "wrapper" && req.holderExecution && entry && loanKey)
+      ownerWrite = { key: loanKey, until: saved.grantUntil!, registration: entry.method.signal };
+    return true;
   };
   if (await takeGrant()) {
     await auditOperation(app, op, who, policy, "allow", "使用已有授权");
@@ -287,7 +296,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
         runChoice: policy.id.startsWith("guest/") && !!runId && approver.userId === OWNER && (!approver.lark || approver.lark.id === ownerLark(app)),
         ...(lending ? { lendChoice: true, ownerChoices: false } : {}),
         ...(preNote ? { preApproved: preNote.text } : {}),
-        ...(lend ? { ownerLend: lend, keyed: false, remember: undefined, ownerChoices: false, runChoice: false } : {}),
+        ...(lend ? { ownerLend: lend, ownerLendKey: loanKey, keyed: false, remember: undefined, ownerChoices: false, runChoice: false } : {}),
         ...(operation?.dynamic ? { keyed: false, remember: undefined, effectChoices: undefined, ownerChoices: false, runChoice: false, groupChoice: !!group && !lend } : {}) } });
     // The pre-request led to this card: it is used up, and its own card says the command went on to a second approval.
     if (preNote && await markPre(app, preNote.id, preNote.index, `执行时还要 ${approver.name === "本人" ? await nameForOthers(app, OWNER) : approver.name} 再批一次`, true)) { await dbStart(() => refreshCard(app, preNote.id)); }
@@ -312,6 +321,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
     }
     return { decision: "deny", message: "授权已失效或已被消费" };
   }
+  if (answered?.status === "cancelled") return { decision: "deny", message: "审批已取消，这次没有执行。" };
   if (egress && !answered) {
     await cancelAsk(app, ask.id, "出网审批超时");
     return { decision: "deny", message: "出网审批超时，请求已拒绝" };
@@ -690,16 +700,16 @@ registerAskHandler("command-gate", async (app, ask, context) => {
     const remember = !!(c.judge && c.remember && ask.choice === c.rememberChoice);
     // This call goes through once; later ones pass because the plugin's own list now has them.
     const picked = commandChoices(c)[ask.choice ?? 0]?.action;
-    const scope = remember ? "once" : picked === "always" ? "always" : picked === "run" ? "run" : "once";
+    const scope = remember || c.ownerLend ? "once" : picked === "always" ? "always" : picked === "run" ? "run" : "once";
     if (remember) await rememberJudged(app, c, ask.answeredBy ?? "", ask.runId).catch(e => record(app, ask.runId, ask.answeredBy ?? "", "command.remember", { command: c.command, args: c.shown ?? c.args, cwd: c.cwd, approver: by, result: `没记住“以后不再审批”：${(e as Error).message}`, rule: c.rule, askId: ask.id }));
     if (scope === "always" && !c.egressFallback) {
       const rules = currentRules(app);
       if (rules.some(r => r.id === c.ruleId && r.revision === c.revision))
         await saveOperationRules(app, rules.map(r => r.id === c.ruleId ? { ...r, action: "allow" } : r));
     }
-    const reuse = ask.answeredBy === OWNER && ask.choice === null ? c.reuse : "once";
-    await run(app.db, "update asks set context=json_set(context,'$.scope',?,'$.grantUntil',?,'$.reuse',?) where id=?", scope,new Date(Date.now() + c.expireHours * 3600_000).toISOString(),reuse,ask.id);
-    if (c.ownerLend && c.argsHash && ask.answeredBy === OWNER && ask.runId) noteOwnerLent(ask.runId, c.argsHash);
+    const reuse = !c.ownerLend && ask.answeredBy === OWNER && ask.choice === null ? c.reuse : "once";
+    const hours = c.ownerLend ? Math.min(c.expireHours, 0.5) : c.expireHours;
+    await run(app.db, "update asks set context=json_set(context,'$.scope',?,'$.grantUntil',?,'$.reuse',?) where id=?", scope,new Date(Date.now() + hours * 3600_000).toISOString(),reuse,ask.id);
     await audit(app, ask.answeredBy!, "operation.approve", c.command, {kind:c.kind, ruleId:c.ruleId, revision:c.revision, member:c.member, runId:ask.runId, approver:ask.answeredBy, approverWhy:c.approverWhy, scope, result:"批准",argsHash:c.argsHash});
   }
   await record(app, ask.runId, ask.answeredBy ?? "", ask.approved ? "command.approve" : "command.reject", { command: c.command, args: c.shown ?? c.args, cwd: c.cwd, approver: by, result: ask.approved ? `${by} 批准` : `${by} 拒绝${ask.answer ? `：${truncate(ask.answer, 200)}` : ""}`, rule: c.rule, askId: ask.id });
@@ -721,6 +731,7 @@ registerAskHandler("command-gate", async (app, ask, context) => {
   );
 }, async (app, ask, context, by, answer, viaCommandCard) => {
   const c = context as GateContext;
+  if (c.ownerLend && by !== ask.userId) throw new HttpError(403, "只有登录持有人能批准借出");
   if (c.callerOnly && by !== ask.userId) throw new HttpError(403, "只有这次运行的调用者能批准");
   if (c.expiresAt <= now()) throw new Error("审批卡片已过期");
   if (c.pre) {

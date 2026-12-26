@@ -524,6 +524,30 @@ it("旧拒绝并发复查只查一次，查询期间的新拒绝优先", async (
   expect((await knownAccess(app, kind, resource, "reader"))?.allowed).toBe(0);
 });
 
+it("凭据确认卡发出时已经答复，读取已落库的结果，只按本次选择授权", async () => {
+  const { confirmCredential, confirmOwnerWrite } = await import("../../../../src/kernel/agent/credentials/credential-confirm.ts");
+  // A fast channel answers during createAsk, before the caller gets the ask id.
+  let choice = 0;
+  const emit = app.emit.bind(app);
+  const delivery = vi.spyOn(app, "emit").mockImplementation(async event => {
+    if (event.type === "ask" && event.status === "pending") await answerAsk(app, event.id, { by: "owner", choice });
+    await emit(event);
+  });
+  try {
+    const signal = AbortSignal.timeout(3000);
+    const read = (target: string) => confirmCredential(app, runId, "reader", "owner", kind, target, name, signal);
+    const once = () => confirmOwnerWrite(app, runId, "reader", kind, name, signal);
+    expect(await read(resource)).toBe(true);
+    expect(await once()).toBe(true);
+    choice = 1;
+    expect(await once()).toBe(false);
+    choice = 2;
+    expect(await read("project:another")).toBe(false);
+    expect(signal.aborted).toBe(false);
+    expect(await all(app.db, "select root from credential_run_grants")).toEqual([]);
+  } finally { delivery.mockRestore(); }
+});
+
 it("跨任务不重复催同一位持有人，不把未回复或拒绝当授权", async () => {
   const { confirmCredential } = await import("../../../../src/kernel/agent/credentials/credential-confirm.ts");
   const signal = new AbortController().signal;

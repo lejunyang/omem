@@ -3,8 +3,9 @@ import { hostMatches } from "../../../kernel/agent/commands/operation-policy.ts"
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { audit } from "../../../kernel/identity/permissions.ts";
 import { OWNER } from "../../../core/users.ts";
-import { cancelAsk, createAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
-import { signalDecision, waitDecision } from "../../../kernel/agent/commands/command-gate.ts";
+import { createAsk, registerAskHandler } from "../../../kernel/asks/asks.ts";
+import { answerForRun } from "../approval.ts";
+import { signalDecision } from "../../../kernel/agent/commands/command-gate.ts";
 import {
   LOGIN_STATE_CAPABILITY, loginIdentitySchema, loginKeepSchema, loginOriginMatches, loginSitesSchema,
   loginStateResultSchema, loginSettingsSchema, loginSwitchResultSchema, type LoginSettings,
@@ -102,8 +103,8 @@ export const loginProposeTool = {
           rule: "登录态设定", body: JSON.stringify(body), reason: a.reason },
         settings, expiresAt: new Date(found.deadline).toISOString() },
     });
-    const answered = await waitApproval(ctx, ask.id, found.deadline);
-    if (!answered) return "本人还没确认，这份设定没有保存。";
+    const answered = await answerForRun(ctx, ask.id, found.deadline, "登录态设定的确认已失效或超时");
+    if (!answered) return "这次确认已失效或超时，这份设定没有保存。";
     if (!answered.approved) return "本人没同意，这份设定没有保存。";
     const reply = await browserBridge(ctx.app).send(ctx, found.browser.browserId, "login-state",
       { action: "configure", origin: found.page.origin, settings, reason: a.reason }, found.tabId, found.deadline, undefined,
@@ -145,21 +146,13 @@ function withinAllowedSites(allowed: string[], settings: LoginSettings) {
   return allowed.some(site => hostMatches(site, url.hostname)) && loginOriginMatches(settings.sites, settings.identity.url);
 }
 
-/**
- * 等本人点确认。这条提问有自己的处理入口（只记审计并按下面的方式唤醒等待方），
- * 不走工具审批那一套；超时就撤掉，免得卡片一直挂着却被当没提过。
- */
-async function waitApproval(ctx: ToolContext, askId: string, deadline: number) {
-  const ask = await waitDecision(askId, Math.max(1, deadline - Date.now()));
-  if (ask) return ask;
-  await cancelAsk(ctx.app, askId, "登录态设定没等到确认");
-  return null;
-}
-
 registerAskHandler("browser-login-propose", async (app, ask, context) => {
   signalDecision(ask);
   const browser = (context.browser ?? {}) as { browserId?: string; host?: string; path?: string };
   await audit(app, ask.answeredBy ?? OWNER, "browser.login.propose", String(browser.host ?? ""), {
     browserId: browser.browserId, runId: ask.runId, path: browser.path, askId: ask.id, approved: ask.approved, reason: "approval",
   });
+}, (_app, ask, context, by) => {
+  if (by !== ask.userId) throw new HttpError(403, "只有本人能确认登录态设定");
+  if (!(Date.parse(String(context.expiresAt)) > Date.now())) throw new HttpError(409, "登录态设定的确认已过期");
 });

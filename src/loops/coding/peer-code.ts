@@ -8,12 +8,12 @@ import type { App } from "../../core/app.ts";
 import { all, dbAfter } from "../../core/db.ts";
 import { git, resolveRef } from "../../core/git.ts";
 import { getSpace } from "../../core/spaces.ts";
-import { HttpError, stripAnsi, truncate } from "../../core/util.ts";
+import { HttpError, truncate } from "../../core/util.ts";
 import { materialsBrief } from "../../context/items/work/materials.ts";
 import type { CodeInput } from "./code.ts";
 import { getRun, runUser, type Run } from "../../kernel/agent/run/runs.ts";
 import { workDirOf } from "./branch/workspaces.ts";
-import { commandPlace, type CommandPlace, killCommand, startCommand } from "./run/checks.ts";
+import { commandPlace, type CommandPlace, shell } from "./run/checks.ts";
 import { changeBase } from "./branch/code-branch.ts";
 import { remoteOf } from "./branch/delegation-remote.ts";
 import { locateIn, readTree } from "./branch/tree-read.ts";
@@ -76,22 +76,10 @@ export async function peerCommands(app: App, spaceId: string): Promise<Record<st
   return out;
 }
 
-function runShell(command: string, cwd: string, job: Job, timeoutMs: number, env: Record<string, string>, place: CommandPlace | undefined) {
-  const add = (text: string) => { job.output = (job.output + stripAnsi(text)).slice(-30000); };
-  return new Promise<void>((done) => {
-    const end = async (code: number, said = "") => {
-      add(said + (await place?.end() ?? ""));
-      Object.assign(job, { done: true, code, ms: Date.now() - job.started });
-      done();
-    };
-    startCommand(command, cwd, env, new AbortController().signal, place, (child) => {
-      child.stdout.on("data", (d: Buffer) => add(d.toString()));
-      child.stderr.on("data", (d: Buffer) => add(d.toString()));
-      const timer = setTimeout(() => killCommand(child), timeoutMs);
-      child.on("close", (code) => { clearTimeout(timer); void end(code ?? -1); });
-      child.on("error", (e) => { clearTimeout(timer); void end(-1, String(e)); });
-    }).catch((e) => end(-1, String(e)));
-  });
+async function runShell(command: string, cwd: string, job: Job, timeoutMs: number, env: Record<string, string>, place: CommandPlace | undefined) {
+  const result = await shell(command, cwd, new AbortController().signal, timeoutMs, env, place,
+    { limit: 30_000, update: output => { job.output = output; } });
+  Object.assign(job, result, { done: true, ms: Date.now() - job.started });
 }
 
 const jobText = (j: Job) => j.done

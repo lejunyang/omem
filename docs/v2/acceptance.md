@@ -2204,6 +2204,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 32b | 访客在群里 @ 机器人：先问一个流程，再说“去跟小李说今晚加班”，再把那一类改成“只提醒”重说一遍 | 第一句照常答；第二句不答，主人收到确认卡，写着像是哪一类、多大把握；第三句照常答，任务里带一句提醒 | `test/adapters/channels/lark/lark-guest.test.ts`、`test/context/sources/guard.test.ts`；真实飞书待验 |
 | 33b | `omem agents --all`；`omem agents add gemini --via npx` 或网页 设置 → 后端与模型 → 添加 Agent 里下载 opencode；终端里先登录该 Agent，再在设置里“检测模型”并设为默认 | 列出内置 Agent 和安装方式；注册表可添加的条目以当前返回为准；换成新 Agent 后问答、整理照常调用 omem 工具 | OpenCode 云端已验（调用 list_spaces 回答）；Gemini/Qwen/Copilot/goose 握手通过，登录待你验 |
 | 33c | 安装官方 Antigravity CLI，执行 `agy acp --login`；`omem agents`，再在网页 设置 → 后端与模型 展开 Antigravity CLI 点“检测模型” | 识别 `antigravity`，启动命令为 `agy acp`，复用 CLI 登录；未安装时 `omem agents --all` 显示官方安装与登录提示；已有注册表 `antigravity-acp` 和手动配置保留 | `test/kernel/agent/acp/catalog.test.ts` 校验内置配置；真实 CLI 1.5.15 经 `probeProfile` 读到 9 个模型和各模型思考强度（共 4 档） |
+| 33-usage | 用假 ACP 返回 `Unknown skill: usage`，再读一次 Claude 额度 | 首次创建会话就传 `persistSession: false`，报告命令不支持。缓存期内不重复启动。 | `test/kernel/agent/backends/quota-limits.test.ts` |
 | 33d | 在 Antigravity CLI 后端展开额度并点“重新读取”；为接近用尽的组和另一个组各配置模型 | 通过 CLI 自己的 `/usage` 读取周 / 5 小时额度与重置时间，不发起模型回合；只避让匹配的模型组，不明范围只展示；读取失败显示错误并保留原结果 | `test/kernel/agent/backends/antigravity-quota.test.ts` 覆盖转换、非法值、CLI 参数、缓存与失败保留、模型范围；真实 CLI 的 `/usage` 返回结构化额度，`num_turns` 和全部 token 为 0；`VITEST_MAX_FORKS=4 VITEST_MIN_FORKS=1 pnpm run check` 通过（425 个测试文件、3200 项通过、2 项跳过，类型检查与构建通过）；网页沿用既有额度组件，未另走浏览器验收 |
 | 33 | 打开 `.repo-review/wiki/index.md` | omem 本仓库的 Wiki，材料引用可直接点到仓库文件行 | 已生成并提交 |
 
@@ -5021,6 +5022,7 @@ TraeX 与其他 ACP 的清理补验：
 | 43v2c | 两台都是新版本，`omem peer backup <设备> --now`；在那台上改一次判断方案、删一道评测题，再备份一次 | 备份目录里有对方的凭据类型、判断方案改动和评测题（含 `evals/`），第二次后和对方一致；直接 `peer pull` 不带这些。对方是旧版本时说明先更新对方，备份里原有的不动 |
 | 43v3 | 设了自动备份的设备上，让拉取连续失败（如把备份目录所在磁盘写满） | 第 3 次失败后通知一次“<设备> 的备份连续 3 次没拉下来”，正文带最后的报错；`omem peer backup` 的状态里是同一条报错；之后的自动重试间隔逐次变长（最久 6 小时），`--now` 立即重试；成功一次后计数清零 | `test/kernel/peers/peer-backup.test.ts` |
 | 43v4 | 在没有飞书机器人的设备上设自动备份，被备份的设备有机器人，让拉取连续失败 3 次 | 这台的通知列表里一条；本人的飞书上同时收到“<设备> 的备份连续 3 次没拉下来（<这台> 上的备份）”；被备份的设备连不上时由另一台配对的、有机器人的设备发；这台的服务日志写明由哪台发出，都发不出时也写一行 | `test/kernel/peers/peer-backup.test.ts` |
+| 43v-relay | 配对后在中间设备运行 `omem peer mode relay`，重启服务 | 直连和反向连接都能转发。未带凭据的远程请求被拒。本机的问答、运行、额度刷新和快照接口不可用，错过的备份不补跑。 | `test/kernel/peers/peer-back.test.ts`、`node-mode.test.ts` |
 | 43v5 | 设了自动备份的设备上，设置 → 设备 → 这台的用途 选“仅备份”，再 `omem service restart` | 保存时提示“这台的用途（渠道和后台循环）要重启服务后才生效”；之后定时任务页除自动备份外没有下次时间，日志里只有“仅备份：……”和备份，没有整理、巡检和飞书；排队的后台运行一直是排队，运行页的排队原因是“这台只做备份”；配对的设备用这台的 Agent 照常能跑一轮，把这台登记成研究执行环境后派来的试验照常开始；改回“完整”后排队的后台运行开始跑 | `test/kernel/peers/node-mode.test.ts`；重启后的部分待在真实备份机上验 |
 | 43w | 分别读 float32 和 int8 向量，比较排序和快照。停服后运行 `omem db vacuum` | 两种格式的检索结果一致，已有快照仍有效。停服后可回收空闲页，运行时拒绝 vacuum | `test/context/search/vectors.test.ts`，大库 vacuum 待真机 |
 
@@ -6639,18 +6641,27 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 只读命令失败原因认不出 | 成员的只读命令非零退出，插件 `outcome`、声明的 `outcomes`、学到的例子都没认出：用本人的登录原样重跑。成功就交回本人这次的输出并写明用了谁的登录，记运行事件和 `credentials.command` 审计；运行事件的 `failed` 是成员那次输出的末尾（不超过 600 字），审计里没有 | `test/kernel/agent/credentials/credential-execution.test.ts` |
 | 本人也失败 | 交回成员原来的输出和退出码；两边输出不同时只补一行“本人的登录也没查到”。不学习，不把成员登录标成过期 | 同上 |
 | 不重跑的情况 | 输出像用法错误（unknown option、usage:、缺少参数等）、退出码零、写操作、换了身份的规则运行、访客轮次、插件明确说 failed 或 ok；同一次运行同一组参数试过一次、已试满五条 | 同上 |
-| 重跑成功后学习 | 插件有 `check` 时核查成员登录：有效记 denied，过期记 expired，缺失记 unauthenticated，之后同形状的输出直接认出；本人删掉的例子不恢复 | `test/loops/improve/command-learning.test.ts` |
+| 重跑成功后学习 | 插件有 `check` 时核查成员登录：登录有效且失败有对应证据时才学成 denied，过期记 expired，缺失记 unauthenticated，之后同形状的输出直接认出；本人删掉的例子不恢复 | `test/loops/improve/command-learning.test.ts` |
 | 成员这次是沙箱报错 | 成员的输出里有沙箱报错（`bwrap:`、只读文件系统）时，本人重跑成功也不学例子、不记没有访问权、不让成员重新登录；Agent 的报告不留，学过的例子不拿来认这类输出 | `test/loops/improve/command-learning.test.ts` |
 | PATH 上的程序是链接 | 链接目标经过链接目录（HOME 经 `/home/<名>` 链接到达）时，成员和本人的执行器里都补上同样的链接，程序能启动 | `test/kernel/agent/commands/channel/command-mounts.test.ts` |
 | 执行器里的命令垫片 | 上报结果后收到 `retryUnknown`，回闸门重查；成功替换成本人的结果，失败保留成员原结果 | `test/kernel/agent/credentials/credential-execution.test.ts` |
 | 不再提议改插件 | 一个插件攒够例子也不发提议、不发起编码交办；启动时取消还挂着的旧提议，例子的查看和删除接口保留 | `test/loops/improve/command-learning.test.ts` |
+| 借用未发生的原因 | 分别让只读、资源、预检缺失，核对提示与去掉参数的诊断。覆盖本人专属登录缺失和恢复、403 包着失效或限流、重查期间原账号成功、插件停用和非零退出但确认成功。 |
+| 凭据和浏览器确认 | 在发卡过程中答应、拒绝或撤销。用假浏览器看共享查询和登录设定只派发一次，撤权后不再派发。同步和异步批准借用都只产生一份资料挂载，收回时未放行的写请求停止。在答复保存后、挂载前撤销令牌，保留答复，立即结束等待，不借出资料。 |
+| 命令的结果和报错分开输出 | 连续输出进度和 JSON 后再报 401、503 或本机文件打开失败，不预检、不借用、不记录资源无权。错误流里的明确诊断也能阻止残缺结果触发重查。出借人的诊断详情不进入借用者的返回值和运行事件。 |
+| 命令审批同时借出登录 | 本人批准写明借出的命令卡，不再发第二张卡，核对一次执行、一次审计。已经批准但未使用的卡不能让其他程序、目录或取消了审批规则的新调用借到登录。 |
 | 失败后的重查时机 | 让预检等到新结果、旧编号失效或本轮令牌撤销，确认不会再用另一份登录执行。代跑失败保留原错误，不覆盖后来成功的结果。覆盖限流、令牌过期和本机文件拒绝访问。 |
 | 命令入口和工具范围 | 使宿主、沙箱工作目录、保护垫片分别提供不同的命令。只推荐执行器信任且规则可见的唯一入口。拒绝、回放和只读调查不会重新得到已去掉的命令工具。 |
 | 借本人登录代跑一条命令 | 用临时 HOME 和测试程序核对目录、单文件登录都能更新。同级 AI 配置、另一份登录、关联仓库和批准过的日常目录不可见，移除登录声明后不能沿用。 |
+| 会话复用和托管收件 | 同一成员换登录后不能接回，环境键顺序不影响接回。前台读写空间或额外 MCP 服务变化时不复用原进程。重启后直接完成、上下文满后续接两种情况，文件和收件事件各一次。 |
 | 接回前核对运行权限 | 接回复用原进程、只收到一次提示。模拟撤销目录授权或成员停用，确认无法接回。覆盖自动选账号、按类别借用和成员空间后台任务，云端后端被替换时不启动本地命令。 |
 | 会话的辅助进程 | 假后端一次初始化完成旧会话分页查找、重试和恢复。真实沙箱下模型重查、归档和断线删除不能读被隐藏的目录，成员出网按代理规则执行，辅助进程没有本轮工具令牌。 |
+| 仓库命令交接与旧工作树 | 检查脚本分别遇到分支前进、暂存变化，均返回非零，宿主改动还在，已验证的提交可查。评审在沙箱中看到修改和新增文件。旧工作树复用、重建和再次续跑都检查登记。 |
 | 本人交办的仓库脚本 | `require` 选中编码后，装依赖、检查均记 `executor=sandbox`，检查读得到装好的文件，提交回到原工作树。命令看不到服务密钥、AI 登录和别的仓库，写主目录不落到宿主。排除编码后保留原执行位置，空间角色交办仍强制隔离。原型快检按所属运行种类判断。不能提交的脚本仍能看 Git 状态，看不到远端地址，也写不了 Git 配置。旧工作区续轮保留改动，宿主不跑工作树内的钩子 |
 | 沙箱里的同名程序 | 隐藏 PATH 中第一份程序，第二份同名程序不得代替它通过或被启动。只在可写目录里的程序报执行器无可信入口。版本管理器结果未确认单列。 |
+| 启动预检后的可写目录 | 在本人只读、本人编码、成员编码三种运行中移除附加目录。确认仅启动一次、目录不再传给 CLI、只读工作区保留原有限制。另测脚本启动的 CLI 检查入口。 |
+| 通过 Node 读取命令行额度 | 用假脚本收取额度请求，核对启动参数和返回的用量。相对路径、内联脚本和多余的启动参数都不能用作入口。 |
+| 同一登录的两种启动方式 | 共用登录的 ACP 与原生 CLI 生成两份计划。后端只退出 0、漏写一个目录都算失败，带空格的路径可用。只读会话不给额外写目录，登录和状态目录不传给 CLI。 |
 | 本人全类型试验 | `node scripts/sandbox-gate.ts --assess-all` 只在临时设置里使用 require 并清空种类筛选。两种本人工作目录都能读到临时补丁且无法写回。缺少清单或资料视图、计划不可用、漏掉服务上次的后端、原有失败均返回非零。新旧登记合并去重，手动登记过的程序不启动，缺少遮罩清单时只查位置。试验中断也清理临时目录，正式配置不变 | `test/kernel/agent/sandbox/conformance-gate.test.ts`、`sandbox-conformance.test.ts` |
 | 命令安装与启动 | 登记超过 12 个程序，查全每个位置，分列宿主缺失和仅沙箱缺失。抽查启动受阻记失败，不认版本参数的单列，不记录程序输出。旧清单缺少遮罩时只查位置 | `test/kernel/agent/sandbox/conformance-gate.test.ts` |
 | 兼容矩阵跑一遍 | 支持 bubblewrap、本人沙箱打开的机器上，服务启动 3 分钟后且没有运行在跑：`GET /api/security/sandbox` 的 `conformance` 里有 `own-rw`、`own-ro`、`account`、`executor` 和每个已装后端的计划，每项是 `ok`、`fail` 或带原因的 `skipped` | `test/kernel/agent/sandbox/sandbox-conformance.test.ts`；常驻服务器手动 |
@@ -6674,7 +6685,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 撤销 | `DELETE /api/security/sandbox/grants/:id` 后下一轮不再挂载，审计有 `sandbox.grant.revoke`；成员会话调这两个接口 403 | 同上 |
 | 受限的运行 | 访客轮次报告沙箱挡路径直接被拒、不发卡；访客轮次和影子运行不带本人的授权挂载 | `test/kernel/agent/commands/command-trouble.test.ts` |
 | 设备间同步 | 全量快照和增量拉取都不带 `sandbox_grants`，覆盖本机数据后这张表保留本机的 | `test/kernel/peers/pull-complete.test.ts` |
-| 判定表 | 每条出路至少一个正例，每个事实有“只改它就换出路”的例子；枚举 4608 种组合，写操作没有本人批准不走别人的登录、不能借的调用不走别人的登录、访客和出借关闭时没有借用出路 | `test/kernel/agent/credentials/credential-route.test.ts` |
+| 判定表 | 每条出路至少一个正例，每个事实有“只改它就换出路”的例子；枚举 6144 种组合，写操作没有本人批准不走别人的登录、不能借的调用不走别人的登录、访客和出借关闭时没有借用出路 | `test/kernel/agent/credentials/credential-route.test.ts` |
 | 借登录跑的命令交回文件 | 假命令在一次性目录里写普通文件、符号链接和顶层点文件：退出后只有普通文件出现在本轮 `/tmp/lent-output/<随机名>/`，权限 0600，输出末尾列出路径，运行事件记个数和字节；凭据状态文件和指向它的链接没有带回 | `test/kernel/agent/credentials/lent-output.test.ts` |
 | 交回的限额和退路 | 超过 50 个、单个 20 MB、合计 100 MB 的跳过并说明有几个没交回；没开沙箱时放运行目录的 `scratch/lent-output/`；开了沙箱却拿不到本轮私有 `/tmp` 时保持“请用重定向”的提示 | 同上 |
 | 不能借的调用不重跑 | 插件 `describe` 标 `lendable: false`、命令又命中静态只读声明：成员的失败原因认不出时，结果上报不返回 `retryUnknown`，不用本人登录重跑 | 同上 |

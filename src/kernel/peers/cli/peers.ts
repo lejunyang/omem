@@ -9,6 +9,20 @@ import { ensurePersonalSpace } from "../../../core/spaces.ts";
 
 export function peerCommands(program: Command, open: () => App | Promise<App>, runningServer: (app: App) => Promise<string | null>) {
   const peer = program.command("peer").description("设备：其他运行 omem 的机器（配对、诊断、拉取数据、远程执行检查命令）");
+  peer.command("mode [mode]")
+    .description("查看或设置本机用途（full 完整、backup 仅备份、relay 纯中继），重启服务生效")
+    .action(async (mode?: string) => {
+      if (mode !== undefined && mode !== "full" && mode !== "backup" && mode !== "relay") throw new Error("用途可选 full、backup 或 relay");
+      const { editConfigDocument, loadConfig, omemHome } = await import("../../../core/config.ts");
+      const config = loadConfig();
+      if (mode === undefined) return console.log(config.node.mode ?? "full");
+      await editConfigDocument(omemHome(), raw => {
+        const node = (raw.node ?? {}) as Record<string, unknown>;
+        raw.node = { ...node, mode };
+        return { changed: node.mode !== mode, result: undefined };
+      });
+      console.log(`已设置为 ${mode}，运行 omem service restart 生效`);
+    });
   peer
     .command("pull <host>")
     .description("拉取另一台机器的数据（设备走 HTTP，其他走 SSH）：数据库总会拉，知识库、附件、代码仓库、编码工作区可选；在终端里运行时逐项询问。默认合并，--overwrite 替换并备份")

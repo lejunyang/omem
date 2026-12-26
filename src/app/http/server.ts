@@ -65,7 +65,8 @@ import { registerSkillShareRoutes } from "../../context/skills/http/share.ts";
 import { registerConversationRoutes } from "../../loops/chat/http/conversations.ts";
 import { registerItemRoutes } from "./items.ts";
 import { registerRunRoutes } from "./runs.ts";
-import { registerIdeRoutes } from "./ide.ts";
+import { relayOnly } from "../../kernel/base/node-mode.ts";
+import { registerIdeRelay, registerIdeRoutes } from "./ide.ts";
 import { attachPeerStreams } from "../../kernel/peers/http/streams.ts";
 import { registerDelegationHistory } from "../../loops/coding/http/delegations.ts";
 import { registerAskRoutes } from "./asks.ts";
@@ -77,7 +78,7 @@ import { registerMemberMoveRoutes } from "../../context/sources/http/member-move
 import { registerRuleRoutes } from "./rules.ts";
 import { registerHomeRoutes } from "./home.ts";
 import { registerSystemRoutes } from "../../kernel/http/system.ts";
-import { registerPeerRoutes } from "../../kernel/peers/http/routes.ts";
+import { registerDeviceRoutes, registerPeerRoutes } from "../../kernel/peers/http/routes.ts";
 import { registerQualityRoutes } from "./quality.ts";
 import { registerSearchProviderRoutes } from "../../context/search/http/providers.ts";
 import { registerContextRoutes } from "./context.ts";
@@ -128,9 +129,12 @@ export async function drainToolCalls(ms: number) {
 }
 
 export async function startServer(app: App, opts: { port?: number; host?: string; quiet?: boolean; secure?: boolean } = {}) {
-  await (await import("../../loops/improve/command-learning.ts")).cancelPluginChangeAsks(app);
-  await registerCloudLifecycle(app);
-  await cleanStaleRunGit(app);
+  const relay = relayOnly(app);
+  if (!relay) {
+    await (await import("../../loops/improve/command-learning.ts")).cancelPluginChangeAsks(app);
+    await registerCloudLifecycle(app);
+    await cleanStaleRunGit(app);
+  }
   const server = Fastify({ logger: false, bodyLimit: 50 * 1024 * 1024 });
   server.addHook("onRequest", async (req, reply) => {
     // Only the standalone emulator tab needs SharedArrayBuffer. Keep other pages' opener behavior.
@@ -148,8 +152,10 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // Each preview's own port (server/preview-direct.ts, `preview.ports`).
   let directPorts: import("../../kernel/preview/preview-direct.ts").DirectPorts | null = null;
   server.addHook("onClose", async () => dbTurn(async () => {
-    await holdCloudGrants(app);
-    await closeAllRunGit(app, true);
+    if (!relay) {
+      await holdCloudGrants(app);
+      await closeAllRunGit(app, true);
+    }
     const s = secure;
     secure = null;
     await s?.close();
@@ -171,7 +177,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     r.handler = function (req, reply) { return dbTurnAtFirstQuery(() => own.call(this, req, reply)); };
   });
   await server.register(fastifyCompress, { encodings: ["gzip"], threshold: 1024, globalDecompression: false });
-  server.addHook("onClose", async () => dbTurn(async () => {
+  if (!relay) server.addHook("onClose", async () => dbTurn(async () => {
     await stopNetworkPolicies(app);
     closeReadProcess(app);
     stopSpawner();
@@ -238,6 +244,53 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if (!req.routeOptions.url?.startsWith("/api/")) throw new HttpError(404, "not found");
     await checkRoute(app, req, r.userId);
   });
+  if (relay) {
+    // Keep the endpoints used by pairing, peer status and the local service manager.
+    const { nodeId } = await import("../../kernel/peers/peers.ts");
+    const { packageVersion } = await import("../../core/version.ts");
+    const { isOwner } = await import("../../kernel/identity/permissions.ts");
+    server.get("/api/me", async req => ({ id: who(req) }));
+    server.get("/api/diag", async () => ({ node: nodeId(app), mode: "relay", version: packageVersion() }));
+    server.get("/api/settings", async req => {
+      if (!await isOwner(app, who(req))) throw new HttpError(403, "只有本人可以查看中继设置");
+      return { home: app.home, mode: "relay", config: { node: app.config.node }, agents: [] };
+    });
+    await registerIdeRelay(server, app);
+    await registerDeviceRoutes(server, app, true);
+    await attachPeerStreams(server, app);
+  } else {
+    await registerApplication(server, app);
+  }
+
+  const configured = opts.host ?? app.config.host;
+  // "localhost" can resolve to ::1 only; listen on 127.0.0.1 so local clients always reach it.
+  const host = configured === "localhost" ? "127.0.0.1" : configured;
+  const address = await server.listen({ port: opts.port ?? app.config.port, host });
+  const url = new URL(address);
+  app.baseUrl = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${url.port}`;
+  useRelayBase(app.baseUrl);
+  if (!opts.quiet) console.log(`omem 已启动：${app.baseUrl}${relay || webDist() ? "" : "（未找到网页构建产物，仅 API）"}`);
+  if (!relay && app.config.preview?.port && app.config.preview.port === Number(url.port)) console.error("[omem] preview.port 和 omem 自己的端口相同，预览端口没有启动");
+  else if (!relay && app.config.preview?.port) previewPort = await startPreviewPort(app, host, opts.quiet);
+  if (!relay && app.config.preview?.ports) {
+    const own = [Number(url.port), app.config.preview.port].filter((p): p is number => !!p);
+    directPorts = await (await import("../../kernel/preview/preview-direct.ts")).startPreviewDirect(app, host, own, opts.quiet);
+  }
+  // HTTPS (HTTP/2) for browsers beside the plain port (src/kernel/http/secure.ts). Not starting it does
+  // not stop omem: the plain port is still there.
+  const https = app.config.https;
+  if (https && (https.selfSigned || (https.cert && https.key)) && opts.secure !== false) {
+    try {
+      secure = await listenSecure(app, server, host, https, opts.quiet);
+      app.secureUrl = `https://${host === "0.0.0.0" ? "127.0.0.1" : host}:${secure.port}`;
+    } catch (e) {
+      console.error(`[omem] HTTPS 没有启动：${(e as Error).message}`);
+    }
+  }
+  return server;
+}
+
+async function registerApplication(server: FastifyInstance, app: App) {
   registerAuthRoutes(server, app, who, authOf);
   registerProposalRoutes(server, app);
   server.get("/api/modules", async () => enabledModules().map(({ id, label, description }) => ({ id, label, description })));
@@ -355,31 +408,4 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   }
 
   registerModuleRoutes(server, app);
-
-  const configured = opts.host ?? app.config.host;
-  // "localhost" can resolve to ::1 only; listen on 127.0.0.1 so local clients always reach it.
-  const host = configured === "localhost" ? "127.0.0.1" : configured;
-  const address = await server.listen({ port: opts.port ?? app.config.port, host });
-  const url = new URL(address);
-  app.baseUrl = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${url.port}`;
-  useRelayBase(app.baseUrl);
-  if (!opts.quiet) console.log(`omem 已启动：${app.baseUrl}${dist ? "" : "（未找到网页构建产物，仅 API）"}`);
-  if (app.config.preview?.port && app.config.preview.port === Number(url.port)) console.error("[omem] preview.port 和 omem 自己的端口相同，预览端口没有启动");
-  else if (app.config.preview?.port) previewPort = await startPreviewPort(app, host, opts.quiet);
-  if (app.config.preview?.ports) {
-    const own = [Number(url.port), app.config.preview.port].filter((p): p is number => !!p);
-    directPorts = await (await import("../../kernel/preview/preview-direct.ts")).startPreviewDirect(app, host, own, opts.quiet);
-  }
-  // HTTPS (HTTP/2) for browsers beside the plain port (src/kernel/http/secure.ts). Not starting it does
-  // not stop omem: the plain port is still there.
-  const https = app.config.https;
-  if (https && (https.selfSigned || (https.cert && https.key)) && opts.secure !== false) {
-    try {
-      secure = await listenSecure(app, server, host, https, opts.quiet);
-      app.secureUrl = `https://${host === "0.0.0.0" ? "127.0.0.1" : host}:${secure.port}`;
-    } catch (e) {
-      console.error(`[omem] HTTPS 没有启动：${(e as Error).message}`);
-    }
-  }
-  return server;
 }

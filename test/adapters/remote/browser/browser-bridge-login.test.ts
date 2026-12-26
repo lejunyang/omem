@@ -1,6 +1,9 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { all, run } from "../../../../src/core/db.ts";
-import { answerAsk, getAsk } from "../../../../src/kernel/asks/asks.ts";
+import { answerAsk, cancelAsk, getAsk } from "../../../../src/kernel/asks/asks.ts";
+import { issueToolToken, revokeToolToken } from "../../../../src/kernel/tools/tokens.ts";
 import { saveOperationRules } from "../../../../src/kernel/agent/commands/operation-policy.ts";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { browserBridge } from "../../../../src/adapters/remote/bridge/browser-bridge.ts";
@@ -13,10 +16,13 @@ const origin = "https://shop.example.test";
 const secret = "DO_NOT_EXPORT_LOGIN_VALUE";
 const info = { browserId: "desk", name: "Chrome", version: "1", sites: ["*.example.test"],
   capabilities: ["tabs", "read", "act", "fetch", "replay", "login-state"].map(k => "bridge-v1:" + k) };
+const proposal = { name: "测试账号 A", sites: [origin + "/*"],
+  keep: { cookies: ["sid"], localStorage: [], sessionStorage: [] }, reason: "试" };
 
 async function fixture() {
   const app = await testApp();
   await run(app.db, "insert into runs(id,kind,status,title,input,created_at) values('turn','ask','running','','{}',?)", new Date().toISOString());
+  mkdirSync(join(app.runsDir, "turn"), { recursive: true });
   const ctx: ToolContext = { userId: "owner", app, runId: "turn", actor: "agent", role: "assistant", spaceId: "personal", tools: null, spaces: null,
     browser: { id: "desk", tabId: 42, url: origin + "/account", title: "账号页" } };
   const bridge = browserBridge(app);
@@ -28,7 +34,7 @@ async function fixture() {
     if (!ask) throw new Error("还没有提问");
     return getAsk(app, ask.id);
   });
-  return { app, bridge, invoke, pending };
+  return { app, bridge, invoke, pending, ctx };
 }
 
 it("判定路由接受登录态用 omem-extension 表达的地址，其他协议仍拒", () => {
@@ -77,6 +83,7 @@ it("提议总要本人确认：批准才保存，摘要里只有键名", async (
   expect(ask.question).toContain("Cookie 键：sid");
   expect((await browserPending(app, "desk")).pending).toMatchObject([{ askId: ask.id, method: "POST", host: "shop.example.test", path: "/login-state/propose" }]);
   expect(JSON.stringify(ask)).not.toContain(secret);
+  await expect(answerAsk(app, ask.id, { by: "member", approved: true })).rejects.toThrow("只有本人");
   await answerAsk(app, ask.id, { by: "owner", approved: true, choice: 0 });
   const task = (await bridge.poll("desk", true)).tasks[0]!;
   expect(task).toMatchObject({ kind: "login-state", tabId: 42, title: "保存登录态设定「测试账号 A」",
@@ -95,6 +102,83 @@ it("提议被拒绝时不保存，也不派任务", async () => {
   await answerAsk(app, ask.id, { by: "owner", approved: false });
   expect((await call).text).toContain("本人没同意");
   expect(await all(app.db, "select * from audit_events where action='browser.task'")).toEqual([]);
+});
+
+it("发卡时本人已答复，只执行仍在有效期和本轮授权内的同意", async () => {
+  const { app, bridge, invoke, ctx } = await fixture();
+  const token = issueToolToken(ctx);
+  ctx.token = token;
+  const propose = () => invoke("browser_login_propose", proposal);
+  const send = vi.spyOn(bridge, "send");
+  const emit = app.emit.bind(app);
+  const approve = (id: string) => answerAsk(app, id, { by: "owner", approved: true, choice: 0 });
+  let settle: (id: string) => Promise<unknown> = approve;
+  const delivery = vi.spyOn(app, "emit").mockImplementation(async event => {
+    await emit(event);
+    if (event.type === "ask" && event.status === "pending") await settle(event.id);
+  });
+  try {
+    const call = propose();
+    const { tasks } = await bridge.poll("desk", true, AbortSignal.timeout(3000));
+    expect(tasks).toMatchObject([{ kind: "login-state", tabId: 42, args: { action: "configure", origin } }]);
+    await bridge.result(tasks[0]!.taskId, { ok: true, result: { profile: { id: "p1", name: "测试账号 A" } } });
+    expect((await call).text).toContain("已保存登录态设定");
+
+    settle = id => answerAsk(app, id, { by: "owner", approved: false });
+    expect((await propose()).text).toContain("本人没同意");
+    settle = id => cancelAsk(app, id);
+    expect((await propose()).text).toContain("没有保存");
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    settle = async id => {
+      await approve(id);
+      vi.setSystemTime(Date.now() + app.config.browserBridge.timeoutSeconds * 1000);
+    };
+    expect((await propose()).text).toContain("没有保存");
+    vi.useRealTimers();
+
+    settle = async id => { await approve(id); await revokeToolToken(token); };
+    expect((await propose()).text).toContain("没有保存");
+    expect(send).toHaveBeenCalledTimes(1);
+    const audit = await all<{ detail: string }>(app.db, "select detail from audit_events where action='browser.login.propose'");
+    expect(audit.map(row => JSON.parse(row.detail).approved).sort()).toEqual([false, true, true, true]);
+  } finally {
+    vi.useRealTimers();
+    delivery.mockRestore();
+    send.mockRestore();
+    await revokeToolToken(token);
+  }
+});
+
+it("等待中撤卡、撤销令牌或结束运行会及时收卡，不派发配置", async () => {
+  const { app, ctx, invoke, pending } = await fixture();
+  const listeners = app.events.listenerCount("event");
+  for (const action of ["撤卡", "收回令牌", "结束运行"]) {
+    const token = issueToolToken(ctx);
+    ctx.token = token;
+    try {
+      const call = invoke("browser_login_propose", proposal);
+      const ask = await pending();
+      if (action === "撤卡") {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(Date.now() + app.config.browserBridge.timeoutSeconds * 1000);
+        await expect(answerAsk(app, ask.id, { by: "owner", approved: true })).rejects.toThrow("已过期");
+        vi.useRealTimers();
+        await cancelAsk(app, ask.id);
+      } else if (action === "收回令牌") await revokeToolToken(token);
+      else {
+        await run(app.db, "update runs set status='cancelled' where id='turn'");
+        await app.emit({ type: "run", runId: "turn", status: "cancelled" });
+      }
+      expect((await call).text).toContain("没有保存");
+      expect((await getAsk(app, ask.id)).status).toBe("cancelled");
+      expect(app.events.listenerCount("event")).toBe(listeners);
+    } finally {
+      vi.useRealTimers();
+      await revokeToolToken(token);
+    }
+  }
+  expect(await all(app.db, "select action from audit_events where action in ('browser.task', 'browser.login.propose')")).toEqual([]);
 });
 
 it("存和切按在场和规则判定：在场放行，规则可以拒绝，每次判定都记审计", async () => {

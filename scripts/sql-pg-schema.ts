@@ -98,9 +98,9 @@ export async function generateBaseline(root: string): Promise<Record<string, str
   const uses = inventory.statements.filter(e => e.origin !== "migration" && e.kind !== "ddl" && e.sqlite.includes("rowid"));
   const mapped = uses.map(entry => ({ entry, ...rowidReferences(entry.sql, schema.tables) }));
   const rowids = schema.tables.filter(t => !t.virtual && t.rowid).map(t => ({ table: t.name, column: t.rowid,
-    references: mapped.filter(e => e.names.has(t.name)).map(({ entry: e }) => ({ file: e.file, line: e.line, static: e.static })) }));
+    references: mapped.filter(e => e.names.has(t.name)).map(({ entry: e }) => ({ file: e.file, static: e.static })) }));
   const deferred = JSON.stringify({ sqliteVersion: schema.version, objects: schema.deferred.map(o => ({ ...o, ...deferredPurpose(o.name, o.table), status: schema.triggers.includes(o.name) ? 'implemented' : 'deferred', ...(schema.triggers.includes(o.name) ? { postgres: 'triggers.sql' } : {}) })), rowids,
-    unresolvedRowidReferences: mapped.filter(e => e.unresolved).map(({ entry: e }) => ({ file: e.file, line: e.line, sql: e.sql })) }, null, 2) + "\n";
+    unresolvedRowidReferences: mapped.filter(e => e.unresolved).map(({ entry: e }) => ({ file: e.file, sql: e.sql })) }, null, 2) + "\n";
   const columns = columnCatalogue(schema);
   return { "baseline.sql": baseline, "triggers.sql": generateTriggers(root, schema), "compat.sql": "-- 由 node scripts/sql-pg-schema.ts 从翻译层兼容函数生成；不要手改。\n" + readFileSync(join(root, "src/kernel/db/sql-dialect/compat.sql"), "utf8"), "deferred.json": deferred, "columns.json": columns };
 }
