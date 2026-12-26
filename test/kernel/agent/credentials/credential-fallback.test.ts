@@ -6,11 +6,12 @@ import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { commandGateDir } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { UNKNOWN_FALLBACK_LIMIT, approvedExecution, credentialExecution } from "../../../../src/kernel/agent/credentials/credential-execution.ts";
 import { credentialCommand, credentialOutcome } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
-import { knownAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
+import { knownAccess, recordAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { credentialHold, registerCredential, setCredentialSharing } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { issueToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { executedCommands } from "../../../../src/kernel/agent/commands/command-record.ts";
+import { reportCommandTrouble } from "../../../../src/kernel/agent/commands/command-trouble.ts";
 import { endActing, setActing } from "../../../../src/loops/rules/acting.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 
@@ -73,6 +74,62 @@ it("垫片只让原来的成员只读兜底重查非零拒绝，仍核验实际�
   expect((await gate(noTarget, { retryUnknown: true })).execution.code).toBe(9);
   expect((await unknownOutcome(denied, noTarget)).retryUnknown).toBeUndefined();
   expect(executedCommands(runId, name).every(c => c.holder === "reader")).toBe(true);
+});
+
+it.each(["仅有提示", "已知无权", "核验通过", "预检中撤销共享"])("只有只读回调时，报告同一次失败也要核实共享本人的本次读取权（%s）", async mode => {
+  await readyUnknown();
+  readOnlyCall.mockReturnValue(true);
+  const argv = ["inspect", "--project", "sample"];
+  verify.mockResolvedValueOnce({ allowed: mode !== "已知无权" });
+  expect(await unknownOutcome(unknownText, argv)).toMatchObject({ retryUnknown: true });
+  expect((await gate(argv, { retryUnknown: true })).execution.code).toBe(9);
+  verify.mockImplementationOnce(async () => {
+    if (mode === "预检中撤销共享") await setCredentialSharing(app, "owner", kind, { scope: "self" });
+    return mode === "仅有提示" ? { allowed: true } : { allowed: true, verifiedRead: true };
+  });
+  const ctx = (await toolContextForToken(app, token))!;
+  const text = await reportCommandTrouble(ctx, { command: name, args: argv, kind: "denied", why: unknownText });
+  expect(text).toContain("已按没有权限处理");
+  expect(verify).toHaveBeenCalledTimes(mode === "已知无权" ? 1 : 2);
+  for (const [checker, request] of verify.mock.calls) {
+    expect(checker.userId).toBe("owner");
+    expect(request).toEqual({ user: "owner", resource, command: { name, args: argv } });
+  }
+  const ran = mode === "核验通过";
+  expect(text.includes("重查的结果")).toBe(ran);
+  expect(executedCommands(runId, name, argv).map(c => c.holder)).toEqual(ran ? ["owner", "reader"] : ["reader"]);
+  expect((await knownAccess(app, kind, resource, "reader"))?.allowed).toBe(0);
+});
+
+it.skipIf(!linuxSandbox).each(["show", "inspect"])("没有预检的 %s 遇到明确拒绝时不尝试已知无权的本人，其他资源仍可兜底", async verb => {
+  await readyUnknown();
+  readOnlyCall.mockReturnValue(verb === "inspect");
+  const argv = [verb, "--project", "sample"];
+  credentialCommand(name, argv)!.method.precheck = undefined;
+  const dir = join(accountHome(app, "reader"), ".sample");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "fixture-denied"), "");
+  await recordAccess(app, kind, resource, "owner", false, "test");
+  expect((await gate(argv)).execution.code).toBe(7);
+  expect(executedCommands(runId, name, argv).map(c => c.holder)).toEqual(["reader"]);
+  expect((await gate([verb, "--project", "other"])).execution.code).toBe(0);
+  expect(verify).not.toHaveBeenCalled();
+});
+
+it.skipIf(!linuxSandbox)("只有只读回调时，插件直接认出的拒绝也要核验本人的读取权", async () => {
+  await readyUnknown();
+  readOnlyCall.mockReturnValue(true);
+  const argv = ["inspect", "--project", "sample"];
+  const dir = join(accountHome(app, "reader"), ".sample");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "fixture-denied"), "");
+  verify.mockResolvedValueOnce({ allowed: true });
+  const denied = await gate(argv);
+  expect(denied.execution.code).toBe(7);
+  expect(denied.notice).toContain("未核实");
+  expect((await gate(argv)).execution.code).toBe(0);
+  expect(verify).toHaveBeenCalledTimes(2);
+  expect(executedCommands(runId, name, argv).map(c => c.holder)).toEqual(["owner", "reader", "reader"]);
 });
 
 it.skipIf(!linuxSandbox)("直接执行的认不出失败：本人成功后交回本人结果并学到；下次已认出，只执行本人那一次", async () => {
