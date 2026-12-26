@@ -57,6 +57,11 @@ it("分组各取最近十条，命中数和差异数统计整批", async () => {
   expect(r.newOnly.samples).toEqual([{ messageId: "om_65", chat: "项目 A", sender: "小王", text: "上线" + "了".repeat(198),
     at: new Date(at + 65).toISOString(), oldReason: null, newReason: "消息内容包含 上线" }]);
   expect(r.changed.samples).toMatchObject([{ messageId: "om_66", oldReason: "消息内容包含 发布", newReason: "消息内容包含 上线" }]);
+
+  // 单版试跑到第 50 条命中就停，期间还看了两条未命中的消息。
+  const capped = await testRule(app, "owner", rule("发布"));
+  expect(capped.matches).toHaveLength(50);
+  expect(capped.checked).toBe(52);
 });
 
 it("两版动作同名但参数不同也算变化，没改动的共同命中只计数", async () => {
@@ -101,10 +106,6 @@ it("试运行先筛条件再问模型，没抽到的消息不算命中", async (
   expect(oneshot.askModel).toHaveBeenCalledTimes(5);
   expect(trial.matches.map(m => m.messageId)).toEqual(["om_6"]);
   expect(trial.checked).toBe(6);
-  for (let n = 8; n < 60; n++) await message(n, "发布");
-  const capped = await testRule(app, "owner", rule("发布"));
-  expect(capped.matches).toHaveLength(50);
-  expect(capped.checked).toBe(50);
 });
 
 it("两版从需判断的消息中共抽五条，各自只问条件命中的，没答和没抽到的单列", async () => {
