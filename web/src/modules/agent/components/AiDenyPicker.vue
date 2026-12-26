@@ -6,8 +6,8 @@ import AiPickRow from "./AiPickRow.vue";
 import UiSelect from "../../../ui/UiSelect.vue";
 
 /**
- * Adding one thing a rule leaves out: what kind (a backend with all its forms, a family of models, one
- * AI, everything an API key made), then which one, chosen from the backends and models there are.
+ * Adding one thing a rule leaves out: what kind (a backend with all its forms, only the owner's login of
+ * one, a family of models, one AI, everything an API key made), then which one, chosen from the backends and models there are.
  * Emits the selector the rule stores (`backend:claude`, `model:gemini`, …); nobody types it.
  */
 type Backend = { id: string; name?: string; installed: boolean; transport?: string; model?: string; effort?: string; canProbe?: boolean; probe?: Probe | null };
@@ -18,12 +18,17 @@ const value = ref("");
 const ai = ref<AiPick>({ profile: "" });
 const types = computed(() => [
   { value: "backend" as const, label: "后端" },
+  ...(props.policy.some((b) => b.login) ? [{ value: "login" as const, label: "你的登录" }] : []),
   { value: "model" as const, label: "模型族" },
   { value: "ai" as const, label: "具体 AI" },
   ...(props.policy.some((b) => b.key) ? [{ value: "key" as const, label: "API key" }] : []),
 ]);
 const taken = (sel: string) => props.taken?.includes(sel);
 const values = computed(() => {
+  if (type.value === "login") {
+    const programs = [...new Set(props.policy.filter((b) => b.login && b.installed).map((b) => b.program))];
+    return programs.map((p) => ({ value: `login:${p}`, label: programName(p, props.policy), hint: taken(`login:${p}`) ? "已排除" : "成员自己登录的照用", disabled: taken(`login:${p}`) }));
+  }
   if (type.value === "backend") {
     const programs = [...new Set([...props.policy].sort((a, b) => Number(b.installed) - Number(a.installed)).map((b) => b.program))];
     return programs.map((p) => ({ value: `backend:${p}`, label: programName(p, props.policy), hint: taken(`backend:${p}`) ? "已排除" : props.policy.some((b) => b.program === p && b.installed) ? "全部模型和入口" : "未安装", disabled: taken(`backend:${p}`) }));
