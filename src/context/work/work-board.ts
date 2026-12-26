@@ -8,7 +8,7 @@ import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx, dbBegun, dbTurn } from "../../core/db.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
 import { deviceLabels, findPeer, nodeId } from "../../kernel/peers/peers.ts";
-import { addWorkMessage, enqueueCoordination, queueAgentRound, refreshWork, markRound, type AgentWork, type AssistantScope } from "./agent-work.ts";
+import { addWorkMessage, enqueueCoordination, MAX_AGENT_WORK_RUNS, queueAgentRound, refreshWork, markRound, type AgentWork, type AssistantScope } from "./agent-work.ts";
 import { addRunEvent, cancelRun, getRun, setRunOutput, type Run } from "../../kernel/agent/run/runs.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import { backendLabel, modelLabel } from "../../kernel/agent/ai/model-names.ts";
@@ -121,8 +121,9 @@ async function coordinateIfReady(app: App, workId: string) {
     if (t.status === "cancelled") return heading;
     if (t.status !== "done" && t.status !== "failed") return `${heading}\n可选块仍在执行，本轮可先汇总必选结果。`;
     const a = t.attempts.at(-1)!;
+    const limit = t.obsolete && work.runs >= MAX_AGENT_WORK_RUNS ? `工作已达 ${MAX_AGENT_WORK_RUNS} 轮上限。` : "";
     // model-id-ok: a.agent / t.agent 是 Agent 档案名（assistant 等），不是后端；后端和模型都写名字
-    return `${heading}\n本轮验收 ID：${t.id}\n验收条件：${t.accept}\n执行：${a.deviceName} ${a.mode === "remote" ? "在对方跑" : a.mode === "borrow" ? "借后端" : "本机"} · ${a.agent ?? t.agent ?? "临时助手"} · ${backendLabel(a.backend) || "未知后端"} · ${a.modelLabel ?? "未知模型"} · 用时 ${took(a.executionMs)}\n报告（运行 ${a.runId}）：\n${reportPage(t.answer || t.report, a.runId)}`;
+    return `${heading}\n本轮验收 ID：${t.id}\n验收条件：${t.accept}\n执行：${a.deviceName} ${a.mode === "remote" ? "在对方跑" : a.mode === "borrow" ? "借后端" : "本机"} · ${a.agent ?? t.agent ?? "临时助手"} · ${backendLabel(a.backend) || "未知后端"} · ${a.modelLabel ?? "未知模型"} · 用时 ${took(a.executionMs)}\n报告（运行 ${a.runId}）：\n${reportPage(t.answer || t.report, a.runId)}${limit}`;
   });
   const text = [`任务板 ${workId}。请对标有“本轮验收 ID”的块用 work_review 提交决定。退回重做后结束本轮；其余情况验收完即可向本人汇总，每个论断注明来自哪一块。`, ...reports].join("\n\n");
   const msg = await addWorkMessage(app, work, { role: "assistant", text, meta: { command: true, board: workId } });
@@ -151,7 +152,9 @@ export async function queueSettledBoardSupplement(app: App, worker: Run) {
     if (!t) return;
     const additions = await waitingWorkSupplements(app, worker);
     if (!additions.length) return;
-    if ((JSON.parse(t.attempts) as Attempt[]).length >= maxAttempts) {
+    const work = await refreshWork(app, t.work_id);
+    if (!work) return;
+    if ((JSON.parse(t.attempts) as Attempt[]).length >= maxAttempts || work.runs >= MAX_AGENT_WORK_RUNS) {
       // The original review may already be queued. It will be skipped now that this report is obsolete.
       await consumeWorkSupplements(app, worker, additions);
       await run(app.db, "update agent_work_tasks set notice=1 where id=?", t.id);

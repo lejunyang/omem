@@ -1,5 +1,5 @@
-import { consumeWorkSupplements, supersededWorkReports, waitingWorkSupplements, workSupplementTask } from "./work-supplement.ts";
-export { coordinateWorkSupplement, takeWorkTopicSupplement, supersededWorkReports } from "./work-supplement.ts";
+import { consumeWorkSupplements, currentCoordinationInput, waitingWorkSupplements, workSupplementTask } from "./work-supplement.ts";
+export { coordinateWorkSupplement, currentCoordinationInput, takeWorkTopicSupplement, supersededWorkReports } from "./work-supplement.ts";
 import { consumerActive } from "../../kernel/modules/context-state.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
 import type { App } from "../../core/app.ts";
@@ -11,7 +11,7 @@ import { longTaskForRun, workBudgetStop } from "../../loops/supervise/supervisor
 import { all, one, run, withinTx } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
 import { addMessage, createThread, getThread } from "../../kernel/agent/session/threads.ts";
-import { createRun, getRun, runUser, queuedInLane, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
+import { createRun, getRun, runUser, queuedInLane, setRunOutput, updateQueuedRun, type Run } from "../../kernel/agent/run/runs.ts";
 
 /**
  * Multi-agent work handed off by the main assistant. It is one conversation (a Feishu topic, or
@@ -304,6 +304,15 @@ export async function queueSettledWorkSupplement(app: App, worker: Run) {
     const scope = worker.input.assistantScope as AssistantScope | undefined;
     const w = additions[0] && await refreshWork(app, additions[0].workId);
     if (!w || !scope) return;
+    if (w.runs >= MAX_AGENT_WORK_RUNS) {
+      const note = `工作运行 ${worker.id} 的补查未完成，已达 ${MAX_AGENT_WORK_RUNS} 轮上限。原报告早于发起人的补充。`;
+      const messageId = await addWorkMessage(app, w, { role: "assistant", text: note, meta: { command: true } });
+      await consumeWorkSupplements(app, worker, additions);
+      const task = consumerActive("supervise.long-tasks") ? await longTaskForRun(app, worker.id) : null;
+      if (task) await wakeSupervisor(app, task.id, note);
+      else await enqueueCoordination(app, w, messageId, [], "协调：补查已达工作轮数上限");
+      return true;
+    }
     try {
       const id = await queueAgentRound(app, w, { agent: String(worker.input.spec ?? "assistant"), task: workSupplementTask(worker, additions),
         denyTools: worker.input.denyTools as string[] | undefined,
@@ -346,16 +355,19 @@ async function queueCoordination(app: App, work: AgentWork, run: Run): Promise<s
   return enqueueCoordination(app, work, messageId, [run.id], `协调：${agent} 第 ${round} 轮${run.status === "done" ? "完成" : "失败"}`);
 }
 
-export async function enqueueCoordination(app: App, work: AgentWork, messageId: string, sourceRunIds: string[], title: string): Promise<string> {
+export async function enqueueCoordination(app: App, work: AgentWork, messages: string | string[], sourceRunIds: string[], title: string, answering = false): Promise<string> {
   // The owner may have written in the topic meanwhile: one turn takes both.
+  const messageIds = Array.isArray(messages) ? messages : [messages];
+  const answer = answering ? { answer: true } : {};
   const userId = await runUser(app, work.askRunId);
   const waiting = await queuedInLane(app, work.workConversationId, "ask");
-  const prior = (waiting?.input.coordinate as { sourceRunIds?: string[] } | undefined)?.sourceRunIds ?? [];
-  // A turn with an obsolete report is skipped in full. Keep fresh reports out of it.
-  if (waiting && await runUser(app, waiting.id) === userId && !waiting.input.afterTurn && !await supersededWorkReports(app, prior)) {
-    const ids = [...((waiting.input.messageIds as string[] | undefined) ?? []), messageId];
-    const coordinate = { workId: work.askRunId, sourceRunIds: [...prior, ...sourceRunIds] };
-    if (await updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: ids, coordinate } })) return waiting.id;
+  if (waiting && await runUser(app, waiting.id) === userId && !waiting.input.afterTurn) {
+    const current = await currentCoordinationInput(app, waiting);
+    const prior = (current?.coordinate as { sourceRunIds?: string[] } | undefined)?.sourceRunIds ?? [];
+    const old = (current?.messageIds as string[] | undefined) ?? (typeof current?.messageId === "string" ? [current.messageId] : []);
+    const ids = [...new Set([...old, ...messageIds])];
+    const coordinate = { workId: work.askRunId, sourceRunIds: [...new Set([...prior, ...sourceRunIds])] };
+    if (await updateQueuedRun(app, waiting.id, { input: { ...waiting.input, ...answer, messageIds: ids, coordinate } })) return waiting.id;
   }
   const thread = await getThread(app, work.workConversationId);
   const r = await createRun(app, {
@@ -363,11 +375,28 @@ export async function enqueueCoordination(app: App, work: AgentWork, messageId: 
     spaceId: thread.spaceId,
     userId,
     title: truncate(title, 60),
-    input: { userId, conversationId: work.workConversationId, messageIds: [messageId], coordinate: { workId: work.askRunId, sourceRunIds } },
+    input: { userId, conversationId: work.workConversationId, ...answer, messageIds, coordinate: { workId: work.askRunId, sourceRunIds } },
     lane: work.workConversationId,
     parentId: work.askRunId,
   });
   return r.id;
+}
+
+/** An answer already generated with a stale report cannot be sent. Return only the unaffected inputs once. */
+export async function returnCoordinationInputs(app: App, work: AgentWork, turn: Run) {
+  if (turn.input.conversationId !== work.workConversationId || work.supersededBy) return;
+  await withinTx(app.db, async () => {
+    const current = await currentCoordinationInput(app, turn);
+    if (!current || current === turn.input || await runUser(app, turn.id) !== await runUser(app, work.askRunId)) return;
+    const previous = await getRun(app, turn.id);
+    if (previous.status === "cancelled" || previous.output.workSupplementHandedTo || previous.output.replacedBy) return;
+    const ids = current.messageIds as string[];
+    const { sourceRunIds } = current.coordinate as { sourceRunIds: string[] };
+    const next = await enqueueCoordination(app, work, ids, sourceRunIds, turn.title, current.answer === true);
+    if (current.answer) for (const id of ids)
+      await run(app.db, "update messages set run_id=? where id=? and run_id=? and role='user'", next, id, turn.id);
+    await setRunOutput(app, turn.id, { workSupplementHandedTo: next });
+  });
 }
 
 /**

@@ -6,9 +6,12 @@ import { all, one, run } from "../../../src/core/db.ts";
 import { createUser, linkIdentity, unlinkIdentity } from "../../../src/core/users.ts";
 import { createThread, addMessage, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
 import { receive, registerThreadSender } from "../../../src/kernel/agent/session/inbox.ts";
-import { createRun, getRun, queuedInLane, setRunOutput, type RunContext } from "../../../src/kernel/agent/run/runs.ts";
+import "../../../src/kernel/agent/jobs.ts";
+import * as sessions from "../../../src/kernel/agent/session/sessions.ts";
+import { stageResult } from "../../../src/loops/coding/tasks/stage-results.ts";
+import { __testHandlers, createRun, getRun, queuedInLane, setRunOutput, type RunContext } from "../../../src/kernel/agent/run/runs.ts";
 import { userBy } from "../../../src/kernel/runs/run-trigger.ts";
-import { createAgentWork, onWorkRunSettled, queueAgentRound, refreshWork, workContext, type AssistantScope } from "../../../src/context/work/agent-work.ts";
+import { createAgentWork, MAX_AGENT_WORK_RUNS, onWorkRunSettled, queueAgentRound, refreshWork, saveWork, workContext, type AssistantScope } from "../../../src/context/work/agent-work.ts";
 import { cancelBoard, dispatchBoard, maintainBoards, readBoard, reviewBoard, settleBoardRun, type TaskPlan } from "../../../src/context/work/work-board.ts";
 import { coordinateWorkSupplement, supersededWorkReports, waitingWorkSupplements } from "../../../src/context/work/work-supplement.ts";
 import { testApp } from "../../helpers.ts";
@@ -224,6 +227,132 @@ it("独立工作的补查保留原运行另外禁用的工具，不续借临时�
   expect(input.task).toContain("再核对一遍日期");
   expect(input.denyTools).toEqual(["remember"]);
   expect(input.extraTools).toBeUndefined();
+});
+
+it("点名补查还在排队的可选块，沿用第一次尝试，完成后验收一次", async () => {
+  const { app, work, blocks, attempts, board, reports, classify, finish } = await openForSupplement({ required: false });
+  await run(app.db, "update runs set status='queued' where id=?", attempts[1]);
+  await finish(attempts[0]);
+  await finish(attempts[2]);
+  await reviewBoard(app, work.askRunId, [blocks[0], blocks[2]].map(task => ({ task, decision: "accept" as const })), work.askRunId);
+  expect((await board()).status).toBe("summarized");
+  await receive(app, inbound());
+  await classify();
+  expect((await getRun(app, attempts[1])).input.task).toContain("取消退款");
+  expect((await board()).status).toBe("running");
+  await finish(attempts[1]);
+  await finish(attempts[1]);
+  expect(await reports()).toHaveLength(2);
+  expect((await board()).tasks[1].attempts).toHaveLength(1);
+  expect((await board()).status).toBe("review");
+});
+
+function fakeCoordinator() {
+  const response = { text: "协调结果", profileId: "fake", mode: "fresh", agent: "fake" } as Awaited<ReturnType<typeof sessions.threadTurn>>;
+  const turn = vi.spyOn(sessions, "threadTurn").mockResolvedValue(response);
+  onTestFinished(() => { turn.mockRestore(); });
+  return { turn, response };
+}
+
+it.each(["本人追问", "另一份报告", "追问和报告", "补查先结束", "协调中收到补充", "从已生成的答复恢复"])("%s，补查只作废被点名的那份报告", async mode => {
+  const { app, work, classify } = await openForSupplement();
+  const { turn, response } = fakeCoordinator();
+  const start = async (task: string) => {
+    const id = await queueAgentRound(app, work, { agent: "assistant", assistantScope: scope, task });
+    await run(app.db, "update runs set status='running' where id=?", id);
+    return id;
+  };
+  const a = await start("核对金额");
+  const b = mode === "本人追问" ? null : await start("核对日期");
+  await receive(app, inbound({ text: `请让 ${a} 另查退款。` }));
+  const finish = async (id: string, answer: string) => {
+    await setRunOutput(app, id, { answer });
+    await run(app.db, "update runs set status='done' where id=?", id);
+    await onWorkRunSettled(app, await getRun(app, id));
+  };
+  await finish(a, "金额旧报告");
+  if (b) await finish(b, "日期报告");
+  const queued = (await queuedInLane(app, work.workConversationId, "ask"))!;
+  const expected = b ? ["日期报告"] : [];
+  if (mode !== "另一份报告") {
+    const owner = await receive(app, { conversationId: work.workConversationId, userId: "owner", text: "先说一下进度" });
+    expect(owner).toMatchObject({ runId: queued.id, merged: true });
+    expected.push("先说一下进度");
+  }
+  expect((await getRun(app, queued.id)).input.coordinate).toMatchObject({ sourceRunIds: b ? [a, b] : [a] });
+  if (mode === "协调中收到补充") {
+    await run(app.db, "update runs set status='running' where id=?", queued.id);
+    turn.mockImplementationOnce(async () => {
+      await classify();
+      return { ...response, text: "混有旧结论的回复" };
+    });
+    await __testHandlers.get("ask")!(await context(app, queued.id));
+    await run(app.db, "update runs set status='done' where id=?", queued.id);
+    // A recovered copy of the original turn must not start another answer.
+    await expect(__testHandlers.get("ask")!(await context(app, queued.id))).resolves.toMatchObject({ quiet: true });
+  } else {
+    if (mode === "从已生成的答复恢复")
+      await stageResult(await context(app, queued.id), "conversation/answer", "对话回答", async () => ({ ...response, text: "混有旧结论的回复" }));
+    await classify();
+    if (mode === "补查先结束") {
+      const next = (await refreshWork(app, work.askRunId))!.rounds.at(-1)!.runId;
+      await finish(next, "金额新报告");
+      expected.push("金额新报告");
+    }
+  }
+  const pending = await all<{ id: string }>(app.db, "select id from runs where lane=? and kind='ask' and status='queued'", work.workConversationId);
+  expect(pending).toHaveLength(1);
+  if (mode !== "另一份报告") expect((await getRun(app, pending[0].id)).input.answer).toBe(true);
+  await __testHandlers.get("ask")!(await context(app, pending[0].id));
+  expect(turn).toHaveBeenCalledTimes(mode === "协调中收到补充" ? 2 : 1);
+  expect(turn.mock.calls.at(-1)![2].map(m => m.text)).toEqual(expected);
+  const delivered = (await threadMessages(app, work.workConversationId)).filter(m => m.text === "协调结果");
+  expect(delivered).toHaveLength(1);
+  expect(delivered[0].meta.details ?? "").not.toContain("金额旧报告");
+  if (b) expect(delivered[0].meta.details).toContain("日期报告");
+});
+
+it("合并进旧任务板验收的本人追问仍会被回答，不夹带已失效的整板报告", async () => {
+  const { app, work, attempts, classify, finish } = await openForSupplement();
+  const { turn } = fakeCoordinator();
+  await receive(app, inbound());
+  for (const id of attempts) await finish(id);
+  const owner = await receive(app, { conversationId: work.workConversationId, userId: "owner", text: "还要多久？" });
+  expect(owner.merged).toBe(true);
+  await classify();
+  await __testHandlers.get("ask")!(await context(app, owner.runId!));
+  expect(turn).toHaveBeenCalledOnce();
+  expect(turn.mock.calls[0][2].map(m => m.id)).toEqual([owner.messageId]);
+  const reply = (await threadMessages(app, work.workConversationId)).find(m => m.text === "协调结果")!;
+  expect(reply.meta.replyTo).toEqual([owner.messageId]);
+  expect(reply.meta.details).toBeUndefined();
+});
+
+it.each(["独立工作", "任务板"])("%s已达工作轮数上限，补充仍能交给主助手说明阻塞", async mode => {
+  const { app, work, attempts, classify, finish } = await openForSupplement();
+  const { turn } = fakeCoordinator();
+  const id = mode === "任务板" ? attempts[1] : await queueAgentRound(app, work, { agent: "assistant", assistantScope: scope, task: "核对金额" });
+  await run(app.db, "update runs set status='running' where id=?", id);
+  const current = (await refreshWork(app, work.askRunId))!;
+  await saveWork(app, { ...current, runs: MAX_AGENT_WORK_RUNS }, [work.askRunId]);
+  await receive(app, inbound({ text: `请让 ${mode === "任务板" ? "核对退款接口" : id} 另查退款。` }));
+  await setRunOutput(app, id, { answer: "旧报告" });
+  if (mode === "任务板") {
+    for (const attempt of attempts) await finish(attempt);
+    await classify();
+  } else {
+    await classify();
+    await run(app.db, "update runs set status='done' where id=?", id);
+    await onWorkRunSettled(app, await getRun(app, id));
+  }
+  const queued = (await queuedInLane(app, work.workConversationId, "ask"))!;
+  await __testHandlers.get("ask")!(await context(app, queued.id));
+  expect(turn).toHaveBeenCalledOnce();
+  const text = turn.mock.calls[0][2].map(m => m.text).join("\n");
+  expect(text).toContain("补查未完成");
+  expect(text).toContain(`${MAX_AGENT_WORK_RUNS} 轮上限`);
+  expect(text).not.toContain("旧报告");
+  expect((await refreshWork(app, work.askRunId))!.runs).toBe(MAX_AGENT_WORK_RUNS);
 });
 
 it("同话题多项活跃要求澄清；授权的明确引用优先，错人、错群、错话题不接入", async () => {

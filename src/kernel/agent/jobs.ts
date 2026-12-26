@@ -122,6 +122,16 @@ async function runAsk(ctx: RunContext) {
 
 async function answerTurn(ctx: RunContext) {
   if (ctx.run.input.workSupplement) return (await import("../../context/work/agent-work.ts")).coordinateWorkSupplement(ctx);
+  let answerStage = "conversation/answer";
+  if (ctx.run.input.coordinate) {
+    const current = await (await import("../../context/work/agent-work.ts")).currentCoordinationInput(ctx.app, ctx.run);
+    if (!current || ctx.run.output.workSupplementHandedTo) return { answer: "", quiet: true, skipped: "发起人已有新补充，旧尝试不再用于验收" };
+    if (current !== ctx.run.input) {
+      // A restart can leave a saved answer that included the obsolete report.
+      answerStage += "/" + sha256(JSON.stringify(current.messageIds));
+      ctx = { ...ctx, run: { ...ctx.run, input: current } };
+    }
+  }
   const input = ctx.run.input as { conversationId: string; messageIds?: string[]; messageId?: string; userId?: string };
   const ids = input.messageIds ?? (input.messageId ? [input.messageId] : []);
   const pending = await messagesById(ctx.app, input.conversationId, ids);
@@ -137,8 +147,6 @@ async function answerTurn(ctx: RunContext) {
   const posting = ctx.run.input.postAnswer === true;
   const passedAddress = passed || separated || posting ? { ...replyAddress(msgs.filter(m => originalIds.includes(m.id))), ...(ctx.run.input.recoverReply ? { recoverReply: true } : {}) } : {};
   const coordinate = (ctx.run.input as { coordinate?: { workId: string; sourceRunIds?: string[] } }).coordinate;
-  if (coordinate?.sourceRunIds?.length && await (await import("../../context/work/agent-work.ts")).supersededWorkReports(ctx.app, coordinate.sourceRunIds))
-    return { answer: "", quiet: true, skipped: "发起人已有新补充，旧尝试不再用于验收" };
   // A coding round's result handed to the assistant, already told by a turn about the same work that
   // ended after it (a wake-up it set for the round): not a second report of the same result.
   const handedOff = (ctx.run.input as { handoff?: { kind: string; runId?: string; workId?: string } }).handoff;
@@ -178,7 +186,7 @@ async function answerTurn(ctx: RunContext) {
   }
   let r;
   try {
-    r = await stageResult(ctx, "conversation/answer", "对话回答", async () => threadTurn(ctx, input.conversationId, msgs, input.userId ?? await runUser(ctx.app, ctx.run.id)));
+    r = await stageResult(ctx, answerStage, "对话回答", async () => threadTurn(ctx, input.conversationId, msgs, input.userId ?? await runUser(ctx.app, ctx.run.id)));
     await pairAnswered(ctx.app, ctx.run.id, r.text);
   } catch (e) {
     // A restart cut it off: it continues after the restart, nothing to say.
@@ -204,6 +212,7 @@ async function answerTurn(ctx: RunContext) {
   }
   if (coordinate) {
     const id = await deliverCoordination(ctx, coordinate, answer, { agent: r.agent, session: r.mode, replyTo: ids });
+    if (id === undefined) return { answer: "", quiet: true, skipped: "作答期间收到补充，原回答只留在工作记录里" };
     await maybeSummarize(ctx.app, input.conversationId);
     return { answer, messageId: id, session: r.mode };
   }
@@ -284,12 +293,13 @@ async function answerTurn(ctx: RunContext) {
  * Feishu topic, else the conversation it was asked from), with each agent's full report folded below.
  */
 export async function deliverCoordination(ctx: RunContext, coordinate: { workId: string; sourceRunIds?: string[] }, answer: string, meta: Record<string, unknown> = {}) {
-  const { refreshWork, workDeliveryTarget, onlyMovedOn, supersededWorkReports } = await import("../../context/work/agent-work.ts");
+  const { refreshWork, workDeliveryTarget, onlyMovedOn, supersededWorkReports, returnCoordinationInputs } = await import("../../context/work/agent-work.ts");
   const work = await refreshWork(ctx.app, coordinate.workId);
   const workConv = (ctx.run.input as { conversationId: string }).conversationId;
   if (await supersededWorkReports(ctx.app, coordinate.sourceRunIds ?? [])) {
-    // A late result is history only; the narrow recheck's result will produce the next summary.
-    return addMessage(ctx.app, workConv, "assistant", answer, ctx.run.id, { ...meta, progressOnly: true, supersededBySupplement: true });
+    if (work && !ctx.signal.aborted) await returnCoordinationInputs(ctx.app, work, ctx.run);
+    await addMessage(ctx.app, workConv, "assistant", answer, ctx.run.id, { ...meta, progressOnly: true, supersededBySupplement: true });
+    return;
   }
   const reports = (await seqMap(coordinate.sourceRunIds ?? [], async (id) => {
     const row = await one<{ input: string; output: string | null; status: string; error: string | null }>(ctx.app.db, "select input, output, status, error from runs where id = ?", id);
