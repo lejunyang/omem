@@ -1,6 +1,7 @@
 import { seqMap } from "../../core/seq.ts";
 import { checkItemActions } from "./steps/check-items.ts";
 import { rulesEnabled } from "./module/activation.ts";
+import { requireCategory, ruleOrigin } from "../../kernel/agent/ai/categories.ts";
 import { policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import type { App } from "../../core/app.ts";
 import { getSpace } from "../../core/spaces.ts";
@@ -244,6 +245,18 @@ export async function persistRule(app: App, input: RuleSaveInput, by: "user" | "
     const targets = (before ? JSON.parse(before.actions) as RuleAction[] : []).flatMap((a) => (a.type === "forward" ? [target(a)] : []));
     for (const a of r.actions) if (a.type === "forward" && !targets.includes(target(a)) && !(opts.ownerAsked && !input.temporary)) throw new HttpError(403, "转发的目标要本人亲自指定（规则页，或本人在对话里要求的这一轮）：可能要以本人身份拉机器人进群或建群");
   }
+  // Inserting a notification or moving a step must not reset the owner's category.
+  const priorAgents = existing?.actions.filter(a => a.type === "agent") ?? [];
+  for (const a of r.actions) {
+    if (a.type !== "agent") continue;
+    if (!own) {
+      const prior = priorAgents.find(p => p.spec === a.spec && p.task === a.task) ?? priorAgents.find(p => p.spec === a.spec);
+      if (prior) priorAgents.splice(priorAgents.indexOf(prior), 1);
+      if (a.category && a.category !== prior?.category) throw new HttpError(403, "只有本人能在规则页指定任务类别");
+      a.category = prior?.category;
+    }
+    if (a.category) requireCategory(app.config.agents.policy, a.category);
+  }
   // An AI the owner picked themself goes past the AI rules; one an agent wrote in does not, whatever it claims.
   const picked = existing?.actions.flatMap((a) => (a.type === "agent" && a.ai && a.aiNamed ? [stableJson([a.spec, a.ai])] : [])) ?? [];
   for (const a of r.actions) if (a.type === "agent")
@@ -266,7 +279,7 @@ export async function persistRule(app: App, input: RuleSaveInput, by: "user" | "
     if (a.type === "agent" || a.type === "watch") {
       if (a.type === "agent" && a.space) await getSpace(app, a.space);
       // The backend must exist and offer the model and effort (checked against its last detection).
-      if (a.type === "agent" && a.ai) await validateExecution(app, { ...a.ai, source: "user", reason: `规则「${r.name}」指定` }, actor ?? (await hostAccount(app)).userId, false, policyScope(app, "agent", undefined, a.spec === "assistant" ? undefined : readAgentSpec(app, a.spec)), !!a.aiNamed);
+      if (a.type === "agent" && a.ai) await validateExecution(app, { ...a.ai, source: "user", reason: `规则「${r.name}」指定` }, actor ?? (await hostAccount(app)).userId, false, policyScope(app, "agent", undefined, a.spec === "assistant" ? undefined : readAgentSpec(app, a.spec), ruleOrigin(r.trigger.event, a.category)), !!a.aiNamed);
       if (a.type === "agent" && a.runAs) {
         if (a.runAs.includes(OWNER)) throw new HttpError(400, "以谁的身份运行只列成员：本人的身份不用列");
         for (const u of a.runAs) if (!await findUser(app, u)) throw new HttpError(400, `没有这个成员：${u}`);

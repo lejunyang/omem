@@ -95,6 +95,7 @@ function queue(app: App, c: ListenContext | null, item: Item, mode: "suggest" | 
         task: await lineStateTask(app, c, item, mode, focus),
         turnContext: focus.context,
         listenAssist: c?.id ?? item.id,
+        backgroundAgent: !byHand,
         lineState: item.id,
         why,
         // A member's line: on the account sources the owner allows for them, in order; a shared one on the role's shared backend first (items/member-routine.ts).

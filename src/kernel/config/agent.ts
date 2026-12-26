@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { z } from "zod";
-import { classSchema, emptyGroups, groupsSchema, policySchema } from "../agent/ai/ai-policy-schema.ts";
+import { builtinClassSchema, emptyGroups, groupsSchema, policySchema } from "../agent/ai/ai-policy-schema.ts";
 import { keyLimitsSchema } from "./key-limits.ts";
 
 /**
@@ -115,7 +115,7 @@ export const agentProfileSchema = z.object({
   sessionHistory: z.object({ format: z.literal("codex-rollout"), root: z.string().min(1), env: z.string().optional() }).optional(),
   model: z.string().optional(),
   effort: z.string().optional(),
-  allowClasses: z.array(classSchema).optional(),
+  allowClasses: z.array(builtinClassSchema).optional(),
   /** Include the probed cloud commands for read-only work; their execution bypasses the host gate. */
   cloudCommands: z.boolean().optional(),
   env: z.record(z.string(), z.string()).default({}),

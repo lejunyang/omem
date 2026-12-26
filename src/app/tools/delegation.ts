@@ -7,14 +7,15 @@ import { delegatableRole } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { WORK_BOARD_TOOLS, CODE_STARTERS, DECISION_PLAN_TOOLS, ROLE_TOOLS } from "../../agents/tool-help.ts";
 import { OWNER, canWrite } from "../../core/users.ts";
 import { toolList } from "../../kernel/tools/catalog.ts";
-import { validateExecution, executionSchema } from "../../kernel/agent/execution.ts";
+import { validateExecution, executionSchema, type Execution } from "../../kernel/agent/execution.ts";
+import { taskOrigin } from "../../kernel/agent/ai/categories.ts";
 import { toolExecution } from "../../kernel/tools/named-ai.ts";
 import { createRun, getRun, runUser, setRunOutput } from "../../kernel/agent/run/runs.ts";
 import { writeSpace, space, inScope } from "../../kernel/tools/scope.ts";
 import { type AgentWork, openWorkTopic, refreshWork, workInConversation, createAgentWork } from "../../context/work/agent-work.ts";
 import { replyAnchor } from "../../kernel/agent/host/home.ts";
 import { groupPick, policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
-import { canReadRun, canAccessRun } from "../../kernel/identity/permissions.ts";
+import { canReadRun, canAccessRun, isOwner } from "../../kernel/identity/permissions.ts";
 import { longTaskForRun } from "../../loops/supervise/supervisor-code.ts";
 import { def } from "../../kernel/tools/registry.ts";
 import { markCarried } from "../../kernel/base/diagnostics/injection-uses.ts";
@@ -102,7 +103,7 @@ const HANDOFF_DENIED = ["run_agent", "ask_agent", ...WORK_BOARD_TOOLS, "save_rul
 
 /** Keep the rule's delivery limits. A different beneficiary gets only the task handed over. */
 async function ruleHandoff(ctx: ToolContext, parent: Record<string, unknown>, spec: { name: string; space?: string }, task: string, execution: Awaited<ReturnType<typeof validateExecution>>) {
-  const rule = parent.rule as { id: string; name: string };
+  const rule = parent.rule as { id: string; name: string; event?: string };
   const from = String(parent.spec ?? "assistant");
   if (spec.name === from) throw new HttpError(400, `这次运行就是 ${from}，不用交给自己`);
   const assistantScope = assistantTaskScope(ctx, spec.name);
@@ -110,7 +111,7 @@ async function ruleHandoff(ctx: ToolContext, parent: Record<string, unknown>, sp
   const sameUser = assistantScope.userId === await runUser(ctx.app, ctx.runId);
   if (!sameUser) {
     delete inherited.fullAccess;
-    inherited.rule = { id: rule.id, name: rule.name };
+    inherited.rule = { id: rule.id, name: rule.name, event: rule.event };
   }
   const reply = parent.silent
     ? "你在静默排查：群里看不到你的过程，最后写的文字也不会发出去；有结论才用 lark_send 发到触发消息的话题里（reply_to 触发消息、in_thread=true），没有就什么都不发。"
@@ -308,19 +309,21 @@ export function registerDelegationTools() {
       if (ctx.role === "supervisor" && (a.work_id || !a.name)) throw new HttpError(400, "在本长任务的话题里用 name 和 task 派活");
       if (a.work_id || (a.own_topic && !a.name)) return continueAgentWork(ctx, a);
       if (!a.name) throw new HttpError(400, "要交给哪个 Agent：传 name（档案名或 assistant）；继续已有的工作传 work_id");
-      const execution = await toolExecution(ctx, a.execution, beneficiaryFor(ctx), policyScope(ctx.app, "agent", undefined, findAgentSpec(ctx.app, a.name) ?? undefined));
       const spec = delegatableRole(a.name) ? { name: a.name, status: "active", space: undefined } : readAgentSpec(ctx.app, a.name);
       if (spec.status !== "active") throw new HttpError(400, `档案 ${a.name} 是草稿，需要本人先启用`);
       await markCarried(ctx.app, ctx.runId, [`agent:${spec.name}`]);
       const extraTools = lendTools(ctx, a.extra_tools);
-      if (extraTools.length && (ctx.peer || (ctx.runId && ((await getRun(ctx.app, ctx.runId)).input as { rule?: unknown }).rule))) throw new HttpError(400, "从别的设备交办、或在规则的运行里交办时不能借工具");
+      const parentInput = ctx.runId ? (await getRun(ctx.app, ctx.runId)).input : {};
+      if (extraTools.length && (ctx.peer || parentInput.rule)) throw new HttpError(400, "从别的设备交办、或在规则的运行里交办时不能借工具");
+      const conversationId = typeof parentInput.conversationId === "string" ? parentInput.conversationId : undefined;
+      const existing = a.own_topic && conversationId && !ctx.peer && !parentInput.rule && ctx.role !== "supervisor"
+        ? await workInConversation(ctx.app, conversationId) : undefined;
+      if (existing) await requireWorkOperator(ctx, existing);
+      const execution = await delegationExecution(ctx, a.name, a.execution, parentInput, existing);
       if (ctx.peer) return peerDispatch(ctx, spec, a.task, execution, a.space);
-      const parentInput = ctx.runId ? ((await getRun(ctx.app, ctx.runId)).input ?? {}) as Record<string, unknown> : {};
       if (parentInput.rule) return ruleHandoff(ctx, parentInput, spec, a.task, execution);
       const assistantScope = assistantTaskScope(ctx, spec.name);
       const lentNote = extraTools.length ? `；这一轮借给它 ${extraTools.join("、")}` : "";
-      const origin = ctx.runId ? await one<{ input: string }>(ctx.app.db, "select input from runs where id = ?", ctx.runId) : undefined;
-      const conversationId = origin ? (JSON.parse(origin.input) as { conversationId?: string }).conversationId : undefined;
       if (!conversationId) throw new HttpError(400, "只能在一个会话里交办 Agent");
       if (ctx.role === "supervisor" && ctx.runId) {
         const { checkSupervisorBasis } = await import("../../loops/supervise/supervisor-code.ts");
@@ -330,13 +333,11 @@ export function registerDelegationTools() {
         return `已在长任务话题里派给 ${spec.name}，运行 ${id}；结束后由助手接手。`;
       }
       if (a.own_topic) {
-        const { startAgentWork, workInConversation, queueAgentRound } = await import("../../context/work/agent-work.ts");
+        const { startAgentWork, queueAgentRound } = await import("../../context/work/agent-work.ts");
         // The owner may continue an existing work from a different conversation (a new Feishu topic):
         // only the work of THIS conversation continues here; a work from another topic is forked
         // into this conversation so reports stop going back to the old topic.
-        const existing = await workInConversation(ctx.app, conversationId);
         if (existing) {
-          await requireWorkOperator(ctx, existing);
           await autoTurnGuard(ctx, existing);
           const id = await queueAgentRound(ctx.app, existing, { agent: spec.name, task: a.task, execution, assistantScope, queuedBy: ctx.runId, extraTools });
           return `已在这项工作的话题里安排 ${spec.name} 的下一轮 ${id}${lentNote}；它交回报告后你会在这里接着处理。`;
@@ -385,7 +386,7 @@ ${r.answer}${r.missed.length ? `
 （回答里有 ${r.missed.length} 处引用的材料在对方那边，这里没有订阅它所在的空间，引用打不开；要用就转述并说明出处在 ${peer}。）` : ""}`;
       }
       const spec = readAgentSpec(ctx.app, a.name);
-      const execution = await toolExecution(ctx, a.execution, beneficiaryFor(ctx), policyScope(ctx.app, "agent", undefined, spec));
+      const execution = await toolExecution(ctx, a.execution, beneficiaryFor(ctx), policyScope(ctx.app, "agent", undefined, spec, ctx.peer ? { route: "agent:peer" } : undefined));
       if (spec.status !== "active") throw new HttpError(400, `档案 ${a.name} 是草稿，需要本人先启用`);
       if (spec.name === ctx.spec) throw new HttpError(400, "不能请教自己");
       await markCarried(ctx.app, ctx.runId, [`agent:${spec.name}`]);
@@ -399,6 +400,29 @@ ${r.answer}${r.missed.length ? `
   });
 }
 
+/** Only a report from this work can carry the owner's verified pick into its automatic next round. */
+async function delegationExecution(ctx: ToolContext, agent: string, ai: Execution | undefined, input: Record<string, unknown>, work?: AgentWork | null) {
+  const userId = beneficiaryFor(ctx);
+  const origin = ctx.peer ? { route: "agent:peer" } : taskOrigin("agent", input);
+  if (origin && input.rule && userId !== await runUser(ctx.app, ctx.runId)) delete origin.category;
+  const scope = policyScope(ctx.app, "agent", undefined, findAgentSpec(ctx.app, agent) ?? undefined, origin);
+  const coordinate = input.coordinate as { workId?: string; sourceRunIds?: string[] } | undefined;
+  if (work && coordinate?.workId === work.askRunId && userId === ctx.userId && input.conversationId === work.workConversationId) {
+    const round = work.rounds.filter(r => r.agent !== "digester").at(-1);
+    if (round?.agent === agent && coordinate.sourceRunIds?.includes(round.runId)) {
+      const prev = await getRun(ctx.app, round.runId);
+      const pick = prev.input.execution as Execution | undefined;
+      if (prev.kind === "agent" && prev.parentId === work.askRunId && prev.input.agentWorkId === work.askRunId &&
+          prev.input.threadId === work.workConversationId && prev.input.spec === agent && !prev.input.boardTaskId &&
+          pick?.named && pick.source === "user" && await isOwner(ctx.app, userId) && await runUser(ctx.app, prev.id) === userId &&
+          (!ai || ai.source === "auto" || ai.source === "user" && ai.profile === pick.profile && (!ai.model || ai.model === pick.model) && (!ai.effort || ai.effort === pick.effort))) {
+        return validateExecution(ctx.app, pick, userId, false, scope, true);
+      }
+    }
+  }
+  return toolExecution(ctx, ai, userId, scope);
+}
+
 async function requireWorkOperator(ctx: ToolContext, work: AgentWork) {
   const user = ctx.userId;
   if (await runUser(ctx.app, work.askRunId) !== user || !await canAccessRun(ctx.app, user, work.askRunId, "runs.operate"))
@@ -409,18 +433,18 @@ async function requireWorkOperator(ctx: ToolContext, work: AgentWork) {
 /** run_agent with work_id (or own_topic without name): the next round of a work in its own conversation. */
 async function continueAgentWork(ctx: ToolContext, a: { execution?: z.infer<typeof executionSchema>; work_id?: string; name?: string; task: string; extra_tools?: string[] }) {
   // A rule's run or another device hands work on only as a fresh run (ruleHandoff, peerDispatch), never into a work here.
-  if (ctx.peer || (ctx.runId && ((await getRun(ctx.app, ctx.runId)).input as { rule?: unknown }).rule)) throw new HttpError(403, "从别的设备、或在规则的运行里不能接着一项已有的工作：用 run_agent(name, task) 交一件新的");
+  const parentInput = ctx.runId ? (await getRun(ctx.app, ctx.runId)).input : {};
+  if (ctx.peer || parentInput.rule) throw new HttpError(403, "从别的设备、或在规则的运行里不能接着一项已有的工作：用 run_agent(name, task) 交一件新的");
   const extraTools = lendTools(ctx, a.extra_tools);
   const lentNote = extraTools.length ? `；这一轮借给它 ${extraTools.join("、")}` : "";
   const { refreshWork, queueAgentRound, MAX_AGENT_WORK_RUNS, workInConversation, forkAgentWorkTo } = await import("../../context/work/agent-work.ts");
-  const origin = ctx.runId ? await one<{ input: string }>(ctx.app.db, "select input from runs where id = ?", ctx.runId) : undefined;
-  const conv = origin ? (JSON.parse(origin.input) as { conversationId?: string }).conversationId : undefined;
+  const conv = typeof parentInput.conversationId === "string" ? parentInput.conversationId : undefined;
   const work = a.work_id ? await refreshWork(ctx.app, a.work_id) : conv && await workInConversation(ctx.app, conv, { includeRoot: true });
   if (!work) throw new HttpError(404, "找不到进行中的多 Agent 工作；复杂任务先用 run_agent(name, task, own_topic=true) 开始");
   await requireWorkOperator(ctx, work);
   const agent = a.name ?? work.rounds.filter((r) => r.agent !== "digester").at(-1)?.agent;
   if (!agent) throw new HttpError(400, "说不出用哪个 Agent，先用 run_agent 交办");
-  const execution = await toolExecution(ctx, a.execution, beneficiaryFor(ctx), policyScope(ctx.app, "agent", undefined, findAgentSpec(ctx.app, agent) ?? undefined));
+  const execution = await delegationExecution(ctx, agent, a.execution, parentInput, work);
   const assistantScope = assistantTaskScope(ctx, agent);
   // The owner continues the work from another conversation (a new Feishu topic): fork it into
   // this conversation so the specialist's report and every later coordination reply land here.
