@@ -19,7 +19,9 @@ const HOUR = 3600_000, DAY = 86400_000;
 export const WHOLE_DAY = /^\d{4}-\d\d-\d\d(T00:00(:00(\.0+)?)?(Z|[+-]\d\d:?\d\d)?)?$/;
 type Of = Pick<Metric, "schedule" | "changedBasis">;
 
-const since = (m: Pick<Of, "schedule">, c: BasisChange, at: string) => (m.schedule !== "hourly" && WHOLE_DAY.test(at) ? at.slice(0, 10) >= c.day : Date.parse(at) >= Date.parse(c.at));
+/** Midnight denotes the written calendar day unless the series measures individual hours. */
+export const isWholeDay = (m: Pick<Of, "schedule">, at: string) => m.schedule !== "hourly" && WHOLE_DAY.test(at);
+const since = (m: Pick<Of, "schedule">, c: BasisChange, at: string) => (isWholeDay(m, at) ? at.slice(0, 10) >= c.day : Date.parse(at) >= Date.parse(c.at));
 /** Whether a figure is of what the metric measures now. */
 export const current = (m: Of, at: string) => !m.changedBasis?.length || since(m, m.changedBasis.at(-1)!, at);
 export const ofBasis = <P extends { at: string }>(m: Of, points: P[]) => (m.changedBasis?.length ? points.filter((p) => current(m, p.at)) : points);

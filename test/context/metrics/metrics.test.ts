@@ -139,7 +139,7 @@ describe("metrics", () => {
       const p = { metricId: m.id, at: day(0), value: 1 };
       collect.mockResolvedValueOnce([p, { ...p, metricId: "unrequested" }])
         .mockResolvedValueOnce([p, { ...p, at: "invalid" }])
-        .mockRejectedValueOnce(new Error("数据源离线")).mockResolvedValueOnce([p]);
+        .mockRejectedValueOnce(new Error("数据源离线")).mockResolvedValueOnce([p, { ...p, at: `${p.at}T00:00:00+08:00`, value: 2 }]);
       for (let i = 0; i < 3; i++) {
         const at = start + i * 86400_000;
         expect(await collectDue(app, at)).toEqual([]);
@@ -152,7 +152,7 @@ describe("metrics", () => {
       expect(await all(app.db, "select 1 from notifications where title like '指标采集失败%'")).toHaveLength(1);
       await collectDue(app, start + 3 * 86400_000);
       expect((await getMetric(app, m.id))?.lastError).toBeUndefined();
-      expect(await metricPoints(app, m.id)).toMatchObject([{ value: 1 }]);
+      expect(await metricPoints(app, m.id)).toMatchObject([{ at: p.at, value: 2 }]);
     } finally {
       metricProviders.delete(providerId);
     }

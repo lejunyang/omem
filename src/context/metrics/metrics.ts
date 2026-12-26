@@ -10,7 +10,7 @@ import { personalSpaceId } from "../../core/users.ts";
 import { hostAccount, spaceJobUser } from "../../kernel/identity/space-jobs.ts";
 import { runBeneficiary } from "../../kernel/identity/run-subjects.ts";
 import { metricAccount } from "./account.ts";
-import { basisMarks, changeBasis, ofBasis, WHOLE_DAY, type BasisChange } from "./basis.ts";
+import { basisMarks, changeBasis, isWholeDay, ofBasis, type BasisChange } from "./basis.ts";
 import { handMove } from "./moves.ts";
 import type { MetricScript, TakeState } from "./script-take.ts";
 import { HttpError, json, newId, now, truncate, sameJson } from "../../core/util.ts";
@@ -397,13 +397,27 @@ export async function recordPoints(app: App, idOrName: string, given: { value: n
   if (m.status === "dropped") throw new HttpError(409, `本人不要指标「${m.name}」了，不用再记它的数`);
   if (!given.length) throw new HttpError(400, "没有要记的点");
   const at = now();
-  const points = await seqMap(given, async (p) => ({ ...p, at: await dayKey(app, m, p) }));
+  const points: typeof given = [];
+  const days = new Map<string, number>();
+  for (const p of given) {
+    if (!Number.isFinite(p.value)) throw new HttpError(400, `不是数字：${p.value}`);
+    if (!p.at || !isWholeDay(m, p.at)) { points.push(p); continue; }
+    // A date and its midnight are one point per series, even on their first write in the same batch.
+    const day = p.at.slice(0, 10), dims = dimsKey(p.dims), key = day + dims;
+    const index = days.get(key);
+    if (index !== undefined) {
+      points[index] = { ...p, at: points[index].at };
+      continue;
+    }
+    days.set(key, points.length);
+    const there = (await all<{ at: string }>(app.db, "select at from metric_points where metric_id = ? and at >= ? and at < ? and dims = ?", m.id, day, `${day}T00:01`, dims)).map(r => r.at);
+    points.push({ ...p, at: there.includes(p.at) ? p.at : there.find(t => isWholeDay(m, t)) ?? p.at });
+  }
   const series = [...new Set(points.map((p) => dimsKey(p.dims)))];
   const latest = (d: string) => seriesPoints(app, m, json(d, {}));
   const was = new Map(await seqMap(series, async (d) => [d, await latest(d)]));
   await tx(app.db, async () => {
     for (const p of points) {
-      if (!Number.isFinite(p.value)) throw new HttpError(400, `不是数字：${p.value}`);
       await run(app.db, "insert into metric_points(metric_id,at,value,dims,note,run_id,created_at) values(?,?,?,?,?,?,?) on conflict(metric_id,at,dims) do update set value=excluded.value, note=excluded.note, run_id=excluded.run_id, created_at=excluded.created_at",
         m.id, p.at ?? at, p.value, dimsKey(p.dims), p.note ?? null, runId, at);
     }
@@ -424,7 +438,7 @@ export async function recordPoints(app: App, idOrName: string, given: { value: n
     if (!tell || figure <= (before.at(-1)?.at ?? "")) continue;
     if (!c.fresh && !back) continue;
     c.ruled = await handMove(app, m, {
-      turn: back ? "back" : "crossed", at: figure, wholeDay: m.schedule !== "hourly" && WHOLE_DAY.test(figure), dims: c.dims, now: change, off: back ? off! : change,
+      turn: back ? "back" : "crossed", at: figure, wholeDay: isWholeDay(m, figure), dims: c.dims, now: change, off: back ? off! : change,
       text: dimsText(c.dims) + describeChange(m, back ? { ...change, good: null } : change), itemId: m.itemId ?? opts.defaultItemId, runId,
     });
   }
@@ -438,14 +452,6 @@ export async function recordPoints(app: App, idOrName: string, given: { value: n
     await noteChange(app, m, lines, m.itemId ?? opts.defaultItemId, `metric:${m.id}@${newest}`);
   }
   return changes;
-}
-
-/** A whole day written as a date one time and as its midnight another is the same point: it keeps the key it has. */
-async function dayKey(app: App, m: Metric, p: { at?: string; dims?: Record<string, string> }) {
-  if (!p.at || m.schedule === "hourly" || !WHOLE_DAY.test(p.at)) return p.at;
-  const day = p.at.slice(0, 10);
-  const there = (await all<{ at: string }>(app.db, "select at from metric_points where metric_id = ? and at >= ? and at < ? and dims = ?", m.id, day, `${day}T00:01`, dimsKey(p.dims))).map((r) => r.at);
-  return there.includes(p.at) ? p.at : there.find((x) => WHOLE_DAY.test(x)) ?? p.at;
 }
 
 const changeBody = (m: Metric, lines: string[]) => `${lines.join("\n")}${m.why ? `\n\n${truncate(m.why, 200)}` : m.description ? `\n\n${truncate(m.description, 200)}` : ""}`;
