@@ -49,6 +49,15 @@ describe("谁能删什么", async () => {
       expect((await see(range)).statusCode).toBe(400);
       expect((await call("mei", "POST", "/api/erasures", request(range))).statusCode).toBe(400);
     }
+    const month = await upsertSource(app, { spaceId: personalSpaceId("mei"), kind: "chat", uri: "chat:archive@2026-01", title: "上个月", text: "上个月的一行" });
+    for (const whole of [{ id }, { id, chat: true }, { id: month.id, chat: true }]) {
+      const part = { id, from: 1 };
+      for (const sources of [[whole, part], [part, whole]]) {
+        const body = { scope: { kind: "sources", sources } };
+        expect((await call("mei", "POST", "/api/erasures/preview", body)).statusCode).toBe(400);
+        expect((await call("mei", "POST", "/api/erasures", body)).statusCode).toBe(400);
+      }
+    }
     const document = await doc("mei");
     expect((await call("mei", "POST", "/api/erasures/preview", { scope: { kind: "sources", sources: [{ id: document, from: 1 }] } })).statusCode).toBe(400);
     expect(await one(app.db, "select deleted_at, text from sources where id = ?", id)).toEqual({ deleted_at: null, text });

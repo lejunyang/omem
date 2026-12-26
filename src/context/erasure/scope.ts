@@ -111,6 +111,8 @@ export async function resolveScope(app: App, userId: string, scope: Scope): Prom
       } else if (t.chat && s.kind === "chat") await conversation(s);
       else whole([s.id]);
     }
+    // A whole conversation can also cover a range selected separately, even in another month.
+    for (const source of counts.keys()) if (out.targets.get(source) === null) throw new HttpError(400, "不能同时按行删除和删除整份聊天");
   } else if (scope.kind === "chat") {
     const s = await find(scope.source);
     if (s.kind !== "chat") throw new HttpError(400, "这份材料不是会话");
