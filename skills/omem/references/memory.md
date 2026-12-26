@@ -1,6 +1,12 @@
 # 记忆（memory）
 
-`remember` 可给 `asks`；`supersede` 不给时沿用旧版，给了则替换，`[]` 清空。每条 4–80 字，最多 5 条，自动去重修剪。只补问法用 `add_asks(target="mem:<id>", asks)`，不创建新版本；工具说明见 [wiki.md](wiki.md)。记忆复核角色用 `review_memories` 逐条交结论：keep / rewrite / split / retract，读了来源仍判断不了的交 `unsure`、原样留着。可以分几次交，这次没交的下一批先看。交完后，也可给保留、改写或拆出的真实记忆补问法（改写、拆分用返回的新 id）；`sw` 提案不补。
+`remember` 可给 `asks`；`supersede` 不给时沿用旧版，给了则替换，`[]` 清空。每条 4–80 字，最多 5 条，自动去重修剪。只补问法用 `add_asks(target="mem:<id>", asks)`，不创建新版本；工具说明见 [wiki.md](wiki.md)。
+
+记忆复核角色用 `review_memories` 逐条交结论。只处理本批未回答的条目，可以分几次交。已被本人改过的跳过，这次没看的下一批优先。
+
+- 保留用 `keep`，撤回用 `retract`。读了来源仍判断不了的交 `unsure`，原样留着。
+- 改写用 `rewrite`，在 `content` 里给出完整正文。拆分用 `split`，在 `contents` 里给出至少两条不重复的结论。拆出的记忆保留原来的归属和可见范围。
+- 交完后可用 `add_asks` 给真实记忆补问法。改写、拆分后用返回的新 id，对比提案（`sw`）不补。
 
 ## 查
 

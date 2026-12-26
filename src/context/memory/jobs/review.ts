@@ -151,7 +151,7 @@ export async function scheduleMemoryReview(app: App) {
   const due = await seqFlatMap(await seqFilter([...spaces].sort((a, b) => b[1].n - a[1].n), ([spaceId, s]) => reviewDue(app, "memory-review", spaceId, s.n, s.oldest, cfg)), async ([spaceId, s]) => {
       const userId = await scheduledUser(app, "memory-review", spaceId);
       if (!userId) return [];
-      const ids = cited.get(spaceId) ?? [];
+      const ids = cited.get(spaceId)?.slice(0, cfg.batch) ?? [];
       return [await createRun(app, { kind: "memory-review", spaceId, userId, title: ids.length ? `复核记忆（${s.n}，其中 ${ids.length} 条引用的材料变了）` : `复核新记忆（${s.n}）`, input: ids.length ? { cited: ids } : {} })];
     });
   const stuck = [...changed.map((c) => ({ ...c, space_id: c.spaceId })), ...waiting].filter((w) => w.misses >= RETRY_AFTER);
@@ -200,7 +200,7 @@ export async function reviewMemories(ctx: RunContext, helpedCounts: (app: App, i
   // `retry`: those two batches in a row left out, a few on their own.
   const { cited: sent = [], retry } = ctx.run.input as { cited?: string[]; retry?: string[] };
   const named = new Set(retry ?? sent);
-  const cited = named.size ? await seqMap((await citedForReview(app, 500, spaceId)).filter((c) => named.has(c.id)), (c) => getMemory(app, c.id)) : [];
+  const cited = named.size ? await seqMap((await citedForReview(app, 500, spaceId)).filter((c) => named.has(c.id)).slice(0, cfg.batch), (c) => getMemory(app, c.id)) : [];
   const citedIds = new Set(cited.map((m) => m.id));
   const waiting = retry ? await seqMap((await awaitingReview(app)).filter((m) => m.space_id === spaceId && named.has(m.id)), (m) => getMemory(app, m.id)) : await unreviewedMemories(app, spaceId, cfg.batch);
   const found = [...cited, ...waiting.filter((m) => !citedIds.has(m.id)).slice(0, Math.max(0, cfg.batch - cited.length))];
@@ -265,13 +265,24 @@ export async function reviewMemories(ctx: RunContext, helpedCounts: (app: App, i
   });
   await run(app.db, "update runs set profile_id = ? where id = ?", r.profileId, ctx.run.id);
   await maintenance(ctx, "memory-review");
+  // Edits made while the reviewer was reading take precedence, even on the last retry.
+  const settled = await all<{ id: string; version: string; why: "gone" | "owner" }>(app.db,
+    `select b.target id, b.version, case when m.status = 'active' and m.created_by = 'user' then 'owner' else 'gone' end why
+      from batch_results b join memories m on m.id = b.target
+      where b.run_id = ? and b.task = 'memory-review' and b.result = 'reading'
+        and (m.status <> 'active' or m.space_id <> b.space_id or m.created_by = 'user')`, ctx.run.id);
+  for (const s of settled) await skip(app, batch, s, s.why);
   // What the reviewer left without a verdict waits for the next batch; the third time it is left as it is.
   for (const id of await finish(app, ctx.run.id)) {
     if (id.startsWith("sw")) await run(app.db, "update shadow_writes set verdict = 'unclear' where id = ? and verdict is null", id);
     else await markReviewed(app, id, "unclear", "看了三次都没有给出结论", { agentProfile: r.profileId });
   }
-  const answered = (await one<{ n: number }>(app.db, "select count(*) n from batch_results where run_id = ? and skipped = '' and result not in ('missed','gave-up')", ctx.run.id))!.n;
-  return { reviewed: answered, missed: entries.length - answered, skipped, ...(cited.length ? { cited: cited.length } : {}), summary: r.text.trim() };
+  // Count both sides from the same run, including results submitted before a restart.
+  const totals = (await one<{ n: number; ignored: number; missed: number }>(app.db,
+    `select count(*) n, count(case when skipped <> '' then 1 end) ignored,
+      count(case when result in ('missed','gave-up') then 1 end) missed from batch_results where run_id = ?`, ctx.run.id))!;
+  return { reviewed: totals.n - totals.ignored - totals.missed, missed: totals.missed, skipped: totals.ignored,
+    ...(cited.length ? { cited: cited.length } : {}), summary: r.text.trim() };
 }
 
 /** 等复核时已经被取代、撤回，或者由本人写过、改过的记忆，记下没交给 Agent 看的原因。 */
