@@ -21,6 +21,7 @@ import type { App } from "../../../core/app.ts";
 import { keyedModelInfo, allProfiles, type AgentProfile, type RoleName } from "../../../core/config.ts";
 import { findSpace, kindLabel, relatedSpaces, spaceDir } from "../../../core/spaces.ts";
 import { one, run, dbLater } from "../../../core/db.ts";
+import { processAccessDigest } from "../host/host-access.ts";
 import { HttpError } from "../../../core/util.ts";
 import { spaceGuide } from "../../../context/wiki/store.ts";
 import { backendAvailable } from "../backends/availability.ts";
@@ -515,7 +516,12 @@ export async function prepareRun(
     if (workspace) registerSandboxPlan(workspace, { userId, spaceId: space.id, command: commandSandbox!, minimal });
   }
   const gateDir = commandGateDir(app, !!commandSandbox);
-  const token = issueToolToken({ browser: input.browser, commandSandbox, commandHomeUser: guestTurn ? null : account?.userId ?? OWNER, browserProfilesRoot, incomingWork: input.scene?.kind === "peer-work" ? { chatPages: new Map() } : undefined, boardAccess: input.boardAccess, profileSkills, runId: input.runId, spaceId: space.id, spaces: readable, writable, sourceSpaces, itemDiscoverySpaces: !spec && roleName === "ingest" ? (input.spaces === undefined ? allowed : scoped) : undefined, tools, actor: "agent", userId, larkChats: lark.chats, larkDraft: !!lark.draft, larkPowers: larkPowers(lark, userId), larkBot: lark.bot, agentProfile: profile.id, model: profile.model, effort: profile.effort, role: spec && !guestSpec ? undefined : roleName, spec: spec?.name, ...(input.checkName ? { check: input.checkName } : {}), ...(input.checks ? { checks: input.checks } : {}), ...(away ? { awayReview: true } : {}), plugin: spec?.plugin, shadow: input.shadow, view: input.replay?.view });
+  // Extra servers and local access modes belong to the process, not to its replaceable tool token.
+  const extraMcp = guest || (input.boardAccess && profile.peer) || input.noExtraMcp || input.reviewCheck || input.reviewLead || (roleName === "front-desk" || roleName === "tab-organizer" || roleName === "pair-scout" || roleName === "pair-checker") ? {} : extraMcpFor({ ...(userId !== OWNER ? {} : mcpServersFor(app, spec ? spec.mcpServers : (roleOverlay(app, roleName).mcp ?? []))), ...(spec?.mcp ?? {}) }, readOnly);
+  const processAccess = processAccessDigest(profile, {
+    full: accessMode.fullAccess, backendFull, allowWrites, extraMcp, browserProfilesRoot,
+  });
+  const token = issueToolToken({ processAccess, browser: input.browser, commandSandbox, commandHomeUser: guestTurn ? null : account?.userId ?? OWNER, browserProfilesRoot, incomingWork: input.scene?.kind === "peer-work" ? { chatPages: new Map() } : undefined, boardAccess: input.boardAccess, profileSkills, runId: input.runId, spaceId: space.id, spaces: readable, writable, sourceSpaces, itemDiscoverySpaces: !spec && roleName === "ingest" ? (input.spaces === undefined ? allowed : scoped) : undefined, tools, actor: "agent", userId, larkChats: lark.chats, larkDraft: !!lark.draft, larkPowers: larkPowers(lark, userId), larkBot: lark.bot, agentProfile: profile.id, model: profile.model, effort: profile.effort, role: spec && !guestSpec ? undefined : roleName, spec: spec?.name, ...(input.checkName ? { check: input.checkName } : {}), ...(input.checks ? { checks: input.checks } : {}), ...(away ? { awayReview: true } : {}), plugin: spec?.plugin, shadow: input.shadow, view: input.replay?.view });
   if (tmp) {
     const off = onToolTokenRevoked(token, () => {
       off();
@@ -559,9 +565,7 @@ export async function prepareRun(
       ...(profile.peer ? { OMEM_PEER_MEMBER: userId } : {}),
       ...(guest || unisolatedMember || input.boardAccess || input.investigationTools || input.itemTakeoverRead || input.replay ? { OMEM_DESKTOP_TOOLS: "off" } : {}),
     } },
-    // Its own MCP servers: the ones written into the profile, and the ones it names from the owner's list
-    // (mcp-servers.ts) — those only on the owner's own runs, since they carry the owner's keys.
-    extraMcp: guest || (input.boardAccess && profile.peer) || input.noExtraMcp || input.reviewCheck || input.reviewLead || (roleName === "front-desk" || roleName === "tab-organizer" || roleName === "pair-scout" || roleName === "pair-checker") ? {} : extraMcpFor({ ...(userId !== OWNER ? {} : mcpServersFor(app, spec ? spec.mcpServers : (roleOverlay(app, roleName).mcp ?? []))), ...(spec?.mcp ?? {}) }, readOnly),
+    extraMcp,
     allowWrites,
     modes: guestSpec ? ["read-only"] : readOnly ? ["read-only", "default", "plan"] : spec ? (spec.writes ? ["acceptEdits", "default"] : ["read-only", "default", "plan"]) : role!.modes,
     label: spec ? spec.name : roleName,
