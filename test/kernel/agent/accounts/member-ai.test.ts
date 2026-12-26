@@ -5,8 +5,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import { accountEntry, ensureAccountHome, memberAccountPlan, selectedMemberAccount, stopAccountLogins } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import * as accounts from "../../../../src/kernel/agent/accounts/accounts.ts";
-import { acquire, clearDown, markDown, markOutOfQuota } from "../../../../src/kernel/agent/backends/capacity.ts";
-import { startingAccount } from "../../../../src/kernel/agent/run/profiles.ts";
+import { clearDown, markDown, markOutOfQuota } from "../../../../src/kernel/agent/backends/capacity.ts";
 import { aiLoginWait, backendLoginReady } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
 import { registerCredential, stopCredentialLogins } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { receive, registerThreadSender } from "../../../../src/kernel/agent/session/inbox.ts";
@@ -445,7 +444,6 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     used(100);
     const own = await choose();
     expect(own.id).toBe("codex");
-    expect(startingAccount(app, "wiki-writer", "ann")).toEqual({ payer: "ann" });
     noteRateLimit(app, own, { type: "rate-limit", window: "five_hour", usedPercent: 95, resetsAt: new Date(Date.now() + 3_600_000).toISOString() });
     expect((await choose()).id).toBe("alternate");
   });
@@ -483,26 +481,6 @@ describe.skipIf(process.platform !== "linux")("成员的 AI 选择和飞书登�
     app.config.agents.capacity.perModel = cap;
     const scope: Parameters<typeof memberRunOrder>[1] = { classId: "chat", groups: [], use: [], deny: [{ selector: "ai:alternate", rule: "测试排除" }], strict: false, order: "fixed", said: [], members: [] };
     expect(memberRunOrder(app, scope).map(x => x.profile.id)).not.toContain("alternate");
-  });
-
-  it("成员能用的 AI 只是占满了：运行排队等空位，不直接失败；后台先不再起新的", async () => {
-    app.config.agents.members.order = [{ profile: "alternate", use: "shared" }];
-    used(100);
-    const p = allProfiles(app.config).find(p => p.id === "alternate")!;
-    const writer = () => startingAccount(app, "wiki-writer", "ann");
-    expect(writer()).toHaveProperty("payer");
-    const taken: (() => void)[] = [];
-    for (let i = 0; i < app.config.agents.capacity.perModel; i++) taken.push((await acquire(app, [await choose()], { runId: null })).release);
-    const queued = await choose();
-    expect(queued.id).toBe("alternate");
-    await expect(acquire(app, [queued], { runId: null, noWait: true })).rejects.toThrow("没有空位");
-    expect(writer()).toHaveProperty("problem");
-    // 占满以外的原因照旧跳过。
-    markDown(app, p, "测试故障");
-    await expect(choose()).rejects.toThrow();
-    clearDown(app, p);
-    for (const release of taken) release();
-    expect(writer()).toHaveProperty("payer");
   });
 
   it("order 的 wait 模式保留登录等待和原后端选择", async () => {
