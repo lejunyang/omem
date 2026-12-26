@@ -142,7 +142,6 @@ export class MemoryIndex implements VectorIndex {
   }
 
   prepare(app: App, spaces?: string[]) {
-    if (dbBackend(app.db) === "mysql") throw new Error("MySQL 还没接上向量检索");
     const next = this.chain.then(() => this.doPrepare(app.db, spaces));
     this.chain = next.then(() => this.writeSnapshots(app.db), () => {}).catch(() => {});
     return next;
@@ -427,7 +426,6 @@ export class MemoryIndex implements VectorIndex {
   evict() {}
 
   async search(app: App, q: Float32Array, spaces: string[] | undefined, limit: number, entryOriginals?: readonly string[], skip?: ChunkSkip) {
-    if (dbBackend(app.db) === "mysql") throw new Error("MySQL 还没接上向量检索");
     const ids = spaces ?? [...this.spaces.keys()];
     const top = new Top(limit);
     for (const sp of ids) {

@@ -7,13 +7,19 @@ import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 
 /**
  * Queries that run on the main thread on every call and once scanned whole tables. SQLite: the planner
- * picks the index. PostgreSQL: the index can serve the query (see postgresPlan).
+ * picks the index. PostgreSQL and MySQL: the index can serve the query.
  */
 const expectIndex = async (app: Awaited<ReturnType<typeof testApp>>, sql: string, params: string[], sqlite: RegExp, indexes: string[], table: string) => {
   const plan = await sqlitePlan(app.db, sql, ...params);
   if (plan) {
     expect(plan.join("\n")).toMatch(sqlite);
     return plan.join("\n");
+  }
+  if (db.dbBackend(app.db) === "mysql") {
+    const rows = await db.all<{ possible_keys: string | null }>(app.db, "explain format=traditional " + sql, ...params);
+    const possible = rows.flatMap(row => row.possible_keys?.split(",") ?? []);
+    expect(indexes.some(index => possible.includes(index)), JSON.stringify(rows)).toBe(true);
+    return null;
   }
   const pg = (await postgresPlan(app.db, sql, params, indexes))!;
   expect(indexes.some(index => usesIndex(pg, index)), pg).toBe(true);

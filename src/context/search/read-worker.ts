@@ -14,7 +14,8 @@ const home = target ? target.home : dirname(process.argv[2]);
 // runs in its own read-write transaction: it takes the index coordinator's share lock (FOR SHARE), and the
 // coordinator makes sure its state table exists.
 const pg = target && selectedBackend(target) === "postgres" ? await openPostgres(target.home, target, { readOnly: true }) : undefined;
-const db = pg ? pg.db : target ? await openMysqlDb(home, target, { readOnly: true }) : openSqliteFile(process.argv[2], { readOnly: true });
+let mysqlDeadline: number | undefined;
+const db = pg ? pg.db : target ? await openMysqlDb(home, target, { readOnly: true, readDeadline: () => mysqlDeadline }) : openSqliteFile(process.argv[2], { readOnly: true });
 // Reuse one backend for text jobs only. Opening it on PostgreSQL must be inside readWrite.
 const indexApp = { home, db } as App;
 /**
@@ -114,8 +115,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       return result;
     };
     try {
-      if (target && !pg && ["ask-vectors", "memory-vectors", "page-vectors", "finding-vectors", "search-uses", "prepare", "vector"].includes(job.op))
-        throw new Error("MySQL 还没接上向量检索");
+      mysqlDeadline = message.deadline;
       await bound(message.deadline);
       let result: unknown;
       if (job.op === "sql") result = await measure(`${job.stage ?? "read"}.sql`, async () => all(db, job.sql, ...job.params));
@@ -198,7 +198,7 @@ process.on("message", (message: { id: number; job: ReadJob; deadline?: number; o
       process.send?.({ id, result, phases, stats: vectors?.vectorIndex().stats() ?? { spaces: 0, vectors: 0, bytes: 0 } });
     } catch (e) {
       // statement_timeout: the job ran out of its budget (the service may not have noticed yet).
-      const timeout = (e as { sqlState?: string }).sqlState === "57014";
+      const timeout = (e as { sqlState?: string }).sqlState === "57014" || (e as { errno?: number }).errno === 3024;
       process.send?.({ id: message.id, error: `${message.job.op === "peer-sql" ? "查询失败" : "检索查询失败"}：${(e as Error).message.slice(0, 300)}`, timeout });
     }
     finally { running--; armIdle(); }

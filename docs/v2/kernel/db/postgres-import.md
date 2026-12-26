@@ -2,7 +2,7 @@
 
 已经在用 SQLite 的数据目录，要换成 PostgreSQL 时，用 `omem setup database --import-sqlite` 把 `omem.db` 整库搬进一个刚初始化的 PostgreSQL 库，搬完逐表核对，核对通过才让服务用它。SQLite 文件只读打开，不改、不删。
 
-代码在 `src/kernel/db/sql-driver/import-sqlite.ts`，命令入口在 `src/setup.ts` 的 `setupDatabaseSection`，测试在 `test/kernel/db/postgres-import.test.ts`。驱动、配置和初始化见 [PostgreSQL 驱动与服务入口](postgres-driver.md)。
+搬入和核对在 `src/kernel/db/sql-driver/import-sqlite.ts`，PostgreSQL 操作在同目录的 `import-postgres.ts`。命令入口在 `src/app/setup/database.ts` 的 `setupDatabaseSection`，测试在 `test/kernel/db/postgres-import.test.ts`。驱动、配置和初始化见 [PostgreSQL 驱动与服务入口](postgres-driver.md)。
 
 ## 1. 怎么搬
 
@@ -89,7 +89,7 @@ omem setup database --import-sqlite <文件> --switch    # 搬别的文件；核
 
 ## 6. 已知限制
 
-- 不做反方向（PostgreSQL → SQLite）、MySQL，也不在服务运行中搬。
+- 搬入时先停服务。目标为 MySQL 时见 [MySQL 搬入步骤](mysql.md#从-sqlite-搬入)。
 - rowid 超出 JS 安全整数范围（±2^53）的表搬不了（应用里没有这样的表）。
 - 抽查不是全量比较；行数是全量比的。
 - 文本里的 NUL 去掉以后，和 SQLite 里的原文不再相同（只在报告里计数）。

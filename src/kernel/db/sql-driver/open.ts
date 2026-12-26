@@ -52,13 +52,13 @@ export async function openPostgres(home: string, config: Pick<Config, "database"
 
 export function selectedBackend(config: Pick<Config, "database">) { return databaseSelection(config.database).backend; }
 
-export function mysqlDriver(home: string, config: Pick<Config, "database">, opts: { readOnly?: boolean } = {}) {
+export function mysqlDriver(home: string, config: Pick<Config, "database">, opts: { readOnly?: boolean; readDeadline?: () => number | undefined } = {}) {
   const dir = driverDirectory(home, process.env, mysqlManifest), check = inspectDriver(dir, mysqlManifest);
   if (!check.ready) throw new DatabaseStartError(`选了 MySQL，但驱动依赖没有装好，${check.message}`);
   const { connection, deadlineMillis } = mysqlOptions(config.database, home);
-  return new MysqlDriver({ dir, connection: { ...connection, readOnly: opts.readOnly }, deadlineMillis });
+  return new MysqlDriver({ dir, connection: { ...connection, ...opts }, deadlineMillis });
 }
-export async function openMysqlDb(home: string, config: Pick<Config, "database">, opts: { readOnly?: boolean } = {}) {
+export async function openMysqlDb(home: string, config: Pick<Config, "database">, opts: { readOnly?: boolean; readDeadline?: () => number | undefined } = {}) {
   const driver = mysqlDriver(home, config, opts);
   try {
     const { version } = await mysqlVersion(driver);

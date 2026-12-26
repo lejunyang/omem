@@ -5,7 +5,8 @@ import { join } from "node:path";
 import type { SQLInputValue } from "node:sqlite";
 import type { App } from "../../core/app.ts";
 import { dbBackend } from "../../core/db.ts";
-import { databaseTarget } from "../../kernel/db/database.ts";
+import { databaseTarget, type DatabaseTarget } from "../../kernel/db/database.ts";
+import { selectedBackend } from "../../kernel/db/sql-driver/open.ts";
 import { rssOf } from "../../kernel/base/diagnostics/memory-watch.ts";
 import type { Origins } from "../../kernel/base/message-origins.ts";
 import type { Config } from "../../core/config.ts";
@@ -65,7 +66,8 @@ export class ReadProcess {
   constructor(path: string, opts: { idleMs?: number; killOnTimeout?: boolean; hungMs?: number } = {}) {
     this.path = path;
     this.idleMs = opts.idleMs ?? 300_000;
-    this.killOnTimeout = opts.killOnTimeout ?? true;
+    // MySQL 在服务器上按任务期限中止查询，保留进程里已载入的向量。
+    this.killOnTimeout = opts.killOnTimeout ?? !(path.startsWith("{") && selectedBackend(JSON.parse(path) as DatabaseTarget) === "mysql");
     this.hungMs = opts.hungMs ?? 0;
   }
 

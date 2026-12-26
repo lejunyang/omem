@@ -10,9 +10,9 @@ const [target, space, dir, key, gen, threads] = process.argv.slice(2);
 process.removeAllListeners("warning");
 let db: Db;
 if (target.startsWith("{")) {
-  const { openPostgresDb } = await import("../../../kernel/db/sql-driver/open.ts");
+  const { openPostgresDb, openMysqlDb, selectedBackend } = await import("../../../kernel/db/sql-driver/open.ts");
   const t = JSON.parse(target);
-  db = await openPostgresDb(t.home, t);
+  db = selectedBackend(t) === "mysql" ? await openMysqlDb(t.home, t, { readOnly: true }) : await openPostgresDb(t.home, t);
 } else {
   db = openSqliteFile(target, { readOnly: true, timeout: 5000 });
 }

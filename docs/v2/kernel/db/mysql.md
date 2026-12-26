@@ -217,17 +217,58 @@ SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后
 
 ## 5. 初始化和升级
 
-在 `database.backend` 选 `mysql`，连接参数放在 `database.mysql`。用 `omem setup database --install-driver` 按 `drivers/mysql/package-lock.json` 安装到数据目录。全文和向量检索还没接上，正式环境请继续用 SQLite 或 PostgreSQL。
+在 `database.backend` 选 `mysql`，连接参数放在 `database.mysql`。用 `omem setup database --install-driver` 按 `drivers/mysql/package-lock.json` 安装到数据目录。
 
 | 命令 | 做法 |
 | --- | --- |
 | `--check` | 核对 MySQL 版本、结构版本、表、视图和兼容函数。版本至少 8.0.31。安装账号需要 `CREATE ROUTINE` 和 `TRIGGER`，经角色授权的不检查。开着二进制日志且账号没有 `SUPER` 时，请管理员开启 `log_bin_trust_function_creators` |
-| `--init` | 空库先建 `omem_schema_progress`，再按顺序执行 `compat.sql`、`baseline.sql`、`triggers.sql` 和初始数据。每条先登记步骤和要建的对象再执行，恰好在中间被强杀也认得出是自己建的。重跑前先查整个库，有外来对象就停下。其余情况逆序清理已登记对象，再从头安装 |
+| `--init` | 空库先建 `omem_schema_progress`，再按顺序执行 `compat.sql`、`baseline.sql`、全文表和索引、搬入进度表、`triggers.sql` 和初始数据。每条先登记步骤和要建的对象再执行，恰好在中间被强杀也认得出是自己建的。重跑前先查整个库，有外来对象就停下。其余情况逆序清理已登记对象，再从头安装 |
+| `--import-sqlite [文件]` | 停服务后搬入空库。默认读数据目录的 `omem.db`。中断后原命令续跑，`--restart` 清掉未完成的搬入，从头再搬。核对和建索引都完成后，`--switch` 才改配置 |
 | `--migrate` | 每个版本一份 `schema/mysql/migrations/<编号>-<名字>.sql`，按语句记录进度。重跑从该版本下一条未登记的语句开始，全部成功才更新版本 |
 
 安装结束时在同一事务里写入 `omem_schema_version` 并清除初始化记录。服务启动只读服务器、主库和模块的版本。升级脚本中函数和触发器的语句分隔符沿用 `delimiter //`。
 
 在 `test/kernel/db/mysql` 运行真库测试时，先找 `OMEM_MYSQL_BIN`，再找 PATH。测试用临时目录安装驱动，也可把 `OMEM_MYSQL_DRIVER_DIR` 指向装好的测试驱动。和 PostgreSQL 一起测时，`OMEM_SQL_DRIVER_DIR` 指向 PostgreSQL 驱动。
+
+### 从 SQLite 搬入
+
+1. `import-sqlite.ts` 负责读源库、分批、核对和报告。`import-mysql.ts` 在空库先建表和索引，逐列检查 UTF-8、字符数和 JSON。错误一次列出表、列和行号。已用 `--init` 建好的空库会先卸下 omem 的触发器。
+2. 搬入会话设置 `foreign_key_checks=0`。每批数据和 `omem_import_progress` 的游标一起提交。自增值接着源库的计数走。补齐模拟数据的修订键后恢复外键检查，逐表数行、抽样比对，逐个外键查孤行。
+3. 核对通过后建触发器，最后按片段、页面、记忆、需求分批建全文索引。索引也能按游标续跑。全部完成后写结构版本，清空搬入进度。报告在数据目录的 `mysql-import-report.json`。
+
+### 全文和向量检索
+
+公开 T2 子集共 17,086 个片段、400 问。按 `eval-text-index-bm25.ts` 的口径去重计分。MySQL 9.7.4 上原生排序低于 66 分，取前 200 条用 BM25 重排达到 68.76 分，采用这一种排序。
+
+| 排序 | nDCG@10 | Recall@50 | 平均 ms | P95 ms | 索引 MiB | 写入片段/秒 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SQLite FTS5 | 69.01 | 78.17 | 20.86 | 33.96 | 54.2 | 1,039 |
+| InnoDB FULLTEXT | 56.95 | 72.41 | 11.86 | 29.46 | 557.6 | 847 |
+| FULLTEXT 前 200 条 + BM25 | 68.76 | 76.90 | 45.03 | 87.54 | 727.6 | 158 |
+
+写入每批 200 条。SQLite 按 dbstat 计，MySQL 算上 InnoDB 辅助文件。原生查询只取编号和分数，重排测了含过滤和读原文的完整查询。另用 30 万个短片段查全部命中的“常见”，耗时 2.63 秒，语句内存峰值 290.4 MiB。`innodb_ft_result_cache_limit` 为默认 2,000,000,000 字节。
+
+索引约是 SQLite 的 13 倍，平均一个片段 43 KB，写入也只有它的 15% 左右。按这个比例，30 万个片段的索引约 12 GB，搬入时建索引要半小时以上，搬之前先留够磁盘。
+
+- 标题和正文各建一个 FULLTEXT。词加 `zz`，特殊字符转成下划线包围的十六进制码点，连前缀最多 84 个字符。先过滤空间和可见范围，再截取候选，要的条数超过 200 时按要的条数取。标题权重片段和页面为 4，记忆为 2，需求为 3。`text_df` 按种类和词记文档数，空词行记总篇数和总词数。
+- InnoDB 提交后才能查到新词。检查了全文查询入口，未发现同一事务内依赖刚写入的全文结果的调用。记忆和页面的重复检查都在写入前。
+- 服务里直接查全文的几处（写入前查重、对话复盘等）走读连接，不挡正在排队的写入。
+- 检索进程使用只读会话，按剩余时间设置 `max_execution_time`。向量按原字节读回，在进程内算相似度。没有向量模型时只查全文。
+
+### 用 MySQL 跑应用测试
+
+设置 `OMEM_TEST_DATABASE=mysql` 后运行 Vitest。例如在仓库根目录运行下面的命令。
+
+```bash
+OMEM_TEST_DATABASE=mysql pnpm exec vitest run test/kernel/db/db-entry-transactions.test.ts test/kernel/runs/run-trigger.test.ts
+```
+
+- 每次运行启动一个临时 MySQL 实例，只监听本机。各测试进程共用实例，结束后停库并删除目录。测试进程和它启动的服务都从 `OMEM_SQL_DRIVER_DIR` 读取本次的 mysql2 驱动。
+- `testApp()`、`openHome()`、`readyHome()` 给每个新目录分一个库。同一用例里重开该目录仍读原库。用例结束后库回到进程内的池子，文件顶层和 `beforeAll` 打开的库保留到进程结束。
+- 进程用管理连接的 `get_lock` 占库，退出时自动释放。下次取库先比对表、列、索引、约束、触发器、函数和视图。结构变了就重建。结构相同就关闭外键检查，只清有行的表，恢复自增起点和 `--init` 写入的行。
+- 需要 SQLite 对照时用 `sqliteTestApp()`。只测 SQLite 文件的用例用 `sqliteOnly("原因")` 标明依赖。依赖真实 PostgreSQL 集群的用例留给 PostgreSQL 运行。
+
+在 Actions 手动运行 `mysql-suite`，八片各用运行机自带的 MySQL 8.0，每片 4 个进程，限时 60 分钟。各片独立报告失败用例。
 
 ## 6. 分几件做
 
@@ -236,4 +277,4 @@ SQLite 的 `returning` 先于 AFTER 补列，MySQL 读回的是 BEFORE 补列后
 | M1 | 临时 MySQL 的起停、表结构和触发器的生成器、`schema/mysql/` | 无 |
 | M2 | 已完成（2026-12-26）。读写翻译、静态预编译、录制重放和大表计划见第 3 节 | M1 |
 | M3 | 已完成（2026-12-26）。引擎、连接设置、`omem setup database` 的安装、检查、初始化、升级 | PostgreSQL 异步化、M1 |
-| M4 | 全文检索、向量读取、从 SQLite 搬入、测试整套在 MySQL 上跑一遍并修 | M2、M3 |
+| M4 | 已完成（2026-12-26）。全文检索、向量读取、从 SQLite 搬入，应用测试接入 MySQL 夹具，整套由手动工作流分八片运行 | M2、M3 |
