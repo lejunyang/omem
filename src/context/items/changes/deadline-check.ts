@@ -138,17 +138,14 @@ export async function offerDeadlineChecks(app: App, at = new Date()) {
 }
 
 /** The explicit reminder keeps its time; wait at most one tick for a check already in flight. */
-export async function deadlineReminder(app: App, item: Item, at: Date): Promise<"plain" | "hold" | "covered"> {
+export async function deadlineReminder(app: App, item: Item, at: Date, scheduledAt: string | undefined): Promise<"plain" | "hold" | "covered"> {
   const due = dueKey(item);
   if (!due) return "plain";
   const check = await checkOf(app, item);
   if (!check || check.due !== due) return "plain";
   const card = await cardOf(app, check.id);
-  if (card) {
-    // Only the reminder already scheduled when the card went out was covered by it.
-    const later = await one(app.db, "select 1 from item_events where item_id = ? and kind = 'reminder-scheduled' and at >= ? and text = ? limit 1", item.id, card.created_at, `提醒：${item.remindAt}`);
-    return later ? "plain" : "covered";
-  }
+  // Only the reminder already scheduled when the card went out was covered by it.
+  if (card) return scheduledAt && scheduledAt >= card.created_at ? "plain" : "covered";
   if (!await valid(app, item, check.due)) return "plain";
   if (!await inQuietHours(app, at) && (check.status === "queued" || check.status === "running") && check.due > at.toISOString()
     && at.getTime() - Date.parse(item.remindAt ?? "") < REMINDER_GRACE_MS && !await activity(app, item, check.created_at, check.id)) return "hold";

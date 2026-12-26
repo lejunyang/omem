@@ -129,6 +129,11 @@ describe("临期预查", () => {
     expect(await deliverDueReminders(app, new Date(at(2)))).toEqual([]);
     expect(await cards()).toHaveLength(1);
     expect((await listNotifications(app, "owner")).filter(n => n.entityId === item.id && n.title.startsWith("提醒："))).toHaveLength(1);
+    // A reminder set by an older device only has a field change on its timeline.
+    await upsertItem(app, item.id, { remindAt: at(3) }, "user");
+    await run(app.db, "delete from item_events where item_id = ? and kind = 'reminder-scheduled' and text = ?", item.id, `提醒：${at(3)}`);
+    await deliverDueReminders(app, new Date(at(3)));
+    expect((await listNotifications(app, "owner")).filter(n => n.entityId === item.id && n.title.startsWith("提醒："))).toHaveLength(2);
   });
 
   it("提醒等不及预查时仍照常发，迟到的结果不再发第二条", async () => {
