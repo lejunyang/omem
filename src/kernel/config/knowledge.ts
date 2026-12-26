@@ -311,10 +311,10 @@ export const knowledgeFields = {
    * The nightly audit (quality/audit.ts): pages the agents wrote on their own (while taking material
    * in, fixing pages after a source changed, distilling…) are sampled and read by the checker role.
    * `max` pages a night, at most `perPipeline` from one kind of run, among those written in the last
-   * `lookbackDays`. A kind of run whose share of pages without factual findings over `days` days
+   * `lookbackDays`, and `random` pages drawn from all of them. A kind of run whose share of pages without anything wrong over `days` days
    * (with at least `minSamples` judged) falls below `threshold` has every page audited, up to
-   * `strictMax` a night, until the share is back. `fix`: which pages go back to a writer — those
-   * with factual findings (`wrong`), also those with writing findings only (`all`), or none (`off`).
+   * `strictMax` a night, until the share is back. `fix`: which pages go back to a writer, who changes
+   * only the places found — those with something wrong (`wrong`), also those with small problems only (`all`), or none (`off`).
    */
   quality: z
     .object({
@@ -324,6 +324,8 @@ export const knowledgeFields = {
           max: z.number().int().min(1).max(100).default(8),
           levels: z.number().int().min(0).max(100).default(6),
           perPipeline: z.number().int().min(1).max(50).default(3),
+          /** 另外从助手写过的所有页面里随机抽几页，看总体写错多少；0 不抽。 */
+          random: z.number().int().min(0).max(50).default(2),
           strictMax: z.number().int().min(1).max(100).default(12),
           lookbackDays: z.number().int().min(1).max(30).default(3),
           days: z.number().int().min(1).max(90).default(14),
@@ -331,7 +333,7 @@ export const knowledgeFields = {
           threshold: z.number().min(0).max(1).default(0.8),
           fix: z.enum(["off", "wrong", "all"]).default("wrong"),
         })
-        .default(() => ({ enabled: true, max: 8, levels: 6, perPipeline: 3, strictMax: 12, lookbackDays: 3, days: 14, minSamples: 6, threshold: 0.8, fix: "wrong" as const })),
+        .default(() => ({ enabled: true, max: 8, levels: 6, perPipeline: 3, random: 2, strictMax: 12, lookbackDays: 3, days: 14, minSamples: 6, threshold: 0.8, fix: "wrong" as const })),
     })
-    .default(() => ({ audit: { enabled: true, max: 8, levels: 6, perPipeline: 3, strictMax: 12, lookbackDays: 3, days: 14, minSamples: 6, threshold: 0.8, fix: "wrong" as const } })),
+    .default(() => ({ audit: { enabled: true, max: 8, levels: 6, perPipeline: 3, random: 2, strictMax: 12, lookbackDays: 3, days: 14, minSamples: 6, threshold: 0.8, fix: "wrong" as const } })),
 };

@@ -10,6 +10,7 @@ import type { SettingsTab as Tab } from "../../types";
 import Skeleton from "../../../ui/Skeleton.vue";
 import UiSegmented from "../../../ui/UiSegmented.vue";
 import ApprovalSettings from "../../asks/components/ApprovalSettings.vue";
+import OutsideCheck from "../components/OutsideCheck.vue";
 import OperationRulesSettings from "../components/OperationRulesSettings.vue";
 import AuditTrail from "../components/AuditTrail.vue";
 const EgressSettings = defineAsyncComponent(() => import("../../agent/components/security/EgressSettings.vue"));
@@ -118,7 +119,7 @@ const CARDS: Record<string, Tab> = {
   "lark-docs": "connect", "lark-recent-docs": "connect", "lark-kb": "connect", "lark-capture": "connect", "capture-rules": "connect", platforms: "connect", "source-parsers": "connect", "capture-judge": "connect",
   timezone: "schedules", "chat-ingest": "schedules", "reading-tiers": "schedules",
   shortcuts: "commands", "ai-commands": "commands", "builtin-commands": "commands", "command-match": "commands", "command-conflicts": "commands",
-  "operation-rules": "security", "rule-packs": "security", "operation-facts": "security", sandbox: "security", "sandbox-grants": "security", "sandbox-conformance": "security", "full-access": "security", "tool-approvals": "security", egress: "security", "cloud-tools": "security", credentials: "security", "learned-troubles": "security", trail: "security",
+  outside: "security", "operation-rules": "security", "rule-packs": "security", "operation-facts": "security", sandbox: "security", "sandbox-grants": "security", "sandbox-conformance": "security", "full-access": "security", "tool-approvals": "security", egress: "security", "cloud-tools": "security", credentials: "security", "learned-troubles": "security", trail: "security",
 };
 /** Cards that were renamed: the old link lands on the new card. */
 const RENAMED: Record<string, string> = { "network-conditions": "backends", "command-rules": "operation-rules", tiers: "ai-groups" };
@@ -260,6 +261,7 @@ onBeforeUnmount(() => {
             <OperationRulesSettings />
             <OperationFacts />
             <SandboxSettings />
+            <OutsideCheck v-if="config" />
             <CredentialLending v-if="config" />
             <LearnedTroubles />
             <ApprovalSettings v-if="config" :config="config" :save="saveConfig" />

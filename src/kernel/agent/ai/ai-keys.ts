@@ -341,9 +341,8 @@ export function decisionStatuses(config: Config, home?: string): (CategoryStatus
 
 function statusOf(config: Config, cat: Category, c: { provider: string; model: string; api?: string }, home?: string, tier = false): CategoryStatus {
   if (cat === "decision" && c.provider === "startlux") {
-    const g = config.guard;
-    const ready = g.provider === "startlux" && !!(g.url || g.modelDir);
-    return { ready, detail: ready ? "本地 StartLux-Decision" : "本地判官还没装好：终端运行 omem setup → 注入标记", provider: "startlux", model: "StartLux-Decision" };
+    const ready = !!config.guard.modelDir;
+    return { ready, detail: ready ? "本机的 StartLux-Decision" : "本机模型还没装：在这台机器上运行 omem setup guard", provider: "startlux", model: "StartLux-Decision" };
   }
   if (!c.provider) return { ready: false, detail: "没有选择提供方" };
   const p = config.ai.providers.find((x) => x.id === c.provider);

@@ -5,7 +5,7 @@ import { setLarkCliForTests } from "../../src/adapters/channels/lark/lark-cli.ts
 import { checkLarkApp, knownLarkApps, LARK_BOT_ADDONS, larkAppSecret, larkCliState, registerLarkBot, saveLarkSecret, setRegisterAppForTests } from "../../src/adapters/channels/lark/lark-setup.ts";
 import { ensureDefaultSchedules, listSchedules } from "../../src/kernel/runs/scheduler.ts";
 import { installSpec, setToolResolverForTests, toolCommand } from "../../src/core/tools.ts";
-import { guardEnabled } from "../../src/context/sources/guard.ts";
+import { decisionStatus } from "../../src/kernel/agent/ai/ai-keys.ts";
 import { judgeModelFile, judgeProject } from "../../src/context/sources/judge.ts";
 import { testApp } from "../helpers.ts";
 
@@ -114,12 +114,12 @@ describe("setup helpers", () => {
     expect(toolCommand("llama-server")).toBeNull();
   });
 
-  it("the judge is enabled by a model directory (omem starts it) or an external url", () => {
+  it("the local decision model is ready once setup has put its directory in the settings", () => {
     const app = testApp();
-    app.config.guard = { ...app.config.guard, provider: "startlux" };
-    expect(guardEnabled(app)).toBe(false);
+    const ready = () => decisionStatus(app.config, { provider: "startlux", model: "" }).ready;
+    expect(ready()).toBe(false);
     app.config.guard.modelDir = "/nowhere";
-    expect(guardEnabled(app)).toBe(true);
+    expect(ready()).toBe(true);
     expect(judgeModelFile("/nowhere")).toBeNull();
     expect(judgeProject()).toMatch(/scripts[\\/]startlux$/);
   });
