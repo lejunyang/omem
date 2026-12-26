@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as messages from "../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { callTool, type ToolContext, toolContextForToken, revokeToolToken } from "../../../src/agents/tools.ts";
 import { contextToolNames } from "../../../src/agents/tools.ts";
 import { prepareRun } from "../../../src/kernel/agent/run/runner.ts";
@@ -192,12 +193,17 @@ describe("item evidence and notification scope", () => {
     const { app } = await fixture();
     const item = await upsertItem(app, undefined, { title: "旧事项" });
     const interaction = await recordInteraction(app, { messageId: "om_race", chatId: "oc_owner", conversationId: null, runId: null, purpose: "agent", allowed: [], payload: { itemId: item.id } });
-    let resume!: (name: string) => void;
-    const name = new Promise<string>((resolve) => { resume = resolve; });
-    const pending = handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_race" }, action: { value: { action: `item:done:${item.id}` } } }, () => name);
-    app.db.prepare("update card_interactions set status='expired' where id=?").run(interaction);
-    resume("本人");
-    expect((await pending).toast.type).toBe("warning");
+    // Expire the real row after the first read, before the handler checks it again.
+    const lookup = messages.interactionForMessage;
+    const first = vi.spyOn(messages, "interactionForMessage").mockImplementationOnce(async (app, id) => {
+      const card = await lookup(app, id);
+      await run(app.db, "update card_interactions set status='expired' where id=?", interaction);
+      return card;
+    });
+    try {
+      const pending = handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_race" }, action: { value: { action: `item:done:${item.id}` } } }, async () => "本人");
+      expect((await pending).toast.type).toBe("warning");
+    } finally { first.mockRestore(); }
     expect((await getItem(app, item.id)).status).toBe("open");
     expect((await getInteraction(app, interaction))?.status).toBe("expired");
   });
@@ -215,7 +221,7 @@ describe("item evidence and notification scope", () => {
     const id = /提案 (ip\w+)/.exec(proposal.text)![1];
     expect(await contextToolNames(member)).toContain("resolve_item_proposal");
     for (const cap of ["items.edit", "items.operate"])
-      app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'space',?,'deny','0','owner')").run(userId, cap, spaceId);
+      await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'space',?,'deny','0','owner')", userId, cap, spaceId);
     expect(await contextToolNames(member)).not.toContain("resolve_item_proposal");
     const args = { proposal_id: id, action: "apply", reason: "复核" };
     for (const spaces of [[spaceId], [spaceId, "personal-editor"]])

@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { cpSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { findPostgres, withPostgres, type PgInstance } from "../../../../scripts/sql-pg-check.ts";
 import { inspectDriver } from "../../../../src/kernel/db/sql-driver/dependencies.ts";
@@ -8,9 +7,8 @@ import { PostgresDriver } from "../../../../src/kernel/db/sql-driver/index.ts";
 import { openPostgres } from "../../../../src/kernel/db/sql-driver/postgres.ts";
 import { checkPostgres } from "../../../../src/kernel/db/sql-driver/setup.ts";
 import { databaseSchema } from "../../../../src/kernel/db/sql-driver/config.ts";
-import { openDb, all, run } from "../../../../src/core/db.ts";
+import { openDb, all, run, withinTx, sqlDriverDb, tx } from "../../../../src/core/db.ts";
 import { SqlDriverError } from "../../../../src/kernel/db/sql-driver/errors.ts";
-import { PostgresBridge } from "../../../../src/kernel/db/sql-driver/bridge.ts";
 
 const tools = findPostgres(), installation = process.env.OMEM_SQL_DRIVER_DIR;
 const reason = !tools ? "PATH 没找到 initdb/pg_ctl/psql" : process.getuid?.() === 0 ? "initdb 不能以 root 运行" : !installation || !inspectDriver(installation).ready ? "临时驱动未安装；先在临时目录安装并设置 OMEM_SQL_DRIVER_DIR" : undefined;
@@ -18,7 +16,7 @@ if (reason) console.log(`跳过 PostgreSQL 驱动集成测试：${reason}`);
 let pg: PgInstance, driver: PostgresDriver, fixture: Promise<void>, release: () => void;
 let dir: string, originalDirectory: string | undefined;
 const driverOptions = () => ({ dir, connection: { ...pg.connection, connectionTimeoutMillis: 3000 }, deadlineMillis: 3000, tables: [{ name: "driver_values", columns: ["id", "text_value", "integer_value", "real_value", "bytes", "json_text", "time_text"], primaryKey: ["id"], uniqueKeys: [], rowid: "id" }] });
-describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
+describe.skipIf(!!reason)("PostgreSQL asynchronous driver", () => {
   beforeAll(async () => {
     let prepared!: () => void, failed!: (e: unknown) => void;
     const started = new Promise<void>((resolve, reject) => { prepared = resolve; failed = reject; });
@@ -37,12 +35,12 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
     await started;
   }, 60000);
   afterAll(async () => {
-    driver?.close(); release?.(); await fixture;
+    await driver?.close(); release?.(); await fixture;
     if (originalDirectory === undefined) delete process.env.OMEM_SQL_DRIVER_DIR; else process.env.OMEM_SQL_DRIVER_DIR = originalDirectory;
     expect(existsSync(pg.dir)).toBe(false);
   }, 30000);
   it("connects, checks the complete baseline, and reads a small query", async () => {
-    expect(driver.get("select 1 as n")).toEqual({ n: 1 });
+    expect(await driver.get("select 1 as n")).toEqual({ n: 1 });
     // Configuration never stores a password; the Windows cluster's random one arrives through the configured environment variable.
     const { password, ...connection } = driverOptions().connection;
     if (password) process.env.OMEM_TEST_PG_PASSWORD = password;
@@ -52,58 +50,67 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
     })();
     expect(check.version).toMatch(/^PostgreSQL 16/); expect(check.missingTables).toEqual([]); expect(check.missingFunctions).toEqual([]);
   });
-  it("reads and writes all bound value types, NULL, empty text and byte views", () => {
+  it("reads and writes all bound value types, NULL, empty text and byte views", async () => {
     const bytes = new Uint8Array([9, 0, 255, 39, 10, 9]).subarray(1, 5);
     const text = "quote' newline\n slash\\", json = '{"number":42,"text":"42"}', time = "2026-01-02T03:04:05.123456Z";
-    const write = driver.run("insert into driver_values(text_value,integer_value,real_value,bytes,json_text,time_text) values(?,?,?,?,?,?)", text, 9007199254740991n, 1.25, bytes, json, time);
+    const write = await driver.run("insert into driver_values(text_value,integer_value,real_value,bytes,json_text,time_text) values(?,?,?,?,?,?)", text, 9007199254740991n, 1.25, bytes, json, time);
     expect(write).toEqual({ changes: 1, lastInsertRowid: 1 });
-    expect(driver.get("select text_value,integer_value,real_value,bytes,json_text,time_text from driver_values where id=?", 1)).toEqual({ text_value: text, integer_value: Number.MAX_SAFE_INTEGER, real_value: 1.25, bytes: new Uint8Array([0,255,39,10]), json_text: json, time_text: time });
-    driver.run("insert into driver_values(text_value,integer_value) values(?,?)", "", null);
-    expect(driver.get("select text_value,integer_value from driver_values where id=?", 2)).toEqual({ text_value: "", integer_value: null });
-    expect(driver.get("select text_value from driver_values where id=?", 99)).toBeUndefined();
-    expect(driver.get("update driver_values set text_value=text_value where id=1 returning json_extract(json_text,'$.number') as n")).toEqual({ n: 42 });
-    expect(driver.all("insert into driver_values(id,text_value) select 99,json_extract('{\"n\":\"plain\"}','$.n') returning text_value")).toEqual([{ text_value: "plain" }]);
-    driver.exec("create table driver_each_returning(value text)");
-    expect(driver.all("insert into driver_each_returning(value) select value from json_each('[\"plain\"]') returning value")).toEqual([{ value: "plain" }]);
-    expect(driver.get("select id from driver_values where id=:id and text_value=?", { id: 1 }, text)).toEqual({ id: 1 });
-    expect(driver.get("select true as yes,false as no")).toEqual({ yes: 1, no: 0 });
-    expect(driver.get("select cast('2026-01-01 12:00:00.123456' as timestamp) as time")).toEqual({ time: "2026-01-01 12:00:00.123456" });
+    expect(await driver.get("select text_value,integer_value,real_value,bytes,json_text,time_text from driver_values where id=?", 1)).toEqual({ text_value: text, integer_value: Number.MAX_SAFE_INTEGER, real_value: 1.25, bytes: new Uint8Array([0,255,39,10]), json_text: json, time_text: time });
+    await driver.run("insert into driver_values(text_value,integer_value) values(?,?)", "", null);
+    expect(await driver.get("select text_value,integer_value from driver_values where id=?", 2)).toEqual({ text_value: "", integer_value: null });
+    expect(await driver.get("select text_value from driver_values where id=?", 99)).toBeUndefined();
+    expect(await driver.get("update driver_values set text_value=text_value where id=1 returning json_extract(json_text,'$.number') as n")).toEqual({ n: 42 });
+    expect(await driver.all("insert into driver_values(id,text_value) select 99,json_extract('{\"n\":\"plain\"}','$.n') returning text_value")).toEqual([{ text_value: "plain" }]);
+    await driver.script("create table driver_each_returning(value text)");
+    expect(await driver.all("insert into driver_each_returning(value) select value from json_each('[\"plain\"]') returning value")).toEqual([{ value: "plain" }]);
+    expect(await driver.get("select id from driver_values where id=:id and text_value=?", { id: 1 }, text)).toEqual({ id: 1 });
+    expect(await driver.get("select true as yes,false as no")).toEqual({ yes: 1, no: 0 });
+    expect(await driver.get("select cast('2026-01-01 12:00:00.123456' as timestamp) as time")).toEqual({ time: "2026-01-01 12:00:00.123456" });
   });
   it("rejects bigint overflow instead of silently rounding", async () => {
     await pg.psql("insert into driver_values(integer_value) values(9007199254740993)", true);
-    expect(() => driver.get("select integer_value from driver_values where integer_value>9007199254740991")).toThrow("range");
+    await expect(() => driver.get("select integer_value from driver_values where integer_value>9007199254740991")).rejects.toThrow("range");
   });
-  it("reads all 10,000 rows and iterates across forty batches", () => {
-    const rows = driver.all("select id,body from driver_numbers order by id"); expect(rows).toHaveLength(10000);
-    expect([...driver.iterate("select id,body from driver_numbers order by id")]).toEqual(rows);
+  it("reads all 10,000 rows and iterates across forty batches", async () => {
+    const rows = await driver.all("select id,body from driver_numbers order by id"); expect(rows).toHaveLength(10000);
+    const scanned = [];
+    for await (const row of driver.iterate("select id,body from driver_numbers order by id")) scanned.push(row);
+    expect(scanned).toEqual(rows);
   });
-  it("closes a portal after early iteration and allows the next query", () => {
-    let count = 0; for (const row of driver.iterate("select id,body from driver_numbers order by id")) { expect(row.id).toBe(count + 1); if (++count === 5) break; }
-    expect(driver.get("select count(*) as n from driver_numbers")).toEqual({ n: 10000 });
-    expect([...driver.iterate("select id from driver_numbers where id<0")]).toEqual([]);
+  it("closes a portal after early iteration and allows the next query", async () => {
+    let count = 0; for await (const row of driver.iterate("select id,body from driver_numbers order by id")) { expect(row.id).toBe(count + 1); if (++count === 5) break; }
+    expect(await driver.get("select count(*) as n from driver_numbers")).toEqual({ n: 10000 });
+    const empty = [];
+    for await (const row of driver.iterate("select id from driver_numbers where id<0")) empty.push(row);
+    expect(empty).toEqual([]);
   });
-  it("handles a single 9 MiB binary row without a fixed result buffer", () => {
+  it("handles a single 9 MiB binary row without a fixed result buffer", async () => {
     const bytes = new Uint8Array(9 * 1024 * 1024); bytes[0] = 255; bytes[bytes.length - 1] = 39;
-    driver.run("insert into driver_values(bytes) values(?)", bytes);
-    const row = driver.get("select bytes from driver_values where id=?", driver.run("update driver_values set text_value='blob' where bytes is not null").lastInsertRowid)!;
+    await driver.run("insert into driver_values(bytes) values(?)", bytes);
+    const row = (await driver.get("select bytes from driver_values where id=?", (await driver.run("update driver_values set text_value='blob' where bytes is not null")).lastInsertRowid))!;
     expect(Buffer.compare(Buffer.from(row.bytes as Uint8Array), Buffer.from(bytes))).toBe(0);
   });
-  it("commits, rolls back, joins a transaction and keeps insert history after rollback", () => {
-    driver.tx(() => { expect(driver.inTx).toBe(true); driver.withinTx(() => driver.run("insert into driver_parent(id) values(?)", 1)); }); expect(driver.inTx).toBe(false);
-    expect(() => driver.tx(() => { driver.run("insert into driver_parent(id) values(?)", 2); throw new Error("rollback"); })).toThrow("rollback");
-    expect(driver.all("select id from driver_parent order by id")).toEqual([{ id: 1 }]);
+  it("commits, rolls back, joins a transaction and keeps insert history after rollback", async () => {
+    const db = sqlDriverDb(driver);
+    await tx(db, async () => {
+      expect(driver.inTx).toBe(true);
+      await withinTx(db, () => run(db, "insert into driver_parent(id) values(?)", 1));
+    });
+    expect(driver.inTx).toBe(false);
+    await expect(() => driver.tx(async () => { await driver.run("insert into driver_parent(id) values(?)", 2); throw new Error("rollback"); })).rejects.toThrow("rollback");
+    expect(await driver.all("select id from driver_parent order by id")).toEqual([{ id: 1 }]);
   });
-  it("reports a failed transaction and COMMIT answering ROLLBACK", () => {
-    driver.begin(); expect(() => driver.get("select 1/0 as n")).toThrow("SQLSTATE 22012"); expect(driver.transaction).toBe("failed");
-    expect(() => driver.get("select 1 as n")).toThrow("SQLSTATE 25P02"); expect(() => driver.commit()).toThrow("failed-transaction"); expect(driver.inTx).toBe(false);
-    driver.begin(); expect(() => driver.get("select 1/0 as n")).toThrow(); driver.rollback(); expect(driver.get("select 1 as n")).toEqual({ n: 1 });
+  it("reports a failed transaction and COMMIT answering ROLLBACK", async () => {
+    await driver.begin(); await expect(() => driver.get("select 1/0 as n")).rejects.toThrow("SQLSTATE 22012"); expect(driver.transaction).toBe("failed");
+    await expect(() => driver.get("select 1 as n")).rejects.toThrow("SQLSTATE 25P02"); await expect(() => driver.commit()).rejects.toThrow("failed-transaction"); expect(driver.inTx).toBe(false);
+    await driver.begin(); await expect(() => driver.get("select 1/0 as n")).rejects.toThrow(); await driver.rollback(); expect(await driver.get("select 1 as n")).toEqual({ n: 1 });
   });
-  it("recovers only at an explicit savepoint chosen by the caller", () => {
-    driver.tx(() => {
-      driver.exec("savepoint fixture_recovery");
-      expect(() => driver.get("select 1/0 as n")).toThrow("SQLSTATE 22012");
-      expect(driver.transaction).toBe("failed"); driver.exec("rollback to savepoint fixture_recovery");
-      expect(driver.transaction).toBe("active"); expect(driver.get("select 1 as n")).toEqual({ n: 1 }); driver.exec("release savepoint fixture_recovery");
+  it("recovers only at an explicit savepoint chosen by the caller", async () => {
+    await driver.tx(async () => {
+      await driver.script("savepoint fixture_recovery");
+      await expect(() => driver.get("select 1/0 as n")).rejects.toThrow("SQLSTATE 22012");
+      expect(driver.transaction).toBe("failed"); await driver.script("rollback to savepoint fixture_recovery");
+      expect(driver.transaction).toBe("active"); expect(await driver.get("select 1 as n")).toEqual({ n: 1 }); await driver.script("release savepoint fixture_recovery");
     });
   });
   it.each([
@@ -111,68 +118,73 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
     ["not-null", "23502", "insert into driver_constraints values(2,null,1,1)"],
     ["check", "23514", "insert into driver_constraints values(2,'required',0,1)"],
     ["foreign-key", "23503", "insert into driver_constraints values(2,'required',1,99)"],
-  ])("reports %s constraints with SQLSTATE %s", (category, state, sql) => {
-    if (category === "unique") driver.run("insert into driver_constraints values(1,'required',1,1)");
-    let error: SqlDriverError | undefined; try { driver.run(sql); } catch (e) { error = e as SqlDriverError; }
+  ])("reports %s constraints with SQLSTATE %s", async (category, state, sql) => {
+    if (category === "unique") await driver.run("insert into driver_constraints values(1,'required',1,1)");
+    let error: SqlDriverError | undefined; try { await driver.run(sql); } catch (e) { error = e as SqlDriverError; }
     expect(error).toMatchObject({ category, sqlState: state });
   });
-  it("preserves lastInsertRowid for conflict update/ignore and hides internal RETURNING columns", () => {
+  it("preserves lastInsertRowid for conflict update/ignore and hides internal RETURNING columns", async () => {
     const sql = "insert into driver_values(id,text_value) values(?,?) on conflict(id) do update set text_value=excluded.text_value returning id,text_value";
-    const inserted = driver.stmt(sql).all(1000, "new"); expect(inserted).toEqual([{ id: 1000, text_value: "new" }]);
-    expect(driver.run(sql, 1, "changed").lastInsertRowid).toBe(1000);
-    expect(driver.run("insert or ignore into driver_values(id) values(?)", 1)).toEqual({ changes: 0, lastInsertRowid: 1000 });
+    const inserted = await driver.stmt(sql).all(1000, "new"); expect(inserted).toEqual([{ id: 1000, text_value: "new" }]);
+    expect((await driver.run(sql, 1, "changed")).lastInsertRowid).toBe(1000);
+    expect(await driver.run("insert or ignore into driver_values(id) values(?)", 1)).toEqual({ changes: 0, lastInsertRowid: 1000 });
   });
-  it("returns columns for a zero-row SELECT and does not execute INSERT in describe", () => {
-    expect(driver.stmt("select id,text_value from driver_values where 1=0").columns().map(c => c.name)).toEqual(["id", "text_value"]);
-    const insert = driver.stmt("insert into driver_values(id) values(123456) returning id"); expect(insert.columns().map(c => c.name)).toEqual(["id"]);
-    expect(driver.get("select id from driver_values where id=123456")).toBeUndefined();
+  it("returns columns for a zero-row SELECT and does not execute INSERT in describe", async () => {
+    expect((await driver.stmt("select id,text_value from driver_values where 1=0").columns()).map(c => c.name)).toEqual(["id", "text_value"]);
+    const insert = driver.stmt("insert into driver_values(id) values(123456) returning id"); expect((await insert.columns()).map(c => c.name)).toEqual(["id"]);
+    expect(await driver.get("select id from driver_values where id=123456")).toBeUndefined();
   });
-  it("keeps server statement timeouts distinct from the bridge deadline", () => {
+  it("keeps server statement timeouts distinct from the connection deadline", async () => {
     const short = new PostgresDriver({ ...driverOptions(), connection: { ...driverOptions().connection, statement_timeout: 20 } });
     try {
-      const pid = short.get("select pg_backend_pid() as pid")!.pid;
-      expect(() => short.get("select pg_sleep(0.1) as n")).toThrow("SQLSTATE 57014");
-      expect(short.get("select 1 as n")).toEqual({ n: 1 }); expect(short.get("select pg_backend_pid() as pid")!.pid).toBe(pid);
-    } finally { short.close(); }
+      const pid = (await short.get("select pg_backend_pid() as pid"))!.pid;
+      await expect(() => short.get("select pg_sleep(0.1) as n")).rejects.toThrow("SQLSTATE 57014");
+      expect(await short.get("select 1 as n")).toEqual({ n: 1 }); expect((await short.get("select pg_backend_pid() as pid"))!.pid).toBe(pid);
+    } finally { await short.close(); }
   });
   it("retires a deadline connection, ignores late results and creates a fresh connection", async () => {
     const short = new PostgresDriver({ ...driverOptions(), deadlineMillis: 500 });
     try {
-      const previous = short.get("select pg_backend_pid() as pid")!.pid;
-      expect(() => short.get("select pg_sleep(1.2) as n")).toThrow("timeout");
-      expect(short.get("select 42 as n")).toEqual({ n: 42 });
-      expect(short.get("select pg_backend_pid() as pid")!.pid).not.toBe(previous);
+      const previous = (await short.get("select pg_backend_pid() as pid"))!.pid;
+      await expect(() => short.get("select pg_sleep(1.2) as n")).rejects.toThrow("timeout");
+      expect(await short.get("select 42 as n")).toEqual({ n: 42 });
+      expect((await short.get("select pg_backend_pid() as pid"))!.pid).not.toBe(previous);
       // PostgreSQL notices a closed socket when the running query next reaches I/O.
       await new Promise(resolve => setTimeout(resolve, 1300));
       expect((await pg.psql(`select count(*) from pg_stat_activity where pid=${Number(previous)}`)).stdout.trim()).toBe("0");
-    } finally { short.close(); }
+    } finally { await short.close(); }
   });
-  it("returns after unexpected worker exit while the main thread is synchronously waiting", () => {
-    const path = join(pg.dir, "crash-worker.mjs");
-    writeFileSync(path, `import ${JSON.stringify(new URL("../../../../src/kernel/db/sql-driver/worker.ts", import.meta.url).href)};setTimeout(()=>process.exit(9),150);`);
-    const bridge = new PostgresBridge(dir, driverOptions().connection, 1000, pathToFileURL(path));
+  it("rejects further statements in a transaction after the connection deadline", async () => {
+    const short = new PostgresDriver({ ...driverOptions(), deadlineMillis: 500 });
     try {
-      const start = performance.now(); expect(() => bridge.call({ method: "execute", sql: "select pg_sleep(1)", values: [] })).toThrow("disconnected");
-      expect(performance.now() - start).toBeLessThan(1500);
-    } finally { bridge.close(); }
+      await expect(short.tx(async () => {
+        await expect(short.get("select pg_sleep(1)")).rejects.toThrow("timeout");
+        await short.run("insert into driver_parent(id) values(3)");
+      })).rejects.toThrow("disconnected");
+      expect(await short.get("select id from driver_parent where id=3")).toBeUndefined();
+    } finally { await short.close(); }
   });
   it("catches idle session termination and reconnects only on the next independent call", async () => {
-    const pid = driver.get("select pg_backend_pid() as pid")!.pid;
+    const pid = (await driver.get("select pg_backend_pid() as pid"))!.pid;
     await pg.psql(`select pg_terminate_backend(${Number(pid)})`, true);
-    expect(() => driver.get("select 1 as n")).toThrow("disconnected"); expect(driver.get("select 2 as n")).toEqual({ n: 2 });
+    await expect(() => driver.get("select 1 as n")).rejects.toThrow("disconnected"); expect(await driver.get("select 2 as n")).toEqual({ n: 2 });
   });
   it("marks connection loss during COMMIT as unknown and retains its original SQLSTATE", async () => {
     await pg.psql(`create table driver_commit_guard(id bigint primary key);
       create function driver_commit_wait() returns trigger language plpgsql as $$ begin perform pg_sleep(0.3); return new; end $$;
       create constraint trigger driver_commit_delay after insert on driver_commit_guard deferrable initially deferred for each row execute function driver_commit_wait();`, true);
-    const pid = driver.get("select pg_backend_pid() as pid")!.pid;
-    driver.begin(); driver.run("insert into driver_commit_guard values(1)");
-    const killing = pg.psql(`select pg_sleep(0.05); select pg_terminate_backend(${Number(pid)})`, true);
+    const pid = (await driver.get("select pg_backend_pid() as pid"))!.pid;
+    await driver.begin(); await driver.run("insert into driver_commit_guard values(1)");
+    // Connect before COMMIT so starting psql cannot take longer than the trigger.
+    const other = await openPostgres(dir, driverOptions().connection);
     let failure: SqlDriverError | undefined;
-    try { driver.commit(); } catch (error) { failure = error as SqlDriverError; }
-    await killing;
+    try {
+      const killing = other.script(`select pg_sleep(0.05); select pg_terminate_backend(${Number(pid)})`);
+      try { await driver.commit(); } catch (error) { failure = error as SqlDriverError; }
+      await killing;
+    } finally { await other.close(); }
     expect(failure).toMatchObject({ category: "unknown-result", sqlState: "57P01" });
-    expect(driver.inTx).toBe(false); expect(driver.get("select count(*) as n from driver_commit_guard")).toEqual({ n: 0 });
+    expect(driver.inTx).toBe(false); expect(await driver.get("select count(*) as n from driver_commit_guard")).toEqual({ n: 0 });
   });
   it("keeps a known server COMMIT rejection distinct from an unknown result", async () => {
     await pg.psql(`create table driver_commit_rejected(id bigint primary key);
@@ -180,12 +192,12 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
       create constraint trigger driver_commit_rejection after insert on driver_commit_rejected deferrable initially deferred for each row execute function driver_commit_reject();`, true);
     const short = new PostgresDriver(driverOptions());
     try {
-      const pid = short.get("select pg_backend_pid() as pid")!.pid;
-      short.begin(); short.run("insert into driver_commit_rejected values(2)");
-      let failure: SqlDriverError | undefined; try { short.commit(); } catch (error) { failure = error as SqlDriverError; }
+      const pid = (await short.get("select pg_backend_pid() as pid"))!.pid;
+      await short.begin(); await short.run("insert into driver_commit_rejected values(2)");
+      let failure: SqlDriverError | undefined; try { await short.commit(); } catch (error) { failure = error as SqlDriverError; }
       expect(failure).toMatchObject({ category: "timeout", sqlState: "57014" }); expect(short.inTx).toBe(false);
-      expect(short.get("select count(*) as n from driver_commit_rejected")).toEqual({ n: 0 }); expect(short.get("select pg_backend_pid() as pid")!.pid).toBe(pid);
-    } finally { short.close(); }
+      expect(await short.get("select count(*) as n from driver_commit_rejected")).toEqual({ n: 0 }); expect((await short.get("select pg_backend_pid() as pid"))!.pid).toBe(pid);
+    } finally { await short.close(); }
   });
   it("supports cancellation from the asynchronous transport on a second short-lived connection", async () => {
     const transport = await openPostgres(dir, driverOptions().connection);
@@ -197,10 +209,10 @@ describe.skipIf(!!reason)("PostgreSQL synchronous driver", () => {
       expect((await transport.execute("select 1 as n", [])).rows).toEqual([[1]]);
     } finally { await transport.close(); }
   });
-  it("executes multi-statement scripts and propagates the first SQL error", () => {
-    driver.exec("create table driver_script(id integer); insert into driver_script values(1);");
-    expect(driver.get("select id from driver_script")).toEqual({ id: 1 });
-    expect(() => driver.exec("select 1/0; select 1;")).toThrow("SQLSTATE 22012");
+  it("executes multi-statement scripts and propagates the first SQL error", async () => {
+    await driver.script("create table driver_script(id integer); insert into driver_script values(1);");
+    expect(await driver.get("select id from driver_script")).toEqual({ id: 1 });
+    await expect(() => driver.script("select 1/0; select 1;")).rejects.toThrow("SQLSTATE 22012");
   });
 });
 
@@ -232,7 +244,7 @@ export const parityQueries = [
   "update spaces set name='Changed' where id='fixture-c' returning id,name",
   "delete from spaces where id='fixture-c' returning id",
 ];
-describe.skipIf(!!reason)("SQLite/PostgreSQL facade parity", () => {
+describe.skipIf(!!reason)("SQLite/PostgreSQL driver parity", () => {
   it("compares 25 representative queries and writes on identical small data", async () => {
     await withPostgres(tools!, async pg => {
       const dir = join(pg.dir, "driver"); cpSync(installation!, dir, { recursive: true });
@@ -246,14 +258,14 @@ describe.skipIf(!!reason)("SQLite/PostgreSQL facade parity", () => {
         for (const [id, name] of [["fixture-a", "A"], ["fixture-b", "B"]]) {
           await run(sqlite, "insert into spaces(id,name,kind,created_at,updated_at) values(?,?,?,?,?)", id, name, "project", "2026", "2026");
           const row = (await all(sqlite, "select * from spaces where id=?", id))[0];
-          driver.run(`insert into spaces(${expectedColumns.map(c => `"${c}"`).join(",")}) values(${expectedColumns.map(() => "?").join(",")})`, ...expectedColumns.map(c => row[c]));
+          await driver.run(`insert into spaces(${expectedColumns.map(c => `"${c}"`).join(",")}) values(${expectedColumns.map(() => "?").join(",")})`, ...expectedColumns.map(c => row[c]));
         }
         for (const [index, sql] of parityQueries.entries()) {
           const params = index === 3 ? ["fixture-a"] : index === 4 ? [1, 1] : index === 5 ? ['["fixture-a","fixture-b"]'] : [];
-          const sqliteRows = await all(sqlite, sql, ...params), pgRows = driver.all(sql, ...params);
+          const sqliteRows = await all(sqlite, sql, ...params), pgRows = await driver.all(sql, ...params);
           expect(pgRows, `query ${index + 1}: ${sql}`).toEqual(sqliteRows.map(row => ({ ...row })));
         }
-      } finally { driver.close(); sqlite.close(); }
+      } finally { await driver.close(); sqlite.close(); }
     });
   }, 60000);
 });

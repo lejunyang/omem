@@ -17,7 +17,7 @@ if (!isMainThread) {
       for(let i=0;i<1000;i++) {const start=performance.now();await index.put("chunk",[{...records[i%records.length],id:String(offset+i)}]);timings.push(performance.now()-start);}
       parentPort!.postMessage({timings});
     } catch(error) {parentPort!.postMessage({error:String(error)});}
-    finally {driver.close();parentPort!.close();}
+    finally {await driver.close();parentPort!.close();}
   });
 } else {
   const [recordsFile,output]=process.argv.slice(2),records=JSON.parse(readFileSync(recordsFile,"utf8")) as TextRecord[];

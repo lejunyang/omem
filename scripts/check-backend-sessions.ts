@@ -16,7 +16,7 @@ async function check(entry: CatalogEntry, executable: string) {
   if (process.env.HOME !== fixture + "/home") throw new Error("需要临时 HOME");
   const cwd = fixture + "/project";
   mkdirSync(cwd);
-  const app = App.open(fixture + "/data");
+  const app = await App.open(fixture + "/data");
   app.config.agents.ownSandbox.mode = "require";
   const profile = { ...catalogProfile(entry), command: executable };
   // Only dummy login material. Some backends verify it remotely at session/new.

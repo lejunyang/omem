@@ -1,9 +1,10 @@
+import * as queries from "../../../../src/core/db.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testApp } from "../../../helpers.ts";
-import { run, tx } from "../../../../src/core/db.ts";
+import { one, run, tx } from "../../../../src/core/db.ts";
 import { configSchema } from "../../../../src/core/config.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { upsertSource } from "../../../../src/context/sources/store.ts";
@@ -31,7 +32,7 @@ async function fixture() {
   const put = async (spaceId: string, uri: string, text: string, vec: number[]) => {
     const s = await upsertSource(app, { spaceId, kind: "note", uri, title: uri, text });
     await run(app.db, "update chunks set embedding=? where source_id=?", pack(new Float32Array(vec)), s.id);
-    return { source: s.id, chunk: (app.db.prepare("select id from chunks where source_id=?").get(s.id) as { id: number }).id };
+    return { source: s.id, chunk: (await one<{ id: number }>(app.db, "select id from chunks where source_id=?", s.id))!.id };
   };
   // The original is close to the query; its neighbour in the same space is closer still and must stay out.
   const original = await put("private-a", "refund-notes", "退款流程说明", [0.9, 0.1]);
@@ -88,7 +89,7 @@ async function manyOriginals(n: number) {
   await createSpace(app, { id: "team-shop", name: "示例商城", kind: "project" });
   await createSpace(app, { id: "private-a", name: "小王的资料", kind: "project" });
   const at = new Date().toISOString();
-  const chunkOf = (source: string) => (app.db.prepare("select id from chunks where source_id=?").get(source) as { id: number }).id;
+  const chunkOf = async (source: string) => (await one<{ id: number }>(app.db, "select id from chunks where source_id=?", source))!.id;
   await tx(app.db, async () => {
     for (let i = 0; i < n; i++) {
       await run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,?,?,?,?,?,?,?,?)", `src-${i}`, "private-a", "note", `notes/${i}.md`, `笔记 ${i}`, `h${i}`, `第 ${i} 份笔记`, at, at);
@@ -98,20 +99,19 @@ async function manyOriginals(n: number) {
   const team = await upsertSource(app, { spaceId: "team-shop", kind: "note", uri: "orders", title: "orders", text: "订单说明" });
   await run(app.db, "update chunks set embedding=? where source_id=?", pack(new Float32Array([0.5, 1])), team.id);
   const entries = Array.from({ length: n }, (_, i) => ({ originalId: `src-${i}`, entryId: `se-${i}`, originalSpaceId: "private-a" }));
-  return { app, entries, last: chunkOf(`src-${n - 1}`), team: chunkOf(team.id) };
+  return { app, entries, last: await chunkOf(`src-${n - 1}`), team: await chunkOf(team.id) };
 }
 
 /** From now on, statements this database prepares that read chunks by source, and the originals each run asks for. */
 function chunkReads(app: Awaited<ReturnType<typeof testApp>>) {
   const reads = { count: 0, params: [] as string[][] };
-  const prepare = app.db.prepare.bind(app.db);
-  const spy = vi.spyOn(app.db, "prepare").mockImplementation((sql: string) => {
-    const st = prepare(sql);
-    if (!/from chunks where source_id/.test(sql)) return st;
-    reads.count++;
-    const rows = st.iterate.bind(st);
-    st.iterate = ((...p: Parameters<typeof rows>) => { reads.params.push(JSON.parse(String(p[0])) as string[]); return rows(...p); }) as typeof st.iterate;
-    return st;
+  const iterate = queries.iterate;
+  const spy = vi.spyOn(queries, "iterate").mockImplementation((db, sql, ...p) => {
+    if (db === app.db && /from chunks where source_id/.test(sql)) {
+      reads.count++;
+      reads.params.push(JSON.parse(String(p[0])) as string[]);
+    }
+    return iterate(db, sql, ...p as queries.SqlParams);
   });
   cleanup.push(() => spy.mockRestore());
   return reads;

@@ -235,7 +235,7 @@ export async function overwriteLocal(home: string, fetched: Fetched | string) {
   }
   // Only a completed replacement changes destinations. Keep revocation outside the rollback path:
   // its configuration and notification must describe the database that remains in use.
-  const app = App.open(home);
+  const app = await App.open(home);
   const old = existsSync(join(backup, "omem.db")) ? openDb(join(backup, "omem.db")) : null;
   try {
     for (const manifest of readPluginManifests(app)) {

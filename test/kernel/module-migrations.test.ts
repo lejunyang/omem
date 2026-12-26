@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { all, one, openDb, run, SCHEMA_VERSION, type Db } from "../../src/core/db.ts";
+import { all, one, openDb, run, SCHEMA_VERSION, stopDbThreads, type Db } from "../../src/core/db.ts";
 import { modules, setModulesForTests, syncModules } from "../../src/kernel/modules/host.ts";
 import type { ModuleManifest } from "../../src/kernel/modules/manifest.ts";
 import { App } from "../../src/core/app.ts";
@@ -22,9 +22,13 @@ function database(path?: string) {
   if (!path) { const home = mkdtempSync(join(tmpdir(), "omem-module-")); homes.push(home); path = join(home, "db.sqlite"); }
   const db = openDb(path); databases.push(db); return db;
 }
-afterEach(() => {
+afterEach(async () => {
   setModulesForTests(null); syncModules({});
-  for (const db of databases.splice(0)) if (db.isOpen) db.close();
+  // Finish async connections before the synchronous psql teardown drops the databases.
+  for (const db of databases.splice(0)) {
+    if (db.isOpen) db.close();
+    await stopDbThreads(db);
+  }
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
@@ -68,7 +72,7 @@ describe.skipIf(!!pgReason)("PostgreSQL module migrations" + (pgReason ? `（${p
     mkdirSync(join(dir, "modules", "fixture"), { recursive: true });
     return dir;
   };
-  const open = (home: string) => { const db = App.open(home).db; databases.push(db); return db; };
+  const open = async (home: string) => { const db = (await App.open(home)).db; databases.push(db); return db; };
 
   it("initializes the generated module baseline at version 2 and opens the disabled module's tables", async () => {
     setModulesForTests([fixture]);
@@ -76,69 +80,69 @@ describe.skipIf(!!pgReason)("PostgreSQL module migrations" + (pgReason ? `（${p
     writeFileSync(join(dir, "baseline.sql"), generated["baseline.sql"]);
     expect(baselineModuleVersions(dir)).toEqual({ fixture: 2 });
     const driver = postgresDriver(target, loadConfig(target));
-    try { expect(initSchema(driver, "ts_rank", dir)).toEqual({ version: SCHEMA_VERSION }); }
-    finally { driver.close(); }
-    const db = open(target);
+    try { expect(await initSchema(driver, "ts_rank", dir)).toEqual({ version: SCHEMA_VERSION }); }
+    finally { await driver.close(); }
+    const db = await open(target);
     expect(await one(db, "select version from omem_schema_version")).toEqual({ version: SCHEMA_VERSION });
     expect(await one(db, "select version from omem_module_versions where module = 'fixture'")).toEqual({ version: 2 });
     await run(db, "insert into fixture_rows(id, value, extra) values ('a', 'kept', 'extra')");
     expect(await one(db, "select extra from fixture_rows")).toEqual({ extra: "extra" });
-    db.close(); expect(() => open(target)).not.toThrow();
+    db.close(); await expect(open(target)).resolves.toMatchObject({ isOpen: true });
   }, 60000);
 
   it("upgrades from module version 0 to 1, rolls back a failed version 2 and resumes with the generated script", async () => {
     const target = home("upgrade"), dir = scripts();
     const driver = postgresDriver(target, loadConfig(target));
     try {
-      initSchema(driver, "ts_rank");
+      await initSchema(driver, "ts_rank");
       setModulesForTests([{ ...fixture, migrations: fixture.migrations!.slice(0, 1) }]);
-      expect(() => open(target)).toThrow(/模块 fixture 的结构版本是 0.*需要 1/);
-      expect(() => migrateSchema(driver, { dir })).toThrow(/缺少 PostgreSQL 模块升级脚本/);
+      await expect(() => open(target)).rejects.toThrow(/模块 fixture 的结构版本是 0.*需要 1/);
+      await expect(() => migrateSchema(driver, { dir })).rejects.toThrow(/缺少 PostgreSQL 模块升级脚本/);
       writeFileSync(join(dir, "modules/fixture/0001.sql"), (await generateMigration(1, "fixture")).sql);
-      expect(migrateSchema(driver, { dir })).toEqual({ from: SCHEMA_VERSION, to: SCHEMA_VERSION, applied: [] });
-      const first = open(target);
+      expect(await migrateSchema(driver, { dir })).toEqual({ from: SCHEMA_VERSION, to: SCHEMA_VERSION, applied: [] });
+      const first = await open(target);
       await run(first, "insert into fixture_rows(id, value) values ('a', 'kept')"); first.close();
       setModulesForTests([fixture]);
-      expect(() => open(target)).toThrow(/模块 fixture 的结构版本是 1.*需要 2/);
+      await expect(() => open(target)).rejects.toThrow(/模块 fixture 的结构版本是 1.*需要 2/);
       writeFileSync(join(dir, "modules/fixture/0002.sql"), "alter table fixture_rows add column extra text; insert into missing_table values (1);");
-      expect(() => migrateSchema(driver, { dir })).toThrow(/missing_table/);
-      expect(readSchemaState(driver)).toMatchObject({ version: SCHEMA_VERSION, moduleVersions: { fixture: 1 } });
-      expect(driver.native("select column_name from information_schema.columns where table_name = 'fixture_rows' order by ordinal_position").map(r => r.column_name)).toEqual(["id", "value", "rowid"]);
+      await expect(() => migrateSchema(driver, { dir })).rejects.toThrow(/missing_table/);
+      expect(await readSchemaState(driver)).toMatchObject({ version: SCHEMA_VERSION, moduleVersions: { fixture: 1 } });
+      expect((await driver.native("select column_name from information_schema.columns where table_name = 'fixture_rows' order by ordinal_position")).map(r => r.column_name)).toEqual(["id", "value", "rowid"]);
       writeFileSync(join(dir, "modules/fixture/0002.sql"), (await generateMigration(2, "fixture")).sql);
-      migrateSchema(driver, { dir });
-      expect(readSchemaState(driver)).toMatchObject({ version: SCHEMA_VERSION, moduleVersions: { fixture: 2 } });
-      expect(driver.native("select version from omem_schema_migrations")).toEqual([]);
-      const db = open(target);
+      await migrateSchema(driver, { dir });
+      expect(await readSchemaState(driver)).toMatchObject({ version: SCHEMA_VERSION, moduleVersions: { fixture: 2 } });
+      expect(await driver.native("select version from omem_schema_migrations")).toEqual([]);
+      const db = await open(target);
       expect(await one(db, "select id, value, extra from fixture_rows")).toEqual({ id: "a", value: "kept", extra: null }); db.close();
-      expect(migrateSchema(driver, { dir }).applied).toEqual([]);
-      driver.native("update omem_module_versions set version = 3 where module = 'fixture'");
-      expect(() => open(target)).toThrow(/模块 fixture.*比这一版 omem.*新/);
-      expect(() => migrateSchema(driver, { dir })).toThrow(/模块 fixture.*比这一版 omem.*新/);
-    } finally { driver.close(); }
+      expect((await migrateSchema(driver, { dir })).applied).toEqual([]);
+      await driver.native("update omem_module_versions set version = 3 where module = 'fixture'");
+      await expect(() => open(target)).rejects.toThrow(/模块 fixture.*比这一版 omem.*新/);
+      await expect(() => migrateSchema(driver, { dir })).rejects.toThrow(/模块 fixture.*比这一版 omem.*新/);
+    } finally { await driver.close(); }
   }, 120000);
 
-  it("checks baseline module versions before installing a mismatched package", () => {
+  it("checks baseline module versions before installing a mismatched package", async () => {
     const target = home("mismatch"), driver = postgresDriver(target, loadConfig(target));
     setModulesForTests([fixture]);
     try {
-      expect(() => initSchema(driver, "ts_rank")).toThrow(/模块 fixture 版本.*不符/);
-      expect(readSchemaState(driver)).toEqual({ kind: "empty" });
-    } finally { driver.close(); }
+      await expect(() => initSchema(driver, "ts_rank")).rejects.toThrow(/模块 fixture 版本.*不符/);
+      expect(await readSchemaState(driver)).toEqual({ kind: "empty" });
+    } finally { await driver.close(); }
   });
 
-  it("upgrades an existing database with no module version table without changing core versions", () => {
+  it("upgrades an existing database with no module version table without changing core versions", async () => {
     const target = home("existing"), driver = postgresDriver(target, loadConfig(target));
     try {
-      initSchema(driver, "ts_rank");
-      driver.nativeScript("drop table omem_module_versions");
-      const old = open(target); old.close();
-      const before = driver.native("select version, updated_at from omem_schema_version");
-      expect(migrateSchema(driver)).toEqual({ from: SCHEMA_VERSION, to: SCHEMA_VERSION, applied: [] });
-      expect(driver.native("select version, updated_at from omem_schema_version")).toEqual(before);
-      expect(driver.native("select * from omem_module_versions")).toEqual([]);
-      expect(driver.native("select * from omem_schema_migrations")).toEqual([]);
-      expect(() => open(target)).not.toThrow();
-    } finally { driver.close(); }
+      await initSchema(driver, "ts_rank");
+      await driver.nativeScript("drop table omem_module_versions");
+      const old = await open(target); old.close();
+      const before = await driver.native("select version, updated_at from omem_schema_version");
+      expect(await migrateSchema(driver)).toEqual({ from: SCHEMA_VERSION, to: SCHEMA_VERSION, applied: [] });
+      expect(await driver.native("select version, updated_at from omem_schema_version")).toEqual(before);
+      expect(await driver.native("select * from omem_module_versions")).toEqual([]);
+      expect(await driver.native("select * from omem_schema_migrations")).toEqual([]);
+      await expect(open(target)).resolves.toMatchObject({ isOpen: true });
+    } finally { await driver.close(); }
   }, 60000);
 });
 

@@ -105,7 +105,7 @@ mkdirSync(out, { recursive: true });
 const unbuilt = readdirSync("plugins").filter((id) => existsSync(join("plugins", id, "web", "index.html")) && !existsSync(join("web", "dist", "plugins", id, "index.html")));
 if (unbuilt.length) throw new Error(`插件页面还没有构建（${unbuilt.join("、")}），先运行 pnpm run build`);
 const home = mkdtempSync(join(tmpdir(), "omem-screens-"));
-const app = App.open(home);
+const app = await App.open(home);
 await ensurePersonalSpace(app);
 setLarkCliForTests(async () => ({}));
 

@@ -329,7 +329,7 @@ it("启动按快照：关着的种类不建索引、不播种、不迁移，日�
     // Written by hand while the service was down: the start indexes it.
     mkdirSync(join(wikiDir(app, "personal"), "guides"), { recursive: true });
     writeFileSync(join(wikiDir(app, "personal"), "guides", "手册.md"), "---\ntitle: 手册\n---\n\n项目 A 的上线手册。\n");
-    vi.spyOn(AppClass, "open").mockReturnValue(app);
+    vi.spyOn(AppClass, "open").mockResolvedValue(app);
     // Stopped at the HTTP boundary: everything the start does before it serves has run.
     const checkpoint = new Error("test boot checkpoint");
     vi.spyOn(httpServer, "startServer").mockRejectedValue(checkpoint);

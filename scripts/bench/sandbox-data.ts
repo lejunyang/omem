@@ -20,7 +20,7 @@ function countArg(name: string, fallback: number, min: number) {
 export async function benchSandboxData() {
   const visible = 150, count = countArg("--count", 100_000, visible), rounds = countArg("--rounds", 20, 1);
   const home = mkdtempSync(join(tmpdir(), "omem-bench-sandbox-"));
-  const app = App.open(home);
+  const app = await App.open(home);
   try {
     await ensurePersonalSpace(app);
     await createUser(app, { id: "reader", name: "小林" });

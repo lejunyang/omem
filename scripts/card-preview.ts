@@ -73,7 +73,7 @@ try {
 /** Sample cards from the real card code, in a data directory thrown away afterwards. */
 async function samples(): Promise<Record<string, Card>> {
   const home = mkdtempSync(join(tmpdir(), "omem-cards-"));
-  const app = App.open(home);
+  const app = await App.open(home);
   await ensurePersonalSpace(app);
   app.config.webUrl = "https://omem.example.test";
   try {

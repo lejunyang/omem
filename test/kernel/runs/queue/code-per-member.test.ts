@@ -1,5 +1,5 @@
 import { seqMap } from "../../../../src/core/seq.ts";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createUser } from "../../../../src/core/users.ts";
 import { createRun, getRun, queueReason, registerHandler, startWorker, waitForRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { testApp } from "../../../helpers.ts";
@@ -22,7 +22,7 @@ it("成员同时最多两件编码交办，第三件排队；别人和本人的�
     expect(await queueReason(app, await getRun(app, wang[2].id))).toBe("等小王自己的编码空位：成员每人同时最多 2 件，正在进行 2 件");
     release.get(wang[0].id)!();
     await waitForRun(app, wang[0].id);
-    await new Promise<void>(resolve => setImmediate(resolve));
+    await vi.waitUntil(() => release.has(wang[2].id));
     expect(await status(wang)).toEqual(["done", "running", "running"]);
   } finally {
     for (const r of [...wang, ...lin, ...owner]) {

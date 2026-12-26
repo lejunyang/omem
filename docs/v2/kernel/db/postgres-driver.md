@@ -1,17 +1,17 @@
 # PostgreSQL 驱动与服务入口
 
-`config.json` 的 `database.backend` 选 `postgres`（或环境变量 `OMEM_DATABASE_BACKEND=postgres`）时，服务和它的工作进程都用 PostgreSQL：`App.open` 打开同步门面，`src/core/db.ts` 的执行入口照常使用。默认仍是 SQLite，SQLite 路径不变。门面是同步的，换成 PostgreSQL 不会减少主线程停顿；要解决它见[数据库查询离开主线程](async-db.md)。
+默认使用 SQLite。把 `config.json` 的 `database.backend` 设为 `postgres`，或设环境变量 `OMEM_DATABASE_BACKEND=postgres`，服务和工作进程就用 PostgreSQL。`await App.open(home)` 等到连上库、核对完结构版本才返回。查询经 [异步入口](async-db.md) 直接交给 pg。
 
 PostgreSQL 起不来时服务不启动，也不退回 SQLite，免得数据分成两份。初始化、升级和 SQLite 专用功能的去向见下面的[服务入口](#服务入口2026-12-09)。现有测试整套在 PostgreSQL 上还没全过，见[已知缺口](#已知缺口)和 [PostgreSQL 全量测试报告](pg-suite-report.md)。
 
 ## 安装与配置
 
-`drivers/postgres/package.json` 和 `package-lock.json` 是驱动自己的清单及锁，不属于 pnpm workspace。根应用三类依赖及 `pnpm-lock.yaml` 都不包含 pg、synckit、pg-cursor。清单/锁随应用发布，依赖装到数据目录的 `drivers/postgres/`；升级应用不会覆盖这份安装。
+`drivers/postgres/package.json` 和 `package-lock.json` 是驱动自己的清单及锁，不属于 pnpm workspace。根应用三类依赖及 `pnpm-lock.yaml` 都不包含 pg 和 pg-cursor。清单/锁随应用发布，依赖装到数据目录的 `drivers/postgres/`；升级应用不会覆盖这份安装。
 
 | 文件/选项 | 作用 |
 | --- | --- |
 | `config.json` 的 `database.backend` | `sqlite`（默认）或 `postgres`，打开数据库前读取 |
-| `database.postgres` | pg 连接选项：连接串或 host/port/database/user、TLS、channel binding、连接/语句/锁超时；主线程期限 `deadlineMillis` 默认 30 秒 |
+| `database.postgres` | pg 连接选项：连接串或 host/port/database/user、TLS、channel binding、连接/语句/锁超时；驱动期限 `deadlineMillis` 默认 30 秒 |
 | `OMEM_DATABASE_BACKEND` | 覆盖数据库选择，不触发服务后端切换 |
 | `OMEM_POSTGRES_URL` | 整个保密连接串，不写回配置，不显示 |
 | `database.postgres.passwordEnv` | 密码环境变量名称，默认 `OMEM_POSTGRES_PASSWORD` |
@@ -105,21 +105,20 @@ DDL 分别在 `schema/postgres/text-index.sql`、`text-index-bm25.sql`、`text-i
 
 MySQL 以后可用相同的排序配置和状态记录思路；分片统计以固定计数行和复合主键实现。本轮没有 MySQL 后端或实测。
 
-## 传输与同步门面
+## 传输与异步查询
 
-| 层 | 契约与行为 |
+`src/core/db.ts` 经 `DbEngine` 分派查询。SQLite 的服务线程和 PostgreSQL 的读连接共用 `src/kernel/db/engine.ts` 里的排队规则。PostgreSQL 按需连接，每条连接对应一个 pg Client。
+
+| 操作 | 连接和执行顺序 |
 | --- | --- |
-| `types.ts` | 异步 `execute/describe/script/cursor/cancel/close`；列、行数组、影响行数、命令标签和 `idle/active/failed` 状态 |
-| `postgres.ts` | 一个传输一个 pg Client；无命名计划；监听空闲断线；TLS/超时透传；Parse+Describe+Sync 获取列而不执行 SQL |
-| `worker.ts` / `bridge.ts` | synckit 常驻线程/RPC；主线程期限独立于服务端 timeout；失败/期限后退役，旧线程退出，下一次独立操作用新桥；不使用按路径缓存的旧线程 |
-| `index.ts` | `stmt` 的 all/get/run/iterate/columns；all/get/run/iterate 快捷入口；exec、begin/commit/rollback、tx/withinTx、inTx |
-| `metadata.ts` | 翻译后的参数槽保持不变；写入元数据和输出契约可以由下一期替换；直接 JSON 投影保留标量类型 |
+| 写和事务 | 一条写连接，按发起顺序执行。事务里的读也走它 |
+| 事务外的读 | 先用空闲连接。默认 3 个读名额，排队 200 毫秒后增加一个，最多 8 个。多出的连接空闲一分钟后关闭 |
+| 逐行读 | 每个扫描独占一条连接，pg-cursor 每批取 256 行，读完或提前结束时关闭 portal 和连接 |
+| 取列信息 | `postgres.ts` 发 Parse、Describe、Sync，取列名和类型，跳过执行 |
 
-同一 SQL 的翻译计划缓存在门面内，最多 1,024 条；句柄可复用自己的计划和列信息。参数按 SQLite 的槽位、命名与匿名位置重排一次。迭代器按 256 行缓冲，提前结束关闭 portal；迭代中同一连接上要跑别的语句时，先把这个游标剩下的行读进内存再执行，见下面“值与错误”里的迭代一条。大结果没有固定大小缓冲。
+`sql-driver/index.ts` 缓存最近用到的 1,024 份翻译计划，按 SQLite 参数槽重排绑定值。`metadata.ts` 根据外层 SELECT 或 RETURNING 判断输出类型。INSERT SELECT 的输入表达式只参与写入。行数组每转成 1,024 个对象就让事件循环处理其他任务。
 
-输出元数据按外层操作定位 SELECT 或 RETURNING。INSERT SELECT 的输入表达式不参与输出类型转换；直接 JSON RETURNING 与 SELECT 用相同的标量通道。
-
-同步期限到达后通过独立共享状态退役线程，工作线程在约 10 ms 的检查周期退出并关闭连接；迟到结果不再复用。synckit 自身的失败通知和有限等待覆盖线程异常退出。服务端可能在当前查询下一次 I/O 才发现断线，退役不会重放写入。`cancel()` 的传输实现临时开第二条连接；同步等待期间主线程不能处理取消按钮。
+`connection.ts` 用计时器限制每次请求。超过 `deadlineMillis` 就断开连接，下一次独立查询再连接。服务端可能到下一次收发数据时才发现断线。主动取消查询时，传输层的 `cancel()` 用一条短连接通知服务器。
 
 ### 值与错误
 
@@ -150,13 +149,13 @@ MySQL 以后可用相同的排序配置和状态记录思路；分片统计以�
 | 数值上下文里的 `json_extract`：和数字比较、算术、`coalesce(json_extract(…), 0)` | 翻译层改写成 `json_numeric`（numeric） | number |
 | 其他含 `json_extract` 的派生表达式：`coalesce` 两边都是 JSON、`case` 分支、`max`、带别的运算的标量子查询 | text | 文本。驱动不猜；应用要数字时自己 `Number()`，或者让表达式落进上面某条通道 |
 
-**迭代中再查询**。SQLite 允许边 `iterate` 边在同一连接上跑别的语句（应用里常见“逐行读、每行再查一次或写一次”），PostgreSQL 一条连接上 portal 没读完时不能插进别的查询。门面在别的语句（查询、写入、`exec`、BEGIN / COMMIT、另一个迭代器）用到连接前，把打开的游标剩下的行按每次 1,024 行读完、关掉 portal，迭代器接着从内存里吐这些行；嵌套迭代时外层先读完。代价：只有被打断的迭代多占内存，占的是它还没读到的那部分行（已转成线路值，按 256 行一批转成对象）；从头到尾不被打断的迭代仍按 256 行流式读。在一个超大结果的迭代里每行都查库，等于整个结果进内存，这种写法在 SQLite 上没有这份内存开销，要避免时改成分页查询。读完是在 portal 的快照上读的，迭代中自己写入的行不会出现在剩下的结果里，和 PostgreSQL 的游标语义一致；SQLite 在这一点上没有保证。
+**迭代中再查询**。事务外的扫描保留游标打开时的快照。循环里发起的查询、写入和嵌套扫描各走自己的连接，外层游标下一次按原进度取数。事务内的 `iterate` 先在写连接上取齐结果，再逐行交给调用方。
 
 `SqlDriverError` 保留 category、sqlState、constraint、table、column。错误正文显示类别、SQLSTATE 和表、列、约束名，不带服务端 detail 或绑定值；表或列不存在（42P01、42703）时服务端不填这两个字段，名字从英文报错的固定格式里取，服务端设成别的语言时就不带。唯一/非空/检查/外键对应 `23505/23502/23514/23503`，提供 SQLite 的 `errcode` 特征；失败事务是 `25P02`，语句/锁超时是 `57014/55P03`，会话终止及连接类别统一为断线。提交中断线或期限到达为 `unknown-result`，不自动重放。
 
 错误后等待协议回到 ReadyForQuery；等待期间再断线也保留原异常的 SQLSTATE。真实测试在延迟提交时由另一连接终止会话，得到 `unknown-result` / `57P01`，重新查询确认没有重放写入。
 
-Node 的 EPIPE/ETIMEDOUT 按断线/网络超时处理，不冒充 SQLSTATE。只有断线或没有服务器确认的期限错误把提交标为未知；服务器明确返回 57014 时仍是已知拒绝，保留健康连接。PG 16.16 的延迟提交触发器实验没有触发 statement_timeout，提交等待由独立同步期限限制。
+Node 的 EPIPE/ETIMEDOUT 按断线/网络超时处理，不冒充 SQLSTATE。只有断线或没有服务器确认的期限错误把提交标为未知；服务器明确返回 57014 时仍是已知拒绝，保留健康连接。PG 16.16 的延迟提交触发器实验没有触发 statement_timeout，提交等待由驱动计时器限制。
 
 当前应用的约束分类在 `src/kernel/db/sql-record.ts`，按 SQLite 数字 errcode 判定；没有按约束报错文字恢复业务的调用。`src/kernel/base/diagnostics/tool-bugs.ts` 的数据库异常识别已纳入 `ERR_SQL_DRIVER`，新错误仍能进服务状态。驱动不把数据库错误的 detail 和绑定值带进日志或报告。
 
@@ -164,7 +163,7 @@ Node 的 EPIPE/ETIMEDOUT 按断线/网络超时处理，不冒充 SQLSTATE。只
 
 BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLLBACK 就抛失败；回滚失败退役连接，tx 保留回调或提交原异常。事务内断线后，回调继续调用也不会悄悄转到新连接。异常结束后下一次独立操作才能重新连。
 
-`immediate`（`tx` 的默认）在 BEGIN 之后取事务级 advisory 锁 `pg_advisory_xact_lock(WRITER_LOCK_KEY)`，固定键是 ASCII 的“omem”。所有 omem 进程的 immediate 事务互相排队，效果同 SQLite 的全库写锁：应用里依赖“读完再写不会被插队”的地方照常成立。`deferred` 不取锁。等锁受 `lock_timeout`（默认 5000 毫秒，同 SQLite 的 busy_timeout，超时报 55P03）和主线程期限 `deadlineMillis` 限制，取锁失败时事务回滚。锁只约束 omem 自己的事务，库外直接写入的人不受它管。事务内语句错误进入 failed 状态，宿主不自动加保存点；调用者可明确选择 SAVEPOINT、ROLLBACK TO、RELEASE，或整体回滚。
+`immediate`（`tx` 的默认）在 BEGIN 之后取事务级 advisory 锁 `pg_advisory_xact_lock(WRITER_LOCK_KEY)`，固定键是 ASCII 的“omem”。所有 omem 进程的 immediate 事务互相排队，效果同 SQLite 的全库写锁：应用里依赖“读完再写不会被插队”的地方照常成立。`deferred` 不取锁。等锁受 `lock_timeout`（默认 5000 毫秒，同 SQLite 的 busy_timeout，超时报 55P03）和驱动期限 `deadlineMillis` 限制，取锁失败时事务回滚。锁只约束 omem 自己的事务，库外直接写入的人不受它管。事务内语句错误进入 failed 状态，宿主不自动加保存点；调用者可明确选择 SAVEPOINT、ROLLBACK TO、RELEASE，或整体回滚。
 
 有 rowid 元数据的 INSERT 自动补 RETURNING，尾部两列用于插入行号和真正插入标记，应用结果与 columns 都隐藏它们。影响行数来自 command/rowCount。默认使用 PG 16 的 xmax 标记区分 UPSERT 插入/更新；忽略、更新、删除保留连接历史，真正插入才更新最后插入值。多行 INSERT 和 INSERT…SELECT 取返回的最后一个插入行号，SELECT 没出行时历史不变。两条连接并发 UPSERT 同一键时 xmax 判分支的结果已在真实 PG 上验过（前一条提交走更新、回滚走插入）。
 
@@ -201,9 +200,9 @@ BEGIN、查询、COMMIT、ROLLBACK 使用同一连接。COMMIT 如果回答 ROLL
 | 结构版本比这一版旧 | 不启动，提示 `omem setup database --migrate` |
 | 结构版本比这一版新 | 不启动，提示先升级 omem |
 
-所有情况都不会退回 SQLite，也不会在数据目录建 `omem.db`。打开逻辑在 `src/kernel/db/database.ts` 的 `openDatabase(home, config)`，服务、导入进程、检索读进程和附件引用线程都从这里开库，用的后端一定相同。启动只读版本，不建表、不改表；唯一例外是全文索引：选出的排序和库里记录的不同时，后台建新索引表，建完删旧表（派生数据，和以前的设计一样）。
+服务和导入进程用 `await openDatabase(home, config)`。PostgreSQL 打开失败时服务停止启动。启动时只读结构版本。全文排序有变化时，后台建好新索引后再替换旧索引。
 
-`app.db` 在 PostgreSQL 上是 `sqlDriverDb(driver)` 的适配对象，实现 `prepare`、`exec`、`isTransaction`、`isOpen`、`close`。`Db` 类型仍写作 `DatabaseSync`，普通模块只经 `db.ts` 的入口函数用它，不用改。`dbBackend(db)` 区分两种后端；`sqliteAll` / `sqliteOne` / `sqliteRun` / `sqliteExec` / `sqliteFunction` 在 PostgreSQL 上直接抛 `SqliteOnlyError`（HTTP 409），说明这是 SQLite 文件才有的功能，不会走到 SQL 报错。计时照旧：每条语句经 `stmt` 计时，BEGIN（含等写锁）和 COMMIT 由门面的 `timing` 钩子记到同一个卡顿日志里。SQL 录制照常经过入口。
+`sqlDriverDb(driver)` 把异步引擎挂到 `app.db` 上。同步的 `prepare`、`exec` 和 SQLite 文件专用入口在 PostgreSQL 上抛 `SqliteOnlyError`（HTTP 409）。`threadWatch.spent` 记录排队和执行时间，汇总见 `omem diag` 的 `eventLoop.database`。
 
 ### 初始化和版本
 
@@ -253,9 +252,9 @@ PostgreSQL 的升级起点固定在第 296 版（`POSTGRES_FIRST_VERSION`）。�
 
 | 进程 | PostgreSQL 时怎么开库 |
 | --- | --- |
-| 检索读进程（`search/read-worker.ts`） | 启动参数是 `{home, database}` 的 JSON，自己开一个门面连接。全文查询用自己的协调器，要取状态行的共享锁，所以这个连接不设只读；它只执行服务进程发来的读任务 |
-| 导入进程（`sources/import-worker.ts`） | `openDatabase(home, config)`，和服务同一个函数 |
-| 附件引用线程（`core/file-refs-worker.ts`） | `workerData` 是 `{home, database}`，自己开连接 |
+| 检索读进程（`search/read-worker.ts`） | 按任务设置 `statement_timeout`，普通查询复用默认只读的连接。全文查询要取共享锁，单独开读写事务 |
+| 导入进程（`sources/import-worker.ts`） | `await openDatabase(home, config)`，和服务同一个函数 |
+| 附件引用线程（`kernel/db/file-refs-worker.ts`） | `workerData` 是 `{home, database}`，自己开连接 |
 
 密码不进参数：子进程从继承的环境变量或数据目录的 `secrets/postgres.json` 读。
 

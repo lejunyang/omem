@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import * as sync from "../kernel/db/sync.ts";
 import { openSqliteFile, sqliteFilePath, sqliteFiles, type Db, type SqlChanges, type SqlColumn, type SqlParams, type SqlRow } from "../kernel/db/sync.ts";
+import { externalEngine, requireSqlite, type DbEngine, type How } from "../kernel/db/engine.ts";
 import { DbThreads } from "../kernel/db/threads.ts";
+import { SQL_RECORDING, SQL_RESULT_RECORDING, recordSql, recordCall } from "../kernel/db/sql-record.ts";
 import { currentTurn, inTurn, mayWrite, openTxOf, dbTurn } from "../kernel/db/turn.ts";
 import { migrateModules } from "../kernel/modules/migrations.ts";
 import { v297 } from "../kernel/db/migrations/0297.ts";
@@ -40,8 +42,9 @@ import { v329 } from "../kernel/db/migrations/0322-0346/0329.ts";
 import { v330 } from "../kernel/db/migrations/0322-0346/0330.ts";
 import { v331 } from "../kernel/db/migrations/0322-0346/0331.ts";
 
-export { dbBackend, noteWalUse, openSqliteFile, requireSqlite, sqlDriverDb, sqliteFunction, SqliteOnlyError, sqliteFilePath, walFileBytes, walFrameBytes } from "../kernel/db/sync.ts";
-export type { Db, DbBackend, SqlChanges, SqlColumn, SqlParams, SqlRow, WalSeen } from "../kernel/db/sync.ts";
+export { dbBackend, requireSqlite, sqlDriverDb, SqliteOnlyError, type DbBackend } from "../kernel/db/engine.ts";
+export { noteWalUse, openSqliteFile, sqliteFunction, sqliteFilePath, walFileBytes, walFrameBytes } from "../kernel/db/sync.ts";
+export type { Db, SqlChanges, SqlColumn, SqlParams, SqlRow, WalSeen } from "../kernel/db/sync.ts";
 export { apart, dbAfter, dbBegun, dbEvent, dbLater, dbRead, dbStart, dbTurn, dbTurnAtFirstQuery, oneAtATime } from "../kernel/db/turn.ts";
 
 export const BASELINE_VERSION = 296;
@@ -90,46 +93,50 @@ export function openDb(path: string, options: { through?: number; snapshot?: boo
 }
 
 /**
- * The SQL entry: every query answers with a promise. A service's database is on threads of its own
- * (`startDbThreads`); any other connection (a command, a reader process, a test, PostgreSQL's facade) runs a statement
- * at once where it was asked, in the same order and with the same results.
+ * SQLite services use DbThreads. External databases supply their engine when opened.
+ * SQLite commands, migrations and reader processes execute locally.
  *
  * What reads and then writes what follows from it runs in a `turn` or a `tx` (kernel/db/turn.ts): others get in at every query.
  */
-type Conn = { threads: DbThreads | null; txOpen: boolean; line: (() => void)[] };
+type Conn = { engine: DbEngine | null; txOpen: boolean; line: (() => void)[] };
 const conns = new WeakMap<Db, Conn>();
-const connOf = (db: Db): Conn => { let c = conns.get(db); if (!c) conns.set(db, (c = { threads: null, txOpen: false, line: [] })); return c; };
+const connOf = (db: Db): Conn => { let c = conns.get(db); if (!c) conns.set(db, (c = { engine: externalEngine(db) ?? null, txOpen: false, line: [] })); return c; };
 
 /** From here on the main thread only sends this database's queries. Off with OMEM_DB_THREADS=0: they run where they are asked, as before. */
 export function startDbThreads(db: Db): boolean {
   const path = sqliteFilePath(db), c = connOf(db);
   if (!path || process.env.OMEM_DB_THREADS === "0") return false;
-  c.threads ??= new DbThreads(path);
+  c.engine ??= new DbThreads(path);
   return true;
 }
-/** After what was asked so far. Queries go back to running where they are asked, on the connection itself. */
+/** Close after the last query. SQLite can keep using the original file handle. */
 export async function stopDbThreads(db: Db): Promise<void> {
-  const c = connOf(db), threads = c.threads;
-  c.threads = null;
-  await threads?.close();
+  const c = connOf(db), engine = c.engine;
+  c.engine = externalEngine(db) ?? null;
+  await engine?.close();
 }
-export const dbThreads = (db: Db) => connOf(db).threads;
+export const dbThreads = (db: Db) => connOf(db).engine;
 
 const closeTx = (c: Conn) => { c.txOpen = false; for (const go of c.line.splice(0)) go(); };
 /** Behind the open transaction: on its connection, everything would be part of it. */
 const behindTx = async (c: Conn) => { while (c.txOpen) await new Promise<void>((go) => { c.line.push(go); }); };
 
-type How = "all" | "get" | "run" | "exec";
 const WRITES = /^\s*(?:insert|update|delete|replace|create|drop|alter|savepoint|release|rollback|vacuum|analyze|reindex|attach|detach|pragma)\b|^\s*with\b[\s\S]*\b(?:insert into|update|delete from)\b/i;
 function here(db: Db, how: How, sql: string, params: SqlParams): unknown {
   return how === "all" ? sync.all(db, sql, ...params) : how === "get" ? sync.one(db, sql, ...params) : how === "run" ? sync.run(db, sql, ...params) : sync.exec(db, sql);
 }
 async function send(db: Db, how: How, sql: string, params: SqlParams, writes: boolean): Promise<unknown> {
   const c = connOf(db);
-  if (openTxOf(db)) return c.threads ? c.threads.write(how, sql, params, "tx") : here(db, how, sql, params);
-  if (c.txOpen && (writes || !c.threads)) await behindTx(c);
-  if (!c.threads) return here(db, how, sql, params);
-  return writes ? c.threads.write(how, sql, params, "alone") : c.threads.read(how as "all" | "get", sql, params);
+  const tx = openTxOf(db);
+  if (!tx && c.txOpen && (writes || !c.engine)) await behindTx(c);
+  if (!c.engine) return here(db, how, sql, params);
+  const result = tx || writes ? c.engine.write(how, sql, params, tx ? "tx" : "alone") : c.engine.read(how as "all" | "get", sql, params);
+  if (!SQL_RECORDING) return result;
+  const entry = how === "get" ? "one" : how, frames = recordSql(entry, sql);
+  return result.then(
+    value => recordCall(db, entry, how, sql, params, () => value, frames),
+    error => recordCall(db, entry, how, sql, params, () => { throw error; }, frames),
+  );
 }
 function ask(db: Db, how: How, sql: string, params: SqlParams): Promise<unknown> {
   const writes = how === "run" || how === "exec" || WRITES.test(sql), t = currentTurn();
@@ -161,23 +168,30 @@ export function stmt(db: Db, sql: string): SqlStatement {
 /** Row by row, for what is too much to hold at once: `for await (const row of iterate(…))`. */
 export async function* iterate<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): AsyncGenerator<T> {
   const c = connOf(db);
-  if (openTxOf(db) && c.threads) { yield* await all<T>(db, sql, ...params); return; }
-  if (!c.threads) { if (c.txOpen && !openTxOf(db)) await behindTx(c); yield* sync.iterate<T>(db, sql, ...params); return; }
-  const pieces = c.threads.scan(sql, params);
+  if (openTxOf(db) && c.engine) { yield* await all<T>(db, sql, ...params); return; }
+  if (!c.engine) { if (c.txOpen && !openTxOf(db)) await behindTx(c); yield* sync.iterate<T>(db, sql, ...params); return; }
+  const pieces = c.engine.scan(sql, params);
+  const frames = SQL_RECORDING ? recordSql("stmt", sql) : undefined;
+  const seen: unknown[] | undefined = SQL_RESULT_RECORDING ? [] : undefined;
   try {
     for (;;) {
       const t = currentTurn(), piece = await (t ? inTurn(t, sql, () => pieces.next()) : pieces.next());
       if (piece.done) return;
-      yield* piece.value as T[];
+      if (seen) {
+        for (const row of piece.value) { seen.push(row); yield row as T; }
+      } else yield* piece.value as T[];
     }
-  } finally { await pieces.return(undefined); }
+  } finally {
+    await pieces.return(undefined);
+    if (seen) recordCall(db, "stmt", "iterate", sql, params, () => seen, frames);
+  }
 }
 
 /** SQLite file management and catalogue reads, separate from portable SQL. Refused on other backends. */
-export async function sqliteAll<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): Promise<T[]> { sync.requireSqlite(db, "SQLite 目录与文件查询"); return all<T>(db, sql, ...params); }
-export async function sqliteOne<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): Promise<T | undefined> { sync.requireSqlite(db, "SQLite 目录与文件查询"); return one<T>(db, sql, ...params); }
-export async function sqliteRun(db: Db, sql: string, ...params: SqlParams): Promise<SqlChanges> { sync.requireSqlite(db, "SQLite 文件操作"); return run(db, sql, ...params); }
-export async function sqliteExec(db: Db, sql: string): Promise<void> { sync.requireSqlite(db, "SQLite 文件操作"); return exec(db, sql); }
+export async function sqliteAll<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): Promise<T[]> { requireSqlite(db, "SQLite 目录与文件查询"); return all<T>(db, sql, ...params); }
+export async function sqliteOne<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): Promise<T | undefined> { requireSqlite(db, "SQLite 目录与文件查询"); return one<T>(db, sql, ...params); }
+export async function sqliteRun(db: Db, sql: string, ...params: SqlParams): Promise<SqlChanges> { requireSqlite(db, "SQLite 文件操作"); return run(db, sql, ...params); }
+export async function sqliteExec(db: Db, sql: string): Promise<void> { requireSqlite(db, "SQLite 文件操作"); return exec(db, sql); }
 
 export const inTx = (db: Db): boolean => !!openTxOf(db);
 /** Join the caller's transaction when composing store operations. */
@@ -206,8 +220,8 @@ export function tx<T>(db: Db, fn: () => T | Promise<T>, options: { mode?: "defer
       }
     }
     const say = (what: "begin" | "commit" | "rollback") => inTurn(t, what, async () => {
-      if (!c.threads) return what === "begin" ? sync.begin(db, options.mode) : what === "commit" ? sync.commit(db) : sync.exec(db, "rollback");
-      await c.threads.write("exec", what === "begin" && options.mode !== "deferred" ? "begin immediate" : what, [], what === "begin" ? "begin" : "tx");
+      if (!c.engine) return what === "begin" ? sync.begin(db, options.mode) : what === "commit" ? sync.commit(db) : sync.exec(db, "rollback");
+      await c.engine.write("exec", what === "begin" && options.mode !== "deferred" ? "begin immediate" : what, [], what === "begin" ? "begin" : "tx");
     });
     if (c.txOpen) await behindTx(c);
     c.txOpen = true;

@@ -224,15 +224,15 @@ describe.skipIf(!pgMode)("compat functions of an existing PostgreSQL database", 
     };
     try {
       // An older release's json_scalar: the row's index entry is computed with it.
-      driver.nativeScript("create or replace function omem_compat.json_scalar(value jsonb) returns text language sql immutable strict as $$ select upper(value #>> '{}') $$");
+      await driver.nativeScript("create or replace function omem_compat.json_scalar(value jsonb) returns text language sql immutable strict as $$ select upper(value #>> '{}') $$");
       await run(app.db, "insert into runs(id, kind, created_at, input) values ('r-old', 'ask', '2026-12-09', ?)", JSON.stringify({ itemId: "item-a" }));
-      const result = refreshCompat(driver);
+      const result = await refreshCompat(driver);
       expect(result.changed).toEqual(["omem_compat.json_scalar(jsonb)"]);
       expect(result.reindexed).toEqual(expect.arrayContaining(["progress_runs_item", "runs_insights", "sources_page_url"]));
       expect(await throughIndex()).toEqual(["r-old"]);
       // Nothing changed the second time: no rebuild.
-      expect(refreshCompat(driver)).toEqual({ changed: [], reindexed: [] });
-    } finally { driver.close(); app.db.close(); }
+      expect(await refreshCompat(driver)).toEqual({ changed: [], reindexed: [] });
+    } finally { await driver.close(); app.db.close(); }
   });
 });
 

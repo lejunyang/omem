@@ -133,7 +133,7 @@ try {
     upgradeDriver(databaseConfig, dataHome);
     console.log(driverStatus(databaseConfig, dataHome)!.message);
     try {
-      const result = migratePostgres(databaseConfig, dataHome);
+      const result = await migratePostgres(databaseConfig, dataHome);
       console.log(result.applied.length ? `  表结构 ${result.from} → ${result.to}` : `  表结构已是第 ${result.from} 版`);
     } catch (error) {
       // The service checks the version at start and says the same thing if it still differs.

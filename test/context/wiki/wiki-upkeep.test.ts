@@ -36,14 +36,14 @@ describe("automatic wiki upkeep", () => {
 
     // One check per space per gap, and none while one is queued or running.
     expect(await runWikiUpkeep(app, later(SETTLE_MS + 2000))).toEqual([]);
-    app.db.prepare("update runs set status = 'done' where kind = 'wiki-lint'").run();
+    await run(app.db, "update runs set status = 'done' where kind = 'wiki-lint'");
     expect(await runWikiUpkeep(app, later(SETTLE_MS + 2000))).toEqual([]);
     // After the gap the pages left over go next; the ones already looked at wait out their cooldown.
     const next = await runWikiUpkeep(app, later(SPACE_GAP_MS + SETTLE_MS));
     expect(next).toHaveLength(1);
     expect(next[0].pages).toBe(3);
     expect(new Set([...input.pages, ...(JSON.parse((await runs(app, "wiki-lint"))[1].input) as { pages: string[] }).pages]).size).toBe(BATCH + 3);
-    app.db.prepare("update runs set status = 'done' where kind = 'wiki-lint'").run();
+    await run(app.db, "update runs set status = 'done' where kind = 'wiki-lint'");
     expect(await runWikiUpkeep(app, later(SPACE_GAP_MS * 2 + SETTLE_MS))).toEqual([]); // all in cooldown
     expect((await runWikiUpkeep(app, later(PAGE_COOLDOWN_MS + SPACE_GAP_MS * 2))).length).toBe(1); // still stale after a day: again
   });
@@ -59,7 +59,7 @@ describe("automatic wiki upkeep", () => {
     expect((await listPages(app, "personal")).find((p) => p.slug === "from-chat")!.staleSources).toBe(0);
     expect((await pageContext(app, "personal", "from-chat")).sources[0]).toMatchObject({ stale: false, grew: true });
     expect((await upkeepStatus(app, "personal")).appendOnly).toBe(1);
-    app.db.prepare("update sources set deleted_at = ? where id = ?").run(new Date().toISOString(), chat.id);
+    await run(app.db, "update sources set deleted_at = ? where id = ?", new Date().toISOString(), chat.id);
     expect(await pagesToCheck(app, "personal", later(SETTLE_MS * 4))).toMatchObject([{ slug: "from-chat" }]);
 
     const d = await doc(app, "x.md", "a\n");
@@ -79,7 +79,7 @@ describe("automatic wiki upkeep", () => {
     expect(made.map((m) => m.kind)).toEqual(["wiki-organize"]);
     expect((await runs(app, "wiki-organize"))[0].title).toContain("7 页在顶层");
     expect(await runWikiUpkeep(app, later(2000))).toEqual([]); // running
-    app.db.prepare("update runs set status = 'done', output = ? where kind = 'wiki-organize'").run(JSON.stringify({ moved: 0 }));
+    await run(app.db, "update runs set status = 'done', output = ? where kind = 'wiki-organize'", JSON.stringify({ moved: 0 }));
     expect(await runWikiUpkeep(app, later(8 * 3_600_000))).toEqual([]); // moved nothing: leave it for a week
     expect((await runWikiUpkeep(app, later(8 * 86_400_000))).map((m) => m.kind)).toEqual(["wiki-organize"]);
     // Organized: nothing to do.
@@ -99,7 +99,7 @@ describe("automatic wiki upkeep", () => {
 
     // The page is only picked up once the change has settled; here "settled" is a 0 ms debounce
     // and the original's change time is moved into the past.
-    app.db.prepare("update sources set updated_at = ? where uri = 'y.md'").run(new Date(Date.now() - 2 * SETTLE_MS).toISOString());
+    await run(app.db, "update sources set updated_at = ? where uri = 'y.md'", new Date(Date.now() - 2 * SETTLE_MS).toISOString());
     const stop = startWikiUpkeep(app, { debounceMs: 20, firstMs: 3_600_000, everyMs: 3_600_000 });
     await doc(app, "z.md", "new\n");
     await doc(app, "z.md", "newer\n");

@@ -1,6 +1,7 @@
 import { Worker } from "node:worker_threads";
 import type { App } from "../../core/app.ts";
-import { dbBackend, noteWalUse, sqliteFilePath, walFileBytes } from "./sync.ts";
+import { dbBackend } from "./engine.ts";
+import { noteWalUse, sqliteFilePath, walFileBytes } from "./sync.ts";
 import type { WalWorkerData, WalWorkerMessage } from "./wal-checkpoint-worker.ts";
 
 /**

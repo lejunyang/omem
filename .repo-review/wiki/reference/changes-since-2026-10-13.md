@@ -5,6 +5,12 @@ kind: reference
 updated: 2026-12-26
 ---
 
+## 2026-12-26　PostgreSQL 直接异步查询
+
+- `await App.open(home)` 在启动时连上 PostgreSQL 并核对结构版本。驱动清单升到 1.0.1，只装 pg 和 pg-cursor。
+- 事务和单条写按顺序用一条连接。读连接从 3 条扩到 8 条，游标独占连接，每批读 256 行。排队和执行时间见 `omem diag` 的 `eventLoop.database`。
+- 驱动计时器到期就断开连接。事务中断后，后续语句报错。等提交结果时断线报 `unknown-result`。见 [PostgreSQL 驱动](../../../docs/v2/kernel/db/postgres-driver.md)。
+
 ## 2026-12-26　查库不再占住主线程
 
 - **服务里的查询都在别的线程上跑**：一条查几十秒的语句只慢它自己，网页、机器人和其他任务照常回应。数据库还是 SQLite，没有迁移，没有新设置。

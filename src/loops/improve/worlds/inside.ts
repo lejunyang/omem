@@ -61,7 +61,7 @@ const KINDS: RunKind[] = ["wiki-plan", "wiki-write", "quality-audit", "ingest", 
  * rules would answer to what the job does. Changed in the copy, so that starting it needs no case of its own.
  */
 async function settle(home: string) {
-  const app = App.open(home);
+  const app = await App.open(home);
   await run(app.db, "update runs set status = 'cancelled', finished_at = ? where status in ('queued','running')", now());
   await run(app.db, "delete from session_cleanup");
   await run(app.db, "update rules set enabled = 0");

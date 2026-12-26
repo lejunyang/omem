@@ -77,11 +77,11 @@ export class App {
    * The SQLite file, or the PostgreSQL database `database.backend` selects. An unusable PostgreSQL
    * database (driver missing, unreachable, empty, other structure version) throws: the service does not start.
    */
-  static open(home = omemHome()) {
+  static async open(home = omemHome()) {
     disableGitFsmonitor();
     mkdirSync(home, { recursive: true });
     const config = loadConfig(home);
-    const app = new App(home, config, openDatabase(home, config));
+    const app = new App(home, config, await openDatabase(home, config));
     if (dbBackend(app.db) === "postgres") {
       // Selects the full-text ranking (rebuilding beside the active index when it changed); queries go on meanwhile.
       void import("../context/search/postgres/postgres-text.ts").then(({ preparePostgresTextIndex }) => dbAfter(() => preparePostgresTextIndex(app))).then(({ ready }) => ready)

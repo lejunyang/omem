@@ -35,7 +35,7 @@ async function overwrite() {
   local.db.close();
   const backup = await overwriteLocal(local.home, remote.home);
   backups.push(backup);
-  local = App.open(local.home);
+  local = await App.open(local.home);
   return backup;
 }
 
@@ -150,7 +150,7 @@ pullIt("discovers builtin and linked manifests without loading plugins", async (
 pullIt.each([false, true])("the real peer pull CLI revokes grants without loading plugins (service=%s)", async running => {
   await settings(remote, { url: newUrl }, "owner", "2026-12-02");
   const source = await startServer(remote, { port: 0 });
-  const serviceApp = App.open(local.home);
+  const serviceApp = await App.open(local.home);
   const service = running ? await startServer(serviceApp, { port: 0 }) : null;
   const undo: (() => void)[] = [];
   try {
@@ -193,7 +193,7 @@ pullIt.each(["metrics", "meta", "content"] as const)("audits overwritten address
   await saveConfig(local.config, local.home);
   await settings(remote, { url: newUrl }, "owner", "2026-11-01"); // Overwrite replaces even an older setting.
   const backup = await overwrite();
-  const previous = App.open(backup);
+  const previous = await App.open(backup);
   try { expect((await readSettingsRecord(previous, "pullsample", "owner")).url).toBe(oldUrl); }
   finally { previous.db.close(); }
   expect((await readSettingsRecord(local, "pullsample", "owner")).url).toBe(newUrl);
@@ -266,7 +266,7 @@ pullIt("leaves settings, authorization, audits and notices unchanged after overw
   remote.db.exec("pragma wal_checkpoint(truncate)");
   local.db.close();
   try { await expect(() => overwriteLocal(local.home, remote.home)).rejects.toThrow("fixture overwrite failure"); }
-  finally { local = App.open(local.home); }
+  finally { local = await App.open(local.home); }
   expect((await readSettingsRecord(local, "pullsample", "owner")).url).toBe(oldUrl);
   expect(local.config.plugins.telemetry.pullsample.enabled).toBe(true);
   expect(await audits()).toHaveLength(0);
@@ -287,7 +287,7 @@ pullIt("the real peer pull --overwrite CLI persists revocation before service re
     const result = await promisify(execFile)(process.execPath, ["src/cli-main.ts", "--home", closedHome, "peer", "pull", "source", "--overwrite", "--yes"], { timeout: 30_000, env: { ...process.env, OMEM_PORT: String(address.port) } });
     expect(result.stdout).toContain("原数据在");
   } finally {
-    local = App.open(closedHome);
+    local = await App.open(closedHome);
     for (const name of readdirSync(dirname(closedHome))) if (name.startsWith(`${basename(closedHome)}.bak-`)) backups.push(join(dirname(closedHome), name));
     await source.close();
   }

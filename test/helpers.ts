@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { larkConfig, type LarkConfig } from "../src/adapters/channels/lark/module/config.ts";
 import { App } from "../src/core/app.ts";
 import { ensurePersonalSpace } from "../src/core/spaces.ts";
-import { one, run } from "../src/core/db.ts";
+import { dbTurn, one, run } from "../src/core/db.ts";
 import { turnsIdle } from "../src/kernel/db/turn.ts";
 import { pgMode, recopyTestDatabase, usePostgresHome } from "./postgres-test-db.ts";
 /** `describe.skipIf(sqliteOnly("…"))` for tests of what only a SQLite file has; see test/postgres-test-db.ts. */
@@ -80,14 +80,14 @@ function holdOffUnlessSet(home: string) {
  * creating the ~350 tables takes several times as long as copying them, and nearly every test opens its own.
  * False for a home that has its database already or names another one in its config.
  */
-function fromTemplate(home: string) {
+async function fromTemplate(home: string) {
   const root = process.env.OMEM_TEST_ROOT, db = join(home, "omem.db"), config = join(home, "config.json");
   if (!root || !existsSync(home) || existsSync(db) || (existsSync(config) && /"database"/.test(readFileSync(config, "utf8")))) return false;
   const template = join(root, "template.db");
   if (!existsSync(template)) {
     // Workers may get here together: each makes its own and the rename puts one whole file in place.
     const made = mkdtempSync(join(root, "template-"));
-    App.open(made).db.close();
+    (await App.open(made)).db.close();
     try { renameSync(join(made, "omem.db"), template); } catch (error) { if (!existsSync(template)) throw error; }
     rmSync(made, { recursive: true, force: true });
   }
@@ -97,18 +97,19 @@ function fromTemplate(home: string) {
 
 async function openOn(home: string, backend: "sqlite" | "postgres") {
   // OMEM_TEST_DATABASE=postgres: this home gets its own database in the run's shared PostgreSQL cluster.
-  const reused = backend === "postgres" ? usePostgresHome(home) : undefined;
-  const copied = backend === "sqlite" && fromTemplate(home);
-  let app = App.open(home);
+  const reused = backend === "postgres" ? await usePostgresHome(home) : undefined;
+  const copied = backend === "sqlite" && await fromTemplate(home);
+  let app = await App.open(home);
   if (copied) {
     // The two rows a new database dates: as if it had been made just now.
     const at = new Date().toISOString();
     await run(app.db, "update users set created_at = ? where id = 'owner'", at);
     await run(app.db, "update kv set value = ? where key = 'item_expiry_since'", at);
   }
-  if (reused && (await one<{ r: string }>(app.db, "select omem_test.reset() as r"))!.r !== "ok") {
+  // Reset writes the pooled database. Finish before the background text index can change its tables.
+  if (reused && (await dbTurn(() => one<{ r: string }>(app.db, "select omem_test.reset() as r")))!.r !== "ok") {
     // A test before changed its structure: copy the template again.
-    app.db.close(); recopyTestDatabase(reused); app = App.open(home);
+    app.db.close(); await recopyTestDatabase(reused); app = await App.open(home);
   }
   return app;
 }

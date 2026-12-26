@@ -41,7 +41,7 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("memories m
     expect(exams).toEqual([{ at: "2026-03-05T00:59:00.000Z", answers: [{ id: "day", answer: "发布日定在周四", mark: "right" }, { id: "dog", answer: "记忆里没有，不知道。", mark: "right" }] }]);
     // 只留下最后一天之后的那份库，时间是那几天的。
     expect([steps, readdirSync(work).sort()]).toEqual([["1-write", "2-write", "3-exam"], ["after-2", "start"]]);
-    const app = App.open(home);
+    const app = await App.open(home);
     expect((await memoryHistory(app, old.id)).map(m => m.createdAt.slice(0, 13))).toEqual(["2026-03-02T23", "2026-03-04T23"].map(t => expect.stringMatching(`^${t}|^${t.slice(0, 8)}0[35]T00`)));
     app.db.close();
     const calls = readFileSync(join(out, "3-exam", "products", "calls.jsonl"), "utf8").trim().split("\n").map(l => (JSON.parse(l) as { name: string }).name);
@@ -73,7 +73,7 @@ describe.skipIf(sqliteOnly("冻结库是 SQLite 文件")).concurrent("memories m
     const kept = readResult(evals, id), review = kept.replays.find(r => r.what === "复核 rules")!;
     expect([kept.error, kept.lines.find(l => l.key === "review.rewrite")!.setups, kept.replays.map(r => r.status)]).toEqual([null, [{ mean: 1, low: 1, high: 1, runs: 1 }], ["done", "done", "done"]]);
     expect(existsSync(join(dir, review.dir, "products", "prompts"))).toBe(true);
-    const after = App.open(app.home);
+    const after = await App.open(app.home);
     expect(await all(after.db, "select count(*) n, sum(reviewed_at is null) waiting from memories where status = 'active'")).toEqual([{ n: 7, waiting: 7 }]);
     after.db.close();
   });

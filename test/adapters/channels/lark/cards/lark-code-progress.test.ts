@@ -135,7 +135,7 @@ it("refreshes an explicitly rejected anchor and skips deleted topic messages", a
 });
 it("leases creation across two app instances sharing the database", async () => {
   const { ask } = await fixture();
-  const other = App.open(app.home);
+  const other = await App.open(app.home);
   let release!: (v: unknown) => void;
   reply.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
   const first = flushCodeProgress(app, ask.id);

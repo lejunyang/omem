@@ -24,7 +24,7 @@ const appHomes = new Set<App>();
 const config = { modules: { disabled: ["items", "lark"] }, context: { disabled: ["definitions"] }, timezone: "Asia/Shanghai" };
 async function setup(settings = {}) {
   const home = await testHome(settings, "omem-preset-pack-");
-  const app = App.open(home);
+  const app = await App.open(home);
   appHomes.add(app);
   return app;
 }

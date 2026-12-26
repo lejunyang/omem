@@ -332,15 +332,15 @@ describe("injected()", () => {
 });
 
 describe("打开数据目录", () => {
-  const open = (home: string, extra: Record<string, unknown>) => {
+  const open = async (home: string, extra: Record<string, unknown>) => {
     const config = { ...loadConfig(home), ...extra } as ReturnType<typeof loadConfig>;
-    return new App(home, config, openDatabase(home, config));
+    return new App(home, config, await openDatabase(home, config));
   };
 
   it("App 构造时按配置定下快照；同一目录开两次（命令行、MCP 的入口）结果一致", async () => {
     const home = await testHome();
     const extra = { context: { disabled: ["pages", "sample.unknown"] }, modules: { disabled: ["insights"] } };
-    const first = open(home, extra);
+    const first = await open(home, extra);
     const state = contextState();
     try {
       expect(state.off.map(o => o.id)).toEqual(["pages", "work"]);
@@ -349,7 +349,7 @@ describe("打开数据目录", () => {
         expect(state.stopped).toContainEqual({ id: c.id, owner: "insights", reasons: ["module"] });
         expect(consumerActive(c.id)).toBe(false);
       }
-      const second = open(home, extra);
+      const second = await open(home, extra);
       try {
         expect(contextState()).toEqual(state);
       } finally { second.db.close(); }

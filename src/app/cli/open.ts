@@ -10,7 +10,7 @@ import { loadProbedModelNames } from "../../loops/improve/probe.ts";
  * Runs are named by the service, not here.
  */
 export async function openCliApp(home: string) {
-  const app = App.open(home);
+  const app = await App.open(home);
   useProcessZone(app.config.timezone);
   await ensurePersonalSpace(app);
   await loadProbedModelNames(app, false);

@@ -1,3 +1,4 @@
+import { exec } from "../../../src/core/db.ts";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -117,8 +118,8 @@ describe("moving pages", () => {
     await movePages(app, "personal", [{ from: "guides/alpha", to: "alpha2" }]);
     expect((await readPage(app, "personal", "alpha2")).meta.aliases?.sort()).toEqual(["alpha", "guides/alpha"]);
     expect((await readPage(app, "personal", "alpha")).slug).toBe("alpha2");
-    app.db.exec("delete from page_aliases");
-    app.db.exec("update pages set hash = ''");
+    await exec(app.db, "delete from page_aliases");
+    await exec(app.db, "update pages set hash = ''");
     await syncWiki(app, "personal");
     expect((await readPage(app, "personal", "guides/alpha")).slug).toBe("alpha2");
     expect((await readPage(app, "personal", "beta")).body.trim()).toBe("链到 [[alpha2]]");
@@ -139,7 +140,7 @@ describe("moving pages", () => {
     await page(app, "e", "戊");
     await movePages(app, "personal", [{ from: "b", to: "dir/b" }, { from: "e", to: "dir/e" }]);
     for (const slug of ["dir/b", "dir/e"]) writeFileSync(join(spaceDir(app, "personal"), "wiki", `${slug}.md`), serializePage({ title: slug }, "重写过的正文"));
-    app.db.exec("update pages set hash = ''");
+    await exec(app.db, "update pages set hash = ''");
     await syncWiki(app, "personal");
     commitLibrary(app.libraryDir, "test: rewrite without aliases");
     await expect(() => readPage(app, "personal", "b")).rejects.toThrow(/不存在/);

@@ -4,12 +4,12 @@ import { markCardRead, syncNotificationReads } from "../../../../src/kernel/asks
 import { larkChannelInstance } from "../../../../src/adapters/channels/lark/channel/instance.ts";
 import { registerChannel } from "../../../../src/kernel/channels/registry.ts";
 import { addMessage, createThread } from "../../../../src/kernel/agent/session/threads.ts";
-import { run } from "../../../../src/core/db.ts";
+import { one, run } from "../../../../src/core/db.ts";
 import { setLarkCliForTests } from "../../../../src/adapters/channels/lark/lark-cli.ts";
 import { testApp, testLarkConfig } from "../../../helpers.ts";
 
 const unreadOf = async (app: Awaited<ReturnType<typeof testApp>>) => (await listNotifications(app, "owner", 50)).filter((n) => n.unread).map((n) => n.title).sort();
-const readAt = (app: Awaited<ReturnType<typeof testApp>>, id: string) => (app.db.prepare("select read_at from notifications where id = ?").get(id) as { read_at: string | null }).read_at;
+const readAt = async (app: Awaited<ReturnType<typeof testApp>>, id: string) => (await one<{ read_at: string | null }>(app.db, "select read_at from notifications where id = ?", id))!.read_at;
 
 describe("web notifications follow Feishu", () => {
   it("counts as unread only what reached the person nowhere else", () => {
@@ -55,11 +55,11 @@ describe("web notifications follow Feishu", () => {
       await run(app.db, "insert into feedback(id,message_id,actor_id,actor_kind,emoji,polarity,at) values('f1','om_e','ou_owner','owner','DONE','ack',?)", new Date().toISOString());
       // lark is off in tests: read state is not asked for, nothing is guessed.
       expect(await syncNotificationReads(app)).toBe(2);
-      expect(readAt(app, replied.id)).toBeTruthy();
-      expect(readAt(app, reacted.id)).toBeTruthy();
+      expect(await readAt(app, replied.id)).toBeTruthy();
+      expect(await readAt(app, reacted.id)).toBeTruthy();
       expect(await markCardRead(app, "om_c")).toBe(1);
-      expect(readAt(app, clicked.id)).toBeTruthy();
-      expect(readAt(app, untouched.id)).toBeNull();
+      expect(await readAt(app, clicked.id)).toBeTruthy();
+      expect(await readAt(app, untouched.id)).toBeNull();
     } finally { app.db.close(); }
   });
 
@@ -80,8 +80,8 @@ describe("web notifications follow Feishu", () => {
       await markPushed(app, b.id, "lark", "om_2");
       await markPushed(app, c.id, "lark", "om_3");
       expect(await syncNotificationReads(app)).toBe(1);
-      expect(readAt(app, a.id)).toBeTruthy();
-      expect(readAt(app, b.id)).toBeNull();
+      expect(await readAt(app, a.id)).toBeTruthy();
+      expect(await readAt(app, b.id)).toBeNull();
       expect(calls).toHaveLength(1);
       expect(calls[0].join(" ")).toContain("+messages-read-status");
     } finally {

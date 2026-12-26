@@ -40,7 +40,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
   afterEach(() => { vi.restoreAllMocks(); process.exitCode = 0; });
   /** Runs a command as typed; what it printed. */
   const type = async (home: string, ...args: string[]) => {
-    const said: string[] = [], program = new Command().exitOverride(), opened: App[] = [], at = (dir: string) => { const app = App.open(dir); opened.push(app); return app; };
+    const said: string[] = [], program = new Command().exitOverride(), opened: App[] = [], at = async (dir: string) => { const app = await App.open(dir); opened.push(app); return app; };
     for (const k of ["log", "error"] as const) vi.spyOn(console, k).mockImplementation((...x) => void said.push(x.join(" ")));
     eraseHistoryCommand(program, (dir) => at(dir ?? home), async () => (up-- > 0 ? "http://127.0.0.1" : null));
     peerCommands(program, () => at(home), async () => null);

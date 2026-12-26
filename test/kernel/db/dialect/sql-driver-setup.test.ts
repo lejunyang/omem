@@ -19,14 +19,14 @@ it("SQLite selection has no driver status or upgrade work", () => {
   const dir = home(), config = configSchema.parse({});
   expect(driverStatus(config, dir)).toBeUndefined(); expect(upgradeDriver(config, dir)).toBe(false); expect(readdirSync(dir)).toEqual([]);
 });
-it("does not start when PostgreSQL is selected but its packages are missing, and never falls back to SQLite", () => {
+it("does not start when PostgreSQL is selected but its packages are missing, and never falls back to SQLite", async () => {
   const dir = home(); writeFileSync(join(dir, "config.json"), JSON.stringify({ database: { backend: "postgres" } }));
-  expect(() => App.open(dir)).toThrow(/驱动依赖没有装好.*omem setup database --install-driver --check.*不会改用 SQLite/);
+  await expect(() => App.open(dir)).rejects.toThrow(/驱动依赖没有装好.*omem setup database --install-driver --check.*不会改用 SQLite/);
   expect(readdirSync(dir)).not.toContain("omem.db");
   expect(readdirSync(dir)).not.toContain("drivers");
 });
 it("health names missing packages of the selected PostgreSQL; SQLite has nothing to report", async () => {
-  const dir = home(), app = App.open(dir);
+  const dir = home(), app = await App.open(dir);
   try {
     expect(judgeSqlDriver(app)).toMatchObject({ bad: false, kind: "sql-driver" });
     app.config.database = { backend: "postgres" };

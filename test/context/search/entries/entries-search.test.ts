@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { run, tx } from "../../../../src/core/db.ts";
+import { one, all, run, tx } from "../../../../src/core/db.ts";
 import { hasAllSpaces } from "../../../../src/kernel/identity/permissions.ts";
 import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { deleteSource, upsertSource } from "../../../../src/context/sources/store.ts";
@@ -24,12 +24,12 @@ it("a reader of the target space finds the entry: entry id, target space, the or
   const entry = await share();
   const hits = await find(app, "lin");
   // Every matching chunk of the original, as the entry, and the team's note: nothing else of 小王's space, not in the count either.
-  const chunks = (app.db.prepare("select count(*) n from chunks where source_id=?").get(original.id) as { n: number }).n;
+  const chunks = (await one<{ n: number }>(app.db, "select count(*) n from chunks where source_id=?", original.id))!.n;
   expect(hits.filter(h => h.sourceId === entry.id)).toHaveLength(chunks);
   expect(hits).toHaveLength(chunks + 1);
   expect(new Set(hits.map(h => h.sourceId))).toEqual(new Set([entry.id, team.id]));
   const hit = hits.find(h => h.sourceId === entry.id)!;
-  const line = app.db.prepare("select line_start, line_end from chunks where id=?").get(Number(hit.id)) as { line_start: number; line_end: number };
+  const line = (await one<{ line_start: number; line_end: number }>(app.db, "select line_start, line_end from chunks where id=?", Number(hit.id)))!;
   expect(hit).toMatchObject({ spaceId: "shop", lineStart: line.line_start, lineEnd: line.line_end, uri: `src:${entry.id}`, title: "退款流程笔记" });
   expect(JSON.stringify(hits)).not.toContain(original.id);
   expect(JSON.stringify(hits)).not.toContain(sibling.id);
@@ -68,7 +68,7 @@ it("past two thousand shares the last one is still found, by its words and by it
   // Entry ids start with the time: wait for the next millisecond so this one sorts after the others.
   for (const t = Date.now(); Date.now() === t;) { /* next millisecond */ }
   const entry = await share("shop", last.id);
-  const order = (app.db.prepare("select id from source_entries where space_id='shop' and revoked_at is null order by id").all() as { id: string }[]).map(r => r.id);
+  const order = (await all<{ id: string }>(app.db, "select id from source_entries where space_id='shop' and revoked_at is null order by id")).map(r => r.id);
   expect(order.indexOf(entry.id)).toBe(2000);
   expect((await find(app, "lin", {}, "蓝莓券")).map(h => h.sourceId)).toEqual([entry.id]);
   expect((await find(app, "lin", { sourceIds: [last.id] }, "蓝莓券")).map(h => h.sourceId)).toEqual([entry.id]);

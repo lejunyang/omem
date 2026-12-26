@@ -55,7 +55,7 @@ describe("backing up another device by itself", async () => {
     expect(existsSync(stale)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
     // The copy is a data directory of its own, holding the server's document.
-    const copy = App.open(dir);
+    const copy = await App.open(dir);
     expect((await all<{ title: string }>(copy.db, "select title from sources where kind = 'doc'")).map((s) => s.title)).toContain("报销制度");
     copy.db.close();
     // Not due again for six hours: the schedule's look does nothing.
@@ -75,7 +75,7 @@ describe("backing up another device by itself", async () => {
     expect(r, r.problem).toMatchObject({ ran: true, summary: expect.stringContaining("第 291 版") });
     expect(r.problem).toBeUndefined();
     expect(existsSync(join(dir, "omem.db.v291"))).toBe(true);
-    const copy = App.open(dir);
+    const copy = await App.open(dir);
     expect((await all<{ title: string }>(copy.db, "select title from sources where kind = 'doc'")).map((s) => s.title)).toContain("报销制度");
     copy.db.close();
     expect(await all<{ title: string }>(B.db, "select title from notifications where title like '%重新拉了一份'")).toHaveLength(1);
