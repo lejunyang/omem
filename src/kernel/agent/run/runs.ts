@@ -38,6 +38,13 @@ export type { RunKind } from "./run-kinds.ts";
 export { type RunStatus, type Run, queuedInLane, runsInLane, getRun, reviewRounds, listRuns, runAis, countRuns, shownRun } from "../runs/read.ts";
 export { flushRunText, addRunEvent, runEvents } from "../runs/events.ts";
 
+/** A short delay (a conversation burst) should not wait for the queue's two-second poll.
+ * Beyond Node's timer range the poll is enough: an overflowing timer fires in 1 ms. */
+function kickWhenDue(app: App, notBefore: string) {
+  const delay = Math.max(0, Date.parse(notBefore) - Date.now()) + 20;
+  if (delay <= 2_147_483_647) setTimeout(() => dbEvent(() => kick(app)), delay).unref();
+}
+
 export async function createRun(
   app: App,
   input: {
@@ -89,7 +96,7 @@ export async function createRun(
   );
   await app.emit({ type: "run", runId: id, status: "queued" });
   if (!input.taken) queueMicrotask(() => dbEvent(() => kick(app)));
-  if (input.notBefore) setTimeout(() => dbEvent(() => kick(app)), Math.max(0, Date.parse(input.notBefore) - Date.now()) + 20).unref();
+  if (input.notBefore) kickWhenDue(app, input.notBefore);
   return getRun(app, id);
 }
 
@@ -126,7 +133,7 @@ export async function updateQueuedRun(app: App, id: string, patch: { input?: Rec
     patch.title ?? null,
     id,
   )).changes;
-  if (changed && patch.notBefore) setTimeout(() => dbEvent(() => kick(app)), Math.max(0, Date.parse(patch.notBefore) - Date.now()) + 20).unref();
+  if (changed && patch.notBefore) kickWhenDue(app, patch.notBefore);
   return changed === 1;
 }
 

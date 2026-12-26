@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { AppEvent } from "../../../src/core/app.ts";
-import { cancelRun, createRun, getRun, registerHandler, runEvents, startWorker, stopWorker, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
+import { cancelRun, createRun, getRun, registerHandler, runEvents, startWorker, stopWorker, updateQueuedRun, waitForRun } from "../../../src/kernel/agent/run/runs.ts";
 import { rested, testApp } from "../../helpers.ts";
 
 const app = await testApp();
@@ -16,6 +16,22 @@ afterAll(async () => {
   vi.useRealTimers();
   await rested();
   app.db.close();
+});
+
+it("远期运行改期不注册会溢出的计时器，到期后队列照常执行", async () => {
+  registerHandler("ask", async () => {});
+  const due = Date.now() + 40 * 86400_000;
+  const timer = vi.spyOn(globalThis, "setTimeout");
+  try {
+    const r = await createRun(app, { kind: "ask", userId: "owner", title: "下月复查", notBefore: new Date(due + 86400_000).toISOString() });
+    await updateQueuedRun(app, r.id, { notBefore: new Date(due).toISOString() });
+    expect(timer.mock.calls.filter(([, ms]) => Number(ms) > 2_147_483_647)).toEqual([]);
+    vi.setSystemTime(due - 3000);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect((await getRun(app, r.id)).status).toBe("queued");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect((await waitForRun(app, r.id)).status).toBe("done");
+  } finally { timer.mockRestore(); }
 });
 
 it("刚收到运行开始的通知就取消，不再执行处理器", async () => {
