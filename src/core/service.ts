@@ -50,11 +50,13 @@ export async function manageService(home: string, action: ServiceAction) {
 
   const config = loadConfig(home);
   const url = `http://127.0.0.1:${config.port}`;
+  let relay = config.node.mode === "relay";
   const health = async () => {
     try {
       const r = await fetch(`${url}/api/settings`, { signal: AbortSignal.timeout(2500), headers: config.token ? { authorization: `Bearer ${config.token}` } : {} });
       if (!r.ok) return { reachable: true, healthy: false };
-      const body = (await r.json()) as { home?: string };
+      const body = (await r.json()) as { home?: string; mode?: string };
+      relay = body.mode === "relay";
       return { reachable: true, healthy: !body.home || resolve(body.home) === resolve(home) };
     } catch {
       return { reachable: false, healthy: false };
@@ -148,6 +150,7 @@ export async function manageService(home: string, action: ServiceAction) {
     since: app?.pm2_env?.pm_uptime ? new Date(app.pm2_env.pm_uptime).toISOString() : null,
     url,
     healthy: h.healthy,
+    relay,
     starting,
     logs: [join(logs, "omem.out.log"), join(logs, "omem.err.log")],
     autostart: await import("../kernel/base/autostart.ts").then((m) => m.autostartStatus(home)).catch(() => null),
@@ -167,7 +170,7 @@ export function stillStarting(healthy: boolean, launched: Pm2Process | null, now
 export function formatService(s: Awaited<ReturnType<typeof manageService>>) {
   return [
     `服务：${s.state}${s.pid ? ` · PID ${s.pid}` : ""}${s.restarts ? ` · 重启过 ${s.restarts} 次` : ""}${s.since ? ` · 启动于 ${localStamp(s.since, undefined, { seconds: true })}` : ""}`,
-    `网页：${s.url}（${s.healthy ? "正常" : s.starting ? "还在启动：进程在运行，网页还没响应，稍后用 omem service status 再看" : "无响应"}）`,
+    s.relay ? `纯中继：${s.url}（${s.healthy ? "正常" : s.starting ? "启动中" : "无响应"}）` : `网页：${s.url}（${s.healthy ? "正常" : s.starting ? "还在启动：进程在运行，网页还没响应，稍后用 omem service status 再看" : "无响应"}）`,
     `日志：${s.logs.join("  ")}`,
     s.autostart ? `开机自启：已设置（${s.autostart}）` : "开机自启：未设置（omem service enable）；电脑重启后需要 omem service start。",
   ].join("\n");

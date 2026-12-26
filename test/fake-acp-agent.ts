@@ -125,6 +125,7 @@ new AgentSideConnection(
       } as never;
     },
     async newSession(p) {
+      if (process.env.FAKE_SESSION_META) appendFileSync(process.env.FAKE_SESSION_META, JSON.stringify(p._meta ?? null) + "\n");
       const id = `s${process.pid}-${sessions.size + 1}`;
       sessions.set(id, p.mcpServers);
       cwds.set(id, p.cwd);
@@ -218,6 +219,10 @@ new AgentSideConnection(
       // FAKE_PROMPT_LOG=file: each turn's prompt, one JSON string a line (what the host sent).
       if (process.env.FAKE_PROMPT_LOG) appendFileSync(process.env.FAKE_PROMPT_LOG, JSON.stringify(prompt) + "\n");
       const say = (text: string) => conn.sessionUpdate({ sessionId: p.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } });
+      if (process.env.FAKE_MODE === "quota") {
+        await say(prompt === "/usage" ? "Unknown skill: usage" : "unexpected command");
+        return { stopReason: "end_turn" };
+      }
       const scenario = { p, prompt, say, conn, sessions, cwds, fixScripts, resumed, state };
       if (process.env.FAKE_MODE === "channel-a") return (await import("./scenarios/channel-a-agent.ts")).channelA(scenario);
       if (process.env.FAKE_MODE === "situation") return startSituation(scenario);

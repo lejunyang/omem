@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import * as dispatch from "../../../src/kernel/agent/run/dispatch.ts";
+import { accountMountPlan, shownIn } from "../../../src/kernel/agent/sandbox/mount-plan.ts";
 import { accountOf, sandboxCommand, sandboxSupport, setSandboxSupportForTests } from "../../../src/kernel/agent/sandbox/sandbox.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { revokeToolToken } from "../../../src/agents/tools.ts";
@@ -114,10 +115,18 @@ describe("delegation sandbox mounts", () => {
         if (actor === userId) {
           const account = accountOf(selected)!;
           expect(account.home).toBe(home);
-          const args = sandboxCommand({ file: process.execPath, prefix: [] }, [], {}, cwd, account, req.workspace).args;
+          const command = { file: process.execPath, prefix: [] };
+          const { plan } = accountMountPlan(command, [], {}, cwd, account, req.workspace);
+          const visible = shownIn(plan);
           expect(req.ownSandbox).toBeUndefined();
-          expect(args).toContain(cwd);
-          for (const tree of trees) expect(args).not.toContain(tree.slot);
+          expect(visible(plan.cwd)).toBe(true);
+          for (const tree of trees) expect(visible(realpathSync(tree.slot))).toBe(false);
+          // Rendering bubblewrap arguments also inspects the host's Linux login paths under /run.
+          if (process.platform === "linux") {
+            const { args } = sandboxCommand(command, [], {}, cwd, account, req.workspace);
+            expect(args).toContain(cwd);
+            for (const tree of trees) expect(args).not.toContain(tree.slot);
+          }
         } else {
           expect(req.ownSandbox!.plan.rw).toContain(cwd);
           for (const tree of trees) {

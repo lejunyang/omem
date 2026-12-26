@@ -6,7 +6,7 @@ import { sessionPrompt, type AgentEvent, type AgentRequest, type AgentResult } f
 import { openAcp, type AcpOpenOptions } from "./acp.ts";
 import { handoverTask, MAX_HANDOVERS, SessionHandover } from "./compaction.ts";
 
-type Request = AgentRequest & { app?: App; beforeResume?: AcpOpenOptions["beforeResume"] };
+type Request = AgentRequest & { app?: App; beforeResume?: AcpOpenOptions["beforeResume"]; newSessionMeta?: AcpOpenOptions["newSessionMeta"] };
 
 /**
  * One prompt turn against an ACP agent (Codex/TraeX/Claude Code adapters…). A session whose context is full
@@ -28,7 +28,7 @@ export async function runAcp(profile: AgentProfile, req: Request, emit: (e: Agen
 
 async function oneSession(profile: AgentProfile, req: Request, emit: (e: AgentEvent) => void, note: string | undefined, handover: boolean): Promise<AgentResult> {
   const host = req.hostSlot && req.runId && !req.probe ? { runId: req.runId, slot: req.hostSlot } : undefined;
-  const handle = await openAcp(profile, { app: req.app, runId: req.runId, signal: req.signal, cwd: req.cwd, workspace: req.workspace, ownSandbox: req.ownSandbox, cleanup: req.cleanup, mcp: req.mcp, extraMcp: req.extraMcp, allowWrites: req.allowWrites, modes: req.modes, fullAccess: req.fullAccess, backendFull: req.backendFull, acpWritable: req.acpWritable, env: req.env, resumeSessionId: req.resumeSessionId, beforeResume: req.beforeResume, system: req.system, probe: req.probe, strictSelection: req.strictSelection, queueTimeoutMs: req.queueTimeoutMs, relay: req.relay, host, handover }, emit);
+  const handle = await openAcp(profile, { app: req.app, runId: req.runId, signal: req.signal, cwd: req.cwd, workspace: req.workspace, ownSandbox: req.ownSandbox, cleanup: req.cleanup, newSessionMeta: req.newSessionMeta, mcp: req.mcp, extraMcp: req.extraMcp, allowWrites: req.allowWrites, modes: req.modes, fullAccess: req.fullAccess, backendFull: req.backendFull, acpWritable: req.acpWritable, env: req.env, resumeSessionId: req.resumeSessionId, beforeResume: req.beforeResume, system: req.system, probe: req.probe, strictSelection: req.strictSelection, queueTimeoutMs: req.queueTimeoutMs, relay: req.relay, host, handover }, emit);
   let replaced = false;
   try {
     if (req.probe) return { text: "", stopReason: "probe", agent: handle.agent, probe: handle.probe };
