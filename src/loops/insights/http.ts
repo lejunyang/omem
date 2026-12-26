@@ -6,7 +6,6 @@ import { HttpError } from "../../core/util.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { checkInsights } from "../../kernel/agent/answer/check/outputs.ts";
 import { runAudience } from "../../kernel/identity/permissions.ts";
-import { visibleRuns } from "../../kernel/identity/run-scope.ts";
 import { q, who } from "../../kernel/http/request.ts";
 import { sectionList, sectionParams } from "./filters.ts";
 
@@ -64,8 +63,8 @@ export function registerInsightRoutes(server: FastifyInstance, app: App) {
     const result = await knowledgeGaps(app, { from: f.start, to: f.end, spaceId: f.space });
     const audience = await runAudience(app, who(req));
     if (!audience) return result;
-    const { runsById } = await import("./counting.ts");
-    const runs = await runsById({ app, runFilter: visibleRuns(audience) }, [...new Set(result.gaps.map(g => g.runId))]);
+    const { visibleRunIds } = await import("./counting.ts");
+    const runs = await visibleRunIds(app, audience, result.gaps.map(g => g.runId));
     return { ...result, gaps: result.gaps.filter(g => (!scope || scope.includes(g.spaceId)) && runs.has(g.runId)) };
   });
   server.get("/api/insights/records", async (req) => dbRead(async () => {

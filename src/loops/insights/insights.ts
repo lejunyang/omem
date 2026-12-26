@@ -6,13 +6,11 @@ import { runFiltered, type Filters, type SectionParams } from "./filters.ts";
 export { insightFilters, type Filters } from "./filters.ts";
 export { DAILY_SQL, modelKey, normalizeFilters, RUN_COLUMNS } from "./counting.ts";
 import type { App } from "../../core/app.ts";
-import { accessibleSpaces } from "../../core/users.ts";
-import { runAudience } from "../../kernel/identity/permissions.ts";
 import { HttpError } from "../../core/util.ts";
 import { pageSources } from "../../context/wiki/distill/page-sources.ts";
 import { sceneOf, scenes, sceneTable } from "./scenes.ts";
 import { GROUPS, META, paramsOf, section } from "./meta.ts";
-import { aiOf, context, dayAdd, filterChoices, localDay, metric, normalizeFilters, ORIGIN_LABELS, originOf, previousPeriod, refs, runsById, RUN_STATUS, UNKNOWN, type Ctx, type Names } from "./counting.ts";
+import { aiOf, context, insightAccess, dayAdd, filterChoices, localDay, metric, normalizeFilters, ORIGIN_LABELS, originOf, previousPeriod, refs, runsById, RUN_STATUS, UNKNOWN, type Ctx, type Names } from "./counting.ts";
 import { coverageSection, othersSection, qualitySection, shieldSection, usageSection } from "./sections.ts";
 import { costSection, deliverySection, distillSection, flowsSection, knowledgeSection, sendsSection, studySection } from "./sections-work.ts";
 import { clearIdleReport, loadIdleReport } from "./idle-report.ts";
@@ -71,10 +69,11 @@ const LIFE = 180_000;
 async function entryFor(app: App, viewer: string, input: Filters): Promise<Entry> {
   const f = normalizeFilters(app, input);
   // Permission state is part of the key: revoked access cannot reuse an older answer.
-  const key = JSON.stringify([viewer, f, await accessibleSpaces(app, viewer), await runAudience(app, viewer), insightCacheKey()]);
+  const access = await insightAccess(app, viewer);
+  const key = JSON.stringify([viewer, f, access, insightCacheKey()]);
   let entries = cache.get(app); if (!entries) { entries = new Map(); cache.set(app, entries); }
   const hit = entries.get(key); if (hit && Date.now() - hit.at < LIFE) return hit;
-  const e: Entry = { at: Date.now(), input, f, c: await context(app, viewer, f), built: new Map() };
+  const e: Entry = { at: Date.now(), input, f, c: await context(app, viewer, f, access), built: new Map() };
   for (const [k, v] of entries) if (Date.now() - v.at >= LIFE) entries.delete(k);
   if (entries.size >= 8) entries.delete(entries.keys().next().value!);
   entries.set(key, e);

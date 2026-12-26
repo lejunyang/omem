@@ -168,20 +168,35 @@ export function matchesFilters(f: Normal, r: RunRow) {
     && (!f.model || aiOf(r).model === modelKey(f.model)) && (!f.backend || aiOf(r).profile === f.backend)
     && (!f.origin || originOf(r) === f.origin) && (!f.chat || r.place === f.chat);
 }
+async function readRunsById<T>(c: Pick<Ctx, "app" | "runFilter">, missing: string[], columns: "id" | typeof RUN_COLUMNS, take: (row: T) => void) {
+  for (let i = 0; i < missing.length; i += 500) {
+    const ids = missing.slice(i, i + 500);
+    for (const r of await all<T>(c.app.db, `select ${columns} from runs where id in (${ids.map(() => "?").join(",")}) and ${c.runFilter.sql}`, ...ids, ...c.runFilter.params)) take(r);
+  }
+}
+
 /** 记录写下时，关联的运行可能在所选日期之前就已启动。 */
 export async function runsById(c: Pick<Ctx, "app" | "runFilter">, missing: string[]) {
   const extra = new Map<string, RunRow>();
-  for (let i = 0; i < missing.length; i += 500) {
-    const ids = missing.slice(i, i + 500);
-    for (const r of await all<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs where id in (${ids.map(() => "?").join(",")}) and ${c.runFilter.sql}`, ...ids, ...c.runFilter.params)) extra.set(r.id, r);
-  }
+  await readRunsById<RunRow>(c, missing, RUN_COLUMNS, r => extra.set(r.id, r));
   return extra;
 }
-export async function context(app: App, viewer: string, f: Normal): Promise<Ctx> {
+
+/** 只核对可见范围时，不解析运行的输入、输出和触发信息。 */
+export async function visibleRunIds(app: App, audience: RunAudience, ids: string[]) {
+  const result = new Set<string>();
+  await readRunsById<{ id: string }>({ app, runFilter: visibleRuns(audience) }, [...new Set(ids)], "id", r => result.add(r.id));
+  return result;
+}
+
+export async function insightAccess(app: App, viewer: string) {
+  return { allowed: await accessibleSpaces(app, viewer), audience: await runAudience(app, viewer) };
+}
+
+export async function context(app: App, viewer: string, f: Normal, access?: Awaited<ReturnType<typeof insightAccess>>): Promise<Ctx> {
   const owner = viewer === OWNER;
-  const allowed = await accessibleSpaces(app, viewer);
+  const { allowed, audience } = access ?? await insightAccess(app, viewer);
   if (f.space && allowed !== null && !allowed.includes(f.space)) throw new HttpError(403, "没有这个空间的阅读权限");
-  const audience = await runAudience(app, viewer);
   const runFilter = visibleRuns(audience);
   // Even an owner who cannot open members' private spaces may not get records from mixed-scope runs.
   // Members' detailed reports are narrower still: only the runs for them or visibly started by them.

@@ -1,9 +1,8 @@
 import { searchFunnel, searchMissSummary } from "./search-funnel.ts";
-import { dayAdd, normalizeFilters, runsById } from "./counting.ts";
+import { dayAdd, normalizeFilters, visibleRunIds } from "./counting.ts";
 import { accessibleSpaces } from "../../core/users.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
 import { runAudience } from "../../kernel/identity/permissions.ts";
-import { visibleRuns } from "../../kernel/identity/run-scope.ts";
 import { appendDigestParts } from "./slots.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -59,6 +58,18 @@ export async function learningDigest(app: App, since: string, until = now()): Pr
   const readable = (r: Located) => !allowed || allowed.has(r.space_id) && (!r.origin_space || allowed.has(r.origin_space));
   const audience = await runAudience(app, userId);
 
+  // Calendar yesterday in the configured timezone, independent of when the previous digest ran.
+  const today = localStamp(until, app.config.timezone).slice(0, 10);
+  const yesterday = dayAdd(today, -1);
+  const period = normalizeFilters(app, { from: yesterday, to: yesterday });
+  const checked = { n: 0, asks: 0, nominated: 0, gaps: 0 };
+  // 受限查看者还要按原问答查范围。ref_id 指原问答，run_id 是后续核查任务。
+  const missLeads = await all<Located & typeof checked & { source_run: string }>(app.db, `select space_id,
+    case when ?=1 then ref_id else '' end source_run, count(*) n,
+    coalesce(sum(coalesce(json_extract(miss,'$.asksAdded'),0)>0),0) asks,
+    coalesce(sum(outcome='nominated'),0) nominated,coalesce(sum(outcome='nothing'),0) gaps
+    from distill_leads where kind='miss' and outcome <> 'skipped' and settled_at>=? and settled_at<? group by space_id, source_run`, audience ? 1 : 0, period.start, period.end);
+
   // 回扫和改动可能跨空间。与进化页一样，合并过的改动也要能读到每一次运行。
   type Change = { title?: string; name?: string; notes?: { effect?: string }[]; undone?: string; change?: { runIds?: string[] } };
   const changed = (await all<{ id: string; context: string }>(app.db,
@@ -66,9 +77,10 @@ export async function learningDigest(app: App, since: string, until = now()): Pr
     .map(c => ({ id: c.id, context: json<Change>(c.context, {}) }));
   const answers = await all<{ run_id: string }>(app.db, "select run_id from reply_outcomes where swept_at >= ? and swept_at < ?", ...between);
   const batches = await all<{ id: string; n: number }>(app.db, "select id, json_array_length(input, '$.nominate') n from runs where kind = 'outcome-review' and status = 'done' and json_extract(input, '$.nominate') is not null and finished_at >= ? and finished_at < ?", ...between);
-  const runs = audience && await runsById({ app, runFilter: visibleRuns(audience) }, [...new Set([
+  const runs = audience && await visibleRunIds(app, audience, [
+    ...missLeads.map(r => r.source_run),
     ...answers.map(r => r.run_id), ...batches.map(r => r.id), ...changed.flatMap(r => r.context.change?.runIds ?? []),
-  ])]);
+  ]);
   const visible = (id: string) => !runs || runs.has(id);
   const changes = changed.filter(r => (r.context.change?.runIds ?? []).every(visible));
   const swept = answers.filter(r => visible(r.run_id)).length;
@@ -159,18 +171,10 @@ export async function learningDigest(app: App, since: string, until = now()): Pr
   counts.cases = cases.mine + cases.picked;
   if (counts.cases) add("cases", `**评测集**：新收 ${counts.cases} 道题${cases.picked ? `（助手挑的 ${cases.picked} 道，没有参考答案的可以在[评测集](#/evolution?tab=evals)里补）` : ""}。`);
 
-  // Calendar yesterday in the configured timezone, independent of when the previous digest ran.
-  const today = localStamp(until, app.config.timezone).slice(0, 10);
-  const yesterday = dayAdd(today, -1);
-  const period = normalizeFilters(app, { from: yesterday, to: yesterday });
   const misses = await searchMissSummary(app, { from: period.start, to: period.end, audience });
   const funnel = await searchFunnel(app, { from: period.start, to: until, spaces, audience });
-  const checked = { n: 0, asks: 0, nominated: 0, gaps: 0 };
-  for (const row of await all<Located & typeof checked>(app.db, `select space_id, count(*) n,
-    coalesce(sum(coalesce(json_extract(miss,'$.asksAdded'),0)>0),0) asks,
-    coalesce(sum(outcome='nominated'),0) nominated,coalesce(sum(outcome='nothing'),0) gaps
-    from distill_leads where kind='miss' and outcome <> 'skipped' and settled_at>=? and settled_at<? group by space_id`, period.start, period.end)) {
-    if (!readable(row)) continue;
+  for (const row of missLeads) {
+    if (!readable(row) || !visible(row.source_run)) continue;
     checked.n += row.n;
     checked.asks += row.asks;
     checked.nominated += row.nominated;
