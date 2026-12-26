@@ -25,6 +25,9 @@ it("跨午夜的时段和各选择器按后端、模型族、具体配置或密�
   const p = { ...profile("remote", "gemini-neon"), peer: { id: "device", agent: "claude" }, keyRef: "demo" };
   for (const s of ["backend:claude", "model:gemini", "ai:remote · gemini-neon", "key:demo"]) expect(matchesSelector(s, p)).toBe(true);
   expect(matchesSelector("model:claude", p)).toBe(false);
+  // 只排除本人在这台机器上的登录：key 生成的和别的设备上的不算。
+  const loginOut = (extra: Partial<AgentProfile>) => matchesSelector("login:claude", { ...profile("claude", "other"), ...extra });
+  expect([loginOut({}), loginOut({ id: "claude-cli" }), loginOut({ keyRef: "demo" }), loginOut({ peer: { id: "device", agent: "claude" } })]).toEqual([true, true, false, false]);
 });
 it("起步、故障接手和交办保存共用同一条排除规则，strict 限定组", async () => {
   const app = await testApp();
