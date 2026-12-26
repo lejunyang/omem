@@ -176,14 +176,6 @@ omem user link <id> lark ou_xxx                         # 给成员绑定渠道�
 omem user invite --space team [--edit project-a]        # 生成一次性邀请链接
 omem space share project-a wang [--edit]                # 向成员开放空间读取或编辑权限
 
-# 远程客户端登录（不配对，适合团队成员连常驻服务器）
-omem login https://omem.example.com                     # 在浏览器确认登录，获取个人专属令牌
-omem remote add|list|default|rm                         # 管理已保存的远程服务地址
-omem whoami --url <地址>                                 # 看远程 omem 把你认成谁
-omem open [页面]                                         # 用命令行身份直接在浏览器打开远程 omem
-omem mcp --remote <名字> / --url <地址>                   # 以个人身份把远程 omem 作为本机 MCP 服务（tool 同理）
-omem git-credential get|store|erase                    # Git 凭据助手，从 OMEM_RUN_TICKET 读取本轮票，不保存凭据
-
 # 本人多台设备配对与互操作
 omem peer invite --label laptop                         # 在常驻机器打印配对码（含所有网卡地址与令牌）
 omem peer mode [full|backup|relay]                       # 查看或设置本机用途，改完运行 omem service restart
@@ -206,6 +198,25 @@ omem peer backup <设备> --to <目录> [--at 00:00]         # 定时把那台�
 omem peer pull <设备> [--only library,files] [--to <目录>] [--dry-run] [--prefer-remote] [--overwrite]
 ```
 
+### 在电脑上连接远程服务
+
+完整版和轻量客户端都可以登录远程服务，不用配对。先把示例地址换成服务地址，在浏览器里核对确认码。终端所在的电脑没有浏览器时，加 `--no-browser`，复制打印的链接去登录。
+
+```bash
+omem login https://omem.example.com --remote work --default
+omem tool list_spaces                             # 核对能访问的空间
+omem remote list                                  # 星号标出默认地址
+omem remote default work                          # 切换默认地址，写 none 取消默认
+omem open /wiki --remote work                     # 用命令行身份在浏览器打开指定页面
+omem mcp --remote work --read-only                # 给外部 Agent 接只读 MCP
+omem whoami --url <地址>                           # 检查鉴权插件识别出的身份，需使用插件凭据
+omem remote rm work                               # 只删本机记录，令牌到服务端账号页撤销
+```
+
+`tool`、`mcp` 和 `open` 先看 `--url`，再看 `--remote`、`OMEM_URL` 和默认地址。按名字或默认地址连接，优先用为该名字保存的凭据。直接给地址，优先用环境变量里的凭据。只设 `OMEM_TOKEN` 会连接 `http://127.0.0.1:4317`。
+
+用 `omem remote add work <新地址>` 换地址后，运行 `omem login --remote work` 重新登录。地址请填服务根地址，去掉 `/#/wiki` 等页面路径。没有地址时，完整版的 `tool` 和 `mcp` 使用本机的库，轻量客户端会提示先登录。
+
 ### 云端运行的 Git 凭据
 
 收到本轮 Git 地址和运行票后，将票设为 `OMEM_RUN_TICKET`，再连接交换仓库：
@@ -214,7 +225,7 @@ omem peer pull <设备> [--only library,files] [--to <目录>] [--dry-run] [--pr
 git -c credential.helper='!omem git-credential' clone <本轮Git地址>
 ```
 
-未安装 omem 时可把 helper 换成 `!npx -y @omem-ai/cli git-credential`。读票只能 clone / fetch，写票才能推交办分支。凭据助手不保存票，运行结束后旧票失效。推到项目 origin 仍由宿主按交办的确认推送流程执行。
+未安装 omem 时可把 helper 换成 `!npx -y @omem-ai/cli git-credential`。读票只能 clone / fetch，写票才能推交办分支。`omem git-credential get` 从 `OMEM_RUN_TICKET` 读票，`store` 和 `erase` 不保存票。运行结束后旧票失效。推到项目 origin 仍由宿主按交办的确认推送流程执行。
 
 ### 清理知识库的历史
 

@@ -1,4 +1,4 @@
-# 远程使用：CLI、MCP 与外部身份（设计稿，未实现）
+# 远程使用 CLI、MCP 与外部身份
 
 状态：已实现（2026-11-10），`test/adapters/remote/remote-clients.test.ts`、`test/kernel/identity/auth.test.ts`；没有连真实飞书核对邮箱字段（第 11 节）。和设计稿不同的地方已改进正文：运行类型沿用 `peer-agent`，记忆来源档案沿用 `peer:<主机名>`；邮箱只在账号没有时补上，不随每次登录更新；邮箱不加唯一索引（旧数据可能重复），查重放在建账号和改邮箱时。和 [multi-user.md](../kernel/multi-user.md)（账号、登录、权限）一起看。
 
@@ -8,7 +8,7 @@
 2. 有的组织已经有自己的登录体系，命令行或环境变量里拿得到一个 JWT，里面有邮箱。要能用它证明“我是谁”，但这类内部系统的细节不能进仓库，只能写成数据目录里的插件。
 3. 主要登录方是飞书时，只用 JWT 的人也要能正常用；本人要能按邮箱提前建好账号、分好空间，等他们以后用飞书登录时，飞书身份直接挂到这个账号上。
 
-## 2. 现状
+## 2. 改造前的限制
 
 | 凭据 | 谁拿 | 能用在哪 |
 | --- | --- | --- |
@@ -26,7 +26,7 @@
 
 ## 3. 结论
 
-1. **客户端**：`omem tool`、`omem mcp` 支持直接写远程地址（`--url` / `OMEM_URL`），凭据按顺序取：`OMEM_TOKEN`、`OMEM_AUTH_CMD`（执行一条命令拿令牌）、`omem login` 存下的令牌。不需要配对，不打开本机的库。
+1. **客户端**可以直接指定地址，也可以按名字连接保存的地址。远程调用不用配对，不打开本机的库。凭据的优先级见第 4.1 节。
 2. **服务端**：`/api/tools` 和 `/mcp` 除了 `ot_` 也认用户凭据（API 令牌、插件认出的 JWT），按这个人的空间和一套“外部 Agent 工具”开放，每个会话记成他的一条运行。做法沿用现有的 `peer-agent.ts`，从“只有本人”放开成“按用户”。
 3. **鉴权插件**：新增 `api.authenticator()`。插件拿到 Bearer 凭据后自己验证签名，返回身份（id、名字、邮箱），宿主照常经 `identities` 找到用户。内部 JWT 的签发方、公钥、字段名都写在数据目录的插件里。
 4. **按邮箱预建账号**：本人在 设置 → 成员（或 `omem user add --email`）按邮箱建账号。任何能给出可信邮箱的身份（插件认出的 JWT、飞书本企业的账号）第一次出现时，挂到邮箱相同的预建账号上，不再新建待批准的账号。
@@ -37,14 +37,14 @@
 
 ### 4.1 地址和凭据
 
-`omem tool`、`omem mcp`（以及新加的 `omem login`、`omem open`）按下面的顺序决定连哪里、带什么：
+`omem tool`、`omem mcp` 和 `omem open` 依次看 `--url`、`--remote`、`OMEM_URL` 和 `client.json` 的 `default`。只设了 `OMEM_TOKEN` 时，先连 `http://127.0.0.1:4317`。没有地址时，只有完整版的 `tool` 和 `mcp` 会打开本机的库。
 
-1. **地址**：`--url <地址>` > `--remote <名字>` > `OMEM_URL` > `client.json` 的 `default` > 没有地址时照旧打开本机的库，当作本人、全部权限（和现在一样）。
-2. **凭据**（有地址时）：
-   - `OMEM_TOKEN`：原样作为 Bearer。omem 自己启动的 Agent 现在就这样带 `ot_`，行为不变；成员也可以放自己的 `om_`。
-   - `OMEM_AUTH_CMD`（或 `client.json` 里这个地址的 `authCmd`）：执行这条命令（经 shell，和 git credential helper 一样），标准输出去掉首尾空白就是凭据。是 JWT 时按里面的 `exp` 缓存到过期前 1 分钟；收到 401 时重新执行一次再重试。命令失败时把它的 stderr 原样报出来。
-   - `client.json` 里 `omem login` 存下的 `om_` 令牌。
-   - 都没有时报错，并提示 `omem login <地址>`。
+| 地址来源 | 先用 | 没有时再用 |
+| --- | --- | --- |
+| `--remote` 或默认名字 | 这个名字的 `authCmd` 或 `token` | 环境变量 |
+| `--url` 或 `OMEM_URL` | 环境变量 | 保存的同一地址的凭据 |
+
+环境变量先取 `OMEM_TOKEN`，再取 `OMEM_AUTH_CMD`。云端运行同时带着 `OMEM_RUN_TICKET` 和 `OMEM_AUTH_CMD` 时，优先用后者取独立身份凭据。命令通过 shell 执行，取标准输出的最后一行。JWT 按 `exp` 缓存到过期前一分钟，收到 401 后重新取一次再试。
 
 `client.json` 放在 `~/.omem/client.json`（权限 0600），只存客户端设置，和服务端的 `config.json`、数据库分开。只用客户端的人不会因此建出数据库：有地址时 CLI 不调用 `open()`。
 
@@ -58,11 +58,13 @@
 }
 ```
 
-`omem remote add <名字> <地址> [--auth-cmd <命令>]`、`omem remote list`、`omem remote rm <名字>` 管理这份文件。这只是在本机记一个地址，不和对方配对，对方也不需要知道这台机器。
+`omem remote add <名字> <地址> [--auth-cmd <命令>]` 只在名字和地址都相同时沿用原凭据，比较时忽略末尾的斜杠。地址不能包含账号、密码、查询参数或锚点。文件读不到或格式损坏时，命令报错并保留原文件。
+
+`omem remote list` 列出已保存的地址，`omem remote default <名字>` 设置默认地址，写 `none` 取消默认。`omem remote rm <名字>` 删除本机记录，服务端令牌另行撤销。
 
 ### 4.2 `omem login <地址>`：用网页登录换一个 API 令牌
 
-给没有 JWT、只能用飞书登录的人：
+只给 `--remote <名字>` 时登录已保存的地址，名字不存在就报错。地址和名字都省略时重新登录默认项。给了地址又没指定名字时，沿用同一地址已有的名字，或取主机名首段，重名时加 `-2`、`-3` 等后缀。
 
 1. CLI 调 `POST <地址>/api/auth/cli/start`，拿到 `code`（一次性，10 分钟）和确认地址 `<地址>/#/cli-login?code=…`，在终端打印地址并尝试打开浏览器。
 2. 浏览器里照常登录（飞书等），页面显示“允许 <主机名> 上的命令行以你的身份使用 omem？”和设备名。点“允许”时调 `POST /api/auth/cli/approve`，这一步要求完整会话（不能是受限或待批准的）。
@@ -73,7 +75,7 @@
 
 ### 4.3 `omem open`：从命令行打开网页
 
-有凭据的命令行调 `POST /api/auth/link`，服务端用现有的一次性登录链接（`createLoginLink`，5 分钟、只能用一次）生成一条地址，CLI 打开浏览器。这让只有 JWT 的人也能进网页；会话是否受限按 §7.3 的规则。
+有凭据的命令行调 `POST /api/auth/open`，服务端用 `createLoginLink` 生成一条五分钟内有效的一次性登录链接。CLI 自动打开浏览器，加 `--print` 只打印链接。会话是否受限按 §7.3 的规则。
 
 ### 4.4 MCP
 
@@ -97,7 +99,7 @@
 
 `--peer` 保留，给本人自己的设备用（配对、经中间节点转发、`peer call` 的那套命令）。`--url` / `--remote` 是给所有人的普通客户端，不配对，也不经中间节点。本人也可以用 `--url`，效果和 `--peer` 相同，只是不走配对令牌。
 
-### 4.5 轻量客户端 `@omem-ai/cli`（2026-11-13）
+### 4.7 轻量客户端 `@omem-ai/cli`（2026-11-13）
 
 只连远程的人不需要服务端：完整包 `@omem-ai/app` 带着向量模型（transformers / onnxruntime，约 840 MB）、tree-sitter、lark-cli、fastify、pm2 和网页。`packages/cli` 发成 `@omem-ai/cli`：
 

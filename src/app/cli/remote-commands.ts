@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { cliLogin, gitCredential, normalizeUrl, openBrowser, readClient, remoteApi, resolveRemote, writeClient, type ClientInfo } from "./remote-client.ts";
+import { cliLogin, gitCredential, normalizeUrl, openBrowser, readClient, remoteApi, resolveRemote, trimUrl, writeClient, type ClientFile, type ClientInfo } from "./remote-client.ts";
 
 /**
  * The commands for using a remote omem that both CLIs have: the full app (src/cli-main.ts) and the
@@ -22,6 +22,15 @@ export function clientInfo(o: { space?: string; spaces?: string; readOnly?: bool
 
 export const today = () => new Date().toLocaleDateString("sv");
 
+function loginName({ remotes }: ClientFile, url: string) {
+  const saved = Object.keys(remotes).find(name => trimUrl(remotes[name].url) === url);
+  if (saved) return saved;
+  const base = new URL(url).hostname.split(".")[0] || "remote";
+  let name = base;
+  for (let i = 2; remotes[name]; i++) name = `${base}-${i}`;
+  return name;
+}
+
 /** `omem remote …`, `omem login`, `omem open`. */
 export function addRemoteCommands(program: Command) {
   program.command("whoami").description("让远程 omem 的 authenticator 识别当前身份")
@@ -41,14 +50,18 @@ export function addRemoteCommands(program: Command) {
   const remoteCmd = program.command("remote").description("远程 omem 的地址（本机记一份，不配对）：omem tool / omem mcp 用 --remote <名字> 或默认地址连过去");
   remoteCmd
     .command("add <name> <url>")
-    .description("记一个远程地址；--auth-cmd 给一条输出凭据（如 JWT）的命令，或之后用 omem login 换令牌")
+    .description("记一个远程地址。换地址后要重新提供凭据，或用 omem login 登录")
     .option("--auth-cmd <command>", "取凭据的命令：标准输出就是凭据，过期或被拒时重新执行")
     .option("--token <token>", "直接用这个 API 令牌（om_ 开头）")
     .option("--default", "设为默认：omem tool / omem mcp 不带地址时就连它")
     .action((name: string, url: string, o: { authCmd?: string; token?: string; default?: boolean }) => {
+      if (!name.trim()) throw new Error("远程地址的名字不能为空");
       const c = readClient();
       const prev = c.remotes[name];
-      c.remotes[name] = { url: normalizeUrl(url), ...(o.authCmd ? { authCmd: o.authCmd } : prev?.authCmd && !o.token ? { authCmd: prev.authCmd } : {}), ...(o.token ? { token: o.token } : prev?.token && !o.authCmd ? { token: prev.token } : {}) };
+      const target = normalizeUrl(url);
+      const credentials = o.authCmd || o.token ? { authCmd: o.authCmd, token: o.token }
+        : prev && trimUrl(prev.url) === target ? prev : {};
+      c.remotes[name] = { ...credentials, url: target };
       if (o.default || !c.default) c.default = name;
       writeClient(c);
       console.log(`已记下 ${name} → ${c.remotes[name].url}${c.default === name ? "（默认）" : ""}${c.remotes[name].authCmd || c.remotes[name].token ? "" : `
@@ -68,7 +81,7 @@ export function addRemoteCommands(program: Command) {
     });
   remoteCmd
     .command("default <name>")
-    .description("设为默认远程地址；写 none 取消默认（不带地址时用本机的库）")
+    .description("设为默认远程地址，写 none 取消默认")
     .action((name: string) => {
       const c = readClient();
       if (name !== "none" && !c.remotes[name]) throw new Error(`没有 ${name}`);
@@ -91,17 +104,20 @@ export function addRemoteCommands(program: Command) {
   program
     .command("login [url]")
     .description("在浏览器里确认后，拿一个以你的身份使用远程 omem 的令牌，记进 omem remote（omem tool / omem mcp 之后就能连过去）")
-    .option("--remote <name>", "记成哪个名字（默认按地址的主机名；已记下的名字就换掉它的凭据）")
+    .option("--remote <name>", "指定保存的名字。省略地址时登录这个名字对应的服务")
     .option("--no-browser", "不自动打开浏览器，只打印地址")
     .option("--default", "设为默认远程地址")
     .action(async (url: string | undefined, o: { remote?: string; browser?: boolean; default?: boolean }) => {
+      if (o.remote !== undefined && !o.remote.trim()) throw new Error("远程地址的名字不能为空");
       const c = readClient();
-      const saved = o.remote ? c.remotes[o.remote] : undefined;
-      const target = url ? normalizeUrl(url) : saved ? normalizeUrl(saved.url) : c.default && c.remotes[c.default] ? normalizeUrl(c.remotes[c.default].url) : null;
-      if (!target) throw new Error("要给地址：omem login https://omem.example.com");
-      const name = o.remote ?? Object.entries(c.remotes).find(([, e]) => normalizeUrl(e.url) === target)?.[0] ?? (new URL(target).hostname.split(".")[0] || "remote");
+      const selected = o.remote ?? (url === undefined ? c.default : undefined);
+      const address = url ?? (selected && c.remotes[selected]?.url);
+      if (!address && selected) throw new Error(`没有名为 ${selected} 的远程地址（omem remote list 查看）`);
+      if (!address) throw new Error("要给地址：omem login https://omem.example.com");
+      const target = normalizeUrl(address);
       const r = await cliLogin(target, (line) => console.log(line), { browser: o.browser });
       const fresh = readClient();
+      const name = selected ?? loginName(fresh, target);
       fresh.remotes[name] = { url: target, token: r.token };
       if (o.default || !fresh.default) fresh.default = name;
       writeClient(fresh);
