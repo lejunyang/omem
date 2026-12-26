@@ -1,10 +1,10 @@
-import { seqFilter, seqFind, seqFlatMap, seqMap, seqSome } from "../../../core/seq.ts";
+import { seqFilter, seqFind, seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { memberSpend, requireMemberSpend, sameMemberSpend, usesMemberModels } from "../backends/member-spend.ts";
 import { ModelRestrictedError, modelRestrictionNotices } from "../backends/model-restriction.ts";
 import { loadRole } from "../load-role.ts";
 import { workRepos, backendEligibilityReason } from "../backends/backend-eligibility.ts";
 import { runGitWorktrees } from "../git/run-git.ts";
-import { waitForPolicy, groupPick, groupProfiles, policyReason, scopedProfiles, pickOf } from "../prompt/ai-policy.ts";
+import { checkPolicyCapacity, waitForPolicy, groupPick, groupProfiles, policyReason, scopedProfiles, pickOf } from "../prompt/ai-policy.ts";
 import { credentialSucceeded } from "../credentials/credentials.ts";
 import type { InstructionScene } from "../prompt/instruction-sections.ts";
 import { dataActive } from "../../../context/metrics/definitions.ts";
@@ -25,7 +25,7 @@ import { backgroundTurn } from "../session/background-sessions.ts";
 import { recallForTask } from "../session/recall.ts";
 import { backendAvailable } from "../backends/availability.ts";
 import { networkReason, refreshForRun } from "../egress/network-policy.ts";
-import { acquire, hasRoom, clearDown, dailyCapReached, downReason, excluded, ModelUnavailableError, outOfQuotaUntil } from "../backends/capacity.ts";
+import { acquire, clearDown, dailyCapReached, downReason, excluded, ModelUnavailableError, outOfQuotaUntil } from "../backends/capacity.ts";
 import { aiLabel, choiceEvent, chooseAI, fallbackOrder, ORDER_LABEL, type ChoiceRecord, type ChooseResult, type ChooseScene, type OrderSource } from "../backends/choose-ai.ts";
 import { loadAvoid, quotaAvoid, refreshLoads } from "../accounts/quota.ts";
 import { cloudAccess } from "../backends/cloud-probe.ts";
@@ -501,7 +501,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   // The long task owns the queue deadline and reports timeouts in its work topic.
   if (supervising && !chain.length) throw agentRunError("指定的 AI 无法接手本轮，所需工具：" + requirement, "queue");
   // Nothing it may use can take it now: back to the queue. A run an AI already worked on that only lacks a slot waits for it here (acquire), and loses nothing.
-  if (!supervising && scope?.strict && !await seqSome(chain, async p => await backendAvailable(p, app.home, app, input.userId) && !await excluded(app, p) && !await downReason(app, p) && (row?.ai || await hasRoom(app, p)))) await waitForPolicy(app, scope, input.runId);
+  if (!supervising && scope?.strict) await checkPolicyCapacity(app, scope, chain, input.userId, input.runId, !!row?.ai);
   if (choiceRecorded || (scope && (scope.use.length || scope.deny.length))) {
     const reasons = await seqFlatMap(list, async p => { const why = await policyReason(scope, p); return why ? [await aiLabel(pickOf(p)) + "（" + why + "）"] : []; });
     const actual = chain[0];
@@ -776,7 +776,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         // Nothing of the coder's tier is left and a spent quota or a full queue is why: the models kept aside take over, when the owner's setting says so.
         if (i === chain.length - 1 && (quotaLeft || busy)) await takeSpare(quotaLeft ? "quota" : "busy");
         if (i === chain.length - 1) {
-          if (!supervising && scope?.strict && untouched && (busy || down)) await waitForPolicy(app, scope, input.runId);
+          if (!supervising && scope?.strict && untouched && (busy || down)) await waitForPolicy(app, scope, input.runId, { candidates: chain });
           if (recovery) throw new recovery.CodingStopped(`${belowFrom < Infinity ? "没有可用的后端可换（其余可用的模型也试过了），已停止" : "没有可用且确认不低于原编码档位的后端，已停止，不降档"}：${(e as Error).message}`, e, quotaLeft ? await quotaBackAt() ?? new Date(Date.now() + 3_600_000).toISOString() : undefined);
           throw e;
         }
