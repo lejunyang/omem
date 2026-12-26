@@ -145,8 +145,8 @@ export async function runCodeTask(ctx: RunContext) {
   const spaces = [...new Set([run.spaceId!, ...repos.map((r) => r.id), ...(input.readSpaces ?? []), ...(input.itemId ?? input.contextItemId ? await materialSpaces(app, (input.itemId ?? input.contextItemId)!, owner) : [])])];
   // Later rounds also see the business changes to the requirement points since the delegation began.
   const began = continueFrom ? (await getRun(app, continueFrom)).createdAt : undefined;
-  const itemBrief = input.itemId ? `\n\n${await materialsBrief(app, input.itemId, owner, { since: began })}`
-    : input.contextItemId ? `\n\n${await materialsBrief(app, input.contextItemId, owner, { background: true })}` : "";
+  const itemBrief = input.itemId ? `\n\n${await materialsBrief(app, input.itemId, owner, { since: began, spaces })}`
+    : input.contextItemId ? `\n\n${await materialsBrief(app, input.contextItemId, owner, { background: true, spaces })}` : "";
   // Retried after a failure: the worktree keeps what the failed attempt changed.
   const retryOf = (input as { retryOf?: string }).retryOf;
   const retried = retryOf ? await getRun(app, retryOf) : null;

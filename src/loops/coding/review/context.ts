@@ -137,8 +137,8 @@ export async function reviewContext(app: App, codeRunId: string, note?: string, 
   const brief = [
     `## ${branchReview ? "需求与评审要求" : "原始需求"}\n\n${originalTask}`,
     input.task && input.task !== originalTask ? `## 本轮任务\n\n${input.task}` : "",
-    input.itemId ? await materialsBrief(app, input.itemId, owner, { since: root !== run.id ? original.createdAt : undefined })
-      : input.contextItemId ? await materialsBrief(app, input.contextItemId, owner, { background: true }) : "",
+    input.itemId ? await materialsBrief(app, input.itemId, owner, { since: root !== run.id ? original.createdAt : undefined, spaces })
+      : input.contextItemId ? await materialsBrief(app, input.contextItemId, owner, { background: true, spaces }) : "",
     await decisionsBrief(app, [...await workRuns(app, run.id), ...(input.fromReview ? await workRuns(app, input.fromReview) : [])]),
     note ? `## 本人确认评审计划时补充\n\n${note}` : "",
     worktrees.length ? "评审时不改编码工作树里被 Git 跟踪的文件。被 Git 忽略的可以写（依赖、构建产物、测试缓存，比如 vitest 写的 `node_modules/.vite-temp`），所以跑测试、类型检查、构建可以直接在编码工作区里跑；报只读文件系统写不进去时，换到本轮快照或临时目录里跑。要改源码做实验时，在本轮快照里改，或者把所需源码复制到临时目录再测。" : "",
