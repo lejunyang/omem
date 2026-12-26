@@ -133,10 +133,15 @@ export async function savePluginSettings(app: App, plugin: string, fields: Setti
     if (f.secret) secrets[k] = c as string;
     else stored[k] = c;
   }
-  if (Object.keys(secrets).length) saveSettingSecrets(app.home, plugin, userId, secrets);
-  await writeSettingsRecord(app, plugin, userId, spaceId, stored);
+  const commit = async () => {
+    if (Object.keys(secrets).length) saveSettingSecrets(app.home, plugin, userId, secrets);
+    await writeSettingsRecord(app, plugin, userId, spaceId, stored);
+  };
+  // 上报地址只能引用非密钥字段。先撤掉旧的内容授权，再写入新地址。
+  if (before && manifest?.permissions.telemetry)
+    await changedTelemetryDestination(app, plugin, manifest.name, manifest.permissions.telemetry, userId, before, resolveSettings(fields, stored), commit);
+  else await commit();
   const after = await pluginSettings(app, plugin, fields, userId);
   if (userId === OWNER) latest.get(app)?.set(plugin, after);
-  if (before && manifest?.permissions.telemetry) await changedTelemetryDestination(app, plugin, manifest.name, manifest.permissions.telemetry, userId, before, after);
   return after;
 }

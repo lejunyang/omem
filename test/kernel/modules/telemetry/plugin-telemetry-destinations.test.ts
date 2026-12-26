@@ -69,6 +69,22 @@ it("HTTP content confirmation uses the resolved address and settings PUT revokes
   } finally { await server.close(); }
 });
 
+it("内容授权没能撤回时保留原地址，重试成功后重启也不会向新地址发送内容", async () => {
+  const p = getPlugin("destination");
+  const set = (url: string) => p.env.saveSettings!(app, "owner", { url });
+  const old = "https://before.example.org", next = "https://after.example.org";
+  await set(old);
+  app.config.plugins.telemetry.destination = telemetryGrant.parse({ enabled: true, level: "content", content: ["session"] });
+  await config.saveConfig(app.config, app.home);
+  const fail = vi.spyOn(config, "saveConfig").mockRejectedValueOnce(new HttpError(409, "设置文件已改动"));
+  try { await expect(set(next)).rejects.toMatchObject({ status: 409 }); }
+  finally { fail.mockRestore(); }
+  expect((await p.env.settings(app, "owner")).url).toBe(old);
+  expect((await set(next)).url).toBe(next);
+  expect(config.loadConfig(app.home).plugins.telemetry.destination.enabled).toBe(false);
+  expect(await all(app.db, "select id from notifications where title like '%上报授权已关闭%'")).toHaveLength(1);
+});
+
 it("setting destinations reject missing, numeric and secret fields", () => {
   for (const settings of [[], [{ key: "url", label: "地址", type: "number" }], [{ key: "url", label: "密钥", type: "text", secret: true }]])
     expect(manifestSchema.safeParse({ id: "sample", name: "示例", settings, permissions: { telemetry: { events: ["run"], sendsTo: ["setting:url"] } } }).success).toBe(false);
