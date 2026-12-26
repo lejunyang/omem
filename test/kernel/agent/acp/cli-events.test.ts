@@ -1,10 +1,10 @@
-import { EventEmitter } from "node:events";
+import { ChildProcess } from "node:child_process";
+import { resolve } from "node:path";
 import { PassThrough } from "node:stream";
+import { expect, it, vi } from "vitest";
 import * as processes from "../../../../src/kernel/agent/egress/egress-run.ts";
 import { runDoubaoCli } from "../../../../src/adapters/backends/doubao/doubao-cli.ts";
 import { watchQueueLines } from "../../../../src/kernel/agent/acp/updates.ts";
-import { resolve } from "node:path";
-import { expect, it, vi } from "vitest";
 import { cliTokens, runCli } from "../../../../src/kernel/agent/backends/cli.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import type { AgentEvent } from "../../../../src/kernel/agent/types.ts";
@@ -50,12 +50,12 @@ it.each(["codex-cli", "claude-cli", "doubao-cli"])("keeps split UTF-8 in %s repl
   const text = "已收到 📦";
   const line = transport === "codex-cli" ? JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } })
     : transport === "claude-cli" ? JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } }) : text;
-  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+  const child = Object.assign(new ChildProcess(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
   const launch = vi.spyOn(processes, "launchRun").mockImplementationOnce(async () => {
     setImmediate(() => {
       for (const byte of Buffer.from(line + "\n")) child.stdout.write(Buffer.from([byte]));
       child.stdout.end();
-      child.emit("close", 0);
+      child.emit("close", 0, null);
     });
     return child;
   });
