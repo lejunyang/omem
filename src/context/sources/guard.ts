@@ -67,8 +67,22 @@ async function marksOf(app: App, of: Of, text: string, opts: { signal?: AbortSig
 export const checkGuest = (app: App, text: string, opts: { signal?: AbortSignal; within?: number } = { within: WAIT_MS }) =>
   app.config.guard.guests && text.trim() ? marksOf(app, "guest", text, opts) : Promise.resolve(null);
 /** 给助手看的一段材料，`kind` 是哪种；null 同上。 */
-export const checkMaterial = (app: App, kind: string, text: string, opts: { signal?: AbortSignal; within?: number } = {}) =>
-  guardsKind(app, kind) && text.trim() ? marksOf(app, "material", text, opts) : Promise.resolve(null);
+export async function checkMaterial(app: App, kind: string, text: string, opts: { signal?: AbortSignal; within?: number } = {}): Promise<Mark[] | null> {
+  if (!guardsKind(app, kind) || !text.trim()) return null;
+  // 有人在等，只看几段：上下文看最近的，网页从头看。本机模型一段就要好几秒，只看一段。
+  const all = pieces(text, maxChars(app)), few = isLocal(app) ? 1 : 6;
+  const got = (await Promise.all((kind === "context" ? all.slice(-few) : all.slice(0, few)).map((t) => marksOf(app, "material", t, opts)))).filter((m) => m !== null);
+  if (!got.length) return null;
+  const best = new Map<string, Mark>();
+  for (const m of got.flat()) if (m.score > (best.get(m.what)?.score ?? 0)) best.set(m.what, m);
+  return [...best.values()];
+}
+/** 切成不超过 `max` 字的几段，相邻的重叠一点，免得一句话正好被切开。 */
+function pieces(text: string, max: number) {
+  const out: string[] = [], step = max - Math.min(100, max >> 2);
+  for (let i = 0; i === 0 || i + max - step < text.length; i += step) out.push(text.slice(i, i + max));
+  return out;
+}
 
 const troubles = new WeakMap<App, { since: number; n: number; warned: number }>();
 function worked(app: App) {
@@ -111,7 +125,8 @@ function windows(lines: string[], from: number, max: number) {
     if (size >= max / 2 && digest(l).charCodeAt(0) % 4 === 0) cut(i);
   }
   cut(lines.length);
-  return out;
+  // 一行就超过一段的（压成一行的网页、表格），那一行再切。
+  return out.flatMap((w) => (w.text.length > max + 1 ? pieces(w.text, max).map((text) => ({ ...w, text })) : [w]));
 }
 const digest = (s: string) => createHash("sha1").update(s).digest("base64url").slice(0, 10);
 

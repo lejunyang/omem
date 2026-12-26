@@ -34,7 +34,8 @@ const localOnly = (app: App, runId: string | null | undefined, slug: string) => 
 
 /** 模型交来的一页：整页，或在现在这一版（有草稿就是草稿）上改几处。 */
 export function pageSent<T extends { title?: string; summary?: string; body?: string; edits?: PageEdit[] }>(app: App, runId: string | null | undefined, slug: string, now: () => Page | null, sent: T): T & Page {
-  const only = localOnly(app, runId, slug);
+  // 排队时页面被删了，就按新页写。
+  const only = localOnly(app, runId, slug) && !!now();
   if (!sent.edits?.length) {
     if (only) throw new HttpError(400, "这一页只改指出的几处：用 edits 交，每处写原文和改后的文字，不交整页 body。");
     if (!sent.title || !sent.summary || sent.body === undefined) throw new HttpError(400, "写整页要有 title、summary 和 body；只改几处用 edits。");
