@@ -1,10 +1,10 @@
 import { rmSync } from "node:fs";
 import { afterAll, expect, it } from "vitest";
-import { one, run } from "../../../src/core/db.ts";
-import { json } from "../../../src/core/util.ts";
-import { applyEdits, editTask, pageSent, reviseTask } from "../../../src/context/wiki/local-edit.ts";
-import { createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
-import { testApp } from "../../helpers.ts";
+import { one, run } from "../../../../src/core/db.ts";
+import { json } from "../../../../src/core/util.ts";
+import { applyEdits, editTask, pageSent, reviseTask } from "../../../../src/context/wiki/local-edit.ts";
+import { createRun, getRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
+import { testApp } from "../../../helpers.ts";
 
 const app = testApp();
 afterAll(() => { app.db.close(); rmSync(app.home, { recursive: true, force: true }); });

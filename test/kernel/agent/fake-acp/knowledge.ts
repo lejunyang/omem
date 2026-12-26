@@ -163,10 +163,11 @@ export async function writeWiki({ p, prompt, say, sessions }: Scenario): Promise
       return { stopReason: "end_turn" as const };
     }
     // A page sent back for a few places only (src/context/wiki/local-edit.ts): the whole page is refused, the places are taken.
-    const spots = prompt.includes("只改下面指出的几处") ? { page: /页面：([^\s「]+)「/.exec(prompt)?.[1] ?? "", old: /“([^”]+)”：/.exec(prompt)?.[1] ?? "" } : null;
-    if (spots) {
+    if (prompt.includes("只改下面指出的几处")) {
+      const now = prompt.split("页面现在的正文：\n\n")[1] ?? "", quoted = /“([^”]+)”：/.exec(prompt)?.[1] ?? "", old = quoted && now.includes(quoted) ? quoted : now.split("\n")[0];
+      const spots = { page: /页面：([^\s「]+)「/.exec(prompt)?.[1] ?? "", old };
       const whole = await call("write_page", { page: spots.page, title: "整页重写", summary: "整页", body: "整页重写了" });
-      const written = await call("write_page", { page: spots.page, edits: [{ old: spots.old, new: `${spots.old}（已按抽检改）` }] });
+      const written = await call("write_page", { page: spots.page, edits: [{ old, new: old.includes("错误样本") ? "示例正文" : `${old}（已按抽检改）` }] });
       await say(JSON.stringify({ prompt, whole, written }));
       return { stopReason: "end_turn" as const };
     }

@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../core/db.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { findSpace, relatedIds } from "../../../core/spaces.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
@@ -178,10 +178,10 @@ export function randomPages(app: App, count: number, spaces: string[] | null = n
   return all<{ space_id: string; slug: string; at: string; run_id: string | null; kind: string | null; ai: string | null }>(
     app.db,
     `select w.space_id, w.slug, w.at, w.run_id, r.kind, r.ai
-     from pages p join page_writes w on w.id = (select max(x.id) from page_writes x where x.space_id = p.space_id and x.slug = p.slug) left join runs r on r.id = w.run_id
+     from pages p join spaces s on s.id = p.space_id and s.kind <> 'worktree' join page_writes w on w.id = (select max(x.id) from page_writes x where x.space_id = p.space_id and x.slug = p.slug) left join runs r on r.id = w.run_id
      where p.visibility <> 'private' and coalesce(p.kind, 'page') not in ('index', 'log') and w.actor = 'agent'
        and not exists (select 1 from quality_audits a where a.space_id = w.space_id and a.target = w.slug and a.written_at >= w.at)`,
-  ).filter((r) => (!spaces || spaces.includes(r.space_id)) && !taken.has(`${r.space_id}/${r.slug}`) && r.slug !== "index" && !r.slug.endsWith("/index") && findSpace(app, r.space_id)?.kind !== "worktree")
+  ).filter((r) => (!spaces || spaces.includes(r.space_id)) && !taken.has(`${r.space_id}/${r.slug}`) && r.slug !== "index" && !r.slug.endsWith("/index"))
     .map((r) => ({ r, at: rand() })).sort((a, b) => a.at - b.at).slice(0, count)
     .map(({ r }) => ({ spaceId: r.space_id, slug: r.slug, writtenAt: r.at, pipeline: r.kind ?? "external", runId: r.run_id, ai: aiName(r.ai), reads: 0, rank: 3, why: RANDOM_WHY }));
 }
@@ -361,7 +361,7 @@ registerHandler("quality-audit", async (ctx: RunContext) => {
     picks: auditCandidates(app, Date.now(), spaces, writerRuns), levels: [],
   } : (() => {
     // The first audit that tells a wrong statement from a reference beside it starts the figures over.
-    if (run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do nothing", SINCE, now()).changes) run(app.db, "delete from kv where key = ?", FLAGGED);
+    withinTx(app.db, () => { if (run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do nothing", SINCE, now()).changes) run(app.db, "delete from kv where key = ?", FLAGGED); });
     const picks = pickSamples(auditCandidates(app, Date.now(), spaces), { max: cfg.max, perPipeline: cfg.perPipeline, strictMax: cfg.strictMax, flagged: new Set(flaggedPipelines(app)) });
     return { picks: [...picks, ...randomPages(app, cfg.random, spaces, picks)], levels: levelCandidates(app, cfg.levels, spaces) };
   })());
