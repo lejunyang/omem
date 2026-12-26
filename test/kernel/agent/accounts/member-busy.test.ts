@@ -2,10 +2,12 @@ import { rmSync } from "node:fs";
 import { afterAll, expect, it } from "vitest";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { run } from "../../../../src/core/db.ts";
-import { createUser } from "../../../../src/core/users.ts";
-import { accountEntry, ensureAccountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
+import { createUser, OWNER } from "../../../../src/core/users.ts";
+import { accountEntry, ensureAccountHome, selectedMemberAccount } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { memberRunOrder, selectMemberRunAccount } from "../../../../src/kernel/agent/accounts/member-run-ai.ts";
 import { acquire, clearDown, markDown } from "../../../../src/kernel/agent/backends/capacity.ts";
+import { policySchema } from "../../../../src/kernel/agent/ai/ai-policy-schema.ts";
+import { policyReason, policyScope, validatePolicy } from "../../../../src/kernel/agent/prompt/ai-policy.ts";
 import { startingAccount } from "../../../../src/kernel/agent/run/profiles.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import { closeVault } from "../../../../src/kernel/identity/vault.ts";
@@ -44,4 +46,24 @@ it.each([["按成员顺序选", false], ["后台静默选", true]])("成员自�
   clearDown(app, waiting);
   for (const release of taken) release();
   expect(start()).toEqual({ payer: member });
+});
+
+it("规则不用本人登录的那个后端：本人的不起，没登录的成员也不再借，成员自己登录的照用", async () => {
+  const guest = "li";
+  createUser(app, { id: guest, name: "小李" });
+  app.config.agents.members.order = [{ profile: login.id, use: "own" }, { profile: login.id, use: "owner" }];
+  const payer = (userId: string) => { const r = startingAccount(app, "wiki-writer", userId); return "payer" in r ? r.payer : null; };
+  const rule = (deny: string[]) => policySchema.parse({ classes: { writing: { use: ["ai:" + login.id], deny, order: "fixed", strict: true } } });
+  app.config.agents.policy = rule([]);
+  expect([OWNER, guest, member].map(payer)).toEqual([OWNER, OWNER, member]);
+
+  app.config.agents.policy = rule(["login:" + login.id]);
+  validatePolicy(app, app.config.agents.policy);
+  expect([OWNER, guest, member].map(payer)).toEqual([null, null, member]);
+  // 选定以后再对一遍规则（点名的 AI 换备选时），认得出这是成员自己的登录。
+  const scope = policyScope(app, "wiki-write", "wiki-writer")!;
+  const picked = await selectMemberRunAccount(app, login, { userId: member, runId: null, order: memberRunOrder(app, scope) });
+  expect(selectedMemberAccount(picked)?.holder).toBe(member);
+  expect(policyReason(scope, picked)).toBeUndefined();
+  expect(policyReason(scope, login)).toContain("不用 login:" + login.id);
 });
