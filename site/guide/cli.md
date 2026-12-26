@@ -19,12 +19,15 @@
 omem setup                                  # 交互式设置向导（后端、模型、解析器、渠道、定时任务）
 omem serve [-p <端口>] [--host <地址>]        # 前台启动服务（默认 http://127.0.0.1:4317）
 omem serve --no-background                  # 只开网页和接口，不跑定时任务、渠道和采集（打开备份时用）
-omem service start|stop|restart|status|logs # 后台常驻服务管理（崩溃自动重启；logs -n 200 多看几行）
+omem service start|stop|restart|status      # 后台常驻服务管理，崩溃后自动重启
+omem service logs [-n 200]                  # 分别查看运行日志和错误日志的末尾，默认各 80 行
 omem service enable|disable                 # 设置或取消开机自启
 omem run <运行ID> --cancel-login-wait       # 撤销已结束运行的登录续跑，不影响其他会话
 omem db                                     # 查看数据库大小和空闲页（只用于 SQLite；停掉服务后 omem db vacuum 收回磁盘）
 omem diag [<设备>]                           # 健康状态：版本、定时任务、最近的失败，可以看另一台
 ```
+
+服务启动失败时，先看 `omem service logs`。它直接读数据目录里的 `service/logs/`，服务没启动或配置文件有误也能看。换过数据目录时，用 `omem --home <目录> service logs` 指向同一份数据。
 
 ### 2. 空间、材料与问答
 
