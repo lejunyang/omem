@@ -1,6 +1,7 @@
 import { seqFilter } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, withinTx } from "../../core/db.ts";
+import { zoneMidnight, zonedParts } from "../../core/util.ts";
 import { defineMetric, getMetric } from "./metrics.ts";
 
 /**
@@ -75,24 +76,23 @@ const DEFS: Def[] = [
   },
 ];
 
-/** The owner's day boundaries as UTC instants (a fixed offset of the configured time zone). */
-function dayStart(tz: string, day: string) {
-  const probe = new Date(`${day}T12:00:00Z`);
-  const local = new Date(probe.toLocaleString("en-US", { timeZone: tz }));
-  const utc = new Date(probe.toLocaleString("en-US", { timeZone: "UTC" }));
-  const offset = local.getTime() - utc.getTime();
-  return new Date(Date.parse(`${day}T00:00:00Z`) - offset);
-}
-function localDay(tz: string, at = new Date()) {
-  return at.toLocaleDateString("en-CA", { timeZone: tz });
-}
-
 const KEY = "omem_usage_snapshot_day";
+const addDays = (day: string, n: number) => new Date(Date.parse(day) + n * 86400_000).toISOString().slice(0, 10);
 
-async function takeDay(app: App, def: Def, day: string, tz: string, at: string) {
-  const from = dayStart(tz, day).toISOString();
-  const to = new Date(dayStart(tz, day).getTime() + 86400_000).toISOString();
-  for (const r of await all<Record<string, string | number>>(app.db, def.sql, from, to)) {
+type Point = Record<string, string | number>;
+
+// 夏令时切换当天可能只有 23 小时，或者有 25 小时。各项统计共用相邻两个本地零点。
+function dailyReader(app: App, tz: string) {
+  const starts = new Map<string, string>();
+  const start = (day: string) => {
+    if (!starts.has(day)) starts.set(day, zoneMidnight(day, tz).toISOString());
+    return starts.get(day)!;
+  };
+  return (def: Def, day: string) => all<Point>(app.db, def.sql, start(day), start(addDays(day, 1)));
+}
+
+async function writeDay(app: App, def: Def, day: string, at: string, points: Point[]) {
+  for (const r of points) {
     const dims = Object.fromEntries(def.dims.map((k) => [k, String(r[k] ?? "")]).filter(([, v]) => v !== ""));
     const key = JSON.stringify(Object.fromEntries(Object.entries(dims).sort(([a], [b]) => a.localeCompare(b))));
     await run(app.db, "insert into metric_points(metric_id,at,value,dims,note,run_id,created_at) values(?,?,?,?,null,null,?) on conflict(metric_id,at,dims) do update set value=excluded.value, created_at=excluded.created_at", def.id, day, Number(r.value) || 0, key, at);
@@ -104,16 +104,20 @@ async function takeDay(app: App, def: Def, day: string, tz: string, at: string) 
 export async function refreshTokenDays(app: App, created: Set<string>) {
   const tz = app.config.timezone || "Asia/Shanghai";
   const at = new Date().toISOString();
+  const read = dailyReader(app, tz);
+  const definitions = DEFS.filter(d => d.id.startsWith("omem.token"));
+  const coverage = definitions.find(d => d.id === "omem.token_runs")!;
+  const local = new Intl.DateTimeFormat("en-CA", { timeZone: tz });
   // A day at a time: counting them all would hold the write lock over every day.
-  for (const day of new Set([...created].map(t => localDay(tz, new Date(t))))) await withinTx(app.db, async () => {
+  for (const day of new Set([...created].map(t => local.format(new Date(t))))) await withinTx(app.db, async () => {
     const before = await one<{ n: number }>(app.db, "select sum(value) n from metric_points where metric_id='omem.token_runs' and at=?", day);
     if (!before?.n) return;
-    const from = dayStart(tz, day);
-    const current = await one<{ n: number }>(app.db, "select count(*) n from runs where created_at>=? and created_at<? and (ai is not null or profile_id is not null)", from.toISOString(), new Date(+from + 86400_000).toISOString());
-    if (!current || current.n < before.n) return;
-    for (const def of DEFS.filter(d => d.id.startsWith("omem.token"))) {
+    // 直接核对将要写回的运行数。没记后端或模型、只报了用量的运行也算在内。
+    const counts = await read(coverage, day);
+    if (counts.reduce((n, r) => n + Number(r.value), 0) < before.n) return;
+    for (const def of definitions) {
       await run(app.db, "delete from metric_points where metric_id=? and at=?", def.id, day);
-      await takeDay(app, def, day, tz, at);
+      await writeDay(app, def, day, at, def === coverage ? counts : await read(def, day));
     }
   });
 }
@@ -121,11 +125,11 @@ export async function refreshTokenDays(app: App, created: Set<string>) {
 /** Take the days not yet taken, up to yesterday (at most `maxDays` back). Returns the days taken. */
 export async function snapshotOmemUsage(app: App, opts: { now?: Date; maxDays?: number } = {}) {
   const tz = app.config.timezone || "Asia/Shanghai";
-  const today = localDay(tz, opts.now);
+  const today = zonedParts(opts.now ?? new Date(), tz).date;
   const last = (await one<{ value: string }>(app.db, "select value from kv where key = ?", KEY))?.value;
   const days: string[] = [], before: string[] = [];
   for (let i = opts.maxDays ?? 30; i >= 1; i--) {
-    const d = localDay(tz, new Date(dayStart(tz, today).getTime() - i * 86400_000 + 12 * 3600_000));
+    const d = addDays(today, -i);
     if (!last || d > last) days.push(d); else before.push(d);
   }
   if (!days.length) return [];
@@ -133,15 +137,20 @@ export async function snapshotOmemUsage(app: App, opts: { now?: Date; maxDays?: 
   const fresh = await seqFilter(DEFS, async (def) => !await getMetric(app, def.id));
   for (const def of fresh) await defineMetric(app, { id: def.id, name: def.name, description: def.description, unit: def.unit, source: "omem", query: "omem 每天自己统计（宿主写入，不用取数）", schedule: "none", why: "omem 自己每天做了多少、做得怎么样，原始记录过期以后也能回看" }, { by: "omem" });
   const at = new Date().toISOString();
-  const take = (def: Def, day: string) => takeDay(app, def, day, tz, at);
+  const read = dailyReader(app, tz);
+  const take = async (def: Def, day: string) => writeDay(app, def, day, at, await read(def, day));
   for (const day of days) for (const def of DEFS) await take(def, day);
-  if (last) for (const def of fresh) for (const day of before) await take(def, day);
+  // 新指标补历史时，留出下面会重算的几天。
+  for (const def of fresh) {
+    const retakeFrom = addDays(days[0], -(def.retake ?? 0));
+    for (const day of before) if (day < retakeFrom) await take(def, day);
+  }
   // Days already taken whose counts still move (a reply's label is read again a day or three later):
   // their points are dropped and counted afresh, so a combination that went to zero does not linger.
   if (last)
     for (const def of DEFS.filter((d) => d.retake)) {
       for (let i = 1; i <= def.retake!; i++) {
-        const d = localDay(tz, new Date(dayStart(tz, days[0]).getTime() - i * 86400_000 + 12 * 3600_000));
+        const d = addDays(days[0], -i);
         if (d > last) continue;
         await run(app.db, "delete from metric_points where metric_id = ? and at = ?", def.id, d);
         await take(def, d);
