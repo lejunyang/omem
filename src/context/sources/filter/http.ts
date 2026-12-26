@@ -15,6 +15,8 @@ import { judges } from "../../../kernel/identity/capture/judge-model.ts";
 import { audit, requirePerm } from "../../../kernel/identity/permissions.ts";
 import { personalSpaceOwner } from "../../../kernel/identity/space-jobs.ts";
 import { listPlugins } from "../../../kernel/modules/plugins/registry.ts";
+import { GUARD_CHECKS, guardCheck } from "../../../kernel/config/guard.ts";
+import { scoreText } from "../guard.ts";
 import { getSource } from "../store.ts";
 import { redoState, startRedo } from "./redo.ts";
 
@@ -28,6 +30,16 @@ export function registerMaterialFilterRoutes(server: FastifyInstance, app: App) 
 
   // What people's own sentences can be judged by, and where that sends their material; the choice is `materials.judge`.
   server.get("/api/materials/judges", async () => ({ judges: (await judges(app)).map(({ pick, ...j }) => ({ ...j, ...(pick ? { provider: pick.provider, model: pick.model } : {}) })) }));
+  // 访客和外来内容检查（guard.ts）：能用哪些模型、本机的装没装，和拿一段话试一试。
+  server.get("/api/guard", async () => ({ judges: (await judges(app, "injection-guard")).map(({ pick, ...j }) => ({ ...j, ...(pick ? { provider: pick.provider, model: pick.model } : {}) })), installed: !!app.config.guard.modelDir, defaults: GUARD_CHECKS }));
+  server.post("/api/guard/try", async (req) => {
+    const b = q(z.object({ of: z.enum(["guest", "material"]), text: z.string().trim().min(1).max(20_000), checks: z.array(guardCheck).min(1).max(8) }), req.body);
+    try {
+      return { scores: await scoreText(app, b.of, b.text, b.checks) };
+    } catch (e) {
+      throw new HttpError(502, (e as Error).message);
+    }
+  });
   server.get("/api/materials/filters", async () => {
     const counts = await checkCounts(app), holds = await holdsNow(app);
     return { secrets: counts.secret ?? 0, filters: every().map((key) => {

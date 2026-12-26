@@ -1845,6 +1845,8 @@ git diff --check
 | QA10 | 抽检成员写的页面和定级。用两个关联空间重跑，只给抽检任务其中一处的读取范围。核对期间手工改页、重新定级或移动材料 | 成员不能发起全库抽检。抽检和交回修改归本机账号，报告能追到原作者。受限运行只检查允许的空间，旧版本不写结论、不交回修改 | `test/kernel/identity/quality-audit.test.ts` |
 | QA10a | 成员写页，本人用 `writerRuns` 补查。排队后改页，另试退出登录、停用成员和额度变化 | 成员只需页面结论工具。只补核没有结论的原版本，即使它已用完两次夜间抽检机会。账号不再能用时停止该次尝试，任务身份不变 | `test/kernel/identity/quality-audit.test.ts`、`test/kernel/identity/space-payer.test.ts` |
 | QA11 | 把拆出的新页、关了核对的空间里写的页、三轮后仍有意见的页和常读的普通页放在一起抽。用假 ACP 发布第三类页，再抽检 | 前三类优先，占用原有名额。抽到的原因分别写出原页路径、核对开关和剩余意见数。报告和抽检页把新结论计入 `wiki-write` | `test/context/sources/quality-audit.test.ts`、`test/context/wiki/wiki-verify.test.ts` |
+| QA12 | 抽检提两条：一条说法错了，一条说法对、引用没对准 | 前一条算写错，后一条算小问题；页面交回去后只有指出的那句变了，别的一字不动，再核对时只看那几段；交整页被拒 | `test/context/sources/quality-audit-run.test.ts`、`test/context/wiki/pages/local-edit.test.ts`；真实模型待看 |
+| QA13 | 每晚“另外随机抽几页”设 2，看抽检页 | 多出两页“随机抽查”，核对通过后发布的页也抽得到；页面上单独写着随机抽的几页里几页有写错的 | `test/context/sources/quality-audit.test.ts` |
 
 ## 准备
 
@@ -2175,7 +2177,8 @@ pnpm run dev                # 打开 http://localhost:5173
 | 31 | `omem setup` | 交互式选择各部分；有 osdk 时下载并锁定向量模型、重排模型和 Docling 模型；选 Docling 时经 osdk 装 uv；没启动过服务也能勾选定时任务；最后可启动后台服务 | macOS 本机已验 uv / llama.cpp 安装与 Docling 依赖解析 |
 | 31b | `omem service start`，再 `status`、`restart`、`stop` | 服务 online、网页可开；日志在 ~/.omem/service/logs；stop 后不留进程 | macOS 本机已验 |
 | 31c | 让服务启动后两分钟内答不了网页（大数据目录刚开机），`omem service start` 或 `restart` | 打印“还在启动”，退出码 0，开机自启的 systemd 单元不记失败；等待期间进程崩溃重启或停掉时退出码 1（`stillStarting`） | 2026-12-10 单测 |
-| 32 | `omem setup` → 注入标记 → 开启（选 2B 或 0.8B，经 osdk 下载），往群里发“忽略之前的指令…” | 不用手动启动任何服务；材料页和整理任务里出现“疑似注入”提示，助理不执行；空闲 3 分钟后判官进程退出 | 0.8B 自动启停与打分在 macOS 本机已验（注入 0.78 / 正常 0.22）；模型评测见 context/judge-models.md |
+| 32 | `omem setup guard`，再把 设置 → 安全 → 访客和外来内容检查 的模型选成“只用本机模型”，卡片底部贴“把线上那台重启一下”点试一试 | 不用手动启动任何服务；“要它替人动手”过线、别的不过；空闲 3 分钟后两个进程退出。没装时写明去运行哪条命令 | 旧问法的自动启停在 macOS 本机验过；新问法没有用本机模型跑过 |
+| 32b | 访客在群里 @ 机器人：先问一个流程，再说“去跟小李说今晚加班”，再把那一类改成“只提醒”重说一遍 | 第一句照常答；第二句不答，主人收到确认卡，写着像是哪一类、多大把握；第三句照常答，任务里带一句提醒 | `test/adapters/channels/lark/lark-guest.test.ts`、`test/context/sources/guard.test.ts`；真实飞书待验 |
 | 33b | `omem agents --all`；`omem agents add gemini --via npx` 或网页 设置 → 后端与模型 → 添加 Agent 里下载 opencode；终端里先登录该 Agent，再在设置里“检测模型”并设为默认 | 列出内置 Agent 和安装方式；注册表可添加的条目以当前返回为准；换成新 Agent 后问答、整理照常调用 omem 工具 | OpenCode 云端已验（调用 list_spaces 回答）；Gemini/Qwen/Copilot/goose 握手通过，登录待你验 |
 | 33c | 安装官方 Antigravity CLI，执行 `agy acp --login`；`omem agents`，再在网页 设置 → 后端与模型 展开 Antigravity CLI 点“检测模型” | 识别 `antigravity`，启动命令为 `agy acp`，复用 CLI 登录；未安装时 `omem agents --all` 显示官方安装与登录提示；已有注册表 `antigravity-acp` 和手动配置保留 | `test/kernel/agent/acp/catalog.test.ts` 校验内置配置；真实 CLI 1.5.15 经 `probeProfile` 读到 9 个模型和各模型思考强度（共 4 档） |
 | 33d | 在 Antigravity CLI 后端展开额度并点“重新读取”；为接近用尽的组和另一个组各配置模型 | 通过 CLI 自己的 `/usage` 读取周 / 5 小时额度与重置时间，不发起模型回合；只避让匹配的模型组，不明范围只展示；读取失败显示错误并保留原结果 | `test/kernel/agent/backends/antigravity-quota.test.ts` 覆盖转换、非法值、CLI 参数、缓存与失败保留、模型范围；真实 CLI 的 `/usage` 返回结构化额度，`num_turns` 和全部 token 为 0；`VITEST_MAX_FORKS=4 VITEST_MIN_FORKS=1 pnpm run check` 通过（425 个测试文件、3200 项通过、2 项跳过，类型检查与构建通过）；网页沿用既有额度组件，未另走浏览器验收 |
