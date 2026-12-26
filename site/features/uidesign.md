@@ -236,6 +236,6 @@ omem uidesign lint --space shop --base main     # 按空间用的规范，只查
 ## 相关设置
 
 - [界面设计](../settings/coding#界面设计)：用哪份规范、按目录换规范、原型约定、检查规则、三项权限
-- [交任务时查界面规范](../settings/coding#交任务时查界面规范)：编码交付时要不要挡
+- [交任务时查界面规范](../settings/advance#交任务时查界面规范)：编码交付时要不要挡
 - [把预览给别人看](../settings/coding#把预览给别人看)：让成员和没有账号的人打开原型
 - [成员与设备](../settings/team)：给成员开权限

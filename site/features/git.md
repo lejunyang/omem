@@ -151,4 +151,4 @@ omem branches shop --fetch                                       # 更新远端�
 ## 相关设置
 
 - [每个仓库自己的设置](../settings/coding#每个仓库自己的设置)：仓库目录、检查和准备命令
-- [推送后盯 CI](../settings/coding#推送后盯-ci)：关掉它、改自动修的轮数、修好后自动推送
+- [推送后盯 CI](../settings/advance#推送后盯-ci)：关掉它、改自动修的轮数、修好后自动推送

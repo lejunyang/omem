@@ -928,7 +928,7 @@ api.materialFilter({
 - **没响应时**：`onError` 为 `hold` 时先停住不收，恢复后补上；`pass` 是先收下，恢复后补处理。不写时，只贴标签的默认 `pass`，其余默认 `hold`。使用者可以改。
 - **默认不生效**：使用者在插件卡片的“处理材料”里打开，并选对哪些空间生效。
 
-使用者看到的效果见[收进来之前先处理一遍](../features/lark-capture#收进来之前先处理一遍)，示例：[`examples/plugins/guardkit`](https://github.com/lejunyang/omem/tree/main/examples/plugins/guardkit)。
+使用者看到的效果见[收进来之前先处理一遍](../features/lark-capture#保存之前先处理一遍)，示例：[`examples/plugins/guardkit`](https://github.com/lejunyang/omem/tree/main/examples/plugins/guardkit)。
 
 ## Wiki 页面类型 wikiPageKind
 
