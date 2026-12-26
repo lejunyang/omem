@@ -120,6 +120,11 @@ export const knowledgeFields = {
   /** Memory quality: write-time checks, cross-model review, side-by-side comparison. */
   wiki: z.object({
     /**
+     * 自动写 Wiki。关掉后，宿主自己起的写作都先停（wiki/auto-writing.ts 列了是哪几处），提名照常攒着；
+     * 有人开口要写的照写。
+     */
+    autoWrite: z.boolean().default(true),
+    /**
      * 提名、核查和写作各自的批次上限（wiki/distill.ts）。默认值就是原来写死的数；
      * 本人在 设置 → 检索与记忆 → “提名、核查与写作的批次” 里改。
      */
@@ -127,7 +132,7 @@ export const knowledgeFields = {
     coverage: z.object({ nightly: z.number().int().min(0).default(3), perSpace: z.number().int().min(0).default(2) }).default(() => ({ nightly: 3, perSpace: 2 })),
     corrections: z.object({ sweep: z.number().int().min(0).default(15) }).default(() => ({ sweep: 15 })),
     questions: z.object({ nightly: z.number().int().min(0).default(20), expireDays: z.number().int().min(1).default(45) }).default(() => ({ nightly: 20, expireDays: 45 })),
-  }).default(() => ({ distill: distillLimitsSchema.parse({}), questions: { nightly: 20, expireDays: 45 }, coverage: { nightly: 3, perSpace: 2 }, corrections: { sweep: 15 } })),
+  }).default(() => ({ autoWrite: true, distill: distillLimitsSchema.parse({}), questions: { nightly: 20, expireDays: 45 }, coverage: { nightly: 3, perSpace: 2 }, corrections: { sweep: 15 } })),
   /** A reply that says nothing (only an intent, an acknowledgement, a way out) goes back to the agent once before it is posted (agents/reply-check.ts). */
   replies: z.object({
     check: z.boolean().default(true),

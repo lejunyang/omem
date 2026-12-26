@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, rmSync, cpSync, mkdirSync } from "node:fs"
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { sqliteTestApp } from "../../../helpers.ts";
-import { all, exec, run, tx } from "../../../../src/core/db.ts";
+import { all, exec, one, run, tx } from "../../../../src/core/db.ts";
 import { createSpace, spaceDir } from "../../../../src/core/spaces.ts";
 import { mergeLibrary } from "../../../../src/kernel/peers/pull.ts";
 import { upsertSource, deleteSource, purgeSource, purgeSources, reindexSource } from "../../../../src/context/sources/store.ts";
@@ -203,6 +203,14 @@ describe("TextIndex boundary", () => {
         expect(found(limit, {})).toEqual(joined("", limit));
       }
       expect(found(60, { spaces: ["personal"] })).toHaveLength(7);
+      // Passages with a vector and those without are in different indexes; an original a share entry opens is in none of the space's.
+      run(app.db, "update chunks set embedding = x'00' where space_id = 'personal' and id % 2 = 0");
+      const opened = one<{ source_id: string }>(app.db, "select source_id from chunks where space_id = 'busy' order by id limit 1")!.source_id;
+      for (const limit of [2, 60]) {
+        expect(found(limit, { spaces: ["personal"] })).toEqual(joined("and c.space_id = ?", limit, "personal"));
+        expect(found(limit, { spaces: ["personal", "busy"] })).toEqual(joined("and c.space_id in (?, ?)", limit, "personal", "busy"));
+        expect(found(limit, { spaces: ["personal"], visibility: { entrySources: [{ originalId: opened, entryId: "entry" }] } })).toEqual(joined("and (c.space_id = ? or c.source_id = ?)", limit, "personal", opened));
+      }
       expect(textIndex(app).query("chunk", { terms, limit: 60, spaces: ["personal"] }).map(r => r.rank)).toEqual([0, 1, 2, 3, 4, 5, 6]);
     } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
   }, 60_000);
