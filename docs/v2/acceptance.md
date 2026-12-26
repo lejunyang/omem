@@ -5873,7 +5873,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 编号 | 操作 | 预期 | 自动化 |
 |---|---|---|---|
-| rg-01 | 群里 @ 机器人问一个要查一会儿的问题，回答前撤回那条消息 | 回答发在原群（话题里则在话题里），开头 @ 提问的人，运行页有“原消息已撤回，改为直接发在群里”；本人私聊没有这条 | `test/adapters/channels/lark/docs/lark-reply-gone.test.ts`；真实群待验 |
+| rg-01 | 普通回复发送时才收到飞书的原消息失效错误，任务未因撤回而停止 | 先在原话题换一条消息回复，找不到则发到原群。能认出提问人时 @ 他，运行事件记下实际落点。撤回事件已停止的任务不补发 | `test/adapters/channels/lark/docs/lark-reply-gone.test.ts`、`test/adapters/channels/lark/lark-answers.test.ts`，真实群待验 |
 | rg-02 | 把机器人移出一个有进行中交办的群，等交办汇报 | 汇报改发到本人私聊，开头写明是哪件事的后续 | `test/context/work/work-home.test.ts` |
 | rg-03 | 让助手在沙箱里画一张图并用 `show` 展示；再让它给 `http://127.0.0.1:…` 的地址 | 网页和飞书卡片里都看到图，卡片下没有“在网页上查看”；本机地址被工具拒绝并提示用 `path` | `test/kernel/asks/ui-image-path.test.ts`；真实 Agent 待验 |
 | rg-04 | 群里成员发起的一轮里 `show` 了内容，另一个能看这次运行的人和一个看不了的人分别点“在网页上查看” | 前者看得到；后者看到“看不了这组内容……”的说明 | 只测了无权限一侧 |
