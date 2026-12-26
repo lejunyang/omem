@@ -149,7 +149,8 @@ describe("a wake that waits on a script", () => {
     const missing = await set({ script: "没有这个" });
     expect(missing.isError).toBe(true);
     expect(missing.text).toContain("- 错误数：查一个服务的错误数，参数 file");
-    expect((await callTool(ctx, "wake", { note: "看看", on_script: {} })).text).toContain("- 错误数：");
+    expect((await callTool(ctx, "wake", { on_script: {} })).text).toContain("- 错误数：");
+    expect(await callTool(ctx, "wake", { after: "1h" })).toMatchObject({ isError: true, text: expect.stringContaining("要写 note") });
     expect((await set({ every: "10s" })).isError).toBe(true);
     expect((await callTool(ctx, "wake", { note: "两种一起", after: "1h", on_script: { script: "错误数" } })).isError).toBe(true);
     expect(pendingWakes(app)).toHaveLength(0);

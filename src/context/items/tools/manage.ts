@@ -93,6 +93,7 @@ export function registerItemRepairTools() {
 
   def({
     name: "read_item_repair",
+    write: false,
     description: "本人主助手查看事项维护审计和修复前快照。",
     schema: z.object({ repair_id: z.string() }),
     handler: (ctx, a) => {

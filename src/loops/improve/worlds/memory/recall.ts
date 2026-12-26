@@ -38,7 +38,7 @@ export type Carried = {
  */
 export async function carried(app: App, c: RecallCase): Promise<Carried> {
   const own = c.agent ?? "assistant", spec = c.agent ? findAgentSpec(app, c.agent) : null;
-  const told = c.chat ? standingLessons(app, c.spaceId, c.userId, own, true)
+  const told = c.chat ? standingLessons(app, c.spaceId, c.userId, [own], true)
     : await lessonsOfTask(app, { role: spec ? "assistant" : own as RoleName, spec: spec ?? undefined, spaceId: c.spaceId, userId: c.userId, task: c.text });
   const hits = await passiveRecall(app, { text: c.chat ? c.text : c.text.slice(0, ABOUT_CHARS), sourceSpaces: [c.spaceId], spaces: spacesWithCapability(app, c.userId, "memories.view"),
     userId: c.userId, spec: own, home: c.spaceId, exclude: new Set(told.ids) });

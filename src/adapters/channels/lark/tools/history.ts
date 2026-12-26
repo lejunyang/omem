@@ -12,6 +12,7 @@ const def = moduleDef("lark");
 export function registerLarkChatHistoryTool() {
   def({
     name: "lark_chat_history",
+    write: false,
     description:
       "以机器人身份读这个会话里更早的飞书消息（群或其中一个话题），补上机器人进群前、或采集没看到的上下文；读到的消息记进这个群的材料，返回可引用的行号。有人只说“看下群里的问题”“看下这个”时，先用它读话题或群里前面的消息再回答。默认读本次会话所在的群；本人的运行可以指定别的群（机器人要在群里）。群记录在本次运行读不到的空间时也能读这一轮所在的群，只是不带行号，引用时写谁在什么时候说的。",
     schema: z.object({

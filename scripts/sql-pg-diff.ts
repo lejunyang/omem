@@ -30,7 +30,11 @@ const triggerIdentityKeys:Record<string,string[]>={
   mock_set_sites:['set_id','host_pattern','path_prefix'], search_seen:['ref'],
   change_log:[], situation_feedback:[], vector_log:[],
 };
-let consumerCache:ReturnType<typeof insertConsumers>|undefined;
+let usedRowidCache:Set<string>|undefined;
+/** Where src/ reads `lastInsertRowid`. Reading all of src/ blocks for 20 s to a minute, so only a rowid that differs asks for it. */
+function usedRowid():Set<string> {
+  return usedRowidCache??=new Set(insertConsumers().filter(c=>c.used).flatMap(c=>[`${c.file}:${c.line}`,...(c.statementLine?[`${c.file}:${c.statementLine}`]:[])]));
+}
 export { compareRows } from "../src/kernel/db/sql-values.ts";
 
 export function pgLiteral(value: SqlValue): string {
@@ -380,8 +384,6 @@ export function nextSqliteRowid(db:Db,table:CheckTable):SqlValue {
 /** A single psql session preserves transactions, savepoints and failed-transaction state. */
 export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifests:SqlSegment[],directory:string):Promise<SegmentResult[]> {
   const results:SegmentResult[]=[],skipped=excludedTables(schema), audit=installedTriggers(schema);
-  const consumers=consumerCache??=insertConsumers();
-  const usedRowid=new Set(consumers.filter(c=>c.used).flatMap(c=>[`${c.file}:${c.line}`,...(c.statementLine?[`${c.file}:${c.statementLine}`]:[])]));
   for(const [segment,manifest] of manifests.entries()) {
     const window={start:Date.now()-5,end:0}, keyPairs=new Map<string,string>();
     const dir=join(directory,`write-${segment}`);mkdirSync(dir,{mode:0o700});
@@ -536,7 +538,7 @@ export async function diffWriteSegments(pg:PgInstance,schema:CheckSchema,manifes
         const known=r.category==='different'?knownDifference(r.sql,expected,rows):undefined;
         if(known){r.category='known-unneeded';r.reason=known;}
         if(r.category==='different')r.reason=r.phase==='sequence'?'下一自增值不同':r.phase==='table'?'段后普通表不同':differenceReason(expected,rows,r.sql,r.warnings);
-        if(r.category==='different'&&r.phase==='call'&&r.changedColumns?.length===1&&r.changedColumns[0]==='lastInsertRowid'&&r.location&&!usedRowid.has(r.location)) {r.category='known-unneeded';r.reason='应用不读该次 run 的插入行号';}
+        if(r.category==='different'&&r.phase==='call'&&r.changedColumns?.length===1&&r.changedColumns[0]==='lastInsertRowid'&&r.location&&!usedRowid().has(r.location)) {r.category='known-unneeded';r.reason='应用不读该次 run 的插入行号';}
         if(r.phase==='sequence'&&r.category==='different') {
           const left=BigInt(String(decodeValue(expected[0].next))),right=BigInt(String(decodeValue(rows[0].next)));
           if(right>=left&&validSequence){r.category='known-unneeded';r.reason='序列跳号在契约内：不低于两库下界，连续实际分配单调';}

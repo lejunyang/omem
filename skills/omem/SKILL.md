@@ -115,7 +115,7 @@ MCP 同理，`omem mcp --peer <设备>`（`args` 写 `["mcp", "--peer", "<设备
 | `lark-capture` | 飞书会话列表、盯群、采集设置、历史回溯、知识库归属 | 同上 |
 | `english` | 英语练习、陪练画像与今日学习 | [references/learning.md](references/learning.md) |
 | `learning` | 学习目标与卡片 | [references/learning.md](references/learning.md) |
-| `media` | 图片生成（配好图片模型后才有）、把链接做成二维码图 | [references/media.md](references/media.md) |
+| `media` | 把数据画成报告里的图、图片生成（配好图片模型后才有）、把链接做成二维码图 | [references/media.md](references/media.md) |
 | `usage` | omem 自己的用量、成员与访客参与人数（只读汇总） | [references/data.md](references/data.md) |
 | `data` | 数据：指标的定义、采集、读数和报表，变化超过门槛时告诉本人 | [references/data.md](references/data.md) |
 | `plugins` | 插件档案读写插件自己的记录；插件的内容块工具（如 `english_quiz`）按插件 id 成组 | [references/plugins.md](references/plugins.md) |

@@ -32,6 +32,7 @@ import { registerMeetingOutcomesTool } from "../loops/improve/tools/meetings.ts"
 import { registerItemUpdateTool, registerReadItemTool } from "./tools/items.ts";
 import { registerFindingTools } from "../loops/flows/tools/findings.ts";
 import { registerImageTools } from "../kernel/tools/images.ts";
+import { registerChartTools } from "../kernel/tools/charts.ts";
 import { registerMentionTools } from "../loops/mentions/tools/replies.ts";
 import { registerMeetingSuggestTool } from "../loops/intake/tools/meetings.ts";
 import { registerSubmitPlaybookTool } from "./tools/playbook.ts";
@@ -120,6 +121,7 @@ function registerBuiltInTools() {
 
   // 学习、消息与指标
   registerImageTools();
+  registerChartTools();
   registerMentionTools();
   registerMeetingSuggestTool();
   registerSubmitPlaybookTool();

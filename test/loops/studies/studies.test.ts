@@ -371,7 +371,7 @@ it("本机工具错误明确指出事项参数、试验 id、飞书 token 和无
   const item = upsertItem(app, undefined, { spaceId: "personal", title: "普通待办", kind: "todo" }, "user");
   const local: ToolContext = { userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent" };
   const trialId = "st0mwxabcde123456abcd";
-  expect(await callTool(local, "read_item", { item: item.id })).toMatchObject({ isError: true, text: expect.stringContaining("item_id") });
+  expect(await callTool(local, "read_item", { item: item.id })).toMatchObject({ isError: false, text: expect.stringContaining("参数 item 按 item_id 理解了") });
   expect(await callTool(local, "read_item", { item_id: item.id })).toMatchObject({ isError: false });
   expect(await callTool(local, "read_run", { run_id: trialId })).toMatchObject({ isError: true, text: expect.stringMatching(/试验 id.*read_ledger/) });
   expect(await callTool(local, "read_page", { page: "DemoToken1234567890Abc" })).toMatchObject({ isError: true, text: expect.stringMatching(/飞书知识库节点 token.*lark_doc_fetch/) });

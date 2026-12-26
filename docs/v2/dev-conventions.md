@@ -16,6 +16,7 @@
 - 后端优先走 ACP（src/kernel/agent/acp/acp.ts）。各家 Agent 的启动命令在 `src/kernel/agent/backends/catalog.ts`；新增 Agent 只加目录条目，不在运行时按 Agent 名特判。差异按能力处理：session config options 与旧式 `session.models`、resume / load、HTTP 或 stdio MCP、权限模式别名（`pickMode`）。
 - `claude-cli` / `codex-cli` 是无 ACP 时的后备，能力是子集。
 - 会话（`src/kernel/agent/session/` 的 threads.ts、sessions.ts 和 inbox.ts）：每会话串行、会话间并行；对话与后台任务分开的并发槽；斜杠命令（`src/loops/chat/commands.ts`）不经过模型。改这里要保持 test/threads.test.ts 通过。
+- 工具写清楚改不改东西：会写的 `write: true`；只读的 `write: false`，Codex 和 Claude Code 据此把一次回答里的几个查询同时跑；提问、交结果这类两样都不是的不写。直接给主助手哪些、在目录里写出哪些的参数，见 `docs/v2/context/recall.md` 第 6 节。
 - 搭档帮查（`src/loops/chat/pair/pair-scout.ts`）默认关，给普通回答补遗漏出处。前台继续接中途的话，跟进继续管长任务，彼此独立。配置、会话命令和两种发法见 `docs/v2/loops/pairing.md`。
 
 ## 3. 界面
@@ -26,7 +27,7 @@
 - 列表和长文本可能很大：超过几百行的用 `ui/VirtualList`（动态行高，跟随最近的滚动容器）；加载中用 `ui/Skeleton`，不要让“加载中”看起来像“没有数据”。
 - 不用原生 select / checkbox / radio / datetime-local / confirm / prompt：用 `ui/UiSelect`、`UiCheckbox`（含 switch）、`UiSegmented`、`UiDateTime` 和 `lib/dialog` 的 `confirmDialog` / `promptDialog`。
 - 改界面后用 `node scripts/screens.ts <url> <dir>` 截 1440 与 390 宽度检查（对着 `node scripts/doc-screens.ts --serve` 的演示数据，`ROUTES` 指定页面）：它会列出超出视口、伸出自己的框、被裁掉又不是省略号的元素（选择器路径和像素），有就失败；`OVERFLOW_REPORT_ONLY=1` 只报告。长内容按 `omem-design` 的三种办法处理：换行、折叠、省略。
-- 改飞书卡片（`buildCard`、`lark-ui.ts`、`lark-asks.ts` 的版式）后用 `node scripts/card-preview.ts [目录]` 看：用真实的卡片代码生成样例，按电脑和手机宽度截图（open-feishu-card 画，和客户端的差别写在脚本开头）；文档站的卡片截图（`lark-card-*`）用 `--site` 重画。
+- 改飞书卡片（`buildCard`、`lark-ui.ts`、`lark-asks.ts` 的版式）后用 `node scripts/card-preview.ts [目录]` 看（图表要联网取一次 VChart）：用真实的卡片代码生成样例，按电脑和手机宽度截图（open-feishu-card 画，和客户端的差别写在脚本开头）；文档站的卡片截图（`lark-card-*`）用 `--site` 重画。
 
 ## 4. 运行与依赖
 

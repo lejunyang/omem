@@ -88,7 +88,7 @@ it("全开时研究的分组、工具、接口、运行种类、拉取顺序、�
     expect(studiesModule.adopts).toEqual({ runKinds: ["peer-trial"] });
     expect(studiesModule.askHandlers).toEqual(["study-plan", "study-escalate", "study-next-round"]);
     expect(studiesModule.runInputKeys).toEqual(["studyFindingId"]);
-    expect(TOOL_GROUPS.find(g => g.id === "study")).toEqual({ id: "study", capability: "owner", label: "研究：方向、试验和发现", doc: "flows", tools });
+    expect(TOOL_GROUPS.find(g => g.id === "study")).toEqual({ id: "study", capability: "owner", label: "研究：方向、试验和发现", doc: "flows", names: true, tools });
     expect(toolList().map(t => t.name)).toEqual(expect.arrayContaining([...tools, "record_follow_trial"]));
     expect(loadRole("supervisor", app).tools).toEqual(expect.arrayContaining(["record_follow_trial", "read_ledger", "revise_study_finding", "queue_study_fixes"]));
     expect(studiesModule.routes!.rules).toEqual(rules);

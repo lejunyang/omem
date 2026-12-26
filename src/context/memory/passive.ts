@@ -30,8 +30,8 @@ type NearInput = {
   userId?: string | null;
   /** Who reads what is found (`userId` when left out): 仅私下 ones only for their own person; with neither, none. */
   viewer?: string;
-  /** Shared memories plus this profile's own (undefined = all profiles' memories). */
-  spec?: string | null;
+  /** Shared memories plus this profile's own, or these profiles' (undefined = all profiles' memories). */
+  spec?: string | readonly string[] | null;
   /** Preferences and experience only once the reviewer (or the owner) accepted them, as in the lessons every run is told. */
   vettedLessons?: boolean;
   /** Only automatic recall filters memories by their usage at this time. */
@@ -57,7 +57,11 @@ export async function nearMemories(app: App, input: NearInput): Promise<PassiveH
   const where = ["status = 'active'", hasAsks ? "(embedding is not null or exists (select 1 from ask_vectors a where a.target_type='memory' and a.target_id=memories.id and a.embedding is not null))" : "embedding is not null"];
   const params: (string | number)[] = [];
   if (input.vettedLessons) where.push("(kind not in ('preference', 'experience') or created_by = 'user' or review_verdict = 'keep')");
-  if (input.spec !== undefined) where.push("(agent is null or agent = ?)") && params.push(input.spec ?? "");
+  if (input.spec !== undefined) {
+    const own = [input.spec ?? ""].flat();
+    where.push(`(agent is null or agent in (${own.map(() => "?").join(",")}))`);
+    params.push(...own);
+  }
   if (input.userId) where.push("(user_id is null or user_id = ?)") && params.push(input.userId);
   if (spaces) where.push(`space_id in (${spaces.map(() => "?").join(",")})`) && params.push(...spaces);
   const own = privateFilter(app, input.viewer ?? input.userId ?? "", "memories");
@@ -106,7 +110,7 @@ export function noteRecallGate(app: App, runId: string, about: "turn" | "task", 
  */
 export async function passiveRecall(
   app: App,
-  input: { text: string; spaces: string[] | null; sourceSpaces?: readonly string[]; userId: string; spec?: string | null; home?: string; exclude?: Set<string>; threshold?: number; limit?: number; asOf?: string; trace?: (t: RecallGate) => void },
+  input: { text: string; spaces: string[] | null; sourceSpaces?: readonly string[]; userId: string; spec?: NearInput["spec"]; home?: string; exclude?: Set<string>; threshold?: number; limit?: number; asOf?: string; trace?: (t: RecallGate) => void },
 ): Promise<PassiveHit[]> {
   if (!moduleEnabled("memory")) return [];
   const cfg = app.config.memory.passive;

@@ -20,6 +20,7 @@ function toolRunAudience(ctx: ToolContext) {
 export function registerRunHistoryTools() {
   def({
     name: "list_runs",
+    write: false,
     description: "查看对话、前台回应及后台运行（交办的编码、整理、评审等）的状态。",
     schema: z.object({ kind: z.string().optional(), status: z.string().optional(), limit: z.number().int().optional() }),
     handler: (ctx, a) =>
@@ -31,6 +32,7 @@ export function registerRunHistoryTools() {
 
   def({
     name: "read_run",
+    write: false,
     description: "读取一次运行的进展或结果：总结、检查输出、评审结论、diff 和子运行。本人读问答运行时附带编号的调用目录（录像优先）；calls_from 续列目录，call 读某次调用的全文。任务板报告按提示传 offset 续读。",
     schema: z.object({
       run: z.string().min(1).optional().describe("运行 id（r 开头，也可传 run:<id>）"),
@@ -58,8 +60,7 @@ export function registerRunHistoryTools() {
       const onlyCalls = a.call !== undefined || a.calls_from !== undefined;
       if ((a.call_offset !== undefined && a.call === undefined) || (a.call !== undefined && a.calls_from !== undefined) || (onlyCalls && a.offset !== undefined))
         throw new HttpError(400, "offset、calls_from、call 不能混用；call_offset 只和 call 一起传");
-      if (onlyCalls) {
-        if (!ownerCalls) throw new HttpError(403, "只有本人能读调用详情");
+      if (onlyCalls && ownerCalls) {
         return (await import("../../kernel/agent/run/run-calls.ts")).runCalls(ctx.app, r.id, a);
       }
       if (a.offset !== undefined) {
@@ -103,7 +104,7 @@ export function registerRunHistoryTools() {
       const originalAnswer = ownerCalls && r.kind === "ask" ? (typeof r.output.answer === "string" ? r.output.answer : one<{ text: string }>(ctx.app.db,
         "select text from messages where run_id = ? and role = 'assistant' order by created_at desc limit 1", id)?.text) : undefined;
       const answer = originalAnswer ? `回答全文：\n${originalAnswer}\n` : "";
-      return `${progress ? `飞书进度投递：${JSON.stringify(progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(thinking)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${r.title}\n输出：${truncate(JSON.stringify(r.output, null, 1), 3000)}\n${r.error ? "错误：" + r.error + "\n" : ""}${findingText}${outcomeText}${childText}${live ? `${live}\n` : ""}${callDirectory}${runSteps(events, r.status)}${answer}最后的说明：\n${truncate(text.slice(-3000), 3000)}`;
+      return `${onlyCalls ? "单次调用的内容只有本人能看，下面是这次运行的结果。\n" : ""}${progress ? `飞书进度投递：${JSON.stringify(progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(thinking)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${r.title}\n输出：${truncate(JSON.stringify(r.output, null, 1), 3000)}\n${r.error ? "错误：" + r.error + "\n" : ""}${findingText}${outcomeText}${childText}${live ? `${live}\n` : ""}${callDirectory}${runSteps(events, r.status)}${answer}最后的说明：\n${truncate(text.slice(-3000), 3000)}`;
     },
   });
 }

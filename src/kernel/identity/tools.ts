@@ -51,6 +51,8 @@ const toolCapabilities: Record<string, ToolCapability> = {
   find_to_delete: "ask.send",
   // A QR image of a text, kept on the run (nothing of a space is read): anyone who may use the assistant.
   make_qr: "ask.send",
+  // A chart of numbers handed in, kept on the run the same way.
+  make_chart: "ask.send",
   peer_search: "owner", peer_read: "owner", suggest_next: "ask.send", say: "ask.send", show: "ask.send", withdraw_ask: "ask.send",
   scan: "search.use", find_symbol: "search.use", source_outline: "sources.view", list_sources: "sources.view",
   write_file: "sources.edit", save_note: "sources.edit", import_url: "sources.edit", annotate_source: "sources.edit", set_source_attention: "sources.edit",

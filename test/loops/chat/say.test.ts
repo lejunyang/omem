@@ -69,7 +69,7 @@ it("enforces the text bounds, minimum interval, and maximum count, including sim
   const speak = (text: string) => callTool(ctx, "say", { text });
   try {
     expect((await speak(" ")).isError).toBe(true);
-    expect((await speak("查".repeat(1501))).isError).toBe(true);
+    expect((await speak("查".repeat(2251))).isError).toBe(true);
     const both = await Promise.all([speak("查".repeat(1500)), speak("先看了规则")]);
     expect(both.map(r => r.text)).toEqual(expect.arrayContaining([expect.stringContaining("已发中途消息"), expect.stringContaining("至少间隔 20 秒")]));
     expect(sent).toHaveBeenCalledTimes(1);
