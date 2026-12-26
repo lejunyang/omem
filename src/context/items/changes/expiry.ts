@@ -7,6 +7,7 @@ import { accessibleSpaces, OWNER } from "../../../core/users.ts";
 import { json, now, truncate, localStamp } from "../../../core/util.ts";
 import { chatOfLines, FINDING_KIND_LABELS, parseLineRef, refsVisible, type FindingKind, type LineRef } from "../../sources/findings.ts";
 import { ingestReadRanges } from "../../sources/store.ts";
+import { itemScope } from "../access.ts";
 import { getItem, isClosed, itemEvents, listItems, upsertItem, type Item, type ItemKind } from "../store.ts";
 import { descendantIds, lineLike } from "../tree.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
@@ -106,13 +107,13 @@ async function managedItemIds(app: App) {
 }
 
 /** Open items whose deadline has passed (`within` days ahead to include those about to). */
-export async function dueItems(app: App, opts: { at?: Date; withinDays?: number; spaceIds?: string[]; userId?: string } = {}): Promise<DueItem[]> {
+export async function dueItems(app: App, opts: { at?: Date; withinDays?: number; spaceIds?: string[]; userId?: string; viewer?: string } = {}): Promise<DueItem[]> {
   const at = (opts.at ?? new Date()).getTime() + (opts.withinDays ?? 0) * DAY;
   const since = await expirySince(app);
   const backlog = await backlogApplied(app);
   const out: DueItem[] = [];
   const managedItems = await managedItemIds(app);
-  for (const item of await listItems(app, { status: "active", userId: opts.userId, spaceIds: opts.spaceIds, limit: 100_000 })) {
+  for (const item of await listItems(app, { status: "active", userId: opts.userId, viewer: opts.viewer, spaceIds: opts.spaceIds, limit: 100_000 })) {
     const expiry = await itemExpiry(app, item, managedItems);
     if (!expiry || Date.parse(expiry.at) > at) continue;
     out.push({ item, expiry, lastActivity: await lastActivity(app, item), backlog: !backlog && expiry.at < since });
@@ -134,13 +135,21 @@ export async function expireDue(app: App, at = new Date()) {
   return due.map((d) => d.item.id);
 }
 
-/** The owner reviewed the backlog: expire all of it (minus what they keep) and let the sweep take over. */
-export async function applyBacklog(app: App, keep: string[] = []) {
-  const due = (await dueItems(app)).filter((d) => d.backlog && !keep.includes(d.item.id));
-  for (const id of keep) await keepItem(app, id, "user");
-  for (const d of due) await expire(app, d, "backlog");
+/** Apply the review only to the viewer's current backlog. A stale selection must not reopen a finished item. */
+export async function applyBacklog(app: App, viewer: string, keep: string[] = []) {
+  if (await backlogApplied(app)) return [];
+  const selected = new Set(keep);
+  const expired: string[] = [];
+  for (const d of await dueItems(app, await itemScope(app, viewer))) {
+    if (!d.backlog) continue;
+    if (selected.has(d.item.id)) await keepItem(app, d.item.id, "user");
+    else {
+      await expire(app, d, "backlog");
+      expired.push(d.item.id);
+    }
+  }
   await setKv(app, "item_expiry_backlog", now());
-  return due.map((d) => d.item.id);
+  return expired;
 }
 
 // ------------------------------------------------------------ looked at before it goes

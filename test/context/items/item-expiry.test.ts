@@ -50,7 +50,7 @@ describe("items close themselves", () => {
     // Expiry started now: these were overdue before it, so the hourly sweep leaves them.
     expect(await expireDue(app)).toEqual([]);
     expect((await dueItems(app)).every((d) => d.backlog)).toBe(true);
-    expect(await applyBacklog(app, [kept.id])).toEqual([old.id]);
+    expect(await applyBacklog(app, "owner", [kept.id])).toEqual([old.id]);
     expect((await getItem(app, old.id)).status).toBe("expired");
     expect((await getItem(app, kept.id)).status).toBe("open");
     expect((await itemEvents(app, old.id)).at(-1)!.text).toMatch(/^本人收尾积压：7 天没有新进展/);
@@ -88,7 +88,7 @@ describe("items close themselves", () => {
     // A work line from the same chat is not closed by a reply there: its lifecycle ends it.
     const lineItem = await upsertItem(app, undefined, { kind: "line", title: "项目 A 上线", sourceRefs: [`src:${chat.id}#L1`] });
     await run(app.db, "update items set created_at = ? where id = ?", ago(0.1), lineItem.id);
-    await applyBacklog(app);
+    await applyBacklog(app, "owner");
 
     let cs = await handledCandidates(app);
     expect(cs.map((c) => c.item.id)).toEqual([item.id]);
@@ -190,7 +190,7 @@ describe("items close themselves", () => {
     expect(mine.id).not.toBe(hers.id);
     const item = await upsertItem(app, undefined, { title: "看退款单", userId: "ann", spaceId: personalSpaceId("ann"), sourceRefs: [`src:${hers.id}#L1`] });
     await run(app.db, "update items set created_at = ? where id = ?", ago(0.1), item.id);
-    await applyBacklog(app);
+    await applyBacklog(app, "owner");
     // Someone else's ingest neither marks these lines read nor makes this member wait.
     await markIngestRead(app, hers.id, 1, 2, "owner");
     const cs = await handledCandidates(app, { userId: "ann" });
@@ -224,7 +224,7 @@ describe("事项收尾 goes by what 整理 found", () => {
     const chat = await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_refund", title: "退款改造群", text: text.join("\n") });
     const item = await upsertItem(app, undefined, { title: "给员工号加白", sourceRefs: [`src:${chat.id}#L1`] });
     await run(app.db, "update items set created_at = ? where id = ?", ago(0.1), item.id);
-    await applyBacklog(app);
+    await applyBacklog(app, "owner");
     return { app, chat, item, text };
   }
 

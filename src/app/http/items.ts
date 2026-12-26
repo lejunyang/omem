@@ -167,7 +167,7 @@ function registerItemPageRoutes(server: FastifyInstance, app: App) {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能处理积压");
     const b = q(z.object({ keep: z.array(z.string()).default([]) }), req.body);
     const { applyBacklog } = await import("../../context/items/changes/expiry.ts");
-    return { expired: await applyBacklog(app, b.keep) };
+    return { expired: await applyBacklog(app, who(req), b.keep) };
   });
   server.post("/api/items-expiry/sweep", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能立即收尾");
