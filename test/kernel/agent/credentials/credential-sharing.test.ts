@@ -12,6 +12,7 @@ import { agentProfileSchema, allProfiles } from "../../../../src/core/config.ts"
 import { canonical } from "../../../../src/kernel/agent/sandbox/own-sandbox.ts";
 import { sandboxStatus } from "../../../../src/kernel/agent/run/own-run.ts";
 import { setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
+import { lendingHolders, recordAccess, selectReadLogin } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { allCredentials, checkCredential, credentialHold, myCredentials, registerCredential, startCredentialLogin, setCredentialSharing, selectedCredential, tickCredentialChecks } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { requireCredential, retireCredentialPlugin } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import type { CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
@@ -192,6 +193,9 @@ posixIt("出借按自己、本人、最近使用的成员选，逐后端覆盖�
     await setCredentialSharing(app, id, kind, { scope: "members", members: ["ann"] });
   }
   await credentialSucceeded(app, await choose("cora"));
+  expect((await credentialHold(app, "bob", kind)).lastUsedAt).toBeUndefined();
+  expect((await credentialHold(app, "cora", kind)).lastUsedAt).toBeDefined();
+  expect(await selectReadLogin(app, "ann", kind)).toBe("cora");
   const borrowed = await choose();
   expect(accountOf(borrowed)).toMatchObject({ userId: "cora", home: accountHome(app, "cora") });
   const runId = (await createRun(app, { kind: "ask", userId: "ann", title: "测试出借" })).id;
@@ -201,6 +205,13 @@ posixIt("出借按自己、本人、最近使用的成员选，逐后端覆盖�
   await setCredentialSharing(app, "owner", kind, { scope: "all" });
   await checkCredential(app, "owner", kind);
   expect(selectedCredential(await choose())?.holder).toBe("owner");
+  expect(await selectReadLogin(app, "ann", kind)).toBe("owner");
+  const candidates = async () => (await lendingHolders(app, "ann", kind, "db:sample")).map(row => row.id);
+  expect(await candidates()).toEqual(["owner", "cora", "bob"]);
+  await recordAccess(app, kind, "db:sample", "bob", true, runId);
+  expect(await candidates()).toEqual(["bob", "owner", "cora"]);
+  await recordAccess(app, kind, "db:sample", "bob", false, runId);
+  expect(await candidates()).toEqual(["owner", "cora"]);
   app.config.agents.accountIsolation = "require";
   expect(selectedCredential(await choose())?.holder).toBe("cora");
   app.config.agents.accountIsolation = "prefer";
