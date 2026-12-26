@@ -73,6 +73,8 @@ export function sandboxSecretEnv(app: Pick<App, "config">): string[] {
 }
 
 type MountContext = { userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined | Promise<WorkspaceMounts | undefined>; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: Pick<CredentialCommand, "state" | "stateFiles">;
+  /** A cleanup process still follows the run's isolation policy, without reopening scratch or artifacts. */
+  sessionCleanup?: boolean;
   /** A repository script has a worktree but no Agent login, skill folders or data view. */
   repositoryCommand?: boolean };
 
@@ -210,7 +212,7 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   if (isolatedNetwork && existsSync(dependencies)) runtime.push(canonical(dependencies));
   // Do not resolve a granted file's pathname a second time: launch pins this exact source.
   const stateFiles = [...new Set([...normalizeSandbox({ ...settings, writable: existing }, home, data).writable, ...grantFiles])];
-  const workspaceRun = lent ? undefined : runId;
+  const workspaceRun = lent || context.sessionCleanup ? undefined : runId;
   const box = { home, data, masked, isolatedNetwork, state: checked.writable, stateFiles, ...(stays && { linkedFolders: [...await linkedFolders(app), ...parents] }),
     ...(grantFiles.length ? { credentialFiles: grantFiles } : {}), writable: config.writable, hidden: config.hidden, runtime: runtime.filter(p => !inPrivateParent(p)),
     artifactDir: workspaceRun ? join(data, "artifacts", "inbox", workspaceRun) : undefined,

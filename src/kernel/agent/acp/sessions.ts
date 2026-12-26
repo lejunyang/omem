@@ -86,11 +86,11 @@ export async function deleteAcpSession(profile: AgentProfile, sessionId: string,
  * Look one session up in the agent's `session/list` (in `cwd`, then anywhere); null when it is not listed.
  * `timeoutMs` covers starting the agent too: a slow starter (the Doubao CLI takes about half a minute) needs more.
  */
-export async function findAcpSession(profile: AgentProfile, sessionId: string, cwd: string, signal?: AbortSignal, timeoutMs?: number): Promise<{ sessionId: string; cwd?: string | null; title?: string | null; updatedAt?: string | null } | null> {
+export async function findAcpSession(profile: AgentProfile, sessionId: string, cwd: string, signal?: AbortSignal, timeoutMs?: number, scope?: SessionScope): Promise<{ sessionId: string; cwd?: string | null; title?: string | null; updatedAt?: string | null } | null> {
   return withAcpConnection(profile, cwd, undefined, signal, async (connection, caps) => {
     if (!caps?.sessionCapabilities?.list) throw new Error("该后端没有 session/list");
     return lookup(connection, sessionId, cwd);
-  }, timeoutMs);
+  }, timeoutMs, scope);
 }
 
 async function lookup(connection: ClientSideConnection, sessionId: string, cwd: string, signal?: AbortSignal) {
@@ -119,11 +119,11 @@ export async function listBeforeResume(connection: ClientSideConnection, session
 }
 
 /** Negotiate protocol deletion first; an archive command is only a fallback for unsupported agents. */
-export async function cleanupAcpSession(profile: AgentProfile, sessionId: string, cwd: string, signal?: AbortSignal) {
-  try { await deleteAcpSession(profile, sessionId, cwd, undefined, signal); }
+export async function cleanupAcpSession(profile: AgentProfile, sessionId: string, cwd: string, signal?: AbortSignal, scope?: SessionScope) {
+  try { await deleteAcpSession(profile, sessionId, cwd, undefined, signal, scope); }
   catch (e) {
     if (!(e as { unsupportedCleanup?: boolean }).unsupportedCleanup || !profile.archiveArgs?.length) throw e;
     if (signal?.aborted) throw new Error("CANCELLED");
-    await archiveSession(profile, sessionId, cwd, undefined, signal);
+    await archiveSession(profile, sessionId, cwd, undefined, signal, scope);
   }
 }

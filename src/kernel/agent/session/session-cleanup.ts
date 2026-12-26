@@ -18,6 +18,7 @@ import { MENTION_FOLLOW_MS } from "../../../loops/mentions/channel.ts";
 import { NetworkUnavailableError, networkProfile, networkReason, withNetworkPolicy } from "../egress/network-policy.ts";
 import { recordedAccount } from "../accounts/accounts.ts";
 import { accountOf } from "../sandbox/sandbox.ts";
+import { ownRun } from "../run/own-run.ts";
 import { pruneUnusableSessions } from "./person-sessions.ts";
 import { withKeyedUser } from "../ai/ai-keys.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -90,7 +91,7 @@ export async function sessionCleanup(app: App, profile: AgentProfile, req: Pick<
     async discard(id, operation) {
       await run(app.db, "update session_cleanup set ready = 1 where backend_key = ? and session_id = ?", backend, id);
       const p = await one<Pending>(app.db, "select * from session_cleanup where backend_key = ? and session_id = ?", backend, id);
-      if (p) await clean(app, p, emit, false, operation ?? (acp ? () => cleanAcp(app, profile, id, req.cwd) : undefined), profile);
+      if (p) await clean(app, p, emit, false, operation ?? (acp ? () => cleanLocal(app, profile, p) : undefined), profile);
     },
   };
 }
@@ -125,11 +126,11 @@ async function cleanChildren(app: App, p: Pending, profile: AgentProfile, emit: 
   if (await networkReason(app, profile)) return;
   for (const id of await disposableChildren(profile, p.session_id, p.cwd)) {
     // Each helper gets its own durable retry, including when its parent is kept or already archived.
-    await run(app.db, `insert into session_cleanup(backend_key,session_id,transport,profile_id,fingerprint,command,app_id,cwd,run_id,owner_pid,ready,retry_at)
-      values(?,?,?,?,?,?,?,?,?,?,1,?) on conflict(backend_key,session_id) do nothing`,
-    p.backend_key, id, p.transport, p.profile_id, p.fingerprint, p.command, p.app_id, p.cwd, p.run_id, process.pid, now());
+    await run(app.db, `insert into session_cleanup(backend_key,session_id,transport,profile_id,fingerprint,command,app_id,cwd,run_id,owner_pid,ready,retry_at,user_id)
+      values(?,?,?,?,?,?,?,?,?,?,1,?,?) on conflict(backend_key,session_id) do nothing`,
+    p.backend_key, id, p.transport, p.profile_id, p.fingerprint, p.command, p.app_id, p.cwd, p.run_id, process.pid, now(), p.user_id);
     const child = (await one<Pending>(app.db, "select * from session_cleanup where backend_key = ? and session_id = ?", p.backend_key, id))!;
-    await clean(app, child, emit, false, () => cleanAcp(app, profile, id, existsSync(p.cwd) ? p.cwd : app.home), profile);
+    await clean(app, child, emit, false, () => cleanLocal(app, profile, child), profile);
   }
 }
 
@@ -161,26 +162,31 @@ async function recordedProfile(app: App, p: Pending) {
   return own;
 }
 
-async function cleanAcp(app: App, profile: AgentProfile, id: string, cwd: string) {
+/** A fresh cleanup process can outlive the turn or even a previous sandbox setting.
+ * Rebuild a minimal read-only scope now. Never persist the turn's mounts or token. */
+async function cleanLocal(app: App, profile: AgentProfile, p: Pending) {
   const reason = await networkReason(app, profile);
   if (reason) throw new NetworkUnavailableError(reason);
-  await withNetworkPolicy(app, profile, {}, (p, signal) => cleanupAcpSession(p, id, cwd, signal));
-}
-
-async function cleanDoubaoCli(app: App, profile: AgentProfile, id: string, cwd: string) {
-  const reason = await networkReason(app, profile);
-  if (reason) throw new NetworkUnavailableError(reason);
-  await withNetworkPolicy(app, profile, {}, (p, signal) => deleteDoubaoCliSession(p, id, cwd, signal));
+  const cwd = existsSync(p.cwd) ? p.cwd : app.home;
+  const remove = p.transport === "acp" ? cleanupAcpSession : deleteDoubaoCliSession;
+  await withNetworkPolicy(app, profile, {}, async (backend, signal) => {
+    if (accountOf(backend)) return remove(backend, p.session_id, cwd, signal);
+    const task = p.run_id && await one<{ kind: string; user_id: string; role: string | null }>(app.db,
+      `select r.kind,coalesce(r.user_id,?) as user_id,u.role from runs r
+       left join users u on u.id=coalesce(r.user_id,?) where r.id=?`, p.user_id, p.user_id, p.run_id);
+    // A missing run cannot prove a type exclusion under mandatory isolation.
+    const kind = task ? task.role === "owner" ? task.kind : null : app.config.agents.ownSandbox.mode === "require" ? null : undefined;
+    const runId = task ? p.run_id : null;
+    const { box } = await ownRun(app, backend, cwd, true, runId, {
+      kind, userId: task ? task.user_id : p.user_id, restricted: true, sessionCleanup: true,
+    });
+    await remove(backend, p.session_id, cwd, signal, box ? { app, ownSandbox: box, runId } : undefined);
+  });
 }
 
 async function perform(app: App, p: Pending, recovering: boolean): Promise<boolean> {
-  if (p.transport === "acp") {
-    const profile = await recordedProfile(app, p);
-    await cleanAcp(app, profile, p.session_id, existsSync(p.cwd) ? p.cwd : app.home);
-    return true;
-  }
-  if (p.backend_key.startsWith("doubao-cli:")) {
-    await cleanDoubaoCli(app, await recordedProfile(app, p), p.session_id, existsSync(p.cwd) ? p.cwd : app.home);
+  if (p.transport === "acp" || p.backend_key.startsWith("doubao-cli:")) {
+    await cleanLocal(app, await recordedProfile(app, p), p);
     return true;
   }
   const credential = await doubaoRunCredential(app, p.user_id, { env: p.app_id ? { DOUBAO_APP_ID: p.app_id } : {} });
