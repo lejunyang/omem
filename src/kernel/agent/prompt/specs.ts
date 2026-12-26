@@ -5,8 +5,9 @@ import { guestSchema, validateGuestCommands, validateGuestSpec } from "./guest-p
 import { classPolicySchema, classSchema, specAiSchema } from "../ai/ai-policy-schema.ts";
 import { checkEditedInstructions, checkInstructionScenes } from "./instruction-sections.ts";
 import { requireTemplate } from "../answer/files.ts";
+import { checkedSkillPath, checkAttachmentPaths } from "./skill-paths.ts";
 import { mountedSkillsText, skillIndexText, type SkillIndexEntry, type SkillIndexGroups } from "./skill-text.ts";
-import { cpSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -326,13 +327,7 @@ function skillPath(app: App, name: string, path: string) {
   checkName(name);
   if (!path || path.length > 1000 || /[\\:\x00-\x1f]/.test(path) || path.split("/").some((p) => !p || p === "." || p === ".." || p === ".git"))
     throw new HttpError(400, "文件路径必须是技能内的相对路径");
-  let file = app.libraryDir;
-  for (const part of ["_skills", name, ...path.split("/")]) {
-    file = join(file, part);
-    try { if (lstatSync(file).isSymbolicLink()) throw new HttpError(400, "不支持编辑符号链接"); }
-    catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
-  }
-  return file;
+  return checkedSkillPath(app.libraryDir, ["_skills", name, ...path.split("/")], "file");
 }
 
 export function listSkillFiles(app: App, name: string): { path: string; type: "file" | "directory" }[] {
@@ -406,21 +401,26 @@ export async function saveSkill(app: App, input: { name: string; description: st
   if (input.files?.[BROWSER_STEPS_FILE] !== undefined) validateBrowserSteps(input.files[BROWSER_STEPS_FILE]);
   const prev = findSkill(app, input.name);
   const dir = join(skillsDir(app), input.name);
-  skillPath(app, input.name, "SKILL.md");
-  for (const rel of Object.keys(input.files ?? {})) { skillPath(app, input.name, rel); if (rel === "SKILL.md") throw new HttpError(400, "附属文件不能覆盖 SKILL.md"); }
+  const entry = skillPath(app, input.name, "SKILL.md");
+  const writes = Object.entries(input.files ?? {}).map(([path, content]) => {
+    const file = skillPath(app, input.name, path);
+    if (path === "SKILL.md") throw new HttpError(400, "附属文件不能覆盖 SKILL.md");
+    if (path.includes("..")) throw new HttpError(400, `文件名不合法：${path}`);
+    return { path, file, content };
+  });
+  checkAttachmentPaths(["SKILL.md", ...writes.map(w => w.path)]);
   mkdirSync(dir, { recursive: true });
   // What this call does not set stays as it was (`requires`, fields an agent's own skill came with): a rewrite of the text is not a reset of the rest.
   let kept: Record<string, unknown> = {};
-  if (prev) try { kept = { ...splitFrontmatter(readFileSync(join(dir, "SKILL.md"), "utf8")).meta }; } catch { /* unreadable front matter: written anew */ }
+  if (prev) try { kept = { ...splitFrontmatter(readFileSync(entry, "utf8")).meta }; } catch { /* unreadable front matter: written anew */ }
   delete kept.name; delete kept.description; delete kept.status;
   // In use again: the owner's “不要试用” went with the draft it was said about (as in setSkillStatus).
   if (input.status !== "draft") delete kept.tryout;
   const meta: Record<string, unknown> = { name: input.name, description: input.description.trim(), ...(input.status === "draft" ? { status: "draft" } : {}), ...kept };
-  writeFileSync(join(dir, "SKILL.md"), `---\n${YAML.stringify(meta).trim()}\n---\n\n${input.body.trim()}\n`);
-  for (const [rel, content] of Object.entries(input.files ?? {})) {
-    if (rel.includes("..") || rel.startsWith("/") || rel === "SKILL.md") throw new HttpError(400, `文件名不合法：${rel}`);
-    mkdirSync(join(dir, rel, ".."), { recursive: true });
-    writeFileSync(join(dir, rel), content);
+  writeFileSync(entry, `---\n${YAML.stringify(meta).trim()}\n---\n\n${input.body.trim()}\n`);
+  for (const { file, content } of writes) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
   }
   forgetSkillCache();
   commitLibrary(app.libraryDir, input.adopted ? `${actor}: ${ADOPT}${input.adopted} for skill ${input.name}` : `${actor}: ${prev ? "update" : "create"} skill ${input.name}${input.status === "draft" ? " (draft)" : ""}`);

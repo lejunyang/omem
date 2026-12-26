@@ -10,6 +10,7 @@ import { commitLibrary, fileHistory } from "../../core/git.ts";
 import { accessibleSpaces, OWNER } from "../../core/users.ts";
 import { HttpError, json, sha256 } from "../../core/util.ts";
 import { BROWSER_STEPS_FILE } from "../../adapters/remote/browser/browser-steps.ts";
+import { checkedSkillPath, checkAttachmentPaths, skillPathKey } from "../../kernel/agent/prompt/skill-paths.ts";
 import { applyOverlay, listRoleStates, parseRoleText, roleOverrideText, roleSourceText } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { GROUP_ID, loadSkillGroups, saveSkillGroups } from "./skill-groups.ts";
 import { findSkill, forgetSkillCache, listAgentSpecs, spaceSkillNames, splitFrontmatter } from "../../kernel/agent/prompt/specs.ts";
@@ -44,23 +45,10 @@ function checkId(id: string, label: string) {
   return id;
 }
 
-/** Check every component below the library, including dangling links and Windows junctions. */
-function checkedPath(root: string, parts: string[], kind: "file" | "directory") {
-  for (const [i, part] of parts.entries()) {
-    root = join(root, part);
-    const st = lstatSync(root, { throwIfNoEntry: false });
-    if (st?.isSymbolicLink()) throw new HttpError(400, "技能路径不支持符号链接");
-    const directory = i < parts.length - 1 || kind === "directory";
-    if (st && !(directory ? st.isDirectory() : st.isFile()))
-      throw new HttpError(400, "技能路径与已有文件或目录冲突");
-  }
-  return root;
-}
-
 const userParts = (userId: string) => ["_users", checkId(userId, "用户 id"), "skills"];
 const skillParts = (userId: string, name: string) => [...userParts(userId), checkId(name, "技能名称")];
 export function personalSkillsDir(app: App, userId: string): string {
-  return checkedPath(app.libraryDir, userParts(userId), "directory");
+  return checkedSkillPath(app.libraryDir, userParts(userId), "directory");
 }
 
 function fileParts(path: string) {
@@ -106,7 +94,7 @@ export function listPersonalSkills(app: App, userId: string, opts: { includeDraf
 
 export function findPersonalSkill(app: App, userId: string, name: string): PersonalSkill | null {
   const parts = skillParts(userId, name);
-  const file = checkedPath(app.libraryDir, [...parts, ENTRY], "file");
+  const file = checkedSkillPath(app.libraryDir, [...parts, ENTRY], "file");
   if (!lstatSync(file, { throwIfNoEntry: false })) return null;
   const { meta, body } = splitFrontmatter(readFileSync(file, "utf8"));
   const files = walkFiles(dirname(file)).map(f => f.path).filter(p => p !== ENTRY).sort();
@@ -123,15 +111,15 @@ export function readPersonalSkill(app: App, userId: string, name: string): Perso
 export function personalSkillVersion(app: App, skill: PersonalSkill): string {
   const root = skillParts(skill.userId, skill.name);
   return sha256(JSON.stringify([ENTRY, ...skill.files].map(path => [
-    path, sha256(readFileSync(checkedPath(app.libraryDir, [...root, ...fileParts(path)], "file"))),
+    path, sha256(readFileSync(checkedSkillPath(app.libraryDir, [...root, ...fileParts(path)], "file"))),
   ])));
 }
 
 export function readPersonalSkillFile(app: App, userId: string, name: string, path: string): string {
   const paths = skillParts(userId, name);
-  const entry = checkedPath(app.libraryDir, [...paths, ENTRY], "file");
+  const entry = checkedSkillPath(app.libraryDir, [...paths, ENTRY], "file");
   if (!lstatSync(entry, { throwIfNoEntry: false })) throw missing(name);
-  const file = checkedPath(app.libraryDir, [...paths, ...fileParts(path)], "file");
+  const file = checkedSkillPath(app.libraryDir, [...paths, ...fileParts(path)], "file");
   if (!lstatSync(file, { throwIfNoEntry: false })) throw new HttpError(404, "文件不存在");
   const data = readFileSync(file);
   let raw: string;
@@ -153,7 +141,7 @@ export function savePersonalSkill(app: App, userId: string, input: { name: strin
   const description = input.description.trim(), body = input.body.trim();
   if (!description) throw new HttpError(400, "技能需要一句描述：做什么、什么时候用");
   if (!body) throw new HttpError(400, "技能正文不能为空");
-  const entry = checkedPath(app.libraryDir, [...paths, ENTRY], "file");
+  const entry = checkedSkillPath(app.libraryDir, [...paths, ENTRY], "file");
   const exists = !!lstatSync(entry, { throwIfNoEntry: false });
   if (!exists && teamHasName(app, name)) throw new HttpError(409, `团队里已经有名为 ${name} 的技能，换一个名字`);
 
@@ -167,22 +155,17 @@ export function savePersonalSkill(app: App, userId: string, input: { name: strin
   if (member && Buffer.byteLength(body) > bodyBytes) throw new HttpError(400, `技能正文不能超过 ${bodyBytes / 1024} KB（${bodyBytes} 字节）`);
 
   const dir = dirname(entry);
-  const key = (path: string) => process.platform === "win32" ? path.toLowerCase() : path;
   const writes = Object.entries(input.files ?? {}).map(([path, content]) => {
     const parts = fileParts(path);
     if (path.toLowerCase() === BROWSER_STEPS_FILE) throw new HttpError(400, TEAM_BROWSER_ONLY);
     if (parts[0].toLowerCase() === ENTRY.toLowerCase()) throw new HttpError(400, "附属文件不能覆盖 SKILL.md");
     if (member && !/^references\/.+\.md$/.test(path)) throw new HttpError(400, "成员只能保存 references/ 下的 Markdown（.md）文件");
-    return { path, content, file: checkedPath(app.libraryDir, [...paths, ...parts], "file") };
+    return { path, content, file: checkedSkillPath(app.libraryDir, [...paths, ...parts], "file") };
   });
-  const updated = new Set(writes.map(w => key(w.path)));
-  if (updated.size !== writes.length || writes.some(w => {
-    const parts = key(w.path).split("/");
-    return parts.slice(1).some((_, i) => updated.has(parts.slice(0, i + 1).join("/")));
-  })) throw new HttpError(400, "附属文件的路径重复或互相冲突");
+  const updated = checkAttachmentPaths(writes.map(w => w.path));
   if (member) {
     const current = lstatSync(dir, { throwIfNoEntry: false }) ? walkFiles(dir) : [];
-    const keptBytes = current.filter(f => key(f.path).startsWith("references/") && !updated.has(key(f.path))).reduce((n, f) => n + f.bytes, 0);
+    const keptBytes = current.filter(f => skillPathKey(f.path).startsWith("references/") && !updated.has(skillPathKey(f.path))).reduce((n, f) => n + f.bytes, 0);
     if (keptBytes + writes.reduce((n, f) => n + Buffer.byteLength(f.content), 0) > referenceBytes)
       throw new HttpError(400, `references/ 下的文件合计不能超过 ${referenceBytes / 1024} KB（${referenceBytes} 字节）`);
   }
@@ -209,7 +192,7 @@ export function setPersonalSkillStatus(app: App, userId: string, name: string, s
 
 export function deletePersonalSkill(app: App, userId: string, name: string, actor: Actor): void {
   const paths = skillParts(userId, name);
-  const dir = checkedPath(app.libraryDir, paths, "directory");
+  const dir = checkedSkillPath(app.libraryDir, paths, "directory");
   if (!lstatSync(dir, { throwIfNoEntry: false })) throw missing(name);
   rmSync(dir, { recursive: true });
   commitPersonalSkill(app, userId, name, "delete", actor);
@@ -234,7 +217,7 @@ export async function takeBackSkill(app: App, name: string, userId: string): Pro
   await requireHostAccount(app, userId);
   await requirePerm(app, userId, "agents.manage");
   checkId(name, "技能名称");
-  const entry = checkedPath(app.libraryDir, ["_skills", name, ENTRY], "file");
+  const entry = checkedSkillPath(app.libraryDir, ["_skills", name, ENTRY], "file");
   if (!lstatSync(entry, { throwIfNoEntry: false })) throw missing(name);
   splitFrontmatter(readFileSync(entry, "utf8"));
   const dir = dirname(entry);
@@ -262,7 +245,7 @@ export async function takeBackSkill(app: App, name: string, userId: string): Pro
   const browserStat = lstatSync(browserDir, { throwIfNoEntry: false });
   if (browserStat?.isSymbolicLink() || (browserStat?.isDirectory() && lstatSync(join(browserDir, steps), { throwIfNoEntry: false })))
     throw new HttpError(409, TEAM_BROWSER_ONLY);
-  checkedPath(app.libraryDir, ["skill-groups.json"], "file");
+  checkedSkillPath(app.libraryDir, ["skill-groups.json"], "file");
   const groups = loadSkillGroups(app);
   if (Object.hasOwn(groups.skills, name) && groups.skills[name].origin)
     throw new HttpError(409, `技能 ${name} 从外部 Agent 接管而来，仍由团队层同步，不能收回为个人技能`);

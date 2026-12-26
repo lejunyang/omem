@@ -12,6 +12,7 @@ import { can } from "../../kernel/identity/permissions.ts";
 import { findSkill, skillHeld, skillEditedByOwner, saveSkill, findAgentSpec, saveAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { one } from "../../core/db.ts";
 import { upkeepRoles } from "../../core/config.ts";
+import { moduleRoleFile } from "../../kernel/agent/role-catalog.ts";
 import { updateRoleMeta } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { addRunEvent } from "../../kernel/agent/run/runs.ts";
 import { hiddenSkills } from "../../context/skills/tools/library.ts";
@@ -147,30 +148,27 @@ function registerSaveSkillTool() {
           }
         }
       }
+      const target = !methodBatch && a.attach !== false ? a.agent ?? ownProfile(ctx) : null;
+      if (target) {
+        checkProfile(ctx, target);
+        // A disabled module still reserves its role names, but cannot accept a skill.
+        moduleRoleFile(target);
+      }
       const before = await beforeBehavior(ctx, targetSkill, fileNames);
       const sk = await saveSkill(ctx.app, { name: a.name, description: a.description, body: a.body, files, status: "active", runId: ctx.runId }, ctx.actor);
       await noteBehavior(ctx, targetSkill, sk.name, before, a, fileNames);
       if (a.from_recording) await (await import("../../adapters/remote/recording/recordings.ts")).updateRecording(ctx.app, a.from_recording, { skill: sk.name });
-      // Skills are reusable global files; "belonging to" an agent means being listed in
-      // that spec's frontmatter. Name the target when teaching as the main assistant;
-      // inside a spec the new skill defaults onto that spec.
-      let attachedTo: string | null = null;
-      if (!methodBatch && a.attach !== false) {
-        const target = a.agent ?? ownProfile(ctx);
-        if (target) {
-          checkProfile(ctx, target);
-          const spec = findAgentSpec(ctx.app, target);
-          const mount = { kind: spec ? "agent" : "role", id: target } as const;
-          const priorMount = await beforeBehavior(ctx, mount);
-          if (spec) {
-            if (!spec.skills.includes(sk.name)) saveAgentSpec(ctx.app, { name: target, skills: [...spec.skills, sk.name] }, ctx.actor);
-          } else updateRoleMeta(ctx.app, target, (m) => (m.skills.includes(sk.name) ? m : { ...m, skills: [...m.skills, sk.name] }), ctx.actor);
-          await noteBehavior(ctx, mount, target, priorMount, { ...a, change_effect: `「${target}」以后可以用技能「${sk.name}」。` });
-          attachedTo = target;
-        }
+      if (target) {
+        const spec = findAgentSpec(ctx.app, target);
+        const mount = { kind: spec ? "agent" : "role", id: target } as const;
+        const priorMount = await beforeBehavior(ctx, mount);
+        if (spec) {
+          if (!spec.skills.includes(sk.name)) saveAgentSpec(ctx.app, { name: target, skills: [...spec.skills, sk.name] }, ctx.actor);
+        } else updateRoleMeta(ctx.app, target, (m) => (m.skills.includes(sk.name) ? m : { ...m, skills: [...m.skills, sk.name] }), ctx.actor);
+        await noteBehavior(ctx, mount, target, priorMount, { ...a, change_effect: `「${target}」以后可以用技能「${sk.name}」。` });
       }
-      const where = attachedTo ? `，并挂到 ${attachedTo}` : "";
-      if (ctx.role === "dreamer" && ctx.runId && attachedTo) await addRunEvent(ctx.app, ctx.runId, "dream-skill", { name: sk.name, agent: attachedTo });
+      const where = target ? `，并挂到 ${target}` : "";
+      if (ctx.role === "dreamer" && ctx.runId && target) await addRunEvent(ctx.app, ctx.runId, "dream-skill", { name: sk.name, agent: target });
       return `已保存技能 ${sk.name}${where}，已经生效${ctx.actor === "agent" && ctx.runId ? "；宿主会告诉本人改了什么，本人 7 天内可以撤回" : ""}。`;
     },
   });
