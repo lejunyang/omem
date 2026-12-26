@@ -90,6 +90,8 @@ export function writeSql(sql:string,known:Map<string,TableShape>): (Statement & 
     const replace=verb==="replace" || mode==="replace";
     if (replace && table.triggers?.includes("delete")) return {error:"REPLACE 会额外触发删除触发器"};
     const values=top(p,into+2,"values");
+    const query=values===p.length;
+    if (replace && query && top(p,into+2,"from")<p.length) return {error:"REPLACE 的来源查询可能有多行，数不出写了几行"};
     const cols=p[into+2]?.text==="(" ? splitArgs(p.slice(into+3,closing(p,into+2))).map(a=>key(a[0])) : table.columns;
     const end=values<p.length ? closing(p,values+1) : p.length;
     const args=splitArgs(p.slice(values+2,end)).map(render);
@@ -103,7 +105,7 @@ export function writeSql(sql:string,known:Map<string,TableShape>): (Statement & 
     if ((projection || hasConflict || replace || ignore) && end<p.length && p[end+1]?.text===",") return {error:"逐行冲突处理需要单行 VALUES"};
     if (hasConflict && target.some(c=>!input(c))) return {error:"冲突键缺少插入值"};
     const match=(keys:string[])=>keys.map(c=>q(c)+"="+input(c)).join(" and ");
-    if (p[into+2]?.text!=="(" && values<p.length) p[into+1].text+="("+cols.map(q)+")";
+    if (p[into+2]?.text!=="(" && (values<p.length || word(p[into+2])==="select")) p[into+1].text+="("+cols.map(q)+")";
     for (let i=values+1;i<end;i++) if (word(p[i])==="from" && key(p[i+1])===name)
       p[i+1].text=`(select * from ${q(name)} limit 18446744073709551615) as ${q(name)}`;
     let text=(replace?"replace":"insert")+" "+render(p.slice(into,hasConflict?conflict-1:p.length));
@@ -114,7 +116,13 @@ export function writeSql(sql:string,known:Map<string,TableShape>): (Statement & 
     }
     if (replace) write.changes="replace";
     if (ignore) {
-      if (mode==="ignore") write.ignore=[1062,1048,1364,3819];
+      if (query) {
+        // 来源查询可能有多行：逐行跳过冲突的，不能因为一行让整条语句失败。套一层，来源里有同名的表和列也不混。
+        const at=top(p,into+2,"select");
+        const source=(start>0?render(p.slice(0,start))+" ":"")+render(p.slice(at,hasConflict?conflict-1:p.length));
+        text=`insert ${render(p.slice(into,at))} select * from (${source}) as _source(${cols.map((_,i)=>"_"+i)}) on duplicate key update ${q(rowid)}=${q(name)}.${q(rowid)}`;
+      }
+      else if (mode==="ignore") write.ignore=[1062,1048,1364,3819];
       else if (!target.length || !multiple) write.ignore=[1062];
       else write.before={...statement(`select 1 from ${q(name)} where ${match(target)} for update`),purpose:"skip"};
     } else if (hasConflict) {

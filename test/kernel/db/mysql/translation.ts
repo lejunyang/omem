@@ -151,6 +151,9 @@ export async function writeCases(mysql:Client,db:Db) {
     "insert or replace into kv(key,value) values('m2:b','2')",
     "replace into kv(key,value) values('m2:b','3')",
     "insert or replace into kv(key,value) select 'm2:b','4' where exists(select 1 from kv where key='missing')",
+    "insert or ignore into kv(key,value) select 'm2:a','9' union all select 'm2:c','9'",
+    "insert or ignore into kv select key,'8' from kv where key like 'm2:%'",
+    "delete from kv where key='m2:c' returning key,value",
     "update kv set value=value||'!' where rowid in (select rowid from kv where key like 'm2:%' order by key limit 1)",
     "update kv set value=k.value from (select value from kv where key='m2:b') k where kv.key='m2:a'",
     "update kv set value=value||'x' where key like 'm2:%' returning key,value",
@@ -167,6 +170,9 @@ export async function writeCases(mysql:Client,db:Db) {
     "update chunks set embedding=embedding where id=7",
     "update chunks set title=title where id=7",
     "select count(*) n from vector_log where chunk_id=7",
+    "insert into stored_file_refs values('sources','r','n1','t')",
+    "insert or ignore into stored_file_refs select 'sources','r',value,'t' from json_each('[\"n1\",\"n2\",\"n3\"]') where typeof(value)='text'",
+    "select name from stored_file_refs where ref='r' order by name",
   ];
   const calls:SqlInvocation[]=[];
   await dbTurn(async()=>{

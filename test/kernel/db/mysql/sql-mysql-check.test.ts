@@ -30,7 +30,7 @@ it("MySQL 翻译按步骤重排参数，拒绝虚表和没有安全译法的写�
   expect(t.mysql?.write?.changes).toBe("locked");
   for(const sql of ["select rowid from chunks_fts","select * from vec_chunks",
     "update kv set key=value,value=key","select json_extract(?, '$.a', '$.b')",
-    "insert into kv values('a','b') on conflict do update set value='c'"])
+    "insert into kv values('a','b') on conflict do update set value='c'","replace into kv select key,'1' from kv"])
     expect(translate(sql,"mysql").unsupported,sql).not.toEqual([]);
 });
 
