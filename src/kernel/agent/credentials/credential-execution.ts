@@ -3,7 +3,7 @@ import { dbBegun, dbTurn } from "../../../core/db.ts";
 import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../core/users.ts";
-import { commandLine } from "../commands/command-gate.ts";
+import { commandGate, commandLine } from "../commands/command-gate.ts";
 import { actingAs } from "../../identity/run-subjects.ts";
 import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
 import { authorizeDynamicRead } from "./dynamic-loan.ts";
@@ -158,7 +158,12 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
       const result = await credentialOutcome(app, requester, runId, { command: command.name, args, code: last.code, output: own.output }, false);
       if (!result.reason || result.reason === "failed") {
         const failure = { execution: last, output: own.output, unrecognized: result.unrecognized };
-        if (await retryUnrecognized(ctx, entry, args, failure, eligible)) return unknownOwnerRun(ctx, entry, args, display, failure, eligible, runSignal);
+        if (await retryUnrecognized(ctx, entry, args, failure, eligible)) {
+          const retry = await unknownOwnerRun(ctx, entry, args, display, failure, eligible, runSignal);
+          if ("original" in retry && retry.original && ctx.tools?.has("report_command_trouble") && result.notice)
+            return { ...retry, notice: [retry.notice, result.notice].filter(Boolean).join(" ") };
+          return retry;
+        }
         return { execution: last, notice: result.notice };
       }
       reason = result.reason;
@@ -440,6 +445,13 @@ export async function reportedFailure(ctx: ToolContext & { runId: string }, entr
   await accepted();
   const caller: Caller = { ...ctx, userId: requester, runId, commandCwd: executed.cwd, operation: checked.operation };
   let follow: { execution?: Execution; notice?: string; message?: string } | undefined;
+  // A report may arrive minutes later. It carries neither the original gate decision nor
+  // a one-use approval. A fresh approval, if needed, belongs to a new command invocation.
+  if (path === "fallback" || path === "lend") {
+    const gate = await commandGate(app, ctx, { command: executed.command, args, cwd: executed.cwd ?? "", credentialExecution: true }, undefined, true);
+    if (gate.decision !== "allow" || !await live())
+      return { outcome, holder: executed.holder, follow: { notice: "当前命令规则或运行状态不允许自动重查，未换用其他登录。" } };
+  }
   if (path === "fallback") follow = await fallbackExecution(caller, entry, args, display, live, runSignal, true, trouble);
   else if (path === "lend") {
     // What the command wrapper asks for after a denial it was told about (retryDenied): lending only, never his login again.

@@ -28,7 +28,7 @@ import { createAsk, registerAskHandler } from "../../asks/asks.ts";
 import { commandLine } from "./command-gate.ts";
 import { loginTroubleHandlers } from "./channel-points.ts";
 import { shownArgv } from "./command-args.ts";
-import { baseName, executedCommands, failureHint, rememberExecuted, type ExecutedCommand } from "./command-record.ts";
+import { baseName, clearFailure, executedCommands, failureHint, rememberExecuted, type ExecutedCommand } from "./command-record.ts";
 import { borrowedAiLogin, commandWords, credentialCommand, reportable } from "../credentials/credential-outcome.ts";
 import { commandRateLimited, commandSucceeded, learnedTrouble, rememberReport } from "../../../loops/improve/command-learning.ts";
 import { checkedApplyUrl, KIND_TEXT, LOGIN_KINDS, reportCredentialTrouble } from "../credentials/credential-report.ts";
@@ -75,6 +75,7 @@ export async function commandFailed(ctx: ToolContext, b: { command: string; args
   }
   const holder = ctx.commandHomeUser ?? OWNER, seen = { plugin: "", program: baseName(b.command), argsHash: digest(b.args), holder, runId: ctx.runId! };
   if (b.code === 0) {
+    clearFailure(ctx.runId!, b.command, b.args);
     await commandSucceeded(ctx.app, seen, () => true);
     return {};
   }
@@ -87,29 +88,36 @@ export async function commandFailed(ctx: ToolContext, b: { command: string; args
     return { notice: `${learned.notice}\n${text}` };
   }
   if (ctx.tools && !ctx.tools.has("report_command_trouble")) return {};
-  const notice = failureHint(ctx.runId!, b.command);
+  const notice = failureHint(ctx.runId!, entry);
   return notice ? { notice } : {};
 }
 
 /** A command the gate lets run whose success would prove a report waiting for it (commandFailed with exit code 0). */
 export async function watchSuccess(ctx: ToolContext, command: string, args: string[]) {
   if (!eligible(ctx)) return false;
+  if (executedCommands(ctx.runId!, command, args).some(e => !e.plugin && !e.reported)) return true;
   return !!await one(ctx.app.db, "select 1 from command_trouble_reports where plugin='' and program=? and args_hash=? and holder=? limit 1",
     baseName(command), digest(args), ctx.commandHomeUser ?? OWNER);
 }
 
 function notSeen(runId: string) {
-  const recent = executedCommands(runId).slice(0, 5).map(e => `- ${shown(e.command, e.args)}（退出码 ${e.code}）`);
-  return `omem 没看到这条命令的执行：这一轮半小时内没有经 omem 以这组参数运行过它又失败（成功了的不记），命令和参数要和运行时一字不差。${COVERED}，没法核对，不会按报告处理` +
+  const recent = executedCommands(runId).slice(0, 5).map(e => `- ${baseName(e.command)}（退出码 ${e.code}，execution_id=${e.executionId}）`);
+  return `omem 没看到这条命令的执行：这一轮半小时内没有经 omem 以这组参数运行过它又失败，请核对命令名和执行编号。${COVERED}，没法核对，不会按报告处理` +
     (recent.length ? `。最近运行过的：\n${recent.join("\n")}` : "。");
 }
 
-export async function reportCommandTrouble(ctx: ToolContext, a: TroubleReport) {
+export async function reportCommandTrouble(ctx: ToolContext, input: Omit<TroubleReport, "args"> & { args?: string[]; execution_id?: string }) {
   if (!eligible(ctx)) throw new HttpError(403, "只有 omem 自己的运行能报告它刚运行的命令为什么失败");
   const runId = ctx.runId!;
+  if (!input.execution_id && !input.args) throw new HttpError(400, "请填输出里的 execution_id 或运行时的 args");
+  const byId = input.execution_id ? executedCommands(runId, input.command).find(e => e.executionId === input.execution_id) : undefined;
+  if (input.execution_id && !byId) throw new HttpError(404, "本轮没有这个程序的执行编号，或编号已过期");
+  const a: TroubleReport = { ...input, args: input.args ?? byId!.args };
   const [last] = executedCommands(runId, a.command, a.args);
+  if (byId && byId !== last) throw new HttpError(409, "执行编号与参数不符，或同一条命令已经重新运行，请以最新结果为准");
   if (last?.reported) throw new HttpError(409, "这次执行已经报告过了；原样再运行一次，omem 会按现在的情况处理");
-  if (last && last.code === 0 && last.reason !== "denied") throw new HttpError(409, "这次执行成功了（退出码 0），不能报告成失败");
+  if (last && !last.reason && (last.plugin || !last.code))
+    throw new HttpError(409, "这次执行成功了，不能报告成失败");
   // Run in a terminal that cannot run the protected commands (no run token there): not a sandbox, not a login.
   if (!last && ctx.tools?.has("run_protected_command")) {
     const { protectedCall, useToolInstead } = await import("../sandbox/protected-run.ts");
@@ -121,6 +129,8 @@ export async function reportCommandTrouble(ctx: ToolContext, a: TroubleReport) {
   if (a.kind === "missing_tool") return missingTool(ctx, runId, a, last);
   if (!last) throw new HttpError(404, notSeen(runId));
   if (commandRateLimited(last.output)) return "这次命令遇到服务限流，请稍后重试。没有更改登录或权限记录。";
+  if (last.loginBlocked || last.code === 0 && last.reason === "failed" && !last.failedEnvelope)
+    return "这次执行已有明确诊断，不能根据报告切换账号或改动登录状态。请按原始报错处理。";
   const report = { ...a, kind: a.kind };
   if (last.plugin) {
     const entry = credentialCommand(last.command, last.args);

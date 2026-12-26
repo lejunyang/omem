@@ -282,8 +282,9 @@ async function reportOutcome(code, output, streams) {
     if (res.value.retryUnknown) {
       try {
         const retry = await ask(false, true);
-        return retry.original ? { notice: retry.notice } : retry.execution ? { execution: retry.execution, notice: retry.notice } : {};
-      } catch { return {}; }
+        if (!retry.original && retry.execution) return { execution: retry.execution, notice: retry.notice };
+        return { notice: [retry.notice, res.value.notice].filter(Boolean).join(" ") };
+      } catch { return { notice: res.value.notice }; }
     }
     // Failed for a reason omem did not recognize: a line on how the agent may say why (report_command_trouble).
     if (!reason) return typeof res.value?.notice === "string" ? { notice: res.value.notice } : {};

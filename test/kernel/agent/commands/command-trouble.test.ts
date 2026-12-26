@@ -68,7 +68,9 @@ it("不归凭据插件的命令失败：垫片记下这次执行，提示每轮�
   const second = await wrapper(["list", "--all"], "error: something else\n");
   expect(second.code).toBe(3);
   expect(second.err).not.toContain("[omem]");
-  // A success is not recorded as a failure.
+  // A subsequent success supersedes a failure that the agent has not reported yet.
+  expect((await wrapper(["list", "--all"], "")).code).toBe(0);
+  expect((await report({ args: ["list", "--all"], kind: "no_login" })).isError).toBe(true);
   expect((await wrapper(["ok"], "")).code).toBe(0);
   const out = await report({ args: ["list"], kind: "no_login", why: "输出写着 not logged in" });
   expect(out.isError, out.text).toBe(false);

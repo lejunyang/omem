@@ -10,7 +10,7 @@ import { commandGateDir, gatePaths } from "../../../../src/kernel/agent/commands
 import { knownAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { credentialHold, registerCredential, stopCredentialLogins } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
-import { credentialOutcome } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
+import { credentialOutcome, executedCommands } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { beginCommandTurn, callTool, issueToolToken, revokeToolToken, toolContextForToken, trackCommandTurns } from "../../../../src/agents/tools.ts";
@@ -131,12 +131,13 @@ it("输出里没有的链接不采用；没运行过、成功了、已被插件�
   expect(out.text).toContain("没有采用");
   expect(out.text).not.toContain(made);
   expect((await knownAccess(app, kind, "project:sample", "reader"))?.apply_url).toBeNull();
-  // A command this run never ran with these arguments: the recent ones are listed so the agent can copy them.
+  // A miss lists short references without copying any prior arguments.
   const none = await report(["show", "--project", "other"], { kind: "denied" });
   expect(none.isError).toBe(true);
   expect(none.text).toContain("omem 没看到这条命令的执行");
   expect(none.text).toContain("最近运行过的");
-  expect(none.text).toContain("show --project sample");
+  expect(none.text).toContain("execution_id=");
+  expect(none.text).not.toContain("show --project sample");
   await outcome(read, 0, "{\"ok\":true}");
   expect((await report(read, { kind: "denied" })).text).toContain("成功");
   // The plugin's own patterns still decide first, and that execution is already handled.
@@ -367,4 +368,88 @@ it("通用拒绝也走已有只读资源的重查流程，写入、缺资源和�
   // The outcome endpoint alone cannot initiate an execution or contact the lender.
   expect(verify).not.toHaveBeenCalled();
   expect(await notes()).toEqual([]);
+});
+
+it("执行编号只认本轮同程序最新的一次失败，不能串参数、覆盖成功或重复报告", async () => {
+  const ctx = (await toolContextForToken(app, token))!;
+  const failed = async (args: string[]) => {
+    const { notice } = await outcome(args, 1, deniedText);
+    expect(notice).not.toContain(args.at(-1));
+    return /execution_id=([\da-f]{16})/.exec(notice)![1]!;
+  };
+  const args = ["show", "--project", "long-query-" + "x".repeat(400)];
+  const id = await failed(args);
+  const tell = (execution_id: string, extra = {}) => callTool(ctx, "report_command_trouble",
+    { command: name, execution_id, kind: "denied", why: "服务拒绝查询", ...extra });
+  expect((await tell(id, { command: "different" })).isError).toBe(true);
+  expect((await tell(id, { args: read })).isError).toBe(true);
+  const other = (await createRun(app, { userId: "reader", kind: "ask", spaceId: "personal-reader", title: "第二轮", input: {} })).id;
+  expect((await callTool({ ...ctx, runId: other }, "report_command_trouble",
+    { command: name, execution_id: id, kind: "denied", why: "拒绝" })).isError).toBe(true);
+  const newer = await failed(args);
+  expect(newer).not.toBe(id);
+  expect((await tell(id)).isError).toBe(true);
+  await outcome(args, 0, '{"ok":true}');
+  expect((await tell(newer)).isError).toBe(true);
+  expect(verify).not.toHaveBeenCalled();
+  const stale = await failed(args);
+  executedCommands(runId, name, args)[0]!.at -= 31 * 60_000;
+  expect((await tell(stale)).isError).toBe(true);
+  const latest = await failed(args);
+  const results = await Promise.all([tell(latest), tell(latest)]);
+  expect(results.filter(r => !r.isError)).toHaveLength(1);
+  expect(verify).toHaveBeenCalledTimes(1);
+  expect(verify).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ command: { name, args } }));
+
+});
+
+it("退出码零但协议明确失败仍能报告，认证、服务端和插件已判定的失败不能改判", async () => {
+  const args = ["show", "--project", "sample"];
+  const r = await outcome(args, 0, '{"isError":true,"content":[]}');
+  const id = /execution_id=([\da-f]{16})/.exec(r.notice)![1];
+  const out = await report(args, { kind: "denied", execution_id: id, args: undefined });
+  expect(out.isError, out.text).toBe(false);
+  expect(out.text).toContain("sample-owner");
+  const blocked = async (code: number, message: string) => {
+    await outcome(read, code, message);
+    expect((await report(read, { kind: "denied" })).text).toMatch(/明确诊断|成功/);
+  };
+  await blocked(1, "HTTP 401");
+  await blocked(0, '{"ok":false,"error":{"code":503}}');
+  await withHook(() => ({ reason: "ok" }));
+  await blocked(4, deniedText);
+  await withHook(() => ({ reason: "failed", why: "参数有误" }));
+  await blocked(4, deniedText);
+  expect(verify).toHaveBeenCalledTimes(1);
+});
+
+it("申请链接要完整出现并符合域名限制，不把丢弃的链接交给插件或后续流程", async () => {
+  drop();
+  const hook = vi.fn<NonNullable<CredentialCommand["outcome"]>>(() => null);
+  drop = await registerCredential("fixture", { id: "account", name: "示例账号", login: waitingLogin,
+    provides: { commands: [{ name, outcome: hook, outcomes: { applyHosts: ["apply.example.test"] } }] } }, () => ({}), app);
+  for (const [output, link] of [[deniedText, url.slice(0,-1)], [deniedText.replace("apply.", "other."), url.replace("apply.", "other.")]] as const) {
+    await outcome(read, 1, output);
+    const r = await report(read, { kind: "denied", apply_url: link });
+    expect(r.text).toContain("没有采用");
+    expect(r.text).not.toContain(link);
+    expect(hook.mock.calls.at(-1)![0].reported?.applyUrl).toBeUndefined();
+  }
+  const results = await all(app.db, "select data from run_events where run_id=? and data like '%commandTrouble%'", runId);
+  expect(JSON.stringify(results)).not.toContain("https://");
+});
+
+it("AI 报告之后也要按发起人当前的规则核对，不借用上一次的审批", async () => {
+  app.config.credentials.ownerFallback = true;
+  for (const action of ["deny", "approve"] as const) {
+    const args = ["show", "--project", action];
+    await outcome(args, 1, deniedText);
+    app.config.security.operationRules = [{ id: "rule", revision: 1, enabled: true, action, match: { kind: "command", executable: name } }];
+    const result = await report(args, { kind: "denied" });
+    expect(result.text).toContain("当前命令规则");
+    expect(result.text).not.toContain("sample-owner");
+  }
+  expect(verify).not.toHaveBeenCalled();
+  expect(await listAsks(app, { status: "pending" })).toEqual([]);
+  expect(await all(app.db, "select 1 from audit_events where action='credentials.command'")).toEqual([]);
 });

@@ -307,7 +307,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   // not success; conversely, a value in a successful row may not invalidate a login.
   const declaredResult = declared && (req.code !== 0 || declared.reason === "denied" || common) ? declared : undefined;
   if (!verdict && !hook && !declaredResult && (common?.limited || (req.code !== 0 && !common?.definitive && commandRateLimited(req.output)))) {
-    record("failed");
+    record("failed").loginBlocked = true;
     return { reason: "failed", notice: "服务限流，稍后再试。保留当前登录和权限记录。" };
   }
   // A new protocol signal may start a resource precheck, never the legacy no-precheck
@@ -340,6 +340,10 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   const hookLink = !verdict && hook && hook.reason !== "ok" ? hook.applyUrl : null;
   if (result.applyUrl && result.applyUrl !== hookLink && !applyHostAllowed(command, result.applyUrl)) result.applyUrl = null;
   const recorded = verdict ? undefined : record(diagnosticDenial ? "denied" : result.reason);
+  if (recorded && result.reason === "failed") {
+    recorded.loginBlocked = !!hook || !!common?.definitive;
+    recorded.failedEnvelope = req.code === 0 && !!common && !recorded.loginBlocked;
+  }
   if (!verdict) await commandFailedElsewhere(app, seen, req.output);
   if (result.reason === "failed") {
     if (diagnosticDenial) {
@@ -357,7 +361,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       return { reason: "failed", notice: "这条命令未通过认证，不能据此判断账号已过期。" };
     if (!hook && !declaredResult && common?.definitive)
       return { reason: "failed", notice: "命令返回了错误，未确认是账号或权限问题。" };
-    const hint = failureHint(runId, req.command);
+    const hint = recorded && !recorded.loginBlocked ? failureHint(runId, recorded) : undefined;
     // An explicit plugin verdict is authoritative, even when its exit code says otherwise.
     return { ...result, ...(!hook && !common?.definitive && { unrecognized: true }), ...(hint && { notice: hint }) };
   }
