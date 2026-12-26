@@ -12,7 +12,7 @@ import HostListEditor from "./HostListEditor.vue";
 import type { AdminSettings } from "./use-admin-settings";
 
 // 管理页「允许助手使用的站点」（设计稿 admin-sites-*，方案 docs/v2/adapters/browser-extension.md 第四节「站点名单」「审的是写请求」「本人在不在场」）。
-// 名单就是功能的开关：空的时候后台不向 omem 登记、不领任务；加了站点就登记（background/bridge/bridge-service.ts）。
+// 站点名单只管页面操作。名单为空时，开启标签页清单权限也会登记（background/bridge/bridge-service.ts）。
 // 这里照后台的状态说清楚现在是哪种（关着 / 已登记 / 连不上 omem），每个站点后面写最近用过几次（后台最近 50 条记录里的写请求判定）。
 // 第二张卡是这台浏览器：在 omem 里叫什么（可改，改了重新登记）、怎么算在场、在场也要问的写请求链到 omem 的操作规则。
 // 稿子里每个站点“能做什么”的下拉、“你不在时借这台浏览器的登录”开关、后台标签页上限都没有后台设置，这次不放。
@@ -30,8 +30,13 @@ function describe(pattern: string): string {
 
 const status = computed(() => {
   const value = state.value;
-  if (!props.settings.sites.value.length || (value && !value.enabled)) return { tone: "default" as const, text: "名单是空的，助手操作这台浏览器的功能关着：扩展不向 omem 登记，也不领任务。加上一个站点就打开。" };
-  if (!value) return { tone: "default" as const, text: "正在读通道的状态…" };
+  if (!props.settings.loaded.value || !value) return { tone: "default" as const, text: "正在读取助手权限…" };
+  if (!props.settings.sites.value.length) {
+    const text = value.enabled
+      ? "你已允许助手查看标签页清单。连上 omem 后，扩展仍会登记，助手可以提出整理方案。"
+      : "添加站点后，助手才能读取或操作相应网页。查看标签页清单的权限在「标签页」里单独设置。";
+    return { tone: "default" as const, text };
+  }
   if (value.connected) return { tone: "ok" as const, text: `已登记到 omem，叫「${value.browser.name}」：助手可以在名单里的站点上用这台浏览器。` };
   if (value.error) return { tone: "warn" as const, text: `连不上 omem（${value.error}），扩展在自动重试。` };
   return { tone: "default" as const, text: "正在向 omem 登记。一直停在这里时，看看「omem 连接」里有没有连上并登录。" };
@@ -69,12 +74,12 @@ function openRules(): void {
 <template>
   <section class="adm-card" aria-labelledby="adm-sites-title" data-testid="admin-sites">
     <h2 id="adm-sites-title">允许助手使用的站点<span class="ui-grow" /><UiBadge>{{ settings.sites.value.length }} 个</UiBadge></h2>
-    <p class="adm-lead">助手只能在这些站点上读页面、点、填、发请求，用的是你在这台浏览器里的登录。读放行；写请求你在场时放行，不在场时没见过的要你批准。名单之外的站点，助手什么都不做。</p>
+    <p class="adm-lead">助手可以用你在这些站点的登录读取页面、点击、填写和发请求。要打开名单外的站点，会先问你。</p>
     <UiNotice :tone="status.tone" :live="false" data-testid="admin-sites-status">{{ status.text }}</UiNotice>
     <HostListEditor
       :items="settings.sites.value"
       label="允许助手使用的站点"
-      empty="名单是空的：助手不会在这台浏览器里打开或读任何站点。"
+      empty="名单为空，助手不能读取或操作网页。"
       :describe="describe"
       testid="admin-sites"
       @change="settings.setSites"
@@ -82,7 +87,7 @@ function openRules(): void {
   </section>
   <section class="adm-card" aria-labelledby="adm-browser-title" data-testid="admin-browser">
     <h2 id="adm-browser-title">这台浏览器和你在不在场</h2>
-    <p class="adm-lead">在场时写请求直接放行，侧边栏「操作」页实时列出，随时可以暂停；不在场时没见过的写请求要你批准，批了才发。</p>
+    <p class="adm-lead">写请求先按操作规则判断。没有匹配规则时，你在场就放行，不在场先问你。侧边栏「操作」页可以随时暂停。</p>
     <div>
       <UiSetRow bare wrap title="在 omem 里叫什么" sub="有几台浏览器在线时，你和助手靠这个名字分清是哪一台。">
         <template #under>

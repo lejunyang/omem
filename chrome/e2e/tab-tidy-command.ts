@@ -198,6 +198,11 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
       await ext.evaluate(() => chrome.storage.local.set({ "omem.assistant.sites": [] }));
       await message({ type: "omem-tabs:settings:set", settings: { allowAssistant: true } });
       await waitCondition(() => (fixture.hellos.at(-1) as { sites: string[] })?.sites.length === 0);
+      // 空名单仍会为标签页整理登记。管理页不能告诉本人后台已断开。
+      await ext.goto(new URL("options.html#sites", ext.url()).href);
+      const status = ext.getByTestId("admin-sites-status");
+      await status.filter({ hasText: "已允许助手查看标签页清单" }).waitFor({ timeout: 10_000 });
+      assert.doesNotMatch(await status.innerText(), /不向 omem 登记/);
       const overview = await fixture.waitResult(fixture.task("tabs-overview")); const snapshot = overview.result as unknown as TabSnapshot;
       const target = snapshot.tabs.find(t => t.url.startsWith(fixture.origin))!;
       const p: TabPlan = { groups: [], close: [{ tabId: target.tabId, reason: "暂时不用" }], stash: [] };
@@ -209,6 +214,8 @@ const runTabTidy: BrowserCommand<["local" | "stash" | "ask" | "channel" | "alarm
       const pending = await message<{ proposal: TabProposal; pendingCount: number }>({ type: "omem-tabs:proposal:get" });
       assert.equal(pending.pendingCount, 1); assert.equal(pending.proposal.taskId, task.taskId); assert.equal(fixture.judges.length, 0);
       await message({ type: "omem-tabs:proposal:dismiss", id: pending.proposal.id });
+      await message({ type: "omem-tabs:settings:set", settings: { allowAssistant: false } });
+      await status.filter({ hasText: "添加站点后" }).waitFor({ timeout: 10_000 });
     }
   } finally { await fixture.close(); await ext.close(); }
 };
