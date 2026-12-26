@@ -1,7 +1,8 @@
 import { seqMap } from "../../../src/core/seq.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
-import { all, one, run, type SqlParams } from "../../../src/core/db.ts";
+import * as db from "../../../src/core/db.ts";
+import { all, one, run } from "../../../src/core/db.ts";
 import { levelCandidates, levelEvidence, type LevelCandidate } from "../../../src/context/sources/quality/levels.ts";
 import { levelOf, levelSql, reviewLevelAudit, reviewQueue, setAttention, setNodeLevel } from "../../../src/context/sources/intake/attention.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -12,8 +13,8 @@ import { aiText, aiTextLabel } from "../../../src/kernel/agent/ai/model-names.ts
 import { saveProbe } from "../../../src/loops/improve/probe.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
 import { recordCheck } from "../../../src/context/wiki/verify.ts";
-import { pgMode, testApp } from "../../helpers.ts";
-import { postgresPlan, usesIndex } from "../../db-backends.ts";
+import { testApp } from "../../helpers.ts";
+import { queryPlan } from "../../db-backends.ts";
 
 type TestApp = Awaited<ReturnType<typeof testApp>>;
 const apps: TestApp[] = [];
@@ -395,44 +396,18 @@ it("aggregates level accuracy across writer pipelines in the same window without
 
 it("bounds a nightly pass over 100k sources, sharing one catalog across four folders and reading only sampled titles", async () => {
   const app = await setup();
-  await run(app.db, `with recursive n(i) as (values(1) union all select i+1 from n where i<100000)
-    insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at,attention,attention_by,attention_at)
-    select 'large-'||i,'personal','doc','library/' || case when i%2=0 then 'a/' else 'b/' end || case when i%4=0 then 'deep/' else '' end || i||'.md',
-      '示例材料 '||i,'hash','示例正文',datetime('now'),datetime('now'),
-      case when i%14=0 then 'ignore' else null end, case when i%14=0 then 'agent' else 'owner' end,datetime('now') from n`);
+  // 分批写入同一批材料，给每条插入语句留出建索引和运行触发器的时间。
+  for (let from = 0; from < 100_000; from += 10_000) {
+    await run(app.db, `with recursive n(i) as (values(${from + 1}) union all select i+1 from n where i<${from + 10_000})
+      insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at,attention,attention_by,attention_at)
+      select 'large-'||i,'personal','doc','library/' || case when i%2=0 then 'a/' else 'b/' end || case when i%4=0 then 'deep/' else '' end || i||'.md',
+        '示例材料 '||i,'hash','示例正文',datetime('now'),datetime('now'),
+        case when i%14=0 then 'ignore' else null end, case when i%14=0 then 'agent' else 'owner' end,datetime('now') from n`);
+  }
   // Seed decisions without warming the catalog: measure the cold nightly pass, not setting levels.
   for (const [key, level] of [['dir:library', 'reference'], ['dir:library/a', 'ignore'], ['dir:library/b', 'normal'], ['dir:library/a/deep', 'focus']])
     await run(app.db, "insert into source_node_levels(space_id,node_key,level,by,updated_at) values('personal',?,?,'agent',?)", key, level, new Date().toISOString());
-  const prepare = app.db.prepare.bind(app.db);
-  let documentRows = 0;
-  let titleRows = 0;
-  let titleIds = 0;
-  let titleQuery: [string, SqlParams] | undefined;
-  const queries = vi.spyOn(app.db, 'prepare').mockImplementation((sql) => {
-    const stmt = prepare(sql);
-    const documents = sql.includes('from sources s left join runs');
-    const titles = sql.startsWith('select s.id, s.title from json_each(?)');
-    if (documents || titles) {
-      const read = stmt.all.bind(stmt);
-      vi.spyOn(stmt, 'all').mockImplementation((...params) => {
-        const rows = read(...params);
-        if (documents) documentRows += rows.length;
-        else {
-          titleRows += rows.length;
-          titleIds += JSON.parse(String(params[0])).length;
-          // PostgreSQL: the statement is planned after the pass, outside this spy.
-          if (pgMode) titleQuery = [sql, params];
-          else {
-            const plan = prepare('explain query plan ' + sql).all(...params).map((r) => String(r.detail));
-            expect(plan.some((detail) => detail.includes('sqlite_autoindex_sources_1 (id=?)'))).toBe(true);
-            expect(plan.some((detail) => detail.includes('sources_space'))).toBe(false);
-          }
-        }
-        return rows;
-      });
-    }
-    return stmt;
-  });
+  const queries = vi.spyOn(db, 'all');
   const start = performance.now();
   await catalog(app, 'personal');
   const built = performance.now();
@@ -444,20 +419,26 @@ it("bounds a nightly pass over 100k sources, sharing one catalog across four fol
   expect(picked[0]).toMatchObject({ key: "dir:library", sources: 100000 });
   expect(picked.filter((c) => c.type === 'node')).toHaveLength(4);
   expect(picked[0].path).toBe('library');
+  let documentRows = 0, titleRows = 0, titleIds = 0;
+  for (const [i, [, sql, ...params]] of queries.mock.calls.slice().entries()) {
+    if (sql.includes('from sources s left join runs')) documentRows += (await queries.mock.results[i].value).length;
+    if (!sql.startsWith('select s.id, s.title from json_each(?)')) continue;
+    titleRows += (await queries.mock.results[i].value).length;
+    titleIds += JSON.parse(String(params[0])).length;
+    const plan = await queryPlan(app.db, sql, params, ['sources_pkey']);
+    if (plan.sqlite) expect(plan.sqlite).toContain('sqlite_autoindex_sources_1 (id=?)');
+    if (plan.mysql) expect(plan.mysql.find(row => row.table === 's')?.key, JSON.stringify(plan.mysql)).toBe('PRIMARY');
+    else expect(plan.sqlite ?? plan.postgres).not.toContain('sources_space');
+  }
   expect(documentRows).toBe(2);
   expect(titleRows).toBe(15);
   expect(titleIds).toBe(15);
-  if (titleQuery) {
-    const pg = (await postgresPlan(app.db, titleQuery[0], titleQuery[1], ['sources_pkey']))!;
-    expect(usesIndex(pg, 'sources_pkey'), pg).toBe(true);
-    expect(pg).not.toContain('sources_space');
-  }
-  expect(queries.mock.calls.filter(([sql]) => sql.startsWith(ROW_SQL))).toHaveLength(1);
+  expect(queries.mock.calls.filter(([, sql]) => sql.startsWith(ROW_SQL))).toHaveLength(1);
   expect(evidence.split("\n").filter((s) => s.startsWith("- "))).toHaveLength(15);
   expect(finished - start).toBeLessThan(10000);
   console.info(`定级审计规模：100000 材料、4 个目录、7142 个单篇定级；冷目录构建 ${(built - start).toFixed(1)} ms；选样 ${(chosen - built).toFixed(1)} ms；15 个标题 ${(finished - chosen).toFixed(1)} ms；主线程合计 ${(finished - start).toFixed(1)} ms`);
   // A folder-only budget never queries single-document candidates.
   queries.mockClear();
   expect((await levelCandidates(app, 2)).map((c) => c.type)).toEqual(['node', 'node']);
-  expect(queries.mock.calls.some(([sql]) => sql.includes('from sources s left join runs'))).toBe(false);
+  expect(queries.mock.calls.some(([, sql]) => sql.includes('from sources s left join runs'))).toBe(false);
 });
