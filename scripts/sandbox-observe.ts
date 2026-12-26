@@ -7,7 +7,7 @@ import { omemHome } from "../src/core/home.ts";
 import { moduleList } from "../src/app/module-list.ts";
 import { runKinds } from "../src/kernel/agent/run/run-kinds.ts";
 import { agentProfileSchema } from "../src/kernel/config/agent.ts";
-import { databaseSchema, databaseSelection } from "../src/kernel/db/sql-driver/config.ts";
+import { databaseSchema, databaseSelection, type DatabaseConfig } from "../src/kernel/db/sql-driver/config.ts";
 
 const kinds = new Set<string>([...runKinds, ...moduleList.flatMap(m => Object.keys(m.runKinds ?? {}))]);
 const kindOf = (name: unknown) => typeof name === "string" && kinds.has(name) ? name : "unknown";
@@ -117,17 +117,48 @@ export function observationText(report: Awaited<ReturnType<typeof observeSandbox
   return lines.join("\n");
 }
 
-if (import.meta.main) {
-  const { values } = parseArgs({ options: { home: { type: "string" }, days: { type: "string" }, json: { type: "boolean" } } });
-  const home = values.home ?? omemHome();
-  const days = Number(values.days ?? 7);
-  if (!Number.isInteger(days) || days < 1 || days > 30) throw new Error("--days 只接受 1 到 30 的整数");
-  const database = databaseSelection(databaseSchema.parse(readConfigDocument(home).database));
-  const db = database.backend === "sqlite" ? openSqliteFile(join(home, "omem.db"), { readOnly: true, timeout: 1000 })
+async function openObservationDb(home: string, database: DatabaseConfig) {
+  return database.backend === "sqlite" ? openSqliteFile(join(home, "omem.db"), { readOnly: true, timeout: 1000 })
     : database.backend === "postgres" ? await (await import("../src/kernel/db/sql-driver/open.ts")).openPostgresDb(home, { database }, { readOnly: true })
     : await (await import("../src/kernel/db/sql-driver/open.ts")).openMysqlDb(home, { database }, { readOnly: true });
+}
+
+const errors = {
+  arguments: "参数无效。请检查 --home、--days 和 --json。",
+  days: "--days 只接受 1 到 30 的整数",
+  config: "无法读取沙箱观察所需的数据库配置，请检查数据目录和配置文件。",
+  database: "无法以只读方式打开数据库，请检查连接和读取权限。",
+  report: "无法读取运行记录或生成沙箱观察报告，请检查数据库版本和读取权限。",
+};
+
+/** Driver and parser errors can contain credentials, paths or pieces of the configuration. */
+export async function observationCli(args: string[], open = openObservationDb) {
+  let stage: keyof typeof errors = "arguments";
   try {
-    const report = await observeSandbox(db, days);
-    console.log(values.json ? JSON.stringify(report) : observationText(report));
-  } finally { db.close(); }
+    const { values } = parseArgs({ args, options: { home: { type: "string" }, days: { type: "string" }, json: { type: "boolean" } } });
+    stage = "days";
+    const days = Number(values.days ?? 7);
+    if (!Number.isInteger(days) || days < 1 || days > 30) throw new Error(errors.days);
+    stage = "config";
+    const home = values.home ?? omemHome();
+    const database = databaseSelection(databaseSchema.parse(readConfigDocument(home).database));
+    stage = "database";
+    const db = await open(home, database);
+    try {
+      stage = "report";
+      const report = await observeSandbox(db, days);
+      return { ok: true, text: values.json ? JSON.stringify(report) : observationText(report) };
+    } finally { db.close(); }
+  } catch {
+    return { ok: false, text: args.includes("--json") ? JSON.stringify({ error: stage }) : errors[stage] };
+  }
+}
+
+if (import.meta.main) {
+  const result = await observationCli(process.argv.slice(2));
+  if (result.ok) console.log(result.text);
+  else {
+    console.error(result.text);
+    process.exitCode = 1;
+  }
 }
