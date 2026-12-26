@@ -82,7 +82,7 @@ export class App {
     mkdirSync(home, { recursive: true });
     const config = loadConfig(home);
     const app = new App(home, config, await openDatabase(home, config));
-    if (dbBackend(app.db) === "postgres") {
+    if (config.node.mode !== "relay" && dbBackend(app.db) === "postgres") {
       // Selects the full-text ranking (rebuilding beside the active index when it changed); queries go on meanwhile.
       void import("../context/search/postgres/postgres-text.ts").then(({ preparePostgresTextIndex }) => dbAfter(() => preparePostgresTextIndex(app))).then(({ ready }) => ready)
         .catch((error: unknown) => dbAfter(async () => {

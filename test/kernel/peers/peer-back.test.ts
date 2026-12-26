@@ -20,7 +20,7 @@ async function node(id: string, config: object = {}) {
   const home = mkdtempSync(join(tmpdir(), `omem-peerback-${id}-`));
   writeFileSync(join(home, "config.json"), JSON.stringify(config));
   const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
-  b.app.config.node = { id };
+  b.app.config.node.id = id;
   b.app.config.token = `owner-${id}`;
   servers.push(b.server);
   return { app: b.app, home };
@@ -38,12 +38,21 @@ describe("calling back a device that dials out", () => {
   it("lets the devices it reaches call it: requests, the raw stream, its ACP agent; off revokes", async () => {
     // The laptop reaches the relay directly and the server only through the relay; neither reaches it.
     const laptop = await node("laptop", { agents: { profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")] }] } });
-    const relay = await node("relay");
+    const relay = await node("relay", { node: { mode: "relay" } });
+    const headers = { authorization: "Bearer owner-relay" };
+    const url = relay.app.baseUrl;
+    expect((await fetch(url + "/api/peers")).status).toBe(401);
+    expect(await (await fetch(url + "/api/settings", { headers })).json()).toMatchObject({ agents: [], config: { node: { mode: "relay" } } });
+    for (const route of ["/api/runs", "/api/peer/snapshot", "/api/peer/tools", "/api/agents", "/api/schedules", "/api/ide/cli"])
+      expect((await fetch(url + route, { headers })).status, route).toBe(404);
+    for (const route of ["/api/agents/quota/refresh", "/api/peer/exec", "/api/peer/tool", "/api/ask"])
+      expect((await fetch(url + route, { method: "POST", headers })).status, route).toBe(404);
     const server = await node("server");
     await addPeer(relay.app, (await invite(server.app, { userId: "owner", url: server.app.baseUrl! })).code);
     await addPeer(laptop.app, (await invite(relay.app, { userId: "owner", url: relay.app.baseUrl! })).code);
     await addPeer(laptop.app, (await invite(server.app, { userId: "owner", url: "http://unreachable.invalid" })).code, { via: "relay" });
 
+    expect(await peerJson(laptop.app, "server", "/api/diag")).toMatchObject({ node: "server" });
     await setServeBack(laptop.app, "relay", true);
     await setServeBack(laptop.app, "server", true);
     await until(() => backState(laptop.app, "relay").serving?.state === "connected" && backState(laptop.app, "server").serving?.state === "connected");

@@ -4,6 +4,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { App } from "../../../core/app.ts";
+import { relayOnly } from "../../base/node-mode.ts";
 import { hostAccount } from "../../identity/space-jobs.ts";
 import { one, run, dbTurn, dbAfter } from "../../../core/db.ts";
 import type { AgentProfile } from "../../../core/config.ts";
@@ -365,8 +366,12 @@ async function readClaude(app: App, p: AgentProfile, signal?: AbortSignal): Prom
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 60_000);
   try {
-    // /usage is a local command: Claude Code answers it without the model.
-    const r = await withNetworkPolicy(app, acp, { signal: signal ? AbortSignal.any([signal, ctrl.signal]) : ctrl.signal }, (profile, guarded) => runAcp({ ...profile, model: undefined, effort: undefined }, { app, cwd, cleanup, prompt: "/usage", modes: ["read-only"], signal: guarded }, () => {}));
+    // An unsupported /usage is also saved as a user message. Suppress the transcript at
+    // creation time: other apps can import it before session/delete, which not all adapters offer.
+    const newSessionMeta = { claudeCode: { options: { persistSession: false } } };
+    const r = await withNetworkPolicy(app, acp, { signal: signal ? AbortSignal.any([signal, ctrl.signal]) : ctrl.signal }, (profile, guarded) => runAcp({ ...profile, model: undefined, effort: undefined }, { app, cwd, cleanup, newSessionMeta, prompt: "/usage", modes: ["read-only"], signal: guarded }, () => {}));
+    if (/unknown skill:\s*usage/i.test(r.text)) throw new Error("当前 Claude Code 不支持 /usage，无法主动查询额度");
+    if (!r.text.trim()) throw new Error("Claude Code 没有返回额度信息，请确认当前版本支持 /usage 并已登录订阅账号");
     const parsed = parseClaudeUsage(r.text);
     if (!parsed.windows.length)
       throw new Error(/^## Usage/m.test(r.text) && !/### Limits/.test(r.text) ? "Claude Code 没有报套餐额度（没登录订阅账号，或用的是 API Key）" : `没有从 /usage 的回答里读到额度：${r.text.slice(0, 160)}`);
@@ -448,6 +453,7 @@ export async function quotaProfiles(app: App) {
  */
 export function startQuotaWatch(app: App) {
   const tick = async () => {
+    if (relayOnly(app)) return;
     const since = new Date(Date.now() - 6 * 3_600_000).toISOString();
     for (const p of await quotaProfiles(app)) {
       const used = await one(app.db, "select 1 from runs where json_extract(ai, '$.profile') in (select value from json_each(?)) and coalesce(finished_at, started_at) >= ? and coalesce(user_id, 'owner') = 'owner' limit 1", JSON.stringify(sameSource(app, p)), since);

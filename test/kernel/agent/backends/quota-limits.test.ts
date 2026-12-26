@@ -1,7 +1,9 @@
+import { join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { AgentProfile } from "../../../../src/core/config.ts";
 import { acquire } from "../../../../src/kernel/agent/backends/capacity.ts";
-import { claudeRateLimitEvent, noteRateLimit, parseClaudeUsage, parseCodexRateLimits, parseResetText, perDayLeft, quotaAvoid, quotaEvents, quotaView } from "../../../../src/kernel/agent/accounts/quota.ts";
+import { refreshQuota, claudeRateLimitEvent, noteRateLimit, parseClaudeUsage, parseCodexRateLimits, parseResetText, perDayLeft, quotaAvoid, quotaEvents, quotaView } from "../../../../src/kernel/agent/accounts/quota.ts";
 import type { AgentEvent } from "../../../../src/kernel/agent/types.ts";
 import { testApp } from "../../../helpers.ts";
 
@@ -25,6 +27,19 @@ describe("plan usage limits", () => {
       },
     });
     expect(plus.windows.map((w) => [w.name, w.usedPercent, w.model])).toEqual([["5h", 40, undefined], ["7d", 10, undefined], ["7d · GPT-Spark", 5, "gpt-spark"]]);
+  });
+
+  it("opens the Claude quota probe without persistence even when /usage is unsupported", async () => {
+    const app = await testApp();
+    const meta = join(app.home, "meta.jsonl");
+    const profile = p("claude", undefined, { command: process.execPath, args: [resolve("test/fake-acp-agent.ts")],
+      idleTimeoutMs: 10_000, env: { FAKE_MODE: "quota", FAKE_SESSION_META: meta } });
+    try {
+      const result = await refreshQuota(app, profile, 0);
+      expect(result?.error).toContain("不支持 /usage");
+      expect(await refreshQuota(app, profile)).toEqual(result);
+      expect(JSON.parse(readFileSync(meta, "utf8"))).toEqual({ claudeCode: { options: { persistSession: false } } });
+    } finally { app.db.close(); }
   });
 
   it("reads Claude's /usage answer", () => {

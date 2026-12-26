@@ -112,13 +112,18 @@ export async function registerPeerRoutes(server: FastifyInstance, app: App) {
     reply.type("application/x-tar");
     return reply.send(filesStream(app, names as string[]));
   });
+  await registerDeviceRoutes(server, app, false);
+}
+
+/** Pairing, reverse connections and forwarding. No local tools, exec or snapshot routes. */
+export async function registerDeviceRoutes(server: FastifyInstance, app: App, relay: boolean) {
   // Settings → 设备: the devices this one can reach (tokens never leave), the ones holding a
   // pairing token of this one, pairing both ways, and which of a device's agents to use here.
   const peerView = async () => {
     const { listPeers, localUrls, nodeId } = await import("../peers.ts");
     const { pairedTokens } = await import("../../../core/users.ts");
     const { backState } = await import("../peer-back.ts");
-    const agents = app.config.agents.profiles.filter((p) => p.peer).map((p) => ({ id: p.id, name: p.name ?? p.id, peer: p.peer!.id, agent: p.peer!.agent }));
+    const agents = relay ? [] : app.config.agents.profiles.filter((p) => p.peer).map((p) => ({ id: p.id, name: p.name ?? p.id, peer: p.peer!.id, agent: p.peer!.agent }));
     return {
       node: nodeId(app),
       urls: localUrls(app),
@@ -187,7 +192,7 @@ export async function registerPeerRoutes(server: FastifyInstance, app: App) {
       return { online: false, error: (e as Error).message, agents: [] };
     }
   });
-  server.post("/api/peer/agents", async (req) => {
+  if (!relay) server.post("/api/peer/agents", async (req) => {
     const b = q(z.object({ peer: z.string().min(1), agent: z.string().min(1), name: z.string().optional(), use: z.boolean() }), req.body);
     const { dropPeerAgents, findPeer } = await import("../peers.ts");
     if (!findPeer(app, b.peer)) throw new HttpError(404, `没有名为 ${b.peer} 的设备`);
