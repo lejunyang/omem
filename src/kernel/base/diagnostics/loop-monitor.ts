@@ -108,11 +108,11 @@ export function noteSync(name: string, start: number, detail?: string) {
   }
 }
 
-/** Run a synchronous step under a name; slow ones are reported with any stall they cause. */
-export async function syncSpan<T>(name: string, fn: () => T | Promise<T>): Promise<T> {
+/** Run a synchronous step under a name; slow ones are reported with any stall they cause. Of one that waits, what it does before that. */
+export function syncSpan<T>(name: string, fn: () => T): T {
   const start = performance.now();
   try {
-    return await fn();
+    return fn();
   } finally {
     noteSync(name, start);
   }
@@ -237,7 +237,7 @@ export function takeLoopWindow() {
 }
 
 /** Run a step started by a timer or an event under a name: marked as started, and timed when slow. */
-export async function timed<T>(name: string, fn: () => T): Promise<T> {
+export function timed<T>(name: string, fn: () => T): T {
   mark(name);
   return syncSpan(name, fn);
 }

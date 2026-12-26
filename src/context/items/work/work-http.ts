@@ -5,7 +5,7 @@ import { audit, can } from "../../../kernel/identity/permissions.ts";
 import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 import { requireOpenClass } from "../../../kernel/modules/context-classes.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, setKv, dbTurn } from "../../../core/db.ts";
+import { all, one, run, setKv, dbRead } from "../../../core/db.ts";
 import { accessibleSpaces, findUser, OWNER, waitingName } from "../../../core/users.ts";
 import { HttpError, json, newId, now, zonedParts, zoneMidnight } from "../../../core/util.ts";
 import { lineAccess, requireItem, requireLine, writableParents } from "../access.ts";
@@ -293,7 +293,7 @@ export function registerWorkRoutes(server: FastifyInstance, app: App, who: (req:
 export function registerWorkCoreRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   server.get("/api/pending", async (req) => pendingActions(app, who(req)));
   // The routine work on one's own lines (items/member-routine.ts): whether it runs and why not.
-  server.get("/api/work/routine", async (req) => dbTurn(async () => {
+  server.get("/api/work/routine", async (req) => dbRead(async () => {
     const q = body(z.object({ user: z.string().max(100).optional() }), req.query);
     const target = q.user ?? who(req);
     if (target !== who(req) && who(req) !== OWNER && !await can(app, who(req), "settings.members")) throw new HttpError(403, "只能看自己的");
@@ -310,20 +310,20 @@ export function registerWorkCoreRoutes(server: FastifyInstance, app: App, who: (
     return r;
   });
   // 成员的助手 (core/member-assist.ts): the owner's defaults and overrides; each member's view of them.
-  server.get("/api/members/assist", async () => dbTurn(async () => membersAssist(app)));
+  server.get("/api/members/assist", async () => dbRead(async () => membersAssist(app)));
   server.put("/api/members/assist", async (req) => {
     const b = body(z.object({ defaults: z.record(z.string(), z.unknown()).optional(), people: z.record(z.string().max(100), z.record(z.string(), z.unknown()).nullable()).optional() }), req.body);
     await setAssist(app, b as AssistPatch);
     await audit(app, who(req), "settings.update", "settings", { changes: { members: ["members.assist"] }, people: Object.keys(b.people ?? {}) });
     return membersAssist(app);
   });
-  server.get("/api/members/:id/assist", async (req) => dbTurn(async () => {
+  server.get("/api/members/:id/assist", async (req) => dbRead(async () => {
     const id = (req.params as { id: string }).id;
     const u = await findUser(app, id);
     if (!u || u.role === "owner") throw new HttpError(404, "没有这个成员");
     return { ...await assistView(app, id), defaults: app.config.members.assist.defaults, ownerTodayAt: todayAtFor(app, OWNER) };
   }));
-  server.get("/api/me/assist", async (req) => dbTurn(async () => (who(req) === OWNER ? { owner: true } : await assistView(app, who(req)))));
+  server.get("/api/me/assist", async (req) => dbRead(async () => (who(req) === OWNER ? { owner: true } : await assistView(app, who(req)))));
   // 成员自己的推送、每日事项卡，和团队线问进度的时段、能不能在群里 @ 他。
   server.put("/api/me/assist", async (req) => {
     if (who(req) === OWNER) throw new HttpError(400, "本人的推送和每天的卡在 设置 → 通知与打扰 里改");
@@ -357,7 +357,7 @@ export function registerWorkCoreRoutes(server: FastifyInstance, app: App, who: (
 /** The lines module's (src/context/items/lines/module.ts): the work page, a line's or work item's page, its people and next steps. */
 export function registerLineRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   // Someone other than the owner: the lines they may read and their own (items/member-work.ts).
-  server.get("/api/work", async (req) => dbTurn(async () => (who(req) === OWNER ? workOverview(app, OWNER) : memberOverview(app, who(req)))));
+  server.get("/api/work", async (req) => dbRead(async () => (who(req) === OWNER ? workOverview(app, OWNER) : memberOverview(app, who(req)))));
   server.get("/api/work/activities", async (req) => {
     const q = body(z.object({ from: z.string().optional(), to: z.string().optional(), type: z.string().optional(), origin: z.string().optional(), line: z.string().optional(), noise: z.coerce.boolean().optional() }), req.query);
     return workActivities(app, who(req), q);
@@ -390,7 +390,7 @@ export function registerLineRoutes(server: FastifyInstance, app: App, who: (req:
     await app.emit({ type: "changed", entity: "item", id, spaceId: line.spaceId });
     return { ask };
   });
-  server.get("/api/work/:id", async (req) => dbTurn(async () => {
+  server.get("/api/work/:id", async (req) => dbRead(async () => {
     const id = (req.params as { id: string }).id;
     if (who(req) !== OWNER) return memberDetail(app, id, who(req));
     const d = await workDetail(app, id, OWNER);

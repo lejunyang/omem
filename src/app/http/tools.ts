@@ -10,7 +10,7 @@ import { createMcpServer } from "../../kernel/tools/mcp-server.ts";
 import { addRunEvent, getRun } from "../../kernel/agent/run/runs.ts";
 import { callTool, contextToolNames, mcpTools, onToolTokenRevoked, outsideCommandTurn, toolContextForToken } from "../../agents/tools.ts";
 import type { App } from "../../core/app.ts";
-import { one, dbTurn } from "../../core/db.ts";
+import { one, dbTurn, dbRead } from "../../core/db.ts";
 import { sameCommandIdentity, executionPermit, pendingExecution } from "../../kernel/agent/commands/command-executor.ts";
 import { approvedExecution, credentialExecution, lendResource, memberExecution, ownerFallback, prepareUnknownRetry, readOnlyCall } from "../../kernel/agent/credentials/credential-execution.ts";
 import { borrowedAiLogin, credentialCommand, credentialOutcome, guestCredential, outcomeSchema, reportable } from "../../kernel/agent/credentials/credential-outcome.ts";
@@ -64,7 +64,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
     const { backend, id, userId } = z.object({ backend: z.string(), id: z.string(), userId: z.string().optional() }).parse(req.body);
     return confirmProbe(app, backend, id, userId ?? who(req), who(req));
   });
-  server.get("/api/me/cloud-tools", async req => dbTurn(async () => ({ profiles: await cloudBackendStatus(app, who(req)) })));
+  server.get("/api/me/cloud-tools", async req => dbRead(async () => ({ profiles: await cloudBackendStatus(app, who(req)) })));
   server.post("/api/me/cloud-tools/probe", async req => {
     const body = z.object({ backend: z.string() }).strict().parse(req.body);
     return probeCloud(app, body.backend, undefined, who(req));

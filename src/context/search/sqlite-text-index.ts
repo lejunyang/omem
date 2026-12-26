@@ -36,16 +36,15 @@ export class SQLiteTextIndex implements TextIndexBackend {
     if (!records.length) return;
     const d = definitions[kind];
     await withinTx(this.db, async () => {
-      const insert = stmt(this.db, `insert into ${d.table}(rowid,${d.columns}) values(?,?,?)`);
-      const remove = stmt(this.db, `delete from ${d.table} where rowid = ?`);
       // Chunks use their actual integer primary key; replacement is bounded by the supplied batch.
       if (kind === "chunk") {
-        for (const record of records) {
-          await remove.run(Number(record.id));
-          await insert.run(Number(record.id), record.titleTerms.join(" "), record.bodyTerms.join(" "));
-        }
+        await run(this.db, `delete from ${d.table} where rowid in (select value from json_each(?))`, JSON.stringify(records.map((r) => Number(r.id))));
+        await run(this.db, `insert into ${d.table}(rowid,${d.columns}) select json_extract(value,'$[0]'), json_extract(value,'$[1]'), json_extract(value,'$[2]') from json_each(?)`,
+          JSON.stringify([...new Map(records.map((r) => [Number(r.id), [Number(r.id), r.titleTerms.join(" "), r.bodyTerms.join(" ")]])).values()]));
         return;
       }
+      const insert = stmt(this.db, `insert into ${d.table}(rowid,${d.columns}) values(?,?,?)`);
+      const remove = stmt(this.db, `delete from ${d.table} where rowid = ?`);
       for (const record of records) {
         const existing = await this.mappedRowid(kind, record.id);
         if (existing !== undefined) await remove.run(existing);
@@ -57,15 +56,12 @@ export class SQLiteTextIndex implements TextIndexBackend {
   async remove(kind: TextKind, ids: string[]) {
     if (!ids.length) return;
     const d = definitions[kind];
+    // In one statement each: dropping an index takes out hundreds of thousands of rows.
     await withinTx(this.db, async () => {
-      const remove = stmt(this.db, `delete from ${d.table} where rowid = ?`);
-      for (const id of ids) {
-        const rowid = kind === "chunk" ? Number(id) : await this.mappedRowid(kind, id);
-        if (rowid !== undefined) {
-          await remove.run(rowid);
-          if (d.map) await run(this.db, `delete from ${d.map} where rowid = ?`, rowid);
-        }
-      }
+      const given = JSON.stringify(kind === "chunk" ? ids.map(Number) : ids);
+      const rowids = kind === "chunk" ? given : JSON.stringify((await all<{ rowid: number }>(this.db, `select rowid from ${d.map} where ${d.key} in (select value from json_each(?))`, given)).map((r) => r.rowid));
+      await run(this.db, `delete from ${d.table} where rowid in (select value from json_each(?))`, rowids);
+      if (d.map) await run(this.db, `delete from ${d.map} where rowid in (select value from json_each(?))`, rowids);
     });
   }
   /** A single bounded read, with mappings kept inside SQLite. */

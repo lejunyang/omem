@@ -1,5 +1,5 @@
 import { seqMap } from "../../../../core/seq.ts";
-import { dbTurn } from "../../../../kernel/db/turn.ts";
+import { dbTurn, dbRead } from "../../../../kernel/db/turn.ts";
 import { larkConfig } from "./config.ts";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../../core/app.ts";
@@ -125,7 +125,7 @@ export async function registerLarkMessageRoutes(server: FastifyInstance, app: Ap
   const { q, who } = await import("../../../../kernel/http/request.ts");
   const { sendStoredFile } = await import("../../../../kernel/http/files.ts");
   // Chat sources captured from Feishu: messages with quotes, images and reactions for a chat-like view.
-  server.get("/api/sources/:id/messages", async (req) => dbTurn(async () => {
+  server.get("/api/sources/:id/messages", async (req) => dbRead(async () => {
     const o = q(z.object({ from: z.coerce.number().optional(), to: z.coerce.number().optional() }), req.query);
     const { sourceMessages } = await import("../messages/lark-messages.ts");
     const id = (req.params as { id: string }).id;
@@ -207,7 +207,7 @@ export async function registerRuleOptionsRoutes(server: FastifyInstance, app: Ap
       return "";
     }
   };
-  server.get("/api/rule-options", async (req) => dbTurn(async () => {
+  server.get("/api/rule-options", async (req) => dbRead(async () => {
     const [{ FIELDS, EVENT_FIELDS, OMEM_TYPE_LABEL: OMEM_TYPE_LABELS }, { OPS }] = await Promise.all([import("../../../../loops/rules/types.ts"), import("../../../../kernel/base/conditions.ts")]);
     const { larkBotInfo } = await import("../messages/lark-send.ts");
     const { ruleGroups } = await import("../../../../loops/rules/destinations.ts");
@@ -347,7 +347,7 @@ export async function registerLarkKnowledgeRoutes(server: FastifyInstance, app: 
     return k.retryFailures(app, b);
   });
   // Documents of filed knowledge bases that sit in another space (sources/kb-home.ts): list, bring home, and directories filed elsewhere.
-  server.get("/api/lark/kb-home", async (req) => dbTurn(async () => {
+  server.get("/api/lark/kb-home", async (req) => dbRead(async () => {
     ownerOnly(req);
     const o = q(z.object({ kb: z.string().max(80).optional() }), req.query ?? {});
     const h = await import("../../../../context/sources/intake/kb-home.ts");

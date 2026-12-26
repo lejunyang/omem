@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { createRun, listRuns } from "../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, dbTurn } from "../../../core/db.ts";
+import { all, one, dbRead } from "../../../core/db.ts";
 import { listSchedules, nextRuns } from "../../../kernel/runs/scheduler.ts";
 import { listSpaces } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -18,7 +18,7 @@ import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 
 export function registerMemoryRoutes(server: FastifyInstance, app: App) {
   // ----------------------------------------------------------------- memories
-  server.get("/api/memories", async (req) => dbTurn(async () => {
+  server.get("/api/memories", async (req) => dbRead(async () => {
     const o = q(
       z.object({ space: z.string().optional(), status: z.string().optional(), kind: z.string().optional(), q: z.string().optional(), tag: z.string().optional(), folder: z.string().optional(), unfiled: z.string().optional(), review: z.enum(["pending", "keep", "rewrite", "retract"]).optional() }),
       req.query,

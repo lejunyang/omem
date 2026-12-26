@@ -1,4 +1,4 @@
-import { dbTurn } from "../../core/db.ts";
+import { dbRead } from "../../core/db.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { App } from "../../core/app.ts";
 import { findUser } from "../../core/users.ts";
@@ -12,7 +12,7 @@ import { memberMentions, setMemberMentions } from "../../kernel/runs/mention-set
 
 export function registerMentionRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   // 有人找你, listed last on the rules page: the default for messages looking for the owner that no rule took.
-  server.get("/api/mentions", async (req) => dbTurn(async () => {
+  server.get("/api/mentions", async (req) => dbRead(async () => {
     const { mentionUsage } = await import("./mentions.ts");
     const c = app.config.mentions, { userId } = await hostAccount(app);
     // What became of the drafted replies lately, and what the owner did themselves; theirs alone to see.
@@ -26,7 +26,7 @@ export function registerMentionRoutes(server: FastifyInstance, app: App, who: (r
     return { ended: await (await import("./reply-ladder.ts")).endReplyRest(app, who(req), "lark", kind) };
   });
   // A member's own (docs/v2/loops/mentions.md “每个人自己的”): the owner's are the settings page's.
-  server.get("/api/mentions/mine", (req) => dbTurn(() => memberView(app, who(req))));
+  server.get("/api/mentions/mine", (req) => dbRead(() => memberView(app, who(req))));
   server.put("/api/mentions/mine", async (req) => {
     const set = selfMentionSchema.safeParse(req.body);
     if (!set.success) throw new HttpError(400, `参数不对：${set.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("；")}`);

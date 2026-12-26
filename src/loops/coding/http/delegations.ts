@@ -14,7 +14,7 @@ import { resolveRunProfile } from "../../../kernel/agent/run/runner.ts";
 import type { RoleName } from "../../../core/config.ts";
 import { cancelRun, getRun, reviewRounds } from "../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, dbTurn } from "../../../core/db.ts";
+import { all, one, dbTurn, dbRead } from "../../../core/db.ts";
 import { saveConfig } from "../../../core/config.ts";
 import { businessOf, findSpace, getSpace } from "../../../core/spaces.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -90,7 +90,7 @@ export function registerDelegationHistory(server: FastifyInstance, app: App) {
     return { text: bytes.toString("utf8") };
   });
   // One task's change, a stretch between checkpoints, everything since the viewer last looked, or the branch against another.
-  server.get("/api/runs/:id/task-diff", async (req) => dbTurn(async () => {
+  server.get("/api/runs/:id/task-diff", async (req) => dbRead(async () => {
     const id = (req.params as { id: string }).id;
     const o = q(z.object({ tasks: z.string().regex(/^[\dTt, ]+$/).optional(), from: z.coerce.number().int().min(0).optional(), to: z.coerce.number().int().min(0).optional(), since: z.enum(["viewed"]).optional(), base: z.string().max(200).regex(/^(?!-)[\w./-]+$/, "分支名不对").optional(), work: z.enum(["1"]).optional() }), req.query);
     const t = await import("../tasks/code-tasks.ts");
@@ -198,7 +198,7 @@ export function registerDelegationHistory(server: FastifyInstance, app: App) {
   }
   const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", bmp: "image/bmp", ico: "image/x-icon", svg: "image/svg+xml" };
   const imageType = (path: string) => IMAGE_TYPES[path.split(".").pop()!.toLowerCase()];
-  server.get("/api/runs/:id/file", async (req) => dbTurn(async () => {
+  server.get("/api/runs/:id/file", async (req) => dbRead(async () => {
     const f = await runFile(req);
     const meta = { from: f.from, space: f.space, path: f.path, size: f.size, ...(f.sourceId ? { sourceId: f.sourceId } : {}) };
     // Images are shown, other binaries offered as a download (…/file/raw); text comes as lines.
@@ -468,7 +468,7 @@ export function registerDelegationActions(server: FastifyInstance, app: App) {
   });
 
   // ------------------------------------------------------------------- code review (docs/v2/loops/coding/review.md)
-  server.get("/api/review-settings", async (req) => dbTurn(async () => {
+  server.get("/api/review-settings", async (req) => dbRead(async () => {
     const { reviewChecks } = await import("../review/review.ts");
     const checks = await seqMap(reviewChecks(app), async (c) => {
       let ai: { profile: string; model?: string; effort?: string } | null = null;

@@ -1,5 +1,5 @@
 import { seqFilter } from "../../core/seq.ts";
-import { dbTurn } from "../../core/db.ts";
+import { dbRead } from "../../core/db.ts";
 import { pluginBackendStatus } from "./backends/catalog.ts";
 import { commandQueries } from "./credentials/command-queries.ts";
 import { allCredentials, answerCredentialInput, logoutCredential, myCredentials, setCredentialSharing, startCredentialLogin } from "./credentials/credentials.ts";
@@ -41,7 +41,7 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     return { ok: true };
   });
   server.get("/api/credentials/all", async () => allCredentials(app));
-  server.get("/api/credentials/queries", async req => dbTurn(async () => {
+  server.get("/api/credentials/queries", async req => dbRead(async () => {
     const { command } = req.query as { command?: string };
     if (!command) throw new HttpError(400, "要给 command");
     return { queries: await commandQueries(command) };
@@ -76,7 +76,7 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     return userId;
   };
 
-  server.get("/api/me/agent-accounts", async (req) => dbTurn(async () => {
+  server.get("/api/me/agent-accounts", async (req) => dbRead(async () => {
     const id = who(req);
     return { ...await myAccounts(app, id), ...(await isAiMember(app, id) ? {
       ai: await memberAi(app, id),
@@ -119,7 +119,7 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     return { ok: true };
   });
 
-  server.get("/api/agent-accounts", async () => dbTurn(async () => allAccounts(app)));
+  server.get("/api/agent-accounts", async () => dbRead(async () => allAccounts(app)));
   server.get("/api/agent-accounts/members", async () => app.config.agents.members);
   // The order editor replaces order and login. Keep background settings unless sent.
   server.put("/api/agent-accounts/members", async req => {

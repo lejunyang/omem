@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../core/db.ts";
+import { dbRead } from "../../../core/db.ts";
 import { seqMap } from "../../../core/seq.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -7,7 +7,7 @@ import { HttpError } from "../../../core/util.ts";
 import { q, who } from "../../../kernel/http/request.ts";
 
 export function registerDigestJobRoutes(server: FastifyInstance, app: App) {
-  server.get("/api/digest-jobs", async (req) => dbTurn(async () => {
+  server.get("/api/digest-jobs", async (req) => dbRead(async () => {
     const o = q(z.object({ all: z.coerce.boolean().optional() }), req.query);
     const d = await import("../digest.ts");
     return seqMap(await d.digestsFor(app, who(req), { all: o.all, oversee: true }), async (j) => ({ ...j, mine: await d.digestUser(app, j) === who(req), ...await d.countDigest(app, j), inflight: await d.inflightCount(app, j.id), label: j.body.title ?? d.describeJob(j) }));

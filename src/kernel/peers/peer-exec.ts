@@ -15,6 +15,7 @@ import { desktopControl } from "../../core/tools.ts";
 import { HttpError } from "../../core/util.ts";
 import { hostAccount } from "../identity/space-jobs.ts";
 import { memoryHistory, memoryNow } from "../base/diagnostics/memory-watch.ts";
+import { dbStats } from "../base/diagnostics/db-watch.ts";
 import { loopStats, timed } from "../base/diagnostics/loop-monitor.ts";
 import { vectorIndex } from "../../context/search/vectors/vectors.ts";
 import { searchLatency } from "../../context/search/trace.ts";
@@ -95,7 +96,7 @@ export async function diag(app: App) {
     part("内存", () => ({ now: memoryNow(), vectorIndex: vectorIndex().stats(), searchProcess: readProcessStats(app), spawner: spawnerStats(), history: memoryHistory() })),
     // Main-thread stalls and the synchronous steps behind them (core/loop-monitor.ts).
     // With how often the source trees were built whole and how often a change was patched in (sources/catalog.ts).
-    part("事件循环", () => import("../../context/sources/catalog.ts").then((m) => ({ ...loopStats(), catalog: m.catalogStats() }))),
+    part("事件循环", () => import("../../context/sources/catalog.ts").then((m) => ({ ...loopStats(), database: dbStats(), catalog: m.catalogStats() }))),
     part("计数", () => diagnosticCounts(app)),
     part("工具耗时", () => toolLatencyCached(app, () => readProcess(app, "diagnostics").request({ op: "tool-latency" }, PART_MS))),
     part("定时任务", async () => { const next = await nextRuns(app); return (await listSchedules(app)).map((s) => ({ id: s.id, enabled: s.enabled, cron: s.cron, lastRunAt: s.lastRunAt, next: next[s.id] })); }),

@@ -1,4 +1,4 @@
-import { dbTurn } from "../../core/db.ts";
+import { dbRead } from "../../core/db.ts";
 import { seqFilter, seqMap, seqSome } from "../../core/seq.ts";
 import { ruleSummary } from "../../loops/rules/visibility.ts";
 import type { RuleInput } from "../../loops/rules/types.ts";
@@ -93,7 +93,7 @@ export function registerRuleRoutes(server: FastifyInstance, app: App) {
     return { ...r, canEdit: true, conditionText: describe(r.conditions), firings: detail ? await seqFilter(await listFirings(app, id), (f) => seen(f.eventKey)) : [] };
   });
   // What a rule needs from Feishu (meetings: lark-cli and bot permissions), with links to fix the gaps.
-  server.get("/api/rules/:id/permissions", async (req) => dbTurn(async () => {
+  server.get("/api/rules/:id/permissions", async (req) => dbRead(async () => {
     const { getRule } = await import("../../loops/rules/store.ts");
     const rule = await getRule(app, (req.params as { id: string }).id);
     await requireRuleEdit(app, who(req), rule, (await ruleView(req)).allowed);

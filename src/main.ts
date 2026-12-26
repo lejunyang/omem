@@ -21,6 +21,7 @@ import { embedPending, embedPendingMemories, embedPendingAsks, embedPendingFindi
 import { readProcess } from "./context/search/read-process.ts";
 import { fitRerankProcesses } from "./context/search/rerank.ts";
 import { startMemoryWatch } from "./kernel/base/diagnostics/memory-watch.ts";
+import { startDbWatch } from "./kernel/base/diagnostics/db-watch.ts";
 import { mark, startLoopMonitor } from "./kernel/base/diagnostics/loop-monitor.ts";
 import { startServer } from "./app/http/server.ts";
 import { syncWiki } from "./context/wiki/store.ts";
@@ -214,6 +215,7 @@ async function start(app: App, opts: BootOptions) {
     // diag.heapSampling: where the V8 heap goes, while the owner has it on (core/heap-sampling.ts).
     void import("./kernel/base/diagnostics/heap-sampling.ts").then((m) => m.startHeapSampling(app));
     startLoopMonitor();
+    startDbWatch();
     // SQLite WAL checkpoints in a worker thread, off the main thread's commits (core/wal-checkpoint.ts); nothing on PostgreSQL.
     void import("./kernel/db/wal-checkpoint.ts").then((m) => m.startWalCheckpoints(app)).catch((e) => console.warn("[omem] 启动后台 WAL 检查点失败：", (e as Error).message));
     // The service's own health by the hour, and a word to the owner when it gets clearly worse (core/health.ts).

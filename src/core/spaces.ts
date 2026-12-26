@@ -186,13 +186,28 @@ const pair = (a: string, b: string) => (a < b ? [a, b] : [b, a]);
  */
 export async function relatedSpaces(app: App, id: string, opts: { includeRejected?: boolean } = {}): Promise<SpaceRelation[]> {
   const self = await findSpace(app, id);
-  const family: SpaceRelation[] = [];
-  const parent = self?.parentId ? await findSpace(app, self.parentId) : null;
-  if (parent) family.push({ space: parent.id, name: parent.name, kind: parent.kind, note: "它所属的业务空间", origin: "owner", status: "active", evidence: "", updatedAt: self!.updatedAt, via: "parent" });
-  for (const c of await childSpaces(app, id)) family.push({ space: c.id, name: c.name, kind: c.kind, note: "它的代码仓库", origin: "owner", status: "active", evidence: "", updatedAt: c.updatedAt, via: "child" });
   const rows = await all<RelRow>(app.db, `select * from space_relations where (space_a = ? or space_b = ?) ${opts.includeRejected ? "" : "and status = 'active'"} order by updated_at desc`, id, id);
-  return [...family, ...await seqFlatMap(rows, async (r) => {
-    const other = await findSpace(app, r.space_a === id ? r.space_b : r.space_a);
+  const near = [self?.parentId, ...rows.flatMap((r) => [r.space_a, r.space_b])].filter((x) => !!x && x !== id);
+  const others = new Map((await all<Row>(app.db, "select * from spaces where id in (select value from json_each(?))", JSON.stringify(near))).map((r) => [r.id, toSpace(r)]));
+  return relationsOf(id, self, await childSpaces(app, id), rows, others);
+}
+/** The same for many at once: a page that shows every space. */
+export async function relatedSpacesOfAll(app: App): Promise<Map<string, SpaceRelation[]>> {
+  const spaces = new Map((await all<Row>(app.db, "select * from spaces order by name")).map((r) => [r.id, toSpace(r)]));
+  const children = new Map<string, Space[]>();
+  for (const s of spaces.values()) if (s.parentId) children.set(s.parentId, [...(children.get(s.parentId) ?? []), s]);
+  const rows = new Map<string, RelRow[]>();
+  for (const r of await all<RelRow>(app.db, "select * from space_relations where status = 'active' order by updated_at desc"))
+    for (const id of new Set([r.space_a, r.space_b])) rows.set(id, [...(rows.get(id) ?? []), r]);
+  return new Map([...spaces].map(([id, self]) => [id, relationsOf(id, self, children.get(id) ?? [], rows.get(id) ?? [], spaces)]));
+}
+function relationsOf(id: string, self: Space | null, children: Space[], rows: RelRow[], others: ReadonlyMap<string, Space>): SpaceRelation[] {
+  const family: SpaceRelation[] = [];
+  const parent = self?.parentId ? others.get(self.parentId) : null;
+  if (parent) family.push({ space: parent.id, name: parent.name, kind: parent.kind, note: "它所属的业务空间", origin: "owner", status: "active", evidence: "", updatedAt: self!.updatedAt, via: "parent" });
+  for (const c of children) family.push({ space: c.id, name: c.name, kind: c.kind, note: "它的代码仓库", origin: "owner", status: "active", evidence: "", updatedAt: c.updatedAt, via: "child" });
+  return [...family, ...rows.flatMap((r) => {
+    const other = others.get(r.space_a === id ? r.space_b : r.space_a);
     if (!other || family.some((f) => f.space === other.id)) return [];
     return [{ space: other.id, name: other.name, kind: other.kind, note: r.note, origin: r.origin as SpaceRelation["origin"], status: r.status as SpaceRelation["status"], evidence: r.evidence, updatedAt: r.updated_at }];
   })];

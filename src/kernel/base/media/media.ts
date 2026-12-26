@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { cpus, freemem, setPriority, totalmem } from "node:os";
 import { extname, join } from "node:path";
 import type { App } from "../../../core/app.ts";
@@ -167,29 +168,37 @@ export async function candidates(app: App, o: Pick<CompressOptions, "types" | "m
   const tried = new Map(variants.map((v) => [v.original, v]));
   const out: Candidate[] = [];
   let names: string[] = only ?? [];
-  if (!only) try { names = readdirSync(app.filesDir); } catch { /* no files yet */ }
+  if (!only) names = await readdir(app.filesDir).catch(() => []); // no files yet
+  const fitting: { name: string; type: MediaKind }[] = [];
   for (const name of names) {
     const type = mediaType(name);
     if (!o.types.includes(type as MediaKind) || outputs.has(name) || !eligible(name, type as MediaKind, o.mode)) continue;
     const v = tried.get(name);
     if (v && (v.status === "done" || v.status === "pending" || (v.mode === o.mode && v.quality === (o.mode === "lossy" ? o.quality : "") && !(o.retryFailed && v.status === "failed")))) continue;
-    const st = statSync(join(app.filesDir, name), { throwIfNoEntry: false });
-    if (!st?.isFile() || st.size < o.minBytes) continue;
-    // A copy may keep the source's mtime (CopyFile on Windows): it arrived at the latest of the three.
-    if (since && Math.max(st.mtimeMs, st.ctimeMs, st.birthtimeMs) < since) continue;
-    out.push({ name, type: type as MediaKind, bytes: st.size });
+    fitting.push({ name, type: type as MediaKind });
   }
-  return out.sort((a, b) => b.bytes - a.bytes);
+  // Tens of thousands of files: looked at some at a time, off the main thread.
+  for (let i = 0; i < fitting.length; i += 64)
+    await Promise.all(fitting.slice(i, i + 64).map(async ({ name, type }) => {
+      const st = await stat(join(app.filesDir, name)).catch(() => null);
+      if (!st?.isFile() || st.size < o.minBytes) return;
+      // A copy may keep the source's mtime (CopyFile on Windows): it arrived at the latest of the three.
+      if (since && Math.max(st.mtimeMs, st.ctimeMs, st.birthtimeMs) < since) return;
+      out.push({ name, type, bytes: st.size });
+    }));
+  return out.sort((a, b) => b.bytes - a.bytes || (a.name < b.name ? -1 : 1));
 }
 
 /** What is compressed so far, and how much the originals still on disk take. */
 export async function compressedSummary(app: App) {
   const rows = await all<Variant>(app.db, "select original, status, file, original_bytes, bytes from file_variants where status = 'done'");
   let originalBytes = 0, bytes = 0, kept = 0, keptBytes = 0;
+  // One listing instead of a look at each of tens of thousands of files.
+  const there = new Set(await readdir(app.filesDir).catch(() => [] as string[]));
   for (const r of rows) {
     originalBytes += r.original_bytes;
     bytes += r.bytes ?? 0;
-    if (existsSync(join(app.filesDir, r.original))) { kept++; keptBytes += r.original_bytes; }
+    if (there.has(r.original)) { kept++; keptBytes += r.original_bytes; }
   }
   const n = async (status: string) => (await one<{ n: number }>(app.db, "select count(*) n from file_variants where status = ?", status))?.n ?? 0;
   const failed = await n("failed");

@@ -10,7 +10,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
 import { larkConfig } from "../module/config.ts";
-import { all, dbTurn } from "../../../../core/db.ts";
+import { all, dbTurn, dbRead } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { restrictedSourceFilter } from "../../../../kernel/identity/visibility.ts";
@@ -61,7 +61,7 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
   });
 
   // ------------------------------------------------------------ lark personal
-  server.get("/api/lark/chats", async () => dbTurn(async () => {
+  server.get("/api/lark/chats", async () => dbRead(async () => {
     const { listLarkChats, capturePolicyFor } = await import("../lark-personal.ts");
     return { chats: await seqMap(await listLarkChats(app), async (c) => ({ ...c, policy: await capturePolicyFor(app, c, (await hostAccount(app)).userId) })) };
   }));
@@ -128,7 +128,7 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
     return { runId: (await startGuestTrial(app, q(guestTrialSchema, req.body))).id };
   });
   // 回答方式：这个群里有哪几种人；没选时给出按最近说话的人推出来的。
-  server.get("/api/lark/chats/:id/answers", async (req) => dbTurn(async () => chatAnswers(app, (req.params as { id: string }).id, who(req))));
+  server.get("/api/lark/chats/:id/answers", async (req) => dbRead(async () => chatAnswers(app, (req.params as { id: string }).id, who(req))));
   server.put("/api/lark/chats/:id/answers", async (req) => saveChatAnswers(app, (req.params as { id: string }).id, who(req),
     q(z.object({ audiences: z.array(z.string().min(1).max(48)).max(10) }), req.body).audiences));
   // Always read this chat and organize it (into `spaceId`, or where it goes now), or stop.
@@ -154,7 +154,7 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
     return pollLark(app);
   });
   // What the owner's lark-cli login lacks for reading knowledge bases and writing docs; POST starts a login for it.
-  server.get("/api/lark/user-permissions", async () => dbTurn(async () => {
+  server.get("/api/lark/user-permissions", async () => dbRead(async () => {
     const { missingUserScopes, cliUser } = await import("../identity/lark-auth.ts");
     return { user: await cliUser(), ...(await missingUserScopes(["wiki-read", "doc-write"])) };
   }));
@@ -166,7 +166,7 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
     return requestUserScopes(app, scopes, "在设置页补齐授权：");
   });
   // The bot apps' permissions and event subscriptions (lark-bot-check.ts), and fixing them by scan.
-  server.get("/api/lark/bot-check", async req => dbTurn(async () => {
+  server.get("/api/lark/bot-check", async req => dbRead(async () => {
     const { checkLarkBots, scanTarget } = await import("../bot/lark-bot-check.ts");
     const userId = who(req);
     const bots = await checkLarkBots(app);

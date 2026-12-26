@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { getHeapStatistics } from "node:v8";
 import type { App } from "../../../core/app.ts";
 import { all, one, run, setKv, oneAtATime, dbTurnAtFirstQuery } from "../../../core/db.ts";
+import { takeDbWindow } from "./db-watch.ts";
 import { LONG_STALL_MS, takeLoopWindow, timed, UNTIMED, type Parts } from "./loop-monitor.ts";
 import { memoryNow, rssOf } from "./memory-watch.ts";
 import { notifyHost, notifyHostRecurring, type NotifyInput } from "../../asks/notify.ts";
@@ -76,12 +77,13 @@ type Metric = { id: string; name: string; description: string; unit: string };
 const METRICS: Metric[] = [
   { id: "omem.health.loop", name: "服务主线程卡顿", unit: "", description: "常驻服务的主线程每小时卡住几次、合计多久、最长一次、延迟的 p99（m 分：stalls、stall_ms、long、max_ms、p99_ms）；卡住的时间和全部时间里，查询、git、垃圾回收各占多少毫秒，主线程实际运行了多久（in_stalls_*、all_*）。" },
   { id: "omem.health.loop_source", name: "主线程卡顿的来源", unit: "", description: "每小时的卡顿按来源（最慢的同步步骤，或期间开始的请求、工具、定时任务）分：次数（m=n）和合计毫秒（m=ms）。" },
+  { id: "omem.health.db", name: "数据库查询与等待", unit: "", description: "每小时在数据库线程上跑的查询数（queries）、合计用时（work_ms）和超过 0.2 秒的条数（slow），等空闲线程的合计与最长（query_wait_ms、max_query_wait_ms）；要写库的一段等别人写完的合计与最长（turn_wait_ms、max_turn_wait_ms），和占得最久的一段（max_turn_ms）。" },
   { id: "omem.health.search", name: "检索耗时", unit: "", description: "每小时的检索次数、慢检索次数（超过 3 秒或有通道没完成）、合计和最长耗时，以及慢检索各阶段的合计耗时（stage）。" },
   { id: "omem.health.memory", name: "服务内存", unit: "MB", description: "每小时主进程和检索进程的最高内存（RSS），主进程 V8 堆的最高值。" },
   { id: "omem.health.restarts", name: "服务重启", unit: "次", description: "常驻服务每次启动时，上一次是怎么停的（m 分：planned 正常停止或更新，crash 程序出错退出，killed 被强制结束，reboot 机器重启）。" },
   { id: "omem.health.runs", name: "运行排队与失败", unit: "", description: "每小时开始的运行数和它们排队等了多久（对话和后台分开），失败的运行数（按类型）。" },
 ];
-const MAX_KEYS = new Set(["max_ms", "p99_ms", "rss_mb", "heap_mb", "max_wait_s"]);
+const MAX_KEYS = new Set(["max_ms", "max_query_wait_ms", "max_turn_wait_ms", "max_turn_ms", "p99_ms", "rss_mb", "heap_mb", "max_wait_s"]);
 
 type Point = { metric: string; dims: Record<string, string>; value: number };
 const PART_KEYS: [keyof Parts, string][] = [["sqlMs", "sql_ms"], ["sqlN", "sql_n"], ["gitMs", "git_ms"], ["gcMs", "gc_ms"], ["cpuMs", "cpu_ms"]];
@@ -150,6 +152,10 @@ async function collect(app: App, from: number, to: number, mem: { mainRss: numbe
     add("omem.health.loop_source", { source: s.name, m: "n" }, s.n);
     add("omem.health.loop_source", { source: s.name, m: "ms" }, s.ms);
   }
+  // Queries run off the main thread: what keeps others waiting is told here, not by the stalls.
+  const db = takeDbWindow();
+  for (const [m, v] of [["queries", db.queries], ["work_ms", db.workMs], ["slow", db.slow], ["query_wait_ms", db.waitMs], ["max_query_wait_ms", db.maxWaitMs],
+    ["turns", db.turns], ["turn_wait_ms", db.turnWaitMs], ["max_turn_wait_ms", db.maxTurnWaitMs], ["max_turn_ms", db.maxTurnMs]] as const) if (v) add("omem.health.db", { m }, v);
   const search = takeSearchWindow();
   add("omem.health.search", { m: "n" }, search.n);
   add("omem.health.search", { m: "slow" }, search.slow);

@@ -4,7 +4,7 @@ import { deleteSituation, saveSituation, situationRuleId } from "../situations/s
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { all, one, run, dbTurn } from "../../core/db.ts";
+import { all, one, run, dbRead } from "../../core/db.ts";
 import { accessibleSpaces, OWNER, userName } from "../../core/users.ts";
 import { lastSkip, mayListen, memberKnobs, observableChats, requireListen, requireObservable } from "./listen-member.ts";
 import { HttpError, json, now, truncate } from "../../core/util.ts";
@@ -212,7 +212,7 @@ export function registerListenRoutes(server: FastifyInstance, app: App, who: (re
     return { ...(set ? { rule: { trigger: b.trigger, conditions: b.conditions ?? null, judge: b.judge, judgeWith: b.judgeWith } as never } : {}), ...(b.fromSentence ? { fromSentence: true } : {}), ...(b.regenerate ? { regenerate: true } : {}) };
   };
   // Each person's own: the owner's page lists his, a member's lists his (a member's are in 设置 → 成员 for the owner).
-  server.get("/api/listen", async (req) => dbTurn(async () => {
+  server.get("/api/listen", async (req) => dbRead(async () => {
     const userId = await caller(req);
     if (userId === OWNER) await defaultContext(app);
     const { kind } = parse(z.object({ kind: z.enum(["default", "place", "item", "situation"]).optional() }), req.query);

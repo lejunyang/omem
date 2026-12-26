@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 860,
+      "count": 863,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -206,7 +206,7 @@
         "src/context/search/read-process.ts": 2,
         "src/context/search/read-worker.ts": 5,
         "src/context/search/search.ts": 7,
-        "src/context/search/sqlite-text-index.ts": 13,
+        "src/context/search/sqlite-text-index.ts": 16,
         "src/context/search/uses/uses.ts": 1,
         "src/context/search/vectors/embedding-index.ts": 8,
         "src/context/search/vectors/embeddings.ts": 3,
@@ -450,7 +450,7 @@
       }
     },
     "json_extract": {
-      "count": 692,
+      "count": 693,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 3,
         "src/adapters/channels/lark/bot/actions/context.ts": 1,
@@ -531,6 +531,7 @@
         "src/context/search/asks/asks-backfill.ts": 2,
         "src/context/search/browser/browser-context-query.ts": 2,
         "src/context/search/search.ts": 1,
+        "src/context/search/sqlite-text-index.ts": 1,
         "src/context/skills/share/review.ts": 1,
         "src/context/sources/catalog/placement.ts": 1,
         "src/context/sources/code/code-baseline.ts": 1,
@@ -774,7 +775,7 @@
       }
     },
     "json_each": {
-      "count": 316,
+      "count": 322,
       "files": {
         "src/adapters/channels/lark/auth/lark-readers-sync.ts": 1,
         "src/adapters/channels/lark/board-lark-read.ts": 2,
@@ -817,7 +818,7 @@
         "src/context/search/browser/browser-context-query.ts": 2,
         "src/context/search/opening/opening.ts": 2,
         "src/context/search/search.ts": 6,
-        "src/context/search/sqlite-text-index.ts": 1,
+        "src/context/search/sqlite-text-index.ts": 6,
         "src/context/search/uses/uses.ts": 2,
         "src/context/search/vectors/finding-vectors.ts": 2,
         "src/context/search/vectors/page-vectors.ts": 1,
@@ -851,6 +852,7 @@
         "src/context/wiki/pages/storage.ts": 1,
         "src/context/work/agent-work.ts": 1,
         "src/context/work/work-board.ts": 2,
+        "src/core/spaces.ts": 1,
         "src/kernel/agent/accounts/quota.ts": 2,
         "src/kernel/agent/backends/capacity.ts": 1,
         "src/kernel/agent/backends/cloud-probe.ts": 1,
@@ -1568,7 +1570,7 @@
       }
     },
     "rowid": {
-      "count": 102,
+      "count": 105,
       "files": {
         "src/adapters/channels/lark/bot/messages.ts": 1,
         "src/adapters/channels/lark/bot/replies.ts": 1,
@@ -1581,7 +1583,7 @@
         "src/context/items/providers.ts": 1,
         "src/context/items/work/req-tests.ts": 1,
         "src/context/memory/passive.ts": 1,
-        "src/context/search/sqlite-text-index.ts": 8,
+        "src/context/search/sqlite-text-index.ts": 11,
         "src/context/sources/catalog.ts": 1,
         "src/context/sources/code/callgraph.ts": 2,
         "src/context/sources/intake/archive.ts": 2,

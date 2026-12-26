@@ -1,7 +1,7 @@
 import { seqMap } from "../../core/seq.ts";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../core/app.ts";
-import { one, dbTurn } from "../../core/db.ts";
+import { one, dbRead } from "../../core/db.ts";
 import { z } from "zod";
 import { q, who } from "../../kernel/http/request.ts";
 
@@ -10,7 +10,7 @@ export function registerQualityRoutes(server: FastifyInstance, app: App) {
     const { PAIR_LABELS, PAIR_COMMAND_ALIASES } = await import("../../loops/chat/pair/pair-labels.ts");
     return { labels: PAIR_LABELS, commands: PAIR_COMMAND_ALIASES };
   });
-  server.get("/api/quality", async () => dbTurn(async () => {
+  server.get("/api/quality", async () => dbRead(async () => {
     const { qualityOverview } = await import("../../context/sources/quality/audit.ts");
     const overview = await qualityOverview(app);
     const { catalog } = await import("../../context/sources/catalog.ts");

@@ -338,8 +338,10 @@ export async function dropWorktreeSpace(app: App, id: string): Promise<void> {
   }
   const start = performance.now();
   while (performance.now() - start < SLICE_MS) if (await dropSlice(app, id)) return Promise.resolve();
+  const before = line;
   const p = dbTurn(async () => {
     try {
+      await before;
       for (;;) {
         await pause();
         if (!json<WorktreeSettings>((await one<{ settings: string }>(app.db, "select settings from spaces where id = ?", id))?.settings, { repo: "", base: "" }).dropping) return;
@@ -352,8 +354,11 @@ export async function dropWorktreeSpace(app: App, id: string): Promise<void> {
     }
   });
   dropping.set(id, p);
+  line = p;
   return p;
 }
+/** What does not fit in the first slice goes one index after another: fifty at once would leave nobody else a gap to write in. */
+let line: Promise<void> = Promise.resolve();
 
 /** One slice of dropping space `id`: true once the space itself is gone. */
 async function dropSlice(app: App, id: string) {

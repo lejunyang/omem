@@ -1,4 +1,4 @@
-import { dbTurn, dbStart } from "../../core/db.ts";
+import { dbStart, dbRead } from "../../core/db.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
@@ -11,7 +11,7 @@ export function registerSystemRoutes(server: FastifyInstance, app: App) {
   // ------------------------------------------------------------------- peers
   // Diagnostics and a fixed set of commands for other devices (owner only), a consistent
   // snapshot for `omem peer pull`, and forwarding to peers this instance can reach.
-  server.get("/api/diag", async () => dbTurn(async () => (await import("../peers/peer-exec.ts")).diag(app)));
+  server.get("/api/diag", async () => dbRead(async () => (await import("../peers/peer-exec.ts")).diag(app)));
   // The service's own health (core/health.ts): the owner's, like diag; the data page's 服务状态.
   server.get("/api/incidents", async (req) => {
     const { incidentQuery, listIncidents } = await import("../base/diagnostics/incidents.ts");

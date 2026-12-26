@@ -1,4 +1,4 @@
-import { dbTurn } from "../../../../core/db.ts";
+import { dbRead } from "../../../../core/db.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
@@ -15,9 +15,9 @@ import { lookUpTarget, myCapture, myChats, saveMyRule, setMine, tryRule, trySent
  */
 export function registerMyCapture(server: FastifyInstance, app: App) {
   const ruleId = (req: { params: unknown }) => (req.params as { id: string }).id;
-  server.get("/api/lark/my-capture", async (req) => dbTurn(async () => myCapture(app, who(req))));
+  server.get("/api/lark/my-capture", async (req) => dbRead(async () => myCapture(app, who(req))));
   // Recent chats from Feishu's list, each with what is done with it and why. Nothing said in them is read.
-  server.get("/api/lark/my-capture/chats", async (req) => dbTurn(async () => ({ chats: await myChats(app, who(req)) })));
+  server.get("/api/lark/my-capture/chats", async (req) => dbRead(async () => ({ chats: await myChats(app, who(req)) })));
   server.put("/api/lark/my-capture/setting", async (req) => {
     const b = q(captureSettingSchema.pick({ name: true, collect: true, scope: true }).extend({ target: z.string().trim().min(1).max(1000) }), req.body);
     return setMine(app, who(req), b.target, { name: b.name, collect: b.collect, scope: b.scope });

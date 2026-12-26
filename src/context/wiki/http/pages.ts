@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { PageBrief } from "../../../kernel/agent/jobs.ts";
 import { createRun } from "../../../kernel/agent/run/runs.ts";
 import type { App } from "../../../core/app.ts";
-import { all, one, dbTurn } from "../../../core/db.ts";
+import { all, one, dbRead } from "../../../core/db.ts";
 import { HttpError } from "../../../core/util.ts";
 import { audit, can, isOwner } from "../../../kernel/identity/permissions.ts";
 import { canWrite } from "../../../core/users.ts";
@@ -18,7 +18,7 @@ import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 export function registerWikiRoutes(server: FastifyInstance, app: App) {
   // --------------------------------------------------------------------- wiki
   server.get("/api/wiki/kinds", async req => kindList(await formatScope(app, req, "wiki.view"), (req.query as { templates?: string }).templates === "1"));
-  server.get("/api/wiki/:space", async (req) => dbTurn(async () => {
+  server.get("/api/wiki/:space", async (req) => dbRead(async () => {
     const space = (req.params as { space: string }).space;
     await syncWiki(app, space);
     // An original that only grew (a chat with new lines) is not a change for the page: left out here, counted in upkeep.appendOnly.
@@ -36,7 +36,7 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
       upkeep: await upkeepStatus(app, space),
     };
   }));
-  server.get("/api/wiki/:space/page/*", async (req) => dbTurn(async () => {
+  server.get("/api/wiki/:space/page/*", async (req) => dbRead(async () => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
     const v = (req.query as { version?: string }).version;
     const page = await openPage(app, who(req), space, slug);

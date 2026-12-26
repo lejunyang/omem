@@ -1,5 +1,5 @@
 import { seqMap } from "../../core/seq.ts";
-import { dbTurn } from "../../core/db.ts";
+import { dbTurn, dbRead } from "../../core/db.ts";
 import { registerMemberModelRoutes } from "../../kernel/agent/http/member-models.ts";
 import { registerDecisionRecordRoutes } from "../../kernel/asks/http/decision-records.ts";
 import { registerDecisionPlanRoutes } from "../../kernel/asks/http/decision-plans.ts";
@@ -49,7 +49,7 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
     const access = await settingsAccess(req);
     return { keys: sectionByPath, ownerOnly: ownerSettings, sections: Object.fromEntries(sections.map(s => [s, { view: access.view(s), edit: access.edit(s) }])) };
   });
-  server.get("/api/settings", async req => dbTurn(async () => {
+  server.get("/api/settings", async req => dbRead(async () => {
     const { section } = req.query as { section?: Section };
     if (section !== undefined && !sections.includes(section)) throw new HttpError(400, "不认识的设置区域");
     const access = await settingsAccess(req);
@@ -211,12 +211,12 @@ export async function registerSettingsRoutes(server: FastifyInstance, app: App) 
   });
   // Every model ID with a name (endpoints, probed names) and every backend's name: the pages' one table for showing them (kernel/agent/ai/model-names.ts).
   server.get("/api/ai/model-names", async () => ({ names: await modelNameTable(), backends: backendNameTable() }));
-  server.get("/api/ai/policy", async req => dbTurn(async () => ({
+  server.get("/api/ai/policy", async req => dbRead(async () => ({
     classes: Object.fromEntries(classIds.map(id => [id, { ...runClasses[id], order: app.config.agents.policy.classes[id]?.order ?? (id === "coding" || id === "review" ? "fixed" : "choose") }])), groups: app.config.agents.groups, policy: app.config.agents.policy, usage: await policyUsage(app), backends: await policyBackends(app, who(req)),
   })));
   // 设置 → 系统 → 命令: every slash command in one list. Changes go through PUT /api/settings (aliases
   // on agents.profiles, shortcuts on commands), which checks the names against each other.
-  server.get("/api/commands", async (req) => dbTurn(async () => {
+  server.get("/api/commands", async (req) => dbRead(async () => {
     const { builtinCommands } = await import("../../loops/chat/commands.ts");
     const { commandConflicts } = await import("../../kernel/agent/prompt/ai-spec.ts");
     const configured = new Set(app.config.agents.profiles.map(p => p.id));

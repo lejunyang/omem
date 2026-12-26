@@ -6,7 +6,7 @@ import { codeDiffView } from "../../loops/coding/code.ts";
 import { modelSendStats } from "../../kernel/agent/ai/model-sends.ts";
 import { countRuns, getRun, listRuns, runAis, queueReason, runEvents, runUser, shownRun } from "../../kernel/agent/run/runs.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, dbTurn } from "../../core/db.ts";
+import { all, one, dbRead } from "../../core/db.ts";
 import { spaceFamily } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
 import { can, canAccessRun, canDelegateRun, hasAllSpaces, runAudience, canReadRun, runReadableSpaces } from "../../kernel/identity/permissions.ts";
@@ -94,7 +94,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
     return summary === "true" ? page : page.views;
   });
   // Who may read it is checked by the route (src/kernel/identity/routes.ts); its sub-runs only as far as they are readable too.
-  server.get("/api/runs/:id", async (req) => dbTurn(async () => {
+  server.get("/api/runs/:id", async (req) => dbRead(async () => {
     const id = (req.params as { id: string }).id;
     const o = q(z.object({ after: z.coerce.number().optional() }), req.query);
     const r = await getRun(app, id);
@@ -116,7 +116,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
       cloudArtifacts: showReview ? await (await import("../../adapters/backends/doubao/doubao.ts")).doubaoArtifacts(app, id) : [],
       can: { operate: await canAccessRun(app, who(req), id, "runs.operate"), edit: (who(req) === OWNER || mine) && await canDelegateRun(app, who(req), id), prompts: who(req) === OWNER || mine },
       board, ...(kept ? { kept } : {}), run: { ...await shownRun(r), ...(!showReview || kept ? {input:{},output:{},error:null} : diff ? { output: diff.output } : {}), waiting: await queueReason(app, r) },
-      events: await seqMap(events, e => visibleRunEvent(app, who(req), e, showReview, kept)), children, patches: diff?.patches.filter(p => !reviewerSpaces || reviewerSpaces.includes(p.space)),
+      events: !kept && await hasAllSpaces(app, who(req)) ? events : await seqMap(events, e => visibleRunEvent(app, who(req), e, showReview, kept)), children, patches: diff?.patches.filter(p => !reviewerSpaces || reviewerSpaces.includes(p.space)),
       context: { ...await runContext(app, r, who(req), showReview && !kept && o.after === undefined), ...(kept ? { question: undefined } : {}) },
       writes: kept ? [] : await seqFilter(await runWrites(app, r), w => writeVisible(app, who(req), w)),
       reply: await (await import("../../loops/chat/reply-outcomes.ts")).replyOutcome(app, id)
@@ -148,7 +148,7 @@ export function registerRunRoutes(server: FastifyInstance, app: App) {
   // The sweep of answers (agents/outcome-review.ts, docs/v2/loops/reply-sweep.md): how far it is, and the owner
   // starting it further back (a trial stretch first, `reset` to read a range again, `rejudge` to read again
   // only what another judge than the role's AI read) or stopping that.
-  server.get("/api/replies/sweep", async () => dbTurn(async () => (await import("../../loops/improve/outcome-review.ts")).sweepStatus(app)));
+  server.get("/api/replies/sweep", async () => dbRead(async () => (await import("../../loops/improve/outcome-review.ts")).sweepStatus(app)));
   server.post("/api/replies/sweep", async (req) => {
     const b = q(z.object({ since: z.string().min(4), until: z.string().optional(), limit: z.number().int().min(1).max(1_000_000).optional(), perDay: z.number().int().min(1).max(5000).optional(), reset: z.boolean().optional(), rejudge: z.boolean().optional() }), req.body);
     return (await import("../../loops/improve/outcome-review.ts")).startSweepJob(app, b);
