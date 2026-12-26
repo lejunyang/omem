@@ -168,7 +168,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
 async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
   let input = { ...request, userId: request.userId ?? runUser(app, request.runId) };
   await refreshForRun(app);
-  const row = input.runId ? one<{ kind: RunKind; input: string; parent_id: string | null }>(app.db, "select kind, input, parent_id from runs where id = ?", input.runId) : undefined;
+  const row = input.runId ? one<{ kind: RunKind; input: string; parent_id: string | null; ai: string | null }>(app.db, "select kind, input, parent_id, ai from runs where id = ?", input.runId) : undefined;
   const runKind = row?.kind;
   if (input.replay?.injection && runKind !== "replay-arm") throw new Error("只有重答臂可以对照注入");
   const needsHost = !!(input.requiresLocal || input.cwd || input.spec?.cwd || input.spec?.writes || input.worktrees ||
@@ -495,9 +495,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const keptAside = [...spare];
   // The long task owns the queue deadline and reports timeouts in its work topic.
   if (supervising && !chain.length) throw agentRunError("指定的 AI 无法接手本轮，所需工具：" + requirement, "queue");
-  if (!supervising && scope?.strict && (!chain.length || chain.every(p => !backendAvailable(p, app.home, app, input.userId) || excluded(app, p) || !!downReason(app, p) || !hasRoom(app, p)))) {
-    await waitForPolicy(app, scope, input.runId);
-  }
+  // Nothing it may use can take it now: back to the queue. A run an AI already worked on that only lacks a slot waits for it here (acquire), and loses nothing.
+  if (!supervising && scope?.strict && !chain.some(p => backendAvailable(p, app.home, app, input.userId) && !excluded(app, p) && !downReason(app, p) && (row?.ai || hasRoom(app, p)))) await waitForPolicy(app, scope, input.runId);
   if (choiceRecorded || (scope && (scope.use.length || scope.deny.length))) {
     const reasons = list.flatMap(p => { const why = policyReason(scope, p); return why ? [aiLabel(pickOf(p)) + "（" + why + "）"] : []; });
     const actual = chain[0];
