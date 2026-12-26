@@ -412,7 +412,7 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 5. `node scripts/sql-pg-check.ts` 每批至多 200 个 PREPARE，批间停 250 ms；`node scripts/sql-pg-diff-batches.ts` 六批各两个 worker、批间停 3 秒。派生表导入时关闭触发器，回放恢复；记录每条写实际执行的触发器与目标表。前后范围、每条不同 SQL 的判定及实际数字见 `kernel/db/sql-pg-diff-report.md`。
 6. 生成列不再排除：键查格式、唯一性和跨调用对应，时间查时窗与维护关系。主表按结构主键配对；隐藏 rowid 不同、结果换序时，正确键无误报，交换键仍报错。派生 identity 按自然键或事件次序对应，下一值仍验下界/单调；调用返回 id、普通 text、NULL/空串与 BLOB 继续严格比较。规则表见 `kernel/db/sql-triggers-fts-plan.md`。
 
-## 数据库通用化 · [MySQL M1 至 M3](kernel/db/mysql.md)（2026-12-26）
+## 数据库通用化 · [MySQL](kernel/db/mysql.md)（2026-12-26）
 
 1. 运行 `node scripts/sql-mysql-schema.ts --check`，核对普通表、视图、触发器和列清单的生成文件。
 2. 运行 `npx vitest run test/kernel/db/mysql`。有 MySQL 时在空库核对表、列、索引、外键和检查约束，逐个验证条件唯一键，和 SQLite 比较写入、回滚与级联删除后的表内容。找不到工具时显示跳过原因。
@@ -422,6 +422,8 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 5. MySQL M3 用 8.0.33 和 9.7.4 检查低权限账号、初始化中断后遇到外来表、升级逐句续跑。通过引擎对照 SQLite 的写入行数、返回行、凭据撤销和向量日志，检查编号、时间和长度索引。
 6. 运行 `select sleep(1)` 时，另一条读查询先完成，主线程定时器最大间隔小于 100 毫秒。写事务期间能读已提交的数据。MySQL 和 PostgreSQL 用同一组用例检查期限、事务断线和提交结果未知。
 7. 构建后在临时 MySQL 库上运行 `omem setup database --init` 和 `omem serve`，同时写 30 条记忆，再发 200 个读取请求。检查连接峰值、诊断和日志。搜索返回当前后端的能力提示。
+8. 设置 `OMEM_TEST_DATABASE=mysql`，在 8.0.33、9.7.4 上跑数据库、运行、记忆、搜索、对话和规则的小片。和 SQLite、PostgreSQL 对照，单列依赖全文或向量检索的失败。核对目录隔离、复用时的初始行和自增值、结构变化后的重建及退出清理。
+9. 在 Actions 手动运行 `mysql-suite`。核对八片各自的用例结果，每片限时 60 分钟。
 
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 

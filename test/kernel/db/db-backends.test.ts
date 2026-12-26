@@ -1,13 +1,13 @@
 import { afterEach, expect, it } from "vitest";
 import { rmSync } from "node:fs";
 import { all, run, tx } from "../../../src/core/db.ts";
-import { pgMode, sqliteTestApp, testApp } from "../../helpers.ts";
+import { sqliteTestApp, testApp } from "../../helpers.ts";
+import { testBackend } from "../../test-database.ts";
 import { dropFailure, failWrites, postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) { app.db.close(); rmSync(app.home, { recursive: true, force: true }); } });
-// On a PostgreSQL run both backends are checked; otherwise SQLite only.
-const backends = pgMode ? [["sqlite", sqliteTestApp], ["postgres", testApp]] as const : [["sqlite", testApp]] as const;
+const backends = testBackend === "sqlite" ? [["sqlite", testApp]] as const : [["sqlite", sqliteTestApp], [testBackend, testApp]] as const;
 
 for (const [backend, open] of backends) {
   it(`${backend}: failWrites fails matching writes with its message and leaves the rest alone`, async () => {
@@ -31,6 +31,12 @@ for (const [backend, open] of backends) {
       expect((await sqlitePlan(app.db, indexed, "a"))!.join("\n")).toMatch(/SEARCH kv USING/);
       expect((await sqlitePlan(app.db, unindexed, "a"))!.join("\n")).toMatch(/SCAN kv/);
       expect(await postgresPlan(app.db, indexed, ["a"])).toBeNull();
+    } else if (backend === "mysql") {
+      expect(await sqlitePlan(app.db, indexed, "a")).toBeNull();
+      expect(await postgresPlan(app.db, indexed, ["a"])).toBeNull();
+      expect(await all(app.db, "explain format=traditional " + indexed, "item_expiry_since")).toMatchObject([{ key: "PRIMARY" }]);
+      // value 有前缀索引，长度没有索引。
+      expect(await all(app.db, "explain format=traditional select * from kv where length(value)=?", 1)).toMatchObject([{ type: "ALL", key: null }]);
     } else {
       expect(await sqlitePlan(app.db, indexed, "a")).toBeNull();
       const key = (await postgresPlan(app.db, indexed, ["a"], ["kv_pkey"]))!;

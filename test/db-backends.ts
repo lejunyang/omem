@@ -1,10 +1,11 @@
 import { expect } from "vitest";
-import { all, dbBackend, exec, run, type Db, type SqlParams } from "../src/core/db.ts";
+import { all, dbBackend, dbThreads, exec, run, type Db, type SqlParams } from "../src/core/db.ts";
+import type { MysqlDriver } from "../src/kernel/db/sql-driver/mysql-driver.ts";
 import { translate } from "../src/kernel/db/sql-dialect/index.ts";
 
 /**
- * Test helpers for what SQLite and PostgreSQL do differently: query plans and injected write failures.
- * The run's backend comes from OMEM_TEST_DATABASE (test/postgres-test-db.ts); each helper looks at the
+ * Test helpers for query plans and injected write failures.
+ * The run's backend comes from OMEM_TEST_DATABASE (test/test-database.ts); each helper looks at the
  * database it is given.
  */
 
@@ -112,7 +113,20 @@ export async function failWrites(db: Db, table: string, event: string, message: 
     await exec(db, `create trigger ${name} before ${event} on ${table}${when ? ` when ${when}` : ""} begin select raise(abort, ${quoted(message)}); end`);
     return { name, error: expect.objectContaining({ message: expect.stringContaining(message) }) as unknown as Error };
   }
-  const condition = when ? translate(`select 1 where ${when}`, "postgres", {}).sql.replace(/^select 1 as "1" where /, "") : undefined;
+  const mysql = dbBackend(db) === "mysql";
+  const condition = when ? translate(`select 1 where ${when}`, mysql ? "mysql" : "postgres", {}).sql.replace(/^select 1 as "1" where /, "") : undefined;
+  if (mysql) {
+    // MySQL 没有 UPDATE OF。这里注入失败的用例都实际改变了指定列。
+    const [action, columns] = event.split(" of ");
+    const changed = columns?.split(/,\s*/).map(c => `not (old."${c}" <=> new."${c}")`).join(" or ");
+    const filters = [changed, condition].filter(Boolean).map(s => `(${s})`).join(" and ");
+    // 驱动只保留错误码。给每个触发器单独的编号，区分同一库的几处失败。
+    const errno = 50000 + failures;
+    const signal = `signal sqlstate '45000' set mysql_errno=${errno}, message_text=${quoted(message)}`;
+    await (dbThreads(db) as MysqlDriver).native(`create trigger ${name} before ${action} on ${table} for each row
+      ${filters ? `begin if ${filters} then ${signal}; end if; end` : signal}`);
+    return { name, error: expect.objectContaining({ sqlState: "45000", errno }) as unknown as Error };
+  }
   await exec(db, `create function ${name}() returns trigger language plpgsql as $$ begin
       raise exception using errcode = 'P0001', message = ${quoted(message)}, constraint = ${quoted(message)};
     end $$;
@@ -121,5 +135,6 @@ export async function failWrites(db: Db, table: string, event: string, message: 
 }
 /** Removes a failure failWrites added. */
 export async function dropFailure(db: Db, table: string, failure: { name: string }) {
+  if (dbBackend(db) === "mysql") { await (dbThreads(db) as MysqlDriver).native(`drop trigger ${failure.name}`); return; }
   await exec(db, dbBackend(db) === "sqlite" ? `drop trigger ${failure.name}` : `drop trigger ${failure.name} on ${table}; drop function ${failure.name}()`);
 }
