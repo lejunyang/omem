@@ -94,7 +94,9 @@ type LentCall = { profile: AgentProfile; own?: OwnSandbox; command: string; args
 export function launchLent(ctx: ToolContext, { profile, own, command, args, cwd, owner, commandLogin, signal, check }: LentCall) {
   const { app, runId } = ctx;
   return launchRun(profile, { app, runId, source: "executor", context: ctx, signal, ownSandbox: own }, async (sandbox, ownSandbox) => {
+    signal?.throwIfAborted();
     await check?.();
+    signal?.throwIfAborted();
     return launch(command, args, { cwd, sandbox, ownSandbox, commandLogin, baseEnv: commandEnv(owner, gatePaths(app.home).guarded), directOnly: true, stdin: "ignore" });
   });
 }
@@ -132,6 +134,7 @@ export async function evaluationExecution(ctx: Caller, entry: Entry, args: strin
       for (const key of command.loginEnv ?? []) if (process.env[key] !== undefined) baseEnv[key] = process.env[key];
       child = await launchRun(profile, { app, runId, source: "executor", context: ctx, signal }, async () => {
         await check(cwd);
+        signal.throwIfAborted();
         return launch(command.name, args, { cwd, baseEnv, directOnly: true, stdin: "ignore" });
       });
     }

@@ -5913,6 +5913,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 
 | 编号 | 操作 | 预期 | 自动化 |
 |---|---|---|---|
+| sb-00 | 用已断开的连接启动沙箱命令，重用该许可。再取消正在等待的命令 | 第一次不启动，第二次拒绝。运行中的命令停止后才记录取消，之后没有延迟写入。本人登记和凭据插件两条路都覆盖 | `test/kernel/agent/commands/command-executor.test.ts` |
 | sb-01 | 沙箱里的运行，Agent 在 /tmp/w1 下跑受保护命令；再从 / 跑一次 | 前者 cwd 是 /tmp/w1，写出的文件 Agent 之后读得到；后者在执行器临时目录跑，stderr 有“隔离目录”一行 | `test/kernel/agent/commands/command-executor.test.ts`、`test/kernel/agent/sandbox/sandbox-tmp.test.ts` |
 | sb-02 | 成员自己的登录跑只读凭据命令，输出 300000 字节；命令自己把文件写到 /tmp/w1 | Agent 拿到完整输出；超过上限时 stderr 末尾有“输出超过 N MB”；写出的文件在本轮 /tmp 里 | `test/kernel/agent/credentials/credential-execution.test.ts` |
 | sb-03 | 本人登录兜底跑的只读命令 | 输出完整，stderr 有“一次性的隔离目录”一行 | `test/kernel/agent/credentials/credential-execution.test.ts` |
@@ -6641,8 +6642,14 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | PATH 上的程序是链接 | 链接目标经过链接目录（HOME 经 `/home/<名>` 链接到达）时，成员和本人的执行器里都补上同样的链接，程序能启动 | `test/kernel/agent/commands/channel/command-mounts.test.ts` |
 | 执行器里的命令垫片 | 上报结果后收到 `retryUnknown`，回闸门重查；成功替换成本人的结果，失败保留成员原结果 | `test/kernel/agent/credentials/credential-execution.test.ts` |
 | 不再提议改插件 | 一个插件攒够例子也不发提议、不发起编码交办；启动时取消还挂着的旧提议，例子的查看和删除接口保留 | `test/loops/improve/command-learning.test.ts` |
+| 失败后的重查时机 | 让预检等到新结果、旧编号失效或本轮令牌撤销，确认不会再用另一份登录执行。代跑失败保留原错误，不覆盖后来成功的结果。覆盖限流、令牌过期和本机文件拒绝访问。 |
+| 命令入口和工具范围 | 使宿主、沙箱工作目录、保护垫片分别提供不同的命令。只推荐执行器信任且规则可见的唯一入口。拒绝、回放和只读调查不会重新得到已去掉的命令工具。 |
+| 借本人登录代跑一条命令 | 用临时 HOME 和测试程序核对目录、单文件登录都能更新。同级 AI 配置、另一份登录、关联仓库和批准过的日常目录不可见，移除登录声明后不能沿用。 |
+| 接回前核对运行权限 | 接回复用原进程、只收到一次提示。模拟撤销目录授权或成员停用，确认无法接回。覆盖自动选账号、按类别借用和成员空间后台任务，云端后端被替换时不启动本地命令。 |
+| 会话的辅助进程 | 假后端一次初始化完成旧会话分页查找、重试和恢复。真实沙箱下模型重查、归档和断线删除不能读被隐藏的目录，成员出网按代理规则执行，辅助进程没有本轮工具令牌。 |
 | 本人交办的仓库脚本 | `require` 选中编码后，装依赖、检查均记 `executor=sandbox`，检查读得到装好的文件，提交回到原工作树。命令看不到服务密钥、AI 登录和别的仓库，写主目录不落到宿主。排除编码后保留原执行位置，空间角色交办仍强制隔离。原型快检按所属运行种类判断。不能提交的脚本仍能看 Git 状态，看不到远端地址，也写不了 Git 配置。旧工作区续轮保留改动，宿主不跑工作树内的钩子 |
-| 本人全类型试验 | `node scripts/sandbox-gate.ts --assess-all` 只在临时设置里使用 require 并清空种类筛选。两种本人工作目录都能读到临时补丁且无法写回。缺少视图、计划不可用、漏掉服务上次的后端、原有失败均返回非零。试验中断也清理临时目录，正式配置不变 | `test/kernel/agent/sandbox/conformance-gate.test.ts`、`sandbox-conformance.test.ts` |
+| 沙箱里的同名程序 | 隐藏 PATH 中第一份程序，第二份同名程序不得代替它通过或被启动。只在可写目录里的程序报执行器无可信入口。版本管理器结果未确认单列。 |
+| 本人全类型试验 | `node scripts/sandbox-gate.ts --assess-all` 只在临时设置里使用 require 并清空种类筛选。两种本人工作目录都能读到临时补丁且无法写回。缺少清单或资料视图、计划不可用、漏掉服务上次的后端、原有失败均返回非零。新旧登记合并去重，手动登记过的程序不启动，缺少遮罩清单时只查位置。试验中断也清理临时目录，正式配置不变 | `test/kernel/agent/sandbox/conformance-gate.test.ts`、`sandbox-conformance.test.ts` |
 | 命令安装与启动 | 登记超过 12 个程序，查全每个位置，分列宿主缺失和仅沙箱缺失。抽查启动受阻记失败，不认版本参数的单列，不记录程序输出。旧清单缺少遮罩时只查位置 | `test/kernel/agent/sandbox/conformance-gate.test.ts` |
 | 兼容矩阵跑一遍 | 支持 bubblewrap、本人沙箱打开的机器上，服务启动 3 分钟后且没有运行在跑：`GET /api/security/sandbox` 的 `conformance` 里有 `own-rw`、`own-ro`、`account`、`executor` 和每个已装后端的计划，每项是 `ok`、`fail` 或带原因的 `skipped` | `test/kernel/agent/sandbox/sandbox-conformance.test.ts`；常驻服务器手动 |
 | 代跑和访客的计划 | 矩阵里有 `lent`、`lent-member`、`guest`：HOME 写得进、真实 HOME 里没有留下，登录文件看不到；用本人登录代跑的命令写没声明的缓存也能做完 | `sandbox-conformance.test.ts`、`credential-execution.test.ts`、`sandbox-home.test.ts`（Linux） |

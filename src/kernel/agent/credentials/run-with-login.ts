@@ -7,6 +7,9 @@ import { COMMAND_TIMEOUT_SEC } from "../../../core/util.ts";
 import { catalogProfile } from "../backends/catalog.ts";
 import { localAccount } from "../accounts/accounts.ts";
 import { collectedExecution, ISOLATED_CWD_NOTICE } from "../commands/command-executor.ts";
+import { MissingCommandEntry, programLookup, relatedEntry, visibleCommands } from "../commands/command-entry.ts";
+import { MissingProgram } from "../commands/program-path.ts";
+import { gatePaths } from "../commands/command-gate.ts";
 import { actingAs } from "../../identity/run-subjects.ts";
 import { callResource, credentialOutcome } from "./credential-outcome.ts";
 import { MemberInstallViewError, memberInstallView } from "./member-install-view.ts";
@@ -19,7 +22,7 @@ import { decide, digest, operationWho } from "../commands/operation-policy.ts";
 import { ownRun } from "../run/own-run.ts";
 import { addRunEvent } from "../run/runs.ts";
 import { sandboxSupport } from "../sandbox/sandbox.ts";
-import { type Entry, collect, launchLent, withNotice, type Ran, THROWAWAY_NOTICE, type Caller as RunCaller } from "./process.ts";
+import { type Entry, collect, commandEnv, launchLent, withNotice, type Ran, THROWAWAY_NOTICE, type Caller as RunCaller } from "./process.ts";
 
 export const OWNER_COMMAND_SETUP_FAILED = "这条命令没有启动：omem 未能准备所选账号的命令隔离环境。请检查凭据声明中的目录和文件类型。";
 export type Caller = RunCaller & { userId: string; exactHolderApproval?: string; onOwnerSetupFailure?: () => void };
@@ -66,7 +69,7 @@ export async function runWith(ctx: Caller, entry: Entry, args: string[], holder:
       const { execution, output } = await collect(child, signal);
       return { execution: shared ? execution : withNotice(execution, ISOLATED_CWD_NOTICE), output, aborted: signal.aborted };
     } catch (error) {
-      if (error instanceof MemberInstallViewError) throw error;
+      if (error instanceof MemberInstallViewError || error instanceof MissingCommandEntry) throw error;
       return;
     }
   }
@@ -115,6 +118,12 @@ export async function runWith(ctx: Caller, entry: Entry, args: string[], holder:
     return { execution: withNotice(execution, notice), output, aborted };
   } catch (error) {
     if (error instanceof MemberInstallViewError) throw error;
+    // A missing executable on the original caller's launch is not a failed login.
+    // Never replace the original result with a diagnostic from a different holder.
+    if (holder === ctx.userId && error instanceof MissingProgram) {
+      const sibling = relatedEntry(command.name, programLookup(commandEnv(owner, gatePaths(app.home).guarded)), await visibleCommands(ctx));
+      if (sibling) throw new MissingCommandEntry(command.name, sibling);
+    }
     return;
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 }
@@ -122,11 +131,11 @@ export async function runWith(ctx: Caller, entry: Entry, args: string[], holder:
 /** Separate the attempt recorded at launch from the actual command result. No raw arguments,
  * output, links or claims about whether the response contained the requested business data. */
 export async function readLoanOutcome(ctx: Caller, entry: Entry, args: string[], holder: string, ran: Ran,
-  route: "resource" | "fallback" | "unknown") {
+  route: "resource" | "fallback" | "unknown", retryOf?: string) {
   const { app, runId } = ctx, { command, method } = entry;
   const code = ran.execution.code;
   const outcome: Awaited<ReturnType<typeof credentialOutcome>> = ran.aborted ? {} :
-    await credentialOutcome(app, holder, runId, { command: command.name, args, code, output: ran.output }, route === "fallback");
+    await credentialOutcome(app, holder, runId, { command: command.name, args, cwd: ctx.commandCwd, code, output: ran.output, retryOf }, route === "fallback");
   const result = ran.aborted ? "aborted" : outcome.reason ?? (code === 0 ? "ok" : "failed");
   const state = { ok: "命令执行成功", denied: "资源仍无权访问", expired: "登录已过期", unauthenticated: "未通过认证",
     aborted: "命令中断", failed: "命令执行失败" }[result];

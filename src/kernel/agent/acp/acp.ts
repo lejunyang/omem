@@ -29,7 +29,7 @@ import { QUEUE_TEXT, QUEUE_END_TEXT, promptUsageReader, splitNotices, codexError
 import { type PromptQueue, watchPrompt } from "./watch.ts";
 import { optionValues, optionNames, catalogRetryMs, effortWaitMs, isModelOption, probeEfforts, sessionMcp, type SessionInfo, sessionMode, sessionProbe } from "./options.ts";
 import type { AcpOpenOptions, AcpHandle } from "./types.ts";
-import { promptError, explain, deleteAcpSession } from "./sessions.ts";
+import { promptError, explain, deleteAcpSession, listBeforeResume } from "./sessions.ts";
 
 export { splitNotices, codexErrorReply, safeguardRefusal, queueStatusOf, keptInput, toolOutput } from "./updates.ts";
 export { COMMAND_IDLE_MS, COMMAND_IDLE_UNMEASURED_MS, setCommandLookForTests } from "./watch.ts";
@@ -68,7 +68,7 @@ export async function openAcp(profile: AgentProfile, opts: AcpOpenOptions, emitS
       if (!redetected && missing?.key === "model" && opts.app) {
         redetected = true;
         const { redetectModels, renamedModel } = await import("../../../loops/improve/probe.ts");
-        const fresh = await redetectModels(opts.app, profile, emitSetup);
+        const fresh = await redetectModels(opts.app, profile, emitSetup, opts.ownSandbox || accountOf(profile) ? opts : undefined);
         if (fresh) {
           if (fresh.models.some((m) => sameModel(m, missing.value)) || await renamedModel(opts.app, fresh, missing.value, fresh.models)) continue;
           const close = similarModels(missing.value, fresh.models);
@@ -119,7 +119,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
   // holds this one; otherwise start the agent under a new host when this turn may live on, as before when not.
   const hosted = opts.host && opts.app && !opts.probe ? await import("../host/hosted.ts") : null;
   const hostLaunch = hosted ? hosted.hostPlan(opts.app!, profile, opts) : null;
-  const taken = opts.attached ?? (hosted && opts.host ? await hosted.claimHost(opts.app!, opts.host, profile.id, opts.cwd, opts.mcp?.token) : null);
+  const taken = opts.attached ?? (hosted && opts.host ? await hosted.claimHost(opts.app!, opts.host, profile.id, opts.cwd, opts.mcp?.token, profile) : null);
   const usage = relayUsage();
   const relayOptions = { ...opts.relay, usage };
   const relaySays: RelayActivity = (text, keyWait) => { touch(); emit({ type: "status", text, ...(keyWait ? { keyWait } : {}) }); };
@@ -374,7 +374,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       failed,
     ]);
     touch();
-    const caps = init.agentCapabilities as { mcpCapabilities?: { http?: boolean }; loadSession?: boolean; sessionCapabilities?: { resume?: unknown; delete?: unknown; systemPrompt?: unknown } } | undefined;
+    const caps = init.agentCapabilities as { mcpCapabilities?: { http?: boolean }; loadSession?: boolean; sessionCapabilities?: { resume?: unknown; list?: unknown; delete?: unknown; systemPrompt?: unknown } } | undefined;
     const httpMcp = !!caps?.mcpCapabilities?.http;
     // Standing instructions as the system prompt (ACP systemPrompt, append mode): not a message the
     // agent can compact away, and Codex keeps them with a resumed session. Sent again on resume,
@@ -386,6 +386,8 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     if (taken) sessionId = taken.row.session_id;
     else if (opts.resumeSessionId && (caps?.sessionCapabilities?.resume || caps?.loadSession)) {
       try {
+        if (opts.beforeResume && caps.sessionCapabilities?.list)
+          await Promise.race([opts.beforeResume(() => listBeforeResume(connection, opts.resumeSessionId!, opts.cwd)), failed]);
         if (caps.sessionCapabilities?.resume)
           session = (await Promise.race([connection.resumeSession({ sessionId: opts.resumeSessionId, cwd: opts.cwd, mcpServers, ...system }), failed])) as SessionInfo;
         else {
@@ -419,7 +421,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
           if (resumed) return;
           if (!caps?.sessionCapabilities?.delete && profile.archiveArgs?.length) {
             close();
-            await archiveSession(profile, sessionId, opts.cwd, opts.env);
+            await archiveSession(profile, sessionId, opts.cwd, opts.env, undefined, opts);
           } else if (caps?.sessionCapabilities?.delete) {
             // A cancelled/failed prompt has already rejected `failed`; cleanup has its own budget.
             // The agent keeps sessions on disk, so one whose process has gone (or whose connection
@@ -431,7 +433,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
               if (!dead && !/connection closed|EPIPE|ECONNRESET|会话清理超时/i.test((e as Error).message)) throw e;
               close();
               if (opts.signal?.reason instanceof NetworkUnavailableError) throw opts.signal.reason;
-              await deleteAcpSession(profile, sessionId, opts.cwd, { ...opts.mcp?.env, ...opts.env }, opts.signal?.reason instanceof NetworkUnavailableError ? opts.signal : undefined);
+              await deleteAcpSession(profile, sessionId, opts.cwd, opts.env, opts.signal?.reason instanceof NetworkUnavailableError ? opts.signal : undefined, opts);
             });
           } else {
             throw new Error("该后端不支持自动清理会话，历史可能仍显示在后端列表中");
@@ -451,7 +453,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
     // From here a restart leaves this turn to the next omem (hosted.ts).
     if (hosted && hostLaunch && !taken && child instanceof hosted.HostedChild) {
       await Promise.race([child.ready, failed]);
-      await hosted.recordHost(opts.app!, child, opts.host!, { profileId: profile.id, model: profile.model, effort: profile.effort, relayToken: relay?.token, cwd: opts.cwd, sessionId, agent: init.agentInfo?.name ?? profile.command, caps, system: "systemPrompt" in system, resumed, token: opts.mcp?.token, privateTmp: opts.workspace?.privateTmp ?? opts.ownSandbox?.plan.privateTmp ?? opts.ownSandbox?.plan.work.privateTmp });
+      await hosted.recordHost(opts.app!, child, opts.host!, { profile, profileId: profile.id, model: profile.model, effort: profile.effort, relayToken: relay?.token, cwd: opts.cwd, sessionId, agent: init.agentInfo?.name ?? profile.command, caps, system: "systemPrompt" in system, resumed, token: opts.mcp?.token, privateTmp: opts.workspace?.privateTmp ?? opts.ownSandbox?.plan.privateTmp ?? opts.ownSandbox?.plan.work.privateTmp });
     }
     touch();
     const { modes, options: initialOptions, modeOption, optionFull, currentMode, wanted } = sessionMode(profile, opts, session, !!taken, emit);

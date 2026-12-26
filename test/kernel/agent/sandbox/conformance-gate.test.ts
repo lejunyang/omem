@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { assessAll, gateUpgrade, keepForGate } from "../../../../src/kernel/agent/sandbox/conformance-gate.ts";
+import { assessExecutorPrograms, probePrograms } from "../../../../src/kernel/agent/sandbox/conformance-commands.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import type { ConformanceFailure, ConformanceReport } from "../../../../src/kernel/agent/sandbox/sandbox-conformance.ts";
 
@@ -83,11 +84,22 @@ it("全类型试验只在临时目录清空筛选，旧失败和资料读不到�
     return { report: complete, failures: [] };
   });
   expect(result.ok).toBe(true);
+  expect(result.incomplete).toBe(false);
   expect(result.lines.join("\n")).toContain("留待会话验证");
+  const executor = { id: "executor-commands", status: "skipped" as const, reason: "无法静态确认 example" };
+  const uncertain: ConformanceReport = { ...complete, plans: [...complete.plans, { id: "executor", name: "执行器", status: "done", checks: [executor] }] };
+  const trial = await assessAll(home, async () => ({ report: uncertain, failures: [] }));
+  expect(trial).toMatchObject({ ok: false, incomplete: true });
+  expect(trial.lines.join("\n")).toContain("无法静态确认 example");
+  expect((await gateUpgrade(home, async () => ({ report: uncertain, failures: [] }))).ok).toBe(true);
+  uncertain.plans.at(-1)!.checks[0] = { ...executor, status: "fail", detail: { missing: ["absent"], uncertain: ["example"] } };
+  expect(await assessAll(home, async () => ({ report: uncertain, failures: [failure("executor-commands")] })))
+    .toMatchObject({ ok: false, incomplete: true });
   expect((await assessAll(home, async () => ({ report: complete, failures: [failure("login-hidden")] }))).ok).toBe(false);
   keepForGate(home, [], [], [], [...complete.plans, { id: "backend:plugin" }]);
   const fewer = await assessAll(home, async () => ({ report: complete, failures: [] }));
   expect(fewer.ok).toBe(false);
+  expect(fewer.incomplete).toBe(true);
   expect(fewer.lines.join("\n")).toContain("1 个后端计划本次未覆盖");
   keepForGate(home, [], [], [], complete.plans);
   complete.plans[0]!.checks[0]!.status = "skipped";
@@ -98,14 +110,42 @@ it("全类型试验只在临时目录清空筛选，旧失败和资料读不到�
   expect(readdirSync(root)).toEqual([".omem"]);
 });
 
+it("没有快照、旧快照缺清单时标明覆盖不完整，仍试现有计划，不打印登录路径也不挡升级", async () => {
+  const complete = report();
+  complete.plans = [
+    ...["own-rw", "own-ro"].map(id => ({ id, name: id, status: "done" as const, checks: [{ id: "data-view", status: "ok" as const }] })),
+    { id: "backend:example", name: "示例后端", status: "done", checks: [] },
+  ];
+  const probe = vi.fn(async () => ({ report: complete, failures: [] }));
+  const missing = await assessAll(home, probe);
+  expect(missing).toMatchObject({ ok: false, incomplete: true });
+  expect(missing.lines.join("\n")).toContain("凭据命令清单、登录遮罩清单、后端计划清单");
+  expect(probe).toHaveBeenCalledOnce();
+  mkdirSync(join(home, "service"));
+  const file = join(home, "service", "sandbox-conformance.json");
+  writeFileSync(file, JSON.stringify({ failures: [], commands: ["fixture"] }));
+  const old = await assessAll(home, probe);
+  expect(old).toMatchObject({ ok: false, incomplete: true });
+  expect(old.lines.join("\n")).toContain("登录遮罩清单、后端计划清单");
+  expect((await gateUpgrade(home, probe)).ok).toBe(true);
+  writeFileSync(file, JSON.stringify({ failures: [], logins: [".fixture-login"], backends: [], commands: 1 }));
+  const partial = await assessAll(home, probe);
+  expect(partial).toMatchObject({ ok: false, incomplete: true });
+  expect(partial.lines.join("\n")).toContain("凭据命令清单");
+  expect(partial.lines.join("\n")).not.toContain(".fixture-login");
+  keepForGate(home, [], [], [], complete.plans);
+  expect(await assessAll(home, probe)).toMatchObject({ ok: true, incomplete: false });
+});
+
 it("命令清单全量查位置，区分宿主缺失、沙箱丢失、启动受阻和不支持版本查询，不带回原文", () => {
   const commands = Array.from({ length: 13 }, (_, i) => "example-" + i);
   for (const [i, name] of commands.entries()) {
     const answer = i === 0 ? "echo private-output; exit 2" : i === 1 ? "echo EROFS-private-output; exit 1" : "exit 0";
     writeFileSync(join(root, name), "#!/bin/sh\n" + answer + "\n", { mode: 0o755 });
   }
-  const probe = (lookupOnly: boolean) => {
-    const ctx = { cwd: root, commands: [...commands, "hidden", "../bad", "-e"], missingCommands: ["absent"], lookupOnly };
+  const probe = (lookupOnly: boolean, lookupOnlyNames: string[] = []) => {
+    const inventory = [...commands, "hidden", "../bad", "-e"].map(name => [name, join(root, name)] as const);
+    const ctx = { cwd: root, ...probePrograms(inventory), missingCommands: ["absent"], lookupOnly, lookupOnlyNames };
     const r = spawnSync(process.execPath, ["src/kernel/agent/sandbox/sandbox-conformance-probe.ts", "one", "declared-commands", JSON.stringify(ctx)],
       { encoding: "utf8", env: { HOME: root, PATH: root } });
     expect(r.status, r.stderr).toBe(0);
@@ -116,6 +156,31 @@ it("命令清单全量查位置，区分宿主缺失、沙箱丢失、启动受�
     hidden: ["hidden"], missing: ["absent"], blocked: ["example-1"], uncertain: ["example-0"], lookupOnly: ["example-12"],
   } });
   expect(probe(true)).toMatchObject({ status: "fail", detail: { started: [], blocked: [], hidden: ["hidden"], lookupOnly: commands } });
+  expect(probe(false, ["example-1"])).toMatchObject({ detail: { blocked: [], lookupOnly: ["example-1"], started: expect.arrayContaining(["example-12"]) } });
+});
+
+it("代跑不能换成同名程序，执行器排除可写位置，版本管理器只查位置，报告不带路径", () => {
+  const first = join(root, "first"), second = join(root, "second"), shims = join(root, "shims");
+  for (const dir of [first, second, shims]) mkdirSync(dir);
+  const write = (file: string) => writeFileSync(file, "#!/bin/sh\necho called > called\n", { mode: 0o755 });
+  for (const file of [join(first, "same"), join(first, "only"), join(second, "same"), join(second, "manager")]) write(file);
+  symlinkSync(join(second, "manager"), join(shims, "managed"));
+  vi.stubEnv("PATH", [first, second, shims].join(":"));
+  const inventory = [["same", join(first, "same")], ["only", join(first, "only")], ["managed", join(shims, "managed")]] as const;
+  const check = assessExecutorPrograms(inventory, [first]);
+  expect(check).toMatchObject({ status: "fail", detail: { missing: ["only"], different: ["same"], uncertain: ["managed"] } });
+  expect(JSON.stringify(check)).not.toContain(root);
+  expect(assessExecutorPrograms(inventory, [])).toMatchObject({ status: "skipped", detail: { uncertain: ["managed"] } });
+  expect(assessExecutorPrograms(inventory.slice(0, 2), [])?.status).toBe("ok");
+  const entries = probePrograms(inventory);
+  expect(JSON.stringify(entries)).not.toContain(root);
+  rmSync(first, { recursive: true });
+  const r = spawnSync(process.execPath, ["src/kernel/agent/sandbox/sandbox-conformance-probe.ts", "one", "declared-commands", JSON.stringify({ cwd: root, ...entries })],
+    { encoding: "utf8", env: { HOME: root, PATH: process.env.PATH } });
+  expect(r.status, r.stderr).toBe(0);
+  expect(JSON.parse(r.stdout)).toMatchObject({ status: "fail", detail: { hidden: ["same", "only"], lookupOnly: ["managed"], started: [] } });
+  expect(r.stdout).not.toContain(root);
+  expect(existsSync(join(root, "called"))).toBe(false);
 });
 
 it.skipIf(!support.ok)("脚本在真实的沙箱里跑完整张矩阵，不留下东西 " + (support.reason ?? ""), () => {
@@ -126,7 +191,13 @@ it.skipIf(!support.ok)("脚本在真实的沙箱里跑完整张矩阵，不留�
     const bin = join(real, "bin");
     mkdirSync(bin);
     writeFileSync(join(bin, "sample-cli"), '#!/bin/sh\nmkdir -p "$HOME/.sample-cache" && echo "sample-cli 1.0" > "$HOME/.sample-cache/version" && cat "$HOME/.sample-cache/version"\n', { mode: 0o755 });
-    keepForGate(join(real, ".omem"), [], ["sample-cli"]);
+    // A previously protected command and a newly protected one remain location checks only,
+    // even where their names overlap the saved list.
+    for (const name of ["local-old", "local-both", "local-new", "local-current"])
+      writeFileSync(join(bin, name), "#!/bin/sh\necho EROFS >&2; exit 1\n", { mode: 0o755 });
+    keepForGate(join(real, ".omem"), [], ["sample-cli", "local-old", "local-both", "local-new"], [], [], ["local-old", "local-both"]);
+    const protectedCommands = ["local-both", "local-new", "local-current"].map(name => ({ name }));
+    writeFileSync(join(real, ".omem", "config.json"), JSON.stringify({ security: { protectedCommands } }));
     const before = readdirSync(real).sort();
     const r = spawnSync(process.execPath, ["scripts/sandbox-gate.ts", "--home", join(real, ".omem")], { encoding: "utf8", env: { ...process.env, HOME: real, PATH: bin + ":" + process.env.PATH }, timeout: 170_000 });
     expect(r.status, r.stdout + r.stderr).toBe(0);

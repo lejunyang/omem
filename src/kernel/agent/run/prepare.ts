@@ -4,7 +4,7 @@ import { ownModelProfile } from "../credentials/member-model-launch.ts";
 import { loadRole, roleFromText } from "../load-role.ts";
 import { workRepos } from "../backends/backend-eligibility.ts";
 import { sandboxPackageEnv } from "../credentials/downloads.ts";
-import { commandEntryNotes, entryNotes } from "../commands/command-entry.ts";
+import { commandEntryNotes, entryNotes, visibleCommands } from "../commands/command-entry.ts";
 import { commandLoginNote } from "../credentials/credential-execution.ts";
 import { commandDeclarations, credentialMethods, protectedCommandLabels } from "../credentials/credential-registry.ts";
 import { sceneWords, toolSections, type InstructionScene } from "../prompt/instruction-sections.ts";
@@ -21,6 +21,7 @@ import type { App } from "../../../core/app.ts";
 import { keyedModelInfo, allProfiles, type AgentProfile, type RoleName } from "../../../core/config.ts";
 import { findSpace, kindLabel, relatedSpaces, spaceDir } from "../../../core/spaces.ts";
 import { one, run, dbLater } from "../../../core/db.ts";
+import { processAccessDigest } from "../host/host-access.ts";
 import { HttpError } from "../../../core/util.ts";
 import { spaceGuide } from "../../../context/wiki/store.ts";
 import { backendAvailable } from "../backends/availability.ts";
@@ -264,11 +265,19 @@ export async function prepareRun(
   if (!guestSpec && input.lark?.chats?.length) for (const t of ["lark_send", "lark_react", "lark_card", "lark_send_file", "notify"]) tools.add(t);
   // …and, for an agent working there, the host's approval card for a protected command it is about to run.
   if (input.lark?.chats?.length && (spec || roleName === "assistant") && !guest) tools.add("request_command_approval");
-  // A run whose commands omem sees (the command gate's wrappers: a credential plugin's commands, command rules,
-  // and the usual login tools in omem's sandbox) may say why one of them failed (command-trouble.ts).
+  const baseCapabilities = await backendCapabilities(profile, app, userId);
+  const access = input.runId && baseCapabilities.where === "cloud" ? await cloudAccess(app, profile, undefined, userId) : null;
+  const capabilities: BackendCapabilities = access?.mode ? { ...baseCapabilities, omemAccess: (access.level ?? 0) >= 2 ? "cloud-cli" : "http", cloudHttp: access.mode } : baseCapabilities;
+  // The protected commands through omem (run_protected_command, protected-run.ts): for a backend with this host's
+  // terminal that cannot run them there (the Doubao CLI), and, reads only, for the owner's cloud Doubao at L2.
+  const commandsViaOmem = !profile.peer && (capabilities.localTools && !capabilities.protectedCommands || capabilities.omemAccess === "cloud-cli" && userId === OWNER);
+  // Add these before every role, replay and capability filter. A narrower tool list must stay narrow.
+  if (commandsViaOmem && !guest && !input.guestTurn && !input.shadow &&
+    commandDeclarations(app.config.security.protectedCommands).length) tools.add("run_protected_command");
+  // A run whose commands omem sees may report a failure (command-trouble.ts).
   const watched = credentialMethods().some(m => m.provides.commands.length) || currentRules(app).some(r => r.enabled && r.match.kind === "command") ||
     app.config.security.protectedCommands.length > 0 || !!accountOf(profile) || app.config.agents.ownSandbox.mode !== "off";
-  if (!guest && !input.guestTurn && !input.shadow && (await backendCapabilities(profile)).localTools && watched) tools.add("report_command_trouble");
+  if (!guest && !input.guestTurn && !input.shadow && capabilities.localTools && watched) tools.add("report_command_trouble");
   for (const t of input.denyTools ?? []) tools.delete(t);
   // Tools that need a model configured in settings → AI exist only once it is (generate_image).
   if (tools.has("generate_image") && !(await categoryStatus(app.config, "image", app.home)).ready) tools.delete("generate_image");
@@ -308,16 +317,8 @@ export async function prepareRun(
   // is off there is no such tool to give, and the role's section about it (`<!-- tools: … -->`) goes with it.
   const registered = new Set(toolList().map(t => t.name));
   for (const t of tools) if (!registered.has(t)) tools.delete(t);
-  const baseCapabilities = await backendCapabilities(profile, app, userId);
-  const access = input.runId && baseCapabilities.where === "cloud" ? await cloudAccess(app, profile, undefined, userId) : null;
-  const capabilities: BackendCapabilities = access?.mode ? { ...baseCapabilities, omemAccess: (access.level ?? 0) >= 2 ? "cloud-cli" : "http", cloudHttp: access.mode } : baseCapabilities;
   if (access?.mode && (access.level ?? 0) < 2) for (const t of tools) if (!app.config.agents.cloudTools.tools.some(name => name === t)) tools.delete(t);
   if (capabilities.omemAccess === "none") tools.clear();
-  // The protected commands through omem (run_protected_command, protected-run.ts): for a backend with this host's
-  // terminal that cannot run them there (the Doubao CLI), and, reads only, for the owner's cloud Doubao at L2.
-  const commandsViaOmem = !profile.peer && (capabilities.localTools && !capabilities.protectedCommands || capabilities.omemAccess === "cloud-cli" && userId === OWNER);
-  if (commandsViaOmem && !guest && !input.guestTurn && !input.shadow && !input.denyTools?.includes("run_protected_command") &&
-    commandDeclarations(app.config.security.protectedCommands).length) tools.add("run_protected_command");
   const spaces =
     input.spaces !== undefined ? input.spaces : spec ? (spec.spaces.includes("*") ? null : [...new Set([space.id, ...spec.spaces])]) : roleName === "assistant" ? null : [space.id];
   const scoped = (await scopeFor(app, userId, spaces))?.filter(id => !input.readScope || input.readScope.includes(id)) ?? (input.readScope ?? null);
@@ -451,29 +452,6 @@ export async function prepareRun(
   // A key's model that reads text only (its listing says so): the agent says it cannot see an image instead of sending one.
   const inputs = profile.keyModels ? keyedModelInfo(profile)?.inputs : undefined;
   const textOnly = !!inputs && !inputs.includes("image") ? "\n- 这次用的模型只读文字、看不了图片：遇到图片（飞书消息里的、附件里的）不要用图片工具打开，直接说明这个模型看不了图，需要的话请对方用文字描述，或换一个能看图的模型再问" : "";
-  const entries = !guestSpec && (capabilities.localTools || tools.has("run_protected_command")) ? commandEntryNotes(profile.env) : new Map<string, string>();
-  const labels = () => protectedCommandLabels(app.config.security.protectedCommands).filter(name => !entries.has(name));
-  const unrunnable = capabilities.localTools && !capabilities.protectedCommands ? labels() : [];
-  // A sandboxed run reaches browsers only through its desktop executor (desktop-executor.ts), which
-  // runs the packaged script and puts the request gate in front of the page; the library copy of
-  // the script may be an older one, and is not even visible inside the sandbox.
-  const browserNote = capabilities.localTools && executorBrowser
-    ? "- 开浏览器用 `aad omem-browser open <资料名> [--url 网址]`（还有 close、list，参数同 desktop-control 的 browser.mjs），不要自己起 Chrome\n" +
-      (tools.has("borrow_browser_profile") ? "- 要用别人登录过的浏览器资料，先调 omem 工具 borrow_browser_profile 请资料的主人批准，再按它给的名字打开；不要按别人的资料名直接打开，那只会新建一份空资料\n" : "")
-    : browserRun && unisolatedMember ? `- 这一轮没进沙箱，omem 不给浏览器和桌面：不要自己起 Chrome 或用别的资料目录。要开网页或操作桌面时，告诉对方这一步请${await nameForOthers(app, OWNER)}来做\n` : "";
-  const commandNote = guestSpec ? guestCommandsNote(guestSpec.guest?.allow, tools.has("run_protected_command"))
-    : (!capabilities.localTools ? (tools.has("run_protected_command") ? cloudCommandsNote(labels()) + entryNotes(entries) : "")
-    : unrunnable.length ? protectedCommandsNote(unrunnable, tools) + entryNotes(entries) : await commandLoginNote(app, userId, entries)) + browserNote;
-  // Role texts call the owner "本人"; other people reading an answer do not know who that is.
-  // A member who only reads this space: say so, and where what is about him can still be written.
-  const readOnlyHere = !await isOwner(app, userId) && tools.has("remember") && !await can(app, userId, "memory.write", space.id);
-  const own = personalSpaceId(userId);
-  const ownSpace = readOnlyHere && (!writable || writable.includes(own)) && await can(app, userId, "memory.write", own) ? own : null;
-  const member = readOnlyHere ? await userName(app, userId) : "";
-  const readsHere = readOnlyHere ? `\n- ${member} 在当前空间只能读，记忆、事项和页面写不进去。${ownSpace ? `${member} 自己的偏好、约定和决定写进 ta 的个人空间 ${ownSpace}（写入时 space 传它）；` : ""}团队的经验写不进时，在回答里说明，不要换空间硬写` : "";
-  const outward = userId === OWNER && (scene.includes("chat") || scene.includes("front") || ["lark_send", "reply_to_asker"].some(t => tools.has(t))) ? await nameForOthers(app, OWNER) : "";
-  const environment = `# 环境\n\n${userId !== OWNER ? `- 这次是在为 ${await userName(app, userId)} 工作（不是 omem 的主人），只能使用其有权访问的空间；对话里的“本人”指 ${await userName(app, userId)}；omem 的主人是 ${await nameForOthers(app, OWNER)}，提到时写名字\n` : outward ? `- 说明里的“本人”指 ${outward}。回答和发出去的消息里不写“本人”：对别人称“${outward}”，对 ${outward} 自己称“你”\n` : ""}${commandNote}- 当前空间：${space.id}（${space.name}，${kindLabel(space.kind)}）${readsHere}${textOnly}${away ? AWAY_REVIEW_NOTE : !capabilities.localTools ? "" : space.rootPath ? `\n- 工作目录是该空间关联的目录：${space.rootPath}` : `\n- 工作目录是该空间的知识库目录（wiki/ 下是页面 Markdown）`}${guide ? `\n\n## 空间说明（SPACE.md）\n\n${guide}` : ""}${repoGuides ? `\n\n${repoGuides}` : ""}${related.length ? `\n\n## 相关空间\n\n${relatedGuide(related, !!scoped, searchTools, !readOnlyHere)}` : ""}${mesh ? `\n\n## 网络里的其他 omem\n\n${mesh}` : ""}${lessonsBlock ? `\n\n${lessonsBlock}` : ""}${mounted ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前先用 read_skill 读全文并照做）\n\n${mounted}` : ""}${skills ? `\n\n## 可用技能（做对应的事之前先读全文并照做）\n\n${skills}` : ""}${roleSkillsBlock ? `\n\n## 角色自带的技能（全文附在下面，做对应的事照它做）\n\n${roleSkillsBlock}` : ""}${ownSkills ? `\n\n## ${userId === OWNER ? "本人" : await userName(app, userId)}自己的技能（只在为他跑的运行里有；做对应的事之前先用 read_skill 读全文并照做）\n\n${ownSkills}` : ""}${agents ? `\n\n## 已有的 Agent 档案（${agentUse}）\n\n${agents}` : ""}${routing ? `\n\n## 任务选型（交办时用 execution 选择）\n\n${routing}` : ""}${answerTemplate ? `\n\n${answerTemplate}` : ""}`;
-  const system = [common, body, environment].join("\n\n---\n\n");
   const commandWork = (): WorkspaceMounts => {
     // The executor shares the run's final mounts: card-approved folders go with it too. A run on a
     // borrowed login replaces this workspace with an empty one below, so those one-offs get none.
@@ -490,6 +468,33 @@ export async function prepareRun(
   };
   const commandBase = isolation.box || account ? commandWork() : undefined;
   const commandSandbox = commandBase && { profile, own: isolation.box, workspace: withGrants(commandBase) };
+  const showCommands = !guestTurn && !input.shadow && !input.boardAccess && !input.replay &&
+    (capabilities.localTools && capabilities.protectedCommands || tools.has("run_protected_command"));
+  const visible = showCommands ? await visibleCommands({ app, userId, actor: "agent", runId: input.runId, spaceId: space.id,
+    agentProfile: profile.id, role: spec ? undefined : roleName, spec: spec?.name, tools, spaces: readable }) : undefined;
+  const entries = visible ? commandEntryNotes(capabilities.protectedCommands ? profile.env : undefined, commandSandbox, visible) : new Map<string, string>();
+  const labels = visible && !capabilities.protectedCommands
+    ? protectedCommandLabels(app.config.security.protectedCommands, visible).filter(name => !entries.has(name)) : [];
+  // A sandboxed run reaches browsers only through its desktop executor (desktop-executor.ts), which
+  // runs the packaged script and puts the request gate in front of the page; the library copy of
+  // the script may be an older one, and is not even visible inside the sandbox.
+  const browserNote = capabilities.localTools && executorBrowser
+    ? "- 开浏览器用 `aad omem-browser open <资料名> [--url 网址]`（还有 close、list，参数同 desktop-control 的 browser.mjs），不要自己起 Chrome\n" +
+      (tools.has("borrow_browser_profile") ? "- 要用别人登录过的浏览器资料，先调 omem 工具 borrow_browser_profile 请资料的主人批准，再按它给的名字打开；不要按别人的资料名直接打开，那只会新建一份空资料\n" : "")
+    : browserRun && unisolatedMember ? `- 这一轮没进沙箱，omem 不给浏览器和桌面：不要自己起 Chrome 或用别的资料目录。要开网页或操作桌面时，告诉对方这一步请${await nameForOthers(app, OWNER)}来做\n` : "";
+  const commandNote = guestSpec ? guestCommandsNote(guestSpec.guest?.allow, tools.has("run_protected_command"))
+    : (!visible ? "" : capabilities.protectedCommands ? await commandLoginNote(app, userId, entries, visible)
+    : labels.length ? (capabilities.localTools ? protectedCommandsNote(labels, tools) : cloudCommandsNote(labels)) + entryNotes(entries) : "") + browserNote;
+  // Role texts call the owner "本人"; other people reading an answer do not know who that is.
+  // A member who only reads this space: say so, and where what is about him can still be written.
+  const readOnlyHere = !await isOwner(app, userId) && tools.has("remember") && !await can(app, userId, "memory.write", space.id);
+  const own = personalSpaceId(userId);
+  const ownSpace = readOnlyHere && (!writable || writable.includes(own)) && await can(app, userId, "memory.write", own) ? own : null;
+  const member = readOnlyHere ? await userName(app, userId) : "";
+  const readsHere = readOnlyHere ? `\n- ${member} 在当前空间只能读，记忆、事项和页面写不进去。${ownSpace ? `${member} 自己的偏好、约定和决定写进 ta 的个人空间 ${ownSpace}（写入时 space 传它）；` : ""}团队的经验写不进时，在回答里说明，不要换空间硬写` : "";
+  const outward = userId === OWNER && (scene.includes("chat") || scene.includes("front") || ["lark_send", "reply_to_asker"].some(t => tools.has(t))) ? await nameForOthers(app, OWNER) : "";
+  const environment = `# 环境\n\n${userId !== OWNER ? `- 这次是在为 ${await userName(app, userId)} 工作（不是 omem 的主人），只能使用其有权访问的空间；对话里的“本人”指 ${await userName(app, userId)}；omem 的主人是 ${await nameForOthers(app, OWNER)}，提到时写名字\n` : outward ? `- 说明里的“本人”指 ${outward}。回答和发出去的消息里不写“本人”：对别人称“${outward}”，对 ${outward} 自己称“你”\n` : ""}${commandNote}- 当前空间：${space.id}（${space.name}，${kindLabel(space.kind)}）${readsHere}${textOnly}${away ? AWAY_REVIEW_NOTE : !capabilities.localTools ? "" : space.rootPath ? `\n- 工作目录是该空间关联的目录：${space.rootPath}` : `\n- 工作目录是该空间的知识库目录（wiki/ 下是页面 Markdown）`}${guide ? `\n\n## 空间说明（SPACE.md）\n\n${guide}` : ""}${repoGuides ? `\n\n${repoGuides}` : ""}${related.length ? `\n\n## 相关空间\n\n${relatedGuide(related, !!scoped, searchTools, !readOnlyHere)}` : ""}${mesh ? `\n\n## 网络里的其他 omem\n\n${mesh}` : ""}${lessonsBlock ? `\n\n${lessonsBlock}` : ""}${mounted ? `\n\n## 这个空间和仓库的技能（这里的做法，做对应的事之前先用 read_skill 读全文并照做）\n\n${mounted}` : ""}${skills ? `\n\n## 可用技能（做对应的事之前先读全文并照做）\n\n${skills}` : ""}${roleSkillsBlock ? `\n\n## 角色自带的技能（全文附在下面，做对应的事照它做）\n\n${roleSkillsBlock}` : ""}${ownSkills ? `\n\n## ${userId === OWNER ? "本人" : await userName(app, userId)}自己的技能（只在为他跑的运行里有；做对应的事之前先用 read_skill 读全文并照做）\n\n${ownSkills}` : ""}${agents ? `\n\n## 已有的 Agent 档案（${agentUse}）\n\n${agents}` : ""}${routing ? `\n\n## 任务选型（交办时用 execution 选择）\n\n${routing}` : ""}${answerTemplate ? `\n\n${answerTemplate}` : ""}`;
+  const system = [common, body, environment].join("\n\n---\n\n");
   const tmp = commandSandbox && await acquireSandboxTmp(app, input.shadow || input.replay ? null : input.runId, userId, guestTurn, input.guestSenderId);
   if (tmp) {
     let minimal: { agent: WorkspaceMounts; command: WorkspaceMounts } | undefined;
@@ -511,7 +516,12 @@ export async function prepareRun(
     if (workspace) registerSandboxPlan(workspace, { userId, spaceId: space.id, command: commandSandbox!, minimal });
   }
   const gateDir = commandGateDir(app, !!commandSandbox);
-  const token = issueToolToken({ browser: input.browser, commandSandbox, commandHomeUser: guestTurn ? null : account?.userId ?? OWNER, browserProfilesRoot, incomingWork: input.scene?.kind === "peer-work" ? { chatPages: new Map() } : undefined, boardAccess: input.boardAccess, profileSkills, runId: input.runId, spaceId: space.id, spaces: readable, writable, sourceSpaces, itemDiscoverySpaces: !spec && roleName === "ingest" ? (input.spaces === undefined ? allowed : scoped) : undefined, tools, actor: "agent", userId, larkChats: lark.chats, larkDraft: !!lark.draft, larkPowers: larkPowers(lark, userId), larkBot: lark.bot, agentProfile: profile.id, model: profile.model, effort: profile.effort, role: spec && !guestSpec ? undefined : roleName, spec: spec?.name, ...(input.checkName ? { check: input.checkName } : {}), ...(input.checks ? { checks: input.checks } : {}), ...(away ? { awayReview: true } : {}), plugin: spec?.plugin, shadow: input.shadow, view: input.replay?.view });
+  // Extra servers and local access modes belong to the process, not to its replaceable tool token.
+  const extraMcp = guest || (input.boardAccess && profile.peer) || input.noExtraMcp || input.reviewCheck || input.reviewLead || (roleName === "front-desk" || roleName === "tab-organizer" || roleName === "pair-scout" || roleName === "pair-checker") ? {} : extraMcpFor({ ...(userId !== OWNER ? {} : mcpServersFor(app, spec ? spec.mcpServers : (roleOverlay(app, roleName).mcp ?? []))), ...(spec?.mcp ?? {}) }, readOnly);
+  const processAccess = processAccessDigest(profile, {
+    full: accessMode.fullAccess, backendFull, allowWrites, extraMcp, browserProfilesRoot,
+  });
+  const token = issueToolToken({ processAccess, browser: input.browser, commandSandbox, commandHomeUser: guestTurn ? null : account?.userId ?? OWNER, browserProfilesRoot, incomingWork: input.scene?.kind === "peer-work" ? { chatPages: new Map() } : undefined, boardAccess: input.boardAccess, profileSkills, runId: input.runId, spaceId: space.id, spaces: readable, writable, sourceSpaces, itemDiscoverySpaces: !spec && roleName === "ingest" ? (input.spaces === undefined ? allowed : scoped) : undefined, tools, actor: "agent", userId, larkChats: lark.chats, larkDraft: !!lark.draft, larkPowers: larkPowers(lark, userId), larkBot: lark.bot, agentProfile: profile.id, model: profile.model, effort: profile.effort, role: spec && !guestSpec ? undefined : roleName, spec: spec?.name, ...(input.checkName ? { check: input.checkName } : {}), ...(input.checks ? { checks: input.checks } : {}), ...(away ? { awayReview: true } : {}), plugin: spec?.plugin, shadow: input.shadow, view: input.replay?.view });
   if (tmp) {
     const off = onToolTokenRevoked(token, () => {
       off();
@@ -555,9 +565,7 @@ export async function prepareRun(
       ...(profile.peer ? { OMEM_PEER_MEMBER: userId } : {}),
       ...(guest || unisolatedMember || input.boardAccess || input.investigationTools || input.itemTakeoverRead || input.replay ? { OMEM_DESKTOP_TOOLS: "off" } : {}),
     } },
-    // Its own MCP servers: the ones written into the profile, and the ones it names from the owner's list
-    // (mcp-servers.ts) — those only on the owner's own runs, since they carry the owner's keys.
-    extraMcp: guest || (input.boardAccess && profile.peer) || input.noExtraMcp || input.reviewCheck || input.reviewLead || (roleName === "front-desk" || roleName === "tab-organizer" || roleName === "pair-scout" || roleName === "pair-checker") ? {} : extraMcpFor({ ...(userId !== OWNER ? {} : mcpServersFor(app, spec ? spec.mcpServers : (roleOverlay(app, roleName).mcp ?? []))), ...(spec?.mcp ?? {}) }, readOnly),
+    extraMcp,
     allowWrites,
     modes: guestSpec ? ["read-only"] : readOnly ? ["read-only", "default", "plan"] : spec ? (spec.writes ? ["acceptEdits", "default"] : ["read-only", "default", "plan"]) : role!.modes,
     label: spec ? spec.name : roleName,

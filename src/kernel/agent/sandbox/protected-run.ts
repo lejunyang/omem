@@ -5,6 +5,7 @@ import { isAbsolute, join, posix } from "node:path";
 import { getSpace, spaceDir } from "../../../core/spaces.ts";
 import { truncate } from "../../../core/util.ts";
 import { commandGate, commandGateDir, gatePaths, withGatePath } from "../commands/command-gate.ts";
+import { visibleCommands } from "../commands/command-entry.ts";
 import { credentialCommand } from "../credentials/credential-outcome.ts";
 import { credentialReadOnly, describeCall, noteOperationFactHit } from "../commands/operation-facts.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -44,7 +45,7 @@ export async function runProtectedCommand(ctx: ToolContext, a: Args) {
   const guestSpec = ctx.role === "guest" && (await operationWho(ctx)).guestSpec;
   if (!protectedCall(ctx, command, a.args)) {
     if (guestSpec) return (await commandGate(app, ctx, { command, args: a.args, cwd: a.cwd ?? "" })).message!;
-    const known = protectedCommandLabels(app.config.security.protectedCommands);
+    const known = protectedCommandLabels(app.config.security.protectedCommands, await visibleCommands(ctx));
     return `${[command, ...a.args.slice(0, 2)].join(" ")} 不是 omem 登记的受保护命令，用你自己的终端运行。${known.length ? `经这个工具运行的是：${known.join("、")}。` : ""}`;
   }
   const sandboxed = !!ctx.commandSandbox;

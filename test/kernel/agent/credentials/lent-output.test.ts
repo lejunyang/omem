@@ -95,7 +95,7 @@ async function borrow(args: string[], sandbox?: { privateTmp?: string }, retryUn
     if (retryUnknown) {
       const output = "The sample service could not inspect this item.";
       const prior = await server!.inject({ method: "POST", url: "/api/credentials/outcome", headers,
-        payload: { command: name, args: argv, code: 9, output, stderr: Buffer.from(output).toString("base64") } });
+        payload: { command: name, args: argv, cwd: "/tmp", code: 9, output, stderr: Buffer.from(output).toString("base64") } });
       expect(prior.json()).toMatchObject({ retryUnknown: true });
     }
     const response = await server!.inject({ method: "POST", url: "/api/command-gate", headers,

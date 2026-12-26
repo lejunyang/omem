@@ -73,8 +73,9 @@ export function priorMessageDenial(o: Obj | undefined, exit: number) {
   return messages.some(m => typeof m === "string" && m.length <= 2000 && deniedText.test(m));
 }
 const typed = /(?:^|[,;\s])(?:type|code)\s*[:=]\s*(AccessForbidden|NoPermission|PermissionDenied|AccessDenied)\b/i;
-const localFailure = /\b(?:EACCES|EPERM|EROFS|read-only file system|operation not permitted)\b|(?:^|\s)(?:open|mkdir|stat|exec|unlink|write|read|chmod|chown|scandir)\s+['"]?(?:\.?\.?\/|[a-z]:\\)|(?:^|\s)(?:\.?\.?\/|[a-z]:\\)\S+:\s*permission denied|permission denied\s*[:(]\s*['"]?(?:\.?\.?\/|[a-z]:\\|publickey)|只读文件系统/i;
-const authText = /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+401|AUTH_REQUIRED|unauthori[sz]ed|unauthenticated|not (?:authenticated|logged in)|(?:jwt|token|session|credentials?|login) (?:has |is )?expired|invalid (?:access )?token)\b|(?:登录|令牌|凭证|会话).{0,8}(?:过期|失效)|未登录|尚未登录/i;
+const localFailure = /\b(?:EACCES|EPERM|EROFS|read-only file system|operation not permitted)\b|\[Errno (?:1|13|30)\]|(?:^|\s)(?:open|mkdir|stat|exec|unlink|write|read|chmod|chown|scandir)\s+['"]?(?:\.?\.?\/|[a-z]:\\)|(?:^|\s)(?:\.?\.?\/|[a-z]:\\)\S+:\s*permission denied|permission denied\s*[:(]\s*['"]?(?:\.?\.?\/|[a-z]:\\|publickey)|只读文件系统/i;
+const authText = /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+401|auth(?:entication)?[ _-]required|unauthori[sz]ed|unauthenticated|not (?:authenticated|logged in)|(?:jwt|token|session|credentials?|login) (?:has |is )?expired|invalid (?:access )?token)\b|(?:登录|令牌|凭证|会话).{0,8}(?:过期|失效)|未登录|尚未登录/i;
+const limitedText = /\b(?:rate[ _-]?limit(?:ed|[ _-]exceeded)|too many requests)\b|请求过于频繁|触发限流|已被限流/i;
 const remoteDenial = /\b(?:not authori[sz]ed to (?:perform|access)|access forbidden|insufficient privileges?)\b|缺少(?:调用|读取|访问)权限|无权(?:访问|读取|调用)|没有(?:读取|调用)权限/i;
 const httpStatus = /\bHTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status)(?:\s+code)?)?\s*[:=]?\s*([45]\d\d)\b/i;
 const applyText = /(?:apply\s+for\s+(?:permission|access)|(?:permission|access)\s+application\s+(?:url|link)|权限申请(?:链接|地址)?|申请权限(?:链接|地址)?)[ \t]*[:：][ \t]*(https?:\/\/[^\s<>"'()（）\[\]，。；]+)/i;
@@ -110,6 +111,7 @@ function errorFields(e: Obj, depth: number): CommandError {
   // A local OS failure is not the service refusing access to a resource.
   if (codes.some(c => /^(?:EACCES|EPERM|EROFS)$/i.test(c)) || texts.some(t => localFailure.test(t))) return failed(true);
   if (status !== undefined && status !== 400 && status !== 403) return statusOf(status);
+  if (codes.some(c => limitedText.test(c)) || texts.some(t => limitedText.test(t))) return statusOf(429);
   if (texts.some(t => authText.test(t))) return authentication();
   // Explicit access errors can be carried by an HTTP 400 wrapper.
   if (codes.some(c => denialCode.test(c)) || status === 403) return {reason:"denied", applyUrl:link(e,texts), definitive:true};
@@ -149,7 +151,7 @@ function envelope(o: Obj, depth: number, inner = false): CommandError | undefine
   if (obj(o.ResponseMetadata) && obj(o.ResponseMetadata.Error)) return errorFields(o.ResponseMetadata.Error, depth);
   const e = o.error ?? o.err;
   const flagged = e != null || o.ok === false || o.success === false || failureStatus(o.status) || o.type === "error";
-  const transport = ["httpStatus","http_status","statusCode","status_code"].map(k=>statusNumber(o[k])).find(v=>v!==undefined);
+  const transport = ["httpStatus","http_status","statusCode","status_code","status"].map(k=>statusNumber(o[k])).find(v=>v!==undefined);
   if (!flagged && !inner && transport === undefined) return;
   const root = errorFields(o,depth);
   if (transport !== undefined && transport !== 400 && transport !== 403) return statusOf(transport);
@@ -176,7 +178,11 @@ function terminalError(output: string) {
   const marked = /^(?:(?:[\w.-]+\s+){0,4}(?:api|rpc|http|request|server)\s+)?(?:error|failed|fatal|错误|失败)\s*[:：]\s*/i;
   const body = msg.replace(marked, "");
   const http = /^(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status)(?:\s+code)?)?[\s:=]+|(?:status(?:_code)?|code)\s*[:=]\s*|(?=40[13]\s+(?:unauthorized|forbidden)))([45]\d\d)\b/i.exec(body);
-  if (http) return statusOf(Number(http[1]));
+  // A service may use 403 for throttling or a stale token. Honor the specific
+  // diagnostic before triggering a resource check on a different login.
+  if (http && http[1] !== "403") return statusOf(Number(http[1]));
+  if (limitedText.test(body)) return statusOf(429);
+  if (http) return authText.test(body) ? authentication() : statusOf(403);
   if (header.test(line) && typed.test(body)) return errorFields({message: body}, 0);
   if (/^(?:unauthori[sz]ed|unauthenticated|not authenticated|未登录|登录已过期)/i.test(body) ||
       marked.test(msg) && (authText.test(body) || /\berrno\s*[:=]\s*401\b/i.test(body))) return authentication();

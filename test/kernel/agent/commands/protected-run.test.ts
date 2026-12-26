@@ -154,8 +154,16 @@ it("只授给能用本机终端、终端却执行不了登记命令的后端（�
       if (transport === "doubao-cli") expect(prep.system).toContain(`内部命令行（${tool}）：这个后端的终端执行不了`);
     } finally { await revokeToolToken(prep.token); }
   }
-  app.config.security.protectedCommands = [];
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "doubao-cli", command: process.execPath });
+  for (const limit of [{ boardAccess: "read" as const }, { boardAccess: "write" as const }, { investigationTools: ["search"] },
+    { replay: { view: {}, tools: ["search"] } }, { denyTools: ["run_protected_command"] }]) {
+    const narrow = await prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId, profile, ...limit });
+    try {
+      expect(narrow.tools.has("run_protected_command"), JSON.stringify(limit)).toBe(false);
+      expect(narrow.system).not.toContain(`内部命令行（${tool}）`);
+    } finally { await revokeToolToken(narrow.token); }
+  }
+  app.config.security.protectedCommands = [];
   const prep = await prepareRun(app, { actor: { role: "assistant" }, spaceId: "personal", runId, profile });
   try { expect(prep.tools.has("run_protected_command")).toBe(false); } finally { await revokeToolToken(prep.token); }
 });

@@ -29,6 +29,7 @@ import { all, one, run, dbEvent } from "../../../core/db.ts";
 import { now } from "../../../core/util.ts";
 import type { HostLifecycle, HostSpec } from "./agent-host.ts";
 import { FRAME, frame, frameReader } from "./host-frames.ts";
+import { hostAccess, type HostAccess } from "./host-access.ts";
 import { omemInstallDir } from "../sandbox/sandbox.ts";
 import type { egressPolicy } from "../egress/egress-policy.ts";
 import type { Destination } from "../egress/egress-proxy.ts";
@@ -303,14 +304,15 @@ export function hostPlan(app: App, profile: AgentProfile, o: { host?: { runId: s
 }
 
 /** Record a hosted agent's session once it has one: from now on a restart leaves its turn to the next omem. */
-export async function recordHost(app: App, child: HostedChild, slot: { runId: string; slot: string }, s: { profileId: string; model?: string | null; effort?: string | null; relayToken?: string; cwd: string; sessionId: string; agent: string; caps: unknown; system: boolean; resumed: boolean; token?: string; privateTmp?: string }) {
+export async function recordHost(app: App, child: HostedChild, slot: { runId: string; slot: string }, s: { profileId: string; model?: string | null; effort?: string | null; relayToken?: string; cwd: string; sessionId: string; agent: string; caps: unknown; system: boolean; resumed: boolean; token?: string; privateTmp?: string; profile?: AgentProfile }) {
+  const access = await hostAccess(app, s.token, s.profile);
   const at = now();
   await run(app.db, `insert or replace into agent_hosts(id,run_id,slot,profile_id,cwd,session_id,agent,caps,system,resumed,host_pid,agent_pid,socket,key,token_hash,private_tmp,owner,created_at,updated_at)
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   child.id, slot.runId, slot.slot, s.profileId, s.cwd, s.sessionId, s.agent, JSON.stringify(s.caps ?? {}), s.system ? 1 : 0, s.resumed ? 1 : 0,
   child.hostPid ?? null, child.pid ?? null, sockets.get(child.id) ?? "", keys.get(child.id) ?? "", s.token ? sha(s.token) : null, s.privateTmp ?? null, ownerId(app), at, at);
   keys.delete(child.id);
-  await run(app.db, "update agent_hosts set ai = ?, relay_hash = ? where id = ?", JSON.stringify({ model: s.model ?? null, effort: s.effort ?? null }), s.relayToken ? sha(s.relayToken) : null, child.id);
+  await run(app.db, "update agent_hosts set ai = ?, relay_hash = ? where id = ?", JSON.stringify({ model: s.model ?? null, effort: s.effort ?? null, access }), s.relayToken ? sha(s.relayToken) : null, child.id);
   sockets.delete(child.id);
   child.once("exit", () => dbEvent(() => forgetHost(app, child.id)));
   await protectSession(app, s.sessionId, child.hostPid);
@@ -358,7 +360,7 @@ export async function heldHost(app: App, slot: { runId: string; slot: string }) 
 }
 
 /** Ask a host to stop its agent and exit, through its socket (never by a pid that may have been reused). */
-async function stopHost(app: App, row: HostRow) {
+export async function stopHost(app: App, row: HostRow) {
   await forgetHost(app, row.id);
   if (!alive(row.host_pid)) return;
   await new Promise<void>((resolve) => {
@@ -382,13 +384,21 @@ export type Attached = { child: HostedChild; row: HostRow; hello: HostHello };
  * same folder. Hosts of the same slot that do not fit (another AI, two of them) are stopped: the
  * re-run does that work itself now.
  */
-export async function claimHost(app: App, slot: { runId: string; slot: string }, profileId: string, cwd: string, token?: string): Promise<Attached | null> {
+export async function claimHost(app: App, slot: { runId: string; slot: string }, profileId: string, cwd: string, token?: string, profile?: AgentProfile): Promise<Attached | null> {
   const rows = await all<HostRow>(app.db, "select * from agent_hosts where run_id = ? and slot = ? and owner != ?", slot.runId, slot.slot, ownerId(app));
   if (!rows.length) return null;
   const fit = rows.filter((r) => r.profile_id === profileId && r.cwd === cwd && alive(r.host_pid));
   const pick = fit.length === 1 ? fit[0] : undefined;
   for (const r of rows) if (r !== pick) await stopHost(app, r);
   if (!pick) return null;
+  // A tool token cannot put an already running process in a different sandbox.
+  // Never give a process with the old rights this turn's token or replay its prompt.
+  try {
+    const saved: HostAccess | undefined = pick.ai ? JSON.parse(pick.ai).access : undefined;
+    const current = await hostAccess(app, token, profile);
+    if (!!pick.token_hash !== !!token || saved?.digest !== current?.digest)
+      throw new Error("旧进程的身份或沙箱权限无法与当前设置核对，已停止接回。请先检查上轮结果，再决定是否重试。");
+  } catch (error) { await stopHost(app, pick); throw error; }
   if (!(await run(app.db, "update agent_hosts set owner = ?, updated_at = ? where id = ? and owner = ?", ownerId(app), now(), pick.id, pick.owner)).changes) return null;
   const child = new HostedChild({ id: pick.id, socket: pick.socket, key: pick.key, attach: true });
   let hello: HostHello;
@@ -402,16 +412,15 @@ export async function claimHost(app: App, slot: { runId: string; slot: string },
     await forgetHost(app, pick.id);
     return null;
   }
-  const { aliasToolToken, toolContextForToken } = await import("../../../agents/tools.ts");
+  const { aliasToolToken } = await import("../../../agents/tools.ts");
   // The token the agent holds acts as this turn's (tools, spaces, run), revoked with it.
-  if (hello.token && token && pick.token_hash === sha(hello.token) && aliasToolToken(hello.token, token)) {
+  if (token) {
+    if (!hello.token || pick.token_hash !== sha(hello.token) || !aliasToolToken(hello.token, token)) {
+      child.hostedStop();
+      await forgetHost(app, pick.id);
+      throw new Error("托管进程的工具授权已变化，无法接回这一轮");
+    }
     await (await import("../credentials/downloads.ts")).bindDownloads(app, hello.token);
-  }
-  // The agent's sandbox keeps the /tmp it started with; the protected commands omem runs for it use the same one.
-  // The folder this turn acquired is one kept across turns (sandbox-tmp.ts), released and pruned there.
-  if (pick.private_tmp && token) {
-    const box = (await toolContextForToken(app, token))?.commandSandbox as { workspace?: { privateTmp?: string } } | undefined;
-    if (box?.workspace && box.workspace.privateTmp !== pick.private_tmp) box.workspace.privateTmp = pick.private_tmp;
   }
   await run(app.db, "update agent_hosts set host_pid = ?, agent_pid = ? where id = ?", hello.hostPid ?? pick.host_pid, hello.agentPid ?? pick.agent_pid, pick.id);
   child.once("exit", () => dbEvent(() => forgetHost(app, pick.id)));

@@ -18,7 +18,7 @@ import { matchesGuestArgs } from "../prompt/guest-policy.ts";
 import { requireGuestSpec } from "../prompt/specs.ts";
 import { addRunEvent, getRun } from "../run/runs.ts";
 import { commandPolicy } from "./policy.ts";
-import { contextOf, createPreAsk, cwdKey, latestPre, markPre, usePreCommand, waitDecision,
+import { contextOf, createPreAsk, cwdKey, latestPre, markPre, usePreCommand, answerOf,
   type CommandOp, type Decision, type GateContext, type PreRequest } from "./requests.ts";
 
 type Guest = Awaited<ReturnType<typeof guestRun>>;
@@ -185,8 +185,7 @@ export async function gateGuestCommand(ctx: ToolContext, who: OperationWho, op: 
   const found = await latestPre(app, g.chain, checked.op, !!checked.description?.dynamic) ?? await openCard(g, [{ ...checked, cwd: cwdKey(checked.op.cwd) }]);
   if (!found) return result(g, op, "deny", waiting);
   const { id, index } = found;
-  const pending = await getAsk(app, id);
-  const ask = pending.status === "pending" ? await waitDecision(id, Date.parse((await contextOf(app, id)).expiresAt) - Date.now()) : pending;
+  const ask = await answerOf(app, id, Date.parse((await contextOf(app, id)).expiresAt) - Date.now());
   if (!ask) {
     await cancelAsk(app, id, "访客命令审批超时");
     await commandApprovals()!.close(app, await getAsk(app, id), await contextOf(app, id));

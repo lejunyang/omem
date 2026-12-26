@@ -8,7 +8,7 @@ import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { credentialOutcomeCall } from "./credential-hooks.ts";
 import { canStartLogin, credentialHold, expireCommandCredential, startCredentialLogin } from "./credentials.ts";
-import { baseName, failureHint, rememberExecuted, type OutcomeReason } from "../commands/command-record.ts";
+import { baseName, executedCommands, failureHint, rememberExecuted, type OutcomeReason } from "../commands/command-record.ts";
 import { commandRateLimited, commandFailedElsewhere, commandSucceeded, learnedTrouble, pluginRecognized } from "../../../loops/improve/command-learning.ts";
 import type { CommandOutcomeCall } from "../../../../packages/plugin-sdk/credential.ts";
 import { alreadyResumed, waitForCredential } from "./credential-wait.ts";
@@ -283,14 +283,16 @@ export async function pluginOutcome(app: App, entry: NonNullable<ReturnType<type
  * `verdict`: the agent's reading of a failure omem did not recognize (credential-report.ts), acted on as if the
  * plugin had said so (the plugin's hook was asked about the report first); the execution itself was recorded when it ended.
  */
-export async function credentialOutcome(app: App, user: string, runId: string, req: z.infer<typeof outcomeSchema>, remind = true, onBehalf = false,
-  verdict?: CommandTrouble, reported = Date.now()): Promise<{ reason?: OutcomeReason; applyUrl?: string | null; notice?: string; why?: string; unrecognized?: boolean;
+export async function credentialOutcome(app: App, user: string, runId: string, req: z.infer<typeof outcomeSchema> & { retryOf?: string }, remind = true, onBehalf = false,
+  verdict?: CommandTrouble, reported = Date.now()): Promise<{ reason?: OutcomeReason; applyUrl?: string | null; notice?: string; why?: string; unrecognized?: boolean; executionId?: string;
     /** The login the failure is about when it is not the command's own credential (troubleLogin). */
     login?: Method }> {
   const entry = credentialCommand(req.command, req.args);
   if (!entry) return {};
   const { method, command } = entry;
-  const record = (reason?: OutcomeReason) => rememberExecuted(runId, { holder: user, command: req.command, args: req.args, cwd: req.cwd ?? "",
+  // A failed internal retry is audited separately. The agent sees the requester's
+  // original error, so it keeps its place in the history, even across parallel calls.
+  const record = (reason?: OutcomeReason) => req.retryOf && (reason || req.code !== 0) ? undefined : rememberExecuted(runId, { holder: user, command: req.command, args: req.args, cwd: req.cwd ?? "",
     code: req.code, output: req.output, plugin: method.kind, sandbox: false, reason, remind, onBehalf });
   const canAskOwner = remind && user !== OWNER && app.config.credentials.ownerFallback;
   const member = command.describe ? await runBeneficiary(app, runId) : user;
@@ -307,7 +309,8 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   // not success; conversely, a value in a successful row may not invalidate a login.
   const declaredResult = declared && (req.code !== 0 || declared.reason === "denied" || common) ? declared : undefined;
   if (!verdict && !hook && !declaredResult && (common?.limited || (req.code !== 0 && !common?.definitive && commandRateLimited(req.output)))) {
-    record("failed").loginBlocked = true;
+    const recorded = record("failed");
+    if (recorded) recorded.loginBlocked = true;
     return { reason: "failed", notice: "服务限流，稍后再试。保留当前登录和权限记录。" };
   }
   // A new protocol signal may start a resource precheck, never the legacy no-precheck
@@ -323,6 +326,10 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
     await learnedTrouble(app, { ...seen, code: req.code, output: req.output }, common?.authentication ? ["expired", "unauthenticated"] : undefined);
   const succeeded = !verdict && (hook ? hook.reason === "ok" : req.code === 0 && !declaredResult && !common);
   const resource = (verdict ?? hook)?.resource ?? callResource(command, req.args, described);
+  if (req.retryOf) {
+    const latest = executedCommands(runId, req.command, req.args)[0];
+    if (latest?.executionId !== req.retryOf || latest.reported) return { reason: "failed" };
+  }
   if (succeeded) {
     record();
     if (resource && !described?.dynamic) await recordAccess(app, method.kind, resource, user, true, runId); // Submission alone is not a verified read.
@@ -363,7 +370,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       return { reason: "failed", notice: "命令返回了错误，未确认是账号或权限问题。" };
     const hint = recorded && !recorded.loginBlocked ? failureHint(runId, recorded) : undefined;
     // An explicit plugin verdict is authoritative, even when its exit code says otherwise.
-    return { ...result, ...(!hook && !common?.definitive && { unrecognized: true }), ...(hint && { notice: hint }) };
+    return { ...result, ...(!hook && !common?.definitive && { unrecognized: true, executionId: recorded?.executionId }), ...(hint && { notice: hint }) };
   }
   let notice: string | undefined;
   const login = troubleLogin(method, result);

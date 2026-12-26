@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { claimHost, hostDir, hostedSandboxRoot, hostPlan, HostedChild, recordHost, sweepAgentHosts } from "../../../../src/kernel/agent/host/hosted.ts";
 import { ownRun } from "../../../../src/kernel/agent/run/own-run.ts";
+import { issueToolToken, revokeToolToken, toolContextForToken } from "../../../../src/kernel/tools/tokens.ts";
+import { hostAccount } from "../../../../src/kernel/identity/space-jobs.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { openHomeLayer } from "../../../../src/kernel/agent/sandbox/sandbox-home.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
@@ -18,7 +20,7 @@ const mounted = (dir: string) => readFileSync("/proc/self/mountinfo", "utf8").sp
 
 // The last case keeps the data directory inside HOME (a common install): the views must then stay out of HOME,
 // or the next sandbox cannot mount HOME as an overlay.
-for (const [ending, inside] of [["接回后退出", false], ["断线期间退出", false], ["宿主被强杀", false], ["接回后退出", true]] as const) {
+for (const [ending, inside] of [["接回后退出", false], ["断线期间退出", false], ["宿主被强杀", false], ["撤销挂载", false], ["接回后退出", true]] as const) {
   it.skipIf(process.platform !== "linux" || !sandboxSupport().ok || !existsSync("/dev/fuse"))("真实托管沙箱：" + ending + (inside ? "（数据目录在 HOME 里）" : ""), async ctx => {
     const root = mkdtempSync(join(tmpdir(), "hosted-sandbox-"));
     const home = join(root, "home"), cwd = join(root, "work");
@@ -34,6 +36,12 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
     const slot = { runId: run.id, slot: "fixture" };
     const { box, note } = await ownRun(first, profile, cwd, false, run.id);
     const host = hostPlan(first, profile, { host: slot, ownSandbox: box })!;
+    const { userId } = await hostAccount(first);
+    const token = (rw: string[]) => issueToolToken({ actor: "agent", userId, commandHomeUser: userId,
+      commandSandbox: { profile, own: box, workspace: { rw, ro: [] } }, runId: run.id, spaceId: "personal", tools: new Set(), spaces: [] });
+    const previous = token([cwd]);
+    host.token = previous;
+    let current: string | undefined;
     const dir = join(hostedSandboxRoot(first.home), host.id + ".sandbox");
     expect(dir.startsWith(home + "/")).toBe(false);
     if (!inside) expect(dir.startsWith(hostDir(first.home))).toBe(true);
@@ -57,7 +65,7 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
         echo '{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}'
       `, "sh", source], { cwd, ownSandbox: box, host }) as unknown as HostedChild;
       await child.ready;
-      await recordHost(first, child, slot, { profileId: profile.id, cwd, sessionId: "fixture", agent: "sh", caps: {}, system: false, resumed: false });
+      await recordHost(first, child, slot, { profileId: profile.id, token: previous, cwd, sessionId: "fixture", agent: "sh", caps: {}, system: false, resumed: false });
       child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/prompt", params: { sessionId: "fixture" } }) + "\n");
       await wait(() => expect(existsSync(join(cwd, "ready"))).toBe(true));
       const layer = JSON.parse(readFileSync(join(dir, "layer.json"), "utf8")).run as string;
@@ -68,6 +76,7 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
       let besideErr = ""; beside.stderr.on("data", b => besideErr += b);
       expect((await once(beside, "close"))[0], besideErr).toBe(0);
       child.detach();
+      await revokeToolToken(previous);
       first.db.close();
 
       const other = openHomeLayer(box!.homeStore!, [], []);
@@ -86,13 +95,22 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
         await wait(() => expect(existsSync("/proc/" + child!.hostPid)).toBe(false));
         await sweepAgentHosts(second);
       } else if (ending === "接回后退出") {
-        attached = (await claimHost(second, slot, profile.id, cwd))?.child;
+        current = token([cwd]);
+        attached = (await claimHost(second, slot, profile.id, cwd, current))?.child;
+        expect(await toolContextForToken(second, previous)).toBeTruthy();
         expect(attached?.hostPid).toBe(child.hostPid);
         expect(attached?.pid).toBe(child.pid);
         const done = once(attached!, "exit");
         attached!.stdin.write('{"jsonrpc":"2.0","id":2,"method":"_omem/await_turn"}\n');
         writeFileSync(join(cwd, "end"), "");
         expect((await done)[0]).toBe(0);
+      } else if (ending === "撤销挂载") {
+        current = token([]);
+        await expect(claimHost(second, slot, profile.id, cwd, current)).rejects.toThrow("沙箱权限");
+        expect(await toolContextForToken(second, previous)).toBeNull();
+        expect(await all(second.db, "select id from agent_hosts")).toEqual([]);
+        await wait(() => expect(existsSync(dir)).toBe(false));
+        return;
       } else {
         writeFileSync(join(cwd, "end"), "");
         await wait(() => expect(existsSync(dir)).toBe(false));
@@ -111,6 +129,8 @@ for (const [ending, inside] of [["接回后退出", false], ["断线期间退出
           .toContainEqual({ data: JSON.stringify({ text: "同一身份有并发 HOME 修改，重叠路径采用后结束运行的改动。" }) }));
       }
     } finally {
+      if (current) await revokeToolToken(current);
+      await revokeToolToken(previous);
       writeFileSync(join(cwd, "go"), "");
       writeFileSync(join(cwd, "end"), "");
       attached?.hostedStop();
