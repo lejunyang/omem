@@ -153,7 +153,7 @@ async function answerTurn(ctx: RunContext) {
       return { answer: "", quiet: true, supervisedBy: task.id };
     }
   }
-  if (handedOff?.kind === "code") {
+  if (handedOff?.kind === "code" && msgs.every(m => m.role === "assistant")) {
     const { reportedSince } = await import("../../loops/coding/tasks/code-chain.ts");
     const by = await reportedSince(ctx.app, input.conversationId, handedOff, ctx.run.id);
     if (by) {
