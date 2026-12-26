@@ -411,6 +411,11 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 5. `node scripts/sql-pg-check.ts` 每批至多 200 个 PREPARE，批间停 250 ms；`node scripts/sql-pg-diff-batches.ts` 六批各两个 worker、批间停 3 秒。派生表导入时关闭触发器，回放恢复；记录每条写实际执行的触发器与目标表。前后范围、每条不同 SQL 的判定及实际数字见 `kernel/db/sql-pg-diff-report.md`。
 6. 生成列不再排除：键查格式、唯一性和跨调用对应，时间查时窗与维护关系。主表按结构主键配对；隐藏 rowid 不同、结果换序时，正确键无误报，交换键仍报错。派生 identity 按自然键或事件次序对应，下一值仍验下界/单调；调用返回 id、普通 text、NULL/空串与 BLOB 继续严格比较。规则表见 `kernel/db/sql-triggers-fts-plan.md`。
 
+## 数据库通用化第 3 步 · [MySQL M1](kernel/db/mysql.md)（2026-12-26）
+
+1. 运行 `node scripts/sql-mysql-schema.ts --check`，核对普通表、视图、触发器和列清单的生成文件。
+2. 运行 `npx vitest run test/kernel/db/mysql`。有 MySQL 时在空库核对表、列、索引、外键和检查约束，逐个验证条件唯一键，和 SQLite 比较写入、回滚与级联删除后的表内容。找不到工具时显示跳过原因。
+
 ## 数据库通用化第 3 步：PostgreSQL 基线（2026-12-06）
 
 1. `node scripts/sql-pg-schema.ts` 生成 `schema/postgres/baseline.sql`、`compat.sql`、`deferred.json`；从完整迁移后的 SQLite 元数据读取，不重放 PostgreSQL 历史迁移。
