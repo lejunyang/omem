@@ -114,6 +114,33 @@ it.each(["正常收尾", "重启恢复"])("%s时，借后端的补查沿用原�
   } finally { unsub(); app.db.close(); }
 });
 
+it("补充处理时旧验收已排队，新报告仍有可执行的验收回合", async () => {
+  const app = await testApp();
+  const unsub = registerThreadSender("lark", async () => {});
+  try {
+    app.config.longTasks.auto.agentWork = false;
+    await linkIdentity(app, "owner", "lark", larkSenderId, { kind: "alias", verified: true });
+    const { work, attempts } = await openWork(app);
+    await receive(app, inbound());
+    const finish = async (id: string) => {
+      await run(app.db, "update runs set status='done' where id=?", id);
+      await settleBoardRun(app, await getRun(app, id));
+    };
+    for (const id of attempts) await finish(id);
+    await coordinateWorkSupplement(await context(app, (await coordinators(app, work.askRunId))[0]));
+    const next = (await readBoard(app, work.askRunId)).tasks[1].attempts[1].runId;
+    await finish(next);
+    const queued = await all<{ input: string }>(app.db,
+      "select input from runs where lane=? and kind='ask' and status='queued'", work.workConversationId);
+    const active: string[][] = [];
+    for (const row of queued) {
+      const ids = JSON.parse(row.input).coordinate.sourceRunIds;
+      if (!await supersededWorkReports(app, ids)) active.push(ids);
+    }
+    expect(active).toEqual([[attempts[0], next, attempts[2]]]);
+  } finally { unsub(); app.db.close(); }
+});
+
 it("同话题多项活跃要求澄清；授权的明确引用优先，错人、错群、错话题不接入", async () => {
   const app = await testApp();
   try {

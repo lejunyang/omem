@@ -1,4 +1,4 @@
-import { consumeWorkSupplements, waitingWorkSupplements, workSupplementTask } from "./work-supplement.ts";
+import { consumeWorkSupplements, supersededWorkReports, waitingWorkSupplements, workSupplementTask } from "./work-supplement.ts";
 export { coordinateWorkSupplement, takeWorkTopicSupplement, supersededWorkReports } from "./work-supplement.ts";
 import { consumerActive } from "../../kernel/modules/context-state.ts";
 import type { Execution } from "../../kernel/agent/execution.ts";
@@ -349,9 +349,11 @@ export async function enqueueCoordination(app: App, work: AgentWork, messageId: 
   // The owner may have written in the topic meanwhile: one turn takes both.
   const userId = await runUser(app, work.askRunId);
   const waiting = await queuedInLane(app, work.workConversationId, "ask");
-  if (waiting && await runUser(app, waiting.id) === userId && !waiting.input.afterTurn) {
+  const prior = (waiting?.input.coordinate as { sourceRunIds?: string[] } | undefined)?.sourceRunIds ?? [];
+  // A turn with an obsolete report is skipped in full. Keep fresh reports out of it.
+  if (waiting && await runUser(app, waiting.id) === userId && !waiting.input.afterTurn && !await supersededWorkReports(app, prior)) {
     const ids = [...((waiting.input.messageIds as string[] | undefined) ?? []), messageId];
-    const coordinate = { workId: work.askRunId, sourceRunIds: [...(((waiting.input.coordinate as { sourceRunIds?: string[] } | undefined)?.sourceRunIds) ?? []), ...sourceRunIds] };
+    const coordinate = { workId: work.askRunId, sourceRunIds: [...prior, ...sourceRunIds] };
     if (await updateQueuedRun(app, waiting.id, { input: { ...waiting.input, messageIds: ids, coordinate } })) return waiting.id;
   }
   const thread = await getThread(app, work.workConversationId);
