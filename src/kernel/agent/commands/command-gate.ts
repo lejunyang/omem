@@ -21,7 +21,7 @@ import type { ToolContext } from "../../tools/context.ts";
 import { approvalOwnerId, approverByName, commandApprovals, type CommandCardState } from "./channel-points.ts";
 import { channelDirectId } from "../../identity/channel-ids/channel-points.ts";
 import { commandLine, legacyArgs, safeReason, type Approver, entryMatches, type PolicyDecision, commandPolicy, guestReadsAllowed, findMember, fence, requestLine } from "../command-gate/policy.ts";
-import { chainOf, safeJson, type OperationGrant, type GateContext, type PreRequest, type PreCommand, type BrowserCheck, type Decision, signalDecision, waitDecision, record, useGrant, type CommandOp, preEligible, cwdKey, contextOf, approvalRule, preCommands, latestPre, usePreCommand, markPre, holderLogin, shownName, commandChoices, effectChoice, rememberJudged, settled, tellRun, createPreAsk } from "../command-gate/requests.ts";
+import { chainOf, safeJson, type OperationGrant, type GateContext, type PreRequest, type PreCommand, type BrowserCheck, type Decision, signalDecision, answerOf, record, useGrant, type CommandOp, preEligible, cwdKey, contextOf, approvalRule, preCommands, latestPre, usePreCommand, markPre, holderLogin, shownName, commandChoices, effectChoice, rememberJudged, settled, tellRun, createPreAsk } from "../command-gate/requests.ts";
 import { gateGuestCommand, requestGuestApproval } from "../command-gate/guest.ts";
 
 export { GATE_EXIT, gateBurst, gatePaths, remoteOnlyGit, syncCommandGate, GATE_SCRIPT, commandGateDir, withGatePath } from "../command-gate/wrapper.ts";
@@ -300,8 +300,7 @@ export async function gateOperation(app: App, ctx: ToolContext, op: Operation, r
   } else approverName = (safeJson((await one<{ context: string }>(app.db, "select context from asks where id = ?", ask.id))?.context) as GateContext).approverName;
   // What the agent reads may end up in an answer to other people: the owner by name there.
   const told = approverName === "本人" ? await nameForOthers(app, OWNER) : approverName;
-  const current = await getAsk(app, ask.id);
-  const answered = current.status === "pending" ? await waitDecision(ask.id, rule.waitSeconds * 1000, egress?.signal) : current;
+  const answered = await answerOf(app, ask.id, rule.waitSeconds * 1000, egress?.signal);
   if (answered?.status === "answered" && answered.approved) {
     // Taken by this request (a once-only approval is used up here).
     const latest = await evaluate();
@@ -337,10 +336,9 @@ async function usePreRequest(app: App, ctx: ToolContext, op: CommandOp, who: Awa
   const found = await latestPre(app, c.chain, op, c.exactDirectory);
   if (!found) return;
   const { id, index } = found;
-  let ask = await getAsk(app, id);
+  const ask = await answerOf(app, id, c.rule.waitSeconds * 1000) ?? await getAsk(app, id);
   if (ask.status === "pending") {
-    ask = (await waitDecision(id, c.rule.waitSeconds * 1000)) ?? await getAsk(app, id);
-    if (ask.status === "pending") return { decision: { decision: "pending", askId: id,
+    return { decision: { decision: "pending", askId: id,
       message: `这条命令在等 ${(await contextOf(app, id)).approverName} 在群里的审批卡片上批准；批准后会唤醒你，届时原样执行。不要再发一张审批卡片，也不要改用其他路径或方式绕过。` } };
   }
   const p = await contextOf(app, id);
