@@ -56,6 +56,30 @@ describe("the folder-level pass runs only when a source's place in the tree chan
     } finally { turnWatch.seen = was; app.db.close(); }
   });
 
+  it("算好之后、写进去之前目录的档位变了，旧结果作废", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const app = await testApp();
+    await run(app.db, `insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values('n1','personal','note','note/1','项目 A','a','','2026-12-01','2026-12-01')`);
+    await run(app.db, `insert into source_node_levels(space_id,node_key,level,by,updated_at) values('personal','kind:note','ignore','owner','2026-12-01')`);
+    const original = catalogModule.catalog;
+    let cleared!: Promise<unknown>;
+    vi.spyOn(catalogModule, "catalog").mockImplementationOnce(async (...args) => {
+      const cat = await original(...args), placed = vi.spyOn(cat.nodeOf, "get");
+      // 别人占着写，等这边算完再清掉档位。材料还没有档位，那边看上去不用改。
+      cleared = dbAfter(async () => {
+        while (!placed.mock.calls.length) await one(app.db, "select 1");
+        await setNodeLevel(app, "personal", "kind:note", null, "owner");
+      });
+      return cat;
+    });
+    await scheduleNodeLevels(app, "personal");
+    await vi.advanceTimersByTimeAsync(3000);
+    await cleared;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await level(app, "n1")).toBeNull();
+    app.db.close();
+  });
+
   it("skips a source that got new text where it was; passes for a new one and for one that moved", async () => {
     vi.useFakeTimers();
     const app = await testApp();
