@@ -115,6 +115,9 @@ export async function readCases(mysql:Client,db:Db) {
     ["select json_extract(?,'$.a') a,json_extract(?,'$.b') b,json_extract(?,'$.c') c",'{"a":true}','{"b":null}','{"c":[1,2]}'],
     ["select json_extract(?,'$.x')=? a,json_extract(?,'$.x')=? b,json_extract(?,'$.x')>0 c",'{"x":1}',1,'{"x":"1"}',1,'{"x":"0"}'],
     ["select json_array(json_extract(?,'$.a'),json_extract(?,'$.b'),json_extract(?,'$.c')) a",'{"a":true}','{"b":2}','{"c":[1]}'],
+    ["select json_object('a',json_extract(?1,'$.a'),'b',json_array(1)) j",'{"a":[2]}'],
+    ["select value from kv where 0 union all select json_array('a')"],
+    ["with c as (select value->>'host' host from json_each(?)) select host,?->>'n' as n from c where host='x'",'[{"host":"x"}]','{"n":2}'],
     ["select json_extract(?,'$.a')=? ok",JSON.stringify({a:"a".repeat(192)}),"a".repeat(191)+"b"],
     ["select value from json_each(?) where json_extract(value,'$.flag')",'[{"flag":true},{"flag":false},{"flag":"1x"},{"flag":"abc"}]'],
     ["select json_group_array(json_extract(value,'$.n')) a from json_each(?)",'[{"n":true},{"n":"1"},{"n":2}]'],
@@ -170,7 +173,7 @@ export async function writeCases(mysql:Client,db:Db) {
     "with v as (select 1) insert into kv(key,value) select 'm2:k'||key,value from json_each('[\"y\",3,false]')",
     "update kv set value=(select value from json_each('[\"z\"]')) where key='m2:j0' returning key,value",
     "select key,value from kv where key like 'm2:j%' or key like 'm2:k%' order by key",
-    "insert into kv(key,value) values('m2:json','{}')",
+    "insert into kv(key,value) values('m2:json',json_object('a','text')) returning value",
     "update kv set value=json_set(value,'$.a','x, y: z','$.b',1) where key='m2:json' returning value",
   ];
   const calls:SqlInvocation[]=[];
