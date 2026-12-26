@@ -5,13 +5,13 @@ import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { readSkillFile, saveSkill, saveSkillFile } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { BROWSER_STEPS_FILE, browserStepsSchema, validateBrowserSteps } from "../../../../src/adapters/remote/browser/browser-steps.ts";
 import { readRecording, verifySkillBrowserSteps } from "../../../../src/adapters/remote/recording/recordings.ts";
-import { replayFixture } from "./browser-replay-fixtures.ts";
+import { replayFixture, replaySteps } from "./browser-replay-fixtures.ts";
 
 it("步骤文件和 JSON Schema 一致", () => {
   expect(JSON.parse(readFileSync(new URL('../../../../skills/omem/references/browser-steps.schema.json', import.meta.url), 'utf8'))).toEqual(z.toJSONSchema(browserStepsSchema, { reused: 'ref' }));
 });
-it("步骤文件覆盖全部动作和预期", async () => {
-  const { data } = await replayFixture();
+it("步骤文件覆盖全部动作和预期", () => {
+  const data = replaySteps();
   for (const action of browserStepsSchema.shape.steps.element.shape.action.options) {
     const s = { id: action, action, locator: { css: '#target' }, value: action === 'navigate' || action === 'open_tab' ? '/orders' : action === 'scroll' ? 'down' : 'value', extract: { field: '#target' },
       ...(action === 'drag' ? { to: { point: { x: 100, y: 200 } }, mode: 'auto' } : {}),
@@ -39,8 +39,10 @@ it.each([
   ['无提取字段', (d: any) => { d.steps[0].action = 'extract'; }],
   ['非法地址', (d: any) => { d.steps[0].action = 'navigate'; d.steps[0].value = 'javascript:alert(1)'; }],
   ['地址账号', (d: any) => { d.steps[0].action = 'navigate'; d.steps[0].value = 'https://name:pass@example.test'; }],
-])("拒绝%s", async (_, mutate) => {
-  const { data } = await replayFixture(); mutate(data); expect(() => validateBrowserSteps(data)).toThrow();
+])("拒绝%s", (_, mutate) => {
+  const data = replaySteps();
+  mutate(data);
+  expect(() => validateBrowserSteps(data)).toThrow();
 });
 it.each([
   ['受保护定位', (d: any) => { d.steps[0].locator = {css:'input[type=password]'}; d.steps[0].value = 'literal'; }],
@@ -50,8 +52,10 @@ it.each([
   ['密钥', (d: any) => { d.steps[0].value = 'sk-1234567890abcdefghijkl'; }],
   ['敏感字段', (d: any) => { d.steps[0].value = 'token=literal'; }],
   ['说明里的密钥', (d: any) => { d.steps[0].description = 'password=literal'; }],
-])("拒绝持久保存%s", async (_, mutate) => {
-  const { data } = await replayFixture(); mutate(data); expect(() => validateBrowserSteps(data)).toThrow();
+])("拒绝持久保存%s", (_, mutate) => {
+  const data = replaySteps();
+  mutate(data);
+  expect(() => validateBrowserSteps(data)).toThrow();
 });
 it("扩展录制草稿保留定位、输入值和响应参数线索，保护输入只留引用", async () => {
   const { app, recording, site } = await replayFixture();
