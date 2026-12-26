@@ -684,6 +684,7 @@ export default function register(api) {
         name: "acme",
         install: ["~/.local/share/acme"],
         stateFiles: [".acme/auth.json"],
+        ...(api.supportsCommandLead && { lead: ["--site=", "--json"] }),
         readOnly: [{ subcommand: ["ticket", "show"] }, { subcommand: ["whoami"] }],
         outcome(call) {
           if (call.code === 0) return { reason: "ok" };
@@ -736,6 +737,7 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 | 字段 | 说明 |
 | --- | --- |
 | `name`、`subcommand` | 命令名。两份凭据共用一个程序时，用子命令前缀区分，长的优先 |
+| `lead` | 宿主支持 `api.supportsCommandLead` 时声明全局选项。例子里的 `--site=` 带值，`--json` 是开关 |
 | `install` | 安装目录，只读挂进成员沙箱 |
 | `state`、`stateFiles` | 它会写的目录和文件，相对主目录。登录文件写在 `stateFiles` |
 | `loginEnv` | 登录用的环境变量名 |
@@ -762,6 +764,8 @@ Agent 运行登记过的命令时，omem 认出它属于哪份凭据，用对应
 | `replay` | — | [评测](../features/learning)重放录像时忽略哪些选项、哪些查询可以重查 |
 
 `call` 里有 `command`、`argv`、`cwd`、`member`、`runId`、`inputs`；`outcome` 还有 `code`、`output`（输出末尾）、`holder`（用谁的登录跑的）和 `reported`（Agent 自己报告的原因）。
+
+同一条只读声明可以覆盖 `--site cn --json ticket show` 和 `--site=cn ticket show`。不确定选项是否带值时，只有所有拆法都匹配才算命中子命令。也可用完整的 `args` 或由 `describe` 判断。需要精确匹配的选项或资源名出现两个不同的值时，不能只看最后一个。
 
 普通命令先看本人对操作的认定。没有认定时，`describe` 明确判写就不能靠只读前缀自动借用。比如 `show` 通常只读，`show --apply` 会写入，就对后者返回 `write`。未定性的调用仍能沿用静态只读声明。动态命令每次单独判断。
 

@@ -11,6 +11,7 @@ import { authorizeDynamicRead } from "./dynamic-loan.ts";
 import { dynamicReadPermission, holderCanRead, recheckDenied, recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
 import { baseName, executedCommands } from "../commands/command-record.ts";
 import { commandRateLimited, learnOwnerFallback, normalizeOutput, outputApplyUrl } from "../../../loops/improve/command-learning.ts";
+import { uncertainArgs } from "./credential-args.ts";
 import { applyHostAllowed, borrowedAiLogin, clearDeniedWrite, callResource, readResource, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, sameDynamicRead, writeLoanKey, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
 import { routeCredentialCall, type CredentialCallFacts } from "./credential-route.ts";
 export { commandLoginNote } from "./login-note.ts";
@@ -73,7 +74,6 @@ async function refreshLegacy(ctx: Caller, entry: Entry, args: string[], resource
   const allowed = async () => !signal.aborted && await ownerEligible(ctx, entry, live) && await holderAllows(ctx, entry, args, holder);
   await recheckDenied(app, userId, runId, method, resource, holder, Number((await getRun(app, runId)).output.accessRecheckAt) || 0, allowed);
 }
-
 /** Both execution paths use this check; a plugin's explicit failed/ok is never an unknown failure. */
 async function retryUnrecognized(ctx: Caller, entry: Entry, args: string[], own: UnknownFailure, live: () => boolean | Promise<boolean>, refresh?: (resource: string) => Promise<void>) {
   if (!own.executionId || own.execution.code === 0 || actingAs(ctx.runId) || ctx.role === "guest" || (await getRun(ctx.app, ctx.runId)).kind === "guest" ||
@@ -219,9 +219,10 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
     return lendExecution(ctx, entry, args, resource, display, live, runSignal, { denied: true, last, applyUrl });
   // A shared owner fallback cannot select other holders. Keep a known denial in
   // force even if the plugin only has the legacy read-only hook or no precheck.
-  const fallbackResource = !said && reason === "denied" && !ctx.operation?.dynamic ? commandResource(command, args) : undefined;
+  const target = !said && !ctx.operation?.dynamic ? commandResource(command, args) : undefined;
+  const fallbackResource = reason === "denied" ? target : undefined;
   if (fallbackResource) await refresh(fallbackResource);
-  const scope = resource ?? fallbackResource;
+  const scope = resource ?? target;
   const owner = await fallbackHolder(ctx, entry, eligible, said);
   const ownerReady = async () => !!owner && await ownerEligible(ctx, entry, eligible, said);
   if (ctx.operation?.dynamic && owner && await ownerReady()) {
@@ -255,10 +256,9 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
   if (fallbackResource && method.precheck && (!owner || runSignal.aborted || !await verifiedFallback(ctx, entry, args, owner, fallbackResource, ready)))
     return { execution: last, notice: UNVERIFIED };
   const text = `${lacks}；这次用${await nameForOthers(app, OWNER)}的${method.name}运行 ${display}。`;
-  return ownerRun(ctx, entry, args, display, ready, runSignal, isolated || !!scope || !!ctx.operation?.dynamic, last, reason, "发起人的登录查不到，用本人的登录兜底", text,
+  return ownerRun(ctx, entry, args, display, ready, runSignal, isolated || !!resource || !!fallbackResource || !!ctx.operation?.dynamic, last, reason, "发起人的登录查不到，用本人的登录兜底", text,
     { invite, applyUrl, ...(resource && { loan: { resource, live, eligible } }) });
 }
-
 /** A member's read-only command on the owner's login: in the owner's environment the run has, or through omem.
  * `next`: what follows when that login does not answer: ask the member for his own, then try another holder. */
 async function ownerRun(ctx: Caller, entry: Entry, args: string[], display: string, eligible: () => boolean | Promise<boolean>, runSignal: AbortSignal,
@@ -626,7 +626,7 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
         return facts.borrowedAi || hostLogin ? { decision: "deny" as const, message: notice } : { ...loan, notice };
       }
       case "ask-for-login":
-        return { decision: "deny" as const, message: await askForLogin(caller, entry, display) };
+        return { decision: "deny" as const, message: checked.uncertain ? "没有借用登录。" + uncertainArgs + "。" : await askForLogin(caller, entry, display) };
     }
   }
 }

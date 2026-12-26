@@ -101,7 +101,8 @@ api.credential({
       install: ["~/.local/share/acme"],        // 只读挂进成员沙箱的安装目录
       state: [".local/share/acme/data"],       // 它要写的状态目录（相对 HOME）
       loginEnv: ["ACME_TOKEN"],                // 同身份执行器可用的命令登录变量名，按命中的子命令声明取值
-      readOnly: [{ subcommand: ["db", "query"] }, { subcommand: ["log"] }],   // 算只读的调用（每条命令最多 256 条）：子命令按前缀匹配（["log"] 覆盖 log 下的全部子命令），前面的全局选项和它的值（--site cn）跳过
+      ...(api.supportsCommandLead && { lead: ["--site=", "--json"] }), // 前者带值，后者是开关
+      readOnly: [{ subcommand: ["db", "query"] }, { subcommand: ["log"] }], // 每条命令最多 256 条，["log"] 覆盖 log 下的全部子命令
       describe(call, ctx) {
         const [area, action] = call.argv;
         if (area !== "project" || !action) return null;
@@ -142,6 +143,12 @@ api.credential({
 - 后台发的到期提醒（每天的检查、续签之后、登录完成时的“三天内到期 / 登录过期了 / 授权或检查失败”）只发给近两周用过这份登录的成员：有命令用它成功跑过（`last_used_at`），或这期间登录过（`notified.login` 记登录那天）；本人的登录能替他查时也不发。两周没用的成员登录只在检查里更新状态，不发私聊；哪次运行真要用它，那次运行当场发起登录或提醒（`inviteCredential`、命令报过期时的 `expireCommandCredential`）。本人的本机登录照常提醒。
 
 同一个命令行的不同子命令用不同的登录时（比如某个命令行的 `tracker …` 走项目管理平台自己的登录，其余走云账号），各自登记一条同名的命令，并在要单独分出去的那条上写 `subcommand: ["tracker"]`：宿主按调用的子命令前缀分流（跳过前面的全局选项和它的值），最长的前缀优先，没写 `subcommand` 的那条接其余调用。分流决定这次用哪种凭据：借用、以成员身份执行、结果分类和失效后发起登录都按选中的那条。
+
+分流只需有一种拆法匹配。自动借用靠静态 `readOnly` 判断时，所有可能的拆法都要符合声明。两处复用命令规则的前缀判断，原始参数继续用于插件、审批、审计和执行。
+
+- `lead: ["--site=", "--json"]` 表示子命令前的 `--site` 要带值，`--json` 是开关。这样 `--site cn --json show` 可以认出 `show`，`--site show edit` 的操作是 `edit`。选项名不能重复，`--` 之后按原样解析位置参数。
+- 缺少声明时，`--site=cn show` 仍然明确。插件也可直接列出完整的 `args` 或按本次参数用 `describe` 判断。没有有效描述时，原有的 `readOnlyCall` 仍可用。访客档案已核对的单条规则可按它声明的 `lead` 解析前缀。
+- `options` 的布尔条件仍然表示是否出现。要求具体字符串时，重复出现的值必须一致。命中多条资源声明时按登记顺序取第一条能组成完整资源名的。它的条件有歧义或目标值冲突时，不能自动借用或用猜测的资源名记录权限。旧回调也要遵守目标账号已知的拒绝。
 
 **git**：插件给 git 登录某个主机时，只登记远端子命令（`subcommand` 为 `clone`、`fetch`、`pull`、`push`、`ls-remote` 之一，不带 `judge`）。
 - **本地 git 不经宿主**：垫片脚本里的本地 git 照旧当场运行（`command-gate.ts` 的 `remoteOnlyGit`）。

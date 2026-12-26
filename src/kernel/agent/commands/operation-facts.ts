@@ -5,7 +5,8 @@ import type { App } from "../../../core/app.ts";
 import { all, one, run, withinTx } from "../../../core/db.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError, now } from "../../../core/util.ts";
-import { credentialArgs, type credentialCommand } from "../credentials/credential-outcome.ts";
+import type { credentialCommand } from "../credentials/credential-outcome.ts";
+import { credentialArgs } from "../credentials/credential-args.ts";
 import { describeCredential, readOnlyCredentialCall } from "../credentials/credential-hooks.ts";
 import { addRunEvent } from "../run/runs.ts";
 import type { ToolContext } from "../../tools/context.ts";
@@ -96,14 +97,17 @@ export function describedCall<T extends CommandJudgeCall>(call: T, description: 
 export async function credentialReadOnly(app: App, { method, command }: Entry, call: CommandJudgeCall,
   description: DescribedOperation | null, legacy = true) {
   if (description?.dynamic) return { read: description.effect === "read" && description.lendable !== false, declared: undefined };
-  const declared = command.readOnly?.find(credentialArgs(call.argv).matches);
+  const parsed = credentialArgs(call.argv, command);
+  if (parsed.resourceConflict) return { read: false, declared: undefined, uncertain: true };
+  const declared = command.readOnly?.find(parsed.matches);
   if (description?.source === "owner")
     return { read: description.effect === "read" && description.lendable !== false, declared };
   // A broad declaration can cover an unclassified call, but not an explicit write.
   if (declared) return { read: description?.effect !== "write", declared };
-  if (description) return { read: description.effect === "read" && description.lendable !== false, declared };
-  const read = legacy && !!command.readOnlyCall && await readOnlyCredentialCall(app, method, command.readOnlyCall, { ...call, argv: [...call.argv], cwd: "" });
-  return { read, declared };
+  const read = description ? description.effect === "read" && description.lendable !== false
+    : legacy && !!command.readOnlyCall && await readOnlyCredentialCall(app, method, command.readOnlyCall, { ...call, argv: [...call.argv], cwd: "" });
+  const uncertain = !read && (!description || description.effect === "unknown") && !!command.readOnly?.some(parsed.possible);
+  return { read, declared, ...(uncertain && { uncertain }) };
 }
 
 export async function listOperationFacts(app: App, by: string, filters: { plugin?: string; effect?: Effect | "pending" } = {}) {

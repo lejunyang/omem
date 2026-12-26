@@ -5,6 +5,7 @@ import { run, dbBegun, dbTurn } from "../../../core/db.ts";
 import { COMMAND_FULL_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT, now } from "../../../core/util.ts";
 import { ambiguousStatus, commandDocumentation, commandError, executionError, outputFrame, priorMessageDenial, resultFrame, settled } from "./command-error.ts";
 import { applicationUrl, recordAccess } from "./credential-access.ts";
+import { credentialArgs, uncertainArgs } from "./credential-args.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { credentialOutcomeCall } from "./credential-hooks.ts";
 import { canStartLogin, credentialHold, expireCommandCredential, startCredentialLogin } from "./credentials.ts";
@@ -64,46 +65,17 @@ export const outcomeSchema = z.object({
 export function credentialCommand(name: string, args: string[] = []) {
   let best: { method: ReturnType<typeof credentialMethods>[number]; command: CredentialCommand } | undefined;
   let depth = -1;
-  const parsed = credentialArgs(args);
   for (const method of credentialMethods()) {
     for (const command of method.provides.commands) {
       if (executableName(command.name) !== executableName(name)) continue;
       if (command.hosts && !reachesHost(command.hosts, args)) continue;
       const d = command.subcommand?.length ?? 0;
-      if (d <= depth || (command.subcommand && !parsed.matches({ subcommand: command.subcommand }))) continue;
+      if (d <= depth || (command.subcommand && !credentialArgs(args, { lead: command.lead }).possible({ subcommand: command.subcommand }))) continue;
       best = { method, command };
       depth = d;
     }
   }
   return best;
-}
-
-export function credentialArgs(args: readonly string[]) {
-  const options = new Map<string, string | true>();
-  for (const [i, arg] of args.entries()) {
-    if (arg === "--") break;
-    const flag = /^--?([\w-]+)(?:=([\s\S]*))?$/.exec(arg);
-    if (flag) {
-      const next = args[i + 1];
-      options.set(flag[1]!, flag[2] ?? (next !== undefined && !next.startsWith("-") ? next : true));
-    }
-  }
-  // Words that are not options; `value` when the word may be the value of the option right before it.
-  const words = args.flatMap((a, i) => a.startsWith("-") ? [] : [{ word: a, value: i > 0 && /^--?[\w-]+$/.test(args[i - 1]!) }]);
-  /** The subcommand starts at the first word, or after global options and their values (`--site cn log …`). */
-  function subcommandAt(sub: string[]) {
-    for (let k = 0; k + sub.length <= words.length; k++) {
-      if (sub.every((w, j) => words[k + j]!.word === w)) return true;
-      if (!words[k]!.value) return false;
-    }
-    return false;
-  }
-  function matches(match: NonNullable<CredentialCommand["readOnly"]>[number]) {
-    if (match.subcommand && !subcommandAt(match.subcommand)) return false;
-    if (match.args && (match.args.length !== args.length || match.args.some((w,i) => w !== args[i]))) return false;
-    return Object.entries(match.options ?? {}).every(([k,v]) => typeof v === "boolean" ? v === options.has(k) : v === options.get(k));
-  }
-  return { matches, options };
 }
 
 /** Switches that take no value in most command-line tools: the word after one is not its value. */
@@ -124,18 +96,8 @@ export function commandWords(args: string[], n = 2) {
   return (words.length ? words : list.filter((a) => !a.startsWith("-"))).slice(0, n);
 }
 
-export function commandResource(command: CredentialCommand, args: string[], { matches, options } = credentialArgs(args)) {
-  for (const { match, key } of command.resource ?? []) {
-    if (!matches(match)) continue;
-    let complete = true;
-    const resource = key.replace(/\{option\.([\w-]+)\}/g, (_, opt: string) => {
-      const value = options.get(opt);
-      if (typeof value === "string" && value) return value;
-      complete = false;
-      return "";
-    });
-    if (complete && resource.length <= 1024) return resource;
-  }
+export function commandResource(command: CredentialCommand, args: string[]) {
+  return credentialArgs(args, command).resource;
 }
 
 /** Dynamic invocations have no command-wide resource. An absent resource stays unknown. */
@@ -149,6 +111,7 @@ const noRetry = {
   dynamic: "这次操作需要插件单独确认",
   restricted: "这项操作不允许借用登录",
   notRead: "无法确认这条命令只读",
+  uncertain: uncertainArgs,
   legacy: "插件只提供了原有的只读回调",
   resource: "无法确定要核验的资源",
   precheck: "凭据插件没有提供读取权限预检",
@@ -160,7 +123,7 @@ function readTarget(entry: NonNullable<ReturnType<typeof credentialCommand>>, ar
   { resource: string; blocked?: never } | { resource?: never; blocked: ReadBlock } {
   if (entry.method.signal.aborted) return { blocked: "inactive" };
   if (checked.operation?.lendable === false) return { blocked: "restricted" };
-  if (!checked.read) return { blocked: "notRead" };
+  if (!checked.read) return { blocked: checked.uncertain ? "uncertain" : "notRead" };
   if (!checked.declared && !checked.operation) return { blocked: "legacy" };
   const resource = callResource(entry.command, args, checked.operation);
   if (!resource) return { blocked: "resource" };
