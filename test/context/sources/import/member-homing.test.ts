@@ -93,6 +93,11 @@ describe("a member's documents becoming team knowledge", () => {
     expect((await classify(app, a.id, "personal")).isError).toBe(false);
     expect((await getSource(app, a.id)).spaceId).toBe("personal-ann");
     expect(await sourceRoute(app, a.id)).toMatchObject({ pending: 0, verdict: "personal" });
+    // “留下，space 填 stay”: the word itself is taken as the space it is in.
+    const c = await upsertSource(app, doc("丙"));
+    expect((await classify(app, c.id, "stay")).isError).toBe(false);
+    expect((await getSource(app, c.id)).spaceId).toBe("personal-ann");
+    expect(await sourceRoute(app, c.id)).toMatchObject({ pending: 0 });
     // Filed: nobody's Feishu permission is asked about. 小波 only reads 项目 A, has no connection, and reads it.
     const moved = await classify(app, b.id, "project-a");
     expect(moved.text).toMatch(/已归档到 project-a/);

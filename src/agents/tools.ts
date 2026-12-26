@@ -20,12 +20,12 @@ import { toolRuleApprover, toolChannelIdentity, runWithChannelIdentity } from ".
 import { held } from "../kernel/tools/approval.ts";
 import type { App } from "../core/app.ts";
 import type { StepOperation } from "../context/items/changes/change-step-store.ts";
-import { TOOL_GROUPS, helpText, MERGED_TOOLS, WEB_TOOL_NAMES, WORK_BOARD_TOOLS } from "./tool-help.ts";
+import { CORE_TOOLS, DIRECT_ALL, TOOL_GROUPS, helpText, MERGED_TOOLS, OTHER_NAMES, WEB_TOOL_NAMES, WORK_BOARD_TOOLS } from "./tool-help.ts";
 import { toolList, contextToolNames, toolSchemas, alwaysApprove } from "../kernel/tools/catalog.ts";
 import type { ImageToolOutput } from "../kernel/tools/mcp-server.ts";
 import { isTaped, recordTool, LIVE_TOOLS } from "../loops/improve/evals/tape.ts";
 import { tools, type Tool } from "../kernel/tools/registry.ts";
-import { issuesText, meant, checkArgNames, argNamesText } from "../kernel/tools/tool-args.ts";
+import { issuesText, meant, parseArgs, settleArgs, argNamesText, renamedText } from "../kernel/tools/tool-args.ts";
 import { plainAgentMarkupDeep } from "../kernel/base/agent-markup.ts";
 import { extensions } from "../kernel/modules/extension-points.ts";
 import { memberToolAccess, toolCapability } from "../kernel/identity/tools.ts";
@@ -50,7 +50,7 @@ export { calledThrough } from "../kernel/tools/history.ts";
 export { runSendFile } from "../kernel/tools/files.ts";
 export {
   type HostTool, registerTool, unregisterTools, toolAlwaysApproves, toolList, dropUnavailable, contextToolNames,
-  toolSchemas, mcpTools,
+  toolSchemas, mcpTools, atHand,
 } from "../kernel/tools/catalog.ts";
 export {
   issueToolToken, retargetToolToken, trackCommandTurns, outsideCommandTurn, beginCommandTurn, onToolTokenRevoked,
@@ -219,6 +219,7 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   if (!tool && MERGED_TOOLS[name]) return { text: `工具 ${name} 已并入 ${MERGED_TOOLS[name].into}：${MERGED_TOOLS[name].how}`, isError: true };
   if (!tool) {
     const near = meant(name, [...await contextToolNames(ctx)]);
+    if (OTHER_NAMES[name]) return { text: `工具 ${name} 不可用：omem 没有这个工具，${OTHER_NAMES[name]}。`, isError: true };
     return { text: `工具 ${name} 不可用：omem 没有这个工具${near ? `，是不是 ${near}？` : "。"}能用的工具和做法用 omem_help 看。`, isError: true };
   }
   if (ctx.plugin && ["search", "list_sources", "read_source"].includes(name)) {
@@ -272,13 +273,14 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
     const handoff = name === "run_agent" || name === "ask_agent" || WORK_BOARD_TOOLS.includes(name) || toolCapability(name) === "code.delegate";
     ctx = { ...ctx, spaces, writable, userId: handoff ? member : caller, ...(ctx.sourceSpaces && { sourceSpaces: ctx.sourceSpaces.filter(within) }) };
   }
-  // A name the tool does not know: refused when it is plainly a misspelling of one it has (the call would
-  // otherwise run without it, e.g. read a whole file for from_line); otherwise said after the result.
-  const names = checkArgNames(tool.schema, args);
+  // A name the tool does not know: taken as the one it can only mean; refused when it looks like a misspelling of
+  // one it has and that is not sure (the call would otherwise run without it); otherwise said after the result.
+  const settled = settleArgs(tool, args, LIVE_TOOLS.has(name)), names = settled.left;
+  args = settled.args as typeof args;
   if (names && Object.keys(names.guesses).length) return { text: `参数错误：${argNamesText(name, names)}`, isError: true };
-  const parsed = tool.schema.safeParse(args ?? {});
-  // Of a tool listed without the full shape of its arguments (Tool.brief): where the shape is.
-  const shape = !parsed.success && parsed.error.issues.some((i) => tool.brief?.[String(i.path[0])]) ? `。每种怎么写见 omem_help("${name}")` : "";
+  const parsed = parseArgs(tool.schema, args ?? {});
+  // Not listed with the full shape of its arguments (Tool.brief, or behind omem_call): where the shape is.
+  const shape = !parsed.success && (parsed.error.issues.some((i) => tool.brief?.[String(i.path[0])]) || (!CORE_TOOLS.has(name) && (await contextToolNames(ctx)).size > DIRECT_ALL)) ? `。每项怎么写见 omem_help("${name}")` : "";
   if (!parsed.success) return { text: `参数错误：${issuesText(parsed.error.issues)}${names ? `；${argNamesText(name, names)}` : ""}${shape}`, isError: true };
   if (ctx.itemStepOperation) {
     try {
@@ -329,6 +331,8 @@ async function callToolNow(ctx: ToolContext, name: string, args: unknown): Promi
   const out = await runTool(ctx, tool, name, parsed.data);
   if (checked.note && !out.isError) out.text += checked.note;
   if (names && !out.isError) out.text += `\n\n（忽略了不认识的参数。${argNamesText(name, names)}）`;
+  const renamed = renamedText(settled.renamed);
+  if (renamed && !out.isError) out.text += `\n\n${renamed}`;
   // On the middle rung (approval-ladder.ts): done without asking, and the owner is told what was done.
   if (legacy && (ctx.app.config.approvals.report ?? []).includes(name))
     await (await import("../kernel/asks/approval-ladder.ts")).reportDone(ctx.app, { who: ctx.spec ?? ctx.role ?? "助理", userId: ctx.userId, runId: ctx.runId }, name, parsed.data as Record<string, unknown>, out);

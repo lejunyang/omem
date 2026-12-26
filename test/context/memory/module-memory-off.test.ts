@@ -250,7 +250,7 @@ it("prepareRun 和假 ACP 的真实运行入口在关闭时没有经验和被动
     const off = config === closed;
     const promptFile = join(home, `prompt-${off ? "off" : "on"}.jsonl`);
     app.config.embeddings.provider = "local";
-    app.config.memory.passive.threshold = 0.1;
+    app.config.memory.passive.threshold = app.config.memory.lessonFloor = 0.1;
     app.config.agents.ownSandbox.mode = "off";
     app.config.agents.routing.automatic = false;
     app.config.agents.default = "fake";

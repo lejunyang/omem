@@ -14,6 +14,7 @@ const def = moduleDef("lark");
 export function registerLarkAdministrationTools() {
   def({
     name: "list_lark_chats",
+    write: false,
     description: "列出本人飞书最近活跃的会话，以及哪些已被订阅采集（只读）。用于帮本人挑选要关注的群。",
     schema: z.object({}),
     handler: async (ctx) => {

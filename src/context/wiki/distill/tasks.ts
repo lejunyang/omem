@@ -2,6 +2,7 @@ import { seqMap } from "../../../core/seq.ts";
 import { missTasks, type MissContext, type MissTask } from "../miss-leads.ts";
 import type { App } from "../../../core/app.ts";
 import { all, one } from "../../../core/db.ts";
+import { relatedIds } from "../../../core/spaces.ts";
 import { HttpError, json, localStamp, truncate } from "../../../core/util.ts";
 import { CATALOG_PATH, catalogOf, DEF_DIR, datedSections, listDefinitions } from "../../metrics/definitions.ts";
 import { listPages } from "../store.ts";
@@ -143,6 +144,20 @@ export async function readSpacesFor(app: App, space: string, list: NominationRow
     }
   }
   return [...spaces];
+}
+
+/**
+ * What else the writing may read, beside the nominations' own spaces: the related spaces, as for any page
+ * (generate.ts), and those `slug` cites already. Without them it cannot look up what the page says now, and
+ * the citations it cannot open are the ones a revision loses: of those to a repository under the business
+ * space, 12% were still there afterwards against 32% where the writer could read it. A page's citations open
+ * neither a personal space nor a delegation's branch index; a shared entry counts where it was shared to.
+ */
+export async function pageSpaces(app: App, space: string, slug?: string) {
+  const cited = !slug ? [] : (await all<{ id: string }>(app.db, `select distinct coalesce(e.space_id, s.space_id) id from pages p join page_cites c on c.page_id = p.id
+    join sources s on s.id = c.source_id left join source_entries e on e.id = c.entry_id
+    join spaces sp on sp.id = coalesce(e.space_id, s.space_id) and sp.kind not in ('personal', 'worktree') where p.space_id = ? and p.slug = ?`, space, slug)).map((r) => r.id);
+  return [...new Set([...await relatedIds(app, space), ...cited])].filter((id) => id !== space);
 }
 
 export async function dataTask(app: App, space: string, list: NominationRow[]) {

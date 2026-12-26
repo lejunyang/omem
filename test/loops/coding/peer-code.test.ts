@@ -45,8 +45,8 @@ describe("coding an outside Agent on another device does itself", () => {
     app.config.review = { rereviewAllEvery: 2, checks: {} };
     const peerCtx = (caller: string): ToolContext => ({ userId: "owner", app, runId: null, spaceId: "shop-api", spaces: null, tools: null, actor: "agent", agentProfile: `peer:${caller}`, model: "claude-test", peer: { caller, session: "编码" } });
     const ctx = peerCtx("laptop");
-    expect((await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "x", execution: { profile: "codex", reason: "y" } })).text).toMatch(/它自己做/);
-    const started = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "退款只按未发货的行计算", branch: "feat/refund" });
+    expect((await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "x", conditions: [], execution: { profile: "codex", reason: "y" } })).text).toMatch(/它自己做/);
+    const started = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "退款只按未发货的行计算", conditions: [], branch: "feat/refund" });
     expect(started.isError).toBeFalsy();
     const runId = started.text.match(/运行 (r\w+)/)![1];
     expect((await callTool(ctx, "code_workspace", { run_id: runId, action: "read", path: "refund.ts" })).text).toMatch(/还在准备/);

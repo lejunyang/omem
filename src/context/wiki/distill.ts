@@ -23,7 +23,7 @@ import { waitedOutAI } from "../../kernel/agent/prompt/ai-policy.ts";
 import { DEMAND_DAYS, matchedQueryWords } from "./distill/demand.ts";
 import { namedPage, putOff, readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationKind, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
 import { slowNominations } from "./distill/page-sources.ts";
-import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, dataTask, briefFor } from "./distill/tasks.ts";
+import { scoutTask, nominationText, rowsOf, pageTask, experienceTask, methodTask, fileTask, readSpacesFor, pageSpaces, dataTask, briefFor } from "./distill/tasks.ts";
 
 export { NOMINATION_KINDS, type NominationKind, KIND_LABELS, type NominationStatus, STATUS_LABELS, type NominationRow, existingWrites, nominatorOf, type NominateInput, nominate, reviewCorrected, type Settlement, settleNominations, afterSweep } from "./distill/nominations.ts";
 export { nominationText, backfillTask } from "./distill/tasks.ts";
@@ -455,6 +455,12 @@ export async function runDistill(ctx: RunContext) {
     if (allowed.length !== requested.length) throw new HttpError(403, "提名的原始材料已不可读");
     return allowed;
   };
+  // Beside the nominations' own spaces, which all must stay readable: what any writer of this space reads, as far as this account may.
+  const along = async (from: string[], slug?: string) => {
+    const spaces = new Set(from);
+    for (const id of await runReadScope(app, ctx.run.id, await pageSpaces(app, space, slug))) if (await can(app, userId, "space.read", id)) spaces.add(id);
+    return [...spaces];
+  };
   const writerScope = await runSpaceLimit(app, ctx.run.id);
   const changed: NominationRow[] = [];
   const list = await seqFilter(pending, async n => {
@@ -474,7 +480,7 @@ export async function runDistill(ctx: RunContext) {
     return n.status === "pending";
   });
   const skipped = pending.length - list.length;
-  const readSpaces = await readable(list);
+  const readSpaces = await along(await readable(list));
   for (const n of changed)
     await run(app.db, "update distill_nominations set refs = ?, wrong = ?, status = ?, note = ?, updated_at = ? where id = ?", n.refs, n.wrong, n.status, n.note, now(), n.id);
   const on = (e: { type: string }) => ctx.event(e.type, e);
@@ -497,9 +503,9 @@ export async function runDistill(ctx: RunContext) {
       if (written.has(b.slug)) continue;
       const ns = into.get(b.slug) ?? [];
       const material = ns.length ? ns : list;
-      const allowed = await readable(material);
+      const evidence = await readable(material), allowed = await along(evidence, b.slug);
       const w = await createRun(app, { kind: "wiki-write", spaceId: space, title: `沉淀：${b.title}`, parentId: ctx.run.id, userId,
-        input: { brief: b, readSpaces: allowed, spaces: allowed, distillEvidence: true, gate: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${(await seqMap(material, (n) => nominationText(app, n))).join("\n")}` } });
+        input: { brief: b, readSpaces: allowed, spaces: allowed, evidenceSpaces: evidence, distillEvidence: true, gate: true, distill: ns.map((n) => n.id), existed: pageExists(app, space, b.slug), instructions: `这页来自提名。用 read_run 核对排查时实际执行的查询和结果，再回到材料核实、引用。\n${(await seqMap(material, (n) => nominationText(app, n))).join("\n")}` } });
       await run(app.db, "update distill_nominations set write_run = ?, updated_at = ? where id in (select value from json_each(?))", w.id, now(), JSON.stringify(ns.map((n) => n.id)));
     }
   } else if (list.length) {

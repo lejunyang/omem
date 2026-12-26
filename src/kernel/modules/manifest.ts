@@ -83,7 +83,7 @@ export type ModuleManifest = {
   modelTasks?: (roles: readonly string[]) => readonly ModelTask[];
   schedules?: { id: string; kind: string; cron: string; enabled: boolean; label: string; run(app: App, s: Schedule): unknown | Promise<unknown> }[];
   /** The groups its tools are in (tool-help.ts TOOL_GROUPS): `capability` is a capability or permission name, `doc` the page skills/omem/references/<doc>.md. */
-  toolGroups?: { id: string; label: string; capability: string; doc: string; tools: string[] }[];
+  toolGroups?: { id: string; label: string; capability: string; doc: string; tools: string[]; /** Hardly ever used: the index in every session has only the tools' names. */ names?: boolean }[];
   /** Hand-in tools are only granted directly. Starters can launch coding or review. Review checks may use the tools marked for review. */
   toolMarks?: { handIn?: string[]; startsCode?: string[]; review?: string[] };
   /** Capabilities, keys starting with `<id>.`; values as in auth/capabilities.ts. */

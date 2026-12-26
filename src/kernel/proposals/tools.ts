@@ -38,9 +38,9 @@ function inReadScope(ctx: ToolContext, p: Proposal) {
 }
 
 export function registerProposalTools() {
-  def({ name: "list_proposals", description: "按种类、状态和空间列出你可见的提议，返回 entries/next；下一页传 cursor。草稿只给来源主人，待决定提议只给提议人和决定者。",
+  def({ name: "list_proposals", write: false, description: "按种类、状态和空间列出你可见的提议，返回 entries/next；下一页传 cursor。草稿只给来源主人，待决定提议只给提议人和决定者。",
     schema: query, handler: async (ctx, args) => JSON.stringify(await list(ctx, args)) });
-  def({ name: "read_proposal", description: "读一条提议的统一详情、diff、当前 actions 和公开来源。此工具只读；采纳、拒绝、撤回和撤销由人通过网页或卡片操作。",
+  def({ name: "read_proposal", write: false, description: "读一条提议的统一详情、diff、当前 actions 和公开来源。此工具只读；采纳、拒绝、撤回和撤销由人通过网页或卡片操作。",
     schema: z.object({ kind: text, id: text }), handler: async (ctx, ref) => {
       const detail = await readProposalDetail(ctx.app, { userId: ctx.userId, runId: ctx.runId }, ref);
       inReadScope(ctx, detail.proposal);

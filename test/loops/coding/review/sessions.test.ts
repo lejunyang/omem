@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import "../../../../src/kernel/agent/jobs.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
-import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
+import { saveAgentSpec, saveSkill } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { __testHandlers, addRunEvent, createRun, getRun, runEvents, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { createBranchReview } from "../../../../src/loops/coding/code.ts";
 import { keepSession, sessionFor, sessionOf } from "../../../../src/loops/coding/branch/code-overlap.ts";
@@ -14,7 +15,12 @@ import { reviewsOf } from "../../../../src/loops/coding/review/review.ts";
 import { setReviewRetryDelayForTests } from "../../../../src/loops/coding/review/review-chain.ts";
 import { reviewSessions, sessionExecution } from "../../../../src/loops/coding/review/sessions.ts";
 import { workState } from "../../../../src/loops/coding/tasks/code-tasks.ts";
-import { run, dbLater } from "../../../../src/core/db.ts";
+import { all, run, dbLater } from "../../../../src/core/db.ts";
+import { remember } from "../../../../src/context/memory/store.ts";
+import { lessonsOfTask } from "../../../../src/kernel/agent/run/lessons.ts";
+import { prepareRun } from "../../../../src/kernel/agent/run/prepare.ts";
+import { updateRoleMeta } from "../../../../src/kernel/agent/prompt/builtin-roles.ts";
+import { callTool, revokeToolToken } from "../../../../src/agents/tools.ts";
 import { testApp } from "../../../helpers.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
@@ -56,6 +62,29 @@ describe("which checks share a session", () => {
     expect(await pick(1, 1, false)).toBeNull();
   });
 
+  it("gives a shared session what each of its checks learned and the skills each was given, no other check's", async () => {
+    const app = await appFor();
+    const learned = Object.fromEntries(await seqMap(ALL, async (agent) => [agent, (await remember(app, { spaceId: "personal", kind: "experience", subject: agent, content: `${agent} 看退款改动时先对照订单行的发货状态。`, agent, createdBy: "user" })).id]));
+    for (const name of ["refund-words", "layers"]) await saveSkill(app, { name, description: `${name} 的做法`, body: "先查口径页。" }, "user");
+    for (const [role, skill] of [["review-business", "refund-words"], ["review-arch", "layers"]]) updateRoleMeta(app, role, (m) => ({ ...m, skills: [...m.skills, skill] }), "user");
+    const checks = ["reviewer", "review-business"], own = (names: string[]) => names.map((n) => learned[n]).sort();
+    const told = async (input: { role: "reviewer" | "review-business"; checks?: string[] }) => (await lessonsOfTask(app, { ...input, spaceId: "personal", userId: "owner", task: "评审退款改动" })).ids.sort();
+    expect(await told({ role: "reviewer", checks })).toEqual(own(checks));
+    expect(await told({ role: "review-business" })).toEqual(own(["review-business"]));
+    app.baseUrl = "http://127.0.0.1:1";
+    app.config.agents.ownSandbox.mode = "off";
+    const prep = async (checks?: string[]) => { const p = await prepareRun(app, { actor: { role: "reviewer" }, checks, spaceId: "personal", runId: null, userId: "owner" }); await revokeToolToken(p.token); return p; };
+    const shared = await prep(checks), alone = await prep();
+    expect(shared.recall!.own).toEqual(checks);
+    // Listed to be read first, as in a session of its own; the rest of the library is only named.
+    expect([shared, alone].map((p) => ["refund-words", "layers"].filter((n) => p.system.includes(`- ${n}：${n} 的做法`)))).toEqual([["refund-words"], []]);
+    // Looking one up itself, it sees the same ones.
+    const recall = async (checks?: string[]) => (await callTool({ userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", role: "reviewer", checks }, "recall", {})).text;
+    const [both, one] = [await recall(checks), await recall()];
+    expect(ALL.filter((n) => both.includes(learned[n]))).toEqual(checks);
+    expect(ALL.filter((n) => one.includes(learned[n]))).toEqual(["reviewer"]);
+  });
+
   it("keeps one session for the checks that share it, moves them on together, and starts afresh when they are divided", async () => {
     const app = await appFor();
     const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "退款", input: { taskMode: true } });
@@ -90,6 +119,8 @@ describe("a review whose checks share a session", () => {
     git("commit", "-qam", "按行退款");
     git("checkout", "-q", "main");
     await createSpace(app, { id: "shop-api", name: "订单服务", kind: "repo", rootPath: dir });
+    // What each check learned goes into the session they share.
+    const learned = Object.fromEntries(await seqMap(ALL, async (agent) => [agent, (await remember(app, { spaceId: "shop-api", kind: "experience", subject: agent, content: `${agent} 看退款改动时先对照订单行的发货状态。`, agent, createdBy: "user" })).id]));
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const r = await createBranchReview(app, { repos: ["shop-api"], branch: "feature/refund", task: "只退未发货的行", fetch: false, othersWork: true }, undefined, "owner");
@@ -106,6 +137,8 @@ describe("a review whose checks share a session", () => {
       const said = events.filter((e) => (e.data as { check?: string }).check === "reviewer+review-business+review-arch" && e.type.startsWith("text")).map((e) => String((e.data as { text?: string }).text)).join("");
       expect(said).toContain('"refused":true');
       expect((await getRun(app, r.id)).output).toMatchObject({ verdict: "changes-requested", reviewStage: "done" });
+      const told = (await all<{ memory_id: string }>(app.db, "select distinct memory_id from memory_recalls where run_id = ? and via = 'lesson'", r.id)).map((x) => x.memory_id);
+      expect(ALL.filter((name) => told.includes(learned[name]))).toEqual(["reviewer", "review-business", "review-arch"]);
     } finally {
       await server.close();
     }

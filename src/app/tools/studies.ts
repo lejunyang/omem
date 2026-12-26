@@ -47,7 +47,7 @@ function registerStudyTools() {
   });
 
   def({
-    name: "read_ledger", description: "读方向编号、目标与试验计数，以及试验摘要、证据、候选与正式发现。可按方向、对象、结果和轮次查询，定方向阶段禁止读取。", schema: ledgerSchema,
+    name: "read_ledger", write: false, description: "读方向编号、目标与试验计数，以及试验摘要、证据、候选与正式发现。可按方向、对象、结果和轮次查询，定方向阶段禁止读取。", schema: ledgerSchema,
     handler: async (ctx, a) => {
       await flowItem(ctx, a.item, "read");
       return (await import("../../loops/studies/service.ts")).readLedger(ctx.app, a, ctx.runId);

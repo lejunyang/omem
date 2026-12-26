@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "../../../src/app/module-code.ts";
 import type { App } from "../../../src/core/app.ts";
-import { all, run } from "../../../src/core/db.ts";
+import { all, one, run } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -10,6 +10,7 @@ import { openingLeads } from "../../../src/context/search/opening/opening.ts";
 import { embedPending, embedPendingPages, embedPendingUses, resetEmbedder, setEmbedderForTests } from "../../../src/context/search/vectors/embeddings.ts";
 import { taskBlocks, turnRecalled } from "../../../src/kernel/agent/run/context-inputs.ts";
 import type { PreparedRun } from "../../../src/kernel/agent/run/runner.ts";
+import { unpackCandidates } from "../../../src/context/search/candidates.ts";
 import { beginSearchLog, finishSearchLog, recordSearch, recordSearchOpen } from "../../../src/context/search/search-log.ts";
 import { searchRun } from "../../../src/context/search/trace.ts";
 import { leadsForTask, leadsForTurn, refsIn, type TurnLeadsInput } from "../../../src/kernel/agent/session/leads.ts";
@@ -157,6 +158,10 @@ describe("what a turn opens with", () => {
       });
     };
     expect(await turn()).toEqual(["为什么连不上网关"]);
+    // What that opening chose from, and that the one it showed was opened (candidates.ts).
+    const from = (await one<{ shown: number; list: string; used: string }>(app.db, "select shown, list, used from search_candidates where kind = 'opening'"))!;
+    expect(from).toMatchObject({ shown: 1, used: "[[0,1]]" });
+    expect(unpackCandidates(from.list)).toEqual([{ ref: `src:${cert}`, line: 1, age: expect.any(Number), score: expect.any(Number), rerank: null, lanes: { 语义: 0 } }]);
     expect(await turn("网关 证书")).toEqual(["网关 证书"]);
     app.db.close();
   });
@@ -184,8 +189,11 @@ describe("what a turn opens with", () => {
     // What set it off is kept, not what the agent searched with; nobody waited for the answer, so its search is not logged.
     expect(await all(app.db, "select origin, text, opened from search_uses")).toEqual([{ origin: "rule:r1", text: "连不上网关", opened: JSON.stringify([runbook, code]) }]);
     expect(await all(app.db, "select 1 from search_log")).toEqual([]);
-    // First now, however this one is worded; the code is left to be found by name.
-    expect(await work("agent", rule("r1", "域名解析慢"))).toEqual([`src:${runbook}`]);
+    // First now, however this one is worded; the code they went through is named after it, by its path.
+    app.config.search.opening.first = 3;
+    expect(await work("agent", rule("r1", "域名解析慢"))).toEqual([`src:${runbook}`, `src:${code}`, `src:${cert}`]);
+    expect((await ask(app, { origin: "rule:r1", pages: false, limit: 3 })).find((l) => l.ref === `src:${code}`)!.text).toBe(`src:${code}「src/gateway.ts」（代码）：以前同样的处理打开过`);
+    app.config.search.opening.first = 1;
     expect(await work("agent", rule("r2", "连不上网关"))).toEqual([`src:${cert}`]);
     // An agent session that goes on opened it itself.
     expect(await work("agent", rule("r1", "连不上网关"), { resumeSessionId: "s1" })).toEqual([`src:${cert}`]);
@@ -204,6 +212,8 @@ describe("what a turn opens with", () => {
     expect(await asked({ about: "网关怎么了" })).toEqual([`src:${runbook}`]);
     expect(await asked({ about: "域名", exclude: new Set([`src:${cert}`]) })).toEqual([`src:${runbook}`]);
     expect(await asked({ origin: "chat:oc_other" })).toEqual([`src:${cert}`]);
+    // …and there the code stays out: a group talks of all sorts.
+    expect(await asked({ limit: 5 })).not.toContain(`src:${code}`);
     app.config.search.uses = false;
     expect(await asked({})).toEqual([`src:${cert}`]);
     app.db.close();

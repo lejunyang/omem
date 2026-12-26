@@ -101,7 +101,7 @@ it("全开沿用原规则、定时、角色、工具组、命令和拉取表顺�
       expect(upkeepRoles.has(role)).toBe(true);
       expect(roleFile(role).pathname).toMatch(new RegExp(`loops/improve/roles/${role}\\.md$`));
     }
-    expect(TOOL_GROUPS.find(g => g.id === "evals")).toEqual({ id: "evals", capability: "owner", label: "评测集：收录原问答和评分要点", doc: "agents", tools: ["collect_eval_case"] });
+    expect(TOOL_GROUPS.find(g => g.id === "evals")).toEqual({ id: "evals", capability: "owner", label: "评测集：收录原问答和评分要点", doc: "agents", names: true, tools: ["collect_eval_case"] });
     expect(toolList().find(t => t.name === "collect_eval_case")?.module).toBe("improve");
     expect(loadRole("assistant", app).tools).toContain("collect_eval_case");
     for (const kind of kinds) expect(__testHandlers.has(kind)).toBe(true);

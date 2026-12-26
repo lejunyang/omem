@@ -8,7 +8,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { createMcpServer } from "../../kernel/tools/mcp-server.ts";
 import { addRunEvent, getRun } from "../../kernel/agent/run/runs.ts";
-import { callTool, contextToolNames, mcpTools, onToolTokenRevoked, outsideCommandTurn, toolContextForToken } from "../../agents/tools.ts";
+import { atHand, callTool, contextToolNames, mcpTools, onToolTokenRevoked, outsideCommandTurn, toolContextForToken } from "../../agents/tools.ts";
 import type { App } from "../../core/app.ts";
 import { one, dbTurn, dbRead } from "../../core/db.ts";
 import { sameCommandIdentity, executionPermit, pendingExecution } from "../../kernel/agent/commands/command-executor.ts";
@@ -89,7 +89,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
       console.warn(`[omem] 工具调用被拒：令牌无效（${req.method} ${req.url}；常见于服务重启前开的 Agent 会话）`);
       throw new HttpError(401, "无效的工具令牌");
     }
-    return { list: async () => mcpTools(await contextToolNames(ctx)), call: (name: string, args: unknown) => tracedCall(ctx, name, args) };
+    return { list: async () => atHand(mcpTools(await contextToolNames(ctx))), call: (name: string, args: unknown) => tracedCall(ctx, name, args) };
   };
   /**
    * Each call an agent makes from outside the process is recorded on its run when it arrives and
@@ -152,7 +152,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
   server.get("/api/tools/turn/:key", (a, b) => dbTurn(() => signedTool(a, b)));
   server.get("/api/tools/turn/:key/:name", (a, b) => dbTurn(() => signedTool(a, b)));
   const mcp = async (req: FastifyRequest, reply: FastifyReply) => {
-    const mcpServer = createMcpServer(await toolBackend(req));
+    const mcpServer = createMcpServer(await toolBackend(req), String(req.headers["user-agent"] ?? "").split("/")[0]);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     reply.hijack();
     reply.raw.on("close", () => {

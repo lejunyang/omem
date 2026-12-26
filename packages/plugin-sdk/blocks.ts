@@ -12,7 +12,7 @@
  * Text goes in through textContent only, unless the caller passes a Markdown renderer that
  * sanitizes. Colors come from omem's tokens (web/src/styles.css; plugin pages load it as omem.css).
  */
-import { metricsElement, mountChart, type MetricItem } from "./charts";
+import { metricsElement, mountChart, type ChartSpec, type MetricItem } from "./charts";
 
 export type BlockView = { id: string; kind: string; status: "open" | "submitted" | "shown"; data: any; answers: Record<string, unknown> | null; result: any };
 
@@ -30,7 +30,7 @@ export type ViewComponent =
   | { type: "markdown"; text: string }
   | { type: "heading"; text: string }
   | { type: "table"; title?: string; columns: string[]; rows: (string | number | boolean | null)[][]; note?: string }
-  | { type: "chart"; title: string; kind: "bar" | "line" | "area" | "hbar" | "pie"; labels: string[]; series: { name: string; values: number[] }[]; stack?: boolean; goal?: number; unit?: string; note?: string; highlight?: string }
+  | { type: "chart"; title: string; kind: "bar" | "line" | "area" | "hbar" | "pie" | "funnel"; labels: string[]; series: { name: string; values: number[] }[]; stack?: boolean; goal?: number; unit?: string; note?: string; highlight?: string; marks?: { at: string; text: string; series?: string }[]; phases?: { from: string; to: string; text: string }[]; partial?: string }
   | { type: "metric"; title?: string; items: Metric[]; note?: string }
   | { type: "callout"; tone: "info" | "success" | "warning" | "danger" | "neutral"; title?: string; text: string }
   | { type: "compare"; title?: string; items: Card[] }
@@ -346,10 +346,24 @@ function table(doc: Document, c: Extract<ViewComponent, { type: "table" }>) {
   return h(doc, "div", { class: "ob-field" }, c.title ? h(doc, "span", { class: "ob-label" }, c.title) : null, h(doc, "div", { class: "ob-scroll" }, h(doc, "table", {}, thead, tbody)), c.note ? h(doc, "p", { class: "ob-muted" }, c.note) : null);
 }
 
+/**
+ * A chart block as what charts.ts draws: events, notes on points and the start of each phase are marks over
+ * the plot, a last label that is not over is said underneath, a funnel is rows with the share each step keeps.
+ */
+function chartSpec(c: Extract<ViewComponent, { type: "chart" }>): ChartSpec {
+  const { marks, phases, partial, kind, ...rest } = c;
+  if (kind === "funnel") {
+    const v = c.series[0].values, share = (a: number, b: number) => (b ? `${Math.round((a / b) * 1000) / 10}%` : "—");
+    return { ...rest, kind: "hbar", series: c.series.slice(0, 1), extras: [{ name: "比上一步", values: v.map((x, i) => (i ? share(x, v[i - 1]) : "")) }, { name: "占首步", values: v.map((x, i) => (i ? share(x, v[0]) : "")) }] };
+  }
+  const said = [...(phases ?? []).map((p) => ({ label: p.from, text: p.text, on: p.from === c.labels[0], joined: true })), ...(marks ?? []).map((m) => ({ label: m.at, text: m.series ? `${m.series}：${m.text}` : m.text, on: true, joined: true }))];
+  return { ...rest, kind, ...(said.length ? { marks: said } : {}), ...(partial ? { note: [`最后一项${partial}`, c.note].filter(Boolean).join(" · ") } : {}) };
+}
+
 /** A chart at the width it gets (charts.ts redraws it when that changes); it stops following the width when its owner is redrawn. */
 function chartBox(doc: Document, c: Extract<ViewComponent, { type: "chart" }>, owner: HTMLElement) {
   const box = h(doc, "div", { class: "ob-chart" });
-  const stop = mountChart(box, c);
+  const stop = mountChart(box, chartSpec(c));
   resizers.set(owner, [...(resizers.get(owner) ?? []), stop]);
   return box;
 }

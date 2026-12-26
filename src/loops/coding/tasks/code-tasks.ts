@@ -5,6 +5,7 @@ import { HttpError, truncate, localStamp } from "../../../core/util.ts";
 import { OWNER } from "../../../core/users.ts";
 import { getRun, runUser } from "../../../kernel/agent/run/runs.ts";
 import { lapseAsk } from "../../../kernel/asks/asks.ts";
+import { breaksText } from "../code-lessons.ts";
 import { type TaskState, type CodeTask, isLater, ASSISTANT_RETRIES } from "./state.ts";
 import { taskLabel, workState, listTasks, getTask, addTask, updateTask, deferTask, lastRound } from "./store.ts";
 
@@ -53,14 +54,14 @@ export async function takeTasks(app: App, rootId: string, runId: string): Promis
 
 /** What a task asks for, as the coder reads it: what done means, where it came from, how it went before. */
 export async function taskText(app: App, t: CodeTask) {
-  const findings = (await seqMap(t.origin.findings ?? [], (id) => one<{ title: string; detail: string; suggestion: string; owner_suggestion: string | null; file_path: string | null; line: number | null; check_name: string }>(app.db, "select f.title, f.detail, f.suggestion, f.owner_suggestion, f.file_path, f.line, r.check_name from review_findings f join reviews r on r.id = f.review_id where f.id = ?", id))).filter(Boolean);
+  const findings = (await seqMap(t.origin.findings ?? [], (id) => one<{ title: string; detail: string; evidence: string; suggestion: string; owner_suggestion: string | null; file_path: string | null; line: number | null; check_name: string }>(app.db, "select f.title, f.detail, f.evidence, f.suggestion, f.owner_suggestion, f.file_path, f.line, r.check_name from review_findings f join reviews r on r.id = f.review_id where f.id = ?", id))).filter(Boolean);
   const tries = t.notes.filter((n) => ["verify", "revert", "host", "owner", "lead", "consult", "assistant"].includes(n.kind)).slice(-6);
   return [
     `### ${taskLabel(t.seq)} ${t.title}`,
     t.origin.goal ? `任务书目标：${t.origin.goal}` : t.origin.unmapped ? "来源不明：评审问题未对应任务书目标" : "",
     t.doneWhen ? `**完成标准**\n${t.doneWhen}` : "",
     ...findings.map((f) => [
-      `评审问题 #${(t.origin.findings ?? [])[findings.indexOf(f)]}（${f!.check_name}${f!.file_path ? `，${f!.file_path}${f!.line ? `:${f!.line}` : ""}` : ""}）：${f!.title}`,
+      `评审问题 #${(t.origin.findings ?? [])[findings.indexOf(f)]}（${f!.check_name}${f!.file_path ? `，${f!.file_path}${f!.line ? `:${f!.line}` : ""}` : ""}${breaksText(f!)}）：${f!.title}`,
       f!.detail ? truncate(f!.detail, 2500) : "",
       f!.owner_suggestion?.trim() ? `建议（本人改写，以此为准）：${f!.owner_suggestion.trim()}` : f!.suggestion ? `建议：${f!.suggestion}` : "",
     ].filter(Boolean).join("\n")),

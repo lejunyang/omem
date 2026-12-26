@@ -108,6 +108,13 @@ describe("逐项交付和阶段检查", () => {
     const picked = ((await getRun(app, root.id)).output.reviewPlanDraft as { repositoryChecks: Parameters<typeof runStageChecks>[2] }).repositoryChecks;
     const only = vi.fn();
     expect(await runChecks(picked, only)).toBe(true);
+    // One repository named twice is one entry, and one without a check command is left out: the plan stands.
+    await createSpace(app, { id: "project-b", name: "项目 B", kind: "project" });
+    const twice = await callTool({ userId: "owner", app, runId: root.id, spaceId: "project-a", spaces: ["project-a", "project-b"], tools: new Set(["plan_review"]), actor: "agent", role: "review-lead" }, "plan_review", {
+      checks: [{ name: "reviewer", focus: "核对退款" }], summary: "分两处写了", repository_checks: [focused, { ...focused, covers: ["report.ts"], reason: "报表也在里面" }, { space: "project-b", mode: "full", reason: "一起看看" }],
+    });
+    expect(twice).toMatchObject({ isError: false, text: expect.stringContaining("project-b 没有配置检查命令") });
+    expect(((await getRun(app, root.id)).output.reviewPlanDraft as { repositoryChecks: unknown }).repositoryChecks).toEqual([{ ...focused, covers: ["refund.ts", "report.ts"], reason: "覆盖本次改动；报表也在里面" }]);
     expect(only.mock.calls.find(([type]) => type === "check")?.[1]).toMatchObject({ scope: "focused", command: "git diff --check" });
     await expect((async () => assertStageCoverage(app, await getRun(app, root.id)))()).resolves.not.toThrow();
     commit("other.ts", "另一个改动");

@@ -195,13 +195,13 @@ describe("designs and delegations without an agent", async () => {
 
   it("takes an existing design as the baseline (design_id), and refuses one that is not ready", async () => {
     const ext = await external();
-    const res = await callTool(ctx(), "delegate_code", { repo_spaces: ["shop-api"], task: "照小王的方案改退款", design_id: ext.id });
+    const res = await callTool(ctx(), "delegate_code", { repo_spaces: ["shop-api"], task: "照小王的方案改退款", conditions: [], design_id: ext.id });
     expect(res.isError, res.text).toBe(false);
     expect(res.text).toContain(`照方案 ${ext.id}`);
     const runId = /运行 (r\w+)/.exec(res.text)![1];
     expect((await designForWork(app, runId))!.id).toBe(ext.id);
     const drafting = await createDesign(app, { spaceId: "shop-api", title: "还在写", origin: "own", userId: OWNER });
-    const refused = await callTool(ctx(), "delegate_code", { repo_spaces: ["shop-api"], task: "改退款", design_id: drafting.id });
+    const refused = await callTool(ctx(), "delegate_code", { repo_spaces: ["shop-api"], task: "改退款", conditions: [], design_id: drafting.id });
     expect(refused.isError).toBe(true);
     expect(refused.text).toContain("不能作为基线");
     await run(app.db, "update runs set status = 'cancelled' where kind = 'code'");

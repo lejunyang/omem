@@ -43,7 +43,7 @@ describe("coding seen from the requirement tree", () => {
     await addLocalMaterials(app, item.id, [{ kind: "req", ref: page }], OWNER, "user");
 
     const ctx: ToolContext = { userId: "owner", app, runId: null, spaceId: "shop", spaces: null, tools: null, actor: "agent" };
-    const started = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "退款只按未发货的行计算", item_id: item.id });
+    const started = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "退款只按未发货的行计算", conditions: [], item_id: item.id });
     expect(started.isError).toBeFalsy();
     const id = started.text.match(/运行 (r\w+)/)![1];
     // The business of the item's requirement tree: not the first repository, nor the item's own (personal) space.
@@ -210,13 +210,13 @@ describe("a delegation in another repository than the item's code", () => {
 
     // No code of its own yet: any repository is the item's.
     expect(await workItem(app, item.id, ["mock-tool"])).toEqual({ itemId: item.id });
-    const own = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "订单详情接上退款接口", item_id: item.id });
+    const own = await callTool(ctx, "delegate_code", { repo_spaces: ["shop-api"], task: "订单详情接上退款接口", conditions: [], item_id: item.id });
     const ownId = own.text.match(/运行 (r\w+)/)![1];
     expect((await getRun(app, ownId)).input).toMatchObject({ itemId: item.id });
     expect(own.text).not.toMatch(/只作背景/);
 
     // A bug of the mock tool found while testing it: another repository, so background only.
-    const side = await callTool(ctx, "delegate_code", { repo_spaces: ["mock-tool"], task: "Mock 工具沿原型链找原生 getter", item_id: item.id });
+    const side = await callTool(ctx, "delegate_code", { repo_spaces: ["mock-tool"], task: "Mock 工具沿原型链找原生 getter", conditions: [], item_id: item.id });
     expect(side.isError).toBeFalsy();
     expect(side.text).toMatch(/只作背景/);
     const sideId = side.text.match(/运行 (r\w+)/)![1];

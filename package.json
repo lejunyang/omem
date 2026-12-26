@@ -40,6 +40,7 @@
     "jszip": "3.10.2",
     "pm2": "7.0.4",
     "pm2-logrotate": "2.7.0",
+    "sharp": "0.34.5",
     "tree-sitter-wasms": "0.1.13",
     "ts-fsrs": "5.4.2",
     "typescript": "5.9.3",

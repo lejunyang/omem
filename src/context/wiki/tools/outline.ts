@@ -29,6 +29,7 @@ export function registerWikiOutlineTools() {
 
   def({
     name: "list_wiki_sections",
+    write: false,
     description: "看空间收录提纲里的栏目：回答什么、收什么、不收什么、多少页；传 section 看一个栏目的全文，包括页面模板。改栏目之前先看。",
     schema: z.object({ space: z.string().optional(), section: z.string().optional().describe("栏目 id，看这一个的全文") }),
     handler: async (ctx, a) => {

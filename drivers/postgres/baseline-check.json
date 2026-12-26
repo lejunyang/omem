@@ -209,6 +209,7 @@
     "sandbox_grants",
     "schedules",
     "script_checks",
+    "search_candidates",
     "search_log",
     "search_seen",
     "search_uses",

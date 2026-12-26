@@ -145,6 +145,11 @@ describe("background sessions", () => {
     }
   });
 
+  it("has claude -p wait for omem's tools before its first turn", () => {
+    const args = claudeArgs(agentProfileSchema.parse({ id: "cli", transport: "claude-cli", command: "claude" }), { cwd: ".", prompt: "测试", mcp: { url: "", token: "t", baseUrl: "http://127.0.0.1:1", stdio: { command: "node", args: [] } } });
+    expect(JSON.parse(args[args.indexOf("--mcp-config") + 1]).mcpServers.omem.alwaysLoad).toBe(true);
+  });
+
   it("requires fresh usage each turn and ignores other sessions' measurements", async () => {
     const { invoke, profile, deleted } = await setup("200,none");
     profile.env.FAKE_OTHER_USAGE = "1";

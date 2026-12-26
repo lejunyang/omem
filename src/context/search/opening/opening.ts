@@ -8,7 +8,7 @@ import { KIND_GROUPS } from "../../sources/catalog/placement.ts";
 import { SOURCE_KINDS } from "../../sources/store.ts";
 import { plainText } from "../present.ts";
 import { type Hit, search } from "../search.ts";
-import { noteTurnWords } from "../search-log.ts";
+import { noteTurnWords, recordCandidates } from "../search-log.ts";
 import { usedIn } from "../uses/uses.ts";
 import { NOTED } from "../vectors/finding-vectors.ts";
 
@@ -19,7 +19,7 @@ import { NOTED } from "../vectors/finding-vectors.ts";
  * is long. Code is left out: what it is about is found by name. A material is found by its own text, and by what was
  * noted of it when it was read, which is then what its line says. With them, what earlier ones from the same place came
  * to rest on: the next alert a rule fires on, the next stage of an item's flow, a problem much like one reported in the
- * group before.
+ * group before. For a rule and a flow that may be code: the next alert is traced in the same files, whatever it says.
  */
 const KINDS = SOURCE_KINDS.filter((k) => k !== "code");
 /** Candidates looked at of each: materials, pages, those used before. */
@@ -30,7 +30,7 @@ const FLAT = 60;
 const HERE = 1.3, HALF_LIFE_DAYS = 7;
 const LINE = 120, NOTE = 180;
 /** A rule fires on much the same thing each time, and a flow stays with its item: theirs count twice, however they are worded. A group talks of all sorts: there, only what was asked much like this. */
-const SENT = { near: 0, weight: 2 }, SAID = { near: 0.6, weight: 1 };
+const SENT = { near: 0, weight: 2, kinds: SOURCE_KINDS }, SAID = { near: 0.6, weight: 1, kinds: KINDS };
 /** An agent session a rule goes on with knows what it used; a group's other topics it does not. */
 const usedBefore = (o: Pick<TurnLeadsInput, "origin" | "continuing">) =>
   !o.origin ? null : o.origin.startsWith("chat:") ? SAID : o.continuing ? null : SENT;
@@ -46,10 +46,10 @@ export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: str
   // Each ranked by itself and joined by rank. One search over all of them gives out its places by the passage: the pages,
   // the ones among them this person may not open, and a long document's many passages leave a handful of materials.
   const before = past ? null : usedBefore(o);
-  const ranked = async (type: "chunk" | "page", weight: number, by: "vector" | "findings" | { origin: string; near: number } = "vector") => {
+  const ranked = async (type: "chunk" | "page", weight: number, by: "vector" | "findings" | { origin: string; near: number } = "vector", kinds: readonly string[] = KINDS) => {
     const from = typeof by === "string" ? undefined : by;
     const hits = await visibleHits(app, o.userId, await search(app, o.about, {
-      userId: o.userId, spaces: o.readable ? [...o.readable] : undefined, sourceSpaces: [o.spaceId], visible: await hitFilter(app, o.userId), types: [type], sourceKinds: KINDS,
+      userId: o.userId, spaces: o.readable ? [...o.readable] : undefined, sourceSpaces: [o.spaceId], visible: await hitFilter(app, o.userId), types: [type], sourceKinds: [...kinds],
       routes: { fts: false, text: false, symbol: false, plugins: false, vector: by === "vector", findings: by === "findings", uses: !!from }, usesFrom: from, conversationId: o.conversationId, rerank: false, record: false, countNotes: false, perSource: 1, limit: past ? POOL * 2 : POOL,
     }));
     return { weight, hits: past ? (await past.hits(hits)).slice(0, POOL) : hits };
@@ -59,13 +59,13 @@ export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: str
     // Half a share: with a full one the chats it finds take the lines of documents that would have been opened.
     // What was noted since is not known to a question answered again.
     ...(o.materials && !past ? [dbTurn(() => ranked("chunk", 0.5, "findings"))] : []),
-    ...(o.materials && before ? [dbTurn(() => ranked("chunk", before.weight, { origin: o.origin!, near: before.near }))] : []),
+    ...(o.materials && before ? [dbTurn(() => ranked("chunk", before.weight, { origin: o.origin!, near: before.near }, before.kinds))] : []),
   ]);
-  const found = new Map<string, { h: Hit; score: number }>();
+  const found = new Map<string, { h: Hit; score: number; lanes: Record<string, number> }>();
   for (const { weight, hits } of lists) hits.forEach((h, i) => {
     const ref = h.type === "page" ? `page:${h.id}` : `src:${h.sourceId}`, had = found.get(ref), score = weight / (FLAT + i + 1);
-    if (had) { had.score += score; if (h.snippet.startsWith(NOTED)) had.h = h; }
-    else found.set(ref, { h, score });
+    if (had) { had.score += score; had.lanes[h.via[0]] ??= i; if (h.snippet.startsWith(NOTED)) had.h = h; }
+    else found.set(ref, { h, score, lanes: { [h.via[0]]: i } });
   });
   const ids = (type: Hit["type"]) => JSON.stringify([...found.values()].flatMap(({ h }) => (h.type !== type ? [] : [type === "chunk" ? h.sourceId! : h.id])));
   const rows = new Map<string, Row>([
@@ -74,14 +74,15 @@ export async function openingLeads(app: App, o: TurnLeadsInput, past?: { at: str
   ]);
   const at = Date.parse(past?.at ?? now()), gone = o.conversationId ? await usedIn(app, o.conversationId) : null;
   const worth = (score: number, r: Row) => score * (0.5 + 0.5 * 0.5 ** (Math.max(0, at - Date.parse(r.at)) / 86_400_000 / HALF_LIFE_DAYS)) * (r.space_id === o.spaceId ? HERE : 1);
-  return [...found]
+  const leads = [...found]
     // One whose Feishu access is still to be checked has no line to show.
-    .flatMap(([ref, { h, score }]) => {
+    .flatMap(([ref, { h, score, lanes }]) => {
       const r = rows.get(ref);
-      return !r || h.access === "check" || gone?.has(h.sourceId ?? "") || o.exclude.has(ref) || (h.type === "page" && o.exclude.has(`[[${h.path}]]`)) ? [] : [{ ref, h, r, worth: worth(score, r) }];
+      return !r || h.access === "check" || gone?.has(h.sourceId ?? "") || o.exclude.has(ref) || (h.type === "page" && o.exclude.has(`[[${h.path}]]`)) ? [] : [{ ref, h, r, lanes, worth: worth(score, r) }];
     })
-    .sort((a, b) => b.worth - a.worth)
-    .slice(0, o.limit)
+    .sort((a, b) => b.worth - a.worth);
+  if (!past) await recordCandidates(app, "opening", o.limit, leads.map((l) => ({ ref: l.ref, line: l.h.lineStart, score: l.worth, lanes: l.lanes })), o.runId);
+  return leads.slice(0, o.limit)
     .map(({ ref, h, r }) => ({ ref, text: h.type === "page" ? pageLine(h, r) : materialLine(h, r) }));
 }
 
@@ -89,7 +90,8 @@ const day = (at: string) => at.slice(5, 10);
 /** What it said then is not known when it changed since (`later`, in a question answered again). */
 const said = (h: Hit, text: string) => h.later ? "提问之后改过，打开看" : clip(text);
 const pageLine = (h: Hit, r: Row) => `页面 ${r.id}「${clip(r.title, 60)}」（${day(r.at)}）：${said(h, r.summary || h.snippet)}${h.section && !h.later ? `（最接近的一节：${clip(h.section, 40)}）` : ""}`;
-const materialLine = (h: Hit, r: Row) => `src:${r.id}#L${h.lineStart}-L${h.lineEnd}「${clip(r.title, 60)}」（${KIND_GROUPS[r.kind] ?? r.kind}，${day(r.at)}）：${h.snippet.startsWith(NOTED) ? clip(h.snippet.split("\n")[0], NOTE) : said(h, h.snippet)}`;
+/** A file is told by its path; which lines matter this time is not known. */
+const materialLine = (h: Hit, r: Row) => r.kind === "code" ? `src:${r.id}「${clip(h.uri ?? r.title, 100)}」（代码）：以前同样的处理打开过` : `src:${r.id}#L${h.lineStart}-L${h.lineEnd}「${clip(r.title, 60)}」（${KIND_GROUPS[r.kind] ?? r.kind}，${day(r.at)}）：${h.snippet.startsWith(NOTED) ? clip(h.snippet.split("\n")[0], NOTE) : said(h, h.snippet)}`;
 
 const BY = { task: "按这次任务的内容", turn: "按这条消息和它的前文" };
 export const openingBlock = (slot: keyof typeof BY, leads: readonly TurnLead[]) => `## 可能用得上的材料和页面

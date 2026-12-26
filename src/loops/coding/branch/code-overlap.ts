@@ -1,6 +1,6 @@
 import { seqFilter, seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
-import { listLessons } from "../code-lessons.ts";
+import { breaksText, listLessons } from "../code-lessons.ts";
 import { repoLessonsForTask } from "../injection.ts";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -580,7 +580,7 @@ const LOOK_RULING = [
 /** review-lead on what a second look found, next to the tasks the work has. */
 async function lookRuling(app: App, rootId: string, reviewed: Run, round: number, fresh: Awaited<ReturnType<typeof roundFindings>>, reviewTask: string, runId: string, signal: AbortSignal, event: (type: string, data: unknown) => void): Promise<LeadResult> {
   const infos = new Map(reviewChecks(app).map((c) => [c.name, c]));
-  const fmt = (f: (typeof fresh)[number]) => `- #${f.id} [${checkLabel(infos, f.check_name)} · ${SEVERITY_LABEL[f.severity]}] ${f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""} ` : ""}${f.title}${f.detail ? `\n  ${truncate(f.detail, 600)}` : ""}${f.suggestion ? `\n  建议：${truncate(f.suggestion, 400)}` : ""}`;
+  const fmt = (f: (typeof fresh)[number]) => `- #${f.id} [${checkLabel(infos, f.check_name)} · ${SEVERITY_LABEL[f.severity]}${breaksText(f)}] ${f.file_path ? `${f.file_path}${f.line ? `:${f.line}` : ""} ` : ""}${f.title}${f.detail ? `\n  ${truncate(f.detail, 600)}` : ""}${f.suggestion ? `\n  建议：${truncate(f.suggestion, 400)}` : ""}`;
   const host: LeadResult = { round, verdict: "revise", summary: "", changeRequest: "", rerun: [], by: "host" };
   const models = (await seqMap([...new Set(fresh.map((f) => f.check_name))], async (name) => {
     const row = await reviewFor(app, reviewed.id, round, name);

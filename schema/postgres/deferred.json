@@ -1,5 +1,5 @@
 {
-  "sqliteVersion": 330,
+  "sqliteVersion": 331,
   "objects": [
     {
       "name": "chunks_fts",
@@ -2173,6 +2173,11 @@
       "references": []
     },
     {
+      "table": "search_candidates",
+      "column": "id",
+      "references": []
+    },
+    {
       "table": "search_log",
       "column": "rowid",
       "references": []
@@ -2642,12 +2647,12 @@
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 217,
+      "line": 218,
       "sql": "select rowid as _rowid, * from ${…}"
     },
     {
       "file": "src/kernel/peers/pull.ts",
-      "line": 219,
+      "line": 220,
       "sql": "update ${…} set ${…} where rowid = ?"
     },
     {

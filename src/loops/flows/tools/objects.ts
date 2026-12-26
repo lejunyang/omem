@@ -27,7 +27,7 @@ export function registerAttachObjectTool() {
 
 export function registerFlowTools() {
   moduleDef("flows")({
-    name: "list_flows", description: "列出流程定义的 id、名称、说明和阶段；item 给出事项 id 时同时列出适用的流程。",
+    name: "list_flows", write: false, description: "列出流程定义的 id、名称、说明和阶段；item 给出事项 id 时同时列出适用的流程。",
     schema: z.object({ item: z.string().optional() }), handler: async (ctx, a) => {
       const item = a.item ? await flowItem(ctx, a.item, "read") : null;
       const { listFlows, flowsFor, flowVisibleIn } = await import("../definitions.ts");
@@ -116,7 +116,7 @@ export function registerReadFlowObjectTool() {
 
 export function registerReadFlowReviewsTool() {
   moduleDef("flows")({
-    name: "read_flow_reviews", description: "读已经结束的流程的回顾（宿主按记录算的：各段做了多久、等本人多久、卡住的原因、返工、跳过、关卡是不是每次直接同意、怎么结束的），新的在前。flow 给流程定义 id，item 给事项 id，都可以不给。",
+    name: "read_flow_reviews", write: false, description: "读已经结束的流程的回顾（宿主按记录算的：各段做了多久、等本人多久、卡住的原因、返工、跳过、关卡是不是每次直接同意、怎么结束的），新的在前。flow 给流程定义 id，item 给事项 id，都可以不给。",
     schema: z.object({ flow: z.string().optional(), item: z.string().optional(), limit: z.number().int().min(1).max(20).optional() }), handler: async (ctx, a) => {
       const { listReviews } = await import("../review.ts");
       const reviews = await listReviews(ctx.app, { userId: ctx.userId, spaces: ctx.spaces, flowId: a.flow, itemId: a.item, limit: a.limit ?? 10 });

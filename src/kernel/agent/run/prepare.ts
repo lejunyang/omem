@@ -61,7 +61,7 @@ import { extensions } from "../../modules/extension-points.ts";
 import { moduleEnabled } from "../../modules/switch.ts";
 import type { RoleRunInput } from "./runner.ts";
 import type { AnswerStyle } from "../answer/choose.ts";
-import { type LessonSet, ABOUT_CHARS, formatLessons, standingLessons, type ReplayArm } from "./lessons.ts";
+import { type LessonSet, ABOUT_CHARS, formatLessons, ownNames, standingLessons, type ReplayArm } from "./lessons.ts";
 import { type Actor, recordRunAI, accountProfile } from "./profiles.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -164,7 +164,7 @@ export type PreparedRun = {
   /** The memories behind the preferences and experience in `system` (passive recall leaves them out). */
   lessonIds: string[];
   /** What passive recall may draw on: readable spaces (null = all) and whose own memories count. */
-  recall: { sourceSpace: string; spaces: string[] | null; agent: string | null; own: string; userId: string } | null;
+  recall: { sourceSpace: string; spaces: string[] | null; agent: string | null; own: string[]; userId: string } | null;
   /**
    * Set when the instructions list skills by name only: each message or task then carries the
    * descriptions of the skills close to it (skill-suggest.ts). `told`: the ones already described.
@@ -406,16 +406,19 @@ export async function prepareRun(
   const skillSpaces = [space, ...(parent ? [parent] : []), ...repos].filter(s => (!input.boardAccess && userId === OWNER) || !readable || readable.includes(s.id));
   // A built-in role learns like a spec: its own experience and preferences, its regular skills first.
   // The main assistant's own are the ones taught to `assistant` (a nightly review writes them there).
-  const told: LessonSet = guest ? { text: "", ids: [] } : input.lessons !== undefined ? { text: input.lessons, recallNote: input.recallNote, ids: input.lessonIds ?? [] } : await standingLessons(app, space.id, userId, spec?.name ?? roleName, tools.has("recall"));
+  const learns = ownNames({ role: roleName, spec, checks: input.checks });
+  const told: LessonSet = guest ? { text: "", ids: [] } : input.lessons !== undefined ? { text: input.lessons, recallNote: input.recallNote, ids: input.lessonIds ?? [] } : await standingLessons(app, space.id, userId, learns, tools.has("recall"));
   const profileSkills = guestSpec || input.boardAccess ? spec?.skills ?? role!.skills : undefined;
   // With vectors for every skill, the directory is names only and each message or task brings the
   // descriptions of the skills close to it; a replay arm keeps the directory it is compared on.
   const suggest = !guestSpec && tools.has("read_skill") && !input.replay && await skillSuggestReady(app);
-  const namedSkills = spec ? spec.skills : roleName === "assistant" && !suggest ? undefined : role!.skills;
+  // A review session that covers several checks has the skills of each (review/sessions.ts).
+  const carriedSkills = spec ? spec.skills : learns.length > 1 ? [...new Set(learns.flatMap(n => loadRole(n, app).skills))] : role!.skills;
+  const namedSkills = roleName === "assistant" && !spec && !suggest ? undefined : carriedSkills;
   // An evaluation arm whose configuration runs without some skills: they are not in its directory either.
   const hideSkills = input.replay?.view.hideSkills;
   // What the role or profile names in its own `skills`: with the skills kind off, the only skills it gets (agents.skills).
-  const roleSkills = guest ? [] : (spec ? spec.skills : role!.skills).filter(name => !hideSkills?.includes(name));
+  const roleSkills = guest ? [] : carriedSkills.filter(name => !hideSkills?.includes(name));
   const skillsOutside = guestSpec ? new Set<string>() : hideSkills?.length
     ? new Set([...(profileSkills ? await skillsOutsideScope(app, profileSkills, readable) : await skillsOutsideScope(app, namedSkills, [])), ...hideSkills])
     : profileSkills && await skillsOutsideScope(app, profileSkills, readable);
@@ -432,7 +435,7 @@ export async function prepareRun(
   const scene = sceneWords({ chat: false, ...input.scene, awareness: !!(input.scene?.awareness || awareness), situation: input.scene?.situation || awareness.includes("# 正在进行的跟进\n"),
     help: !access?.mode && (tools.size > DIRECT_ALL || capabilities.omemAccess === "shell-bridge") }, tools);
   // The sections from the registered context injections, each at its old place in the environment (context-inputs.ts).
-  const { lessons: lessonsBlock, mounted, mountedNames, skills, ownSkills, agents, roleSkills: roleSkillsBlock, answerTemplate } = await environmentBlocks(injectionBase(app, { contextBase, tools, scene, capabilities }), { told, canRecall: tools.has("recall"), own: spec?.name ?? roleName,
+  const { lessons: lessonsBlock, mounted, mountedNames, skills, ownSkills, agents, roleSkills: roleSkillsBlock, answerTemplate } = await environmentBlocks(injectionBase(app, { contextBase, tools, scene, capabilities }), { told, canRecall: tools.has("recall"), own: learns,
     skillSpaces, namedSkills, skillsOutside, compact: suggest, userId, guest, boardAccess: !!input.boardAccess, shadow: !!input.shadow, replay: !!input.replay, roleName, spec: spec ?? undefined, agentUse, roleSkills, answer: input.answer });
   const lessons = formatLessons(told, tools.has("recall"));
   const matched: string[] = [];
@@ -558,7 +561,7 @@ export async function prepareRun(
     lessonIds: told.ids,
     // Guests never see the owner's memories unasked. `agent` names the run in the recall accounting
     // (none for the main assistant); `own` is whose memories it sees besides the shared ones.
-    recall: guest ? null : { sourceSpace: input.spaceId, spaces: memorySpaces?.filter(id => !readable || readable.includes(id)) ?? readable, agent: spec?.name ?? (roleName === "assistant" ? null : roleName), own: spec?.name ?? roleName, userId },
+    recall: guest ? null : { sourceSpace: input.spaceId, spaces: memorySpaces?.filter(id => !readable || readable.includes(id)) ?? readable, agent: spec?.name ?? (roleName === "assistant" ? null : roleName), own: learns, userId },
     skillSuggest: suggest ? { sourceSpace: input.spaceId, told: [...(namedSkills ?? []), ...mountedNames], outside: skillsOutside } : null, contextBase,
   };
 }

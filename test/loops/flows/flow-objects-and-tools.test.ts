@@ -290,7 +290,7 @@ describe("对象与工具", () => {
     vi.spyOn(runner, "runRole").mockImplementationOnce(async (_app, request) => {
       expect(request.spaces).toEqual([item.spaceId, "repo-b", "business"]);
       const ctx: ToolContext = { app, userId, actor: "agent", role: "assistant", runId: stageRun, spaceId: item.spaceId, spaces: request.spaces!, writable: request.spaces!, tools: null };
-      const delegate = (repo: string) => callTool(ctx, "delegate_code", { repo_spaces: [repo], space: "repo-b", item_id: item.id, task: "修复退款说明" });
+      const delegate = (repo: string) => callTool(ctx, "delegate_code", { repo_spaces: [repo], space: "repo-b", item_id: item.id, task: "修复退款说明", conditions: [] });
       const denied = await delegate("repo-private");
       expect(denied.isError).toBe(true);
       expect(denied.text).toContain("空间 repo-private");

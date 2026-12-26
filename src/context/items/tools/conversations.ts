@@ -14,6 +14,7 @@ import { requireContextOpen } from "../../../kernel/modules/context-classes.ts";
 export function registerConversationTools() {
   def({
     name: "list_conversations",
+    write: false,
     description: "列出会话（网页、飞书私聊/群/话题、Telegram、QQ 等），带摘要。用来找“上次在哪个群/话题里聊过 X”，再用 read_conversation 读原话。",
     schema: z.object({ query: z.string().optional().describe("按标题或摘要筛选"), channel: z.string().optional(), include_archived: z.boolean().optional(), limit: z.number().int().min(1).max(50).optional() }),
     handler: async (ctx, a) => {
@@ -26,6 +27,7 @@ export function registerConversationTools() {
 
   def({
     name: "read_conversation",
+    write: false,
     description: "读取一个会话的消息记录（默认最近 30 条；before 往前翻）。",
     schema: z.object({ conversation: z.string(), limit: z.number().int().min(1).max(200).optional(), before: z.string().optional().describe("只看这个时间（ISO）之前的消息") }),
     handler: async (ctx, a) => {

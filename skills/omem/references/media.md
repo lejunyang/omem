@@ -1,4 +1,15 @@
-# 图片生成与二维码（media）
+# 数据图表、图片生成与二维码（media）
+
+## 数据图表
+<!-- tools: make_chart -->
+
+- `make_chart`：把数据画成一张排好版的图片，用在飞书文档里、专门要图片时，和 `show` 的 `chart` 表达不了的图形。你只给数据、结论标题和标注，字体、配色、尺寸和标注避让由宿主定。只在运行里可用，不花钱、不调模型。
+- 参数：`title`（一句结论）、`subtitle`、`note`、`charts`（每块一个 `kind`：`trend` 走势、`columns` 柱状、`compare` 两期对比、`metrics` 指标、`ranking` 排行、`funnel` 漏斗、`waterfall` 增减拆解、`shares` 构成、`progress` 进度、`multiples` 小多图、`heat` 热力、`gantt` 排期、`table` 表）、`place`（`message` / `document` / `document_half`）、`beside`（几块并排）。有人指定时才写 `style`（`press` 报刊 / `lark` 飞书原生 / `soft` 柔光面板）和 `color`（蓝、绿……或 `#1c5d99`）。
+- 数据多时把同样结构的 JSON 写成文件，传 `path`；另外写的参数盖过文件里的。写错时一次列出所有要改的地方。
+- 返回产物地址 `/api/artifacts/<id>.<key>/chart-….png`：写进飞书文档用 `<img path="@地址" />`，发飞书用 `lark_send_file(path="地址")`，放进回答用 `show` 的 `image` 块。
+- 怎么选图、标题和标注怎么写，见内置技能 `report-charts`。
+
+## 图片生成
 
 - `generate_image`：用设置 → 后端与模型 → 图片生成里配好的模型画一张图，只有配好之后才会出现在工具列表里。参数 `prompt`（画面内容、风格、要出现的文字）、可选 `size`（`auto`、`1024x1024`、`1536x1024`、`1024x1536`）、`quality`（`auto` / `low` / `medium` / `high`）、`background`（`transparent` 透明背景）。
 - 图片存进数据目录，返回本机路径和网页地址 `/api/files/<名字>.png`：飞书里用 `lark_send_file(path)` 发，Wiki 页面和网页回答里写 `![说明](地址)`。

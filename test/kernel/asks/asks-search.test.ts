@@ -47,7 +47,10 @@ describe("question vectors", () => {
     expect((await nearMemories(app, input)).map(h => [h.memory.id, h.score, h.matchedAsk])).toEqual([[m.id, 1, ask]]);
     await embedPendingMemories(app);
     expect((await nearMemories(app, input)).map(h => h.memory.id)).toEqual([m.id]);
-    expect(await lessonIdsForTask(app, { userId: "owner", role: "assistant", spaceId: "personal", task: "点击没动静" })).toContain(m.id);
+    const told = (task: string) => lessonIdsForTask(app, { userId: "owner", role: "assistant", spaceId: "personal", task });
+    expect(await told("点击没动静")).toContain(m.id);
+    // A long task is no question: one question of it being close is not enough, its own text has to be.
+    expect(await told(`点击没动静。${"按约定整理本周的发布记录。".repeat(20)}`)).not.toContain(m.id);
     const ownWins = await nearMemories(app, { ...input, text: "协议版本校验" });
     expect(ownWins[0].score).toBe(1);
     expect(ownWins[0].matchedAsk).toBeUndefined();

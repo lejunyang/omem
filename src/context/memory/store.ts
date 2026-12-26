@@ -282,7 +282,7 @@ export async function replaceMemoryAsks(app: App, id: string, asks: string[]) {
 }
 
 /** `viewer`: who the list is given to (仅私下 ones only to their own person, src/kernel/identity/visibility/private.ts); left out by upkeep that shows it to nobody. */
-export async function listMemories(app: App, opts: { viewer?: string; spaceId?: string; /** only these spaces (what someone other than the owner can read) */ spaceIds?: string[]; status?: string; kind?: string; subject?: string; tag?: string; /** that folder and everything under it; null = not filed */ folder?: string | null; agent?: string | null; /** "visible" (default): shared + that spec; "own": that spec only */ agentScope?: "own" | "visible"; review?: "pending" | "keep" | "rewrite" | "retract"; limit?: number; offset?: number }) {
+export async function listMemories(app: App, opts: { viewer?: string; spaceId?: string; /** only these spaces (what someone other than the owner can read) */ spaceIds?: string[]; status?: string; kind?: string; subject?: string; tag?: string; /** that folder and everything under it; null = not filed */ folder?: string | null; agent?: string | readonly string[] | null; /** "visible" (default): shared + that spec; "own": that spec only */ agentScope?: "own" | "visible"; review?: "pending" | "keep" | "rewrite" | "retract"; limit?: number; offset?: number }) {
   const where: string[] = [];
   const params: string[] = [];
   if (opts.viewer) {
@@ -293,12 +293,13 @@ export async function listMemories(app: App, opts: { viewer?: string; spaceId?: 
   if (opts.folder === null) where.push("folder = ''");
   else if (opts.folder) where.push("(folder = ? or folder like ? escape '\\')"), params.push(opts.folder, opts.folder.replace(/[\\%_]/g, "\\$&") + "/%");
   if (opts.tag) where.push("exists (select 1 from json_each(memories.tags) where value = ?)"), params.push(opts.tag);
-  // agent: a spec name; null = shared only; undefined = everything.
+  // agent: a spec name, or several; null = shared only; undefined = everything.
   // agentScope="own" narrows a named agent to its own memories (the spec page).
   if (opts.agent === null) where.push("agent is null");
   else if (opts.agent) {
-    if (opts.agentScope === "own") where.push("agent = ?"), params.push(opts.agent);
-    else where.push("(agent is null or agent = ?)"), params.push(opts.agent);
+    const names = [opts.agent].flat(), own = `agent in (${names.map(() => "?").join(",")})`;
+    where.push(opts.agentScope === "own" ? own : `(agent is null or ${own})`);
+    params.push(...names);
   }
   if (opts.review === "pending") where.push("reviewed_at is null and created_by = 'agent'");
   else if (opts.review) where.push("review_verdict = ?"), params.push(opts.review);

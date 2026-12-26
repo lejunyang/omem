@@ -9,7 +9,7 @@ import { proposalInput, proposeMockChange } from "../proposals.ts";
 const def = moduleDef("mocks");
 
 def({
-  name: "list_mock_sets", description: "按空间或站点查 Mock 集的场景概要。每页最多 100 项，用上一页最后的 id 传 after。",
+  name: "list_mock_sets", write: false, description: "按空间或站点查 Mock 集的场景概要。每页最多 100 项，用上一页最后的 id 传 after。",
   schema: siteQuerySchema.extend({ space: z.string().max(100).optional() }),
   handler: async (ctx, a) => JSON.stringify(await listMockSets(ctx.app, {
     ...a, spaces: a.space ? [await space(ctx, a.space)] : ctx.spaces,
@@ -17,7 +17,7 @@ def({
 });
 
 def({
-  name: "read_mock_set", description: "读取 Mock 集、其中一个接口（含变体）或一个场景。",
+  name: "read_mock_set", write: false, description: "读取 Mock 集、其中一个接口（含变体）或一个场景。",
   schema: z.strictObject({ id: z.string().max(80), interface: z.string().max(80).optional(), scene: z.string().max(80).optional() })
     .refine(a => !(a.interface && a.scene), "一次选接口或场景中的一种"),
   handler: async (ctx, a) => {

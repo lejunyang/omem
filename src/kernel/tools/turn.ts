@@ -9,6 +9,7 @@ import { relatedIds, findSpace, spaceFamily } from "../../core/spaces.ts";
 import { one } from "../../core/db.ts";
 import { can } from "../identity/permissions.ts";
 import { getRun } from "../agent/runs/read.ts";
+import { conversationUserMessages } from "../identity/context-ownership.ts";
 import { checkOwnersChats } from "./channel-points.ts";
 
 /**
@@ -17,6 +18,12 @@ import { checkOwnersChats } from "./channel-points.ts";
  */
 export function ownProfile(ctx: ToolContext): string | null {
   return ctx.spec ?? (ctx.role && ctx.role !== "assistant" ? ctx.role : null);
+}
+
+/** Whose own memories the run may look up besides the shared ones: its profile's, and every check's in a review session that covers several. */
+export function ownProfiles(ctx: ToolContext): string[] {
+  const own = ownProfile(ctx);
+  return ctx.checks ?? (own ? [own] : []);
 }
 
 /** A profile memories and skills can belong to: an agent spec or a built-in role. */
@@ -93,6 +100,25 @@ export async function ownerAskedThisTurn(ctx: ToolContext) {
   const steered = (await one<{ s: string | null }>(ctx.app.db, "select json_extract(output, '$.steered') s from runs where id = ?", ctx.runId))?.s;
   const ids = [...(input.messageIds ?? []), ...(steered ? (JSON.parse(steered) as string[]) : [])];
   return seqSome(ids, async (id) => !!await one(ctx.app.db, "select 1 from messages where id = ? and role = 'user' and json_extract(meta, '$.speaker') is null and json_extract(meta, '$.asker') is null and json_extract(meta, '$.wake') is null and json_extract(meta, '$.userId') is null", id));
+}
+
+/** Words without spacing and punctuation: a quote copied a little loosely is still the same words. */
+const bare = (s: string) => s.replace(/[\s\p{P}\p{S}]/gu, "");
+const CONVERSATION_DAYS = 30;
+/**
+ * Whether the person this run works for wrote `quote` themselves: in the messages this turn answers (and those they
+ * added while it ran), or anywhere in this conversation lately. Nobody else's words count, nor what the host or an
+ * agent put there (conversationUserMessages).
+ */
+export async function theirWords(ctx: ToolContext, where: "turn" | "conversation"): Promise<(quote: string) => boolean> {
+  const thread = await runThread(ctx), run = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
+  if (!thread || !run) return () => false;
+  const { messageIds = [] } = run.input as { messageIds?: string[] }, { steered = [] } = run.output as { steered?: string[] };
+  const picks = where === "turn" ? [...messageIds, ...steered].map((id) => ({ id }))
+    : [{ since: new Date(Date.now() - CONVERSATION_DAYS * 86400_000).toISOString(), before: "9999", limit: 5000 }];
+  const said: string[] = [];
+  for (const pick of picks) for (const m of await conversationUserMessages(ctx.app, ctx.userId, thread, pick)) said.push(bare(m.text));
+  return (quote) => bare(quote).length >= 4 && said.some((text) => text.includes(bare(quote)));
 }
 
 /**

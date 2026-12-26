@@ -160,13 +160,16 @@ export function registerReviewPlanTools() {
       if (looks.length && !ctx.app.config.review.rotation?.length) throw new HttpError(400, "评审设置里没有轮换用的模型，不能复看；去掉 second_look");
       const stray = looks.map((c) => c.name).filter((n) => !a.checks.some((c) => c.name === n));
       if (stray.length) throw new HttpError(400, `复看的评审项要先在 checks 里：${stray.join("、")}`);
+      let left: string[] = [];
       if (a.repository_checks) {
         for (const choice of a.repository_checks) await codeSpace(ctx, choice.space);
         const { validateRepositoryChecks } = await import("../checks/code-check-plan.ts");
-        await validateRepositoryChecks(ctx.app, r, a.repository_checks);
+        const settled = await validateRepositoryChecks(ctx.app, r, a.repository_checks);
+        a.repository_checks = settled.choices;
+        left = settled.left;
       }
       await setRunOutput(ctx.app, r.id, { reviewPlanDraft: { checks: a.checks, skipped: a.skipped ?? [], secondLook: looks, repositoryChecks: a.repository_checks, summary: a.summary, at: new Date().toISOString() } });
-      return `已记下评审计划：${a.checks.map((c) => known.get(c.name)!.label).join("、")}${looks.length ? `；换模型复看：${looks.map((c) => known.get(c.name)!.label).join("、")}` : ""}。`;
+      return `${left.length ? `${left.join("、")} 没有配置检查命令，没有列进仓库检查。\n` : ""}已记下评审计划：${a.checks.map((c) => known.get(c.name)!.label).join("、")}${looks.length ? `；换模型复看：${looks.map((c) => known.get(c.name)!.label).join("、")}` : ""}。`;
     },
   });
 }

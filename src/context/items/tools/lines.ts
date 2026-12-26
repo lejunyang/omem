@@ -21,6 +21,7 @@ export function registerWorkLineTools() {
 
   def({
     name: "read_line_overview",
+    write: false,
     description: "读共同的线的近况。按人统计未结、卡住、等人、临期或逾期和本周关闭的事项，列出谁在等谁、最近进展时间和缺少会话的事项。按人的数包括这条线所在空间里挂着的全部事项，明细只列本次能读的。",
     schema: z.object({
       line: z.string().trim().min(1).describe("共同的线的事项 id"),

@@ -85,6 +85,13 @@ export function registerItemUpdateTool() {
       materials_remove: z.array(z.string()).optional().describe("要移除的材料：材料编号，或 kind:ref"),
       for_user: z.string().optional().describe("只在整理有多位 omem 用户的群或文档时：写在这位用户名下（任务里列出的 id）。不带 id 是新建，进他的个人空间（材料在他也能记事项的共享空间里时进那个空间）；带 id 是更新他已有的那件（记进展、改状态）。parent 只能填他自己的线，或任务里列出的共同的线（挂上去他就成了跟进人）。来源只能引用那个群或文档的行"),
     }),
+    brief: {
+      why: "新建、且不是本人这一轮亲口要的事项时必填：一句话说清谁要本人做什么、为什么是他的事，带引用（src:…#L… 或 msg:…）。别人负责的、已经有结果的不建，说不出来也不要建",
+      follow: "新建、且不是本人这一轮亲口要的事项时必填：盯什么结果、出现什么信号算完。只写得出“留意一下”的不要建",
+      my_step: "可选：这件事里你自己能动手的一步，宿主拿 ask 问本人一次，本人点了就开工：{text, kind: read|test|code|ask|data, ask}。写法见 omem_help(\"upsert_item\")",
+      materials_add: "{kind, ref, branch?, base?, note?}：source 填材料 id，repo（可带 branch、base）和 space 填空间 id，conversation、run、req 填各自的 id；note 写这份材料怎么用",
+      for_user: "只在整理有多位 omem 用户的群或文档时用：写在哪位用户名下。写法见 omem_help(\"upsert_item\")",
+    },
     handler: async (ctx, a) => {
       // Written for someone else in a group or document read once for everyone (items/read-for.ts).
       let readFor: { user: string; via: string; said?: string } | null = null;
@@ -118,7 +125,10 @@ export function registerItemUpdateTool() {
       const line = turn && !closedClassOf("items", { kind: "line" }) ? turn : undefined;
       const id = a.id ?? (noteOnly ? line?.id : undefined);
       if (a.tier !== undefined && onItsOwn) throw new HttpError(403, "级别只在本人这一轮亲口说了时改");
-      if (a.change_type && (onItsOwn || !id || !a.note?.trim())) throw new HttpError(400, "记关键变化需要本人对话、事项和 note");
+      // A key change is what the owner says of an item in their own conversation, with a note of what changed. Anywhere
+      // else the call stands without the mark: refused, a third of those notes were never written at all.
+      const unmarked = a.change_type && (onItsOwn || !id || !a.note?.trim()) ? `\nchange_type 没有记：它只标本人对话里对一件已有事项说的变化，要带 note。${a.note?.trim() ? "note 按普通进展记下了。" : ""}` : "";
+      if (unmarked) a = { ...a, change_type: undefined };
       const operation = id && Object.keys(a).every(key => ["id", "status", "note", "change_type", "space"].includes(key));
       const existing = id ? await requireItem(ctx.app, id, ctx.userId, operation ? "operate" : "write") : null;
       if (existing && !operation && (a.status || a.note)) await requireItem(ctx.app, existing.id, ctx.userId, "operate");
@@ -240,7 +250,7 @@ export function registerItemUpdateTool() {
       // For someone else: on the run's record, and in the one notice they get when the 整理 is done.
       if (readFor && ctx.runId) await (await import("../../context/items/members/read-for.ts")).recordReadFor(ctx.app, ctx.runId, { userId: readFor.user, itemId: item.id, title: item.title, created: !existing, status: item.status, refs: a.source_refs ?? [], via: readFor.via, ...(readFor.said ? { note: readFor.said } : {}) });
       const forWhom = readFor ? `（${await nameForOthers(ctx.app, readFor.user)}的${item.status === "candidate" ? "" : "，宿主会在这次整理结束时告诉他"}）` : "";
-      return `${existing ? "已更新" : "已创建"}${forWhom}事项 ${item.id}：[${item.kind}/${item.status}] ${item.title}${expiry ? `（期限：${expiry.text}，之后自动过期）` : ""}${candidate}${sharedNote}${parentLine}${materialsLine}${closedWithHistory ? "\n这件事经过了几轮进展才结束。如果是排查或解决了一个问题，并且以后可能再遇到，写成案例：write_page（kind=case，page=cases/<主题>，写现象、怎么判断的、原因、解法、适用条件，引用材料），再 remember 一条 experience 记忆指向这页；只是普通待办就不用。" : ""}`;
+      return `${existing ? "已更新" : "已创建"}${forWhom}事项 ${item.id}：[${item.kind}/${item.status}] ${item.title}${expiry ? `（期限：${expiry.text}，之后自动过期）` : ""}${candidate}${sharedNote}${parentLine}${materialsLine}${unmarked}${closedWithHistory ? "\n这件事经过了几轮进展才结束。如果是排查或解决了一个问题，并且以后可能再遇到，写成案例：write_page（kind=case，page=cases/<主题>，写现象、怎么判断的、原因、解法、适用条件，引用材料），再 remember 一条 experience 记忆指向这页；只是普通待办就不用。" : ""}`;
     },
   });
 }
@@ -277,6 +287,7 @@ async function itemTimeline(app: App, id: string, before?: number) {
 export function registerReadItemTool() {
   def({
     name: "read_item",
+    write: false,
     description: "读取一件事项的全貌：完整字段、当前来源、时间线（最近 40 条，更早的用 events_before 往前翻）、材料、工作文件，以及它在哪些会话和群里进行（places：每处最近的一句话或摘要）、正在为它跑的运行（runs）、它的上层（parent）和挂在下面的事项（children）；工作线另有“现在”（now）和还没定的下一步（next）；最近 24 小时为它告诉过本人的（told：时间、标题、要点、本人的反应）。纠正前先读。跨空间发现仍只读。",
     schema: z.object({ item_id: z.string({ error: "请用 item_id 填 list_items 或 search 返回的事项 id" }).describe("事项 id"),
       events_before: z.number().int().positive().optional().describe("往前翻时间线：只看 id 小于它的那些（填上次返回的 earlierEvents.before）") }),

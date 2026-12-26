@@ -9,6 +9,7 @@ import { setOff, type SetOff } from "../../kernel/agent/run/set-off.ts";
 import { isSearchAnswer } from "./answer.ts";
 import { extractLinks } from "../wiki/store.ts";
 import type { Hit } from "./search.ts";
+import { type Candidate, type CandidateKind, keepCandidates, settleCandidates } from "./candidates.ts";
 import { archiveSearches } from "./search-archive.ts";
 import { searchRun } from "./trace.ts";
 import { recordUses } from "./uses/uses.ts";
@@ -16,7 +17,7 @@ import { recordUses } from "./uses/uses.ts";
 export type SearchResult = { kind: Hit["type"]; ref: string; space: string; rank: number; score: number; via: string[] };
 type Entry = { id: string; refs: Set<string>; opened: Set<string>; other: Set<string> };
 type Turn = {
-  userId: string; spaceId: string | null; spaces: number; recent: Entry[]; cited: Set<string>;
+  userId: string; spaceId: string | null; spaces: number; recent: Entry[]; cited: Set<string>; opened: Set<string>;
   /** Someone waits for its answer: its searches go into the log. A rule's run and a flow's stage only leave what they used. */
   answers: boolean;
   /** What later questions put alike are told of (uses/uses.ts): the first searches, and the materials opened. None for a guest: whoever asks from outside does not shape what members find. */
@@ -79,6 +80,12 @@ export async function unopenedWikiPages(app: App, at = Date.now(), search?: { hi
   return pages;
 }
 
+/** The search going on is for a run nobody waits for (writing a page, reading in), as somebody does for an answer, a rule's run and a flow's stage. */
+export function searchAside(app: App): boolean {
+  const runId = searchRun.getStore();
+  return !!runId && !turns.get(app)?.has(runId);
+}
+
 type SearchObserver = { search(query: string): void; open(refs: string[]): unknown; cite(refs: string[]): unknown };
 const observers = new WeakMap<App, Map<string, SearchObserver>>();
 /** Only paired turns subscribe; disabled pairing adds no queries or retained records. */
@@ -99,7 +106,7 @@ export async function beginSearchLog(app: App, ctx: { id: string; kind: string; 
   try {
     const spaces = (await one<{ n: number }>(app.db, "select count(*) n from spaces where kind != 'worktree'"))!.n;
     const conversationId = await conversationOfRun(app, ctx.id);
-    map.set(ctx.id, { userId: ctx.userId, spaceId: ctx.spaceId, spaces, recent: [], cited: new Set(), answers, uses: ctx.kind === "guest" ? null : { conversationId, texts: new Set(), opened: new Set() } });
+    map.set(ctx.id, { userId: ctx.userId, spaceId: ctx.spaceId, spaces, recent: [], cited: new Set(), opened: new Set(), answers, uses: ctx.kind === "guest" ? null : { conversationId, texts: new Set(), opened: new Set() } });
   } catch (e) { warn(e); }
 }
 
@@ -114,6 +121,12 @@ export function searchResultRef(hit: Hit) {
   if (hit.type === "memory") return `mem:${hit.id}`;
   if (hit.sourceId) return `src:${hit.sourceId}`;
   return `${hit.type}:${hit.id}`;
+}
+
+/** What a search or a turn's opening chose from (candidates.ts), for the turns whose use is kept. */
+export async function recordCandidates(app: App, kind: CandidateKind, shown: number, list: readonly Candidate[], runId: string | null | undefined = searchRun.getStore()) {
+  if (!runId || !list.length || !turns.get(app)?.get(runId)?.uses) return;
+  try { await keepCandidates(app, runId, kind, shown, list); } catch (e) { warn(e); }
 }
 
 /** Called after retrieval: never reads the database or changes a result. */
@@ -140,6 +153,7 @@ export async function recordSearch(app: App, query: string, spaces: string[] | u
 export async function recordSearchOpen(app: App, runId: string | null, ref: string, related: string[] = []) {
   if (runId) await observers.get(app)?.get(runId)?.open([ref, ...related]);
   const turn = runId ? turns.get(app)?.get(runId) : undefined;
+  turn?.opened.add(ref);
   if (ref.startsWith("src:")) turn?.uses?.opened.add(ref.slice(4));
   if (!turn?.recent.length) return;
   try {
@@ -195,6 +209,7 @@ export async function finishSearchLog(app: App, runId: string) {
     if (uses) {
       const { problem = "", origin = null } = uses.about ?? {};
       await recordUses(app, { runId, userId: turn.userId, conversationId: uses.conversationId, origin, texts: [...(origin || !uses.texts.size ? [problem] : []), ...uses.texts], cited: sources, opened: [...uses.opened] });
+      await settleCandidates(app, runId, turn.cited, turn.opened);
     }
     // Only citations of returned results count. Use the same intersection for storage and the cache.
     if (!turn.cited.size) return;

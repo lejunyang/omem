@@ -13,10 +13,13 @@ import { rerankers } from "../../kernel/modules/plugins/hooks/process-hooks.ts";
  * transformers.js) reads the question together with each passage and gives a relevance in 0–1.
  * On T2Retrieval it lifts nDCG@10 of the fused list by 3–5 points (docs/v2/evaluation.md).
  *
- * Each process scores one question at a time; a question that finds several of them idle is shared out
- * between them. A call that cannot finish within `rerank.timeoutMs` (waiting included) stops at the next
+ * Every question is shared out between the processes, and each scores its shares in the order they came: an agent
+ * sends several searches at once, and one taken whole by one process would keep the next waiting twice as long.
+ * A question is given only as many of its passages, from the first on, as fit in the time behind what is waiting
+ * (`roomFor`), so it answers for fewer of them rather than for none after the whole wait: the scores are a shorter
+ * list then. A call that still cannot finish within `rerank.timeoutMs` (waiting included) stops at the next
  * batch and returns null, and the caller keeps its own order. With `partial` it goes through the passages as given and returns the
- * scores of those it finished, a shorter list: for a caller that puts the likeliest first.
+ * scores of those it finished: for a caller that waits less than that.
  */
 type Scorer = { key: string; score(query: string, passages: string[], deadline: number, partial?: boolean): Promise<number[] | null> };
 
@@ -30,7 +33,22 @@ const PARTIAL_BATCH = 4;
 const REPLY_MS = 50;
 const lastProvider = new WeakMap<App, string | null>();
 /** What settings → 检索 shows: whether the model loaded, and how the recent calls went. */
-const stats = { state: "idle" as "idle" | "loading" | "ready" | "failed", error: "", calls: 0, timeouts: 0, lastMs: 0 };
+const stats = { state: "idle" as "idle" | "loading" | "ready" | "failed", error: "", calls: 0, timeouts: 0, /** Given fewer passages than asked, or none, for lack of time. */ cut: 0, lastMs: 0 };
+/** What the local processes have before them, in passages, and how long one takes one of them lately (0: not known yet). */
+const load = { ahead: 0, each: 0 };
+/** How much of the time allowed a question may fill, with what waits before it; less when nobody waits for the answer, which leaves room for one somebody waits for. */
+const FILL = 0.7;
+const FILL_ASIDE = 0.4;
+/**
+ * How many of a question's passages fit in the time. None when it is not even a batch: so few tell little. With nothing
+ * waiting there is always a batch, or one slow answer could keep all others out and never be measured again. On 896
+ * reranks of a busy night this lost 3% of them instead of 21%, with 3 s to wait instead of 7 (docs/v2/evaluation.md).
+ */
+export function roomFor(wanted: number, o: { budgetMs: number; processes: number; aside?: boolean }, { ahead, each } = load): number {
+  if (!each || wanted <= BATCH) return wanted;
+  const room = Math.floor((o.budgetMs * (o.aside ? FILL_ASIDE : FILL) * o.processes) / each) - ahead;
+  return room >= BATCH ? Math.min(wanted, room) : ahead ? 0 : BATCH;
+}
 /** Automatic memory recall since the service started: how often only some of the candidates, or none, were scored in time. */
 const passive = { turns: 0, partial: 0, missed: 0 };
 export function countPassiveRerank(gate: "rerank" | "partial" | "missed") {
@@ -118,11 +136,12 @@ export async function apiScores(app: App, cfg: Config["rerank"], query: string, 
 
 const lastCall = new WeakMap<App, { selected: string; lastMs: number; lastError: string | null }>();
 /**
- * Each provider scores the entire candidate list in input order. Only plugins have a local fallback.
- * `partial`: when the local model runs out of time, the scores of the first candidates it got to (fewer than given).
+ * Each provider scores the candidates in input order. Only plugins have a local fallback.
+ * The local model may score only the first of them when much is waiting: fewer scores than candidates.
+ * `partial`: and the ones it got to when it runs out of time. `aside`: nobody waits for this answer.
  */
 export async function rerankScores(app: App, query: string, candidates: RerankCandidate[],
-  { timeoutMs, userId, shared, partial, config: cfg = app.config.rerank }: { timeoutMs?: number; userId: string; shared?: SharedSearchAccess; partial?: boolean; config?: Config["rerank"] }) {
+  { timeoutMs, userId, shared, partial, aside, config: cfg = app.config.rerank }: { timeoutMs?: number; userId: string; shared?: SharedSearchAccess; partial?: boolean; aside?: boolean; config?: Config["rerank"] }) {
   if (!cfg.enabled || !candidates.length || !query.trim()) return { scores: null, provider: null };
   const started = Date.now();
   const budget = Math.min(timeoutMs ?? Infinity, cfg.timeoutMs);
@@ -143,7 +162,7 @@ export async function rerankScores(app: App, query: string, candidates: RerankCa
       }
       if (!scores) {
         provider = "local";
-        scores = await builtinScores(app, query, passages, Math.max(0, started + budget - Date.now()), cfg, partial);
+        scores = await builtinScores(app, query, passages, Math.max(0, started + budget - Date.now()), cfg, partial, aside);
       }
     }
   } catch (e) { error = (e as Error).message; }
@@ -210,7 +229,7 @@ export async function fitRerankProcesses(app: App): Promise<void> {
 }
 
 /**
- * One question's passages over `parts` idle processes, all of them or null. Every n-th by length: none of them
+ * One question's passages over `parts` processes, all of them or null. Every n-th by length: none of them
  * gets all the long ones, and similar lengths still end up in the same batch.
  */
 async function scoreAcross(passages: string[], parts: number, score: (some: string[]) => Promise<number[] | null>): Promise<number[] | null> {
@@ -226,7 +245,7 @@ async function scoreAcross(passages: string[], parts: number, score: (some: stri
   return out;
 }
 
-async function builtinScores(app: App, query: string, passages: string[], timeoutMs?: number, cfg = app.config.rerank, partial = false) {
+async function builtinScores(app: App, query: string, passages: string[], timeoutMs?: number, cfg = app.config.rerank, partial = false, aside = false) {
   if (testScorer) return rerankLocally(app, query, passages, timeoutMs, cfg, partial);
   const model = cfg.model;
   // osdk first (local-models.ts): while it is downloading a model nothing has fetched before, searches
@@ -239,13 +258,26 @@ async function builtinScores(app: App, query: string, passages: string[], timeou
   stats.calls++;
   if (!everReady.has(model)) stats.state = "loading";
   const start = performance.now();
+  const pool = readProcess(app, "rerank"), processes = Math.max(1, pool.ready(cfg));
+  const given = partial ? passages : passages.slice(0, roomFor(passages.length, { budgetMs: budget, processes, aside }));
+  if (given.length < passages.length) stats.cut++;
+  if (!given.length) return null;
+  // A partial answer counts from the first passage on, so it stays with one process.
+  const parts = partial ? 1 : Math.max(1, Math.min(pool.ready(cfg), Math.floor(given.length / BATCH)));
+  const { ahead } = load;
+  // The first answer of a model has loading it in its time.
+  const timed = everReady.has(model) && !partial;
+  const measure = () => {
+    if (!timed) return;
+    const each = (performance.now() - start) / (ahead / processes + given.length / parts);
+    load.each = load.each ? (load.each + each) / 2 : each;
+  };
+  load.ahead += given.length;
   try {
-    const pool = readProcess(app, "rerank");
-    // A partial answer counts from the first passage on, so it stays with one process.
-    const parts = partial ? 1 : Math.min(pool.ready(cfg), Math.floor(passages.length / BATCH));
-    const scores = await searchStage("rerank", () => scoreAcross(passages, parts, (some) =>
+    const scores = await searchStage("rerank", () => scoreAcross(given, parts, (some) =>
       pool.request<number[] | null>({ op: "rerank", query, passages: some, config: { rerank: cfg }, timeoutMs: budget, partial }, budget)));
     stats.lastMs = Math.round(performance.now() - start);
+    measure();
     if (scores) {
       everReady.add(model);
       stats.state = "ready";
@@ -254,7 +286,7 @@ async function builtinScores(app: App, query: string, passages: string[], timeou
     return scores;
   } catch (e) {
     const timedOut = (e as Error).name === "SearchTimeout";
-    if (timedOut) stats.timeouts++;
+    if (timedOut) { stats.timeouts++; measure(); }
     // The first calls can run out of time while the model is still being downloaded or loaded: that is
     // “loading”, not a failure. A model that does not load says so itself (read-worker.ts).
     if (timedOut && !everReady.has(model)) stats.state = "loading";
@@ -263,7 +295,7 @@ async function builtinScores(app: App, query: string, passages: string[], timeou
       stats.error = (e as Error).message;
     }
     return null;
-  }
+  } finally { load.ahead -= given.length; }
 }
 
 export async function rerankLocally(app: App, query: string, passages: string[], timeoutMs?: number, cfg = app.config.rerank, partial = false): Promise<number[] | null> {

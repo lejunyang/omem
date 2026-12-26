@@ -104,6 +104,7 @@ function registerMetricTools() {
 
   def({
     name: "metric_read",
+    write: false,
     description: "读指标：不传 metric 列出能看的指标（可按 item / context 过滤）；传了给出定义、最近的点、和基线比的变化，chart=true 时附一段报表里能直接放的图（```chart 代码块，网页上画成图）。写数据报表、回答“这个功能上线后怎么样”时用。",
     schema: z.object({
       metric: z.string().optional(),
