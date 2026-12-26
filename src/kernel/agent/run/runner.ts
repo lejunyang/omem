@@ -213,7 +213,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
       // Only a turn that saved its tool grant needs the host bridge restored. Older replies
       // keep reading by their saved IDs, even if cloud tools were enabled after they started.
       const saved = (await getRun(app, hostSlot.runId)).output.cloudGrants as Record<string, string> | undefined;
-      const prep = saved?.[hostSlot.slot] ? await prepareRun(app, { ...input, actor, profile }) : undefined;
+      const prep = saved?.[hostSlot.slot] ? await prepareRun(app, { ...input, runKind, actor, profile }) : undefined;
       try {
         if (prep?.capabilities.omemAccess === "none") throw new HttpError(403, "恢复云端轮次的工具权限已结束");
         const result = await runBackend(app, prep?.profile ?? profile, { cwd: prep?.cwd ?? input.cwd ?? app.home, runId: input.runId, hostSlot: hostSlot.slot, prompt: "", mcp: prep?.mcp,
@@ -232,7 +232,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     if (held && profile) {
       const { resumeHeldTurn } = await import("../host/held-turn.ts");
       const result = await resumeHeldTurn(app, held, profile, input, runKind, async p => prepareRun(app, {
-        ...input, ...await work(), actor, profile: p, scene: input.scene ?? { kind: runKind, chat: runKind === "ask" || runKind === "guest" || runKind === "lark-command" },
+        ...input, runKind, ...await work(), actor, profile: p, scene: input.scene ?? { kind: runKind, chat: runKind === "ask" || runKind === "guest" || runKind === "lark-command" },
       }));
       if (result instanceof SessionHandover) handed = result;
       else if (result) { await finishInbox(); return result; }
@@ -419,7 +419,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const { awarenessNote } = await import("../../../loops/chat/awareness.ts");
   const { inbox, reviewTrees } = await work();
   const prepare = async (profile: AgentProfile) => prepareRun(app, {
-    ...input, actor, profile, reviewTrees, inbox, lessons, lessonIds: told.ids, recallNote: told.recallNote,
+    ...input, runKind, actor, profile, reviewTrees, inbox, lessons, lessonIds: told.ids, recallNote: told.recallNote,
     scene: input.scene ?? { kind: runKind, chat: !internal && (runKind === "ask" || runKind === "guest" || runKind === "lark-command"), awareness: !internal && !!runInput.turnContext, data: runKind !== "guest" && await dataActive(app, [input.spaceId, ...(input.spaces ?? []), ...(input.alsoRead ?? [])]), itemWatch: !!input.ingestItems?.watch.length },
     awarenessNote: internal ? undefined : withTools => awarenessNote(app, input.runId, withTools),
   });

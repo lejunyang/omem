@@ -209,12 +209,11 @@ export function protectedCommandsNote(names: string[], tools: ReadonlySet<string
 }
 
 /**
- * The run kind the owner's sandbox filter (`agents.ownSandbox.includeKinds` / `excludeKinds`) judges a run
- * by: a delegation's review checks and its lead are reviews (`review`), whatever run they take place in,
- * so reviews can go into the sandbox (and so run on full access there) while coding stays out.
+ * Filter on the recorded kind. A task can borrow a different kind's instructions.
+ * A delegation's review checks and lead still count as reviews even within a coding run.
  */
-export function sandboxKind(input: { scene?: { kind?: string }; reviewCheck?: boolean; reviewLead?: boolean }) {
-  return input.reviewCheck || input.reviewLead ? "review" : input.scene?.kind;
+export function sandboxKind(input: { runKind?: string; scene?: { kind?: string }; reviewCheck?: boolean; reviewLead?: boolean }) {
+  return input.reviewCheck || input.reviewLead ? "review" : input.runKind ?? input.scene?.kind;
 }
 
 /** Only registry keys and transport categories belong in the observation. A plan precedes launch. */
@@ -243,7 +242,7 @@ const AWAY_REVIEW_NOTE = `\n- 要评审的代码不在你这台设备上，工�
 
 export async function prepareRun(
   app: App,
-  input: { actor: Actor; role?: RoleName; noExtraMcp?: boolean; browser?: import("../../../adapters/remote/browser/browser-tools.ts").BrowserOrigin; investigationTools?: readonly string[]; itemTakeoverRead?: boolean; boardAccess?: "read" | "write"; scene?: InstructionScene; awarenessNote?: (withTools: boolean) => string | Promise<string>; profile?: AgentProfile; spaceId: string; spaces?: string[] | null; alsoRead?: string[]; readScope?: string[]; runId: string | null; cwd?: string; profileId?: string; userId?: string; model?: string; effort?: string; lark?: LarkAccess; shadow?: { parentRunId: string | null }; aside?: true; denyTools?: string[]; reviewCheck?: boolean; checkName?: string; checks?: string[]; awayReview?: boolean; guestTurn?: boolean; guestSenderId?: string; reviewLead?: boolean; addTools?: string[]; lessons?: string; recallNote?: string; lessonIds?: string[]; replay?: ReplayArm; fullAccess?: boolean; worktrees?: RoleRunInput["worktrees"]; reviewTrees?: RoleRunInput["worktrees"]; worktreeAccess?: "read" | "commit"; inbox?: string; answer?: AnswerStyle },
+  input: { actor: Actor; role?: RoleName; noExtraMcp?: boolean; browser?: import("../../../adapters/remote/browser/browser-tools.ts").BrowserOrigin; investigationTools?: readonly string[]; itemTakeoverRead?: boolean; boardAccess?: "read" | "write"; runKind?: InstructionScene["kind"]; scene?: InstructionScene; awarenessNote?: (withTools: boolean) => string | Promise<string>; profile?: AgentProfile; spaceId: string; spaces?: string[] | null; alsoRead?: string[]; readScope?: string[]; runId: string | null; cwd?: string; profileId?: string; userId?: string; model?: string; effort?: string; lark?: LarkAccess; shadow?: { parentRunId: string | null }; aside?: true; denyTools?: string[]; reviewCheck?: boolean; checkName?: string; checks?: string[]; awayReview?: boolean; guestTurn?: boolean; guestSenderId?: string; reviewLead?: boolean; addTools?: string[]; lessons?: string; recallNote?: string; lessonIds?: string[]; replay?: ReplayArm; fullAccess?: boolean; worktrees?: RoleRunInput["worktrees"]; reviewTrees?: RoleRunInput["worktrees"]; worktreeAccess?: "read" | "commit"; inbox?: string; answer?: AnswerStyle },
 ): Promise<PreparedRun> {
   const userId = input.userId ?? await runUser(app, input.runId);
   const spec = "spec" in input.actor ? input.actor.spec : null;

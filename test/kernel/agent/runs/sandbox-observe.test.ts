@@ -32,7 +32,8 @@ it("按本人运行去重，按执行计划区分评审、切换和降级，不�
     await plan(b, { kind: "code", readOnly: false, scope: "host", reason: "excluded" });
     await session(b, "code", "remote");
     const c = await task(owner);
-    await addRunEvent(app, c, "status", { type: "status", text: "HOME 的修改保存在本身份层。在 omem 沙箱里。可写：" + secret });
+    // Older judge runs stored the event type only in the column.
+    await addRunEvent(app, c, "status", { text: "HOME 的修改保存在本身份层。在 omem 沙箱里。可写：" + secret });
     const d = await task(owner);
     await plan(d, { backend: secret, kind: secret });
     await plan(d, { scope: { toString: secret } });
