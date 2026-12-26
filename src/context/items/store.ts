@@ -358,5 +358,10 @@ export async function dueReminders(app: App, at = now()) {
 
 /** Reminder evidence belongs to the scheduling event, not the item's later progress. */
 export async function reminderSourceRefs(app: App, item: Item) {
-  return [...await itemEvents(app, item.id)].reverse().find((e) => e.kind === "reminder-scheduled" || (e.kind === "updated" && e.text.includes("提醒：")) || e.kind === "created")?.sourceRefs.filter((r) => item.sourceRefs.includes(r)) ?? [];
+  const events = await itemEvents(app, item.id);
+  // Before reminder-scheduled, only the field change on the final line identified a reschedule.
+  const event = events.findLast(e => e.kind === "reminder-scheduled") ?? events.findLast(e =>
+    e.kind === "created" || (e.kind === "updated" && e.text.split("\n").at(-1)?.split("；")
+      .some(field => field.startsWith("提醒：") && field.endsWith(` → ${item.remindAt}`))));
+  return event?.sourceRefs.filter(r => item.sourceRefs.includes(r)) ?? [];
 }

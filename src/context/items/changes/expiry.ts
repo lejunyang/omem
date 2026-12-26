@@ -99,20 +99,19 @@ async function expiryInfo(app: App, item: Item, managedItems?: ReadonlySet<strin
   const scheduled = latestSchedule(item.dueAt, item.remindAt);
   const later = item.status === "snoozed";
   const days = cfg.days;
-  if (item.kind === "reminder" && !later) {
-    const anchor = Math.max(scheduled.at, reminded);
-    if (Number.isFinite(anchor)) {
-      const label = reminded > scheduled.at ? "提醒" : scheduled.label;
-      return expires(Math.max(anchor, progress) + days.reminder * DAY, progress > anchor
-        ? `${days.reminder} 天没有新进展` : `${label}时间过后 ${days.reminder} 天`);
-    }
+  // Delivery clears remindAt. Its event keeps the same grace period on ordinary tasks too.
+  const anchor = Math.max(scheduled.at, reminded);
+  const label = reminded > scheduled.at ? "提醒" : scheduled.label;
+  if (item.kind === "reminder" && !later && Number.isFinite(anchor)) {
+    return expires(Math.max(anchor, progress) + days.reminder * DAY, progress > anchor
+      ? `${days.reminder} 天没有新进展` : `${label}时间过后 ${days.reminder} 天`);
   }
   // Put aside for later: kept much longer, still not forever.
   const normal = days[item.kind === "reminder" || item.kind === "line" ? "todo" : item.kind];
   const period = later ? Math.max(LATER_DAYS, normal) : normal;
   const base = Date.parse(lastActivity) + period * DAY;
-  const held = scheduled.at + DAY;
-  if (held > base) return expires(held, `${scheduled.label}时间过后 1 天`);
+  const held = anchor + DAY;
+  if (held > base) return expires(held, `${label}时间过后 1 天`);
   return expires(base, later ? `放着 ${period} 天没有新进展` : `${period} 天没有新进展（${kindLabel[item.kind]}的默认期限）`);
 }
 
