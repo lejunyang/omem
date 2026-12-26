@@ -31,10 +31,14 @@ function preCard(app: App, c: GateContext, state?: CardState) {
   } else {
     const by = state.by ? `${cardText(state.by)} ` : "";
     blocks.push({ note: state.kind === "approved" ? `${by}已批准` : state.kind === "declined" ? `${by}已拒绝${state.text ? `：${cardText(state.text)}` : ""}` : "已过期，没有批准" });
-    const outcomes = calls.filter((x) => x.outcome).map((x) => calls.length > 1 ? `第 ${x.index + 1} 条：${x.outcome}` : x.outcome!);
+    const outcomes = calls.flatMap((x) => {
+      const text = x.outcome ?? (state.kind === "approved" && !p.guestSpec ? "等待执行" : "");
+      return text ? [calls.length > 1 ? `第 ${x.index + 1} 条：${text}` : text] : [];
+    });
     if (outcomes.length) blocks.push({ note: cardText(outcomes.join("\n")) });
   }
-  return { title: p.title, color: state?.kind === "approved" ? "green" : state ? "grey" : "orange", blocks };
+  const color = calls.some(x => x.executionFailed) ? "red" : !p.guestSpec && calls.some(x => !x.outcome) ? "orange" : "green";
+  return { title: p.title, color: state?.kind === "approved" ? color : state ? "grey" : "orange", blocks };
 }
 
 /** The approval card (Feishu); `state` once it is settled. */
