@@ -16,7 +16,7 @@ import { metricPromotionProposalKind as kind } from "../../../src/context/metric
 import { registerMetricRoutes } from "../../../src/context/metrics/module/routes.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
-import { listDefinitions, matchingDefinitions } from "../../../src/context/metrics/definitions.ts";
+import { listDefinitions, matchingDefinitions, parseDefinition } from "../../../src/context/metrics/definitions.ts";
 import { deleteSource, getSource, sourceText, upsertSource } from "../../../src/context/sources/store.ts";
 import { replaceWorkFile, undoWorkFile, workGuard, writeWorkFile } from "../../../src/context/sources/work.ts";
 
@@ -37,6 +37,17 @@ it("查重边界按对象和别名归一化，一次返回全部撞名目标", a
   const b = await writeWorkFile(app, { spaceId: "project-a", path: "数据/口径/示例系统/客户.md", text: "# 客户\n- 别名：users" });
   expect((await matchingDefinitions(app, "project-a", ["ORDERS", "schema.users"])).map(d => d.id)).toEqual(expect.arrayContaining([a.id, b.id]));
   expect((await matchingDefinitions(app, "project-a", ["下单"]))[0].id).toBe(a.id);
+  expect((await matchingDefinitions(app, "project-a", ["db.ORDERS.md"])).map(d => d.id)).toEqual([a.id]);
+  expect((await matchingDefinitions(app, "project-a", ["users.MD"])).map(d => d.id)).toEqual([b.id]);
+});
+
+it("口径的空字段不会挪用下一行，空别名不会让同一天确认的不同对象撞名", async () => {
+  const app = await workSetup();
+  const text = "# 订单\n- 系统：\n- 种类：表\n- 别名：\n- 最近确认：2026-12-13";
+  expect(parseDefinition(path, text)).toMatchObject({ system: "示例系统", kind: "表", aliases: [], lastConfirmed: "2026-12-13" });
+  await writeWorkFile(app, { spaceId: "project-a", path, text });
+  await writeWorkFile(app, { spaceId: "project-a", path: "数据/口径/示例系统/客户.md", text: text.replace("订单", "客户") });
+  expect(await listDefinitions(app, ["project-a"])).toHaveLength(2);
 });
 
 it("带守卫替换只写确认版本，目标改动或新占路径返回 409", async () => {
