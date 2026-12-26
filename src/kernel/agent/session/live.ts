@@ -1,7 +1,7 @@
 import { selectedCredential } from "../credentials/credentials.ts";
 import { one, dbTurn, dbEvent } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
-import { truncate } from "../../../core/util.ts";
+import { sha256, truncate } from "../../../core/util.ts";
 import { turnSpaceFor, userName } from "../../../core/users.ts";
 import type { AcpHandle } from "../acp/acp.ts";
 import type { PreparedRun } from "../run/runner.ts";
@@ -11,6 +11,7 @@ import { revokeToolToken, toolContextForToken } from "../../../agents/tools.ts";
 import { injectSayNudge, sayAllowed } from "../../../loops/chat/say.ts";
 import { personSessions, type PersonSession } from "./person-sessions.ts";
 import { accountTag } from "../sandbox/sandbox.ts";
+import { hostAccess } from "../host/host-access.ts";
 
 /** `person`: whose agent session the process holds (person-sessions.ts); null for a turn no one person owns. */
 /** `turn`: the run whose turn the process is on now, which says how its requests wait in an API key's queue (ai-relay-addr.ts answerRelay). */
@@ -129,7 +130,7 @@ export async function sessionForTurn(app: App, t: Thread, guestSenderId: ReturnT
   return { guestTurn, person, stored, mine, historyScope, maxTurns, who };
 }
 
-export function sessionKeys(mine: PersonSession | undefined, label: string, userId: string, specified: boolean, approvedStep: boolean) {
+export function sessionKeys(app: App, mine: PersonSession | undefined, label: string, userId: string, specified: boolean, approvedStep: boolean) {
   // Tool tokens are scoped to the sender, so each person gets their own agent session.
   // A member's own account (agents/accounts.ts) is part of the key: a session never continues under another account.
   const keyOf = ({ profile: p, cwd }: PreparedRun) => {
@@ -138,7 +139,12 @@ export function sessionKeys(mine: PersonSession | undefined, label: string, user
     const model = mine?.state.model && mine.state.model === p.model && mine.key.split("|")[0] === p.id ? mine.key.split("|")[3] : p.model;
     return `${p.id}|${label}|${cwd}|${model ?? ""}|${p.effort ?? ""}${userId === "owner" ? "" : `|${userId}`}${accountTag(p) ? `|${accountTag(p)}` : ""}${use ? `|credential:${use.kind}` : ""}${specified ? "|member-specified" : ""}${approvedStep ? "|item-step" : ""}`;
   };
-  const liveKey = (selected: PreparedRun) => `${JSON.stringify(selected.profile.env)}|${keyOf(selected)}${selected.fullAccess ? "|full" : ""}${selected.backendFull ? "|backend-full" : ""}${selected.acpWritable ? "|write" : ""}`;
+  // A token can be retargeted. A process keeps the servers and access it had at startup.
+  // Apply the same check as restart recovery before reusing it, without retaining raw env values.
+  const liveKey = async (selected: PreparedRun) => sha256(JSON.stringify([
+    keyOf(selected), selected.profile.env, selected.fullAccess, selected.backendFull, selected.acpWritable,
+    (await hostAccess(app, selected.token, selected.profile))?.digest,
+  ]));
   const cloudKey = (selected: PreparedRun) => ["http", "cloud-cli"].includes(selected.capabilities.omemAccess)
     ? "|http:" + [selected.capabilities.cloudHttp, ...selected.tools].join(",") : "";
   return { keyOf, liveKey, cloudKey };

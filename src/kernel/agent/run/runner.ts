@@ -176,11 +176,20 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     input.worktreeAccess || input.reviewCheck || input.reviewLead || input.preCheck || input.role === "coder" ||
     runKind === "code" || runKind === "review" || runKind === "study-trial" || runKind === "peer-trial");
   const actor: Actor = input.spec ? { spec: input.spec } : { role: input.role };
+  const emit = input.onEvent ?? (() => {});
+  const inboxRun = input.artifacts && !input.shadow ? input.runId : undefined;
+  // Collect only once the turn ends. A session handover continues writing to the same inbox.
+  const finishInbox = async () => {
+    if (!inboxRun) return;
+    const { collectInbox, takenText } = await import("./artifacts.ts");
+    const taken = await collectInbox(app, inboxRun, { source: "agent", by: input.spec?.name ?? input.checkName ?? input.role }).catch((e: Error) => ({ made: [], skipped: [e.message] }));
+    if (taken.made.length || taken.skipped.length) emit({ type: "status", text: takenText(taken) });
+  };
   /** The turn taken back after a restart filled its session: what it wrote for the next one. */
   let handed: SessionHandover | undefined;
   const work = async () => {
     const { artifactInbox } = await import("./artifacts.ts");
-    const inbox = input.artifacts && input.runId && !input.shadow ? artifactInbox(app, input.runId) : undefined;
+    const inbox = inboxRun ? artifactInbox(app, inboxRun) : undefined;
     let reviewTrees: WorktreeRef[] | undefined;
     if (!input.worktrees && input.runId && (input.reviewCheck || input.reviewLead)) {
       const { workRootOf } = await import("../../../loops/coding/tasks/code-tasks.ts");
@@ -209,7 +218,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         if (prep?.capabilities.omemAccess === "none") throw new HttpError(403, "恢复云端轮次的工具权限已结束");
         const result = await runBackend(app, prep?.profile ?? profile, { cwd: prep?.cwd ?? input.cwd ?? app.home, runId: input.runId, hostSlot: hostSlot.slot, prompt: "", mcp: prep?.mcp,
           capabilities: prep?.capabilities ?? await backendCapabilities(profile),
-          signal: input.signal, persistSession: input.persistSession, codeReview: !!(input.reviewCheck || input.reviewLead || input.preCheck) }, input.onEvent ?? (() => {}));
+          signal: input.signal, persistSession: input.persistSession, codeReview: !!(input.reviewCheck || input.reviewLead || input.preCheck) }, emit);
         return { ...result, profileId: cloud.profileId, ai: { profile: cloud.profileId, model: cloud.model, effort: cloud.effort } };
       } finally { if (prep) await revokeToolToken(prep.mcp.token); }
     }
@@ -226,7 +235,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
         ...input, ...await work(), actor, profile: p, scene: input.scene ?? { kind: runKind, chat: runKind === "ask" || runKind === "guest" || runKind === "lark-command" },
       }));
       if (result instanceof SessionHandover) handed = result;
-      else if (result) return result;
+      else if (result) { await finishInbox(); return result; }
     }
   }
   const scope = actorScope(app, actor, input.reviewCheck || input.reviewLead ? "review" : runKind);
@@ -530,7 +539,6 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     orderBy = r.by;
     orderReason = r.reason;
   };
-  const emit = input.onEvent ?? (() => {});
   let lastError: unknown;
   let failed = false;
   /** Why the previous backend was left: busy (queue, rate limit, quota), it failed before doing anything, or it broke down midway. */
@@ -786,11 +794,6 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
     await restriction.finish();
     // The kept session was disposable: once continued (or not used), it is cleaned up as before.
     if (restarted?.sessionId && (restarted.ready ?? 0) >= 0) await run(app.db, "update session_cleanup set ready = 1, retry_at = ? where session_id = ? and transport = 'acp' and ready = -1", now(), restarted.sessionId);
-    // What the agent left in its artifacts folder (finish_task took what belongs to a task).
-    if (inbox && input.runId) {
-      const { collectInbox, takenText } = await import("./artifacts.ts");
-      const taken = await collectInbox(app, input.runId, { source: "agent", by: input.spec?.name ?? input.checkName ?? input.role }).catch((e: Error) => ({ made: [], skipped: [e.message] }));
-      if (taken.made.length || taken.skipped.length) emit({ type: "status", text: takenText(taken) });
-    }
+    await finishInbox();
   }
 }
