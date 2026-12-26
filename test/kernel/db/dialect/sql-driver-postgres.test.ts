@@ -32,7 +32,8 @@ describe.skipIf(!!reason)("PostgreSQL asynchronous driver", () => {
         create table driver_numbers(id bigint primary key, body text);
         insert into driver_numbers select i,repeat('x',120) from generate_series(1,10000) i;`, true);
       driver = new PostgresDriver(driverOptions()); prepared(); await gate;
-    }).catch(failed);
+      // A timed-out pg_sleep can still occupy a slot alongside the writer, reader and scan when psql connects.
+    }, { settings: ["max_connections = 8"] }).catch(failed);
     await started;
   }, 60000);
   afterAll(async () => {
