@@ -78,6 +78,9 @@ export const fmtTime = (t: string | number) => {
   return Number.isNaN(ms) ? String(t) : new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 };
 
+/** 飞书读消息的接口读不出新版卡片，正文一律换成这句话；群里看到的是正常的卡片。 */
+const NEW_CARD = /请升级至最新版本客户端/;
+
 /** lark-cli renders content as readable text (Markdown with a few tags); older JSON bodies are still handled. */
 export function messageText(m: Pick<LarkMessage, "content" | "msg_type">): string {
   const c = m.content;
@@ -85,6 +88,8 @@ export function messageText(m: Pick<LarkMessage, "content" | "msg_type">): strin
     if (!/^\s*\{/.test(c)) return c;
     try {
       const parsed = JSON.parse(c);
+      // 写成人话：原样的 JSON 会让读记录的 Agent 以为是自己发坏了，再发一遍。
+      if (Array.isArray(parsed?.elements) && NEW_CARD.test(c)) return `[卡片]${parsed.title ? ` ${parsed.title}` : ""}（接口读不出新版卡片的正文，群里显示正常）`;
       if (typeof parsed?.text === "string") return parsed.text;
       if (parsed?.file_name) return `[文件] ${parsed.file_name}`;
       if (parsed?.image_key) return `![Image](${parsed.image_key})`;

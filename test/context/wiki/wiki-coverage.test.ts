@@ -162,6 +162,13 @@ describe("重点文档覆盖", () => {
     expect(await runCoverage(app, { userId: "owner", spaceId: 'personal' })).toEqual([]);
   });
 
+  it("关掉自动写 Wiki 后夜里不补写，手动的照写", async () => {
+    await doc('a');
+    app.config.wiki.autoWrite = false;
+    expect(await runCoverage(app, { nightly: true })).toEqual([]);
+    expect((await runCoverage(app, { userId: "owner", spaceId: 'personal' }))[0].sourceIds).toEqual(['a']);
+  });
+
   it("the real nightly schedule calls the generation entry with selected source ids, without starting writing", async () => {
     await doc('night-doc');
     const spy = vi.spyOn(generation, 'generateWiki');

@@ -164,4 +164,17 @@ describe("readers of a chat after it was put aside", () => {
     expect(page.lines.map((l) => [l.line, l.in ?? null])).toEqual([[2, old], [1, null]]);
     expect(page.lines[0].text).toContain("om_n1");
   });
+
+  it("新版卡片接口读不出正文：写明群里显示正常，以前按原样记下的那行也改过来，不算新消息", async () => {
+    const app = await testApp();
+    const raw = JSON.stringify({ title: null, elements: [[{ tag: "img", image_key: "img_1" }, { tag: "text", text: "请升级至最新版本客户端，以查看内容" }]] });
+    const card = { message_id: "om_card", chat_id: "oc_roll", msg_type: "interactive", create_time: String(DEC), sender: { id: "cli_demo", sender_type: "app" }, body: { content: raw } };
+    await save(app, [{ ...msg("om_card", DEC), content: "占位" }]);
+    await run(app.db, "update sources set text = replace(text, '占位', ?)", raw);
+    const client = { im: { message: { list: async () => ({ code: 0, data: { items: [card], has_more: false } }) } } };
+    const page = await readChatHistory(app, client, { chatId: "oc_roll", chatName: "滚动群" });
+    expect(page.lines).toHaveLength(1);
+    expect(page.lines[0]).toMatchObject({ line: 1, text: expect.stringContaining("[卡片]（接口读不出新版卡片的正文，群里显示正常）") });
+    expect(page.lines[0].text).not.toContain("请升级");
+  });
 });

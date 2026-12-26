@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -11,7 +11,7 @@ import { createSpace } from "../../../src/core/spaces.ts";
 import { createRun } from "../../../src/kernel/agent/run/runs.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { boot } from "../../../src/main.ts";
-import { readyHome, sqliteOnly } from "../../helpers.ts";
+import { readyHome, sqliteOnly, testApp } from "../../helpers.ts";
 import { remember } from "../../../src/context/memory/store.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import { getSource, upsertSource } from "../../../src/context/sources/store.ts";
@@ -263,5 +263,41 @@ describe("the snapshot a pull takes", async () => {
       .toEqual([stray.id, again.id].sort().map((alias_id) => ({ alias_id, source_id: kept.id })));
     expect((await one<{ deleted_at: string | null }>(B.db, "select deleted_at from sources where id = ?", stray.id))!.deleted_at).toBeTruthy();
     expect((await one<{ n: number }>(B.db, "select count(*) n from chunks where source_id = ?", stray.id))!.n).toBe(0);
+  }, 60_000);
+
+  pullIt("a backup's copy also has what stays with the device, whole each time; an ordinary pull does not", async () => {
+    const kind = (declaration: string) => run(A.db, "insert into credential_kinds(kind,plugin,declaration) values('demo','sample',?) on conflict(kind) do update set declaration = excluded.declaration", declaration);
+    const plan = (app: typeof A, id: string) => run(app.db, `insert into decision_plan_layers(id,task,scope,scope_id,patch,status,"by",by_user,reason,created_at) values(?,?,'global','','{}','active','user','owner','锁题','2026-12-20')`, id, `task-${id}`);
+    const question = (app: typeof A, id: string) => run(app.db, "insert into eval_cases(id,space_id,title,question,as_of,added_by,created_at,updated_at) values(?,'handbook','报销期限','报销期限是几天','2026-12-20','owner','2026-12-20','2026-12-20')", id);
+    const frozen = (home: string, id: string) => { mkdirSync(join(home, "evals", id), { recursive: true }); writeFileSync(join(home, "evals", id, "case.json"), "{}"); };
+    await kind("一"); await plan(A, "server-1"); await question(A, "ec-1"); frozen(homeA, "ec-1");
+    await plan(B, "laptop-1"); await question(B, "ec-laptop"); frozen(homeB, "ec-laptop");
+    const pull = async (into: typeof A, own: boolean) => {
+      const said: string[] = [], fetched = await fetchPeer(B, "server", { selection: { parts: [], strip: true, ...(own ? { own: true } : {}) } });
+      try { await mergeLibrary(into, fetched, { own, log: (s) => said.push(s) }); } finally { cleanupFetched(fetched); }
+      return said.join("\n");
+    };
+    const ids = async (app: typeof A, table: string) => (await all<{ id: string }>(app.db, `select id from ${table} order by id`)).map((r) => r.id);
+    await pull(B, false);
+    expect([await ids(B, "decision_plan_layers"), await ids(B, "eval_cases"), readdirSync(join(homeB, "evals"))]).toEqual([["laptop-1"], ["ec-laptop"], ["ec-laptop"]]);
+    expect((await one<{ n: number }>(B.db, "select count(*) n from credential_kinds"))!.n).toBe(0);
+
+    const copy = await testApp();
+    try {
+      expect(await pull(copy, true)).toContain("凭据类型 1、判断方案的改动 1、评测题 1");
+      expect([await ids(copy, "decision_plan_layers"), await ids(copy, "eval_cases"), readdirSync(join(copy.home, "evals"))]).toEqual([["server-1"], ["ec-1"], ["ec-1"]]);
+      // Changed, added and deleted there since: the copy is the same as the device again.
+      await kind("二"); await plan(A, "server-2");
+      await run(A.db, "delete from eval_cases where id = 'ec-1'");
+      rmSync(join(homeA, "evals", "ec-1"), { recursive: true });
+      await pull(copy, true);
+      expect(await one(copy.db, "select kind, declaration from credential_kinds")).toEqual({ kind: "demo", declaration: "二" });
+      expect([await ids(copy, "decision_plan_layers"), await ids(copy, "eval_cases"), readdirSync(join(copy.home, "evals"))]).toEqual([["server-1", "server-2"], [], []]);
+      // A device that does not send them yet: what the copy has is kept, and it is said.
+      const old = await fetchPeer(B, "server", { selection: { parts: [], strip: true } }), said: string[] = [];
+      try { await mergeLibrary(copy, old, { own: true, log: (s) => said.push(s) }); } finally { cleanupFetched(old); }
+      expect(said.join("\n")).toContain("先更新对方");
+      expect(await ids(copy, "decision_plan_layers")).toEqual(["server-1", "server-2"]);
+    } finally { copy.db.close(); }
   }, 60_000);
 });

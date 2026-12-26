@@ -72,6 +72,9 @@ describe("automatic wiki upkeep", () => {
   it("asks for folder upkeep when pages sit at the top level, with a quiet period after a pass that moved nothing", async () => {
     const app = await testApp();
     for (let i = 0; i < 7; i++) await page(app, `loose-${i}`, "x");
+    app.config.wiki.autoWrite = false;
+    expect(await runWikiUpkeep(app, later(500))).toEqual([]);
+    app.config.wiki.autoWrite = true;
     const made = await runWikiUpkeep(app, later(1000));
     expect(made.map((m) => m.kind)).toEqual(["wiki-organize"]);
     expect((await runs(app, "wiki-organize"))[0].title).toContain("7 页在顶层");

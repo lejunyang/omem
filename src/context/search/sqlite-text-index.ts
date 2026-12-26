@@ -11,6 +11,9 @@ const ID_SET = "(select value from json_each(?))";
 /** How many of the best passages are read back at first for each one wanted, and at most at a time. */
 const AHEAD = 4, MOST = 50_000;
 
+/** Up to this many passages in the named spaces, only those are ranked (`within`). */
+const FEW = 800_000;
+
 type Database = App["db"];
 const definitions = {
   chunk: { table: "chunks_fts", columns: "title,body", map: null, key: "id", main: "chunks", alias: "c", weight: 4 },
@@ -132,16 +135,31 @@ export class SQLiteTextIndex implements TextIndexBackend {
     }
     const weights = args.weights ?? [d.weight, 1];
     const rank = `bm25(${d.table}, ${weights[0]}, ${weights[1]})`;
-    if (kind === "chunk") return await this.bestChunks(match, rank, `select ${columns} from ${join} where c.id in ${ID_SET} ${scope} ${filter}`, params, args.limit) as unknown as TextMatch<K>[];
+    if (kind === "chunk") return await this.bestChunks(match, rank, `select ${columns} from ${join} where c.id in ${ID_SET} ${scope} ${filter}`, params, args.limit, await this.within(args)) as unknown as TextMatch<K>[];
     const rows = await all<TextData[K] & { text_score: number }>(this.db, `select ${columns},${rank} text_score from ${d.table} f ${join} where ${d.table} match ? ${scope} ${filter} order by ${rank} limit ?`, match, ...params, args.limit);
     return rows.map(({ text_score, ...data }, rank) => ({ id: String(data.id), rank, score: text_score, data: data as unknown as TextData[K] }));
   }
   /**
+   * The passages of a search in a few small spaces, read from the space indexes alone (one covers the passages with a
+   * vector, one those without). Ranked over the whole index, a small space's own came so far down that tens of
+   * thousands of others were read back first, and the search ran out of its five seconds. Null: every space, or too
+   * many passages for this to pay.
+   */
+  private async within(args: TextQuery): Promise<{ sql: string; params: string[] } | null> {
+    if (!args.spaces?.length) return null;
+    const spaces = args.spaces.map(() => "?").join(",");
+    const own = ["not null", "null"].map(v => `select id from chunks where space_id in (${spaces}) and embedding is ${v}`).join(" union all ");
+    const params = [...args.spaces, ...args.spaces];
+    if ((await one<{ n: number }>(this.db, `select count(*) n from (select 1 from (${own}) limit ${FEW + 1})`, ...params))!.n > FEW) return null;
+    const originals = args.visibility?.entrySources?.map(e => e.originalId) ?? [];
+    return originals.length ? { sql: `${own} union all select id from chunks where source_id in ${ID_SET}`, params: [...params, JSON.stringify(originals)] } : { sql: own, params };
+  }
+  /**
    * Passages ranked by the index alone, then read back from the best down until enough of them are in scope: the same
    * ones, in the same order, as ranking them joined. Joined first, every passage with a common word in it had its row
-   * and its source read, a few hundred thousand of them for the sixty that are kept.
+   * and its source read, a few hundred thousand of them for the sixty that are kept. `within`: only these are ranked.
    */
-  private async bestChunks(match: string, rank: string, read: string, params: (string | number)[], limit: number): Promise<TextMatch<"chunk">[]> {
+  private async bestChunks(match: string, rank: string, read: string, params: (string | number)[], limit: number, within: { sql: string; params: string[] } | null): Promise<TextMatch<"chunk">[]> {
     const out: TextMatch<"chunk">[] = [];
     let batch: { id: number; score: number }[] = [], size = limit * AHEAD;
     const take = async () => {
@@ -153,7 +171,9 @@ export class SQLiteTextIndex implements TextIndexBackend {
       batch = [];
       size = Math.min(size * 2, MOST);
     };
-    for await (const r of iterate<{ id: number; score: number }>(this.db, `select rowid id, ${rank} score from chunks_fts where chunks_fts match ? order by ${rank}`, match)) {
+    // The plus sign keeps the ids a filter: without it the index is searched once for each of them.
+    const only = within ? ` and +rowid in (${within.sql})` : "";
+    for await (const r of iterate<{ id: number; score: number }>(this.db, `select rowid id, ${rank} score from chunks_fts where chunks_fts match ?${only} order by ${rank}`, match, ...(within?.params ?? []))) {
       batch.push(r);
       if (batch.length < size) continue;
       await take();

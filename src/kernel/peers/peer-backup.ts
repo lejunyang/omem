@@ -17,7 +17,7 @@ import { HttpError, json, now } from "../../core/util.ts";
  * minutes the schedule looks at each backup that is due — is the device there (straight or through
  * another device)? — and when it answers, pulls its data into the backup's directory, the same pull as
  * `omem peer pull <device> --to <dir>` (merged in: the database, the library, attachments it lacks,
- * repositories). A device that is away is simply looked for again next time, so a laptop that loses
+ * repositories, and the few things that otherwise stay with a device: pull-own.ts). A device that is away is simply looked for again next time, so a laptop that loses
  * its way to the device during the day catches up the evening it is back.
  *
  * New migrations need nothing here: the pull opens the copy, which brings it up to this version. Only a
@@ -105,7 +105,7 @@ const pullInChild: Puller = (app, b) =>
         if (Date.now() - statSync(join(tmp, name)).mtimeMs > 86400_000) rmSync(join(tmp, name), { recursive: true, force: true });
       } catch { /* in use, or gone meanwhile */ }
     }
-    const child = spawn(process.execPath, [cliScript(), "--home", app.home, "peer", "pull", b.peer, "--to", b.to, "--only", b.parts.join(","), "--prefer-remote", "-y"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, TEMP: tmp, TMP: tmp, TMPDIR: tmp } });
+    const child = spawn(process.execPath, [cliScript(), "--home", app.home, "peer", "pull", b.peer, "--to", b.to, "--only", b.parts.join(","), "--prefer-remote", "--own", "-y"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, TEMP: tmp, TMP: tmp, TMPDIR: tmp } });
     let out = "";
     const take = (d: Buffer) => (out = (out + d.toString()).slice(-4000));
     child.stdout.on("data", take);

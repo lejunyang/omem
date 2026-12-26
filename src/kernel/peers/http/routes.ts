@@ -53,7 +53,7 @@ export async function registerPeerRoutes(server: FastifyInstance, app: App) {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能拉取设备快照");
     const { snapshotStream, parseParts } = await import("../pull.ts");
     // `history`: a puller that knows a library's history can have been rewritten, and does not merge two of them (library-history.ts).
-    const q = req.query as { parts?: string; strip?: string; files?: string; since?: string; history?: string };
+    const q = req.query as { parts?: string; strip?: string; files?: string; since?: string; history?: string; own?: string };
     let parts;
     try { parts = parseParts(q.parts); } catch (e) { throw new HttpError(400, (e as Error).message); }
     (await import("../library-history.ts")).requireHistoryAware(app, parts, q.history === "1");
@@ -62,19 +62,19 @@ export async function registerPeerRoutes(server: FastifyInstance, app: App) {
     // that hangs up meanwhile stops the copy instead of leaving it to run for nobody.
     const gone = new AbortController();
     reply.raw.once("close", () => { if (!reply.raw.writableFinished) gone.abort(); });
-    return reply.send(await snapshotStream(app, q.parts === undefined && q.strip === undefined && q.files === undefined ? undefined : { parts, strip: q.strip === "1", ...(q.since && !Number.isNaN(Date.parse(q.since)) ? { since: q.since } : {}), separateFiles: q.files === "separate" }, gone.signal));
+    return reply.send(await snapshotStream(app, q.parts === undefined && q.strip === undefined && q.files === undefined ? undefined : { parts, strip: q.strip === "1", ...(q.since && !Number.isNaN(Date.parse(q.since)) ? { since: q.since } : {}), ...(q.own === "1" ? { own: true } : {}), separateFiles: q.files === "separate" }, gone.signal));
   });
   // The same snapshot kept on disk for a while (core/pull-held.ts): asked for, waited for, taken in
   // pieces with `Range` (a piece that breaks is asked again from where it stopped), then dropped.
   server.post("/api/peer/snapshot", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能拉取设备快照");
     const { parseParts } = await import("../pull.ts");
-    const b = q(z.object({ parts: z.string().max(200).optional(), strip: z.boolean().optional(), since: z.string().max(40).optional(), files: z.enum(["separate"]).optional(), history: z.boolean().optional() }), req.body);
+    const b = q(z.object({ parts: z.string().max(200).optional(), strip: z.boolean().optional(), since: z.string().max(40).optional(), files: z.enum(["separate"]).optional(), history: z.boolean().optional(), own: z.boolean().optional() }), req.body);
     let parts;
     try { parts = parseParts(b.parts); } catch (e) { throw new HttpError(400, (e as Error).message); }
     (await import("../library-history.ts")).requireHistoryAware(app, parts, !!b.history);
     const { holdSnapshot } = await import("../pull-held.ts");
-    return holdSnapshot(app, { parts, strip: !!b.strip, ...(b.since && !Number.isNaN(Date.parse(b.since)) ? { since: b.since } : {}), separateFiles: b.files === "separate" });
+    return holdSnapshot(app, { parts, strip: !!b.strip, ...(b.since && !Number.isNaN(Date.parse(b.since)) ? { since: b.since } : {}), ...(b.own ? { own: true } : {}), separateFiles: b.files === "separate" });
   });
   server.get("/api/peer/snapshot/:id", async (req) => {
     if (who(req) !== OWNER) throw new HttpError(403, "只有本人能拉取设备快照");
