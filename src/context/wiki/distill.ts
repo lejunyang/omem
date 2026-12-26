@@ -20,7 +20,7 @@ import { refsIn } from "./questions.ts";
 import { heldPage } from "./outline/gate.ts";
 import { plannerAI } from "./outline/planning.ts";
 import { PAGE_WAITS, pagesWait } from "./outline/state.ts";
-import { waitedOutAI } from "../../kernel/agent/prompt/ai-policy.ts";
+import { noAITook } from "../../kernel/agent/prompt/ai-policy.ts";
 import { DEMAND_DAYS, matchedQueryWords } from "./distill/demand.ts";
 import { namedPage, putOff, readableRefs, taskCorrection, UNREADABLE_NOTE, type NominationKind, type NominationStatus, type NominationRow } from "./distill/nominations.ts";
 import { slowNominations } from "./distill/page-sources.ts";
@@ -608,7 +608,7 @@ export async function settleWriteRun(app: App, r: Run) {
         await run(app.db, "update distill_nominations set status = 'rejected', note = ?, updated_at = ? where id = ?", truncate(`没有单独成页：${held.reason}`, 300), now(), n.id);
       } else if (saved) {
         await run(app.db, "update distill_nominations set status = ?, result = ?, written_at = ?, updated_at = ? where id = ?", before ? "merged" : "written", JSON.stringify([`page:${space}/${slug}`]), now(), now(), n.id);
-      } else if (waitedOutAI(r.error)) {
+      } else if (noAITook(r.error)) {
         await run(app.db, "update distill_nominations set write_run = null where id = ?", n.id);
         await putOff(app, n.id, slug, "上次没等到可用的 AI");
       } else await goBack(app, n, `页面 ${slug} 两次都没有写成`, "");
