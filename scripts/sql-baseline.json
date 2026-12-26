@@ -1775,14 +1775,15 @@
       }
     },
     "partial-index": {
-      "count": 6,
+      "count": 7,
       "files": {
         "src/kernel/db/migrations/0300.ts": 1,
         "src/kernel/db/migrations/0322-0346/0322.ts": 1,
         "src/kernel/db/migrations/0322-0346/0323.ts": 1,
         "src/kernel/db/migrations/0322-0346/0327.ts": 1,
         "src/kernel/db/migrations/0322-0346/0329.ts": 1,
-        "src/kernel/db/migrations/0322-0346/0330.ts": 1
+        "src/kernel/db/migrations/0322-0346/0330.ts": 1,
+        "src/kernel/db/migrations/0322-0346/0332.ts": 1
       }
     },
     "other-sqlite": {

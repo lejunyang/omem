@@ -6121,10 +6121,12 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | hl-28 | 服务忙的时候跑 `omem peer call <设备> sample-main-thread '{"seconds":30}'`；采样没结束时再来一次 | 返回按函数排的用时、谁起的头、每次停顿在跑什么，没有参数和内容；第二次回 409。开始那一下主线程停不到一秒 | `test/kernel/base/cpu-sampling.test.ts`，真机手动 |
 | hl-29 | 材料页的目录开着，十几分钟没有新材料；直接改库里一份材料；连着抓一个知识库的几十个节点 | 第一种接着用原来的树（`catalog.checked` 增加）；第二种最晚十分钟重建；第三种 `catalog.wikiReads` 不跟着涨 | `test/context/sources/catalog-incremental.test.ts` |
 | hl-30 | 编码交办很多时打开运行页的“编码”，同时在别处翻页 | 列表照常出来，别处不停顿 | `test/loops/coding/code-works.test.ts`，真机手动 |
-| hl-31 | 服务跑着时打开洞察页（选最长的时间范围），同时在别处翻页、建一件事项、跟助手说一句；看日志和 `omem diag` 的 `eventLoop.database` | 洞察页要多久还是多久，别处照常；日志里没有“事件循环卡了”，3 秒以上的查询写着“主线程没有停” | `test/kernel/db/turns.test.ts`、`test/kernel/db/db-watch.test.ts`；大库部分手动 |
+| hl-31 | 服务跑着时打开洞察页（选最长的时间范围），同时在别处翻页、建一件事项、跟助手说一句；看日志和 `omem diag` 的 `eventLoop.database` | 洞察页统计期间，别处照常；日志里没有“事件循环卡了”，3 秒以上的查询写着“主线程没有停” | `test/kernel/db/turns.test.ts`、`test/kernel/db/db-watch.test.ts`；大库部分手动 |
 | hl-32 | 同一件事项同时改两次、同一个提问同时答两次；网络慢的一次运行期间改别的事项 | 结果和先后做两次一样，没有丢改动；等网络的那次不挡别人 | `test/kernel/db/turns.test.ts`、`test/kernel/asks/` |
 | hl-33 | 设 `OMEM_DB_THREADS=0` 重启，再跑一遍平常的操作 | 照常可用，`diag` 的 `eventLoop.database` 没有线程上的数字，慢查询重新记在“事件循环卡了”里 | 手动 |
 | hl-34 | 有在 omem 进程里运行的插件时更新：用一遍它的工具、页面和定时 | 没有“没人等”的写入，页面和工具拿到的是结果，不是空对象 | `test/kernel/modules/plugins.test.ts`；自己写的插件手动 |
+| hl-35 | 洞察选两段比较，检查产出查询计划和整份报告 | 两段查产出事件都走 `run_yield_events`，只入库材料和当前档位各查一次，报告和优化前逐字段相同 | `test/loops/insights/insights-yield.test.ts` |
+| hl-36 | 定时重算含三千份材料的目录，读清单时另改一份材料的继承级别和另一份的设置人 | 另一处写入在读完前完成，重算只写其余差异，下次只重算冲突的材料 | `test/context/sources/node-levels-pass.test.ts` |
 
 ## 整段会话评测、命令录像补全、查法提名、复盘对话（2026-12-04）
 
@@ -6150,6 +6152,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ld-02 | 上次通知之后什么都没变 | 不发通知 | `test/loops/insights/learning-digest.test.ts` |
 | ld-03 | 有几百条数据口径提名和几条经验提名，写作批次已经写过一批数据口径 | 下一批先排经验，不再一整天只排数据口径 | `test/context/wiki/distill.test.ts` |
 | ld-04 | 几个人的空间都有提名，排在最前的人登录过期了 | 跳过他，后面的人各用自己的 AI 写，一人一次一批，批数各算各的；借本人登录的算本人的 | `test/context/wiki/distill/turns.test.ts` |
+| ld-04a | 两个人都有页面提名，一个人的常被问到；同一个人还有口径、经验在等 | 两个人轮着写，不是问得多的先写完；同一个人每次写他最常被问的空间，写过一批就轮到别的类别 | `test/context/wiki/distill/turns.test.ts` |
 | ld-05 | 一批安排了十几页，这个模型同时只接 5 个；中途别的任务把它占满 | 同时写 4 页，其余在队列里等；写了一半的就地等空位，核对照做，没有页面因为占满作废或没核对就发布 | `test/kernel/runs/queue/page-slots.test.ts`、`test/kernel/agent/backends/policy-routing.test.ts`、`test/context/wiki/wiki-verify.test.ts` |
 
 ## 问法写入与召回
