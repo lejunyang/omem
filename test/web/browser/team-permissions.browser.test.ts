@@ -88,9 +88,11 @@ describe.skipIf(!existsSync(executable))("team access in the web app with interc
         canViewAll: me.role === "owner" || me.caps.includes("insights.all.view"), totals, daily: [{ day: "2026-12-22", ...missing }],
         models: [{ model: "sample-model", ...totals }], members: [{ name: "小王", ...totals }, { name: "小王", ...missing }] });
       if (p === "/api/insights/overview") return json({ groups: [], index: [], keys: [], owner: false, scenes: [], generatedAt: "2026-12-22" });
-      if (p === "/api/metrics") return json(["a", "b"].map(id => ({ id, spaceId: id, name: "指标" + id, unit: "次", why: "测试指标", source: "demo", status: "proposed", schedule: "daily", spark: [], createdAt: "2026-12-22" })));
+      if (p === "/api/metrics") return json(["a", "b"].map(id => ({ id, spaceId: id, name: "指标" + id, unit: "次", why: "测试指标", source: "demo", query: "", status: "proposed", schedule: "daily", spark: [], createdAt: "2026-12-22" })));
+      if (p === "/api/metrics/scripts") return json([]);
       if (p.startsWith("/api/metrics/")) return json({ charts: [], points: [], table: { labels: [], series: [] } });
       if (p === "/api/wiki/a") return json({ pages: [], aliases: [], stalePages: [], nav: [] });
+      if (p === "/api/wiki/a/sections") return json({ sections: [], problems: [] });
       if (p === "/api/wiki/a/questions") return json({ counts: { open: 1 }, questions: [{ id: "q", page: "demo", question: "何时验收？", status: "open", refs: [] }] });
       if (p === "/api/wiki/a/coverage") return json({ total: 2, covered: 1, uncovered: [], perSpace: 1 });
       if (p === "/api/skills") return json([{ name: "demo", description: "测试说明", group: "test", status: "active" }, { name: "private", status: "draft" }]);
@@ -170,6 +172,7 @@ describe.skipIf(!existsSync(executable))("team access in the web app with interc
     await page.getByRole("region", { name: "指标b的详情" }).waitFor();
     expect(await page.locator(".md-acts,.c-group-head button,.confirm-head button").count()).toBe(0);
     expect(await page.locator(".c-acts").count()).toBe(1);
+    expect(calls).not.toContain("/api/metrics/scripts");
     await page.getByText("指标a").click();
     await page.getByRole("button", { name: "改", exact: true }).click();
     await page.locator(".edit").waitFor();
