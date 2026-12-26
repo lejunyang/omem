@@ -6466,7 +6466,7 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | 越界 | 处理者改了 `paths` 以外的文件再交：整版不收，回的话里列出 `config/app.json`；改回去再交才存 | test/loops/uidesign/uidesign-protos.test.ts |
 | 第一版 | 宿主提交（分支指到这个提交，提交里只有两个文件）、快速检查通过、源码检查报出 `token-color`、三个场景里 `/missing/1` 返回 404 记成打不开；版本标“有没过的检查”；截图存成产物；会话里一条“第 1 版（有没过的检查）”，发起人收到“确认这一版”卡 | test/loops/uidesign/uidesign-protos.test.ts |
 | 接着改 | `uidesign_proto_continue` 交给同一个会话（续上原会话）；处理者还在做时再提被拒；第二版检查都过，第一版的卡收回，预览一直在跑 | test/loops/uidesign/uidesign-protos.test.ts |
-| 确认和交付包 | 别人点卡片被拒；发起人点了：原型 `confirmed`、记确认人；交付包写进事项时间线，含接口、和需求不一致的决定、改动的文件；会话里说已确认 | test/loops/uidesign/uidesign-protos.test.ts |
+| 确认和交付包 | 别人点卡片被拒。交付包保存失败可用原卡重试。发起人确认后，原型变为 `confirmed`，记录确认人，本版交付说明不能再改。会话里说已确认，事项时间线记下交付包，含接口、和需求不一致的决定、改动的文件 | test/loops/uidesign/uidesign-protos.test.ts、test/loops/uidesign/uidesign-promote.test.ts |
 | 放弃 | 工作区还给池子（链接没了）、预览停掉；之后再提要求被拒 | test/loops/uidesign/uidesign-protos.test.ts |
 | 成员 | 没有 `uidesign.proto` 被拒；有了但这台机器不能放进沙箱被拒；能放但这一轮没进沙箱：运行在后端启动前失败，工作区里没有处理者写的文件 | test/loops/uidesign/uidesign-protos.test.ts |
 | 接口 | 能读空间的成员列得到；读不了的人读单个 404、按空间列 403；没交过版本时确认报“还没有交过版本”；发起人能放弃 | test/loops/uidesign/uidesign-protos.test.ts |

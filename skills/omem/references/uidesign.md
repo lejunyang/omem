@@ -210,7 +210,7 @@ uidesign:
   5. 源码检查（同 `uidesign_lint`）；
   6. 这台机器有页面快照时截图、做页面检查。
 - 检查没过的版本照样存下，标“有没过的检查”，结果原样回给你，改不改你定（技能里约定自己最多改三轮）。
-- `uidesign_proto_handoff(done, not_done?, apis?, deviations?, note?)`：等 `uidesign_proto_snapshot` 存下最后一版，在人确认前交这版的说明。`apis` 写原型假设的接口（`method`、`path`、`request`、`response` 的样子），`deviations` 写和原始需求不一致的决定和原因。之后又改了再交。
+- `uidesign_proto_handoff(done, not_done?, apis?, deviations?, note?)`：等 `uidesign_proto_snapshot` 存下最后一版，在人确认前交这版的说明。`apis` 写原型假设的接口（`method`、`path`、`request`、`response` 的样子），`deviations` 写和原始需求不一致的决定和原因。确认后不能再改这一版的交付说明。后续改动先交新版，再交说明。
 - `uidesign_proto_comments(proto, update=[{comment, status, note}])`：只在自己那一轮里用，逐条交代这一批批注。`status` 是 `done`（改好了，`note` 写一句怎么改的）、`ask`（拿不准或不打算改，`note` 写问题或理由，留给提的人看，批注状态不变）或 `cannot`（只用于样式补丁：写不回源码，`note` 写为什么）。交下一版时标了 `done` 的记在那一版上，没标的退回待改；标了 `cannot` 的立刻退成普通批注（补丁留着，等提的人再说）。
 
 #### 样式补丁

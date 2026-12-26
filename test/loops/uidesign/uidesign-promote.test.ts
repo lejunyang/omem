@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import "../../../src/kernel/agent/jobs.ts";
+import { answerAsk, createAsk, getAsk } from "../../../src/kernel/asks/asks.ts";
 import { __testHandlers, addRunEvent, createRun, getRun, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { releaseAll } from "../../../src/kernel/agent/session/sessions.ts";
 import { createThread, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
@@ -16,7 +17,7 @@ import { now } from "../../../src/core/util.ts";
 import { itemEvents, upsertItem } from "../../../src/context/items/store.ts";
 import { loadPlugins } from "../../../src/kernel/modules/plugins/registry.ts";
 import { onProtoStage, promoteProto, recordStage, settleProtoPromotion, watchPromotions } from "../../../src/loops/uidesign/protos/promote.ts";
-import { confirmProto, deliveryPackage, getProto, protoVersions } from "../../../src/loops/uidesign/protos/index.ts";
+import { confirmProto, deliveryPackage, getProto, handoffProto, protoVersions } from "../../../src/loops/uidesign/protos/index.ts";
 import { registerUiDesignProtoRoutes } from "../../../src/loops/uidesign/http/protos.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import type { ProtoStageRecord } from "../../../src/loops/uidesign/protos/index.ts";
@@ -180,25 +181,39 @@ describe("原型转正", () => {
     const id = "udpretry";
     await seedProto(id, null, null);
     const holder = await createRun(app, { userId: "owner", kind: "agent", spaceId: "shop-web", title: "退款撤回弹窗" });
-    await run(app.db, "update uidesign_proto_versions set run_id = ? where proto_id = ?", holder.id, id);
+    const card = await createAsk(app, {
+      runId: holder.id, userId: "owner", question: "确认原型第一版？", options: [{ label: "确认这一版" }], allowText: false,
+      context: { handler: "uidesign-proto-confirm", protoId: id, version: 1 },
+    });
+    await run(app.db, "update uidesign_protos set run_id = ? where id = ?", holder.id, id);
+    await run(app.db, "update uidesign_proto_versions set run_id = ?, ask_ids = ? where proto_id = ?", holder.id, JSON.stringify([card.id]), id);
     const artifacts = await import("../../../src/kernel/agent/run/artifacts.ts");
-    const save = vi.spyOn(artifacts, "attachBytes").mockRejectedValueOnce(new Error("产物空间不足"));
+    const save = vi.spyOn(artifacts, "attachBytes").mockRejectedValue(new Error("产物空间不足"));
     try {
       await expect(confirmProto(app, "owner", id, 1)).rejects.toThrow("产物空间不足");
+      await expect(answerAsk(app, card.id, { by: "owner", choice: 0 })).rejects.toThrow("产物空间不足");
     } finally {
       save.mockRestore();
     }
     expect(await getProto(app, id)).toMatchObject({ status: "review", confirmedVersion: null, stage: null });
     expect((await protoVersions(app, id))[0].confirmedAt).toBeNull();
+    expect((await getAsk(app, card.id)).status).toBe("pending");
+    expect((await answerAsk(app, card.id, { by: "owner", choice: 0 })).status).toBe("answered");
     const result = await confirmProto(app, "owner", id, 1);
     expect(result.proto).toMatchObject({ status: "confirmed", confirmedVersion: 1, stage: "confirmed" });
-    expect(result.package?.url).toMatch(/^\/api\/artifacts\//);
-    await confirmProto(app, "owner", id, 1);
-    expect(await artifacts.listArtifacts(app, holder.id)).toHaveLength(1);
+    await expect(handoffProto(app, holder.id, { done: "确认后才补的说明" })).rejects.toThrow(/已经确认/);
+    const files = await artifacts.listArtifacts(app, holder.id);
+    expect(files).toHaveLength(1);
+    expect(files[0].url).toMatch(/^\/api\/artifacts\//);
     const draft = { ...result.proto, version: 2, handoff: { done: "改为侧栏", version: 2, at: now() } };
     const pack = await deliveryPackage(app, draft, result.version);
     expect(pack).toContain("POST /api/refund/withdraw");
     expect(pack).not.toContain("改为侧栏");
+    const late = { ...result.proto, handoff: { done: "确认后才补的说明", version: 1, at: "2099-01-01T00:00:00Z" } };
+    expect(await deliveryPackage(app, late, result.version)).toBe(pack);
+    const pulled = await deliveryPackage(app, draft, { ...result.version, runId: "rremote" });
+    expect(pulled).toContain(result.version.note);
+    expect(pulled).not.toContain("改为侧栏");
   });
 
   it("新版的交付说明不能混进旧版，旧版转正通过也不能替新版记迁移完成", async () => {
