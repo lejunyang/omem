@@ -4,48 +4,85 @@ import { join } from "node:path";
 import { confirm, input, password, select } from "@inquirer/prompts";
 import type { App } from "../../core/app.ts";
 import type { Config } from "../../core/config.ts";
-import { databaseSchema, postgresOptions, savePostgresPassword } from "../../kernel/db/sql-driver/config.ts";
-import { driverDirectory, inspectDriver, installDriver, installSource, postgresManifest } from "../../kernel/db/sql-driver/dependencies.ts";
+import { databaseSchema, saveDatabasePassword, postgresOptions, savePostgresPassword } from "../../kernel/db/sql-driver/config.ts";
+import { driverDirectory, inspectDriver, installDriver, installSource, mysqlManifest, postgresManifest } from "../../kernel/db/sql-driver/dependencies.ts";
 import { checkPostgres, describeSchemaState, initPostgres, migratePostgres } from "../../kernel/db/sql-driver/setup.ts";
+import { mysqlDriver } from "../../kernel/db/sql-driver/open.ts";
+import { checkMysql, initMysql, migrateMysql } from "../../kernel/db/sql-driver/mysql-schema.ts";
+import { requiredVersion } from "../../kernel/db/sql-driver/schema.ts";
 import { out } from "./output.ts";
 
 // ---- entry ----------------------------------------------------------------
 
-/**
- * `omem setup database`: choose SQLite or PostgreSQL, install the optional driver packages, and for
- * PostgreSQL check the connection and the structure version. `--init` installs the baseline into an
- * empty database; `--migrate` runs the scripts for later SQLite migrations. The service itself never
- * changes the PostgreSQL structure: it starts only when the version matches. `--import-sqlite` copies a
- * SQLite database into a PostgreSQL database `--init` just set up (kernel/db/sql-driver/import-sqlite.ts).
- */
+/** 先配置和安装驱动，再打开选定的外部库。服务启动时只检查版本。 */
 export async function setupDatabaseSection(config: Config, home: string, options: { installDriver?: boolean; check?: boolean; backend?: string; init?: boolean; migrate?: boolean; importSqlite?: string | boolean; restart?: boolean; switch?: boolean; app?: App } = {}) {
+  const selected = options.backend ?? config.database.backend;
+  if (options.importSqlite && selected === "mysql") throw new Error("MySQL 还没接上从 SQLite 搬入数据");
   if (options.importSqlite) return importSqliteSection(config, home, { source: typeof options.importSqlite === "string" ? options.importSqlite : undefined, restart: options.restart, switch: options.switch });
   if (options.restart || options.switch) throw new Error("--restart / --switch 只和 --import-sqlite 一起用");
   const noninteractive = options.installDriver || options.check || options.backend || options.init || options.migrate;
-  const backend = options.backend ?? (options.installDriver ? "postgres" : noninteractive ? config.database.backend : await select({ message: "数据库", default: config.database.backend, choices: [{ value: "sqlite", name: "SQLite（默认，数据在数据目录的 omem.db）" }, { value: "postgres", name: "PostgreSQL（外部数据库：检测驱动、连接和表结构）" }] }));
+  const backend = options.backend ?? (options.installDriver && selected !== "mysql" ? "postgres" : noninteractive ? selected : await select({
+    message: "数据库", default: config.database.backend, choices: [
+      { value: "sqlite", name: "SQLite（默认，数据在数据目录的 omem.db）" },
+      { value: "postgres", name: "PostgreSQL（外部数据库：检测驱动、连接和表结构）" },
+      { value: "mysql", name: "MySQL（测试用，全文和向量检索还没接上）" },
+    ],
+  }));
   if (backend === "sqlite") {
-    if (options.init || options.migrate) throw new Error("--init / --migrate 只用于 PostgreSQL；SQLite 在服务启动时自己迁移");
+    if (options.init || options.migrate) throw new Error("--init / --migrate 只用于 PostgreSQL 或 MySQL；SQLite 在服务启动时自己迁移");
     config.database = { backend: "sqlite" }; return true;
   }
-  const database = databaseSchema.parse({ ...config.database, backend, postgres: config.database.postgres ?? {} });
+  const mysql = backend === "mysql";
+  const name = mysql ? "MySQL" : "PostgreSQL", key = mysql ? "mysql" : "postgres";
+  const manifest = mysql ? mysqlManifest : postgresManifest;
+  const database = databaseSchema.parse({ ...config.database, backend, [key]: config.database[key] ?? {} });
   if (!noninteractive) {
-    const connectionString = await input({ message: "PostgreSQL 连接串（不带密码）", default: database.postgres!.connectionString ?? "postgresql://postgres@localhost/postgres" });
-    const parsed = databaseSchema.safeParse({ backend: "postgres", postgres: { ...database.postgres, connectionString } });
-    if (!parsed.success) throw new Error("请填写有效的 PostgreSQL 连接串，不带密码；密码在下一项输入");
-    database.postgres!.connectionString = connectionString;
+    const connectionString = await input({ message: name + " 连接串（不带密码）", default: database[key]!.connectionString ?? (mysql ? "mysql://omem@localhost/omem" : "postgresql://postgres@localhost/postgres") });
+    const parsed = databaseSchema.safeParse({ backend, [key]: { ...database[key], connectionString } });
+    if (!parsed.success) throw new Error(`请填写有效的 ${name} 连接串，不带密码；密码在下一项输入`);
+    database[key]!.connectionString = connectionString;
     const secret = await password({ message: "数据库密码（留空使用环境变量或已有密钥）" });
-    if (secret) savePostgresPassword(home, secret);
+    if (secret) {
+      if (mysql) saveDatabasePassword(home, key, secret);
+      else savePostgresPassword(home, secret);
+    }
   }
   config.database = databaseSchema.parse(database);
-  const dir = driverDirectory(home), status = inspectDriver(dir);
+  const dir = driverDirectory(home, process.env, manifest), status = inspectDriver(dir, manifest);
   out(status.message);
   if (!status.ready) {
     if (options.check && !options.installDriver) return false;
-    const dependencies = (JSON.parse(postgresManifest.manifest) as { dependencies: Record<string, string> }).dependencies;
+    const dependencies = (JSON.parse(manifest.manifest) as { dependencies: Record<string, string> }).dependencies;
     out(`要安装 ${Object.entries(dependencies).map(([name, version]) => `${name}@${version}`).join("、")}\n目录：${dir}\n源：${installSource(home)}\n不会运行安装脚本；osdk 失败时退回 npm 配置的源。`);
-    if (options.installDriver || !noninteractive && await confirm({ message: "安装 PostgreSQL 驱动依赖？", default: false })) {
-      installDriver(dir); out(inspectDriver(dir).message);
+    if (options.installDriver || !noninteractive && await confirm({ message: `安装 ${name} 驱动依赖？`, default: false })) {
+      installDriver(dir, { manifest }); out(inspectDriver(dir, manifest).message);
     } else return false;
+  }
+  if (mysql) {
+    const driver = mysqlDriver(home, config);
+    try {
+      if (options.init) out(`已初始化 MySQL，结构版本 ${await initMysql(driver)}`);
+      if (options.migrate) {
+        const { from, to } = await migrateMysql(driver);
+        out(from === to ? `结构版本 ${from}，不用升级` : `已升级，结构版本 ${from} → ${to}`);
+      }
+      if (options.check || !noninteractive) {
+        const { server, version, empty, missingTables, missingFunctions, problems } = await checkMysql(driver);
+        out(`MySQL ${server}，结构版本 ${version ?? "未初始化"}，需要 ${requiredVersion()}`);
+        for (const message of problems) out(message);
+        if (empty) out("空库请运行 omem setup database --init");
+        else {
+          if (missingTables.length) out("缺表或视图 " + missingTables.join("、"));
+          if (missingFunctions.length) out("缺函数 " + missingFunctions.join("、"));
+        }
+        if (!noninteractive && empty && await confirm({ message: "现在在这个空库里装 omem 的表？", default: true })) {
+          out(`已初始化 MySQL，结构版本 ${await initMysql(driver)}`);
+          return true;
+        }
+        return version === requiredVersion() && !missingTables.length && !missingFunctions.length && !problems.length;
+      }
+      return true;
+    } finally { await driver.close(); }
   }
   // Validate TLS/secret sources before starting a worker; never print the connection options.
   if (options.check || options.init || options.migrate || !noninteractive) postgresOptions(config.database, home);

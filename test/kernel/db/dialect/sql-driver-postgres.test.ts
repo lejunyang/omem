@@ -8,6 +8,7 @@ import { openPostgres } from "../../../../src/kernel/db/sql-driver/postgres.ts";
 import { checkPostgres } from "../../../../src/kernel/db/sql-driver/setup.ts";
 import { databaseSchema } from "../../../../src/kernel/db/sql-driver/config.ts";
 import { openDb, all, run, withinTx, sqlDriverDb, tx } from "../../../../src/core/db.ts";
+import { connectionFailures } from "../mysql/connection-failures.ts";
 import { SqlDriverError } from "../../../../src/kernel/db/sql-driver/errors.ts";
 
 const tools = findPostgres(), installation = process.env.OMEM_SQL_DRIVER_DIR;
@@ -49,6 +50,10 @@ describe.skipIf(!!reason)("PostgreSQL asynchronous driver", () => {
       finally { delete process.env.OMEM_TEST_PG_PASSWORD; }
     })();
     expect(check.version).toMatch(/^PostgreSQL 16/); expect(check.missingTables).toEqual([]); expect(check.missingFunctions).toEqual([]);
+  });
+  it("和 MySQL 对照连接期限、事务断线和提交结果未知", async () => {
+    await connectionFailures(new PostgresDriver({ ...driverOptions(), deadlineMillis: 1000 }),
+      "select pg_sleep(2)", "select pg_backend_pid() as pid", id => pg.psql(`select pg_terminate_backend(${id})`, true));
   });
   it("reads and writes all bound value types, NULL, empty text and byte views", async () => {
     const bytes = new Uint8Array([9, 0, 255, 39, 10, 9]).subarray(1, 5);

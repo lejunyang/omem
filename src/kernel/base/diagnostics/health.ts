@@ -7,7 +7,7 @@ import { cleanupIncidents } from "./incidents.ts";
 import { readFileSync } from "node:fs";
 import { getHeapStatistics } from "node:v8";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, setKv, oneAtATime, dbTurnAtFirstQuery } from "../../../core/db.ts";
+import { all, dbBackend, one, run, setKv, oneAtATime, dbTurnAtFirstQuery } from "../../../core/db.ts";
 import { takeDbWindow } from "./db-watch.ts";
 import { LONG_STALL_MS, takeLoopWindow, timed, UNTIMED, type Parts } from "./loop-monitor.ts";
 import { memoryNow, rssOf } from "./memory-watch.ts";
@@ -400,7 +400,7 @@ export async function judgeRunSetup(app: App, now = Date.now()): Promise<Verdict
 export function judgeSqlDriver(app: App): Verdict {
   const status = driverStatus(app.config, app.home);
   const ranking = postgresTextStatus(app);
-  return { kind: "sql-driver", bad: !!status && !status.ready || !!ranking?.selection.fallback, title: ranking?.selection.fallback ? "PostgreSQL 全文排序已回退" : "PostgreSQL 驱动依赖未就绪", body: ranking?.selection.fallback ? postgresTextStatusLine(app)!
+  return { kind: "sql-driver", bad: !!status && !status.ready || !!ranking?.selection.fallback, title: ranking?.selection.fallback ? "PostgreSQL 全文排序已回退" : dbBackend(app.db) === "mysql" ? "MySQL 驱动依赖未就绪" : "PostgreSQL 驱动依赖未就绪", body: ranking?.selection.fallback ? postgresTextStatusLine(app)!
     // The running service already holds its connection; the packages are needed again at the next start.
     : status && !status.ready ? `${status.message}。现在的连接不受影响，但下次启动会因此失败` : "" };
 }

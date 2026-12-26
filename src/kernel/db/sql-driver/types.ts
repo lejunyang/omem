@@ -4,18 +4,20 @@ export type TxState = "idle" | "active" | "failed";
 /** Hidden trailing columns of a write: the row's rowid and whether this statement inserted it. */
 export const HISTORY_COLUMNS = ["__omem_rowid", "__omem_inserted"] as const;
 export type Column = { name: string; type: string; oid: number; table?: string; column?: string };
-export type Result = { columns: Column[]; rows: WireValue[][]; affected: number | bigint; command: string; transaction: TxState };
+export type Result = { columns: Column[]; rows: WireValue[][]; affected: number | bigint; info?: string; insertId?: number | string; command: string; transaction: TxState };
 export interface Cursor { columns: Column[]; read(count: number): Promise<WireValue[][]>; close(): Promise<void> }
-export interface Transport {
+export interface QueryTransport {
   execute(sql: string, values: WireValue[]): Promise<Result>;
-  describe(sql: string): Promise<Column[]>;
   /** Runs a multi-statement script; returns the rows of its results whose last two columns are the insert-history pair. */
   script(sql: string): Promise<WireValue[][]>;
   cursor(sql: string, values: WireValue[]): Promise<Cursor>;
   destroy(): void;
-  cancel(): Promise<void>;
   close(): Promise<void>;
   readonly transaction: TxState;
+}
+export interface Transport extends QueryTransport {
+  describe(sql: string): Promise<Column[]>;
+  cancel(): Promise<void>;
 }
 /** Future plugin module contract only; registration/trust/loading are not implemented. */
 export type TransportModule = { module: string; dialect: "postgres" | "mysql" };
