@@ -401,8 +401,10 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
     // else saying it is done asks him first, as an owner stage asks the owner.
     const holder = byPerson(d) && s.assignee && s.assignee !== (await getItem(app, itemId)).userId ? s.assignee : null;
     const hisWord = !!holder && by.userId === holder;
-    const asksPerson = report.state === "done" && !!holder && !hisWord && !fromReconcile && s.control.question !== "done";
-    const asksOwner = !asksPerson && report.state === "done" && !missingRedoWork && (d.done === "confirm" || d.by === "owner" && by.actor !== "owner" && !settledOwner);
+    if (fromReconcile && holder) throw new HttpError(409, "这一段等承担人确认，对账不能代答");
+    // An outstanding question is still theirs. Repeated reports update the same card until they answer.
+    const asksPerson = report.state === "done" && !!holder && !hisWord;
+    const asksOwner = !asksPerson && report.state === "done" && !missingRedoWork && (d.done === "confirm" || humanStage(d) && !holder && by.actor !== "owner" && !settledOwner);
     if (asksOwner && await pendingPushConfirmation(app, await getItem(app, itemId), d)) return flowView(app, itemId);
     if (report.state === "done" && !asksOwner && !asksPerson && (!evidence.length || await seqSome(evidence, async (r) => !await validEvidence(app, r)))) throw new HttpError(400, "做完需要至少一项依据（src: 引用、运行 id 或对象引用）");
     if (report.links?.some(l => !/^https?:\/\//i.test(l.url))) throw new HttpError(400, "链接要以 http:// 或 https:// 开头");
