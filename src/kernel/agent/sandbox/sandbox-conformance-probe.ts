@@ -34,10 +34,11 @@ type Context = {
   stateDirs?: string[];
   /** How a backend runs one command in the sandbox of its own, without a model. */
   backendSandbox?: { command: string; args: string[]; caches?: string[] };
-  /** Commands the credential plugins declare, installed on this machine. */
+  /** Commands the credential plugins or the owner declare, installed on this machine. */
   commands?: string[];
   missingCommands?: string[];
   lookupOnly?: boolean;
+  lookupOnlyNames?: string[];
 };
 
 const ok = (reason?: string): Verdict => ({ status: "ok", ...(reason ? { reason } : {}) });
@@ -61,7 +62,7 @@ function versionCheck(file: string, cwd: string): Promise<"ok" | "blocked" | "un
 async function declaredCommands(ctx: Context): Promise<Verdict> {
   const valid = (name: string) => typeof name === "string" && /^\w[\w.+-]{0,99}$/.test(name);
   const installed = (ctx.commands ?? []).filter(valid), missing = (ctx.missingCommands ?? []).filter(valid);
-  if (!installed.length && !missing.length) return skipped("没有凭据插件登记的命令");
+  if (!installed.length && !missing.length) return skipped("没有登记的命令");
   const dirs = (process.env.PATH ?? "").split(delimiter).filter(path => path.startsWith("/"));
   const hidden: string[] = [], found: { name: string; file: string }[] = [];
   for (const name of installed) {
@@ -71,7 +72,8 @@ async function declaredCommands(ctx: Context): Promise<Verdict> {
     if (file) found.push({ name, file });
     else hidden.push(name);
   }
-  const sample = ctx.lookupOnly ? [] : found.slice(0, 12);
+  const excluded = new Set(ctx.lookupOnlyNames);
+  const sample = ctx.lookupOnly ? [] : found.filter(({ name }) => !excluded.has(name)).slice(0, 12);
   const results = await Promise.all(sample.map(({ file }) => versionCheck(file, ctx.cwd)));
   const named = (value: string) => sample.filter((_, index) => results[index] === value).map(({ name }) => name);
   const blocked = named("blocked"), uncertain = named("uncertain"), started = named("ok");
@@ -79,7 +81,7 @@ async function declaredCommands(ctx: Context): Promise<Verdict> {
     missing.length && "宿主未找到 " + missing.join("、"), hidden.length && "仅沙箱未找到 " + hidden.join("、"),
     blocked.length && "启动受阻 " + blocked.join("、"), uncertain.length && "--version 未能验证 " + uncertain.join("、")].filter(Boolean).join("。");
   return { status: hidden.length || blocked.length ? "fail" : installed.length ? "ok" : "skipped", reason,
-    detail: { missing, hidden, blocked, uncertain, started, lookupOnly: found.slice(sample.length).map(c => c.name) } };
+    detail: { missing, hidden, blocked, uncertain, started, lookupOnly: found.filter(c => !sample.includes(c)).map(c => c.name) } };
 }
 
 function check(id: string, ctx: Context, home: string): Verdict | Promise<Verdict> {
