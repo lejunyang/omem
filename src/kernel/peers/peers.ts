@@ -197,7 +197,13 @@ export async function removePeer(app: App, id: string) {
   let revoked = false;
   if (p && !p.via && !backOnly(p)) revoked = await peerJson<{ revoked: boolean }>(app, id, "/api/peer/unpair", {}, 5000).then((r) => r.revoked, () => false);
   savePeers(app, before.filter((x) => x.id !== id));
-  await dropPeerAgents(app, (x) => x.id === id);
+  try {
+    await dropPeerAgents(app, (x) => x.id === id);
+  } catch {
+    const token = revoked ? "对方已撤销给本机的令牌。" : "请在对方的设备页确认令牌是否已撤销。";
+    const name = /^[a-z0-9][a-z0-9-]*$/.test(id) ? id : "<设备名>";
+    throw new HttpError(409, `本机已移除设备「${id}」。${token}本机的 Agent 配置还没清理。检查 config.json 的格式和写入权限，修好后再运行 omem peer remove ${name}。`);
+  }
   return { removed: !!p, revoked };
 }
 
