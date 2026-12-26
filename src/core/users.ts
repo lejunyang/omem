@@ -6,7 +6,7 @@ import { createSpace, findSpace } from "./spaces.ts";
 import { audit, can, findRole, spacesWith } from "../kernel/identity/permissions.ts";
 import { configuredChannelIdentityOf } from "../kernel/identity/channel-ids/channel-points.ts";
 import { grantLibraryReaders } from "../kernel/proposals/library-target.ts";
-import { HttpError, json, now, sameSecret, sha256, slugify } from "./util.ts";
+import { HttpError, json, now, sameSecret, sha256, slugify, SLUG_MAX_LENGTH } from "./util.ts";
 
 /**
  * People. omem is used by one owner today, but every conversation, item,
@@ -114,21 +114,30 @@ export async function createUser(app: App, input: { name: string; id?: string; r
   // The email's local part when there is one (it is usually the person's account name elsewhere too), else
   // the name. A name that is mostly not Latin (“用户 u200”) slugs to stray dashes; the personal space's id would not match.
   const fromEmail = normalEmail(input.email)?.split("@")[0].replace(/[._+]+/g, "-");
-  let id = slugify(input.id ?? (fromEmail || input.name)).replace(/[^a-z0-9-]/g, "").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "") || `u${Date.now().toString(36)}`;
-  if (await findUser(app, id)) {
-    // Someone logging in for the first time has no say in the id: take the next free one.
-    if (input.id) throw new HttpError(409, `用户已存在：${id}`);
-    let n = 2;
-    while (await findUser(app, `${id}-${n}`)) n++;
-    id = `${id}-${n}`;
-  }
-  await run(app.db, "insert into users(id,name,role,status,email,avatar,created_at) values(?,?,?,?,?,?,?)", id, input.name, input.role ?? "member", input.status ?? "active", normalEmail(input.email), input.avatar ?? null, now());
-  const sp = personalSpaceId(id);
-  if (!await findSpace(app, sp)) await createSpace(app, { id: sp, name: `${input.name} 的个人空间`, kind: "personal" });
-  await run(app.db, "update spaces set owner_id = ? where id = ?", id, sp);
-  await addMember(app, sp, id, "manager");
-  await grantLibraryReaders(app, id);
-  return getUser(app, id);
+  const base = slugify(input.id ?? (fromEmail || input.name)).replace(/[^a-z0-9-]/g, "").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "") || `u${Date.now().toString(36)}`;
+  // Leave room for the personal space prefix and any disambiguating suffix before createSpace slugs the ID.
+  const limit = SLUG_MAX_LENGTH - personalSpaceId("").length;
+  if (input.id && base.length > limit) throw new HttpError(400, `用户 id 最多 ${limit} 个字符`);
+  return withinTx(app.db, async () => {
+    // Reserve both IDs together. An existing space with this name may be an unrelated project.
+    let id: string;
+    for (let n = 1; ; n++) {
+      const suffix = n === 1 ? "" : `-${n}`;
+      id = base.slice(0, limit - suffix.length).replace(/-$/, "") + suffix;
+      if (await findUser(app, id)) {
+        if (input.id) throw new HttpError(409, `用户已存在：${id}`);
+      } else if (await findSpace(app, personalSpaceId(id))) {
+        if (input.id) throw new HttpError(409, `个人空间 id 已被占用：${personalSpaceId(id)}，请换一个用户 id`);
+      } else break;
+    }
+    await run(app.db, "insert into users(id,name,role,status,email,avatar,created_at) values(?,?,?,?,?,?,?)", id, input.name, input.role ?? "member", input.status ?? "active", normalEmail(input.email), input.avatar ?? null, now());
+    const sp = personalSpaceId(id);
+    await createSpace(app, { id: sp, name: `${input.name} 的个人空间`, kind: "personal" });
+    await run(app.db, "update spaces set owner_id = ? where id = ?", id, sp);
+    await addMember(app, sp, id, "manager");
+    await grantLibraryReaders(app, id);
+    return getUser(app, id);
+  });
 }
 
 /** Validate space grants before creating accounts or consuming an invitation. */

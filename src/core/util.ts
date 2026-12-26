@@ -19,6 +19,7 @@ export const sha256 = (text: string | Buffer) => createHash("sha256").update(tex
 /** Compare a presented secret with the expected one in constant time (hashed, so lengths match). */
 export const sameSecret = (given: string, expected: string) => !!expected && timingSafeEqual(createHash("sha256").update(given).digest(), createHash("sha256").update(expected).digest());
 
+export const SLUG_MAX_LENGTH = 80;
 export function slugify(text: string): string {
   const slug = text
     .trim()
@@ -26,7 +27,7 @@ export function slugify(text: string): string {
     .replace(/[\s/\\:*?"<>|#%[\]{}]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
-  return slug.slice(0, 80) || "page";
+  return slug.slice(0, SLUG_MAX_LENGTH) || "page";
 }
 
 export function json<T>(text: string | null | undefined, fallback: T): T {
