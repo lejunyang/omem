@@ -37,9 +37,7 @@ function toView(r: ReplayRow, effects: EffectRow[] = []): ReplayView {
 
 const replayLinks = ["base_run_id", "task_run_id", "baseline_run_id", "arm_run_id"] as const;
 
-/** 原题、复盘任务和两次重答都可能被引用。先筛范围再取最近几题，避免被看不到的题占满。 */
-async function replayRows(app: App, viewer: RunAudience | undefined,
-  opts: { since?: string; limit: number; profile?: string } | { finishedAfter: string }) {
+function replayAccess(viewer: RunAudience | undefined) {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (viewer) {
@@ -49,6 +47,13 @@ async function replayRows(app: App, viewer: RunAudience | undefined,
       params.push(...access.params);
     }
   }
+  return { where, params };
+}
+
+/** 原题、复盘任务和两次重答都可能被引用。先筛范围再取最近几题，避免被看不到的题占满。 */
+async function replayRows(app: App, viewer: RunAudience | undefined,
+  opts: { since?: string; limit: number; profile?: string } | { finishedAfter: string }) {
+  const { where, params } = replayAccess(viewer);
   let join = "";
   const digest = "finishedAfter" in opts;
   if (digest) {
@@ -93,9 +98,11 @@ export async function listReplays(app: App, opts: { limit?: number; since?: stri
 /** For the settings page, the Agent page and `peer call <id> replays`: is it on, who judges, what happened last. */
 export async function replayStatus(app: App) {
   const judge = await judgeChoice(app);
+  const { userId } = await hostAccount(app);
+  const { where, params } = replayAccess(await runAudience(app, userId));
   const schedule = await one<{ enabled: number; cron: string; last_run_at: string | null }>(app.db, "select enabled, cron, last_run_at from schedules where id = 'replay'");
   let assistant: AgentProfile | null = null;
-  try { assistant = await resolveRunProfile(app, { userId: (await hostAccount(app)).userId, actor: { role: "assistant" } }); } catch {}
+  try { assistant = await resolveRunProfile(app, { userId, actor: { role: "assistant" } }); } catch {}
   const since = new Date(Date.now() - 28 * 86400_000).toISOString();
   const counts = await all<{ verdict: string; n: number }>(app.db, "select coalesce(verdict, 'running') verdict, count(*) n from replays where at > ? group by verdict", since);
   const agree = (await one<{ n: number; a: number }>(app.db, "select count(*) n, coalesce(sum(json_extract(judge, '$.agree') = 1), 0) a from replays where at > ? and json_extract(judge, '$.by') = 'judge'", since))!;
@@ -108,7 +115,8 @@ export async function replayStatus(app: App) {
     last: json<Record<string, unknown> | null>((await one<{ value: string }>(app.db, "select value from kv where key = 'replay_last'"))?.value, null),
     max: app.config.replay.max,
     days28: { verdicts: Object.fromEntries(counts.map((c) => [c.verdict, c.n])), judged: agree.n, agreed: agree.a },
-    pendingEffects: (await one<{ n: number }>(app.db, "select count(*) n from replay_effects where status = 'pending'"))!.n,
+    pendingEffects: (await one<{ n: number }>(app.db, `select count(*) n from replay_effects e join replays r on r.id = e.replay_id
+      where e.status = 'pending' ${where.length ? "and " + where.join(" and ") : ""}`, ...params))!.n,
   };
 }
 

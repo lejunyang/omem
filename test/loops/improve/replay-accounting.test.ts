@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import * as db from "../../../src/core/db.ts";
 import { createUser, personalSpaceId } from "../../../src/core/users.ts";
 import { runAudience } from "../../../src/kernel/identity/permissions.ts";
-import { listReplays, replayCoachText, replayDigest, touchedBy } from "../../../src/loops/improve/replay.ts";
+import { listReplays, replayCoachText, replayDigest, replayStatus, touchedBy } from "../../../src/loops/improve/replay.ts";
 import { at, oldSource, pastAsk, testApp } from "./eval-fixture.ts";
 import { caseQuestions } from "../../../src/loops/improve/evals/turns.ts";
 
@@ -26,7 +26,9 @@ it("复盘清单和早报只展示查看者能读的原问答和重答，先核�
     expect(rows.map(r => [r.id, r.effects.map(e => e.id)])).toEqual([["answer", ["answer"]], ["question", []], ["visible", ["visible"]]]);
     expect(queried.mock.calls.filter(([, sql]) => sql.includes("from replay_effects"))).toHaveLength(1);
   } finally { queried.mockRestore(); }
+  expect((await replayStatus(app)).pendingEffects).toBe(2);
   app.config.members.ownerSeesPersonal = false;
+  expect((await replayStatus(app)).pendingEffects).toBe(1);
   expect((await listReplays(app, { limit: 1 })).map(r => r.id)).toEqual(["visible"]);
   const digest = await replayDigest(app, at(-20));
   expect(digest?.effects.map(e => e.id)).toEqual(["visible"]);
