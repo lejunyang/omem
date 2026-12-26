@@ -52,6 +52,40 @@ it("退出码 0、JSON 后面还有正文的是文档，里面的示例不算这
   const guide = '# 用法\n失败时返回：\n```json\n{"ok":false,"error":{"code":"NoPermission","message":"permission denied"}}\n```\n然后重试。\n';
   expect(commandError(guide, 0)).toBeUndefined();
   expect(commandError('正在查询…\n{"ok":false,"error":{"code":"NoPermission"}}\n[omem] 已提示\n', 0)?.reason).toBe("denied");
-  // A failing exit still reads the last frame, whatever follows it.
-  expect(commandError(guide, 1)?.reason).toBe("denied");
+  expect(commandError(guide, 1)).toBeUndefined();
+});
+
+it("只取调用本身的错误对象或最后一条服务诊断，忽略命令进度、颜色和嵌套提示", () => {
+  for (const output of [
+    '正在查询\n✗ Sample API error: Permission Denied\n[omem] 原因未明',
+    '\x1b[31m[2026-01-01 00:00:00] ERROR: HTTP 403: {}\x1b[0m',
+    '✗ Sample API error: code: 123, type: AccessForbidden, msg: no permission\nPlease request access.\nSee help.',
+    '[example] ERROR: HTTP 403: {}',
+    'HTTP/1.1 403 Forbidden', '403 Forbidden', 'Error: Access Denied', '失败：没有访问权限',
+    '{"type":"error","message":"request failed: HTTP 403 forbidden"}',
+    '{"success":false,"error":{"code":"PERMISSION_DENIED"}}',
+    '{"message":"You are not authorized to perform this action"}',
+    '{"isError":true,"content":[{"type":"text","text":"You are not authorized to perform this action"}]}',
+    '{"ok":false,"error":{"message":"无权访问该资源"}}',
+  ]) expect(commandError(output, 1), output).toMatchObject({ reason: "denied", definitive: true });
+  for (const output of [
+    "log: HTTP 403", "returned 403 rows", "### 无权限\nHTTP 403", "HTTP 403\ncompleted",
+    '[omem] 这条命令失败了。请检查没有权限等情况。', '{"error":{"message":"[omem] 没有权限"}}',
+    '{"items":[{"message":"HTTP 403"}]}', '{"status":"error","data":{"reason":"forbidden"},"error":"invalid"}',
+    '{"rows":[\nHTTP 403', 'EACCES: permission denied', "open /tmp/output: permission denied",
+    "Permission denied (publickey).", 'Error: permission denied', 'Error: forbidden text in a document\nconnection reset',
+  ]) expect(commandError(output, 1)?.reason, output).not.toBe("denied");
+  expect(commandError('HTTP 403', 0)).toBeUndefined();
+});
+
+it("认证拒绝、令牌过期、限流和文件系统错误不能触发权限重查", () => {
+  for (const s of ["✗ Sample API error: Unauthorized Error", "401 Unauthorized: token expired", "code=401 登录已过期",
+    '错误: {"role":"x"} (errno=401, id=2)', '{"ok":false,"error":{"code":"TOKEN_EXPIRED","message":"forbidden"}}',
+    '{"status":401,"error":{"message":"access denied"}}', '{"error":{"message":"Unauthorized: permission denied"}}'])
+    expect(commandError(s, 1), s).toMatchObject({ reason: "failed", authentication: true });
+  for (const s of ["Error: HTTP 429: permission denied", '{"status":429,"error":{"message":"permission denied"}}'])
+    expect(commandError(s, 1), s).toMatchObject({ reason: "failed", limited: true });
+  for (const s of ['{"error":"open /tmp/a: permission denied"}', "EPERM: operation not permitted",
+    '{"ok":false,"error":{"message":"EACCES: permission denied"}}'])
+    expect(commandError(s, 1), s).toMatchObject({ reason: "failed", definitive: true });
 });

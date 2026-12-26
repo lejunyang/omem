@@ -1,5 +1,6 @@
 // Decode the *protocol's* error fields, not business data. A log query may successfully return
 // a thousand real 403s. Neither that data nor a URL printed elsewhere is evidence about this call.
+import { stripVTControlCharacters } from "node:util";
 import { COMMAND_OUTPUT_LIMIT } from "../../../core/util.ts";
 import { applicationUrl } from "./credential-access.ts";
 
@@ -50,16 +51,17 @@ export function outputFrame(raw: string): Obj | undefined {
  * The frame that is this call's result. A command that exited 0 and printed more after the JSON printed a document
  * (help, a guide with examples): what the example says is not what happened.
  */
-export const resultFrame = (output: string, exit: number) => exit === 0 && !settled(output) ? undefined : outputFrame(output);
+export const commandDocumentation = (s: string) => /^(?:#{1,6} |~~~|```|usage:\s|用法[：:])/im.test(s);
+export const resultFrame = (output: string, exit: number) =>
+  exit === 0 && !settled(output) || commandDocumentation(output) ? undefined : outputFrame(output);
 export const settled = (output: string) => /[}\]]\s*(?:\n\[omem\] [^\n]*\s*)*$/.test(output);
 
 const msgKeys = ["message", "Message", "msg", "errmsg", "err_msg", "error_msg", "errorMessage", "error_message"];
 const codeKeys = ["code", "Code", "error_code", "errorCode", "type", "errorType"];
-const denialCode = /^(?:AccessForbidden|AccessDenied(?:Exception)?|PermissionDenied|NoPermission|Forbidden|InsufficientPermissions?)$/i;
-const authCode = /^(?:AUTH_REQUIRED|UNAUTHENTICATED|Unauthorized|AUTH_EXPIRED|InvalidToken|ExpiredToken)$/i;
+const denialCode = /^(?:Access[_-]?Forbidden|Access[_-]?Denied(?:Exception)?|Permission[_-]?Denied|No[_-]?Permission|Forbidden|Insufficient[_-]?Permissions?)$/i;
+const authCode = /^(?:AUTH_REQUIRED|UNAUTHENTICATED|Unauthori[sz]ed|AUTH_EXPIRED|Invalid[_-]?Token|Expired[_-]?Token|Token[_-]?Expired)$/i;
 const deniedText = /\b(?:permission[ _-]?denied|access[ _-]?denied|forbidden|no[ _-]permission|not[ _-]authori[sz]ed|insufficient[ _-]permissions?)\b|没有权限|无权限|权限不足|无访问权限|没有访问权限/i;
-// Preserve the legacy nonzero-exit, error-message contract. New protocol evidence is
-// diagnostic; it is not by itself authority to retry with another account's credentials.
+// Keep the legacy nonzero-exit, error-message contract separate from newer signals.
 export function priorMessageDenial(o: Obj | undefined, exit: number) {
   if (!exit || !o) return false;
   const error = o.error ?? o.err;
@@ -71,6 +73,10 @@ export function priorMessageDenial(o: Obj | undefined, exit: number) {
   return messages.some(m => typeof m === "string" && m.length <= 2000 && deniedText.test(m));
 }
 const typed = /(?:^|[,;\s])(?:type|code)\s*[:=]\s*(AccessForbidden|NoPermission|PermissionDenied|AccessDenied)\b/i;
+const localFailure = /\b(?:EACCES|EPERM|EROFS|read-only file system|operation not permitted)\b|(?:^|\s)(?:open|mkdir|stat|exec|unlink|write|read|chmod|chown|scandir)\s+['"]?(?:\.?\.?\/|[a-z]:\\)|(?:^|\s)(?:\.?\.?\/|[a-z]:\\)\S+:\s*permission denied|permission denied\s*[:(]\s*['"]?(?:\.?\.?\/|[a-z]:\\|publickey)|只读文件系统/i;
+const authText = /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+401|AUTH_REQUIRED|unauthori[sz]ed|unauthenticated|not (?:authenticated|logged in)|(?:jwt|token|session|credentials?|login) (?:has |is )?expired|invalid (?:access )?token)\b|(?:登录|令牌|凭证|会话).{0,8}(?:过期|失效)|未登录|尚未登录/i;
+const remoteDenial = /\b(?:not authori[sz]ed to (?:perform|access)|access forbidden|insufficient privileges?)\b|缺少(?:调用|读取|访问)权限|无权(?:访问|读取|调用)|没有(?:读取|调用)权限/i;
+const httpStatus = /\bHTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status)(?:\s+code)?)?\s*[:=]?\s*([45]\d\d)\b/i;
 const applyText = /(?:apply\s+for\s+(?:permission|access)|(?:permission|access)\s+application\s+(?:url|link)|权限申请(?:链接|地址)?|申请权限(?:链接|地址)?)[ \t]*[:：][ \t]*(https?:\/\/[^\s<>"'()（）\[\]，。；]+)/i;
 function safeLink(value: unknown) {
   if (typeof value !== "string" || !/^https?:\/\//i.test(value) || /[\s\\<>"'`\p{Cc}\p{Cf}]|%(?:00|0a|0d)/iu.test(value)) return null;
@@ -97,12 +103,14 @@ function statusOf(n: number): CommandError {
 const wrapped = /\b(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status))?|(?:API\s+)?returned\s+(?:error\s+)?status)\s+([45]\d\d)\s*:\s*(\{[\s\S]*\})\s*$/i;
 function errorFields(e: Obj, depth: number): CommandError {
   const codes = codeKeys.map(k => e[k]).filter((v): v is string => typeof v === "string" && v.length <= 80);
-  const texts = msgKeys.map(k => e[k]).filter((v): v is string => typeof v === "string" && v.length <= 12000);
+  const texts = msgKeys.map(k => e[k]).filter((v): v is string => typeof v === "string" && v.length <= 12000)
+    .map(s => s.replace(/\[omem\][^\n]*/g, "").trim());
   const status = ["httpStatus","http_status","statusCode","status_code","status","code"].map(k=>statusNumber(e[k])).find(v=>v!==undefined);
   if (codes.some(c => authCode.test(c))) return authentication();
   // A local OS failure is not the service refusing access to a resource.
-  if (codes.some(c => /^(?:EACCES|EPERM|EROFS)$/i.test(c)) || texts.some(t => /^(?:EACCES|EPERM|EROFS)\s*:/i.test(t))) return failed(true);
+  if (codes.some(c => /^(?:EACCES|EPERM|EROFS)$/i.test(c)) || texts.some(t => localFailure.test(t))) return failed(true);
   if (status !== undefined && status !== 400 && status !== 403) return statusOf(status);
+  if (texts.some(t => authText.test(t))) return authentication();
   // Explicit access errors can be carried by an HTTP 400 wrapper.
   if (codes.some(c => denialCode.test(c)) || status === 403) return {reason:"denied", applyUrl:link(e,texts), definitive:true};
   for (const m of texts) {
@@ -118,11 +126,10 @@ function errorFields(e: Obj, depth: number): CommandError {
     }
   }
   for (const m of texts) {
-    const n = /^HTTP(?:\/\d(?:\.\d)?)?\s+([45]\d\d)\b/i.exec(m.trim());
+    const n = httpStatus.exec(m);
     if (n) return Number(n[1]) === 403 ? {reason:"denied", applyUrl:link(e,texts), definitive:true} : statusOf(Number(n[1]));
   }
-  if (texts.some(m => /\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+401|AUTH_REQUIRED|token (?:has )?expired)\b|\bnot authenticated\b/i.test(m))) return authentication();
-  if (texts.some(m => typed.test(m) || deniedText.test(m))) return {reason:"denied",applyUrl:link(e,texts),definitive:true};
+  if (texts.some(m => typed.test(m) || deniedText.test(m) || remoteDenial.test(m))) return {reason:"denied",applyUrl:link(e,texts),definitive:true};
   return status === undefined ? failed() : statusOf(status);
 }
 function envelope(o: Obj, depth: number, inner = false): CommandError | undefined {
@@ -133,23 +140,53 @@ function envelope(o: Obj, depth: number, inner = false): CommandError | undefine
       if (obj(item) && item.type === "text" && typeof item.text === "string" && item.text.length <= 12000) {
         const v = parse(item.text);
         if (obj(v)) return envelope(v,depth+1,true) ?? failed();
+        if (v === undefined && !/^\s*[\[{]/.test(item.text) && !commandDocumentation(item.text))
+          return errorFields({message:item.text}, depth);
       }
     }
     return failed();
   }
   if (obj(o.ResponseMetadata) && obj(o.ResponseMetadata.Error)) return errorFields(o.ResponseMetadata.Error, depth);
   const e = o.error ?? o.err;
-  const flagged = e != null || o.ok === false || o.success === false || failureStatus(o.status);
+  const flagged = e != null || o.ok === false || o.success === false || failureStatus(o.status) || o.type === "error";
   const transport = ["httpStatus","http_status","statusCode","status_code"].map(k=>statusNumber(o[k])).find(v=>v!==undefined);
   if (!flagged && !inner && transport === undefined) return;
   const root = errorFields(o,depth);
   if (transport !== undefined && transport !== 400 && transport !== 403) return statusOf(transport);
+  if (root.authentication || root.limited) return root;
   if (obj(e) || typeof e === "string") {
     const explicit = errorFields(obj(e) ? e : {message:e}, depth);
     if (explicit.definitive) return explicit;
   }
   return root;
 }
+
+// A plain CLI refusal must be the final diagnostic, never a match somewhere in query rows,
+// an example or another wrapper's explanation. An unqualified OS "Permission denied" is ambiguous.
+function terminalError(output: string) {
+  if (output.length > COMMAND_OUTPUT_LIMIT || commandDocumentation(output)) return;
+  const lines = stripVTControlCharacters(output).split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith("[omem]"));
+  if (!lines.length || lines.some(l => /^(?:\{|\[\s*[{["\]])/.test(l))) return;
+  // Some CLIs follow a single API error with instructions. Read only the header, not the instructions.
+  const header = /^(?:[✗✘×❌]\s*)?(?:[\w.-]+\s+){0,4}(?:api|rpc|http|server)\s+error\s*[:：]/i;
+  const line = lines.length <= 6 && header.test(lines[0]!) ? lines[0]! : lines.at(-1)!;
+  if (line.length > 2000) return;
+  const msg = line.replace(/^(?:\[[^\]\r\n]{1,64}\]\s*(?=(?:error|fatal)\s*[:：]))?(?:[✗✘×❌]\s*)?/i, "");
+  if (localFailure.test(msg)) return failed(true);
+  const marked = /^(?:(?:[\w.-]+\s+){0,4}(?:api|rpc|http|request|server)\s+)?(?:error|failed|fatal|错误|失败)\s*[:：]\s*/i;
+  const body = msg.replace(marked, "");
+  const http = /^(?:HTTP(?:\/\d(?:\.\d)?)?(?:\s+(?:error|status)(?:\s+code)?)?[\s:=]+|(?:status(?:_code)?|code)\s*[:=]\s*|(?=40[13]\s+(?:unauthorized|forbidden)))([45]\d\d)\b/i.exec(body);
+  if (http) return statusOf(Number(http[1]));
+  if (header.test(line) && typed.test(body)) return errorFields({message: body}, 0);
+  if (/^(?:unauthori[sz]ed|unauthenticated|not authenticated|未登录|登录已过期)/i.test(body) ||
+      marked.test(msg) && (authText.test(body) || /\berrno\s*[:=]\s*401\b/i.test(body))) return authentication();
+  if (/^(?:permission denied|access denied|forbidden|no permission|(?:you are )?not authori[sz]ed|insufficient permissions?)\b|^(?:没有权限|无权限|权限不足|无访问权限|没有访问权限|无权访问)/i.test(body)) {
+    if (authText.test(body)) return authentication();
+    if (/^permission denied\b/i.test(body) && !/\b(?:api|rpc|http|server)\b/i.test(msg)) return failed();
+    return { reason:"denied" as const, applyUrl:link({}, [body]), definitive:true };
+  }
+}
+
 export function commandError(output: string, exit: number, frame = resultFrame(output, exit)): CommandError | undefined {
   if (exit === 126 && /^\[omem\] /m.test(output)) return failed(true);
   if (frame) {
@@ -161,10 +198,11 @@ export function commandError(output: string, exit: number, frame = resultFrame(o
     const signal = envelope(frame,0);
     if (signal || exit === 0 || frame.ok === true || frame.success === true || frame.isError === false) return signal;
     const n = statusNumber(frame.status);
-    return n === undefined ? undefined : statusOf(n);
+    if (n !== undefined) return statusOf(n);
+    // Some transports return just a single diagnostic field with a failing exit.
+    if (Object.keys(frame).length === 1 && typeof frame.message === "string" &&
+        /^(?:you are not authori[sz]ed to (?:perform|access)|HTTP(?:\/\d(?:\.\d)?)?\s+[45]\d\d\b)/i.test(frame.message))
+      return errorFields(frame, 0);
   }
-  if (exit !== 0 && output.length < 1000) {
-    const plain = /^HTTP(?:\/\d(?:\.\d)?)?\s+([45]\d\d)(?: [\w -]+)?[.!]?$/i.exec(output.trim());
-    if (plain) return statusOf(Number(plain[1]));
-  }
+  if (exit !== 0) return terminalError(output);
 }
