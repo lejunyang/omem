@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
+import { addMember, createUser } from "../../../src/core/users.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addLocalMaterials, materialsBrief } from "../../../src/context/items/work/materials.ts";
 import { findReq, ownerCorrections, recordReqStatus, reqDetail, reqTree, reqVersions, saveReqs, type ReqOp, type ReqWriter } from "../../../src/context/items/work/requirements.ts";
@@ -89,6 +90,25 @@ describe("requirement trees", () => {
     expect(brief).toMatch(/业务变更（上一轮之后）[\s\S]*运营决定运费一律不退/);
     expect(brief).toMatch(/关联的其他业务[\s\S]*空间 pay/);
     expect((await reqDetail(app, amount.id)).state).toMatchObject({ runId: "r-demo", status: "partial" });
+  });
+
+  it("交办材料里的关联需求遵守本轮空间范围和成员权限", async () => {
+    await createUser(app, { id: "lin", name: "小林" });
+    await addMember(app, "shop", "lin", "editor");
+    const nodes = (await save([
+      { op: "add", key: "from", title: "会员页" },
+      { op: "add", key: "to", space: "pay", title: "余额核对" },
+      { op: "link", id: "$from", to: "$to", note: "联调日期待定" },
+    ])).keys;
+    for (const userId of ["owner", "lin"]) {
+      const item = await upsertItem(app, undefined, { title: "核对会员", userId, spaceId: "shop" });
+      await addLocalMaterials(app, item.id, [{ kind: "req", ref: nodes.from }], userId);
+      const brief = await materialsBrief(app, item.id, userId);
+      expect(brief).toContain("会员页");
+      if (userId === "owner") expect(brief).toContain("余额核对");
+      else expect(brief).not.toMatch(/余额核对|联调日期待定/);
+      expect(await materialsBrief(app, item.id, userId, { spaces: ["shop"] })).not.toMatch(/余额核对|联调日期待定/);
+    }
   });
 
   it("is read and written through tools inside the caller's spaces", async () => {

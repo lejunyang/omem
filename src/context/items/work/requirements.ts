@@ -373,7 +373,7 @@ const STATUS_LABEL: Record<string, string> = { done: "已实现", partial: "部�
  * business changes since a time, and the other side of cross-business links.
  */
 const COMPACT_REQ_LINES = 60;
-export async function reqBrief(app: App, ids: string[], opts: { since?: string; compact?: boolean } = {}) {
+export async function reqBrief(app: App, ids: string[], opts: { since?: string; compact?: boolean; linkSpaces?: string[] | null } = {}) {
   const roots = (await seqMap(ids, (id) => findReq(app, id))).filter((n): n is ReqNode => !!n && n.status === "active");
   if (!roots.length) return "";
   const seen = new Set<string>();
@@ -402,7 +402,9 @@ export async function reqBrief(app: App, ids: string[], opts: { since?: string; 
       }
       for (const l of await reqLinks(app, n.id)) {
         const other = await findReq(app, l.fromId === n.id ? l.toId : l.fromId);
-        if (other && other.spaceId !== n.spaceId && other.status === "active") crossLinks.push(`- ${n.id}「${n.title}」${l.fromId === n.id ? "→" : "←"} 空间 ${other.spaceId} 的 ${other.id}「${pathText(await reqPath(app, other))}」${l.note ? `：${l.note}` : ""}`);
+        if (!other || other.spaceId === n.spaceId || other.status !== "active") continue;
+        if (opts.linkSpaces !== null && !opts.linkSpaces?.includes(other.spaceId)) continue;
+        crossLinks.push(`- ${n.id}「${n.title}」${l.fromId === n.id ? "→" : "←"} 空间 ${other.spaceId} 的 ${other.id}「${pathText(await reqPath(app, other))}」${l.note ? `：${l.note}` : ""}`);
       }
     }
   }

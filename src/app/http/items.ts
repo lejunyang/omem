@@ -12,7 +12,7 @@ import { all, one, dbRead } from "../../core/db.ts";
 import { getSpace } from "../../core/spaces.ts";
 import { HttpError } from "../../core/util.ts";
 import { sourceReadable } from "../../kernel/identity/visibility.ts";
-import { runAudience, canReadRun } from "../../kernel/identity/permissions.ts";
+import { can, runAudience, canReadRun } from "../../kernel/identity/permissions.ts";
 import { accessibleSpaces, canWrite, OWNER, personalSpaceId, waitingName } from "../../core/users.ts";
 import { refExcerpt } from "../../context/items/work/evidence.ts";
 import { ITEM_KINDS, itemEvents, listItems, upsertItem } from "../../context/items/store.ts";
@@ -69,8 +69,11 @@ export function registerItemRoutes(server: FastifyInstance, app: App) {
     const shots = new Map((await artifactsByIds(app, [...new Set(results.flatMap((r) => r.artifacts))])).map((a) => [a.id, a]));
     const testResults = results.map((r) => ({ ...r, artifacts: r.artifacts.flatMap((id) => shots.get(id) ?? []) }));
     // The work items this node is a material of (their chain starts here: items/chain.ts), the ones this reader may read.
-    const { itemAccess } = await import("../../context/items/access.ts");
-    const items = (await seqFilter(await all<{ id: string; title: string; user_id: string | null; space_id: string }>(app.db, "select i.id, i.title, i.user_id, i.space_id from item_materials m join items i on i.id = m.item_id where m.kind = 'req' and m.ref = ? and i.status not in ('cancelled') order by i.updated_at desc limit 20", d.node.id), (i) => itemAccess(app, who(req), { userId: i.user_id ?? OWNER, spaceId: i.space_id }, "read"))).map((i) => ({ id: i.id, title: i.title }));
+    const linked = await all<{ id: string; title: string; userId: string; spaceId: string; status: string; visibility: string }>(app.db,
+      `select i.id, i.title, coalesce(i.user_id, ?) userId, i.space_id spaceId, i.status, i.visibility
+       from item_materials m join items i on i.id = m.item_id where m.kind = 'req' and m.ref = ? and i.status <> 'cancelled'
+       order by i.updated_at desc limit 20`, OWNER, d.node.id);
+    const items = (await seqFilter(linked, i => can(app, who(req), "items.view", i))).map(i => ({ id: i.id, title: i.title }));
     return { ...d, links: d.links.filter((l) => !l.other || !allowed || allowed.includes(l.other.spaceId)), work, works, items, testState: rt.testState(results), testResults };
   });
   server.post("/api/requirements", async (req) => {

@@ -4,6 +4,8 @@ import { run } from "../../../src/core/db.ts";
 import { expect, it } from "vitest";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createApiToken, createUser, removeMember } from "../../../src/core/users.ts";
+import { addLocalMaterials } from "../../../src/context/items/work/materials.ts";
+import { saveReqs } from "../../../src/context/items/work/requirements.ts";
 import { changeRange } from "../../../src/context/shared/range.ts";
 import { getItem, itemEvents, upsertItem } from "../../../src/context/items/store.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -85,5 +87,13 @@ it("按事项归属和当前的空间授权列出、读取和修改事项", asyn
     expect((await itemEvents(app, hidden.id)).some(e => e.text.includes("本人保留"))).toBe(false);
     expect(await apply([visible.id])).toEqual({ expired: [] });
     expect((await getItem(app, visible.id)).status).toBe("expired");
+
+    // 需求详情也按事项的可见范围列出关联。
+    const { keys } = await saveReqs(app, [{ op: "add", key: "page", title: "填报页面" }], { by: "user" },
+      { canRead() {}, canWrite() {}, defaultSpace: "personal-a" });
+    for (const item of [hidden, visible]) await addLocalMaterials(app, item.id, [{ kind: "req", ref: keys.page }], "a");
+    const linked = async (asMember = false) => (await server.inject({ url: "/api/requirements/" + keys.page, ...(asMember && { headers }) })).json().items.map((i: { id: string }) => i.id);
+    expect((await linked(true)).sort()).toEqual([hidden.id, visible.id].sort());
+    expect(await linked()).toEqual([visible.id]);
   } finally { await server.close(); app.db.close(); }
 });

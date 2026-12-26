@@ -1,7 +1,7 @@
 import { seqMap } from "../../../core/seq.ts";
 import { extensions } from "../../../kernel/modules/extension-points.ts";
-import { can } from "../../../kernel/identity/permissions.ts";
-import { canReadRun } from "../../../kernel/identity/permissions.ts";
+import { spacesWithCapability } from "../../../kernel/identity/capabilities.ts";
+import { can, canReadRun } from "../../../kernel/identity/permissions.ts";
 import { sourceReadable, sourceVisible } from "../../../kernel/identity/visibility.ts";
 import { requireItem } from "../access.ts";
 import type { App } from "../../../core/app.ts";
@@ -262,6 +262,9 @@ export async function materialsBrief(app: App, itemId: string, userId: string, o
   // `spaces`: only what is kept there (a shared line's look, items/people.ts); platform objects belong to no space.
   const all_ = (await materialViews(app, itemId, userId)).filter((m) => m.readable && !m.missing && (!opts.spaces || !m.spaceId || opts.spaces.includes(m.spaceId)));
   const reqs = opts.background ? [] : all_.filter((m) => m.kind === "req").map((m) => m.ref);
+  // A link may lead outside the requirements attached to the item, or outside this run's spaces.
+  const allowed = reqs.length && !opts.compact ? await spacesWithCapability(app, userId, "requirements.view") : [];
+  const linkSpaces = opts.spaces?.filter(id => !allowed || allowed.includes(id)) ?? allowed;
   const every = all_.filter((m) => m.kind !== "req");
   // A flow stage reads what it needs with tools: the latest materials and a short description are
   // enough to start (an item's notes and materials grow with every round). Tickets that came along by themselves give way.
@@ -280,7 +283,7 @@ export async function materialsBrief(app: App, itemId: string, userId: string, o
     item.detail ? opts.compact && item.detail.length > COMPACT_DETAIL ? `${item.detail.slice(0, COMPACT_DETAIL)}…（说明较长，完整的用 read_item 看）` : item.detail : "",
     decisions.length ? `本人的业务决定（以这些为准）：\n${decisions.map((d) => `- ${d.at.slice(0, 10)} ${d.text}`).join("\n")}` : "",
     list.length ? `材料（用 read_source 读材料，search 限定到这些空间检索；“运行”是之前为这个事项做过的交办或评审，可用 read_run 看结论）：\n${(await seqMap(list, line)).join("\n")}${every.length > list.length ? `\n- ……另有 ${every.length - list.length} 份较早的材料，用 read_item 看全部` : ""}` : reqs.length ? "" : "这个事项还没有材料。",
-    reqs.length ? await reqBrief(app, reqs, opts) : "",
+    reqs.length ? await reqBrief(app, reqs, { ...opts, linkSpaces }) : "",
   ].filter(Boolean).join("\n\n");
 }
 
