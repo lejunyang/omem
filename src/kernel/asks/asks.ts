@@ -179,9 +179,9 @@ export async function conversationOfRun(app: App, runId: string | null): Promise
   return input.conversationId ?? input.threadId ?? null;
 }
 
-export async function createAsk(
-  app: App,
+export async function createAsk(app: App,
   input: AskAddress & { runId: string | null; conversationId?: string | null; kind?: AskKind; question: string; options?: AskOption[]; allowText?: boolean; tool?: string; args?: Record<string, unknown>; context?: Record<string, unknown>; ui?: AskUi | null },
+  beforeSave?: (id: string) => void,
 ): Promise<Ask> {
   const id = newId("ask");
   const kind = input.kind ?? "question";
@@ -190,6 +190,7 @@ export async function createAsk(
   // An agent's newer suggestions replace its older ones in the same conversation.
   const conversationId = input.conversationId !== undefined ? input.conversationId : await conversationOfRun(app, input.runId);
   if (kind === "suggestion" && conversationId && !input.context?.steps) await cancelOpen(app, conversationId, "suggestion");
+  beforeSave?.(id); // Register in-memory state before even a polling client can see the card.
   await saveAddressedAsk(app, id, others, () => run(
     app.db,
     "insert into asks(id,run_id,conversation_id,user_id,kind,question,options,allow_text,tool,args,context,ui,status,consumed,created_at) values(?,?,?,?,?,?,?,?,?,?,?,?,'pending',0,?)",
@@ -263,7 +264,7 @@ export async function restoreWorkerQuestions(app: App, taskId: string) {
 
 async function show(app: App, ask: Ask) {
   await app.events.emit("outlet-ask", ask);
-  await run(app.db, "update asks set shown_at = coalesce(shown_at, ?) where id = ?", now(), ask.id);
+  if (!(await run(app.db, "update asks set shown_at = coalesce(shown_at, ?) where id = ? and status = 'pending'", now(), ask.id)).changes) return;
   // Asked of someone else: only they see it (their Feishu private chat, else their notifications), never the
   // asker's chat. One message: the card says whose assistant asks, a notice beside it would only repeat it.
   if (ask.askedBy) {
@@ -378,8 +379,7 @@ export async function cancelHostAsks(app: App, runId: string, handler: string | 
   for (const a of open) await closed(app, { ...a, status: "cancelled" });
 }
 
-/** One ask settled some other way (its task was decided on the web): the card stops taking answers. */
-/** `result`: who settled it instead and how; channels show it on the closed card. */
+/** Close a still unanswered card. Channels show `result`: who settled it instead and how. */
 export async function cancelAsk(app: App, id: string, result?: string) {
   const r = await one<Row>(app.db, "select * from asks where id = ? and status = 'pending'", id);
   if (!r) return;
@@ -387,8 +387,8 @@ export async function cancelAsk(app: App, id: string, result?: string) {
     await lapseAsk(app, id, result ?? "编码 Agent 已收回这个问题");
     return;
   }
-  await run(app.db, "update asks set status = 'cancelled', answered_at = ?, result = coalesce(?, result) where id = ?", now(), result ?? null, id);
-  await closed(app, { ...toAsk(r), status: "cancelled", ...(result ? { result } : {}) });
+  const changed = await run(app.db, "update asks set status = 'cancelled', answered_at = ?, result = coalesce(?, result) where id = ? and status = 'pending'", now(), result ?? null, id);
+  if (changed.changes) await closed(app, { ...toAsk(r), status: "cancelled", ...(result ? { result } : {}) });
 }
 
 /**

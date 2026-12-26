@@ -1,14 +1,14 @@
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { answerAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
+import { answerAsk, cancelAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { httpGate, httpScope } from "../../../../src/kernel/agent/commands/http-gate.ts";
 import { saveOperationRules } from "../../../../src/kernel/agent/commands/operation-policy.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { issueToolToken, revokeToolToken, toolContextForToken, type ToolContext } from "../../../../src/agents/tools.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { createUser, OWNER, updateUser } from "../../../../src/core/users.ts";
-import { borrowProfile, forgetLendsForTests, lendsFor, refusedOpen, setLendWaitForTests, voidLendsAfterRestart } from "../../../../src/adapters/remote/lending.ts";
+import { borrowProfile, forgetLendsForTests, lendsFor, lentMounts, refusedOpen, revokeLend, setLendWaitForTests, voidLendsAfterRestart } from "../../../../src/adapters/remote/lending.ts";
 import { testApp } from "../../../helpers.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
@@ -65,6 +65,99 @@ async function fixture() {
 }
 
 const write = (session: string, url = "https://release.example.com/api/publish") => ({ method: "POST", url, session, body: "{}", contentType: "application/json" });
+
+it.each([false, true])("发卡时主人立刻回答，等到借用生效再交回唯一的别名（异步处理 %s）", async deferEffects => {
+  const { app, ctx, args, lenderRoot } = await fixture();
+  const cards: string[] = [];
+  app.events.on("event", async e => {
+    if (e.type !== "ask" || e.status !== "pending") return;
+    cards.push(e.id);
+    await answerAsk(app, e.id, { choice: cards.length === 1 ? 1 : 0, by: "member-b", deferEffects });
+  });
+  const [first, again] = await Promise.all([borrowProfile(ctx, args), borrowProfile(ctx, args)]);
+  expect(first).toMatch(/aad omem-browser open 借-work-/);
+  expect(again).toBe(first);
+  expect(cards).toHaveLength(1);
+  const mounts = await lentMounts(app, ctx.token!);
+  expect(mounts).toHaveLength(1);
+  expect(mounts[0]).toMatchObject({ source: join(lenderRoot, "work"), lend: { mode: "read", askId: cards[0] } });
+  expect(first).toContain(mounts[0]!.lend.alias);
+  expect(await all(app.db, "select 1 from audit_events where action = 'browser.lend.start'")).toHaveLength(1);
+  const other = { ...args, profile: "other" };
+  expect(await borrowProfile(ctx, other)).toContain("没有借出");
+  expect(await borrowProfile(ctx, other)).toContain("没有借出");
+  expect(cards).toHaveLength(2);
+  expect(await lentMounts(app, ctx.token!)).toHaveLength(1);
+}, 6000);
+
+it.each(["收回令牌", "运行结束", "撤卡"])("还在等主人时%s，立即作废并拒绝迟来的批准", async how => {
+  const { app, ctx, args, lendAsk } = await fixture();
+  const result = borrowProfile(ctx, args);
+  const card = await lendAsk();
+  if (how === "收回令牌") await revokeToolToken(ctx.token!);
+  else if (how === "运行结束") {
+    await run(app.db, "update runs set status = 'done' where id = 'run-a'");
+    await app.emit({ type: "run", runId: "run-a", status: "done" });
+  } else await cancelAsk(app, card.id, "已撤回");
+  expect(await result).toContain("作废");
+  expect((await getAsk(app, card.id)).status).toBe("cancelled");
+  await expect(answerAsk(app, card.id, { choice: 1, by: "member-b" })).rejects.toThrow("失效");
+  expect(await lendsFor(ctx)).toEqual([]);
+}, 6000);
+
+it("发卡时批准后立即撤销令牌，迟到的处理不能挂载资料", async () => {
+  const { app, ctx, args } = await fixture();
+  app.events.on("event", async e => {
+    if (e.type !== "ask" || e.status !== "pending") return;
+    await answerAsk(app, e.id, { choice: 3, by: "member-b", deferEffects: true });
+    await revokeToolToken(ctx.token!);
+  });
+  const result = await borrowProfile(ctx, args);
+  expect(result).not.toContain("aad omem-browser open");
+  await expect.poll(async () => (await listAsks(app, { status: "answered" })).find(a => a.handler === "browser-lend")?.result).toContain("没有借出");
+  expect(await lendsFor(ctx)).toEqual([]);
+  expect(await all(app.db, "select 1 from audit_events where action = 'browser.lend.start'")).toHaveLength(0);
+}, 6000);
+
+it("主人收回资料会关掉这一次借用的写请求，仍在等批准的请求不能继续", async () => {
+  const { app, ctx, borrow, gateAsk } = await fixture();
+  await borrow(2);
+  const result = httpGate(app, ctx, write("B-BROWSER"));
+  const card = await gateAsk();
+  await revokeLend(app, (await lendsFor(ctx))[0]!.id, "member-b");
+  expect((await result).decision).toBe("deny");
+  expect((await getAsk(app, card.id)).status).toBe("cancelled");
+  await expect(answerAsk(app, card.id, { choice: 0, approved: true, by: "member-b" })).rejects.toThrow("失效");
+}, 6000);
+
+it("不同运行同时获得同一目录的许可，只激活一个令牌", async () => {
+  const { app, ctx, runFor, args } = await fixture();
+  const other = await runFor("run-c", "member-a");
+  const results = [borrowProfile(ctx, args), borrowProfile(other, args)];
+  const cards = async () => (await listAsks(app, { status: "pending" })).filter(a => a.handler === "browser-lend");
+  await expect.poll(cards).toHaveLength(2);
+  await Promise.all((await cards()).map(card => answerAsk(app, card.id, { by: "member-b", choice: 1 })));
+  const messages = await Promise.all(results);
+  expect(messages.filter(m => m.includes("aad omem-browser open"))).toHaveLength(1);
+  expect(messages.filter(m => m.includes("没有借成"))).toHaveLength(1);
+  const mounts = await Promise.all([lentMounts(app, ctx.token!), lentMounts(app, other.token!)]);
+  expect(mounts.flat()).toHaveLength(1);
+  expect(messages[mounts.findIndex(m => m.length)]).toContain(mounts.flat()[0]!.lend.alias);
+});
+
+it("逐条写审批刚记下同意，资料已收回时不再放行", async () => {
+  const { app, ctx, borrow, gateAsk } = await fixture();
+  await borrow(2);
+  const first = httpGate(app, ctx, write("B-BROWSER"));
+  const card = await gateAsk();
+  const [lend] = await lendsFor(ctx);
+  app.events.on("outlet-close", async a => {
+    if (a.id === card.id && !lend!.ended) await revokeLend(app, lend!.id, "member-b");
+  });
+  await answerAsk(app, card.id, { approved: true, choice: 0, by: "member-b" });
+  expect((await first).decision).toBe("deny");
+  expect(await lentMounts(app, ctx.token!)).toEqual([]);
+});
 
 it("审批卡发给资料主人：四个选项，只有主人能回答，不借时说清楚，同一次运行不再发第二张", async () => {
   const { app, ctx, args, lendAsk } = await fixture();
