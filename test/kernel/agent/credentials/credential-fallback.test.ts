@@ -1,7 +1,7 @@
 import { name, kind, args, resource, app, server, token, runId, ownerHome, drop, linuxSandbox, check, verify, hold, gate, wrapper, setDrop, registerFixture, readOnlyCall } from "./execution-fixture.ts";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { commandGateDir } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { UNKNOWN_FALLBACK_LIMIT, approvedExecution, credentialExecution } from "../../../../src/kernel/agent/credentials/credential-execution.ts";
@@ -13,7 +13,7 @@ import { all, run } from "../../../../src/core/db.ts";
 import { executedCommands } from "../../../../src/kernel/agent/commands/command-record.ts";
 import { reportCommandTrouble } from "../../../../src/kernel/agent/commands/command-trouble.ts";
 import { endActing, setActing } from "../../../../src/loops/rules/acting.ts";
-import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
+import { createRun, runEvents } from "../../../../src/kernel/agent/run/runs.ts";
 
 const unknownText = "viewer account cannot inspect project 123";
 const examples = () => all<{ kind: string; evidence: string }>(app.db, "select * from learned_command_troubles");
@@ -344,6 +344,35 @@ it("本人登录中途不可用时保留成员结果", async () => {
   expect(out.execution.code).toBe(9);
   expect(out.notice).toBeUndefined();
   expect(await examples()).toHaveLength(0);
+});
+
+it.each(["继续共享", "收回共享", "持有人禁止命令"])("借用状态写入后、程序启动前再次检查授权（%s）", async mode => {
+  await readyUnknown();
+  const marker = join(ownerHome, "started"), argv = [...args, "--write", marker];
+  expect(await unknownOutcome(unknownText, argv)).toMatchObject({ retryUnknown: true });
+  const emit = app.emit.bind(app);
+  let attempts = 0;
+  const delivery = vi.spyOn(app, "emit").mockImplementation(async event => {
+    await emit(event);
+    if (event.type !== "run-event" || event.runId !== runId || event.event.type !== "status") return;
+    const data = event.event.data as { holder?: string; command?: string };
+    if (data.holder !== "owner" || data.command !== name) return;
+    attempts++;
+    if (mode === "收回共享") await setCredentialSharing(app, "owner", kind, { scope: "self" });
+    if (mode === "持有人禁止命令") app.config.security.operationRules.push({
+      id: "deny-holder", enabled: true, revision: 1, action: "deny", scope: { members: ["owner"] }, match: { kind: "command", executable: name },
+    });
+  });
+  try {
+    const result = await gate(argv, { retryUnknown: true });
+    const launched = mode === "继续共享";
+    expect(attempts).toBe(1);
+    expect(existsSync(marker)).toBe(launched);
+    expect(result.execution.code).toBe(launched ? 0 : 9);
+    expect(executedCommands(runId, name, argv).map(c => c.holder)).toEqual(launched ? ["owner", "reader"] : ["reader"]);
+    const results = (await runEvents(app, runId)).filter(e => e.type === "status" && (e.data as { stage?: string }).stage === "credential-loan-result");
+    expect(results).toHaveLength(launched ? 1 : 0);
+  } finally { delivery.mockRestore(); }
 });
 
 it("真实垫片将认不出的失败换成本人的成功输出，不先泄出成员的预览", async () => {
