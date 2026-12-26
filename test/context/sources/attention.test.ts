@@ -101,9 +101,11 @@ describe("digesting stored material in batches", () => {
     // An Agent's guess is not an example of what the owner wants.
     expect(told).not.toContain("退款方案 v2");
     expect(await ownerChoices(app, "personal")).toBe("");
-    expect(await broughtBy(app, { parentUrl: "lark:doc-v2" })).toBe("跟着《退款方案 v2》里的链接带进来的");
-    expect(await broughtBy(app, { parentUrl: "lark:gone" })).toBe("跟着别的文档里的链接带进来的");
-    expect(await broughtBy(app, {})).toBe("");
+    const reader = { userId: "owner", scope: ["proj"] };
+    expect(await broughtBy(app, { parentUrl: "lark:doc-v2" }, reader)).toBe("跟着《退款方案 v2》里的链接带进来的");
+    expect(await broughtBy(app, { parentUrl: "lark:doc-v2" }, { userId: "owner", scope: ["personal"] })).toBe("跟着别的文档里的链接带进来的");
+    expect(await broughtBy(app, { parentUrl: "lark:gone" }, reader)).toBe("跟着别的文档里的链接带进来的");
+    expect(await broughtBy(app, {}, reader)).toBe("");
   });
 
   it("works through the matching sources one batch at a time, focus first, skipping reference and ignore", async () => {

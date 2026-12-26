@@ -13,10 +13,10 @@ import { quietReason } from "../../loops/chat/quiet.ts";
 import { runRole } from "../../kernel/agent/run/runner.ts";
 import { recordSourceBatch, type SourcePassage } from "../../kernel/agent/runs/events.ts";
 import { createRun, getRun, registerHandler, ResumeAfterSendBudget, runUser, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
-import { can, isOwner } from "../../kernel/identity/permissions.ts";
+import { can, isOwner, othersPersonal } from "../../kernel/identity/permissions.ts";
 import { runReadScope } from "../../kernel/identity/run-subjects.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
-import { readableSourceIds, readableSourceQuery } from "../../kernel/identity/visibility.ts";
+import { readableSourceIds, readableSourceQuery, sourceVisible } from "../../kernel/identity/visibility.ts";
 import { hiddenPrivate, privateFilter } from "../../kernel/identity/visibility/private.ts";
 import { readAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { finish, offer, record, RETRY_AFTER, RETRY_BATCH } from "../shared/batch-results.ts";
@@ -333,11 +333,16 @@ async function folderLines(app: App, spaceId: string, ids: string[]) {
  * A fact for whoever judges how much it matters — what the owner opened or pasted says more about
  * the owner than what a link in someone's page dragged along.
  */
-export async function broughtBy(app: App, meta: Record<string, unknown>) {
+export async function broughtBy(app: App, meta: Record<string, unknown>, reader: Reader) {
   const url = typeof meta.parentUrl === "string" ? meta.parentUrl : "";
   if (!url) return "";
-  const from = await one<{ title: string }>(app.db, "select title from sources where uri = ? and deleted_at is null limit 1", url);
-  return from?.title ? `跟着《${truncate(from.title, 40)}》里的链接带进来的` : "跟着别的文档里的链接带进来的";
+  // The same URI can have copies in several spaces, each with its own title and permissions.
+  const scope = reader.scope ? `and space_id in (${reader.scope.map(() => "?").join(",") || "null"})` : "";
+  const parents = await all<{ id: string; title: string }>(app.db,
+    `select id, title from sources where uri = ? and deleted_at is null ${scope} order by id`, url, ...(reader.scope ?? []));
+  for (const p of parents) if (p.title && await sourceVisible(app, reader.userId, p.id) === true)
+    return `跟着《${truncate(p.title, 40)}》里的链接带进来的`;
+  return "跟着别的文档里的链接带进来的";
 }
 
 /**
@@ -386,7 +391,7 @@ async function sourceLines(app: App, ids: string[], head: number, reader: Reader
     const lv = effectiveLevel(s);
     const level = lv.level !== "normal" ? `，现在：${LEVEL_LABELS[lv.level]}${lv.by === "owner" ? "（本人定的）" : ""}${lv.inherited ? "（随目录）" : ""}` : "";
     const notes = await sourceNotes(app, id);
-    const came = reader ? await broughtBy(app, meta) : "";
+    const came = reader ? await broughtBy(app, meta, reader) : "";
     const top = head ? `\n  开头：${truncate(s.text.slice(0, head).replace(/\s+/g, " "), head)}` : "";
     if (head && s.text) reads.push({ source: id, from: 1, to: s.text.slice(0, head).trimEnd().split("\n").length, version: s.updated_at });
     const chat = reader && head && s.kind === "chat" ? await chatNotes(app, s, reader) : "";
@@ -486,7 +491,8 @@ async function runBatch(ctx: RunContext, mode: "triage" | "digest") {
     ...q.params, ...requested) : [];
   const hashes = new Map(rows.map(r => [r.id, r.hash]));
   const sourceIds = [...new Set(requested)].filter(id => hashes.has(id));
-  const reader = await isOwner(ctx.app, userId) ? { userId, scope: [job.spaceId] } : null;
+  // A member's personal space can hold private titles and folders even when the instance owner can work there.
+  const reader = await isOwner(ctx.app, userId) && !await othersPersonal(ctx.app, job.spaceId, userId) ? { userId, scope: [job.spaceId] } : null;
   const b = job.body;
   const goal = b.goal ? `\n\n## 本人要的\n\n${b.goal}` : "";
   const forAgent = b.agent ? `\n\n## 经验写给谁\n\n这批材料的经验（遇到 X 先看 Y、某类问题的判断方法）写成 \`${b.agent}\` 的专属记忆：\`remember(kind="experience", agent="${b.agent}", …)\`；案例写成页面（\`cases/<主题>\`），记忆里链接到它。` : "";

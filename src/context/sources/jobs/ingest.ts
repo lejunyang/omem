@@ -566,7 +566,7 @@ async function readBatch(ctx: RunContext, batch: IngestInput, judging: { candida
       // A page of a Feishu knowledge base: where it sits there says which pages belong together.
       const wiki = s.meta as { wikiSpaceName?: string; wikiPath?: string };
       const placeNote = wiki.wikiPath ? `，在知识库${wiki.wikiSpaceName ? `《${wiki.wikiSpaceName}》` : ""}的目录：${wiki.wikiPath}` : "";
-      const came = await broughtBy(ctx.app, s.meta as Record<string, unknown>);
+      const came = await broughtBy(ctx.app, s.meta as Record<string, unknown>, { userId: user, scope: spaces });
       const skips = copySkips?.[id] ? `，其中${copySkips[id]}已由这个群的其他副本读过，跳过` : "";
       const homeNote = judging.candidates.some((c) => c.id === id) ? "，归属待判断（见下）" : "";
       const condition = batch.readingTiers?.[id]?.condition;
