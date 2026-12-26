@@ -50,7 +50,10 @@ it("本人的凭据可以在 omem 里登录：卡片直接打开官方页面，�
   expect((await cards()).at(-1)!.tone).toBe("warning");
   finish!();
   await until(async () => (await credentialHold(app, "owner", kind)).state === "logged-in");
-  await until(async () => (await cards()).length === 2);
+  await until(async () => {
+    const rows = await cards();
+    return rows.length === 2 && rows[0].link === null;
+  });
   expect((await credentialHold(app, "owner", kind)).user).toBe("owner@example.test");
   // The same card turns green, and the used link is no longer offered anywhere.
   expect(await cards()).toEqual([

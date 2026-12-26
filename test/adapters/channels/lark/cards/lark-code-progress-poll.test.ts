@@ -47,9 +47,9 @@ let written = 0;
 function countWrites(target: typeof app.db) {
   written = 0;
   const write = db.run, exec = db.exec;
-  vi.spyOn(db, "run").mockImplementation(async (...args) => {
-    const result = await write(...args);
-    if (args[0] === target) written += Number(result.changes);
+  vi.spyOn(db, "run").mockImplementation(async (conn: db.Db, sql: string, ...params: db.SqlParams) => {
+    const result = await write(conn, sql, ...params);
+    if (conn === target) written += Number(result.changes);
     return result;
   });
   vi.spyOn(db, "exec").mockImplementation((conn, sql) => {
