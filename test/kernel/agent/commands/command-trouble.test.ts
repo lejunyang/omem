@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { commandLoginNote } from "../../../../src/kernel/agent/credentials/login-note.ts";
+import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { commandGateDir, gatePaths } from "../../../../src/kernel/agent/commands/command-gate.ts";
@@ -127,6 +129,40 @@ it("找不到程序：omem 自己查这一轮的 PATH，有就说有，没有就
   if (known.text.includes("PATH 里没有")) expect(known.text).toContain("omem setup desktop");
   await flushTroubles(app);
   expect((await troubles()).map((t) => t.title)).toContain("命令要的程序没装");
+});
+
+posixIt("垫片不算已安装，提示同一凭据唯一可用的子命令，不执行替代命令", async () => {
+  const absent = "standalone-fixture";
+  const register = async (subs: string[][]) => registerCredential("fixture", {
+    id: "account", name: "示例账号", async login() { return { user: "sample" }; },
+    provides: { commands: [{ name: absent }, ...subs.map(subcommand => ({ name: tool, subcommand }))] },
+  }, () => ({}), app);
+  let drop = await register([["project"]]);
+  try {
+    const guarded = commandGateDir(app)!;
+    vi.stubEnv("PATH", guarded + "/" + delimiter + process.env.PATH);
+    const help = tool + " project --help";
+    expect(await commandLoginNote(app, "owner")).toContain(help);
+    const miss = await wrapper(["list"], "", absent);
+    expect(miss.code).not.toBe(0);
+    expect(miss.err).toContain(help);
+    expect((await report({ command: absent, kind: "missing_tool" })).text).toContain(help);
+    await flushTroubles(app);
+    expect(await troubles()).toEqual([]);
+    // An actual missing dependency, an ambiguous match and a separate installation are different.
+    expect((await report({ command: "other", target: absent, kind: "missing_tool" })).text).not.toContain(help);
+    drop();
+    drop = await register([["project"], ["other"]]);
+    expect(await commandLoginNote(app, "owner")).toBe("");
+    drop();
+    drop = await register([["project;exit"]]);
+    expect(await commandLoginNote(app, "owner")).toBe("");
+    drop();
+    drop = await register([["project"]]);
+    writeFileSync(join(app.home, "bin-fixtures", absent), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    expect(await commandLoginNote(app, "owner")).toBe("");
+    expect((await wrapper([], "", absent)).code).toBe(0);
+  } finally { drop(); }
 });
 
 it("缺的是命令要用的包：照命令自己给的装法说，不说 PATH", async () => {

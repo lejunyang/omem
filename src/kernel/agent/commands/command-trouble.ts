@@ -15,13 +15,13 @@
  * Commands an agent backend's own shell runs outside any wrapper never reach omem: a login or permission
  * report about one is refused with "omem 没看到这条命令的执行".
  */
-import { accessSync, constants, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { dirname, join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { saveConfig } from "../../../core/config.ts";
 import { one, run } from "../../../core/db.ts";
-import { withAgentPath } from "../../../core/tools.ts";
+import { entryHint, programLookup, relatedEntry } from "./command-entry.ts";
 import { OWNER } from "../../../core/users.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { createAsk, registerAskHandler } from "../../asks/asks.ts";
@@ -68,7 +68,11 @@ const eligible = (ctx: ToolContext) => ctx.actor === "agent" && !!ctx.runId && c
  */
 export async function commandFailed(ctx: ToolContext, b: { command: string; args: string[]; cwd: string; code: number; output: string }) {
   if (!eligible(ctx)) return {};
-  if (credentialCommand(b.command, b.args) && (reportable(ctx) || borrowedAiLogin(ctx))) return {};
+  if (credentialCommand(b.command, b.args) && (reportable(ctx) || borrowedAiLogin(ctx))) {
+    // A wrapper with no underlying executable has no credential outcome to report.
+    const entry = b.code === 127 && relatedEntry(b.command, programLookup(ctx.commandSandbox?.profile.env));
+    return entry ? { notice: entryHint(b.command, entry) } : {};
+  }
   const holder = ctx.commandHomeUser ?? OWNER, seen = { plugin: "", program: baseName(b.command), argsHash: digest(b.args), holder, runId: ctx.runId! };
   if (b.code === 0) {
     await commandSucceeded(ctx.app, seen, () => true);
@@ -109,7 +113,9 @@ export async function reportCommandTrouble(ctx: ToolContext, a: TroubleReport) {
   // Run in a terminal that cannot run the protected commands (no run token there): not a sandbox, not a login.
   if (!last && ctx.tools?.has("run_protected_command")) {
     const { protectedCall, useToolInstead } = await import("../sandbox/protected-run.ts");
-    if (protectedCall(ctx, a.command, a.args)) return useToolInstead([a.command, ...a.args].join(" "));
+    const otherEntry = a.kind === "missing_tool" && (!a.target || a.target === a.command) &&
+      relatedEntry(a.command, programLookup(ctx.commandSandbox?.profile.env));
+    if (!otherEntry && protectedCall(ctx, a.command, a.args)) return useToolInstead([a.command, ...a.args].join(" "));
   }
   if (a.kind === "sandbox") return sandboxReport(ctx, runId, a, last);
   if (a.kind === "missing_tool") return missingTool(ctx, runId, a, last);
@@ -168,19 +174,6 @@ async function hostLogin(ctx: ToolContext, runId: string, a: TroubleReport & { k
   return out.join("\n");
 }
 
-/** The run's PATH as the host starts its processes with (spawn.ts launch), without omem's command wrappers. */
-function runPath(ctx: ToolContext) {
-  const env = withAgentPath({ ...process.env, ...ctx.commandSandbox?.profile.env });
-  const key = Object.keys(env).find(k => k.toUpperCase() === "PATH") ?? "PATH";
-  return (env[key] ?? "").split(delimiter).filter(d => d && isAbsolute(d) && !/[\\/]bin[\\/]guarded$/.test(d));
-}
-function findProgram(dirs: string[], program: string) {
-  for (const dir of dirs) {
-    const file = join(dir, program);
-    try { if (statSync(file).isFile()) { accessSync(file, constants.X_OK); return file; } } catch { /* next directory */ }
-  }
-  return null;
-}
 /** How omem installs the programs it knows (core/tools.ts OSDK_TOOLS, `omem setup`). */
 const INSTALL: Record<string, string> = {
   aad: "omem setup desktop", ffmpeg: "omem setup ffmpeg", ffprobe: "omem setup ffmpeg", uv: "omem setup documents", uvx: "omem setup documents",
@@ -204,7 +197,7 @@ async function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, la
   if (!/^[A-Za-z0-9][\w.+-]{0,99}$/.test(program)) throw new HttpError(400, "missing_tool 的 target 写找不到的那个程序名（不带路径）");
   if (last) last.reported = true;
   const seen = last ? "" : "omem 没看到这条命令的执行；下面是 omem 按这一轮的 PATH 查的，不是按你的报告。\n";
-  const dirs = runPath(ctx), found = findProgram(dirs, program);
+  const find = programLookup(ctx.commandSandbox?.profile.env), found = find(program);
   const view = sandboxView(ctx.commandSandbox);
   if (found && view) {
     const got = pathAccess(view, found);
@@ -213,6 +206,9 @@ async function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, la
   }
   await addRunEvent(app, runId, "status", { text: `Agent 报告找不到 ${program}：${a.why}`.slice(0, 600), commandTrouble: { program, reason: "missing_tool", found: found ?? null } });
   if (found) return seen + `omem 检查的 PATH 上有 ${program}（${shortPath(found)}）。实际执行的 shell 可能用了不同的 PATH。若换目录后才报错，保留原来的启动目录，在同一条命令里先 cd 到可写目录，再按原命令名重试。不要直接执行上面的路径。`;
+  // A missing dependency of another program still needs fixing, even when the dependency has a sibling.
+  const entry = program === baseName(a.command) && relatedEntry(program, find);
+  if (entry) return seen + entryHint(program, entry);
   const install = INSTALL[program];
   const printed = !install && last ? printedInstall(last.output, program) : null;
   if (printed) {
@@ -221,7 +217,7 @@ async function missingTool(ctx: ToolContext, runId: string, a: TroubleReport, la
     return `${program} 是这条命令要用的包，不是 PATH 上的程序。命令自己给的装法是 \`${printed}\`；装不装由本人定，已告诉本人，不要自己装。这一轮先换不需要它的办法，或告诉对方缺这个包。`;
   }
   await troubleFor(app, runId, "missing-tool", program, `找不到 ${program}${install ? `；安装：${install}` : ""}（${a.why}）`, last ? shown(last.command, last.args) : program);
-  return seen + `这台机器上这一轮的 PATH 里没有 ${program}（查了 ${dirs.length} 个目录）。` +
+  return seen + `这台机器上这一轮的 PATH 里没有 ${program}。` +
     (install ? `omem 知道怎么装：在运行 omem 的机器上执行 \`${install}\`；已告诉本人。` : "omem 不知道怎么装它；已记给本人。") +
     "这一轮先换别的办法，或告诉对方缺这个程序。";
 }
