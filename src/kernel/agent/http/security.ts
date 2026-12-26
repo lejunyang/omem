@@ -5,7 +5,7 @@ import { sep } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { tx, dbTurn, dbBegun, dbRead } from "../../../core/db.ts";
+import { tx, dbRead } from "../../../core/db.ts";
 import { clearOperationFact, listOperationFacts, operationEffectSchema, operationFactSchema, operationPluginSchema, setOperationFact } from "../commands/operation-facts.ts";
 import { protectedCommandsSchema } from "../../base/protected-commands.ts";
 import { declaredPaths } from "../credentials/credential-registry.ts";
@@ -21,13 +21,12 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
   server.get("/api/security/sandbox", async () => dbRead(async () => ({ ...await (await import("../run/own-run.ts")).sandboxStatus(app),
     conformance: await (await import("../sandbox/sandbox-conformance.ts")).conformanceStatus(app) })));
   server.post("/api/security/sandbox/conformance", async req => {
-    const { namedReport, runConformance } = await import("../sandbox/sandbox-conformance.ts");
+    const { namedReport, runConformance, conformanceStatus } = await import("../sandbox/sandbox-conformance.ts");
     (await import("../sandbox/sandbox.ts")).refreshSandboxSupport();
     await (await import("../sandbox/sandbox-recovery.ts")).recheckSandboxes(app, true);
     const report = await runConformance(app, { force: true });
     await audit(app, who(req), "sandbox.conformance.run", "security", { fingerprint: report.fingerprint, available: report.available });
-    // Just run on the current fingerprint: not stale.
-    return { ...namedReport(report), stale: false };
+    return await conformanceStatus(app) ?? { ...namedReport(report), stale: null };
   });
   server.get("/api/security/sandbox/grants", async () => {
     const { listGrants } = await import("../sandbox/sandbox-grants.ts");
@@ -79,7 +78,7 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
     // The sandbox settings are part of the conformance matrix's fingerprint: run it again for the new ones.
     const conformance = await import("../sandbox/sandbox-conformance.ts");
     (await import("../sandbox/sandbox-recovery.ts")).clearSandboxFaults(app);
-    void dbTurn(() => conformance.refreshConformance(app)).catch(e => console.warn("[omem] 改沙箱设置后重跑兼容矩阵失败：" + e.message)); await dbBegun();
+    await app.events.emit("sandbox.settings.saved");
     return { ...status, conformance: await conformance.conformanceStatus(app) };
   });
   const requireProtectedCommandOwner = (req: FastifyRequest) => {
@@ -100,6 +99,7 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
     Object.assign(app.config, next);
     commandGateDir(app);
     await audit(app, who(req), "command.protected.settings", "security", { commands: commands.map(c => c.name) });
+    await app.events.emit("sandbox.settings.saved");
     return { commands: app.config.security.protectedCommands };
   });
   server.get("/api/security/egress", async () => (await import("../egress/egress-run.ts")).egressStatus(app));
@@ -109,6 +109,7 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
     await saveConfig(next,app.home);
     Object.assign(app.config,next);
     await audit(app,who(req),"egress.settings","security",{ mode:egress.mode });
+    await app.events.emit("sandbox.settings.saved");
     return egress;
   });
   const rulesView = () => {
@@ -131,6 +132,7 @@ export function registerSecurityRoutes(server: FastifyInstance, app: App) {
       })));
     commandGateDir(app);
     await audit(app, who(req), "operation.rules", "security", { count: rules.length });
+    await app.events.emit("sandbox.settings.saved");
     return rulesView();
   });
   server.get("/api/security/operation-facts", async req => {

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { commandSandboxArgs } from "../../../../src/kernel/agent/backends/catalog.ts";
 import { assessAll, gateUpgrade, keepForGate } from "../../../../src/kernel/agent/sandbox/conformance-gate.ts";
-import { assessExecutorPrograms, probePrograms } from "../../../../src/kernel/agent/sandbox/conformance-commands.ts";
+import { assessExecutorPrograms, backendFiles, probePrograms } from "../../../../src/kernel/agent/sandbox/conformance-commands.ts";
 import { sandboxSupport } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import type { ConformanceFailure, ConformanceReport } from "../../../../src/kernel/agent/sandbox/sandbox-conformance.ts";
 
@@ -75,7 +75,7 @@ it("全类型试验只在临时目录清空筛选，旧失败和资料读不到�
   complete.plans = [
     { id: "own-rw", name: "可写", status: "done", checks: [{ id: "data-view", status: "ok" }] },
     { id: "own-ro", name: "只读", status: "done", checks: [{ id: "data-view", status: "ok" }] },
-    { id: "backend:example", name: "示例后端", status: "done", checks: [{ id: "backend-sandbox", status: "skipped", reason: "留待会话验证" }] },
+    { id: "backend:example", name: "示例后端", status: "done", checks: [{ id: "backend-entry", status: "ok" }, { id: "backend-sandbox", status: "skipped", reason: "留待会话验证" }] },
   ];
   const result = await assessAll(home, async (own, commands) => {
     expect(commands).toEqual(["example"]);
@@ -88,6 +88,8 @@ it("全类型试验只在临时目录清空筛选，旧失败和资料读不到�
   expect(result.ok).toBe(true);
   expect(result.incomplete).toBe(false);
   expect(result.lines.join("\n")).toContain("留待会话验证");
+  const unchecked = { ...complete, plans: complete.plans.map(p => ({ ...p, checks: p.checks.filter(c => c.id !== "backend-entry") })) };
+  expect(await assessAll(home, async () => ({ report: unchecked, failures: [] }))).toMatchObject({ ok: false, incomplete: true });
   const executor = { id: "executor-commands", status: "skipped" as const, reason: "无法静态确认 example" };
   const uncertain: ConformanceReport = { ...complete, plans: [...complete.plans, { id: "executor", name: "执行器", status: "done", checks: [executor] }] };
   const trial = await assessAll(home, async () => ({ report: uncertain, failures: [] }));
@@ -116,7 +118,7 @@ it("没有快照、旧快照缺清单时标明覆盖不完整，仍试现有计�
   const complete = report();
   complete.plans = [
     ...["own-rw", "own-ro"].map(id => ({ id, name: id, status: "done" as const, checks: [{ id: "data-view", status: "ok" as const }] })),
-    { id: "backend:example", name: "示例后端", status: "done", checks: [] },
+    { id: "backend:example", name: "示例后端", status: "done", checks: [{ id: "backend-entry", status: "ok" }] },
   ];
   const probe = vi.fn(async () => ({ report: complete, failures: [] }));
   const missing = await assessAll(home, probe);
@@ -137,6 +139,28 @@ it("没有快照、旧快照缺清单时标明覆盖不完整，仍试现有计�
   expect(partial.lines.join("\n")).not.toContain(".fixture-login");
   keepForGate(home, [], [], [], complete.plans);
   expect(await assessAll(home, probe)).toMatchObject({ ok: true, incomplete: false });
+});
+
+it.skipIf(process.platform !== "linux")("静态核实后端程序和固定入口脚本，既不启动也不泄露路径", () => {
+  const script = join(root, "entry with spaces.mjs"), marker = join(root, "executed");
+  writeFileSync(script, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "started")`);
+  const profile = agentProfileSchema.parse({ id: "example", transport: "acp", command: process.execPath, args: [script, "--serve"] });
+  const files = backendFiles(profile, { file: process.execPath, prefix: [] });
+  expect(files).toEqual([process.execPath, script]);
+  const probe = (backendFiles: string[], unknownScript = false) => {
+    const r = spawnSync(process.execPath, ["src/kernel/agent/sandbox/sandbox-conformance-probe.ts", "one", "backend-entry", JSON.stringify({ backendFiles, unknownScript })],
+      { encoding: "utf8", env: { HOME: root, PATH: "/usr/bin:/bin" } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain(root);
+    return JSON.parse(r.stdout);
+  };
+  expect(probe(files)).toMatchObject({ status: "ok" });
+  expect(probe([process.execPath], true)).toMatchObject({ status: "skipped" });
+  expect(probe([script])).toMatchObject({ status: "fail", reason: expect.stringContaining("不可执行") });
+  rmSync(script);
+  expect(probe(files)).toMatchObject({ status: "fail", reason: expect.stringContaining("不可读") });
+  expect(probe([root])).toMatchObject({ status: "fail", reason: expect.stringContaining("不可执行") });
+  expect(existsSync(marker)).toBe(false);
 });
 
 it.skipIf(process.platform !== "linux")("后端自检要收到每个目录的写入回执，空输出和只做了一半都不能通过", () => {

@@ -294,6 +294,7 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
     const profile = await addRegistryAgent(agent, next, app.home, b.via);
     await saveConfig(next, app.home);
     Object.assign(app.config, next);
+    await app.events.emit("sandbox.settings.saved");
     return { profile, agents: await listAgentProfiles(app, who(req)) };
   });
 }

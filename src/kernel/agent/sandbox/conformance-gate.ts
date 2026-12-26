@@ -94,12 +94,13 @@ export async function assessAll(home: string, matrix?: Matrix): Promise<GateResu
     const unavailable = report.plans.filter(p => p.status === "unavailable");
     const missing = ["own-rw", "own-ro"].filter(id => !report.plans.find(p => p.id === id)?.checks.some(c => c.id === "data-view" && c.status === "ok"));
     const backends = report.plans.filter(p => p.id.startsWith("backend:"));
+    const unchecked = backends.filter(p => p.status === "done" && !p.checks.some(c => c.id === "backend-entry" && c.status !== "skipped"));
     const ran = new Set(backends.map(p => sha256(p.id)));
     const absent = last?.backends?.filter(id => !ran.has(id)).length ?? 0;
     const unknown = [!last?.commands && "凭据命令清单", !last?.logins && "登录遮罩清单", !last?.backends && "后端计划清单"].filter(Boolean);
     const unresolved = checks.some(c => c.id === "executor-commands" && (c.status === "skipped" ||
       [c.detail?.different, c.detail?.uncertain].some(names => Array.isArray(names) && names.length)));
-    const incomplete = !!(unknown.length || unavailable.length || missing.length || !backends.length || absent || unresolved);
+    const incomplete = !!(unknown.length || unavailable.length || missing.length || !backends.length || absent || unresolved || unchecked.length);
     const lines = [
       "本人本地运行试验（require，全部类型）。现有设置未改动。",
       `${report.plans.length} 个计划，${checks.filter(c => c.status === "ok").length} 项通过，${failures.length} 项失败，${unavailable.length} 个计划不可用，${checks.filter(c => c.status === "skipped").length} 项跳过。`,
@@ -107,6 +108,7 @@ export async function assessAll(home: string, matrix?: Matrix): Promise<GateResu
       ...(unresolved ? ["覆盖不完整，执行器有未核实的程序入口，请在实际运行中确认。"] : []),
       ...(!last?.logins ? ["只查命令位置，跳过启动抽查。"] : []),
       ...(!backends.length ? ["没有找到已安装的本地后端。"] : []),
+      ...unchecked.map(p => `· ${p.name} 未核实启动程序是否可用。`),
       ...(absent ? [`服务上次检查的 ${absent} 个后端计划本次未覆盖。独立试验不加载插件，请在设置里复查。`] : []),
       ...missing.map(id => `${id} 无法确认资料可读且不能写回。`),
       ...unavailable.map(p => `· ${p.name} 未执行，${p.reason}`),

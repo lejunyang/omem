@@ -33,6 +33,9 @@ type Context = {
   state?: { dir: string; file: string; content: string; other: string };
   /** State folders the backend writes (a backend's own plan). */
   stateDirs?: string[];
+  /** The resolved executable, then any fixed script files. Never execute these to inspect them. */
+  backendFiles?: string[];
+  unknownScript?: boolean;
   /** How a backend runs one command in the sandbox of its own, without a model. */
   backendSandbox?: { command: string; args: string[]; caches?: string[] };
   /** Commands the credential plugins or the owner declare, installed on this machine. */
@@ -231,6 +234,20 @@ function check(id: string, ctx: Context, home: string): Verdict | Promise<Verdic
       } catch (error) { return fail(`声明的状态目录（${tilde(dir)}）用不了：${(error as Error).message}`); }
       if (existsSync(join(home, ctx.state.other))) return fail(`没有声明的登录目录 ${tilde(join(home, ctx.state.other))} 在执行器里看得到`);
       return ok();
+    }
+    case "backend-entry": {
+      if (!ctx.backendFiles?.length) return fail("未能定位后端启动程序");
+      for (const [index, file] of ctx.backendFiles.entries()) {
+        try {
+          const stat = statSync(file);
+          if (stat.isFile() && stat.size > 0) {
+            accessSync(file, index === 0 ? constants.X_OK : constants.R_OK);
+            continue;
+          }
+        } catch { /* Only the type of the inaccessible file belongs in the report. */ }
+        return fail(index === 0 ? "沙箱里的后端启动程序不可执行" : "沙箱里的后端入口脚本不可读");
+      }
+      return ctx.unknownScript ? skipped("无法静态确认后端启动脚本，未运行配置的参数") : ok();
     }
     case "backend-state": {
       if (!ctx.stateDirs) return skipped("这个计划不是某个后端的");
