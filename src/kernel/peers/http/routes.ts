@@ -202,10 +202,12 @@ export async function registerDeviceRoutes(server: FastifyInstance, app: App, re
     }
     const id = `${b.peer}-${b.agent}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
     if (allProfiles(app.config).some((p) => p.id === id && !(p.peer?.id === b.peer && p.peer.agent === b.agent))) throw new HttpError(409, `已经有名为 ${id} 的 Agent 配置`);
-    const rest = app.config.agents.profiles.filter((p) => !(p.peer?.id === b.peer && p.peer.agent === b.agent));
+    const next = structuredClone(app.config);
+    const rest = next.agents.profiles.filter((p) => !(p.peer?.id === b.peer && p.peer.agent === b.agent));
     const name = `${(b.name ?? b.agent).replace(/\s*\(ACP\)$/, "")}（${b.peer}）`;
-    app.config.agents.profiles = [...rest, { id, name, transport: "acp", command: "omem", args: [], env: {}, idleTimeoutMs: 600_000, peer: { id: b.peer, agent: b.agent } }];
-    await saveConfig(app.config, app.home);
+    next.agents.profiles = [...rest, { id, name, transport: "acp", command: "omem", args: [], env: {}, idleTimeoutMs: 600_000, peer: { id: b.peer, agent: b.agent } }];
+    await saveConfig(next, app.home);
+    Object.assign(app.config, next);
     return peerView();
   });
   // A device paired with us asks to forget it: the token it holds stops working.
