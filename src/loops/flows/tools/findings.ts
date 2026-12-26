@@ -14,7 +14,7 @@ import { one } from "../../../core/db.ts";
 import { def } from "../../../kernel/tools/registry.ts";
 import { requireContextOpen } from "../../../kernel/modules/context-classes.ts";
 import { writeSpace } from "../../../kernel/tools/scope.ts";
-import { citeText } from "../../../context/sources/links/cite-anchors.ts";
+import { renderCitedRows } from "../../../context/sources/tools/resolve.ts";
 import { CHAT_ASPECTS, CHAT_KIND_CODES, PERSON_ASPECTS, currentFact, retractProfileFact, writeProfileFact, readProfile } from "../../../context/sources/profiles.ts";
 
 // ------------------------------------------------------------------ 整理结果与画像 (docs/v2/context/source-findings.md)
@@ -111,19 +111,21 @@ export function registerFindingTools() {
       const readers = readersFor(ctx);
       const list = await listFindings(ctx.app, readers, { item: a.item_id, source: a.source?.replace(/^src:/, "").replace(/#.*$/, ""), chat: a.chat_id, since: a.since, before: a.before, limit: a.limit ?? 50, scope: ctx.spaces });
       if (!list.length) return "没有整理结果（或你看不到它们引用的材料）。";
-      return (await seqMap(list, async (f) => {
+      const rows = await seqMap(list, async (f) => {
         // Revising a finding can replace a private source with a public one. Its former id and
         // the explanation of that change belong with the former version.
         const chain = f.revises && (a.include_revised || readers.length > 1) ? await findingChain(ctx.app, f.id, readers, ctx.spaces) : [];
         const shown = (id: string | null) => readers.length === 1 || !id || chain.some(x => x.id === id);
         const current = shown(f.revises) ? f : { ...f, revises: null };
-        const line = await citeText(ctx.app, `sf:${f.id}`, findingLine(current, ctx.app.config.timezone));
-        if (!a.include_revised || !f.revises) return line;
+        const row = { holder: `sf:${f.id}`, text: findingLine(current, ctx.app.config.timezone) };
+        if (!a.include_revised || !f.revises) return row;
         const reason = current.revises && chain.find((x) => x.id === f.id)?.reason;
         const older = chain.filter((x) => x.id !== f.id && x.createdAt <= f.createdAt);
-        if (readers.length > 1 && !older.length) return line;
-        return `${line}${reason ? `\n  修订依据：${reason}` : ""}\n  之前的版本：\n${older.map((x) => `    · ${x.id} [${x.kind}] ${x.summary}（${x.by}${x.reason && shown(x.revises) ? `；当时的修订依据：${x.reason}` : ""}）`).join("\n")}`;
-      })).join("\n");
+        if (readers.length > 1 && !older.length) return row;
+        const history = `${reason ? `\n  修订依据：${reason}` : ""}\n  之前的版本：\n${older.map((x) => `    · ${x.id} [${x.kind}] ${x.summary}（${x.by}${x.reason && shown(x.revises) ? `；当时的修订依据：${x.reason}` : ""}）`).join("\n")}`;
+        return { ...row, history };
+      });
+      return renderCitedRows(ctx, rows);
     },
   });
 
@@ -197,8 +199,11 @@ export function registerFindingTools() {
       requireContextOpen("people", "读画像");
       const p = await readProfile(ctx.app, readersFor(ctx), a.subject, { includeStale: a.include_stale, scope: ctx.spaces });
       const head = `${p.subject}${p.name ? `「${p.name}」` : ""}`;
-      if (!p.facts.length) return `${head}：还没有你能看到的画像事实。`;
-      return `${head}\n${(await seqMap(p.facts, (f) => citeText(ctx.app, `pf:${f.id}`, `- ${f.id} [${f.aspect}${f.topic ? `：${f.topic}` : ""}] ${f.text}${f.itemId ? `（事项 ${f.itemId}）` : ""}${f.stale ? "（过期）" : ""}\n  ${f.refs.join(" ")} · 更新于 ${f.updatedAt.slice(0, 10)} · ${f.by}`))).join("\n")}`;
+      const rows = p.facts.map(f => ({
+        holder: `pf:${f.id}`,
+        text: `- ${f.id} [${f.aspect}${f.topic ? `：${f.topic}` : ""}] ${f.text}${f.itemId ? `（事项 ${f.itemId}）` : ""}${f.stale ? "（过期）" : ""}\n  ${f.refs.join(" ")} · 更新于 ${f.updatedAt.slice(0, 10)} · ${f.by}`,
+      }));
+      return renderCitedRows(ctx, rows, rows.length ? head : `${head}：还没有你能看到的画像事实。`);
     },
   });
 }

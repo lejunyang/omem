@@ -238,6 +238,43 @@ it("记忆能读，也要从来源和正文中去掉双方不能打开的引用"
   }
 });
 
+it("记忆主题、大纲、整理结果各版和画像里的链接，逐条核对文字与目标", async () => {
+  const { app, act, call, read, note } = await setup();
+  const hidden = await note("private.md", "未公布的规则");
+  const chat = await upsertSource(app, { spaceId, kind: "chat", uri: "lark:oc_demo", title: "示例群", text: "项目介绍" });
+  const refs = [`src:${chat.id}#L1`];
+  const link = (where: string) => `[内部${where}](src:${hidden.id}#L1)`;
+  const open = `[项目介绍](${refs[0]})`;
+  const memory = await remember(app, { spaceId, kind: "fact", subject: `流程 ${link("主题")}`, content: open, sourceRefs: refs });
+  const outline = await note("plan.md", `流程 ${link("章节")} 与 ${open}`);
+  const first = await recordFinding(app, { kind: "info", summary: "第一版", refs }, writer);
+  const second = await reviseFinding(app, first, { patch: { summary: `第二版 ${link("旧摘要")}` }, reason: `调整 ${link("旧依据")}` }, writer);
+  await reviseFinding(app, second, { patch: { summary: `第三版 ${link("摘要")} 与 ${open}` }, reason: `更新 ${link("依据")}` }, writer);
+  const subject = "chat:oc_demo";
+  await writeProfileFact(app, { subject, aspect: "purpose", text: `讨论 ${link("画像")} 与 ${open}`, refs }, writer);
+  const views = async () => [
+    await read(`mem:${memory.id}`),
+    await call("source_outline", { source: outline.id }),
+    await call("read_findings", { source: chat.id, include_revised: true }),
+    await call("read_profile", { subject }),
+  ];
+  await setVisibility(app, hidden.id, "restricted");
+  const original = await views();
+  for (const result of original) expect(result.text).toContain(hidden.id);
+  for (const where of ["旧摘要", "旧依据", "摘要", "依据"]) expect(original[2].text).toContain(link(where));
+  await act(false);
+  expect(await views()).toEqual(original);
+  await act(true);
+  for (const result of await views()) {
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain(open);
+    expect(result.text).not.toContain(hidden.id);
+    expect(result.text).not.toContain("内部");
+  }
+  await setVisibility(app, hidden.id, "restricted", ["reader"]);
+  expect(await views()).toEqual(original);
+});
+
 it("为成员查代码符号时，定义、调用方、导入方和被调用文件均受材料权限限制", async () => {
   const { app, act, call } = await setup();
   const code = (uri: string, text: string) => upsertSource(app, { spaceId, kind: "code", uri, title: uri, text });

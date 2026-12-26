@@ -10,7 +10,7 @@ import { retimeIngest } from "../jobs/ingest.ts";
 import { beneficiaryFor, readersFor } from "../../../kernel/identity/run-subjects.ts";
 import { OWNER } from "../../../core/users.ts";
 import { truncate, HttpError } from "../../../core/util.ts";
-import { resolveSource } from "./resolve.ts";
+import { resolveSource, visibleRefText } from "./resolve.ts";
 import {
   LEVEL_LABELS, type Level, LEVELS, setNodeLevel, selectSources, setAttention, NOTE_KINDS, sourceNotes,
   removeSourceNote, addSourceNote, NOTE_LABELS, attentionRuleSchema, listAttentionRules, deleteAttentionRule,
@@ -39,7 +39,7 @@ export function registerSourceOutlineTool() {
       const lines = [`材料 ${s.id} · ${s.uri}`];
       if (o.symbols.length) lines.push(...o.symbols.map((y) => `- ${y.kind} ${y.qname}  L${y.line_start}-${y.line_end}${y.exported ? " (export)" : ""}  ${truncate(y.signature, 120)}`));
       else lines.push(...[...new Map(o.sections.map((c) => [c.path || c.title, c])).values()].map((c) => `- ${c.path || c.title}  L${c.line_start}-${c.line_end}`));
-      return lines.join("\n");
+      return visibleRefText(ctx, lines.join("\n"));
     },
   });
 }

@@ -1,6 +1,6 @@
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { one, all } from "../../../core/db.ts";
-import { seqEvery, seqFilter } from "../../../core/seq.ts";
+import { seqEvery, seqFilter, seqMap } from "../../../core/seq.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { recordReadMessages } from "../../../kernel/base/message-origins.ts";
 import { citeText, anchorsOf, citedPassage } from "../links/cite-anchors.ts";
@@ -42,8 +42,8 @@ export async function renderMemorySource(ctx: ToolContext, id: string): Promise<
   );
   if (!r) throw new HttpError(404, `记忆不存在：${id}`);
   const refs = r.source_refs ? JSON.parse(r.source_refs) as string[] : [];
-  const visible = await visibleRefBatch(ctx, [r.content], refs);
-  return citeText(ctx.app, `mem:${r.id}`, `记忆 ${r.id} · ${r.space_id}:${r.kind}${r.subject ? ` · ${r.subject}` : ""} · ${r.status} · ${r.created_at.slice(0, 10)}\n来源：${visible.refs(refs).join("、") || "（无）"}\n引用格式：[文字](mem:${r.id})\n\n${visible.text(r.content)}`);
+  const visible = await visibleRefBatch(ctx, [r.subject ?? "", r.content], refs);
+  return citeText(ctx.app, `mem:${r.id}`, `记忆 ${r.id} · ${r.space_id}:${r.kind}${r.subject ? ` · ${visible.text(r.subject)}` : ""} · ${r.status} · ${r.created_at.slice(0, 10)}\n来源：${visible.refs(refs).join("、") || "（无）"}\n引用格式：[文字](mem:${r.id})\n\n${visible.text(r.content)}`);
 }
 
 /** Check each reference once across the prose and source lists of this response. Never reuse across calls. */
@@ -62,6 +62,14 @@ export async function visibleRefBatch(ctx: ToolContext, texts: string[], refs: s
 /** Keep the prose of a shared record without advertising links the readers cannot follow. */
 export async function visibleRefText(ctx: ToolContext, text: string): Promise<string> {
   return (await visibleRefBatch(ctx, [text], [])).text(text);
+}
+
+/** Check links in the whole listing together. Only the current text uses each record's citation anchors. */
+export async function renderCitedRows(ctx: ToolContext, rows: { holder: string; text: string; history?: string }[], heading = "") {
+  const visible = await visibleRefBatch(ctx, [heading, ...rows.flatMap(row => [row.text, row.history ?? ""])], []);
+  const lines = await seqMap(rows, async row => await citeText(ctx.app, row.holder, visible.text(row.text)) + visible.text(row.history ?? ""));
+  if (heading) lines.unshift(visible.text(heading));
+  return lines.join("\n");
 }
 
 /** A visible memory or annotation can point to other material the two readers do not share. */
