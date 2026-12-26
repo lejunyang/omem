@@ -37,7 +37,7 @@ omem 自己内置飞书。其他平台（Notion、GitHub、Google、Slack、Jira
 
 插件带几个工具（分组 `connect`，说明在 `skills/omem/references/connect.md`）和一个 Agent 档案（`connect-collector`，技能 `platform-capture`）。主助手的工具里有 `group:connect`；这些工具标了 `whenConnected`，只有这次运行的人连了这个插件的某个平台（连接正常）时才给（`Tool.available`、runner 的 `dropUnavailable`），没连平台的人和运行看不到它们。插件没有自己的侧栏页面，直接问主助手；大批量采集交给 `connect-collector`：
 
-- `connect_list`：本人连了哪些平台，各自的账号、接口地址和文档链接。
+- `connect_list` 列出当前可用的平台、账号、接口地址和文档链接。查多个平台时，宿主先排除自己没有连接且不支持共享的平台。其余逐个核对，仍优先用自己的连接。
 - `connect_request`：以本人的身份读接口。宿主带上令牌，只能发往这个平台的接口地址。GET 随便用；POST 只放行搜索、查询（最后一段路径含 search、query）、GraphQL query（不能是 mutation），以及少数已知只读的接口（Notion 的 search 和数据库查询，Dropbox 的列目录）。二进制内容不读，返回大小和类型。
 - `connect_save`：存成材料，`uri` 是 `<平台>:<平台上的编号>`，同一个编号再存就是更新。材料的 `origin_key` 也取这个值，不同成员采到同一个平台对象时能认出来。空间按调用者能写的范围检查（`saveSourceFor`）。
 

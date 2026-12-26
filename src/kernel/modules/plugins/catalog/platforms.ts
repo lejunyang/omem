@@ -5,7 +5,11 @@ import { HttpError, newId, now } from "../../../../core/util.ts";
 import { canWrite } from "../../../../core/users.ts";
 import { overrideFeatures } from "../../../identity/features.ts";
 import { loginProvider } from "../../../identity/connections/providers.ts";
-import { markShareable } from "../../../identity/connections/shareable-providers.ts";
+import { isShareable, markShareable } from "../../../identity/connections/shareable-providers.ts";
+import { callConnection, noteSharedUse } from "../../../identity/connections/connection-sharing.ts";
+import { listConnections } from "../../../identity/vault.ts";
+import { secretRevision } from "../../../base/secret-revision.ts";
+import type { ToolContext } from "../../../tools/context.ts";
 import { pluginConnection } from "../../../identity/connections/connections.ts";
 import { deleteSource, findSourceByUri } from "../../../../context/sources/store.ts";
 import { materialIntake } from "../../../identity/capture/arriving.ts";
@@ -51,6 +55,24 @@ const label = (provider: string) => loginProvider(provider)?.label ?? provider;
 /** The platform's own name in uris and origin keys: `figma` for `connect-figma`. */
 export const platformName = (provider: string) => provider.replace(/^connect-/, "");
 export const sourceUri = (provider: string, kind: string, id: string) => `${platformName(provider)}:${kind}/${id}`;
+
+/** 一次工具调用里问到第二个平台才读连接列表。只排除没连过又不能共享的平台，具体用谁的登录仍逐次核对。 */
+export function toolConnections(call: ToolContext, acting: ToolContext) {
+  const { app, userId } = acting;
+  let first: string | undefined;
+  let mine: { revision: number; providers: Promise<Set<string>> } | undefined;
+  return async (provider: string) => {
+    first ??= provider;
+    if (first !== provider && !isShareable(provider)) {
+      const revision = secretRevision(app.home);
+      if (mine?.revision !== revision) {
+        mine = { revision, providers: listConnections(app, userId).then(rows => new Set(rows.map(c => c.provider))) };
+      }
+      if (!(await mine.providers).has(provider)) return null;
+    }
+    return callConnection(app, acting, provider, use => noteSharedUse(call, use));
+  };
+}
 
 /** Keep what a reader gave as a source in a space this person may write. */
 export async function savePlatformDoc(app: App, input: { userId: string; spaceId: string; provider: string; kind: string; id: string; doc: PlatformDoc }) {

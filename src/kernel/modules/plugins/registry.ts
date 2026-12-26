@@ -16,7 +16,7 @@ import { registerProcessHooks, rememberGateScopes, stopDeviceProviders, subscrip
 import { registerFeatures } from "../../identity/features.ts";
 import { appConfig } from "../../identity/login/apps.ts";
 import { listConnections } from "../../identity/vault.ts";
-import { noteSharedUse, sharedConnectionOwner } from "../../identity/connections/connection-sharing.ts";
+import { sharedConnectionOwner } from "../../identity/connections/connection-sharing.ts";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
@@ -30,7 +30,7 @@ import { setPluginSpecSource } from "../../agent/prompt/specs.ts";
 import { CORE_TOOLS, TOOL_GROUPS } from "../../../agents/tool-help.ts";
 import { type HostTool, registerTool, saveSourceFor, unregisterTools, watchesFor } from "../../../agents/tools.ts";
 import type { ToolContext } from "../../tools/context.ts";
-import { platformList, registerPlatform } from "./catalog/platforms.ts";
+import { platformList, registerPlatform, toolConnections } from "./catalog/platforms.ts";
 import { pluginObjectKinds, registerObject, withObjectActions } from "./catalog/objects.ts";
 import { describeHooks, registerHook } from "./hooks/hooks.ts";
 import { htmlToMarkdown } from "../../../context/sources/html.ts";
@@ -101,7 +101,7 @@ async function asPlugin(env: PluginEnv, call: ToolContext) {
   return {
     ...await pluginContext(ctx.app, env, { userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, sourceSpaces: ctx.sourceSpaces ?? ctx.spaces }),
     // A connection shared with them is noted on the call, so the audit of a write names its owner too (objects.ts).
-    connection: async (provider: string) => (await import("../../identity/connections/connection-sharing.ts")).callConnection(ctx.app, ctx, provider, (use) => noteSharedUse(call, use)),
+    connection: toolConnections(call, ctx),
     saveSource: (input: PluginSourceInput) => saveSourceFor(ctx, input), watches: watchesFor(ctx), needAccess: (need: AccessNeed) => needAccessFor(ctx.app, userId, ctx.actor === "agent" ? ctx.runId : null, need) };
 }
 
