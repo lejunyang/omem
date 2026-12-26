@@ -2201,6 +2201,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | 29b | 分别在飞书群聊和机器人私聊主界面发送 `/topic 分析项目 A`，在新话题内追问（群里需 @ 机器人）；设置 `/context 群共用` 后重复；已有话题内再发 `/topic` | 以指令消息为话题根，取得真实话题 ID 后才启动任务；进度与答案在新话题内，追问接同一上下文，主会话不受影响；已有话题直接拒绝，不开话题、不启动 AI、不重置上下文；创建失败或无话题 ID 不启动 AI | 假 ACP 与假飞书客户端回归；2026-10-24 真实 Codex gpt-6.1-sol / low + 模拟话题绑定通过；真实飞书待验 |
 | 30 | 对助理说“建一个负责代码评审的 Agent，只读，用 review-steps 技能” | “Agent”页出现档案和技能（知识库 Git 有记录）；`/as code-reviewer 评审最近的改动` 结果发回当前会话 | 建档案云端已验；委派用假 Agent 验 |
 | 31 | `omem setup` | 交互式选择各部分；有 osdk 时下载并锁定向量模型、重排模型和 Docling 模型；选 Docling 时经 osdk 装 uv；没启动过服务也能勾选定时任务；最后可启动后台服务 | macOS 本机已验 uv / llama.cpp 安装与 Docling 依赖解析 |
+| 31a | 已配置云端或插件重排，执行 `omem setup rerank --model <目录>`，另试向导里的“开启本机重排” | 重排来源改为本机，云端参数、外部门槛保留。`--off` 只关闭重排。组件名、线程数或压缩参数填错时，安装前就报错 | `test/app/setup-rerank.test.ts`，模拟向导，不下载模型 |
 | 31b | `omem service start`，再 `status`、`restart`、`stop` | 服务 online、网页可开；日志在 ~/.omem/service/logs；stop 后不留进程 | macOS 本机已验 |
 | 31c | 让服务启动后两分钟内答不了网页（大数据目录刚开机），`omem service start` 或 `restart` | 打印“还在启动”，退出码 0，开机自启的 systemd 单元不记失败；等待期间进程崩溃重启或停掉时退出码 1（`stillStarting`） | 2026-12-10 单测 |
 | 31d | 临时目录的配置文件损坏，运行 `omem service logs -n 1`。再测远程日志读取的字节上限 | 分别打印两份日志的最后一行。末尾有换行也不会少一行。远程最多读 2,000,000 字节，遇到半个汉字时从下一个完整字符开始 | `test/app/service-environment.test.ts` |

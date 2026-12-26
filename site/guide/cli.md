@@ -124,18 +124,26 @@ omem doubao status | auth [--app <appId>] | send-test  # 查看豆包权限、�
 ```bash
 # 可选模型与组件安装（经 osdk）
 omem setup documents                                    # 安装 PDF、DOCX 解析器
-omem setup database [--check]                           # 换用 PostgreSQL，步骤见“系统”设置页
+omem setup database                                    # 选择 SQLite、PostgreSQL 或 MySQL
+omem setup database --check                            # 检查当前外部数据库的驱动、连接和表结构
 omem web test <提供方>                                   # 用填好的密钥试搜一次，计入用量
 omem setup embeddings --model bge-small-zh              # 开启本地向量检索（可选 bge-base-zh / bge-m3）
-omem setup rerank [--threads 16]                        # 开启本地重排模型 bge-reranker-v2-m3（--off 关闭；开几个进程、是否常驻在网页里调）
+omem setup rerank [--threads 16]                        # 改用本机重排模型，--off 关闭重排
+omem setup guard [--model 2b]                           # 安装本机决策模型，内存较少可选 08b
 omem setup desktop                                      # 安装或更新桌面与浏览器控制组件（aad）
 omem setup device                                       # 安装或更新 Android 设备工具（aactl）
 omem setup emulator                                     # 安装 WasmDroid 页面和系统镜像
 omem setup emulator --from ./local-data                 # 首次安装也可从本机导入原始发布文件
 omem setup emulator --check                             # 只校验已有文件
-omem setup ffmpeg [--concurrency 4 --auto lossy]        # 安装 ffmpeg 并配置附件自动压缩
+omem setup ffmpeg [--concurrency 4 --auto lossless]     # 安装 ffmpeg，并发 1 到 64 个，自动压缩选 lossless、lossy 或 off
 omem setup shell-gate [--check | --remove]              # 让 Agent 起的 bash、zsh 先找到 omem 的命令垫片（操作规则才拦得到）；--check 只检查
+```
 
+用 `omem setup rerank` 或在向导里选“开启本机重排”，都会把重排切到本机。已保存的云端接口参数和外部重排门槛会保留。服务正在运行时，重启后再检索。要切回云端或插件，在[重排设置](../settings/knowledge#重排)里选择来源。
+
+换向量模型前，命令会列出要清空和重算的数量。核对后给原命令加上 `--confirm-rebuild <确认码>` 再运行。
+
+```bash
 # 插件与场景包
 omem plugin list|install|remove|enable|disable          # 管理插件（支持本地目录、npm:包@版本、github:owner/repo#tag）
 omem plugin link <目录> / unlink <id>                    # 开发插件：直接链接本地目录并热重载
