@@ -404,7 +404,7 @@ async function openAcpOnce(profile: AgentProfile, opts: AcpOpenOptions & { toler
       }
     }
     if (!session) {
-      session = (await Promise.race([connection.newSession({ cwd: opts.cwd, mcpServers, ...system }), failed])) as SessionInfo;
+      session = (await Promise.race([connection.newSession({ cwd: opts.cwd, mcpServers, ...system, _meta: opts.newSessionMeta }), failed])) as SessionInfo;
       sessionId = session.sessionId!;
     }
     await opts.cleanup?.created(sessionId);

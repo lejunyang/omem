@@ -35,6 +35,15 @@ export async function registerIdeRoutes(server: FastifyInstance, app: App) {
     };
     ide.all(IDE_BASE, (a, b) => dbTurn(() => pass(a, b)));
     ide.all(`${IDE_BASE}/*`, (a, b) => dbTurn(() => pass(a, b)));
+  });
+  attachIdeUpgrade(app, server.server);
+  await registerIdeRelay(server, app);
+}
+
+export async function registerIdeRelay(server: FastifyInstance, app: App) {
+  await server.register(async (ide) => {
+    ide.removeAllContentTypeParsers();
+    ide.addContentTypeParser("*", (_req, _payload, done) => done(null));
     // A peer's web VS Code through this node (`omem peer open` of a peer reached via this one):
     // forwarded raw like /ide itself; the auth hook above already let only the owner in.
     const relay = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -50,5 +59,4 @@ export async function registerIdeRoutes(server: FastifyInstance, app: App) {
     ide.all("/api/peers/:id/remote/*", relay);
     ide.get("/api/peers/:id/api/ide/open", relay);
   });
-  attachIdeUpgrade(app, server.server);
 }

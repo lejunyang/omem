@@ -1,6 +1,7 @@
 import { dbLater, dbEvent } from "../../../core/db.ts";
 import type { FastifyInstance } from "fastify";
 import type { App } from "../../../core/app.ts";
+import { relayOnly } from "../../base/node-mode.ts";
 import { trustedLocal } from "../../http/origin.ts";
 import { ACP_PATH, serveAcp } from "../peer-acp.ts";
 import { OWNER, userForToken } from "../../../core/users.ts";
@@ -12,7 +13,11 @@ export async function attachPeerStreams(server: FastifyInstance, app: App) {
   // Before the server waits for its connections: the ones this keeps open would hold it.
   server.addHook("preClose", async () => peerBack.stopPeerBack(app));
   // Its WebSocket: upgrades skip the hooks, so the owner's token is checked here.
+  const relay = relayOnly(app);
   server.server.on("upgrade", async (req, socket, head) => dbEvent(async () => {
+    const m = /^\/api\/peers\/([^/?]+)(\/.*)$/.exec(req.url ?? "");
+    if (relay && !m && !peerBack.BACK_PATH.test(req.url ?? ""))
+      return void socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
     // Another device runs one of this device's agents (core/peer-acp.ts): the owner's token.
     if (ACP_PATH.test(req.url ?? "")) {
       const h = req.headers.authorization;
@@ -25,7 +30,6 @@ export async function attachPeerStreams(server: FastifyInstance, app: App) {
       }
       return dbLater(() => serveAcp(app, req, socket, head, user ?? OWNER));
     }
-    const m = /^\/api\/peers\/([^/?]+)(\/.*)$/.exec(req.url ?? "");
     if (!m) return;
     // A middle node passes on any upgrade of its owner, whatever the path: the device at the end
     // checks the token and the path itself, so a new tunnel there (a preview's port, …) needs no

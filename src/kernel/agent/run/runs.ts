@@ -4,7 +4,7 @@ import { cancelBoard, maintainBoards, settleBoardRun } from "../../../context/wo
 import { releaseRun } from "../backends/capacity.ts";
 import { finishCodeAssistantTurn, trySettleCodeChain } from "../../../loops/coding/tasks/code-chain.ts";
 import { timed } from "../../base/diagnostics/loop-monitor.ts";
-import { BACKUP_RUNS, backupOnly } from "../../base/node-mode.ts";
+import { BACKUP_RUNS, backupOnly, relayOnly } from "../../base/node-mode.ts";
 import { RunSetupError, runSetupFault } from "../../runs/run-setup.ts";
 import { SandboxStartError } from "../sandbox/sandbox.ts";
 import { recordRunStart } from "./run-scope.ts";
@@ -60,6 +60,7 @@ export async function createRun(
 ) {
   const { userId } = input;
   if (typeof userId !== "string" || !userId.trim()) throw new HttpError(400, "创建运行需要明确发起人");
+  if (relayOnly(app)) throw new HttpError(409, "这台处于纯中继模式，不能在本机发起任务");
   const id = newId("r");
   // Snapshot the maximum readable scope before the worker or a child can run.
   const asked = Array.isArray(input.input?.spaces) ? (input.input!.spaces as string[]) : null;
@@ -353,7 +354,7 @@ async function requeueCutOff(app: App) {
 }
 
 export async function startWorker(app: App) {
-  if (started) return;
+  if (started || relayOnly(app)) return;
   started = recovering = true;
   try { await requeueCutOff(app); } finally { recovering = false; }
   // Agent hosts still holding a turn wait for their run to take it back; those of runs that ended go (hosted.ts).
@@ -395,6 +396,7 @@ export async function queueReason(app: App, r: Run): Promise<string | null> {
     if (busy || older) return `等同一会话里前面的运行${busy ? `（${busy.id} 进行中）` : ""}${older ? `，前面还有 ${older} 个` : ""}`;
   }
   const cls = classOf(row);
+  if (relayOnly(app)) return "这台只转发设备请求，暂停本机运行";
   if (backupOnly(app) && cls !== "interactive" && !BACKUP_RUNS.has(row.kind)) return "这台只做备份：后台运行不开始，用途改回完整后接着跑";
   if (cls === "interactive") {
     const user = await personOf(app, row), mine = await runningFor(app, user), each = app.config.interactiveConcurrency;
@@ -445,6 +447,7 @@ async function claimRun(app: App, row: Row, person: string) {
 
 async function nextRunnable(app: App): Promise<Row | undefined> {
   // A backup-only instance (base/node-mode.ts) runs what someone starts and the trials another device sent; its other background and bulk runs wait in the queue.
+  if (relayOnly(app)) return;
   const backup = backupOnly(app);
   const open = ((backup ? ["interactive", "background"] : ["interactive", "background", "bulk", "check"]) as Cls[]).filter((c) => active[c] < limitOf(app, c));
   if (!open.length) return;
