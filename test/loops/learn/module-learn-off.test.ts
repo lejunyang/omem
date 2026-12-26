@@ -85,13 +85,16 @@ it("全开沿用学习分组、角色、任务、权限和表顺序，首页与�
     expect((await importText(rows.join("\n"))).json()).toEqual({ created: 1000, skipped: 1 });
     await run(app.db, `insert into cards(id, space_id, front, back, state, due_at, created_at, user_id)
       values ('other', 'personal', '其他用户', '', '{}', '', '', 'learner'), ('elsewhere', 'practice', '其他空间', '', '{}', '', '', 'owner')`);
+    for (const front of ["#include 的作用", "&#35; 表示什么"])
+      expect((await server.inject({ method: "POST", url: "/api/cards", payload: { front } })).statusCode).toBe(200);
     const exported = await server.inject("/api/cards/export.txt?space=personal");
     expect(exported.statusCode).toBe(200);
-    expect(exported.body.trimEnd().split("\n")).toHaveLength(1001 + 2);
+    expect(exported.body.trimEnd().split("\n")).toHaveLength(1003 + 2);
     expect(exported.body).toContain("测试问题\t测试答案");
     expect(exported.body).toContain("问题 0\t第一行<br>第二行");
     expect(exported.body).not.toContain("其他");
-    expect((await importText("\uFEFF" + exported.body)).json()).toEqual({ created: 0, skipped: 1001 });
+    expect(exported.body).toContain("&#35;include 的作用");
+    expect((await importText("\uFEFF" + exported.body + "# 备注\n")).json()).toEqual({ created: 0, skipped: 1003 });
     expect((await importText("例句\t释义\n\t缺少题面")).statusCode).toBe(400);
     expect(await one(app.db, "select id from cards where front = '例句'")).toBeUndefined();
     syncModules(closed);

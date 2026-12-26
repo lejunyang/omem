@@ -86,12 +86,13 @@ async function insertCard(app: App, input: NewCard) {
 export async function importCards(app: App, userId: string, spaceId: string, text: string) {
   if (!userId?.trim()) throw new HttpError(400, "创建卡片需要指定用户");
   const sep = text.includes("\t") ? "\t" : ";";
+  const html = /^#html:true\s*$/im.test(text);
   const pending = new Map<string, string>();
   let count = 0;
   for (const [i, line] of text.replace(/^\uFEFF/, "").split(/\r?\n/).entries()) {
     if (!line.trim() || line.startsWith("#")) continue;
     const [front, ...rest] = line.replace(/<br\s*\/?>/gi, "\n").split(sep);
-    const key = front.trim();
+    const key = (html ? front.replace(/^&#35;/, "#").replace(/^&amp;/, "&") : front).trim();
     if (!key) throw new HttpError(400, `第 ${i + 1} 行的卡片正面不能为空`);
     if (!pending.has(key)) pending.set(key, rest.join(sep));
     count++;
@@ -113,10 +114,12 @@ export async function importCards(app: App, userId: string, spaceId: string, tex
 /** Export only the text fields, with no limit from the paged web list. */
 export async function* exportCards(app: App, userId: string, spaceId = "") {
   const clean = (s: string) => s.replace(/\t/g, " ").replace(/\r?\n/g, "<br>");
+  // Anki treats a leading # as a comment. Protect a literal entity prefix as well.
+  const prompt = (s: string) => clean(s).replace(/^&/, "&amp;").replace(/^#/, "&#35;");
   yield "#separator:tab\n#html:true\n";
   for await (const c of iterate<{ front: string; back: string }>(app.db,
     "select front, back from cards where user_id = ? and (? = '' or space_id = ?) order by created_at desc, id desc", userId, spaceId, spaceId))
-    yield `${clean(c.front)}\t${clean(c.back)}\n`;
+    yield `${prompt(c.front)}\t${clean(c.back)}\n`;
 }
 
 export async function getCard(app: App, id: string) {
