@@ -6,7 +6,7 @@ import { accessibleSpaces } from "../../../core/users.ts";
 import { hostAccount, requireHostAccount } from "../../../kernel/identity/space-jobs.ts";
 import { runReadScope, runSpaceLimit, runUser } from "../../../kernel/identity/run-subjects.ts";
 import { json, newId, now, truncate } from "../../../core/util.ts";
-import { createRun, registerHandler, type RunContext } from "../../../kernel/agent/run/runs.ts";
+import { createRun, registerHandler, ResumeRunAt, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { stageResult } from "../../../loops/coding/tasks/stage-results.ts";
 import { readPage } from "../../wiki/store.ts";
 import { UNOPENED_PAGE_DAYS, unopenedWikiPages } from "../../search/search-log.ts";
@@ -348,7 +348,7 @@ registerHandler("quality-audit", async (ctx: RunContext) => {
       try {
         got = await checkPublished(ctx, c.spaceId, { slug: page.slug, title: page.meta.title, summary: page.meta.summary ?? "", kind: page.meta.kind ?? "page", body: page.body }, scope);
       } catch (e) {
-        if (ctx.signal.aborted) throw e;
+        if (ctx.signal.aborted || e instanceof ResumeRunAt) throw e;
         ctx.event("status", { text: `这一页没核完：${truncate((e as Error).message, 160)}` });
       }
       ctx.signal.throwIfAborted();

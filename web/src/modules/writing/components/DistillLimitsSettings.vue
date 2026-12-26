@@ -11,7 +11,7 @@ import SetRow from "../../settings/components/SetRow.vue";
  */
 type ScoutLimits = { batch: number; perDay: number; parallel: number };
 type Limits = {
-  writing: { runsPerDay: number; batch: number; dataBatch: number; pagesPerBatch: number };
+  writing: { runsPerDay: number; batch: number; dataBatch: number; pagesPerBatch: number; parallel: number };
   scouts: Record<"distill-scout" | "file-scout", ScoutLimits>;
   backfill: { runsPerDay: number; batch: number };
 };
@@ -47,8 +47,11 @@ const SCOUTS: { kind: keyof Limits["scouts"]; name: string; unit: string }[] = [
   <SetCard v-if="limits" id="set-distill-limits" title="提名、核查与写作的批次" :keys="['wiki']">
     <template #help>从回答和材料里提名的东西，先核查、再按批写成页面、经验、查法和口径。这里定每天最多跑几批、一批多少条。每一批是对应角色的一次运行，批数直接决定它一天花多少 AI 额度；角色用哪个 AI 在 Agent 页改。等着的提名比写的多时，调大写作的批数；想省额度就调小，设成 0 是先停掉。</template>
 
-    <SetRow label="写作：每天最多几批" hint="0–200；一批写一个空间里的一类提名。0 是先不写，提名照常攒着">
+    <SetRow label="写作：每天最多几批" hint="0–200，花谁的 AI 额度就算谁的；一批写一个空间里的一类提名。0 是先不写，提名照常攒着">
       <input class="input set-num" type="number" min="0" max="200" aria-label="写作每天最多几批" :value="limits.writing.runsPerDay" @change="(e) => setWriting('runsPerDay', e, 0, 200, '写作每天的批数')" />
+    </SetRow>
+    <SetRow label="写作：同时最多几批" hint="1–8；一个账号一次写一批，几个账号可以一起写" :off="!limits.writing.runsPerDay">
+      <input class="input set-num" type="number" min="1" max="8" aria-label="写作同时最多几批" :value="limits.writing.parallel" @change="(e) => setWriting('parallel', e, 1, 8, '同时写作的批数')" />
     </SetRow>
     <SetRow label="写作：一批几条提名" hint="1–50；页面、经验、查法、工作文件这几类">
       <input class="input set-num" type="number" min="1" max="50" aria-label="写作一批几条提名" :value="limits.writing.batch" @change="(e) => setWriting('batch', e, 1, 50, '写作一批的条数')" />
