@@ -7,6 +7,7 @@ import { createApiToken, createUser } from "../../../src/core/users.ts";
 import { getSpace, listSpaces } from "../../../src/core/spaces.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
+import { one } from "../../../src/core/db.ts";
 
 // Exercise the Web API against a real Git HTTP server, without external accounts.
 const app = await testApp();
@@ -55,7 +56,7 @@ it("automatically clones a Git address and schedules directory import", async ()
   const space = await response.json();
   expect(space.rootPath).toContain(join(app.home, "repos"));
   expect(execFileSync("git", ["-C", space.rootPath, "show", "HEAD:hello.ts"], { encoding: "utf8" })).toContain("hello = 1");
-  expect(app.db.prepare("select id from runs where kind='sync' and space_id='remote'").get()).toBeTruthy();
+  expect(await one(app.db, "select id from runs where kind='sync' and space_id='remote'")).toBeTruthy();
   const before = requests;
   expect((await post({ id: "remote", name: "重复", kind: "repo", rootPath: `${url}missing.git` })).status).toBe(409);
   expect(requests).toBe(before);

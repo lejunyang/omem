@@ -14,7 +14,7 @@ import type { WorktreeRef } from "../../../src/loops/coding/branch/worktree-inde
 import { git, refreshDefaultBaseRef } from "../../../src/core/git.ts";
 import { branchStatus, placeOnBranch, planBranch, changeBase, squashWorkBranch } from "../../../src/loops/coding/branch/code-branch.ts";
 import { hostRemote } from "../../../src/loops/coding/branch/delegation-remote.ts";
-import { run as sql, dbLater } from "../../../src/core/db.ts";
+import { run as sql, dbLater, one } from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
@@ -516,7 +516,7 @@ describe("a sync-only delegation, end to end", { timeout: 120000 }, () => {
       expect(shown).toEqual([]);
       const handoff = await finish(r.id);
       expect(handoff.input.handoff).toMatchObject({ kind: "code", runId: r.id });
-      const body = app.db.prepare("select text from messages where id=?").get((handoff.input.messageIds as string[])[0])?.text;
+      const body = (await one(app.db, "select text from messages where id=?", (handoff.input.messageIds as string[])[0]))?.text;
       expect(body).toEqual(expect.stringMatching(/仓库 shop，合并 main：rules\.txt/));
       expect(body).toContain("sync_abort");
       const relay = { action: "sync_owner", note: "需要你决定是否保留旧订单的退款规则。" };

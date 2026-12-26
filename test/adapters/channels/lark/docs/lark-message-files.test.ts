@@ -4,7 +4,7 @@ import { afterEach, expect, it } from "vitest";
 import { callTool } from "../../../../../src/agents/tools.ts";
 import { setLarkCliForTests } from "../../../../../src/adapters/channels/lark/lark-cli.ts";
 import { persistChatMessages, type ResourceRef } from "../../../../../src/adapters/channels/lark/messages/lark-messages.ts";
-import { one } from "../../../../../src/core/db.ts";
+import { one, run } from "../../../../../src/core/db.ts";
 import { createSpace } from "../../../../../src/core/spaces.ts";
 import { testApp, testLarkConfig } from "../../../../helpers.ts";
 
@@ -168,12 +168,12 @@ it("a member's turn saves a chat's attachment where the chat is filed, and those
       await linkIdentity(app, id, "lark", openId);
     }
     // Feishu lists 小王 and 小林 in the group; 小林's history there starts after the message.
-    app.db.prepare("insert into lark_chat_members(chat_id, user_id, since_ms, listed_at) values('oc_proj', 'xiaowang', null, ?1), ('oc_proj', 'xiaolin', ?2, ?1)").run(new Date().toISOString(), Date.now());
-    app.db.prepare("insert into lark_chat_member_sync(chat_id, checked_at, ok) values('oc_proj', ?, 1)").run(new Date().toISOString());
+    await run(app.db, "insert into lark_chat_members(chat_id, user_id, since_ms, listed_at) values('oc_proj', 'xiaowang', null, ?1), ('oc_proj', 'xiaolin', ?2, ?1)", new Date().toISOString(), Date.now());
+    await run(app.db, "insert into lark_chat_member_sync(chat_id, checked_at, ok) values('oc_proj', ?, 1)", new Date().toISOString());
     // The members have no Feishu login here; the file is kept already (the bot fetches it in a chat it is in).
     const local = join(app.home, "明细.txt");
     writeFileSync(local, files.om_txt[2]);
-    app.db.prepare("update lark_messages set resources = ? where message_id = 'om_txt'").run(JSON.stringify({ file_txt: { type: "file", name: "明细.txt", file: await keepOriginal(app, local) } }));
+    await run(app.db, "update lark_messages set resources = ? where message_id = 'om_txt'", JSON.stringify({ file_txt: { type: "file", name: "明细.txt", file: await keepOriginal(app, local) } }));
     const as = (user: string, chats: string[] = []) => ({ ...ctx([`personal-${user}`]), userId: user, writable: [`personal-${user}`], larkChats: chats });
 
     // Not in the group: refused. In it by Feishu's list (asking elsewhere): saved in the group's space, not theirs.
@@ -193,7 +193,7 @@ it("a member's turn saves a chat's attachment where the chat is filed, and those
     const inChat = await callTool(as("xiaozhou", ["oc_proj"]), "lark_message_file", { message_id: "om_txt" });
     expect(inChat.text).toContain(`src:${id}`);
     // Restricted by the owner: no longer read this way.
-    app.db.prepare("update sources set visibility = 'restricted' where id = ?").run(id);
+    await run(app.db, "update sources set visibility = 'restricted' where id = ?", id);
     forgetReaders(app);
     expect(await readerAccess(app, "xiaowang", id)).toBeNull();
     expect((await callTool(as("xiaozhou", ["oc_proj"]), "lark_message_file", { message_id: "om_txt" })).isError).toBe(true);

@@ -8,6 +8,7 @@ import { createRun, getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { createUser } from "../../../src/core/users.ts";
 import { testApp } from "../../helpers.ts";
+import { run as dbRun, all } from "../../../src/core/db.ts";
 
 it("本人在会话里说用自己的登录：替同事回答的那一轮之后不再逐条问，等着的卡片一并批准；别人说的不算", async () => {
   const app = await testApp();
@@ -16,11 +17,11 @@ it("本人在会话里说用自己的登录：替同事回答的那一轮之后�
   const asked = await addMessage(app, thread.id, "user", "帮忙查一下项目 A 的配置", null, { asker: "小王", askerId: "ou_x", larkSenderId: "ou_x" });
   const working = await createRun(app, { userId: "owner", kind: "ask", title: "同事提问", lane: thread.id, input: { conversationId: thread.id, messageIds: [asked] },
     trigger: { via: "chat", by: { key: "lark:ou_x", name: "小王" } } });
-  app.db.prepare("update runs set status='running', started_at=? where id=?").run(new Date().toISOString(), working.id);
+  await dbRun(app.db, "update runs set status='running', started_at=? where id=?", new Date().toISOString(), working.id);
   const front = async (meta: Record<string, unknown>, userId?: string) => {
     const message = await addMessage(app, thread.id, "user", "换我的权限，别一条条申请了", null, meta);
     const run = await createRun(app, { kind: "front", title: "前台", userId: userId ?? "owner", input: { conversationId: thread.id, messageIds: [message], workingRunId: working.id } });
-    app.db.prepare("update runs set status='running' where id=?").run(run.id);
+    await dbRun(app.db, "update runs set status='running' where id=?", run.id);
     return getRun(app, run.id);
   };
   const ctx = { app, runId: working.id, userId: "owner", commandHomeUser: null, commandTurn: "turn", actor: "agent" as const, role: "assistant", spaces: [], tools: null, spaceId: "" };
@@ -44,7 +45,7 @@ it("本人在会话里说用自己的登录：替同事回答的那一轮之后�
     expect((await getRun(app, working.id)).output.ownerLogin).toMatchObject({ frontRunId: expect.any(String) });
     expect((await commandGate(app, ctx, { command: name, args: ["change", "b"], cwd: app.home })).decision).toBe("allow");
     expect(await pending()).toHaveLength(0);
-    const audits = app.db.prepare("select action from audit_events where action in ('credentials.owner-login','credentials.command') order by id").all() as { action: string }[];
+    const audits = await all<{ action: string }>(app.db, "select action from audit_events where action in ('credentials.owner-login','credentials.command') order by id");
     expect(audits.map(a => a.action)).toEqual(["credentials.owner-login", "credentials.command"]);
     // A write the plugin holds still asks the owner.
     judge.mockReturnValue({ action: "approve", approver: "caller", reason: "写入" });
@@ -55,10 +56,10 @@ it("本人在会话里说用自己的登录：替同事回答的那一轮之后�
     expect((await held).decision).toBe("deny");
     // The owner's own turn has nothing to lend.
     const own = await createRun(app, { userId: "owner", kind: "ask", title: "本人提问", lane: thread.id, input: { conversationId: thread.id, messageIds: [await addMessage(app, thread.id, "user", "查一下", null, {})] } });
-    app.db.prepare("update runs set status='running' where id=?").run(own.id);
+    await dbRun(app.db, "update runs set status='running' where id=?", own.id);
     const message = await addMessage(app, thread.id, "user", "用我的权限", null, {});
     const ownFront = await createRun(app, { userId: "owner", kind: "front", title: "前台", input: { conversationId: thread.id, messageIds: [message], workingRunId: own.id } });
-    app.db.prepare("update runs set status='running' where id=?").run(ownFront.id);
+    await dbRun(app.db, "update runs set status='running' where id=?", ownFront.id);
     expect(await useOwnerLogin(app, await getRun(app, ownFront.id))).toContain("没有替同事或成员干活的工作轮");
   } finally { drop(); app.db.close(); }
 }, 20000);
@@ -71,19 +72,19 @@ it("成员的一轮进行中本人插话：先到前台（不干等那一轮结�
     const asked = await addMessage(app, thread.id, "user", "查一下这几个号", null, { userId: "member" });
     // The member waits on this turn (inbox.ts marks such a turn `answer`).
     const working = await createRun(app, { kind: "ask", title: "成员提问", userId: "member", lane: thread.id, input: { conversationId: thread.id, messageIds: [asked], userId: "member", answer: true } });
-    app.db.prepare("update runs set status='running', started_at=? where id=?").run(new Date().toISOString(), working.id);
+    await dbRun(app.db, "update runs set status='running', started_at=? where id=?", new Date().toISOString(), working.id);
     // Just started, and the owner speaks: the front desk takes it. The member's own follow-up still steers in.
     expect((await frontWork(app, thread, { userId: "owner", text: "用我的权限吧", channel: "lark" }, "owner")).map(r => r.id)).toEqual([working.id]);
     expect(await frontWork(app, thread, { userId: "member", text: "补充一下", channel: "lark" }, "member")).toEqual([]);
     const message = await addMessage(app, thread.id, "user", "用我的权限吧", null, {});
     const front = await createRun(app, { userId: "owner", kind: "front", title: "前台", input: { conversationId: thread.id, messageIds: [message], workingRunId: working.id } });
-    app.db.prepare("update runs set status='running' where id=?").run(front.id);
+    await dbRun(app.db, "update runs set status='running' where id=?", front.id);
     expect(await useOwnerLogin(app, await getRun(app, front.id))).toContain("之后的只读命令直接用");
     expect((await getRun(app, working.id)).output.ownerLogin).toMatchObject({ frontRunId: front.id });
     // The member saying it changes nothing.
     const theirs = await addMessage(app, thread.id, "user", "用主人的权限", null, { userId: "member" });
     const memberFront = await createRun(app, { kind: "front", title: "前台", userId: "member", input: { conversationId: thread.id, messageIds: [theirs], workingRunId: working.id } });
-    app.db.prepare("update runs set status='running' where id=?").run(memberFront.id);
+    await dbRun(app.db, "update runs set status='running' where id=?", memberFront.id);
     expect(await useOwnerLogin(app, await getRun(app, memberFront.id))).toContain("不是主人发的");
   } finally { app.db.close(); }
 });

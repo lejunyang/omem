@@ -8,7 +8,7 @@ import { beginNetworkAttempt, networkPoliciesView, networkProfile, networkReason
 import { candidateProfiles } from "../../../../src/kernel/agent/backends/choose-ai.ts";
 import { runRole } from "../../../../src/kernel/agent/run/runner.ts";
 import { createRun, addRunEvent, flushRunText, type RunContext } from "../../../../src/kernel/agent/run/runs.ts";
-import { all, dbLater } from "../../../../src/core/db.ts";
+import { all, dbLater, run as dbRun, one as dbOne } from "../../../../src/core/db.ts";
 import { threadTurn, releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
 import { createThread, addMessage, threadMessages, getThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { recoverSessionCleanup, sessionCleanup } from "../../../../src/kernel/agent/session/session-cleanup.ts";
@@ -311,16 +311,16 @@ it("defers session cleanup offline and preserves backend identity across derived
   await refreshNetworkPolicies(app);
   const cleanup = await sessionCleanup(app, await networkProfile(app, first), { cwd: app.home }, () => {});
   await cleanup.created("network-session");
-  app.db.prepare("update session_cleanup set ready=1, retry_at='' where session_id=?").run("network-session");
+  await dbRun(app.db, "update session_cleanup set ready=1, retry_at='' where session_id=?", "network-session");
   tunUp = false; await pollNetworkPolicies(app);
   await recoverSessionCleanup(app, () => {});
   expect(existsSync(first.env.FAKE_DELETE_LOG)).toBe(false);
-  expect(app.db.prepare("select attempts from session_cleanup where session_id=?").get("network-session")).toMatchObject({ attempts: 0 });
+  expect(await dbOne(app.db, "select attempts from session_cleanup where session_id=?", "network-session")).toMatchObject({ attempts: 0 });
   tunUp = true; await pollNetworkPolicies(app); await refreshNetworkPolicies(app, policy.id); await refreshNetworkPolicies(app, policy.id, true);
-  app.db.prepare("update session_cleanup set retry_at='' where session_id=?").run("network-session");
+  await dbRun(app.db, "update session_cleanup set retry_at='' where session_id=?", "network-session");
   await recoverSessionCleanup(app, () => {});
   expect(readFileSync(first.env.FAKE_DELETE_LOG, "utf8")).toContain("network-session");
-  expect(app.db.prepare("select session_id from session_cleanup where session_id=?").get("network-session")).toBeUndefined();
+  expect(await dbOne(app.db, "select session_id from session_cleanup where session_id=?", "network-session")).toBeUndefined();
 });
 
 it("validates and persists conditions via owner settings and reports local interfaces", async () => {

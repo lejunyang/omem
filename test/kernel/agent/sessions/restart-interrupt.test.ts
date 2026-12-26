@@ -7,6 +7,7 @@ import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread, threadMessages, updateThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { boot } from "../../../../src/main.ts";
 import { readyHome } from "../../../helpers.ts";
+import { one } from "../../../../src/core/db.ts";
 
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 
@@ -37,7 +38,7 @@ describe("an agent that ends its turn as cancelled by itself", async () => {
 
   it("omem stops right after (a restart signals the agent first): the run stays for the next start, nothing is said", async () => {
     const { t, r } = await turn();
-    await vi.waitFor(() => expect(app.db.prepare("select 1 from run_events where run_id = ? and data like '%改了一半%'").get(r.id)).toBeTruthy(), { timeout: 30_000 });
+    await vi.waitFor(async () => expect(await one(app.db, "select 1 from run_events where run_id = ? and data like '%改了一半%'", r.id)).toBeTruthy(), { timeout: 30_000 });
     stopWorker();
     await new Promise((ok) => setTimeout(ok, INTERRUPT_GRACE_MS + 3000));
     expect((await getRun(app, r.id)).status).toBe("running");

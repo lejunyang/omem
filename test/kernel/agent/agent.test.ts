@@ -8,6 +8,7 @@ import { listMemories } from "../../../src/context/memory/store.ts";
 import { importText } from "../../../src/context/sources/import.ts";
 import { boot } from "../../../src/main.ts";
 import { readyHome } from "../../helpers.ts";
+import { run as dbRun } from "../../../src/core/db.ts";
 
 describe("agent loop over ACP + MCP bridge", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-agent-"));
@@ -40,7 +41,7 @@ describe("agent loop over ACP + MCP bridge", async () => {
     saveAgentSpec(app, { name: "db-expert", description: "数据库问题", prompt: "回答数据库相关问题。" }, "user");
     const parent = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "调查", input: { spec: "x", task: "t", inline: true } });
     // Keep the worker away from the stand-in parent.
-    app.db.prepare("update runs set status = 'done' where id = ?").run(parent.id);
+    await dbRun(app.db, "update runs set status = 'done' where id = ?", parent.id);
     const r = await callTool({ app, runId: parent.id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner", spec: "investigator" }, "ask_agent", { name: "db-expert", question: "和小王什么时候同步" });
     expect(r.isError).toBe(false);
     expect(r.text).toMatch(/^db-expert 的回答（运行 r/);

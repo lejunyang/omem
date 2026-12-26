@@ -6,7 +6,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { search } from "../../../src/context/search/search.ts";
 import { readProcess } from "../../../src/context/search/read-process.ts";
 import { callTool } from "../../../src/agents/tools.ts";
-import { all } from "../../../src/core/db.ts";
+import { all, one } from "../../../src/core/db.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { setVisibility } from "../../../src/kernel/identity/visibility.ts";
@@ -45,9 +45,9 @@ it("按调用人和空间回读 id，融合重复命中，忽略受限、越界�
   const hidden = await doc("team", "受限材料");
   const other = await doc("personal", "私有资料");
   await setVisibility(app, hidden, "restricted");
-  const chunk = String(app.db.prepare("select id from chunks where source_id=?").get(good)!.id);
+  const chunk = String((await one(app.db, "select id from chunks where source_id=?", good))!.id);
   await writePage(app, "team", "intro", { meta: { title: "概览" }, body: "从这里开始" });
-  const page = String(app.db.prepare("select id from pages where slug='intro'").get()!.id);
+  const page = String((await one(app.db, "select id from pages where slug='intro'"))!.id);
   const refs: RetrievalRef[] = [good, hidden, other, "missing"].map(id => ({ type: "source", id }));
   refs.push({ type: "chunk", id: chunk }, { type: "page", id: page });
   const opts = { userId: "reader", spaces: ["team"] };
@@ -177,7 +177,7 @@ it("全文读进程和召回同时工作，超时、异常和无效结果保留�
   lookup.mockResolvedValueOnce([{ type: "memory", id: "" }]);
   expect(await search(app, "费用", { userId: "owner" })).toEqual(before);
   expect((await searchProviderStatus(app)).retrievers[0].lastError).toBeTruthy();
-  expect(app.db.prepare("select count(*) n from notifications where title like '检索提供者调用失败%'").get()?.n).toBe(1);
+  expect((await one(app.db, "select count(*) n from notifications where title like '检索提供者调用失败%'"))?.n).toBe(1);
 });
 it("搜索和被动记忆使用选中的重排，数量、非有限分数或超时回退本地", async () => {
   const { app, api } = await setup();

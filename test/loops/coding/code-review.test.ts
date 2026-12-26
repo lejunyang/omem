@@ -15,7 +15,7 @@ import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { recordReview, roundFindings } from "../../../src/loops/coding/review/review.ts";
 import { addRunEvent, createRun, runUser, getRun, runEvents, setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
-import { all, run, dbLater } from "../../../src/core/db.ts";
+import { all, run, dbLater, one as dbOne } from "../../../src/core/db.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { createUser, addMember, OWNER } from "../../../src/core/users.ts";
 import { startServer } from "../../../src/app/http/server.ts";
@@ -407,7 +407,7 @@ describe("a delegation driven by tasks", () => {
         expect(execFileSync("git", ["log", "--format=%B", "-n", "1", x.commits["shop-api"][0]], { cwd: wt.path, encoding: "utf8" })).toContain(`Omem-Task: T${x.seq}`);
       }
       // The helpers' runs are children of the round; their workspaces are given back.
-      const helpers = app.db.prepare("select id, status, input from runs where parent_id = ? and kind = 'agent' and json_extract(input, '$.helperOf') is not null order by created_at").all(r1.id) as { id: string; status: string; input: string }[];
+      const helpers = await all<{ id: string; status: string; input: string }>(app.db, "select id, status, input from runs where parent_id = ? and kind = 'agent' and json_extract(input, '$.helperOf') is not null order by created_at", r1.id);
       expect(helpers.map((h) => [h.status, JSON.parse(h.input).tasks])).toEqual([["done", [2]], ["done", [3]]]);
       for (const h of helpers) {
         const detail = { userId, executor: "host", workId: r1.id, roundId: r1.id, runId: h.id, space: "shop-api", operation: "setup" };
@@ -424,12 +424,12 @@ describe("a delegation driven by tasks", () => {
       const merged = readFileSync(join(wt.path, "refund.ts"), "utf8");
       expect(merged).not.toMatch(/^[<=>]{7}/m);
       for (const n of [1, 2, 3]) expect(merged).toContain(`export const t${n} =`);
-      const events = (app.db.prepare("select data from run_events where run_id = ? and type = 'status'").all(r1.id) as { data: string }[]).map((e) => JSON.parse(e.data).text as string);
+      const events = (await all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'status'", r1.id)).map((e) => JSON.parse(e.data).text as string);
       expect(events.some((e) => e.startsWith("已合并编码助手 1"))).toBe(true);
       expect(events.some((e) => e.startsWith("已合并编码助手 2"))).toBe(true);
       // A helper that stopped at “shall I go ahead?” was told to go on in the same session.
       if (userId === OWNER) for (const h of helpers) {
-        const said = (app.db.prepare("select data from run_events where run_id = ? and type = 'status'").all(h.id) as { data: string }[]).map((e) => JSON.parse(e.data).text as string);
+        const said = (await all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'status'", h.id)).map((e) => JSON.parse(e.data).text as string);
         expect(said.some((e) => e.includes("让它在同一会话里接着做"))).toBe(true);
       }
     } finally {
@@ -485,15 +485,15 @@ describe("a delegation driven by tasks", () => {
       expect((await workState(app, r1.id)).look).toBeNull();
 
       // The second look is recorded apart from the first, on its own model and session.
-      const looks = app.db.prepare("select check_name, profile_id from reviews where code_run_id = ? order by created_at").all(r1.id) as { check_name: string; profile_id: string }[];
+      const looks = await all<{ check_name: string; profile_id: string }>(app.db, "select check_name, profile_id from reviews where code_run_id = ? order by created_at", r1.id);
       expect(looks.find((x) => x.check_name === "review-business")?.profile_id).toBe("fake");
       expect(looks.find((x) => x.check_name === "review-business@复看")?.profile_id).toBe("fake2");
       expect(Object.keys((await workState(app, r1.id)).sessions ?? {})).toEqual(expect.arrayContaining(["review-business", "review-business@复看"]));
-      const child = app.db.prepare("select title, status from runs where parent_id = ? and json_extract(input, '$.secondLookOf') is not null").get(r1.id) as { title: string; status: string };
+      const child = (await dbOne<{ title: string; status: string }>(app.db, "select title, status from runs where parent_id = ? and json_extract(input, '$.secondLookOf') is not null", r1.id))!;
       expect(child).toMatchObject({ status: "done" });
       expect(child.title).toContain("复看：业务（fake2）");
       // The coder heard about both mid-turn, through its tool results.
-      const events = (app.db.prepare("select data from run_events where run_id = ? and type = 'status'").all(r2) as { data: string }[]).map((e) => JSON.parse(e.data).text as string);
+      const events = (await all<{ data: string }>(app.db, "select data from run_events where run_id = ? and type = 'status'", r2)).map((e) => JSON.parse(e.data).text as string);
       expect(events.filter((e) => e === "把评审的反馈交给了编码 Agent").length).toBeGreaterThanOrEqual(1);
     } finally {
       await server.close();

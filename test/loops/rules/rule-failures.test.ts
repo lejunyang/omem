@@ -7,6 +7,7 @@ import { larkChannelInstance } from "../../../src/adapters/channels/lark/channel
 import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { listNotifications, notificationHistory } from "../../../src/kernel/asks/notify.ts";
 import { testApp } from "../../helpers.ts";
+import { one } from "../../../src/core/db.ts";
 
 it("reports setup failures using the saved rule destination and falls back to the owner when chat delivery fails", async () => {
   const app = await testApp();
@@ -42,6 +43,6 @@ it("reports setup failures using the saved rule destination and falls back to th
     const { earlier } = await notificationHistory(app, latest.id, "owner");
     expect(earlier).toHaveLength(1);
     expect(latest).toMatchObject({ title: "规则「通知本人」执行失败（第 2 次）", link: `#/runs/${again.id}`, replaces: earlier[0].id });
-    expect(app.db.prepare("select read_at from notifications where id = ?").get(earlier[0].id)).toMatchObject({ read_at: expect.any(String) });
+    expect(await one(app.db, "select read_at from notifications where id = ?", earlier[0].id)).toMatchObject({ read_at: expect.any(String) });
   } finally { stopWorker(); await new Promise(resolve => setImmediate(resolve)); unregister(); setLarkClient(null); app.db.close(); }
 });

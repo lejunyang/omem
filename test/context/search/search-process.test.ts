@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { sqliteTestApp, testApp } from "../../helpers.ts";
-import { dbBackend } from "../../../src/core/db.ts";
+import { dbBackend, one, run } from "../../../src/core/db.ts";
 import { databaseTarget } from "../../../src/kernel/db/database.ts";
 import { ReadProcess, SearchTimeout, closeReadProcess, readProcess, readProcessPids } from "../../../src/context/search/read-process.ts";
 import { vectorIndex } from "../../../src/context/search/vectors/vectors.ts";
@@ -30,13 +30,13 @@ it("kills a synchronous read on its deadline, keeps HTTP responsive, and restart
     expect(ticks).toBeGreaterThan(1);
     expect(await reader.request({ op: "sql", sql: "select count(*) n from spaces", params: [] })).toEqual([{ n: 1 }]);
     await expect(reader.request({ op: "sql", sql: "delete from spaces", params: [] })).rejects.toThrow();
-    expect(app.db.prepare("select count(*) n from spaces").get()).toMatchObject({ n: 1 });
+    expect(await one(app.db, "select count(*) n from spaces")).toMatchObject({ n: 1 });
     if (dbBackend(app.db) === "postgres") {
       // The killed read's query stops on the server too (statement_timeout), not only in the process.
-      const running = () => (app.db.prepare("select count(*) n from pg_stat_activity where state = 'active' and query like '%1000000000%' and pid <> pg_backend_pid()").get() as { n: number }).n;
+      const running = async () => (await one<{ n: number }>(app.db, "select count(*) n from pg_stat_activity where state = 'active' and query like '%1000000000%' and pid <> pg_backend_pid()"))!.n;
       const until = Date.now() + 10_000;
-      while (running() > 0 && Date.now() < until) await new Promise(r => setTimeout(r, 200));
-      expect(running()).toBe(0);
+      while (await running() > 0 && Date.now() < until) await new Promise(r => setTimeout(r, 200));
+      expect(await running()).toBe(0);
     }
   } finally { reader.stop(); await server.close(); app.db.close(); }
 });
@@ -85,13 +85,13 @@ it("keeps the worker's vector cache in step with additions, deletion and empty s
     expect(reader.stats.spaces).toBe(1);
     expect(await reader.request(job)).toEqual([]);
     const src = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例", text: "示例材料" });
-    const row = app.db.prepare("select id from chunks where source_id=?").get(src.id) as { id: number };
-    app.db.prepare("update chunks set embedding=? where id=?").run(new Uint8Array(q.buffer), row.id);
+    const row = (await one<{ id: number }>(app.db, "select id from chunks where source_id=?", src.id))!;
+    await run(app.db, "update chunks set embedding=? where id=?", new Uint8Array(q.buffer), row.id);
     vectorIndex().add(app, [{ id: row.id, spaceId: "personal", vec: q }]);
     const hits = await reader.request<{ chunkId: number }[]>(job);
     expect(hits.map((h) => h.chunkId)).toEqual([row.id]);
     expect(await reader.request({ ...job, spaces: ["other"] })).toEqual([]);
-    app.db.prepare("update chunks set embedding=null where id=?").run(row.id);
+    await run(app.db, "update chunks set embedding=null where id=?", row.id);
     vectorIndex().forget([row.id]);
     expect(await reader.request(job)).toEqual([]);
   } finally { closeReadProcess(app); app.db.close(); }
@@ -104,7 +104,7 @@ it("records bounded query context and per-stage timings on the calling run", asy
     const r = await createRun(app, { userId: "owner", kind: "ask", title: "示例检索" });
     const hits = await searchRun.run(r.id, () => search(app, "退款", { userId: "owner", spaces: ["personal"], types: ["chunk"] }));
     expect(hits.length).toBeGreaterThan(0);
-    const row = app.db.prepare("select data from run_events where run_id=? and type='search'").get(r.id) as { data: string };
+    const row = (await one<{ data: string }>(app.db, "select data from run_events where run_id=? and type='search'", r.id))!;
     expect(JSON.parse(row.data)).toMatchObject({ query: "退款", spaces: 1, partial: false, stages: { fts: { status: "ok" }, "fts.sql": { status: "ok" } } });
     expect(searchLatency(app)[0]).not.toHaveProperty("query");
   } finally { closeReadProcess(app); app.db.close(); }
@@ -133,12 +133,12 @@ it("encodes local inputs outside the host, and preserves old vectors when loadin
     expect(rpc.mock.calls.map(([job]) => job.op === "embed" ? job.texts : null)).toEqual([[]]);
     expect(query.mock.calls.map(([job]) => job.op === "embed" ? job.texts : null)).toEqual([["示例问题"]]);
     const src = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "sample", title: "示例", text: "示例材料" });
-    app.db.prepare("update chunks set embedding=? where source_id=?").run(new Uint8Array(new Float32Array([1, 0]).buffer), src.id);
-    app.db.prepare("insert into kv(key,value) values('embedding_model','old-model')").run();
+    await run(app.db, "update chunks set embedding=? where source_id=?", new Uint8Array(new Float32Array([1, 0]).buffer), src.id);
+    await run(app.db, "insert into kv(key,value) values('embedding_model','old-model')");
     resetEmbedder(); rpc.mockRejectedValue(new SearchTimeout());
     expect(await embedPending(app)).toBe(0);
-    expect(app.db.prepare("select value from kv where key='embedding_model'").get()).toMatchObject({ value: "old-model" });
-    expect(app.db.prepare("select length(embedding) n from chunks where source_id=?").get(src.id)).toMatchObject({ n: 8 });
+    expect(await one(app.db, "select value from kv where key='embedding_model'")).toMatchObject({ value: "old-model" });
+    expect(await one(app.db, "select length(embedding) n from chunks where source_id=?", src.id)).toMatchObject({ n: 8 });
   } finally { rpc.mockRestore(); query.mockRestore(); resetEmbedder(); closeReadProcess(app); app.db.close(); }
 });
 

@@ -14,6 +14,7 @@ import { codexErrorReply } from "../../../../src/kernel/agent/acp/acp.ts";
 import { isRetryableAgentError } from "../../../../src/kernel/agent/run/runner.ts";
 import { decide, decisionOrder, resetDecisionCooldownForTests, setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import { testApp, readyHome } from "../../../helpers.ts";
+import { all } from "../../../../src/core/db.ts";
 
 const servers: { close(): Promise<unknown> }[] = [];
 afterAll(async () => {
@@ -159,7 +160,7 @@ describe("the API-key relay", () => {
     const failure = relayFailure(app, codex, started)!;
     expect(failure).toMatchObject({ kind: "quota" });
     expect(failure.resetAt!.getTime()).toBeGreaterThan(Date.now() + 23 * 3_600_000);
-    expect(app.db.prepare("select title from notifications").all()).toEqual([{ title: "API key「方舟」额度用完或欠费" }]);
+    expect(await all(app.db, "select title from notifications")).toEqual([{ title: "API key「方舟」额度用完或欠费" }]);
 
     // The API key page says so; a passing check brings it back.
     const view = await (await fetch(`${app.baseUrl}/api/ai`)).json();
