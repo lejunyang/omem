@@ -137,6 +137,24 @@ it("没有快照、旧快照缺清单时标明覆盖不完整，仍试现有计�
   expect(await assessAll(home, probe)).toMatchObject({ ok: true, incomplete: false });
 });
 
+it.skipIf(process.platform !== "linux")("后端自检要收到每个目录的写入回执，空输出和只做了一半都不能通过", () => {
+  const dir = join(root, "with space");
+  mkdirSync(dir);
+  const probe = (command: string, args: string[], cache: string) => {
+    const ctx = { cwd: dir, backendSandbox: { command, args, caches: [cache] } };
+    const r = spawnSync(process.execPath, ["src/kernel/agent/sandbox/sandbox-conformance-probe.ts", "one", "backend-sandbox", JSON.stringify(ctx)],
+      { encoding: "utf8", env: { HOME: root, PATH: "/usr/bin:/bin", OMEM_RUN_DIR: root, OMEM_ARTIFACTS: dir } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain(root);
+    return JSON.parse(r.stdout);
+  };
+  expect(probe("/bin/true", [], dir)).toMatchObject({ status: "fail", reason: expect.stringContaining("工作目录") });
+  const pass = ["-c", 'shift; exec "$@"', "fixture"];
+  expect(probe("/bin/sh", pass, dir)).toMatchObject({ status: "ok" });
+  expect(probe("/bin/sh", pass, join(root, "absent"))).toMatchObject({ status: "fail", reason: "后端沙箱未确认可写：缓存 1" });
+  expect(readdirSync(dir)).toEqual([]);
+});
+
 it("命令清单全量查位置，区分宿主缺失、沙箱丢失、启动受阻和不支持版本查询，不带回原文", () => {
   const commands = Array.from({ length: 13 }, (_, i) => "example-" + i);
   for (const [i, name] of commands.entries()) {

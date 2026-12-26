@@ -9,7 +9,8 @@ import { registerRelayClient, relayUsage } from "../ai/ai-relay-addr.ts";
 import { keyBudget } from "../ai/key-budget.ts";
 import { backendProgram } from "./backend-names.ts";
 import { codexNoPluginPrefetch } from "./codex-launch.ts";
-import { launchSwitches } from "./catalog.ts";
+import { layeredCaches } from "../sandbox/sandbox-home.ts";
+import { entryForProfile, launchSwitches, writableRoots } from "./catalog.ts";
 
 const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite", "mcp__omem"];
 
@@ -37,6 +38,15 @@ function tomlString(s: string) {
 export function codexArgs(profile: AgentProfile, req: AgentRequest) {
   const startupArgs = backendProgram(profile) === "codex" ? codexNoPluginPrefetch : [];
   const args = [...startupArgs, ...profile.args, ...launchSwitches(profile).args, "exec", "--json", "--skip-git-repo-check", ...(req.fullAccess ? ["--dangerously-bypass-approvals-and-sandbox"] : ["--sandbox", req.allowWrites ? "workspace-write" : "read-only"])];
+  // The outer sandbox has already granted these paths. Keep the CLI's inner sandbox aligned
+  // without opening the backend's state, its login files, or a read-only turn for writing.
+  const box = req.ownSandbox;
+  if (req.allowWrites && !req.fullAccess && !box?.readOnly && (box || accountOf(profile)) && entryForProfile(profile)?.cliSandbox) {
+    const work = box?.plan.work ?? req.workspace;
+    const dirs = writableRoots([...(work?.rw ?? []), box?.runDir ?? work?.runDirs?.runDir ?? req.mcp?.env?.OMEM_RUN_DIR,
+      box?.artifactDir ?? work?.runDirs?.artifactDir ?? req.mcp?.env?.OMEM_ARTIFACTS, ...layeredCaches(box)]);
+    for (const dir of dirs) if (dir !== req.cwd) args.push("--add-dir", dir);
+  }
   if (!req.persistSession && !req.resumeSessionId) args.push("--ephemeral");
   if (profile.model) args.push("-m", profile.model);
   if (profile.effort) args.push("-c", `model_reasoning_effort=${tomlString(profile.effort)}`);

@@ -28,7 +28,7 @@ import { withAgentPath } from "../../../core/tools.ts";
 import { agentProfileSchema, allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { accountEntries, expandPath, localAccount } from "../accounts/accounts.ts";
 import { backendCapabilities } from "../backends/capabilities.ts";
-import { baseSource, catalogProfile, entryForProfile, extraWritableArgs } from "../backends/catalog.ts";
+import { baseSource, catalogProfile, commandSandboxArgs, entryForProfile } from "../backends/catalog.ts";
 import { commandGateDir, gatePaths } from "../commands/command-gate.ts";
 import { agentToolEnv } from "../../../agents/tool-cli.ts";
 import { launchRun } from "../egress/egress-run.ts";
@@ -86,13 +86,19 @@ type PlanDef = { id: ConformancePlanId; name: string; checks: string[] };
 const checkName = (id: string) => CONFORMANCE_CHECKS.find(c => c.id === id)?.name ?? id;
 const backendProgram = (profile: AgentProfile) => resolveCommand(sandboxExecutable(profile), withAgentPath({ ...process.env, ...profile.env }));
 
-/** The backends installed on this machine that run locally, one plan per backend (profiles sharing a source share a plan). */
+// A one-shot CLI and an ACP adapter can share a login but start different executables.
+function backendPlanId(p: AgentProfile): ConformancePlanId {
+  const source = baseSource(p.source ?? p.id);
+  return `backend:${source}${p.source && p.transport.endsWith("-cli") ? "#" + p.transport : ""}`;
+}
+
+/** One plan for the installed profiles sharing a source and a launch method. */
 export async function conformanceBackends(app: App): Promise<AgentProfile[]> {
   const seen = new Set<string>();
   return seqFilter(allProfiles(app.config), async p => {
     if (p.peer || (await backendCapabilities(p)).where !== "local") return false;
     if (!backendProgram(p)) return false;
-    const key = baseSource(p.source ?? p.id);
+    const key = backendPlanId(p);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -115,8 +121,8 @@ export async function conformancePlans(app: App): Promise<PlanDef[]> {
     { id: "lent-member", name: "代跑命令 · 成员的登录", checks: ["cwd-write", "home-write-layer", "declared-state", "login-hidden", "data-hidden", "env-clean", "other-account", "real-home-untouched"] },
     { id: "guest", name: "访客和只读调查的沙箱", checks: ["ro-cwd-mountpoint", ...OWN_COMMON] },
     ...(await conformanceBackends(app)).map(p => ({
-      id: `backend:${baseSource(p.source ?? p.id)}` as ConformancePlanId,
-      name: `后端 ${entryForProfile(p)?.name ?? p.id} 的计划`,
+      id: backendPlanId(p),
+      name: `后端 ${entryForProfile(p)?.name ?? p.id}${p.source && p.transport.endsWith("-cli") ? " (CLI)" : ""} 的计划`,
       checks: ["cwd-write", "run-dir", "artifacts", "backend-state", "backend-sandbox", "ro-cwd-mountpoint"],
     })),
   ];
@@ -430,9 +436,9 @@ async function readFingerprint(app: App): Promise<string> {
   const support = sandboxSupport();
   const settings = app.config.agents.ownSandbox;
   const parts = {
-    omem: omemVersion(),
+    omem: omemVersion(), probe: programStamp(conformanceProbePath),
     bwrap: support.ok ? support.version ?? "ok" : "none",
-    backends: (await conformanceBackends(app)).map(p => [baseSource(p.source ?? p.id), backendVersion(p)]),
+    backends: (await conformanceBackends(app)).map(p => [backendPlanId(p), backendVersion(p)]),
     commands: commandInventory(app).map(([name, path]) => [name, path, programStamp(path)]),
     lookupOnly: lookupOnlyNames(app),
     settings: { mode: settings.mode, includeKinds: settings.includeKinds ?? [], excludeKinds: settings.excludeKinds ?? [], writable: settings.writable, hidden: settings.hidden,
@@ -688,12 +694,10 @@ async function openBackend(app: App, profile: AgentProfile, scratch: Conformance
     const ro = await ownBox(app, profile, scratch, true, notes);
     if ("skipped" in ro) return ro;
     defer(ro.cleanup);
-    const entry = entryForProfile(profile);
     const resolved = backendProgram(profile);
-    // How a real session tells the backend's own sandbox what it may write (acp.ts), in front of the backend's sandbox subcommand.
-    const backendSandbox = entry?.commandSandbox && resolved
-      ? { command: resolved.file, args: [...resolved.prefix, ...entry.commandSandbox, ...extraWritableArgs(profile, [...rw.box.plan.work.rw, rw.inbox, rw.box.runDir, ...layeredCaches(rw.box)])], caches: layeredCaches(rw.box) }
-      : undefined;
+    const caches = layeredCaches(rw.box);
+    const test = commandSandboxArgs(profile, [...rw.box.plan.work.rw, rw.inbox, rw.box.runDir, ...caches]);
+    const backendSandbox = test && resolved ? { command: resolved.file, args: [...resolved.prefix, ...test], caches } : undefined;
     const view: ConformanceView = { cwd: scratch.cwd, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase), homeFile: scratch.homeFile };
     return { view,
       async run(ids, ctx) {
@@ -715,7 +719,7 @@ export const realConformanceDeps: ConformanceDeps = {
     if (plan === "executor") return openExecutor(app, scratch);
     if (plan === "lent" || plan === "lent-member") return openLent(app, scratch, plan === "lent-member", commands);
     if (plan === "guest") return openOwn(app, true, scratch, phase, true);
-    const profile = (await conformanceBackends(app)).find(p => `backend:${baseSource(p.source ?? p.id)}` === plan);
+    const profile = (await conformanceBackends(app)).find(p => backendPlanId(p) === plan);
     return profile ? await openBackend(app, profile, scratch, phase) : { skipped: "这个后端在这台机器上没有装" };
   },
 };

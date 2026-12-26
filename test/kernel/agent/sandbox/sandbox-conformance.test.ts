@@ -67,6 +67,13 @@ it("每个检查项有名字和归类，每个计划只列存在的检查项", a
     for (const plan of await conformancePlans(app)) for (const id of plan.checks) expect(ids, `${plan.id} 的 ${id}`).toContain(id);
     expect((await conformancePlans(app)).map(p => p.id).slice(0, 7)).toEqual(OWN_PLANS);
     if (process.platform === "linux") {
+      const acp = app.config.agents.profiles.find(p => p.id === "codex")!;
+      const native = app.config.agents.profiles.find(p => p.id === "codex-cli")!;
+      acp.command = process.execPath;
+      native.command = process.execPath;
+      const keys = (await conformancePlans(app)).map(p => p.id);
+      expect(keys).toEqual(expect.arrayContaining(["backend:codex", "backend:codex#codex-cli"]));
+      expect(new Set(keys).size).toBe(keys.length);
       // The backend can start the native binary without an npm wrapper on PATH.
       vi.stubEnv("XDG_DATA_HOME", app.home);
       const cli = app.config.agents.profiles.find(p => p.transport === "doubao-cli")!;
