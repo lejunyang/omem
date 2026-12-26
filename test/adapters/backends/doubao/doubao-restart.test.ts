@@ -64,6 +64,11 @@ it.each([false, true])("continues a cloud reply by saved IDs (reply ID known: %s
     throw new Error("unexpected request " + url);
   });
   try {
+    next.config.agents.profiles = known ? [] : [agentProfileSchema.parse({ id: profile.id, transport: "acp", command: "fixture-local" })];
+    await expect(runRole(next, { role: "assistant", spaceId: "personal", task: "读材料", runId: r.id })).rejects.toThrow("原云端后端");
+    expect(await pendingCloudTurn(next, r.id, "assistant")).toMatchObject({ sessionId: "S1", queryId: "Q1" });
+    expect(reads).toHaveLength(0);
+    next.config.agents.profiles = [profile];
     const result = await runRole(next, { role: "assistant", spaceId: "personal", task: "读材料", runId: r.id });
     expect(result.text).toBe("查到了");
     expect(result.profileId).toBe("cloud");
