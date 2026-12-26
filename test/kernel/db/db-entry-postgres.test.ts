@@ -27,6 +27,7 @@ import { buildSnapshot } from "../../../src/kernel/peers/pull-transfer.ts";
 import { MemoryIndex } from "../../../src/context/search/vectors/vectors.ts";
 import { pack } from "../../../src/context/search/vectors/vector-codec.ts";
 import { generateMigration } from "../../../scripts/sql-pg-migration.ts";
+import { rested } from "../../helpers.ts";
 import { postgresSkipReason, startPostgres, type TestPostgres } from "../../postgres-instance.ts";
 
 // No PostgreSQL needed: what keeps the PostgreSQL structure in step with the SQLite migrations.
@@ -248,6 +249,8 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
     const first = postgresDriver(mainHome, settings);
     const second = postgresDriver(mainHome, { database: config(db.entry, { lock_timeout: 300 }) as typeof settings.database });
     try {
+      // These two hold the thread while they wait: what the app has begun must be through by then.
+      await rested();
       first.begin();
       const blocked = (() => { try { second.begin(); return undefined; } catch (error) { return error as { sqlState?: string }; } })();
       expect(blocked?.sqlState).toBe("55P03");
@@ -289,7 +292,7 @@ describe.skipIf(!!reason)("service entry on PostgreSQL", () => {
       }
       const shape = async (db: Db, scope: BrowserContextScope) => (await queryBrowserSources(db, "https://shop.example.com/refund?b=2", scope)).groups
         .map(g => ({ id: g.id, total: g.total, items: g.items.map(i => "title" in i ? i.title : "") }));
-      for (const scope of [{ sources: null, pages: null, manages: null, userId: "owner" }, { sources: ["project-a"], pages: ["project-a"], manages: [], userId: "member-a" }] as BrowserContextScope[]) {
+      for (const scope of [{ sources: null, pages: null, manages: null, userId: "owner", privateOf: "owner" }, { sources: ["project-a"], pages: ["project-a"], manages: [], userId: "member-a", privateOf: "member-a" }] as BrowserContextScope[]) {
         const expected = await shape(sqlite.db, scope);
         expect(expected.length).toBeGreaterThan(0);
         expect(await shape(pgApp.db, scope)).toEqual(expected);
