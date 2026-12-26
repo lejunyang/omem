@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { HttpError } from "../../../core/util.ts";
 import { def } from "../../../kernel/tools/registry.ts";
-import { listAgentSpecs, saveAgentSpec, findAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
+import { listAgentSpecs, saveAgentSpec } from "../../../kernel/agent/prompt/specs.ts";
 import { guestSchema } from "../../../kernel/agent/prompt/guest-policy.ts";
 import { listRoleStates } from "../../../kernel/agent/prompt/builtin-roles.ts";
 import { meshAgents } from "../../../kernel/peers/mesh.ts";
@@ -63,7 +63,7 @@ export function registerAgentProfileTools() {
         throw new HttpError(403, "只有本人能设置访客命令名单和审批人");
       const target = { kind: "agent", id: a.name } as const;
       const before = await beforeBehavior(ctx, target);
-      const spec = saveAgentSpec(ctx.app, { ...rest, status: draft ? "draft" : (findAgentSpec(ctx.app, a.name)?.status ?? "active") } as never, ctx.actor);
+      const spec = saveAgentSpec(ctx.app, { ...rest, ...(draft ? { status: "draft" } : {}) } as never, ctx.actor);
       await noteBehavior(ctx, target, spec.name, before, { change_effect, change_reason, owner_request });
       return `已保存 Agent 档案 ${spec.name}${spec.status === "draft" ? "（草稿，本人 /approve agent " + spec.name + " 后启用）" : ""}。`;
     },

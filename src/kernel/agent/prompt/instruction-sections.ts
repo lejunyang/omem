@@ -1,7 +1,8 @@
-import { matchesStaticCondition, parseContextConditions } from "../../modules/context-conditions.ts";
+import { HttpError } from "../../../core/util.ts";
+import { matchesStaticCondition, parseContextConditions, UnknownScene } from "../../modules/context-conditions.ts";
 import type { RunKind } from "../run/run-kinds.ts";
 
-export { UnknownScene } from "../../modules/context-conditions.ts";
+export { UnknownScene };
 
 /**
  * `data`: the run's spaces have data work (lookups recorded, a data-source catalog or definitions: data/definitions.ts).
@@ -42,4 +43,18 @@ export function toolSections(text: string, tools: Set<string>, localTools = true
     if (conditions.some(condition => condition.when?.length)) matched?.push(body.trimEnd());
     return [body];
   }).join("").trim();
+}
+
+export function checkInstructionScenes(...texts: (string | undefined)[]) {
+  for (const text of texts) if (text?.includes("<!-- when:")) toolSections(text, new Set());
+}
+
+/** Validate the replacement before touching its file. The previous text may itself need repair. */
+export function checkEditedInstructions(...texts: (string | undefined)[]) {
+  try {
+    checkInstructionScenes(...texts);
+  } catch (error) {
+    if (error instanceof UnknownScene) throw new HttpError(400, error.message);
+    throw error;
+  }
 }

@@ -3,7 +3,7 @@ import { requireCategory } from "../ai/categories.ts";
 import { validatePolicy } from "./ai-policy.ts";
 import { guestSchema, validateGuestCommands, validateGuestSpec } from "./guest-policy.ts";
 import { classPolicySchema, classSchema, specAiSchema } from "../ai/ai-policy-schema.ts";
-import { toolSections } from "./instruction-sections.ts";
+import { checkEditedInstructions, checkInstructionScenes } from "./instruction-sections.ts";
 import { requireTemplate } from "../answer/files.ts";
 import { mountedSkillsText, skillIndexText, type SkillIndexEntry, type SkillIndexGroups } from "./skill-text.ts";
 import { cpSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -139,23 +139,24 @@ export function listAgentSpecs(app: App, opts: { includeDrafts?: boolean } = {})
 
 export function findAgentSpec(app: App, name: string): AgentSpec | null {
   if (!NAME.test(name)) return null;
-  try { return existsSync(join(agentsDir(app), name + ".md")) ? readAgentSpec(app, name) : pluginSpecs?.find(app, name) ?? null; }
+  try { return storedSpec(app, name); }
   catch (e) { if (e instanceof HiddenProfile) return null; throw e; }
 }
 
 export function readAgentSpec(app: App, name: string): AgentSpec {
-  const file = join(agentsDir(app), `${checkName(name)}.md`);
-  if (!existsSync(file)) {
-    const fromPlugin = pluginSpecs?.find(app, name);
-    if (fromPlugin) return fromPlugin;
-    throw new HttpError(404, `没有名为 ${name} 的 Agent 档案`);
-  }
+  const spec = storedSpec(app, checkName(name));
+  if (!spec) throw new HttpError(404, `没有名为 ${name} 的 Agent 档案`);
+  return spec;
+}
+
+// An edit still checks the existing file's plugin, but validates scene words on the replacement only.
+function storedSpec(app: App, name: string, editing = false): AgentSpec | null {
+  const file = join(agentsDir(app), `${name}.md`);
+  if (!existsSync(file)) return pluginSpecs?.find(app, name) ?? null;
   const { meta, body } = splitFrontmatter(readFileSync(file, "utf8"));
-  checkProfile(app, name, meta.plugin);
+  checkProfile(app, name, meta.plugin, editing);
   const parsed = agentSpecSchema.parse({ ...meta, name });
-  for (const text of [body, parsed.instructions]) {
-    if (text?.includes("<!-- when:")) toolSections(text, new Set());
-  }
+  if (!editing) checkInstructionScenes(body, parsed.instructions);
   return { ...parsed, prompt: body };
 }
 
@@ -165,32 +166,30 @@ export function requireGuestSpec(app: App, name: string) {
   return { ...spec, guest: spec.guest };
 }
 
-// Protect the existing file even if the replacement drops the plugin key.
-function checkProfileWrite(app: App, name: string, plugin?: unknown) {
-  const file = join(agentsDir(app), name + ".md");
-  if (existsSync(file)) checkProfile(app, name, splitFrontmatter(readFileSync(file, "utf8")).meta.plugin, true);
-  checkProfile(app, name, plugin, true);
-}
-export function saveAgentSpec(app: App, input: Omit<Partial<z.input<typeof agentSpecSchema>>, "guest"> & { name: string; prompt?: string; guest?: z.input<typeof guestSchema> | null }, actor: "user" | "agent" = "agent") {
-  checkSpecName(input.name);
-  checkProfileWrite(app, input.name, input.plugin);
-  const prev = findAgentSpec(app, input.name);
-  const { prompt, ...rest } = input;
-  const merged = agentSpecSchema.parse({ ...(prev ?? {}), ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)), ...(rest.guest === null ? { guest: undefined } : {}) }); // `guest: null` takes the guest block off
-  if (merged.class) requireCategory(app.config.agents.policy, merged.class);
-  validateGuestCommands(merged.guest);
-  for (const field of ["template", "docTemplate"] as const) requireTemplate(app, merged[field], field, prev?.[field]);
-  // `group:<id>` is expanded when the profile runs (tool-help.ts expandTools): a group that does not exist would silently give nothing.
-  for (const ai of [merged.ai, merged.guest?.lookup?.ai]) if (ai) {
-    const classId = merged.class ?? "agents";
+function checkSpecEdit(app: App, spec: z.infer<typeof agentSpecSchema>, body: string, prev: AgentSpec | null) {
+  checkProfile(app, spec.name, spec.plugin, true);
+  if (spec.class) requireCategory(app.config.agents.policy, spec.class);
+  validateGuestCommands(spec.guest);
+  for (const field of ["template", "docTemplate"] as const) requireTemplate(app, spec[field], field, prev?.[field]);
+  for (const ai of [spec.ai, spec.guest?.lookup?.ai]) if (ai) {
+    const classId = spec.class ?? "agents";
     validatePolicy(app, { deny: [], classes: { [classId]: classPolicySchema.parse(ai) } });
   }
-  const noGroup = unknownGroups(merged.tools);
+  const noGroup = unknownGroups(spec.tools);
   if (noGroup.length) throw new HttpError(400, `没有这些工具分组：${noGroup.join("、")}；可用 ${TOOL_GROUPS.map((g) => `group:${g.id}`).join("、")}`);
+  if (!body) throw new HttpError(400, "需要写 system prompt（正文）");
+  checkEditedInstructions(body, spec.instructions);
+}
+
+export function saveAgentSpec(app: App, input: Omit<Partial<z.input<typeof agentSpecSchema>>, "guest"> & { name: string; prompt?: string; guest?: z.input<typeof guestSchema> | null }, actor: "user" | "agent" = "agent") {
+  checkSpecName(input.name);
+  const prev = storedSpec(app, input.name, true);
+  const { prompt, ...rest } = input;
+  const merged = agentSpecSchema.parse({ ...(prev ?? {}), ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)), ...(rest.guest === null ? { guest: undefined } : {}) }); // `guest: null` takes the guest block off
   // An agent editing a profile (save_agent) keeps whatever the owner chose.
   if (actor !== "user") merged.fullAccess = prev?.fullAccess ?? false;
   const body = (prompt ?? prev?.prompt ?? "").trim();
-  if (!body) throw new HttpError(400, "需要写 system prompt（正文）");
+  checkSpecEdit(app, merged, body, prev);
   // The spec is identity only. Agents used to dump a whole investigation into the prompt.
   // Skills (reusable procedure) and scope=agent memories (preferences/experience) are the
   // right place; catch the obvious case and redirect rather than silently bloating the spec.
@@ -217,7 +216,7 @@ export function deleteAgentSpec(app: App, name: string, actor: "user" | "agent" 
   const file = join(agentsDir(app), `${checkName(name)}.md`);
   if (!existsSync(file) && pluginSpecs?.find(app, name)) throw new HttpError(400, `${name} 是插件自带的档案，不能删除；自定义过的删掉后会回到插件的版本`);
   if (!existsSync(file)) throw new HttpError(404, `没有名为 ${name} 的 Agent 档案`);
-  checkProfileWrite(app, name);
+  checkProfile(app, name, splitFrontmatter(readFileSync(file, "utf8")).meta.plugin, true);
   rmSync(file);
   commitLibrary(app.libraryDir, `${actor}: delete agent ${name}`);
 }
@@ -600,12 +599,9 @@ export function saveRaw(app: App, kind: "agent" | "skill", name: string, raw: st
   else skillPath(app, name, "SKILL.md");
   const { meta, body } = splitFrontmatter(raw);
   if (kind === "agent") {
-    checkProfileWrite(app, name, meta.plugin);
+    const prev = storedSpec(app, name, true);
     const spec = agentSpecSchema.parse({ ...meta, name });
-    if (spec.class) requireCategory(app.config.agents.policy, spec.class);
-    validateGuestCommands(spec.guest);
-    for (const field of ["template", "docTemplate"] as const) requireTemplate(app, meta[field] as string | undefined, field, findAgentSpec(app, name)?.[field]);
-    if (!body) throw new HttpError(400, "需要写 system prompt（正文）");
+    checkSpecEdit(app, spec, body, prev);
     mkdirSync(agentsDir(app), { recursive: true });
     writeFileSync(join(agentsDir(app), `${name}.md`), raw.endsWith("\n") ? raw : raw + "\n");
     commitLibrary(app.libraryDir, `user: edit agent ${name}`);

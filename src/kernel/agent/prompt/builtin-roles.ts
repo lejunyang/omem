@@ -11,6 +11,7 @@ import { roleNames, type RoleName } from "../../../core/config.ts";
 import { commitLibrary, fileHistory, git } from "../../../core/git.ts";
 import { expandTools, ROLE_TOOLS, TOOL_GROUPS, unknownGroups } from "../../../agents/tool-help.ts";
 import { HttpError } from "../../../core/util.ts";
+import { checkEditedInstructions } from "./instruction-sections.ts";
 
 /**
  * Built-in roles from module directories as profiles the owner can tune.
@@ -172,7 +173,7 @@ export function customizeRole(app: App, name: string, actor: "user" | "agent" = 
 
 export function saveRoleOverride(app: App, name: string, text: string, actor: "user" | "agent" = "user") {
   check(name);
-  parseRoleText(text);
+  checkEditedInstructions(parseRoleText(text).body);
   if (roleOverrideText(app, name) === null) customizeRole(app, name, actor);
   writeFileSync(join(dir(app), `${name}.md`), text.endsWith("\n") ? text : `${text}\n`);
   commitLibrary(app.libraryDir, `${actor}: edit built-in role ${name}`);
@@ -294,7 +295,7 @@ export function mergeRole(app: App, name: string): MergeResult {
     if (!r.stdout.trim()) throw new HttpError(500, `合并失败：${r.stderr.trim()}`);
     const text = `${head}${r.stdout}`;
     if (conflicts) return { state: roleState(app, name), conflicts, text };
-    parseRoleText(text);
+    checkEditedInstructions(parseRoleText(text).body);
     writeFileSync(join(dir(app), `${name}.md`), text);
     writeFileSync(join(baseDir(app), `${name}.md`), source);
     commitLibrary(app.libraryDir, `omem: merge source changes into built-in role ${name}`);
@@ -362,7 +363,7 @@ export function followRoleSource(app: App, name: string, actor: "user" | "agent"
 /** Save an agent's resolution of a conflicted merge: the new source becomes the base. */
 export function resolveRoleMerge(app: App, name: string, text: string, actor: "user" | "agent" = "agent") {
   if (/^<{7} |^>{7} /m.test(text)) throw new HttpError(400, "合并结果里还有冲突标记");
-  parseRoleText(text);
+  checkEditedInstructions(parseRoleText(text).body);
   writeFileSync(join(dir(app), `${check(name)}.md`), text.endsWith("\n") ? text : `${text}\n`);
   writeFileSync(join(baseDir(app), `${name}.md`), roleSourceText(name));
   commitLibrary(app.libraryDir, `${actor}: merge source changes into built-in role ${name}`);
