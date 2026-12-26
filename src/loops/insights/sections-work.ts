@@ -265,11 +265,11 @@ export async function knowledgeSection(c: Ctx, params: Record<string, string> = 
       const helps = new Map((await all<{ id: string; n: number }>(c.app.db,
         `select p.id, sum(h.n) n from page_helps h join pages p on p.space_id = h.space_id and p.slug = h.slug
          where h.day >= ? and h.day <= ? and p.created_at < ? group by p.id`, c.f.from, c.f.to, c.f.end)).map(p => [p.id, p.n]));
-      const showsByPage = await unopenedWikiPages(c.app);
+      const showsByPage = c.current ? undefined : await unopenedWikiPages(c.app);
       const unopenedPages: RecordRef[] = [];
       for (const p of pr) {
         if (helps.has(p.id)) helpedPages.push({ ...p, value: helps.get(p.id) });
-        if (showsByPage.has(p.id)) unopenedPages.push({ ...p, value: showsByPage.get(p.id) });
+        if (showsByPage?.has(p.id)) unopenedPages.push({ ...p, value: showsByPage.get(p.id) });
       }
       s.metrics.push(metric(c, "knowledge:pages", "现有页面", pages.length, pr), metric(c, "knowledge:read", "被读过的页面占比", ratio(readPages.length, pages.length), pr, "%", "全部阅读，无法区分回答或整理；明细为现存页面，值 1 表示期间读过、0 表示没读过。page_reads.day 按 UTC 日期记录。"));
       const point = metric(c, "knowledge:readPages", "被读过的页面", readPages.length, readPages);
@@ -278,14 +278,14 @@ export async function knowledgeSection(c: Ctx, params: Record<string, string> = 
         `最近 ${UNOPENED_PAGE_DAYS} 天，回答时搜到至少 ${UNOPENED_PAGE_MIN_SHOWS} 次、从未打开或引用的 Wiki 知识页。明细列出每页出现在前十名的次数。`));
       s.charts.push({ title: "页面被读的情况", kind: "hbar", labels: ["现存页面", "期间读过"], series: [{ name: "页面", values: [pages.length, readPages.length] }], points: [s.metrics[0], point] });
     }
-    if (scope === null && !c.f.space && shows("memory")) {
+    if (!c.current && scope === null && !c.f.space && shows("memory")) {
       const memories = await idleReport(c.app);
       if (!memories) s.notes.push("一直没用上的记忆这次没数出来，请过几分钟再看。");
       else if (memories.length) s.metrics.push(metric(c, "knowledge:idleMemories", "因为带了没用上而不再自动带的记忆", memories.length,
         memories.map(m => ({ id: m.id, at: "", label: truncate(m.subject ? `${m.subject} · ${m.content}` : m.content, 100), link: "#/memory", value: m.shown })),
         "条", `明细列出每条记忆最近 ${IDLE_MEMORY_DAYS} 天自动带上的次数。`));
     }
-    const lessons = (await all<{ id: string; space_id: string; hits: number; last_hit_at: string | null }>(c.app.db, "select id, space_id, hits, last_hit_at from repo_lessons")).filter(p => visible(p.space_id));
+    const lessons = c.current ? [] : (await all<{ id: string; space_id: string; hits: number; last_hit_at: string | null }>(c.app.db, "select id, space_id, hits, last_hit_at from repo_lessons")).filter(p => visible(p.space_id));
     if (lessons.length && shows(null)) s.metrics.push(metric(c, "knowledge:lessons", "仓库约定命中（累计）", lessons.reduce((n, p) => n + p.hits, 0), lessons.map(p => ({ id: p.id, at: p.last_hit_at ?? "", label: `仓库约定 · ${p.space_id}`, link: `#/settings?tab=spaces&space=${encodeURIComponent(p.space_id)}`, value: p.hits })), undefined, "累计值，没有逐次命中时间；不受期间限制，不做上一段对比。"));
   } else s.notes.push("页面的阅读和仓库约定的命中没有记下是谁、哪一件事，所以按人、场景等筛选时不显示。");
   for (const [purpose, label] of shows("memory") ? [["answer", "回答与办事"], ["upkeep", "后台整理"]] : []) {
@@ -384,7 +384,7 @@ export async function distillSection(c: Ctx): Promise<Section> {
   const spaces = c.f.space ? [c.f.space] : scope;
   const st = await distillStats(c.app, { from: c.f.start, to: c.f.end, spaces });
   const pageLink = (id: string) => `#/wiki/${id.split("/").map(encodeURIComponent).join("/")}`;
-  const waiting = await waitingForUse(c.app, spaces);
+  const waiting = c.current ? [] : await waitingForUse(c.app, spaces);
   if (waiting.length) s.metrics.push(metric(c, "distill:waitingForUse", "材料变了、等用到再改的页", waiting.length,
     waiting.map(p => ({ id: p.id, label: p.title, at: p.at, link: pageLink(p.id) })), "页", "按当前状态统计。明细列出引用材料变化的时间。"));
   const writes = await all<{ space_id: string; slug: string; at: string; run_id: string; input: string }>(c.app.db,

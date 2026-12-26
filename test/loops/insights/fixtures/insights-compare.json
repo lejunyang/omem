@@ -1,0 +1,376 @@
+{
+  "from": "2026-12-10",
+  "to": "2026-12-10",
+  "timezone": "Asia/Tokyo",
+  "owner": true,
+  "scenes": [
+    "问答",
+    "排查",
+    "编码",
+    "评审",
+    "文档与知识",
+    "会议",
+    "提醒与跟进",
+    "整理（后台）",
+    "其他"
+  ],
+  "sceneTable": {"tab-plan":"问答","pair-scout":"整理（后台）","pair-check":"整理（后台）","pair-watch":"整理（后台）","pair-second":"问答","pair-followup":"问答","ask":"问答","front":"问答","guest":"问答","peer-agent":"问答","lark-command":"问答","tutor":"问答","agent":"排查","agent-followup":"排查","rule-fire":"排查","rule-script":"排查","first-look":"排查","probe":"排查","queries-preview":"排查","study-trial":"排查","peer-trial":"排查","peer-work":"排查","code":"编码","req-split":"编码","design":"编码","review":"评审","speaking-review":"评审","note-review":"评审","brief":"文档与知识","lark-resource-parse":"文档与知识","supervise":"提醒与跟进","item-deadline-check":"提醒与跟进","commit-claim":"提醒与跟进","item-follow":"提醒与跟进","item-takeover":"提醒与跟进","flow-reconcile":"提醒与跟进","flows-request":"提醒与跟进","flow-blocker-check":"提醒与跟进","heartbeat":"提醒与跟进","wake":"提醒与跟进","mention":"提醒与跟进","item-settle":"提醒与跟进","work-state":"提醒与跟进","flow-stage":"提醒与跟进","flow-runner":"提醒与跟进","problem-follow":"提醒与跟进","archive":"整理（后台）","ai-policy-draft":"其他","archive-rule-draft":"整理（后台）","thread-summary":"整理（后台）","learn-feed":"整理（后台）","ingest":"整理（后台）","ingest-shadow":"整理（后台）","wiki-plan":"整理（后台）","wiki-write":"整理（后台）","wiki-lint":"整理（后台）","wiki-organize":"整理（后台）","wiki-resolve":"整理（后台）","wiki-sweep":"整理（后台）","wiki-gate":"整理（后台）","distill":"整理（后台）","dream":"整理（后台）","sync":"整理（后台）","curate":"整理（后台）","lark-guest-trial":"整理（后台）","memory-review":"整理（后台）","memory-organize":"整理（后台）","skill-organize":"整理（后台）","role-merge":"整理（后台）","profile-review":"整理（后台）","flow-review":"整理（后台）","triage":"整理（后台）","digest":"整理（后台）","replay":"整理（后台）","replay-arm":"整理（后台）","replay-judge":"整理（后台）","eval":"整理（后台）","eval-arm":"整理（后台）","eval-judge":"整理（后台）","kb-scout":"整理（后台）","quality-audit":"整理（后台）","listen-coach":"整理（后台）","listen-triage":"整理（后台）","outcome-review":"整理（后台）","distill-scout":"整理（后台）","file-scout":"整理（后台）","miss-scout":"整理（后台）","asks-backfill":"整理（后台）"},
+  "generatedAt": "2026-12-10T01:00:00.000Z",
+  "options": {
+    "spaces": [
+      "personal"
+    ],
+    "people": [],
+    "peopleNames": {},
+    "profiles": [],
+    "models": [],
+    "bots": [],
+    "chats": [],
+    "backends": [],
+    "modelChoices": [],
+    "origins": [
+      {"value":"background","label":"后台"}
+    ]
+  },
+  "sections": [
+    {
+      "id": "usage",
+      "title": "用了多少",
+      "description": "这段时间 omem 做了多少件事、有几个人在用。系统自己的整理，和没有新动静的定时巡检，另外算，不计在内。",
+      "metrics": [
+        {"key":"usage:total","label":"做了多少件","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=usage%3Atotal","previous":0},
+        {"key":"usage:upkeep","label":"系统自己的整理","value":2,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=usage%3Aupkeep","previous":1},
+        {"key":"usage:success","label":"成功率","value":null,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=usage%3Asuccess","unit":"%","note":"做完的 ÷（做完的 + 失败的）。取消的和还没结束的不算。","previous":null},
+        {"key":"usage:people","label":"用过的人","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=usage%3Apeople","note":"按是谁触发的去重。同一个人在飞书和网页上可能算成两个。","previous":0}
+      ],
+      "charts": [
+        {
+          "title": "每天做了多少件",
+          "kind": "area",
+          "stack": true,
+          "labels": [
+            "2026-12-10"
+          ],
+          "series": [
+            {"name":"问答","values":[0]},
+            {"name":"排查","values":[0]},
+            {"name":"编码","values":[0]},
+            {"name":"评审","values":[0]},
+            {"name":"文档与知识","values":[0]},
+            {"name":"会议","values":[0]},
+            {"name":"提醒与跟进","values":[0]},
+            {"name":"其他","values":[0]}
+          ],
+          "points": [
+            {"key":"usage:day:2026-12-10:问答","label":"2026-12-10 · 问答","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=usage%3Aday%3A2026-12-10%3A%E9%97%AE%E7%AD%94"},
+            {"key":"usage:day:2026-12-10:排查","label":"2026-12-10 · 排查","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=usage%3Aday%3A2026-12-10%3A%E6%8E%92%E6%9F%A5"},
+            {"key":"usage:day:2026-12-10:编码","label":"2026-12-10 · 编码","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=usage%3Aday%3A2026-12-10%3A%E7%BC%96%E7%A0%81"},
+            {"key":"usage:day:2026-12-10:评审","label":"2026-12-10 · 评审","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=usage%3Aday%3A2026-12-10%3A%E8%AF%84%E5%AE%A1"},
+            {"key":"usage:day:2026-12-10:文档与知识","label":"2026-12-10 · 文档与知识","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=usage%3Aday%3A2026-12-10%3A%E6%96%87%E6%A1%A3%E4%B8%8E%E7%9F%A5%E8%AF%86"},
+            {"key":"usage:day:2026-12-10:会议","label":"2026-12-10 · 会议","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=usage%3Aday%3A2026-12-10%3A%E4%BC%9A%E8%AE%AE"},
+            {"key":"usage:day:2026-12-10:提醒与跟进","label":"2026-12-10 · 提醒与跟进","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=usage%3Aday%3A2026-12-10%3A%E6%8F%90%E9%86%92%E4%B8%8E%E8%B7%9F%E8%BF%9B"},
+            {"key":"usage:day:2026-12-10:其他","label":"2026-12-10 · 其他","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=usage%3Aday%3A2026-12-10%3A%E5%85%B6%E4%BB%96"}
+          ]
+        },
+        {
+          "title": "每周用过的人",
+          "kind": "line",
+          "labels": [],
+          "series": [
+            {"name":"本人","values":[]},
+            {"name":"成员","values":[]},
+            {"name":"访客与机器人","values":[]}
+          ],
+          "points": []
+        }
+      ],
+      "notes": []
+    },
+    {"id":"coverage","title":"用在哪","description":"这些事按用途、空间和 Agent 分别是多少。会话只数次数，不读消息内容。","metrics":[],"charts":[],"notes":[],"empty":"这段时间还没有记录。"},
+    {"id":"shield","title":"替你挡了多少","description":"别人在群里 @ 你或私聊你时，omem 先看了多少、筛掉多少、替你查了多少，以及你看到提醒以后的反应。","metrics":[],"charts":[],"notes":[],"empty":"还没有记录。打开 设置 → 代你回复 → 有人找你 以后，这里会出现。"},
+    {"id":"notices","title":"每天提醒了几条","description":"omem 每天直接推给你几条，几条攒到汇总时间一起发，哪类最多。每天的上限在 设置 → 通知与打扰 里改。","metrics":[],"charts":[],"notes":[],"empty":"这段时间没有提醒过你。"},
+    {"id":"others","title":"给别人带来什么","description":"同事和别的机器人直接问 omem 的次数，以及多久得到回答。旁边是你自己以往回复别人花的时间，供参照。","metrics":[],"charts":[],"notes":[],"empty":"还没有人直接问过机器人。打开访客提问以后这里会有记录。"},
+    {"id":"quality","title":"做得怎么样","description":"只数有记录的：大家点的表情、回复草稿你发没发、评审意见采没采纳、每晚抽检和复盘的结果。没人反馈不等于满意。","metrics":[],"charts":[],"notes":["评审意见里没有裁决的和被合并的，不算作不采纳。抽检、复盘和决策记录里，对不上这段时间任务的旧记录没有算进来。"],"empty":"这段时间还没有可以数的：没有表情反馈、草稿、评审、抽检或复盘的记录。"},
+    {"id":"delivery","title":"编码交付","description":"交给 omem 写代码的事：发起了多少、评审通过多少、已经用上多少。同一次交办的后续几轮算在一起。","metrics":[],"charts":[],"notes":[],"empty":"这段时间还没有编码交办。"},
+    {
+      "id": "knowledge",
+      "title": "知识用上了没有",
+      "description": "页面有没有被读、记忆有没有被用上。页面的阅读没有记下是回答时读的还是整理时读的，这里放在一起。",
+      "metrics": [
+        {"key":"knowledge:idleMemories","label":"因为带了没用上而不再自动带的记忆","value":1,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3AidleMemories","unit":"条","note":"明细列出每条记忆最近 90 天自动带上的次数。"},
+        {"key":"knowledge:funnel:memory:total","label":"记忆 · 现有","value":1,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Atotal","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
+        {"key":"knowledge:funnel:memory:found","label":"记忆 · 被搜到","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Afound","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
+        {"key":"knowledge:funnel:memory:opened","label":"记忆 · 被打开","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Aopened","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
+        {"key":"knowledge:funnel:memory:cited","label":"记忆 · 被引用","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Acited","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
+        {"key":"knowledge:funnel:memory:never","label":"记忆 · 写成超过14天从没被搜到","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Anever","note":"自启用记录后从没出现在前十；清理检索明细保留首次命中。清单三类合计最多50条。"}
+      ],
+      "charts": [
+        {
+          "title": "记忆检索漏斗",
+          "kind": "hbar",
+          "labels": [
+            "现有",
+            "被搜到",
+            "被打开",
+            "被引用"
+          ],
+          "series": [
+            {"name":"记忆","values":[1,0,0,0]}
+          ],
+          "points": [
+            {"key":"knowledge:funnel:memory:total","label":"记忆 · 现有","value":1,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Atotal","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
+            {"key":"knowledge:funnel:memory:found","label":"记忆 · 被搜到","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Afound","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
+            {"key":"knowledge:funnel:memory:opened","label":"记忆 · 被打开","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Aopened","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"},
+            {"key":"knowledge:funnel:memory:cited","label":"记忆 · 被引用","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=knowledge%3Afunnel%3Amemory%3Acited","note":"按现有知识去重；活动来自回答类检索前十结果，明细保留30天。"}
+          ]
+        }
+      ],
+      "notes": [
+        "技能只数夜间复盘里试用的次数和胜负，不是全部调用。检索后什么都没打开是待核查线索，不能直接当作检索失败。"
+      ]
+    },
+    {"id":"distill","title":"留下了什么","description":"回扫和事项收尾提名的值得留下的事，由 Wiki 的写作角色核实后写成页面、经验、查法技能或口径条目，或者否掉；写成的之后有没有被用上。","metrics":[],"charts":[],"notes":["按提名时间计。结果是提名现在的状态。“写成后被用上”只算写成以后的使用。"],"pageSources":null,"empty":"这段时间还没有提名。回扫判完一件、事项收尾时，值得留下的会在这里出现。"},
+    {
+      "id": "tokens",
+      "title": "用了多少 token",
+      "description": "各次运行报上来的输入、输出和缓存读 token，按模型、后端、任务、谁发起的等拆开看。不是每种后端都报 token：没报的不当零，单独数出来。",
+      "metrics": [
+        {"key":"tokens:total","label":"合计 token","value":null,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=tokens%3Atotal","unit":"token","note":"输入加输出。输入已包含缓存读写，缓存读不重复相加。","previous":null},
+        {"key":"tokens:input","label":"输入","value":null,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=tokens%3Ainput","unit":"token","previous":null},
+        {"key":"tokens:output","label":"输出","value":null,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=tokens%3Aoutput","unit":"token","previous":null},
+        {"key":"tokens:reported","label":"报了 token 的运行","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=tokens%3Areported","previous":0},
+        {"key":"tokens:coverage","label":"报了的占比","value":null,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=tokens%3Acoverage","unit":"%","note":"至少一轮报了输入和输出的运行，占有后端、模型或用量记录的运行的比例。每次运行只算一次，不能据此推算总消耗。","previous":null}
+      ],
+      "charts": [],
+      "notes": [
+        "这段时间的运行都没有用到 AI。",
+        "每次运行按创建日期归组，取最后一条累计用量。多轮运行只累计有记录的轮次。上下文占用和没有关联运行的模型调用都不计入。",
+        "这一块主动和后台都算，方便对比；“把系统自己的整理也算进来”的开关不影响这里。",
+        "谁发起的：本人或成员在对话里问的、自己操作的，以及由此交办的编码和评审算“本人或成员发起”；访客提问、有人找你、群里同事的话算“访客和有人找你”；定时、规则、流程、别的设备派来的、跟进和巡检（提醒与跟进）、系统整理算“后台”；较早没记下触发方式的单列。",
+        "任务按场景分（运行种类加 Agent 角色归成问答、排查、编码等）；“运行种类”是原始的类型，“Agent”是档案或角色。"
+      ]
+    },
+    {"id":"sends","title":"发了多少次模型请求","description":"决策模型、不建运行的一次性调用和 Agent 启动各发了多少次，被限流或额度拒绝了多少。只数真正发出去的请求，排队等到过期的不算。","metrics":[],"charts":[],"notes":[],"empty":"这段时间还没有记录。"},
+    {
+      "id": "yield",
+      "title": "后台任务留下了什么",
+      "description": "每类后台任务启动了几次，读了多少 token，写下了什么。点安静结束的次数或占比，查看这些运行。",
+      "metrics": [
+        {
+          "key": "yield:tier:store:sources",
+          "label": "只入库 · 材料",
+          "value": 1,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Atier%3Astore%3Asources",
+          "unit": "份",
+          "note": "所选日期内最后更新、当前只入库的追加材料。",
+          "cell": {"table":"按精读档位","row":"只入库","col":"材料"},
+          "previous": 2
+        },
+        {
+          "key": "yield:items:memory-review:waiting",
+          "label": "记忆复核 · 等着",
+          "value": 1,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aitems%3Amemory-review%3Awaiting",
+          "unit": "条",
+          "cell": {"table":"复核和整理的每一条","row":"记忆复核","col":"等着"},
+          "previous": 1
+        },
+        {
+          "key": "yield:items:memory-review:looked",
+          "label": "记忆复核 · 看了",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aitems%3Amemory-review%3Alooked",
+          "unit": "条",
+          "cell": {"table":"复核和整理的每一条","row":"记忆复核","col":"看了"},
+          "previous": 0
+        },
+        {
+          "key": "yield:items:memory-review:fine",
+          "label": "记忆复核 · 没问题",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aitems%3Amemory-review%3Afine",
+          "unit": "条",
+          "cell": {"table":"复核和整理的每一条","row":"记忆复核","col":"没问题"},
+          "previous": 0
+        },
+        {
+          "key": "yield:items:memory-review:changed",
+          "label": "记忆复核 · 改了",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aitems%3Amemory-review%3Achanged",
+          "unit": "条",
+          "cell": {"table":"复核和整理的每一条","row":"记忆复核","col":"改了"},
+          "previous": 0
+        },
+        {
+          "key": "yield:items:memory-review:withdrawn",
+          "label": "记忆复核 · 撤了",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aitems%3Amemory-review%3Awithdrawn",
+          "unit": "条",
+          "cell": {"table":"复核和整理的每一条","row":"记忆复核","col":"撤了"},
+          "previous": 0
+        },
+        {
+          "key": "yield:items:memory-review:unsure",
+          "label": "记忆复核 · 拿不准",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aitems%3Amemory-review%3Aunsure",
+          "unit": "条",
+          "cell": {"table":"复核和整理的每一条","row":"记忆复核","col":"拿不准"},
+          "previous": 0
+        },
+        {
+          "key": "yield:items:memory-review:missed",
+          "label": "记忆复核 · 这次没轮到",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aitems%3Amemory-review%3Amissed",
+          "unit": "条",
+          "cell": {"table":"复核和整理的每一条","row":"记忆复核","col":"这次没轮到"},
+          "previous": 0
+        },
+        {
+          "key": "yield:items:memory-review:gave-up",
+          "label": "记忆复核 · 没看成",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aitems%3Amemory-review%3Agave-up",
+          "unit": "条",
+          "cell": {"table":"复核和整理的每一条","row":"记忆复核","col":"没看成"},
+          "previous": 0
+        },
+        {
+          "key": "yield:items:memory-review:skipped",
+          "label": "记忆复核 · 筛掉",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aitems%3Amemory-review%3Askipped",
+          "unit": "条",
+          "cell": {"table":"复核和整理的每一条","row":"记忆复核","col":"筛掉"},
+          "previous": 0
+        },
+        {"key":"yield:pace:demoted","label":"当前自动降档的会话","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Apace%3Ademoted","unit":"个"},
+        {"key":"yield:pace:temporary","label":"生效中的临时设置","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Apace%3Atemporary","unit":"个"},
+        {
+          "key": "yield:ingest:runs",
+          "label": "新增材料精读 · 启动",
+          "value": 2,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aingest%3Aruns",
+          "unit": "次",
+          "cell": {"table":"按运行种类","row":"新增材料精读","col":"启动"},
+          "previous": 1
+        },
+        {
+          "key": "yield:ingest:shared",
+          "label": "新增材料精读 · 共享后端",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aingest%3Ashared",
+          "unit": "次",
+          "cell": {"table":"按运行种类","row":"新增材料精读","col":"共享后端"},
+          "previous": 0
+        },
+        {
+          "key": "yield:ingest:own",
+          "label": "新增材料精读 · 成员自己的账号",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aingest%3Aown",
+          "unit": "次",
+          "cell": {"table":"按运行种类","row":"新增材料精读","col":"成员自己的账号"},
+          "previous": 0
+        },
+        {
+          "key": "yield:ingest:owner",
+          "label": "新增材料精读 · 本人的账号",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aingest%3Aowner",
+          "unit": "次",
+          "cell": {"table":"按运行种类","row":"新增材料精读","col":"本人的账号"},
+          "previous": 0
+        },
+        {
+          "key": "yield:ingest:quiet",
+          "label": "新增材料精读 · 安静结束",
+          "value": 1,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aingest%3Aquiet",
+          "unit": "次",
+          "cell": {"table":"按运行种类","row":"新增材料精读","col":"安静结束"},
+          "previous": 1
+        },
+        {
+          "key": "yield:ingest:ratio",
+          "label": "新增材料精读 · 安静占比",
+          "value": 50,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aingest%3Aratio",
+          "unit": "%",
+          "cell": {"table":"按运行种类","row":"新增材料精读","col":"安静占比"},
+          "previous": 100
+        },
+        {
+          "key": "yield:ingest:input",
+          "label": "新增材料精读 · 输入",
+          "value": null,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aingest%3Ainput",
+          "unit": "token",
+          "cell": {"table":"按运行种类","row":"新增材料精读","col":"输入"},
+          "previous": null
+        },
+        {
+          "key": "yield:ingest:coverage",
+          "label": "新增材料精读 · 用量覆盖率",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aingest%3Acoverage",
+          "unit": "%",
+          "cell": {"table":"按运行种类","row":"新增材料精读","col":"用量覆盖率"},
+          "previous": 0
+        },
+        {
+          "key": "yield:ingest:watchBatches",
+          "label": "新增材料精读 · 带关注和等待事项",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aingest%3AwatchBatches",
+          "unit": "批",
+          "cell": {"table":"按运行种类","row":"新增材料精读","col":"带关注和等待事项"},
+          "previous": 0
+        },
+        {
+          "key": "yield:ingest:watchNotices",
+          "label": "新增材料精读 · 关注和等待事项的提醒",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aingest%3AwatchNotices",
+          "unit": "条",
+          "cell": {"table":"按运行种类","row":"新增材料精读","col":"关注和等待事项的提醒"},
+          "previous": 0
+        },
+        {"key":"yield:ingest:followRuns","label":"精读顺手做掉的事项跟进","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Aingest%3AfollowRuns","unit":"次","note":"按每批原本要起的跟进次数统计，含预判跳过的批次。同群合读算一次。","previous":0},
+        {"key":"yield:repeated","label":"同一批新内容被几类任务读过","value":0,"link":"#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Arepeated","unit":"份","previous":0},
+        {
+          "key": "yield:pace:storeFixed",
+          "label": "新增材料精读 · 当前固定为只入库",
+          "value": 3,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Apace%3AstoreFixed",
+          "unit": "个",
+          "note": "其中 0 个会话来自已采纳的提议。",
+          "cell": {"table":"按运行种类","row":"新增材料精读","col":"当前固定为只入库"}
+        },
+        {
+          "key": "yield:pace:storePending",
+          "label": "新增材料精读 · 待决定的只入库会话",
+          "value": 0,
+          "link": "#/insights?from=2026-12-10&to=2026-12-10&compare=true&housekeeping=false&detail=yield%3Apace%3AstorePending",
+          "unit": "个",
+          "note": "一条提议里有几个会话就算几个。",
+          "cell": {"table":"按运行种类","row":"新增材料精读","col":"待决定的只入库会话"}
+        }
+      ],
+      "charts": [],
+      "notes": [
+        "按运行创建日期统计。做完时没有写入记录、也没发通知，算安静结束。占比和用量覆盖率都以启动次数为分母。",
+        "输入只加每次运行最后一次报的分项用量。新记忆只算第一版，事项更新按每次运行改过的事项数，事项变化按精读跟进时新记的条数，页面按保存次数。",
+        "至少两类后台任务读过同一份材料的同一版本才算一份。聊天按重叠的行合并，同一批里每次运行只算一次。"
+      ],
+      "ladderToday": {
+        "quick": {"used":0,"limit":null},
+        "deep": {"used":0,"limit":null}
+      }
+    },
+    {"id":"cost","title":"花了多少时间","description":"各个后端和模型跑了多少次、一共跑了多久。几件事同时跑的时间会相加；这不是账单，也不是费用。","metrics":[],"charts":[],"notes":[],"empty":"这段时间还没有记录。"}
+  ]
+}
