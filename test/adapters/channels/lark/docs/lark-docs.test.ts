@@ -145,8 +145,9 @@ describe("feishu docs as originals", () => {
     expect(second.map((c) => c[1])).toEqual(["+fetch", "+node-get"]);
   });
 
-  it("飞书文档换成本地链接时保留后面的正文，回链只匹配完整的文档标识", async () => {
+  it("飞书文档换成本地链接时保留后面的正文，回链只匹配完整的文档标识", async ({ onTestFinished }) => {
     const app = await testApp();
+    onTestFinished(() => app.db.close());
     const root = "https://tenant.larkoffice.com/docx/Main";
     const first = "https://tenant.larkoffice.com/docx/A";
     const second = "https://tenant.larkoffice.com/docx/B";
