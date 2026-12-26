@@ -322,6 +322,16 @@ it("插件能直接说明命令失败的原因，保留有效登录，借用时�
   expect(await notes()).toHaveLength(0);
   const borrowed = await credentialOutcome(app, "lender", runId, { command: name, args: read, code: 1, output: loginText });
   expect(borrowed).toEqual({ reason: "failed" });
+  for (const reason of ["failed", "ok"] as const) {
+    const privateNote = "出借人独立配置的诊断";
+    await withHook(call => call.reported ? { reason, why: privateNote } : null);
+    await credentialOutcome(app, "lender", runId, { command: name, args: read, code: 1, output: loginText });
+    const out = await report(read, { kind: "denied" });
+    expect(out.isError, out.text).toBe(false);
+    expect(out.text).toContain("插件看了这次输出");
+    expect(out.text).not.toContain(privateNote);
+    expect(await all(app.db, "select data from run_events where run_id=? and data like ?", runId, "%" + privateNote + "%")).toEqual([]);
+  }
 });
 
 it("Agent 报告后插件不同意：不按报告处理，把插件的判断告诉 Agent", async () => {
@@ -422,6 +432,7 @@ it("退出码零但协议明确失败仍能报告，认证、服务端和插件�
     expect((await report(read, { kind: "denied" })).text).toMatch(/明确诊断|成功/);
   };
   await blocked(1, "HTTP 401");
+  await blocked(1, '{"progress":1}\nHTTP 401');
   await blocked(0, '{"ok":false,"error":{"code":503}}');
   await withHook(() => ({ reason: "ok" }));
   await blocked(4, deniedText);

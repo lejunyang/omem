@@ -106,11 +106,17 @@ it("连接、解析和临时服务错误不借用本人登录，不学习权限�
     expect(result.retryUnknown, text).toBeUndefined();
     expect(result.retryDenied, text).toBeUndefined();
   }
-  const stdout = '{"rows":[]}\n', stderr = "Error: socket hang up\n";
-  const mixed = await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
-    payload: { command: name, args, cwd: app.home, code: 1, output: stdout + stderr,
-      stdout: Buffer.from(stdout).toString("base64"), stderr: Buffer.from(stderr).toString("base64") } });
-  expect(mixed.json().retryUnknown).toBeUndefined();
+  for (const [stdout, stderr] of [
+    ['{"rows":[]}\n', "Error: socket hang up\n"], ['{"rows":[]}\n', "retrying\nHTTP 401\n"],
+    ['{"rows":[]}\n', "HTTP 503\n"], ['{"rows":[]}\n', "EACCES: permission denied, open '/tmp/a'\n"],
+    ['{"partial":', "HTTP 401\n"],
+  ] as const) {
+    const mixed = await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
+      payload: { command: name, args, cwd: app.home, code: 1, output: stdout + stderr,
+        stdout: Buffer.from(stdout).toString("base64"), stderr: Buffer.from(stderr).toString("base64") } });
+    expect(mixed.json().retryUnknown || mixed.json().retryDenied, stderr).toBeFalsy();
+    if (stdout.endsWith("\n")) expect(executedCommands(runId, name, args)[0]?.loginBlocked, stderr).toBe(true);
+  }
   expect(verify).not.toHaveBeenCalled();
   expect(await fallbackAudits()).toEqual([]);
   expect(await examples()).toEqual([]);
