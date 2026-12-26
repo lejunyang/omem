@@ -8,7 +8,7 @@ import { applicationUrl, recordAccess } from "./credential-access.ts";
 import { credentialMethods, type CredentialCommand, type CredentialOutcome } from "./credential-registry.ts";
 import { credentialOutcomeCall } from "./credential-hooks.ts";
 import { canStartLogin, credentialHold, expireCommandCredential, startCredentialLogin } from "./credentials.ts";
-import { baseName, executedCommands, failureHint, rememberExecuted, type OutcomeReason } from "../commands/command-record.ts";
+import { baseName, executedCommands, failureHint, rememberExecuted, type ExecutedCommand, type OutcomeReason } from "../commands/command-record.ts";
 import { commandRateLimited, commandFailedElsewhere, commandSucceeded, learnedTrouble, pluginRecognized } from "../../../loops/improve/command-learning.ts";
 import type { CommandOutcomeCall } from "../../../../packages/plugin-sdk/credential.ts";
 import { alreadyResumed, waitForCredential } from "./credential-wait.ts";
@@ -268,10 +268,15 @@ export function writeLoanKey(runId: string, member: string, kind: string, comman
 
 /** Why a credential command failed, as the plugin (its outcome hook or declared outcomes) or the agent's report (report_command_trouble) say. */
 export type CommandTrouble = { reason: "denied" | "expired" | "unauthenticated"; applyUrl: string | null; resource?: string; credential?: string;
+  dynamicDenial?: ExecutedCommand["dynamicDenial"];
   /** Only the agent read it that way; the plugin had no opinion. */
   unconfirmed?: true };
 
 type Method = ReturnType<typeof credentialMethods>[number];
+export function sameDynamicRead(previous: NonNullable<ExecutedCommand["dynamicDenial"]>, method: Method, current: DescribedOperation | null) {
+  return previous.registration === method.signal && !method.signal.aborted && !!method.precheck &&
+    current?.dynamic && current.effect === "read" && current.lendable !== false && current.op === previous.op && current.resource === previous.resource;
+}
 /**
  * The login a failure is about: the command's own credential, or another credential of the same plugin the
  * outcome names (a tool's second sign-in for some features). An unknown id falls back to the command's own.
@@ -324,6 +329,8 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   const member = command.describe ? await runBeneficiary(app, runId) : user;
   const call = { command: req.command, argv: req.args, cwd: req.cwd ?? "", member, runId };
   const described = command.describe ? await describeCall(app, entry, call) : null;
+  if (verdict?.dynamicDenial && !sameDynamicRead(verdict.dynamicDenial, method, described))
+    return { reason: "failed", notice: "插件或查询范围已变化，未按报告处理。" };
   // The plugin's code first; without an answer from it, the declared JSON fields.
   const hook = verdict ? null : await pluginOutcome(app, entry, { holder: user, runId, command: req.command, args: req.args, cwd: req.cwd, code: req.code, output: req.output }, undefined, described);
   if (method.signal.aborted) return { reason: "failed" };
@@ -382,9 +389,15 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   // may only point where the plugin says applications are made; its own hook's link is its own word.
   const hookLink = !verdict && hook && hook.reason !== "ok" ? hook.applyUrl : null;
   if (result.applyUrl && result.applyUrl !== hookLink && !applyHostAllowed(command, result.applyUrl)) result.applyUrl = null;
-  const recorded = verdict ? undefined : record(diagnosticDenial ? "denied" : result.reason);
+  // A newly recognized diagnostic must not suppress a dynamic plugin's report hook. Only the
+  // original plugin can confirm the refusal, and only for this same command and resource.
+  const review = diagnosticDenial === "dynamic" && req.code !== 0 && !req.retryOf && !onBehalf && command.outcome && method.precheck &&
+    described?.effect === "read" && described.lendable !== false && described.resource && user === member
+    ? { registration: method.signal, op: described.op, resource: described.resource } : undefined;
+  const recorded = verdict ? undefined : record(diagnosticDenial && !review ? "denied" : result.reason);
   if (recorded && result.reason === "failed") {
-    recorded.loginBlocked = !!hook || !!common?.definitive;
+    if (review) recorded.dynamicDenial = review;
+    recorded.loginBlocked = !review && (!!hook || !!common?.definitive);
     recorded.failedEnvelope = req.code === 0 && !!common && !recorded.loginBlocked;
   }
   if (!verdict) await commandFailedElsewhere(app, seen, req.output);
@@ -397,7 +410,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
       await recordIncident(app, { area: "command", code: "access", severity: "warn", runId, message,
         fingerprint: `access:${method.kind}:${command.name}:${diagnosticDenial}`, detail: { command: command.name, blocked: diagnosticDenial } });
       return { reason: "failed", applyUrl: url, ...(sharedReadRetry && { executionId: recorded?.executionId }),
-        notice: message + (url ? `可以前往 ${new URL(url).host} 申请：${url}` : "") };
+        notice: message + (recorded?.dynamicDenial ? failureHint(runId, recorded) : "") + (url ? `可以前往 ${new URL(url).host} 申请：${url}` : "") };
     }
     // A plugin can explain a local failure without expiring the shared credential. Keep a lender's
     // diagnostics out of the requester's command output, even on the fallback path.
@@ -415,7 +428,7 @@ export async function credentialOutcome(app: App, user: string, runId: string, r
   }
   let notice: string | undefined;
   const login = troubleLogin(method, result);
-  const { credential: _, unconfirmed, ...shown } = result as CommandTrouble & typeof result;
+  const { credential: _, unconfirmed, dynamicDenial: _review, ...shown } = result as CommandTrouble & typeof result;
   if (result.reason === "expired" || result.reason === "unauthenticated") {
     const method = login;
     // A conversation is stuck on it: omem starts the login now (the card carries the official link)

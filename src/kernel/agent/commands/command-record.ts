@@ -29,6 +29,8 @@ export type ExecutedCommand = {
   loginBlocked?: boolean;
   /** A nonzero refusal may still use the existing member-to-owner fallback after its own checks. */
   sharedReadRetry?: boolean;
+  /** A service refusal on a dynamic read needs this same plugin to confirm it when reported. */
+  dynamicDenial?: { registration: AbortSignal; op: string; resource: string };
   at: number; remind: boolean; onBehalf: boolean; reported?: boolean;
 };
 const executed = new Map<string, ExecutedCommand[]>();
@@ -71,6 +73,7 @@ const hinted = new Map<string, Set<string>>();
 export function failureHint(runId: string, entry: ExecutedCommand) {
   const program = baseName(entry.command);
   const ref = `report_command_trouble（command=${program}，execution_id=${entry.executionId}，不用抄参数）`;
+  if (entry.dynamicDenial) return `用 ${ref} 报告 denied，请原插件复核这次查询。`;
   let seen = hinted.get(runId);
   if (seen?.has(program)) return entry.plugin ? `确有登录或权限问题时用 ${ref} 报告。` : undefined;
   if (!seen) {
