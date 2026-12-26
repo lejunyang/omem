@@ -61,14 +61,14 @@ function skillSignature(pkg: string, mine: string) {
  * holding up everything else for 20 seconds. A copy found not refreshable is remembered by what both
  * copies hold, so the next reload asks git only about skills whose files changed on either side.
  */
-export function seedSkills(app: App, p: LoadedPlugin) {
+export async function seedSkills(app: App, p: LoadedPlugin) {
   const added: string[] = [];
   const updated: string[] = [];
   const origin = `skills of plugin ${p.manifest.id}: `;
   const refresh = p.source === "builtin" || p.trust === "trusted";
   const key = `plugin_skills_kept:${p.manifest.id}`;
   let kept: Record<string, string> = {};
-  try { kept = JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", key)?.value ?? "{}"); } catch { kept = {}; }
+  try { kept = JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", key))?.value ?? "{}"); } catch { kept = {}; }
   const keep: Record<string, string> = {};
   for (const name of p.manifest.skills) {
     const src = join(p.dir, "skills", name, "SKILL.md");
@@ -92,5 +92,5 @@ export function seedSkills(app: App, p: LoadedPlugin) {
   }
   if (added.length) commitLibrary(app.libraryDir, `omem: add ${origin}${added.join(", ")}`, added.map(name => `_skills/${name}`));
   if (updated.length) commitLibrary(app.libraryDir, `omem: update ${origin}${updated.join(", ")}`, updated.map(name => `_skills/${name}`));
-  if (refresh) run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, JSON.stringify(keep));
+  if (refresh) await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, JSON.stringify(keep));
 }

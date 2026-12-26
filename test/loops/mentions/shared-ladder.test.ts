@@ -36,8 +36,8 @@ describe("有人找你按消息数模型请求", async () => {
     const point = vi.spyOn(general, "askModel").mockResolvedValue("模型写的要点");
     const run = vi.spyOn(runner, "runRole");
     const message = msg(`项目 A 周五验收吗 [${outcome}]`, { thread_id: `omt_ladder_${++seq}` });
-    store([message]);
-    const triage = await waitForRun(app, queueMention(app, group, [message], "ou_owner")!.id);
+    await store([message]);
+    const triage = await waitForRun(app, (await queueMention(app, group, [message], "ou_owner"))!.id);
     expect(triage.output.triage).toMatchObject({ action });
     const look = triage.output.lookRun ? await waitForRun(app, String(triage.output.lookRun)) : null;
     const deepId = triage.output.handleRun ?? (look?.output.deep as { runId: string } | undefined)?.runId;
@@ -51,7 +51,7 @@ describe("有人找你按消息数模型请求", async () => {
       ...point.mock.calls.map(c => c[2].task),
       ...run.mock.calls.map(c => c[1].role === "first-look" ? "quick" : "deep"),
     ].sort();
-    const verdict = look && all(app.db, "select verdict from handled_messages where actor = 'mention' and message_id=? and run_id=?", message.message_id, look.id);
+    const verdict = look && await all(app.db, "select verdict from handled_messages where actor = 'mention' and message_id=? and run_id=?", message.message_id, look.id);
     return { triage, look, verdict, calls };
   }
   afterEach(() => { vi.restoreAllMocks(); });
@@ -76,7 +76,7 @@ describe("有人找你按消息数模型请求", async () => {
     if (current.look) {
       expect(current.verdict).toEqual([{ verdict: "answered" }]);
       expect(current.look.output.delivered).toMatchObject({ to: "ephemeral" });
-      expect(notifiedBy(current.look.id)?.title).toContain("周三上线要你点头");
+      expect((await notifiedBy(current.look.id))?.title).toContain("周三上线要你点头");
     }
   }, 90_000);
 
@@ -85,43 +85,43 @@ describe("有人找你按消息数模型请求", async () => {
     const { calls, look, verdict, triage } = await ask("notify", true, "quiet");
     expect(calls).toEqual(["quick", "triage"]);
     expect(verdict).toEqual([{ verdict: "quiet" }]);
-    expect(notifiedBy(look!.id)).toBeUndefined();
+    expect(await notifiedBy(look!.id)).toBeUndefined();
     expect(triage.output.nudgeRun).toBeUndefined();
   }, 60_000);
 
   it("原来份额内就能快看，现在总数先到，只提醒，处理份额和深查总数都留着", async () => {
     app.config.firstLook.ladder = "shared";
-    const before = ladderToday(app, "owner");
-    const share = mentionUsage(app, "owner").handle;
+    const before = await ladderToday(app, "owner");
+    const share = (await mentionUsage(app, "owner")).handle;
     app.config.firstLook.perDay.quick = before.quick.used;
     const { calls, triage, verdict } = await ask("handle", true);
     expect(calls).toEqual(["triage"]);
     expect(verdict).toEqual([{ verdict: "notify" }]);
-    expect(notifiedBy(triage.id)?.body).toContain("快看次数已到上限");
-    expect(mentionUsage(app, "owner").handle).toBe(share);
-    expect(ladderToday(app, "owner").deep).toEqual(before.deep);
-    expect(modelSendStats(app, 1).daily).toContainEqual(expect.objectContaining({ task: "first-look:first-look", outcome: "held" }));
+    expect((await notifiedBy(triage.id))?.body).toContain("快看次数已到上限");
+    expect((await mentionUsage(app, "owner")).handle).toBe(share);
+    expect((await ladderToday(app, "owner")).deep).toEqual(before.deep);
+    expect((await modelSendStats(app, 1)).daily).toContainEqual(expect.objectContaining({ task: "first-look:first-look", outcome: "held" }));
   }, 60_000);
 
   it("原来快看要求深查就交接，现在深查总数先到，只发一条简短提醒", async () => {
     app.config.firstLook.ladder = "shared";
-    const before = ladderToday(app, "owner");
+    const before = await ladderToday(app, "owner");
     app.config.firstLook.perDay = { quick: null, deep: before.deep.used };
     const { calls, look, triage, verdict } = await ask("handle", true, "escalate");
     expect(calls).toEqual(["quick", "triage"]);
     expect(verdict).toEqual([{ verdict: "notify" }]);
     expect(look!.output.outcome).toBe("notify");
-    expect(notifiedBy(triage.id)?.body).toContain("深查次数已到上限");
-    expect(ladderToday(app, "owner").quick.used).toBe(before.quick.used + 1);
-    expect(ladderToday(app, "owner").deep.used).toBe(before.deep.used);
+    expect((await notifiedBy(triage.id))?.body).toContain("深查次数已到上限");
+    expect((await ladderToday(app, "owner")).quick.used).toBe(before.quick.used + 1);
+    expect((await ladderToday(app, "owner")).deep.used).toBe(before.deep.used);
   }, 60_000);
   it("原来预查直接答也占处理份额，共用后仍占这份次数，快看总数留着", async () => {
     app.config.firstLook.ladder = "shared";
     app.config.firstLook.perDay.quick = 0;
-    const before = ladderToday(app, "owner");
-    const share = mentionUsage(app, "owner").handle;
+    const before = await ladderToday(app, "owner");
+    const share = (await mentionUsage(app, "owner")).handle;
     app.config.mentions.perDay.handle = share + 1;
-    saveProbe(app, { name: "查验收", description: "核对验收日期", runtime: "node", direct: true,
+    await saveProbe(app, { name: "查验收", description: "核对验收日期", runtime: "node", direct: true,
       code: "console.log('周五验收')" }, "owner");
     const quick = { probes: ["查验收"], canContinue: true };
     const first = await ask("handle", quick);
@@ -131,8 +131,8 @@ describe("有人找你按消息数模型请求", async () => {
     const next = await ask("handle", quick);
     expect(next.calls).toEqual(["triage"]);
     expect(next.verdict).toEqual([{ verdict: "notify" }]);
-    expect(notifiedBy(next.triage.id)).toBeDefined();
-    expect(mentionUsage(app, "owner").handle).toBe(share + 1);
-    expect(ladderToday(app, "owner")).toEqual(before);
+    expect(await notifiedBy(next.triage.id)).toBeDefined();
+    expect((await mentionUsage(app, "owner")).handle).toBe(share + 1);
+    expect(await ladderToday(app, "owner")).toEqual(before);
   }, 60_000);
 });

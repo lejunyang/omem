@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap, seqMap } from "../../core/seq.ts";
 import { recordIncident } from "../base/diagnostics/incidents.ts";
 import { providerDeviceTables } from "../../context/items/provider-schema.ts";
 import { readPluginManifests } from "../modules/plugins/registry.ts";
@@ -44,9 +45,9 @@ export type PeerErasure = {
    * Before anything is merged: deletions made or taken back there are carried out here, and what comes is cleaned of
    * those made here. `library`: right before the pages are merged, false to leave them out this time; `merged`: after.
    */
-  incoming(app: App, from: Incoming): { library(): boolean; merged(): void };
+  incoming(app: App, from: Incoming): { library(): boolean | Promise<boolean>; merged(): unknown } | Promise<{ library(): boolean | Promise<boolean>; merged(): unknown }>;
   /** All of this device's data was replaced: what had been deleted in it (`old`) is deleted in what came. */
-  replaced(app: App, old: Db): void;
+  replaced(app: App, old: Db): unknown;
   /** Goes on with what takes time (records, files, wiping what is due). */
   finish(app: App): Promise<void>;
 };
@@ -68,26 +69,26 @@ export function sanitizeLibrary(dir: string) {
 }
 
 /** Rows copied from another device must not restart its running jobs or agent processes. */
-function localize(db: DatabaseSync, from: "r" | "main", protectedRuns: string[] = []) {
+async function localize(db: DatabaseSync, from: "r" | "main", protectedRuns: string[] = []) {
   const ids = (from === "r" ? "id in (select id from r.runs)" : "1") + (protectedRuns.length ? ` and id not in (${protectedRuns.map(() => "?").join(",")})` : "");
   // Retain the origin's revision time: a completion just after the snapshot must win the next pull.
-  run(db, `update main.runs set status = 'cancelled', error = '在另一台机器上排队或运行中，拉取时取消', finished_at = coalesce(finished_at, started_at, created_at), profile_id = null, lane = null, not_before = null where status in ('queued','running') and ${ids}`, ...protectedRuns);
+  await run(db, `update main.runs set status = 'cancelled', error = '在另一台机器上排队或运行中，拉取时取消', finished_at = coalesce(finished_at, started_at, created_at), profile_id = null, lane = null, not_before = null where status in ('queued','running') and ${ids}`, ...protectedRuns);
   if (from === "main") {
-    run(db, "update conversations set agent_session = null, agent_cwd = null where agent_session is not null");
+    await run(db, "update conversations set agent_session = null, agent_cwd = null where agent_session is not null");
     // Each person's sessions (agents/person-sessions.ts) belong to the other device's backends too.
-    if (one(db, "select 1 from sqlite_schema where type = 'table' and name = 'conversation_sessions'")) run(db, "delete from conversation_sessions");
+    if (await one(db, "select 1 from sqlite_schema where type = 'table' and name = 'conversation_sessions'")) await run(db, "delete from conversation_sessions");
     // An overwrite may restore a live window; keep its last known state but never resume it here.
-    run(db, `update items set status='cancelled', closed_at=updated_at where status not in ('done','cancelled','expired')
+    await run(db, `update items set status='cancelled', closed_at=updated_at where status not in ('done','cancelled','expired')
       and id in (select item_id from situation_instances where status='active')`);
-    run(db, `update situation_instances set status='ended', summary=current, ended_at=window_until, closing_run=null, closing_deadline=null where status='active'`);
-    run(db, "delete from situation_feedback");
-    run(db, "delete from situation_seen");
-    run(db, "update listen_contexts set status='paused' where kind='situation'");
+    await run(db, `update situation_instances set status='ended', summary=current, ended_at=window_until, closing_run=null, closing_deadline=null where status='active'`);
+    await run(db, "delete from situation_feedback");
+    await run(db, "delete from situation_seen");
+    await run(db, "update listen_contexts set status='paused' where kind='situation'");
   }
   const asks = from === "r" ? "id in (select id from r.asks)" : "1";
-  for (const a of all<{ id: string; sync_updated_at: string }>(db, `select id,sync_updated_at from main.asks where status = 'pending' and kind != 'suggestion' and ${asks} and (run_id is null or not exists(select 1 from main.runs where id = main.asks.run_id and status in ('queued','running')))`)) {
-    run(db, "update asks set status = 'cancelled', sync_updated_at = '' where id = ?", a.id);
-    run(db, "update asks set sync_updated_at = ? where id = ?", a.sync_updated_at, a.id);
+  for (const a of await all<{ id: string; sync_updated_at: string }>(db, `select id,sync_updated_at from main.asks where status = 'pending' and kind != 'suggestion' and ${asks} and (run_id is null or not exists(select 1 from main.runs where id = main.asks.run_id and status in ('queued','running')))`)) {
+    await run(db, "update asks set status = 'cancelled', sync_updated_at = '' where id = ?", a.id);
+    await run(db, "update asks set sync_updated_at = ? where id = ?", a.sync_updated_at, a.id);
   }
 }
 
@@ -105,7 +106,7 @@ function copyDirContents(from: string, to: string) {
 }
 
 /** Copy artifacts from the winning version of each run; keep conflicting local files beside them. */
-function copyArtifacts(db: DatabaseSync, from: string, to: string) {
+async function copyArtifacts(db: DatabaseSync, from: string, to: string) {
   if (!existsSync(from)) return;
   const copy = (src: string, dest: string) => {
     mkdirSync(dirname(dest), { recursive: true });
@@ -120,15 +121,15 @@ function copyArtifacts(db: DatabaseSync, from: string, to: string) {
     }
   };
   for (const name of readdirSync(from)) {
-    const remote = one(db, "select coalesce(finished_at, started_at, created_at) at from r.runs where id = ?", name) as { at: string } | undefined;
-    const local = one(db, "select status, coalesce(finished_at, started_at, created_at) at from main.runs where id = ?", name) as { at: string; status: string } | undefined;
+    const remote = await one(db, "select coalesce(finished_at, started_at, created_at) at from r.runs where id = ?", name) as { at: string } | undefined;
+    const local = await one(db, "select status, coalesce(finished_at, started_at, created_at) at from main.runs where id = ?", name) as { at: string; status: string } | undefined;
     if (local && ["queued", "running"].includes(local.status)) continue;
     if (!local || (remote && remote.at >= local.at)) copy(join(from, name), join(to, name));
   }
 }
 
 /** Replace the database and portable data, keeping a complete local backup and device configuration. */
-export function overwriteLocal(home: string, fetched: Fetched | string) {
+export async function overwriteLocal(home: string, fetched: Fetched | string) {
   const dir = typeof fetched === "string" ? fetched : fetched.dbDir;
   const lib = typeof fetched === "string" ? join(dir, "library") : fetched.libraryDir;
   const files = typeof fetched === "string" ? join(dir, "files") : fetched.filesDir;
@@ -151,7 +152,7 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
   const deviceData = new Map<string, Row[]>();
   if (existsSync(join(home, "omem.db"))) {
     const old = openDb(join(home, "omem.db"));
-    try { for (const table of [...deviceTables, ...providerDeviceTables]) deviceData.set(table, all<Row>(old, `select * from ${table}`)); }
+    try { for (const table of [...deviceTables, ...providerDeviceTables]) deviceData.set(table, await all<Row>(old, `select * from ${table}`)); }
     finally { old.close(); }
   }
   const backup = `${home}.bak-${new Date().toISOString().replace(/[:.]/g, "-")}`;
@@ -173,57 +174,57 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
     if (existsSync(join(dir, "runs"))) cpSync(join(dir, "runs"), join(home, "runs"), { recursive: true });
     const db = openDb(join(home, "omem.db"));
     try {
-      tx(db, () => {
+      await tx(db, async () => {
         // Older snapshot producers may include quota counters for runs on the other machine.
-        run(db, "delete from cloud_tool_usage");
+        await run(db, "delete from cloud_tool_usage");
         for (const table of deviceTables) {
-          run(db, `delete from ${table}`);
-          const cols = columns(db, table);
-          for (const row of deviceData.get(table) ?? []) run(db, `insert into ${table}(${cols.join(",")}) values(${cols.map(() => "?").join(",")})`, ...cols.map((c) => row[c]));
+          await run(db, `delete from ${table}`);
+          const cols = await columns(db, table);
+          for (const row of deviceData.get(table) ?? []) await run(db, `insert into ${table}(${cols.join(",")}) values(${cols.map(() => "?").join(",")})`, ...cols.map((c) => row[c]));
         }
         // Credentials and pending external actions belong to this device. A full overwrite may
         // remove local users, spaces or items; restore links only where the item's owner still matches.
-        for (const table of providerDeviceTables) run(db, `delete from ${table}`);
+        for (const table of providerDeviceTables) await run(db, `delete from ${table}`);
         for (const table of [...providerDeviceTables].reverse()) {
           for (const row of deviceData.get(table) ?? []) {
-            if (table === "item_provider_targets" && !one(db, "select 1 from users, spaces where users.id=? and spaces.id=? and (? is null or exists(select 1 from users r where r.id=?))", row.user_id, row.space_id, row.read_by, row.read_by)) continue;
-            if (table === "external_item_links" && !one(db, `select 1 from items i join item_provider_targets t on (t.scope='space' or i.user_id=t.user_id) and i.space_id=t.space_id
+            if (table === "item_provider_targets" && !await one(db, "select 1 from users, spaces where users.id=? and spaces.id=? and (? is null or exists(select 1 from users r where r.id=?))", row.user_id, row.space_id, row.read_by, row.read_by)) continue;
+            if (table === "external_item_links" && !await one(db, `select 1 from items i join item_provider_targets t on (t.scope='space' or i.user_id=t.user_id) and i.space_id=t.space_id
                 where i.id=? and t.id=?`, row.item_id, row.target_id)) {
-              run(db, "update item_provider_targets set cursor=null where id=?", row.target_id);
+              await run(db, "update item_provider_targets set cursor=null where id=?", row.target_id);
               continue;
             }
-            if (table === "item_provider_writes" && !one(db, "select 1 from external_item_links where item_id=?", row.item_id)) continue;
+            if (table === "item_provider_writes" && !await one(db, "select 1 from external_item_links where item_id=?", row.item_id)) continue;
             const cols = Object.keys(row);
-            run(db, `insert into ${table}(${cols.join(",")}) values(${cols.map(() => "?").join(",")})`, ...cols.map(c => row[c]));
+            await run(db, `insert into ${table}(${cols.join(",")}) values(${cols.map(() => "?").join(",")})`, ...cols.map(c => row[c]));
           }
         }
-        run(db, "update chunks set embedding = null where embedding is not null");
-        run(db, "update memories set embedding = null where embedding is not null");
-        run(db, "update ask_vectors set embedding = null where embedding is not null");
-        run(db, "delete from page_vectors");
-        run(db, "delete from search_uses");
-        run(db, "delete from search_candidates");
-        run(db, "update source_findings set embedding = null where embedding is not null");
-        for (const s of all<{ id: string; root_path: string }>(db, "select id, root_path from spaces where root_path is not null"))
-          run(db, "update spaces set settings = json_set(settings, '$.remoteRootPath', root_path), root_path = null where id = ?", s.id);
+        await run(db, "update chunks set embedding = null where embedding is not null");
+        await run(db, "update memories set embedding = null where embedding is not null");
+        await run(db, "update ask_vectors set embedding = null where embedding is not null");
+        await run(db, "delete from page_vectors");
+        await run(db, "delete from search_uses");
+        await run(db, "delete from search_candidates");
+        await run(db, "update source_findings set embedding = null where embedding is not null");
+        for (const s of await all<{ id: string; root_path: string }>(db, "select id, root_path from spaces where root_path is not null"))
+          await run(db, "update spaces set settings = json_set(settings, '$.remoteRootPath', root_path), root_path = null where id = ?", s.id);
         // The old checkouts moved to the backup. Only checkouts restored here confer access.
-        run(db, "delete from pulled_repositories");
-        const { paths, copies } = installRepositories(home, db, dir, () => {});
-        registerPulledRepositories(db, copies);
+        await run(db, "delete from pulled_repositories");
+        const { paths, copies } = await installRepositories(home, db, dir, () => {});
+        await registerPulledRepositories(db, copies);
         rewriteLibrary(join(home, "library"), { ids: new Map(), lines: new Map() }, paths);
         commitLibrary(join(home, "library"), "pull: relocate imported paths");
-        for (const s of all<{ id: string; settings: string }>(db, "select id,settings from spaces where kind = 'worktree'"))
-          run(db, "update spaces set settings = ? where id = ?", relocate(s.settings, paths), s.id);
+        for (const s of await all<{ id: string; settings: string }>(db, "select id,settings from spaces where kind = 'worktree'"))
+          await run(db, "update spaces set settings = ? where id = ?", relocate(s.settings, paths), s.id);
         for (const t of ["runs", "reviews", "item_materials", "sources"])
-          for (const row of all<Row>(db, `select rowid as _rowid, * from ${t}`)) {
+          for (const row of await all<Row>(db, `select rowid as _rowid, * from ${t}`)) {
             const changes = Object.entries(row).filter(([c, v]) => c !== "_rowid" && (t !== "sources" || c === "meta") && typeof v === "string" && relocate(v, paths) !== v);
-            if (changes.length) run(db, `update ${t} set ${changes.map(([c]) => `${c} = ?`).join(",")} where rowid = ?`, ...changes.map(([, v]) => relocate(v as string, paths)), row._rowid);
+            if (changes.length) await run(db, `update ${t} set ${changes.map(([c]) => `${c} = ?`).join(",")} where rowid = ?`, ...changes.map(([, v]) => relocate(v as string, paths)), row._rowid);
           }
-        localize(db, "main");
-        pauseImportedLongTasks(db);
-        run(db, "update rules set enabled = 0");
-        run(db, "update schedules set enabled = 0");
-        run(db, "update digest_jobs set status = 'paused' where status = 'active'");
+        await localize(db, "main");
+        await pauseImportedLongTasks(db);
+        await run(db, "update rules set enabled = 0");
+        await run(db, "update schedules set enabled = 0");
+        await run(db, "update digest_jobs set status = 'paused' where status = 'active'");
       });
     } finally { db.close(); }
   } catch (e) {
@@ -241,12 +242,12 @@ export function overwriteLocal(home: string, fetched: Fetched | string) {
       const declared = manifest.permissions.telemetry;
       if (!declared?.sendsTo.some(entry => entry.startsWith("setting:"))) continue;
       const fields = manifest.settings.filter(field => declared.sendsTo.includes(`setting:${field.key}`));
-      const before = resolveSettings(fields, old ? readSettingsRecord({ db: old }, manifest.id, OWNER) : {});
-      const after = resolveSettings(fields, readSettingsRecord(app, manifest.id, OWNER));
-      changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, after);
+      const before = resolveSettings(fields, old ? await readSettingsRecord({ db: old }, manifest.id, OWNER) : {});
+      const after = resolveSettings(fields, await readSettingsRecord(app, manifest.id, OWNER));
+      await changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, after);
     }
     // What was deleted here on purpose stays deleted, whatever the copy it is replaced by.
-    if (old) for (const e of erasures()) e.replaced(app, old);
+    if (old) for (const e of erasures()) await e.replaced(app, old);
   } finally { old?.close(); app.db.close(); }
   return backup;
 }
@@ -289,27 +290,27 @@ export const PULL_SQLITE_ONLY = "设备间拉取（按 SQLite 文件打包、合
 /** 对方的库比这台的程序新：合并只取两边都有的表和列，少了什么要说出来。 */
 export const newerThanHere = (version: number) => version > SCHEMA_VERSION
   ? `对方的库是第 ${version} 版，这台的 omem 只到第 ${SCHEMA_VERSION} 版：新加的表和列这次没带上，先更新这台再拉` : "";
-export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun?: boolean; log?: (s: string) => void; preferRemote?: boolean; /** Take what stays with a device otherwise, whole (pull-own.ts): for the copy a backup keeps. */ own?: boolean } = {}): MergeReport {
+export async function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun?: boolean; log?: (s: string) => void; preferRemote?: boolean; /** Take what stays with a device otherwise, whole (pull-own.ts): for the copy a backup keeps. */ own?: boolean } = {}): Promise<MergeReport> {
   requireSqlite(app.db, PULL_SQLITE_ONLY);
   const log = opts.log ?? (() => {});
   const dir = typeof fetched === "string" ? fetched : fetched.dbDir;
   const newer = newerThanHere(sqliteFileVersion(join(dir, "omem.db")));
   if (newer) log(newer);
-  const databasePath = copyForMerge(dir);
+  const databasePath = await copyForMerge(dir);
   if (typeof fetched !== "string") narrow(fetched);
   const files = typeof fetched === "string" ? join(dir, "files") : fetched.filesDir;
   const lib = typeof fetched === "string" ? join(dir, "library") : fetched.libraryDir;
   const report = {} as MergeReport;
   const tally = (name: string) => (report[name] ??= { added: 0, updated: 0, kept: 0 });
   const db = app.db;
-  const protectedRuns = all<{ id: string }>(db, "select id from runs where status in ('queued','running')").map((r) => r.id);
+  const protectedRuns = (await all<{ id: string }>(db, "select id from runs where status in ('queued','running')")).map((r) => r.id);
   const own = !!opts.own && !!readManifest(dir)?.own;
   if (opts.own && !own) log("对方的 omem 还不会给凭据类型、判断方案和评测题：备份里先没有这几样，先更新对方");
-  const deletions = [] as ReturnType<PeerErasure["incoming"]>[];
+  const deletions = [] as Awaited<ReturnType<PeerErasure["incoming"]>>[];
   if (!opts.dryRun) {
     const theirs = openDb(databasePath);
-    dropSyncTriggers(theirs);
-    try { for (const e of erasures()) deletions.push(e.incoming(app, { db: theirs, dir, libraryDir: lib, filesDir: files })); } finally { theirs.close(); }
+    await dropSyncTriggers(theirs);
+    try { for (const e of erasures()) deletions.push(await e.incoming(app, { db: theirs, dir, libraryDir: lib, filesDir: files })); } finally { theirs.close(); }
   }
   // Attachments first: they are named by their content, so they are right whatever happens next, and
   // a later step that fails does not send tens of thousands of them over the network again.
@@ -318,21 +319,21 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
     copyDirContents(files, app.filesDir);
   }
   // A dry run never fetches into existing checkouts or restores files.
-  const { paths, copies } = opts.dryRun ? { paths: new Map<string, string>(), copies: [] } : installRepositories(app.home, db, dir, log);
-  const prepared = prepareData(db, databasePath, paths);
-  const destinations = opts.dryRun ? [] : readPluginManifests(app).flatMap(manifest => {
+  const { paths, copies } = opts.dryRun ? { paths: new Map<string, string>(), copies: [] } : await installRepositories(app.home, db, dir, log);
+  const prepared = await prepareData(db, databasePath, paths);
+  const destinations = opts.dryRun ? [] : await seqFlatMap(readPluginManifests(app), async manifest => {
     const declared = manifest.permissions.telemetry;
     return declared?.sendsTo.some(entry => entry.startsWith("setting:"))
-      ? [{ manifest, declared, before: pluginSettings(app, manifest.id, manifest.settings, OWNER) }] : [];
+      ? [{ manifest, declared, before: await pluginSettings(app, manifest.id, manifest.settings, OWNER) }] : [];
   });
-  sqliteRun(db, "attach database ? as r", prepared.databasePath);
+  await sqliteRun(db, "attach database ? as r", prepared.databasePath);
   try {
-    tx(db, () => {
-      for (const alias of prepared.aliases) run(db, "insert into pull_aliases(table_name,remote_key,local_key) values(?,?,?) on conflict(table_name,remote_key) do update set local_key = excluded.local_key", ...alias);
+    await tx(db, async () => {
+      for (const alias of prepared.aliases) await run(db, "insert into pull_aliases(table_name,remote_key,local_key) values(?,?,?) on conflict(table_name,remote_key) do update set local_key = excluded.local_key", ...alias);
       // A space under another (a repository in its business space) goes in after the one it is under.
-      const under = columns(db, "spaces", "r").includes("parent_id") ? "parent_id" : "null";
-      const fresh = all<{ id: string; root_path: string | null; parent_id: string | null }>(db, `select id, root_path, ${under} as parent_id from r.spaces where id not in (select id from main.spaces)`);
-      const placed = new Set(all<{ id: string }>(db, "select id from main.spaces").map((r) => r.id));
+      const under = (await columns(db, "spaces", "r")).includes("parent_id") ? "parent_id" : "null";
+      const fresh = await all<{ id: string; root_path: string | null; parent_id: string | null }>(db, `select id, root_path, ${under} as parent_id from r.spaces where id not in (select id from main.spaces)`);
+      const placed = new Set((await all<{ id: string }>(db, "select id from main.spaces")).map((r) => r.id));
       const ordered: typeof fresh = [];
       for (let left = fresh; left.length; ) {
         const ready = left.filter((s) => !s.parent_id || placed.has(s.parent_id));
@@ -341,50 +342,50 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
         left = ready.length ? left.filter((s) => !ready.includes(s)) : [];
       }
       for (const s of ordered) {
-        const cols = columns(db, "spaces").filter((c) => columns(db, "spaces", "r").includes(c));
-        run(db, `insert into main.spaces(${cols.join(",")}) select ${cols.join(",")} from r.spaces where id = ?`, s.id);
-        const settings = one(db, "select settings from spaces where id = ?", s.id) as { settings: string };
-        run(db, "update spaces set settings = ? where id = ?", relocate(settings.settings, paths), s.id);
-        if (s.root_path) run(db, "update spaces set settings = json_set(settings, '$.remoteRootPath', root_path), root_path = ? where id = ?", paths.get(s.root_path) ?? null, s.id);
+        const cols = await seqFilter(await columns(db, "spaces"), async (c) => (await columns(db, "spaces", "r")).includes(c));
+        await run(db, `insert into main.spaces(${cols.join(",")}) select ${cols.join(",")} from r.spaces where id = ?`, s.id);
+        const settings = await one(db, "select settings from spaces where id = ?", s.id) as { settings: string };
+        await run(db, "update spaces set settings = ? where id = ?", relocate(settings.settings, paths), s.id);
+        if (s.root_path) await run(db, "update spaces set settings = json_set(settings, '$.remoteRootPath', root_path), root_path = ? where id = ?", paths.get(s.root_path) ?? null, s.id);
         tally("spaces").added++;
       }
-      registerPulledRepositories(db, copies);
+      await registerPulledRepositories(db, copies);
       // Sources the other side has since put in another space. Moving one leaves its text and its time
       // alone, so the sources below do not carry it. This side's own later move stands; before the move
       // history below is merged, `main.source_moves` holds what this side did and what earlier pulls
       // brought. First of all: the place one left may be where a new source of theirs goes.
       let moved = 0;
       for (const m of prepared.moves) {
-        const cur = one(db, "select space_id, uri, deleted_at from sources where id = ?", m.id) as { space_id: string; uri: string; deleted_at: string | null } | undefined;
-        if (!cur || cur.deleted_at || cur.space_id === m.to || !one(db, "select 1 from spaces where id = ?", m.to)) continue;
-        const theirs = (one(db, "select max(at) at from r.source_moves where source_id = ?", m.id) as { at: string | null }).at;
-        const mine = (one(db, "select max(at) at from main.source_moves where source_id = ?", m.id) as { at: string | null }).at;
+        const cur = await one(db, "select space_id, uri, deleted_at from sources where id = ?", m.id) as { space_id: string; uri: string; deleted_at: string | null } | undefined;
+        if (!cur || cur.deleted_at || cur.space_id === m.to || !await one(db, "select 1 from spaces where id = ?", m.to)) continue;
+        const theirs = (await one(db, "select max(at) at from r.source_moves where source_id = ?", m.id) as { at: string | null }).at;
+        const mine = (await one(db, "select max(at) at from main.source_moves where source_id = ?", m.id) as { at: string | null }).at;
         if (mine && (!theirs || theirs < mine)) continue;
-        if (one(db, "select 1 from sources where space_id = ? and uri = ? and id != ?", m.to, cur.uri, m.id)) continue;
-        run(db, "insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)", cur.space_id, cur.uri, m.id);
-        run(db, "update sources set space_id = ? where id = ?", m.to, m.id);
-        for (const table of ["chunks", "symbols", "code_refs"]) run(db, `update ${table} set space_id = ? where source_id = ?`, m.to, m.id);
+        if (await one(db, "select 1 from sources where space_id = ? and uri = ? and id != ?", m.to, cur.uri, m.id)) continue;
+        await run(db, "insert or ignore into source_locations(origin_space,uri,source_id) values(?,?,?)", cur.space_id, cur.uri, m.id);
+        await run(db, "update sources set space_id = ? where id = ?", m.to, m.id);
+        for (const table of ["chunks", "symbols", "code_refs"]) await run(db, `update ${table} set space_id = ? where source_id = ?`, m.to, m.id);
         moved++;
       }
       let blocked = 0;
       for (const s of prepared.sources) {
         const id = prepared.ids.get(s.id)!;
         // Deleted here on purpose (identity/capture/blocks.ts): their copy does not bring it back.
-        if (!s.deleted_at && materialBlock(app, { spaceId: String(s.space_id) }, { uri: String(s.uri), originKey: s.origin_key as string | null })) { tally("sources").kept++; continue; }
-        const have = one(db, "select text, updated_at, deleted_at, visibility_at from sources where id = ?", id) as { text: string; updated_at: string; deleted_at: string | null; visibility_at: string | null } | undefined;
-        if (have && s.visibility_at) run(db, "update sources set visibility = ?, visibility_by = ?, visibility_at = ? where id = ? and coalesce(visibility_at, '') < ?", s.visibility, s.visibility_by, s.visibility_at, id, s.visibility_at);
+        if (!s.deleted_at && await materialBlock(app, { spaceId: String(s.space_id) }, { uri: String(s.uri), originKey: s.origin_key as string | null })) { tally("sources").kept++; continue; }
+        const have = await one(db, "select text, updated_at, deleted_at, visibility_at from sources where id = ?", id) as { text: string; updated_at: string; deleted_at: string | null; visibility_at: string | null } | undefined;
+        if (have && s.visibility_at) await run(db, "update sources set visibility = ?, visibility_by = ?, visibility_at = ? where id = ? and coalesce(visibility_at, '') < ?", s.visibility, s.visibility_by, s.visibility_at, id, s.visibility_at);
         const growing = (s.kind === "chat" || s.kind === "conversation") && !s.deleted_at && !have?.deleted_at;
         const wins = !have || (growing ? s.text !== have.text || s.updated_at > have.updated_at : s.updated_at > have.updated_at);
         if (!wins) { tally("sources").kept++; continue; }
         // One source at an address in a space. Another one of this side's is there (it could not follow
         // a move, or was captured here on its own after theirs left): theirs is left out, not the whole pull.
-        if (one(db, "select 1 from sources where space_id = ? and uri = ? and id != ?", s.space_id, s.uri, id)) { blocked++; continue; }
+        if (await one(db, "select 1 from sources where space_id = ? and uri = ? and id != ?", s.space_id, s.uri, id)) { blocked++; continue; }
         const later = have?.visibility_at && !(String(s.visibility_at ?? "") > have.visibility_at);
-        const cols = columns(db, "sources").filter((c) => c !== "id" && !(later && RANGE_COLUMNS.includes(c)));
+        const cols = (await columns(db, "sources")).filter((c) => c !== "id" && !(later && RANGE_COLUMNS.includes(c)));
         const vals = cols.map((c) => s[c]);
-        if (have) run(db, `update sources set ${cols.map((c) => `${c} = ?`).join(",")} where id = ?`, ...vals, id);
-        else run(db, `insert into sources(id,${cols.join(",")}) values(?,${cols.map(() => "?").join(",")})`, id, ...vals);
-        if (!opts.dryRun) reindexSource(app, id);
+        if (have) await run(db, `update sources set ${cols.map((c) => `${c} = ?`).join(",")} where id = ?`, ...vals, id);
+        else await run(db, `insert into sources(id,${cols.join(",")}) values(?,${cols.map(() => "?").join(",")})`, id, ...vals);
+        if (!opts.dryRun) await reindexSource(app, id);
         tally("sources")[have ? "updated" : "added"]++;
       }
       if (blocked) log(`${blocked} 份材料没有合并：它的地址上本机已有另一份材料`);
@@ -397,25 +398,25 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
       // on the dropped copy hangs on the kept one there, the rows themselves unchanged. The same is
       // done to this side's rows first, or they would come in a second time under the kept copy and
       // stay behind under the dropped one.
-      const merged = all<{ alias_id: string; source_id: string }>(db, "select x.alias_id, x.source_id from r.source_aliases x where not exists(select 1 from main.source_aliases l where l.alias_id = x.alias_id and l.source_id = x.source_id) and exists(select 1 from main.sources s where s.id = x.alias_id) and exists(select 1 from main.sources s where s.id = x.source_id)");
+      const merged = await all<{ alias_id: string; source_id: string }>(db, "select x.alias_id, x.source_id from r.source_aliases x where not exists(select 1 from main.source_aliases l where l.alias_id = x.alias_id and l.source_id = x.source_id) and exists(select 1 from main.sources s where s.id = x.alias_id) and exists(select 1 from main.sources s where s.id = x.source_id)");
       if (merged.length) {
-        const tables = refTables({ db });
+        const tables = await refTables({ db });
         for (const a of merged) {
           for (const t of tables) {
-            run(db, `update or ignore ${t} set source_id = ? where source_id = ?`, a.source_id, a.alias_id);
-            run(db, `delete from ${t} where source_id = ?`, a.alias_id);
+            await run(db, `update or ignore ${t} set source_id = ? where source_id = ?`, a.source_id, a.alias_id);
+            await run(db, `delete from ${t} where source_id = ?`, a.alias_id);
           }
-          run(db, "update or ignore item_materials set ref = ? where kind = 'source' and ref = ?", a.source_id, a.alias_id);
-          run(db, "delete from source_routes where source_id = ?", a.alias_id);
+          await run(db, "update or ignore item_materials set ref = ? where kind = 'source' and ref = ?", a.source_id, a.alias_id);
+          await run(db, "delete from source_routes where source_id = ?", a.alias_id);
           // Their tombstone usually comes with the sources; one they have since purged does not.
           const at = now();
-          if (run(db, "update sources set deleted_at = ?, updated_at = ? where id = ? and deleted_at is null", at, at, a.alias_id).changes && !opts.dryRun) reindexSource(app, a.alias_id);
+          if ((await run(db, "update sources set deleted_at = ?, updated_at = ? where id = ? and deleted_at is null", at, at, a.alias_id)).changes && !opts.dryRun) await reindexSource(app, a.alias_id);
         }
       }
-      if (!opts.dryRun) copyArtifacts(db, join(dir, "runs"), app.runsDir);
+      if (!opts.dryRun) await copyArtifacts(db, join(dir, "runs"), app.runsDir);
       for (const t of pullTables) {
-        const entryUpdates = t.name === "source_entries" ? mergeEntryRevocations(db) : 0;
-        const cols = columns(db, t.name).filter((c) => columns(db, t.name, "r").includes(c) && !t.local?.includes(c));
+        const entryUpdates = t.name === "source_entries" ? await mergeEntryRevocations(db) : 0;
+        const cols = await seqFilter(await columns(db, t.name), async (c) => (await columns(db, t.name, "r")).includes(c) && !t.local?.includes(c));
         const quoted = (c: string) => `"${c.replaceAll('"', '""')}"`;
         const match = t.key.map((k) => `l.${quoted(k)} is x.${quoted(k)}`).join(" and ");
         // A partial snapshot can omit the parent. Its secondary index cannot stand on its own.
@@ -424,52 +425,52 @@ export function mergeLibrary(app: App, fetched: Fetched | string, opts: { dryRun
         const values = cols.map((c) => (t.name === "digest_jobs" || t.name === "listen_contexts") && c === "status" ? (`case when x.status = 'active'${t.name === "listen_contexts" ? " and x.kind = 'situation'" : ""} then 'paused' else x.status end`) : `x.${quoted(c)}`);
         // A row this side already has under another key (the same `sync_key`) is not taken a second time.
         const known = cols.includes("sync_key") ? knownBySyncKey(t.name) : "";
-        const added = run(db, `insert into main.${t.name}(${cols.map(quoted).join(",")}) select ${values.join(",")} from r.${t.name} x where not exists(select 1 from main.${t.name} l where ${match})${sourceCheck}${known}`).changes;
+        const added = (await run(db, `insert into main.${t.name}(${cols.map(quoted).join(",")}) select ${values.join(",")} from r.${t.name} x where not exists(select 1 from main.${t.name} l where ${match})${sourceCheck}${known}`)).changes;
         let updated = entryUpdates;
         if (t.newer) {
           const stamp = (a: string) => t.newer!.replace(/\b(finished_at|started_at|ended_at|created_at|updated_at|due_at|handled_at|sync_updated_at|checked_at|removed_at|revoked_at|resolved_at|decided_at|settled_at|labelled_at|revised_at|swept_at|at)\b/g, `${a}.$1`);
           const update = cols.filter((c) => !t.key.includes(c));
-          updated += Number(run(db, `update main.${t.name} as l set ${update.map((c) => `${quoted(c)} = ${t.name === "digest_jobs" && c === "status" ? "case when x.status = 'active' then 'paused' else x.status end" : `x.${quoted(c)}`}`).join(",")} from r.${t.name} x where ${match} and ${stamp("x")} > ${stamp("l")}${sourceCheck}${t.name === "runs" ? " and l.status not in ('queued','running')" : ""}`).changes);
+          updated += Number((await run(db, `update main.${t.name} as l set ${update.map((c) => `${quoted(c)} = ${t.name === "digest_jobs" && c === "status" ? "case when x.status = 'active' then 'paused' else x.status end" : `x.${quoted(c)}`}`).join(",")} from r.${t.name} x where ${match} and ${stamp("x")} > ${stamp("l")}${sourceCheck}${t.name === "runs" ? " and l.status not in ('queued','running')" : ""}`)).changes);
         }
-        if (t.local?.includes("visibility_at")) run(db, `update main.${t.name} as l set visibility = x.visibility, visibility_by = x.visibility_by, visibility_at = x.visibility_at
+        if (t.local?.includes("visibility_at")) await run(db, `update main.${t.name} as l set visibility = x.visibility, visibility_by = x.visibility_by, visibility_at = x.visibility_at
           from r.${t.name} x where ${match} and x.visibility_at > coalesce(l.visibility_at, '')`);
-        const total = Number((one(db, `select count(*) n from r.${t.name}`) as { n: number }).n);
+        const total = Number((await one(db, `select count(*) n from r.${t.name}`) as { n: number }).n);
         Object.assign(tally(t.name), { added: Number(added), updated, kept: total - Number(added) - updated });
       }
-      if (own) log(`对方自己的：${takeOwnTables(db)}`);
-      dropBlockedMessages(app);
+      if (own) log(`对方自己的：${await takeOwnTables(db)}`);
+      await dropBlockedMessages(app);
       // Directory entries from chat senders are portable; existing identities remain authoritative.
-      for (const p of all<Row>(db, "select * from r.lark_people")) {
-        const found = one(db, "select 1 from lark_people where (email is not null and email = ?) or (cli_open_id is not null and cli_open_id = ?) or (bot_open_id is not null and bot_open_id = ?) or (user_id is not null and user_id = ?) or (email is null and cli_open_id is null and bot_open_id is null and user_id is null and name = ?)", p.email, p.cli_open_id, p.bot_open_id, p.user_id, p.name);
+      for (const p of await all<Row>(db, "select * from r.lark_people")) {
+        const found = await one(db, "select 1 from lark_people where (email is not null and email = ?) or (cli_open_id is not null and cli_open_id = ?) or (bot_open_id is not null and bot_open_id = ?) or (user_id is not null and user_id = ?) or (email is null and cli_open_id is null and bot_open_id is null and user_id is null and name = ?)", p.email, p.cli_open_id, p.bot_open_id, p.user_id, p.name);
         if (!found) {
-          const cols = columns(db, "lark_people");
-          run(db, `insert into lark_people(${cols.join(",")}) values(${cols.map(() => "?").join(",")})`, ...cols.map((c) => p[c]));
+          const cols = await columns(db, "lark_people");
+          await run(db, `insert into lark_people(${cols.join(",")}) values(${cols.map(() => "?").join(",")})`, ...cols.map((c) => p[c]));
           tally("lark_people").added++;
         }
       }
-      localize(db, "r", protectedRuns);
-      if (!opts.dryRun) for (const m of all<{ id: string }>(db, "select m.id from memories m join r.memories x on x.id = m.id where x.updated_at = m.updated_at")) reindexMemory(app, m.id);
-      if (!opts.dryRun) for (const q of all<{ id: string }>(db, "select q.id from req_nodes q join r.req_nodes x on x.id = q.id where x.updated_at = q.updated_at")) reindexReq(app, q.id);
+      await localize(db, "r", protectedRuns);
+      if (!opts.dryRun) for (const m of await all<{ id: string }>(db, "select m.id from memories m join r.memories x on x.id = m.id where x.updated_at = m.updated_at")) await reindexMemory(app, m.id);
+      if (!opts.dryRun) for (const q of await all<{ id: string }>(db, "select q.id from req_nodes q join r.req_nodes x on x.id = q.id where x.updated_at = q.updated_at")) await reindexReq(app, q.id);
       if (opts.dryRun) throw new DryRun();
     });
-  } catch (e) { if (!(e instanceof DryRun)) { recordIncident(app, { area: "sync", code: "merge-failed", severity: "error", message: String(e) }); throw e; } }
-  finally { sqliteExec(db, "detach database r"); }
+  } catch (e) { if (!(e instanceof DryRun)) { await recordIncident(app, { area: "sync", code: "merge-failed", severity: "error", message: String(e) }); throw e; } }
+  finally { await sqliteExec(db, "detach database r"); }
   if (own && !opts.dryRun) takeOwnFiles(dir, app.home);
   if (!opts.dryRun) {
     for (const { manifest, declared, before } of destinations)
-      changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, pluginSettings(app, manifest.id, manifest.settings, OWNER));
+      await changedTelemetryDestination(app, manifest.id, manifest.name, declared, OWNER, before, await pluginSettings(app, manifest.id, manifest.settings, OWNER));
     rewriteLibrary(lib, prepared, paths);
-    const pages = deletions.map((d) => d.library()).every(Boolean);
+    const pages = (await seqMap(deletions, async (d) => await d.library())).every(Boolean);
     if (!pages) log("知识库这次没有合并：对方的页面里有刚删掉的内容，等这次删除擦掉或撤回以后再合并。");
     if (pages) sanitizeLibrary(lib);
     const apart = pages ? historiesApart(app.libraryDir, lib) : null;
     report.wiki = apart ? { merged: false, conflicts: [], apart } : pages ? mergeWikiFiles(app, lib, log, !!opts.preferRemote) : { merged: false, conflicts: [] };
     if (report.wiki.merged) learnRewritings(app.libraryDir, lib);
-    for (const d of deletions) d.merged();
+    for (const d of deletions) await d.merged();
     commitLibrary(app.libraryDir, "pull: apply deletions");
-    for (const s of listSpaces(app)) syncWiki(app, s.id);
+    for (const s of await listSpaces(app)) await syncWiki(app, s.id);
     // Sources and knowledge-base nodes came in around upsertSource: the cached trees are built again.
-    catalogChanged(app, undefined, undefined, "拉取");
+    await catalogChanged(app, undefined, undefined, "拉取");
     if (report.rules?.added || report.schedules?.added) log("新拉来的任务规则和定时任务已停用；在本机启用后才执行。");
   }
   return report;

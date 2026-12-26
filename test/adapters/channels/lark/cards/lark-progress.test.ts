@@ -7,23 +7,23 @@ import { sayCard, setTurnCard, startProgress, startReplyProgress, turnCard } fro
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { testApp } from "../../../../helpers.ts";
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let replies: any[];
 let patches: any[];
 let removed: number;
 let reply: () => Promise<any>;
 let reaction: () => Promise<any>;
 const at = { chatId: "oc_test", messageId: "om_question", inThread: true };
-function task(status = "running") {
-  const r = createRun(app, { userId: "owner", kind: "ask", title: "问题", input: {} });
+async function task(status = "running") {
+  const r = await createRun(app, { userId: "owner", kind: "ask", title: "问题", input: {} });
   app.db.prepare("update runs set status=? where id=?").run(status, r.id);
   return r.id;
 }
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers();
   vi.spyOn(console, "info").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
-  app = testApp(); replies = []; patches = []; removed = 0;
+  app = await testApp(); replies = []; patches = []; removed = 0;
   reply = async () => ({ code: 0, data: { message_id: "om_progress" } });
   reaction = async () => ({ code: 0, data: { reaction_id: "reaction" } });
   setLarkClient({ im: {
@@ -41,7 +41,7 @@ it("waits for a late fallback card and reaction before settling the answer", asy
   let releaseReaction!: () => void;
   reply = async () => { await new Promise<void>((resolve) => { releaseCard = resolve; }); return { code: 0, data: { message_id: "om_progress" } }; };
   reaction = async () => { await new Promise<void>((resolve) => { releaseReaction = resolve; }); return { code: 0, data: { reaction_id: "reaction" } }; };
-  const p = startReplyProgress(app, at, task());
+  const p = await startReplyProgress(app, at, await task());
   let settled = false;
   const note = "id r_test · codex · gpt-x · low";
   const closing = p.close().then(async (card) => { settled = true; await card!.finish("最终答案", note); });
@@ -67,8 +67,8 @@ it("does not call a pending first bubble unavailable after fifteen seconds", asy
     }
     return { code: 0 };
   } });
-  const id = task();
-  const p = startReplyProgress(app, at, id);
+  const id = await task();
+  const p = await startReplyProgress(app, at, id);
   await vi.advanceTimersByTimeAsync(16_000);
   expect(replies).toHaveLength(0);
   release();
@@ -80,8 +80,8 @@ it("does not call a pending first bubble unavailable after fifteen seconds", asy
 
 it("shows no fallback for a healthy bubble and clears its delayed work on close", async () => {
   setCotSdk({ request: async (req) => req.method === "POST" ? { code: 0, data: { cot_id: "cot_progress", message_id: "om_native" } } : { code: 0 } });
-  const id = task();
-  const p = startReplyProgress(app, at, id);
+  const id = await task();
+  const p = await startReplyProgress(app, at, id);
   await vi.advanceTimersByTimeAsync(16_000);
   expect(replies).toHaveLength(0);
   finishCot(app, id, true);
@@ -99,8 +99,8 @@ it("falls back once if the native bubble fails after its first successful upload
     if (failed && req.method === "PUT") throw new Error("socket hang up");
     return { code: 0 };
   } });
-  const id = task();
-  const p = startReplyProgress(app, at, id);
+  const id = await task();
+  const p = await startReplyProgress(app, at, id);
   await vi.advanceTimersByTimeAsync(16_000);
   failed = true;
   cotEvent(app, id, { type: "thought-delta", data: { text: "PRIVATE_REASONING" } });
@@ -112,30 +112,30 @@ it("falls back once if the native bubble fails after its first successful upload
 });
 
 it("never starts presentation for a queued turn closed before it runs", async () => {
-  const id = task("queued");
-  const p = startReplyProgress(app, at, id);
+  const id = await task("queued");
+  const p = await startReplyProgress(app, at, id);
   expect(await p.close()).toBeNull();
-  app.emit({ type: "run", runId: id, status: "running" });
+  await app.emit({ type: "run", runId: id, status: "running" });
   await vi.advanceTimersByTimeAsync(60_000);
   expect(replies).toHaveLength(0);
   expect(app.events.listenerCount("event")).toBe(0);
 });
 
 it("keeps one card per turn: the fallback status card reuses the card the turn already spoke on, and the answer clears it", async () => {
-  const id = task();
-  setTurnCard(app, id, "om_said");
+  const id = await task();
+  await setTurnCard(app, id, "om_said");
   const p = await startProgress(app, at, id, false);
   expect(p.messageId).toBe("om_said");
   expect(replies).toHaveLength(0);
   await p.finish("最终答案");
   expect(patches[0].path.message_id).toBe("om_said");
   expect(patches[0].data.content).toContain("最终答案");
-  expect(turnCard(app, id)).toBeNull();
+  expect(await turnCard(app, id)).toBeNull();
 
-  const other = task();
+  const other = await task();
   const fresh = await startProgress(app, at, other, false);
   expect(fresh.messageId).toBe("om_progress");
-  expect(getRun(app, other).output.larkTurnCard).toBe("om_progress");
+  expect((await getRun(app, other)).output.larkTurnCard).toBe("om_progress");
 });
 
 it("posts the answer as a reply when the card can no longer be updated", async () => {
@@ -143,7 +143,7 @@ it("posts the answer as a reply when the card can no longer be updated", async (
     message: { reply: async (args: any) => { replies.push(args); return { code: 0, data: { message_id: "om_answer" } }; }, patch: async () => { throw new Error("message has been deleted"); } },
     messageReaction: { create: () => reaction(), delete: async () => ({ code: 0 }) },
   } });
-  expect(await deliverAnswer(app, { replyTo: at.messageId, inThread: at.inThread, runId: task() }, "om_said", "最终答案", "id r_test")).toBe("om_answer");
+  expect(await deliverAnswer(app, { replyTo: at.messageId, inThread: at.inThread, runId: await task() }, "om_said", "最终答案", "id r_test")).toBe("om_answer");
   expect(replies).toHaveLength(1);
   expect(replies[0].path.message_id).toBe("om_question");
   expect(replies[0].data.content).toContain("最终答案");

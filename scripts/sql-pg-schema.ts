@@ -1,3 +1,4 @@
+import { seqMap } from "../src/core/seq.ts";
 import { openDb, sqliteAll, sqliteOne, type Db } from "../src/core/db.ts";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,14 +28,14 @@ function checks(sql: string): string[] {
   return result;
 }
 /** Introspection of a fully migrated fresh SQLite file; no migration text parser. */
-export function inspectSchema(db: Db): CheckSchema {
-  const catalogue = sqliteAll<{ type: string; name: string; tbl_name: string; sql: string | null }>(db, "select type,name,tbl_name,sql from sqlite_schema order by type,name");
-  const kinds = sqliteAll<{ name: string; type: string }>(db, "pragma table_list");
+export async function inspectSchema(db: Db): Promise<CheckSchema> {
+  const catalogue = await sqliteAll<{ type: string; name: string; tbl_name: string; sql: string | null }>(db, "select type,name,tbl_name,sql from sqlite_schema order by type,name");
+  const kinds = await sqliteAll<{ name: string; type: string }>(db, "pragma table_list");
   const tables: CheckTable[] = [], notes: string[] = [], jsonColumns: CheckSchema["jsonColumns"] = [];
   for (const row of catalogue.filter(r => r.type === "table" && r.name !== MODULE_VERSIONS_TABLE && !r.name.startsWith("sqlite_") && kinds.find(k => k.name === r.name)?.type !== "shadow")) {
-    const columnInfo = sqliteAll<Column>(db, `pragma table_info(${quoteName(row.name)})`);
-    const indexes = sqliteAll<Omit<Index, "columns" | "sql">>(db, `pragma index_list(${quoteName(row.name)})`).map(index => ({ ...index,
-      columns: sqliteAll<Index["columns"][number]>(db, `pragma index_info(${quoteName(index.name)})`), sql: catalogue.find(r => r.name === index.name)?.sql ?? null,
+    const columnInfo = await sqliteAll<Column>(db, `pragma table_info(${quoteName(row.name)})`);
+    const indexes = await seqMap(await sqliteAll<Omit<Index, "columns" | "sql">>(db, `pragma index_list(${quoteName(row.name)})`), async index => ({ ...index,
+      columns: await sqliteAll<Index["columns"][number]>(db, `pragma index_info(${quoteName(index.name)})`), sql: catalogue.find(r => r.name === index.name)?.sql ?? null,
     }));
     const primaryKey = columnInfo.filter(c => c.pk).sort((a, b) => a.pk - b.pk).map(c => c.name);
     const virtual = kinds.find(k => k.name === row.name)?.type === "virtual";
@@ -42,7 +43,7 @@ export function inspectSchema(db: Db): CheckSchema {
     const alias = primaryKey.length === 1 && columnInfo.find(c => c.name === primaryKey[0])?.type.toUpperCase() === "INTEGER" && !noRowid && !indexes.some(i => i.origin === "pk") ? primaryKey[0] : "rowid";
     const uniqueKeys = indexes.filter(i => i.unique && !i.partial && i.columns.every(c => c.name !== null)).map(i => i.columns.map(c => c.name!));
     tables.push({ name: row.name, columns: columnInfo.map(c => c.name), columnTypes: Object.fromEntries(columnInfo.map(c => [c.name, pgType(c.type)])), primaryKey, uniqueKeys, rowid: noRowid ? undefined : alias,
-      sqliteSql: row.sql ?? "", columnInfo, indexes, foreignKeys: sqliteAll<ForeignKey>(db, `pragma foreign_key_list(${quoteName(row.name)})`), checks: checks(row.sql ?? ""), virtual });
+      sqliteSql: row.sql ?? "", columnInfo, indexes, foreignKeys: await sqliteAll<ForeignKey>(db, `pragma foreign_key_list(${quoteName(row.name)})`), checks: checks(row.sql ?? ""), virtual });
     for (const c of columnInfo) if (isJsonColumn(row.name, c)) { jsonColumns.push({ table: row.name, column: c.name }); tables.at(-1)!.columnTypes![c.name] = "jsonb"; }
     const jsonText = columnInfo.filter(c => JSON_TEXT_COLUMNS[row.name]?.[c.name]).map(c => c.name);
     if (jsonText.length) tables.at(-1)!.jsonText = jsonText;
@@ -59,9 +60,9 @@ export function inspectSchema(db: Db): CheckSchema {
   for (const table of tables) table.triggers?.sort();
   const schema: CheckSchema = { tables, objects: [], jsonColumns, notes, triggers: catalogue.filter(r => r.type === "trigger").map(r => r.name),
     deferred: catalogue.filter(r => r.type === "trigger" || tables.some(t => t.virtual && t.name === r.name)).map(r => ({ name: r.name, table: r.tbl_name, sql: r.sql! })),
-    version: sqliteOne<{ user_version: number }>(db, "pragma user_version")!.user_version };
+    version: (await sqliteOne<{ user_version: number }>(db, "pragma user_version"))!.user_version };
   schema.objects = schemaObjects(schema);
-  schema.views = catalogue.filter(r => r.type === "view").map(r => ({ name: r.name, columns: sqliteAll<Column>(db, `pragma table_info(${quoteName(r.name)})`).map(c => c.name), primaryKey: [], uniqueKeys: [] }));
+  schema.views = await seqMap(catalogue.filter(r => r.type === "view"), async r => ({ name: r.name, columns: (await sqliteAll<Column>(db, `pragma table_info(${quoteName(r.name)})`)).map(c => c.name), primaryKey: [], uniqueKeys: [] }));
   for (const row of catalogue.filter(r => r.type === "view")) {
     const result = translate(row.sql!, "postgres", { tables: [...tables, ...schema.views] });
     schema.objects.push({ name: row.name, kind: "view", sql: result.sql, unsupported: result.unsupported.map(e => e.code) });
@@ -174,12 +175,12 @@ function rowidReferences(sql: string, tables: CheckTable[]): { names: Set<string
 }
 
 /** Deliverable baseline, generated solely from the final catalogue of a fresh migrated file. */
-export function generateBaseline(root: string): Record<string, string> {
+export async function generateBaseline(root: string): Promise<Record<string, string>> {
   const dir = mkdtempSync(join(tmpdir(), "omem-pg-schema-"));
   let schema: CheckSchema;
   try {
     const db = openDb(join(dir, "fresh.sqlite"));
-    try { schema = inspectSchema(db); } finally { db.close(); }
+    try { schema = await inspectSchema(db); } finally { db.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
   const unsupported = schema.objects.filter(o => o.unsupported.length);
   if (unsupported.length) throw new Error(`基线仍有未翻译对象：${JSON.stringify(unsupported)}`);
@@ -228,8 +229,8 @@ function deferredPurpose(name: string, table: string): { module: string; purpose
   if (!info) throw new Error(`需说明新延后对象的模块与职责：${name} (${table})`);
   return { module: info[0], purpose: info[1] };
 }
-export function writeBaseline(root: string): void {
-  const files = generateBaseline(root), dir = join(root, "schema/postgres"); mkdirSync(dir, { recursive: true });
+export async function writeBaseline(root: string): Promise<void> {
+  const files = await generateBaseline(root), dir = join(root, "schema/postgres"); mkdirSync(dir, { recursive: true });
   for (const [name, content] of Object.entries(files)) writeFileSync(join(dir, name), content);
   // The setup program ships a small list of required objects, independent of the schema files.
   const tables = [...files["baseline.sql"].matchAll(/^create table "([^"]+)"/gm)].map(m => m[1]);
@@ -239,13 +240,13 @@ export function writeBaseline(root: string): void {
   writeFileSync(join(driver, "baseline-check.json"), JSON.stringify({ tables, functions }, null, 2) + "\n");
 }
 /** The committed files under schema/postgres/ that differ from what the generator would write now. */
-function staleFiles(root: string): string[] {
-  return Object.entries(generateBaseline(root)).filter(([name, content]) => !readFileSync(join(root, "schema/postgres", name)).equals(Buffer.from(content, "utf8"))).map(([name]) => name);
+async function staleFiles(root: string): Promise<string[]> {
+  return Object.entries(await generateBaseline(root)).filter(([name, content]) => !readFileSync(join(root, "schema/postgres", name)).equals(Buffer.from(content, "utf8"))).map(([name]) => name);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   if (process.argv.includes("--check")) {
-    const stale = staleFiles(root);
+    const stale = await staleFiles(root);
     if (stale.length) { console.error(`${stale.join("、")} 过期：运行 node scripts/sql-pg-schema.ts 重新生成`); process.exitCode = 1; }
-  } else { writeBaseline(root); console.log("已生成 schema/postgres/ 和 drivers/postgres/baseline-check.json"); }
+  } else { await writeBaseline(root); console.log("已生成 schema/postgres/ 和 drivers/postgres/baseline-check.json"); }
 }

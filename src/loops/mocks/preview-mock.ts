@@ -2,7 +2,7 @@ import { validateHeaderName, validateHeaderValue } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { registerPreviewRequestHook, type PreviewHookReply, type PreviewHookRequest } from "../../kernel/preview/preview-hooks.ts";
 import type { App, AppEvent } from "../../core/app.ts";
-import { one } from "../../core/db.ts";
+import { one, dbTurnAtFirstQuery } from "../../core/db.ts";
 import { findSpace, listSpaces, previewMockSettingsSchema, type Space } from "../../core/spaces.ts";
 import { matchMockInterface, mockAddressMatcher, mockNeedsBody } from "./match.ts";
 import type { MockContent } from "./schema.ts";
@@ -101,7 +101,7 @@ function mockReply(set: string, { id, variant }: Entry, method: string): Preview
   return { status, headers, body };
 }
 
-export function registerPreviewMock(app: App): () => void {
+export async function registerPreviewMock(app: App): Promise<() => void> {
   const bindings = new Map<string, Binding>();
   const remembered = new Map<string, { value: string; until: number; binding: Binding }>();
   const config = app.config.preview;
@@ -116,22 +116,22 @@ export function registerPreviewMock(app: App): () => void {
     if (previous?.set !== set || previous.param !== param) bindings.set(id, { set, param, checkAt: 0 });
   }
   // Read settings off the request path, including the negative case for unconfigured spaces.
-  for (const space of listSpaces(app)) bind(space.id, space);
+  for (const space of await listSpaces(app)) bind(space.id, space);
 
-  function updated(event: AppEvent) {
+  function updated(event: AppEvent) { return dbTurnAtFirstQuery(async () => {
     if (event.type !== "changed") return;
-    if (event.entity === "space") bind(event.id, findSpace(app, event.id));
+    if (event.entity === "space") bind(event.id, await findSpace(app, event.id));
     if (event.entity === "mock-set" && event.spaceId) {
       const binding = bindings.get(event.spaceId);
       if (binding?.set === event.id) binding.checkAt = 0;
     }
-  }
+  }); }
 
-  function load(space: string, binding: Binding, now: number): LoadedSet | undefined {
+  async function load(space: string, binding: Binding, now: number): Promise<LoadedSet | undefined> {
     if (binding.checkAt > now) return binding.loaded;
     // Normal writes publish an event. Poll just the head occasionally for writes from other processes.
     // A preview key grants only this repository's preview, never a Mock set in another space.
-    const head = one<SetHead>(app.db, "select revision, updated_at as updated from mock_sets where id=? and space_id=? and status='active'", binding.set, space);
+    const head = await one<SetHead>(app.db, "select revision, updated_at as updated from mock_sets where id=? and space_id=? and status='active'", binding.set, space);
     if (!head) {
       binding.loaded = undefined;
       if (!binding.warned) {
@@ -139,7 +139,7 @@ export function registerPreviewMock(app: App): () => void {
         console.warn(`[omem] 预览 Mock：空间 ${space} 找不到可用的 Mock 集 ${binding.set}，照常转发`);
       }
     } else if (binding.loaded?.head.revision !== head.revision || binding.loaded.head.updated !== head.updated) {
-      const set = getMockSet(app, binding.set);
+      const set = await getMockSet(app, binding.set);
       binding.loaded = set.space === space ? { head, content: set.content, scenes: new Map() } : undefined;
     }
     binding.checkAt = now + RECHECK_MS;
@@ -178,7 +178,7 @@ export function registerPreviewMock(app: App): () => void {
     const last = remembered.get(key);
     const selection = ref?.searchParams.get(binding.param) ?? (last?.binding === binding && last.until > now ? last.value : undefined);
     if (!selection || selection === "off" || selection.length > 200) return;
-    const set = load(req.space, binding, now);
+    const set = await load(req.space, binding, now);
     if (!set) return;
     const scene = set.content.scenes.find(s => s.id === selection) ?? set.content.scenes.find(s => s.label === selection);
     if (!scene) return;

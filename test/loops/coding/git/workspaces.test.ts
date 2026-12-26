@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +14,7 @@ import { run as sql } from "../../../../src/core/db.ts";
 import { createSpace, getSpace, updateSpace } from "../../../../src/core/spaces.ts";
 import { testApp } from "../../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 afterAll(() => app.db.close());
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
@@ -25,37 +26,37 @@ writeFileSync(join(root, "app.ts"), "export const a = 1;\n");
 writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: 9\n");
 sh(root, "add", "-A");
 sh(root, "commit", "-q", "-m", "init");
-createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: root });
+await createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: root });
 const repo = () => getSpace(app, "shop-web");
 const head = sh(root, "rev-parse", "HEAD").trim();
 const noLog = () => {};
-const codeRun = (input: Record<string, unknown> = {}) => createRun(app, { userId: "owner", kind: "code", spaceId: repo().id, title: "改按钮", input: { task: "改按钮", ...input } });
+const codeRun = async (input: Record<string, unknown> = {}) => createRun(app, { userId: "owner", kind: "code", spaceId: (await repo()).id, title: "改按钮", input: { task: "改按钮", ...input } });
 const status = (id: string, state: "running" | "done") => sql(app.db, "update runs set status = ? where id = ?", state, id);
-const linkFor = (id: string) => join(app.runsDir, id, "work", repo().id);
-const borrowFor = (id: string) => {
+const linkFor = async (id: string) => join(app.runsDir, id, "work", (await repo()).id);
+const borrowFor = async (id: string) => {
   const branch = `omem/${id}`;
   sh(root, "branch", branch, head);
-  return branchWorktree(app, repo(), id, linkFor(id), { branch, base: head, newBranch: true }, noLog).wt;
+  return (await branchWorktree(app, await repo(), id, await linkFor(id), { branch, base: head, newBranch: true }, noLog)).wt;
 };
-const fillOtherSlots = () => Array.from({ length: MAX_POOL - 1 }, () => {
-  const { id } = codeRun();
-  const path = linkFor(id);
-  const slot = leaseWorkspace(app, repo(), id, path, noLog)!.path;
+const fillOtherSlots = () => seqMap(Array.from({ length: MAX_POOL - 1 }), async () => {
+  const { id } = await codeRun();
+  const path = await linkFor(id);
+  const slot = (await leaseWorkspace(app, await repo(), id, path, noLog))!.path;
   return () => releaseWorkspace(id, { path, slot });
 });
 
 describe("reusable workspaces", () => {
-  it("makes omem's own slots as needed, keeps ignored files and drops the run's changes when given back", () => {
+  it("makes omem's own slots as needed, keeps ignored files and drops the run's changes when given back", async () => {
     const link = join(app.runsDir, "r1", "work", "shop-web");
-    const slot = leaseWorkspace(app, repo(), "r1", link, noLog)!.path;
+    const slot = (await leaseWorkspace(app, await repo(), "r1", link, noLog))!.path;
     expect(slot).toBe(managedSlot(app, "shop-web", 1));
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
     expect(workDirOf({ path: link })).toBe(slot);
     // The first is taken: the next run gets a second one.
     const link2 = join(app.runsDir, "r2", "work", "shop-web");
-    expect(leaseWorkspace(app, repo(), "r2", link2, noLog)?.path).toBe(managedSlot(app, "shop-web", 2));
+    expect((await leaseWorkspace(app, await repo(), "r2", link2, noLog))?.path).toBe(managedSlot(app, "shop-web", 2));
     releaseWorkspace("r2", { path: link2, slot: managedSlot(app, "shop-web", 2) });
-    expect(listWorkspaces(app, repo())).toMatchObject([{ state: "leased", run: "r1" }, { state: "free" }]);
+    expect(listWorkspaces(app, await repo())).toMatchObject([{ state: "leased", run: "r1" }, { state: "free" }]);
 
     sh(slot, "checkout", "-q", "-B", "omem/r1", head);
     mkdirSync(join(slot, "node_modules"), { recursive: true });
@@ -67,25 +68,25 @@ describe("reusable workspaces", () => {
     expect(readFileSync(join(slot, "app.ts"), "utf8").trimEnd()).toBe("export const a = 1;");
     expect(existsSync(join(slot, "new.ts"))).toBe(false);
     expect(readFileSync(join(slot, "node_modules", "dep.js"), "utf8")).toBe("installed");
-    expect(listWorkspaces(app, repo()).map((s) => s.state)).toEqual(["free", "free"]);
+    expect(listWorkspaces(app, await repo()).map((s) => s.state)).toEqual(["free", "free"]);
     // A lease whose run link is gone does not hold the slot.
-    expect(leaseWorkspace(app, repo(), "r3", join(app.runsDir, "r3", "work", "shop-web"), noLog)?.path).toBe(slot);
+    expect((await leaseWorkspace(app, await repo(), "r3", join(app.runsDir, "r3", "work", "shop-web"), noLog))?.path).toBe(slot);
     releaseWorkspace("r3", { path: join(app.runsDir, "r3", "work", "shop-web"), slot });
   });
 
-  it("when all are taken, takes one back from an idle run whose work is on a branch, never from a busy one", () => {
+  it("when all are taken, takes one back from an idle run whose work is on a branch, never from a busy one", async () => {
     const links = [1, 2, 3, 4].map((n) => join(app.runsDir, `h${n}`, "work", "shop-web"));
-    const held = links.map((l, i) => leaseWorkspace(app, repo(), `h${i + 1}`, l, noLog)!.path);
+    const held = await seqMap(links, async (l, i) => (await leaseWorkspace(app, await repo(), `h${i + 1}`, l, noLog))!.path);
     expect(held).toEqual([1, 2, 3, 4].map((n) => managedSlot(app, "shop-web", n)));
     const link = join(app.runsDir, "h5", "work", "shop-web");
-    expect(leaseWorkspace(app, repo(), "h5", link, noLog)).toBeNull();
+    expect(await leaseWorkspace(app, await repo(), "h5", link, noLog)).toBeNull();
     // h1 is busy, h2's slot holds commits on no branch, h3 is idle with its HEAD on a branch.
     sh(held[1], "checkout", "-q", "--detach", head);
     writeFileSync(join(held[1], "app.ts"), "export const a = 9;\n");
     sh(held[1], "commit", "-qam", "not on a branch");
     sh(held[2], "checkout", "-q", "--detach", head);
     const logs: string[] = [];
-    const got = leaseWorkspace(app, repo(), "h5", link, (t) => logs.push(t), { idle: (run) => run !== "h1" });
+    const got = await leaseWorkspace(app, await repo(), "h5", link, (t) => logs.push(t), { idle: (run) => run !== "h1" });
     expect(got?.path).toBe(held[2]);
     expect(logs.join("\n")).toContain("收回交办 h3");
     expect(existsSync(links[2])).toBe(false);
@@ -97,34 +98,34 @@ describe("reusable workspaces", () => {
     { active: "running coding round", running: true, review: null, heldByRound: false },
     { active: "queued review of the root", running: false, review: "root", heldByRound: false },
     { active: "running review of a later round", running: true, review: "round", heldByRound: true },
-  ])("protects a finished delegation's slot during a $active", ({ running, review, heldByRound }) => {
-    const first = codeRun();
-    const round = codeRun({ continueFrom: first.id });
+  ])("protects a finished delegation's slot during a $active", async ({ running, review, heldByRound }) => {
+    const first = await codeRun();
+    const round = await codeRun({ continueFrom: first.id });
     const holder = heldByRound ? round.id : first.id;
-    const held = borrowFor(holder);
-    const free = fillOtherSlots();
-    const borrowers = [codeRun(), codeRun()];
+    const held = await borrowFor(holder);
+    const free = await fillOtherSlots();
+    const borrowers = [await codeRun(), await codeRun()];
     try {
       expect(held.slot).toBeTruthy();
-      status(first.id, "done");
-      if (review) status(round.id, "done");
+      await status(first.id, "done");
+      if (review) await status(round.id, "done");
       const active = review
-        ? createRun(app, { userId: "owner", kind: "review", spaceId: repo().id, title: "评审", input: { codeRunId: review === "root" ? first.id : round.id } })
+        ? await createRun(app, { userId: "owner", kind: "review", spaceId: (await repo()).id, title: "评审", input: { codeRunId: review === "root" ? first.id : round.id } })
         : round;
-      if (running) status(active.id, "running");
+      if (running) await status(active.id, "running");
 
-      const separate = borrowFor(borrowers[0].id);
+      const separate = await borrowFor(borrowers[0].id);
       expect(separate.slot).toBeUndefined();
       expect(existsSync(held.path)).toBe(true);
       expect(sh(held.path, "branch", "--show-current").trim()).toBe(held.branch);
 
-      status(active.id, "done");
-      expect(borrowFor(borrowers[1].id).slot).toBe(held.slot);
+      await status(active.id, "done");
+      expect((await borrowFor(borrowers[1].id)).slot).toBe(held.slot);
       expect(existsSync(held.path)).toBe(false);
     } finally {
       for (const { id } of borrowers) {
-        if (lstatSync(linkFor(id), { throwIfNoEntry: false })?.isSymbolicLink()) releaseWorkspace(id, { path: linkFor(id), slot: held.slot });
-        else if (existsSync(linkFor(id))) sh(root, "worktree", "remove", "--force", linkFor(id));
+        if (lstatSync(await linkFor(id), { throwIfNoEntry: false })?.isSymbolicLink()) releaseWorkspace(id, { path: await linkFor(id), slot: held.slot });
+        else if (existsSync(await linkFor(id))) sh(root, "worktree", "remove", "--force", await linkFor(id));
       }
       releaseWorkspace(holder, held);
       for (const release of free) release();
@@ -132,71 +133,71 @@ describe("reusable workspaces", () => {
   });
 
   it.each([true, false])("can queue and start a reclaimed delegation again (free slot: %s)", async (freeSlot) => {
-    const first = codeRun({ repos: [repo().id] });
-    const held = borrowFor(first.id);
-    const free = fillOtherSlots();
-    const borrower = codeRun();
+    const first = await codeRun({ repos: [(await repo()).id] });
+    const held = await borrowFor(first.id);
+    const free = await fillOtherSlots();
+    const borrower = await codeRun();
     try {
       expect(held.slot).toBeTruthy();
       writeFileSync(join(held.path, "app.ts"), "export const a = 2;\n");
       sh(held.path, "commit", "-qam", "第 1 轮");
       const saved = sh(held.path, "rev-parse", "HEAD").trim();
       sh(held.path, "checkout", "-q", "--detach");
-      setRunOutput(app, first.id, { worktrees: [held] });
-      status(first.id, "done");
-      expect(borrowFor(borrower.id).slot).toBe(held.slot);
+      await setRunOutput(app, first.id, { worktrees: [held] });
+      await status(first.id, "done");
+      expect((await borrowFor(borrower.id)).slot).toBe(held.slot);
       expect(existsSync(held.path)).toBe(false);
 
       sh(root, "branch", "-D", held.branch);
-      expect(() => queueStandaloneFix(app, first.id, first.id, "继续", "owner")).toThrow(/原工作区缺失/);
+      await expect(() => queueStandaloneFix(app, first.id, first.id, "继续", "owner")).rejects.toThrow(/原工作区缺失/);
       sh(root, "branch", held.branch, saved);
       for (const state of ["appliedAt", "discardedAt"]) {
-        setRunOutput(app, first.id, { [state]: new Date().toISOString() });
-        expect(() => queueStandaloneFix(app, first.id, first.id, "继续", "owner")).toThrow(/已应用或丢弃/);
-        setRunOutput(app, first.id, { [state]: null });
+        await setRunOutput(app, first.id, { [state]: new Date().toISOString() });
+        await expect(() => queueStandaloneFix(app, first.id, first.id, "继续", "owner")).rejects.toThrow(/已应用或丢弃/);
+        await setRunOutput(app, first.id, { [state]: null });
       }
-      const next = queueStandaloneFix(app, first.id, first.id, "同步分支", "owner", { syncOnly: true });
+      const next = await queueStandaloneFix(app, first.id, first.id, "同步分支", "owner", { syncOnly: true });
       expect(next).toMatchObject({ status: "queued", input: { continueFrom: first.id } });
       expect(existsSync(held.path)).toBe(false);
       if (freeSlot) free[0]();
-      const expectedSlot = freeSlot ? managedSlot(app, repo().id, 2) : undefined;
-      status(next.id, "running");
+      const expectedSlot = freeSlot ? managedSlot(app, (await repo()).id, 2) : undefined;
+      await status(next.id, "running");
       const out = await runCodeTask({
-        app, run: getRun(app, next.id), signal: new AbortController().signal, event: noLog,
-        output: (data) => {
-          if ("worktrees" in data) expect(worktreesOf(app, first.id)[0].slot).toBe(expectedSlot);
-          setRunOutput(app, next.id, data);
+        app, run: await getRun(app, next.id), signal: new AbortController().signal, event: noLog,
+        output: async (data) => {
+          if ("worktrees" in data) expect((await worktreesOf(app, first.id))[0].slot).toBe(expectedSlot);
+          await setRunOutput(app, next.id, data);
         },
       });
       expect(out).toMatchObject({ verdict: "synced" });
-      const [resumed] = worktreesOf(app, first.id);
+      const [resumed] = await worktreesOf(app, first.id);
       expect(resumed).toMatchObject({ path: held.path, branch: held.branch });
       expect(resumed.slot).toBe(expectedSlot);
       expect(sh(resumed.path, "rev-parse", "HEAD").trim()).toBe(saved);
-      expect(sh(linkFor(borrower.id), "branch", "--show-current").trim()).toBe(`omem/${borrower.id}`);
+      expect(sh(await linkFor(borrower.id), "branch", "--show-current").trim()).toBe(`omem/${borrower.id}`);
     } finally {
-      const [ours] = worktreesOf(app, first.id);
+      const [ours] = await worktreesOf(app, first.id);
       if (ours?.slot) releaseWorkspace(first.id, ours);
       else if (existsSync(held.path)) sh(root, "worktree", "remove", "--force", held.path);
-      releaseWorkspace(borrower.id, { path: linkFor(borrower.id), slot: held.slot });
+      releaseWorkspace(borrower.id, { path: await linkFor(borrower.id), slot: held.slot });
       for (const release of free) release();
     }
   });
 
-  it("explains a missing leased workspace at the end of a round", () => {
-    const first = codeRun();
-    const held = borrowFor(first.id);
+  it("explains a missing leased workspace at the end of a round", async () => {
+    const first = await codeRun();
+    const held = await borrowFor(first.id);
     releaseWorkspace(first.id, held);
     expect(() => settleRound(root, held, "第 1 轮")).toThrow(/工作区被收回/);
   });
 
-  it("picks the setup command by the lockfile unless the space names one", () => {
-    expect(setupCommandFor(repo(), root)).toBe("pnpm install --frozen-lockfile --prefer-offline");
-    updateSpace(app, "shop-web", { settings: { setupCommand: "make deps" } });
-    expect(setupCommandFor(repo(), root)).toBe("make deps");
-    updateSpace(app, "shop-web", { settings: { setupCommand: "none" } });
-    expect(setupCommandFor(repo(), root)).toBeNull();
-    updateSpace(app, "shop-web", { settings: {} });
+  it("picks the setup command by the lockfile unless the space names one", async () => {
+    expect(setupCommandFor(await repo(), root)).toBe("pnpm install --frozen-lockfile --prefer-offline");
+    await updateSpace(app, "shop-web", { settings: { setupCommand: "make deps" } });
+    expect(setupCommandFor(await repo(), root)).toBe("make deps");
+    await updateSpace(app, "shop-web", { settings: { setupCommand: "none" } });
+    expect(setupCommandFor(await repo(), root)).toBeNull();
+    await updateSpace(app, "shop-web", { settings: {} });
   });
 
   it("runs the setup command again only when a lockfile changed", () => {
@@ -210,25 +211,25 @@ describe("reusable workspaces", () => {
     sh(root, "reset", "-q", "--hard");
   });
 
-  it("discarding a run gives its slot back and deletes the run's branch", () => {
-    const r = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-web", title: "改按钮", input: { task: "改按钮" } });
+  it("discarding a run gives its slot back and deletes the run's branch", async () => {
+    const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop-web", title: "改按钮", input: { task: "改按钮" } });
     const link = join(app.runsDir, r.id, "work", "shop-web");
-    const slot = leaseWorkspace(app, repo(), r.id, link, noLog)!.path;
+    const slot = (await leaseWorkspace(app, await repo(), r.id, link, noLog))!.path;
     sh(slot, "checkout", "-q", "-B", `omem/${r.id}`, head);
     writeFileSync(join(slot, "app.ts"), "export const a = 3;\n");
-    setRunOutput(app, r.id, { worktrees: [{ space: "shop-web", path: link, branch: `omem/${r.id}`, base: head, slot }] });
-    sql(app.db, "update runs set status = 'done' where id = ?", r.id);
+    await setRunOutput(app, r.id, { worktrees: [{ space: "shop-web", path: link, branch: `omem/${r.id}`, base: head, slot }] });
+    await sql(app.db, "update runs set status = 'done' where id = ?", r.id);
     // An editor opens the slot itself, not the link to it.
-    expect(codeFolders(app, r.id)).toEqual([{ space: "shop-web", path: slot, kind: "work", branch: `omem/${r.id}` }]);
+    expect(await codeFolders(app, r.id)).toEqual([{ space: "shop-web", path: slot, kind: "work", branch: `omem/${r.id}` }]);
     // The VS Code extension finds the run from the folder it opened, through the link or the slot.
-    expect(codeRunsAt(app, slot, null)).toMatchObject([{ id: r.id, rounds: [r.id], folder: "work" }]);
-    expect(codeRunsAt(app, slot, "someone-else")).toEqual([]);
-    discardCodeRun(app, r.id);
-    expect(codeFolders(app, r.id)).toEqual([]);
+    expect(await codeRunsAt(app, slot, null)).toMatchObject([{ id: r.id, rounds: [r.id], folder: "work" }]);
+    expect(await codeRunsAt(app, slot, "someone-else")).toEqual([]);
+    await discardCodeRun(app, r.id);
+    expect(await codeFolders(app, r.id)).toEqual([]);
     expect(existsSync(link)).toBe(false);
     expect(existsSync(slot)).toBe(true);
     expect(sh(root, "branch", "--list", `omem/${r.id}`).trim()).toBe("");
-    expect(listWorkspaces(app, repo()).every((s) => s.state === "free")).toBe(true);
+    expect(listWorkspaces(app, await repo()).every((s) => s.state === "free")).toBe(true);
   });
 
   it("links to a folder in the editor, locally or over Remote-SSH", () => {

@@ -1,3 +1,5 @@
+import { dbLater } from "../../../core/db.ts";
+import { seqFilter, seqFlatMap } from "../../../core/seq.ts";
 import { backendAvailable } from "./availability.ts";
 import { runAccess } from "../sandbox/own-sandbox.ts";
 import { ownRun } from "../run/own-run.ts";
@@ -22,7 +24,7 @@ export async function askModel(app: App, prompt: string, opts: { task: string; t
   const profiles = allProfiles(app.config);
   let base: AgentProfile | undefined;
   try {
-    base = profileFor(app, "assistant", opts.userId);
+    base = await profileFor(app, "assistant", opts.userId);
   } catch {
     base = profiles[0];
   }
@@ -32,29 +34,29 @@ export async function askModel(app: App, prompt: string, opts: { task: string; t
   timer.unref();
   opts.signal?.addEventListener("abort", () => ctrl.abort(), { once: true });
   try {
-    const available = chain.filter(p => backendAvailable(p, app.home, app, opts.userId));
-    const eligible = opts.memberRouting ? available.flatMap(p => {
-      const plan = memberAccountPlan(app, opts.userId, p);
-      return plan.kind === "ready" && !excluded(app, plan.profile) ? [plan.profile] : [];
-    }) : available.filter(p => !accountBlocked(app, opts.userId, p));
+    const available = await seqFilter(chain, p => backendAvailable(p, app.home, app, opts.userId));
+    const eligible = opts.memberRouting ? await seqFlatMap(available, async p => {
+      const plan = await memberAccountPlan(app, opts.userId, p);
+      return plan.kind === "ready" && !await excluded(app, plan.profile) ? [plan.profile] : [];
+    }) : await seqFilter(available, async p => !await accountBlocked(app, opts.userId, p));
     for (const candidate of eligible.slice(0, 2)) {
       if (ctrl.signal.aborted) break;
       const send = agentSend(app, "oneoff", opts.task);
       try {
-        const profile = opts.memberRouting ? candidate : accountFor(app, opts.userId, candidate);
+        const profile = opts.memberRouting ? candidate : await accountFor(app, opts.userId, candidate);
         const cwd = accountOf(profile)?.home ?? app.home;
-        const isolation = ownRun(app, profile, cwd, true, undefined, { userId: opts.userId, kind: opts.userId !== "owner" ? null : undefined });
+        const isolation = await ownRun(app, profile, cwd, true, undefined, { userId: opts.userId, kind: opts.userId !== "owner" ? null : undefined });
         const access = runAccess(app.config.agents.fullAccess, { owner: opts.userId === "owner", box: isolation.box, allowWrites: false });
-        recordIsolation(app, null, opts.userId, profile);
+        await recordIsolation(app, null, opts.userId, profile);
         const r = await send.run(profile, () => runBackend(app, profile, { cwd, userId: opts.userId, ownSandbox: isolation.box, ...access, prompt,
-          ...(modelTask(opts.task)?.replayOf && { relay: { replay: true } }), allowWrites: false, modes: ["read-only"], signal: ctrl.signal }, send.event));
+          ...(modelTask(opts.task)?.replayOf && { relay: { replay: true } }), allowWrites: false, modes: ["read-only"], signal: ctrl.signal }, (a) => dbLater(() => send.event(a))));
         const text = replyOf(r).trim();
         if (text) return text;
       } catch (e) {
         if (e instanceof ResumeAfterSendBudget) return null;
         // next backend
       } finally {
-        send.record();
+        await send.record();
       }
     }
     return null;

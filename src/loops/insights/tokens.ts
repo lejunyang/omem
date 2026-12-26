@@ -20,13 +20,13 @@ export const TOKEN_SQL = `select r.id, json_extract(e.data, '$.input') input, js
 export type Usage = { input: number; output: number; cached: number | null };
 const read = new WeakMap<Ctx, Map<string, Usage>>();
 /** The period's counts, read once per counting and kept to the runs the viewer may see. */
-export function tokenUsage(c: Ctx): Map<string, Usage> {
+export async function tokenUsage(c: Ctx): Promise<Map<string, Usage>> {
   let used = read.get(c);
   if (!used) {
     const visible = new Set(c.base.map(r => r.id));
     used = new Map();
     // PostgreSQL hands JSON numbers over as text: every value is a number before it is added.
-    for (const r of all<{ id: string; input: number | string; output: number | string; cached: number | string | null }>(c.app.db, TOKEN_SQL, c.f.start, c.f.end)) {
+    for (const r of await all<{ id: string; input: number | string; output: number | string; cached: number | string | null }>(c.app.db, TOKEN_SQL, c.f.start, c.f.end)) {
       if (!visible.has(r.id)) continue;
       const cached = r.cached === null || r.cached === undefined ? null : Number(r.cached);
       used.set(r.id, { input: Number(r.input) || 0, output: Number(r.output) || 0, cached: Number.isFinite(cached) ? cached : null });
@@ -42,7 +42,7 @@ const partOf = (u: Usage, part: Part) => part === "input" ? u.input : part === "
 const columns = (part: Part): [Part, string][] => part === "all" ? [["input", "输入"], ["output", "输出"]] : [[part, TOKEN_PARTS.find(p => p.value === part)!.label]];
 
 /** How a split groups runs, and the name a person reads for a group. Spaces and run kinds are named by the page. */
-function splitOf(c: Ctx, by: string): { key: (r: RunRow) => string; name: (k: string) => string } {
+function splitOf(c: Ctx, by: string): { key: (r: RunRow) => string; name: (k: string) => string | Promise<string> } {
   switch (by) {
     case "backend": return { key: r => aiOf(r).profile ?? UNKNOWN, name: k => k === UNKNOWN ? k : c.names.backend(k) };
     case "scene": return { key: r => sceneOf(r), name: k => k };
@@ -50,8 +50,8 @@ function splitOf(c: Ctx, by: string): { key: (r: RunRow) => string; name: (k: st
     case "profile": return { key: r => r.spec ?? r.roles?.split("|").filter(Boolean)[0] ?? UNKNOWN, name: k => k };
     case "origin": return { key: r => originOf(r), name: k => ORIGIN_LABELS[k as keyof typeof ORIGIN_LABELS] ?? k };
     case "space": return { key: r => r.space_id ?? "不属于哪个空间", name: k => k };
-    case "person": return { key: r => r.trigger_by ?? (r.user_id ? `user:${r.user_id}` : UNKNOWN), name: k => k === UNKNOWN ? k : c.names.person(k) };
-    default: return { key: r => aiOf(r).model ?? UNKNOWN, name: k => k === UNKNOWN ? k : c.names.model(k) };
+    case "person": return { key: r => r.trigger_by ?? (r.user_id ? `user:${r.user_id}` : UNKNOWN), name: async k => k === UNKNOWN ? k : await c.names.person(k) };
+    default: return { key: r => aiOf(r).model ?? UNKNOWN, name: async k => k === UNKNOWN ? k : await c.names.model(k) };
   }
 }
 
@@ -59,12 +59,12 @@ function splitOf(c: Ctx, by: string): { key: (r: RunRow) => string; name: (k: st
  * `params.by`: how the main table splits the tokens (模型 by default; see meta.ts TOKEN_SPLITS);
  * `params.part`: which part is counted and ranked (合计 = 输入 + 输出, or one of 输入 / 输出 / 缓存读).
  */
-export function tokensSection(c: Ctx, params: Record<string, string> = {}): Section {
+export async function tokensSection(c: Ctx, params: Record<string, string> = {}): Promise<Section> {
   const s = section("tokens");
   const by = TOKEN_SPLITS.some(x => x.value === params.by) ? params.by : "model";
   const part = (TOKEN_PARTS.some(x => x.value === params.part) ? params.part : "all") as Part;
   if (!c.runs.length) return { ...s, empty: "这段时间还没有记录。" };
-  const used = tokenUsage(c);
+  const used = await tokenUsage(c);
   const ran = c.runs.filter(r => used.has(r.id) || aiOf(r).profile || aiOf(r).model);
   const reported = c.runs.filter(r => used.has(r.id));
   const sum = (rs: RunRow[], p: Part) => rs.reduce((n, r) => n + partOf(used.get(r.id)!, p), 0);
@@ -103,12 +103,12 @@ export function tokensSection(c: Ctx, params: Record<string, string> = {}): Sect
     points: days.flatMap(d => cols.map(([p, name]) => metric(c, `tokens:day:${d}:${p}`, `${d} · ${name}`, sum(daily.get(d) ?? [], p), withValue(daily.get(d) ?? [], p), "token"))) });
 
   // The split the section's filter chose, the largest first; and who brought the runs about, beside it.
-  const table = (title: string, key: string, split: { key: (r: RunRow) => string; name: (k: string) => string }, top = 12) => {
+  const table = async (title: string, key: string, split: { key: (r: RunRow) => string; name: (k: string) => string | Promise<string> }, top = 12) => {
     const groups = new Map<string, RunRow[]>();
     for (const r of selected) { const k = split.key(r); const g = groups.get(k) ?? []; g.push(r); groups.set(k, g); }
     const sorted = [...groups].sort((a, b) => sum(b[1], part) - sum(a[1], part)).slice(0, top);
     for (const [k, rs] of sorted) {
-      const row = split.name(k);
+      const row = await split.name(k);
       for (const [p, name] of cols) s.metrics.push(metric(c, `tokens:${key}:${k}:${p}`, `${row} · ${name}`, sum(rs, p), withValue(rs, p), "token", undefined, { table: title, row, col: name }));
       s.metrics.push(metric(c, `tokens:${key}:${k}:runs`, `${row} · 运行`, rs.length, withValue(rs, part), "次", undefined, { table: title, row, col: "运行" }));
     }
@@ -116,8 +116,8 @@ export function tokensSection(c: Ctx, params: Record<string, string> = {}): Sect
   };
   const splitLabel = TOKEN_SPLITS.find(x => x.value === by)!.label;
   if (selected.length) {
-    table(`按${splitLabel}`, by, splitOf(c, by));
-    if (by !== "origin") table("谁发起的", "origin", splitOf(c, "origin"));
+    await table(`按${splitLabel}`, by, splitOf(c, by));
+    if (by !== "origin") await table("谁发起的", "origin", splitOf(c, "origin"));
   }
 
   // Coverage: which backends report and which do not, so the totals above are read as what they are.
@@ -139,7 +139,7 @@ export function tokensSection(c: Ctx, params: Record<string, string> = {}): Sect
   for (const r of top) {
     const at = localDay(r.created_at, c.app.config.timezone).slice(5);
     const a = aiOf(r);
-    let row = `${sceneOf(r)} · ${a.model ? c.names.model(a.model) : c.names.backend(a.profile)} · ${at}`;
+    let row = `${sceneOf(r)} · ${a.model ? await c.names.model(a.model) : c.names.backend(a.profile)} · ${at}`;
     const n = (seen.get(row) ?? 0) + 1; seen.set(row, n);
     if (n > 1) row = `${row}（${n}）`;
     const m: Metric = { ...metric(c, `tokens:top:${r.id}`, `${row}`, partOf(used.get(r.id)!, part), withValue([r], part), "token", undefined, { table: `最耗 token 的运行（${partLabel}）`, row, col: partLabel }), link: `#/runs/${r.id}` };

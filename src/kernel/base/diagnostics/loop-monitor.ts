@@ -108,7 +108,7 @@ export function noteSync(name: string, start: number, detail?: string) {
   }
 }
 
-/** Run a synchronous step under a name; slow ones are reported with any stall they cause. */
+/** Run a synchronous step under a name; slow ones are reported with any stall they cause. Of one that waits, what it does before that. */
 export function syncSpan<T>(name: string, fn: () => T): T {
   const start = performance.now();
   try {

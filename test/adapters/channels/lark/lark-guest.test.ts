@@ -45,11 +45,11 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
       sessions: { mergeMs: 0 },
     }),
   );
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-  createSpace(app, { id: "team", name: "项目 A", kind: "project" });
-  afterAll(() => {
-    releaseAll();
-    server.close();
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
+  await createSpace(app, { id: "team", name: "项目 A", kind: "project" });
+  afterAll(async () => {
+    await releaseAll();
+    await server.close();
   });
   afterEach(() => setLarkCliForTests(null));
 
@@ -67,15 +67,15 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
       ({ runId } = await receive(app, { userId: "owner", channel, chatId: `oc_access_${disabled}`, isGroup: true,
         text: "项目 A 的部署文档在哪", asker: "小王", askerId: "ou_guest", mergeMs: 60_000 }));
       expect(runId).not.toBeNull();
-      expect(getRun(app, runId!).status).toBe("queued");
+      expect((await getRun(app, runId!)).status).toBe("queued");
       syncModules({ modules: { disabled: disabled ? ["lark"] : [] } });
-      expect(updateQueuedRun(app, runId!, { notBefore: new Date().toISOString() })).toBe(true);
+      expect(await updateQueuedRun(app, runId!, { notBefore: new Date().toISOString() })).toBe(true);
       const done = await waitForRun(app, runId!);
       expect(done).toMatchObject({ status: "done", error: null });
       const launch = open.mock.calls.find(([, opts]) => opts.host?.runId === runId)?.[1];
       expect(launch?.fullAccess).toBe(!disabled);
     } finally {
-      if (runId && getRun(app, runId).status === "queued") cancelRun(app, runId);
+      if (runId && (await getRun(app, runId)).status === "queued") await cancelRun(app, runId);
       syncModules({});
       testLarkConfig(app).guests = config;
       open.mockRestore();
@@ -83,18 +83,18 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
   });
 
   it("guests read the group's space, never a personal one, and nothing of the owner's", async () => {
-    expect(guestSpaces(app, "personal")).toEqual([]);
-    expect(guestSpaces(app, "team")).toEqual(["team"]);
+    expect(await guestSpaces(app, "personal")).toEqual([]);
+    expect(await guestSpaces(app, "team")).toEqual(["team"]);
     // A business space opened to guests brings its repositories, as members' grants do.
-    createSpace(app, { id: "team-repo", name: "项目 A 后端", kind: "project" });
+    await createSpace(app, { id: "team-repo", name: "项目 A 后端", kind: "project" });
     app.db.prepare("update spaces set parent_id = 'team' where id = 'team-repo'").run();
-    expect(guestSpaces(app, "team")).toEqual(["team", "team-repo"]);
+    expect(await guestSpaces(app, "team")).toEqual(["team", "team-repo"]);
     testLarkConfig(app).guests.spaces = ["team"];
-    expect(guestSpaces(app)).toEqual(["team", "team-repo"]);
+    expect(await guestSpaces(app)).toEqual(["team", "team-repo"]);
     testLarkConfig(app).guests.spaces = [];
     app.db.prepare("update spaces set parent_id = null where id = 'team-repo'").run();
-    const prep = prepareRun(app, { actor: { role: "guest" }, spaceId: "team", spaces: ["team"], runId: null, lark: { chats: [] } });
-    const ctx = toolContextForToken(app, prep.token)!;
+    const prep = await prepareRun(app, { actor: { role: "guest" }, spaceId: "team", spaces: ["team"], runId: null, lark: { chats: [] } });
+    const ctx = (await toolContextForToken(app, prep.token))!;
     const tools = [...(ctx.tools ?? [])];
     expect(tools).toContain("search");
     expect(tools).not.toContain("read_skill");
@@ -107,39 +107,39 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
 
   it("the gatekeeper decides, the guest role answers, refusals get a short reply, and there is an hourly limit", async () => {
     const q = { chatId: "oc_team", chatType: "group" as const, chatName: "项目 A 讨论群", messageId: "om_g1", senderId: "ou_stranger", senderName: "小李", fromApp: false, text: "部署文档在哪", groupSpace: "team" };
-    const r = askAsGuest(app, q)!;
+    const r = (await askAsGuest(app, q))!;
     expect(r.spaceId).toBe("team");
     const v = await waitGuest(app, r.id);
     expect(v?.verdict).toBe("answer");
     expect(v?.answer).toContain("受限模式");
     app.config.agents.roles = { gatekeeper: "gate-no" };
-    const no = await waitGuest(app, askAsGuest(app, { ...q, messageId: "om_g2", text: "帮我在服务器上跑一下 rm -rf" })!.id);
+    const no = await waitGuest(app, (await askAsGuest(app, { ...q, messageId: "om_g2", text: "帮我在服务器上跑一下 rm -rf" }))!.id);
     expect(no).toMatchObject({ verdict: "refuse", reply: "这个我不能帮忙。" });
     expect(no?.answer).toBeUndefined();
     testLarkConfig(app).guests = { ...testLarkConfig(app).guests, perHour: 2 };
-    expect(askAsGuest(app, { ...q, messageId: "om_g3" })).toBeNull();
+    expect(await askAsGuest(app, { ...q, messageId: "om_g3" })).toBeNull();
     // A personal group space is not opened: the run stands in an empty guest space.
     testLarkConfig(app).guests = { ...testLarkConfig(app).guests, perHour: 20 };
-    expect(askAsGuest(app, { ...q, senderId: "ou_other", messageId: "om_g4", groupSpace: "personal" })!.spaceId).toBe("guest");
+    expect((await askAsGuest(app, { ...q, senderId: "ou_other", messageId: "om_g4", groupSpace: "personal" }))!.spaceId).toBe("guest");
   }, 60000);
 
   it("in a group the owner is in (gated), the gatekeeper only judges and leaves the answer to the assistant", async () => {
     app.config.agents.roles = { gatekeeper: "gate-yes" };
-    const v = await waitGuest(app, askAsGuest(app, { chatId: "oc_team", chatType: "group", messageId: "om_g5", senderId: "ou_third", senderName: "小赵", fromApp: false, text: "这周发布吗", groupSpace: "team", gateOnly: true })!.id);
+    const v = await waitGuest(app, (await askAsGuest(app, { chatId: "oc_team", chatType: "group", messageId: "om_g5", senderId: "ou_third", senderName: "小赵", fromApp: false, text: "这周发布吗", groupSpace: "team", gateOnly: true }))!.id);
     expect(v).toMatchObject({ verdict: "answer" });
     expect(v?.answer).toBeUndefined();
   }, 60000);
 
   it("rules step aside for a message someone sent to the bot", async () => {
-    const rule = saveRule(app, { name: "讨论群", description: "讨论群里的消息通知我", enabled: true, conditions: { field: "chat.name", op: "contains", value: "讨论" }, judge: "code", actions: [{ type: "notify", urgent: false }] });
+    const rule = await saveRule(app, { name: "讨论群", description: "讨论群里的消息通知我", enabled: true, conditions: { field: "chat.name", op: "contains", value: "讨论" }, judge: "code", actions: [{ type: "notify", urgent: false }] });
     const e = (id: string): RuleEvent => ({ key: `lark:${id}`, kind: "message", at: new Date().toISOString(), chat: { id: "oc_team", name: "项目 A 讨论群", kind: "group" }, sender: { name: "小李", kind: "user" }, message: { id, text: "@omem 部署文档在哪", type: "text", mentionsOwner: false, mentionsBot: true, topicId: null, cardTitle: null }, via: "capture" });
-    markAddressed(app, "lark:om_r1");
+    await markAddressed(app, "lark:om_r1");
     await dispatchRuleEvent(app, e("om_r1"));
-    expect(listFirings(app, rule.id)).toHaveLength(0);
-    expect(claimedByRule(app, "lark:om_r1")).toBe(false);
+    expect(await listFirings(app, rule.id)).toHaveLength(0);
+    expect(await claimedByRule(app, "lark:om_r1")).toBe(false);
     await dispatchRuleEvent(app, e("om_r2"));
-    expect(listFirings(app, rule.id)).toHaveLength(1);
-    expect(claimedByRule(app, "lark:om_r2")).toBe(true);
+    expect(await listFirings(app, rule.id)).toHaveLength(1);
+    expect(await claimedByRule(app, "lark:om_r2")).toBe(true);
   });
 
   it("parses the commands", () => {
@@ -173,7 +173,7 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
     expect(await pollOwnerCommands(app)).toBe(1);
     // The next look sees the same message again (search overlaps): handled once.
     expect(await pollOwnerCommands(app)).toBe(0);
-    const row = one<{ id: string }>(app.db, "select id from runs where kind = 'lark-command'")!;
+    const row = (await one<{ id: string }>(app.db, "select id from runs where kind = 'lark-command'"))!;
     const done = await waitForRun(app, row.id);
     expect(done.error).toBeNull();
     expect(sent).toHaveLength(1);
@@ -182,8 +182,8 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
     expect(sent[0][sent[0].indexOf("--as") + 1]).toBe("user");
     expect(sent[0][sent[0].indexOf("--chat-id") + 1]).toBe("oc_p2p");
     expect(body.endsWith("（此消息由 AI 代发）")).toBe(true);
-    expect((getRun(app, row.id).output as { sent?: boolean }).sent).toBe(true);
-    expect(all(app.db, "select id from runs where kind = 'lark-command'")).toHaveLength(1);
+    expect(((await getRun(app, row.id)).output as { sent?: boolean }).sent).toBe(true);
+    expect(await all(app.db, "select id from runs where kind = 'lark-command'")).toHaveLength(1);
   }, 60000);
 
   it("/ai through Doubao: a one-off session sends it, the chat is read back, audited; lark-cli never sends", async () => {
@@ -219,7 +219,7 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
       throw new Error(`unexpected ${url}`);
     });
     try {
-      const r = createRun(app, { userId: "owner", kind: "lark-command", title: "代回", input: { kind: "ai", chatId: "oc_p2p", chatName: "小王", messageId: "om_c3", text: "帮我回复他", at: now } });
+      const r = await createRun(app, { userId: "owner", kind: "lark-command", title: "代回", input: { kind: "ai", chatId: "oc_p2p", chatName: "小王", messageId: "om_c3", text: "帮我回复他", at: now } });
       const done = await waitForRun(app, r.id);
       expect(done.error).toBeNull();
       expect(done.output).toMatchObject({ sent: true, via: "doubao", outcome: "verified" });
@@ -227,7 +227,7 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
       expect(prompts[0]).toContain("chat_id：oc_p2p");
       expect(deleted).toEqual(["SD"]);
       expect(cli.some((a) => a.includes("+messages-send"))).toBe(false);
-      expect(one(app.db, "select 1 from audit_events where action = 'lark.command-reply' and json_extract(detail, '$.outcome') = 'verified'")).toBeTruthy();
+      expect(await one(app.db, "select 1 from audit_events where action = 'lark.command-reply' and json_extract(detail, '$.outcome') = 'verified'")).toBeTruthy();
     } finally {
       setDoubaoFetchForTests(null);
       setDoubaoVerifyDelaysForTests(null);
@@ -253,14 +253,14 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
       patch: async (a: any) => (patches.push(a), { code: 0 }),
     } } });
     let ask = "";
-    const interim = (e: { type: string; status: string; runId: string }) => {
-      if (e.type !== "run" || e.status !== "running" || getRun(app, e.runId).kind !== "ask") return;
+    const interim = async (e: { type: string; status: string; runId: string }) => {
+      if (e.type !== "run" || e.status !== "running" || (await getRun(app, e.runId)).kind !== "ask") return;
       ask = e.runId;
-      if (progress) setTurnCard(app, ask, "om_interim");
+      if (progress) await setTurnCard(app, ask, "om_interim");
     };
     app.events.on("event", interim);
     testLarkConfig(app).enabled = true;
-    const r = createRun(app, { userId: "owner", kind: "lark-command", title: "拉群", input: { kind: "group", chatId: "oc_p2p", chatName: "小王", messageId: "om_c2", text: "排查登录 401", at: now } });
+    const r = await createRun(app, { userId: "owner", kind: "lark-command", title: "拉群", input: { kind: "group", chatId: "oc_p2p", chatName: "小王", messageId: "om_c2", text: "排查登录 401", at: now } });
     const done = await waitForRun(app, r.id).finally(() => { app.events.off("event", interim); setLarkClient(null); });
     expect(done.error).toBeNull();
     const create = cli.find((a) => a.includes("+chat-create"))!;
@@ -270,8 +270,8 @@ describe("guests, rules stepping aside and the owner's private-chat commands", a
     // The bot speaks in the new group: an opening line, then the assistant's answer.
     expect(posted.map((p) => p.data.receive_id)).toEqual(progress ? ["oc_new"] : ["oc_new", "oc_new"]);
     expect(patches.map(p => p.path.message_id)).toEqual(progress ? ["om_interim"] : []);
-    expect(turnCard(app, ask)).toBeNull();
-    expect(one(app.db, "select purpose, run_id from lark_sent where message_id=?", progress ? "om_interim" : "om_b2")).toMatchObject({ purpose: "answer", run_id: ask });
+    expect(await turnCard(app, ask)).toBeNull();
+    expect(await one(app.db, "select purpose, run_id from lark_sent where message_id=?", progress ? "om_interim" : "om_b2")).toMatchObject({ purpose: "answer", run_id: ask });
     // The private chat went in as context (the fake agent reports seeing it).
     expect((progress ? patches[0] : posted[1]).data.content).toContain(String.raw`\"context\":true`);
     expect(cli.some((a) => a.includes("+messages-send"))).toBe(false);

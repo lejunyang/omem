@@ -97,10 +97,10 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     writeFileSync(join(dir, "config.json"), JSON.stringify({ port, embeddings: { provider: "none" }, database: { backend: "sqlite", postgres: { ...pg.connection, database, connectionTimeoutMillis: 5000, ...extra } } }));
     return dir;
   };
-  const initialized = (label: string, extra: Record<string, unknown> = {}) => {
+  const initialized = async (label: string, extra: Record<string, unknown> = {}) => {
     const database = pg.createDatabase(label);
     const dir = home(database, extra);
-    initPostgres(loadConfig(dir), dir);
+    await initPostgres(loadConfig(dir), dir);
     return { dir, database };
   };
   // JSON columns typed json / jsonb in the target: the import reads the column types at run time.
@@ -112,36 +112,36 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     writeFileSync(join(dir, "config.json"), JSON.stringify(config));
     const app = App.open(dir); apps.push(app); return app;
   };
-  const sqliteCount = (table: string) => { const db = openSqliteFile(source, { readOnly: true }); try { return Number(one<{ n: number }>(db, `select count(*) n from ${table}`)!.n); } finally { db.close(); } };
+  const sqliteCount = async (table: string) => { const db = openSqliteFile(source, { readOnly: true }); try { return Number((await one<{ n: number }>(db, `select count(*) n from ${table}`))!.n); } finally { db.close(); } };
 
   beforeAll(async () => {
     pg = await startPostgres();
     if (pg.password) vi.stubEnv("OMEM_POSTGRES_PASSWORD", pg.password);
     // A SQLite library with the kinds of tables the import has to get right.
-    const app = sqliteTestApp(); sqliteHome = app.home;
-    for (let i = 0; i < 12; i++) importText(app, "personal", { title: `退款流程 ${i}`, text: `退款审批第 ${i} 步：财务复核，超过五千元还要主管签字。`.repeat(3) });
-    const first = importText(app, "personal", { title: "向量样例", text: "只用来检查向量列" });
-    embedded = Number(one<{ id: number }>(app.db, "select id from chunks where source_id=? order by id limit 1", first.id)!.id);
-    run(app.db, "update chunks set embedding=? where id=?", pack(new Float32Array([1, 0, 0, 0])), embedded);
-    memoryId = remember(app, { spaceId: "personal", kind: "experience", content: "退款超过五千元找主管签字", createdBy: "user" }).id;
-    const asked = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "退款怎么审批" });
+    const app = await sqliteTestApp(); sqliteHome = app.home;
+    for (let i = 0; i < 12; i++) await importText(app, "personal", { title: `退款流程 ${i}`, text: `退款审批第 ${i} 步：财务复核，超过五千元还要主管签字。`.repeat(3) });
+    const first = await importText(app, "personal", { title: "向量样例", text: "只用来检查向量列" });
+    embedded = Number((await one<{ id: number }>(app.db, "select id from chunks where source_id=? order by id limit 1", first.id))!.id);
+    await run(app.db, "update chunks set embedding=? where id=?", pack(new Float32Array([1, 0, 0, 0])), embedded);
+    memoryId = (await remember(app, { spaceId: "personal", kind: "experience", content: "退款超过五千元找主管签字", createdBy: "user" })).id;
+    const asked = await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "退款怎么审批" });
     // JSON that SQLite indexes but PostgreSQL's jsonb cast in the run_events expression index refuses.
-    run(app.db, "insert into run_events(run_id, seq, at, type, data) values (?, 900, '2026-01-01', 'status', ?)", asked.id, '{"check":"a\\u0000b"}');
-    run(app.db, "insert into run_events(run_id, seq, at, type, data) values (?, 901, '2026-01-01', 'status', ?)", asked.id, '{"check":"fine"}');
+    await run(app.db, "insert into run_events(run_id, seq, at, type, data) values (?, 900, '2026-01-01', 'status', ?)", asked.id, '{"check":"a\\u0000b"}');
+    await run(app.db, "insert into run_events(run_id, seq, at, type, data) values (?, 901, '2026-01-01', 'status', ?)", asked.id, '{"check":"fine"}');
     // AUTOINCREMENT: the last ids were deleted, SQLite will not reuse them and neither may PostgreSQL.
-    for (let i = 0; i < 6; i++) run(app.db, "insert into audit_events(at, actor, action, target, detail) values (?, 'owner', 'test', 't', ?)", new Date().toISOString(), i === 0 ? "not json" : i === 1 ? '{"a":"\\u0000"}' : JSON.stringify({ i }));
-    autoincrementFloor = Number(one<{ id: number }>(app.db, "select max(id) id from audit_events")!.id);
-    run(app.db, "delete from audit_events where id > ?", autoincrementFloor - 2);
+    for (let i = 0; i < 6; i++) await run(app.db, "insert into audit_events(at, actor, action, target, detail) values (?, 'owner', 'test', 't', ?)", new Date().toISOString(), i === 0 ? "not json" : i === 1 ? '{"a":"\\u0000"}' : JSON.stringify({ i }));
+    autoincrementFloor = Number((await one<{ id: number }>(app.db, "select max(id) id from audit_events"))!.id);
+    await run(app.db, "delete from audit_events where id > ?", autoincrementFloor - 2);
     // A table whose PostgreSQL copy carries SQLite's rowid in a hidden column; a WITHOUT ROWID table.
-    for (let i = 0; i < 5; i++) run(app.db, "insert into card_reviews(card_id, at, rating) values (?, ?, ?)", `c${i}`, "2026-01-01", i);
-    run(app.db, "delete from card_reviews where rating = 0");
-    for (let i = 0; i < 7; i++) run(app.db, "insert into stored_file_refs(origin, ref, name, target) values ('run', ?, 'a.txt', 'files/a')", `r${i}`);
+    for (let i = 0; i < 5; i++) await run(app.db, "insert into card_reviews(card_id, at, rating) values (?, ?, ?)", `c${i}`, "2026-01-01", i);
+    await run(app.db, "delete from card_reviews where rating = 0");
+    for (let i = 0; i < 7; i++) await run(app.db, "insert into stored_file_refs(origin, ref, name, target) values ('run', ?, 'a.txt', 'files/a')", `r${i}`);
     // An integer JS cannot hold exactly, and a NUL inside text.
-    exec(app.db, "insert into archive_recheck(source_id, reason, priority, queued_at) values ('big', 'test', 9007199254740993, '2026-01-01')");
-    run(app.db, "insert into kv(key, value) values ('import-nul', ?)", "a\0b");
-    run(app.db, "insert into asks(id, kind, options, created_at) values ('ask-bad-json', 'choice', 'not json either', '2026-01-01')");
+    await exec(app.db, "insert into archive_recheck(source_id, reason, priority, queued_at) values ('big', 'test', 9007199254740993, '2026-01-01')");
+    await run(app.db, "insert into kv(key, value) values ('import-nul', ?)", "a\0b");
+    await run(app.db, "insert into asks(id, kind, options, created_at) values ('ask-bad-json', 'choice', 'not json either', '2026-01-01')");
     for (const table of ["sources", "chunks", "vector_log", "change_log", "memories", "runs", "audit_events", "card_reviews", "stored_file_refs", "kv", "users", "spaces"])
-      counts[table] = Number(one<{ n: number }>(app.db, `select count(*) n from ${table}`)!.n);
+      counts[table] = Number((await one<{ n: number }>(app.db, `select count(*) n from ${table}`))!.n);
     app.db.close();
     source = join(sqliteHome, "omem.db");
   }, 180000);
@@ -155,16 +155,16 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
   it("refuses what it must not copy into or from", async () => {
     const empty = home(pg.createDatabase("empty"));
     await expect(importSqlite({ home: empty, config: loadConfig(empty), source })).rejects.toThrow(/库是空的.*--init/);
-    const { dir } = initialized("refuse");
+    const { dir } = await initialized("refuse");
     await expect(importSqlite({ home: dir, config: loadConfig(dir), source, sourceVersion: SCHEMA_VERSION + 1 })).rejects.toThrow(/结构版本是 \d+，这一版 omem 是 \d+.*先用这一版 omem 打开一次/);
     // A column only the SQLite file has would be lost: nothing starts.
     const extra = join(mkdtempSync(join(tmpdir(), "omem-pg-import-src-")), "omem.db"); dirs.push(join(extra, ".."));
     copyFileSync(source, extra);
     const db = openSqliteFile(extra);
-    try { sqliteExec(db, "alter table kv add column note text"); } finally { db.close(); }
+    try { await sqliteExec(db, "alter table kv add column note text"); } finally { db.close(); }
     await expect(importSqlite({ home: dir, config: loadConfig(dir), source: extra })).rejects.toThrow(/表 kv 的列 note 在 PostgreSQL 里没有/);
     const old = openSqliteFile(extra);
-    try { sqliteExec(old, "pragma user_version=295"); } finally { old.close(); }
+    try { await sqliteExec(old, "pragma user_version=295"); } finally { old.close(); }
     await expect(importSqlite({ home: dir, config: loadConfig(dir), source: extra })).rejects.toThrow(/第 295 版.*dbece9793.*升到 296/);
     // A running service on this data directory's port.
     const server: Server = createServer((_, res) => { res.end("{}"); });
@@ -172,13 +172,13 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     try { await expect(importSqlite({ home: dir, config: loadConfig(dir), source })).rejects.toThrow(/有 omem 服务在运行/); }
     finally { await new Promise(resolve => server.close(resolve)); }
     // Rows already there: only an --init database is a target.
-    const busy = initialized("busy");
+    const busy = await initialized("busy");
     pg.psql("insert into kv(key, value) values ('mine', '1')", busy.database);
     await expect(importSqlite({ home: busy.dir, config: loadConfig(busy.dir), source })).rejects.toThrow(/表 kv 里已经有数据/);
   }, 180000);
 
   it("stops between batches, refuses service and --init meanwhile, then continues where it stopped", async () => {
-    const { dir, database } = initialized("main");
+    const { dir, database } = await initialized("main");
     jsonColumns(database);
     const config = loadConfig(dir);
     // Stops in the middle of the chunks table, two rows at a time.
@@ -193,7 +193,7 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     const driver = postgresDriver(dir, { database: { ...config.database, backend: "postgres" } });
     try { expect(readSchemaState(driver)).toEqual({ kind: "importing" }); } finally { driver.close(); }
     expect(() => switchTo(dir)).toThrow(/正在从 SQLite 搬入.*--import-sqlite/);
-    expect(() => initPostgres(config, dir)).toThrow(/没搬完的 SQLite 导入/);
+    await expect(() => initPostgres(config, dir)).rejects.toThrow(/没搬完的 SQLite 导入/);
     // Back to SQLite in the config file for the next run (switchTo wrote postgres).
     writeFileSync(join(dir, "config.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(dir, "config.json"), "utf8")), database: config.database }));
 
@@ -216,33 +216,33 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
 
     // The service opens it like any database it initialized itself.
     const main = switchTo(dir);
-    for (const [name, n] of Object.entries(counts)) if (name !== "kv") expect(Number(one<{ n: number }>(main.db, `select count(*) n from ${name}`)!.n), name).toBe(n);
-    expect(one(main.db, "select value from kv where key='import-nul'")).toEqual({ value: "ab" });
+    for (const [name, n] of Object.entries(counts)) if (name !== "kv") expect(Number((await one<{ n: number }>(main.db, `select count(*) n from ${name}`))!.n), name).toBe(n);
+    expect(await one(main.db, "select value from kv where key='import-nul'")).toEqual({ value: "ab" });
     expect(pg.psql("select priority from archive_recheck where source_id='big'", database).trim()).toBe("9007199254740993");
     expect(pg.psql("select detail::text from audit_events order by id limit 1", database).trim()).toBe('"not json"');
     // Derived rows came from the file, not from PostgreSQL's triggers firing again.
-    expect(Number(one<{ n: number }>(main.db, "select count(*) n from change_log")!.n)).toBe(sqliteCount("change_log"));
-    expect(Number(one<{ n: number }>(main.db, "select count(*) n from vector_log")!.n)).toBe(sqliteCount("vector_log"));
+    expect(Number((await one<{ n: number }>(main.db, "select count(*) n from change_log"))!.n)).toBe(await sqliteCount("change_log"));
+    expect(Number((await one<{ n: number }>(main.db, "select count(*) n from vector_log"))!.n)).toBe(await sqliteCount("vector_log"));
     // Sequences: past the largest id, and past SQLite's AUTOINCREMENT counter.
-    run(main.db, "insert into audit_events(at, actor, action, target, detail) values ('2026-02-01', 'owner', 'after', 't', '{}')");
-    expect(Number(one<{ id: number }>(main.db, "select max(id) id from audit_events")!.id)).toBe(autoincrementFloor + 1);
+    await run(main.db, "insert into audit_events(at, actor, action, target, detail) values ('2026-02-01', 'owner', 'after', 't', '{}')");
+    expect(Number((await one<{ id: number }>(main.db, "select max(id) id from audit_events"))!.id)).toBe(autoincrementFloor + 1);
     const maxRowid = Number(pg.psql("select max(rowid) from card_reviews", database).trim());
-    run(main.db, "insert into card_reviews(card_id, at, rating) values ('new', '2026-02-01', 3)");
+    await run(main.db, "insert into card_reviews(card_id, at, rating) values ('new', '2026-02-01', 3)");
     expect(Number(pg.psql("select rowid from card_reviews where card_id = 'new'", database).trim())).toBeGreaterThan(maxRowid);
     // Typical reads and writes.
-    expect(getMemory(main, memoryId).content).toBe("退款超过五千元找主管签字");
-    const memory = remember(main, { spaceId: "personal", kind: "experience", content: "搬家后写的第一条", createdBy: "user" });
-    expect(getMemory(main, memory.id).content).toBe("搬家后写的第一条");
-    const runRow = createRun(main, { userId: "owner", kind: "ask", spaceId: "personal", title: "搬家后的第一个运行" });
-    expect(one(main.db, "select title from runs where id=?", runRow.id)).toEqual({ title: "搬家后的第一个运行" });
-    const added = importText(main, "personal", { title: "搬家后的材料", text: "搬家以后新导入的材料" });
-    expect(Number(one<{ n: number }>(main.db, "select count(*) n from chunks where source_id=?", added.id)!.n)).toBeGreaterThan(0);
+    expect((await getMemory(main, memoryId)).content).toBe("退款超过五千元找主管签字");
+    const memory = await remember(main, { spaceId: "personal", kind: "experience", content: "搬家后写的第一条", createdBy: "user" });
+    expect((await getMemory(main, memory.id)).content).toBe("搬家后写的第一条");
+    const runRow = await createRun(main, { userId: "owner", kind: "ask", spaceId: "personal", title: "搬家后的第一个运行" });
+    expect(await one(main.db, "select title from runs where id=?", runRow.id)).toEqual({ title: "搬家后的第一个运行" });
+    const added = await importText(main, "personal", { title: "搬家后的材料", text: "搬家以后新导入的材料" });
+    expect(Number((await one<{ n: number }>(main.db, "select count(*) n from chunks where source_id=?", added.id))!.n)).toBeGreaterThan(0);
     const hits = await queryText(main, "pg-import", "chunk", { terms: queryTerms("退款审批"), spaces: ["personal"], limit: 50 });
     expect(hits.length).toBeGreaterThan(0);
     expect((await queryText(main, "pg-import", "memory", { terms: queryTerms("主管签字"), spaces: ["personal"], limit: 5 })).map(m => m.id)).toContain(memoryId);
     const index = new MemoryIndex();
     await index.prepare(main, ["personal"]);
-    expect(index.search(main, new Float32Array([1, 0, 0, 0]), ["personal"], 3).map(h => h.chunkId)).toContain(embedded);
+    expect((await index.search(main, new Float32Array([1, 0, 0, 0]), ["personal"], 3)).map(h => h.chunkId)).toContain(embedded);
     // Done means done: a second run does not copy anything again.
     closeReadProcess(main); main.db.close();
     // The readers exit asynchronously. Check the nonempty target only after PostgreSQL sees them leave.
@@ -255,13 +255,13 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
   }, 300000);
 
   it("starts over with --restart, and refuses to continue from a file that changed", async () => {
-    const { dir } = initialized("restart");
+    const { dir } = await initialized("restart");
     const copy = join(mkdtempSync(join(tmpdir(), "omem-pg-import-src-")), "omem.db"); dirs.push(join(copy, ".."));
     copyFileSync(source, copy);
     const stop = new AbortController();
     await expect(importSqlite({ home: dir, config: loadConfig(dir), source: copy, batchRows: 2, signal: stop.signal, onBatch: table => { if (table === "chunks") stop.abort(); } })).rejects.toBeInstanceOf(ImportStopped);
     const db = openSqliteFile(copy);
-    try { run(db, "insert into kv(key, value) values ('later', '1')"); } finally { db.close(); }
+    try { await run(db, "insert into kv(key, value) values ('later', '1')"); } finally { db.close(); }
     await expect(importSqlite({ home: dir, config: loadConfig(dir), source: copy })).rejects.toThrow(/上次搬到一半之后变过.*--restart/);
     const report = await importSqlite({ home: dir, config: loadConfig(dir), source: copy, restart: true, textIndex: false });
     expect(report.check?.ok).toBe(true);
@@ -273,11 +273,11 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     const refused = loadConfig(empty);
     await expect(setupDatabaseSection(refused, empty, { importSqlite: source, switch: true })).rejects.toThrow(/库是空的/);
     expect(refused.database.backend).toBe("sqlite");
-    const { dir } = initialized("cli");
+    const { dir } = await initialized("cli");
     const kept = loadConfig(dir);
     expect(await setupDatabaseSection(kept, dir, { importSqlite: source })).toBe(true);
     expect(kept.database.backend).toBe("sqlite");
-    const { dir: other } = initialized("cli-switch");
+    const { dir: other } = await initialized("cli-switch");
     const switched = loadConfig(other);
     expect(await setupDatabaseSection(switched, other, { importSqlite: source, switch: true })).toBe(true);
     expect(switched.database).toMatchObject({ backend: "postgres", postgres: { database: expect.any(String) } });
@@ -292,21 +292,21 @@ describe.skipIf(!!reason)("importing a SQLite database into PostgreSQL", () => {
     pg.psql(`alter database "${database}" owner to ${role}; alter schema public owner to ${role};`, database);
     vi.stubEnv("OMEM_IMPORT_TEST_PASSWORD", password);
     const dir = home(database, { user: role, passwordEnv: "OMEM_IMPORT_TEST_PASSWORD" });
-    initPostgres(loadConfig(dir), dir);
+    await initPostgres(loadConfig(dir), dir);
     const report = await importSqlite({ home: dir, config: loadConfig(dir), source, textIndex: false });
     expect(report.replication).toBe("triggers-disabled");
     expect(report.check?.ok).toBe(true);
     expect(pg.psql("select count(*) from pg_trigger t join pg_class c on c.oid = t.tgrelid where not t.tgisinternal and t.tgenabled = 'D'", database).trim()).toBe("0");
-    expect(Number(pg.psql("select count(*) from change_log", database).trim())).toBe(sqliteCount("change_log"));
+    expect(Number(pg.psql("select count(*) from change_log", database).trim())).toBe(await sqliteCount("change_log"));
   }, 240000);
 
   it("says so when a value does not fit its PostgreSQL column", async () => {
-    const { dir, database } = initialized("misfit");
+    const { dir, database } = await initialized("misfit");
     pg.psql("alter table archive_recheck alter column reason type bigint using 0", database);
     await expect(importSqlite({ home: dir, config: loadConfig(dir), source })).rejects.toThrow(ImportError);
     await expect(importSqlite({ home: dir, config: loadConfig(dir), source })).rejects.toThrow(/表 archive_recheck 的一行（rowid=\d+）列 reason 的值写不进 PostgreSQL 的 int8/);
     // Every value fits, but a constraint refuses one row: the message names that row.
-    const checked = initialized("misfit-check");
+    const checked = await initialized("misfit-check");
     pg.psql("alter table card_reviews add constraint no_three check (rating <> 3)", checked.database);
     await expect(importSqlite({ home: checked.dir, config: loadConfig(checked.dir), source })).rejects.toThrow(/表 card_reviews 的一行（rowid=\d+）写不进 PostgreSQL（23514）.*拒绝它的是表达式索引、约束或触发器/);
   }, 120000);

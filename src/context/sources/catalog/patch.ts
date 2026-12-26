@@ -43,6 +43,11 @@ type Patched = "same" | { others: string[] } | { why: string };
  * order is the order they were made in, knowledge bases sharing nodes — it does not try: the tree is
  * dropped and built again.
  */
+/** Whether taking this change in needs the knowledge-base nodes. The caller reads them first: the tree itself is changed in one go. */
+export const patchNeedsWiki = (cat: Catalog, id: string, row: CatalogRow | null) => {
+  const old = cat.rows.get(id);
+  return !(old && row && sameInputs(old, row)) && [old, row].some((r) => !!r && branchOf(r) === "wiki");
+};
 export function patchCatalog(cat: Catalog, id: string, row: CatalogRow | null, wiki: () => WikiData): Patched {
   const old = cat.rows.get(id);
   if (!old && !row) return "same";

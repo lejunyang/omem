@@ -31,7 +31,7 @@ function h2get(session: ClientHttp2Session, path: string, headers: Record<string
 
 describe.skipIf(!hasOpenssl)("HTTPS / HTTP/2 listener", () => {
   it("serves the same routes over HTTP/2 and HTTP/1.1, the event stream, and WebSocket upgrades", async () => {
-    const app = testApp();
+    const app = await testApp();
     app.config.https = { port: 0, selfSigned: true, hosts: [] };
     const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
     const session = connect(app.secureUrl, { rejectUnauthorized: false });
@@ -58,9 +58,9 @@ describe.skipIf(!hasOpenssl)("HTTPS / HTTP/2 listener", () => {
       const got = await new Promise<string>((ok, fail) => {
         let text = "";
         stream.on("response", (h) => expect(h["content-type"]).toBe("text/event-stream"));
-        stream.on("data", (d) => {
+        stream.on("data", async (d) => {
           text += d;
-          if (text.includes(": connected")) app.events.emit("event", { type: "changed", entity: "item", id: "i1" });
+          if (text.includes(": connected")) await app.events.emit("event", { type: "changed", entity: "item", id: "i1" });
           if (text.includes('"id":"i1"')) ok(text);
         });
         stream.on("error", fail);
@@ -75,7 +75,7 @@ describe.skipIf(!hasOpenssl)("HTTPS / HTTP/2 listener", () => {
       const capped = session.request({ ":path": "/api/events" });
       const closed = once(capped, "close");
       await once(capped, "data");
-      app.events.emit("event", { type: "changed", entity: "item", id: "a".repeat(EVENT_BUFFER_BYTES) });
+      await app.events.emit("event", { type: "changed", entity: "item", id: "a".repeat(EVENT_BUFFER_BYTES) });
       await closed;
       expect(app.events.listenerCount("event")).toBe(before);
       expect((await h2get(session, "/api/me")).status).toBe(200);
@@ -111,7 +111,7 @@ describe.skipIf(!hasOpenssl)("HTTPS / HTTP/2 listener", () => {
   });
 
   it("drops headers HTTP/2 forbids instead of failing the response", async () => {
-    const app = testApp();
+    const app = await testApp();
     const { cert, key } = ensureSelfSigned(app.home, ["localhost", "127.0.0.1"]);
     const { readFileSync } = await import("node:fs");
     // A proxied upstream's raw headers, as the IDE and remote proxies pass them on.

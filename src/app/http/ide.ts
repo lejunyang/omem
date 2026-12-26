@@ -1,3 +1,4 @@
+import { dbTurn } from "../../core/db.ts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { IDE_BASE, IdeNotReady, attachIdeUpgrade, ensureIdeWeb, ideCli, ideFolder, newIdeSession, proxyIde } from "../../adapters/remote/ide/ide-web.ts";
@@ -32,8 +33,8 @@ export async function registerIdeRoutes(server: FastifyInstance, app: App) {
       reply.hijack();
       await proxyIde(app, req.raw, reply.raw);
     };
-    ide.all(IDE_BASE, pass);
-    ide.all(`${IDE_BASE}/*`, pass);
+    ide.all(IDE_BASE, (a, b) => dbTurn(() => pass(a, b)));
+    ide.all(`${IDE_BASE}/*`, (a, b) => dbTurn(() => pass(a, b)));
     // A peer's web VS Code through this node (`omem peer open` of a peer reached via this one):
     // forwarded raw like /ide itself; the auth hook above already let only the owner in.
     const relay = async (req: FastifyRequest, reply: FastifyReply) => {

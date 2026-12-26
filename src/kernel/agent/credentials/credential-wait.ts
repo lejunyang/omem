@@ -1,5 +1,6 @@
+import { seqFilter } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
-import { all, iterate, one, run, tx, withinTx } from "../../../core/db.ts";
+import { all, iterate, one, run, tx, withinTx, dbAfter } from "../../../core/db.ts";
 import { audit } from "../../identity/permissions.ts";
 import { canResumeLogin } from "../../identity/run-subjects.ts";
 import { activeUser, findUser, userName } from "../../../core/users.ts";
@@ -17,23 +18,23 @@ type Waiting = { conversationId: string; runId: string; requester: string; at: s
 const KEEP_MS = 6 * 3600_000;
 const key = (holder: string, kind: string) => `credential_wait:${holder}:${kind}`;
 
-function waiting(app: App, holder: string, kind: string): Waiting[] {
-  const list = json<Waiting[]>(one<{ value: string }>(app.db, "select value from kv where key = ?", key(holder, kind))?.value, []);
+async function waiting(app: App, holder: string, kind: string): Promise<Waiting[]> {
+  const list = json<Waiting[]>((await one<{ value: string }>(app.db, "select value from kv where key = ?", key(holder, kind)))?.value, []);
   return list.filter((w) => Date.now() - Date.parse(w.at) < KEEP_MS);
 }
-function save(app: App, holder: string, kind: string, list: Waiting[]) {
-  if (!list.length) run(app.db, "delete from kv where key = ?", key(holder, kind));
-  else run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key(holder, kind), JSON.stringify(list.slice(-10)));
+async function save(app: App, holder: string, kind: string, list: Waiting[]) {
+  if (!list.length) await run(app.db, "delete from kv where key = ?", key(holder, kind));
+  else await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", key(holder, kind), JSON.stringify(list.slice(-10)));
 }
 
 /** Only an actual new request resets this login's automatic continuation. The marker lives on the
  * message, so merging it into a running turn or restarting the service does not reset the limit. */
-export function alreadyResumed(app: App, holder: string, kind: string, runId: string, requester: string) {
-  const row = one<{ input: string }>(app.db, "select input from runs where id=?", runId);
+export async function alreadyResumed(app: App, holder: string, kind: string, runId: string, requester: string) {
+  const row = await one<{ input: string }>(app.db, "select input from runs where id=?", runId);
   const thread = row && json<{ conversationId?: string }>(row.input, {}).conversationId;
   if (!thread) return false;
   const marker = key(holder, kind);
-  for (const m of iterate<{ meta: string }>(app.db, "select meta from messages where conversation_id=? and role='user' order by created_at desc, id desc", thread)) {
+  for await (const m of iterate<{ meta: string }>(app.db, "select meta from messages where conversation_id=? and role='user' order by created_at desc, id desc", thread)) {
     const meta = json<Record<string, unknown>>(m.meta, {});
     if ((meta.userId ?? "owner") !== requester || meta.asker || meta.speaker) continue;
     if (meta.credentialResume === marker) return true;
@@ -43,40 +44,40 @@ export function alreadyResumed(app: App, holder: string, kind: string, runId: st
 }
 
 /** Remember the run's conversation; false when there is no eligible continuation. */
-export function waitForCredential(app: App, holder: string, kind: string, runId: string, requester: string) {
-  const row = one<{ input: string }>(app.db, "select input from runs where id=?", runId);
+export async function waitForCredential(app: App, holder: string, kind: string, runId: string, requester: string) {
+  const row = await one<{ input: string }>(app.db, "select input from runs where id=?", runId);
   const conversationId = row && json<{ conversationId?: string }>(row.input, {}).conversationId;
-  if (!conversationId || !canResumeLogin(app, requester, conversationId, runId) || alreadyResumed(app, holder, kind, runId, requester)) return false;
-  const list = waiting(app, holder, kind).filter((w) => w.conversationId !== conversationId);
-  save(app, holder, kind, [...list, { conversationId, runId, requester, at: now() }]);
+  if (!conversationId || !await canResumeLogin(app, requester, conversationId, runId) || await alreadyResumed(app, holder, kind, runId, requester)) return false;
+  const list = (await waiting(app, holder, kind)).filter((w) => w.conversationId !== conversationId);
+  await save(app, holder, kind, [...list, { conversationId, runId, requester, at: now() }]);
   return true;
 }
 
-export function credentialWaits(app: App, holder: string, kind: string) {
+export async function credentialWaits(app: App, holder: string, kind: string) {
   return waiting(app, holder, kind);
 }
 
 /** Operator stop: a cancelled turn must not wake up when a shared login next becomes ready. */
-export function cancelCredentialWaits(app: App, runId: string) {
-  return tx(app.db, () => {
+export async function cancelCredentialWaits(app: App, runId: string) {
+  return tx(app.db, async () => {
     let removed = 0;
-    for (const { key, value } of all<{ key: string; value: string }>(app.db, "select key,value from kv where key >= 'credential_wait:' and key < 'credential_wait;' and value like ?", `%${runId}%`)) {
+    for (const { key, value } of await all<{ key: string; value: string }>(app.db, "select key,value from kv where key >= 'credential_wait:' and key < 'credential_wait;' and value like ?", `%${runId}%`)) {
       const list = JSON.parse(value) as Waiting[];
       const keep = list.filter(w => w.runId !== runId);
       if (keep.length === list.length) continue;
-      if (keep.length) run(app.db, "update kv set value=? where key=?", JSON.stringify(keep), key);
-      else run(app.db, "delete from kv where key=?", key);
+      if (keep.length) await run(app.db, "update kv set value=? where key=?", JSON.stringify(keep), key);
+      else await run(app.db, "delete from kv where key=?", key);
       removed += list.length - keep.length;
     }
-    if (removed) audit(app, "owner", "credentials.cancel-wait", runId, { removed });
+    if (removed) await audit(app, "owner", "credentials.cancel-wait", runId, { removed });
     return removed;
   });
 }
 
 // A command still waiting on its lender should finish in place, not enqueue a new conversation turn.
-const readyListeners = new WeakMap<App, Map<string, Set<() => void>>>();
-export function waitUntilCredentialReady(app: App, holder: string, kind: string, ready: () => boolean, signal: AbortSignal) {
-  if (signal.aborted || ready()) return Promise.resolve(!signal.aborted);
+const readyListeners = new WeakMap<App, Map<string, Set<() => unknown>>>();
+export async function waitUntilCredentialReady(app: App, holder: string, kind: string, ready: () => boolean | Promise<boolean>, signal: AbortSignal) {
+  if (signal.aborted || await ready()) return Promise.resolve(!signal.aborted);
   const listeners = readyListeners.get(app) ?? new Map<string, Set<() => void>>();
   readyListeners.set(app, listeners);
   const id = key(holder, kind), waiting = listeners.get(id) ?? new Set<() => void>();
@@ -89,26 +90,28 @@ export function waitUntilCredentialReady(app: App, holder: string, kind: string,
       resolve(ok);
     };
     const abort = () => finish(false);
-    const wake = () => { if (ready()) finish(true); };
+    const wake = async () => { if (await ready()) finish(true); };
     waiting.add(wake);
     signal.addEventListener("abort", abort, { once: true });
+    // Ready between the look above and this: nobody was there to be told.
+    void wake().catch(() => {});
   });
 }
 
 /** The login works again: every conversation waiting on it goes on. */
-export function credentialReady(app: App, holder: string, kind: string, name: string) {
-  for (const wake of readyListeners.get(app)?.get(key(holder, kind)) ?? []) wake();
-  const list = waiting(app, holder, kind);
+export async function credentialReady(app: App, holder: string, kind: string, name: string) {
+  for (const wake of readyListeners.get(app)?.get(key(holder, kind)) ?? []) await wake();
+  const list = await waiting(app, holder, kind);
   if (!list.length) return 0;
-  save(app, holder, kind, []);
+  await save(app, holder, kind, []);
   const canResume = (w: Waiting) => canResumeLogin(app, w.requester, w.conversationId, w.runId);
-  const eligible = list.filter(canResume);
+  const eligible = await seqFilter(list, canResume);
   for (const w of eligible) {
     void import("../session/inbox.ts")
-      .then(({ receive }) => {
-        if (!canResume(w) || alreadyResumed(app, holder, kind, w.runId, w.requester)) return;
-        return receive(app, { conversationId: w.conversationId, text: `[授权] ${userName(app, holder)}已完成${name}登录。接着做刚才因为没登录没做成的事，做完照常回复。`, userId: w.requester, fromAsk: true, meta: { credentialResume: key(holder, kind) } });
-      })
+      .then(({ receive }) => dbAfter(async () => {
+        if (!await canResume(w) || await alreadyResumed(app, holder, kind, w.runId, w.requester)) return;
+        return receive(app, { conversationId: w.conversationId, text: `[授权] ${await userName(app, holder)}已完成${name}登录。接着做刚才因为没登录没做成的事，做完照常回复。`, userId: w.requester, fromAsk: true, meta: { credentialResume: key(holder, kind) } });
+      }))
       .catch((e) => console.warn(`[omem] ${name}登录后接着做没有开始：${(e as Error).message}`));
   }
   return eligible.length;
@@ -127,21 +130,21 @@ export type AiLoginWait = {
   inThread?: boolean;
 };
 
-export function aiLoginWait(app: App, runId: string | null): AiLoginWait | undefined {
+export async function aiLoginWait(app: App, runId: string | null): Promise<AiLoginWait | undefined> {
   if (!runId) return;
-  const value = one<{ value: string | null }>(app.db, "select json_extract(input, '$.aiLoginWait') value from runs where id = ?", runId)?.value;
+  const value = (await one<{ value: string | null }>(app.db, "select json_extract(input, '$.aiLoginWait') value from runs where id = ?", runId))?.value;
   return value ? json<AiLoginWait | undefined>(value, undefined) : undefined;
 }
 
-export function waitForBackendLogin(app: App, runId: string, wait: AiLoginWait) {
-  run(app.db, "update runs set input = json_set(input, '$.aiLoginWait', json(?)) where id = ? and status = 'running'", JSON.stringify(wait), runId);
+export async function waitForBackendLogin(app: App, runId: string, wait: AiLoginWait) {
+  await run(app.db, "update runs set input = json_set(input, '$.aiLoginWait', json(?)) where id = ? and status = 'running'", JSON.stringify(wait), runId);
 }
 
 /** Called only after the provider login and any plugin provisioning have succeeded. */
-export function backendLoginReady(app: App, userId: string, backend: string) {
-  withinTx(app.db, () => {
-    if (!activeUser(findUser(app, userId))) return;
-    run(app.db, `update runs set input = json_set(input, '$.aiLoginWait.ready', json('true')),
+export async function backendLoginReady(app: App, userId: string, backend: string) {
+  await withinTx(app.db, async () => {
+    if (!activeUser(await findUser(app, userId))) return;
+    await run(app.db, `update runs set input = json_set(input, '$.aiLoginWait.ready', json('true')),
     not_before = case when status = 'queued' then null else not_before end
     where (user_id = ? or user_id is null) and status in ('queued','running')
       and json_extract(input, '$.aiLoginWait.userId') = ?

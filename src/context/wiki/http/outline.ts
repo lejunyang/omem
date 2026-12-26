@@ -19,9 +19,9 @@ export function registerWikiOutlineRoutes(server: FastifyInstance, app: App) {
   server.get("/api/wiki/outline-samples", async (req) => samplesOfAsk(app, q(z.object({ ask: z.string().min(1) }), req.query).ask, who(req)));
   server.get("/api/wiki/:space/sections", async (req) => {
     const { space } = req.params as { space: string };
-    const { sections, problems } = readOutline(app, space), counts = sectionCounts(app, space);
+    const { sections, problems } = readOutline(app, space), counts = await sectionCounts(app, space);
     // problems：直接改文件改坏了的栏目，规划和写作时不算在内。progress：起草、样张里还没完的那一步。
-    const progress = outlineProgress(app, space, who(req));
+    const progress = await outlineProgress(app, space, who(req));
     return { sections: sections.map(s => ({ ...s, pages: counts.get(s.id) ?? 0 })), problems, ...(progress && { progress }) };
   });
   server.put("/api/wiki/:space/sections/:id", async (req) => {
@@ -30,7 +30,7 @@ export function registerWikiOutlineRoutes(server: FastifyInstance, app: App) {
   });
   server.delete("/api/wiki/:space/sections/:id", async (req) => {
     const { space, id } = req.params as { space: string; id: string };
-    deleteSection(app, space, id, who(req));
+    await deleteSection(app, space, id, who(req));
     return { ok: true };
   });
   server.post("/api/wiki/:space/sections/order", async (req) => {

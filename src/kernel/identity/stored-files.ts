@@ -8,10 +8,11 @@ import { canReadRun } from "./permissions.ts";
 import { sourceReadable } from "./visibility.ts";
 
 const backfills = new WeakMap<App, Promise<void>>();
-function ensureFileRefs(app: App) {
+async function ensureFileRefs(app: App) {
   const active = backfills.get(app);
   if (active) return active;
-  if (!one(app.db, "select 1 from stored_file_backfill limit 1")) return;
+  if (!await one(app.db, "select 1 from stored_file_backfill limit 1")) return;
+  if (backfills.has(app)) return backfills.get(app);
   const entry = new URL(import.meta.url.endsWith(".ts") ? "../db/file-refs-worker.ts" : "../db/file-refs-worker.js", import.meta.url);
   const job = new Promise<void>((resolve, reject) => {
     const worker = new Worker(entry, { workerData: dbBackend(app.db) === "postgres" ? databaseTarget(app) : join(app.home, "omem.db") });
@@ -24,7 +25,7 @@ function ensureFileRefs(app: App) {
 
 type FileOwner = { kind: "source" | "deleted" | "run" | "user"; id: string };
 /** What a stored file hangs on. A copy of a chat that has a message covered has none of what was sent with it. Resolve messages in one query; several messages can refer to the same run. */
-function fileOwners(app: App, name: string, names: string) {
+async function fileOwners(app: App, name: string, names: string) {
   return all<FileOwner>(app.db, `
     with names as (${names}), refs as (
       select origin,ref,target from stored_file_refs where name in (select name from names)
@@ -52,12 +53,12 @@ export async function storedFileReadable(app: App, userId: string, name: string)
   // Use the requested name's owners even when the bytes are served from its compressed copy.
   const names = "select ? name union select original from file_variants where file=? and status='done'";
   // Deleted on purpose, waiting to be wiped (src/context/erasure/): nobody opens it, whoever uploaded it included.
-  if (one(app.db, `select 1 from erasure_items where kind='file' and state='hidden' and ref in (${names}) limit 1`, name, name)) return false;
-  const owners = fileOwners(app, name, names);
+  if (await one(app.db, `select 1 from erasure_items where kind='file' and state='hidden' and ref in (${names}) limit 1`, name, name)) return false;
+  const owners = await fileOwners(app, name, names);
   // Only deleted materials are left of it: gone with them.
   if (owners.length && owners.every(owner => owner.kind === "deleted")) return false;
   if (userId === OWNER) return true;
-  if (one(app.db, `select 1 from stored_file_uploads where user_id=? and name in (${names}) limit 1`, userId, name, name)) return true;
+  if (await one(app.db, `select 1 from stored_file_uploads where user_id=? and name in (${names}) limit 1`, userId, name, name)) return true;
   // Old clients could submit an attachment by name. A message reference cannot confer access to a restricted original.
   const originals = owners.filter(owner => owner.kind === "source" || owner.kind === "deleted");
   if (originals.length) {
@@ -65,7 +66,7 @@ export async function storedFileReadable(app: App, userId: string, name: string)
     return false;
   }
   for (const owner of owners) {
-    if (owner.kind === "run" && canReadRun(app, userId, owner.id)) return true;
+    if (owner.kind === "run" && await canReadRun(app, userId, owner.id)) return true;
     if (owner.kind === "user" && owner.id === userId) return true;
   }
   return false;

@@ -22,10 +22,10 @@ function compareBaseline(key: string, value: unknown) {
   expect(value).toEqual(JSON.parse(readFileSync(fixture, "utf8"))[key]);
 }
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 let stopChannel: (() => void) | undefined;
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   vi.spyOn(inbox, "receive").mockResolvedValue({ runId: "run_start" } as Awaited<ReturnType<typeof inbox.receive>>);
   setLarkCliForTests(async () => { throw new Error("unexpected personal client"); });
 });
@@ -49,7 +49,7 @@ describe("升级经持续跟进的渠道扩展点", () => {
     stopChannel = registerChannel(app, larkChannelInstance(app, "main"));
     await withBot("other", () => escalateSituation(app, instance, "manual", "请核对", "run_invite"));
     expect(resolve).toHaveBeenCalledWith(app, ["user_lin"], "oc_demo");
-    const pending = one<{ targets: string; steps: string }>(app.db, "select targets,steps from situation_escalations")!;
+    const pending = (await one<{ targets: string; steps: string }>(app.db, "select targets,steps from situation_escalations"))!;
     expect(JSON.parse(pending.targets)).toEqual([JSON.parse(readFileSync(fixture, "utf8")).success.targets[0]]);
     expect(JSON.parse(pending.steps)[0]).not.toHaveProperty("error");
   });
@@ -60,11 +60,11 @@ describe("升级经持续跟进的渠道扩展点", () => {
     const invite = vi.spyOn(handler, "invitePeople");
     const requests: unknown[] = [], auditCounts: number[] = [];
     setLarkClient({ im: { chatMembers: { create: async (request: unknown) => {
-      requests.push(request); auditCounts.push(audits().length); return { code: 0, data: {} };
+      requests.push(request); auditCounts.push((await audits()).length); return { code: 0, data: {} };
     } } } } as never);
     const targets = await inviteEscalationPeople(app, instance, ["小林", "小王"], "run_invite");
     expect(invite).toHaveBeenCalledWith("oc_demo", targets);
-    compareBaseline("success", { requests, auditCounts, targets, audits: audits() });
+    compareBaseline("success", { requests, auditCounts, targets, audits: await audits() });
   });
 
   it("目标群历史中识别出的机器人报 400，不发送升级消息", async () => {
@@ -75,12 +75,12 @@ describe("升级经持续跟进的渠道扩展点", () => {
       message: { create, list: async () => ({ code: 0, data: { items: [{ mentions: [{ id: "ou_helper", name: "示例助手" }] }], has_more: false } }) },
     } } as never);
     await escalateSituation(app, instance, "manual", "请核对", "run_invite");
-    const pending = one<{ targets: string; steps: string }>(app.db, "select targets,steps from situation_escalations")!;
+    const pending = (await one<{ targets: string; steps: string }>(app.db, "select targets,steps from situation_escalations"))!;
     expect(JSON.parse(pending.targets)).toEqual([]);
     expect(JSON.parse(pending.steps)[0].error).toBe("升级场景需要具体的真人");
     await expect(points.situationChats("lark")!.resolvePeople!(app, ["示例助手"], "oc_demo")).rejects.toMatchObject({ status: 400, message: "升级场景需要具体的真人" });
     expect(create).not.toHaveBeenCalled();
-    expect(audits()).toEqual([]);
+    expect(await audits()).toEqual([]);
   });
 
   it.each(["handler", "resolvePeople", "invitePeople"] as const)("缺少 %s 时沿用未连接错误", async missing => {
@@ -91,34 +91,34 @@ describe("升级经持续跟进的渠道扩展点", () => {
     setLarkClient({ im: { chatMembers: { create } } } as never);
     await expect(inviteEscalationPeople(app, instance, ["小王"], "run_invite")).rejects.toMatchObject(JSON.parse(readFileSync(fixture, "utf8")).disabled.invite);
     expect(create).not.toHaveBeenCalled();
-    expect(audits()).toEqual([]);
+    expect(await audits()).toEqual([]);
   });
 });
 afterEach(() => new Promise<void>(resolve => setImmediate(resolve)));
 
 async function setup(steps: Escalation["steps"] = [{ kind: "invite", people: ["小王", "小林", "@所有人"] }]) {
   const scene: Escalation = { id: "manual", scene: "要人工判断", reason: "manual", role: "产品", steps, waitMinutes: 2 };
-  const context = saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查问题", knobs: { instanceKey: "chat", escalations: [scene], batchMinutes: 0 } });
+  const context = await saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查问题", knobs: { instanceKey: "chat", escalations: [scene], batchMinutes: 0 } });
   await routeSituation(app, context, { kind: "message", key: "start", at: new Date().toISOString(), via: "test", chat: { id: "oc_demo", name: "项目 A", kind: "group" }, message: { id: "start", text: "问题", type: "text", mentionsBot: false, mentionsOwner: false } }, "rule");
-  const instance = listSituations(app, "owner", { contextId: context.id })[0];
-  rememberPerson(app, { name: "小王", botOpenId: "ou_wang" });
-  rememberPerson(app, { name: "小林", userId: "user_lin", botOpenId: "ou_lin", cliOpenId: "ou_capture_lin" });
+  const instance = (await listSituations(app, "owner", { contextId: context.id }))[0];
+  await rememberPerson(app, { name: "小王", botOpenId: "ou_wang" });
+  await rememberPerson(app, { name: "小林", userId: "user_lin", botOpenId: "ou_lin", cliOpenId: "ou_capture_lin" });
   return instance;
 }
 
-const audits = () => all<{ actor: string; action: string; target: string; detail: string }>(app.db, "select actor,action,target,detail from audit_events where action='situation.invite' order by id")
+const audits = async () => (await all<{ actor: string; action: string; target: string; detail: string }>(app.db, "select actor,action,target,detail from audit_events where action='situation.invite' order by id"))
   .map(row => ({ ...row, detail: JSON.parse(row.detail) }));
 
 describe("升级邀请的改前行为对照", () => {
   it("main 机器人按两种身份分批请求，每批返回立即审计，保留跨应用 ids", async () => {
     const instance = await setup();
     const requests: unknown[] = [], auditCounts: number[] = [];
-    const create = vi.fn(async (request: unknown) => { requests.push(request); auditCounts.push(audits().length); return { code: 0, data: {} }; });
+    const create = vi.fn(async (request: unknown) => { requests.push(request); auditCounts.push((await audits()).length); return { code: 0, data: {} }; });
     setLarkClient({ im: { chatMembers: { create } } } as never);
     const other = vi.fn();
     setLarkBotClient("other", { im: { chatMembers: { create: other } } } as never);
     const targets = await withBot("other", () => inviteEscalationPeople(app, instance, ["小林", "小王"], "run_invite"));
-    compareBaseline("success", { requests, auditCounts, targets, audits: audits() });
+    compareBaseline("success", { requests, auditCounts, targets, audits: await audits() });
     expect(other).not.toHaveBeenCalled();
   });
 
@@ -131,7 +131,7 @@ describe("升级邀请的改前行为对照", () => {
     const requests: unknown[] = [];
     setLarkClient({ im: { chatMembers: { create: async (request: unknown) => { requests.push(request); return response; } } } } as never);
     const error = await inviteEscalationPeople(app, instance, ["小林", "小王"], "run_invite").catch(error => error.message);
-    compareBaseline(key, { error, requests, audits: audits() });
+    compareBaseline(key, { error, requests, audits: await audits() });
   });
 
   it.each([
@@ -141,14 +141,14 @@ describe("升级邀请的改前行为对照", () => {
     const instance = await setup();
     setLarkClient({ im: { chatMembers: { create: async () => { throw failure; } } } } as never);
     const error = await inviteEscalationPeople(app, instance, ["小王"], "run_invite").catch(error => error.message);
-    compareBaseline(key, { error, audits: audits() });
+    compareBaseline(key, { error, audits: await audits() });
   });
 
   it("名单外的人与 @所有人沿用拒绝文字和状态", async () => {
     const instance = await setup();
     const outside = await inviteEscalationPeople(app, instance, ["其他人"], "run_invite").catch(error => ({ status: error.status, message: error.message }));
     const everyone = await inviteEscalationPeople(app, instance, ["@所有人"], "run_invite").catch(error => ({ status: error.status, message: error.message }));
-    compareBaseline("rejections", { outside, everyone, audits: audits() });
+    compareBaseline("rejections", { outside, everyone, audits: await audits() });
   });
 
   it("飞书关闭时邀请返回原 503，升级记录原错误并继续持久等待", async () => {
@@ -158,8 +158,8 @@ describe("升级邀请的改前行为对照", () => {
     syncModules({ modules: { disabled: ["lark"] } });
     const invite = await inviteEscalationPeople(app, instance, ["小王"], "run_invite").catch(error => ({ status: error.status, message: error.message }));
     await escalateSituation(app, instance, "manual", "请核对", "run_invite");
-    const pending = one<{ status: string; targets: string; steps: string }>(app.db, "select status,targets,steps from situation_escalations")!;
-    compareBaseline("disabled", { invite, status: pending.status, targets: JSON.parse(pending.targets), error: JSON.parse(pending.steps)[0].error, audits: audits() });
+    const pending = (await one<{ status: string; targets: string; steps: string }>(app.db, "select status,targets,steps from situation_escalations"))!;
+    compareBaseline("disabled", { invite, status: pending.status, targets: JSON.parse(pending.targets), error: JSON.parse(pending.steps)[0].error, audits: await audits() });
     expect(create).not.toHaveBeenCalled();
   });
   it("目录查询期间关闭飞书，丢弃已查到的名单并只记本地失败", async () => {
@@ -173,14 +173,14 @@ describe("升级邀请的改前行为对照", () => {
       return [{ id: "ou_wang", name: "小王", ids: ["ou_wang"] }];
     } });
     await escalateSituation(app, instance, "manual", "请核对", "run_invite");
-    const pending = one<{ status: string; step_at: string | null; targets: string; steps: string }>(app.db,
-      "select status,step_at,targets,steps from situation_escalations")!;
+    const pending = (await one<{ status: string; step_at: string | null; targets: string; steps: string }>(app.db,
+      "select status,step_at,targets,steps from situation_escalations"))!;
     expect(pending).toMatchObject({ status: "waiting", step_at: null, targets: "[]" });
     const error = JSON.parse(readFileSync(fixture, "utf8")).disabled.invite.message;
     expect(JSON.parse(pending.steps)).toMatchObject([{ kind: "invite", error, targets: [] }]);
     expect(create).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
-    expect(audits()).toEqual([]);
+    expect(await audits()).toEqual([]);
   });
 
 });

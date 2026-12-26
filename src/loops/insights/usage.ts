@@ -32,9 +32,9 @@ function accumulate(t: Totals, r: Row) {
   t.totalTokens = t.inputTokens + t.outputTokens;
 }
 
-export function usageStats(app: App, viewer: string, input: z.input<typeof usageQuery>) {
+export async function usageStats(app: App, viewer: string, input: z.input<typeof usageQuery>) {
   const opts = usageQuery.parse(input);
-  const access = capabilityAccess(app, viewer, null);
+  const access = await capabilityAccess(app, viewer, null);
   if (!access.active || access.kind !== "person") throw new HttpError(403, "只有已启用的成员可以查看运行用量");
   // Per-member rows need the full grant; the team grant sees the same totals without them.
   const canViewMembers = !!access.source("insights.all.view");
@@ -42,17 +42,17 @@ export function usageStats(app: App, viewer: string, input: z.input<typeof usage
   if (opts.scope === "all" && !canViewAll) throw new HttpError(403, "没有“看每个成员的用量”或“看团队总用量”，可以请主人在 设置 → 成员 里打开");
   const { from, to, days, start, end } = normalizeFilters(app, opts);
   const allMembers = opts.scope === "all";
-  if (opts.space && (!can(app, viewer, "space.read", opts.space) || !findSpace(app, opts.space))) throw new HttpError(403, "没有这个空间的阅读权限");
-  let role: ReturnType<typeof listRoles>[number] | undefined;
+  if (opts.space && (!await can(app, viewer, "space.read", opts.space) || !await findSpace(app, opts.space))) throw new HttpError(403, "没有这个空间的阅读权限");
+  let role: Awaited<ReturnType<typeof listRoles>>[number] | undefined;
   if (opts.role) {
     if (!allMembers) throw new HttpError(400, "仅全员统计可以按成员当前角色筛选");
     if (!canViewMembers) throw new HttpError(403, "按角色筛选要有“看每个成员的用量”");
-    const matches = listRoles(app, "global").filter(r => r.id === opts.role || r.name === opts.role);
+    const matches = (await listRoles(app, "global")).filter(r => r.id === opts.role || r.name === opts.role);
     if (matches.length !== 1) throw new HttpError(400, "请指定唯一的现有全局角色名称或 ID");
     role = matches[0];
   }
   // Count each run for its recorded beneficiary once, not for every speaker, space or paying account.
-  const rows = all<Row>(app.db, `select r.created_at at, r.kind, r.status, r.started_at, r.finished_at, r.quiet, r.roles,
+  const rows = await all<Row>(app.db, `select r.created_at at, r.kind, r.status, r.started_at, r.finished_at, r.quiet, r.roles,
       case when r.parent_id is null and json_extract(r.trigger,'$.followUp') is null then 1 else 0 end direct,
       r.trigger_by initiator, json_extract(r.input,'$.spec') spec, json_extract(r.trigger,'$.via') via, json_extract(r.ai,'$.model') model,
       case when r.kind='ask' and r.parent_id is null and json_extract(r.trigger,'$.followUp') is null
@@ -89,7 +89,7 @@ export function usageStats(app: App, viewer: string, input: z.input<typeof usage
     if (r.status === "failed") failedRuns++;
     const raw = typeof r.model === "string" ? r.model : "";
     if (!labels.has(raw)) {
-      const label = raw && modelDisplayName(raw);
+      const label = raw && await modelDisplayName(raw);
       labels.set(raw, !label || /^(\d{6,}|ep-[\w-]+)$/i.test(label) ? "未知模型" : modelKey(label)!);
     }
     const model = labels.get(raw)!;
@@ -108,7 +108,7 @@ export function usageStats(app: App, viewer: string, input: z.input<typeof usage
     activeMembers: [...members.values()].filter(m => m.manualRootAsks).length,
     manualRootAsks, completedRuns, failedRuns, timedCompletedRuns: elapsed.length, medianAgentMinutes: median(elapsed),
     timedManualAsks: manualElapsed.length, medianManualAskMinutes: median(manualElapsed) };
-  const participation = summarizeParticipation(app, rows);
+  const participation = await summarizeParticipation(app, rows);
   return { activity, participation, ...(opts.space ? { space: opts.space } : {}), ...(role ? { role: role.name } : {}), scope: opts.scope, from, to, timezone: app.config.timezone, canViewAll, canViewMembers, totals,
     daily: [...daily].map(([day, t]) => ({ day, ...t })),
     scenes: [...scenes].map(([scene, t]) => ({ scene, ...t })).sort((a, b) => b.runs - a.runs),

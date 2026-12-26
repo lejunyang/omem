@@ -9,7 +9,7 @@ import { sameSecret } from "../../../src/core/util.ts";
 
 describe("loopback trust", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-origin-"));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const port = new URL(app.baseUrl!).port;
   const get = (path: string, headers: Record<string, string> = {}, method = "GET") =>

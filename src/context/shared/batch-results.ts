@@ -33,24 +33,24 @@ export const RETRY_BATCH = 5;
 export type Batch = { kind: string; spaceId: string; runId: string };
 type Entry = { id: string; version: string };
 
-function put(app: App, b: Batch, e: Entry, result: BatchResult | "", skipped: SkipReason | "", misses: number) {
-  run(app.db, "delete from batch_results where task = ? and target = ?", b.kind, e.id);
-  run(app.db, "insert into batch_results(task, target, space_id, version, result, skipped, misses, run_id, at) values(?,?,?,?,?,?,?,?,?)", b.kind, e.id, b.spaceId, e.version, result, skipped, misses, b.runId, now());
+async function put(app: App, b: Batch, e: Entry, result: BatchResult | "", skipped: SkipReason | "", misses: number) {
+  await run(app.db, "delete from batch_results where task = ? and target = ?", b.kind, e.id);
+  await run(app.db, "insert into batch_results(task, target, space_id, version, result, skipped, misses, run_id, at) values(?,?,?,?,?,?,?,?,?)", b.kind, e.id, b.spaceId, e.version, result, skipped, misses, b.runId, now());
 }
 
 /** 这一批交出去了。内容没变的接着算没轮到的次数，变了从头算；`same` 是怎样算没变。 */
-export function offer(app: App, b: Batch, entries: Entry[], same = (old: string, version: string) => old === version) {
-  withinTx(app.db, () => {
+export async function offer(app: App, b: Batch, entries: Entry[], same = (old: string, version: string) => old === version) {
+  await withinTx(app.db, async () => {
     for (const e of entries) {
-      const old = one<{ version: string; misses: number }>(app.db, "select version, misses from batch_results where task = ? and target = ?", b.kind, e.id);
-      put(app, b, e, "reading", "", old && same(old.version, e.version) ? old.misses : 0);
+      const old = await one<{ version: string; misses: number }>(app.db, "select version, misses from batch_results where task = ? and target = ?", b.kind, e.id);
+      await put(app, b, e, "reading", "", old && same(old.version, e.version) ? old.misses : 0);
     }
   });
 }
 
 /** Agent 交了一条的结果。`version`：改过以后的内容，同样的内容再出现时不用再看。不在这次批次里的不记。 */
-export function record(app: App, runId: string | null | undefined, target: string, result: BatchResult, version?: string) {
-  run(app.db, "update batch_results set result = ?, version = coalesce(?, version), misses = 0, at = ? where run_id = ? and target = ? and skipped = ''",
+export async function record(app: App, runId: string | null | undefined, target: string, result: BatchResult, version?: string) {
+  await run(app.db, "update batch_results set result = ?, version = coalesce(?, version), misses = 0, at = ? where run_id = ? and target = ? and skipped = ''",
     result, version ?? null, now(), runId ?? null, target);
 }
 
@@ -58,17 +58,17 @@ export function record(app: App, runId: string | null | undefined, target: strin
 export const skip = (app: App, b: Batch, e: Entry, why: SkipReason, result: BatchResult | "" = "") => withinTx(app.db, () => put(app, b, e, result, why, 0));
 
 /** 这个空间里同样的内容上次看过的结论；没看过为 undefined。 */
-export const seenBefore = (app: App, kind: string, spaceId: string, version: string) =>
-  one<{ result: "fine" | "changed" | "unsure" }>(app.db,
-    "select result from batch_results where task = ? and version = ? and space_id = ? and result in ('fine','changed','unsure') order by at desc, target limit 1", kind, version, spaceId)?.result;
+export const seenBefore = async (app: App, kind: string, spaceId: string, version: string) =>
+  (await one<{ result: "fine" | "changed" | "unsure" }>(app.db,
+    "select result from batch_results where task = ? and version = ? and space_id = ? and result in ('fine','changed','unsure') order by at desc, target limit 1", kind, version, spaceId))?.result;
 
 /** 运行正常结束：没交结果的记没轮到。返回已经三次没轮到、不再拿出来的几条。 */
-export function finish(app: App, runId: string): string[] {
-  return withinTx(app.db, () => {
-    const left = all<{ task: string; target: string; misses: number }>(app.db, "select task, target, misses from batch_results where run_id = ? and result = 'reading' order by target", runId);
+export async function finish(app: App, runId: string): Promise<string[]> {
+  return withinTx(app.db, async () => {
+    const left = await all<{ task: string; target: string; misses: number }>(app.db, "select task, target, misses from batch_results where run_id = ? and result = 'reading' order by target", runId);
     for (const l of left) {
       const over = l.misses >= RETRY_AFTER;
-      run(app.db, "update batch_results set result = ?, misses = ?, at = ? where task = ? and target = ?", over ? "gave-up" : "missed", over ? 0 : l.misses + 1, now(), l.task, l.target);
+      await run(app.db, "update batch_results set result = ?, misses = ?, at = ? where task = ? and target = ?", over ? "gave-up" : "missed", over ? 0 : l.misses + 1, now(), l.task, l.target);
     }
     return left.filter(l => l.misses >= RETRY_AFTER).map(l => l.target);
   });

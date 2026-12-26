@@ -15,14 +15,14 @@ afterEach(() => setLarkCliForTests(null));
 
 describe("main official set_lark_backfill entry", () => {
   it.each(["main", "threads"] as const)("restores files and ingest intent from %s phase without losing checkpoint or other 39 queued chats", async (phase) => {
-    const app = testApp();
+    const app = await testApp();
     Object.assign(testLarkConfig(app).capture, { mode: "subscribed", attachments: false, docs: false, calendar: false, minutes: false });
     testLarkConfig(app).capture.backfill = { days: 0, policies: [], pagesPerMinute: 60, concurrency: 1 };
     const chats = [selected, ...Array.from({ length: 39 }, (_, i) => `oc_resume_other_${i}`)];
-    for (const chat of chats) requestBackfill(app, chat, 0);
-    run(app.db, "update lark_cursors set oldest_ms=backfill_to_ms"); // Simulate the old false-completion defect.
-    storeMessages(app, selected, [{ ...message("om_fill_requested"), msg_type: "image", content: "[Image: img_requested]" }], {});
-    storeMessages(app, chats[1], [{ ...message("om_fill_unrelated"), chat_id: chats[1], msg_type: "image", content: "[Image: img_unrelated]" }], {});
+    for (const chat of chats) await requestBackfill(app, chat, 0);
+    await run(app.db, "update lark_cursors set oldest_ms=backfill_to_ms"); // Simulate the old false-completion defect.
+    await storeMessages(app, selected, [{ ...message("om_fill_requested"), msg_type: "image", content: "[Image: img_requested]" }], {});
+    await storeMessages(app, chats[1], [{ ...message("om_fill_unrelated"), chat_id: chats[1], msg_type: "image", content: "[Image: img_unrelated]" }], {});
     const calls: string[][] = [];
     let unrelatedToken = 0;
     setLarkCliForTests(async (args, cwd) => {
@@ -51,30 +51,30 @@ describe("main official set_lark_backfill entry", () => {
       return { data: {} };
     });
     await backfillTick(app); // Automatic revalidation starts before the user restores intent.
-    if (phase === "threads") for (let i = 0; i < 41 && historyScan(app, selected)?.token !== "resume-selected"; i++) await backfillTick(app);
-    const checkpoint = historyScan(app, selected)!;
+    if (phase === "threads") for (let i = 0; i < 41 && (await historyScan(app, selected))?.token !== "resume-selected"; i++) await backfillTick(app);
+    const checkpoint = (await historyScan(app, selected))!;
     expect(checkpoint).toMatchObject({ phase, token: "resume-selected" });
-    expect(backfillStatus(app, selected).pending).toBe(true);
+    expect((await backfillStatus(app, selected)).pending).toBe(true);
     const others = () => all(app.db, "select chat_id,backfill_to_ms,backfill_ingest,oldest_ms from lark_cursors where chat_id != ? order by chat_id", selected);
-    const beforeOthers = others();
+    const beforeOthers = await others();
     const result = await callTool({ userId: "owner", app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "user" }, "set_lark_backfill", { chat_ids: [selected], days: 0, files: true, ingest: true });
     expect(result.isError).toBe(false);
     expect(result.text).toContain("完成后整理");
     expect(result.text).toContain("开始补拉 1");
-    expect(historyScan(app, selected)).toEqual(checkpoint);
-    expect(others()).toEqual(beforeOthers);
-    expect(one(app.db, "select backfill_ingest from lark_cursors where chat_id=?", selected)).toMatchObject({ backfill_ingest: 1 });
+    expect(await historyScan(app, selected)).toEqual(checkpoint);
+    expect(await others()).toEqual(beforeOthers);
+    expect(await one(app.db, "select backfill_ingest from lark_cursors where chat_id=?", selected)).toMatchObject({ backfill_ingest: 1 });
     await expect.poll(() => fillResourcesStatus()?.finishedAt).toBeTruthy();
-    expect(missingResources(app, [selected])).toEqual([]);
-    expect(missingResources(app, [chats[1]])).toEqual([{ messageId: "om_fill_unrelated", key: "img_unrelated" }]);
-    expect(all(app.db, "select id from runs where kind='ingest'")).toEqual([]);
-    for (let i = 0; i < 41 && backfillStatus(app, selected).pending; i++) await backfillTick(app);
-    expect(backfillStatus(app, selected)).toMatchObject({ pending: false, evidence: "remote-exhausted" });
-    const ingests = all<{ input: string }>(app.db, "select input from runs where kind='ingest'");
+    expect(await missingResources(app, [selected])).toEqual([]);
+    expect(await missingResources(app, [chats[1]])).toEqual([{ messageId: "om_fill_unrelated", key: "img_unrelated" }]);
+    expect(await all(app.db, "select id from runs where kind='ingest'")).toEqual([]);
+    for (let i = 0; i < 41 && (await backfillStatus(app, selected)).pending; i++) await backfillTick(app);
+    expect(await backfillStatus(app, selected)).toMatchObject({ pending: false, evidence: "remote-exhausted" });
+    const ingests = await all<{ input: string }>(app.db, "select input from runs where kind='ingest'");
     expect(ingests).toHaveLength(1);
     expect(JSON.parse(ingests[0].input).sourceIds).toEqual(expect.arrayContaining(checkpoint.touched));
-    for (const chat of chats.slice(1)) expect(backfillStatus(app, chat)).toMatchObject({ pending: true, target: backfillStatus(app, selected).target });
-    expect(others()).toEqual(beforeOthers);
+    for (const chat of chats.slice(1)) expect(await backfillStatus(app, chat)).toMatchObject({ pending: true, target: (await backfillStatus(app, selected)).target });
+    expect(await others()).toEqual(beforeOthers);
     expect(calls.filter(a => a[1] === "+messages-mget")).toHaveLength(1);
   });
 });

@@ -172,10 +172,10 @@ function commandOf(call: Call) {
 
 // After a service restart ACP can finish a call whose start and gate receipt belonged to
 // the previous process. Only credit the same call, run, program and arguments, once.
-function allowedBeforeReconnect(app: App, runId: string, watch: Watch, id: string, command: string | string[], direct: string[]) {
+async function allowedBeforeReconnect(app: App, runId: string, watch: Watch, id: string, command: string | string[], direct: string[]) {
   // Bound the lookback for late completions in long sessions. Missing evidence
   // leaves the normal bypass check in force.
-  const recent = all<{ at: string; data: string }>(app.db, `select at, data from run_events
+  const recent = await all<{ at: string; data: string }>(app.db, `select at, data from run_events
     where run_id=? and type='tool' order by seq desc limit 64`, runId);
   const start = recent.find(row => {
     const event = JSON.parse(row.data) as Call;
@@ -186,8 +186,8 @@ function allowedBeforeReconnect(app: App, runId: string, watch: Watch, id: strin
   // An agent sometimes reports the start shortly after its shell contacted us.
   const since = new Date(Date.parse(start.at) - 5000).toISOString();
   const hash = digest(direct.slice(1));
-  return all<{ id: number; detail: string }>(app.db, `select id, detail from audit_events where action='command.allow'
-    and target=? and at>=? and at<=? order by id desc limit 128`, executableName(direct[0]), since, watch.startedAt).some(row => {
+  return (await all<{ id: number; detail: string }>(app.db, `select id, detail from audit_events where action='command.allow'
+    and target=? and at>=? and at<=? order by id desc limit 128`, executableName(direct[0]), since, watch.startedAt)).some(row => {
     const receipt = JSON.parse(row.detail);
     if (watch.credited.has(row.id) || receipt?.runId !== runId || receipt.argsHash !== hash) return false;
     watch.credited.add(row.id);
@@ -195,7 +195,7 @@ function allowedBeforeReconnect(app: App, runId: string, watch: Watch, id: strin
   });
 }
 
-export function noteCommandGateEvent(app: App, runId: string, type: string, data: unknown) {
+export async function noteCommandGateEvent(app: App, runId: string, type: string, data: unknown) {
   if (type !== "tool") return;
   const w = watching.get(app)?.get(runId);
   if (!w || w.warned || !w.managed.size) return;
@@ -226,7 +226,7 @@ export function noteCommandGateEvent(app: App, runId: string, type: string, data
     // Filters in a pipeline aren't part of the managed program's argv. Never
     // use one approval to explain several managed commands or an indirect call.
     const direct = words.find(cmd => executableName(cmd[0]) === names[0] && namesIn(cmd, w.managed, 0).length === 1);
-    if (direct && allowedBeforeReconnect(app, runId, w, e.id, command, direct)) return;
+    if (direct && await allowedBeforeReconnect(app, runId, w, e.id, command, direct)) return;
   }
   for (const name of names) w.expected.set(name, (w.expected.get(name) ?? 0) + 1);
   const missing = [...new Set(names)].filter(name => {
@@ -236,10 +236,10 @@ export function noteCommandGateEvent(app: App, runId: string, type: string, data
   });
   if (!missing.length) return;
   w.warned = true;
-  if (one(app.db, "select 1 from run_events where run_id = ? and type = 'status' and json_extract(data, '$.kind') = 'command-gate-bypass' limit 1", runId)) return;
+  if (await one(app.db, "select 1 from run_events where run_id = ? and type = 'status' and json_extract(data, '$.kind') = 'command-gate-bypass' limit 1", runId)) return;
   const pipeline = typeof command === "string" && command.includes("|");
   const hint = pipeline ? "这条命令带管道，末尾的程序成功不代表前面的命令执行过。先查输出里有没有“连不上时不执行”，再查登录 shell 的 PATH。" : WHY;
   const text = `这一轮的受管命令（${missing.join("、")}）缺少对应的拦截记录，命令规则、审批和录像可能没有生效。${hint}\n${GATE_PROFILE_FIX}`;
-  addRunEvent(app, runId, "status", { kind: "command-gate-bypass", text, commands: missing });
-  applyVerdicts(app, [{ kind: "command-gate-bypass", bad: true, title: TITLE, body: text }], 1, { repeatDaily: true });
+  await addRunEvent(app, runId, "status", { kind: "command-gate-bypass", text, commands: missing });
+  await applyVerdicts(app, [{ kind: "command-gate-bypass", bad: true, title: TITLE, body: text }], 1, { repeatDaily: true });
 }

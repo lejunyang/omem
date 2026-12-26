@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { all } from "../../../../core/db.ts";
 import { nameForOthers } from "../../../../core/users.ts";
@@ -18,30 +19,30 @@ export type Kept = Omit<PluginAssessFacts["item"], "objects"> & { lastProgressAt
 const MAX_NOTES = 10;
 
 /** omem 里记着的：一整个空间没结束的事项，或者只要其中一件（`only`）。 */
-export function keptFacts(app: App, spaceId: string, now: Date, only = ""): Map<string, Kept> {
+export async function keptFacts(app: App, spaceId: string, now: Date, only = ""): Promise<Map<string, Kept>> {
   const of = [spaceId, only, only] as const;
   // 哪些算进展和线的近况（members/line-overview.ts）是同一个口径，成员在问进度时回答过的也算。
-  const moved = new Map(all<{ item_id: string; at: string }>(app.db, `select e.item_id, max(e.at) at from item_events e join items i on i.id=e.item_id
+  const moved = new Map((await all<{ item_id: string; at: string }>(app.db, `select e.item_id, max(e.at) at from item_events e join items i on i.id=e.item_id
     where i.space_id=? and (?='' or i.id=?) and i.status not in ('candidate','done','cancelled','expired')
       and e.kind not in ('auto','reminded','reminder-failed','expiry-review') and e.actor not in ('host','system')
-      and (e.actor in ('user','owner','person') or e.source_refs <> '[]') group by e.item_id`, ...of).map(r => [r.item_id, r.at]));
+      and (e.actor in ('user','owner','person') or e.source_refs <> '[]') group by e.item_id`, ...of)).map(r => [r.item_id, r.at]));
   const notes = new Map<string, Kept["notes"]>();
-  for (const c of all<{ item_id: string; type: string; origin: string; summary: string; at: string }>(app.db, `select c.item_id,c.type,c.origin,c.summary,c.at from item_changes c join items i on i.id=c.item_id
+  for (const c of await all<{ item_id: string; type: string; origin: string; summary: string; at: string }>(app.db, `select c.item_id,c.type,c.origin,c.summary,c.at from item_changes c join items i on i.id=c.item_id
     where i.space_id=? and (?='' or i.id=?) and i.status not in ('candidate','done','cancelled','expired')
       and (c.type in ('blocker','resolved') and c.noise=0 and c.status<>'dismissed' or c.origin='member') order by c.at, c.id`, ...of)) {
     if (c.origin === "member" && c.at > (moved.get(c.item_id) ?? "")) moved.set(c.item_id, c.at);
     if (c.type === "blocker" || c.type === "resolved") notes.set(c.item_id, [...(notes.get(c.item_id) ?? []), { kind: c.type, text: c.summary, at: c.at } as const].slice(-MAX_NOTES));
   }
-  const coded = new Set(all<{ item_id: string }>(app.db, `select distinct m.item_id from item_materials m join items i on i.id=m.item_id join runs r on r.id=m.ref
-    where i.space_id=? and (?='' or i.id=?) and i.status not in ('candidate','done','cancelled','expired') and m.kind='run' and r.kind='code'`, ...of).map(r => r.item_id));
-  const open = all<{ id: string; title: string; waiting_on: string | null; due_at: string | null; updated_at: string }>(app.db, `select i.id,i.title,i.waiting_on,i.due_at,i.updated_at from items i
-    where i.space_id=? and (?='' or i.id=?) and i.status not in ('candidate','done','cancelled','expired')`, ...of), waits = openWaits(app, open.map(i => i.id), now);
-  return new Map(open.map(i => {
+  const coded = new Set((await all<{ item_id: string }>(app.db, `select distinct m.item_id from item_materials m join items i on i.id=m.item_id join runs r on r.id=m.ref
+    where i.space_id=? and (?='' or i.id=?) and i.status not in ('candidate','done','cancelled','expired') and m.kind='run' and r.kind='code'`, ...of)).map(r => r.item_id));
+  const open = await all<{ id: string; title: string; waiting_on: string | null; due_at: string | null; updated_at: string }>(app.db, `select i.id,i.title,i.waiting_on,i.due_at,i.updated_at from items i
+    where i.space_id=? and (?='' or i.id=?) and i.status not in ('candidate','done','cancelled','expired')`, ...of), waits = await openWaits(app, open.map(i => i.id), now);
+  return new Map(await seqMap(open, async i => {
     const lastProgressAt = moved.get(i.id) ?? i.updated_at, before = waits.get(i.id);
     return [i.id, {
-      dueAt: i.due_at, waitingOn: i.waiting_on?.startsWith("user:") ? nameForOthers(app, i.waiting_on.slice(5)) : i.waiting_on,
-      lastProgressAt, quietDays: workdaysFrom(app, lastProgressAt, now), notes: notes.get(i.id) ?? [],
-      coding: coded.has(i.id) ? itemWork(app, i).map(w => ({ title: w.title, stage: w.stage, at: w.updatedAt })) : [],
+      dueAt: i.due_at, waitingOn: i.waiting_on?.startsWith("user:") ? await nameForOthers(app, i.waiting_on.slice(5)) : i.waiting_on,
+      lastProgressAt, quietDays: await workdaysFrom(app, lastProgressAt, now), notes: notes.get(i.id) ?? [],
+      coding: coded.has(i.id) ? (await itemWork(app, i)).map(w => ({ title: w.title, stage: w.stage, at: w.updatedAt })) : [],
       ...(before ? { waitsFor: before.map(({ title, since, days }) => ({ title, since, days })) } : {}),
     }] as const;
   }));
@@ -54,19 +55,20 @@ export const progressSince = (app: App, spaceId: string, since: string) => all<{
 
 /** 团队标准看的一件需求。`stages` 是现在的阶段，各带自己算得出的那几样；没有阶段的单子只看整件的。 */
 export type Facts = { row: OverviewRow; kept: Kept; basis: ObjectLine[]; line: Person | null; blockers: string[]; values: Values; stages: { stage: StageView; values: Values }[]; today: string };
-const person = (app: App, userId: string): Person => ({ id: userId, name: nameForOthers(app, userId), userId });
+const person = async (app: App, userId: string): Promise<Person> => ({ id: userId, name: await nameForOthers(app, userId), userId });
 /** 事项归谁，写成和单子上的人一样的样子。 */
 export const ownerOf = (row: OverviewRow): Person[] => (row.owner ? [{ ...row.owner, userId: row.owner.id }] : row.unmatchedOwner ? [{ ...row.unmatchedOwner, userId: null }] : []);
 
 /** 一个空间里没结束的需求，各自的事实。`rows` 是读好了的总览。 */
-export function spaceFacts(app: App, spaceId: string, now: Date, rows = trackingOverview(app, spaceId, null, now.getTime()).rows): Facts[] {
-  const kept = keptFacts(app, spaceId, now);
-  return rows.flatMap(row => {
+export async function spaceFacts(app: App, spaceId: string, now: Date, rowsGiven?: Awaited<ReturnType<typeof trackingOverview>>["rows"]): Promise<Facts[]> {
+  const rows = rowsGiven === undefined ? (await trackingOverview(app, spaceId, null, now.getTime())).rows : rowsGiven;
+  const kept = await keptFacts(app, spaceId, now);
+  return seqFlatMap(rows, async row => {
     const k = kept.get(row.item.id);
     if (!k) return [];
     const basis = basisOf(row.objects);
     const dues = basis.flatMap(o => o.dueAt ?? []), due = dues.length ? dues.reduce((a, b) => (daysUntil(app, a, now) <= daysUntil(app, b, now) ? a : b)) : k.dueAt;
-    const root = rootOf(app, row.item.id), line = root === row.item.id ? null : getItem(app, root);
+    const root = await rootOf(app, row.item.id), line = root === row.item.id ? null : await getItem(app, root);
     // 群里最后一次说解除之后又冒出来的才算还卡着。
     const after = k.notes.slice(k.notes.findLastIndex(n => n.kind === "resolved") + 1).map(n => n.text);
     const outside = basis.flatMap(o => o.blockers), blockers = [...outside.map(b => (b.waitingOn ? `${b.reason}，等${b.waitingOn}` : b.reason)), ...after];
@@ -79,7 +81,7 @@ export function spaceFacts(app: App, spaceId: string, now: Date, rows = tracking
       coding: k.coding.length ? [...new Set(k.coding.map(c => c.stage))] : ["none"],
     };
     return [{
-      row, kept: k, basis, blockers, values, today: dayOf(app, now), line: line?.kind === "line" ? person(app, line.userId) : null,
+      row, kept: k, basis, blockers, values, today: dayOf(app, now), line: line?.kind === "line" ? await person(app, line.userId) : null,
       stages: row.stages.map(stage => ({ stage, values: { ...values, stage: [stage.id], column: [stage.column],
         ...(stage.stayedDays === null ? {} : { stayedDays: stage.stayedDays }), ...(stage.due ? { stageDueIn: daysUntil(app, stage.due, now) } : {}) } })),
     }];

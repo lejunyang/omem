@@ -58,7 +58,7 @@ const HOW = (app: App, backup: string) => `这是清理知识库历史之前的�
 `;
 
 /** `theirs`: the history another device has cleaned already, which this one goes over to (others.ts). `on`: told as each step is through. */
-export function carryOut(app: App, plan: Plan, opts: { theirs?: { dir: string; rewritings: Rewriting[] }; on?: (step: Step) => void } = {}): Done {
+export async function carryOut(app: App, plan: Plan, opts: { theirs?: { dir: string; rewritings: Rewriting[] }; on?: (step: Step) => void } = {}): Promise<Done> {
   const problems = notReady(app, plan);
   if (problems.length) throw new Error(problems.join("\n"));
   const dir = app.libraryDir, git = join(dir, ".git"), at = now(), backup = backupName(app, at), kept = join(backup, "library"), on = opts.on ?? (() => {});
@@ -74,12 +74,12 @@ export function carryOut(app: App, plan: Plan, opts: { theirs?: { dir: string; r
     cpSync(dir, kept, { recursive: true, verbatimSymlinks: true });
     const odd = differs(contents(dir), contents(kept));
     if (odd) throw new Error(`备份和知识库对不上（${odd}），没有开始`);
-    const receipts = all<{ id: string; receipt: string }>(app.db, "select id, receipt from erasures where status = 'erased'");
+    const receipts = await all<{ id: string; receipt: string }>(app.db, "select id, receipt from erasures where status = 'erased'");
     writeFileSync(join(backup, "erase-history.json"), JSON.stringify({ at, home: app.home, receipts }), { flush: true });
     writeFileSync(join(backup, "怎么退回去.txt"), HOW(app, backup), { flush: true });
     on("copied");
     made = writeAnew(dir, workDir(app), plan, opts.theirs?.dir);
-    remaining = check(app, dir, plan, made);
+    remaining = await check(app, dir, plan, made);
     if (gitText(dir, ["rev-parse", "HEAD"]) !== plan.history.head) throw new Error("知识库刚刚有了新的提交，没有开始：确认服务停着，再来一次");
     on("written");
   } catch (e) {
@@ -115,11 +115,11 @@ export function carryOut(app: App, plan: Plan, opts: { theirs?: { dir: string; r
     on("checked");
   } catch (e) {
     let back = "已经退回原来的样子";
-    try { restore(app, backup); } catch (r) { back = `退回去也没成功（${(r as Error).message}），运行 omem erase-history --restore 再退一次`; }
+    try { await restore(app, backup); } catch (r) { back = `退回去也没成功（${(r as Error).message}），运行 omem erase-history --restore 再退一次`; }
     throw new Error(`没有清理，${back}：${(e as Error).message}\n备份在 ${backup}`);
   }
   const done = { backup, rewritten: [...made.became].filter(([was, is]) => was !== is).length, id: list.at(-1)?.id ?? "", remaining };
-  noteCleaned(app, plan, done, at);
+  await noteCleaned(app, plan, done, at);
   setUnderway(app, null);
   rmSync(workDir(app), { recursive: true, force: true });
   return done;
@@ -127,20 +127,20 @@ export function carryOut(app: App, plan: Plan, opts: { theirs?: { dir: string; r
 const attached = (dir: string) => readFileSync(join(dir, ".git", "HEAD"), "utf8").startsWith("ref: ");
 
 /** The receipts of what was cleaned say so, with the day; what a team's space keeps stays on them. */
-export function noteCleaned(app: App, plan: Plan, done: Done, at: string) {
-  const { userId } = hostAccount(app), backups = elsewhere(app, false).filter((b) => b.what === "backups");
-  tx(app.db, () => {
+export async function noteCleaned(app: App, plan: Plan, done: Done, at: string) {
+  const { userId } = await hostAccount(app), backups = elsewhere(app, false).filter((b) => b.what === "backups");
+  await tx(app.db, async () => {
     for (const d of plan.deletions) {
       const left = plan.left.filter((l) => l.deletion === d.id);
       if (done.remaining.has(d.id) || !d.pages.length && !plan.found.some((f) => f.deletion === d.id) && !left.length) continue;
-      const receipt = json<Receipt>(one<{ receipt: string }>(app.db, "select receipt from erasures where id = ?", d.id)!.receipt, {} as Receipt);
+      const receipt = json<Receipt>((await one<{ receipt: string }>(app.db, "select receipt from erasures where id = ?", d.id))!.receipt, {} as Receipt);
       const beyond = (receipt.beyond ?? []).filter((b) => b.what !== "history" && b.what !== "backups");
       const team = left.filter((l) => l.why === "team").length, standing = left.length - team;
       if (left.length) beyond.push({ what: "history", n: left.length, where: `知识库的历史文件里还有：${[team ? `团队空间的 ${team} 个文件，历史是大家的，没有动` : "", standing ? `${standing} 个文件现在还写着，历史也留着` : ""].filter(Boolean).join("；")}` });
       const cleaned = !left.length || plan.found.some((f) => f.deletion === d.id) ? { history: { at, commits: done.rewritten } } : {};
-      run(app.db, "update erasures set receipt = ? where id = ?", JSON.stringify({ ...receipt, beyond: [...beyond, ...backups], ...cleaned }), d.id);
+      await run(app.db, "update erasures set receipt = ? where id = ?", JSON.stringify({ ...receipt, beyond: [...beyond, ...backups], ...cleaned }), d.id);
     }
-    audit(app, userId, "erasure.history", `library:${done.id}`, { commits: done.rewritten, deletions: plan.deletions.length, files: plan.found.length, backup: done.backup });
+    await audit(app, userId, "erasure.history", `library:${done.id}`, { commits: done.rewritten, deletions: plan.deletions.length, files: plan.found.length, backup: done.backup });
   });
 }
 
@@ -149,7 +149,7 @@ export function noteCleaned(app: App, plan: Plan, done: Done, at: string) {
  * there at every moment, then the rest, and only then does what came since go. What was written into the library
  * meanwhile stays in its files, not committed yet. Can be run again when it was cut short itself.
  */
-export function restore(app: App, backup: string) {
+export async function restore(app: App, backup: string) {
   const kept = join(backup, "library", ".git"), git = join(app.libraryDir, ".git"), note = join(backup, "erase-history.json");
   if (!existsSync(note) || !existsSync(kept)) throw new Error(`${backup} 不是清理知识库历史时留的备份`);
   const was = JSON.parse(readFileSync(note, "utf8")) as { at: string; home: string; receipts: { id: string; receipt: string }[] };
@@ -161,9 +161,9 @@ export function restore(app: App, backup: string) {
   for (const p of [...have.keys()].filter((p) => !want.has(p)).sort((a, b) => Number(objects(a)) - Number(objects(b)))) rmSync(join(git, p), { force: true });
   const odd = differs(want, contents(git));
   if (odd) throw new Error(`没有退回去：${odd} 和备份里的不一样，再运行一次`);
-  tx(app.db, () => {
-    for (const r of was.receipts) run(app.db, "update erasures set receipt = ? where id = ? and status = 'erased'", r.receipt, r.id);
-    audit(app, hostAccount(app).userId, "erasure.history-restored", "library", { backup });
+  await tx(app.db, async () => {
+    for (const r of was.receipts) await run(app.db, "update erasures set receipt = ? where id = ? and status = 'erased'", r.receipt, r.id);
+    await audit(app, (await hostAccount(app)).userId, "erasure.history-restored", "library", { backup });
   });
   setUnderway(app, null);
   rmSync(workDir(app), { recursive: true, force: true });

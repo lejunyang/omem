@@ -63,7 +63,7 @@ const SERVER = `export default function register(api) {
 }`;
 
 beforeEach(async () => {
-  app = testApp();
+  app = await testApp();
   const dir = join(app.home, "plugins", "slotprobe");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "plugin.yaml"), "id: slotprobe\nname: 示例插槽\n");
@@ -80,7 +80,7 @@ afterEach(async () => {
   rmSync(app.home, { recursive: true, force: true });
 });
 
-const seen = (userId = "owner", spaceId = "personal") => pluginStore(app, "slotprobe", userId, spaceId).get<{ list: { user: string; space: string; slot: Record<string, unknown> }[] }>("seen", "all")?.list ?? [];
+const seen = async (userId = "owner", spaceId = "personal") => (await pluginStore(app, "slotprobe", userId, spaceId).get<{ list: { user: string; space: string; slot: Record<string, unknown> }[] }>("seen", "all"))?.list ?? [];
 
 describe("界面插槽的声明", () => {
   const block = (over: Partial<PluginBlock> = {}): PluginBlock => ({ kind: "card", description: "卡片", schema: z.object({}), display: true, load: async () => ({}), view: () => ({ components: [] }), ...over });
@@ -124,7 +124,7 @@ describe("界面插槽的声明", () => {
     await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }]);
     try {
       await expect(trustPlugin(app, "slotbad", "inprocess")).rejects.toThrow(/位置不认识/);
-      expect(describePlugin(getPlugin("slotbad"))).toMatchObject({ trust: "required", slots: [] });
+      expect(await describePlugin(getPlugin("slotbad"))).toMatchObject({ trust: "required", slots: [] });
     } finally {
       forgetPlugin("slotbad");
     }
@@ -133,7 +133,7 @@ describe("界面插槽的声明", () => {
 
 describe("界面插槽的显示与取数", () => {
   it("事项页侧栏：按挂着的对象各显示一块，取数带对象并按看的人和事项空间", async () => {
-    const i = item();
+    const i = await item();
     expect((await slotsAt(app, "owner", { at: "item.panel", item: i.id })).map((s) => s.block)).toEqual(["broken", "wrong", "badview"]);
     const a = await attachObject(app, i.id, url("1"), "owner"), b = await attachObject(app, i.id, url("2"), "owner");
     const list = await slotsAt(app, "owner", { at: "item.panel", item: i.id });
@@ -141,31 +141,31 @@ describe("界面插槽的显示与取数", () => {
     expect(list[0]).toMatchObject({ plugin: "slotprobe", pluginName: "示例插槽", label: "合并请求的检查结果", at: "item.panel", item: i.id, stage: null });
     const shown = await loadSlot(app, "owner", { at: "item.panel", plugin: "slotprobe", block: "checks", item: i.id, object: a.id });
     expect(shown).toEqual({ title: "检查 1", components: [{ type: "metric", items: [{ label: "通过", value: 7 }, { label: "失败", value: 1, good: "down" }] }] });
-    expect(seen().at(-1)).toEqual({ user: "owner", space: "personal", slot: { at: "item.panel", item: i.id, stage: null, object: { id: a.id, kind: "slotprobe:change", key: "1", title: "示例合并请求 1", status: "open", link: url("1") } } });
+    expect((await seen()).at(-1)).toEqual({ user: "owner", space: "personal", slot: { at: "item.panel", item: i.id, stage: null, object: { id: a.id, kind: "slotprobe:change", key: "1", title: "示例合并请求 1", status: "open", link: url("1") } } });
     // An object that is not linked to this item, or a slot without that condition asked with an object: not shown here.
-    const other = item(), c = await attachObject(app, other.id, url("3"), "owner");
+    const other = await item(), c = await attachObject(app, other.id, url("3"), "owner");
     await expect(loadSlot(app, "owner", { at: "item.panel", plugin: "slotprobe", block: "checks", item: i.id, object: c.id })).rejects.toMatchObject({ status: 404 });
     await expect(loadSlot(app, "owner", { at: "item.panel", plugin: "slotprobe", block: "checks", item: i.id })).rejects.toMatchObject({ status: 404 });
     await expect(loadSlot(app, "owner", { at: "flow.stage", plugin: "slotprobe", block: "checks", item: i.id, stage: "merge" })).rejects.toMatchObject({ status: 404 });
   });
   it("一个块读不到、交回的内容不对或画错，只是这一块报错", async () => {
-    const i = item();
+    const i = await item();
     const load = (block: string) => loadSlot(app, "owner", { at: "item.panel", plugin: "slotprobe", block, item: i.id });
     await expect(load("broken")).rejects.toMatchObject({ status: 502, message: expect.stringContaining("平台暂不可读") });
     await expect(load("wrong")).rejects.toMatchObject({ status: 502, message: expect.stringContaining("schema") });
     await expect(load("badview")).rejects.toMatchObject({ status: 502, message: expect.stringContaining("横轴") });
   });
   it("按空间限定：事项不在那个空间就不显示", async () => {
-    const shop = item("owner", "shop");
+    const shop = await item("owner", "shop");
     expect((await slotsAt(app, "owner", { at: "item.panel", item: shop.id })).map((s) => s.block)).toContain("elsewhere");
-    expect((await slotsAt(app, "owner", { at: "item.panel", item: item().id })).map((s) => s.block)).not.toContain("elsewhere");
+    expect((await slotsAt(app, "owner", { at: "item.panel", item: (await item()).id })).map((s) => s.block)).not.toContain("elsewhere");
     expect(await loadSlot(app, "owner", { at: "item.panel", plugin: "slotprobe", block: "elsewhere", item: shop.id })).toEqual({ title: null, components: [{ type: "markdown", text: "别处" }] });
-    expect(seen("owner", "shop")).toEqual([]);
+    expect(await seen("owner", "shop")).toEqual([]);
   });
   it("流程阶段下面：按阶段 id 和阶段跟着的对象类型，没有流程或别的阶段不显示", async () => {
-    const i = item();
+    const i = await item();
     expect(await slotsAt(app, "owner", { at: "flow.stage", item: i.id, stage: "merge" })).toEqual([]);
-    saveFlow(app, flow, "user");
+    await saveFlow(app, flow, "user");
     await startFlow(app, i.id, "slots", owner);
     const list = await slotsAt(app, "owner", { at: "flow.stage", item: i.id, stage: "merge" });
     expect(list).toEqual([expect.objectContaining({ block: "stagenote", stage: "merge", object: null })]);
@@ -179,29 +179,29 @@ describe("界面插槽的显示与取数", () => {
   it("今日页：没有事项，用插件自己的空间", async () => {
     expect((await slotsAt(app, "owner", { at: "today" })).map((s) => s.block)).toEqual(["today"]);
     expect(await loadSlot(app, "owner", { at: "today", plugin: "slotprobe", block: "today" })).toEqual({ title: "今天", components: [{ type: "callout", tone: "info", text: "今天跑了 3 次构建" }] });
-    expect(seen().at(-1)).toEqual({ user: "owner", space: "personal", slot: { at: "today", item: null, stage: null, object: null } });
+    expect((await seen()).at(-1)).toEqual({ user: "owner", space: "personal", slot: { at: "today", item: null, stage: null, object: null } });
     await expect(slotsAt(app, "owner", { at: "sidebar" })).rejects.toMatchObject({ status: 400 });
     await expect(slotsAt(app, "owner", { at: "item.panel" })).rejects.toMatchObject({ status: 400 });
   });
   it("插件停用、撤销信任时插槽消失，重新启用并信任后回来", async () => {
-    const i = item();
+    const i = await item();
     await setPluginEnabled(app, "slotprobe", false);
     expect(await slotsAt(app, "owner", { at: "item.panel", item: i.id })).toEqual([]);
     expect(await slotsAt(app, "owner", { at: "today" })).toEqual([]);
     await expect(loadSlot(app, "owner", { at: "today", plugin: "slotprobe", block: "today" })).rejects.toMatchObject({ status: 404 });
     await setPluginEnabled(app, "slotprobe", true);
     expect((await slotsAt(app, "owner", { at: "today" })).length).toBe(1);
-    untrustPlugin(app, "slotprobe");
+    await untrustPlugin(app, "slotprobe");
     expect(await slotsAt(app, "owner", { at: "today" })).toEqual([]);
-    expect(describePlugin(getPlugin("slotprobe")).slots).toEqual([]);
+    expect((await describePlugin(getPlugin("slotprobe"))).slots).toEqual([]);
     await trustPlugin(app, "slotprobe", "inprocess");
-    expect(describePlugin(getPlugin("slotprobe")).slots).toContainEqual({ at: "today", block: "today" });
+    expect((await describePlugin(getPlugin("slotprobe"))).slots).toContainEqual({ at: "today", block: "today" });
   });
   it("HTTP：看得到事项的人能列出并取数，看不到的 404，用的是看的人自己", async () => {
     const s = await startServer(app, { port: 0, quiet: true });
     servers.push(s);
-    createSpace(app, { id: "project", name: "项目 A" });
-    const i = item("owner", "project"), a = await attachObject(app, i.id, url("1"), "owner");
+    await createSpace(app, { id: "project", name: "项目 A" });
+    const i = await item("owner", "project"), a = await attachObject(app, i.id, url("1"), "owner");
     const list = await s.inject(`/api/slots?at=item.panel&item=${i.id}`);
     expect(list.statusCode).toBe(200);
     expect(list.json().map((x: { block: string }) => x.block)).toContain("checks");
@@ -211,18 +211,18 @@ describe("界面插槽的显示与取数", () => {
     expect((await s.inject(`/api/slots/slotprobe/broken?at=item.panel&item=${i.id}`)).statusCode).toBe(502);
     expect((await s.inject(`/api/slots/slotprobe/nope?at=item.panel&item=${i.id}`)).statusCode).toBe(404);
     expect((await s.inject(`/api/slots?at=sidebar`)).statusCode).toBe(400);
-    createUser(app, { id: "member", name: "成员甲" });
-    addMember(app, "project", "member", "editor");
-    const mine = item("member", "project"), linked = await attachObject(app, mine.id, url("2"), "member");
-    addMember(app, "project", "member", "reader");
-    const member = { authorization: `Bearer ${createApiToken(app, "member", "test")}` };
+    await createUser(app, { id: "member", name: "成员甲" });
+    await addMember(app, "project", "member", "editor");
+    const mine = await item("member", "project"), linked = await attachObject(app, mine.id, url("2"), "member");
+    await addMember(app, "project", "member", "reader");
+    const member = { authorization: `Bearer ${await createApiToken(app, "member", "test")}` };
     expect((await s.inject({ url: `/api/slots?at=item.panel&item=${i.id}`, headers: member })).statusCode).toBe(404);
     expect((await s.inject({ url: `/api/slots/slotprobe/checks?at=item.panel&item=${i.id}&object=${a.id}`, headers: member })).statusCode).toBe(404);
     expect((await s.inject({ url: `/api/slots?at=item.panel&item=${mine.id}`, headers: member })).statusCode).toBe(200);
     expect((await s.inject({ url: `/api/slots/slotprobe/checks?at=item.panel&item=${mine.id}&object=${linked.id}`, headers: member })).statusCode).toBe(200);
-    expect(seen("member", "project").at(-1)).toMatchObject({ user: "member", space: "project" });
-    createUser(app, { id: "outsider", name: "成员乙" });
-    const outsider = { authorization: `Bearer ${createApiToken(app, "outsider", "test")}` };
+    expect((await seen("member", "project")).at(-1)).toMatchObject({ user: "member", space: "project" });
+    await createUser(app, { id: "outsider", name: "成员乙" });
+    const outsider = { authorization: `Bearer ${await createApiToken(app, "outsider", "test")}` };
     expect((await s.inject({ url: `/api/slots?at=item.panel&item=${i.id}`, headers: outsider })).statusCode).toBe(404);
     expect((await s.inject({ url: `/api/slots/slotprobe/checks?at=item.panel&item=${i.id}&object=${a.id}`, headers: outsider })).statusCode).toBe(404);
     expect((await s.inject({ url: `/api/slots?at=today`, headers: outsider })).statusCode).toBe(200);

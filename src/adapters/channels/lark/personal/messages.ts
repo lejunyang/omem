@@ -13,7 +13,7 @@ const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "+00
  * replies under their host (`thread_replies`); they are flattened into messages of their own.
  * With `download`, resources are saved under `cwd` and listed on each message.
  */
-export async function fetchMessages(args: string[], startMs: number, endMs: number, opts: { pages?: number; timed?: boolean; cwd?: string; download?: boolean; complete?: boolean; capture?: { app: App; chatId: string }; onPage?: (messages: LarkMessage[]) => void } = {}) {
+export async function fetchMessages(args: string[], startMs: number, endMs: number, opts: { pages?: number; timed?: boolean; cwd?: string; download?: boolean; complete?: boolean; capture?: { app: App; chatId: string }; onPage?: (messages: LarkMessage[]) => void | Promise<void> } = {}) {
   const { pages = 20, timed = true } = opts;
   const out: LarkMessage[] = [];
   let token: string | undefined;
@@ -25,7 +25,7 @@ export async function fetchMessages(args: string[], startMs: number, endMs: numb
       opts.cwd,
     );
     if (!Array.isArray(v.data?.messages)) throw new Error("飞书消息分页缺少 messages，未推进游标");
-    opts.onPage?.(flattenReplies(v.data.messages).filter(m => !m.deleted));
+    await opts.onPage?.(flattenReplies(v.data.messages).filter(m => !m.deleted));
     out.push(...v.data.messages);
     if (!v.data.has_more) break;
     if (!v.data.page_token || v.data.page_token === token) throw new Error("飞书消息分页令牌缺失或重复，未推进游标");
@@ -33,20 +33,20 @@ export async function fetchMessages(args: string[], startMs: number, endMs: numb
   }
   // Thread listing has no time filter: apply the window here.
   const rows = flattenReplies(out);
-  const live = opts.capture ? currentLarkMaterials(opts.capture.app, opts.capture.chatId, rows) : rows;
+  const live = opts.capture ? await currentLarkMaterials(opts.capture.app, opts.capture.chatId, rows) : rows;
   return live.filter((m) => !m.deleted && (timed || (timeMs(m.create_time) >= startMs && timeMs(m.create_time) <= endMs)));
 }
 
 // ---- cursors -------------------------------------------------------------------
 type Cursor = { key: string; lastTime: number; lastIds: string[] };
-export function cursor(app: App, key: string): Cursor | null {
-  const r = one<{ last_time: number; last_ids: string }>(app.db, "select last_time, last_ids from lark_cursors where chat_id = ?", key);
+export async function cursor(app: App, key: string): Promise<Cursor | null> {
+  const r = await one<{ last_time: number; last_ids: string }>(app.db, "select last_time, last_ids from lark_cursors where chat_id = ?", key);
   return r ? { key, lastTime: r.last_time, lastIds: json(r.last_ids, []) } : null;
 }
-export function saveCursor(app: App, key: string, name: string, mode: string, messages: LarkMessage[], prev: Cursor | null, extra: { kind?: string; muted?: boolean; involved?: boolean; oldestMs?: number } = {}) {
+export async function saveCursor(app: App, key: string, name: string, mode: string, messages: LarkMessage[], prev: Cursor | null, extra: { kind?: string; muted?: boolean; involved?: boolean; oldestMs?: number } = {}) {
   const last = messages.length ? Math.max(...messages.map((m) => timeMs(m.create_time))) : (prev?.lastTime ?? Date.now());
   const ids = messages.filter((m) => timeMs(m.create_time) === last).map((m) => m.message_id);
-  run(
+  await run(
     app.db,
     `insert into lark_cursors(chat_id,name,chat_mode,last_time,last_ids,updated_at,kind,muted,involved,oldest_ms) values(?,?,?,?,?,?,?,?,?,?)
      on conflict(chat_id) do update set name = excluded.name, chat_mode = case when excluded.chat_mode != '' then excluded.chat_mode else lark_cursors.chat_mode end,
@@ -67,10 +67,10 @@ export function saveCursor(app: App, key: string, name: string, mode: string, me
 }
 
 /** Earliest time live capture covers for a chat (captured before oldest_ms was kept: first capture minus the lookback). */
-function liveOldest(app: App, chatId: string): number {
-  const c = one<{ oldest_ms: number | null; last_time: number }>(app.db, "select oldest_ms, last_time from lark_cursors where chat_id = ?", chatId);
+async function liveOldest(app: App, chatId: string): Promise<number> {
+  const c = await one<{ oldest_ms: number | null; last_time: number }>(app.db, "select oldest_ms, last_time from lark_cursors where chat_id = ?", chatId);
   if (c?.oldest_ms) return c.oldest_ms;
-  const src = one<{ captured_at: string }>(app.db, "select captured_at from sources where uri = ? order by captured_at limit 1", `lark:${chatId}`);
+  const src = await one<{ captured_at: string }>(app.db, "select captured_at from sources where uri = ? order by captured_at limit 1", `lark:${chatId}`);
   const lookback = larkConfig(app).capture.lookbackHours * 3600_000;
   return src ? Date.parse(src.captured_at) - lookback : (c?.last_time ?? Date.now() - lookback);
 }

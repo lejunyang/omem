@@ -16,8 +16,8 @@ it("hands a message to the running turn through the agent's steering, without a 
     agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_DELAY: "2500", FAKE_STEER: "1" } }] },
     sessions: { mergeMs: 0, liveMinutes: 5, maxLive: 2, maxTurns: 40, idleHours: 12 },
   }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
-  afterAll(() => { releaseAll(); server.close(); });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
+  afterAll(async () => { await releaseAll(); await server.close(); });
   const first = await receive(app, { userId: "owner", channel: "web", conversationId: "c_live", text: "查一下登录失败的原因" });
   // Wait until the agent is in the turn.
   for (let i = 0; i < 100 && !liveSessionInfo(first.thread.id)?.busy; i++) await new Promise((r) => setTimeout(r, 50));
@@ -26,8 +26,8 @@ it("hands a message to the running turn through the agent's steering, without a 
   expect(done.error).toBeNull();
   const echo = JSON.parse(String((done.output as { answer: string }).answer)) as { steered?: string[] };
   expect(echo.steered).toEqual(["顺便看看是不是只有安卓端"]);
-  const dropped = getRun(app, extra.runId!);
+  const dropped = await getRun(app, extra.runId!);
   expect(dropped.status).toBe("cancelled");
   expect(dropped.output.steeredInto).toBe(first.runId);
-  expect(getRun(app, first.runId!).output.steered).toEqual([extra.messageId]);
+  expect((await getRun(app, first.runId!)).output.steered).toEqual([extra.messageId]);
 }, 60000);

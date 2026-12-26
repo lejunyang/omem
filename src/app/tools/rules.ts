@@ -38,10 +38,10 @@ export function registerSaveRuleTool() {
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "规则只能由主助手替本人设");
       const { getRule } = await import("../../loops/rules/store.ts");
       const { describe } = await import("../../loops/rules/conditions.ts");
-      const global = can(ctx.app, ctx.userId, "rules.edit");
-      const current = a.id ? getRule(ctx.app, a.id) : undefined;
-      if (current?.spaceId) ruleSpace(ctx, current.spaceId);
-      if (current) requireRuleEdit(ctx.app, ctx.userId, current, ruleScope(ctx.app, ctx.userId, ctx.spaces));
+      const global = await can(ctx.app, ctx.userId, "rules.edit");
+      const current = a.id ? await getRule(ctx.app, a.id) : undefined;
+      if (current?.spaceId) await ruleSpace(ctx, current.spaceId);
+      if (current) await requireRuleEdit(ctx.app, ctx.userId, current, await ruleScope(ctx.app, ctx.userId, ctx.spaces));
       if (!global && !a.rule) throw new HttpError(403, "空间规则请提供完整条件和动作；自动草拟需要实例级规则编辑权");
       let input: Record<string, unknown>;
       if (a.rule) input = { ...(current ?? {}), ...a.rule, description: a.description };
@@ -51,43 +51,43 @@ export function registerSaveRuleTool() {
         if (!d.rule) throw new HttpError(422, d.error ?? "没能从原话生成规则");
         input = d.rule;
       }
-      const origin = ctx.runId ? getRun(ctx.app, ctx.runId).input.conversationId as string | undefined : undefined;
+      const origin = ctx.runId ? (await getRun(ctx.app, ctx.runId)).input.conversationId as string | undefined : undefined;
       const owner = ctx.userId === OWNER;
       // Which space: the parameter, else one written in the full rule, else the rule's own (a global rule stays
       // global for the owner), else this conversation's. Every space named is one this caller may put rules in.
       const named = a.space ?? (typeof a.rule?.spaceId === "string" ? a.rule.spaceId : undefined);
       const keepGlobal = !!current && !current.spaceId && named === undefined && owner;
-      input.spaceId = keepGlobal ? undefined : ruleSpace(ctx, named ?? current?.spaceId ?? ctx.spaceId);
-      if (input.conversationId === "current" && !runLarkChat(ctx)) throw new HttpError(400, "这个会话不是飞书会话，“发到这个群”无从指定：请本人在规则页选择发到哪个会话");
+      input.spaceId = keepGlobal ? undefined : await ruleSpace(ctx, named ?? current?.spaceId ?? ctx.spaceId);
+      if (input.conversationId === "current" && !await runLarkChat(ctx)) throw new HttpError(400, "这个会话不是飞书会话，“发到这个群”无从指定：请本人在规则页选择发到哪个会话");
       const target = input.conversationId === "current" ? origin : input.conversationId;
       if (target != null && target !== current?.conversationId) {
         if (!owner) throw new HttpError(403, "只有主人可以指定投递会话");
         if (target !== origin) throw new HttpError(403, "要更换为其他投递会话，请在规则页选择");
       }
-      const ownerConversation = owner && origin && findThread(ctx.app, origin)?.userId === OWNER ? origin : null;
+      const ownerConversation = owner && origin && (await findThread(ctx.app, origin))?.userId === OWNER ? origin : null;
       input.conversationId = target ?? current?.conversationId ?? ownerConversation ?? undefined;
-      for (const action of (input.actions ?? []) as { space?: string }[]) if (action.space) ruleSpace(ctx, action.space);
+      for (const action of (input.actions ?? []) as { space?: string }[]) if (action.space) await ruleSpace(ctx, action.space);
       // Forward targets: "current" is this conversation's chat; new targets only when the owner asked in this turn.
-      const here = runLarkChat(ctx);
+      const here = await runLarkChat(ctx);
       // “This group” in the conditions: chat.id = current is the Feishu chat this conversation is in.
       if (input.conditions) input.conditions = currentChatIn(input.conditions as never, here);
-      const ownerAsked = owner && ownerAskedThisTurn(ctx);
+      const ownerAsked = owner && await ownerAskedThisTurn(ctx);
       for (const action of (input.actions ?? []) as { type?: string; to?: { chatId?: string; name?: string; kind?: string } }[]) {
         if (action.type !== "forward" || !action.to) continue;
         if (action.to.chatId === "current") {
           if (!here) throw new HttpError(400, "这个会话不是飞书会话，没有“这个群”可转发：用 list_lark_chats 查目标的 chat_id");
           action.to.chatId = here;
         }
-        const seen = one<{ name: string; chat_mode: string | null }>(ctx.app.db, "select name, chat_mode from lark_cursors where chat_id = ?", action.to.chatId ?? "");
+        const seen = await one<{ name: string; chat_mode: string | null }>(ctx.app.db, "select name, chat_mode from lark_cursors where chat_id = ?", action.to.chatId ?? "");
         action.to = { ...action.to, name: action.to.name || seen?.name || "", kind: action.to.kind ?? (seen?.chat_mode === "p2p" ? "p2p" : "group") };
       }
-      const oldRule = beforeBehavior(ctx, { kind: "rule", id: a.id ?? "" });
-      const { rule: saved, confirmation } = saveRuleWithConfirmation(ctx.app, {
+      const oldRule = await beforeBehavior(ctx, { kind: "rule", id: a.id ?? "" });
+      const { rule: saved, confirmation } = await saveRuleWithConfirmation(ctx.app, {
         ...input, id: a.id, name: a.name ?? (input.name as string), enabled: a.enabled ?? current?.enabled ?? false,
       } as never, ctx.userId, { ownerAsked, runId: origin ? ctx.runId : null, ownerConversation, spaces: ctx.spaces, namedAi: ai => namedByOwner(ctx, ai) });
-      noteBehavior(ctx, { kind: "rule", id: saved.id }, saved.name, oldRule, a);
-      const where = (id?: string) => (id ? `空间「${findSpace(ctx.app, id)?.name ?? id}」（${id}）` : "全局（不属于哪个空间）");
-      const placed = current && (current.spaceId ?? null) !== (saved.spaceId ?? null) ? `从${where(current.spaceId)}挪到了${where(saved.spaceId)}，它的工作文件一起挪过去` : `建在${where(saved.spaceId)}`;
+      await noteBehavior(ctx, { kind: "rule", id: saved.id }, saved.name, oldRule, a);
+      const where = async (id?: string) => (id ? `空间「${(await findSpace(ctx.app, id))?.name ?? id}」（${id}）` : "全局（不属于哪个空间）");
+      const placed = current && (current.spaceId ?? null) !== (saved.spaceId ?? null) ? `从${await where(current.spaceId)}挪到了${await where(saved.spaceId)}，它的工作文件一起挪过去` : `建在${await where(saved.spaceId)}`;
       const summary = `已${current ? "更新" : "建好"}规则 ${saved.id}「${saved.name}」${saved.enabled ? "（已启用）" : "（未启用）"}，${placed}：条件 ${describe(saved.conditions)}；判断 ${saved.judge}；动作 ${saved.actions.map((x) => x.type + ("spec" in x && x.spec ? `:${x.spec}` : "")).join("、")}。链接：#/rules?id=${saved.id}`;
       const confirmationNote = ownerConversation
         ? "回复送达后，本会话会展示启用确认卡片，主人可直接点击启用。"

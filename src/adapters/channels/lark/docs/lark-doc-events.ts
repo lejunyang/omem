@@ -1,6 +1,7 @@
+import { seqEvery, seqFilter, seqSome } from "../../../../core/seq.ts";
 import { createHash } from "node:crypto";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run } from "../../../../core/db.ts";
+import { all, one, run, dbTurn, dbAfter } from "../../../../core/db.ts";
 import { resolveIdentity, userName, OWNER, getUser } from "../../../../core/users.ts";
 import { HttpError, json, now, truncate } from "../../../../core/util.ts";
 import { emitChannelEvents, type ChannelEvent } from "../../../../kernel/channels/events.ts";
@@ -54,7 +55,7 @@ function parseLink(link: string) {
 export async function docRef(app: App, link: string): Promise<DocRef> {
   const p = parseLink(link);
   if (p.kind !== "wiki") return { token: p.token, type: TYPE_OF[p.kind], url: p.url };
-  const known = one<{ obj_token: string; obj_type: string; title: string }>(app.db, "select obj_token, obj_type, title from wiki_nodes where token = ? and obj_token != ''", p.token);
+  const known = await one<{ obj_token: string; obj_type: string; title: string }>(app.db, "select obj_token, obj_type, title from wiki_nodes where token = ? and obj_token != ''", p.token);
   if (known) return { token: known.obj_token, type: known.obj_type, url: p.url, nodeToken: p.token, title: known.title };
   const { wikiNode } = await import("./lark-wiki.ts");
   const node = await wikiNode(app, p.token);
@@ -63,7 +64,7 @@ export async function docRef(app: App, link: string): Promise<DocRef> {
 }
 
 /** Whether a rule's link names this document (its own token, or a knowledge-base page over it). */
-export function linkIsDoc(app: App, link: string, token: string) {
+export async function linkIsDoc(app: App, link: string, token: string) {
   let p: ReturnType<typeof parseLink>;
   try {
     p = parseLink(link);
@@ -71,8 +72,8 @@ export function linkIsDoc(app: App, link: string, token: string) {
     return link.trim() === token;
   }
   if (p.token === token) return true;
-  if (one(app.db, "select 1 from lark_doc_subscriptions where file_token = ? and (link = ? or node_token = ?)", token, p.url, p.token)) return true;
-  return !!one(app.db, "select 1 from wiki_nodes where token = ? and obj_token = ?", p.token, token);
+  if (await one(app.db, "select 1 from lark_doc_subscriptions where file_token = ? and (link = ? or node_token = ?)", token, p.url, p.token)) return true;
+  return !!await one(app.db, "select 1 from wiki_nodes where token = ? and obj_token = ?", p.token, token);
 }
 
 function explainSubscribe(e: Error & { code?: number }) {
@@ -95,7 +96,7 @@ export async function subscribeDoc(app: App, ref: DocRef, opts: { sourceId?: str
     error = explainSubscribe(e as Error & { code?: number });
   }
   const at = now();
-  run(
+  await run(
     app.db,
     `insert into lark_doc_subscriptions(file_token, file_type, link, node_token, title, source_id, space_id, bot, status, error, attempted_at, subscribed_at)
      values(?,?,?,?,?,?,?,?,?,?,?,?)
@@ -128,15 +129,15 @@ export async function subscribeRuleDocs(app: App, links: string[], spaceId?: str
       const r = await subscribeDoc(app, ref, { link: ref.url, spaceId: spaceId ?? null });
       // A document no source keeps: its text now, so the first edit (by event or by the scheduled check)
       // can already say what changed.
-      if (["docx", "doc"].includes(ref.type) && !sourceFor(app, ref.token) && !one(app.db, "select 1 from lark_doc_subscriptions where file_token = ? and snapshot is not null", ref.token)) {
+      if (["docx", "doc"].includes(ref.type) && !await sourceFor(app, ref.token) && !await one(app.db, "select 1 from lark_doc_subscriptions where file_token = ? and snapshot is not null", ref.token)) {
         const { readLarkDocument } = await import("./lark-docs.ts");
         const d = await readLarkDocument(ref.url).catch(() => null);
-        if (d) run(app.db, "update lark_doc_subscriptions set snapshot = ?, title = case when ? != '' then ? else title end where file_token = ?", d.markdown.slice(0, SNAPSHOT_MAX), d.title, d.title, ref.token);
+        if (d) await run(app.db, "update lark_doc_subscriptions set snapshot = ?, title = case when ? != '' then ? else title end where file_token = ?", d.markdown.slice(0, SNAPSHOT_MAX), d.title, d.title, ref.token);
       }
       // A spreadsheet's rows now: its first change can already be compared row by row.
-      if (ref.type === "sheet" && !one(app.db, "select 1 from lark_doc_subscriptions where file_token = ? and snapshot is not null", ref.token))
+      if (ref.type === "sheet" && !await one(app.db, "select 1 from lark_doc_subscriptions where file_token = ? and snapshot is not null", ref.token))
         await keepSheetCopy(app, ref.token).catch((e) => console.warn(`[omem] 读表格内容失败 ${link}：${(e as Error).message}`));
-      const title = ref.title || one<{ title: string }>(app.db, "select title from lark_doc_subscriptions where file_token = ?", ref.token)?.title || "";
+      const title = ref.title || (await one<{ title: string }>(app.db, "select title from lark_doc_subscriptions where file_token = ?", ref.token))?.title || "";
       out.push({ link, title, ok: r.status === "ok", ...(r.error ? { error: r.error } : {}) });
     } catch (e) {
       out.push({ link, title: "", ok: false, error: (e as Error).message });
@@ -146,9 +147,9 @@ export async function subscribeRuleDocs(app: App, links: string[], spaceId?: str
 }
 
 /** How the subscriptions stand (the rule page, the bot check). */
-export function docSubscriptions(app: App, links?: string[]) {
-  const rows = all<Sub>(app.db, "select * from lark_doc_subscriptions order by attempted_at desc limit 500");
-  const pick = links?.length ? rows.filter((r) => links.some((l) => linkIsDoc(app, l, r.file_token))) : rows;
+export async function docSubscriptions(app: App, links?: string[]) {
+  const rows = await all<Sub>(app.db, "select * from lark_doc_subscriptions order by attempted_at desc limit 500");
+  const pick = links?.length ? await seqFilter(rows, (r) => seqSome(links, (l) => linkIsDoc(app, l, r.file_token))) : rows;
   return pick.map((r) => ({ token: r.file_token, type: r.file_type, link: r.link, title: r.title, status: r.status, error: r.error, subscribedAt: r.subscribed_at, lastEventAt: r.last_event_at, sourceId: r.source_id }));
 }
 
@@ -160,7 +161,7 @@ export function docSubscriptions(app: App, links?: string[]) {
  */
 export async function subscribeCapturedDocs(app: App, limit = 50) {
   const retryAfter = new Date(Date.now() - 3 * 86400_000).toISOString();
-  const rows = all<{ id: string; space_id: string; uri: string; meta: string }>(
+  const rows = await all<{ id: string; space_id: string; uri: string; meta: string }>(
     app.db,
     `select s.id, s.space_id, s.uri, s.meta from sources s
      where s.kind = 'doc' and s.deleted_at is null and json_extract(s.meta, '$.via') = 'lark-cli'
@@ -189,7 +190,7 @@ export async function subscribeCapturedDocs(app: App, limit = 50) {
 
 /** Subscribe again to what was refused (the bot may have been made a manager since); the newest first. */
 export async function retryFailedSubscriptions(app: App, limit = 100) {
-  const rows = all<Sub>(app.db, "select * from lark_doc_subscriptions where status = 'failed' order by attempted_at desc limit ?", limit);
+  const rows = await all<Sub>(app.db, "select * from lark_doc_subscriptions where status = 'failed' order by attempted_at desc limit ?", limit);
   let ok = 0;
   for (const r of rows) {
     const res = await subscribeDoc(app, { token: r.file_token, type: r.file_type, url: r.link, ...(r.node_token ? { nodeToken: r.node_token } : {}), title: r.title }, { sourceId: r.source_id, spaceId: r.space_id, bot: r.bot });
@@ -198,7 +199,7 @@ export async function retryFailedSubscriptions(app: App, limit = 100) {
   return { tried: rows.length, subscribed: ok };
 }
 
-const subOfLink = (app: App, link: string) => {
+const subOfLink = async (app: App, link: string) => {
   let p: ReturnType<typeof parseLink>;
   try {
     p = parseLink(link);
@@ -209,16 +210,16 @@ const subOfLink = (app: App, link: string) => {
 };
 
 /** The captured document a link points at, without asking Feishu; null when omem has not taken it in. */
-export function docSourceOf(app: App, link: string): string | null {
-  const sub = subOfLink(app, link);
-  if (sub) return sourceFor(app, sub.file_token, sub)?.id ?? null;
+export async function docSourceOf(app: App, link: string): Promise<string | null> {
+  const sub = await subOfLink(app, link);
+  if (sub) return (await sourceFor(app, sub.file_token, sub))?.id ?? null;
   let token: string;
   try {
     token = parseLink(link).token;
   } catch {
     return null;
   }
-  return sourceFor(app, one<{ t: string | null }>(app.db, "select obj_token t from wiki_nodes where token = ?", token)?.t || token)?.id ?? null;
+  return (await sourceFor(app, (await one<{ t: string | null }>(app.db, "select obj_token t from wiki_nodes where token = ?", token))?.t || token))?.id ?? null;
 }
 
 let polling = false;
@@ -234,15 +235,15 @@ export async function pollRuleDocs(app: App) {
   try {
     const { listRules, ownRuleRows } = await import("../../../../loops/rules/store.ts");
     // What a person's own rule lists is captured already (rules/members/personal.ts), and looked at for them the same way.
-    const rules = [...listRules(app, { enabledOnly: true }), ...ownRuleRows(app, { enabledOnly: true })].filter((r) => r.trigger.event === "doc" && r.trigger.docs?.length);
+    const rules = [...await listRules(app, { enabledOnly: true }), ...await ownRuleRows(app, { enabledOnly: true })].filter((r) => r.trigger.event === "doc" && r.trigger.docs?.length);
     if (!rules.length) return 0;
-    const byEvent = docEventsArrive(app);
+    const byEvent = await docEventsArrive(app);
     const due = new Map<string, Sub>();
     for (const r of rules) {
       for (const link of r.trigger.docs!) {
         // A rule saved without its permission check (by the assistant, say) is subscribed here first.
-        if (!subOfLink(app, link)) await subscribeRuleDocs(app, [link], r.spaceId);
-        const sub = subOfLink(app, link);
+        if (!await subOfLink(app, link)) await subscribeRuleDocs(app, [link], r.spaceId);
+        const sub = await subOfLink(app, link);
         if (!sub || (sub.status === "ok" && byEvent)) continue;
         if (sub.polled_at && Date.now() - Date.parse(sub.polled_at) < (r.trigger.pollMinutes ?? 30) * 60_000) continue;
         due.set(sub.file_token, sub);
@@ -254,11 +255,11 @@ export async function pollRuleDocs(app: App) {
     let changed = 0;
     for (const s of due.values()) {
       const m = metas.get(s.file_token);
-      run(app.db, "update lark_doc_subscriptions set polled_at = ?, modified_ms = coalesce(?, modified_ms) where file_token = ?", now(), m?.modifiedMs ?? null, s.file_token);
+      await run(app.db, "update lark_doc_subscriptions set polled_at = ?, modified_ms = coalesce(?, modified_ms) where file_token = ?", now(), m?.modifiedMs ?? null, s.file_token);
       if (!m || s.modified_ms === null || m.modifiedMs <= s.modified_ms) continue;
       changed++;
       // The editor is an open_id of the owner's lark-cli app: a name only when capture has seen them.
-      const name = m.modifier ? one<{ name: string }>(app.db, "select name from lark_people where cli_open_id = ? and name != ''", m.modifier)?.name : undefined;
+      const name = m.modifier ? (await one<{ name: string }>(app.db, "select name from lark_people where cli_open_id = ? and name != ''", m.modifier))?.name : undefined;
       await flush(app, s.file_token, { type: s.file_type, bot: s.bot, editors: new Set(), names: name ? [name] : [], polledIds: m.modifier ? [m.modifier] : [], records: new Map(), fields: [], first: Date.now(), polled: true }).catch((e) =>
         console.warn(`[omem] 处理定时检查到的文档改动失败 ${s.title || s.file_token}：${(e as Error).message}`),
       );
@@ -270,13 +271,13 @@ export async function pollRuleDocs(app: App) {
 }
 
 /** Whether document events reach omem at all: one arrived in the last month (the app subscribes to them). */
-export function docEventsArrive(app: App) {
-  return !!one(app.db, "select 1 from lark_doc_subscriptions where last_event_at > ?", new Date(Date.now() - 30 * 86400_000).toISOString());
+export async function docEventsArrive(app: App) {
+  return !!await one(app.db, "select 1 from lark_doc_subscriptions where last_event_at > ?", new Date(Date.now() - 30 * 86400_000).toISOString());
 }
 
 /** Captured documents whose changes come by event: the periodic update check leaves them (lark-docs.ts). */
-export function subscribedSourceIds(app: App) {
-  return new Set(all<{ source_id: string }>(app.db, "select source_id from lark_doc_subscriptions where status = 'ok' and source_id is not null").map((r) => r.source_id));
+export async function subscribedSourceIds(app: App) {
+  return new Set((await all<{ source_id: string }>(app.db, "select source_id from lark_doc_subscriptions where status = 'ok' and source_id is not null")).map((r) => r.source_id));
 }
 
 // ---- events -----------------------------------------------------------------------------------------
@@ -288,11 +289,11 @@ type Pending = { type: string; bot: string; editors: Set<string>; names?: string
 const pending = new Map<string, Pending>();
 
 /** One event from the bot's connection (lark-bot.ts). */
-export function onDocEvent(app: App, bot: string, type: string, data: any) {
-  if (type === "drive.notice.comment_add_v1") return void onComment(app, bot, data).catch((e) => console.warn(`[omem] 处理文档评论失败：${(e as Error).message}`));
+export async function onDocEvent(app: App, bot: string, type: string, data: any) {
+  if (type === "drive.notice.comment_add_v1") return void dbTurn(() => onComment(app, bot, data)).catch((e) => console.warn(`[omem] 处理文档评论失败：${(e as Error).message}`));
   const token = String(data?.file_token ?? "");
   if (!token) return;
-  run(app.db, "update lark_doc_subscriptions set last_event_at = ? where file_token = ?", now(), token);
+  await run(app.db, "update lark_doc_subscriptions set last_event_at = ? where file_token = ?", now(), token);
   const p: Pending = pending.get(token) ?? { type: String(data.file_type ?? "docx"), bot, editors: new Set<string>(), records: new Map(), fields: [], first: Date.now() };
   const operators: string[] = [];
   for (const id of [...((data.operator_id_list as EventId[] | undefined) ?? []), data.operator_id as EventId | undefined]) {
@@ -313,7 +314,7 @@ export function onDocEvent(app: App, bot: string, type: string, data: any) {
   const wait = Math.max(0, Math.min(QUIET_MS, p.first + MAX_WAIT_MS - Date.now()));
   p.timer = setTimeout(() => {
     pending.delete(token);
-    void flush(app, token, p).catch((e) => console.warn(`[omem] 处理文档变化失败 ${token}：${(e as Error).message}`));
+    void dbAfter(() => flush(app, token, p)).catch((e) => console.warn(`[omem] 处理文档变化失败 ${token}：${(e as Error).message}`));
   }, wait);
   p.timer.unref?.();
 }
@@ -366,13 +367,13 @@ function addRecords(p: Pending, data: any, operators: string[]) {
  * copy yet, so this one becomes the copy and nothing fires; so does a sheet whose header row changed.
  * A change that leaves every row as it was (formatting, say) fires nothing. null: unreadable.
  */
-async function sheetRowEvents(app: App, token: string, p: Pending, sub: Sub, source: SourceRow | undefined, ownerId: (id: string) => boolean): Promise<ChannelEvent[] | null> {
+async function sheetRowEvents(app: App, token: string, p: Pending, sub: Sub, source: SourceRow | undefined, ownerId: (id: string) => boolean | Promise<boolean>): Promise<ChannelEvent[] | null> {
   const before = json<SheetsCopy | null>(sub.snapshot ?? "null", null);
   const after = await keepSheetCopy(app, token);
   if (!before?.sheets) return [];
-  const editors = [...(await Promise.all([...p.editors].map((id) => personOf(app, p.bot, id)))), ...(p.names ?? []).map((name) => ({ name, email: null }))];
+  const editors = [...(await Promise.all([...p.editors].map((id) => dbTurn(() => personOf(app, p.bot, id))))), ...(p.names ?? []).map((name) => ({ name, email: null }))];
   const ids = [...p.editors, ...(p.polledIds ?? [])];
-  const byOwner = ids.length ? ids.every(ownerId) : undefined;
+  const byOwner = ids.length ? await seqEvery(ids, ownerId) : undefined;
   const doc: NonNullable<ChannelEvent["doc"]> = { token, type: p.type, title: source?.title ?? sub.title ?? "", url: sub.link || (source ? json<{ url?: string }>(source.meta, {}).url ?? source.uri : ""), ...(source ? { location: locationOf(source.meta), space: source.space_id, sourceId: source.id } : sub.space_id ? { space: sub.space_id } : {}) };
   const out: ChannelEvent[] = [];
   for (const [id, now_] of Object.entries(after.sheets)) {
@@ -418,9 +419,9 @@ function fieldLines(data: any): string[] {
 
 /** Who a bot-side open_id is: a user of omem, someone seen in Feishu, or what the contacts API says. */
 async function personOf(app: App, bot: string, openId: string): Promise<{ name: string; email: string | null }> {
-  const known = resolveIdentity(app, "lark", openId);
-  if (known) return { name: userName(app, known), email: getUser(app, known).email ?? null };
-  const seen = one<{ name: string; email: string | null }>(app.db, "select name, email from lark_people where bot_open_id = ? and name != ''", openId);
+  const known = await resolveIdentity(app, "lark", openId);
+  if (known) return { name: await userName(app, known), email: (await getUser(app, known)).email ?? null };
+  const seen = await one<{ name: string; email: string | null }>(app.db, "select name, email from lark_people where bot_open_id = ? and name != ''", openId);
   if (seen) return seen;
   try {
     const d = await botCall(bot, "GET", `/open-apis/contact/v3/users/${encodeURIComponent(openId)}`, { params: { user_id_type: "open_id" } });
@@ -430,7 +431,7 @@ async function personOf(app: App, bot: string, openId: string): Promise<{ name: 
       // Kept as someone the main bot knows by this id, so an agent can @ the editor (lark_send mentions).
       if (bot === "main") {
         const { rememberPerson } = await import("../identity/lark-people.ts");
-        rememberPerson(app, { name: String(u.name), email, botOpenId: openId, userId: u.user_id ? String(u.user_id) : null });
+        await rememberPerson(app, { name: String(u.name), email, botOpenId: openId, userId: u.user_id ? String(u.user_id) : null });
       }
       return { name: String(u.name), email };
     }
@@ -444,18 +445,18 @@ async function whoIsOwner(app: App) {
   const { ownerOpenId } = await import("../lark-personal.ts");
   const { larkOwnerOpenId } = await import("../messages/lark-send.ts");
   const ids = new Set([await ownerOpenId().catch(() => undefined), larkOwnerOpenId(app, "main")].filter((x): x is string => !!x));
-  return { ids, name: getUser(app, OWNER).name };
+  return { ids, name: (await getUser(app, OWNER)).name };
 }
-function botNames(app: App) {
-  return new Set([one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'")?.value, one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_open_id'")?.value].filter((x): x is string => !!x));
+async function botNames(app: App) {
+  return new Set([(await one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_name'"))?.value, (await one<{ value: string }>(app.db, "select value from kv where key = 'lark_bot_open_id'"))?.value].filter((x): x is string => !!x));
 }
 
 type SourceRow = { id: string; space_id: string; uri: string; title: string; text: string; meta: string };
 
 /** The omem copy of a document, when one is captured. */
-function sourceFor(app: App, token: string, sub?: Sub) {
+async function sourceFor(app: App, token: string, sub?: Sub) {
   if (sub?.source_id) {
-    const s = one<SourceRow>(app.db, "select id, space_id, uri, title, text, meta from sources where id = ? and deleted_at is null", sub.source_id);
+    const s = await one<SourceRow>(app.db, "select id, space_id, uri, title, text, meta from sources where id = ? and deleted_at is null", sub.source_id);
     if (s) return s;
   }
   return one<SourceRow>(
@@ -478,15 +479,15 @@ function locationOf(meta: string) {
  * changes as one more; any other document is one event for the burst.
  */
 async function flush(app: App, token: string, p: Pending): Promise<ChannelEvent[]> {
-  const sub = one<Sub>(app.db, "select * from lark_doc_subscriptions where file_token = ?", token);
-  const source = sourceFor(app, token, sub);
+  const sub = await one<Sub>(app.db, "select * from lark_doc_subscriptions where file_token = ?", token);
+  const source = await sourceFor(app, token, sub);
   const owner = await whoIsOwner(app);
-  const ownerId = (id: string) => owner.ids.has(id) || resolveIdentity(app, "lark", id) === OWNER;
+  const ownerId = async (id: string) => owner.ids.has(id) || await resolveIdentity(app, "lark", id) === OWNER;
   if (p.records.size || p.fields.length) {
     const doc: NonNullable<ChannelEvent["doc"]> = { token, type: p.type, title: source?.title ?? sub?.title ?? "", url: sub?.link || (source ? json<{ url?: string }>(source.meta, {}).url ?? source.uri : ""), ...(source ? { location: locationOf(source.meta), space: source.space_id, sourceId: source.id } : sub?.space_id ? { space: sub.space_id } : {}) };
     const events: ChannelEvent[] = [];
     for (const r of p.records.values()) {
-      const editors = await Promise.all([...r.editors].map((id) => personOf(app, p.bot, id)));
+      const editors = await Promise.all([...r.editors].map((id) => dbTurn(() => personOf(app, p.bot, id))));
       events.push({
         key: `doc:${token}:${r.tableId}:${r.recordId}:${r.action}${r.action === "edited" ? `:${r.revision ?? r.heard}` : ""}`,
         kind: "doc",
@@ -503,20 +504,20 @@ async function flush(app: App, token: string, p: Pending): Promise<ChannelEvent[
           mentionsOwner: false,
           mentionsBot: false,
           heardAt: new Date(r.heard).toISOString(),
-          ...(r.editors.size ? { editorId: [...r.editors][0], byOwner: [...r.editors].every(ownerId) } : {}),
+          ...(r.editors.size ? { editorId: [...r.editors][0], byOwner: await seqEvery([...r.editors], ownerId) } : {}),
         },
         via: "doc",
         bot: p.bot,
       });
     }
     if (p.fields.length) {
-      const editors = await Promise.all([...p.editors].map((id) => personOf(app, p.bot, id)));
+      const editors = await Promise.all([...p.editors].map((id) => dbTurn(() => personOf(app, p.bot, id))));
       events.push({
         key: `doc:${token}:fields:${p.first}`,
         kind: "doc",
         at: now(),
         doc,
-        change: { kind: "field", text: truncate(p.fields.join("\n"), TEXT_MAX), ...(editors[0] ? { editor: editors.map((x) => x.name).join("、"), editorEmail: editors[0].email } : {}), mentions: [], mentionsOwner: false, mentionsBot: false, heardAt: new Date(p.first).toISOString(), ...(p.editors.size ? { editorId: [...p.editors][0], byOwner: [...p.editors].every(ownerId) } : {}) },
+        change: { kind: "field", text: truncate(p.fields.join("\n"), TEXT_MAX), ...(editors[0] ? { editor: editors.map((x) => x.name).join("、"), editorEmail: editors[0].email } : {}), mentions: [], mentionsOwner: false, mentionsBot: false, heardAt: new Date(p.first).toISOString(), ...(p.editors.size ? { editorId: [...p.editors][0], byOwner: await seqEvery([...p.editors], ownerId) } : {}) },
         via: "doc",
         bot: p.bot,
       });
@@ -546,12 +547,12 @@ async function flush(app: App, token: string, p: Pending): Promise<ChannelEvent[
       const meta = json<{ url?: string; capturedBy?: string }>(source.meta, {});
       const r = await withLarkDocReader(app, source.space_id, meta, () => importLarkDocument(app, source.space_id, meta.url ?? source.uri));
       if (!r) return [];
-      const after = one<SourceRow>(app.db, "select id, space_id, uri, title, text, meta from sources where id = ?", r.id);
+      const after = await one<SourceRow>(app.db, "select id, space_id, uri, title, text, meta from sources where id = ?", r.id);
       title = after?.title ?? title;
       ({ added, removed } = lineDiff(before, after?.text ?? before));
       if (r.status !== "unchanged" || r.related.length) {
         const { scheduleIngest } = await import("../../../../kernel/agent/jobs.ts");
-        scheduleIngest(app, source.space_id, [...new Set([r.id, ...r.related])], "飞书文档有改动");
+        await scheduleIngest(app, source.space_id, [...new Set([r.id, ...r.related])], "飞书文档有改动");
       }
     } else if (sub?.link) {
       // A document only a rule watches: its last text is kept with the subscription.
@@ -559,13 +560,13 @@ async function flush(app: App, token: string, p: Pending): Promise<ChannelEvent[
       const d = await readLarkDocument(sub.link);
       title = d.title || title;
       ({ added, removed } = sub.snapshot === null ? { added: [], removed: [] } : lineDiff(sub.snapshot, d.markdown));
-      run(app.db, "update lark_doc_subscriptions set snapshot = ?, title = ? where file_token = ?", d.markdown.slice(0, SNAPSHOT_MAX), title, token);
+      await run(app.db, "update lark_doc_subscriptions set snapshot = ?, title = ? where file_token = ?", d.markdown.slice(0, SNAPSHOT_MAX), title, token);
     }
   }
-  const editors = [...(await Promise.all([...p.editors].map((id) => personOf(app, p.bot, id)))), ...(p.names ?? []).map((name) => ({ name, email: null }))];
-  const bots = botNames(app);
+  const editors = [...(await Promise.all([...p.editors].map((id) => dbTurn(() => personOf(app, p.bot, id))))), ...(p.names ?? []).map((name) => ({ name, email: null }))];
+  const bots = await botNames(app);
   const tags = mentionsIn(added.join("\n"));
-  const mentionNames = await Promise.all(tags.map(async (t) => t.name ?? (t.id ? (await personOf(app, p.bot, t.id)).name : "")));
+  const mentionNames = await Promise.all(tags.map(async (t) => dbTurn(async () => t.name ?? (t.id ? (await personOf(app, p.bot, t.id)).name : ""))));
   const text =
     [added.length ? `新增：\n${added.join("\n")}` : "", removed.length ? `删掉：\n${removed.join("\n")}` : ""].filter(Boolean).join("\n\n") ||
     // Spreadsheets and tables are not read here, captured or not: only that they changed is known.
@@ -586,7 +587,7 @@ async function flush(app: App, token: string, p: Pending): Promise<ChannelEvent[
       mentionsBot: tags.some((t) => (t.id && bots.has(t.id)) || (!!t.name && bots.has(t.name))),
       heardAt: new Date(p.first).toISOString(),
       ...(p.editors.size ? { editorId: [...p.editors][0] } : {}),
-      ...(p.editors.size || p.polledIds?.length ? { byOwner: [...p.editors, ...(p.polledIds ?? [])].every(ownerId) } : {}),
+      ...(p.editors.size || p.polledIds?.length ? { byOwner: await seqEvery([...p.editors, ...(p.polledIds ?? [])], ownerId) } : {}),
     },
     via: "doc",
     bot: p.bot,
@@ -626,7 +627,7 @@ async function onComment(app: App, bot: string, data: any) {
   } catch (e) {
     text = `（读不到评论内容：${(e as Error).message}）`;
   }
-  let title = one<{ title: string }>(app.db, "select title from lark_doc_subscriptions where file_token = ?", token)?.title ?? "";
+  let title = (await one<{ title: string }>(app.db, "select title from lark_doc_subscriptions where file_token = ?", token))?.title ?? "";
   let url = "";
   try {
     const m = await botCall(bot, "POST", "/open-apis/drive/v1/metas/batch_query", { data: { request_docs: [{ doc_token: token, doc_type: type }], with_url: true } });
@@ -636,12 +637,12 @@ async function onComment(app: App, bot: string, data: any) {
   } catch {
     /* Title and link stay unknown: the comment still counts. */
   }
-  const source = sourceFor(app, token);
+  const source = await sourceFor(app, token);
   // A comment on a document only a rule watches has no source: the subscription's space files it, as edits do.
-  const subSpace = source ? null : one<{ space_id: string | null }>(app.db, "select space_id from lark_doc_subscriptions where file_token = ?", token)?.space_id ?? null;
+  const subSpace = source ? null : (await one<{ space_id: string | null }>(app.db, "select space_id from lark_doc_subscriptions where file_token = ?", token))?.space_id ?? null;
   const author = from ? await personOf(app, bot, from) : null;
   const owner = await whoIsOwner(app);
-  const names = await Promise.all(mentioned.map(async (id) => (await personOf(app, bot, id)).name));
+  const names = await Promise.all(mentioned.map(async (id) => dbTurn(async () => (await personOf(app, bot, id)).name)));
   const e: ChannelEvent = {
     key: `doc-comment:${commentId}:${data.reply_id ?? ""}`,
     kind: "doc",
@@ -650,7 +651,7 @@ async function onComment(app: App, bot: string, data: any) {
     change: {
       kind: "comment",
       text: truncate(text.trim(), TEXT_MAX),
-      ...(author ? { editor: author.name, editorEmail: author.email, editorId: from, byOwner: owner.ids.has(from) || resolveIdentity(app, "lark", from) === OWNER } : {}),
+      ...(author ? { editor: author.name, editorEmail: author.email, editorId: from, byOwner: owner.ids.has(from) || await resolveIdentity(app, "lark", from) === OWNER } : {}),
       mentions: [...new Set(names)],
       mentionsOwner: mentioned.some((id) => owner.ids.has(id)),
       mentionsBot: !!data.is_mentioned,

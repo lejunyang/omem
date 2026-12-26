@@ -9,7 +9,7 @@ import { testApp, testHome, testLarkConfig } from "../helpers.ts";
 
 describe("PUT /api/settings", () => {
   it("round-trips several decision models and their individual readiness", async () => {
-    const app = testApp();
+    const app = await testApp();
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const decision = { ...app.config.ai.decision, provider: "first", model: "m-first", others: [{ provider: "second", model: "m-second" }], pick: "random" };
@@ -41,7 +41,7 @@ describe("PUT /api/settings", () => {
     }
   });
   it("方舟出现在决策提供方中，试跑未保存的接入点不换默认", async () => {
-    const app = testApp();
+    const app = await testApp();
     const server = await startServer(app, { port: 0, quiet: true });
     const before = structuredClone(app.config.ai.decision);
     try {
@@ -73,7 +73,7 @@ describe("PUT /api/settings", () => {
     }
   });
   it("设置可保存任意有限的插件门槛，保留本地门槛", async () => {
-    const app = testApp();
+    const app = await testApp();
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       for (const pluginPassiveThreshold of [-2, 4, 0]) {
@@ -90,7 +90,7 @@ describe("PUT /api/settings", () => {
     }
   });
   it("names only the changed settings that are read at startup", async () => {
-    const app = testApp();
+    const app = await testApp();
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const live = await server.inject({ method: "PUT", url: "/api/settings", payload: { concurrency: 3, agents: { ...app.config.agents, queueTimeoutMinutes: 60 } } });
@@ -109,7 +109,7 @@ describe("PUT /api/settings", () => {
 
 describe("channel-owned settings", () => {
   it.each([false, true])("lists the owner's private chat commands only if the channel module is enabled (%s)", async (off) => {
-    const app = testApp(testHome({ modules: { disabled: off ? ["lark"] : [] } }));
+    const app = await testApp(await testHome({ modules: { disabled: off ? ["lark"] : [] } }));
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const commands = await server.inject({ url: "/api/commands" });

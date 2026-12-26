@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../../src/core/seq.ts";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -36,11 +37,11 @@ afterEach(async () => {
 });
 
 it("全开沿用学习分组、角色、任务、权限和表顺序，首页与简报保持原输出", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   const tasks: string[] = [];
   vi.spyOn(runner, "runRole").mockImplementation(async (app, input) => {
-    prepareRun(app, { ...input, actor: { role: input.role! } });
+    await prepareRun(app, { ...input, actor: { role: input.role! } });
     tasks.push(input.task);
     return { text: "", profileId: "fake" } as Awaited<ReturnType<typeof runner.runRole>>;
   });
@@ -70,11 +71,11 @@ it("全开沿用学习分组、角色、任务、权限和表顺序，首页与�
     expect(order.slice(order.indexOf("run_scope"), order.indexOf("notifications") + 1))
       .toEqual(["run_scope", "card_reviews", "notifications"]);
     expect((await server.inject("/api/home")).json().study).toEqual({ total: 0, due: 0, reviewedToday: 0 });
-    const ctx = peerToolContext(app, { userId: "owner", caller: "test", session: "learning" }, null);
+    const ctx = await peerToolContext(app, { userId: "owner", caller: "test", session: "learning" }, null);
     expect((await callTool(ctx, "create_card", { front: "测试问题", back: "测试答案" })).isError).toBe(false);
-    run(app.db, "update cards set due_at=?", new Date(Date.now() - 60_000).toISOString());
+    await run(app.db, "update cards set due_at=?", new Date(Date.now() - 60_000).toISOString());
     expect((await server.inject("/api/home")).json().study).toEqual({ total: 1, due: 1, reviewedToday: 0 });
-    const briefRun = createRun(app, { kind: "brief", title: "简报", userId: "owner" });
+    const briefRun = await createRun(app, { kind: "brief", title: "简报", userId: "owner" });
     await __testHandlers.get("brief")!({ app, run: briefRun, signal: new AbortController().signal, event() {}, output() {} });
     expect(tasks.at(-1)).toContain("学习：1 张卡片到期待复习（共 1 张，今天已复习 0 张），简报里提一句并给出“学习”页入口。");
     syncModules(closed);
@@ -84,23 +85,23 @@ it("全开沿用学习分组、角色、任务、权限和表顺序，首页与�
 }, 120000);
 
 it("重启关闭后所有学习入口撤下，旧队列取消并写原因，再开保留卡片、目标和定时原值", async () => {
-  let app = testApp();
+  let app = await testApp();
   const home = app.home;
   let server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
-  ensureDefaultSchedules(app);
+  await ensureDefaultSchedules(app);
   const goal = (await server.inject({ method: "POST", url: "/api/learn/goals",
     payload: { title: "项目 A 常用知识", spaceId: "personal", remindAt: "00:00" } })).json();
-  const ctx = peerToolContext(app, { userId: "owner", caller: "test", session: "learning" }, null);
+  const ctx = await peerToolContext(app, { userId: "owner", caller: "test", session: "learning" }, null);
   expect((await callTool(ctx, "create_card", { front: "测试问题", back: "测试答案", goal: goal.id })).isError).toBe(false);
-  const card = one<{ id: string }>(app.db, "select id from cards")!;
+  const card = (await one<{ id: string }>(app.db, "select id from cards"))!;
   expect((await server.inject({ method: "POST", url: `/api/cards/${card.id}/review`, payload: { rating: 3 } })).statusCode).toBe(200);
-  run(app.db, "update cards set due_at=? where id=?", new Date(Date.now() - 60_000).toISOString(), card.id);
+  await run(app.db, "update cards set due_at=? where id=?", new Date(Date.now() - 60_000).toISOString(), card.id);
   expect((await server.inject({ method: "PUT", url: "/api/schedules/learn",
     payload: { enabled: false, cron: "43 6 * * *", config: { batch: 7 } } })).statusCode).toBe(200);
-  const stored = () => Object.fromEntries([...tables, "schedules"].map(t => [t, all(app.db, `select * from ${t}`)]));
-  const before = stored();
-  const queued = ["tutor", "learn-feed"].flatMap(kind => [undefined, later()].map(notBefore =>
-    createRun(app, { kind: kind as "tutor" | "learn-feed", title: "待出卡", spaceId: "personal", userId: "owner", notBefore, input: { goalId: goal.id } }).id));
+  const stored = async () => Object.fromEntries(await seqMap([...tables, "schedules"], async t => [t, await all(app.db, `select * from ${t}`)]));
+  const before = await stored();
+  const queued = await seqFlatMap(["tutor", "learn-feed"], kind => seqMap([undefined, later()], async notBefore =>
+    (await createRun(app, { kind: kind as "tutor" | "learn-feed", title: "待出卡", spaceId: "personal", userId: "owner", notBefore, input: { goalId: goal.id } })).id));
   await server.close(); app.db.close();
   writeHomeConfig(home, closed);
   // The worker is process-wide and starts only once: exercise its real restart path in a child.
@@ -109,28 +110,28 @@ it("重启关闭后所有学习入口撤下，旧队列取消并写原因，再�
     import { openHome } from "./test/helpers.ts";
     import { createRun, getRun, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
     import "./src/kernel/agent/jobs.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
-      startWorker(app);
+      await startWorker(app);
       for (const id of ${JSON.stringify(queued)}) {
         const r = await waitForRun(app, id);
         assert.equal(r.status, "cancelled");
         assert.equal(r.error, "模块 learn 已关闭");
       }
       for (const kind of ["tutor", "learn-feed"]) {
-        const r = createRun(app, { kind, title: "关闭后出卡", userId: "owner", spaceId: "personal" });
+        const r = await createRun(app, { kind, title: "关闭后出卡", userId: "owner", spaceId: "personal" });
         assert.equal((await waitForRun(app, r.id)).status, "cancelled");
-        assert.equal(getRun(app, r.id).error, "模块 learn 已关闭");
+        assert.equal((await getRun(app, r.id)).error, "模块 learn 已关闭");
       }
     } finally { stopWorker(); app.db.close(); }
   `;
   const worker = spawnSync(process.execPath, ["--input-type=module", "-e", script],
     { windowsHide: true, encoding: "utf8", timeout: 120000 });
   expect(worker.status, worker.error?.message ?? worker.stderr + worker.stdout).toBe(0);
-  app = testApp(home);
+  app = await testApp(home);
   server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
-    const offCtx = peerToolContext(app, { userId: "owner", caller: "test", session: "closed-learning" }, null);
+    const offCtx = await peerToolContext(app, { userId: "owner", caller: "test", session: "closed-learning" }, null);
     for (const name of names) {
       expect(toolList().map(t => t.name)).not.toContain(name);
       expect((await callTool(offCtx, name, {})).isError).toBe(true);
@@ -156,18 +157,18 @@ it("重启关闭后所有学习入口撤下，旧队列取消并写原因，再�
     expect((await server.inject("/api/schedules")).json().schedules.some((s: { id: string }) => s.id === "learn")).toBe(false);
     expect(schedule()).toBeUndefined();
     expect((await server.inject({ method: "POST", url: "/api/schedules/learn/run" })).json()).toEqual({ ok: false });
-    expect(all(app.db, "select id from runs where kind in ('tutor','learn-feed') and status='queued'")).toEqual([]);
-    expect(all(app.db, "select id from notifications")).toEqual([]);
-    expect(stored()).toEqual(before);
+    expect(await all(app.db, "select id from runs where kind in ('tutor','learn-feed') and status='queued'")).toEqual([]);
+    expect(await all(app.db, "select id from notifications")).toEqual([]);
+    expect(await stored()).toEqual(before);
     expect(pullTables.some(t => tables.includes(t.name))).toBe(false);
     expect(pullTables.some(t => t.name === "card_interactions")).toBe(true);
   } finally { await server.close(); app.db.close(); }
   writeHomeConfig(home, {});
-  app = testApp(home);
+  app = await testApp(home);
   server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
-    ensureDefaultSchedules(app);
-    expect(stored()).toEqual(before);
+    await ensureDefaultSchedules(app);
+    expect(await stored()).toEqual(before);
     expect((await server.inject("/api/cards")).json().cards.map((c: { id: string }) => c.id)).toContain(card.id);
     expect((await server.inject("/api/learn/goals")).json().map((g: { id: string }) => g.id)).toContain(goal.id);
     expect(listRoleStates(app).filter(r => r.name === "tutor")).toHaveLength(1);
@@ -175,35 +176,35 @@ it("重启关闭后所有学习入口撤下，旧队列取消并写原因，再�
     expect(__testHandlers.has("learn-feed")).toBe(true);
     expect(loadRole("tutor", app).tools).toEqual(expect.arrayContaining(["create_card", "learning_progress"]));
     expect(pullTables.filter(t => tables.includes(t.name))).toEqual(learnModule.pull!.tables);
-    expect(triggerSchedule(app, "learn")).toBe(true);
-    expect(all(app.db, "select id from runs where kind='learn-feed' and status='queued'")).toHaveLength(1);
-    expect(all(app.db, "select id from notifications")).toHaveLength(1);
+    expect(await triggerSchedule(app, "learn")).toBe(true);
+    expect(await all(app.db, "select id from runs where kind='learn-feed' and status='queued'")).toHaveLength(1);
+    expect(await all(app.db, "select id from notifications")).toHaveLength(1);
   } finally { await server.close(); app.db.close(); }
 }, 120000);
 
 it("关闭后网页、CLI 和飞书聊天拒绝 /review，卡片和复习记录保持原样", async () => {
-  let app = testApp();
+  let app = await testApp();
   const home = app.home;
   try {
-    const ctx = peerToolContext(app, { userId: "owner", caller: "test", session: "chat-review" }, null);
+    const ctx = await peerToolContext(app, { userId: "owner", caller: "test", session: "chat-review" }, null);
     expect((await callTool(ctx, "create_card", { front: "测试问题", back: "测试答案" })).isError).toBe(false);
-    run(app.db, "update cards set due_at=?", new Date(Date.now() - 60_000).toISOString());
-    const cards = all(app.db, "select * from cards");
-    const reviews = all(app.db, "select * from card_reviews");
+    await run(app.db, "update cards set due_at=?", new Date(Date.now() - 60_000).toISOString());
+    const cards = await all(app.db, "select * from cards");
+    const reviews = await all(app.db, "select * from card_reviews");
     app.db.close();
     writeHomeConfig(home, closed);
-    app = testApp(home);
+    app = await testApp(home);
     for (const channel of ["web", "cli", "lark"]) {
       const reply = await receive(app, { userId: "owner", channel, chatId: `review-${channel}`, text: "/review" });
       expect(reply).toMatchObject({ reply: "学习模块已关闭", runId: null });
-      expect(findThread(app, reply.thread.id)!.settings.review).toBeUndefined();
+      expect((await findThread(app, reply.thread.id))!.settings.review).toBeUndefined();
     }
-    expect(all(app.db, "select * from cards")).toEqual(cards);
-    expect(all(app.db, "select * from card_reviews")).toEqual(reviews);
-    expect(all(app.db, "select id from runs")).toEqual([]);
+    expect(await all(app.db, "select * from cards")).toEqual(cards);
+    expect(await all(app.db, "select * from card_reviews")).toEqual(reviews);
+    expect(await all(app.db, "select id from runs")).toEqual([]);
     app.db.close();
     writeHomeConfig(home, {});
-    app = testApp(home);
+    app = await testApp(home);
     const resumed = await receive(app, { userId: "owner", channel: "web", chatId: "review-web", text: "/review" });
     expect(resumed.reply).toContain("**测试问题**");
     expect(resumed.thread.settings.review?.stage).toBe("front");
@@ -211,12 +212,12 @@ it("关闭后网页、CLI 和飞书聊天拒绝 /review，卡片和复习记录�
 }, 120000);
 
 it.each(["front", "rate"] as const)("关闭前残留的 %s 复习会话回数字进入普通助手队列，再开才恢复打分", async stage => {
-  let app = testApp();
+  let app = await testApp();
   const home = app.home;
   try {
-    const ctx = peerToolContext(app, { userId: "owner", caller: "test", session: "old-chat-review" }, null);
+    const ctx = await peerToolContext(app, { userId: "owner", caller: "test", session: "old-chat-review" }, null);
     expect((await callTool(ctx, "create_card", { front: "测试问题", back: "测试答案" })).isError).toBe(false);
-    run(app.db, "update cards set due_at=?", new Date(Date.now() - 60_000).toISOString());
+    await run(app.db, "update cards set due_at=?", new Date(Date.now() - 60_000).toISOString());
     const threads = [];
     for (const channel of ["web", "cli", "lark"]) {
       const started = await receive(app, { userId: "owner", channel, chatId: `old-review-${channel}`, text: "/review" });
@@ -225,31 +226,31 @@ it.each(["front", "rate"] as const)("关闭前残留的 %s 复习会话回数字
         const answer = await receive(app, { userId: "owner", conversationId: started.thread.id, text: "看答案" });
         expect(answer.reply).toContain("测试答案");
       }
-      const thread = findThread(app, started.thread.id)!;
+      const thread = (await findThread(app, started.thread.id))!;
       expect(thread.settings.review?.stage).toBe(stage);
       threads.push(thread);
     }
-    const cards = all(app.db, "select * from cards");
-    const reviews = all(app.db, "select * from card_reviews");
+    const cards = await all(app.db, "select * from cards");
+    const reviews = await all(app.db, "select * from card_reviews");
     app.db.close();
     writeHomeConfig(home, closed);
-    app = testApp(home);
+    app = await testApp(home);
     for (const thread of threads) {
       const reply = await receive(app, { userId: "owner", conversationId: thread.id, text: "3" });
       expect(reply.reply).toBeNull();
       expect(reply.runId).not.toBeNull();
-      expect(getRun(app, reply.runId!)).toMatchObject({ kind: "ask", status: "queued", input: { conversationId: thread.id, messageIds: [reply.messageId] } });
-      expect(threadMessages(app, thread.id).at(-1)).toMatchObject({ id: reply.messageId, role: "user", text: "3" });
-      expect(threadMessages(app, thread.id).at(-1)!.meta.command).toBeUndefined();
-      expect(findThread(app, thread.id)!.settings.review).toEqual(thread.settings.review);
+      expect(await getRun(app, reply.runId!)).toMatchObject({ kind: "ask", status: "queued", input: { conversationId: thread.id, messageIds: [reply.messageId] } });
+      expect((await threadMessages(app, thread.id)).at(-1)).toMatchObject({ id: reply.messageId, role: "user", text: "3" });
+      expect((await threadMessages(app, thread.id)).at(-1)!.meta.command).toBeUndefined();
+      expect((await findThread(app, thread.id))!.settings.review).toEqual(thread.settings.review);
     }
     // Exercise real intake and queueing without starting a worker or an installed agent.
     await new Promise<void>(r => setImmediate(r));
-    expect(all(app.db, "select * from cards")).toEqual(cards);
-    expect(all(app.db, "select * from card_reviews")).toEqual(reviews);
+    expect(await all(app.db, "select * from cards")).toEqual(cards);
+    expect(await all(app.db, "select * from card_reviews")).toEqual(reviews);
     app.db.close();
     writeHomeConfig(home, {});
-    app = testApp(home);
+    app = await testApp(home);
     const thread = threads[0];
     if (stage === "front") {
       const answer = await receive(app, { userId: "owner", conversationId: thread.id, text: "看答案" });
@@ -258,38 +259,38 @@ it.each(["front", "rate"] as const)("关闭前残留的 %s 复习会话回数字
     const scored = await receive(app, { userId: "owner", conversationId: thread.id, text: "3" });
     expect(scored.runId).toBeNull();
     expect(scored.reply).toBe("复习完了，本次 1 张，暂时没有到期的卡。");
-    expect(all(app.db, "select card_id, rating, user_id from card_reviews")).toEqual([
+    expect(await all(app.db, "select card_id, rating, user_id from card_reviews")).toEqual([
       { card_id: thread.settings.review!.cardId, rating: 3, user_id: "owner" },
     ]);
-    expect(all(app.db, "select * from cards")).not.toEqual(cards);
+    expect(await all(app.db, "select * from cards")).not.toEqual(cards);
   } finally { app.db.close(); }
 }, 120000);
 
 it.skipIf(sqliteOnly("设备拉取使用 SQLite 文件"))("关闭后真实拉取不合入学习新数据，再开恢复合并", async () => {
-  const local = testApp(), remote = testApp();
+  const local = await testApp(), remote = await testApp();
   const server = await startServer(remote, { port: 0, host: "127.0.0.1", quiet: true });
-  const library = testHome();
+  const library = await testHome();
   try {
     const goalReply = await server.inject({ method: "POST", url: "/api/learn/goals", payload: { title: "项目 A", spaceId: "personal" } });
     expect(goalReply.statusCode).toBe(200);
     const goal = goalReply.json();
-    const ctx = peerToolContext(remote, { userId: "owner", caller: "test", session: "learning-pull" }, null);
+    const ctx = await peerToolContext(remote, { userId: "owner", caller: "test", session: "learning-pull" }, null);
     expect((await callTool(ctx, "create_card", { front: "测试问题", back: "测试答案", goal: goal.id })).isError).toBe(false);
-    const card = one<{ id: string }>(remote.db, "select id from cards")!;
+    const card = (await one<{ id: string }>(remote.db, "select id from cards"))!;
     expect((await server.inject({ method: "POST", url: `/api/cards/${card.id}/review`, payload: { rating: 3 } })).statusCode).toBe(200);
-    for (const t of tables) expect(all(remote.db, `select * from ${t}`), t).toHaveLength(1);
+    for (const t of tables) expect(await all(remote.db, `select * from ${t}`), t).toHaveLength(1);
     const fetched: Fetched = { dbDir: remote.home, libraryDir: library, filesDir: remote.filesDir, fetchedFiles: [] };
     syncModules(closed);
-    mergeLibrary(local, fetched);
-    for (const t of tables) expect(all(local.db, `select * from ${t}`)).toEqual([]);
+    await mergeLibrary(local, fetched);
+    for (const t of tables) expect(await all(local.db, `select * from ${t}`)).toEqual([]);
     syncModules({});
-    mergeLibrary(local, fetched);
-    for (const t of tables) expect(all(local.db, `select * from ${t}`), t).toHaveLength(1);
+    await mergeLibrary(local, fetched);
+    for (const t of tables) expect(await all(local.db, `select * from ${t}`), t).toHaveLength(1);
   } finally { await server.close(); local.db.close(); remote.db.close(); }
 }, 120000);
 
-it("命令行按真实数据目录开关列工具，所有新文件可单独原生加载", () => {
-  const home = testHome(closed);
+it("命令行按真实数据目录开关列工具，所有新文件可单独原生加载", async () => {
+  const home = await testHome(closed);
   const env = { ...process.env, OMEM_URL: "", OMEM_TOKEN: "", OMEM_HOME: home };
   const cli = (...args: string[]) => spawnSync(process.execPath, ["src/cli.ts", ...args],
     { env, windowsHide: true, encoding: "utf8", timeout: 120000 });

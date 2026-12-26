@@ -35,16 +35,16 @@ const RETRY_NO = "不用了";
  * through, retrying just the failed ones is the first choice; a task-driven delegation has already
  * turned the others' findings into tasks, so it only offers the whole round.
  */
-export function askRetry(app: App, run: Run, chain: CodeChain | null, failed: { name: string; check: string; error: string }[], o: { all: boolean; partial: boolean }) {
+export async function askRetry(app: App, run: Run, chain: CodeChain | null, failed: { name: string; check: string; error: string }[], o: { all: boolean; partial: boolean }) {
   const { all } = o;
   const partial = o.partial && !all;
   const labels = partial ? [failed.length === 1 ? `只重试${failed[0].check}` : RETRY_FAILED, RETRY_ALL, RETRY_NO] : ["重试评审", RETRY_NO];
   return createAsk(app, {
-    ...reviewAddress(app, run),
-    conversationId: chain ? reportConversation(app, chain) : null,
+    ...await reviewAddress(app, run),
+    conversationId: chain ? await reportConversation(app, chain) : null,
     question: [
       `「${truncate(run.title, 40)}」的评审${all ? "没有完成" : `有 ${failed.length} 项没有完成，其余已出结论`}，自动重试一次后仍然失败。要重试吗？`,
-      reviewCardLinks(app, run),
+      await reviewCardLinks(app, run),
       failed.map((f) => `- ${f.check}：${truncate(f.error, 160)}`).join("\n"),
       partial
         ? "只重试没完成的项时，已出结论的项沿用这一轮的结果；也可以整轮重新评审。直接回一句补充要求的话，只重试没完成的项。"
@@ -61,9 +61,9 @@ export async function onRetryAnswer(app: App, ask: Ask, ctx: { codeRunId: string
   const picked = ask.choice === null ? null : ctx.labels ? ctx.labels[ask.choice] : ask.choice === 0 ? RETRY_ALL : RETRY_NO;
   if (!typed && (!picked || picked === RETRY_NO)) return;
   const only = ctx.failed?.length && picked !== RETRY_ALL ? ctx.failed : undefined;
-  const run = getRun(app, ctx.codeRunId);
-  setRunOutput(app, run.id, { verdict: null, reviewStage: "queued" });
-  createRun(app, { kind: "review", spaceId: run.spaceId, title: `${only ? "重试评审项" : "重新评审"}：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: typed ? ask.answer ?? undefined : undefined, ...(only ? { only } : {}) }, parentId: run.id, userId: runUser(app, run.id) });
+  const run = await getRun(app, ctx.codeRunId);
+  await setRunOutput(app, run.id, { verdict: null, reviewStage: "queued" });
+  await createRun(app, { kind: "review", spaceId: run.spaceId, title: `${only ? "重试评审项" : "重新评审"}：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: typed ? ask.answer ?? undefined : undefined, ...(only ? { only } : {}) }, parentId: run.id, userId: await runUser(app, run.id) });
 }
 
 /** How many problems a card names; the rest are on the web page. */
@@ -111,8 +111,8 @@ function failedChecks(run: Run): string {
 }
 
 /** The change points the code leaves undone or half done, by name; nothing when the requirement is covered. */
-function requirementGaps(app: App, run: Run): string {
-  const pts = currentPoints(app, run);
+async function requirementGaps(app: App, run: Run): Promise<string> {
+  const pts = await currentPoints(app, run);
   const named = (status: string) => pts.filter((p) => p.status === status).map((p) => `「${truncate(p.title, 30)}」`);
   const list = (label: string, names: string[]) => (names.length ? `${label} ${names.slice(0, 4).join("")}${names.length > 4 ? ` 等 ${names.length} 点` : ""}` : "");
   return [list("没实现", named("missing")), list("部分实现", named("partial"))].filter(Boolean).join("；");
@@ -123,14 +123,14 @@ function requirementGaps(app: App, run: Run): string {
  * the most serious problems the fix would take up, the parts of the requirement not done) — not what
  * went fine, and not the size of the diff.
  */
-export function reviewDigest(app: App, run: Run, round: number, lead: LeadResult) {
-  const warnings = independenceWarnings(app, run.id, round);
-  const findings = roundFindings(app, run.id, round).filter((f) => !["rejected", "merged"].includes(f.state));
+export async function reviewDigest(app: App, run: Run, round: number, lead: LeadResult) {
+  const warnings = await independenceWarnings(app, run.id, round);
+  const findings = (await roundFindings(app, run.id, round)).filter((f) => !["rejected", "merged"].includes(f.state));
   const counts = (["blocker", "major", "minor", "nit"] as const).map((s) => [s, findings.filter((f) => f.severity === s).length] as const).filter(([, n]) => n);
-  const toFix = bySeverity(fixCandidates(app, run.id, round));
+  const toFix = bySeverity(await fixCandidates(app, run.id, round));
   const failed = failedChecks(run);
-  const gaps = requirementGaps(app, run);
-  const design = designDigestOf(app, run);
+  const gaps = await requirementGaps(app, run);
+  const design = await designDigestOf(app, run);
   return [
     lead.summary ? `**结论**：${conclusionText(warnings ? lead.summary.replace(warnings, "").trim() : lead.summary)}` : "",
     warnings,
@@ -157,14 +157,14 @@ export type ReviewConclusion = {
   findings: { id: number; severity: Severity; title: string; file: string | null; line: number | null }[];
   failedChecks: string; gaps: string; rereview: string;
 };
-export function reviewConclusion(app: App, run: Run, round: number, lead: LeadResult, d: { title: string; approved: boolean; others: boolean; rereview: string }): ReviewConclusion {
-  const open = roundFindings(app, run.id, round).filter((f) => !["rejected", "merged"].includes(f.state));
+export async function reviewConclusion(app: App, run: Run, round: number, lead: LeadResult, d: { title: string; approved: boolean; others: boolean; rereview: string }): Promise<ReviewConclusion> {
+  const open = (await roundFindings(app, run.id, round)).filter((f) => !["rejected", "merged"].includes(f.state));
   return {
     title: d.title, approved: d.approved, others: d.others, round,
     summary: lead.summary, text: conclusionText(lead.summary),
     counts: Object.fromEntries((["blocker", "major", "minor", "nit"] as const).map((s) => [s, open.filter((f) => f.severity === s).length] as const).filter(([, n]) => n)),
-    findings: bySeverity(fixCandidates(app, run.id, round)).slice(0, 50).map((f) => ({ id: f.id, severity: f.severity as Severity, title: f.title, file: f.file_path, line: f.line })),
-    failedChecks: failedChecks(run), gaps: requirementGaps(app, run), rereview: d.rereview,
+    findings: bySeverity(await fixCandidates(app, run.id, round)).slice(0, 50).map((f) => ({ id: f.id, severity: f.severity as Severity, title: f.title, file: f.file_path, line: f.line })),
+    failedChecks: failedChecks(run), gaps: await requirementGaps(app, run), rereview: d.rereview,
   };
 }
 
@@ -173,16 +173,16 @@ export function reviewConclusion(app: App, run: Run, round: number, lead: LeadRe
  * on, the `code-work` object): that flow puts the conclusion before the owner on its stage card.
  */
 export async function flowTakesResult(app: App, itemId: string | undefined): Promise<boolean> {
-  if (!itemId || !one(app.db, "select 1 from items where id = ?", itemId)) return false;
+  if (!itemId || !await one(app.db, "select 1 from items where id = ?", itemId)) return false;
   const { itemFlow } = await import("../../flows/store.ts");
-  const flow = itemFlow(app, itemId);
+  const flow = await itemFlow(app, itemId);
   const follows = (spec: unknown) => typeof spec === "object" && !!spec && "object" in spec && (spec as { object: string }).object === "code-work";
   return !!flow && !flow.endedAt && (flow.definition.stages ?? []).some((s) => follows(s.by) || follows(s.done));
 }
 
 /** The findings a fix takes up without the owner picking: their own “改”, else the accepted and the serious open ones. */
-function fixCandidates(app: App, codeRunId: string, round: number) {
-  return roundFindings(app, codeRunId, round).filter((f) => {
+async function fixCandidates(app: App, codeRunId: string, round: number) {
+  return (await roundFindings(app, codeRunId, round)).filter((f) => {
     const decision = (f as { decision?: string | null }).decision;
     if (decision) return decision === "fix";
     return f.state === "accepted" || (f.state === "open" && (f.severity === "blocker" || f.severity === "major"));
@@ -196,16 +196,16 @@ const CONFIRM = "确认并推送";
 const DISCARD = "丢弃改动";
 
 /** The end of a review that needs nothing more from the reviewers: what the owner can do next, as buttons. */
-export function askDone(app: App, run: Run, chain: CodeChain | null, d: { title: string; digest: string; approved: boolean; branchReview: boolean }) {
-  const toFix = bySeverity(fixCandidates(app, run.id, roundOf(run)));
+export async function askDone(app: App, run: Run, chain: CodeChain | null, d: { title: string; digest: string; approved: boolean; branchReview: boolean }) {
+  const toFix = bySeverity(await fixCandidates(app, run.id, roundOf(run)));
   // A passed branch review with nothing to fix leaves nothing to decide.
-  const branch = ((getRun(app, String(run.input.continueFrom ?? run.id)).output.worktrees ?? []) as { commits?: boolean }[]).some((w) => w.commits);
+  const branch = (((await getRun(app, String(run.input.continueFrom ?? run.id))).output.worktrees ?? []) as { commits?: boolean }[]).some((w) => w.commits);
   const labels = !d.branchReview && chain && d.approved ? [branch ? CONFIRM : APPLY, DISCARD] : toFix.length || !d.approved ? [FIX, LATER] : null;
   if (!labels) return null;
   const hint = labels[0] === FIX
     ? `点“${FIX}”就改默认要改的这 ${toFix.length || "几"} 个问题；可以在输入框补充要求（也会一起改）。要逐个挑选，在网页上的“概览”里选。`
     : branch
-    ? `改动已经按提交在工作分支上；${confirmDestination(app, run.id)}，归还工作区。要压缩提交、改分支名或先在仓库目录检出验证，在网页的运行页操作。${labels[0] === CONFIRM ? pushHint(app, run.id) : ""}`
+    ? `改动已经按提交在工作分支上；${await confirmDestination(app, run.id)}，归还工作区。要压缩提交、改分支名或先在仓库目录检出验证，在网页的运行页操作。${labels[0] === CONFIRM ? await pushHint(app, run.id) : ""}`
     : "改动在独立的工作区里，应用后成为仓库里未提交的修改。";
   // The most serious problems as a table: a line each, no file paths (where each is, and the rest, is on the web page).
   const view: ViewComponent[] | null = toFix.length
@@ -213,9 +213,9 @@ export function askDone(app: App, run: Run, chain: CodeChain | null, d: { title:
     : null;
   const digest = view ? d.digest.split("\n").filter((l) => !/^\d+\. \[/.test(l) && !l.startsWith("……另有")).join("\n") : d.digest;
   return createAsk(app, {
-    ...reviewAddress(app, run),
-    ...(chain ? { conversationId: reportConversation(app, chain) } : {}),
-    question: `**${d.title}**\n\n${reviewCardLinks(app, run)}\n\n${digest}\n\n${hint}`,
+    ...await reviewAddress(app, run),
+    ...(chain ? { conversationId: await reportConversation(app, chain) } : {}),
+    question: `**${d.title}**\n\n${await reviewCardLinks(app, run)}\n\n${digest}\n\n${hint}`,
     options: labels.map((label) => ({ label })),
     context: { handler: "review-done", codeRunId: run.id, labels },
     ...(view ? { ui: { view } } : {}),
@@ -226,74 +226,74 @@ export function askDone(app: App, run: Run, chain: CodeChain | null, d: { title:
  * The end of a task-driven delegation (code-loop.ts): confirm (push) or apply, or discard. `held`:
  * someone may settle the work first (code-confirm-hold.ts); the card goes out when they did not.
  */
-export function askConfirm(app: App, run: Run, chain: CodeChain | null, title: string, digest: string, held?: string | null) {
-  const branch = ((getRun(app, String(run.input.continueFrom ?? run.id)).output.worktrees ?? []) as { commits?: boolean }[]).some((w) => w.commits);
+export async function askConfirm(app: App, run: Run, chain: CodeChain | null, title: string, digest: string, held?: string | null) {
+  const branch = (((await getRun(app, String(run.input.continueFrom ?? run.id))).output.worktrees ?? []) as { commits?: boolean }[]).some((w) => w.commits);
   const labels = [branch ? CONFIRM : APPLY, DISCARD];
   return createAsk(app, {
-    ...reviewAddress(app, run),
-    ...(chain ? { conversationId: reportConversation(app, chain) } : {}),
-    question: `**${title}**\n\n${reviewCardLinks(app, run)}\n\n${digest}\n\n${branch ? `改动已经按修改项提交在工作分支上；${confirmDestination(app, run.id)}，归还工作区。还要改就直接说，或在网页上加修改项。${pushHint(app, run.id)}` : "改动在独立的工作区里，应用后成为仓库里未提交的修改。"}`,
+    ...await reviewAddress(app, run),
+    ...(chain ? { conversationId: await reportConversation(app, chain) } : {}),
+    question: `**${title}**\n\n${await reviewCardLinks(app, run)}\n\n${digest}\n\n${branch ? `改动已经按修改项提交在工作分支上；${await confirmDestination(app, run.id)}，归还工作区。还要改就直接说，或在网页上加修改项。${await pushHint(app, run.id)}` : "改动在独立的工作区里，应用后成为仓库里未提交的修改。"}`,
     options: labels.map((label) => ({ label })),
     context: { handler: "review-done", codeRunId: run.id, labels, ...(held ? { held } : {}) },
   });
 }
 
 /** A confirmation that cannot push yet (the initiator's Git login is missing) is refused with what to do, and the card stays to be clicked again. */
-export function guardDoneAnswer(app: App, ctx: Record<string, unknown>, answer: Ask) {
+export async function guardDoneAnswer(app: App, ctx: Record<string, unknown>, answer: Ask) {
   const { codeRunId, labels } = ctx as { codeRunId: string; labels: string[] };
-  if (answer.choice !== null && labels[answer.choice] === CONFIRM) requirePushLogins(app, codeRunId);
+  if (answer.choice !== null && labels[answer.choice] === CONFIRM) await requirePushLogins(app, codeRunId);
 }
 
 export async function onDoneAnswer(app: App, ask: Ask, ctx: { codeRunId: string; labels: string[] }) {
-  const run = getRun(app, ctx.codeRunId);
+  const run = await getRun(app, ctx.codeRunId);
   const picked = ask.choice !== null ? ctx.labels[ask.choice] : null;
   const extra = (picked ? (ask.answer ?? "").slice(picked.length + 1) : ask.answer ?? "").trim();
   // What the owner knows the work by; which round this was is said in the text.
-  const name = workTitle(app, run.id) || run.title;
+  const name = await workTitle(app, run.id) || run.title;
   const round = roundText(run);
   const link = `#/runs/${run.id}`;
     // The clicked card holds the result. Separate messages are for failures.
-  const done = (result: string, title: string) => {
-    setAskResult(app, ask.id, result);
-    notify(app, { userId: ask.userId, runId: run.id, title, body: result, link, urgency: "silent" });
+  const done = async (result: string, title: string) => {
+    await setAskResult(app, ask.id, result);
+    await notify(app, { userId: ask.userId, runId: run.id, title, body: result, link, urgency: "silent" });
   };
   try {
     if (picked === FIX || (!picked && extra)) {
       const { startFix } = await import("./review-fix.ts");
-      const next = await startFix(app, run.id, { findingIds: fixCandidates(app, run.id, roundOf(run)).map((f) => f.id), text: extra || undefined }, ask.userId);
-      setAskResult(app, ask.id, `已开始修改（${roundText(next) || "新的一轮"}），改完会检查、评审，再告诉你。`);
+      const next = await startFix(app, run.id, { findingIds: (await fixCandidates(app, run.id, roundOf(run))).map((f) => f.id), text: extra || undefined }, ask.userId);
+      await setAskResult(app, ask.id, `已开始修改（${roundText(next) || "新的一轮"}），改完会检查、评审，再告诉你。`);
     } else if (picked === APPLY || picked === CONFIRM) {
       const { applyCodeRun, requestCodeSync } = await import("../code.ts");
-      const behind = picked === CONFIRM ? (await import("../branch/code-branch.ts")).behindLanding(app, run.id) : [];
+      const behind = picked === CONFIRM ? await (await import("../branch/code-branch.ts")).behindLanding(app, run.id) : [];
       if (behind.length) {
         for (const b of behind) await requestCodeSync(app, run.id, { space: b.space, onto: b.onto, mode: "merge" }, ask.userId);
-        const again = getRun(app, String(run.input.continueFrom ?? run.id)).input.taskMode ? "没冲突、检查通过会再发一张确认卡，到时再点确认。" : "同步完了在交办页上再确认。";
+        const again = (await getRun(app, String(run.input.continueFrom ?? run.id))).input.taskMode ? "没冲突、检查通过会再发一张确认卡，到时再点确认。" : "同步完了在交办页上再确认。";
         const body = `还没推送：${behind.map((b) => `${behind.length > 1 ? `${b.space} 的 ` : ""}${b.onto}`).join("、")} 上有这次交办之外的新提交，已经开始把它合进工作分支。${again}有冲突会另外问你。`;
-        setAskResult(app, ask.id, body);
-        notify(app, { userId: ask.userId, runId: run.id, title: `先同步再确认：${name}`, body, link });
+        await setAskResult(app, ask.id, body);
+        await notify(app, { userId: ask.userId, runId: run.id, title: `先同步再确认：${name}`, body, link });
         return;
       }
       const res = await applyCodeRun(app, run.id) as { pushed?: { branch: string }[]; notes?: string[] };
-      if (picked === CONFIRM) done([res.pushed?.length ? `已${ownGit(app, run.id)}推送到 ${[...new Set(res.pushed.map((p) => p.branch))].join("、")}，工作区已归还。` : "已确认，工作区已归还，分支保留。", ...(res.notes ?? [])].join("\n"), `已确认并推送：${name}`);
-      else done("已应用：改动成为仓库工作区里未提交的修改，请在仓库里检查后提交。", `已应用到仓库：${name}`);
+      if (picked === CONFIRM) await done([res.pushed?.length ? `已${await ownGit(app, run.id)}推送到 ${[...new Set(res.pushed.map((p) => p.branch))].join("、")}，工作区已归还。` : "已确认，工作区已归还，分支保留。", ...(res.notes ?? [])].join("\n"), `已确认并推送：${name}`);
+      else await done("已应用：改动成为仓库工作区里未提交的修改，请在仓库里检查后提交。", `已应用到仓库：${name}`);
       if (picked === CONFIRM && res.pushed?.length) {
         const { checkGitSignalsAfterPush } = await import("../../flows/signals.ts");
         await checkGitSignalsAfterPush(app).catch((err) => console.warn("[omem] 推送成功后检查流程信号失败", err));
       }
     } else if (picked === DISCARD) {
       const { discardCodeRun } = await import("../code.ts");
-      discardCodeRun(app, run.id);
-      setAskResult(app, ask.id, "已丢弃，工作区已归还。");
+      await discardCodeRun(app, run.id);
+      await setAskResult(app, ask.id, "已丢弃，工作区已归还。");
     }
   } catch (e) {
     const what = picked ?? FIX;
     const why = (e as Error).message;
-    setAskResult(app, ask.id, `失败：没能${what}。${why}`);
-    notify(app, { userId: ask.userId, runId: run.id, title: `没能${what}：${name}`, body: `${round ? `${round}：` : ""}${why}\n\n${what === CONFIRM ? "提交都还在本地的工作分支上，没有丢。" : what === APPLY ? "改动还在交办自己的工作区里，没有丢。" : ""}处理后在交办页上再点一次。`, link, tone: "warning" });
+    await setAskResult(app, ask.id, `失败：没能${what}。${why}`);
+    await notify(app, { userId: ask.userId, runId: run.id, title: `没能${what}：${name}`, body: `${round ? `${round}：` : ""}${why}\n\n${what === CONFIRM ? "提交都还在本地的工作分支上，没有丢。" : what === APPLY ? "改动还在交办自己的工作区里，没有丢。" : ""}处理后在交办页上再点一次。`, link, tone: "warning" });
   }
 }
 
-export function escalate(app: App, run: Run, chain: CodeChain, lead: LeadResult, digest = "") {
+export async function escalate(app: App, run: Run, chain: CodeChain, lead: LeadResult, digest = "") {
   const options = [
     ...(lead.changeRequest ? [{ label: "按修改单再改一轮" }] : []),
     ...(lead.escalation?.options ?? []).slice(0, 3).map((o) => ({ label: o })),
@@ -301,11 +301,11 @@ export function escalate(app: App, run: Run, chain: CodeChain, lead: LeadResult,
     { label: "先停下，我来调整" },
   ];
   return createWorkerAsk(app, {
-    runId: run.id, userId: runUser(app, run.id),
-    conversationId: reportConversation(app, chain),
+    runId: run.id, userId: await runUser(app, run.id),
+    conversationId: await reportConversation(app, chain),
     question: [
       `「${truncate(run.title, 40)}」第 ${lead.round} 轮评审后停了下来：${STOP_LABEL[lead.stop!]}。怎么继续？`,
-      reviewCardLinks(app, run),
+      await reviewCardLinks(app, run),
       lead.escalation?.summary ?? lead.summary,
       digest,
       "也可以在卡片的输入框里写新的要求，作为下一轮的任务（在会话里直接说的话交给助手，不当作这里的回答）。",

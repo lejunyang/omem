@@ -19,7 +19,7 @@ const support = sandboxSupport();
 for (const real of [false, true]) {
   it.skipIf(process.platform !== "linux" || real && !support.ok).each(["claude", "claude-cli", "codex", "codex-cli"])(
     `API 档案 %s 首启 · ${real ? "bubblewrap 写入 " + (support.reason ?? "") : "挂载参数"}`, async backend => {
-      const app = testApp();
+      const app = await testApp();
       const home = mkdtempSync(join(tmpdir(), "own-login-"));
       const claude = backend.startsWith("claude");
       const variable = claude ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
@@ -37,10 +37,10 @@ for (const real of [false, true]) {
         profile.command = "/bin/sh";
         const cwd = join(app.home, "workspaces", "fixture");
         mkdirSync(cwd, { recursive: true });
-        const status = sandboxStatus(app);
+        const status = await sandboxStatus(app);
         const base = status.backends.find(p => p.id === backend)!;
         expect(status.backends.find(p => p.id === profile.id)?.state).toEqual(base.state);
-        const box = ownRun(app, profile, cwd, false).box!;
+        const box = (await ownRun(app, profile, cwd, false)).box!;
         expect(box.plan.rw).toContain(state);
         expect(existsSync(state)).toBe(false);
         const child = launch(profile.command, ["-ec", 'echo written > "$1/session"', "sh", state], { cwd, ownSandbox: box });
@@ -54,7 +54,7 @@ for (const real of [false, true]) {
           const file = join(home, ".claude.json");
           expect(existsSync(file)).toBe(false);
           writeFileSync(file, "{}");
-          expect(ownRun(app, profile, cwd, false).box!.plan.rw).toContain(file);
+          expect((await ownRun(app, profile, cwd, false)).box!.plan.rw).toContain(file);
         }
       } finally {
         vi.unstubAllEnvs(); setSandboxSupportForTests(undefined); app.db.close();
@@ -64,7 +64,7 @@ for (const real of [false, true]) {
 }
 
 it.skipIf(!support.ok)("本人沙箱中的工作区、快照、命令垫片和 MCP " + (support.reason ?? ""), async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const root = mkdtempSync(join(tmpdir(), "own-mounts-"));
   const work = join(root, "work"), extra = join(root, "extra"), home = join(root, "home");
@@ -75,7 +75,7 @@ it.skipIf(!support.ok)("本人沙箱中的工作区、快照、命令垫片和 M
   app.config.security.operationRules = [{ id: "blocked", enabled: true, revision: 1, action: "deny", match: { kind: "command", executable: "acme" } }];
   app.config.agents.fullAccess = "sandboxed";
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "peer-gate", FAKE_LEGACY: "1" } });
-  const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd: work });
+  const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd: work });
   const box = prep.isolation.box!;
   box.state = [join(root, "cache")];
   box.runDir = join(app.runsDir, "sample", "scratch");
@@ -111,7 +111,7 @@ it.skipIf(!support.ok)("本人沙箱中的工作区、快照、命令垫片和 M
       expect(status.join(" ")).toContain("完全访问：yolo（后端自己的审批已关闭");
       expect(JSON.parse(response.text).status).toBe(126);
     } finally { handle.close(); }
-    const reviewer = prepareRun(app, { actor: { role: "reviewer" }, reviewCheck: true, profile, cwd: work, spaceId: "personal", runId: null });
+    const reviewer = await prepareRun(app, { actor: { role: "reviewer" }, reviewCheck: true, profile, cwd: work, spaceId: "personal", runId: null });
     const review = await openAcp({ ...profile, env: { ...profile.env, FAKE_MODE: "permission" } },
       { cwd: work, ownSandbox: { ...box, readOnly: true, plan: ownMounts({ ...box, readOnly: true }, work) }, fullAccess: reviewer.fullAccess, acpWritable: reviewer.acpWritable });
     try {
@@ -120,7 +120,7 @@ it.skipIf(!support.ok)("本人沙箱中的工作区、快照、命令垫片和 M
           options: [{ kind: "allow_once", name: "yes", optionId: "yes" }, { kind: "reject_once", name: "no", optionId: "no" }] }), () => {});
         expect(JSON.parse(result.text).optionId).toBe("no");
       }
-    } finally { review.close(); revokeToolToken(reviewer.token); }
+    } finally { review.close(); await revokeToolToken(reviewer.token); }
     const bridge = mcpBridge();
     const child = launch(bridge.command, bridge.args, { cwd: work, env, ownSandbox: box });
     const result = once(child.stdout, "data");
@@ -129,7 +129,7 @@ it.skipIf(!support.ok)("本人沙箱中的工作区、快照、命令垫片和 M
     try { expect(String(await Promise.race([result, closed]))).toContain('"tools"'); }
     finally { child.stdin.end(); await closed; }
   } finally {
-    revokeToolToken(prep.token);
+    await revokeToolToken(prep.token);
     await server.close();
     app.db.close();
     rmSync(root, { recursive: true, force: true });
@@ -142,7 +142,7 @@ it.skipIf(!support.ok)("用户运行目录换成本轮私有的：外面的套�
   const runtime = mkdtempSync(join(tmpdir(), "fixture-runtime-"));
   vi.stubEnv("HOME", home);
   vi.stubEnv("XDG_RUNTIME_DIR", runtime);
-  const app = testApp();
+  const app = await testApp();
   const { createServer } = await import("node:net");
   const keyring = createServer().listen(join(runtime, "keyring"));
   await once(keyring, "listening");
@@ -151,7 +151,7 @@ it.skipIf(!support.ok)("用户运行目录换成本轮私有的：外面的套�
     const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
     const cwd = join(home, "project");
     mkdirSync(cwd);
-    const box = ownRun(app, profile, cwd, false).box!;
+    const box = (await ownRun(app, profile, cwd, false)).box!;
     expect(bwrapArgs({ ...box.plan, cwd, command: "/bin/sh", args: [] }).args.join(" ")).toContain(`--perms 0700 --tmpfs ${runtime}`);
     const child = launch("/bin/sh", ["-ec", 'test ! -e "$XDG_RUNTIME_DIR/keyring"; mkdir "$XDG_RUNTIME_DIR/at-spi"; test "$(stat -c %a "$XDG_RUNTIME_DIR")" = 700'],
       { cwd, ownSandbox: box });
@@ -168,9 +168,9 @@ it.skipIf(!support.ok)("用户运行目录换成本轮私有的：外面的套�
 it.skipIf(!support.ok)("默认登录文件和插件状态不会随工作区挂回 " + (support.reason ?? ""), async () => {
   const home = mkdtempSync(join(tmpdir(), "fixture-home-"));
   vi.stubEnv("HOME", home);
-  const app = testApp();
+  const app = await testApp();
   const { registerCredential } = await import("../../../../src/kernel/agent/credentials/credential-registry.ts");
-  const unregister = registerCredential("fixture", { id: "login", name: "示例", login: async () => ({ user: "example" }),
+  const unregister = await registerCredential("fixture", { id: "login", name: "示例", login: async () => ({ user: "example" }),
     provides: { commands: [{ name: "sample", state: [".cache/sample"] }] } });
   try {
     const cwd = join(home, "project");
@@ -182,8 +182,8 @@ it.skipIf(!support.ok)("默认登录文件和插件状态不会随工作区挂�
     writeFileSync(join(home, ".cache/sample/login"), "fixture");
     app.config.agents.ownSandbox = { mode: "prefer", writable: [], hidden: [], excludeKinds: ["fixture"] };
     const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
-    expect(ownRun(app, profile, cwd, false, null, { kind: "fixture" }).box).toBeUndefined();
-    const box = ownRun(app, profile, cwd, false).box!;
+    expect((await ownRun(app, profile, cwd, false, null, { kind: "fixture" })).box).toBeUndefined();
+    const box = (await ownRun(app, profile, cwd, false)).box!;
     box.plan.ro.push(home);
     const child = launch("/bin/sh", ["-ec", 'test ! -e "$HOME/.ssh/example"; test ! -s "$HOME/.git-credentials"; test ! -e "$HOME/.cache/sample/login"; test -d "$HOME/project"'],
       { cwd, ownSandbox: box });
@@ -199,7 +199,7 @@ it.skipIf(!support.ok)("默认登录文件和插件状态不会随工作区挂�
 it.skipIf(!support.ok)("浏览器登录与其他运行材料隐藏，本轮目录和技能按用途挂载 " + (support.reason ?? ""), async () => {
   const home = mkdtempSync(join(tmpdir(), "sandbox-home-"));
   vi.stubEnv("HOME", home);
-  const app = testApp();
+  const app = await testApp();
   const work = join(home, "project");
   const skill = join(app.home, "library", "_skills", "fixture");
   const hub = join(app.home, "agent-skills", "hubs", "group");
@@ -213,7 +213,7 @@ it.skipIf(!support.ok)("浏览器登录与其他运行材料隐藏，本轮目�
     }
     app.config.agents.ownSandbox.mode = "require";
     const profile = agentProfileSchema.parse({ id: "example", transport: "acp", command: "/bin/sh" });
-    const box = ownRun(app, profile, work, false, "sample", { inbox }).box!;
+    const box = (await ownRun(app, profile, work, false, "sample", { inbox })).box!;
     box.plan.ro.push(home); // The fake HOME lives under the private /tmp.
     const child = launch("/bin/sh", ["-ec", `
       test -r "$1/fixture"; test ! -w "$1/fixture"
@@ -232,13 +232,13 @@ it.skipIf(!support.ok)("浏览器登录与其他运行材料隐藏，本轮目�
 it.skipIf(!support.ok)("运行开始后新建的登录文件在只读 HOME 里仍不可用 " + (support.reason ?? ""), async () => {
   const home = mkdtempSync(join(tmpdir(), "future-login-"));
   vi.stubEnv("HOME", home);
-  const app = testApp();
+  const app = await testApp();
   try {
     const cwd = join(home, "project");
     mkdirSync(cwd);
     app.config.agents.ownSandbox = { mode: "require", loginPaths: ["~/.netrc"], hidden: [], writable: [] };
     const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
-    const box = ownRun(app, profile, cwd, false).box!;
+    const box = (await ownRun(app, profile, cwd, false)).box!;
     box.plan.ro.push(home);
     const child = launch("/bin/sh", ["-ec", 'echo ready; read line; test ! -s "$HOME/.netrc"'], { cwd, ownSandbox: box });
     let errors = "";
@@ -255,7 +255,7 @@ it.skipIf(!support.ok)("运行开始后新建的登录文件在只读 HOME 里�
 });
 
 it.skipIf(!support.ok)("npm 配置保留源和代理，登录行在沙箱内不可见 " + (support.reason ?? ""), async () => {
-  const app = testApp();
+  const app = await testApp();
   const home = mkdtempSync(join(tmpdir(), "npm-config-"));
   const cwd = join(home, "project");
   mkdirSync(cwd);
@@ -270,7 +270,7 @@ it.skipIf(!support.ok)("npm 配置保留源和代理，登录行在沙箱内不�
     writeFileSync(neighbor, "fixture");
     for (const contents of [registry, registry + auth]) {
       writeFileSync(join(home, ".npmrc"), contents);
-      const box = ownRun(app, profile, cwd, false).box!;
+      const box = (await ownRun(app, profile, cwd, false)).box!;
       box.plan.ro.push(home);
       const npmrc = join(home, ".npmrc");
       const { args, pinned } = bwrapArgs({ ...box.plan, cwd, command: "/bin/sh", args: [] }, npmrc);

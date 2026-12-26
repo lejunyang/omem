@@ -1,3 +1,4 @@
+import { seqFilter } from "../../../core/seq.ts";
 import { z } from "zod";
 import { def, moduleDef } from "../../../kernel/tools/registry.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -18,7 +19,7 @@ export function registerAttachObjectTool() {
     name: "attach_object", description: "把平台对象的链接挂到事项上（如合并请求）；只读取当前状态，后续宿主自动跟进。需要已启用且认识此链接的插件。", write: true,
     schema: z.object({ item: z.string(), url: z.string().trim().min(1).max(4000) }),
     handler: async (ctx, a) => {
-      flowItem(ctx, a.item, "write");
+      await flowItem(ctx, a.item, "write");
       return JSON.stringify(await (await import("../plugins/objects.ts")).attachObject(ctx.app, a.item, a.url, ctx.userId, ctx.actor));
     },
   });
@@ -28,23 +29,23 @@ export function registerFlowTools() {
   moduleDef("flows")({
     name: "list_flows", write: false, description: "列出流程定义的 id、名称、说明和阶段；item 给出事项 id 时同时列出适用的流程。",
     schema: z.object({ item: z.string().optional() }), handler: async (ctx, a) => {
-      const item = a.item ? flowItem(ctx, a.item, "read") : null;
+      const item = a.item ? await flowItem(ctx, a.item, "read") : null;
       const { listFlows, flowsFor, flowVisibleIn } = await import("../definitions.ts");
-      const { flowEditor } = await import("../team/access.ts"), mayEdit = flowEditor(ctx.app, ctx.userId);
+      const { flowEditor } = await import("../team/access.ts"), mayEdit = await flowEditor(ctx.app, ctx.userId);
       const allowed = ctx.spaces && new Set(ctx.spaces);
-      const flows = listFlows(ctx.app).filter(f => flowVisibleIn(ctx.app, f.definition, allowed));
-      return JSON.stringify({ flows: flows.map((f) => ({ id: f.id, name: f.definition?.name, description: f.definition?.description, stages: f.definition?.stages.map((s) => s.name), ...(f.definition?.space ? { space: f.definition.space } : {}), ...(mayEdit(f.definition) ? {} : { editable: false }), problem: f.problem })), ...(item ? { suits: flowsFor(ctx.app, item, flows).map((f) => f.id) } : {}) });
+      const flows = await seqFilter(listFlows(ctx.app), f => flowVisibleIn(ctx.app, f.definition, allowed));
+      return JSON.stringify({ flows: flows.map((f) => ({ id: f.id, name: f.definition?.name, description: f.definition?.description, stages: f.definition?.stages.map((s) => s.name), ...(f.definition?.space ? { space: f.definition.space } : {}), ...(mayEdit(f.definition) ? {} : { editable: false }), problem: f.problem })), ...(item ? { suits: (await flowsFor(ctx.app, item, flows)).map((f) => f.id) } : {}) });
     },
   });
 
   moduleDef("flows")({
     name: "save_flow", description: "起草整份 YAML 流程；给本人看每段由谁做、关卡和完成要求，只有本人选择启用才保存到 library/_flows。一段可以交给某个人做：by: { person: <omem 用户 id、名字、owner 或 item-owner> }；开始前要某个人点头：gate: { person: <人> }。写的人要是能用 omem 的成员，开始流程时还要读得到那件事项。写 space: <空间 id> 就归那个空间，由那里的管理者改，不写是通用流程、只有主人能改；by / gate 里写 { role: <角色编号> } 是团队跟踪设置里的角色；阶段写 tiers: [<级别编号>] 就只有那几级的事项才有这一段。",
     write: true, schema: z.object({ yaml: z.string().max(60000), why: z.string().max(600).optional().describe("复盘流程时写：凭哪几件事的哪几项要这样改") }), handler: async (ctx, a) => {
-      const { parseFlowForSave } = await import("../definitions.ts"), f = parseFlowForSave(ctx.app, a.yaml);
-      (await import("../team/access.ts")).requireFlowEdit(ctx.app, ctx.userId, f.id, f);
-      const r = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
+      const { parseFlowForSave } = await import("../definitions.ts"), f = await parseFlowForSave(ctx.app, a.yaml);
+      await (await import("../team/access.ts")).requireFlowEdit(ctx.app, ctx.userId, f.id, f);
+      const r = ctx.runId ? await getRun(ctx.app, ctx.runId) : null;
       if (r?.kind === "flow-review") return (await import("../team/template-proposal.ts")).proposeReviewed(ctx.app, { id: r.id, userId: ctx.userId, flowId: String(r.input.flowId), items: (r.input.reviews as { itemId: string }[]).map((x) => x.itemId) }, a.yaml, a.why ?? "复盘最近结束的几件事看出来的");
-      const ask = (await import("../engine.ts")).proposeFlow(ctx.app, a.yaml, flowActor(ctx));
+      const ask = await (await import("../engine.ts")).proposeFlow(ctx.app, a.yaml, flowActor(ctx));
       return `流程草稿等本人确认：${ask.id}`;
     },
   });
@@ -54,8 +55,8 @@ export function registerFlowTools() {
     write: true, schema: claimSchema,
     handler: async (ctx, a) => {
       if (ctx.role !== "commit-claim" || !ctx.runId || ctx.userId !== OWNER) throw new HttpError(403, "只有本人 commit-claim 运行能交结果");
-      flowItem(ctx, a.item, "write");
-      return JSON.stringify(claimCommits(ctx.app, ctx.runId, a));
+      await flowItem(ctx, a.item, "write");
+      return JSON.stringify(await claimCommits(ctx.app, ctx.runId, a));
     },
   });
 }
@@ -75,7 +76,7 @@ export function registerFlowStartTool() {
   moduleDef("flows")({
     name: "flow_start", description: "传 flow：开始已有模板；或传 stages（可同时给 name）：只为该事项开始一次性流程，不存模板。两者均不传才是本人要求的下一轮。同一事项只能有一个进行中的流程。stages 里一段可以交给某个人：by: { person: <id、名字或 item-owner> }，到了就发卡片给他、等他说做完；gate: { person: <人> } 是开始前由他点头。点到的人读不到这件事项时整份流程开始不了。",
     write: true, schema: z.object({ item: z.string(), flow: z.string().trim().min(1).optional(), name: z.string().trim().min(1).max(200).optional(), stages: inlineStages.optional() }), handler: async (ctx, a) => {
-      flowItem(ctx, a.item, "flow");
+      await flowItem(ctx, a.item, "flow");
       const engine = await import("../engine.ts");
       if (a.flow && a.stages || a.name && !a.stages) throw new HttpError(400, "模板与一次性清单二选一；name 只和 stages 一起用");
       const start = a.stages ? { stages: a.stages, name: a.name } : a.flow;
@@ -89,12 +90,12 @@ export function registerChangeFlowStepTool() {
     name: "change_flow_steps", description: "提出改一件在走流程的事项自己的步骤，一次一处：add 在某一段后面加一段，remove 去掉没开始的一段，by 换承担人，gate 改开始前问谁。只改这一件，不改流程模板；先发确认卡给事项主人，点头才改。做完的阶段不能去掉，用 stage_reopen 重开；标了 fixed 的阶段只有空间管理者能去掉。",
     write: true, schema: z.object({ item: z.string(), change: stepSchema }),
     handler: async (ctx, a) => {
-      const item = flowItem(ctx, a.item, "flow");
+      const item = await flowItem(ctx, a.item, "flow");
       const { changeStep, checkStep, stepWords } = await import("../team/steps.ts"), { running } = await import("../engine/state.ts");
-      const f = running(ctx.app, item.id);
-      checkStep(ctx.app, item, f, a.change, ctx.userId);
+      const f = await running(ctx.app, item.id);
+      await checkStep(ctx.app, item, f, a.change, ctx.userId);
       if (ctx.approved || ctx.actor === "user") return JSON.stringify(await changeStep(ctx.app, item.id, a.change, ctx.userId, ctx.runId ?? undefined));
-      const r = await held(ctx, "change_flow_steps", a, `要改「${item.title}」的步骤吗？只改这一件，不改流程「${f.definition.name}」。\n\n${stepWords(ctx.app, item, f, a.change)}`);
+      const r = await held(ctx, "change_flow_steps", a, `要改「${item.title}」的步骤吗？只改这一件，不改流程「${f.definition.name}」。\n\n${await stepWords(ctx.app, item, f, a.change)}`);
       if (r.isError) throw new HttpError(403, r.text);
       return r.text;
     },
@@ -107,8 +108,8 @@ export function registerReadFlowObjectTool() {
     write: true, schema: z.object({ item: z.string(), object: z.string() }),
     handler: async (ctx, a) => {
       if (ctx.role !== "flow-reconcile" || !ctx.runId) throw new HttpError(403, "只有对账运行可以重读对象");
-      flowItem(ctx, a.item, "flow");
-      return JSON.stringify(await (await import("../reconcile.ts")).readReconcileObject(ctx.app, getRun(ctx.app, ctx.runId), a.item, a.object));
+      await flowItem(ctx, a.item, "flow");
+      return JSON.stringify(await (await import("../reconcile.ts")).readReconcileObject(ctx.app, await getRun(ctx.app, ctx.runId), a.item, a.object));
     },
   });
 }
@@ -118,7 +119,7 @@ export function registerReadFlowReviewsTool() {
     name: "read_flow_reviews", write: false, description: "读已经结束的流程的回顾（宿主按记录算的：各段做了多久、等本人多久、卡住的原因、返工、跳过、关卡是不是每次直接同意、怎么结束的），新的在前。flow 给流程定义 id，item 给事项 id，都可以不给。",
     schema: z.object({ flow: z.string().optional(), item: z.string().optional(), limit: z.number().int().min(1).max(20).optional() }), handler: async (ctx, a) => {
       const { listReviews } = await import("../review.ts");
-      const reviews = listReviews(ctx.app, { userId: ctx.userId, spaces: ctx.spaces, flowId: a.flow, itemId: a.item, limit: a.limit ?? 10 });
+      const reviews = await listReviews(ctx.app, { userId: ctx.userId, spaces: ctx.spaces, flowId: a.flow, itemId: a.item, limit: a.limit ?? 10 });
       return JSON.stringify({ reviews, ...(reviews.length ? {} : { note: "没有可读的流程回顾：流程结束时才会有" }) });
     },
   });
@@ -142,19 +143,19 @@ export function registerAskMemberProgressTool() {
       let who = a.member;
       if (!who) {
         // Nobody named: whoever the item's flow waits on now, when that is one person.
-        const holders = (await import("../people.ts")).stageHolders(ctx.app, a.item_id);
+        const holders = await (await import("../people.ts")).stageHolders(ctx.app, a.item_id);
         if (holders.length !== 1) throw new HttpError(400, holders.length ? `这件事的流程现在同时等 ${holders.map((h) => h.name).join("、")}：用 member 写问谁` : "这件事的流程里现在没有交给别人的阶段：用 member 写问谁");
         who = holders[0].id;
       }
-      const { item, member } = m.checkProgressAsk(ctx.app, a.item_id, who);
+      const { item, member } = await m.checkProgressAsk(ctx.app, a.item_id, who);
       const w = ctx.spaces;
       if (w && !w.includes(item.spaceId)) throw new HttpError(403, `本次任务不能读空间 ${item.spaceId}`);
-      const since = m.unableSince(ctx.app, item.id, member.id);
+      const since = await m.unableSince(ctx.app, item.id, member.id);
       if (since) return `${member.name} 在 ${since.slice(0, 10)} 说了现在说不了，${m.PROGRESS_COOLDOWN_MS / 86_400_000} 天内不再问 ta 这件事。告诉本人这一点，不要换个说法再问。`;
       const normalized = { item_id: item.id, member: member.id, question: a.question.trim() };
-      const direct = ctx.actor === "user" || ctx.approved || ownerAskedThisTurn(ctx);
+      const direct = ctx.actor === "user" || ctx.approved || await ownerAskedThisTurn(ctx);
       if (!direct) {
-        const pending = one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'ask_member_progress' and status = 'pending' and args = ? order by created_at desc limit 1", OWNER, JSON.stringify(normalized));
+        const pending = await one<{ id: string }>(ctx.app.db, "select id from asks where user_id = ? and tool = 'ask_member_progress' and status = 'pending' and args = ? order by created_at desc limit 1", OWNER, JSON.stringify(normalized));
         if (pending) return `同样的提问正在等本人确认（${pending.id}），用 wait_answer 等结果，不要重复申请。`;
         const r = await held(ctx, "ask_member_progress", normalized, `要替你问 ${member.name}「${item.title}」的进展吗？\n\n${a.question.trim()}\n\n确认后发给 ta（ta 的待处理清单；绑定了飞书时机器人私聊发卡）。`);
         if (r.isError) throw new HttpError(403, r.text);

@@ -18,32 +18,32 @@ export const PAGE_MAX = 300_000;
 export type UiPage = { id: string; version: number; versions: number[]; title: string; html: string; runId: string | null; conversationId: string | null; createdAt: string };
 type Row = { id: string; version: number; run_id: string | null; conversation_id: string | null; user_id: string; title: string; html: string; created_at: string };
 
-export function savePage(app: App, input: { pageId?: string; title: string; html: string; runId: string | null; conversationId: string | null; userId: string }) {
+export async function savePage(app: App, input: { pageId?: string; title: string; html: string; runId: string | null; conversationId: string | null; userId: string }) {
   if (input.html.length > PAGE_MAX) throw new HttpError(400, `页面太大（${input.html.length} 字符，最多 ${PAGE_MAX}）：把数据精简一下，图片用小的 data: 图`);
   if (!input.html.trim()) throw new HttpError(400, "页面是空的");
   let id = input.pageId;
   let version = 1;
   if (id) {
-    const last = one<{ user_id: string; version: number }>(app.db, "select user_id, version from ui_pages where id = ? order by version desc limit 1", id);
+    const last = await one<{ user_id: string; version: number }>(app.db, "select user_id, version from ui_pages where id = ? order by version desc limit 1", id);
     if (!last?.version) throw new HttpError(404, `没有交互页 ${id}：新建时不给 page_id`);
     if (last.user_id !== input.userId) throw new HttpError(403, `交互页 ${id} 不是这个人的`);
     version = last.version + 1;
   } else id = newId("pg");
-  run(app.db, "insert into ui_pages(id,version,run_id,conversation_id,user_id,title,html,created_at) values(?,?,?,?,?,?,?,?)", id, version, input.runId, input.conversationId, input.userId, input.title, input.html, now());
+  await run(app.db, "insert into ui_pages(id,version,run_id,conversation_id,user_id,title,html,created_at) values(?,?,?,?,?,?,?,?)", id, version, input.runId, input.conversationId, input.userId, input.title, input.html, now());
   return { id, version };
 }
 
 /** A page (its latest version unless one is named), for its owner. */
-export function getPage(app: App, id: string, userId: string, version?: number): UiPage {
-  const versions = all<{ version: number }>(app.db, "select version from ui_pages where id = ? and user_id = ? order by version", id, userId).map((r) => r.version);
+export async function getPage(app: App, id: string, userId: string, version?: number): Promise<UiPage> {
+  const versions = (await all<{ version: number }>(app.db, "select version from ui_pages where id = ? and user_id = ? order by version", id, userId)).map((r) => r.version);
   if (!versions.length) throw new HttpError(404, `没有交互页 ${id}`);
   const v = version && versions.includes(version) ? version : versions.at(-1)!;
-  const r = one<Row>(app.db, "select * from ui_pages where id = ? and version = ?", id, v)!;
+  const r = (await one<Row>(app.db, "select * from ui_pages where id = ? and version = ?", id, v))!;
   return { id, version: v, versions, title: r.title, html: r.html, runId: r.run_id, conversationId: r.conversation_id, createdAt: r.created_at };
 }
 
-export function pageTitle(app: App, id: string) {
-  return one<{ title: string }>(app.db, "select title from ui_pages where id = ? order by version desc limit 1", id)?.title ?? null;
+export async function pageTitle(app: App, id: string) {
+  return (await one<{ title: string }>(app.db, "select title from ui_pages where id = ? order by version desc limit 1", id))?.title ?? null;
 }
 
 /** Nothing from the network: scripts, styles, images and fonts only inline or as data:/blob:. */

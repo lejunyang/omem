@@ -29,14 +29,14 @@ const WHAT: Record<CapturePolicy, string> = {
 };
 
 /** `people`: the members whose chats are captured now, and which (group, p2p). Later passes tell nobody. */
-export function tellPolicyChange(app: App, people: { userId: string; types: string[] }[]) {
-  if (one(app.db, "select 1 from kv where key = ?", TOLD)) return;
-  run(app.db, "insert into kv(key, value) values(?, ?)", TOLD, now());
+export async function tellPolicyChange(app: App, people: { userId: string; types: string[] }[]) {
+  if (await one(app.db, "select 1 from kv where key = ?", TOLD)) return;
+  await run(app.db, "insert into kv(key, value) values(?, ?)", TOLD, now());
   for (const { userId, types } of people) {
-    const policies = kindPoliciesOf(app, userId);
+    const policies = await kindPoliciesOf(app, userId);
     const lines = KINDS.filter((k) => k.of.some((t) => types.includes(t))).map((k) => `- ${k.label}：${WHAT[policies[k.kind]]}`);
     if (types.includes("p2p")) lines.push("- 你和 omem 机器人的对话：不采集");
-    createAsk(app, {
+    await createAsk(app, {
       runId: null, userId,
       question: [
         `飞书采集的口径换了。你打开了${types.map((t) => (t === "group" ? "群聊" : "单聊")).join("和")}采集，以前读到的会话每一批都整理，现在按会话类型处理：`,
@@ -49,10 +49,10 @@ export function tellPolicyChange(app: App, people: { userId: string; types: stri
   }
 }
 
-registerAskAction(HANDLER, (app, ask) => {
+registerAskAction(HANDLER, async (app, ask) => {
   if (ask.answeredBy !== ask.userId) throw new HttpError(403, "只有本人能改自己的采集");
   if (ask.choice !== 1) return "按会话类型处理。要改随时到账号页。";
-  setChatCapture(app, ask.userId, { policies: { ...findUser(app, ask.userId)?.settings.larkCapture?.policies, ...EVERYTHING } });
-  audit(app, ask.userId, "connection.capture", ask.userId, { policies: EVERYTHING });
+  await setChatCapture(app, ask.userId, { policies: { ...(await findUser(app, ask.userId))?.settings.larkCapture?.policies, ...EVERYTHING } });
+  await audit(app, ask.userId, "connection.capture", ask.userId, { policies: EVERYTHING });
   return "已改回：读到的会话都整理，和 omem 机器人的对话除外。要再改到账号页。";
 });

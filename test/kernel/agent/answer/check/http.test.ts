@@ -13,11 +13,11 @@ import { testApp } from "../../../../helpers.ts";
 
 let app: App, server: Awaited<ReturnType<typeof startServer>>;
 beforeEach(async () => {
-  app = testApp();
-  createUser(app, { id: "manager", name: "管理员", role: "admin" });
-  createUser(app, { id: "xiaolin", name: "小林", role: "member" });
-  createSpace(app, { id: "project", name: "项目 A", kind: "project" });
-  addMember(app, "project", "xiaolin", "editor");
+  app = await testApp();
+  await createUser(app, { id: "manager", name: "管理员", role: "admin" });
+  await createUser(app, { id: "xiaolin", name: "小林", role: "member" });
+  await createSpace(app, { id: "project", name: "项目 A", kind: "project" });
+  await addMember(app, "project", "xiaolin", "editor");
   server = await startServer(app, { port: 0, quiet: true });
 }, 60_000);
 afterEach(async () => {
@@ -27,7 +27,7 @@ afterEach(async () => {
   rmSync(app.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 async function call(userId: string, method: "GET" | "POST", url: string, payload?: object) {
-  const r = await server.inject({ method, url, ...(payload ? { payload } : {}), headers: { authorization: "Bearer " + createApiToken(app, userId) } });
+  const r = await server.inject({ method, url, ...(payload ? { payload } : {}), headers: { authorization: "Bearer " + await createApiToken(app, userId) } });
   return { status: r.statusCode, body: r.json() };
 }
 const TEXT = "RefundService 报 PAY_TIMEOUT，已经恢复。支付通道超时了一阵子，这些退款系统已经自动补上，用户不用重新申请。";
@@ -70,17 +70,17 @@ it("试一试：还没存的模板或“给谁看”加一段文字，给出每�
   expect((await call("manager", "POST", "/api/answers/check", { text: "太短了", template })).body).toMatchObject({ checked: false, problems: [], answers: [] });
   expect((await call("manager", "POST", "/api/answers/check", { text: TEXT, template: { name: "周报", body: "写结论。" } })).body.error).toContain("消息模板格式不对：first");
   expect((await call("manager", "POST", "/api/answers/check", { text: TEXT })).status).toBe(400);
-  expect(all(app.db, "select 1 from decisions union all select 1 from output_checks")).toEqual([]);
+  expect(await all(app.db, "select 1 from decisions union all select 1 from output_checks")).toEqual([]);
 });
 
 it("一次运行的记录和运行本身一样可见；经工具写出去的只给能看全部空间的人", async () => {
-  const run = createRun(app, { userId: "xiaolin", kind: "ask", title: "退款多久到账", spaceId: "project", input: {} });
-  const other = createRun(app, { userId: "owner", kind: "ask", title: "别人的", spaceId: "personal", input: {} });
+  const run = await createRun(app, { userId: "xiaolin", kind: "ask", title: "退款多久到账", spaceId: "project", input: {} });
+  const other = await createRun(app, { userId: "owner", kind: "ask", title: "别人的", spaceId: "personal", input: {} });
   const one = { run_id: run.id, at: new Date(Date.now() - 2000).toISOString(), target: "", template: "answer", audience: "product-ops", mode: "revise" as const, text: "原来的", problems: [{ rule: "question" as const, text: "没写结论" }], answers: [], outcome: "returned" as const };
-  const id = addCheck(app, { ...one, output: "answer" });
-  noteRevised(app, id, "改后的", []);
-  settleCheck(app, { id, at: one.at }, "revised");
-  addCheck(app, { ...one, output: "lark-message", target: "oc_1", problems: [], outcome: "passed" });
+  const id = await addCheck(app, { ...one, output: "answer" });
+  await noteRevised(app, id, "改后的", []);
+  await settleCheck(app, { id, at: one.at }, "revised");
+  await addCheck(app, { ...one, output: "lark-message", target: "oc_1", problems: [], outcome: "passed" });
   const mine = await call("xiaolin", "GET", `/api/runs/${run.id}/output-checks`);
   expect(mine.body.checks).toEqual([expect.objectContaining({ output: "answer", label: "回答", templateName: "问答", outcome: "revised", text: "原来的", revised: "改后的", revisedProblems: [], problems: [{ rule: "question", text: "没写结论" }] })]);
   expect(mine.body.checks[0].ms).toBeGreaterThanOrEqual(2000);
@@ -88,7 +88,7 @@ it("一次运行的记录和运行本身一样可见；经工具写出去的只�
   expect((await call("xiaolin", "GET", `/api/runs/${other.id}/output-checks`)).status).toBeGreaterThanOrEqual(403);
 
   expect((await call("xiaolin", "GET", "/api/insights/output-checks")).status).toBe(403);
-  addCheck(app, { ...one, at: new Date(Date.now() - 40 * 86400_000).toISOString(), output: "answer" });
+  await addCheck(app, { ...one, at: new Date(Date.now() - 40 * 86400_000).toISOString(), output: "answer" });
   expect((await call("owner", "GET", "/api/insights/output-checks?days=7")).body).toEqual({ days: 7, rows: [
     { output: "answer", label: "回答", template: "answer", templateName: "问答", checked: 1, failed: 1, returned: 1, fixed: 1, original: 0, lost: 0, ms: expect.any(Number) },
     { output: "lark-message", label: "飞书消息", template: "answer", templateName: "问答", checked: 1, failed: 0, returned: 0, fixed: 0, original: 0, lost: 0, ms: expect.any(Number) },

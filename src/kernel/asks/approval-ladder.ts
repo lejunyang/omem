@@ -26,13 +26,13 @@ export function rungOf(app: App, tool: string): Rung {
   return a.tools.includes(tool) ? "ask" : (a.report ?? []).includes(tool) ? "report" : "free";
 }
 
-export function setRung(app: App, tool: string, rung: Rung) {
+export async function setRung(app: App, tool: string, rung: Rung) {
   const a = app.config.approvals;
   a.tools = a.tools.filter((t) => t !== tool);
   a.report = (a.report ?? []).filter((t) => t !== tool);
   if (rung === "ask") a.tools.push(tool);
   if (rung === "report") a.report.push(tool);
-  saveConfig(app.config, app.home);
+  await saveConfig(app.config, app.home);
 }
 
 /** How long a streak may reach back, and how long after asking the owner is left alone about a tool. */
@@ -42,16 +42,16 @@ const askedKey = (tool: string) => `approval_promote:${tool}`;
 const resetKey = (tool: string) => `approval_streak_reset:${tool}`;
 
 /** Disliking a completed call starts a new streak without changing past approval records. */
-export function resetApprovalStreak(app: App, tool: string) {
-  run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", resetKey(tool), now());
+export async function resetApprovalStreak(app: App, tool: string) {
+  await run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", resetKey(tool), now());
 }
 
 /** This user's latest answers to this tool's approval requests, newest first: how many approvals before the first refusal. */
-export function approvalStreak(app: App, tool: string, userId: string): number {
+export async function approvalStreak(app: App, tool: string, userId: string): Promise<number> {
   const window = new Date(Date.now() - STREAK_DAYS * 86400_000).toISOString();
-  const reset = userId === OWNER ? one<{ value: string }>(app.db, "select value from kv where key = ?", resetKey(tool))?.value : undefined;
+  const reset = userId === OWNER ? (await one<{ value: string }>(app.db, "select value from kv where key = ?", resetKey(tool)))?.value : undefined;
   const since = reset && reset > window ? reset : window;
-  const rows = all<{ approved: number | null }>(
+  const rows = await all<{ approved: number | null }>(
     app.db,
     "select approved from asks where kind = 'approval' and tool = ? and user_id = ? and status = 'answered' and json_extract(context, '$.operationApproval') is null and answered_at > ? order by answered_at desc limit 200",
     tool, userId, since,
@@ -70,14 +70,14 @@ export function approvalStreak(app: App, tool: string, userId: string): number {
  * rung at all (not the always-approve ones). `soon`: this tool asks after fewer than `promoteAfter`.
  * Returns the question, or null.
  */
-export function suggestPromotion(app: App, ask: Pick<Ask, "tool" | "userId">, eligible: (tool: string) => boolean, soon = Infinity): Ask | null {
+export async function suggestPromotion(app: App, ask: Pick<Ask, "tool" | "userId">, eligible: (tool: string) => boolean, soon = Infinity): Promise<Ask | null> {
   const tool = ask.tool;
   const after = Math.min(app.config.approvals.promoteAfter ?? 10, soon);
   if (!tool || !after || ask.userId !== OWNER || rungOf(app, tool) !== "ask" || !eligible(tool)) return null;
-  if (approvalStreak(app, tool, ask.userId) < after) return null;
-  const last = Date.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", askedKey(tool))?.value ?? "");
+  if (await approvalStreak(app, tool, ask.userId) < after) return null;
+  const last = Date.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", askedKey(tool)))?.value ?? "");
   if (Number.isFinite(last) && Date.now() - last < ASK_AGAIN_DAYS * 86400_000) return null;
-  run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", askedKey(tool), now());
+  await run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do update set value = excluded.value", askedKey(tool), now());
   return createAsk(app, {
     userId: ask.userId,
     runId: null,
@@ -92,14 +92,14 @@ export function suggestPromotion(app: App, ask: Pick<Ask, "tool" | "userId">, el
 registerAskHandler("approval-promote", async (app, ask, context) => {
   const tool = typeof context.tool === "string" ? context.tool : "";
   if (!tool || ask.choice !== 0 || rungOf(app, tool) !== "ask") return;
-  setRung(app, tool, "report");
-  run(app.db, "update asks set result = ? where id = ?", `以后 ${tool} 直接做，做完告诉你；要改回在 设置 → 安全 → 工具审批`, ask.id);
+  await setRung(app, tool, "report");
+  await run(app.db, "update asks set result = ? where id = ?", `以后 ${tool} 直接做，做完告诉你；要改回在 设置 → 安全 → 工具审批`, ask.id);
 });
 
 /** A call on the `report` rung has run: tell the owner what was done (with the others that can wait, not as a ping of its own). */
-export function reportDone(app: App, by: { who: string; userId: string; runId?: string | null }, tool: string, args: Record<string, unknown>, result: { text: string; isError: boolean }) {
+export async function reportDone(app: App, by: { who: string; userId: string; runId?: string | null }, tool: string, args: Record<string, unknown>, result: { text: string; isError: boolean }) {
   try {
-    notify(app, {
+    await notify(app, {
       userId: by.userId,
       runId: by.runId ?? null,
       reportTool: tool,

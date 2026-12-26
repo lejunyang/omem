@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -17,8 +18,8 @@ import {
  */
 export function registerUiDesignSpecRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   const nameOf = (req: FastifyRequest) => checkSpecName((req.params as { name: string }).name);
-  const visible = (req: FastifyRequest, name: string) => {
-    const v = visibleSpecs(app, who(req));
+  const visible = async (req: FastifyRequest, name: string) => {
+    const v = await visibleSpecs(app, who(req));
     if (v && !v.has(name)) throw new HttpError(404, `没有设计规范 ${name}`);
   };
   const parse = <S extends z.ZodType>(schema: S, data: unknown): z.output<S> => {
@@ -28,9 +29,9 @@ export function registerUiDesignSpecRoutes(server: FastifyInstance, app: App, wh
   };
 
   server.get("/api/uidesign/specs", async (req) => {
-    const v = visibleSpecs(app, who(req));
-    const used = specSpaces(app);
-    const readable = accessibleSpaces(app, who(req));
+    const v = await visibleSpecs(app, who(req));
+    const used = await specSpaces(app);
+    const readable = await accessibleSpaces(app, who(req));
     return {
       specs: specNames(app).filter((n) => !v || v.has(n)).map((name) => {
         const spaces = (used.get(name) ?? []).filter((s) => !readable || readable.includes(s.id));
@@ -46,7 +47,7 @@ export function registerUiDesignSpecRoutes(server: FastifyInstance, app: App, wh
 
   server.get("/api/uidesign/specs/:name", async (req) => {
     const name = nameOf(req);
-    visible(req, name);
+    await visible(req, name);
     if (!specExists(app, name)) throw new HttpError(404, `没有设计规范 ${name}`);
     const raw = (() => { try { return readRawSpec(app, name); } catch { return null; } })();
     const files: Record<string, string> = {};
@@ -63,7 +64,7 @@ export function registerUiDesignSpecRoutes(server: FastifyInstance, app: App, wh
 
   server.put("/api/uidesign/specs/:name/files/*", async (req) => {
     const name = nameOf(req);
-    if (specExists(app, name)) visible(req, name);
+    if (specExists(app, name)) await visible(req, name);
     const rel = checkSpecFile((req.params as { "*": string })["*"]);
     const { content } = parse(z.strictObject({ content: z.string() }), req.body);
     return writeSpecFile(app, name, rel, content, who(req));
@@ -71,32 +72,32 @@ export function registerUiDesignSpecRoutes(server: FastifyInstance, app: App, wh
 
   server.delete("/api/uidesign/specs/:name/files/*", async (req) => {
     const name = nameOf(req);
-    visible(req, name);
+    await visible(req, name);
     return deleteSpecFile(app, name, (req.params as { "*": string })["*"], who(req));
   });
 
   // What figma_tokens reads out of a Figma file, as a whole tokens.json.
   server.put("/api/uidesign/specs/:name/tokens", async (req) => {
     const name = nameOf(req);
-    if (specExists(app, name)) visible(req, name);
+    if (specExists(app, name)) await visible(req, name);
     const { tokens } = parse(z.strictObject({ tokens: tokensFileSchema }), req.body);
     return writeSpecTokens(app, name, tokens, who(req));
   });
 
   server.get("/api/uidesign/specs/:name/proposals", async (req) => {
     const name = nameOf(req);
-    visible(req, name);
+    await visible(req, name);
     const { status } = parse(z.strictObject({ status: z.enum(["pending", "accepted", "rejected"]).optional() }), req.query);
     // The proposer's name, for the spec page.
-    return { proposals: listSpecProposals(app, { spec: name, status, spaces: accessibleSpaces(app, who(req)) }).map((p) => ({ ...p, createdByName: nameForOthers(app, p.createdBy) })) };
+    return { proposals: await seqMap(await listSpecProposals(app, { spec: name, status, spaces: await accessibleSpaces(app, who(req)) }), async (p) => ({ ...p, createdByName: await nameForOthers(app, p.createdBy) })) };
   });
 
   const decide = (accept: boolean) => async (req: FastifyRequest) => {
     const name = nameOf(req);
-    visible(req, name);
+    await visible(req, name);
     const { pid } = req.params as { pid: string };
-    const p = getSpecProposal(app, pid);
-    const readable = accessibleSpaces(app, who(req));
+    const p = await getSpecProposal(app, pid);
+    const readable = await accessibleSpaces(app, who(req));
     if (p.spec !== name || (readable && !readable.includes(p.space))) throw new HttpError(404, "提议不存在");
     const { note } = parse(z.strictObject({ note: z.string().max(500).optional() }), req.body ?? {});
     return decideSpecProposal(app, pid, who(req), accept, note);

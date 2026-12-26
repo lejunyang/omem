@@ -1,3 +1,4 @@
+import { seqFilter, seqSome } from "../../core/seq.ts";
 import { z } from "zod";
 import { type Tool, tools } from "./registry.ts";
 import { WORK_BOARD_TOOLS, WEB_TOOL_NAMES, splitDirect, metaSchemas } from "../../agents/tool-help.ts";
@@ -38,22 +39,22 @@ export function toolList(filter?: Set<string> | null) {
 }
 
 /** Leave out the tools that are not for this person now (Tool.available). */
-export function dropUnavailable(app: App, userId: string, names: Set<string>, turn?: Pick<ToolContext, "role" | "runId">) {
-  for (const t of tools) if (t.available && names.has(t.name) && !t.available(app, userId, turn)) names.delete(t.name);
+export async function dropUnavailable(app: App, userId: string, names: Set<string>, turn?: Pick<ToolContext, "role" | "runId">) {
+  for (const t of tools) if (t.available && names.has(t.name) && !await t.available(app, userId, turn)) names.delete(t.name);
 }
 
-export function contextToolNames(ctx: ToolContext) {
+export async function contextToolNames(ctx: ToolContext) {
   if (!ctx.userId?.trim()) return new Set<string>();
   return withConsultationTool(ctx, () => namesForCaller(ctx));
 }
 
-function namesForCaller(ctx: ToolContext) {
+async function namesForCaller(ctx: ToolContext) {
   const names = new Set(toolList(ctx.tools).map(tool => tool.name));
   // Modules may preserve hand-in tools for a member's specialized run.
-  const fixKept = ctx.userId !== OWNER ? [...names].filter((t) => extensions("runToolGrants").some((grant) => grant(ctx.app, ctx.userId, ctx.runId, t))) : [];
-  trimTools(ctx.app, ctx.userId, names, ctx);
+  const fixKept = ctx.userId !== OWNER ? await seqFilter([...names], (t) => seqSome(extensions("runToolGrants"), async (grant) => await grant(ctx.app, ctx.userId, ctx.runId, t))) : [];
+  await trimTools(ctx.app, ctx.userId, names, ctx);
   for (const t of fixKept) names.add(t);
-  dropUnavailable(ctx.app, ctx.userId, names, ctx);
+  await dropUnavailable(ctx.app, ctx.userId, names, ctx);
   if (ctx.role === "guest" || ctx.role === "gatekeeper") for (const name of WEB_TOOL_NAMES) names.delete(name);
   return names;
 }

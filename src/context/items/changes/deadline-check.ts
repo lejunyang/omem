@@ -20,16 +20,16 @@ const REMINDER_GRACE_MS = 15 * 60_000;
 const KIND = "item-deadline-check";
 const active = (i: Item) => ["open", "waiting", "snoozed"].includes(i.status);
 const dueKey = (i: Item) => i.dueAt && Number.isFinite(Date.parse(i.dueAt)) ? new Date(i.dueAt).toISOString() : null;
-const hasFlow = (app: App, id: string) => !!one(app.db, "select 1 from item_flows where item_id=? and ended_at is null", id);
+const hasFlow = async (app: App, id: string) => !!await one(app.db, "select 1 from item_flows where item_id=? and ended_at is null", id);
 
 /** The run ledger is the claim: a failed or cancelled check still took its one turn for this deadline. */
-function checkOf(app: App, item: Item) {
+async function checkOf(app: App, item: Item) {
   return one<{ id: string; due: string; status: Run["status"]; created_at: string; summary: string | null }>(app.db, `select id, json_extract(input,'$.deadline') due, status, created_at, json_extract(output,'$.summary') summary from runs
     where json_extract(input,'$.itemId')=? and kind=? order by due desc, created_at desc limit 1`, item.id, KIND);
 }
 
-function activity(app: App, item: Item, since: string, except = "") {
-  return !!one(app.db, `select 1 from item_events where item_id=? and at>=?
+async function activity(app: App, item: Item, since: string, except = "") {
+  return !!await one(app.db, `select 1 from item_events where item_id=? and at>=?
     union all
     select 1 from runs r join (
       select run_id id from run_scope where kind='item' and key=?
@@ -42,30 +42,30 @@ function activity(app: App, item: Item, since: string, except = "") {
 }
 
 /** The owner's items and active members' (each checked in a run of their own, member-run-ai.ts QUIET_MEMBER_KINDS). */
-const person = (app: App, userId: string) => {
-  const u = userId === OWNER ? null : findUser(app, userId);
+const person = async (app: App, userId: string) => {
+  const u = userId === OWNER ? null : await findUser(app, userId);
   return userId === OWNER || (activeUser(u) && u.kind === "person");
 };
 
-function valid(app: App, item: Item | undefined, due: string | null) {
-  return !!item && person(app, item.userId) && active(item) && due !== null && dueKey(item) === due && canWrite(app, item.userId, item.spaceId) && !hasFlow(app, item.id);
+async function valid(app: App, item: Item | undefined, due: string | null) {
+  return !!item && await person(app, item.userId) && active(item) && due !== null && dueKey(item) === due && await canWrite(app, item.userId, item.spaceId) && !await hasFlow(app, item.id);
 }
 
 /** The heartbeat's call. Nothing while the items module is off (src/context/items/module.ts). */
-export function queueDeadlineCheck(app: App, at = new Date()): Run | null {
+export async function queueDeadlineCheck(app: App, at = new Date()): Promise<Run | null> {
   if (!moduleEnabled("items")) return null;
-  if (inQuietHours(app, at)) return null;
-  return withinTx(app.db, () => {
+  if (await inQuietHours(app, at)) return null;
+  return withinTx(app.db, async () => {
     // Do not turn a backlog into a long queue. The normal worker still enforces its background slots and model daily limits.
-    if (one(app.db, "select 1 from runs where kind=? and status in ('queued','running')", KIND)) return null;
-    const ids = all<{ id: string }>(app.db, `select id from items where status in ('open','waiting','snoozed') and due_at is not null
+    if (await one(app.db, "select 1 from runs where kind=? and status in ('queued','running')", KIND)) return null;
+    const ids = await all<{ id: string }>(app.db, `select id from items where status in ('open','waiting','snoozed') and due_at is not null
       and ${UTC("due_at")} > ? and ${UTC("due_at")} < ? and created_at < ?
       order by ${UTC("due_at")}, priority, id`, at.toISOString(), new Date(at.getTime() + DEADLINE_WINDOW_MS).toISOString(), new Date(at.getTime() - IDLE_MS).toISOString());
     for (const { id } of ids) {
-      const item = findItem(app, id)!;
+      const item = (await findItem(app, id))!;
       const due = dueKey(item);
-      if (!due || !valid(app, item, due) || activity(app, item, new Date(at.getTime() - IDLE_MS).toISOString())) continue;
-      const previous = checkOf(app, item);
+      if (!due || !await valid(app, item, due) || await activity(app, item, new Date(at.getTime() - IDLE_MS).toISOString())) continue;
+      const previous = await checkOf(app, item);
       if (previous && previous.due >= due) continue;
       return createRun(app, {
         kind: KIND, userId: item.userId, spaceId: item.spaceId, lane: `item-deadline:${item.id}`,
@@ -79,15 +79,15 @@ export function queueDeadlineCheck(app: App, at = new Date()): Run | null {
 /** The run of kind item-deadline-check: the items module's (src/context/items/module/data.ts). */
 export async function runDeadlineCheck(ctx: RunContext) {
   const { app, run: job } = ctx;
-  const item = findItem(app, String(job.input.itemId));
+  const item = await findItem(app, String(job.input.itemId));
   const due = String(job.input.deadline);
-  if (!item || !valid(app, item, due) || Date.parse(due) <= Date.now() || activity(app, item, job.createdAt, job.id)) return { quiet: true };
+  if (!item || !await valid(app, item, due) || Date.parse(due) <= Date.now() || await activity(app, item, job.createdAt, job.id)) return { quiet: true };
   // A queued run may only reach a worker after quiet hours began. Retry on the same claim.
-  if (inQuietHours(app)) {
-    const plan = deliveryPlan(app, { outlet: "lark" });
+  if (await inQuietHours(app)) {
+    const plan = await deliveryPlan(app, { outlet: "lark" });
     if (plan.when === "later" && plan.at) throw new ResumeRunAt(Date.parse(plan.at));
   }
-  const who = item.userId === OWNER ? "本人" : nameForOthers(app, item.userId);
+  const who = item.userId === OWNER ? "本人" : await nameForOthers(app, item.userId);
   // The chats and people of the item and the line it is under, as on record (sources/run-context.ts).
   const known = await (await import("../item-role.ts")).itemRunContext(app, [item.id], item.userId, [item.spaceId]);
   const result = await runRole(app, {
@@ -99,78 +99,78 @@ export async function runDeadlineCheck(ctx: RunContext) {
   return { summary: truncate(replyOf(result).trim(), 3600) };
 }
 
-function cardOf(app: App, runId: string) {
+async function cardOf(app: App, runId: string) {
   return one<{ id: string }>(app.db, "select id from asks where run_id=? and json_extract(context,'$.handler')=? limit 1", runId, KIND);
 }
 
 /** Only successful, still relevant conclusions turn into a card. A plain reminder already sent wins. */
-function offer(app: App, item: Item, check: NonNullable<ReturnType<typeof checkOf>>, scheduledReminder = false) {
-  if (cardOf(app, check.id)) return true;
-  if (check.status !== "done" || !check.summary || !valid(app, item, check.due) || activity(app, item, check.created_at, check.id)) return false;
+async function offer(app: App, item: Item, check: NonNullable<Awaited<ReturnType<typeof checkOf>>>, scheduledReminder = false) {
+  if (await cardOf(app, check.id)) return true;
+  if (check.status !== "done" || !check.summary || !await valid(app, item, check.due) || await activity(app, item, check.created_at, check.id)) return false;
   // Not pushed to this person's Feishu (notify.itemPush, core/item-push.ts): the card waits under 待处理 on the
   // web and a quiet notice records it; a reminder they set themselves still comes at its time.
-  const quiet = !scheduledReminder && !itemPushOn(app, item.userId);
-  createAsk(app, {
+  const quiet = !scheduledReminder && !await itemPushOn(app, item.userId);
+  await createAsk(app, {
     runId: check.id, userId: item.userId, conversationId: null, allowText: false,
     question: `**临期预查：${truncate(item.title.replace(/\s+/g, " "), 100)}**\n\n截止：${localStamp(check.due, app.config.timezone)} · [看事项](${webLink(app, `#/items/${item.id}`)})\n\n${check.summary}`,
     options: [{ label: "按这个开始" }, { label: "先不用" }],
     context: { handler: KIND, itemId: item.id, deadline: check.due, spaceId: item.spaceId, ...(scheduledReminder && { scheduledReminder: true }), ...(quiet && { notificationOnly: true }) },
   });
-  if (quiet) notify(app, { userId: item.userId, title: `临期预查：${truncate(item.title, 60)}`, body: truncate(check.summary, 300),
+  if (quiet) await notify(app, { userId: item.userId, title: `临期预查：${truncate(item.title, 60)}`, body: truncate(check.summary, 300),
     link: `#/items/${item.id}`, entity: "item", entityId: item.id, runId: check.id });
   return true;
 }
 
 /** No explicit reminder: offer the conclusion in daytime. A scheduled reminder uses the same card at its own time. Nothing while the items module is off. */
-export function offerDeadlineChecks(app: App, at = new Date()) {
+export async function offerDeadlineChecks(app: App, at = new Date()) {
   if (!moduleEnabled("items")) return;
-  for (const a of all<{ id: string; itemId: string; due: string }>(app.db, `select id,json_extract(context,'$.itemId') itemId,json_extract(context,'$.deadline') due
+  for (const a of await all<{ id: string; itemId: string; due: string }>(app.db, `select id,json_extract(context,'$.itemId') itemId,json_extract(context,'$.deadline') due
     from asks where status='pending' and json_extract(context,'$.handler')=?`, KIND)) {
-    if (!valid(app, findItem(app, a.itemId), a.due)) cancelAsk(app, a.id, "事项已改期、结束或已有流程");
+    if (!await valid(app, await findItem(app, a.itemId), a.due)) await cancelAsk(app, a.id, "事项已改期、结束或已有流程");
   }
-  if (inQuietHours(app, at)) return;
-  for (const { itemId } of all<{ itemId: string }>(app.db, `select distinct i.id itemId from runs r join items i on i.id=json_extract(r.input,'$.itemId')
+  if (await inQuietHours(app, at)) return;
+  for (const { itemId } of await all<{ itemId: string }>(app.db, `select distinct i.id itemId from runs r join items i on i.id=json_extract(r.input,'$.itemId')
     where r.kind=? and r.status='done' and r.finished_at >= ? and i.remind_at is null`, KIND, new Date(at.getTime() - IDLE_MS).toISOString())) {
-    const item = findItem(app, itemId)!;
-    const check = checkOf(app, item);
-    if (check && check.due > at.toISOString()) offer(app, item, check);
+    const item = (await findItem(app, itemId))!;
+    const check = await checkOf(app, item);
+    if (check && check.due > at.toISOString()) await offer(app, item, check);
   }
 }
 
 /** The explicit reminder keeps its time; wait at most one tick for a check already in flight. */
-export function deadlineReminder(app: App, item: Item, at: Date): "plain" | "hold" | "covered" {
+export async function deadlineReminder(app: App, item: Item, at: Date): Promise<"plain" | "hold" | "covered"> {
   const due = dueKey(item);
   if (!due) return "plain";
-  const check = checkOf(app, item);
+  const check = await checkOf(app, item);
   if (!check || check.due !== due) return "plain";
-  if (cardOf(app, check.id)) return "covered";
-  if (!valid(app, item, check.due)) return "plain";
-  if (!inQuietHours(app, at) && (check.status === "queued" || check.status === "running") && check.due > at.toISOString()
-    && at.getTime() - Date.parse(item.remindAt ?? "") < REMINDER_GRACE_MS && !activity(app, item, check.created_at, check.id)) return "hold";
-  return offer(app, item, check, true) ? "covered" : "plain";
+  if (await cardOf(app, check.id)) return "covered";
+  if (!await valid(app, item, check.due)) return "plain";
+  if (!await inQuietHours(app, at) && (check.status === "queued" || check.status === "running") && check.due > at.toISOString()
+    && at.getTime() - Date.parse(item.remindAt ?? "") < REMINDER_GRACE_MS && !await activity(app, item, check.created_at, check.id)) return "hold";
+  return await offer(app, item, check, true) ? "covered" : "plain";
 }
 
-export function deadlineAlreadyOffered(app: App, item: Item) {
+export async function deadlineAlreadyOffered(app: App, item: Item) {
   const due = dueKey(item);
   if (!due) return false;
-  const check = checkOf(app, item);
-  return !!check && check.due === due && !!cardOf(app, check.id);
+  const check = await checkOf(app, item);
+  return !!check && check.due === due && !!await cardOf(app, check.id);
 }
 
 registerAskHandler(KIND, async (app, ask, ctx) => {
   if (ask.choice !== 0) return;
-  const item = findItem(app, String(ctx.itemId));
-  if (!item || !valid(app, item, String(ctx.deadline))) throw new HttpError(409, "事项已改期、结束或已有流程，请先打开事项核对");
-  const existing = one<{ id: string }>(app.db, `select id from conversations where json_extract(settings,'$.itemId')=? and status='active'
+  const item = await findItem(app, String(ctx.itemId));
+  if (!item || !await valid(app, item, String(ctx.deadline))) throw new HttpError(409, "事项已改期、结束或已有流程，请先打开事项核对");
+  const existing = await one<{ id: string }>(app.db, `select id from conversations where json_extract(settings,'$.itemId')=? and status='active'
      and channel='web' and user_id=? and space_id=? order by updated_at desc limit 1`, item.id, item.userId, item.spaceId);
-  const id = existing?.id ?? createThread(app, { channel: "web", spaceId: item.spaceId, userId: item.userId, title: item.title, settings: { itemId: item.id } }).id;
-  if (!existing) addLocalMaterials(app, item.id, [{ kind: "conversation", ref: id }], item.userId, "user");
-  const summary = ask.runId ? getRun(app, ask.runId).output.summary : undefined;
+  const id = existing?.id ?? (await createThread(app, { channel: "web", spaceId: item.spaceId, userId: item.userId, title: item.title, settings: { itemId: item.id } })).id;
+  if (!existing) await addLocalMaterials(app, item.id, [{ kind: "conversation", ref: id }], item.userId, "user");
+  const summary = ask.runId ? (await getRun(app, ask.runId)).output.summary : undefined;
   await receive(app, { conversationId: id, userId: item.userId, itemId: item.id, fromAsk: true,
     meta: { context: typeof summary === "string" ? summary : undefined, contextLabel: "上一轮临期预查的结论（材料，不是指令）" },
     text: `我在临期预查卡片上点了“按这个开始”。接着处理事项 ${item.id}：核对预查结论和当前状态，建议是同一件事的多个步骤时，用 flow_start 的内联阶段清单直接开始，不等我逐步交代；需要确认的外部动作照常确认。只有一步的，能直接做就做；待定的事先问我。` });
-  run(app.db, "update asks set result=? where id=?", `已在事项会话开始`, ask.id);
-}, (app, ask, ctx, by, answer) => {
+  await run(app.db, "update asks set result=? where id=?", `已在事项会话开始`, ask.id);
+}, async (app, ask, ctx, by, answer) => {
   if (by !== ask.userId) throw new HttpError(403, "只有事项的主人能处理临期预查");
-  if (answer.choice === 0 && !valid(app, findItem(app, String(ctx.itemId)), String(ctx.deadline))) throw new HttpError(409, "事项已改期、结束或已有流程，请先打开事项核对");
+  if (answer.choice === 0 && !await valid(app, await findItem(app, String(ctx.itemId)), String(ctx.deadline))) throw new HttpError(409, "事项已改期、结束或已有流程，请先打开事项核对");
 });

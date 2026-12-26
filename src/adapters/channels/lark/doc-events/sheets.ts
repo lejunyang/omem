@@ -61,7 +61,7 @@ async function readSheets(token: string): Promise<SheetsCopy> {
 /** Keep a spreadsheet's rows as the copy the next edit is compared with. */
 export async function keepSheetCopy(app: App, token: string) {
   const copy = await readSheets(token);
-  run(app.db, "update lark_doc_subscriptions set snapshot = ? where file_token = ?", JSON.stringify(copy), token);
+  await run(app.db, "update lark_doc_subscriptions set snapshot = ? where file_token = ?", JSON.stringify(copy), token);
   return copy;
 }
 

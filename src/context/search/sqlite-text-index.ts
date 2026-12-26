@@ -26,57 +26,53 @@ const definitions = {
 export class SQLiteTextIndex implements TextIndexBackend {
   readonly db: Database;
   constructor(db: Database) { this.db = db; }
-  create(kind: TextKind) {
+  async create(kind: TextKind) {
     const d = definitions[kind];
-    exec(this.db, `create virtual table if not exists ${d.table} using fts5(${d.columns}, content='', contentless_delete=1, tokenize="unicode61 remove_diacritics 2")`);
-    if (d.map) exec(this.db, `create table if not exists ${d.map}(rowid integer primary key, ${d.key} text unique not null)`);
+    await exec(this.db, `create virtual table if not exists ${d.table} using fts5(${d.columns}, content='', contentless_delete=1, tokenize="unicode61 remove_diacritics 2")`);
+    if (d.map) await exec(this.db, `create table if not exists ${d.map}(rowid integer primary key, ${d.key} text unique not null)`);
   }
-  private mappedRowid(kind: Exclude<TextKind, "chunk">, id: string) {
+  private async mappedRowid(kind: Exclude<TextKind, "chunk">, id: string) {
     const d = definitions[kind];
-    return one<{ rowid: number }>(this.db, `select rowid from ${d.map} where ${d.key} = ?`, id)?.rowid;
+    return (await one<{ rowid: number }>(this.db, `select rowid from ${d.map} where ${d.key} = ?`, id))?.rowid;
   }
-  put(kind: TextKind, records: TextRecord[]) {
+  async put(kind: TextKind, records: TextRecord[]) {
     if (!records.length) return;
     const d = definitions[kind];
-    withinTx(this.db, () => {
-      const insert = stmt(this.db, `insert into ${d.table}(rowid,${d.columns}) values(?,?,?)`);
-      const remove = stmt(this.db, `delete from ${d.table} where rowid = ?`);
+    await withinTx(this.db, async () => {
       // Chunks use their actual integer primary key; replacement is bounded by the supplied batch.
       if (kind === "chunk") {
-        for (const record of records) {
-          remove.run(Number(record.id));
-          insert.run(Number(record.id), record.titleTerms.join(" "), record.bodyTerms.join(" "));
-        }
+        await run(this.db, `delete from ${d.table} where rowid in (select value from json_each(?))`, JSON.stringify(records.map((r) => Number(r.id))));
+        await run(this.db, `insert into ${d.table}(rowid,${d.columns}) select json_extract(value,'$[0]'), json_extract(value,'$[1]'), json_extract(value,'$[2]') from json_each(?)`,
+          JSON.stringify([...new Map(records.map((r) => [Number(r.id), [Number(r.id), r.titleTerms.join(" "), r.bodyTerms.join(" ")]])).values()]));
         return;
       }
+      const insert = stmt(this.db, `insert into ${d.table}(rowid,${d.columns}) values(?,?,?)`);
+      const remove = stmt(this.db, `delete from ${d.table} where rowid = ?`);
       for (const record of records) {
-        const existing = this.mappedRowid(kind, record.id);
-        if (existing !== undefined) remove.run(existing);
-        const rowid = existing ?? Number(run(this.db, `insert into ${d.map}(${d.key}) values(?)`, record.id).lastInsertRowid);
-        insert.run(rowid, record.titleTerms.join(" "), record.bodyTerms.join(" "));
+        const existing = await this.mappedRowid(kind, record.id);
+        if (existing !== undefined) await remove.run(existing);
+        const rowid = existing ?? Number((await run(this.db, `insert into ${d.map}(${d.key}) values(?)`, record.id)).lastInsertRowid);
+        await insert.run(rowid, record.titleTerms.join(" "), record.bodyTerms.join(" "));
       }
     });
   }
-  remove(kind: TextKind, ids: string[]) {
+  async remove(kind: TextKind, ids: string[]) {
     if (!ids.length) return;
     const d = definitions[kind];
-    withinTx(this.db, () => {
-      const remove = stmt(this.db, `delete from ${d.table} where rowid = ?`);
-      for (const id of ids) {
-        const rowid = kind === "chunk" ? Number(id) : this.mappedRowid(kind, id);
-        if (rowid !== undefined) {
-          remove.run(rowid);
-          if (d.map) run(this.db, `delete from ${d.map} where rowid = ?`, rowid);
-        }
-      }
+    // In one statement each: dropping an index takes out hundreds of thousands of rows.
+    await withinTx(this.db, async () => {
+      const given = JSON.stringify(kind === "chunk" ? ids.map(Number) : ids);
+      const rowids = kind === "chunk" ? given : JSON.stringify((await all<{ rowid: number }>(this.db, `select rowid from ${d.map} where ${d.key} in (select value from json_each(?))`, given)).map((r) => r.rowid));
+      await run(this.db, `delete from ${d.table} where rowid in (select value from json_each(?))`, rowids);
+      if (d.map) await run(this.db, `delete from ${d.map} where rowid in (select value from json_each(?))`, rowids);
     });
   }
   /** A single bounded read, with mappings kept inside SQLite. */
-  owners(kind: TextKind, after: string, limit: number, mapped: boolean): TextOwner[] {
+  async owners(kind: TextKind, after: string, limit: number, mapped: boolean): Promise<TextOwner[]> {
     const d = definitions[kind];
     const mapping = mapped && d.map ? `join ${d.map} r on r.${d.key} = ${d.alias}.id` : "";
     if (kind === "requirement") {
-      const rows = all<{ id: string; space_id: string; body: string; acceptance: string; status: string; kind: string; path_title: string }>(this.db,
+      const rows = await all<{ id: string; space_id: string; body: string; acceptance: string; status: string; kind: string; path_title: string }>(this.db,
         `with recursive batch as (select * from req_nodes where id > ? order by id limit ?),
          ancestors(root,id,parent_id,title,depth) as (
            select id,id,parent_id,title,0 from batch union all
@@ -91,17 +87,17 @@ export class SQLiteTextIndex implements TextIndexBackend {
       }
       return [...owners.values()];
     }
-    if (kind === "chunk") return all<{ id: number; space_id: string; title: string; path: string; text: string; stitle: string; uri: string; deleted_at: string | null }>(this.db,
-      "select c.id,c.space_id,c.title,c.path,c.text,s.title stitle,s.uri,s.deleted_at from chunks c join sources s on s.id=c.source_id where c.id > ? order by c.id limit ?", Number(after), limit)
+    if (kind === "chunk") return (await all<{ id: number; space_id: string; title: string; path: string; text: string; stitle: string; uri: string; deleted_at: string | null }>(this.db,
+      "select c.id,c.space_id,c.title,c.path,c.text,s.title stitle,s.uri,s.deleted_at from chunks c join sources s on s.id=c.source_id where c.id > ? order by c.id limit ?", Number(after), limit))
       .map(r => ({ id: String(r.id), spaceId: r.space_id, title: `${r.stitle} ${r.title} ${r.path} ${r.uri}`, body: r.text, indexable: !r.deleted_at }));
-    if (kind === "page") return all<{ id: string; space_id: string; slug: string }>(this.db,
-      `select p.id,p.space_id,p.slug from pages p ${mapping} where p.id > ? order by p.id limit ?`, after, limit)
+    if (kind === "page") return (await all<{ id: string; space_id: string; slug: string }>(this.db,
+      `select p.id,p.space_id,p.slug from pages p ${mapping} where p.id > ? order by p.id limit ?`, after, limit))
       .map(r => ({ id: r.id, spaceId: r.space_id, slug: r.slug, title: "", body: "", indexable: true }));
-    return all<{ id: string; space_id: string; subject: string; content: string; asks: string; tags: string }>(this.db,
-      `select m.id,m.space_id,m.subject,m.content,m.asks,m.tags from memories m ${mapping} where m.id > ? order by m.id limit ?`, after, limit)
+    return (await all<{ id: string; space_id: string; subject: string; content: string; asks: string; tags: string }>(this.db,
+      `select m.id,m.space_id,m.subject,m.content,m.asks,m.tags from memories m ${mapping} where m.id > ? order by m.id limit ?`, after, limit))
       .map(r => ({ id: r.id, spaceId: r.space_id, title: r.subject, body: r.content, asks: r.asks, tags: r.tags, indexable: true }));
   }
-  query<K extends TextKind>(kind: K, args: TextQuery): TextMatch<K>[] {
+  async query<K extends TextKind>(kind: K, args: TextQuery): Promise<TextMatch<K>[]> {
     const d = definitions[kind], v = args.visibility ?? {}, a = d.alias;
     const space = textScope(kind, a, args, ID_SET);
     if (!args.terms.length || !space) return [];
@@ -139,8 +135,8 @@ export class SQLiteTextIndex implements TextIndexBackend {
     }
     const weights = args.weights ?? [d.weight, 1];
     const rank = `bm25(${d.table}, ${weights[0]}, ${weights[1]})`;
-    if (kind === "chunk") return this.bestChunks(match, rank, `select ${columns} from ${join} where c.id in ${ID_SET} ${scope} ${filter}`, params, args.limit, this.within(args)) as unknown as TextMatch<K>[];
-    const rows = all<TextData[K] & { text_score: number }>(this.db, `select ${columns},${rank} text_score from ${d.table} f ${join} where ${d.table} match ? ${scope} ${filter} order by ${rank} limit ?`, match, ...params, args.limit);
+    if (kind === "chunk") return await this.bestChunks(match, rank, `select ${columns} from ${join} where c.id in ${ID_SET} ${scope} ${filter}`, params, args.limit, await this.within(args)) as unknown as TextMatch<K>[];
+    const rows = await all<TextData[K] & { text_score: number }>(this.db, `select ${columns},${rank} text_score from ${d.table} f ${join} where ${d.table} match ? ${scope} ${filter} order by ${rank} limit ?`, match, ...params, args.limit);
     return rows.map(({ text_score, ...data }, rank) => ({ id: String(data.id), rank, score: text_score, data: data as unknown as TextData[K] }));
   }
   /**
@@ -149,12 +145,12 @@ export class SQLiteTextIndex implements TextIndexBackend {
    * thousands of others were read back first, and the search ran out of its five seconds. Null: every space, or too
    * many passages for this to pay.
    */
-  private within(args: TextQuery): { sql: string; params: string[] } | null {
+  private async within(args: TextQuery): Promise<{ sql: string; params: string[] } | null> {
     if (!args.spaces?.length) return null;
     const spaces = args.spaces.map(() => "?").join(",");
     const own = ["not null", "null"].map(v => `select id from chunks where space_id in (${spaces}) and embedding is ${v}`).join(" union all ");
     const params = [...args.spaces, ...args.spaces];
-    if (one<{ n: number }>(this.db, `select count(*) n from (select 1 from (${own}) limit ${FEW + 1})`, ...params)!.n > FEW) return null;
+    if ((await one<{ n: number }>(this.db, `select count(*) n from (select 1 from (${own}) limit ${FEW + 1})`, ...params))!.n > FEW) return null;
     const originals = args.visibility?.entrySources?.map(e => e.originalId) ?? [];
     return originals.length ? { sql: `${own} union all select id from chunks where source_id in ${ID_SET}`, params: [...params, JSON.stringify(originals)] } : { sql: own, params };
   }
@@ -163,11 +159,11 @@ export class SQLiteTextIndex implements TextIndexBackend {
    * ones, in the same order, as ranking them joined. Joined first, every passage with a common word in it had its row
    * and its source read, a few hundred thousand of them for the sixty that are kept. `within`: only these are ranked.
    */
-  private bestChunks(match: string, rank: string, read: string, params: (string | number)[], limit: number, within: { sql: string; params: string[] } | null): TextMatch<"chunk">[] {
+  private async bestChunks(match: string, rank: string, read: string, params: (string | number)[], limit: number, within: { sql: string; params: string[] } | null): Promise<TextMatch<"chunk">[]> {
     const out: TextMatch<"chunk">[] = [];
     let batch: { id: number; score: number }[] = [], size = limit * AHEAD;
-    const take = () => {
-      const rows = new Map(all<TextData["chunk"]>(this.db, read, JSON.stringify(batch.map(r => r.id)), ...params).map(r => [r.id, r]));
+    const take = async () => {
+      const rows = new Map((await all<TextData["chunk"]>(this.db, read, JSON.stringify(batch.map(r => r.id)), ...params)).map(r => [r.id, r]));
       for (const { id, score } of batch) {
         const data = rows.get(id);
         if (data && out.length < limit) out.push({ id: String(id), rank: out.length, score, data });
@@ -177,13 +173,13 @@ export class SQLiteTextIndex implements TextIndexBackend {
     };
     // The plus sign keeps the ids a filter: without it the index is searched once for each of them.
     const only = within ? ` and +rowid in (${within.sql})` : "";
-    for (const r of iterate<{ id: number; score: number }>(this.db, `select rowid id, ${rank} score from chunks_fts where chunks_fts match ?${only} order by ${rank}`, match, ...(within?.params ?? []))) {
+    for await (const r of iterate<{ id: number; score: number }>(this.db, `select rowid id, ${rank} score from chunks_fts where chunks_fts match ?${only} order by ${rank}`, match, ...(within?.params ?? []))) {
       batch.push(r);
       if (batch.length < size) continue;
-      take();
+      await take();
       if (out.length >= limit) return out;
     }
-    if (batch.length) take();
+    if (batch.length) await take();
     return out;
   }
 }

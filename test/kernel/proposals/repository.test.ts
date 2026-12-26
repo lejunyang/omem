@@ -6,15 +6,15 @@ import { decodeProposalCursor, insertProposal, listMergedProposals, listProposal
   ProposalConflictError, readProposal, updateProposalState } from "../../../src/kernel/proposals/repository.ts";
 import type { Proposal, ProposalKind, ProposalQuery } from "../../../src/kernel/proposals/types.ts";
 
-it("新库直接有提议表，只有两个业务索引", () => {
-  const app = testApp();
+it("新库直接有提议表，只有两个业务索引", async () => {
+  const app = await testApp();
   try {
-    expect(all(app.db, "select * from proposals")).toEqual([]);
+    expect(await all(app.db, "select * from proposals")).toEqual([]);
     if (pgMode) {
-      expect(one(app.db, "select version from omem_schema_version")).toEqual({ version: SCHEMA_VERSION });
+      expect(await one(app.db, "select version from omem_schema_version")).toEqual({ version: SCHEMA_VERSION });
     } else {
-      expect(one(app.db, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION });
-      expect(all<{ name: string }>(app.db, "select name from sqlite_schema where type='index' and tbl_name='proposals' and sql is not null order by name")
+      expect(await one(app.db, "pragma user_version")).toEqual({ user_version: SCHEMA_VERSION });
+      expect((await all<{ name: string }>(app.db, "select name from sqlite_schema where type='index' and tbl_name='proposals' and sql is not null order by name"))
         .map(row => row.name)).toEqual(["proposals_kind_time", "proposals_state_time"]);
     }
   } finally { app.db.close(); }
@@ -31,73 +31,73 @@ function entry(kind: string, id: string, at = "2026-12-01T12:00:00.000Z"): NewPr
     decided: null, expiresAt: null, undoUntil: null, resultRefs: [], createdAt: at };
 }
 
-it("按 kind + id 存取完整候选快照，同 id 的不同种类互不覆盖", () => {
-  const app = testApp(), first = entry("memory", "same"), second = entry("page", "same");
+it("按 kind + id 存取完整候选快照，同 id 的不同种类互不覆盖", async () => {
+  const app = await testApp(), first = entry("memory", "same"), second = entry("page", "same");
   try {
-    expect(insertProposal(app.db, first)).toEqual(first);
-    insertProposal(app.db, second);
-    expect(readProposal(app.db, first.ref)).toEqual(first);
-    expect(readProposal(app.db, second.ref)).toEqual(second);
-    expect(readProposal(app.db, { kind: "missing", id: "same" })).toBeUndefined();
-    expect(() => insertProposal(app.db, first)).toThrow();
-    expect(readProposal(app.db, first.ref)).toEqual(first);
+    expect(await insertProposal(app.db, first)).toEqual(first);
+    await insertProposal(app.db, second);
+    expect(await readProposal(app.db, first.ref)).toEqual(first);
+    expect(await readProposal(app.db, second.ref)).toEqual(second);
+    expect(await readProposal(app.db, { kind: "missing", id: "same" })).toBeUndefined();
+    await expect(() => insertProposal(app.db, first)).rejects.toThrow();
+    expect(await readProposal(app.db, first.ref)).toEqual(first);
   } finally { app.db.close(); }
 });
 
-it("version 不匹配不写入，匹配时原子更新状态、决定与成果并换版本", () => {
-  const app = testApp(), original = entry("memory", "versioned");
+it("version 不匹配不写入，匹配时原子更新状态、决定与成果并换版本", async () => {
+  const app = await testApp(), original = entry("memory", "versioned");
   try {
-    insertProposal(app.db, original);
-    const before = one(app.db, "select * from proposals where kind=? and id=?", original.ref.kind, original.ref.id);
-    expect(() => updateProposalState(app.db, original.ref, "stale", { state: "rejected", resultRefs: ["bad"] })).toThrow(ProposalConflictError);
-    try { updateProposalState(app.db, original.ref, "stale", { state: "rejected" }); }
+    await insertProposal(app.db, original);
+    const before = await one(app.db, "select * from proposals where kind=? and id=?", original.ref.kind, original.ref.id);
+    await expect(() => updateProposalState(app.db, original.ref, "stale", { state: "rejected", resultRefs: ["bad"] })).rejects.toThrow(ProposalConflictError);
+    try { await updateProposalState(app.db, original.ref, "stale", { state: "rejected" }); }
     catch (error) { expect(error).toMatchObject({ code: "PROPOSAL_VERSION_CONFLICT", statusCode: 409 }); }
-    expect(one(app.db, "select * from proposals where kind=? and id=?", original.ref.kind, original.ref.id)).toEqual(before);
+    expect(await one(app.db, "select * from proposals where kind=? and id=?", original.ref.kind, original.ref.id)).toEqual(before);
     const decided = { by: "manager", at: "2026-12-02T12:00:00.000Z" };
-    const next = updateProposalState(app.db, original.ref, original.version, { state: "applied", decided,
+    const next = await updateProposalState(app.db, original.ref, original.version, { state: "applied", decided,
       decision: null, expiresAt: null, undoUntil: "2026-12-09T12:00:00.000Z", resultRefs: ["mem:result"] });
     expect(next).not.toBe(original.version);
-    expect(readProposal(app.db, original.ref)).toEqual({ ...original, state: "applied", nativeState: "applied",
+    expect(await readProposal(app.db, original.ref)).toEqual({ ...original, state: "applied", nativeState: "applied",
       version: next, decided, decision: null, undoUntil: "2026-12-09T12:00:00.000Z", resultRefs: ["mem:result"] });
-    expect(() => updateProposalState(app.db, original.ref, original.version, { state: "rejected" })).toThrow(ProposalConflictError);
-    expect(() => updateProposalState(app.db, { kind: "missing", id: "missing" }, "v1", { state: "expired" })).toThrow(ProposalConflictError);
+    await expect(() => updateProposalState(app.db, original.ref, original.version, { state: "rejected" })).rejects.toThrow(ProposalConflictError);
+    await expect(() => updateProposalState(app.db, { kind: "missing", id: "missing" }, "v1", { state: "expired" })).rejects.toThrow(ProposalConflictError);
   } finally { app.db.close(); }
 });
 
-it("draft 可没有目标，转 pending 时必须同时写入目标，失败保留原版本", () => {
-  const app = testApp(), draft: NewProposal = { ...entry("memory", "draft"), state: "draft", nativeState: "draft", to: null,
+it("draft 可没有目标，转 pending 时必须同时写入目标，失败保留原版本", async () => {
+  const app = await testApp(), draft: NewProposal = { ...entry("memory", "draft"), state: "draft", nativeState: "draft", to: null,
     origin: { type: "host", userId: "creator", runId: null }, decision: null };
   try {
-    insertProposal(app.db, draft);
-    expect(readProposal(app.db, draft.ref)).toEqual(draft);
-    expect(() => updateProposalState(app.db, draft.ref, "v1", { state: "pending" })).toThrow();
-    expect(readProposal(app.db, draft.ref)).toEqual(draft);
-    const version = updateProposalState(app.db, draft.ref, "v1", { state: "pending", to: { level: "library" } });
-    expect(readProposal(app.db, draft.ref)).toMatchObject({ state: "pending", to: { level: "library" }, version });
-    expect(() => insertProposal(app.db, { ...entry("memory", "invalid"), to: null })).toThrow();
+    await insertProposal(app.db, draft);
+    expect(await readProposal(app.db, draft.ref)).toEqual(draft);
+    await expect(() => updateProposalState(app.db, draft.ref, "v1", { state: "pending" })).rejects.toThrow();
+    expect(await readProposal(app.db, draft.ref)).toEqual(draft);
+    const version = await updateProposalState(app.db, draft.ref, "v1", { state: "pending", to: { level: "library" } });
+    expect(await readProposal(app.db, draft.ref)).toMatchObject({ state: "pending", to: { level: "library" }, version });
+    await expect(() => insertProposal(app.db, { ...entry("memory", "invalid"), to: null })).rejects.toThrow();
   } finally { app.db.close(); }
 });
 
-it("按状态、种类和空间筛选，并按时间游标分页", () => {
-  const app = testApp();
+it("按状态、种类和空间筛选，并按时间游标分页", async () => {
+  const app = await testApp();
   try {
-    insertProposal(app.db, entry("page", "newer", "2026-12-02T12:00:00.000Z"));
-    insertProposal(app.db, entry("memory", "same"));
-    insertProposal(app.db, { ...entry("memory", "older", "2026-11-30T12:00:00.000Z"), state: "rejected", nativeState: "rejected" });
-    expect(listProposals(app.db, { state: "pending", kind: "memory", limit: 10 }).entries.map(p => p.ref.id)).toEqual(["same"]);
-    expect(listProposals(app.db, { space: "private", limit: 10 }).entries).toHaveLength(3);
-    expect(listProposals(app.db, { space: "project-a", limit: 10 }).entries).toHaveLength(3);
-    expect(listProposals(app.db, { space: "other", limit: 10 })).toEqual({ entries: [], next: null });
-    const first = listProposals(app.db, { limit: 1 });
+    await insertProposal(app.db, entry("page", "newer", "2026-12-02T12:00:00.000Z"));
+    await insertProposal(app.db, entry("memory", "same"));
+    await insertProposal(app.db, { ...entry("memory", "older", "2026-11-30T12:00:00.000Z"), state: "rejected", nativeState: "rejected" });
+    expect((await listProposals(app.db, { state: "pending", kind: "memory", limit: 10 })).entries.map(p => p.ref.id)).toEqual(["same"]);
+    expect((await listProposals(app.db, { space: "private", limit: 10 })).entries).toHaveLength(3);
+    expect((await listProposals(app.db, { space: "project-a", limit: 10 })).entries).toHaveLength(3);
+    expect(await listProposals(app.db, { space: "other", limit: 10 })).toEqual({ entries: [], next: null });
+    const first = await listProposals(app.db, { limit: 1 });
     expect(first.entries[0].ref.id).toBe("newer");
-    const second = listProposals(app.db, { limit: 1, cursor: first.next! });
+    const second = await listProposals(app.db, { limit: 1, cursor: first.next! });
     expect(second.entries[0].ref.id).toBe("same");
-    const third = listProposals(app.db, { limit: 1, cursor: second.next! });
+    const third = await listProposals(app.db, { limit: 1, cursor: second.next! });
     expect(third.entries[0].ref.id).toBe("older");
     expect(third.next).toBeNull();
-    expect(() => listProposals(app.db, { limit: 0 })).toThrow(/条数/);
-    expect(() => listProposals(app.db, { limit: 201 })).toThrow(/条数/);
-    expect(() => listProposals(app.db, { limit: 1, cursor: Buffer.from('[1,2,3]').toString('base64url') })).toThrow(/游标/);
+    await expect(() => listProposals(app.db, { limit: 0 })).rejects.toThrow(/条数/);
+    await expect(() => listProposals(app.db, { limit: 201 })).rejects.toThrow(/条数/);
+    await expect(() => listProposals(app.db, { limit: 1, cursor: Buffer.from('[1,2,3]').toString('base64url') })).rejects.toThrow(/游标/);
   } finally { app.db.close(); }
 });
 
@@ -115,13 +115,13 @@ function originalProvider(id: string, entries: Proposal[]): ProposalKind {
 }
 
 it.each([1, 2, 3, 4, 7, 200])("两路原表加新表按时间、kind、id 稳定翻页，不丢不重（limit=%s）", async limit => {
-  const app = testApp(), caller = { userId: "reader", runId: null };
+  const app = await testApp(), caller = { userId: "reader", runId: null };
   const left = originalProvider("alpha", [entry("alpha", "recent", "2026-12-02T12:00:00.000Z"),
     { ...entry("alpha", "a"), nativeState: "merged" }, entry("alpha", "same"), entry("alpha", "old", "2026-11-30T12:00:00.000Z")]);
   const right = originalProvider("omega", [entry("omega", "recent", "2026-12-02T12:00:00.000Z"), entry("omega", "same")]);
   try {
-    insertProposal(app.db, entry("middle", "same"));
-    insertProposal(app.db, entry("middle", "z"));
+    await insertProposal(app.db, entry("middle", "same"));
+    await insertProposal(app.db, entry("middle", "z"));
     const seen: Proposal[] = [];
     let cursor: string | undefined;
     for (let count = 0; count < 10; count++) {

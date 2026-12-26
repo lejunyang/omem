@@ -15,7 +15,7 @@ it("names the synchronous step and what started before a stall", async () => {
   startLoopMonitor({ thresholdMs: 150 });
   await sleep(250);
   mark("GET /api/example");
-  syncSpan("示例同步步骤", () => busy(400));
+  await syncSpan("示例同步步骤", () => busy(400));
   await sleep(250);
   const stats = loopStats();
   expect(stats.stalls.length).toBeGreaterThanOrEqual(1);
@@ -27,15 +27,15 @@ it("names the synchronous step and what started before a stall", async () => {
   expect(stats.delay?.maxMs).toBeGreaterThanOrEqual(250);
   expect(warn.mock.calls.some((c) => String(c[0]).includes("事件循环卡了") && String(c[0]).includes("示例同步步骤"))).toBe(true);
   // Short steps are not kept.
-  syncSpan("很快的步骤", () => busy(5));
+  await syncSpan("很快的步骤", () => busy(5));
   expect(loopStats().slowestSync.some((s) => s.name === "很快的步骤")).toBe(false);
 });
 
-it("times SQL through the db helpers", () => {
-  const app = testApp();
+it("times SQL through the db helpers", async () => {
+  const app = await testApp();
   try {
-    all(app.db, "with recursive x(n) as (values(0) union all select n+1 from x where n < 3000000) select sum(n) s from x");
-    run(app.db, "select 1");
+    await all(app.db, "with recursive x(n) as (values(0) union all select n+1 from x where n < 3000000) select sum(n) s from x");
+    await run(app.db, "select 1");
     const slow = loopStats().slowestSync;
     expect(slow.some((s) => s.name.startsWith("sql with recursive x(n)"))).toBe(true);
     expect(slow.some((s) => s.name === "sql select 1")).toBe(false);
@@ -43,20 +43,20 @@ it("times SQL through the db helpers", () => {
 });
 
 it("loads vectors in the search process while the main thread keeps running", async () => {
-  const app = testApp();
+  const app = await testApp();
   const n = 40_000;
   const dims = 256;
   try {
-    const src = upsertSource(app, { spaceId: "personal", kind: "note", uri: "bulk", title: "批量", text: "x" }).id;
-    run(app.db, "delete from chunks where source_id = ?", src);
-    run(app.db, "begin");
+    const src = (await upsertSource(app, { spaceId: "personal", kind: "note", uri: "bulk", title: "批量", text: "x" })).id;
+    await run(app.db, "delete from chunks where source_id = ?", src);
+    await run(app.db, "begin");
     const ins = app.db.prepare("insert into chunks(source_id, space_id, ord, kind, line_start, line_end, text, embedding) values(?,?,?,?,?,?,?,?)");
     const v = new Float32Array(dims);
     for (let i = 0; i < n; i++) {
       for (let k = 0; k < dims; k++) v[k] = Math.sin(i + k);
       ins.run(src, "personal", i, "window", 1, 1, `c${i}`, new Uint8Array(v.buffer.slice(0)));
     }
-    run(app.db, "commit");
+    await run(app.db, "commit");
     const reader = readProcess(app, "vector");
     let last = performance.now();
     let maxGap = 0;
@@ -77,7 +77,7 @@ it("counts stalls per window under their source, and starts a new window when ta
   startLoopMonitor({ thresholdMs: 150 });
   await sleep(150);
   takeLoopWindow();
-  timed("定时：示例", () => busy(350));
+  await timed("定时：示例", () => busy(350));
   await sleep(200);
   mark("GET /api/example");
   busy(350);

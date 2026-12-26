@@ -1,6 +1,7 @@
 // B0（docs/v2/restructure/context.md §2.4 “共享 read_source/search/write_file/upsert_item”“检索”两行）：关着的种类和子类
 // 在候选读取之前就排掉，占不了 top K；显式 id、路径、分享条目、按引用读都绕不过去；共用的写入工具拒绝写关着的子类并说清
 // 是哪个种类、为什么关着。全开时检索结果和改前逐条相同（公开集 nDCG@10 的对照见 scripts/eval-retrieval.ts）。
+import { seqMap } from "../../../src/core/seq.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "../../../src/main.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
@@ -24,7 +25,7 @@ import { manifestSchema } from "../../../src/kernel/modules/plugins/registry.ts"
 import type { Reranker, Retriever } from "../../../src/kernel/modules/plugins/types.ts";
 import { fakeEmbedder, testApp } from "../../helpers.ts";
 
-type App = ReturnType<typeof testApp>;
+type App = Awaited<ReturnType<typeof testApp>>;
 const apps: App[] = [];
 const undo: (() => void)[] = [];
 afterEach(() => {
@@ -35,19 +36,19 @@ afterEach(() => {
   vi.restoreAllMocks();
   for (const app of apps.splice(0)) { closeReadProcess(app); app.db.close(); }
 });
-const open = () => { const app = testApp(); apps.push(app); return app; };
+const open = async () => { const app = await testApp(); apps.push(app); return app; };
 const tool = (app: App): ToolContext => ({ app, userId: "owner", runId: null, actor: "agent", spaceId: "personal", spaces: null, tools: null });
 const off = (...kinds: string[]) => syncModules({ context: { disabled: kinds } });
 
 /** 70 data definitions that outrank 5 ordinary notes for “refund”: more than the 60 candidates a route reads. */
-function crowded(app: App) {
-  const defs = Array.from({ length: 70 }, (_, i) => upsertSource(app, {
+async function crowded(app: App) {
+  const defs = await seqMap(Array.from({ length: 70 }), async (_, i) => (await upsertSource(app, {
     spaceId: "personal", kind: "work", uri: `work/数据/口径/示例系统/退款${i}.md`, title: `refund 口径 ${i}`, text: `refund refund refund rule ${i}`,
-  }).id);
-  const notes = Array.from({ length: 5 }, (_, i) => upsertSource(app, {
+  })).id);
+  const notes = await seqMap(Array.from({ length: 5 }), async (_, i) => (await upsertSource(app, {
     spaceId: "personal", kind: "note", uri: `note-${i}`, title: `note ${i}`,
     text: `refund mentioned once in note ${i}, among many other words about shipping, orders, invoices and customers`,
-  }).id);
+  })).id);
   return { defs, notes };
 }
 const ids = async (app: App, opts: Partial<SearchOptions> = {}, query = "refund") =>
@@ -82,8 +83,8 @@ describe("子类端口", () => {
 
 describe("检索在候选前过滤", () => {
   it("关着的口径占满 top K 时，全文和符号之外的普通材料照样拿到前 5；再开逐条恢复", async () => {
-    const app = open();
-    const { defs, notes } = crowded(app);
+    const app = await open();
+    const { defs, notes } = await crowded(app);
     const before = await search(app, "refund", { userId: "owner", limit: 5 });
     expect(before.map(h => h.sourceId).every(id => defs.includes(id!))).toBe(true);
     off("definitions");
@@ -98,10 +99,10 @@ describe("检索在候选前过滤", () => {
   });
 
   it("向量路同样在扫描里跳过，关着的片段不占前 K", async () => {
-    const app = open();
+    const app = await open();
     app.config.embeddings.provider = "local";
     setEmbedderForTests(fakeEmbedder());
-    const { defs, notes } = crowded(app);
+    const { defs, notes } = await crowded(app);
     while (await embedPending(app)) {}
     const vectorOnly = { routes: { fts: false, symbol: false } };
     expect((await ids(app, vectorOnly)).every(id => defs.includes(id))).toBe(true);
@@ -110,10 +111,10 @@ describe("检索在候选前过滤", () => {
   });
 
   it("聊天、关注的经验关着：按材料的 kind 和路径排掉，读也读不到", async () => {
-    const app = open();
-    const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "chat:group-a/2026-12", title: "项目 A 群", text: "小王：refund 的回调又失败了" }).id;
-    const lessons = upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/关注/值班/经验.md", title: "经验", text: "refund 回调失败先查签名" }).id;
-    const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "退款文档", title: "退款文档", text: "refund 回调的说明" }).id;
+    const app = await open();
+    const chat = (await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "chat:group-a/2026-12", title: "项目 A 群", text: "小王：refund 的回调又失败了" })).id;
+    const lessons = (await upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/关注/值班/经验.md", title: "经验", text: "refund 回调失败先查签名" })).id;
+    const doc = (await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "退款文档", title: "退款文档", text: "refund 回调的说明" })).id;
     expect((await ids(app)).sort()).toEqual([chat, lessons, doc].sort());
     off("chats", "cases");
     expect(await ids(app)).toEqual([doc]);
@@ -122,12 +123,12 @@ describe("检索在候选前过滤", () => {
   });
 
   it("关着的页面、记忆整类不查；页面里关着的子类（工作近况、人物卡、案例页）不进候选", async () => {
-    const app = open();
-    writePage(app, "personal", "state/work", { meta: { title: "工作近况" }, body: "退款流程本周在推进" });
-    writePage(app, "personal", "people/小王", { meta: { title: "小王" }, body: "小王负责退款流程" });
-    writePage(app, "personal", "cases/退款失败", { meta: { title: "退款失败" }, body: "退款流程卡住时先查回调" });
-    writePage(app, "personal", "guides/退款", { meta: { title: "退款指南" }, body: "退款流程的说明" });
-    remember(app, { spaceId: "personal", kind: "fact", content: "退款流程由小王负责" });
+    const app = await open();
+    await writePage(app, "personal", "state/work", { meta: { title: "工作近况" }, body: "退款流程本周在推进" });
+    await writePage(app, "personal", "people/小王", { meta: { title: "小王" }, body: "小王负责退款流程" });
+    await writePage(app, "personal", "cases/退款失败", { meta: { title: "退款失败" }, body: "退款流程卡住时先查回调" });
+    await writePage(app, "personal", "guides/退款", { meta: { title: "退款指南" }, body: "退款流程的说明" });
+    await remember(app, { spaceId: "personal", kind: "fact", content: "退款流程由小王负责" });
     const kinds = async () => (await search(app, "退款流程", { userId: "owner", limit: 20 })).map(h => `${h.type}:${h.path}`).sort();
     const all = await kinds();
     expect(all).toEqual(expect.arrayContaining(["page:state/work", "page:people/小王", "page:cases/退款失败", "page:guides/退款", "memory:fact"]));
@@ -142,11 +143,11 @@ describe("检索在候选前过滤", () => {
 
 describe("显式 id 和读写工具", () => {
   it("read_source 按 id、路径、按引用读都拒绝关着的口径，说清是哪个种类；记忆关着时 mem: 也拒绝", async () => {
-    const app = open();
+    const app = await open();
     const write = await callTool(tool(app), "write_file", { space: "personal", path: "数据/口径/示例系统/订单.md", content: "# 订单\n\n- 系统：示例系统\n\n只统计已提交的。" });
     expect(write.isError, write.text).toBe(false);
     const id = /src:([\w-]+)/.exec(write.text)![1];
-    const memory = remember(app, { spaceId: "personal", kind: "fact", content: "订单口径只算已提交的" });
+    const memory = await remember(app, { spaceId: "personal", kind: "fact", content: "订单口径只算已提交的" });
     off("definitions", "memory");
     for (const source of [`src:${id}`, id, "work/数据/口径/示例系统/订单.md"]) {
       const read = await callTool(tool(app), "read_source", { source });
@@ -170,22 +171,22 @@ describe("显式 id 和读写工具", () => {
   });
 
   it("口径关着：write_file 写不了、挪进挪出都不行，列表、扫描和按种类筛选都看不到；普通工作文件照常", async () => {
-    const app = open();
-    const def = upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/数据/口径/示例系统/订单.md", title: "订单", text: "订单口径：只统计 refund 之外的" }).id;
+    const app = await open();
+    const def = (await upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/数据/口径/示例系统/订单.md", title: "订单", text: "订单口径：只统计 refund 之外的" })).id;
     const plain = await callTool(tool(app), "write_file", { space: "personal", path: "报告/本周", content: "本周 refund 的情况" });
     const plainId = /src:([\w-]+)/.exec(plain.text)![1];
     off("definitions");
     const write = await callTool(tool(app), "write_file", { space: "personal", path: "数据/口径/示例系统/新的.md", content: "# 新的" });
     expect(write.isError).toBe(true);
     expect(write.text).toContain("口径（definitions）已关闭：设置 context.disabled 关掉了，不能写工作文件 数据/口径/示例系统/新的.md");
-    expect(one(app.db, "select 1 from sources where uri = 'work/数据/口径/示例系统/新的.md'")).toBeUndefined();
+    expect(await one(app.db, "select 1 from sources where uri = 'work/数据/口径/示例系统/新的.md'")).toBeUndefined();
     for (const [source, path] of [[plainId, "数据/口径/示例系统/挪进来.md"], [def, "报告/挪出去"]]) {
       const moved = await callTool(tool(app), "move_file", { source, path, why: "整理" });
       expect(moved.isError, path).toBe(true);
       expect(moved.text).toContain("口径（definitions）已关闭");
     }
     expect((await callTool(tool(app), "write_file", { space: "personal", path: "报告/本周", content: "改了：refund 已处理" })).isError).toBe(false);
-    expect(listSources(app, { spaceId: "personal", kind: "work" }).sources.map(s => s.id)).toEqual([plainId]);
+    expect((await listSources(app, { spaceId: "personal", kind: "work" })).sources.map(s => s.id)).toEqual([plainId]);
     const listed = await callTool(tool(app), "list_sources", { space: "personal", under: "", depth: 4 });
     expect(listed.text).not.toContain(def);
     const scanned = await callTool(tool(app), "scan", { terms: ["refund"], space: "personal" });
@@ -193,16 +194,16 @@ describe("显式 id 和读写工具", () => {
     expect(scanned.text).not.toContain(def);
     expect(await ids(app, { sourceKinds: ["work"] })).toEqual([plainId]);
     syncModules({});
-    expect(listSources(app, { spaceId: "personal", kind: "work" }).sources.map(s => s.id).sort()).toEqual([def, plainId].sort());
+    expect((await listSources(app, { spaceId: "personal", kind: "work" })).sources.map(s => s.id).sort()).toEqual([def, plainId].sort());
   });
 
   it("线关着：upsert_item 不建线、不改线、不挂上也不移出线，write_file 不挂到线上，按线的时间线引用也不读；普通事项照常", async () => {
-    const app = open();
-    const line = upsertItem(app, undefined, { kind: "line", title: "项目 A 的发布" }, "user");
-    const child = upsertItem(app, undefined, { title: "核对发布清单" }, "user");
-    setParent(app, child.id, line.id);
-    const src = upsertSource(app, { spaceId: "personal", kind: "note", uri: "发布说明", title: "发布说明", text: "发布前先跑回归" }).id;
-    const key = one<{ sync_key: string }>(app.db, "select sync_key from item_events where item_id = ? and sync_key != '' limit 1", line.id)!.sync_key;
+    const app = await open();
+    const line = await upsertItem(app, undefined, { kind: "line", title: "项目 A 的发布" }, "user");
+    const child = await upsertItem(app, undefined, { title: "核对发布清单" }, "user");
+    await setParent(app, child.id, line.id);
+    const src = (await upsertSource(app, { spaceId: "personal", kind: "note", uri: "发布说明", title: "发布说明", text: "发布前先跑回归" })).id;
+    const key = (await one<{ sync_key: string }>(app.db, "select sync_key from item_events where item_id = ? and sync_key != '' limit 1", line.id))!.sync_key;
     syncModules({ modules: { disabled: ["lines"] } });
     const refused = [
       { kind: "line", title: "项目 B 的上线" },
@@ -216,8 +217,8 @@ describe("显式 id 和读写工具", () => {
       expect(r.isError, JSON.stringify(args)).toBe(true);
       expect(r.text).toContain("工作线（lines）已关闭：模块 lines 关着");
     }
-    expect(one(app.db, "select 1 from items where title = '项目 B 的上线'")).toBeUndefined();
-    expect(one<{ parent_id: string }>(app.db, "select parent_id from items where id = ?", child.id)!.parent_id).toBe(line.id);
+    expect(await one(app.db, "select 1 from items where title = '项目 B 的上线'")).toBeUndefined();
+    expect((await one<{ parent_id: string }>(app.db, "select parent_id from items where id = ?", child.id))!.parent_id).toBe(line.id);
     const todo = await callTool(tool(app), "upsert_item", { title: "给小王回邮件" });
     expect(todo.isError, todo.text).toBe(false);
     const noted = await callTool(tool(app), "upsert_item", { id: child.id, note: "清单核对了一半" });
@@ -235,12 +236,12 @@ describe("显式 id 和读写工具", () => {
 
 describe("向插件发送候选", () => {
   it("插件召回不再问关着的种类，回读时排掉关着的子类；交给插件重排的候选里也没有", async () => {
-    const app = open();
+    const app = await open();
     const api = registerProcessHooks(manifestSchema.parse({ id: "demo", name: "示例", permissions: { retriever: true, reranker: true } }), undo);
-    const def = upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/数据/口径/示例系统/退款.md", title: "退款口径", text: "退款口径 refund" }).id;
-    const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "退款说明", title: "退款说明", text: "退款说明 refund" }).id;
-    writePage(app, "personal", "people/小王", { meta: { title: "小王" }, body: "小王 refund" });
-    writePage(app, "personal", "guides/退款", { meta: { title: "退款指南" }, body: "退款指南 refund" });
+    const def = (await upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/数据/口径/示例系统/退款.md", title: "退款口径", text: "退款口径 refund" })).id;
+    const doc = (await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "退款说明", title: "退款说明", text: "退款说明 refund" })).id;
+    await writePage(app, "personal", "people/小王", { meta: { title: "小王" }, body: "小王 refund" });
+    await writePage(app, "personal", "guides/退款", { meta: { title: "退款指南" }, body: "退款指南 refund" });
     const lookup = vi.fn<Retriever["search"]>(async () => [
       { type: "source", id: def }, { type: "source", id: doc }, { type: "page", id: "personal/people/小王" }, { type: "page", id: "personal/guides/退款" },
     ]);
@@ -267,11 +268,11 @@ describe("向插件发送候选", () => {
   });
 
   it("浏览器侧栏：引用这个网址的页面里没有关着的子类，页面关着时整组不出", async () => {
-    const app = open();
+    const app = await open();
     const url = "https://wiki.example.com/refund";
-    const id = upsertSource(app, { spaceId: "personal", kind: "web", uri: url, title: "退款页", text: "退款页正文" }).id;
-    writePage(app, "personal", "people/小王", { meta: { title: "小王" }, body: `[退款](src:${id}#L1-L1)` }, { commit: false });
-    writePage(app, "personal", "guides/退款", { meta: { title: "退款指南" }, body: `[退款](src:${id}#L1-L1)` }, { commit: false });
+    const id = (await upsertSource(app, { spaceId: "personal", kind: "web", uri: url, title: "退款页", text: "退款页正文" })).id;
+    await writePage(app, "personal", "people/小王", { meta: { title: "小王" }, body: `[退款](src:${id}#L1-L1)` }, { commit: false });
+    await writePage(app, "personal", "guides/退款", { meta: { title: "退款指南" }, body: `[退款](src:${id}#L1-L1)` }, { commit: false });
     const wiki = async () => (await browserContext(app, "owner", { url })).groups.find(g => g.id === "wiki")?.items.map(p => (p as { slug: string }).slug).sort();
     const sources = async () => (await browserContext(app, "owner", { url })).groups.find(g => g.id === "url-sources")?.items.map(p => (p as { id: string }).id);
     expect(await wiki()).toEqual(["guides/退款", "people/小王"]);
@@ -284,8 +285,8 @@ describe("向插件发送候选", () => {
   });
 
   it("本机重排拿到的也只有开着的", async () => {
-    const app = open();
-    crowded(app);
+    const app = await open();
+    await crowded(app);
     const seen: string[][] = [];
     setRerankerForTests((_q, passages) => { seen.push(passages); return passages.map(() => 0.5); });
     app.config.rerank = { ...app.config.rerank, enabled: true };

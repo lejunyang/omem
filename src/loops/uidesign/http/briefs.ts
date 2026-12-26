@@ -1,3 +1,4 @@
+import { seqMap } from "../../../core/seq.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -17,13 +18,13 @@ export function registerUiDesignRoutes(server: FastifyInstance, app: App, who: (
   server.get("/api/uidesign/briefs", async (req) => {
     const r = query.safeParse(req.query ?? {});
     if (!r.success) throw new HttpError(400, r.error.issues.map((i) => `${i.path.join(".")}：${i.message}`).join("；"));
-    return listBriefs(app, who(req), { spaceId: r.data.space, status: r.data.status, limit: r.data.limit }).map((b) => forWeb(b, who(req)));
+    return seqMap(await listBriefs(app, who(req), { spaceId: r.data.space, status: r.data.status, limit: r.data.limit }), (b) => forWeb(b, who(req)));
   });
-  server.get("/api/uidesign/briefs/:id", async (req) => forWeb(readBrief(app, who(req), (req.params as { id: string }).id), who(req)));
+  server.get("/api/uidesign/briefs/:id", async (req) => forWeb(await readBrief(app, who(req), (req.params as { id: string }).id), who(req)));
   /** For the web page: the designer's name, and the item's title when the viewer may read its space. */
-  function forWeb(b: UiBrief, userId: string) {
-    const spaces = accessibleSpaces(app, userId);
-    const item = b.itemId ? findItem(app, b.itemId) : null;
-    return { ...b, designerName: nameForOthers(app, b.designer), itemTitle: item && (!spaces || spaces.includes(item.spaceId)) ? item.title : null };
+  async function forWeb(b: UiBrief, userId: string) {
+    const spaces = await accessibleSpaces(app, userId);
+    const item = b.itemId ? await findItem(app, b.itemId) : null;
+    return { ...b, designerName: await nameForOthers(app, b.designer), itemTitle: item && (!spaces || spaces.includes(item.spaceId)) ? item.title : null };
   }
 }

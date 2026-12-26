@@ -81,17 +81,17 @@ const toUser = (r: Row): User => ({
 /** Can act: not disabled, not waiting for approval. */
 export const activeUser = (u: User | null | undefined): u is User => !!u && !u.disabledAt && u.status === "active";
 
-export function getUser(app: App, id: string): User {
-  const r = one<Row>(app.db, "select * from users where id = ?", id);
+export async function getUser(app: App, id: string): Promise<User> {
+  const r = await one<Row>(app.db, "select * from users where id = ?", id);
   if (!r) throw new HttpError(404, `用户不存在：${id}`);
   return toUser(r);
 }
-export function findUser(app: App, id: string): User | null {
-  const r = one<Row>(app.db, "select * from users where id = ?", id);
+export async function findUser(app: App, id: string): Promise<User | null> {
+  const r = await one<Row>(app.db, "select * from users where id = ?", id);
   return r ? toUser(r) : null;
 }
-export function listUsers(app: App) {
-  return all<Row>(app.db, "select * from users order by created_at").map(toUser);
+export async function listUsers(app: App) {
+  return (await all<Row>(app.db, "select * from users order by created_at")).map(toUser);
 }
 
 /** The personal space of a user: `personal` for the owner, `personal-<id>` for others. */
@@ -103,63 +103,63 @@ export function personalSpaceId(userId: string) {
 export const normalEmail = (e: string | null | undefined) => (e ?? "").trim().toLowerCase() || null;
 
 /** Another person's account (any state) with this email, or null. */
-export function emailHolder(app: App, email: string | null | undefined, except?: string): User | null {
+export async function emailHolder(app: App, email: string | null | undefined, except?: string): Promise<User | null> {
   const e = normalEmail(email);
   if (!e) return null;
-  const r = one<Row>(app.db, "select * from users where email = ? and kind = 'person' and id != ? order by created_at limit 1", e, except ?? "");
+  const r = await one<Row>(app.db, "select * from users where email = ? and kind = 'person' and id != ? order by created_at limit 1", e, except ?? "");
   return r ? toUser(r) : null;
 }
 
-export function createUser(app: App, input: { name: string; id?: string; role?: string; status?: UserStatus; email?: string | null; avatar?: string | null }) {
+export async function createUser(app: App, input: { name: string; id?: string; role?: string; status?: UserStatus; email?: string | null; avatar?: string | null }) {
   // The email's local part when there is one (it is usually the person's account name elsewhere too), else
   // the name. A name that is mostly not Latin (“用户 u200”) slugs to stray dashes; the personal space's id would not match.
   const fromEmail = normalEmail(input.email)?.split("@")[0].replace(/[._+]+/g, "-");
   let id = slugify(input.id ?? (fromEmail || input.name)).replace(/[^a-z0-9-]/g, "").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "") || `u${Date.now().toString(36)}`;
-  if (findUser(app, id)) {
+  if (await findUser(app, id)) {
     // Someone logging in for the first time has no say in the id: take the next free one.
     if (input.id) throw new HttpError(409, `用户已存在：${id}`);
     let n = 2;
-    while (findUser(app, `${id}-${n}`)) n++;
+    while (await findUser(app, `${id}-${n}`)) n++;
     id = `${id}-${n}`;
   }
-  run(app.db, "insert into users(id,name,role,status,email,avatar,created_at) values(?,?,?,?,?,?,?)", id, input.name, input.role ?? "member", input.status ?? "active", normalEmail(input.email), input.avatar ?? null, now());
+  await run(app.db, "insert into users(id,name,role,status,email,avatar,created_at) values(?,?,?,?,?,?,?)", id, input.name, input.role ?? "member", input.status ?? "active", normalEmail(input.email), input.avatar ?? null, now());
   const sp = personalSpaceId(id);
-  if (!findSpace(app, sp)) createSpace(app, { id: sp, name: `${input.name} 的个人空间`, kind: "personal" });
-  run(app.db, "update spaces set owner_id = ? where id = ?", id, sp);
-  addMember(app, sp, id, "manager");
-  grantLibraryReaders(app, id);
+  if (!await findSpace(app, sp)) await createSpace(app, { id: sp, name: `${input.name} 的个人空间`, kind: "personal" });
+  await run(app.db, "update spaces set owner_id = ? where id = ?", id, sp);
+  await addMember(app, sp, id, "manager");
+  await grantLibraryReaders(app, id);
   return getUser(app, id);
 }
 
 /** Validate space grants before creating accounts or consuming an invitation. */
-export function requireMembershipSpace(app: App, spaceId: string, userId?: string) {
-  const space = one<{ kind: string; owner_id: string }>(app.db, "select kind,owner_id from spaces where id=?", spaceId);
+export async function requireMembershipSpace(app: App, spaceId: string, userId?: string) {
+  const space = await one<{ kind: string; owner_id: string }>(app.db, "select kind,owner_id from spaces where id=?", spaceId);
   if (!space) throw new HttpError(404, `空间不存在：${spaceId}`);
   if (space.kind === "personal" && space.owner_id !== userId) throw new HttpError(400, "个人空间不能添加其他成员，请使用共享空间");
 }
 
 /** A space role (src/kernel/identity/permissions.ts): reader | contributor | editor | manager, or a custom one. */
-export function addMember(app: App, spaceId: string, userId: string, role = "reader") {
-  getUser(app, userId);
-  requireMembershipSpace(app, spaceId, userId);
-  const r = findRole(app, role === "owner" ? "manager" : role);
+export async function addMember(app: App, spaceId: string, userId: string, role = "reader") {
+  await getUser(app, userId);
+  await requireMembershipSpace(app, spaceId, userId);
+  const r = await findRole(app, role === "owner" ? "manager" : role);
   if (!r || r.scope !== "space") throw new HttpError(400, `不是空间角色：${role}`);
-  run(app.db, "insert into space_members(space_id,user_id,role) values(?,?,?) on conflict(space_id,user_id) do update set role = excluded.role", spaceId, userId, r.id);
+  await run(app.db, "insert into space_members(space_id,user_id,role) values(?,?,?) on conflict(space_id,user_id) do update set role = excluded.role", spaceId, userId, r.id);
 }
-export function removeMember(app: App, spaceId: string, userId: string) {
-  run(app.db, "delete from space_members where space_id = ? and user_id = ?", spaceId, userId);
+export async function removeMember(app: App, spaceId: string, userId: string) {
+  await run(app.db, "delete from space_members where space_id = ? and user_id = ?", spaceId, userId);
 }
 /** A user's global role (admin, member, viewer or a custom one); the owner's stays. */
-export function setUserRole(app: App, userId: string, role: string) {
+export async function setUserRole(app: App, userId: string, role: string) {
   if (userId === OWNER) throw new HttpError(400, "本人的角色不能改");
-  const r = findRole(app, role);
+  const r = await findRole(app, role);
   if (!r || r.scope !== "global" || r.id === "owner") throw new HttpError(400, `不是可以分配的全局角色：${role}`);
-  getUser(app, userId);
-  run(app.db, "update users set role = ? where id = ?", r.id, userId);
+  await getUser(app, userId);
+  await run(app.db, "update users set role = ? where id = ?", r.id, userId);
 }
 
 /** Spaces a user may read. Null means unrestricted access. */
-export function accessibleSpaces(app: App, userId: string): string[] | null {
+export async function accessibleSpaces(app: App, userId: string): Promise<string[] | null> {
   return spacesWith(app, userId, "space.read");
 }
 /**
@@ -168,26 +168,26 @@ export function accessibleSpaces(app: App, userId: string): string[] | null {
  * against their own spaces, so the conversation's space does not turn them away; their turn works
  * (and keeps what it writes) in their own personal space instead.
  */
-export function turnSpaceFor(app: App, userId: string, spaceId: string): string {
-  const allowed = accessibleSpaces(app, userId);
+export async function turnSpaceFor(app: App, userId: string, spaceId: string): Promise<string> {
+  const allowed = await accessibleSpaces(app, userId);
   if (allowed === null || allowed.includes(spaceId)) return spaceId;
   const own = personalSpaceId(userId);
-  return allowed.includes(own) || findSpace(app, own) ? own : (allowed[0] ?? spaceId);
+  return allowed.includes(own) || await findSpace(app, own) ? own : (allowed[0] ?? spaceId);
 }
 /** Owners may inspect other conversations only in the spaces they can still read.
  * A member's own conversation can be attached to a group filed elsewhere. */
-export function canReadConversation(app: App, userId: string, conversation: { user_id: string; space_id: string }) {
-  return userId === OWNER ? can(app, userId, "space.read", conversation.space_id) : conversation.user_id === userId;
+export async function canReadConversation(app: App, userId: string, conversation: { user_id: string; space_id: string }) {
+  return userId === OWNER ? await can(app, userId, "space.read", conversation.space_id) : conversation.user_id === userId;
 }
 
 /** May write memories, items and originals in the space (Wiki pages need `wiki.write`). */
-export function canWrite(app: App, userId: string, spaceId: string) {
+export async function canWrite(app: App, userId: string, spaceId: string) {
   return can(app, userId, "memory.write", spaceId);
 }
 
 /** Combine a run's own scope with what its user may see. */
-export function scopeFor(app: App, userId: string, requested: string[] | null): string[] | null {
-  const allowed = accessibleSpaces(app, userId);
+export async function scopeFor(app: App, userId: string, requested: string[] | null): Promise<string[] | null> {
+  const allowed = await accessibleSpaces(app, userId);
   if (allowed === null) return requested;
   if (requested === null) return allowed;
   return requested.filter((s) => allowed.includes(s));
@@ -200,17 +200,18 @@ export function scopeFor(app: App, userId: string, requested: string[] | null): 
  * owner without a lookup. A channel that registers a configured identity (kernel/identity/channel-ids) has its
  * owner's id recorded in `identities` first (`ensureConfiguredIdentity`).
  */
-const channelOwners = new Map<string, { app: App; owner: () => string }>();
+type ChannelOwner = { app: App; owner: () => string | Promise<string> };
+const channelOwners = new Map<string, ChannelOwner>();
 /** Plugin channels read their owner's binding from current settings; unloading removes it. */
-export function registerChannelOwner(app: App, channel: string, owner: () => string) {
-  const entry = { app, owner };
+export function registerChannelOwner(app: App, channel: string, owner: () => string | Promise<string>) {
+  const entry: ChannelOwner = { app, owner };
   channelOwners.set(channel, entry);
   return () => { if (channelOwners.get(channel) === entry) channelOwners.delete(channel); };
 }
-function configuredOwner(app: App, channel: string, externalId: string) {
+async function configuredOwner(app: App, channel: string, externalId: string) {
   const c = app.config;
   const plugin = channelOwners.get(channel);
-  const owner = plugin?.app === app ? plugin.owner() : "";
+  const owner = plugin?.app === app ? await plugin.owner() : "";
   return (
     (!!owner && owner === externalId) ||
     (channel === "telegram" && !!c.telegram.ownerChatId && String(c.telegram.ownerChatId) === externalId) ||
@@ -225,19 +226,19 @@ function configuredOwner(app: App, channel: string, externalId: string) {
  * recorded. A row someone else already holds of the id is left as it is; while the settings name the id, it
  * still resolves to the person they name, as before. Only the row's first write is audited; later calls read.
  */
-export function ensureConfiguredIdentity(app: App, input: { channel: string; externalId: string; ownerUserId: string }): string | null | undefined {
+export async function ensureConfiguredIdentity(app: App, input: { channel: string; externalId: string; ownerUserId: string }): Promise<string | null | undefined> {
   const hit = configuredChannelIdentityOf(input.channel)?.resolve(app, input.externalId, input.ownerUserId);
   if (!hit) return undefined;
-  if (!activeUser(findUser(app, hit.userId))) return null;
-  if (identityOwner(app, input.channel, input.externalId) === null) {
+  if (!activeUser(await findUser(app, hit.userId))) return null;
+  if (await identityOwner(app, input.channel, input.externalId) === null) {
     const appId = hit.appId ?? null;
-    const added = run(
+    const added = (await run(
       app.db,
       `insert into identities(channel,external_id,user_id,created_at,kind,tenant,app_id,display,verified_at) values(?,?,?,?,?,?,?,?,?)
        on conflict(channel,external_id) do nothing`,
       input.channel, input.externalId, hit.userId, now(), hit.kind ?? "login", "", appId, "", now(),
-    ).changes;
-    if (added) audit(app, "system", `${input.channel}.identity.configured`, hit.userId, { externalId: input.externalId, appId });
+    )).changes;
+    if (added) await audit(app, "system", `${input.channel}.identity.configured`, hit.userId, { externalId: input.externalId, appId });
   }
   return hit.userId;
 }
@@ -246,16 +247,16 @@ export function ensureConfiguredIdentity(app: App, input: { channel: string; ext
  * Who sent a channel message; null for people who are not users. The owner is asked of the channel's
  * settings by the owner's account: while it cannot act, the ids the settings name are nobody's.
  */
-export function resolveIdentity(app: App, channel: string, externalId: string | number | undefined | null): string | null {
+export async function resolveIdentity(app: App, channel: string, externalId: string | number | undefined | null): Promise<string | null> {
   if (externalId === undefined || externalId === null || externalId === "") return null;
   const id = String(externalId);
-  const owner = findUser(app, OWNER);
+  const owner = await findUser(app, OWNER);
   const ownerUserId = activeUser(owner) ? owner.id : null;
   // Asked with the owner's account also while it cannot act: then the settings' id is nobody's, not whoever else holds a row of it.
-  const named = owner ? ensureConfiguredIdentity(app, { channel, externalId: id, ownerUserId: owner.id }) : undefined;
+  const named = owner ? await ensureConfiguredIdentity(app, { channel, externalId: id, ownerUserId: owner.id }) : undefined;
   if (named !== undefined) return named;
-  if (configuredOwner(app, channel, id)) return ownerUserId;
-  const r = one<{ user_id: string }>(app.db, "select i.user_id from identities i join users u on u.id = i.user_id where i.channel = ? and i.external_id = ? and u.disabled_at is null and u.status = 'active'", channel, id);
+  if (await configuredOwner(app, channel, id)) return ownerUserId;
+  const r = await one<{ user_id: string }>(app.db, "select i.user_id from identities i join users u on u.id = i.user_id where i.channel = ? and i.external_id = ? and u.disabled_at is null and u.status = 'active'", channel, id);
   return r?.user_id ?? null;
 }
 
@@ -266,11 +267,11 @@ export function resolveIdentity(app: App, channel: string, externalId: string | 
 export type IdentityKind = "login" | "alias";
 export type Identity = { channel: string; external_id: string; user_id: string; kind: IdentityKind; tenant: string; app_id: string | null; display: string; created_at: string; verified_at: string | null };
 
-export function linkIdentity(app: App, userId: string, channel: string, externalId: string, opts: { kind?: IdentityKind; tenant?: string; appId?: string | null; display?: string; verified?: boolean } = {}) {
-  withinTx(app.db, () => {
-    getUser(app, userId);
+export async function linkIdentity(app: App, userId: string, channel: string, externalId: string, opts: { kind?: IdentityKind; tenant?: string; appId?: string | null; display?: string; verified?: boolean } = {}) {
+  await withinTx(app.db, async () => {
+    await getUser(app, userId);
     const kind = opts.kind ?? (channel.startsWith("lark") && externalId.startsWith("ou_") ? "alias" : "login");
-    run(
+    await run(
       app.db,
       `insert into identities(channel,external_id,user_id,created_at,kind,tenant,app_id,display,verified_at) values(?,?,?,?,?,?,?,?,?)
      on conflict(channel,external_id) do update set user_id = excluded.user_id, kind = excluded.kind,
@@ -282,21 +283,21 @@ export function linkIdentity(app: App, userId: string, channel: string, external
     );
   });
 }
-export function identitiesOf(app: App, userId: string) {
+export async function identitiesOf(app: App, userId: string) {
   return all<Identity>(app.db, "select * from identities where user_id = ? order by kind, created_at", userId);
 }
 /** Who an identity belongs to (whatever their status), or null. */
-export function identityOwner(app: App, channel: string, externalId: string): string | null {
-  return one<{ user_id: string }>(app.db, "select user_id from identities where channel = ? and external_id = ?", channel, externalId)?.user_id ?? null;
+export async function identityOwner(app: App, channel: string, externalId: string): Promise<string | null> {
+  return (await one<{ user_id: string }>(app.db, "select user_id from identities where channel = ? and external_id = ?", channel, externalId))?.user_id ?? null;
 }
-export function unlinkIdentity(app: App, channel: string, externalId: string) {
-  return run(app.db, "delete from identities where channel = ? and external_id = ?", channel, externalId).changes > 0;
+export async function unlinkIdentity(app: App, channel: string, externalId: string) {
+  return (await run(app.db, "delete from identities where channel = ? and external_id = ?", channel, externalId)).changes > 0;
 }
 
-export function updateUser(app: App, id: string, patch: { name?: string; status?: UserStatus; email?: string | null; avatar?: string | null; settings?: UserSettings; disabled?: boolean }) {
-  const u = getUser(app, id);
+export async function updateUser(app: App, id: string, patch: { name?: string; status?: UserStatus; email?: string | null; avatar?: string | null; settings?: UserSettings; disabled?: boolean }) {
+  const u = await getUser(app, id);
   if (id === OWNER && (patch.disabled || patch.status === "pending")) throw new HttpError(400, "不能停用本人");
-  run(
+  await run(
     app.db,
     "update users set name = ?, status = ?, email = ?, avatar = ?, settings = ?, disabled_at = ? where id = ?",
     patch.name ?? u.name,
@@ -309,19 +310,19 @@ export function updateUser(app: App, id: string, patch: { name?: string; status?
   );
   if (patch.disabled !== undefined || patch.status) {
     // Becoming active by any entry (approved, enabled again) makes them a reader of the library space.
-    if (!activeUser(u)) grantLibraryReaders(app, id);
-    app.events.emit("member-access", id);
+    if (!activeUser(u)) await grantLibraryReaders(app, id);
+    await app.events.emit("member-access", id);
   }
   return getUser(app, id);
 }
 
 // ---- API tokens --------------------------------------------------------------
 
-export function createApiToken(app: App, userId: string, label = "", client = "") {
-  return withinTx(app.db, () => {
-    getUser(app, userId);
+export async function createApiToken(app: App, userId: string, label = "", client = "") {
+  return withinTx(app.db, async () => {
+    await getUser(app, userId);
     const token = "om_" + randomBytes(24).toString("base64url");
-    run(app.db, "insert into api_tokens(token_hash,user_id,label,created_at,client) values(?,?,?,?,?)", sha256(token), userId, label, now(), client);
+    await run(app.db, "insert into api_tokens(token_hash,user_id,label,created_at,client) values(?,?,?,?,?)", sha256(token), userId, label, now(), client);
     return token;
   });
 }
@@ -330,20 +331,20 @@ export function createApiToken(app: App, userId: string, label = "", client = ""
  * A person's own API tokens for the account page (`omem login`, `omem user token`): paired devices
  * and other servers (`peer:` / `fed:`) are managed under devices. `id` is the start of the hash.
  */
-export function ownTokens(app: App, userId: string) {
-  return all<{ token_hash: string; label: string; client: string; created_at: string; last_used_at: string | null }>(
+export async function ownTokens(app: App, userId: string) {
+  return (await all<{ token_hash: string; label: string; client: string; created_at: string; last_used_at: string | null }>(
     app.db,
     "select token_hash, label, client, created_at, last_used_at from api_tokens where user_id = ? and label not like 'peer:%' and label not like 'fed:%' order by created_at",
     userId,
-  ).map((t) => ({ id: t.token_hash.slice(0, 16), label: t.label, client: t.client, createdAt: t.created_at, lastUsedAt: t.last_used_at }));
+  )).map((t) => ({ id: t.token_hash.slice(0, 16), label: t.label, client: t.client, createdAt: t.created_at, lastUsedAt: t.last_used_at }));
 }
 
-export function revokeOwnToken(app: App, userId: string, id: string) {
+export async function revokeOwnToken(app: App, userId: string, id: string) {
   if (!/^[0-9a-f]{16}$/.test(id)) return false;
-  return run(app.db, "delete from api_tokens where user_id = ? and substr(token_hash, 1, 16) = ? and label not like 'peer:%' and label not like 'fed:%'", userId, id).changes > 0;
+  return (await run(app.db, "delete from api_tokens where user_id = ? and substr(token_hash, 1, 16) = ? and label not like 'peer:%' and label not like 'fed:%'", userId, id)).changes > 0;
 }
 
-export function listApiTokens(app: App, userId?: string) {
+export async function listApiTokens(app: App, userId?: string) {
   return all<{ user_id: string; label: string; created_at: string; last_used_at: string | null }>(
     app.db,
     `select user_id, label, created_at, last_used_at from api_tokens${userId ? " where user_id = ?" : ""} order by created_at`,
@@ -352,10 +353,10 @@ export function listApiTokens(app: App, userId?: string) {
 }
 
 /** Revoke a user's tokens by label (a pairing is `peer:<label>`); returns how many. */
-export function revokeApiTokens(app: App, userId: string, label: string) {
-  return withinTx(app.db, () => {
-    const n = all(app.db, "select 1 from api_tokens where user_id = ? and label = ?", userId, label).length;
-    run(app.db, "delete from api_tokens where user_id = ? and label = ?", userId, label);
+export async function revokeApiTokens(app: App, userId: string, label: string) {
+  return withinTx(app.db, async () => {
+    const n = (await all(app.db, "select 1 from api_tokens where user_id = ? and label = ?", userId, label)).length;
+    await run(app.db, "delete from api_tokens where user_id = ? and label = ?", userId, label);
     return n;
   });
 }
@@ -364,28 +365,28 @@ export function revokeApiTokens(app: App, userId: string, label: string) {
  * Devices holding a pairing token of the owner (`omem peer invite`, label `peer:<label>`). `id` is
  * the start of the token's hash: enough to revoke one when several share a label, useless as a token.
  */
-export function pairedTokens(app: App) {
-  return all<{ token_hash: string; label: string; created_at: string; last_used_at: string | null }>(
+export async function pairedTokens(app: App) {
+  return (await all<{ token_hash: string; label: string; created_at: string; last_used_at: string | null }>(
     app.db,
     "select token_hash, label, created_at, last_used_at from api_tokens where user_id = ? and label like 'peer:%' order by created_at",
     OWNER,
-  ).map((t) => ({ id: t.token_hash.slice(0, 16), label: t.label.slice(5), createdAt: t.created_at, lastUsedAt: t.last_used_at }));
+  )).map((t) => ({ id: t.token_hash.slice(0, 16), label: t.label.slice(5), createdAt: t.created_at, lastUsedAt: t.last_used_at }));
 }
 
-export function revokePairedToken(app: App, id: string) {
+export async function revokePairedToken(app: App, id: string) {
   if (!/^[0-9a-f]{16}$/.test(id)) return false;
-  return withinTx(app.db, () => {
-    const r = one<{ token_hash: string }>(app.db, "select token_hash from api_tokens where user_id = ? and label like 'peer:%' and substr(token_hash, 1, 16) = ?", OWNER, id);
-    if (r) run(app.db, "delete from api_tokens where token_hash = ?", r.token_hash);
+  return withinTx(app.db, async () => {
+    const r = await one<{ token_hash: string }>(app.db, "select token_hash from api_tokens where user_id = ? and label like 'peer:%' and substr(token_hash, 1, 16) = ?", OWNER, id);
+    if (r) await run(app.db, "delete from api_tokens where token_hash = ?", r.token_hash);
     return !!r;
   });
 }
 
 /** Revoke the token itself (a paired device unpairing, `/api/peer/unpair`); true when it existed. */
-export function revokeTokenValue(app: App, token: string) {
-  return withinTx(app.db, () => {
-    const n = all(app.db, "select 1 from api_tokens where token_hash = ?", sha256(token)).length;
-    run(app.db, "delete from api_tokens where token_hash = ?", sha256(token));
+export async function revokeTokenValue(app: App, token: string) {
+  return withinTx(app.db, async () => {
+    const n = (await all(app.db, "select 1 from api_tokens where token_hash = ?", sha256(token))).length;
+    await run(app.db, "delete from api_tokens where token_hash = ?", sha256(token));
     return n > 0;
   });
 }
@@ -394,41 +395,41 @@ export function revokeTokenValue(app: App, token: string) {
  * The user a bearer token stands for: the configured token is the owner's.
  * @apart When a token was last used is only shown: each request writes it, and none waits for another over it.
  */
-export function userForToken(app: App, token: string): string | null {
+export async function userForToken(app: App, token: string): Promise<string | null> {
   if (!token) return null;
   if (app.config.token && sameSecret(token, app.config.token)) return OWNER;
-  const r = one<{ user_id: string }>(app.db, "select t.user_id from api_tokens t join users u on u.id = t.user_id where t.token_hash = ? and u.disabled_at is null and u.status = 'active'", sha256(token));
-  if (r) run(app.db, "update api_tokens set last_used_at = ? where token_hash = ?", now(), sha256(token));
+  const r = await one<{ user_id: string }>(app.db, "select t.user_id from api_tokens t join users u on u.id = t.user_id where t.token_hash = ? and u.disabled_at is null and u.status = 'active'", sha256(token));
+  if (r) await run(app.db, "update api_tokens set last_used_at = ? where token_hash = ?", now(), sha256(token));
   return r?.user_id ?? null;
 }
 
-export function userName(app: App, userId: string | null | undefined) {
+export async function userName(app: App, userId: string | null | undefined) {
   if (!userId || userId === OWNER) return "本人";
-  return findUser(app, userId)?.name ?? userId;
+  return (await findUser(app, userId))?.name ?? userId;
 }
 /**
  * A person as someone else reads the name: the owner by their own name (“本人” is the owner's word for
  * themselves). An owner who never set one in omem goes by the name of their Feishu login, else “主人”.
  */
-export function nameForOthers(app: App, userId: string | null | undefined, knownName?: string) {
-  if (userId && userId !== OWNER) return knownName ?? userName(app, userId);
-  const n = findUser(app, OWNER)?.name?.trim();
+export async function nameForOthers(app: App, userId: string | null | undefined, knownName?: string) {
+  if (userId && userId !== OWNER) return knownName ?? await userName(app, userId);
+  const n = (await findUser(app, OWNER))?.name?.trim();
   if (n && n !== "本人") return n;
-  return one<{ value: string }>(app.db, "select value from kv where key = 'owner_lark_name'")?.value || "主人";
+  return (await one<{ value: string }>(app.db, "select value from kv where key = 'owner_lark_name'"))?.value || "主人";
 }
 /** Who an item waits for, as shown: `user:<id>` by the person's name, anything else as it was written. */
-export const waitingName = <T extends string | null>(app: App, waitingOn: T): T | string =>
-  waitingOn?.startsWith("user:") ? nameForOthers(app, waitingOn.slice(5)) : waitingOn;
+export const waitingName = async <T extends string | null>(app: App, waitingOn: T): Promise<T | string> =>
+  waitingOn?.startsWith("user:") ? await nameForOthers(app, waitingOn.slice(5)) : waitingOn;
 /**
  * Host wording as someone other than the owner reads it. The host's own texts call the owner “本人”;
  * only for texts the host wrote (a refusal, a status line), never for what a person or a model wrote,
  * where the word may mean anyone.
  */
-export function wordingForOthers(app: App, text: string) {
-  return text.includes("本人") ? text.replaceAll("本人", nameForOthers(app, OWNER)) : text;
+export async function wordingForOthers(app: App, text: string) {
+  return text.includes("本人") ? text.replaceAll("本人", await nameForOthers(app, OWNER)) : text;
 }
 /** The owner's name as their lark-cli login knows it (channels/lark-auth.ts, at start): `nameForOthers` falls back to it. */
-export function noteOwnerLarkName(app: App, name: string | null | undefined) {
+export async function noteOwnerLarkName(app: App, name: string | null | undefined) {
   const n = name?.trim();
-  if (n) run(app.db, "insert into kv(key,value) values('owner_lark_name', ?) on conflict(key) do update set value = excluded.value", n.slice(0, 80));
+  if (n) await run(app.db, "insert into kv(key,value) values('owner_lark_name', ?) on conflict(key) do update set value = excluded.value", n.slice(0, 80));
 }

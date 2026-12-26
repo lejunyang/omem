@@ -1,3 +1,4 @@
+import { seqEach } from "../src/core/seq.ts";
 /**
  * LongMemEval (cleaned, _s variant) on omem: each question's chat history is
  * stored as sources in its own space, then the assistant role answers using
@@ -85,10 +86,10 @@ async function sessionRecall() {
   lib.config.embeddings.provider = vector ? "local" : "none";
   const qs = picked.filter((q) => !q.question_id.endsWith("_abs") && q.answer_session_ids?.length);
   const t0 = Date.now();
-  for (const q of qs) loadInto(lib, q);
+  for (const q of qs) await loadInto(lib, q);
   console.error(`loaded ${qs.length} questions in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
   if (vector) for (let n = await embedPending(lib, 64); n; n = await embedPending(lib, 64));
-  const sessionOf = new Map(all<{ id: string; uri: string }>(lib.db, "select id, uri from sources").map((r) => [r.id, r.uri.replace(/^session-|\.md$/g, "")]));
+  const sessionOf = new Map((await all<{ id: string; uri: string }>(lib.db, "select id, uri from sources")).map((r) => [r.id, r.uri.replace(/^session-|\.md$/g, "")]));
   const dcg = (rel: boolean[]) => rel.reduce((s, r, i) => s + (r ? 1 / Math.log2(i + 2) : 0), 0);
   type Acc = { n: number; r5: number; r10: number; all10: number; ndcg: number };
   const zero = (): Acc => ({ n: 0, r5: 0, r10: 0, all10: 0, ndcg: 0 });
@@ -126,18 +127,18 @@ function sessionText(session: Q["haystack_sessions"][number], date: string) {
 }
 
 /** One space per question; one chat source per history session (uri session-<id>.md). */
-function loadInto(target: import("../src/core/app.ts").App, q: Q) {
+async function loadInto(target: import("../src/core/app.ts").App, q: Q) {
   const spaceId = spaceOf(q);
-  if (findSpace(target, spaceId)) return spaceId;
-  createSpace(target, { id: spaceId, name: spaceId, kind: "personal" });
-  q.haystack_sessions.forEach((session, i) => {
+  if (await findSpace(target, spaceId)) return spaceId;
+  await createSpace(target, { id: spaceId, name: spaceId, kind: "personal" });
+  await seqEach(q.haystack_sessions, async (session, i) => {
     const date = q.haystack_dates[i];
-    upsertSource(target, { spaceId, kind: "chat", uri: `session-${q.haystack_session_ids[i]}.md`, title: `Chat ${date}`, text: sessionText(session, date), meta: { date } });
+    await upsertSource(target, { spaceId, kind: "chat", uri: `session-${q.haystack_session_ids[i]}.md`, title: `Chat ${date}`, text: sessionText(session, date), meta: { date } });
   });
   return spaceId;
 }
 
-function load(q: Q) {
+async function load(q: Q) {
   return loadInto(app, q);
 }
 
@@ -164,7 +165,7 @@ async function judge(q: Q, response: string): Promise<{ ok: boolean; raw: string
 }
 
 async function solve(q: Q) {
-  const spaceId = load(q);
+  const spaceId = await load(q);
   const started = Date.now();
   let answer = "";
   let error = "";
@@ -222,7 +223,7 @@ async function fromMemories() {
         // What an earlier try that did not finish left there.
         await rm(dir, { recursive: true, force: true });
         const steps = worldSteps({ dir: what => join(dir, `${String(++n).padStart(3, "0")}-${what}`), work: dir, spaceId, config, keys: readKeys(home), timeoutMs: 30 * 60_000 });
-        let library = emptyLibrary(join(dir, "start"), { id: spaceId, name: spaceId, kind: "personal" });
+        let library = await emptyLibrary(join(dir, "start"), { id: spaceId, name: spaceId, kind: "personal" });
         for (const day of groupBy(sessions, (s) => s.at.slice(0, 10)).values()) library = (await steps.write(library, { at: day.at(-1)!.at, materials: day.map(({ at: _at, ...m }) => m) })).home;
         // LoCoMo asks everything when the last session is held.
         for (const [at, asked] of groupBy(qs, (q) => [moment(q.question_date), sessions.at(-1)!.at].sort()[1])) for (const a of await steps.ask(library, at, asked.map((q) => ({ id: q.question_id, question: q.question })))) answers.set(a.id, a.answer);

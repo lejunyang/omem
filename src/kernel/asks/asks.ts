@@ -1,7 +1,8 @@
+import { seqFilter } from "../../core/seq.ts";
 import { emitTelemetry } from "../modules/plugins/telemetry/telemetry.ts";
 import { telemetryRunScope } from "../modules/plugins/telemetry/telemetry-context.ts";
 import type { App } from "../../core/app.ts";
-import { all, one, run, tx, withinTx } from "../../core/db.ts";
+import { all, one, run, tx, withinTx, dbTurn, dbStart, dbBegun, dbEvent, dbAfter } from "../../core/db.ts";
 import { HttpError, newId, now, truncate, webLink } from "../../core/util.ts";
 import { addressAsk, addressedTo, requireAnswerer, saveAddressedAsk, type AnswerPolicy, type AskAddress } from "./recipients.ts";
 import { OPTION_LABEL_MAX, fieldsText, hasUi, normalizeAnswers, summarizeAnswers, viewText, type AskUi, type ViewComponent } from "./ui-blocks.ts";
@@ -133,35 +134,34 @@ export function toAsk(r: Row, requester?: string): Ask {
   };
 }
 
-export function markAskSent(app: App, id: string) {
-  run(app.db, "update asks set context = json_remove(json_set(coalesce(context,'{}'), '$.sentAt', ?), '$.deferredUntil') where id = ?", now(), id);
+export async function markAskSent(app: App, id: string) {
+  await run(app.db, "update asks set context = json_remove(json_set(coalesce(context,'{}'), '$.sentAt', ?), '$.deferredUntil') where id = ?", now(), id);
 }
 
-function askRow(app: App, id: string): Row {
-  const r = one<Row>(app.db, "select * from asks where id = ?", id);
+async function askRow(app: App, id: string): Promise<Row> {
+  const r = await one<Row>(app.db, "select * from asks where id = ?", id);
   if (!r) throw new HttpError(404, `没有这个提问：${id}`);
   return r;
 }
 
-export function getAsk(app: App, id: string, requester?: string): Ask {
-  return toAsk(askRow(app, id), requester);
+export async function getAsk(app: App, id: string, requester?: string): Promise<Ask> {
+  return toAsk(await askRow(app, id), requester);
 }
 
-export function addressedAsk(app: App, id: string, userId: string): Ask {
-  const row = askRow(app, id);
-  if (!addressedTo(app, row, userId)) throw new HttpError(404, "没有这个提问");
+export async function addressedAsk(app: App, id: string, userId: string): Promise<Ask> {
+  const row = await askRow(app, id);
+  if (!await addressedTo(app, row, userId)) throw new HttpError(404, "没有这个提问");
   return toAsk(row, userId);
 }
 
-export function listAsks(app: App, opts: { status?: Ask["status"]; conversationId?: string; userId?: string; runId?: string; limit?: number } = {}): Ask[] {
+export async function listAsks(app: App, opts: { status?: Ask["status"]; conversationId?: string; userId?: string; runId?: string; limit?: number } = {}): Promise<Ask[]> {
   const where = ["json_extract(context, '$.notificationOnly') is not 1"];
   const params: string[] = [];
   if (opts.status) where.push("status = ?") && params.push(opts.status);
   if (opts.conversationId) where.push("conversation_id = ?") && params.push(opts.conversationId);
   if (opts.userId) where.push("(user_id = ? or id in (select ask_id from ask_other_recipients where user_id=?))") && params.push(opts.userId, opts.userId);
   if (opts.runId) where.push("run_id = ?") && params.push(opts.runId);
-  return all<Row>(app.db, `select * from asks where ${where.join(" and ")} order by created_at desc limit ${opts.limit ?? 50}`, ...params)
-    .filter(r => !opts.userId || addressedTo(app, r, opts.userId)).map(r => toAsk(r, opts.userId));
+  return (await seqFilter(await all<Row>(app.db, `select * from asks where ${where.join(" and ")} order by created_at desc limit ${opts.limit ?? 50}`, ...params), async r => !opts.userId || await addressedTo(app, r, opts.userId))).map(r => toAsk(r, opts.userId));
 }
 
 /** Channels that show asks (the Feishu bot registers one); `closed` updates what was shown once it is settled. */
@@ -172,25 +172,25 @@ export function addAskSink(s: Sink) {
 }
 
 /** The conversation a run belongs to (answers come back there). */
-export function conversationOfRun(app: App, runId: string | null): string | null {
+export async function conversationOfRun(app: App, runId: string | null): Promise<string | null> {
   if (!runId) return null;
-  const r = one<{ input: string }>(app.db, "select input from runs where id = ?", runId);
+  const r = await one<{ input: string }>(app.db, "select input from runs where id = ?", runId);
   const input = r ? (JSON.parse(r.input) as { conversationId?: string; threadId?: string }) : {};
   return input.conversationId ?? input.threadId ?? null;
 }
 
-export function createAsk(
+export async function createAsk(
   app: App,
   input: AskAddress & { runId: string | null; conversationId?: string | null; kind?: AskKind; question: string; options?: AskOption[]; allowText?: boolean; tool?: string; args?: Record<string, unknown>; context?: Record<string, unknown>; ui?: AskUi | null },
-): Ask {
+): Promise<Ask> {
   const id = newId("ask");
   const kind = input.kind ?? "question";
-  const { recipient, context, others } = addressAsk(app, input);
+  const { recipient, context, others } = await addressAsk(app, input);
   const options = (input.options ?? []).filter((o) => o.label.trim()).slice(0, 6).map((o) => ({ label: o.label.trim().slice(0, OPTION_LABEL_MAX).trimEnd(), ...(o.message?.trim() ? { message: o.message.trim().slice(0, 2000) } : {}), ...(o.style === "default" ? { style: o.style } : {}) }));
   // An agent's newer suggestions replace its older ones in the same conversation.
-  const conversationId = input.conversationId !== undefined ? input.conversationId : conversationOfRun(app, input.runId);
-  if (kind === "suggestion" && conversationId && !input.context?.steps) cancelOpen(app, conversationId, "suggestion");
-  saveAddressedAsk(app, id, others, () => run(
+  const conversationId = input.conversationId !== undefined ? input.conversationId : await conversationOfRun(app, input.runId);
+  if (kind === "suggestion" && conversationId && !input.context?.steps) await cancelOpen(app, conversationId, "suggestion");
+  await saveAddressedAsk(app, id, others, () => run(
     app.db,
     "insert into asks(id,run_id,conversation_id,user_id,kind,question,options,allow_text,tool,args,context,ui,status,consumed,created_at) values(?,?,?,?,?,?,?,?,?,?,?,?,'pending',0,?)",
     id,
@@ -207,16 +207,16 @@ export function createAsk(
     hasUi(input.ui) ? JSON.stringify(input.ui) : null,
     now(),
   ));
-  const ask = getAsk(app, id);
-  emitTelemetry(app, "ask.opened", () => ({ ...telemetryRunScope(app, ask.runId), userId: ask.userId,
+  const ask = await getAsk(app, id);
+  emitTelemetry(app, "ask.opened", async () => ({ ...await telemetryRunScope(app, ask.runId), userId: ask.userId,
     entity: { kind: "ask", id }, fields: { metrics: { kind: ask.kind }, meta: { title: ask.question } } }));
   if (input.context?.notificationOnly) return ask; // Its notification owns visibility and timing.
-  app.emit({ type: "ask", id, status: "pending", conversationId: ask.conversationId });
-  nudgePlugin(app, ask.conversationId);
+  await app.emit({ type: "ask", id, status: "pending", conversationId: ask.conversationId });
+  await nudgePlugin(app, ask.conversationId);
   // Suggestions belong under the reply: shown once the run has delivered it (settleAsks / showSuggestions).
   // `held`: something else may settle it within moments (releaseAsk shows it if not); the web lists it meanwhile.
   // `noCard`: never a card of its own; the web lists it and a digest names it (loops/flows/takeover.ts ownerStep).
-  if (kind !== "suggestion" && !input.context?.afterReply && !input.context?.held && !input.context?.noCard) void show(app, ask);
+  if (kind !== "suggestion" && !input.context?.afterReply && !input.context?.held && !input.context?.noCard) { await dbStart(() => show(app, ask)); }
   return ask;
 }
 
@@ -226,44 +226,44 @@ export function createAsk(
  * waits. False when it was settled meanwhile or was never held.
  */
 export async function releaseAsk(app: App, id: string): Promise<boolean> {
-  const changed = run(app.db, "update asks set context = json_remove(context, '$.held') where id = ? and status = 'pending' and json_extract(context, '$.held') is not null", id).changes;
+  const changed = (await run(app.db, "update asks set context = json_remove(context, '$.held') where id = ? and status = 'pending' and json_extract(context, '$.held') is not null", id)).changes;
   if (!changed) return false;
-  await show(app, getAsk(app, id));
+  await show(app, await getAsk(app, id));
   return true;
 }
 
 /** The pending asks still held back (releaseAsk), oldest first: whoever held them decides when they go out. */
-export function heldAsks(app: App): (Ask & { held: string })[] {
-  return all<Row>(app.db, "select * from asks where status = 'pending' and json_extract(context, '$.held') is not null order by created_at").map((r) => ({ ...toAsk(r), held: String(JSON.parse(r.context ?? "{}").held) }));
+export async function heldAsks(app: App): Promise<(Ask & { held: string })[]> {
+  return (await all<Row>(app.db, "select * from asks where status = 'pending' and json_extract(context, '$.held') is not null order by created_at")).map((r) => ({ ...toAsk(r), held: String(JSON.parse(r.context ?? "{}").held) }));
 }
 
 /**
  * What became of an ask after it was answered or closed — its handler finished (“已推送到 feature/x”):
  * kept on it and shown on its card, in place of a separate message saying the same.
  */
-export function setAskResult(app: App, id: string, result: string) {
-  const changed = run(app.db, "update asks set result = ? where id = ? and status != 'pending'", truncate(result, 4000), id).changes;
-  if (changed) closed(app, getAsk(app, id));
+export async function setAskResult(app: App, id: string, result: string) {
+  const changed = (await run(app.db, "update asks set result = ? where id = ? and status != 'pending'", truncate(result, 4000), id)).changes;
+  if (changed) await closed(app, await getAsk(app, id));
 }
 
 /** Return still-unanswered worker questions to their original conversations on opt-out. */
 export async function restoreWorkerQuestions(app: App, taskId: string) {
-  const task = one<{ thread_id: string }>(app.db, "select thread_id from long_tasks where id=?", taskId)!;
-  for (const { id } of all<{ id: string }>(app.db, `select id from asks where conversation_id=? and status='pending'
+  const task = (await one<{ thread_id: string }>(app.db, "select thread_id from long_tasks where id=?", taskId))!;
+  for (const { id } of await all<{ id: string }>(app.db, `select id from asks where conversation_id=? and status='pending'
     and json_extract(context,'$.handler') in ('supervisor-questions','supervisor-brief','supervisor-ai')`, task.thread_id))
-    cancelAsk(app, id, "本人已退出跟进");
-  const rows = all<{ id: string }>(app.db, `update asks set context=json_remove(context,'$.supervisorTaskId','$.notificationOnly')
+    await cancelAsk(app, id, "本人已退出跟进");
+  const rows = await all<{ id: string }>(app.db, `update asks set context=json_remove(context,'$.supervisorTaskId','$.notificationOnly')
     where status='pending' and json_extract(context,'$.supervisorTaskId')=? returning id`, taskId);
   for (const { id } of rows) {
-    const ask = getAsk(app, id);
-    app.emit({ type: "ask", id, status: "pending", conversationId: ask.conversationId });
+    const ask = await getAsk(app, id);
+    await app.emit({ type: "ask", id, status: "pending", conversationId: ask.conversationId });
     await show(app, ask);
   }
 }
 
 async function show(app: App, ask: Ask) {
-  app.events.emit("outlet-ask", ask);
-  run(app.db, "update asks set shown_at = coalesce(shown_at, ?) where id = ?", now(), ask.id);
+  await app.events.emit("outlet-ask", ask);
+  await run(app.db, "update asks set shown_at = coalesce(shown_at, ?) where id = ?", now(), ask.id);
   // Asked of someone else: only they see it (their Feishu private chat, else their notifications), never the
   // asker's chat. One message: the card says whose assistant asks, a notice beside it would only repeat it.
   if (ask.askedBy) {
@@ -276,7 +276,7 @@ async function show(app: App, ask: Ask) {
     }
     const { notify } = await import("./notify.ts");
     const { nameForOthers } = await import("../../core/users.ts");
-    notify(app, { askId: ask.id, userId: ask.userId, title: `${nameForOthers(app, ask.askedBy)} 的助手请你回答`, body: truncate(ask.question, 300), link: `#/ui/${ask.id}` });
+    await notify(app, { askId: ask.id, userId: ask.userId, title: `${await nameForOthers(app, ask.askedBy)} 的助手请你回答`, body: truncate(ask.question, 300), link: `#/ui/${ask.id}` });
     return;
   }
   for (const s of sinks) {
@@ -288,7 +288,7 @@ async function show(app: App, ask: Ask) {
   }
   // No card for it: the web shows asks itself; text chats get a numbered list (a number picks);
   // an ask with no conversation is a notification pointing to the web.
-  const channel = ask.conversationId ? one<{ channel: string }>(app.db, "select channel from conversations where id = ?", ask.conversationId)?.channel : null;
+  const channel = ask.conversationId ? (await one<{ channel: string }>(app.db, "select channel from conversations where id = ?", ask.conversationId))?.channel : null;
   if (channel && (await import("../channels/registry.ts")).channelOf(app, channel)) {
     const { deliverToThread } = await import("../agent/session/inbox.ts");
     await deliverToThread(app, ask.conversationId!, askText(ask, app), { ask: ask.id });
@@ -296,7 +296,7 @@ async function show(app: App, ask: Ask) {
     const { notify } = await import("./notify.ts");
     // The notification leads to the question's own page, where it is answered with its buttons (a
     // notification has no box to reply in, so it does not ask for a reply).
-    notify(app, { askId: ask.id, userId: ask.userId, title: ask.stageCard ? `${ask.stageCard.title} · ${ask.stageCard.itemTitle}` : ask.kind === "approval" ? "有操作等你批准" : "有问题等你回答", body: askNotice(ask), link: ask.stageCard ? `#${ask.stageCard.flowUrl.split("#").at(-1)}` : `#/ui/${ask.id}` });
+    await notify(app, { askId: ask.id, userId: ask.userId, title: ask.stageCard ? `${ask.stageCard.title} · ${ask.stageCard.itemTitle}` : ask.kind === "approval" ? "有操作等你批准" : "有问题等你回答", body: askNotice(ask), link: ask.stageCard ? `#${ask.stageCard.flowUrl.split("#").at(-1)}` : `#/ui/${ask.id}` });
   }
 }
 
@@ -332,7 +332,7 @@ export function askText(ask: Ask, app?: App) {
 /** Show a finished run's suggestions now (a channel that has just posted the reply calls this). */
 export async function showSuggestions(app: App, runId: string) {
   await deliverViews(app, runId);
-  for (const r of all<Row>(app.db, "select * from asks where run_id = ? and (kind = 'suggestion' or json_extract(context, '$.afterReply') = 1) and json_extract(context, '$.noCard') is null and status = 'pending' and shown_at is null order by created_at", runId)) await show(app, toAsk(r));
+  for (const r of await all<Row>(app.db, "select * from asks where run_id = ? and (kind = 'suggestion' or json_extract(context, '$.afterReply') = 1) and json_extract(context, '$.noCard') is null and status = 'pending' and shown_at is null order by created_at", runId)) await show(app, toAsk(r));
 }
 
 /**
@@ -348,10 +348,10 @@ export function addViewSink(s: ViewSink) {
 }
 
 async function deliverViews(app: App, runId: string) {
-  const views = all<{ id: string; conversation_id: string | null; title: string; components: string }>(app.db, "select id, conversation_id, title, components from ui_views where run_id = ? and delivered_at is null order by created_at", runId);
+  const views = await all<{ id: string; conversation_id: string | null; title: string; components: string }>(app.db, "select id, conversation_id, title, components from ui_views where run_id = ? and delivered_at is null order by created_at", runId);
   for (const v of views) {
-    if (!run(app.db, "update ui_views set delivered_at = ? where id = ? and delivered_at is null", now(), v.id).changes) continue;
-    const channel = v.conversation_id ? one<{ channel: string }>(app.db, "select channel from conversations where id = ?", v.conversation_id)?.channel : null;
+    if (!(await run(app.db, "update ui_views set delivered_at = ? where id = ? and delivered_at is null", now(), v.id)).changes) continue;
+    const channel = v.conversation_id ? (await one<{ channel: string }>(app.db, "select channel from conversations where id = ?", v.conversation_id))?.channel : null;
     if (!channel || channel === "web" || channel === "cli" || channel.startsWith("plugin:")) continue;
     const shown: ShownView = { id: v.id, runId, conversationId: v.conversation_id!, title: v.title, components: JSON.parse(v.components) };
     let drawn = false;
@@ -370,25 +370,25 @@ async function deliverViews(app: App, runId: string) {
 export const ROUND_ASKS = ["review-done", "review-plan", "review-escalation", "review-retry"];
 
 /** Host asks of a run settled some other way (the owner acted on the web page): their cards stop taking answers. */
-export function cancelHostAsks(app: App, runId: string, handler: string | string[]) {
+export async function cancelHostAsks(app: App, runId: string, handler: string | string[]) {
   const names = Array.isArray(handler) ? handler : [handler];
-  const open = all<Row>(app.db, `select * from asks where run_id = ? and status = 'pending' and json_extract(context, '$.handler') in (${names.map(() => "?").join(",")})`, runId, ...names).map(r => toAsk(r));
+  const open = (await all<Row>(app.db, `select * from asks where run_id = ? and status = 'pending' and json_extract(context, '$.handler') in (${names.map(() => "?").join(",")})`, runId, ...names)).map(r => toAsk(r));
   if (!open.length) return;
-  run(app.db, `update asks set status = 'cancelled', answered_at = ? where id in (${open.map(() => "?").join(",")})`, now(), ...open.map((a) => a.id));
-  for (const a of open) closed(app, { ...a, status: "cancelled" });
+  await run(app.db, `update asks set status = 'cancelled', answered_at = ? where id in (${open.map(() => "?").join(",")})`, now(), ...open.map((a) => a.id));
+  for (const a of open) await closed(app, { ...a, status: "cancelled" });
 }
 
 /** One ask settled some other way (its task was decided on the web): the card stops taking answers. */
 /** `result`: who settled it instead and how; channels show it on the closed card. */
-export function cancelAsk(app: App, id: string, result?: string) {
-  const r = one<Row>(app.db, "select * from asks where id = ? and status = 'pending'", id);
+export async function cancelAsk(app: App, id: string, result?: string) {
+  const r = await one<Row>(app.db, "select * from asks where id = ? and status = 'pending'", id);
   if (!r) return;
   if (JSON.parse(r.context ?? "{}").codeQuestionWorkId) {
-    lapseAsk(app, id, result ?? "编码 Agent 已收回这个问题");
+    await lapseAsk(app, id, result ?? "编码 Agent 已收回这个问题");
     return;
   }
-  run(app.db, "update asks set status = 'cancelled', answered_at = ?, result = coalesce(?, result) where id = ?", now(), result ?? null, id);
-  closed(app, { ...toAsk(r), status: "cancelled", ...(result ? { result } : {}) });
+  await run(app.db, "update asks set status = 'cancelled', answered_at = ?, result = coalesce(?, result) where id = ?", now(), result ?? null, id);
+  await closed(app, { ...toAsk(r), status: "cancelled", ...(result ? { result } : {}) });
 }
 
 /**
@@ -396,32 +396,32 @@ export function cancelAsk(app: App, id: string, result?: string) {
  * stops listing it and its Feishu card turns into a lapsed record without buttons. False when it was
  * no longer open. `as`: the word its card carries in place of “已失效” (Ask.lapsedAs).
  */
-export function lapseAsk(app: App, id: string, reason: string, as?: string) {
-  const r = one<Row>(app.db, "select * from asks where id = ? and status = 'pending'", id);
+export async function lapseAsk(app: App, id: string, reason: string, as?: string) {
+  const r = await one<Row>(app.db, "select * from asks where id = ? and status = 'pending'", id);
   if (!r) return false;
-  const changed = run(app.db, "update asks set status = 'cancelled', answered_at = ?, context = json_set(coalesce(context, '{}'), '$.lapsed', ?, '$.lapsedAs', ?) where id = ? and status = 'pending'", now(), reason, as ?? null, id).changes;
+  const changed = (await run(app.db, "update asks set status = 'cancelled', answered_at = ?, context = json_set(coalesce(context, '{}'), '$.lapsed', ?, '$.lapsedAs', ?) where id = ? and status = 'pending'", now(), reason, as ?? null, id)).changes;
   if (!changed) return false;
-  const ask = getAsk(app, id), context = JSON.parse(r.context ?? "{}");
-  if (ask.handler) askLapses.get(ask.handler)?.(app, ask, context, reason);
+  const ask = await getAsk(app, id), context = JSON.parse(r.context ?? "{}");
+  if (ask.handler) await askLapses.get(ask.handler)?.(app, ask, context, reason);
   if (context.codeQuestionWorkId) {
-    for (const w of [...(waiters.get(id) ?? [])]) w(ask);
-    for (const relay of all<{ id: string }>(app.db, "select id from asks where status='pending' and json_extract(context,'$.codeQuestionId')=?", id)) lapseAsk(app, relay.id, reason);
-  } else closed(app, ask);
+    for (const w of [...(waiters.get(id) ?? [])]) await w(ask);
+    for (const relay of await all<{ id: string }>(app.db, "select id from asks where status='pending' and json_extract(context,'$.codeQuestionId')=?", id)) await lapseAsk(app, relay.id, reason);
+  } else await closed(app, ask);
   return true;
 }
 
-function cancelOpen(app: App, conversationId: string, kind: AskKind) {
-  const open = all<Row>(app.db, "select * from asks where conversation_id = ? and kind = ? and status = 'pending' and json_extract(context,'$.steps') is null", conversationId, kind).map(r => toAsk(r));
+async function cancelOpen(app: App, conversationId: string, kind: AskKind) {
+  const open = (await all<Row>(app.db, "select * from asks where conversation_id = ? and kind = ? and status = 'pending' and json_extract(context,'$.steps') is null", conversationId, kind)).map(r => toAsk(r));
   if (!open.length) return;
-  run(app.db, `update asks set status = 'cancelled', answered_at = ? where id in (${open.map(() => "?").join(",")})`, now(), ...open.map((a) => a.id));
-  for (const a of open) closed(app, { ...a, status: "cancelled" });
+  await run(app.db, `update asks set status = 'cancelled', answered_at = ? where id in (${open.map(() => "?").join(",")})`, now(), ...open.map((a) => a.id));
+  for (const a of open) await closed(app, { ...a, status: "cancelled" });
 }
 
 /** A plugin's page listens to its own events only: tell it a question or view in its session changed. */
-export function nudgePlugin(app: App, conversationId: string | null) {
+export async function nudgePlugin(app: App, conversationId: string | null) {
   if (!conversationId) return;
-  const channel = one<{ channel: string }>(app.db, "select channel from conversations where id = ?", conversationId)?.channel;
-  if (channel?.startsWith("plugin:")) app.emit({ type: "plugin", plugin: channel.slice("plugin:".length), conversationId });
+  const channel = (await one<{ channel: string }>(app.db, "select channel from conversations where id = ?", conversationId))?.channel;
+  if (channel?.startsWith("plugin:")) await app.emit({ type: "plugin", plugin: channel.slice("plugin:".length), conversationId });
 }
 
 /**
@@ -429,53 +429,54 @@ export function nudgePlugin(app: App, conversationId: string | null) {
  * indices stay the same; a host handler can append one choice it understands.
  */
 export async function reviseAsk(app: App, id: string, question: string, addOption?: AskOption, stageCard?: Ask["stageCard"], stageAction?: string, form?: { options: AskOption[]; ui: AskUi; context: Record<string, unknown> }): Promise<Ask> {
-  const before = getAsk(app, id);
+  const before = await getAsk(app, id);
   if (before.status !== "pending") throw new HttpError(409, "这个提问已经结束了");
   if (addOption && before.options.length < 6 && !before.options.some(o => o.label === addOption.label))
-    run(app.db, "update asks set question=?,options=? where id=?", question, JSON.stringify([...before.options, addOption]), id);
-  else run(app.db, "update asks set question=? where id=?", question, id);
-  if (stageCard) run(app.db, "update asks set context=json_patch(context,json(?)) where id=?", JSON.stringify({ stageCard, ...(stageAction ? { action: stageAction } : {}) }), id);
+    await run(app.db, "update asks set question=?,options=? where id=?", question, JSON.stringify([...before.options, addOption]), id);
+  else await run(app.db, "update asks set question=? where id=?", question, id);
+  if (stageCard) await run(app.db, "update asks set context=json_patch(context,json(?)) where id=?", JSON.stringify({ stageCard, ...(stageAction ? { action: stageAction } : {}) }), id);
   // The whole card replaced (one more thing asked on it): its buttons and fields, and what its handler reads.
-  if (form) run(app.db, "update asks set options=?,ui=?,context=? where id=?", JSON.stringify(form.options), JSON.stringify(form.ui), JSON.stringify({ ...JSON.parse(askRow(app, id).context ?? "{}"), ...form.context }), id);
+  if (form) await run(app.db, "update asks set options=?,ui=?,context=? where id=?", JSON.stringify(form.options), JSON.stringify(form.ui), JSON.stringify({ ...JSON.parse((await askRow(app, id)).context ?? "{}"), ...form.context }), id);
   return redrawAsk(app, id);
 }
 export async function redrawAsk(app: App, id: string) {
-  const ask = getAsk(app, id);
-  app.emit({ type: "ask", id, status: ask.status, conversationId: ask.conversationId });
+  const ask = await getAsk(app, id);
+  await app.emit({ type: "ask", id, status: ask.status, conversationId: ask.conversationId });
   for (const s of sinks) await (ask.status === "pending" ? s.revised : s.closed)?.(app, ask).catch(() => {});
   return ask;
 }
 
-function closed(app: App, ask: Ask) {
-  app.events.emit("outlet-close", ask);
-  app.emit({ type: "ask", id: ask.id, status: ask.status, conversationId: ask.conversationId });
-  nudgePlugin(app, ask.conversationId);
-  for (const s of sinks) s.closed?.(app, ask).catch(() => {});
+async function closed(app: App, ask: Ask) {
+  await app.events.emit("outlet-close", ask);
+  await app.emit({ type: "ask", id: ask.id, status: ask.status, conversationId: ask.conversationId });
+  await nudgePlugin(app, ask.conversationId);
+  for (const s of sinks) { dbTurn(() => s.closed?.(app, ask)).catch(() => {}); await dbBegun(); }
 }
 
-const waiters = new Map<string, Set<(a: Ask) => void>>();
+const waiters = new Map<string, Set<(a: Ask) => unknown>>();
 
 /** Wait up to `ms` for an answer; marks it consumed when it arrives while waiting. */
-export function waitForAnswer(app: App, id: string, ms: number, requester?: string): Promise<Ask> {
-  const first = getAsk(app, id, requester);
-  if (first.status !== "pending") return Promise.resolve(consume(app, first));
+export async function waitForAnswer(app: App, id: string, ms: number, requester?: string): Promise<Ask> {
+  const first = await getAsk(app, id, requester);
+  if (first.status !== "pending") return Promise.resolve(await consume(app, first));
   return new Promise((resolve) => {
     const set = waiters.get(id) ?? new Set();
     waiters.set(id, set);
-    const done = (a: Ask) => {
+    const done = async (a: Ask) => {
       clearTimeout(timer);
       set.delete(done);
       if (!set.size) waiters.delete(id);
-      const answer = requester && requester === a.askedBy && requester !== a.userId ? getAsk(app, id, requester) : a;
-      resolve(a.status === "pending" ? a : consume(app, answer));
+      const answer = requester && requester === a.askedBy && requester !== a.userId ? await getAsk(app, id, requester) : a;
+      resolve(a.status === "pending" ? a : await consume(app, answer));
     };
-    const timer = setTimeout(() => done(getAsk(app, id)), ms);
-    set.add(done);
+    const timer = setTimeout(() => dbEvent(async () => done(await getAsk(app, id))), ms);
+    set.add(done); // Then a last look: an answer that came since the first one found nobody to tell.
+    void dbTurn(async () => { const a = await getAsk(app, id); if (a.status !== "pending" && set.has(done)) await done(a); }).catch(() => {});
   });
 }
 
-function consume(app: App, a: Ask): Ask {
-  if (!a.consumed) run(app.db, "update asks set consumed = 1 where id = ?", a.id);
+async function consume(app: App, a: Ask): Promise<Ask> {
+  if (!a.consumed) await run(app.db, "update asks set consumed = 1 where id = ?", a.id);
   return { ...a, consumed: true };
 }
 
@@ -500,7 +501,7 @@ type AnswerInput = { choice?: number | null; text?: string; value?: Record<strin
  * chat message already carried it).
  */
 export async function answerAsk(app: App, id: string, input: AnswerInput): Promise<Ask> {
-  const row = askRow(app, id);
+  const row = await askRow(app, id);
   const before = toAsk(row);
   const context = JSON.parse(row.context ?? "{}") as Record<string, unknown>;
   if (context.steps) return takeGroupStep(app, id, input);
@@ -508,12 +509,12 @@ export async function answerAsk(app: App, id: string, input: AnswerInput): Promi
     throw new HttpError(403, "这个提问交给了发起编码交办的助手");
   const off = disabledAskModule(before.handler);
   if (off && (before.status === "pending" || before.lapsedAs === "模块已关闭")) {
-    lapseAsk(app, id, `模块 ${off} 已关闭`, "模块已关闭");
+    await lapseAsk(app, id, `模块 ${off} 已关闭`, "模块已关闭");
     throw new HttpError(409, `模块 ${off} 已关闭，这张卡不能再回答`);
   }
   const scope = before.handler && askHandlers.get(before.handler)?.scope;
   // An answer tied to a flow must be saved and acted on under the same item lock.
-  if (scope) return scope(app, context, () => recordAnswer(app, getAsk(app, id), context, { ...input, deferEffects: false }));
+  if (scope) return scope(app, context, async () => recordAnswer(app, await getAsk(app, id), context, { ...input, deferEffects: false }));
   return recordAnswer(app, before, context, input);
 }
 
@@ -539,15 +540,15 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
       ? text ?? truncate(JSON.stringify(value), 2000)
       : [option?.label, text].filter(Boolean).join("：") || null;
   const handler = before.handler ? askHandlers.get(before.handler) : undefined;
-  handler?.guard?.(app, before, context, input.by, { ...before, answer, choice: option ? input.choice! : null, answeredBy: input.by }, input.viaCommandCard);
+  await handler?.guard?.(app, before, context, input.by, { ...before, answer, choice: option ? input.choice! : null, answeredBy: input.by }, input.viaCommandCard);
   if (handler?.prepare) await handler.prepare(app, before, context, input.by, { ...before, answer, value, choice: option ? input.choice! : null, answeredBy: input.by });
   const action = before.handler ? askActions.get(before.handler) : undefined;
-  const changed = tx(app.db, () => {
-    if (getAsk(app, id).status !== "pending") throw new HttpError(409, "这个提问已经处理过了");
-    requireAnswerer(app, context, input.by);
+  const changed = await tx(app.db, async () => {
+    if ((await getAsk(app, id)).status !== "pending") throw new HttpError(409, "这个提问已经处理过了");
+    await requireAnswerer(app, context, input.by);
     const answered = { ...before, status: "answered" as const, answer, value, choice: option ? input.choice! : null, approved, answeredBy: input.by };
-    const result = action?.(app, answered, context) ?? handler?.commit?.(app, answered, context);
-    return run(
+    const result = await action?.(app, answered, context) ?? await handler?.commit?.(app, answered, context);
+    return (await run(
       app.db,
       "update asks set status = 'answered', answer = ?, value = ?, choice = ?, approved = ?, answered_at = ?, answered_by = ?, consumed = ?, result = coalesce(?, result) where id = ? and status = 'pending'",
       answer,
@@ -559,32 +560,32 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
       action || input.viaMessage || before.kind === "suggestion" ? 1 : 0,
       result ?? null,
       id,
-    ).changes;
+    )).changes;
   });
   if (!changed) throw new HttpError(409, "这个提问已经回答过了");
-  emitTelemetry(app, "ask.answered", () => ({ ...telemetryRunScope(app, before.runId), userId: before.userId,
+  emitTelemetry(app, "ask.answered", async () => ({ ...await telemetryRunScope(app, before.runId), userId: before.userId,
     entity: { kind: "ask", id }, fields: { metrics: { kind: before.kind, approved }, meta: { title: before.question } } }));
   // Whatever the place it was answered in, the person's choice on a proposal is kept in one record (items/choices.ts).
-  try { noteChoices(app, getAsk(app, id), context); } catch (e) { console.warn(`[omem] 提问 ${id} 的取舍没有记下：${(e as Error).message}`); }
+  try { await noteChoices(app, await getAsk(app, id), context); } catch (e) { console.warn(`[omem] 提问 ${id} 的取舍没有记下：${(e as Error).message}`); }
   // Persist and acknowledge a channel click before running effects that may block on Git.
   const finish = async (): Promise<Ask> => {
     // An approval the host handles itself (a command held by the command rules) has no tool to run.
     if (before.kind === "approval" && executor && !before.handler && (approved || context.operationApproval)) {
-      const r = await Promise.resolve().then(() => {
-        requireAnswerer(app, context, input.by);
+      const r = await Promise.resolve().then(async () => {
+        await requireAnswerer(app, context, input.by);
         const { answerPolicy, ...snapshot } = context;
-        return executor!(app, getAsk(app, id, before.askedBy ?? undefined), snapshot);
+        return executor!(app, await getAsk(app, id, before.askedBy ?? undefined), snapshot);
       }).catch((e: Error) => ({ text: e.message, isError: true }));
-      run(app.db, "update asks set result = ? where id = ?", `${r.isError ? "失败：" : ""}${truncate(forOwner(r.text), 4000)}`, id);
+      await run(app.db, "update asks set result = ? where id = ?", `${r.isError ? "失败：" : ""}${truncate(forOwner(r.text), 4000)}`, id);
     }
-    const ask = getAsk(app, id);
-    if (!context.notificationOnly) closed(app, ask);
+    const ask = await getAsk(app, id);
+    if (!context.notificationOnly) await closed(app, ask);
     if (action) return ask;
     if (handler) {
-      run(app.db, "update asks set consumed = 1 where id = ?", id);
+      await run(app.db, "update asks set consumed = 1 where id = ?", id);
       await handler.handle(app, ask, context);
-      const settled = getAsk(app, id);
-      if (context.notificationOnly) closed(app, settled);
+      const settled = await getAsk(app, id);
+      if (context.notificationOnly) await closed(app, settled);
       return settled;
     }
     if (ask.kind === "suggestion") {
@@ -597,41 +598,41 @@ async function recordAnswer(app: App, before: Ask, context: Record<string, unkno
       return ask;
     }
     const set = waiters.get(id);
-    if (set?.size) for (const w of [...set]) w(ask);
-    else if (!context.codeQuestionWorkId && !ask.consumed && !runActive(app, ask.runId)) await deliverAnswer(app, ask);
+    if (set?.size) for (const w of [...set]) await w(ask);
+    else if (!context.codeQuestionWorkId && !ask.consumed && !await runActive(app, ask.runId)) await deliverAnswer(app, ask);
     return getAsk(app, id);
   };
   if (input.deferEffects && !action) {
-    setTimeout(() => void finish().catch((e) => {
+    setTimeout(() => void dbAfter(() => finish()).catch((e) => dbAfter(async () => {
       console.warn(`[omem] 卡片回答 ${id} 后续处理失败`, e);
-      run(app.db, "update asks set result = ? where id = ?", `失败：${truncate(String(e instanceof Error ? e.message : e), 4000)}`, id);
-      closed(app, getAsk(app, id));
-    }), 50);
+      await run(app.db, "update asks set result = ? where id = ?", `失败：${truncate(String(e instanceof Error ? e.message : e), 4000)}`, id);
+      await closed(app, await getAsk(app, id));
+    })), 50);
     return getAsk(app, id);
   }
   return finish();
 }
 
-function runActive(app: App, runId: string | null) {
+async function runActive(app: App, runId: string | null) {
   if (!runId) return false;
-  const s = one<{ status: string }>(app.db, "select status from runs where id = ?", runId)?.status;
+  const s = (await one<{ status: string }>(app.db, "select status from runs where id = ?", runId))?.status;
   return s === "running" || s === "queued";
 }
 
 /** What a person has put into a question without sending it yet (an interactive page's draft). */
-export function saveDraft(app: App, id: string, userId: string, draft: unknown) {
-  withinTx(app.db, () => {
-    const ask = getAsk(app, id);
+export async function saveDraft(app: App, id: string, userId: string, draft: unknown) {
+  await withinTx(app.db, async () => {
+    const ask = await getAsk(app, id);
     if (ask.userId !== userId) throw new HttpError(404, "没有这个提问");
     if (ask.status !== "pending") throw new HttpError(409, "这个提问已经处理过了");
     const json = JSON.stringify(draft ?? null);
     if (json.length > 20_000) throw new HttpError(400, "草稿太大（最多 20000 字符）");
-    run(app.db, "update asks set draft = ? where id = ?", json, id);
+    await run(app.db, "update asks set draft = ? where id = ?", json, id);
   });
 }
 
-export function draftOf(app: App, id: string) {
-  const r = one<{ draft: string | null }>(app.db, "select draft from asks where id = ?", id);
+export async function draftOf(app: App, id: string) {
+  const r = await one<{ draft: string | null }>(app.db, "select draft from asks where id = ?", id);
   return r?.draft ? JSON.parse(r.draft) : null;
 }
 
@@ -666,38 +667,38 @@ const DEAD_END = "回答记下了。提问的任务已经结束，需要接着�
 async function deliverAnswer(app: App, ask: Ask) {
   if (ask.answeredBy === "supervisor" && ask.runId) {
     const { getRun } = await import("../agent/run/runs.ts");
-    const worker = getRun(app, ask.runId);
+    const worker = await getRun(app, ask.runId);
     const code = worker.input.helperOf ?? worker.input.codeRunId ?? (worker.kind === "code" ? worker.id : null);
     if (typeof code === "string" || worker.kind === "agent") {
       const { workNote } = await import("../../loops/coding/code-loop.ts");
       const { resumeAgentAfterSupervisorAnswer } = await import("../../context/work/agent-work.ts");
       if (typeof code !== "string") {
-        withinTx(app.db, () => {
-          if (run(app.db, "update asks set consumed=1 where id=? and consumed=0", ask.id).changes)
-            resumeAgentAfterSupervisorAnswer(app, worker, describeAnswer(ask));
+        await withinTx(app.db, async () => {
+          if ((await run(app.db, "update asks set consumed=1 where id=? and consumed=0", ask.id)).changes)
+            await resumeAgentAfterSupervisorAnswer(app, worker, describeAnswer(ask));
         });
-      } else if (run(app.db, "update asks set consumed=1 where id=? and consumed=0", ask.id).changes) {
-        try { workNote(app, code, describeAnswer(ask), "supervisor"); }
+      } else if ((await run(app.db, "update asks set consumed=1 where id=? and consumed=0", ask.id)).changes) {
+        try { await workNote(app, code, describeAnswer(ask), "supervisor"); }
         catch (e) {
-          run(app.db, "update asks set consumed=0 where id=?", ask.id);
+          await run(app.db, "update asks set consumed=0 where id=?", ask.id);
           throw e;
         }
       }
       return;
     }
   }
-  if (ask.askedBy && ask.askedBy !== ask.userId) ask = getAsk(app, ask.id, ask.askedBy);
-  run(app.db, "update asks set consumed = 1 where id = ?", ask.id);
+  if (ask.askedBy && ask.askedBy !== ask.userId) ask = await getAsk(app, ask.id, ask.askedBy);
+  await run(app.db, "update asks set consumed = 1 where id = ?", ask.id);
   if (!ask.conversationId) {
     // A background agent asked and ended before the answer came: it starts again with the answer as its next step.
     const { createRun, getRun } = await import("../agent/run/runs.ts");
     let prev;
-    try { prev = ask.runId ? getRun(app, ask.runId) : null; } catch { prev = null; }
+    try { prev = ask.runId ? await getRun(app, ask.runId) : null; } catch { prev = null; }
     const input = (prev?.input ?? {}) as { spec?: string; task?: string; triggers?: unknown; moreTriggers?: unknown; resumeSessionId?: unknown };
     if (prev && prev.kind === "agent" && input.spec) {
       const { triggers: _t, moreTriggers: _m, resumeSessionId: _s, ...rest } = input;
       const task = ["# 本人的回答", "", `${describeAnswer(ask)}\n你（运行 ${prev.id}）问完就结束了，现在按这个回答接着把事情做完。之前的过程用 read_run 读运行 ${prev.id}。`, "", "# 原来的任务", "", input.task ?? ""].join("\n");
-      createRun(app, { kind: "agent", spaceId: prev.spaceId, title: `${input.spec}：按本人的回答接着做`, input: { ...rest, task, resumeFromRun: prev.id }, parentId: prev.parentId, lane: prev.lane, userId: ask.askedBy ?? ask.userId });
+      await createRun(app, { kind: "agent", spaceId: prev.spaceId, title: `${input.spec}：按本人的回答接着做`, input: { ...rest, task, resumeFromRun: prev.id }, parentId: prev.parentId, lane: prev.lane, userId: ask.askedBy ?? ask.userId });
       return;
     }
     const { notify } = await import("./notify.ts");
@@ -706,13 +707,13 @@ async function deliverAnswer(app: App, ask: Ask) {
     // there, and the notification is only a record on the web. Someone else's answer is news to the asker.
     const own = to === ask.userId && (!ask.answeredBy || ask.answeredBy === ask.userId);
     if (own && !ask.result) {
-      run(app.db, "update asks set result = ? where id = ? and result is null", DEAD_END, ask.id);
-      closed(app, getAsk(app, ask.id));
+      await run(app.db, "update asks set result = ? where id = ? and result is null", DEAD_END, ask.id);
+      await closed(app, await getAsk(app, ask.id));
     }
     const { findUser, nameForOthers } = await import("../../core/users.ts");
-    const who = ask.answeredBy && findUser(app, ask.answeredBy) ? nameForOthers(app, ask.answeredBy) : ask.toName ?? nameForOthers(app, ask.userId);
+    const who = ask.answeredBy && await findUser(app, ask.answeredBy) ? await nameForOthers(app, ask.answeredBy) : ask.toName ?? await nameForOthers(app, ask.userId);
     const did = ask.kind === "approval" ? (ask.approved ? "批准了" : "没有批准") : "回答了";
-    notify(app, {
+    await notify(app, {
       userId: to,
       title: own ? "已记下你的回答" : `${who} ${did}「${truncate(ask.question.trim().split("\n")[0], 40)}」`,
       body: `${answerInWords(ask)}\n\n提问的任务已经结束；需要接着做时在对话里说一声。`,
@@ -732,12 +733,12 @@ async function deliverAnswer(app: App, ask: Ask) {
  */
 export const LARK_SUGGESTION_FALLBACK_MS = 60_000;
 export async function settleAsks(app: App, runId: string) {
-  for (const r of all<Row>(app.db, "select * from asks where run_id = ? and kind != 'suggestion' and status = 'answered' and consumed = 0 and json_extract(context,'$.codeQuestionWorkId') is null", runId)) await deliverAnswer(app, toAsk(r));
-  const channel = one<{ channel: string }>(app.db, "select c.channel from conversations c join runs r on c.id = json_extract(r.input, '$.conversationId') where r.id = ?", runId)?.channel;
+  for (const r of await all<Row>(app.db, "select * from asks where run_id = ? and kind != 'suggestion' and status = 'answered' and consumed = 0 and json_extract(context,'$.codeQuestionWorkId') is null", runId)) await deliverAnswer(app, toAsk(r));
+  const channel = (await one<{ channel: string }>(app.db, "select c.channel from conversations c join runs r on c.id = json_extract(r.input, '$.conversationId') where r.id = ?", runId))?.channel;
   // The instance declares how long its reply can take; during migration its old outlet can declare it.
   const fallbackMs = channel ? (await import("../channels/registry.ts")).channelOf(app, channel)?.suggestionFallbackMs
     ?? sinks.map(s => s.suggestionFallbackMs?.(app, channel)).find(ms => ms != null) : undefined;
-  const t = setTimeout(() => void showSuggestions(app, runId).catch(() => {}), fallbackMs ?? 4000);
+  const t = setTimeout(() => void dbAfter(() => showSuggestions(app, runId)).catch(() => {}), fallbackMs ?? 4000);
   t.unref();
 }
 
@@ -755,12 +756,12 @@ export async function answerFromMessage(app: App, conversationId: string, text: 
   const taken = await takeAnswer(app, conversationId, text, userId);
   // Earlier questions nobody waits for any more lapse: the owner went on (ask-expiry.ts).
   const { lapseAfterMessage } = await import("./ask-expiry.ts");
-  lapseAfterMessage(app, conversationId, userId);
+  await lapseAfterMessage(app, conversationId, userId);
   return taken;
 }
 
 async function takeAnswer(app: App, conversationId: string, text: string, userId: string): Promise<boolean> {
-  const open =all<Row>(app.db, "select * from asks where conversation_id = ? and user_id = ? and status = 'pending' and shown_at is not null order by created_at desc", conversationId, userId).map(r => toAsk(r));
+  const open =(await all<Row>(app.db, "select * from asks where conversation_id = ? and user_id = ? and status = 'pending' and shown_at is not null order by created_at desc", conversationId, userId)).map(r => toAsk(r));
   if (!open.length) return false;
   const pick = /^\s*(\d{1,2})\s*[.。、)）]?\s*$/.exec(text);
   if (pick) {
@@ -794,6 +795,6 @@ async function takeAnswer(app: App, conversationId: string, text: string, userId
       taken = true;
     }
   }
-  cancelOpen(app, conversationId, "suggestion");
+  await cancelOpen(app, conversationId, "suggestion");
   return false;
 }

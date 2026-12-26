@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { App } from "../../../../core/app.ts";
@@ -97,10 +98,10 @@ export function worldSteps(o: { dir(what: "write" | "exam"): string; work: strin
 }
 
 /** A library that knows nothing yet, with the space the material goes into. */
-export function emptyLibrary(home: string, space: Parameters<typeof createSpace>[1]) {
+export async function emptyLibrary(home: string, space: Parameters<typeof createSpace>[1]) {
   const app = App.open(home);
-  ensurePersonalSpace(app);
-  if (!findSpace(app, space.id!)) createSpace(app, space);
+  await ensurePersonalSpace(app);
+  if (!await findSpace(app, space.id!)) await createSpace(app, space);
   app.db.close();
   return home;
 }
@@ -112,25 +113,25 @@ const LEFT_OUT = ["code", "image", "activity", "work"];
  * What came into a space from one moment to another, as days: of a chat the lines said that day, of a document the text
  * it had at the day's end when it changed that day. A version that was not kept (context/sources/versions.ts) is missing.
  */
-export function materialDays(app: App, spaceId: string, from: string, to: string): Day[] {
+export async function materialDays(app: App, spaceId: string, from: string, to: string): Promise<Day[]> {
   const start = Date.parse(from), count = Math.ceil((Date.parse(to) - start) / DAY), at = (i: number) => new Date(start + i * DAY).toISOString();
   const days = Array.from({ length: count }, (_, i): Day => ({ at: new Date(start + (i + 1) * DAY - MINUTE).toISOString(), materials: [] }));
-  const rows = all<{ id: string; captured_at: string; updated_at: string }>(app.db, `select s.id, s.captured_at, s.updated_at from sources s where s.space_id = ? and s.deleted_at is null
+  const rows = await all<{ id: string; captured_at: string; updated_at: string }>(app.db, `select s.id, s.captured_at, s.updated_at from sources s where s.space_id = ? and s.deleted_at is null
     and s.updated_at > ? and s.captured_at < ? and s.kind not in (select value from json_each(?)) and coalesce(${levelSql("s")}, 'normal') in ('focus', 'normal') order by s.captured_at, s.id`, spaceId, from, to, JSON.stringify(LEFT_OUT));
   for (const row of rows) {
-    const as = asMaterial(app, row.id), { text } = as;
+    const as = await asMaterial(app, row.id), { text } = as;
     if (TIME_CUT_KINDS.has(as.kind)) {
-      const lines = text.split("\n"), cut = Array.from({ length: count + 1 }, (_, i) => visibleLines(app, { asOf: at(i) }, row.id, text));
+      const lines = text.split("\n"), cut = await seqMap(Array.from({ length: count + 1 }), (_, i) => visibleLines(app, { asOf: at(i) }, row.id, text));
       for (const [i, day] of days.entries()) {
         const said = lines.filter((_, n) => cut[i + 1][n] && !cut[i][n]);
         if (said.length) day.materials.push({ ...as, text: said.join("\n") });
       }
       continue;
     }
-    const changes = all<{ at: string }>(app.db, "select valid_from at from source_versions where source_id = ?", row.id).map(v => v.at).concat(row.updated_at);
+    const changes = (await all<{ at: string }>(app.db, "select valid_from at from source_versions where source_id = ?", row.id)).map(v => v.at).concat(row.updated_at);
     for (const [i, day] of days.entries()) {
       if (!changes.some(t => t >= at(i) && t < at(i + 1))) continue;
-      const then = versionAt(app, row.id, new Date(start + (i + 1) * DAY - 1).toISOString());
+      const then = await versionAt(app, row.id, new Date(start + (i + 1) * DAY - 1).toISOString());
       if (then) day.materials.push(then === "now" ? as : { ...as, uri: then.uri, title: then.title, meta: then.meta, text: then.text });
     }
   }

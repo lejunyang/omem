@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { activeUser, findUser, OWNER, updateUser } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
@@ -21,47 +22,47 @@ import { isShareable } from "./shareable-providers.ts";
  */
 export type ConnectionSharing = { scope: "self" | "members" | "all"; members: string[] };
 
-export function connectionSharing(app: App, userId: string, provider: string): ConnectionSharing {
-  const s = findUser(app, userId)?.settings.connectionSharing?.[provider];
+export async function connectionSharing(app: App, userId: string, provider: string): Promise<ConnectionSharing> {
+  const s = (await findUser(app, userId))?.settings.connectionSharing?.[provider];
   return s ? { scope: s.scope, members: [...s.members] } : { scope: "self", members: [] };
 }
 
-const isMember = (app: App, id: string) => {
-  const u = findUser(app, id);
+const isMember = async (app: App, id: string) => {
+  const u = await findUser(app, id);
   return !isExternalHolder(id) && activeUser(u) && u.kind === "person";
 };
 
-export function setConnectionSharing(app: App, userId: string, provider: string, body: unknown): ConnectionSharing {
+export async function setConnectionSharing(app: App, userId: string, provider: string, body: unknown): Promise<ConnectionSharing> {
   if (!loginProvider(provider)) throw new HttpError(404, `没有这个平台：${provider}`);
   if (!isShareable(provider)) throw new HttpError(400, `${loginProvider(provider)!.label}的连接不能共享给成员`);
-  if (!listConnections(app, userId).some((c) => c.provider === provider)) throw new HttpError(404, "还没有这个连接");
+  if (!(await listConnections(app, userId)).some((c) => c.provider === provider)) throw new HttpError(404, "还没有这个连接");
   const b = (body ?? {}) as { scope?: unknown; members?: unknown };
   if (b.scope !== "self" && b.scope !== "members" && b.scope !== "all") throw new HttpError(400, "scope 只能是 self、members 或 all");
   const members = b.scope === "members" ? [...new Set(Array.isArray(b.members) ? b.members.filter((m): m is string => typeof m === "string") : [])].slice(0, 200) : [];
   if (b.scope === "members" && !members.length) throw new HttpError(400, "选“指定的成员”时至少选一个人");
-  for (const m of members) if (m === userId || !isMember(app, m)) throw new HttpError(400, `共享对象要是别的启用的成员：${m}`);
-  const u = findUser(app, userId);
+  for (const m of members) if (m === userId || !await isMember(app, m)) throw new HttpError(400, `共享对象要是别的启用的成员：${m}`);
+  const u = await findUser(app, userId);
   if (!u) throw new HttpError(404, "没有这个用户");
   const all = { ...(u.settings.connectionSharing ?? {}) };
   if (b.scope === "self") delete all[provider];
   else all[provider] = { scope: b.scope, members };
-  updateUser(app, userId, { settings: { connectionSharing: all } });
-  audit(app, userId, "connections.sharing", provider, { scope: b.scope, members });
+  await updateUser(app, userId, { settings: { connectionSharing: all } });
+  await audit(app, userId, "connections.sharing", provider, { scope: b.scope, members });
   return { scope: b.scope, members };
 }
 
 /** Whom a connection can be shared with: the other active people (at most 200), for the account page. */
-export function shareCandidates(app: App, userId: string): { id: string; name: string }[] {
-  return all<{ id: string; name: string }>(app.db, "select id, name from users where status = 'active' and disabled_at is null and kind = 'person' and id <> ? order by id limit 200", userId)
+export async function shareCandidates(app: App, userId: string): Promise<{ id: string; name: string }[]> {
+  return (await all<{ id: string; name: string }>(app.db, "select id, name from users where status = 'active' and disabled_at is null and kind = 'person' and id <> ? order by id limit 200", userId))
     .filter((u) => !isExternalHolder(u.id));
 }
 
 const sharedWith = (s: ConnectionSharing, userId: string) => s.scope === "all" || (s.scope === "members" && s.members.includes(userId));
 
 /** Whether the borrower may use this holder's connection, and it works now: their own, or one shared with them. */
-export function lentConnection(app: App, borrower: string, holder: string, provider: string) {
-  if (findConnection(app, holder, provider)?.status !== "active") return false;
-  return holder === borrower || isShareable(provider) && sharedWith(connectionSharing(app, holder, provider), borrower);
+export async function lentConnection(app: App, borrower: string, holder: string, provider: string) {
+  if ((await findConnection(app, holder, provider))?.status !== "active") return false;
+  return holder === borrower || isShareable(provider) && sharedWith(await connectionSharing(app, holder, provider), borrower);
 }
 
 /**
@@ -69,25 +70,25 @@ export function lentConnection(app: App, borrower: string, holder: string, provi
  * themselves: the owner's first, then the oldest. Null for guests, for platforms that cannot be shared,
  * and when nobody shared one with them.
  */
-export function sharedConnectionOwner(app: App, userId: string, provider: string): string | null {
+export async function sharedConnectionOwner(app: App, userId: string, provider: string): Promise<string | null> {
   if (isExternalHolder(userId) || !isShareable(provider)) return null;
-  if (!activeUser(findUser(app, userId))) return null;
-  const candidates = listConnections(app).filter((c) => c.provider === provider && c.status === "active" && c.userId !== userId);
+  if (!activeUser(await findUser(app, userId))) return null;
+  const candidates = (await listConnections(app)).filter((c) => c.provider === provider && c.status === "active" && c.userId !== userId);
   candidates.sort((a, b) => (a.userId === OWNER ? -1 : b.userId === OWNER ? 1 : a.createdAt.localeCompare(b.createdAt)));
   for (const c of candidates) {
-    if (!activeUser(findUser(app, c.userId))) continue;
-    if (sharedWith(connectionSharing(app, c.userId, provider), userId)) return c.userId;
+    if (!activeUser(await findUser(app, c.userId))) continue;
+    if (sharedWith(await connectionSharing(app, c.userId, provider), userId)) return c.userId;
   }
   return null;
 }
 
 /** The shareable platforms this person has not connected but can use through someone's shared connection. */
-export function sharedWithMe(app: App, userId: string): { provider: string; owner: string; ownerName: string }[] {
-  const mine = new Set(listConnections(app, userId).map((c) => c.provider));
-  const providers = [...new Set(listConnections(app).filter((c) => isShareable(c.provider) && !mine.has(c.provider)).map((c) => c.provider))];
-  return providers.flatMap((provider) => {
-    const owner = sharedConnectionOwner(app, userId, provider);
-    return owner ? [{ provider, owner, ownerName: findUser(app, owner)?.name || owner }] : [];
+export async function sharedWithMe(app: App, userId: string): Promise<{ provider: string; owner: string; ownerName: string }[]> {
+  const mine = new Set((await listConnections(app, userId)).map((c) => c.provider));
+  const providers = [...new Set((await listConnections(app)).filter((c) => isShareable(c.provider) && !mine.has(c.provider)).map((c) => c.provider))];
+  return seqFlatMap(providers, async (provider) => {
+    const owner = await sharedConnectionOwner(app, userId, provider);
+    return owner ? [{ provider, owner, ownerName: (await findUser(app, owner))?.name || owner }] : [];
   });
 }
 
@@ -105,7 +106,7 @@ export const sharedUsesOf = (call: object) => uses.get(call) ?? [];
 
 /** The connection one plugin tool call gets: `ownLogin` calls write in that person's name, so somebody else's shared one is not for them. */
 export async function callConnection(app: App, call: { userId: string; ownLogin?: boolean }, provider: string, onShared?: (use: { provider: string; owner: string }) => void) {
-  return call.ownLogin ? pluginConnection(app, call.userId, provider) : pluginConnectionFor(app, call.userId, provider, onShared);
+  return call.ownLogin ? await pluginConnection(app, call.userId, provider) : pluginConnectionFor(app, call.userId, provider, onShared);
 }
 
 /**
@@ -114,14 +115,14 @@ export async function callConnection(app: App, call: { userId: string; ownLogin?
  * them, marked `shared`.
  */
 export async function pluginConnectionFor(app: App, userId: string, provider: string, onShared?: (use: { provider: string; owner: string }) => void) {
-  const own = pluginConnection(app, userId, provider);
-  if (own || listConnections(app, userId).some((c) => c.provider === provider)) return own;
-  const owner = sharedConnectionOwner(app, userId, provider);
+  const own = await pluginConnection(app, userId, provider);
+  if (own || (await listConnections(app, userId)).some((c) => c.provider === provider)) return own;
+  const owner = await sharedConnectionOwner(app, userId, provider);
   if (!owner) return null;
   // Use the owner's connection view so their feature switches also apply to borrowers.
-  const c = pluginConnection(app, owner, provider);
+  const c = await pluginConnection(app, owner, provider);
   if (!c) return null;
   onShared?.({ provider, owner });
-  const name = (id: string) => findUser(app, id)?.name || id;
-  return { ...c, shared: { owner, ownerName: name(owner), for: userId, forName: name(userId) } };
+  const name = async (id: string) => (await findUser(app, id))?.name || id;
+  return { ...c, shared: { owner, ownerName: await name(owner), for: userId, forName: await name(userId) } };
 }

@@ -1,5 +1,6 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import type { App } from "../../../../src/core/app.ts";
-import { all, one, run } from "../../../../src/core/db.ts";
+import { all, one, run, dbLater } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../../src/core/users.ts";
 import { saveTracking } from "../../../../src/context/items/tracking/settings.ts";
@@ -27,15 +28,15 @@ export const TWEAK = [
 
 /** 项目 A：小王提需求，小林做，两人都看得到这个空间的事项。实例主人是 owner。`follows`：示例系统声明往下跟哪几种单子。 */
 export async function setup(opts: { follows?: boolean } = {}) {
-  const app = testApp();
+  const app = await testApp();
   app.config.timezone = "Asia/Shanghai";
   await installDemo(app, opts);
-  createSpace(app, { id: "team", name: "项目 A", kind: "project" });
-  saveRole(app, { id: "teammate", name: "组员", scope: "space", permissions: ["space.read", "source.write", "memory.write", "items.view", "work.view"] });
-  for (const [id, name] of [["wang", "小王"], ["lin", "小林"]] as const) { createUser(app, { id, name, email: `${id}@example.com` }); addMember(app, "team", id, "teammate"); }
-  saveFlow(app, yaml("tweak", TWEAK), "owner");
-  saveFlow(app, yaml("plain", [{ id: "do", name: "做", by: "owner", done: "confirm" }]), "owner");
-  saveTracking(app, "team", "owner", { tiers: TIERS });
+  await createSpace(app, { id: "team", name: "项目 A", kind: "project" });
+  await saveRole(app, { id: "teammate", name: "组员", scope: "space", permissions: ["space.read", "source.write", "memory.write", "items.view", "work.view"] });
+  for (const [id, name] of [["wang", "小王"], ["lin", "小林"]] as const) { await createUser(app, { id, name, email: `${id}@example.com` }); await addMember(app, "team", id, "teammate"); }
+  await saveFlow(app, yaml("tweak", TWEAK), "owner");
+  await saveFlow(app, yaml("plain", [{ id: "do", name: "做", by: "owner", done: "confirm" }]), "owner");
+  await saveTracking(app, "team", "owner", { tiers: TIERS });
   return app;
 }
 export async function teardown(app: App) {
@@ -48,32 +49,32 @@ export async function teardown(app: App) {
 let seq = 0;
 /** `user` 在需求群里 @ 机器人说了一句，助手这一轮用 propose_request。`meta` 改写消息的来历（例如没 @ 的旁听）。 */
 export async function propose(app: App, user: string, args: Record<string, unknown> = {}, meta: Record<string, unknown> = {}, chat = "oc_req") {
-  const { thread } = resolveThread(app, { channel: "lark", chatId: chat, isGroup: true, title: "需求群", spaceId: "team", userId: user });
-  updateThread(app, thread.id, { settings: { ...thread.settings, group: true } });
-  const id = addMessage(app, thread.id, "user", "列表页加个导出按钮，下周三前要", null, { externalId: `om_${++seq}`, ...meta });
-  const r = createRun(app, { kind: "ask", spaceId: "team", title: "一轮", userId: user, input: { conversationId: thread.id, messageIds: [id], userId: user } });
+  const { thread } = await resolveThread(app, { channel: "lark", chatId: chat, isGroup: true, title: "需求群", spaceId: "team", userId: user });
+  await updateThread(app, thread.id, { settings: { ...thread.settings, group: true } });
+  const id = await addMessage(app, thread.id, "user", "列表页加个导出按钮，下周三前要", null, { externalId: `om_${++seq}`, ...meta });
+  const r = await createRun(app, { kind: "ask", spaceId: "team", title: "一轮", userId: user, input: { conversationId: thread.id, messageIds: [id], userId: user } });
   return callTool({ app, runId: r.id, spaceId: "team", spaces: ["team"], writable: ["team"], tools: null, actor: "agent", role: "assistant", userId: user }, "propose_request",
     { title: "列表页加导出按钮", detail: "列表页右上角加一个导出按钮，导出当前筛选的结果", done: "点了能下载到 CSV，列和页面一致", due: "2026-12-30", tier: "tweak", ...args });
 }
 
-export const pending = (app: App, handler: string, user?: string) => all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.handler')=? ${user ? "and user_id=?" : ""} order by created_at,rowid`, handler, ...(user ? [user] : [])).map((r) => getAsk(app, r.id));
-export const card = (app: App, handler = "request-accept", user?: string) => { const found = pending(app, handler, user); if (found.length !== 1) throw new Error(`${handler} 有 ${found.length} 张`); return found[0]; };
+export const pending = async (app: App, handler: string, user?: string) => seqMap(await all<{ id: string }>(app.db, `select id from asks where status='pending' and json_extract(context,'$.handler')=? ${user ? "and user_id=?" : ""} order by created_at,rowid`, handler, ...(user ? [user] : [])), (r) => getAsk(app, r.id));
+export const card = async (app: App, handler = "request-accept", user?: string) => { const found = await pending(app, handler, user); if (found.length !== 1) throw new Error(`${handler} 有 ${found.length} 张`); return found[0]; };
 /** 卡片上原样的值，改几个再提交。 */
-export const filled = (ask: ReturnType<typeof getAsk>, patch: Record<string, unknown> = {}) => ({ ...Object.fromEntries((ask.ui?.fields ?? []).flatMap((f) => "default" in f && f.default !== undefined ? [[f.id, f.default]] : [])), ...patch });
-export const submit = (app: App, ask: ReturnType<typeof getAsk>, patch: Record<string, unknown> = {}, by = ask.userId) => answerAsk(app, ask.id, { value: filled(ask, patch), by });
+export const filled = (ask: Awaited<ReturnType<typeof getAsk>>, patch: Record<string, unknown> = {}) => ({ ...Object.fromEntries((ask.ui?.fields ?? []).flatMap((f) => "default" in f && f.default !== undefined ? [[f.id, f.default]] : [])), ...patch });
+export const submit = (app: App, ask: Awaited<ReturnType<typeof getAsk>>, patch: Record<string, unknown> = {}, by = ask.userId) => answerAsk(app, ask.id, { value: filled(ask, patch), by });
 
 /** 把排着的“受理以后”的运行都跑完，和工作进程里一样，一次一个。返回跑了几次。 */
 export async function work(app: App) {
   for (let n = 0; ; n++) {
-    const next = one<{ id: string }>(app.db, "select id from runs where kind='flows-request' and status='queued' order by created_at,rowid limit 1");
+    const next = await one<{ id: string }>(app.db, "select id from runs where kind='flows-request' and status='queued' order by created_at,rowid limit 1");
     if (!next) return n;
     await execute(app, next.id);
   }
 }
 export async function execute(app: App, id: string) {
-  run(app.db, "update runs set status='running' where id=?", id);
-  const out = await __testHandlers.get("flows-request")!({ app, run: getRun(app, id), signal: new AbortController().signal, event: (type, data) => addRunEvent(app, id, type, data), output: (data) => setRunOutput(app, id, data) });
-  run(app.db, "update runs set status='done',output=? where id=?", JSON.stringify(out ?? {}), id);
+  await run(app.db, "update runs set status='running' where id=?", id);
+  const out = await __testHandlers.get("flows-request")!({ app, run: await getRun(app, id), signal: new AbortController().signal, event: (type, data) => dbLater(() => addRunEvent(app, id, type, data)), output: (data) => setRunOutput(app, id, data) });
+  await run(app.db, "update runs set status='done',output=? where id=?", JSON.stringify(out ?? {}), id);
 }
 export const items = (app: App) => all<{ id: string; title: string; user_id: string; tier: string }>(app.db, "select id,title,user_id,tier from items where space_id='team' order by created_at,rowid");
 export const tickets = (app: App) => all<{ kind: string; state: string; user_id: string; object_id: string | null }>(app.db, "select kind,state,user_id,object_id from item_tickets order by kind");

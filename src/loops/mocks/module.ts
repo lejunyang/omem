@@ -45,10 +45,10 @@ export const mocksModule: ModuleManifest = {
     },
     async spaceOf(app, through, value) {
       const { one } = await import("../../core/db.ts");
-      if (through === "mockDraft") return one<{ space_id: string }>(app.db,
-        "select space_id from mock_proposals where set_id=? limit 1", value)?.space_id
-        ?? one<{ space_id: string }>(app.db, "select space_id from mock_sets where id=? and status='active'", value)?.space_id ?? null;
-      if (through === "mock") return one<{ space_id: string }>(app.db, "select space_id from mock_sets where id=? and status='active'", value)?.space_id ?? null;
+      if (through === "mockDraft") return (await one<{ space_id: string }>(app.db,
+        "select space_id from mock_proposals where set_id=? limit 1", value))?.space_id
+        ?? (await one<{ space_id: string }>(app.db, "select space_id from mock_sets where id=? and status='active'", value))?.space_id ?? null;
+      if (through === "mock") return (await one<{ space_id: string }>(app.db, "select space_id from mock_sets where id=? and status='active'", value))?.space_id ?? null;
       return null;
     },
     async register(server, app, who) {
@@ -56,7 +56,7 @@ export const mocksModule: ModuleManifest = {
       (await import("./sites.ts")).registerSiteRoutes(server, app, who);
       (await import("./assist.ts")).registerMockAssistRoute(server, app, who);
       if (app.config.preview?.port || app.config.preview?.ports) {
-        const stop = (await import("./preview-mock.ts")).registerPreviewMock(app);
+        const stop = await (await import("./preview-mock.ts")).registerPreviewMock(app);
         server.addHook("onClose", async () => stop());
       }
     },

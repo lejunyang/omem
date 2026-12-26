@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { all, exec, inTx, iterate, one, openSqliteFile, run, sqliteAll, sqliteExec, sqliteFunction, sqliteOne, sqliteRun, stmt, tx, withinTx, type Db } from "../../../src/core/db.ts";
+import { all, exec, inTx, one, openSqliteFile, run, sqliteAll, sqliteExec, sqliteFunction, sqliteOne, sqliteRun, tx, withinTx, type Db } from "../../../src/core/db.ts";
+import * as sync from "../../../src/kernel/db/sync.ts";
 import { loopStats, resetLoopStats } from "../../../src/kernel/base/diagnostics/loop-monitor.ts";
 
 const handles: Db[] = [];
@@ -20,11 +21,11 @@ describe("SQL 入口", () => {
   it("录制默认关闭；打开后各入口保存去重文本，不保存绑定值", () => {
     const dir = mkdtempSync(join(tmpdir(), "omem-sql-record-")); dirs.push(dir);
     const file = join(dir, "queries.jsonl");
-    const source = `import {all,one,run,stmt,iterate,exec,openSqliteFile} from './src/core/db.ts';
-      const db=openSqliteFile(':memory:'); exec(db,'create table things(id integer,value text)');
-      run(db,'insert into things values(?,?)',1,'private-bound-value');
-      for(let i=0;i<3;i++) all(db,'select id from things where value=?','private-bound-value');
-      one(db,'select id from things where value=?','private-bound-value');
+    const source = `import {all,one,run,stmt,iterate,exec,openSqliteFile} from './src/kernel/db/sync.ts';
+      const db=openSqliteFile(':memory:'); await exec(db,'create table things(id integer,value text)');
+      await run(db,'insert into things values(?,?)',1,'private-bound-value');
+      for(let i=0;i<3;i++) await all(db,'select id from things where value=?','private-bound-value');
+      await one(db,'select id from things where value=?','private-bound-value');
       stmt(db,'select id from things').all(); [...iterate(db,'select value from things')]; db.close();`;
     const env = { ...process.env }; delete env.OMEM_SQL_RECORD; delete env.OMEM_SQL_RECORD_RESULTS;
     execFileSync(process.execPath, ["--input-type=module", "-e", source], { env, stdio: "pipe" });
@@ -40,10 +41,10 @@ describe("SQL 入口", () => {
   it("参数结果录制默认关闭，各读写方法只在开启后记录摘要和绑定值", () => {
     const dir=mkdtempSync(join(tmpdir(),"omem-result-record-"));dirs.push(dir);
     const file=join(dir,"results.jsonl");
-    const source=`import {all,one,run,stmt,iterate,exec,openSqliteFile} from './src/core/db.ts';
-      const db=openSqliteFile(':memory:');exec(db,'create table t(id integer,value text)');
-      run(db,'insert into t values(?,?)',1,'bound');
-      all(db,'select * from t');one(db,'select * from t');stmt(db,'select * from t').all();
+    const source=`import {all,one,run,stmt,iterate,exec,openSqliteFile} from './src/kernel/db/sync.ts';
+      const db=openSqliteFile(':memory:');await exec(db,'create table t(id integer,value text)');
+      await run(db,'insert into t values(?,?)',1,'bound');
+      await all(db,'select * from t');await one(db,'select * from t');stmt(db,'select * from t').all();
       stmt(db,'select * from t').get();stmt(db,'update t set value=?').run('changed');
       [...iterate(db,'select * from t')];
       const params={from:new Uint8Array([0])};const cursor=stmt(db,'select :from x').iterate(params);
@@ -57,36 +58,36 @@ describe("SQL 入口", () => {
     expect(calls.at(-2).method).toBe('iterate');expect(calls.at(-2).result.preview).toEqual([{id:1,value:'changed'}]);
     expect(calls.at(-1).params).toEqual([{named:{from:{blob:'00'}}}]);expect(calls.at(-1).result.preview).toEqual([{x:{blob:'00'}}]);
     // The disabled branch must not allocate a wrapper or encode values.
-    const dbSource=readFileSync(new URL('../../../src/core/db.ts',import.meta.url),'utf8');
+    const dbSource=readFileSync(new URL('../../../src/kernel/db/sync.ts',import.meta.url),'utf8');
     for(const name of ['all','one','run']) {
       const body=dbSource.slice(dbSource.indexOf('export function '+name+'<')>=0?dbSource.indexOf('export function '+name+'<'):dbSource.indexOf('export function '+name+'(')).split('\n}')[0];
       expect((body.match(/SQL_RECORDING/g)??[]).length).toBe(1);expect(body).not.toContain('SQL_RESULT_RECORDING');
     }
   });
-  it("文件连接不跑迁移、不改 pragma，只读连接拒绝写入", () => {
+  it("文件连接不跑迁移、不改 pragma，只读连接拒绝写入", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omem-sql-entry-")); dirs.push(dir);
     const path = join(dir, "copy.db");
     const db = openSqliteFile(path); handles.push(db);
-    expect(sqliteAll(db, "select name from sqlite_schema")).toEqual([]);
-    expect(sqliteOne(db, "pragma journal_mode")).toMatchObject({ journal_mode: "delete" });
-    exec(db, "create table things(id integer primary key, value text)");
-    run(db, "insert into things values(?, ?)", 1, "A");
+    expect(await sqliteAll(db, "select name from sqlite_schema")).toEqual([]);
+    expect(await sqliteOne(db, "pragma journal_mode")).toMatchObject({ journal_mode: "delete" });
+    await exec(db, "create table things(id integer primary key, value text)");
+    await run(db, "insert into things values(?, ?)", 1, "A");
     const reader = openSqliteFile(path, { readOnly: true }); handles.push(reader);
-    expect(one(reader, "select value from things")).toMatchObject({ value: "A" });
-    expect(() => run(reader, "delete from things")).toThrow(/readonly/);
+    expect(await one(reader, "select value from things")).toMatchObject({ value: "A" });
+    await expect(() => run(reader, "delete from things")).rejects.toThrow(/readonly/);
   });
-  it("预编译只做一次，保留绑定、结果、列信息和迭代提前结束", () => {
-    const db = memory(); exec(db, "create table things(id integer primary key, value text)");
+  it("预编译只做一次，保留绑定、结果、列信息和迭代提前结束", async () => {
+    const db = memory(); await exec(db, "create table things(id integer primary key, value text)");
     const prepare = vi.spyOn(db, "prepare");
-    const write = stmt(db, "insert into things values(?, ?)");
-    for (let i = 1; i <= 100; i++) expect(write.run(i, `A${i}`)).toMatchObject({ changes: 1, lastInsertRowid: i });
+    const write = sync.stmt(db, "insert into things values(?, ?)");
+    for (let i = 1; i <= 100; i++) expect(await write.run(i, `A${i}`)).toMatchObject({ changes: 1, lastInsertRowid: i });
     expect(prepare).toHaveBeenCalledTimes(1);
-    const read = stmt(db, "select id, value from things where id >= :from order by id");
-    expect(read.get({ from: 99 })).toMatchObject({ id: 99, value: "A99" });
-    expect(read.all({ from: 99 })).toHaveLength(2);
+    const read = sync.stmt(db, "select id, value from things where id >= :from order by id");
+    expect(await read.get({ from: 99 })).toMatchObject({ id: 99, value: "A99" });
+    expect(await read.all({ from: 99 })).toHaveLength(2);
     expect(read.columns().map(c => c.name)).toEqual(["id", "value"]);
     for (const row of read.iterate({ from: 1 })) { expect(row.id).toBe(1); break; }
-    expect(read.all({ from: 100 })).toHaveLength(1);
+    expect(await read.all({ from: 100 })).toHaveLength(1);
     const params = { from: 99 };
     const cursor = read.iterate(params);
     params.from = 100;
@@ -94,55 +95,55 @@ describe("SQL 入口", () => {
     cursor.return!();
     const unused = read.iterate({ from: 1 });
     unused.return!();
-    expect(read.get({ from: 100 })).toMatchObject({ id: 100 });
-    expect([...iterate(db, "select id from things where id >= ? order by id", 99)]).toEqual([{ id: 99 }, { id: 100 }]);
-    expect(all(db, "select value from things where id = ?", 1)).toEqual([{ value: "A1" }]);
-    expect(one(db, "select value from things where id = :id", { id: 1 })).toMatchObject({ value: "A1" });
-    expect(all(db, "select id from things where id = :id", { id: 2 })).toEqual([{ id: 2 }]);
-    expect(run(db, "update things set value=:value where id=:id", { id: 1, value: "B" }).changes).toBe(1);
+    expect(await read.get({ from: 100 })).toMatchObject({ id: 100 });
+    expect([...sync.iterate(db, "select id from things where id >= ? order by id", 99)]).toEqual([{ id: 99 }, { id: 100 }]);
+    expect(await all(db, "select value from things where id = ?", 1)).toEqual([{ value: "A1" }]);
+    expect(await one(db, "select value from things where id = :id", { id: 1 })).toMatchObject({ value: "A1" });
+    expect(await all(db, "select id from things where id = :id", { id: 2 })).toEqual([{ id: 2 }]);
+    expect((await run(db, "update things set value=:value where id=:id", { id: 1, value: "B" })).changes).toBe(1);
   });
-  it.each(["immediate", "deferred"] as const)("%s 事务异常回滚，提前返回提交，withinTx 加入已有事务", mode => {
-    const db = memory(); exec(db, "create table things(id integer)");
+  it.each(["immediate", "deferred"] as const)("%s 事务异常回滚，提前返回提交，withinTx 加入已有事务", async mode => {
+    const db = memory(); await exec(db, "create table things(id integer)");
     const execute = vi.spyOn(db, "exec");
-    expect(() => tx(db, () => {
+    await expect(() => tx(db, async () => {
       expect(inTx(db)).toBe(true);
-      withinTx(db, () => run(db, "insert into things values(?)", 1));
+      await withinTx(db, () => run(db, "insert into things values(?)", 1));
       throw new Error("stop");
-    }, { mode })).toThrow("stop");
+    }, { mode })).rejects.toThrow("stop");
     expect(execute.mock.calls[0][0]).toBe(mode === "deferred" ? "begin" : "begin immediate");
     expect(inTx(db)).toBe(false);
-    expect(all(db, "select * from things")).toEqual([]);
-    expect(tx(db, () => { run(db, "insert into things values(?)", 2); return "done"; }, { mode })).toBe("done");
-    expect(all(db, "select * from things")).toEqual([{ id: 2 }]);
+    expect(await all(db, "select * from things")).toEqual([]);
+    expect(await tx(db, async () => { await run(db, "insert into things values(?)", 2); return "done"; }, { mode })).toBe("done");
+    expect(await all(db, "select * from things")).toEqual([{ id: 2 }]);
   });
-  it("事务里再开事务：里层失败只撤里层，外层失败全撤", () => {
-    const db = memory(); exec(db, "create table things(id integer primary key)");
+  it("事务里再开事务：里层失败只撤里层，外层失败全撤", async () => {
+    const db = memory(); await exec(db, "create table things(id integer primary key)");
     const add = (id: number) => run(db, "insert into things values(?)", id);
-    const ids = () => all<{ id: number }>(db, "select id from things order by id").map((r) => r.id);
-    expect(tx(db, () => {
-      add(1);
-      expect(() => tx(db, () => { add(2); tx(db, () => add(3)); throw new Error("里层"); })).toThrow("里层");
-      expect(ids()).toEqual([1]);
+    const ids = async () => (await all<{ id: number }>(db, "select id from things order by id")).map((r) => r.id);
+    expect(await tx(db, async () => {
+      await add(1);
+      await expect(() => tx(db, async () => { await add(2); await tx(db, () => add(3)); throw new Error("里层"); })).rejects.toThrow("里层");
+      expect(await ids()).toEqual([1]);
       // A statement that fails takes back what was written with it.
-      expect(() => tx(db, () => { add(4); add(1); })).toThrow(/UNIQUE/);
-      return tx(db, () => { add(5); return "里层的结果"; });
+      await expect(() => tx(db, async () => { await add(4); await add(1); })).rejects.toThrow(/UNIQUE/);
+      return tx(db, async () => { await add(5); return "里层的结果"; });
     })).toBe("里层的结果");
     expect(inTx(db)).toBe(false);
-    expect(ids()).toEqual([1, 5]);
-    expect(() => tx(db, () => { tx(db, () => add(6)); throw new Error("外层"); })).toThrow("外层");
-    expect(ids()).toEqual([1, 5]);
+    expect(await ids()).toEqual([1, 5]);
+    await expect(() => tx(db, async () => { await tx(db, () => add(6)); throw new Error("外层"); })).rejects.toThrow("外层");
+    expect(await ids()).toEqual([1, 5]);
   });
-  it("入口与句柄执行计时，迭代不计消费者停留时间", () => {
-    const db = memory(); exec(db, "create table things(id integer); insert into things values(1),(2)");
+  it("入口与句柄执行计时，迭代不计消费者停留时间", async () => {
+    const db = memory(); await exec(db, "create table things(id integer); insert into things values(1),(2)");
     sqliteFunction(db, "identity_value", { deterministic: true }, v => v);
-    expect(sqliteOne(db, "select identity_value(1) n")).toMatchObject({ n: 1 });
-    sqliteExec(db, "pragma query_only = off");
-    expect(sqliteRun(db, "insert into things values(?)", 3).changes).toBe(1);
+    expect(await sqliteOne(db, "select identity_value(1) n")).toMatchObject({ n: 1 });
+    await sqliteExec(db, "pragma query_only = off");
+    expect((await sqliteRun(db, "insert into things values(?)", 3)).changes).toBe(1);
     let clock = 0;
     vi.spyOn(performance, "now").mockImplementation(() => clock += 101);
-    const read = stmt(db, "select id from things order by id");
-    read.get(); read.all(); read.columns(); [...read.iterate()];
-    exec(db, "create table more(id integer)"); one(db, "select id from things"); all(db, "select id from things"); run(db, "insert into more values(1)");
+    const read = sync.stmt(db, "select id from things order by id");
+    await read.get(); await read.all(); read.columns(); [...read.iterate()];
+    await exec(db, "create table more(id integer)"); await one(db, "select id from things"); await all(db, "select id from things"); await run(db, "insert into more values(1)");
     expect(loopStats().slowestSync.some(s => s.name === "sql select id from things order by id" && s.n >= 8)).toBe(true);
     const now = vi.mocked(performance.now);
     now.mockClear();

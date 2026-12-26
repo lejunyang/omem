@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap, seqMap } from "../../../core/seq.ts";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
@@ -12,8 +13,8 @@ import { APPEND_ONLY, hashOf, locate, passageOf, quoteOf } from "./anchor.ts";
  * Read here with the same SQL as `aliasTargets` there: importing duplicates.ts would pull search into
  * every module that anchors (items, threads), closing an import cycle. sources/shared/cites.ts uses it for the same reason.
  */
-export function canonicalSourceId(app: App, id: string): string {
-  const r = one<{ target: string }>(app.db, `with recursive chain(target, depth) as (
+export async function canonicalSourceId(app: App, id: string): Promise<string> {
+  const r = await one<{ target: string }>(app.db, `with recursive chain(target, depth) as (
     select source_id, 1 from source_aliases where alias_id = ?
     union all select a.source_id, c.depth + 1 from chain c join source_aliases a on a.alias_id = c.target where c.depth < 5
   ) select target from chain order by depth desc limit 1`, id);
@@ -51,7 +52,7 @@ export type Anchor = {
 export const SNAPSHOT_BYTES = 8192;
 
 type Held = { text: string; spaceId?: string | null };
-type HolderKind = { class: HolderClass; /** Wiki pages cite with Markdown links whose target may be a path. */ pageRefs?: boolean; read: (app: App, id: string) => Held | null };
+type HolderKind = { class: HolderClass; /** Wiki pages cite with Markdown links whose target may be a path. */ pageRefs?: boolean; read: (app: App, id: string) => Held | null | Promise<Held | null> };
 
 const lines = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join("\n");
 
@@ -59,62 +60,62 @@ const lines = (...parts: (string | null | undefined)[]) => parts.filter(Boolean)
 export const HOLDERS: Record<string, HolderKind> = {
   page: {
     class: "current", pageRefs: true,
-    read: (app, id) => {
-      const r = one<{ body: string; space_id: string }>(app.db, "select body, space_id from pages where id = ?", id);
+    read: async (app, id) => {
+      const r = await one<{ body: string; space_id: string }>(app.db, "select body, space_id from pages where id = ?", id);
       return r ? { text: r.body, spaceId: r.space_id } : null;
     },
   },
   mem: {
     class: "current",
-    read: (app, id) => {
-      const r = one<{ content: string; source_refs: string; space_id: string }>(app.db, "select content, source_refs, space_id from memories where id = ?", id);
+    read: async (app, id) => {
+      const r = await one<{ content: string; source_refs: string; space_id: string }>(app.db, "select content, source_refs, space_id from memories where id = ?", id);
       return r ? { text: lines(r.content, ...json<string[]>(r.source_refs, [])), spaceId: r.space_id } : null;
     },
   },
   pf: {
     class: "current",
-    read: (app, id) => {
-      const r = one<{ text: string; refs: string }>(app.db, "select text, refs from profile_facts where id = ?", id);
+    read: async (app, id) => {
+      const r = await one<{ text: string; refs: string }>(app.db, "select text, refs from profile_facts where id = ?", id);
       return r ? { text: lines(r.text, ...json<string[]>(r.refs, [])) } : null;
     },
   },
   /** `design:<id>@<revision>`: one version of a design. */
   design: {
     class: "record",
-    read: (app, id) => {
+    read: async (app, id) => {
       const at = id.lastIndexOf("@");
-      const r = at > 0 ? one<{ body: string }>(app.db, "select body from design_revisions where design_id = ? and revision = ?", id.slice(0, at), Number(id.slice(at + 1))) : null;
+      const r = at > 0 ? await one<{ body: string }>(app.db, "select body from design_revisions where design_id = ? and revision = ?", id.slice(0, at), Number(id.slice(at + 1))) : null;
       return r ? { text: r.body } : null;
     },
   },
   /** `finding:<sync_key>`: a review finding (its integer id is local to a device). */
   finding: {
     class: "record",
-    read: (app, key) => {
-      const r = one<{ title: string; detail: string; suggestion: string; evidence: string }>(app.db, "select title, detail, suggestion, evidence from review_findings where sync_key = ?", key);
+    read: async (app, key) => {
+      const r = await one<{ title: string; detail: string; suggestion: string; evidence: string }>(app.db, "select title, detail, suggestion, evidence from review_findings where sync_key = ?", key);
       return r ? { text: lines(r.title, r.detail, r.suggestion, ...json<string[]>(r.evidence, [])) } : null;
     },
   },
   sf: {
     class: "record",
-    read: (app, id) => {
-      const r = one<{ summary: string; refs: string }>(app.db, "select summary, refs from source_findings where id = ?", id);
+    read: async (app, id) => {
+      const r = await one<{ summary: string; refs: string }>(app.db, "select summary, refs from source_findings where id = ?", id);
       return r ? { text: lines(r.summary, ...json<string[]>(r.refs, [])) } : null;
     },
   },
   /** `msg:<id>`: an answer (an assistant message), as it was delivered. */
   msg: {
     class: "record",
-    read: (app, id) => {
-      const r = one<{ text: string }>(app.db, "select text from messages where id = ? and role = 'assistant'", id);
+    read: async (app, id) => {
+      const r = await one<{ text: string }>(app.db, "select text from messages where id = ? and role = 'assistant'", id);
       return r ? { text: r.text } : null;
     },
   },
   /** `item-event:<sync_key>`: an entry of an item's timeline (its integer id is local to a device). */
   "item-event": {
     class: "record",
-    read: (app, key) => {
-      const r = one<{ text: string; source_refs: string }>(app.db, "select text, source_refs from item_events where sync_key = ?", key);
+    read: async (app, key) => {
+      const r = await one<{ text: string; source_refs: string }>(app.db, "select text, source_refs from item_events where sync_key = ?", key);
       return r ? { text: lines(r.text, ...json<string[]>(r.source_refs, [])) } : null;
     },
   },
@@ -129,8 +130,8 @@ function holderOf(holder: string) {
 export const holderClass = (holder: string): HolderClass | null => holderOf(holder)?.kind.class ?? null;
 
 /** The holder of a review finding by its (local) id. */
-export function findingHolder(app: App, id: number): string | null {
-  const r = one<{ sync_key: string }>(app.db, "select sync_key from review_findings where id = ?", id);
+export async function findingHolder(app: App, id: number): Promise<string | null> {
+  const r = await one<{ sync_key: string }>(app.db, "select sync_key from review_findings where id = ?", id);
   return r?.sync_key ? `finding:${r.sync_key}` : null;
 }
 
@@ -138,10 +139,10 @@ export function findingHolder(app: App, id: number): string | null {
  * Anchor an item timeline entry just written (or whose text or refs changed), by its (local) id;
  * nothing to do when it cites nothing. Like anchorHolder it never throws.
  */
-export function anchorItemEvent(app: App, id: number | bigint): number {
+export async function anchorItemEvent(app: App, id: number | bigint): Promise<number> {
   try {
-    const r = one<{ sync_key: string; text: string; source_refs: string }>(app.db, "select sync_key, text, source_refs from item_events where id = ?", Number(id));
-    return r?.sync_key && (r.text.includes("src:") || r.source_refs.includes("src:")) ? anchorHolder(app, `item-event:${r.sync_key}`) : 0;
+    const r = await one<{ sync_key: string; text: string; source_refs: string }>(app.db, "select sync_key, text, source_refs from item_events where id = ?", Number(id));
+    return r?.sync_key && (r.text.includes("src:") || r.source_refs.includes("src:")) ? await anchorHolder(app, `item-event:${r.sync_key}`) : 0;
   } catch (e) {
     console.warn(`[omem] 没记下事项时间线 ${id} 的引用锚：${(e as Error).message}`);
     return 0;
@@ -149,7 +150,7 @@ export function anchorItemEvent(app: App, id: number | bigint): number {
 }
 
 /** Anchor an answer just stored (an assistant message); with its `text` at hand, nothing is read when it cites nothing. */
-export const anchorAnswer = (app: App, id: string, text?: string) => (text === undefined || text.includes("src:") ? anchorHolder(app, `msg:${id}`) : 0);
+export const anchorAnswer = async (app: App, id: string, text?: string) => (text === undefined || text.includes("src:") ? await anchorHolder(app, `msg:${id}`) : 0);
 
 // ------------------------------------------------------------------ citations in a text
 
@@ -177,23 +178,23 @@ function scan(text: string, page: boolean): Cite[] {
  * The original a share entry (sources/shared/) cites: its lines are the original's, so the anchor follows
  * the original. Only where the passage is; who may read it is the entry's, judged where it is read.
  */
-function entryOriginal(app: App, ref: string) {
-  const e = one<{ source_id: string }>(app.db, "select source_id from source_entries where id = ?", ref);
-  return e ? one<{ id: string }>(app.db, "select id from sources where id = ?", canonicalSourceId(app, e.source_id)) : undefined;
+async function entryOriginal(app: App, ref: string) {
+  const e = await one<{ source_id: string }>(app.db, "select source_id from source_entries where id = ?", ref);
+  return e ? await one<{ id: string }>(app.db, "select id from sources where id = ?", await canonicalSourceId(app, e.source_id)) : undefined;
 }
 
 /** A cited reference as a source id: an id (a merged copy's gives the one kept), a share entry's original, else, in a page, a path in its space. */
 function resolver(app: App, page: boolean, spaceId?: string | null) {
   const seen = new Map<string, string | null>();
-  return (ref: string) => {
+  return async (ref: string) => {
     if (seen.has(ref)) return seen.get(ref)!;
-    const id = canonicalSourceId(app, ref);
+    const id = await canonicalSourceId(app, ref);
     // A page may cite by path, as wiki/store.ts resolveSourceRef reads it.
-    const r = one<{ id: string }>(app.db, "select id from sources where id = ?", id)
-      ?? entryOriginal(app, ref)
-      ?? (page && spaceId ? one<{ id: string }>(app.db, "select id from sources where space_id = ? and uri = ?", spaceId, ref) : undefined)
-      ?? (page ? one<{ id: string }>(app.db, "select id from sources where uri = ? order by updated_at desc", ref) : undefined);
-    const out = r?.id ?? (one(app.db, "select 1 from cite_anchors where source_id = ? limit 1", id) ? id : null);
+    const r = await one<{ id: string }>(app.db, "select id from sources where id = ?", id)
+      ?? await entryOriginal(app, ref)
+      ?? (page && spaceId ? await one<{ id: string }>(app.db, "select id from sources where space_id = ? and uri = ?", spaceId, ref) : undefined)
+      ?? (page ? await one<{ id: string }>(app.db, "select id from sources where uri = ? order by updated_at desc", ref) : undefined);
+    const out = r?.id ?? (await one(app.db, "select 1 from cite_anchors where source_id = ? limit 1", id) ? id : null);
     seen.set(ref, out);
     return out;
   };
@@ -217,14 +218,14 @@ export type CodeAt = { space: string; root: string; commit: string; path: string
  * verified when the text is the blob the sync read), a branch index's copy (`meta.commit`, not
  * verified here). A delegation's worktree copy has no commit to point at: null.
  */
-function codeAt(app: App, s: SourceRow): CodeAt | null {
+async function codeAt(app: App, s: SourceRow): Promise<CodeAt | null> {
   const meta = json<{ blob?: string; commit?: string; worktree?: string; repo?: string }>(s.meta, {});
-  const sp = one<{ kind: string; root_path: string | null; settings: string }>(app.db, "select kind, root_path, settings from spaces where id = ?", s.space_id);
+  const sp = await one<{ kind: string; root_path: string | null; settings: string }>(app.db, "select kind, root_path, settings from spaces where id = ?", s.space_id);
   if (!sp) return null;
   const settings = json<{ repo?: string; codeIndexState?: { commit?: string | null } }>(sp.settings, {});
   if (sp.kind === "worktree") {
     const repo = settings.repo ?? meta.repo;
-    const root = repo ? one<{ root_path: string | null }>(app.db, "select root_path from spaces where id = ?", repo)?.root_path : null;
+    const root = repo ? (await one<{ root_path: string | null }>(app.db, "select root_path from spaces where id = ?", repo))?.root_path : null;
     return repo && root && meta.commit && !meta.worktree ? { space: repo, root, commit: meta.commit, path: s.uri, verified: false } : null;
   }
   const commit = settings.codeIndexState?.commit;
@@ -233,8 +234,8 @@ function codeAt(app: App, s: SourceRow): CodeAt | null {
 }
 
 /** The space a citation of this source answers to (an index's copies: the repository it is over). */
-function anchorSpace(app: App, s: SourceRow) {
-  const sp = one<{ kind: string; settings: string }>(app.db, "select kind, settings from spaces where id = ?", s.space_id);
+async function anchorSpace(app: App, s: SourceRow) {
+  const sp = await one<{ kind: string; settings: string }>(app.db, "select kind, settings from spaces where id = ?", s.space_id);
   return sp?.kind === "worktree" ? (json<{ repo?: string }>(sp.settings, {}).repo ?? s.space_id) : s.space_id;
 }
 
@@ -266,13 +267,13 @@ export type AsOf = (code: CodeAt) => { commit: string; text: string } | null;
 export type Added = { state: CiteState; start: number | null; end: number | null; tried: boolean; old: boolean };
 export type Skipped = { skip: "missing" | "deleted" | "append-only" | "beyond" };
 
-function addAnchor(app: App, holder: string, cls: HolderClass, sourceId: string, a: number, b: number, opts: { backfill?: boolean; asOf?: AsOf } = {}): Added | Skipped {
-  const s = one<SourceRow>(app.db, "select id, space_id, kind, uri, text, meta, deleted_at from sources where id = ?", sourceId);
+async function addAnchor(app: App, holder: string, cls: HolderClass, sourceId: string, a: number, b: number, opts: { backfill?: boolean; asOf?: AsOf } = {}): Promise<Added | Skipped> {
+  const s = await one<SourceRow>(app.db, "select id, space_id, kind, uri, text, meta, deleted_at from sources where id = ?", sourceId);
   if (!s) return { skip: "missing" };
   if (s.deleted_at) return { skip: "deleted" };
   if (APPEND_ONLY.has(s.kind)) return { skip: "append-only" };
   const text = s.text.replace(/\r\n?/g, "\n");
-  const code = codeAt(app, s);
+  const code = await codeAt(app, s);
   // Backfill: a repository's own file is read at the commit of the material's time (an index's copies are not).
   const tried = !!(opts.asOf && code && code.space === s.space_id);
   const found = tried ? opts.asOf!(code!) : null;
@@ -291,9 +292,9 @@ function addAnchor(app: App, holder: string, cls: HolderClass, sourceId: string,
   const p = old ? place({ holder, line_start: a, line_end: b, quote: quoteOf(passage), quote_hash: hashOf(passage), cur_start: null, state: "same" }, text) : { state: "same" as CiteState, start: a, end: b };
   const at = now();
   const origin = opts.backfill ? (old ? "git-backfill" : "backfill") : null;
-  run(app.db, `insert into cite_anchors(holder, source_id, line_start, line_end, space_id, quote, quote_hash, version, snapshot, truncated, cur_start, cur_end, state, checked_at, created_at, origin)
+  await run(app.db, `insert into cite_anchors(holder, source_id, line_start, line_end, space_id, quote, quote_hash, version, snapshot, truncated, cur_start, cur_end, state, checked_at, created_at, origin)
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    holder, s.id, a, b, code?.space ?? anchorSpace(app, s), quoteOf(passage), hashOf(passage), version, kept.snapshot, kept.truncated, p.start, p.end, p.state, at, at, origin);
+    holder, s.id, a, b, code?.space ?? await anchorSpace(app, s), quoteOf(passage), hashOf(passage), version, kept.snapshot, kept.truncated, p.start, p.end, p.state, at, at, origin);
   return { state: p.state, start: p.start, end: p.end, tried, old };
 }
 
@@ -302,22 +303,22 @@ function addAnchor(app: App, holder: string, cls: HolderClass, sourceId: string,
  * whose citation is still in its text: they keep the passage as it was first cited. Returns how many
  * citations it has anchored.
  */
-export function anchorHolder(app: App, holder: string | null | undefined): number {
+export async function anchorHolder(app: App, holder: string | null | undefined): Promise<number> {
   const h = holder ? holderOf(holder) : null;
   if (!holder || !h) return 0;
   try {
-    const held = h.kind.read(app, h.id);
+    const held = await h.kind.read(app, h.id);
     const resolve = resolver(app, !!h.kind.pageRefs, held?.spaceId);
     const want = new Map<string, { id: string; a: number; b: number }>();
     for (const c of held ? scan(held.text, !!h.kind.pageRefs) : []) {
-      const id = resolve(c.ref);
+      const id = await resolve(c.ref);
       if (id) want.set(keyOf(id, c.a, c.b), { id, a: c.a, b: c.b });
     }
-    for (const r of all<{ source_id: string; line_start: number; line_end: number }>(app.db, "select source_id, line_start, line_end from cite_anchors where holder = ?", holder))
+    for (const r of await all<{ source_id: string; line_start: number; line_end: number }>(app.db, "select source_id, line_start, line_end from cite_anchors where holder = ?", holder))
       if (!want.delete(keyOf(r.source_id, r.line_start, r.line_end)))
-        run(app.db, "delete from cite_anchors where holder = ? and source_id = ? and line_start = ? and line_end = ?", holder, r.source_id, r.line_start, r.line_end);
-    for (const c of want.values()) addAnchor(app, holder, h.kind.class, c.id, c.a, c.b);
-    return one<{ n: number }>(app.db, "select count(*) n from cite_anchors where holder = ?", holder)!.n;
+        await run(app.db, "delete from cite_anchors where holder = ? and source_id = ? and line_start = ? and line_end = ?", holder, r.source_id, r.line_start, r.line_end);
+    for (const c of want.values()) await addAnchor(app, holder, h.kind.class, c.id, c.a, c.b);
+    return (await one<{ n: number }>(app.db, "select count(*) n from cite_anchors where holder = ?", holder))!.n;
   } catch (e) {
     // Anchoring is bookkeeping: the material itself is saved either way.
     console.warn(`[omem] 没记下 ${holder} 的引用锚：${(e as Error).message}`);
@@ -336,21 +337,21 @@ export type Backfilled = { ref: string; sourceId: string; a: number; b: number }
  * the way a source change would. Citations of sources not here any more come back as `missing`:
  * the caller may repair them from Git (addRepairedAnchor).
  */
-export function backfillHolder(app: App, holder: string, asOf?: AsOf): Backfilled[] | null {
+export async function backfillHolder(app: App, holder: string, asOf?: AsOf): Promise<Backfilled[] | null> {
   const h = holderOf(holder);
-  if (!h || one(app.db, "select 1 from cite_anchors where holder = ?", holder)) return null;
-  const held = h.kind.read(app, h.id);
+  if (!h || await one(app.db, "select 1 from cite_anchors where holder = ?", holder)) return null;
+  const held = await h.kind.read(app, h.id);
   if (!held) return null;
   const resolve = resolver(app, !!h.kind.pageRefs, held.spaceId);
   const out: Backfilled[] = [];
   const seen = new Set<string>();
   for (const c of scan(held.text, !!h.kind.pageRefs)) {
-    const id = resolve(c.ref) ?? canonicalSourceId(app, c.ref);
+    const id = await resolve(c.ref) ?? await canonicalSourceId(app, c.ref);
     if (seen.has(keyOf(id, c.a, c.b))) continue;
     seen.add(keyOf(id, c.a, c.b));
-    out.push({ ref: c.ref, sourceId: id, a: c.a, b: c.b, ...addAnchor(app, holder, h.kind.class, id, c.a, c.b, { backfill: true, asOf }) });
+    out.push({ ref: c.ref, sourceId: id, a: c.a, b: c.b, ...await addAnchor(app, holder, h.kind.class, id, c.a, c.b, { backfill: true, asOf }) });
   }
-  if (out.some((o) => "state" in o && o.state === "changed")) staleFacts(app, [holder], now());
+  if (out.some((o) => "state" in o && o.state === "changed")) await staleFacts(app, [holder], now());
   return out;
 }
 
@@ -359,35 +360,35 @@ export function backfillHolder(app: App, holder: string, asOf?: AsOf): Backfille
  * `commit` in repository space `space`. The passage is kept the way addAnchor keeps a record's (text,
  * or in git mode the commit pinned) and the anchor is `gone`, so the reader shows what was cited.
  */
-export function addRepairedAnchor(app: App, holder: string, sourceId: string, a: number, b: number, r: { space: string; root: string; commit: string; path: string; text: string }) {
+export async function addRepairedAnchor(app: App, holder: string, sourceId: string, a: number, b: number, r: { space: string; root: string; commit: string; path: string; text: string }) {
   const text = r.text.replace(/\r\n?/g, "\n");
-  if (b > text.split("\n").length || one(app.db, "select 1 from cite_anchors where holder = ? and source_id = ? and line_start = ? and line_end = ?", holder, sourceId, a, b)) return false;
+  if (b > text.split("\n").length || await one(app.db, "select 1 from cite_anchors where holder = ? and source_id = ? and line_start = ? and line_end = ?", holder, sourceId, a, b)) return false;
   const passage = passageOf(text, a, b);
   const kept = app.config.citations.codeSnapshot === "git" && pin(r.root, r.commit) ? { snapshot: null, truncated: 0 } : capped(passage);
   const at = now();
-  run(app.db, `insert into cite_anchors(holder, source_id, line_start, line_end, space_id, quote, quote_hash, version, snapshot, truncated, cur_start, cur_end, state, checked_at, created_at, origin)
+  await run(app.db, `insert into cite_anchors(holder, source_id, line_start, line_end, space_id, quote, quote_hash, version, snapshot, truncated, cur_start, cur_end, state, checked_at, created_at, origin)
     values(?,?,?,?,?,?,?,?,?,?,null,null,'gone',?,?,'git-repair')`,
     holder, sourceId, a, b, r.space, quoteOf(passage), hashOf(passage), `git:${r.commit}:${r.path}`, kept.snapshot, kept.truncated, at, at);
   return true;
 }
 
 /** A material that is gone (a page removed): its anchors go too. */
-export function dropHolder(app: App, holder: string) {
-  run(app.db, "delete from cite_anchors where holder = ?", holder);
+export async function dropHolder(app: App, holder: string) {
+  await run(app.db, "delete from cite_anchors where holder = ?", holder);
 }
 
 /** The anchors of a review's findings, before the review is replaced by a resubmission. */
-export function dropReviewAnchors(app: App, codeRunId: string, round: number, check: string) {
-  for (const r of all<{ sync_key: string }>(app.db, "select f.sync_key from review_findings f join reviews v on v.id = f.review_id where v.code_run_id = ? and v.round = ? and v.check_name = ?", codeRunId, round, check))
-    dropHolder(app, `finding:${r.sync_key}`);
+export async function dropReviewAnchors(app: App, codeRunId: string, round: number, check: string) {
+  for (const r of await all<{ sync_key: string }>(app.db, "select f.sync_key from review_findings f join reviews v on v.id = f.review_id where v.code_run_id = ? and v.round = ? and v.check_name = ?", codeRunId, round, check))
+    await dropHolder(app, `finding:${r.sync_key}`);
 }
 
 export const holderAnchors = (app: App, holder: string) => all<Anchor>(app.db, "select * from cite_anchors where holder = ?", holder);
 
 /** A material that moved (a page to a new path): what it cited keeps the passages first cited. */
-export function inheritAnchors(app: App, holder: string, rows: Anchor[]) {
+export async function inheritAnchors(app: App, holder: string, rows: Anchor[]) {
   for (const r of rows)
-    run(app.db, `update cite_anchors set quote = ?, quote_hash = ?, version = ?, snapshot = ?, truncated = ?, cur_start = ?, cur_end = ?, state = ?, checked_at = ?, created_at = ?, origin = ?
+    await run(app.db, `update cite_anchors set quote = ?, quote_hash = ?, version = ?, snapshot = ?, truncated = ?, cur_start = ?, cur_end = ?, state = ?, checked_at = ?, created_at = ?, origin = ?
       where holder = ? and source_id = ? and line_start = ? and line_end = ?`,
       r.quote, r.quote_hash, r.version, r.snapshot, r.truncated, r.cur_start, r.cur_end, r.state, r.checked_at, r.created_at, r.origin ?? null, holder, r.source_id, r.line_start, r.line_end);
 }
@@ -407,14 +408,14 @@ function place(r: Placed, text: string) {
  * stale (read_profile leaves them out by default; the next profile pass cites them again or drops
  * them). Wiki pages and memories are followed up elsewhere (wiki/upkeep.ts, the memory review).
  */
-function staleFacts(app: App, holders: Iterable<string>, at: string) {
+async function staleFacts(app: App, holders: Iterable<string>, at: string) {
   for (const h of new Set(holders))
-    if (h.startsWith("pf:")) run(app.db, "update profile_facts set stale_at = ? where id = ? and stale_at is null and superseded_at is null", at, h.slice(3));
+    if (h.startsWith("pf:")) await run(app.db, "update profile_facts set stale_at = ? where id = ? and stale_at is null and superseded_at is null", at, h.slice(3));
 }
 
 /** A source's text changed (or it came back): each anchor looks for its passage in the new text. */
-export function relocateAnchors(app: App, sourceId: string, text: string) {
-  const rows = all<Placed>(app.db, "select holder, line_start, line_end, quote, quote_hash, cur_start, state from cite_anchors where source_id = ?", sourceId);
+export async function relocateAnchors(app: App, sourceId: string, text: string) {
+  const rows = await all<Placed>(app.db, "select holder, line_start, line_end, quote, quote_hash, cur_start, state from cite_anchors where source_id = ?", sourceId);
   if (!rows.length) return { moved: 0, changed: 0 };
   const at = now();
   let moved = 0, changed = 0;
@@ -423,20 +424,20 @@ export function relocateAnchors(app: App, sourceId: string, text: string) {
     const p = place(r, text);
     if (p.state === "moved") moved++;
     if (p.state === "changed") changed++, lost.push(r.holder);
-    run(app.db, "update cite_anchors set state = ?, cur_start = ?, cur_end = ?, checked_at = ? where holder = ? and source_id = ? and line_start = ? and line_end = ?",
+    await run(app.db, "update cite_anchors set state = ?, cur_start = ?, cur_end = ?, checked_at = ? where holder = ? and source_id = ? and line_start = ? and line_end = ?",
       p.state, p.start, p.end, at, r.holder, sourceId, r.line_start, r.line_end);
   }
-  staleFacts(app, lost, at);
+  await staleFacts(app, lost, at);
   return { moved, changed };
 }
 
 /** A source was deleted or purged: what cited it is told so, and keeps the passage it had. */
-export function goneAnchors(app: App, sourceId: string) {
+export async function goneAnchors(app: App, sourceId: string) {
   const at = now();
-  const holders = all<{ holder: string }>(app.db, "select holder from cite_anchors where source_id = ? and state <> 'gone'", sourceId).map((r) => r.holder);
+  const holders = (await all<{ holder: string }>(app.db, "select holder from cite_anchors where source_id = ? and state <> 'gone'", sourceId)).map((r) => r.holder);
   if (!holders.length) return;
-  run(app.db, "update cite_anchors set state = 'gone', cur_start = null, cur_end = null, checked_at = ? where source_id = ? and state <> 'gone'", at, sourceId);
-  staleFacts(app, holders, at);
+  await run(app.db, "update cite_anchors set state = 'gone', cur_start = null, cur_end = null, checked_at = ? where source_id = ? and state <> 'gone'", at, sourceId);
+  await staleFacts(app, holders, at);
 }
 
 /**
@@ -445,24 +446,24 @@ export function goneAnchors(app: App, sourceId: string) {
  * are anchored again at the lines they name, so they read `same` until the passage changes again.
  * Gone ones stay gone (the source is not there to anchor to). Moved ones keep the passage first cited.
  */
-export function refreshAnchors(app: App, holder: string): number {
-  run(app.db, "delete from cite_anchors where holder = ? and state = 'changed'", holder);
+export async function refreshAnchors(app: App, holder: string): Promise<number> {
+  await run(app.db, "delete from cite_anchors where holder = ? and state = 'changed'", holder);
   return anchorHolder(app, holder);
 }
 
 /** A copy merged into another (sources/duplicates.ts): its anchors move to the copy kept and look for their passage there. */
-export function moveAnchors(app: App, dropId: string, keepId: string, keepText: string) {
-  const rows = all<Placed>(app.db, "select holder, line_start, line_end, quote, quote_hash, cur_start, state from cite_anchors where source_id = ?", dropId);
+export async function moveAnchors(app: App, dropId: string, keepId: string, keepText: string) {
+  const rows = await all<Placed>(app.db, "select holder, line_start, line_end, quote, quote_hash, cur_start, state from cite_anchors where source_id = ?", dropId);
   const at = now();
   for (const r of rows) {
-    if (one(app.db, "select 1 from cite_anchors where holder = ? and source_id = ? and line_start = ? and line_end = ?", r.holder, keepId, r.line_start, r.line_end)) {
-      run(app.db, "delete from cite_anchors where holder = ? and source_id = ? and line_start = ? and line_end = ?", r.holder, dropId, r.line_start, r.line_end);
+    if (await one(app.db, "select 1 from cite_anchors where holder = ? and source_id = ? and line_start = ? and line_end = ?", r.holder, keepId, r.line_start, r.line_end)) {
+      await run(app.db, "delete from cite_anchors where holder = ? and source_id = ? and line_start = ? and line_end = ?", r.holder, dropId, r.line_start, r.line_end);
       continue;
     }
     const p = place(r, keepText);
-    run(app.db, "update cite_anchors set source_id = ?, state = ?, cur_start = ?, cur_end = ?, checked_at = ? where holder = ? and source_id = ? and line_start = ? and line_end = ?",
+    await run(app.db, "update cite_anchors set source_id = ?, state = ?, cur_start = ?, cur_end = ?, checked_at = ? where holder = ? and source_id = ? and line_start = ? and line_end = ?",
       keepId, p.state, p.start, p.end, at, r.holder, dropId, r.line_start, r.line_end);
-    if (p.state === "changed") staleFacts(app, [r.holder], at);
+    if (p.state === "changed") await staleFacts(app, [r.holder], at);
   }
   return rows.length;
 }
@@ -470,20 +471,20 @@ export function moveAnchors(app: App, dropId: string, keepId: string, keepText: 
 // ------------------------------------------------------------------ reading
 
 /** The passage as it was cited: the text kept, or the file at the commit it was read from. */
-export function citedPassage(app: App, r: Anchor): string | null {
+export async function citedPassage(app: App, r: Anchor): Promise<string | null> {
   if (r.snapshot !== null) return r.snapshot;
   const m = /^git:([0-9a-f]{7,64}):(.+)$/.exec(r.version ?? "");
-  const root = m && r.space_id ? one<{ root_path: string | null }>(app.db, "select root_path from spaces where id = ?", r.space_id)?.root_path : null;
+  const root = m && r.space_id ? (await one<{ root_path: string | null }>(app.db, "select root_path from spaces where id = ?", r.space_id))?.root_path : null;
   if (!m || !root || !existsSync(root)) return null;
   const shown = git(root, ["show", `${m[1]}:./${m[2]}`]);
   return shown.ok ? passageOf(shown.stdout.replace(/\r\n?/g, "\n"), r.line_start, r.line_end) : null;
 }
 
 /** The anchors of one material's citations of a source (an old id of a merged copy finds the one kept); `from` / `to` pick the citation. */
-export function anchorsOf(app: App, holder: string, sourceRef: string, from?: number, to?: number): Anchor[] {
+export async function anchorsOf(app: App, holder: string, sourceRef: string, from?: number, to?: number): Promise<Anchor[]> {
   const ref = sourceRef.replace(/^src:/, "").replace(/#.*$/, "");
-  const ids = [...new Set([ref, canonicalSourceId(app, ref)])];
-  const rows = ids.flatMap((id) => all<Anchor>(app.db, "select * from cite_anchors where holder = ? and source_id = ? order by line_start, line_end", holder, id));
+  const ids = [...new Set([ref, await canonicalSourceId(app, ref)])];
+  const rows = await seqFlatMap(ids, (id) => all<Anchor>(app.db, "select * from cite_anchors where holder = ? and source_id = ? order by line_start, line_end", holder, id));
   if (from === undefined) return rows;
   const end = to ?? from;
   const exact = rows.filter((r) => r.line_start === from && r.line_end === end);
@@ -491,11 +492,11 @@ export function anchorsOf(app: App, holder: string, sourceRef: string, from?: nu
 }
 
 /** What a reader is told about one citation (the web page's citation drawer). */
-export function citeView(app: App, r: Anchor) {
+export async function citeView(app: App, r: Anchor) {
   return {
     holder: r.holder, class: holderClass(r.holder), state: r.state, lines: [r.line_start, r.line_end] as [number, number],
     current: r.state === "same" || r.state === "moved" ? [r.cur_start, r.cur_end] as [number | null, number | null] : null,
-    version: r.version, snapshot: citedPassage(app, r), truncated: !!r.truncated, quote: r.quote, checkedAt: r.checked_at,
+    version: r.version, snapshot: await citedPassage(app, r), truncated: !!r.truncated, quote: r.quote, checkedAt: r.checked_at,
   };
 }
 
@@ -505,11 +506,11 @@ export type CiteCounts = { moved: number; changed: number; gone: number };
  * How many of each material's citations moved, changed or are gone (a list's marks, docs/v2/context/cite-anchors.md §5),
  * counting only citations of spaces in `spaces` (null: every space). Materials with none are left out. One query.
  */
-export function anchorSummary(app: App, holders: string[], spaces: string[] | null): Record<string, CiteCounts> {
+export async function anchorSummary(app: App, holders: string[], spaces: string[] | null): Promise<Record<string, CiteCounts>> {
   const want = [...new Set(holders)].filter(Boolean);
   if (!want.length || spaces?.length === 0) return {};
   const marks = (n: number) => Array(n).fill("?").join(",");
-  const rows = all<{ holder: string; state: CiteState; n: number }>(app.db,
+  const rows = await all<{ holder: string; state: CiteState; n: number }>(app.db,
     `select holder, state, count(*) as n from cite_anchors where holder in (${marks(want.length)}) and state in ('moved', 'changed', 'gone')${spaces ? ` and space_id in (${marks(spaces.length)})` : ""} group by holder, state`,
     ...want, ...(spaces ?? []));
   const out: Record<string, CiteCounts> = {};
@@ -528,9 +529,9 @@ export type CiteListed = {
  * citations of spaces in `spaces` (null: every space), as anchorSummary does. Title and path are null when the
  * source is gone. One static query.
  */
-export function holderCiteList(app: App, holder: string, spaces: string[] | null): CiteListed[] {
+export async function holderCiteList(app: App, holder: string, spaces: string[] | null): Promise<CiteListed[]> {
   if (!holder || spaces?.length === 0) return [];
-  const rows = all<{ source_id: string; line_start: number; line_end: number; cur_start: number | null; cur_end: number | null; state: CiteState; kept: number; space_id: string | null; sid: string | null; title: string | null; uri: string | null; deleted_at: string | null }>(app.db,
+  const rows = await all<{ source_id: string; line_start: number; line_end: number; cur_start: number | null; cur_end: number | null; state: CiteState; kept: number; space_id: string | null; sid: string | null; title: string | null; uri: string | null; deleted_at: string | null }>(app.db,
     `select a.source_id, a.line_start, a.line_end, a.cur_start, a.cur_end, a.state, case when a.snapshot is not null or a.version is not null then 1 else 0 end as kept, a.space_id, s.id as sid, s.title, s.uri, s.deleted_at
        from cite_anchors a left join sources s on s.id = a.source_id
      where a.holder = ? and a.state in ('moved', 'changed', 'gone')
@@ -555,8 +556,8 @@ const lineSpec = (a: number, b: number) => (a === b ? `#L${a}` : `#L${a}-L${b}`)
  * those changed or gone are marked (材料已改 / 材料已删). The stored text is not changed.
  * `footer`: say once how to read what was cited (when there is something kept to read).
  */
-export function citeText(app: App, holder: string | null | undefined, text: string, opts: { footer?: boolean } = {}): string {
-  const t = citeTranslate(app, holder, text);
+export async function citeText(app: App, holder: string | null | undefined, text: string, opts: { footer?: boolean } = {}): Promise<string> {
+  const t = await citeTranslate(app, holder, text);
   return t.flagged && t.kept && opts.footer !== false ? t.text + citedFooter(holder!) : t.text;
 }
 
@@ -567,16 +568,16 @@ export const citedFooter = (holder: string) => `\n（标“材料已改 / 材料
  * citeText without the footer, saying whether a citation was marked (`flagged`) and has its passage as cited
  * to read (`kept`): a tool listing several materials (search results) says once at its end how to read them.
  */
-export function citeTranslate(app: App, holder: string | null | undefined, text: string): { text: string; flagged: boolean; kept: boolean } {
+export async function citeTranslate(app: App, holder: string | null | undefined, text: string): Promise<{ text: string; flagged: boolean; kept: boolean }> {
   const h = holder ? holderOf(holder) : null;
   if (!holder || !h || !text.includes("src:")) return { text, flagged: false, kept: false };
-  const rows = all<Anchor>(app.db, "select * from cite_anchors where holder = ? and state <> 'same'", holder);
+  const rows = await all<Anchor>(app.db, "select * from cite_anchors where holder = ? and state <> 'same'", holder);
   if (!rows.length) return { text, flagged: false, kept: false };
   const by = new Map(rows.map((r) => [keyOf(r.source_id, r.line_start, r.line_end), r]));
   const resolve = resolver(app, !!h.kind.pageRefs, h.kind.pageRefs ? h.id.slice(0, h.id.indexOf("/")) : null);
   let out = "", last = 0, flagged = false, kept = false;
   for (const c of scan(text, !!h.kind.pageRefs)) {
-    const id = resolve(c.ref);
+    const id = await resolve(c.ref);
     const r = id ? by.get(keyOf(id, c.a, c.b)) : undefined;
     if (!r) continue;
     if (r.state === "moved" && r.cur_start !== null && r.cur_end !== null) {
@@ -594,8 +595,8 @@ export function citeTranslate(app: App, holder: string | null | undefined, text:
 }
 
 /** citeText for a review finding's text, by the finding's local id (a lookup only when it cites something). */
-export const citeFinding = (app: App, id: number, text: string, opts: { footer?: boolean } = {}) =>
-  text.includes("src:") ? citeText(app, findingHolder(app, id), text, opts) : text;
+export const citeFinding = async (app: App, id: number, text: string, opts: { footer?: boolean } = {}) =>
+  text.includes("src:") ? await citeText(app, await findingHolder(app, id), text, opts) : text;
 
 // ------------------------------------------------------------------ following up (current class)
 
@@ -612,16 +613,16 @@ export type CiteChange = {
 };
 
 /** A material's citations whose passage changed or whose source is gone, with the passage as cited and what is at those lines now. */
-export function citeChanges(app: App, holder: string, visible?: (sourceId: string) => boolean): CiteChange[] {
-  const rows = all<Anchor>(app.db, "select * from cite_anchors where holder = ? and state in ('changed','gone') order by source_id, line_start, line_end", holder);
+export async function citeChanges(app: App, holder: string, visible?: (sourceId: string) => boolean | Promise<boolean>): Promise<CiteChange[]> {
+  const rows = await all<Anchor>(app.db, "select * from cite_anchors where holder = ? and state in ('changed','gone') order by source_id, line_start, line_end", holder);
   const texts = new Map<string, { uri: string; title: string; text: string | null } | null>();
-  return rows.filter(r => !visible || visible(r.source_id)).map((r) => {
+  return seqMap(await seqFilter(rows, async r => !visible || await visible(r.source_id)), async (r) => {
     if (!texts.has(r.source_id)) {
-      const s = one<{ uri: string; title: string; text: string; deleted_at: string | null }>(app.db, "select uri, title, text, deleted_at from sources where id = ?", r.source_id);
+      const s = await one<{ uri: string; title: string; text: string; deleted_at: string | null }>(app.db, "select uri, title, text, deleted_at from sources where id = ?", r.source_id);
       texts.set(r.source_id, s ? { uri: s.uri, title: s.title, text: s.deleted_at ? null : s.text.replace(/\r\n?/g, "\n") } : null);
     }
     const s = texts.get(r.source_id);
-    const full = citedPassage(app, r);
+    const full = await citedPassage(app, r);
     const lineCount = s?.text ? s.text.split("\n").length : 0;
     return {
       sourceId: r.source_id, uri: s?.uri ?? null, title: s?.title ?? null, lines: [r.line_start, r.line_end] as [number, number], state: r.state as "changed" | "gone",
@@ -656,14 +657,14 @@ export const RECHECK_KINDS = ["code", "doc", "note", "web"] as const; // also sp
  * changes again. Not done in upsertSource: the memory review's hourly scheduling asks (agents/jobs.ts).
  * `by`: whose memories. What a person wrote or changed is not reviewed by an agent; the review only counts those.
  */
-export function citedForReview(app: App, limit: number, spaceId?: string, by: "agent" | "user" = "agent"): { id: string; spaceId: string; at: string }[] {
+export async function citedForReview(app: App, limit: number, spaceId?: string, by: "agent" | "user" = "agent"): Promise<{ id: string; spaceId: string; at: string }[]> {
   if (limit <= 0) return [];
-  return all<{ id: string; space_id: string; at: string }>(app.db,
+  return (await all<{ id: string; space_id: string; at: string }>(app.db,
     `select m.id, m.space_id, min(a.checked_at) at from memories m
        join cite_anchors a on a.holder = 'mem:' || m.id
        left join sources s on s.id = a.source_id
      where m.status = 'active' and m.created_by = ? and not ${awaitsRewrite("memory", "m.id")} and (? is null or m.space_id = ?) and a.state in ('changed','gone')
        and (m.reviewed_at is null or a.checked_at > m.reviewed_at) and (s.id is null or s.kind in ('code','doc','note','web'))
      group by m.id, m.space_id order by at, m.id limit ?`,
-    by, spaceId ?? null, spaceId ?? null, limit).map((r) => ({ id: r.id, spaceId: r.space_id, at: r.at }));
+    by, spaceId ?? null, spaceId ?? null, limit)).map((r) => ({ id: r.id, spaceId: r.space_id, at: r.at }));
 }

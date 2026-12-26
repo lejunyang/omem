@@ -2,7 +2,7 @@ import { cardText } from "../cards/card-links.ts";
 import { createReadStream, statSync } from "node:fs";
 import { basename, extname } from "node:path";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run } from "../../../../core/db.ts";
+import { all, one, run, dbTurn } from "../../../../core/db.ts";
 import { cardRunAccount } from "../../../../kernel/identity/run-subjects.ts";
 import { HttpError, json, newId, now, truncate } from "../../../../core/util.ts";
 import { currentBot } from "../bot-context.ts";
@@ -166,9 +166,9 @@ export function cardMentions(ids: (string | null | undefined)[]) {
  * A Feishu chat where the bot talks with one person only (no one else to point a card at): the owner's
  * private chat with a bot, or a chat its conversation was told is not a group (ThreadSettings.group).
  */
-export function larkPrivateChat(app: App, chatId: string) {
-  return !!one(app.db, "select 1 from kv where key like 'lark_owner_chat%' and value = ?", chatId) ||
-    !!one(app.db, "select 1 from conversations where (channel = 'lark' or channel like 'lark:%') and (external_id = ? or instr(external_id, ?) = 1) and json_extract(settings, '$.group') = 0 limit 1", chatId, `${chatId}#`);
+export async function larkPrivateChat(app: App, chatId: string) {
+  return !!await one(app.db, "select 1 from kv where key like 'lark_owner_chat%' and value = ?", chatId) ||
+    !!await one(app.db, "select 1 from conversations where (channel = 'lark' or channel like 'lark:%') and (external_id = ? or instr(external_id, ?) = 1) and json_extract(settings, '$.group') = 0 limit 1", chatId, `${chatId}#`);
 }
 
 /** The same card with its people @-ed at the top, unless the card already @s them. */
@@ -414,16 +414,16 @@ export type Target = {
  * Every message a bot posts is reported here (lark-feedback.ts keeps them, so reactions find their
  * run). Set once the bots start; tests and tools without it simply do not record.
  */
-type SentListener = (s: { messageId: string; chatId: string | null; runId: string | null; conversationId: string | null; purpose: SentPurpose; bot: string; topicRoot?: { root: string; topicId: string } }) => void;
-let sentListener: SentListener | null = null, recalledTarget: ((to: Target) => boolean) | undefined;
-export function setLarkRecallGuard(guard: ((to: Target) => boolean) | undefined) { recalledTarget = guard; }
+type SentListener = (s: { messageId: string; chatId: string | null; runId: string | null; conversationId: string | null; purpose: SentPurpose; bot: string; topicRoot?: { root: string; topicId: string } }) => unknown;
+let sentListener: SentListener | null = null, recalledTarget: ((to: Target) => boolean | Promise<boolean>) | undefined;
+export function setLarkRecallGuard(guard: ((to: Target) => boolean | Promise<boolean>) | undefined) { recalledTarget = guard; }
 export function onLarkSent(fn: SentListener | null) {
   sentListener = fn;
 }
-function reportSent(to: Omit<Target,"purpose"> & { purpose?: SentPurpose }, content: Content | null, d: { message_id?: string; chat_id?: string; thread_id?: string } | undefined) {
+async function reportSent(to: Omit<Target,"purpose"> & { purpose?: SentPurpose }, content: Content | null, d: { message_id?: string; chat_id?: string; thread_id?: string } | undefined) {
   if (!sentListener || !d?.message_id) return;
   try {
-    sentListener({
+    await sentListener({
       messageId: d.message_id,
       chatId: d.chat_id ?? to.chatId ?? null,
       runId: to.runId ?? null,
@@ -476,7 +476,7 @@ export function setMentionResolver(f: MentionResolver | null) {
 async function cardWithMentions(card: unknown, where: { chatId?: string; replyTo?: string }): Promise<unknown> {
   if (!mentionResolver || !JSON.stringify(card).includes("@")) return card;
   const walk = async (v: unknown): Promise<unknown> => {
-    if (Array.isArray(v)) return Promise.all(v.map(walk));
+    if (Array.isArray(v)) return Promise.all(v.map((a) => dbTurn(() => walk(a))));
     if (!v || typeof v !== "object") return v;
     const o = v as Record<string, unknown>;
     if (o.tag === "markdown" && typeof o.content === "string" && o.content.includes("@")) {
@@ -499,7 +499,7 @@ export async function sendLark(to: Target, content: Content): Promise<{ messageI
     content = { ...content, markdown: await mentionResolver(original, where).catch(() => original) };
   }
   if ("card" in content && (to.chatId || to.replyTo)) content = { ...content, card: (await cardWithMentions(content.card, where)) as Record<string, unknown> };
-  if (recalledTarget?.(to)) throw new HttpError(409, "原任务已随飞书消息撤回");
+  if (await recalledTarget?.(to)) throw new HttpError(409, "原任务已随飞书消息撤回");
   const p = payload(content);
   let d;
   if (to.replyTo) {
@@ -513,7 +513,7 @@ export async function sendLark(to: Target, content: Content): Promise<{ messageI
   else if (to.userId) d = check(await c.im.message.create({ params: { receive_id_type: to.userIdType ?? "open_id" }, data: { receive_id: to.userId, ...p } }), "发送飞书消息");
   else throw new HttpError(400, "需要 chatId、userId 或 replyTo");
   remember(d?.message_id);
-  reportSent(to, content, d);
+  await reportSent(to, content, d);
   return { messageId: d?.message_id, threadId: d?.thread_id, chatId: d?.chat_id };
 }
 
@@ -546,9 +546,9 @@ export const replyTargetGone = (e: unknown) => {
  */
 export type GoneReplyPlace = { chatId: string; topic?: string | null; others: string[]; asker?: string | null };
 type ReplyFallback = {
-  locate: (replyTo: string, to: Target) => GoneReplyPlace | null;
+  locate: (replyTo: string, to: Target) => GoneReplyPlace | null | Promise<GoneReplyPlace | null>;
   /** Posted elsewhere: `where` is the chat itself or a topic message. */
-  moved?: (to: Target, info: { chatId: string; where: "chat" | "topic"; messageId: string }) => void;
+  moved?: (to: Target, info: { chatId: string; where: "chat" | "topic"; messageId: string }) => unknown;
 };
 let replyFallback: ReplyFallback | null = null;
 export function setReplyFallback(f: ReplyFallback | null) {
@@ -574,7 +574,7 @@ function withAsker(content: Content, asker: string | null | undefined): Content 
 async function postBesideGone(to: Target, content: Content, error: unknown): Promise<{ messageId: string; threadId?: string }> {
   let place: GoneReplyPlace | null = null;
   try {
-    place = replyFallback?.locate(to.replyTo!, to) ?? null;
+    place = await replyFallback?.locate(to.replyTo!, to) ?? null;
   } catch (e) {
     console.warn(`[omem] 查找被撤回消息所在的会话失败：${(e as Error).message}`);
   }
@@ -586,14 +586,14 @@ async function postBesideGone(to: Target, content: Content, error: unknown): Pro
     for (const other of (place?.others ?? []).filter((id) => id !== to.replyTo).slice(0, 3)) {
       try {
         const sent = await sendLark({ ...rest, replyTo: other, inThread: true, onReplyGone: "fail" }, body);
-        replyFallback?.moved?.(to, { chatId, where: "topic", messageId: sent.messageId });
+        await replyFallback?.moved?.(to, { chatId, where: "topic", messageId: sent.messageId });
         return sent;
       } catch (e) {
         if (!replyTargetGone(e)) throw e;
       }
     }
   const sent = await sendLark(rest, body);
-  replyFallback?.moved?.(to, { chatId, where: "chat", messageId: sent.messageId });
+  await replyFallback?.moved?.(to, { chatId, where: "chat", messageId: sent.messageId });
   return sent;
 }
 
@@ -612,10 +612,10 @@ const idField = (id: string) => (id.startsWith("ou_") ? "open_id" : "user_id");
  * call, both the bot and that person in the group; it cannot be a reply or open a topic).
  */
 export async function sendEphemeral(chatId: string, person: string, card: Record<string, unknown>, bot?: string | null, runId?: string | null): Promise<{ messageId: string }> {
-  if (recalledTarget?.({ chatId, bot, runId })) throw new HttpError(409, "原任务已随飞书消息撤回");
+  if (await recalledTarget?.({ chatId, bot, runId })) throw new HttpError(409, "原任务已随飞书消息撤回");
   const r = await larkClientFor(bot).request({ method: "POST", url: "/open-apis/ephemeral/v1/send", data: { chat_id: chatId, [idField(person)]: person, msg_type: "interactive", card: larkCardMarkdown(withPersonAt(card, person)) } });
   const d = check(r, "发送仅部分人可见的卡片");
-  reportSent({ chatId, bot, runId, purpose: "ephemeral" }, null, d);
+  await reportSent({ chatId, bot, runId, purpose: "ephemeral" }, null, d);
   return { messageId: d?.message_id };
 }
 
@@ -743,14 +743,14 @@ const toI = (r: IRow): Interaction => ({
   bot: r.bot ?? "main",
 });
 
-export function recordInteraction(app: App, i: Omit<Interaction, "id" | "status" | "bot"> & { bot?: string }) {
+export async function recordInteraction(app: App, i: Omit<Interaction, "id" | "status" | "bot"> & { bot?: string }) {
   const id = newId("ci");
   // Switching back after posting must not turn a borrowed login into a durable grant.
-  const account = i.purpose === "agent" && i.runId ? cardRunAccount(app, i.runId) : undefined;
+  const account = i.purpose === "agent" && i.runId ? await cardRunAccount(app, i.runId) : undefined;
   const payload = account === undefined ? i.payload : {
     ...i.payload, origin: account ? { userId: account.userId, spaceId: account.spaceId } : null,
   };
-  run(
+  await run(
     app.db,
     "insert into card_interactions(id,message_id,chat_id,conversation_id,run_id,purpose,allowed,payload,created_at,bot) values(?,?,?,?,?,?,?,?,?,?)",
     id,
@@ -766,24 +766,24 @@ export function recordInteraction(app: App, i: Omit<Interaction, "id" | "status"
   );
   return id;
 }
-export function interactionForMessage(app: App, messageId: string): Interaction | null {
-  const r = one<IRow>(app.db, "select * from card_interactions where message_id = ? order by created_at desc limit 1", messageId);
+export async function interactionForMessage(app: App, messageId: string): Promise<Interaction | null> {
+  const r = await one<IRow>(app.db, "select * from card_interactions where message_id = ? order by created_at desc limit 1", messageId);
   return r ? toI(r) : null;
 }
-export function getInteraction(app: App, id: string): Interaction | null {
-  const r = one<IRow>(app.db, "select * from card_interactions where id = ?", id);
+export async function getInteraction(app: App, id: string): Promise<Interaction | null> {
+  const r = await one<IRow>(app.db, "select * from card_interactions where id = ?", id);
   return r ? toI(r) : null;
 }
 /** A pre-registered card may be bound by its first click before the send API returns. */
-export function bindInteraction(app: App, id: string, messageId: string) {
-  if (!messageId || !run(app.db, "update card_interactions set message_id = ? where id = ? and (message_id is null or message_id = ?)", messageId, id, messageId).changes)
+export async function bindInteraction(app: App, id: string, messageId: string) {
+  if (!messageId || !(await run(app.db, "update card_interactions set message_id = ? where id = ? and (message_id is null or message_id = ?)", messageId, id, messageId)).changes)
     throw new HttpError(409, "卡片与交互记录不匹配");
 }
-export function closeInteraction(app: App, id: string, by: string) {
-  run(app.db, "update card_interactions set status = 'done', handled_at = ?, handled_by = ? where id = ?", now(), by, id);
+export async function closeInteraction(app: App, id: string, by: string) {
+  await run(app.db, "update card_interactions set status = 'done', handled_at = ?, handled_by = ? where id = ?", now(), by, id);
 }
-export function openInteractions(app: App, conversationId: string) {
-  return all<IRow>(app.db, "select * from card_interactions where conversation_id = ? and status = 'open' order by created_at desc limit 20", conversationId).map(toI);
+export async function openInteractions(app: App, conversationId: string) {
+  return (await all<IRow>(app.db, "select * from card_interactions where conversation_id = ? and status = 'open' order by created_at desc limit 20", conversationId)).map(toI);
 }
 
 /** A card action in plain words, for the agent that will handle it. */

@@ -70,7 +70,7 @@ export type ChannelInstance = {
   maxLength: number;
   caps: ChannelCaps;
   /** The configured owner's external id on this channel (resolveIdentity counts it as the owner). Empty or missing: none bound. */
-  owner?(): string | undefined;
+  owner?(): string | undefined | Promise<string | undefined>;
   /** Whether the external application id belongs to this instance's bot. */
   isOwnApp?(externalId: string): boolean;
   /** Open this instance's bot in its client, or null when unavailable. */
@@ -96,7 +96,7 @@ export type ChannelInstance = {
   /** Handle a send exception and stop remaining parts. Left out: the exception propagates to the caller. */
   onSendError?(error: unknown): void;
   /** A user's private chat on this instance, or null when it does not know them. */
-  direct(userId: string): ChatAddress | null;
+  direct(userId: string): ChatAddress | null | Promise<ChatAddress | null>;
 
   // ---- by caps
   edit?(ref: SentRef, markdown: string): Promise<void>;
@@ -110,7 +110,7 @@ export type ChannelInstance = {
   /** Draw a view (`show`); false falls back to its text. */
   view?(view: ShownView): Promise<boolean>;
   /** One message updated while a run goes on; without it only the start and the result are posted. */
-  progress?(to: ChatAddress, runId: string, options?: { reply?: { answersOwner: boolean } }): { update(markdown: string): Promise<void>; close(ok: boolean): Promise<void> };
+  progress?(to: ChatAddress, runId: string, options?: { reply?: { answersOwner: boolean } }): { update(markdown: string): Promise<void>; close(ok: boolean): Promise<void> } | Promise<{ update(markdown: string): Promise<void>; close(ok: boolean): Promise<void> }>;
   /** Opens a topic from this message; `opening` is the first message in it. */
   openTopic?(at: SentRef, opening: string): Promise<ChatAddress>;
   upload?(to: ChatAddress, file: { path: string; kind: "image" | "file" }, meta: SendMeta): Promise<SentRef | null>;
@@ -126,8 +126,8 @@ export type ChannelInstance = {
   /** Where a turn in this thread may post, and the note a group turn carries. Left out: only back into the thread, no note. */
   thread?: {
     scope(t: Thread, userId: string): { chats: string[] | null; draft?: boolean; bot?: string };
-    notes?(t: Thread, group: boolean, messages?: ThreadMessage[], actor?: Actor): string;
-    lookedAbout?(chatId: string, messages: { meta: Record<string, unknown> }[]): string[];
+    notes?(t: Thread, group: boolean, messages?: ThreadMessage[], actor?: Actor): string | Promise<string>;
+    lookedAbout?(chatId: string, messages: { meta: Record<string, unknown> }[]): string[] | Promise<string[]>;
     watch?(): Promise<{ memoriesFor(app: App, text: string, context: { spaceId: string | null; userId: string }, messages: ThreadMessage[], limit: number): Promise<string> }>;
   };
   stop?(): void | Promise<void>;

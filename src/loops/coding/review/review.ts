@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../../core/seq.ts";
 import { bumpLessonRefs } from "../code-lessons.ts";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
@@ -187,11 +188,11 @@ export function checkLabel(infos: Map<string, CheckInfo>, name: string): string 
   return isLook(name) ? `${base}（复看）` : base;
 }
 
-export function reviewPickAllowed(app: App, pick: { profile: string; model?: string }) {
+export async function reviewPickAllowed(app: App, pick: { profile: string; model?: string }) {
   const profile = allProfiles(app.config).find(p => p.id === pick.profile);
   // A backend the owner turned off (or out of quota) is not picked for a rotation or a second look:
   // one picked before it went off failed every second look with “model not found” (2026-12-03).
-  if (!profile || excluded(app, { ...profile, model: pick.model || profile.model })) return false;
+  if (!profile || await excluded(app, { ...profile, model: pick.model || profile.model })) return false;
   if (!app.config.review.excludedModels?.length) return true;
   return reviewProfileAllowed({ ...profile, model: pick.model || profile.model }, app.config.review.excludedModels);
 }
@@ -201,8 +202,8 @@ export function reviewPickAllowed(app: App, pick: { profile: string; model?: str
  * round 1 keeps the check's own; from round 2 the checks walk `review.rotation`, each offset by its
  * place so the checks of one round also differ. Null keeps the check's own AI.
  */
-export function rotatedExecution(app: App, round: number, checkIndex: number, rotate: boolean | undefined) {
-  const list = (app.config.review.rotation ?? []).filter(p => reviewPickAllowed(app, p));
+export async function rotatedExecution(app: App, round: number, checkIndex: number, rotate: boolean | undefined) {
+  const list = await seqFilter(app.config.review.rotation ?? [], p => reviewPickAllowed(app, p));
   if (!rotate || round < 2 || !list.length) return null;
   const pick = list[(round - 2 + checkIndex) % list.length];
   return { ...pick, source: "auto" as const, reason: `多轮评审换模型：第 ${round} 轮` };
@@ -309,13 +310,13 @@ export function pointTreeProblem(points: ChangePoint[]): string | null {
  * References in a review that point at nothing: a source or memory id the model got wrong (one
  * character off is common). The check is told to look them up again rather than store a dead link.
  */
-export function deadRefs(app: App, refs: string[]) {
-  return [...new Set(refs)].filter((ref) => {
+export async function deadRefs(app: App, refs: string[]) {
+  return seqFilter([...new Set(refs)], async (ref) => {
     const m = /^(src|mem):([A-Za-z0-9_-]+)/.exec(ref.trim());
     if (!m) return false;
     return m[1] === "src"
-      ? !one(app.db, "select 1 from sources where id = ? and deleted_at is null", m[2])
-      : !one(app.db, "select 1 from memories where id = ?", m[2]);
+      ? !await one(app.db, "select 1 from sources where id = ? and deleted_at is null", m[2])
+      : !await one(app.db, "select 1 from memories where id = ?", m[2]);
   });
 }
 
@@ -332,64 +333,64 @@ const RANK: Record<Severity, number> = { blocker: 0, major: 1, minor: 2, nit: 3 
 export const blocksAt = (severity: Severity, level: CheckSetting["blocks"]) => RANK[severity] <= RANK[level];
 
 /** Prefer the AI actually recorded for this round, then the work's requested execution. */
-export function coderAI(app: App, codeRunId: string): AI | null {
-  const row = one<{ ai: string | null; input: string }>(app.db, "select ai, input from runs where id = ?", codeRunId);
+export async function coderAI(app: App, codeRunId: string): Promise<AI | null> {
+  const row = await one<{ ai: string | null; input: string }>(app.db, "select ai, input from runs where id = ?", codeRunId);
   if (!row) return null;
   if (row.ai) return JSON.parse(row.ai) as AI;
   const input = JSON.parse(row.input) as { execution?: AI; continueFrom?: string };
   if (input.execution) return input.execution;
   if (input.continueFrom && input.continueFrom !== codeRunId) {
-    const root = one<{ input: string }>(app.db, "select input from runs where id = ?", input.continueFrom);
+    const root = await one<{ input: string }>(app.db, "select input from runs where id = ?", input.continueFrom);
     return root ? (JSON.parse(root.input) as { execution?: AI }).execution ?? null : null;
   }
   return null;
 }
 
 /** A warning is informational: even require never blocks a round. */
-export function independenceWarnings(app: App, codeRunId: string, round: number): string {
+export async function independenceWarnings(app: App, codeRunId: string, round: number): Promise<string> {
   if ((app.config.review.crossFamily ?? "prefer") !== "require") return "";
   const infos = new Map(reviewChecks(app).map((c) => [c.name, c]));
-  return all<{ check_name: string }>(app.db, "select check_name from reviews where code_run_id = ? and round = ? and independence = 'same'", codeRunId, round)
+  return (await all<{ check_name: string }>(app.db, "select check_name from reviews where code_run_id = ? and round = ? and independence = 'same'", codeRunId, round))
     .map((r) => `${checkLabel(infos, r.check_name)} 和编码是同一家模型，没有别家的可换：这一项不算独立评审`).join("\n");
 }
 
 /** One check's result for one round; a resubmission in the same round replaces the earlier one. */
-export function recordReview(app: App, r: { codeRunId: string; round: number; check: string; verdict: "approved" | "changes_requested" | "failed"; summary: string; findings: Finding[]; changePoints?: ChangePoint[]; ai?: { profile?: string; model?: string; effort?: string } }) {
+export async function recordReview(app: App, r: { codeRunId: string; round: number; check: string; verdict: "approved" | "changes_requested" | "failed"; summary: string; findings: Finding[]; changePoints?: ChangePoint[]; ai?: { profile?: string; model?: string; effort?: string } }) {
   const id = newId("rv");
-  tx(app.db, () => {
-    dropReviewAnchors(app, r.codeRunId, r.round, r.check);
-    run(app.db, "delete from reviews where code_run_id = ? and round = ? and check_name = ?", r.codeRunId, r.round, r.check);
-    const relation = r.ai && !r.ai.profile?.startsWith("peer:") ? independence(coderAI(app, r.codeRunId), r.ai) : null;
-    run(app.db, "insert into reviews(id, code_run_id, round, check_name, profile_id, model, effort, verdict, summary, change_points, created_at, independence) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+  await tx(app.db, async () => {
+    await dropReviewAnchors(app, r.codeRunId, r.round, r.check);
+    await run(app.db, "delete from reviews where code_run_id = ? and round = ? and check_name = ?", r.codeRunId, r.round, r.check);
+    const relation = r.ai && !r.ai.profile?.startsWith("peer:") ? independence(await coderAI(app, r.codeRunId), r.ai) : null;
+    await run(app.db, "insert into reviews(id, code_run_id, round, check_name, profile_id, model, effort, verdict, summary, change_points, created_at, independence) values(?,?,?,?,?,?,?,?,?,?,?,?)",
       id, r.codeRunId, r.round, r.check, r.ai?.profile ?? null, r.ai?.model ?? null, r.ai?.effort ?? null, r.verdict, r.summary, r.changePoints?.length ? JSON.stringify(r.changePoints) : null, now(), relation);
-    const sourceRun = one<{ input: string; space_id: string }>(app.db, "select input, space_id from runs where id=?", r.codeRunId)!;
+    const sourceRun = (await one<{ input: string; space_id: string }>(app.db, "select input, space_id from runs where id=?", r.codeRunId))!;
     const repoSpaces = (JSON.parse(sourceRun.input).repos ?? [sourceRun.space_id]) as string[];
     const headsColumn = r.check.endsWith(LOOK_MARK) ? "$.lookReviewHeads" : "$.reviewHeads";
-    const heads = JSON.parse(one<{ heads: string | null }>(app.db, "select json_extract(output,?) heads from runs where id=?", headsColumn, r.codeRunId)?.heads ?? "{}") as Record<string, string>;
+    const heads = JSON.parse((await one<{ heads: string | null }>(app.db, "select json_extract(output,?) heads from runs where id=?", headsColumn, r.codeRunId))?.heads ?? "{}") as Record<string, string>;
     for (const f of r.findings) {
       const namedRepo = repoSpaces.find(space => f.file?.startsWith(space + "/"));
-      bumpLessonRefs(app, namedRepo ? [namedRepo] : repoSpaces, [f.detail, ...f.evidence].join("\n"));
-      const added = run(app.db, "insert into review_findings(review_id, severity, file_path, line, title, detail, suggestion, evidence, confidence, design_decision, reviewed_head, start_line, diff_side) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      await bumpLessonRefs(app, namedRepo ? [namedRepo] : repoSpaces, [f.detail, ...f.evidence].join("\n"));
+      const added = await run(app.db, "insert into review_findings(review_id, severity, file_path, line, title, detail, suggestion, evidence, confidence, design_decision, reviewed_head, start_line, diff_side) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
         id, f.severity, f.file ?? null, f.line ?? null, f.title, f.detail, f.suggestion, JSON.stringify(f.evidence), f.confidence, f.decision ?? null, heads[namedRepo ?? (repoSpaces.length === 1 ? repoSpaces[0] : "")] ?? null, f.startLine ?? null, f.side ?? null);
-      anchorHolder(app, findingHolder(app, Number(added.lastInsertRowid)));
+      await anchorHolder(app, await findingHolder(app, Number(added.lastInsertRowid)));
     }
   });
   return id;
 }
 
-export function reviewFor(app: App, codeRunId: string, round: number, check: string) {
+export async function reviewFor(app: App, codeRunId: string, round: number, check: string) {
   return one<ReviewRow>(app.db, "select * from reviews where code_run_id = ? and round = ? and check_name = ?", codeRunId, round, check);
 }
 
 /** Every round of a delegation (its runs share the first round's id as continueFrom). */
-export function reviewsOf(app: App, codeRunIds: string[]) {
+export async function reviewsOf(app: App, codeRunIds: string[]) {
   if (!codeRunIds.length) return [];
   const marks = codeRunIds.map(() => "?").join(",");
-  const reviews = all<ReviewRow>(app.db, `select * from reviews where code_run_id in (${marks}) order by round, created_at`, ...codeRunIds);
+  const reviews = await all<ReviewRow>(app.db, `select * from reviews where code_run_id in (${marks}) order by round, created_at`, ...codeRunIds);
   // task_seq: the task a finding is on (T5) in a task-driven delegation.
-  const findings = reviews.length ? all<FindingRow & { task_seq: number | null }>(app.db, `select f.*, t.seq as task_seq from review_findings f left join code_tasks t on t.id = f.task_id where f.review_id in (${reviews.map(() => "?").join(",")}) order by f.id`, ...reviews.map((r) => r.id)) : [];
+  const findings = reviews.length ? await all<FindingRow & { task_seq: number | null }>(app.db, `select f.*, t.seq as task_seq from review_findings f left join code_tasks t on t.id = f.task_id where f.review_id in (${reviews.map(() => "?").join(",")}) order by f.id`, ...reviews.map((r) => r.id)) : [];
   // The model and backend each review ran on, by name (kernel/agent/ai/model-names.ts).
-  return reviews.map((r) => ({ ...r, ...(r.model ? { modelLabel: modelLabel(r.model, r.profile_id) } : {}), ...(r.profile_id ? { backendLabel: backendLabel(r.profile_id) } : {}), change_points: r.change_points ? (JSON.parse(r.change_points) as ChangePoint[]) : [], findings: findings.filter((f) => f.review_id === r.id).map((f) => ({ ...f, evidence: JSON.parse(f.evidence) as string[] })) }));
+  return seqMap(reviews, async (r) => ({ ...r, ...(r.model ? { modelLabel: await modelLabel(r.model, r.profile_id) } : {}), ...(r.profile_id ? { backendLabel: backendLabel(r.profile_id) } : {}), change_points: r.change_points ? (JSON.parse(r.change_points) as ChangePoint[]) : [], findings: findings.filter((f) => f.review_id === r.id).map((f) => ({ ...f, evidence: JSON.parse(f.evidence) as string[] })) }));
 }
 
 // ---- review-lead: rulings and when to stop -------------------------------------------------------
@@ -420,23 +421,23 @@ export const STOP_LABEL: Record<StopReason, string> = {
 };
 
 /** Findings of one round of a delegation, with the check that reported them. */
-export function roundFindings(app: App, codeRunId: string, round: number) {
+export async function roundFindings(app: App, codeRunId: string, round: number) {
   return all<FindingRow & { check_name: string }>(app.db, "select f.*, r.check_name from review_findings f join reviews r on r.id = f.review_id where r.code_run_id = ? and r.round = ? order by f.id", codeRunId, round);
 }
 
 /** review-lead's decisions, checked against this round's findings; unknown ids are refused. */
-export function applyRulings(app: App, codeRunId: string, round: number, rulings: Ruling[]) {
-  const mine = new Set(roundFindings(app, codeRunId, round).map((f) => f.id));
+export async function applyRulings(app: App, codeRunId: string, round: number, rulings: Ruling[]) {
+  const mine = new Set((await roundFindings(app, codeRunId, round)).map((f) => f.id));
   for (const r of rulings) {
     if (!mine.has(r.id)) throw new HttpError(400, `问题 ${r.id} 不是这一轮的`);
     if (r.decision === "merge" && !r.task && (!r.into || !mine.has(r.into) || r.into === r.id)) throw new HttpError(400, `问题 ${r.id} 合并到的 ${r.into ?? "（空）"} 不是这一轮的另一条问题`);
   }
-  tx(app.db, () => {
+  await tx(app.db, async () => {
     for (const r of rulings) {
       // Deferred: the problem stands, but is not worth doing in this change (a task set aside for later).
       // The lead may rule again in the same turn: a deferral it takes back does not stay.
       const state = r.decision === "accept" || r.decision === "defer" ? "accepted" : r.decision === "reject" ? "rejected" : "merged";
-      run(app.db, "update review_findings set state = ?, merged_into = ?, triage_note = ?, decision = case when ? then 'later' when decision = 'later' then null else decision end where id = ?", state, r.decision === "merge" && !r.task ? r.into! : null, (r.note ?? "").slice(0, 1000), r.decision === "defer" ? 1 : 0, r.id);
+      await run(app.db, "update review_findings set state = ?, merged_into = ?, triage_note = ?, decision = case when ? then 'later' when decision = 'later' then null else decision end where id = ?", state, r.decision === "merge" && !r.task ? r.into! : null, (r.note ?? "").slice(0, 1000), r.decision === "defer" ? 1 : 0, r.id);
     }
   });
 }
@@ -449,28 +450,28 @@ export const findingKey = (f: { check_name: string; file_path: string | null; ti
  * Accepted findings at or above the check's blocking level. Without a lead every blocking
  * finding counts as accepted (open).
  */
-export function blockingAccepted(app: App, codeRunId: string, round: number) {
+export async function blockingAccepted(app: App, codeRunId: string, round: number) {
   const level = new Map(reviewChecks(app).map((c) => [c.name, c.blocks]));
-  return roundFindings(app, codeRunId, round).filter((f) => ["accepted", "open"].includes(f.state) && blocksAt(f.severity, level.get(f.check_name) ?? "major"));
+  return (await roundFindings(app, codeRunId, round)).filter((f) => ["accepted", "open"].includes(f.state) && blocksAt(f.severity, level.get(f.check_name) ?? "major"));
 }
 
 /**
  * Whether automatic rounds must stop here even though changes are asked for. `rounds` is the code
  * run of every round so far, in order, the current one last.
  */
-export function stopReason(app: App, rounds: { runId: string; round: number }[], maxRounds: number, leadVerdict: LeadResult["verdict"]): StopReason | null {
+export async function stopReason(app: App, rounds: { runId: string; round: number }[], maxRounds: number, leadVerdict: LeadResult["verdict"]): Promise<StopReason | null> {
   if (leadVerdict === "escalate") return "escalated";
   const cur = rounds.at(-1)!;
   if (cur.round >= maxRounds) return "auto-limit";
-  const now = blockingAccepted(app, cur.runId, cur.round);
+  const now = await blockingAccepted(app, cur.runId, cur.round);
   const prev = rounds.at(-2);
   if (prev) {
-    const before = blockingAccepted(app, prev.runId, prev.round);
+    const before = await blockingAccepted(app, prev.runId, prev.round);
     // The more specific reason first: one problem that two fixes did not remove.
     const older = rounds.at(-3);
     if (older) {
       const keys = (list: { check_name: string; file_path: string | null; title: string }[]) => new Set(list.map(findingKey));
-      const a = keys(blockingAccepted(app, older.runId, older.round));
+      const a = keys(await blockingAccepted(app, older.runId, older.round));
       const b = keys(before);
       if (now.some((f) => a.has(findingKey(f)) && b.has(findingKey(f)))) return "stalemate";
     }

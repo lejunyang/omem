@@ -1,7 +1,8 @@
+import { seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { LARK_WIKI_NODE_READ, LARK_WIKI_SPACE_READ } from "../../../../kernel/identity/features.ts";
 import { asRuleLarkUser, type RuleLarkUser } from "../auth/lark-user.ts";
-import { all, one, run, stmt } from "../../../../core/db.ts";
+import { all, one, run, stmt, dbTurn } from "../../../../core/db.ts";
 import { backgroundRows } from "../../../../context/search/read-process.ts";
 import { notify } from "../../../../kernel/asks/notify.ts";
 import { gonePlatformItem } from "../../../../kernel/identity/capture/blocks.ts";
@@ -73,9 +74,9 @@ export type WikiLocation = { node: WikiNode | null; spaceName?: string; parentTi
  * nobody captured keeps a null source and shows greyed out. `error` marks the top of a chain whose
  * parent could not be read (no permission), so its subtree hangs under “（无权限的上级）”.
  */
-export function recordWikiNodes(app: App, listed: WikiNode[], opts: { sourceId?: string; spaceName?: string; error?: string | null } = {}) {
+export async function recordWikiNodes(app: App, listed: WikiNode[], opts: { sourceId?: string; spaceName?: string; error?: string | null } = {}) {
   // The title of a document someone deleted here stays out (identity/capture/blocks.ts).
-  const nodes = listed.map((n) => (n.objToken && gonePlatformItem(app, `lark:doc:${n.objToken}`) ? { ...n, title: "" } : n));
+  const nodes = await seqMap(listed, async (n) => (n.objToken && await gonePlatformItem(app, `lark:doc:${n.objToken}`) ? { ...n, title: "" } : n));
   const at = new Date().toISOString();
   const up = stmt(app.db, `insert into wiki_nodes(token, wiki_space_id, parent_token, title, obj_token, obj_type, node_type, has_child, source_id, checked_at, error)
     values(?,?,?,?,?,?,?,?,?,?,null) on conflict(token) do update set wiki_space_id = excluded.wiki_space_id, parent_token = excluded.parent_token,
@@ -108,11 +109,11 @@ export function recordWikiNodes(app: App, listed: WikiNode[], opts: { sourceId?:
   // Judged against what was there before this call: the chain being written is its own nodes' parents.
   for (const n of nodes) {
     if (!n.nodeToken) continue;
-    const old = was.get(n.nodeToken) as { wiki_space_id: string | null; parent_token: string | null; title: string; error: string | null } | undefined;
+    const old = await was.get(n.nodeToken) as { wiki_space_id: string | null; parent_token: string | null; title: string; error: string | null } | undefined;
     if (n.nodeToken === errTop) errWas = !!old?.error;
     const errFlip = !!old && !!old.error !== (n.nodeToken === errTop);
     if (!old) {
-      const kids = children.all(n.nodeToken) as { token: string }[];
+      const kids = await children.all(n.nodeToken) as { token: string }[];
       if (kids.length) moved = true;
       else added = true;
       what.add(kids.length ? "新节点（下面已有节点）" : "新节点");
@@ -130,31 +131,31 @@ export function recordWikiNodes(app: App, listed: WikiNode[], opts: { sourceId?:
   }
   for (const n of nodes) {
     if (!n.nodeToken) continue;
-    up.run(n.nodeToken, n.spaceId || null, n.parentNodeToken ?? null, n.title, n.objToken || null, n.objType || null, n.nodeType || null, n.hasChild ? 1 : 0, null, at);
+    await up.run(n.nodeToken, n.spaceId || null, n.parentNodeToken ?? null, n.title, n.objToken || null, n.objType || null, n.nodeType || null, n.hasChild ? 1 : 0, null, at);
   }
   // The copy of a page and its chain, known together now: the space that holds the copy gets its levels again.
-  const linked = !!opts.sourceId && !!nodes[0]?.nodeToken && Number(run(app.db, "update wiki_nodes set source_id = ? where token = ? and source_id is not ?", opts.sourceId, nodes[0].nodeToken, opts.sourceId).changes) > 0;
-  const linkedSpace = (linked || (added && opts.sourceId)) ? one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", opts.sourceId!)?.space_id : undefined;
+  const linked = !!opts.sourceId && !!nodes[0]?.nodeToken && Number((await run(app.db, "update wiki_nodes set source_id = ? where token = ? and source_id is not ?", opts.sourceId, nodes[0].nodeToken, opts.sourceId)).changes) > 0;
+  const linkedSpace = (linked || (added && opts.sourceId)) ? (await one<{ space_id: string }>(app.db, "select space_id from sources where id = ?", opts.sourceId!))?.space_id : undefined;
   if (errTop) {
-    run(app.db, "update wiki_nodes set error = ? where token = ?", opts.error!.slice(0, 300), errTop);
+    await run(app.db, "update wiki_nodes set error = ? where token = ?", opts.error!.slice(0, 300), errTop);
     // Unreadable before as well: counted above if it moved or was renamed, nothing else to show.
     if (!errWas) (renamed = true), touch(top!), touched.shift.push(errTop), what.add("上级读不了");
   }
   const space = nodes[0]?.spaceId;
   // A knowledge base seen for the first time, or its name learned: the trees show it.
-  const spaceNamed = space ? run(app.db, `insert into wiki_spaces(id, name, checked_at) values(?, ?, ?) on conflict(id) do update set
+  const spaceNamed = space ? await run(app.db, `insert into wiki_spaces(id, name, checked_at) values(?, ?, ?) on conflict(id) do update set
     name = excluded.name, checked_at = excluded.checked_at where excluded.name != '' and excluded.name != wiki_spaces.name`, space, opts.spaceName ?? "", at) : null;
-  if (space && !Number(spaceNamed?.changes)) run(app.db, "update wiki_spaces set checked_at = ? where id = ?", at, space);
+  if (space && !Number(spaceNamed?.changes)) await run(app.db, "update wiki_spaces set checked_at = ? where id = ?", at, space);
   if (space && Number(spaceNamed?.changes)) (renamed = true), touched.spaces.push(space), what.add("知识库名");
   // Only the trees that show one of these go; a moved node gets the folder levels of their spaces again now.
   const whatText = [...what].join("、");
-  if (moved) catalogWikiChanged(app, touched, { moved: true, what: whatText });
+  if (moved) await catalogWikiChanged(app, touched, { moved: true, what: whatText });
   else {
     // Only pages nobody has a copy of, seen for the first time with nothing under them: patched in (catalog.ts addLeaves).
     const leaves = added && !renamed && !linkedSpace && !opts.sourceId;
-    if (renamed || added) catalogWikiChanged(app, touched, { added: added && !linkedSpace, leaves, what: whatText });
+    if (renamed || added) await catalogWikiChanged(app, touched, { added: added && !linkedSpace, leaves, what: whatText });
     // Only the copy moved (to its place under the nodes new here): its tree went above if it showed it.
-    if (linkedSpace) scheduleNodeLevels(app, linkedSpace, opts.sourceId, { moved: true });
+    if (linkedSpace) await scheduleNodeLevels(app, linkedSpace, opts.sourceId, { moved: true });
   }
 }
 const locationCaches = new WeakMap<App, Map<string, { until: number; value: Promise<unknown> }>>();
@@ -218,7 +219,7 @@ export async function wikiChildren(app: App, node: Pick<WikiNode, "spaceId" | "n
     const page = ((d?.nodes ?? d?.items ?? []) as unknown[]).map(toNode);
     nodes.push(...page);
     // Children seen while listing are part of the tree too (greyed out until captured).
-    try { recordWikiNodes(app, page); } catch {}
+    try { await recordWikiNodes(app, page); } catch {}
     if (!d?.has_more || !d?.page_token) return { nodes: nodes.slice(0, max), more: nodes.length > max };
     token = String(d.page_token);
   }
@@ -297,18 +298,18 @@ export type WikiCrawl = {
   tracked?: boolean;
 };
 
-function crawls(app: App): WikiCrawl[] {
-  return all<{ value: string }>(app.db, "select value from kv where substr(key, 1, ?) = ?", ONE.length, ONE)
+async function crawls(app: App): Promise<WikiCrawl[]> {
+  return (await all<{ value: string }>(app.db, "select value from kv where substr(key, 1, ?) = ?", ONE.length, ONE))
     .map((r) => json<WikiCrawl | null>(r.value, null))
     .filter((c): c is WikiCrawl => !!c)
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
-function load(app: App, id: string): WikiCrawl | null {
-  return json<WikiCrawl | null>(one<{ value: string }>(app.db, "select value from kv where key = ?", ONE + id)?.value, null);
+async function load(app: App, id: string): Promise<WikiCrawl | null> {
+  return json<WikiCrawl | null>((await one<{ value: string }>(app.db, "select value from kv where key = ?", ONE + id))?.value, null);
 }
-function put(app: App, c: WikiCrawl) {
+async function put(app: App, c: WikiCrawl) {
   c.updatedAt = new Date().toISOString();
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", ONE + c.id, JSON.stringify(c));
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", ONE + c.id, JSON.stringify(c));
 }
 
 /** A crawl as the owner and agents see it (without the queue). */
@@ -317,21 +318,21 @@ export function crawlSummary(c: WikiCrawl) {
   return { ...rest, queued: queue.length, docs: ids.length, errors: c.errors.slice(-5) };
 }
 
-export function listCrawls(app: App) {
-  return crawls(app).map(crawlSummary);
+export async function listCrawls(app: App) {
+  return (await crawls(app)).map(crawlSummary);
 }
 
-export function getCrawl(app: App, id: string) {
-  const c = load(app, id);
+export async function getCrawl(app: App, id: string) {
+  const c = await load(app, id);
   if (!c) throw new HttpError(404, `没有这个知识库爬取：${id}`);
   return c;
 }
 
 /** Drop a finished or stopped crawl (its queue and hand-over counter). */
-export function forgetCrawl(app: App, id: string) {
-  const c = load(app, id);
+export async function forgetCrawl(app: App, id: string) {
+  const c = await load(app, id);
   if (!c || c.status === "running" || c.status === "paused") return false;
-  run(app.db, "delete from kv where key in (?, ?)", ONE + id, `${KEY}:${id}`);
+  await run(app.db, "delete from kv where key in (?, ?)", ONE + id, `${KEY}:${id}`);
   return true;
 }
 
@@ -345,7 +346,7 @@ export const crawlBusy = (id: string) => driving.has(id) || looping.has(id);
  * of the same knowledge base into the same space is returned instead of a second one.
  */
 export async function startSpaceCrawl(app: App, input: { spaceId: string; wikiSpaceId: string; title: string; origin: string; depth?: number; maxDocs?: number; batch: number; by?: string }) {
-  const same = crawls(app).find((c) => c.wikiSpaceId === input.wikiSpaceId && c.spaceId === input.spaceId && (c.status === "running" || c.status === "paused"));
+  const same = (await crawls(app)).find((c) => c.wikiSpaceId === input.wikiSpaceId && c.spaceId === input.spaceId && (c.status === "running" || c.status === "paused"));
   if (same) return crawlSummary(same);
   const depth = Math.max(0, Math.min(50, input.depth ?? 50));
   const { nodes, more } = await wikiChildren(app, { spaceId: input.wikiSpaceId, nodeToken: "" }, 5000);
@@ -353,7 +354,7 @@ export async function startSpaceCrawl(app: App, input: { spaceId: string; wikiSp
   const at = new Date().toISOString();
   const c: WikiCrawl = {
     id: newId("wc"),
-    notifyUserId: hostAccount(app).userId,
+    notifyUserId: (await hostAccount(app)).userId,
     spaceId: input.spaceId,
     root: `${input.origin}/wiki/space/${input.wikiSpaceId}`,
     rootTitle: input.title,
@@ -376,7 +377,7 @@ export async function startSpaceCrawl(app: App, input: { spaceId: string; wikiSp
     by: input.by,
     tracked: true,
   };
-  put(app, c);
+  await put(app, c);
   return crawlSummary(c);
 }
 
@@ -392,14 +393,14 @@ export async function startCrawl(app: App, input: { spaceId: string; url: string
   if (!node) throw new HttpError(400, "这篇文档不在知识库里：知识库爬取只能从知识库页面开始（普通文档的链接会按 docLinkDepth 跟随）");
   const actor = larkActing();
   const reader = actor?.ruleId && actor.runId ? { userId: actor.userId, ruleId: actor.ruleId, runId: actor.runId } : undefined;
-  const same = crawls(app).find((c) => c.root === url && c.spaceId === input.spaceId &&
+  const same = (await crawls(app)).find((c) => c.root === url && c.spaceId === input.spaceId &&
     c.reader?.userId === reader?.userId && c.reader?.ruleId === reader?.ruleId && (c.status === "running" || c.status === "paused"));
   if (same) throw new HttpError(409, `这个知识库页面已经在爬取（${same.id}，${same.status === "paused" ? "已暂停，用 continue 继续" : "进行中"}）`);
   const cfg = larkConfig(app).capture;
   const c: WikiCrawl = {
     id: newId("wc"),
     reader,
-    notifyUserId: actor?.runId ? runBeneficiary(app, actor.runId) : actor?.userId ?? hostAccount(app).userId,
+    notifyUserId: actor?.runId ? await runBeneficiary(app, actor.runId) : actor?.userId ?? (await hostAccount(app)).userId,
     spaceId: input.spaceId,
     root: url,
     rootTitle: node.title,
@@ -419,14 +420,14 @@ export async function startCrawl(app: App, input: { spaceId: string; url: string
     by: input.by,
     tracked: true,
   };
-  put(app, c);
+  await put(app, c);
   if (opts.background !== false) drive(app, c.id);
   return crawlSummary(c);
 }
 
 /** Continue a paused crawl (its next batch), or a running one interrupted by a restart. */
-export function continueCrawl(app: App, id: string, opts: { batch?: number | null; maxDocs?: number; background?: boolean } = {}) {
-  const c = getCrawl(app, id);
+export async function continueCrawl(app: App, id: string, opts: { batch?: number | null; maxDocs?: number; background?: boolean } = {}) {
+  const c = await getCrawl(app, id);
   const actor = larkActing();
   if (c.reader?.ruleId !== actor?.ruleId || (c.reader && c.reader.userId !== actor?.userId))
     throw new HttpError(403, "请在原规则里换成开始爬取时的身份再继续");
@@ -435,30 +436,30 @@ export function continueCrawl(app: App, id: string, opts: { batch?: number | nul
   if (opts.maxDocs) c.maxDocs = opts.maxDocs;
   c.status = "running";
   delete c.halted;
-  put(app, c);
+  await put(app, c);
   if (opts.background !== false) drive(app, id);
   return crawlSummary(c);
 }
 
 /** The crawl's earlier failures have their rows now (lark-knowledge.ts `backfillFailures`). */
-export function markCrawlTracked(app: App, id: string) {
-  const c = getCrawl(app, id);
+export async function markCrawlTracked(app: App, id: string) {
+  const c = await getCrawl(app, id);
   if (c.tracked) return;
   c.tracked = true;
   // Not a step of the crawl: a finished one keeps the time it finished (a new walk starts a week after).
-  run(app.db, "update kv set value = ? where key = ?", JSON.stringify(c), ONE + c.id);
+  await run(app.db, "update kv set value = ? where key = ?", JSON.stringify(c), ONE + c.id);
 }
 
-export function stopCrawl(app: App, id: string) {
-  const c = getCrawl(app, id);
+export async function stopCrawl(app: App, id: string) {
+  const c = await getCrawl(app, id);
   c.status = "stopped";
-  put(app, c);
+  await put(app, c);
   return crawlSummary(c);
 }
 
 /** At startup: crawls that were running carry on. */
-export function resumeCrawls(app: App) {
-  for (const c of crawls(app)) if (c.status === "running") drive(app, c.id);
+export async function resumeCrawls(app: App) {
+  for (const c of await crawls(app)) if (c.status === "running") drive(app, c.id);
 }
 
 const driving = new Set<string>();
@@ -476,25 +477,25 @@ const FAILED_IN_ROW = 10;
 function drive(app: App, id: string) {
   if (driving.has(id)) return;
   driving.add(id);
-  void crawlLoop(app, id)
+  void dbTurn(() => crawlLoop(app, id))
     .catch((e) => console.warn(`[omem] 知识库爬取 ${id} 出错：${(e as Error).message}`))
     .finally(() => driving.delete(id));
 }
 
 /** Read queued nodes one by one until the batch, the queue or `maxDocs` runs out; progress is saved after each. */
 export async function crawlLoop(app: App, id: string) {
-  const c = getCrawl(app, id);
+  const c = await getCrawl(app, id);
   looping.add(id);
   try {
     if (!c.reader) return await readCrawl(app, id);
     return await asRuleLarkUser(app, c.reader, () => readCrawl(app, id), { feature: "docs" });
   } catch (e) {
     if (!c.reader) throw e;
-    const current = getCrawl(app, id);
+    const current = await getCrawl(app, id);
     if (current.status !== "running") return current;
     current.status = "paused";
     current.halted = (e as Error).message.slice(0, 300);
-    put(app, current);
+    await put(app, current);
     return current;
   } finally {
     looping.delete(id);
@@ -510,13 +511,13 @@ async function readCrawl(app: App, id: string) {
   let steps = 0;
   let failedInRow = 0;
   for (;;) {
-    const c = getCrawl(app, id);
+    const c = await getCrawl(app, id);
     if (c.status !== "running") return c;
     if (!c.queue.length || c.read >= c.maxDocs) return finish(app, c);
     // Pages passed over (already there, not docs) cost a listing each: one batch walks a bounded number of them too.
     if (c.batch && (inBatch >= c.batch || (c.skipCaptured && steps >= c.batch * 20 + 100))) {
       c.status = "paused";
-      put(app, c);
+      await put(app, c);
       await handOver(app, c, false);
       return c;
     }
@@ -524,14 +525,14 @@ async function readCrawl(app: App, id: string) {
     // A missing permission, a lost login or a broken network fails every remaining page the same way:
     // pause with this page still queued (it is read when the crawl goes on), not a failure each.
     // Several failures in a row are taken the same way, whatever they say.
-    const halt = (e: unknown) => {
+    const halt = async (e: unknown) => {
       const message = (e as Error).message;
       if (!CRAWL_HALT.test(message) && ++failedInRow < FAILED_IN_ROW) return false;
       c.status = "paused";
       c.halted = message.slice(0, 300);
       c.errors.push(c.halted);
       if (c.errors.length > 50) c.errors.splice(0, c.errors.length - 50);
-      put(app, c);
+      await put(app, c);
       return true;
     };
     let node: WikiNode | null = null;
@@ -551,21 +552,21 @@ async function readCrawl(app: App, id: string) {
         // Earlier pages that link to this one now point at the local copy.
         if (r.status === "created" && c.ids.length > 1) {
           const token = new URL(entry.url).pathname.split("/").pop()!;
-          const title = one<{ title: string }>(app.db, "select title from sources where id = ?", r.id)?.title ?? entry.title ?? "";
+          const title = (await one<{ title: string }>(app.db, "select title from sources where id = ?", r.id))?.title ?? entry.title ?? "";
           const others = c.ids.filter((x) => x !== r.id);
           // Reads every other page's text, for each page read: in the read process. Without an answer the links stay links.
           const linking = await backgroundRows<{ id: string }>(app, "wiki-crawl-links", "select id from sources where id in (select value from json_each(?)) and instr(text, ?) > 0", [JSON.stringify(others), token])
             .catch((e) => { console.warn("[omem] 抓知识库时没查出哪些页链接到新读的这页：", (e as Error).message); return []; });
-          for (const p of linking) relinkParent(app, p.id, entry.url, r.id, title);
+          for (const p of linking) await relinkParent(app, p.id, entry.url, r.id, title);
         }
       }
       // Read, already there, or not a doc: whatever kept it from being read before is over.
-      clearFailure(app, c.spaceId, entry.url, "page");
+      await clearFailure(app, c.spaceId, entry.url, "page");
     } catch (e) {
-      if (halt(e)) return c;
+      if (await halt(e)) return c;
       c.failed++;
       if (c.errors.length < 50) c.errors.push(`${entry.title ?? entry.url}：${(e as Error).message.slice(0, 200)}`);
-      noteFailure(app, c, entry, node, "page", (e as Error).message);
+      await noteFailure(app, c, entry, node, "page", (e as Error).message);
     }
     // A page that could not be read still leads to its children (one with no access may have readable ones).
     // A shortcut's children belong to its origin, which is in the tree elsewhere.
@@ -585,18 +586,18 @@ async function readCrawl(app: App, id: string) {
             c.queue.push({ url, depth: entry.depth - 1, title: n.title, node: n });
           }
           if (more) c.skipped++;
-          clearFailure(app, c.spaceId, entry.url, "children");
+          await clearFailure(app, c.spaceId, entry.url, "children");
         } catch (e) {
-          if (halt(e)) return c;
+          if (await halt(e)) return c;
           c.failed++;
           if (c.errors.length < 50) c.errors.push(`${entry.title ?? entry.url} 的子页面：${(e as Error).message.slice(0, 200)}`);
-          noteFailure(app, c, entry, node, "children", (e as Error).message);
+          await noteFailure(app, c, entry, node, "children", (e as Error).message);
         }
       }
     }
     c.queue.shift();
     steps++;
-    put(app, c);
+    await put(app, c);
   }
 }
 
@@ -625,9 +626,9 @@ const tokenOf = (url: string) => {
 };
 
 /** One row per page a crawl could not read (`part`: the page itself, or the listing of its children), kept until it is read. */
-function noteFailure(app: App, c: WikiCrawl, entry: Entry, node: WikiNode | null, part: "page" | "children", message: string) {
+async function noteFailure(app: App, c: WikiCrawl, entry: Entry, node: WikiNode | null, part: "page" | "children", message: string) {
   try {
-    run(app.db, `insert into lark_kb_failures(space_id, url, part, kb_id, crawl_id, token, title, kind, error, tries, at) values(?,?,?,?,?,?,?,?,?,1,?)
+    await run(app.db, `insert into lark_kb_failures(space_id, url, part, kb_id, crawl_id, token, title, kind, error, tries, at) values(?,?,?,?,?,?,?,?,?,1,?)
       on conflict(space_id, url, part) do update set kb_id = coalesce(excluded.kb_id, lark_kb_failures.kb_id), crawl_id = excluded.crawl_id,
       title = case when excluded.title != '' then excluded.title else lark_kb_failures.title end, kind = excluded.kind, error = excluded.error,
       tries = lark_kb_failures.tries + 1, at = excluded.at, retry_at = null`,
@@ -637,9 +638,9 @@ function noteFailure(app: App, c: WikiCrawl, entry: Entry, node: WikiNode | null
     console.warn(`[omem] 没记下知识库页面读取失败的原因：${(e as Error).message}`);
   }
 }
-function clearFailure(app: App, spaceId: string, url: string, part: "page" | "children") {
+async function clearFailure(app: App, spaceId: string, url: string, part: "page" | "children") {
   try {
-    run(app.db, "delete from lark_kb_failures where space_id = ? and url = ? and part = ?", spaceId, url, part);
+    await run(app.db, "delete from lark_kb_failures where space_id = ? and url = ? and part = ?", spaceId, url, part);
   } catch {}
 }
 
@@ -648,8 +649,8 @@ function clearFailure(app: App, spaceId: string, url: string, part: "page" | "ch
  * opens again, paused, and reads them with its next batch. Not while the crawl is being read — the
  * loop holds its own copy of the queue.
  */
-export function requeueCrawl(app: App, id: string, entries: { url: string; title?: string; node?: WikiNode }[]) {
-  const c = getCrawl(app, id);
+export async function requeueCrawl(app: App, id: string, entries: { url: string; title?: string; node?: WikiNode }[]) {
+  const c = await getCrawl(app, id);
   if (c.status === "stopped") throw new HttpError(409, "这个爬取已经停止");
   if (driving.has(id) || looping.has(id)) throw new HttpError(409, "这个知识库正在读，等这一批读完再重试");
   const queued = new Set(c.queue.map((e) => e.url));
@@ -667,7 +668,7 @@ export function requeueCrawl(app: App, id: string, entries: { url: string; title
   if (!add.length) return 0;
   c.queue.unshift(...add);
   if (c.status === "done") c.status = "paused";
-  put(app, c);
+  await put(app, c);
   return add.length;
 }
 
@@ -675,31 +676,31 @@ async function finish(app: App, c: WikiCrawl) {
   c.skipped += c.queue.length;
   c.queue = [];
   c.status = "done";
-  put(app, c);
+  await put(app, c);
   await handOver(app, c, true);
   return c;
 }
 
 /** Docs read so far go to understanding; the owner hears once when the crawl is done. */
 async function handOver(app: App, c: WikiCrawl, done: boolean) {
-  const handed = json<Record<string, number>>(one<{ value: string }>(app.db, "select value from kv where key = ?", `${KEY}:${c.id}`)?.value, {});
+  const handed = json<Record<string, number>>((await one<{ value: string }>(app.db, "select value from kv where key = ?", `${KEY}:${c.id}`))?.value, {});
   const fresh = c.ids.slice(handed.n ?? 0);
   // A whole knowledge base (lark-knowledge.ts) is read at its own pace: what was read waits there for the nightly digest.
   const deferred = !!c.wikiSpaceId && c.by === "lark-knowledge";
   if (fresh.length) {
     // Folder levels (a knowledge base set to “only searchable”) reach the new pages before deciding what to digest.
-    if (one(app.db, "select 1 from source_node_levels where space_id = ? limit 1", c.spaceId)) (await import("../../../../context/sources/intake/attention.ts")).applyNodeLevels(app, c.spaceId);
-    if (deferred) (await import("./lark-knowledge.ts")).deferDigest(app, c.wikiSpaceId!, c.spaceId, fresh);
+    if (await one(app.db, "select 1 from source_node_levels where space_id = ? limit 1", c.spaceId)) await (await import("../../../../context/sources/intake/attention.ts")).applyNodeLevels(app, c.spaceId);
+    if (deferred) await (await import("./lark-knowledge.ts")).deferDigest(app, c.wikiSpaceId!, c.spaceId, fresh);
     else {
       const { scheduleIngest } = await import("../../../../kernel/agent/jobs.ts");
-      scheduleIngest(app, c.spaceId, fresh, `飞书知识库《${c.rootTitle ?? c.root}》`);
+      await scheduleIngest(app, c.spaceId, fresh, `飞书知识库《${c.rootTitle ?? c.root}》`);
     }
   }
-  run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", `${KEY}:${c.id}`, JSON.stringify({ n: c.ids.length }));
+  await run(app.db, "insert into kv(key,value) values(?,?) on conflict(key) do update set value = excluded.value", `${KEY}:${c.id}`, JSON.stringify({ n: c.ids.length }));
   if (!done) return;
-  const recipient = c.notifyUserId ?? (c.reader ? null : hostAccount(app).userId);
-  if (recipient && can(app, recipient, "space.read", c.spaceId))
-    notify(app, {
+  const recipient = c.notifyUserId ?? (c.reader ? null : (await hostAccount(app)).userId);
+  if (recipient && await can(app, recipient, "space.read", c.spaceId))
+    await notify(app, {
       userId: recipient,
       title: `飞书知识库读取完成：《${c.rootTitle ?? c.root}》`,
       body: `读了 ${c.read} 篇${c.known ? `，${c.known} 篇空间里已有、没再读` : ""}${c.failed ? `，${c.failed} 篇失败` : ""}${c.skipped ? `，${c.skipped} 个页面没读（不是文档、超出层数或总量）` : ""}，${deferred ? "读到的按每晚的节奏交给整理" : "已交给整理"}。`,

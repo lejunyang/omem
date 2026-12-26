@@ -13,9 +13,9 @@ import { clearInsightsCache, insights } from "../../../src/loops/insights/insigh
 import { triage } from "../../../src/loops/mentions/triage.ts";
 import { testApp, testHome } from "../../helpers.ts";
 
-let app: ReturnType<typeof testApp>;
-beforeEach(() => {
-  app = testApp(testHome({ ai: {
+let app: Awaited<ReturnType<typeof testApp>>;
+beforeEach(async () => {
+  app = await testApp(await testHome({ ai: {
     providers: [{ id: "demo", kind: "typesafe" }], decision: { provider: "demo", model: "first" },
   } }));
   setKey(app.home, "demo", "test-key");
@@ -128,7 +128,7 @@ it("没配置、没给出选择、拒答、限流和冷却按原设置分流", a
   const calls = fake({ first: { type: "choice", choice: "other" } });
   expect(await judge()).toEqual(general("决策模型没有给出选择，"));
   cfg.tasks = { triage: { onNoJudge: "skip" } };
-  markKeyPaused(app, "demo", "first", "daily");
+  await markKeyPaused(app, "demo", "first", "daily");
   expect(await judge()).toEqual(general("决策模型出错（决策模型的额度都用完了，恢复前不再问），改用通用模型："));
   expect(calls).toEqual([request("first")]);
   expect(oneshot.askModel).toHaveBeenCalledTimes(4);
@@ -145,13 +145,13 @@ it.each([false, true])("按分诊运行标注漏看和多看，迁移前后的�
   }
   const at = new Date().toISOString(), ms = Date.now() - 3 * 86400_000;
   for (const action of ["ignore", "notify"]) {
-    run(app.db, `insert into runs(id,kind,status,created_at,finished_at,user_id,space_id,input,output)
+    await run(app.db, `insert into runs(id,kind,status,created_at,finished_at,user_id,space_id,input,output)
       values(?,'mention','done',?,?,'owner','personal',?,?)`, action, at, at,
     JSON.stringify({ chatId: "chat", messageIds: ["ask"] }), JSON.stringify({ triage: { action } }));
   }
-  run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,content) values('ask','chat',?,'约评审')", ms);
-  run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,sender_kind,content) values('reply','chat',?,'owner','下午有空')", ms + 60000);
-  run(app.db, "insert into notifications(id,at,title,user_id,context,outcome) values('n',?,'评审','owner',?,'unread')", at, JSON.stringify({ runId: "notify" }));
+  await run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,content) values('ask','chat',?,'约评审')", ms);
+  await run(app.db, "insert into lark_messages(message_id,chat_id,create_ms,sender_kind,content) values('reply','chat',?,'owner','下午有空')", ms + 60000);
+  await run(app.db, "insert into notifications(id,at,title,user_id,context,outcome) values('n',?,'评审','owner',?,'unread')", at, JSON.stringify({ runId: "notify" }));
   async function sample(ask: (ref: string) => Promise<string>) {
     const ignored = fake({ first: answer("ignore"), shadow: answer("notify") });
     expect(await ask("ignore")).toBe("ignore");
@@ -159,27 +159,27 @@ it.each([false, true])("按分诊运行标注漏看和多看，迁移前后的�
     const notified = fake({ first: answer("notify"), shadow: answer("ignore"), next: answer("notify") });
     expect(await ask("notify")).toBe("notify");
     expect(notified).toEqual((tiered ? ["first", "shadow", "next"] : ["first"]).map(request));
-    run(app.db, "update decisions set at=? where ref='ignore'", new Date(ms).toISOString());
-    expect(labelDecisions(app)).toBe(2);
-    const votes = all(app.db, `select ref,"by",question,material,choice,taken,threshold,probabilities,task,stop_choice,tier,shadow,adopted,label,label_why
+    await run(app.db, "update decisions set at=? where ref='ignore'", new Date(ms).toISOString());
+    expect(await labelDecisions(app)).toBe(2);
+    const votes = await all(app.db, `select ref,"by",question,material,choice,taken,threshold,probabilities,task,stop_choice,tier,shadow,adopted,label,label_why
       from decisions where scene='triage' order by ref,tier,shadow`);
     expect(votes).toHaveLength(tiered ? 5 : 2);
-    const { scenes, models } = decisionReport(app);
+    const { scenes, models } = await decisionReport(app);
     const scene = scenes.find(s => s.scene === "triage");
     expect(scene).toMatchObject({ records: 2, risky: 1, misses: 1, wasted: 1 });
     if (tiered) expect(models).toContainEqual(expect.objectContaining({ shadow: true, answers: 2, agreement: 0 }));
     clearInsightsCache(app);
-    const { sections } = insights(app, "owner", {}, { sections: ["sends", "shield"] });
+    const { sections } = await insights(app, "owner", {}, { sections: ["sends", "shield"] });
     const metrics = Object.fromEntries(sections.flatMap(s => s.metrics.map(m => [m.key, m.value])));
     expect(metrics).toMatchObject({ "shield:triaged": 2, "shield:delivered": 1 });
-    expect(one(app.db, "select sum(sends) n from model_sends where task='triage' and lane='P1'")).toEqual({ n: votes.length });
+    expect(await one(app.db, "select sum(sends) n from model_sends where task='triage' and lane='P1'")).toEqual({ n: votes.length });
     return { votes, scene, models, metrics };
   }
   const before = await sample(async ref => {
     const r = await decideScene(app, "triage", state, { type: "choice", instructions: instructions(), options }, { ref, timeoutMs: 20_000 });
     return r!.taken;
   });
-  run(app.db, "delete from decisions");
-  run(app.db, "delete from model_sends");
+  await run(app.db, "delete from decisions");
+  await run(app.db, "delete from model_sends");
   expect(await sample(async ref => (await triage(app, "owner", state, { needProgress: false, ref })).action)).toEqual(before);
 });

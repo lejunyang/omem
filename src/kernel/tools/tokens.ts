@@ -8,8 +8,8 @@ import { runUser } from "../identity/run-subjects.ts";
 
 /** ACP and network rules also cover model calls without tools. A shared login pays
  * for the model, but never replaces the person whose run is doing the work. */
-export function modelOnlyContext(app: App, backend: string, runId: string | null, accountUserId?: string): ToolContext {
-  const userId = runId ? runUser(app, runId) : accountUserId ?? hostAccount(app).userId;
+export async function modelOnlyContext(app: App, backend: string, runId: string | null, accountUserId?: string): Promise<ToolContext> {
+  const userId = runId ? await runUser(app, runId) : accountUserId ?? (await hostAccount(app)).userId;
   return { app, runId, userId, spaceId: "", spaces: [], tools: new Set(), agentProfile: backend, actor: "agent" };
 }
 
@@ -65,9 +65,9 @@ export function beginCommandTurn(token: string) {
   return () => { if (ctx.commandTurn === turn) { closeDesktopExecutor(token); delete ctx.commandTurn; } };
 }
 
-const tokenCleanups = new Map<string, Set<() => void>>();
+const tokenCleanups = new Map<string, Set<() => unknown>>();
 
-export function onToolTokenRevoked(token: string, close: () => void) {
+export function onToolTokenRevoked(token: string, close: () => unknown) {
   const set = tokenCleanups.get(token) ?? new Set();
   tokenCleanups.set(token,set);
   set.add(close);
@@ -91,12 +91,12 @@ export function aliasToolToken(alias: string, token: string) {
   return true;
 }
 
-export function revokeToolToken(token: string) {
+export async function revokeToolToken(token: string) {
   tokens.delete(token);
-  for (const close of tokenCleanups.get(token) ?? []) close();
+  for (const close of tokenCleanups.get(token) ?? []) await close();
   const older = aliases.get(token);
   aliases.delete(token);
-  for (const alias of older ?? []) revokeToolToken(alias);
+  for (const alias of older ?? []) await revokeToolToken(alias);
 }
 
 /** Tests: a second App in the same process starts without the first one's tokens, as a restarted omem would. */
@@ -105,9 +105,9 @@ export function forgetToolTokensForTests() {
   aliases.clear();
 }
 
-export function toolContextForToken(app: App, token: string): ToolContext | null {
+export async function toolContextForToken(app: App, token: string): Promise<ToolContext | null> {
   const ctx = tokens.get(token);
   if (ctx) return { app, ...ctx, token };
-  if (app.internalToken && sameSecret(token, app.internalToken)) return { app, runId: null, ...hostAccount(app), spaces: null, tools: null, actor: "user" };
+  if (app.internalToken && sameSecret(token, app.internalToken)) return { app, runId: null, ...await hostAccount(app), spaces: null, tools: null, actor: "user" };
   return null;
 }

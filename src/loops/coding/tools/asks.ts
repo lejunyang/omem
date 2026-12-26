@@ -11,12 +11,12 @@ export function registerAskControlTools() {
     schema: z.object({ ask_id: z.string(), wait_seconds: z.number().int().min(1).max(ASK_WAIT_MAX).optional() }),
     handler: async (ctx, a) => {
       const { getAsk, describeAnswer, waitForAnswer } = await import("../../../kernel/asks/asks.ts");
-      const ask = getAsk(ctx.app, a.ask_id);
+      const ask = await getAsk(ctx.app, a.ask_id);
       if (ask.userId !== ctx.userId && ask.askedBy !== ctx.userId) throw new HttpError(403, "不是这次运行提的问题");
       const { codeQuestionWork, codeRoundForQuestion } = await import("../code-questions.ts");
-      const work = codeQuestionWork(ctx.app, ask.id);
+      const work = await codeQuestionWork(ctx.app, ask.id);
       if (work) {
-        const r = codeRoundForQuestion(ctx.app, ctx.runId);
+        const r = await codeRoundForQuestion(ctx.app, ctx.runId);
         if (!r || (r.input.continueFrom ?? r.id) !== work) throw new HttpError(403, "这个提问不属于这次编码交办");
       }
       const got = await waitForAnswer(ctx.app, ask.id, (a.wait_seconds ?? ASK_WAIT_MAX) * 1000, ctx.userId);
@@ -35,25 +35,25 @@ export function registerAskControlTools() {
     }),
     handler: async (ctx, a) => {
       const { conversationOfRun, getAsk, lapseAsk } = await import("../../../kernel/asks/asks.ts");
-      const ask = getAsk(ctx.app, a.ask_id);
+      const ask = await getAsk(ctx.app, a.ask_id);
       const me = ctx.userId;
       // Its own question, or one asked earlier in the conversation this run works in, of this person or on their behalf.
-      const conversation = conversationOfRun(ctx.app, ctx.runId);
+      const conversation = await conversationOfRun(ctx.app, ctx.runId);
       const mine = ask.runId === ctx.runId || (!!conversation && ask.conversationId === conversation);
       const codeCard = ask.handler === "code-sync" || ask.handler === "code-question";
       const { codeRoundForQuestion, originalCodeQuestion } = await import("../code-questions.ts");
       const { codeAssistantIn } = await import("../tasks/code-chain.ts");
-      const round = (!mine || codeCard) && ask.kind === "question" ? codeRoundForQuestion(ctx.app, ask.runId) : null;
-      const delegation = round && codeAssistantIn(ctx.app, ctx.runId, me, round);
+      const round = (!mine || codeCard) && ask.kind === "question" ? await codeRoundForQuestion(ctx.app, ask.runId) : null;
+      const delegation = round && await codeAssistantIn(ctx.app, ctx.runId, me, round);
       if ((!mine && !delegation) || (ask.userId !== me && ask.askedBy !== me)) throw new HttpError(403, "只能撤回这次运行、会话或这个会话的编码交办里的提问");
       if (ask.kind !== "question" || (ask.handler && !(codeCard && delegation)))
         throw new HttpError(400, "只能撤回 Agent 的提问和这个会话的编码同步卡片，其他宿主卡片不能撤回");
-      if (delegation && round?.spaceId) space(ctx, round.spaceId);
+      if (delegation && round?.spaceId) await space(ctx, round.spaceId);
       if (ask.status !== "pending") return `提问 ${ask.id} 已经${ask.status === "answered" ? "回答过了" : "失效了"}，不用撤回。`;
       const reason = a.reason?.trim() || "提问的 Agent 已撤回";
-      const original = ask.handler === "code-question" ? originalCodeQuestion(ctx.app, ask.id) : null;
-      if (original) lapseAsk(ctx.app, original, reason);
-      lapseAsk(ctx.app, ask.id, reason);
+      const original = ask.handler === "code-question" ? await originalCodeQuestion(ctx.app, ask.id) : null;
+      if (original) await lapseAsk(ctx.app, original, reason);
+      await lapseAsk(ctx.app, ask.id, reason);
       return `已撤回提问 ${ask.id}。`;
     },
   });

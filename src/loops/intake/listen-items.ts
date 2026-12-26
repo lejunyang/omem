@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../core/seq.ts";
 import { stepBrief, stepViews } from "../../context/items/changes/change-step-store.ts";
 import type { itemFocus } from "../../kernel/agent/session/turn-context.ts";
 import type { App } from "../../core/app.ts";
@@ -26,31 +27,31 @@ import { itemContext, listContexts, saveContext, type ContextInput, type ListenC
 const PRIVATE = new Set(["p2p", "bot", "own-bot"]);
 
 /** The active material groups of the item and its descendants, before the owner's list edits. */
-function linkedItemChats(app: App, itemId: string): string[] {
-  const item = getItem(app, itemId), allowed = accessibleSpaces(app, item.userId);
+async function linkedItemChats(app: App, itemId: string): Promise<string[]> {
+  const item = await getItem(app, itemId), allowed = await accessibleSpaces(app, item.userId);
   const out = new Set<string>();
-  const ids = [itemId, ...descendantIds(app, itemId, allowed ?? undefined)];
-  const states = new Map(ids.map(id => [id, chatFollowStates(app, id)]));
-  for (const { chat, item_id } of chatMaterials(app, ids, item.userId)) {
+  const ids = [itemId, ...await descendantIds(app, itemId, allowed ?? undefined)];
+  const states = new Map(await seqMap(ids, async id => [id, await chatFollowStates(app, id)]));
+  for (const { chat, item_id } of await chatMaterials(app, ids, item.userId)) {
     const state = states.get(item_id)?.get(chat)?.state;
     if (state && state !== "active") continue;
-    const kind = one<{ kind: string }>(app.db, "select kind from lark_cursors where chat_id = ?", chat)?.kind;
+    const kind = (await one<{ kind: string }>(app.db, "select kind from lark_cursors where chat_id = ?", chat))?.kind;
     if (!kind || !PRIVATE.has(kind)) out.add(chat);
   }
   return [...out];
 }
 
-export function itemChats(app: App, itemId: string): string[] {
-  const dropped = new Set(itemContext(app, rootOf(app, itemId))?.dropped);
-  return linkedItemChats(app, itemId).filter(chat => !dropped.has(chat));
+export async function itemChats(app: App, itemId: string): Promise<string[]> {
+  const dropped = new Set((await itemContext(app, await rootOf(app, itemId)))?.dropped);
+  return (await linkedItemChats(app, itemId)).filter(chat => !dropped.has(chat));
 }
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 /** The groups a matter's 关注 reads: its items' linked chats, with what the owner added there and without what they took out. */
-export function contextChats(app: App, itemId: string, c?: Pick<ListenContext, "added" | "dropped"> | null): string[] {
+export async function contextChats(app: App, itemId: string, c?: Pick<ListenContext, "added" | "dropped"> | null): Promise<string[]> {
   const dropped = new Set(c?.dropped ?? []);
-  return [...new Set([...linkedItemChats(app, itemId), ...(c?.added ?? [])])].filter((x) => !dropped.has(x));
+  return [...new Set([...await linkedItemChats(app, itemId), ...(c?.added ?? [])])].filter((x) => !dropped.has(x));
 }
 
 /**
@@ -58,14 +59,14 @@ export function contextChats(app: App, itemId: string, c?: Pick<ListenContext, "
  * Keep their additions and removals even if the backing materials change later.
  * An added group must be a group capture knows (not a private chat).
  */
-export function itemChatsPatch(app: App, itemId: string, chats: string[]): { chats: string[]; added: string[]; dropped: string[] } {
+export async function itemChatsPatch(app: App, itemId: string, chats: string[]): Promise<{ chats: string[]; added: string[]; dropped: string[] }> {
   const want = [...new Set(chats.map((x) => x.trim()).filter(Boolean))];
-  const base = linkedItemChats(app, itemId);
-  const prev = itemContext(app, itemId);
+  const base = await linkedItemChats(app, itemId);
+  const prev = await itemContext(app, itemId);
   const added = want.filter(x => !base.includes(x) || prev?.added?.includes(x) || prev?.dropped?.includes(x));
   for (const chat of added.filter(x => !base.includes(x))) {
-    const kind = one<{ kind: string }>(app.db, "select kind from lark_cursors where chat_id = ?", chat)?.kind;
-    const known = kind !== undefined || !!one(app.db, "select 1 from sources where uri = ? and kind = 'chat' and deleted_at is null", `lark:${chat}`);
+    const kind = (await one<{ kind: string }>(app.db, "select kind from lark_cursors where chat_id = ?", chat))?.kind;
+    const known = kind !== undefined || !!await one(app.db, "select 1 from sources where uri = ? and kind = 'chat' and deleted_at is null", `lark:${chat}`);
     if (!/^oc_[\w-]+$/.test(chat) || !known) throw new HttpError(400, `没有采集过这个群：${chat}`);
     if (kind && PRIVATE.has(kind)) throw new HttpError(400, `${chat} 是私聊，关注只读群`);
   }
@@ -73,11 +74,11 @@ export function itemChatsPatch(app: App, itemId: string, chats: string[]): { cha
 }
 
 /** Make the item's 关注 or change it; its groups are always the item's (with the owner's additions and removals). */
-function upsertItemContext(app: App, itemId: string, patch: Partial<ContextInput>): ListenContext {
-  const item = getItem(app, itemId);
-  const prev = itemContext(app, itemId);
+async function upsertItemContext(app: App, itemId: string, patch: Partial<ContextInput>): Promise<ListenContext> {
+  const item = await getItem(app, itemId);
+  const prev = await itemContext(app, itemId);
   return saveContext(app, {
-    chats: contextChats(app, itemId, prev),
+    chats: await contextChats(app, itemId, prev),
     ...(prev ? {} : { name: item.title, spaceId: item.spaceId, expiresAt: null }),
     ...patch,
     id: prev?.id,
@@ -87,32 +88,32 @@ function upsertItemContext(app: App, itemId: string, patch: Partial<ContextInput
 }
 
 /** Keep an item 关注's groups the item's own (the chat index follows through saveContext); a closed matter's stops. */
-export function syncItemContext(app: App, c: ListenContext): ListenContext {
+export async function syncItemContext(app: App, c: ListenContext): Promise<ListenContext> {
   if (c.kind !== "item" || !c.itemId) return c;
   // A work item's own 关注 folds into its line's (foldChildContexts), never kept in step on its own.
-  if (one(app.db, "select 1 from items where id = ? and parent_id is not null", c.itemId)) return c;
-  const status = one<{ status: string }>(app.db, "select status from items where id = ?", c.itemId)?.status;
-  if (status && isClosed(status)) return c.status === "active" ? saveContext(app, { id: c.id, kind: "item", status: "paused" }) : c;
+  if (await one(app.db, "select 1 from items where id = ? and parent_id is not null", c.itemId)) return c;
+  const status = (await one<{ status: string }>(app.db, "select status from items where id = ?", c.itemId))?.status;
+  if (status && isClosed(status)) return c.status === "active" ? await saveContext(app, { id: c.id, kind: "item", status: "paused" }) : c;
   let chats: string[];
   try {
-    chats = contextChats(app, c.itemId, c);
+    chats = await contextChats(app, c.itemId, c);
   } catch {
     // The item is gone: its 关注 keeps what it had; nothing follows it any more.
     return c;
   }
-  return same(chats, c.chats) ? c : saveContext(app, { id: c.id, kind: "item", chats });
+  return same(chats, c.chats) ? c : await saveContext(app, { id: c.id, kind: "item", chats });
 }
 
 /** Every active item 关注 (follow.ts calls this on each pass). */
-export function syncItemContexts(app: App) {
+export async function syncItemContexts(app: App) {
   let changed = 0;
-  for (const c of listContexts(app, { kind: "item", activeOnly: true })) if (syncItemContext(app, c) !== c) changed++;
+  for (const c of await listContexts(app, { kind: "item", activeOnly: true })) if (await syncItemContext(app, c) !== c) changed++;
   return changed;
 }
 
-export function syncFollowGroups(app: App, itemId: string) {
-  const c = itemContext(app, rootOf(app, itemId));
-  if (c?.status === "active") syncItemContext(app, c);
+export async function syncFollowGroups(app: App, itemId: string) {
+  const c = await itemContext(app, await rootOf(app, itemId));
+  if (c?.status === "active") await syncItemContext(app, c);
 }
 
 /**
@@ -120,45 +121,45 @@ export function syncFollowGroups(app: App, itemId: string) {
  * item's space when new), the owner's own from now on (it no longer ends with a flow). Off: paused, its
  * cases and lessons kept. Null when there was nothing to turn off.
  */
-export function setItemListening(app: App, itemId: string, on: boolean, knobs?: Partial<ListenKnobs>): ListenContext | null {
-  getItem(app, itemId);
+export async function setItemListening(app: App, itemId: string, on: boolean, knobs?: Partial<ListenKnobs>): Promise<ListenContext | null> {
+  await getItem(app, itemId);
   // A work item under a line is followed in the line's 关注.
-  const root = rootOf(app, itemId);
+  const root = await rootOf(app, itemId);
   if (on) return upsertItemContext(app, root, { status: "active", byFlow: false, ...(knobs ? { knobs } : {}) });
-  const prev = itemContext(app, root);
-  return prev ? saveContext(app, { id: prev.id, kind: "item", status: "paused", byFlow: false, ...(knobs ? { knobs } : {}) }) : null;
+  const prev = await itemContext(app, root);
+  return prev ? await saveContext(app, { id: prev.id, kind: "item", status: "paused", byFlow: false, ...(knobs ? { knobs } : {}) }) : null;
 }
 
 /**
  * A flow started on the item: the 关注 of its top-level item (itself, or the line it hangs under) is made
  * if missing (only reading), or kept in step; one the owner turned off stays off.
  */
-export function flowStarted(app: App, itemId: string): ListenContext | null {
-  const root = rootOf(app, itemId);
-  const prev = itemContext(app, root);
-  if (prev && !prev.byFlow) return prev.status === "active" ? syncItemContext(app, prev) : prev;
+export async function flowStarted(app: App, itemId: string): Promise<ListenContext | null> {
+  const root = await rootOf(app, itemId);
+  const prev = await itemContext(app, root);
+  if (prev && !prev.byFlow) return prev.status === "active" ? await syncItemContext(app, prev) : prev;
   if (prev?.status === "active") return syncItemContext(app, prev);
   return upsertItemContext(app, root, { status: "active", byFlow: true });
 }
 
 /** A flow ended: a 关注 that was only there for flows pauses once none runs on the line or under it. */
-export function flowEnded(app: App, itemId: string) {
-  const root = rootOf(app, itemId);
-  const c = itemContext(app, root);
+export async function flowEnded(app: App, itemId: string) {
+  const root = await rootOf(app, itemId);
+  const c = await itemContext(app, root);
   if (!c?.byFlow || c.status !== "active") return;
-  const ids = [root, ...descendantIds(app, root)];
-  if (one(app.db, `select 1 from item_flows where ended_at is null and item_id in (${ids.map(() => "?").join(",")}) limit 1`, ...ids)) return;
-  saveContext(app, { id: c.id, kind: "item", status: "paused" });
+  const ids = [root, ...await descendantIds(app, root)];
+  if (await one(app.db, `select 1 from item_flows where ended_at is null and item_id in (${ids.map(() => "?").join(",")}) limit 1`, ...ids)) return;
+  await saveContext(app, { id: c.id, kind: "item", status: "paused" });
 }
 
 /** At startup: the top-level items of those whose flow runs now get their 关注 (idempotent). */
-export function migrateItemContexts(app: App) {
+export async function migrateItemContexts(app: App) {
   let made = 0;
-  const roots = new Set(all<{ item_id: string }>(app.db, "select item_id from item_flows where ended_at is null").map((r) => rootOf(app, r.item_id)));
+  const roots = new Set(await seqMap(await all<{ item_id: string }>(app.db, "select item_id from item_flows where ended_at is null"), (r) => rootOf(app, r.item_id)));
   for (const id of roots) {
-    if (itemContext(app, id)) continue;
+    if (await itemContext(app, id)) continue;
     try {
-      upsertItemContext(app, id, { status: "active", byFlow: true });
+      await upsertItemContext(app, id, { status: "active", byFlow: true });
       made++;
     } catch (e) {
       console.warn(`[omem] 没能给事项 ${id} 建关注：${(e as Error).message}`);
@@ -168,9 +169,9 @@ export function migrateItemContexts(app: App) {
 }
 
 /** A line's 关注 after its items changed (one hung under it or taken out): its groups follow. */
-export function syncRootContext(app: App, rootId: string) {
-  const c = itemContext(app, rootId);
-  return c && c.status === "active" ? syncItemContext(app, c) : c;
+export async function syncRootContext(app: App, rootId: string) {
+  const c = await itemContext(app, rootId);
+  return c && c.status === "active" ? await syncItemContext(app, c) : c;
 }
 
 const FOLDED = "已并进";
@@ -179,20 +180,20 @@ const FOLDED = "已并进";
  * after an item gets a parent): its cases and problems go to the top-level item's 关注 (made if missing,
  * only reading), and it is paused with a note saying where it went.
  */
-export function foldChildContexts(app: App) {
+export async function foldChildContexts(app: App) {
   let folded = 0;
-  for (const c of listContexts(app, { kind: "item" })) {
+  for (const c of await listContexts(app, { kind: "item" })) {
     if (!c.itemId || c.note?.startsWith(FOLDED)) continue;
-    if (!one(app.db, "select 1 from items where id = ? and parent_id is not null", c.itemId)) continue;
-    const root = rootOf(app, c.itemId);
+    if (!await one(app.db, "select 1 from items where id = ? and parent_id is not null", c.itemId)) continue;
+    const root = await rootOf(app, c.itemId);
     try {
-      let top = itemContext(app, root);
-      if (!top) top = upsertItemContext(app, root, { status: c.status === "active" ? "active" : "paused", byFlow: !!c.byFlow, knobs: { reply: "none" } });
-      run(app.db, "update reply_samples set context_id = ? where context_id = ?", top.id, c.id);
-      run(app.db, "update listen_problems set context_id = ? where context_id = ?", top.id, c.id);
+      let top = await itemContext(app, root);
+      if (!top) top = await upsertItemContext(app, root, { status: c.status === "active" ? "active" : "paused", byFlow: !!c.byFlow, knobs: { reply: "none" } });
+      await run(app.db, "update reply_samples set context_id = ? where context_id = ?", top.id, c.id);
+      await run(app.db, "update listen_problems set context_id = ? where context_id = ?", top.id, c.id);
       const was = c.note ? ` 原来的说明：${c.note}` : "";
-      saveContext(app, { id: c.id, kind: "item", status: "paused", note: `${FOLDED}「${truncate(top.name, 40)}」（${top.id}）：这件事归到了上层，案例和在跟的问题都在那边。${was}` });
-      if (top.status === "active") syncItemContext(app, top);
+      await saveContext(app, { id: c.id, kind: "item", status: "paused", note: `${FOLDED}「${truncate(top.name, 40)}」（${top.id}）：这件事归到了上层，案例和在跟的问题都在那边。${was}` });
+      if (top.status === "active") await syncItemContext(app, top);
       folded++;
     } catch (e) {
       console.warn(`[omem] 没能把事项 ${c.itemId} 的关注并到上层：${(e as Error).message}`);
@@ -215,20 +216,20 @@ export function watchingNote(app: App, line: Item | undefined): string {
 }
 
 /** A few lines on where the matter stands, for its handler: the item, its flow's stage, the latest changes. */
-export function itemStateText(app: App, { item, flow, stages }: ReturnType<typeof itemFocus>): string {
+export async function itemStateText(app: App, { item, flow, stages }: Awaited<ReturnType<typeof itemFocus>>): Promise<string> {
   let stage = "";
   if (flow && !flow.endedAt) {
     const at = stages.filter(s => s.state in STAGE_STATE).sort((a, b) => b.since.localeCompare(a.since))[0];
     const name = at && flow.definition.stages.find(s => s.id === at.id)?.name;
     stage = at ? `，流程走到「${name ?? at.id}」（${STAGE_STATE[at.state]}）` : "，流程在走";
   }
-  const changes = all<{ id: string; type: string; status: string; summary: string; due: string | null }>(app.db, "select id, type, status, summary, due from item_changes where item_id = ? order by at desc, id desc limit 3", item.id);
+  const changes = await all<{ id: string; type: string; status: string; summary: string; due: string | null }>(app.db, "select id, type, status, summary, due from item_changes where item_id = ? order by at desc, id desc limit 3", item.id);
   return [
     "## 这件事现在的样子",
     "",
     `- 事项 ${item.id}「${truncate(item.title, 80)}」[${item.kind}/${item.status}]，截止 ${item.dueAt ?? "未定"}${stage}`,
     ...(changes.length ? [`- 最近的变化：${changes.map((c) => `[${c.type}/${c.status}] ${truncate(c.summary, 80)}${c.due ? `（${c.due}）` : ""}`).join("；")}`] : []),
-    ...changes.flatMap(c => stepViews(app, c.id).filter(s => s.status === "done").map(s => `- ${truncate(stepBrief([s]), 300)}`)),
+    ...await seqFlatMap(changes, async c => (await stepViews(app, c.id)).filter(s => s.status === "done").map(s => `- ${truncate(stepBrief([s]), 300)}`)),
     "- 群里有人问这件事的进展、范围、时间，按这些和 read_item 查到的回答；提议还没被本人定下的，不说成已经定了。",
   ].join("\n");
 }

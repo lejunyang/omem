@@ -5,7 +5,7 @@ import { checkCloudAddress, cloudAccess, cloudAddress, confirmProbe, probeCloud,
 import { testApp } from "../../../helpers.ts";
 
 it("requires a confirmed callback and an independently returned receipt", async () => {
-  const app = testApp();
+  const app = await testApp();
   const profile = agentProfileSchema.parse({ transport: "doubao", id: "cloud-a", command: "unused" });
   app.config.agents.profiles = [profile];
   Object.assign(app.config.agents.cloudTools, { enabled: true, backends: [profile.id] });
@@ -18,12 +18,12 @@ it("requires a confirmed callback and an independently returned receipt", async 
       return { text, agent: "test", stopReason: "end_turn" };
     }, "owner");
     expect(probe.mode).toBe(expected);
-    expect(cloudAccess(app, profile, undefined, "owner").mode).toBeUndefined();
+    expect((await cloudAccess(app, profile, undefined, "owner")).mode).toBeUndefined();
     if (expected) {
-      confirmProbe(app, profile.id, probe.id, "owner");
-      expect(cloudAccess(app, profile, undefined, "owner").reason).toContain("安全凭据通道");
+      await confirmProbe(app, profile.id, probe.id, "owner");
+      expect((await cloudAccess(app, profile, undefined, "owner")).reason).toContain("安全凭据通道");
       app.config.agents.cloudTools.credentialIn = "message";
-      expect(cloudAccess(app, profile, undefined, "owner").mode).toBe(expected);
+      expect((await cloudAccess(app, profile, undefined, "owner")).mode).toBe(expected);
       app.config.agents.cloudTools.credentialIn = "channel";
     }
     expect(() => probeReceipt(app, probe.id, "")).toThrow("已结束");
@@ -33,7 +33,7 @@ it("requires a confirmed callback and an independently returned receipt", async 
 
 it.each(["GET only", "stripped Authorization", "missing JSON", "URL without arguments"])(
   "rejects an incomplete probe (%s)", async limitation => {
-    const app = testApp();
+    const app = await testApp();
     app.config.webUrl = "https://8.8.8.8";
     const probe = await probeCloud(app, "doubao", async (_app, _profile, req) => {
       const nonce = req.prompt.match(/challenge\/([\w-]+)/)![1];
@@ -50,7 +50,7 @@ it.each(["GET only", "stripped Authorization", "missing JSON", "URL without argu
   });
 
 it("accepts a completed host callback even when the model omits the receipt", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.config.webUrl = "https://8.8.8.8";
   try {
     const probe = await probeCloud(app, "doubao", async (_app, _p, req) => {
@@ -63,7 +63,7 @@ it("accepts a completed host callback even when the model omits the receipt", as
 
 it.each([["CANCELLED", "云端会话 5 分钟内没跑完（宿主这边：没有收到探测请求）"], ["豆包接口不可用", "探测会话失败：豆包接口不可用（宿主这边：没有收到探测请求）"]])(
   "on a session that ends early (%s) says what the host had received", async (message, reason) => {
-    const app = testApp();
+    const app = await testApp();
     app.config.webUrl = "https://8.8.8.8";
     try {
       const probe = await probeCloud(app, "doubao", async (_app, _p, req) => {
@@ -76,7 +76,7 @@ it.each([["CANCELLED", "云端会话 5 分钟内没跑完（宿主这边：没�
   });
 
 it.each(["Bearer probe-wrong", ""])("rejects an incorrect Authorization value on the initial GET (%j)", async authorization => {
-  const app = testApp();
+  const app = await testApp();
   app.config.webUrl = "https://8.8.8.8";
   try {
     const probe = await probeCloud(app, "doubao", async (_app, _profile, req) => {
@@ -88,13 +88,13 @@ it.each(["Bearer probe-wrong", ""])("rejects an incorrect Authorization value on
   } finally { app.db.close(); }
 });
 
-it("limits credentials to selected read tools and public HTTPS", () => {
+it("limits credentials to selected read tools and public HTTPS", async () => {
   expect(cloudToolsSchema.parse({})).toMatchObject({ enabled: false, credentialIn: "channel", backends: [] });
   for (const bad of [{ tools: ["write_page"] }, { tools: ["peer_read"] }, { ttlMinutes: 31 }, { maxCalls: 0 }])
     expect(cloudToolsSchema.safeParse(bad).success).toBe(false);
   // A study stage hands its result in with these; a run gets them only when its own tool list has them.
   expect(cloudToolsSchema.safeParse({ tools: ["search", "read_ledger", "propose_directions", "trial_report", "record_finding", "close_direction"] }).success).toBe(true);
-  const app = testApp();
+  const app = await testApp();
   for (const url of ["http://public.example.com", "https://localhost", "https://10.1.2.3", "https://[::1]", "https://x.local"]) {
     app.config.webUrl = url;
     expect(cloudAddress(app)).toBeNull();
@@ -104,7 +104,7 @@ it("limits credentials to selected read tools and public HTTPS", () => {
 
 it("takes an internal http address only when the owner allows it, and still checks it resolves", async () => {
   expect(cloudToolsSchema.parse({}).privateAddress).toBe(false);
-  const app = testApp();
+  const app = await testApp();
   try {
     app.config.webUrl = "http://10.1.2.3:4317/";
     expect(cloudAddress(app)).toBeNull();
@@ -121,23 +121,23 @@ it("takes an internal http address only when the owner allows it, and still chec
 });
 
 it("says why a confirmed probe stopped applying", async () => {
-  const app = testApp();
+  const app = await testApp();
   const profile = agentProfileSchema.parse({ transport: "doubao", id: "cloud-a", command: "unused" });
   app.config.agents.profiles = [profile];
   Object.assign(app.config.agents.cloudTools, { enabled: true, backends: [profile.id], credentialIn: "message" });
   app.config.webUrl = "https://8.8.8.8";
-  expect(cloudAccess(app, profile, undefined, "owner").reason).toBe("还没确认过探测");
+  expect((await cloudAccess(app, profile, undefined, "owner")).reason).toBe("还没确认过探测");
   const probe = await probeCloud(app, profile.id, async (_app, _p, req) =>
     ({ text: fakeCloudReceipt(app, req.prompt.match(/challenge\/([\w-]+)/)![1], "header"), agent: "test", stopReason: "end_turn" }), "owner");
-  expect(cloudAccess(app, profile, undefined, "owner").reason).toBe("还没确认过探测");
-  expect(cloudAccess(app, profile, { ...probe, mode: false }, "owner").reason).toBe("需要本人确认一次成功的探测");
-  confirmProbe(app, profile.id, probe.id, "owner");
-  expect(cloudAccess(app, profile, undefined, "owner").level).toBe(1);
+  expect((await cloudAccess(app, profile, undefined, "owner")).reason).toBe("还没确认过探测");
+  expect((await cloudAccess(app, profile, { ...probe, mode: false }, "owner")).reason).toBe("需要本人确认一次成功的探测");
+  await confirmProbe(app, profile.id, probe.id, "owner");
+  expect((await cloudAccess(app, profile, undefined, "owner")).level).toBe(1);
   profile.args = ["--other"];
-  expect(cloudAccess(app, profile, undefined, "owner")).toEqual({ reason: expect.stringContaining("后端的启动配置（命令、参数或环境变量）变了") });
+  expect(await cloudAccess(app, profile, undefined, "owner")).toEqual({ reason: expect.stringContaining("后端的启动配置（命令、参数或环境变量）变了") });
   profile.args = [];
-  expect(cloudAccess(app, profile, undefined, "owner").level).toBe(1);
+  expect((await cloudAccess(app, profile, undefined, "owner")).level).toBe(1);
   app.config.webUrl = "https://8.8.4.4";
-  expect(cloudAccess(app, profile, undefined, "owner").reason).toContain("回调地址换过");
+  expect((await cloudAccess(app, profile, undefined, "owner")).reason).toContain("回调地址换过");
   app.db.close();
 });

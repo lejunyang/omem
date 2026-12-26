@@ -19,50 +19,50 @@ import { decidedByCapability, decidesProfileChanges, decidesProfileKind } from "
 type Row = { id: string; target: string; kind: ProposalKind; body: string; status: string; run_id: string | null };
 type Decider = string | { replayId: string };
 
-function routedRun(app: App, runId: string) {
-  try { return canReadRun(app, hostAccount(app).userId, runId); } catch { return false; }
+async function routedRun(app: App, runId: string) {
+  try { return await canReadRun(app, (await hostAccount(app)).userId, runId); } catch { return false; }
 }
 
 /** A replay marker describes the outcome. The account authorizing it is still the host's. */
-function decidedBy(app: App, actor: Decider, p: Pick<Row, "kind" | "run_id">) {
+async function decidedBy(app: App, actor: Decider, p: Pick<Row, "kind" | "run_id">) {
   if (typeof actor !== "string" && p.kind !== "skill") throw new HttpError(409, "试用只能处理技能改动");
-  const userId = typeof actor === "string" ? actor : hostAccount(app).userId;
+  const userId = typeof actor === "string" ? actor : (await hostAccount(app)).userId;
   // A personal share is authorized separately by the offer and its original recipients.
   if (p.kind !== "share") {
     // A prompt or settings change reaches its deciders as it reaches the owner (list.ts routedProposalSource), even from a run they cannot read.
-    if (p.run_id && !canReadRun(app, userId, p.run_id) && !(decidedByCapability(p.kind) && decidesProfileChanges(app, userId) && routedRun(app, p.run_id)))
+    if (p.run_id && !await canReadRun(app, userId, p.run_id) && !(decidedByCapability(p.kind) && await decidesProfileChanges(app, userId) && await routedRun(app, p.run_id)))
       throw new HttpError(404, "建议不存在");
-    if (!decidesProfileKind(app, userId, p.kind)) throw new HttpError(403, "你不能决定档案提议");
+    if (!await decidesProfileKind(app, userId, p.kind)) throw new HttpError(403, "你不能决定档案提议");
   }
   return typeof actor === "string" ? actor : `replay:${actor.replayId}`;
 }
 
-registerAskAction("skill-share", (app, ask, ctx) => {
+registerAskAction("skill-share", async (app, ask, ctx) => {
   if (!ask.answeredBy || typeof ctx.shareProposal !== "string" || (ask.choice !== 0 && ask.choice !== 1))
     throw new HttpError(400, "请选择采纳或不采纳");
-  if (ask.choice === 0) applyProposal(app, ctx.shareProposal, ask.answeredBy, undefined, ask.id);
-  else rejectProposal(app, ctx.shareProposal, ask.answeredBy, undefined, ask.id);
+  if (ask.choice === 0) await applyProposal(app, ctx.shareProposal, ask.answeredBy, undefined, ask.id);
+  else await rejectProposal(app, ctx.shareProposal, ask.answeredBy, undefined, ask.id);
   return ask.choice === 0 ? "已采纳，已通知提议人" : "未采纳，个人技能保持原样";
 });
 
-export function applyProposal(app: App, id: string, actor: Decider, change?: z.infer<typeof shareChange>, askId?: string) {
-  const p = one<Row>(app.db, "select id, target, kind, body, status, run_id from profile_proposals where id = ?", id);
+export async function applyProposal(app: App, id: string, actor: Decider, change?: z.infer<typeof shareChange>, askId?: string) {
+  const p = await one<Row>(app.db, "select id, target, kind, body, status, run_id from profile_proposals where id = ?", id);
   if (!p) throw new HttpError(404, "建议不存在");
-  const by = decidedBy(app, actor, p);
+  const by = await decidedBy(app, actor, p);
   if (p.status !== "pending") throw new HttpError(409, "这条建议已经处理过");
   let content = JSON.parse(p.body);
   if (askId && p.kind !== "share") throw new HttpError(409, "技能提议不匹配");
   if (p.kind === "share") {
-    content = prepareShare(app, id, content, by, change, askId);
+    content = await prepareShare(app, id, content, by, change, askId);
   }
-  applyProposalContent(app, p.target, p.kind, content, p.id, by);
-  run(app.db, "update profile_proposals set body=?, status='applied', resolved_at=?, resolved_by=? where id=?", JSON.stringify(content), now(), by, id);
-  if (p.kind === "share" && !askId) closeShareReview(app, id, "技能已采纳");
+  await applyProposalContent(app, p.target, p.kind, content, p.id, by);
+  await run(app.db, "update profile_proposals set body=?, status='applied', resolved_at=?, resolved_by=? where id=?", JSON.stringify(content), now(), by, id);
+  if (p.kind === "share" && !askId) await closeShareReview(app, id, "技能已采纳");
   return { ok: true };
 }
 
 /** Put a proposal's content into use on its profile: as it was proposed, or the version of it the owner asked for (evolution.ts reviseProposal). */
-export function applyProposalContent(app: App, target: string, kind: ProposalKind, content: unknown, adopted?: string, by?: string) {
+export async function applyProposalContent(app: App, target: string, kind: ProposalKind, content: unknown, adopted?: string, by?: string) {
   const role = isBuiltinRole(target);
   if (kind === "prompt") {
     const { prompt } = proposalContent.prompt.parse(content);
@@ -76,11 +76,11 @@ export function applyProposalContent(app: App, target: string, kind: ProposalKin
     if (!moduleEnabled("skills")) throw new HttpError(409, "技能模块已关闭：技能的提议打开技能模块后再采纳");
     const s = proposalContent.skill.parse(content);
     // The commit says it was adopted: the owner agreed to this text, they did not write it (specs.ts skillWriter).
-    saveSkill(app, { name: s.name, description: s.description, body: s.body, status: "active", ...(adopted ? { adopted } : {}) }, "user");
+    await saveSkill(app, { name: s.name, description: s.description, body: s.body, status: "active", ...(adopted ? { adopted } : {}) }, "user");
     if (s.attach !== false) attachSkills(app, target, [s.name], []);
-    if (s.from && adopted) notify(app, { userId: s.from, title: `你对团队技能「${s.name}」提的改动被采纳了`, body: "新的做法已经生效。", urgency: "later" });
+    if (s.from && adopted) await notify(app, { userId: s.from, title: `你对团队技能「${s.name}」提的改动被采纳了`, body: "新的做法已经生效。", urgency: "later" });
   } else if (kind === "share") {
-    applyShare(app, content, adopted, by);
+    await applyShare(app, content, adopted, by);
   } else {
     const s = proposalContent.settings.parse(content);
     attachSkills(app, target, s.add_skills, s.remove_skills);
@@ -102,22 +102,22 @@ export function applyProposalContent(app: App, target: string, kind: ProposalKin
   }
 }
 
-export function rejectProposal(app: App, id: string, actor: Decider, reason?: string, askId?: string) {
-  const p = one<Pick<Row, "target" | "kind" | "body" | "run_id"> & { title: string }>(app.db, "select target, kind, title, body, run_id from profile_proposals where id = ?", id);
+export async function rejectProposal(app: App, id: string, actor: Decider, reason?: string, askId?: string) {
+  const p = await one<Pick<Row, "target" | "kind" | "body" | "run_id"> & { title: string }>(app.db, "select target, kind, title, body, run_id from profile_proposals where id = ?", id);
   if (!p || (askId && p.kind !== "share")) throw new HttpError(404, "没有这条建议");
-  const by = decidedBy(app, actor, p);
-  if (p.kind === "share") authorizeShare(app, id, proposalContent.share.parse(JSON.parse(p.body)), by, askId);
-  const r = run(app.db, "update profile_proposals set status = 'rejected', resolved_at = ?, resolved_by = ? where id = ? and status = 'pending'", now(), by, id);
+  const by = await decidedBy(app, actor, p);
+  if (p.kind === "share") await authorizeShare(app, id, proposalContent.share.parse(JSON.parse(p.body)), by, askId);
+  const r = await run(app.db, "update profile_proposals set status = 'rejected', resolved_at = ?, resolved_by = ? where id = ? and status = 'pending'", now(), by, id);
   if (!r.changes) throw new HttpError(404, "没有待处理的这条建议");
   const version = p.kind === "share" ? offeredVersion(proposalContent.share.parse(JSON.parse(p.body))) : profileBodyVersion(p.kind, p.body);
-  recordChoice(app, { userId: p.kind === "share" ? by : OWNER, kind: "profile", target: proposalTarget(p), version, choice: "drop", via: askId ? "ask" : by === "owner" || p.kind === "share" ? "web" : by });
+  await recordChoice(app, { userId: p.kind === "share" ? by : OWNER, kind: "profile", target: proposalTarget(p), version, choice: "drop", via: askId ? "ask" : by === "owner" || p.kind === "share" ? "web" : by });
   if (p.kind === "skill") {
     const s = proposalContent.skill.safeParse(JSON.parse(p.body));
-    if (s.success && s.data.from) notify(app, { userId: s.data.from, title: `你对团队技能「${s.data.name}」提的改动没有被采纳`, body: reason?.trim() ? `${userName(app, OWNER)}说：${reason.trim()}` : "技能保持原样。", urgency: "later" });
+    if (s.success && s.data.from) await notify(app, { userId: s.data.from, title: `你对团队技能「${s.data.name}」提的改动没有被采纳`, body: reason?.trim() ? `${await userName(app, OWNER)}说：${reason.trim()}` : "技能保持原样。", urgency: "later" });
   }
   if (p.kind === "share") {
-    if (!askId) closeShareReview(app, id, "提议未采纳");
-    notifyShareRejection(app, JSON.parse(p.body), by, reason);
+    if (!askId) await closeShareReview(app, id, "提议未采纳");
+    await notifyShareRejection(app, JSON.parse(p.body), by, reason);
   }
   return { ok: true };
 }

@@ -6,13 +6,13 @@ import { saveAgentSpec, readAgentSpec, saveSkill, readSkill, setPluginSpecSource
 import { startServer } from "../../../src/app/http/server.ts";
 
 it("无管理权成员可看列表，逐项不可改删，删除接口拒绝且内容仍在", async () => {
-  const app=testApp();
+  const app=await testApp();
   saveAgentSpec(app,{name:"inspect",description:"核对",prompt:"核对"},"user");
-  saveSkill(app,{name:"inspect",description:"核对",body:"核对材料"},"user");
+  await saveSkill(app,{name:"inspect",description:"核对",body:"核对材料"},"user");
   const bundled={...readAgentSpec(app,"inspect"),name:"bundled",plugin:"demo"};
   setPluginSpecSource({list:()=>[bundled],find:(_app,name)=>name==="bundled"?bundled:null,raw:()=>""});
-  createUser(app,{id:"reader",name:"只读成员"});
-  const headers={authorization:`Bearer ${createApiToken(app,"reader")}`};
+  await createUser(app,{id:"reader",name:"只读成员"});
+  const headers={authorization:`Bearer ${await createApiToken(app,"reader")}`};
   const server=await startServer(app,{port:0,quiet:true});
   try {
     for(const kind of ["agents","skills"]) {

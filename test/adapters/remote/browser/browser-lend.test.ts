@@ -11,7 +11,7 @@ import { createUser, OWNER, updateUser } from "../../../../src/core/users.ts";
 import { borrowProfile, forgetLendsForTests, lendsFor, refusedOpen, setLendWaitForTests, voidLendsAfterRestart } from "../../../../src/adapters/remote/lending.ts";
 import { testApp } from "../../../helpers.ts";
 
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => {
   forgetLendsForTests();
   setLendWaitForTests(90_000);
@@ -19,26 +19,26 @@ afterEach(() => {
 });
 
 /** 小王 (member-a) runs; 小林 (member-b) has the profiles. */
-function fixture() {
-  const app = testApp();
+async function fixture() {
+  const app = await testApp();
   apps.push(app);
-  createUser(app, { id: "member-a", name: "小王" });
-  createUser(app, { id: "member-b", name: "小林" });
+  await createUser(app, { id: "member-a", name: "小王" });
+  await createUser(app, { id: "member-b", name: "小林" });
   const lenderRoot = join(app.home, "remote", "profiles", "@member-b");
   for (const name of ["work", "other"]) mkdirSync(join(lenderRoot, name), { recursive: true });
   const borrowerRoot = join(app.home, "remote", "profiles", "@member-a");
   mkdirSync(borrowerRoot, { recursive: true });
-  const runFor = (id: string, userId: string) => {
-    run(app.db, "insert into runs(id,kind,status,title,input,created_at) values(?,?,?,?,?,?)", id, "ask", "running", "查项目 A 的发布单", "{}", new Date().toISOString());
+  const runFor = async (id: string, userId: string) => {
+    await run(app.db, "insert into runs(id,kind,status,title,input,created_at) values(?,?,?,?,?,?)", id, "ask", "running", "查项目 A 的发布单", "{}", new Date().toISOString());
     const token = issueToolToken({ runId: id, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId,
       commandSandbox: { workspace: { rw: [] } } as never, browserProfilesRoot: userId === OWNER ? join(app.home, "remote", "profiles") : join(app.home, "remote", "profiles", "@" + userId) });
-    return toolContextForToken(app, token)!;
+    return (await toolContextForToken(app, token))!;
   };
-  const ctx = runFor("run-a", "member-a");
+  const ctx = await runFor("run-a", "member-a");
   const args = { owner: "小林", profile: "work", reason: "看项目 A 的发布单", sites: ["release.example.com"], access: "write" as const };
   const lendAsk = async () => {
     for (let i = 0; i < 100; i++) {
-      const ask = listAsks(app, { status: "pending" }).find(a => a.handler === "browser-lend");
+      const ask = (await listAsks(app, { status: "pending" })).find(a => a.handler === "browser-lend");
       if (ask) return ask;
       await new Promise(r => setTimeout(r, 10));
     }
@@ -46,7 +46,7 @@ function fixture() {
   };
   const gateAsk = async () => {
     for (let i = 0; i < 200; i++) {
-      const ask = listAsks(app, { status: "pending" }).find(a => a.handler === "command-gate");
+      const ask = (await listAsks(app, { status: "pending" })).find(a => a.handler === "command-gate");
       if (ask) return ask;
       await new Promise(r => setTimeout(r, 10));
     }
@@ -58,7 +58,7 @@ function fixture() {
     const ask = await lendAsk();
     await answerAsk(app, ask.id, { choice, by: "member-b" });
     const text = await pending;
-    for (const l of lendsFor(c)) l.identity = "B-BROWSER";
+    for (const l of await lendsFor(c)) l.identity = "B-BROWSER";
     return { text, ask };
   };
   return { app, ctx, runFor, args, lendAsk, gateAsk, borrow, lenderRoot };
@@ -67,9 +67,9 @@ function fixture() {
 const write = (session: string, url = "https://release.example.com/api/publish") => ({ method: "POST", url, session, body: "{}", contentType: "application/json" });
 
 it("审批卡发给资料主人：四个选项，只有主人能回答，不借时说清楚，同一次运行不再发第二张", async () => {
-  const { app, ctx, args, lendAsk } = fixture();
-  const thread = createThread(app, { userId: "owner", title: "写个周报", key: "web#1", channel: "web", spaceId: "personal" });
-  run(app.db, "update runs set input = ? where id = 'run-a'", JSON.stringify({ conversationId: thread.id }));
+  const { app, ctx, args, lendAsk } = await fixture();
+  const thread = await createThread(app, { userId: "owner", title: "写个周报", key: "web#1", channel: "web", spaceId: "personal" });
+  await run(app.db, "update runs set input = ? where id = 'run-a'", JSON.stringify({ conversationId: thread.id }));
   const pending = borrowProfile(ctx, args);
   const ask = await lendAsk();
   expect(ask.userId).toBe("member-b");
@@ -81,42 +81,42 @@ it("审批卡发给资料主人：四个选项，只有主人能回答，不借�
   await expect(answerAsk(app, ask.id, { choice: 3, by: "member-a" })).rejects.toThrow("只有资料的主人能回答");
   await answerAsk(app, ask.id, { choice: 0, by: "member-b" });
   expect(await pending).toContain("小林没有借出「work」");
-  expect(lendsFor(ctx)).toEqual([]);
+  expect(await lendsFor(ctx)).toEqual([]);
   expect(await borrowProfile(ctx, args)).toContain("没有借出");
-  expect(listAsks(app, { status: "pending" }).filter(a => a.handler === "browser-lend")).toEqual([]);
+  expect((await listAsks(app, { status: "pending" })).filter(a => a.handler === "browser-lend")).toEqual([]);
 });
 
 it("等不到回答先返回还在等，再调用接着等同一张卡；过期的卡答不了", async () => {
-  const { app, ctx, args, lendAsk } = fixture();
+  const { app, ctx, args, lendAsk } = await fixture();
   setLendWaitForTests(30);
   expect(await borrowProfile(ctx, args)).toContain("还在等小林批准");
   const ask = await lendAsk();
   expect(await borrowProfile(ctx, args)).toContain("还在等小林批准");
-  expect(listAsks(app, { status: "pending" }).filter(a => a.handler === "browser-lend")).toHaveLength(1);
-  run(app.db, "update asks set context = json_set(context, '$.expiresAt', ?) where id = ?", new Date(Date.now() - 1000).toISOString(), ask.id);
+  expect((await listAsks(app, { status: "pending" })).filter(a => a.handler === "browser-lend")).toHaveLength(1);
+  await run(app.db, "update asks set context = json_set(context, '$.expiresAt', ?) where id = ?", new Date(Date.now() - 1000).toISOString(), ask.id);
   await expect(answerAsk(app, ask.id, { choice: 1, by: "member-b" })).rejects.toThrow("借用请求已过期");
 });
 
 it("借自己的、借不存在的、停用的人：不发卡", async () => {
-  const { app, ctx, args } = fixture();
+  const { app, ctx, args } = await fixture();
   expect(await borrowProfile(ctx, { ...args, owner: "小王" })).toContain("是你自己的资料，不用借");
   expect(await borrowProfile(ctx, { ...args, profile: "nothing" })).toContain("没有叫「nothing」的浏览器资料");
-  updateUser(app, "member-b", { disabled: true });
+  await updateUser(app, "member-b", { disabled: true });
   await expect(borrowProfile(ctx, args)).rejects.toThrow("已停用");
-  expect(listAsks(app, { status: "pending" })).toEqual([]);
+  expect(await listAsks(app, { status: "pending" })).toEqual([]);
 });
 
 it("同一份资料同一时间只给一个浏览器：借出中、主人那边开着，都借不了；借出中主人自己也打不开", async () => {
-  const { app, runFor, borrow, args, lenderRoot } = fixture();
+  const { app, runFor, borrow, args, lenderRoot } = await fixture();
   const { text } = await borrow(1);
   expect(text).toMatch(/aad omem-browser open 借-work-/);
-  createUser(app, { id: "member-c", name: "小周" });
+  await createUser(app, { id: "member-c", name: "小周" });
   mkdirSync(join(app.home, "remote", "profiles", "@member-c"), { recursive: true });
-  const other = runFor("run-c", "member-c");
+  const other = await runFor("run-c", "member-c");
   expect(await borrowProfile(other, args)).toContain("正借给小王的一次运行");
-  const lenderRun = runFor("run-b", "member-b");
-  expect(refusedOpen(lenderRun, ["omem-browser", "open", "work"])).toContain("正借给小王的一次运行");
-  expect(refusedOpen(lenderRun, ["omem-browser", "open", "other"])).toBeNull();
+  const lenderRun = await runFor("run-b", "member-b");
+  expect(await refusedOpen(lenderRun, ["omem-browser", "open", "work"])).toContain("正借给小王的一次运行");
+  expect(await refusedOpen(lenderRun, ["omem-browser", "open", "other"])).toBeNull();
   // A browser elsewhere holds the other profile.
   symlinkSync("another-host-4242", join(lenderRoot, "other", "SingletonLock"));
   expect(await borrowProfile(other, { ...args, profile: "other" })).toContain("现在借不了小林的「other」");
@@ -124,8 +124,8 @@ it("同一份资料同一时间只给一个浏览器：借出中、主人那边�
 });
 
 it("只读借出：借来的浏览器里写请求一律拒绝，读请求放行；借用者自己的浏览器不受影响", async () => {
-  const { app, ctx, borrow } = fixture();
-  saveOperationRules(app, [{ id: "mine", revision: 1, enabled: true, action: "deny", scope: { members: ["member-a"] }, match: { kind: "http", host: "blocked.example.com" } }]);
+  const { app, ctx, borrow } = await fixture();
+  await saveOperationRules(app, [{ id: "mine", revision: 1, enabled: true, action: "deny", scope: { members: ["member-a"] }, match: { kind: "http", host: "blocked.example.com" } }]);
   await borrow(1);
   const scope = await httpScope(app, ctx);
   expect(scope.watch).toContainEqual({ host: null, methods: null });
@@ -138,11 +138,11 @@ it("只读借出：借来的浏览器里写请求一律拒绝，读请求放行�
   expect((await httpGate(app, ctx, { method: "GET", url: "https://blocked.example.com/", session: "A-BROWSER" })).decision).toBe("deny");
   // The borrower's rule does not judge the lent browser.
   expect((await httpGate(app, ctx, { method: "GET", url: "https://blocked.example.com/", session: "B-BROWSER" })).decision).toBe("allow");
-  expect(all(app.db, "select 1 from audit_events where action = 'http.deny' and actor = 'member-b'")).toHaveLength(1);
+  expect(await all(app.db, "select 1 from audit_events where action = 'http.deny' and actor = 'member-b'")).toHaveLength(1);
 });
 
 it("写请求逐条问主人：卡发给主人，只有主人能批；选这次运行里一律放行后不再问", async () => {
-  const { app, ctx, borrow, gateAsk } = fixture();
+  const { app, ctx, borrow, gateAsk } = await fixture();
   await borrow(2);
   expect((await httpScope(app, ctx)).watch).toContainEqual({ host: null, methods: null });
   const first = httpGate(app, ctx, write("B-BROWSER"));
@@ -153,18 +153,18 @@ it("写请求逐条问主人：卡发给主人，只有主人能批；选这次�
   await answerAsk(app, card.id, { approved: true, choice: 1, by: "member-b" });
   expect((await first).decision).toBe("allow");
   expect((await httpGate(app, ctx, write("B-BROWSER", "https://release.example.com/api/again"))).decision).toBe("allow");
-  expect(listAsks(app, { status: "pending" }).filter(a => a.handler === "command-gate")).toEqual([]);
+  expect((await listAsks(app, { status: "pending" })).filter(a => a.handler === "command-gate")).toEqual([]);
   expect((await httpScope(app, ctx)).watch).not.toContainEqual({ host: null, methods: null });
   // The owner's own deny rule still holds.
-  saveOperationRules(app, [{ id: "theirs", revision: 1, enabled: true, action: "deny", scope: { members: ["member-b"] }, match: { kind: "http", host: "release.example.com", methods: ["DELETE"] } }]);
+  await saveOperationRules(app, [{ id: "theirs", revision: 1, enabled: true, action: "deny", scope: { members: ["member-b"] }, match: { kind: "http", host: "release.example.com", methods: ["DELETE"] } }]);
   expect((await httpGate(app, ctx, { method: "DELETE", url: "https://release.example.com/api/x", session: "B-BROWSER" })).decision).toBe("deny");
   expect((await httpGate(app, ctx, { method: "DELETE", url: "https://release.example.com/api/x", session: "A-BROWSER" })).decision).toBe("allow");
-  expect(all(app.db, "select 1 from audit_events where action = 'http.allow' and actor = 'member-b'").length).toBeGreaterThanOrEqual(1);
+  expect((await all(app.db, "select 1 from audit_events where action = 'http.allow' and actor = 'member-b'")).length).toBeGreaterThanOrEqual(1);
 });
 
 it("可写一律放行：写请求直接发出、记审计；主人的拒绝规则照样生效", async () => {
-  const { app, ctx, borrow } = fixture();
-  saveOperationRules(app, [{ id: "theirs", revision: 1, enabled: true, action: "deny", scope: { members: ["member-b"] }, match: { kind: "http", host: "pay.example.com" } }]);
+  const { app, ctx, borrow } = await fixture();
+  await saveOperationRules(app, [{ id: "theirs", revision: 1, enabled: true, action: "deny", scope: { members: ["member-b"] }, match: { kind: "http", host: "pay.example.com" } }]);
   await borrow(3);
   const scope = await httpScope(app, ctx);
   expect(scope.watch).not.toContainEqual({ host: null, methods: null });
@@ -172,49 +172,49 @@ it("可写一律放行：写请求直接发出、记审计；主人的拒绝规�
   expect((await httpGate(app, ctx, write("B-BROWSER"))).decision).toBe("allow");
   expect((await httpGate(app, ctx, write("B-BROWSER", "https://pay.example.com/transfer"))).decision).toBe("deny");
   expect((await httpGate(app, ctx, write("A-BROWSER", "https://pay.example.com/transfer"))).decision).toBe("allow");
-  expect(all(app.db, "select 1 from audit_events where action = 'http.allow' and actor = 'member-b'")).toHaveLength(1);
+  expect(await all(app.db, "select 1 from audit_events where action = 'http.allow' and actor = 'member-b'")).toHaveLength(1);
 });
 
 it("运行结束收回：主人收到借了多久、写请求放行和拒绝各几次；令牌撤销同样收回", async () => {
-  const { app, ctx, borrow, runFor } = fixture();
+  const { app, ctx, borrow, runFor } = await fixture();
   await borrow(1);
   await httpGate(app, ctx, write("B-BROWSER"));
-  run(app.db, "update runs set status = 'done' where id = 'run-a'");
-  app.emit({ type: "run", runId: "run-a", status: "done" });
+  await run(app.db, "update runs set status = 'done' where id = 'run-a'");
+  await app.emit({ type: "run", runId: "run-a", status: "done" });
   await expect.poll(() => all<{ title: string; body: string }>(app.db, "select title, body from notifications where user_id = 'member-b' and title like '借出结束%'")).toHaveLength(1);
-  const [note] = all<{ title: string; body: string }>(app.db, "select title, body from notifications where user_id = 'member-b' and title like '借出结束%'");
+  const [note] = await all<{ title: string; body: string }>(app.db, "select title, body from notifications where user_id = 'member-b' and title like '借出结束%'");
   expect(note!.title).toContain("借出结束");
   expect(note!.body).toContain("写请求放行 0 次、拒绝 1 次");
-  expect(lendsFor(ctx)).toEqual([]);
-  expect(all(app.db, "select 1 from audit_events where action = 'browser.lend.end'")).toHaveLength(1);
-  const next = runFor("run-d", "member-a");
+  expect(await lendsFor(ctx)).toEqual([]);
+  expect(await all(app.db, "select 1 from audit_events where action = 'browser.lend.end'")).toHaveLength(1);
+  const next = await runFor("run-d", "member-a");
   await borrow(3, next);
-  expect(lendsFor(next)).toHaveLength(1);
-  revokeToolToken(next.token!);
-  expect(lendsFor(next)).toEqual([]);
+  expect(await lendsFor(next)).toHaveLength(1);
+  await revokeToolToken(next.token!);
+  expect(await lendsFor(next)).toEqual([]);
   await expect.poll(() => all(app.db, "select 1 from notifications where user_id = 'member-b' and title like '借出结束%'")).toHaveLength(2);
 });
 
 it("服务重启后未结束的借用一律作废：等着的卡关掉，借出中的告诉主人", async () => {
-  const { app, ctx, borrow, args, lendAsk } = fixture();
+  const { app, ctx, borrow, args, lendAsk } = await fixture();
   const { ask } = await borrow(3);
   setLendWaitForTests(20);
   await borrowProfile({ ...ctx }, { ...args, profile: "other" });
   const waiting = await lendAsk();
   forgetLendsForTests();
-  voidLendsAfterRestart(app);
-  expect(getAsk(app, waiting.id).status).toBe("cancelled");
-  expect(JSON.parse(all<{ context: string }>(app.db, "select context from asks where id = ?", ask.id)[0]!.context).endedAt).toBeTruthy();
-  await expect.poll(() => all<{ body: string }>(app.db, "select body from notifications where user_id = 'member-b'").map(n => n.body).join()).toContain("omem 重启了");
+  await voidLendsAfterRestart(app);
+  expect((await getAsk(app, waiting.id)).status).toBe("cancelled");
+  expect(JSON.parse((await all<{ context: string }>(app.db, "select context from asks where id = ?", ask.id))[0]!.context).endedAt).toBeTruthy();
+  await expect.poll(async () => (await all<{ body: string }>(app.db, "select body from notifications where user_id = 'member-b'")).map(n => n.body).join()).toContain("omem 重启了");
 });
 
 it("确认不了请求来自哪个浏览器时不当成借用者自己的：借来的浏览器在运行，写请求等它说清楚", async () => {
-  const { app, ctx, runFor, args, lenderRoot } = fixture();
+  const { app, ctx, runFor, args, lenderRoot } = await fixture();
   // Left by an earlier browser: cleared when the lend starts, so it means nothing about the lent one.
   writeFileSync(join(lenderRoot, "work", "DevToolsActivePort"), "9\n/devtools/browser/OLD\n");
   const pending = borrowProfile(ctx, args);
-  const ask = (await new Promise<ReturnType<typeof listAsks>[number]>(async ok => {
-    for (;;) { const a = listAsks(app, { status: "pending" }).find(x => x.handler === "browser-lend"); if (a) return ok(a); await new Promise(r => setTimeout(r, 10)); }
+  const ask = (await new Promise<Awaited<ReturnType<typeof listAsks>>[number]>(async ok => {
+    for (;;) { const a = (await listAsks(app, { status: "pending" })).find(x => x.handler === "browser-lend"); if (a) return ok(a); await new Promise(r => setTimeout(r, 10)); }
   }));
   await answerAsk(app, ask.id, { choice: 1, by: "member-b" });
   await pending;
@@ -226,6 +226,6 @@ it("确认不了请求来自哪个浏览器时不当成借用者自己的：借�
   expect(held.message).toContain("确认不了这个请求来自哪个浏览器");
   expect((await httpGate(app, ctx, { method: "GET", url: "https://release.example.com/list", session: "A-BROWSER" })).decision).toBe("allow");
   // The owner's own run has 小林's profiles under its root already: no card, the executor would refuse the mount.
-  const owner = runFor("run-o", OWNER);
+  const owner = await runFor("run-o", OWNER);
   expect(await borrowProfile(owner, args)).toContain("本来就能写的目录里");
 });

@@ -1,4 +1,5 @@
-import { one } from "../../../../core/db.ts";
+import { seqFlatMap, seqMap } from "../../../../core/seq.ts";
+import { dbTurn, one } from "../../../../core/db.ts";
 import type { Execution } from "../../../../kernel/agent/execution.ts";
 import { cancelRun, type Run } from "../../../../kernel/agent/run/runs.ts";
 import { answerAsk } from "../../../../kernel/asks/asks.ts";
@@ -39,14 +40,14 @@ export type ZeroStop = Stop<ZeroStep>;
 export async function wikiZero(world: World, { pages: most = Infinity, materials, ...params }: ZeroParams) {
   const { app, soon, done } = world;
   const { spaceId, userId } = params, batches: string[] = [], left: string[] = [];
-  if (!isNewWiki(app, spaceId)) throw new Error("这个空间已经有栏目或者页面，不是从头开始");
+  if (!await isNewWiki(app, spaceId)) throw new Error("这个空间已经有栏目或者页面，不是从头开始");
   let outline: OutlineChange | null = null, skipped: Skipped[] = [], plan: PageBrief[] | null = null, sources: Record<string, string> = {};
 
   const write = async (id: string, step: ZeroStep): Promise<ZeroStop | null> => {
-    const planned = getGeneration(app, id)!.pages, room = most - batches.flatMap(b => getGeneration(app, b)!.pages).length + left.length;
+    const planned = (await getGeneration(app, id))!.pages, room = most - (await seqFlatMap(batches, async b => (await getGeneration(app, b))!.pages)).length + left.length;
     batches.push(id);
     // Called off by hand is the one way a page is not tried again.
-    for (const p of planned.slice(Math.max(0, room))) { left.push(p.slug); cancelRun(app, p.runs[0]); }
+    for (const p of planned.slice(Math.max(0, room))) { left.push(p.slug); await cancelRun(app, p.runs[0]); }
     await batchWritten(app, id, soon, true);
     // With the samples alone at the limit, the rest is not even planned.
     return planned.length > room || (step === "samples" && planned.length === room) ? { step, by: "pages", why: `写到 ${most} 页的上限` } : null;
@@ -54,23 +55,25 @@ export async function wikiZero(world: World, { pages: most = Infinity, materials
 
   const stopped = await byStep<ZeroStep>(soon, materials ? "ingest" : "outline", async enter => {
     if (materials) {
-      const put = putMaterials(app, spaceId, materials);
-      sources = Object.fromEntries(put.sourceIds.map(id => [getSource(app, id).uri, id]));
+      const put = await putMaterials(app, spaceId, materials);
+      sources = Object.fromEntries(await seqMap(put.sourceIds, async id => [(await getSource(app, id)).uri, id]));
       await readIn(world, { spaceId, ...put });
       enter("outline");
     }
-    const drafted = await done(generateWiki(app, params));
-    const proposal = readProposal(app.db, { kind: OUTLINE_KIND, id: drafted.output.outline as string })!;
+    const drafted = await done(await generateWiki(app, params));
+    const proposal = (await readProposal(app.db, { kind: OUTLINE_KIND, id: drafted.output.outline as string }))!;
     outline = structuredClone(proposal.change as OutlineChange);
-    const { state } = await decideProposal(app, { userId, runId: null }, proposal.ref, { action: "adopt", version: proposal.version });
-    if (state !== "applied") throw new Error(`提纲没有采纳成功（${state}）`);
-
-    enter("samples");
-    let full = await write(JSON.parse(sampleWrites(app, spaceId)[0].input).generation, "samples");
+    // One turn: the sample pages over the limit are called off before any of them starts.
+    let full = await dbTurn(async () => {
+      const { state } = await decideProposal(app, { userId, runId: null }, proposal.ref, { action: "adopt", version: proposal.version });
+      if (state !== "applied") throw new Error(`提纲没有采纳成功（${state}）`);
+      enter("samples");
+      return write(JSON.parse((await sampleWrites(app, spaceId))[0].input).generation, "samples");
+    });
     if (!full) {
       enter("plan");
-      await answerAsk(app, outlineProgress(app, spaceId, userId)!.askId!, { choice: 0, by: userId });
-      const run = one<Pick<Run, "id">>(app.db, "select id from runs where kind = 'wiki-plan' and space_id = ? order by created_at desc limit 1", spaceId)!;
+      await answerAsk(app, (await outlineProgress(app, spaceId, userId))!.askId!, { choice: 0, by: userId });
+      const run = (await one<Pick<Run, "id">>(app.db, "select id from runs where kind = 'wiki-plan' and space_id = ? order by created_at desc limit 1", spaceId))!;
       ({ plan = null, skipped = [] } = (await done(run)).output as { plan?: PageBrief[]; skipped?: Skipped[] });
       // Nothing more worth a page is an answer too, and a page or two the planner touches up itself, without a plan.
       if (plan?.length) { enter("write"); full = await write(run.id, "write"); }
@@ -85,7 +88,7 @@ export async function wikiZero(world: World, { pages: most = Infinity, materials
     outline: outline as OutlineChange | null, plan: plan as PageBrief[] | null, skipped, left, stopped,
     /** What was put in, by its address. */
     sources,
-    pages: batches.flatMap((id, i) => written(app, getGeneration(app, id)!).map(p => ({ ...p, sample: i === 0 }))),
-    wiki: copyWiki(app, spaceId),
+    pages: await seqFlatMap(batches, async (id, i) => (await written(app, (await getGeneration(app, id))!)).map(p => ({ ...p, sample: i === 0 }))),
+    wiki: await copyWiki(app, spaceId),
   };
 }

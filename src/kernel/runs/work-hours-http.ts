@@ -15,12 +15,12 @@ const calendar = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
 const instant = z.string().datetime({ offset: true }).refine(s => Number.isFinite(Date.parse(s)), "时刻须带时区");
 // Authorization is registered centrally in auth/routes.ts, including read-only preview POST.
 export function registerWorkHoursRoutes(server: FastifyInstance, app: App, request?: HolidayRequest) {
-  const view = () => ({ ...app.config.workHours, timeZone: app.config.timezone, refresh: holidayStatus(app) });
+  const view = async () => ({ ...app.config.workHours, timeZone: app.config.timezone, refresh: await holidayStatus(app) });
   server.get("/api/work-hours", async () => view());
   server.put("/api/work-hours", async req => {
     const workHours = parse(workHoursSchema, req.body);
     const next = { ...app.config, workHours };
-    saveConfig(next, app.home);
+    await saveConfig(next, app.home);
     Object.assign(app.config, next);
     invalidateHolidays(app);
     return view();
@@ -31,11 +31,11 @@ export function registerWorkHoursRoutes(server: FastifyInstance, app: App, reque
   });
   server.post("/api/work-hours/preview", async req => {
     const b = parse(z.object({ calendar, from: instant, to: instant }).strict(), req.body);
-    const days = breakdown(app, b.calendar, b.from, b.to);
+    const days = await breakdown(app, b.calendar, b.from, b.to);
     return { workedMs: days.reduce((n, d) => n + d.workedMs, 0), breakdown: days };
   });
   server.get("/api/work-hours/days", async req => {
     const q = parse(z.object({ calendar, year: z.coerce.number().int().min(1).max(9998) }).strict(), req.query);
-    return { days: calendarDays(app, q.calendar, q.year) };
+    return { days: await calendarDays(app, q.calendar, q.year) };
   });
 }

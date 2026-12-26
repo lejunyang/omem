@@ -12,7 +12,7 @@ import { testApp } from "../../helpers.ts";
 import { erase, files, gitWith, MARK, SPACE, written } from "./history-fixture.ts";
 
 const apps: App[] = [], backups: string[] = [];
-const open = () => { const app = testApp(); apps.push(app); return app; };
+const open = async () => { const app = await testApp(); apps.push(app); return app; };
 afterEach(async () => {
   vi.useRealTimers();
   const homes = apps.map((app) => app.home);
@@ -24,13 +24,13 @@ const slugs = (list: { path: string }[]) => list.map((f) => f.path.slice(`${SPAC
 
 describe("知识库历史里还有什么", () => {
   it("演练列得出每一处，什么都不改；别人自己写的同样的话不算", async () => {
-    const app = open();
-    written(app);
-    const lin = member(app, "lin", "小林"), own = `小林自己也听说了，暗号定成${MARK}，先别告诉别人，周五之前名单发给你`;
-    for (const body of [own, "后来改掉了"]) writePage(app, lin, "heard", { meta: { title: "听说" }, body }, { actor: "agent" });
+    const app = await open();
+    await written(app);
+    const lin = await member(app, "lin", "小林"), own = `小林自己也听说了，暗号定成${MARK}，先别告诉别人，周五之前名单发给你`;
+    for (const body of [own, "后来改掉了"]) await writePage(app, lin, "heard", { meta: { title: "听说" }, body }, { actor: "agent" });
     const id = await erase(app);
     expect(gitWith(app.libraryDir, MARK).length).toBeGreaterThan(8);
-    const before = files(app.libraryDir), plan = findErased(app, app.libraryDir);
+    const before = files(app.libraryDir), plan = await findErased(app, app.libraryDir);
     expect(files(app.libraryDir)).toEqual(before);
     expect(plan.found.every((f) => f.deletion === id)).toBe(true);
     // A page it was the whole of, one covered in part and where that lived before, one that cited it once, a copy put aside.
@@ -43,33 +43,33 @@ describe("知识库历史里还有什么", () => {
   });
 
   it("还能反悔的不算；隐藏以后又写回来、擦掉前再撤下的那几版也清掉，之后重写好的留着", async () => {
-    const app = open(), { chat, doc } = written(app);
-    const id = confirm(app, "mei", { scope: { kind: "chat", source: chat } }).id;
+    const app = await open(), { chat, doc } = await written(app);
+    const id = (await confirm(app, "mei", { scope: { kind: "chat", source: chat } })).id;
     await goOn(app);
-    expect(findErased(app, app.libraryDir).touched.size).toBe(0);
+    expect((await findErased(app, app.libraryDir)).touched.size).toBe(0);
     // A run that was already going writes it once more.
-    writePage(app, SPACE, "late", { meta: { title: "迟到的" }, body: `又写了一遍：${MARK}。[聊天](src:${chat}#L1)` }, { actor: "agent" });
-    writePage(app, SPACE, "duty", { meta: { title: "值班" }, body: `${readPage(app, SPACE, "duty").body}\n\n暗号还是${MARK}。[聊天](src:${chat}#L1)` }, { actor: "agent" });
+    await writePage(app, SPACE, "late", { meta: { title: "迟到的" }, body: `又写了一遍：${MARK}。[聊天](src:${chat}#L1)` }, { actor: "agent" });
+    await writePage(app, SPACE, "duty", { meta: { title: "值班" }, body: `${(await readPage(app, SPACE, "duty")).body}\n\n暗号还是${MARK}。[聊天](src:${chat}#L1)` }, { actor: "agent" });
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.now() + 25 * 3600_000);
     await goOn(app);
-    expect(one(app.db, "select status from erasures where id = ?", id)).toEqual({ status: "erased" });
-    writePage(app, SPACE, "duty", { meta: { title: "值班" }, body: `值班两周一轮。[值班](src:${doc}#L1)\n\n周一上午十点交接。[值班](src:${doc}#L2)` }, { actor: "agent" });
-    const plan = findErased(app, app.libraryDir);
+    expect(await one(app.db, "select status from erasures where id = ?", id)).toEqual({ status: "erased" });
+    await writePage(app, SPACE, "duty", { meta: { title: "值班" }, body: `值班两周一轮。[值班](src:${doc}#L1)\n\n周一上午十点交接。[值班](src:${doc}#L2)` }, { actor: "agent" });
+    const plan = await findErased(app, app.libraryDir);
     expect(slugs(plan.found)).toContain("late.md");
     // Covered, written into once more, written again: only what stood in between goes.
     expect(plan.found.find((f) => f.path.endsWith("/duty.md"))!.versions).toBe(2);
-    backups.push(carryOut(app, plan).backup);
+    backups.push((await carryOut(app, plan)).backup);
     expect(gitWith(app.libraryDir, MARK)).toEqual([]);
-    expect(readPage(app, SPACE, "duty").body).toContain("周一上午十点交接");
+    expect((await readPage(app, SPACE, "duty")).body).toContain("周一上午十点交接");
     // What it says once covered, and what was written since, are still versions of it.
-    const versions = findErased(app, app.libraryDir).history.commits.filter((c) => c.changes.get(`${SPACE}/wiki/duty.md`));
+    const versions = (await findErased(app, app.libraryDir)).history.commits.filter((c) => c.changes.get(`${SPACE}/wiki/duty.md`));
     expect(versions).toHaveLength(2);
-    expect(erasure(app, "mei", id).receipt.history).toBeTruthy();
+    expect((await erasure(app, "mei", id)).receipt.history).toBeTruthy();
     // Another device brings a page of it later, with versions of its own: the receipt says so again.
-    run(app.db, "update erasure_items set updated_at = ? where kind = 'page' and ref = ?", new Date(Date.now() + 1000).toISOString(), `${SPACE}/late`);
-    conclude(app, id);
-    const { history, beyond } = erasure(app, "mei", id).receipt;
+    await run(app.db, "update erasure_items set updated_at = ? where kind = 'page' and ref = ?", new Date(Date.now() + 1000).toISOString(), `${SPACE}/late`);
+    await conclude(app, id);
+    const { history, beyond } = (await erasure(app, "mei", id)).receipt;
     expect([history, beyond.filter((b) => b.what === "history").length]).toEqual([undefined, 1]);
   });
 });

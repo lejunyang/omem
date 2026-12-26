@@ -19,7 +19,7 @@ export function registerItemSyncTool() {
     description: "本人启用的指派清点规则专用：list 分页列已追踪的对象；save 按平台实例与稳定对象键幂等同步本人指派事项。只凭已核对的状态和期限写入 omem，不操作外部平台。",
     write: true,
     schema: assignedToolInput,
-    handler: (ctx, a) => JSON.stringify(syncAssigned(ctx.app, assignedInput.parse(a), ctx)),
+    handler: async (ctx, a) => JSON.stringify(await syncAssigned(ctx.app, assignedInput.parse(a), ctx)),
   });
 }
 
@@ -39,33 +39,33 @@ export function registerSettleItemsTool() {
         }),
       ),
     }),
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       const out: string[] = [];
       for (const v of a.verdicts) {
         try {
-          const item = requireItem(ctx.app, v.item_id, ctx.userId, "write");
-          inScope(ctx, item.spaceId, "事项");
+          const item = await requireItem(ctx.app, v.item_id, ctx.userId, "write");
+          await inScope(ctx, item.spaceId, "事项");
           if (item.userId !== ctx.userId) throw new HttpError(403, "不能修改他人的事项");
           if (["done", "cancelled", "expired"].includes(item.status)) {
             out.push(`${item.id} 已经是 ${item.status}，跳过`);
             continue;
           }
           const evidence = (v.evidence ?? []).filter((r) => r.startsWith("src:") || r.startsWith("msg:"));
-          validateItemRefs(ctx.app, evidence, ctx.userId, ctx.spaces, runThread(ctx));
+          await validateItemRefs(ctx.app, evidence, ctx.userId, ctx.spaces, await runThread(ctx));
           const reason = v.reason.trim().replace(/[。.!！\s]+$/, "");
           if (v.verdict === "keep") {
             // New evidence is progress: its period starts again. Without any, nothing changes (it expires as scheduled).
-            if (evidence.length) upsertItem(ctx.app, item.id, { note: `还有后续：${reason}`, sourceRefs: evidence }, ctx.actor, ctx.runId ?? undefined);
+            if (evidence.length) await upsertItem(ctx.app, item.id, { note: `还有后续：${reason}`, sourceRefs: evidence }, ctx.actor, ctx.runId ?? undefined);
             out.push(`${item.id} 保持打开${evidence.length ? "（记了一条新进展）" : ""}`);
             continue;
           }
           if (v.verdict === "later") {
             if (item.status === "candidate") { out.push(`${item.id} 是助手自己跟着的事，不用放着：没有动静会自己放下`); continue; }
-            if (item.status !== "snoozed") upsertItem(ctx.app, item.id, { status: "snoozed", note: `先放着以后再说：${reason}。不提醒；很久没有新进展才会过期，事项页上随时能拿回来。` }, ctx.actor, ctx.runId ?? undefined);
+            if (item.status !== "snoozed") await upsertItem(ctx.app, item.id, { status: "snoozed", note: `先放着以后再说：${reason}。不提醒；很久没有新进展才会过期，事项页上随时能拿回来。` }, ctx.actor, ctx.runId ?? undefined);
             out.push(`${item.id} → 先放着`);
             continue;
           }
-          upsertItem(ctx.app, item.id, { status: v.verdict, note: `${v.verdict === "done" ? "推断已处理" : "推断不再需要"}：${reason}。不对的话在事项页恢复。`, sourceRefs: evidence }, ctx.actor, ctx.runId ?? undefined);
+          await upsertItem(ctx.app, item.id, { status: v.verdict, note: `${v.verdict === "done" ? "推断已处理" : "推断不再需要"}：${reason}。不对的话在事项页恢复。`, sourceRefs: evidence }, ctx.actor, ctx.runId ?? undefined);
           out.push(`${item.id} → ${v.verdict}`);
         } catch (e) {
           out.push(`${v.item_id} 失败：${(e as Error).message}`);
@@ -81,12 +81,12 @@ export function registerItemRepairTools() {
     name: "inspect_item_notification",
     description: "本人主助手在修复前读取通知持久化上下文及其全部飞书交互记录，核对卡片与 payload 的关联。只读，不刷新卡片。",
     schema: z.object({ notification_id: z.string() }),
-    handler: (ctx, a) => {
-      manageSpaces(ctx);
+    handler: async (ctx, a) => {
+      await manageSpaces(ctx);
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "维护仅限主助手");
-      const notification = one(ctx.app.db, "select * from notifications where id=? and user_id=?", a.notification_id, ctx.userId);
+      const notification = await one(ctx.app.db, "select * from notifications where id=? and user_id=?", a.notification_id, ctx.userId);
       if (!notification) throw new HttpError(404, "通知不存在");
-      const interactions = all(ctx.app.db, "select * from card_interactions where json_extract(payload,'$.notificationId')=?", a.notification_id);
+      const interactions = await all(ctx.app.db, "select * from card_interactions where json_extract(payload,'$.notificationId')=?", a.notification_id);
       return JSON.stringify({ notification, interactions });
     },
   });
@@ -96,10 +96,10 @@ export function registerItemRepairTools() {
     write: false,
     description: "本人主助手查看事项维护审计和修复前快照。",
     schema: z.object({ repair_id: z.string() }),
-    handler: (ctx, a) => {
-      manageSpaces(ctx);
+    handler: async (ctx, a) => {
+      await manageSpaces(ctx);
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "维护仅限主助手");
-      const audit = one(ctx.app.db, "select * from item_repairs where id=? and user_id=?", a.repair_id, ctx.userId);
+      const audit = await one(ctx.app.db, "select * from item_repairs where id=? and user_id=?", a.repair_id, ctx.userId);
       if (!audit) throw new HttpError(404, "审计不存在");
       return JSON.stringify(audit);
     },

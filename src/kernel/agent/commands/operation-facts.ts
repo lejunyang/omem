@@ -72,14 +72,14 @@ async function describeArgs(app: App, { method, command }: Entry, call: CommandJ
   if (!described) return null;
   const { op, effect: declared, label, why } = described, plugin = method.kind;
   if (described.dynamic) return { ...described, plugin, declared, source: "plugin" };
-  const fact = one<Fact>(app.db, "select * from operation_facts where plugin=? and op=?", plugin, op);
+  const fact = await one<Fact>(app.db, "select * from operation_facts where plugin=? and op=?", plugin, op);
   const at = now(), cutoff = new Date(Date.parse(at) - 60_000).toISOString();
   // Read facts on every call. Throttle only observation writes, without delaying an owner edit.
   if ((fact || declared === "unknown") && (!fact?.last_seen_at || fact.last_seen_at <= cutoff)) {
-    withinTx(app.db, () => {
-      const changed = run(app.db, `update operation_facts set label=?, why=?, seen=seen+1, last_seen_at=?
-        where plugin=? and op=? and (last_seen_at is null or last_seen_at<=?)`, label ?? null, why ?? null, at, plugin, op, cutoff).changes;
-      if (!changed && !fact) run(app.db, `insert into operation_facts(plugin,op,label,why,seen,last_seen_at,created_at,updated_at)
+    await withinTx(app.db, async () => {
+      const changed = (await run(app.db, `update operation_facts set label=?, why=?, seen=seen+1, last_seen_at=?
+        where plugin=? and op=? and (last_seen_at is null or last_seen_at<=?)`, label ?? null, why ?? null, at, plugin, op, cutoff)).changes;
+      if (!changed && !fact) await run(app.db, `insert into operation_facts(plugin,op,label,why,seen,last_seen_at,created_at,updated_at)
         select ?,?,?,?,1,?,?,? where not exists (select 1 from operation_facts where plugin=? and op=?)`,
       plugin, op, label ?? null, why ?? null, at, at, at, plugin, op);
     });
@@ -105,7 +105,7 @@ export async function credentialReadOnly(app: App, { method, command }: Entry, c
   return { read, declared };
 }
 
-export function listOperationFacts(app: App, by: string, filters: { plugin?: string; effect?: Effect | "pending" } = {}) {
+export async function listOperationFacts(app: App, by: string, filters: { plugin?: string; effect?: Effect | "pending" } = {}) {
   if (by !== OWNER) throw new HttpError(403, "操作认定只有本人能查看");
   const { plugin, effect } = filters;
   return all<Fact>(app.db, `select * from operation_facts
@@ -113,36 +113,36 @@ export function listOperationFacts(app: App, by: string, filters: { plugin?: str
     order by plugin, op`, plugin ?? null, effect ?? null, effect ?? null);
 }
 
-export function setOperationFact(app: App, by: string, change: FactChange,
+export async function setOperationFact(app: App, by: string, change: FactChange,
   evidence?: { askId: string; runId: string | null; label?: string; why?: string }) {
   if (by !== OWNER) throw new HttpError(403, "操作认定只有本人能修改");
   const { plugin, op, effect } = operationFactSchema.parse(change);
-  withinTx(app.db, () => {
-    const before = one<Pick<Fact, "effect" | "label" | "why">>(app.db, "select effect, label, why from operation_facts where plugin=? and op=?", plugin, op);
+  await withinTx(app.db, async () => {
+    const before = await one<Pick<Fact, "effect" | "label" | "why">>(app.db, "select effect, label, why from operation_facts where plugin=? and op=?", plugin, op);
     const at = now(), source = evidence ? "card" : "settings";
     if (before) {
-      run(app.db, `update operation_facts set effect=?,label=?,why=?,source=?,by=?,ask_id=?,run_id=?,updated_at=? where plugin=? and op=?`,
+      await run(app.db, `update operation_facts set effect=?,label=?,why=?,source=?,by=?,ask_id=?,run_id=?,updated_at=? where plugin=? and op=?`,
         effect, evidence ? evidence.label ?? null : before.label, evidence ? evidence.why ?? null : before.why,
         source, by, evidence?.askId ?? null, evidence?.runId ?? null, at, plugin, op);
     } else if (effect !== null) {
-      run(app.db, `insert into operation_facts(plugin,op,effect,label,why,source,by,ask_id,run_id,created_at,updated_at)
+      await run(app.db, `insert into operation_facts(plugin,op,effect,label,why,source,by,ask_id,run_id,created_at,updated_at)
         values(?,?,?,?,?,?,?,?,?,?,?)`,
       plugin, op, effect, evidence?.label ?? null, evidence?.why ?? null, source, by, evidence?.askId ?? null, evidence?.runId ?? null, at, at);
     }
-    audit(app, by, "operation.fact", plugin, { plugin, op, from: before?.effect ?? null, to: effect, source,
+    await audit(app, by, "operation.fact", plugin, { plugin, op, from: before?.effect ?? null, to: effect, source,
       askId: evidence?.askId ?? null, runId: evidence?.runId ?? null });
   });
 }
 
-export function clearOperationFact(app: App, by: string, key: Pick<FactChange, "plugin" | "op">) {
-  setOperationFact(app, by, { ...key, effect: null });
+export async function clearOperationFact(app: App, by: string, key: Pick<FactChange, "plugin" | "op">) {
+  await setOperationFact(app, by, { ...key, effect: null });
 }
 
-export function noteOperationFactHit(app: App, runId: string | null, description: DescribedOperation | null) {
+export async function noteOperationFactHit(app: App, runId: string | null, description: DescribedOperation | null) {
   if (description?.dynamic || description?.source !== "owner" || description.effect !== "read" || description.lendable === false) return;
   const { plugin, op } = description;
-  const hit = run(app.db, "update operation_facts set hits=hits+1, last_hit_at=? where plugin=? and op=? and effect='read'", now(), plugin, op);
-  if (hit.changes && runId) addRunEvent(app, runId, "status", { text: `按本人的认定：只读（${op}）`, plugin, op });
+  const hit = await run(app.db, "update operation_facts set hits=hits+1, last_hit_at=? where plugin=? and op=? and effect='read'", now(), plugin, op);
+  if (hit.changes && runId) await addRunEvent(app, runId, "status", { text: `按本人的认定：只读（${op}）`, plugin, op });
 }
 
 export function operationFactText(description: DescribedOperation) {
@@ -153,13 +153,13 @@ export function operationFactText(description: DescribedOperation) {
       : "只批准这次的完整参数；预览会遮住凭据、截短过长的参数。"] : [])].filter(Boolean).join("\n");
 }
 
-export function answerOperationFact(app: App, description: DescribedOperation, effect: Effect, by: string, askId: string, runId: string | null) {
+export async function answerOperationFact(app: App, description: DescribedOperation, effect: Effect, by: string, askId: string, runId: string | null) {
   if (description.dynamic) return;
   const { plugin, op, label, why } = description;
-  setOperationFact(app, by, { plugin, op, effect }, { askId, runId, label, why });
+  await setOperationFact(app, by, { plugin, op, effect }, { askId, runId, label, why });
   const writeVerb = /(?:^|[^a-z0-9])(?:create|update|delete|send|remove|insert|write|modify|patch|publish|submit|deploy)(?=$|[^a-z0-9])/i;
   if (effect !== "read" || !writeVerb.test(op.replace(/([a-z0-9])([A-Z])/g, "$1 $2"))) return;
   const warning = "操作键含有常见的写操作动词，已按你的选择记为只读，请核对。";
-  if (runId) addRunEvent(app, runId, "status", { text: warning, plugin, op, askId });
+  if (runId) await addRunEvent(app, runId, "status", { text: warning, plugin, op, askId });
   return warning;
 }

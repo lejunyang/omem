@@ -87,14 +87,14 @@ try {
     saveExam(evals, id, made.exam);
     const app = App.open(home);
     const { refused, asked: seen } = made;
-    try { console.log(`知识点 ${made.points.length} 条、考题 ${made.exam.questions.length} 道（看过 ${seen} 次问答；行号对不上或查到答案的扔掉了 ${refused.points + refused.material + refused.none} 条）。去勾一遍：${exportPoints(evals, id, c => citedText(app, c))}`); } finally { app.db.close(); }
+    try { console.log(`知识点 ${made.points.length} 条、考题 ${made.exam.questions.length} 道（看过 ${seen} 次问答；行号对不上或查到答案的扔掉了 ${refused.points + refused.material + refused.none} 条）。去勾一遍：${await exportPoints(evals, id, c => citedText(app, c))}`); } finally { app.db.close(); }
   } else if (what === "points") {
     const points = importPoints(evals, id);
     console.log(`读回 ${points.length} 条，确认过的 ${points.filter(p => p.confirmed).length} 条`);
   } else if (what === "changes") {
     const home = await library("whole"), real = !o.later ? [] : await (async () => {
       const [then, later] = [App.open(home), App.open(await library("later", [], o.later))];
-      try { return materialsBetween(then, later, [spaceId]); } finally { then.db.close(); later.db.close(); }
+      try { return await materialsBetween(then, later, [spaceId]); } finally { then.db.close(); later.db.close(); }
     })();
     const { cases } = await once("wiki-changes", home, { spaceId, ...(real.length ? { real } : { made: { count: n("count", 12), seed: n("seed", 1) } }) });
     saveChanges(evals, id, cases);
@@ -109,11 +109,11 @@ try {
     report(await runUpdates({ ...await measure(await library("whole"), 60), spaceId, userId, cases }));
   } else if (what === "growth") {
     const exam = { ...asked(), ai: ai() }, home = await library("whole", ["conversations"]), app = App.open(home);
-    const { space, days, uris } = (() => {
+    const { space, days, uris } = await (async () => {
       try {
-        const { id, name, kind } = getSpace(app, spaceId), rows = all<{ id: string; uri: string; at: string }>(app.db, "select id, uri, captured_at at from sources where space_id = ? and deleted_at is null order by captured_at", spaceId);
+        const { id, name, kind } = await getSpace(app, spaceId), rows = await all<{ id: string; uri: string; at: string }>(app.db, "select id, uri, captured_at at from sources where space_id = ? and deleted_at is null order by captured_at", spaceId);
         if (!rows.length) throw new Error(`空间 ${spaceId} 里没有材料`);
-        return { space: { id, name, kind }, days: materialDays(app, id, new Date(o.from ?? rows[0].at.slice(0, 10)).toISOString(), new Date(o.to ?? at).toISOString()), uris: Object.fromEntries(rows.map(r => [r.id, r.uri])) };
+        return { space: { id, name, kind }, days: await materialDays(app, id, new Date(o.from ?? rows[0].at.slice(0, 10)).toISOString(), new Date(o.to ?? at).toISOString()), uris: Object.fromEntries(rows.map(r => [r.id, r.uri])) };
       } finally { app.db.close(); }
     })();
     if (days.length < 2) throw new Error("这段时间里进来的材料不够两天");

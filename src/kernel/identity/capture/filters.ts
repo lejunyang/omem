@@ -24,28 +24,29 @@ declare module "../../../core/users.ts" {
 type Choices = Record<string, MaterialChoice>;
 const choices = new WeakMap<App, Map<string, Choices>>();
 /** Read once for everyone when the first batch comes, then kept up by `chooseFilter`, the one place that writes them. */
-function choicesOf(app: App): Map<string, Choices> {
+async function choicesOf(app: App): Promise<Map<string, Choices>> {
   let known = choices.get(app);
   if (!known) {
-    known = new Map(all<{ id: string; settings: string }>(app.db, "select id, settings from users where settings like '%\"materialFilters\"%'")
+    const read = new Map((await all<{ id: string; settings: string }>(app.db, "select id, settings from users where settings like '%\"materialFilters\"%'"))
       .map((u) => [u.id, json<{ materialFilters?: Choices }>(u.settings, {}).materialFilters ?? {}]));
-    choices.set(app, known);
+    known = choices.get(app);
+    if (!known) choices.set(app, known = read);
   }
   return known;
 }
 
 /** What someone wants done with their own material by one plugin; null: as the owner has it. */
-export function chooseFilter(app: App, userId: string, key: string, choice: { on: boolean; before?: boolean } | null) {
+export async function chooseFilter(app: App, userId: string, key: string, choice: { on: boolean; before?: boolean } | null) {
   const found = materialFilters.get(key), set = app.config.materials.filters[key];
   if (choice && !found) throw new HttpError(404, "没有这个插件，或它还没有运行");
   if (choice && !choice.on && set?.force && set.on !== "off") throw new HttpError(403, "这个插件由实例的主人设成了必须经过，你不能关掉");
-  const { [key]: _, ...rest } = findUser(app, userId)?.settings.materialFilters ?? {};
+  const { [key]: _, ...rest } = (await findUser(app, userId))?.settings.materialFilters ?? {};
   const next: Choices = choice ? { ...rest, [key]: { ...declared(found!.def), on: choice.on, ...(choice.before === undefined ? {} : { before: choice.before }) } } : rest;
-  updateUser(app, userId, { settings: { materialFilters: next } });
-  choicesOf(app).set(userId, next);
-  audit(app, userId, "capture.filter", key, { to: choice });
+  await updateUser(app, userId, { settings: { materialFilters: next } });
+  (await choicesOf(app)).set(userId, next);
+  await audit(app, userId, "capture.filter", key, { to: choice });
 }
-export const choiceOf = (app: App, userId: string, key: string): MaterialChoice | undefined => choicesOf(app).get(userId)?.[key];
+export const choiceOf = async (app: App, userId: string, key: string): Promise<MaterialChoice | undefined> => (await choicesOf(app)).get(userId)?.[key];
 
 export const declared = ({ kinds, moments, can }: MaterialDeclaration): MaterialDeclaration => ({ kinds, moments, can });
 /** Labels alone can be put on later; anything else waits, or what should have been covered is readable meanwhile. */
@@ -62,9 +63,9 @@ export type ActiveFilter = {
 };
 
 /** The plugins that look at this, in order. Those turned on whose code is not running now are among them. */
-export function filtersFor(app: App, at: Passage): ActiveFilter[] {
+export async function filtersFor(app: App, at: Passage): Promise<ActiveFilter[]> {
   const { filters, order } = app.config.materials;
-  const own = at.userId === null ? undefined : choicesOf(app).get(at.userId);
+  const own = at.userId === null ? undefined : (await choicesOf(app)).get(at.userId);
   const keys = new Set([...Object.keys(filters), ...Object.keys(own ?? {})]);
   if (!keys.size) return [];
   const out: ActiveFilter[] = [];
@@ -84,28 +85,28 @@ export function filtersFor(app: App, at: Passage): ActiveFilter[] {
   return out.sort((a, b) => place(a.key) - place(b.key) || a.key.localeCompare(b.key));
 }
 
-export const isTeam = (app: App, spaceId: string) => !!one(app.db, "select 1 from spaces where id = ? and kind <> 'personal'", spaceId);
+export const isTeam = async (app: App, spaceId: string) => !!await one(app.db, "select 1 from spaces where id = ? and kind <> 'personal'", spaceId);
 
 /** Nothing here changes, leaves out or waits for anything: new material is only labelled. In memory. */
-export function nothingOn(app: App): boolean {
+export async function nothingOn(app: App): Promise<boolean> {
   const { filters, secrets } = app.config.materials;
   for (const key in filters) if (filters[key].on !== "off") return false;
   if (secrets.rules.some((r) => r.do !== "none")) return false;
-  for (const mine of choicesOf(app).values()) for (const key in mine) if (mine[key].on) return false;
+  for (const mine of (await choicesOf(app)).values()) for (const key in mine) if (mine[key].on) return false;
   return true;
 }
 
 /** The plugin is gone for good (modules/plugins/http.ts): nobody waits for it. */
-export function forgetFilters(app: App, plugin: string) {
+export async function forgetFilters(app: App, plugin: string) {
   const own = (key: string) => key.startsWith(`${plugin}:`), without = <T>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([key]) => !own(key)));
   const { materials } = app.config;
   if (Object.keys(materials.filters).some(own)) {
     app.config.materials = { ...materials, filters: without(materials.filters), order: materials.order.filter((key) => !own(key)) };
-    saveConfig(app.config, app.home);
+    await saveConfig(app.config, app.home);
   }
-  for (const [userId, mine] of choicesOf(app)) {
+  for (const [userId, mine] of await choicesOf(app)) {
     if (!Object.keys(mine).some(own)) continue;
-    updateUser(app, userId, { settings: { materialFilters: without(mine) } });
-    choicesOf(app).set(userId, without(mine));
+    await updateUser(app, userId, { settings: { materialFilters: without(mine) } });
+    (await choicesOf(app)).set(userId, without(mine));
   }
 }

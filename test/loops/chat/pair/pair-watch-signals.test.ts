@@ -39,18 +39,18 @@ it("late wrapped ACP arguments identify repeated calls without a host event", ()
   expect(progress.read().signals).toEqual(["同一个工具 search 带几乎相同的参数连续调用了 4 次"]);
 });
 
-it.each(orders)("live projection merges wrapped calls with no queries or timers (%s)", order => {
-  const app = testApp(), progress = trackLiveProgress(app, "work", { signals: true, now: () => 0 });
+it.each(orders)("live projection merges wrapped calls with no queries or timers (%s)", async order => {
+  const app = await testApp(), progress = trackLiveProgress(app, "work", { signals: true, now: () => 0 });
   const prepare = vi.spyOn(app.db, "prepare"); vi.useFakeTimers(); const timers = vi.getTimerCount();
   const emit = (type: string, data: object) => app.emit({ type: "run-event", runId: "work", event: { type, data } } as never);
   try {
     for (let n = 1; n <= 4; n++) {
       const id = `call-${n}`, args = { query: "private-value" };
       const acp = () => emit("tool", { id, title: "mcp__omem__omem_call", status: "pending" });
-      const host = () => { noteLiveToolInput(app, "work", "omem_call → search", args); emit("tool-call", { name: "omem_call → search", phase: "start" }); };
-      if (order === "acp-first") { acp(); host(); } else { host(); acp(); }
-      emit("tool-call", { name: "omem_call → search", phase: "end" });
-      emit("tool", { id, title: "mcp__omem__omem_call", status: "completed", input: { tool: "search", args } });
+      const host = async () => { noteLiveToolInput(app, "work", "omem_call → search", args); await emit("tool-call", { name: "omem_call → search", phase: "start" }); };
+      if (order === "acp-first") { await acp(); await host(); } else { await host(); await acp(); }
+      await emit("tool-call", { name: "omem_call → search", phase: "end" });
+      await emit("tool", { id, title: "mcp__omem__omem_call", status: "completed", input: { tool: "search", args } });
     }
     expect(progress.read().toolCalls).toBe(4);
     expect(progress.read().signals).toEqual(["同一个工具 search 带几乎相同的参数连续调用了 4 次"]);

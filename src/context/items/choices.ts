@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run } from "../../core/db.ts";
 import { now, truncate } from "../../core/util.ts";
@@ -56,19 +57,19 @@ export function contentVersion(text: string) {
 export const fingerprint = (s: string) => s.replace(/[\s「」“”"'·・\-—_/]+/g, "").toLowerCase().slice(0, 120);
 
 /** Record a choice (the latest wins). `until`: when a 以后再说 or a 还没完 runs out (defaults from CHANGED / LATER_DAYS). */
-export function recordChoice(app: App, c: { userId: string; kind: ChoiceKind; target: string; choice: Choice; version?: string | null; into?: string | null; reason?: string | null; until?: string | null; via?: string | null }) {
+export async function recordChoice(app: App, c: { userId: string; kind: ChoiceKind; target: string; choice: Choice; version?: string | null; into?: string | null; reason?: string | null; until?: string | null; via?: string | null }) {
   if (!c.target) return;
   const at = now();
   const rule = CHANGED[c.kind];
   const until = c.until ?? (c.choice === "later" ? new Date(Date.now() + LATER_DAYS * DAY).toISOString() : (c.choice === "drop" || (c.kind === "line-end" && c.choice === "keep")) && rule.days ? new Date(Date.now() + rule.days * DAY).toISOString() : null);
-  run(app.db, `insert into owner_choices(user_id,kind,target,version,choice,into_ref,reason,until,via,at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?)
+  await run(app.db, `insert into owner_choices(user_id,kind,target,version,choice,into_ref,reason,until,via,at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?)
     on conflict(user_id,kind,target) do update set version=excluded.version, choice=excluded.choice, into_ref=excluded.into_ref, reason=excluded.reason,
       until=excluded.until, via=excluded.via, at=excluded.at, updated_at=excluded.updated_at`,
     c.userId, c.kind, truncate(c.target, 200), c.version ?? null, c.choice, c.into ?? null, c.reason ? truncate(c.reason, 300) : null, until, c.via ?? null, at, at);
 }
 
-export function choiceOn(app: App, userId: string, kind: ChoiceKind, target: string): ChoiceRow | null {
-  return one<ChoiceRow>(app.db, "select * from owner_choices where user_id = ? and kind = ? and target = ?", userId, kind, target) ?? null;
+export async function choiceOn(app: App, userId: string, kind: ChoiceKind, target: string): Promise<ChoiceRow | null> {
+  return await one<ChoiceRow>(app.db, "select * from owner_choices where user_id = ? and kind = ? and target = ?", userId, kind, target) ?? null;
 }
 
 /**
@@ -76,8 +77,8 @@ export function choiceOn(app: App, userId: string, kind: ChoiceKind, target: str
  * and it still holds: its time has not run out and the object did not change (CHANGED). A 以后再说 holds
  * until its date. A choice to keep or merge does not stop anything (the domain knows it is done).
  */
-export function mayPropose(app: App, userId: string, kind: ChoiceKind, target: string, version?: string | null): { ok: true } | { ok: false; why: string; at: string } {
-  const c = choiceOn(app, userId, kind, target);
+export async function mayPropose(app: App, userId: string, kind: ChoiceKind, target: string, version?: string | null): Promise<{ ok: true } | { ok: false; why: string; at: string }> {
+  const c = await choiceOn(app, userId, kind, target);
   if (!c) return { ok: true };
   const holds = c.choice === "drop" || c.choice === "later" || (kind === "line-end" && c.choice === "keep");
   if (!holds) return { ok: true };
@@ -87,7 +88,7 @@ export function mayPropose(app: App, userId: string, kind: ChoiceKind, target: s
 }
 
 /** The person's latest choices, newest first; `targets` limits them to these objects (a line and its items). */
-export function recentChoices(app: App, userId: string, opts: { targets?: string[]; limit?: number } = {}): ChoiceRow[] {
+export async function recentChoices(app: App, userId: string, opts: { targets?: string[]; limit?: number } = {}): Promise<ChoiceRow[]> {
   const t = opts.targets?.filter(Boolean).slice(0, 200);
   return all<ChoiceRow>(app.db, `select * from owner_choices where user_id = ? ${t ? `and target in (${t.map(() => "?").join(",") || "''"})` : ""} order by at desc limit ?`, userId, ...(t ?? []), opts.limit ?? 20);
 }
@@ -103,7 +104,7 @@ export function choiceLine(c: ChoiceRow) {
 
 /** A choice an ask carries in its context: one object, how its options map to choices (by label; unmapped ones are no choice). */
 export type ChoiceDescriptor = { kind: ChoiceKind; target: string; version?: string | null; map?: Record<string, Choice> };
-type Reader = (app: App, ask: { value: Record<string, unknown> | null; choice: number | null; options: { label: string }[]; answer: string | null }, ctx: Record<string, unknown>) => (ChoiceDescriptor & { choice: Choice; reason?: string })[];
+type Reader = (app: App, ask: { value: Record<string, unknown> | null; choice: number | null; options: { label: string }[]; answer: string | null }, ctx: Record<string, unknown>) => (ChoiceDescriptor & { choice: Choice; reason?: string })[] | Promise<(ChoiceDescriptor & { choice: Choice; reason?: string })[]>;
 const readers = new Map<string, Reader>();
 /** For an ask that answers several objects at once (a form): which choices its answer made. */
 export function registerChoiceReader(handler: string, read: Reader) {
@@ -122,7 +123,7 @@ export function labelChoice(label: string, index: number): Choice | null {
  * The common answer path (agents/asks.ts recordAnswer): whatever the person answered in, its choices are
  * recorded here — the ask's own descriptor (`context.choice`) and any reader registered for its handler.
  */
-export function noteChoices(app: App, ask: { userId: string; answeredBy: string | null; handler: string | null; value: Record<string, unknown> | null; choice: number | null; options: { label: string }[]; answer: string | null; id: string }, ctx: Record<string, unknown>) {
+export async function noteChoices(app: App, ask: { userId: string; answeredBy: string | null; handler: string | null; value: Record<string, unknown> | null; choice: number | null; options: { label: string }[]; answer: string | null; id: string }, ctx: Record<string, unknown>) {
   const userId = ask.answeredBy ?? ask.userId;
   const out: (ChoiceDescriptor & { choice: Choice; reason?: string })[] = [];
   const d = ctx.choice as ChoiceDescriptor | undefined;
@@ -133,8 +134,8 @@ export function noteChoices(app: App, ask: { userId: string; answeredBy: string 
     if (choice) out.push({ ...d, choice });
   }
   const read = ask.handler ? readers.get(ask.handler) : undefined;
-  if (read) out.push(...read(app, ask, ctx));
-  for (const c of out) recordChoice(app, { userId, kind: c.kind, target: c.target, version: c.version ?? null, choice: c.choice, reason: c.reason ?? null, via: `ask:${ask.id}` });
+  if (read) out.push(...await read(app, ask, ctx));
+  for (const c of out) await recordChoice(app, { userId, kind: c.kind, target: c.target, version: c.version ?? null, choice: c.choice, reason: c.reason ?? null, via: `ask:${ask.id}` });
   return out.length;
 }
 
@@ -147,19 +148,19 @@ registerChoiceReader("line-propose", (_app, ask, ctx) => ((ctx.proposals as { ke
   return choice ? [{ kind: "line" as const, target: fingerprint(p.name), choice }] : [];
 }));
 // 今天 (items/today.ts): its proposed lines and candidates; its line-end fields answer their own asks, recorded there.
-registerChoiceReader("today", (app, ask, ctx) => {
+registerChoiceReader("today", async (app, ask, ctx) => {
   const props = (ctx.proposals as { list?: { key: string; name: string }[] } | undefined)?.list ?? [];
   const lines = props.flatMap((p) => { const choice = proposalChoice(pick(ask.value, `p_${p.key}`)); return choice ? [{ kind: "line" as const, target: fingerprint(p.name), choice }] : []; });
-  const cands = ((ctx.candidates as string[] | undefined) ?? []).flatMap((id) => {
+  const cands = await seqFlatMap((ctx.candidates as string[] | undefined) ?? [], async (id) => {
     const p = pick(ask.value, `c_${id}`);
-    const title = one<{ title: string }>(app.db, "select title from items where id = ?", id)?.title;
+    const title = (await one<{ title: string }>(app.db, "select title from items where id = ?", id))?.title;
     return p && title ? [{ kind: "item-candidate" as const, target: fingerprint(title), choice: (p === "不要" ? "drop" : "keep") as Choice }] : [];
   });
   return [...lines, ...cands];
 });
 
 /** For a run's look at a line (turn-focus.ts): the person's latest choices on it and its items, a few short lines. */
-export function lineChoices(app: App, userId: string, lineId: string, itemIds: string[], titles: string[], limit = 4): string[] {
+export async function lineChoices(app: App, userId: string, lineId: string, itemIds: string[], titles: string[], limit = 4): Promise<string[]> {
   const targets = [lineId, ...itemIds, ...titles.map(fingerprint)];
-  return recentChoices(app, userId, { targets, limit }).map(choiceLine);
+  return (await recentChoices(app, userId, { targets, limit })).map(choiceLine);
 }

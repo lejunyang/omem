@@ -20,11 +20,11 @@ describe("document citations", () => {
     ["```ts\nconst a = 1;\nconst b = 2;\n```", "const b = 2"],
     ["- 第一步\n  - 细节\n- 第二步", "第二步"],
     ["> 第一行\n> 第二行", "第二行"],
-  ])("keeps the surrounding Markdown block for %s", (block, expected) => {
+  ])("keeps the surrounding Markdown block for %s", async (block, expected) => {
     const text = `前文。\n\n${block}\n\n后文。`;
     const parts = citedDocumentParts(text, 1, 4, 4);
     expect(parts.cited).toContain(block);
-    expect(marked.parse(parts.cited)).toContain(expected);
+    expect(await marked.parse(parts.cited)).toContain(expected);
     expect(parts.before + parts.cited + parts.after).toBe(text);
   });
 

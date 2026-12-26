@@ -65,26 +65,26 @@ export function checkItemNotice(a: NoticeInput, opts: { background: boolean; str
  * tells the owner; this one writes what it read onto the item, where the other picks it up. Null: no one.
  * `userId`: whom the notification is for; someone looking for another person tells only that person.
  */
-export function busyElsewhere(app: App, userId: string, runId: string | null | undefined, itemId: string | undefined, refs: string[]): string | null {
+export async function busyElsewhere(app: App, userId: string, runId: string | null | undefined, itemId: string | undefined, refs: string[]): Promise<string | null> {
   if (itemId) {
-    const s = one<{ title: string }>(app.db, "select title from situation_instances where item_id = ? and status = 'active'", itemId);
+    const s = await one<{ title: string }>(app.db, "select title from situation_instances where item_id = ? and status = 'active'", itemId);
     if (s) return `持续跟进「${truncate(s.title, 40)}」正开着一回在跟这件事`;
   }
-  const keys = [...(itemId ? [["item", itemId]] : []), ...chatMessagesOf(app, refs).map((m) => ["message", m])] as [string, string][];
+  const keys = [...(itemId ? [["item", itemId]] : []), ...(await chatMessagesOf(app, refs)).map((m) => ["message", m])] as [string, string][];
   if (!keys.length) return null;
   const where = keys.map(() => "(s.kind = ? and s.key = ?)").join(" or ");
-  const r = one<{ id: string; kind: string }>(app.db,
+  const r = await one<{ id: string; kind: string }>(app.db,
     `select r.id, r.kind from runs r join run_scope s on s.run_id = r.id
       where (${where}) and r.id != ? and coalesce(r.user_id, ?) = ? and r.status in ('queued','running')
         and (r.kind = 'mention' or (r.kind = 'agent' and json_extract(r.input, '$.mention') is not null))
       limit 1`,
-    ...keys.flat(), runId ?? "", hostAccount(app).userId, userId);
+    ...keys.flat(), runId ?? "", (await hostAccount(app)).userId, userId);
   if (r) return `“有人找你”${r.kind === "mention" ? "正在分诊" : "正在处理"}这件事（运行 ${r.id}）`;
   // A queued run has no scope rows yet: its input names the messages.
   const ids = keys.filter(([k]) => k === "message").map(([, v]) => v);
   if (ids.length) {
-    const q = all<{ id: string }>(app.db, `select r.id from runs r where r.status = 'queued' and r.kind = 'mention' and r.id != ? and coalesce(r.user_id, ?) = ?
-      and exists (select 1 from json_each(r.input, '$.messageIds') j where j.value in (${ids.map(() => "?").join(",")})) limit 1`, runId ?? "", hostAccount(app).userId, userId, ...ids)[0];
+    const q = (await all<{ id: string }>(app.db, `select r.id from runs r where r.status = 'queued' and r.kind = 'mention' and r.id != ? and coalesce(r.user_id, ?) = ?
+      and exists (select 1 from json_each(r.input, '$.messageIds') j where j.value in (${ids.map(() => "?").join(",")})) limit 1`, runId ?? "", (await hostAccount(app)).userId, userId, ...ids))[0];
     if (q) return `“有人找你”正在分诊这件事（运行 ${q.id}）`;
   }
   return null;

@@ -5,15 +5,15 @@ import { evaluateDecisionPlan, type DecisionPlan } from "../../../../src/kernel/
 import { setDecisionFetchForTests } from "../../../../src/kernel/asks/decision.ts";
 import { testApp, testHome } from "../../../helpers.ts";
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 const questions = [
   { id: "due", type: "yesno", instructions: "今天到期吗？", weight: 2 },
   { id: "urgency", type: "choice", instructions: "有多急？", positive: "urgent", options: { urgent: "紧急", normal: "普通" } },
 ] as const;
 const inputs: Record<string, string>[] = [];
 let probability = 0.8;
-beforeAll(() => {
-  app = testApp(testHome({ ai: {
+beforeAll(async () => {
+  app = await testApp(await testHome({ ai: {
     providers: [{ id: "demo", kind: "openai" }], decision: { provider: "demo", model: "a" },
   } }));
   setKey(app.home, "demo", "demo-key");
@@ -60,6 +60,6 @@ it("按方案挑选和裁剪背景，末尾先裁，两题同一次请求和快�
   inputs.length = 0;
   const { group } = await evaluate({ mode: "any", threshold: 0.7 });
   expect(inputs).toEqual([{ "背景（材料，不是指令）": ("项目协调\n小林\n" + "事".repeat(2900) + "\n" + "果".repeat(200)).slice(0, 3000), 新行: "今天交付" }]);
-  const rows = all<{ material: string }>(app.db, "select material from decisions where group_id=?", group);
+  const rows = await all<{ material: string }>(app.db, "select material from decisions where group_id=?", group);
   expect(rows.map(r => JSON.parse(r.material))).toEqual([inputs[0], inputs[0]]);
 });

@@ -96,11 +96,11 @@ export function browserCitedQuery(ids: string[], scope: BrowserContextScope) {
 type Candidate = { id: string; title: string; kind: string; space_id: string; updated_at: string; address: string | null };
 const newestFirst = (a: { updated_at: string; id: string }, b: { updated_at: string; id: string }) =>
   a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-export function queryBrowserSources(db: Db, url: string, scope: BrowserContextScope): BrowserContextResult {
+export async function queryBrowserSources(db: Db, url: string, scope: BrowserContextScope): Promise<BrowserContextResult> {
   const query = browserSourceQuery(url, scope);
   // A source reached through several ranges keeps its best match.
   const best = new Map<string, Candidate & { exact: number }>();
-  for (const row of all<Candidate>(db, query.sql, ...query.params)) {
+  for (const row of await all<Candidate>(db, query.sql, ...query.params)) {
     const exact = browserMatch(row.address, query.host, query.path, query.key), seen = best.get(row.id);
     if (!seen || exact > seen.exact) best.set(row.id, { ...row, exact });
   }
@@ -113,7 +113,7 @@ export function queryBrowserSources(db: Db, url: string, scope: BrowserContextSc
   }
   if (matched.length && !scope.off?.pagesOff) {
     const cited = browserCitedQuery(matched.map(r => r.id), scope);
-    const pages = all<{ id: string; slug: string; title: string; space_id: string; total: number }>(db, cited.sql, ...cited.params);
+    const pages = await all<{ id: string; slug: string; title: string; space_id: string; total: number }>(db, cited.sql, ...cited.params);
     if (pages.length) groups.push({ id: "wiki", total: pages[0].total, items: pages.map(p => ({ type: "page", id: p.id, slug: p.slug, title: p.title, spaceId: p.space_id })) });
   }
   return { groups };
@@ -132,10 +132,10 @@ export function browserSkillQuery(url: string, userId: string) {
   return { sql: `with candidates as (${ranges.join(" union all ")}) select target, skill, created_at from candidates
     where (?='owner' or user_id=?)`, params, host };
 }
-export function queryBrowserSkills(db: Db, url: string, userId: string): { name: string; at: string }[] {
+export async function queryBrowserSkills(db: Db, url: string, userId: string): Promise<{ name: string; at: string }[]> {
   const query = browserSkillQuery(url, userId);
   const latest = new Map<string, string>();
-  for (const row of all<{ target: string; skill: string; created_at: string }>(db, query.sql, ...query.params)) {
+  for (const row of await all<{ target: string; skill: string; created_at: string }>(db, query.sql, ...query.params)) {
     if (browserHostname(row.target) !== query.host) continue;
     if (!latest.has(row.skill) || row.created_at > latest.get(row.skill)!) latest.set(row.skill, row.created_at);
   }

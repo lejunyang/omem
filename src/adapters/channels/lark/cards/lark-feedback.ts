@@ -1,6 +1,6 @@
 import { pairAnswerSent } from "../../../../loops/chat/pair/pair-scout.ts";
 import type { App } from "../../../../core/app.ts";
-import { all, one, run } from "../../../../core/db.ts";
+import { all, one, run, dbAfter } from "../../../../core/db.ts";
 import { json, now, sha256, truncate } from "../../../../core/util.ts";
 import { visibleRuns, type RunAudience } from "../../../../kernel/identity/run-scope.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
@@ -35,22 +35,22 @@ export type ActorKind = "owner" | "member" | "guest" | "bot";
 /** What a bot just posted. Run and conversation may be filled in later (`markLarkSent`). */
 export type SentRecord = { messageId: string; chatId?: string | null; runId?: string | null; conversationId?: string | null; purpose: SentPurpose; bot: string };
 
-export function recordLarkSent(app: App, s: SentRecord) {
+export async function recordLarkSent(app: App, s: SentRecord) {
   if (!s.messageId) return;
-  const conversationId = insertLarkSent(app, s);
+  const conversationId = await insertLarkSent(app, s);
   if (s.purpose === "answer" && s.runId) {
-    noteReply(app, { runId: s.runId, channel: "lark", chatId: s.chatId, conversationId, messageId: s.messageId });
+    await noteReply(app, { runId: s.runId, channel: "lark", chatId: s.chatId, conversationId, messageId: s.messageId });
     pairAnswerSent(app, s.runId, conversationId, s.messageId);
   }
 }
 
 /** Later knowledge about a sent message: the progress card that became the answer, the run behind it. */
-export function markLarkSent(app: App, messageId: string | null | undefined, patch: { purpose?: SentPurpose; runId?: string | null; conversationId?: string | null; chatId?: string | null; bot?: string }) {
+export async function markLarkSent(app: App, messageId: string | null | undefined, patch: { purpose?: SentPurpose; runId?: string | null; conversationId?: string | null; chatId?: string | null; bot?: string }) {
   if (!messageId) return;
-  const cur = one<{ purpose: SentPurpose; bot: string }>(app.db, "select purpose, bot from lark_sent where message_id = ?", messageId);
-  recordLarkSent(app, { messageId, chatId: patch.chatId, runId: patch.runId, conversationId: patch.conversationId, purpose: patch.purpose ?? cur?.purpose ?? "answer", bot: patch.bot ?? cur?.bot ?? "main" });
+  const cur = await one<{ purpose: SentPurpose; bot: string }>(app.db, "select purpose, bot from lark_sent where message_id = ?", messageId);
+  await recordLarkSent(app, { messageId, chatId: patch.chatId, runId: patch.runId, conversationId: patch.conversationId, purpose: patch.purpose ?? cur?.purpose ?? "answer", bot: patch.bot ?? cur?.bot ?? "main" });
   // Reactions that came before the run was known.
-  if (patch.runId) run(app.db, "update feedback set run_id = ? where message_id = ? and run_id is null", patch.runId, messageId);
+  if (patch.runId) await run(app.db, "update feedback set run_id = ? where message_id = ? and run_id is null", patch.runId, messageId);
 }
 
 export function polarityOf(app: App, emoji: string): Polarity {
@@ -68,14 +68,14 @@ export function polarityOf(app: App, emoji: string): Polarity {
  * cut to 4 000 characters, in kv `lark_reaction_samples`). Read it with
  * `select value from kv where key = 'lark_reaction_samples'`.
  */
-function sample(app: App, kind: string, value: unknown) {
+async function sample(app: App, kind: string, value: unknown) {
   try {
-    const all_ = json<Record<string, { at: string; value: string }[]>>(one<{ value: string }>(app.db, "select value from kv where key = 'lark_reaction_samples'")?.value, {});
+    const all_ = json<Record<string, { at: string; value: string }[]>>((await one<{ value: string }>(app.db, "select value from kv where key = 'lark_reaction_samples'"))?.value, {});
     const list = all_[kind] ?? [];
     if (list.length >= 3) return;
     list.push({ at: now(), value: JSON.stringify(value).slice(0, 4000) });
     all_[kind] = list;
-    run(app.db, "insert into kv(key,value) values('lark_reaction_samples', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(all_));
+    await run(app.db, "insert into kv(key,value) values('lark_reaction_samples', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(all_));
   } catch {}
 }
 
@@ -88,7 +88,7 @@ export type ReactionEvent = {
 };
 
 /** Who reacted, as the bot's app sees them (resolved by lark-bot.ts: owner, registered user, or nobody known). */
-export type ReactionActor = (ids: { open_id?: string; user_id?: string }) => "owner" | "member" | "guest";
+export type ReactionActor = (ids: { open_id?: string; user_id?: string }) => "owner" | "member" | "guest" | Promise<"owner" | "member" | "guest">;
 
 function atOf(t: string | number | undefined) {
   const n = Number(t);
@@ -101,8 +101,8 @@ export function feedbackId(channel: string, messageId: string, actor: string, em
 }
 
 /** One reaction event for bot `bot`. Returns what was stored, or why not. */
-export function onLarkReaction(app: App, bot: string, d: ReactionEvent, kind: "created" | "deleted", actorOf: ReactionActor, postedByBot: (messageId: string) => boolean = () => false) {
-  sample(app, kind, d);
+export async function onLarkReaction(app: App, bot: string, d: ReactionEvent, kind: "created" | "deleted", actorOf: ReactionActor, postedByBot: (messageId: string) => boolean = () => false) {
+  await sample(app, kind, d);
   const messageId = d.message_id;
   const emoji = d.reaction_type?.emoji_type;
   if (!messageId || !emoji) return { skipped: "no message or emoji" };
@@ -110,21 +110,21 @@ export function onLarkReaction(app: App, bot: string, d: ReactionEvent, kind: "c
   const ids = d.user_id ?? {};
   const whoever = ids.user_id || ids.union_id || ids.open_id;
   if (!whoever) return { skipped: "no operator" };
-  const sent = one<{ run_id: string | null }>(app.db, "select run_id from lark_sent where message_id = ?", messageId);
+  const sent = await one<{ run_id: string | null }>(app.db, "select run_id from lark_sent where message_id = ?", messageId);
   const onBot = !!sent || postedByBot(messageId);
-  const actorKind = actorOf({ open_id: ids.open_id, user_id: ids.user_id });
+  const actorKind = await actorOf({ open_id: ids.open_id, user_id: ids.user_id });
   // On other people's messages only the reactions of those who are told less for them matter: the owner's (the notification
   // gate reads them), and a member's with 有人找你 on, kept under the id they are known by here (memberReacted).
-  const member = !onBot && actorKind === "member" ? capturedUser(app, ids.open_id ?? null) : null;
-  if (!onBot && actorKind !== "owner" && !(member && mentionSettings(app, member).enabled)) return { skipped: "not a bot message" };
+  const member = !onBot && actorKind === "member" ? await capturedUser(app, ids.open_id ?? null) : null;
+  if (!onBot && actorKind !== "owner" && !(member && (await mentionSettings(app, member)).enabled)) return { skipped: "not a bot message" };
   const actor = member ? ids.open_id! : whoever;
   const id = feedbackId("lark", messageId, actor, emoji);
   if (kind === "deleted") {
-    run(app.db, "update feedback set removed_at = ? where id = ? and removed_at is null", atOf(d.action_time), id);
+    await run(app.db, "update feedback set removed_at = ? where id = ? and removed_at is null", atOf(d.action_time), id);
     return { id, removed: true };
   }
   const polarity = polarityOf(app, emoji);
-  run(
+  await run(
     app.db,
     `insert into feedback(id, channel, message_id, run_id, bot, on_bot, actor_id, actor_kind, emoji, polarity, at, removed_at) values(?,?,?,?,?,?,?,?,?,?,?,null)
      on conflict(id) do update set removed_at = null, at = excluded.at, polarity = excluded.polarity, run_id = coalesce(feedback.run_id, excluded.run_id)`,
@@ -140,36 +140,36 @@ export function onLarkReaction(app: App, bot: string, d: ReactionEvent, kind: "c
     polarity,
     atOf(d.action_time),
   );
-  if (onBot && polarity === "negative") messageFeedback(app, { channel: channelOfBot(bot), messageId, what: "disliked", by: actorKind === "owner" ? hostAccount(app).userId : null });
+  if (onBot && polarity === "negative") await messageFeedback(app, { channel: channelOfBot(bot), messageId, what: "disliked", by: actorKind === "owner" ? (await hostAccount(app)).userId : null });
   if (actorKind === "member" && onBot && polarity === "negative") {
-    const by = capturedUser(app, ids.open_id ?? null);
-    const notificationId = by && notificationForReaction(app, by, messageId);
-    if (notificationId) queueNegativeNotification(app, notificationId);
+    const by = await capturedUser(app, ids.open_id ?? null);
+    const notificationId = by && await notificationForReaction(app, by, messageId);
+    if (notificationId) await queueNegativeNotification(app, notificationId);
   }
   if (actorKind === "owner" && polarity === "negative") {
-    const notificationId = notificationForReaction(app, hostAccount(app).userId, messageId);
-    if (notificationId) queueNegativeNotification(app, notificationId);
+    const notificationId = await notificationForReaction(app, (await hostAccount(app)).userId, messageId);
+    if (notificationId) await queueNegativeNotification(app, notificationId);
     // A reply a watched group's handler posted by itself: that group goes back to drafts.
-    if (onBot) void import("../../../../loops/intake/watch-trial.ts").then((t) => t.dislikedWatchReply(app, messageId)).catch((e) => console.warn(`[omem] 盯群回复负反馈处理失败：${(e as Error).message}`));
+    if (onBot) void import("../../../../loops/intake/watch-trial.ts").then((t) => dbAfter(() => t.dislikedWatchReply(app, messageId))).catch((e) => console.warn(`[omem] 盯群回复负反馈处理失败：${(e as Error).message}`));
   }
   return { id, polarity, actorKind, onBot };
 }
 
 /** The emoji types the owner has on a message right now, from the bot's events; null when none were seen. */
-export function ownerReactionsSeen(app: App, messageId: string): string[] | null {
-  const rows = all<{ emoji: string }>(app.db, "select emoji from feedback where message_id = ? and actor_kind = 'owner' and removed_at is null", messageId);
+export async function ownerReactionsSeen(app: App, messageId: string): Promise<string[] | null> {
+  const rows = await all<{ emoji: string }>(app.db, "select emoji from feedback where message_id = ? and actor_kind = 'owner' and removed_at is null", messageId);
   return rows.length ? rows.map((r) => r.emoji) : null;
 }
 
 /** Whether this member has an emoji on the message now (kept only while they have 有人找你 on). */
-export function memberReacted(app: App, userId: string, messageId: string) {
-  const own = openIdsOf(app, userId, findUser(app, userId)?.email);
-  return all<{ actor_id: string }>(app.db, "select actor_id from feedback where message_id = ? and on_bot = 0 and actor_kind = 'member' and removed_at is null", messageId)
+export async function memberReacted(app: App, userId: string, messageId: string) {
+  const own = await openIdsOf(app, userId, (await findUser(app, userId))?.email);
+  return (await all<{ actor_id: string }>(app.db, "select actor_id from feedback where message_id = ? and on_bot = 0 and actor_kind = 'member' and removed_at is null", messageId))
     .some((r) => own.includes(r.actor_id));
 }
 
 /** Reactions on what one run sent (for the coach's evidence). */
-export function runReactions(app: App, runId: string) {
+export async function runReactions(app: App, runId: string) {
   return all<{ emoji: string; polarity: Polarity; actor_kind: ActorKind; at: string; message_id: string }>(
     app.db,
     "select emoji, polarity, actor_kind, at, message_id from feedback where run_id = ? and on_bot = 1 and removed_at is null order by at",
@@ -177,8 +177,8 @@ export function runReactions(app: App, runId: string) {
   );
 }
 
-export function runReactionsText(app: App, runId: string) {
-  const rows = runReactions(app, runId);
+export async function runReactionsText(app: App, runId: string) {
+  const rows = await runReactions(app, runId);
   if (!rows.length) return "";
   const label: Record<Polarity, string> = { positive: "正面", negative: "负面", ack: "确认收到", neutral: "中性" };
   const who: Record<ActorKind, string> = { owner: "本人", member: "其他用户", guest: "访客", bot: "机器人" };
@@ -196,19 +196,19 @@ export function runProfileName(r: { kind: string | null; roles: string | null; s
   return role ?? r.kind ?? "（没有运行）";
 }
 
-export function runModelLabel(ai: string | null) {
+export async function runModelLabel(ai: string | null) {
   const a = json<{ profile?: string; model?: string; effort?: string }>(ai, {});
-  return aiLine(a, " / ") || "未知";
+  return await aiLine(a, " / ") || "未知";
 }
 
 /**
  * Reactions on bot messages in the last `days`, by profile (agent spec or built-in role) and by
  * model (`runs.ai`); the owner's, registered users' and guests' apart.
  */
-export function feedbackStats(app: App, days = 30, viewer?: RunAudience) {
+export async function feedbackStats(app: App, days = 30, viewer?: RunAudience) {
   const visible = visibleRuns(viewer, "r");
   const since = new Date(Date.now() - days * 86400_000).toISOString();
-  const rows = all<{ polarity: Polarity; actor_kind: ActorKind; kind: string | null; roles: string | null; spec: string | null; ai: string | null }>(
+  const rows = await all<{ polarity: Polarity; actor_kind: ActorKind; kind: string | null; roles: string | null; spec: string | null; ai: string | null }>(
     app.db,
     `select f.polarity, f.actor_kind, r.kind, r.roles, json_extract(r.input, '$.spec') spec, r.ai
        from feedback f left join runs r on r.id = f.run_id
@@ -229,19 +229,19 @@ export function feedbackStats(app: App, days = 30, viewer?: RunAudience) {
   };
   for (const r of rows) {
     add(byProfile, runProfileName(r), r);
-    if (r.kind) add(byModel, runModelLabel(r.ai), r);
+    if (r.kind) add(byModel, await runModelLabel(r.ai), r);
     bump(total, r);
   }
   const sort = (m: Map<string, FeedbackRow>) => [...m.values()].sort((a, b) => sum(b) - sum(a));
   const sum = (r: FeedbackRow) => Object.values(r.owner).reduce((a, b) => a + b, 0) + Object.values(r.others).reduce((a, b) => a + b, 0) + Object.values(r.guests).reduce((a, b) => a + b, 0);
-  const lastEvent = one<{ at: string }>(app.db, "select max(at) at from feedback where on_bot = 1")?.at ?? null;
-  return { days, since, total, byProfile: sort(byProfile), byModel: sort(byModel), lastReactionAt: lastEvent, botMessages: one<{ n: number }>(app.db, "select count(*) n from lark_sent where at > ?", since)!.n };
+  const lastEvent = (await one<{ at: string }>(app.db, "select max(at) at from feedback where on_bot = 1"))?.at ?? null;
+  return { days, since, total, byProfile: sort(byProfile), byModel: sort(byModel), lastReactionAt: lastEvent, botMessages: (await one<{ n: number }>(app.db, "select count(*) n from lark_sent where at > ?", since))!.n };
 }
 
 /** Negative reactions since `since` (the dreamer's and the Memory page's shortcomings). */
-export function negativeReactions(app: App, since: string, limit = 12) {
-  const { userId } = hostAccount(app);
-  return all<{ id: string; message_id: string; run_id: string | null; emoji: string; actor_kind: ActorKind; at: string; text: string | null; conversation_id: string | null }>(
+export async function negativeReactions(app: App, since: string, limit = 12) {
+  const { userId } = await hostAccount(app);
+  return (await all<{ id: string; message_id: string; run_id: string | null; emoji: string; actor_kind: ActorKind; at: string; text: string | null; conversation_id: string | null }>(
     app.db,
     `select f.id, f.message_id, f.run_id, f.emoji, f.actor_kind, f.at,
             (select m.text from messages m where m.run_id = f.run_id and m.role = 'assistant' order by m.created_at desc limit 1) text,
@@ -252,25 +252,25 @@ export function negativeReactions(app: App, since: string, limit = 12) {
       order by case f.actor_kind when 'owner' then 0 else 1 end, f.at desc limit ?`,
     since, userId, userId,
     limit,
-  ).map((r) => ({ messageId: r.message_id, runId: r.run_id, emoji: r.emoji, actorKind: r.actor_kind, at: r.at, conversationId: r.conversation_id, answer: truncate((r.text ?? "").replace(/\s+/g, " "), 200) }));
+  )).map((r) => ({ messageId: r.message_id, runId: r.run_id, emoji: r.emoji, actorKind: r.actor_kind, at: r.at, conversationId: r.conversation_id, answer: truncate((r.text ?? "").replace(/\s+/g, " "), 200) }));
 }
 
-export function positiveReactionCount(app: App, since: string) {
-  const { userId } = hostAccount(app);
-  return one<{ n: number }>(app.db,
+export async function positiveReactionCount(app: App, since: string) {
+  const { userId } = await hostAccount(app);
+  return (await one<{ n: number }>(app.db,
     `select count(*) n from feedback f left join runs r on r.id=f.run_id
        where f.on_bot=1 and f.removed_at is null and f.polarity='positive' and f.actor_kind!='bot'
-         and f.at>? and coalesce(r.beneficiary_id,r.user_id,?)=?`, since, userId, userId)!.n;
+         and f.at>? and coalesce(r.beneficiary_id,r.user_id,?)=?`, since, userId, userId))!.n;
 }
 
 /**
  * Whether reaction events reach omem: bot messages exist but no reaction event (of anyone's, on
  * anything) arrived for `days`. A hint that the app does not subscribe to them, not proof.
  */
-export function reactionEventsQuiet(app: App, days = 7) {
+export async function reactionEventsQuiet(app: App, days = 7) {
   const since = new Date(Date.now() - days * 86400_000).toISOString();
-  const sent = one<{ n: number }>(app.db, "select count(*) n from lark_sent where at > ?", since)!.n;
-  const seen = one<{ n: number }>(app.db, "select count(*) n from feedback where at > ? or removed_at > ?", since, since)!.n;
-  const sampled = !!one(app.db, "select 1 from kv where key = 'lark_reaction_samples'");
+  const sent = (await one<{ n: number }>(app.db, "select count(*) n from lark_sent where at > ?", since))!.n;
+  const seen = (await one<{ n: number }>(app.db, "select count(*) n from feedback where at > ? or removed_at > ?", since, since))!.n;
+  const sampled = !!await one(app.db, "select 1 from kv where key = 'lark_reaction_samples'");
   return { days, botMessages: sent, reactions: seen, everReceived: sampled, quiet: sent >= 20 && seen === 0 };
 }

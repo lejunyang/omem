@@ -28,16 +28,16 @@ it("兜底打开后：成员没登录时不预检，用本人的登录执行，�
   expect(result.notice).not.toContain("提醒");
   expect(verify).not.toHaveBeenCalled();
   // The owner's login answered: he hears nothing about his own.
-  expect(credentialHold(app, "reader", kind).notified).toEqual({});
-  expect(all(app.db, "select id from notifications where user_id='reader'")).toHaveLength(0);
-  expect(all(app.db, "select seq from run_events where run_id=? and data like '%兜底%'", runId)).toHaveLength(1);
+  expect((await credentialHold(app, "reader", kind)).notified).toEqual({});
+  expect(await all(app.db, "select id from notifications where user_id='reader'")).toHaveLength(0);
+  expect(await all(app.db, "select seq from run_events where run_id=? and data like '%兜底%'", runId)).toHaveLength(1);
   // The owner's login is not lent to this member: nothing runs elsewhere, the member is still asked.
-  setCredentialSharing(app, "owner", kind, { scope: "self" });
+  await setCredentialSharing(app, "owner", kind, { scope: "self" });
   const kept = await gate();
   expect(kept.execution).toBeUndefined();
   expect(kept.notice).not.toContain("这次用");
   expect(kept.notice).toContain("已提醒他授权");
-  expect(credentialHold(app, "reader", kind).notified).toHaveProperty("invite");
+  expect((await credentialHold(app, "reader", kind)).notified).toHaveProperty("invite");
 });
 
 it("只读查询按出借范围用本机的短期登录，成员回调和写操作不拿这份凭据", async () => {
@@ -45,7 +45,7 @@ it("只读查询按出借范围用本机的短期登录，成员回调和写操�
   const member = vi.fn(async () => ({ FIXTURE_TOKEN: "fixture-reader-access" }));
   const machine = vi.fn<NonNullable<import("../../../../packages/plugin-sdk/credential.ts").CredentialCommand["ownerCommandEnv"]>>()
     .mockResolvedValue({ FIXTURE_TOKEN: "fixture-machine-access" });
-  setDrop(registerCredential("fixture", { id: "account", name: "示例账号", login,
+  setDrop(await registerCredential("fixture", { id: "account", name: "示例账号", login,
     provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], loginEnv: ["FIXTURE_TOKEN"],
       memberCommandEnv: member, ownerCommandEnv: machine }] },
   }, () => ({}), app));
@@ -55,14 +55,14 @@ it("只读查询按出借范围用本机的短期登录，成员回调和写操�
   expect(JSON.parse(Buffer.from(result.execution.stdout, "base64").toString())).toMatchObject({ machineLogin: true, ownCommandLogin: false, token: false });
   expect(machine).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner" }), args);
   expect(member).not.toHaveBeenCalled();
-  expect(JSON.stringify([result, all(app.db, "select detail from audit_events"), all(app.db, "select data from run_events")])).not.toContain("fixture-machine-access");
+  expect(JSON.stringify([result, await all(app.db, "select detail from audit_events"), await all(app.db, "select data from run_events")])).not.toContain("fixture-machine-access");
   machine.mockResolvedValueOnce({ FIXTURE_OTHER_TOKEN: "private" });
   expect((await gate()).execution).toBeUndefined();
   await gate(["edit"]);
-  setCredentialSharing(app, "owner", kind, { scope: "self" });
+  await setCredentialSharing(app, "owner", kind, { scope: "self" });
   expect((await gate()).execution).toBeUndefined();
   expect(machine).toHaveBeenCalledTimes(2);
-  const ownId = createRun(app, { userId:"owner", kind:"ask", spaceId:"personal", title:"查询", input:{} }).id;
+  const ownId = (await createRun(app, { userId:"owner", kind:"ask", spaceId:"personal", title:"查询", input:{} })).id;
   const own = issueToolToken({actor:"agent", userId:"owner", commandHomeUser:"owner", runId:ownId, spaceId:"personal", spaces:[], tools:new Set()});
   try {
     const direct = await gate(args, {}, own);
@@ -70,19 +70,19 @@ it("只读查询按出借范围用本机的短期登录，成员回调和写操�
     expect(JSON.parse(Buffer.from(direct.execution.stdout, "base64").toString()).machineLogin).toBe(true);
     await gate(["edit"], {}, own);
     expect(machine).toHaveBeenCalledTimes(3);
-  } finally { revokeToolToken(own); }
+  } finally { await revokeToolToken(own); }
 });
 
 it("本人在会话里说这一轮用他的登录：成员的只读命令不先试自己的登录，兜底关着也直接用本人的；写命令不受影响", async () => {
-  hold("reader", "self");
+  await hold("reader", "self");
   app.config.credentials.ownerFallback = false;
-  run(app.db, "update runs set output=json_set(output,'$.ownerLogin',json(?)) where id=?", JSON.stringify({ at: new Date().toISOString() }), runId);
+  await run(app.db, "update runs set output=json_set(output,'$.ownerLogin',json(?)) where id=?", JSON.stringify({ at: new Date().toISOString() }), runId);
   const result = await gate();
   expect(result.execution?.code, JSON.stringify(result)).toBe(0);
   expect(result.notice).toContain("说了这一轮用他的示例账号");
   expect(verify).not.toHaveBeenCalled();
-  expect(credentialHold(app, "reader", kind).notified.invite).toBeUndefined();
-  expect(all(app.db, "select seq from run_events where run_id=? and data like '%本人在会话里说这一轮用他的登录%'", runId)).toHaveLength(1);
+  expect((await credentialHold(app, "reader", kind)).notified.invite).toBeUndefined();
+  expect(await all(app.db, "select seq from run_events where run_id=? and data like '%本人在会话里说这一轮用他的登录%'", runId)).toHaveLength(1);
   const write = await gate(["edit", "--project", "sample"]);
   expect(JSON.stringify(write)).not.toContain("说了这一轮");
 });
@@ -94,8 +94,8 @@ it("成员借用本人 HOME 的运行：只读命令照旧按出借和兜底处�
     // Fallback off: as in his own run without a login, the resource service decides whether the owner's lends.
     const lent = await gate(args, {}, borrowed);
     expect(lent.execution?.code, JSON.stringify(lent)).toBe(0);
-    expect(all(app.db, "select seq from run_events where run_id=? and data like '%发起人缺少有效登录%'", runId)).toHaveLength(1);
-    expect(credentialHold(app, "reader", kind).notified).toEqual({});
+    expect(await all(app.db, "select seq from run_events where run_id=? and data like '%发起人缺少有效登录%'", runId)).toHaveLength(1);
+    expect((await credentialHold(app, "reader", kind)).notified).toEqual({});
     app.config.credentials.ownerFallback = true;
     const result = await gate(args, {}, borrowed);
     expect(result).toMatchObject({ decision: "allow", report: false });
@@ -108,7 +108,7 @@ it("成员借用本人 HOME 的运行：只读命令照旧按出借和兜底处�
     expect(write).toMatchObject({ decision: "deny" });
     expect(write.message).toContain("用户没有可用的示例账号登录，这条命令没有执行");
     expect(write.permit).toBeUndefined();
-  } finally { revokeToolToken(borrowed); }
+  } finally { await revokeToolToken(borrowed); }
 });
 
 it("成员借用本人 AI 登录、自己没登录时：写命令不执行、不用本人的登录，提醒他授权", async () => {
@@ -127,14 +127,14 @@ it("成员借用本人 AI 登录、自己没登录时：写命令不执行、不
         expect(result.message).toContain("已提醒用户授权");
       }
     }
-    expect(credentialHold(app, "reader", kind).notified.invite).toBeTruthy();
-    expect(all(app.db, "select action from audit_events where action='credentials.command'")).toHaveLength(0);
-    expect(all(app.db, "select seq from run_events where run_id=? and data like '%sample-owner%'", runId)).toHaveLength(0);
-  } finally { revokeToolToken(borrowed); }
+    expect((await credentialHold(app, "reader", kind)).notified.invite).toBeTruthy();
+    expect(await all(app.db, "select action from audit_events where action='credentials.command'")).toHaveLength(0);
+    expect(await all(app.db, "select seq from run_events where run_id=? and data like '%sample-owner%'", runId)).toHaveLength(0);
+  } finally { await revokeToolToken(borrowed); }
 });
 
 it.skipIf(!linuxSandbox)("成员借用本人 AI 登录、自己登录了：读写命令都用他自己的登录在执行器沙箱里跑，结果记到他名下", async () => {
-  hold("reader", "self");
+  await hold("reader", "self");
   const home = accountHome(app, "reader");
   mkdirSync(join(home, ".sample"), { recursive: true });
   writeFileSync(join(home, ".sample", "fixture-account"), "sample-reader");
@@ -149,36 +149,36 @@ it.skipIf(!linuxSandbox)("成员借用本人 AI 登录、自己登录了：读�
       const out = JSON.parse(Buffer.from(result.execution.stdout, "base64").toString());
       expect(out).toMatchObject({ args: argv, login: "sample-reader", token: false });
     }
-    const events = all<{ data: string }>(app.db, "select data from run_events where run_id=? and data like '%自己的示例账号运行%'", runId);
+    const events = await all<{ data: string }>(app.db, "select data from run_events where run_id=? and data like '%自己的示例账号运行%'", runId);
     expect(events).toHaveLength(3);
     expect(events.every(e => JSON.parse(e.data).holder === "reader")).toBe(true);
-    expect(all(app.db, "select actor from audit_events where action='credentials.command'")).toEqual(Array(3).fill({ actor: "reader" }));
+    expect(await all(app.db, "select actor from audit_events where action='credentials.command'")).toEqual(Array(3).fill({ actor: "reader" }));
     expect(verify).not.toHaveBeenCalled();
     // His login says he has no access: the outcome is his (recorded under him), the owner's login is not tried.
     writeFileSync(join(home, ".sample", "fixture-denied-url"), "");
     const denied = await gate(["edit", "--project", "sample"], { stream: true }, borrowed);
     expect(denied.execution?.code).toBe(7);
     expect(denied.notice).toContain("没有这个资源的权限，可前往 " + url);
-    expect(knownAccess(app, kind, resource, "reader")?.allowed).toBe(0);
-    expect(knownAccess(app, kind, resource, "owner")).toBeUndefined();
-  } finally { revokeToolToken(borrowed); }
+    expect((await knownAccess(app, kind, resource, "reader"))?.allowed).toBe(0);
+    expect(await knownAccess(app, kind, resource, "owner")).toBeUndefined();
+  } finally { await revokeToolToken(borrowed); }
 });
 
 it.skipIf(!linuxSandbox)("短期命令凭据只交给持有人的执行进程，未声明的变量会拒绝执行", async () => {
   drop();
   const supply = vi.fn<NonNullable<import("../../../../packages/plugin-sdk/credential.ts").CredentialCommand["memberCommandEnv"]>>()
     .mockResolvedValue({ FIXTURE_TOKEN: "fixture-reader-access" });
-  setDrop(registerCredential("fixture", { id: "account", name: "示例账号", login,
+  setDrop(await registerCredential("fixture", { id: "account", name: "示例账号", login,
     provides: { commands: [{ name, loginEnv: ["FIXTURE_TOKEN"], memberCommandEnv: supply }] },
   }, () => ({}), app));
-  hold("reader", "self");
+  await hold("reader", "self");
   const borrowed = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "owner", runId, spaceId: "personal-reader", spaces: [], tools: new Set() });
   try {
     const result = await gate(["inspect"], {}, borrowed);
     expect(result.execution?.code, JSON.stringify(result)).toBe(0);
     expect(JSON.parse(Buffer.from(result.execution.stdout, "base64").toString())).toMatchObject({ ownCommandLogin: true, otherEnv: false, token: false });
     expect(supply).toHaveBeenCalledWith(expect.objectContaining({ userId: "reader" }), ["inspect"]);
-    expect(JSON.stringify(all(app.db, "select detail from audit_events"))).not.toContain("fixture-reader-access");
+    expect(JSON.stringify(await all(app.db, "select detail from audit_events"))).not.toContain("fixture-reader-access");
     const { agentProfileSchema } = await import("../../../../src/core/config.ts");
     const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
     const scoped = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "reader", runId,
@@ -193,28 +193,28 @@ it.skipIf(!linuxSandbox)("短期命令凭据只交给持有人的执行进程，
       const frames = (await response.text()).trim().split("\n").map(line => JSON.parse(line) as [number, string]);
       const json = frames.filter(([fd]) => fd === 1).map(([, data]) => Buffer.from(data, "base64").toString()).join("");
       expect(JSON.parse(json)).toMatchObject({ ownCommandLogin: true, otherEnv: false, cwd: "/tmp/.omem-executor-tmp" });
-    } finally { revokeToolToken(scoped); }
+    } finally { await revokeToolToken(scoped); }
     supply.mockResolvedValueOnce({ FIXTURE_TOKEN: "fixture-reader-access", FIXTURE_OTHER_TOKEN: "private" });
     expect(await gate(["inspect"], {}, borrowed)).toMatchObject({ decision: "deny" });
-  } finally { revokeToolToken(borrowed); }
+  } finally { await revokeToolToken(borrowed); }
 });
 
 it.skipIf(!linuxSandbox)("成员借用本人 AI 登录、自己没登录时：对话里的写命令替他发起登录，授权后这段对话接着做", async () => {
   setLogin(waitingLogin);
-  const thread = createThread(app, { userId: "reader", spaceId: "personal-reader", channel: "web" });
-  const chat = createRun(app, { userId: "reader", kind: "ask", spaceId: "personal-reader", title: "示例", input: { conversationId: thread.id } }).id;
+  const thread = await createThread(app, { userId: "reader", spaceId: "personal-reader", channel: "web" });
+  const chat = (await createRun(app, { userId: "reader", kind: "ask", spaceId: "personal-reader", title: "示例", input: { conversationId: thread.id } })).id;
   const borrowed = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "owner", runId: chat, spaceId: "personal-reader", spaces: [], tools: new Set() });
   try {
     const result = await gate(["edit", "--project", "sample"], { stream: true }, borrowed);
     expect(result).toMatchObject({ decision: "deny" });
     expect(result.message).toContain("授权完成后这段对话会自动接着做");
-    expect(credentialWaits(app, "reader", kind)).toMatchObject([{ conversationId: thread.id, runId: chat, requester: "reader" }]);
-    expect(credentialWaits(app, "owner", kind)).toEqual([]);
-  } finally { revokeToolToken(borrowed); }
+    expect(await credentialWaits(app, "reader", kind)).toMatchObject([{ conversationId: thread.id, runId: chat, requester: "reader" }]);
+    expect(await credentialWaits(app, "owner", kind)).toEqual([]);
+  } finally { await revokeToolToken(borrowed); }
 });
 
 it.skipIf(!linuxSandbox)("成员借用本人 AI 登录、自己登录了：要审批的写命令批准后用他的登录执行", async () => {
-  hold("reader", "self");
+  await hold("reader", "self");
   const home = accountHome(app, "reader");
   mkdirSync(join(home, ".sample"), { recursive: true });
   writeFileSync(join(home, ".sample", "fixture-account"), "sample-reader");
@@ -223,16 +223,16 @@ it.skipIf(!linuxSandbox)("成员借用本人 AI 登录、自己登录了：要�
   const borrowed = issueToolToken({ actor: "agent", userId: "reader", commandHomeUser: "owner", runId, spaceId: "personal-reader", spaces: [], tools: new Set() });
   try {
     const pending = gate(["edit", "--project", "sample"], { stream: true }, borrowed);
-    let ask: ReturnType<typeof listAsks>[number] | undefined;
+    let ask: Awaited<ReturnType<typeof listAsks>>[number] | undefined;
     for (let i = 0; i < 200 && !ask; i++) {
-      ask = listAsks(app, { status: "pending" }).find(a => a.handler === "command-gate");
+      ask = (await listAsks(app, { status: "pending" })).find(a => a.handler === "command-gate");
       if (!ask) await new Promise(r => setTimeout(r, 50));
     }
     await answerAsk(app, ask!.id, { approved: true, by: "owner" });
     const result = await pending;
     expect(result.execution?.code, JSON.stringify(result)).toBe(0);
     expect(JSON.parse(Buffer.from(result.execution.stdout, "base64").toString()).login).toBe("sample-reader");
-  } finally { revokeToolToken(borrowed); }
+  } finally { await revokeToolToken(borrowed); }
 });
 
 it("插件在调用时判定只读的命令（readOnlyCall）和声明的只读命令一样走兜底；判定按本人的上下文，判否或出错都不借", async () => {
@@ -250,7 +250,7 @@ it("插件在调用时判定只读的命令（readOnlyCall）和声明的只读�
     expect((await gate(["edit", "--project", "sample"], {}, borrowed)).notice).toBeUndefined();
     readOnlyCall.mockImplementation(() => { throw new Error("broken"); });
     expect((await gate(call, {}, borrowed)).notice).toBeUndefined();
-  } finally { revokeToolToken(borrowed); }
+  } finally { await revokeToolToken(borrowed); }
 });
 
 it("成员借用本人 HOME 的沙箱运行：兜底时由 omem 用本人的登录执行，不交给执行器拒掉", async () => {
@@ -263,7 +263,7 @@ it("成员借用本人 HOME 的沙箱运行：兜底时由 omem 用本人的登�
     expect(result.execution?.code, JSON.stringify(result)).toBe(0);
     expect(result.notice).toContain("这次用");
     expect(result.permit).toBeUndefined();
-    expect(all(app.db, "select action from audit_events where action='credentials.command'")).toHaveLength(1);
+    expect(await all(app.db, "select action from audit_events where action='credentials.command'")).toHaveLength(1);
     // A command no credential plugin declares, in the sandbox's executor: the refusal says only declared
     // commands switch to his own login, and how to get one for the rest.
     const { executionPermit } = await import("../../../../src/kernel/agent/commands/command-executor.ts");
@@ -271,10 +271,9 @@ it("成员借用本人 HOME 的沙箱运行：兜底时由 omem 用本人的登�
       commandSandbox: { profile: {}, workspace: { ro: [], rw: [] } } } as unknown as Parameters<typeof executionPermit>[0];
     for (const fallback of [true, false]) {
       app.config.credentials.ownerFallback = fallback;
-      expect(() => executionPermit(boxed, borrowed, { command: "gh", args: ["pr", "list"], cwd: "" } as Parameters<typeof executionPermit>[2]))
-        .toThrow("凭据插件登记的命令会改用发起人自己的登录运行，gh 不是这类命令");
+      await expect(() => executionPermit(boxed, borrowed, { command: "gh", args: ["pr", "list"], cwd: "" } as Parameters<typeof executionPermit>[2])).rejects.toThrow("凭据插件登记的命令会改用发起人自己的登录运行，gh 不是这类命令");
     }
-  } finally { revokeToolToken(borrowed); }
+  } finally { await revokeToolToken(borrowed); }
 });
 
 it("回答不是 omem 用户的同事：执行器只在本人批准过这一次后才用本人的登录运行插件命令", async () => {
@@ -284,11 +283,11 @@ it("回答不是 omem 用户的同事：执行器只在本人批准过这一次�
     const boxed = { app, actor: "agent", userId: "owner", commandHomeUser: null, role: "assistant", runId, spaceId: "personal", spaces: [], tools: new Set<string>(),
       commandSandbox: { profile: {}, workspace: { ro: [], rw: [] } } } as unknown as Parameters<typeof executionPermit>[0];
     const call = { command: name, args, cwd: app.home } as Parameters<typeof executionPermit>[2];
-    expect(() => executionPermit(boxed, guest, call)).toThrow("这一轮在回答不是 omem 用户的同事");
-    expect(executionPermit(boxed, guest, call, true)).toEqual(expect.any(String));
+    await expect(() => executionPermit(boxed, guest, call)).rejects.toThrow("这一轮在回答不是 omem 用户的同事");
+    expect(await executionPermit(boxed, guest, call, true)).toEqual(expect.any(String));
     // Commands no credential plugin declares stay refused, approved or not.
-    expect(() => executionPermit(boxed, guest, { command: "gh", args: ["pr", "list"], cwd: "" } as Parameters<typeof executionPermit>[2], true)).toThrow("gh 不能用主人的登录运行");
-  } finally { revokeToolToken(guest); }
+    await expect(() => executionPermit(boxed, guest, { command: "gh", args: ["pr", "list"], cwd: "" } as Parameters<typeof executionPermit>[2], true)).rejects.toThrow("gh 不能用主人的登录运行");
+  } finally { await revokeToolToken(guest); }
 });
 
 it("兜底时本人的登录也没有权限：把申请链接发给发起人，并说明要先登录自己的账号", async () => {
@@ -302,18 +301,18 @@ it("兜底时本人的登录也没有权限：把申请链接发给发起人，�
     expect(result.execution?.code, JSON.stringify(result)).toBe(7);
     expect(result.notice).toContain("也没有这个资源的权限");
     expect(result.notice).toContain("已把申请链接发给");
-    const sent = all<{ title: string; body: string }>(app.db, "select title, body from notifications where title like '%要申请权限%'");
+    const sent = await all<{ title: string; body: string }>(app.db, "select title, body from notifications where title like '%要申请权限%'");
     expect(sent).toHaveLength(1);
     expect(sent[0].body).toContain(url);
     expect(sent[0].body).toContain("先在 omem 授权");
     // The owner's login did not answer, so his own is asked for too.
-    expect(credentialHold(app, "reader", kind).notified.invite).toBeTruthy();
-  } finally { revokeToolToken(borrowed); }
+    expect((await credentialHold(app, "reader", kind)).notified.invite).toBeTruthy();
+  } finally { await revokeToolToken(borrowed); }
 });
 
 it.skipIf(!linuxSandbox)("兜底时先用成员自己的登录；他没权限就预检本人有权限再借用", async () => {
   app.config.credentials.ownerFallback = true;
-  hold("reader", "self");
+  await hold("reader", "self");
   const home = accountHome(app, "reader");
   mkdirSync(join(home, ".sample"), { recursive: true });
   writeFileSync(join(home, ".sample", "fixture-denied"), "");
@@ -323,13 +322,13 @@ it.skipIf(!linuxSandbox)("兜底时先用成员自己的登录；他没权限就
   const result = await gate();
   expect(result.execution?.code, JSON.stringify(result)).toBe(0);
   expect(Buffer.from(result.execution.stdout, "base64").toString()).toContain("sample-owner");
-  expect(knownAccess(app, kind, resource, "reader")?.allowed).toBe(0);
+  expect((await knownAccess(app, kind, resource, "reader"))?.allowed).toBe(0);
   expect(result.notice).toContain("没有这个资源的权限");
 });
 
 it.skipIf(!linuxSandbox)("插件没声明的拒绝（报错 JSON 的 message 写着 Permission Denied）也认成没权限：只读命令用本人的登录兜底", async () => {
   app.config.credentials.ownerFallback = true;
-  hold("reader", "self");
+  await hold("reader", "self");
   const home = accountHome(app, "reader");
   mkdirSync(join(home, ".sample"), { recursive: true });
   writeFileSync(join(home, ".sample", "fixture-denied-text"), "");
@@ -339,18 +338,18 @@ it.skipIf(!linuxSandbox)("插件没声明的拒绝（报错 JSON 的 message 写
   const result = await gate();
   expect(result.execution?.code, JSON.stringify(result)).toBe(0);
   expect(Buffer.from(result.execution.stdout, "base64").toString()).toContain("sample-owner");
-  expect(knownAccess(app, kind, resource, "reader")?.allowed).toBe(0);
+  expect((await knownAccess(app, kind, resource, "reader"))?.allowed).toBe(0);
   expect(result.notice).toContain("没有这个资源的权限");
 });
 
 it.skipIf(!linuxSandbox)("插件的 outcome 认出纯文字的没权限：和声明认出的一样，成员的只读命令用本人的登录兜底，记下申请链接", async () => {
   drop();
-  setDrop(registerCredential("fixture", { id: "account", name: "示例账号", login: (ctx, show) => login(ctx, show), check, precheck: verify,
+  setDrop(await registerCredential("fixture", { id: "account", name: "示例账号", login: (ctx, show) => login(ctx, show), check, precheck: verify,
     provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"], resource: [{ key: "project:{option.project}", match: {} }],
       outcome: (call) => { const m = /没有项目 \S+ 的访问权限，申请：(\S+)/.exec(call.output); return m ? { reason: "denied", applyUrl: m[1] } : null; } }] },
   }, () => ({}), app));
   app.config.credentials.ownerFallback = true;
-  hold("reader", "self");
+  await hold("reader", "self");
   const home = accountHome(app, "reader");
   mkdirSync(join(home, ".sample"), { recursive: true });
   writeFileSync(join(home, ".sample", "fixture-denied-plain"), "");
@@ -360,21 +359,21 @@ it.skipIf(!linuxSandbox)("插件的 outcome 认出纯文字的没权限：和声
   const result = await gate();
   expect(result.execution?.code, JSON.stringify(result)).toBe(0);
   expect(Buffer.from(result.execution.stdout, "base64").toString()).toContain("sample-owner");
-  expect(knownAccess(app, kind, resource, "reader")).toMatchObject({ allowed: 0, apply_url: "https://example.test/apply-plain" });
+  expect(await knownAccess(app, kind, resource, "reader")).toMatchObject({ allowed: 0, apply_url: "https://example.test/apply-plain" });
   expect(result.notice).toContain("没有这个资源的权限");
 });
 
 it("成员的运行说明里写明这些命令用谁的登录由 omem 决定，主人的运行里不写", async () => {
   const { commandLoginNote } = await import("../../../../src/kernel/agent/credentials/credential-execution.ts");
-  expect(commandLoginNote(app, "owner")).toBe("");
-  expect(commandLoginNote(app, "reader")).toContain(name);
-  expect(commandLoginNote(app, "reader")).not.toContain("接着查");
+  expect(await commandLoginNote(app, "owner")).toBe("");
+  expect(await commandLoginNote(app, "reader")).toContain(name);
+  expect(await commandLoginNote(app, "reader")).not.toContain("接着查");
   app.config.credentials.ownerFallback = true;
-  expect(commandLoginNote(app, "reader")).toContain("接着查");
+  expect(await commandLoginNote(app, "reader")).toContain("接着查");
 });
 
 it("借用流程先执行调用者的插件判定，拒绝时不预检或借用", async () => {
-  const remove = registerCredential("guard", { id: "commands", name: "接口判定", login,
+  const remove = await registerCredential("guard", { id: "commands", name: "接口判定", login,
     provides: { commands: [{ name, subcommand: ["show"], judge: (call, ctx) => judge(call, ctx) }] } });
   try {
     judge.mockReturnValue({ action: "deny", reason: "测试目标不可读取" });
@@ -392,8 +391,8 @@ it("成员的写操作自己没权限（退出码 0 但输出是拒绝也算）�
   const report = async (code: number) => (await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
     payload: { command: name, args: write, code, output: JSON.stringify({ code: "DENIED" }) } })).json();
   const ownerCard = async () => {
-    const pending = () => listAsks(app, { userId: "owner", status: "pending" })[0];
-    await vi.waitFor(() => expect(pending()?.handler).toBe("credential-owner-write"));
+    const pending = async () => (await listAsks(app, { userId: "owner", status: "pending" }))[0];
+    await vi.waitFor(async () => expect((await pending())?.handler).toBe("credential-owner-write"));
     return pending();
   };
   // Before any refusal the write is the member's own business: nothing is asked.
@@ -414,7 +413,7 @@ it("成员的写操作自己没权限（退出码 0 但输出是拒绝也算）�
   expect(Buffer.from(ran.execution.stdout, "base64").toString()).toContain("sample-owner");
   expect(ran.notice).toContain("主人批准");
   expect(ran.notice).not.toContain("本人");
-  expect(all(app.db, "select 1 from audit_events where action = 'credentials.owner-write'")).toHaveLength(1);
+  expect(await all(app.db, "select 1 from audit_events where action = 'credentials.owner-write'")).toHaveLength(1);
   // Once: the same command afterwards is the member's own again.
   expect((await gate(write)).execution).toBeUndefined();
   // Refused again, the owner says no: nothing runs.
@@ -430,7 +429,7 @@ it("成员的写操作自己没权限（退出码 0 但输出是拒绝也算）�
 
 it.each([[0, "read"], [1, "write"], [2, null]] as const)("成员登录被拒后的性质卡选择 %i", async (choice, effect) => {
   drop();
-  registerFixture(undefined, () => ({ op: "sample.update", effect: "unknown", label: "查询项目详情" }));
+  await registerFixture(undefined, () => ({ op: "sample.update", effect: "unknown", label: "查询项目详情" }));
   app.config.credentials.ownerFallback = true;
   mkdirSync(join(ownerHome, ".sample"));
   writeFileSync(join(ownerHome, ".sample", "fixture-account"), "sample-owner");
@@ -439,9 +438,9 @@ it.each([[0, "read"], [1, "write"], [2, null]] as const)("成员登录被拒后�
     payload: { command: name, args: write, code: 7, output: JSON.stringify({ code: "DENIED" }), cwd: app.home } });
   expect((await report()).json().notice).toContain("还未认定");
   const waiting = gate(write);
-  const pending = () => listAsks(app, { userId: "owner", status: "pending" }).find(x => x.handler === "credential-owner-write");
-  const card = await vi.waitFor(() => {
-    const ask = pending();
+  const pending = async () => (await listAsks(app, { userId: "owner", status: "pending" })).find(x => x.handler === "credential-owner-write");
+  const card = await vi.waitFor(async () => {
+    const ask = await pending();
     expect(ask).toBeDefined();
     return ask!;
   });
@@ -455,7 +454,7 @@ it.each([[0, "read"], [1, "write"], [2, null]] as const)("成员登录被拒后�
     expect(result.execution?.code).toBe(0);
     expect(Buffer.from(result.execution.stdout, "base64").toString()).toContain("sample-owner");
   } else expect(result).toMatchObject({ decision: "deny" });
-  expect(all(app.db, "select effect, ask_id, run_id from operation_facts where plugin=? and op=?", kind, "sample.update")).toEqual([
+  expect(await all(app.db, "select effect, ask_id, run_id from operation_facts where plugin=? and op=?", kind, "sample.update")).toEqual([
     { effect, ask_id: effect ? card.id : null, run_id: effect ? runId : null },
   ]);
   if (effect === "read") {
@@ -464,14 +463,14 @@ it.each([[0, "read"], [1, "write"], [2, null]] as const)("成员登录被拒后�
     const next = await gate(write);
     expect(next.execution?.code, JSON.stringify(next)).toBe(0);
     expect(verify).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner" }), expect.objectContaining({ user: "owner" }));
-    expect(pending()).toBeUndefined();
-    expect(all(app.db, "select hits from operation_facts where plugin=? and op=?", kind, "sample.update")).toEqual([{ hits: 1 }]);
+    expect(await pending()).toBeUndefined();
+    expect(await all(app.db, "select hits from operation_facts where plugin=? and op=?", kind, "sample.update")).toEqual([{ hits: 1 }]);
   }
   if (effect === "write") {
     await report();
     const next = gate(write);
-    const known = await vi.waitFor(() => {
-      const ask = pending();
+    const known = await vi.waitFor(async () => {
+      const ask = await pending();
       expect(ask).toBeDefined();
       return ask!;
     });
@@ -489,16 +488,16 @@ it("本人在命令审批卡上已经同意借出自己的登录：执行时不�
   const write = ["edit", "--project", "lend"];
   const ctx = { app, actor: "agent" as const, userId: "reader", commandHomeUser: "reader", runId, spaceId: "personal-reader", spaces: [], tools: new Set<string>() };
   // Not refused yet: the gate's card says nothing about lending.
-  expect(ownerLendLine(app, ctx, name, write)).toBeNull();
+  expect(await ownerLendLine(app, ctx, name, write)).toBeNull();
   await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
     payload: { command: name, args: write, code: 0, output: JSON.stringify({ code: "DENIED" }) } });
   // Refused on his own login: a card to the owner says approving lends the owner's login for this call.
-  expect(ownerLendLine(app, ctx, name, write)).toContain("批准就用你的");
+  expect(await ownerLendLine(app, ctx, name, write)).toContain("批准就用你的");
   noteOwnerLent(runId, digest(write));
   const ran = await gate(write);
   expect(ran.execution?.code, JSON.stringify(ran)).toBe(0);
   expect(Buffer.from(ran.execution.stdout, "base64").toString()).toContain("sample-owner");
-  expect(listAsks(app, { userId: "owner", status: "pending" }).filter((x) => x.handler === "credential-owner-write")).toHaveLength(0);
+  expect((await listAsks(app, { userId: "owner", status: "pending" })).filter((x) => x.handler === "credential-owner-write")).toHaveLength(0);
   // Taken once: lent on another call it is not.
   expect(takeOwnerLent(runId, write)).toBe(false);
 });
@@ -513,11 +512,11 @@ it("审批卡发给本人时，若这条写命令已因成员自己没权限被�
     const ctx = { app, actor: "agent" as const, userId: "reader", commandHomeUser: "reader", runId, spaceId: "personal-reader", spaces: [], tools: new Set<string>() };
     const held = await commandGate(app, ctx, { command: name, args: write, cwd: ownerHome });
     expect(held.decision, JSON.stringify(held)).toBe("pending");
-    const card = listAsks(app, { status: "pending" }).find((x) => x.id === held.askId)!;
+    const card = (await listAsks(app, { status: "pending" })).find((x) => x.id === held.askId)!;
     expect(card.question).toContain("批准就用你的");
     expect(card.options.map((o) => o.label)).toEqual(["只这一次"]);
     await answerAsk(app, card.id, { by: "owner", approved: true, choice: 0 });
-    await vi.waitFor(() => expect(all(app.db, "select actor, action from audit_events where action = 'operation.approve'")).toHaveLength(1));
+    await vi.waitFor(async () => expect(await all(app.db, "select actor, action from audit_events where action = 'operation.approve'")).toHaveLength(1));
     expect(takeOwnerLent(runId, write)).toBe(true);
   } finally { app.config.security.operationRules = []; }
 });
@@ -541,7 +540,7 @@ it("交回 Agent 的输出是完整的：超过两万字节照样全给，超过
 
 it.skipIf(!linuxSandbox)("沙箱运行里用发起人自己的登录代跑：和执行器一样用本轮的 /tmp 和 Agent 所在的目录，命令写出的文件留在那里；兜底用别人的登录时仍在一次性目录", async () => {
   app.config.credentials.ownerFallback = true;
-  hold("reader", "self");
+  await hold("reader", "self");
   const home = accountHome(app, "reader");
   mkdirSync(join(home, ".sample"), { recursive: true });
   writeFileSync(join(home, ".sample", "fixture-account"), "sample-reader");
@@ -574,7 +573,7 @@ it.skipIf(!linuxSandbox)("沙箱运行里用发起人自己的登录代跑：和
     expect(out.cwd).not.toBe("/tmp/w1");
     expect(existsSync(join(privateTmp, "w1", "owner.json"))).toBe(false);
     expect(Buffer.from(fallback.execution.stderr, "base64").toString()).toContain("一次性的隔离目录");
-  } finally { revokeToolToken(boxed); rmSync(privateTmp, { recursive: true, force: true }); }
+  } finally { await revokeToolToken(boxed); rmSync(privateTmp, { recursive: true, force: true }); }
 });
 
 it.skipIf(!linuxSandbox)("本人受管查询分别挂载目录与文件，缺失文件不新建、上级目录不开放", async () => {
@@ -583,7 +582,7 @@ it.skipIf(!linuxSandbox)("本人受管查询分别挂载目录与文件，缺失
   mkdirSync(dir);
   writeFileSync(join(dir, "credential.json"), "test-fixture");
   writeFileSync(join(dir, "unrelated"), "keep");
-  setDrop(registerCredential("fixture", { id: "account", name: "测试", login,
+  setDrop(await registerCredential("fixture", { id: "account", name: "测试", login,
     provides: { commands: [{ name, state: [rel + "/state"], stateFiles: [rel + "/credential.json", rel + "/passport.json"],
       loginEnv: ["FIXTURE_TOKEN"], readOnly: [{ subcommand: ["show"] }], ownerCommandEnv: async () => ({ FIXTURE_TOKEN: "sample-login" }) },
       { name: "fixture-other", stateFiles: [rel + "/unrelated"] }] } }, () => ({}), app));
@@ -598,7 +597,7 @@ let other = null;
 try { other = fs.readFileSync(path.join(dir, "unrelated"), "utf8"); } catch {}
 try { fs.writeFileSync(path.join(dir, "extra"), "sandbox-only"); } catch {}
 console.log(JSON.stringify({ok, passportPresent:fs.existsSync(missing), otherHidden:other !== "keep"}));`, { mode: 0o755 });
-  const id = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查询", input: {} }).id;
+  const id = (await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查询", input: {} })).id;
   const owner = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: "owner", runId:id, spaceId: "personal", spaces: [], tools: new Set() });
   try {
     const result = await gate(args, {}, owner);
@@ -620,7 +619,7 @@ console.log(JSON.stringify({ok, passportPresent:fs.existsSync(missing), otherHid
     expect(rejected.execution).toBeUndefined();
     expect(rejected.decision).toBe("deny");
     expect(rejected.message).toMatch(/omem 未能准备所选账号的命令隔离环境/);
-    const events = all<{data:string}>(app.db, "select data from run_events where run_id=? and data like '%credential-command-setup%'", id);
+    const events = await all<{data:string}>(app.db, "select data from run_events where run_id=? and data like '%credential-command-setup%'", id);
     expect(events).toHaveLength(1);
     expect(events[0]!.data).not.toMatch(/passport|sample-login|test-fixture|\.tea-fixture/);
     rmSync(join(dir, "passport.json"), {recursive:true});
@@ -629,19 +628,19 @@ console.log(JSON.stringify({ok, passportPresent:fs.existsSync(missing), otherHid
     expect(link.execution).toBeUndefined();
     expect(link.message).toBe(rejected.message);
     expect(readFileSync(join(dir, "unrelated"), "utf8")).toBe("keep");
-  } finally { revokeToolToken(owner); }
+  } finally { await revokeToolToken(owner); }
 });
 
 
 it.skipIf(!linuxSandbox)("成员登录有效而命令无法启动时，不换成主人的登录、不要求再授权", async () => {
   app.config.credentials.ownerFallback = true;
-  hold("reader", "self");
+  await hold("reader", "self");
   rmSync(join(app.home, "bin-fixtures", name), { force: true });
   const result = await gate();
   expect(result.decision).toBe("deny");
   expect(result.message).toContain("登录有效，但这条命令无法启动");
-  expect(credentialHold(app, "reader", kind).state).toBe("logged-in");
-  expect(credentialHold(app, "reader", kind).notified.invite).toBeUndefined();
+  expect((await credentialHold(app, "reader", kind)).state).toBe("logged-in");
+  expect((await credentialHold(app, "reader", kind)).notified.invite).toBeUndefined();
 });
 
 it.skipIf(!linuxSandbox)("当天授权成功也保留自动邀请去重，过时的无登录结果不再发卡", async () => {
@@ -649,15 +648,15 @@ it.skipIf(!linuxSandbox)("当天授权成功也保留自动邀请去重，过时
   const method = requireCredential(kind);
   let calls = 0;
   setLogin(async () => { calls++; return { user: "demo" }; });
-  inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null });
-  await vi.waitFor(() => expect(credentialHold(app, "reader", kind).state).toBe("logged-in"));
-  const invited = credentialHold(app, "reader", kind).notified.invite;
+  await inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null });
+  await vi.waitFor(async () => expect((await credentialHold(app, "reader", kind)).state).toBe("logged-in"));
+  const invited = (await credentialHold(app, "reader", kind)).notified.invite;
   expect(invited).toBeTruthy();
-  inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null });
+  await inviteCredential(app, "reader", method, "none", { command: name, applyUrl: null });
   expect(calls).toBe(1);
-  expect(credentialHold(app, "reader", kind).notified.invite).toBe(invited);
+  expect((await credentialHold(app, "reader", kind)).notified.invite).toBe(invited);
   // Manual re-authorization remains possible; the automatic invitation is not reset.
   await startCredentialLogin(app, "reader", kind);
   expect(calls).toBe(2);
-  expect(credentialHold(app, "reader", kind).notified.invite).toBe(invited);
+  expect((await credentialHold(app, "reader", kind)).notified.invite).toBe(invited);
 });

@@ -49,17 +49,17 @@ describe("plan usage limits", () => {
   });
 
   it("keeps the events a turn reports, and puts a nearly spent account after the others", async () => {
-    const app = testApp();
+    const app = await testApp();
     const claude = p("claude"), codex = p("codex");
     expect(claudeRateLimitEvent({ status: "allowed", rateLimitType: "five_hour", utilization: 0.95, resetsAt: Math.floor((Date.now() + 2 * HOUR) / 1000) })).toMatchObject({ type: "rate-limit", window: "five_hour", usedPercent: 95 });
     expect(claudeRateLimitEvent({ status: "allowed", rateLimitType: "overage" })).toBeNull();
     const passed: AgentEvent[] = [];
     const emit = quotaEvents(app, claude, (e) => passed.push(e));
-    emit(claudeRateLimitEvent({ status: "allowed_warning", rateLimitType: "five_hour", utilization: 0.95, resetsAt: Math.floor((Date.now() + 2 * HOUR) / 1000) })!);
-    emit({ type: "status", text: "x" });
+    await emit(claudeRateLimitEvent({ status: "allowed_warning", rateLimitType: "five_hour", utilization: 0.95, resetsAt: Math.floor((Date.now() + 2 * HOUR) / 1000) })!);
+    await emit({ type: "status", text: "x" });
     expect(passed).toEqual([{ type: "status", text: "x" }]);
-    expect(quotaAvoid(app, claude)).toMatch(/5h 已用 95%/);
-    expect(quotaView(app, claude)?.windows[0]).toMatchObject({ name: "5h", used: 95 });
+    expect(await quotaAvoid(app, claude)).toMatch(/5h 已用 95%/);
+    expect((await quotaView(app, claude))?.windows[0]).toMatchObject({ name: "5h", used: 95 });
     const slot = await acquire(app, [claude, codex], { runId: null });
     expect(slot.index).toBe(1);
     slot.release();
@@ -69,34 +69,34 @@ describe("plan usage limits", () => {
     pinned.release();
     // 100 turns the threshold off.
     app.config.agents.capacity.quotaAvoidAbove = 100;
-    expect(quotaAvoid(app, claude)).toBeNull();
+    expect(await quotaAvoid(app, claude)).toBeNull();
     // An API-key account has no plan limits.
-    noteRateLimit(app, p("claude@k", undefined, { source: "key:k", keyRef: "k" }), { type: "rate-limit", window: "five_hour", usedPercent: 99 });
-    expect(quotaAvoid(app, p("claude@k", undefined, { source: "key:k", keyRef: "k" }))).toBeNull();
+    await noteRateLimit(app, p("claude@k", undefined, { source: "key:k", keyRef: "k" }), { type: "rate-limit", window: "five_hour", usedPercent: 99 });
+    expect(await quotaAvoid(app, p("claude@k", undefined, { source: "key:k", keyRef: "k" }))).toBeNull();
   });
 
-  it("weighs a weekly window by what is left per day until it resets", () => {
-    const app = testApp();
+  it("weighs a weekly window by what is left per day until it resets", async () => {
+    const app = await testApp();
     const claude = p("claude", "claude-opus-5-5");
     const in3days = new Date(Date.now() + 3 * 24 * HOUR).toISOString();
-    noteRateLimit(app, claude, { type: "rate-limit", window: "seven_day", usedPercent: 80, resetsAt: in3days });
+    await noteRateLimit(app, claude, { type: "rate-limit", window: "seven_day", usedPercent: 80, resetsAt: in3days });
     expect(perDayLeft({ name: "7d", usedPercent: 80, windowMinutes: 10080, resetsAt: in3days })).toBeCloseTo(20 / 3, 1);
-    expect(quotaAvoid(app, claude)).toBeNull();
+    expect(await quotaAvoid(app, claude)).toBeNull();
     app.config.agents.capacity.quotaPerDayBelow = 10;
-    expect(quotaAvoid(app, claude)).toMatch(/7d 剩 20%/);
+    expect(await quotaAvoid(app, claude)).toMatch(/7d 剩 20%/);
     // One account can set its own threshold over the default.
     app.config.agents.capacity.quotaBySource = { claude: { perDayBelow: 0 } };
-    expect(quotaAvoid(app, claude)).toBeNull();
+    expect(await quotaAvoid(app, claude)).toBeNull();
     app.config.agents.capacity.quotaBySource = {};
     // A window for another model family does not count against this one.
     app.config.agents.capacity.quotaPerDayBelow = 0;
-    noteRateLimit(app, claude, { type: "rate-limit", window: "seven_day_sonnet", usedPercent: 99, resetsAt: in3days });
-    expect(quotaAvoid(app, claude)).toBeNull();
-    expect(quotaAvoid(app, p("claude", "claude-sonnet-5-5"))).toMatch(/Sonnet 已用 99%/);
+    await noteRateLimit(app, claude, { type: "rate-limit", window: "seven_day_sonnet", usedPercent: 99, resetsAt: in3days });
+    expect(await quotaAvoid(app, claude)).toBeNull();
+    expect(await quotaAvoid(app, p("claude", "claude-sonnet-5-5"))).toMatch(/Sonnet 已用 99%/);
     // An event without the share keeps the last one for the same window; a passed reset is not counted.
-    noteRateLimit(app, claude, { type: "rate-limit", window: "seven_day_sonnet", resetsAt: in3days });
-    expect(quotaView(app, claude)?.windows.find((w) => w.name === "7d · Sonnet")?.used).toBe(99);
-    noteRateLimit(app, claude, { type: "rate-limit", window: "five_hour", usedPercent: 99, resetsAt: new Date(Date.now() - HOUR).toISOString() });
-    expect(quotaView(app, claude)?.windows.some((w) => w.name === "5h")).toBe(false);
+    await noteRateLimit(app, claude, { type: "rate-limit", window: "seven_day_sonnet", resetsAt: in3days });
+    expect((await quotaView(app, claude))?.windows.find((w) => w.name === "7d · Sonnet")?.used).toBe(99);
+    await noteRateLimit(app, claude, { type: "rate-limit", window: "five_hour", usedPercent: 99, resetsAt: new Date(Date.now() - HOUR).toISOString() });
+    expect((await quotaView(app, claude))?.windows.some((w) => w.name === "5h")).toBe(false);
   });
 });

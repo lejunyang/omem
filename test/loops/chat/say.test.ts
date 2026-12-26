@@ -14,17 +14,17 @@ import { setLarkBotClient } from "../../../src/adapters/channels/lark/messages/l
 import { all, one, run } from "../../../src/core/db.ts";
 import { boot } from "../../../src/main.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { testApp, readyHome } from "../../helpers.ts";
+import { testApp, readyHome, until } from "../../helpers.ts";
 
 const stamp = (at: number) => new Date(at).toISOString();
 const REMINDER = "【宿主提醒，不是本人说的】";
 
 async function waiting() {
-  const app = testApp();
+  const app = await testApp();
   const turn = await receive(app, { userId: "owner", channel: "say-test", chatId: "room", text: "核对项目 A", mergeMs: 0 });
   const runId = turn.runId!;
-  run(app.db, "update runs set status = 'running', started_at = ? where id = ?", stamp(Date.now()), runId);
-  setRunOutput(app, runId, { personalTurn: true });
+  await run(app.db, "update runs set status = 'running', started_at = ? where id = ?", stamp(Date.now()), runId);
+  await setRunOutput(app, runId, { personalTurn: true });
   const ctx: ToolContext = { userId: "owner", app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null };
   const sent = vi.fn(async () => {});
   const unregister = registerThreadSender(turn.thread.channel, sent);
@@ -36,14 +36,14 @@ it("does not post for wake, handoff, or watched messages, or outside a running a
   const { app, runId, ctx, sent, end } = await waiting();
   try {
     for (const input of [{ wake: {} }, { handoff: { kind: "code" } }, { listen: true }]) {
-      run(app.db, "update runs set input = json_patch(input, ?) where id = ?", JSON.stringify(input), runId);
-      setRunOutput(app, runId, { personalTurn: false });
+      await run(app.db, "update runs set input = json_patch(input, ?) where id = ?", JSON.stringify(input), runId);
+      await setRunOutput(app, runId, { personalTurn: false });
       expect((await callTool(ctx, "say", { text: "查了一半" })).text).toContain("不能发中途消息");
     }
-    setRunOutput(app, runId, { personalTurn: true });
-    run(app.db, "update runs set kind = 'wake' where id = ?", runId);
+    await setRunOutput(app, runId, { personalTurn: true });
+    await run(app.db, "update runs set kind = 'wake' where id = ?", runId);
     expect((await callTool(ctx, "say", { text: "查了一半" })).text).toContain("不能发中途消息");
-    run(app.db, "update runs set kind = 'ask', status = 'done' where id = ?", runId);
+    await run(app.db, "update runs set kind = 'ask', status = 'done' where id = ?", runId);
     expect((await callTool(ctx, "say", { text: "查了一半" })).text).toContain("不能发中途消息");
     expect((await callTool({ ...ctx, runId: null }, "say", { text: "查了一半" })).text).toContain("不能发中途消息");
     expect(sent).not.toHaveBeenCalled();
@@ -56,8 +56,8 @@ it("records shadow and replay calls without posting or consuming the quota", asy
     for (const mode of [{ shadow: { parentRunId: null } }, { view: {} }])
       expect((await callTool({ ...ctx, ...mode }, "say", { text: "查了一半" })).text).toContain("已记录 say，未实际写入");
     expect(sent).not.toHaveBeenCalled();
-    expect(getRun(app, runId).output.said).toBeUndefined();
-    expect(all(app.db, "select tool from shadow_writes where run_id = ?", runId)).toEqual([{ tool: "say" }, { tool: "say" }]);
+    expect((await getRun(app, runId)).output.said).toBeUndefined();
+    expect(await all(app.db, "select tool from shadow_writes where run_id = ?", runId)).toEqual([{ tool: "say" }, { tool: "say" }]);
   } finally { end(); }
 });
 
@@ -81,7 +81,7 @@ it("enforces the text bounds, minimum interval, and maximum count, including sim
     }
     clock.mockReturnValue(start + 8 * 20_000);
     expect((await speak("第九条")).text).toContain("已发满 8 条");
-    expect(getRun(app, runId).output.said).toEqual({ count: 8, lastAt: stamp(start + 7 * 20_000) });
+    expect((await getRun(app, runId)).output.said).toEqual({ count: 8, lastAt: stamp(start + 7 * 20_000) });
     expect(sent).toHaveBeenCalledTimes(8);
   } finally { clock.mockRestore(); end(); }
 });
@@ -104,24 +104,25 @@ it("uses the first threshold until a message or nudge, then counts from the late
 it("waits for injection acknowledgement and leaves an unsupported nudge for the next tool result, once", async () => {
   const { app, runId, ctx, end } = await waiting();
   try {
-    run(app.db, "update runs set started_at = ? where id = ?", stamp(Date.now() - SAY_FIRST_MS), runId);
+    await run(app.db, "update runs set started_at = ? where id = ?", stamp(Date.now() - SAY_FIRST_MS), runId);
     const result = () => callTool(ctx, "list_spaces", {});
     expect((await callTool({ ...ctx, tools: new Set(["list_spaces"]) }, "list_spaces", {})).text).not.toContain(REMINDER);
     let acknowledge!: (result: "unsupported") => void;
     const ack = new Promise<"unsupported">(resolve => { acknowledge = resolve; });
     const steer = vi.fn(() => ack);
     const injecting = injectSayNudge(app, runId, steer);
+    await until(() => steer.mock.calls.length);
     expect(steer.mock.calls).toEqual([[expect.stringContaining("已经进行了 4 分钟")]]);
     expect(await injectSayNudge(app, runId, steer)).toBe(false);
     expect((await result()).text).not.toContain(REMINDER);
-    expect(getRun(app, runId).output.sayNudgedAt).toBeUndefined();
+    expect((await getRun(app, runId)).output.sayNudgedAt).toBeUndefined();
     acknowledge("unsupported");
     expect(await injecting).toBe(false);
-    expect(getRun(app, runId).output.sayNudgedAt).toBeUndefined();
+    expect((await getRun(app, runId)).output.sayNudgedAt).toBeUndefined();
     const appended = await result();
     expect(appended.text).toContain(REMINDER);
     expect(appended.text).toContain("dispatch_work");
-    expect(getRun(app, runId).output.sayNudgedAt).toEqual(expect.any(String));
+    expect((await getRun(app, runId)).output.sayNudgedAt).toEqual(expect.any(String));
     expect((await result()).text).not.toContain(REMINDER);
     expect(await injectSayNudge(app, runId, steer)).toBe(false);
     expect(steer).toHaveBeenCalledTimes(1);
@@ -136,10 +137,10 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_THREAD_GATE: gate, FAKE_THREAD_COMMAND: "1", FAKE_STEER: "1" } }] },
     sessions: { mergeMs: 0 },
   }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   try {
     app.config.webUrl = "https://omem.example.test/";
-    const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "work/refund-guide", title: "退款说明", text: "申请后需确认" });
+    const doc = await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "work/refund-guide", title: "退款说明", text: "申请后需确认" });
     const text = `已核对[退款说明](src:${doc.id}#L1)，接下来核对记录。`;
     app.config.agents.profiles[0].env.FAKE_THREAD_SAY = text;
     const replies: { path: { message_id: string }; data: { content: string; reply_in_thread: boolean } }[] = [];
@@ -158,41 +159,41 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     const runId = turn.runId!;
     await expect.poll(() => replies.length, { timeout: 12_000 }).toBe(1);
     const messages = () => conversationMessages(app, turn.thread.id);
-    const interim = messages().find(m => (m.meta as { interim?: boolean }).interim === true)!;
-    expect(getRun(app, runId).status).toBe("running");
+    const interim = (await messages()).find(m => (m.meta as { interim?: boolean }).interim === true)!;
+    expect((await getRun(app, runId)).status).toBe("running");
     expect(interim).toMatchObject({ role: "assistant", text, runId: null, meta: { runId, interim: true, replyTo: [turn.messageId], larkMessageId: "om_sent_1" } });
     expect(replies[0]).toMatchObject({ path: { message_id: "om_question" }, data: { reply_in_thread: true } });
     // From his own space: the link asks for a login, the group is given no copy (kernel/identity/shares.ts personalPage).
     expect(replies[0].data.content).toContain(`https://omem.example.test/#/sources/${doc.id}?from=1&to=1`);
     expect(replies[0].data.content).not.toContain(`src:${doc.id}`);
-    expect(one(app.db, "select purpose, run_id from lark_sent where message_id = 'om_sent_1'")).toEqual({ purpose: "progress", run_id: null });
-    expect(one(app.db, "select 1 from reply_outcomes where run_id = ?", runId)).toBeUndefined();
+    expect(await one(app.db, "select purpose, run_id from lark_sent where message_id = 'om_sent_1'")).toEqual({ purpose: "progress", run_id: null });
+    expect(await one(app.db, "select 1 from reply_outcomes where run_id = ?", runId)).toBeUndefined();
     // What it says next is appended to the same card: no second message.
-    expect(getRun(app, runId).output.larkTurnCard).toBe("om_sent_1");
-    setRunOutput(app, runId, { said: { count: 1, lastAt: stamp(Date.now() - 60_000) } });
+    expect((await getRun(app, runId)).output.larkTurnCard).toBe("om_sent_1");
+    await setRunOutput(app, runId, { said: { count: 1, lastAt: stamp(Date.now() - 60_000) } });
     expect((await callTool({ userId: "owner", app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null }, "say", { text: "记录里有 3 笔对不上。" })).text).toContain("已发中途消息");
     expect(replies).toHaveLength(1);
     expect(patches).toHaveLength(1);
     expect(patches[0].path.message_id).toBe("om_sent_1");
     expect(patches[0].data.content).toContain("接下来核对记录");
     expect(patches[0].data.content).toContain("记录里有 3 笔对不上");
-    expect(conversationMessages(app, turn.thread.id).filter(m => (m.meta as { interim?: boolean }).interim).map(m => (m.meta as { larkMessageId?: string }).larkMessageId)).toEqual(["om_sent_1", "om_sent_1"]);
-    expect(retryChannelReply(app, runId)).toBe(false);
+    expect((await conversationMessages(app, turn.thread.id)).filter(m => (m.meta as { interim?: boolean }).interim).map(m => (m.meta as { larkMessageId?: string }).larkMessageId)).toEqual(["om_sent_1", "om_sent_1"]);
+    expect(await retryChannelReply(app, runId)).toBe(false);
     const later = stamp(Date.now() + 1000);
-    expect(coldContext(app, turn.thread, { ...interim, role: "user", createdAt: later }, [], true, "owner")).toContain("助理（中途消息）");
+    expect(await coldContext(app, turn.thread, { ...interim, role: "user", createdAt: later }, [], true, "owner")).toContain("助理（中途消息）");
     // The session that said it is not told its own words again when nobody else spoke.
-    expect(sinceLastTurn(app, turn.thread.id, "owner", { state: {}, lastUsedAt: stamp(Date.now() - 60_000) }, later)).toBe("");
-    await expect.poll(() => runEvents(app, runId).some(e => e.type === "status" && (e.data as { text?: string }).text === `中途回复：${text.slice(0, 80)}`)).toBe(true);
+    expect(await sinceLastTurn(app, turn.thread.id, "owner", { state: {}, lastUsedAt: stamp(Date.now() - 60_000) }, later)).toBe("");
+    await expect.poll(async () => (await runEvents(app, runId)).some(e => e.type === "status" && (e.data as { text?: string }).text === `中途回复：${text.slice(0, 80)}`)).toBe(true);
 
     const old = stamp(Date.now() - SAY_AGAIN_MS - 10_000);
-    run(app.db, "update runs set started_at = ? where id = ?", old, runId);
-    setRunOutput(app, runId, { said: { count: 1, lastAt: old } });
+    await run(app.db, "update runs set started_at = ? where id = ?", old, runId);
+    await setRunOutput(app, runId, { said: { count: 1, lastAt: old } });
     // Not while the agent runs a command (Claude Code moved it to the background to take the words).
-    await expect.poll(() => runEvents(app, runId).some(e => e.type === "tool" && (e.data as { kind?: string }).kind === "execute")).toBe(true);
+    await expect.poll(async () => (await runEvents(app, runId)).some(e => e.type === "tool" && (e.data as { kind?: string }).kind === "execute")).toBe(true);
     await nudgeLiveTurns(app);
-    expect(getRun(app, runId).output.sayNudgedAt).toBeUndefined();
+    expect((await getRun(app, runId)).output.sayNudgedAt).toBeUndefined();
     writeFileSync(`${gate}.cmd`, "");
-    await expect.poll(async () => { await nudgeLiveTurns(app); return getRun(app, runId).output.sayNudgedAt; }, { timeout: 5_000 }).toEqual(expect.any(String));
+    await expect.poll(async () => { await nudgeLiveTurns(app); return (await getRun(app, runId)).output.sayNudgedAt; }, { timeout: 5_000 }).toEqual(expect.any(String));
     const ctx: ToolContext = { userId: "owner", app, runId, actor: "agent", spaceId: "personal", spaces: null, tools: null };
     expect((await callTool(ctx, "list_spaces", {})).text).not.toContain(REMINDER);
 
@@ -201,10 +202,10 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     expect(done.status, done.error ?? "").toBe("done");
     const answer = String(done.output.answer);
     expect(JSON.parse(answer).msgs).toEqual(["核对退款规则"]);
-    const final = messages().find(m => m.role === "assistant" && m.runId === runId)!;
+    const final = (await messages()).find(m => m.role === "assistant" && m.runId === runId)!;
     expect(final.text).toBe(answer);
-    expect(retryChannelReply(app, runId, { replyTo: "om_question", inThread: true })).toBe(true);
-    expect(one(app.db, "select key from kv where key glob 'recovered-reply:*'")).toEqual({ key: `recovered-reply:${final.id}` });
+    expect(await retryChannelReply(app, runId, { replyTo: "om_question", inThread: true })).toBe(true);
+    expect(await one(app.db, "select key from kv where key glob 'recovered-reply:*'")).toEqual({ key: `recovered-reply:${final.id}` });
     await flushRecoveredReplies(app);
     // The answer replaces the whole card it spoke on; nothing new is posted.
     expect(replies).toHaveLength(1);
@@ -213,12 +214,12 @@ it("sends an interim message over ACP/MCP and the Feishu sender, then retries on
     expect(patches[1].data.content).toContain("核对退款规则");
     expect(patches[1].data.content).not.toContain("已核对");
     expect(patches[1].data.content).not.toContain("对不上");
-    expect(one(app.db, "select purpose, run_id from lark_sent where message_id = 'om_sent_1'")).toEqual({ purpose: "answer", run_id: runId });
-    expect(getRun(app, runId).output.larkTurnCard).toBeNull();
-    expect(messages().find(m => m.id === final.id)?.meta).toMatchObject({ larkMessageId: "om_sent_1" });
-    expect(messages().find(m => m.id === interim.id)?.runId).toBeNull();
+    expect(await one(app.db, "select purpose, run_id from lark_sent where message_id = 'om_sent_1'")).toEqual({ purpose: "answer", run_id: runId });
+    expect((await getRun(app, runId)).output.larkTurnCard).toBeNull();
+    expect((await messages()).find(m => m.id === final.id)?.meta).toMatchObject({ larkMessageId: "om_sent_1" });
+    expect((await messages()).find(m => m.id === interim.id)?.runId).toBeNull();
   } finally {
-    releaseAll();
+    await releaseAll();
     setLarkBotClient("main", null);
     await server.close();
   }
@@ -231,7 +232,7 @@ it("a turn started from a card option speaks inside the conversation's topic, no
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } }] },
     sessions: { mergeMs: 0 },
   }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   try {
     const replies: { path: { message_id: string }; data: { content: string; reply_in_thread: boolean } }[] = [];
     const patches: { path: { message_id: string }; data: { content: string } }[] = [];
@@ -256,7 +257,7 @@ it("a turn started from a card option speaks inside the conversation's topic, no
     // The answer takes the card's place, inside the topic.
     await expect.poll(() => patches.some((p) => p.path.message_id === `om_sent_${before + 1}`)).toBe(true);
   } finally {
-    releaseAll();
+    await releaseAll();
     setLarkBotClient("main", null);
     await server.close();
   }
@@ -272,7 +273,7 @@ it.each([["answers a Feishu message on the card the turn spoke on: one message f
       args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread", FAKE_THREAD_SAY: text, FAKE_FRONT_GATE: home } }] },
     sessions: { mergeMs: 0, contentWaitMs: 0 },
   }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   const info = vi.spyOn(console, "info").mockImplementation(() => {});
   const replies: { to: string; content: string }[] = [];
   const patches: { id: string; content: string }[] = [];
@@ -308,7 +309,7 @@ it.each([["answers a Feishu message on the card the turn spoke on: one message f
       expect(replies).toHaveLength(2);
       expect(replies[1].to).toBe("om_ask");
       expect(replies[1].content).toContain("假工作轮失败");
-      expect(getRun(app, one<{ id: string }>(app.db, "select id from runs where kind = 'ask'")!.id).output.larkTurnCard).toBeNull();
+      expect((await getRun(app, (await one<{ id: string }>(app.db, "select id from runs where kind = 'ask'"))!.id)).output.larkTurnCard).toBeNull();
       return;
     }
     expect(replies).toHaveLength(1);
@@ -317,12 +318,12 @@ it.each([["answers a Feishu message on the card the turn spoke on: one message f
     expect(answer.content).toContain("核对退款规则");
     expect(answer.content).not.toContain("规则核对完了");
     expect(answer.content).not.toContain("处理中");
-    const runId = one<{ id: string }>(app.db, "select id from runs where kind = 'ask'")!.id;
-    expect(getRun(app, runId).output.larkTurnCard).toBeNull();
-    expect(one(app.db, "select purpose, run_id from lark_sent where message_id = 'om_reply_1'")).toEqual({ purpose: "answer", run_id: runId });
+    const runId = (await one<{ id: string }>(app.db, "select id from runs where kind = 'ask'"))!.id;
+    expect((await getRun(app, runId)).output.larkTurnCard).toBeNull();
+    expect(await one(app.db, "select purpose, run_id from lark_sent where message_id = 'om_reply_1'")).toEqual({ purpose: "answer", run_id: runId });
   } finally {
     info.mockRestore();
-    releaseAll();
+    await releaseAll();
     setCotSdk(null);
     setLarkBotClient("main", null);
     await server.close();

@@ -13,10 +13,10 @@ import { basename } from "node:path";
 
 type EventCall = { id?: string; title?: string; kind?: string; status?: string; input?: unknown; output?: string; ms?: number; exitCode?: number; code?: number };
 
-export function callList(app: App, runId: string): TapeEntry[] {
+export async function callList(app: App, runId: string): Promise<TapeEntry[]> {
   const tape = readTape(app, runId) ?? [];
   const steps = new Map<string, EventCall & { at: string }>();
-  for (const r of all<{ at: string; data: string }>(app.db, "select at, data from run_events where run_id = ? and type = 'tool' order by seq", runId)) {
+  for (const r of await all<{ at: string; data: string }>(app.db, "select at, data from run_events where run_id = ? and type = 'tool' order by seq", runId)) {
     const d = json<EventCall>(r.data, {});
     if (!d.id) continue;
     const prev = steps.get(d.id);
@@ -73,8 +73,8 @@ const PAGE = 20;
 const DETAIL = 16_000;
 
 /** `read_run`'s call views: a page of the directory (`calls_from`), or one call in full (`call`, paged by `call_offset`). */
-export function runCalls(app: App, id: string, o: { calls_from?: number; call?: number; call_offset?: number }): string {
-  const calls = callList(app, id);
+export async function runCalls(app: App, id: string, o: { calls_from?: number; call?: number; call_offset?: number }): Promise<string> {
+  const calls = await callList(app, id);
   if (o.call !== undefined) {
     const c = calls[o.call - 1];
     if (!c) throw new HttpError(404, `没有调用 #${o.call}（共 ${calls.length} 次）`);

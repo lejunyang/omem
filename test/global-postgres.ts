@@ -93,7 +93,7 @@ export default async function setup() {
     const home = mkdtempSync(join(tmpdir(), "omem-pg-template-home-"));
     try {
       writeFileSync(join(home, "config.json"), JSON.stringify({ database: postgresDatabaseConfig(TEMPLATE_DATABASE, shared) }));
-      initPostgres(loadConfig(home), home);
+      await initPostgres(loadConfig(home), home);
       const driver = postgresDriver(home, loadConfig(home));
       try { driver.nativeScript(resetFunction(driver)); } finally { driver.close(); }
     } finally { rmSync(home, { recursive: true, force: true }); }

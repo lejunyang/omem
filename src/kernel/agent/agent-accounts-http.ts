@@ -1,3 +1,5 @@
+import { seqFilter } from "../../core/seq.ts";
+import { dbRead } from "../../core/db.ts";
 import { pluginBackendStatus } from "./backends/catalog.ts";
 import { commandQueries } from "./credentials/command-queries.ts";
 import { allCredentials, answerCredentialInput, logoutCredential, myCredentials, setCredentialSharing, startCredentialLogin } from "./credentials/credentials.ts";
@@ -39,11 +41,11 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     return { ok: true };
   });
   server.get("/api/credentials/all", async () => allCredentials(app));
-  server.get("/api/credentials/queries", async req => {
+  server.get("/api/credentials/queries", async req => dbRead(async () => {
     const { command } = req.query as { command?: string };
     if (!command) throw new HttpError(400, "要给 command");
     return { queries: await commandQueries(command) };
-  });
+  }));
   // What omem learned from the agent's reports about failed commands (agents/command-learning.ts): one plugin's, or `host=1` for other commands.
   server.get("/api/command-troubles/learned", async req => {
     const { plugin, host } = req.query as { plugin?: string; host?: string };
@@ -54,7 +56,7 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     (await import("../../loops/improve/command-learning.ts")).deleteExample(app, (req.params as { id: string }).id));
   server.delete("/api/credentials/:user/:kind", async req => {
     const { user, kind } = req.params as { user: string; kind: string };
-    if (!findUser(app, user) || user === OWNER) throw new HttpError(404, "没有这个成员");
+    if (!await findUser(app, user) || user === OWNER) throw new HttpError(404, "没有这个成员");
     await logoutCredential(app, user, kind, who(req));
     return { ok: true };
   });
@@ -66,58 +68,58 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     return id;
   };
   /** The caller, when they can have accounts of their own here. */
-  const member = (req: FastifyRequest) => {
+  const member = async (req: FastifyRequest) => {
     const userId = who(req);
-    if (userId === OWNER || isOwner(app, userId)) throw new HttpError(400, "本人用这台机器上已有的登录，不用在这里登录");
+    if (userId === OWNER || await isOwner(app, userId)) throw new HttpError(400, "本人用这台机器上已有的登录，不用在这里登录");
     const s = sandboxSupport();
     if (!s.ok) throw new HttpError(400, `这台机器不能按人登录 AI 账号：${s.reason}`);
     return userId;
   };
 
-  server.get("/api/me/agent-accounts", async (req) => {
+  server.get("/api/me/agent-accounts", async (req) => dbRead(async () => {
     const id = who(req);
-    return { ...myAccounts(app, id), ...(isAiMember(app, id) ? {
-      ai: memberAi(app, id),
-      profiles: allProfiles(app.config).filter(p => backendAvailable(p, app.home, app, id)).map(p => ({ id: p.id, name: p.name ?? p.id, pluginBackend:pluginBackendStatus(p) })),
+    return { ...await myAccounts(app, id), ...(await isAiMember(app, id) ? {
+      ai: await memberAi(app, id),
+      profiles: (await seqFilter(allProfiles(app.config), p => backendAvailable(p, app.home, app, id))).map(p => ({ id: p.id, name: p.name ?? p.id, pluginBackend:pluginBackendStatus(p) })),
     } : {}) };
-  });
+  }));
   server.put("/api/me/agent-accounts/settings", async req => setMemberAi(app, who(req), req.body));
   // `method`: the backend's own login (`native`, the default) or a plugin's (`<plugin>:<id>`).
   server.post("/api/me/agent-accounts/:backend/login", async (req) => {
-    const userId = member(req);
+    const userId = await member(req);
     const body = z.object({ method: z.string().max(80).optional() }).safeParse(req.body ?? {});
     if (!body.success) throw new HttpError(400, "登录方式不对");
     return startLogin(app, userId, backendOf(req), body.data.method || "native");
   });
   // The code the authorization page showed, for a login that waits for it (Claude Code's).
   server.post("/api/me/agent-accounts/:backend/login/input", async (req) => {
-    const userId = member(req);
+    const userId = await member(req);
     const body = z.object({ text: z.string().min(1).max(4000) }).safeParse(req.body ?? {});
     if (!body.success) throw new HttpError(400, "要粘贴授权码");
     return sendLoginInput(app, userId, backendOf(req), body.data.text);
   });
   server.post("/api/me/agent-accounts/:backend/token", async (req) => {
-    const userId = member(req);
+    const userId = await member(req);
     const body = z.object({ token: z.string().min(1).max(4096) }).safeParse(req.body ?? {});
     if (!body.success) throw new HttpError(400, "要粘贴令牌");
     return saveToken(app, userId, backendOf(req), body.data.token);
   });
   server.post("/api/me/agent-accounts/:backend/check", async (req) => {
-    const userId = member(req);
+    const userId = await member(req);
     return checkAccount(app, userId, backendOf(req));
   });
   // The plan quota of their own account, read now in their sandbox.
   server.post("/api/me/agent-accounts/:backend/quota", async (req) => {
-    const userId = member(req);
+    const userId = await member(req);
     return { quota: await readMyQuota(app, userId, backendOf(req)) };
   });
   server.delete("/api/me/agent-accounts/:backend", async (req) => {
-    const userId = member(req);
+    const userId = await member(req);
     await removeAccount(app, userId, backendId(req));
     return { ok: true };
   });
 
-  server.get("/api/agent-accounts", async () => allAccounts(app));
+  server.get("/api/agent-accounts", async () => dbRead(async () => allAccounts(app)));
   server.get("/api/agent-accounts/members", async () => app.config.agents.members);
   // The order editor replaces order and login. Keep background settings unless sent.
   server.put("/api/agent-accounts/members", async req => {
@@ -128,9 +130,9 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     if (!Object.hasOwn(sent, "spaceWork")) body.data.spaceWork = next.agents.members.spaceWork;
     if (!Object.hasOwn(sent, "backgroundShared")) body.data.backgroundShared = next.agents.members.backgroundShared;
     next.agents.members = body.data;
-    const saved = saveConfig(next, app.home, candidate => candidate);
+    const saved = await saveConfig(next, app.home, candidate => candidate);
     Object.assign(app.config, saved);
-    audit(app, who(req), "settings.update", "settings", { changes: { members: ["agents.members"] } });
+    await audit(app, who(req), "settings.update", "settings", { changes: { members: ["agents.members"] } });
     return app.config.agents.members;
   });
   server.put("/api/agent-accounts/:backend/policy", async (req) => {
@@ -139,7 +141,7 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     if (!body.success) throw new HttpError(400, "规则只能是 owner（借用本人的）、own（只能用自己的）或 own-or-other（没登录时换别的后端）");
     const next = configSchema.parse(structuredClone(app.config));
     next.agents.accounts = { ...next.agents.accounts, [backend]: body.data.policy };
-    saveConfig(next, app.home);
+    await saveConfig(next, app.home);
     Object.assign(app.config, next);
     return { backend, policy: body.data.policy };
   });
@@ -150,14 +152,14 @@ export function registerAgentAccountRoutes(server: FastifyInstance, app: App, wh
     if (!body.success) throw new HttpError(400, "要给出 on：true 提醒成员登录，false 不提醒");
     const next = configSchema.parse(structuredClone(app.config));
     next.agents.accountReminders = { ...next.agents.accountReminders, [backend]: body.data.on };
-    saveConfig(next, app.home);
+    await saveConfig(next, app.home);
     Object.assign(app.config, next);
-    audit(app, who(req), "settings.update", "settings", { changes: { accountReminders: [`agents.accountReminders.${backend}`] } });
+    await audit(app, who(req), "settings.update", "settings", { changes: { accountReminders: [`agents.accountReminders.${backend}`] } });
     return { backend, on: body.data.on };
   });
   server.delete("/api/agent-accounts/:user/:backend", async (req) => {
     const { user } = req.params as { user: string };
-    if (!findUser(app, user) || user === OWNER) throw new HttpError(404, "没有这个成员");
+    if (!await findUser(app, user) || user === OWNER) throw new HttpError(404, "没有这个成员");
     await removeAccount(app, user, backendId(req), who(req));
     return { ok: true };
   });

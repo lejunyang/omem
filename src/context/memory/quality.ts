@@ -1,3 +1,4 @@
+import { seqFilter, seqMap } from "../../core/seq.ts";
 import { awaitsRewrite } from "../shared/erased.ts";
 import { RETRY_AFTER } from "../shared/batch-results.ts";
 import type { App } from "../../core/app.ts";
@@ -63,7 +64,7 @@ export function memoryLimits(app: App) {
 }
 
 /** Write-time checks; an empty list means the memory may be stored. */
-export function checkMemory(app: App, m: CheckInput): MemoryProblem[] {
+export async function checkMemory(app: App, m: CheckInput): Promise<MemoryProblem[]> {
   const problems: MemoryProblem[] = [];
   const text = m.content.trim();
   const { maxChars, duplicate } = memoryLimits(app);
@@ -89,20 +90,19 @@ export function checkMemory(app: App, m: CheckInput): MemoryProblem[] {
     problems.push({ code: "self-report", message: "这是助理自己的汇报，不是事实来源。本人确认过的结论直接写结论本身（例如“omem 仓库在 /home/…”），助理做了什么不需要记。" });
   const refs = m.sourceRefs ?? [];
   if (m.requireSource && !refs.length) problems.push({ code: "no-source", message: "需要 source_refs：写明支撑这条记忆的材料行（src:<材料id>#L起-L止）、消息或记忆。找不到来源说明这条不该记。" });
-  const ids = refs
-    .map((r) => /^src:([\w-]+)/.exec(r)?.[1])
-    .filter((id): id is string => !!id && !one(app.db, "select 1 from sources where id = ?", id));
+  const ids = await seqFilter(refs
+    .map((r) => /^src:([\w-]+)/.exec(r)?.[1]), async (id): Promise<boolean> => !!id && !await one(app.db, "select 1 from sources where id = ?", id)) as string[];
   // A share entry (sources/shared/cites.ts) stands for its original; one that no longer stands says why.
   const missing: string[] = [], closed: string[] = [];
   for (const id of ids) {
-    const entry = entryCite(app, id);
+    const entry = await entryCite(app, id);
     const why = entry && entryCiteClosed(entry);
     if (!entry) missing.push(id);
     else if (why) closed.push(`${id}（${why}）`);
   }
   if (missing.length) problems.push({ code: "bad-source", message: `这些材料不存在：${missing.join(", ")}。引用要用 read_source 给出的材料 id。` });
   if (closed.length) problems.push({ code: "bad-source", message: `这些引用读不到了：${closed.join(", ")}。换成现有的依据。` });
-  const dup = nearDuplicate(app, [m.spaceId], text, m.subject, m.replacing, duplicate, m.ignoreRunId ?? null)[0];
+  const dup = (await nearDuplicate(app, [m.spaceId], text, m.subject, m.replacing, duplicate, m.ignoreRunId ?? null))[0];
   if (dup)
     problems.push({
       code: "duplicate",
@@ -113,12 +113,12 @@ export function checkMemory(app: App, m: CheckInput): MemoryProblem[] {
 }
 
 /** Active memories in these spaces at least `threshold` alike, most alike first. */
-function nearDuplicate(app: App, spaceIds: string[], content: string, subject: string | undefined, replacing: string | undefined, threshold: number, ignoreRunId: string | null) {
+async function nearDuplicate(app: App, spaceIds: string[], content: string, subject: string | undefined, replacing: string | undefined, threshold: number, ignoreRunId: string | null) {
   const terms = queryTerms(`${subject ?? ""} ${content}`);
   if (!terms.length || !spaceIds.length) return [];
   // Only asked to leave one run out when there is one: a sentinel string would be a parameter value,
   // and a NUL (the obvious one) cannot travel to PostgreSQL.
-  const rows = textIndex(app).query("memory", { terms, spaces: spaceIds, limit: DUPLICATE_CANDIDATES_PER_SPACE * spaceIds.length, visibility: ignoreRunId ? { ignoreRunId } : undefined })
+  const rows = (await (await textIndex(app)).query("memory", { terms, spaces: spaceIds, limit: DUPLICATE_CANDIDATES_PER_SPACE * spaceIds.length, visibility: ignoreRunId ? { ignoreRunId } : undefined }))
     .map(({ data: { id, space_id, content } }) => ({ id, space_id, content }));
   return rows
     .filter((r) => r.id !== replacing)
@@ -131,16 +131,16 @@ function nearDuplicate(app: App, spaceIds: string[], content: string, subject: s
  * Memories in other (related) spaces that say much the same. Not a reason to refuse a write —
  * each space may need its own — but worth knowing when writing or reviewing. `viewer`: who is told of them.
  */
-export function similarMemories(app: App, spaceIds: string[], content: string, subject?: string, limit = 3, viewer?: string) {
-  const found = nearDuplicate(app, spaceIds, content, subject, undefined, memoryLimits(app).duplicate * 0.8, null);
-  const hidden = viewer ? hiddenPrivate(app, viewer, "memory", found.map(m => m.id)) : null;
+export async function similarMemories(app: App, spaceIds: string[], content: string, subject?: string, limit = 3, viewer?: string) {
+  const found = await nearDuplicate(app, spaceIds, content, subject, undefined, memoryLimits(app).duplicate * 0.8, null);
+  const hidden = viewer ? await hiddenPrivate(app, viewer, "memory", found.map(m => m.id)) : null;
   return (hidden?.size ? found.filter(m => !hidden.has(m.id)) : found).slice(0, limit);
 }
 
 export type Provenance = { runId?: string | null; agentProfile?: string | null; model?: string | null; effort?: string | null; shadow?: boolean };
 
-export function logRejection<T extends { code: string }>(app: App, spaceId: string, input: { kind: string; content: string; tool: string }, problems: T[], p: Provenance) {
-  run(
+export async function logRejection<T extends { code: string }>(app: App, spaceId: string, input: { kind: string; content: string; tool: string }, problems: T[], p: Provenance) {
+  await run(
     app.db,
     "insert into memory_rejections(id,space_id,tool,kind,content,codes,run_id,agent_profile,model,effort,shadow,at) values(?,?,?,?,?,?,?,?,?,?,?,?)",
     newId("mr"),
@@ -185,11 +185,11 @@ export const forNextBatch = <T extends Awaiting>(waiting: T[], spaceId?: string)
   waiting.filter((w) => (!spaceId || w.space_id === spaceId) && w.misses < RETRY_AFTER).sort((a, b) => b.misses - a.misses);
 
 /** Agent-written memories nobody has reviewed yet, those the next batch takes first. */
-export const unreviewedMemories = (app: App, spaceId?: string, limit = 30): Memory[] =>
-  forNextBatch(awaitingReview(app), spaceId).slice(0, limit).map((r) => getMemory(app, r.id));
+export const unreviewedMemories = async (app: App, spaceId?: string, limit = 30): Promise<Memory[]> =>
+  seqMap(forNextBatch(await awaitingReview(app), spaceId).slice(0, limit), (r) => getMemory(app, r.id));
 
-export function markReviewed(app: App, id: string, verdict: ReviewVerdict, note: string, reviewer: Provenance) {
-  run(
+export async function markReviewed(app: App, id: string, verdict: ReviewVerdict, note: string, reviewer: Provenance) {
+  await run(
     app.db,
     "update memories set reviewed_at = ?, review_verdict = ?, review_note = ?, reviewed_by = ? where id = ?",
     now(),
@@ -218,11 +218,11 @@ export type ModelQuality = {
 };
 
 /** One row per backend, model and effort, by their names (“Codex (CLI) · GPT 6.2 Sol · high”). */
-const label = (profile: string | null, model: string | null, effort: string | null) =>
-  !profile && !model ? "未记录模型（旧数据）" : [backendLabel(profile) || "?", modelLabel(model, profile) || "默认模型", effort ?? ""].filter(Boolean).join(" · ");
+const label = async (profile: string | null, model: string | null, effort: string | null) =>
+  !profile && !model ? "未记录模型（旧数据）" : [backendLabel(profile) || "?", await modelLabel(model, profile) || "默认模型", effort ?? ""].filter(Boolean).join(" · ");
 
 /** Per backend/model numbers since `sinceDays` ago. */
-export function memoryQualityStats(app: App, sinceDays = 30): ModelQuality[] {
+export async function memoryQualityStats(app: App, sinceDays = 30): Promise<ModelQuality[]> {
   const since = new Date(Date.now() - sinceDays * 86400_000).toISOString();
   const by = new Map<string, ModelQuality & { chars: number; count: number }>();
   const get = (k: string) => {
@@ -230,12 +230,12 @@ export function memoryQualityStats(app: App, sinceDays = 30): ModelQuality[] {
     if (!v) by.set(k, (v = { model: k, stored: 0, shadow: 0, rejected: 0, rejectedBy: {}, reviewed: 0, kept: 0, rewritten: 0, retracted: 0, avgChars: 0, chars: 0, count: 0 }));
     return v;
   };
-  for (const r of all<{ agent_profile: string | null; model: string | null; effort: string | null; content: string; review_verdict: string | null; reviewed_at: string | null }>(
+  for (const r of await all<{ agent_profile: string | null; model: string | null; effort: string | null; content: string; review_verdict: string | null; reviewed_at: string | null }>(
     app.db,
     "select agent_profile, model, effort, content, review_verdict, reviewed_at from memories where created_by = 'agent' and created_at >= ?",
     since,
   )) {
-    const v = get(label(r.agent_profile, r.model, r.effort));
+    const v = get(await label(r.agent_profile, r.model, r.effort));
     v.stored++;
     v.chars += r.content.length;
     v.count++;
@@ -246,12 +246,12 @@ export function memoryQualityStats(app: App, sinceDays = 30): ModelQuality[] {
       else if (r.review_verdict === "retract") v.retracted++;
     }
   }
-  for (const r of all<{ agent_profile: string | null; model: string | null; effort: string | null; content: string; verdict: string | null }>(
+  for (const r of await all<{ agent_profile: string | null; model: string | null; effort: string | null; content: string; verdict: string | null }>(
     app.db,
     "select agent_profile, model, effort, json_extract(args, '$.content') content, verdict from shadow_writes where tool in ('remember','supersede') and at >= ?",
     since,
   )) {
-    const v = get(label(r.agent_profile, r.model, r.effort));
+    const v = get(await label(r.agent_profile, r.model, r.effort));
     v.shadow++;
     v.chars += (r.content ?? "").length;
     v.count++;
@@ -262,12 +262,12 @@ export function memoryQualityStats(app: App, sinceDays = 30): ModelQuality[] {
       else if (r.verdict === "retract") v.retracted++;
     }
   }
-  for (const r of all<{ agent_profile: string | null; model: string | null; effort: string | null; codes: string }>(
+  for (const r of await all<{ agent_profile: string | null; model: string | null; effort: string | null; codes: string }>(
     app.db,
     "select agent_profile, model, effort, codes from memory_rejections where tool <> 'write_page' and at >= ?",
     since,
   )) {
-    const v = get(label(r.agent_profile, r.model, r.effort));
+    const v = get(await label(r.agent_profile, r.model, r.effort));
     v.rejected++;
     for (const c of json<string[]>(r.codes, [])) v.rejectedBy[c] = (v.rejectedBy[c] ?? 0) + 1;
   }
@@ -276,10 +276,10 @@ export function memoryQualityStats(app: App, sinceDays = 30): ModelQuality[] {
     .sort((a, b) => b.stored + b.shadow - (a.stored + a.shadow));
 }
 
-export function recentRejections(app: App, limit = 50) {
-  return all<{ id: string; space_id: string; tool: string; kind: string; content: string; codes: string; run_id: string | null; agent_profile: string | null; model: string | null; effort: string | null; shadow: number; at: string }>(
+export async function recentRejections(app: App, limit = 50) {
+  return (await all<{ id: string; space_id: string; tool: string; kind: string; content: string; codes: string; run_id: string | null; agent_profile: string | null; model: string | null; effort: string | null; shadow: number; at: string }>(
     app.db,
     "select * from memory_rejections where tool <> 'write_page' order by at desc limit ?",
     limit,
-  ).map((r) => ({ ...r, codes: json<string[]>(r.codes, []), shadow: !!r.shadow }));
+  )).map((r) => ({ ...r, codes: json<string[]>(r.codes, []), shadow: !!r.shadow }));
 }

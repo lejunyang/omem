@@ -1,3 +1,4 @@
+import { seqFlatMap, seqSome } from "../../core/seq.ts";
 import { policyScope, groupItems } from "../../kernel/agent/prompt/ai-policy.ts";
 import { findAgentSpec } from "../../kernel/agent/prompt/specs.ts";
 import { hostAccount } from "../../kernel/identity/space-jobs.ts";
@@ -129,16 +130,16 @@ const plainPerson = (ref: string) => ref === ITEM_OWNER ? "事项主人" : ref =
  * `person`: how a named person reads (loops/flows/people.ts personLabel turns ids into names).
  * `you`: how the item's owner reads: “你” to whoever starts it on their own items, “事项主人” in a team's flow.
  */
-export function describeStage(s: FlowStage, person: (ref: string) => string = plainPerson, you = "你") {
+export async function describeStage(s: FlowStage, person: (ref: string) => string | Promise<string> = plainPerson, you = "你") {
   const fixes = typeof s.by === "object" && "object" in s.by && s.by.object === "fixes";
   const trials = typeof s.by === "object" && "object" in s.by && s.by.object === "trials";
   const object = typeof s.by === "object" && "object" in s.by ? objectWords(s.by.object) : null;
   const run = typeof s.by === "object" && "run" in s.by ? s.by.run : null;
   const doer = byPerson(s), starter = gatePerson(s);
-  const who = doer ? person(doer) : "";
+  const who = doer ? await person(doer) : "";
   return {
     carrier: typeof s.by === "object" && "runner" in s.by ? `这个阶段会由插件 ${s.by.runner} 执行：${stageRunners.get(s.by.runner)?.def.describe ?? "运行器已停用"}` : fixes ? "逐条改缺陷，评审通过后重跑" : typeof s.by === "object" && "object" in s.by && s.by.object === "trials" ? "按确认的方向逐个去试" : s.by === "owner" ? `${you}来做` : doer ? `${who}来做` : s.by === "wait" ? "只等进展" : object ? creates(s) ? `替人建一张${object}，建好跟着它走` : `跟着${object}走` : `${!run?.agent || run.agent === "assistant" ? "助手来做" : `交给 ${run.agent}`}${run?.skill ? `，用技能 ${run.skill}` : ""}`,
-    gate: starter ? `开始前先问${person(starter)}，${person(starter)}点了才开始` : s.gate === "confirm" ? `开始前先问${you}` : ordinaryOwnerTurn(s) ? "轮到时记入事项进展" : s.by === "owner" ? `轮到就来找${you}` : doer ? `轮到就发卡片给${who}` : s.by === "wait" ? "轮到就开始等" : "轮到就自己开始",
+    gate: starter ? `开始前先问${await person(starter)}，${await person(starter)}点了才开始` : s.gate === "confirm" ? `开始前先问${you}` : ordinaryOwnerTurn(s) ? "轮到时记入事项进展" : s.by === "owner" ? `轮到就来找${you}` : doer ? `轮到就发卡片给${who}` : s.by === "wait" ? "轮到就开始等" : "轮到就自己开始",
     done: typeof s.done === "object" ? "signal" in s.done ? s.done.signal === "git.pushed" ? `改动推到远端就算做完（${doer ? `${who}或${you}` : you}也可以自己点做完）` : s.done.signal === "git.merged" ? "改动合进目标分支就算做完" : (flowSignals.get(s.done.signal)?.def.describe ?? "等的信号现在没人能判断") + `（${doer ? `${who}或${you}` : you}也可以自己点做完）` : `${objectWords(s.done.object)}到了 ${[s.done.status].flat().map((status) => statusWords(typeof s.done === "object" && "object" in s.done ? s.done.object : "", status)).join(" / ")} 算做完` : s.done === "confirm" ? doer ? `${who}说做完了还要${you}点头` : `做完要${you}点头` : s.done ? bare(s.done) : fixes ? "改完并重跑或预算用满就算做完" : trials ? "队列做完或本轮预算用满就算做完" : object ? `${object}完成就算做完` : s.by === "owner" ? "助手核实完成后记下，不用回来点" : doer ? `${who}说做完了就算做完` : "交了结果就算做完",
     when: s.when ? `只在需要时做：${bare(s.when)}` : "",
     ai: s.ai || s.escalate ? `${aiWords(s.ai)}${s.escalate ? `；拿不准时最多请${aiWords(s.escalate.to).replace(/^用/, "")}看 ${s.escalate.max} 次` : ""}` : "",
@@ -164,7 +165,7 @@ const summarizeAgent = (by: { agent?: string; skill?: string }) => ({
 });
 
 /** Typed summary for clients that do not interpret YAML or localized descriptions. */
-export function summarizeStage(s: FlowStage, stages: readonly FlowStage[] = [], person: (ref: string) => string = plainPerson) {
+export async function summarizeStage(s: FlowStage, stages: readonly FlowStage[] = [], person: (ref: string) => string = plainPerson) {
   const by = s.by;
   const carrier = by === "owner" ? { kind: "owner", name: "本人" } : by === "wait" ? { kind: "wait", name: "等待" }
     : "runner" in by ? { kind: "runner", ...runnerIdentity(by.runner), params: by.with ?? {} }
@@ -175,7 +176,7 @@ export function summarizeStage(s: FlowStage, stages: readonly FlowStage[] = [], 
   const done = typeof s.done === "object" ? "signal" in s.done
     ? { kind: "signal", ...signalIdentity(s.done.signal), params: s.done.with ?? {} }
     : { kind: "object", id: s.done.object, name: objectWords(s.done.object), statuses: [s.done.status].flat() }
-    : { kind: s.done === "confirm" ? "confirm" : s.done ? "instruction" : "default", name: describeStage(s, person).done, instruction: s.done ?? null };
+    : { kind: s.done === "confirm" ? "confirm" : s.done ? "instruction" : "default", name: (await describeStage(s, person)).done, instruction: s.done ?? null };
   const starter = gatePerson(s);
   const gate = starter ? { kind: "person", id: starter, name: person(starter) } : { kind: s.gate as "auto" | "confirm" };
   return { id: s.id, name: s.name, carrier, gate, done, time: { at: s.at ?? null, window: s.window ?? null, minutes: s.budget?.minutes ?? null } };
@@ -215,15 +216,15 @@ function sameHook(next: FlowStage["by"] | FlowStage["done"], old: FlowStage["by"
 }
 
 /** Save boundaries retain only references from the currently saved template. */
-export function parseFlowForSave(app: App, raw: string) {
+export async function parseFlowForSave(app: App, raw: string) {
   const next = parseFlow(raw, false);
   const path = file(app, next.id);
   const previous = existsSync(path) ? parseFlow(readFileSync(path, "utf8"), false) : undefined;
   const parsed = parseFlow(raw, true, previous);
   // The people it names exist and can use omem now; whether each reads an item is checked when it starts there.
-  checkFlowPeople(app, parsed.stages);
-  const home = parsed.space ? getSpace(app, parsed.space) : null;
-  if (home && !flowSpaces(app, parsed)!.size) throw new HttpError(400, `for.spaces 里没有「${home.name}」和它下面的仓库，这份流程哪里都用不上`);
+  await checkFlowPeople(app, parsed.stages);
+  const home = parsed.space ? await getSpace(app, parsed.space) : null;
+  if (home && !(await flowSpaces(app, parsed))!.size) throw new HttpError(400, `for.spaces 里没有「${home.name}」和它下面的仓库，这份流程哪里都用不上`);
   for (const stage of parsed.stages) {
     const name = typeof stage.by === "object" && "run" in stage.by ? stage.by.run.agent : typeof stage.by === "object" && "agent" in stage.by ? stage.by.agent : undefined;
     const scope = policyScope(app, "flow-stage", name, name ? findAgentSpec(app, name) ?? undefined : undefined);
@@ -232,7 +233,7 @@ export function parseFlowForSave(app: App, raw: string) {
       if (typeof choice === "string" && !app.config.agents.groups.some(g => g.id === choice)) throw new HttpError(400, "不认识的 AI 组：" + choice);
       if (!scope?.use.length && !scope?.deny.length) continue;
       if (typeof choice === "string" && !groupItems(app, choice).length) continue;
-      validateExecution(app, { ...(typeof choice === "string" ? { profile: choice } : choice), source: "flow", reason: stage.name }, hostAccount(app).userId, false, scope);
+      await validateExecution(app, { ...(typeof choice === "string" ? { profile: choice } : choice), source: "flow", reason: stage.name }, (await hostAccount(app)).userId, false, scope);
     }
   }
   return parsed;
@@ -266,17 +267,17 @@ function file(app: App, id: string) {
 }
 export type FlowFile = { id: string; raw: string; definition: FlowDefinition | null; problem: string | null };
 /** 这份流程用得上的空间，null 是不限。归空间的只有那个空间和它下面的仓库空间，`for.spaces` 在里面再缩小。 */
-export function flowSpaces(app: App, f: Pick<FlowDefinition, "space" | "for">): ReadonlySet<string> | null {
+export async function flowSpaces(app: App, f: Pick<FlowDefinition, "space" | "for">): Promise<ReadonlySet<string> | null> {
   const named = f.for?.spaces?.length ? f.for.spaces : null;
   if (!f.space) return named && new Set(named);
-  const own = all<{ id: string }>(app.db, "select id from spaces where id=? or parent_id=?", f.space, f.space).map(s => s.id);
+  const own = (await all<{ id: string }>(app.db, "select id from spaces where id=? or parent_id=?", f.space, f.space)).map(s => s.id);
   return new Set(named ? own.filter(id => named.includes(id)) : own);
 }
 /** A definition without a space restriction is shared across all authorized spaces. */
-export function flowVisibleIn(app: App, definition: FlowDefinition | null, spaces: ReadonlySet<string> | null) {
+export async function flowVisibleIn(app: App, definition: FlowDefinition | null, spaces: ReadonlySet<string> | null) {
   if (!spaces) return true;
   if (!definition || !spaces.size) return false;
-  const applicable = flowSpaces(app, definition);
+  const applicable = await flowSpaces(app, definition);
   return !applicable || [...applicable].some(space => spaces.has(space));
 }
 export function listFlows(app: App): FlowFile[] {
@@ -293,7 +294,7 @@ export function listFlows(app: App): FlowFile[] {
     } catch (e) { return { id, raw, definition: null, problem: (e as Error).message }; }
   });
 }
-export function readFlow(app: App, id: string, visibleSpaces: ReadonlySet<string> | null = null): FlowDefinition {
+export async function readFlow(app: App, id: string, visibleSpaces: ReadonlySet<string> | null = null): Promise<FlowDefinition> {
   const path = file(app, id);
   const missing = () => new HttpError(404, `没有流程 ${id}`);
   if (!existsSync(path)) throw missing();
@@ -306,7 +307,7 @@ export function readFlow(app: App, id: string, visibleSpaces: ReadonlySet<string
     if (visibleSpaces) throw missing();
     throw error;
   }
-  if (!flowVisibleIn(app, f, visibleSpaces)) throw missing();
+  if (!await flowVisibleIn(app, f, visibleSpaces)) throw missing();
   return f;
 }
 export const hasRunner = (f: FlowDefinition) => f.stages.some(s => typeof s.by === "object" && "runner" in s.by);
@@ -314,54 +315,54 @@ export const hasRunner = (f: FlowDefinition) => f.stages.some(s => typeof s.by =
 const runnerGrant = (f: FlowDefinition) => createHash("sha256").update(stableJson(f)).digest("hex");
 // Approvals saved before the grant ignored key order.
 const legacyRunnerGrant = (f: FlowDefinition) => createHash("sha256").update(JSON.stringify(f)).digest("hex");
-export function runnerApproved(app: App, f: FlowDefinition, itemId?: string) {
-  return [runnerGrant(f), legacyRunnerGrant(f)].some(hash => !!one(app.db, "select 1 from kv where key=? and value=?", "flow-runner:" + f.id, hash)
-    || !!itemId && !!one(app.db, "select 1 from kv where key=? or (key=? and value=?)", "flow-runner-version:" + hash, "item-runner:" + itemId, hash));
+export async function runnerApproved(app: App, f: FlowDefinition, itemId?: string) {
+  return seqSome([runnerGrant(f), legacyRunnerGrant(f)], async hash => !!await one(app.db, "select 1 from kv where key=? and value=?", "flow-runner:" + f.id, hash)
+    || !!itemId && !!await one(app.db, "select 1 from kv where key=? or (key=? and value=?)", "flow-runner-version:" + hash, "item-runner:" + itemId, hash));
 }
-export function retainItemRunnerGrant(app: App, itemId: string, f: FlowDefinition) {
-  run(app.db, "insert or replace into kv(key,value) values(?,?)", "item-runner:" + itemId, runnerGrant(f));
+export async function retainItemRunnerGrant(app: App, itemId: string, f: FlowDefinition) {
+  await run(app.db, "insert or replace into kv(key,value) values(?,?)", "item-runner:" + itemId, runnerGrant(f));
 }
 // Preserve the previous template's approval for snapshots, including approvals saved by older hosts.
-function replaceRunnerGrant(app: App, id: string, next?: FlowDefinition) {
+async function replaceRunnerGrant(app: App, id: string, next?: FlowDefinition) {
   const key = "flow-runner:" + id;
-  run(app.db, "insert or ignore into kv(key,value) select 'flow-runner-version:' || value, ? from kv where key=?", id, key);
-  if (next) run(app.db, "insert or replace into kv(key,value) values(?,?)", key, runnerGrant(next));
-  else run(app.db, "delete from kv where key=?", key);
+  await run(app.db, "insert or ignore into kv(key,value) select 'flow-runner-version:' || value, ? from kv where key=?", id, key);
+  if (next) await run(app.db, "insert or replace into kv(key,value) values(?,?)", key, runnerGrant(next));
+  else await run(app.db, "delete from kv where key=?", key);
 }
 const EDITED = "flow-edited:";
 /** 现在这份内容是谁最后改的。自带的、插件带来的、直接改文件的没有记录，是 null。 */
-export function flowEditedBy(app: App, f: FlowDefinition) {
-  const saved = json<{ by: string; hash: string } | null>(one<{ value: string }>(app.db, "select value from kv where key=?", EDITED + f.id)?.value, null);
+export async function flowEditedBy(app: App, f: FlowDefinition) {
+  const saved = json<{ by: string; hash: string } | null>((await one<{ value: string }>(app.db, "select value from kv where key=?", EDITED + f.id))?.value, null);
   return saved?.hash === runnerGrant(f) ? saved.by : null;
 }
 /** `author`：谁写的这一版；带插件执行动作的由主人批准后才存，写的人是提交的那位。 */
-export function saveFlow(app: App, raw: string, by: string, confirmedRunner = false, author = by) {
-  const f = parseFlowForSave(app, raw);
-  if (hasRunner(f) && !(confirmedRunner && by === "owner") && !runnerApproved(app, f)) throw new HttpError(403, "含插件运行器的流程需要本人确认");
+export async function saveFlow(app: App, raw: string, by: string, confirmedRunner = false, author = by) {
+  const f = await parseFlowForSave(app, raw);
+  if (hasRunner(f) && !(confirmedRunner && by === "owner") && !await runnerApproved(app, f)) throw new HttpError(403, "含插件运行器的流程需要本人确认");
   const path = file(app, f.id);
   mkdirSync(join(app.libraryDir, "_flows"), { recursive: true });
   writeFileSync(path, raw.endsWith("\n") ? raw : `${raw}\n`);
-  replaceRunnerGrant(app, f.id, hasRunner(f) ? f : undefined);
-  setKv(app.db, EDITED + f.id, JSON.stringify({ by: author, hash: runnerGrant(f) }));
-  pruneGateGrants(app, f.id, f.stages);
+  await replaceRunnerGrant(app, f.id, hasRunner(f) ? f : undefined);
+  await setKv(app.db, EDITED + f.id, JSON.stringify({ by: author, hash: runnerGrant(f) }));
+  await pruneGateGrants(app, f.id, f.stages);
   commitLibrary(app.libraryDir, `${by}: 保存流程 ${f.id}`);
   return f;
 }
-export function removeFlow(app: App, id: string, by = "user") {
+export async function removeFlow(app: App, id: string, by = "user") {
   const path = file(app, id);
   if (!existsSync(path)) throw new HttpError(404, `没有流程 ${id}`);
   unlinkSync(path);
-  run(app.db, "delete from kv where key in (?,?)", "flow-checks:" + id, EDITED + id);
-  replaceRunnerGrant(app, id);
-  pruneGateGrants(app, id, []);
+  await run(app.db, "delete from kv where key in (?,?)", "flow-checks:" + id, EDITED + id);
+  await replaceRunnerGrant(app, id);
+  await pruneGateGrants(app, id, []);
   commitLibrary(app.libraryDir, `${by}: 删除流程 ${id}`);
 }
-export function flowAppliesTo(app: App, definition: FlowDefinition, item: Pick<Item, "kind" | "spaceId">) {
+export async function flowAppliesTo(app: App, definition: FlowDefinition, item: Pick<Item, "kind" | "spaceId">) {
   const kinds = definition.for?.kinds;
-  return (!kinds || kinds.some(kind => kind === item.kind)) && flowVisibleIn(app, definition, new Set([item.spaceId]));
+  return (!kinds || kinds.some(kind => kind === item.kind)) && await flowVisibleIn(app, definition, new Set([item.spaceId]));
 }
-export function flowsFor(app: App, item: Pick<Item, "kind" | "spaceId">, flows = listFlows(app)) {
-  return flows.flatMap((f) => f.definition && flowAppliesTo(app, f.definition, item) ? [f.definition] : []);
+export async function flowsFor(app: App, item: Pick<Item, "kind" | "spaceId">, flows = listFlows(app)) {
+  return seqFlatMap(flows, async (f) => f.definition && await flowAppliesTo(app, f.definition, item) ? [f.definition] : []);
 }
 /**
  * A flow a plugin (a scene pack) brings, copied into the library only when there is none of that id:
@@ -380,9 +381,9 @@ export function addFlowIfMissing(app: App, raw: string, name: string, by: string
 }
 export const flowExists = (app: App, id: string) => existsSync(file(app, id));
 /** 这个空间的级别选得到这份流程：通用的，和归它或它上面那个空间的。 */
-export function flowExistsFor(app: App, id: string, spaceId: string) {
+export async function flowExistsFor(app: App, id: string, spaceId: string) {
   const f = listFlows(app).find((x) => x.id === id);
-  return !!f && (!f.definition?.space || flowSpaces(app, f.definition)!.has(spaceId));
+  return !!f && (!f.definition?.space || (await flowSpaces(app, f.definition))!.has(spaceId));
 }
 export function seedBuiltinFlows(app: App, packageRoot: string) {
   const dir = join(packageRoot, "flows", "library");

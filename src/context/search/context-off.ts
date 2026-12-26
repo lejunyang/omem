@@ -2,7 +2,7 @@
 // 材料和页面里关着的子类（口径、案例、聊天、工作近况、人物卡）按提供方的端口（src/kernel/modules/context-classes.ts）
 // 在各路查询里排掉，不进候选读取、排序和重排，也不交给插件。索引照旧留着。全开时这里什么都不加，查询和结果都和原来一样。
 import type { Db } from "../../core/db.ts";
-import { one } from "../../core/db.ts";
+import { one } from "../../kernel/db/sync.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
 import { closedClassRules, classExclusion, matchesClassRule, type ClassRule } from "../../kernel/modules/context-classes.ts";
 import type { HitType } from "./search.ts";
@@ -38,6 +38,7 @@ export const sourceColumns = (alias: string) => ({ kind: `${alias}.kind`, uri: `
 /**
  * 向量扫描里跳过属于关着子类的片段：只在一行的分数够进前 K 时才问它属于哪份材料（主键查一次，记下），
  * 所以关着的片段占不了前 K 的位置，查询次数也只和进过前 K 的行数有关。没有关着的子类时返回 undefined。
+ * 扫描一口气扫完、停不下来等，所以当场查；扫描在自己的读进程里，不在服务的主线程上。
  */
 export function chunkSkip(db: Db, rules: readonly ClassRule[] | undefined): ((chunkId: number) => boolean) | undefined {
   if (!rules?.length) return undefined;

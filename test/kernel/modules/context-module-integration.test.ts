@@ -3,6 +3,7 @@
 // this one turns them off together, in pairs and back on, through the real entry points: opening a data
 // directory, the worker after a restart (in a child: it is process-wide and starts once), the HTTP server,
 // the tools, the flows and coding. A module turned off takes away only what is its own.
+import { seqMap } from "../../../src/core/seq.ts";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -12,7 +13,7 @@ import YAML from "yaml";
 import { callTool, toolList, type ToolContext } from "../../../src/agents/tools.ts";
 import { CODE_STARTERS, CORE_TOOLS, ROLE_TOOLS, TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { git } from "../../../src/core/git.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { now } from "../../../src/core/util.ts";
@@ -60,7 +61,7 @@ import "../../../src/loops/supervise/supervisor-report.ts";
 import { branches, generatePrompt, type PromptReceipt } from "../agent/context-prompt-helpers.ts";
 import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
-type App = ReturnType<typeof testApp>;
+type App = Awaited<ReturnType<typeof testApp>>;
 const manifests = { learn: learnModule, insights: insightsModule, studies: studiesModule, designs: designsModule, improve: improveModule, profiles: profilesModule } satisfies Record<string, ModuleManifest>;
 type Id = keyof typeof manifests;
 const SIX = Object.keys(manifests) as Id[];
@@ -72,7 +73,7 @@ const reply = { text: "改好了", stopReason: "end_turn", agent: "fake", profil
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  releaseAll();
+  await releaseAll();
   setModulesForTests(); syncModules({}); registeredRoutes.clear();
   await new Promise<void>(r => setImmediate(r));
 });
@@ -135,7 +136,7 @@ function receiptBytes(receipts: PromptReceipt[]) {
 const fixture = (branch: string) => readFileSync(fileURLToPath(new URL(`../agent/context-prompt-fixtures/${branch}.txt`, import.meta.url)));
 
 /** A repository space with one commit, a conversation the delegations report to, and the fake Agent's profile. */
-function workspace(app: App) {
+async function workspace(app: App) {
   app.config.agents.profiles.push(agentProfileSchema.parse({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], idleTimeoutMs: 60_000 }));
   app.config.agents.default = "fake";
   const dir = join(app.home, "repo");
@@ -144,25 +145,28 @@ function workspace(app: App) {
   writeFileSync(join(dir, "app.ts"), "export const value = 1;\n");
   git(dir, ["add", "."]);
   git(dir, ["-c", "user.name=Example", "-c", "user.email=example@example.com", "commit", "-qm", "初始代码"]);
-  createSpace(app, { id: "project-a", name: "项目 A", kind: "repo", rootPath: dir });
-  const t = createThread(app, { channel: "web", spaceId: "project-a", userId: "owner" });
-  const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "project-a", title: "交办", input: { conversationId: t.id } });
-  run(app.db, "update runs set status='done', finished_at=? where id=?", now(), ask.id);
+  await createSpace(app, { id: "project-a", name: "项目 A", kind: "repo", rootPath: dir });
+  const t = await createThread(app, { channel: "web", spaceId: "project-a", userId: "owner" });
+  const ask = await dbTurn(async () => {
+    const ask = await createRun(app, { userId: "owner", kind: "ask", spaceId: "project-a", title: "交办", input: { conversationId: t.id } });
+    await run(app.db, "update runs set status='done', finished_at=? where id=?", now(), ask.id);
+    return ask;
+  });
   return ask;
 }
 /** A delegation's first round as the worker starts it, the settings wanting a design first. */
-function delegation(app: App, ask: Run, title: string) {
-  const r = createRun(app, { userId: "owner", kind: "code", spaceId: "project-a", title, parentId: ask.id,
+async function delegation(app: App, ask: Run, title: string) {
+  const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "project-a", title, parentId: ask.id,
     input: { task: title, repos: ["project-a"], taskMode: false, preCheck: false, design: "always" } });
-  codeChainFor(app, r);
+  await codeChainFor(app, r);
   return r;
 }
-const round = (app: App, r: Run) => runCodeTask({ app, run: getRun(app, r.id), signal: new AbortController().signal, event() {}, output: data => setRunOutput(app, r.id, data) });
+const round = async (app: App, r: Run) => runCodeTask({ app, run: await getRun(app, r.id), signal: new AbortController().signal, event() {}, output: data => setRunOutput(app, r.id, data) });
 /** The turns a run would get (role, tools, task), without an Agent. */
 function turns() {
   const seen: { role: string; tools: Set<string>; task: string }[] = [];
   vi.spyOn(runner, "runRole").mockImplementation(async (app, input) => {
-    const prepared = prepareRun(app, { ...input, actor: { role: input.role! } });
+    const prepared = await prepareRun(app, { ...input, actor: { role: input.role! } });
     seen.push({ role: input.role!, tools: prepared.tools, task: input.task });
     return reply as Awaited<ReturnType<typeof runner.runRole>>;
   });
@@ -171,7 +175,7 @@ function turns() {
 const agentCtx = (app: App, runId: string): ToolContext => ({ app, runId, spaceId: "project-a", spaces: ["project-a", "personal"], tools: null, actor: "agent", userId: "owner" });
 
 it("全开时六个模块的登记与各自单独测试记下的一致，关掉任一、任两个或全部只撤自己的，再开恢复原样，提示词字节不变", async () => {
-  const app = testApp();
+  const app = await testApp();
   try {
     const on = registrations();
     // Each module's own, as its module-*-off test has it.
@@ -240,17 +244,17 @@ it("全开时六个模块的登记与各自单独测试记下的一致，关掉�
 
 /** A study waiting on the owner's choice of directions (the `study-plan` card), as module-studies-off.test.ts makes it. */
 async function plannedStudy(app: App) {
-  const item = upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "示例研究" }, "user");
-  saveFlow(app, flow("plan-study", [
+  const item = await upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "示例研究" }, "user");
+  await saveFlow(app, flow("plan-study", [
     { id: "plan", name: "定方向", by: { run: {} }, tools: ["propose_directions"] },
     { id: "try", name: "试验", by: { object: "trials" } },
   ]), "user");
   await startFlow(app, item.id, "plan-study", { actor: "owner", userId: "owner" });
-  const runId = getStage(app, item.id, "plan").control.runId!;
+  const runId = (await getStage(app, item.id, "plan")).control.runId!;
   await proposeDirections(app, { item: item.id, directions: [{ goal: "核对退出码", approach: "运行示例", acceptance: "逐项通过", trials: [{ object: "示例命令", check: "检查退出码" }] }] },
     { actor: "assistant", userId: "owner", runId });
-  run(app.db, "update runs set status='done',started_at=?,finished_at=? where id=?", now(), now(), runId);
-  return { item, ask: getStage(app, item.id, "plan").askId! };
+  await run(app.db, "update runs set status='done',started_at=?,finished_at=? where id=?", now(), now(), runId);
+  return { item, ask: (await getStage(app, item.id, "plan")).askId! };
 }
 
 /** The ordinary question path down to the Agent's boundary: only the ACP session is a stand-in. */
@@ -262,7 +266,7 @@ async function answer(app: App, runId: string) {
     prompt: async () => ({ text: "演示回答。", agent: "fake-agent", stopReason: "end_turn" }),
   }));
   const prompts: string[] = [];
-  const ctx: RunContext = { app, run: getRun(app, runId), signal: new AbortController().signal, output() {},
+  const ctx: RunContext = { app, run: await getRun(app, runId), signal: new AbortController().signal, output() {},
     event: (type, data) => { if (type === "prompt") prompts.push(JSON.stringify(data)); } };
   return { output: await __testHandlers.get("ask")!(ctx), prompts };
 }
@@ -272,66 +276,66 @@ const kept = ["cards", "learn_goals", "card_reviews", ...studyTables, "designs",
 const moduleSchedules = ["learn", "learning-digest", "replay", "eval-collect"];
 
 it("六个一起关走真实重启：入口都撤下，排队的运行取消并写原因，问答、直接编码和流程里不依赖它们的阶段照常；再开数据和定时原样、登记各一次", async () => {
-  let app = testApp();
+  let app = await testApp();
   const home = app.home;
   app.config.flows.autoAdvance = 100;
   let server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   const on = registrations();
-  ensureDefaultSchedules(app);
+  await ensureDefaultSchedules(app);
   // Learning: a goal and a card. Schedules: each module's, changed by the owner.
   const goal = (await server.inject({ method: "POST", url: "/api/learn/goals", payload: { title: "项目 A 常用知识", spaceId: "personal" } })).json();
-  const learning = peerToolContext(app, { userId: "owner", caller: "test", session: "learning" }, null);
+  const learning = await peerToolContext(app, { userId: "owner", caller: "test", session: "learning" }, null);
   expect((await callTool(learning, "create_card", { front: "测试问题", back: "测试答案", goal: goal.id })).isError).toBe(false);
   expect((await server.inject({ method: "PUT", url: "/api/schedules/learn", payload: { enabled: false, cron: "43 6 * * *", config: { batch: 7 } } })).statusCode).toBe(200);
-  run(app.db, "update schedules set cron='43 7 * * *',enabled=0 where id='learning-digest'");
-  run(app.db, "update schedules set enabled=1,cron='35 3 * * *',config='{\"max\":2}' where id='replay'");
-  run(app.db, "update schedules set cron='55 2 * * *' where id='eval-collect'");
+  await run(app.db, "update schedules set cron='43 7 * * *',enabled=0 where id='learning-digest'");
+  await run(app.db, "update schedules set enabled=1,cron='35 3 * * *',config='{\"max\":2}' where id='replay'");
+  await run(app.db, "update schedules set cron='55 2 * * *' where id='eval-collect'");
   // Studies: a card waiting on the owner, and a trials stage whose trial's run is queued.
   const study = await plannedStudy(app);
-  const tried = upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "示例试验" }, "user");
-  saveFlow(app, flow("trial-study", [{ id: "try", name: "试验", by: { object: "trials" } }, { id: "check", name: "核对", by: "owner" }]), "user");
+  const tried = await upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "示例试验" }, "user");
+  await saveFlow(app, flow("trial-study", [{ id: "try", name: "试验", by: { object: "trials" } }, { id: "check", name: "核对", by: "owner" }]), "user");
   await startFlow(app, tried.id, "trial-study", { actor: "owner", userId: "owner" });
-  const trialRun = createRun(app, { kind: "study-trial", spaceId: "personal", userId: "owner", title: "试验",
-    input: { itemId: tried.id, flowStartedAt: itemFlow(app, tried.id)!.startedAt, stageId: "try", trialId: "st-none" } }).id;
+  const trialRun = (await createRun(app, { kind: "study-trial", spaceId: "personal", userId: "owner", title: "试验",
+    input: { itemId: tried.id, flowStartedAt: (await itemFlow(app, tried.id))!.startedAt, stageId: "try", trialId: "st-none" } })).id;
   const { changeStage } = await import("../../../src/loops/flows/store.ts");
-  changeStage(app, tried.id, "try", "doing", { waitingOn: null, control: { runId: trialRun } }, { actor: "host" }, "按确认的方向逐个去试");
+  await changeStage(app, tried.id, "try", "doing", { waitingOn: null, control: { runId: trialRun } }, { actor: "host" }, "按确认的方向逐个去试");
   // Designs: a delegation waiting on its design's card, someone else's design to assess, and a flow stage writing one.
-  const ask = workspace(app);
-  const waiting = delegation(app, ask, "调整金额");
-  const own = createDesign(app, { userId: "owner", spaceId: "project-a", title: "调整金额", origin: "own", workId: waiting.id });
-  submitRevision(app, own.id, { decisions: [{ kind: "change", title: "金额在订单行上算", reqs: [], fields: {
+  const ask = await workspace(app);
+  const waiting = await delegation(app, ask, "调整金额");
+  const own = await createDesign(app, { userId: "owner", spaceId: "project-a", title: "调整金额", origin: "own", workId: waiting.id });
+  await submitRevision(app, own.id, { decisions: [{ kind: "change", title: "金额在订单行上算", reqs: [], fields: {
     behavior: { brief: "页面合计 → 订单行计算", table: { head: ["情况", "结果"], rows: [["部分发货", "按行计算"]] } },
     where: { brief: "app.ts" }, callers: { brief: "页面" }, migration: { brief: "不涉及" } } }] });
   vi.spyOn(runner, "runRole").mockResolvedValue(reply as Awaited<ReturnType<typeof runner.runRole>>);
   expect((await round(app, waiting)).verdict).toBe("awaiting-design");
   vi.restoreAllMocks();
-  run(app.db, "update runs set status='done', finished_at=? where id=?", now(), waiting.id);
-  const card = listAsks(app, { status: "pending" }).find(a => a.handler === "design-confirm" && a.runId === waiting.id)!;
+  await run(app.db, "update runs set status='done', finished_at=? where id=?", now(), waiting.id);
+  const card = (await listAsks(app, { status: "pending" })).find(a => a.handler === "design-confirm" && a.runId === waiting.id)!;
   expect(card).toBeTruthy();
-  const external = createDesign(app, { userId: "owner", spaceId: "project-a", title: "示例方案", origin: "external", author: "小王" });
-  const written = upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "示例方案流程" }, "user");
-  saveFlow(app, flow("design-flow", [{ id: "write", name: "写方案", by: { object: "design" } }, { id: "check", name: "核对", by: "owner" }]), "user");
+  const external = await createDesign(app, { userId: "owner", spaceId: "project-a", title: "示例方案", origin: "external", author: "小王" });
+  const written = await upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "示例方案流程" }, "user");
+  await saveFlow(app, flow("design-flow", [{ id: "write", name: "写方案", by: { object: "design" } }, { id: "check", name: "核对", by: "owner" }]), "user");
   await startFlow(app, written.id, "design-flow", { actor: "owner", userId: "owner" });
-  const writeRun = getStage(app, written.id, "write").control.runId!;
-  expect(getRun(app, writeRun)).toMatchObject({ status: "queued" });
-  const madeDesign = String(getRun(app, writeRun).input.designId);
-  expect(getStage(app, written.id, "write")).toMatchObject({ state: "doing", by: `design:${madeDesign}` });
+  const writeRun = (await getStage(app, written.id, "write")).control.runId!;
+  expect(await getRun(app, writeRun)).toMatchObject({ status: "queued" });
+  const madeDesign = String((await getRun(app, writeRun)).input.designId);
+  expect(await getStage(app, written.id, "write")).toMatchObject({ state: "doing", by: `design:${madeDesign}` });
   // What the queue holds of each module.
-  const queue = (module: Id, kind: string, input: Record<string, unknown> = {}, notBefore?: string) =>
-    [createRun(app, { kind: kind as "code", spaceId: "personal", userId: "owner", title: "模块关闭前排上的", input, notBefore }).id, module] as const;
+  const queue = async (module: Id, kind: string, input: Record<string, unknown> = {}, notBefore?: string) =>
+    [(await createRun(app, { kind: kind as "code", spaceId: "personal", userId: "owner", title: "模块关闭前排上的", input, notBefore })).id, module] as const;
   const cancelled = [
-    queue("learn", "tutor", { goalId: goal.id }), queue("learn", "learn-feed", { goalId: goal.id }, later()),
-    queue("studies", "peer-trial"), queue("studies", "code", { itemId: study.item.id, studyFindingId: "sf-example" }),
-    [createRun(app, { kind: "design", spaceId: "project-a", userId: "owner", title: "评估方案：示例方案", input: { designId: external.id, mode: "assess", readSpaces: ["project-a"] } }).id, "designs"] as const,
-    ...["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge"].map(kind => queue("improve", kind)),
+    await queue("learn", "tutor", { goalId: goal.id }), await queue("learn", "learn-feed", { goalId: goal.id }, later()),
+    await queue("studies", "peer-trial"), await queue("studies", "code", { itemId: study.item.id, studyFindingId: "sf-example" }),
+    [(await createRun(app, { kind: "design", spaceId: "project-a", userId: "owner", title: "评估方案：示例方案", input: { designId: external.id, mode: "assess", readSpaces: ["project-a"] } })).id, "designs"] as const,
+    ...await seqMap(["replay", "replay-arm", "replay-judge", "eval", "eval-arm", "eval-judge"], kind => queue("improve", kind)),
   ];
   const watched = [trialRun, writeRun, ...cancelled.map(([id]) => id)];
-  run(app.db, `update runs set status='done',finished_at=? where status='queued' and id not in (${watched.map(() => "?").join(",")})`, now(), ...watched);
-  const stored = (): Record<string, unknown[]> => ({
-    ...Object.fromEntries(kept.map(t => [t, all(app.db, `select * from ${t} order by 1, 2`)])),
-    schedules: all(app.db, `select * from schedules where id in (${moduleSchedules.map(() => "?").join(",")}) order by id`, ...moduleSchedules),
+  await run(app.db, `update runs set status='done',finished_at=? where status='queued' and id not in (${watched.map(() => "?").join(",")})`, now(), ...watched);
+  const stored = async (): Promise<Record<string, unknown[]>> => ({
+    ...Object.fromEntries(await seqMap(kept, async t => [t, await all(app.db, `select * from ${t} order by 1, 2`)])),
+    schedules: await all(app.db, `select * from schedules where id in (${moduleSchedules.map(() => "?").join(",")}) order by id`, ...moduleSchedules),
   });
-  const before = stored();
+  const before = await stored();
   expect(before.schedules).toHaveLength(4);
   await new Promise<void>(r => setImmediate(r));
   await server.close(); app.db.close();
@@ -345,18 +349,18 @@ it("六个一起关走真实重启：入口都撤下，排队的运行取消并�
     import { getStage } from "./src/loops/flows/store.ts";
     import "./src/kernel/agent/jobs.ts";
     import { attachFlows } from "./src/loops/flows/engine.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
       // As the service's start-up does (src/main.ts): the flows follow their runs.
       attachFlows(app);
-      startWorker(app);
+      await startWorker(app);
       for (const [id, module] of ${JSON.stringify(cancelled)}) {
         const r = await waitForRun(app, id);
         assert.equal(r.status, "cancelled", id);
         assert.equal(r.error, "模块 " + module + " 已关闭", id);
       }
       assert.notEqual((await waitForRun(app, ${JSON.stringify(trialRun)})).status, "cancelled");
-      assert.deepEqual([getStage(app, ${JSON.stringify(tried.id)}, "try").state, getStage(app, ${JSON.stringify(tried.id)}, "try").note], ["blocked", "无法开始：研究功能不可用"]);
+      assert.deepEqual([(await getStage(app, ${JSON.stringify(tried.id)}, "try")).state, (await getStage(app, ${JSON.stringify(tried.id)}, "try")).note], ["blocked", "无法开始：研究功能不可用"]);
       // The run made earlier for a design cannot run (flows/objects.ts stageOfRun).
       const write = await waitForRun(app, ${JSON.stringify(writeRun)});
       assert.deepEqual([write.status, write.error], ["failed", "方案功能不可用"]);
@@ -365,16 +369,16 @@ it("六个一起关走真实重启：入口都撤下，排队的运行取消并�
   const worker = spawnSync(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true, encoding: "utf8", timeout: 180000 });
   expect(worker.status, worker.error?.message ?? worker.stderr + worker.stdout).toBe(0);
 
-  app = testApp(home);
+  app = await testApp(home);
   server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
-  let after: ReturnType<typeof stored>;
+  let after: Awaited<ReturnType<typeof stored>>;
   try {
     expect(registrations()).toEqual(without(on, SIX));
     expect((await server.inject("/api/me")).json().modulesOff).toEqual(expect.arrayContaining(SIX));
     // Old cards lapse at start-up and cannot be answered.
-    expect(sweepStaleAsks(app).module).toBe(2);
+    expect((await sweepStaleAsks(app)).module).toBe(2);
     for (const id of [study.ask, card.id]) {
-      expect(getAsk(app, id)).toMatchObject({ status: "cancelled", lapsedAs: "模块已关闭" });
+      expect(await getAsk(app, id)).toMatchObject({ status: "cancelled", lapsedAs: "模块已关闭" });
       expect((await server.inject({ method: "POST", url: `/api/asks/${id}/answer`, payload: { choice: 0 } })).statusCode).toBe(409);
     }
     // Tools, roles, routes, schedules and device commands are gone.
@@ -393,74 +397,74 @@ it("六个一起关走真实重启：入口都撤下，排队的运行取消并�
     const listed = (await server.inject("/api/schedules")).json().schedules.map((s: { id: string }) => s.id);
     for (const id of moduleSchedules) {
       expect(listed).not.toContain(id);
-      expect(triggerSchedule(app, id)).toBe(false);
+      expect(await triggerSchedule(app, id)).toBe(false);
       expect((await server.inject({ method: "PUT", url: `/api/schedules/${id}`, payload: { enabled: true, cron: "0 1 * * *" } })).statusCode).toBe(404);
     }
     const commands = (await server.inject("/api/peer/commands")).json();
     for (const name of ["insights", "replays", "replay-run"]) expect(commands[name]).toBeUndefined();
-    ensureDefaultSchedules(app);
-    expect(stored()).toEqual(before);
+    await ensureDefaultSchedules(app);
+    expect(await stored()).toEqual(before);
 
     // An ordinary question goes in and is answered, its calls not recorded for the evaluation set.
     const asked = await receive(app, { userId: "owner", channel: "web", chatId: "five-off", text: "项目 A 的排期？" });
-    expect(getRun(app, asked.runId!)).toMatchObject({ kind: "ask", status: "queued" });
-    expect(isTaped(app, asked.runId)).toBe(false);
+    expect(await getRun(app, asked.runId!)).toMatchObject({ kind: "ask", status: "queued" });
+    expect(await isTaped(app, asked.runId)).toBe(false);
     const answered = await answer(app, asked.runId!);
     expect(answered.output).toMatchObject({ answer: "演示回答。" });
     expect(answered.prompts).toHaveLength(1);
     vi.restoreAllMocks();
     // Coding straight away: no design, no change description, the coder's own tools.
     const seen = turns();
-    const fresh = delegation(app, ask, "调整功能");
+    const fresh = await delegation(app, ask, "调整功能");
     expect((await round(app, fresh)).verdict).toBe("no-changes");
     expect(seen.map(t => t.role)).toEqual(["coder"]);
     expect(seen[0].tools.has("submit_design")).toBe(false);
     expect(seen[0].task).not.toContain("## 方案");
-    expect(designForWork(app, fresh.id)).toBeNull();
+    expect(await designForWork(app, fresh.id)).toBeNull();
     // The delegation that waited on its design goes on without it.
     const said = await callTool(ctx, "continue_code_run", { run_id: waiting.id, task: "不等方案了，直接改" });
     expect(said.isError, said.text).toBe(false);
-    expect(getRun(app, waiting.id)).toMatchObject({ status: "queued" });
-    expect((await round(app, getRun(app, waiting.id))).verdict).toBe("no-changes");
+    expect(await getRun(app, waiting.id)).toMatchObject({ status: "queued" });
+    expect((await round(app, await getRun(app, waiting.id))).verdict).toBe("no-changes");
     expect(seen.map(t => t.role)).toEqual(["coder", "coder"]);
     expect(seen[1].task).toContain("不等方案了，直接改");
-    run(app.db, "update runs set status='done', finished_at=? where id in (?, ?)", now(), waiting.id, fresh.id);
+    await run(app.db, "update runs set status='done', finished_at=? where id in (?, ?)", now(), waiting.id, fresh.id);
     // The stage that started writing a design before the restart follows the design it made: nothing more is run for it.
     await advance(app, written.id);
-    expect(all(app.db, "select id from runs where kind in ('design','flow-stage') and status='queued' and json_extract(input,'$.itemId')=?", written.id)).toEqual([]);
+    expect(await all(app.db, "select id from runs where kind in ('design','flow-stage') and status='queued' and json_extract(input,'$.itemId')=?", written.id)).toEqual([]);
     // Its run over and no module to give it the design, it waits for the owner, as a stage that cannot start does.
-    expect(getStage(app, written.id, "write")).toMatchObject({ state: "blocked", waitingOn: "owner", note: "方案功能不可用", by: `design:${madeDesign}` });
+    expect(await getStage(app, written.id, "write")).toMatchObject({ state: "blocked", waitingOn: "owner", note: "方案功能不可用", by: `design:${madeDesign}` });
     // Flows: the stages that need neither module go on; a trials or design stage stops as unavailable.
-    saveFlow(app, flow("owner-then-design", [{ id: "check", name: "核对", by: "owner" }, { id: "write", name: "写方案", by: { object: "design" } }]), "user");
-    saveFlow(app, flow("owner-then-trials", [{ id: "check", name: "核对", by: "owner" }, { id: "try", name: "试验", by: { object: "trials" } }]), "user");
-    saveFlow(app, flow("plain", [{ id: "work", name: "处理", by: { run: {} } }]), "user");
+    await saveFlow(app, flow("owner-then-design", [{ id: "check", name: "核对", by: "owner" }, { id: "write", name: "写方案", by: { object: "design" } }]), "user");
+    await saveFlow(app, flow("owner-then-trials", [{ id: "check", name: "核对", by: "owner" }, { id: "try", name: "试验", by: { object: "trials" } }]), "user");
+    await saveFlow(app, flow("plain", [{ id: "work", name: "处理", by: { run: {} } }]), "user");
     for (const [id, stage, note] of [["owner-then-design", "write", /方案功能不可用/], ["owner-then-trials", "try", /研究功能不可用/]] as const) {
-      const item = upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: `关着时开始的 ${id}` }, "user");
+      const item = await upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: `关着时开始的 ${id}` }, "user");
       await startFlow(app, item.id, id, { actor: "owner", userId: "owner" });
-      expect(getStage(app, item.id, "check").state).not.toBe("blocked");
+      expect((await getStage(app, item.id, "check")).state).not.toBe("blocked");
       await ownerAction(app, item.id, "check", "done", "已核对", "owner");
-      expect(getStage(app, item.id, "check").state).toBe("done");
-      expect(getStage(app, item.id, stage)).toMatchObject({ state: "blocked", note: expect.stringMatching(note) });
+      expect((await getStage(app, item.id, "check")).state).toBe("done");
+      expect(await getStage(app, item.id, stage)).toMatchObject({ state: "blocked", note: expect.stringMatching(note) });
     }
-    const plain = upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "关着时开始的普通流程" }, "user");
+    const plain = await upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "关着时开始的普通流程" }, "user");
     await startFlow(app, plain.id, "plain", { actor: "owner", userId: "owner" });
-    expect(getStage(app, plain.id, "work").state).toBe("doing");
-    expect(getRun(app, getStage(app, plain.id, "work").control.runId!)).toMatchObject({ kind: "flow-stage", status: "queued" });
+    expect((await getStage(app, plain.id, "work")).state).toBe("doing");
+    expect(await getRun(app, (await getStage(app, plain.id, "work")).control.runId!)).toMatchObject({ kind: "flow-stage", status: "queued" });
     // What the owner's design kept: its versions; only its tie to the delegation that stopped waiting is gone.
-    after = stored();
+    after = await stored();
     expect(after.design_revisions).toEqual(before.design_revisions);
-    expect(one(app.db, "select work_id from designs where id=?", own.id)).toEqual({ work_id: null });
+    expect(await one(app.db, "select work_id from designs where id=?", own.id)).toEqual({ work_id: null });
     expect({ ...after, designs: [], design_revisions: [] }).toEqual({ ...before, designs: [], design_revisions: [] });
   } finally { await server.close(); app.db.close(); }
 
   // Back on, the same data directory: data and the owner's schedule settings as they were, each registration once.
   writeHomeConfig(home, {});
-  app = testApp(home);
+  app = await testApp(home);
   server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
     expect(registrations()).toEqual(on);
-    ensureDefaultSchedules(app);
-    expect(stored()).toEqual(after);
+    await ensureDefaultSchedules(app);
+    expect(await stored()).toEqual(after);
     for (const id of moduleSchedules) expect((await server.inject("/api/schedules")).json().schedules.filter((s: { id: string }) => s.id === id)).toHaveLength(1);
     for (const url of ["/api/cards", "/api/learn/goals", "/api/insights", `/api/items/${study.item.id}/study`, "/api/designs", `/api/designs/${own.id}`, "/api/evals/status", "/api/replays"]) {
       expect((await server.inject(url)).statusCode, url).toBe(200);
@@ -469,58 +473,58 @@ it("六个一起关走真实重启：入口都撤下，排队的运行取消并�
     expect((await server.inject("/api/peer/commands")).json()).toMatchObject({ insights: expect.any(String), replays: expect.any(String) });
     for (const role of ["tutor", "tech-designer", "replay-judge", "eval-judge"]) expect(loadRole(role, app).name).toBe(role);
     // A lapsed card stays lapsed and a cancelled run cancelled: the owner starts them again.
-    expect(getAsk(app, study.ask).status).toBe("cancelled");
-    expect(getAsk(app, card.id).status).toBe("cancelled");
-    for (const [id, module] of cancelled) expect(getRun(app, id)).toMatchObject({ status: "cancelled", error: `模块 ${module} 已关闭` });
-    expect(triggerSchedule(app, "learn")).toBe(true);
+    expect((await getAsk(app, study.ask)).status).toBe("cancelled");
+    expect((await getAsk(app, card.id)).status).toBe("cancelled");
+    for (const [id, module] of cancelled) expect(await getRun(app, id)).toMatchObject({ status: "cancelled", error: `模块 ${module} 已关闭` });
+    expect(await triggerSchedule(app, "learn")).toBe(true);
     // The design stage stays with the owner until they pick it up: redone, it writes the design it made again.
     await advance(app, written.id);
-    expect(getStage(app, written.id, "write")).toMatchObject({ state: "blocked", note: "方案功能不可用" });
+    expect(await getStage(app, written.id, "write")).toMatchObject({ state: "blocked", note: "方案功能不可用" });
     await ownerAction(app, written.id, "write", "reopen", "方案功能开了，接着写", "owner");
-    const rewrite = getStage(app, written.id, "write");
+    const rewrite = await getStage(app, written.id, "write");
     expect(rewrite.state).toBe("doing");
-    expect(getRun(app, rewrite.control.runId!)).toMatchObject({ kind: "flow-stage", status: "queued", input: { designId: madeDesign } });
-    expect(all(app.db, "select id from designs where item_id=?", written.id)).toEqual([{ id: madeDesign }]);
+    expect(await getRun(app, rewrite.control.runId!)).toMatchObject({ kind: "flow-stage", status: "queued", input: { designId: madeDesign } });
+    expect(await all(app.db, "select id from designs where item_id=?", written.id)).toEqual([{ id: madeDesign }]);
   } finally { await server.close(); app.db.close(); }
   const { receipts } = await generatePrompt("session-first");
   expect(receiptBytes(receipts).equals(fixture("session-first"))).toBe(true);
 }, 360000);
 
 it.each([[["studies", "designs"]], [["studies"]], [["designs"]]] as Id[][][])("流程里 %j 关着：依赖它的阶段停在功能不可用，另一个和不依赖它们的阶段照常", async gone => {
-  const app = testApp(testHome(off(...gone)));
+  const app = await testApp(await testHome(off(...gone)));
   try {
     app.config.flows.autoAdvance = 100;
-    saveFlow(app, flow("owner-then-trials", [{ id: "check", name: "核对", by: "owner" }, { id: "try", name: "试验", by: { object: "trials" } }]), "user");
-    saveFlow(app, flow("owner-then-design", [{ id: "check", name: "核对", by: "owner" }, { id: "write", name: "写方案", by: { object: "design" } }, { id: "end", name: "收尾", by: "owner" }]), "user");
-    saveFlow(app, flow("plain", [{ id: "work", name: "处理", by: { run: {} } }]), "user");
+    await saveFlow(app, flow("owner-then-trials", [{ id: "check", name: "核对", by: "owner" }, { id: "try", name: "试验", by: { object: "trials" } }]), "user");
+    await saveFlow(app, flow("owner-then-design", [{ id: "check", name: "核对", by: "owner" }, { id: "write", name: "写方案", by: { object: "design" } }, { id: "end", name: "收尾", by: "owner" }]), "user");
+    await saveFlow(app, flow("plain", [{ id: "work", name: "处理", by: { run: {} } }]), "user");
     const started = async (id: string) => {
-      const item = upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: `示例 ${id}` }, "user");
+      const item = await upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: `示例 ${id}` }, "user");
       await startFlow(app, item.id, id, { actor: "owner", userId: "owner" });
       if (id !== "plain") await ownerAction(app, item.id, "check", "done", "已核对", "owner");
       return item.id;
     };
     const tried = await started("owner-then-trials");
-    if (gone.includes("studies")) expect(getStage(app, tried, "try")).toMatchObject({ state: "blocked", note: "无法开始：研究功能不可用" });
-    else expect(getStage(app, tried, "try")).toMatchObject({ state: "done" });
+    if (gone.includes("studies")) expect(await getStage(app, tried, "try")).toMatchObject({ state: "blocked", note: "无法开始：研究功能不可用" });
+    else expect(await getStage(app, tried, "try")).toMatchObject({ state: "done" });
     const written = await started("owner-then-design");
-    if (gone.includes("designs")) expect(getStage(app, written, "write")).toMatchObject({ state: "blocked", note: expect.stringContaining("方案功能不可用") });
+    if (gone.includes("designs")) expect(await getStage(app, written, "write")).toMatchObject({ state: "blocked", note: expect.stringContaining("方案功能不可用") });
     else {
-      expect(getStage(app, written, "write").state).toBe("doing");
-      expect(all(app.db, "select id from designs where item_id=?", written)).toHaveLength(1);
+      expect((await getStage(app, written, "write")).state).toBe("doing");
+      expect(await all(app.db, "select id from designs where item_id=?", written)).toHaveLength(1);
     }
     const plain = await started("plain");
-    expect(getStage(app, plain, "work").state).toBe("doing");
-    expect(getRun(app, getStage(app, plain, "work").control.runId!)).toMatchObject({ kind: "flow-stage", status: "queued" });
+    expect((await getStage(app, plain, "work")).state).toBe("doing");
+    expect(await getRun(app, (await getStage(app, plain, "work")).control.runId!)).toMatchObject({ kind: "flow-stage", status: "queued" });
   } finally { app.db.close(); }
 }, 120000);
 
 it("评测关而研究开：研究的试验照常跑完、交结果，不录工具录像", async () => {
-  const app = testApp(testHome(off("improve")));
+  const app = await testApp(await testHome(off("improve")));
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
     app.config.flows.autoAdvance = 100;
-    const item = upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "示例研究" }, "user");
-    saveFlow(app, flow("trial-run", [
+    const item = await upsertItem(app, undefined, { spaceId: "personal", kind: "watch", title: "示例研究" }, "user");
+    await saveFlow(app, flow("trial-run", [
       { id: "plan", name: "定方向", by: { run: {} }, tools: ["propose_directions"] },
       { id: "try", name: "试验", by: { object: "trials" } },
       { id: "check", name: "核对", by: "owner" },
@@ -528,56 +532,56 @@ it("评测关而研究开：研究的试验照常跑完、交结果，不录工�
     await startFlow(app, item.id, "trial-run", { actor: "owner", userId: "owner" });
     const stage = (id: string) => getStage(app, item.id, id);
     await proposeDirections(app, { item: item.id, directions: [{ goal: "核对退出码", approach: "运行示例", acceptance: "逐项通过", trials: [{ object: "示例命令", check: "检查退出码" }] }] },
-      { actor: "assistant", userId: "owner", runId: stage("plan").control.runId });
-    await answerAsk(app, stage("plan").askId!, { choice: 0, text: "仅用测试样本", by: "owner" });
-    const trialRun = stage("try").control.runId!;
-    expect(getRun(app, trialRun)).toMatchObject({ kind: "study-trial", status: "queued" });
+      { actor: "assistant", userId: "owner", runId: (await stage("plan")).control.runId });
+    await answerAsk(app, (await stage("plan")).askId!, { choice: 0, text: "仅用测试样本", by: "owner" });
+    const trialRun = (await stage("try")).control.runId!;
+    expect(await getRun(app, trialRun)).toMatchObject({ kind: "study-trial", status: "queued" });
     const tools: Set<string>[] = [];
     vi.spyOn(runner, "runRole").mockImplementation(async (app, input) => {
-      const prepared = prepareRun(app, { ...input, actor: { role: input.role! } });
+      const prepared = await prepareRun(app, { ...input, actor: { role: input.role! } });
       tools.push(prepared.tools);
       const ctx: ToolContext = { app, runId: input.runId!, spaceId: "personal", spaces: ["personal"], writable: ["personal"], tools: prepared.tools, actor: "agent", userId: "owner", role: "assistant" };
-      const said = await callTool(ctx, "trial_report", { trial: stage("try").control.trialId, result: "passed", summary: "按步骤执行，关键输出可复现" });
+      const said = await callTool(ctx, "trial_report", { trial: (await stage("try")).control.trialId, result: "passed", summary: "按步骤执行，关键输出可复现" });
       if (said.isError) throw new Error(said.text);
       return reply as Awaited<ReturnType<typeof runner.runRole>>;
     });
-    run(app.db, "update runs set status='running',started_at=? where id=?", now(), trialRun);
-    await __testHandlers.get("study-trial")!({ app, run: getRun(app, trialRun), signal: new AbortController().signal, event() {}, output() {} });
+    await run(app.db, "update runs set status='running',started_at=? where id=?", now(), trialRun);
+    await __testHandlers.get("study-trial")!({ app, run: await getRun(app, trialRun), signal: new AbortController().signal, event() {}, output() {} });
     expect(tools).toHaveLength(1);
     expect(tools[0].has("trial_report")).toBe(true);
     expect(tools[0].has("collect_eval_case")).toBe(false);
-    expect(trials(app, item.id)[0]).toMatchObject({ state: "reported", result: "passed" });
-    expect(isTaped(app, trialRun)).toBe(false);
-    run(app.db, "update runs set status='done',finished_at=? where id=?", now(), trialRun);
+    expect((await trials(app, item.id))[0]).toMatchObject({ state: "reported", result: "passed" });
+    expect(await isTaped(app, trialRun)).toBe(false);
+    await run(app.db, "update runs set status='done',finished_at=? where id=?", now(), trialRun);
     await advance(app, item.id);
-    expect(stage("try").state).toBe("done");
-    expect(stage("check").state).not.toBe("blocked");
+    expect((await stage("try")).state).toBe("done");
+    expect((await stage("check")).state).not.toBe("blocked");
   } finally { await server.close(); app.db.close(); }
 }, 120000);
 
 it("方案关而编码开：交办直接编码，continue_code_run 照常排下一轮，提示里没有方案", async () => {
-  const app = testApp(testHome(off("designs")));
+  const app = await testApp(await testHome(off("designs")));
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
-    const ask = workspace(app);
+    const ask = await workspace(app);
     const seen = turns();
-    const first = delegation(app, ask, "调整功能");
+    const first = await delegation(app, ask, "调整功能");
     expect((await round(app, first)).verdict).toBe("no-changes");
-    run(app.db, "update runs set status='done', finished_at=? where id=?", now(), first.id);
+    await run(app.db, "update runs set status='done', finished_at=? where id=?", now(), first.id);
     const said = await callTool(agentCtx(app, ask.id), "continue_code_run", { run_id: first.id, task: "再补一个示例" });
     expect(said.isError, said.text).toBe(false);
-    const next = one<{ id: string }>(app.db, "select id from runs where kind='code' and status='queued' and id<>?", first.id);
+    const next = await one<{ id: string }>(app.db, "select id from runs where kind='code' and status='queued' and id<>?", first.id);
     expect(next).toBeTruthy();
-    expect((await round(app, getRun(app, next!.id))).verdict).toBe("no-changes");
+    expect((await round(app, await getRun(app, next!.id))).verdict).toBe("no-changes");
     expect(seen.map(t => t.role)).toEqual(["coder", "coder"]);
     expect(seen[1].task).toContain("再补一个示例");
     for (const t of seen) expect(t.tools.has("submit_design") || t.tools.has("settle_design")).toBe(false);
-    expect(all(app.db, "select id from designs")).toEqual([]);
+    expect(await all(app.db, "select id from designs")).toEqual([]);
   } finally { await server.close(); app.db.close(); }
 }, 120000);
 
 it("洞察开、学习研究评测关：数据页、多设备命令、简报和“学到了什么”照常", async () => {
-  const app = testApp(testHome(off("learn", "studies", "improve")));
+  const app = await testApp(await testHome(off("learn", "studies", "improve")));
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
     expect((await server.inject("/api/insights")).statusCode).toBe(200);
@@ -586,18 +590,18 @@ it("洞察开、学习研究评测关：数据页、多设备命令、简报和�
     expect(extensions("briefSections")).toEqual([]);
     const tasks: string[] = [];
     vi.spyOn(runner, "runRole").mockImplementation(async (app, input) => {
-      prepareRun(app, { ...input, actor: { role: input.role! } });
+      await prepareRun(app, { ...input, actor: { role: input.role! } });
       tasks.push(input.task);
       return reply as Awaited<ReturnType<typeof runner.runRole>>;
     });
-    const brief = createRun(app, { kind: "brief", title: "简报", userId: "owner" });
+    const brief = await createRun(app, { kind: "brief", title: "简报", userId: "owner" });
     await __testHandlers.get("brief")!({ app, run: brief, signal: new AbortController().signal, event() {}, output() {} });
     expect(tasks).toHaveLength(1);
     expect(tasks[0]).toContain("时间范围：");
     expect(tasks[0]).not.toMatch(/张卡片到期待复习|上一轮的探索/);
-    ensureDefaultSchedules(app);
-    writePage(app, "personal", "example", { meta: { title: "项目 A" }, body: "示例内容" }, { actor: "agent" });
-    expect(triggerSchedule(app, "learning-digest")).toBe(true);
-    await expect.poll(() => all(app.db, "select id from notifications where title like 'omem 学到了什么%'").length).toBe(1);
+    await ensureDefaultSchedules(app);
+    await writePage(app, "personal", "example", { meta: { title: "项目 A" }, body: "示例内容" }, { actor: "agent" });
+    expect(await triggerSchedule(app, "learning-digest")).toBe(true);
+    await expect.poll(async () => (await all(app.db, "select id from notifications where title like 'omem 学到了什么%'")).length).toBe(1);
   } finally { await server.close(); app.db.close(); }
 }, 120000);

@@ -14,6 +14,7 @@
  * needs that the finding's space is readable. “忽略并记成例外” does not touch the spec: it makes a
  * proposal (spec-proposals.ts) a person with `uidesign.spec.edit` accepts or not.
  */
+import { seqFlatMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx } from "../../core/db.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
@@ -93,8 +94,8 @@ const toFinding = (r: FindingRow): StoredFinding => {
 const sameness = (f: Pick<Finding, "rule" | "file" | "node" | "actual" | "expected">) => [f.rule, f.file ?? "", f.node ?? "", f.actual ?? "", f.expected ?? ""].join("\u0001");
 
 /** The last check of a target (of this kind) that checked something (not one whose spec did not read), or null. */
-export function lastCheckOf(app: App, target: string, kind: CheckKind): UiCheck | null {
-  const r = one<CheckRow>(app.db, "select * from uidesign_checks where target = ? and kind = ? and outcome <> 'unchecked' order by created_at desc, id desc limit 1", target, kind);
+export async function lastCheckOf(app: App, target: string, kind: CheckKind): Promise<UiCheck | null> {
+  const r = await one<CheckRow>(app.db, "select * from uidesign_checks where target = ? and kind = ? and outcome <> 'unchecked' order by created_at desc, id desc limit 1", target, kind);
   return r ? toCheck(r) : null;
 }
 
@@ -102,10 +103,10 @@ export function lastCheckOf(app: App, target: string, kind: CheckKind): UiCheck 
  * Findings with what people decided on the target's last check carried over: an ignored one stays
  * ignored (its note too). A fixed one that is found again is open: it was not fixed.
  */
-export function carryStatus(app: App, target: string, kind: CheckKind, findings: Finding[]): Finding[] {
-  const last = lastCheckOf(app, target, kind);
+export async function carryStatus(app: App, target: string, kind: CheckKind, findings: Finding[]): Promise<Finding[]> {
+  const last = await lastCheckOf(app, target, kind);
   if (!last) return findings;
-  const before = all<FindingRow>(app.db, "select * from uidesign_findings where check_id = ? and status = 'ignored' limit 5000", last.id);
+  const before = await all<FindingRow>(app.db, "select * from uidesign_findings where check_id = ? and status = 'ignored' limit 5000", last.id);
   if (!before.length) return findings;
   const byId = new Map(before.map((r) => [r.finding_id, r]));
   const byWhat = new Map<string, FindingRow[]>();
@@ -144,34 +145,34 @@ export type NewCheck = {
 const MAX_KEPT = 2000;
 
 /** Keep one check and its findings (statuses as given: call carryStatus first). */
-export function recordCheck(app: App, c: NewCheck): UiCheck {
+export async function recordCheck(app: App, c: NewCheck): Promise<UiCheck> {
   const id = newId("uck");
   const at = now();
   const kept = c.findings.slice(0, MAX_KEPT);
   const summary = summarize(c.findings, { ...c.summary, ...(c.findings.length > MAX_KEPT ? { note: `${c.summary?.note ? `${c.summary.note}；` : ""}只存了前 ${MAX_KEPT} 条问题，共 ${c.findings.length} 条` } : {}) });
-  tx(app.db, () => {
-    run(app.db, `insert into uidesign_checks(id,space_id,run_id,work_id,task_seq,kind,target,scene,spec,probe_id,baseline,baseline_probe_id,outcome,summary,created_by,created_at)
+  await tx(app.db, async () => {
+    await run(app.db, `insert into uidesign_checks(id,space_id,run_id,work_id,task_seq,kind,target,scene,spec,probe_id,baseline,baseline_probe_id,outcome,summary,created_by,created_at)
       values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, c.spaceId, c.runId, c.workId ?? null, c.taskSeq ?? null, c.kind, c.target, c.scene ?? null, c.spec ?? null,
     c.probeId ?? null, c.baseline ?? null, c.baselineProbeId ?? null, c.outcome, JSON.stringify(summary), c.by, at);
     for (const f of kept) {
-      run(app.db, `insert into uidesign_findings(id,check_id,space_id,finding_id,rule,layer,level,node,file,line,expected,actual,delta,fix,shot,status,note,status_by,status_at,updated_at)
+      await run(app.db, `insert into uidesign_findings(id,check_id,space_id,finding_id,rule,layer,level,node,file,line,expected,actual,delta,fix,shot,status,note,status_by,status_at,updated_at)
         values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,null,null,?)`, newId("ufd"), id, c.spaceId, f.id, f.rule, f.layer, f.level, f.node ?? null, f.file ?? null, f.line ?? null,
       f.expected ?? null, f.actual ?? null, f.delta ?? null, f.fix ?? null, f.shot ?? null, f.status, f.note ?? null, at);
     }
   });
-  app.emit({ type: "changed", entity: "uidesign-check", id, spaceId: c.spaceId });
+  await app.emit({ type: "changed", entity: "uidesign-check", id, spaceId: c.spaceId });
   return getCheck(app, id);
 }
 
-export function getCheck(app: App, id: string): UiCheck {
-  const r = one<CheckRow>(app.db, "select * from uidesign_checks where id = ?", id);
+export async function getCheck(app: App, id: string): Promise<UiCheck> {
+  const r = await one<CheckRow>(app.db, "select * from uidesign_checks where id = ?", id);
   if (!r) throw new HttpError(404, `没有这次检查：${id}`);
   return toCheck(r);
 }
 
 /** A check a person (their readable spaces, null: all) may see; 404 otherwise. */
-export function readCheck(app: App, spaces: string[] | null, id: string): UiCheck {
-  const c = getCheck(app, id);
+export async function readCheck(app: App, spaces: string[] | null, id: string): Promise<UiCheck> {
+  const c = await getCheck(app, id);
   if (spaces && !spaces.includes(c.spaceId)) throw new HttpError(404, `没有这次检查：${id}`);
   return c;
 }
@@ -179,16 +180,16 @@ export function readCheck(app: App, spaces: string[] | null, id: string): UiChec
 export type CheckQuery = { space?: string; work?: string; run?: string; target?: string; kind?: CheckKind; limit?: number };
 
 /** Checks newest first, in the readable spaces; one space at a time by its index. */
-export function listChecks(app: App, spaces: string[] | null, q: CheckQuery = {}): UiCheck[] {
+export async function listChecks(app: App, spaces: string[] | null, q: CheckQuery = {}): Promise<UiCheck[]> {
   const limit = Math.min(Math.max(q.limit ?? 50, 1), 200);
   if (q.space && spaces && !spaces.includes(q.space)) throw new HttpError(403, "不能看这个空间");
   const filter = (rows: CheckRow[]) => rows.filter((r) => (!q.kind || r.kind === q.kind) && (!q.run || r.run_id === q.run) && (!spaces || spaces.includes(r.space_id)));
   let rows: CheckRow[];
-  if (q.work) rows = filter(all<CheckRow>(app.db, "select * from uidesign_checks where work_id = ? order by created_at desc limit ?", q.work, limit * 4));
-  else if (q.target) rows = filter(all<CheckRow>(app.db, "select * from uidesign_checks where target = ? order by created_at desc limit ?", q.target, limit * 4));
+  if (q.work) rows = filter(await all<CheckRow>(app.db, "select * from uidesign_checks where work_id = ? order by created_at desc limit ?", q.work, limit * 4));
+  else if (q.target) rows = filter(await all<CheckRow>(app.db, "select * from uidesign_checks where target = ? order by created_at desc limit ?", q.target, limit * 4));
   else {
     const inSpace = (s: string) => all<CheckRow>(app.db, "select * from uidesign_checks where space_id = ? order by created_at desc limit ?", s, limit * 4);
-    rows = filter(q.space ? inSpace(q.space) : spaces ? spaces.flatMap(inSpace) : all<CheckRow>(app.db, "select * from uidesign_checks order by created_at desc limit ?", limit * 4));
+    rows = filter(q.space ? await inSpace(q.space) : spaces ? await seqFlatMap(spaces, inSpace) : await all<CheckRow>(app.db, "select * from uidesign_checks order by created_at desc limit ?", limit * 4));
   }
   return rows.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)).slice(0, limit).map(toCheck);
 }
@@ -197,17 +198,17 @@ const LEVEL_ORDER: Record<FindingLevel, number> = { error: 0, warn: 1, design: 2
 const byLevel = (a: StoredFinding, b: StoredFinding) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || (a.file ?? "").localeCompare(b.file ?? "") || (a.line ?? 0) - (b.line ?? 0) || a.rule.localeCompare(b.rule);
 
 /** The findings of one check, errors first. */
-export function checkFindings(app: App, checkId: string, status?: FindingStatus): StoredFinding[] {
-  return all<FindingRow>(app.db, "select * from uidesign_findings where check_id = ? and (? is null or status = ?) limit 5000", checkId, status ?? null, status ?? null).map(toFinding).sort(byLevel);
+export async function checkFindings(app: App, checkId: string, status?: FindingStatus): Promise<StoredFinding[]> {
+  return (await all<FindingRow>(app.db, "select * from uidesign_findings where check_id = ? and (? is null or status = ?) limit 5000", checkId, status ?? null, status ?? null)).map(toFinding).sort(byLevel);
 }
 
 /** Findings by status across the readable spaces (newest change first). */
-export function listFindings(app: App, spaces: string[] | null, q: { space?: string; status?: FindingStatus; limit?: number } = {}): StoredFinding[] {
+export async function listFindings(app: App, spaces: string[] | null, q: { space?: string; status?: FindingStatus; limit?: number } = {}): Promise<StoredFinding[]> {
   const limit = Math.min(Math.max(q.limit ?? 100, 1), 500);
   if (q.space && spaces && !spaces.includes(q.space)) throw new HttpError(403, "不能看这个空间");
   const status = q.status ?? "open";
   const inSpace = (s: string) => all<FindingRow>(app.db, "select * from uidesign_findings where space_id = ? and status = ? order by updated_at desc limit ?", s, status, limit);
-  const rows = q.space ? inSpace(q.space) : spaces ? spaces.flatMap(inSpace) : all<FindingRow>(app.db, "select * from uidesign_findings where status = ? order by updated_at desc limit ?", status, limit);
+  const rows = q.space ? await inSpace(q.space) : spaces ? await seqFlatMap(spaces, inSpace) : await all<FindingRow>(app.db, "select * from uidesign_findings where status = ? order by updated_at desc limit ?", status, limit);
   return rows.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, limit).map(toFinding);
 }
 
@@ -245,12 +246,12 @@ function exceptionOf(app: App, f: StoredFinding, c: UiCheck, reason: string, by:
  * by the caller (`spaces`, null: all). `exception`: ignored and proposed to the spec as an exception
  * (needs a note: the reason); the proposal waits for someone with `uidesign.spec.edit`.
  */
-export function updateFindings(app: App, by: { userId: string; runId: string | null; conversationId: string | null }, spaces: string[] | null, updates: FindingUpdate[]): UpdateResult[] {
+export async function updateFindings(app: App, by: { userId: string; runId: string | null; conversationId: string | null }, spaces: string[] | null, updates: FindingUpdate[]): Promise<UpdateResult[]> {
   const at = now();
   const out: UpdateResult[] = [];
   const touched = new Set<string>();
   for (const u of updates) {
-    const r = one<FindingRow>(app.db, "select * from uidesign_findings where id = ?", u.id);
+    const r = await one<FindingRow>(app.db, "select * from uidesign_findings where id = ?", u.id);
     if (!r || (spaces && !spaces.includes(r.space_id))) {
       out.push({ id: u.id, status: "open", error: "没有这条问题" });
       continue;
@@ -267,31 +268,31 @@ export function updateFindings(app: App, by: { userId: string; runId: string | n
         continue;
       }
       try {
-        const c = getCheck(app, r.check_id);
+        const c = await getCheck(app, r.check_id);
         const value = exceptionOf(app, toFinding(r), c, note, by.userId);
         // The spec the check used, when it used one (a page check, a source check of one spec); a source
         // check over several (comma-joined) leaves it to the finding's file (spec-proposals.ts).
         // A spec the space no longer uses is left out too: then the default one, as before.
         const single = c.spec && !c.spec.includes(",") ? c.spec : undefined;
-        const used = single && spaceSpecs(app, r.space_id).some((s) => specChain(app, s.name).includes(single)) ? single : undefined;
-        proposal = proposeSpecChange(app, { space: r.space_id, ...(used ? { spec: used } : {}), change: { kind: "exception", reason: note, evidence: [`uidesign-check:${c.id}`], value } }, by).id;
+        const used = single && (await spaceSpecs(app, r.space_id)).some((s) => specChain(app, s.name).includes(single)) ? single : undefined;
+        proposal = (await proposeSpecChange(app, { space: r.space_id, ...(used ? { spec: used } : {}), change: { kind: "exception", reason: note, evidence: [`uidesign-check:${c.id}`], value } }, by)).id;
       } catch (e) {
         out.push({ id: u.id, status: r.status, error: `没能提议例外：${(e as Error).message}` });
         continue;
       }
     }
-    run(app.db, "update uidesign_findings set status = ?, note = coalesce(?, note), status_by = ?, status_at = ?, updated_at = ? where id = ?", u.status, note, by.userId, at, at, u.id);
+    await run(app.db, "update uidesign_findings set status = ?, note = coalesce(?, note), status_by = ?, status_at = ?, updated_at = ? where id = ?", u.status, note, by.userId, at, at, u.id);
     touched.add(r.check_id);
     out.push({ id: u.id, status: u.status, ...(proposal ? { proposal } : {}) });
   }
   for (const id of touched) {
     // Keep the check's counts in step with what is still open.
-    const c = getCheck(app, id);
-    const rows = all<FindingRow>(app.db, "select * from uidesign_findings where check_id = ? limit 5000", id);
+    const c = await getCheck(app, id);
+    const rows = await all<FindingRow>(app.db, "select * from uidesign_findings where check_id = ? limit 5000", id);
     const { files, nodes, note } = c.summary;
     const summary = summarize(rows.map((x) => ({ ...toFinding(x), id: x.finding_id })), { ...(files !== undefined ? { files } : {}), ...(nodes !== undefined ? { nodes } : {}), ...(note ? { note } : {}) });
-    run(app.db, "update uidesign_checks set summary = ? where id = ?", JSON.stringify(summary), id);
-    app.emit({ type: "changed", entity: "uidesign-check", id, spaceId: c.spaceId });
+    await run(app.db, "update uidesign_checks set summary = ? where id = ?", JSON.stringify(summary), id);
+    await app.emit({ type: "changed", entity: "uidesign-check", id, spaceId: c.spaceId });
   }
   return out;
 }

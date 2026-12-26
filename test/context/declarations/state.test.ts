@@ -69,10 +69,10 @@ describe("状态类种类声明", () => {
     }
   });
 
-  it("声明的每张表都在临时 SQLite 库中真实存在", () => {
-    const app = sqliteTestApp();
+  it("声明的每张表都在临时 SQLite 库中真实存在", async () => {
+    const app = await sqliteTestApp();
     try {
-      const tables = new Set(all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table'").map(t => t.name));
+      const tables = new Set((await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table'")).map(t => t.name));
       for (const d of declarations) for (const table of [...d.storage.tables ?? [], ...(d.storage.subsetOf ?? []).flatMap(s => s.tables)]) expect(tables.has(table), `${d.id} 的表 ${table}`).toBe(true);
       expect(items.find(d => d.id === "items")?.storage.tables).toContain("items");
       // 工作线是 items 的子类：共用表写在 subsetOf，独占的只有下一步、跟进的人和里程碑。
@@ -115,8 +115,8 @@ describe("状态类种类声明", () => {
     expect(contextKindsForTool("save_flow", "write")).toEqual(["flows", "asks"]);
   });
 
-  it("焦点只在事项声明组合，预算沿用设置，近况覆盖冷启动和续轮", () => {
-    const app = sqliteTestApp();
+  it("焦点只在事项声明组合，预算沿用设置，近况覆盖冷启动和续轮", async () => {
+    const app = await sqliteTestApp();
     try {
       const focus = declarations.flatMap(d => d.read.injections.map(i => ({ kind: d.id, injection: i }))).filter(i => i.injection.id === "items.focus");
       expect(focus).toHaveLength(1);

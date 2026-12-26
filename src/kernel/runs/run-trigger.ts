@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
 import { OWNER, userName } from "../../core/users.ts";
@@ -32,33 +33,33 @@ export type RunTrigger = {
 export const VIA_LABEL: Record<RunTrigger["via"], string> = { chat: "对话", guest: "访客提问", mention: "有人找你", rule: "规则", schedule: "定时", peer: "同伴设备", member: "成员操作", flow: "流程" };
 
 /** A user of omem as the one behind a run. */
-export function userBy(app: App, id: string): RunTrigger["by"] {
-  return { key: `user:${id}`, name: id === OWNER ? "你" : userName(app, id) };
+export async function userBy(app: App, id: string): Promise<RunTrigger["by"]> {
+  return { key: `user:${id}`, name: id === OWNER ? "你" : await userName(app, id) };
 }
 /** Someone on Feishu who is not a user (a colleague in a group, another bot). */
 export function larkBy(id: string | null | undefined, name: string, bot = false): RunTrigger["by"] {
   return { key: id ? `${bot ? "bot" : "lark"}:${id}` : `name:${name}`, name: name || (bot ? "机器人" : "有人") };
 }
 
-// A trigger for runs created during a synchronous step (a schedule's runner): the next createRun without one takes it.
-let ambient: RunTrigger | null = null;
-export function withTrigger<T>(trigger: RunTrigger, fn: () => T): T {
-  const prev = ambient;
-  ambient = trigger;
+// A trigger for the runs a step creates (a schedule's runner): a createRun without one takes it, until the step is over.
+const ambient = new AsyncLocalStorage<{ trigger: RunTrigger | null }>();
+export async function withTrigger<T>(trigger: RunTrigger, fn: () => T | Promise<T>): Promise<T> {
+  const step: { trigger: RunTrigger | null } = { trigger };
   try {
-    return fn();
+    return await ambient.run(step, fn);
   } finally {
-    ambient = prev;
+    // What it left running goes on without it.
+    step.trigger = null;
   }
 }
 
-/** Whether this synchronous step is a schedule's own firing (not “run now” on the settings page). */
-export const firedBySchedule = () => ambient?.via === "schedule";
+/** Whether this step is a schedule's own firing (not “run now” on the settings page). */
+export const firedBySchedule = () => ambient.getStore()?.trigger?.via === "schedule";
 
 type NewRun = { kind: string; input?: Record<string, unknown>; parentId?: string | null; userId: string; trigger?: RunTrigger | null };
 
 /** The trigger of a run about to be created (null: the system's own work, nobody in particular). */
-export function triggerFor(app: App, r: NewRun): RunTrigger | null {
+export async function triggerFor(app: App, r: NewRun): Promise<RunTrigger | null> {
   if (r.trigger !== undefined) return r.trigger;
   const input = r.input ?? {};
   if (r.kind === "guest" && typeof input.senderName === "string")
@@ -68,22 +69,23 @@ export function triggerFor(app: App, r: NewRun): RunTrigger | null {
   const rule = (input.rule as { id?: string; name?: string } | undefined) ?? (typeof input.ruleId === "string" ? { id: input.ruleId } : undefined);
   if (rule?.id) {
     const e = input.event as { sender?: { id?: string; name: string; kind?: string }; chat?: { name: string } } | undefined;
-    const name = rule.name ?? one<{ name: string }>(app.db, "select name from rules where id = ?", rule.id)?.name ?? rule.id;
+    const name = rule.name ?? (await one<{ name: string }>(app.db, "select name from rules where id = ?", rule.id))?.name ?? rule.id;
     return {
       via: "rule",
       source: { kind: "rule", id: rule.id, name },
-      ...(e?.sender?.name && e.sender.kind !== "owner" ? { by: larkBy(e.sender.id, e.sender.name, e.sender.kind === "bot") } : e?.sender?.kind === "owner" ? { by: userBy(app, r.userId) } : {}),
+      ...(e?.sender?.name && e.sender.kind !== "owner" ? { by: larkBy(e.sender.id, e.sender.name, e.sender.kind === "bot") } : e?.sender?.kind === "owner" ? { by: await userBy(app, r.userId) } : {}),
       ...(e?.chat?.name ? { where: e.chat.name } : {}),
     };
   }
-  if (ambient) return ambient;
+  const step = ambient.getStore()?.trigger;
+  if (step) return step;
   // Started by another run (a delegation, a follow-up): whoever was behind that one.
   if (r.parentId) {
-    const p = one<{ trigger: string | null }>(app.db, "select trigger from runs where id = ?", r.parentId)?.trigger;
+    const p = (await one<{ trigger: string | null }>(app.db, "select trigger from runs where id = ?", r.parentId))?.trigger;
     const t = p ? json<RunTrigger | null>(p, null) : null;
     if (t) return { ...t, followUp: input.wake ? "wake" : "child" };
   }
-  if (r.userId && r.userId !== OWNER) return { via: "member", by: userBy(app, r.userId) };
+  if (r.userId && r.userId !== OWNER) return { via: "member", by: await userBy(app, r.userId) };
   return null;
 }
 
@@ -103,9 +105,9 @@ export function withFollowUp(t: RunTrigger | null, run: { parentId: string | nul
  * name sometimes), so people go by name (`name:<name>`); the owner stays `user:owner`. `ways`: how
  * many of their runs came each way (chat = asking the assistant, mention = looking for the owner…).
  */
-export function triggerers(app: App, opts: { days?: number; visibleTo?: string } = {}) {
+export async function triggerers(app: App, opts: { days?: number; visibleTo?: string } = {}) {
   const since = new Date(Date.now() - (opts.days ?? 30) * 86400_000).toISOString();
-  const rows = all<{ key: string; name: string | null; via: string | null; n: number; last: string }>(app.db,
+  const rows = await all<{ key: string; name: string | null; via: string | null; n: number; last: string }>(app.db,
     `select case when trigger_by = 'user:owner' then trigger_by else 'name:' || coalesce(json_extract(trigger, '$.by.name'), trigger_by) end key,
        max(json_extract(trigger, '$.by.name')) name, json_extract(trigger, '$.via') via, count(*) n, max(created_at) last from runs
       where trigger_by is not null and created_at > ? and ${FIRST_HAND} ${opts.visibleTo ? "and coalesce(user_id, 'owner') = ?" : ""} group by key, via`,

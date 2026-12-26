@@ -72,37 +72,37 @@ export function workCalendar(app: App, id: string) {
   if (!c) throw new HttpError(400, "工作时间口径不存在");
   return c;
 }
-export function calendarDays(app: App, calendarId: string, year: number): HolidayDay[] {
+export async function calendarDays(app: App, calendarId: string, year: number): Promise<HolidayDay[]> {
   const c = workCalendar(app, calendarId);
   if (!Number.isInteger(year) || year < 1 || year > 9998) throw new HttpError(400, "年份须为 1–9998");
-  const days = new Map(holidayYear(app, c.id, year).days);
+  const days = new Map((await holidayYear(app, c.id, year)).days);
   for (const date of c.holidays.add) if (+date.slice(0, 4) === year) days.set(date, { date, off: true, name: null, sources: ["manual:add"] });
   for (const date of c.holidays.remove) if (+date.slice(0, 4) === year) days.set(date, { date, off: false, name: null, sources: ["manual:remove"] });
   return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 /** 这一天是不是工作日：手工加减的日子优先，再看节假日表，都没有时看口径里的星期。`dateMs` 是当天的 UTC 零点。 */
-function dayOf(app: App, c: WorkCalendar, dateMs: number) {
+async function dayOf(app: App, c: WorkCalendar, dateMs: number) {
   const date = new Date(dateMs).toISOString().slice(0, 10);
-  const table = holidayYear(app, c.id, +date.slice(0, 4));
+  const table = await holidayYear(app, c.id, +date.slice(0, 4));
   let h = table.days.get(date);
   if (c.holidays.add.includes(date)) h = { date, off: true, name: null, sources: ["manual:add"] };
   if (c.holidays.remove.includes(date)) h = { date, off: false, name: null, sources: ["manual:remove"] };
   return { date, h, missing: table.missing, workingDay: h ? !h.off : c.days.includes(new Date(dateMs).getUTCDay() || 7) };
 }
 /** 默认口径下，从 `from` 的第二天到 `to` 当天有几个工作日。同一天是 0。 */
-export function workdaysSince(app: App, from: string | number | Date, to: string | number | Date): number {
+export async function workdaysSince(app: App, from: string | number | Date, to: string | number | Date): Promise<number> {
   const c = workCalendar(app, app.config.workHours.default), zone = c.timeZone ?? app.config.timezone;
   const last = Math.floor(wall(new Date(to).getTime(), zone) / DAY) * DAY;
   let days = 0;
-  for (let at = (Math.floor(wall(new Date(from).getTime(), zone) / DAY) + 1) * DAY; at <= last; at += DAY) days += Number(dayOf(app, c, at).workingDay);
+  for (let at = (Math.floor(wall(new Date(from).getTime(), zone) / DAY) + 1) * DAY; at <= last; at += DAY) days += Number((await dayOf(app, c, at)).workingDay);
   return days;
 }
 /** 默认口径下，`at` 是工作日时返回当地的钟点，不是工作日返回 null。 */
-export function workdayHour(app: App, at: Date): number | null {
+export async function workdayHour(app: App, at: Date): Promise<number | null> {
   const c = workCalendar(app, app.config.workHours.default), local = wall(at.getTime(), c.timeZone ?? app.config.timezone);
-  return dayOf(app, c, Math.floor(local / DAY) * DAY).workingDay ? new Date(local).getUTCHours() : null;
+  return (await dayOf(app, c, Math.floor(local / DAY) * DAY)).workingDay ? new Date(local).getUTCHours() : null;
 }
-export function breakdown(app: App, calendarId: string, from: string | number | Date, to: string | number | Date): WorkDayBreakdown[] {
+export async function breakdown(app: App, calendarId: string, from: string | number | Date, to: string | number | Date): Promise<WorkDayBreakdown[]> {
   const c = workCalendar(app, calendarId), zone = c.timeZone ?? app.config.timezone;
   const begin = new Date(from).getTime(), end = new Date(to).getTime();
   if (!Number.isFinite(begin) || !Number.isFinite(end)) throw new HttpError(400, "开始和结束须为有效时刻");
@@ -113,7 +113,7 @@ export function breakdown(app: App, calendarId: string, from: string | number | 
   const last = Math.floor(wall(end - 1, zone) / DAY) * DAY;
   const result: WorkDayBreakdown[] = [];
   for (; dateMs <= last; dateMs += DAY) {
-    const { date, h, missing, workingDay } = dayOf(app, c, dateMs);
+    const { date, h, missing, workingDay } = await dayOf(app, c, dateMs);
     const d: WorkDayBreakdown = { date, work: [], deducted: [], holiday: !!h?.off, workingDay, sources: h?.sources ?? [], name: h?.name ?? null, missingSources: missing, workedMs: 0 };
     if (workingDay) {
       const times = intervals(app, c, date, zone);
@@ -133,10 +133,10 @@ export function breakdown(app: App, calendarId: string, from: string | number | 
   return result;
 }
 /** 默认口径下，`from` 到 `to` 之间上班的时段，按先后。午休这类休息算在里面，早于 `to` 一年多的部分不看。 */
-export function workSpans(app: App, from: number, to: number): Interval[] {
-  return merge(breakdown(app, app.config.workHours.default, Math.max(from, to - 399 * DAY), to)
+export async function workSpans(app: App, from: number, to: number): Promise<Interval[]> {
+  return merge((await breakdown(app, app.config.workHours.default, Math.max(from, to - 399 * DAY), to))
     .flatMap(d => [...d.work, ...d.deducted].map(r => ({ from: Date.parse(r.from), to: Date.parse(r.to) }))));
 }
-export function workedMs(app: App, calendarId: string, from: string | number | Date, to: string | number | Date): number {
-  return breakdown(app, calendarId, from, to).reduce((sum, d) => sum + d.workedMs, 0);
+export async function workedMs(app: App, calendarId: string, from: string | number | Date, to: string | number | Date): Promise<number> {
+  return (await breakdown(app, calendarId, from, to)).reduce((sum, d) => sum + d.workedMs, 0);
 }

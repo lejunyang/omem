@@ -15,46 +15,46 @@ describe("front desk in Feishu topics", async () => {
   const { app, lastCall, prompts, ready, release } = await frontFixture();
 
   /** A rule's run on a message posted in the chat itself: its topic is opened by the answer, so the trigger has none. */
-  function ruleOn(chatId: string, triggers: { messageId: string | null; topicId: string | null }[], rule: Record<string, unknown> = {}) {
-    const r = createRun(app, { userId: "owner", kind: "agent", lane: `rule:refund-rule:${chatId}`, title: "规则", spaceId: "personal", notBefore: future,
+  async function ruleOn(chatId: string, triggers: { messageId: string | null; topicId: string | null }[], rule: Record<string, unknown> = {}) {
+    const r = await createRun(app, { userId: "owner", kind: "agent", lane: `rule:refund-rule:${chatId}`, title: "规则", spaceId: "personal", notBefore: future,
       input: { rule: { id: "refund-rule", name: "退款规则", ...rule }, spec: "assistant", task: "核对退款", lark: { chats: [chatId] },
         assistantScope: { userId: "owner", spaces: null, denyTools: [], lark: { chats: [chatId] } },
         triggers: triggers.map((t, i) => ({ ...t, at: new Date().toISOString(), summary: `第 ${i + 1} 笔退款`, publicSummary: `第 ${i + 1} 笔退款` })) } });
-    run(app.db, "update runs set status='running',started_at=? where id=?", new Date().toISOString(), r.id);
+    await run(app.db, "update runs set status='running',started_at=? where id=?", new Date().toISOString(), r.id);
     return { r, close: () => run(app.db, "update runs set status='done' where id=?", r.id) };
   }
   const group = (chatId: string) => ({ userId: "owner", channel: "lark", chatId, isGroup: true, addressedToBot: true, mergeMs: 0 });
 
   it("knows a rule run's topic by the message it started from", async () => {
     const chat = "oc_places";
-    const { r, close } = ruleOn(chat, [{ messageId: "om_first", topicId: null }, { messageId: "om_second", topicId: null }]);
-    run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,content,create_ms) values('om_second',?,'omt_second','第 2 笔退款',1)", chat);
+    const { r, close } = await ruleOn(chat, [{ messageId: "om_first", topicId: null }, { messageId: "om_second", topicId: null }]);
+    await run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,content,create_ms) values('om_second',?,'omt_second','第 2 笔退款',1)", chat);
     try {
       const elsewhere = [{ topicId: "omt_other", topicRootId: "om_other" }, { topicId: "omt_unknown" }, {}];
       for (const [i, at] of elsewhere.entries()) {
         const got = await receive(app, { ...group(chat), ...at, text: "另一笔也改一下", externalMessageId: `om_else_${i}`, mergeMs: 60_000 });
-        expect(getRun(app, got.runId!).kind).toBe("ask");
-        cancelRun(app, got.runId!);
+        expect((await getRun(app, got.runId!)).kind).toBe("ask");
+        await cancelRun(app, got.runId!);
       }
       for (const [i, at] of [{ topicId: "omt_first", topicRootId: "om_first" }, { topicId: "omt_second" }].entries()) {
         const got = await receive(app, { ...group(chat), ...at, text: "进展怎样", externalMessageId: `om_here_${i}` });
         expect(await waitForRun(app, got.runId!)).toMatchObject({ kind: "front", input: { workingRunIds: [r.id] } });
       }
-    } finally { close(); }
+    } finally { await close(); }
   });
 
   it("a rule run without a trigger message holds no topic", async () => {
-    const { close } = ruleOn("oc_timed", [{ messageId: null, topicId: null }]);
+    const { close } = await ruleOn("oc_timed", [{ messageId: null, topicId: null }]);
     try {
       const got = await receive(app, { ...group("oc_timed"), topicId: "omt_any", text: "帮忙看一下", externalMessageId: "om_timed", mergeMs: 60_000 });
-      expect(getRun(app, got.runId!).kind).toBe("ask");
-      cancelRun(app, got.runId!);
-    } finally { close(); }
+      expect((await getRun(app, got.runId!)).kind).toBe("ask");
+      await cancelRun(app, got.runId!);
+    } finally { await close(); }
   });
 
   it("a rule with separate replies takes what a colleague adds in its topic", async () => {
     const chat = "oc_approve";
-    const { r, close } = ruleOn(chat, [{ messageId: "om_ask", topicId: null }, { messageId: "om_next", topicId: null }], { mergeReply: "separate" });
+    const { r, close } = await ruleOn(chat, [{ messageId: "om_ask", topicId: null }, { messageId: "om_next", topicId: null }], { mergeReply: "separate" });
     try {
       const got = await receive(app, { ...group(chat), topicId: "omt_ask", topicRootId: "om_ask", asker: "小林", askerId: "ou_colleague", larkSenderId: "ou_colleague",
         text: "辛苦帮忙处理 @front-pass", externalMessageId: "om_go" });
@@ -67,17 +67,17 @@ describe("front desk in Feishu topics", async () => {
       expect(prompt).not.toContain("规则不接收追加事件");
       expect(lastCall().tools).toContain("hand_to_assistant");
       expect(lastCall().tools).not.toContain("start_separate");
-      expect(takeSteering(app, r.id)).toMatch(/有人在这个话题里补充了 1 条[\s\S]*辛苦帮忙处理/);
-    } finally { close(); }
+      expect(await takeSteering(app, r.id)).toMatch(/有人在这个话题里补充了 1 条[\s\S]*辛苦帮忙处理/);
+    } finally { await close(); }
   });
 
   it("another matter in someone else's topic waits for the turn at work and is answered in the same topic", async () => {
     const at = { ...group("oc_shared"), topicId: "omt_shared", topicRootId: "om_shared" };
     const work = await receive(app, { ...at, text: "核对退款 @hold shared", externalMessageId: "om_shared_work" });
     await ready("shared");
-    const other = createUser(app, { id: "shared-starter", name: "小林" });
-    run(app.db, "update runs set input=json_set(input,'$.userId',?) where id=?", other.id, work.runId!);
-    const before = all(app.db, "select id from conversations").length;
+    const other = await createUser(app, { id: "shared-starter", name: "小林" });
+    await run(app.db, "update runs set input=json_set(input,'$.userId',?) where id=?", other.id, work.runId!);
+    const before = (await all(app.db, "select id from conversations")).length;
     const got = await receive(app, { ...at, text: "另外看看最近的需求 @front-hand", externalMessageId: "om_shared_other" });
     try {
       const front = await waitForRun(app, got.runId!);
@@ -85,19 +85,19 @@ describe("front desk in Feishu topics", async () => {
       expect(lastCall()).toMatchObject({ name: "hand_to_assistant", answer: expect.stringContaining("排在手上这一轮之后") });
       expect(lastCall().tools).not.toContain("start_separate");
       const next = String(front.output.handedTo);
-      expect(getRun(app, next)).toMatchObject({ kind: "ask", status: "queued", lane: work.thread.id, input: { afterTurn: true, messageIds: [got.messageId] } });
-      expect(takeSteering(app, work.runId!)).toBeNull();
+      expect(await getRun(app, next)).toMatchObject({ kind: "ask", status: "queued", lane: work.thread.id, input: { afterTurn: true, messageIds: [got.messageId] } });
+      expect(await takeSteering(app, work.runId!)).toBeNull();
       // The author's own addition still reaches the turn at work, past the one waiting behind it.
       const more = await receive(app, { ...at, userId: other.id, text: "再核对一下渠道", externalMessageId: "om_shared_more" });
       expect(more.runId).not.toBe(next);
       expect((await waitForRun(app, more.runId!)).output.steeredInto).toBe(work.runId);
-      expect(getRun(app, next).status).toBe("queued");
+      expect((await getRun(app, next)).status).toBe("queued");
       release("shared");
       const answered = await waitForAnswerRun(app, got.runId!);
       expect(answered).toMatchObject({ id: next, status: "done" });
-      expect(getRun(app, work.runId!).output.steered).toEqual([more.messageId]);
-      expect(conversationMessages(app, work.thread.id)).toContainEqual(expect.objectContaining({ role: "assistant", runId: next }));
-      expect(all(app.db, "select id from conversations")).toHaveLength(before);
+      expect((await getRun(app, work.runId!)).output.steered).toEqual([more.messageId]);
+      expect(await conversationMessages(app, work.thread.id)).toContainEqual(expect.objectContaining({ role: "assistant", runId: next }));
+      expect(await all(app.db, "select id from conversations")).toHaveLength(before);
     } finally { release("shared"); await waitForRun(app, work.runId!); }
   });
 });

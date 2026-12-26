@@ -23,28 +23,28 @@ import { keyedHome, useKeyHome, withKeyedUser } from "../../../../src/kernel/age
 
 afterEach(() => { vi.unstubAllEnvs(); setSandboxSupportForTests(undefined); });
 
-it("仅在本机本人运行按模式处理沙箱不可用", () => {
-  const app = testApp();
+it("仅在本机本人运行按模式处理沙箱不可用", async () => {
+  const app = await testApp();
   const profile = agentProfileSchema.parse({ id: "demo", transport: "acp", command: "fixture" });
   setSandboxSupportForTests({ ok: false, reason: "不可用" });
   try {
     app.config.agents.ownSandbox.mode = "prefer";
-    expect(ownRun(app, profile, app.home, true).note).toContain("不可用");
+    expect((await ownRun(app, profile, app.home, true)).note).toContain("不可用");
     app.config.agents.ownSandbox.mode = "require";
-    expect(() => ownRun(app, profile, app.home, true)).toThrow("不可用");
-    expect(ownRun(app, { ...profile, peer: { id: "device", agent: "demo" } }, app.home, true).box).toBeUndefined();
+    await expect(() => ownRun(app, profile, app.home, true)).rejects.toThrow("不可用");
+    expect((await ownRun(app, { ...profile, peer: { id: "device", agent: "demo" } }, app.home, true)).box).toBeUndefined();
     const member = { ...profile, ownAccount: { userId: "member" } };
-    expect(ownRun(app, member, app.home, true).box).toBeUndefined();
+    expect((await ownRun(app, member, app.home, true)).box).toBeUndefined();
   } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 
 it("沙箱状态只给本人主目录与完全访问授权清单，规则查询走索引", async () => {
-  const app=testApp();
+  const app=await testApp();
   const home=mkdtempSync(join(tmpdir(),"sandbox-status-"));
   vi.stubEnv("HOME",home);
   setRoleFullAccess(app,"assistant",true);
   saveAgentSpec(app,{name:"inspect",description:"核对",prompt:"核对",fullAccess:true},"user");
-  run(app.db, `insert into rules(id,name,description,trigger,actions,created_by,created_at,updated_at)
+  await run(app.db, `insert into rules(id,name,description,trigger,actions,created_by,created_at,updated_at)
     values('grant','完全访问规则','','{}',?,'user','0','0'),('plain','普通规则','','{}','[]','user','0','0')`,
     JSON.stringify([{type:"agent",spec:"assistant",fullAccess:true}],null,2));
   const plans: string[]=[];
@@ -65,11 +65,11 @@ it("沙箱状态只给本人主目录与完全访问授权清单，规则查询�
     if (pgMode) {
       vi.mocked(app.db.prepare).mockRestore();
       // The partial index's predicate is the whole filter: it is walked, the table is not.
-      const pg = postgresPlan(app.db, plans[0], [], ["rules_full_access"])!;
+      const pg = (await postgresPlan(app.db, plans[0], [], ["rules_full_access"]))!;
       expect(pg).toContain("rules_full_access"); expect(pg).not.toMatch(/Seq Scan on rules\b/);
     }
-    createUser(app,{id:"viewer",name:"查看成员",role:"admin"});
-    const headers = { authorization: `Bearer ${createApiToken(app, "viewer")}` };
+    await createUser(app,{id:"viewer",name:"查看成员",role:"admin"});
+    const headers = { authorization: `Bearer ${await createApiToken(app, "viewer")}` };
     expect((await server.inject({ url: "/api/security/sandbox", headers })).statusCode).toBe(403);
     const url = "/api/security/sandbox/layers/owner";
     expect((await server.inject({ method: "DELETE", url, headers })).statusCode).toBe(403);
@@ -77,8 +77,8 @@ it("沙箱状态只给本人主目录与完全访问授权清单，规则查询�
   } finally {await server.close();app.db.close();rmSync(app.home,{recursive:true,force:true});rmSync(home,{recursive:true,force:true});}
 });
 
-it.skipIf(process.platform === "win32")("opens a keyed Codex's config directory in the data directory, a member's own", () => {
-  const app = testApp();
+it.skipIf(process.platform === "win32")("opens a keyed Codex's config directory in the data directory, a member's own", async () => {
+  const app = await testApp();
   const home = realpathSync(mkdtempSync(join(tmpdir(), "keyed-state-")));
   vi.stubEnv("HOME", home);
   app.config.agents.ownSandbox.mode = "require";
@@ -87,9 +87,9 @@ it.skipIf(process.platform === "win32")("opens a keyed Codex's config directory 
   const profile = agentProfileSchema.parse({ id: "codex@ark", source: "codex", transport: "acp", command: "/bin/true", keyRef: "ark", keyVars: ["OPENAI_API_KEY"], keyModels: ["ep-1"] });
   try {
     const owner = keyedHome(profile)!.dir;
-    expect(ownRun(app, profile, join(app.home, "workspaces", "fixture"), true).box!.plan.rw).toContain(realpathSync(owner));
+    expect((await ownRun(app, profile, join(app.home, "workspaces", "fixture"), true)).box!.plan.rw).toContain(realpathSync(owner));
     const member = withKeyedUser(profile, "member", "owner");
-    const rw = ownRun(app, member, join(app.home, "workspaces", "fixture"), true, null, { userId: "member" }).box!.plan.rw;
+    const rw = (await ownRun(app, member, join(app.home, "workspaces", "fixture"), true, null, { userId: "member" })).box!.plan.rw;
     expect(rw).toContain(realpathSync(keyedHome(member)!.dir));
     expect(rw).not.toContain(realpathSync(owner));
   } finally {
@@ -99,7 +99,7 @@ it.skipIf(process.platform === "win32")("opens a keyed Codex's config directory 
 
 // A successful sandbox settings example requires POSIX mount paths.
 it.skipIf(process.platform === "win32")("validates and returns the externally edited backend on a sandbox PUT", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const path = join(app.home, "config.json");
   const url = app.baseUrl + "/api/security/sandbox";
@@ -147,7 +147,7 @@ it.skipIf(process.platform === "win32")("validates and returns the externally ed
 
 // The other half: where paths are not POSIX the sandbox cannot exist, and the settings must still read and save.
 it.runIf(process.platform === "win32")("reads and saves the mode on a machine that cannot have the sandbox", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const url = app.baseUrl + "/api/security/sandbox";
   const put = (patch: Record<string, unknown>) => fetch(url, { method: "PUT", headers: { "content-type": "application/json" },
@@ -169,8 +169,8 @@ it.runIf(process.platform === "win32")("reads and saves the mode on a machine th
   }
 });
 
-it.skipIf(process.platform === "win32")("checks required state directories and only mounts existing optional state files", () => {
-  const app = testApp();
+it.skipIf(process.platform === "win32")("checks required state directories and only mounts existing optional state files", async () => {
+  const app = await testApp();
   const home = realpathSync(mkdtempSync(join(tmpdir(), "state-types-")));
   vi.stubEnv("HOME", home);
   vi.stubEnv("CLAUDE_CONFIG_DIR", join(home, ".claude"));
@@ -179,18 +179,18 @@ it.skipIf(process.platform === "win32")("checks required state directories and o
   const profile = agentProfileSchema.parse({ id: "claude", transport: "acp", command: "/bin/true" });
   const state = join(home, ".claude");
   const optional = join(home, ".claude.json");
-  const plan = () => ownRun(app, profile, join(app.home, "workspaces", "fixture"), true).box!.plan;
+  const plan = async () => (await ownRun(app, profile, join(app.home, "workspaces", "fixture"), true)).box!.plan;
   try {
-    expect(plan().rw).toContain(state);
-    expect(plan().rw).not.toContain(optional);
+    expect((await plan()).rw).toContain(state);
+    expect((await plan()).rw).not.toContain(optional);
     writeFileSync(optional, "{}");
-    expect(plan().rw).toContain(optional);
+    expect((await plan()).rw).toContain(optional);
     writeFileSync(state, "{}");
-    expect(plan).toThrow(state);
+    await expect(plan).rejects.toThrow(state);
     rmSync(state);
     rmSync(optional);
     mkdirSync(optional);
-    expect(plan).toThrow(optional);
+    await expect(plan).rejects.toThrow(optional);
   } finally {
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true });
   }
@@ -206,34 +206,34 @@ it("judges a delegation's review checks and lead as reviews for the sandbox filt
   expect(runAccess("sandboxed", { owner: true, allowWrites: false })).toMatchObject({ fullAccess: false });
 });
 
-it.skipIf(process.platform !== "linux")("只让选中的本人运行进沙箱，排除项优先", () => {
-  const app = testApp();
+it.skipIf(process.platform !== "linux")("只让选中的本人运行进沙箱，排除项优先", async () => {
+  const app = await testApp();
   const home = mkdtempSync(join(tmpdir(), "sandbox-kinds-"));
   vi.stubEnv("HOME", home);
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
   try {
     const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/true" });
-    const box = (kind?: string | null) => ownRun(app, profile, join(home, "work"), false, null, { kind }).box;
+    const box = async (kind?: string | null) => (await ownRun(app, profile, join(home, "work"), false, null, { kind })).box;
     app.config.agents.ownSandbox = { mode: "require", hidden: [], writable: [], includeKinds: ["archive", "ask"], excludeKinds: ["ask"] };
-    expect(box("archive")).toBeDefined();
-    expect(box("ask")).toBeUndefined();
-    expect(box("new-kind")).toBeUndefined();
-    expect(box()).toBeUndefined();
-    expect(box(null)).toBeDefined();
+    expect(await box("archive")).toBeDefined();
+    expect(await box("ask")).toBeUndefined();
+    expect(await box("new-kind")).toBeUndefined();
+    expect(await box()).toBeUndefined();
+    expect(await box(null)).toBeDefined();
     app.config.agents.ownSandbox.includeKinds = [];
-    expect(box("new-kind")).toBeDefined();
+    expect(await box("new-kind")).toBeDefined();
   } finally { app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); }
 });
 
 it.skipIf(process.platform !== "linux")("reports exactly the writable plan used to launch multiple worktrees", async () => {
-  const app = testApp();
+  const app = await testApp();
   const home = mkdtempSync(join(tmpdir(), "own-plan-"));
   vi.stubEnv("HOME", home);
   setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
   const root = join(app.home, "workspaces", "fixture");
   const first = join(root, "first"), second = join(root, "second"), hidden = join(root, "hidden"), ro = join(home, "readonly");
   // When the read-only view is unavailable, launch records the fallback on this run.
-  const runId = createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "多工作树挂载" }).id;
+  const runId = (await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "多工作树挂载" })).id;
   const inbox = join(app.home, "artifacts", "inbox", runId);
   const program = join(home, "program");
   for (const dir of [first, second, hidden, ro, inbox, program]) mkdirSync(dir, { recursive: true });
@@ -242,7 +242,7 @@ it.skipIf(process.platform !== "linux")("reports exactly the writable plan used 
     links: [{ path: join(root, "link"), target: first }], pointers: [{ path: join(first, ".git"), source: join(program, "pointer") }] };
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/true" });
   try {
-    const { box, note } = ownRun(app, profile, root, false, runId, { workspace: () => workspace, inbox });
+    const { box, note } = await ownRun(app, profile, root, false, runId, { workspace: () => workspace, inbox });
     expect(box!.plan.rw).toEqual(expect.arrayContaining([first, second, inbox]));
     for (const path of [root, hidden, ro]) expect(box!.plan.rw).not.toContain(path);
     expect(box!.plan.links).toEqual(workspace.links);
@@ -255,11 +255,11 @@ it.skipIf(process.platform !== "linux")("reports exactly the writable plan used 
     expect((await once(child, "close"))[0]).toBe(0);
     for (const path of box!.plan.rw) expect(args).toContain(`--bind ${path} ${path}`);
     expect(args).toContain(`--ro-bind-try ${ro} ${ro}`);
-    const review = ownRun(app, profile, first, true, runId, { workspace: () => ({ ro: [first, second], rw: [] }) }).box!;
+    const review = (await ownRun(app, profile, first, true, runId, { workspace: () => ({ ro: [first, second], rw: [] }) })).box!;
     expect(review.plan.rw).not.toContain(first);
     expect(review.plan.rw).not.toContain(second);
     const snapshot = join(app.runsDir, runId, "snap");
-    const check = ownRun(app, profile, snapshot, true, runId, { workspace: () => ({ ro: [first, second], rw: [] }) }).box!;
+    const check = (await ownRun(app, profile, snapshot, true, runId, { workspace: () => ({ ro: [first, second], rw: [] }) })).box!;
     expect(check.plan.rw).toContain(snapshot);
   } finally {
     app.db.close(); rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true });
@@ -268,7 +268,7 @@ it.skipIf(process.platform !== "linux")("reports exactly the writable plan used 
 
 const support = sandboxSupport();
 it.skipIf(!support.ok)("获准的 Git 命令能从额外目录启动，也能通过 -C 访问它 " + (support.reason ?? ""), async () => {
-  const app = testApp();
+  const app = await testApp();
   const root = realpathSync(mkdtempSync(join(tmpdir(), "command-work-")));
   const home = join(root, "home"), cwd = join(root, "work"), bin = join(root, "bin");
   const extra = join(home, "extra"), repo = join(extra, "repo"), hidden = join(extra, "hidden"), state = join(extra, "state");
@@ -282,7 +282,7 @@ it.skipIf(!support.ok)("获准的 Git 命令能从额外目录启动，也能通
   app.config.agents.ownSandbox = { mode: "require", writable: [extra], hidden: [hidden] };
   const profile = agentProfileSchema.parse({ id: "codex", command: "/bin/sh", transport: "acp" });
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
-  const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd });
+  const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd });
   try {
     // The executor that runs the approved command sees this turn's /tmp, as the agent does.
     const child = launch("/bin/sh", ["-ec", 'touch /tmp/shared-marker; (cd "$1" && git fetch); git -C "$1" fetch', "sh", repo],
@@ -292,13 +292,13 @@ it.skipIf(!support.ok)("获准的 Git 命令能从额外目录启动，也能通
     expect((await once(child, "close"))[0], err).toBe(0);
     expect(readFileSync(join(repo, "result"), "utf8")).toBe("approved\napproved\n");
   } finally {
-    revokeToolToken(prep.token); await server.close(); app.db.close();
+    await revokeToolToken(prep.token); await server.close(); app.db.close();
     rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
   }
 });
 
 it.skipIf(!sandboxSupport().ok)("keeps a read-only profile's /tmp cwd private while mounting an allowed child", async () => {
-  const app = testApp();
+  const app = await testApp();
   const home = mkdtempSync(join(tmpdir(), "tmp-cwd-"));
   const allowed = join(home, "allowed");
   mkdirSync(allowed);
@@ -308,7 +308,7 @@ it.skipIf(!sandboxSupport().ok)("keeps a read-only profile's /tmp cwd private wh
   app.config.agents.ownSandbox = { mode: "require", writable: [allowed], hidden: [] };
   const spec = { ...agentSpecSchema.parse({ name: "reader", description: "阅读", cwd: "/tmp", writes: false }), prompt: "读资料" };
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
-  const prep = prepareRun(app, { actor: { spec }, spaceId: "personal", runId: null, profile });
+  const prep = await prepareRun(app, { actor: { spec }, spaceId: "personal", runId: null, profile });
   try {
     const box = prep.isolation.box!;
     expect(box.readOnly).toBe(true);
@@ -323,16 +323,16 @@ it.skipIf(!sandboxSupport().ok)("keeps a read-only profile's /tmp cwd private wh
     expect(existsSync(join("/tmp", name))).toBe(false);
     expect(existsSync(join(allowed, "result"))).toBe(true);
     expect(readFileSync(join(privateTmp, name), "utf8")).toBe("private\n");
-    revokeToolToken(prep.token);
+    await revokeToolToken(prep.token);
     await vi.waitFor(() => expect(existsSync(privateTmp)).toBe(false));
   } finally {
-    revokeToolToken(prep.token); app.db.close();
+    await revokeToolToken(prep.token); app.db.close();
     rmSync(app.home, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true });
   }
 });
 
-it.skipIf(process.platform === "win32")("validates default backend state in the settings example just as in a run", () => {
-  const app = testApp();
+it.skipIf(process.platform === "win32")("validates default backend state in the settings example just as in a run", async () => {
+  const app = await testApp();
   const home = mkdtempSync(join(tmpdir(), "own-default-"));
   vi.stubEnv("HOME", home);
   vi.stubEnv("CODEX_HOME", join(app.home, "secrets"));
@@ -340,10 +340,10 @@ it.skipIf(process.platform === "win32")("validates default backend state in the 
   app.config.agents.ownSandbox.mode = "require";
   const profile = agentProfileSchema.parse({ id: "codex", transport: "acp", command: "/bin/true" });
   try {
-    expect(() => ownRun(app, profile, join(app.home, "workspaces", "fixture"), false)).toThrow("不能配置这个沙箱目录");
-    expect(() => sandboxStatus(app)).toThrow("不能配置这个沙箱目录");
+    await expect(() => ownRun(app, profile, join(app.home, "workspaces", "fixture"), false)).rejects.toThrow("不能配置这个沙箱目录");
+    await expect(() => sandboxStatus(app)).rejects.toThrow("不能配置这个沙箱目录");
     vi.stubEnv("CODEX_HOME", join(home, ".codex"));
-    const status = sandboxStatus(app);
+    const status = await sandboxStatus(app);
     expect(status.defaults.writable).toContain(join(home, ".codex"));
     expect(status.defaults.writable).toContain(join(app.home, "artifacts", "inbox", "example"));
   } finally {
@@ -351,8 +351,8 @@ it.skipIf(process.platform === "win32")("validates default backend state in the 
   }
 });
 
-it("豆包 CLI 在本人沙箱里能写 app 目录里的运行锁，可执行文件所在目录仍只读", () => {
-  const app = testApp();
+it("豆包 CLI 在本人沙箱里能写 app 目录里的运行锁，可执行文件所在目录仍只读", async () => {
+  const app = await testApp();
   const home = realpathSync(mkdtempSync(join(tmpdir(), "own-doubao-")));
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "own-doubao-cwd-")));
   vi.stubEnv("HOME", home);
@@ -366,7 +366,7 @@ it("豆包 CLI 在本人沙箱里能写 app 目录里的运行锁，可执行文
   try {
     const profile = agentProfileSchema.parse({ id: "doubao-cli", transport: "doubao-cli", command: "doubao" });
     app.config.agents.ownSandbox.mode = "prefer";
-    const r = ownRun(app, profile, cwd, false);
+    const r = await ownRun(app, profile, cwd, false);
     expect(r.box, r.note).toBeDefined();
     const plan = r.box!.plan;
     expect(plan.rw).toContain(state);

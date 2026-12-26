@@ -51,7 +51,7 @@ export function contextSettings(home: string, current?: ContextState): ContextSe
   return view(readConfigDocument(home), current);
 }
 
-export function changeContext(home: string, id: string, enabled: boolean, current?: ContextState) {
+export async function changeContext(home: string, id: string, enabled: boolean, current?: ContextState) {
   const entry = contextDeclaration(id);
   if (!entry) throw new HttpError(400, `没有知识种类 ${id}`);
   if (!entry.declaration.switchable) throw new HttpError(400, `核心种类 ${id} 不可切换`);
@@ -70,7 +70,7 @@ export function changeContext(home: string, id: string, enabled: boolean, curren
 }
 
 /** Saves one module's switch in `modules.disabled`. Like a kind's, it takes effect at the next start. */
-export function changeModule(home: string, id: string, enabled: boolean, current?: ContextState) {
+export async function changeModule(home: string, id: string, enabled: boolean, current?: ContextState) {
   if (!modules().some(m => m.id === id)) throw new HttpError(400, `没有模块 ${id}`);
   return editConfigDocument(home, raw => {
     const stored = modulesSchema.safeParse(raw.modules);

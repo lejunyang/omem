@@ -26,33 +26,33 @@ describe("meeting rule conditions", () => {
     expect(await evaluate({ field: "meeting.participantCount", op: "gte", value: "0" }, eventReader({ key: "x", kind: "message", at: "", via: "test" }))).toBe(false);
   });
 
-  it("checks what a meeting rule may use when it is saved", () => {
-    const { app } = setup();
+  it("checks what a meeting rule may use when it is saved", async () => {
+    const { app } = await setup();
     const meeting = { event: "meeting" as const };
-    expect(() => saveRule(app, { name: "a", description: "a", trigger: meeting, conditions: { field: "chat.name", op: "contains", value: "x" }, judge: "code", actions: [{ type: "notify" }] })).toThrow(/只能用会议的字段/);
-    expect(() => saveRule(app, { name: "b", description: "b", conditions: { field: "chat.name", op: "contains", value: "x" }, judge: "code", actions: [{ type: "meeting-bot" }] })).toThrow(/只用于/);
-    expect(() => saveRule(app, { name: "c", description: "c", trigger: meeting, conditions: null, judge: "code", actions: [{ type: "invite-bot" }] })).toThrow(/会议规则没有群和消息/);
-    expect(() => saveRule(app, { name: "d", description: "d", trigger: meeting, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["nope"] }] })).toThrow(/没有这些飞书机器人/);
+    await expect(() => saveRule(app, { name: "a", description: "a", trigger: meeting, conditions: { field: "chat.name", op: "contains", value: "x" }, judge: "code", actions: [{ type: "notify" }] })).rejects.toThrow(/只能用会议的字段/);
+    await expect(() => saveRule(app, { name: "b", description: "b", conditions: { field: "chat.name", op: "contains", value: "x" }, judge: "code", actions: [{ type: "meeting-bot" }] })).rejects.toThrow(/只用于/);
+    await expect(() => saveRule(app, { name: "c", description: "c", trigger: meeting, conditions: null, judge: "code", actions: [{ type: "invite-bot" }] })).rejects.toThrow(/会议规则没有群和消息/);
+    await expect(() => saveRule(app, { name: "d", description: "d", trigger: meeting, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["nope"] }] })).rejects.toThrow(/没有这些飞书机器人/);
     // Every meeting, no conditions: allowed (the card asks first).
-    expect(saveRule(app, { name: "e", description: "每场会议都问我", trigger: meeting, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"] }] }).actions[0]).toMatchObject({ type: "meeting-bot", confirm: true, record: true });
+    expect((await saveRule(app, { name: "e", description: "每场会议都问我", trigger: meeting, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"] }] })).actions[0]).toMatchObject({ type: "meeting-bot", confirm: true, record: true });
     for (const confirm of [{ field: "chat.name", op: "contains", value: "群" }, { all: [] }, { not: { any: [] } }]) {
-      expect(() => saveRule(app, { name: "f", description: "错误确认条件", trigger: meeting, actions: [{ type: "meeting-bot", confirm: confirm as Condition }] })).toThrow(/确认条件/);
+      await expect(() => saveRule(app, { name: "f", description: "错误确认条件", trigger: meeting, actions: [{ type: "meeting-bot", confirm: confirm as Condition }] })).rejects.toThrow(/确认条件/);
     }
   });
 
-  it("模块关闭时保留规则里的机器人 id，重新启用后恢复目录校验", () => {
-    const { app } = setup();
+  it("模块关闭时保留规则里的机器人 id，重新启用后恢复目录校验", async () => {
+    const { app } = await setup();
     testLarkConfig(app).bots = [{ id: "project", appId: "cli_project", agent: "assistant", enabled: true }];
-    const saved = saveRule(app, { name: "项目会议", description: "项目会议", trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["project"] }] });
+    const saved = await saveRule(app, { name: "项目会议", description: "项目会议", trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["project"] }] });
     try {
       syncModules({ modules: { disabled: ["lark"] } });
-      const updated = saveRule(app, { ...saved, description: "模块关闭期间仍保留", temporary: undefined });
+      const updated = await saveRule(app, { ...saved, description: "模块关闭期间仍保留", temporary: undefined });
       expect(updated.actions[0]).toMatchObject({ type: "meeting-bot", bots: ["project"] });
-      expect(getRule(app, saved.id).actions[0]).toMatchObject({ type: "meeting-bot", bots: ["project"] });
+      expect((await getRule(app, saved.id)).actions[0]).toMatchObject({ type: "meeting-bot", bots: ["project"] });
       syncModules({ modules: { disabled: [] } });
-      expect(saveRule(app, { ...updated, description: "重新启用后仍有效", temporary: undefined }).actions[0]).toMatchObject({ type: "meeting-bot", bots: ["project"] });
+      expect((await saveRule(app, { ...updated, description: "重新启用后仍有效", temporary: undefined })).actions[0]).toMatchObject({ type: "meeting-bot", bots: ["project"] });
       testLarkConfig(app).bots = [];
-      expect(() => saveRule(app, { ...updated, description: "目录已经移除", temporary: undefined })).toThrow(/没有这些飞书机器人/);
+      await expect(() => saveRule(app, { ...updated, description: "目录已经移除", temporary: undefined })).rejects.toThrow(/没有这些飞书机器人/);
     } finally {
       syncModules({ modules: { disabled: [] } });
     }
@@ -61,18 +61,18 @@ describe("meeting rule conditions", () => {
 
 describe("meetings the owner joins", () => {
   it.each([29, 30, 31])("uses a single rule to ask at 30 participants or more (%i people), with the same preview", async (count) => {
-    const { app, calls, cards } = setup();
-    const rule = saveRule(app, { name: "按人数确认", description: "入会时 30 人及以上先问，否则直接拉机器人", enabled: true, trigger: { event: "meeting" }, actions: [{ type: "meeting-bot", confirm: confirmAt30, record: false }] });
-    expect(getRule(app, rule.id).actions[0]).toMatchObject({ confirm: confirmAt30 });
+    const { app, calls, cards } = await setup();
+    const rule = await saveRule(app, { name: "按人数确认", description: "入会时 30 人及以上先问，否则直接拉机器人", enabled: true, trigger: { event: "meeting" }, actions: [{ type: "meeting-bot", confirm: confirmAt30, record: false }] });
+    expect((await getRule(app, rule.id)).actions[0]).toMatchObject({ confirm: confirmAt30 });
     const people: [string, string][] = Array.from({ length: count }, (_, i) => [`ou_${i}`, `参会人${i + 1}`]);
     setLarkCliForTests(async () => ({ ok: true, data: { events: [joined("people", people)] } }));
     await ownerJoinedMeeting(app, { id: "sized", no: "123456789", topic: "方案评审" });
     const shouldAsk = count >= 30;
     expect(cards).toHaveLength(shouldAsk ? 1 : 0);
     expect(calls.filter(c => c.url.endsWith("/bots/join"))).toHaveLength(shouldAsk ? 0 : 1);
-    const stored = one<{ plan: string }>(app.db, "select plan from lark_meetings where meeting_id = 'sized'")!;
+    const stored = (await one<{ plan: string }>(app.db, "select plan from lark_meetings where meeting_id = 'sized'"))!;
     expect(JSON.parse(stored.plan)).toMatchObject({ confirm: shouldAsk, confirmationReason: expect.stringContaining(shouldAsk ? "先发卡片" : "直接拉") });
-    expect(listFirings(app, rule.id)[0].results[0].detail).toContain(shouldAsk ? "满足确认条件" : "不满足确认条件");
+    expect((await listFirings(app, rule.id))[0].results[0].detail).toContain(shouldAsk ? "满足确认条件" : "不满足确认条件");
     const preview = await testRule(app, "owner", rule);
     expect(preview.matches).toHaveLength(1);
     expect(preview.matches[0]).toMatchObject({ sender: `在会 ${count} 人`, action: expect.stringContaining(shouldAsk ? "先发卡片" : "直接拉") });
@@ -80,17 +80,17 @@ describe("meetings the owner joins", () => {
     expect(cards).toHaveLength(shouldAsk ? 1 : 0);
     if (shouldAsk) {
       // Editing the rule and updating people later do not change this card's stored decision.
-      saveRule(app, { ...rule, temporary: undefined, actions: [{ type: "meeting-bot", confirm: false }] });
-      run(app.db, "update lark_meetings set participants = '[]' where meeting_id = 'sized'");
+      await saveRule(app, { ...rule, temporary: undefined, actions: [{ type: "meeting-bot", confirm: false }] });
+      await run(app.db, "update lark_meetings set participants = '[]' where meeting_id = 'sized'");
       await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_card1" }, action: { value: { action: "approve" } } });
       expect(calls.filter(c => c.url.endsWith("/bots/join"))).toHaveLength(1);
-      expect(JSON.parse(one<{ plan: string }>(app.db, "select plan from lark_meetings where meeting_id = 'sized'")!.plan).confirm).toBe(true);
+      expect(JSON.parse((await one<{ plan: string }>(app.db, "select plan from lark_meetings where meeting_id = 'sized'"))!.plan).confirm).toBe(true);
     }
   });
 
   it.each(["failed", "empty"])("asks when participant data is %s, without treating it as zero", async (mode) => {
-    const { app, calls, cards } = setup();
-    const rule = saveRule(app, { name: "按人数确认", description: "30 人及以上先问", enabled: true, trigger: { event: "meeting" }, actions: [{ type: "meeting-bot", confirm: confirmAt30 }] });
+    const { app, calls, cards } = await setup();
+    const rule = await saveRule(app, { name: "按人数确认", description: "30 人及以上先问", enabled: true, trigger: { event: "meeting" }, actions: [{ type: "meeting-bot", confirm: confirmAt30 }] });
     setLarkCliForTests(async () => {
       if (mode === "failed") throw new Error("无法读取参会人");
       return { ok: true, data: { events: [] } };
@@ -118,8 +118,8 @@ describe("meetings the owner joins", () => {
   });
 
   it("brings the bot in, keeps the record (latest transcript wins), listens, and leaves with the owner", async () => {
-    const { app, calls, botEvents } = setup();
-    const rule = saveRule(app, {
+    const { app, calls, botEvents } = await setup();
+    const rule = await saveRule(app, {
       name: "评审会",
       description: "我加入评审会时把机器人拉进去，记录并旁听",
       enabled: true,
@@ -134,8 +134,8 @@ describe("meetings the owner joins", () => {
 
     await ownerJoinedMeeting(app, { id: "m1", no: "123456789", topic: "方案评审" });
     expect(calls[0]).toMatchObject({ method: "POST", url: "/open-apis/vc/v1/bots/join", data: { join_type: 1, join_identify: { meeting_no: "123456789" } } });
-    expect(one<{ status: string }>(app.db, "select status from lark_meetings where meeting_id = 'm1'")?.status).toBe("listening");
-    expect(listFirings(app, rule.id)[0].results[0]).toMatchObject({ action: "meeting-bot", ok: true });
+    expect((await one<{ status: string }>(app.db, "select status from lark_meetings where meeting_id = 'm1'"))?.status).toBe("listening");
+    expect((await listFirings(app, rule.id))[0].results[0]).toMatchObject({ action: "meeting-bot", ok: true });
     // The same meeting again (polling and the event stream both saw it): once.
     await ownerJoinedMeeting(app, { id: "m1", no: "123456789", topic: "方案评审" });
     expect(calls.filter((c) => c.url.endsWith("/bots/join"))).toHaveLength(1);
@@ -148,39 +148,39 @@ describe("meetings the owner joins", () => {
     ]);
     await tickMeetings(app);
     expect(calls.at(-1)).toMatchObject({ method: "GET", url: "/open-apis/vc/v1/bots/events", params: { meeting_id: "m1" } });
-    const src = one<{ text: string; kind: string }>(app.db, "select text, kind from sources where uri = 'lark:meeting:m1'");
+    const src = await one<{ text: string; kind: string }>(app.db, "select text, kind from sources where uri = 'lark:meeting:m1'");
     expect(src?.kind).toBe("meeting");
     expect(src?.text).toContain("小王：我们下周上");
     expect(src?.text).toContain("小李（会中聊天）：接口文档我晚点发");
-    const window = all<{ input: string }>(app.db, "select input from runs where lane = 'meeting:m1'");
+    const window = await all<{ input: string }>(app.db, "select input from runs where lane = 'meeting:m1'");
     expect(window).toHaveLength(1);
     expect(JSON.parse(window[0].input)).toMatchObject({ spec: "assistant", meeting: { id: "m1" }, rule: { id: rule.id } });
     expect(JSON.parse(window[0].input).task).toContain("我们下周上");
     // Nothing reaches the owner during the meeting: no notify; what concerns them is the window's answer.
     expect(JSON.parse(window[0].input)).toMatchObject({ denyTools: ["notify"], meetingWindow: true });
-    run(app.db, "update runs set status = 'done', output = json_set(coalesce(output, '{}'), '$.answer', ?) where lane = 'meeting:m1'", "小李说接口文档晚点发，本人等着联调：建议会后催一下小李。");
+    await run(app.db, "update runs set status = 'done', output = json_set(coalesce(output, '{}'), '$.answer', ?) where lane = 'meeting:m1'", "小李说接口文档晚点发，本人等着联调：建议会后催一下小李。");
     // A window with nothing for the owner said so with stay_quiet: what it wrote stays out of the summary.
-    run(app.db, "insert into runs(id,kind,space_id,status,title,input,output,lane,created_at) values('r_quiet_window','agent','personal','done','旁听',?,?,'meeting:m1',?)", JSON.stringify({ meetingWindow: true }), JSON.stringify({ answer: "这一段都在排期，和本人无关。", stayQuiet: "这一段没有和本人有关的事" }), new Date().toISOString());
+    await run(app.db, "insert into runs(id,kind,space_id,status,title,input,output,lane,created_at) values('r_quiet_window','agent','personal','done','旁听',?,?,'meeting:m1',?)", JSON.stringify({ meetingWindow: true }), JSON.stringify({ answer: "这一段都在排期，和本人无关。", stayQuiet: "这一段没有和本人有关的事" }), new Date().toISOString());
     // The owner's private chat with the bot: the summary goes there, with buttons for next steps.
-    run(app.db, "insert into kv(key, value) values('lark_owner_chat', 'oc_dm') on conflict(key) do update set value = excluded.value");
-    const dm = createThread(app, { channel: "lark", spaceId: "personal", userId: "owner", key: "oc_dm" });
+    await run(app.db, "insert into kv(key, value) values('lark_owner_chat', 'oc_dm') on conflict(key) do update set value = excluded.value");
+    const dm = await createThread(app, { channel: "lark", spaceId: "personal", userId: "owner", key: "oc_dm" });
 
     // The sentence is revised as it is recognised: the latest text replaces it, in place.
     resetMeetingsForTests();
     botEvents.push([{ event_id: "e3", activity_event_type: "transcript_received", event_time: at(1), transcript_received_items: [{ sentence_id: "s1", text: "我们下周上线", speaker: { id: "ou_a", name: "小王" } }] }]);
     await tickMeetings(app);
-    expect(all(app.db, "select key from lark_meeting_lines where meeting_id = 'm1' and kind = 'transcript'")).toHaveLength(1);
-    expect(one<{ text: string }>(app.db, "select text from lark_meeting_lines where meeting_id = 'm1' and key = 't:s1'")?.text).toBe("我们下周上线");
+    expect(await all(app.db, "select key from lark_meeting_lines where meeting_id = 'm1' and kind = 'transcript'")).toHaveLength(1);
+    expect((await one<{ text: string }>(app.db, "select text from lark_meeting_lines where meeting_id = 'm1' and key = 't:s1'"))?.text).toBe("我们下周上线");
 
     // The owner leaves: the bot leaves too, the record is final, the agent writes a short summary for the owner.
     resetMeetingsForTests();
-    const held = notify(app, { userId: "owner", title: "另一项工作已查完", urgency: "later" });
+    const held = await notify(app, { userId: "owner", title: "另一项工作已查完", urgency: "later" });
     botEvents.push([{ event_id: "e4", activity_event_type: "participant_left", event_time: at(5), participant_left_items: [{ participant: { id: "ou_owner", name: "我" } }] }]);
     await tickMeetings(app);
     expect(calls.at(-1)).toMatchObject({ method: "POST", url: "/open-apis/vc/v1/bots/leave", data: { meeting_id: "m1" } });
-    expect(one<{ status: string; error: string }>(app.db, "select status, error from lark_meetings where meeting_id = 'm1'")).toMatchObject({ status: "ended", error: "owner-left" });
-    expect(listNotifications(app, "owner").find((n) => n.id === held.id)?.held).toBeUndefined();
-    const last = JSON.parse(all<{ input: string }>(app.db, "select input from runs where lane = 'meeting:m1' order by rowid").at(-1)!.input);
+    expect(await one<{ status: string; error: string }>(app.db, "select status, error from lark_meetings where meeting_id = 'm1'")).toMatchObject({ status: "ended", error: "owner-left" });
+    expect((await listNotifications(app, "owner")).find((n) => n.id === held.id)?.held).toBeUndefined();
+    const last = JSON.parse((await all<{ input: string }>(app.db, "select input from runs where lane = 'meeting:m1' order by rowid")).at(-1)!.input);
     expect(last.meeting).toBeUndefined();
     expect(last.task).toContain("# 会议结束");
     // Nothing forced: no todo for the owner and nothing worth keeping ends the run quietly.
@@ -192,7 +192,7 @@ describe("meetings the owner joins", () => {
   });
 
   it("counts who the calendar event invited (groups by members, no rooms or declines) and leaves bots out of who is there", async () => {
-    const { app, calls, cards } = setup();
+    const { app, calls, cards } = await setup();
     const lark: string[][] = [];
     setLarkCliForTests(async (args) => {
       lark.push(args);
@@ -203,9 +203,9 @@ describe("meetings the owner joins", () => {
       if (args[0] === "api" && args[2].endsWith("/attendees")) return { code: 0, data: { items: [{ type: "user", user_id: "ou_owner" }, { type: "user", user_id: "ou_a" }, { type: "user", user_id: "ou_b", rsvp_status: "decline" }, { type: "chat", attendee_id: "att_chat", chat_id: "oc_team" }, { type: "resource", attendee_id: "room1" }], has_more: false } };
       return { ok: true, data: {} };
     });
-    saveRule(app, { name: "会邀多就问", description: "会邀 3 人及以上先问，否则直接拉", enabled: true, trigger: { event: "meeting" }, actions: [{ type: "meeting-bot", confirm: { field: "meeting.invitedCount", op: "gte", value: "3" }, record: false }] });
+    await saveRule(app, { name: "会邀多就问", description: "会邀 3 人及以上先问，否则直接拉", enabled: true, trigger: { event: "meeting" }, actions: [{ type: "meeting-bot", confirm: { field: "meeting.invitedCount", op: "gte", value: "3" }, record: false }] });
     await ownerJoinedMeeting(app, { id: "big", no: "123456789", topic: "方案评审" });
-    const row = one<{ invited: number; participants: string }>(app.db, "select invited, participants from lark_meetings where meeting_id = 'big'")!;
+    const row = (await one<{ invited: number; participants: string }>(app.db, "select invited, participants from lark_meetings where meeting_id = 'big'"))!;
     // 我、小王 and the group's 小丙 (小王 once, 小丁 declined); 小乙 declined, the room is not a person.
     expect(row.invited).toBe(3);
     expect(lark.find((a) => a[0] === "api" && a[2].endsWith("/attendees"))?.[2]).toBe("/open-apis/calendar/v4/calendars/cal_me/events/ev1/attendees");
@@ -213,7 +213,7 @@ describe("meetings the owner joins", () => {
     expect(JSON.stringify(cards[0])).toContain("在会 2 · 会邀 3");
     expect(calls.filter((c) => c.url.endsWith("/bots/join"))).toHaveLength(0);
     // The captured calendar is used before asking Feishu for today's agenda.
-    run(app.db, "insert into sources(id, space_id, kind, uri, title, text, hash, captured_at, updated_at) values('s_cal','personal','event','lark:calendar:ev2','日程','- 会议链接：https://vc.example.com/j/987654321','h','2026-10-28','2026-10-28')");
+    await run(app.db, "insert into sources(id, space_id, kind, uri, title, text, hash, captured_at, updated_at) values('s_cal','personal','event','lark:calendar:ev2','日程','- 会议链接：https://vc.example.com/j/987654321','h','2026-10-28','2026-10-28')");
     lark.length = 0;
     await ownerJoinedMeeting(app, { id: "small", no: "987654321", topic: "周会" });
     expect(lark.some((a) => a[1] === "+agenda")).toBe(false);
@@ -221,16 +221,16 @@ describe("meetings the owner joins", () => {
     // A meeting with no calendar event: unknown, so the rule asks.
     setLarkCliForTests(async (args) => (args[1] === "+agenda" ? { ok: true, data: [] } : { ok: true, data: { events: [] } }));
     await ownerJoinedMeeting(app, { id: "adhoc", no: "555555555", topic: "临时会" });
-    expect(one<{ invited: number | null }>(app.db, "select invited from lark_meetings where meeting_id = 'adhoc'")!.invited).toBeNull();
+    expect((await one<{ invited: number | null }>(app.db, "select invited from lark_meetings where meeting_id = 'adhoc'"))!.invited).toBeNull();
     expect(cards).toHaveLength(3);
     expect(JSON.stringify(cards[2])).toContain("会邀人数未知");
   });
 
   it("joins when the owner invites a bot from the meeting, and asks when someone else does", async () => {
-    const { app, calls, cards } = setup();
+    const { app, calls, cards } = await setup();
     expect(await botInvitedToMeeting(app, "main", { meeting: { id: "m9", meeting_no: "999999999", topic: "临时讨论" }, inviter: { id: { open_id: "ou_owner", union_id: "on_owner", user_id: "u1" }, user_name: "我" } })).toContain("已把 小助理 拉进会议");
     expect(calls[0]).toMatchObject({ url: "/open-apis/vc/v1/bots/join", data: { join_identify: { meeting_no: "999999999" } } });
-    const row = one<{ status: string; plan: string }>(app.db, "select status, plan from lark_meetings where meeting_id = 'm9'")!;
+    const row = (await one<{ status: string; plan: string }>(app.db, "select status, plan from lark_meetings where meeting_id = 'm9'"))!;
     expect(row.status).toBe("listening");
     expect(JSON.parse(row.plan)).toMatchObject({ bots: ["main"], record: true, answer: true, confirm: false });
     // Already in: a second invitation does nothing.
@@ -245,8 +245,8 @@ describe("meetings the owner joins", () => {
   });
 
   it("asks the owner on a card first; joins only after a yes", async () => {
-    const { app, calls, cards } = setup();
-    saveRule(app, { name: "所有会", description: "每场会议问我要不要拉机器人", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"] }] });
+    const { app, calls, cards } = await setup();
+    await saveRule(app, { name: "所有会", description: "每场会议问我要不要拉机器人", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"] }] });
     await ownerJoinedMeeting(app, { id: "m2", no: "222222222", topic: "需求对齐" });
     expect(calls).toEqual([]);
     expect(cards).toHaveLength(1);
@@ -261,22 +261,22 @@ describe("meetings the owner joins", () => {
   });
 
   it("tells the owner why a bot could not join", async () => {
-    const { app } = setup();
+    const { app } = await setup();
     setLarkClient({ request: async () => ({ code: 121003, msg: "no permission" }) }, "ou_bot", "小助理");
-    saveRule(app, { name: "直接拉", description: "直接拉", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: false }] });
+    await saveRule(app, { name: "直接拉", description: "直接拉", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: false }] });
     await ownerJoinedMeeting(app, { id: "m3", no: "333333333", topic: "复盘" });
-    const n = listNotifications(app, "owner")[0];
+    const n = (await listNotifications(app, "owner"))[0];
     expect(n?.title).toContain("没能入会");
     expect(n?.body).toContain("允许智能体加入");
   });
 
   it("tells each meeting a bot could not get into on its own: the owner can act in every one of them", async () => {
-    const { app } = setup();
+    const { app } = await setup();
     setLarkClient({ request: async () => ({ code: 121003, msg: "no permission" }) }, "ou_bot", "小助理");
-    saveRule(app, { name: "直接拉", description: "直接拉", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: false }] });
+    await saveRule(app, { name: "直接拉", description: "直接拉", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: false }] });
     await ownerJoinedMeeting(app, { id: "m31", no: "333333331", topic: "早会" });
     await ownerJoinedMeeting(app, { id: "m32", no: "333333332", topic: "复盘" });
-    const list = listNotifications(app, "owner") as { id: string; title: string; replaces?: string; readAt: string | null }[];
+    const list = await listNotifications(app, "owner") as { id: string; title: string; replaces?: string; readAt: string | null }[];
     expect(list.map((n) => n.title).sort()).toEqual(["会议「复盘」：机器人没能入会", "会议「早会」：机器人没能入会"]);
     for (const n of list) {
       expect(n.replaces).toBeUndefined();
@@ -285,22 +285,22 @@ describe("meetings the owner joins", () => {
   });
 
   it("writes no record and no summary for a meeting nothing was heard of", async () => {
-    const { app } = setup();
+    const { app } = await setup();
     setLarkClient({ request: async () => ({ code: 121005, msg: "meeting not exist" }) }, "ou_bot", "小助理");
-    saveRule(app, { name: "入会旁听", description: "入会旁听", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: true, spec: "assistant" }] });
+    await saveRule(app, { name: "入会旁听", description: "入会旁听", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: true, spec: "assistant" }] });
     await ownerJoinedMeeting(app, { id: "m4", no: "444444444", topic: "临时通话" });
-    expect(listNotifications(app, "owner")[0]?.title).toContain("没能入会");
+    expect((await listNotifications(app, "owner"))[0]?.title).toContain("没能入会");
     const { meetingEnded } = await import("../../../../src/adapters/channels/lark/lark-meetings.ts");
     await meetingEnded(app, "m4", "ended");
-    expect(one<{ status: string }>(app.db, "select status from lark_meetings where meeting_id = 'm4'")?.status).not.toBe("listening");
-    expect(one(app.db, "select 1 from sources where uri = 'lark:meeting:m4'")).toBeUndefined();
-    expect(all(app.db, "select id from runs where lane = 'meeting:m4'")).toHaveLength(0);
+    expect((await one<{ status: string }>(app.db, "select status from lark_meetings where meeting_id = 'm4'"))?.status).not.toBe("listening");
+    expect(await one(app.db, "select 1 from sources where uri = 'lark:meeting:m4'")).toBeUndefined();
+    expect(await all(app.db, "select id from runs where lane = 'meeting:m4'")).toHaveLength(0);
   });
 
   it("says plainly when AI Summary is off, and brings the bot in once the owner turns it on", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     try {
-      const { app } = setup();
+      const { app } = await setup();
       let summaryOn = false;
       const joins: unknown[] = [];
       setLarkClient({ request: async (r: { url: string }) => {
@@ -308,23 +308,23 @@ describe("meetings the owner joins", () => {
         joins.push(r);
         return summaryOn ? { code: 0, data: {} } : { code: 10022, msg: 'This agent cannot join because "AI Summary" is turned off. Ask the meeting host to turn it on and try again.' };
       } }, "ou_bot", "小助理");
-      saveRule(app, { name: "直接拉", description: "直接拉", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: true }] });
+      await saveRule(app, { name: "直接拉", description: "直接拉", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: true }] });
       await ownerJoinedMeeting(app, { id: "m9", no: "999000111", topic: "评审" });
-      const first = listNotifications(app, "owner")[0];
+      const first = (await listNotifications(app, "owner"))[0];
       expect(first?.body).toContain("没有打开 AI 纪要");
       expect(first?.body).toContain("自动再拉一次");
       // Still off a minute later: tried again, nothing new said.
       await vi.advanceTimersByTimeAsync(60_000);
       expect(joins).toHaveLength(2);
-      expect(listNotifications(app, "owner")).toHaveLength(1);
+      expect(await listNotifications(app, "owner")).toHaveLength(1);
       summaryOn = true;
       await vi.advanceTimersByTimeAsync(60_000);
       expect(joins).toHaveLength(3);
       // The card that said it could not get in now says it is in (green), instead of a second message.
-      const settled = listNotifications(app, "owner").find((n) => n.title.includes("已入会")) as { replaces?: string; tone?: string } | undefined;
+      const settled = (await listNotifications(app, "owner")).find((n) => n.title.includes("已入会")) as { replaces?: string; tone?: string } | undefined;
       expect(settled).toMatchObject({ replaces: first.id, tone: "done" });
       // The list shows a card once, in its latest state.
-      expect(listNotifications(app, "owner")).toHaveLength(1);
+      expect(await listNotifications(app, "owner")).toHaveLength(1);
       // In now: no more tries.
       await vi.advanceTimersByTimeAsync(120_000);
       expect(joins).toHaveLength(3);
@@ -360,53 +360,53 @@ describe("meetings started in a group", () => {
   }
 
   it("goes only to rules that ask for group meetings; the bot joins with the number, and the owner joining later is the same meeting", async () => {
-    const { app } = setup();
+    const { app } = await setup();
     const bot = fakeBot({ listed: "m-g1" });
-    const mine = saveRule(app, { name: "我入会", description: "我入会时拉机器人", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: false }] });
+    const mine = await saveRule(app, { name: "我入会", description: "我入会时拉机器人", enabled: true, trigger: { event: "meeting" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: false }] });
     // Only a rule about the owner's own meetings: a group's meeting is not looked at.
     expect(await groupMeetingStarted(app, "main", group("481516234"))).toBe("没有看群里会议的规则");
-    expect(one(app.db, "select 1 from lark_meetings")).toBeUndefined();
-    const groups = saveRule(app, { name: "群里开会", description: "群里有人开会就拉机器人记录", enabled: true, trigger: { event: "meeting", meetingFrom: "group" }, conditions: { field: "meeting.chat", op: "contains", value: "项目 A" }, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: true }] });
+    expect(await one(app.db, "select 1 from lark_meetings")).toBeUndefined();
+    const groups = await saveRule(app, { name: "群里开会", description: "群里有人开会就拉机器人记录", enabled: true, trigger: { event: "meeting", meetingFrom: "group" }, conditions: { field: "meeting.chat", op: "contains", value: "项目 A" }, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: true }] });
     expect(await groupMeetingStarted(app, "main", group("481516234"))).toBe("交给规则判断");
-    const row = one<any>(app.db, "select * from lark_meetings where meeting_id = 'm-g1'")!;
+    const row = (await one<any>(app.db, "select * from lark_meetings where meeting_id = 'm-g1'"))!;
     expect(row).toMatchObject({ meeting_no: "481516234", chat_name: "项目 A 群", started_by: "小王", owner_in: 0, status: "listening", topic: "小王的视频会议" });
     expect(bot.joins()).toHaveLength(1);
     expect(bot.joins()[0]).toMatchObject({ data: { join_identify: { meeting_no: "481516234" } } });
-    expect(listFirings(app, groups.id)).toHaveLength(1);
-    expect(listFirings(app, mine.id)).toHaveLength(0);
+    expect(await listFirings(app, groups.id)).toHaveLength(1);
+    expect(await listFirings(app, mine.id)).toHaveLength(0);
     // The same message again: nothing new.
     expect(await groupMeetingStarted(app, "main", group("481516234"))).toBe("已经知道这场会议");
     // The owner joins it: the same row; the rule that already acted is not asked again, no second join.
     await ownerJoinedMeeting(app, { id: "m-g1", no: "481516234", topic: "小王的视频会议" });
-    expect(one<any>(app.db, "select owner_in from lark_meetings where meeting_id = 'm-g1'")!.owner_in).toBe(1);
+    expect((await one<any>(app.db, "select owner_in from lark_meetings where meeting_id = 'm-g1'"))!.owner_in).toBe(1);
     expect(bot.joins()).toHaveLength(1);
-    expect(all(app.db, "select meeting_id from lark_meetings")).toHaveLength(1);
+    expect(await all(app.db, "select meeting_id from lark_meetings")).toHaveLength(1);
     // Trying the rules: the group rule sees it, the owner's-meetings rule (no group) does too now that the owner is in.
     expect((await testRule(app, "owner", groups)).matches[0].chat).toContain("项目 A 群");
   });
 
   it("without the id from the number: keyed by the number, asked on a card, and renamed once the bot's join says the id", async () => {
-    const { app } = setup();
+    const { app } = await setup();
     const bot = fakeBot({ joinSays: "m-real" });
-    saveRule(app, { name: "群里开会", description: "群里有人开会先问我", enabled: true, trigger: { event: "meeting", meetingFrom: "both" }, conditions: { field: "meeting.ownerIn", op: "is", value: false }, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"] }] });
+    await saveRule(app, { name: "群里开会", description: "群里有人开会先问我", enabled: true, trigger: { event: "meeting", meetingFrom: "both" }, conditions: { field: "meeting.ownerIn", op: "is", value: false }, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"] }] });
     expect(await groupMeetingStarted(app, "main", group("123123123"))).toBe("交给规则判断");
-    expect(one<any>(app.db, "select meeting_id, status from lark_meetings")).toMatchObject({ meeting_id: "no:123123123", status: "asked" });
+    expect(await one<any>(app.db, "select meeting_id, status from lark_meetings")).toMatchObject({ meeting_id: "no:123123123", status: "asked" });
     expect(bot.cards).toHaveLength(1);
     const card = JSON.stringify(bot.cards[0]);
     expect(card).toContain("项目 A 群");
     expect(card).toContain("你不在会上");
     const r = await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_card1" }, action: { tag: "button", value: { action: "approve" } } });
     expect(JSON.stringify(r.card)).toContain("已把 小助理 拉进会议");
-    expect(one<any>(app.db, "select meeting_id, status from lark_meetings")).toMatchObject({ meeting_id: "m-real", status: "listening" });
+    expect(await one<any>(app.db, "select meeting_id, status from lark_meetings")).toMatchObject({ meeting_id: "m-real", status: "listening" });
     // Events are read by the real id.
     await tickMeetings(app);
     expect(bot.calls.find((c) => c.url.endsWith("/bots/events"))?.params.meeting_id).toBe("m-real");
   });
 
   it("the owner joining first makes the group's message the same meeting; an ended meeting or one without a number is left alone", async () => {
-    const { app } = setup();
+    const { app } = await setup();
     const bot = fakeBot({ listed: "m-o" });
-    saveRule(app, { name: "都算", description: "群里和我入会都拉", enabled: true, trigger: { event: "meeting", meetingFrom: "both" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: false }] });
+    await saveRule(app, { name: "都算", description: "群里和我入会都拉", enabled: true, trigger: { event: "meeting", meetingFrom: "both" }, conditions: null, judge: "code", actions: [{ type: "meeting-bot", bots: ["main"], confirm: false, record: false }] });
     await ownerJoinedMeeting(app, { id: "m-o", no: "555555555", topic: "我开的" });
     expect(await groupMeetingStarted(app, "main", group("555555555", { byOwner: true, senderName: "我" }))).toBe("已经知道这场会议");
     expect(bot.joins()).toHaveLength(1);
@@ -423,19 +423,19 @@ describe("held notifications after a meeting", () => {
     const sent: string[] = [];
     const stop = addNotificationSink((n) => { sent.push(n.id); });
     try {
-      const { app } = setup();
+      const { app } = await setup();
       app.config.notify.laterTimes = ["09:30", "13:30"];
       // No rule/plan was needed to know the owner was in this meeting.
       await ownerJoinedMeeting(app, { id: "release", topic: "项目 A 讨论" });
-      const first = notify(app, { userId: "owner", title: "资料已查完", urgency: "later" });
+      const first = await notify(app, { userId: "owner", title: "资料已查完", urgency: "later" });
       expect(sent).toEqual([]);
       await meetingEnded(app, "release", why);
       expect(sent).toEqual([first.id]);
-      expect(one(app.db, "select value from kv where key = 'notify_later_slot'")).toBeUndefined();
-      const next = notify(app, { userId: "owner", title: "另一份资料已查完", urgency: "later" });
-      expect(releaseLater(app)).toBe(0);
+      expect(await one(app.db, "select value from kv where key = 'notify_later_slot'")).toBeUndefined();
+      const next = await notify(app, { userId: "owner", title: "另一份资料已查完", urgency: "later" });
+      expect(await releaseLater(app)).toBe(0);
       vi.setSystemTime(new Date(2026, 10, 15, 9, 30));
-      expect(releaseLater(app)).toBe(1);
+      expect(await releaseLater(app)).toBe(1);
       expect(sent).toEqual([first.id, next.id]);
     } finally { stop(); vi.useRealTimers(); }
   });

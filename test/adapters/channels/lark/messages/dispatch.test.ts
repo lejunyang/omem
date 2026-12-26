@@ -73,13 +73,13 @@ function record() {
   }
   const route = vi.spyOn(watch, "routeWatchedMessages").mockImplementation(() => pause("watch", 0));
   const emit = vi.spyOn(channel, "emitChannelEvents").mockImplementation(() => pause("rules", undefined));
-  const queue = vi.spyOn(mentions, "queueMention").mockImplementation(() => { sync("mention"); return null; });
+  const queue = vi.spyOn(mentions, "queueMention").mockImplementation(async () => { sync("mention"); return null; });
   const personal = vi.spyOn(mentions, "queueMemberMention").mockImplementation(() => pause("mention", null));
   return { calls, advance, sync, pause, route, emit, queue, personal };
 }
 
 function bot(log: ReturnType<typeof record>) {
-  const direct = vi.spyOn(watch, "answeredDirectly").mockReturnValue(true);
+  const direct = vi.spyOn(watch, "answeredDirectly").mockResolvedValue(true);
   const input = {
     route: "bot" as const, message: { ...message, mentionsBot: true, mentions: ["ou_bot"] },
     result: { addressed: false, ruled: null }, keeps: true, main: true,
@@ -129,10 +129,10 @@ it("成员采集先等整批关注，沿用四个实参；再把存下的消息�
   expect(log.personal).toHaveBeenLastCalledWith(app, "lin", { id: chatId, name, kind: "p2p" }, kept, true);
 });
 
-it("搜 @我同步排一条提前找到的消息", () => {
+it("搜 @我同步排一条提前找到的消息", async () => {
   const log = record();
   const messages = batch.messages.slice(0, 1);
-  expect(dispatchLarkMessages(app, { ...batch, route: "search", messages, owner })).toBeUndefined();
+  expect(await dispatchLarkMessages(app, { ...batch, route: "search", messages, owner })).toBeUndefined();
   expect(log.calls).toEqual(LARK_DISPATCH_ORDER.search);
   expect(log.queue.mock.calls).toEqual([[app, { id: chatId, name, kind: "group" }, messages, owner, { ahead: true }]]);
 });
@@ -157,7 +157,7 @@ it("本人采集构造规则事件失败仍给有人找你", async () => {
 });
 
 it("机器人收到 @ 本人的消息，采集时就按住分诊，关注结束后还等规则判断", async () => {
-  const app = testApp();
+  const app = await testApp();
   testLarkConfig(app).ownerOpenId = owner;
   app.config.mentions.enabled = true;
   setLarkCliForTests(async () => ({ data: {} }));
@@ -170,7 +170,7 @@ it("机器人收到 @ 本人的消息，采集时就按住分诊，关注结束�
   const calls: string[] = [];
   let finish!: () => void;
   const pending = new Promise<void>(resolve => { finish = resolve; });
-  const queue = vi.spyOn(mentions, "queueMention").mockImplementation(() => {
+  const queue = vi.spyOn(mentions, "queueMention").mockImplementation(async () => {
     calls.push(rulesJudging(key) ? "held" : "free");
     return null;
   });

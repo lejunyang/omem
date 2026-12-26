@@ -29,5 +29,5 @@ export function itemRoleTools(kind: string, input: { situationTeaching?: unknown
  */
 export async function itemRunContext(app: App, itemIds: string[], userId: string, spaces: string[] | null, people: Who[] = []): Promise<string> {
   const { mergeSubjects, peopleChatsContext, readerFor, subjectsOfItems } = await import("../sources/run-context.ts");
-  return peopleChatsContext(app, mergeSubjects({ people }, subjectsOfItems(app, itemIds)), readerFor(app, userId, spaces), { workState: true });
+  return peopleChatsContext(app, mergeSubjects({ people }, await subjectsOfItems(app, itemIds)), await readerFor(app, userId, spaces), { workState: true });
 }

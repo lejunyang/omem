@@ -26,10 +26,10 @@ export function registerUiDesignCompareRoutes(server: FastifyInstance, app: App,
     const q = parse(z.strictObject({
       space: z.string().max(100).optional(), baseline: z.string().max(2000).optional(), page: z.string().max(2000).optional(), limit: z.coerce.number().int().min(1).max(200).optional(),
     }), req.query);
-    return { pairs: listPairs(app, accessibleSpaces(app, who(req)), q) };
+    return { pairs: await listPairs(app, await accessibleSpaces(app, who(req)), q) };
   });
 
-  server.get("/api/uidesign/pairs/:id", async (req) => ({ pairs: readPairs(app, accessibleSpaces(app, who(req)), (req.params as { id: string }).id) }));
+  server.get("/api/uidesign/pairs/:id", async (req) => ({ pairs: await readPairs(app, await accessibleSpaces(app, who(req)), (req.params as { id: string }).id) }));
 
   // Replace the pairs of a baseline and a page (path, with `#scene=` when it has one, and the root selector); an empty list removes them.
   server.put("/api/uidesign/pairs", async (req) => {
@@ -38,13 +38,13 @@ export function registerUiDesignCompareRoutes(server: FastifyInstance, app: App,
       pairs: z.array(pair).max(200),
     }), req.body);
     const user = who(req);
-    const spaces = accessibleSpaces(app, user);
-    if (!findSpace(app, b.space) || (spaces && !spaces.includes(b.space))) throw new HttpError(403, "不能在这个空间存对应关系");
-    return { pairs: savePairs(app, { spaceId: b.space, baseline: b.baseline, page: b.page, root: b.root?.trim() || "body", pairs: b.pairs, by: user }) };
+    const spaces = await accessibleSpaces(app, user);
+    if (!await findSpace(app, b.space) || (spaces && !spaces.includes(b.space))) throw new HttpError(403, "不能在这个空间存对应关系");
+    return { pairs: await savePairs(app, { spaceId: b.space, baseline: b.baseline, page: b.page, root: b.root?.trim() || "body", pairs: b.pairs, by: user }) };
   });
 
   server.delete("/api/uidesign/pairs/:id", async (req) => {
-    deletePairs(app, accessibleSpaces(app, who(req)), (req.params as { id: string }).id);
+    await deletePairs(app, await accessibleSpaces(app, who(req)), (req.params as { id: string }).id);
     return { ok: true };
   });
 }

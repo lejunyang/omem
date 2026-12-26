@@ -1,3 +1,4 @@
+import { seqFlatMap } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { one } from "../../../core/db.ts";
 import { findSpace } from "../../../core/spaces.ts";
@@ -25,31 +26,31 @@ export const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export const dueAtOf = (app: App, day: string | null) => day && new Date(zoneMidnight(day, app.config.timezone).getTime() + 86_340_000).toISOString();
 const dueDay = (app: App, dueAt: string | null) => !dueAt || DAY.test(dueAt) ? dueAt : zonedParts(dueAt, app.config.timezone).date;
 /** 受理时记在时间线上的那一条，`actor` 是谁提的；不是受理来的没有。 */
-export const requesterOf = (app: App, itemId: string) => one<{ actor: string }>(app.db, "select actor from item_events where item_id=? and kind='request' order by id limit 1", itemId)?.actor ?? null;
-export function factsOf(app: App, item: Item): Facts {
+export const requesterOf = async (app: App, itemId: string) => (await one<{ actor: string }>(app.db, "select actor from item_events where item_id=? and kind='request' order by id limit 1", itemId))?.actor ?? null;
+export async function factsOf(app: App, item: Item): Promise<Facts> {
   const at = item.detail.lastIndexOf(DONE);
-  return { title: item.title, detail: at < 0 ? item.detail : item.detail.slice(0, at), done: at < 0 ? "" : item.detail.slice(at + DONE.length), due: dueDay(app, item.dueAt), ownerId: item.userId, requesterId: requesterOf(app, item.id), spaceId: item.spaceId };
+  return { title: item.title, detail: at < 0 ? item.detail : item.detail.slice(0, at), done: at < 0 ? "" : item.detail.slice(at + DONE.length), due: dueDay(app, item.dueAt), ownerId: item.userId, requesterId: await requesterOf(app, item.id), spaceId: item.spaceId };
 }
 
 /** 事项走到那一步才有的：编码交办的分支和仓库、挂着的另一种单子。 */
 const late = (f: PluginCreateField) => f.from === "branch" || f.from === "repo" || !!f.from?.startsWith("object:");
-function lateValue(app: App, def: Creatable, f: PluginCreateField, item: Item): string | undefined {
+async function lateValue(app: App, def: Creatable, f: PluginCreateField, item: Item): Promise<string | undefined> {
   if (f.from!.startsWith("object:")) {
-    const { rows, together } = objectsOfKind(app, item.id, `${def.plugin}:${f.from!.slice("object:".length)}`);
+    const { rows, together } = await objectsOfKind(app, item.id, `${def.plugin}:${f.from!.slice("object:".length)}`);
     // 自动跟上来好几张的，不替人挑填哪一张。
     return together && rows.length > 1 ? undefined : rows.at(-1)?.key;
   }
-  const repo = latestCodeWork(app, item)?.repos.find((r) => r.branch);
+  const repo = (await latestCodeWork(app, item))?.repos.find((r) => r.branch);
   if (!repo) return undefined;
-  const root = f.from === "repo" ? findSpace(app, repo.space)?.rootPath : null;
+  const root = f.from === "repo" ? (await findSpace(app, repo.space))?.rootPath : null;
   return f.from === "branch" ? repo.branch! : root ? remoteAddress(root, "origin", false) ?? undefined : undefined;
 }
-function plain(app: App, def: Creatable, f: PluginCreateField, facts: Facts): string | undefined {
+async function plain(app: App, def: Creatable, f: PluginCreateField, facts: Facts): Promise<string | undefined> {
   switch (f.from) {
     case "title": case "detail": case "done": return facts[f.from] || undefined;
     case "due": return facts.due ?? undefined;
-    case "owner": return accountOf(app, facts.spaceId, def.plugin, facts.ownerId) ?? undefined;
-    case "requester": return (facts.requesterId && accountOf(app, facts.spaceId, def.plugin, facts.requesterId)) || undefined;
+    case "owner": return await accountOf(app, facts.spaceId, def.plugin, facts.ownerId) ?? undefined;
+    case "requester": return (facts.requesterId && await accountOf(app, facts.spaceId, def.plugin, facts.requesterId)) || undefined;
   }
 }
 
@@ -60,10 +61,10 @@ export type Draft = Ticket & {
   missing: PluginCreateField[];
 };
 /** `item` 为空是还没建事项：要等的都先等着。`agreed`：上次同意的，他自己填的几个字段沿用。 */
-export function draftTicket(app: App, def: Creatable, facts: Facts, item: Item | null, agreed?: Ticket): Draft {
+export async function draftTicket(app: App, def: Creatable, facts: Facts, item: Item | null, agreed?: Ticket): Promise<Draft> {
   const draft: Draft = { kind: def.kind, values: {}, own: agreed?.own ?? [], waits: [], missing: [] };
   for (const f of def.create.fields) {
-    const later = late(f), value = draft.own.includes(f.id) ? agreed!.values[f.id] : (later ? item && lateValue(app, def, f, item) : plain(app, def, f, facts)) ?? f.default;
+    const later = late(f), value = draft.own.includes(f.id) ? agreed!.values[f.id] : (later ? item && await lateValue(app, def, f, item) : await plain(app, def, f, facts)) ?? f.default;
     if (value !== undefined && value !== null && (f.type !== "choice" || f.options!.some((o) => o.value === value))) draft.values[f.id] = f.type === "number" ? Number(value) : value;
     else if (f.required) (later ? draft.waits : draft.missing).push(f);
   }
@@ -75,15 +76,15 @@ export const changedFields = (def: Creatable, draft: Draft, agreed: Ticket) => d
 const WAIT_FOR: Record<string, string> = { branch: "等有了分支", repo: "等定了仓库" };
 const waitText = (f: PluginCreateField) => `${WAIT_FOR[f.from ?? ""] ?? "等前面的单子建好"}再填`;
 export const waitsText = (fields: PluginCreateField[]) => [...new Set(fields.map((f) => WAIT_FOR[f.from ?? ""] ?? "等前面的单子建好"))].join("、");
-function shown(app: App, f: PluginCreateField, value: string | number, facts: Facts) {
+async function shown(app: App, f: PluginCreateField, value: string | number, facts: Facts) {
   const who = f.from === "owner" ? facts.ownerId : f.from === "requester" ? facts.requesterId : null;
   const text = f.type === "choice" ? f.options!.find((o) => o.value === value)?.label ?? value : truncate(String(value).replace(/\s+/g, " "), 200);
-  return who ? `${nameForOthers(app, who)}（${text}）` : text;
+  return who ? `${await nameForOthers(app, who)}（${text}）` : text;
 }
 /** 卡上写明这张单子的每个字段。 */
-export const ticketLines = (app: App, def: Creatable, draft: Draft, facts: Facts) => def.create.fields.flatMap((f) => {
+export const ticketLines = (app: App, def: Creatable, draft: Draft, facts: Facts) => seqFlatMap(def.create.fields, async (f) => {
   const value = draft.values[f.id];
-  if (value !== undefined) return [`- ${f.label}：${shown(app, f, value, facts)}`];
+  if (value !== undefined) return [`- ${f.label}：${await shown(app, f, value, facts)}`];
   return late(f) ? [`- ${f.label}：${waitText(f)}`] : [`- ${f.label}：${f.required ? "要你填" : "空着"}`];
 });
 

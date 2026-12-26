@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import { hostAccount } from "../../identity/space-jobs.ts";
-import { one, run } from "../../../core/db.ts";
+import { one, run, dbTurn, dbAfter } from "../../../core/db.ts";
 import type { AgentProfile } from "../../../core/config.ts";
 import { catalogEntry } from "../backends/catalog.ts";
 import { codexNoPluginPrefetch } from "../backends/codex-launch.ts";
@@ -57,22 +57,22 @@ export const quotaKey = (p: AgentProfile) => {
   return a ? `${sourceOf(p)}@acct:${a.userId}` : sourceOf(p);
 };
 
-function store(app: App): Record<string, QuotaSnapshot> {
+async function store(app: App): Promise<Record<string, QuotaSnapshot>> {
   if (!app.db) return {};
-  try { return JSON.parse(one<{ value: string }>(app.db, "select value from kv where key = ?", KEY)?.value ?? "{}"); } catch { return {}; }
+  try { return JSON.parse((await one<{ value: string }>(app.db, "select value from kv where key = ?", KEY))?.value ?? "{}"); } catch { return {}; }
 }
-function save(app: App, key: string, snap: QuotaSnapshot) {
-  const all = store(app);
+async function save(app: App, key: string, snap: QuotaSnapshot) {
+  const all = await store(app);
   all[key] = snap;
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", KEY, JSON.stringify(all));
+  await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", KEY, JSON.stringify(all));
 }
 /** A user's numbers go with their account (accounts.ts removeAccount). */
-export function forgetQuota(app: App, userId: string, source?: string) {
-  const all = store(app);
+export async function forgetQuota(app: App, userId: string, source?: string) {
+  const all = await store(app);
   const keys = Object.keys(all).filter((k) => k.endsWith(`@acct:${userId}`) && (!source || k === `${source}@acct:${userId}`));
   if (!keys.length) return;
   for (const k of keys) delete all[k];
-  run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", KEY, JSON.stringify(all));
+  await run(app.db, "insert into kv(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", KEY, JSON.stringify(all));
 }
 
 /** The provider reports the load of its models and no usage: nothing here can say how much is left, so no choice waits on it. */
@@ -81,8 +81,8 @@ export function quotaless(p: AgentProfile) {
   return typeof kind === "object" && !!kind.mapping && !kind.mapping.usedPercent;
 }
 
-export function quotaOf(app: App, p: AgentProfile): QuotaSnapshot | null {
-  const snap = quotaKind(p) ? store(app)[quotaKey(p)] ?? null : null;
+export async function quotaOf(app: App, p: AgentProfile): Promise<QuotaSnapshot | null> {
+  const snap = quotaKind(p) ? (await store(app))[quotaKey(p)] ?? null : null;
   // Windows kept from when the backend still declared some say nothing now.
   return snap?.windows.length && quotaless(p) ? { ...snap, windows: [] } : snap;
 }
@@ -98,8 +98,8 @@ export function loadSettings(app: App, p: AgentProfile) {
 }
 
 /** Only a fresh reading of this model can affect selection. Missing fields stay unknown. */
-export function loadOf(app: App, p: AgentProfile, now = Date.now()) {
-  const snap = quotaOf(app, p);
+export async function loadOf(app: App, p: AgentProfile, now = Date.now()) {
+  const snap = await quotaOf(app, p);
   if (!snap?.loadReadAt || now - Date.parse(snap.loadReadAt) >= loadSettings(app, p).maxAgeMs || !p.model) return null;
   const load = snap.loads?.find(l => l.model.toLowerCase() === p.model!.toLowerCase());
   return load ? { ...load, readAt: snap.loadReadAt } : null;
@@ -110,19 +110,19 @@ function skipLoadAbove(p: AgentProfile) {
   return typeof kind === "object" ? kind.skipLoadAbove : undefined;
 }
 
-export function excessiveLoad(app: App, p: AgentProfile, now = Date.now()): string | null {
+export async function excessiveLoad(app: App, p: AgentProfile, now = Date.now()): Promise<string | null> {
   const above = skipLoadAbove(p);
   if (above === undefined) return null;
-  const percent = loadOf(app, p, now)?.loadPercent;
-  return percent !== undefined && percent > above ? `${modelLabel(p.model, p.id)} 负载 ${percent}%，超过 ${above}%，跳过` : null;
+  const percent = (await loadOf(app, p, now))?.loadPercent;
+  return percent !== undefined && percent > above ? `${await modelLabel(p.model, p.id)} 负载 ${percent}%，超过 ${above}%，跳过` : null;
 }
 
-export function loadAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
+export async function loadAvoid(app: App, p: AgentProfile, now = Date.now()): Promise<string | null> {
   // A backend with a ceiling of its own is used as usual up to it: `loadAvoidAbove` is for the others.
   if (skipLoadAbove(p) !== undefined) return excessiveLoad(app, p, now);
-  const load = loadOf(app, p, now);
+  const load = await loadOf(app, p, now);
   if (load?.loadPercent === undefined || load.loadPercent < loadSettings(app, p).avoidAbove) return null;
-  return `${modelLabel(p.model, p.id)} 负载 ${load.loadPercent}%，排队可能很久`;
+  return `${await modelLabel(p.model, p.id)} 负载 ${load.loadPercent}%，排队可能很久`;
 }
 
 /** Windows still running (their reset not past) and relevant to the profile's model. */
@@ -133,8 +133,8 @@ function liveWindows(snap: QuotaSnapshot | null, model?: string | null, now = Da
 }
 
 /** Why this model should go after the others now, or null: a fresh load past `loadAvoidAbove`, or planAvoid. */
-export function quotaAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
-  return loadAvoid(app, p, now) ?? planAvoid(app, p, now);
+export async function quotaAvoid(app: App, p: AgentProfile, now = Date.now()): Promise<string | null> {
+  return await loadAvoid(app, p, now) ?? await planAvoid(app, p, now);
 }
 
 /**
@@ -142,7 +142,7 @@ export function quotaAvoid(app: App, p: AgentProfile, now = Date.now()): string 
  * less than `quotaPerDayBelow` percent left per day until it resets (a day at least: the last hours
  * before a reset are not stretched out). A spent soft window counts only while the load is not low.
  */
-function planAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
+async function planAvoid(app: App, p: AgentProfile, now = Date.now()): Promise<string | null> {
   if (!app.db || !quotaKind(p)) return null;
   const cap = app.config.agents.capacity;
   const own = cap.quotaBySource?.[sourceOf(p)] ?? {};
@@ -150,9 +150,9 @@ function planAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
   const quotaPerDayBelow = own.perDayBelow ?? cap.quotaPerDayBelow ?? 0;
   const kind = quotaKind(p);
   const soft = typeof kind === "object" && kind.soft === true;
-  const load = loadOf(app, p, now);
+  const load = await loadOf(app, p, now);
   const low = load?.loadPercent !== undefined && load.loadPercent < loadSettings(app, p).softBelow;
-  for (const w of liveWindows(quotaOf(app, p), p.model, now)) {
+  for (const w of liveWindows(await quotaOf(app, p), p.model, now)) {
     // A grouped limit cannot choose a backend's unspecified default model for it.
     if (w.models && !p.model) continue;
     if (soft && low) continue;
@@ -169,13 +169,13 @@ function planAvoid(app: App, p: AgentProfile, now = Date.now()): string | null {
  * A spent soft window still serves requests: quotaAvoid weighs it against the load.
  * `known`: a backend that never reports a quota has nothing left to find out.
  */
-export function quotaPressure(app: App, p: AgentProfile) {
-  const windows = liveWindows(quotaOf(app, p), p.model).filter(w => !w.models || p.model);
+export async function quotaPressure(app: App, p: AgentProfile) {
+  const windows = liveWindows(await quotaOf(app, p), p.model).filter(w => !w.models || p.model);
   const kind = quotaKind(p);
   const spent = !(typeof kind === "object" && kind.soft) && windows.find(w => w.usedPercent >= 100);
-  const load = loadAvoid(app, p);
+  const load = await loadAvoid(app, p);
   // Load is the model's, the same on every account: it is not the account's pressure.
-  const plan = spent ? `${spent.name} 已用完` : planAvoid(app, p);
+  const plan = spent ? `${spent.name} 已用完` : await planAvoid(app, p);
   return { known: windows.length > 0 || quotaless(p), reason: load ?? plan, plan };
 }
 
@@ -195,14 +195,14 @@ function resetsIn(iso: string | undefined, now: number) {
 }
 
 /** What the assistant and the settings page see for one account. */
-export function quotaView(app: App, p: AgentProfile, now = Date.now()) {
-  const snap = quotaOf(app, p);
+export async function quotaView(app: App, p: AgentProfile, now = Date.now()) {
+  const snap = await quotaOf(app, p);
   if (!snap) return null;
   const windows = liveWindows(snap, null, now).map((w) => {
     const perDay = perDayLeft(w, now);
     return { name: w.name, used: Math.round(w.usedPercent), ...(w.model ? { model: w.model } : {}), ...(w.resetsAt ? { resetsAt: w.resetsAt, resetsIn: resetsIn(w.resetsAt, now) } : {}), ...(perDay !== null ? { perDayLeft: Math.round(perDay * 10) / 10 } : {}) };
   });
-  const avoid = quotaAvoid(app, p, now);
+  const avoid = await quotaAvoid(app, p, now);
   const kind = quotaKind(p);
   const soft = typeof kind === "object" && kind.soft === true;
   const loadStale = !snap.loadReadAt || now - Date.parse(snap.loadReadAt) >= loadSettings(app, p).maxAgeMs;
@@ -353,7 +353,7 @@ export function parseClaudeUsage(text: string, now = new Date()): { plan?: strin
 
 async function readClaude(app: App, p: AgentProfile, signal?: AbortSignal): Promise<{ plan?: string; windows: QuotaWindow[] }> {
   const { listAgentProfiles } = await import("../run/runner.ts");
-  const found = p.transport === "acp" ? p : listAgentProfiles(app, accountOf(p)?.userId ?? hostAccount(app).userId).find((q) => q.transport === "acp" && q.installed && sourceOf(q) === sourceOf(p) && !q.keyRef);
+  const found = p.transport === "acp" ? p : (await listAgentProfiles(app, accountOf(p)?.userId ?? (await hostAccount(app)).userId)).find((q) => q.transport === "acp" && q.installed && sourceOf(q) === sourceOf(p) && !q.keyRef);
   if (!found) throw new Error("读 Claude 额度要装 claude-agent-acp");
   // A user's own account keeps it: read in their sandbox, from their account folder (never the data folder).
   const account = accountOf(p);
@@ -386,14 +386,14 @@ export async function refreshQuota(app: App, p: AgentProfile, maxAgeMs = 10 * 60
   if (!kind || p.keyRef) return null;
   const via = typeof kind === "object" ? "command" : kind;
   const source = quotaKey(p);
-  const old = store(app)[source];
+  const old = (await store(app))[source];
   // maxAgeMs 0: the owner asked to read now, failed or not.
   if (old && maxAgeMs > 0 && Date.now() - Date.parse(old.at) < (old.error && old.via !== "event" ? (typeof kind === "object" && kind.mapping?.loadPercent ? maxAgeMs : Math.max(maxAgeMs, RETRY_AFTER_ERROR)) : maxAgeMs)) return old;
   let map = inflight.get(app);
   if (!map) { map = new Map(); inflight.set(app, map); }
   const running = map.get(source);
   if (running) return running;
-  const job = (async () => {
+  const job = dbTurn(async () => {
     try {
       const started = Date.now();
       const r: { plan?: string; windows: QuotaWindow[]; loads?: ModelLoad[] } = await withNetworkPolicy(app, p, {}, (profile, signal) => typeof kind === "object" ? readCommandQuota(profile, kind, signal) : kind === "codex-app-server" ? readCodex(profile, signal)
@@ -402,17 +402,17 @@ export async function refreshQuota(app: App, p: AgentProfile, maxAgeMs = 10 * 60
       const loads = r.loads;
       const snap: QuotaSnapshot = { at, via, ...(r.plan ? { plan: r.plan } : {}), windows: r.windows,
         ...(loads ? { loads, loadReadAt: at } : {}) };
-      save(app, source, snap);
-      if (via === "codex-app-server") reconcileAccountQuota(app, p, started, snap.windows);
+      await save(app, source, snap);
+      if (via === "codex-app-server") await reconcileAccountQuota(app, p, started, snap.windows);
       return snap;
     } catch (e) {
       const snap: QuotaSnapshot = { ...(old ?? { windows: [] }), at: new Date().toISOString(), via, error: (e as Error).message.slice(0, 300) };
-      save(app, source, snap);
+      await save(app, source, snap);
       return snap;
     } finally {
       map!.delete(source);
     }
-  })();
+  });
   map.set(source, job);
   return job;
 }
@@ -425,7 +425,7 @@ export async function refreshLoads(app: App, profiles: AgentProfile[]) {
     if (p.peer || p.keyRef || typeof kind !== "object" || !kind.mapping?.loadPercent || seen.has(quotaKey(p))) return [];
     seen.add(quotaKey(p));
     // Load reads retry after one freshness interval, rather than the quota-only six-hour backoff.
-    return [refreshQuota(app, p, loadSettings(app, p).maxAgeMs)];
+    return [dbTurn(() => refreshQuota(app, p, loadSettings(app, p).maxAgeMs))];
   }));
 }
 
@@ -433,7 +433,7 @@ export async function refreshLoads(app: App, profiles: AgentProfile[]) {
 export async function quotaProfiles(app: App) {
   const { choosableProfiles } = await import("../backends/capacity.ts");
   const seen = new Set<string>();
-  return choosableProfiles(app, hostAccount(app).userId).filter((p) => {
+  return (await choosableProfiles(app, (await hostAccount(app)).userId)).filter((p) => {
     if (!quotaKind(p) || p.keyRef || seen.has(sourceOf(p))) return false;
     seen.add(sourceOf(p));
     return true;
@@ -450,17 +450,17 @@ export function startQuotaWatch(app: App) {
   const tick = async () => {
     const since = new Date(Date.now() - 6 * 3_600_000).toISOString();
     for (const p of await quotaProfiles(app)) {
-      const used = one(app.db, "select 1 from runs where json_extract(ai, '$.profile') in (select value from json_each(?)) and coalesce(finished_at, started_at) >= ? and coalesce(user_id, 'owner') = 'owner' limit 1", JSON.stringify(sameSource(app, p)), since);
+      const used = await one(app.db, "select 1 from runs where json_extract(ai, '$.profile') in (select value from json_each(?)) and coalesce(finished_at, started_at) >= ? and coalesce(user_id, 'owner') = 'owner' limit 1", JSON.stringify(sameSource(app, p)), since);
       await refreshQuota(app, p, used ? 15 * 60_000 : 2 * 3_600_000);
     }
     const { memberQuotaProfiles } = await import("./accounts.ts");
-    for (const { userId, profile } of memberQuotaProfiles(app)) {
-      const used = one(app.db, "select 1 from runs where json_extract(ai, '$.profile') in (select value from json_each(?)) and coalesce(finished_at, started_at) >= ? and user_id = ? limit 1", JSON.stringify(sameSource(app, profile)), since, userId);
+    for (const { userId, profile } of await memberQuotaProfiles(app)) {
+      const used = await one(app.db, "select 1 from runs where json_extract(ai, '$.profile') in (select value from json_each(?)) and coalesce(finished_at, started_at) >= ? and user_id = ? limit 1", JSON.stringify(sameSource(app, profile)), since, userId);
       if (used) await refreshQuota(app, profile, 15 * 60_000);
     }
   };
-  setTimeout(() => void tick().catch(() => {}), 30_000).unref?.();
-  setInterval(() => void tick().catch(() => {}), 5 * 60_000).unref?.();
+  setTimeout(() => void dbAfter(() => tick()).catch(() => {}), 30_000).unref?.();
+  setInterval(() => void dbAfter(() => tick()).catch(() => {}), 5 * 60_000).unref?.();
 }
 function sameSource(app: App, p: AgentProfile) {
   const src = sourceOf(p);
@@ -485,26 +485,26 @@ export function claudeRateLimitEvent(info: unknown): Extract<AgentEvent, { type:
 }
 
 /** Fold one event into the account's kept numbers (a window whose share is not told only gets its reset time). */
-export function noteRateLimit(app: App, p: AgentProfile, e: Extract<AgentEvent, { type: "rate-limit" }>) {
+export async function noteRateLimit(app: App, p: AgentProfile, e: Extract<AgentEvent, { type: "rate-limit" }>) {
   if (!quotaKind(p) || p.keyRef) return;
   const def = EVENT_WINDOWS[e.window];
   if (!def) return;
   const source = quotaKey(p);
-  const snap = store(app)[source] ?? { at: new Date().toISOString(), via: "event" as const, windows: [] };
+  const snap = (await store(app))[source] ?? { at: new Date().toISOString(), via: "event" as const, windows: [] };
   const windows = snap.windows.filter((w) => w.name !== def.name);
   const prev = snap.windows.find((w) => w.name === def.name);
   const sameWindow = prev && (!e.resetsAt || prev.resetsAt === e.resetsAt);
   const used = e.usedPercent ?? (sameWindow ? prev.usedPercent : undefined);
   if (used === undefined) return;
   windows.push({ ...def, usedPercent: used, ...(e.resetsAt ?? prev?.resetsAt ? { resetsAt: e.resetsAt ?? prev?.resetsAt } : {}) });
-  save(app, source, { ...snap, windows });
+  await save(app, source, { ...snap, windows });
 }
 
 /** Take rate-limit events out of a turn's stream into the account's numbers; the rest goes on. */
-export function quotaEvents(app: App, p: AgentProfile, emit: (e: AgentEvent) => void): (e: AgentEvent) => void {
-  return (e) => {
+export function quotaEvents(app: App, p: AgentProfile, emit: (e: AgentEvent) => void): (e: AgentEvent) => unknown {
+  return async (e) => {
     if (e.type !== "rate-limit") return emit(e);
-    try { noteRateLimit(app, p, e); } catch {}
+    try { await noteRateLimit(app, p, e); } catch {}
   };
 }
 
@@ -514,5 +514,5 @@ export function quotaEvents(app: App, p: AgentProfile, emit: (e: AgentEvent) => 
  */
 export function afterTurn(app: App, p: AgentProfile) {
   if (quotaKind(p) !== "codex-app-server" || p.keyRef || !app.db) return;
-  void refreshQuota(app, p, 5 * 60_000).catch(() => {});
+  void dbTurn(() => refreshQuota(app, p, 5 * 60_000)).catch(() => {});
 }

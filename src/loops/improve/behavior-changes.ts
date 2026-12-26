@@ -1,8 +1,9 @@
+import { seqFilter, seqFlatMap } from "../../core/seq.ts";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { all, one, run } from "../../core/db.ts";
+import { all, one, run, dbBegun, dbTurn } from "../../core/db.ts";
 import { commitLibrary, git } from "../../core/git.ts";
 import { notify, notifyRecurring } from "../../kernel/asks/notify.ts";
 import { OWNER } from "../../core/users.ts";
@@ -73,27 +74,27 @@ function pathsOf(t: Target, files: string[]) {
   return [`_roles/${t.id}.md`, `_roles/.base/${t.id}.md`, `_roles/${t.id}.overlay.yaml`];
 }
 
-function ruleText(app: App, id: string) {
-  const r = findRule(app, id);
+async function ruleText(app: App, id: string) {
+  const r = await findRule(app, id);
   if (!r) return null;
   const { hits: _hits, lastFiredAt: _fired, createdAt: _created, updatedAt: _updated, ...settings } = r;
   return JSON.stringify(settings);
 }
-function storedText(app: App, t: Target): string | null {
+async function storedText(app: App, t: Target): Promise<string | null> {
   if (t.kind === "rule") return ruleText(app, t.id);
-  const watch = contextRevision(app, t.id);
+  const watch = await contextRevision(app, t.id);
   return watch && JSON.stringify(watch);
 }
-function playbook(app: App, id: string) {
-  const c = getContext(app, id);
+async function playbook(app: App, id: string) {
+  const c = await getContext(app, id);
   if (!c) return null;
   const space = c.spaceId ?? "personal", path = playbookPath(c);
-  const row = one<{ id: string; title: string; text: string }>(app.db, "select id,title,text from sources where space_id=? and uri=? and kind='work' and deleted_at is null", space, workUri(path));
+  const row = await one<{ id: string; title: string; text: string }>(app.db, "select id,title,text from sources where space_id=? and uri=? and kind='work' and deleted_at is null", space, workUri(path));
   return row && { ...row, space, path } || null;
 }
-function storedPiece(app: App, t: Target, key: string) {
+async function storedPiece(app: App, t: Target, key: string) {
   if (key === "settings") return storedText(app, t);
-  const p = playbook(app, t.id);
+  const p = await playbook(app, t.id);
   return p && JSON.stringify(p);
 }
 function fileText(app: App, path: string, revision?: string): Text {
@@ -102,36 +103,36 @@ function fileText(app: App, path: string, revision?: string): Text {
   // Keep the exact bytes as fallback (an uncommitted edit, or Git not installed).
   return { text, ...(revision && text !== null ? { revision } : {}) };
 }
-function snapshot(app: App, target: Target, files: string[]): Snapshot {
-  if (target.kind === "watch" || target.kind === "rule") return { settings: { text: storedText(app, target) } };
-  if (target.kind === "playbook") return { playbook: { text: storedPiece(app, target, "playbook") } };
+async function snapshot(app: App, target: Target, files: string[]): Promise<Snapshot> {
+  if (target.kind === "watch" || target.kind === "rule") return { settings: { text: await storedText(app, target) } };
+  if (target.kind === "playbook") return { playbook: { text: await storedPiece(app, target, "playbook") } };
   const revision = existsSync(join(app.libraryDir, ".git")) ? git(app.libraryDir, ["rev-parse", "--verify", "HEAD"]).stdout.trim() : undefined;
   return Object.fromEntries(pathsOf(target, files).map((path) => [path, fileText(app, path, revision)]));
 }
 
 /** Capture before calling the existing persistence API. No extra work for a person's own edit. */
-export function beforeBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | "shadow">, target: Target, files: string[] = []) {
+export async function beforeBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | "shadow">, target: Target, files: string[] = []) {
   if (ctx.actor !== "agent" || !ctx.runId || ctx.shadow) return undefined;
   return snapshot(ctx.app, target, files);
 }
 
 type TurnInput = { coordinate?: unknown; handoff?: unknown; fromAsk?: unknown; userId?: string; conversationId?: string; messageIds?: string[] };
 /** The owner's own turn in a conversation with the assistant: not a round of agents reporting back, not somebody else speaking in a group. */
-function ownerTurn(app: App, id: string) {
-  const r = one<{ input: string; output: string; trigger: string | null }>(app.db, "select input,output,trigger from runs where id=? and kind='ask'", id);
+async function ownerTurn(app: App, id: string) {
+  const r = await one<{ input: string; output: string; trigger: string | null }>(app.db, "select input,output,trigger from runs where id=? and kind='ask'", id);
   if (!r) return null;
   // Changes affect the installation's copy. An old child can inherit a member
   // from its parent, and a host run can be doing work for a different person.
-  const { userId } = hostAccount(app);
-  if (runUser(app, id) !== userId || runSubjects(app, id).beneficiaryId !== userId || !canReadRun(app, userId, id)) return null;
+  const { userId } = await hostAccount(app);
+  if (await runUser(app, id) !== userId || (await runSubjects(app, id)).beneficiaryId !== userId || !await canReadRun(app, userId, id)) return null;
   const input = json<TurnInput>(r.input, {});
   if (input.coordinate || input.handoff || (input.userId && input.userId !== userId) || !input.conversationId) return null;
   const trigger = json<RunTrigger | null>(r.trigger, null);
   if (trigger && (trigger.followUp || !["chat", "member"].includes(trigger.via) || (trigger.by && trigger.by.key !== `user:${userId}`))) return null;
   const conversationId = input.conversationId;
-  if (findThread(app, conversationId)?.userId !== userId) return null;
+  if ((await findThread(app, conversationId))?.userId !== userId) return null;
   const messages = [...(input.messageIds ?? []), ...(json<{ steered?: string[] }>(r.output, {}).steered ?? [])];
-  const words = messages.flatMap(id => conversationUserMessages(app, userId, conversationId, { id }));
+  const words = await seqFlatMap(messages, id => conversationUserMessages(app, userId, conversationId, { id }));
   if (messages.length && !words.length && !input.fromAsk) return null;
   return { fromAsk: input.fromAsk, words };
 }
@@ -139,16 +140,16 @@ function ownerTurn(app: App, id: string) {
  * The owner is in the conversation this run answers: what it changed is said in the reply they are
  * reading, so the notice stays on the web (no card of its own); it is still listed and can be taken back.
  */
-export const ownerPresent = (app: App, runId: string) => !!ownerTurn(app, runId);
+export const ownerPresent = async (app: App, runId: string) => !!await ownerTurn(app, runId);
 /** `quote` is something the owner wrote in the messages this turn answers: the change is on their word, not the assistant's own idea. */
-export function ownerSaid(app: App, id: string | null | undefined, quote: string | undefined) {
+export async function ownerSaid(app: App, id: string | null | undefined, quote: string | undefined) {
   if (!id || !quote?.trim()) return false;
-  const t = ownerTurn(app, id);
+  const t = await ownerTurn(app, id);
   return !!t && !t.fromAsk && t.words.some(m => m.text.includes(quote));
 }
 /** The owner asked for this very thing by name. */
-function wasRequested(app: App, id: string, quote: string | undefined, target: Target, name: string) {
-  return !!quote && [name, target.id].some((n) => n && quote.includes(n)) && ownerSaid(app, id, quote);
+async function wasRequested(app: App, id: string, quote: string | undefined, target: Target, name: string) {
+  return !!quote && [name, target.id].some((n) => n && quote.includes(n)) && await ownerSaid(app, id, quote);
 }
 
 const redact = (s: string) => s.replace(/^([^\n]*(?:api[-_]?key|token|secret|password|authorization|headers|env)\s*[:=]).*$/gim, "$1 [已省略]");
@@ -387,8 +388,8 @@ function waiting(c: Change) {
 }
 
 /** What the run was, in the owner's words: a conversation of theirs, a rule's handling, a job of the host's (which names itself). Never the run's raw input. */
-function sourceOf(app: App, runId: string) {
-  const r = one<{ kind: string; title: string; trigger: string | null; input: string }>(app.db, "select kind, title, trigger, input from runs where id=?", runId);
+async function sourceOf(app: App, runId: string) {
+  const r = await one<{ kind: string; title: string; trigger: string | null; input: string }>(app.db, "select kind, title, trigger, input from runs where id=?", runId);
   if (!r) return "助手的一次处理";
   const t = json<RunTrigger | null>(r.trigger, null);
   if (t?.via === "rule" && t.source) return `规则「${oneline(t.source.name, 30)}」的一次处理`;
@@ -458,8 +459,8 @@ type Stored = { handler?: string; change?: Change; changeKey?: string; title?: s
  * paragraph of every file, already through `display()` (decoded, settings spread out, keys and MCP
  * sections left out). `undo`: which option takes it back (-1: none). Null for other asks.
  */
-export function behaviorChangeView(app: App, askId: string) {
-  const row = one<{ question: string; options: string; context: string | null }>(app.db, "select question, options, context from asks where id=?", askId);
+export async function behaviorChangeView(app: App, askId: string) {
+  const row = await one<{ question: string; options: string; context: string | null }>(app.db, "select question, options, context from asks where id=?", askId);
   const ctx = json<Stored>(row?.context ?? null, {});
   if (!row || ctx.handler !== BEHAVIOR_CHANGE || !ctx.change) return null;
   const { change } = ctx;
@@ -514,7 +515,7 @@ export type ChangeRow = {
  * profile's own file and what its reviews changed), newest first: where the owner looks back at them
  * after the notice is gone. Each opens its full comparison at `#/ui/<askId>`.
  */
-export function recentChanges(app: App, filter: { kind?: Target["kind"]; id?: string; profile?: string; since?: string; askId?: string }, limit = 30): ChangeRow[] {
+export async function recentChanges(app: App, filter: { kind?: Target["kind"]; id?: string; profile?: string; since?: string; askId?: string }, limit = 30): Promise<ChangeRow[]> {
   const where: string[] = [], args: string[] = [];
   if (filter.since) { where.push("created_at >= ?"); args.push(filter.since); }
   if (filter.askId) { where.push("id = ?"); args.push(filter.askId); }
@@ -523,7 +524,7 @@ export function recentChanges(app: App, filter: { kind?: Target["kind"]; id?: st
     args.push(`agent:${filter.profile}`, `role:${filter.profile}`, filter.profile);
   } else if (filter.kind && filter.id) { where.push("json_extract(context,'$.changeKey')=?"); args.push(`${filter.kind}:${filter.id}`); }
   else if (filter.kind) { where.push("json_extract(context,'$.changeKey') like ?"); args.push(`${filter.kind}:%`); }
-  const rows = all<{ id: string; status: string; result: string | null; created_at: string; key: string | null; title: string | null; name: string | null; notes: string | null; refs: number; undone: string | null; lapsed: string | null; runs: string | null; run_kind: string | null; via: string | null; had: number; has: number; asked: number | null }>(app.db,
+  const rows = await all<{ id: string; status: string; result: string | null; created_at: string; key: string | null; title: string | null; name: string | null; notes: string | null; refs: number; undone: string | null; lapsed: string | null; runs: string | null; run_kind: string | null; via: string | null; had: number; has: number; asked: number | null }>(app.db,
     `select id, status, result, created_at, json_extract(context,'$.changeKey') key, json_extract(context,'$.title') title, json_extract(context,'$.name') name, json_extract(context,'$.notes') notes,
       json_extract(context,'$.change.explicit') asked,
       (select count(*) from json_each(asks.context,'$.change.files') f where json_type(f.value,'$.before.text') = 'text') had, (select count(*) from json_each(asks.context,'$.change.files') f where json_type(f.value,'$.after.text') = 'text') has,
@@ -551,16 +552,16 @@ export type SkillMark = { by: Origin; asked: boolean; at: string; verb: "created
  * newest of the assistant's changes still standing left there, who made that change, when, and
  * whether it can still be taken back. No mark once somebody (the owner by hand) wrote over it.
  */
-export function skillMarks(app: App) {
+export async function skillMarks(app: App) {
   const marks = new Map<string, SkillMark>(), seen = new Set<string>();
   const body = (raw: string) => { try { return splitFrontmatter(raw).body.trim(); } catch { return raw.trim(); } };
-  for (const c of recentChanges(app, { kind: "skill" }, 1000)) {
+  for (const c of await recentChanges(app, { kind: "skill" }, 1000)) {
     const name = c.target.id;
     // Taken back: the text went to what was there before, which an earlier change may have left.
     if (seen.has(name) || c.state === "undone" || c.state === "reverted" || c.verb === "removed") continue;
     seen.add(name);
     const path = `_skills/${name}/SKILL.md`;
-    const left = one<{ text: string | null; had: string | null }>(app.db, "select json_extract(context, ?) text, json_type(context, ?) had from asks where id = ?", `$.change.files."${path}".after.text`, `$.change.files."${path}"`, c.askId);
+    const left = await one<{ text: string | null; had: string | null }>(app.db, "select json_extract(context, ?) text, json_type(context, ?) had from asks where id = ?", `$.change.files."${path}".after.text`, `$.change.files."${path}"`, c.askId);
     let now: string;
     try { now = readFileSync(libraryPath(app, path), "utf8"); } catch { continue; }
     // A change of its other files only leaves SKILL.md as it was.
@@ -574,11 +575,11 @@ export function skillMarks(app: App) {
  * A change nobody took back in `UNDO_DAYS` days stays: its notice closes (the Feishu card loses its
  * button and says “已保留”, not “已失效”), and it never counted as something waiting on the owner. Called at start and with each new change.
  */
-export function settleOldChanges(app: App, at = Date.now()) {
+export async function settleOldChanges(app: App, at = Date.now()) {
   const cutoff = new Date(at - UNDO_DAYS * 86400_000).toISOString();
-  const ids = all<{ id: string }>(app.db, "select id from asks where status='pending' and created_at < ? and json_extract(context,'$.handler')=?", cutoff, BEHAVIOR_CHANGE)
-    .map((a) => a.id).filter((id) => lapseAsk(app, id, `过了 ${UNDO_DAYS} 天没有撤回`, "已保留"));
-  if (ids.length) run(app.db, `update notifications set read_at=coalesce(read_at, ?), context=json_remove(context,'$.held') where json_extract(context,'$.askId') in (${ids.map(() => "?").join(",")})`, now(), ...ids);
+  const ids = await seqFilter((await all<{ id: string }>(app.db, "select id from asks where status='pending' and created_at < ? and json_extract(context,'$.handler')=?", cutoff, BEHAVIOR_CHANGE))
+    .map((a) => a.id), (id) => lapseAsk(app, id, `过了 ${UNDO_DAYS} 天没有撤回`, "已保留"));
+  if (ids.length) await run(app.db, `update notifications set read_at=coalesce(read_at, ?), context=json_remove(context,'$.held') where json_extract(context,'$.askId') in (${ids.map(() => "?").join(",")})`, now(), ...ids);
   return ids.length;
 }
 
@@ -595,32 +596,32 @@ function said(text: string | undefined, max: number) {
  * notice still waits for its time of day, or within an hour of it, goes into that notice (the card
  * already in Feishu is redrawn in place), so a skill made and then touched up is one notice.
  */
-export function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | "shadow">, target: Target, name: string, before: Snapshot | undefined, words: Words = {}, files: string[] = [],
+export async function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | "shadow">, target: Target, name: string, before: Snapshot | undefined, words: Words = {}, files: string[] = [],
   /** `reviews`: the profile review's changes behind this write. `quiet`: no notice of its own (the caller tells the owner about several at once); it is still listed and can be taken back. */
-  opts: { reviews?: ReviewRef[]; quiet?: boolean } = {}): string | undefined {
+  opts: { reviews?: ReviewRef[]; quiet?: boolean } = {}): Promise<string | undefined> {
   if (!before || !ctx.runId) return;
   const { app, runId } = ctx;
-  const after = snapshot(app, target, files);
+  const after = await snapshot(app, target, files);
   const delta = Object.fromEntries(Object.entries(after).filter(([p, v]) => v.text !== (before[p] ?? absent).text).map(([p, v]) => [p, { before: before[p] ?? absent, after: v }]));
   if (!Object.keys(delta).length) return;
-  settleOldChanges(app);
+  await settleOldChanges(app);
   const key = `${target.kind}:${target.id}`;
-  const { userId } = hostAccount(app);
-  const prior = one<{ id: string; context: string; created_at: string }>(app.db, `select id, context, created_at from asks where status='pending' and user_id=?
+  const { userId } = await hostAccount(app);
+  const prior = await one<{ id: string; context: string; created_at: string }>(app.db, `select id, context, created_at from asks where status='pending' and user_id=?
     and json_extract(context,'$.handler')=? and json_extract(context,'$.changeKey')=? order by created_at desc limit 1`, userId, BEHAVIOR_CHANGE, key);
   const old = prior ? json<Stored>(prior.context, {}) : null;
   const notice = !prior ? undefined : old?.notificationId
-    ? one<{ id: string; held: number | null; urgency: string | null }>(app.db, "select id, json_extract(context,'$.held') held, json_extract(context,'$.urgency') urgency from notifications where id=? and user_id=?", old.notificationId, userId)
-    : one<{ id: string; held: number | null; urgency: string | null }>(app.db, "select id, json_extract(context,'$.held') held, json_extract(context,'$.urgency') urgency from notifications where user_id=? and json_extract(context,'$.askId')=? order by at desc limit 1", userId, prior.id);
+    ? await one<{ id: string; held: number | null; urgency: string | null }>(app.db, "select id, json_extract(context,'$.held') held, json_extract(context,'$.urgency') urgency from notifications where id=? and user_id=?", old.notificationId, userId)
+    : await one<{ id: string; held: number | null; urgency: string | null }>(app.db, "select id, json_extract(context,'$.held') held, json_extract(context,'$.urgency') urgency from notifications where user_id=? and json_extract(context,'$.askId')=? order by at desc limit 1", userId, prior.id);
   // Said in the reply the owner is reading: the notice is for looking back on the web, not a card of its own.
-  const present = ownerPresent(app, runId);
+  const present = await ownerPresent(app, runId);
   // A write the owner was not there for does not disappear into a notice that never went out.
   const open = !!prior && !!notice && (notice.held === 1 || Date.now() - Date.parse(old?.notes?.[0]?.at ?? prior.created_at) <= MERGE_MS) && (present || notice.urgency !== "silent");
-  const explicit = wasRequested(app, runId, words.owner_request, target, name);
+  const explicit = await wasRequested(app, runId, words.owner_request, target, name);
   const change: Change = { target, files: delta, runIds: [runId], explicit };
   // 接着改 (evolution-follow.ts): a change the owner asked for from an entry of 进化 is a change of its own, with its own
   // 撤回 — never folded into the entry it continues, nor into a notice that continues something else.
-  const follows = followedFor(app, runId, key) ?? undefined;
+  const follows = await followedFor(app, runId, key) ?? undefined;
   // Don't merge across an intervening edit on the same file/setting (for example a manual edit).
   const merge = open && !!old?.change && (old.follows ?? null) === (follows ?? null) && Object.entries(old.change.files).every(([p, d]) => (before[p] ?? fileText(app, p)).text === d.after.text);
   if (merge && old?.change) {
@@ -631,19 +632,19 @@ export function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | 
   }
   if (!Object.keys(change.files).length) {
     // Back to where it started: nothing left to tell. A notice still waiting is dropped; one already sent closes.
-    if (prior) cancelAsk(app, prior.id, "后来又改回了原样");
-    if (notice) run(app.db, "delete from notifications where id=? and json_extract(context,'$.held')=1", notice.id);
+    if (prior) await cancelAsk(app, prior.id, "后来又改回了原样");
+    if (notice) await run(app.db, "delete from notifications where id=? and json_extract(context,'$.held')=1", notice.id);
     // One already told, taken back while the owner was not there: the closed card alone would go unnoticed.
-    if (prior && notice && !notice.held && !present) notifyRecurring(app, `change-back:${key}`, { userId, title: `${label[target.kind]}「${oneline(name, 30)}」的改动撤回了`,
-      body: `${sourceOf(app, runId)}把它改回了原样，之前告诉过你的那次改动不再生效。`, link: `#/ui/${prior.id}`, runId, urgency: "later", plain: true }, { hours: 24 });
+    if (prior && notice && !notice.held && !present) await notifyRecurring(app, `change-back:${key}`, { userId, title: `${label[target.kind]}「${oneline(name, 30)}」的改动撤回了`,
+      body: `${await sourceOf(app, runId)}把它改回了原样，之前告诉过你的那次改动不再生效。`, link: `#/ui/${prior.id}`, runId, urgency: "later", plain: true }, { hours: 24 });
     return;
   }
   const effect = said(words.change_effect, 600), reason = oneline(redact(words.change_reason ?? ""), 300);
   const note: Note = {
     runId, at: now(), effect: effect || standIn({ target, files: delta }), ...(effect ? {} : { auto: true }), ...(reason ? { reason } : {}),
-    source: explicit && words.owner_request ? `你说的“${oneline(redact(words.owner_request), 120)}”` : sourceOf(app, runId),
+    source: explicit && words.owner_request ? `你说的“${oneline(redact(words.owner_request), 120)}”` : await sourceOf(app, runId),
   };
-  const earlier: Note[] = !merge || !old?.change ? [] : old.notes ?? [{ runId: old.change.runIds[0] ?? runId, at: prior!.created_at, effect: standIn(old.change), auto: true, ...(old.reason ? { reason: old.reason } : {}), source: sourceOf(app, old.change.runIds[0] ?? runId) }];
+  const earlier: Note[] = !merge || !old?.change ? [] : old.notes ?? [{ runId: old.change.runIds[0] ?? runId, at: prior!.created_at, effect: standIn(old.change), auto: true, ...(old.reason ? { reason: old.reason } : {}), source: await sourceOf(app, old.change.runIds[0] ?? runId) }];
   const last = earlier.at(-1);
   // The same run saving again with the same words is not “改了两次”.
   const notes = last && last.runId === note.runId && last.effect === note.effect && last.reason === note.reason ? earlier : [...earlier, note];
@@ -653,37 +654,37 @@ export function noteBehavior(ctx: Pick<ToolContext, "app" | "runId" | "actor" | 
   const title = change.explicit ? `按你说的${verb ?? "改了"}${what}` : verb ? `${verb}${what}` : `${what}更新了`;
   const proposals = [...(merge ? old?.proposals ?? [] : []), ...(opts.reviews ?? [])];
   const context = { handler: BEHAVIOR_CHANGE, notificationOnly: true, changeKey: key, change, title, name, notes, ...(proposals.length ? { proposals } : {}), ...(follows ? { follows } : {}) };
-  const askId = merge && prior ? prior.id : createAsk(app, { runId: null, conversationId: null, userId, question: title, options: [{ label: UNDO, style: "default" }], allowText: false, context }).id;
+  const askId = merge && prior ? prior.id : (await createAsk(app, { runId: null, conversationId: null, userId, question: title, options: [{ label: UNDO, style: "default" }], allowText: false, context })).id;
   // A proposal that waited for the owner gives way to the version they asked for here.
-  if (follows) closeRevised(app, follows);
+  if (follows) await closeRevised(app, follows);
   // The web list opens in-app addresses; the shared ask body needs an absolute web address.
   const body = changeText(change, notes, `#/ui/${askId}`);
   const web = uiLink(app, askId);
   const comparison = changeText(change, notes, /^https?:/.test(web) ? web : null);
   const question = `${title}\n\n${comparison}`, ui = JSON.stringify({ head: { title }, body: comparison });
   if (merge && prior && notice) {
-    run(app.db, "update asks set context=?, ui=? where id=?", JSON.stringify({ ...context, notificationId: notice.id }), ui, askId);
+    await run(app.db, "update asks set context=?, ui=? where id=?", JSON.stringify({ ...context, notificationId: notice.id }), ui, askId);
     // Read while it waited for its time of day: it says more now, so it still goes out then.
-    run(app.db, "update notifications set title=?, body=?, read_at=case when json_extract(context,'$.held')=1 then null else read_at end where id=?", title, body, notice.id);
+    await run(app.db, "update notifications set title=?, body=?, read_at=case when json_extract(context,'$.held')=1 then null else read_at end where id=?", title, body, notice.id);
     // The card already in Feishu, if it went out, is redrawn in place: no second message.
-    void reviseAsk(app, askId, question).catch(() => {});
+    void dbTurn(() => reviseAsk(app, askId, question)).catch(() => {}); await dbBegun();
     return askId;
   }
-  run(app.db, "update asks set question=?, ui=? where id=?", question, ui, askId);
+  await run(app.db, "update asks set question=?, ui=? where id=?", question, ui, askId);
   if (opts.quiet) return askId;
-  const n = notify(app, { userId, title, body, askId, runId, urgency: present ? "silent" : "later", link: `#/ui/${askId}` });
-  run(app.db, "update asks set context=json_set(context,'$.notificationId',?) where id=?", n.id, askId);
+  const n = await notify(app, { userId, title, body, askId, runId, urgency: present ? "silent" : "later", link: `#/ui/${askId}` });
+  await run(app.db, "update asks set context=json_set(context,'$.notificationId',?) where id=?", n.id, askId);
   return askId;
 }
 
-function verifyCurrent(app: App, change: Change) {
+async function verifyCurrent(app: App, change: Change) {
   const { target, files } = change;
   const prefix = `_skills/${target.id}/`;
   if (target.kind === "skill" && files[`${prefix}SKILL.md`]?.before.text === null &&
       listSkillFiles(app, target.id).some((f) => f.type === "file" && !files[`${prefix}${f.path}`]))
     throw new HttpError(409, "这个技能后来加过文件，不能撤回它的创建");
   for (const [p, { after }] of Object.entries(files)) {
-    const current = p === "settings" || p === "playbook" ? storedPiece(app, target, p) : fileText(app, p).text;
+    const current = p === "settings" || p === "playbook" ? await storedPiece(app, target, p) : fileText(app, p).text;
     if (current !== after.text) throw new HttpError(409, "这份设置后来又改过，不能用这次撤回覆盖更新的内容");
   }
 }
@@ -691,21 +692,21 @@ function verifyCurrent(app: App, change: Change) {
 async function restore(app: App, { target, files }: Change) {
   if (target.kind === "rule") {
     const prior = files.settings.before.text;
-    if (prior === null) deleteRule(app, target.id);
-    else saveRule(app, JSON.parse(prior), "user", OWNER);
-    for (const a of all<{ id: string }>(app.db, "select id from asks where status='pending' and json_extract(context,'$.handler')='rule-enable' and json_extract(context,'$.ruleId')=?", target.id))
-      cancelAsk(app, a.id, "本人撤回了规则改动");
+    if (prior === null) await deleteRule(app, target.id);
+    else await saveRule(app, JSON.parse(prior), "user", OWNER);
+    for (const a of await all<{ id: string }>(app.db, "select id from asks where status='pending' and json_extract(context,'$.handler')='rule-enable' and json_extract(context,'$.ruleId')=?", target.id))
+      await cancelAsk(app, a.id, "本人撤回了规则改动");
     return;
   }
   if (target.kind === "watch") {
-    restoreContextRevision(app, target.id, JSON.parse(files.settings.before.text ?? "null"));
+    await restoreContextRevision(app, target.id, JSON.parse(files.settings.before.text ?? "null"));
     return;
   }
   if (target.kind === "playbook") {
-    const prior = json<ReturnType<typeof playbook>>(files.playbook.before.text, null);
-    const current = playbook(app, target.id);
-    if (prior) writeWorkFile(app, { spaceId: prior.space, path: prior.path, title: prior.title, text: prior.text });
-    else if (current) deleteSource(app, current.id);
+    const prior = json<Awaited<ReturnType<typeof playbook>>>(files.playbook.before.text, null);
+    const current = await playbook(app, target.id);
+    if (prior) await writeWorkFile(app, { spaceId: prior.space, path: prior.path, title: prior.title, text: prior.text });
+    else if (current) await deleteSource(app, current.id);
     return;
   }
   const paths: string[] = [];
@@ -733,7 +734,7 @@ async function restore(app: App, { target, files }: Change) {
         if (!(error instanceof HttpError) || error.status !== 400) throw error;
       }
     }
-    reconcileSkillBrowserRules(app, target.id, data);
+    await reconcileSkillBrowserRules(app, target.id, data);
   }
   if (target.kind === "skill-groups") (await import("../../context/skills/agent-skills.ts")).refreshAgentEntries(app);
 }
@@ -743,29 +744,29 @@ registerAskHandler(BEHAVIOR_CHANGE, async (app, ask, ctx) => {
   // Notices sent before 撤回 was the only action also had 保留.
   let result = "已保留这次改动。";
   if (ask.choice !== null && ask.options[ask.choice]?.label === UNDO) {
-    verifyCurrent(app, change);
+    await verifyCurrent(app, change);
     await restore(app, change);
     result = "本人撤回了这次改动。";
-    run(app.db, "update asks set context=json_set(context,'$.undone','owner') where id=?", ask.id);
+    await run(app.db, "update asks set context=json_set(context,'$.undone','owner') where id=?", ask.id);
     const refs = (ctx.proposals as ReviewRef[] | undefined) ?? [];
-    if (refs.length) (await import("./proposals/learning.ts")).reviewChangeUndone(app, refs, change.target.id);
+    if (refs.length) await (await import("./proposals/learning.ts")).reviewChangeUndone(app, refs, change.target.id);
     // The assistant's own idea for a skill, taken back: it does not make the same one again by itself (tools.ts save_skill, proposals.ts applyReviewSkill).
     // Remembered by name for a skill it made, by text for a text it changed; a change of other files only is not remembered.
     const version = change.target.kind === "skill" && !change.explicit ? (created(change) ? null : skillVersion(change)) : undefined;
-    if (version !== undefined && (version || created(change))) recordChoice(app, { userId: OWNER, kind: "skill", target: change.target.id, version, choice: "drop", via: "undo" });
+    if (version !== undefined && (version || created(change))) await recordChoice(app, { userId: OWNER, kind: "skill", target: change.target.id, version, choice: "drop", via: "undo" });
     const seen = new Set<string>();
     for (const id of change.runIds) {
-      const conv = conversationOfRun(app, id);
-      if (!conv || seen.has(conv) || !findThread(app, conv)) continue;
+      const conv = await conversationOfRun(app, id);
+      if (!conv || seen.has(conv) || !await findThread(app, conv)) continue;
       seen.add(conv);
-      addMessage(app, conv, "assistant", `${result} ${label[change.target.kind]}「${change.target.id}」已恢复到改动前。`, null, { record: true, behaviorReverted: id });
+      await addMessage(app, conv, "assistant", `${result} ${label[change.target.kind]}「${change.target.id}」已恢复到改动前。`, null, { record: true, behaviorReverted: id });
     }
   }
-  run(app.db, "update asks set result=? where id=?", result, ask.id);
-  run(app.db, "update notifications set read_at=coalesce(read_at, ?), context=json_remove(context,'$.held') where json_extract(context,'$.askId')=?", now(), ask.id);
-}, (app, ask, ctx, by, answer) => {
+  await run(app.db, "update asks set result=? where id=?", result, ask.id);
+  await run(app.db, "update notifications set read_at=coalesce(read_at, ?), context=json_remove(context,'$.held') where json_extract(context,'$.askId')=?", now(), ask.id);
+}, async (app, ask, ctx, by, answer) => {
   if (by !== OWNER || ask.userId !== OWNER) throw new HttpError(403, "只有本人可以撤回");
   const picked = answer.choice === null || answer.choice === undefined ? undefined : ask.options[answer.choice];
   if (!picked) throw new HttpError(400, "这条通知只有“撤回”可以点");
-  if (picked.label === UNDO) verifyCurrent(app, ctx.change as Change);
+  if (picked.label === UNDO) await verifyCurrent(app, ctx.change as Change);
 });

@@ -27,8 +27,8 @@ function proposal(row: Row): Proposal {
 }
 
 /** New records have an explicit creator; nullable creators are for original-table adapters only. */
-export function insertProposal(db: Db, entry: Proposal & { origin: Proposal["origin"] & { userId: string } }): Proposal {
-  run(db, `insert into proposals(id,kind,from_scope,to_scope,title,change,origin,evidence,state,version,
+export async function insertProposal(db: Db, entry: Proposal & { origin: Proposal["origin"] & { userId: string } }): Promise<Proposal> {
+  await run(db, `insert into proposals(id,kind,from_scope,to_scope,title,change,origin,evidence,state,version,
     decision,decided_by,decided_at,expires_at,undo_until,result_refs,created_at,updated_at)
     values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   entry.ref.id, entry.ref.kind, JSON.stringify(entry.from), entry.to === null ? null : JSON.stringify(entry.to),
@@ -39,8 +39,8 @@ export function insertProposal(db: Db, entry: Proposal & { origin: Proposal["ori
   return { ...entry, nativeState: entry.state };
 }
 
-export function readProposal(db: Db, ref: ProposalRef): Proposal | undefined {
-  const row = one<Row>(db, "select * from proposals where kind=? and id=?", ref.kind, ref.id);
+export async function readProposal(db: Db, ref: ProposalRef): Promise<Proposal | undefined> {
+  const row = await one<Row>(db, "select * from proposals where kind=? and id=?", ref.kind, ref.id);
   return row && proposal(row);
 }
 
@@ -54,8 +54,8 @@ export class ProposalConflictError extends Error {
 }
 
 /** State and its decision/result metadata change together, with a single compare-and-swap write. */
-export function updateProposalState(db: Db, ref: ProposalRef, version: string,
-  update: { state: ProposalState } & Partial<Pick<Proposal, "title" | "change" | "to" | "decision" | "decided" | "expiresAt" | "undoUntil" | "resultRefs">>): string {
+export async function updateProposalState(db: Db, ref: ProposalRef, version: string,
+  update: { state: ProposalState } & Partial<Pick<Proposal, "title" | "change" | "to" | "decision" | "decided" | "expiresAt" | "undoUntil" | "resultRefs">>): Promise<string> {
   const next = randomUUID(), fields = ["state=?", "version=?", "updated_at=?"];
   const params: SqlParams = [update.state, next, new Date().toISOString()];
   if (update.title !== undefined) { fields.push("title=?"); params.push(update.title); }
@@ -66,7 +66,7 @@ export function updateProposalState(db: Db, ref: ProposalRef, version: string,
   if (update.expiresAt !== undefined) { fields.push("expires_at=?"); params.push(update.expiresAt); }
   if (update.undoUntil !== undefined) { fields.push("undo_until=?"); params.push(update.undoUntil); }
   if (update.resultRefs !== undefined) { fields.push("result_refs=?"); params.push(JSON.stringify(update.resultRefs)); }
-  const result = run(db, `update proposals set ${fields.join(",")} where kind=? and id=? and version=?`, ...params, ref.kind, ref.id, version);
+  const result = await run(db, `update proposals set ${fields.join(",")} where kind=? and id=? and version=?`, ...params, ref.kind, ref.id, version);
   if (Number(result.changes) !== 1) throw new ProposalConflictError(ref);
   return next;
 }
@@ -75,8 +75,8 @@ export function updateProposalState(db: Db, ref: ProposalRef, version: string,
  * A draft that never got a target cannot take another state (every other state needs one): when it lapses
  * the record goes away. Only its owner ever saw it, and nothing refers to it.
  */
-export function dropDraft(db: Db, ref: ProposalRef, version: string): void {
-  const result = run(db, "delete from proposals where kind=? and id=? and version=? and state='draft' and to_scope is null", ref.kind, ref.id, version);
+export async function dropDraft(db: Db, ref: ProposalRef, version: string): Promise<void> {
+  const result = await run(db, "delete from proposals where kind=? and id=? and version=? and state='draft' and to_scope is null", ref.kind, ref.id, version);
   if (Number(result.changes) !== 1) throw new ProposalConflictError(ref);
 }
 
@@ -102,7 +102,7 @@ function pageLimit(limit: number): number {
   return limit;
 }
 
-function rows(db: Db, query: ProposalQuery, limit: number): Proposal[] {
+async function rows(db: Db, query: ProposalQuery, limit: number): Promise<Proposal[]> {
   const where: string[] = [], params: SqlParams = [];
   if (query.state !== undefined) { where.push("state=?"); params.push(query.state); }
   if (query.kind !== undefined) { where.push("kind=?"); params.push(query.kind); }
@@ -115,17 +115,17 @@ function rows(db: Db, query: ProposalQuery, limit: number): Proposal[] {
     where.push("created_at <= ?", "(created_at < ? or (created_at = ? and (kind > ? or (kind = ? and id > ?))))");
     params.push(cursor.createdAt, cursor.createdAt, cursor.createdAt, cursor.kind, cursor.kind, cursor.id);
   }
-  return all<Row>(db, `select * from proposals ${where.length ? `where ${where.join(" and ")}` : ""}
-    order by created_at desc,kind,id limit ?`, ...params, limit).map(proposal);
+  return (await all<Row>(db, `select * from proposals ${where.length ? `where ${where.join(" and ")}` : ""}
+    order by created_at desc,kind,id limit ?`, ...params, limit)).map(proposal);
 }
 
 function page(entries: Proposal[], limit: number): ProposalPage {
   return { entries: entries.slice(0, limit), next: entries.length > limit ? encodeProposalCursor(entries[limit - 1]) : null };
 }
 
-export function listProposals(db: Db, query: ProposalQuery): ProposalPage {
+export async function listProposals(db: Db, query: ProposalQuery): Promise<ProposalPage> {
   const limit = pageLimit(query.limit);
-  return page(rows(db, query, limit + 1), limit);
+  return page(await rows(db, query, limit + 1), limit);
 }
 
 /** Supply only original-table providers: new-table records are read here, once. Authorization belongs to the caller/providers. */
@@ -133,5 +133,5 @@ export async function listMergedProposals(app: App, providers: readonly Proposal
   const limit = pageLimit(query.limit);
   const lists = await Promise.all(providers.filter(kind => query.kind === undefined || kind.id === query.kind)
     .map(kind => kind.list(app, { ...query, limit: limit + 1 }, caller)));
-  return page([...rows(app.db, query, limit + 1), ...lists.flatMap(list => list.entries)].sort(compareProposals), limit);
+  return page([...await rows(app.db, query, limit + 1), ...lists.flatMap(list => list.entries)].sort(compareProposals), limit);
 }

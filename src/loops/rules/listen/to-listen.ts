@@ -50,7 +50,7 @@ export type RuleToContext = {
  * rule is turned off.
  */
 export async function ruleToContext(app: App, ruleId: string): Promise<RuleToContext> {
-  const rule = getRule(app, ruleId);
+  const rule = await getRule(app, ruleId);
   if (rule.temporary) throw new HttpError(400, "Agent 设的临时规则不转成关注");
   if (rule.trigger.event !== "message") throw new HttpError(400, "只有“新消息”触发的规则能转成关注");
   const split = splitConditions(rule.conditions);
@@ -70,19 +70,19 @@ export async function ruleToContext(app: App, ruleId: string): Promise<RuleToCon
   };
   const L = await import("../../intake/listen.ts");
   const channel = extensions("watchChannels").find(channel => channel.id === "lark");
-  const { userId } = hostAccount(app);
-  const existing = L.listContexts(app, { kind: "place", userId }).find((c) => c.spec === spec && c.chats.length === chats.length && chats.every((x) => c.chats.includes(x)));
+  const { userId } = await hostAccount(app);
+  const existing = (await L.listContexts(app, { kind: "place", userId })).find((c) => c.spec === spec && c.chats.length === chats.length && chats.every((x) => c.chats.includes(x)));
   const task = action.type === "agent" && action.task.trim() ? `\n要做的：${action.task.trim()}` : "";
-  const ctx = L.saveContext(app, {
+  const ctx = await L.saveContext(app, {
     id: existing?.id,
     userId,
     kind: "place",
     ...(existing ? {} : { name: rule.name, chats, spec, note: `${rule.description}${task}`, spaceId: (action.type === "agent" ? action.space : undefined) ?? rule.spaceId ?? null, expiresAt: null, knobs }),
     status: "active",
-  }, (id) => channel?.groupName(app, id) ?? id);
+  }, async (id) => await channel?.groupName(app, id) ?? id);
   if (!existing) await channel?.seedContext(app, ctx).catch(() => 0);
   const redundant = !split.rest.length && rule.actions.length === 1 && !rule.trigger.waitMinutes && !rule.trigger.unless.length;
   const actions = rule.actions.map((a, i) => (i === at ? { type: "context" as const, context: ctx.id } : a));
-  const saved = saveRule(app, { ...rule, temporary: undefined, actions, ...(redundant ? { enabled: false } : {}) }, "user", userId);
+  const saved = await saveRule(app, { ...rule, temporary: undefined, actions, ...(redundant ? { enabled: false } : {}) }, "user", userId);
   return { context: ctx, rule: saved, outcome: redundant ? "disabled" : "switched", reused: !!existing };
 }

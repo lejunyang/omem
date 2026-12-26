@@ -1,3 +1,4 @@
+import { dbTurn, dbTurnAtFirstQuery } from "../../core/db.ts";
 import { closedModuleRoute, enabledModules } from "../../kernel/modules/host.ts";
 import { contextDeclarations } from "../../kernel/modules/context-registry.ts";
 import { contextActive } from "../../kernel/modules/context-state.ts";
@@ -107,6 +108,9 @@ function webDist() {
 }
 
 const bearer = bearerToken;
+/** Requests that only look something up, and the tools: each call of one that writes takes its turn in agents/tools.ts. */
+const NO_TURN = new Set(["/mcp", "/api/tools/:name", "/api/command-gate/tape", "/api/lark/reception/preview", "/api/archive/preview",
+  "/api/erasures/preview", "/api/presets/:id/preview", "/api/work-hours/preview"]);
 /** `METHOD /path` of every /api route registered so far. */
 export const registeredRoutes = new Set<string>();
 
@@ -124,8 +128,8 @@ export async function drainToolCalls(ms: number) {
 }
 
 export async function startServer(app: App, opts: { port?: number; host?: string; quiet?: boolean; secure?: boolean } = {}) {
-  (await import("../../loops/improve/command-learning.ts")).cancelPluginChangeAsks(app);
-  registerCloudLifecycle(app);
+  await (await import("../../loops/improve/command-learning.ts")).cancelPluginChangeAsks(app);
+  await registerCloudLifecycle(app);
   await cleanStaleRunGit(app);
   const server = Fastify({ logger: false, bodyLimit: 50 * 1024 * 1024 });
   server.addHook("onRequest", async (req, reply) => {
@@ -143,8 +147,8 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   let previewPort: import("node:http").Server | null = null;
   // Each preview's own port (server/preview-direct.ts, `preview.ports`).
   let directPorts: import("../../kernel/preview/preview-direct.ts").DirectPorts | null = null;
-  server.addHook("onClose", async () => {
-    holdCloudGrants(app);
+  server.addHook("onClose", async () => dbTurn(async () => {
+    await holdCloudGrants(app);
     await closeAllRunGit(app, true);
     const s = secure;
     secure = null;
@@ -155,28 +159,34 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     const dp = directPorts;
     directPorts = null;
     await dp?.stop();
-  });
+  }));
   // Every API route, for test/kernel/identity/permissions.test.ts: each must say what it needs (src/kernel/identity/routes.ts).
   server.addHook("onRoute", (r) => {
     if (r.url.startsWith("/api/")) for (const m of [r.method].flat()) registeredRoutes.add(`${m} ${r.url}`);
   });
+  // What a request may write goes in a turn of its own (kernel/db/turn.ts), taken at its first query. A GET that writes says so itself.
+  server.addHook("onRoute", (r) => {
+    if ([r.method].flat().every((m) => m === "GET" || m === "HEAD" || m === "OPTIONS") || NO_TURN.has(r.url)) return;
+    const own = r.handler;
+    r.handler = function (req, reply) { return dbTurnAtFirstQuery(() => own.call(this, req, reply)); };
+  });
   await server.register(fastifyCompress, { encodings: ["gzip"], threshold: 1024, globalDecompression: false });
-  server.addHook("onClose", async () => {
-    stopNetworkPolicies(app);
+  server.addHook("onClose", async () => dbTurn(async () => {
+    await stopNetworkPolicies(app);
     closeReadProcess(app);
     stopSpawner();
     const { releaseBackgroundSessions } = await import("../../kernel/agent/session/background-sessions.ts");
     await releaseBackgroundSessions(app);
     const { stopSessionCleanup } = await import("../../kernel/agent/session/session-cleanup.ts");
     await stopSessionCleanup(app);
-  });
+  }));
   await server.register(fastifyMultipart, { limits: { fileSize: MAX_INPUT } });
 
-  server.setErrorHandler((error: Error & { statusCode?: number; status?: number }, req, reply) => {
+  server.setErrorHandler(async (error: Error & { statusCode?: number; status?: number }, req, reply) => {
     const status = error instanceof HttpError ? error.status : (error.statusCode ?? 500);
     if (status >= 500) console.error(error);
     // A member reading a refusal: “本人” there is the owner, by name.
-    const message = error instanceof HttpError && (req as { userId?: string }).userId !== OWNER ? wordingForOthers(app, error.message) : error.message;
+    const message = error instanceof HttpError && (req as { userId?: string }).userId !== OWNER ? await wordingForOthers(app, error.message) : error.message;
     reply.status(status).send({ ...(error instanceof HttpError && error.responseFields), error: message });
   });
 
@@ -213,12 +223,12 @@ export async function startServer(app: App, opts: { port?: number; host?: string
     if ((req.method === "GET" || req.method === "HEAD") && /^\/api\/artifacts\/[a-z0-9]+\.[\w-]+\//.test(req.url)) return;
     // Logging in has to work before there is anyone; those routes look themselves.
     if (AUTH_PUBLIC.test(req.url)) return;
-    const auth = resolveAuth(app, req);
+    const auth = await resolveAuth(app, req);
     if (!auth) return void reply.status(401).send({ error: app.config.auth.enabled ? "请先登录" : "需要访问令牌", login: app.config.auth.enabled });
     const r = req as FastifyRequest & { userId: string; auth: RequestAuth };
     r.userId = auth.userId;
     r.auth = auth;
-    const u = findUser(app, auth.userId);
+    const u = await findUser(app, auth.userId);
     if ((u?.status === "pending" || auth.restricted) && !AUTH_LIMITED.test(req.url))
       return void reply.status(403).send({ error: u?.status === "pending" ? "账号还在等 omem 的主人批准" : "请先绑定主要登录方", code: u?.status === "pending" ? "pending" : "restricted" });
   });
@@ -258,7 +268,7 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   registerRepositoryHistory(server, app);
   registerSourceAttentionRoutes(server, app);
   registerDigestJobRoutes(server, app);
-  registerAgentLoadRoutes(server, app);
+  await registerAgentLoadRoutes(server, app);
   registerAnswerRoutes(server, app);
   registerSourceReadRoutes(server, app);
   registerSharedEntryRoutes(server, app);
@@ -277,9 +287,9 @@ export async function startServer(app: App, opts: { port?: number; host?: string
   // Remote operation (docs/v2/adapters/remote.md): browsers, desktops and Android devices.
   await registerRemoteRoutes(server, app, who);
   attachRemoteUpgrade(app, server.server);
-  server.addHook("onClose", async () => closeRemote(app));
+  server.addHook("onClose", async () => dbTurn(async () => closeRemote(app)));
   // Previews of a delegation's workspace (docs/v2/loops/coding/preview.md): routes and the port tunnel.
-  registerPreviewRoutes(server, app, who);
+  await registerPreviewRoutes(server, app, who);
   attachPreviewUpgrade(app, server.server);
   registerArtifactRoutes(server, app, who);
   registerBrowserBridge(server, app);

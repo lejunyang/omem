@@ -50,7 +50,7 @@ export type McpAccess = {
 
 /** Internal host callbacks: the backend reports ownership before exposing a new session. */
 export type SessionCleanup = {
-  created(sessionId: string, retain?: boolean): void;
+  created(sessionId: string, retain?: boolean): unknown;
   discard(sessionId: string, operation?: () => Promise<void>): Promise<void>;
   /** Archive disposable backend helpers after a turn, even when its parent is kept. */
   children?(sessionId: string): Promise<void>;
@@ -134,13 +134,13 @@ export type AgentRequest = {
    * Asked when the session is full for good (acp/compaction.ts): true hands the rest back to the caller, which
    * has an AI without a token cap for it (run/handover.ts); otherwise a new session of this one goes on.
    */
-  leaveFull?: () => boolean;
+  leaveFull?: () => boolean | Promise<boolean>;
   doubaoTurn?: { sessionId: string; queryId: string; replyId?: string; deadline?: number };
-  onDoubaoTurn?: (turn: NonNullable<AgentRequest["doubaoTurn"]>) => void;
+  onDoubaoTurn?: (turn: NonNullable<AgentRequest["doubaoTurn"]>) => unknown;
 };
 
-export function aiUsageText(profile: AgentProfile, access?: string, selection?: Execution) {
-  const label = [backendLabel(profile.id), modelLabel(profile.model, profile.id) || "默认模型", profile.effort ?? "默认强度", access].filter(Boolean).join(" · ");
+export async function aiUsageText(profile: AgentProfile, access?: string, selection?: Execution) {
+  const label = [backendLabel(profile.id), await modelLabel(profile.model, profile.id) || "默认模型", profile.effort ?? "默认强度", access].filter(Boolean).join(" · ");
   const by = selection && { flow: "流程指定", user: "本人指定", auto: "任务选型" }[selection.source];
   return `使用 AI：${label}${selection ? `（${by}：${selection.reason}）` : ""}`;
 }

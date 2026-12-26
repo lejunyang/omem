@@ -12,12 +12,12 @@ export function registerBreakdownTool() {
     handler: async (ctx, input) => {
       if (!moduleEnabled("tracking")) throw new HttpError(409, "团队跟踪模块关着，不能拆大需求");
       const { app, userId, runId } = ctx, [{ requirePlan }, { openBreakdown }, { decideProposal, submitProposal }] = await Promise.all([import("../tracking/plan/view.ts"), import("../tracking/breakdown/state.ts"), import("../../../kernel/proposals/service.ts")]);
-      const line = requirePlan(app, input.line, userId), old = openBreakdown(app, line.id);
+      const line = await requirePlan(app, input.line, userId), old = await openBreakdown(app, line.id);
       if (ctx.spaces && !ctx.spaces.includes(line.spaceId)) throw new HttpError(403, "这条线不在这次运行能用的空间里");
-      if (old && old.by !== userId) throw new HttpError(409, `${nameForOthers(app, old.by ?? line.userId)}交的一张拆分表还在等确认，先处理它`);
+      if (old && old.by !== userId) throw new HttpError(409, `${await nameForOthers(app, old.by ?? line.userId)}交的一张拆分表还在等确认，先处理它`);
       const caller = { userId, runId }, p = await submitProposal(app, caller, { kind: BREAKDOWN_KIND, input });
       if (old) await decideProposal(app, caller, { kind: BREAKDOWN_KIND, id: old.id }, { action: "withdraw", version: old.version });
-      return `拆分表交上去了（${p.title}），在等${nameForOthers(app, line.userId)}或者代理负责人在线页上改好、确认：${webLink(app, `#/work/${line.id}`)}。确认之前什么都没建，不用等。`;
+      return `拆分表交上去了（${p.title}），在等${await nameForOthers(app, line.userId)}或者代理负责人在线页上改好、确认：${webLink(app, `#/work/${line.id}`)}。确认之前什么都没建，不用等。`;
     },
   });
 }

@@ -19,7 +19,7 @@ function approved(app: App, skill: string, w: BrowserWrite) {
     r.match.kind === "http" && r.match.source === "browser" && r.match.host === w.host && r.match.pathRegex === w.pathRegex &&
     r.match.methods?.length === 1 && r.match.methods[0] === w.method && !r.match.body);
 }
-function pending(app: App, skill: string) {
+async function pending(app: App, skill: string) {
   return all<{ id: string; context: string }>(app.db,
     "select id,context from asks where status='pending' and tool='browser_replay' and json_extract(context,'$.handler')=? and json_extract(context,'$.skill')=? order by created_at desc limit 200", handler, skill);
 }
@@ -40,23 +40,23 @@ function keptRule(rule: OperationRule, writes: BrowserWrite[]) {
   }));
 }
 /** Every skill file write/delete shares this lifecycle, including the owner's file editor. */
-export function reconcileSkillBrowserRules(app: App, skill: string, data?: BrowserSteps, runId: string | null = null) {
+export async function reconcileSkillBrowserRules(app: App, skill: string, data?: BrowserSteps, runId: string | null = null) {
   const rules = currentRules(app);
   const next = rules.filter(r => r.scope?.skill !== skill || (data && (r.action !== "allow" || keptRule(r, data.writes))));
   if (next.length !== rules.length) {
-    saveOperationRules(app, next);
-    audit(app, OWNER, "browser.skill-rules", skill, { removed: rules.length - next.length });
+    await saveOperationRules(app, next);
+    await audit(app, OWNER, "browser.skill-rules", skill, { removed: rules.length - next.length });
   }
   const version = data && writesVersion(data.writes);
-  for (const row of pending(app, skill)) {
-    if (JSON.parse(row.context).writesVersion !== version) cancelAsk(app, row.id, "技能的写接口已变化，请以新的确认清单为准");
+  for (const row of await pending(app, skill)) {
+    if (JSON.parse(row.context).writesVersion !== version) await cancelAsk(app, row.id, "技能的写接口已变化，请以新的确认清单为准");
   }
   if (!data) return;
   const missing = data.writes.filter(w => !approved(app, skill, w));
   if (!missing.length) return;
-  const existing = pending(app, skill).find(row => JSON.parse(row.context).writesVersion === version);
+  const existing = (await pending(app, skill)).find(row => JSON.parse(row.context).writesVersion === version);
   if (existing) return existing.id;
-  const ask = createAsk(app, {
+  const ask = await createAsk(app, {
     runId, userId: OWNER, tool: "browser_replay", allowText: false,
     question: [
       `技能〈${skill}〉回放时会调这些写接口，以后照这个技能回放不再问？`,
@@ -71,7 +71,7 @@ export function reconcileSkillBrowserRules(app: App, skill: string, data?: Brows
   return ask.id;
 }
 
-registerAskAction(handler, (app, ask, context) => {
+registerAskAction(handler, async (app, ask, context) => {
   if (ask.userId !== OWNER || ask.answeredBy !== OWNER) throw new HttpError(403, "只有本人可以批准技能的写接口");
   if (ask.choice === 1) return "技能已保存，写请求沿用原来的审批规则。";
   if (ask.choice !== 0) throw new HttpError(400, "请选择批准或暂不批准");
@@ -88,7 +88,7 @@ registerAskAction(handler, (app, ask, context) => {
   }));
   // Existing explicit deny/approve rules keep their priority.
   const ids = new Set(additions.map(r => r.id));
-  saveOperationRules(app, [...currentRules(app).filter(r => !ids.has(r.id)), ...additions]);
-  audit(app, OWNER, "browser.skill-rules", skill, { askId: ask.id, added: additions.length });
+  await saveOperationRules(app, [...currentRules(app).filter(r => !ids.has(r.id)), ...additions]);
+  await audit(app, OWNER, "browser.skill-rules", skill, { askId: ask.id, added: additions.length });
   return `已批准技能〈${skill}〉的 ${additions.length} 个写接口，只在这个技能回放时生效。`;
 });

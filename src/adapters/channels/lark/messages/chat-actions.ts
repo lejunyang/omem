@@ -37,11 +37,11 @@ function sentByMain(app: App, message: Message) {
 
 /** Selecting a reply can also expose its immediate parent. Never follow a quote into another chat. */
 export async function recallTargets(app: App, userId: string, chatId: string, ids: string[]) {
-  if (!ids.length || !larkConfig(app).enabled || !can(app, userId, "lark.recall")) return [];
-  if (!isOwner(app, userId)) {
+  if (!ids.length || !larkConfig(app).enabled || !await can(app, userId, "lark.recall")) return [];
+  if (!await isOwner(app, userId)) {
     // A group roster or the submitter’s own private chat list proves access. The live sender check
     // below still has to match the main app in that exact chat, including for private messages.
-    const inGroup = await memberIn(chatId, larkOpenIdOf(app, userId));
+    const inGroup = await memberIn(chatId, await larkOpenIdOf(app, userId));
     if (!inGroup && !(await privateChatOnList(app, userId, chatId))) return [];
   }
   const found: { selected: string; messageId: string }[] = [];
@@ -69,18 +69,18 @@ export async function recallTargets(app: App, userId: string, chatId: string, id
 }
 
 export async function recallBotMessage(app: App, userId: string, chatId: string, selected: string, messageId: string) {
-  if (!can(app, userId, "lark.recall")) throw new HttpError(403, "没有撤回机器人消息的权限");
+  if (!await can(app, userId, "lark.recall")) throw new HttpError(403, "没有撤回机器人消息的权限");
   try {
     const targets = await recallTargets(app, userId, chatId, [selected]);
     if (!targets.some(t => t.messageId === messageId)) throw new HttpError(403, "无法确认这是当前会话里主机器人发出的有效消息");
     const r = await larkClientFor("main").im.message.delete({ path: { message_id: messageId } });
     if (r?.code !== 0) throw new Error(r?.msg || "飞书没有确认撤回");
-    audit(app, userId, "lark.recall", messageId, { chatId, selected });
-    messageFeedback(app, { channel: "lark", messageId, what: "recalled", by: userId });
+    await audit(app, userId, "lark.recall", messageId, { chatId, selected });
+    await messageFeedback(app, { channel: "lark", messageId, what: "recalled", by: userId });
     return { recalled: true };
   } catch (e) {
     const error = larkErrorText(e);
-    audit(app, userId, "lark.recall", messageId, { chatId, selected, error });
+    await audit(app, userId, "lark.recall", messageId, { chatId, selected, error });
     if (e instanceof HttpError) throw e;
     throw new HttpError(502, `撤回失败，请检查撤回时限和机器人权限。\n${error}`);
   }

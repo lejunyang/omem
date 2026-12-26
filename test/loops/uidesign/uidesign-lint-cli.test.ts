@@ -111,16 +111,16 @@ describe("omem uidesign lint", () => {
   it("loads the design spec inherited by a local space", async () => {
     const spaceHome = join(temp, "space-data");
     mkdirSync(spaceHome);
-    const app = testApp(spaceHome);
+    const app = await testApp(spaceHome);
     try {
       const specDir = join(app.libraryDir, "_uidesign", spec);
       mkdirSync(specDir, { recursive: true });
       writeFileSync(join(specDir, "tokens.json"), JSON.stringify({ color: { text: "#111" } }));
       writeFileSync(join(specDir, "rules.yaml"), "rules:\n  - { id: token-color, level: error }\n");
-      createSpace(app, { id: "shop", name: "示例商城" });
-      createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: dir });
-      setSpaceParent(app, "shop-web", "shop");
-      updateSpace(app, "shop", { settings: { uidesign: { spec } } });
+      await createSpace(app, { id: "shop", name: "示例商城" });
+      await createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: dir });
+      await setSpaceParent(app, "shop-web", "shop");
+      await updateSpace(app, "shop", { settings: { uidesign: { spec } } });
     } finally {
       app.db.close();
     }

@@ -33,7 +33,7 @@ import { defaultSchedule, ensureDefaultSchedules, scheduleLabels, triggerSchedul
 import * as codeBranch from "../../../../src/loops/coding/branch/code-branch.ts";
 import { testApp, testHome, writeHomeConfig } from "../../../helpers.ts";
 
-type App = ReturnType<typeof testApp>;
+type App = Awaited<ReturnType<typeof testApp>>;
 const HOUR = 3600_000, DAY = 24 * HOUR;
 const closed = { modules: { disabled: ["items"] } };
 const own = ["sync_assigned_item", "settle_items", "inspect_item_notification", "read_item_repair", "propose_item_update", "list_item_proposals", "resolve_item_proposal", "repair_item_association"];
@@ -93,12 +93,12 @@ function tune(app: App) {
 // One instant for the whole file, so a run that crosses midnight UTC sees the same day throughout.
 const LATE = (() => { const d = new Date(); d.setUTCHours(23, 30, 0, 0); return d.getTime(); })();
 const late = () => new Date(LATE);
-const snapshot = (app: App) => ({
-  items: all(app.db, "select * from items order by id"),
-  events: all(app.db, "select * from item_events order by id"),
-  links: all(app.db, "select * from external_item_links order by item_id"),
-  schedules: all(app.db, "select * from schedules where id in ('item-digest','item-provider-sync') order by id"),
-  notifications: all(app.db, "select id, title from notifications order by id"),
+const snapshot = async (app: App) => ({
+  items: await all(app.db, "select * from items order by id"),
+  events: await all(app.db, "select * from item_events order by id"),
+  links: await all(app.db, "select * from external_item_links order by item_id"),
+  schedules: await all(app.db, "select * from schedules where id in ('item-digest','item-provider-sync') order by id"),
+  notifications: await all(app.db, "select id, title from notifications order by id"),
 });
 
 // A provider of external items, as a plugin would register it (process-wide).
@@ -117,7 +117,7 @@ afterEach(async () => {
 });
 
 it("全开：清单接管的工具、运行种类、定时、接口规则、消费者和提问处理都在，需求以核心提供方登记", async () => {
-  const app = testApp();
+  const app = await testApp();
   const http = await serve(app);
   try {
     expect(itemsModule.adopts).toEqual({ runKinds: ["item-settle", "item-deadline-check"], schedules: ["item-digest", "item-provider-sync"] });
@@ -127,7 +127,7 @@ it("全开：清单接管的工具、运行种类、定时、接口规则、消�
     for (const name of [...shared, ...requirementTools]) expect(tools.find(t => t.name === name)?.module, name).toBeUndefined();
     expect(tools.find(t => t.name === "split_requirements")?.module).toBe("coding");
     for (const kind of ["item-settle", "item-deadline-check"]) expect(__testHandlers.has(kind), kind).toBe(true);
-    ensureDefaultSchedules(app);
+    await ensureDefaultSchedules(app);
     expect(defaultSchedule("item-digest")).toMatchObject({ kind: "item-digest", cron: "30 9 * * *", enabled: true });
     expect(defaultSchedule("item-provider-sync")).toMatchObject({ kind: "item-provider-sync", cron: "8-59/10 * * * *", enabled: true });
     expect(scheduleLabels["item-provider-sync"]).toBe("同步订阅的外部事项和已授权的状态回写");
@@ -142,7 +142,7 @@ it("全开：清单接管的工具、运行种类、定时、接口规则、消�
     expect(contextDeclaration("requirements")?.owner).toBe("requirements");
     expect(contextState().off).toEqual([]);
     for (const handler of ["today", "item-deadline-check", "item-provider-write"]) expect(disabledAskModule(handler), handler).toBeUndefined();
-    const item = upsertItem(app, undefined, { title: "核对项目 A 的验收单" }, "user");
+    const item = await upsertItem(app, undefined, { title: "核对项目 A 的验收单" }, "user");
     expect((await http.inject("/api/items?space=personal")).json().map((i: { id: string }) => i.id)).toContain(item.id);
     expect((await http.inject(`/api/items/${item.id}`)).statusCode).toBe(200);
     expect((await http.inject("/api/items-expiry")).statusCode).toBe(200);
@@ -161,40 +161,40 @@ it("全开：清单接管的工具、运行种类、定时、接口规则、消�
 }, 90_000);
 
 it("关掉后事项自己的入口都停，共用工具、需求、外部回写和编码收尾照常，流程跟着关；再开恢复，数据原样", async () => {
-  const home = testHome();
+  const home = await testHome();
   // --- all on: the data the off phase must leave alone.
-  let app = tune(testApp(home));
-  ensureDefaultSchedules(app);
-  run(app.db, "update schedules set cron='9 9 * * *', enabled=0, last_run_at='2026-12-10T09:30:00.000Z' where id='item-digest'");
+  let app = tune(await testApp(home));
+  await ensureDefaultSchedules(app);
+  await run(app.db, "update schedules set cron='9 9 * * *', enabled=0, last_run_at='2026-12-10T09:30:00.000Z' where id='item-digest'");
   // Expiry has started on this library: an item untouched for 20 days is due now.
-  run(app.db, "insert into kv(key,value) values('item_expiry_backlog',?)", new Date(Date.now() - 30 * DAY).toISOString());
-  const stale = upsertItem(app, undefined, { title: "补齐项目 A 的报销单" }, "user");
-  run(app.db, "update items set created_at=?, updated_at=? where id=?", new Date(Date.now() - 20 * DAY).toISOString(), new Date(Date.now() - 20 * DAY).toISOString(), stale.id);
-  run(app.db, "update item_events set at=? where item_id=?", new Date(Date.now() - 20 * DAY).toISOString(), stale.id);
-  const reminder = upsertItem(app, undefined, { title: "给小王回复排期", kind: "reminder", remindAt: new Date(Date.now() - HOUR).toISOString() }, "user");
-  const deadline = upsertItem(app, undefined, { title: "核对项目 A 的材料", dueAt: new Date(Date.now() + 30 * HOUR).toISOString() }, "user");
-  run(app.db, "update items set created_at=? where id=?", new Date(Date.now() - 48 * HOUR).toISOString(), deadline.id);
-  run(app.db, "update item_events set at=? where item_id=?", new Date(Date.now() - 48 * HOUR).toISOString(), deadline.id);
-  const noted = upsertItem(app, undefined, { title: "跟进项目 A 的发布" }, "user");
-  const closedByItself = upsertItem(app, undefined, { title: "关注项目 A 的报警", kind: "watch" }, "user");
-  upsertItem(app, closedByItself.id, { status: "expired", note: "自动过期：7 天没有新进展" }, "agent");
-  const target = configureTarget(app, "owner", { provider: "demo:issues", target: "repo", spaceId: "personal", importMode: "direct" });
+  await run(app.db, "insert into kv(key,value) values('item_expiry_backlog',?)", new Date(Date.now() - 30 * DAY).toISOString());
+  const stale = await upsertItem(app, undefined, { title: "补齐项目 A 的报销单" }, "user");
+  await run(app.db, "update items set created_at=?, updated_at=? where id=?", new Date(Date.now() - 20 * DAY).toISOString(), new Date(Date.now() - 20 * DAY).toISOString(), stale.id);
+  await run(app.db, "update item_events set at=? where item_id=?", new Date(Date.now() - 20 * DAY).toISOString(), stale.id);
+  const reminder = await upsertItem(app, undefined, { title: "给小王回复排期", kind: "reminder", remindAt: new Date(Date.now() - HOUR).toISOString() }, "user");
+  const deadline = await upsertItem(app, undefined, { title: "核对项目 A 的材料", dueAt: new Date(Date.now() + 30 * HOUR).toISOString() }, "user");
+  await run(app.db, "update items set created_at=? where id=?", new Date(Date.now() - 48 * HOUR).toISOString(), deadline.id);
+  await run(app.db, "update item_events set at=? where item_id=?", new Date(Date.now() - 48 * HOUR).toISOString(), deadline.id);
+  const noted = await upsertItem(app, undefined, { title: "跟进项目 A 的发布" }, "user");
+  const closedByItself = await upsertItem(app, undefined, { title: "关注项目 A 的报警", kind: "watch" }, "user");
+  await upsertItem(app, closedByItself.id, { status: "expired", note: "自动过期：7 天没有新进展" }, "agent");
+  const target = await configureTarget(app, "owner", { provider: "demo:issues", target: "repo", spaceId: "personal", importMode: "direct" });
   await syncTarget(app, "owner", target.id);
-  const linked = one<{ item_id: string }>(app.db, "select item_id from external_item_links")!.item_id;
+  const linked = (await one<{ item_id: string }>(app.db, "select item_id from external_item_links"))!.item_id;
   pull.mockClear();
   const onHttp = await serve(app);
   const coreOn = await answers(onHttp, coreRequests(stale.id)).finally(() => onHttp.close());
   expect(coreOn.filter(a => a.request.startsWith("GET ")).map(a => a.status)).toEqual([200, 200]);
-  const before = snapshot(app);
+  const before = await snapshot(app);
   app.db.close();
 
   // --- off.
   writeHomeConfig(home, closed);
-  app = tune(testApp(home));
+  app = tune(await testApp(home));
   let http = await serve(app);
   const sweep = vi.spyOn(codeBranch, "settleCodeWorks");
   try {
-    ensureDefaultSchedules(app);
+    await ensureDefaultSchedules(app);
     expect(moduleEnabled("items")).toBe(false);
     expect(moduleSwitch().off).toContainEqual({ id: "items" });
     // flows now owns its context kind; the module switch records which dependency closed it.
@@ -225,8 +225,8 @@ it("关掉后事项自己的入口都停，共用工具、需求、外部回写�
     expect(schedules).not.toContain("item-provider-sync");
     expect(schedules).toContain("item-sweep");
     expect(defaultSchedule("item-digest")).toBeUndefined();
-    expect(triggerSchedule(app, "item-digest")).toBe(false);
-    expect(triggerSchedule(app, "item-provider-sync")).toBe(false);
+    expect(await triggerSchedule(app, "item-digest")).toBe(false);
+    expect(await triggerSchedule(app, "item-provider-sync")).toBe(false);
     for (const handler of ["today", "item-deadline-check"]) expect(disabledAskModule(handler), handler).toBe("items");
     expect(disabledAskModule("item-provider-write")).toBeUndefined();
 
@@ -241,28 +241,28 @@ it("关掉后事项自己的入口都停，共用工具、需求、外部回写�
     expect((await http.inject("/api/requirements?space=personal")).statusCode).toBe(200);
 
     // No reminder, no deadline check, no digest, no morning card; nothing written.
-    const quiet = snapshot(app);
-    expect(deliverDueReminders(app)).toEqual([]);
-    expect(queueDeadlineCheck(app)).toBeNull();
-    expect(digestFor(app, "owner")).toBeNull();
+    const quiet = await snapshot(app);
+    expect(await deliverDueReminders(app)).toEqual([]);
+    expect(await queueDeadlineCheck(app)).toBeNull();
+    expect(await digestFor(app, "owner")).toBeNull();
     expect(await sendItemDigests(app)).toEqual([]);
     expect(await morningDue(app, late())).toBeNull();
-    expect(one(app.db, "select value from kv where key='today_card_day'")).toBeUndefined();
+    expect(await one(app.db, "select value from kv where key='today_card_day'")).toBeUndefined();
     // item-sweep: the coding part runs, the item part does nothing.
     expect(await sweepItems(app)).toEqual({ expired: [], settle: null });
-    expect(triggerSchedule(app, "item-sweep")).toBe(true);
+    expect(await triggerSchedule(app, "item-sweep")).toBe(true);
     await expect.poll(() => sweep.mock.calls.length).toBe(1);
     await syncItemProviders(app);
     expect(pull).not.toHaveBeenCalled();
-    expect(snapshot(app)).toEqual(quiet);
-    expect(getItem(app, stale.id).status).toBe("open");
-    expect(getItem(app, reminder.id).remindAt).not.toBeNull();
-    expect(listRuns(app, { kind: "item-settle" })).toEqual([]);
-    expect(listRuns(app, { kind: "item-deadline-check" })).toEqual([]);
+    expect(await snapshot(app)).toEqual(quiet);
+    expect((await getItem(app, stale.id)).status).toBe("open");
+    expect((await getItem(app, reminder.id)).remindAt).not.toBeNull();
+    expect(await listRuns(app, { kind: "item-settle" })).toEqual([]);
+    expect(await listRuns(app, { kind: "item-deadline-check" })).toEqual([]);
 
     // A status change of an external item still asks to write it back, and the answer writes it.
-    upsertItem(app, linked, { status: "done" }, "user");
-    const write = providerState(app, "owner", linked)!.write!;
+    await upsertItem(app, linked, { status: "done" }, "user");
+    const write = (await providerState(app, "owner", linked))!.write!;
     expect(write.ask_id).toBeTruthy();
     await answerAsk(app, write.ask_id!, { by: "owner", choice: 0 });
     expect(setStatus).toHaveBeenCalledOnce();
@@ -271,11 +271,11 @@ it("关掉后事项自己的入口都停，共用工具、需求、外部回写�
 
   // --- on again: the stored values come back, and the paths run on the same data.
   writeHomeConfig(home, {});
-  app = tune(testApp(home));
+  app = tune(await testApp(home));
   http = await serve(app);
   try {
-    ensureDefaultSchedules(app);
-    const after = snapshot(app);
+    await ensureDefaultSchedules(app);
+    const after = await snapshot(app);
     expect(after.schedules).toEqual(before.schedules);
     // Only the two the off phase wrote to changed: a note through upsert_item, a status written back.
     for (const row of before.items as { id: string }[]) if (row.id !== linked && row.id !== noted.id) expect(after.items).toContainEqual(row);
@@ -285,24 +285,24 @@ it("关掉后事项自己的入口都停，共用工具、需求、外部回写�
     expect((await http.inject(`/api/items/${stale.id}`)).statusCode).toBe(200);
     expect(toolList().filter(t => own.includes(t.name))).toHaveLength(own.length);
     expect(contextState().off).toEqual([]);
-    expect(deliverDueReminders(app).map(i => i.id)).toEqual([reminder.id]);
-    expect(queueDeadlineCheck(app)?.input).toMatchObject({ itemId: deadline.id });
-    expect(digestFor(app, "owner")?.closed.map(c => c.id)).toEqual([closedByItself.id]);
+    expect((await deliverDueReminders(app)).map(i => i.id)).toEqual([reminder.id]);
+    expect((await queueDeadlineCheck(app))?.input).toMatchObject({ itemId: deadline.id });
+    expect((await digestFor(app, "owner"))?.closed.map(c => c.id)).toEqual([closedByItself.id]);
     await morningDue(app, late());
-    expect(one(app.db, "select value from kv where key='today_card_day'")).toBeTruthy();
+    expect(await one(app.db, "select value from kv where key='today_card_day'")).toBeTruthy();
     await syncItemProviders(app);
     expect(pull).toHaveBeenCalled();
     expect((await sweepItems(app)).expired).toContain(stale.id);
   } finally { await http.close(); app.db.close(); }
 }, 180_000);
 
-it("关掉重启的 worker 取消排队的收尾和临期预查，写原因，事项留着", () => {
-  const home = testHome();
-  const app = testApp(home);
-  const item = upsertItem(app, undefined, { title: "核对项目 A 的回执" }, "user");
-  const settle = createRun(app, { kind: "item-settle", userId: "owner", spaceId: "personal", title: "到期前看一眼（1）", input: { expiring: [item.id], task: "" } });
-  const check = createRun(app, { kind: "item-deadline-check", userId: "owner", spaceId: "personal", title: "临期预查", input: { itemId: item.id, deadline: new Date(Date.now() + DAY).toISOString() } });
-  const items = all(app.db, "select * from items order by id");
+it("关掉重启的 worker 取消排队的收尾和临期预查，写原因，事项留着", async () => {
+  const home = await testHome();
+  const app = await testApp(home);
+  const item = await upsertItem(app, undefined, { title: "核对项目 A 的回执" }, "user");
+  const settle = await createRun(app, { kind: "item-settle", userId: "owner", spaceId: "personal", title: "到期前看一眼（1）", input: { expiring: [item.id], task: "" } });
+  const check = await createRun(app, { kind: "item-deadline-check", userId: "owner", spaceId: "personal", title: "临期预查", input: { itemId: item.id, deadline: new Date(Date.now() + DAY).toISOString() } });
+  const items = await all(app.db, "select * from items order by id");
   app.db.close();
   writeHomeConfig(home, closed);
   const script = `
@@ -310,14 +310,14 @@ it("关掉重启的 worker 取消排队的收尾和临期预查，写原因，�
     import "./src/main.ts";
     import { openHome } from "./test/helpers.ts";
     import { createRun, startWorker, stopWorker, waitForRun } from "./src/kernel/agent/run/runs.ts";
-    const app = openHome(${JSON.stringify(home)});
+    const app = await openHome(${JSON.stringify(home)});
     try {
-      startWorker(app);
+      await startWorker(app);
       for (const id of ${JSON.stringify([settle.id, check.id])}) {
         const old = await waitForRun(app, id);
         assert.equal(old.status, "cancelled"); assert.equal(old.error, "模块 items 已关闭");
       }
-      const next = createRun(app, { kind: "item-settle", userId: "owner", spaceId: "personal", title: "关着时排的收尾", input: { expiring: [], task: "" } });
+      const next = await createRun(app, { kind: "item-settle", userId: "owner", spaceId: "personal", title: "关着时排的收尾", input: { expiring: [], task: "" } });
       const cancelled = await waitForRun(app, next.id);
       assert.equal(cancelled.status, "cancelled"); assert.equal(cancelled.error, "模块 items 已关闭");
     } finally { stopWorker(); app.db.close(); }
@@ -325,15 +325,15 @@ it("关掉重启的 worker 取消排队的收尾和临期预查，写原因，�
   const worker = spawnSync(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true, encoding: "utf8", timeout: 90_000 });
   expect(worker.status, worker.error?.message ?? worker.stderr + worker.stdout).toBe(0);
   writeHomeConfig(home, {});
-  const reopened = testApp(home);
+  const reopened = await testApp(home);
   try {
-    expect(all(reopened.db, "select * from items order by id")).toEqual(items);
-    expect(listRuns(reopened, { kind: "item-settle" }).map(r => r.status)).toEqual(["cancelled", "cancelled"]);
+    expect(await all(reopened.db, "select * from items order by id")).toEqual(items);
+    expect((await listRuns(reopened, { kind: "item-settle" })).map(r => r.status)).toEqual(["cancelled", "cancelled"]);
   } finally { reopened.db.close(); }
 }, 120_000);
 
-it("命令行关着时拒绝 omem items 和 omem todo，再开照常；新文件都能单独原生加载", () => {
-  const home = testHome(closed);
+it("命令行关着时拒绝 omem items 和 omem todo，再开照常；新文件都能单独原生加载", async () => {
+  const home = await testHome(closed);
   const env = { ...process.env, OMEM_URL: "", OMEM_TOKEN: "", OMEM_HOME: home };
   const cli = (...args: string[]) => spawnSync(process.execPath, ["src/cli.ts", ...args], { env, windowsHide: true, encoding: "utf8", timeout: 120_000 });
   for (const args of [["items"], ["todo", "核对项目", "A"]]) {

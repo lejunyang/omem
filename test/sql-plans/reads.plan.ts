@@ -9,8 +9,8 @@ import { postgresPlan, sqlitePlan } from "../db-backends.ts";
 import { sqliteTestApp, testApp } from "../helpers.ts";
 import { sandboxAssetsFixture } from "../kernel/agent/sandbox/sandbox-assets-fixture.ts";
 
-function openApp(create = testApp) {
-  const app = create();
+async function openApp(create = testApp) {
+  const app = await create();
   onTestFinished(() => {
     vi.restoreAllMocks();
     app.db.close();
@@ -19,13 +19,13 @@ function openApp(create = testApp) {
 }
 
 it("沙箱主线程不枚举附件和产物，批量 SQL 按空间和材料定位，运行增多不会多发查询", async () => {
-  const { app, source, artifact, view } = sandboxAssetsFixture(openApp());
-  source("sample");
-  db.tx(app.db, () => {
+  const { app, source, artifact, view } = await sandboxAssetsFixture(await openApp());
+  await source("sample");
+  await db.tx(app.db, async () => {
     for (let i = 0; i < 100; i++) {
-      source("hidden-" + i, "other");
-      artifact("run-" + i, "reader", ["team"]);
-      artifact("foreign-" + i, "reader", ["other"], "other");
+      await source("hidden-" + i, "other");
+      await artifact("run-" + i, "reader", ["team"]);
+      await artifact("foreign-" + i, "reader", ["other"], "other");
     }
   });
   const requests = vi.spyOn(readProcess(app, "sandbox"), "request");
@@ -38,16 +38,16 @@ it("沙箱主线程不枚举附件和产物，批量 SQL 按空间和材料定�
   if (job.op !== "sandbox-assets") throw new Error("缺少沙箱查询");
   all.mockClear();
   one.mockClear();
-  readSandboxAssets(app.db, app.home, job.scope);
+  await readSandboxAssets(app.db, app.home, job.scope);
   const statements = all.mock.calls.slice();
   expect(statements).toHaveLength(3);
   expect(one).not.toHaveBeenCalled();
   vi.restoreAllMocks();
-  const plan = (table: string, indexes: string[]) => {
+  const plan = async (table: string, indexes: string[]) => {
     const [, sql, ...params] = statements.find(([, sql]) => sql.includes(table))!;
-    return { sqlite: sqlitePlan(app.db, sql, ...params)?.join("\n"), postgres: postgresPlan(app.db, sql, params, indexes) };
+    return { sqlite: (await sqlitePlan(app.db, sql, ...params))?.join("\n"), postgres: await postgresPlan(app.db, sql, params, indexes) };
   };
-  const files = plan("stored_file_refs", ["sources_space_visibility", "stored_files_by_target"]);
+  const files = await plan("stored_file_refs", ["sources_space_visibility", "stored_files_by_target"]);
   if (files.sqlite) {
     expect(files.sqlite).toMatch(/SEARCH sources USING COVERING INDEX sources_space_visibility \(space_id=\? AND deleted_at=\?\)/);
     expect(files.sqlite).toMatch(/SEARCH f USING COVERING INDEX stored_files_by_target \(target=\? AND origin=\?\)/);
@@ -56,30 +56,30 @@ it("沙箱主线程不枚举附件和产物，批量 SQL 按空间和材料定�
     expect(files.postgres).toMatch(/Index Cond: \(+space_id = /);
     expect(files.postgres).toMatch(/Index Cond: \(+target = readable\.id/);
   }
-  const artifacts = plan("run_artifacts a", ["run_artifacts_space_run"]);
+  const artifacts = await plan("run_artifacts a", ["run_artifacts_space_run"]);
   if (artifacts.sqlite) expect(artifacts.sqlite).toMatch(/SEARCH a USING COVERING INDEX run_artifacts_space_run \(space_id=\?\)/);
   else expect(artifacts.postgres).toMatch(/Index Cond: \(+space_id = /);
 });
 
 it("文档查重在 SQLite 按当前空间和迁出空间分别定位", async () => {
-  const app = openApp(sqliteTestApp);
+  const app = await openApp(sqliteTestApp);
   const request = vi.spyOn(readProcess(app, "documents"), "request");
   await findLarkDoc(app, "team", "https://tenant.larkoffice.com/wiki/K1", true);
   const [job] = request.mock.calls[0];
   if (job.op !== "sql") throw new Error("缺少文档查询");
-  const plan = sqlitePlan(app.db, job.sql, ...job.params)?.join("\n");
+  const plan = (await sqlitePlan(app.db, job.sql, ...job.params))?.join("\n");
   expect(plan).toMatch(/SEARCH sources USING (?:COVERING )?INDEX sources_doc_lookup \(space_id=\?\)/);
   expect(plan).toMatch(/SEARCH source_locations .*\(origin_space=\?\)/);
 });
 
 it("并发诊断在独立进程计数和汇总工具事件，只读取一次耗时，后续只复用汇总", async () => {
-  const app = openApp();
-  const run = createRun(app, { userId: "owner", kind: "ingest", title: "示例" });
+  const app = await openApp();
+  const run = await createRun(app, { userId: "owner", kind: "ingest", title: "示例" });
   for (let i = 0; i < 8; i++) {
-    addRunEvent(app, run.id, "tool", { title: "mcp__omem__search", ms: 20 });
-    addRunEvent(app, run.id, "tool-call", { name: "search", phase: "end", ms: 30 + i, ok: true });
+    await addRunEvent(app, run.id, "tool", { title: "mcp__omem__search", ms: 20 });
+    await addRunEvent(app, run.id, "tool-call", { name: "search", phase: "end", ms: 30 + i, ok: true });
   }
-  const expected = toolLatency(app);
+  const expected = await toolLatency(app);
   const reader = readProcess(app, "diagnostics");
   const request = vi.spyOn(reader, "request");
   const reports = await Promise.all([diag(app), diag(app)]);
@@ -89,7 +89,7 @@ it("并发诊断在独立进程计数和汇总工具事件，只读取一次耗�
   }
   expect(reader.pids).toHaveLength(1);
   expect(readProcess(app, "sql").pids).toEqual([]);
-  addRunEvent(app, run.id, "tool-call", { name: "search", phase: "end", ms: 55, ok: true });
+  await addRunEvent(app, run.id, "tool-call", { name: "search", phase: "end", ms: 55, ok: true });
   expect((await diag(app)).toolLatency).toEqual({ ...expected, cachedAt: expect.any(String) });
   expect(request.mock.calls.filter(([job]) => job.op === "tool-latency")).toEqual([[{ op: "tool-latency" }, 5000]]);
   expect(request.mock.calls.filter(([job]) => job.op === "sql" && job.stage === "diagnostic-counts")).toHaveLength(3);

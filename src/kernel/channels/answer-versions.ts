@@ -12,7 +12,7 @@ declare module "../modules/extension-points.ts" {
      */
     answerVersions: {
       labels: Record<AnswerVersion, string>;
-      prefer(app: App, userId: string | null, checkId: string, preferred: AnswerVersion): void;
+      prefer(app: App, userId: string | null, checkId: string, preferred: AnswerVersion): unknown;
       shown(app: App, runId: string, note: string, redraw: (note: string) => Promise<unknown>): void;
     };
   }

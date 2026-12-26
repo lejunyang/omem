@@ -16,11 +16,11 @@ export const postgresTextDefinitions = {
 } as const;
 
 /** Owner preparation is independent of the index's scoring and storage. */
-export function postgresTextOwners(db: Db, table: string, kind: TextKind, after: string, limit: number, mapped: boolean, lockPageRows = false): TextOwner[] {
+export async function postgresTextOwners(db: Db, table: string, kind: TextKind, after: string, limit: number, mapped: boolean, lockPageRows = false): Promise<TextOwner[]> {
   const d = postgresTextDefinitions[kind];
   const mapping = mapped && (kind === "page" || kind === "memory") ? `join ${table} r on r.id = ${d.alias}.id` : "";
   if (kind === "requirement") {
-    const rows = all<{ id: string; space_id: string; body: string; acceptance: string; status: string; kind: string; path_title: string }>(db,
+    const rows = await all<{ id: string; space_id: string; body: string; acceptance: string; status: string; kind: string; path_title: string }>(db,
       `with recursive batch as (select * from req_nodes where id > ? order by id limit ?),
        ancestors(root,id,parent_id,title,depth) as (
          select id,id,parent_id,title,0 from batch union all
@@ -35,14 +35,14 @@ export function postgresTextOwners(db: Db, table: string, kind: TextKind, after:
     }
     return [...owners.values()];
   }
-  if (kind === "chunk") return all<{ id: number; space_id: string; title: string; path: string; text: string; stitle: string; uri: string; deleted_at: string | null }>(db,
-    "select c.id,c.space_id,c.title,c.path,c.text,s.title stitle,s.uri,s.deleted_at from chunks c join sources s on s.id=c.source_id where c.id > ? order by c.id limit ?", Number(after), limit)
+  if (kind === "chunk") return (await all<{ id: number; space_id: string; title: string; path: string; text: string; stitle: string; uri: string; deleted_at: string | null }>(db,
+    "select c.id,c.space_id,c.title,c.path,c.text,s.title stitle,s.uri,s.deleted_at from chunks c join sources s on s.id=c.source_id where c.id > ? order by c.id limit ?", Number(after), limit))
     .map(r => ({ id: String(r.id), spaceId: r.space_id, title: `${r.stitle} ${r.title} ${r.path} ${r.uri}`, body: r.text, indexable: !r.deleted_at }));
-  if (kind === "page") return all<{ id: string; space_id: string; slug: string }>(db,
-    `select p.id,p.space_id,p.slug from pages p ${mapping} where p.id > ? order by p.id limit ? ${lockPageRows ? "for update of p" : ""}`, after, limit)
+  if (kind === "page") return (await all<{ id: string; space_id: string; slug: string }>(db,
+    `select p.id,p.space_id,p.slug from pages p ${mapping} where p.id > ? order by p.id limit ? ${lockPageRows ? "for update of p" : ""}`, after, limit))
     .map(r => ({ id: r.id, spaceId: r.space_id, slug: r.slug, title: "", body: "", indexable: true }));
-  return all<{ id: string; space_id: string; subject: string; content: string; asks: string; tags: string }>(db,
-    `select m.id,m.space_id,m.subject,m.content,m.asks,m.tags from memories m ${mapping} where m.id > ? order by m.id limit ?`, after, limit)
+  return (await all<{ id: string; space_id: string; subject: string; content: string; asks: string; tags: string }>(db,
+    `select m.id,m.space_id,m.subject,m.content,m.asks,m.tags from memories m ${mapping} where m.id > ? order by m.id limit ?`, after, limit))
     .map(r => ({ id: r.id, spaceId: r.space_id, title: r.subject, body: r.content, asks: r.asks, tags: r.tags, indexable: true }));
 
 }

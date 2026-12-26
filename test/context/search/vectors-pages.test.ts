@@ -12,8 +12,8 @@ import { testApp } from "../../helpers.ts";
 const seen: string[] = [];
 const embedder = { id: "test:pages", async embed(texts: string[]) { seen.push(...texts); return texts.map((t) => new Float32Array(/证书过期|连不上网关/.test(t) ? [1, 0] : [0, 1])); } };
 const filler = (word: string) => Array.from({ length: 30 }, (_, i) => `${word}的第 ${i} 条说明，写给第一次接手的人看。`).join("\n");
-function setup() {
-  const app = testApp();
+async function setup() {
+  const app = await testApp();
   app.config.embeddings.provider = "local";
   app.config.rerank.enabled = false;
   seen.length = 0;
@@ -37,13 +37,13 @@ describe("page vectors", () => {
   });
 
   it("finds a page by what one stretch of its body says, and shows that stretch", async () => {
-    const app = setup();
-    const page = writePage(app, "personal", "gateway", { meta: { title: "网关手册", summary: "部署和排查。" }, body: `## 部署\n${filler("部署")}\n## 排查\n网关证书过期时先换证书，再重启。` }, { commit: false });
-    writePage(app, "personal", "other", { meta: { title: "报销", summary: "怎么报销。" }, body: filler("报销") }, { commit: false });
-    expect(pendingPages(app)).toBe(2);
-    expect(vectorCounts(app).pending).toBeGreaterThanOrEqual(2);
+    const app = await setup();
+    const page = await writePage(app, "personal", "gateway", { meta: { title: "网关手册", summary: "部署和排查。" }, body: `## 部署\n${filler("部署")}\n## 排查\n网关证书过期时先换证书，再重启。` }, { commit: false });
+    await writePage(app, "personal", "other", { meta: { title: "报销", summary: "怎么报销。" }, body: filler("报销") }, { commit: false });
+    expect(await pendingPages(app)).toBe(2);
+    expect((await vectorCounts(app)).pending).toBeGreaterThanOrEqual(2);
     while (await embedPendingPages(app)) {}
-    expect(pendingPages(app)).toBe(0);
+    expect(await pendingPages(app)).toBe(0);
     const [hit] = await search(app, "为什么连不上网关", { userId: "owner", types: ["page"] });
     expect(hit).toMatchObject({ id: page.id, section: "排查" });
     expect(hit.via).toContain("页面语义");
@@ -53,35 +53,35 @@ describe("page vectors", () => {
   });
 
   it("makes vectors only for the stretches that changed", async () => {
-    const app = setup();
+    const app = await setup();
     const body = (last: string) => `## 部署\n${filler("部署")}\n## 排查\n${last}`;
-    writePage(app, "personal", "gateway", { meta: { title: "网关手册", summary: "部署和排查。" }, body: body("先看日志。") }, { commit: false });
+    await writePage(app, "personal", "gateway", { meta: { title: "网关手册", summary: "部署和排查。" }, body: body("先看日志。") }, { commit: false });
     while (await embedPendingPages(app)) {}
     const first = seen.length;
     expect(first).toBeGreaterThanOrEqual(3);
-    writePage(app, "personal", "gateway", { meta: { title: "网关手册", summary: "部署和排查。" }, body: body("网关证书过期时先换证书。") }, { commit: false });
-    expect(pendingPages(app)).toBe(1);
+    await writePage(app, "personal", "gateway", { meta: { title: "网关手册", summary: "部署和排查。" }, body: body("网关证书过期时先换证书。") }, { commit: false });
+    expect(await pendingPages(app)).toBe(1);
     // Until it is made again the page is still found by what it said before.
-    expect(one<{ n: number }>(app.db, "select count(*) n from page_vectors")!.n).toBe(1);
+    expect((await one<{ n: number }>(app.db, "select count(*) n from page_vectors"))!.n).toBe(1);
     while (await embedPendingPages(app)) {}
     expect(seen.slice(first)).toEqual([expect.stringContaining("证书过期")]);
     app.db.close();
   });
 
   it("stays inside the spaces asked for, and goes with the page", async () => {
-    const app = setup();
-    createSpace(app, { id: "elsewhere", name: "项目 B", kind: "project" });
-    writePage(app, "elsewhere", "gateway", { meta: { title: "网关手册" }, body: "网关证书过期时先换证书。" }, { commit: false });
-    writePage(app, "personal", "notes", { meta: { title: "随手记" }, body: "网关证书过期时先换证书。" }, { commit: false });
+    const app = await setup();
+    await createSpace(app, { id: "elsewhere", name: "项目 B", kind: "project" });
+    await writePage(app, "elsewhere", "gateway", { meta: { title: "网关手册" }, body: "网关证书过期时先换证书。" }, { commit: false });
+    await writePage(app, "personal", "notes", { meta: { title: "随手记" }, body: "网关证书过期时先换证书。" }, { commit: false });
     while (await embedPendingPages(app)) {}
     const found = async (spaces?: string[]) => (await search(app, "为什么连不上网关", { userId: "owner", types: ["page"], spaces })).filter((h) => h.via.includes("页面语义")).map((h) => h.id).sort();
     expect(await found()).toEqual(["elsewhere/gateway", "personal/notes"]);
     expect(await found(["personal"])).toEqual(["personal/notes"]);
-    movePages(app, "personal", [{ from: "notes", to: "notes/gateway" }]);
+    await movePages(app, "personal", [{ from: "notes", to: "notes/gateway" }]);
     while (await embedPendingPages(app)) {}
     expect(await found(["personal"])).toEqual(["personal/notes/gateway"]);
-    deletePage(app, "personal", "notes/gateway");
-    expect(all<{ page_id: string }>(app.db, "select page_id from page_vectors").map((r) => r.page_id)).toEqual(["elsewhere/gateway"]);
+    await deletePage(app, "personal", "notes/gateway");
+    expect((await all<{ page_id: string }>(app.db, "select page_id from page_vectors")).map((r) => r.page_id)).toEqual(["elsewhere/gateway"]);
     expect(await found(["personal"])).toEqual([]);
     app.db.close();
   });

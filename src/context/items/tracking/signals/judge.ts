@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { sha256 } from "../../../../core/util.ts";
 import { workdaysSince } from "../../../../kernel/runs/work-hours.ts";
@@ -30,10 +31,10 @@ function factsHash(f: Facts) {
 
 const RETRY_MS = 3600_000;
 /** 该不该问：事实变了、有新的一句、离上次判过了一个工作日。没问成的过一小时再试。 */
-export function askDue(app: App, f: Facts, own: Standard[], old: Judged, now: Date): boolean {
+export async function askDue(app: App, f: Facts, own: Standard[], old: Judged, now: Date): Promise<boolean> {
   const list = asks(own);
-  if (!list.length || old.failedAt && now.getTime() - Date.parse(old.failedAt) < RETRY_MS || !decisionReady(app, TASK)) return false;
-  return old.facts !== factsHash(f) || list.some(s => old.answers[s.id]?.ask !== s.ask) || workdaysSince(app, old.at!, now) > 0;
+  if (!list.length || old.failedAt && now.getTime() - Date.parse(old.failedAt) < RETRY_MS || !await decisionReady(app, TASK)) return false;
+  return old.facts !== factsHash(f) || list.some(s => old.answers[s.id]?.ask !== s.ask) || await workdaysSince(app, old.at!, now) > 0;
 }
 /** 问一次。哪一句没答上都算没问成，上次的回答留着。 */
 export async function askStandards(app: App, f: Facts, own: Standard[], old: Judged, now: Date): Promise<Judged> {
@@ -89,6 +90,6 @@ const TRIAL_ASKS = 20;
 export async function tryStandard(app: App, facts: Facts[], s: Standard) {
   if (s.when) return { hits: facts.filter(f => metIn(f, s.when!)).map(f => f.row.item.id), checked: facts.length, failed: 0 };
   const list = facts.slice(0, TRIAL_ASKS), plan = planOf(asks([s]));
-  const answers = await Promise.all(list.map(f => decideMany(app, standardMaterial(app, f), planRequest(plan).questions, { task: TRIAL, planVotes: [] }).catch(() => null)));
+  const answers = await Promise.all(list.map(f => dbTurn(() => decideMany(app, standardMaterial(app, f), planRequest(plan).questions, { task: TRIAL, planVotes: [] }).catch(() => null))));
   return { hits: list.filter((_, i) => answers[i]?.[s.id] && taken(plan, answers[i][s.id]).yes).map(f => f.row.item.id), checked: list.length, failed: answers.filter(a => !a?.[s.id]?.choice).length };
 }

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { all, exec, one, openSqliteFile, run, type Db, type SqlParams } from "../src/core/db.ts";
+import { all, exec, one, openSqliteFile, run, type Db, type SqlParams } from "../src/kernel/db/sync.ts"; // The recorder calls this between two synchronous steps.
 import { observeSqlResults, recordCall, withoutSqlRecording, type SqlInvocation } from "../src/kernel/db/sql-record.ts";
 import { quoteName } from "./sql-pg-schema.ts";
 import { encodeValue, type SqlValue } from "../src/kernel/db/sql-values.ts";

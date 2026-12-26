@@ -6,11 +6,11 @@ import { inQuietHours } from "../../../src/kernel/asks/notify.ts";
 import { testApp } from "../../helpers.ts";
 
 it("只有实例主人能启用团队线提问，助手设置的编辑者可以调整天数和上限", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   try {
-    createUser(app, { id: "admin", name: "小王", role: "admin" });
-    const headers = { authorization: "Bearer " + createApiToken(app, "admin") };
+    await createUser(app, { id: "admin", name: "小王", role: "admin" });
+    const headers = { authorization: "Bearer " + await createApiToken(app, "admin") };
     const url = "/api/settings";
     const put = (teamLines: object, asOwner = false) => server.inject({
       method: "PUT", url, payload: { work: { teamLines } }, headers: asOwner ? {} : headers,
@@ -35,21 +35,21 @@ it("只有实例主人能启用团队线提问，助手设置的编辑者可以�
 });
 
 it("成员能单独设置和清除团队线提问的免打扰时间，其他提醒仍按实例设置", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.config.timezone = "UTC";
   const server = await startServer(app, { port: 0, quiet: true });
   try {
-    createUser(app, { id: "xl", name: "小林" });
-    const headers = { authorization: "Bearer " + createApiToken(app, "xl") };
+    await createUser(app, { id: "xl", name: "小林" });
+    const headers = { authorization: "Bearer " + await createApiToken(app, "xl") };
     const url = "/api/me/assist";
     const put = (payload: object) => server.inject({ url, method: "PUT", headers, payload });
     const at = new Date("2026-12-20T12:00:00Z");
-    expect(inQuietHours(app, at, "xl")).toBe(false);
+    expect(await inQuietHours(app, at, "xl")).toBe(false);
     expect((await put({ quietStart: 12, quietEnd: 14 })).statusCode).toBe(200);
     expect((await put({ push: false })).json().self).toEqual({ quietStart: 12, quietEnd: 14, push: false });
-    expect(inQuietHours(app, at, "xl")).toBe(true);
-    expect(inQuietHours(app, at)).toBe(false);
+    expect(await inQuietHours(app, at, "xl")).toBe(true);
+    expect(await inQuietHours(app, at)).toBe(false);
     expect((await put({ quietStart: null, quietEnd: null })).json().self).toEqual({ push: false });
-    expect(inQuietHours(app, at, "xl")).toBe(false);
+    expect(await inQuietHours(app, at, "xl")).toBe(false);
   } finally { await server.close(); app.db.close(); }
 });
