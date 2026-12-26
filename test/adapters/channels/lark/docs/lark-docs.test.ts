@@ -153,7 +153,7 @@ describe("feishu docs as originals", () => {
     const other = `${root}2`;
     const untouched = `另见${other}。还有[说明](${other})和<a href="${other}">附件</a>。`;
     fakeCli({
-      Main: { title: "周报", content: `请看${first}/?from=chat，另有${second}?from=chat&amp;lang=en。周五确认。` },
+      Main: { title: "周报", content: `请看${first}/?from=chat，另有${second}?from=chat&amp;lang=en。周五确认。\n${first}?filters=a,b,${second}` },
       A: { title: "进度", content: `回到${root}/?from=chat&amp;lang=en#section，${untouched}` },
       B: { title: "计划", content: "安排联调" },
     });
@@ -161,7 +161,7 @@ describe("feishu docs as originals", () => {
     const doc = (uri: string) => one<{ id: string; text: string }>(app.db, "select id, text from sources where uri = ?", uri);
     const a = await doc(first), b = await doc(second);
     expect(result.related).toHaveLength(2);
-    expect((await doc(root))!.text).toBe(`请看[进度](src:${a!.id})，另有[计划](src:${b!.id})。周五确认。`);
+    expect((await doc(root))!.text).toBe(`请看[进度](src:${a!.id})，另有[计划](src:${b!.id})。周五确认。\n[进度](src:${a!.id}),[计划](src:${b!.id})`);
     expect(a!.text).toBe(`回到[周报](src:${result.id})，${untouched}`);
   });
 

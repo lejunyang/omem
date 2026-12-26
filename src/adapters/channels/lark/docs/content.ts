@@ -8,8 +8,8 @@ const SHEET_ROWS = 200;
 const DOC_PATH = /^\/(docx|wiki|docs)\/([A-Za-z0-9]+)/;
 /** A Feishu or Lark address, whatever the path: what this module imports and judges by its own rules. */
 export const isLarkDocUrl = (url: string) => /feishu\.cn|larksuite\.com|larkoffice\.com/.test(url);
-// A bare link can touch the next sentence. Only consume a query or fragment after the document token.
-export const DOC_URL = /https?:\/\/[\w.-]*(?:feishu\.cn|larksuite\.com|larkoffice\.com)\/(?:docx|docs|wiki)\/[A-Za-z0-9]+\/?(?:[?#](?:&(?:amp;)?|[\w%+~/.#?=:@-])+(?<![.?:]))?/g;
+// A bare link can touch the next sentence. Keep commas inside a query, but leave punctuation before a second URL.
+export const DOC_URL = /https?:\/\/[\w.-]*(?:feishu\.cn|larksuite\.com|larkoffice\.com)\/(?:docx|docs|wiki)\/[A-Za-z0-9]+\/?(?:[?#](?:[\w%+~/.#?=&:@-]|[,;](?!https?:\/\/))+(?<![.?:,;]))?/g;
 
 export type LarkDocMeta = {
   /** An import using a rule's member consent does not authorize ordinary background refreshes. */
