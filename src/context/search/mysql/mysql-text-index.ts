@@ -1,10 +1,12 @@
-import { mysqlRows, withinTx, type Db } from "../../../core/db.ts";
+import { mysqlRead, mysqlRows, withinTx, type Db } from "../../../core/db.ts";
 import { native } from "../../../kernel/db/sql-dialect/mysql/json.ts";
 import { mysqlTextTables } from "../../../kernel/db/sql-driver/mysql-text.ts";
 import type { TextKind, TextRecord, TextQuery, TextData, TextMatch, TextIndexBackend } from "../text-index.ts";
 import { textEmpty, textMatches, textOwners, textRead } from "../sql/text-read.ts";
 
 const ID_SET = `(select v from ${native.json_table}(?, '$[*]' columns(v varchar(191) path '$')) ids)`;
+// MySQL 自带的排序不准，先按它取这么多条，再用 BM25 重排。
+const CANDIDATES = 200;
 type Fields = { heading: string; body: string };
 type Frequency = { term: string; documents: number; total_length: number };
 
@@ -95,14 +97,14 @@ export class MysqlTextIndex implements TextIndexBackend {
       const match = `match(${name}) against (? in boolean mode)`;
       return `select id, ? weight, ${match} points from ${table} where ${match}`;
     };
-    const rows = await mysqlRows<TextData[K] & { ft_title: string; ft_body: string }>(this.db,
+    const rows = await mysqlRead<TextData[K] & { ft_title: string; ft_body: string }>(this.db,
       `select ${columns},d.heading ft_title,d.body ft_body from (
          select f.id,sum(f.points*f.weight) points from (${field("heading")} union all ${field("body")}) f
-         ${join} where 1=1 ${filter} group by f.id order by points desc,f.id limit 200
+         ${join} where 1=1 ${filter} group by f.id order by points desc,f.id limit ${Math.max(CANDIDATES, args.limit)}
        ) f join ${table} d on d.id=f.id ${join} order by f.id`,
       [weights[0], q, q, weights[1], q, q, ...params]);
     if (!rows.length) return [];
-    const stats = await mysqlRows<Frequency>(this.db,
+    const stats = await mysqlRead<Frequency>(this.db,
       `select term,documents,total_length from text_df where kind=? and term in ('',${words.map(() => "?").join(",")})`, [kind, ...words]);
     const { documents: n, total_length } = stats.find(r => !r.term)!;
     const idf = new Map(stats.map(({ term, documents: df }) => [term, n > 2 * df ? Math.log((n - df + 0.5) / (df + 0.5)) : 1e-6]));

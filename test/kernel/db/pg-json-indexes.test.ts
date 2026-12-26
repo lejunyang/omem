@@ -7,6 +7,7 @@ import { refreshCompat } from "../../../src/kernel/db/sql-driver/schema.ts";
 import { sqliteTestApp, testApp } from "../../helpers.ts";
 import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 import { pgMode, sharedPostgres } from "../../postgres-test-db.ts";
+import { mysqlMode } from "../../test-database.ts";
 
 /**
  * PostgreSQL uses an expression index only for a query whose expression is the index's own, after both
@@ -180,7 +181,7 @@ describe("JSON expression indexes of the PostgreSQL baseline", () => {
     }
   });
 
-  it("each can serve its query on PostgreSQL", async () => {
+  it.skipIf(mysqlMode)("each can serve its query on PostgreSQL", async () => {
     const app = await testApp();
     try {
       if (dbBackend(app.db) !== "postgres") return;
@@ -195,7 +196,8 @@ describe("JSON expression indexes of the PostgreSQL baseline", () => {
     } finally { app.db.close(); }
   });
 
-  it("the unused ones are still unused", async () => {
+  // 探针按 PostgreSQL 基线里的索引名匹配 SQLite 或 PostgreSQL 的计划。
+  it.skipIf(mysqlMode)("the unused ones are still unused", async () => {
     const app = await testApp();
     try {
       for (const [name, probe] of Object.entries(unused)) {

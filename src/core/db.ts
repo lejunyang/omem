@@ -148,7 +148,13 @@ function ask(db: Db, how: How, sql: string, params: SqlParams): Promise<unknown>
   return writes ? dbTurn(() => ask(db, how, sql, params)) : send(db, how, sql, params, writes, false);
 }
 
-/** MySQL 全文和搬入用驱动原生语句，和普通写入共用当前事务及写连接。 */
+/** 只读的 MySQL 原生查询，不占“这一轮”。在事务里走写连接，和 all 一样看得到这笔事务写的行。 */
+export async function mysqlRead<T = SqlRow>(db: Db, sql: string, values: WireValue[]): Promise<T[]> {
+  const driver = externalEngine(db) as MysqlDriver, t = currentTurn();
+  const read = () => openTxOf(db) ? driver.native(sql, values) : driver.nativeRead(sql, values, !!t);
+  return (t ? inTurn(t, sql, read) : read()) as Promise<T[]>;
+}
+/** MySQL 全文和搬入的写入用驱动原生语句，和普通写入共用当前事务及写连接。 */
 export async function mysqlRows<T = SqlRow>(db: Db, sql: string, values?: WireValue[]): Promise<T[]> {
   const driver = externalEngine(db) as MysqlDriver;
   return dbTurn(() => inTurn(currentTurn()!, sql, () => driver.native(sql, values) as Promise<T[]>));

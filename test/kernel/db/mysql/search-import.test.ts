@@ -4,7 +4,7 @@ import { findMysql, startMysql } from "../../../../scripts/sql-mysql-check.ts";
 import { freeLoopbackPort } from "../../../../scripts/sql-temp-server.ts";
 import { sqliteTestApp } from "../../../helpers.ts";
 import { App } from "../../../../src/core/app.ts";
-import { exec, mysqlRows, one, run, sqlDriverDb, tx } from "../../../../src/core/db.ts";
+import { dbTurn, exec, mysqlRows, one, run, sqlDriverDb, tx } from "../../../../src/core/db.ts";
 import { databaseSchema } from "../../../../src/kernel/db/sql-driver/config.ts";
 import { installDriver, mysqlManifest } from "../../../../src/kernel/db/sql-driver/dependencies.ts";
 import { importSqlite, ImportStopped } from "../../../../src/kernel/db/sql-driver/import-sqlite.ts";
@@ -121,6 +121,16 @@ describe.skipIf(!tools)("MySQL 搬入与检索", () => {
     await index.put("memory", Array.from({ length: 205 }, (_, i) => ({ id: "m" + (i + 1), spaceId: i < 202 ? "other" : "personal", titleTerms: ["报销", "报销"], bodyTerms: [] })));
     const hits = await index.query("memory", { terms: ["报销"], spaces: ["personal"], visibility: { excludeIds: ["m204", "m205"] }, limit: 1 });
     expect(hits.map(h => h.id)).toEqual([memory]);
+    expect(await index.query("memory", { terms: ["报销"], spaces: ["other"], limit: 300 })).toHaveLength(202);
+  });
+  it("别处正占着写入的这一轮时，照样能查全文", async () => {
+    let release = () => {};
+    const writing = dbTurn(async () => {
+      await one(app.db, "select 1");
+      await new Promise<void>(go => { release = go; });
+    });
+    try { expect(await find("报销")).toHaveLength(1); }
+    finally { release(); await writing; }
   });
   it("只读进程按字节取向量，同一进程超时后可继续查", async () => {
     const worker = new ReadProcess(JSON.stringify({ home: app.home, database: app.config.database }));

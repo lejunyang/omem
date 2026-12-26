@@ -26,7 +26,7 @@ set session time_zone='+00:00', cte_max_recursion_depth=100000, group_concat_max
 set session transaction isolation level read committed;
 `;
 
-export async function startMysql(tools: MysqlTools, logBin = false) {
+export async function startMysql(tools: MysqlTools, logBin = false, settings: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "omem-mysql-"));
   const config = join(dir, "client.cnf");
   const client = ["--defaults-file=" + config];
@@ -48,7 +48,7 @@ export async function startMysql(tools: MysqlTools, logBin = false) {
     const init = join(dir, "init.sql"), log = join(dir, "server.log");
     writeFileSync(init, `alter user 'root'@'localhost' identified by '${password}';\ncreate database omem character set utf8mb4 collate utf8mb4_0900_bin;\n`, { mode: 0o600 });
     writeFileSync(config, `[client]\nprotocol=tcp\nhost=127.0.0.1\nport=${port}\nuser=root\npassword=${password}\n`, { mode: 0o600 });
-    const server = spawn(tools.mysqld, [...options, ...(logBin ? ["--log-bin"] : []), "--datadir=" + data, "--init-file=" + init, "--log-error=" + log,
+    const server = spawn(tools.mysqld, [...options, ...settings, ...(logBin ? ["--log-bin"] : []), "--datadir=" + data, "--init-file=" + init, "--log-error=" + log,
       "--pid-file=" + join(dir, "server.pid"), "--bind-address=127.0.0.1", "--port=" + port, ...(windows ? ["--no-monitor"] : ["--socket=" + join(dir, "mysql.sock")])],
       { windowsHide: true, stdio: "ignore" });
     children.add(server);

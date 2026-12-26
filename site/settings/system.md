@@ -321,7 +321,7 @@ omem setup database --check           # 确认结构完整
 omem setup database --backend mysql --import-sqlite --switch
 ```
 
-默认读取数据目录的 `omem.db`。要搬别的数据库，把文件名放在 `--import-sqlite` 后面。程序先列出超长、编码错误或 JSON 格式错误的值，修好源数据后再运行。搬完核对行数、抽查内容、检查外键，建好全文索引后才切换。报告在数据目录的 `mysql-import-report.json`。
+默认读取数据目录的 `omem.db`。要搬别的数据库，把文件名放在 `--import-sqlite` 后面。程序先列出超长、编码错误或 JSON 格式错误的值，修好源数据后再运行。搬完核对行数、抽查内容、检查外键，建好全文索引后才切换。MySQL 的全文索引约是 SQLite 的 13 倍大，30 万个片段约 12 GB，请先留够磁盘。报告在数据目录的 `mysql-import-report.json`。
 
 中断后用原命令继续。要清掉上次没搬完的数据从头搬，加 `--restart`。原 SQLite 文件保留。
 

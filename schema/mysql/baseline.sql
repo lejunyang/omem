@@ -5098,8 +5098,10 @@ CREATE VIEW credential_task_runs as
      ) select id from lineage order by depth desc limit 1) root from runs r;
 
 create view file_refs_lark_messages as select m.rowid pos,m.message_id ref,
-        omem_file_name(m.resources,'',r.n,'file') name,coalesce(r.source_id,m.source_id,'') target
-        from lark_messages m,json_table(m.resources,'$[*]' columns(n for ordinality, obj json path '$',source_id longtext path '$.sourceId')) r
+        if(json_type(m.resources)=_utf8mb4'OBJECT' collate utf8mb4_bin,omem_file_name(r.obj,'',0,'file'),omem_file_name(m.resources,'',r.n,'file')) name,
+        coalesce(r.source_id,m.source_id,'') target
+        from lark_messages m,json_table(if(json_type(m.resources)=_utf8mb4'OBJECT' collate utf8mb4_bin,json_extract(m.resources,'$.*'),cast(m.resources as json)),
+          '$[*]' columns(n for ordinality, obj json path '$',source_id longtext path '$.sourceId')) r
         where json_type(r.obj)=_utf8mb4'OBJECT' collate utf8mb4_bin;
 
 create view file_refs_messages as select m.rowid pos,m.id ref,
@@ -5113,7 +5115,8 @@ create view file_refs_run_events as select rowid pos,concat(run_id,':',seq) ref,
 create view file_refs_sources as select s.rowid pos,s.id ref,omem_file_name(s.meta,'',0,'original') name,s.id target
         from sources s where (json_value(s.meta,'$.originKey') is null or json_value(s.meta,'$.capturedBy') is null)
         union all select s.rowid,s.id,json_unquote(m.obj) collate utf8mb4_0900_bin,s.id from sources s,
-        json_table(s.meta,'$.media[*]' columns(obj json path '$')) m where (json_value(s.meta,'$.originKey') is null or json_value(s.meta,'$.capturedBy') is null) and json_type(m.obj)=_utf8mb4'STRING' collate utf8mb4_bin;
+        json_table(if(json_type(json_extract(s.meta,'$.media'))=_utf8mb4'OBJECT' collate utf8mb4_bin,json_extract(json_extract(s.meta,'$.media'),'$.*'),cast(json_extract(s.meta,'$.media') as json)),'$[*]' columns(obj json path '$')) m
+        where (json_value(s.meta,'$.originKey') is null or json_value(s.meta,'$.capturedBy') is null) and json_type(m.obj)=_utf8mb4'STRING' collate utf8mb4_bin;
 
 CREATE VIEW route_decision_outcomes as
      select d.id, d.at, d.ref, json_value(d.route,'$.classId') class_id, json_value(d.route,'$.by') ordering,
