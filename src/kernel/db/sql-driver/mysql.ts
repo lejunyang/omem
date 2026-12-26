@@ -30,7 +30,7 @@ const session = [
 
 export async function openMysql(dir: string, options: MysqlOptions, signal?: AbortSignal, deadlineMillis = 30000): Promise<QueryTransport> {
   const mysql = driverRequire(dir)("mysql2") as Mysql;
-  const { readOnly, ssl, ...address } = options;
+  const { readOnly, readDeadline, ssl, ...address } = options;
   const client = mysql.createConnection({
     ...address, ssl: ssl && { ...(ssl === true ? {} : ssl), rejectUnauthorized: true, verifyIdentity: true },
     charset: "UTF8MB4_0900_BIN", flags: "-FOUND_ROWS", rowsAsArray: true,
@@ -65,14 +65,23 @@ export async function openMysql(dir: string, options: MysqlOptions, signal?: Abo
     client.stream.unref();
   } catch (error) { destroy(); throw error; }
   finally { signal?.removeEventListener("abort", destroy); }
+  // 读进程逐个处理任务。普通查询和流式读取都在实际执行的那条会话上设剩余时间。
+  const bound = async () => {
+    const until = readDeadline!();
+    await send(`set session max_execution_time=${until ? Math.max(1, until - Date.now()) : deadlineMillis + 1000}`);
+  };
   return {
     get transaction() { return transaction; },
     get lost() { return !!disconnected || client.stream.destroyed; },
     destroy,
-    execute: (sql, values) => send(sql, sql === "BEGIN" ? undefined : values),
+    execute(sql, values) {
+      const args = sql === "BEGIN" ? undefined : values;
+      return readDeadline ? bound().then(() => send(sql, args)) : send(sql, args);
+    },
     async script(sql) { await send(sql); return []; },
     async cursor(sql, values) {
       if (disconnected) throw disconnected;
+      if (readDeadline) await bound();
       const stream = client.execute(sql, encode(values)).stream();
       const fields: Column[] = [];
       stream.once("fields", (f: Field[]) => fields.push(...columns(f)));

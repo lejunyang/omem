@@ -3,6 +3,12 @@ import { disableGitFsmonitor } from "../src/core/git.ts";
 
 disableGitFsmonitor();
 
+if (process.env.OMEM_TEST_DATABASE === "mysql") {
+  const { beforeEach } = await import("vitest");
+  const { mysqlTest } = await import("./mysql-test-db.ts");
+  beforeEach(mysqlTest);
+}
+
 // Whatever Doubao CLI this machine has installed must not change which path the tests take.
 import { ignoreInstalledDoubaoForTests } from "../src/adapters/backends/doubao/doubao-cli.ts";
 ignoreInstalledDoubaoForTests();

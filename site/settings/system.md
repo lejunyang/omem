@@ -275,9 +275,9 @@ omem service start
 - **全文排序**：`postgres.textRanking` 默认 **`auto`**，也可以指定 `ts_rank`、`bm25` 或 `pg_textsearch`。
 - **超时**：连接 `connectionTimeoutMillis` 默认 **5000**，单次操作 `deadlineMillis` 默认 **30000**，单位毫秒。
 
-#### MySQL（测试用）
+#### MySQL
 
-**全文和向量检索还没接上，请勿用于正式环境。** 现在可以在空库试用读写。从 SQLite 搬入要等后续版本。
+MySQL 支持全文和向量检索。配置了向量模型就能按语义搜索和找相似内容。没有模型时只查全文。
 
 准备一个 MySQL 8.0.31 或更新版的空库，运行 `omem setup database` 选择 MySQL，或在配置里填写以下内容。
 
@@ -312,6 +312,18 @@ omem setup database --check           # 确认结构完整
 - 安装账号需要建表、建索引、建视图、建函数和触发器的权限。开启二进制日志时，按检查结果请管理员设置 `log_bin_trust_function_creators`。
 - 初始化中断后再运行 `--init`。程序先检查库里有哪些对象，发现外来表就停下，其余情况清理上次登记的对象后重建。
 - 升级时运行 `omem setup database --migrate`。中断后再运行一次，从上次完成的语句之后继续。服务启动时只核对版本。
+
+##### 从 SQLite 搬到 MySQL
+
+先停服务，保存 `database.mysql` 的连接参数并安装驱动。目标可以是空库，也可以是刚运行过 `--init` 的空库。要等搬完再切换，先让 `database.backend` 保持 `sqlite`。
+
+```bash
+omem setup database --backend mysql --import-sqlite --switch
+```
+
+默认读取数据目录的 `omem.db`。要搬别的数据库，把文件名放在 `--import-sqlite` 后面。程序先列出超长、编码错误或 JSON 格式错误的值，修好源数据后再运行。搬完核对行数、抽查内容、检查外键，建好全文索引后才切换。MySQL 的全文索引约是 SQLite 的 13 倍大，30 万个片段约 12 GB，请先留够磁盘。报告在数据目录的 `mysql-import-report.json`。
+
+中断后用原命令继续。要清掉上次没搬完的数据从头搬，加 `--restart`。原 SQLite 文件保留。
 
 ### 诊断
 

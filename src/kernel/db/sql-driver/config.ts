@@ -34,7 +34,7 @@ export const databaseSchema = z.object({
 }).strict().default({ backend: "sqlite" });
 export type DatabaseConfig = z.infer<typeof databaseSchema>;
 export type PostgresOptions = Omit<NonNullable<DatabaseConfig["postgres"]>, "deadlineMillis" | "passwordEnv" | "connectionTimeoutMillis" | "textRanking"> & { password?: string; connectionTimeoutMillis?: number; options?: string };
-export type MysqlOptions = Omit<NonNullable<DatabaseConfig["mysql"]>, "connectionString" | "deadlineMillis" | "passwordEnv" | "connectionTimeoutMillis"> & { password?: string; connectTimeout?: number; readOnly?: boolean };
+export type MysqlOptions = Omit<NonNullable<DatabaseConfig["mysql"]>, "connectionString" | "deadlineMillis" | "passwordEnv" | "connectionTimeoutMillis"> & { password?: string; connectTimeout?: number; readOnly?: boolean; readDeadline?: () => number | undefined };
 
 export function databaseSelection(config: DatabaseConfig, env: NodeJS.ProcessEnv = process.env): DatabaseConfig {
   const backend = env.OMEM_DATABASE_BACKEND;
