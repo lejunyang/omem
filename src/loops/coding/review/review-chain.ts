@@ -13,7 +13,7 @@ import { queueNextCodeRound, maxCodeRounds, saveCodeChain, setChainAwaitingUser 
 import { isOthersReview, worktreesOf, type CodeInput } from "../code.ts";
 import type { RoundReview } from "../code-steer.ts";
 import {
-  blocksAt, namedReviewAI, recordReview, reviewChecks, reviewFor, roundFindings, stopReason, suggestionOf, SEVERITY_LABEL, STOP_LABEL,
+  blocksAt, namedReviewAI, recordReview, requireReplaceableReviews, reviewChecks, reviewFor, roundFindings, stopReason, suggestionOf, SEVERITY_LABEL, STOP_LABEL,
   type LeadResult, type ReviewPlan, type Severity, type StopReason, checkLabel, lookBase, independenceWarnings,
 } from "./review.ts";
 import { runRole, type Actor } from "../../../kernel/agent/run/runner.ts";
@@ -63,6 +63,7 @@ export async function reviewRound(app: App, codeRunId: string, rc: RoundContext,
   } : previous;
   const kept = new Map(rows.filter(r => !replaced?.ids.includes(r.id)).map(r => [r.check_name, r]));
   const toRun = plan.checks.filter((n) => !kept.has(n));
+  if (!peer && (redoAll || newRetry || replaced)) await requireReplaceableReviews(app, run.id, round, toRun);
   await setRunOutput(app, run.id, { reviewStage: "checks", reviewHeads, ...(replaced && { reviewRetry: replaced }),
     ...(!resume || toRun.length ? { reviewLeadDraft: null, reviewLead: null } : {}) });
   const sessions = reviewSessions(app, plan, run.input as CodeInput);

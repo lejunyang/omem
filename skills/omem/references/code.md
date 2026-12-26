@@ -145,7 +145,7 @@
 - `plan_review.repository_checks` 可按仓库空间填写 `{space, mode: "full" | "focused" | "skip", commands?, covers?, reason, reruns_failure?}`。`focused` 点名已有检查命令的子命令或同一测试工具带过滤条件的命令；`covers` 写上次全量通过后覆盖的变更文件，若有未验过的失败项一并补验。`skip` 只用于上次全量通过后仅文档改动或文件树未变。省略按全量；同一提交不重跑已通过的全量。
 - `finish_task(task, validation)` 记逐项真实验证，不必每项跑全量。`finish_task(checkpoint: [{task, validation}])` 可交工作分支上连续、已完成的几项。中途检查点只列这些验证，推送仍走本人确认。本人已明确要求推这一批时可用 `apply_code_run(keep_going: true, checkpoint: 序号)`；不带序号不表示选最新的中途检查点。
 
-`submit_review` 的问题用 `file` 和 `line` 定位。多行问题可加 `startLine`，`line` 表示末行。删除侧用 `side: "LEFT"`，省略时按改动后的行号处理。这些位置用于本人确认后发布行内评论。
+`submit_review` 的问题用 `file` 和 `line` 定位。多行问题可加 `startLine`，`line` 表示末行。删除侧用 `side: "LEFT"`，省略时按改动后的行号处理。这些位置用于本人确认后发布行内评论。同一轮重交同一评审项会替换原结论。原问题已有决定、改写或关联记录时，宿主拒绝覆盖。只补未完成的项，整条分支可另发起复审。
 
 一个会话同时负责几个评审项时，`submit_review` 每项交一次，用 `check` 写明是哪一项，不写会被退回。`plan_review` 的评审项可带 `session`（1–3），同号的由一个会话一起看；不写都在一个会话里。在另一台设备的 AI 上跑的评审项没有检出的代码，用 `code_workspace`（`list / read / grep / git`，只读，不用写 `run_id`）读发起评审那台机器上的。
 

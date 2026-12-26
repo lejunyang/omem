@@ -7,9 +7,10 @@ import { one } from "../../../core/db.ts";
 import { HttpError, truncate } from "../../../core/util.ts";
 import { cancelHostAsks, createAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
 import { type CodeChain, reportConversation } from "../tasks/code-chain.ts";
-import { isBranchReview } from "../code.ts";
-import { reviewChecks, roundFindings, SEVERITY_LABEL, STOP_LABEL, type LeadResult, type ReviewPlan, type Severity, independenceWarnings } from "./review.ts";
-import { roundText, workTitle } from "../tasks/code-tasks.ts";
+import { isBranchReview, worktreesOf } from "../code.ts";
+import { reviewHeadsOf, sameReviewHeads } from "./review-resume.ts";
+import { requireReplaceableReviews, reviewChecks, roundFindings, SEVERITY_LABEL, STOP_LABEL, type LeadResult, type ReviewPlan, type Severity, independenceWarnings } from "./review.ts";
+import { isTaskWork, roundText, workTitle } from "../tasks/code-tasks.ts";
 import { createRun, getRun, runUser, setRunOutput, type Run } from "../../../kernel/agent/run/runs.ts";
 import { reviewCardLinks } from "./review-card.ts";
 import { confirmDestination } from "../branch/code-branch.ts";
@@ -56,23 +57,36 @@ export async function askRetry(app: App, run: Run, chain: CodeChain | null, fail
 }
 
 type RetryContext = { codeRunId: string; failed?: string[]; labels?: string[] };
-function retryChoice(ask: Ask, ctx: RetryContext) {
+function retryRequest(ask: Ask, ctx: RetryContext) {
   // Cards from before the per-check choice: 0 = retry the round.
-  return ask.choice === null ? null : ctx.labels ? ctx.labels[ask.choice] : ask.choice === 0 ? RETRY_ALL : RETRY_NO;
+  const picked = ask.choice === null ? null : ctx.labels ? ctx.labels[ask.choice] : ask.choice === 0 ? RETRY_ALL : RETRY_NO;
+  if (picked === RETRY_NO || (!picked && !ask.answer)) return null;
+  const only = ctx.failed?.length && picked !== RETRY_ALL ? ctx.failed : undefined;
+  const note = (ask.choice === null ? ask.answer : ask.answer?.slice(ask.options[ask.choice].label.length + 1))?.trim() || undefined;
+  return { only, note };
 }
 
 export async function guardRetryAnswer(app: App, ask: Ask, context: Record<string, unknown>, by: string, answer: Ask) {
   await guardReviewAnswer(app, ask, context, by);
   const ctx = context as RetryContext;
-  if (retryChoice(answer, ctx) !== RETRY_NO && await reviewBusy(app, await getRun(app, ctx.codeRunId)))
-    throw new HttpError(409, "这次评审还在进行，等它结束再重试");
+  const request = retryRequest(answer, ctx);
+  if (!request) return;
+  const run = await getRun(app, ctx.codeRunId);
+  if (await reviewBusy(app, run)) throw new HttpError(409, "这次评审还在进行，等它结束再重试");
+  // Completed task stages retry in another round. An ordinary retry rewrites this round in place.
+  const plan = (run.output as Out).reviewPlan;
+  if (!plan || await isTaskWork(app, run.id)) return;
+  const { only } = request;
+  const changed = run.output.reviewHeads && !sameReviewHeads(run.output.reviewHeads,
+    reviewHeadsOf(await worktreesOf(app, String(run.input.continueFrom ?? run.id))));
+  await requireReplaceableReviews(app, run.id, roundOf(run), only && !changed ? only : plan.checks,
+    changed ? "代码已经变化，请另开一轮评审。" : undefined);
 }
 
 export async function onRetryAnswer(app: App, ask: Ask, ctx: RetryContext) {
-  const picked = retryChoice(ask, ctx);
-  if (picked === RETRY_NO || !picked && !ask.answer) return;
-  const only = ctx.failed?.length && picked !== RETRY_ALL ? ctx.failed : undefined;
-  const note = (ask.choice === null ? ask.answer : ask.answer?.slice(ask.options[ask.choice].label.length + 1))?.trim() || undefined;
+  const request = retryRequest(ask, ctx);
+  if (!request) return;
+  const { only, note } = request;
   const run = await getRun(app, ctx.codeRunId);
   await setRunOutput(app, run.id, { verdict: null, reviewStage: "queued", reviewConclusion: null, reviewStop: null });
   await createRun(app, { kind: "review", spaceId: run.spaceId, title: `${only ? "重试评审项" : "重新评审"}：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note, ...(only ? { only } : { retryAll: true }) }, parentId: run.id, userId: await runUser(app, run.id) });

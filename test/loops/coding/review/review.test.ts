@@ -4,15 +4,17 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
+import { setFindingDecision, setFindingSuggestion } from "../../../../src/loops/coding/review/review-fix.ts";
+import { setFindingExternal } from "../../../../src/loops/coding/review/rereview.ts";
 import { codeDesigns } from "../../../../src/loops/coding/extension-points.ts";
 import { askDone, askRetry } from "../../../../src/loops/coding/review/decisions.ts";
 import "../../../../src/kernel/agent/jobs.ts";
-import { fixedReviewPlan, matchesReview, recordReview, reviewsOf, validateReviewSettings, type ReviewMetrics } from "../../../../src/loops/coding/review/review.ts";
+import { applyRulings, fixedReviewPlan, matchesReview, recordReview, reviewsOf, roundFindings, validateReviewSettings, type ReviewMetrics } from "../../../../src/loops/coding/review/review.ts";
 import { __testHandlers, addRunEvent, createRun, runUser, getRun, reviveReviewedRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { codeChainFor, type CodeChain } from "../../../../src/loops/coding/tasks/code-chain.ts";
-import { reviewContext, requestSplit, splitChangePoints, setReviewRetryDelayForTests } from "../../../../src/loops/coding/review/review-chain.ts";
+import { reviewContext, reviewRound, requestSplit, splitChangePoints, setReviewRetryDelayForTests } from "../../../../src/loops/coding/review/review-chain.ts";
 import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { all, run, dbLater } from "../../../../src/core/db.ts";
@@ -157,6 +159,54 @@ describe("review plans and checks", () => {
       await setRunOutput(app, r.id, { designSplit: { round: 1, at: "old" } });
       await expect(splitChangePoints(app, r.id, rc)).rejects.toThrow("没有把改动归到方案的决定上");
     } finally { spy.mockRestore(); design.mockRestore(); app.db.close(); }
+  });
+
+  it.each(["暂不改", "不改理由", "改写建议", "平台评论"])("整轮重评不能覆盖已有的%s，仍能只补失败项", async saved => {
+    const app = await testApp();
+    const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "调整退款", input: { task: "按行退款" } });
+    app.config.review.crossFamily = "off";
+    const base = { codeRunId: r.id, round: 1, check: "reviewer", verdict: "approved" as const, summary: "已核对" };
+    const spy = vi.spyOn(runner, "runRole").mockImplementation(async (a, input) => {
+      if (input.hostSlot === "review-summary") {
+        await applyRulings(a, r.id, 1, (await roundFindings(a, r.id, 1)).map(f => ({ id: f.id, decision: "accept" })));
+        await setRunOutput(a, r.id, { reviewLeadDraft: { round: 1, verdict: "approve", summary: "全部核对完成" } });
+      } else await recordReview(a, { ...base, check: input.role, findings: [] });
+      return { text: "结论：通过", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
+    });
+    try {
+      await run(app.db, "update runs set status='done' where id=?", r.id);
+      await setRunOutput(app, r.id, { reviewStage: "done", reviewHeads: {}, reviewPlan: { checks: ["reviewer", "review-business"], reasons: [], maxRounds: 3 }, changePoints: { round: 1, points: [], at: "old" } });
+      await recordReview(app, { ...base, findings: [{ title: "未核对折扣", detail: "", suggestion: "", severity: "minor", confidence: "high", evidence: [] }] });
+      await recordReview(app, { ...base, check: "review-business", verdict: "failed", findings: [] });
+      const [f] = await roundFindings(app, r.id, 1);
+      if (saved === "暂不改") await setFindingDecision(app, r.id, f.id, "later", "下次改");
+      else if (saved === "不改理由") await setFindingDecision(app, r.id, f.id, "wontfix", "本次不含折扣");
+      else if (saved === "改写建议") {
+        await setFindingSuggestion(app, r.id, f.id, "按商品行计算");
+        await setFindingDecision(app, r.id, f.id, null);
+      } else await setFindingExternal(app, f.id, { url: "https://example.org/comment/1", state: "open" }, id => id === r.id);
+      const original = (await roundFindings(app, r.id, 1))[0];
+      const done = await askDone(app, r, null, { title: "有待确认的问题", digest: "待核对", approved: false, branchReview: false });
+      const ask = await askRetry(app, r, null, [{ name: "review-business", check: "业务", error: "连接失败" }], { all: false, partial: true });
+      await expect(answerAsk(app, ask.id, { choice: 1, by: "owner" })).rejects.toThrow("只重试");
+      expect((await listAsks(app, { status: "pending" })).map(a => a.id)).toEqual(expect.arrayContaining([done!.id, ask.id]));
+      const signal = new AbortController().signal;
+      await expect(reviewRound(app, r.id, { runId: r.id, signal, event() {}, retryAll: true })).rejects.toMatchObject({ status: 409 });
+      expect(spy).not.toHaveBeenCalled();
+      expect((await getRun(app, r.id)).output.reviewStage).toBe("done");
+      await expect(recordReview(app, { ...base, findings: [] })).rejects.toMatchObject({ status: 409 });
+      if (saved === "暂不改") {
+        await setRunOutput(app, r.id, { reviewHeads: { personal: "old" } });
+        await expect(answerAsk(app, ask.id, { choice: 0, by: "owner" })).rejects.toThrow("代码已经变化");
+        await setRunOutput(app, r.id, { reviewHeads: {} });
+      }
+      await answerAsk(app, ask.id, { choice: 0, by: "owner" });
+      const children = await all<{ id: string }>(app.db, "select id from runs where kind='review' and parent_id=?", r.id);
+      expect(children).toHaveLength(1);
+      await __testHandlers.get("review")!({ app, run: await getRun(app, children[0].id), signal, event() {}, output: data => setRunOutput(app, children[0].id, data) });
+      expect(spy.mock.calls.map(([, input]) => input.role)).toEqual(["review-business", "review-lead"]);
+      expect(await roundFindings(app, r.id, 1)).toMatchObject([{ id: f.id, decision: original.decision, decision_note: original.decision_note, owner_suggestion: original.owner_suggestion, external: original.external }]);
+    } finally { spy.mockRestore(); app.db.close(); }
   });
 
   it("还在汇总时不能抢跑重试和拆分，原卡仍能在结束后用", async () => {
