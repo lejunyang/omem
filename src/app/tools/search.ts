@@ -12,7 +12,7 @@ import { hiddenPrivate, privateFilter } from "../../kernel/identity/visibility/p
 import { OWNER, scopeFor } from "../../core/users.ts";
 import {
   cached, filterHits, visibleMemories, sourceRows, sourceHidden, TIME_CUT_KINDS, visibleLines, memoryWhere,
-  asOfContent,
+  asOfContent, RETRACTION_NOTE,
 } from "../../loops/improve/replay-view.ts";
 import { def, moduleDef } from "../../kernel/tools/registry.ts";
 import { space, canRead } from "../../kernel/tools/scope.ts";
@@ -333,7 +333,7 @@ export function registerSourceScanTools() {
       const ownSources = await own("source", "sources"), ownMemories = await own("memory", "m");
       // Subclasses that are off (search/context-off.ts) are not scanned, nor memories while they are off.
       const closed = andNot(closedClassRules("sources"), sourceColumns("sources"));
-      const contains = terms.map(t => `instr(${needsLower(t) ? "lower(text)" : "text"}, ?) > 0`);
+      const contains = (field: (term: string) => string) => terms.map(t => `instr(${field(t)}, ?) > 0`).join(" or ");
       const where = [
         "deleted_at is null",
         // Everything readable: the repositories' baselines, not every branch or delegation index.
@@ -341,7 +341,7 @@ export function registerSourceScanTools() {
         a.source_kind ? "kind = ?" : "1=1",
         a.since ? "coalesce(json_extract(meta,'$.date'), captured_at) >= ?" : "1=1",
         a.until ? "coalesce(json_extract(meta,'$.date'), captured_at) <= ?" : "1=1",
-        `(${contains.join(" or ")})`,
+        `(${contains(t => needsLower(t) ? "lower(text)" : "text")})`,
         ownSources.sql,
       ].join(" and ") + closed.sql;
       const params = [...(sourceSpaces ?? []), ...(a.source_kind ? [a.source_kind] : []), ...(a.since ? [a.since] : []), ...(a.until ? [a.until] : []), ...terms, ...ownSources.params, ...closed.params];
@@ -363,7 +363,7 @@ export function registerSourceScanTools() {
         if ((e as Error).name === "SearchTimeout") return "扫描材料超时；请缩小空间或时间范围，或换更具体的关键词后再扫。";
         throw e;
       }
-      const rows = scanned.rows.filter((r) => !view || (!(view.asOf && r.captured_at > view.asOf) && (!view.sourceLevels || view.sourceLevels.includes((r.level ?? "normal") as Level))));
+      const rows = scanned.rows.filter(r => !sourceHidden(view, r));
       const readable = checkReadability ? await readableSourceIds(ctx.app, member, rows.map(r => r.id)) : null;
       const matches = readable ? rows.filter(row => readable.has(row.id)) : rows;
       const out: string[] = [];
@@ -394,14 +394,22 @@ export function registerSourceScanTools() {
       }
       // A replay arm: memories as they stood at the question's time, minus what its variant leaves out.
       const mw = memoryWhere(view, "m");
-      const mems = !contextActive("memory") ? [] : (await all<{ id: string; kind: string; subject: string; content: string; valid_from: string | null }>(
+      const range = `from memories m where ${view ? mw.sql : "m.status = 'active'"} ${memorySpaces ? `and m.space_id in (${memorySpaces.map(() => "?").join(",")})` : ""}`;
+      const rangeArgs = [...mw.params, ...(memorySpaces ?? [])];
+      const match = contains(() => "lower(m.subject || ' ' || m.content)");
+      // Drop the later note before matching and LIMIT. An active memory can quote the same marker.
+      const query = view?.asOf
+        ? `select m.id, m.kind, m.subject, m.content, m.valid_from from (
+            select m.id, m.kind, m.subject, case when m.status = 'retracted' and m.content like '%）' and instr(m.content, ?) > 0
+              then substr(m.content, 1, instr(m.content, ?) - 1) else m.content end as content, m.valid_from
+            ${range} and ${ownMemories.sql}
+          ) m where (${match}) limit 60`
+        : `select m.id, m.kind, m.subject, m.content, m.valid_from ${range} and (${match}) and ${ownMemories.sql} limit 60`;
+      const mems = !contextActive("memory") ? [] : await all<{ id: string; kind: string; subject: string; content: string }>(
         ctx.app.db,
-        `select m.id, m.kind, m.subject, m.content, m.valid_from from memories m where ${view ? mw.sql : "m.status = 'active'"} ${memorySpaces ? `and m.space_id in (${memorySpaces.map(() => "?").join(",")})` : ""} and (${terms.map(() => "instr(lower(m.subject || ' ' || m.content), ?) > 0").join(" or ")}) and ${ownMemories.sql} limit 60`,
-        ...(view ? mw.params : []),
-        ...(memorySpaces ?? []),
-        ...terms,
-        ...ownMemories.params,
-      )).map((m) => ({ ...m, content: asOfContent(view, m.content) }));
+        query,
+        ...(view?.asOf ? [RETRACTION_NOTE, RETRACTION_NOTE, ...rangeArgs, ...ownMemories.params, ...terms] : [...rangeArgs, ...terms, ...ownMemories.params]),
+      );
       const head = `${sourceCount} 个材料共 ${hits} 行命中${shown < hits ? `，显示前 ${shown} 行（可缩小时间范围或关键词后再扫）` : ""}；有效记忆 ${mems.length} 条。`;
       const memText = mems.length ? `\n\n## 记忆\n${mems.map((m) => `- ${m.id} [${m.kind}] ${m.subject ? m.subject + "：" : ""}${truncate(m.content, 200)}`).join("\n")}` : "";
       return head + out.join("\n") + memText;

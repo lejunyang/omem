@@ -1,12 +1,12 @@
 import { seqFilter, seqMap } from "../../../src/core/seq.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { testApp } from "../../helpers.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, one, run, tx } from "../../../src/core/db.ts";
 import { createSpace, deleteSpace, getSpace, spaceContent } from "../../../src/core/spaces.ts";
 import { addMember, createUser } from "../../../src/core/users.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { remember } from "../../../src/context/memory/store.ts";
+import { remember, retract } from "../../../src/context/memory/store.ts";
 import { closeReadProcess, readProcess, SearchTimeout } from "../../../src/context/search/read-process.ts";
 import type { ScanLinesResult } from "../../../src/context/search/scan-lines.ts";
 import { resolveDesignSources } from "../../../src/loops/designs/assess.ts";
@@ -112,15 +112,56 @@ it("reports scan timeouts as an incomplete scan with advice instead of empty res
   expect(result.text).not.toContain("0 个材料");
 });
 
-it("keeps replay capture times and source levels after the asynchronous scan", async () => {
+it("scans a replay's sources and memories at the question time and allowed levels", async () => {
   const { app, ctx } = await setup();
   const old = await upsertSource(app, { spaceId: "personal", kind: "note", uri: "old.md", title: "旧材料", text: "退款旧规则" });
   await upsertSource(app, { spaceId: "personal", kind: "note", uri: "late.md", title: "后来材料", text: "退款新规则" });
-  await run(app.db, "update sources set captured_at = ?, attention = 'focus' where id = ?", "2026-01-01T00:00:00.000Z", old.id);
-  const result = await callTool({ ...ctx, view: { asOf: "2026-06-01T00:00:00.000Z", sourceLevels: ["focus"], cache: new Map() } }, "scan", { terms: ["退款"] });
-  expect(result.text).toContain("退款旧规则");
-  expect(result.text).not.toContain("退款新规则");
+  const asOf = "2026-06-01T00:00:00.000Z";
+  await run(app.db, "update sources set captured_at = ?, attention = 'focus' where id = ?", asOf, old.id);
+  for (const level of ["normal", "reference", "ignore"]) {
+    const src = await upsertSource(app, { spaceId: "personal", kind: "note", uri: level, title: level, text: "退款 " + level });
+    await run(app.db, "update sources set captured_at = ?, attention = ? where id = ?", asOf, level, src.id);
+  }
+  const scan = async (view?: ToolContext["view"]) => (await callTool({ ...ctx, view }, "scan", { terms: ["退款"] })).text;
+  const baseline = await scan({ asOf });
+  expect(baseline).toContain("3 个材料共 3 行命中");
+  expect(baseline).toContain("退款旧规则");
+  expect(baseline).not.toContain("退款新规则");
+  expect(baseline).not.toContain("退款 ignore");
+  const focused = await scan({ asOf, sourceLevels: ["focus", "reference"] });
+  expect(focused).toContain("2 个材料共 2 行命中");
+  expect(focused).toContain("退款 reference");
+  expect(focused).not.toContain("退款 normal");
+  expect(await scan({ asOf, sourceLevels: ["focus", "normal", "reference", "ignore"] })).toContain("4 个材料共 4 行命中");
+  expect(await scan()).toContain("5 个材料共 5 行命中");
+  await checkReplayMemories(ctx, asOf);
 });
+
+async function checkReplayMemories(ctx: ToolContext, asOf: string) {
+  const { app } = ctx;
+  const past = await remember(app, { spaceId: "personal", kind: "fact", subject: "财务手续", content: "报销单每月二十五日截止。" });
+  const literal = await remember(app, { spaceId: "personal", kind: "fact", content: "表格示例\n（撤回原因：资料不全）" });
+  await run(app.db, "update memories set created_at=? where id in (?,?)", asOf, past.id, literal.id);
+  await retract(app, past.id, "本月改用电子单，报销单停用");
+  const scan = async (term: string) => (await callTool({ ...ctx, view: { asOf } }, "scan", { terms: [term] })).text;
+  expect(await scan("电子单")).not.toContain(past.id);
+  expect(await scan("财务手续")).toContain(past.id);
+  const original = await scan("报销单");
+  expect(original).toContain(past.id);
+  expect(original).not.toContain("电子单");
+  expect(await scan("资料不全")).toContain("（撤回原因：资料不全）");
+  await tx(app.db, async () => {
+    for (let i = 0; i < 60; i++) await run(app.db,
+      "insert into memories(id,space_id,kind,content,created_at,updated_at) values(?,'personal','fact',?,?,?)",
+      `bill-${i}`, `第 ${i} 份电子单`, asOf, asOf);
+  });
+  const full = await scan("电子单");
+  expect(full).toContain("有效记忆 60 条");
+  expect(full).not.toContain(past.id);
+  expect((await callTool(ctx, "scan", { terms: ["报销单"] })).text).not.toContain(past.id);
+  await run(app.db, "update memories set valid_to=? where id=?", asOf, past.id);
+  expect(await scan("报销单")).not.toContain(past.id);
+}
 
 it("keeps member readable-source filtering after scan results return from the child", async () => {
   const { app, ctx } = await setup();
