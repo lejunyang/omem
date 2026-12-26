@@ -42,12 +42,12 @@ export async function tutor(ctx: RunContext) {
 async function feedSince(app: App, goal: LearnGoal, through: string) {
   if (goal.lastFedAt) return goal.lastFedAt;
   let first = through;
-  for await (const r of iterate<{ input: string; started_at: string | null; created_at: string }>(app.db,
-    `select input, started_at, created_at from runs where user_id=? and kind='learn-feed' and space_id=?
-      and status='failed' and created_at >= ? order by created_at`, goal.userId, goal.spaceId, goal.createdAt)) {
+  for await (const r of iterate<{ input: string; status: string; started_at: string | null; created_at: string }>(app.db,
+    `select input, status, started_at, created_at from runs where user_id=? and kind='learn-feed' and space_id=?
+      and status in ('failed','done') and created_at >= ? order by created_at desc`, goal.userId, goal.spaceId, goal.createdAt)) {
     if (json<{ goalId?: string }>(r.input, {}).goalId !== goal.id) continue;
+    if (r.status === "done") break;
     first = r.started_at ?? r.created_at;
-    break;
   }
   return new Date(Date.parse(first) - 7 * 86400_000).toISOString();
 }

@@ -193,6 +193,16 @@ describe("learning goals", () => {
       await learningTick(app);
       await learningTick(app);
       expect((await listNotifications(app, userId)).filter(n => n.body.includes("1 张卡到期"))).toHaveLength(1);
+      // Returning to this space later must not resurrect a failure that was already retried.
+      await run(app.db, "update runs set status='done' where id=?", retry[0].id);
+      vi.setSystemTime(new Date("2026-09-24T12:00:00Z"));
+      await createSpace(app, { id: "practice", name: "练习" });
+      await upsertGoal(app, goal.id, { userId, spaceId: "practice" });
+      await upsertGoal(app, goal.id, { userId, spaceId });
+      await learningTick(app);
+      const [back] = await listRuns(app, { kind: "learn-feed", status: "queued" });
+      await feed(back);
+      expect(role).toHaveBeenCalledTimes(2);
     } finally { vi.useRealTimers(); role.mockRestore(); app.db.close(); }
   });
 
