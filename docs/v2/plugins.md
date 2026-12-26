@@ -1087,7 +1087,8 @@ api.slot("item.panel", { block: "ci_summary", when: { object: "pull-request" } }
 - 外壳把服务端事件里和本插件有关的（`plugin`、`run`）转给页面，页面据此刷新；初始化时还带上路由的查询参数（`params.session` 指定打开哪个会话）。
 - 页面调 `openSettings()` 让外壳打开设置弹窗；保存后页面收到 `settings: true` 的事件。
 - 插件页面的静态文件带 `access-control-allow-origin: *`（沙箱里的 module script 要求跨源许可），只是公开的构建产物。`omem peer open` 的本机代理对 `Origin: null` 的请求只放行这些文件（`/plugins/<id>/…`、`/plugins/_sdk/…`，不含 `..` 和 `%`），并自己补上这个头，所以经过的中间设备是旧版本（2026-11-07 之前转发时会丢掉它）也能加载；页面的流在本机代理上走原始隧道。
-- 构建和开发：内置插件的页面就是一个 Vite 页面。`pnpm run build` 最后一步（`scripts/build-plugins.ts`）把每个 `plugins/<id>/web/index.html` 构建到 `web/dist/plugins/<id>/`，再打包 SDK（`/plugins/_sdk/omem.js`、`omem.css`）。开发时（`pnpm run dev`）不构建：网页的 Vite 开发服务器在同一个 `/plugins/<id>/` 直接从源码提供页面（`web/vite-plugin-pages.ts`），改页面、SDK 或 omem 的样式和组件都热更新，不用刷新；只给插件页面会加载的路径（页面源码、SDK、`web/src`、依赖、Vite 客户端）加跨源许可。数据目录插件的页面不经过 Vite，仍由 API 提供。
+- `pnpm run build` 最后运行 `scripts/build-plugins.ts`，用 Vite 把每个 `plugins/<id>/web/index.html` 构建到 `web/dist/plugins/<id>/`，再打包 SDK（`/plugins/_sdk/omem.js`、`omem.css`）。npm 发布包只带构建结果。宿主按构建目录里的 `index.html` 识别自带页面。
+- `pnpm run dev` 由 Vite 在 `/plugins/<id>/` 直接提供源码（`web/vite-plugin-pages.ts`）。页面、SDK 和宿主的样式、组件都支持热更新。仅页面源码、SDK、`web/src`、依赖和 Vite 客户端允许跨源加载。数据目录里的插件页面仍由 API 提供。
 
 ### 插件接口
 

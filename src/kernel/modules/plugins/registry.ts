@@ -710,8 +710,9 @@ async function retryContributions(app: App, except: LoadedPlugin) {
   }
 }
 
-/** The plugin brings a page of its own (web/index.html); without one the shell shows its default page. */
-export const hasOwnPage = (p: LoadedPlugin) => existsSync(join(p.dir, "web", "index.html"));
+/** 发布包只带构建好的页面。源码开发时还没构建的页面也要让外壳认出来。 */
+export const hasOwnPage = (p: LoadedPlugin, builtPage = !!pluginWebDir(p)) =>
+  builtPage || (p.source === "builtin" && existsSync(join(p.dir, "web", "index.html")));
 
 /**
  * The built page, looked up each time so a fresh build is picked up: built-in pages are built to
@@ -727,6 +728,7 @@ const devPages = (p: LoadedPlugin) => p.source === "builtin" && process.env.OMEM
 
 /** For the nav and the plugin list: what each one offers. */
 export async function describePlugin(p: LoadedPlugin) {
+  const builtPage = !!(p.enabled && p.manifest.page && pluginWebDir(p));
   return {
     id: p.manifest.id,
     name: p.manifest.name,
@@ -747,7 +749,7 @@ export async function describePlugin(p: LoadedPlugin) {
     ...(host ? await broughtBy(host, p) : { flows: [], rules: [], mcp: [], answers: [], outlines: [] }),
     channels: p.channels,
     // own: the plugin's page in a sandboxed frame (built or not yet); otherwise the shell's default page.
-    page: p.enabled && p.manifest.page ? { title: p.manifest.page.title, own: hasOwnPage(p), built: !!pluginWebDir(p) || devPages(p) } : null,
+    page: p.enabled && p.manifest.page ? { title: p.manifest.page.title, own: hasOwnPage(p, builtPage), built: builtPage || devPages(p) } : null,
     enabled: p.enabled,
     runMode: p.source === "data" && p.trust !== "none" ? (host ? trustMode(host, p.manifest.id) : "isolated") : null,
     // Trusted for good: later code changes load without asking again (trust.ts).

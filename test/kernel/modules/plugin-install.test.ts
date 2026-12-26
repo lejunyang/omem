@@ -1,16 +1,22 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { dirname, join } from "node:path";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
 import { loadConfig } from "../../../src/core/config.ts";
 import { platformOf } from "../../../src/kernel/modules/plugins/catalog/platforms.ts";
 import { pluginHook } from "../../../src/kernel/modules/plugins/hooks/hooks.ts";
 import { toolAlwaysApproves, toolList } from "../../../src/agents/tools.ts";
 import { installPlugin, parseSource, removeInstalled, setInstallFetchForTests } from "../../../src/kernel/modules/plugins/install.ts";
-import { describePlugin, forgetPlugin, getPlugin, loadPlugins, reloadPlugin, setPluginEnabled, trustPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
+import { builtinPluginsDir, describePlugin, forgetPlugin, getPlugin, loadPlugins, manifestSchema, reloadPlugin, setPluginEnabled, trustPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
 import { testApp } from "../../helpers.ts";
+
+const bundledPages = vi.hoisted(() => new Set<string>());
+vi.mock("node:fs", async get => {
+  const fs = await get<typeof import("node:fs")>();
+  return { ...fs, existsSync: (file: import("node:fs").PathLike) => bundledPages.has(String(file)) || fs.existsSync(file) };
+});
 
 /**
  * Someone else's plugin (docs/v2/plugins.md, “第三方插件”): installed from a GitHub tag into the data
@@ -46,6 +52,24 @@ describe("plugin install", async () => {
     return new Response(new Uint8Array(served));
   }) as typeof fetch);
   afterAll(() => setInstallFetchForTests(null));
+
+  it("发布包里只有构建好的页面时仍使用插件自己的页面", async () => {
+    const id = "pageprobe", dir = join(app.home, id);
+    const manifest = manifestSchema.parse({ id, name: "示例", page: { title: "笔记" } });
+    const p = { ...getPlugin("github"), manifest, dir };
+    const built = join(dirname(builtinPluginsDir()), "web", "dist", "plugins", id, "index.html");
+    expect((await describePlugin(p)).page?.own).toBe(false);
+    bundledPages.add(built);
+    try {
+      expect((await describePlugin(p)).page).toEqual({ title: "笔记", own: true, built: true });
+      expect((await describePlugin({ ...p, enabled: false })).page).toBeNull();
+      expect((await describePlugin({ ...p, source: "data" })).page?.own).toBe(false);
+    } finally { bundledPages.delete(built); }
+    mkdirSync(join(dir, "web"), { recursive: true });
+    writeFileSync(join(dir, "web", "index.html"), "<title>笔记</title>");
+    expect((await describePlugin(p)).page?.own).toBe(true);
+    expect((await describePlugin({ ...p, source: "data" })).page).toEqual({ title: "笔记", own: true, built: true });
+  });
 
   it("reads where a plugin comes from", () => {
     expect(parseSource("npm:omem-plugin-notes@1.2.0")).toEqual({ kind: "npm", spec: "omem-plugin-notes@1.2.0" });
