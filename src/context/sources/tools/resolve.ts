@@ -4,6 +4,7 @@ import { seqEvery, seqFilter, seqMap } from "../../../core/seq.ts";
 import { HttpError, json } from "../../../core/util.ts";
 import { recordReadMessages } from "../../../kernel/base/message-origins.ts";
 import { citeText, anchorsOf, citedPassage } from "../links/cite-anchors.ts";
+import { INLINE_REF } from "../links/inline.ts";
 import { canReadConversation, scopeFor } from "../../../core/users.ts";
 import { canRead, space, runThread } from "../../../kernel/tools/scope.ts";
 import { readersFor } from "../../../kernel/identity/run-subjects.ts";
@@ -49,12 +50,11 @@ export async function renderMemorySource(ctx: ToolContext, id: string): Promise<
 /** Check each reference once across the prose and source lists of this response. Never reuse across calls. */
 export async function visibleRefBatch(ctx: ToolContext, texts: string[], refs: string[]) {
   if (readersFor(ctx).length === 1) return { text: (input: string) => input, refs: (input: string[]) => input };
-  const pattern = /\[[^\]\n]*\]\(((?:src|mem|msg):[\w-]+(?:#L\d+(?:-L?\d+)?)?)\)|(?<![\w/:.#-])((?:src|mem|msg):[\w-]{6,}(?:#L\d+(?:-L?\d+)?)?)/g;
   const unique = new Set(refs);
-  for (const text of texts) for (const m of text.matchAll(pattern)) unique.add(m[1] ?? m[2]);
+  for (const text of texts) for (const m of text.matchAll(INLINE_REF)) unique.add(m[1] ?? m[2]);
   const visible = new Set(await visibleRefs(ctx, [...unique]));
   return {
-    text: (input: string) => input.replace(pattern, (link, target, bare) => visible.has(target ?? bare) ? link : "（引用不可见）"),
+    text: (input: string) => input.replace(INLINE_REF, (link, target, bare) => visible.has(target ?? bare) ? link : "（引用不可见）"),
     refs: (input: string[]) => input.filter(ref => visible.has(ref)),
   };
 }
