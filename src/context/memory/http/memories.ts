@@ -14,7 +14,7 @@ import { memoryQualityStats, recentRejections } from "../quality.ts";
 import { ensureFolder, folderOverview, moveMemories, normalizeFolder, relocateFolder, removeFolder } from "../folders.ts";
 import { search } from "../../search/search.ts";
 import { q, who } from "../../../kernel/http/request.ts";
-import { hiddenPrivate, privateFilter } from "../../../kernel/identity/visibility/private.ts";
+import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
 
 export function registerMemoryRoutes(server: FastifyInstance, app: App) {
   // ----------------------------------------------------------------- memories
@@ -55,20 +55,19 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
   server.patch("/api/memory-folders", async (req) => {
     const b = q(folderBody.extend({ to: z.string().optional() }), req.body);
     const path = normalizeFolder(b.path);
-    if (b.description !== undefined) await ensureFolder(app, b.space, path, b.description, "user", true);
     const to = b.to === undefined ? path : normalizeFolder(b.to);
-    if (to !== path) await relocateFolder(app, b.space, path, to, "user");
+    if (to !== path) await relocateFolder(app, b.space, path, to, { userId: who(req), actor: "user" }, b.description);
+    else if (b.description !== undefined) await ensureFolder(app, b.space, path, b.description, "user", true);
     await app.emit({ type: "changed", entity: "memory", id: to, spaceId: b.space });
     return { path: to };
   });
   server.delete("/api/memory-folders", async (req) => {
     const o = q(z.object({ space: z.string(), path: z.string().min(1) }), req.query);
-    return { moved: await removeFolder(app, o.space, normalizeFolder(o.path), "user") };
+    return { moved: await removeFolder(app, o.space, normalizeFolder(o.path), { userId: who(req), actor: "user" }) };
   });
   server.post("/api/memory-folders/move", async (req) => {
     const b = q(z.object({ space: z.string(), ids: z.array(z.string()).min(1), folder: z.string() }), req.body);
-    if ((await hiddenPrivate(app, who(req), "memory", b.ids)).size) throw new HttpError(404, "记忆不存在");
-    return { moved: await moveMemories(app, b.space, b.ids, normalizeFolder(b.folder), "user") };
+    return { moved: await moveMemories(app, b.space, b.ids, normalizeFolder(b.folder), { userId: who(req), actor: "user" }) };
   });
   server.post("/api/memory-folders/organize", async (req) => {
     const b = q(z.object({ space: z.string() }), req.body);

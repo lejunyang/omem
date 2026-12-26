@@ -5,13 +5,13 @@ import { refs } from "../../../kernel/tools/refs.ts";
 import { writeSpace, canRead, inScope, space } from "../../../kernel/tools/scope.ts";
 import { logRejection, formatProblems, similarMemories, checkMemory, markReviewed } from "../quality.ts";
 import { HttpError, truncate, now } from "../../../core/util.ts";
-import { normalizeFolder, folderProblems, ensureFolder, moveMemories, folderTreeText, relocateFolder, removeFolder } from "../folders.ts";
+import { normalizeFolder, folderProblems, ensureFolder, moveMemories, moveMemoriesInTransaction, folderTreeText, relocateFolder, removeFolder } from "../folders.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { isHiddenPrivate, requireOwnSpace } from "../../../kernel/identity/visibility/private.ts";
 import { getRun } from "../../../kernel/agent/runs/read.ts";
 import { beneficiaryFor, runUser } from "../../../kernel/identity/run-subjects.ts";
-import { remember, getMemory, rememberInTransaction, supersede, supersedeInTransaction, retract } from "../store.ts";
+import { remember, getMemory, rememberInTransaction, supersedeInTransaction, retract } from "../store.ts";
 import { relatedIds } from "../../../core/spaces.ts";
 import { memoryProblems, provenance } from "./validation.ts";
 import { ownProfile, checkProfile } from "../../../kernel/tools/turn.ts";
@@ -140,8 +140,12 @@ export function registerMemoryTools() {
         await logRejection(ctx.app, old.spaceId, { tool: "supersede", kind: old.kind, content: a.content }, problems, provenance(ctx));
         throw new HttpError(422, formatProblems(problems));
       }
-      const m = await supersede(ctx.app, a.memory_id, { content: a.content, asks: a.asks, sourceRefs: a.source_refs, validFrom: a.valid_from, createdBy: ctx.actor, reason: a.reason, ...provenance(ctx) });
-      if (folder !== undefined && folder !== m.folder) await moveMemories(ctx.app, m.spaceId, [m.id], folder, ctx.actor === "user" ? "user" : "agent");
+      const m = await tx(ctx.app.db, async () => {
+        const next = await supersedeInTransaction(ctx.app, old.id, { content: a.content, asks: a.asks, sourceRefs: a.source_refs, validFrom: a.valid_from, createdBy: ctx.actor, reason: a.reason, ...provenance(ctx) });
+        if (folder !== undefined && folder !== next.folder) await moveMemoriesInTransaction(ctx.app, next.spaceId, [next.id], folder, ctx);
+        return next;
+      });
+      await ctx.app.emit({ type: "changed", entity: "memory", id: m.id, spaceId: m.spaceId });
       return `已更正：${a.memory_id} → ${m.id}`;
     },
   });
@@ -310,7 +314,7 @@ export function registerMemoryTools() {
             if (!x.memory_ids?.length) throw new HttpError(400, "move 要给出 memory_ids");
             if (folder) await check(folder, x.description);
             for (const id of x.memory_ids) await memoryFor(ctx, id);
-            const n = await moveMemories(ctx.app, spaceId, x.memory_ids, folder, by);
+            const n = await moveMemories(ctx.app, spaceId, x.memory_ids, folder, ctx);
             if (folder && x.description) await ensureFolder(ctx.app, spaceId, folder, x.description, by);
             out.push(`${i + 1}. ${n} 条放进「${folder || "未归档"}」${n < x.memory_ids.length ? `（另 ${x.memory_ids.length - n} 条本来就在那里）` : ""}`);
           } else if (x.op === "rename") {
@@ -318,11 +322,11 @@ export function registerMemoryTools() {
             if (!folder || !to) throw new HttpError(400, "rename 要给出 folder 和 to");
             const merging = !!await one(ctx.app.db, "select 1 from memory_folders where space_id = ? and path = ?", spaceId, to);
             if (!merging) await check(to, x.description ?? ((await one<{ description: string }>(ctx.app.db, "select description from memory_folders where space_id = ? and path = ?", spaceId, folder))?.description || undefined));
-            const n = await relocateFolder(ctx.app, spaceId, folder, to, by);
+            const n = await relocateFolder(ctx.app, spaceId, folder, to, ctx);
             out.push(`${i + 1}. 「${folder}」${merging ? "并入" : "改为"}「${to}」，涉及 ${n} 条记忆`);
           } else {
             if (!folder) throw new HttpError(400, "remove 要给出目录");
-            const n = await removeFolder(ctx.app, spaceId, folder, by);
+            const n = await removeFolder(ctx.app, spaceId, folder, ctx);
             out.push(`${i + 1}. 已删除「${folder}」，${n} 条记忆上移一层`);
           }
         } catch (e) {

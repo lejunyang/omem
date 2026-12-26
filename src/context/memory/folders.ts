@@ -1,8 +1,8 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
-import { privateFilter } from "../../kernel/identity/visibility/private.ts";
-import { getMemory, memoryHistory } from "./store.ts";
+import { privateFilter, seesPrivateIn } from "../../kernel/identity/visibility/private.ts";
+import { memoryHistory } from "./store.ts";
 
 /**
  * Memory folders: each memory has one home inside its space ("工作/项目A/报警排查"), for
@@ -109,22 +109,35 @@ export async function ensureFolder(app: App, spaceId: string, path: string, desc
   });
 }
 
+type FolderWriter = { actor: "agent" | "user"; userId: string };
+
+/** Keep a subtree or a version chain intact if the caller cannot move all of it. */
+async function requireVisible(app: App, spaceId: string, writer: FolderWriter, rows: { visibility?: string }[]) {
+  if (rows.some(m => m.visibility === "private") && !await seesPrivateIn(app, writer.userId, spaceId))
+    throw new HttpError(404, "记忆或目录不存在");
+}
+
 /** Put memories (with their earlier versions, so history views agree) into a folder; "" = not filed. */
-export async function moveMemories(app: App, spaceId: string, ids: string[], folder: string, by: "agent" | "user" = "agent") {
+export async function moveMemories(app: App, spaceId: string, ids: string[], folder: string, writer: FolderWriter) {
+  const moved = await tx(app.db, () => moveMemoriesInTransaction(app, spaceId, ids, folder, writer));
+  if (moved) await app.emit({ type: "changed", entity: "memory", id: ids[0], spaceId });
+  return moved;
+}
+
+/** For a correction that changes folders too. The caller commits and notifies once. */
+export async function moveMemoriesInTransaction(app: App, spaceId: string, ids: string[], folder: string, writer: FolderWriter) {
   const at = now();
   let moved = 0;
-  await tx(app.db, async () => {
-    await ensureFolder(app, spaceId, folder, "", by);
-    for (const id of ids) {
-      const m = await getMemory(app, id);
-      if (m.spaceId !== spaceId) throw new HttpError(400, `记忆 ${id} 不在空间 ${spaceId}`);
-      for (const v of await memoryHistory(app, id)) {
-        const changed = (await run(app.db, "update memories set folder = ?, updated_at = ? where id = ? and folder != ?", folder, at, v.id, folder)).changes;
-        if (changed && v.id === id) moved++;
-      }
+  await ensureFolder(app, spaceId, folder, "", writer.actor);
+  for (const id of ids) {
+    const versions = await memoryHistory(app, id);
+    if (versions[0].spaceId !== spaceId) throw new HttpError(400, `记忆 ${id} 不在空间 ${spaceId}`);
+    await requireVisible(app, spaceId, writer, versions);
+    for (const v of versions) {
+      const changed = (await run(app.db, "update memories set folder = ?, updated_at = ? where id = ? and folder != ?", folder, at, v.id, folder)).changes;
+      if (changed && v.id === id) moved++;
     }
-  });
-  if (moved) await app.emit({ type: "changed", entity: "memory", id: ids[0], spaceId });
+  }
   return moved;
 }
 
@@ -133,17 +146,23 @@ export async function moveMemories(app: App, spaceId: string, ids: string[], fol
  * merged (the existing description wins unless it is empty). Moving to the parent removes the
  * folder: its memories and subfolders go one level up ("" at the top = not filed).
  */
-export async function relocateFolder(app: App, spaceId: string, from: string, to: string, by: "agent" | "user" = "agent") {
+export async function relocateFolder(app: App, spaceId: string, from: string, to: string, writer: FolderWriter, description?: string) {
+  const by = writer.actor;
   if (!from) throw new HttpError(400, "要指定目录");
   if (from === to) return 0;
   if (to && under(to, from)) throw new HttpError(400, `不能把「${from}」移到它自己下面`);
-  const existing = await listFolders(app, spaceId);
+  const existing = await listFolders(app, spaceId, writer.userId);
   if (!existing.some((f) => f.path === from)) throw new HttpError(404, `目录不存在：${from}`);
   const map = (p: string) => normalizeFolder(to + p.slice(from.length));
   const at = now();
   let moved = 0;
   await tx(app.db, async () => {
-    for (const m of await all<{ id: string; folder: string }>(app.db, "select id, folder from memories where space_id = ? and (folder = ? or substr(folder, 1, ?) = ?)", spaceId, from, [...from].length + 1, from + "/")) {
+    const memories = await all<{ id: string; folder: string; visibility: string }>(app.db,
+      "select id, folder, visibility from memories where space_id = ? and (folder = ? or substr(folder, 1, ?) = ?)",
+      spaceId, from, [...from].length + 1, from + "/");
+    await requireVisible(app, spaceId, writer, memories);
+    if (description !== undefined) await ensureFolder(app, spaceId, from, description, by, true);
+    for (const m of memories) {
       await run(app.db, "update memories set folder = ?, updated_at = ? where id = ?", map(m.folder), at, m.id);
       moved++;
     }
@@ -162,8 +181,8 @@ export async function relocateFolder(app: App, spaceId: string, from: string, to
   return moved;
 }
 
-export async function removeFolder(app: App, spaceId: string, path: string, by: "agent" | "user" = "agent") {
-  return relocateFolder(app, spaceId, path, parentFolder(path), by);
+export async function removeFolder(app: App, spaceId: string, path: string, writer: FolderWriter) {
+  return relocateFolder(app, spaceId, path, parentFolder(path), writer);
 }
 
 /**

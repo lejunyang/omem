@@ -20,7 +20,7 @@
 - `folder`：记忆目录，如 `工作/项目A`。先 `list_memory_folders` 看已有目录和说明，选最具体的；新目录要同时给 `folder_description` 一句说明，最多三层；拿不准就不填，omem 会定期归档。
 - `tags` 只用于跨目录的人、项目、时期。沿用已有的主题名和标签。
 - 教某个 Agent 档案或内置角色（如独立评审 `reviewer`）偏好 / 风格时用 `agent="名字"`，如 `remember(kind: "preference", agent: "reviewer", …)`。
-- `organize_memories` 调整目录：新建、改说明、移动记忆、改名或合并、删除。
+- `organize_memories` 调整目录：新建、改说明、移动记忆、改名或合并、删除。移动记忆会连同历史版本一起移，改名和删除会影响子目录。只要这一步会改到当前看不到的记忆，整步都不执行。用 `supersede` 同时更正和换目录时，两项操作一起生效。
 
 ## 怎么写
 

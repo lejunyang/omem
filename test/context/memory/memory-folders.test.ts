@@ -4,6 +4,7 @@ import { callTool, issueToolToken, toolContextForToken } from "../../../src/agen
 import { scheduleMemoryOrganize } from "../../../src/kernel/agent/jobs.ts";
 import * as runner from "../../../src/kernel/agent/run/runner.ts";
 import { createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { upsertSource } from "../../../src/context/sources/store.ts";
 import { setRange } from "../../../src/context/shared/range.ts";
 import { __testHandlers, createRun, listRuns, type Run } from "../../../src/kernel/agent/run/runs.ts";
 import { ensureFolder, folderOverview, listFolders, folderTreeText, moveMemories, relocateFolder } from "../../../src/context/memory/folders.ts";
@@ -51,7 +52,7 @@ describe("memory folders", () => {
     await callTool(user, "remember", { kind: "fact", content: "项目 A 每周二发布。", folder: "项目A", folder_description: "项目 A 的约定" });
     const first = (await listMemories(app, {}))[0];
     await callTool(user, "supersede", { memory_id: first.id, content: "项目 A 改为每周四发布。" });
-    const now = (await listMemories(app, {}))[0];
+    const now = (await listMemories(app, { status: "active" }))[0];
     expect(now.folder).toBe("项目A");
 
     let r = await callTool(ctx, "organize_memories", { actions: [{ op: "create", folder: "生活/出行", description: "差旅和出行安排" }, { op: "move", folder: "生活/出行", memory_ids: [now.id] }, { op: "move", folder: "生活/新目录", memory_ids: [now.id] }] });
@@ -64,6 +65,9 @@ describe("memory folders", () => {
     expect((await callTool(ctx, "recall", { folder: "项目A" })).text).toBe("没有相关记忆。");
     await remember(app, { spaceId: "personal", kind: "fact", content: "本人的工位在三楼。" });
     expect((await callTool(ctx, "recall", { folder: "未归档" })).text).toMatch(/工位在三楼/);
+    const corrected = await callTool(user, "supersede", { memory_id: now.id, content: "项目 A 改为每周三发布。", folder: "项目A" });
+    expect(corrected.isError).toBe(false);
+    expect((await memoryHistory(app, now.id)).map(m => m.folder)).toEqual(["项目A", "项目A", "项目A"]);
   });
 
   it("renames, merges and removes folders without losing memories", async () => {
@@ -130,7 +134,7 @@ it("含表情的目录改名时，记忆和目录说明一起带到新路径", a
   try {
     const m = await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周一发布。", folder: "🚀发布/项目 A" });
     await ensureFolder(app, "personal", m.folder, "发布流程");
-    expect(await relocateFolder(app, "personal", "🚀发布", "交付", "user")).toBe(1);
+    expect(await relocateFolder(app, "personal", "🚀发布", "交付", { userId: "owner", actor: "user" })).toBe(1);
     expect((await getMemory(app, m.id)).folder).toBe("交付/项目 A");
     expect(await listFolders(app, "personal")).toContainEqual(expect.objectContaining({ path: "交付/项目 A", count: 1, description: "发布流程" }));
   } finally { app.db.close(); }
@@ -144,7 +148,7 @@ it("一条记忆在两台设备分别更正后，按当前版本看历史和移�
     const imported = await remember(app, { spaceId: "personal", kind: "agreement", content: "发布改到周三。" });
     await run(app.db, "update memories set supersedes=? where id=?", old.id, imported.id);
     expect((await memoryHistory(app, imported.id)).map(m => m.id)).toEqual([old.id, imported.id]);
-    expect(await moveMemories(app, "personal", [imported.id], "发布")).toBe(1);
+    expect(await moveMemories(app, "personal", [imported.id], "发布", { userId: "owner", actor: "user" })).toBe(1);
     expect((await getMemory(app, imported.id)).folder).toBe("发布");
     expect((await getMemory(app, local.id)).folder).toBe("");
   } finally { app.db.close(); }
@@ -167,7 +171,7 @@ it("手动整理成员个人空间时，未归档批次不含该成员的仅私�
     expect((await folderOverview(app, spaceId, "editor")).unfiled).toEqual({ [spaceId]: 2 });
     await remember(app, { spaceId: "personal", kind: "fact", content: "周五开会。" });
     expect((await folderOverview(app, ["personal", spaceId], "owner")).unfiled).toEqual({ personal: 1, [spaceId]: 1 });
-    await moveMemories(app, spaceId, [secret.id], "工作");
+    await moveMemories(app, spaceId, [secret.id], "工作", { userId: "editor", actor: "user" });
     expect(await listFolders(app, spaceId, "owner")).toContainEqual(expect.objectContaining({ path: "工作", count: 0 }));
     expect(await listFolders(app, spaceId, "editor")).toContainEqual(expect.objectContaining({ path: "工作", count: 1 }));
   } finally {
@@ -203,5 +207,46 @@ it("合并进来的版本链接断开、成环或跨空间时，只展示本空�
     await createUser(app, { id: "editor", name: "项目成员" });
     await run(app.db, "update memories set space_id=? where id=?", personalSpaceId("editor"), next.id);
     expect(await history()).toEqual([old.id]);
+  } finally { app.db.close(); }
+});
+
+it("不能从父目录批量改动别人的仅私下记忆，目录主人仍能操作", async () => {
+  const app = await testApp();
+  try {
+    await createUser(app, { id: "editor", name: "项目成员" });
+    const space = personalSpaceId("editor");
+    const secret = await remember(app, { spaceId: space, kind: "fact", content: "周二到访。", folder: "工作/排期" });
+    await setRange(app, "editor", "memory", secret.id, "private");
+    const actions = [{ op: "rename", folder: "工作", to: "项目", description: "项目进展" }, { op: "remove", folder: "工作" }];
+    const ctx = { ...await agentCtx(app), spaceId: space, runId: null };
+    const denied = await callTool(ctx, "organize_memories", { space, actions });
+    expect(denied.text.match(/失败/g)).toHaveLength(2);
+    expect(denied.text).not.toMatch(/1 条记忆|周二到访/);
+    expect((await getMemory(app, secret.id)).folder).toBe("工作/排期");
+    const mine = await callTool({ ...ctx, userId: "editor" }, "organize_memories", { space, actions: [actions[1]] });
+    expect(mine.text).toContain("已删除");
+    expect((await getMemory(app, secret.id)).folder).toBe("排期");
+  } finally { app.db.close(); }
+});
+
+it("通过可见的新版本移动记忆，也要核对链上其他版本，不能只改动半批", async () => {
+  const app = await testApp();
+  try {
+    await createUser(app, { id: "editor", name: "项目成员" });
+    const spaceId = personalSpaceId("editor");
+    const doc = await upsertSource(app, { spaceId, kind: "doc", uri: "排期", title: "排期", text: "周二发布" });
+    const old = await remember(app, { spaceId, kind: "fact", content: "周二发布。", sourceRefs: [`src:${doc.id}#L1`] });
+    const current = await supersede(app, old.id, { content: "周三发布。" });
+    const other = await remember(app, { spaceId, kind: "fact", content: "周五复盘。" });
+    await setRange(app, "editor", "source", doc.id, "private");
+    expect((await getMemory(app, old.id)).visibility).toBe("private");
+    expect((await getMemory(app, current.id)).visibility).toBeUndefined();
+    await expect(moveMemories(app, spaceId, [other.id, current.id], "发布", { userId: "owner", actor: "user" })).rejects.toMatchObject({ status: 404 });
+    for (const id of [old.id, current.id, other.id]) expect((await getMemory(app, id)).folder).toBe("");
+    expect(await listFolders(app, spaceId)).toEqual([]);
+    const correction = await callTool({ ...await userCtx(app), spaceId }, "supersede", { memory_id: current.id, content: "改到周四发布。", folder: "发布" });
+    expect(correction.isError).toBe(true);
+    expect(await getMemory(app, current.id)).toMatchObject({ status: "active", supersededBy: null });
+    expect((await memoryHistory(app, current.id)).map(m => m.id)).toEqual([old.id, current.id]);
   } finally { app.db.close(); }
 });
