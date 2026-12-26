@@ -12,7 +12,7 @@ import { groupPick, policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import { validateExecution } from "../../kernel/agent/execution.ts";
 import { aiLine } from "../../kernel/agent/ai/model-names.ts";
 import { setRunOutput } from "../../kernel/agent/run/runs.ts";
-import { cancelAsk, restoreWorkerQuestions } from "../../kernel/asks/asks.ts";
+import { cancelAsk, listAsks, restoreWorkerQuestions } from "../../kernel/asks/asks.ts";
 import type { SupervisorReport } from "./supervisor-schema.ts";
 import { patchSupervisorState, scheduleSupervisorTimer, supervisorState, wakeSupervisor } from "./supervisor.ts";
 import { createThread, getThread } from "../../kernel/agent/session/threads.ts";
@@ -167,7 +167,7 @@ async function closeFollowNotice(app: App, task: LongTask) {
   if (row) await app.emit({ type: "conversation", conversationId: row.thread });
 }
 
-function requireOpen(task: LongTask) {
+export function requireOpenLongTask(task: LongTask) {
   if (task.status === "ended" || task.status === "done") throw new HttpError(409, "这件长任务已结束");
 }
 
@@ -189,7 +189,7 @@ async function saveLongTaskChange(app: App, id: string, command: LongTaskCommand
     await requireTaskWrite(app, task);
     if (c.action !== "end" && c.action !== "pause" && c.action !== "detach") requireLongTasks();
     if (c.action === "detach" && task.sourceKind && task.status === "ended") return task;
-    requireOpen(task);
+    requireOpenLongTask(task);
     const at = now();
     let note: string;
     switch (c.action) {
@@ -263,7 +263,7 @@ export async function confirmLongTaskBrief(app: App, id: string, changes: Partia
   const patch = parse(briefSchema.partial(), changes);
   return withinTx(app.db, async () => {
     const task = await getLongTask(app, id);
-    requireOpen(task);
+    requireOpenLongTask(task);
     await requireTaskWrite(app, task);
     const brief = { ...task.brief, ...patch };
     if (!brief.doneWhen.some(s => s.trim())) throw new HttpError(400, "请填写至少一条完成条件");
@@ -288,7 +288,7 @@ export async function confirmLongTaskBrief(app: App, id: string, changes: Partia
 export async function saveLongTaskReport(app: App, id: string, runId: string, report: SupervisorReport, progressText: string) {
   await withinTx(app.db, async () => {
     const task = await getLongTask(app, id);
-    requireOpen(task);
+    requireOpenLongTask(task);
     await requireTaskWrite(app, task);
     if (task.status === "paused" || (report.status === "done" && task.status !== "active"))
       throw new HttpError(409, "当前长任务状态不能提交这份报告");
@@ -302,6 +302,8 @@ export async function saveLongTaskReport(app: App, id: string, runId: string, re
     await addItemEvent(app, task.itemId, "supervise", progressText, "supervisor", [`run:${runId}`], runId);
     if (report.status === "done") {
       await closeFollowNotice(app, task);
+      for (const ask of await listAsks(app, { conversationId: task.threadId, status: "pending", limit: Number.MAX_SAFE_INTEGER }))
+        if (ask.handler === "supervisor-ai") await cancelAsk(app, ask.id, "长任务已完成");
       await upsertItem(app, task.itemId, { status: "done" }, "agent", runId);
     }
   });

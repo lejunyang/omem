@@ -8,7 +8,7 @@ import { deliveryPlan, notify, type NotifyTone } from "../../kernel/asks/notify.
 import { HttpError, now, webLink, sameJson, zonedParts } from "../../core/util.ts";
 import { cancelAsk, createAsk, getAsk, registerAskHandler, type Ask } from "../../kernel/asks/asks.ts";
 import { requireAnswerer } from "../../kernel/asks/recipients.ts";
-import { confirmLongTaskBrief, changeLongTask, followAiLabel, getLongTask, longTaskName, saveLongTaskReport, type LongTask } from "./long-tasks.ts";
+import { confirmLongTaskBrief, changeLongTask, followAiLabel, getLongTask, longTaskName, requireOpenLongTask, saveLongTaskReport, type LongTask } from "./long-tasks.ts";
 import { addRunEvent, getRun } from "../../kernel/agent/run/runs.ts";
 import { patchSupervisorState, scheduleSupervisorTimer, supervisorFacts, supervisorHours, supervisorUsage, supervisorState, waitingTaskQuestions, wakesToday } from "./supervisor.ts";
 import { longTaskForRun } from "./supervisor-code.ts";
@@ -363,7 +363,7 @@ async function confirmDeliveries(app: App, task: LongTask, ids: string[], by: st
 
 registerAskHandler("supervisor-questions", async (app, ask, context) => {
   const task = await getLongTask(app, String(context.longTaskId));
-  if (["ended","done"].includes(task.status)) throw new HttpError(409, "这件长任务已结束");
+  requireOpenLongTask(task);
   const qs = context.questions as Report["askOwner"];
   const { answerWorkerQuestion } = await import("./supervisor-code.ts");
   const choices: string[] = [];
@@ -514,6 +514,7 @@ registerAskHandler("supervisor-brief", async (app, ask, context) => {
 /** Ask the owner, in the task's own conversation, which AI follows it from here (answered by supervisor-ai). */
 export async function askFollowAi(app: App, task: LongTask) {
   requireLongTasks();
+  requireOpenLongTask(task);
   await createAsk(app, { conversationId: task.threadId, runId: null, userId: task.userId, decision: { action: "identity.use", ownerId: task.userId }, question: "这件长任务接下来由哪个 AI 跟进？",
     context: { handler: "supervisor-ai", longTaskId: task.id }, allowText: false,
     ui: { submitLabel: "更换跟进的 AI", fields: [

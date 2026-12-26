@@ -133,10 +133,14 @@ describe("长任务存储和授权", () => {
   it("每轮报告写入同一次运行和事项时间线，完成跟随事项一起关闭", async () => {
     const app = await setup(), task = await startLongTask(app, input);
     const round = (await one<{ id: string }>(app.db, "select id from runs where lane=?", "supervisor:" + task.id))!;
-    await confirmLongTaskBrief(app, task.id, { doneWhen: ["验收通过"] });
+    const active = await confirmLongTaskBrief(app, task.id, { doneWhen: ["验收通过"] });
+    await askFollowAi(app, active);
+    const [select] = await listAsks(app, { conversationId: task.threadId, status: "pending" });
     const report = reportSchema.parse({ stage: "验收", status: "done", goalCheck: ["通过"], decisions: [{ what: "收尾", why: "已验收" }],
       actions: [], askOwner: [], progress: { done: ["验收"], doing: [], next: [] } });
     await saveLongTaskReport(app, task.id, round.id, report, "两处入口已通过验收");
+    expect((await getAsk(app, select.id)).status).toBe("cancelled");
+    await expect(askFollowAi(app, await getLongTask(app, task.id))).rejects.toThrow("已结束");
     expect(await getLongTask(app, task.id)).toMatchObject({ status: "done", notes: [{ runId: round.id, decisions: report.decisions }] });
     expect((await getItem(app, task.itemId)).status).toBe("done");
     expect(await itemEvents(app, task.itemId)).toContainEqual(expect.objectContaining({ kind: "supervise", text: "两处入口已通过验收" }));
