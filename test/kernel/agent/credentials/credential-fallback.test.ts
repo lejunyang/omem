@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { commandGateDir } from "../../../../src/kernel/agent/commands/command-gate.ts";
-import { UNKNOWN_FALLBACK_LIMIT, credentialExecution } from "../../../../src/kernel/agent/credentials/credential-execution.ts";
+import { UNKNOWN_FALLBACK_LIMIT, approvedExecution, credentialExecution } from "../../../../src/kernel/agent/credentials/credential-execution.ts";
+import { credentialCommand, credentialOutcome } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { knownAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { credentialHold, registerCredential, setCredentialSharing } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { issueToolToken, revokeToolToken, toolContextForToken } from "../../../../src/agents/tools.ts";
@@ -92,6 +93,45 @@ it.each([unknownText.replace("123", "987"), "the backend is temporarily unavaila
   expect(executedCommands(runId, name, args)[0]).toBe(original);
   expect(await examples()).toHaveLength(0);
   expect((await credentialHold(app, "reader", kind)).state).toBe("logged-in");
+});
+
+it("连接、解析和临时服务错误不借用本人登录，不学习权限拒绝", async () => {
+  await readyUnknown();
+  for (const text of ["Error: connect ETIMEDOUT example.test:443", "Error: getaddrinfo ENOTFOUND example.test",
+    "Error: socket hang up", "请求超时", "the backend is temporarily unavailable",
+    '{"ok":false,"error":{"code":"ECONNRESET"}}', 'Error: HTTP 403: {"error":{"code":429}}',
+    'Error: HTTP 403: {"error":{"code":"TOKEN_EXPIRED"}}']) {
+    const result = await unknownOutcome(text);
+    expect(result.reason, text).toBe("failed");
+    expect(result.retryUnknown, text).toBeUndefined();
+    expect(result.retryDenied, text).toBeUndefined();
+  }
+  const stdout = '{"rows":[]}\n', stderr = "Error: socket hang up\n";
+  const mixed = await server.inject({ method: "POST", url: "/api/credentials/outcome", headers: { authorization: "Bearer " + token },
+    payload: { command: name, args, cwd: app.home, code: 1, output: stdout + stderr,
+      stdout: Buffer.from(stdout).toString("base64"), stderr: Buffer.from(stderr).toString("base64") } });
+  expect(mixed.json().retryUnknown).toBeUndefined();
+  expect(verify).not.toHaveBeenCalled();
+  expect(await fallbackAudits()).toEqual([]);
+  expect(await examples()).toEqual([]);
+  expect(await knownAccess(app, kind, resource, "reader")).toBeUndefined();
+  expect((await credentialHold(app, "reader", kind)).state).toBe("logged-in");
+});
+
+it.each(["报错太短", "检查时原账号已成功"])("借本人登录成功也不能按失效证据写入无权：%s", async why => {
+  await readyUnknown();
+  const succeeded = why === "检查时原账号已成功";
+  if (succeeded) check.mockImplementationOnce(async () => {
+    await unknownOutcome("ok", args, 0);
+    return { state: "ok" };
+  });
+  expect(await unknownOutcome(succeeded ? unknownText : "Error: 123")).toMatchObject({ retryUnknown: true });
+  const result = await gate(args, { retryUnknown: true });
+  expect(result.execution?.code).toBe(0);
+  expect(check).toHaveBeenCalledOnce();
+  expect(await examples()).toEqual([]);
+  expect((await knownAccess(app, kind, resource, "reader"))?.allowed).toBe(succeeded ? 1 : undefined);
+  expect((await knownAccess(app, kind, resource, "owner"))?.allowed).toBe(1);
 });
 
 it("原命令已经成功，等待中的旧失败不得再占用兜底登录", async () => {
@@ -221,7 +261,6 @@ it("本人重跑被中止时保留成员的输出与退出码", async () => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 250);
   try {
-    const { credentialCommand } = await import("../../../../src/kernel/agent/credentials/credential-outcome.ts");
     const out = await credentialExecution((await toolContextForToken(app, token))!, credentialCommand(name, argv)!, argv,
       () => true, controller.signal, false, app.home, false, true);
     expect(out && "execution" in out && out.execution?.code).toBe(9);
@@ -250,6 +289,69 @@ it("本人退出码零但插件认成拒绝时保留成员失败，不学", asyn
   const receipts = await all<{data: string}>(app.db, "select data from run_events where run_id=? and data like '%credential-loan-result%'", runId);
   expect(receipts.map(e => JSON.parse(e.data).loan)).toMatchObject([{ route: "unknown", result: "denied", code: 0 }]);
   expect(await examples()).toHaveLength(0);
+});
+
+it("未知失败重查和批准执行都尊重插件判定的成功，并保留非零退出码", async () => {
+  await readyUnknown(); drop();
+  ownerFailure("partial result available");
+  setDrop(await registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), check,
+    provides: { commands: [{ name, state: [".sample"], readOnly: [{ subcommand: ["show"] }],
+      outcome: call => call.holder === "owner" ? { reason: "ok" } : null }] } }, () => ({}), app));
+  expect(await unknownOutcome(unknownText, args, 7)).toMatchObject({ retryUnknown: true });
+  const out = await gate(args, { retryUnknown: true });
+  expect(out.execution.code).toBe(9);
+  expect(Buffer.from(out.execution.stderr, "base64").toString()).toContain("partial result available");
+  const history = executedCommands(runId, name, args);
+  expect(history).toMatchObject([{ holder: "owner", code: 9 }, { holder: "reader", code: 7 }]);
+  expect(history[0]!.reason).toBeUndefined();
+  const events = await all<{ data: string }>(app.db, "select data from run_events where run_id=? and data like '%credential-loan-result%'", runId);
+  expect(events.map(e => JSON.parse(e.data).loan)).toMatchObject([{ route: "unknown", result: "ok", code: 9 }]);
+  const approved = await approvedExecution((await toolContextForToken(app, token))!, credentialCommand(name, args)!, args, "owner",
+    () => true, new AbortController().signal, app.home, { approvedBy: "owner" });
+  expect(approved.execution?.code).toBe(9);
+  expect(approved.failure).toBeUndefined();
+});
+
+it.skipIf(!linuxSandbox)("本人首次共享重查把插件确认的非零成功原样交回终端", async () => {
+  await hold("reader", "all"); drop();
+  const home = join(accountHome(app, "reader"), ".sample");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, "fixture-unknown"), "partial result available");
+  verify.mockResolvedValue({ allowed: true, verifiedRead: true });
+  setDrop(await registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), precheck: verify,
+    provides: { commands: [{ name, state: [".sample"], readOnly: [{ subcommand: ["show"] }], resource: [{ key: "project:{option.project}", match: {} }],
+      outcome: call => call.holder === "owner" ? { reason: "denied" } : { reason: "ok" } }] } }, () => ({}), app));
+  const owner = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: "owner", runId, spaceId: "personal", spaces: [], tools: new Set() });
+  try {
+    const result = await wrapper(owner, "stdout");
+    expect(result.code, result.stderr.toString()).toBe(9);
+    expect(result.stdout.trim()).toBe("member preview");
+    expect(result.stderr.toString()).toContain("partial result available");
+    expect((await knownAccess(app, kind, resource, "reader"))?.allowed).toBe(1);
+    const events = await all<{ data: string }>(app.db, "select data from run_events where run_id=? and data like '%credential-loan-result%'", runId);
+    expect(events.map(e => JSON.parse(e.data).loan)).toMatchObject([{ result: "ok", code: 9, route: "resource", holder: "reader" }]);
+  } finally { await revokeToolToken(owner); }
+});
+
+it("重查期间停用插件，退出码零和缺少登记都不能当成借用成功", async () => {
+  await readyUnknown(); drop();
+  setDrop(await registerCredential("fixture", { id: "account", name: "示例账号", login: async () => ({ user: "demo" }), check,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], outcome: call => {
+      if (call.holder !== "owner") return null;
+      drop();
+      return { reason: "ok" };
+    } }] } }, () => ({}), app));
+  const entry = credentialCommand(name, args)!;
+  expect(await unknownOutcome()).toMatchObject({ retryUnknown: true });
+  const out = await gate(args, { retryUnknown: true });
+  expect(out.execution.code).toBe(9);
+  const call = { command: name, args, code: 0, output: "ok" };
+  expect(await credentialOutcome(app, "owner", runId, call)).toEqual({});
+  expect(await credentialOutcome(app, "owner", runId, { ...call, expectedMethod: entry.method })).toEqual({ reason: "failed" });
+  expect(executedCommands(runId, name, args)).toMatchObject([{ holder: "reader", code: 9 }]);
+  const events = await all<{ data: string }>(app.db, "select data from run_events where run_id=? and data like '%credential-loan-result%'", runId);
+  expect(events.map(e => JSON.parse(e.data).loan)).toMatchObject([{ route: "unknown", result: "failed", code: 0 }]);
+  expect(await examples()).toEqual([]);
 });
 
 it("兜底结果判定期间发起人已成功，迟到的失败不覆盖新结果", async () => {
