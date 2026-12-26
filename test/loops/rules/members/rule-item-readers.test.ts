@@ -129,12 +129,19 @@ it("候选、个人空间和待核对的进展只对各自能看的人开放", a
 });
 
 it("共同的线和长任务沿用成员的读取权限", async () => {
-  const line = await upsertItem(app, undefined, { userId: "owner", title: "共同的线", spaceId: team, kind: "line" });
+  const source = await upsertSource(app, { kind: "doc", spaceId: team, uri: "demo:line", title: "受限", text: "说明" });
+  await setVisibility(app, source.id, "restricted");
+  const link = `[内部说明](src:${source.id}#L1)`;
+  const line = await upsertItem(app, undefined, { userId: "owner", title: "共同的线" + link, spaceId: team, kind: "line" });
   await addPerson(app, line.id, "owner", {}, "owner");
+  const child = await upsertItem(app, undefined, { userId: "owner", title: "核对" + link, spaceId: team, waitingOn: "确认" + link });
+  await run(app.db, "update items set parent_id=? where id=?", line.id, child.id);
   const task = await startLongTask(app, { userId: "owner", spaceId: team, goal: "整理对照", ai: { profile: "demo" } });
   const overview = (caller = ctx) => callTool(caller, "read_line_overview", { line: line.id });
   const status = (caller = ctx) => callTool(caller, "long_task_status", { task_id: task.id });
-  expect((await overview()).text).toContain("共同的线");
+  const original = (await overview()).text;
+  expect(original).toContain("共同的线" + link);
+  expect(original).toContain("确认" + link);
   expect((await status()).text).toContain("整理对照");
   expect((await overview(direct())).isError).toBe(true);
   expect((await status(direct())).isError).toBe(true);
@@ -145,7 +152,13 @@ it("共同的线和长任务沿用成员的读取权限", async () => {
   expect((await status()).text).toContain("整理对照");
   expect.soft((await overview()).isError).toBe(true);
   await grant("work.view");
-  expect((await overview()).text).toContain("共同的线");
+  const visible = (await overview()).text;
+  expect(visible).toContain("共同的线");
+  expect(visible).toContain("核对");
+  expect.soft(visible).not.toContain(source.id);
+  expect.soft(visible).not.toContain("内部说明");
+  await setVisibility(app, source.id, "restricted", [member]);
+  expect((await overview()).text).toContain("确认" + link);
 });
 
 it("可共享的事项只列双方都能读的引用，子项数不计私下事项", async () => {
@@ -155,27 +168,52 @@ it("可共享的事项只列双方都能读的引用，子项数不计私下事�
   await setVisibility(app, hidden.id, "restricted");
   const refs = [`src:${hidden.id}#L1`, `src:${shared.id}#L1`];
   const parent = await item("外部事项", "owner", "personal");
-  const readable = await upsertItem(app, undefined, { userId: "owner", spaceId: team, title: "核对安排", detail: `参见[内部说明](${refs[0]})`, sourceRefs: refs });
-  const child = await item("可读子项", member);
+  const link = `[内部说明](${refs[0]})`;
+  const readable = await upsertItem(app, undefined, { userId: "owner", spaceId: team, title: "核对安排" + link, detail: "参见" + link,
+    waitingOn: "确认" + link, sourceRefs: refs, watch: { query: "查阅" + link, sources: [refs[0], shared.id] } });
+  const child = await item("可读子项" + link, member);
+  const at = readable.createdAt;
+  await run(app.db, "insert into item_next(id,item_id,text,why,refs,kind,status,created_at,updated_at) values('nx-demo',?,?,?,'[]','read','open',?,?)",
+    readable.id, "下一步" + link, "因为" + link, at, at);
+  await run(app.db, "update items set now=? where id=?", JSON.stringify({ text: "在办" + link, people: [], weeks: [{ label: "本周", text: link }], at, runId: null }), readable.id);
   const privateChild = await item("私下子项", member, personalSpaceId(member));
   await run(app.db, "update items set parent_id=? where id in (?,?)", readable.id, child.id, privateChild.id);
   await run(app.db, "update items set visibility='private' where id=?", privateChild.id);
   await run(app.db, "update items set parent_id=? where id=?", parent.id, readable.id);
   await addItemEvent(app, readable.id, "updated", `安排已确定，依据 ${refs[0]}`, "user", refs);
-  await item(`补充[内部说明](${refs[0]})`);
+  await item("补充" + link);
+  const original = await read(readable.id);
+  expect(JSON.parse(original.text).next[0].text).toBe("下一步" + link);
+  await assignRun(app, ctx.runId!, member);
+  expect(await read(readable.id)).toEqual(original);
   await assignRun(app, ctx.runId!, member, true);
   // The same source occurs in two items, a timeline entry and its references.
   const lookups = vi.spyOn(duplicates, "canonicalSourceId");
-  let listed: Awaited<ReturnType<typeof list>>;
+  let listed: Awaited<ReturnType<typeof list>>, detail: Awaited<ReturnType<typeof read>>;
   try {
     listed = await list();
     expect(lookups.mock.calls.filter(([, id]) => id === hidden.id)).toHaveLength(1);
+    lookups.mockClear();
+    detail = await read(readable.id);
+    expect.soft(lookups.mock.calls.filter(([, id]) => id === hidden.id)).toHaveLength(1);
   } finally {
     lookups.mockRestore();
   }
   expect(listed.text).toContain("下面 1 件在办");
   expect((await callTool(ctx, "list_items", { parent: parent.id })).text).not.toContain("核对安排");
-  for (const result of [await read(readable.id), listed]) {
+  const checkLinks = (text: string, expected: string) => {
+    const { item, children, next } = JSON.parse(text);
+    expect.soft(item.waitingOn).toBe("确认" + expected);
+    expect.soft(item.now.weeks[0].text).toBe(expected);
+    expect.soft(item.watch.query).toBe("查阅" + expected);
+    expect.soft(children[0].title).toBe("可读子项" + expected);
+    expect.soft(next[0].text).toBe("下一步" + expected);
+    expect.soft(next[0].why).toBe("因为" + expected);
+  };
+  checkLinks(detail.text, "（引用不可见）");
+  expect.soft(JSON.parse(detail.text).item.watch.sources).toEqual([shared.id]);
+  expect.soft(JSON.parse((await read(child.id)).text).parent.title).toBe("核对安排（引用不可见）");
+  for (const result of [detail, listed]) {
     expect(result.text).toContain("安排已确定");
     expect(result.text).toContain(shared.id);
     expect.soft(result.text).not.toContain(hidden.id);
@@ -183,7 +221,11 @@ it("可共享的事项只列双方都能读的引用，子项数不计私下事�
     expect.soft(result.text).not.toContain(parent.id);
   }
   await setVisibility(app, hidden.id, "restricted", [member]);
-  for (const result of [await read(readable.id), await list()]) {
+  const allowed = await read(readable.id);
+  checkLinks(allowed.text, link);
+  expect(JSON.parse(allowed.text).item.watch.sources).toEqual([refs[0], shared.id]);
+  expect(JSON.parse((await read(child.id)).text).parent.title).toBe("核对安排" + link);
+  for (const result of [allowed, await list()]) {
     expect(result.text).toContain(hidden.id);
     expect(result.text).toContain("内部说明");
   }

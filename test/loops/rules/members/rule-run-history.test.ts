@@ -1,8 +1,11 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { callTool, type ToolContext } from "../../../../src/agents/tools.ts";
 import { run } from "../../../../src/core/db.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId, removeMember } from "../../../../src/core/users.ts";
+import * as duplicates from "../../../../src/context/sources/links/duplicates.ts";
+import { upsertSource } from "../../../../src/context/sources/store.ts";
+import { setVisibility } from "../../../../src/kernel/identity/visibility.ts";
 import { addRunEvent, createRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { assignRun, releaseAssignment } from "../../../../src/kernel/identity/run-subjects.ts";
 import { testApp } from "../../../helpers.ts";
@@ -95,4 +98,43 @@ it("没有看评审的权限时，列表不附错误，详情只显示运行状�
   await addMember(app, team, member, "editor");
   expect((await read(code.id)).text).toContain("评审结论");
   expect((await list()).text).toContain("评审详情");
+});
+
+it("运行记录和报告按双方权限隐藏受限引用，再截断和分页", async () => {
+  const source = await upsertSource(app, { kind: "doc", spaceId: team, uri: "demo:run", title: "受限", text: "说明" });
+  const link = `[内部说明](src:${source.id}#L1)`;
+  await setVisibility(app, source.id, "restricted");
+  const parent = await createRun(app, { userId: member, kind: "ask", spaceId: team, title: "进展" + link, input: { spaces: [team], boardTaskId: "demo" }, taken: true });
+  await createRun(app, { userId: member, kind: "ask", title: "子任务" + link, parentId: parent.id, spaceId: team, input: { spaces: [team] }, taken: true });
+  const answer = "甲".repeat(7992) + link + "尾声" + link;
+  await setRunOutput(app, parent.id, { summary: "结论" + link, answer });
+  await addRunEvent(app, parent.id, "text", { text: "说明" + link });
+  await run(app.db, "update runs set status='failed', error=? where id=?", "乙".repeat(91) + link, parent.id);
+  const page = (offset: number) => callTool(ctx, "read_run", { run: parent.id, offset });
+  const original = await read(parent.id);
+  expect(original.text).toContain("结论" + link);
+  await assignRun(app, ctx.runId!, member);
+  expect((await page(7992)).text).toBe(link + "尾声" + link);
+  await assignRun(app, ctx.runId!, member, true);
+  const lookups = vi.spyOn(duplicates, "canonicalSourceId");
+  let detail: Awaited<ReturnType<typeof read>>;
+  try {
+    detail = await read(parent.id);
+    expect(lookups.mock.calls.filter(([, id]) => id === source.id)).toHaveLength(1);
+  } finally {
+    lookups.mockRestore();
+  }
+  expect(detail.text).toContain("子任务");
+  expect(detail.text).toContain("结论");
+  for (const result of [await list(), detail, await page(0), await page(8000)]) {
+    expect.soft(result.text.includes("内部说明")).toBe(false);
+    expect.soft(result.text.includes(source.id)).toBe(false);
+  }
+  expect.soft((await page(7992)).text).toBe("（引用不可见）尾声（引用不可见）");
+  await setVisibility(app, source.id, "restricted", [member]);
+  expect((await list()).text).toContain("进展" + link);
+  expect((await read(parent.id)).text).toContain("子任务" + link);
+  expect((await page(7992)).text).toBe(link + "尾声" + link);
+  await run(app.db, "delete from source_viewers where source_id=? and user_id=?", source.id, member);
+  expect((await read(parent.id)).text).not.toContain(source.id);
 });

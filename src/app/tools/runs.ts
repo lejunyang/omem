@@ -11,7 +11,8 @@ import { space } from "../../kernel/tools/scope.ts";
 import { actingMember } from "../../loops/rules/acting.ts";
 import { reportPage } from "../../context/work/work-board.ts";
 import { one } from "../../core/db.ts";
-import { studyIdLabel } from "../../context/sources/tools/resolve.ts";
+import { studyIdLabel, visibleRefText } from "../../context/sources/tools/resolve.ts";
+import { visibleRefFields } from "../../context/sources/tools/visible-fields.ts";
 import { runSteps } from "../../kernel/tools/history.ts";
 
 async function toolRunAudience(ctx: ToolContext) {
@@ -30,8 +31,9 @@ export function registerRunHistoryTools() {
     handler: async (ctx, a) => {
       const user = readersFor(ctx).at(-1)!;
       const runs = await listRuns(ctx.app, { ...await toolRunAudience(ctx), kind: a.kind, status: a.status, limit: a.limit ?? 20 });
-      return (await seqFilter(runs, async r => ctx.role !== "front-desk" || user === OWNER || await runUser(ctx.app, r.id) === user))
-        .map((r) => `- ${r.id} [${r.kind}/${r.status}] ${r.kindLabel ? `${r.kindLabel}：` : ""}${r.title} · ${localStamp(r.createdAt, ctx.app.config.timezone)}${r.error ? " · 错误：" + truncate(r.error, 100) : ""}`)
+      const rows = await seqFilter(runs, async r => ctx.role !== "front-desk" || user === OWNER || await runUser(ctx.app, r.id) === user);
+      const visible = await visibleRefFields(ctx, rows.map(r => [r.title, r.error]));
+      return rows.map((r) => `- ${r.id} [${r.kind}/${r.status}] ${r.kindLabel ? `${r.kindLabel}：` : ""}${visible.text(r.title)} · ${localStamp(r.createdAt, ctx.app.config.timezone)}${r.error ? " · 错误：" + truncate(visible.text(r.error), 100) : ""}`)
         .join("\n") || "（无）";
     },
   });
@@ -64,7 +66,7 @@ export function registerRunHistoryTools() {
       if ((ctx.role === "front-desk" && user !== OWNER && await runUser(ctx.app, r.id) !== user) || !await readable(r.id)) throw new HttpError(404, "找不到运行");
       const { runKeptFrom, visibleRunEvent } = await import("../../kernel/agent/run/run-writes.ts");
       if (await seqSome(readers, reader => runKeptFrom(ctx.app, reader, r.id))) throw new HttpError(403, "这次运行用到了设成仅私下的内容，只有它的主人私下能看");
-      if (["code", "review"].includes(r.kind) && !await reviewable(r.id)) return `运行 ${r.id} [${r.kind}/${r.status}] ${r.title}`;
+      if (["code", "review"].includes(r.kind) && !await reviewable(r.id)) return `运行 ${r.id} [${r.kind}/${r.status}] ${await visibleRefText(ctx, r.title)}`;
       const ownerCalls = readers.length === 1 && user === OWNER && ctx.commandHomeUser !== null && !actingMember(ctx);
       const onlyCalls = a.call !== undefined || a.calls_from !== undefined;
       if ((a.call_offset !== undefined && a.call === undefined) || (a.call !== undefined && a.calls_from !== undefined) || (onlyCalls && a.offset !== undefined))
@@ -74,20 +76,22 @@ export function registerRunHistoryTools() {
       }
       if (a.offset !== undefined) {
         if (!r.input.boardTaskId || typeof r.output.answer !== "string") throw new HttpError(400, "该运行没有任务板报告");
-        return reportPage(r.output.answer, r.id, a.offset);
+        return reportPage(await visibleRefText(ctx, r.output.answer), r.id, a.offset);
       }
-      let live = "";
+      const live = { progress: "", work: "" };
+      const liveText = (v: typeof live) => [v.progress, v.work && `派出的工作：\n${truncate(v.work, 2400)}`].filter(Boolean).join("\n\n");
       if (r.status === "running") {
         const { liveProgress, workTreeText } = await import("../../loops/chat/live-progress.ts");
         const reader = { user, spaces: allowed };
         const conversationId = typeof r.input.conversationId === "string" ? r.input.conversationId : undefined;
-        const progress = await liveProgress(ctx.app, r, reader, conversationId);
-        const work = await workTreeText(ctx.app, r.id, reader);
-        live = [progress, work && `派出的工作：\n${truncate(work, 2400)}`].filter(Boolean).join("\n\n");
-        if (ctx.role === "front-desk") return `运行 ${r.id} [${r.kind}/${r.status}] ${r.title}\n${live}`;
+        live.progress = await liveProgress(ctx.app, r, reader, conversationId);
+        live.work = await workTreeText(ctx.app, r.id, reader);
+        if (ctx.role === "front-desk") {
+          const visible = await visibleRefFields(ctx, [r.title, live]);
+          return `运行 ${r.id} [${r.kind}/${r.status}] ${visible.text(r.title)}\n${liveText(visible.clean(live))}`;
+        }
       }
       const children = (await listRuns(ctx.app, { ...audience, parentId: r.id, limit: 200 })).filter(child => !child.spaceId || !allowed || allowed.includes(child.spaceId));
-      const childText = children.length ? `\n子运行：\n${children.map(child => `- ${child.id} [${child.kind}/${child.status}] ${child.title}${child.error ? ` · ${truncate(child.error, 200)}` : ""}`).join("\n")}\n` : "";
 
       const events = await seqMap((await runEvents(ctx.app, r.id)).filter(e => e.type !== "thought"), e => visibleRunEvent(ctx.app, user, e, true));
       const text = events
@@ -113,7 +117,16 @@ export function registerRunHistoryTools() {
       const originalAnswer = ownerCalls && r.kind === "ask" ? (typeof r.output.answer === "string" ? r.output.answer : (await one<{ text: string }>(ctx.app.db,
         "select text from messages where run_id = ? and role = 'assistant' order by created_at desc limit 1", id))?.text) : undefined;
       const answer = originalAnswer ? `回答全文：\n${originalAnswer}\n` : "";
-      return `${onlyCalls ? "单次调用的内容只有本人能看，下面是这次运行的结果。\n" : ""}${progress ? `飞书进度投递：${JSON.stringify(progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(thinking)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${r.title}\n输出：${truncate(JSON.stringify(r.output, null, 1), 3000)}\n${r.error ? "错误：" + r.error + "\n" : ""}${findingText}${outcomeText}${childText}${live ? `${live}\n` : ""}${callDirectory}${runSteps(events, r.status)}${answer}最后的说明：\n${truncate(text.slice(-3000), 3000)}`;
+      // A link may span streamed text events or a page boundary. Check the complete text first.
+      const fields = {
+        title: r.title, error: r.error, output: r.output, progress, findingText, outcomeText, live, text,
+        children: children.map(({ id, kind, status, title, error }) => ({ id, kind, status, title, error })),
+        steps: events.filter(e => e.type === "tool" || e.type === "status"),
+      };
+      const shown = (await visibleRefFields(ctx, fields)).clean(fields);
+      const current = liveText(shown.live);
+      const childText = shown.children.length ? `\n子运行：\n${shown.children.map(child => `- ${child.id} [${child.kind}/${child.status}] ${child.title}${child.error ? ` · ${truncate(child.error, 200)}` : ""}`).join("\n")}\n` : "";
+      return `${onlyCalls ? "单次调用的内容只有本人能看，下面是这次运行的结果。\n" : ""}${shown.progress ? `飞书进度投递：${JSON.stringify(shown.progress)}\n` : ""}${thinking ? `思考气泡投递（独立于任务状态）：${JSON.stringify(shown.output.thinkingDelivery)}\n` : ""}运行 ${r.id} [${r.kind}/${r.status}] ${shown.title}\n输出：${truncate(JSON.stringify(shown.output, null, 1), 3000)}\n${shown.error ? "错误：" + shown.error + "\n" : ""}${shown.findingText}${shown.outcomeText}${childText}${current ? `${current}\n` : ""}${callDirectory}${runSteps(shown.steps, r.status)}${answer}最后的说明：\n${truncate(shown.text.slice(-3000), 3000)}`;
     },
   });
 }

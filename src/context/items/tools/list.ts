@@ -1,13 +1,21 @@
 import { seqMap } from "../../../core/seq.ts";
 import { z } from "zod";
 import { def } from "../../../kernel/tools/registry.ts";
-import { ITEM_KINDS, listItems, itemEvents, itemAudienceFilter } from "../store.ts";
+import { ITEM_KINDS, listItems, itemEvents, itemAudienceFilter, type ItemEvent } from "../store.ts";
 import { itemToolScope } from "../access.ts";
-import { visibleRefBatch } from "../../sources/tools/resolve.ts";
+import { visibleRefFields } from "../../sources/tools/visible-fields.ts";
+import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { canWrite } from "../../../core/users.ts";
 import { all } from "../../../core/db.ts";
 import { truncate, localStamp } from "../../../core/util.ts";
 import { spacesFor } from "../../../kernel/tools/turn.ts";
+
+/** A line, its children and their progress often cite the same source. Keep only readable event links. */
+export async function itemReferences(ctx: ToolContext, fields: unknown, events: ItemEvent[] = [], refs: string[] = []) {
+  const visible = await visibleRefFields(ctx, [fields, events.map(e => e.text)], [...refs, ...events.flatMap(e => e.sourceRefs)]);
+  const event = (e: ItemEvent) => ({ ...e, text: visible.text(e.text), sourceRefs: visible.refs(e.sourceRefs) });
+  return { ...visible, event };
+}
 
 export function registerListItemsTool() {
   def({
@@ -51,15 +59,12 @@ export function registerListItemsTool() {
         item,
         events: a.with_timeline ? (await itemEvents(ctx.app, item.id)).filter(e => !asOf || e.at <= asOf).slice(-6) : [],
       }));
-      // A single source often occurs in several items and their progress. Check each reference once per call.
-      const visible = await visibleRefBatch(ctx,
-        entries.flatMap(({ item, events }) => [item.title, item.detail, item.waitingOn ?? "", ...events.map(e => e.text)]),
-        entries.flatMap(({ events }) => events.flatMap(e => e.sourceRefs)));
+      const visible = await itemReferences(ctx, items.map(i => [i.title, i.detail, i.waitingOn]), entries.flatMap(e => e.events));
       return (await seqMap(entries, async ({ item: i, events }) => {
         const title = visible.text(i.title), detail = visible.text(i.detail);
         const head = `- ${i.id} [${i.kind}/${i.status}] ${title}${tree(i)}${i.dueAt ? ` 截止 ${i.dueAt}` : ""}${i.remindAt ? ` 提醒 ${i.remindAt}` : ""}${i.waitingOn ? ` 等待 ${visible.text(i.waitingOn)}` : ""}（空间 ${i.spaceId}；${(!ctx.writable || ctx.writable.includes(i.spaceId)) && await canWrite(ctx.app, ctx.userId, i.spaceId) ? "可写" : `只读：用 ${ctx.tools?.has("record_findings") ? "record_findings 带 item_id" : "propose_item_update"} 路由，勿挂到其他事项`}）${detail ? "\n  " + truncate(detail, 200) : ""}`;
         if (!a.with_timeline) return head;
-        return head + "\n" + events.map(e => `    · ${localStamp(e.at, ctx.app.config.timezone)} ${e.actor}: ${truncate(visible.text(e.text), 160)} [事件 ${e.id}] ${visible.refs(e.sourceRefs).join(" ")}`).join("\n");
+        return head + "\n" + events.map(visible.event).map(e => `    · ${localStamp(e.at, ctx.app.config.timezone)} ${e.actor}: ${truncate(e.text, 160)} [事件 ${e.id}] ${e.sourceRefs.join(" ")}`).join("\n");
       })).join("\n");
     },
   });

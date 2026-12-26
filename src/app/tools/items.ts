@@ -5,7 +5,7 @@ import { getRun } from "../../kernel/agent/run/runs.ts";
 import { HttpError } from "../../core/util.ts";
 import { userName, nameForOthers, OWNER, scopeFor } from "../../core/users.ts";
 import { def } from "../../kernel/tools/registry.ts";
-import { ITEM_KINDS, upsertItem, addItemEvent, getItem, itemEvents, itemAudienceFilter } from "../../context/items/store.ts";
+import { ITEM_KINDS, upsertItem, addItemEvent, getItem, itemEvents, itemAudienceFilter, type ItemEvent } from "../../context/items/store.ts";
 import { NEXT_KINDS } from "../../context/items/work/line-schemas.ts";
 import { CHANGE_TYPES, addChange } from "../../context/items/changes/changes.ts";
 import { refs } from "../../kernel/tools/refs.ts";
@@ -15,7 +15,7 @@ import { validateItemRefs } from "../../context/items/work/evidence.ts";
 import { all, one } from "../../core/db.ts";
 import { ancestorIds, MAX_DEPTH } from "../../context/items/tree.ts";
 import { ownTurn, turnLine, notOwnersBusiness } from "../../kernel/tools/turn.ts";
-import { visibleRefs, visibleRefText } from "../../context/sources/tools/resolve.ts";
+import { itemReferences } from "../../context/items/tools/list.ts";
 import { citeText } from "../../context/sources/links/cite-anchors.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { readersFor } from "../../kernel/identity/run-subjects.ts";
@@ -272,20 +272,17 @@ const FLOW_LOG_SHOWN = 15;
 const EVENTS_SHOWN = 40;
 
 /** The newest events of an item's timeline (before `before`, an event id, when paging back), and how many are older. */
-async function itemTimeline(ctx: ToolContext, id: string, before?: number) {
+async function itemTimeline(ctx: ToolContext, recent: ItemEvent[], earlier: number) {
   const { app } = ctx;
-  const events = (await itemEvents(app, id)).filter((e) => !before || e.id < before);
   // Each entry's citations as they read now (sources/cite-anchors.ts); one whose citation changed or went says how to read it as cited.
-  const shown = await seqMap(events.slice(-EVENTS_SHOWN), async ({ syncKey, ...e }) => {
-    e.text = await visibleRefText(ctx, e.text);
-    e.sourceRefs = await visibleRefs(ctx, e.sourceRefs);
+  const shown = await seqMap(recent, async ({ syncKey, ...e }) => {
     if (!syncKey || !(e.text.includes("src:") || e.sourceRefs.some((r) => r.includes("src:")))) return e;
     const holder = `item-event:${syncKey}`;
     const text = await citeText(app, holder, e.text, { footer: false }), sourceRefs = await seqMap(e.sourceRefs, (r) => citeText(app, holder, r, { footer: false }));
     const flagged = [text, ...sourceRefs].some((t) => /（材料已[改删]）/.test(t)) && !/（材料已[改删]）/.test([e.text, ...e.sourceRefs].join("\n"));
     return { ...e, text, sourceRefs, ...(flagged ? { asCited: holder } : {}) };
   });
-  return { events: shown, ...(shown.some((e) => "asCited" in e) ? { citeNote: "时间线里标“材料已改 / 材料已删”的引用，引用时的内容用 read_source 读：source 填那个材料 id，as_cited 填那条的 asCited" } : {}),...(events.length > shown.length ? { earlierEvents: { count: events.length - shown.length, before: shown[0].id } } : {}) };
+  return { events: shown, ...(shown.some((e) => "asCited" in e) ? { citeNote: "时间线里标“材料已改 / 材料已删”的引用，引用时的内容用 read_source 读：source 填那个材料 id，as_cited 填那条的 asCited" } : {}),...(earlier ? { earlierEvents: { count: earlier, before: shown[0].id } } : {}) };
 }
 
 export function registerReadItemTool() {
@@ -322,13 +319,31 @@ export function registerReadItemTool() {
       const tier = await itemTier(ctx.app, item);
       // Said here so nobody has to look for proposals that are mostly not there (list_item_proposals).
       const waiting = also ? 0 : (await one<{ n: number }>(ctx.app.db, "select count(*) n from item_update_proposals where user_id = ? and status = 'pending' and item_id = ?", ctx.userId, item.id))!.n;
-      const shown = also ? {
-        ...item, parentId: parent?.id ?? null, sourceRefs: await visibleRefs(ctx, item.sourceRefs),
-        title: await visibleRefText(ctx, item.title), detail: await visibleRefText(ctx, item.detail),
-      } : item;
       const flow = await seqEvery(readers, user => can(ctx.app, user, "flows.view", item.spaceId))
         ? flowForAgent(await (await import("../../loops/flows/engine.ts")).flowView(ctx.app, item.id)) : null;
-      return JSON.stringify({ item: shown, ...(waiting ? { toCheck: `有 ${waiting} 条别处来的进展等你核对，用 list_item_proposals 看` } : {}), ...(tier ? { tier: { ...tier.current, options: tier.options.map((o) => `${o.id}=${o.label}`) } } : {}), ...(parent ? { parent } : {}), ...(children.length ? { children } : {}), ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow, ...await itemTimeline(ctx, item.id, a.events_before), ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) });
+      const summary = {
+        item: also ? { ...item, parentId: parent?.id ?? null } : item,
+        ...(waiting ? { toCheck: `有 ${waiting} 条别处来的进展等你核对，用 list_item_proposals 看` } : {}),
+        ...(tier ? { tier: { ...tier.current, options: tier.options.map((o) => `${o.id}=${o.label}`) } } : {}),
+        ...(parent ? { parent } : {}), ...(children.length ? { children } : {}),
+        ...(next.length ? { next } : {}), ...(told.length ? { told } : {}), flow,
+      };
+      const related = { ...(places.length ? { places } : {}), ...(runs.length ? { runs } : {}), ...(materials.length ? { materials } : {}), ...(files.length ? { files } : {}) };
+      const events = (await itemEvents(ctx.app, item.id)).filter(e => !a.events_before || e.id < a.events_before);
+      const recent = events.slice(-EVENTS_SHOWN);
+      // A watch accepts both bare material ids and source references. Keep the caller's spelling.
+      const watched = also && Array.isArray(item.watch?.sources) ? item.watch.sources.filter(s => typeof s === "string") : [];
+      const watchRefs = watched.map(s => s.startsWith("src:") ? s : "src:" + s);
+      const visible = await itemReferences(ctx, [summary, related], recent, [...item.sourceRefs, ...watchRefs]);
+      const shown = visible.clean(summary);
+      if (also) {
+        shown.item.sourceRefs = visible.refs(item.sourceRefs);
+        if (shown.item.watch?.sources) {
+          const allowed = new Set(visible.refs(watchRefs));
+          shown.item.watch.sources = watched.filter((_, i) => allowed.has(watchRefs[i]));
+        }
+      }
+      return JSON.stringify({ ...shown, ...await itemTimeline(ctx, recent.map(visible.event), events.length - recent.length), ...visible.clean(related) });
     },
   });
 }
