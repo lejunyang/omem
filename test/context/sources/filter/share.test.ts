@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { seqMap } from "../../../../src/core/seq.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
@@ -12,6 +14,7 @@ import { memberDocs, returnMemberDocs } from "../../../../src/context/sources/in
 import { bringIn } from "../../../../src/context/sources/filter/intake.ts";
 import { again, redoState, startRedo } from "../../../../src/context/sources/filter/redo.ts";
 import { catchUpAll, fileSource } from "../../../../src/context/sources/filter/share.ts";
+import { versionFile } from "../../../../src/context/sources/versions.ts";
 import { getSource, sourceText } from "../../../../src/context/sources/store.ts";
 import { sourceMessages } from "../../../../src/adapters/channels/lark/messages/lark-messages.ts";
 import { recallLarkMaterial } from "../../../../src/adapters/channels/lark/messages/recall-material.ts";
@@ -86,11 +89,19 @@ it.each(["原件", "副本"])("从%s重新处理，团队副本不再保留打�
   expect(await versions(copy.id)).toHaveLength(1);
   expect(await textOf(app, copy.id)).toContain("32000");
 
+  // 只换了解析器或标题，副本同步这些信息，保留正文历史。
+  await bringIn(app, { spaceId: "personal", kind: "doc", uri: copy.uri, title: "方案修订", text: "第二稿，月薪 32000", meta: { parser: "v2" } }, by);
+  await again(app, copy.id);
+  const current = await getSource(app, copy.id);
+  expect(current).toMatchObject({ title: "方案修订", meta: { parser: "v2" } });
+  expect(await versions(copy.id)).toHaveLength(1);
+
   filter.stop();
   filter = addFilter(app, { moments: ["share"] });
   await again(app, target === "原件" ? id : copy.id);
   expect(await textOf(app, copy.id)).toBe("第二稿，月薪 ［已隐去：薪资］");
   expect(await versions(copy.id)).toEqual([]);
+  expect(existsSync(join(app.home, versionFile(current.hash)))).toBe(false);
   expect(await textOf(app, id)).toContain("32000");
   expect(await versions(id)).toHaveLength(1);
 });

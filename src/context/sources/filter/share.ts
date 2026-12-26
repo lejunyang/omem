@@ -12,7 +12,6 @@ import { personalSpaceOwner } from "../../../kernel/identity/space-jobs.ts";
 import { keepPrivate } from "../intake/capture-scope.ts";
 import { movable, moveSource, sourceRoute, type Route } from "../intake/archive.ts";
 import { deleteSource, getSource, originKeyOf, sourceText, upsertSource, type Source } from "../store.ts";
-import { forgetVersions } from "../versions.ts";
 import { readLine, withoutQuote, writeLine, type ChatLine } from "./lines.ts";
 import { aboutOf, labelled, passage, SECRET_LABELS, sharing } from "./passage.ts";
 import { labelsOf } from "../../../kernel/identity/capture/labels.ts";
@@ -212,9 +211,9 @@ export async function catchUp(app: App, copyId: string, whole = false): Promise<
   const c = await contents(app, s, target, seen, prints ? { lines: previousText!.split("\n"), labels: labelsOf(copy.meta) } : null);
   await tx(app.db, async () => {
     if (copy.uri !== s.uri) await run(app.db, "update sources set uri = ?, origin_key = ? where id = ?", s.uri, originKeyOf(s), copyId);
-    const r = await upsertSource(app, { spaceId: target, kind: s.kind, uri: s.uri, title: s.title, mime: s.mime, text: c.text, meta: c.meta, previousText });
+    const r = await upsertSource(app, { spaceId: target, kind: s.kind, uri: s.uri, title: s.title, mime: s.mime, text: c.text, meta: c.meta, previousText },
+      { forgetOnTextChange: whole && s.kind !== "chat" });
     if (r.status === "unchanged") await run(app.db, "update sources set meta = ? where id = ?", JSON.stringify(c.meta), copyId);
-    else if (whole && s.kind !== "chat") await forgetVersions(app, copyId);
     await run(app.db, "update source_routes set decision_hash = ? where source_id = ?", s.hash, copyId);
     if (seen.prints !== undefined) await setKv(app.db, printsKey(copyId), seen.prints);
     if (c.covers) await channelMaterialsOf(s.uri)?.mirror(app, s.id, copyId, c.covers, prints ? [...seen.lines!.keys()].map((i) => i + 1) : undefined);

@@ -11,6 +11,7 @@ import { bringText, importDirectory, importFile } from "../../../../src/context/
 import { saveClip } from "../../../../src/context/sources/intake/clips.ts";
 import { bringIn } from "../../../../src/context/sources/filter/intake.ts";
 import { again, recover } from "../../../../src/context/sources/filter/redo.ts";
+import { versionFile } from "../../../../src/context/sources/versions.ts";
 import { getSource, sourceText } from "../../../../src/context/sources/store.ts";
 import { checksOf, waiting } from "../../../../src/kernel/identity/capture/checks.ts";
 import { chooseFilter, nothingOn } from "../../../../src/kernel/identity/capture/filters.ts";
@@ -180,9 +181,11 @@ it("打开了但没有加载成功的，不会当成没打开", async () => {
 it("改了设置以后要的时候才重新处理已经收的；恢复不了的说出来", async () => {
   const old = await bringText(app, "team", { text: "月薪 30000", uri: "note/old" }, by);
   filter = addFilter(app, {});
+  const before = (await getSource(app, old.id)).hash;
   expect(await sourceText(app, old.id)).toContain("30000");
   expect(await again(app, old.id)).toBe("changed");
   expect(await sourceText(app, old.id)).toBe("月薪 ［已隐去：薪资］");
+  expect(existsSync(join(app.home, versionFile(before)))).toBe(false);
   app.config.materials.filters[filter.key].on = "off";
   // 贴进来的文字没有平台可以重新读。
   expect(await again(app, old.id)).toBe("lost");
