@@ -492,7 +492,7 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 - 修改角色 AI、选型规则或耗尽原 AI 的额度，再接回托管轮次：后端与进程号不变，不重新发送提示（`test/kernel/agent/agent-host.test.ts`）。
 - 走 API key 中转的 ACP 接回：旧客户端登记遗失后，仍经宿主地址调用原中转，原令牌通过校验，上游收到密钥。出网代理中的响应流跨过断开，后续请求由新 omem 判定（`test/kernel/agent/agent-host.test.ts`、`test/kernel/agent/sandbox/host-network.test.ts`）。
 - 前台对话的一轮正在执行时重启：接回 `conversation` 槽，假 ACP 只收到一次提示，渠道收到完整结果；后台复用的下一轮开始时，宿主登记归属切到这次运行。
-- 豆包 OpenAPI 在创建会话后、拿到回复 ID 后分别模拟重启：发送次数都为 1，接回时读取原请求或回复；未完成轮次的会话保留（`test/adapters/backends/doubao/doubao-restart.test.ts`）。
+- 豆包 OpenAPI 在创建会话后、拿到回复 ID 后分别模拟重启：发送次数都为 1，接回时读取原请求或回复；未完成轮次的会话保留，断流与取消同时发生时由本轮处理错误（`test/adapters/backends/doubao/doubao-restart.test.ts`）。
 - **豆包兜底接回（2026-12-06）**：非 ACP 主后端失败后，由豆包接手主回答、发出前复核或退回重写。用两个 App 模拟重启，恢复主后端并清空兜底配置：仍按原阶段槽读取已保存的回复 ID，消息只发一次，续聊会话记在豆包名下（`test/adapters/backends/doubao/doubao-restart.test.ts`）。
 - 恢复查询使用普通 SQL 缩小候选，在 JavaScript 中比对保存的 JSON：`test/kernel/db/dialect/sql-inventory.test.ts` 通过。用两个 App 模拟豆包清理恢复，同一运行中待完成回复的会话保留，已完成与无关会话清理；运行结束后原待完成会话也可清理（`test/adapters/backends/doubao/doubao-restart.test.ts`）。
 - 编码交办分别在计划完成、三个检查完成两个、负责人汇总中模拟重启：原计划不再运行，只运行剩余检查或汇总；已交检查的记录不变，同轮需求拆分沿用。变更仓库提交后重新定计划并检查（`test/loops/coding/review/review-restart.test.ts`、`test/loops/coding/code-loop.test.ts`）。
