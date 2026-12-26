@@ -19,6 +19,13 @@ export async function sqlitePlan(db: Db, sql: string, ...params: SqlParams): Pro
   return (await all<{ detail: string }>(db, `explain query plan ${sql}`, ...params)).map(row => String(row.detail));
 }
 
+/** On small test tables MySQL may choose a scan even when an index can serve the condition. */
+export async function mysqlPlan(db: Db, sql: string, params: SqlParams = []) {
+  if (dbBackend(db) !== "mysql") return null;
+  const rows = await all<{ type: string | null; key: string | null; possible_keys: string | null }>(db, "explain format=traditional " + sql, ...params);
+  return { rows, possible: rows.flatMap(row => row.possible_keys?.split(",") ?? []) };
+}
+
 /**
  * PostgreSQL's plan (EXPLAIN text, one node per line) for the statement as the translation layer sends it,
  * or null on SQLite. Read statements only.
