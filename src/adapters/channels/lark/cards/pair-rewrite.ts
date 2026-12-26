@@ -24,7 +24,7 @@ export function rewriteLine(app: App, runId: string | null | undefined, note: st
 export async function chooseRewrite({ app, inter, operatorUser, value }: CardActionContext) {
   const { checkId, markdown, note } = inter.payload as { checkId: string; markdown: string; note?: string };
   const chosen = value.action === "original" ? "original" : "revised";
-  try { answerVersions().prefer(app, operatorUser(), checkId, chosen); }
+  try { await answerVersions().prefer(app, await operatorUser(), checkId, chosen); }
   catch (e) {
     if (!(e instanceof HttpError)) throw e;
     return { toast: { type: "error", content: e.message } };

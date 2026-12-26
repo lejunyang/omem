@@ -64,51 +64,51 @@ describe("内置模块的清单和依赖", () => {
 });
 
 describe("omem modules 命令", () => {
-  it("列出模块和状态；关掉、打开写进设置文件，重复操作不改，不认识的 id 报错", () => {
-    const app = testApp();
+  it("列出模块和状态；关掉、打开写进设置文件，重复操作不改，不认识的 id 报错", async () => {
+    const app = await testApp();
     expect(modulesText(app)).toContain("uidesign\t界面设计\t开着");
-    expect(setModule(app, "uidesign", false)).toBe("模块 uidesign 已关闭。重启服务后生效。");
+    expect(await setModule(app, "uidesign", false)).toBe("模块 uidesign 已关闭。重启服务后生效。");
     expect(loadConfig(app.home).modules.disabled).toEqual(["uidesign"]);
     expect(modulesText(app)).toContain("uidesign\t界面设计\t关着");
     expect(modulesText(app)).toContain("mocks\t浏览器 Mock\t开着");
-    expect(setModule(app, "uidesign", false)).toContain("本来就关着");
-    expect(setModule(app, "uidesign", true)).toBe("模块 uidesign 已打开。重启服务后生效。");
+    expect(await setModule(app, "uidesign", false)).toContain("本来就关着");
+    expect(await setModule(app, "uidesign", true)).toBe("模块 uidesign 已打开。重启服务后生效。");
     expect(loadConfig(app.home).modules.disabled).toEqual([]);
-    expect(() => setModule(app, "nope", false)).toThrow("没有内置模块 nope");
+    await expect(() => setModule(app, "nope", false)).rejects.toThrow("没有内置模块 nope");
     // Setting it does not switch anything in this process.
     expect(moduleEnabled("uidesign")).toBe(true);
   });
 });
 
 describe("内置模块的开关", () => {
-  const open = () => {
-    const app = testApp();
-    createSpace(app, { id: "shop", name: "示例商城" });
+  const open = async () => {
+    const app = await testApp();
+    await createSpace(app, { id: "shop", name: "示例商城" });
     const ctx: ToolContext = { app, userId: OWNER, runId: null, spaceId: "shop", spaces: null, actor: "agent", tools: null };
     return { app, ctx };
   };
 
   it("默认开着：工具列得出、调得动", async () => {
-    const { app, ctx } = open();
+    const { app, ctx } = await open();
     expect(app.config.modules).toEqual({ disabled: [] });
     expect(syncModules(app.config)).toEqual({ off: [], unknown: [], tools: [] });
     expect(disabledModuleIds()).toEqual([]);
-    expect(contextToolNames(ctx).has("uidesign_spec")).toBe(true);
+    expect((await contextToolNames(ctx)).has("uidesign_spec")).toBe(true);
     const on = await callTool(ctx, "uidesign_spec", {});
     expect(on.isError).toBe(false);
     expect(on.text).toContain("还没有设计规范");
   });
 
   it("只改设置不重新打开：这个进程里什么都不变，不会一半生效", async () => {
-    const { app, ctx } = open();
+    const { app, ctx } = await open();
     app.config.modules.disabled = ["uidesign"];
     expect(moduleEnabled("uidesign")).toBe(true);
-    expect(contextToolNames(ctx).has("uidesign_spec")).toBe(true);
+    expect((await contextToolNames(ctx)).has("uidesign_spec")).toBe(true);
     expect((await callTool(ctx, "uidesign_spec", {})).isError).toBe(false);
   });
 
   it("打开数据目录时关着：工具、分组、标记都不在，别的模块和核心工具不受影响；再打开又回来", async () => {
-    const { app, ctx } = open();
+    const { app, ctx } = await open();
     const r = syncModules({ modules: { disabled: ["uidesign", "nope"] } });
     expect(r.off).toEqual([{ id: "uidesign" }]);
     expect(r.unknown).toEqual(["nope"]);
@@ -124,14 +124,14 @@ describe("内置模块的开关", () => {
     expect(CORE_TOOLS.has("uidesign_brief")).toBe(false);
     expect(ROLE_TOOLS.filter((t) => t.startsWith("uidesign_"))).toEqual([]);
     expect(CODE_STARTERS).toEqual(["delegate_code", "review_branch", "continue_code_run", "settle_code_task"]);
-    expect([...contextToolNames(ctx)].filter((n) => /^(uidesign_|figma_canvas_)/.test(n))).toEqual([]);
+    expect([...await contextToolNames(ctx)].filter((n) => /^(uidesign_|figma_canvas_)/.test(n))).toEqual([]);
     expect((await callTool(ctx, "uidesign_spec", {})).isError).toBe(true);
     expect((await callTool(ctx, "list_spaces", {})).isError).toBe(false);
     expect(toolList().filter((t) => t.module === "mocks").length).toBe(4);
     expect(TOOL_GROUPS.some((g) => g.id === "mock")).toBe(true);
 
     // Opening a data directory whose settings leave it on brings everything back.
-    expect(testApp().config.modules.disabled).toEqual([]);
+    expect((await testApp()).config.modules.disabled).toEqual([]);
     expect(designTools().length).toBe(20);
     expect(TOOL_GROUPS.filter((g) => /^(uidesign|figma-canvas)/.test(g.id)).length).toBe(4);
     expect(CORE_TOOLS.has("uidesign_brief")).toBe(true);

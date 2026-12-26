@@ -7,7 +7,7 @@ import { DAY, progressQuestions } from "./team-line-results.ts";
 
 /** 引用可以逐件作答，到提问作废为止（team-line-ask.ts，满 2 个工作日，遇上长假会久一些）。沿话题接话只取本人第一次发言，同一条群消息里的几件共享这一次机会。 */
 export async function answerTeamLineReply(app: App, reply: GroupAnswer) {
-  const questions = progressQuestions(app, reply.at - 30 * DAY, reply.at + 1, reply.userId)
+  const questions = (await progressQuestions(app, reply.at - 30 * DAY, reply.at + 1, reply.userId))
     .filter(({ context: c }) => isTeamAsk(c) && c.group?.chatId === reply.chatId);
   const quoted = questions.find(q => q.context.group!.messageId === reply.parentId);
   const match = quoted ?? questions.find(({ context: { group }, created_at }) =>
@@ -29,7 +29,7 @@ export async function answerTeamLineReply(app: App, reply: GroupAnswer) {
   const together = (!named.length && batch.length > 1) || named.length > titles.size;
   const targets = (named.length ? named : batch).filter(q => q.status === "pending");
   for (const { id, context } of targets) {
-    run(app.db, "update asks set context = ? where id = ?", JSON.stringify({ ...context, replyId: reply.messageId, together }), id);
+    await run(app.db, "update asks set context = ? where id = ?", JSON.stringify({ ...context, replyId: reply.messageId, together }), id);
     await answerAsk(app, id, { text: reply.text, by: reply.userId, viaMessage: true });
   }
   return targets.length > 0;

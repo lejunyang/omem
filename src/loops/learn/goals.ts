@@ -52,29 +52,29 @@ const toGoal = (r: Row): LearnGoal => ({
   lastRemindedAt: r.last_reminded_at,
 });
 
-export function getGoal(app: App, id: string) {
-  const r = one<Row>(app.db, "select * from learn_goals where id = ?", id);
+export async function getGoal(app: App, id: string) {
+  const r = await one<Row>(app.db, "select * from learn_goals where id = ?", id);
   if (!r) throw new HttpError(404, `学习目标不存在：${id}`);
   return toGoal(r);
 }
 
-export function listGoals(app: App, userId: string) {
-  return all<Row>(app.db, "select * from learn_goals where user_id = ? order by created_at", userId).map(toGoal);
+export async function listGoals(app: App, userId: string) {
+  return (await all<Row>(app.db, "select * from learn_goals where user_id = ? order by created_at", userId)).map(toGoal);
 }
 
 /** Only the scheduler iterates over other users' goals. Each runs under its own account. */
-export function scheduledGoals(app: App) {
-  return all<Row>(app.db, "select * from learn_goals where status = 'active' order by created_at").map(toGoal);
+export async function scheduledGoals(app: App) {
+  return (await all<Row>(app.db, "select * from learn_goals where status = 'active' order by created_at")).map(toGoal);
 }
 
-export function upsertGoal(app: App, id: string | undefined, input: Partial<Omit<LearnGoal, "id" | "createdAt" | "updatedAt">> & { userId: string }) {
+export async function upsertGoal(app: App, id: string | undefined, input: Partial<Omit<LearnGoal, "id" | "createdAt" | "updatedAt">> & { userId: string }) {
   if (!input.userId?.trim()) throw new HttpError(400, "学习目标需要指定用户");
   if (input.remindAt && !/^\d{1,2}:\d{2}$/.test(input.remindAt)) throw new HttpError(400, "提醒时间写成 HH:MM");
   const at = now();
   if (!id) {
     if (!input.title || !input.spaceId) throw new HttpError(400, "学习目标需要标题和空间");
     const gid = newId("g");
-    run(
+    await run(
       app.db,
       "insert into learn_goals(id,user_id,space_id,title,detail,daily_new,remind_at,status,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?)",
       gid,
@@ -90,10 +90,10 @@ export function upsertGoal(app: App, id: string | undefined, input: Partial<Omit
     );
     return getGoal(app, gid);
   }
-  const g = getGoal(app, id);
+  const g = await getGoal(app, id);
   if (g.userId !== input.userId) throw new HttpError(404, "学习目标不存在");
   const n = { ...g, ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) } as LearnGoal;
-  run(
+  await run(
     app.db,
     "update learn_goals set space_id=?, title=?, detail=?, daily_new=?, remind_at=?, status=?, updated_at=?, last_fed_at=?, last_reminded_at=? where id=?",
     n.spaceId,
@@ -120,9 +120,9 @@ export function localClock(app: App, d = new Date()) {
   return { date: `${parts.year}-${parts.month}-${parts.day}`, minutes: Number(parts.hour) * 60 + Number(parts.minute) };
 }
 
-export function goalSummary(app: App, g: LearnGoal) {
-  const stats = studyStats(app, { goalId: g.id, userId: g.userId });
-  const p = learningProgress(app, { goalId: g.id, userId: g.userId });
+export async function goalSummary(app: App, g: LearnGoal) {
+  const stats = await studyStats(app, { goalId: g.id, userId: g.userId });
+  const p = await learningProgress(app, { goalId: g.id, userId: g.userId });
   return {
     ...g,
     stats,

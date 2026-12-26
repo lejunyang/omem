@@ -1,3 +1,4 @@
+import { seqFilter, seqFlatMap } from "../../core/seq.ts";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
 import { all, one } from "../../core/db.ts";
@@ -42,32 +43,32 @@ export type Resolved = {
 type Line = { sourceId: string; line: number; message?: string };
 
 /** The channel's own answer for the messages it keeps, and the other lines by what they say of when and who. */
-function linesOf(app: App, sources: string[], what: Parameters<ChannelErasure["find"]>[2], byText?: (at: number, head: string) => boolean): Line[] {
+async function linesOf(app: App, sources: string[], what: Parameters<ChannelErasure["find"]>[2], byText?: (at: number, head: string) => boolean): Promise<Line[]> {
   const known = new Map<ChannelErasure, string[]>(), out: Line[] = [];
   for (const s of sources) {
-    const c = erasureOf(uriOf(app, s));
+    const c = erasureOf(await uriOf(app, s));
     if (c) known.set(c, [...(known.get(c) ?? []), s]);
     if (!byText) continue;
-    const kept = new Set(c?.lines(app, s).map((l) => l.line));
-    for (const l of linesByText(app, s, byText)) if (!kept.has(l.line)) out.push(l);
+    const kept = new Set((await c?.lines(app, s))?.map((l) => l.line));
+    for (const l of await linesByText(app, s, byText)) if (!kept.has(l.line)) out.push(l);
   }
-  for (const [c, ids] of known) for (const l of c.find(app, ids, what)) out.push(l);
+  for (const [c, ids] of known) for (const l of await c.find(app, ids, what)) out.push(l);
   return out;
 }
-const textOf = (app: App, sourceId: string) => (one<{ text: string }>(app.db, "select text from sources where id = ?", sourceId)?.text ?? "").split("\n");
-const uriOf = (app: App, sourceId: string) => one<{ uri: string }>(app.db, "select uri from sources where id = ?", sourceId)?.uri ?? "";
+const textOf = async (app: App, sourceId: string) => ((await one<{ text: string }>(app.db, "select text from sources where id = ?", sourceId))?.text ?? "").split("\n");
+const uriOf = async (app: App, sourceId: string) => (await one<{ uri: string }>(app.db, "select uri from sources where id = ?", sourceId))?.uri ?? "";
 const HEAD = /^\[(\d{4}-\d\d-\d\d) (\d\d:\d\d)[^\]]*\] ([^:：]{0,80})[:：]/;
-const linesByText = (app: App, sourceId: string, wanted: (at: number, head: string) => boolean): Line[] => textOf(app, sourceId).flatMap((l, i) => {
+const linesByText = async (app: App, sourceId: string, wanted: (at: number, head: string) => boolean): Promise<Line[]> => (await textOf(app, sourceId)).flatMap((l, i) => {
   const m = HEAD.exec(l);
   return m && wanted(Date.parse(`${m[1]}T${m[2]}:00Z`), m[3]) ? [{ sourceId, line: i + 1 }] : [];
 });
 
-export function resolveScope(app: App, userId: string, scope: Scope): Resolved {
+export async function resolveScope(app: App, userId: string, scope: Scope): Promise<Resolved> {
   const out: Resolved = { targets: new Map(), messages: new Map(), apply: [], shared: [], managed: false };
   const own = personalSpaceId(userId);
-  const find = (raw: string) => {
-    const s = one<{ id: string; space_id: string; kind: string; deleted_at: string | null }>(app.db, "select id, space_id, kind, deleted_at from sources where id = ?", canonicalSourceId(app, raw));
-    if (!s || s.deleted_at || eraseRight(app, userId, s.id) === "none") throw new HttpError(404, `材料不存在：${raw}`);
+  const find = async (raw: string) => {
+    const s = await one<{ id: string; space_id: string; kind: string; deleted_at: string | null }>(app.db, "select id, space_id, kind, deleted_at from sources where id = ?", await canonicalSourceId(app, raw));
+    if (!s || s.deleted_at || await eraseRight(app, userId, s.id) === "none") throw new HttpError(404, `材料不存在：${raw}`);
     return s;
   };
   const whole = (ids: Iterable<string>) => { for (const s of ids) out.targets.set(s, null); };
@@ -80,61 +81,61 @@ export function resolveScope(app: App, userId: string, scope: Scope): Resolved {
     }
   };
   const family = (s: { id: string; space_id: string }) => sourceFamily(app, s.id, s.space_id);
-  const chatsOf = (s: { id: string; space_id: string }) => family(s).filter((f) => f.chat).map((f) => f.id);
-  const conversation = (s: { id: string; space_id: string }) => {
-    whole(family(s).map((f) => f.id));
+  const chatsOf = async (s: { id: string; space_id: string }) => (await family(s)).filter((f) => f.chat).map((f) => f.id);
+  const conversation = async (s: { id: string; space_id: string }) => {
+    whole((await family(s)).map((f) => f.id));
     // A file sent in it and filed in another space since, when it is theirs there too.
-    const base = chatAddress(uriOf(app, s.id));
-    for (const { id } of all<{ id: string }>(app.db, "select id from spaces where id <> ?", s.space_id))
-      whole(all<{ id: string }>(app.db, "select id from sources where space_id = ? and uri > ? and uri < ? and deleted_at is null", id, `${base}/`, `${base}0`).flatMap((f) => (eraseRight(app, userId, f.id) === "own" ? [f.id] : [])));
+    const base = chatAddress(await uriOf(app, s.id));
+    for (const { id } of await all<{ id: string }>(app.db, "select id from spaces where id <> ?", s.space_id))
+      whole(await seqFlatMap(await all<{ id: string }>(app.db, "select id from sources where space_id = ? and uri > ? and uri < ? and deleted_at is null", id, `${base}/`, `${base}0`), async (f) => (await eraseRight(app, userId, f.id) === "own" ? [f.id] : [])));
   };
 
   if (scope.kind === "sources") {
     for (const t of scope.sources) {
-      const s = find(t.id);
-      if (t.chat && s.kind === "chat") conversation(s);
+      const s = await find(t.id);
+      if (t.chat && s.kind === "chat") await conversation(s);
       else if (s.kind === "chat" && t.from) {
         const to = t.to ?? t.from;
         lines(Array.from({ length: Math.min(to - t.from, 20_000) + 1 }, (_, i) => ({ sourceId: s.id, line: t.from! + i })));
-        lines((erasureOf(uriOf(app, s.id))?.lines(app, s.id, t.from, to) ?? []).map((l) => ({ sourceId: s.id, ...l })));
+        lines((await erasureOf(await uriOf(app, s.id))?.lines(app, s.id, t.from, to) ?? []).map((l) => ({ sourceId: s.id, ...l })));
       } else whole([s.id]);
     }
   } else if (scope.kind === "chat") {
-    const s = find(scope.source);
+    const s = await find(scope.source);
     if (s.kind !== "chat") throw new HttpError(400, "这份材料不是会话");
-    conversation(s);
+    await conversation(s);
   } else if (scope.kind === "messages") {
-    lines(linesOf(app, chatsOf(find(scope.source)), { ids: scope.messages }));
+    lines(await linesOf(app, await chatsOf(await find(scope.source)), { ids: scope.messages }));
   } else if (scope.kind === "period") {
     const from = Date.parse(scope.from), to = Date.parse(scope.to);
     if (!(from <= to)) throw new HttpError(400, "开始时间要早于结束时间");
-    const chats = scope.chat ? chatsOf(find(scope.chat)) : liveChats(app, own);
-    lines(linesOf(app, chats, { from, to }, (at) => at >= from && at <= to));
-    if (!scope.chat) whole(all<{ id: string }>(app.db, `select id from sources where space_id = ? and deleted_at is null and kind not in ('chat','code','work','activity','conversation')
-      and captured_at >= ? and captured_at <= ?`, own, new Date(from).toISOString(), new Date(to).toISOString()).map((r) => r.id));
+    const chats = scope.chat ? await chatsOf(await find(scope.chat)) : await liveChats(app, own);
+    lines(await linesOf(app, chats, { from, to }, (at) => at >= from && at <= to));
+    if (!scope.chat) whole((await all<{ id: string }>(app.db, `select id from sources where space_id = ? and deleted_at is null and kind not in ('chat','code','work','activity','conversation')
+      and captured_at >= ? and captured_at <= ?`, own, new Date(from).toISOString(), new Date(to).toISOString())).map((r) => r.id));
   } else {
-    const names = new Set([scope.person, ...channelErasures().flatMap((c) => c.names(app, scope.person))]);
-    const found = linesOf(app, liveChats(app, own), { person: scope.person }, (_, head) => names.has(head) || [...names].some((n) => head.startsWith(`${n} ↩`)));
-    for (const s of new Set(found.map((l) => l.sourceId))) if (isPrivateChat(app, s)) whole(sourceFamily(app, s, own).map((f) => f.id));
+    const names = new Set([scope.person, ...await seqFlatMap(channelErasures(), async (c) => await c.names(app, scope.person))]);
+    const found = await linesOf(app, await liveChats(app, own), { person: scope.person }, (_, head) => names.has(head) || [...names].some((n) => head.startsWith(`${n} ↩`)));
+    for (const s of new Set(found.map((l) => l.sourceId))) if (await isPrivateChat(app, s)) whole((await sourceFamily(app, s, own)).map((f) => f.id));
     lines(found);
   }
   // A line from before messages had rows of their own ends with its message's id all the same.
-  for (const [source, at] of out.targets) if (at && erasureOf(uriOf(app, source))) {
+  for (const [source, at] of out.targets) if (at && erasureOf(await uriOf(app, source))) {
     const had = out.messages.get(source) ?? out.messages.set(source, new Map()).get(source)!, missing = [...at].filter((n) => !had.has(n));
-    const text = missing.length ? textOf(app, source) : [];
+    const text = missing.length ? await textOf(app, source) : [];
     for (const n of missing) { const id = /\(([\w-]+)\)$/.exec(text[n - 1] ?? "")?.[1]; if (id) had.set(n, id); }
   }
   // What was sent with a message goes with it.
-  for (const [source, at] of out.messages) whole(erasureOf(uriOf(app, source))?.sentWith(app, source, [...at.values()]) ?? []);
+  for (const [source, at] of out.messages) whole(await erasureOf(await uriOf(app, source))?.sentWith(app, source, [...at.values()]) ?? []);
   // The processed copy a team has of it (sources/filter/share.ts) is made from it, line by line: it goes with it.
-  for (const [source, at] of [...out.targets]) for (const c of all<{ id: string }>(app.db, "select r.source_id id from source_routes r join sources c on c.id = r.source_id where r.copy_of = ? and c.deleted_at is null", source)) {
+  for (const [source, at] of [...out.targets]) for (const c of await all<{ id: string }>(app.db, "select r.source_id id from source_routes r join sources c on c.id = r.source_id where r.copy_of = ? and c.deleted_at is null", source)) {
     if (out.targets.has(c.id)) continue;
     out.targets.set(c.id, at && new Set(at));
     const said = out.messages.get(source);
     if (said) out.messages.set(c.id, new Map(said));
   }
   for (const s of [...out.targets.keys()]) {
-    const right = eraseRight(app, userId, s);
+    const right = await eraseRight(app, userId, s);
     if (right === "manage") out.managed = true;
     if (right === "own" || right === "manage") continue;
     out.targets.delete(s);
@@ -145,13 +146,12 @@ export function resolveScope(app: App, userId: string, scope: Scope): Resolved {
 }
 
 /** Their private chats with someone, one for each whatever months were put aside. */
-export function privateChatsWith(app: App, userId: string, person: string): { id: string; title: string }[] {
-  const names = new Set([person, ...channelErasures().flatMap((c) => c.names(app, person))]);
-  return all<{ id: string; title: string; uri: string }>(app.db, "select id, title, uri from sources where space_id = ? and kind = 'chat' and deleted_at is null order by title", personalSpaceId(userId))
-    .filter((s) => s.uri === chatAddress(s.uri) && names.has(s.title) && isPrivateChat(app, s.id)).map(({ id, title }) => ({ id, title }));
+export async function privateChatsWith(app: App, userId: string, person: string): Promise<{ id: string; title: string }[]> {
+  const names = new Set([person, ...await seqFlatMap(channelErasures(), async (c) => await c.names(app, person))]);
+  return (await seqFilter(await all<{ id: string; title: string; uri: string }>(app.db, "select id, title, uri from sources where space_id = ? and kind = 'chat' and deleted_at is null order by title", personalSpaceId(userId)), async (s) => s.uri === chatAddress(s.uri) && names.has(s.title) && await isPrivateChat(app, s.id))).map(({ id, title }) => ({ id, title }));
 }
-const liveChats = (app: App, spaceId: string) => all<{ id: string }>(app.db, "select id from sources where space_id = ? and kind = 'chat' and deleted_at is null", spaceId).map((r) => r.id);
-const isPrivateChat = (app: App, sourceId: string) => {
-  const m = json<{ chatMode?: string; chatKind?: string }>(one<{ meta: string }>(app.db, "select meta from sources where id = ?", sourceId)?.meta, {});
+const liveChats = async (app: App, spaceId: string) => (await all<{ id: string }>(app.db, "select id from sources where space_id = ? and kind = 'chat' and deleted_at is null", spaceId)).map((r) => r.id);
+const isPrivateChat = async (app: App, sourceId: string) => {
+  const m = json<{ chatMode?: string; chatKind?: string }>((await one<{ meta: string }>(app.db, "select meta from sources where id = ?", sourceId))?.meta, {});
   return m.chatMode === "p2p" || m.chatKind === "p2p" || m.chatKind === "bot";
 };

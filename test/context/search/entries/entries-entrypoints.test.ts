@@ -25,7 +25,7 @@ import { entriesFixture, done, type App } from "./entries-fixture.ts";
 const apps: App[] = [];
 afterEach(() => { vi.restoreAllMocks(); apps.splice(0).forEach(done); });
 afterEach(() => new Promise<void>(r => setImmediate(r)));
-const setup = () => { const f = entriesFixture(); apps.push(f.app); return f; };
+const setup = async () => { const f = await entriesFixture(); apps.push(f.app); return f; };
 
 /** The web route as the server mounts it, with the signed-in person taken from a header. */
 async function web(app: App) {
@@ -46,13 +46,13 @@ const agent = (app: App, userId: string, spaces: string[] | null = ["shop", pers
   ({ app, userId, runId: null, spaceId: "shop", spaces, actor: "agent", tools: null });
 
 async function chat(app: App, userId: string, text = "/search 退款审核", spaceId = "shop") {
-  const thread = createThread(app, { userId, spaceId, channel: "web" });
+  const thread = await createThread(app, { userId, spaceId, channel: "web" });
   return String(await runCommand(app, thread, text, { userId, channel: "web", text }));
 }
 
 it("网页、Agent、聊天按同一用户返回同一个条目：条目 id、目标空间、原件的行号，没有原件的 id 和所在之处", async () => {
-  const { app, original, sibling, team, share } = setup();
-  const entry = share();
+  const { app, original, sibling, team, share } = await setup();
+  const entry = await share();
   const w = await web(app);
   const hits = (await w.get("lin", `q=${q("退款审核")}`)).hits;
   await w.close();
@@ -71,17 +71,17 @@ it("网页、Agent、聊天按同一用户返回同一个条目：条目 id、�
 });
 
 it("没有条目时网页检索的结果和以前一样；看得到所有空间的人命中原件时看到的是条目", async () => {
-  const { app, original, share } = setup();
+  const { app, original, share } = await setup();
   const w = await web(app);
   // What /api/search returned before entries: the same search and the same source check, without entries.
-  const before = async (userId: string) => visibleHits(app, userId, await search(app, "退款审核", { userId, spaces: spacesWithCapability(app, userId, "search.use") ?? undefined, limit: 30, perSource: 2, visible: hitFilter(app, userId) }));
+  const before = async (userId: string) => visibleHits(app, userId, await search(app, "退款审核", { userId, spaces: await spacesWithCapability(app, userId, "search.use") ?? undefined, limit: 30, perSource: 2, visible: await hitFilter(app, userId) }));
   for (const userId of ["lin", "zhou", "owner"]) {
     const now = (await w.get(userId, `q=${q("退款审核")}`)).hits;
     expect(now.map(h => [h.sourceId, h.spaceId, h.snippet])).toEqual((await before(userId)).map(h => [h.sourceId, h.spaceId, h.snippet]));
   }
   // The owner may read the original itself; once it is shared, it is shown as the entry in the target space (P14a-1).
   expect((await w.get("owner", `q=${q("退款审核")}`)).hits.some(h => h.sourceId === original.id)).toBe(true);
-  const entry = share();
+  const entry = await share();
   const owner = (await w.get("owner", `q=${q("退款审核")}`)).hits;
   expect(owner.some(h => h.sourceId === original.id)).toBe(false);
   expect(owner.filter(h => h.sourceId === entry.id).every(h => h.spaceId === "shop")).toBe(true);
@@ -89,8 +89,8 @@ it("没有条目时网页检索的结果和以前一样；看得到所有空间�
 });
 
 it("伪造范围、在请求或工具参数里塞 entries 或条目映射都不授予读权，显式空范围不放行", async () => {
-  const { app, own, original, sibling, team, share } = setup();
-  const entry = share();
+  const { app, own, original, sibling, team, share } = await setup();
+  const entry = await share();
   const forged = q(JSON.stringify([{ originalId: original.id, entryId: entry.id }]));
   const w = await web(app);
   // 小周 reads neither space: naming them, or asking for entries, gives nothing of the original.
@@ -113,8 +113,8 @@ it("伪造范围、在请求或工具参数里塞 entries 或条目映射都不�
 });
 
 it("命令行检索不打开条目：原件照旧按原件显示", async () => {
-  const { app, share } = setup();
-  const entry = share();
+  const { app, share } = await setup();
+  const entry = await share();
   const program = new Command().exitOverride();
   sourceCommands(program, { open: () => app, runJob: async () => ({}), loadImportFormats: async () => {} } as never);
   const lines: string[] = [];
@@ -126,8 +126,8 @@ it("命令行检索不打开条目：原件照旧按原件显示", async () => {
 });
 
 it("read_source 认条目 id：原件的行号，不经原件的空间；读的人和运行范围照条目判断", async () => {
-  const { app, own, original, share } = setup();
-  const entry = share();
+  const { app, own, original, share } = await setup();
+  const entry = await share();
   const read = (ctx: ToolContext, args: Record<string, unknown>) => callTool(ctx, "read_source", args);
   const r = await read(agent(app, "lin"), { source: `src:${entry.id}#L2-L3`, from: 2, to: 3 });
   expect(r.isError).toBe(false);
@@ -136,7 +136,7 @@ it("read_source 认条目 id：原件的行号，不经原件的空间；读的�
   expect(r.text).toContain("空间 shop");
   expect(r.text).not.toMatch(new RegExp(`${original.id}|notes/|${own}|大额退款`));
   // Noted as read, by the id a correction would cite.
-  expect(readsOf(app, null, "lin")).toContainEqual({ sourceId: entry.id, from: 2, to: 3, at: expect.any(Number) });
+  expect(await readsOf(app, null, "lin")).toContainEqual({ sourceId: entry.id, from: 2, to: 3, at: expect.any(Number) });
   // Whole by default, from line 1.
   expect((await read(agent(app, "lin", null), { source: entry.id })).text).toContain("    5│大额退款要二次确认");
   // The original by its own id stays closed to 小林.
@@ -155,9 +155,9 @@ it("read_source 认条目 id：原件的行号，不经原件的空间；读的�
 });
 
 it("原件自己的限制照旧：受限原件只给名单里的人，飞书文档没核对前不给正文", async () => {
-  const { app, own, original, share } = setup();
-  const entry = share();
-  setVisibility(app, original.id, "restricted", ["wang"]);
+  const { app, own, original, share } = await setup();
+  const entry = await share();
+  await setVisibility(app, original.id, "restricted", ["wang"]);
   for (const userId of ["lin", "chen"]) {
     const out = await callTool(agent(app, userId), "read_source", { source: entry.id });
     expect(out.isError).toBe(true);
@@ -165,13 +165,13 @@ it("原件自己的限制照旧：受限原件只给名单里的人，飞书文�
     expect((await callTool(agent(app, userId), "search", { query: "退款审核" })).text).not.toContain(entry.id);
     expect(await chat(app, userId)).not.toContain(entry.id);
   }
-  setVisibility(app, original.id, "restricted", ["wang", "lin"]);
+  await setVisibility(app, original.id, "restricted", ["wang", "lin"]);
   expect((await callTool(agent(app, "lin"), "read_source", { source: entry.id })).text).toContain("先核对订单状态");
 
-  const doc = upsertSource(app, { spaceId: own, kind: "doc", uri: "https://tenant.larkoffice.com/docx/doc_flow", title: "退款方案",
+  const doc = await upsertSource(app, { spaceId: own, kind: "doc", uri: "https://tenant.larkoffice.com/docx/doc_flow", title: "退款方案",
     text: "退款审核的飞书方案正文", meta: { documentId: "doc_flow" } });
-  setVisibility(app, doc.id, "lark-access");
-  const docEntry = share("shop", doc.id);
+  await setVisibility(app, doc.id, "lark-access");
+  const docEntry = await share("shop", doc.id);
   const tool = (await callTool(agent(app, "lin"), "search", { query: "退款审核" })).text;
   expect(tool).toMatch(new RegExp(`分享条目 ${docEntry.id}「退款方案」  \\[[^\\]]+\\]\\n   （要先核对你在飞书里对这篇文档的阅读权限`));
   const said = await chat(app, "lin");
@@ -184,10 +184,10 @@ it("原件自己的限制照旧：受限原件只给名单里的人，飞书文�
 });
 
 it("团队空间里没核对过的飞书文档，网页搜索的摘录和位置都不带正文", async () => {
-  const { app } = setup();
-  const doc = upsertSource(app, { spaceId: "shop", kind: "doc", uri: "https://tenant.larkoffice.com/docx/doc_rules", title: "售后规则",
+  const { app } = await setup();
+  const doc = await upsertSource(app, { spaceId: "shop", kind: "doc", uri: "https://tenant.larkoffice.com/docx/doc_rules", title: "售后规则",
     text: "# 大额退款\n退款审核的飞书内部细则", meta: { documentId: "doc_rules" } });
-  setVisibility(app, doc.id, "lark-access");
+  await setVisibility(app, doc.id, "lark-access");
   const w = await web(app);
   const hit = (await w.get("lin", `q=${q("退款审核")}`)).hits.find(h => h.sourceId === doc.id) as { snippet: string; path?: string; display: { text: string; place: string } } | undefined;
   expect(hit?.snippet).toContain("要先核对你在飞书里");
@@ -198,9 +198,9 @@ it("团队空间里没核对过的飞书文档，网页搜索的摘录和位置�
 });
 
 it("撤销条目后检索不再命中、read_source 报“分享条目已撤销”；原件删除报“原材料已删除”", async () => {
-  const { app, original, share } = setup();
-  const entry = share();
-  revokeEntry(app, "wang", entry.id, "");
+  const { app, original, share } = await setup();
+  const entry = await share();
+  await revokeEntry(app, "wang", entry.id, "");
   const w = await web(app);
   expect((await w.get("lin", `q=${q("退款审核")}`)).hits.some(h => h.sourceId === entry.id)).toBe(false);
   expect((await callTool(agent(app, "lin"), "search", { query: "退款审核" })).text).not.toContain(entry.id);
@@ -208,18 +208,18 @@ it("撤销条目后检索不再命中、read_source 报“分享条目已撤销�
   const revoked = await callTool(agent(app, "lin"), "read_source", { source: entry.id });
   expect(revoked).toMatchObject({ isError: false, text: `分享条目 ${entry.id}：分享条目已撤销，内容不可用。` });
 
-  const again = share();
+  const again = await share();
   expect((await w.get("lin", `q=${q("退款审核")}`)).hits.some(h => h.sourceId === again.id)).toBe(true);
-  deleteSource(app, original.id);
+  await deleteSource(app, original.id);
   expect((await w.get("lin", `q=${q("退款审核")}`)).hits.some(h => h.sourceId === again.id)).toBe(false);
   await w.close();
   expect((await callTool(agent(app, "lin"), "read_source", { source: again.id })).text).toBe(`分享条目 ${again.id}：原材料已删除，内容不可用。`);
 });
 
 it("聊天 /search 也按材料自己的可见性过滤：受限材料只给名单里的人和空间管理者", async () => {
-  const { app } = setup();
-  const secret = upsertSource(app, { spaceId: "shop", kind: "note", uri: "shop/secret.md", title: "内部说明", text: "退款审核的内部口径" });
-  setVisibility(app, secret.id, "restricted", ["wang"]);
+  const { app } = await setup();
+  const secret = await upsertSource(app, { spaceId: "shop", kind: "note", uri: "shop/secret.md", title: "内部说明", text: "退款审核的内部口径" });
+  await setVisibility(app, secret.id, "restricted", ["wang"]);
   expect(await chat(app, "lin")).not.toContain("内部口径");
   expect(await chat(app, "lin")).toContain("shop/rules.md");
   expect(await chat(app, "chen")).toContain("内部口径");

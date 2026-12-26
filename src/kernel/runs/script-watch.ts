@@ -16,13 +16,13 @@ export type ScriptRun = { ok: boolean; output: string; error?: string; ms: numbe
 /** `via`: what it runs for, in its event. `outputLimit`: how much it may print (20 000 characters unless said). */
 export type ScriptTry = { parentId: string | null; spaceId: string; userId: string; title: string; via?: "wake" | "metric"; outputLimit?: number };
 export type WakeScripts = {
-  list(app: App): { name: string; description: string }[];
+  list(app: App): { name: string; description: string }[] | Promise<{ name: string; description: string }[]>;
   /** Changes whenever the owner saves the script again; null when there is none by this name. */
-  version(app: App, name: string): string | null;
+  version(app: App, name: string): string | null | Promise<string | null>;
   /** What it does, whole: for whoever is asked to mend it. */
-  code(app: App, name: string): { runtime: string; code: string } | null;
+  code(app: App, name: string): { runtime: string; code: string } | null | Promise<{ runtime: string; code: string } | null>;
   /** Put to the owner on a card that is still unanswered. */
-  proposed(app: App, name: string): boolean;
+  proposed(app: App, name: string): boolean | Promise<boolean>;
   /** Run it once inside an existing run (no run of its own): the repeated checks of one wake. */
   check(app: App, name: string, args: ScriptArgs, at: { runId: string; spaceId: string; signal?: AbortSignal }): Promise<ScriptRun>;
   /** Run it once as a probe run under `parentId`, to be seen on the runs page. */

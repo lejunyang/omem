@@ -23,7 +23,7 @@ import { leaveToOthers, otherTarget } from "../../../src/loops/situations/addres
 afterEach(() => { setLarkClient(null); });
 
 async function setup(teamFirstLook?: boolean, knobs: Partial<ListenKnobs> = {}) {
-  const app = testApp();
+  const app = await testApp();
   app.config.agents.default = "fake";
   app.config.agents.profiles = [agentProfileSchema.parse({ id: "fake", transport: "acp", command: process.execPath,
     args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "first-look" } })];
@@ -31,11 +31,11 @@ async function setup(teamFirstLook?: boolean, knobs: Partial<ListenKnobs> = {}) 
   app.config.members.assist.defaults.uses = ["shared"];
   testLarkConfig(app).appId = "cli_demo";
   testLarkConfig(app).ownerOpenId = "ou_owner";
-  createSpace(app, { id: "demo", name: "项目 A", kind: "project" });
+  await createSpace(app, { id: "demo", name: "项目 A", kind: "project" });
   for (const id of ["lin", "wang", "other"]) {
-    createUser(app, { id, name: "同名成员" });
-    linkIdentity(app, id, "lark", "ou_" + id, { kind: "alias", verified: true });
-    if (id !== "other") addMember(app, "demo", id, "reader");
+    await createUser(app, { id, name: "同名成员" });
+    await linkIdentity(app, id, "lark", "ou_" + id, { kind: "alias", verified: true });
+    if (id !== "other") await addMember(app, "demo", id, "reader");
   }
   const { context: c } = await saveSituation(app, "owner", {
     name: "项目 A 值班", note: "规则私有说明 PROBE-OUT:PRIVATE", spaceId: "demo",
@@ -54,11 +54,11 @@ async function setup(teamFirstLook?: boolean, knobs: Partial<ListenKnobs> = {}) 
   const request = vi.fn(async (_x: { url: string; data: { chat_id: string; open_id: string; card: unknown } }) => ({ code: 0, data: { message_id: "om_card" } }));
   const send = vi.fn();
   setLarkClient({ request, im: { message: { create: send, reply: send, patch: send } } } as never);
-  const context = (id: string): RunContext => ({ app, run: getRun(app, id), signal: new AbortController().signal, event: vi.fn(), output: data => setRunOutput(app, id, data) });
-  const perform = (id: string, during?: () => void, outcome: "answered" | "quiet" | "escalate" | "owner" = "answered") => {
-    const ctx = context(id);
+  const context = async (id: string): Promise<RunContext> => ({ app, run: await getRun(app, id), signal: new AbortController().signal, event: vi.fn(), output: data => setRunOutput(app, id, data) });
+  const perform = async (id: string, during?: () => unknown, outcome: "answered" | "quiet" | "escalate" | "owner" = "answered") => {
+    const ctx = await context(id);
     return runTeamLook(ctx, ctx.run.input as unknown as FirstLookInput, async () => {
-      during?.();
+      await during?.();
       return { outcome, text: "本周发版 <at id=all></at>", by: "model" };
     });
   };
@@ -68,12 +68,12 @@ async function setup(teamFirstLook?: boolean, knobs: Partial<ListenKnobs> = {}) 
 describe("按群跟进的团队私卡", () => {
   it("已有规则不开启，只在指定项目规则显式开启；查不到负责人也不转交本人", async () => {
     const { app, c, event, route, jobs } = await setup();
-    expect(getContext(app, c.id)?.knobs.teamFirstLook).toBeFalsy();
+    expect((await getContext(app, c.id))?.knobs.teamFirstLook).toBeFalsy();
     await route(event("om_before"));
-    expect(jobs()).toEqual([]);
+    expect(await jobs()).toEqual([]);
     for (const knobs of [{ firstLook: false }, { instanceKey: undefined }, { reply: "shadow" as const }, { forMember: "lin" }, { othersAsks: "handle" as const }])
-      expect(() => saveContext(app, { ...c, knobs: { teamFirstLook: true, ...knobs } })).toThrow(/团队私卡/);
-    expect(() => saveContext(app, { ...c, spaceId: "personal", knobs: { teamFirstLook: true } })).toThrow(/项目空间/);
+      await expect(() => saveContext(app, { ...c, knobs: { teamFirstLook: true, ...knobs } })).rejects.toThrow(/团队私卡/);
+    await expect(() => saveContext(app, { ...c, spaceId: "personal", knobs: { teamFirstLook: true } })).rejects.toThrow(/项目空间/);
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const save = (enabled: boolean) => server.inject({ url: "/api/listen/" + c.id, method: "PUT", payload: { knobs: { teamFirstLook: enabled } } });
@@ -82,13 +82,13 @@ describe("按群跟进的团队私卡", () => {
       await route({ ...event("om_different"), bot: "second" });
       await route({ ...event("om_past"), at: new Date(Date.now() - 60_000).toISOString() });
       await route(event("om_self", ["ou_asker"]));
-      expect(jobs()).toEqual([]);
+      expect(await jobs()).toEqual([]);
       await route(event("om_member"));
-      expect(jobs()).toMatchObject([{ user: "lin", kind: "first-look" }]);
+      expect(await jobs()).toMatchObject([{ user: "lin", kind: "first-look" }]);
       expect((await save(false)).json()).toMatchObject({ knobs: { teamFirstLook: false } });
       await route(event("om_after"));
-      expect(jobs()).toHaveLength(1);
-      expect(one(app.db, "select 1 from situation_instances")).toBeUndefined();
+      expect(await jobs()).toHaveLength(1);
+      expect(await one(app.db, "select 1 from situation_instances")).toBeUndefined();
     } finally { await server.close(); }
   });
 
@@ -99,29 +99,29 @@ describe("按群跟进的团队私卡", () => {
     for (const e of [bare, event("om_all", ["all"]), event("om_empty", [])]) {
       expect(await replyCandidates(app, e)).not.toHaveProperty("situation");
       await dispatchRuleEvent(app, e);
-      expect(otherTarget(app, c.id, chat.id, e.message!.id)).toBe(true);
+      expect(await otherTarget(app, c.id, chat.id, e.message!.id)).toBe(true);
     }
-    expect(jobs()).toEqual([]);
-    expect(one(app.db, "select 1 from items")).toBeUndefined();
-    expect(one(app.db, "select 1 from situation_instances")).toBeUndefined();
+    expect(await jobs()).toEqual([]);
+    expect(await one(app.db, "select 1 from items")).toBeUndefined();
+    expect(await one(app.db, "select 1 from situation_instances")).toBeUndefined();
     expect(request).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
     const mine = event("om_mine", ["ou_owner"], "my_topic");
     mine.message!.mentionsOwner = true;
     await route(mine);
-    expect(jobs().some(j => j.user === "owner")).toBe(true);
-    const before = jobs();
-    expect(leaveToOthers(app, c, event("om_follow", [], "my_topic"))).toBe(false);
-    run(app.db, "update situation_instances set watch=? where context_id=?", JSON.stringify(["release-42"]), c.id);
+    expect((await jobs()).some(j => j.user === "owner")).toBe(true);
+    const before = await jobs();
+    expect(await leaveToOthers(app, c, event("om_follow", [], "my_topic"))).toBe(false);
+    await run(app.db, "update situation_instances set watch=? where context_id=?", JSON.stringify(["release-42"]), c.id);
     forgetWatch(app);
     const other = event("om_else", [], "other_topic");
     other.message!.text = "release-42 进度如何";
-    noteCapturedMessages(app, () => [other.message!]);
-    expect(pendingWatchSignals(app, "om_else")).toEqual([c.id]);
+    await noteCapturedMessages(app, () => [other.message!]);
+    expect(await pendingWatchSignals(app, "om_else")).toEqual([c.id]);
     expect(await replyCandidates(app, other)).not.toHaveProperty("situation");
     expect(await route(other)).toMatchObject({ yielded: true });
     expect(await flushWatchSignals(app)).toBe(0);
-    expect(jobs()).toEqual(before);
+    expect(await jobs()).toEqual(before);
   });
 
   it("本人先接手再出现话题号，跟帖沿用接手时间。未开团队私卡的普通群消息仍按原规则处理", async () => {
@@ -129,34 +129,34 @@ describe("按群跟进的团队私卡", () => {
     const mine = event("om_start", []);
     mine.message!.topicId = null;
     mine.sender!.kind = "owner";
-    expect(leaveToOthers(app, c, mine, true)).toBe(false);
+    expect(await leaveToOthers(app, c, mine, true)).toBe(false);
     const child = event("om_reply", [], "later");
     child.message!.rootId = "om_start";
     child.at = new Date(Date.parse(mine.at) + 60_000).toISOString();
-    expect(leaveToOthers(app, c, child, true)).toBe(false);
+    expect(await leaveToOthers(app, c, child, true)).toBe(false);
     const later = event("om_quoted", [], "later");
     later.at = new Date(Date.parse(mine.at) + 4 * 60_000).toISOString();
-    expect(leaveToOthers(app, c, later, true)).toBe(false);
+    expect(await leaveToOthers(app, c, later, true)).toBe(false);
     const after = { ...later, at: new Date(Date.parse(mine.at) + 6 * 60_000).toISOString() };
-    expect(leaveToOthers(app, c, after)).toBe(true);
-    expect(leaveToOthers(app, { ...c, knobs: { ...c.knobs, teamFirstLook: false } }, after)).toBe(false);
+    expect(await leaveToOthers(app, c, after)).toBe(true);
+    expect(await leaveToOthers(app, { ...c, knobs: { ...c.knobs, teamFirstLook: false } }, after)).toBe(false);
   });
 
   it("同一话题每人至多一张，只投群内私卡；不建个人事项，不给群发、确认或继续查的按钮", async () => {
     const { app, c, route, event, jobs, request, perform, send } = await setup(true);
-    expect(accountProblem(app, "lin")).toBeNull();
+    expect(await accountProblem(app, "lin")).toBeNull();
     const trigger = event("om_one", ["ou_lin", "ou_wang", "ou_other", "ou_lin"]);
     trigger.message!.text = `@小林(ou_${"b".repeat(32)}) @_user_2 进度如何`;
     await route(trigger);
     await route(event("om_one"));
     await route(event("om_again", ["ou_lin"], "om_one"));
     await route(event("om_follow", [], "om_one"));
-    expect(jobs()).toMatchObject([{ user: "lin", kind: "first-look" }, { user: "wang", kind: "first-look" }]);
-    for (const job of jobs()) {
-      const r = getRun(app, job.id);
+    expect(await jobs()).toMatchObject([{ user: "lin", kind: "first-look" }, { user: "wang", kind: "first-look" }]);
+    for (const job of await jobs()) {
+      const r = await getRun(app, job.id);
       expect(r.input).toMatchObject({ userId: job.user, accountUses: ["shared"], routine: true, spaces: ["demo"], direct: false, to: "ephemeral", probes: [], situationTeam: { contextId: c.id } });
       expect(JSON.stringify(r.input)).not.toMatch(/PRIVATE|私人预查/);
-      expect(one(app.db, "select user_id,identity_id,beneficiary_id,scope from runs where id=?", job.id)).toEqual({
+      expect(await one(app.db, "select user_id,identity_id,beneficiary_id,scope from runs where id=?", job.id)).toEqual({
         user_id: job.user, identity_id: job.user, beneficiary_id: job.user, scope: '["demo"]' });
       expect(await perform(job.id)).toMatchObject({ delivered: { to: "ephemeral" } });
       await perform(job.id);
@@ -175,13 +175,13 @@ describe("按群跟进的团队私卡", () => {
       expect(card).not.toMatch(/发给大家|接着查|<at id=all>|ou_owner|PRIVATE/);
     }
     expect(send).not.toHaveBeenCalled();
-    for (const query of ["select 1 from situation_instances", "select 1 from items", "select 1 from card_interactions"]) expect(one(app.db, query)).toBeUndefined();
-    expect(routineToday(app, "lin")).toBe(1);
+    for (const query of ["select 1 from situation_instances", "select 1 from items", "select 1 from card_interactions"]) expect(await one(app.db, query)).toBeUndefined();
+    expect(await routineToday(app, "lin")).toBe(1);
   });
 
   it("两条规则和采集重复命中只给同一人看一次，团队私卡不受公开回复档影响", async () => {
     const { app, c, route, event, jobs, perform, request, send } = await setup(true);
-    const other = saveContext(app, { userId: "owner", kind: "situation", name: "其他跟进", spaceId: "demo", knobs: c.knobs });
+    const other = await saveContext(app, { userId: "owner", kind: "situation", name: "其他跟进", spaceId: "demo", knobs: c.knobs });
     const signal = event("om_trigger");
     expect(await replyCandidates(app, signal)).not.toHaveProperty("situation");
     await dispatchRuleEvent(app, signal);
@@ -189,11 +189,11 @@ describe("按群跟进的团队私卡", () => {
     await route(event("om_broadcast", ["all"]));
     await route(event("om_mixed", ["ou_wang", "@_all"]));
     await route({ ...event("om_unidentified"), bot: undefined });
-    expect(jobs()).toMatchObject([{ user: "lin", kind: "first-look" }]);
-    await perform(jobs()[0].id);
+    expect(await jobs()).toMatchObject([{ user: "lin", kind: "first-look" }]);
+    await perform((await jobs())[0].id);
     expect(request).toHaveBeenCalledOnce();
     expect(send).not.toHaveBeenCalled();
-    expect(one(app.db, "select 1 from items")).toBeUndefined();
+    expect(await one(app.db, "select 1 from items")).toBeUndefined();
   });
 
   it("首条消息还没有话题号，后续机器人给出根消息或采集补上话题时不重排，窗口从首条算", async () => {
@@ -209,14 +209,14 @@ describe("按群跟进的团队私卡", () => {
     await route(signal("om_root", 0));
     await route(signal("om_first_reply", 1, "t1", "om_root"));
     await route(signal("om_later", 4, "t1"));
-    expect(jobs()).toHaveLength(1);
+    expect(await jobs()).toHaveLength(1);
     await route(signal("om_new", 6, "t1"));
-    expect(jobs()).toHaveLength(2);
+    expect(await jobs()).toHaveLength(2);
     await route(signal("om_second", 7));
-    run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,sender_id,create_ms) values(?,?,?,?,?)",
+    await run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,sender_id,create_ms) values(?,?,?,?,?)",
       "om_second", "oc_demo", "t2", "ou_asker", at + 7 * 60_000);
     await route({ ...signal("om_capture", 8, "t2"), via: "capture" });
-    expect(jobs()).toHaveLength(3);
+    expect(await jobs()).toHaveLength(3);
   });
 
   it("同事已经在话题里处理，后续互相 @ 不再打扰。其他话题和群里新问题不受影响", async () => {
@@ -224,7 +224,7 @@ describe("按群跟进的团队私卡", () => {
     const first = event("om_start");
     first.message!.topicId = null;
     await route(first);
-    run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,sender_id,create_ms) values(?,?,?,?,?)",
+    await run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,sender_id,create_ms) values(?,?,?,?,?)",
       "om_answer", "oc_demo", "topic", "ou_lin", Date.parse(first.at) + 1);
     const later = (id: string, topic: string | null) => {
       const e = event(id);
@@ -233,59 +233,59 @@ describe("按群跟进的团队私卡", () => {
       return e;
     };
     await route(later("om_back", "topic"));
-    expect(jobs()).toHaveLength(1);
+    expect(await jobs()).toHaveLength(1);
     await route(later("om_elsewhere", "different"));
     await route(later("om_unrelated", null));
-    expect(jobs()).toHaveLength(3);
+    expect(await jobs()).toHaveLength(3);
   });
 
   it("关闭快速通道或换项目不继承旧授权，规则单独限额，换账号来源后不再投递", async () => {
     const { app, c, event, route, jobs, request, perform } = await setup(true, { perDay: 1 });
     await route(event("om_first", ["ou_lin", "ou_wang"]));
     await route(event("om_second", ["ou_wang"]));
-    expect(jobs()).toMatchObject([{ user: "lin", kind: "first-look" }]);
+    expect(await jobs()).toMatchObject([{ user: "lin", kind: "first-look" }]);
     app.config.members.assist.defaults.uses = ["own"];
-    await perform(jobs()[0].id);
+    await perform((await jobs())[0].id);
     expect(request).not.toHaveBeenCalled();
-    createSpace(app, { id: "another", name: "项目 B", kind: "project" });
-    const changed = saveContext(app, { id: c.id, kind: "situation", spaceId: "another" });
+    await createSpace(app, { id: "another", name: "项目 B", kind: "project" });
+    const changed = await saveContext(app, { id: c.id, kind: "situation", spaceId: "another" });
     expect(changed.knobs.teamFirstLook).toBeFalsy();
-    expect(saveContext(app, { id: c.id, kind: "situation", spaceId: "demo" }).knobs.teamFirstLook).toBeFalsy();
-    expect(saveContext(app, { id: c.id, kind: "situation", knobs: { teamFirstLook: true } }).knobs.teamFirstLook).toBe(true);
-    expect(saveContext(app, { id: c.id, kind: "situation", knobs: { firstLook: false } }).knobs.teamFirstLook).toBeFalsy();
+    expect((await saveContext(app, { id: c.id, kind: "situation", spaceId: "demo" })).knobs.teamFirstLook).toBeFalsy();
+    expect((await saveContext(app, { id: c.id, kind: "situation", knobs: { teamFirstLook: true } })).knobs.teamFirstLook).toBe(true);
+    expect((await saveContext(app, { id: c.id, kind: "situation", knobs: { firstLook: false } })).knobs.teamFirstLook).toBeFalsy();
   });
 
   it("明确绑定的采集身份可用，成员已回答、未加入项目、已停用或今日次数用完时静默", async () => {
     const { app, event, route, jobs } = await setup(true);
-    run(app.db, "insert into lark_people(name,cli_open_id,bot_open_id,updated_at) values(?,?,?,?)", "同名成员", "ou_cli", "ou_lin", new Date().toISOString());
+    await run(app.db, "insert into lark_people(name,cli_open_id,bot_open_id,updated_at) values(?,?,?,?)", "同名成员", "ou_cli", "ou_lin", new Date().toISOString());
     await route({ ...event("om_first", ["ou_cli"]), via: "capture" });
     await route(event("om_wrong", ["ou_cli"]));
     await route(event("om_outside", ["ou_other"]));
-    updateUser(app, "wang", { disabled: true });
+    await updateUser(app, "wang", { disabled: true });
     await route(event("om_inactive", ["ou_wang"]));
     const e = event("om_done");
-    run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,sender_id,create_ms) values(?,?,?,?,?)", "om_reply", "oc_demo", "om_done", "ou_cli", Date.parse(e.at) + 1);
+    await run(app.db, "insert into lark_messages(message_id,chat_id,thread_id,sender_id,create_ms) values(?,?,?,?,?)", "om_reply", "oc_demo", "om_done", "ou_cli", Date.parse(e.at) + 1);
     await route(e);
     app.config.members.assist.defaults.perDay = 1;
     await route(event("om_quota"));
-    expect(jobs()).toMatchObject([{ user: "lin", kind: "first-look" }]);
+    expect(await jobs()).toMatchObject([{ user: "lin", kind: "first-look" }]);
   });
 
   it("只有唯一且核实过的本人绑定能收卡，姓名匹配、重复身份、运行中换绑都跳过", async () => {
     const { app, event, route, jobs, request, perform, send } = await setup(true);
-    unlinkIdentity(app, "lark", "ou_lin");
-    linkIdentity(app, "lin", "lark", "ou_lin", { kind: "alias", verified: false });
+    await unlinkIdentity(app, "lark", "ou_lin");
+    await linkIdentity(app, "lin", "lark", "ou_lin", { kind: "alias", verified: false });
     await route(event("om_name"));
-    linkIdentity(app, "lin", "lark", "ou_lin", { verified: true });
-    linkIdentity(app, "lin", "lark", "ou_another", { verified: true });
+    await linkIdentity(app, "lin", "lark", "ou_lin", { verified: true });
+    await linkIdentity(app, "lin", "lark", "ou_another", { verified: true });
     await route(event("om_duplicate"));
-    expect(jobs()).toEqual([]);
-    unlinkIdentity(app, "lark", "ou_another");
+    expect(await jobs()).toEqual([]);
+    await unlinkIdentity(app, "lark", "ou_another");
     await route(event("om_change"));
-    expect(jobs()).toHaveLength(1);
-    await perform(jobs()[0].id, () => {
-      unlinkIdentity(app, "lark", "ou_lin");
-      linkIdentity(app, "wang", "lark", "ou_lin", { verified: true });
+    expect(await jobs()).toHaveLength(1);
+    await perform((await jobs())[0].id, async () => {
+      await unlinkIdentity(app, "lark", "ou_lin");
+      await linkIdentity(app, "wang", "lark", "ou_lin", { verified: true });
     });
     expect(request).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
@@ -295,10 +295,10 @@ describe("按群跟进的团队私卡", () => {
     const { app, c, event, route, jobs, request, send, perform } = await setup(true);
     const task = async (id: string) => {
       await route(event(id));
-      return jobs().at(-1)!.id;
+      return (await jobs()).at(-1)!.id;
     };
     await perform(await task("om_removed"), () => removeMember(app, "demo", "lin"));
-    addMember(app, "demo", "lin");
+    await addMember(app, "demo", "lin");
     await perform(await task("om_answer"), () => run(app.db,
       "insert into lark_messages(message_id,chat_id,thread_id,sender_id,create_ms) values('om_replied','oc_demo','om_answer','ou_lin',?)", Date.now() + 1));
     await perform(await task("om_quiet"), undefined, "quiet");
@@ -313,23 +313,23 @@ describe("按群跟进的团队私卡", () => {
     await perform(await task("om_off"), () => saveContext(app, { ...c, knobs: { teamFirstLook: false } }));
     expect(request).toHaveBeenCalledOnce();
     expect(send).not.toHaveBeenCalled();
-    expect(jobs()).toHaveLength(7);
+    expect(await jobs()).toHaveLength(7);
   });
 
   it("假 ACP 只为被点名成员跑一次，拿到可用结论后只发给该成员", async () => {
     const { app, route, event, jobs, request, send } = await setup(true);
     const server = await startServer(app, { port: 0, quiet: true });
-    startWorker(app);
+    await startWorker(app);
     try {
       await route(event("om_live"));
-      expect(jobs()).toHaveLength(1);
-      const r = await waitForRun(app, jobs()[0].id);
+      expect(await jobs()).toHaveLength(1);
+      const r = await waitForRun(app, (await jobs())[0].id);
       expect(r, r.error ?? JSON.stringify(r.output)).toMatchObject({ status: "done", output: { delivered: { to: "ephemeral" } } });
       expect(request).toHaveBeenCalledOnce();
       expect(JSON.stringify(request.mock.calls[0][0])).toContain("快速结论 answered");
       expect(JSON.stringify(request.mock.calls[0][0])).not.toMatch(/PRIVATE|ou_owner/);
       expect(send).not.toHaveBeenCalled();
-      expect(jobs()).toHaveLength(1);
+      expect(await jobs()).toHaveLength(1);
     } finally { stopWorker(); await server.close(); }
   }, 60_000);
 });

@@ -23,7 +23,7 @@ try {
   // Keys and model lists are read from there; everything written stays in the scratch database.
   Object.assign(app, { home });
   app.config.materials.judge = args.includes("--local") ? { use: "local", provider: "", model: "" } : args.includes("--model") ? { use: "one", provider: named[0], model: named.slice(1).join("/") } : { use: "follow", provider: "", model: "" };
-  const judge = judgeOf(app, "owner");
+  const judge = await judgeOf(app, "owner");
   if (!judge.ready) throw new Error(`${judge.label}现在用不了：先在 设置 → 后端与模型 → 决策 里配好`);
   console.log(`用 ${judge.label} 判断，发到 ${judge.goes.join("、")}`);
   const scores = await scoreSentences(app, JSON.parse(readFileSync(new URL("../test/fixtures/capture-sentences.json", import.meta.url), "utf8")));

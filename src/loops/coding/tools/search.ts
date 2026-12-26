@@ -1,3 +1,4 @@
+import { seqFilter } from "../../../core/seq.ts";
 import { z } from "zod";
 import type { ToolContext } from "../../../kernel/tools/context.ts";
 import { space, canRead } from "../../../kernel/tools/scope.ts";
@@ -11,13 +12,13 @@ import { spacesFor } from "../../../kernel/tools/turn.ts";
 
 /** A repository space and its index of `branch` (created or refreshed), to search the code as it is on that branch. */
 export async function branchSpaces(ctx: ToolContext, requested: string | null | undefined, branch: string) {
-  const repo = space(ctx, requested);
+  const repo = await space(ctx, requested);
   const idx = await indexBranch(ctx.app, repo, branch);
   return { spaces: [repo, idx.space], idx };
 }
 
 /** Overlays searched without naming a branch: only this run's own delegation's or branch review's (docs/v2/context/code-index.md). */
-export const runOverlays = (ctx: ToolContext) => (ctx.runId ? runOverlaySpaces(ctx.app, ctx.runId).filter((id) => canRead(ctx, id)) : []);
+export const runOverlays = async (ctx: ToolContext) => (ctx.runId ? await seqFilter(await runOverlaySpaces(ctx.app, ctx.runId), (id) => canRead(ctx, id)) : []);
 
 export function registerFindSymbolTool() {
   def({
@@ -29,11 +30,11 @@ export function registerFindSymbolTool() {
     also: { symbol: "name", query: "name" },
     handler: async (ctx, a) => {
       // Without a branch: the repositories' baselines, plus this run's own delegation (docs/v2/context/code-index.md).
-      const ov = a.branch ? { spaces: (await branchSpaces(ctx, a.space, a.branch)).spaces, exclude: [] as string[], overlays: [] as string[] } : withOverlays(ctx.app, spacesFor(ctx, a.space), runOverlays(ctx));
+      const ov = a.branch ? { spaces: (await branchSpaces(ctx, a.space, a.branch)).spaces, exclude: [] as string[], overlays: [] as string[] } : await withOverlays(ctx.app, await spacesFor(ctx, a.space), await runOverlays(ctx));
       const sp = ov.spaces;
       const filter = sp ? `and y.space_id in (${sp.map(() => "?").join(",")})` : ov.exclude.length ? `and y.space_id not in (${ov.exclude.map(() => "?").join(",")})` : "";
       const filterParams = sp ?? ov.exclude;
-      const shadow = shadowedFiles(ctx.app, sp, ov.overlays);
+      const shadow = await shadowedFiles(ctx.app, sp, ov.overlays);
       type Def = { id: number; source_id: string; space_id: string; uri: string; qname: string; kind: string; line_start: number; line_end: number; signature: string };
       // By name and by qualified name as two indexed lookups: `name = ? or qname = ?` in one query
       // scanned every symbol of the spaces (a code space has a million).
@@ -44,7 +45,7 @@ export function registerFindSymbolTool() {
         ...filterParams,
       );
       const seen = new Set<number>();
-      const defs = [...lookup("name"), ...lookup("qname")]
+      const defs = [...await lookup("name"), ...await lookup("qname")]
         .sort((x, y) => x.id - y.id)
         .filter((d) => !seen.has(d.id) && seen.add(d.id) && !shadow.get(d.space_id)?.has(d.uri))
         .slice(0, 20);
@@ -53,9 +54,9 @@ export function registerFindSymbolTool() {
       const at = (r: R) => `${r.uri}:${r.line} 在 ${r.from_qname || "(模块顶层)"} 中`;
       const out = [`定义（${defs.length}）：`, ...defs.map((d) => `- ${d.kind} ${d.qname} @ ${d.uri}:${d.line_start}-${d.line_end} [${d.source_id}]\n  ${truncate(d.signature, 160)}`)];
       for (const d of defs.slice(0, 5)) {
-        const callers = all<R>(ctx.app.db, `${sel} where r.to_source_id = ? and r.to_qname = ? and r.kind = 'call' and s.deleted_at is null limit 40`, d.source_id, d.qname);
-        const callees = all<R>(ctx.app.db, `${sel} where r.source_id = ? and r.from_qname = ? and r.kind = 'call' order by r.line limit 60`, d.source_id, d.qname);
-        const importers = all<R>(ctx.app.db, `${sel} where r.to_source_id = ? and r.kind = 'import' and s.deleted_at is null limit 30`, d.source_id);
+        const callers = await all<R>(ctx.app.db, `${sel} where r.to_source_id = ? and r.to_qname = ? and r.kind = 'call' and s.deleted_at is null limit 40`, d.source_id, d.qname);
+        const callees = await all<R>(ctx.app.db, `${sel} where r.source_id = ? and r.from_qname = ? and r.kind = 'call' order by r.line limit 60`, d.source_id, d.qname);
+        const importers = await all<R>(ctx.app.db, `${sel} where r.to_source_id = ? and r.kind = 'import' and s.deleted_at is null limit 30`, d.source_id);
         out.push(`\n## ${d.qname}（${d.uri}）`);
         out.push(`被调用（已解析 ${callers.length}）：`, ...callers.map((r) => `- ${at(r)}${r.qualifier ? `（${r.qualifier}.${r.to_name}）` : ""}`));
         const inner = callees.filter((r) => r.to_qname);
@@ -65,7 +66,7 @@ export function registerFindSymbolTool() {
         if (importers.length) out.push(`导入此文件的模块：${[...new Set(importers.map((r) => r.uri))].join(", ")}`);
       }
       const short = a.name.split(".").pop()!;
-      const loose = all<R>(
+      const loose = await all<R>(
         ctx.app.db,
         `${sel} where r.to_name = ? and r.kind = 'call' and r.to_qname is null ${filter.replace(/y\./g, "r.")} and s.deleted_at is null limit 40`,
         short,

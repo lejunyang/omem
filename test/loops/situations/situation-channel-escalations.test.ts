@@ -22,9 +22,9 @@ const send = vi.fn(async () => ({ code: 0, data: { message_id: "om_sent" } }));
 const invite = vi.fn(async () => ({ code: 0, data: {} }));
 beforeEach(() => {
   vi.spyOn(inbox, "receive").mockImplementation(async (app, input) => ({
-    thread: getThread(app, input.conversationId!), messageId: null, merged: false, reply: null, started: "new",
-    runId: createRun(app, { kind: "ask", userId: input.userId, title: "测试处理", lane: input.conversationId,
-      input: { conversationId: input.conversationId } }).id,
+    thread: await getThread(app, input.conversationId!), messageId: null, merged: false, reply: null, started: "new",
+    runId: (await createRun(app, { kind: "ask", userId: input.userId, title: "测试处理", lane: input.conversationId,
+      input: { conversationId: input.conversationId } })).id,
   }));
   setLarkClient({ im: { message: { create: send }, chatMembers: { create: invite } } } as never);
 });
@@ -40,18 +40,18 @@ afterEach(() => {
 });
 
 async function setup(step: EscalationStep, disabled = false) {
-  app = disabled ? testApp(testHome({ modules: { disabled: ["lark"] } })) : testApp();
+  app = disabled ? await testApp(await testHome({ modules: { disabled: ["lark"] } })) : await testApp();
   // The main bot's channel instance, as the service registers it when the bot starts (not with the module off).
   if (!disabled) stopLark = registerChannel(app, larkChannelInstance(app, "main"));
-  const context = saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查问题",
+  const context = await saveContext(app, { userId: "owner", kind: "situation", name: "项目 A", note: "调查问题",
     knobs: { instanceKey: "chat", batchMinutes: 0, escalations: [{ id: "manual", scene: "要判断", reason: "manual",
       role: "产品", waitMinutes: 2, steps: [step] }] } });
   await routeSituation(app, context, { key: "start", kind: "message", at: new Date().toISOString(), via: "test",
     chat: { id: "oc_demo", name: "项目 A", kind: "group" },
     message: { id: "om_start", text: "问题", type: "text", mentionsBot: false, mentionsOwner: false } }, "rule");
-  rememberPerson(app, { name: "小王", botOpenId: "ou_demo" });
-  const instance = listSituations(app, "owner", { contextId: context.id })[0];
-  const run = one<{ id: string }>(app.db, "select id from runs where lane=?", instance.conversationId)!;
+  await rememberPerson(app, { name: "小王", botOpenId: "ou_demo" });
+  const instance = (await listSituations(app, "owner", { contextId: context.id }))[0];
+  const run = (await one<{ id: string }>(app.db, "select id from runs where lane=?", instance.conversationId))!;
   return { instance, runId: run.id };
 }
 
@@ -65,15 +65,15 @@ describe("保留升级发送与邀请的渠道边界", () => {
     await escalateSituation(app, instance, "manual", "请核对", runId);
     expect(send).not.toHaveBeenCalled();
     expect(invite).not.toHaveBeenCalled();
-    expect(all(app.db, "select action from audit_events where action='situation.invite'")).toEqual([]);
+    expect(await all(app.db, "select action from audit_events where action='situation.invite'")).toEqual([]);
     // A group member entering is not an acknowledgement of a command that could not be sent.
-    noteEscalationPresence(app, "oc_demo", [{ id: "ou_demo", name: "小王" }], Date.now(), true);
-    const pending = one<{ status: string; step_at: string | null; targets: string; steps: string }>(app.db,
-      "select status,step_at,targets,steps from situation_escalations")!;
+    await noteEscalationPresence(app, "oc_demo", [{ id: "ou_demo", name: "小王" }], Date.now(), true);
+    const pending = (await one<{ status: string; step_at: string | null; targets: string; steps: string }>(app.db,
+      "select status,step_at,targets,steps from situation_escalations"))!;
     const error = "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务";
     expect(pending).toMatchObject({ status: "waiting", step_at: null, targets: "[]" });
     expect(JSON.parse(pending.steps)).toEqual([expect.objectContaining({ kind: step.kind, error, targets: [] })]);
-    const mark = one<{ data: string }>(app.db, "select data from situation_marks where instance_id=? and kind='escalation'", instance.id)!;
+    const mark = (await one<{ data: string }>(app.db, "select data from situation_marks where instance_id=? and kind='escalation'", instance.id))!;
     expect(JSON.parse(mark.data)).toMatchObject({ kind: step.kind, status: "error", error, targets: [] });
   });
 
@@ -88,7 +88,7 @@ describe("保留升级发送与邀请的渠道边界", () => {
     ]);
     expect(invite).toHaveBeenCalledExactlyOnceWith({ path: { chat_id: "oc_demo" },
       params: { member_id_type: "open_id", succeed_type: 1 }, data: { id_list: ["ou_demo"] } });
-    expect(one(app.db, "select action,target,detail from audit_events where action='situation.invite'"))
+    expect(await one(app.db, "select action,target,detail from audit_events where action='situation.invite'"))
       .toMatchObject({ action: "situation.invite", target: "oc_demo", detail: expect.stringContaining(runId) });
   });
 

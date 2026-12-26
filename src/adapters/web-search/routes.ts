@@ -12,7 +12,7 @@ import type { FastifyRequest } from "fastify";
 export function registerWebRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
   server.get("/api/web/research", async req => {
     const query = z.object({ before: z.string().datetime({ offset: true }).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(req.query);
-    return { tasks: researchTasks(app, who(req), query.before, query.limit) };
+    return { tasks: await researchTasks(app, who(req), query.before, query.limit) };
   });
   server.get("/api/web/research/:id", async req => researchStatus(app, (req.params as { id: string }).id, who(req)));
   server.get("/api/web/settings", async () => webSettings(app));
@@ -21,7 +21,7 @@ export function registerWebRoutes(server: FastifyInstance, app: App, who: (req: 
     const known = new Set(providers.map(p => p.id));
     if (search.providers.some(p => !known.has(p.id)) || Object.values(search.order).some(ids => ids.some(id => !known.has(id)))) throw new HttpError(400, "没有这个提供方");
     const next = { ...app.config, web: { search } };
-    saveConfig(next, app.home); Object.assign(app.config, next);
+    await saveConfig(next, app.home); Object.assign(app.config, next);
     return webSettings(app);
   });
   server.put("/api/web/providers/:id/key", async req => {

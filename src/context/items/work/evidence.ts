@@ -13,18 +13,18 @@ import { entryCite, entryCiteClosed, entryCiteOpen, entryCiteText, type EntryCit
  * itself, or another topic of the same group or private chat). The people in that chat already see
  * its messages, so the run may read and cite them although the group is filed in someone else's space.
  */
-export function inAnsweredChat(app: App, answering: string | null | undefined, conversationId: string) {
+export async function inAnsweredChat(app: App, answering: string | null | undefined, conversationId: string) {
   if (!answering) return false;
   if (answering === conversationId) return true;
   const chat = (id: string) => one<{ channel: string; external_id: string | null }>(app.db, "select channel, external_id from conversations where id = ?", id);
-  const a = chat(answering), b = chat(conversationId);
+  const a = await chat(answering), b = await chat(conversationId);
   return !!a?.external_id && !!b?.external_id && a.channel === b.channel && a.external_id.split("#")[0] === b.external_id.split("#")[0];
 }
 
 /** The conversation a run answers (its delivery thread), if any. */
-export function runConversation(app: App, runId: string | null | undefined) {
+export async function runConversation(app: App, runId: string | null | undefined) {
   if (!runId) return null;
-  return one<{ c: string | null }>(app.db, "select coalesce(json_extract(input, '$.conversationId'), json_extract(input, '$.threadId')) c from runs where id = ?", runId)?.c ?? null;
+  return (await one<{ c: string | null }>(app.db, "select coalesce(json_extract(input, '$.conversationId'), json_extract(input, '$.threadId')) c from runs where id = ?", runId))?.c ?? null;
 }
 
 /**
@@ -33,14 +33,14 @@ export function runConversation(app: App, runId: string | null | undefined) {
  * original's. One revoked and one whose original was deleted are told apart, to whoever may read the
  * entry's space; a reader who may not read the entry cannot cite it.
  */
-function checkEntryRef(app: App, e: EntryCite, ref: string, userId: string, scope: string[] | null, allowed: string[] | null, lines: [string | undefined, string | undefined]) {
+async function checkEntryRef(app: App, e: EntryCite, ref: string, userId: string, scope: string[] | null, allowed: string[] | null, lines: [string | undefined, string | undefined]) {
   const space = e.entry.spaceId;
-  if ((scope && !scope.includes(space)) || (allowed && !allowed.includes(space)) || !can(app, userId, "sources.view", space)) throw new HttpError(403, `无权引用空间 ${space} 的来源`);
+  if ((scope && !scope.includes(space)) || (allowed && !allowed.includes(space)) || !await can(app, userId, "sources.view", space)) throw new HttpError(403, `无权引用空间 ${space} 的来源`);
   const closed = entryCiteClosed(e);
   if (closed) throw new HttpError(400, `${closed}：${ref}`);
-  if (entryCiteOpen(app, userId, e) === false) throw new HttpError(403, `无权引用 ${ref}`);
+  if (await entryCiteOpen(app, userId, e) === false) throw new HttpError(403, `无权引用 ${ref}`);
   const [a, b] = lines;
-  if (a && (Number(b ?? a) < Number(a) || Number(b ?? a) > entryCiteText(app, e).split("\n").length)) throw new HttpError(400, `来源行号越界：${ref}`);
+  if (a && (Number(b ?? a) < Number(a) || Number(b ?? a) > (await entryCiteText(app, e)).split("\n").length)) throw new HttpError(400, `来源行号越界：${ref}`);
 }
 
 /**
@@ -49,28 +49,28 @@ function checkEntryRef(app: App, e: EntryCite, ref: string, userId: string, scop
  * cite the chat it is answering and, over its usual spaces, the groups it reads beyond them
  * (auth/chat-readers.ts; a chat only on lines it may see).
  */
-export function validateItemRefs(app: App, refs: string[], userId: string, scope: string[] | null = null, answering?: string | null) {
-  const allowed = accessibleSpaces(app, userId);
+export async function validateItemRefs(app: App, refs: string[], userId: string, scope: string[] | null = null, answering?: string | null) {
+  const allowed = await accessibleSpaces(app, userId);
   for (const ref of refs) {
     const m = /^(src|mem|msg):([A-Za-z0-9_-]+)(?:#L([1-9]\d*)(?:-L([1-9]\d*))?)?$/.exec(ref);
     if (!m || (m[1] !== "src" && m[3])) throw new HttpError(400, `来源格式错误：${ref}`);
     const row = m[1] === "src"
-      ? one<{ space_id: string; lines?: number }>(app.db, "select space_id, length(text)-length(replace(text,char(10),''))+1 as lines from sources where id=? and deleted_at is null", m[2])
+      ? await one<{ space_id: string; lines?: number }>(app.db, "select space_id, length(text)-length(replace(text,char(10),''))+1 as lines from sources where id=? and deleted_at is null", m[2])
       : m[1] === "mem"
-        ? one<{ space_id: string }>(app.db, "select space_id from memories where id=?", m[2])
-        : one<{ space_id: string; conversation_id: string }>(app.db, "select c.space_id, m.conversation_id from messages m join conversations c on c.id=m.conversation_id where m.id=?", m[2]);
+        ? await one<{ space_id: string }>(app.db, "select space_id from memories where id=?", m[2])
+        : await one<{ space_id: string; conversation_id: string }>(app.db, "select c.space_id, m.conversation_id from messages m join conversations c on c.id=m.conversation_id where m.id=?", m[2]);
     if (!row && m[1] === "src") {
-      const e = entryCite(app, m[2]);
+      const e = await entryCite(app, m[2]);
       if (e) {
-        checkEntryRef(app, e, ref, userId, scope, allowed, [m[3], m[4]]);
+        await checkEntryRef(app, e, ref, userId, scope, allowed, [m[3], m[4]]);
         continue;
       }
     }
     if (!row) throw new HttpError(400, `来源不存在或已删除：${ref}`);
-    if ("conversation_id" in row && inAnsweredChat(app, answering, String(row.conversation_id))) continue;
+    if ("conversation_id" in row && await inAnsweredChat(app, answering, String(row.conversation_id))) continue;
     if (m[1] === "src" && answering !== undefined && userId !== OWNER && (!scope || scope.includes(personalSpaceId(userId)))
       && !(allowed && allowed.includes(row.space_id))) {
-      const access = readerAccess(app, userId, m[2]);
+      const access = await readerAccess(app, userId, m[2]);
       if (access && readerSeesLines(access, m[3] ? Number(m[3]) : undefined, m[3] ? Number(m[4] ?? m[3]) : undefined)) continue;
     }
     if ((scope && !scope.includes(row.space_id)) || (allowed && !allowed.includes(row.space_id))) throw new HttpError(403, `无权引用空间 ${row.space_id} 的来源`);
@@ -79,27 +79,27 @@ export function validateItemRefs(app: App, refs: string[], userId: string, scope
 }
 
 /** Read the same range for the label and the excerpt. A chat reader may see only some lines. */
-function citedLines(app: App, userId: string, ref: string) {
+async function citedLines(app: App, userId: string, ref: string) {
   const m = /^src:([A-Za-z0-9_-]+)(?:#L([1-9]\d*)(?:-L?([1-9]\d*))?)?$/.exec(ref);
   if (!m) return null;
-  const s = one<{ title: string; kind: string; text: string; space_id: string }>(app.db, "select title, kind, text, space_id from sources where id = ? and deleted_at is null", m[1]);
+  const s = await one<{ title: string; kind: string; text: string; space_id: string }>(app.db, "select title, kind, text, space_id from sources where id = ? and deleted_at is null", m[1]);
   if (!s) return entryCitedLines(app, userId, m);
   const lines = s.text.split("\n");
   const from = Number(m[2] ?? 1);
   const to = m[2] ? Number(m[3] ?? m[2]) : Math.min(lines.length, 3);
   if (from > to || to > lines.length) return null;
-  if (sourceVisible(app, userId, m[1]) !== true) {
-    const access = readerAccess(app, userId, m[1]);
+  if (await sourceVisible(app, userId, m[1]) !== true) {
+    const access = await readerAccess(app, userId, m[1]);
     if (!access || !readerSeesLines(access, from, to)) return null;
   }
   return { title: s.title, kind: s.kind, spaceId: s.space_id, lines: lines.slice(from - 1, to), numbered: !!m[2] };
 }
 
 /** A share entry's lines for a reader who reads its original through it, under the entry's space; null otherwise. */
-function entryCitedLines(app: App, userId: string, m: RegExpExecArray) {
-  const e = entryCite(app, m[1]);
-  if (!e || entryCiteOpen(app, userId, e) !== true) return null;
-  const lines = entryCiteText(app, e).split("\n");
+async function entryCitedLines(app: App, userId: string, m: RegExpExecArray) {
+  const e = await entryCite(app, m[1]);
+  if (!e || await entryCiteOpen(app, userId, e) !== true) return null;
+  const lines = (await entryCiteText(app, e)).split("\n");
   const from = Number(m[2] ?? 1);
   const to = m[2] ? Number(m[3] ?? m[2]) : Math.min(lines.length, 3);
   if (from > to || to > lines.length) return null;
@@ -111,21 +111,21 @@ function entryCitedLines(app: App, userId: string, m: RegExpExecArray) {
  * the cited lines of a source (chat lines without their time and message id), a memory, or a
  * conversation message. Null when the reference is unavailable to this reader.
  */
-export function refExcerpt(app: App, ref: string, max = 60, userId: string): { title: string; text: string; spaceId: string } | null {
+export async function refExcerpt(app: App, ref: string, max = 60, userId: string): Promise<{ title: string; text: string; spaceId: string } | null> {
   const m = /^(mem|msg):([A-Za-z0-9_-]+)$/.exec(ref);
   const clip = (s: string) => {
     const t = s.replace(/\s+/g, " ").trim();
     return t.length > max ? `${t.slice(0, max)}…` : t;
   };
   if (m?.[1] === "mem") {
-    const r = one<{ text: string; space_id: string }>(app.db, "select content as text, space_id from memories where id = ?", m[2]);
-    return r && can(app, userId, "memories.view", r.space_id) && !isHiddenPrivate(app, userId, "memory", m[2]) ? { title: "记忆", text: clip(r.text), spaceId: r.space_id } : null;
+    const r = await one<{ text: string; space_id: string }>(app.db, "select content as text, space_id from memories where id = ?", m[2]);
+    return r && await can(app, userId, "memories.view", r.space_id) && !await isHiddenPrivate(app, userId, "memory", m[2]) ? { title: "记忆", text: clip(r.text), spaceId: r.space_id } : null;
   }
   if (m?.[1] === "msg") {
-    const r = one<{ text: string; role: string; space_id: string; user_id: string }>(app.db, "select m.text, m.role, c.space_id, c.user_id from messages m join conversations c on c.id = m.conversation_id where m.id = ?", m[2]);
-    return r && canReadConversation(app, userId, r) && can(app, userId, "conversations.view") ? { title: r.role === "user" ? "本人说" : "助理说", text: clip(r.text), spaceId: r.space_id } : null;
+    const r = await one<{ text: string; role: string; space_id: string; user_id: string }>(app.db, "select m.text, m.role, c.space_id, c.user_id from messages m join conversations c on c.id = m.conversation_id where m.id = ?", m[2]);
+    return r && await canReadConversation(app, userId, r) && await can(app, userId, "conversations.view") ? { title: r.role === "user" ? "本人说" : "助理说", text: clip(r.text), spaceId: r.space_id } : null;
   }
-  const s = citedLines(app, userId, ref);
+  const s = await citedLines(app, userId, ref);
   if (!s) return null;
   const picked = s.lines.map((l) =>
     s.kind === "chat"
@@ -139,14 +139,14 @@ export function refExcerpt(app: App, ref: string, max = 60, userId: string): { t
 }
 
 /** Who said it where, which document, what record: the words a citation of `ref` is shown with. */
-export function refName(app: App, ref: string, userId: string): string | null {
+export async function refName(app: App, ref: string, userId: string): Promise<string | null> {
   if (!ref.startsWith("src:")) {
-    const ex = refExcerpt(app, ref, 200, userId);
+    const ex = await refExcerpt(app, ref, 200, userId);
     if (!ex) return null;
     if (ref.startsWith("mem:")) return "记下的记忆";
     return ex.title === "本人说" ? "你之前说的" : "助手之前说的";
   }
-  const ex = citedLines(app, userId, ref);
+  const ex = await citedLines(app, userId, ref);
   if (!ex) return null;
   const title = truncate(ex.title.replace(/[[\]]/g, " ").trim(), 24);
   if (ex.kind !== "chat") return `《${title}》`;

@@ -12,8 +12,8 @@ import { refreshScheduler } from "../kernel/runs/scheduler.ts";
 import { moduleList } from "./module-list.ts";
 import { presets, presetScheduleDefinition, previewPreset, type PresetPlan } from "./presets.ts";
 
-export function requirePresetAccess(app: App, userId: string) {
-  if (!isOwner(app, userId) || !can(app, userId, "settings.system.edit")) throw new HttpError(403, "只有实例管理员可以操作预设");
+export async function requirePresetAccess(app: App, userId: string) {
+  if (!await isOwner(app, userId) || !await can(app, userId, "settings.system.edit")) throw new HttpError(403, "只有实例管理员可以操作预设");
 }
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -30,7 +30,7 @@ function mergePresetPatch(target: Record<string, unknown>, patch: PresetPlan["co
   }
 }
 
-function calculate(app: App, presetId: string, config: Record<string, unknown>) {
+async function calculate(app: App, presetId: string, config: Record<string, unknown>) {
   const configured = databaseSchema.safeParse(config.database ?? {});
   // A staged database switch could leave this process pointing at a different library.
   if (!configured.success || !isDeepStrictEqual(databaseSelection(configured.data), app.config.database)
@@ -38,8 +38,8 @@ function calculate(app: App, presetId: string, config: Record<string, unknown>) 
     throw new HttpError(409, "数据连接设置已变化，重新打开该库后再预览预设");
 
   // The normal schedule view omits rows owned by disabled modules.
-  const schedules = all<{ id: string; kind: string; enabled: number; scoped: number; cron: string; config: string }>(app.db,
-    "select id,kind,enabled,case when space_id is null then 0 else 1 end as scoped,cron,config from schedules order by id")
+  const schedules = (await all<{ id: string; kind: string; enabled: number; scoped: number; cron: string; config: string }>(app.db,
+    "select id,kind,enabled,case when space_id is null then 0 else 1 end as scoped,cron,config from schedules order by id"))
     .map(row => ({ ...row, enabled: !!row.enabled, scoped: !!row.scoped }));
   // No connection attempt, token lookup or configuration changes just to generate a setup hint.
   const connectedChannels = channelList(app).map(c => c.provider);
@@ -53,8 +53,8 @@ function publicPlan(p: PresetPlan) {
   return { presetId, revision, status, phases, requiresRestart, changes, conflicts, channels, warnings };
 }
 
-export function listPresets(app: App, userId: string) {
-  requirePresetAccess(app, userId);
+export async function listPresets(app: App, userId: string) {
+  await requirePresetAccess(app, userId);
   const raw = readConfigDocument(app.home);
   return {
     presets: presets.map(({ id, label }) => ({ id, label })),
@@ -62,9 +62,9 @@ export function listPresets(app: App, userId: string) {
   };
 }
 
-export function previewPresetApplication(app: App, userId: string, presetId: string) {
-  requirePresetAccess(app, userId);
-  return publicPlan(calculate(app, presetId, readConfigDocument(app.home)).plan);
+export async function previewPresetApplication(app: App, userId: string, presetId: string) {
+  await requirePresetAccess(app, userId);
+  return publicPlan((await calculate(app, presetId, readConfigDocument(app.home))).plan);
 }
 
 function validateCandidate(raw: Record<string, unknown>) {
@@ -89,11 +89,11 @@ export type PresetApplyReceipt = {
 };
 
 /** editConfigDocument 在回调返回后才写文件。写入失败时，外层事务回滚定时改动。 */
-export function applyPreset(app: App, userId: string, presetId: string, revision: string): PresetApplyReceipt {
-  requirePresetAccess(app, userId);
+export async function applyPreset(app: App, userId: string, presetId: string, revision: string): Promise<PresetApplyReceipt> {
+  await requirePresetAccess(app, userId);
   if (!/^[a-f0-9]{64}$/.test(revision)) throw new HttpError(400, "请先预览并提供本次预览的版本");
-  const result = tx(app.db, () => editConfigDocument<PresetApplyReceipt>(app.home, raw => {
-    const { plan, schedules } = calculate(app, presetId, raw);
+  const result = await tx(app.db, () => editConfigDocument<PresetApplyReceipt>(app.home, async raw => {
+    const { plan, schedules } = await calculate(app, presetId, raw);
     if (plan.revision !== revision) throw new HttpError(409, "预设涉及的设置已变化，请重新预览");
     if (plan.status === "blocked") throw new HttpError(409, "预设存在阻止应用的冲突，请先检查预览");
     const configChanges = plan.changes.filter(change => change.phase === "config").length;
@@ -107,16 +107,16 @@ export function applyPreset(app: App, userId: string, presetId: string, revision
     for (const { id, kind, expectedEnabled, nextEnabled } of plan.schedules) {
       const row = schedules.find(s => s.id === id);
       const changed = expectedEnabled === null
-        ? insertScheduleIfMissing(app.db, { id, kind, cron: presetScheduleDefinition(id)!.cron, enabled: nextEnabled })
-        : run(app.db, `update schedules set enabled=?,last_run_at=case when enabled=0 then ? else last_run_at end
+        ? await insertScheduleIfMissing(app.db, { id, kind, cron: presetScheduleDefinition(id)!.cron, enabled: nextEnabled })
+        : (await run(app.db, `update schedules set enabled=?,last_run_at=case when enabled=0 then ? else last_run_at end
             where id=? and kind=? and enabled=? and cron=? and config=? and space_id is null`,
-          Number(nextEnabled), at, id, kind, Number(expectedEnabled), row!.cron, row!.config).changes;
+          Number(nextEnabled), at, id, kind, Number(expectedEnabled), row!.cron, row!.config)).changes;
       if (changed) scheduleChanges++;
       else skipped.push({ id, reason: "manual-change" });
     }
     const status = configChanges || scheduleChanges ? "saved" : "unchanged";
     return { changed: configChanges > 0, result: { presetId, status, requiresRestart, skipped, configChanges, scheduleChanges } };
   }));
-  if (result.scheduleChanges) refreshScheduler(app);
+  if (result.scheduleChanges) await refreshScheduler(app);
   return result;
 }

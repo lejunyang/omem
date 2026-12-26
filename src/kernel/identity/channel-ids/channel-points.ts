@@ -16,7 +16,7 @@ export type ConfiguredChannelIdentity = {
    */
   resolve(app: App, externalId: string, ownerUserId: string): ConfiguredIdentity | null;
   /** The id the channel's main bot reaches this person by, from their recorded identities; undefined without one. */
-  directId?(app: App, userId: string): string | undefined;
+  directId?(app: App, userId: string): string | undefined | Promise<string | undefined>;
 };
 
 declare module "../../modules/extension-points.ts" {
@@ -30,5 +30,5 @@ export const configuredChannelIdentityOf = (channel: string): ConfiguredChannelI
   registeredExtensions("configuredChannelIdentity").find((r) => r.handler.channel === channel)?.handler ?? null;
 
 /** The id the channel's main bot reaches a person by (a Feishu open_id in its app); undefined without one or without the channel's code. */
-export const channelDirectId = (app: App, channel: string, userId: string): string | undefined =>
-  configuredChannelIdentityOf(channel)?.directId?.(app, userId);
+export const channelDirectId = async (app: App, channel: string, userId: string): Promise<string | undefined> =>
+  await configuredChannelIdentityOf(channel)?.directId?.(app, userId);

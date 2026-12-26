@@ -9,9 +9,9 @@ import { setLarkBotClient } from "../../../../src/adapters/channels/lark/message
 import { startServer } from "../../../../src/app/http/server.ts";
 import "../../../../src/adapters/channels/lark/hooks/chat.ts";
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 const input = { appId: "cli_project", appSecret: " test-secret ", ownerOpenId: "ou_member", brand: "lark" as const };
-beforeEach(() => { app = testApp(); syncModules({ modules: { disabled: [] } }); });
+beforeEach(async () => { app = await testApp(); syncModules({ modules: { disabled: [] } }); });
 afterEach(() => { vi.restoreAllMocks(); setLarkBotClient("project", null); syncModules({ modules: { disabled: [] } }); app.db.close(); });
 
 it("列表通过扩展点取机器人名，未连接时保留配置名和 connected=false", async () => {
@@ -25,7 +25,7 @@ it("列表通过扩展点取机器人名，未连接时保留配置名和 connec
 });
 
 it("创建助手通过扩展点验证凭据、保存密钥并启动成员自己的机器人", async () => {
-  const userId = createUser(app, { name: "小王" }).id;
+  const userId = (await createUser(app, { name: "小王" })).id;
   testLarkConfig(app).enabled = true;
   const channel = assistantChannel("lark")!;
   const check = vi.spyOn(channel, "checkApp").mockResolvedValue({ missingScopes: [], error: "应用不可用" });

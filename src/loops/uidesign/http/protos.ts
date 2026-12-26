@@ -1,7 +1,8 @@
+import { seqMap } from "../../../core/seq.ts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { one } from "../../../core/db.ts";
+import { one, dbTurn } from "../../../core/db.ts";
 import { accessibleSpaces, canWrite, nameForOthers, OWNER } from "../../../core/users.ts";
 import { HttpError } from "../../../core/util.ts";
 import { can } from "../../../kernel/identity/permissions.ts";
@@ -29,23 +30,23 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
    * the prototyper is at work, and which buttons the viewer gets — the same rules protos.ts and
    * promote.ts apply when the button is pressed (confirm, drop, promote, stage, continue).
    */
-  const forWeb = <P extends UiProto>(p: P, userId: string) => {
-    const spaces = accessibleSpaces(app, userId);
-    const item = p.itemId ? findItem(app, p.itemId) : null;
-    const st = p.runId ? one<{ status: string }>(app.db, "select status from runs where id = ?", p.runId)?.status : null;
+  const forWeb = async <P extends UiProto>(p: P, userId: string) => {
+    const spaces = await accessibleSpaces(app, userId);
+    const item = p.itemId ? await findItem(app, p.itemId) : null;
+    const st = p.runId ? (await one<{ status: string }>(app.db, "select status from runs where id = ?", p.runId))?.status : null;
     const owner = userId === OWNER;
-    const mayProto = owner || can(app, userId, "uidesign.proto", p.repoSpaceId);
+    const mayProto = owner || await can(app, userId, "uidesign.proto", p.repoSpaceId);
     return {
       ...p,
-      createdByName: nameForOthers(app, p.createdBy),
-      designerName: p.designer ? nameForOthers(app, p.designer) : null,
+      createdByName: await nameForOthers(app, p.createdBy),
+      designerName: p.designer ? await nameForOthers(app, p.designer) : null,
       itemTitle: item && (!spaces || spaces.includes(item.spaceId)) ? item.title : null,
       busy: st === "queued" || st === "running",
       can: {
         confirm: owner || userId === p.createdBy || (!!p.designer && userId === p.designer),
         drop: owner || userId === p.createdBy,
-        promote: (owner || can(app, userId, "code.delegate", p.repoSpaceId)) && canWrite(app, userId, p.repoSpaceId),
-        stage: owner || userId === p.createdBy || userId === p.designer || userId === p.promote?.by || (can(app, userId, "code.delegate", p.repoSpaceId) && canWrite(app, userId, p.repoSpaceId)),
+        promote: (owner || await can(app, userId, "code.delegate", p.repoSpaceId)) && await canWrite(app, userId, p.repoSpaceId),
+        stage: owner || userId === p.createdBy || userId === p.designer || userId === p.promote?.by || (await can(app, userId, "code.delegate", p.repoSpaceId) && await canWrite(app, userId, p.repoSpaceId)),
         continue: userId === p.createdBy || userId === p.designer || mayProto,
       },
     };
@@ -53,12 +54,12 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
   /** One prototype with its versions and where its four completion stages stand. */
   const view = async (req: FastifyRequest) => {
     // Scene links as they are now, by the address the viewer came in on (protos.ts withSceneLinks).
-    const p = await withSceneLinks(app, readProto(app, who(req), id(req)), String(req.headers["x-forwarded-host"] ?? req.headers.host ?? ""));
+    const p = await withSceneLinks(app, await readProto(app, who(req), id(req)), String(req.headers["x-forwarded-host"] ?? req.headers.host ?? ""));
     const progress = protoStages(p);
-    const named = progress.steps.map((s) => (s.record ? { ...s, record: { ...s.record, byName: s.record.by === "host" ? "宿主" : nameForOthers(app, s.record.by) } } : s));
+    const named = await seqMap(progress.steps, async (s) => (s.record ? { ...s, record: { ...s.record, byName: s.record.by === "host" ? "宿主" : await nameForOthers(app, s.record.by) } } : s));
     // The delivery package of the confirmed version, as the host writes it (also kept as the run's artifact).
     const confirmed = p.confirmedVersion ? p.versions.find((v) => v.seq === p.confirmedVersion) : undefined;
-    return { ...forWeb(p, who(req)), progress: { ...progress, steps: named }, packageText: confirmed ? deliveryPackage(app, p, confirmed) : null };
+    return { ...await forWeb(p, who(req)), progress: { ...progress, steps: named }, packageText: confirmed ? await deliveryPackage(app, p, confirmed) : null };
   };
   server.get("/api/uidesign/protos", async (req) => {
     const q = parse(z.object({
@@ -66,13 +67,13 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
       status: z.enum(["drafting", "review", "confirmed", "dropped"]).optional(),
       limit: z.coerce.number().int().min(1).max(200).optional(),
     }), req.query);
-    return listProtos(app, who(req), { spaceId: q.space, status: q.status, limit: q.limit }).map((p) => forWeb(p, who(req)));
+    return seqMap(await listProtos(app, who(req), { spaceId: q.space, status: q.status, limit: q.limit }), (p) => forWeb(p, who(req)));
   });
-  server.get("/api/uidesign/protos/:id", async (req) => {
-    readProto(app, who(req), id(req));
+  server.get("/api/uidesign/protos/:id", async (req) => dbTurn(async () => {
+    await readProto(app, who(req), id(req));
     await settleProtoPromotion(app, id(req));
     return view(req);
-  });
+  }));
   server.post("/api/uidesign/protos/:id/confirm", async (req) => {
     const b = parse(z.object({ version: z.number().int().min(1).optional() }), req.body);
     const r = await confirmProto(app, who(req), id(req), b.version);
@@ -90,7 +91,7 @@ export function registerUiDesignProtoRoutes(server: FastifyInstance, app: App, w
   });
   server.post("/api/uidesign/protos/:id/stage", async (req) => {
     const b = parse(z.object({ stage: z.enum(["confirmed", "migrated", "integrated", "gated"]), note: z.string().trim().min(1).max(2000) }), req.body);
-    recordStage(app, id(req), b.stage, { kind: "person", userId: who(req) }, { note: b.note });
+    await recordStage(app, id(req), b.stage, { kind: "person", userId: who(req) }, { note: b.note });
     return view(req);
   });
 }

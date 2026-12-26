@@ -10,8 +10,8 @@ import { createRun, getRun, runEvents } from "../../../../src/kernel/agent/run/r
 import { testApp } from "../../../helpers.ts";
 
 let app: App, log: string;
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
   useKeyHome(app.home);
   setKey(app.home, "example", "example-key");
@@ -27,10 +27,10 @@ afterEach(() => app.db.close());
 
 const go = async (use: string[]) => {
   app.config.agents.policy = policySchema.parse({ classes: { agents: { use: use.map(id => `ai:${id}`), order: "fixed", strict: true } } });
-  const run = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "整理", input: {} });
+  const run = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "整理", input: {} });
   const result = await runRole(app, { role: "assistant", runId: run.id, spaceId: "personal", task: "整理本月的报销材料", userId: "owner", requiredTools: [],
     onEvent: (e) => { if (e.type === "status") said.push(e.text); } });
-  return { result, run: getRun(app, run.id) };
+  return { result, run: await getRun(app, run.id) };
 };
 let said: string[] = [];
 beforeEach(() => { said = []; });
@@ -47,7 +47,7 @@ it("限额 key 的会话满了，剩下的先交给允许范围里不限额的 A
   const last = prompts().at(-1)!;
   expect(last).toMatch(/<handover>\n交接：做到第 \d+ 步\n<\/handover>/);
   expect(last).toContain("整理本月的报销材料");
-  expect(runEvents(app, run.id).some(e => e.type === "status" && /出错|不可用/.test(String((e.data as { text?: string }).text)))).toBe(false);
+  expect((await runEvents(app, run.id)).some(e => e.type === "status" && /出错|不可用/.test(String((e.data as { text?: string }).text)))).toBe(false);
 }, 60_000);
 
 it("范围里只有限额的 AI 时，留在原来的 key 上换新会话", async () => {

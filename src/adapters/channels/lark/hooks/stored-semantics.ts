@@ -39,44 +39,44 @@ extend("lark", "storedChannelSemantics", {
     // The main bot's `ownerOpenId` is the installation's owner's; an extra bot's never stands in for it.
     return { primary: owner ? larkMainIds(app).ownerOpenId : null, extra };
   },
-  capturedGroup(app, chatId) {
-    const cursor = one<{ kind: string; chat_mode: string }>(app.db, "select kind,chat_mode from lark_cursors where chat_id=?", chatId);
+  async capturedGroup(app, chatId) {
+    const cursor = await one<{ kind: string; chat_mode: string }>(app.db, "select kind,chat_mode from lark_cursors where chat_id=?", chatId);
     const mode = cursor?.kind || cursor?.chat_mode;
     if (mode) return mode === "group" || mode === "topic";
   },
-  speakersFrom(app, sourceId, from) {
-    return all<{ sender_id: string }>(app.db,
+  async speakersFrom(app, sourceId, from) {
+    return (await all<{ sender_id: string }>(app.db,
       `select distinct m.sender_id from lark_messages m where m.sender_kind in ('user','owner') and m.sender_id is not null
         and m.message_id in (select message_id from lark_message_lines where source_id=? and line>=?
           union select message_id from lark_messages where source_id=? and line>=?)
         and not exists(select 1 from chat_reads c where c.chat_id=m.chat_id and c.message_id=m.message_id and c.source_id<>?)`,
-      sourceId, from, sourceId, from, sourceId).map(s => s.sender_id);
+      sourceId, from, sourceId, from, sourceId)).map(s => s.sender_id);
   },
-  participatedSince(app, chatId, userId, ids, since) {
+  async participatedSince(app, chatId, userId, ids, since) {
     if (typeof since !== "number") {
       const { sourceId, from } = since;
       let spoke = false;
-      for (const m of iterate<{ sender_id: string; self: number; mentions: string }>(app.db,
+      for await (const m of iterate<{ sender_id: string; self: number; mentions: string }>(app.db,
         `select m.sender_id, m.mentions, case when m.sender_kind='owner' and ?=1
           and not exists(select 1 from identities i where i.channel='lark' and i.external_id=m.sender_id and i.user_id<>?)
           then 1 else 0 end self
          from lark_messages m
          where m.chat_id=? and m.message_id in (select message_id from lark_message_lines where source_id=? and line>=?
            union select message_id from lark_messages where source_id=? and line>=?)`,
-        Number(isOwner(app, userId)), userId, chatId, sourceId, from, sourceId, from)) {
+        Number(await isOwner(app, userId)), userId, chatId, sourceId, from, sourceId, from)) {
         if (JSON.parse(m.mentions).some((mention: { id: string }) => ids.has(mention.id))) return "mentioned";
         if (m.self || ids.has(m.sender_id)) spoke = true;
       }
       return spoke && "spoke";
     }
     // 消息行各份副本共用，标的“本人”只指实例本人；成员按下面自己的 id 认。
-    if (isOwner(app, userId) && one(app.db, `select 1 from lark_messages m where m.chat_id=? and m.create_ms>? and m.sender_kind='owner'
+    if (await isOwner(app, userId) && await one(app.db, `select 1 from lark_messages m where m.chat_id=? and m.create_ms>? and m.sender_kind='owner'
         and not exists(select 1 from identities i where i.channel='lark' and i.external_id=m.sender_id and i.user_id<>?) limit 1`,
       chatId, since, userId)) return "spoke";
     if (!ids.size) return false;
     for (const id of ids)
-      if (one(app.db, "select 1 from lark_messages where sender_id=? and chat_id=? and create_ms>? limit 1", id, chatId, since)) return "spoke";
-    for (const m of iterate<{ mentions: string }>(app.db, "select mentions from lark_messages where chat_id=? and create_ms>? and mentions!='[]'", chatId, since))
+      if (await one(app.db, "select 1 from lark_messages where sender_id=? and chat_id=? and create_ms>? limit 1", id, chatId, since)) return "spoke";
+    for await (const m of iterate<{ mentions: string }>(app.db, "select mentions from lark_messages where chat_id=? and create_ms>? and mentions!='[]'", chatId, since))
       if (JSON.parse(m.mentions).some((mention: { id: string }) => ids.has(mention.id))) return "mentioned";
     return false;
   },

@@ -1,3 +1,4 @@
+import { seqEach } from "../../src/core/seq.ts";
 import { z } from "zod";
 import type { PluginApi, PluginContext, PluginStore } from "../../src/kernel/modules/plugins/types.ts";
 import { material, expression, useMaterials } from "./materials.ts";
@@ -54,7 +55,7 @@ function gradeItem(it: Item, raw: unknown): { given: string; score: number | nul
   return { given, score: given ? null : 0 };
 }
 
-function grade(ctx: PluginContext & { blockId: string }, data: Quiz, answers: Record<string, unknown>) {
+async function grade(ctx: PluginContext & { blockId: string }, data: Quiz, answers: Record<string, unknown>) {
   const at = new Date().toISOString();
   const items: ItemResult[] = [];
   const lines: string[] = [];
@@ -62,8 +63,8 @@ function grade(ctx: PluginContext & { blockId: string }, data: Quiz, answers: Re
     const { given, score } = gradeItem(it, answers[it.id!]);
     const correct = score === null ? null : it.type === "dictation" ? score >= 0.9 : score >= PASS;
     const attempt: Attempt = { block: ctx.blockId, item: it.id!, type: it.type, skill: it.skill, level: it.level, points: it.points, prompt: promptOf(it), given, expected: expectedOf(it), score, correct, errorTags: [], feedback: "", at, expression: it.material && it.expression ? { ...it.expression, material: it.material } : undefined };
-    ctx.store.put("attempts", `${ctx.blockId}:${it.id}`, attempt);
-    applyAttempt(ctx.store, attempt);
+    await ctx.store.put("attempts", `${ctx.blockId}:${it.id}`, attempt);
+    await applyAttempt(ctx.store, attempt);
     items.push({ id: it.id!, correct, score, given, expected: expectedOf(it), explanation: it.explanation, pending: score === null });
     const mark = score === null ? "待你评分" : it.type === "dictation" ? `${Math.round(score * 100)}%${correct ? " ✓" : " ✗"}` : correct ? "✓" : "✗";
     const pts = it.points.length ? `（${it.points.join(", ")}）` : "";
@@ -76,7 +77,7 @@ function grade(ctx: PluginContext & { blockId: string }, data: Quiz, answers: Re
   const grading = pending.length ? `先用 english_grade(block_id="${ctx.blockId}") 给待评的题打分并写点评，再` : "";
   const settings = ctx.settings();
   const target = Number(settings.quizSize) * 3;
-  const left = ctx.store.count("bank");
+  const left = await ctx.store.count("bank");
   // From the bank the next set is drawn at once; the tutor's part is to comment and keep the bank stocked.
   const tail =
     settings.source === "bank"
@@ -115,16 +116,16 @@ const lessonDay = (ctx: PluginContext) => new Date().toLocaleDateString("sv-SE",
 const lessonLink = (date: string) => `#/plugin/english?lesson=${date}`;
 const lessonBankKey = (date: string, i: number) => `${date}:${i + 1}`;
 
-function dropLessonBank(store: PluginStore, lesson: Lesson) {
-  lesson.quiz.items.forEach((_, i) => store.delete("bank", lessonBankKey(lesson.date, i)));
+async function dropLessonBank(store: PluginStore, lesson: Lesson) {
+  await seqEach(lesson.quiz.items, (_, i) => store.delete("bank", lessonBankKey(lesson.date, i)));
 }
 
-function makeRoomForLesson(store: PluginStore, itemCount: number) {
-  const excess = store.count("bank") + itemCount - BANK_MAX;
+async function makeRoomForLesson(store: PluginStore, itemCount: number) {
+  const excess = await store.count("bank") + itemCount - BANK_MAX;
   if (excess <= 0) return;
   // Keep ordinary bank questions. Older lesson questions remain playable from their dated lesson.
-  const older = store.list<BankEntry>("bank", { limit: BANK_MAX + 20 }).reverse().filter(r => r.data.lessonDate);
-  for (const r of older.slice(0, excess)) store.delete("bank", r.key);
+  const older = (await store.list<BankEntry>("bank", { limit: BANK_MAX + 20 })).reverse().filter(r => r.data.lessonDate);
+  for (const r of older.slice(0, excess)) await store.delete("bank", r.key);
 }
 
 function bankItem(it: Item) {
@@ -161,13 +162,13 @@ export function speakingInstructions(b: SpeakingBlock, o: { level: string | null
     .join("\n");
 }
 
-function gradeSpeaking(ctx: PluginContext & { blockId: string }, data: SpeakingBlock, answers: Record<string, unknown>) {
+async function gradeSpeaking(ctx: PluginContext & { blockId: string }, data: SpeakingBlock, answers: Record<string, unknown>) {
   const a = speakingAnswer.safeParse(answers);
   if (!a.success) throw new Error("口语练习的记录格式不对");
   const transcript = a.data.transcript.map((t) => ({ role: t.role, text: t.text.trim() })).filter((t) => t.text);
   if (!transcript.some((t) => t.role === "user")) throw new Error("这次还没有说话，没有可以交给陪练的记录");
   const record: SpeakingRecord = { scene: data.scene, material: data.material, goal: data.goal, startedAt: a.data.startedAt, endedAt: a.data.endedAt, model: a.data.model, transcript, assessment: null };
-  ctx.store.put("speaking", ctx.blockId, record);
+  await ctx.store.put("speaking", ctx.blockId, record);
   const minutes = Math.max(1, Math.round((Date.parse(a.data.endedAt) - Date.parse(a.data.startedAt)) / 60_000) || 1);
   const message = [
     `【口语练习】${data.scene}，约 ${minutes} 分钟，学习者说了 ${transcript.filter((t) => t.role === "user").length} 段。${data.goal ? `这次想练：${data.goal}。` : ""}`,
@@ -187,7 +188,7 @@ export default function register(api: PluginApi) {
     description:
       "在练习页上交给本人一组英语题（1–20 题，通常 6–12 题），本人做完一次提交。题型：choice（中选英、英选中、听音选意，可带 audio）、cloze（句子填空）、dictation（听写，audio 是原句）、translate（句子翻译，由你评分）。每题标 skill、level、points。交出后这一轮只说一句开场白，不要在文字里重复题目。",
     schema: quiz,
-    prepare: (q, ctx, warnings) => {
+    prepare: async (q, ctx, warnings) => {
       const used = new Set<string>();
       const items = q.items.map((it, i) => {
         checkItem(it, i);
@@ -196,7 +197,7 @@ export default function register(api: PluginApi) {
         used.add(id);
         return { ...it, id, points: it.points.map((p) => p.trim().toLowerCase()).filter(Boolean) };
       });
-      useMaterials(ctx, items, warnings, new Date().toISOString());
+      await useMaterials(ctx, items, warnings, new Date().toISOString());
       return { ...q, items };
     },
     publicView: (q) => ({
@@ -228,8 +229,8 @@ export default function register(api: PluginApi) {
     description:
       "在练习页上放一次英语口语练习：本人和语音模型按场景对话（语音模型扮演场景里的另一个人，卡住时可以用中文问），结束后对话记录作为下一条消息回来，你用 english_speaking_grade 评价。本人想练口语、或你觉得该练说的时候用；交出后这一轮只说一句开场白。",
     schema: speakingBlock,
-    prepare: (b, ctx, warnings) => {
-      useMaterials(ctx, [b], warnings, new Date().toISOString());
+    prepare: async (b, ctx, warnings) => {
+      await useMaterials(ctx, [b], warnings, new Date().toISOString());
       return b;
     },
     grade: gradeSpeaking,
@@ -242,7 +243,7 @@ export default function register(api: PluginApi) {
     schema: z.object({ session_id: z.string(), ...speakingBlock.shape }),
     page: true,
     write: true,
-    handler: (ctx, a) => JSON.stringify({ blockId: ctx.present("speaking", { scene: a.scene, goal: a.goal || undefined, material: a.material }, a.session_id) }),
+    handler: async (ctx, a) => JSON.stringify({ blockId: await ctx.present("speaking", { scene: a.scene, goal: a.goal || undefined, material: a.material }, a.session_id) }),
   });
 
   api.tool({
@@ -250,11 +251,11 @@ export default function register(api: PluginApi) {
     description: "一次口语练习给语音模型的说明：场景、本人的口语水平、正在练的说法、口音（页面开始对话前取）。",
     schema: z.object({ block_id: z.string() }),
     page: true,
-    handler: (ctx, a) => {
-      const block = ctx.block(a.block_id);
+    handler: async (ctx, a) => {
+      const block = await ctx.block(a.block_id);
       if (!block || block.kind !== "speaking") throw new Error(`没有这次口语练习：${a.block_id}`);
       if (block.status !== "open") throw new Error("这次口语练习已经交过了；再练一次会新开一次");
-      const s = snapshot(ctx.store);
+      const s = await snapshot(ctx.store);
       const speaking = s.skills.find((k) => k.skill === "speaking");
       const level = speaking?.attempts ? speaking.level : s.total ? s.skills.filter((k) => k.attempts).sort((x, y) => y.attempts - x.attempts)[0]?.level ?? null : null;
       // Weak phrases and words make good material; grammar points do not read out as expressions.
@@ -275,26 +276,26 @@ export default function register(api: PluginApi) {
       points: z.array(z.object({ point: z.string().max(60), expression: expression.optional(), correct: z.boolean(), error_tag: z.string().max(30).optional() })).max(15).default([]),
     }),
     write: true,
-    handler: (ctx, a) => {
-      const block = ctx.block(a.block_id);
+    handler: async (ctx, a) => {
+      const block = await ctx.block(a.block_id);
       if (!block || block.kind !== "speaking") return `没有这次口语练习：${a.block_id}`;
       if (block.status !== "submitted" || !block.result) return "这次口语练习本人还没有交";
       const at = new Date().toISOString();
       const source = (block.data as SpeakingBlock).material;
       const assessment: SpeakingAssessment = { material: source, level: a.level, scores: { ...a.scores }, review: a.review, at };
       const first = !(block.result as SpeakingRecord).assessment;
-      ctx.setBlockResult(a.block_id, { ...block.result, assessment });
-      const record = ctx.store.get<SpeakingRecord>("speaking", a.block_id);
-      if (record) ctx.store.put("speaking", a.block_id, { ...record, assessment });
+      await ctx.setBlockResult(a.block_id, { ...block.result, assessment });
+      const record = await ctx.store.get<SpeakingRecord>("speaking", a.block_id);
+      if (record) await ctx.store.put("speaking", a.block_id, { ...record, assessment });
       // A second assessment of the same practice corrects the first; it does not count twice.
       if (first) {
-        applySpeaking(ctx.store, a.level, at);
+        await applySpeaking(ctx.store, a.level, at);
         const given = a.scores as Record<string, number | null>;
         const known = DIMENSIONS.map((d) => given[d]).filter((v): v is number => typeof v === "number");
         const score = known.length ? known.reduce((x, y) => x + y, 0) / known.length / 5 : 0.5;
         for (const p of a.points) {
           const point = p.point.trim().toLowerCase();
-          if (point) applyPoint(ctx.store, point, p.correct, p.correct ? Math.max(score, PASS) : Math.min(score, 0.5), p.error_tag ? [p.error_tag.trim().toLowerCase()] : [], at, source && p.expression ? { ...p.expression, material: source } : undefined);
+          if (point) await applyPoint(ctx.store, point, p.correct, p.correct ? Math.max(score, PASS) : Math.min(score, 0.5), p.error_tag ? [p.error_tag.trim().toLowerCase()] : [], at, source && p.expression ? { ...p.expression, material: source } : undefined);
         }
       }
       return `已记下评价（${a.level}${first ? `，口语水平和 ${a.points.length} 个知识点已更新` : "，改了上一次的评价"}）。`;
@@ -306,13 +307,13 @@ export default function register(api: PluginApi) {
     description: "本人的英语学习画像：各技能的分数和等级、近 7 天与之前的正确率、薄弱知识点、该复习的知识点、常见错误类型、近 14 天的练习量。出题前先看它。",
     schema: z.object({ format: z.enum(["text", "json"]).default("text") }),
     page: true,
-    handler: (ctx, a) => {
-      const s = snapshot(ctx.store);
+    handler: async (ctx, a) => {
+      const s = await snapshot(ctx.store);
       const settings = ctx.settings();
       const date = lessonDay(ctx);
-      const current = ctx.store.get<Lesson>("lessons", date);
+      const current = await ctx.store.get<Lesson>("lessons", date);
       const todayLesson = { date, ready: !!current, theme: current?.theme, link: lessonLink(date) };
-      const recentScenes = ctx.store.list<Lesson>("lessons", { limit: 7 }).map(r => r.data.speaking.scene);
+      const recentScenes = (await ctx.store.list<Lesson>("lessons", { limit: 7 })).map(r => r.data.speaking.scene);
       if (a.format === "json") return JSON.stringify({ ...s, settings, todayLesson, recentScenes });
       const materials = `材料空间：${Array.isArray(settings.materialSpaces) && settings.materialSpaces.length ? settings.materialSpaces.join("、") : "未选择，用画像和场景练习"}。最近用过：${s.recentMaterials.slice(0, 15).map(m => `${m.ref}（${m.title}，${m.lastUsedAt.slice(0, 10)}）`).join("、") || "无"}`;
       return `${snapshotText(s)}\n${materials}\n今日学习（${date}）：${current?.theme ?? "待生成"}。最近课程场景：${recentScenes.join("、") || "无"}。\n本人的设置：出题方式 ${settings.source === "bank" ? "题库（本人从题库取下一组，你负责点评和补题）" : "陪练现出（每组由你用 english_quiz 出）"}，每组 ${settings.quizSize} 题，每天目标 ${settings.dailyGoal} 题。`;
@@ -325,15 +326,15 @@ export default function register(api: PluginApi) {
       "往题库里加题，供本人点“下一组”时直接取（出题方式是题库时用）。题目格式和 english_quiz 的 items 一样（不用写 id）；scene 写这批题的场景，和本人选的场景名一致（如“餐厅点餐”），不限场景的留空。宿主按画像从题库挑题：薄弱和该复习的知识点优先、难度贴近本人等级，所以 points 和 level 要标准。",
     schema: z.object({ scene: z.string().max(40).default(""), items: z.array(item).min(1).max(40) }),
     write: true,
-    handler: (ctx, a) => {
-      const have = ctx.store.count("bank");
+    handler: async (ctx, a) => {
+      const have = await ctx.store.count("bank");
       if (have + a.items.length > BANK_MAX) return `题库最多 ${BANK_MAX} 题，现在有 ${have} 题；少加一些，或等本人做掉一部分再补。`;
       a.items.forEach((it, i) => checkItem(it, i));
       const at = new Date().toISOString();
       const warnings: string[] = [];
-      useMaterials(ctx, a.items, warnings, at);
+      await useMaterials(ctx, a.items, warnings, at);
       for (const it of a.items) {
-        ctx.store.put("bank", null, { item: bankItem(it), scene: a.scene.trim(), addedAt: at } satisfies BankEntry);
+        await ctx.store.put("bank", null, { item: bankItem(it), scene: a.scene.trim(), addedAt: at } satisfies BankEntry);
       }
       return `已加入题库 ${a.items.length} 题（场景：${a.scene || "不限"}），题库现在 ${have + a.items.length} 题。` + warnings.join("");
     },
@@ -344,20 +345,20 @@ export default function register(api: PluginApi) {
     description: "交一份今日学习。theme 写主题，expressions 写中英文说法，有材料的逐条带出处，quiz 是一组题，speaking 是一个新口语场景。同一天再交会更新。保存后用 notify 的 link 参数发送返回的链接。",
     schema: lesson,
     write: true,
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       const date = lessonDay(ctx);
       const at = new Date().toISOString();
       const warnings: string[] = [];
       a.quiz.items.forEach(checkItem);
-      ctx.store.transaction(() => {
-        useMaterials(ctx, [...a.expressions, ...a.quiz.items, a.speaking], warnings, at);
-        const previous = ctx.store.get<Lesson>("lessons", date);
-        if (previous) dropLessonBank(ctx.store, previous);
-        makeRoomForLesson(ctx.store, a.quiz.items.length);
-        a.quiz.items.forEach((it, i) => ctx.store.put("bank", lessonBankKey(date, i), {
+      await ctx.store.transaction(async () => {
+        await useMaterials(ctx, [...a.expressions, ...a.quiz.items, a.speaking], warnings, at);
+        const previous = await ctx.store.get<Lesson>("lessons", date);
+        if (previous) await dropLessonBank(ctx.store, previous);
+        await makeRoomForLesson(ctx.store, a.quiz.items.length);
+        await seqEach(a.quiz.items, (it, i) => ctx.store.put("bank", lessonBankKey(date, i), {
           item: bankItem(it), scene: a.theme, lessonDate: date, addedAt: at,
         } satisfies BankEntry));
-        ctx.store.put("lessons", date, { ...a, date, updatedAt: at } satisfies Lesson);
+        await ctx.store.put("lessons", date, { ...a, date, updatedAt: at } satisfies Lesson);
       });
       return `已保存 ${date} 今日学习「${a.theme}」，${a.quiz.items.length} 题。用 notify 通知本人一次，link 填 ${lessonLink(date)}` + warnings.join("");
     },
@@ -368,9 +369,9 @@ export default function register(api: PluginApi) {
     description: "读某一天的今日学习（练习页的课程卡片用）：主题、中英文说法和出处、口语场景、题数。不给答案。",
     schema: z.object({ date: z.iso.date().optional() }),
     page: true,
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       const today = lessonDay(ctx);
-      const l = ctx.store.get<Lesson>("lessons", a.date ?? today);
+      const l = await ctx.store.get<Lesson>("lessons", a.date ?? today);
       const lessonView = l && { date: l.date, theme: l.theme, expressions: l.expressions, speaking: l.speaking, items: l.quiz.items.length, updatedAt: l.updatedAt };
       return JSON.stringify({ today, lesson: lessonView ?? null });
     },
@@ -382,23 +383,23 @@ export default function register(api: PluginApi) {
     schema: z.object({ session_id: z.string(), scene: z.string().max(40).optional(), lessonDate: z.iso.date().optional() }),
     page: true,
     write: true,
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       if (a.lessonDate) {
-        const current = ctx.store.get<Lesson>("lessons", a.lessonDate);
+        const current = await ctx.store.get<Lesson>("lessons", a.lessonDate);
         if (!current) throw new Error("这一天还没有课程");
-        return ctx.store.transaction(() => {
-          const blockId = ctx.present("quiz", current.quiz, a.session_id);
-          dropLessonBank(ctx.store, current);
-          return JSON.stringify({ drawn: true, blockId, bank: ctx.store.count("bank") });
+        return ctx.store.transaction(async () => {
+          const blockId = await ctx.present("quiz", current.quiz, a.session_id);
+          await dropLessonBank(ctx.store, current);
+          return JSON.stringify({ drawn: true, blockId, bank: await ctx.store.count("bank") });
         });
       }
       const size = Number(ctx.settings().quizSize) || 8;
-      const entries = ctx.store.list<BankEntry>("bank", { limit: 5000 });
-      const picked = pickFromBank(entries, snapshot(ctx.store), { size, scene: a.scene });
+      const entries = await ctx.store.list<BankEntry>("bank", { limit: 5000 });
+      const picked = pickFromBank(entries, await snapshot(ctx.store), { size, scene: a.scene });
       if (!picked) return JSON.stringify({ drawn: false, bank: entries.length });
       const scene = a.scene?.trim();
-      const blockId = ctx.present("quiz", { title: `${scene || "综合"}（题库）`, items: picked.map((e) => e.data.item) }, a.session_id);
-      for (const e of picked) ctx.store.delete("bank", e.key);
+      const blockId = await ctx.present("quiz", { title: `${scene || "综合"}（题库）`, items: picked.map((e) => e.data.item) }, a.session_id);
+      for (const e of picked) await ctx.store.delete("bank", e.key);
       return JSON.stringify({ drawn: true, blockId, bank: entries.length - picked.length });
     },
   });
@@ -420,8 +421,8 @@ export default function register(api: PluginApi) {
         .min(1),
     }),
     write: true,
-    handler: (ctx, a) => {
-      const block = ctx.block(a.block_id);
+    handler: async (ctx, a) => {
+      const block = await ctx.block(a.block_id);
       if (!block || block.kind !== "quiz") return `没有这一组题：${a.block_id}`;
       if (block.status !== "submitted" || !block.result) return "这一组本人还没有提交";
       const result = block.result as { items: ItemResult[]; at: string };
@@ -429,7 +430,7 @@ export default function register(api: PluginApi) {
       const problems: string[] = [];
       for (const g of a.grades) {
         const r = result.items.find((i) => i.id === g.item_id);
-        const attempt = ctx.store.get<Attempt>("attempts", `${a.block_id}:${g.item_id}`);
+        const attempt = await ctx.store.get<Attempt>("attempts", `${a.block_id}:${g.item_id}`);
         if (!r || !attempt) {
           problems.push(`${g.item_id}：没有这题`);
           continue;
@@ -440,18 +441,18 @@ export default function register(api: PluginApi) {
         if (r.pending) {
           if (g.score === undefined) {
             problems.push(`${g.item_id}：待评分，需要 score`);
-            ctx.store.put("attempts", `${a.block_id}:${g.item_id}`, attempt);
+            await ctx.store.put("attempts", `${a.block_id}:${g.item_id}`, attempt);
             continue;
           }
           r.score = attempt.score = g.score;
           r.correct = attempt.correct = g.score >= PASS;
           r.pending = false;
-          ctx.store.put("attempts", `${a.block_id}:${g.item_id}`, attempt);
-          applyAttempt(ctx.store, attempt);
-        } else ctx.store.put("attempts", `${a.block_id}:${g.item_id}`, attempt);
+          await ctx.store.put("attempts", `${a.block_id}:${g.item_id}`, attempt);
+          await applyAttempt(ctx.store, attempt);
+        } else await ctx.store.put("attempts", `${a.block_id}:${g.item_id}`, attempt);
         done.push(g.item_id);
       }
-      ctx.setBlockResult(a.block_id, result);
+      await ctx.setBlockResult(a.block_id, result);
       const left = result.items.filter((i) => i.pending).map((i) => i.id);
       return [`已记录 ${done.join("、") || "（无）"}。`, ...problems, left.length ? `还有待评分的：${left.join("、")}` : "这一组都评完了。"].join("\n");
     },

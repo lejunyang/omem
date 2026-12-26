@@ -23,7 +23,7 @@ def({
   handler: async (ctx, a) => {
     if (ctx.peer) throw new HttpError(400, "设备的外部 Agent 不能发起只改样式的交办");
     const user = ctx.userId;
-    const repo = space(ctx, a.repo_space);
+    const repo = await space(ctx, a.repo_space);
     const { startFix } = await import("../fix.ts");
     const r = await startFix(ctx.app, { userId: user, repoSpace: repo, branch: a.branch, request: a.request, findings: a.findings, itemId: a.item_id, parentRunId: ctx.runId });
     return `已交办只改样式的修改，运行 ${r.runId}。工作分支 ${r.branch}（从 ${a.branch} 分出，不会动 ${a.branch} 和主干）。做完会通知发起的人分支名和改了什么${a.findings?.length ? `，并重查这 ${a.findings.length} 条问题` : ""}；进度用 read_run 查看。`;
@@ -43,14 +43,14 @@ def({
   handler: async (ctx, a) => {
     if (!ctx.runId) throw new HttpError(400, "uidesign_lint 只能在运行里用");
     const art = await import("../../../kernel/agent/run/artifacts.ts");
-    const me = getRun(ctx.app, ctx.runId);
+    const me = await getRun(ctx.app, ctx.runId);
     const own = me.kind === "agent" ? (me.output.worktrees as import("../../coding/branch/worktree-index.ts").WorktreeRef[] | undefined) : undefined;
     const workId = own ? null : await art.workOf(ctx.app, ctx.runId);
     const { worktreesOf } = await import("../../coding/code.ts");
     const { workDirOf } = await import("../../coding/branch/workspaces.ts");
     const { changeBase } = await import("../../coding/branch/code-branch.ts");
-    const wts = own ?? (workId ? worktreesOf(ctx.app, workId) : []);
-    const readable = scopeFor(ctx.app, ctx.userId, ctx.spaces);
+    const wts = own ?? (workId ? await worktreesOf(ctx.app, workId) : []);
+    const readable = await scopeFor(ctx.app, ctx.userId, ctx.spaces);
     const roots = wts.filter((w) => !readable || readable.includes(w.space)).map((w) => {
       const dir = workDirOf(w);
       let base: string | null = w.base || null;
@@ -71,9 +71,9 @@ def({
     for (const r of out.roots) {
       if (!r.result) continue;
       const target = `${workId ? `work:${workId}` : `run:${ctx.runId}`}${out.roots.length > 1 ? `@${r.space}` : ""}`;
-      const findings = checks.carryStatus(ctx.app, target, "source", r.result.findings);
+      const findings = await checks.carryStatus(ctx.app, target, "source", r.result.findings);
       const open = findings.filter((f) => f.status === "open");
-      const c = checks.recordCheck(ctx.app, {
+      const c = await checks.recordCheck(ctx.app, {
         spaceId: r.space, runId: ctx.runId, workId, kind: "source", target, spec: r.spec || null, by: ctx.userId, findings,
         outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean", summary: { files: r.result.files, ...(r.unmatched ? { note: `另有 ${r.unmatched} 个文件没有对应的设计规范，没有查` } : {}) },
       });
@@ -106,50 +106,50 @@ def({
     const info = probeInfo(ctx.app, a.probe);
     const probe = info && readProbe(ctx.app, a.probe);
     if (!info || !probe) throw new HttpError(404, `没有页面快照 ${a.probe}`);
-    const id = space(ctx, info.space);
+    const id = await space(ctx, info.space);
     const checks = await import("../checks.ts");
     const { loadSpecNamed, SpecError } = await import("../spec.ts");
     const { pageWhere } = await import("../spec-scope.ts");
     const target = a.target?.trim() || (probe.scene ? `${probe.url}#scene=${probe.scene}` : probe.url);
     const workId = ctx.runId ? await (await import("../../../kernel/agent/run/artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
     // The spec by the page's address and viewport (uidesign.specs), or the one asked for.
-    const chosen = a.spec?.trim() ? { name: pickSpaceSpec(ctx.app, id, a.spec).name, how: "指定的" } : (() => {
-      const c = specNameFor(ctx.app, id, pageWhere(probe.url, probe.viewport?.[0]));
+    const chosen = a.spec?.trim() ? { name: (await pickSpaceSpec(ctx.app, id, a.spec)).name, how: "指定的" } : await (async () => {
+      const c = await specNameFor(ctx.app, id, pageWhere(probe.url, probe.viewport?.[0]));
       return c ? { name: c.name, how: c.scope ? `按页面地址和视口宽度选的${c.label ? `（${c.label}）` : ""}` : "默认的" } : null;
     })();
     const specName = chosen?.name ?? null;
     const base = { spaceId: id, runId: ctx.runId, workId, target, scene: probe.scene ?? null, probeId: a.probe, spec: specName, by: ctx.userId };
     const out: string[] = [];
-    if (chosen && spaceSpecs(ctx.app, id).length > 1) out.push(`用的是${chosen.how}规范 ${chosen.name}。`);
+    if (chosen && (await spaceSpecs(ctx.app, id)).length > 1) out.push(`用的是${chosen.how}规范 ${chosen.name}。`);
     let spec: import("../types.ts").Spec | null;
     try {
       spec = specName ? loadSpecNamed(ctx.app, specName) : null;
     } catch (e) {
       if (!(e instanceof SpecError)) throw e;
-      const c = checks.recordCheck(ctx.app, { ...base, kind: a.baseline ? "compare" : "page", ...(a.baseline ? { baseline: a.baseline.trim() } : {}), outcome: "unchecked", findings: [], summary: { note: `设计规范读不了：${e.message}` } });
+      const c = await checks.recordCheck(ctx.app, { ...base, kind: a.baseline ? "compare" : "page", ...(a.baseline ? { baseline: a.baseline.trim() } : {}), outcome: "unchecked", findings: [], summary: { note: `设计规范读不了：${e.message}` } });
       return `设计规范读不了，没有检查（记为检查 ${c.id}）：${e.message}`;
     }
     if (!a.baseline || a.rules !== false) {
-      if (!spec) out.push(specName ? `规范库里没有 ${specName}，没有页面检查。` : `空间 ${id} 还没有设计规范${spaceSpecs(ctx.app, id).length ? "（这个页面不在任何一份的范围里）" : ""}，没有页面检查。`);
+      if (!spec) out.push(specName ? `规范库里没有 ${specName}，没有页面检查。` : `空间 ${id} 还没有设计规范${(await spaceSpecs(ctx.app, id)).length ? "（这个页面不在任何一份的范围里）" : ""}，没有页面检查。`);
       else {
         const { checkProbe } = await import("../check/page-rules.ts");
         const r = checkProbe(probe, spec);
-        const findings = checks.carryStatus(ctx.app, target, "page", r.findings);
+        const findings = await checks.carryStatus(ctx.app, target, "page", r.findings);
         const open = findings.filter((f) => f.status === "open");
         const more = Object.values(r.more).reduce((n, x) => n + x, 0);
-        const c = checks.recordCheck(ctx.app, {
+        const c = await checks.recordCheck(ctx.app, {
           ...base, kind: "page", findings, outcome: open.some((f) => f.level === "error") ? "errors" : open.length ? "warned" : "clean",
           summary: { nodes: r.nodes, ...(more ? { note: `另有 ${more} 处同类问题没有逐条列出` } : {}) },
         });
-        out.push(checks.checkText(c, checks.checkFindings(ctx.app, c.id, "open")));
+        out.push(checks.checkText(c, await checks.checkFindings(ctx.app, c.id, "open")));
       }
     }
     if (a.baseline) {
       if (ctx.shadow) throw new HttpError(403, "对比运行不做对照检查");
       const { compareAndRecord, resolveBaseline } = await import("../compare-check.ts");
-      const scope = scopeFor(ctx.app, ctx.userId, ctx.spaces);
+      const scope = await scopeFor(ctx.app, ctx.userId, ctx.spaces);
       const baseline = await resolveBaseline(ctx.app, { userId: ctx.userId, runId: ctx.runId, spaceId: id, canRead: (s) => !scope || scope.includes(s) }, a.baseline);
-      const r = compareAndRecord(ctx.app, { ...base, target: a.target?.trim() || `${target} 对照 ${baseline.key}`, actual: probe, actualId: a.probe, baseline, pairs: a.pairs, spec, specName });
+      const r = await compareAndRecord(ctx.app, { ...base, target: a.target?.trim() || `${target} 对照 ${baseline.key}`, actual: probe, actualId: a.probe, baseline, pairs: a.pairs, spec, specName });
       out.push(r.text);
     }
     return out.join("\n\n");
@@ -163,8 +163,8 @@ async function protoSceneAddress(ctx: ToolContext, ref: string): Promise<{ url: 
   const version = parts.length && /^\d+$/.test(parts[0]) ? Number(parts.shift()) : undefined;
   const sceneName = parts.join(":").trim();
   const { protoConventions, readProto } = await import("../protos/index.ts");
-  const p = readProto(ctx.app, ctx.userId, protoId);
-  space(ctx, canRead(ctx, p.repoSpaceId) ? p.repoSpaceId : p.spaceId);
+  const p = await readProto(ctx.app, ctx.userId, protoId);
+  await space(ctx, await canRead(ctx, p.repoSpaceId) ? p.repoSpaceId : p.spaceId);
   const seq = version ?? p.version;
   const v = p.versions.find((x) => x.seq === seq);
   if (!v) throw new HttpError(404, p.version ? `原型 ${p.id} 没有第 ${seq} 版` : `原型 ${p.id} 还没有交过版本，没有场景可采`);
@@ -212,12 +212,12 @@ def({
     const userId = ctx.userId;
     const notes: string[] = [];
     // The spec that recognizes components: the one asked for, else by the page's address and viewport (uidesign.specs).
-    const specOf = (id: string, width?: number) => {
+    const specOf = async (id: string, width?: number) => {
       try {
-        const name = a.spec?.trim() ? pickSpaceSpec(ctx.app, id, a.spec).name : specNameFor(ctx.app, id, pageWhere(pageUrl, width))?.name;
+        const name = a.spec?.trim() ? (await pickSpaceSpec(ctx.app, id, a.spec)).name : (await specNameFor(ctx.app, id, pageWhere(pageUrl, width)))?.name;
         const s = name ? loadSpecNamed(ctx.app, name) : null;
         if (!s) notes.push(name ? `规范库里没有 ${name}，没有认组件` : `空间 ${id} 没有设计规范，没有认组件`);
-        else if (spaceSpecs(ctx.app, id).length > 1) notes.push(`认组件用的是规范 ${s.name}`);
+        else if ((await spaceSpecs(ctx.app, id)).length > 1) notes.push(`认组件用的是规范 ${s.name}`);
         return s;
       } catch (e) {
         if (!(e instanceof SpecError)) throw e;
@@ -234,9 +234,9 @@ def({
     let id: string;
     let tried = "";
     if (via === "browser") {
-      id = space(ctx, a.space);
+      id = await space(ctx, a.space);
       try {
-        const got = await browser.probeInBrowser(ctx, { url: pageUrl, tabId: a.tab, browserId: a.browser, selector: a.selector, spec: specOf(id) });
+        const got = await browser.probeInBrowser(ctx, { url: pageUrl, tabId: a.tab, browserId: a.browser, selector: a.selector, spec: await specOf(id) });
         probe = got.probe;
         shot = got.shot;
         if (got.shotNote) notes.push(got.shotNote);
@@ -249,8 +249,8 @@ def({
     }
     if (via === "server") {
       const t = await serverTarget();
-      id = space(ctx, a.space ?? t.spaceId);
-      const got = await server.captureUrl(ctx.app, pageUrl, { selector: a.selector, viewport: a.viewport, spec: specOf(id, (a.viewport ?? server.DEFAULT_VIEWPORT)[0]), userId, ...(protoScene ? { scene: protoScene } : {}) });
+      id = await space(ctx, a.space ?? t.spaceId);
+      const got = await server.captureUrl(ctx.app, pageUrl, { selector: a.selector, viewport: a.viewport, spec: await specOf(id, (a.viewport ?? server.DEFAULT_VIEWPORT)[0]), userId, ...(protoScene ? { scene: protoScene } : {}) });
       probe = got.probe;
       shot = got.shot?.data ?? null;
     }
@@ -297,21 +297,21 @@ def({
   }),
   handler: async (ctx, a) => {
     const checks = await import("../checks.ts");
-    const scope = scopeFor(ctx.app, ctx.userId, ctx.spaces);
+    const scope = await scopeFor(ctx.app, ctx.userId, ctx.spaces);
     if (a.update) {
       if (ctx.shadow) throw new HttpError(403, "对比运行不改问题状态");
       // A review check reads and reports (submit_review); what to fix or ignore is the people's call.
       if (ctx.tools?.has("submit_review")) throw new HttpError(403, "评审只读问题清单，不改状态：要改的写进 submit_review");
-      const res = checks.updateFindings(ctx.app, { userId: ctx.userId, runId: ctx.runId, conversationId: runThread(ctx) }, scope, a.update);
-      if (ctx.runId) addRunEvent(ctx.app, ctx.runId, "tool-write", { name: "uidesign_findings", args: { update: a.update.map((u) => ({ id: u.id, status: u.status })) }, result: `${res.filter((r) => !r.error).length} 条已改` });
+      const res = await checks.updateFindings(ctx.app, { userId: ctx.userId, runId: ctx.runId, conversationId: await runThread(ctx) }, scope, a.update);
+      if (ctx.runId) await addRunEvent(ctx.app, ctx.runId, "tool-write", { name: "uidesign_findings", args: { update: a.update.map((u) => ({ id: u.id, status: u.status })) }, result: `${res.filter((r) => !r.error).length} 条已改` });
       return res.map((r) => `- ${r.id}：${r.error ? `没改（${r.error}）` : `${r.status}${r.proposal ? `，已提议例外 ${r.proposal}` : ""}`}`).join("\n");
     }
     if (a.check) {
-      const c = checks.readCheck(ctx.app, scope, a.check);
-      return checks.checkText(c, checks.checkFindings(ctx.app, c.id, a.status ?? "open"));
+      const c = await checks.readCheck(ctx.app, scope, a.check);
+      return checks.checkText(c, await checks.checkFindings(ctx.app, c.id, a.status ?? "open"));
     }
     const workId = !a.space && ctx.runId ? await (await import("../../../kernel/agent/run/artifacts.ts")).workOf(ctx.app, ctx.runId) : null;
-    const list = workId ? checks.listChecks(ctx.app, scope, { work: workId, limit: 20 }) : checks.listChecks(ctx.app, scope, { space: space(ctx, a.space), limit: 20 });
+    const list = workId ? await checks.listChecks(ctx.app, scope, { work: workId, limit: 20 }) : await checks.listChecks(ctx.app, scope, { space: await space(ctx, a.space), limit: 20 });
     if (!list.length) return workId ? "这次交办还没有界面检查。" : "这个空间还没有界面检查。";
     return list.map((c) => `- ${c.id} ${c.createdAt.slice(0, 16)} ${c.kind === "source" ? "源码" : c.kind === "page" ? "页面" : "对照"} ${truncate(c.target, 100)}${c.taskSeq ? `（T${c.taskSeq}）` : ""}：${c.outcome}，错误 ${c.summary.error}，提醒 ${c.summary.warn}${c.summary.ignored ? `，忽略 ${c.summary.ignored}` : ""}`).join("\n");
   },

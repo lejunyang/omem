@@ -17,7 +17,7 @@ import { closeReadProcess } from "../../../src/context/search/read-process.ts";
 // worker cannot send or receive its reports, and after a minute vitest counts that as an error.
 afterEach(() => new Promise<void>(resolve => setImmediate(resolve)));
 
-const app = testApp();
+const app = await testApp();
 const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", userId: "owner" };
 const root = mkdtempSync(join(tmpdir(), "omem-repository-"));
 const repo = join(root, "example");
@@ -30,10 +30,10 @@ afterAll(() => { closeReadProcess(app); app.db.close(); });
 
 it("resolves cross-space wiki links and backlinks without false missing-page reports", async () => {
   await callTool(ctx, "create_space", { id: "wiki-repo", name: "代码知识" });
-  writePage(app, "wiki-repo", "entry", { meta: { title: "入口" }, body: "代码说明" });
-  writePage(app, "personal", "project-entry", { meta: { title: "项目入口" }, body: "[[wiki-repo:entry]] [[wiki-repo:missing]]" });
-  expect(pageContext(app, "personal", "project-entry").missingLinks).toEqual(["wiki-repo/missing"]);
-  expect(pageContext(app, "wiki-repo", "entry").backlinks).toContainEqual({ spaceId: "personal", slug: "project-entry", title: "项目入口" });
+  await writePage(app, "wiki-repo", "entry", { meta: { title: "入口" }, body: "代码说明" });
+  await writePage(app, "personal", "project-entry", { meta: { title: "项目入口" }, body: "[[wiki-repo:entry]] [[wiki-repo:missing]]" });
+  expect((await pageContext(app, "personal", "project-entry")).missingLinks).toEqual(["wiki-repo/missing"]);
+  expect((await pageContext(app, "wiki-repo", "entry")).backlinks).toContainEqual({ spaceId: "personal", slug: "project-entry", title: "项目入口" });
 });
 
 it("creates idempotently, rejects conflicts and caller scope before writes", async () => {
@@ -44,14 +44,14 @@ it("creates idempotently, rejects conflicts and caller scope before writes", asy
     expect((await callTool(restricted, "create_space", { name: "禁止" })).isError).toBe(true);
     expect((await callTool(restricted, "connect_repository", { repository: repo })).isError).toBe(true);
   }
-  expect(listSpaces(app).length).toBe(3);
+  expect((await listSpaces(app)).length).toBe(3);
 });
 
 it("attaches to a project, reuses canonical roots and preserves other materials", async () => {
-  const doc = importText(app, "project", { text: "项目约定", kind: "doc", uri: "https://example.com/prd" });
-  const localDoc = importText(app, "project", { text: "其他文档", kind: "doc", uri: "design.md" });
+  const doc = await importText(app, "project", { text: "项目约定", kind: "doc", uri: "https://example.com/prd" });
+  const localDoc = await importText(app, "project", { text: "其他文档", kind: "doc", uri: "design.md" });
   expect((await callTool(ctx, "connect_repository", { repository: repo, space: "project" })).isError).toBe(false);
-  expect(getSpace(app, "project").rootPath).toBe(realpathSync(repo)); // canonical: tmpdir is a symlink on macOS
+  expect((await getSpace(app, "project")).rootPath).toBe(realpathSync(repo)); // canonical: tmpdir is a symlink on macOS
   const alias = join(root, "alias");
   symlinkSync(repo, alias);
   mkdirSync(join(repo, "subdir"));
@@ -62,10 +62,10 @@ it("attaches to a project, reuses canonical roots and preserves other materials"
   }
   rmSync(join(repo, "example.ts"));
   await syncDirectorySpace(app, "project", undefined, "owner");
-  const sources = listSources(app, { spaceId: "project" }).sources;
+  const sources = (await listSources(app, { spaceId: "project" })).sources;
   expect(sources.map((s) => s.id)).toEqual(expect.arrayContaining([doc.id, localDoc.id]));
   expect(sources.some((s) => s.uri === "example.ts")).toBe(false);
-  expect(listSpaces(app).length).toBe(3);
+  expect((await listSpaces(app)).length).toBe(3);
   expect((await callTool(ctx, "connect_repository", { repository: root })).isError).toBe(true);
 }, 60_000); // five directory syncs, each in its own import process (2–3 s apiece to start): 11–16 s on CI
 
@@ -78,13 +78,13 @@ it("rejects dangerous or credential-bearing transports", () => {
 
 it("rejects same-name materials before changing a project's association", async () => {
   await callTool(ctx, "create_space", { id: "collision", name: "同名文档项目", kind: "project" });
-  importText(app, "collision", { text: "独立材料", uri: "example.ts", kind: "doc" });
+  await importText(app, "collision", { text: "独立材料", uri: "example.ts", kind: "doc" });
   const other = join(root, "other");
   execFileSync("git", ["clone", "--no-hardlinks", "-q", repo, other]);
   const result = await callTool(ctx, "connect_repository", { repository: other, space: "collision" });
   expect(result.isError).toBe(true);
   expect(result.text).toContain("同名");
-  expect(getSpace(app, "collision").rootPath).toBeNull();
+  expect((await getSpace(app, "collision")).rootPath).toBeNull();
 });
 
 it("clones HTTP links under omem home, reuses concurrent requests and does not register failures", async () => {
@@ -103,12 +103,12 @@ it("clones HTTP links under omem home, reuses concurrent requests and does not r
     const input = { repository: `http://127.0.0.1:${port}/`, id: "remote", name: "远程仓库" };
     const results = await Promise.all([callTool(ctx, "connect_repository", input), callTool(ctx, "connect_repository", input)]);
     expect(results.every((r) => !r.isError)).toBe(true);
-    expect(getSpace(app, "remote").rootPath).toContain(join(app.home, "repos"));
-    expect(listSources(app, { spaceId: "remote" }).sources.some((s) => s.uri === "example.ts")).toBe(true);
+    expect((await getSpace(app, "remote")).rootPath).toContain(join(app.home, "repos"));
+    expect((await listSources(app, { spaceId: "remote" })).sources.some((s) => s.uri === "example.ts")).toBe(true);
     expect((await callTool(ctx, "connect_repository", { ...input, space: "project", id: undefined })).isError).toBe(true);
-    const count = listSpaces(app).length;
+    const count = (await listSpaces(app)).length;
     expect((await callTool(ctx, "connect_repository", { repository: `http://127.0.0.1:${port}/missing.git`, id: "failed" })).isError).toBe(true);
-    expect(listSpaces(app).length).toBe(count);
+    expect((await listSpaces(app)).length).toBe(count);
   } finally { await new Promise<void>((done) => server.close(() => done())); }
 }, 30000);
 
@@ -126,7 +126,7 @@ it("still prunes files deleted from a repo that were imported before ownership w
   rmSync(join(legacyRepo, "gone.ts"));
   const report = await syncDirectorySpace(app, "legacy", undefined, "owner");
   expect(report.removed).toBe(1);
-  const left = listSources(app, { spaceId: "legacy" }).sources;
+  const left = (await listSources(app, { spaceId: "legacy" })).sources;
   expect(left.map((s) => s.uri)).toEqual(["keep.ts"]);
   expect(JSON.parse(app.db.prepare("select meta from sources where space_id='legacy' and uri='keep.ts'").get()!.meta as string).directoryRoot).toBe(realpathSync(legacyRepo));
 });
@@ -187,12 +187,12 @@ it("checks out submodules of cloned repositories one by one, indexes their files
     expect(r.isError).toBe(false);
     const text = r.text;
     expect(text).toMatch(/子模块：共 3 个，已检出并索引 2 个；拉取失败 1 个（libs\/gone/);
-    const uris = listSources(app, { spaceId: "with-subs", limit: 100 }).sources.map((s) => s.uri);
+    const uris = (await listSources(app, { spaceId: "with-subs", limit: 100 })).sources.map((s) => s.uri);
     expect(uris).toEqual(expect.arrayContaining(["app.ts", "libs/lib/src/lib.ts", "libs/lib/deps/inner/deep.ts"]));
     // Gitlinks are directories, not files to index.
     expect(uris).not.toContain("libs/gone");
     expect(uris).not.toContain("libs/lib");
-    const sub = getSpace(app, "with-subs").settings.submodules as { total: number; ready: number; managed: boolean; failed: { path: string }[] };
+    const sub = (await getSpace(app, "with-subs")).settings.submodules as { total: number; ready: number; managed: boolean; failed: { path: string }[] };
     expect(sub).toMatchObject({ total: 3, ready: 2, managed: true });
     expect(sub.failed.map((f) => f.path)).toEqual(["libs/gone"]);
 
@@ -201,11 +201,11 @@ it("checks out submodules of cloned repositories one by one, indexes their files
     execFileSync("git", ["clone", "-q", join(serve, "main.git"), local]);
     const l = await callTool(ctx, "connect_repository", { repository: local, id: "local-subs" });
     expect(l.text).toMatch(/已检出并索引 0 个.*本人在仓库里 git submodule update/);
-    expect(listSources(app, { spaceId: "local-subs", limit: 100 }).sources.map((s) => s.uri)).toEqual(expect.arrayContaining(["app.ts"]));
+    expect((await listSources(app, { spaceId: "local-subs", limit: 100 })).sources.map((s) => s.uri)).toEqual(expect.arrayContaining(["app.ts"]));
     execFileSync("git", ["-C", local, "config", "submodule.libs/lib.url", join(serve, "lib.git")]);
     execFileSync("git", ["-C", local, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--", "libs/lib"], { stdio: "ignore" });
     await syncDirectorySpace(app, "local-subs", undefined, "owner");
-    expect(listSources(app, { spaceId: "local-subs", limit: 100 }).sources.map((s) => s.uri)).toContain("libs/lib/src/lib.ts");
+    expect((await listSources(app, { spaceId: "local-subs", limit: 100 })).sources.map((s) => s.uri)).toContain("libs/lib/src/lib.ts");
   } finally {
     await new Promise<void>((done) => server.close(() => done()));
   }
@@ -214,7 +214,7 @@ it("checks out submodules of cloned repositories one by one, indexes their files
 it("creates a new empty repository with one commit and a repo space for it", async () => {
   const made = await callTool(ctx, "connect_repository", { repository: "fresh-plugin", create: true, name: "新插件" });
   expect(made.isError).toBe(false);
-  const s = getSpace(app, "新插件");
+  const s = await getSpace(app, "新插件");
   expect(s.kind).toBe("repo");
   expect(s.rootPath).toBe(realpathSync(join(app.home, "repos", "fresh-plugin")));
   expect(execFileSync("git", ["-C", s.rootPath!, "rev-list", "--count", "HEAD"], { encoding: "utf8" }).trim()).toBe("1");
@@ -226,7 +226,7 @@ it("creates a new empty repository with one commit and a repo space for it", asy
   const empty = join(root, "empty-dir");
   mkdirSync(empty);
   expect((await callTool(ctx, "connect_repository", { repository: empty, create: true, id: "at-path" })).isError).toBe(false);
-  expect(getSpace(app, "at-path").rootPath).toBe(realpathSync(empty));
+  expect((await getSpace(app, "at-path")).rootPath).toBe(realpathSync(empty));
   expect((await callTool(ctx, "connect_repository", { repository: repo, create: true, id: "taken" })).isError).toBe(true);
   // A space that already has a repository is not pointed at a new one.
   expect((await callTool(ctx, "connect_repository", { repository: "second", create: true, space: "at-path" })).isError).toBe(true);
@@ -236,10 +236,10 @@ it("deletes an empty space only, and says what is in the way otherwise", async (
   const { deleteSpace, spaceContent } = await import("../../../src/core/spaces.ts");
   await callTool(ctx, "create_space", { id: "to-delete", name: "要删的" });
   await callTool(ctx, "create_space", { id: "has-stuff", name: "有内容的" });
-  importText(app, "has-stuff", { text: "一条笔记", kind: "note" });
+  await importText(app, "has-stuff", { text: "一条笔记", kind: "note" });
   expect(await spaceContent(app, "to-delete")).toEqual([]);
   expect(await deleteSpace(app, "to-delete")).toEqual({ deleted: "to-delete" });
-  expect(listSpaces(app).some((s) => s.id === "to-delete")).toBe(false);
+  expect((await listSpaces(app)).some((s) => s.id === "to-delete")).toBe(false);
   await expect(deleteSpace(app, "has-stuff")).rejects.toThrow(/材料/);
   await expect(deleteSpace(app, "personal")).rejects.toThrow(/个人空间/);
 });

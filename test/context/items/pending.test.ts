@@ -8,43 +8,43 @@ import { testApp, testHome } from "../../helpers.ts";
 import { registerChannel } from "../../../src/kernel/channels/registry.ts";
 import { syncModules } from "../../../src/kernel/modules/host.ts";
 
-describe("pending actions", () => {
-  const app = testApp();
+describe("pending actions", async () => {
+  const app = await testApp();
   const at = "2026-05-03T01:00:00.000Z";
   let actions: PendingAction[];
   const via = (kind: PendingAction["via"]) => actions.filter(a => a.via === kind);
   beforeAll(async () => {
-    createUser(app, { id: "member", name: "成员" });
+    await createUser(app, { id: "member", name: "成员" });
     for (const [id, space, user, status, parent] of [
       ["line", "personal", "owner", "open", null], ["leaf", "personal", "owner", "candidate", "line"],
       ["theirs", "personal-member", "member", "candidate", null], ["revoked", "personal", "member", "candidate", null],
-    ]) run(app.db, "insert into items(id,space_id,user_id,title,status,parent_id,kind,created_at,updated_at) values(?,?,?,?,?,?,'todo',?,?)", id, space, user, id, status, parent, at, at);
+    ]) await run(app.db, "insert into items(id,space_id,user_id,title,status,parent_id,kind,created_at,updated_at) values(?,?,?,?,?,?,'todo',?,?)", id, space, user, id, status, parent, at, at);
     for (const [id, user, item] of [["q", "owner", "leaf"], ["mine", "member", "theirs"], ["hidden", "member", "revoked"]])
-      run(app.db, `insert into asks(id,user_id,kind,question,options,status,created_at,context) values(?,?,'question',?,'[]','pending',?,?)`, id, user, "**要确认**<b>吗</b>？ 下一句。\n\n理由", at, JSON.stringify({ handler: "item-follow", itemId: item }));
-    run(app.db, "insert into asks(id,user_id,kind,question,options,status,created_at,context) values('chip','owner','suggestion','接着查上周的？','[]','pending',?,'{}')", at);
-    run(app.db, `insert into asks(id,user_id,kind,question,options,status,created_at,context)
+      await run(app.db, `insert into asks(id,user_id,kind,question,options,status,created_at,context) values(?,?,'question',?,'[]','pending',?,?)`, id, user, "**要确认**<b>吗</b>？ 下一句。\n\n理由", at, JSON.stringify({ handler: "item-follow", itemId: item }));
+    await run(app.db, "insert into asks(id,user_id,kind,question,options,status,created_at,context) values('chip','owner','suggestion','接着查上周的？','[]','pending',?,'{}')", at);
+    await run(app.db, `insert into asks(id,user_id,kind,question,options,status,created_at,context)
       values('hidden-line','member','question','建成工作线？','[]','pending',?,?)`, at,
       JSON.stringify({ handler: "line-propose", proposals: [{ items: ["revoked"] }] }));
-    run(app.db, "insert into item_flows(item_id,flow_id,definition,started_at,started_by,updated_at) values('leaf','flow',?,?, 'owner',?)",
+    await run(app.db, "insert into item_flows(item_id,flow_id,definition,started_at,started_by,updated_at) values('leaf','flow',?,?, 'owner',?)",
       JSON.stringify({ name: "验收", stages: [{ id: "a", name: "复核" }, { id: "b", name: "交付" }] }), at, at);
     for (const [id, ask] of [["a", "q"], ["b", null]]) {
-      run(app.db, "insert into item_stages(item_id,stage_id,state,ask_id,since,updated_at) values('leaf',?,'gated',?,?,?)", id, ask, at, at);
-      run(app.db, "insert into item_changes(id,item_id,at,type,summary,refs,run_id,status,ask_id,updated_at) values(?,'leaf',?,'note','有变化','[]','','asked',?,?)", id, at, ask, at);
+      await run(app.db, "insert into item_stages(item_id,stage_id,state,ask_id,since,updated_at) values('leaf',?,'gated',?,?,?)", id, ask, at, at);
+      await run(app.db, "insert into item_changes(id,item_id,at,type,summary,refs,run_id,status,ask_id,updated_at) values(?,'leaf',?,'note','有变化','[]','','asked',?,?)", id, at, ask, at);
     }
     for (const [id, item] of [["m1", "line"], ["m2", "leaf"]])
-      run(app.db, "insert into metrics(id,name,item_id,status,created_at,updated_at) values(?,?,?,'proposed',?,?)", id, id, item, at, at);
-    run(app.db, "insert into metrics(id,name,space_id,status,created_at,updated_at) values('private','自己的指标','personal-member','proposed',?,?)", at, at);
+      await run(app.db, "insert into metrics(id,name,item_id,status,created_at,updated_at) values(?,?,?,'proposed',?,?)", id, id, item, at, at);
+    await run(app.db, "insert into metrics(id,name,space_id,status,created_at,updated_at) values('private','自己的指标','personal-member','proposed',?,?)", at, at);
     const recentDraft = new Date(Date.now() - 86_400_000).toISOString();
     const oldDraft = new Date(Date.now() - 3 * 86_400_000).toISOString();
-    run(app.db, "insert into card_interactions(id,purpose,created_at) values('old-draft','draft',?)", oldDraft);
+    await run(app.db, "insert into card_interactions(id,purpose,created_at) values('old-draft','draft',?)", oldDraft);
     for (const [n, purpose] of ["draft", "watch-draft", "meeting-answer", "draft"].entries()) {
-      run(app.db, "insert into card_interactions(id,purpose,created_at) values(?,?,?)", `recent-${n}`, purpose, recentDraft);
+      await run(app.db, "insert into card_interactions(id,purpose,created_at) values(?,?,?)", `recent-${n}`, purpose, recentDraft);
     }
     for (const id of ["a", "b"])
-      run(app.db, "insert into profile_proposals(id,target,kind,title,body,created_at) values(?,'assistant','prompt','调整','{}',?)", id, at);
-    saveSkill(app, { name: "example", description: "示例", body: "读材料", status: "draft" });
+      await run(app.db, "insert into profile_proposals(id,target,kind,title,body,created_at) values(?,'assistant','prompt','调整','{}',?)", id, at);
+    await saveSkill(app, { name: "example", description: "示例", body: "读材料", status: "draft" });
     for (const [id, user, item, space] of [["u", "owner", "leaf", "personal"], ["secret", "member", "theirs", "personal"]])
-      run(app.db, "insert into item_update_proposals(id,item_id,user_id,from_space,note,source_refs,created_at) values(?,?,?,?,'有进展','[]',?)", id, item, user, space, at);
+      await run(app.db, "insert into item_update_proposals(id,item_id,user_id,from_space,note,source_refs,created_at) values(?,?,?,?,'有进展','[]',?)", id, item, user, space, at);
     actions = await pendingActions(app, "owner");
   });
   afterAll(() => app.db.close());
@@ -72,8 +72,8 @@ describe("pending actions", () => {
   });
   it("groups only the last two days of drafts by purpose", async () => {
     const recent = new Date(Date.now() - 86_400_000).toISOString();
-    run(app.db, `insert into asks(id,kind,status,created_at,context) values('reply','question','pending',?,'{"handler":"mention-reply","notificationOnly":true}')`, recent);
-    run(app.db, `insert into card_interactions(id,purpose,payload,created_at) values('reply-card','ask','{"askId":"reply"}',?)`, recent);
+    await run(app.db, `insert into asks(id,kind,status,created_at,context) values('reply','question','pending',?,'{"handler":"mention-reply","notificationOnly":true}')`, recent);
+    await run(app.db, `insert into card_interactions(id,purpose,payload,created_at) values('reply-card','ask','{"askId":"reply"}',?)`, recent);
     const drafts = (await pendingActions(app, "owner")).filter(a => a.via === "draft");
     expect(drafts).toHaveLength(4);
     expect(drafts).toContainEqual(expect.objectContaining({ id: "draft:draft", count: 2 }));
@@ -89,7 +89,7 @@ describe("pending actions", () => {
 });
 
 it.each(["没有主实例", "只有额外实例", "缺少深链能力", "深链不可用", "模块关闭"])("草稿入口在%s时回到工作页", async (state) => {
-  const app = testApp(testHome({
+  const app = await testApp(await testHome({
     lark: { enabled: true, appId: "cli_demo" },
     modules: { disabled: state === "模块关闭" ? ["lark"] : [] },
   }));
@@ -102,7 +102,7 @@ it.each(["没有主实例", "只有额外实例", "缺少深链能力", "深链�
         ...(state === "缺少深链能力" ? {} : { botLink: () => state === "深链不可用" ? null : "https://applink.feishu.cn/client/bot/open?appId=cli_extra" }),
       });
     }
-    run(app.db, "insert into card_interactions(id,purpose,created_at) values('pending-draft','draft',?)", new Date().toISOString());
+    await run(app.db, "insert into card_interactions(id,purpose,created_at) values('pending-draft','draft',?)", new Date().toISOString());
     expect((await pendingActions(app, "owner")).find(a => a.via === "draft")).toMatchObject({ href: "#/work", count: 1 });
   } finally {
     remove?.();

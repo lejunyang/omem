@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../core/db.ts";
 import type { App } from "../../../core/app.ts";
 import { sha256 } from "../../../core/util.ts";
 import type { DecisionResult } from "../../asks/decision.ts";
@@ -88,7 +89,7 @@ async function askOnce(app: App, j: Judge, q: Batch, pairs: Pair[], task: string
 /** Whether a model answers at all, asked about nothing of anyone's. */
 export async function judgeAnswers(app: App, j: Judge): Promise<boolean> {
   const ok = j.ready && !!(await decideMany(app, "你好", { q: { type: "yesno", instructions: "这是不是一句问候？" } }, { task: TASK, pick: j.pick, timeoutMs: TIMEOUT, planVotes: [] }).catch(() => null));
-  if (ok) wentWell(app, holdKey(j));
+  if (ok) await wentWell(app, holdKey(j));
   return ok;
 }
 export const holdKey = (j: Judge) => `judge:${j.key}`;
@@ -97,7 +98,7 @@ async function ask(app: App, j: Judge, q: Batch, pairs: Pair[], task: string): P
   try { return await askOnce(app, j, q, pairs, task); }
   catch (e) {
     if (!(await judgeAnswers(app, j))) throw e;
-    return Promise.all(pairs.map((p) => askOnce(app, j, q, [p], task, true).then(([a]) => a, () => read(j, p.says, undefined))));
+    return Promise.all(pairs.map((p) => dbTurn(() => askOnce(app, j, q, [p], task, true).then(([a]) => a, () => read(j, p.says, undefined)))));
   }
 }
 
@@ -106,7 +107,7 @@ const chunks = <T>(list: T[], n: number) => Array.from({ length: Math.ceil(list.
 async function askAll(app: App, j: Judge, q: Batch, pairs: Pair[], task: string, then: (p: Pair, a: Answer) => void) {
   const asks = q.kind === "chat" ? chunks(pairs, PER_ASK) : q.pieces.flatMap((piece) => chunks(pairs.filter((p) => p.piece === piece), PER_ASK));
   for (const round of chunks(asks, AT_ONCE)) {
-    const done = await Promise.allSettled(round.map(async (list) => (await ask(app, j, q, list, task)).forEach((a, i) => then(list[i], a))));
+    const done = await Promise.allSettled(round.map(async (list) => dbTurn(async () => (await ask(app, j, q, list, task)).forEach((a, i) => then(list[i], a)))));
     const failed = done.find((d) => d.status === "rejected");
     if (failed) throw failed.reason;
   }
@@ -117,37 +118,37 @@ async function askAll(app: App, j: Judge, q: Batch, pairs: Pair[], task: string,
  * once that has gone on for an hour, what is missing stays so and the caller goes on without it.
  */
 export async function judge(app: App, q: Batch): Promise<void> {
-  const j = judgeOf(app, q.userId), key = holdKey(j), pairs: Pair[] = [];
+  const j = await judgeOf(app, q.userId), key = holdKey(j), pairs: Pair[] = [];
   for (const piece of q.pieces) for (const s of piece.ask) {
-    const had = answerOn(app, q.userId, piece.id, s.says) ?? corrected(app, q.userId, piece, s);
+    const had = answerOn(app, q.userId, piece.id, s.says) ?? await corrected(app, q.userId, piece, s);
     if (!had || (had.yes === null && had.v !== version(j, s.says))) pairs.push({ piece, says: s.says });
   }
   if (!pairs.length) return;
   const last = failedAt.get(app)?.get(key) ?? 0;
   try {
     // Not every chat of a pass waits for the same silence.
-    if (holdsNow(app).has(key) && Date.now() - last < RETRY) throw new Error(holdsNow(app).get(key)!.error);
+    if ((await holdsNow(app)).has(key) && Date.now() - last < RETRY) throw new Error((await holdsNow(app)).get(key)!.error);
     await askAll(app, j, q, pairs, TASK, ({ piece, says }, a) => learn(app, q.userId, piece.id, says, a));
-    wentWell(app, key);
+    await wentWell(app, key);
   } catch (e) {
     if (Date.now() - last >= RETRY) (failedAt.get(app) ?? failedAt.set(app, new Map()).get(app)!).set(key, Date.now());
-    wentWrong(app, { key, label: LABEL, onError: "hold" }, q.userId, e as Error);
-    if (!givenUp(app, key)) throw new MaterialHeld(key, LABEL, "判断一句话规则的模型没有响应，这一份先不收");
+    await wentWrong(app, { key, label: LABEL, onError: "hold" }, q.userId, e as Error);
+    if (!await givenUp(app, key)) throw new MaterialHeld(key, LABEL, "判断一句话规则的模型没有响应，这一份先不收");
   }
 }
 export const LABEL = "一句话规则的模型";
 const failedAt = new WeakMap<App, Map<string, number>>();
 /** Silent for an hour: its sentences are left out of account until it is back. */
-export const givenUp = (app: App, key: string, now = Date.now()) => { const h = holdsNow(app).get(key); return !!h && now - Date.parse(h.since) >= HOUR; };
+export const givenUp = async (app: App, key: string, now = Date.now()) => { const h = (await holdsNow(app)).get(key); return !!h && now - Date.parse(h.since) >= HOUR; };
 
 /** Whether what is on record as not judged, or not told, would be asked anew now: of another model, by another sentence, or not at all. */
-export function outdated(app: App, userId: string, c: Check): boolean {
-  const rule = captureRules(app, userId).find((r) => r.id === c.rule), s = rule?.enabled && sentenceOf(rule.conditions);
-  return !!c.rule && (!s || c.v !== version(judgeOf(app, userId), s.says));
+export async function outdated(app: App, userId: string, c: Check): Promise<boolean> {
+  const rule = (await captureRules(app, userId)).find((r) => r.id === c.rule), s = rule?.enabled && sentenceOf(rule.conditions);
+  return !!c.rule && (!s || c.v !== version(await judgeOf(app, userId), s.says));
 }
 /** Their own word on it, from when they said it was judged wrong. */
-function corrected(app: App, userId: string, p: ToJudge, s: Sentence): Answer | undefined {
-  const own = decisionOn(app, p.about)?.checks.find((c) => c.rule === s.rule)?.own;
+async function corrected(app: App, userId: string, p: ToJudge, s: Sentence): Promise<Answer | undefined> {
+  const own = (await decisionOn(app, p.about))?.checks.find((c) => c.rule === s.rule)?.own;
   if (own !== undefined) overrule(app, userId, p.id, s.says, own);
   return own === undefined ? undefined : answerOn(app, userId, p.id, s.says);
 }
@@ -161,7 +162,7 @@ const overrule = (app: App, userId: string, id: string, says: string, yes: boole
 
 /** Some of their own messages, before the rule is saved: nothing is stored, known or held back for it. */
 export async function tryJudge(app: App, q: Batch): Promise<Map<string, Answer>> {
-  const j = judgeOf(app, q.userId), out = new Map<string, Answer>();
+  const j = await judgeOf(app, q.userId), out = new Map<string, Answer>();
   await askAll(app, j, q, q.pieces.map((piece) => ({ piece, says: piece.ask[0].says })), TRY, ({ piece }, a) => out.set(piece.id, a));
   return out;
 }
@@ -174,21 +175,21 @@ const check = (app: App, w: Outcome, s: Pick<Sentence, "rule" | "name" | "says">
   return { moment: "collect", by: `rule:${s.rule}`, label: s.name, rule: s.rule, result, space: w.space, ...(a ? { sure: a.sure, v: a.v } : {}) };
 };
 /** Sentences nobody could answer: on record, and whether it is kept all the same. `keep`: it would be, were they not there. */
-export function undecided(app: App, w: Outcome, open: Sentence[], keep: boolean): boolean {
+export async function undecided(app: App, w: Outcome, open: Sentence[], keep: boolean): Promise<boolean> {
   const out = !keep || open.some((s) => s.hold);
-  noteChecks(app, w.about, open.map((s) => check(app, w, s, answerOn(app, w.userId, w.id, s.says) ? (out ? "out" : "doubt") : out ? "held" : "later")));
+  await noteChecks(app, w.about, open.map((s) => check(app, w, s, answerOn(app, w.userId, w.id, s.says) ? (out ? "out" : "doubt") : out ? "held" : "later")));
   return !out;
 }
 const RESULT: Record<CapturePolicy | CaptureScope, Check["result"]> = { skip: "skip", store: "store", involved: "take", ingest: "take", private: "private", mine: "mine", shared: "shared" };
 /** By a rule with a sentence: on record with how sure the model was. False: some other rule, or none, decided. */
-export function noteVerdict(app: App, w: Outcome, book: Book, d: Decided<CapturePolicy | CaptureScope>): boolean {
+export async function noteVerdict(app: App, w: Outcome, book: Book, d: Decided<CapturePolicy | CaptureScope>): Promise<boolean> {
   const s = d.by === "rule" && book.sentences.get(d.rule);
   if (!s) return false;
   // Said by them, it is on record as they said it.
-  if (answerOn(app, w.userId, w.id, s.says)?.v !== "") noteChecks(app, w.about, [check(app, w, { rule: d.rule, name: d.name, says: s.says }, RESULT[d.value])]);
+  if (answerOn(app, w.userId, w.id, s.says)?.v !== "") await noteChecks(app, w.about, [check(app, w, { rule: d.rule, name: d.name, says: s.says }, RESULT[d.value])]);
   return true;
 }
-type Book = ReturnType<typeof captureBook>;
+type Book = Awaited<ReturnType<typeof captureBook>>;
 
 /**
  * One document, event or meeting record, taken whole, once the plugins have seen it. `collect`, `scope`: what happens to
@@ -202,14 +203,14 @@ export async function judgeWhole(app: App, w: { userId: string; kind: Exclude<Ki
   if (!ask.length) return {};
   await judge(app, { userId, kind: w.kind, title: w.title, pieces: [{ id, text: w.text, about, ask }] });
   const collect = book.collect(facts(), w.collect), left = book.open("collect", facts(), w.collect).length ? open() : collect.value === "skip" ? [] : open();
-  if (left.length) return undecided(app, of, left, !w.team && collect.value !== "skip") ? { open: true } : { out: "一句话规则还没判过，先不收" };
-  const said = noteVerdict(app, of, book, collect);
+  if (left.length) return await undecided(app, of, left, !w.team && collect.value !== "skip") ? { open: true } : { out: "一句话规则还没判过，先不收" };
+  const said = await noteVerdict(app, of, book, collect);
   if (collect.value === "skip") {
-    if (!said) noteNotKept(app, userId, { ...w.about, kind: w.kind, name: w.title }, collect);
+    if (!said) await noteNotKept(app, userId, { ...w.about, kind: w.kind, name: w.title }, collect);
     return { out: collect.by === "rule" ? ruleCalled(collect) : "按默认不收" };
   }
   const scope = book.scope(facts(), w.scope);
-  noteVerdict(app, of, book, scope);
+  await noteVerdict(app, of, book, scope);
   return scope.by === "rule" ? { scope: scope.value } : {};
 }
 /** What a document says changes: an answer is about this version of it. */

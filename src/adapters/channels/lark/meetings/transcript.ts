@@ -54,17 +54,17 @@ export function linesOf(events: NormEvent[]) {
   return { lines, shares };
 }
 
-export function saveLines(app: App, id: string, lines: Line[]) {
-  let seq = one<{ n: number }>(app.db, "select coalesce(max(seq), 0) as n from lark_meeting_lines where meeting_id = ?", id)?.n ?? 0;
+export async function saveLines(app: App, id: string, lines: Line[]) {
+  let seq = (await one<{ n: number }>(app.db, "select coalesce(max(seq), 0) as n from lark_meeting_lines where meeting_id = ?", id))?.n ?? 0;
   const added = new Set<string>();
   for (const l of lines) {
-    const prev = one<{ text: string }>(app.db, "select text from lark_meeting_lines where meeting_id = ? and key = ?", id, l.key);
+    const prev = await one<{ text: string }>(app.db, "select text from lark_meeting_lines where meeting_id = ? and key = ?", id, l.key);
     if (prev) {
       // A transcript sentence is revised as it is recognised: the latest text wins, its place stays.
-      if (prev.text !== l.text) run(app.db, "update lark_meeting_lines set text = ? where meeting_id = ? and key = ?", l.text, id, l.key);
+      if (prev.text !== l.text) await run(app.db, "update lark_meeting_lines set text = ? where meeting_id = ? and key = ?", l.text, id, l.key);
       continue;
     }
-    run(app.db, "insert into lark_meeting_lines(meeting_id, key, seq, at_ms, kind, speaker, speaker_id, text) values(?,?,?,?,?,?,?,?)", id, l.key, ++seq, l.at, l.kind, l.speaker, l.speakerId ?? null, l.text);
+    await run(app.db, "insert into lark_meeting_lines(meeting_id, key, seq, at_ms, kind, speaker, speaker_id, text) values(?,?,?,?,?,?,?,?)", id, l.key, ++seq, l.at, l.kind, l.speaker, l.speakerId ?? null, l.text);
     added.add(l.key);
   }
   /** Lines seen for the first time (batches overlap, and a new reader starts over). */
@@ -101,7 +101,7 @@ function substantialMinutes(lines: LineRow[], minutes: string) {
 export async function writeSource(app: App, row: Row, minutes?: string) {
   const plan = row.plan ? json<MeetingPlan>(row.plan, null as never) : null;
   if (!plan?.record) return null;
-  const lines = all<LineRow>(app.db, "select seq, at_ms, kind, speaker, text from lark_meeting_lines where meeting_id = ? order by at_ms, seq", row.meeting_id);
+  const lines = await all<LineRow>(app.db, "select seq, at_ms, kind, speaker, text from lark_meeting_lines where meeting_id = ? order by at_ms, seq", row.meeting_id);
   const people = peopleOf(row);
   const day = row.started_at.slice(0, 10);
   const text = [
@@ -110,15 +110,15 @@ export async function writeSource(app: App, row: Row, minutes?: string) {
     lines.length || !minutes ? `## 会中记录\n\n${lines.length ? lines.map(lineText).join("\n") : "（还没有记录）"}` : "",
     minutes ? `## 妙记\n\n${minutes}` : "",
   ].filter(Boolean).join("\n\n");
-  const r = await materialIntake().bringIn(app, { archive: true, spaceId: row.space_id ?? hostCaptureSpace(app, "lark"), kind: "meeting", uri: `lark:meeting:${row.meeting_id}`, title: `会议：${row.topic || "无标题"}（${day}）`, text, meta: { via: "lark-meeting", meetingId: row.meeting_id, meetingNo: row.meeting_no, rule: plan.ruleId } }, { userId: hostAccount(app).userId }).catch((e) => { if (e instanceof LeftOut) return null; throw e; });
+  const r = await materialIntake().bringIn(app, { archive: true, spaceId: row.space_id ?? await hostCaptureSpace(app, "lark"), kind: "meeting", uri: `lark:meeting:${row.meeting_id}`, title: `会议：${row.topic || "无标题"}（${day}）`, text, meta: { via: "lark-meeting", meetingId: row.meeting_id, meetingNo: row.meeting_no, rule: plan.ruleId } }, { userId: (await hostAccount(app)).userId }).catch((e) => { if (e instanceof LeftOut) return null; throw e; });
   if (!r) return null;
-  if (r.id !== row.source_id) update(app, row.meeting_id, { source_id: r.id });
+  if (r.id !== row.source_id) await update(app, row.meeting_id, { source_id: r.id });
   return { ...r, substantial: !!minutes && substantialMinutes(lines, minutes) };
 }
 
 /** A line into the meeting chat as the bot (meeting-answers.ts decides when). */
 export async function sendMeetingMessage(app: App, meetingId: string, bot: string, text: string) {
-  const row = getRow(app, meetingId);
+  const row = await getRow(app, meetingId);
   if (!row || row.status !== "listening") throw new HttpError(400, "这场会议已经不在旁听中");
   await botCall(bot, "POST", "/open-apis/vc/v1/bots/message", { data: { meeting_id: meetingId, content: text, msg_type: "text" } });
 }
@@ -129,13 +129,13 @@ export async function sendMeetingReaction(app: App, meetingId: string, bot: stri
 }
 
 /** One line as it reads now (a transcript sentence keeps being revised). */
-export function meetingLine(app: App, meetingId: string, key: string) {
-  const r = one<{ key: string; at_ms: number; kind: string; speaker: string; speaker_id: string | null; text: string }>(app.db, "select key, at_ms, kind, speaker, speaker_id, text from lark_meeting_lines where meeting_id = ? and key = ?", meetingId, key);
+export async function meetingLine(app: App, meetingId: string, key: string) {
+  const r = await one<{ key: string; at_ms: number; kind: string; speaker: string; speaker_id: string | null; text: string }>(app.db, "select key, at_ms, kind, speaker, speaker_id, text from lark_meeting_lines where meeting_id = ? and key = ?", meetingId, key);
   return r ? { key: r.key, at: r.at_ms, kind: r.kind, speaker: r.speaker, speakerId: r.speaker_id ?? undefined, text: r.text } : null;
 }
 
 /** The last `n` lines of the meeting, as the agents read them. */
-export function meetingLinesText(app: App, meetingId: string, n: number) {
-  const rows = all<LineRow>(app.db, "select seq, at_ms, kind, speaker, text from lark_meeting_lines where meeting_id = ? order by at_ms desc, seq desc limit ?", meetingId, n);
+export async function meetingLinesText(app: App, meetingId: string, n: number) {
+  const rows = await all<LineRow>(app.db, "select seq, at_ms, kind, speaker, text from lark_meeting_lines where meeting_id = ? order by at_ms desc, seq desc limit ?", meetingId, n);
   return rows.reverse().map(lineText).join("\n");
 }

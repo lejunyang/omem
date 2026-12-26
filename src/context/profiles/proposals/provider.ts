@@ -10,8 +10,8 @@ import { contentVersion } from "../../items/choices.ts";
 import { applyProposal, rejectProposal } from "./apply.ts";
 import { canReadProfileDetails, proposalExpiresAt, proposalContent } from "./store.ts";
 
-function readRow(app: App, id: string, caller: ProposalCaller): Row {
-  const [row] = profileChanges(app, caller, { id, limit: 1 });
+async function readRow(app: App, id: string, caller: ProposalCaller): Promise<Row> {
+  const [row] = await profileChanges(app, caller, { id, limit: 1 });
   if (!row) throw new HttpError(404, "没有这条档案提议");
   return row;
 }
@@ -37,7 +37,7 @@ function proposal(row: Row, caller: ProposalCaller): Proposal {
 }
 async function list(app: App, query: ProposalQuery, caller: ProposalCaller) {
   if (query.kind !== undefined && query.kind !== kindId || query.space !== undefined) return { entries: [], next: null };
-  const rows = profileChanges(app, caller, {
+  const rows = await profileChanges(app, caller, {
     state: query.state, cursor: query.cursor === undefined ? undefined : decodeProposalCursor(query.cursor), limit: query.limit + 1,
   });
   const entries = rows.slice(0, query.limit).map(row => listed(row, caller));
@@ -78,33 +78,33 @@ async function preview(app: App, entry: Proposal): Promise<ProposalDiff> {
     after: JSON.stringify(settings) }];
 }
 async function validate(app: App, entry: Proposal, caller: ProposalCaller) {
-  const current = proposal(readRow(app, entry.ref.id, caller), caller);
+  const current = proposal(await readRow(app, entry.ref.id, caller), caller);
   if (current.version !== entry.version) throw new ProposalConflictError(entry.ref);
   if (current.state !== "pending") throw new HttpError(409, "这条建议已经处理过");
-  if (!decidesProfileKind(app, caller.userId, (current.change as { kind: string }).kind)) throw new HttpError(403, "你不能决定档案提议");
+  if (!await decidesProfileKind(app, caller.userId, (current.change as { kind: string }).kind)) throw new HttpError(403, "你不能决定档案提议");
 }
 
 /** Export only. The assembly registers this provider after the generic decision path is ready. */
 export const profileProposalKind: ProposalKind = {
   id: kindId, label: "档案改动", list,
   async read(app, id, caller) {
-    const row = readRow(app, id, caller), entry = proposal(row, caller);
+    const row = await readRow(app, id, caller), entry = proposal(row, caller);
     // Who decides a prompt or settings change sees its diff; the profile's other text stays the owner's.
-    const diff = canReadProfileDetails(caller.userId) || (decidedByCapability(row.kind) && decidesProfileChanges(app, caller.userId));
+    const diff = canReadProfileDetails(caller.userId) || (decidedByCapability(row.kind) && await decidesProfileChanges(app, caller.userId));
     return { proposal: entry, diff: diff ? await preview(app, entry) : [],
-      actions: entry.state === "pending" && decidesProfileKind(app, caller.userId, row.kind) ? ["adopt", "reject"] : [],
+      actions: entry.state === "pending" && await decidesProfileKind(app, caller.userId, row.kind) ? ["adopt", "reject"] : [],
       originView: { target: row.target, kind: row.kind, reason: row.reason, resolution: row.resolved_by } };
   },
   decision: (_app, entry) => entry.decision, validate, preview,
   async adopt(app, entry, caller) {
     await validate(app, entry, caller);
-    applyProposal(app, entry.ref.id, caller.userId);
-    return proposal(readRow(app, entry.ref.id, caller), caller);
+    await applyProposal(app, entry.ref.id, caller.userId);
+    return proposal(await readRow(app, entry.ref.id, caller), caller);
   },
   async reject(app, entry, caller, note) {
     await validate(app, entry, caller);
-    rejectProposal(app, entry.ref.id, caller.userId, note);
-    return proposal(readRow(app, entry.ref.id, caller), caller);
+    await rejectProposal(app, entry.ref.id, caller.userId, note);
+    return proposal(await readRow(app, entry.ref.id, caller), caller);
   },
   summary: entry => ({ text: entry.title, link: `#/evolution?change=${encodeURIComponent("proposal:" + entry.ref.id)}` }),
 };

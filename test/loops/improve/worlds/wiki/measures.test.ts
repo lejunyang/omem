@@ -77,9 +77,9 @@ describe("how alike two groupings are", () => {
 const point = (id: string, o: Partial<Point> = {}): Point => ({ id, claim: `说法 ${id}`, cites: [`src:s-${id}#L1-L2`], want: "must", confirmed: true, ...o });
 
 describe("the points", () => {
-  it("go out to be ticked off and come back as they stand there", () => {
+  it("go out to be ticked off and come back as they stand there", async () => {
     const points = [point("p1", { confirmed: false, group: "退款" }), point("p2", { want: "no", confirmed: false, claim: "某次开会\n定的时间" }), point("p3", { want: "may" })];
-    const text = pointsMarkdown(points, c => c.source === "s-p1" ? "签收后 7 天内\n可以退" : null);
+    const text = await pointsMarkdown(points, c => c.source === "s-p1" ? "签收后 7 天内\n可以退" : null);
     expect(text).toContain("## 必写\n\n- [ ] `p1` 说法 p1（分类：退款）\n  - src:s-p1#L1-L2：签收后 7 天内 可以退\n\n## 可写");
     expect(readPointsMarkdown(text, points)).toEqual([points[0], points[2], { ...points[1], claim: "某次开会 定的时间" }]);
     // 勾上、改说法、改分类、挪到别的标题下、删掉一条；Windows 的换行也认。
@@ -126,13 +126,13 @@ describe("the exam", () => {
   });
 });
 
-it("keeps the points and the exam of a frozen library beside it", () => {
+it("keeps the points and the exam of a frozen library beside it", async () => {
   const evals = mkdtempSync(join(tmpdir(), "omem-evals-"));
   expect([readPoints(evals, "w1"), readExam(evals, "w1")]).toEqual([[], { questions: [], conversations: [] }]);
   savePoints(evals, "w1", [point("p1")]);
   saveExam(evals, "w1", { questions: [question("q1")], conversations: ["c1"] });
   expect([readPoints(evals, "w1"), readExam(evals, "w1").conversations]).toEqual([[point("p1")], ["c1"]]);
-  const file = exportPoints(evals, "w1", () => null);
+  const file = await exportPoints(evals, "w1", () => null);
   writeFileSync(file, readFileSync(file, "utf8").replace("- [x] `p1` 说法 p1", "- [ ] `p1` 换个说法"));
   importPoints(evals, "w1");
   expect(readPoints(evals, "w1")).toEqual([point("p1", { claim: "换个说法", confirmed: false })]);

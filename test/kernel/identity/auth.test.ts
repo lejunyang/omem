@@ -53,7 +53,7 @@ describe("logging in", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-auth-"));
   process.env.OMEM_TEST_LARK_SECRET = "test-secret";
   writeFileSync(join(home, "config.json"), JSON.stringify({ webUrl: "http://omem.test", lark: { appId: "cli_test", appSecretEnv: "OMEM_TEST_LARK_SECRET", ownerOpenId: "ou_owner" }, auth: { enabled: true } }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   // A response whose body the test never reads keeps its connection busy, and close() would wait for it
   // (about 70 s, past the hook's 10 s): drop the test's connections first.
   afterAll(() => { server.server.closeAllConnections(); return server.close(); });
@@ -100,7 +100,7 @@ describe("logging in", async () => {
     const { redirect, cookie } = await loginAs("c_owner");
     expect(redirect).toBe("#/");
     expect((await (await me(cookie)).json()).id).toBe("owner");
-    expect(identitiesOf(app, "owner").map((i) => [i.external_id, i.kind])).toEqual(expect.arrayContaining([["on_owner", "login"], ["ou_owner", "alias"]]));
+    expect((await identitiesOf(app, "owner")).map((i) => [i.external_id, i.kind])).toEqual(expect.arrayContaining([["on_owner", "login"], ["ou_owner", "alias"]]));
   });
 
   it("goes back into the Feishu web app when that is where the login started", async () => {
@@ -119,14 +119,14 @@ describe("logging in", async () => {
     const blocked = await remote("/api/conversations", { cookie: `omem_sid=${cookie}` });
     expect(blocked.status).toBe(403);
     expect((await blocked.json()).code).toBe("pending");
-    expect(one<{ title: string }>(app.db, "select title from notifications where user_id = 'owner' order by rowid desc limit 1")?.title).toMatch(/申请/);
+    expect((await one<{ title: string }>(app.db, "select title from notifications where user_id = 'owner' order by rowid desc limit 1"))?.title).toMatch(/申请/);
     // Not a user in the channels yet either: the bot treats them as a stranger.
-    expect(resolveIdentity(app, "lark", "ou_wang")).toBeNull();
+    expect(await resolveIdentity(app, "lark", "ou_wang")).toBeNull();
     const users = (await (await local("/api/users")).json()) as { id: string; status: string }[];
     const wang = users.find((u) => u.status === "pending")!;
     expect((await local(`/api/users/${wang.id}`, { method: "PATCH", body: JSON.stringify({ approve: true }) })).status).toBe(200);
     expect((await remote("/api/conversations", { cookie: `omem_sid=${cookie}` })).status).toBe(200);
-    expect(resolveIdentity(app, "lark", "ou_wang")).toBe(wang.id);
+    expect(await resolveIdentity(app, "lark", "ou_wang")).toBe(wang.id);
     // 批准后的普通成员需要读取出借策略和 AI 账号默认方式。
     const approved = await settings();
     expect(approved.status).toBe(200);
@@ -137,48 +137,48 @@ describe("logging in", async () => {
   });
 
   it("gives an account made ahead of time to the Feishu login with its email, enterprise mailbox first", async () => {
-    createUser(app, { id: "zhou", name: "周（预建）", email: "zhou@corp.example" });
-    createUser(app, { id: "zhou-contact", name: "周的联系邮箱", email: "zhou@contact.example" });
-    createSpace(app, { id: "made-ahead", name: "预建空间" });
-    addMember(app, "made-ahead", "zhou", "reader");
+    await createUser(app, { id: "zhou", name: "周（预建）", email: "zhou@corp.example" });
+    await createUser(app, { id: "zhou-contact", name: "周的联系邮箱", email: "zhou@contact.example" });
+    await createSpace(app, { id: "made-ahead", name: "预建空间" });
+    await addMember(app, "made-ahead", "zhou", "reader");
     const { redirect, cookie } = await loginAs("c_zhou");
     expect(redirect).toBe("#/");
     const mine = await (await me(cookie)).json();
     expect(mine).toMatchObject({ id: "zhou", status: "active" });
     expect(mine.spaces).toContain("made-ahead");
-    expect(identitiesOf(app, "zhou").map((i) => i.external_id)).toContain("on_zhou");
+    expect((await identitiesOf(app, "zhou")).map((i) => i.external_id)).toContain("on_zhou");
     // The plain email claims too when there is no enterprise mailbox.
-    createUser(app, { id: "wu", name: "吴（预建）", email: "WU@corp.example" });
+    await createUser(app, { id: "wu", name: "吴（预建）", email: "WU@corp.example" });
     expect((await (await me((await loginAs("c_wu")).cookie)).json()).id).toBe("wu");
     // Two accounts with the email: neither is taken, the newcomer waits, the owner hears why.
-    createUser(app, { id: "zheng-1", name: "郑一", email: "same@corp.example" });
-    run(app.db, "insert into users(id,name,role,status,email,created_at) values('zheng-2','郑二','member','active','same@corp.example',?)", new Date().toISOString());
+    await createUser(app, { id: "zheng-1", name: "郑一", email: "same@corp.example" });
+    await run(app.db, "insert into users(id,name,role,status,email,created_at) values('zheng-2','郑二','member','active','same@corp.example',?)", new Date().toISOString());
     const z = await (await me((await loginAs("c_zheng")).cookie)).json();
     expect(z.id).not.toMatch(/^zheng-/);
     expect(z.status).toBe("pending");
-    expect(one<{ title: string }>(app.db, "select title from notifications where user_id = 'owner' and title like '%多个账号%'")).toBeTruthy();
+    expect(await one<{ title: string }>(app.db, "select title from notifications where user_id = 'owner' and title like '%多个账号%'")).toBeTruthy();
   });
 
   it("recognises someone already registered by their open_id", async () => {
-    createUser(app, { name: "小李", id: "li" });
-    linkIdentity(app, "li", "lark", "ou_li");
+    await createUser(app, { name: "小李", id: "li" });
+    await linkIdentity(app, "li", "lark", "ou_li");
     const { cookie } = await loginAs("c_li");
     expect((await (await me(cookie)).json()).id).toBe("li");
-    expect(identitiesOf(app, "li").some((i) => i.external_id === "on_li" && i.kind === "login")).toBe(true);
+    expect((await identitiesOf(app, "li")).some((i) => i.external_id === "on_li" && i.kind === "login")).toBe(true);
   });
 
   it("lets an invite in at once, with its spaces", async () => {
-    createSpace(app, { id: "team", name: "团队" });
+    await createSpace(app, { id: "team", name: "团队" });
     const inv = await (await local("/api/invites", { method: "POST", body: JSON.stringify({ spaces: [{ space: "team", role: "reader" }] }) })).json();
     const token = new URL(inv.url.replace("#/", "")).searchParams.get("invite")!;
     expect((await (await remote(`/api/auth/session?invite=${token}`)).json()).login.invite.invalid).toBeUndefined();
     // Older invites may name a personal space alongside a valid shared grant.
-    run(app.db, "update invites set spaces=? where id=?", JSON.stringify([{ space: "personal", role: "editor" }, { space: "team", role: "reader" }]), inv.id);
+    await run(app.db, "update invites set spaces=? where id=?", JSON.stringify([{ space: "personal", role: "editor" }, { space: "team", role: "reader" }]), inv.id);
     const { cookie } = await loginAs("c_zhao", { invite: token });
     const zhao = await (await me(cookie)).json();
     expect(zhao.status).toBe("active");
     expect(zhao.spaces).toContain("team");
-    expect(one(app.db, "select 1 from space_members where space_id='personal' and user_id=?", zhao.id)).toBeFalsy();
+    expect(await one(app.db, "select 1 from space_members where space_id='personal' and user_id=?", zhao.id)).toBeFalsy();
     // Used once.
     expect((await (await remote(`/api/auth/session?invite=${token}`)).json()).login.invite.invalid).toBe(true);
   });
@@ -211,7 +211,7 @@ describe("logging in", async () => {
     const bound = await loginAs("c_sun", { purpose: "bind", cookie: second.cookie });
     expect(bound.redirect).toMatch(/^#\/account\?bound=lark/);
     expect((await remote("/api/conversations", { cookie: `omem_sid=${second.cookie}` })).status).toBe(200);
-    expect(identitiesOf(app, octo).some((i) => i.external_id === "on_sun")).toBe(true);
+    expect((await identitiesOf(app, octo)).some((i) => i.external_id === "on_sun")).toBe(true);
     // From now on it has to be Feishu.
     expect((await loginAs("octo", { provider: "gh" })).redirect).toMatch(/请用飞书登录/);
     expect((await (await me((await loginAs("c_sun")).cookie)).json()).id).toBe(octo);
@@ -223,7 +223,7 @@ describe("logging in", async () => {
     const { cookie } = await loginAs("c_li");
     const r = await loginAs("c_owner", { purpose: "bind", cookie });
     expect(r.redirect).toMatch(/另一个 omem 账号/);
-    expect(identitiesOf(app, "li").some((i) => i.external_id === "on_owner")).toBe(false);
+    expect((await identitiesOf(app, "li")).some((i) => i.external_id === "on_owner")).toBe(false);
   });
 
   it("does not let another site write with the cookie", async () => {
@@ -245,7 +245,7 @@ describe("logging in", async () => {
     expect(cookieOf(await remote(`/api/auth/link/${code}`, { method: "POST" }))).toBeUndefined();
     expect((await receive(app, { channel: "lark", chatId: "oc_g", text: "/login", userId: "li", isGroup: true })).reply).toMatch(/私聊/);
     // Expired.
-    const old = createLoginLink(app, "li", "lark");
+    const old = await createLoginLink(app, "li", "lark");
     app.db.prepare("update login_links set expires_at = '2000-01-01' where used_at is null").run();
     expect(cookieOf(await remote(`/api/auth/link/${old}`, { method: "POST" }))).toBeUndefined();
   });
@@ -261,7 +261,7 @@ describe("logging in", async () => {
     const again = (await loginAs("c_li")).cookie;
     expect((await local("/api/users/li", { method: "PATCH", body: JSON.stringify({ disabled: true }) })).status).toBe(200);
     expect((await me(again)).status).toBe(401);
-    expect(all(app.db, "select 1 from auth_sessions where user_id = 'li'")).toHaveLength(0);
+    expect(await all(app.db, "select 1 from auth_sessions where user_id = 'li'")).toHaveLength(0);
     expect((await loginAs("c_li")).redirect).toMatch(/停用/);
     await local("/api/users/li", { method: "PATCH", body: JSON.stringify({ disabled: false }) });
   });

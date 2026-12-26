@@ -12,11 +12,11 @@ type RunRow = { kind: string; role: string; title: string; profile_id: string | 
 type Summary = { observedFrom: string; scope: Omit<TelemetryFact, "fields">; tools: Set<string>; failedTools: number;
   usage: { samples: number; contextUsed?: number; contextSize?: number }; queueAt: Map<string, number>; queueMs: number };
 const summaries = new WeakMap<App, Map<string, Summary>>();
-function summary(app: App, id: string) {
+async function summary(app: App, id: string) {
   let map = summaries.get(app);
   if (!map) summaries.set(app, map = new Map());
   let s = map.get(id);
-  if (!s) map.set(id, s = { observedFrom: new Date().toISOString(), scope: telemetryRunScope(app, id), tools: new Set(), failedTools: 0, usage: { samples: 0 }, queueAt: new Map(), queueMs: 0 });
+  if (!s) map.set(id, s = { observedFrom: new Date().toISOString(), scope: await telemetryRunScope(app, id), tools: new Set(), failedTools: 0, usage: { samples: 0 }, queueAt: new Map(), queueMs: 0 });
   return s;
 }
 const runRow = (app: App, id: string) => one<RunRow>(app.db,
@@ -27,16 +27,16 @@ const identity = (r: RunRow) => {
 };
 
 /** All status producers already meet at App.emit, including recovery and cancellation. */
-export function telemetryRunStatus(app: App, id: string, status: string) {
+export async function telemetryRunStatus(app: App, id: string, status: string) {
   try {
     if (status === "failed") {
-      const r = runRow(app, id);
-      if (r?.error) recordIncident(app, { area: "run", code: "failed", severity: "error", message: r.error, runId: id });
+      const r = await runRow(app, id);
+      if (r?.error) await recordIncident(app, { area: "run", code: "failed", severity: "error", message: r.error, runId: id });
     }
     const type = status === "running" ? "run.started" : status === "queued" ? "run.queued" : "run.finished";
-    if (hasTelemetry(type)) emitTelemetry(app, type, () => {
-      const r = runRow(app, id)!;
-      const s = summary(app, id), t = Date.parse(r.finished_at ?? new Date().toISOString());
+    if (hasTelemetry(type)) emitTelemetry(app, type, async () => {
+      const r = (await runRow(app, id))!;
+      const s = await summary(app, id), t = Date.parse(r.finished_at ?? new Date().toISOString());
       return { ...s.scope, fields: {
         metrics: { ...identity(r), status, ...(type === "run.queued" ? { queued: true, source: "host" } : {}),
           ...(type === "run.finished" ? {
@@ -53,14 +53,14 @@ export function telemetryRunStatus(app: App, id: string, status: string) {
 }
 
 /** Snapshot tests precede parsing, lineage queries and envelope construction on this hot path. */
-export function telemetryRunEvent(app: App, id: string, type: string, data: unknown) {
+export async function telemetryRunEvent(app: App, id: string, type: string, data: unknown) {
   const event: Partial<Record<string, TelemetryType>> = eventTypes;
   const target = event[type];
   const aggregate = (type === "tool" || type === "usage" || type === "queue") && hasTelemetry("run.finished");
   if (!aggregate && !(target && hasTelemetry(target)) && !(type === "tool" && hasTelemetry("content.tool"))) return;
   try {
     const d = data as Record<string, any>;
-    const s = summary(app, id);
+    const s = await summary(app, id);
     const stream = JSON.stringify([d.phase, d.check]);
     const send = (name: TelemetryType, fields: TelemetryFields, toolId?: string) => emitTelemetry(app, name, () => ({ ...s.scope,
       ...(toolId ? { trace: { traceId: s.scope.trace!.traceId, spanId: toolId, parentId: id } } : {}), fields }));
@@ -79,7 +79,7 @@ export function telemetryRunEvent(app: App, id: string, type: string, data: unkn
     } else if (type === "usage" && typeof d.used === "number") {
       // A context snapshot; the run's token totals (no `used`, runs/run-tokens.ts) are not one.
       s.usage = { samples: s.usage.samples + 1, contextUsed: d.used, contextSize: d.size };
-      emitTelemetry(app, "usage.recorded", () => ({ ...s.scope, fields: { metrics: { ...identity(runRow(app, id)!), contextUsed: d.used, contextSize: d.size } } }));
+      emitTelemetry(app, "usage.recorded", async () => ({ ...s.scope, fields: { metrics: { ...identity((await runRow(app, id))!), contextUsed: d.used, contextSize: d.size } } }));
     } else if (type === "queue") {
       if (d.queued) { if (!s.queueAt.has(stream)) s.queueAt.set(stream, Date.now()); }
       else if (s.queueAt.has(stream)) { s.queueMs += Date.now() - s.queueAt.get(stream)!; s.queueAt.delete(stream); }

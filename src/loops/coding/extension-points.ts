@@ -13,7 +13,7 @@ export type CodeDesignSummary = {
   status: "drafting" | "review" | "approved" | "assessed" | "recorded"; revision: number;
   counts: { decisions: number; questions: number; concerns: Record<"problem" | "risk" | "improve" | "question", number> };
 };
-export type CodeDesign = { id: string; text(): string };
+export type CodeDesign = { id: string; text(): string | Promise<string> };
 
 const withoutDesigns: ExtensionPoints["codeDesigns"] = {
   designStage: async () => ({ wait: false }),
@@ -38,13 +38,13 @@ declare module "../../kernel/modules/extension-points.ts" {
     /** No provider: skip the stage/text/digest, show null detail, split requirements and describe changes. */
     codeDesigns: {
       designStage(app: App, input: { run: Run; task: string; spaces: string[]; cwd: string; signal: AbortSignal; event(type: string, data: unknown): void; pre: PreCheck | null }): Promise<{ wait: boolean }>;
-      goesBy(app: App, rootId: string): CodeDesign | null;
-      designCoderText(app: App, design: CodeDesign): string;
-      ensureDerived(app: App, root: Run): { origin: "own" | "external" | "derived" };
-      designDigest(app: App, rootId: string): string;
-      designReviewText(app: App, rootId: string): string;
-      splitText(app: App, rootId: string): string | null;
-      detail(app: App, rootId: string): CodeDesignSummary | null;
+      goesBy(app: App, rootId: string): CodeDesign | null | Promise<CodeDesign | null>;
+      designCoderText(app: App, design: CodeDesign): string | Promise<string>;
+      ensureDerived(app: App, root: Run): { origin: "own" | "external" | "derived" } | Promise<{ origin: "own" | "external" | "derived" }>;
+      designDigest(app: App, rootId: string): string | Promise<string>;
+      designReviewText(app: App, rootId: string): string | Promise<string>;
+      splitText(app: App, rootId: string): string | null | Promise<string | null>;
+      detail(app: App, rootId: string): CodeDesignSummary | null | Promise<CodeDesignSummary | null>;
     };
     /**
      * A coding turn of a delegation whose root run's input has `inputKey`: `start` before each turn
@@ -70,8 +70,8 @@ declare module "../../kernel/modules/extension-points.ts" {
      * field, `label` and `help` what the review settings show, `compute` its value for the spaces of the
      * repositories this change touched.
      */
-    reviewFacts: { key: string; label: string; help: string; compute(app: App, spaces: string[]): boolean };
+    reviewFacts: { key: string; label: string; help: string; compute(app: App, spaces: string[]): boolean | Promise<boolean> };
     /** Whether a module still uses the workspace leased to this run (a prototype being looked at): then it is not taken back. */
-    workspaceHolders: (app: App, runId: string) => boolean;
+    workspaceHolders: (app: App, runId: string) => boolean | Promise<boolean>;
   }
 }

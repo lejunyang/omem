@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../src/core/seq.ts";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,54 +23,54 @@ import { openHome, testApp, testHome } from "../../../helpers.ts";
 const names = { "71110001": "GPT 6.2 Sol" };
 
 describe("model names, one place", () => {
-  it("shows a probed numeric ID and an endpoint ID by name after a restart, before any probe", () => {
-    const app = testApp();
-    saveProbe(app, "doubao", { at: "", agent: "豆包 OpenAPI", models: Object.keys(names), efforts: [], modelNames: names });
+  it("shows a probed numeric ID and an endpoint ID by name after a restart, before any probe", async () => {
+    const app = await testApp();
+    await saveProbe(app, "doubao", { at: "", agent: "豆包 OpenAPI", models: Object.keys(names), efforts: [], modelNames: names });
     // An endpoint a key's check answered as a listed model (ai-keys.ts noteModelAccess keeps it in the model cache).
     mkdirSync(join(app.home, "cache"), { recursive: true });
     writeFileSync(join(app.home, "cache", "ai-models.json"), JSON.stringify({ ark: { at: Date.now(), models: ["glm-5"], endpoints: { "ep-20261201-abc": "glm-5" } } }));
     app.db.close();
 
     // A new process: a fresh App on the same data, no probe run, no startup loading of probes.
-    const again = openHome(app.home);
-    expect(modelDisplayName("71110001")).toBe("GPT 6.2 Sol");
-    expect(modelLabel("71110001")).toBe("GPT 6.2 Sol");
-    expect(modelLabel("ep-20261201-abc")).toBe("glm-5");
-    expect(modelLabel("gpt-6.1-sol")).toBe("gpt-6.1-sol");
-    expect(modelLabel(undefined)).toBe("");
-    expect(modelNameTable()).toMatchObject({ "71110001": "GPT 6.2 Sol", "ep-20261201-abc": "glm-5" });
+    const again = await openHome(app.home);
+    expect(await modelDisplayName("71110001")).toBe("GPT 6.2 Sol");
+    expect(await modelLabel("71110001")).toBe("GPT 6.2 Sol");
+    expect(await modelLabel("ep-20261201-abc")).toBe("glm-5");
+    expect(await modelLabel("gpt-6.1-sol")).toBe("gpt-6.1-sol");
+    expect(await modelLabel(undefined)).toBe("");
+    expect(await modelNameTable()).toMatchObject({ "71110001": "GPT 6.2 Sol", "ep-20261201-abc": "glm-5" });
     again.db.close();
   });
 
-  it("keeps the same model through two backends apart, each with its backend's name", () => {
-    const app = testApp();
-    saveProbe(app, "doubao", { at: "", agent: "豆包 OpenAPI", models: Object.keys(names), efforts: [], modelNames: names });
+  it("keeps the same model through two backends apart, each with its backend's name", async () => {
+    const app = await testApp();
+    await saveProbe(app, "doubao", { at: "", agent: "豆包 OpenAPI", models: Object.keys(names), efforts: [], modelNames: names });
     const [a, b] = ["codex", "codex-cli"].map((id) => allProfiles(app.config).find((p) => p.id === id)!);
-    const viaA = modelOption("71110001", a.id), viaB = modelOption("71110001", b.id);
+    const viaA = await modelOption("71110001", a.id), viaB = await modelOption("71110001", b.id);
     expect(viaA).toMatchObject({ value: "codex · 71110001", label: "GPT 6.2 Sol", backend: "codex" });
     expect(viaB).toMatchObject({ value: "codex-cli · 71110001", label: "GPT 6.2 Sol", backend: "codex-cli" });
     expect(viaA.value).not.toBe(viaB.value);
     expect(viaA.backendLabel).not.toBe(viaB.backendLabel);
     expect(backendLabel("codex")).toBe(a.name);
     expect(backendLabel("no-such-backend")).toBe("no-such-backend");
-    expect(modelOption("gpt-6.1-sol")).toEqual({ value: "gpt-6.1-sol", label: "gpt-6.1-sol" });
+    expect(await modelOption("gpt-6.1-sol")).toEqual({ value: "gpt-6.1-sol", label: "gpt-6.1-sol" });
     // A recorded `ai` gets both names; a run pulled with a name this device does not know keeps it.
-    expect(withModelLabel({ profile: "codex", model: "71110001" })).toMatchObject({ modelLabel: "GPT 6.2 Sol", backendLabel: viaA.backendLabel });
-    expect(withModelLabel({ profile: "codex", model: "71119999", modelName: "GPT 7" })).toMatchObject({ modelLabel: "GPT 7" });
+    expect(await withModelLabel({ profile: "codex", model: "71110001" })).toMatchObject({ modelLabel: "GPT 6.2 Sol", backendLabel: viaA.backendLabel });
+    expect(await withModelLabel({ profile: "codex", model: "71119999", modelName: "GPT 7" })).toMatchObject({ modelLabel: "GPT 7" });
     // A long task's follow-up AI on its card, in the notices and in `/跟进`.
-    expect(followAiLabel({ profile: "codex", model: "71110001", effort: "high" })).toBe("Codex (ACP) · GPT 6.2 Sol · high");
+    expect(await followAiLabel({ profile: "codex", model: "71110001", effort: "high" })).toBe("Codex (ACP) · GPT 6.2 Sol · high");
     // Every line that shows a chosen or recorded AI (cards, commands, notices) says how the backend runs.
-    expect(aiLine({ profile: "codex", model: "71110001" })).toBe("Codex (ACP) · GPT 6.2 Sol");
-    expect(aiLine({ profile: "codex-cli", model: "71110001" })).toBe("Codex (CLI) · GPT 6.2 Sol");
-    expect(aiLine({ profile: "codex-cli", model: "71119999", modelName: "GPT 7" })).toBe("Codex (CLI) · GPT 7");
+    expect(await aiLine({ profile: "codex", model: "71110001" })).toBe("Codex (ACP) · GPT 6.2 Sol");
+    expect(await aiLine({ profile: "codex-cli", model: "71110001" })).toBe("Codex (CLI) · GPT 6.2 Sol");
+    expect(await aiLine({ profile: "codex-cli", model: "71119999", modelName: "GPT 7" })).toBe("Codex (CLI) · GPT 7");
   });
 
   it("says how the backend runs in `/model` and `/agent` outside Feishu, for the owner and for a member", async () => {
-    const app = testApp();
+    const app = await testApp();
     try {
-      saveProbe(app, "codex-cli", { at: "", agent: "示例后端", models: Object.keys(names), efforts: [], modelNames: names });
+      await saveProbe(app, "codex-cli", { at: "", agent: "示例后端", models: Object.keys(names), efforts: [], modelNames: names });
       app.config.agents.default = "codex-cli";
-      const owner = createThread(app, { userId: "owner", spaceId: "personal", channel: "web", key: "w-owner" });
+      const owner = await createThread(app, { userId: "owner", spaceId: "personal", channel: "web", key: "w-owner" });
       const asOwner = { userId: "owner", channel: "web", text: "", isGroup: false };
       const shown = await runCommand(app, owner, "/model", asOwner);
       expect(shown).toContain("后端：Codex (CLI)");
@@ -77,38 +78,38 @@ describe("model names, one place", () => {
       // `/agent` lists the IDs one types, each with its name; what it switched to is said by name.
       expect(await runCommand(app, owner, "/agent", asOwner)).toContain("codex-cli（Codex (CLI) · ");
       expect(await runCommand(app, owner, "/agent codex-cli", asOwner)).toBe("本会话改用 Codex (CLI)。");
-      expect(await runCommand(app, getThread(app, owner.id), "/agent", asOwner)).toContain("当前：Codex (CLI)\n");
-      const member = createUser(app, { name: "小王", id: "xiaowang" });
-      const theirs = createThread(app, { userId: member.id, spaceId: "personal", channel: "web", key: "w-member" });
+      expect(await runCommand(app, await getThread(app, owner.id), "/agent", asOwner)).toContain("当前：Codex (CLI)\n");
+      const member = await createUser(app, { name: "小王", id: "xiaowang" });
+      const theirs = await createThread(app, { userId: member.id, spaceId: "personal", channel: "web", key: "w-member" });
       const asMember = { userId: member.id, channel: "web", text: "", isGroup: false };
       expect(await runCommand(app, theirs, "/model", asMember)).toContain("当前后端：Codex (CLI) · ");
-      setMemberThreadAi(app, theirs.id, member.id, { profile: "codex-cli" });
-      expect(await runCommand(app, getThread(app, theirs.id), "/agent", asMember)).toMatch(/^当前：Codex \(CLI\)\n/);
+      await setMemberThreadAi(app, theirs.id, member.id, { profile: "codex-cli" });
+      expect(await runCommand(app, await getThread(app, theirs.id), "/agent", asMember)).toMatch(/^当前：Codex \(CLI\)\n/);
     } finally { app.db.close(); }
   });
 
   it("names the backend in `/status` and under a Feishu answer, where they used to read the recorded ID", async () => {
-    const app = testApp();
+    const app = await testApp();
     try {
-      saveProbe(app, "codex-cli", { at: "", agent: "示例后端", models: Object.keys(names), efforts: [], modelNames: names });
-      const r = createRun(app, { userId: "owner", kind: "ask", title: "示例" });
-      run(app.db, "update runs set ai=?, profile_id='codex-cli' where id=?", JSON.stringify({ profile: "codex-cli", model: "71110001", effort: "high" }), r.id);
-      expect(answerNote(app, r.id)).toBe(`id ${r.id} · Codex (CLI) · GPT 6.2 Sol · high`);
-      const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "web", key: "w-status" });
-      updateThread(app, t.id, { agentProfile: "codex-cli|assistant", agentSession: "s-1" });
-      expect(await runCommand(app, getThread(app, t.id), "/status", { userId: "owner", channel: "web", text: "", isGroup: false })).toContain("可恢复（Codex (CLI) / assistant）");
+      await saveProbe(app, "codex-cli", { at: "", agent: "示例后端", models: Object.keys(names), efforts: [], modelNames: names });
+      const r = await createRun(app, { userId: "owner", kind: "ask", title: "示例" });
+      await run(app.db, "update runs set ai=?, profile_id='codex-cli' where id=?", JSON.stringify({ profile: "codex-cli", model: "71110001", effort: "high" }), r.id);
+      expect(await answerNote(app, r.id)).toBe(`id ${r.id} · Codex (CLI) · GPT 6.2 Sol · high`);
+      const t = await createThread(app, { userId: "owner", spaceId: "personal", channel: "web", key: "w-status" });
+      await updateThread(app, t.id, { agentProfile: "codex-cli|assistant", agentSession: "s-1" });
+      expect(await runCommand(app, await getThread(app, t.id), "/status", { userId: "owner", channel: "web", text: "", isGroup: false })).toContain("可恢复（Codex (CLI) / assistant）");
     } finally { app.db.close(); }
   });
 
-  it("names the backend and the model in a run's “使用 AI” line and in the memory statistics", () => {
-    const app = testApp();
+  it("names the backend and the model in a run's “使用 AI” line and in the memory statistics", async () => {
+    const app = await testApp();
     try {
-      saveProbe(app, "codex-cli", { at: "", agent: "示例后端", models: Object.keys(names), efforts: [], modelNames: names });
+      await saveProbe(app, "codex-cli", { at: "", agent: "示例后端", models: Object.keys(names), efforts: [], modelNames: names });
       const cli = allProfiles(app.config).find((p) => p.id === "codex-cli")!;
-      expect(aiUsageText({ ...cli, model: "71110001", effort: "high" })).toBe("使用 AI：Codex (CLI) · GPT 6.2 Sol · high");
-      run(app.db, "insert into memory_rejections(id,space_id,tool,kind,content,codes,run_id,agent_profile,model,effort,shadow,at) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+      expect(await aiUsageText({ ...cli, model: "71110001", effort: "high" })).toBe("使用 AI：Codex (CLI) · GPT 6.2 Sol · high");
+      await run(app.db, "insert into memory_rejections(id,space_id,tool,kind,content,codes,run_id,agent_profile,model,effort,shadow,at) values(?,?,?,?,?,?,?,?,?,?,?,?)",
         "rej1", "personal", "remember", "fact", "示例内容", JSON.stringify(["empty"]), null, "codex-cli", "71110001", null, 0, new Date().toISOString());
-      expect(memoryQualityStats(app).map((s) => s.model)).toEqual(["Codex (CLI) · GPT 6.2 Sol"]);
+      expect((await memoryQualityStats(app)).map((s) => s.model)).toEqual(["Codex (CLI) · GPT 6.2 Sol"]);
     } finally { app.db.close(); }
   });
 
@@ -122,14 +123,14 @@ describe("model names, one place", () => {
   });
 
   it("gives pages the whole table, and runs carry their model's and backend's names", async () => {
-    const app = testApp();
-    saveProbe(app, "doubao", { at: "", agent: "豆包 OpenAPI", models: Object.keys(names), efforts: [], modelNames: names });
+    const app = await testApp();
+    await saveProbe(app, "doubao", { at: "", agent: "豆包 OpenAPI", models: Object.keys(names), efforts: [], modelNames: names });
     mkdirSync(join(app.home, "cache"), { recursive: true });
     writeFileSync(join(app.home, "cache", "ai-models.json"), JSON.stringify({ ark: { at: Date.now(), models: ["glm-5"], endpoints: { "ep-20261201-abc": "glm-5" } } }));
-    const viaA = createRun(app, { userId: "owner", kind: "ask", title: "经 Codex ACP" });
-    const viaB = createRun(app, { userId: "owner", kind: "ask", title: "经 Codex 命令行" });
-    run(app.db, "update runs set ai=?, profile_id='codex' where id=?", JSON.stringify({ profile: "codex", model: "71110001" }), viaA.id);
-    run(app.db, "update runs set ai=?, profile_id='codex-cli' where id=?", JSON.stringify({ profile: "codex-cli", model: "71110001" }), viaB.id);
+    const viaA = await createRun(app, { userId: "owner", kind: "ask", title: "经 Codex ACP" });
+    const viaB = await createRun(app, { userId: "owner", kind: "ask", title: "经 Codex 命令行" });
+    await run(app.db, "update runs set ai=?, profile_id='codex' where id=?", JSON.stringify({ profile: "codex", model: "71110001" }), viaA.id);
+    await run(app.db, "update runs set ai=?, profile_id='codex-cli' where id=?", JSON.stringify({ profile: "codex-cli", model: "71110001" }), viaB.id);
     const server = await startServer(app, { port: 0, quiet: true });
     try {
       const table = (await server.inject({ url: "/api/ai/model-names" })).json();
@@ -146,8 +147,8 @@ describe("model names, one place", () => {
       expect(aiLabel((one.run ?? one))).toBe("Codex (ACP) · GPT 6.2 Sol");
       expect(aiLabel((shownB.run ?? shownB))).toBe("Codex (CLI) · GPT 6.2 Sol");
       // The names are the responses': a run as code reads (and copies into another run) keeps only the IDs.
-      expect(getRun(app, viaA.id).ai).toEqual({ profile: "codex", model: "71110001" });
-      expect(listRuns(app, { id: viaB.id })[0].ai).toEqual({ profile: "codex-cli", model: "71110001" });
+      expect((await getRun(app, viaA.id)).ai).toEqual({ profile: "codex", model: "71110001" });
+      expect((await listRuns(app, { id: viaB.id }))[0].ai).toEqual({ profile: "codex-cli", model: "71110001" });
       const ais = (await server.inject({ url: "/api/runs/ais" })).json().backends as { profile: string; label: string; models: { value: string; label: string }[] }[];
       const values = ais.flatMap((b) => b.models.map((m) => m.value));
       expect(values).toEqual(expect.arrayContaining(["codex · 71110001", "codex-cli · 71110001"]));
@@ -157,12 +158,12 @@ describe("model names, one place", () => {
 
   it("names a pulled run's model by the name it recorded, in its detail and in the filter alike", async () => {
     // This device never probed these models: its name table is empty, the runs came from another device.
-    const app = testApp();
-    expect(modelNameTable()).toEqual({});
+    const app = await testApp();
+    expect(await modelNameTable()).toEqual({});
     const recorded = { "71110001": "Model A", "71110002": "Model B" };
-    const ids = Object.entries(recorded).map(([model, modelName]) => {
-      const r = createRun(app, { userId: "owner", kind: "ask", title: `拉来的 ${model}` });
-      run(app.db, "update runs set ai=?, profile_id='doubao' where id=?", JSON.stringify({ profile: "doubao", model, modelName }), r.id);
+    const ids = await seqMap(Object.entries(recorded), async ([model, modelName]) => {
+      const r = await createRun(app, { userId: "owner", kind: "ask", title: `拉来的 ${model}` });
+      await run(app.db, "update runs set ai=?, profile_id='doubao' where id=?", JSON.stringify({ profile: "doubao", model, modelName }), r.id);
       return r.id;
     });
     const server = await startServer(app, { port: 0, quiet: true });
@@ -179,31 +180,31 @@ describe("model names, one place", () => {
   });
 
   /** An older data directory: the probe kept its names under `probe:<backend>`, there is no `model-names` yet. */
-  function olderHome(fill?: (app: ReturnType<typeof openHome>) => void) {
-    const home = testHome({ agents: { default: "numeric", profiles: [{ id: "numeric", transport: "acp", command: process.execPath, args: [], model: "71110001" }] } });
-    const old = openHome(home);
-    run(old.db, "insert into kv(key, value) values(?, ?)", "probe:numeric", JSON.stringify({ at: "", agent: "示例后端", models: ["71110001"], efforts: [], modelNames: names }));
-    run(old.db, "delete from kv where key = 'model-names'");
-    fill?.(old);
+  async function olderHome(fill?: (app: Awaited<ReturnType<typeof openHome>>) => unknown) {
+    const home = await testHome({ agents: { default: "numeric", profiles: [{ id: "numeric", transport: "acp", command: process.execPath, args: [], model: "71110001" }] } });
+    const old = await openHome(home);
+    await run(old.db, "insert into kv(key, value) values(?, ?)", "probe:numeric", JSON.stringify({ at: "", agent: "示例后端", models: ["71110001"], efforts: [], modelNames: names }));
+    await run(old.db, "delete from kv where key = 'model-names'");
+    await fill?.(old);
     old.db.close();
     return home;
   }
   const cli = (home: string, args: string[]) =>
     spawnSync(process.execPath, ["src/cli.ts", ...args], { env: { ...process.env, OMEM_URL: "", OMEM_TOKEN: "", OMEM_HOME: home }, windowsHide: true, encoding: "utf8", timeout: 60000 });
 
-  it("shows an older version's probed names on the first command after an upgrade, before the service ever started", () => {
-    const home = olderHome();
+  it("shows an older version's probed names on the first command after an upgrade, before the service ever started", async () => {
+    const home = await olderHome();
     const out = cli(home, ["agents"]);
     expect(out.status, out.stderr).toBe(0);
     expect(out.stdout).toContain("model=71110001（GPT 6.2 Sol）");
-    const after = openHome(home);
+    const after = await openHome(home);
     try {
-      expect(JSON.parse(one<{ value: string }>(after.db, "select value from kv where key = 'model-names'")!.value)).toMatchObject(names);
+      expect(JSON.parse((await one<{ value: string }>(after.db, "select value from kv where key = 'model-names'"))!.value)).toMatchObject(names);
     } finally { after.db.close(); }
   }, 90_000);
 
-  it("names the model in `memories rejections` run first on an older data directory, opened through its own --home", () => {
-    const home = olderHome((app) =>
+  it("names the model in `memories rejections` run first on an older data directory, opened through its own --home", async () => {
+    const home = await olderHome((app) =>
       run(app.db, "insert into memory_rejections(id,space_id,tool,kind,content,codes,run_id,agent_profile,model,effort,shadow,at) values(?,?,?,?,?,?,?,?,?,?,?,?)",
         "rej1", "personal", "remember", "fact", "示例内容", JSON.stringify(["empty"]), null, "numeric", "71110001", null, 0, new Date().toISOString()));
     // --home on `memories` itself, and an OMEM_HOME pointing elsewhere: the command's own directory is the one opened.

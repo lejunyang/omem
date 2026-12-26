@@ -16,8 +16,8 @@ import { one } from "../../../../src/core/db.ts";
 import { deleteAcpSession, openAcp } from "../../../../src/kernel/agent/acp/acp.ts";
 import { setTrust, trustState } from "../../../../src/kernel/modules/plugins/trust.ts";
 
-describe.each(["isolated", "inprocess"] as const)("声明式 ACP %s", mode => {
-  const app = testApp(), dir = join(app.home,"plugins","backendkit");
+describe.each(["isolated", "inprocess"] as const)("声明式 ACP %s", async mode => {
+  const app = await testApp(), dir = join(app.home,"plugins","backendkit");
   const declaration = {id:"backendkit",name:"后端示例",backends:[{id:"fake",name:"假 ACP",command:process.execPath,
     egressHosts:["first.example.org"], args:[resolve("test/fake-acp-agent.ts")], env:["FAKE_MODE"], launchConfig:{env:"DEMO_CONFIG",model:"model"}}, {id:"second", name:"另一后端", command:process.execPath, args:["--version"], egressHosts:["second.example.org"]}]};
   afterEach(() => { forgetPlugin("backendkit"); vi.unstubAllEnvs(); });
@@ -43,23 +43,23 @@ describe.each(["isolated", "inprocess"] as const)("声明式 ACP %s", mode => {
     try { expect(JSON.parse((await handle.prompt("检查",() => {})).text)).toMatchObject({turn:1}); }
     finally { handle.close(); }
     const cleanup = await sessionCleanup(app,profile,{cwd:app.home},() => {});
-    cleanup.created(handle.sessionId);
+    await cleanup.created(handle.sessionId);
     app.config.agents.profiles.push(profile);
     await setPluginEnabled(app,"backendkit",false);
     expect(catalogEntry(entry.id)).toBeUndefined();
-    expect(backendAvailable(profile,app.home)).toBe(false);
-    expect(listAgentProfiles(app, "owner").find(p => p.id === entry.id)?.pluginBackend).toMatchObject({plugin:"backendkit",available:false});
+    expect(await backendAvailable(profile,app.home)).toBe(false);
+    expect((await listAgentProfiles(app, "owner")).find(p => p.id === entry.id)?.pluginBackend).toMatchObject({plugin:"backendkit",available:false});
     const launches = vi.spyOn(spawn,"launch");
     try {
       await expect(openAcp(profile,{cwd:app.home})).rejects.toThrow("停用");
       await expect(deleteAcpSession(profile,handle.sessionId,app.home)).rejects.toThrow("停用");
       await expect(archiveSession({...profile,archiveArgs:["--version"]},handle.sessionId,app.home)).rejects.toThrow("停用");
       await cleanup.discard(handle.sessionId);
-      expect(one(app.db,"select attempts,ready from session_cleanup where session_id=?",handle.sessionId)).toMatchObject({attempts:0,ready:1});
+      expect(await one(app.db,"select attempts,ready from session_cleanup where session_id=?",handle.sessionId)).toMatchObject({attempts:0,ready:1});
       expect(launches).not.toHaveBeenCalled();
     } finally { launches.mockRestore(); }
     await setPluginEnabled(app,"backendkit",true);
-    expect(backendAvailable(profile,app.home)).toBe(true);
+    expect(await backendAvailable(profile,app.home)).toBe(true);
     app.config.agents.profiles = [];
   });
   it("修改命令参数必须重新确认，按目录信任也绑定后端声明", async () => {
@@ -75,7 +75,7 @@ describe.each(["isolated", "inprocess"] as const)("声明式 ACP %s", mode => {
     expect(trustState(app,"backendkit",dir,true,undefined,undefined,manifestSchema.parse(declaration).backends)).toBe("changed");
   });
   it("冷启动后已保存的插件 ID 保留来源，角色和档案能选择后备", async () => {
-    const cold = testApp(), id = "removed:worker";
+    const cold = await testApp(), id = "removed:worker";
     cold.baseUrl = "http://127.0.0.1:1";
     const base = {id:"working",transport:"acp" as const,command:process.execPath,args:[resolve("test/fake-acp-agent.ts")],
       env:{FAKE_MODE:"thread"},idleTimeoutMs:20000};
@@ -86,10 +86,10 @@ describe.each(["isolated", "inprocess"] as const)("声明式 ACP %s", mode => {
     const actors = [{spec}, {role:"assistant" as const}];
     for (const actor of actors) {
       if ("role" in actor) cold.config.agents.roles.assistant = id;
-      const selected = resolveRunProfile(cold,{ userId: "owner",actor});
+      const selected = await resolveRunProfile(cold,{ userId: "owner",actor});
       expect(selected).toMatchObject({id,command:"",plugin:"removed"});
-      expect(listAgentProfiles(cold, "owner").find(p => p.id === id)?.pluginBackend).toMatchObject({available:false,plugin:"removed"});
-      expect(failoverProfiles(cold,actor,selected, undefined, "owner").map(p => p.id)).toContain(base.id);
+      expect((await listAgentProfiles(cold, "owner")).find(p => p.id === id)?.pluginBackend).toMatchObject({available:false,plugin:"removed"});
+      expect((await failoverProfiles(cold,actor,selected, undefined, "owner")).map(p => p.id)).toContain(base.id);
       const result = await runRole(cold,{role:"assistant",spec:actor.spec,spaceId:"personal",runId:null,task:"核对示例"});
       expect(result.profileId).toBe(base.id);
     }

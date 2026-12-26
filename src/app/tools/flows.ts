@@ -20,10 +20,10 @@ import { channelPost } from "../../kernel/tools/channel-points.ts";
  */
 async function heldStage(ctx: ToolContext, itemId: string, stageId: string) {
   const userId = ctx.userId;
-  if (!(await import("../../loops/flows/people.ts")).holdsStage(ctx.app, itemId, stageId, userId)) return null;
-  const item = requireItem(ctx.app, itemId, userId, "read");
+  if (!await (await import("../../loops/flows/people.ts")).holdsStage(ctx.app, itemId, stageId, userId)) return null;
+  const item = await requireItem(ctx.app, itemId, userId, "read");
   if (item.userId === userId) return null;
-  const readable = scopeFor(ctx.app, userId, ctx.spaces);
+  const readable = await scopeFor(ctx.app, userId, ctx.spaces);
   if (readable && !readable.includes(item.spaceId)) throw new HttpError(403, "不能访问或修改该事项的流程");
   return { item, by: { actor: "person", userId, runId: ctx.runId ?? undefined } };
 }
@@ -37,9 +37,9 @@ export function registerNoteItemChangeTool() {
       const follow = await import("../../loops/flows/follow/index.ts");
       // Another item following the group this run read (someone else's too): the host checks it is listed
       // and cites only that group's lines of the batch, which its person may read (loops/flows/follow/index.ts).
-      if (!follow.mateOf(getRun(ctx.app, ctx.runId), a.item)) flowItem(ctx, a.item, "write");
+      if (!follow.mateOf(await getRun(ctx.app, ctx.runId), a.item)) await flowItem(ctx, a.item, "write");
       await flowRefs(ctx, a.refs);
-      return JSON.stringify(follow.noteItemChange(ctx.app, ctx.runId, a));
+      return JSON.stringify(await follow.noteItemChange(ctx.app, ctx.runId, a));
     },
   });
 }
@@ -54,8 +54,8 @@ export function registerFlowStageTools() {
       already_resolved: z.boolean().optional().describe("只供流程对账：确有依据说明卡住或等开始的助手阶段已在别处完成或被现实越过时，随 done / skip 补记，不再问要不要开始。note 写谁做了什么，evidence 附依据。不能替本人拍板或绕过宿主检查。") }), handler: async (ctx, a) => {
       checkBrief(a.note, "note ");
       const held = await heldStage(ctx, a.item, a.stage);
-      if (!held) flowItem(ctx, a.item, "flow");
-      const flow = (await import("../../loops/flows/store.ts")).itemFlow(ctx.app, a.item);
+      if (!held) await flowItem(ctx, a.item, "flow");
+      const flow = await (await import("../../loops/flows/store.ts")).itemFlow(ctx.app, a.item);
       if (!flow || flow.endedAt) throw new HttpError(409, "事项没有进行中的流程。用 upsert_item 的 id 和 note 记进展；要改状态再传 status。");
       checkEvidencePaths(ctx, a.evidence ?? []);
       await flowRefs(ctx, a.evidence ?? [], a.item);
@@ -66,9 +66,9 @@ export function registerFlowStageTools() {
   moduleDef("flows")({
     name: "stage_reopen", description: "重开事项的一个阶段，写原因及依据；下游等开始的卡片撤回，已完成阶段变成待复核，已跳过的保持跳过。正在做的下游助手阶段先停下，等新结果再做；本人承担的阶段只标待复核。对账发现卡住的助手运行已拿到原来缺的材料，可附新依据重做。",
     write: true, schema: z.object({ item: z.string(), stage: z.string(), reason: z.string().trim().min(1).max(4000), refs: z.array(z.string()).max(50).optional() }), handler: async (ctx, a) => {
-      const item = flowItem(ctx, a.item, "flow"), refs = a.refs ?? [], by = flowActor(ctx);
+      const item = await flowItem(ctx, a.item, "flow"), refs = a.refs ?? [], by = flowActor(ctx);
       await flowRefs(ctx, refs, a.item);
-      const mention = ctx.runId ? getRun(ctx.app, ctx.runId).input.mention as import("../../loops/mentions/channel.ts").MentionInfo | undefined : undefined;
+      const mention = ctx.runId ? (await getRun(ctx.app, ctx.runId)).input.mention as import("../../loops/mentions/channel.ts").MentionInfo | undefined : undefined;
       if (mention) return JSON.stringify(await (await import("../../loops/mentions/flow.ts")).reopenFromMention(ctx.app, item, a.stage, a.reason, refs, by, mention));
       return JSON.stringify(await (await import("../../loops/flows/engine.ts")).reopenStage(ctx.app, a.item, a.stage, a.reason, refs, by));
     },
@@ -81,10 +81,10 @@ export function registerSubmitFlowReconcileTool() {
     write: true, schema: reconcileResultSchema,
     handler: async (ctx, a) => {
       if (ctx.role !== "flow-reconcile" || !ctx.runId) throw new HttpError(403, "只有对账运行可以交结论");
-      const item = flowItem(ctx, a.item, "flow");
+      const item = await flowItem(ctx, a.item, "flow");
       if (a.finish) await flowRefs(ctx, a.finish.evidence, a.item);
       for (const step of a.steps ?? []) if (step.evidence?.length) await flowRefs(ctx, step.evidence, a.item);
-      const next = await (await import("../../loops/flows/reconcile.ts")).submitReconcile(ctx.app, getRun(ctx.app, ctx.runId), a, item.userId,
+      const next = await (await import("../../loops/flows/reconcile.ts")).submitReconcile(ctx.app, await getRun(ctx.app, ctx.runId), a, item.userId,
         (chat, draft) => channelPost(ctx, chat, draft));
       return JSON.stringify({ ok: true, next });
     },

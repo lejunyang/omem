@@ -26,8 +26,8 @@ describe("groups on the Agent page", () => {
     expect(roleGroupOf("no-such-role")).toBeUndefined();
   });
 
-  it("keeps the owner's group in a profile's file and drops it when emptied", () => {
-    const app = testApp();
+  it("keeps the owner's group in a profile's file and drops it when emptied", async () => {
+    const app = await testApp();
     saveAgentSpec(app, { name: "oncall-helper", description: "值班群里的问题先查日志", group: " 值班 ", prompt: "先查日志再回答。" }, "user");
     expect(readAgentSpec(app, "oncall-helper").group).toBe("值班");
     expect(listAgentSpecs(app).find((s) => s.name === "oncall-helper")?.group).toBe("值班");

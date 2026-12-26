@@ -1,3 +1,4 @@
+import { seqMap } from "../../../src/core/seq.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -24,37 +25,37 @@ import { createUser, addMember } from "../../../src/core/users.ts";
 import { createSpace, getSpace } from "../../../src/core/spaces.ts";
 import { testApp } from "../../helpers.ts";
 
-const app = testApp();
+const app = await testApp();
 afterAll(() => {
   app.db.close();
   rmSync(app.home, { recursive: true, force: true });
 });
 
-function repository(id: string) {
+async function repository(id: string) {
   const root = mkdtempSync(join(app.home, "repo-"));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
   git("init", "-q");
   git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "init", "--allow-empty");
-  createSpace(app, { id, name: id, kind: "repo", rootPath: root });
+  await createSpace(app, { id, name: id, kind: "repo", rootPath: root });
   return { id, root, git };
 }
 
-const a = repository("web");
-const b = repository("api");
-function leased(run: string, repo = a) {
+const a = await repository("web");
+const b = await repository("api");
+async function leased(run: string, repo = a) {
   const path = join(app.runsDir, run, "work", repo.id);
-  const slot = leaseWorkspace(app, getSpace(app, repo.id), run, path, () => {})!.path;
+  const slot = (await leaseWorkspace(app, await getSpace(app, repo.id), run, path, () => {}))!.path;
   return { space: repo.id, path, slot, commits: true };
 }
-const lead = leased("lead");
-const helper = leased("helper");
-const helperApi = leased("helper", b);
+const lead = await leased("lead");
+const helper = await leased("helper");
+const helperApi = await leased("helper", b);
 const group = dirname(lead.path);
 const inline = { space: b.id, path: join(group, b.id), commits: true };
 b.git("worktree", "add", "-q", "--detach", inline.path);
 
 describe("delegation sandbox mounts", () => {
-  it.skipIf(process.platform === "win32")("prepares all assigned worktrees and artifacts before writing the turn's sandbox instructions", () => {
+  it.skipIf(process.platform === "win32")("prepares all assigned worktrees and artifacts before writing the turn's sandbox instructions", async () => {
     const settings = app.config.agents.ownSandbox;
     const baseUrl = app.baseUrl;
     app.baseUrl = "http://127.0.0.1:1";
@@ -64,7 +65,7 @@ describe("delegation sandbox mounts", () => {
     app.config.agents.ownSandbox = { mode: "require", writable: [], hidden: [] };
     const inbox = join(app.home, "artifacts", "inbox", "fixture");
     try {
-      const prep = runner.prepareRun(app, { actor: { role: "coder" }, spaceId: a.id, runId: null, cwd: group,
+      const prep = await runner.prepareRun(app, { actor: { role: "coder" }, spaceId: a.id, runId: null, cwd: group,
         profile: agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/true" }),
         worktrees: [lead, inline].map(tree => ({ ...tree, branch: "fixture", base: "HEAD" })), inbox });
       try {
@@ -74,9 +75,9 @@ describe("delegation sandbox mounts", () => {
         expect(box.plan.rw).not.toContain(realpathSync(group));
         for (const path of box.plan.rw) expect(runner.turnHeader(prep)).toContain(shortPath(path, box.home));
         expect(prep.system).not.toContain(prep.isolation.note);
-        expect(box.plan.links).toEqual(workspaceMounts(app, [lead, inline])!.links);
+        expect(box.plan.links).toEqual((await workspaceMounts(app, [lead, inline]))!.links);
         expect(prep.mcp.env?.OMEM_ARTIFACTS).toBe(inbox);
-      } finally { revokeToolToken(prep.token); }
+      } finally { await revokeToolToken(prep.token); }
     } finally {
       app.config.agents.ownSandbox = settings;
       app.baseUrl = baseUrl;
@@ -86,12 +87,12 @@ describe("delegation sandbox mounts", () => {
 
   it.skipIf(process.platform === "win32")("limits discovered review worktrees to the owner sandbox's read-only mounts", async () => {
     const userId = "review-member";
-    const role = saveRole(app, { name: "review-developer", scope: "global", permissions: ["code.delegate"] });
-    const member = createUser(app, { id: userId, name: "成员", role: role.id });
-    for (const space of [a, b]) addMember(app, space.id, member.id, "manager");
-    const code = createRun(app, { kind: "code", userId, spaceId: a.id, title: "多仓交办", input: {} });
-    const trees = [leased(code.id, a), leased(code.id, b)];
-    setRunOutput(app, code.id, { worktrees: trees });
+    const role = await saveRole(app, { name: "review-developer", scope: "global", permissions: ["code.delegate"] });
+    const member = await createUser(app, { id: userId, name: "成员", role: role.id });
+    for (const space of [a, b]) await addMember(app, space.id, member.id, "manager");
+    const code = await createRun(app, { kind: "code", userId, spaceId: a.id, title: "多仓交办", input: {} });
+    const trees = [await leased(code.id, a), await leased(code.id, b)];
+    await setRunOutput(app, code.id, { worktrees: trees });
     const profile = agentProfileSchema.parse({ id: "review-fixture", source: "claude", transport: "acp", command: process.execPath });
     const home = join(app.home, "accounts", userId, "home");
     mkdirSync(home, { recursive: true });
@@ -104,7 +105,7 @@ describe("delegation sandbox mounts", () => {
     const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ text: "完成", agent: "fixture", stopReason: "end_turn" });
     try {
       for (const actor of [userId, "owner"]) {
-        const review = createRun(app, { kind: "review", userId: actor, spaceId: a.id, title: "评审", input: { codeRunId: code.id } });
+        const review = await createRun(app, { kind: "review", userId: actor, spaceId: a.id, title: "评审", input: { codeRunId: code.id } });
         const cwd = actor === userId ? dirname(trees[0].path) : join(app.runsDir, review.id, "snap");
         mkdirSync(cwd, { recursive: true });
         app.config.agents.ownSandbox = { mode: actor === userId ? "off" : "require", writable: [], hidden: [] };
@@ -132,25 +133,25 @@ describe("delegation sandbox mounts", () => {
   });
 
   it.skipIf(!sandboxSupport().ok)("reviews mixed member checkouts read-only and runs tests in the private snapshot", async () => {
-    const member = createUser(app, { id: "mixed-review", name: "成员", role: saveRole(app, {
+    const member = await createUser(app, { id: "mixed-review", name: "成员", role: (await saveRole(app, {
       name: "mixed-reviewer", scope: "global", permissions: ["code.delegate"],
-    }).id });
-    for (const repo of [a, b]) addMember(app, repo.id, member.id, "manager");
+    })).id });
+    for (const repo of [a, b]) await addMember(app, repo.id, member.id, "manager");
     const profile = agentProfileSchema.parse({ id: "mixed-fixture", source: "claude", transport: "acp", command: process.execPath });
     app.config.agents.profiles.push(profile);
     mkdirSync(join(app.home, "accounts", member.id, "home"), { recursive: true });
     app.db.prepare("insert into kv(key,value) values(?,?)").run("agent_account:" + member.id + ":claude", JSON.stringify({ state: "logged-in" }));
-    const code = createRun(app, { kind: "code", spaceId: a.id, userId: member.id, title: "评审", input: {
+    const code = await createRun(app, { kind: "code", spaceId: a.id, userId: member.id, title: "评审", input: {
       task: "核对两个仓库", reviewExecution: { profile: profile.id, source: "user", reason: "指定替身" }, roundReview: { split: false },
     } });
-    const pool = leased(code.id);
+    const pool = await leased(code.id);
     const parent = dirname(pool.path);
     const direct = { space: b.id, path: join(parent, b.id) };
     b.git("worktree", "add", "-q", "--detach", direct.path);
     const trees = [pool, direct].map(t => ({ ...t, branch: "", base: "HEAD" }));
-    setRunOutput(app, code.id, { worktrees: trees, repos: trees.map(t => ({ space: t.space, diffStat: "", diffBytes: 0, check: null })),
+    await setRunOutput(app, code.id, { worktrees: trees, repos: trees.map(t => ({ space: t.space, diffStat: "", diffBytes: 0, check: null })),
       reviewPlan: { checks: ["reviewer"], reasons: [], maxRounds: 1, metrics: {} } });
-    const review = createRun(app, { kind: "review", parentId: code.id, userId: member.id, spaceId: a.id, title: "评审", input: { codeRunId: code.id } });
+    const review = await createRun(app, { kind: "review", parentId: code.id, userId: member.id, spaceId: a.id, title: "评审", input: { codeRunId: code.id } });
     const rc = { runId: review.id, signal: new AbortController().signal, event() {} };
     const backend = vi.spyOn(dispatch, "runBackend").mockResolvedValue({ text: "结论：通过", agent: "fixture", stopReason: "end_turn" });
     const baseUrl = app.baseUrl;
@@ -187,7 +188,7 @@ describe("delegation sandbox mounts", () => {
     app.baseUrl = "http://127.0.0.1:1";
     app.config.agents.profiles.push(profile);
     const turn = async (trees: (typeof lead)[], resumeSessionId?: string) => {
-      const r = createRun(app, { userId: "owner", kind: "code", title: "多仓续聊", spaceId: a.id });
+      const r = await createRun(app, { userId: "owner", kind: "code", title: "多仓续聊", spaceId: a.id });
       const result = await runner.runRole(app, { role: "coder", profileId: profile.id, spaceId: a.id,
         cwd: trees.length === 1 ? trees[0].slot : dirname(trees[0].path), runId: r.id, task: "核对当前目录", artifacts: true, persistSession: true, resumeSessionId,
         worktrees: trees.map(t => ({ ...t, branch: "fixture", base: "HEAD" })) });
@@ -215,52 +216,52 @@ describe("delegation sandbox mounts", () => {
   }, 30000);
 
   // Rewrites a checkout's .git pointer: Git for Windows hides that file, and a hidden file cannot be opened for writing there.
-  it.skipIf(process.platform === "win32")("mounts the assigned slot and reads Git metadata from the registered repository", () => {
-    expect(workspaceMounts(app, [lead])).toEqual({ ro: [realpathSync(join(a.root, ".git"))], rw: [realpathSync(lead.slot)], links: [] });
+  it.skipIf(process.platform === "win32")("mounts the assigned slot and reads Git metadata from the registered repository", async () => {
+    expect(await workspaceMounts(app, [lead])).toEqual({ ro: [realpathSync(join(a.root, ".git"))], rw: [realpathSync(lead.slot)], links: [] });
     // An unreadable checkout pointer must never cause discovery of another mount.
     const pointer = join(inline.path, ".git");
     const gitdir = realpathSync(join(b.root, ".git"));
     const original = readFileSync(pointer);
     writeFileSync(pointer, "gitdir: missing\n");
     try {
-      expect(workspaceMounts(app, [inline])).toEqual({ ro: [gitdir], rw: [realpathSync(inline.path)], links: [] });
+      expect(await workspaceMounts(app, [inline])).toEqual({ ro: [gitdir], rw: [realpathSync(inline.path)], links: [] });
     } finally {
       writeFileSync(pointer, original);
     }
   });
 
-  it("recreates the multi-repo links and mounts only the selected trees writable", () => {
-    expect(workspaceMounts(app, [lead, inline])).toEqual({
+  it("recreates the multi-repo links and mounts only the selected trees writable", async () => {
+    expect(await workspaceMounts(app, [lead, inline])).toEqual({
       ro: [join(a.root, ".git"), join(b.root, ".git")].map(p => realpathSync(p)),
       rw: [lead.slot, inline.path].map(p => realpathSync(p)),
       links: [{ path: join(realpathSync(group), a.id), target: realpathSync(lead.slot) }],
     });
   });
 
-  it("mounts the pre-check's slots and inline checkouts read-only through their assigned links", () => {
+  it("mounts the pre-check's slots and inline checkouts read-only through their assigned links", async () => {
     const trees = [lead, inline];
-    const plan = workspaceMounts(app, trees, undefined, "read");
+    const plan = await workspaceMounts(app, trees, undefined, "read");
     expect(plan.rw).toEqual([]);
     expect(plan.ro).toEqual([join(a.root, ".git"), join(b.root, ".git"), lead.slot, inline.path].map(p => realpathSync(p)));
     expect(plan.links).toEqual([{ path: join(realpathSync(group), a.id), target: realpathSync(lead.slot) }]);
   });
 
-  it.skipIf(!sandboxSupport().ok)("reads a leased checkout through the multi-repo pre-check cwd", () => {
+  it.skipIf(!sandboxSupport().ok)("reads a leased checkout through the multi-repo pre-check cwd", async () => {
     const home = join(app.home, "pre-check-home");
     mkdirSync(home);
     const cmd = sandboxCommand({ file: "/bin/sh", prefix: [] }, ["-ec",
       'git -C web rev-parse HEAD && git -C api rev-parse HEAD && test ! -w web && test ! -w api && test ! -e "$1"', "sh", helper.slot],
-      {}, group, { userId: "member", backend: "test", home, env: {}, hide: [app.home], ro: [] }, workspaceMounts(app, [lead, inline], undefined, "read"));
+      {}, group, { userId: "member", backend: "test", home, env: {}, hide: [app.home], ro: [] }, await workspaceMounts(app, [lead, inline], undefined, "read"));
     execFileSync(cmd.file, cmd.args, { env: cmd.env });
   });
 
-  it("uses the helper's lease for the same repository", () => {
-    expect(workspaceMounts(app, [helper])).toEqual({ ro: [realpathSync(join(a.root, ".git"))], rw: [realpathSync(helper.slot)], links: [] });
+  it("uses the helper's lease for the same repository", async () => {
+    expect(await workspaceMounts(app, [helper])).toEqual({ ro: [realpathSync(join(a.root, ".git"))], rw: [realpathSync(helper.slot)], links: [] });
   });
 
-  it("assigns a separate gitdir and read-only pointer to each member checkout", () => {
-    expect(workspaceMounts(app, [{ ...lead, commits: false }], "legacy").pointers).toBeUndefined();
-    const plan = workspaceMounts(app, [lead, inline], "multi");
+  it("assigns a separate gitdir and read-only pointer to each member checkout", async () => {
+    expect((await workspaceMounts(app, [{ ...lead, commits: false }], "legacy")).pointers).toBeUndefined();
+    const plan = await workspaceMounts(app, [lead, inline], "multi");
     expect(plan.pointers?.map(p => p.path)).toEqual([join(realpathSync(lead.slot), ".git"), join(realpathSync(inline.path), ".git")]);
     for (const { source } of plan.pointers!) {
       const dir = readFileSync(source, "utf8").trim().slice(8);
@@ -270,13 +271,13 @@ describe("delegation sandbox mounts", () => {
     expect(plan.rw).not.toContain(realpathSync(join(a.root, ".git")));
   });
 
-  it.skipIf(!sandboxSupport().ok || process.platform !== "linux")("mounts a member gitdir through a linked data home, including a legacy pointer on resume", () => {
+  it.skipIf(!sandboxSupport().ok || process.platform !== "linux")("mounts a member gitdir through a linked data home, including a legacy pointer on resume", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "linked-member-git-")));
     const physical = join(root, "physical-home");
     const alias = join(root, "linked-home");
     mkdirSync(physical);
     symlinkSync(physical, alias, "dir");
-    const linked = testApp(join(alias, ".omem"));
+    const linked = await testApp(join(alias, ".omem"));
     try {
       const repo = join(physical, "repo"), tree = join(physical, "work");
       mkdirSync(repo);
@@ -284,13 +285,13 @@ describe("delegation sandbox mounts", () => {
       git(repo, "init", "-q");
       git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base", "--allow-empty");
       git(repo, "worktree", "add", "-qb", "topic", tree);
-      createSpace(linked, { id: "fixture-repo", name: "fixture", kind: "repo", rootPath: repo });
+      await createSpace(linked, { id: "fixture-repo", name: "fixture", kind: "repo", rootPath: repo });
       const actor = "linked-run", wt = { path: tree, space: "fixture-repo", branch: "topic", commits: true };
       const prepare = () => workspaceMounts(linked, [wt], actor);
       const oldDot = readFileSync(join(tree, ".git"));
       const base = git(tree, "rev-parse", "HEAD");
       const oldDir = join(linked.runsDir, actor, "member-git", wt.space, "git");
-      let plan = prepare();
+      let plan = await prepare();
       const dir = realpathSync(oldDir), pointer = plan.pointers![0].source;
       expect(plan.rw).toContain(dir);
       expect(plan.rw).not.toContain(oldDir);
@@ -307,7 +308,7 @@ describe("delegation sandbox mounts", () => {
       const tip = run('echo draft > draft && git add draft && git commit -qm private && git rev-parse HEAD');
       const saved = ["HEAD", "index", "../state"].map(file => readFileSync(join(dir, file)));
       writeFileSync(pointer, "gitdir: " + oldDir + "\n");
-      plan = prepare();
+      plan = await prepare();
       expect(readFileSync(pointer, "utf8")).toBe("gitdir: " + dir + "\n");
       expect(["HEAD", "index", "../state"].map(file => readFileSync(join(dir, file)))).toEqual(saved);
       expect(run("git cat-file -t HEAD && git rev-parse HEAD && git show HEAD:draft")).toBe("commit\n" + tip + "\ndraft");
@@ -317,11 +318,11 @@ describe("delegation sandbox mounts", () => {
   });
 
   it.skipIf(!sandboxSupport().ok)("keeps shared commits once and preserves attribution when either ref is unreadable", async () => {
-    const repo = repository("inspect-refs");
+    const repo = await repository("inspect-refs");
     const actor = "inspect-round";
-    const wt = leased(actor, repo);
+    const wt = await leased(actor, repo);
     repo.git("-C", wt.slot, "switch", "-qc", "topic");
-    const plan = workspaceMounts(app, [{ ...wt, branch: "topic" }], actor);
+    const plan = await workspaceMounts(app, [{ ...wt, branch: "topic" }], actor);
     const dir = readFileSync(plan.pointers![0].source, "utf8").trim().slice(8);
     const git = (...args: string[]) => repo.git("--git-dir", dir, "--work-tree", wt.slot, ...args);
     git("commit", "--allow-empty", "-qm", "Omem-Task: T2");
@@ -337,15 +338,15 @@ describe("delegation sandbox mounts", () => {
   });
 
   it.skipIf(!sandboxSupport().ok)("accepts only the assigned branch's fast-forward from the member sandbox", async () => {
-    const repo = repository("member-repo");
-    const wt = leased("member-round", repo);
+    const repo = await repository("member-repo");
+    const wt = await leased("member-round", repo);
     const git = (...args: string[]) => execFileSync("git", args, { cwd: wt.slot, encoding: "utf8" }).trim();
     git("checkout", "-qb", "topic");
-    const sibling = leased("another-round", repo);
+    const sibling = await leased("another-round", repo);
     const siblingAdmin = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: sibling.slot, encoding: "utf8" }).trim();
     const base = git("rev-parse", "HEAD");
     const actor = "member-round";
-    const plan = workspaceMounts(app, [{ ...wt, branch: "topic" }], actor);
+    const plan = await workspaceMounts(app, [{ ...wt, branch: "topic" }], actor);
     const home = join(app.home, "member-home");
     mkdirSync(home);
     const acct = { userId: "member", backend: "test", home, env: {}, hide: [app.home], ro: [] };
@@ -358,8 +359,8 @@ describe("delegation sandbox mounts", () => {
     expect(git("rev-parse", "HEAD")).toBe(base);
     const privateDir = readFileSync(plan.pointers![0].source, "utf8").trim().slice(8);
     writeFileSync(join(privateDir, "config"), "[invalid");
-    const round = createRun(app, { userId: "owner", kind: "code", spaceId: repo.id, title: "交付" });
-    const task = addTask(app, round.id, { title: "task fallback", kind: "build" }, "host");
+    const round = await createRun(app, { userId: "owner", kind: "code", spaceId: repo.id, title: "交付" });
+    const task = await addTask(app, round.id, { title: "task fallback", kind: "build" }, "host");
     const accept = () => commitTask(app, actor, round.id, task.seq, [{ ...wt, branch: "topic", base }], () => []);
     writeFileSync(join(wt.slot, "staged"), "host edit");
     git("add", "staged");
@@ -388,7 +389,7 @@ describe("delegation sandbox mounts", () => {
   });
 
   it.skipIf(!sandboxSupport().ok)("stages only the conflicted file edited in the member sandbox", async () => {
-    const repo = repository("resolve-text");
+    const repo = await repository("resolve-text");
     const file = "决策 [1].md";
     const commit = (cwd: string, value: string) => {
       writeFileSync(join(cwd, file), value);
@@ -398,7 +399,7 @@ describe("delegation sandbox mounts", () => {
     writeFileSync(join(repo.root, ".gitattributes"), "*.md conflict-marker-size=5\n");
     repo.git("add", ".gitattributes");
     commit(repo.root, "base");
-    const wt = leased("resolve-round", repo);
+    const wt = await leased("resolve-round", repo);
     commit(wt.slot, "ours");
     commit(repo.root, "theirs");
     const tip = repo.git("rev-parse", "HEAD").toString().trim();
@@ -408,7 +409,7 @@ describe("delegation sandbox mounts", () => {
     const left = await finishSync(wt.path, "合并", async files => {
       expect(files).toEqual([file]);
       const cmd = sandboxCommand({ file: "/bin/sh", prefix: [] }, ["-ec", 'printf "combined\\n=======\\n" > "$1"; echo draft > draft', "sh", file],
-        {}, wt.slot, { userId: "member", backend: "test", home, env: {}, hide: [app.home], ro: [] }, workspaceMounts(app, [wt]));
+        {}, wt.slot, { userId: "member", backend: "test", home, env: {}, hide: [app.home], ro: [] }, await workspaceMounts(app, [wt]));
       execFileSync(cmd.file, cmd.args, { env: cmd.env });
     });
     expect(left).toBeNull();
@@ -417,20 +418,20 @@ describe("delegation sandbox mounts", () => {
   });
 
   it.skipIf(!sandboxSupport().ok).each(["lead", "helper"])("finish_task receives a partial commit and the %s's remaining files", async (role) => {
-    const repo = repository("partial-" + role);
-    const round = createRun(app, { userId: "owner", kind: "code", spaceId: repo.id, title: "交付", input: { taskMode: true } });
+    const repo = await repository("partial-" + role);
+    const round = await createRun(app, { userId: "owner", kind: "code", spaceId: repo.id, title: "交付", input: { taskMode: true } });
     app.db.prepare("update runs set status = 'running' where id = ?").run(round.id);
-    const actor = role === "lead" ? round : createRun(app, { userId: runUser(app, round.id), kind: "agent", spaceId: repo.id, title: "助手", parentId: round.id, input: { helperOf: round.id } });
-    const wt = leased(actor.id, repo);
+    const actor = role === "lead" ? round : await createRun(app, { userId: await runUser(app, round.id), kind: "agent", spaceId: repo.id, title: "助手", parentId: round.id, input: { helperOf: round.id } });
+    const wt = await leased(actor.id, repo);
     const base = repo.git("rev-parse", "HEAD").toString().trim();
-    setRunOutput(app, actor.id, { worktrees: [{ ...wt, base }] });
-    const task = addTask(app, round.id, { title: "交付剩余文件", kind: "build" }, "host");
-    updateTask(app, round.id, task.seq, { state: "coding", coderRun: actor.id });
+    await setRunOutput(app, actor.id, { worktrees: [{ ...wt, base }] });
+    const task = await addTask(app, round.id, { title: "交付剩余文件", kind: "build" }, "host");
+    await updateTask(app, round.id, task.seq, { state: "coding", coderRun: actor.id });
     const home = join(app.home, "home-" + role);
     mkdirSync(home);
     const cmd = sandboxCommand({ file: "/bin/sh", prefix: [] }, ["-ec",
       'echo first > initial && git add initial && git commit -qm "partial" -m "Omem-Task: T1" && git rev-parse HEAD && echo last > remaining'],
-      {}, wt.slot, { userId: "member", backend: "test", home, env: {}, hide: [app.home], ro: [] }, workspaceMounts(app, [wt], actor.id));
+      {}, wt.slot, { userId: "member", backend: "test", home, env: {}, hide: [app.home], ro: [] }, await workspaceMounts(app, [wt], actor.id));
     const first = execFileSync(cmd.file, cmd.args, { env: cmd.env, encoding: "utf8" }).trim();
     const ctx = { userId: "owner", app, runId: actor.id, spaceId: repo.id, spaces: null, tools: null, actor: "agent", role: "coder" } as ToolContext;
     const result = await callTool(ctx, "finish_task", { task: task.seq, summary: "代码与测试已完成" });
@@ -439,23 +440,23 @@ describe("delegation sandbox mounts", () => {
     expect(git("rev-parse", "HEAD^")).toBe(first);
     expect(git("show", "HEAD:remaining")).toBe("last");
     expect(git("log", "-1", "--format=%B")).toContain("Omem-Task: T" + task.seq);
-    expect(getTask(app, round.id, task.seq).state).toBe(task.verifier ? "verify" : "done");
+    expect((await getTask(app, round.id, task.seq)).state).toBe(task.verifier ? "verify" : "done");
   });
 
   it.skipIf(!sandboxSupport().ok)("names the assigned member branch and rejects a private branch switch", async () => {
-    const repo = repository("named");
-    const role = saveRole(app, { name: "developer", scope: "global", permissions: ["code.delegate"] });
-    createUser(app, { id: "branch-member", name: "成员", role: role.id });
-    addMember(app, repo.id, "branch-member", "manager");
-    const round = createRun(app, { kind: "code", userId: "branch-member", spaceId: repo.id, title: "分支命名", input: { taskMode: true } });
+    const repo = await repository("named");
+    const role = await saveRole(app, { name: "developer", scope: "global", permissions: ["code.delegate"] });
+    await createUser(app, { id: "branch-member", name: "成员", role: role.id });
+    await addMember(app, repo.id, "branch-member", "manager");
+    const round = await createRun(app, { kind: "code", userId: "branch-member", spaceId: repo.id, title: "分支命名", input: { taskMode: true } });
     app.db.prepare("update runs set status = 'running' where id = ?").run(round.id);
     const old = "omem/" + round.id;
-    const wt = { ...leased(round.id, repo), branch: old, newBranch: true, base: repo.git("rev-parse", "HEAD").toString().trim() };
+    const wt = { ...await leased(round.id, repo), branch: old, newBranch: true, base: repo.git("rev-parse", "HEAD").toString().trim() };
     repo.git("-C", wt.path, "switch", "-qc", old);
-    setRunOutput(app, round.id, { worktrees: [wt] });
+    await setRunOutput(app, round.id, { worktrees: [wt] });
     const home = join(app.home, "branch-member-home");
     mkdirSync(home);
-    const plan = workspaceMounts(app, [wt], round.id);
+    const plan = await workspaceMounts(app, [wt], round.id);
     const run = (script: string) => {
       const cmd = sandboxCommand({ file: "/bin/sh", prefix: [] }, ["-ec", script], {}, wt.slot,
         { userId: "branch-member", backend: "test", home, env: {}, hide: [app.home], ro: [] }, plan);
@@ -469,40 +470,40 @@ describe("delegation sandbox mounts", () => {
     const named = await name("omem/example");
     expect(named.isError, named.text).toBe(false);
     expect(run("git branch --show-current")).toBe("omem/example");
-    expect(getRun(app, round.id).output.worktrees).toMatchObject([{ branch: "omem/example", targetBranch: "omem/example" }]);
+    expect((await getRun(app, round.id)).output.worktrees).toMatchObject([{ branch: "omem/example", targetBranch: "omem/example" }]);
     const continued = { ...wt, branch: "omem/example" };
     expect(temporaryWorkBranch(continued, round.id)).toBe(false);
     expect(temporaryWorkBranch(wt, round.id, old)).toBe(false);
     expect(placeOnBranch(repo.root, continued)).toBe("你在分支 omem/example 上。");
-    const task = addTask(app, round.id, { title: "第一项", kind: "build" }, "host");
-    updateTask(app, round.id, task.seq, { state: "coding", coderRun: round.id });
+    const task = await addTask(app, round.id, { title: "第一项", kind: "build" }, "host");
+    await updateTask(app, round.id, task.seq, { state: "coding", coderRun: round.id });
     const finish = (seq: number) => callTool(ctx, "finish_task", { task: seq, summary: "交付" });
     expect((await finish(task.seq)).isError).toBe(false);
     expect(repo.git("rev-parse", "refs/heads/omem/example").toString().trim()).toBe(tip);
-    expect(getTask(app, round.id, task.seq).state).toBe("done");
-    const another = addTask(app, round.id, { title: "第二项", kind: "build" }, "host");
-    updateTask(app, round.id, another.seq, { state: "coding", coderRun: round.id });
+    expect((await getTask(app, round.id, task.seq)).state).toBe("done");
+    const another = await addTask(app, round.id, { title: "第二项", kind: "build" }, "host");
+    await updateTask(app, round.id, another.seq, { state: "coding", coderRun: round.id });
     run('git switch -qc other && git commit --allow-empty -qm other');
     expect((await finish(another.seq)).isError).toBe(true);
     expect(repo.git("rev-parse", "refs/heads/omem/example").toString().trim()).toBe(tip);
-    expect(getTask(app, round.id, another.seq).state).toBe("coding");
+    expect((await getTask(app, round.id, another.seq)).state).toBe("coding");
   });
 
   it.skipIf(!sandboxSupport().ok).each(["refused", "crashed", "oversized-status", "commit-before-switch"])("merges accepted helper work and preserves a %s handoff", async failure => {
     const commitBeforeSwitch = failure === "commit-before-switch";
     const acceptedInB = failure === "refused" || failure === "crashed";
-    const repos = [repository(failure + "-a"), repository(failure + "-b")];
-    const round = createRun(app, { userId: "owner", kind: "code", spaceId: repos[0].id, title: "多仓交付", input: { taskMode: true } });
+    const repos = [await repository(failure + "-a"), await repository(failure + "-b")];
+    const round = await createRun(app, { userId: "owner", kind: "code", spaceId: repos[0].id, title: "多仓交付", input: { taskMode: true } });
     app.db.prepare("update runs set status = 'running' where id = ?").run(round.id);
-    const trees = repos.map(repo => ({ ...leased(round.id, repo), branch: "", base: repo.git("rev-parse", "HEAD").toString().trim() }));
-    const tasks = repos.map(repo => addTask(app, round.id, { title: repo.id, kind: "build" }, "host").seq);
-    for (const seq of tasks) updateTask(app, round.id, seq, { state: "coding", coderRun: round.id });
+    const trees = await seqMap(repos, async repo => ({ ...await leased(round.id, repo), branch: "", base: repo.git("rev-parse", "HEAD").toString().trim() }));
+    const tasks = await seqMap(repos, async repo => (await addTask(app, round.id, { title: repo.id, kind: "build" }, "host")).seq);
+    for (const seq of tasks) await updateTask(app, round.id, seq, { state: "coding", coderRun: round.id });
     const home = join(app.home, "partial-helper-home-" + failure);
     mkdirSync(home);
     const fake = vi.spyOn(runner, "runRole").mockImplementation(async (_, input) => {
       const actor = input.runId!;
       const worktrees = input.worktrees!;
-      const plan = workspaceMounts(app, worktrees, actor);
+      const plan = await workspaceMounts(app, worktrees, actor);
       const run = (script: string) => {
         const cmd = sandboxCommand({ file: "/bin/sh", prefix: [] }, ["-ec", script], {}, input.cwd!,
           { userId: "member", backend: "test", home, env: {}, hide: [app.home], ro: [] }, plan);
@@ -516,7 +517,7 @@ describe("delegation sandbox mounts", () => {
       if (acceptedInB) run(`cd ${repos[1].id} && echo received > accepted && git add accepted && git commit -qm "Omem-Task: T2"`);
       const second = await callTool(ctx, "finish_task", { task: tasks[1], summary: "两仓的改动均已完成" });
       expect(second.isError, second.text).toBe(false);
-      expect(getTask(app, round.id, tasks[1]).state).toBe("done");
+      expect((await getTask(app, round.id, tasks[1])).state).toBe("done");
       const patch = 'echo other > other && git add other && git commit -qm "Omem-Task: T2"';
       if (commitBeforeSwitch) run(`cd ${repos[1].id} && ${patch} && git switch -qc private HEAD^`);
       else run(`cd ${repos[1].id} && git switch -qc private && ${patch}`);
@@ -529,19 +530,19 @@ describe("delegation sandbox mounts", () => {
       return { text: "完成" } as Awaited<ReturnType<typeof runner.runRole>>;
     });
     try {
-      registerRound(app, round.id, { worktrees: trees, repos: repos.map(repo => getSpace(app, repo.id)), spaces: repos.map(repo => repo.id),
+      await registerRound(app, round.id, { worktrees: trees, repos: await seqMap(repos, repo => getSpace(app, repo.id)), spaces: repos.map(repo => repo.id),
         signal: new AbortController().signal, event: () => {}, where: dir => dir });
-      dispatchTasks(app, round.id, [{ tasks }]);
+      await dispatchTasks(app, round.id, [{ tasks }]);
       writeFileSync(join(trees[0].path, "first"), "lead");
       repos[0].git("-C", trees[0].path, "add", "first");
       repos[0].git("-C", trees[0].path, "-c", "user.name=T", "-c", "user.email=t@example.org", "commit", "-qm", "lead");
       const ids = await joinHelpers(app, round.id, async (wt, files) => {
         expect(files).toEqual(["first"]);
         const cmd = sandboxCommand({ file: "/bin/sh", prefix: [] }, ["-ec", 'printf "first\\n=======\\n" > first'],
-          {}, wt.path, { userId: "member", backend: "test", home, env: {}, hide: [app.home], ro: [] }, workspaceMounts(app, [wt]));
+          {}, wt.path, { userId: "member", backend: "test", home, env: {}, hide: [app.home], ro: [] }, await workspaceMounts(app, [wt]));
         execFileSync(cmd.file, cmd.args, { env: cmd.env });
       });
-      const run = getRun(app, ids[0]);
+      const run = await getRun(app, ids[0]);
       expect(run.error).toContain(failure === "crashed" ? "助手异常退出" : repos[1].id);
       expect(run.output.commits).toMatchObject({ [repos[0].id]: [expect.any(String), expect.any(String)], [repos[1].id]: acceptedInB ? [expect.any(String)] : [] });
       expect(repos[0].git("-C", trees[0].path, "show", "HEAD:first").toString()).toBe("first\n=======\n");
@@ -553,9 +554,9 @@ describe("delegation sandbox mounts", () => {
       const privateDir = join(app.runsDir, run.id, "member-git", failed.space, "git");
       const patchRef = commitBeforeSwitch ? "refs/heads/work" : "HEAD";
       expect(repos[1].git("--git-dir", privateDir, "show", patchRef + ":other").toString()).toBe("other\n");
-      expect(settleCodingRound(app, round.id, round.id, trees, 1, ids).finished).toEqual([tasks[0]]);
-      expect(getTask(app, round.id, tasks[0]).state).toBe("done");
-      const partial = getTask(app, round.id, tasks[1]);
+      expect((await settleCodingRound(app, round.id, round.id, trees, 1, ids)).finished).toEqual([tasks[0]]);
+      expect((await getTask(app, round.id, tasks[0])).state).toBe("done");
+      const partial = await getTask(app, round.id, tasks[1]);
       expect(partial.state).toBe("todo");
       expect(partial.notes.at(-1)?.text).toContain(repos[1].id + "：" + (failure === "crashed" ? "助手异常退出" : "成员工作区已切换分支"));
     } finally { fake.mockRestore(); }
@@ -575,7 +576,7 @@ describe("delegation sandbox mounts", () => {
     ].join(" && ");
     const acct = { userId: "member", backend: "test", home, env: {}, hide: [app.home], ro: [] };
     const command = sandboxCommand({ file: "/bin/sh", prefix: [] }, ["-c", probe, "sh", join(a.root, ".git"), helper.slot], {}, group,
-      acct, workspaceMounts(app, [lead, inline], "multi"));
+      acct, await workspaceMounts(app, [lead, inline], "multi"));
     execFileSync(command.file, command.args, { env: command.env });
     for (const wt of [lead, inline]) {
       expect(await receiveMemberGit(app, "multi", wt.space, wt.path, "finish")).toBe(true);
@@ -585,7 +586,7 @@ describe("delegation sandbox mounts", () => {
 
     const child = sandboxCommand({ file: "/bin/sh", prefix: [] },
       ["-c", 'git -C web rev-parse --verify HEAD && git -C api rev-parse --verify HEAD && touch web/helper-file && test ! -e "$1" && test ! -e "$2"', "sh", lead.slot, inline.path],
-      {}, dirname(helper.path), acct, workspaceMounts(app, [helper, helperApi]));
+      {}, dirname(helper.path), acct, await workspaceMounts(app, [helper, helperApi]));
     execFileSync(child.file, child.args, { env: child.env });
   });
 });

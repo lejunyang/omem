@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import type { App } from "../../core/app.ts";
 import { readProcess } from "../search/read-process.ts";
@@ -53,7 +54,7 @@ export async function nearMemories(app: App, input: NearInput): Promise<PassiveH
   if (spaces && !spaces.length) return [];
   const q = await embedQuery(app, text, input.kind ?? "query", spaces, input.sourceSpaces);
   if (!q) return [];
-  const hasAsks = one(app.db, "select 1 from ask_vectors indexed by ask_vectors_embedded where embedding is not null and target_type='memory' limit 1");
+  const hasAsks = await one(app.db, "select 1 from ask_vectors indexed by ask_vectors_embedded where embedding is not null and target_type='memory' limit 1");
   const where = ["status = 'active'", hasAsks ? "(embedding is not null or exists (select 1 from ask_vectors a where a.target_type='memory' and a.target_id=memories.id and a.embedding is not null))" : "embedding is not null"];
   const params: (string | number)[] = [];
   if (input.vettedLessons) where.push("(kind not in ('preference', 'experience') or created_by = 'user' or review_verdict = 'keep')");
@@ -64,7 +65,7 @@ export async function nearMemories(app: App, input: NearInput): Promise<PassiveH
   }
   if (input.userId) where.push("(user_id is null or user_id = ?)") && params.push(input.userId);
   if (spaces) where.push(`space_id in (${spaces.map(() => "?").join(",")})`) && params.push(...spaces);
-  const own = privateFilter(app, input.viewer ?? input.userId ?? "", "memories");
+  const own = await privateFilter(app, input.viewer ?? input.userId ?? "", "memories");
   where.push(own.sql);
   params.push(...own.params);
   // 同分时沿用 SQLite 的 memories_embedded 索引顺序。带问法的候选走另一条查询。
@@ -72,7 +73,7 @@ export async function nearMemories(app: App, input: NearInput): Promise<PassiveH
   const scored = await readProcess(app, "vector").request<MemoryVectorHit[]>({ op: "memory-vectors", vector: q,
     sql: `select id, embedding${input.home ? ", space_id, created_at" : ""} from memories where ${where.join(" and ")}${order}`, params, threshold: input.threshold, limit: input.limit,
     exclude: input.exclude, passiveAt: input.passiveAt, ...(input.home ? { prefer: { spaceId: input.home, at: input.passiveAt ?? now() } } : {}) }, 30_000);
-  return scored.map(({ id, ...hit }) => ({ memory: getMemory(app, id), ...hit }));
+  return seqMap(scored, async ({ id, ...hit }) => ({ memory: await getMemory(app, id), ...hit }));
 }
 
 /** With `memory.passive.rerank`, the cosine only gathers candidates; the reranker's score decides (docs/v2/evaluation.md). */
@@ -90,9 +91,9 @@ export const RERANK_MISSED_GATE = 0.7;
 export type RecallGate = { gate: "rerank" | "partial" | "missed"; candidates: number; scored: number; carried: number; ms: number };
 
 /** Kept with the run (event `memories`) and counted for settings → 检索. */
-export function noteRecallGate(app: App, runId: string, about: "turn" | "task", t: RecallGate) {
+export async function noteRecallGate(app: App, runId: string, about: "turn" | "task", t: RecallGate) {
   countPassiveRerank(t.gate);
-  addRunEvent(app, runId, "memories", { about, ...t });
+  await addRunEvent(app, runId, "memories", { about, ...t });
 }
 
 /**
@@ -146,13 +147,13 @@ export async function passiveRecall(
  * The block a chat turn (or a task) carries; empty when nothing passed the gate. With `app`, each memory's
  * citations read as they are now (sources/cite-anchors.ts); a replay arm leaves it out and reads them as they stood.
  */
-export function passiveBlock(hits: PassiveHit[], about: "这条消息" | "这次任务" = "这条消息", withTools = true, app?: App): string {
-  return formatPassiveBlock(app ? citedHits(app, hits) : hits, about, withTools);
+export async function passiveBlock(hits: PassiveHit[], about: "这条消息" | "这次任务" = "这条消息", withTools = true, app?: App): Promise<string> {
+  return formatPassiveBlock(app ? await citedHits(app, hits) : hits, about, withTools);
 }
 
 /** The hits with their memories' citations read as they are now (passiveBlock with an app; the run entries before memory.passive). */
-export function citedHits(app: App, hits: PassiveHit[]): PassiveHit[] {
-  return hits.map((h) => ({ ...h, memory: { ...h.memory, content: citeText(app, `mem:${h.memory.id}`, h.memory.content, { footer: false }) } }));
+export async function citedHits(app: App, hits: PassiveHit[]): Promise<PassiveHit[]> {
+  return seqMap(hits, async (h) => ({ ...h, memory: { ...h.memory, content: await citeText(app, `mem:${h.memory.id}`, h.memory.content, { footer: false }) } }));
 }
 
 /** Format hits whose citations have already been resolved by the caller. */
@@ -169,9 +170,9 @@ export const SAME_TOPIC = 0.75;
  * Pairs of active memories in the same space whose vectors say they are probably about the same
  * thing, at least one of them among `ids` (memories that changed since the last tidy-up).
  */
-export function sameTopicPairs(app: App, ids: string[], limit = 30): { a: Memory; b: Memory; score: number }[] {
+export async function sameTopicPairs(app: App, ids: string[], limit = 30): Promise<{ a: Memory; b: Memory; score: number }[]> {
   if (!ids.length) return [];
-  const rows = all<{ id: string; space_id: string; agent: string | null; embedding: Uint8Array }>(app.db, "select id, space_id, agent, embedding from memories where status = 'active' and embedding is not null");
+  const rows = await all<{ id: string; space_id: string; agent: string | null; embedding: Uint8Array }>(app.db, "select id, space_id, agent, embedding from memories where status = 'active' and embedding is not null");
   const vec = (r: (typeof rows)[number]) => new Float32Array(r.embedding.buffer, r.embedding.byteOffset, r.embedding.byteLength / 4);
   const changed = new Set(ids);
   const pairs: { a: string; b: string; score: number }[] = [];
@@ -187,10 +188,9 @@ export function sameTopicPairs(app: App, ids: string[], limit = 30): { a: Memory
       if (s >= SAME_TOPIC) pairs.push({ a: x.id, b: y.id, score: s });
     }
   }
-  return pairs
+  return seqMap(pairs
     .sort((p, q) => q.score - p.score)
-    .slice(0, limit)
-    .map((p) => ({ a: getMemory(app, p.a), b: getMemory(app, p.b), score: p.score }));
+    .slice(0, limit), async (p) => ({ a: await getMemory(app, p.a), b: await getMemory(app, p.b), score: p.score }));
 }
 
 const normSubject =(s: string) => s.replace(/[\s·・\-_:：]/g, "").toLowerCase();
@@ -206,8 +206,8 @@ export async function memoriesNearWrite(app: App, input: { viewer?: string; spac
   const byVector = await nearMemories(app, { viewer: input.viewer, text, spaces: [input.spaceId], threshold: SAME_TOPIC, limit: 5, spec: input.agent ?? null, kind: "passage", exclude: input.replacing ? new Set([input.replacing]) : undefined });
   const found = new Map(byVector.map((h) => [h.memory.id, h.memory]));
   const subject = input.subject ? normSubject(input.subject) : "";
-  const own = privateFilter(app, input.viewer ?? "", "memories");
-  const rows = all<{ id: string; subject: string; content: string }>(
+  const own = await privateFilter(app, input.viewer ?? "", "memories");
+  const rows = await all<{ id: string; subject: string; content: string }>(
     app.db,
     `select id, subject, content from memories where space_id = ? and status = 'active' and (agent is null or agent = ?) and ${own.sql} order by updated_at desc limit 2000`,
     input.spaceId,
@@ -217,7 +217,7 @@ export async function memoriesNearWrite(app: App, input: { viewer?: string; spac
   for (const r of rows) {
     if (found.size >= 5) break;
     if (r.id === input.replacing || found.has(r.id)) continue;
-    if ((subject && normSubject(r.subject) === subject) || (!byVector.length && similarity(input.content, r.content) >= 0.3)) found.set(r.id, getMemory(app, r.id));
+    if ((subject && normSubject(r.subject) === subject) || (!byVector.length && similarity(input.content, r.content) >= 0.3)) found.set(r.id, await getMemory(app, r.id));
   }
   return [...found.values()];
 }

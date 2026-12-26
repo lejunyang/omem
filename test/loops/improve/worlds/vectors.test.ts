@@ -13,29 +13,29 @@ import { fakeEmbedder, testApp } from "../../../helpers.ts";
 let app: App | undefined;
 afterEach(() => { setEmbedderForTests(null); if (app) { closeReadProcess(app); app.db.close(); } app = undefined; });
 
-function library() {
-  app = testApp();
+async function library() {
+  app = await testApp();
   app.config.embeddings = { ...app.config.embeddings, provider: "local" };
-  for (let i = 0; i < 70; i++) upsertSource(app, { spaceId: "personal", kind: "doc", uri: `note-${i}`, title: `笔记 ${i}`, text: `第 ${i} 条：报销先交单据。` });
-  writePage(app, "personal", "guide", { meta: { title: "差旅指南", asks: ["住宿上限是多少"] }, body: "每晚五百元。" }, { actor: "agent", commit: false });
-  remember(app, { spaceId: "personal", kind: "fact", content: "差旅住宿每晚上限五百元", createdBy: "user" });
-  const old = remember(app, { spaceId: "personal", kind: "fact", content: "周五之前交单据", createdBy: "user" });
-  run(app.db, "update memories set status = 'retracted' where id = ?", old.id);
+  for (let i = 0; i < 70; i++) await upsertSource(app, { spaceId: "personal", kind: "doc", uri: `note-${i}`, title: `笔记 ${i}`, text: `第 ${i} 条：报销先交单据。` });
+  await writePage(app, "personal", "guide", { meta: { title: "差旅指南", asks: ["住宿上限是多少"] }, body: "每晚五百元。" }, { actor: "agent", commit: false });
+  await remember(app, { spaceId: "personal", kind: "fact", content: "差旅住宿每晚上限五百元", createdBy: "user" });
+  const old = await remember(app, { spaceId: "personal", kind: "fact", content: "周五之前交单据", createdBy: "user" });
+  await run(app.db, "update memories set status = 'retracted' where id = ?", old.id);
   return app;
 }
-const without = (a: App) => one<{ n: number }>(a.db, `select (select count(*) from chunks where embedding is null) + (select count(*) from memories where embedding is null and status = 'active')
-  + (select count(*) from ask_vectors where embedding is null) n`)!.n;
+const without = async (a: App) => (await one<{ n: number }>(a.db, `select (select count(*) from chunks where embedding is null) + (select count(*) from memories where embedding is null and status = 'active')
+  + (select count(*) from ask_vectors where embedding is null) n`))!.n;
 
 it("gives every passage, memory in use and question its vector, more than one batch of them", async () => {
-  const a = library();
+  const a = await library();
   setEmbedderForTests(fakeEmbedder());
-  expect(without(a)).toBeGreaterThan(70);
+  expect(await without(a)).toBeGreaterThan(70);
   await embedWorld(a);
-  expect(without(a)).toBe(0);
+  expect(await without(a)).toBe(0);
 });
 
 it("says so when the model gives up, rather than leaving a library that searches by words alone", async () => {
-  const a = library();
+  const a = await library();
   setEmbedderForTests({ id: "test:broken", async embed() { throw new Error("模型没有加载"); } });
   await expect(embedWorld(a)).rejects.toThrow(/向量没有算完：还差 \d+ 条/);
 });

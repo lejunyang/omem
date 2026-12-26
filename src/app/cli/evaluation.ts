@@ -11,8 +11,8 @@ import { aiLine } from "../../kernel/agent/ai/model-names.ts";
 export function evaluationCommands(program: Command, runtime: CliRuntime) {
   const { home, open: openLibrary, runningServer } = runtime;
   // The improve module's commands (src/loops/improve/module.ts): refused while it is off, as cli-main.ts does for a module's own.
-  const open = () => {
-    const app = openLibrary();
+  const open = async () => {
+    const app = await openLibrary();
     if (!moduleEnabled("improve")) {
       console.error("模块 improve 已关闭");
       app.db.close();
@@ -27,12 +27,12 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
     .option("--limit <n>", "最多几条", Number)
     .action(async (o) => {
       const m = await import("../../loops/improve/replay.ts");
-      const app = open();
-      const s = m.replayStatus(app);
-      console.log(`定时：${s.enabled ? `打开（${s.cron}）` : "关闭"} · 每晚 ${s.max} 题 · 评判：${s.judge ? aiLine(s.judge) : "未选"}${s.judge?.sameFamilyAsAssistant ? "（和主助手同一家，评判可能偏向同类回答）" : ""}`);
+      const app = await open();
+      const s = await m.replayStatus(app);
+      console.log(`定时：${s.enabled ? `打开（${s.cron}）` : "关闭"} · 每晚 ${s.max} 题 · 评判：${s.judge ? await aiLine(s.judge) : "未选"}${s.judge?.sameFamilyAsAssistant ? "（和主助手同一家，评判可能偏向同类回答）" : ""}`);
       if (s.notice) console.log(s.notice);
       if (s.last) console.log(`上次：${JSON.stringify(s.last)}`);
-      for (const r of m.listReplays(app, { limit: o.limit ?? 20 }))
+      for (const r of await m.listReplays(app, { limit: o.limit ?? 20 }))
         console.log(`\n${r.at.slice(0, 16)} ${r.id} [${r.verdictLabel}] ${r.axis} ${r.axisLabel} · ${m.SIGNAL_LABEL[r.signal as keyof typeof m.SIGNAL_LABEL] ?? r.signal}${r.taskType ? ` · ${r.taskType}` : ""}\n  ${r.question}${r.reason ? `\n  ${r.reason}` : ""}${r.effects.map((e) => `\n  · ${e.status} ${e.effect} ${e.targetId ?? ""} ${e.note}`).join("")}`);
     });
   replay
@@ -41,7 +41,7 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
     .option("--run <id>", "要复盘的运行 id")
     .option("--axis <axis>", "R1 R2 R3 S1 S2 M1 M2 M3 W1 W2 A1 A2 K1 I1（I1 需先加入 replay.plan）")
     .action(async (o) => {
-      const local = open();
+      const local = await open();
       const remote = await runningServer(local);
       if (remote) {
         const res = await fetch(`${remote}/api/replays/run`, { method: "POST", headers: { "content-type": "application/json", ...(local.config.token ? { authorization: `Bearer ${local.config.token}` } : {}) }, body: JSON.stringify({ runId: o.run, axis: o.axis }) });
@@ -53,7 +53,7 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
       const booted = await boot(home(), { port: 0, quiet: true, background: false });
       try {
         const m = await import("../../loops/improve/replay.ts");
-        const r = await m.scheduleReplays(booted.app, { runId: o.run, axis: o.axis }, hostAccount(booted.app).userId);
+        const r = await m.scheduleReplays(booted.app, { runId: o.run, axis: o.axis }, (await hostAccount(booted.app)).userId);
         if (r.skipped) return void console.log(r.skipped);
         if (!r.runs.length) return void console.log("最近没有可以复盘的问题");
         for (const id of r.runs) {
@@ -84,14 +84,14 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
     .option("--all", "也列出过期和淘汰的题")
     .option("--limit <n>", "最多几题", Number)
     .action(async (o) => {
-      const app = open();
+      const app = await open();
       const [{ listCases }, { listEvals, evalStatus, summaryLine }] = await Promise.all([import("../../loops/improve/evals/cases.ts"), import("../../loops/improve/evals/run.ts")]);
-      const st = evalStatus(app);
-      console.log(`题：${st.cases.active} 道在用${st.cases.stale ? `，${st.cases.stale} 道过期` : ""}${st.cases.byAssistant ? `（其中 ${st.cases.byAssistant} 道是助手挑的）` : ""} · 评判：${st.judge ? aiLine({ profile: st.judge.profile, model: st.judge.model }) : "未选"}`);
+      const st = await evalStatus(app);
+      console.log(`题：${st.cases.active} 道在用${st.cases.stale ? `，${st.cases.stale} 道过期` : ""}${st.cases.byAssistant ? `（其中 ${st.cases.byAssistant} 道是助手挑的）` : ""} · 评判：${st.judge ? await aiLine({ profile: st.judge.profile, model: st.judge.model }) : "未选"}`);
       if (st.notice) console.log(st.notice);
-      for (const c of listCases(app, { userId: hostAccount(app).userId, status: o.all ? "all" : "active", tag: o.tag, limit: o.limit ?? 50 }))
+      for (const c of await listCases(app, { userId: (await hostAccount(app)).userId, status: o.all ? "all" : "active", tag: o.tag, limit: o.limit ?? 50 }))
         console.log(`\n${c.createdAt.slice(0, 10)} ${c.id} [${c.addedBy === "assistant" ? "助手挑的" : "本人收的"}${c.status !== "active" ? `，${c.status === "stale" ? "过期" : "淘汰"}` : ""}${c.complete ? "" : "，材料不全"}${c.reference || c.rubric.length ? "" : "，没有参考答案"}]${c.tags.length ? ` #${c.tags.join(" #")}` : ""}\n  ${c.title}${c.missing.map((m) => `\n  · ${m}`).join("")}`);
-      const runs = listEvals(app, { userId: hostAccount(app).userId, limit: 10 });
+      const runs = await listEvals(app, { userId: (await hostAccount(app)).userId, limit: 10 });
       if (runs.length) console.log("\n最近的评测：");
       for (const r of runs) console.log(`${r.createdAt.slice(0, 16)} ${r.id} [${evalStatusWord[r.status] ?? r.status}] ${r.title}（${r.progress}/${r.cases} 题）${r.summary ? `\n  ${summaryLine(r.summary)}` : ""}`);
     });
@@ -106,10 +106,10 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
     .option("--point <text...>", "评分要点，可以写多条")
     .option("--tag <tags...>", "标签")
     .action(async (o) => {
-      const local = open();
+      const local = await open();
       const input = { scope: o.scope, from: o.from, to: o.to, reference: o.reference, rubric: o.point, tags: o.tag };
       const { collectCase } = await import("../../loops/improve/evals/cases.ts");
-      const c = (await evalApi<Awaited<ReturnType<typeof collectCase>>>(local, "POST", "/api/evals/cases", { runId: o.run, ...input })) ?? await collectCase(local, o.run, { ...input, by: "owner", userId: hostAccount(local).userId });
+      const c = (await evalApi<Awaited<ReturnType<typeof collectCase>>>(local, "POST", "/api/evals/cases", { runId: o.run, ...input })) ?? await collectCase(local, o.run, { ...input, by: "owner", userId: (await hostAccount(local)).userId });
       console.log(`已收进评测集：${c.id} ${c.title}${c.kind === "session" ? `（${c.turns.length} 轮）` : ""}\n  冻结了 ${c.materials.sources} 份材料、${c.materials.memories} 条记忆、${c.materials.pages} 个页面；外部查询 ${c.materials.calls.outside + c.materials.calls.commands} 次${c.materials.calls.lost ? `（${c.materials.calls.lost} 次没录全）` : ""}`);
       for (const m of c.missing) console.log(`  · 材料不全：${m}`);
     });
@@ -118,8 +118,8 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
     .description("看一道题：参考答案、评分要点、冻结了哪些材料和哪些调用、现在还稳不稳")
     .action(async (id: string) => {
       const { caseMaterials } = await import("../../loops/improve/evals/cases.ts");
-      const local = open();
-      const m = caseMaterials(local, id, hostAccount(local).userId);
+      const local = await open();
+      const m = await caseMaterials(local, id, (await hostAccount(local)).userId);
       const c = m.case;
       const standing = { live: "和库里一致", frozen: "库里变了，用冻结的", gone: "没有了" } as const;
       console.log(`${c.id} ${c.title}\n提问时间：${c.asOf} · 空间 ${c.spaceId} · ${c.addedBy === "assistant" ? "助手挑的" : "本人收的"}${c.baseRunId ? ` · 来自运行 ${c.baseRunId}` : ""}`);
@@ -141,18 +141,18 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
     .option("--unpin", "取消固定")
     .option("--restore", "把过期的题放回题集")
     .action(async (id: string, o) => {
-      const local = open();
+      const local = await open();
       const patch = { ...(o.reference !== undefined ? { reference: o.reference } : {}), ...(o.point ? { rubric: o.point } : {}), ...(o.tag ? { tags: o.tag } : {}), ...(o.pin ? { pinned: true } : o.unpin ? { pinned: false } : {}), ...(o.restore ? { status: "active" as const } : {}) };
       const { updateCase } = await import("../../loops/improve/evals/cases.ts");
-      const c = (await evalApi<Awaited<ReturnType<typeof updateCase>>>(local, "PATCH", `/api/evals/cases/${id}`, patch)) ?? await updateCase(local, id, patch, hostAccount(local).userId);
+      const c = (await evalApi<Awaited<ReturnType<typeof updateCase>>>(local, "PATCH", `/api/evals/cases/${id}`, patch)) ?? await updateCase(local, id, patch, (await hostAccount(local)).userId);
       console.log(`已更新 ${c.id}：${c.reference ? "有参考答案" : "没有参考答案"}，${c.rubric.length} 条评分要点${c.pinned ? "，已固定" : ""}`);
     });
   evals
     .command("rm <id>")
     .description("从评测集删掉一道题（冻结的材料一起删）")
     .action(async (id: string) => {
-      const local = open();
-      if (!(await evalApi(local, "DELETE", `/api/evals/cases/${id}`))) (await import("../../loops/improve/evals/cases.ts")).deleteCase(local, id, hostAccount(local).userId);
+      const local = await open();
+      if (!(await evalApi(local, "DELETE", `/api/evals/cases/${id}`))) await (await import("../../loops/improve/evals/cases.ts")).deleteCase(local, id, (await hostAccount(local)).userId);
       console.log("已删除");
     });
   evals
@@ -163,7 +163,7 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
     .option("--title <text>", "这次评测的名字")
     .option("--no-wait", "排上队就返回，不等结果")
     .action(async (o) => {
-      const local = open();
+      const local = await open();
       const { parseConfig, summaryLine } = await import("../../loops/improve/evals/run.ts");
       const configs = ((o.config as string[] | undefined) ?? [""]).map((c) => parseConfig(c));
       const body = { set: o.set, configs, title: o.title };
@@ -189,7 +189,7 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
       const booted = await boot(home(), { port: 0, quiet: true, background: false });
       try {
         const m = await import("../../loops/improve/evals/run.ts");
-        const started = m.startEval(booted.app, { ...body, userId: hostAccount(booted.app).userId });
+        const started = await m.startEval(booted.app, { ...body, userId: (await hostAccount(booted.app)).userId });
         console.log(`评测 ${started.id}：${started.cases} 题 × ${started.configs.map((c) => `${c.key} ${c.label}`).join(" / ")}`);
         const done = await waitForRun(booted.app, started.runId);
         console.log(`${done.status === "done" ? "✓" : "✗"} ${done.error ?? (done.output as { summary?: string }).summary ?? ""}\n对照：omem eval show ${started.id} --compare A,B`);
@@ -203,11 +203,11 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
     .option("--compare <a,b>", "对照两个配置，例如 A,B")
     .option("--json", "输出 JSON")
     .action(async (id: string, o) => {
-      const app = open();
+      const app = await open();
       const m = await import("../../loops/improve/evals/run.ts");
       if (o.compare) {
         const [a, b] = String(o.compare).split(/[,\s]+/);
-        const c = m.compareConfigs(app, id, a, b, hostAccount(app).userId);
+        const c = await m.compareConfigs(app, id, a, b, (await hostAccount(app)).userId);
         if (o.json) return void console.log(JSON.stringify(c, null, 1));
         console.log(`${c.a.key} ${c.a.label}  对  ${c.b.key} ${c.b.label}\n${c.a.key} 更好 ${c.tally.a} 题 · 持平 ${c.tally.tie} 题 · ${c.b.key} 更好 ${c.tally.b} 题${c.tally.none ? ` · ${c.tally.none} 题没比出来` : ""}`);
         const word = { met: "达到", partial: "部分", missed: "没达到" } as Record<string, string>;
@@ -215,9 +215,9 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
           console.log(`\n${r.better === "a" ? `${c.a.key} 更好` : r.better === "b" ? `${c.b.key} 更好` : r.better === "tie" ? "持平" : "没比"}  ${r.title}  （${c.a.key} ${r.a ? (r.a.status === "done" ? pctOf(r.a.score) : r.a.status) : "—"} / ${c.b.key} ${r.b ? (r.b.status === "done" ? pctOf(r.b.score) : r.b.status) : "—"}）${r.a?.live || r.b?.live ? ` · 实时查询：${c.a.key} ${r.a?.live ?? 0} 次 / ${c.b.key} ${r.b?.live ?? 0} 次` : ""}${r.reason ? `\n  ${r.reason}` : ""}${r.points.map((p) => `\n  · 要点 ${p.id}「${p.text}」：${c.a.key} ${word[p.a]}，${c.b.key} ${word[p.b]}`).join("")}`);
         return;
       }
-      const e = m.getEval(app, id, hostAccount(app).userId);
+      const e = await m.getEval(app, id, (await hostAccount(app)).userId);
       if (o.json) return void console.log(JSON.stringify(e, null, 1));
-      console.log(`${e.id} [${evalStatusWord[e.status] ?? e.status}] ${e.title}\n题集：${e.set} · ${e.progress}/${e.cases} 题 · 评判：${aiLine({ profile: e.judge.profile, model: e.judge.model }) || "—"}${e.judge.sameFamily ? "（和被测的同一家，可能偏向同类回答）" : ""}`);
+      console.log(`${e.id} [${evalStatusWord[e.status] ?? e.status}] ${e.title}\n题集：${e.set} · ${e.progress}/${e.cases} 题 · 评判：${await aiLine({ profile: e.judge.profile, model: e.judge.model }) || "—"}${e.judge.sameFamily ? "（和被测的同一家，可能偏向同类回答）" : ""}`);
       if (e.summary) console.log(m.summaryLine(e.summary));
       for (const r of e.rows)
         console.log(`\n${r.title}${r.deleted ? "（题已删除）" : ""}${Object.values(r.results).map((x) => `\n  ${x.config} [${{ done: "完成", failed: "没跑完", skipped: "已经漂了，没计分", void: "作废" }[x.status] ?? x.status}${x.health === "frozen" ? "，用了冻结副本" : ""}] ${x.status === "done" ? `要点 ${pctOf(x.score)}` : x.error ?? x.healthNote}${x.misses.length ? `，${x.misses.length} 次查询当时没有数据` : ""}${x.live.length ? `，${x.live.length} 次实时查询（${[...new Set(x.live.map(call => call.name))].join("、")}）` : ""}`).join("")}${r.pairs.map((p) => `\n  ${p.a} 对 ${p.b}：${p.verdict === "tie" ? "持平" : `${p.verdict === "a" ? p.a : p.b} 更好`}${p.reason ? `（${p.reason}）` : ""}`).join("")}`);
@@ -234,13 +234,13 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
     .option("--fts-weight <w>", "有向量时全文那一路的权重", Number)
     .option("--json", "输出 JSON")
     .action(async (o) => {
-      const app = open();
+      const app = await open();
       // These only change this process's copy of the settings: the running service keeps its own.
       if (o.rerankModel) app.config.rerank = { ...app.config.rerank, enabled: true, model: o.rerankModel };
       if (o.rerankTop) app.config.rerank = { ...app.config.rerank, top: o.rerankTop };
       const { evalRetrieval } = await import("../../loops/improve/evals/retrieval.ts");
       const routes = o.vector === false || o.fts === false ? { ...(o.vector === false ? { vector: false } : {}), ...(o.fts === false ? { fts: false, symbol: false } : {}) } : undefined;
-      const r = await evalRetrieval(app, { userId: hostAccount(app).userId, set: o.set, rerank: o.rerank === false ? false : undefined, routes, ftsWeight: o.ftsWeight });
+      const r = await evalRetrieval(app, { userId: (await hostAccount(app)).userId, set: o.set, rerank: o.rerank === false ? false : undefined, routes, ftsWeight: o.ftsWeight });
       if (o.json) return void console.log(JSON.stringify(r, null, 1));
       const p = (x: number) => (100 * x).toFixed(2);
       console.log(`${r.mode} · ${r.cases} 题有标准证据${r.withoutEvidence ? `（另有 ${r.withoutEvidence} 题原回答没有引用，不计）` : ""}\nnDCG@10 ${p(r.ndcg10)} · Recall@10 ${p(r.recall10)} · Recall@50 ${p(r.recall50)} · MRR@10 ${p(r.mrr10)} · 平均 ${r.avgMs}ms`);
@@ -250,7 +250,7 @@ export function evaluationCommands(program: Command, runtime: CliRuntime) {
     .command("collect")
     .description("现在就按每晚的规则收一次题（被本人纠正过、得到负面表情的问答），并清掉过期的工具录像")
     .action(async () => {
-      const r = (await import("../../loops/improve/evals/cases.ts")).collectNightly(open());
+      const r = await (await import("../../loops/improve/evals/cases.ts")).collectNightly(await open());
       console.log(`收了 ${r.added.length} 题${r.added.length ? `：${r.added.join(" ")}` : ""}${r.retired ? `，淘汰 ${r.retired} 道最早的` : ""}${r.swept ? `，清掉 ${r.swept} 份过期的工具录像` : ""}`);
     });
   worldCommands(evals, runtime);

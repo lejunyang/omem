@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import { extensions } from "../../kernel/modules/extension-points.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
 import { intakeEnabled } from "./enabled.ts";
@@ -201,12 +202,12 @@ function toContext(r: Row): ListenContext {
   };
 }
 
-export function getContext(app: App, id: string): ListenContext | null {
-  const r = one<Row>(app.db, "select * from listen_contexts where id = ?", id);
+export async function getContext(app: App, id: string): Promise<ListenContext | null> {
+  const r = await one<Row>(app.db, "select * from listen_contexts where id = ?", id);
   return r ? toContext(r) : null;
 }
-export function requireContext(app: App, id: string): ListenContext {
-  const c = getContext(app, id);
+export async function requireContext(app: App, id: string): Promise<ListenContext> {
+  const c = await getContext(app, id);
   if (!c) throw new HttpError(404, `没有这个关注：${id}`);
   return c;
 }
@@ -216,13 +217,13 @@ export function requireContext(app: App, id: string): ListenContext {
  * name, else the one whose name contains it. Several or none: an error naming the candidates, so the
  * caller can ask or pass the id.
  */
-export function contextByIdOrName(app: App, key: string): ListenContext {
-  const byId = getContext(app, key.trim());
+export async function contextByIdOrName(app: App, key: string): Promise<ListenContext> {
+  const byId = await getContext(app, key.trim());
   if (byId) return byId;
   // “「退款值班」的关注”, “退款值班关注”, “退款值班”: the name itself.
   const k = key.trim().replace(/(?<=.)的?关注$/, "").trim().replace(/^「(.*)」$/, "$1").trim();
   // By name only the owner's own: members' 关注 are theirs (listen-member.ts).
-  const every = listContexts(app, { userId: OWNER });
+  const every = await listContexts(app, { userId: OWNER });
   const exact = every.filter((c) => c.name === k);
   if (exact.length === 1) return exact[0];
   const near = every.filter((c) => c.name.toLowerCase().includes(k.toLowerCase()));
@@ -238,40 +239,40 @@ const live = (c: ListenContext, at = now()) => c.status === "active" && (!c.expi
  * `userId`: only that person's (a member's 关注 page, the owner's own list). Pages and tools that speak
  * for the owner pass OWNER: a member's place 关注 is his, not something the owner's assistant manages.
  */
-export function listContexts(app: App, opts: { kind?: ListenKind; activeOnly?: boolean; userId?: string } = {}): ListenContext[] {
+export async function listContexts(app: App, opts: { kind?: ListenKind; activeOnly?: boolean; userId?: string } = {}): Promise<ListenContext[]> {
   const where = [...(opts.kind ? ["kind = ?"] : []), ...(opts.userId ? ["user_id = ?"] : [])];
-  const rows = all<Row>(app.db, `select * from listen_contexts ${where.length ? `where ${where.join(" and ")}` : ""} order by kind, created_at`, ...(opts.kind ? [opts.kind] : []), ...(opts.userId ? [opts.userId] : []));
+  const rows = await all<Row>(app.db, `select * from listen_contexts ${where.length ? `where ${where.join(" and ")}` : ""} order by kind, created_at`, ...(opts.kind ? [opts.kind] : []), ...(opts.userId ? [opts.userId] : []));
   return rows.map(toContext).filter((c) => !opts.activeOnly || live(c));
 }
 
 /** The active 关注 a group is in (places and matters), the one that replies first; `userId`: only that person's. */
-export function contextsOfChat(app: App, chatId: string, userId?: string): ListenContext[] {
-  return all<Row>(app.db, "select * from listen_contexts where kind != 'default' and exists (select 1 from json_each(listen_contexts.chats) where value = ?)", chatId)
+export async function contextsOfChat(app: App, chatId: string, userId?: string): Promise<ListenContext[]> {
+  return (await all<Row>(app.db, "select * from listen_contexts where kind != 'default' and exists (select 1 from json_each(listen_contexts.chats) where value = ?)", chatId))
     .map(toContext)
     .filter((c) => live(c) && (!userId || c.userId === userId))
     .sort((a, b) => PRIORITY[a.kind] - PRIORITY[b.kind] || a.createdAt.localeCompare(b.createdAt));
 }
 
 /** Whether any 关注 reads this group (one indexed lookup: the chat index). */
-export function chatListened(app: App, chatId: string) {
+export async function chatListened(app: App, chatId: string) {
   if (!intakeEnabled()) return false;
-  return (chatSettings(app, "lark-watch", chatId).contexts ?? []).length > 0;
+  return ((await chatSettings(app, "lark-watch", chatId)).contexts ?? []).length > 0;
 }
 
-export function listenReason(app: App, chatId: string, userId: string) {
-  if (contextsOfChat(app, chatId, userId).length) return "有生效的关注在看这个会话";
+export async function listenReason(app: App, chatId: string, userId: string) {
+  if ((await contextsOfChat(app, chatId, userId)).length) return "有生效的关注在看这个会话";
   // “有人找你”的问题跟着会话走，默认关注本身没有群清单。
-  if (one(app.db, `select 1 from listen_problems p join listen_contexts c on c.id=p.context_id
+  if (await one(app.db, `select 1 from listen_problems p join listen_contexts c on c.id=p.context_id
     where p.chat_id=? and p.state<>'closed' and c.user_id=? and c.status='active' and (c.expires_at is null or c.expires_at>?) limit 1`,
     chatId, userId, now())) return "这个会话有还在跟的问题";
 }
 
-export function contextOfConversation(app: App, conversationId: string | null | undefined): ListenContext | null {
+export async function contextOfConversation(app: App, conversationId: string | null | undefined): Promise<ListenContext | null> {
   if (!conversationId) return null;
-  const r = one<Row>(app.db, "select * from listen_contexts where conversation_id = ?", conversationId);
+  const r = await one<Row>(app.db, "select * from listen_contexts where conversation_id = ?", conversationId);
   if (r) return toContext(r);
-  const i = instanceOfThread(app, conversationId);
-  const c = i && getContext(app, i.contextId);
+  const i = await instanceOfThread(app, conversationId);
+  const c = i && await getContext(app, i.contextId);
   return c && c.userId === i.userId ? { ...c, conversationId, itemId: i.itemId, spaceId: i.spaceId } : null;
 }
 
@@ -318,8 +319,8 @@ export type ContextInput = {
 type SaveContextInput = ContextInput & ({ id: string } | { userId: string } | { kind: "item"; itemId: string });
 
 /** Create or update a 关注; its conversation, posting scope and the chat index follow. */
-export function saveContext(app: App, input: SaveContextInput, chatName: (chatId: string) => string = (id) => id): ListenContext {
-  const prev = input.id ? getContext(app, input.id) : null;
+export async function saveContext(app: App, input: SaveContextInput, chatName: (chatId: string) => string | Promise<string> = (id) => id): Promise<ListenContext> {
+  const prev = input.id ? await getContext(app, input.id) : null;
   const kind = prev?.kind ?? input.kind;
   const chats = kind === "situation" ? [] : [...new Set(input.chats ?? prev?.chats ?? [])];
   if (kind === "place" && !chats.length) throw new HttpError(400, "关注至少要有一个群");
@@ -334,7 +335,7 @@ export function saveContext(app: App, input: SaveContextInput, chatName: (chatId
       (prev.spaceId !== spaceId || !knobs.firstLook || !knobs.instanceKey || knobs.forMember || knobs.reply === "shadow" || knobs.othersAsks === "handle"))
     knobs.teamFirstLook = false;
   if (knobs.teamFirstLook) {
-    if (kind !== "situation" || !spaceId || findSpace(app, spaceId)?.kind !== "project")
+    if (kind !== "situation" || !spaceId || (await findSpace(app, spaceId))?.kind !== "project")
       throw new HttpError(400, "团队私卡只能在项目空间的持续跟进规则里开启");
     if (!knobs.firstLook || knobs.instanceKey !== "chat" || knobs.forMember || knobs.reply === "shadow" || knobs.othersAsks === "handle")
       throw new HttpError(400, "团队私卡需要按群分次并打开“帮你回复”，不能同时指定代办成员、使用影子档或接手别人的问题");
@@ -367,7 +368,7 @@ export function saveContext(app: App, input: SaveContextInput, chatName: (chatId
       if (result.data.spec !== prev?.knobs.guest?.spec) requireGuestSpec(app, result.data.spec);
     }
     if (knobs.forMember !== undefined) {
-      const u = findUser(app, knobs.forMember);
+      const u = await findUser(app, knobs.forMember);
       if (!u || knobs.forMember === OWNER || u.disabledAt || u.status !== "active") throw new HttpError(400, `“为成员做”要写一位可用成员的 id：${knobs.forMember}`);
     }
   } else { delete knobs.forMember; delete knobs.guest; }
@@ -381,10 +382,10 @@ export function saveContext(app: App, input: SaveContextInput, chatName: (chatId
   if (knobs.strictness !== undefined && (knobs.strictness < 0.5 || knobs.strictness > 0.95)) throw new HttpError(400, "strictness 在 0.5 到 0.95 之间");
   const at = now();
   const id = prev?.id ?? input.id ?? (kind === "default" ? DEFAULT_CONTEXT_ID : newId("ctx"));
-  const name = (input.name ?? prev?.name ?? (chats.length ? chats.map(chatName).join("、") : "关注")).slice(0, 80);
+  const name = (input.name ?? prev?.name ?? (chats.length ? (await seqMap(chats, chatName)).join("、") : "关注")).slice(0, 80);
   const storedKnobs = diffKnobs(knobs, kind);
   // An explicit choice stays explicit even when it equals the current default.
-  const wasSet = prev && json<Stored>(one<{ settings: string }>(app.db, "select settings from listen_contexts where id=?", prev.id)?.settings, {}).knobs?.assist !== undefined;
+  const wasSet = prev && json<Stored>((await one<{ settings: string }>(app.db, "select settings from listen_contexts where id=?", prev.id))?.settings, {}).knobs?.assist !== undefined;
   if (kind === "item" && (input.knobs?.assist !== undefined || wasSet)) storedKnobs.assist = knobs.assist;
   const stored: Stored = {
     recognize: input.recognize ?? prev?.recognize,
@@ -411,14 +412,14 @@ export function saveContext(app: App, input: SaveContextInput, chatName: (chatId
   // A matter's 关注 is the person's whose matter it is (a member's line too); the others keep theirs.
   let userId = prev?.userId ?? input.userId;
   if (kind === "item" && itemId) {
-    const item = one<{ u: string }>(app.db, "select coalesce(user_id, 'owner') u from items where id = ?", itemId);
+    const item = await one<{ u: string }>(app.db, "select coalesce(user_id, 'owner') u from items where id = ?", itemId);
     if (!item) throw new HttpError(404, "关注的事项不存在");
     userId = item.u;
   }
   if (!userId?.trim()) throw new HttpError(400, "新建关注需要指定用户");
-  if (!prev && !activeUser(findUser(app, userId))) throw new HttpError(403, "关注需要有效的用户账号");
-  withinTx(app.db, () => {
-    run(
+  if (!prev && !activeUser(await findUser(app, userId))) throw new HttpError(403, "关注需要有效的用户账号");
+  await withinTx(app.db, async () => {
+    await run(
       app.db,
       `insert into listen_contexts(id,kind,name,chats,item_id,spec,space_id,settings,status,expires_at,created_at,updated_at,user_id) values(?,?,?,?,?,?,?,?,?,?,?,?,?)
        on conflict(id) do update set name = excluded.name, chats = excluded.chats, item_id = excluded.item_id, spec = excluded.spec, space_id = excluded.space_id,
@@ -428,17 +429,17 @@ export function saveContext(app: App, input: SaveContextInput, chatName: (chatId
       JSON.stringify(stored), status, expiresAt, prev?.createdAt ?? at, at, userId,
     );
   });
-  const ctx = getContext(app, id)!;
-  if (kind !== "default" && kind !== "situation") ensureConversation(app, ctx);
-  indexChats(app, [...new Set([...(prev?.chats ?? []), ...chats])]);
+  const ctx = (await getContext(app, id))!;
+  if (kind !== "default" && kind !== "situation") await ensureConversation(app, ctx);
+  await indexChats(app, [...new Set([...(prev?.chats ?? []), ...chats])]);
   if (status === "active" && chats.length && (kind === "place" || kind === "item"))
-    for (const linked of extensions("ingestLinked")) linked(app, { chats });
+    for (const linked of extensions("ingestLinked")) await linked(app, { chats });
   if (kind === "situation" && input.knobs && "quietDays" in input.knobs) {
-    run(app.db, `update situation_instances set quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',
+    await run(app.db, `update situation_instances set quiet_until=case when ? is null then null else strftime('%Y-%m-%dT%H:%M:%fZ',
       coalesce((select create_ms/1000.0 from lark_messages where chat_id=situation_instances.chat_id and sender_kind in ('owner','user') order by create_ms desc limit 1),unixepoch(started_at)),
       'unixepoch','+' || ? || ' days') end where context_id=? and status='active'`, knobs.quietDays ?? null, knobs.quietDays ?? null, id);
   }
-  return getContext(app, id)!;
+  return (await getContext(app, id))!;
 }
 
 /** Only what differs from the defaults is stored, so a better default reaches old 关注. */
@@ -448,20 +449,20 @@ function diffKnobs(k: ListenKnobs, kind: ListenKind): Partial<ListenKnobs> {
 }
 
 /** The handling conversation of a 关注: made on first need, its posting scope and title kept in step. */
-function ensureConversation(app: App, ctx: ListenContext) {
+async function ensureConversation(app: App, ctx: ListenContext) {
   // A member's 关注 works where he may: a space its group is bound to that he captures into, else his own.
-  const spaceId = ctx.spaceId ?? (ctx.chats[0] ? captureSpace(app, "lark", ctx.chats[0], ctx.userId) : personalSpaceId(ctx.userId));
+  const spaceId = ctx.spaceId ?? (ctx.chats[0] ? await captureSpace(app, "lark", ctx.chats[0], ctx.userId) : personalSpaceId(ctx.userId));
   const settings = { lark: larkScopeOf(ctx), spec: ctx.spec !== "assistant" ? ctx.spec : undefined, listen: ctx.id };
-  const t = ctx.conversationId ? findThread(app, ctx.conversationId) : null;
+  const t = ctx.conversationId ? await findThread(app, ctx.conversationId) : null;
   if (t) {
-    run(app.db, "update conversations set channel = ?, external_id = ?, status = 'active' where id = ?", LISTEN_CHANNEL, ctx.id, t.id);
+    await run(app.db, "update conversations set channel = ?, external_id = ?, status = 'active' where id = ?", LISTEN_CHANNEL, ctx.id, t.id);
     const { spec: _drop, ...rest } = t.settings as Record<string, unknown>;
-    updateThread(app, t.id, { title: ctx.name, settings: { ...rest, ...settings } as never });
+    await updateThread(app, t.id, { title: ctx.name, settings: { ...rest, ...settings } as never });
     return t.id;
   }
-  const userId = ctx.itemId ? one<{ user_id: string }>(app.db, "select user_id from items where id=?", ctx.itemId)?.user_id ?? ctx.userId : ctx.userId;
-  const created = createThread(app, { spaceId, userId, channel: LISTEN_CHANNEL, key: ctx.id, title: ctx.name, settings: settings as never });
-  run(app.db, "update listen_contexts set conversation_id = ? where id = ?", created.id, ctx.id);
+  const userId = ctx.itemId ? (await one<{ user_id: string }>(app.db, "select user_id from items where id=?", ctx.itemId))?.user_id ?? ctx.userId : ctx.userId;
+  const created = await createThread(app, { spaceId, userId, channel: LISTEN_CHANNEL, key: ctx.id, title: ctx.name, settings: settings as never });
+  await run(app.db, "update listen_contexts set conversation_id = ? where id = ?", created.id, ctx.id);
   return created.id;
 }
 
@@ -469,60 +470,60 @@ function ensureConversation(app: App, ctx: ListenContext) {
  * chat_settings(`lark-watch`) of these groups: which 关注 read them, and the space their material goes to
  * (a place's: a matter's 关注 lives in the item's space, which does not move where its groups are kept).
  */
-function indexChats(app: App, chats: string[]) {
+async function indexChats(app: App, chats: string[]) {
   for (const chatId of chats) {
-    const mine = contextsOfChat(app, chatId);
+    const mine = await contextsOfChat(app, chatId);
     // Where the group's material goes: the owner's place says so, never a member's own 关注.
     const place = mine.find((c) => c.kind === "place" && c.spaceId && c.userId === OWNER);
-    setChatSettings(app, "lark-watch", chatId, { contexts: mine.length ? mine.map((c) => c.id) : undefined, spaceId: place?.spaceId ?? undefined });
+    await setChatSettings(app, "lark-watch", chatId, { contexts: mine.length ? mine.map((c) => c.id) : undefined, spaceId: place?.spaceId ?? undefined });
   }
 }
 
-export function removeContext(app: App, id: string) {
-  const c = requireContext(app, id);
+export async function removeContext(app: App, id: string) {
+  const c = await requireContext(app, id);
   if (c.kind === "default") throw new HttpError(400, "默认的“有人找你”不能删除，可以在设置里关掉");
-  run(app.db, "delete from listen_contexts where id = ?", id);
-  if (c.conversationId) run(app.db, "update conversations set status = 'archived' where id = ?", c.conversationId);
-  indexChats(app, c.chats);
+  await run(app.db, "delete from listen_contexts where id = ?", id);
+  if (c.conversationId) await run(app.db, "update conversations set status = 'archived' where id = ?", c.conversationId);
+  await indexChats(app, c.chats);
 }
 
 /** Only settings, not activity times. Keep the stored form to restore absent fields too. */
-export function contextRevision(app: App, id: string) {
-  const r = one<Row>(app.db, "select * from listen_contexts where id = ?", id);
+export async function contextRevision(app: App, id: string) {
+  const r = await one<Row>(app.db, "select * from listen_contexts where id = ?", id);
   if (!r) return null;
   const { created_at: _created, updated_at: _updated, settings, ...fields } = r;
   return { ...fields, settings: json<Stored>(settings, {}) };
 }
 
-export function restoreContextRevision(app: App, id: string, prior: ReturnType<typeof contextRevision>) {
-  const current = requireContext(app, id);
+export async function restoreContextRevision(app: App, id: string, prior: Awaited<ReturnType<typeof contextRevision>>) {
+  const current = await requireContext(app, id);
   if (!prior) return removeContext(app, id);
-  run(app.db, `update listen_contexts set name=?, chats=?, item_id=?, spec=?, space_id=?, conversation_id=?, settings=?, status=?, expires_at=?, updated_at=? where id=?`,
+  await run(app.db, `update listen_contexts set name=?, chats=?, item_id=?, spec=?, space_id=?, conversation_id=?, settings=?, status=?, expires_at=?, updated_at=? where id=?`,
     prior.name, prior.chats, prior.item_id, prior.spec, prior.space_id, prior.conversation_id, JSON.stringify(prior.settings), prior.status, prior.expires_at, now(), id);
-  const restored = requireContext(app, id);
-  if (restored.kind !== "default") ensureConversation(app, restored);
-  indexChats(app, [...new Set([...current.chats, ...restored.chats])]);
+  const restored = await requireContext(app, id);
+  if (restored.kind !== "default") await ensureConversation(app, restored);
+  await indexChats(app, [...new Set([...current.chats, ...restored.chats])]);
 }
 
 /** A place's groups adopted from rules go back this long after their last message or problem, once none is open. */
 export const ADOPT_RELEASE_MS = 3 * 86400_000;
 
 /** A rule hands a group's first message over with `adopt`: the group joins the 关注 (no-op when it is already one of its groups). */
-export function adoptChat(app: App, c: ListenContext, chatId: string): boolean {
+export async function adoptChat(app: App, c: ListenContext, chatId: string): Promise<boolean> {
   if (c.kind !== "place" || c.chats.includes(chatId)) return false;
-  saveContext(app, { id: c.id, kind: c.kind, chats: [...c.chats, chatId], adopted: { ...(c.adopted ?? {}), [chatId]: now() } });
+  await saveContext(app, { id: c.id, kind: c.kind, chats: [...c.chats, chatId], adopted: { ...(c.adopted ?? {}), [chatId]: now() } });
   return true;
 }
 
 /** Adopted groups whose problems are all closed and that went quiet go back (heartbeat, with expireContexts). */
-export function releaseAdopted(app: App, at = Date.now()) {
+export async function releaseAdopted(app: App, at = Date.now()) {
   const out: { context: string; chat: string }[] = [];
-  for (const c of listContexts(app, { kind: "place" })) {
+  for (const c of await listContexts(app, { kind: "place" })) {
     const keep = { ...(c.adopted ?? {}) };
     for (const [chatId, since] of Object.entries(c.adopted ?? {})) {
-      if (one(app.db, "select 1 from listen_problems where context_id = ? and chat_id = ? and state != 'closed'", c.id, chatId)) continue;
-      const lastProblem = one<{ at: string | null }>(app.db, "select max(updated_at) at from listen_problems where context_id = ? and chat_id = ?", c.id, chatId)?.at;
-      const lastMessage = one<{ ms: number | null }>(app.db, "select max(create_ms) ms from lark_messages where chat_id = ?", chatId)?.ms ?? 0;
+      if (await one(app.db, "select 1 from listen_problems where context_id = ? and chat_id = ? and state != 'closed'", c.id, chatId)) continue;
+      const lastProblem = (await one<{ at: string | null }>(app.db, "select max(updated_at) at from listen_problems where context_id = ? and chat_id = ?", c.id, chatId))?.at;
+      const lastMessage = (await one<{ ms: number | null }>(app.db, "select max(create_ms) ms from lark_messages where chat_id = ?", chatId))?.ms ?? 0;
       const last = Math.max(Date.parse(since), lastProblem ? Date.parse(lastProblem) : 0, lastMessage);
       if (at - last < ADOPT_RELEASE_MS) continue;
       delete keep[chatId];
@@ -532,39 +533,39 @@ export function releaseAdopted(app: App, at = Date.now()) {
     const chats = c.chats.filter((x) => !(x in (c.adopted ?? {})) || x in keep);
     // The last group of a place cannot go: it stays until another comes or the owner removes the 关注.
     if (!chats.length) continue;
-    saveContext(app, { id: c.id, kind: c.kind, chats, adopted: keep });
+    await saveContext(app, { id: c.id, kind: c.kind, chats, adopted: keep });
   }
   return out;
 }
 
 /** 关注 past their time stop (heartbeat); the person whose 关注 it is is told. */
 export async function expireContexts(app: App, at = now()) {
-  const due = listContexts(app).filter((c) => c.status === "active" && c.expiresAt && c.expiresAt <= at &&
+  const due = (await listContexts(app)).filter((c) => c.status === "active" && c.expiresAt && c.expiresAt <= at &&
     (c.kind !== "situation" || moduleEnabled("situations")));
   if (!due.length) return 0;
   const { notify } = await import("../../kernel/asks/notify.ts");
   const { localStamp } = await import("../../core/util.ts");
   for (const c of due) {
     if (c.kind === "situation") await (await import("../situations/settings.ts")).saveSituation(app, c.userId, { id: c.id, status: "paused" });
-    else saveContext(app, { id: c.id, kind: c.kind, status: "paused" });
+    else await saveContext(app, { id: c.id, kind: c.kind, status: "paused" });
     if (!intakeEnabled() && c.kind === "place") continue;
-    notify(app, { userId: c.userId, title: `不再关注「${c.name}」了`, body: `到了设定的时间（${localStamp(c.expiresAt!, app.config.timezone)}）。还要继续就再说一声，或在 连接 → 飞书会话 里打开。`, urgency: "later" });
+    await notify(app, { userId: c.userId, title: `不再关注「${c.name}」了`, body: `到了设定的时间（${localStamp(c.expiresAt!, app.config.timezone)}）。还要继续就再说一声，或在 连接 → 飞书会话 里打开。`, urgency: "later" });
   }
   return due.length;
 }
 
 /** The built-in “someone looks for you”: its brief, cases and lessons hang on this row. */
-export function defaultContext(app: App): ListenContext {
-  return getContext(app, DEFAULT_CONTEXT_ID) ?? saveContext(app, { kind: "default", userId: hostAccount(app).userId, name: "有人找你" });
+export async function defaultContext(app: App): Promise<ListenContext> {
+  return await getContext(app, DEFAULT_CONTEXT_ID) ?? await saveContext(app, { kind: "default", userId: (await hostAccount(app)).userId, name: "有人找你" });
 }
 
 /** A matter's 关注, made when needed (a flow starts, the owner turns it on). */
-export function itemContext(app: App, itemId: string): ListenContext | null {
-  const r = one<Row>(app.db, "select * from listen_contexts where kind = 'item' and item_id = ? order by created_at limit 1", itemId);
+export async function itemContext(app: App, itemId: string): Promise<ListenContext | null> {
+  const r = await one<Row>(app.db, "select * from listen_contexts where kind = 'item' and item_id = ? order by created_at limit 1", itemId);
   return r ? toContext(r) : null;
 }
 
 /** Note in a 关注's conversation that the host did something there (no turn of its own). */
-export function noteInContext(app: App, ctx: ListenContext, text: string) {
-  if (ctx.conversationId && findThread(app, ctx.conversationId)) addMessage(app, ctx.conversationId, "user", text, null, { command: true, transcriptOnly: true });
+export async function noteInContext(app: App, ctx: ListenContext, text: string) {
+  if (ctx.conversationId && await findThread(app, ctx.conversationId)) await addMessage(app, ctx.conversationId, "user", text, null, { command: true, transcriptOnly: true });
 }

@@ -12,44 +12,44 @@ const input = { name: "值班提醒", description: "每周在项目 A 群提醒"
 
 describe("scheduled rule destinations", () => {
   it("offers captured groups without assistant threads and resolves a stable owner destination", async () => {
-    const app = testApp();
+    const app = await testApp();
     try {
       for (const [id, mode] of [["oc_group", "group"], ["oc_topic", "topic"], ["oc_private", "p2p"]]) {
-        run(app.db, "insert into lark_cursors(chat_id,name,chat_mode) values(?,?,?)", id, "项目 A", mode);
+        await run(app.db, "insert into lark_cursors(chat_id,name,chat_mode) values(?,?,?)", id, "项目 A", mode);
       }
-      expect(ruleGroups(app).map(c => c.chat_id)).toEqual(["oc_group", "oc_topic"]);
-      expect(all(app.db, "select id from conversations")).toHaveLength(0);
-      expect(() => ruleGroupConversation(app, "oc_private")).toThrow(/已采集/);
-      expect(() => ruleGroupConversation(app, "oc_unknown")).toThrow(/已采集/);
-      const guest = createThread(app, { channel: "lark", key: "oc_group", spaceId: "personal", userId: "visitor" });
-      const t = ruleGroupConversation(app, "oc_group");
+      expect((await ruleGroups(app)).map(c => c.chat_id)).toEqual(["oc_group", "oc_topic"]);
+      expect(await all(app.db, "select id from conversations")).toHaveLength(0);
+      await expect(() => ruleGroupConversation(app, "oc_private")).rejects.toThrow(/已采集/);
+      await expect(() => ruleGroupConversation(app, "oc_unknown")).rejects.toThrow(/已采集/);
+      const guest = await createThread(app, { channel: "lark", key: "oc_group", spaceId: "personal", userId: "visitor" });
+      const t = await ruleGroupConversation(app, "oc_group");
       expect(t.id).not.toBe(guest.id);
-      expect(ruleGroupConversation(app, "oc_group").id).toBe(t.id);
-      const r = saveRule(app, { ...input, conversationId: t.id });
+      expect((await ruleGroupConversation(app, "oc_group")).id).toBe(t.id);
+      const r = await saveRule(app, { ...input, conversationId: t.id });
       const result = await runActions(app, r, tick, "定时");
-      expect(getRun(app, result[0].runId!).input).toMatchObject({ threadId: t.id, lark: { chats: ["oc_group"], draft: false } });
-      expect(all(app.db, "select id from messages")).toHaveLength(0);
+      expect((await getRun(app, result[0].runId!)).input).toMatchObject({ threadId: t.id, lark: { chats: ["oc_group"], draft: false } });
+      expect(await all(app.db, "select id from messages")).toHaveLength(0);
     } finally { app.db.close(); }
   });
 
   it("fails legacy rules with no destination instead of privately answering with contradictory instructions", async () => {
-    const app = testApp();
+    const app = await testApp();
     try {
-      const t = createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
-      const r = saveRule(app, { ...input, conversationId: t.id });
+      const t = await createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
+      const r = await saveRule(app, { ...input, conversationId: t.id });
       const result = await runActions(app, { ...r, conversationId: undefined }, tick, "定时");
       expect(result[0]).toMatchObject({ ok: false, detail: expect.stringContaining("缺少投递会话") });
-      expect(all(app.db, "select id from runs")).toHaveLength(0);
+      expect(await all(app.db, "select id from runs")).toHaveLength(0);
     } finally { app.db.close(); }
   });
 
   it("retains the selected bot for a scheduled group conversation", async () => {
-    const app = testApp();
+    const app = await testApp();
     try {
-      const t = createThread(app, { userId: "owner", channel: "lark:helper", key: "oc_group", spaceId: "personal" });
-      const r = saveRule(app, { ...input, conversationId: t.id });
+      const t = await createThread(app, { userId: "owner", channel: "lark:helper", key: "oc_group", spaceId: "personal" });
+      const r = await saveRule(app, { ...input, conversationId: t.id });
       const result = await runActions(app, r, tick, "定时");
-      expect(getRun(app, result[0].runId!).input).toMatchObject({ threadId: t.id, lark: { chats: ["oc_group"], bot: "helper" } });
+      expect((await getRun(app, result[0].runId!)).input).toMatchObject({ threadId: t.id, lark: { chats: ["oc_group"], bot: "helper" } });
     } finally { app.db.close(); }
   });
 });

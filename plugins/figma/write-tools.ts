@@ -14,20 +14,20 @@ export const WRITE_FEATURES = [
 ];
 
 /** Request OAuth only for missing grants; a local switch needs to be turned back on in omem. */
-export function needFeature(ctx: PluginContext, c: PluginConnection, feature: { id: string; label: string }, what: string) {
+export async function needFeature(ctx: PluginContext, c: PluginConnection, feature: { id: string; label: string }, what: string) {
   if (c.features?.includes(feature.id)) return;
   const account = c.shared ? "连接主人的账号页" : "账号页";
   if (c.features && grantedFeatures(PROVIDER, c.scopes).includes(feature.id))
     throw new Error(`Figma 的“${feature.label}”在${account}被关掉了，打开后再试`);
   const reason = `${what}要 Figma 的“${feature.label}”权限，现在的连接未授权：请在${account}给 Figma 打开“${feature.label}”`;
-  throw new Error(!c.shared && ctx.needAccess ? ctx.needAccess({ provider: PROVIDER, features: [feature.id], reason }) : reason);
+  throw new Error(!c.shared && ctx.needAccess ? await ctx.needAccess({ provider: PROVIDER, features: [feature.id], reason }) : reason);
 }
 
 /** Figma said no: name the feature to turn on, or the file the person cannot comment on. */
-function writeRefused(ctx: PluginContext, e: unknown, feature: (typeof WRITE_FEATURES)[number], what: string): never {
+async function writeRefused(ctx: PluginContext, e: unknown, feature: (typeof WRITE_FEATURES)[number], what: string): Promise<never> {
   if ((e as { status?: number }).status === 403) {
     const reason = `${what}被 Figma 拒绝（403）：要在账号页给 Figma 打开“${feature.label}”，或你在这个文件里没有${feature.id === "dev-write" ? "编辑" : "评论"}权限`;
-    throw new Error(ctx.needAccess ? ctx.needAccess({ provider: PROVIDER, features: [feature.id], reason }) : `${reason}。${(e as Error).message}`);
+    throw new Error(ctx.needAccess ? await ctx.needAccess({ provider: PROVIDER, features: [feature.id], reason }) : `${reason}。${(e as Error).message}`);
   }
   throw e;
 }
@@ -51,7 +51,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const c = await figma(ctx);
       const feature = WRITE_FEATURES[0];
-      needFeature(ctx, c, feature, "发评论");
+      await needFeature(ctx, c, feature, "发评论");
       const key = fileKey(a.file);
       const node = a.node ? nodeId(a.node) : /[?&]node-id=/.test(a.file) ? nodeId(a.file) : undefined;
       if (node && !/^I?\d+:\d+(;I?\d+:\d+)*$/.test(node)) throw new Error(`节点 id 不对：${node}（写成 1:2，或链接里的 node-id=1-2）`);
@@ -62,7 +62,7 @@ export function registerWriteTools(api: PluginApi) {
       try {
         r = await figmaJson<{ id?: string }>(c, `/v1/files/${encodeURIComponent(key)}/comments`, { method: "POST", body: JSON.stringify(body) });
       } catch (e) {
-        writeRefused(ctx, e, feature, "发评论");
+        await writeRefused(ctx, e, feature, "发评论");
       }
       const where = a.reply_to ? `回复了评论 ${a.reply_to}` : node ? `在节点 ${node} 上发了评论` : "对文件发了评论";
       return `已${where}（评论 ${r.id ?? "?"}，以 ${c.account} 的身份${c.shared ? `，用 ${c.shared.ownerName} 共享的连接，正文末尾注明了是你让发的` : ""}）：${node ? nodeLink(key, node) : `https://www.figma.com/design/${key}`}`;
@@ -84,7 +84,7 @@ export function registerWriteTools(api: PluginApi) {
     async handler(ctx, a) {
       const c = await figma(ctx);
       const feature = WRITE_FEATURES[1];
-      needFeature(ctx, c, feature, "挂开发资源");
+      await needFeature(ctx, c, feature, "挂开发资源");
       if (!/^https?:\/\//.test(a.url)) throw new Error("url 要是 http 或 https 链接");
       const key = fileKey(a.file);
       const node = a.node ? nodeId(a.node) : /[?&]node-id=/.test(a.file) ? nodeId(a.file) : undefined;
@@ -93,7 +93,7 @@ export function registerWriteTools(api: PluginApi) {
       try {
         r = await figmaJson(c, "/v1/dev_resources", { method: "POST", body: JSON.stringify({ dev_resources: [{ name: a.name, url: a.url, file_key: key, node_id: node }] }) });
       } catch (e) {
-        writeRefused(ctx, e, feature, "挂开发资源");
+        await writeRefused(ctx, e, feature, "挂开发资源");
       }
       if (r.errors?.length) throw new Error(`Figma 没挂上：${r.errors.map((x) => x.error).join("；")}`);
       return `已把“${a.name}”挂到节点 ${node} 上（开发资源 ${r.links_created?.[0]?.id ?? "?"}，以 ${c.account} 的身份${c.shared ? `，用 ${c.shared.ownerName} 共享的连接` : ""}）：${nodeLink(key, node)}`;

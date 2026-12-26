@@ -75,8 +75,8 @@ const picked = [
 describe("Feishu message action", () => {
   let app: App;
   let calls: Call[];
-  beforeEach(() => {
-    app = testApp();
+  beforeEach(async () => {
+    app = await testApp();
     configure(app);
     calls = [];
     forgetJsapiTicketForTests();
@@ -106,17 +106,17 @@ describe("Feishu message action", () => {
 
   it("hands the messages to the owner's private chat as material, images kept as attachments", async () => {
     fakeBot(calls);
-    run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_dm')");
-    run(app.db, "insert into lark_cursors(chat_id,name) values('oc_src','项目 A 讨论群')");
+    await run(app.db, "insert into kv(key,value) values('lark_owner_chat','oc_dm')");
+    await run(app.db, "insert into lark_cursors(chat_id,name) values('oc_src','项目 A 讨论群')");
     const r = await handleMessageAction(app, "owner", { messages: picked, instruction: "查一下超时原因", deliver: "dm" });
     expect(r).toMatchObject({ chatId: "oc_dm", attachments: 1, link: "https://applink.feishu.cn/client/chat/open?openChatId=oc_dm" });
     // The opening card went into that chat; the turn quotes it.
     const opening = calls.find((c) => c.what === "message.create")!;
     expect(opening.args.data.receive_id).toBe("oc_dm");
     expect(opening.args.data.content).toContain("查一下超时原因");
-    const t = findThread(app, r.conversationId)!;
+    const t = (await findThread(app, r.conversationId))!;
     expect(t.key).toBe("oc_dm");
-    const m = threadMessages(app, t.id).find((x) => x.role === "user")!;
+    const m = (await threadMessages(app, t.id)).find((x) => x.role === "user")!;
     expect(m.text).toBe("查一下超时原因");
     expect(m.meta.externalId).toBe("om_sent1");
     expect(m.meta.contextLabel).toBe("快捷操作选中的消息");
@@ -125,16 +125,16 @@ describe("Feishu message action", () => {
     expect(String(m.meta.context)).toContain("飞书没给这条的内容");
     expect(String(m.meta.context)).toMatch(/「项目 A 讨论群」（chat_id=oc_src）.*om_1、om_2、om_3.*lark_read/s);
     expect((m.meta.attachments as { kind: string; label: string }[])[0]).toMatchObject({ kind: "image", label: "图片1" });
-    expect(getRun(app, r.runId!).input.postAnswer).toBe(true);
+    expect((await getRun(app, r.runId!)).input.postAnswer).toBe(true);
     // The owner took these up himself: 有人找你 and the rules leave them alone.
-    for (const id of ["om_1", "om_2", "om_3"]) expect(addressed(app, `lark:${id}`)).toBe(true);
-    expect(handlingOf(app, "om_1")).toEqual([expect.objectContaining({ actor: "direct", decision: "taken", runId: r.runId })]);
+    for (const id of ["om_1", "om_2", "om_3"]) expect(await addressed(app, `lark:${id}`)).toBe(true);
+    expect(await handlingOf(app, "om_1")).toEqual([expect.objectContaining({ actor: "direct", decision: "taken", runId: r.runId })]);
   });
 
   it("finds a member's private chat by sending to their open_id; says what could not be fetched", async () => {
     fakeBot(calls, { deny: true });
-    const u = createUser(app, { name: "小王" });
-    linkIdentity(app, u.id, "lark", WANG);
+    const u = await createUser(app, { name: "小王" });
+    await linkIdentity(app, u.id, "lark", WANG);
     const r = await handleMessageAction(app, u.id, { messages: picked.slice(0, 2), instruction: "整理成事项", deliver: "dm" });
     expect(calls.find((c) => c.what === "message.create")!.args).toMatchObject({ params: { receive_id_type: "open_id" }, data: { receive_id: WANG } });
     expect(r.chatId).toBe("oc_dm_new");
@@ -157,9 +157,9 @@ describe("Feishu message action", () => {
     expect(made.data.owner_id).toBe(OWNER_OPEN);
     expect(made.data.user_id_list).toEqual([WANG]);
     expect(r).toMatchObject({ chatId: "oc_track", chatName: "跟进：跟进退款超时" });
-    expect(findThread(app, r.conversationId)!.key).toBe("oc_track");
-    expect(String(threadMessages(app, r.conversationId).find((x) => x.role === "user")!.meta.context)).toContain("新建的群");
-    expect(all(app.db, "select action from audit_events where action = 'lark.chat-create'")).toHaveLength(1);
+    expect((await findThread(app, r.conversationId))!.key).toBe("oc_track");
+    expect(String((await threadMessages(app, r.conversationId)).find((x) => x.role === "user")!.meta.context)).toContain("新建的群");
+    expect(await all(app.db, "select action from audit_events where action = 'lark.chat-create'")).toHaveLength(1);
   });
 
   it("answers in the group the messages came from, quoting the last one; the owner brings the bot in", async () => {
@@ -177,28 +177,28 @@ describe("Feishu message action", () => {
     // The owner's login added omem's own bot, and that is on record.
     const add = cli.find((a) => a[1] === "chat.members")!;
     expect(add).toEqual(expect.arrayContaining(["--chat-id", "oc_src", "--member-id-type", "app_id"]));
-    expect(all(app.db, "select target from audit_events where action = 'lark.invite-own-bot'")).toEqual([{ target: "oc_src" }]);
+    expect(await all(app.db, "select target from audit_events where action = 'lark.invite-own-bot'")).toEqual([{ target: "oc_src" }]);
     // No opening card in the group: the turn quotes the newest picked message (om_3, which Feishu gave no content for but is still there).
     expect(calls.some((c) => c.what === "message.create")).toBe(false);
     expect(r).toMatchObject({ chatId: "oc_src", chatName: "项目 A 讨论群" });
-    const m = threadMessages(app, r.conversationId).find((x) => x.role === "user")!;
+    const m = (await threadMessages(app, r.conversationId)).find((x) => x.role === "user")!;
     expect(m.meta.externalId).toBe("om_3");
     expect(String(m.meta.context)).toMatch(/小林最后那条消息的回复.*群里的人都看得到/s);
-    expect(findThread(app, r.conversationId)!.key).toBe("oc_src");
+    expect((await findThread(app, r.conversationId))!.key).toBe("oc_src");
     // A group the owner is not in (only reachable through the API): no bringing the bot in from there.
     setLarkCliForTests(async (args) => (args[0] === "api" ? { data: { is_in_chat: false } } : { data: { chat_mode: "group", name: "别的群" } }));
     expect(await (await import("../../../../../src/adapters/channels/lark/bot/lark-message-action.ts")).chatSource(app, "owner", "oc_far")).toMatchObject({ kind: "group", canHere: false, why: expect.stringContaining("你不在这个群里") });
   });
 
   it("offers the group to a member only when the bot is there and they are in it", async () => {
-    const u = createUser(app, { name: "小王" });
-    linkIdentity(app, u.id, "lark", WANG);
+    const u = await createUser(app, { name: "小王" });
+    await linkIdentity(app, u.id, "lark", WANG);
     fakeBot(calls, { botIn: ["oc_src"], members: { oc_src: [WANG] }, messageChat: { om_2: "oc_other" } });
     const mod = await import("../../../../../src/adapters/channels/lark/bot/lark-message-action.ts");
     expect(await mod.chatSource(app, u.id, "oc_src")).toMatchObject({ kind: "group", botIn: true, canHere: true });
     // The bot is not in oc_elsewhere and the owner need not be: the member's own connection says what it is.
     expect(await mod.chatSource(app, u.id, "oc_elsewhere")).toMatchObject({ kind: null, canHere: false, why: expect.stringContaining("连上自己的飞书"), authorize: expect.stringContaining("features=chat-invite") });
-    storeConnection(app, { userId: u.id, provider: "lark", accountId: "member_lark", accountName: "小王", scopes: scopesFor("lark", ["messages"]), accessToken: "test-token" });
+    await storeConnection(app, { userId: u.id, provider: "lark", accountId: "member_lark", accountName: "小王", scopes: scopesFor("lark", ["messages"]), accessToken: "test-token" });
     const asWho: (string | undefined)[] = [];
     let memberIsIn = true;
     setLarkCliForTests(async (args, _cwd, actor) => {
@@ -210,7 +210,7 @@ describe("Feishu message action", () => {
     // In the group, the bot not: they bring it in with their own identity, once they allowed that.
     expect(await mod.chatSource(app, u.id, "oc_elsewhere")).toMatchObject({ kind: "group", name: "小王的项目群", botIn: false, canHere: false, why: expect.stringContaining("拉人进群"), authorize: expect.stringContaining("#/login?provider=lark&features=chat-invite") });
     expect(asWho).toEqual([u.id, u.id]);
-    storeConnection(app, { userId: u.id, provider: "lark", accountId: "member_lark", accountName: "小王", scopes: scopesFor("lark", ["messages", "chat-invite"]), accessToken: "test-token" });
+    await storeConnection(app, { userId: u.id, provider: "lark", accountId: "member_lark", accountName: "小王", scopes: scopesFor("lark", ["messages", "chat-invite"]), accessToken: "test-token" });
     expect(await mod.chatSource(app, u.id, "oc_elsewhere")).toMatchObject({ kind: "group", botIn: false, canHere: true, why: null });
     const adds: { args: string[]; actor?: string }[] = [];
     setLarkCliForTests(async (args, _cwd, actor) => {
@@ -223,7 +223,7 @@ describe("Feishu message action", () => {
     expect(r.chatId).toBe("oc_elsewhere");
     expect(adds).toHaveLength(1);
     expect(adds[0]).toMatchObject({ actor: u.id, args: expect.arrayContaining(["--member-id-type", "app_id"]) });
-    expect(all(app.db, "select actor from audit_events where action = 'lark.invite-own-bot'")).toEqual([{ actor: u.id }]);
+    expect(await all(app.db, "select actor from audit_events where action = 'lark.invite-own-bot'")).toEqual([{ actor: u.id }]);
     memberIsIn = false;
     setLarkCliForTests(async (args, _cwd, actor) => {
       asWho.push(actor);
@@ -250,14 +250,14 @@ describe("Feishu message action", () => {
 });
 
 it("a turn handed over with postAnswer posts its own answer into the thread", async () => {
-  const seed = testApp();
+  const seed = await testApp();
   writeHomeConfig(seed.home, {
     agents: { default: "fake", profiles: [{ id: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "thread" } }] },
   });
   const home = seed.home;
   seed.db.close();
   const { app, server } = await boot(home, { port: 0, quiet: true, background: false });
-  afterAll(async () => { releaseAll(); await server.close(); });
+  afterAll(async () => { await releaseAll(); await server.close(); });
   const posted: { text: string; meta: Record<string, unknown> }[] = [];
   const off = registerThreadSender("action-test", async (_t, text, meta) => { posted.push({ text, meta }); });
   try {
@@ -266,12 +266,12 @@ it("a turn handed over with postAnswer posts its own answer into the thread", as
     expect(posted).toHaveLength(1);
     expect(JSON.parse(posted[0].text).msgs).toEqual(["整理一下"]);
     expect(posted[0].meta.larkReplyTo).toBe("om_open");
-    expect(getRun(app, r.runId!).output.channelDelivered).toBe(true);
+    expect((await getRun(app, r.runId!)).output.channelDelivered).toBe(true);
     const chat = await receive(app, { userId: "owner", channel: "action-test", chatId: "room", isGroup: true, text: "看看昨天的进度", postAnswer: true, mergeMs: 0, meta: { chatAction: "here" } });
     expect((await waitForRun(app, chat.runId!)).status).toBe("done");
     expect(posted).toHaveLength(2);
     expect(posted[1].meta.larkReplyTo).toBeUndefined();
-    expect(getRun(app, chat.runId!).output.channelDelivered).toBe(true);
+    expect((await getRun(app, chat.runId!)).output.channelDelivered).toBe(true);
   } finally {
     off();
   }

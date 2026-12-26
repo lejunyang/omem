@@ -40,7 +40,7 @@ export function registerReviewReplyOutcomesTool() {
       if (!ctx.runId) throw new HttpError(400, "review_reply_outcomes 只在回扫回答的运行里用");
       const { submitTasks } = await import("../outcome-review.ts");
       // The model under the name it answers as: an endpoint ID would not say who judged.
-      const by = [ctx.agentProfile, modelDisplayName(ctx.model)].filter(Boolean).join(" · ") || "outcome-reviewer";
+      const by = [ctx.agentProfile, await modelDisplayName(ctx.model)].filter(Boolean).join(" · ") || "outcome-reviewer";
       return submitTasks(ctx.app, ctx.runId, by, a.tasks);
     },
   });

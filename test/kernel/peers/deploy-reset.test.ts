@@ -62,15 +62,15 @@ describe("a deploy checkout after origin's history was rewritten", () => {
     expect(d.own).toHaveLength(1);
     expect(d.own[0]).toContain("只在这台的提交");
 
-    const app = testApp();
-    const ask = askDeployReset(app, deploy, d);
+    const app = await testApp();
+    const ask = await askDeployReset(app, deploy, d);
     expect(ask.question).toContain("只在这台的提交");
-    expect(askDeployReset(app, deploy, d).id).not.toBe(ask.id);
-    expect(getAsk(app, ask.id).status).toBe("cancelled"); // one open card per checkout
+    expect((await askDeployReset(app, deploy, d)).id).not.toBe(ask.id);
+    expect((await getAsk(app, ask.id)).status).toBe("cancelled"); // one open card per checkout
 
-    const card = askDeployReset(app, deploy, d);
+    const card = await askDeployReset(app, deploy, d);
     await answerAsk(app, card.id, { by: "owner", choice: 0 });
-    await expect.poll(() => getAsk(app, card.id).result, { timeout: 10_000 }).toContain("已重置");
+    await expect.poll(async () => (await getAsk(app, card.id)).result, { timeout: 10_000 }).toContain("已重置");
     expect(git(deploy, "rev-parse", "HEAD")).toBe(git(writer, "rev-parse", "HEAD"));
     const kept = git(deploy, "for-each-ref", "--format=%(objectname)", "refs/omem/before-reset/");
     expect(kept).toBe(before);
@@ -79,33 +79,33 @@ describe("a deploy checkout after origin's history was rewritten", () => {
   it("does not reset a checkout with uncommitted changes, or one that moved after the card", async () => {
     const { writer, deploy } = repos();
     rewrite(writer);
-    const app = testApp();
+    const app = await testApp();
     writeFileSync(join(deploy, "f1.txt"), "改了没提交\n");
     const d = (await rewrittenUpstream(deploy))!;
     expect(d.dirty).toEqual(["f1.txt"]);
-    const dirty = askDeployReset(app, deploy, d);
+    const dirty = await askDeployReset(app, deploy, d);
     expect(dirty.question).toContain("未提交的改动");
     await answerAsk(app, dirty.id, { by: "owner", choice: 0 });
-    await expect.poll(() => getAsk(app, dirty.id).result, { timeout: 10_000 }).toContain("没有重置");
+    await expect.poll(async () => (await getAsk(app, dirty.id)).result, { timeout: 10_000 }).toContain("没有重置");
     expect(git(deploy, "rev-parse", "HEAD")).toBe(d.head);
 
     git(deploy, "checkout", "--", "f1.txt");
-    const card = askDeployReset(app, deploy, d);
+    const card = await askDeployReset(app, deploy, d);
     writeFileSync(join(deploy, "x.txt"), "x\n");
     git(deploy, "add", ".");
     git(deploy, "commit", "-q", "-m", "卡片之后的提交");
     await answerAsk(app, card.id, { by: "owner", choice: 0 });
-    await expect.poll(() => getAsk(app, card.id).result, { timeout: 10_000 }).toContain("卡片发出后检出变了");
+    await expect.poll(async () => (await getAsk(app, card.id)).result, { timeout: 10_000 }).toContain("卡片发出后检出变了");
   });
 
   it("does nothing when the owner says not now", async () => {
     const { writer, deploy } = repos();
     rewrite(writer);
-    const app = testApp();
+    const app = await testApp();
     const d = (await rewrittenUpstream(deploy))!;
-    const card = askDeployReset(app, deploy, d);
+    const card = await askDeployReset(app, deploy, d);
     await answerAsk(app, card.id, { by: "owner", choice: 1 });
-    await expect.poll(() => getAsk(app, card.id).result, { timeout: 10_000 }).toContain("没有动");
+    await expect.poll(async () => (await getAsk(app, card.id)).result, { timeout: 10_000 }).toContain("没有动");
     expect(git(deploy, "rev-parse", "HEAD")).toBe(d.head);
   });
 });

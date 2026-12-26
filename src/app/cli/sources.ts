@@ -16,10 +16,10 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
   space
     .command("list")
     .description("列出空间")
-    .action(() => {
-      const app = open();
-      for (const s of listSpaces(app)) {
-        const rel = relatedSpaces(app, s.id).filter((r) => !r.via).map((r) => r.space);
+    .action(async () => {
+      const app = await open();
+      for (const s of await listSpaces(app)) {
+        const rel = (await relatedSpaces(app, s.id)).filter((r) => !r.via).map((r) => r.space);
         console.log(`${s.id.padEnd(20)} ${kindLabel(s.kind).padEnd(6)} ${s.name}${s.parentId ? `  属于 ${s.parentId}` : ""}${s.rootPath ? `  ${s.rootPath}` : ""}${rel.length ? `  相关：${rel.join(", ")}` : ""}`);
       }
     });
@@ -28,18 +28,18 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
     .description("关联两个空间：在其中一个里工作时会一起查另一个（--remove 取消）")
     .option("-n, --note <text>", "是什么关系，如“调用 b 的订单接口”")
     .option("--remove", "取消关联（之后 Agent 不会再自动加回）")
-    .action((a, b, o) => {
-      const app = open();
-      if (o.remove) unrelateSpaces(app, a, b, "owner");
-      else relateSpaces(app, a, b, { note: o.note, origin: "owner" });
+    .action(async (a, b, o) => {
+      const app = await open();
+      if (o.remove) await unrelateSpaces(app, a, b, "owner");
+      else await relateSpaces(app, a, b, { note: o.note, origin: "owner" });
       console.log(o.remove ? `已取消 ${a} 与 ${b} 的关联` : `已关联 ${a} 与 ${b}`);
     });
   space
     .command("parent <repo> [business]")
     .description("把代码仓库挂到业务空间下（不给业务空间就是移出）：在业务空间里检索、交办、评审都包括它")
-    .action((repo, business) => {
-      const app = open();
-      const s = setSpaceParent(app, repo, business ?? null);
+    .action(async (repo, business) => {
+      const app = await open();
+      const s = await setSpaceParent(app, repo, business ?? null);
       console.log(s.parentId ? `${repo} 已归到 ${s.parentId} 下` : `${repo} 已移出，现在是独立仓库`);
     });
   space
@@ -53,21 +53,21 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
     .option("--parent <space>", "代码仓库所属的业务空间")
     .option("--init", "新建一个空的 Git 仓库（--path 给位置，不给就在数据目录的 repos/<id>）")
     .action(async (name, o) => {
-      const app = open();
+      const app = await open();
       let rootPath = o.path;
-      if (o.parent) repositoryParent(app, o.parent);
+      if (o.parent) await repositoryParent(app, o.parent);
       if (o.init) {
         const id = slugify(o.id || name);
-        if (findSpace(app, id)) throw new Error(`空间已存在：${id}`);
+        if (await findSpace(app, id)) throw new Error(`空间已存在：${id}`);
         rootPath = initRepository(app, o.path ? resolve(o.path) : id);
         console.log(`已新建仓库 ${rootPath}`);
       }
-      const s = createSpace(app, { id: o.id, name, kind: o.init ? "repo" : o.kind, rootPath, description: o.description, parentId: o.parent });
-      if (o.exclude?.length) updateSpace(app, s.id, { settings: { ...s.settings, exclude: o.exclude } });
+      const s = await createSpace(app, { id: o.id, name, kind: o.init ? "repo" : o.kind, rootPath, description: o.description, parentId: o.parent });
+      if (o.exclude?.length) await updateSpace(app, s.id, { settings: { ...s.settings, exclude: o.exclude } });
       console.log(`已创建空间 ${s.id}`);
       if (s.rootPath) {
         await loadImportFormats(app);
-        const r = await syncDirectorySpace(app, s.id, undefined, hostAccount(app).userId);
+        const r = await syncDirectorySpace(app, s.id, undefined, (await hostAccount(app)).userId);
         console.log(`已导入 ${r.created} 个文件（跳过 ${r.skipped.length}）`);
       }
     });
@@ -76,12 +76,12 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
     .description("同步空间关联目录的最新内容")
     .option("--exclude <patterns...>", "设置不导入的路径（替换原有设置；已导入的会被移除）")
     .action(async (id, o) => {
-      const app = open();
+      const app = await open();
       await loadImportFormats(app);
-      if (o.exclude) updateSpace(app, id, { settings: { ...getSpace(app, id).settings, exclude: o.exclude } });
+      if (o.exclude) await updateSpace(app, id, { settings: { ...(await getSpace(app, id)).settings, exclude: o.exclude } });
       const { syncSubmodules } = await import("../../kernel/agent/jobs.ts");
       const sub = await syncSubmodules(app, id, (t) => console.log(t));
-      const r = await syncDirectorySpace(app, id, undefined, hostAccount(app).userId);
+      const r = await syncDirectorySpace(app, id, undefined, (await hostAccount(app)).userId);
       console.log(`新增 ${r.created}，更新 ${r.updated}，移除 ${r.removed}，未变 ${r.unchanged}${sub ? `；子模块 ${sub.ready}/${sub.total} 已检出` : ""}`);
     });
 
@@ -92,36 +92,36 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
     .option("-t, --title <title>", "标题（文本）")
     .option("--no-ingest", "只保存，不让助理整理")
     .action(async (input, o) => {
-      const app = open();
+      const app = await open();
       if (input !== "-" && (existsSync(input) || /^https?:/.test(input))) await loadImportFormats(app);
       let ids: string[] = [];
       if (input === "-") {
         const text = readFileSync(0, "utf8");
-        const r = await bringText(app, o.space, { title: o.title, text }, { userId: hostAccount(app).userId });
+        const r = await bringText(app, o.space, { title: o.title, text }, { userId: (await hostAccount(app)).userId });
         ids = [r.id];
         console.log(`已保存 ${r.id}`);
       } else if (/^https?:\/\//.test(input)) {
-        const r = await importUrl(app, o.space, input, { user: hostAccount(app).userId });
+        const r = await importUrl(app, o.space, input, { user: (await hostAccount(app)).userId });
         ids = [...(r.status === "unchanged" ? [] : [r.id]), ...(r.related ?? [])];
         console.log(`${r.status} ${r.id}`);
         if (r.related?.length) console.log(`链接的文档：新增或更新 ${r.related.length} 篇`);
         for (const m of r.missing ?? []) console.log(`读不到：${m.title || m.url}（${m.error}）`);
       } else if (existsSync(input) && statSync(input).isDirectory()) {
-        const r = await importDirectory(app, o.space, input, hostAccount(app).userId);
+        const r = await importDirectory(app, o.space, input, (await hostAccount(app)).userId);
         ids = r.sourceIds;
         console.log(`新增 ${r.created}，更新 ${r.updated}，未变 ${r.unchanged}，跳过 ${r.skipped.length}`);
       } else if (existsSync(input)) {
-        const r = await importFile(app, o.space, input, { user: hostAccount(app).userId });
+        const r = await importFile(app, o.space, input, { user: (await hostAccount(app)).userId });
         if (!r) return console.error("没有能读这种格式的解析器");
         ids = r.status === "unchanged" ? [] : [r.id];
         console.log(`${r.status} ${r.id}`);
       } else {
-        const r = await bringText(app, o.space, { title: o.title, text: input }, { userId: hostAccount(app).userId });
+        const r = await bringText(app, o.space, { title: o.title, text: input }, { userId: (await hostAccount(app)).userId });
         ids = [r.id];
         console.log(`已保存 ${r.id}`);
       }
       if (o.ingest && ids.length) {
-        const r = await runJob((a) => scheduleIngest(a, o.space, ids) ?? { runId: "" }, { stream: false });
+        const r = await runJob(async (a) => await scheduleIngest(a, o.space, ids) ?? { runId: "" }, { stream: false });
         console.log((r.output as { summary?: string }).summary ?? "");
       }
     });
@@ -133,7 +133,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
     .option("-n, --limit <n>", "数量", (v) => Number(v), 10)
     .option("-b, --branch <name>", "查代码仓库空间（--space）某个分支上的代码")
     .action(async (query: string[], o) => {
-      const app = open();
+      const app = await open();
       let spaces: string[] | undefined = o.space ? [o.space] : undefined;
       if (o.branch) {
         if (!o.space) throw new Error("--branch 要和 --space（代码仓库空间）一起用");
@@ -142,7 +142,7 @@ export function sourceCommands(program: Command, { open, runJob, loadImportForma
         console.log(`\x1b[2m分支 ${idx.branch}（${idx.commit.slice(0, 8)}）相对 ${idx.baseRef} 改了 ${idx.files} 个文件、删了 ${idx.deleted} 个\x1b[0m\n`);
         spaces = [o.space, idx.space];
       }
-      const hits = await search(app, query.join(" "), { userId: hostAccount(app).userId, spaces, limit: o.limit });
+      const hits = await search(app, query.join(" "), { userId: (await hostAccount(app)).userId, spaces, limit: o.limit });
       for (const h of hits) {
         const where = h.type === "page" ? `[页面] ${h.spaceId}/${h.path}` : h.type === "memory" ? `[记忆] ${h.id}` : `[${h.sourceKind}] ${h.spaceId}:${h.uri}:${h.lineStart}`;
         console.log(`\x1b[1m${where}\x1b[0m ${h.path && h.type !== "page" ? h.path : ""} \x1b[2m${h.via.join("+")}\x1b[0m\n  ${h.snippet.replace(/\n/g, "\n  ").slice(0, 300)}\n`);
@@ -165,13 +165,13 @@ export function syncCommand(program: Command, { open, loadImportFormats }: CliRu
     .command("sync")
     .description("同步所有关联目录的空间")
     .action(async () => {
-      const app = open();
+      const app = await open();
       await loadImportFormats(app);
-      for (const s of listSpaces(app))
+      for (const s of await listSpaces(app))
         if (s.rootPath) {
           const { syncSubmodules } = await import("../../kernel/agent/jobs.ts");
           const sub = await syncSubmodules(app, s.id, (t) => console.log(`${s.id}: ${t}`));
-          const r = await syncDirectorySpace(app, s.id, undefined, hostAccount(app).userId);
+          const r = await syncDirectorySpace(app, s.id, undefined, (await hostAccount(app)).userId);
           console.log(`${s.id}: 新增 ${r.created}，更新 ${r.updated}，移除 ${r.removed}${sub ? `；子模块 ${sub.ready}/${sub.total} 已检出` : ""}`);
         }
     });

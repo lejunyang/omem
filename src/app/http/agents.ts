@@ -1,3 +1,5 @@
+import { dbTurn } from "../../core/db.ts";
+import { seqMap } from "../../core/seq.ts";
 import { ROLE_TOOLS, TOOL_GROUPS } from "../../agents/tool-help.ts";
 import { existsSync } from "node:fs";
 import { agentSpecSchema, splitFrontmatter, DEFAULT_SPEC_TOOLS, deleteAgentSpec, listAgentSpecs, readAgentSpec, readRaw, saveAgentSpec, saveRaw } from "../../kernel/agent/prompt/specs.ts";
@@ -26,7 +28,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     ({ name, description, status, group, agent, model, effort, template });
   server.get("/api/agents", async req => {
     const specs = listAgentSpecs(app, { includeDrafts: true });
-    const manage = can(app, who(req), "agents.manage");
+    const manage = await can(app, who(req), "agents.manage");
     return specs.map(spec => ({ ...(canReadProfileDetails(who(req)) ? spec : memberSpec(spec)), canEdit: manage,
       canDelete: manage && existsSync(join(app.libraryDir, "_agents", `${spec.name}.md`)) }));
   });
@@ -34,7 +36,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
   server.get("/api/agents/:name", async (req) => {
     const name = (req.params as { name: string }).name;
     const spec = readAgentSpec(app, name);
-    return canReadProfileDetails(who(req)) ? { ...spec, ...profileDetail(app, name) } : memberSpec(spec);
+    return canReadProfileDetails(who(req)) ? { ...spec, ...await profileDetail(app, name) } : memberSpec(spec);
   });
   // Built-in roles as profiles: the source version, the owner's copy, and the same learned view.
   const checkMcpNames = (names: string[]) => {
@@ -52,7 +54,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
   server.put("/api/mcp/:name", async (req) => saveMcpServer(app, (req.params as { name: string }).name,
     q(z.object({ description: z.string().optional(), command: z.string().optional(), args: z.array(z.string()).optional(), url: z.string().optional(), readOnly: z.boolean().optional(), secrets: z.record(z.string(), z.string().nullable()).optional() }), req.body)));
   server.delete("/api/mcp/:name", async (req) => {
-    deleteMcpServer(app, (req.params as { name: string }).name);
+    await deleteMcpServer(app, (req.params as { name: string }).name);
     return { ok: true };
   });
   server.post("/api/mcp/:name/test", async (req) => testMcpServer(app, (req.params as { name: string }).name));
@@ -68,41 +70,41 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     return canReadProfileDetails(who(req)) ? roles : roles.map(({ name, description, group }) => ({ name, description, group }));
   });
   // What a profile form offers: backends, omem tools (and which write), the default tool set of a spec.
-  server.get("/api/profile-options", async (req) => {
+  server.get("/api/profile-options", async (req) => dbTurn(async () => {
     const userId = who(req);
-    const profiles = listAgentProfiles(app, userId);
+    const profiles = await listAgentProfiles(app, userId);
     return {
       // The cached probe rides along so the form need not ask again (probe once, or "重新检测").
-      backends: profiles.filter(p => p.pluginBackend?.available !== false).map((p) => ({ id: p.id, name: p.name ?? p.id, installed: p.installed, transport: p.transport, model: p.model, effort: p.effort, pluginBackend: p.pluginBackend, probe: userProbe(app, userId, p.id) })),
+      backends: await seqMap(profiles.filter(p => p.pluginBackend?.available !== false), async (p) => ({ id: p.id, name: p.name ?? p.id, installed: p.installed, transport: p.transport, model: p.model, effort: p.effort, pluginBackend: p.pluginBackend, probe: await userProbe(app, userId, p.id) })),
       unavailableBackends: profiles.filter(p => p.pluginBackend?.available === false).map(({id,name,pluginBackend}) => ({id,name,pluginBackend})),
       globalDefaultBackend: app.config.agents.default || profiles.find((p) => p.installed)?.id || "",
-      defaultBackend: (() => { try { return profileFor(app, "assistant", userId).id; } catch { return ""; } })(),
+      defaultBackend: await (async () => { try { return (await profileFor(app, "assistant", userId)).id; } catch { return ""; } })(),
       tools: toolList().map((t) => ({ name: t.name, description: t.description.split(/[。\n]/)[0], write: !!t.write, roleOnly: ROLE_TOOLS.includes(t.name) })),
       // The groups a profile's `tools` may name (`group:<id>`); a whole group never brings the roleOnly ones (tool-help.ts expandTools).
       toolGroups: TOOL_GROUPS.map((g) => ({ id: g.id, label: g.label, tools: g.tools })),
       defaultTools: DEFAULT_SPEC_TOOLS,
     };
-  });
-  server.get("/api/roles/:name", async (req) => {
+  }));
+  server.get("/api/roles/:name", async (req) => dbTurn(async () => {
     const name = (req.params as { name: string }).name;
     if (!isBuiltinRole(name)) throw new HttpError(404, `没有内置角色 ${name}`);
     const r = loadRole(name, app);
     const summary = { name, description: r.description, defaults: { agent: app.config.agents.roles[name] ?? "", byBackend: app.config.agents.roleModels[name] ?? {} } };
     if (!canReadProfileDetails(who(req))) return summary;
     // A role a feature waits on until the owner picks its AI (replay-judge: nightly replay does not run without it).
-    const notice = name === "replay-judge" ? (await import("../../loops/improve/replay.ts")).replayStatus(app).notice : null;
-    return { ...summary, tools: r.tools, writes: r.writes, modes: r.modes, body: r.body, notice, toolSet: roleTools(app, name), ...profileDetail(app, name) };
-  });
+    const notice = name === "replay-judge" ? (await (await import("../../loops/improve/replay.ts")).replayStatus(app)).notice : null;
+    return { ...summary, tools: r.tools, writes: r.writes, modes: r.modes, body: r.body, notice, toolSet: roleTools(app, name), ...await profileDetail(app, name) };
+  }));
   server.put("/api/roles/:name/defaults", async (req) => {
     const name = (req.params as { name: string }).name;
     if (!isBuiltinRole(name)) throw new HttpError(400, "未知内置角色");
     const b = q(z.object({ agent: z.string(), profile: z.string().min(1), model: z.string(), effort: z.string() }), req.body);
-    const profiles = listAgentProfiles(app, who(req));
+    const profiles = await listAgentProfiles(app, who(req));
     if (!profiles.some((p) => p.id === b.profile) || (b.agent && !profiles.some((p) => p.id === b.agent))) throw new HttpError(400, "后端不存在");
     const next = structuredClone(app.config);
     if (b.agent) next.agents.roles[name] = b.agent; else delete next.agents.roles[name];
     next.agents.roleModels[name] = { ...next.agents.roleModels[name], [b.profile]: { model: b.model.trim() || undefined, effort: b.effort.trim() || undefined } };
-    saveConfig(next, app.home); Object.assign(app.config, next);
+    await saveConfig(next, app.home); Object.assign(app.config, next);
     return { ok: true };
   });
   server.put("/api/roles/:name/full-access", async (req) => {
@@ -121,7 +123,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
     const r = mergeRole(app, name);
     if (!r.conflicts) return { merged: true, state: r.state };
     if (!moduleEnabled("profiles")) throw new HttpError(409, "档案复盘已关闭，有冲突的合并要打开后再做");
-    const run = (await import("../../context/profiles/profile-jobs.ts")).scheduleRoleMerge(app, name);
+    const run = await (await import("../../context/profiles/profile-jobs.ts")).scheduleRoleMerge(app, name);
     return { merged: false, conflicts: r.conflicts, runId: run.id };
   });
   server.put("/api/profiles/:name/skills", async (req) => {
@@ -176,7 +178,7 @@ export function registerAgentSpecRoutes(server: FastifyInstance, app: App) {
 export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
   server.post("/api/agents/:id/probe", async (req) => {
     const userId = who(req), body = q(z.object({ refresh: z.boolean().optional() }), req.body ?? {});
-    if (userId !== OWNER && !can(app, userId, "settings.ai.view") && !can(app, userId, "settings.knowledge.view"))
+    if (userId !== OWNER && !await can(app, userId, "settings.ai.view") && !await can(app, userId, "settings.knowledge.view"))
       throw new HttpError(403, "没有查看后端的权限");
     if (userId !== OWNER && body.refresh) throw new HttpError(403, "重新检测后端只给本人");
     const { allProfiles } = await import("../../core/config.ts");
@@ -186,34 +188,34 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
     if (!p) throw new HttpError(404, "没有这个 Agent 配置");
     if (p.transport === "doubao") {
       const probe = await probeProfile(p, app, userId);
-      if (!probe.error) saveProbe(app, id, probe, userId === OWNER ? undefined : userId);
+      if (!probe.error) await saveProbe(app, id, probe, userId === OWNER ? undefined : userId);
       return probe;
     }
-    if (userId !== OWNER) return { agent: id, ...(cachedProbeViews(app, [id], userId).get(id) ?? { models: [], efforts: [] }), cached: true, readOnly: true };
-    const cached = p.keyModels ? null : cachedProbe(app, id);
+    if (userId !== OWNER) return { agent: id, ...((await cachedProbeViews(app, [id], userId)).get(id) ?? { models: [], efforts: [] }), cached: true, readOnly: true };
+    const cached = p.keyModels ? null : await cachedProbe(app, id);
     if (cached && !body?.refresh) return { ...cached, cached: true };
     const probe = await probeProfile(p, app, userId);
-    if (!probe.error) saveProbe(app, id, probe);
+    if (!probe.error) await saveProbe(app, id, probe);
     return probe;
   });
 
   // The npm adapter behind an ACP backend (src/kernel/agent/backends/adapter.ts), or the version a backend added from the
   // ACP registry was added at (agents/registry-update.ts): installed and newest version, and the install or
   // upgrade job running in the background (`?quick=1` skips asking for the newest version).
-  server.get("/api/agents/:id/adapter", async (req) => {
+  server.get("/api/agents/:id/adapter", async (req) => dbTurn(async () => {
     const { adapterStatus, hasAdapter, adapterJob, canInstall } = await import("../../kernel/agent/backends/adapter.ts");
     const id = (req.params as { id: string }).id;
     const owner = who(req) === OWNER;
     const job = owner ? adapterJob(id) : null;
-    if ((req.query as { quick?: string }).quick) return { id, job, canInstall: owner && canInstall(app, id) };
+    if ((req.query as { quick?: string }).quick) return { id, job, canInstall: owner && await canInstall(app, id) };
     const reg = await import("../../kernel/agent/backends/registry-update.ts");
-    const npmAdapter = hasAdapter(app, id), fromRegistry = !npmAdapter && reg.isRegistryBackend(app, id);
-    if (!npmAdapter && !fromRegistry) return { id, package: null, job, canInstall: owner && canInstall(app, id) };
+    const npmAdapter = await hasAdapter(app, id), fromRegistry = !npmAdapter && reg.isRegistryBackend(app, id);
+    if (!npmAdapter && !fromRegistry) return { id, package: null, job, canInstall: owner && await canInstall(app, id) };
     const status = fromRegistry ? await reg.registryStatus(app, id, !!(req.query as { fresh?: string }).fresh) : await adapterStatus(app, id);
     if (owner) return status;
     const { package: pkg, version, latest, upgradable } = status;
     return { id, package: pkg, version, latest, upgradable };
-  });
+  }));
   server.post("/api/agents/:id/adapter/upgrade", async (req) => {
     const { upgradeBackend } = await import("../../kernel/agent/backends/registry-update.ts");
     const b = q(z.object({ version: z.string().max(40).optional() }), req.body ?? {});
@@ -221,11 +223,11 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
   });
   // This machine's own login to a backend (agents/machine-login.ts): state, start, the pasted code, cancel.
   // `:id` is the account backend (an ACP agent and its CLI fallback share it). Owner only (route rules).
-  server.get("/api/agents/:id/machine-login", async (req) => {
+  server.get("/api/agents/:id/machine-login", async (req) => dbTurn(async () => {
     const m = await import("../../kernel/agent/accounts/machine-login.ts");
     const id = (req.params as { id: string }).id;
     return (req.query as { check?: string }).check ? m.checkMachineLogin(app, id) : m.machineLogin(app, id);
-  });
+  }));
   server.post("/api/agents/:id/machine-login", async (req) => (await import("../../kernel/agent/accounts/machine-login.ts")).startMachineLogin(app, (req.params as { id: string }).id));
   server.post("/api/agents/:id/machine-login/input", async (req) => {
     const b = q(z.object({ text: z.string().min(1).max(4000) }), req.body ?? {});
@@ -259,17 +261,17 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
       });
     byRole.set(b.role, Object.fromEntries(byProfile));
     next.agents.roleModels = Object.fromEntries(byRole);
-    saveConfig(next, app.home);
+    await saveConfig(next, app.home);
     Object.assign(app.config, next);
-    audit(app, who(req), "settings.update", "settings", { changes: { ai: ["agents.roleModels"] } });
-    return can(app, who(req), "settings.ai.view") ? { roleModels: next.agents.roleModels } : { ok: true };
+    await audit(app, who(req), "settings.update", "settings", { changes: { ai: ["agents.roleModels"] } });
+    return await can(app, who(req), "settings.ai.view") ? { roleModels: next.agents.roleModels } : { ok: true };
   });
 
   // Official ACP registry: agents beyond the built-in catalog, runnable via npx / uvx / a downloaded binary.
-  server.get("/api/agent-registry", async (req) => {
+  server.get("/api/agent-registry", async (req) => dbTurn(async () => {
     const { fetchRegistry, registryOptions } = await import("../../kernel/agent/backends/catalog.ts");
     const { registryAlias } = await import("../../setup.ts");
-    const have = new Set(listAgentProfiles(app, who(req)).filter((p) => p.installed).map((p) => p.id));
+    const have = new Set((await listAgentProfiles(app, who(req))).filter((p) => p.installed).map((p) => p.id));
     return (await fetchRegistry()).map((a) => ({
       id: a.id,
       name: a.name,
@@ -280,7 +282,7 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
       added: have.has(a.id) || have.has(registryAlias(a.id) ?? ""),
       ways: registryOptions(a).filter((o) => o.available).map((o) => o.kind),
     }));
-  });
+  }));
   server.post("/api/agent-registry/:id", async (req) => {
     const { fetchRegistry } = await import("../../kernel/agent/backends/catalog.ts");
     const { addRegistryAgent } = await import("../../setup.ts");
@@ -290,8 +292,8 @@ export function registerAgentCatalogRoutes(server: FastifyInstance, app: App) {
     if (!agent) throw new HttpError(404, `ACP 注册表里没有 ${id}`);
     const next = structuredClone(app.config);
     const profile = await addRegistryAgent(agent, next, app.home, b.via);
-    saveConfig(next, app.home);
+    await saveConfig(next, app.home);
     Object.assign(app.config, next);
-    return { profile, agents: listAgentProfiles(app, who(req)) };
+    return { profile, agents: await listAgentProfiles(app, who(req)) };
   });
 }

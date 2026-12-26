@@ -1,3 +1,4 @@
+import { seqEach } from "../../../../src/core/seq.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import type { App } from "../../../../src/core/app.ts";
 import { run } from "../../../../src/core/db.ts";
@@ -11,20 +12,20 @@ import type { RuleEvent } from "../../../../src/loops/rules/types.ts";
 import { testApp } from "../../../helpers.ts";
 
 let app: App;
-afterEach(() => { app?.events.emit("close"); app?.db.close(); });
+afterEach(async () => { await app?.events.emit("close"); app?.db.close(); });
 
 type Line = { id: string; text: string; topic?: string };
 /** The rule fires on the last of the messages; returns its run. */
 async function fire(lines: Line[], action: object = {}) {
-  app = testApp();
-  lines.forEach((l, i) => run(app.db, "insert into lark_messages(message_id, chat_id, thread_id, sender_name, content, create_ms) values(?,'oc_team',?,'小王',?,?)", l.id, l.topic ?? null, l.text, i + 1));
-  const rule = saveRule(app, { name: "值班", description: "有人报障就先查一遍", trigger: { event: "message" as const }, judge: "ai" as const, actions: [{ type: "agent" as const, reply: "auto" as const, ...action }] });
+  app = await testApp();
+  await seqEach(lines, (l, i) => run(app.db, "insert into lark_messages(message_id, chat_id, thread_id, sender_name, content, create_ms) values(?,'oc_team',?,'小王',?,?)", l.id, l.topic ?? null, l.text, i + 1));
+  const rule = await saveRule(app, { name: "值班", description: "有人报障就先查一遍", trigger: { event: "message" as const }, judge: "ai" as const, actions: [{ type: "agent" as const, reply: "auto" as const, ...action }] });
   const last = lines.at(-1)!;
   const e: RuleEvent = { key: last.id, kind: "message", at: new Date().toISOString(), via: "bot", chat: { id: "oc_team", name: "值班群", kind: "group" }, sender: { id: "ou_wang", name: "小王" }, message: { id: last.id, text: last.text, type: "text", topicId: last.topic ?? null } } as unknown as RuleEvent;
   const said: Said[] = lines.map((l, i) => ({ id: l.id, at: i + 1, who: "小王", kind: "user", text: l.text, parentId: null, topicId: l.topic ?? null }));
   const [r] = await runActions(app, rule, e, "", { discussion: discussionText(e, said) });
   expect(r).toMatchObject({ ok: true });
-  const { input } = getRun(app, r.runId!);
+  const { input } = await getRun(app, r.runId!);
   return { input, task: String(input.task), rule: rule.id };
 }
 
@@ -50,10 +51,10 @@ describe("what a rule's run is about", () => {
   });
 
   it("is what the rule is for, when only the hour came round", async () => {
-    app = testApp();
-    const rule = saveRule(app, { name: "周报", description: "每周五整理网关的告警", trigger: { event: "schedule" as const, cron: "0 18 * * 5" }, actions: [{ type: "agent" as const, reply: "none" as const }] });
+    app = await testApp();
+    const rule = await saveRule(app, { name: "周报", description: "每周五整理网关的告警", trigger: { event: "schedule" as const, cron: "0 18 * * 5" }, actions: [{ type: "agent" as const, reply: "none" as const }] });
     const [r] = await runActions(app, rule, { key: "tick", kind: "schedule", at: new Date().toISOString(), via: "schedule" }, "");
-    const { input } = getRun(app, r.runId!), set = setOff("agent", input);
+    const { input } = await getRun(app, r.runId!), set = setOff("agent", input);
     expect(set).toEqual({ problem: "", origin: `rule:${rule.id}` });
     expect(aboutTask(String(input.task), set).problem).toContain("每周五整理网关的告警");
   });

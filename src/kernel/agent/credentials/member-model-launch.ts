@@ -15,15 +15,15 @@ type Mark={member:string;backend:string;home:string};
 type Marked=AgentProfile & {[mark]?:Mark};
 export const modelLaunchInfo=(p:AgentProfile)=>(p as Marked)[mark];
 /** Set the subject only in the trusted run preparation path. No profile JSON or environment variable can set it. */
-export function ownModelProfile(app:App,p:AgentProfile,member:string):AgentProfile {
+export async function ownModelProfile(app:App,p:AgentProfile,member:string):Promise<AgentProfile> {
   if (!pluginBackendStatus(p)?.memberModelSource) return p;
   const backend=p.source??p.id;
-  if (p.id!==backend || p.transport!=="acp" || p.peer || p.keyRef || !memberBackend(backend) || !sourceBackendEnabled(app,backend)) throw new HttpError(403,"此成员模型后端未启用");
+  if (p.id!==backend || p.transport!=="acp" || p.peer || p.keyRef || !memberBackend(backend) || !await sourceBackendEnabled(app,backend)) throw new HttpError(403,"此成员模型后端未启用");
   const sandbox=sandboxSupport();if(!sandbox.ok) throw new HttpError(403,"成员模型需要可用的独立进程沙箱");
   // A fresh, empty run HOME, not the credential holder's account directory. Never overlay their other logins.
   const prefix=createHash("sha256").update(member).digest("hex").slice(0,20);
   const home=join(app.home,"agents","member-model-homes",prefix,randomUUID());
-  return {...p,env:{},[mark]:{member,backend,home},ownAccount:localAccount(app,member,backend,home)} as Marked;
+  return {...p,env:{},[mark]:{member,backend,home},ownAccount:await localAccount(app,member,backend,home)} as Marked;
 }
 export async function materializeModelLaunch(app:App,p:AgentProfile) {
   const i=modelLaunchInfo(p);if(!i || accountOf(p)?.userId!==i.member || accountOf(p)?.home!==i.home) throw new HttpError(403,"缺少本次成员运行的隔离身份");

@@ -34,17 +34,17 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
       && (b.userId === undefined || typeof b.userId === "string")) : undefined;
   const appId = bot === "main" ? larkMainIds(app).appId : extra?.appId;
   const ownerUserId = extra?.userId ?? "owner";
-  const externalId = (userId: string) => userId === ownerUserId ? larkOwnerOpenId(app, bot)
-    : identitiesOf(app, userId).find(i => i.channel === id && i.kind === "alias" && (!i.app_id || i.app_id === (extra?.appId ?? larkMainIds(app).appId)))?.external_id;
+  const externalId = async (userId: string) => userId === ownerUserId ? larkOwnerOpenId(app, bot)
+    : (await identitiesOf(app, userId)).find(i => i.channel === id && i.kind === "alias" && (!i.app_id || i.app_id === (extra?.appId ?? larkMainIds(app).appId)))?.external_id;
   // `asCaller` on the main instance names no bot: sendLark posts as the bot in the async context.
   const botFor = (meta: SendMeta) => meta.asCaller && bot === "main" ? undefined : bot;
-  const target = (to: ChatAddress, meta: SendMeta = {}): Target => {
+  const target = async (to: ChatAddress, meta: SendMeta = {}): Promise<Target> => {
     const own = { bot: botFor(meta), runId: meta.runId, conversationId: meta.conversationId, purpose: meta.purpose as Target["purpose"],
       ...(meta.dedupeKey ? { uuid: meta.dedupeKey } : {}) };
     // A reply to the message itself: no chat id, so the message places it, its @names and a recalled one's fallback.
     if (to.underMessage && to.replyTo) return { replyTo: to.replyTo, inThread: to.underMessage.inThread !== false, ...own };
-    const replyTo = to.replyTo ?? (to.topicId ? one<{ message_id: string }>(app.db,
-      "select message_id from lark_messages where chat_id=? and thread_id=? order by create_ms desc limit 1", to.chatId, to.topicId)?.message_id : undefined);
+    const replyTo = to.replyTo ?? (to.topicId ? (await one<{ message_id: string }>(app.db,
+      "select message_id from lark_messages where chat_id=? and thread_id=? order by create_ms desc limit 1", to.chatId, to.topicId))?.message_id : undefined);
     if (to.topicId && !replyTo) throw new Error("飞书话题需要一条可回复的消息");
     return { ...(to.chatId.startsWith("ou_") ? { userId: to.chatId } : { chatId: to.chatId }),
       ...(replyTo ? { replyTo, inThread: !!to.topicId } : {}), ...own };
@@ -56,8 +56,8 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
   const send = async (to: ChatAddress, markdown: string, meta: SendMeta) => {
     // Posted as the caller's bot: the ref names that bot's channel.
     const speaker = botFor(meta) ?? currentBot();
-    const note = meta.signed ? answerNote(app, meta.runId ?? null) : undefined;
-    return refOf(to, await sendLark(target(to, meta), meta.plain ? { text: markdown } : { markdown, ...(note ? { note } : {}) }), speaker === "main" ? "lark" : `lark:${speaker}`);
+    const note = meta.signed ? await answerNote(app, meta.runId ?? null) : undefined;
+    return refOf(to, await sendLark(await target(to, meta), meta.plain ? { text: markdown } : { markdown, ...(note ? { note } : {}) }), speaker === "main" ? "lark" : `lark:${speaker}`);
   };
   const inChat = async (chatId: string) => {
     try {
@@ -90,19 +90,19 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
     } satisfies Pick<ChannelInstance, "asks" | "view" | "notice"> : {}),
     // asCaller keeps the caller's bot context: lookups while posting (who an @name is) stay as the caller made them.
     send: (to, markdown, meta) => meta.asCaller ? send(to, markdown, meta) : withBot(bot, () => send(to, markdown, meta)),
-    direct: (userId) => {
-      const person = externalId(userId);
+    direct: async (userId) => {
+      const person = await externalId(userId);
       if (!person) return null;
-      const chatId = userId === ownerUserId ? one<{ value: string }>(app.db,
-        "select value from kv where key=?", bot === "main" ? "lark_owner_chat" : `lark_owner_chat:${bot}`)?.value ?? person : person;
+      const chatId = userId === ownerUserId ? (await one<{ value: string }>(app.db,
+        "select value from kv where key=?", bot === "main" ? "lark_owner_chat" : `lark_owner_chat:${bot}`))?.value ?? person : person;
       return { channel: id, chatId, kind: "p2p" };
     },
     edit: (ref, markdown) => withBot(bot, () => updateLarkCard(ref.messageId, buildCard({ blocks: [{ markdown }] }), bot)),
     openTopic: (at, opening) => withBot(bot, async (): Promise<ChatAddress> => {
       const topic = await openLarkTopic(at.messageId, opening);
-      return { channel: id, chatId: at.chatId, kind: larkPrivateChat(app, at.chatId) ? "p2p" : "group", topicId: topic.topicId, replyTo: topic.messageId };
+      return { channel: id, chatId: at.chatId, kind: await larkPrivateChat(app, at.chatId) ? "p2p" : "group", topicId: topic.topicId, replyTo: topic.messageId };
     }),
-    upload: (to, file, meta) => withBot(bot, async () => refOf(to, await sendLark(target(to, meta), await uploadLark(file.path, bot)))),
+    upload: (to, file, meta) => withBot(bot, async () => refOf(to, await sendLark(await target(to, meta), await uploadLark(file.path, bot)))),
     react: async (ref, emoji) => { await reactLark(ref.messageId, emoji, bot); },
     readState: async (refs, userId) => {
       // The existing reader knows only the installation owner's read state, and returns true or unknown.
@@ -111,9 +111,9 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
     },
     reactionsBy: async (ref, userId) => {
       if (userId === "owner") return ownerReactionsSeen(app, ref.messageId);
-      const person = externalId(userId);
+      const person = await externalId(userId);
       if (!person) return null;
-      const rows = all<{ emoji: string }>(app.db,
+      const rows = await all<{ emoji: string }>(app.db,
         `select emoji from feedback where message_id=? and bot=? and removed_at is null
           and (actor_id=? or actor_id in (select user_id from lark_people where bot_open_id=?)) limit 100`, ref.messageId, bot, person, person);
       return rows.length ? rows.map(r => r.emoji) : null;
@@ -128,10 +128,10 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
       const basic = { name: r.data.name ?? "", kind };
       if (members.code || members.data?.has_more !== false || members.data.trigger_security_conf_limit) return basic;
       const people = (members.data.items ?? []) as { member_id: string; name?: string }[];
-      const users = new Map(people.length ? all<{ external_id: string; user_id: string }>(app.db,
+      const users = new Map(people.length ? (await all<{ external_id: string; user_id: string }>(app.db,
         `select i.external_id,i.user_id from identities i join users u on u.id=i.user_id
           where i.channel=? and i.external_id in (${people.map(() => "?").join(",")}) and u.disabled_at is null and u.status='active'`,
-        id, ...people.map(m => m.member_id)).map(i => [i.external_id, i.user_id]) : []);
+        id, ...people.map(m => m.member_id))).map(i => [i.external_id, i.user_id]) : []);
       const owner = larkOwnerOpenId(app, bot);
       if (owner) users.set(owner, ownerUserId);
       return { ...basic, members: people.map(m => ({ externalId: m.member_id, name: m.name ?? "", userId: users.get(m.member_id) ?? null, bot: false })) };
@@ -148,7 +148,7 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
     },
     inChat,
     async groupMention(chatId, userId) {
-      const person = externalId(userId);
+      const person = await externalId(userId);
       if (!person || !await inChat(chatId)) return null;
       const chat = await larkClientFor(bot).im.chat.get({ path: { chat_id: chatId } });
       if (chat.data?.chat_mode !== "group" && chat.data?.chat_mode !== "topic") return null;
@@ -156,18 +156,18 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
       // 事项标题是正文，里面写的飞书标签不能再 @ 到其他人。
       return text => `<at user_id="${person}"></at> ${text.replace(/<at\b/gi, "＜at")}`;
     },
-    progress: (to, runId, options) => {
+    progress: async (to, runId, options) => {
       if (options?.reply) return replyProgress(app, bot, to, runId, options.reply.answersOwner);
-      const at = target(to, { runId, purpose: "progress" });
+      const at = await target(to, { runId, purpose: "progress" });
       let markdown = "";
       const pending = withBot(bot, async () => {
         if (at.replyTo) return startProgress(app, { chatId: to.chatId, messageId: at.replyTo, inThread: !!to.topicId }, runId);
-        const messageId = turnCard(app, runId) ?? (await sendLark(at, { card: buildCard({ title: "处理中", blocks: [{ markdown: "正在处理" }] }) })).messageId;
-        setTurnCard(app, runId, messageId);
+        const messageId = await turnCard(app, runId) ?? (await sendLark(at, { card: buildCard({ title: "处理中", blocks: [{ markdown: "正在处理" }] }) })).messageId;
+        await setTurnCard(app, runId, messageId);
         return { messageId,
           finish: async (answer: string) => {
             const holder = await deliverAnswer(app, { chatId: to.chatId, replyTo: messageId, runId, uuid: `reply-${runId}` }, messageId, answer);
-            setTurnCard(app, runId, null);
+            await setTurnCard(app, runId, null);
             return holder;
           },
           fail: (message: string) => updateLarkCard(messageId, buildCard({ title: "没有完成", color: "red", blocks: [{ markdown: message }] }), bot),
@@ -177,8 +177,8 @@ export function larkChannelInstance(app: App, bot: BotRef, parts?: ReturnType<ty
         update: (text) => withBot(bot, async () => { markdown = text; await updateLarkCard((await pending).messageId, buildCard({ title: "处理中", blocks: [{ markdown: text }] }), bot); }),
         close: (ok) => withBot(bot, async () => {
           const p = await pending;
-          if (ok) { const holder = await p.finish(markdown); markLarkSent(app, holder, { purpose: "answer", runId, chatId: to.chatId, bot }); }
-          else { await p.fail(markdown); setTurnCard(app, runId, null); }
+          if (ok) { const holder = await p.finish(markdown); await markLarkSent(app, holder, { purpose: "answer", runId, chatId: to.chatId, bot }); }
+          else { await p.fail(markdown); await setTurnCard(app, runId, null); }
         }),
       };
     },

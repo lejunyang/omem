@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { App } from "../../../core/app.ts";
-import { one, run } from "../../../core/db.ts";
+import { one, run, dbTurn } from "../../../core/db.ts";
 import { now, untilAbort } from "../../../core/util.ts";
 import { materialViews } from "../../../context/items/work/materials.ts";
 import { getItem, type Item } from "../../../context/items/store.ts";
@@ -21,16 +21,16 @@ export async function flowContext(app: App, item: Item, d: FlowStage, s: StageRo
   return { item: { id: item.id, title: item.title, spaceId: item.spaceId }, stage: { id: d.id, name: d.name, since: s.enteredAt ?? s.since }, with: params ?? {}, materials };
 }
 
-function observation(app: App, s: StageRow, type: string) {
-  const last = one<{ at: string; keys: string; outcome: string }>(app.db,
+async function observation(app: App, s: StageRow, type: string) {
+  const last = await one<{ at: string; keys: string; outcome: string }>(app.db,
     "select at,keys,outcome from flow_signals where item_id=? and stage_id=? and type=? and at>=? order by id desc limit 1",
     s.itemId, s.id, type, s.enteredAt ?? s.since);
   return last && { checkedAt: last.at, note: last.outcome, ...JSON.parse(last.keys) as { failures: number; nextAt: string } };
 }
 const unavailable = "等的信号现在没人能判断";
-export function pluginSignalWaiting(app: App, s: StageRow, type: string) {
-  const entry = flowSignals.get(type), last = observation(app, s, type);
-  const available = !!entry && (!entry.spaces.length || entry.spaces.includes(getItem(app, s.itemId).spaceId));
+export async function pluginSignalWaiting(app: App, s: StageRow, type: string) {
+  const entry = flowSignals.get(type), last = await observation(app, s, type);
+  const available = !!entry && (!entry.spaces.length || entry.spaces.includes((await getItem(app, s.itemId)).spaceId));
   return { type, checkedAt: last?.checkedAt ?? null, nextAt: last?.nextAt, failures: last?.failures ?? 0, available,
     note: available ? last?.note ?? entry.def.describe : unavailable };
 }
@@ -55,14 +55,14 @@ export function checkPluginSignals(app: App, rows: SignalStage[]) {
       remaining--;
       const row = rows[cursor];
       cursor = (cursor + 1) % rows.length;
-      const f = itemFlow(app,row.item_id);
+      const f = await itemFlow(app,row.item_id);
       const d = f?.definition.stages.find(stage => stage.id === row.stage_id);
       if (!f || f.endedAt || !d) continue;
-      const stage = getStage(app,row.item_id,row.stage_id);
+      const stage = await getStage(app,row.item_id,row.stage_id);
       if (stage.state === "doing") await pollFlowSignal(app,f,d,stage);
     }
   }
-  return Promise.allSettled(Array.from({length:CONCURRENCY},worker)).then(results => {
+  return Promise.allSettled(Array.from({length:CONCURRENCY},() => dbTurn(() => worker()))).then(results => {
     for (const result of results) if (result.status === "rejected") console.warn("流程信号检查失败",result.reason);
     cursors.set(app,cursor);
     batches.delete(app);
@@ -74,18 +74,18 @@ export async function pollFlowSignal(app: App, f: ItemFlow, d: FlowStage, s: Sta
   if (typeof d.done !== "object" || !("signal" in d.done)) return;
   const type = d.done.signal, entry = flowSignals.get(type);
   if (!entry) return;
-  const item = getItem(app, f.itemId);
+  const item = await getItem(app, f.itemId);
   if (entry.spaces.length && !entry.spaces.includes(item.spaceId)) return;
   const calls = active.get(app) ?? new Set<string>(), key = JSON.stringify([item.id, s.id]);
   if (calls.size >= CONCURRENCY || calls.has(key)) return;
-  const last = observation(app, s, type);
+  const last = await observation(app, s, type);
   if (last && Date.parse(last.nextAt) > Date.now()) return;
   active.set(app, calls);
   calls.add(key);
   try {
     let failures = 0, delay = 60, note = entry.def.describe;
     let ready: z.infer<typeof result> | undefined;
-    const signal = entry.context(app, item.userId, item.spaceId, AbortSignal.timeout(CHECK_TIMEOUT_MS)).signal;
+    const signal = (await entry.context(app, item.userId, item.spaceId, AbortSignal.timeout(CHECK_TIMEOUT_MS))).signal;
     try {
       const params = d.done.with;
       ready = result.parse(await untilAbort(signal, async () => {
@@ -100,11 +100,11 @@ export async function pollFlowSignal(app: App, f: ItemFlow, d: FlowStage, s: Sta
       delay = Math.min(3600, 30 * 2 ** Math.min(7, failures - 1));
       note = "问不到：" + String(e).slice(0, 500);
     }
-    const current = itemFlow(app, item.id);
+    const current = await itemFlow(app, item.id);
     if (!current || current.endedAt || current.startedAt !== f.startedAt || current.round !== f.round || flowSignals.get(type) !== entry) return;
-    const stage = getStage(app, item.id, d.id);
+    const stage = await getStage(app, item.id, d.id);
     if (stage.state !== "doing" || stage.attempt !== s.attempt || stage.enteredAt !== s.enteredAt) return;
-    run(app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,?,?,?,?,?)", now(), type,
+    await run(app.db, "insert into flow_signals(at,type,keys,item_id,stage_id,outcome) values(?,?,?,?,?,?)", now(), type,
       JSON.stringify({ failures, nextAt: new Date(Date.now() + delay * 1000).toISOString() }), item.id, d.id, note);
     if (ready?.done) await completeBySignal(app, item.id, d.id, note, ready.evidence?.map(e => e.link ?? e.text) ?? [], {
       startedAt: f.startedAt, attempt: s.attempt, enteredAt: s.enteredAt, type, pluginEvidence: ready.evidence, current: () => flowSignals.get(type) === entry });

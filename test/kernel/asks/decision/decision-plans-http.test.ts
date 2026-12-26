@@ -7,16 +7,16 @@ import { saveRole } from "../../../../src/kernel/identity/permissions.ts";
 import { testApp } from "../../../helpers.ts";
 
 describe("精读判断方案接口", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   afterAll(async () => {
     await server.close();
     app.db.close();
   });
   const task = "ingest-precheck", url = "/api/ai/decision/plans";
-  const chat = appendToSource(app, { kind: "chat", spaceId: "personal", title: "项目 A", uri: "lark:oc_a", lines: ["周五交付"] }).id;
-  const member = createUser(app, { id: "lin", name: "小林" }).id;
-  const headers = { authorization: "Bearer " + createApiToken(app, member) };
+  const chat = (await appendToSource(app, { kind: "chat", spaceId: "personal", title: "项目 A", uri: "lark:oc_a", lines: ["周五交付"] })).id;
+  const member = (await createUser(app, { id: "lin", name: "小林" })).id;
+  const headers = { authorization: "Bearer " + await createApiToken(app, member) };
   const mine = { task, scope: "mine", add: [{ id: "review", instructions: "项目 A 需要评审吗？" }], reason: "负责评审" };
   const global = { ...mine, scope: "global" };
 
@@ -58,18 +58,18 @@ describe("精读判断方案接口", async () => {
 });
 
 async function planServer() {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   onTestFinished(async () => {
     await server.close();
     app.db.close();
   });
   const url = "/api/ai/decision/plans", task = ingestPlan.task;
-  const as = (id: string, role = "member") => {
-    createUser(app, { id, name: "小林", role });
-    return { authorization: "Bearer " + createApiToken(app, id) };
+  const as = async (id: string, role = "member") => {
+    await createUser(app, { id, name: "小林", role });
+    return { authorization: "Bearer " + await createApiToken(app, id) };
   };
-  type Headers = ReturnType<typeof as>;
+  type Headers = Awaited<ReturnType<typeof as>>;
   const get = (headers?: Headers, chat?: string) => server.inject({ url, query: { task, ...(chat && { chat }) }, headers });
   const put = (patch: object, headers?: Headers) => server.inject({ method: "PUT", url, headers,
     payload: { task, scope: headers ? "mine" : "global", reason: "调整题目", ...patch } });
@@ -107,13 +107,13 @@ it("GET 列出生效、替换和撤回的版本，撤回后再保存沿用恢复
 
 it("成员能看到会话里哪些题停在哪层，只拿到自己的补丁、修改原因和历史", async () => {
   const { app, as, get, put, post } = await planServer();
-  const headers = as("lin");
-  const chat = appendToSource(app, { kind: "chat", spaceId: personalSpaceId("lin"), title: "项目 A", uri: "lark:oc_a", lines: ["验收"] }).id;
+  const headers = await as("lin");
+  const chat = (await appendToSource(app, { kind: "chat", spaceId: personalSpaceId("lin"), title: "项目 A", uri: "lark:oc_a", lines: ["验收"] })).id;
   const added = { id: "review", instructions: "项目 A 要评审吗？", weight: 2 };
   const global = (await put({ add: [added], disable: ["facts"], reason: "全局修改原因" })).json().layers[0];
   const local = { scope: "chat", chat };
   const layer = (await put({ ...local, disable: ["review"], reason: "会话修改原因" })).json().layers[1];
-  const other = await put({ disable: ["profile"], reason: "其他成员修改原因" }, as("wang"));
+  const other = await put({ disable: ["profile"], reason: "其他成员修改原因" }, await as("wang"));
   expect(other.statusCode).toBe(200);
   const saved = (await put({ disable: ["mine"], reason: "个人修改原因" }, headers)).json();
   expect(saved.layers).toMatchObject([{ scope: "member", scope_id: "lin" }]);
@@ -137,12 +137,12 @@ it("成员能看到会话里哪些题停在哪层，只拿到自己的补丁、�
 it("访客和只读观察者都不能用四个接口，持有设置权限的非本人也只能改自己的方案", async () => {
   const { app, as, get, put, post } = await planServer();
   for (const role of ["viewer", "observer"]) {
-    const headers = as(role, role);
+    const headers = await as(role, role);
     for (const res of [await get(headers), await put({ disable: ["facts"] }, headers), await post("replay", {}, headers),
       await post("revert", {}, headers)]) expect(res.statusCode, res.body).toBe(403);
   }
-  const role = saveRole(app, { id: "config", scope: "global", name: "设置管理", permissions: ["settings.manage"] });
-  const headers = as("lin", role.id);
+  const role = await saveRole(app, { id: "config", scope: "global", name: "设置管理", permissions: ["settings.manage"] });
+  const headers = await as("lin", role.id);
   await put({ disable: ["facts"] });
   expect((await get(headers)).json()).toMatchObject({ layers: [], history: [] });
   expect((await put({ scope: "global", enable: ["facts"] }, headers)).statusCode).toBe(403);

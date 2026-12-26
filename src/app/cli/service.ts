@@ -9,11 +9,11 @@ import { boot } from "../../main.ts";
 import type { CliRuntime } from "./runtime.ts";
 import { inBackground } from "../../kernel/db/busy.ts";
 
-export function webCommand(program: Command, open: () => App) {
+export function webCommand(program: Command, open: () => App | Promise<App>) {
   program.command("web").description("外部搜索提供方").command("test <provider>")
     .description("用已填写的密钥搜一次或读取正文，计入用量")
     .action(async (provider: string) => {
-      const app = open();
+      const app = await open();
       try { console.log(JSON.stringify(await (await import("../../adapters/web-search/service.ts")).testWebProvider(app, provider), null, 2)); }
       finally { app.db.close(); }
     });
@@ -39,7 +39,7 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
       const shutdown = async () => {
         if (stopping) return;
         stopping = true;
-        try { restarts.noteServiceStopping(app); } catch (e) { console.warn(`[omem] 没记下这次是正常停止：${(e as Error).message}`); }
+        try { await restarts.noteServiceStopping(app); } catch (e) { console.warn(`[omem] 没记下这次是正常停止：${(e as Error).message}`); }
         stopScheduler(app);
         (await import("../../kernel/agent/run/runs.ts")).stopWorker();
         // Turns running under agent hosts are held for the omem that comes back (agents/hosted.ts); their
@@ -58,7 +58,7 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
     .command("db [action]")
     .description("数据库：不带参数看大小和空闲页；vacuum 回收空闲页让文件变小（要先停服务；库多大就要多少空闲磁盘，十几 GB 的库要几分钟）")
     .action(async (action: string | undefined) => {
-      const app = open();
+      const app = await open();
       if (dbBackend(app.db) === "postgres") {
         app.db.close();
         throw new Error("omem db 看的是 SQLite 文件的大小和空闲页；当前数据库是 PostgreSQL，用数据库自己的工具（VACUUM、pg_total_relation_size）。");
@@ -113,7 +113,7 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
       const s = await manageService(home(), a as "start");
       console.log(formatService(s));
       if (a === "status") {
-        try { for (const l of (await import("../../kernel/base/diagnostics/health.ts")).healthLines(open())) console.log(l); }
+        try { for (const l of await (await import("../../kernel/base/diagnostics/health.ts")).healthLines(await open())) console.log(l); }
         catch (e) { console.log(`服务状态：没拿到（${(e as Error).message}）`); }
       }
       if ((a === "start" || a === "restart") && !s.healthy && !s.starting) process.exitCode = 1;
@@ -123,11 +123,11 @@ export function serviceCommands(program: Command, { home, open, runningServer }:
 export function cloudToolsCommand(program: Command, { open, runningServer }: CliRuntime) {
   program.command("cloud-tools").command("probe <backend>").description("探测云端后端能否读取公网 HTTPS 回执")
     .action(async (backend: string) => {
-      const app = open();
+      const app = await open();
       const base = await runningServer(app);
       if (!base) throw new Error("请先启动本机 omem 服务");
       const { issueProbeTicket } = await import("../../kernel/identity/login/cloud-probe-ticket.ts");
-      const token = app.config.token || issueProbeTicket(app);
+      const token = app.config.token || await issueProbeTicket(app);
       const res = await fetch(base + "/api/cloud-tools/probe", { method: "POST", redirect: "error", headers: {
         "content-type": "application/json", authorization: "Bearer " + token,
       }, body: JSON.stringify({ backend }) });

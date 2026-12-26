@@ -179,7 +179,7 @@ export async function lintDirectory(spec: Spec, dir: string, args: LintDirectory
 }
 
 /** Which spec a file is checked with (by its path in the directory; null: none), and a spec by name (null: not in the library; throws SpecError). */
-export type SpecPicker = { pick: (rel: string) => { name: string; label?: string } | null; load: (name: string) => Spec | null };
+export type SpecPicker = { pick: (rel: string) => { name: string; label?: string } | null | Promise<{ name: string; label?: string } | null>; load: (name: string) => Spec | null };
 
 /** The files checked with one spec: how many, and why not when the spec did not read. */
 export type SpecGroup = { spec: string; label?: string; files: number; error?: string };
@@ -194,8 +194,8 @@ export type GroupedLint = {
 /** A space's specs as a picker: each file by `uidesign.specs`, else `uidesign.spec`. */
 export function spacePicker(app: App, space: string): SpecPicker {
   return {
-    pick: (rel) => {
-      const c = specNameFor(app, space, { file: rel });
+    pick: async (rel) => {
+      const c = await specNameFor(app, space, { file: rel });
       return c ? { name: c.name, ...(c.label ? { label: c.label } : {}) } : null;
     },
     load: (name) => loadSpecNamed(app, name),
@@ -205,11 +205,11 @@ export function spacePicker(app: App, space: string): SpecPicker {
 const LEVEL_ORDER = { error: 0, warn: 1, design: 2 };
 
 /** Check files grouped by the spec each one is picked for; files no spec covers are left out and listed. */
-export function lintGrouped(files: Collected[], picker: SpecPicker): GroupedLint {
+export async function lintGrouped(files: Collected[], picker: SpecPicker): Promise<GroupedLint> {
   const byName = new Map<string, { label?: string; files: Collected[] }>();
   const unmatched: string[] = [];
   for (const c of files) {
-    const p = picker.pick(c.rel);
+    const p = await picker.pick(c.rel);
     if (!p) {
       unmatched.push(c.file.path);
       continue;
@@ -268,8 +268,8 @@ export async function lintDirectoryBy(picker: SpecPicker, dir: string, args: Lin
 }
 
 /** The spec a space's check uses (what tests give, else loadSpec): null without one; throws SpecError when it does not read. */
-export function lintSpecOf(app: App, space: string, where?: SpecWhere): Spec | null {
-  return specOverride ? specOverride(app, space) : loadSpec(app, space, where);
+export async function lintSpecOf(app: App, space: string, where?: SpecWhere): Promise<Spec | null> {
+  return specOverride ? specOverride(app, space) : await loadSpec(app, space, where);
 }
 
 /**
@@ -307,8 +307,8 @@ export async function lintWorkspaces(app: App, roots: LintRoot[], args: LintArgs
     const dirArgs = { base: args.all ? undefined : from ?? undefined };
     const where = { targets: mine ?? null, prefix: known.length > 1 ? r.root.space : undefined };
     // Specs for some folders: each file by its own (tests that give one spec keep to it).
-    if (!specOverride && spaceSpecs(app, r.root.space).some((s) => !s.default)) {
-      const g = lintGrouped(await collectFiles(r.realDir, dirArgs, where), spacePicker(app, r.root.space));
+    if (!specOverride && (await spaceSpecs(app, r.root.space)).some((s) => !s.default)) {
+      const g = await lintGrouped(await collectFiles(r.realDir, dirArgs, where), spacePicker(app, r.root.space));
       const errored = g.groups.filter((x) => x.error);
       const used = g.groups.filter((x) => x.result).map((x) => x.spec);
       done.push({
@@ -322,7 +322,7 @@ export async function lintWorkspaces(app: App, roots: LintRoot[], args: LintArgs
     }
     let spec: Spec | null;
     try {
-      spec = lintSpecOf(app, r.root.space);
+      spec = await lintSpecOf(app, r.root.space);
     } catch (e) {
       // A spec that does not read is said, not passed over as “no spec”: the check would let everything through.
       if (!(e instanceof SpecError)) throw e;
@@ -337,7 +337,7 @@ export async function lintWorkspaces(app: App, roots: LintRoot[], args: LintArgs
     }
     const result = await lintDirectory(spec, r.realDir, dirArgs, where);
     last = result;
-    done.push({ space: r.root.space, result, spec: specNameFor(app, r.root.space)?.name ?? spec.name });
+    done.push({ space: r.root.space, result, spec: (await specNameFor(app, r.root.space))?.name ?? spec.name });
     texts.push(lintText(result, { header: `${lead}${scope}` }));
   }
   if (!texts.length) throw new HttpError(400, "paths 不在任何一个工作区里");

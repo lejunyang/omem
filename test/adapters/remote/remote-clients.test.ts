@@ -20,16 +20,16 @@ import { clientHeaders, jwtExpiry, readClient, remoteToolBackend, resolveRemote,
 describe("remote clients", async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-remote-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ webUrl: "http://omem.test", auth: { enabled: true } }));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
   afterAll(() => server.close());
   const base = app.baseUrl!;
-  createSpace(app, { id: "proj-a", name: "项目 A" });
-  createSpace(app, { id: "proj-b", name: "项目 B" });
-  createUser(app, { id: "wang", name: "小王" });
-  addMember(app, "proj-a", "wang", "contributor");
-  createUser(app, { id: "li", name: "小李" });
-  setUserRole(app, "li", "viewer");
-  addMember(app, "proj-a", "li", "reader");
+  await createSpace(app, { id: "proj-a", name: "项目 A" });
+  await createSpace(app, { id: "proj-b", name: "项目 B" });
+  await createUser(app, { id: "wang", name: "小王" });
+  await addMember(app, "proj-a", "wang", "contributor");
+  await createUser(app, { id: "li", name: "小李" });
+  await setUserRole(app, "li", "viewer");
+  await addMember(app, "proj-a", "li", "reader");
 
   // From another machine (through a proxy): never trusted as this machine.
   const remote = (path: string, init: { method?: string; token?: string; body?: unknown; headers?: Record<string, string> } = {}) =>
@@ -49,7 +49,7 @@ describe("remote clients", async () => {
   };
 
   it("lets a member use the tools with their own API token: their spaces, nothing outward, one run per session", async () => {
-    const token = createApiToken(app, "wang", "test");
+    const token = await createApiToken(app, "wang", "test");
     const listed = await tools(token);
     expect(listed.status).toBe(200);
     const names = listed.body.tools.map((t: { name: string }) => t.name);
@@ -62,10 +62,10 @@ describe("remote clients", async () => {
     expect(spaces.body.text).toContain("proj-a");
     expect(spaces.body.text).not.toContain("proj-b");
     await call(token, "search", { query: "退款" }, headers);
-    const runs = all<{ id: string; user_id: string; title: string; input: string }>(app.db, "select id, user_id, title, input from runs where kind = 'peer-agent'");
+    const runs = await all<{ id: string; user_id: string; title: string; input: string }>(app.db, "select id, user_id, title, input from runs where kind = 'peer-agent'");
     expect(runs).toHaveLength(1);
     expect(runs[0].user_id).toBe("wang");
-    expect(one(app.db, "select beneficiary_id, identity_id from runs where id=?", runs[0].id))
+    expect(await one(app.db, "select beneficiary_id, identity_id from runs where id=?", runs[0].id))
       .toEqual({ beneficiary_id: "wang", identity_id: "wang" });
     expect(runs[0].title).toContain("小王");
     expect(JSON.parse(runs[0].input)).toMatchObject({ caller: "laptop-wang", session: "整理 项目 A", via: "token" });
@@ -81,10 +81,10 @@ describe("remote clients", async () => {
   });
 
   it("applies scoped grants and revocations to both directories, direct calls and omem_call", async () => {
-    const user = createUser(app, { id: "tool-reader", name: "项目用户" });
-    addMember(app, "proj-a", user.id, "reader");
-    addMember(app, "proj-b", user.id, "contributor");
-    const api = createApiToken(app, user.id);
+    const user = await createUser(app, { id: "tool-reader", name: "项目用户" });
+    await addMember(app, "proj-a", user.id, "reader");
+    await addMember(app, "proj-b", user.id, "contributor");
+    const api = await createApiToken(app, user.id);
     const runToken = issueToolToken({ runId: null, userId: user.id, actor: "agent", spaceId: "proj-a",
       spaces: ["proj-a", "proj-b"], writable: ["proj-a"], tools: new Set(["list_sources", "save_note"]) });
     const scoped = clientHeaders({ session: "目录检查", spaces: "proj-a", space: "proj-a" });
@@ -93,8 +93,8 @@ describe("remote clients", async () => {
       "insert or replace into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'space','proj-a',?,current_timestamp,'owner')", user.id, cap, effect);
 
     for (const effect of ["allow", "deny"]) {
-      override("sources.edit", effect);
-      override("sources.view", effect);
+      await override("sources.edit", effect);
+      await override("sources.view", effect);
       for (const { token, headers } of clients) {
         const directory = (await tools(token, headers)).body.tools as { name: string; description: string }[];
         const mcp = await remote("/mcp", { token, headers: { ...headers, accept: "application/json, text/event-stream" },
@@ -117,11 +117,11 @@ describe("remote clients", async () => {
   });
 
   it("gives visitors the tools too, and refuses a role without tools.external", async () => {
-    expect((await tools(createApiToken(app, "li"))).status).toBe(200);
-    saveRole(app, { id: "no-cli", name: "不用命令行", scope: "global", permissions: [] });
-    createUser(app, { id: "zhang", name: "小张" });
-    setUserRole(app, "zhang", "no-cli");
-    const r = await tools(createApiToken(app, "zhang"));
+    expect((await tools(await createApiToken(app, "li"))).status).toBe(200);
+    await saveRole(app, { id: "no-cli", name: "不用命令行", scope: "global", permissions: [] });
+    await createUser(app, { id: "zhang", name: "小张" });
+    await setUserRole(app, "zhang", "no-cli");
+    const r = await tools(await createApiToken(app, "zhang"));
     expect(r.status).toBe(403);
     expect(r.body.error).toContain("tools.external");
     // Garbage is a plain 401 with a reason, not the run-token message.
@@ -140,7 +140,7 @@ describe("remote clients", async () => {
     expect((await remote("/api/auth/cli/poll", { body: { code: start.code, secret: "guess" } })).status).toBe(404);
 
     // The person, signed in (here with a token), sees the code and allows it.
-    const wang = createApiToken(app, "wang", "web");
+    const wang = await createApiToken(app, "wang", "web");
     const info = await (await remote(`/api/auth/cli/info?code=${start.code.toLowerCase().replace("-", "")}`, { token: wang })).json();
     expect(info).toMatchObject({ client: "laptop-wang", code: start.code, user: { id: "wang" }, may: true });
     expect((await remote("/api/auth/cli/approve", { token: wang, body: { code: start.code } })).status).toBe(200);
@@ -164,7 +164,7 @@ describe("remote clients", async () => {
   });
 
   it("omem open: a one-time link that signs the browser in as the command line, back to the page asked for", async () => {
-    const token = createApiToken(app, "wang");
+    const token = await createApiToken(app, "wang");
     const r = await (await remote("/api/auth/open", { token, body: { path: "/wiki" } })).json();
     expect(r.url).toMatch(/^http:\/\/omem\.test\/api\/auth\/link\/[\w-]+\?return=%2Fwiki$/);
     const link = new URL(r.url);
@@ -203,28 +203,28 @@ describe("remote clients", async () => {
       const jwt = "jwt.u100.zhou@example_com";
       const me = await (await remote("/api/me", { token: jwt })).json();
       expect(me.id).toBe(zhou);
-      expect(identitiesOf(app, zhou).map((i) => [i.channel, i.external_id])).toContainEqual(["acme-sso", "u100"]);
+      expect((await identitiesOf(app, zhou)).map((i) => [i.channel, i.external_id])).toContainEqual(["acme-sso", "u100"]);
       const spaces = await call(jwt, "list_spaces", {}, clientHeaders({ session: "s" }));
       expect(spaces.body.text).toContain("proj-a");
-      const run = one<{ input: string }>(app.db, "select input from runs where kind = 'peer-agent' and user_id = ?", zhou)!;
+      const run = (await one<{ input: string }>(app.db, "select input from runs where kind = 'peer-agent' and user_id = ?", zhou))!;
       expect(JSON.parse(run.input).via).toBe("acme-sso");
 
       // Disabled: no longer let in, even with the result remembered.
-      updateUser(app, zhou, { disabled: true });
+      await updateUser(app, zhou, { disabled: true });
       expect((await tools(jwt)).status).toBe(401);
-      updateUser(app, zhou, { disabled: false });
+      await updateUser(app, zhou, { disabled: false });
     });
 
     it("someone new waits for approval and is told so; the owner hears once", async () => {
-      const before = all(app.db, "select 1 from notifications").length;
+      const before = (await all(app.db, "select 1 from notifications")).length;
       const first = await tools("jwt.u200.new@example_com");
       expect(first.status).toBe(403);
       expect(first.body.error).toMatch(/等 omem 的主人批准/);
       clearBearerCache();
       expect((await tools("jwt.u200.new@example_com")).status).toBe(403);
-      const users = all<{ id: string; status: string }>(app.db, "select u.id, u.status from users u join identities i on i.user_id = u.id where i.channel = 'acme-sso' and i.external_id = 'u200'");
+      const users = await all<{ id: string; status: string }>(app.db, "select u.id, u.status from users u join identities i on i.user_id = u.id where i.channel = 'acme-sso' and i.external_id = 'u200'");
       expect(users).toEqual([{ id: expect.any(String), status: "pending" }]);
-      expect(all(app.db, "select 1 from notifications").length).toBe(before + 1);
+      expect((await all(app.db, "select 1 from notifications")).length).toBe(before + 1);
       // Not a valid credential at all.
       expect((await tools("jwt.bad.x")).status).toBe(401);
     });
@@ -264,10 +264,10 @@ describe("the command line's remote settings", () => {
   it("calls a remote server's tools with the credential a command prints", async () => {
     const home = mkdtempSync(join(tmpdir(), "omem-remote-cmd-"));
     writeFileSync(join(home, "config.json"), JSON.stringify({ auth: { enabled: true } }));
-    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
     try {
-      createUser(app, { id: "wu", name: "小吴" });
-      const token = createApiToken(app, "wu");
+      await createUser(app, { id: "wu", name: "小吴" });
+      const token = await createApiToken(app, "wu");
       const backend = remoteToolBackend({ url: app.baseUrl!, credential: { kind: "cmd", command: `node -e "console.log('${token}')"` } }, { session: "测试", client: "box" });
       expect((await backend.list()).map((t) => t.name)).toContain("search");
       const r = await backend.call("list_spaces", {});

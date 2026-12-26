@@ -32,12 +32,12 @@ export function useEndpointNames(f: () => Record<string, string>) {
   endpointNames = f;
 }
 
-function stored(): Record<string, string> {
+async function stored(): Promise<Record<string, string>> {
   if (!bound) return Object.fromEntries(unbound);
   if (memo && memo.db === bound.db && Date.now() - memo.at < FRESH_MS) return memo.names;
   let names: Record<string, string> = {};
   try {
-    const v = JSON.parse(one<{ value: string }>(bound.db, "select value from kv where key = ?", KV_KEY)?.value ?? "{}");
+    const v = JSON.parse((await one<{ value: string }>(bound.db, "select value from kv where key = ?", KV_KEY))?.value ?? "{}");
     if (v && typeof v === "object") names = v;
   } catch {}
   memo = { db: bound.db, at: Date.now(), names };
@@ -45,35 +45,35 @@ function stored(): Record<string, string> {
 }
 
 /** Names a backend's probe gave its model IDs (loops/improve/probe.ts): written to kv when one is new or changed. */
-export function rememberModelNames(names: Record<string, string> | undefined) {
+export async function rememberModelNames(names: Record<string, string> | undefined) {
   const fresh = Object.entries(names ?? {}).filter(([id, name]) => name && name !== id);
   if (!fresh.length) return;
   if (!bound) {
     for (const [id, name] of fresh) unbound.set(id, name);
     return;
   }
-  const now = stored();
+  const now = await stored();
   if (fresh.every(([id, name]) => now[id] === name)) return;
   const next = { ...now, ...Object.fromEntries(fresh) };
   const value = JSON.stringify(next);
-  if (!run(bound.db, "update kv set value = ? where key = ?", value, KV_KEY).changes) run(bound.db, "insert into kv(key, value) values(?, ?)", KV_KEY, value);
+  if (!(await run(bound.db, "update kv set value = ? where key = ?", value, KV_KEY)).changes) await run(bound.db, "insert into kv(key, value) values(?, ?)", KV_KEY, value);
   memo = { db: bound.db, at: Date.now(), names: next };
 }
 
 /** Every model ID with a name of its own: endpoints, then probed names. */
-export function modelNameTable(): Record<string, string> {
-  return { ...stored(), ...endpointNames() };
+export async function modelNameTable(): Promise<Record<string, string>> {
+  return { ...await stored(), ...endpointNames() };
 }
 
 /**
  * The name to show for a model. A key's backend (`codex@ark`) looks in that key's endpoints first;
  * then every key's endpoints, then the probed names; an ID nobody named shows as itself.
  */
-export function modelLabel(model: string | null | undefined, backend?: string | null): string {
+export async function modelLabel(model: string | null | undefined, backend?: string | null): Promise<string> {
   if (!model) return model ?? "";
   const at = backend ? backend.indexOf("@") : -1;
   const own = at > 0 ? listedModelsOf(backend!.slice(at + 1))?.endpoints?.[model] : undefined;
-  return own ?? endpointNames()[model] ?? stored()[model] ?? model;
+  return own ?? endpointNames()[model] ?? (await stored())[model] ?? model;
 }
 
 let backendMemo: { config: Config; at: number; names: Map<string, string> } | null = null;
@@ -109,24 +109,24 @@ export const MODEL_OPTION_SEP = " · ";
  * A run's model by name: this device's name, else the name the run recorded where it ran (`ai.modelName`,
  * a run pulled from another device whose probe named it), else the ID.
  */
-export function recordedModelLabel(model: string, backend?: string | null, saved?: string | null): string {
-  const label = modelLabel(model, backend);
+export async function recordedModelLabel(model: string, backend?: string | null, saved?: string | null): Promise<string> {
+  const label = await modelLabel(model, backend);
   return label !== model ? label : saved || label;
 }
 
 /** `saved`: the name runs of this model recorded (`ai.modelName`), for a model this device has no name for. */
-export function modelOption(model: string, backend?: string | null, saved?: string | null): ModelOption {
-  const label = recordedModelLabel(model, backend, saved);
+export async function modelOption(model: string, backend?: string | null, saved?: string | null): Promise<ModelOption> {
+  const label = await recordedModelLabel(model, backend, saved);
   if (!backend) return { value: model, label };
   return { value: `${backend}${MODEL_OPTION_SEP}${model}`, label, backend, backendLabel: backendLabel(backend) };
 }
 
 /** A recorded `ai` (a run's, a review's): its model's and backend's names beside the IDs. */
-export function withModelLabel<T extends { profile?: string | null; model?: string | null; modelName?: string } | null | undefined>(ai: T): T {
+export async function withModelLabel<T extends { profile?: string | null; model?: string | null; modelName?: string } | null | undefined>(ai: T): Promise<T> {
   if (!ai) return ai;
   return {
     ...ai,
-    ...(ai.model ? { modelLabel: recordedModelLabel(ai.model, ai.profile, ai.modelName) } : {}),
+    ...(ai.model ? { modelLabel: await recordedModelLabel(ai.model, ai.profile, ai.modelName) } : {}),
     ...(ai.profile ? { backendLabel: backendLabel(ai.profile) } : {}),
   };
 }
@@ -135,9 +135,9 @@ export function withModelLabel<T extends { profile?: string | null; model?: stri
  * “后端 · 模型 · 强度” for a recorded or chosen AI, the backend and the model by name (“Codex (CLI) · GPT 6.2 Sol”):
  * the same model through two backends reads apart. The web's `aiLine` is the same.
  */
-export function aiLine(ai: { profile?: string | null; model?: string | null; modelName?: string | null; effort?: string | null } | null | undefined, sep = " · "): string {
+export async function aiLine(ai: { profile?: string | null; model?: string | null; modelName?: string | null; effort?: string | null } | null | undefined, sep = " · "): Promise<string> {
   if (!ai) return "";
-  return [backendLabel(ai.profile), ai.model && recordedModelLabel(ai.model, ai.profile, ai.modelName), ai.effort].filter(Boolean).join(sep);
+  return [backendLabel(ai.profile), ai.model && await recordedModelLabel(ai.model, ai.profile, ai.modelName), ai.effort].filter(Boolean).join(sep);
 }
 
 /**
@@ -152,9 +152,9 @@ export function aiText(ai: { profile?: string | null; model?: string | null } | 
  * An AI kept as text (`aiText`), the backend and the model by name: “Codex (CLI) · GPT 6.2 Sol”. Older lines that
  * already had the model's name read the same; a lone part is a backend when one goes by that ID, else a model.
  */
-export function aiTextLabel(text: string | null | undefined): string {
+export async function aiTextLabel(text: string | null | undefined): Promise<string> {
   if (!text) return "";
   const [first, ...rest] = text.split(MODEL_OPTION_SEP);
-  if (!rest.length) return Object.hasOwn(backendNameTable(), first) ? backendLabel(first) : modelLabel(first);
+  if (!rest.length) return Object.hasOwn(backendNameTable(), first) ? backendLabel(first) : await modelLabel(first);
   return aiLine({ profile: first, model: rest[0], effort: rest.slice(1).join(MODEL_OPTION_SEP) || undefined });
 }

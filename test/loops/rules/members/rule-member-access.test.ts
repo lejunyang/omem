@@ -15,50 +15,50 @@ import { scheduleWake, pendingWakes, cancelWake } from "../../../../src/loops/su
 
 const stopSink = addAskSink({show: async () => true});
 afterAll(stopSink);
-const apps: ReturnType<typeof testApp>[] = [];
+const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(() => { for (const app of apps.splice(0)) app.db.close(); });
-function fixture() {
-  const app = testApp(); apps.push(app);
-  for (const id of ["a", "b"]) createSpace(app, { id, name: id, kind: "project" });
+async function fixture() {
+  const app = await testApp(); apps.push(app);
+  for (const id of ["a", "b"]) await createSpace(app, { id, name: id, kind: "project" });
   for (const id of ["tom", "jane"]) {
-    createUser(app, { id, name: id }); addMember(app, "a", id, "reader"); addMember(app, "b", id, "reader");
+    await createUser(app, { id, name: id }); await addMember(app, "a", id, "reader"); await addMember(app, "b", id, "reader");
   }
   return app;
 }
-function grant(app: ReturnType<typeof testApp>, user: string, key: string, space?: string) {
-  run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,'allow',current_timestamp,'owner',current_timestamp)", user, key, space ? "space":"global", space ?? "");
+async function grant(app: Awaited<ReturnType<typeof testApp>>, user: string, key: string, space?: string) {
+  await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values(?,?,?,?,'allow',current_timestamp,'owner',current_timestamp)", user, key, space ? "space":"global", space ?? "");
 }
 const notice = { name: "处理失败", description: "出现错误时通知", trigger: {event:"message"}, conditions:{field:"message.text",op:"contains",value:"失败"}, judge:"code", actions:[{type:"notify"}], enabled:true } as const;
 describe("空间规则和成员自己的规则", () => {
-  it("共享空间编辑不能改其他空间、全局或原先的特权规则；修改已开规则需重新同意", () => {
-    const app=fixture();
-    grant(app,"tom","rules.space.edit","a");
+  it("共享空间编辑不能改其他空间、全局或原先的特权规则；修改已开规则需重新同意", async () => {
+    const app=await fixture();
+    await grant(app,"tom","rules.space.edit","a");
     const input = { ...notice, spaceId:"a" } as never;
-    expect(can(app,"tom","rules.edit")).toBe(false);
-    const old=saveRule(app,input,"user","owner");
-    const edited=saveRuleWithConfirmation(app,{ ...notice,id:old.id,spaceId:"a",name:"新版" } as never,"tom");
+    expect(await can(app,"tom","rules.edit")).toBe(false);
+    const old=await saveRule(app,input,"user","owner");
+    const edited=await saveRuleWithConfirmation(app,{ ...notice,id:old.id,spaceId:"a",name:"新版" } as never,"tom");
     expect(edited.rule.enabled).toBe(false);
     expect(edited.confirmation?.userId).toBe("owner");
-    expect(() => saveRuleWithConfirmation(app,{ ...notice, id:old.id,spaceId:"b" } as never,"tom")).toThrow();
+    await expect(() => saveRuleWithConfirmation(app,{ ...notice, id:old.id,spaceId:"b" } as never,"tom")).rejects.toThrow();
     for (const spaceId of ["b",personalSpaceId("tom"),undefined]) {
-      expect(() => saveRuleWithConfirmation(app,{...notice,spaceId} as never,"tom")).toThrow();
-      const other=saveRule(app,{...notice,spaceId} as never,"user","owner");
-      expect(ruleAccess(app,"tom",other,ruleScope(app,"tom")).view).toBe(false);
+      await expect(() => saveRuleWithConfirmation(app,{...notice,spaceId} as never,"tom")).rejects.toThrow();
+      const other=await saveRule(app,{...notice,spaceId} as never,"user","owner");
+      expect((await ruleAccess(app,"tom",other,await ruleScope(app,"tom"))).view).toBe(false);
     }
-    expect(() => saveRuleWithConfirmation(app,{...notice,spaceId:"a",conversationId:"other"} as never,"tom")).toThrow();
-    expect(getRule(app,old.id).spaceId).toBe("a");
+    await expect(() => saveRuleWithConfirmation(app,{...notice,spaceId:"a",conversationId:"other"} as never,"tom")).rejects.toThrow();
+    expect((await getRule(app,old.id)).spaceId).toBe("a");
   });
-  it("只读观察者即使单独获准也不能维护空间规则", () => {
-    const app=fixture();
-    createUser(app,{id:"olive",name:"olive",role:"observer"}); addMember(app,"a","olive","reader");
-    grant(app,"olive","rules.space.edit","a");
-    expect(() => saveRuleWithConfirmation(app,{...notice,spaceId:"a"} as never,"olive")).toThrow();
-    const existing=saveRule(app,{...notice,spaceId:"a"} as never,"user","owner");
-    expect(ruleAccess(app,"olive",existing,ruleScope(app,"olive")).edit).toBe(false);
+  it("只读观察者即使单独获准也不能维护空间规则", async () => {
+    const app=await fixture();
+    await createUser(app,{id:"olive",name:"olive",role:"observer"}); await addMember(app,"a","olive","reader");
+    await grant(app,"olive","rules.space.edit","a");
+    await expect(() => saveRuleWithConfirmation(app,{...notice,spaceId:"a"} as never,"olive")).rejects.toThrow();
+    const existing=await saveRule(app,{...notice,spaceId:"a"} as never,"user","owner");
+    expect((await ruleAccess(app,"olive",existing,await ruleScope(app,"olive"))).edit).toBe(false);
   });
   it("成员用网页和助手均可维护获准范围的规则", async () => {
-    const app = fixture(); grant(app,"tom","rules.own"); grant(app,"tom","rules.space.edit","a");
-    const headers={ authorization: "Bearer " + createApiToken(app,"tom","test") };
+    const app = await fixture(); await grant(app,"tom","rules.own"); await grant(app,"tom","rules.space.edit","a");
+    const headers={ authorization: "Bearer " + await createApiToken(app,"tom","test") };
     const server=await startServer(app,{port:0,quiet:true});
     try {
       const config={...notice,name:"我的失败提醒",trigger:{event:"omem",omemTypes:["run.failed"]},conditions:null};
@@ -79,10 +79,10 @@ describe("空间规则和成员自己的规则", () => {
     } finally { await server.close(); }
   });
   it("只能列出或取消自己的待唤醒", async () => {
-    const app=fixture();
-    const w=scheduleWake(app,{note:"只给我",at:new Date(Date.now()+60_000).toISOString(),target:{},setBy:{userId:"tom",runId:null,agent:"assist"}});
-    expect(pendingWakes(app,{userId:"jane"})).toHaveLength(0);
+    const app=await fixture();
+    const w=await scheduleWake(app,{note:"只给我",at:new Date(Date.now()+60_000).toISOString(),target:{},setBy:{userId:"tom",runId:null,agent:"assist"}});
+    expect(await pendingWakes(app,{userId:"jane"})).toHaveLength(0);
     await expect(cancelWake(app,w.id,"jane")).rejects.toThrow("没有这个唤醒");
-    await cancelWake(app,w.id,"tom"); expect(pendingWakes(app,{userId:"tom"})).toEqual([]);
+    await cancelWake(app,w.id,"tom"); expect(await pendingWakes(app,{userId:"tom"})).toEqual([]);
   });
 });

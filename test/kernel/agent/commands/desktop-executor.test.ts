@@ -23,17 +23,17 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { createUser, personalSpaceId } from "../../../../src/core/users.ts";
 import { testApp } from "../../../helpers.ts";
 
-it("成员的运行只在沙箱里拿到浏览器：没进沙箱的不给浏览器和桌面，也不给守卫地址", () => {
-  const app = testApp();
+it("成员的运行只在沙箱里拿到浏览器：没进沙箱的不给浏览器和桌面，也不给守卫地址", async () => {
+  const app = await testApp();
   app.baseUrl = "http://127.0.0.1:1";
-  const member = createUser(app, { id: "member-c", name: "小林" }).id;
-  ensureAccountHome(app, member);
+  const member = (await createUser(app, { id: "member-c", name: "小林" })).id;
+  await ensureAccountHome(app, member);
   const profile = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
   const prepare = (p: typeof profile, userId = member) => prepareRun(app, { actor: { role: "assistant" }, spaceId: personalSpaceId(userId), runId: null, userId, profile: p });
-  const plain = prepare(profile);
-  const withAccount = { ...profile, ownAccount: localAccount(app, member, profile.id) };
-  const boxed = prepare(withAccount);
-  const own = prepare(profile, "owner");
+  const plain = await prepare(profile);
+  const withAccount = { ...profile, ownAccount: await localAccount(app, member, profile.id) };
+  const boxed = await prepare(withAccount);
+  const own = await prepare(profile, "owner");
   try {
     // Outside a sandbox a member's run is omem's own system user here: Chrome could open anyone's profile.
     expect(plain.mcp.env).not.toHaveProperty("OMEM_BROWSER_PROFILES");
@@ -52,14 +52,14 @@ it("成员的运行只在沙箱里拿到浏览器：没进沙箱的不给浏览�
     expect(own.mcp.env?.OMEM_BROWSER_PROFILES).toBeTruthy();
     expect(own.mcp.env).not.toHaveProperty("OMEM_DESKTOP_TOOLS");
   } finally {
-    revokeToolToken(plain.token); revokeToolToken(boxed.token); revokeToolToken(own.token);
+    await revokeToolToken(plain.token); await revokeToolToken(boxed.token); await revokeToolToken(own.token);
     app.db.close(); rmSync(app.home, { recursive: true, force: true });
   }
 });
 
 const support = egressSupport();
 it.skipIf(!support.ok)("沙箱经执行器运行 aad，共享本轮辅助进程，Agent 无法连接其监听端口 " + (support.reason ?? ""), async () => {
-  const app = testApp(), root = mkdtempSync(join(tmpdir(), "desktop-fixture-"));
+  const app = await testApp(), root = mkdtempSync(join(tmpdir(), "desktop-fixture-"));
   const cwd = join(root, "work"), home = join(root, "home"), bin = join(root, "bin");
   for (const p of [cwd, bin, join(home, ".config", "google-chrome")]) mkdirSync(p, { recursive: true });
   writeFileSync(join(home, ".config", "google-chrome", "fixture"), "private");
@@ -109,8 +109,8 @@ const fs=require("node:fs"), net=require("node:net"), cp=require("node:child_pro
   const profile = catalogProfile({ id: "fixture", name: "fixture", command: "/bin/sh" });
   app.config.agents.ownSandbox.mode = "require";
   app.config.security.operationRules = [{ id: "browser", enabled: true, revision: 1, action: "deny", match: { kind: "http", source: "browser", host: "fixture.test" } }];
-  const job = createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "沙箱浏览器" });
-  const prep = prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: job.id, profile, cwd });
+  const job = await createRun(app, { userId: "owner", kind: "agent", spaceId: "personal", title: "沙箱浏览器" });
+  const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: job.id, profile, cwd });
   async function invoke(script: string) {
     const child = await launchRun(profile, { app, mcp: prep.mcp, ownSandbox: prep.isolation.box }, (_, ownSandbox) =>
       launch("/bin/sh", ["-ec", script], { cwd, ownSandbox, env: prep.mcp.env }));
@@ -136,19 +136,19 @@ const fs=require("node:fs"), net=require("node:net"), cp=require("node:child_pro
     vi.stubEnv("OMEM_DESKTOP_TOOLS", "off");
     expect((await invoke("aad check")).code).toBe(126);
   } finally {
-    revokeToolToken(prep.token); await server.close(); display.close(); vi.unstubAllEnvs(); app.db.close();
+    await revokeToolToken(prep.token); await server.close(); display.close(); vi.unstubAllEnvs(); app.db.close();
     rmSync(root, { recursive: true, force: true }); rmSync(app.home, { recursive: true, force: true });
   }
 }, 30000);
 
 it.skipIf(!support.ok)("成员借用 AI 账号时，aad 只挂载发起人的资料并以发起人身份回调", async () => {
-  const app = testApp(), root = mkdtempSync(join(tmpdir(), "desktop-loan-"));
+  const app = await testApp(), root = mkdtempSync(join(tmpdir(), "desktop-loan-"));
   const cwd = join(root, "work"), executable = join(root, "aad");
   mkdirSync(cwd);
   const borrower = "member-a", lender = "member-b";
   const profileDir = (id: string) => join(accountHome(app, id), ".omem", "remote", "profiles");
   for (const id of [borrower, lender]) {
-    createUser(app, { id, name: id });
+    await createUser(app, { id, name: id });
     mkdirSync(profileDir(id), { recursive: true });
     writeFileSync(join(profileDir(id), "marker"), id);
   }
@@ -167,21 +167,21 @@ const fs = require("node:fs"), path = require("node:path");
 `, { mode: 0o755 });
   vi.stubEnv("OMEM_TOOL_AAD", executable); vi.stubEnv("OMEM_DESKTOP_TOOLS", "");
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
-  const unregister = registerCredential("fixture", { id: "ai", name: "示例登录", provides: { backends: ["traex"] },
+  const unregister = await registerCredential("fixture", { id: "ai", name: "示例登录", provides: { backends: ["traex"] },
     login: async ctx => ({ user: ctx.userId }) }, undefined, app);
   let token: string | undefined;
   try {
-    setCredentialSharing(app, "owner", "fixture:ai", { scope: "self" });
+    await setCredentialSharing(app, "owner", "fixture:ai", { scope: "self" });
     await startCredentialLogin(app, lender, "fixture:ai");
-    await expect.poll(() => credentialHold(app, lender, "fixture:ai").state).toBe("logged-in");
-    setCredentialSharing(app, lender, "fixture:ai", { scope: "members", members: [borrower] });
-    const profile = accountFor(app, borrower, catalogProfile({ id: "traex", name: "fixture", command: "/bin/sh" }));
+    await expect.poll(async () => (await credentialHold(app, lender, "fixture:ai")).state).toBe("logged-in");
+    await setCredentialSharing(app, lender, "fixture:ai", { scope: "members", members: [borrower] });
+    const profile = await accountFor(app, borrower, catalogProfile({ id: "traex", name: "fixture", command: "/bin/sh" }));
     expect(accountOf(profile)).toMatchObject({ userId: lender, borrowed: expect.anything() });
     app.config.security.operationRules = [{ id: "borrower", enabled: true, revision: 1, action: "deny", scope: { members: [borrower] },
       match: { kind: "http", source: "browser", host: "borrower.test" } }];
     const spaceId = personalSpaceId(borrower);
-    const job = createRun(app, { kind: "agent", spaceId, title: "借用账号的浏览器", userId: borrower });
-    const prep = prepareRun(app, { actor: { role: "assistant" }, spaceId, runId: job.id, profile, cwd });
+    const job = await createRun(app, { kind: "agent", spaceId, title: "借用账号的浏览器", userId: borrower });
+    const prep = await prepareRun(app, { actor: { role: "assistant" }, spaceId, runId: job.id, profile, cwd });
     token = prep.token;
     expect(prep.mcp.env?.OMEM_BROWSER_PROFILES).toBe(profileDir(borrower));
     const lenderMarker = join(profileDir(lender), "marker");
@@ -203,19 +203,19 @@ const fs = require("node:fs"), path = require("node:path");
     expect((await once(opening, "close"))[0], refusal).toBe(126);
     expect(refusal).toContain("[omem] 这一轮是替member-a运行的：浏览器不能访问运行 omem 的这台机器上的地址（127.0.0.1）");
   } finally {
-    if (token) revokeToolToken(token);
+    if (token) await revokeToolToken(token);
     await server.close(); unregister(); vi.unstubAllEnvs(); app.db.close();
     rmSync(root, { recursive: true, force: true }); rmSync(app.home, { recursive: true, force: true });
   }
 }, 30000);
 
 it.skipIf(!support.ok)("成员借另一位成员的浏览器资料：执行器里只看得到借来的那一份，可写，运行结束后收回", async () => {
-  const app = testApp(), root = mkdtempSync(join(tmpdir(), "desktop-lend-"));
+  const app = await testApp(), root = mkdtempSync(join(tmpdir(), "desktop-lend-"));
   const cwd = join(root, "work"), executable = join(root, "aad");
   mkdirSync(cwd);
   const borrower = "member-a", lender = "member-b";
   const profilesOf = (id: string) => join(accountHome(app, id), ".omem", "remote", "profiles");
-  for (const [id, name] of [[borrower, "小王"], [lender, "小林"]]) { createUser(app, { id, name }); ensureAccountHome(app, id); }
+  for (const [id, name] of [[borrower, "小王"], [lender, "小林"]]) { await createUser(app, { id, name }); await ensureAccountHome(app, id); }
   for (const name of ["work", "other"]) { mkdirSync(join(profilesOf(lender), name), { recursive: true }); writeFileSync(join(profilesOf(lender), name, "marker"), name); }
   mkdirSync(profilesOf(borrower), { recursive: true });
   writeFileSync(executable, `#!/usr/bin/env node
@@ -244,11 +244,11 @@ console.log(JSON.stringify({ names, marker: alias ? fs.readFileSync(path.join(le
   vi.stubEnv("OMEM_TOOL_AAD", executable); vi.stubEnv("OMEM_DESKTOP_TOOLS", "");
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const base = agentProfileSchema.parse({ id: "fixture", transport: "acp", command: "/bin/sh" });
-  const profile = { ...base, ownAccount: localAccount(app, borrower, base.id) };
+  const profile = { ...base, ownAccount: await localAccount(app, borrower, base.id) };
   const spaceId = personalSpaceId(borrower);
-  const job = createRun(app, { kind: "agent", spaceId, title: "看项目 A 的发布单", userId: borrower });
-  run(app.db, "update runs set status = 'running' where id = ?", job.id);
-  const prep = prepareRun(app, { actor: { role: "assistant" }, spaceId, runId: job.id, userId: borrower, profile, cwd });
+  const job = await createRun(app, { kind: "agent", spaceId, title: "看项目 A 的发布单", userId: borrower });
+  await run(app.db, "update runs set status = 'running' where id = ?", job.id);
+  const prep = await prepareRun(app, { actor: { role: "assistant" }, spaceId, runId: job.id, userId: borrower, profile, cwd });
   const aad = async (args: string) => {
     const child = await launchRun(profile, { app, mcp: prep.mcp }, account =>
       launch("/bin/sh", ["-ec", `exec aad ${args}`], { cwd, sandbox: account, workspace: prep.workspace, env: prep.mcp.env }));
@@ -260,10 +260,10 @@ console.log(JSON.stringify({ names, marker: alias ? fs.readFileSync(path.join(le
   };
   try {
     expect(prep.system).toContain("borrow_browser_profile");
-    const ctx = toolContextForToken(app, prep.token)!;
+    const ctx = (await toolContextForToken(app, prep.token))!;
     const borrowing = borrowProfile(ctx, { owner: "小林", profile: "work", reason: "看发布单", sites: ["release.example.com"] });
-    await expect.poll(() => listAsks(app, { status: "pending" }).filter(a => a.handler === "browser-lend")).toHaveLength(1);
-    const ask = listAsks(app, { status: "pending" }).find(a => a.handler === "browser-lend")!;
+    await expect.poll(async () => (await listAsks(app, { status: "pending" })).filter(a => a.handler === "browser-lend")).toHaveLength(1);
+    const ask = (await listAsks(app, { status: "pending" })).find(a => a.handler === "browser-lend")!;
     await answerAsk(app, ask.id, { choice: 3, by: lender });
     const told = await borrowing;
     const alias = /aad omem-browser open (借-\S+)/.exec(told)?.[1];
@@ -287,10 +287,10 @@ console.log(JSON.stringify({ names, marker: alias ? fs.readFileSync(path.join(le
     expect(listed.code, listed.err).toBe(0);
     expect(JSON.parse(listed.out)).toContainEqual({ profile: alias, port: expect.any(Number), lent: true });
     // The run ends: the lend goes, and the next executor of this token mounts nothing of the owner's.
-    run(app.db, "update runs set status = 'done' where id = ?", job.id);
-    app.emit({ type: "run", runId: job.id, status: "done" });
+    await run(app.db, "update runs set status = 'done' where id = ?", job.id);
+    await app.emit({ type: "run", runId: job.id, status: "done" });
     await expect.poll(() => lendsFor(ctx)).toEqual([]);
-    run(app.db, "update runs set status = 'running' where id = ?", job.id);
+    await run(app.db, "update runs set status = 'running' where id = ?", job.id);
     const after = await aad(`x "${other}" "${lenderRoot}"`);
     expect(after.code, after.err).toBe(0);
     expect(JSON.parse(after.out)).toMatchObject({ names: null, marker: null });
@@ -298,7 +298,7 @@ console.log(JSON.stringify({ names, marker: alias ? fs.readFileSync(path.join(le
     expect(reopen.code).toBe(126);
     expect(reopen.err).toContain("借用只在批准的那次运行里有效");
   } finally {
-    revokeToolToken(prep.token); await server.close(); vi.unstubAllEnvs(); app.db.close();
+    await revokeToolToken(prep.token); await server.close(); vi.unstubAllEnvs(); app.db.close();
     rmSync(root, { recursive: true, force: true }); rmSync(app.home, { recursive: true, force: true });
   }
 }, 30000);

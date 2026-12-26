@@ -14,10 +14,10 @@ import * as knowledge from "../../../../../src/adapters/channels/lark/docs/lark-
 import * as auth from "../../../../../src/adapters/channels/lark/identity/lark-auth.ts";
 import "../../../../../src/adapters/channels/lark/hooks/chat.ts";
 
-let app: ReturnType<typeof testApp>;
+let app: Awaited<ReturnType<typeof testApp>>;
 const requests: string[] = [];
-beforeEach(() => {
-  app = testApp(); testLarkConfig(app).enabled = true; testLarkConfig(app).ownerOpenId = "ou_owner";
+beforeEach(async () => {
+  app = await testApp(); testLarkConfig(app).enabled = true; testLarkConfig(app).ownerOpenId = "ou_owner";
   app.config.agents.profiles = [{ id: "sample", transport: "acp", command: "sample", args: [], env: {}, idleTimeoutMs: 60000, model: "model-a" }];
   app.config.agents.default = "sample"; syncModules({}); requests.length = 0;
   setLarkClient({ im: { message: { create: async () => { requests.push("create"); return { code: 0 }; }, patch: async () => { requests.push("patch"); return { code: 0 }; } } } });
@@ -33,21 +33,21 @@ afterEach(() => { vi.restoreAllMocks(); setLarkClient(null); setLarkCliForTests(
 const start = async () => { const stop = await larkStart.start!({ app, background: true }); await Promise.resolve(); stop?.(); };
 
 it("模块启动两次后模型卡仍保留原来的输出和权限", async () => {
-  const t = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_project" });
-  const twin = createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_expected" });
-  const id = recordInteraction(app, { messageId: "om_model", chatId: "oc_project", conversationId: t.id, runId: null, purpose: "model", allowed: ["ou_owner"], payload: {}, bot: "main" });
-  const before = getInteraction(app, id)!;
+  const t = await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_project" });
+  const twin = await createThread(app, { userId: "owner", spaceId: "personal", channel: "lark", key: "oc_expected" });
+  const id = await recordInteraction(app, { messageId: "om_model", chatId: "oc_project", conversationId: t.id, runId: null, purpose: "model", allowed: ["ou_owner"], payload: {}, bot: "main" });
+  const before = (await getInteraction(app, id))!;
   await start(); await start();
-  expect(getInteraction(app, id)).toEqual(before); expect(requests).toEqual([]);
+  expect(await getInteraction(app, id)).toEqual(before); expect(requests).toEqual([]);
   const action = { value: {}, form_value: { profile: "sample", model: "model-b", effort: "high", modelText: "" } };
   const denied = await handleCardAction(app, { operator: { open_id: "ou_other" }, context: { open_message_id: "om_model" }, action });
   expect(denied.toast).toEqual({ type: "error", content: "只有 ou_owner 可以处理，已提醒" });
-  expect(getThread(app, t.id).settings.model).toBeUndefined();
+  expect((await getThread(app, t.id)).settings.model).toBeUndefined();
   // The unchanged model-card implementation is the before-refactor output oracle.
-  const expected = applyModelCard(app, twin.id, { value: action.value, formValue: action.form_value });
+  const expected = await applyModelCard(app, twin.id, { value: action.value, formValue: action.form_value });
   const actual = await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_model" }, action });
   expect(actual).toEqual({ card: rawCard(expected.card), toast: { type: "success", content: expected.toast } });
-  expect(getThread(app, t.id).settings).toEqual(getThread(app, twin.id).settings);
-  expect(getInteraction(app, id)!.purpose).toBe("model");
+  expect((await getThread(app, t.id)).settings).toEqual((await getThread(app, twin.id)).settings);
+  expect((await getInteraction(app, id))!.purpose).toBe("model");
   expect((await handleCardAction(app, { operator: { open_id: "ou_owner" }, context: { open_message_id: "om_model" }, action })).toast.content).toBe("已经处理过了");
 });

@@ -54,10 +54,10 @@ type Stored = PageSection & { key: string };
 const keyOf = (text: string) => createHash("sha256").update(text).digest("base64url").slice(0, 16);
 
 /** Pages whose vectors are missing or were made of an earlier text. An id starts with the page's space: the index need not hold that too. */
-const pendingIds = (app: App, spaces?: readonly string[]) =>
-  all<{ id: string }>(app.db, "select p.id from pages p left join page_vectors v on v.page_id = p.id where v.hash is null or v.hash <> p.hash")
+const pendingIds = async (app: App, spaces?: readonly string[]) =>
+  (await all<{ id: string }>(app.db, "select p.id from pages p left join page_vectors v on v.page_id = p.id where v.hash is null or v.hash <> p.hash"))
     .map((r) => r.id).filter((id) => !spaces || spaces.includes(id.slice(0, id.indexOf("/"))));
-export const pendingPages = (app: App, spaces?: readonly string[]) => pendingIds(app, spaces).length;
+export const pendingPages = async (app: App, spaces?: readonly string[]) => (await pendingIds(app, spaces)).length;
 
 /**
  * Embed up to `limit` pages with `encode` (embeddings.ts, which holds the provider and the model's gate). A stretch
@@ -65,11 +65,11 @@ export const pendingPages = (app: App, spaces?: readonly string[]) => pendingIds
  */
 export async function embedPages(app: App, spaces: readonly string[] | undefined, limit: number, encode: (texts: string[]) => Promise<Float32Array[] | null>): Promise<number> {
   let done = 0;
-  for (const id of pendingIds(app, spaces).slice(0, limit)) {
-    const page = one<{ space_id: string; title: string; summary: string; body: string; hash: string }>(app.db, "select space_id, title, summary, body, hash from pages where id = ?", id);
+  for (const id of (await pendingIds(app, spaces)).slice(0, limit)) {
+    const page = await one<{ space_id: string; title: string; summary: string; body: string; hash: string }>(app.db, "select space_id, title, summary, body, hash from pages where id = ?", id);
     if (!page) continue;
     const sections = pageSections(page.title, page.summary, page.body);
-    const old = one<{ sections: string; embedding: Uint8Array }>(app.db, "select sections, embedding from page_vectors where page_id = ?", id);
+    const old = await one<{ sections: string; embedding: Uint8Array }>(app.db, "select sections, embedding from page_vectors where page_id = ?", id);
     const known = new Map<string, Uint8Array>();
     if (old) {
       const was = json<Stored[]>(old.sections, []), size = was.length ? old.embedding.byteLength / was.length : 0;
@@ -84,12 +84,12 @@ export async function embedPages(app: App, spaces: readonly string[] | undefined
     }
     const rows = keys.map((k) => known.get(k)!);
     // A stored vector of another length is from a model that is gone: the whole page is made again next time.
-    if (rows.some((r) => r.byteLength !== rows[0].byteLength)) { run(app.db, "delete from page_vectors where page_id = ?", id); continue; }
-    tx(app.db, () => {
+    if (rows.some((r) => r.byteLength !== rows[0].byteLength)) { await run(app.db, "delete from page_vectors where page_id = ?", id); continue; }
+    await tx(app.db, async () => {
       // Changed or removed while it was being embedded: left for the next round.
-      if (one<{ hash: string }>(app.db, "select hash from pages where id = ?", id)?.hash !== page.hash) return;
-      run(app.db, "delete from page_vectors where page_id = ?", id);
-      run(app.db, "insert into page_vectors(page_id, space_id, hash, sections, embedding) values(?,?,?,?,?)", id, page.space_id, page.hash,
+      if ((await one<{ hash: string }>(app.db, "select hash from pages where id = ?", id))?.hash !== page.hash) return;
+      await run(app.db, "delete from page_vectors where page_id = ?", id);
+      await run(app.db, "insert into page_vectors(page_id, space_id, hash, sections, embedding) values(?,?,?,?,?)", id, page.space_id, page.hash,
         JSON.stringify(sections.map(({ heading, from, to }, i): Stored => ({ heading, from, to, key: keys[i] }))), Buffer.concat(rows));
     });
     done++;
@@ -97,7 +97,7 @@ export async function embedPages(app: App, spaces: readonly string[] | undefined
   return done;
 }
 
-export const forgetPageVectors = (app: App, id: string) => { run(app.db, "delete from page_vectors where page_id = ?", id); };
+export const forgetPageVectors = async (app: App, id: string) => { await run(app.db, "delete from page_vectors where page_id = ?", id); };
 
 export type PageVectorOptions = {
   spaces?: readonly string[]; limit: number;
@@ -106,14 +106,14 @@ export type PageVectorOptions = {
 };
 
 /** In the read process: every page by its closest stretch. */
-export function scanPageVectors(db: Db, q: Float32Array, opts: PageVectorOptions): PageVectorHit[] {
+export async function scanPageVectors(db: Db, q: Float32Array, opts: PageVectorOptions): Promise<PageVectorHit[]> {
   if (opts.spaces?.length === 0) return [];
   const where = ["1 = 1"], params: SQLInputValue[] = [];
   if (opts.spaces) { where.push("v.space_id in (select value from json_each(?))"); params.push(JSON.stringify(opts.spaces)); }
   const closed = opts.excludePageClasses && classExclusion(opts.excludePageClasses, { kind: "p.kind", slug: "p.slug" });
   if (closed) { where.push(closed.sql); params.push(...closed.params); }
   const hits: { id: string; score: number; at: number; sections: string }[] = [];
-  for (const row of iterate<{ page_id: string; sections: string; embedding: Uint8Array }>(db,
+  for await (const row of iterate<{ page_id: string; sections: string; embedding: Uint8Array }>(db,
     `select v.page_id, v.sections, v.embedding from page_vectors v join pages p on p.id = v.page_id where ${where.join(" and ")}`, ...params)) {
     const best = nearestPacked(q, row.embedding);
     if (best) hits.push({ id: row.page_id, ...best, sections: row.sections });

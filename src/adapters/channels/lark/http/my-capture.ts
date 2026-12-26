@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../../core/db.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
@@ -14,25 +15,25 @@ import { lookUpTarget, myCapture, myChats, saveMyRule, setMine, tryRule, trySent
  */
 export function registerMyCapture(server: FastifyInstance, app: App) {
   const ruleId = (req: { params: unknown }) => (req.params as { id: string }).id;
-  server.get("/api/lark/my-capture", async (req) => myCapture(app, who(req)));
+  server.get("/api/lark/my-capture", async (req) => dbTurn(async () => myCapture(app, who(req))));
   // Recent chats from Feishu's list, each with what is done with it and why. Nothing said in them is read.
-  server.get("/api/lark/my-capture/chats", async (req) => ({ chats: await myChats(app, who(req)) }));
+  server.get("/api/lark/my-capture/chats", async (req) => dbTurn(async () => ({ chats: await myChats(app, who(req)) })));
   server.put("/api/lark/my-capture/setting", async (req) => {
     const b = q(captureSettingSchema.pick({ name: true, collect: true, scope: true }).extend({ target: z.string().trim().min(1).max(1000) }), req.body);
     return setMine(app, who(req), b.target, { name: b.name, collect: b.collect, scope: b.scope });
   });
   for (const [at, everyone] of [["/api/lark/my-capture", false], ["/api/lark/everyone-capture", true]] as const) {
-    server.post(`${at}/rules`, async (req) => ({ rule: saveMyRule(app, who(req), q(captureRulePatch, req.body), undefined, everyone) }));
-    server.put(`${at}/rules/:id`, async (req) => ({ rule: saveMyRule(app, who(req), q(captureRulePatch, req.body), ruleId(req), everyone) }));
-    server.delete(`${at}/rules/:id`, async (req) => ({ removed: removeCaptureRule(app, who(req), ruleId(req), everyone) }));
-    server.put(`${at}/order`, async (req) => ({ rules: orderCaptureRules(app, who(req), q(z.object({ ids: z.array(z.string()).max(1000) }), req.body).ids, everyone) }));
+    server.post(`${at}/rules`, async (req) => ({ rule: await saveMyRule(app, who(req), q(captureRulePatch, req.body), undefined, everyone) }));
+    server.put(`${at}/rules/:id`, async (req) => ({ rule: await saveMyRule(app, who(req), q(captureRulePatch, req.body), ruleId(req), everyone) }));
+    server.delete(`${at}/rules/:id`, async (req) => ({ removed: await removeCaptureRule(app, who(req), ruleId(req), everyone) }));
+    server.put(`${at}/order`, async (req) => ({ rules: await orderCaptureRules(app, who(req), q(z.object({ ids: z.array(z.string()).max(1000) }), req.body).ids, everyone) }));
   }
   server.post("/api/lark/my-capture/try", async (req) => tryRule(app, who(req), q(z.object({ conditions: captureConditions }), req.body).conditions));
   // The same for its sentence: a few of their newest messages go to the model that judges for them.
   server.post("/api/lark/my-capture/try-sentence", async (req) => trySentence(app, who(req), q(z.object({ conditions: captureConditions }), req.body).conditions));
   // Which model judges the sentences, within what the owner allows; and the chats of theirs none reads.
   server.put("/api/lark/my-capture/judge", async (req) => {
-    chooseJudge(app, who(req), q(z.object({ use: z.string().max(200).nullable().optional(), chat: z.object({ id: z.string().regex(/^oc_[\w-]+$/), name: z.string().max(500), off: z.boolean() }).optional() }), req.body));
+    await chooseJudge(app, who(req), q(z.object({ use: z.string().max(200).nullable().optional(), chat: z.object({ id: z.string().regex(/^oc_[\w-]+$/), name: z.string().max(500), off: z.boolean() }).optional() }), req.body));
     return judgeView(app, who(req));
   });
   // One a model judged: whether the rule is for it, in their own word.
@@ -50,6 +51,6 @@ export function registerMyCapture(server: FastifyInstance, app: App) {
   // Why something was not kept, newest first: the chat or message and the rule, never what it said.
   server.get("/api/lark/my-capture/not-kept", async (req) => {
     const o = q(z.object({ limit: z.coerce.number().int().min(1).max(200).default(50), before: z.string().max(40).optional() }), req.query);
-    return { rows: notKept(app, who(req), "lark", o) };
+    return { rows: await notKept(app, who(req), "lark", o) };
   });
 }

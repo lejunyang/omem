@@ -570,28 +570,28 @@ function markSeen(app: App, names: string[]) {
 
 const organizerBusy = async (app: App) => {
   const { listRuns } = await import("../../kernel/agent/run/runs.ts");
-  return listRuns(app, { kind: "skill-organize", status: "queued" }).length + listRuns(app, { kind: "skill-organize", status: "running" }).length > 0;
+  return (await listRuns(app, { kind: "skill-organize", status: "queued" })).length + (await listRuns(app, { kind: "skill-organize", status: "running" })).length > 0;
 };
 /** The last pass failed within the hour (no AI set up, say): the schedule waits instead of failing every minute. */
-const failedLately = (app: App) => {
-  const last = one<{ status: string; created_at: string }>(app.db, "select status, created_at from runs where kind = 'skill-organize' order by created_at desc limit 1");
+const failedLately = async (app: App) => {
+  const last = await one<{ status: string; created_at: string }>(app.db, "select status, created_at from runs where kind = 'skill-organize' order by created_at desc limit 1");
   return !!last && last.status !== "done" && Date.now() - Date.parse(last.created_at) < 3_600_000;
 };
 
 /** Called every minute (main.ts): queue the organizer when skills wait for it and have settled. */
 export async function scheduleSkillOrganize(app: App) {
-  if (!app.config.agentSkills.autoOrganize || (await organizerBusy(app)) || failedLately(app)) return null;
+  if (!app.config.agentSkills.autoOrganize || (await organizerBusy(app)) || await failedLately(app)) return null;
   const pending = pendingSkills(app);
   const fresh = pending.filter((p) => p.kind !== "loose");
   const loose = pending.length - fresh.length;
   if (!fresh.length && loose < LOOSE_ENOUGH) return null;
   if (Date.now() - Math.max(...pending.map((p) => p.mtime)) < SETTLE_MS) return null;
-  return queueSkillOrganize(app, hostAccount(app).userId);
+  return queueSkillOrganize(app, (await hostAccount(app)).userId);
 }
 
 /** Queue a pass (the owner's button, or the schedule); `group`: look over that whole group again. */
 export async function queueSkillOrganize(app: App, userId: string, opts: { group?: string } = {}) {
-  const { spaceId } = requireHostAccount(app, userId);
+  const { spaceId } = await requireHostAccount(app, userId);
   if (await organizerBusy(app)) throw new HttpError(409, "已有整理技能分组的运行在进行");
   if (opts.group && !listSkillGroups(app).some((g) => g.id === opts.group)) throw new HttpError(404, `没有分组 ${opts.group}`);
   const { createRun } = await import("../../kernel/agent/run/runs.ts");
@@ -685,23 +685,23 @@ export function readSkillGroup(app: App, id: string, state = loadSkillGroups(app
 
 const LAST = "agent_skills_last_sweep";
 
-export function lastSweep(app: App): SweepResult | null {
-  const row = one<{ value: string }>(app.db, "select value from kv where key = ?", LAST);
+export async function lastSweep(app: App): Promise<SweepResult | null> {
+  const row = await one<{ value: string }>(app.db, "select value from kv where key = ?", LAST);
   try { return row ? (JSON.parse(row.value) as SweepResult) : null; } catch { return null; }
 }
 
-function rememberSweep(app: App, r: SweepResult) {
-  run(app.db, "insert or replace into kv(key, value) values(?, ?)", LAST, JSON.stringify(r));
+async function rememberSweep(app: App, r: SweepResult) {
+  await run(app.db, "insert or replace into kv(key, value) values(?, ?)", LAST, JSON.stringify(r));
 }
 
-export function takeOverStatus(app: App) {
+export async function takeOverStatus(app: App) {
   const dirs = agentSkillDirs(app).map((d) => {
     let skills = 0;
     try { skills = d.exists ? readdirSync(d.path).filter((n) => !n.startsWith(".") && existsSync(join(d.path, n, "SKILL.md")) && !ours(join(d.path, n))).length : 0; } catch {}
     return { ...d, skills };
   });
   const backups = existsSync(backupRoot(app)) ? readdirSync(backupRoot(app)).sort().reverse() : [];
-  return { takeOver: app.config.agentSkills.takeOver, autoOrganize: app.config.agentSkills.autoOrganize, pending: pendingSkills(app).length, everyMinutes: app.config.agentSkills.everyMinutes, extraDirs: app.config.agentSkills.extraDirs, dirs, last: lastSweep(app), backups };
+  return { takeOver: app.config.agentSkills.takeOver, autoOrganize: app.config.agentSkills.autoOrganize, pending: pendingSkills(app).length, everyMinutes: app.config.agentSkills.everyMinutes, extraDirs: app.config.agentSkills.extraDirs, dirs, last: await lastSweep(app), backups };
 }
 
 let running = false;
@@ -711,10 +711,10 @@ export async function tickAgentSkills(app: App) {
   running = true;
   try {
     const r = sweepAgentSkills(app);
-    if (r.removed || r.entries?.some((e) => e.written.length || e.removed.length)) rememberSweep(app, r);
+    if (r.removed || r.entries?.some((e) => e.written.length || e.removed.length)) await rememberSweep(app, r);
     if (r.adopted.length && !app.config.agentSkills.autoOrganize) {
       const { notifyHost } = await import("../../kernel/asks/notify.ts");
-      notifyHost(app, { title: `收进了 ${r.adopted.length} 个 Agent 自带的技能`, body: `${r.adopted.slice(0, 30).join("、")}${r.adopted.length > 30 ? " 等" : ""}。已按名称归组，可在 Agent 页 → 技能里调整分组、用途和启用。`, link: "#/agents?tab=skills", urgency: "later" });
+      await notifyHost(app, { title: `收进了 ${r.adopted.length} 个 Agent 自带的技能`, body: `${r.adopted.slice(0, 30).join("、")}${r.adopted.length > 30 ? " 等" : ""}。已按名称归组，可在 Agent 页 → 技能里调整分组、用途和启用。`, link: "#/agents?tab=skills", urgency: "later" });
     }
     return r;
   } finally {
@@ -723,12 +723,12 @@ export async function tickAgentSkills(app: App) {
 }
 
 /** A sweep the owner asked for (web page, `omem skills take-over`), whether or not the takeover is on. */
-export function sweepNow(app: App, opts: { dryRun?: boolean } = {}) {
+export async function sweepNow(app: App, opts: { dryRun?: boolean } = {}) {
   if (running) throw new HttpError(409, "正在收取，稍后再试");
   running = true;
   try {
     const r = sweepAgentSkills(app, opts);
-    if (!opts.dryRun) rememberSweep(app, r);
+    if (!opts.dryRun) await rememberSweep(app, r);
     return r;
   } finally {
     running = false;

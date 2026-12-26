@@ -9,10 +9,10 @@ import { testApp } from "../../../helpers.ts";
 
 const task = ingestPlan.task;
 const add = [{ id: "release", instructions: "项目 A 的交付时间变了吗？" }];
-let app: ReturnType<typeof testApp>;
-beforeEach(() => {
-  app = testApp();
-  createUser(app, { id: "lin", name: "小林" });
+let app: Awaited<ReturnType<typeof testApp>>;
+beforeEach(async () => {
+  app = await testApp();
+  await createUser(app, { id: "lin", name: "小林" });
 });
 afterEach(() => app.db.close());
 
@@ -48,13 +48,13 @@ it("本人 mine 等同全局，修改按层累积，7 天内撤回只退一版",
   expect(second.layers[0].replaces).toBe(first.layers[0].id);
   expect(second.plan.questions.at(-1)).toMatchObject({ ...add[0], weight: 3 });
   expect(second.plan.combine).toEqual({ mode: "score", threshold: 2 });
-  const source = appendToSource(app, { spaceId: "personal", uri: "lark:oc_a", kind: "chat", title: "项目 A", lines: ["周五验收"] });
+  const source = await appendToSource(app, { spaceId: "personal", uri: "lark:oc_a", kind: "chat", title: "项目 A", lines: ["周五验收"] });
   expect((await save("owner", { scope: "chat", chat: source.id, disable: ["facts"] })).isError).toBe(false);
   expect((await save("owner", { revert: true })).isError).toBe(false);
   expect((await read("owner")).layers).toEqual(first.layers);
   expect((await read("owner", "oc_a")).layers.map((l: { scope: string }) => l.scope)).toEqual(["global", "chat"]);
-  expect(all(app.db, "select id from decision_plan_layers where scope='global' and status='active'")).toEqual([{ id: first.layers[0].id }]);
-  run(app.db, "update decision_plan_layers set created_at=? where id=?", new Date(Date.now() - 8 * 86400_000).toISOString(), first.layers[0].id);
+  expect(await all(app.db, "select id from decision_plan_layers where scope='global' and status='active'")).toEqual([{ id: first.layers[0].id }]);
+  await run(app.db, "update decision_plan_layers set created_at=? where id=?", new Date(Date.now() - 8 * 86400_000).toISOString(), first.layers[0].id);
   expect((await save("owner", { revert: true })).text).toContain("7 天");
 });
 
@@ -80,7 +80,7 @@ it("成员只能改自己的题、停用未锁的题，不能动上层的问法�
 
 it("成员可停用会话单独加的题，锁题后该群恢复提问", async () => {
   const chat = "oc_a";
-  appendToSource(app, { spaceId: personalSpaceId("lin"), uri: "lark:" + chat, kind: "chat", title: "项目 A", lines: ["周五验收"] });
+  await appendToSource(app, { spaceId: personalSpaceId("lin"), uri: "lark:" + chat, kind: "chat", title: "项目 A", lines: ["周五验收"] });
   expect((await save("owner", { scope: "chat", chat, add })).isError).toBe(false);
   expect((await save("lin", { disable: ["release"] })).isError).toBe(false);
   expect((await read("lin", chat)).plan.questions).toEqual(ingestPlan.questions);
@@ -108,7 +108,7 @@ it("同层恢复内置题和自加题，原来的顺序、问法、权重和其�
 
 it("会话可以单独恢复全局停用的题，成员只恢复自己停用且没锁的题", async () => {
   const chat = "oc_a";
-  appendToSource(app, { spaceId: personalSpaceId("lin"), uri: "lark:" + chat, kind: "chat", title: "项目 A", lines: ["周五验收"] });
+  await appendToSource(app, { spaceId: personalSpaceId("lin"), uri: "lark:" + chat, kind: "chat", title: "项目 A", lines: ["周五验收"] });
   await save("owner", { disable: ["facts", "profile"], locked: ["profile"] });
   expect((await save("lin", { enable: ["facts"] })).text).toContain("只能恢复自己停用的题");
   expect((await save("lin", { enable: ["profile"] })).text).toContain("锁住");
@@ -133,7 +133,7 @@ it("会话可以单独恢复全局停用的题，成员只恢复自己停用且�
 
 it("会话停用的自加题仍保留 id，成员不能用同名题挡住恢复", async () => {
   const chat = "oc_a";
-  appendToSource(app, { spaceId: personalSpaceId("lin"), uri: "lark:" + chat, kind: "chat", title: "项目 A", lines: ["周五验收"] });
+  await appendToSource(app, { spaceId: personalSpaceId("lin"), uri: "lark:" + chat, kind: "chat", title: "项目 A", lines: ["周五验收"] });
   await save("owner", { scope: "chat", chat, add, disable: ["release"] });
   expect((await save("lin", { add })).text).toContain("id 重复");
   const result = await save("owner", { scope: "chat", chat, enable: ["release"], edit: [{ id: "release", weight: 2 }] });
@@ -156,7 +156,7 @@ it("访客、精读和其他后台角色不能直接保存", async () => {
   const args = { scope: "mine", add, reason: "跟进项目 A" };
   for (const role of ["guest", "ingest", "dreamer"]) expect((await call("owner", "save_decision_plan", args, role)).isError).toBe(true);
   for (const role of ["viewer", "observer"]) {
-    createUser(app, { id: role, name: "小王", role });
+    await createUser(app, { id: role, name: "小王", role });
     expect((await save(role, { add })).isError).toBe(true);
   }
 });

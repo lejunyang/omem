@@ -1,5 +1,6 @@
 // What every section of the data page counts from: the period's runs (one indexed read), who may see
 // which, the shared filters, and the small helpers that turn rows into numbers with their records.
+import { seqMap } from "../../core/seq.ts";
 import { insightFilters, type Filters } from "./filters.ts";
 import type { NormalFilters as Normal, RunRow } from "./slots.ts";
 import type { App } from "../../core/app.ts";
@@ -109,7 +110,7 @@ export function originOf(r: RunRow): "self" | "others" | "background" | "unknown
 export const ORIGIN_LABELS: Record<ReturnType<typeof originOf>, string> = { self: "本人或成员发起", others: "访客和有人找你", background: "后台", unknown: "没记下" };
 
 /** Names a person reads, never raw ids: backends by their profile's name, models by `modelDisplayName`. */
-export type Names = { backend(id: string | undefined): string; backendHint(id: string | undefined): string; model(key: string | undefined): string; person(key: string): string };
+export type Names = { backend(id: string | undefined): string; backendHint(id: string | undefined): string; model(key: string | undefined): string | Promise<string>; person(key: string): string | Promise<string> };
 const RAW_MODEL = /^(\d{6,}|ep-[\w-]+)$/i;
 function names(app: App, runs: RunRow[]): Names {
   let profiles: ReturnType<typeof allProfiles> | null = null;
@@ -117,13 +118,13 @@ function names(app: App, runs: RunRow[]): Names {
   // The first name a model is known by: the helper's, else one a run kept when it ran, never a bare number or endpoint.
   const models = new Map<string, string>();
   const shown = new Map<string, string>();
-  const model = (key: string | undefined) => {
+  const model = async (key: string | undefined) => {
     if (!key) return UNKNOWN;
     let name = shown.get(key);
     if (name !== undefined) return name;
     if (!models.size) for (const r of runs) { const a = aiOf(r); if (a.model && !models.has(a.model)) models.set(a.model, a.raw ?? a.model); }
     const raw = models.get(key) ?? key;
-    name = modelDisplayName(raw);
+    name = await modelDisplayName(raw);
     if (RAW_MODEL.test(name) || !name) {
       const kept = runs.map(aiOf).find(a => a.model === key && a.recorded && !RAW_MODEL.test(a.recorded))?.recorded;
       name = kept ?? `未认出的模型（尾号 ${key.slice(-4)}）`;
@@ -142,19 +143,19 @@ function names(app: App, runs: RunRow[]): Names {
       return ({ acp: "ACP", "claude-cli": "命令行", "codex-cli": "命令行", doubao: "豆包云端", "doubao-cli": "豆包命令行" } as Record<string, string>)[p.transport] ?? "";
     },
     model,
-    person: key => { let n = people.get(key); if (n === undefined) people.set(key, n = personName(app, key)); return n; },
+    person: async key => { let n = people.get(key); if (n === undefined) people.set(key, n = await personName(app, key)); return n; },
   };
 }
 export const UNKNOWN = "没记下";
 
 /** Who started a run, in words: you, a member by name; someone from a channel by the channel and the end of their id. */
-export function personName(app: App, key: string) {
+export async function personName(app: App, key: string) {
   if (key === "user:owner") return "你";
   if (key.startsWith("user:")) return userName(app, key.slice(5));
   const at = key.indexOf(":");
   if (at <= 0) return key;
   // Feishu people by the name (and email) seen there, whoever looks (docs/v2/loops/reply-sweep.md).
-  if (["lark", "bot", "name"].includes(key.slice(0, at))) { const a = askerOf(app, key); return a.kind === "owner" ? "你" : a.name; }
+  if (["lark", "bot", "name"].includes(key.slice(0, at))) { const a = await askerOf(app, key); return a.kind === "owner" ? "你" : a.name; }
   return `${({ web: "网页", mcp: "外部 Agent" } as Record<string, string>)[key.slice(0, at)] ?? key.slice(0, at)}用户 …${key.slice(at + 1).slice(-4)}`;
 }
 
@@ -165,19 +166,19 @@ export function matchesFilters(f: Normal, r: RunRow) {
     && (!f.origin || originOf(r) === f.origin) && (!f.chat || r.place === f.chat);
 }
 /** 记录写下时，关联的运行可能在所选日期之前就已启动。 */
-export function runsById(c: Ctx, missing: string[]) {
+export async function runsById(c: Ctx, missing: string[]) {
   const extra = new Map<string, RunRow>();
   for (let i = 0; i < missing.length; i += 500) {
     const ids = missing.slice(i, i + 500);
-    for (const r of all<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs where id in (${ids.map(() => "?").join(",")}) and ${c.runFilter.sql}`, ...ids, ...c.runFilter.params)) extra.set(r.id, r);
+    for (const r of await all<RunRow>(c.app.db, `select ${RUN_COLUMNS} from runs where id in (${ids.map(() => "?").join(",")}) and ${c.runFilter.sql}`, ...ids, ...c.runFilter.params)) extra.set(r.id, r);
   }
   return extra;
 }
-export function context(app: App, viewer: string, f: Normal): Ctx {
+export async function context(app: App, viewer: string, f: Normal): Promise<Ctx> {
   const owner = viewer === OWNER;
-  const allowed = accessibleSpaces(app, viewer);
+  const allowed = await accessibleSpaces(app, viewer);
   if (f.space && allowed !== null && !allowed.includes(f.space)) throw new HttpError(403, "没有这个空间的阅读权限");
-  const audience = runAudience(app, viewer);
+  const audience = await runAudience(app, viewer);
   const runFilter = visibleRuns(audience);
   // Even an owner who cannot open members' private spaces may not get records from mixed-scope runs.
   // Members' detailed reports are narrower still: only the runs for them or visibly started by them.
@@ -185,7 +186,7 @@ export function context(app: App, viewer: string, f: Normal): Ctx {
     runFilter.sql += " and (runs.user_id=? or (runs.trigger_by=? and runs.space_id is not null))";
     runFilter.params.push(viewer, `user:${viewer}`);
   }
-  const base = all<RunRow>(app.db, `${DAILY_SQL} and ${runFilter.sql}`, f.start, f.end, ...runFilter.params);
+  const base = await all<RunRow>(app.db, `${DAILY_SQL} and ${runFilter.sql}`, f.start, f.end, ...runFilter.params);
   const runs = base.filter(r => matchesFilters(f, r));
   return { app, viewer, owner, canReadAllRuns: !audience, f, runs, base, ids: new Set(runs.map(r => r.id)), records: new Map(), runFilter, names: names(app, base),
     link: key => `#/insights?${queryString(f)}&detail=${encodeURIComponent(key)}` };
@@ -217,18 +218,18 @@ export function grouped(c: Ctx, s: Section, key: string, label: string, rows: Ru
 }
 
 /** The choices of the shared filters, from the runs the viewer may see in the period (before the run filters). */
-export function filterChoices(c: Ctx) {
+export async function filterChoices(c: Ctx) {
   const unique = (xs: (string | null | undefined)[]) => [...new Set(xs.filter((s): s is string => !!s))].sort();
   const people = unique(c.base.map(r => r.trigger_by));
   const byBackend = new Map<string, Set<string>>();
   for (const r of c.base) { const a = aiOf(r); if (a.model) { const s = byBackend.get(a.model) ?? new Set<string>(); if (a.profile) s.add(a.profile); byBackend.set(a.model, s); } }
   const backends: FilterChoice[] = unique(c.base.map(r => aiOf(r).profile)).map(id => ({ value: id, label: c.names.backend(id), ...(c.names.backendHint(id) ? { hint: c.names.backendHint(id) } : {}) }))
     .sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
-  const modelChoices = [...byBackend].map(([key, bs]) => ({ value: key, label: c.names.model(key), backends: [...bs].sort(), hint: [...bs].map(b => c.names.backend(b)).join("、") }))
+  const modelChoices = (await seqMap([...byBackend], async ([key, bs]) => ({ value: key, label: await c.names.model(key), backends: [...bs].sort(), hint: [...bs].map(b => c.names.backend(b)).join("、") })))
     .sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
   const present = new Set(c.base.map(originOf));
   return {
-    spaces: unique(c.base.map(r => r.space_id)), people, peopleNames: Object.fromEntries(people.map(k => [k, c.names.person(k)])),
+    spaces: unique(c.base.map(r => r.space_id)), people, peopleNames: Object.fromEntries(await seqMap(people, async k => [k, await c.names.person(k)])),
     profiles: unique(c.base.flatMap(r => [r.spec, ...(r.roles ?? "").split("|")])), models: [...byBackend.keys()].sort(),
     bots: unique(c.base.map(r => r.bot)), chats: unique(c.base.map(r => r.place)),
     backends, modelChoices, origins: (Object.keys(ORIGIN_LABELS) as (keyof typeof ORIGIN_LABELS)[]).filter(o => present.has(o)).map(o => ({ value: o, label: ORIGIN_LABELS[o] })),

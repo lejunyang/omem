@@ -31,7 +31,7 @@ describe("OneBot channel", async () => {
   );
   const sent: { action: string; params: { message: string; user_id?: number } }[] = [];
   const connected = new Promise<import("ws").WebSocket>((r) => wss.on("connection", (s) => (s.on("message", (d) => sent.push(JSON.parse(String(d)))), r(s))));
-  const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: true });
+  const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: true });
   afterAll(() => {
     server.close();
     wss.close();
@@ -48,7 +48,7 @@ describe("OneBot channel", async () => {
     expect(reply.action).toBe("send_private_msg");
     expect(reply.params.message).toMatch(/^tools=\d+; search=1\. 材料/);
     expect(sent.some((s) => s.params.user_id === 13)).toBe(false);
-    const chats = listSources(app, { spaceId: "personal", kind: "chat" }).sources;
+    const chats = (await listSources(app, { spaceId: "personal", kind: "chat" })).sources;
     expect(chats.map((s) => s.uri)).toContain("onebot:group:7");
   }, 40000);
 });

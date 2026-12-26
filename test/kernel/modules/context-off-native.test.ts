@@ -66,7 +66,7 @@ import { ensureDefaultSchedules, scheduleLabels, triggerSchedule } from "../../.
 import { branches, generatePrompt, type PromptReceipt } from "../agent/context-prompt-helpers.ts";
 import { testApp, testHome, writeHomeConfig } from "../../helpers.ts";
 
-type App = ReturnType<typeof testApp>;
+type App = Awaited<ReturnType<typeof testApp>>;
 const manifests = {
   wiki: wikiModule, memory: memoryModule, metrics: metricsModule, profiles: profilesModule,
   work: workModule, skills: skillsModule, items: itemsModule, lines: linesModule,
@@ -80,7 +80,7 @@ const serve = (app: App) => startServer(app, { port: 0, host: "127.0.0.1", quiet
 const closedAnswer = (res: { statusCode: number; json(): { error?: string } }, kind: string) =>
   expect([res.statusCode, res.json().error]).toEqual([409, expect.stringContaining(contextOffText(kind))]);
 const opened: App[] = [];
-const open = (home?: string) => { const app = testApp(home); opened.push(app); return app; };
+const open = async (home?: string) => { const app = await testApp(home); opened.push(app); return app; };
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -159,7 +159,7 @@ function expectSnapshot(label: string) {
 }
 
 it("2b 的八个模块全开、单独关、两两关和全关：登记只撤自己的（含跟着关的），快照和开关一致，再开原样；只关种类不撤登记；提示词字节不变", async () => {
-  const app = open();
+  const app = await open();
   const on = registrations();
   expect(moduleSwitch().off).toEqual([]);
   expect(contextState().off).toEqual([]);
@@ -199,14 +199,14 @@ it("2b 的八个模块全开、单独关、两两关和全关：登记只撤自�
 
 /** The heartbeat's own handler on a real scheduled run (as module-lines-off.test.ts runs it). */
 async function heartbeat(app: App) {
-  ensureDefaultSchedules(app);
-  if (!listRuns(app, { kind: "heartbeat" }).length) expect(triggerSchedule(app, "heartbeat")).toBe(true);
-  const [job] = listRuns(app, { kind: "heartbeat" });
+  await ensureDefaultSchedules(app);
+  if (!(await listRuns(app, { kind: "heartbeat" })).length) expect(await triggerSchedule(app, "heartbeat")).toBe(true);
+  const [job] = await listRuns(app, { kind: "heartbeat" });
   return __testHandlers.get("heartbeat")!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
 }
 
 it("巡检按快照拆分：模块关、种类关都不调关着的杂事，其余照常；再开都调", async () => {
-  const app = open();
+  const app = await open();
   const chores = {
     offerDeadlineChecks: vi.spyOn(deadlines, "offerDeadlineChecks"),
     queueDeadlineCheck: vi.spyOn(deadlines, "queueDeadlineCheck"),
@@ -262,17 +262,17 @@ it("巡检按快照拆分：模块关、种类关都不调关着的杂事，其�
 }, 180_000);
 
 it("巡检交给预筛的新材料不带关着的聊天，再开照带", async () => {
-  const app = open();
-  upsertItem(app, undefined, { kind: "watch", title: "关注项目 A 的发布" }, "user");
-  const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "chat:group-a/2026-12", title: "项目 A 群", text: "小王：发布推迟到周五" }).id;
-  const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "发布说明", title: "发布说明", text: "项目 A 的发布说明" }).id;
+  const app = await open();
+  await upsertItem(app, undefined, { kind: "watch", title: "关注项目 A 的发布" }, "user");
+  const chat = (await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "chat:group-a/2026-12", title: "项目 A 群", text: "小王：发布推迟到周五" })).id;
+  const doc = (await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "发布说明", title: "发布说明", text: "项目 A 的发布说明" })).id;
   const gate = vi.spyOn(heartbeatGate, "heartbeatGate").mockResolvedValue({ look: false, why: "没有要说的" });
   const handed = async (config: Parameters<typeof syncModules>[0]) => {
     syncModules(config);
     gate.mockClear();
     // Each snapshot tests admission of the same fresh fixture, not resuming completed patrol pages.
-    run(app.db, "delete from kv where key='heartbeat_source_cursor'");
-    run(app.db, "insert into kv(key,value) values('heartbeat_at', ?) on conflict(key) do update set value = excluded.value", new Date(Date.now() - 3600_000).toISOString());
+    await run(app.db, "delete from kv where key='heartbeat_source_cursor'");
+    await run(app.db, "insert into kv(key,value) values('heartbeat_at', ?) on conflict(key) do update set value = excluded.value", new Date(Date.now() - 3600_000).toISOString());
     await heartbeat(app);
     return gate.mock.calls.flatMap(c => c[2].map(f => f.id)).sort();
   };
@@ -282,16 +282,16 @@ it("巡检交给预筛的新材料不带关着的聊天，再开照带", async (
 }, 120_000);
 
 it("context.disabled 单独关线：模块开着，线本身读不到、挂不上、建不了，线下的事项照常；重启再开原样", async () => {
-  const home = testHome();
-  let app = open(home);
-  const line = upsertItem(app, undefined, { kind: "line", title: "项目 A 的发布" }, "user");
-  const item = upsertItem(app, undefined, { title: "核对发布清单" }, "user");
-  setParent(app, item.id, line.id);
-  const loose = upsertItem(app, undefined, { title: "约小王回访" }, "user");
+  const home = await testHome();
+  let app = await open(home);
+  const line = await upsertItem(app, undefined, { kind: "line", title: "项目 A 的发布" }, "user");
+  const item = await upsertItem(app, undefined, { title: "核对发布清单" }, "user");
+  await setParent(app, item.id, line.id);
+  const loose = await upsertItem(app, undefined, { title: "约小王回访" }, "user");
   app.db.close();
 
   writeHomeConfig(home, { context: { disabled: ["lines"] } });
-  app = open(home);
+  app = await open(home);
   const http = await serve(app);
   try {
     expect([moduleEnabled("lines"), contextActive("lines"), contextActive("items")]).toEqual([true, false, true]);
@@ -309,23 +309,23 @@ it("context.disabled 单独关线：模块开着，线本身读不到、挂不�
     closedAnswer(await http.inject({ method: "PUT", url: `/api/items/${loose.id}/parent`, payload: { parent: line.id } }), "lines");
     closedAnswer(await http.inject({ method: "PATCH", url: `/api/items/${loose.id}`, payload: { kind: "line" } }), "lines");
     expect((await http.inject("/api/listen/shared-lines")).json()).toEqual({ lines: [] });
-    expect(one(app.db, "select parent_id from items where id = ?", loose.id)).toEqual({ parent_id: null });
+    expect(await one(app.db, "select parent_id from items where id = ?", loose.id)).toEqual({ parent_id: null });
   } finally { await http.close(); app.db.close(); }
 
   writeHomeConfig(home, {});
-  app = open(home);
+  app = await open(home);
   expect(contextActive("lines")).toBe(true);
   expect((await callTool(tool(app), "read_item", { item_id: line.id })).text).toContain("项目 A 的发布");
   expect((await callTool(tool(app), "list_items", {})).text).toContain("项目 A 的发布");
-  setParent(app, loose.id, line.id);
-  expect(one(app.db, "select parent_id from items where id = ?", loose.id)).toEqual({ parent_id: line.id });
+  await setParent(app, loose.id, line.id);
+  expect(await one(app.db, "select parent_id from items where id = ?", loose.id)).toEqual({ parent_id: line.id });
 }, 120_000);
 
 it("启动按快照：关着的种类不建索引、不播种、不迁移，日志说明关了什么、哪些不认识、哪些不能关；再开启动时补上", async () => {
-  const home = testHome({ context: { disabled: ["skills", "items", "pages", "bogus", "sources"] } });
+  const home = await testHome({ context: { disabled: ["skills", "items", "pages", "bogus", "sources"] } });
   const page = () => one(opened.at(-1)!.db, "select id from pages where slug = 'guides/手册'");
   const start = async () => {
-    const app = open(home);
+    const app = await open(home);
     // Written by hand while the service was down: the start indexes it.
     mkdirSync(join(wikiDir(app, "personal"), "guides"), { recursive: true });
     writeFileSync(join(wikiDir(app, "personal"), "guides", "手册.md"), "---\ntitle: 手册\n---\n\n项目 A 的上线手册。\n");
@@ -352,9 +352,9 @@ it("启动按快照：关着的种类不建索引、不播种、不迁移，日�
   const warned = warn.mock.calls.map(c => String(c[0]));
   expect(warned).toContain("[omem] 设置 context.disabled 里的 bogus 不是已声明的种类，忽略");
   expect(warned).toContain("[omem] 种类 sources 不能关，照常开着");
-  expect(page()).toBeUndefined();
+  expect(await page()).toBeUndefined();
   expect(existsSync(join(app.libraryDir, "_skills", "data-sources", "SKILL.md"))).toBe(false);
-  expect(one(app.db, "select key from kv where key like 'rule_pack_seeded:%'")).toBeUndefined();
+  expect(await one(app.db, "select key from kv where key like 'rule_pack_seeded:%'")).toBeUndefined();
   expect(existsSync(join(app.libraryDir, "_flows", "delivery.yaml"))).toBe(false);
   expect(migrate).not.toHaveBeenCalled();
   expect(attach).not.toHaveBeenCalled();
@@ -366,25 +366,25 @@ it("启动按快照：关着的种类不建索引、不播种、不迁移，日�
   app = await start();
   expect(contextState().off).toEqual([]);
   expect(log.mock.calls.map(c => String(c[0])).filter(l => l.includes("已关闭："))).toEqual([]);
-  expect(page()).toEqual({ id: "personal/guides/手册" });
+  expect(await page()).toEqual({ id: "personal/guides/手册" });
   expect(existsSync(join(app.libraryDir, "_skills", "data-sources", "SKILL.md"))).toBe(true);
-  expect(one(app.db, "select key from kv where key like 'rule_pack_seeded:%'")).toBeTruthy();
+  expect(await one(app.db, "select key from kv where key like 'rule_pack_seeded:%'")).toBeTruthy();
   expect(existsSync(join(app.libraryDir, "_flows", "delivery.yaml"))).toBe(true);
   expect(migrate).toHaveBeenCalledOnce();
   expect(attach).toHaveBeenCalledOnce();
 }, 180_000);
 
 it("context.disabled 单独关口径、聊天、人物卡：经设置存下、重启生效，模块都开着；工具、接口和检索拒绝或排掉它们，别的照常；再开原样", async () => {
-  const home = testHome();
-  let app = open(home);
-  const def = upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/数据/口径/示例系统/订单.md", title: "订单", text: "订单口径：只统计已提交的订单" }).id;
-  const chat = upsertSource(app, { spaceId: "personal", kind: "chat", uri: "chat:group-a/2026-12", title: "项目 A 群", text: "小王：订单口径要改成按支付时间" }).id;
-  const doc = upsertSource(app, { spaceId: "personal", kind: "doc", uri: "订单说明", title: "订单说明", text: "订单流程的说明" }).id;
-  writePage(app, "personal", "people/小王", { meta: { title: "小王", kind: "person" }, body: "小王负责订单流程" });
-  writePage(app, "personal", "guides/订单", { meta: { title: "订单指南" }, body: "订单流程的指南" });
-  const thread = createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
-  addMessage(app, thread.id, "user", "订单口径是什么");
-  const msg = one<{ id: string }>(app.db, "select id from messages where conversation_id = ?", thread.id)!.id;
+  const home = await testHome();
+  let app = await open(home);
+  const def = (await upsertSource(app, { spaceId: "personal", kind: "work", uri: "work/数据/口径/示例系统/订单.md", title: "订单", text: "订单口径：只统计已提交的订单" })).id;
+  const chat = (await upsertSource(app, { spaceId: "personal", kind: "chat", uri: "chat:group-a/2026-12", title: "项目 A 群", text: "小王：订单口径要改成按支付时间" })).id;
+  const doc = (await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "订单说明", title: "订单说明", text: "订单流程的说明" })).id;
+  await writePage(app, "personal", "people/小王", { meta: { title: "小王", kind: "person" }, body: "小王负责订单流程" });
+  await writePage(app, "personal", "guides/订单", { meta: { title: "订单指南" }, body: "订单流程的指南" });
+  const thread = await createThread(app, { channel: "web", spaceId: "personal", userId: "owner" });
+  await addMessage(app, thread.id, "user", "订单口径是什么");
+  const msg = (await one<{ id: string }>(app.db, "select id from messages where conversation_id = ?", thread.id))!.id;
   const disabled = ["definitions", "chats", "people"];
   expect(configSchema.parse({ context: { disabled } }).context).toEqual({ disabled });
   expect(configSchema.parse({}).context).toEqual({ disabled: [] });
@@ -400,7 +400,7 @@ it("context.disabled 单独关口径、聊天、人物卡：经设置存下、�
   } finally { await http.close(); app.db.close(); }
   expect(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).context).toEqual({ disabled });
 
-  app = open(home);
+  app = await open(home);
   http = await serve(app);
   try {
     expect(moduleSwitch().off).toEqual([]);
@@ -440,7 +440,7 @@ it("context.disabled 单独关口径、聊天、人物卡：经设置存下、�
   } finally { await http.close(); app.db.close(); }
 
   writeHomeConfig(home, {});
-  app = open(home);
+  app = await open(home);
   expect(contextState().off).toEqual([]);
   expect((await callTool(tool(app), "read_source", { source: def })).text).toContain("只统计已提交的订单");
   expect((await callTool(tool(app), "read_source", { source: `msg:${msg}` })).text).toContain("订单口径是什么");

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
-import { all, one, run, tx } from "../../../core/db.ts";
+import { all, one, run, tx, dbTurn } from "../../../core/db.ts";
 import { defaultBaseRefAsync, fetchBranchAsync, listBranches, git, gitAsync, gitBlobBatchAsync, repoRefsAsync, resolveRefAsync } from "../../../core/git.ts";
 import { findSpace, getSpace, listSpaces, type Space } from "../../../core/spaces.ts";
 import { HttpError, json, now } from "../../../core/util.ts";
@@ -55,9 +55,9 @@ const MAX_BYTES = 1_000_000;
 export const worktreeSpaceId = (runId: string, repo: string) => `wt-${runId}-${repo}`;
 
 /** The space row of an index over `repo`: created, or its name, description and settings refreshed. */
-function saveIndexSpace(app: App, id: string, name: string, description: string, settings: WorktreeSettings) {
+async function saveIndexSpace(app: App, id: string, name: string, description: string, settings: WorktreeSettings) {
   const at = now();
-  run(
+  await run(
     app.db,
     `insert into spaces(id,name,kind,description,root_path,settings,created_at,updated_at) values(?,?,'worktree',?,null,?,?,?)
      on conflict(id) do update set name = excluded.name, description = excluded.description, settings = excluded.settings, updated_at = excluded.updated_at`,
@@ -88,19 +88,19 @@ const pause = () => new Promise<void>((r) => setTimeout(r, 10));
  * keep resolving. The copy itself goes; the alias records the commit it was read from, where the text
  * cited is still in Git. A copy whose path the repository has not: purged. How many went, within `budgetMs`.
  */
-function retireCopies(app: App, repoId: string | null, ids: string[], budgetMs = Infinity) {
+async function retireCopies(app: App, repoId: string | null, ids: string[], budgetMs = Infinity) {
   if (!repoId) return purgeSources(app, ids, budgetMs);
   const start = performance.now();
   let n = 0;
   for (const id of ids) {
-    const s = one<{ uri: string; meta: string; deleted_at: string | null }>(app.db, "select uri, meta, deleted_at from sources where id = ?", id);
-    const keep = s && !s.deleted_at ? one<{ id: string }>(app.db, "select id from sources where space_id = ? and uri = ? and deleted_at is null", repoId, s.uri) : null;
+    const s = await one<{ uri: string; meta: string; deleted_at: string | null }>(app.db, "select uri, meta, deleted_at from sources where id = ?", id);
+    const keep = s && !s.deleted_at ? await one<{ id: string }>(app.db, "select id from sources where space_id = ? and uri = ? and deleted_at is null", repoId, s.uri) : null;
     if (s && keep)
-      tx(app.db, () => {
-        if (mergeSources(app, id, keep.id, "branch-merged"))
-          run(app.db, "update source_aliases set detail = json_set(detail, '$.commit', ?, '$.uri', ?) where alias_id = ?", json<{ commit?: string }>(s.meta, {}).commit ?? null, s.uri, id);
+      await tx(app.db, async () => {
+        if (await mergeSources(app, id, keep.id, "branch-merged"))
+          await run(app.db, "update source_aliases set detail = json_set(detail, '$.commit', ?, '$.uri', ?) where alias_id = ?", json<{ commit?: string }>(s.meta, {}).commit ?? null, s.uri, id);
       });
-    purgeSources(app, [id]);
+    await purgeSources(app, [id]);
     n++;
     if (performance.now() - start >= budgetMs) break;
   }
@@ -110,7 +110,7 @@ function retireCopies(app: App, repoId: string | null, ids: string[], budgetMs =
 /** The repository a branch index's branch is merged into (its commit is on the base), else null. */
 async function mergedRepo(app: App, st: WorktreeSettings): Promise<string | null> {
   if (!st.branch || st.runId || !st.commit || !st.baseRef) return null;
-  const root = findSpace(app, st.repo)?.rootPath;
+  const root = (await findSpace(app, st.repo))?.rootPath;
   const base = root && existsSync(root) ? await resolveRefAsync(root, st.baseRef) : null;
   return root && base && (await gitAsync(root, ["merge-base", "--is-ancestor", st.commit, base.commit])).ok ? st.repo : null;
 }
@@ -133,31 +133,31 @@ async function indexFiles(app: App, id: string, files: [string, () => string | n
     try {
       const text = await read();
       if (text === null) continue;
-      upsertSource(app, { spaceId: id, kind: docKind(rel), uri: rel, title: rel, text, meta });
+      await upsertSource(app, { spaceId: id, kind: docKind(rel), uri: rel, title: rel, text, meta });
       keep.add(rel);
     } catch {
       // unreadable: leave it out
     }
   }
-  const stale = all<{ id: string; uri: string }>(app.db, "select id, uri from sources where space_id = ?", id).filter((s) => !keep.has(s.uri)).map((s) => s.id);
+  const stale = (await all<{ id: string; uri: string }>(app.db, "select id, uri from sources where space_id = ?", id)).filter((s) => !keep.has(s.uri)).map((s) => s.id);
   for (let i = 0; i < stale.length; ) {
-    i += retireCopies(app, mergedInto, stale.slice(i, i + 500), SLICE_MS);
+    i += await retireCopies(app, mergedInto, stale.slice(i, i + 500), SLICE_MS);
     if (i < stale.length) await pause();
   }
   await resolveCodeRefs(app, id);
-  app.emit({ type: "changed", entity: "space", id });
+  await app.emit({ type: "changed", entity: "space", id });
   return keep.size;
 }
 
 /** Index (or re-index) the files changed in one worktree since its base commit. */
 export async function indexWorktree(app: App, runId: string, wt: WorktreeRef): Promise<{ space: string; files: number }> {
-  const repo = getSpace(app, wt.space);
+  const repo = await getSpace(app, wt.space);
   const id = worktreeSpaceId(runId, repo.id);
   // Staged against the base: what the run added or changed, committed or not.
   git(wt.path, ["add", "-A"]);
   const base = wt.commits ? changeBase(wt.path, wt) : wt.base;
   const names = (filter: string) => git(wt.path, ["diff", "--cached", "--name-only", "--no-renames", `--diff-filter=${filter}`, "-z", base]).stdout.split("\0").filter(Boolean);
-  saveIndexSpace(
+  await saveIndexSpace(
     app,
     id,
     wt.ref ? `${repo.name} · 分支 ${wt.ref}` : `${repo.name} · 交办 ${runId.slice(-6)}`,
@@ -186,11 +186,11 @@ export type BranchIndex = { space: string; repo: string; branch: string; baseRef
  * re-reads when the branch or the base moved. `fetch` first updates both from origin.
  */
 export async function indexBranch(app: App, repoId: string, branch: string, opts: { base?: string; fetch?: boolean; touch?: boolean; refs?: Map<string, string> | null } = {}): Promise<BranchIndex> {
-  const repo = getSpace(app, repoId);
+  const repo = await getSpace(app, repoId);
   const root = repo.rootPath;
   if (repo.kind === "worktree" || !root || !existsSync(root) || (opts.refs == null && !(await gitAsync(root, ["rev-parse", "--git-dir"])).ok)) throw new HttpError(400, `空间 ${repoId} 没有关联 Git 仓库`);
   const id = branchSpaceId(repo.id, branch);
-  const before = findSpace(app, id)?.settings as WorktreeSettings | undefined;
+  const before = (await findSpace(app, id))?.settings as WorktreeSettings | undefined;
   // Compared with the repository's baseline when it has one (docs/v2/context/code-index.md), else origin's default branch.
   const baseRef = opts.base ?? before?.baseRef ?? await repoBaseline(repo, opts.refs) ?? await defaultBaseRefAsync(root, opts.refs);
   if (!baseRef) throw new HttpError(400, `${repoId} 找不到默认分支（main / master），请指定 base`);
@@ -210,8 +210,8 @@ export async function indexBranch(app: App, repoId: string, branch: string, opts
   const base = mb.stdout.trim();
   const usedAt = opts.touch === false ? before?.usedAt : now();
   if (before && before.commit === tip.commit && before.base === base && before.baseRef === baseRef) {
-    if (usedAt !== before.usedAt) run(app.db, "update spaces set settings = json_set(settings, '$.usedAt', ?) where id = ?", usedAt ?? null, id);
-    const files = one<{ n: number }>(app.db, "select count(*) n from sources where space_id = ?", id)!.n;
+    if (usedAt !== before.usedAt) await run(app.db, "update spaces set settings = json_set(settings, '$.usedAt', ?) where id = ?", usedAt ?? null, id);
+    const files = (await one<{ n: number }>(app.db, "select count(*) n from sources where space_id = ?", id))!.n;
     return { space: id, repo: repo.id, branch, baseRef, base, commit: tip.commit, files, deleted: before.deleted?.length ?? 0, refreshed: false };
   }
   // Paths relative to the space's directory, which may be a folder inside the repository (`--relative`, `<commit>:./path`).
@@ -220,7 +220,7 @@ export async function indexBranch(app: App, repoId: string, branch: string, opts
   const deleted: string[] = [];
   for (let i = 0; i + 1 < changes.length; i += 2) (changes[i] === "D" ? deleted : added).push(changes[i + 1]);
   const committedAt = (await gitAsync(root, ["show", "-s", "--format=%cI", tip.commit])).stdout.trim() || null;
-  saveIndexSpace(app, id, `${repo.name} · 分支 ${branch}`,
+  await saveIndexSpace(app, id, `${repo.name} · 分支 ${branch}`,
     `${repo.id} 的分支 ${branch}（${tip.commit.slice(0, 8)}）相对 ${baseRef} 改过的文件；和 ${repo.id} 一起检索时以这里为准，其余文件以 ${repo.id} 为准。`,
     { repo: repo.id, branch, baseRef, base, commit: tip.commit, deleted, committedAt, ...(usedAt ? { usedAt } : {}) });
   // Check sizes in one process, then read bounded batches rather than starting Git per file.
@@ -268,16 +268,16 @@ export async function readRepositoryBranches(root: string, fetch = false) {
 }
 
 /** Branch indexes over a repository space (or all of them). */
-export function branchIndexes(app: App, repoId?: string): (Space & { settings: WorktreeSettings })[] {
-  return listSpaces(app, { worktrees: true }).filter((s): s is Space & { settings: WorktreeSettings } => {
+export async function branchIndexes(app: App, repoId?: string): Promise<(Space & { settings: WorktreeSettings })[]> {
+  return (await listSpaces(app, { worktrees: true })).filter((s): s is Space & { settings: WorktreeSettings } => {
     const st = s.settings as WorktreeSettings;
     return s.kind === "worktree" && !!st.branch && !st.runId && (!repoId || st.repo === repoId);
   });
 }
 
 /** The repository space a worktree or branch index is over (null for any other space). */
-export function overlayRepo(app: App, id: string): string | null {
-  const s = findSpace(app, id);
+export async function overlayRepo(app: App, id: string): Promise<string | null> {
+  const s = await findSpace(app, id);
   return s?.kind === "worktree" ? ((s.settings as WorktreeSettings).repo ?? null) : null;
 }
 
@@ -286,7 +286,7 @@ const dropChecks = new Map<string, Promise<void>>();
 
 /** Wait for ancestry and the first slice, leaving a large purge to continue in the background. */
 export async function startDropWorktreeSpace(app: App, id: string) {
-  void dropWorktreeSpace(app, id);
+  void dbTurn(() => dropWorktreeSpace(app, id));
   await dropChecks.get(id);
 }
 
@@ -298,31 +298,31 @@ export async function startDropWorktreeSpace(app: App, id: string) {
  * longer anyone's index (no run, no branch): searches and reviews stop finding it, indexing the same
  * branch again takes it over, and after a restart expireOverlays finishes the job.
  */
-export function dropWorktreeSpace(app: App, id: string): Promise<void> {
+export async function dropWorktreeSpace(app: App, id: string): Promise<void> {
   const busy = dropping.get(id);
   if (busy) return busy;
-  const s = one<{ kind: string; settings: string }>(app.db, "select kind, settings from spaces where id = ?", id);
+  const s = await one<{ kind: string; settings: string }>(app.db, "select kind, settings from spaces where id = ?", id);
   if (!s || s.kind !== "worktree") return Promise.resolve();
-  run(app.db, "delete from space_members where space_id = ?", id);
-  run(app.db, "delete from space_relations where space_a = ? or space_b = ?", id, id);
+  await run(app.db, "delete from space_members where space_id = ?", id);
+  await run(app.db, "delete from space_relations where space_a = ? or space_b = ?", id, id);
   const st = json<WorktreeSettings>(s.settings, { repo: "", base: "" });
   // A branch merged into its base: its copies become aliases of the repository's files (retireCopies).
   const mergeCheck = st.mergeCheck ?? (!st.dropping && st.branch && !st.runId && st.commit && st.baseRef ? { branch: st.branch, commit: st.commit, baseRef: st.baseRef } : null);
-  if (!st.dropping) run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ repo: st.repo, base: st.base, dropping: now(), mergedInto: null, ...(mergeCheck ? { mergeCheck } : {}) }), id);
+  if (!st.dropping) await run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ repo: st.repo, base: st.base, dropping: now(), mergedInto: null, ...(mergeCheck ? { mergeCheck } : {}) }), id);
   if (mergeCheck) {
     let checked!: () => void;
     const ready = new Promise<void>((resolve) => { checked = resolve; });
     dropChecks.set(id, ready);
     let pending!: Promise<void>;
-    pending = (async () => {
+    pending = dbTurn(async () => {
       try {
         const mergedInto = await mergedRepo(app, { ...st, ...mergeCheck });
-        const current = json<WorktreeSettings>(one<{ settings: string }>(app.db, "select settings from spaces where id = ?", id)?.settings, { repo: "", base: "" });
+        const current = json<WorktreeSettings>((await one<{ settings: string }>(app.db, "select settings from spaces where id = ?", id))?.settings, { repo: "", base: "" });
         if (!current.dropping) return;
         const { mergeCheck: _check, ...settings } = current;
-        run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ ...settings, mergedInto }), id);
+        await run(app.db, "update spaces set settings = ? where id = ?", JSON.stringify({ ...settings, mergedInto }), id);
         dropping.delete(id);
-        const done = dropWorktreeSpace(app, id);
+        const done = dbTurn(() => dropWorktreeSpace(app, id));
         checked();
         await done;
       } catch (e) {
@@ -332,39 +332,39 @@ export function dropWorktreeSpace(app: App, id: string): Promise<void> {
         if (dropChecks.get(id) === ready) dropChecks.delete(id);
         if (dropping.get(id) === pending) dropping.delete(id);
       }
-    })();
+    });
     dropping.set(id, pending);
     return pending;
   }
   const start = performance.now();
-  while (performance.now() - start < SLICE_MS) if (dropSlice(app, id)) return Promise.resolve();
-  const p = (async () => {
+  while (performance.now() - start < SLICE_MS) if (await dropSlice(app, id)) return Promise.resolve();
+  const p = dbTurn(async () => {
     try {
       for (;;) {
         await pause();
-        if (!json<WorktreeSettings>(one<{ settings: string }>(app.db, "select settings from spaces where id = ?", id)?.settings, { repo: "", base: "" }).dropping) return;
-        if (dropSlice(app, id)) return;
+        if (!json<WorktreeSettings>((await one<{ settings: string }>(app.db, "select settings from spaces where id = ?", id))?.settings, { repo: "", base: "" }).dropping) return;
+        if (await dropSlice(app, id)) return;
       }
     } catch (e) {
       console.warn(`[omem] 删除索引 ${id} 没有做完（之后再接着删）：${(e as Error).message}`);
     } finally {
       dropping.delete(id);
     }
-  })();
+  });
   dropping.set(id, p);
   return p;
 }
 
 /** One slice of dropping space `id`: true once the space itself is gone. */
-function dropSlice(app: App, id: string) {
-  const ids = all<{ id: string }>(app.db, "select id from sources where space_id = ? limit 500", id).map((r) => r.id);
+async function dropSlice(app: App, id: string) {
+  const ids = (await all<{ id: string }>(app.db, "select id from sources where space_id = ? limit 500", id)).map((r) => r.id);
   if (ids.length) {
-    const st = json<WorktreeSettings>(one<{ settings: string }>(app.db, "select settings from spaces where id = ?", id)?.settings, { repo: "", base: "" });
-    retireCopies(app, st.mergedInto ?? null, ids, SLICE_MS);
+    const st = json<WorktreeSettings>((await one<{ settings: string }>(app.db, "select settings from spaces where id = ?", id))?.settings, { repo: "", base: "" });
+    await retireCopies(app, st.mergedInto ?? null, ids, SLICE_MS);
     return false;
   }
-  run(app.db, "delete from spaces where id = ?", id);
-  app.emit({ type: "changed", entity: "space", id });
+  await run(app.db, "delete from spaces where id = ?", id);
+  await app.emit({ type: "changed", entity: "space", id });
   return true;
 }
 
@@ -374,11 +374,11 @@ function dropSlice(app: App, id: string) {
  * applied or first round's left the other rounds' spaces behind for good when the worktree path
  * stayed (a reused slot, a work branch's worktree).
  */
-export function worktreeSpacesOf(app: App, runId: string): Space[] {
-  const r = one<{ id: string; input: string }>(app.db, "select id, input from runs where id = ?", runId);
+export async function worktreeSpacesOf(app: App, runId: string): Promise<Space[]> {
+  const r = await one<{ id: string; input: string }>(app.db, "select id, input from runs where id = ?", runId);
   const root = r ? ((JSON.parse(r.input || "{}") as { continueFrom?: string }).continueFrom ?? r.id) : runId;
-  const rounds = new Set([runId, root, ...all<{ id: string }>(app.db, "select id from runs where json_extract(input, '$.continueFrom') = ?", root).map((x) => x.id)]);
-  return listSpaces(app, { worktrees: true }).filter((s) => s.kind === "worktree" && rounds.has(String((s.settings as WorktreeSettings).runId ?? "")));
+  const rounds = new Set([runId, root, ...(await all<{ id: string }>(app.db, "select id from runs where json_extract(input, '$.continueFrom') = ?", root)).map((x) => x.id)]);
+  return (await listSpaces(app, { worktrees: true })).filter((s) => s.kind === "worktree" && rounds.has(String((s.settings as WorktreeSettings).runId ?? "")));
 }
 
 /**
@@ -386,13 +386,13 @@ export function worktreeSpacesOf(app: App, runId: string): Space[] {
  * run started under one (a review check, a helper). Searches of such a run include them; others see
  * only the repositories' baselines (docs/v2/context/code-index.md).
  */
-export function runOverlaySpaces(app: App, runId: string | null | undefined): string[] {
+export async function runOverlaySpaces(app: App, runId: string | null | undefined): Promise<string[]> {
   const out = new Set<string>();
   let id: string | null | undefined = runId;
   for (let depth = 0; id && depth < 6; depth++) {
-    const r = one<{ id: string; kind: string; parent_id: string | null }>(app.db, "select id, kind, parent_id from runs where id = ?", id);
+    const r = await one<{ id: string; kind: string; parent_id: string | null }>(app.db, "select id, kind, parent_id from runs where id = ?", id);
     if (!r) break;
-    if (r.kind === "code" || r.kind === "review") for (const s of worktreeSpacesOf(app, r.id)) out.add(s.id);
+    if (r.kind === "code" || r.kind === "review") for (const s of await worktreeSpacesOf(app, r.id)) out.add(s.id);
     id = r.parent_id;
   }
   return [...out];
@@ -408,13 +408,13 @@ async function repoBaseline(repo: Space, refs?: Map<string, string> | null) {
 export async function sweepWorktreeSpaces(app: App): Promise<number> {
   const getRefs = refReader();
   let n = 0;
-  for (const s of listSpaces(app, { worktrees: true })) {
+  for (const s of await listSpaces(app, { worktrees: true })) {
     if (s.kind !== "worktree") continue;
     const st = s.settings as WorktreeSettings;
     // Already going (dropWorktreeSpace); expireOverlays picks one up again after a restart.
     if (st.dropping) continue;
     if (st.branch && !st.runId) {
-      const root = findSpace(app, st.repo)?.rootPath;
+      const root = (await findSpace(app, st.repo))?.rootPath;
       if (root && existsSync(root) && await resolveRefAsync(root, st.branch, await getRefs(root))) continue;
     } else if (st.path && existsSync(st.path)) continue;
     await startDropWorktreeSpace(app, s.id);
@@ -426,9 +426,9 @@ export async function sweepWorktreeSpaces(app: App): Promise<number> {
 /** Re-read branch indexes whose branch moved (repository sync). */
 export async function refreshBranchIndexes(app: App) {
   const getRefs = refReader();
-  for (const s of branchIndexes(app)) {
+  for (const s of await branchIndexes(app)) {
     try {
-      const root = findSpace(app, s.settings.repo)?.rootPath;
+      const root = (await findSpace(app, s.settings.repo))?.rootPath;
       await indexBranch(app, s.settings.repo, s.settings.branch!, { base: s.settings.baseRef, touch: false, refs: root ? await getRefs(root) : null });
     } catch (e) {
       console.warn(`[omem] 更新分支索引 ${s.id} 失败：${(e as Error).message}`);

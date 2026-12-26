@@ -21,13 +21,13 @@ export function registerEmulator(server: FastifyInstance, app: App, who: (req: F
   registerTransport(server, app);
   server.get("/api/emulator/status", async (req, reply) => {
     const user = who(req);
-    const browser = allowed(app, user), host = allowed(app, user, true);
+    const browser = await allowed(app, user), host = await allowed(app, user, true);
     if (!browser && !host) throw new HttpError(403, "没有运行 Android 模拟器的权限");
     reply.header("Cache-Control", "no-store");
-    const network = can(app, user, "emulator.network");
+    const network = await can(app, user, "emulator.network");
     return {
       installed: await installed(app.home), version, browser, host, chromium: host && !!chromium(),
-      network, adb: host && isOwner(app, user), chat: can(app, user, "ask.send"),
+      network, adb: host && await isOwner(app, user), chat: await can(app, user, "ask.send"),
       phones: [...phones(app).values()].filter(p => p.userId === user &&
         (p.mode === "host" ? host : browser) && (!p.network || network)).map(view),
     };
@@ -37,36 +37,36 @@ export function registerEmulator(server: FastifyInstance, app: App, who: (req: F
     reply.header("Cache-Control", "no-store");
     if (p.mode === "host") {
       try { await launchHosted(app, p); }
-      catch (err) { stop(app, p); throw err; }
+      catch (err) { await stop(app, p); throw err; }
       return view(p);
     }
     reply.header("set-cookie", cookie(p));
     return { ...view(p), src: base(p) };
   });
   server.post("/api/emulator/phones/:id/access", async req => {
-    const p = get(req);
+    const p = await get(req);
     const { access } = check(z.strictObject({ access: z.enum(["off", "chat", "direct"]) }), req.body);
-    grant(app, p, access);
+    await grant(app, p, access);
     return view(p);
   });
   server.post("/api/emulator/phones/:id/act", async req => {
-    const p = get(req);
+    const p = await get(req);
     const a = check(z.union([action, z.strictObject({ kind: z.literal("save") })]), req.body);
-    if (a.kind !== "screen" && a.kind !== "save" && p.access !== "off") grant(app, p, "off");
+    if (a.kind !== "screen" && a.kind !== "save" && p.access !== "off") await grant(app, p, "off");
     const result = await send(p, a);
-    audit(app, p.userId, "emulator.manual", p.id, { kind: a.kind });
+    await audit(app, p.userId, "emulator.manual", p.id, { kind: a.kind });
     return result;
   });
   server.get("/api/emulator/phones/:id/frame", { compress: false }, async (req, reply) => {
-    const p = get(req);
+    const p = await get(req);
     if (p.mode !== "host") throw new HttpError(404, "没有服务端画面");
     const frame = await send(p, { kind: "frame" });
     return reply.header("Cache-Control", "private, no-store").send(frame);
   });
   server.delete("/api/emulator/phones/:id", async req => {
-    const p = get(req);
+    const p = await get(req);
     if (p.state.phase === "saving") throw new HttpError(409, "请等待存档完成");
-    stop(app, p);
+    await stop(app, p);
     return { ok: true };
   });
 }

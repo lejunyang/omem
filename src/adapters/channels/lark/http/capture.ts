@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import { spacesWithCapability } from "../../../../kernel/identity/capabilities.ts";
 import { audit, isOwner } from "../../../../kernel/identity/permissions.ts";
 import { hostAccount } from "../../../../kernel/identity/space-jobs.ts";
@@ -9,7 +10,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
 import { larkConfig } from "../module/config.ts";
-import { all } from "../../../../core/db.ts";
+import { all, dbTurn } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
 import { HttpError } from "../../../../core/util.ts";
 import { restrictedSourceFilter } from "../../../../kernel/identity/visibility.ts";
@@ -29,7 +30,7 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
     const user = who(req);
     const { chatSource } = await import("../bot/lark-message-action.ts");
     const { recallTargets } = await import("../messages/chat-actions.ts");
-    const [source, recalls] = await Promise.all([chatSource(app, user, b.chatId), recallTargets(app, user, b.chatId, b.messageIds ?? [])]);
+    const [source, recalls] = await Promise.all([dbTurn(() => chatSource(app, user, b.chatId)), dbTurn(() => recallTargets(app, user, b.chatId, b.messageIds ?? []))]);
     if (b.chatShortcut && (!source.kind || source.kind === "p2p")) {
       const peer = await (await import("../bot/chat-action.ts")).privatePeer(app, user, b.chatId);
       if (peer) return { ...source, kind: "p2p", name: peer.name, peer: true, why: null, canHere: false };
@@ -60,19 +61,19 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
   });
 
   // ------------------------------------------------------------ lark personal
-  server.get("/api/lark/chats", async () => {
+  server.get("/api/lark/chats", async () => dbTurn(async () => {
     const { listLarkChats, capturePolicyFor } = await import("../lark-personal.ts");
-    return { chats: (await listLarkChats(app)).map((c) => ({ ...c, policy: capturePolicyFor(app, c, hostAccount(app).userId) })) };
-  });
+    return { chats: await seqMap(await listLarkChats(app), async (c) => ({ ...c, policy: await capturePolicyFor(app, c, (await hostAccount(app)).userId) })) };
+  }));
   // Chats capture has read, with kind, mute state and what is done with them.
   server.get("/api/lark/captured", async req => {
     const { capturedChats } = await import("../lark-personal.ts");
     const user = who(req);
     const policies = larkConfig(app).capture.policies;
-    if (user === OWNER) return { chats: capturedChats(app), policies };
-    const scope = spacesWithCapability(app, user, "sources.view");
-    const filter = restrictedSourceFilter(app, user);
-    const chats = all(app.db, `select c.chat_id chatId, sources.title name, sources.space_id spaceId, c.kind,
+    if (user === OWNER) return { chats: await capturedChats(app), policies };
+    const scope = await spacesWithCapability(app, user, "sources.view");
+    const filter = await restrictedSourceFilter(app, user);
+    const chats = await all(app.db, `select c.chat_id chatId, sources.title name, sources.space_id spaceId, c.kind,
         case when c.last_time>0 then strftime('%Y-%m-%dT%H:%M:%fZ',c.last_time/1000.0,'unixepoch') end lastMessageAt
       from sources join lark_cursors c on c.chat_id=substr(sources.uri,6)
       where sources.space_id in (select value from json_each(?)) and sources.kind='chat'
@@ -81,17 +82,17 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
     return { chats, policies };
   });
   // What a member's chats of each kind do in their own capture (kindPoliciesOf): their choices over the installation's.
-  const chatPolicies = (userId: string) => ({ defaults: larkConfig(app).capture.policies, own: findUser(app, userId)?.settings.larkCapture?.policies ?? {} });
+  const chatPolicies = async (userId: string) => ({ defaults: larkConfig(app).capture.policies, own: (await findUser(app, userId))?.settings.larkCapture?.policies ?? {} });
   server.get("/api/lark/chat-policies", async (req) => chatPolicies(who(req)));
   server.put("/api/lark/chat-policies", async (req) => {
     const b = q(z.object({ kind: z.enum(["p2p", "bot", "group", "topic", "muted"]), policy: capturePolicy.nullable() }), req.body);
     const user = who(req);
-    if (user === hostAccount(app).userId) throw new HttpError(400, "你自己的在 设置 → 采集 → 消息采集 里改");
-    const policies = { ...chatPolicies(user).own };
+    if (user === (await hostAccount(app)).userId) throw new HttpError(400, "你自己的在 设置 → 采集 → 消息采集 里改");
+    const policies = { ...(await chatPolicies(user)).own };
     if (b.policy) policies[b.kind] = b.policy;
     else delete policies[b.kind];
-    setChatCapture(app, user, { policies });
-    audit(app, user, "connection.capture", user, { [b.kind]: b.policy });
+    await setChatCapture(app, user, { policies });
+    await audit(app, user, "connection.capture", user, { [b.kind]: b.policy });
     return chatPolicies(user);
   });
   // History before the first read, a few pages per poll into monthly archive sources.
@@ -115,48 +116,48 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
     }).refine(v => v.policy !== undefined || v.guestSpec !== undefined, "请指定 policy 或 guestSpec"), req.body);
     const id = (req.params as { id: string }).id;
     if (b.guestSpec !== undefined) {
-      if (!isOwner(app, who(req))) throw new HttpError(403, "只有本人可以设置访客档案。");
-      setChatSettings(app, "lark", id, { guestSpec: b.guestSpec ?? undefined });
+      if (!await isOwner(app, who(req))) throw new HttpError(403, "只有本人可以设置访客档案。");
+      await setChatSettings(app, "lark", id, { guestSpec: b.guestSpec ?? undefined });
     }
-    if (b.policy !== undefined) setCapturePolicy(app, id, b.policy, who(req));
-    return { chat: capturedChats(app).find((c) => c.chatId === id) ?? null };
+    if (b.policy !== undefined) await setCapturePolicy(app, id, b.policy, who(req));
+    return { chat: (await capturedChats(app)).find((c) => c.chatId === id) ?? null };
   });
   // 访客试答：群里发生过的对话按当时的资料让档案答一遍，不发出去（bot/guest-trial.ts）。结果看运行的 output.steps。
   server.post("/api/lark/guest-trials", async req => {
     const { guestTrialSchema, startGuestTrial } = await import("../bot/guest-trial.ts");
-    return { runId: startGuestTrial(app, q(guestTrialSchema, req.body)).id };
+    return { runId: (await startGuestTrial(app, q(guestTrialSchema, req.body))).id };
   });
   // 回答方式：这个群里有哪几种人；没选时给出按最近说话的人推出来的。
-  server.get("/api/lark/chats/:id/answers", async (req) => chatAnswers(app, (req.params as { id: string }).id, who(req)));
+  server.get("/api/lark/chats/:id/answers", async (req) => dbTurn(async () => chatAnswers(app, (req.params as { id: string }).id, who(req))));
   server.put("/api/lark/chats/:id/answers", async (req) => saveChatAnswers(app, (req.params as { id: string }).id, who(req),
     q(z.object({ audiences: z.array(z.string().min(1).max(48)).max(10) }), req.body).audiences));
   // Always read this chat and organize it (into `spaceId`, or where it goes now), or stop.
   server.put("/api/lark/chats/:id/subscription", async (req) => {
     const { setSubscribed, capturedChats } = await import("../lark-personal.ts");
     const b = q(z.object({ subscribed: z.boolean(), name: z.string().max(500), spaceId: z.string().optional() }), req.body);
-    if (b.spaceId && !findSpace(app, b.spaceId)) throw new HttpError(400, "没有这个空间");
+    if (b.spaceId && !await findSpace(app, b.spaceId)) throw new HttpError(400, "没有这个空间");
     const id = (req.params as { id: string }).id;
-    setSubscribed(app, { chatId: id, name: b.name }, b.subscribed, b.spaceId);
-    return { chat: capturedChats(app).find((c) => c.chatId === id) ?? null };
+    await setSubscribed(app, { chatId: id, name: b.name }, b.subscribed, b.spaceId);
+    return { chat: (await capturedChats(app)).find((c) => c.chatId === id) ?? null };
   });
   // Which space this chat's capture goes to from now on.
   server.put("/api/lark/chats/:id/space", async (req) => {
     const { setChatSpace, capturedChats } = await import("../lark-personal.ts");
     const b = q(z.object({ spaceId: z.string() }), req.body);
-    if (!findSpace(app, b.spaceId)) throw new HttpError(400, "没有这个空间");
+    if (!await findSpace(app, b.spaceId)) throw new HttpError(400, "没有这个空间");
     const id = (req.params as { id: string }).id;
-    setChatSpace(app, id, b.spaceId);
-    return { chat: capturedChats(app).find((c) => c.chatId === id) ?? null };
+    await setChatSpace(app, id, b.spaceId);
+    return { chat: (await capturedChats(app)).find((c) => c.chatId === id) ?? null };
   });
   server.post("/api/lark/poll", async () => {
     const { pollLark } = await import("../lark-personal.ts");
     return pollLark(app);
   });
   // What the owner's lark-cli login lacks for reading knowledge bases and writing docs; POST starts a login for it.
-  server.get("/api/lark/user-permissions", async () => {
+  server.get("/api/lark/user-permissions", async () => dbTurn(async () => {
     const { missingUserScopes, cliUser } = await import("../identity/lark-auth.ts");
     return { user: await cliUser(), ...(await missingUserScopes(["wiki-read", "doc-write"])) };
-  });
+  }));
   server.post("/api/lark/user-permissions", async (req) => {
     const { missingUserScopes, requestUserScopes } = await import("../identity/lark-auth.ts");
     const b = q(z.object({ scopes: z.array(z.string().regex(/^[a-z:._]+$/)).max(30).optional() }), req.body ?? {});
@@ -165,17 +166,17 @@ export function registerLarkCaptureRoutes(server: FastifyInstance, app: App) {
     return requestUserScopes(app, scopes, "在设置页补齐授权：");
   });
   // The bot apps' permissions and event subscriptions (lark-bot-check.ts), and fixing them by scan.
-  server.get("/api/lark/bot-check", async req => {
+  server.get("/api/lark/bot-check", async req => dbTurn(async () => {
     const { checkLarkBots, scanTarget } = await import("../bot/lark-bot-check.ts");
     const userId = who(req);
     const bots = await checkLarkBots(app);
-    return { bots: bots.map(b => {
+    return { bots: await seqMap(bots, async b => {
       const { ref, name, scopes, events } = b;
-      const canScan = scanTarget(app, ref, userId) === b.appId;
+      const canScan = await scanTarget(app, ref, userId) === b.appId;
       if (userId === OWNER) return { ...b, canScan };
       return { ref, name, canScan, scopes: { missing: scopes.missing, unknown: scopes.unknown }, events: { missing: events.missing } };
     }) };
-  });
+  }));
   server.post("/api/lark/bot-check/:ref/scan", async (req) => {
     const ref = q(z.object({ ref: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/) }), req.params).ref;
     return (await import("../bot/lark-bot-check.ts")).updateLarkBotByScan(app, ref, who(req));

@@ -22,7 +22,7 @@ export async function notOwnersChats(ctx: ToolContext, refs: string[]) {
   const chats = new Set<string>();
   for (const ref of refs) {
     const id = /^src:([A-Za-z0-9_-]+)/.exec(ref)?.[1];
-    const uri = id ? one<{ uri: string }>(ctx.app.db, "select uri from sources where id = ?", id)?.uri : undefined;
+    const uri = id ? (await one<{ uri: string }>(ctx.app.db, "select uri from sources where id = ?", id))?.uri : undefined;
     const chat = uri ? /^lark:(oc_[\w-]+)/.exec(uri)?.[1] : undefined;
     // Material other than Feishu group chats (a doc, a mail, a private chat): not decided here.
     if (!chat) return;
@@ -32,10 +32,10 @@ export async function notOwnersChats(ctx: ToolContext, refs: string[]) {
   const who = ctx.userId;
   if (who !== OWNER) {
     const { readerChats } = await import("../../../../kernel/identity/chat-readers.ts");
-    const mine = readerChats(ctx.app, who);
+    const mine = await readerChats(ctx.app, who);
     for (const chat of chats)
-      if (mine.has(chat) || one(ctx.app.db, "select 1 from sources where space_id = ? and origin_key = ? and deleted_at is null", personalSpaceId(who), `lark:chat:${chat}`)) return;
-    throw new HttpError(403, `这些消息所在的群${nameForOthers(ctx.app, who)}不在里面：别人的事不建成${nameForOthers(ctx.app, who)}的事项。有值得留下的结论写进记忆或页面`);
+      if (mine.has(chat) || await one(ctx.app.db, "select 1 from sources where space_id = ? and origin_key = ? and deleted_at is null", personalSpaceId(who), `lark:chat:${chat}`)) return;
+    throw new HttpError(403, `这些消息所在的群${await nameForOthers(ctx.app, who)}不在里面：别人的事不建成${await nameForOthers(ctx.app, who)}的事项。有值得留下的结论写进记忆或页面`);
   }
   const { ownerInChatKnown } = await import("../bot/lark-guest.ts");
   for (const chat of chats) if ((await ownerInChatKnown(ctx.app, chat)) !== false) return;
@@ -49,32 +49,32 @@ export function registerRefreshItemNotificationTool() {
     write: true,
     schema: z.object({ interaction_id: z.string(), reason: z.string().trim().min(1) }),
     handler: async (ctx, a) => {
-      manageSpaces(ctx);
+      await manageSpaces(ctx);
       if (ctx.spec || (ctx.role && ctx.role !== "assistant")) throw new HttpError(403, "维护仅限主助手");
       const { getInteraction, updateLarkCard } = await import("../messages/lark-send.ts");
       const { itemNotificationCard } = await import("../cards/notification-cards.ts");
-      const inter = getInteraction(ctx.app, a.interaction_id);
+      const inter = await getInteraction(ctx.app, a.interaction_id);
       if (!inter?.messageId || inter.conversationId || inter.status === "done") throw new HttpError(400, "需要未处理的独立事项通知卡片");
       if (ctx.larkChats !== null && (!inter.chatId || !ctx.larkChats?.includes(inter.chatId))) throw new HttpError(403, "本次任务不能更新此飞书会话的卡片");
-      const n = one<{ id: string; at: string; title: string; body: string; link: string | null; user_id: string; context: string }>(ctx.app.db, "select * from notifications where id=?", String(inter.payload.notificationId ?? ""));
+      const n = await one<{ id: string; at: string; title: string; body: string; link: string | null; user_id: string; context: string }>(ctx.app.db, "select * from notifications where id=?", String(inter.payload.notificationId ?? ""));
       if (!n || n.user_id !== ctx.userId) throw new HttpError(403, "通知不属于本人");
       const context = JSON.parse(n.context);
       if (!context.entityId || context.entityId !== inter.payload.itemId) throw new HttpError(409, "通知与交互关联不一致，先修复关联");
-      const item = requireItem(ctx.app, context.entityId, ctx.userId, "write");
-      inScope(ctx, item.spaceId, "事项卡片");
+      const item = await requireItem(ctx.app, context.entityId, ctx.userId, "write");
+      await inScope(ctx, item.spaceId, "事项卡片");
       if (item.userId !== n.user_id) throw new HttpError(403, "事项用户不匹配");
-      validateItemRefs(ctx.app, context.sourceRefs ?? [], n.user_id, ctx.spaces);
+      await validateItemRefs(ctx.app, context.sourceRefs ?? [], n.user_id, ctx.spaces);
       const audit = newId("ir");
-      run(ctx.app.db, "insert into item_repairs(id,at,user_id,run_id,reason,snapshot) values(?,?,?,?,?,?)", audit, now(), ctx.userId, ctx.runId, a.reason, JSON.stringify({ notification: n, interaction: inter, operation: "refresh-card" }));
-      run(ctx.app.db, "update card_interactions set status='expired' where id=?", inter.id);
-      await updateLarkCard(inter.messageId, itemNotificationCard(ctx.app, { ...context, id: n.id, at: n.at, title: n.title, body: n.body, link: n.link, readAt: null, userId: n.user_id }));
+      await run(ctx.app.db, "insert into item_repairs(id,at,user_id,run_id,reason,snapshot) values(?,?,?,?,?,?)", audit, now(), ctx.userId, ctx.runId, a.reason, JSON.stringify({ notification: n, interaction: inter, operation: "refresh-card" }));
+      await run(ctx.app.db, "update card_interactions set status='expired' where id=?", inter.id);
+      await updateLarkCard(inter.messageId, await itemNotificationCard(ctx.app, { ...context, id: n.id, at: n.at, title: n.title, body: n.body, link: n.link, readAt: null, userId: n.user_id }));
       // A callback or another repair may have changed it while the request was in flight.
-      const current = getInteraction(ctx.app, inter.id);
+      const current = await getInteraction(ctx.app, inter.id);
       if (current?.status !== "expired" || !sameJson(current.payload, inter.payload)) {
-        run(ctx.app.db, "update card_interactions set status='expired' where id=?", inter.id);
+        await run(ctx.app.db, "update card_interactions set status='expired' where id=?", inter.id);
         throw new HttpError(409, "交互已变化；卡片保持失效，请重试");
       }
-      run(ctx.app.db, "update card_interactions set status='open' where id=?", inter.id);
+      await run(ctx.app.db, "update card_interactions set status='open' where id=?", inter.id);
       return `已刷新原卡片 ${inter.messageId}，审计 ${audit}`;
     },
   });
@@ -87,12 +87,12 @@ export function registerRetryCodeProgressTool() {
     write: true,
     schema: z.object({ run_id: z.string() }),
     handler: async (ctx, a) => {
-      const r = getRun(ctx.app, a.run_id);
+      const r = await getRun(ctx.app, a.run_id);
       const chain = r.output.codeChain as import("../../../../loops/coding/tasks/code-chain.ts").CodeChain | undefined;
       if (!chain?.larkKey) throw new HttpError(400, "该运行没有飞书编码进度链");
-      const latest = getRun(ctx.app, chain.lastCodeRunId!);
-      delegatedRun(ctx, latest);
-      const thread = findThread(ctx.app, chain.conversationId);
+      const latest = await getRun(ctx.app, chain.lastCodeRunId!);
+      await delegatedRun(ctx, latest);
+      const thread = await findThread(ctx.app, chain.conversationId);
       if (thread?.userId !== ctx.userId) throw new HttpError(403, "只能恢复本人发起的编码交办");
       const { retryCodeProgress } = await import("../cards/lark-code-progress.ts");
       return JSON.stringify(await retryCodeProgress(ctx.app, chain.askRunId));

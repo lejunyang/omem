@@ -23,10 +23,10 @@ const undo: (() => void)[] = [];
 const cli: string[][] = [];
 // The forwarded text carries the message's local time; the fixture was made at UTC+9.
 const zone = process.env.TZ;
-beforeEach(() => {
+beforeEach(async () => {
   process.env.TZ = "Etc/GMT-9";
   undo.push(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
-  app = testApp();
+  app = await testApp();
   rules = 0;
   syncModules({});
   testLarkConfig(app).enabled = true;
@@ -58,8 +58,8 @@ const event = (over: Partial<RuleEvent> = {}): RuleEvent => ({
 });
 let rules = 0;
 /** A fixed id: the uuid is made from it, and the fixture keeps the uuids. */
-function rule(to: Record<string, unknown>, note = "请看"): Rule {
-  const saved = saveRule(app, { name: "转发演示", description: "转发演示", enabled: true, conditions: { field: "chat.name", op: "contains", value: "项目" }, judge: "code",
+async function rule(to: Record<string, unknown>, note = "请看"): Promise<Rule> {
+  const saved = await saveRule(app, { name: "转发演示", description: "转发演示", enabled: true, conditions: { field: "chat.name", op: "contains", value: "项目" }, judge: "code",
     actions: [{ type: "forward", to, note }] } as never, "user", OWNER);
   return { ...saved, id: `rule_forward_${++rules}` };
 }
@@ -71,10 +71,10 @@ const forward = async (r: Rule, e: RuleEvent, bot?: string) => {
 it("转发和回到触发的会话：飞书收到的请求（机器人、uuid、回复位置）、记录和找目标的命令都和改动前相同", async () => {
   const lark = fakeLark({ bots: ["main", "helper"], gone: ["om_recalled"] });
   undo.push(() => lark.stop(), registerChannel(app, larkChannelInstance(app, "main")), registerChannel(app, larkChannelInstance(app, "helper")));
-  run(app.db, "insert into lark_messages(message_id, chat_id, sender_id, sender_name, sender_kind, msg_type, content, create_ms, mentions) values('om_p','oc_wang','ou_wang','小王','user','text','在吗',1,'[]')");
-  const origin = rule({ kind: "origin" }, "@小王 验证码到了");
-  const toGroup = rule({ chatId: "oc_duty", name: "值班群", kind: "group" }, "请值班同学看下 @小王");
-  const toPerson = rule({ chatId: "oc_wang", name: "小王", kind: "p2p" });
+  await run(app.db, "insert into lark_messages(message_id, chat_id, sender_id, sender_name, sender_kind, msg_type, content, create_ms, mentions) values('om_p','oc_wang','ou_wang','小王','user','text','在吗',1,'[]')");
+  const origin = await rule({ kind: "origin" }, "@小王 验证码到了");
+  const toGroup = await rule({ chatId: "oc_duty", name: "值班群", kind: "group" }, "请值班同学看下 @小王");
+  const toPerson = await rule({ chatId: "oc_wang", name: "小王", kind: "p2p" });
   const seen: Record<string, unknown> = {};
   for (const bot of [undefined, "helper"]) {
     const as = bot ?? "main";
@@ -96,8 +96,8 @@ it("转发和回到触发的会话：飞书收到的请求（机器人、uuid、
 });
 
 it("机器人没连上：转发报的错和改动前 sendLark 没连上时相同，找目标照旧先做", async () => {
-  const origin = rule({ kind: "origin" });
-  const toGroup = rule({ chatId: "oc_duty", name: "值班群", kind: "group" });
+  const origin = await rule({ kind: "origin" });
+  const toGroup = await rule({ chatId: "oc_duty", name: "值班群", kind: "group" });
   const failure = (r: Rule, e: RuleEvent, bot?: string) => forward(r, e, bot).then(() => null, (err: Error & { status?: number }) => ({ message: err.message, status: err.status }));
   const main = { message: "飞书机器人未连接：在 omem setup → 渠道 里配置飞书机器人并重启服务", status: 503 };
   expect(await failure(origin, event({ awaited }))).toEqual(main);

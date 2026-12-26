@@ -63,13 +63,13 @@ it("认出夹在一行文字里的 JSON，present 只要字段有值就命中", 
 });
 
 it("通过运行令牌上报本机命令，保留输出和退出码，离线只放行未受规则保护的凭据调用", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
-  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
+  const runId = (await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} })).id;
   const token = issueToolToken({ userId: "owner", actor: "agent", runId, spaceId: "personal", spaces: [], tools: new Set() });
   const check = vi.fn<NonNullable<CredentialDef["check"]>>()
     .mockResolvedValue({ state: "ok", user: "sample" });
-  const drop = registerCredential("fixture", { id: "login", name: "示例凭据", provides: { commands: [{ ...command, outcome: ({argv}) =>
+  const drop = await registerCredential("fixture", { id: "login", name: "示例凭据", provides: { commands: [{ ...command, outcome: ({argv}) =>
     argv.at(-1) === "rds" ? {reason:"denied"} : argv.at(-1) === "override" ? {reason:"failed",why:"独立工具登录失败"} : null }] }, check, async login() { return { user: "sample" }; } }, () => ({}), app);
   const dir = join(app.home, "commands");
   mkdirSync(dir);
@@ -137,14 +137,14 @@ if (mode === 'denied') {
     expect(piped.code).toBe(0); // The wrapper preserves the shell's exit code but records an actual denial.
     expect(piped.err).toContain("没有这个资源的权限");
     expect(executedCommands(runId, name, ["show","--project","mcp"])[0]?.reason).toBe("denied");
-    expect(all(app.db,"select allowed from credential_access where resource=?", "project:mcp")).toEqual([]);
+    expect(await all(app.db,"select allowed from credential_access where resource=?", "project:mcp")).toEqual([]);
     const rds = await invoke(["show", "--project", "rds"]);
     expect(rds.code).toBe(1);
     expect(rds.err).toContain("https://access.example.test/apply?table=a&op=read");
     expect((await whoCan(app, "owner", runId, "project:rds", kind)).applyUrl).toBe("https://access.example.test/apply?table=a&op=read");
     for(const mode of ["mcp-unknown", "override"]) {
       await invoke(["show", "--project", mode]);
-      expect(all(app.db,"select allowed from credential_access where resource=?", "project:"+mode)).toEqual([]);
+      expect(await all(app.db,"select allowed from credential_access where resource=?", "project:"+mode)).toEqual([]);
     }
     await invoke(["show", "--project", "rows"]);
     expect((await whoCan(app, "owner", runId, "project:rows", kind)).allowed).toHaveLength(1);
@@ -160,22 +160,22 @@ if (mode === 'denied') {
       expect(refused.err).not.toContain("[omem] 登录过期");
     }
     expect(check).toHaveBeenCalledTimes(2);
-    expect(credentialHold(app, "owner", kind).state).toBe("logged-in");
+    expect((await credentialHold(app, "owner", kind)).state).toBe("logged-in");
     // A broken probe isn't confirmation of health or expiry, even with a prior healthy cache.
     check.mockRejectedValueOnce(new Error("status probe offline"));
     const unknown = await invoke(["show", "--project", "gateway"]);
     expect(unknown.code).toBe(4);
     expect(unknown.err).toContain("endpoint refused this request");
     expect(unknown.err).not.toContain("登录有效");
-    expect(credentialHold(app, "owner", kind).state).toBe("logged-in");
-    expect(all(app.db, "select id from notifications where user_id='owner'")).toHaveLength(0);
-    expect(credentialWaits(app, "owner", kind)).toHaveLength(0);
+    expect((await credentialHold(app, "owner", kind)).state).toBe("logged-in");
+    expect(await all(app.db, "select id from notifications where user_id='owner'")).toHaveLength(0);
+    expect(await credentialWaits(app, "owner", kind)).toHaveLength(0);
     for (const reason of ["expired", "missing"] as const) {
       check.mockResolvedValueOnce({ state: reason });
       expect((await invoke(["show", "--project", reason])).code).toBe(4);
-      expect(credentialHold(app, "owner", kind)).toMatchObject({ state: "expired", notified: { expired: expect.any(String) } });
+      expect(await credentialHold(app, "owner", kind)).toMatchObject({ state: "expired", notified: { expired: expect.any(String) } });
     }
-    expect(all(app.db, "select id from notifications where user_id='owner' and title like '%登录过期%'")).toHaveLength(1);
+    expect(await all(app.db, "select id from notifications where user_id='owner' and title like '%登录过期%'")).toHaveLength(1);
     expect((await invoke(["edit"])).code).toBe(126);
     expect((await invoke(["edit"], "http://127.0.0.1:1")).code).toBe(126);
     for (const url of [app.baseUrl, "http://127.0.0.1:1"]) {
@@ -191,7 +191,7 @@ if (mode === 'denied') {
     app.config.security.operationRules = [];
     expect(commandGateDir(app)).toBeNull();
     expect(existsSync(join(paths.guarded, name))).toBe(false);
-  } finally { drop(); revokeToolToken(token); await server.close(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
+  } finally { drop(); await revokeToolToken(token); await server.close(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 
 it("shows a call by its subcommand words, without option values", () => {
@@ -211,53 +211,53 @@ it("takes the apply link from the first of several declared places that holds on
   expect(classifyFailure(several, denied({})).applyUrl).toBeNull();
 });
 
-it("没权限的申请提醒：每个资源的链接各发一次", () => {
-  const app = testApp();
-  createUser(app, { id: "reader", name: "用户" });
-  const drop = registerCredential("fixture", { id: "login", name: "示例", login: async () => ({ user: "sample" }), provides: { commands: [{ name }] } });
+it("没权限的申请提醒：每个资源的链接各发一次", async () => {
+  const app = await testApp();
+  await createUser(app, { id: "reader", name: "用户" });
+  const drop = await registerCredential("fixture", { id: "login", name: "示例", login: async () => ({ user: "sample" }), provides: { commands: [{ name }] } });
   const sent = () => all<{ body: string }>(app.db, "select body from notifications where user_id='reader' order by at");
   try {
     const method = requireCredential(kind);
     for (const svc of ["a", "b", "b"])
-      inviteCredential(app, "reader", method, "denied", { command: `${name} show ${svc}`, applyUrl: `https://apply.example.com/${svc}` });
-    expect(sent()).toHaveLength(2);
-    expect(sent()[0]!.body).toContain("https://apply.example.com/a");
+      await inviteCredential(app, "reader", method, "denied", { command: `${name} show ${svc}`, applyUrl: `https://apply.example.com/${svc}` });
+    expect(await sent()).toHaveLength(2);
+    expect((await sent())[0]!.body).toContain("https://apply.example.com/a");
   } finally { drop(); app.db.close(); }
 });
 
 it("失败指向插件的另一个凭据时，过期和登录提醒落在那个凭据上，命令自己的登录不动", async () => {
-  const app = testApp();
+  const app = await testApp();
   const second = { name, outcomes: {
     unauthenticated: [{ json: "$.code", equals: "LOGIN" }, { json: "$.code", equals: "SESSION", credential: "session" }],
     expired: [{ json: "$.code", equals: "SESSION_OLD", credential: "session" }] } };
   expect(classifyFailure(second, '{"code":"SESSION"}')).toEqual({ reason: "unauthenticated", applyUrl: null, credential: "session" });
   expect(classifyFailure(second, '{"code":"LOGIN"}')).toEqual({ reason: "unauthenticated", applyUrl: null });
-  expect(() => registerCredential("fixture", { id: "bad", name: "示例", login: async () => ({ user: "x" }),
-    provides: { commands: [{ name, outcomes: { denied: [{ json: "$.code", equals: "X", credential: "session" }] } }] } })).toThrow();
+  await expect(() => registerCredential("fixture", { id: "bad", name: "示例", login: async () => ({ user: "x" }),
+    provides: { commands: [{ name, outcomes: { denied: [{ json: "$.code", equals: "X", credential: "session" }] } }] } })).rejects.toThrow();
   const checkLogin = vi.fn(async () => ({ state: "expired" as const }));
   const checkSession = vi.fn<NonNullable<CredentialDef["check"]>>()
     .mockResolvedValueOnce({ state: "ok", user: "sample" })
     .mockResolvedValueOnce({ state: "missing" });
-  const dropLogin = registerCredential("fixture", { id: "login", name: "示例凭据", provides: { commands: [second] }, check: checkLogin, async login() { return { user: "sample" }; } }, () => ({}), app);
-  const dropSession = registerCredential("fixture", { id: "session", name: "示例会话", provides: {}, check: checkSession, async login() { return { user: "sample" }; } }, () => ({}), app);
-  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} }).id;
+  const dropLogin = await registerCredential("fixture", { id: "login", name: "示例凭据", provides: { commands: [second] }, check: checkLogin, async login() { return { user: "sample" }; } }, () => ({}), app);
+  const dropSession = await registerCredential("fixture", { id: "session", name: "示例会话", provides: {}, check: checkSession, async login() { return { user: "sample" }; } }, () => ({}), app);
+  const runId = (await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "示例", input: {} })).id;
   try {
     const call = { command: name, args: ["show"], code: 4, output: '{"code":"SESSION"}' };
     const healthy = await credentialOutcome(app, "owner", runId, call);
     expect(healthy.reason).toBe("failed");
     expect(checkSession).toHaveBeenCalledTimes(1);
     expect(checkLogin).not.toHaveBeenCalled();
-    expect(all(app.db, "select id from notifications")).toHaveLength(0);
+    expect(await all(app.db, "select id from notifications")).toHaveLength(0);
     const result = await credentialOutcome(app, "owner", runId, call);
     expect(result).toMatchObject({ reason: "unauthenticated", login: { kind: "fixture:session" } });
     expect(result).not.toHaveProperty("credential");
-    expect(credentialHold(app, "owner", "fixture:session").state).toBe("expired");
-    expect(credentialHold(app, "owner", kind).state).not.toBe("expired");
+    expect((await credentialHold(app, "owner", "fixture:session")).state).toBe("expired");
+    expect((await credentialHold(app, "owner", kind)).state).not.toBe("expired");
     // A reference to an unregistered second login must never expire the primary one.
     dropSession();
     expect(await credentialOutcome(app, "owner", runId, call)).toMatchObject({ reason: "failed" });
     expect(checkLogin).not.toHaveBeenCalled();
-    expect(credentialHold(app, "owner", kind).state).not.toBe("expired");
+    expect((await credentialHold(app, "owner", kind)).state).not.toBe("expired");
     // The lookup used to choose a candidate alone is not confirmation of the failed identity.
     expect(troubleLogin(requireCredential(kind), { reason: "unauthenticated", credential: "other" }).kind).toBe(kind);
     expect(troubleLogin(requireCredential(kind), { reason: "denied", credential: "session" }).kind).toBe(kind);
@@ -266,37 +266,37 @@ it("失败指向插件的另一个凭据时，过期和登录提醒落在那个�
 
 
 it("通用认证失败只复用之前证实的登录规则，不采用相同文本的权限规则，也不凭 401 判过期", async () => {
-  const app = testApp();
-  const runId = createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "auth regression", input: {} }).id;
+  const app = await testApp();
+  const runId = (await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "auth regression", input: {} })).id;
   const check = vi.fn<NonNullable<CredentialDef["check"]>>().mockResolvedValue({ state: "ok", user: "sample" });
-  const drop = registerCredential("fixture", { id: "login", name: "示例", provides: { commands: [{ name }] }, check,
+  const drop = await registerCredential("fixture", { id: "login", name: "示例", provides: { commands: [{ name }] }, check,
     async login() { return { user: "sample" }; } }, () => ({}), app);
   try {
     const call = (output: string, code = 1) => credentialOutcome(app, "owner", runId, { command: name, args: ["show"], code, output });
     const insert = (id: string, kindName: string, hits: number) => run(app.db,
       "insert into learned_command_troubles(id,plugin,program,words,kind,pattern,excerpt,run_id,evidence,created_at,confirmed_at,hits) values(?,?,?,?,?,?,?,?,?,?,?,?)",
       id, kind, name, "show", kindName, "not authenticated", "not authenticated", runId, "proved fixture", new Date().toISOString(), new Date().toISOString(), hits);
-    insert("wrong", "denied", 7);
+    await insert("wrong", "denied", 7);
     const auth = JSON.stringify({ status: "error", error: { code: "AUTH_REQUIRED", message: "Not authenticated" } });
     expect(await call(auth)).toMatchObject({ reason: "failed", notice: expect.stringContaining("未通过认证") });
     expect(check).not.toHaveBeenCalled();
-    insert("confirmed", "unauthenticated", 0);
+    await insert("confirmed", "unauthenticated", 0);
     expect(await call(auth)).toMatchObject({ reason: "failed", notice: expect.stringContaining("是有效的") });
     expect(check).toHaveBeenCalledTimes(1);
-    expect(credentialHold(app, "owner", kind).state).not.toBe("expired");
+    expect((await credentialHold(app, "owner", kind)).state).not.toBe("expired");
     for (const n of [404,429,503]) expect((await call(JSON.stringify({ok:false,error:{statusCode:n,message:"Not authenticated"}}))).reason).toBe("failed");
     expect((await call("[omem] 命令隔离环境准备失败：not authenticated",126)).reason).toBe("failed");
     expect(check).toHaveBeenCalledTimes(1);
-    expect(all(app.db, "select id,hits from learned_command_troubles order by id")).toEqual([{id:"confirmed",hits:1},{id:"wrong",hits:7}]);
+    expect(await all(app.db, "select id,hits from learned_command_troubles order by id")).toEqual([{id:"confirmed",hits:1},{id:"wrong",hits:7}]);
   } finally { drop(); app.db.close(); rmSync(app.home, { recursive: true, force: true }); }
 });
 
 
 it("未声明资源的成员查询返回新式拒绝时展示原因，不用另一账号重跑", async () => {
-  const app = testApp();
-  createUser(app, { id: "reader", name: "读者" });
-  const runId = createRun(app, { userId: "reader", kind: "ask", spaceId: "personal", title: "query", input: {} }).id;
-  const drop = registerCredential("fixture", { id:"login", name:"示例", provides:{commands:[{ name,readOnly:[{subcommand:["show"]}] }]},
+  const app = await testApp();
+  await createUser(app, { id: "reader", name: "读者" });
+  const runId = (await createRun(app, { userId: "reader", kind: "ask", spaceId: "personal", title: "query", input: {} })).id;
+  const drop = await registerCredential("fixture", { id:"login", name:"示例", provides:{commands:[{ name,readOnly:[{subcommand:["show"]}] }]},
     async login() { return {user:"sample"}; } });
   try {
     const args = ["show"];
@@ -305,18 +305,18 @@ it("未声明资源的成员查询返回新式拒绝时展示原因，不用另�
     expect(r).toMatchObject({reason:"failed",applyUrl:"https://example.test/apply",notice:expect.stringContaining("没有这个资源的权限")});
     expect(r.unrecognized).toBeUndefined();
     expect(executedCommands(runId,name,args)[0]?.reason).toBe("denied");
-    expect(all(app.db,"select allowed from credential_access")).toEqual([]);
+    expect(await all(app.db,"select allowed from credential_access")).toEqual([]);
   } finally { drop(); app.db.close(); rmSync(app.home,{recursive:true,force:true}); }
 });
 
 
 it("未识别的错误 envelope 不算成功，仍保留上报和学习入口", async () => {
-  const app = testApp();
-  const drop = registerCredential("fixture", { id: "login", name: "示例", provides: { commands: [{ name }] },
+  const app = await testApp();
+  const drop = await registerCredential("fixture", { id: "login", name: "示例", provides: { commands: [{ name }] },
     async login() { return { user: "sample" }; } });
   try {
     for (const [code, payload] of [[1, {status:"error", error:{message:"unclassified upstream failure"}}], [0, {isError:true,content:[] }]] as const) {
-      const runId = createRun(app, { userId:"owner", kind:"ask", spaceId:"personal", title:"unknown", input:{} }).id;
+      const runId = (await createRun(app, { userId:"owner", kind:"ask", spaceId:"personal", title:"unknown", input:{} })).id;
       const result = await credentialOutcome(app, "owner", runId, { command:name, args:["show"], code, output:JSON.stringify(payload) });
       expect(result).toMatchObject({ reason:"failed", unrecognized:true, notice:expect.stringContaining("report_command_trouble") });
       expect(executedCommands(runId,name)[0]?.reason).toBe("failed");

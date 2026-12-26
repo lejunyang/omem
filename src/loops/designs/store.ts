@@ -51,35 +51,35 @@ const toDesign = (r: Row): Design => ({
 /** Pages showing the design (and the work it belongs to) reload. */
 const touched = (app: App, d: Pick<Design, "id" | "spaceId">) => app.emit({ type: "changed", entity: "design", id: d.id, spaceId: d.spaceId });
 
-export function createDesign(app: App, input: { spaceId: string; title: string; origin: DesignOrigin; itemId?: string | null; author?: string | null; sources?: string[]; repos?: string[]; workId?: string | null; userId?: string | null }): Design {
+export async function createDesign(app: App, input: { spaceId: string; title: string; origin: DesignOrigin; itemId?: string | null; author?: string | null; sources?: string[]; repos?: string[]; workId?: string | null; userId?: string | null }): Promise<Design> {
   const id = newId("dsg");
   const at = now();
-  run(app.db, "insert into designs(id,space_id,item_id,title,origin,author,sources,repos,status,revision,body,work_id,run_id,user_id,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,0,'{}',?,null,?,?,?)",
+  await run(app.db, "insert into designs(id,space_id,item_id,title,origin,author,sources,repos,status,revision,body,work_id,run_id,user_id,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,0,'{}',?,null,?,?,?)",
     id, input.spaceId, input.itemId ?? null, input.title.trim(), input.origin, input.author?.trim() || null, JSON.stringify(input.sources ?? []), JSON.stringify(input.repos ?? []),
     "drafting", input.workId ?? null, input.userId ?? null, at, at);
   return getDesign(app, id);
 }
 
-export function findDesign(app: App, id: string): Design | null {
-  const r = one<Row>(app.db, "select * from designs where id = ?", id);
+export async function findDesign(app: App, id: string): Promise<Design | null> {
+  const r = await one<Row>(app.db, "select * from designs where id = ?", id);
   return r ? toDesign(r) : null;
 }
-export function getDesign(app: App, id: string): Design {
-  const d = findDesign(app, id);
+export async function getDesign(app: App, id: string): Promise<Design> {
+  const d = await findDesign(app, id);
   if (!d) throw new HttpError(404, `没有方案 ${id}`);
   return d;
 }
 
 /** One version's body (the current one when `revision` is absent or equals it). */
-export function designBodyAt(app: App, design: Design, revision?: number): DesignBody {
+export async function designBodyAt(app: App, design: Design, revision?: number): Promise<DesignBody> {
   if (revision === undefined || revision === design.revision) return design.body;
-  const r = one<{ body: string }>(app.db, "select body from design_revisions where design_id = ? and revision = ?", design.id, revision);
+  const r = await one<{ body: string }>(app.db, "select body from design_revisions where design_id = ? and revision = ?", design.id, revision);
   if (!r) throw new HttpError(404, `方案 ${design.id} 没有第 ${revision} 版`);
   return { ...emptyBody(), ...json<Partial<DesignBody>>(r.body, {}) };
 }
 
-export function designRevisions(app: App, id: string): DesignRevision[] {
-  return all<{ revision: number; at: string; note: string; run_id: string | null }>(app.db, "select revision, at, note, run_id from design_revisions where design_id = ? order by revision", id)
+export async function designRevisions(app: App, id: string): Promise<DesignRevision[]> {
+  return (await all<{ revision: number; at: string; note: string; run_id: string | null }>(app.db, "select revision, at, note, run_id from design_revisions where design_id = ? order by revision", id))
     .map((r) => ({ revision: r.revision, at: r.at, note: r.note, runId: r.run_id }));
 }
 
@@ -97,7 +97,7 @@ export const designSummary = (d: Design): DesignSummary => ({
 });
 
 /** Designs by item / space / work; `spaces`: only those in these spaces (null: all). Newest first. */
-export function listDesigns(app: App, f: { item?: string; space?: string; work?: string; spaces?: string[] | null; limit?: number } = {}): DesignSummary[] {
+export async function listDesigns(app: App, f: { item?: string; space?: string; work?: string; spaces?: string[] | null; limit?: number } = {}): Promise<DesignSummary[]> {
   const where: string[] = [];
   const params: string[] = [];
   if (f.item) where.push("item_id = ?"), params.push(f.item);
@@ -107,13 +107,13 @@ export function listDesigns(app: App, f: { item?: string; space?: string; work?:
     if (!f.spaces.length) return [];
     where.push(`space_id in (${f.spaces.map(() => "?").join(",")})`), params.push(...f.spaces);
   }
-  const rows = all<Row>(app.db, `select * from designs ${where.length ? `where ${where.join(" and ")}` : ""} order by updated_at desc, rowid desc limit ?`, ...params, Math.min(f.limit ?? 200, 500));
+  const rows = await all<Row>(app.db, `select * from designs ${where.length ? `where ${where.join(" and ")}` : ""} order by updated_at desc, rowid desc limit ?`, ...params, Math.min(f.limit ?? 200, 500));
   return rows.map((r) => designSummary(toDesign(r)));
 }
 
 /** The design a delegation or branch review (its first run) is based on, if any: the latest. */
-export function designOfWork(app: App, rootRunId: string): Design | null {
-  const r = one<Row>(app.db, "select * from designs where work_id = ? order by updated_at desc, rowid desc limit 1", rootRunId);
+export async function designOfWork(app: App, rootRunId: string): Promise<Design | null> {
+  const r = await one<Row>(app.db, "select * from designs where work_id = ? order by updated_at desc, rowid desc limit 1", rootRunId);
   return r ? toDesign(r) : null;
 }
 
@@ -122,24 +122,24 @@ export function designOfWork(app: App, rootRunId: string): Design | null {
  * one its first run names (`input.designId`: an earlier branch review of someone else's design that a
  * later review has since taken over).
  */
-export function designForWork(app: App, rootRunId: string): Design | null {
-  const bound = designOfWork(app, rootRunId);
+export async function designForWork(app: App, rootRunId: string): Promise<Design | null> {
+  const bound = await designOfWork(app, rootRunId);
   if (bound) return bound;
-  const r = one<{ id: string | null }>(app.db, "select json_extract(input, '$.designId') id from runs where id = ?", rootRunId);
-  return r?.id ? findDesign(app, r.id) : null;
+  const r = await one<{ id: string | null }>(app.db, "select json_extract(input, '$.designId') id from runs where id = ?", rootRunId);
+  return r?.id ? await findDesign(app, r.id) : null;
 }
 
 /** An item's designs, newest first. */
-export function designsOfItem(app: App, itemId: string): Design[] {
-  return all<Row>(app.db, "select * from designs where item_id = ? order by updated_at desc, rowid desc", itemId).map(toDesign);
+export async function designsOfItem(app: App, itemId: string): Promise<Design[]> {
+  return (await all<Row>(app.db, "select * from designs where item_id = ? order by updated_at desc, rowid desc", itemId)).map(toDesign);
 }
 
 const num = (id: string) => Number(id.slice(1));
 
 /** Every decision / concern id any version of the design used: a dropped id is never given to another one. */
-function usedIds(app: App, d: Design) {
+async function usedIds(app: App, d: Design) {
   const used = { decisions: new Set<string>(), concerns: new Set<string>() };
-  const bodies = [d.body, ...all<{ body: string }>(app.db, "select body from design_revisions where design_id = ?", d.id).map((r) => json<DesignBody>(r.body, emptyBody()))];
+  const bodies = [d.body, ...(await all<{ body: string }>(app.db, "select body from design_revisions where design_id = ?", d.id)).map((r) => json<DesignBody>(r.body, emptyBody()))];
   for (const b of bodies) {
     for (const x of b.decisions ?? []) used.decisions.add(x.id);
     for (const c of allConcerns({ ...emptyBody(), ...b })) used.concerns.add(c.id);
@@ -152,12 +152,12 @@ function usedIds(app: App, d: Design) {
  * version any unused id is taken as given), anything else is refused; the rest are numbered after
  * the highest one ever used. A question the owner answered stays answered while it is asked the same way.
  */
-function normalize(app: App, d: Design, input: unknown): { body: DesignBody; problems: string[] } {
+async function normalize(app: App, d: Design, input: unknown): Promise<{ body: DesignBody; problems: string[] }> {
   const parsed = designBodySchema.safeParse(input);
   if (!parsed.success) throw new HttpError(400, `方案格式不对：${parsed.error.issues.slice(0, 8).map((i) => `${i.path.join(".") || "(根)"} ${i.message}`).join("；")}`);
   const p = parsed.data;
   const problems: string[] = [];
-  const used = usedIds(app, d);
+  const used = await usedIds(app, d);
   const prev = d.revision > 0 ? d.body : emptyBody();
   const prevDecisions = new Map(prev.decisions.map((x) => [x.id, x]));
   const prevConcerns = new Set(allConcerns(prev).map((c) => c.id));
@@ -242,10 +242,10 @@ const NEXT_STATUS: Record<DesignOrigin, DesignStatus> = { own: "review", externa
  * (own → review, external → assessed, derived → recorded). Reassessing someone else's design, every
  * concern of the previous version must come back with its state now.
  */
-export function submitRevision(app: App, id: string, input: unknown, opts: { runId?: string | null; note?: string } = {}): Design {
-  return tx(app.db, () => {
-    const d = getDesign(app, id);
-    const { body, problems } = normalize(app, d, input);
+export async function submitRevision(app: App, id: string, input: unknown, opts: { runId?: string | null; note?: string } = {}): Promise<Design> {
+  return tx(app.db, async () => {
+    const d = await getDesign(app, id);
+    const { body, problems } = await normalize(app, d, input);
     check(d, body, problems);
     if (d.origin === "external" && d.revision > 0) {
       const now_ = new Set(allConcerns(body).map((c) => c.id));
@@ -255,54 +255,54 @@ export function submitRevision(app: App, id: string, input: unknown, opts: { run
     if (problems.length) throw new HttpError(400, `这一版没有收下：\n- ${problems.join("\n- ")}`);
     const revision = d.revision + 1;
     const at = now();
-    run(app.db, "insert into design_revisions(design_id,revision,body,run_id,note,at) values(?,?,?,?,?,?)", id, revision, JSON.stringify(body), opts.runId ?? null, opts.note?.trim() ?? "", at);
-    run(app.db, "update designs set body = ?, revision = ?, status = ?, run_id = ?, updated_at = ? where id = ?", JSON.stringify(body), revision, NEXT_STATUS[d.origin], opts.runId ?? null, at, id);
-    anchorHolder(app, `design:${id}@${revision}`);
-    touched(app, d);
+    await run(app.db, "insert into design_revisions(design_id,revision,body,run_id,note,at) values(?,?,?,?,?,?)", id, revision, JSON.stringify(body), opts.runId ?? null, opts.note?.trim() ?? "", at);
+    await run(app.db, "update designs set body = ?, revision = ?, status = ?, run_id = ?, updated_at = ? where id = ?", JSON.stringify(body), revision, NEXT_STATUS[d.origin], opts.runId ?? null, at, id);
+    await anchorHolder(app, `design:${id}@${revision}`);
+    await touched(app, d);
     return getDesign(app, id);
   });
 }
 
 /** In a transaction of its own, or in the caller's. */
-const atomic = <T>(app: App, fn: () => T): T => (inTx(app.db) ? fn() : tx(app.db, fn));
+const atomic = async <T>(app: App, fn: () => T | Promise<T>): Promise<T> => (inTx(app.db) ? await fn() : await tx(app.db, fn));
 
 /** Changes to the current version in place (a concern's state, an answer): the version kept for it too. */
-function rewriteCurrent(app: App, d: Design, body: DesignBody) {
+async function rewriteCurrent(app: App, d: Design, body: DesignBody) {
   const at = now();
-  run(app.db, "update designs set body = ?, updated_at = ? where id = ?", JSON.stringify(body), at, d.id);
-  if (d.revision > 0) run(app.db, "update design_revisions set body = ? where design_id = ? and revision = ?", JSON.stringify(body), d.id, d.revision);
-  if (d.revision > 0) anchorHolder(app, `design:${d.id}@${d.revision}`);
-  touched(app, d);
+  await run(app.db, "update designs set body = ?, updated_at = ? where id = ?", JSON.stringify(body), at, d.id);
+  if (d.revision > 0) await run(app.db, "update design_revisions set body = ? where design_id = ? and revision = ?", JSON.stringify(body), d.id, d.revision);
+  if (d.revision > 0) await anchorHolder(app, `design:${d.id}@${d.revision}`);
+  await touched(app, d);
 }
 
 /** What the design is about, not what it decides: its title, documents, repositories, author, item. */
-export function updateDesign(app: App, id: string, patch: { title?: string; sources?: string[]; repos?: string[]; author?: string | null; itemId?: string | null }) {
-  const d = getDesign(app, id);
-  run(app.db, "update designs set title = ?, sources = ?, repos = ?, author = ?, item_id = ?, updated_at = ? where id = ?",
+export async function updateDesign(app: App, id: string, patch: { title?: string; sources?: string[]; repos?: string[]; author?: string | null; itemId?: string | null }) {
+  const d = await getDesign(app, id);
+  await run(app.db, "update designs set title = ?, sources = ?, repos = ?, author = ?, item_id = ?, updated_at = ? where id = ?",
     patch.title?.trim() || d.title, JSON.stringify(patch.sources ?? d.sources), JSON.stringify(patch.repos ?? d.repos),
     patch.author === undefined ? d.author : patch.author?.trim() || null, patch.itemId === undefined ? d.itemId : patch.itemId, now(), id);
   return getDesign(app, id);
 }
 
-export function setDesignStatus(app: App, id: string, status: DesignStatus) {
-  run(app.db, "update designs set status = ?, updated_at = ? where id = ?", status, now(), id);
-  const d = findDesign(app, id);
-  if (d) touched(app, d);
+export async function setDesignStatus(app: App, id: string, status: DesignStatus) {
+  await run(app.db, "update designs set status = ?, updated_at = ? where id = ?", status, now(), id);
+  const d = await findDesign(app, id);
+  if (d) await touched(app, d);
 }
 /** The delegation or branch review (its first run) this design is the baseline of. */
-export function setDesignWork(app: App, id: string, workId: string | null) {
-  run(app.db, "update designs set work_id = ?, updated_at = ? where id = ?", workId, now(), id);
+export async function setDesignWork(app: App, id: string, workId: string | null) {
+  await run(app.db, "update designs set work_id = ?, updated_at = ? where id = ?", workId, now(), id);
 }
 
-export function setConcernState(app: App, id: string, concernId: string, change: { state: ConcernState; note?: string; by?: string }): Design {
-  const d = getDesign(app, id);
+export async function setConcernState(app: App, id: string, concernId: string, change: { state: ConcernState; note?: string; by?: string }): Promise<Design> {
+  const d = await getDesign(app, id);
   const body = structuredClone(d.body);
   const c = allConcerns(body).find((x) => x.id === concernId);
   if (!c) throw new HttpError(404, `方案 ${id} 没有意见 ${concernId}`);
   c.state = change.state;
   if (change.note?.trim()) c.note = change.note.trim();
   if (change.by) c.by = change.by;
-  rewriteCurrent(app, d, body);
+  await rewriteCurrent(app, d, body);
   return getDesign(app, id);
 }
 
@@ -312,9 +312,9 @@ export function setConcernState(app: App, id: string, concernId: string, change:
  * one's words as its own paragraph (`label`, e.g. T3), not the last one only. Written into the current
  * version in place.
  */
-export function setDecisionAfter(app: App, id: string, decisionId: string, after: { deviation?: string; simpler?: string; done?: "yes" | "partly" | "no"; by: string; label?: string; append?: boolean }): Design {
-  return atomic(app, () => {
-    const d = getDesign(app, id);
+export async function setDecisionAfter(app: App, id: string, decisionId: string, after: { deviation?: string; simpler?: string; done?: "yes" | "partly" | "no"; by: string; label?: string; append?: boolean }): Promise<Design> {
+  return atomic(app, async () => {
+    const d = await getDesign(app, id);
     const body = structuredClone(d.body);
     const x = body.decisions.find((y) => y.id === decisionId);
     if (!x) throw new HttpError(404, `方案 ${id} 没有决定 ${decisionId}`);
@@ -336,7 +336,7 @@ export function setDecisionAfter(app: App, id: string, decisionId: string, after
       by: after.by,
       at: now(),
     };
-    rewriteCurrent(app, d, body);
+    await rewriteCurrent(app, d, body);
     return getDesign(app, id);
   });
 }
@@ -346,9 +346,9 @@ export function setDecisionAfter(app: App, id: string, decisionId: string, after
  * decision is about, and the files under none. Only where the code landed is written — the design's
  * text is its author's — into the current version, without a new version number.
  */
-export function attributeFiles(app: App, id: string, split: { files: Record<string, string[]>; outside: string[] }): Design {
-  return atomic(app, () => {
-    const d = getDesign(app, id);
+export async function attributeFiles(app: App, id: string, split: { files: Record<string, string[]>; outside: string[] }): Promise<Design> {
+  return atomic(app, async () => {
+    const d = await getDesign(app, id);
     if (!d.revision) throw new HttpError(409, `方案 ${id} 还没有内容，不能归属文件`);
     const body = structuredClone(d.body);
     const unknown = Object.keys(split.files).filter((k) => !body.decisions.some((x) => x.id === k));
@@ -361,16 +361,16 @@ export function attributeFiles(app: App, id: string, split: { files: Record<stri
     const outside = [...new Set(split.outside)];
     if (outside.length) body.outside = outside;
     else delete body.outside;
-    rewriteCurrent(app, d, body);
+    await rewriteCurrent(app, d, body);
     return getDesign(app, id);
   });
 }
 
-export function answerQuestion(app: App, id: string, decisionId: string, text: string): Design {
-  const d = getDesign(app, id);
+export async function answerQuestion(app: App, id: string, decisionId: string, text: string): Promise<Design> {
+  const d = await getDesign(app, id);
   const body = structuredClone(d.body);
   applyAnswers(d.id, body, { [decisionId]: text });
-  rewriteCurrent(app, d, body);
+  await rewriteCurrent(app, d, body);
   return getDesign(app, id);
 }
 
@@ -385,13 +385,13 @@ function applyAnswers(id: string, body: DesignBody, answers: Record<string, stri
 }
 
 /** What was said about the design since its current version (for the run that writes the next one). */
-export function designFeedback(app: App, id: string): DesignFeedback[] {
-  const d = getDesign(app, id);
-  const v = one<{ feedback: string }>(app.db, "select feedback from designs where id = ?", id)?.feedback;
+export async function designFeedback(app: App, id: string): Promise<DesignFeedback[]> {
+  const d = await getDesign(app, id);
+  const v = (await one<{ feedback: string }>(app.db, "select feedback from designs where id = ?", id))?.feedback;
   return json<DesignFeedback[]>(v ?? "[]", []).filter((f) => f.revision === d.revision);
 }
 
-type DecidedListener = (app: App, design: Design, decision: { action: DesignAction; text: string; by: string }) => unknown;
+type DecidedListener = (app: App, design: Design, decision: { action: DesignAction; text: string; by: string }) => unknown | Promise<unknown>;
 const listeners: DecidedListener[] = [];
 /** Called after every decideDesign, in order (a delegation waiting for the design to be confirmed). */
 export function onDesignDecided(listener: DecidedListener) {
@@ -407,8 +407,8 @@ export function onDesignDecided(listener: DecidedListener) {
  * (rewrite with this said), rethink (another approach). Answers to the decisions' questions come
  * along. Comment and rethink put it back to drafting; what was said is kept for the rewrite.
  */
-export function decideDesign(app: App, id: string, input: { action: DesignAction; text?: string; answers?: Record<string, string>; by: string }): Design {
-  const d = getDesign(app, id);
+export async function decideDesign(app: App, id: string, input: { action: DesignAction; text?: string; answers?: Record<string, string>; by: string }): Promise<Design> {
+  const d = await getDesign(app, id);
   if (d.origin !== "own") throw new HttpError(400, "只有自己的方案要确认；别人的方案评估完就是结果，变更说明只用来看");
   if (d.status !== "review") throw new HttpError(409, `方案 ${id} 现在${d.status === "approved" ? "已经通过了" : d.status === "drafting" ? "在写，写好后再确认" : `是 ${d.status}`}`);
   const text = input.text?.trim() ?? "";
@@ -420,17 +420,17 @@ export function decideDesign(app: App, id: string, input: { action: DesignAction
     const open = body.decisions.filter((x) => x.question && !x.question.answer);
     if (open.length) throw new HttpError(400, `还有要定的问题没回答：${open.map((x) => `${x.id}「${x.question!.text.slice(0, 40)}」`).join("、")}；回答（answers）后再通过`);
   }
-  tx(app.db, () => {
-    rewriteCurrent(app, d, body);
-    setDesignStatus(app, id, input.action === "approve" ? "approved" : "drafting");
-    const prev = json<DesignFeedback[]>(one<{ feedback: string }>(app.db, "select feedback from designs where id = ?", id)?.feedback ?? "[]", []);
+  await tx(app.db, async () => {
+    await rewriteCurrent(app, d, body);
+    await setDesignStatus(app, id, input.action === "approve" ? "approved" : "drafting");
+    const prev = json<DesignFeedback[]>((await one<{ feedback: string }>(app.db, "select feedback from designs where id = ?", id))?.feedback ?? "[]", []);
     const entry: DesignFeedback = { revision: d.revision, action: input.action, text, answers, by: input.by, at: now() };
-    run(app.db, "update designs set feedback = ? where id = ?", JSON.stringify([...prev, entry].slice(-50)), id);
+    await run(app.db, "update designs set feedback = ? where id = ?", JSON.stringify([...prev, entry].slice(-50)), id);
   });
-  const after = getDesign(app, id);
+  const after = await getDesign(app, id);
   for (const l of [...listeners]) {
     try {
-      const r = l(app, after, { action: input.action, text, by: input.by });
+      const r = await l(app, after, { action: input.action, text, by: input.by });
       if (r && typeof (r as Promise<unknown>).then === "function") (r as Promise<unknown>).catch((e) => console.warn(`[omem] 方案 ${id} 确认后的处理失败：${(e as Error).message}`));
     } catch (e) {
       console.warn(`[omem] 方案 ${id} 确认后的处理失败：${(e as Error).message}`);

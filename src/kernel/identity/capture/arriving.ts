@@ -18,13 +18,13 @@ export type MaterialIntake = {
   /** Looked at and stored. Throws LeftOut (rules.ts) for what is not to be kept, MaterialHeld (screen.ts) when a plugin or a model that has to look does not answer. */
   bringIn(app: App, input: Arriving, by: By): Promise<Arrived>;
   /** The same at once while nothing is turned on; null when it has to be waited for. */
-  bringInNow(app: App, input: Arriving, by: By): Arrived | null;
+  bringInNow(app: App, input: Arriving, by: By): Arrived | null | Promise<Arrived | null>;
   /** One message at the end of a chat, from a channel that keeps nothing of it but this line. */
   bringLine(app: App, input: Omit<Arriving, "text" | "kind">, message: { id: string; sender: string; at: string; text: string }): Promise<Arrived>;
   /** Out of someone's own space: moved, or a processed copy of it; what is there now. */
   file(app: App, id: string, target: string, reason: string, mode: "manual" | "binding" | "rule" | "ai" | "fallback"): Promise<{ id: string; uri: string }>;
   /** A stored original nothing else here uses. */
-  dropFile(app: App, name: string): void;
+  dropFile(app: App, name: string): unknown;
   /** What earlier looks left on a source, for a write that brings the same text. */
   keptMarks(meta: string): Record<string, unknown>;
   /** One a model judged by a sentence of theirs, put right by their own word (context/sources/filter/judged.ts). */

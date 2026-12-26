@@ -30,30 +30,30 @@ afterEach(async () => {
 });
 
 async function blockedCard(instance: boolean) {
-  const app = testApp();
+  const app = await testApp();
   apps.push(app);
   const create = vi.fn(async (_req: unknown) => ({ code: 0, data: { message_id: "om_example", chat_id: chatId } }));
   setLarkClient({ im: { chatMembers: { isInChat: async () => ({ code: 0, data: { is_in_chat: true } }) }, message: { create } } });
   const stop = registerChannel(app, larkChannelInstance(app, "main"));
   undo.push(stop);
   const owner = { actor: "owner", userId: "owner" };
-  const item = upsertItem(app, undefined, { title: "项目 A 缺陷" }, "user");
+  const item = await upsertItem(app, undefined, { title: "项目 A 缺陷" }, "user");
   await startFlow(app, item.id, { stages: [{ id: "verify", name: "复测", by: "wait", fixed: false }] }, owner);
-  const source = appendToSource(app, { spaceId: "personal", kind: "chat", uri: `lark:${chatId}`, title: "示例群", lines: ["[小王] 待补复测"] });
+  const source = await appendToSource(app, { spaceId: "personal", kind: "chat", uri: `lark:${chatId}`, title: "示例群", lines: ["[小王] 待补复测"] });
   await addMaterials(app, item.id, [{ kind: "source", ref: source.id }], "owner");
   await reportStage(app, item.id, "verify", { state: "blocked", waitingOn: "小王", note: "没有复测结果" }, owner);
-  const queued = queueReconcile(app, item.id, new Date(Date.now() + 8 * 3600_000))!;
+  const queued = (await queueReconcile(app, item.id, new Date(Date.now() + 8 * 3600_000)))!;
   vi.spyOn(runner, "runRole").mockImplementationOnce(async () => {
     const ctx: ToolContext = { app, spaceId: "personal", tools: null, actor: "agent", role: "flow-reconcile", runId: queued.id, spaces: ["personal"], userId: "owner" };
     expect((await callTool(ctx, "submit_flow_reconcile", { item: item.id, summary: "需要补充复测记录",
       steps: [{ kind: "owner", why_owner: "需要本人确认能否催收", stage: "verify", action: "请发复测记录", person: "小王", draft, chat: chatId }] })).isError).not.toBe(true);
     return { text: "已核对", agent: "fake", stopReason: "end_turn", profileId: "fake", ai: { profile: "fake" } };
   });
-  run(app.db, "update runs set status='running' where id=?", queued.id);
-  await __testHandlers.get("flow-reconcile")!({ app, run: getRun(app, queued.id), signal: new AbortController().signal, event: () => {}, output: () => {} });
-  run(app.db, "update runs set status='done' where id=?", queued.id);
+  await run(app.db, "update runs set status='running' where id=?", queued.id);
+  await __testHandlers.get("flow-reconcile")!({ app, run: await getRun(app, queued.id), signal: new AbortController().signal, event: () => {}, output: () => {} });
+  await run(app.db, "update runs set status='done' where id=?", queued.id);
   if (!instance) stop();
-  const card = listAsks(app).find(ask => ask.status === "pending")!;
+  const card = (await listAsks(app)).find(ask => ask.status === "pending")!;
   return { app, card, create, choice: card.options.findIndex(option => option.label === "把草稿发到群里"), runId: queued.id };
 }
 

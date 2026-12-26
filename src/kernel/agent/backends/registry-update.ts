@@ -100,10 +100,10 @@ export async function registryStatus(app: App, id: string, fresh = false) {
 }
 
 /** Rewrite one profile in the configuration (the rest stays as the owner set it). */
-function saveProfile(app: App, id: string, patch: Partial<AgentProfile>) {
+async function saveProfile(app: App, id: string, patch: Partial<AgentProfile>) {
   const next = structuredClone(app.config);
   next.agents.profiles = next.agents.profiles.map((p) => (p.id === id ? { ...p, ...patch } : p));
-  saveConfig(next, app.home);
+  await saveConfig(next, app.home);
   Object.assign(app.config, next);
 }
 
@@ -139,7 +139,7 @@ export async function upgradeRegistryAgent(app: App, id: string) {
       patch = { args, env: { ...(found.profile.env ?? {}), ...(launch!.env ?? {}) } };
       job.output = `${src.kind} 下次启动时取 ${launch!.package}`;
     }
-    saveProfile(app, id, patch);
+    await saveProfile(app, id, patch);
     forgetAvailability();
     job.after = agent.version;
     job.ok = true;
@@ -147,15 +147,15 @@ export async function upgradeRegistryAgent(app: App, id: string) {
     if (src.kind !== "download") return;
     pruneVersions(app, src.registryId, [agent.version, src.version]);
     const profile = app.config.agents.profiles.find((p) => p.id === id)!;
-    job.probe = await probeProfile(profile, app, hostAccount(app).userId);
-    if (!job.probe.error) saveProbe(app, id, job.probe);
+    job.probe = await probeProfile(profile, app, (await hostAccount(app)).userId);
+    if (!job.probe.error) await saveProbe(app, id, job.probe);
   });
 }
 
 /** The upgrade settings and the `agent-upgrade` peer command start: an npm adapter, or a registry backend. */
 export async function upgradeBackend(app: App, id: string, version?: string) {
   const { hasAdapter, upgradeAdapter } = await import("./adapter.ts");
-  if (hasAdapter(app, id) || !isRegistryBackend(app, id)) return upgradeAdapter(app, id, version);
+  if (await hasAdapter(app, id) || !isRegistryBackend(app, id)) return upgradeAdapter(app, id, version);
   if (version !== undefined) throw new HttpError(400, "从 ACP 注册表添加的后端只能升到注册表上的版本，不能指定 version");
   return upgradeRegistryAgent(app, id);
 }

@@ -3,5 +3,5 @@ import type { App } from "../../../core/app.ts";
 
 export const bound: {
   /** The nightly coverage queues its plans right when the schedule fires (coverage.ts). */
-  runCoverage?: (app: App, opts: { nightly: true }) => unknown;
+  runCoverage?: (app: App, opts: { nightly: true }) => unknown | Promise<unknown>;
 } = {};

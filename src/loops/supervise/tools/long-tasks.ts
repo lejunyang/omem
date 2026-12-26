@@ -25,15 +25,15 @@ export function registerSuperviseReportTool() {
 }
 
 // A task can be addressed from a different conversation. Its id never grants access to it.
-function supervisorTask(ctx: ToolContext, id: string | undefined, write: boolean) {
-  const thread = runThread(ctx);
-  const task = id ? getLongTask(ctx.app, id) : thread ? longTaskInThread(ctx.app, thread) : null;
+async function supervisorTask(ctx: ToolContext, id: string | undefined, write: boolean) {
+  const thread = await runThread(ctx);
+  const task = id ? await getLongTask(ctx.app, id) : thread ? await longTaskInThread(ctx.app, thread) : null;
   const user = ctx.userId;
-  if (!task || !itemAccess(ctx.app, user, task, "read")) throw new HttpError(404, "找不到长任务；在其他会话请传 task_id");
-  space(ctx, task.spaceId);
+  if (!task || !await itemAccess(ctx.app, user, task, "read")) throw new HttpError(404, "找不到长任务；在其他会话请传 task_id");
+  await space(ctx, task.spaceId);
   if (write) {
-    if (task.userId !== user || !canWrite(ctx.app, user, task.spaceId)) throw new HttpError(403, "需要任务发起人和所在空间的编辑权限");
-    inScope(ctx, task.spaceId, "长任务", "items.edit");
+    if (task.userId !== user || !await canWrite(ctx.app, user, task.spaceId)) throw new HttpError(403, "需要任务发起人和所在空间的编辑权限");
+    await inScope(ctx, task.spaceId, "长任务", "items.edit");
   }
   return task;
 }
@@ -43,13 +43,13 @@ export function registerLongTaskTools() {
     name: "start_long_task", write: true,
     description: "本人要求持续跟进一件长任务时，按原话创建目标和工作话题。返回编号与话题，助手会起草任务书请本人确认。",
     schema: startLongTaskSchema.omit({ spaceId: true, threadId: true }).extend({ space: z.string().optional() }),
-    handler: (ctx, a) => {
-      if (!ownTurn(ctx)) throw new HttpError(403, "请在本人提出长任务的会话里创建");
+    handler: async (ctx, a) => {
+      if (!await ownTurn(ctx)) throw new HttpError(403, "请在本人提出长任务的会话里创建");
       const { space: target, ...options } = a;
-      const spaceId = writeSpace(ctx, target, "items.edit");
-      const thread = runThread(ctx);
-      const parent = thread ? findThread(ctx.app, thread) : null;
-      const task = startLongTask(ctx.app, { ...options, userId: ctx.userId, spaceId,
+      const spaceId = await writeSpace(ctx, target, "items.edit");
+      const thread = await runThread(ctx);
+      const parent = thread ? await findThread(ctx.app, thread) : null;
+      const task = await startLongTask(ctx.app, { ...options, userId: ctx.userId, spaceId,
         threadId: parent?.spaceId === spaceId ? parent.id : undefined });
       return longTaskText(ctx.app, task);
     },
@@ -60,8 +60,8 @@ export function registerLongTaskTools() {
     description: "向指定长任务转达本人的补充原话，唤醒助手跟进。在任务自己的话题里可以省略 task_id。",
     schema: z.object({ task_id: z.string().optional(), text: z.string().min(1) }),
     handler: async (ctx, a) => {
-      if (!ownTurn(ctx)) throw new HttpError(403, "请在本人补充要求的会话里转达");
-      const task = supervisorTask(ctx, a.task_id, true);
+      if (!await ownTurn(ctx)) throw new HttpError(403, "请在本人补充要求的会话里转达");
+      const task = await supervisorTask(ctx, a.task_id, true);
       await changeLongTask(ctx.app, task.id, { action: "supplement", text: a.text });
       return `已将补充记入长任务 ${task.id}。`;
     },
@@ -71,6 +71,6 @@ export function registerLongTaskTools() {
     name: "long_task_status",
     description: "读长任务的目标、状态、跟进的 AI、预算和最近一次进展。在任务自己的话题里可以省略 task_id。",
     schema: z.object({ task_id: z.string().optional() }),
-    handler: (ctx, a) => longTaskText(ctx.app, supervisorTask(ctx, a.task_id, false)),
+    handler: async (ctx, a) => longTaskText(ctx.app, await supervisorTask(ctx, a.task_id, false)),
   });
 }

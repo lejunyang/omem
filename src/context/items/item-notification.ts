@@ -1,3 +1,4 @@
+import { seqReplace } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import type { Notification } from "../../kernel/asks/notify.ts";
 import { PROGRESS_TAIL } from "../../loops/flows/store.ts";
@@ -15,16 +16,15 @@ const BARE_LABEL = /^\s*[(（[]?\s*\d{0,3}\s*[)）\]]?\s*$/;
  * one (`原话：[1](src:…) 「…」`) goes, since the link opens the original. Citations outside the
  * notice's own evidence keep their words without a link (they may be old history of the item).
  */
-export function namedCitations(app: App, n: Pick<Notification, "sourceRefs" | "userId">, text: string): string {
+export async function namedCitations(app: App, n: Pick<Notification, "sourceRefs" | "userId">, text: string): Promise<string> {
   const own = new Set(n.sourceRefs ?? []);
-  return text
+  return seqReplace(text
     .replace(/原话[:：]\s*(\[[^\]\n]*\]\((?:src|mem|msg):[^)\s]+\))\s*「[^」\n]*」/g, "$1")
     .replace(/原话[:：]\s*/g, "")
-    .replace(/(\]\((?:src|mem|msg):[^)\s]+\))\s*「[^」\n]{30,}」/g, "$1")
-    .replace(CITED, (all, label: string | undefined, ref: string | undefined, bare: string | undefined) => {
+    .replace(/(\]\((?:src|mem|msg):[^)\s]+\))\s*「[^」\n]{30,}」/g, "$1"), CITED, async (all, label: string | undefined, ref: string | undefined, bare: string | undefined) => {
       const r = (ref ?? bare)!;
       if (own.size && !own.has(r) && !own.has(r.replace(/#.*$/, ""))) return label && !BARE_LABEL.test(label) ? label : "";
-      const name = refName(app, r, n.userId);
+      const name = await refName(app, r, n.userId);
       if (!name) return label && !BARE_LABEL.test(label) ? label : "原文";
       const words = label && !BARE_LABEL.test(label) ? label : name;
       return `[${words.replace(/[[\]]/g, " ")}](${r})`;

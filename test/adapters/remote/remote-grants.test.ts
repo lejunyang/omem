@@ -16,17 +16,17 @@ import { setToolResolverForTests } from "../../../src/core/tools.ts";
 import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
-describe("browser session grants", () => {
-  const app = testApp();
+describe("browser session grants", async () => {
+  const app = await testApp();
   app.config.token = "test-owner";
   let server: Awaited<ReturnType<typeof startServer>>;
   const member = "visitor";
   let token: string;
   beforeAll(async () => {
     process.env.FAKE_AAD_TARGET_DIR = app.home;
-    createUser(app, { id: member, name: "成员" });
-    createSession(app, member, { via: "link" });
-    token = createApiToken(app, member);
+    await createUser(app, { id: member, name: "成员" });
+    await createSession(app, member, { via: "link" });
+    token = await createApiToken(app, member);
     setToolResolverForTests(name => name === "aad" ? [process.execPath, join(import.meta.dirname, "../../fake-aad.ts")] : null);
     server = await startServer(app, { port: 0, quiet: true });
   });
@@ -40,8 +40,8 @@ describe("browser session grants", () => {
     expect(r.status).toBe(200);
     return (await r.json()).id as string;
   }
-  function cap(mode: string) {
-    run(app.db, "insert or replace into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'global','','allow','','owner')", member, "remote." + mode);
+  async function cap(mode: string) {
+    await run(app.db, "insert or replace into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,?,'global','','allow','','owner')", member, "remote." + mode);
   }
   async function connect(id: string, as = token) {
     const r = await api(`/sessions/${id}/view`, "POST", undefined, as);
@@ -64,7 +64,7 @@ describe("browser session grants", () => {
     const refused = await api(`/sessions/${other}/grants`, "POST", { userId: member, mode: "operate" });
     expect([refused.status, (await refused.json()).error]).toEqual([400, expect.stringContaining("给成员用")]);
     expect((await api(path + "/view", "POST", undefined, token)).ok).toBe(false);
-    cap("view");
+    await cap("view");
     expect((await fetch(app.baseUrl + "/remote/" + id + "/?token=viewer", { headers: { authorization: "Bearer " + token } })).ok).toBe(false);
     expect((await (await api("", "GET", undefined, token)).json()).sessions).toEqual([]);
     expect((await api(path + "/view", "POST", undefined, token)).ok).toBe(false);
@@ -88,7 +88,7 @@ describe("browser session grants", () => {
     await api(path + "/grants/" + grant.id, "PATCH", { mode: "operate" });
     await closed;
     expect((await api(path + "/view", "POST", undefined, token)).ok).toBe(false);
-    cap("operate");
+    await cap("operate");
     const operator = await connect(id);
     expect((await fetch(view.url, { headers: { cookie: view.cookie } })).ok).toBe(false);
     expect((await api(path + "/navigate", "POST", { url: "https://example.test/" }, token)).status).toBe(200);
@@ -121,7 +121,7 @@ describe("browser session grants", () => {
     expect(ownerView.ws.readyState).toBe(WebSocket.OPEN);
     ownerView.ws.close();
     expect((await fetch(operator.url, { headers: { cookie: operator.cookie } })).ok).toBe(false);
-    expect(all<{ action: string }>(app.db, "select action from audit_events where target=? order by id", id).map(r => r.action)).toEqual(["remote.grant","remote.grant","remote.revoke"]);
+    expect((await all<{ action: string }>(app.db, "select action from audit_events where target=? order by id", id)).map(r => r.action)).toEqual(["remote.grant","remote.grant","remote.revoke"]);
   });
 
   it("opens HTTP and WS after upgrading with a legacy /remote cookie", async () => {
@@ -151,20 +151,20 @@ describe("browser session grants", () => {
     const id = await open(), path = "/sessions/" + id + "/grants";
     const recipient = { userId: member, mode: "view" };
     expect((await api(path, "POST", { ...recipient, hours: 25 })).status).toBe(400);
-    createUser(app, { id: "offline", name: "未登录成员" });
-    run(app.db, `insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by)
+    await createUser(app, { id: "offline", name: "未登录成员" });
+    await run(app.db, `insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by)
       values('offline','remote.view','global','','allow','','owner')`);
-    cap("view");
+    await cap("view");
     expect((await api("/grant-candidates", "GET", undefined, token)).status).toBe(403);
     const candidates = await (await api("/grant-candidates")).json();
     expect(candidates.map((c: {id:string}) => c.id)).toEqual([member]);
     expect(Object.keys(candidates[0]).sort()).toEqual(["caps", "id", "name"]);
     expect(candidates[0].caps).toContain("remote.view");
     expect((await api(path, "POST", { ...recipient, userId: "offline" })).status).toBe(400);
-    updateUser(app, member, { disabled: true });
+    await updateUser(app, member, { disabled: true });
     expect(await (await api("/grant-candidates")).json()).toEqual([]);
     expect((await api(path, "POST", recipient)).status).toBe(400);
-    updateUser(app, member, { disabled: false });
+    await updateUser(app, member, { disabled: false });
     const start = Date.now();
     const grant = await (await api(path, "POST", recipient)).json();
     expect(Date.parse(grant.expiresAt)).toBeGreaterThanOrEqual(start + 2 * 3600_000);
@@ -178,8 +178,8 @@ describe("browser session grants", () => {
 
   it("registers the skill's opened tab with the run identity and detaches when the page closes; a member's run outside a sandbox has no browser", async () => {
     // A member's run outside any sandbox runs as omem's own system user: no browser, nothing to register.
-    const memberJob = createRun(app, { kind: "agent", title: "浏览器", spaceId: personalSpaceId(member), userId: member });
-    const memberPrep = prepareRun(app, { actor: { role: "assistant" }, runId: memberJob.id, spaceId: personalSpaceId(member), userId: member, profileId: "codex" });
+    const memberJob = await createRun(app, { kind: "agent", title: "浏览器", spaceId: personalSpaceId(member), userId: member });
+    const memberPrep = await prepareRun(app, { actor: { role: "assistant" }, runId: memberJob.id, spaceId: personalSpaceId(member), userId: member, profileId: "codex" });
     const script = join(import.meta.dirname, "../../../skills/library/desktop-control/scripts/browser.mjs");
     try {
       expect(memberPrep.mcp.env).not.toHaveProperty("OMEM_BROWSER_PROFILES");
@@ -187,11 +187,11 @@ describe("browser session grants", () => {
       expect((await api("/agent-browser", "POST", { profile: "demo", pageId: "PAGE1" }, memberPrep.token)).status).toBe(403);
       await expect(promisify(execFile)(process.execPath, [script, "open", "demo"], { env: { ...process.env, ...memberPrep.mcp.env } }))
         .rejects.toThrow(/这一轮没有浏览器/);
-    } finally { revokeToolToken(memberPrep.token); }
+    } finally { await revokeToolToken(memberPrep.token); }
 
     const spaceId = personalSpaceId("owner");
-    const job = createRun(app, { kind: "agent", title: "浏览器", spaceId, userId: "owner" });
-    const prep = prepareRun(app, { actor: { role: "assistant" }, runId: job.id, spaceId, userId: "owner", profileId: "codex" });
+    const job = await createRun(app, { kind: "agent", title: "浏览器", spaceId, userId: "owner" });
+    const prep = await prepareRun(app, { actor: { role: "assistant" }, runId: job.id, spaceId, userId: "owner", profileId: "codex" });
     const root = join(app.home, "remote", "profiles"), dir = join(root, "demo");
     const launched = ["--user-data-dir=" + dir];
     mkdirSync(dir, { recursive: true });
@@ -222,8 +222,8 @@ describe("browser session grants", () => {
       expect(calls.filter(args => args.includes("--probe-video")).length).toBeLessThanOrEqual(1);
       const list = await (await api("")).json();
       expect(list.sessions).toContainEqual(expect.objectContaining({ id: sessionId, runId: job.id, mine: true }));
-      expect(runEvents(app, job.id).filter(e => "link" in e.data && e.data.link === "#/remote/" + sessionId)).toHaveLength(1);
-      cap("view");
+      expect((await runEvents(app, job.id)).filter(e => "link" in e.data && e.data.link === "#/remote/" + sessionId)).toHaveLength(1);
+      await cap("view");
       expect((await (await api("", "GET", undefined, token)).json()).sessions.map((s: {id:string}) => s.id)).not.toContain(sessionId);
       // The owner's own browser reaches this machine: a member may watch it, never operate it.
       expect((await api("/sessions/" + sessionId + "/grants", "POST", { userId: member, mode: "operate" })).status).toBe(400);
@@ -236,20 +236,20 @@ describe("browser session grants", () => {
     } finally {
       delete process.env.FAKE_AAD_LOG;
       for (const client of ws.clients) client.terminate();
-      revokeToolToken(prep.token);
+      await revokeToolToken(prep.token);
       ws.close();
       cdp.close();
     }
   });
 
   it.each(["expiry", "disable", "close"])("disconnects a silent viewer on %s", async reason => {
-    cap("view");
+    await cap("view");
     const id = await open(), path = "/sessions/" + id;
     const grant = await (await api(path + "/grants", "POST", { userId: member, mode: "view" })).json();
     const view = await connect(id);
     const ended = once(view.ws, "close");
     if (reason === "expiry") await api(path + "/grants/" + grant.id, "PATCH", { hours: 0.00005 });
-    if (reason === "disable") updateUser(app, member, { disabled: true });
+    if (reason === "disable") await updateUser(app, member, { disabled: true });
     if (reason === "close") await api(path, "DELETE");
     const [code, closeReason] = await ended;
     if (reason !== "disable") {
@@ -259,17 +259,17 @@ describe("browser session grants", () => {
       expect(sessions).toContainEqual(expect.objectContaining({ id, grantId: grant.id, ended: expected }));
     }
     expect((await fetch(view.url, { headers: { cookie: view.cookie } })).ok).toBe(false);
-    if (reason === "disable") updateUser(app, member, { disabled: false });
+    if (reason === "disable") await updateUser(app, member, { disabled: false });
     if (reason === "close") {
-      const rows = all<{detail: string}>(app.db, "select detail from audit_events where target=? and action='remote.revoke'", id);
+      const rows = await all<{detail: string}>(app.db, "select detail from audit_events where target=? and action='remote.revoke'", id);
       expect(rows).toHaveLength(1);
       expect(JSON.parse(rows[0].detail)).toMatchObject({ sessionId: id, userId: member, mode: "view", reason: "session-ended" });
     }
   });
 
   it("delivers expiry on SSE only to the grantee even without a viewer and retains the reason for ten minutes", async () => {
-    createUser(app, { id: "unrelated", name: "其他成员" });
-    const unrelated = createApiToken(app, "unrelated");
+    await createUser(app, { id: "unrelated", name: "其他成员" });
+    const unrelated = await createApiToken(app, "unrelated");
     const controller = new AbortController();
     const streams = await Promise.all([token, unrelated, "test-owner"].map(async as => {
       const res = await fetch(app.baseUrl + "/api/events", { headers: { authorization: "Bearer " + as }, signal: controller.signal });
@@ -277,14 +277,14 @@ describe("browser session grants", () => {
     }));
     try {
       const id = await open();
-      cap("view");
+      await cap("view");
       const path = "/sessions/" + id + "/grants";
       const grant = await (await api(path, "POST", { userId: member, mode: "view", hours: 0.00005 })).json();
       const events: string[] = [];
       while (!events.join("").includes(grant.id)) events.push((await streams[0].read()).value!);
       expect(events.join("")).toContain('"ended":"expired"');
       // A public change marks the end of the segment on every other connection.
-      app.emit({ type: "changed", entity: "rule", id: "after-expiry" });
+      await app.emit({ type: "changed", entity: "rule", id: "after-expiry" });
       for (const stream of streams.slice(1)) {
         let body = "";
         while (!body.includes("after-expiry")) body += (await stream.read()).value;
@@ -292,9 +292,9 @@ describe("browser session grants", () => {
       }
       const memberSessions = async () => (await (await api("", "GET", undefined, token)).json()).sessions;
       const setAge = (ms: number) => run(app.db, "update remote_grants set revoked_at=? where id=?", new Date(Date.now()-ms).toISOString(), grant.id);
-      setAge(599_000);
+      await setAge(599_000);
       expect(await memberSessions()).toContainEqual(expect.objectContaining({ id, ended: "expired" }));
-      setAge(600_000);
+      await setAge(600_000);
       expect(await memberSessions()).not.toContainEqual(expect.objectContaining({ id }));
     } finally {
       controller.abort();

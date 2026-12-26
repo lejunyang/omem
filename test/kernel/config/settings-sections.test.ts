@@ -23,14 +23,14 @@ it("maps every schema key including optional settings, and reserves identity and
 });
 
 it("projects sections, rejects mixed writes atomically and audits changed keys without values", async () => {
-  const app = testApp();
+  const app = await testApp();
   app.config.shares.expiryDays = 7;
   app.config.notify.outletAskGrants.other = { mailbox: ["approval"] };
   app.config.notify.outlets.other = [];
   const server = await startServer(app, { port: 0, quiet: true });
   try {
-    createUser(app, { id: "reader", name: "用户", role: "observer" });
-    const headers = { authorization: "Bearer " + createApiToken(app, "reader") };
+    await createUser(app, { id: "reader", name: "用户", role: "observer" });
+    const headers = { authorization: "Bearer " + await createApiToken(app, "reader") };
     const get = (url: string) => server.inject({ url, headers });
     const put = (payload: object) => server.inject({ method: "PUT", url: "/api/settings", headers, payload });
     expect((await get("/api/me")).json().ownerName).toBe("主人");
@@ -85,14 +85,14 @@ it("projects sections, rejects mixed writes atomically and audits changed keys w
 });
 
 it("guards the review settings form; the old tier list is gone", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   try {
-    saveRole(app, { id: "delegator", name: "编码交办", scope: "global", permissions: ["code.delegate"] });
+    await saveRole(app, { id: "delegator", name: "编码交办", scope: "global", permissions: ["code.delegate"] });
     for (const [id, role, effect] of [["review-reader", "member", "allow"], ["coder", "delegator", "deny"]]) {
-      createUser(app, { id, role, name: id });
+      await createUser(app, { id, role, name: id });
       app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values(?,'settings.assistant.view','global','',?,'0','owner')").run(id, effect);
-      const headers = { authorization: "Bearer " + createApiToken(app, id) };
+      const headers = { authorization: "Bearer " + await createApiToken(app, id) };
       const get = (url: string) => server.inject({ url, headers });
       const reader = effect === "allow";
       expect((await get("/api/review-settings")).statusCode).toBe(reader ? 200 : 403);
@@ -121,7 +121,7 @@ it("guards the review settings form; the old tier list is gone", async () => {
 
 
 it("成员读插件列表、详情和改图标都能渲染权限，服务命令和目录仅本人可见", async () => {
-  const app = testApp();
+  const app = await testApp();
   const root = join(app.home, "plugins");
   const dir = join(root, "probe");
   mkdirSync(dir, { recursive: true });
@@ -132,8 +132,8 @@ it("成员读插件列表、详情和改图标都能渲染权限，服务命令�
   await loadPlugins(app, [{ dir: root, source: "data" }]);
   const server = await startServer(app, { port: 0, quiet: true });
   try {
-    createUser(app, { id: "reader", name: "用户", role: "observer" });
-    const headers = { authorization: "Bearer " + createApiToken(app, "reader") };
+    await createUser(app, { id: "reader", name: "用户", role: "observer" });
+    const headers = { authorization: "Bearer " + await createApiToken(app, "reader") };
     const grant = app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('reader',?,'global','','allow','0','owner')");
     grant.run("settings.ai.view");
     const url = "/api/plugins/probe";
@@ -161,10 +161,10 @@ it("成员读插件列表、详情和改图标都能渲染权限，服务命令�
 });
 
 it("旧 agents.manage 成员可改档案摘要，凭据、目录、私有记忆和档案原文只对本人可见", async () => {
-  const app = testApp();
-  saveRole(app, { id: "profiles", name: "档案管理", scope: "global", permissions: ["agents.manage"] });
-  createUser(app, { id: "manager", name: "成员", role: "profiles" });
-  const headers = { authorization: "Bearer " + createApiToken(app, "manager") };
+  const app = await testApp();
+  await saveRole(app, { id: "profiles", name: "档案管理", scope: "global", permissions: ["agents.manage"] });
+  await createUser(app, { id: "manager", name: "成员", role: "profiles" });
+  const headers = { authorization: "Bearer " + await createApiToken(app, "manager") };
   const url = "/api/agents/example";
   const rawUrl = "/api/library-files/agent/example";
   const privateFields = {
@@ -175,7 +175,7 @@ it("旧 agents.manage 成员可改档案摘要，凭据、目录、私有记忆�
   try {
     const summary = { name: "example", description: "示例", status: "draft", model: "example-model" };
     expect((await server.inject({ method: "PUT", url, payload: { ...summary, ...privateFields } })).statusCode).toBe(200);
-    const memory = remember(app, { spaceId: "personal", kind: "fact", content: "档案的专属记忆", createdBy: "user", agent: "example" });
+    const memory = await remember(app, { spaceId: "personal", kind: "fact", content: "档案的专属记忆", createdBy: "user", agent: "example" });
     expect((await server.inject({ url: "/api/agents", headers })).json()).toContainEqual({ ...summary, canEdit: true, canDelete: true });
     expect((await server.inject({ url, headers })).json()).toEqual(summary);
     for (const field of ["cwd", "mcp", "fullAccess", "mcpServers", "prompt"]) {
@@ -199,8 +199,8 @@ it("旧 agents.manage 成员可改档案摘要，凭据、目录、私有记忆�
     const roleUrl = "/api/roles/reviewer";
     const roleText = roleSourceText("reviewer") + "\n本人给评审的私有指令\n";
     const role = saveRoleOverride(app, "reviewer", roleText);
-    const roleMemory = remember(app, { spaceId: "personal", kind: "fact", content: "评审的专属记忆", createdBy: "user", agent: "reviewer" });
-    const proposal = createProposal(app, { target: "reviewer", kind: "prompt", title: "调整评审重点", reason: "复盘建议", content: { prompt: "私有建议正文" }, runId: null });
+    const roleMemory = await remember(app, { spaceId: "personal", kind: "fact", content: "评审的专属记忆", createdBy: "user", agent: "reviewer" });
+    const proposal = await createProposal(app, { target: "reviewer", kind: "prompt", title: "调整评审重点", reason: "复盘建议", content: { prompt: "私有建议正文" }, runId: null });
     app.config.agents.roles.reviewer = "example";
     app.config.agents.roleModels.reviewer = { example: { model: "example-model", effort: "high" } };
     const roleRow = { name: role.name, description: role.description };
@@ -218,10 +218,10 @@ it("旧 agents.manage 成员可改档案摘要，凭据、目录、私有记忆�
 });
 
 it("整机诊断仅本人可读，旧 settings.manage 权限不能读取私有失败运行和设备地址", async () => {
-  const app = testApp();
-  saveRole(app, { id: "settings-admin", name: "设置管理", scope: "global", permissions: ["settings.manage"] });
-  createUser(app, { id: "manager", name: "成员", role: "settings-admin" });
-  const headers = { authorization: "Bearer " + createApiToken(app, "manager") };
+  const app = await testApp();
+  await saveRole(app, { id: "settings-admin", name: "设置管理", scope: "global", permissions: ["settings.manage"] });
+  await createUser(app, { id: "manager", name: "成员", role: "settings-admin" });
+  const headers = { authorization: "Bearer " + await createApiToken(app, "manager") };
   savePeers(app, [{ id: "device", url: "https://device.example.org", token: "fixture", addedAt: "2026-01-01" }]);
   app.db.prepare("insert into runs(id,kind,status,title,error,space_id,user_id,created_at) values('past','agent','failed','私有任务','示例错误','personal','owner','2026-01-01')").run();
   const server = await startServer(app, { port: 0, quiet: true });
@@ -242,11 +242,11 @@ it("整机诊断仅本人可读，旧 settings.manage 权限不能读取私有�
 });
 
 it("checks section grants on the card APIs and omits host settings from member responses", async () => {
-  const app = testApp();
+  const app = await testApp();
   const server = await startServer(app, { port: 0, quiet: true });
   try {
-    createUser(app, { id: "cards", name: "成员" });
-    const headers = { authorization: "Bearer " + createApiToken(app, "cards") };
+    await createUser(app, { id: "cards", name: "成员" });
+    const headers = { authorization: "Bearer " + await createApiToken(app, "cards") };
     const get = (url: string) => server.inject({ url, headers });
     for (const route of Object.values(ownerControls).flat()) expect(ROUTE_RULES[route], route).toBe("owner");
     const groups = {
@@ -261,10 +261,10 @@ it("checks section grants on the card APIs and omits host settings from member r
       app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('cards',?,'global','','allow','0','owner')").run(`settings.${area}.view`);
       for (const url of urls) expect((await get(url)).statusCode, url).toBe(200);
     }
-    createSpace(app, { id: "proj", name: "项目" });
-    addMember(app, "proj", "cards", "reader");
+    await createSpace(app, { id: "proj", name: "项目" });
+    await addMember(app, "proj", "cards", "reader");
     for (const id of ["shown", "hidden"]) {
-      const src = upsertSource(app, { spaceId: "proj", kind: "chat", uri: `lark:${id}`, title: id, text: "一段聊天" });
+      const src = await upsertSource(app, { spaceId: "proj", kind: "chat", uri: `lark:${id}`, title: id, text: "一段聊天" });
       app.db.prepare("insert into lark_cursors(chat_id,name) values(?,?)").run(id,id);
       if (id === "hidden") app.db.prepare("update sources set visibility='restricted' where id=?").run(src.id);
     }

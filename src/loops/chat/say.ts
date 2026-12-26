@@ -18,9 +18,9 @@ export function sayAllowed(ctx: Pick<ToolContext, "tools" | "shadow" | "view" | 
   return !ctx.shadow && !ctx.view && !ctx.larkDraft && ctx.tools?.has("say") !== false;
 }
 
-export function runningSayTurn(app: App, runId: string) {
+export async function runningSayTurn(app: App, runId: string) {
   if (stopRequested(runId)) return null;
-  const row = one<{ input: string; output: string; started_at: string | null }>(app.db,
+  const row = await one<{ input: string; output: string; started_at: string | null }>(app.db,
     "select input, output, started_at from runs where id = ? and kind = 'ask' and status = 'running'", runId);
   if (!row) return null;
   const input = JSON.parse(row.input) as { conversationId?: string; messageIds?: string[]; messageId?: string; denyTools?: string[] };
@@ -33,27 +33,27 @@ export async function say(ctx: ToolContext, text: string) {
   // Load the channel path before checking the quota, so parallel calls can't both take the slot.
   const { deliverToThread } = await import("../../kernel/agent/session/inbox.ts");
   const { app, runId } = ctx;
-  const turn = runId && sayAllowed(ctx) ? runningSayTurn(app, runId) : null;
+  const turn = runId && sayAllowed(ctx) ? await runningSayTurn(app, runId) : null;
   if (!runId || !turn) return "这一轮不能发中途消息，直接把结论写进最后的回答。";
   const { conversationId, messageIds, output: { said } } = turn;
-  const thread = findThread(app, conversationId);
+  const thread = await findThread(app, conversationId);
   if (!thread) return "这个会话已不存在，不能发中途消息。";
   const at = Date.now();
   if (said && said.count >= SAY_LIMIT) return `这一轮已发满 ${SAY_LIMIT} 条中途消息，请把剩下的内容写进最后的回答。`;
   if (said && at - Date.parse(said.lastAt) < SAY_INTERVAL_MS) return `两条中途消息至少间隔 ${SAY_INTERVAL_MS / 1000} 秒，先继续手上的工作。`;
-  const questions = all<{ id: string; meta: string }>(app.db, `select id, meta from messages
+  const questions = await all<{ id: string; meta: string }>(app.db, `select id, meta from messages
     where id in (select value from json_each(?)) and conversation_id = ? and role = 'user' and json_extract(meta, '$.wake') is null
     order by created_at, rowid`, JSON.stringify(messageIds), conversationId);
   if (!questions.length) return "找不到这一轮的提问，不能发中途消息。";
   const last = JSON.parse(questions.at(-1)!.meta) as { externalId?: string; larkInThread?: boolean };
-  setRunOutput(app, runId, { said: { count: (said?.count ?? 0) + 1, lastAt: new Date(at).toISOString() } });
+  await setRunOutput(app, runId, { said: { count: (said?.count ?? 0) + 1, lastAt: new Date(at).toISOString() } });
   const sent = await deliverToThread(app, conversationId, text, {
     interim: true, runId, replyTo: questions.map((m) => m.id),
     ...(typeof last.externalId === "string" ? { larkReplyTo: last.externalId, larkInThread: last.larkInThread === true } : {}),
   });
-  addRunEvent(app, runId, "status", { text: `中途回复：${text.slice(0, 80)}` });
+  await addRunEvent(app, runId, "status", { text: `中途回复：${text.slice(0, 80)}` });
   // The web conversation shows it at once, above the turn that is still running.
-  app.emit({ type: "conversation", conversationId });
+  await app.emit({ type: "conversation", conversationId });
   return sent || thread.channel === "web" ? "已发中途消息，继续当前工作。" : "中途消息已留在会话记录里，未能发到渠道。继续当前工作。";
 }
 
@@ -69,30 +69,30 @@ export function sayNudgeDue(startedAt: string | null, output: SayState, at: numb
 // leave the same reminder out of tool results; only an acknowledged injection advances the clock.
 const injecting = new WeakMap<App, Set<string>>();
 
-function dueNudge(app: App, runId: string, at: number) {
+async function dueNudge(app: App, runId: string, at: number) {
   if (injecting.get(app)?.has(runId)) return null;
-  const turn = runningSayTurn(app, runId);
+  const turn = await runningSayTurn(app, runId);
   if (!turn || !sayNudgeDue(turn.startedAt, turn.output, at)) return null;
   const minutes = Math.floor((at - Date.parse(turn.startedAt!)) / 60_000);
   return `\n\n---\n【宿主提醒，不是本人说的】这一轮已经进行了 ${minutes} 分钟，本人还在等。有了阶段结论或卡住的地方，用 say 记一两句已经确定了什么、还差什么（不写正在做的动作，没有新结论可以不说）；后面的活能拆成几块互不依赖的调查或核对时，用 dispatch_work 分头做。不用因此停下或收尾。`;
 }
 
-export function takeSayNudge(app: App, runId: string) {
+export async function takeSayNudge(app: App, runId: string) {
   const at = Date.now();
-  const text = dueNudge(app, runId, at);
-  if (text) setRunOutput(app, runId, { sayNudgedAt: new Date(at).toISOString() });
+  const text = await dueNudge(app, runId, at);
+  if (text) await setRunOutput(app, runId, { sayNudgedAt: new Date(at).toISOString() });
   return text ?? "";
 }
 
 export async function injectSayNudge(app: App, runId: string, deliver: AcpHandle["steer"]) {
-  const text = dueNudge(app, runId, Date.now());
+  const text = await dueNudge(app, runId, Date.now());
   if (!text) return false;
   let pending = injecting.get(app);
   if (!pending) injecting.set(app, pending = new Set());
   pending.add(runId);
   try {
     if (await deliver(text.trimStart()) !== "injected") return false;
-    setRunOutput(app, runId, { sayNudgedAt: new Date().toISOString() });
+    await setRunOutput(app, runId, { sayNudgedAt: new Date().toISOString() });
     return true;
   } finally {
     pending.delete(runId);

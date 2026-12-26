@@ -17,10 +17,10 @@ function keepFirst(a: Candidate, b: Candidate) {
 }
 
 /** 只扫一遍检索记录。结果里的完整页面引用同时限定空间和路径。返回过但没打开的页也记在表里。 */
-function pageUsage(app: App, since: string, until: string) {
+async function pageUsage(app: App, since: string, until: string) {
   const usage = new Map<string, Usage>();
   type Log = { at: string; query: string; results: string; opened: string; cited: string };
-  for (const row of iterate<Log>(app.db, `select at, query, results, opened, cited from search_log
+  for await (const row of iterate<Log>(app.db, `select at, query, results, opened, cited from search_log
     where purpose = 'answer' and at >= ? and at <= ? order by at desc, id`, since, until)) {
     const opened: string[] = JSON.parse(row.opened), cited: string[] = JSON.parse(row.cited);
     let words: string[] | undefined;
@@ -112,13 +112,13 @@ function headings(page: Page) {
   return titles;
 }
 
-export function pageDuplicates(app: App, at: number) {
+export async function pageDuplicates(app: App, at: number) {
   const since = new Date(at - DEMAND_DAYS * 86400_000).toISOString(), until = new Date(at).toISOString();
-  const usage = pageUsage(app, since, until);
-  return function* duplicatePairs(spaceId: string) {
-    const pages = all<Page>(app.db, `select p.id, p.slug, p.kind, p.title, p.body, p.asks, p.created_at,
+  const usage = await pageUsage(app, since, until);
+  return async function* duplicatePairs(spaceId: string) {
+    const pages = (await all<Page>(app.db, `select p.id, p.slug, p.kind, p.title, p.body, p.asks, p.created_at,
       coalesce((select sum(n) from page_reads r where r.space_id = p.space_id and r.slug = p.slug and day >= ? and day <= ?), 0) reads
-      from pages p where p.space_id = ?`, since.slice(0, 10), until.slice(0, 10), spaceId)
+      from pages p where p.space_id = ?`, since.slice(0, 10), until.slice(0, 10), spaceId))
       .filter(p => isWikiKnowledgePage(spaceId, p.slug, p.kind))
       .map(p => {
         const u = usage.get("page:" + p.id);

@@ -18,7 +18,7 @@ import { directExperience, recordCase } from "../../../src/loops/intake/watch-tr
 afterEach(() => { vi.useRealTimers(); syncModules({}); });
 
 it("五个真实入口沿用迁移之前的提示字节及各自预算", async () => {
-  const app = testApp();
+  const app = await testApp();
   try {
     // The digests below were taken with times shown in this zone; the runner's own zone must not change them.
     // Message times in a watched batch follow the process zone (session/history.ts), the rest the configured one.
@@ -26,23 +26,23 @@ it("五个真实入口沿用迁移之前的提示字节及各自预算", async (
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-07-01T06:00:00Z"));
     const chatId = "oc_case", chatName = "测试群", spaceId = "personal";
-    const d = defaultContext(app);
-    const c = saveContext(app, { id: "ctx_book", userId: "owner", kind: "place", name: "值班", chats: [chatId], spaceId });
+    const d = await defaultContext(app);
+    const c = await saveContext(app, { id: "ctx_book", userId: "owner", kind: "place", name: "值班", chats: [chatId], spaceId });
     const book = "逐字核对。".repeat(1100);
-    for (const ctx of [c, d]) upsertSource(app, { spaceId, kind: "work", uri: "work/" + playbookPath(ctx), title: "经验", text: book });
+    for (const ctx of [c, d]) await upsertSource(app, { spaceId, kind: "work", uri: "work/" + playbookPath(ctx), title: "经验", text: book });
     for (let i = 0; i < 9; i++) {
-      const id = recordCase(app, c, { chatId, chatName, runId: null, asker: "甲", ask: "联调联络单" + i, decision: "quiet", reason: "已答" });
-      run(app.db, "update reply_samples set id=?, chat_kind=?, created_at=? where id=?", "rs_case" + i,
+      const id = await recordCase(app, c, { chatId, chatName, runId: null, asker: "甲", ask: "联调联络单" + i, decision: "quiet", reason: "已答" });
+      await run(app.db, "update reply_samples set id=?, chat_kind=?, created_at=? where id=?", "rs_case" + i,
         i === 8 ? "item" : "group", new Date(Date.now() - (8 - i) * 1000).toISOString(), id);
     }
     const m = { id: "om_question", sender: "甲", senderId: "ou_a", text: "联调联络单", atMs: Date.now(), topicId: null, quoted: null, sourceId: null, ref: null };
     const input = { chatId, chatName, chatKind: "group" as const, topicId: null, spaceId, messages: [m], messageIds: [m.id] };
     const channel = mentionChannel("lark");
     const material = await triageMaterial(app, "owner", channel, input);
-    const from = createRun(app, { kind: "mention", userId: "owner", spaceId, title: "分诊" });
+    const from = await createRun(app, { kind: "mention", userId: "owner", spaceId, title: "分诊" });
     const t = { action: "handle" as const, what: "联调", handler: "assistant", urgency: "normal" as const, canProgress: false, reason: "核对", by: "设置" as const };
-    const handling = startHandling(app, channel, from, input, [m], t, null, material);
-    const meeting = listenMeetingHead(app, c.id, false);
+    const handling = await startHandling(app, channel, from, input, [m], t, null, material);
+    const meeting = await listenMeetingHead(app, c.id, false);
     const batch = await watchedMaterial(app, [{ id: "m_case", role: "user", createdAt: new Date().toISOString(), text: m.text, meta: { speaker: m.sender, chatId } }],
       { listening: c, focus: undefined }, async () => ({ memoriesFor: async () => "" }));
     const direct = await directExperience(app, { chatId, text: m.text, userId: "owner", guest: false });
@@ -67,34 +67,34 @@ it("五个真实入口沿用迁移之前的提示字节及各自预算", async (
           "triage": "370cefdd0acf8ad6fb31879835b1639911279d1a54240f14452dae9b621b1b61",
         }
       `);
-  } finally { app.events.emit("close"); app.db.close(); rmSync(app.home, { force: true, recursive: true }); }
+  } finally { await app.events.emit("close"); app.db.close(); rmSync(app.home, { force: true, recursive: true }); }
 });
 
 it.each(["cases", "intake"])("关闭 %s：四个端口不取数，不初始化默认关注；旧分诊材料的同名段也不进入处理任务", async off => {
-  const app = testApp();
+  const app = await testApp();
   try {
-    const c = saveContext(app, { id: "ctx_quiet", userId: "owner", kind: "place", chats: ["oc_quiet"], spaceId: "personal" });
-    const from = createRun(app, { kind: "mention", userId: "owner", spaceId: "personal", title: "旧分诊" });
+    const c = await saveContext(app, { id: "ctx_quiet", userId: "owner", kind: "place", chats: ["oc_quiet"], spaceId: "personal" });
+    const from = await createRun(app, { kind: "mention", userId: "owner", spaceId: "personal", title: "旧分诊" });
     syncModules(off === "cases" ? { context: { disabled: ["cases"] } } : { modules: { disabled: ["intake"] } });
     const { caseSite } = await import("../../../src/loops/intake/injection.ts");
     const { watchExperience } = await import("../../../src/loops/intake/watch-trial.ts");
     const never = vi.fn((): never => { throw new Error("关着仍在取数"); });
     const blocked = new Proxy(app, { get: never });
-    const site = caseSite(blocked, "owner", "personal", null);
-    expect(site.taskNear({ text: "问题" })).toBe("");
-    expect(site.taskBook("triage", never)).toBe("");
-    expect(site.taskBook("handling", never)).toBe("");
-    expect(site.taskBook("meeting", never)).toBe("");
-    expect(site.turnNear({ text: "问题", contextId: c.id })).toEqual({ text: "", ids: [] });
-    expect(site.turnBook(c)).toBe("");
+    const site = await caseSite(blocked, "owner", "personal", null);
+    expect(await site.taskNear({ text: "问题" })).toBe("");
+    expect(await site.taskBook("triage", never)).toBe("");
+    expect(await site.taskBook("handling", never)).toBe("");
+    expect(await site.taskBook("meeting", never)).toBe("");
+    expect(await site.turnNear({ text: "问题", contextId: c.id })).toEqual({ text: "", ids: [] });
+    expect(await site.turnBook(c)).toBe("");
     expect((await watchExperience(blocked, c, { text: "问题" })).picked.cases).toEqual([]);
     expect(await directExperience(blocked, { chatId: "oc_quiet", text: "问题", userId: "owner", guest: false })).toBeNull();
     expect(never).not.toHaveBeenCalled();
     const input = { chatId: "oc_quiet", chatName: "示例", chatKind: "group" as const, topicId: null, messageIds: ["om_q"] };
     const message = { id: "om_q", sender: "甲", senderId: null, text: "问题", atMs: Date.now(), topicId: null, quoted: null, sourceId: null, ref: null };
     const t = { action: "handle" as const, what: "", handler: "assistant", urgency: "normal" as const, canProgress: false, reason: "", by: "设置" as const };
-    const task = startHandling(app, mentionChannel("lark"), from, input, [message], t, null, { 相近的案例: "不应带入旧案例", 有人找你的经验: "不应带入旧经验", 其他: "应该保留的材料" }).input.task;
+    const task = (await startHandling(app, mentionChannel("lark"), from, input, [message], t, null, { 相近的案例: "不应带入旧案例", 有人找你的经验: "不应带入旧经验", 其他: "应该保留的材料" })).input.task;
     expect(task).not.toContain("不应带入");
     expect(task).toContain("应该保留的材料");
-  } finally { app.events.emit("close"); app.db.close(); rmSync(app.home, { force: true, recursive: true }); }
+  } finally { await app.events.emit("close"); app.db.close(); rmSync(app.home, { force: true, recursive: true }); }
 });

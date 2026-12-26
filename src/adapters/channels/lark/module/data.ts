@@ -5,10 +5,10 @@ type LarkSchedule = NonNullable<ModuleManifest["schedules"]>[number];
 
 const schedule = (id: string, cron: string, enabled: boolean, label: string): LarkSchedule => ({
   id, kind: id, cron, enabled, label,
-  run(app, s) {
+  async run(app, s) {
     const run = bound.schedules?.[id];
     if (!run) throw new Error(`飞书模块的实现还没加载（src/app/module-code.ts），定时任务 ${id} 用不了`);
-    return run(app, s);
+    return await run(app, s);
   },
 });
 

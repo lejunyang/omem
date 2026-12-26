@@ -6,9 +6,9 @@ import { queryBrowserSkills, queryBrowserSources, type BrowserContextScope, type
 export type BrowserContextJob = { op: "browser-context"; url: string; scope: BrowserContextScope; libraryDir: string; skills: boolean; outsideSkills: string[] };
 
 export async function queryBrowserContext(db: Db, job: BrowserContextJob) {
-  const result = queryBrowserSources(db, job.url, job.scope);
+  const result = await queryBrowserSources(db, job.url, job.scope);
   if (!job.skills) return result;
-  const candidates = queryBrowserSkills(db, job.url, job.scope.userId);
+  const candidates = await queryBrowserSkills(db, job.url, job.scope.userId);
   if (!candidates.length) return result;
   const { readRaw, splitFrontmatter } = await import("../../../kernel/agent/prompt/specs.ts");
   const outside = new Set(job.outsideSkills);

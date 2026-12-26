@@ -43,7 +43,7 @@ export async function resolveMeetingId(app: App, ref: string, no: string, startM
   const sec = (t: number) => String(Math.floor(t / 1000));
   const from = (Number.isFinite(startMs) ? startMs : Date.now()) - 3600_000;
   const d = await botCall(ref, "GET", "/open-apis/vc/v1/meetings/list_by_no", { params: { meeting_no: no, start_time: sec(from), end_time: sec(Date.now() + 600_000), page_size: 20 } });
-  sample(app, "list-by-no", d);
+  await sample(app, "list-by-no", d);
   const list = (d?.meeting_briefs ?? d?.items ?? []) as Record<string, unknown>[];
   const hit = (Array.isArray(list) ? list : []).filter((b) => !b.meeting_no || str(b.meeting_no) === no).at(-1);
   return str(hit?.id ?? hit?.meeting_id);
@@ -89,13 +89,13 @@ export async function fetchEvents(app: App, row: Row, reader: string, token: str
     if (reader === "user") {
       const v = await larkCli(["vc", "+meeting-events", "--as", "user", "--meeting-id", row.meeting_id, "--page-all", "--format", "json", ...(next ? ["--page-token", next] : [])], 60_000);
       const d = v?.data ?? v;
-      sample(app, "events:user", v);
+      await sample(app, "events:user", v);
       events.push(...normalize(d));
       next = str(d?.page_token) ?? next;
     } else {
       for (let page = 0; page < 20; page++) {
         const d = await botCall(reader.slice(4), "GET", "/open-apis/vc/v1/bots/events", { params: { meeting_id: row.meeting_id, page_size: 100, ...(next ? { page_token: next } : {}) } });
-        sample(app, "events:bot", d);
+        await sample(app, "events:bot", d);
         events.push(...normalize(d));
         next = str(d?.page_token) ?? next;
         if (!d?.has_more) break;
@@ -146,14 +146,14 @@ export function person(it: Record<string, any>, e: NormEvent): Person | null {
  * each kind, cut to 20 000 characters, in kv `lark_meeting_samples`). Read it with
  * `select value from kv where key = 'lark_meeting_samples'`.
  */
-export function sample(app: App, kind: string, value: unknown) {
+export async function sample(app: App, kind: string, value: unknown) {
   try {
-    const all_ = json<Record<string, { at: string; value: string }>>(one<{ value: string }>(app.db, "select value from kv where key = 'lark_meeting_samples'")?.value, {});
+    const all_ = json<Record<string, { at: string; value: string }>>((await one<{ value: string }>(app.db, "select value from kv where key = 'lark_meeting_samples'"))?.value, {});
     const text = JSON.stringify(value);
     // An empty page says little: keep the last one that had events.
     if (/^events:/.test(kind) && all_[kind] && !/"event_id"|"_items"/.test(text)) return;
     all_[kind] = { at: now(), value: text.slice(0, 20_000) };
-    run(app.db, "insert into kv(key,value) values('lark_meeting_samples', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(all_));
+    await run(app.db, "insert into kv(key,value) values('lark_meeting_samples', ?) on conflict(key) do update set value = excluded.value", JSON.stringify(all_));
   } catch {}
 }
 export const log = (text: string) => console.log(`[omem] 会议：${text}`);

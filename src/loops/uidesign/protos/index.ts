@@ -15,6 +15,7 @@
  * (`holder_run_id`) and the preview is recorded under it, so its link stays the same.
  */
 
+import { seqMap } from "../../../core/seq.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -73,8 +74,8 @@ function optionsTask(options: ProtoOption[]): string {
 }
 
 /** May this person start a prototype in this repository, and work on one there. */
-function mayProto(app: App, userId: string, repo: string) {
-  return userId === OWNER || can(app, userId, "uidesign.proto", repo);
+async function mayProto(app: App, userId: string, repo: string) {
+  return userId === OWNER || await can(app, userId, "uidesign.proto", repo);
 }
 
 /**
@@ -84,12 +85,12 @@ function mayProto(app: App, userId: string, repo: string) {
 export async function startProto(app: App, s: StartInput): Promise<{ proto: UiProto; runId: string }> {
   const { previewCommands } = await import("../../../kernel/preview/previews.ts");
   const carrier = s.carrier ?? "repo";
-  let repo = getSpace(app, s.repoSpace);
+  let repo = await getSpace(app, s.repoSpace);
   let home: string | null = null;
   if (carrier === "page") {
     // A standalone page: the prototype workspace the space (or its business space) names; no repoProto needed.
     const { playgroundFor, playgroundGaps } = await import("./playground.ts");
-    const pg = playgroundFor(app, repo.id);
+    const pg = await playgroundFor(app, repo.id);
     if (!pg) throw new HttpError(400, `空间 ${repo.name}（${repo.id}）还没有原型工作区：在它（或所属业务空间）的设置里加 uidesign.playground，指向团队的原型工作区仓库空间`);
     const gaps = playgroundGaps(pg.repo, pg.cfg, pg.repo ? previewCommands(pg.repo.settings) : []);
     if (gaps.length) throw new HttpError(400, `原型工作区还不能出独立页面：\n- ${gaps.join("\n- ")}`);
@@ -99,7 +100,7 @@ export async function startProto(app: App, s: StartInput): Promise<{ proto: UiPr
     const gaps = repoProtoGaps(repo, previewCommands(repo.settings));
     if (gaps.length) throw new HttpError(400, `仓库空间 ${repo.name}（${repo.id}）还不能出原型：\n- ${gaps.join("\n- ")}\n仓库空间的设置里补上 uidesign.repoProto（原型约定）后再发起。${repo.kind === "repo" ? "" : "和现有代码没关系的页面可以用 carrier=page 做独立页面。"}`);
   }
-  if (!mayProto(app, s.userId, repo.id)) throw new HttpError(403, `${userName(app, s.userId)}在 ${repo.name} 没有“发起原型”的权限（uidesign.proto），请本人在成员设置里按仓库打开`);
+  if (!await mayProto(app, s.userId, repo.id)) throw new HttpError(403, `${await userName(app, s.userId)}在 ${repo.name} 没有“发起原型”的权限（uidesign.proto），请本人在成员设置里按仓库打开`);
   if (s.userId !== OWNER) {
     const { sandboxSupport } = await import("../../../kernel/agent/sandbox/sandbox.ts");
     const sb = sandboxSupport();
@@ -112,7 +113,7 @@ export async function startProto(app: App, s: StartInput): Promise<{ proto: UiPr
   let options = s.options ?? [];
   if (s.brief && /^udb[\w-]+$/.test(s.brief.trim())) {
     const { readBrief } = await import("../briefs.ts");
-    const b = readBrief(app, s.userId, s.brief.trim());
+    const b = await readBrief(app, s.userId, s.brief.trim());
     briefId = b.id;
     designer = b.designer;
     itemId ??= b.itemId;
@@ -126,30 +127,30 @@ export async function startProto(app: App, s: StartInput): Promise<{ proto: UiPr
   const id = newId("udp");
   const at = now();
   const space = home ?? repo.parentId ?? repo.id;
-  run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at)
+  await run(app.db, `insert into uidesign_protos(id,space_id,repo_space_id,title,request,created_by,conversation_id,item_id,brief_id,designer,carrier,branch,base,status,version,confirmed_version,preview_id,holder_run_id,run_id,session_id,handoff,created_at,updated_at)
     values(?,?,?,?,?,?,?,?,?,?,?,?,null,'drafting',0,null,null,null,null,null,null,?,?)`,
     id, space, repo.id, s.title, request, s.userId, s.conversationId ?? null, itemId, briefId, designer, carrier, `proto/${id}`, at, at);
-  const r = queueTurn(app, getProto(app, id), null, s.fromBranch);
-  return { proto: getProto(app, id), runId: r };
+  const r = await queueTurn(app, await getProto(app, id), null, s.fromBranch);
+  return { proto: await getProto(app, id), runId: r };
 }
 
 /** A later request for the same prototype: the same agent session, workspace and dev server. */
-export function continueProto(app: App, userId: string, id: string, text: string): { proto: UiProto; runId: string } {
-  const p = getProto(app, id);
-  if (!readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
-  if (userId !== p.createdBy && userId !== p.designer && !mayProto(app, userId, p.repoSpaceId)) throw new HttpError(403, "只有发起人、简报里的设计同学或有“发起原型”权限的人能让处理者接着改");
+export async function continueProto(app: App, userId: string, id: string, text: string): Promise<{ proto: UiProto; runId: string }> {
+  const p = await getProto(app, id);
+  if (!await readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
+  if (userId !== p.createdBy && userId !== p.designer && !await mayProto(app, userId, p.repoSpaceId)) throw new HttpError(403, "只有发起人、简报里的设计同学或有“发起原型”权限的人能让处理者接着改");
   if (p.status === "dropped") throw new HttpError(409, "这个原型已经放弃了");
-  const busy = p.runId ? one<{ status: string }>(app.db, "select status from runs where id = ?", p.runId)?.status : null;
+  const busy = p.runId ? (await one<{ status: string }>(app.db, "select status from runs where id = ?", p.runId))?.status : null;
   if (busy === "queued" || busy === "running") throw new HttpError(409, `处理者还在做上一个要求（运行 ${p.runId}），做完再提`);
-  return { proto: getProto(app, id), runId: queueTurn(app, p, text.trim()) };
+  return { proto: await getProto(app, id), runId: await queueTurn(app, p, text.trim()) };
 }
 
-function queueTurn(app: App, p: UiProto, ask: string | null, fromBranch?: string): string {
-  const r = createRun(app, {
+async function queueTurn(app: App, p: UiProto, ask: string | null, fromBranch?: string): Promise<string> {
+  const r = await createRun(app, {
     kind: "agent", spaceId: p.repoSpaceId, userId: p.createdBy, title: `原型：${truncate(p.title, 60)}${ask ? "（接着改）" : ""}`,
     input: { spec: PROTOTYPER, task: ask ?? p.request, uidesignProto: { id: p.id, ...(ask ? { ask } : {}), ...(fromBranch ? { fromBranch } : {}) }, spaces: [...new Set([p.spaceId, p.repoSpaceId])] },
   });
-  touch(app, p.id, { runId: r.id });
+  await touch(app, p.id, { runId: r.id });
   return r.id;
 }
 
@@ -160,14 +161,14 @@ const branchTip = (root: string, branch: string) => git(root, ["rev-parse", "--v
  * run, which becomes the holder) with the prototype's branch checked out: made from `fromBranch` (or
  * the repository's main line) the first time.
  */
-function ensureWorkspace(app: App, p: UiProto, runId: string, repo: Space, fromBranch: string | undefined, log: (t: string) => void): WorktreeRef {
+async function ensureWorkspace(app: App, p: UiProto, runId: string, repo: Space, fromBranch: string | undefined, log: (t: string) => void): Promise<WorktreeRef> {
   if (p.holderRunId) {
-    const wt = ((getRunSafe(app, p.holderRunId)?.output.worktrees ?? []) as WorktreeRef[]).find((w) => w.space === repo.id);
+    const wt = (((await getRunSafe(app, p.holderRunId))?.output.worktrees ?? []) as WorktreeRef[]).find((w) => w.space === repo.id);
     if (wt && existsSync(wt.path) && (!wt.slot || leasedTo(app, wt.slot) === p.holderRunId)) return wt;
   }
   const root = repo.rootPath!;
   const path = join(app.runsDir, runId, "work", repo.id);
-  const slot = leaseWorkspace(app, repo, runId, path, log);
+  const slot = await leaseWorkspace(app, repo, runId, path, log);
   let base = p.base;
   const tip = branchTip(root, p.branch);
   if (!tip && !base) {
@@ -194,15 +195,15 @@ function ensureWorkspace(app: App, p: UiProto, runId: string, repo: Space, fromB
     if (!tip) git(root, ["branch", p.branch, base!]);
   }
   const wt: WorktreeRef = { space: repo.id, path, branch: p.branch, base: base ?? tip!, ...(slot ? { slot: slot.path } : {}) };
-  touch(app, p.id, { holderRunId: runId, base: base ?? tip! });
-  setRunOutput(app, runId, { worktrees: [wt] });
+  await touch(app, p.id, { holderRunId: runId, base: base ?? tip! });
+  await setRunOutput(app, runId, { worktrees: [wt] });
   log(`原型的工作区：${workDirOf(wt)}（分支 ${p.branch}）`);
   return wt;
 }
 
-function getRunSafe(app: App, id: string) {
+async function getRunSafe(app: App, id: string) {
   try {
-    return getRun(app, id);
+    return await getRun(app, id);
   } catch {
     return null;
   }
@@ -212,11 +213,11 @@ function getRunSafe(app: App, id: string) {
 async function ensurePreview(app: App, p: UiProto, holder: string, cfg: RepoProto): Promise<{ id: string | null; note: string }> {
   const { previewRoute, startPreview, previewBasePath } = await import("../../../kernel/preview/previews.ts");
   const id = p.previewId ?? `pv${randomBytes(6).toString("hex")}`;
-  const state = previewRoute(app, id).state;
+  const state = (await previewRoute(app, id)).state;
   if (state === "running" || state === "starting") return { id, note: `预览在跑（${previewBasePath(id)}），改完的文件开发服务会热更新。` };
   try {
-    startPreview(app, { run: holder, space: p.repoSpaceId, name: cfg.command }, id);
-    touch(app, p.id, { previewId: id });
+    await startPreview(app, { run: holder, space: p.repoSpaceId, name: cfg.command }, id);
+    await touch(app, p.id, { previewId: id });
     return { id, note: `已用预览命令“${cfg.command}”起开发服务（预览 ${id}），交版本时宿主会按场景打开检查。` };
   } catch (e) {
     return { id: p.previewId, note: `预览没起来：${(e as Error).message}。交版本时场景没法检查，先在工作区里自己跑起来看。` };
@@ -227,16 +228,16 @@ async function ensurePreview(app: App, p: UiProto, holder: string, cfg: RepoProt
 export async function runProtoTurn(ctx: RunContext) {
   const { app } = ctx;
   const mark = ctx.run.input.uidesignProto as { id: string; ask?: string; fromBranch?: string };
-  let p = getProto(app, mark.id);
+  let p = await getProto(app, mark.id);
   if (p.status === "dropped") throw new Error("这个原型已经放弃了");
-  touch(app, p.id, { runId: ctx.run.id });
-  const repo = getSpace(app, p.repoSpaceId);
+  await touch(app, p.id, { runId: ctx.run.id });
+  const repo = await getSpace(app, p.repoSpaceId);
   const cfg = await protoConventions(app, p);
   if (!cfg?.command) throw new Error(p.carrier === "page" ? `原型工作区 ${repo.id} 没有预览命令了` : `仓库空间 ${repo.id} 的原型约定（uidesign.repoProto）不见了`);
   const log = (text: string) => ctx.event("status", { text });
-  const wt = ensureWorkspace(app, p, ctx.run.id, repo, mark.fromBranch, log);
-  p = getProto(app, p.id);
-  if (p.holderRunId !== ctx.run.id) ctx.output({ worktrees: [wt] });
+  const wt = await ensureWorkspace(app, p, ctx.run.id, repo, mark.fromBranch, log);
+  p = await getProto(app, p.id);
+  if (p.holderRunId !== ctx.run.id) await ctx.output({ worktrees: [wt] });
   const preview = await ensurePreview(app, p, p.holderRunId!, cfg);
   log(preview.note);
   const { readAgentSpec } = await import("../../../kernel/agent/prompt/specs.ts");
@@ -245,9 +246,9 @@ export async function runProtoTurn(ctx: RunContext) {
   const spec = readAgentSpec(app, PROTOTYPER);
   const before = p.version;
   // A later request in a new session (none kept, or it could not be continued) brings the prototype's own task along.
-  const fresh = () => mark.ask ? `${firstTask(app, p, repo, cfg, wt, preview.note)}\n\n---\n\n${continueTask(p, mark.ask)}` : firstTask(app, p, repo, cfg, wt, preview.note);
+  const fresh = async () => mark.ask ? `${await firstTask(app, p, repo, cfg, wt, preview.note)}\n\n---\n\n${continueTask(p, mark.ask)}` : await firstTask(app, p, repo, cfg, wt, preview.note);
   const go = async (resume?: string) => runRole(app, {
-    role: "assistant", spec, spaceId: repo.id, spaces: [...new Set([p.spaceId, repo.id])], task: resume ? continueTask(p, mark.ask ?? p.request) : fresh(), runId: ctx.run.id,
+    role: "assistant", spec, spaceId: repo.id, spaces: [...new Set([p.spaceId, repo.id])], task: resume ? continueTask(p, mark.ask ?? p.request) : await fresh(), runId: ctx.run.id,
     cwd: workDirOf(wt), worktrees: [wt], requireSandbox: p.createdBy !== OWNER, requiresLocal: true,
     addTools: ["uidesign_proto_snapshot", "uidesign_proto_handoff", "uidesign_proto_comments", "uidesign_lint"],
     signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), resumeSessionId: resume, persistSession: true,
@@ -260,21 +261,21 @@ export async function runProtoTurn(ctx: RunContext) {
     ctx.event("status", { text: "接不上原型处理者上一轮的会话，改用新会话" });
     r = await go(undefined);
   }
-  if (r.sessionId) touch(app, p.id, { sessionId: r.sessionId });
+  if (r.sessionId) await touch(app, p.id, { sessionId: r.sessionId });
   const answer = replyOf(r).trim() || "（没有输出）";
   // A turn that ended without a new version: what it said goes where the prototype is followed.
-  const after = getProto(app, p.id);
+  const after = await getProto(app, p.id);
   if (after.version === before) await say(app, after, `原型「${after.title}」这一轮没有交新版本。处理者说：\n\n${truncate(answer, 3000)}`);
   return { answer, ...(r.sessionId ? { sessionId: r.sessionId } : {}), ai: r.ai };
 }
 
-function firstTask(app: App, p: UiProto, repo: Space, cfg: RepoProto, wt: WorktreeRef, previewNote: string) {
-  const who = p.createdBy === OWNER ? "本人" : userName(app, p.createdBy);
+async function firstTask(app: App, p: UiProto, repo: Space, cfg: RepoProto, wt: WorktreeRef, previewNote: string) {
+  const who = p.createdBy === OWNER ? "本人" : await userName(app, p.createdBy);
   if (p.carrier === "page") return pageTask(app, p, repo, cfg, wt, previewNote, who);
   return [
     `# 原型：${p.title}`,
     p.request,
-    `发起人：${who}${p.designer && p.designer !== p.createdBy ? `；简报里的设计同学：${p.designer === OWNER ? "本人" : userName(app, p.designer)}` : ""}${p.itemId ? `；事项：${p.itemId}` : ""}${p.briefId ? `；简报：${p.briefId}` : ""}`,
+    `发起人：${who}${p.designer && p.designer !== p.createdBy ? `；简报里的设计同学：${p.designer === OWNER ? "本人" : await userName(app, p.designer)}` : ""}${p.itemId ? `；事项：${p.itemId}` : ""}${p.briefId ? `；简报：${p.briefId}` : ""}`,
     "## 仓库的原型约定",
     [
       `- 工作目录：${workDirOf(wt)}（仓库 ${repo.name}，分支 ${p.branch}，从 ${(p.base ?? "").slice(0, 10)} 开出）。不要提交、不要推送：交版本时宿主提交`,
@@ -290,13 +291,13 @@ function firstTask(app: App, p: UiProto, repo: Space, cfg: RepoProto, wt: Worktr
 }
 
 /** The first task of a standalone page (loops/uidesign/protos/playground.ts): its own folder, data written in, states by an address parameter. */
-function pageTask(app: App, p: UiProto, repo: Space, cfg: RepoProto, wt: WorktreeRef, previewNote: string, who: string) {
+async function pageTask(app: App, p: UiProto, repo: Space, cfg: RepoProto, wt: WorktreeRef, previewNote: string, who: string) {
   const dir = `protos/${p.id}/`;
   const param = (cfg.sceneParam ?? "state={scene}").split("=")[0];
   return [
     `# 原型（独立页面）：${p.title}`,
     p.request,
-    `发起人：${who}${p.designer && p.designer !== p.createdBy ? `；简报里的设计同学：${p.designer === OWNER ? "本人" : userName(app, p.designer)}` : ""}${p.itemId ? `；事项：${p.itemId}` : ""}${p.briefId ? `；简报：${p.briefId}` : ""}`,
+    `发起人：${who}${p.designer && p.designer !== p.createdBy ? `；简报里的设计同学：${p.designer === OWNER ? "本人" : await userName(app, p.designer)}` : ""}${p.itemId ? `；事项：${p.itemId}` : ""}${p.briefId ? `；简报：${p.briefId}` : ""}`,
     "## 原型工作区",
     [
       `- 工作目录：${workDirOf(wt)}（原型工作区 ${repo.name}，分支 ${p.branch}，从 ${(p.base ?? "").slice(0, 10)} 开出）。不要提交、不要推送：交版本时宿主提交`,
@@ -318,8 +319,8 @@ function continueTask(p: UiProto, ask: string) {
 
 export { handoffArgs, snapshotArgs, type HandoffArgs, type SnapshotArgs } from "./proto-args.ts";
 
-function protoWorktree(app: App, p: UiProto): WorktreeRef {
-  const wt = p.holderRunId ? ((getRunSafe(app, p.holderRunId)?.output.worktrees ?? []) as WorktreeRef[]).find((w) => w.space === p.repoSpaceId) : undefined;
+async function protoWorktree(app: App, p: UiProto): Promise<WorktreeRef> {
+  const wt = p.holderRunId ? (((await getRunSafe(app, p.holderRunId))?.output.worktrees ?? []) as WorktreeRef[]).find((w) => w.space === p.repoSpaceId) : undefined;
   if (!wt || !existsSync(wt.path)) throw new HttpError(409, "原型的工作区已经不在了");
   return wt;
 }
@@ -338,11 +339,11 @@ function changedFiles(dir: string, base: string): string[] {
  * marked as having failed checks, and the prototyper decides whether to change it.
  */
 export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): Promise<string> {
-  const p = protoOfRun(app, runId);
-  const repo = getSpace(app, p.repoSpaceId);
+  const p = await protoOfRun(app, runId);
+  const repo = await getSpace(app, p.repoSpaceId);
   const cfg = await protoConventions(app, p);
   if (!cfg?.paths?.length) throw new HttpError(409, `仓库空间 ${repo.id} 的原型约定（uidesign.repoProto.paths）不见了`);
-  const wt = protoWorktree(app, p);
+  const wt = await protoWorktree(app, p);
   const dir = workDirOf(wt);
   const base = p.base ?? wt.base;
   const changed = changedFiles(dir, base);
@@ -360,13 +361,13 @@ export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): P
   if (named.length && a.scenes.some((s) => !s.option)) throw new HttpError(400, "并排做几种做法时，每个场景都要写 option（演示的是哪一种）");
   if (named.length && p.briefId) {
     const { waitingOptions } = await import("../briefs.ts");
-    const offered = waitingOptions(app, p.briefId);
+    const offered = await waitingOptions(app, p.briefId);
     const unknown = offered ? named.filter((o) => !offered.includes(o)) : [];
     if (unknown.length) throw new HttpError(400, `场景的 option 要原样写简报里做法的名字（${offered!.join("、")}），这几个对不上：${unknown.join("、")}`);
   }
   // Commit what is there (the prototyper does not commit), then keep the branch at it.
   git(dir, ["add", "-A"]);
-  const previous = p.version ? versionOf(app, p.id, p.version) : null;
+  const previous = p.version ? await versionOf(app, p.id, p.version) : null;
   const staged = git(dir, ["diff", "--cached", "--quiet"]);
   if (!staged.ok) {
     const { identity } = await import("../../coding/branch/code-branch.ts");
@@ -383,7 +384,7 @@ export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): P
   let quick: ProtoChecks["quick"] = null;
   if (cfg.quickCheck) {
     const { repositoryCommand } = await import("../../coding/code.ts");
-    const c = await repositoryCommand(app, getRun(app, runId), wt, cfg.quickCheck, AbortSignal.timeout(QUICK_MS), QUICK_MS);
+    const c = await repositoryCommand(app, await getRun(app, runId), wt, cfg.quickCheck, AbortSignal.timeout(QUICK_MS), QUICK_MS);
     quick = { command: cfg.quickCheck, ok: c.code === 0, code: c.code, ms: c.ms, tail: c.output.slice(-3000) };
   }
 
@@ -413,22 +414,22 @@ export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): P
   const files = git(dir, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base, commit]).stdout.split("\n").filter(Boolean);
   const vid = newId("udv");
   const at0 = now();
-  run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
+  await run(app.db, `insert into uidesign_proto_versions(id,proto_id,seq,commit_sha,run_id,note,scenes,checks,files,failing,ask_ids,confirmed_by,confirmed_at,created_at,updated_at)
     values(?,?,?,?,?,?,?,?,?,?,null,null,null,?,?)`, vid, p.id, seq, commit, runId, a.note, JSON.stringify(scenes), JSON.stringify(checks), JSON.stringify(files), failing ? 1 : 0, at0, at0);
   // A new version takes the place of the one before: its cards go, and a confirmed prototype is open again.
-  if (previous) for (const ask of previous.askIds) cancelAsk(app, ask, `第 ${seq} 版已经交了`);
-  touch(app, p.id, { version: seq, status: "review" });
-  const fresh = getProto(app, p.id);
-  const version = versionOf(app, p.id, seq)!;
+  if (previous) for (const ask of previous.askIds) await cancelAsk(app, ask, `第 ${seq} 版已经交了`);
+  await touch(app, p.id, { version: seq, status: "review" });
+  const fresh = await getProto(app, p.id);
+  const version = (await versionOf(app, p.id, seq))!;
   // Several ways side by side are picked from, not confirmed: the version that keeps the one picked is.
   const side = versionOptions(version);
-  const asks = side.length ? [] : confirmCards(app, fresh, version);
-  run(app.db, "update uidesign_proto_versions set ask_ids = ?, updated_at = ? where id = ?", JSON.stringify(asks), now(), vid);
+  const asks = side.length ? [] : await confirmCards(app, fresh, version);
+  await run(app.db, "update uidesign_proto_versions set ask_ids = ?, updated_at = ? where id = ?", JSON.stringify(asks), now(), vid);
   // Comments (comments.ts): what the prototyper marked done is recorded at this version, the rest of its batch is open again.
   const comments = await import("../comments.ts");
-  const batch = comments.settleCommentBatch(app, p.id, runId, seq);
+  const batch = await comments.settleCommentBatch(app, p.id, runId, seq);
   await say(app, fresh, [versionMessage(app, fresh, version), batch, comments.COMMENT_HINT].filter(Boolean).join("\n\n"), { uidesignProto: fresh.id, version: seq });
-  comments.noteVersionMessage(app, fresh, seq);
+  await comments.noteVersionMessage(app, fresh, seq);
   if (side.length && fresh.briefId) {
     // The designer's card of the brief now carries each way's link and screenshot (briefs.ts).
     const { protoOptionsReady } = await import("../briefs.ts");
@@ -440,14 +441,14 @@ export async function snapshotProto(app: App, runId: string, a: SnapshotArgs): P
 /** Said where the prototype is followed: its conversation, else a notice to whoever started it. */
 export async function say(app: App, p: UiProto, text: string, meta: Record<string, unknown> = {}) {
   const { findThread } = await import("../../../kernel/agent/session/threads.ts");
-  if (p.conversationId && findThread(app, p.conversationId)) {
+  if (p.conversationId && await findThread(app, p.conversationId)) {
     // Kept in the conversation (the web), and sent on to its channel (Feishu) when it has one.
     const { deliverToThread } = await import("../../../kernel/agent/session/inbox.ts");
     await deliverToThread(app, p.conversationId, text, { ...meta, uidesignProto: p.id }).catch((e: Error) => console.warn(`[omem] 原型的消息没发到会话：${e.message}`));
     return;
   }
   const { notify } = await import("../../../kernel/asks/notify.ts");
-  notify(app, { userId: p.createdBy, title: `原型「${truncate(p.title, 40)}」`, body: text, link: p.runId ? `#/runs/${p.runId}` : null });
+  await notify(app, { userId: p.createdBy, title: `原型「${truncate(p.title, 40)}」`, body: text, link: p.runId ? `#/runs/${p.runId}` : null });
 }
 
 // ---- confirming ---------------------------------------------------------------------------------
@@ -455,19 +456,19 @@ export async function say(app: App, p: UiProto, text: string, meta: Record<strin
 const CONFIRM = "uidesign-proto-confirm";
 
 /** The cards to confirm a version: the person who started it, and the brief's designer when another person. */
-function confirmCards(app: App, p: UiProto, v: ProtoVersion): string[] {
+async function confirmCards(app: App, p: UiProto, v: ProtoVersion): Promise<string[]> {
   const people = [...new Set([p.createdBy, ...(p.designer ? [p.designer] : [])])];
   const view: ViewComponent[] = [
     { type: "markdown", text: `**改了什么**\n${truncate(v.note, 1500)}` },
     { type: "list", title: "场景", items: v.scenes.map((s) => ({ title: s.title ? `${s.title}（${s.name}）` : s.name, text: s.opened === false ? `打不开：${s.note ?? ""}` : s.path, ...(s.url ? { url: s.url } : {}) })) },
     { type: "markdown", text: `**检查**\n${checksLine(v.checks)}` },
   ];
-  return people.map((userId) => createAsk(app, {
+  return seqMap(people, async (userId) => (await createAsk(app, {
     runId: v.runId, conversationId: userId === p.createdBy ? p.conversationId : null, userId,
     question: `原型「${p.title}」第 ${v.seq} 版${v.failing ? "（有没过的检查）" : ""}：确认后它就是开发和走查的基准，之后再改要重新确认。`,
     options: [{ label: "确认这一版" }], allowText: false, ui: { view },
     context: { handler: CONFIRM, protoId: p.id, version: v.seq },
-  }).id);
+  })).id);
 }
 
 /** May this person confirm: whoever started it, the brief's designer, the owner. */
@@ -480,24 +481,24 @@ function mayConfirm(p: UiProto, userId: string) {
  * and the delivery package goes onto the item, or the run's artifacts when there is no item.
  */
 export async function confirmProto(app: App, userId: string, id: string, version?: number): Promise<{ proto: UiProto; version: ProtoVersion; package: { id: string; url: string } | null }> {
-  const p = getProto(app, id);
-  if (!readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
+  const p = await getProto(app, id);
+  if (!await readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
   if (!mayConfirm(p, userId)) throw new HttpError(403, "只有发起人或简报里的设计同学能确认原型的版本");
   if (p.status === "dropped") throw new HttpError(409, "这个原型已经放弃了");
   const seq = version ?? p.version;
-  const v = versionOf(app, id, seq);
+  const v = await versionOf(app, id, seq);
   if (!v) throw new HttpError(404, p.version ? `没有第 ${seq} 版` : "还没有交过版本");
   if (seq !== p.version) throw new HttpError(409, `已经有更新的第 ${p.version} 版，确认最新的那一版`);
   if (v.confirmedAt) return { proto: p, version: v, package: null };
   const side = versionOptions(v);
   if (side.length) throw new HttpError(409, `这一版并排放着 ${side.length} 种做法（${side.join("、")}），不能当基准：先选一种（${p.briefId ? "设计同学在简报的卡片上选，或" : ""}让处理者只留一种），收敛后的那一版再确认`);
   const at = now();
-  run(app.db, "update uidesign_proto_versions set confirmed_by = ?, confirmed_at = ?, updated_at = ? where id = ?", userId, at, at, v.id);
-  touch(app, id, { status: "confirmed", confirmedVersion: seq });
-  for (const ask of v.askIds) cancelAsk(app, ask, `${userId === OWNER ? "本人" : userName(app, userId)}已经确认了这一版`);
-  const fresh = getProto(app, id);
-  const confirmed = versionOf(app, id, seq)!;
-  const md = deliveryPackage(app, fresh, confirmed);
+  await run(app.db, "update uidesign_proto_versions set confirmed_by = ?, confirmed_at = ?, updated_at = ? where id = ?", userId, at, at, v.id);
+  await touch(app, id, { status: "confirmed", confirmedVersion: seq });
+  for (const ask of v.askIds) await cancelAsk(app, ask, `${userId === OWNER ? "本人" : await userName(app, userId)}已经确认了这一版`);
+  const fresh = await getProto(app, id);
+  const confirmed = (await versionOf(app, id, seq))!;
+  const md = await deliveryPackage(app, fresh, confirmed);
   let pkg: { id: string; url: string } | null = null;
   const holder = confirmed.runId ?? fresh.runId;
   if (holder) {
@@ -505,28 +506,28 @@ export async function confirmProto(app: App, userId: string, id: string, version
     const art = await attachBytes(app, holder, Buffer.from(md, "utf8"), `原型交付包-${fresh.id}-v${seq}.md`, { source: "check", by: "host", caption: `原型「${fresh.title}」第 ${seq} 版的交付包` });
     pkg = { id: art.id, url: art.url };
   }
-  const who = userId === OWNER ? "本人" : userName(app, userId);
+  const who = userId === OWNER ? "本人" : await userName(app, userId);
   if (fresh.itemId) {
     const { addItemEvent, findItem } = await import("../../../context/items/store.ts");
-    if (findItem(app, fresh.itemId))
-      addItemEvent(app, fresh.itemId, "note", `原型「${fresh.title}」第 ${seq} 版由${who}确认，作为开发和走查的基准（分支 ${fresh.branch}，提交 ${confirmed.commit.slice(0, 10)}）。${pkg ? `交付包：[原型交付包](${pkg.url})` : ""}\n\n${md}`, "agent", [], holder ?? undefined);
+    if (await findItem(app, fresh.itemId))
+      await addItemEvent(app, fresh.itemId, "note", `原型「${fresh.title}」第 ${seq} 版由${who}确认，作为开发和走查的基准（分支 ${fresh.branch}，提交 ${confirmed.commit.slice(0, 10)}）。${pkg ? `交付包：[原型交付包](${pkg.url})` : ""}\n\n${md}`, "agent", [], holder ?? undefined);
   }
   await say(app, fresh, `原型「${fresh.title}」第 ${seq} 版已由${who}确认，之后再改要重新确认。${pkg ? `交付包：[原型交付包](${pkg.url})` : ""}`, { uidesignProto: fresh.id, version: seq, confirmed: true });
   // The first of the four completion stages (loops/uidesign/protos/promote.ts).
   const { noteConfirmed } = await import("./promote.ts");
-  noteConfirmed(app, fresh, confirmed, userId);
-  return { proto: getProto(app, id), version: confirmed, package: pkg };
+  await noteConfirmed(app, fresh, confirmed, userId);
+  return { proto: await getProto(app, id), version: confirmed, package: pkg };
 }
 
 /** The delivery package (Markdown): what the host knows, and what the prototyper wrote in its handoff. */
-export function deliveryPackage(app: App, p: UiProto, v: ProtoVersion): string {
+export async function deliveryPackage(app: App, p: UiProto, v: ProtoVersion): Promise<string> {
   const h = p.handoff;
-  const who = (u: string | null) => (!u ? "" : u === OWNER ? "本人" : userName(app, u));
+  const who = async (u: string | null) => (!u ? "" : u === OWNER ? "本人" : await userName(app, u));
   const lines = [
     `# 原型交付包：${p.title}`,
-    `- 原型：${p.id}（第 ${v.seq} 版，${v.confirmedBy ? `${who(v.confirmedBy)}于 ${v.confirmedAt} 确认` : "未确认"}）`,
+    `- 原型：${p.id}（第 ${v.seq} 版，${v.confirmedBy ? `${await who(v.confirmedBy)}于 ${v.confirmedAt} 确认` : "未确认"}）`,
     `- 仓库：${p.repoSpaceId}，分支 ${p.branch}，提交 ${v.commit}，基线 ${p.base ?? ""}`,
-    `- 发起人：${who(p.createdBy)}${p.designer ? `；设计同学：${who(p.designer)}` : ""}${p.itemId ? `；事项：${p.itemId}` : ""}${p.briefId ? `；简报：${p.briefId}` : ""}`,
+    `- 发起人：${await who(p.createdBy)}${p.designer ? `；设计同学：${await who(p.designer)}` : ""}${p.itemId ? `；事项：${p.itemId}` : ""}${p.briefId ? `；简报：${p.briefId}` : ""}`,
     "",
     "## 原始需求",
     "",
@@ -555,40 +556,40 @@ export function deliveryPackage(app: App, p: UiProto, v: ProtoVersion): string {
 }
 
 /** `uidesign_proto_handoff`: what the prototyper writes for the delivery package. */
-export function handoffProto(app: App, runId: string, a: HandoffArgs): string {
-  return withinTx(app.db, () => {
-    const p = protoOfRun(app, runId);
+export async function handoffProto(app: App, runId: string, a: HandoffArgs): Promise<string> {
+  return withinTx(app.db, async () => {
+    const p = await protoOfRun(app, runId);
     if (!p.version) throw new HttpError(400, "还没有交过版本：先交一版，再交交付说明");
     const h: ProtoHandoff = { done: a.done, ...(a.not_done ? { notDone: a.not_done } : {}), ...(a.apis?.length ? { apis: a.apis } : {}), ...(a.deviations?.length ? { deviations: a.deviations } : {}), ...(a.note ? { note: a.note } : {}), version: p.version, at: now() };
-    touch(app, p.id, { handoff: JSON.stringify(h) });
+    await touch(app, p.id, { handoff: JSON.stringify(h) });
     return `交付说明已记下（第 ${p.version} 版）。确认时宿主把它和场景、改动的文件一起整理成交付包${p.itemId ? `挂在事项 ${p.itemId} 上` : "存成运行产物"}。之后又改了的话，再交一次。`;
   });
 }
 
 /** Give a prototype up: its cards go, its preview stops, its workspace goes back to the pool. */
 export async function dropProto(app: App, userId: string, id: string, reason?: string): Promise<UiProto> {
-  const p = getProto(app, id);
-  if (!readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
+  const p = await getProto(app, id);
+  if (!await readable(app, userId, p)) throw new HttpError(404, `没有这个原型：${id}`);
   if (userId !== OWNER && userId !== p.createdBy) throw new HttpError(403, "只有发起人或本人能放弃原型");
   if (p.status === "dropped") return p;
-  touch(app, id, { status: "dropped" });
-  const v = p.version ? versionOf(app, id, p.version) : null;
-  for (const ask of v?.askIds ?? []) cancelAsk(app, ask, "原型已经放弃");
+  await touch(app, id, { status: "dropped" });
+  const v = p.version ? await versionOf(app, id, p.version) : null;
+  for (const ask of v?.askIds ?? []) await cancelAsk(app, ask, "原型已经放弃");
   if (p.runId) {
     const { cancelRun } = await import("../../../kernel/agent/run/runs.ts");
-    const st = one<{ status: string }>(app.db, "select status from runs where id = ?", p.runId)?.status;
-    if (st === "queued" || st === "running") cancelRun(app, p.runId);
+    const st = (await one<{ status: string }>(app.db, "select status from runs where id = ?", p.runId))?.status;
+    if (st === "queued" || st === "running") await cancelRun(app, p.runId);
   }
   if (p.previewId) {
     const { previewRoute, stopPreview } = await import("../../../kernel/preview/previews.ts");
-    const s = previewRoute(app, p.previewId).state;
-    if (s === "running" || s === "starting") stopPreview(app, p.previewId, `原型已经放弃${reason ? `：${reason}` : ""}`);
+    const s = (await previewRoute(app, p.previewId)).state;
+    if (s === "running" || s === "starting") await stopPreview(app, p.previewId, `原型已经放弃${reason ? `：${reason}` : ""}`);
   }
   if (p.holderRunId) {
-    for (const wt of ((getRunSafe(app, p.holderRunId)?.output.worktrees ?? []) as WorktreeRef[])) {
+    for (const wt of (((await getRunSafe(app, p.holderRunId))?.output.worktrees ?? []) as WorktreeRef[])) {
       if (wt.slot) releaseWorkspace(p.holderRunId, wt);
       else if (existsSync(wt.path)) {
-        const root = getSpace(app, wt.space).rootPath;
+        const root = (await getSpace(app, wt.space)).rootPath;
         if (root) git(root, ["worktree", "remove", "--force", wt.path]);
       }
     }
@@ -600,34 +601,34 @@ export async function dropProto(app: App, userId: string, id: string, reason?: s
 
 /** `uidesign_proto_status`: where a prototype stands, for anyone who may read it. `keyLink`: whoever started it asks for a link people without an account can open. */
 export async function protoStatusText(app: App, userId: string, id: string, opts: { keyLink?: boolean } = {}): Promise<string> {
-  readProto(app, userId, id);
+  await readProto(app, userId, id);
   // A delegation to production code that has passed review and was not noticed yet (loops/uidesign/protos/promote.ts).
   await (await import("./promote.ts")).settleProtoPromotion(app, id);
-  const p = await withSceneLinks(app, readProto(app, userId, id));
-  const who = (u: string) => (u === OWNER ? "本人" : userName(app, u));
+  const p = await withSceneLinks(app, await readProto(app, userId, id));
+  const who = async (u: string) => (u === OWNER ? "本人" : await userName(app, u));
   const label: Record<ProtoStatus, string> = { drafting: "还在做第一版", review: "等确认", confirmed: `第 ${p.confirmedVersion} 版已确认`, dropped: "已放弃" };
   const { previewShare } = await import("../../../kernel/preview/preview-access.ts");
-  const share = p.previewId ? previewShare(app, p.previewId) : null;
+  const share = p.previewId ? await previewShare(app, p.previewId) : null;
   const origin = share?.url ?? null;
   const lines = [
-    `原型「${p.title}」（${p.id}）：${label[p.status]}，当前第 ${p.version} 版。仓库 ${p.repoSpaceId}，分支 ${p.branch}；发起人 ${who(p.createdBy)}${p.designer ? `，设计同学 ${who(p.designer)}` : ""}${p.itemId ? `，事项 ${p.itemId}` : ""}。`,
+    `原型「${p.title}」（${p.id}）：${label[p.status]}，当前第 ${p.version} 版。仓库 ${p.repoSpaceId}，分支 ${p.branch}；发起人 ${await who(p.createdBy)}${p.designer ? `，设计同学 ${await who(p.designer)}` : ""}${p.itemId ? `，事项 ${p.itemId}` : ""}。`,
     p.runId ? `处理者最近的运行：${p.runId}` : "",
     p.previewId ? (origin ? `预览：${origin}（登录 omem 后打开）` : `预览 ${p.previewId}：${share?.reason ?? "这台 omem 没有开预览端口"}，只能本人经 omem peer open 打开`) : "预览：还没有",
   ];
   const { stagesText } = await import("./promote.ts");
-  const stages = stagesText(app, p);
+  const stages = await stagesText(app, p);
   if (stages) lines.push(stages);
   if (opts.keyLink) {
     if (userId !== p.createdBy && userId !== OWNER) lines.push("钥匙链接只有发起人能要。");
     else if (!p.previewId || !origin) lines.push("没有可以给钥匙链接的预览（还没起预览，或没有开预览端口）。");
     else {
       const { createPreviewKey } = await import("../../../kernel/preview/preview-access.ts");
-      const k = createPreviewKey(app, p.previewId, userId, { label: `原型 ${p.id}` });
+      const k = await createPreviewKey(app, p.previewId, userId, { label: `原型 ${p.id}` });
       lines.push(`钥匙链接（没有账号的人也能开，${k.expiresAt} 过期，生成者或本人可作废）：${origin}?k=${k.key}`);
     }
   }
   for (const v of p.versions.slice(-10)) {
-    lines.push(`## 第 ${v.seq} 版${v.confirmedAt ? `（${who(v.confirmedBy!)}已确认）` : ""}${v.failing ? "（有没过的检查）" : ""}`);
+    lines.push(`## 第 ${v.seq} 版${v.confirmedAt ? `（${await who(v.confirmedBy!)}已确认）` : ""}${v.failing ? "（有没过的检查）" : ""}`);
     lines.push(`${truncate(v.note, 300)}\n检查：${checksLine(v.checks)}`);
     lines.push(v.scenes.map((s) => `- ${s.title ? `${s.title}（${s.name}）` : s.name}：${s.url ?? s.path}${s.opened === false ? "（打不开）" : ""}${s.shot ? ` 截图 ${s.shot.url}` : ""}`).join("\n"));
   }
@@ -637,7 +638,7 @@ export async function protoStatusText(app: App, userId: string, id: string, opts
 
 registerAskHandler(CONFIRM, async (app, ask, context) => {
   if (ask.status !== "answered" || ask.choice !== 0) return;
-  const p = one<Row>(app.db, "select * from uidesign_protos where id = ?", String(context.protoId));
+  const p = await one<Row>(app.db, "select * from uidesign_protos where id = ?", String(context.protoId));
   if (!p || p.version !== Number(context.version)) return;
   await confirmProto(app, ask.answeredBy ?? ask.userId, p.id, Number(context.version));
 }, (_app, ask, _context, by) => {

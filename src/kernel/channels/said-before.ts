@@ -24,16 +24,16 @@ const says = (text: string) => text.length > 3 && !saysNothing(text);
  * In a topic, only the topic's own messages. `reader`: who it is looked up for; nothing from before their history in the
  * chat starts. Null when the message is not on record.
  */
-export function saidBefore(app: App, messageId: string, reader: string): SaidBefore | null {
-  const record = heldBefore(app, messageId);
+export async function saidBefore(app: App, messageId: string, reader: string): Promise<SaidBefore | null> {
+  const record = await heldBefore(app, messageId);
   if (!record) return null;
-  const since = readerChats(app, reader).get(record.chatId) ?? 0;
-  const opening = record.inTopic ? record.read("asc", 3) : [];
+  const since = (await readerChats(app, reader)).get(record.chatId) ?? 0;
+  const opening = record.inTopic ? await record.read("asc", 3) : [];
   // Someone who came after it began does not know what it began with, and nothing later stands in for that.
   const first = opening.every((r) => r.create_ms >= since) ? opening.find((r) => says(words(r))) : undefined;
   const lately: string[] = [];
   let chars = 0;
-  for (const r of record.read("desc", LAST)) {
+  for (const r of await record.read("desc", LAST)) {
     const text = words(r).slice(0, LINE);
     if (r.create_ms < since || r.create_ms === first?.create_ms || !says(text)) continue;
     if (chars + text.length > CHARS) break;

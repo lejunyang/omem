@@ -1,3 +1,4 @@
+import { seqFlatMap, seqMap } from "../../core/seq.ts";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { listRuns, shownRun } from "../../kernel/agent/run/runs.ts";
@@ -20,21 +21,21 @@ import { q, who } from "../../kernel/http/request.ts";
 
 /** Scheduled rules do not always store a space ID on the schedule. Use the rule's actual read
  * boundary and don't offer a second way to edit the rule's trigger or its action parameters. */
-function scheduleAccess(app: App, userId: string) {
-  const owner = isOwner(app, userId);
-  const spaces = accessibleSpaces(app, userId);
+async function scheduleAccess(app: App, userId: string) {
+  const owner = await isOwner(app, userId);
+  const spaces = await accessibleSpaces(app, userId);
   const scope = spaces && new Set(spaces);
-  const maintainRules = owner || can(app, userId, "rules.edit");
-  const edit = can(app, userId, "settings.assistant.edit");
+  const maintainRules = owner || await can(app, userId, "rules.edit");
+  const edit = await can(app, userId, "settings.assistant.edit");
   // Running a job by id still needs the list it belongs to.
-  const run = can(app, userId, "schedules.run") && can(app, userId, "settings.assistant.view");
-  function row(s: Schedule) {
+  const run = await can(app, userId, "schedules.run") && await can(app, userId, "settings.assistant.view");
+  async function row(s: Schedule) {
     if (scope && s.spaceId && !scope.has(s.spaceId)) return null;
-    const rule = s.kind === "rule" && typeof s.config.ruleId === "string" ? ruleById(app, s.config.ruleId) : null;
+    const rule = s.kind === "rule" && typeof s.config.ruleId === "string" ? await ruleById(app, s.config.ruleId) : null;
     // Someone's own rule: when it goes off is on their rules page alone.
     if (rule?.userId) return null;
     if (s.kind === "rule" && !(owner && !scope)) {
-      if (!rule || !ruleAccess(app, userId, rule, scope).view || (rule.temporary && !owner)) return null;
+      if (!rule || !(await ruleAccess(app, userId, rule, scope)).view || (rule.temporary && !owner)) return null;
       if (!owner) return { canEdit: false, canRun: run && maintainRules && rule.enabled, canConfigure: false };
     }
     return { canEdit: edit, canRun: run, canConfigure: owner };
@@ -43,58 +44,58 @@ function scheduleAccess(app: App, userId: string) {
 }
 
 export function registerHomeRoutes(server: FastifyInstance, app: App) {
-  server.get("/api/notify-ignore-rules", async (req) => ({ rules: listIgnoreRules(app, who(req)), reminds: listRemindExamples(app, who(req)) }));
+  server.get("/api/notify-ignore-rules", async (req) => ({ rules: await listIgnoreRules(app, who(req)), reminds: await listRemindExamples(app, who(req)) }));
   server.post("/api/notify-ignore-rules/delete", async (req) => {
     const id = (req.body as { id?: string } | null)?.id;
-    if (id) deleteIgnoreRule(app, who(req), id);
+    if (id) await deleteIgnoreRule(app, who(req), id);
     return { ok: true };
   });
   server.get("/api/home", async req => {
     const userId = who(req);
-    const spaces = accessibleSpaces(app, userId);
-    const items = listItems(app, { viewer: userId, status: "active", spaceIds: spaces ?? undefined });
-    const within = spacePredicate(spaces), own = privateFilter(app, userId, "sources");
+    const spaces = await accessibleSpaces(app, userId);
+    const items = await listItems(app, { viewer: userId, status: "active", spaceIds: spaces ?? undefined });
+    const within = spacePredicate(spaces), own = await privateFilter(app, userId, "sources");
     return {
       decisions: items.filter((i) => i.kind === "decision"),
       dueSoon: items.filter((i) => (i.dueAt || i.remindAt) && new Date(i.dueAt ?? i.remindAt!).getTime() < Date.now() + 3 * 86400_000),
       waiting: items.filter((i) => i.kind === "waiting" || i.status === "waiting"),
-      runs: listRuns(app, { limit: 8, visibleTo: runAudience(app, userId) }).map(shownRun),
-      study: extensions("studySummary")[0]?.(app, userId) ?? { total: 0, due: 0, reviewedToday: 0 },
-      notifications: listNotifications(app, who(req), 8),
-      recentSources: all(app.db, `select id, space_id spaceId, kind, uri, title, updated_at updatedAt from sources where deleted_at is null and kind not in ('code', 'conversation') and ${within.sql} and ${own.sql} order by updated_at desc limit 8`, ...within.params, ...own.params),
+      runs: await seqMap(await listRuns(app, { limit: 8, visibleTo: await runAudience(app, userId) }), shownRun),
+      study: await extensions("studySummary")[0]?.(app, userId) ?? { total: 0, due: 0, reviewedToday: 0 },
+      notifications: await listNotifications(app, who(req), 8),
+      recentSources: await all(app.db, `select id, space_id spaceId, kind, uri, title, updated_at updatedAt from sources where deleted_at is null and kind not in ('code', 'conversation') and ${within.sql} and ${own.sql} order by updated_at desc limit 8`, ...within.params, ...own.params),
     };
   });
   server.get("/api/schedules", async req => {
-    const access = scheduleAccess(app, who(req));
-    const stored = listSchedules(app);
+    const access = await scheduleAccess(app, who(req));
+    const stored = await listSchedules(app);
     if (!stored.some(s => s.id === "asks-backfill")) stored.push({ ...defaultSchedule("asks-backfill")!, config: asksBackfillConfig.parse({}) });
-    const schedules = stored.flatMap(s => {
-      const grants = access.row(s);
+    const schedules = await seqFlatMap(stored, async s => {
+      const grants = await access.row(s);
       return grants ? [{ ...s, ...grants, config: grants.canConfigure ? s.config : undefined }] : [];
     });
-    const next = nextRuns(app);
+    const next = await nextRuns(app);
     return { schedules,
-      next: Object.fromEntries(schedules.map(s => [s.id, next[s.id] ?? null])), labels: scheduleLabels, pending: pendingAsks(app, access.spaces) };
+      next: Object.fromEntries(schedules.map(s => [s.id, next[s.id] ?? null])), labels: scheduleLabels, pending: await pendingAsks(app, access.spaces) };
   });
   server.put("/api/schedules/:id", async (req) => {
     const id = (req.params as { id: string }).id;
-    const existing = listSchedules(app).find((s) => s.id === id) ?? (id === "asks-backfill" ? { ...defaultSchedule(id)!, config: asksBackfillConfig.parse({}) } : undefined);
+    const existing = (await listSchedules(app)).find((s) => s.id === id) ?? (id === "asks-backfill" ? { ...defaultSchedule(id)!, config: asksBackfillConfig.parse({}) } : undefined);
     if (!existing) throw new HttpError(404, "定时任务不存在");
     const b = q(z.object({ cron: z.string().optional(), enabled: z.boolean().optional(), config: z.record(z.string(), z.unknown()).optional() }), req.body);
-    const grants = scheduleAccess(app, who(req)).row(existing);
+    const grants = await (await scheduleAccess(app, who(req))).row(existing);
     if (!grants) throw new HttpError(404, "定时任务不存在");
     if (!grants.canEdit) throw new HttpError(403, existing.kind === "rule" ? "在规则页修改这条规则的时间和启停" : "没有修改定时任务的权限");
     if (!grants.canConfigure && b.config) throw new HttpError(403, "只有本人能修改定时任务的运行参数");
-    const saved = upsertSchedule(app, { ...existing, ...b });
+    const saved = await upsertSchedule(app, { ...existing, ...b });
     return { ...saved, ...grants, config: grants.canConfigure ? saved.config : undefined };
   });
   server.post("/api/schedules/:id/run", async (req) => {
     const id = (req.params as { id: string }).id;
-    const job = listSchedules(app).find(s => s.id === id);
+    const job = (await listSchedules(app)).find(s => s.id === id);
     if (!job) return { ok: false };
-    const grants = scheduleAccess(app, who(req)).row(job);
+    const grants = await (await scheduleAccess(app, who(req))).row(job);
     if (!grants) throw new HttpError(404, "定时任务不存在");
     if (!grants.canRun) throw new HttpError(403, "没有执行这个定时任务的权限");
-    return { ok: triggerSchedule(app, id) };
+    return { ok: await triggerSchedule(app, id) };
   });
 }

@@ -18,8 +18,8 @@ vi.mock("../../../src/kernel/agent/jobs.ts", async importOriginal => ({
   ask: vi.fn(),
 }));
 
-describe("Mock 采样和对话", () => {
-  const app = testApp();
+describe("Mock 采样和对话", async () => {
+  const app = await testApp();
   const server = Fastify({ bodyLimit: 8 * 1024 * 1024 });
   server.setErrorHandler((error, _req, reply) => reply.code(error instanceof HttpError ? error.status : 500).send({ error: String(error) }));
   registerMockAssistRoute(server, app, req => String(req.headers["x-test-user"]));
@@ -30,11 +30,11 @@ describe("Mock 采样和对话", () => {
     }));
   });
 
-  const space = createSpace(app, { id: "sample-project", name: "项目 A", kind: "repo" }).id;
-  for (const id of ["member-a", "member-b", "guest", "reader"]) createUser(app, { id, name: id });
-  for (const id of ["member-a", "member-b"]) addMember(app, space, id, "contributor");
-  addMember(app, space, "reader", "reader");
-  const set = saveMockSet(app, {
+  const space = (await createSpace(app, { id: "sample-project", name: "项目 A", kind: "repo" })).id;
+  for (const id of ["member-a", "member-b", "guest", "reader"]) await createUser(app, { id, name: id });
+  for (const id of ["member-a", "member-b"]) await addMember(app, space, id, "contributor");
+  await addMember(app, space, "reader", "reader");
+  const set = await saveMockSet(app, {
     name: "订单样本", repo: space, sites: [{ host: "shop.example.test" }],
     content: { interfaces: [], dimensions: [], switches: [], flows: [], scenes: [] },
   }, { space, user: "owner", baseRevision: 0, note: "新建" });
@@ -44,7 +44,7 @@ describe("Mock 采样和对话", () => {
     method: "POST", url: "/api/mocks/assist", headers: { "x-test-user": user },
     payload: { pageUrl: url, text: "列出三条订单", samples: [], ...fields },
   });
-  const sourceCount = () => one<{ n: number }>(app.db, "select count(*) n from sources")!.n;
+  const sourceCount = async () => (await one<{ n: number }>(app.db, "select count(*) n from sources"))!.n;
 
   it("本人的已登记浏览器沿用消息上下文，标签页留给助手选择", async () => {
     browserBridge(app).hello({ browserId: "browser-a", name: "浏览器 A", version: "1", sites: ["shop.example.test"], capabilities: [] });
@@ -82,8 +82,8 @@ describe("Mock 采样和对话", () => {
     expect(turn).toMatchObject({ conversationId, userId: "member-a" });
     expect(turn.text.endsWith(text)).toBe(true);
     for (const context of [set.id, "当前场景：empty", "目标空间：" + space, "仓库：" + space]) expect(turn.text).toContain(context);
-    const source = one<{ space_id: string; text: string }>(app.db, "select space_id,text from sources where id=?",
-      turn.text.match(/src:(\w+)/)![1])!;
+    const source = (await one<{ space_id: string; text: string }>(app.db, "select space_id,text from sources where id=?",
+      turn.text.match(/src:(\w+)/)![1]))!;
     expect(source.space_id).toBe("personal-member-a");
     expect(source.text + turn.text).not.toContain("-secret");
     const material = JSON.parse(source.text);
@@ -107,9 +107,9 @@ describe("Mock 采样和对话", () => {
     expect(a).toEqual(a2);
     expect(b).toEqual(b2);
     expect(a).not.toEqual(b);
-    expect(getThread(app, a)).toMatchObject({ spaceId: "personal-member-a", userId: "member-a" });
-    expect(getThread(app, b)).toMatchObject({ spaceId: "personal-member-b", userId: "member-b" });
-    expect(one(app.db, "select conversation_id from mock_sets where id=?", set.id)).toEqual({ conversation_id: a });
+    expect(await getThread(app, a)).toMatchObject({ spaceId: "personal-member-a", userId: "member-a" });
+    expect(await getThread(app, b)).toMatchObject({ spaceId: "personal-member-b", userId: "member-b" });
+    expect(await one(app.db, "select conversation_id from mock_sets where id=?", set.id)).toEqual({ conversation_id: a });
     expect((await post({ setId: set.id }, "member-a")).json().conversationId).toBe(a);
   });
 
@@ -119,10 +119,10 @@ describe("Mock 采样和对话", () => {
     const conversationId = initial.json().conversationId;
     const [, turn] = vi.mocked(ask).mock.calls[0];
     for (const hint of ["还没有集", "目标空间：" + space, "仓库：" + space]) expect(turn.text).toContain(hint);
-    const draft = proposeMockChange(app, { changes: [
+    const draft = await proposeMockChange(app, { changes: [
       { kind: "create", name: "新场景", sites: [], repo: null, from: { kind: "manual" }, reason: "新增" },
     ] }, space, null, conversationId);
-    decideProposal(app, draft.setId, draft.id, "member-a", true);
+    await decideProposal(app, draft.setId, draft.id, "member-a", true);
     expect((await post({ setId: draft.setId }, "member-b")).json().conversationId).not.toBe(conversationId);
     expect((await post({ setId: draft.setId })).json().conversationId).toBe(conversationId);
   });
@@ -134,12 +134,12 @@ describe("Mock 采样和对话", () => {
   });
 
   it("fresh 新建当前对话，后续续接新的，旧对话和其他成员的当前对话保留", async () => {
-    const isolated = saveMockSet(app, {
+    const isolated = await saveMockSet(app, {
       name: "新对话样本", repo: null, sites: [], content: { interfaces: [], dimensions: [], switches: [], flows: [], scenes: [] },
     }, { space, user: "owner", baseRevision: 0, note: "新建" });
     const first = (await post({ setId: isolated.id })).json().conversationId;
     const other = (await post({ setId: isolated.id }, "member-b")).json().conversationId;
-    const oldMessage = addMessage(app, first, "user", "保留这条旧需求");
+    const oldMessage = await addMessage(app, first, "user", "保留这条旧需求");
     const fresh = await post({ setId: isolated.id, fresh: true });
     expect(fresh.statusCode).toBe(200);
     const current = fresh.json().conversationId;
@@ -148,47 +148,47 @@ describe("Mock 采样和对话", () => {
     expect((await post({ setId: isolated.id })).json().conversationId).toBe(current);
     expect((await post({ setId: isolated.id, fresh: false })).json().conversationId).toBe(current);
     expect((await post({ setId: isolated.id }, "member-b")).json().conversationId).toBe(other);
-    expect(getThread(app, current)).toMatchObject({ userId: "member-a", spaceId: "personal-member-a", status: "active" });
-    expect(getThread(app, first)).toMatchObject({ userId: "member-a", status: "archived" });
-    expect(threadMessages(app, first).map(m => m.id)).toContain(oldMessage);
+    expect(await getThread(app, current)).toMatchObject({ userId: "member-a", spaceId: "personal-member-a", status: "active" });
+    expect(await getThread(app, first)).toMatchObject({ userId: "member-a", status: "archived" });
+    expect((await threadMessages(app, first)).map(m => m.id)).toContain(oldMessage);
     const next = (await post({ setId: isolated.id, fresh: true })).json().conversationId;
     expect(next).not.toBe(current);
     expect((await post({ setId: isolated.id })).json().conversationId).toBe(next);
-    expect(getThread(app, current).id).toBe(current);
-    expect(one(app.db, "select conversation_id from mock_sets where id=?", isolated.id)).toEqual({ conversation_id: first });
+    expect((await getThread(app, current)).id).toBe(current);
+    expect(await one(app.db, "select conversation_id from mock_sets where id=?", isolated.id)).toEqual({ conversation_id: first });
   });
 
   it("从无集对话接受的新集，fresh 后也优先续接新的而非最初对话", async () => {
     const original = (await post({})).json().conversationId;
-    const draft = proposeMockChange(app, { changes: [
+    const draft = await proposeMockChange(app, { changes: [
       { kind: "create", name: "旧对话创建", sites: [], repo: null, from: { kind: "manual" }, reason: "新增" },
     ] }, space, null, original);
-    decideProposal(app, draft.setId, draft.id, "member-a", true);
+    await decideProposal(app, draft.setId, draft.id, "member-a", true);
     const fresh = (await post({ setId: draft.setId, fresh: true })).json().conversationId;
     expect(fresh).not.toBe(original);
     expect((await post({ setId: draft.setId })).json().conversationId).toBe(fresh);
-    expect(getThread(app, original).id).toBe(original);
+    expect((await getThread(app, original)).id).toBe(original);
   });
 
   it("拒绝超量样本、超长正文和线索，数量与长度的上限仍可用", async () => {
-    const before = sourceCount();
+    const before = await sourceCount();
     for (const body of [{ browser: "a".repeat(129) }, { browser: 1 }, { fresh: "true" }, { samples: Array(61).fill(sample) }, { samples: [{ ...sample, requestBody: "a".repeat(32769) }] },
       { samples: [{ ...sample, responseBody: "b".repeat(32769) }] }, { clues: { scripts: Array(61).fill("a.js") } },
       { clues: { apiPaths: ["/" + "a".repeat(2048)] } }]) expect((await post(body)).statusCode).toBe(400);
     expect(ask).not.toHaveBeenCalled();
-    expect(sourceCount()).toBe(before);
+    expect(await sourceCount()).toBe(before);
     const samples = Array(60).fill(sample);
     samples[0] = { ...sample, responseBody: "x".repeat(32768) };
     expect((await post({ samples })).statusCode).toBe(200);
   });
 
   it("拒绝不可访问的集、空间和不一致的空间，拒绝时不留材料", async () => {
-    const before = sourceCount();
+    const before = await sourceCount();
     expect((await post({ setId: set.id }, "guest")).statusCode).toBe(404);
     expect((await post({ setId: set.id }, "reader")).statusCode).toBe(403);
     expect((await post({ space }, "guest")).statusCode).toBe(403);
     expect((await post({ setId: set.id, space: "personal-member-a" })).statusCode).toBe(400);
     expect(ask).not.toHaveBeenCalled();
-    expect(sourceCount()).toBe(before);
+    expect(await sourceCount()).toBe(before);
   });
 });

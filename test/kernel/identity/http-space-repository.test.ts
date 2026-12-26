@@ -9,7 +9,7 @@ import { startServer } from "../../../src/app/http/server.ts";
 import { testApp } from "../../helpers.ts";
 
 // Exercise the Web API against a real Git HTTP server, without external accounts.
-const app = testApp();
+const app = await testApp();
 const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
 const source = join(app.home, "source");
 mkdirSync(source);
@@ -39,14 +39,14 @@ afterAll(async () => {
 });
 
 it("checks permission and rejects unsafe Git addresses before contacting a remote", async () => {
-  createUser(app, { id: "member", name: "成员" });
-  const token = createApiToken(app, "member", "test");
+  await createUser(app, { id: "member", name: "成员" });
+  const token = await createApiToken(app, "member", "test");
   expect((await post({ name: "denied", kind: "repo", rootPath: url }, token)).status).toBe(403);
   for (const rootPath of ["https://user:secret@example.com/app.git", "https://token@example.com/app.git", "file:///tmp/app", "ext::sh -c bad"]) {
     expect((await post({ name: "unsafe", kind: "repo", rootPath })).status).toBe(400);
   }
   expect(requests).toBe(0);
-  expect(listSpaces(app).some((s) => ["denied", "unsafe"].includes(s.id))).toBe(false);
+  expect((await listSpaces(app)).some((s) => ["denied", "unsafe"].includes(s.id))).toBe(false);
 });
 
 it("automatically clones a Git address and schedules directory import", async () => {
@@ -60,16 +60,16 @@ it("automatically clones a Git address and schedules directory import", async ()
   expect((await post({ id: "remote", name: "重复", kind: "repo", rootPath: `${url}missing.git` })).status).toBe(409);
   expect(requests).toBe(before);
   expect((await post({ name: "duplicate", kind: "repo", rootPath: url })).status).toBe(409);
-  expect(listSpaces(app).some((s) => s.id === "duplicate")).toBe(false);
+  expect((await listSpaces(app)).some((s) => s.id === "duplicate")).toBe(false);
 });
 
 it("keeps local paths and optional directories working, and creates no space after a clone failure", async () => {
   expect((await post({ name: "local", kind: "repo", rootPath: source })).status).toBe(200);
-  expect(getSpace(app, "local").rootPath).toBe(source);
+  expect((await getSpace(app, "local")).rootPath).toBe(source);
   expect((await post({ name: "project", kind: "project" })).status).toBe(200);
-  expect(getSpace(app, "project").rootPath).toBeNull();
+  expect((await getSpace(app, "project")).rootPath).toBeNull();
   const response = await post({ name: "failed", kind: "repo", rootPath: `${url}missing.git` });
   expect(response.status).toBe(400);
   expect((await response.json()).error).toContain("Git 克隆失败");
-  expect(listSpaces(app).some((s) => s.id === "failed")).toBe(false);
+  expect((await listSpaces(app)).some((s) => s.id === "failed")).toBe(false);
 });

@@ -24,9 +24,9 @@ declare module "../../modules/extension-points.ts" {
       /** 几种结论的叫法，按不管到要管排。加的题答是时可以指定其中一种；没写的方案，加的题作用固定，写在 about 里。 */
       outcomes?: Record<string, string>;
       /** 门槛填实例设置的，按人的场景由 `effectiveDecisionPlan` 换成那个人的。 */
-      plan(app: App): DecisionPlan;
-      chatIds?(app: App, sourceIds: string[]): string[];
-      resolveChat(app: App, chat: string, userId: string, spaces: string[] | null): string;
+      plan(app: App): DecisionPlan | Promise<DecisionPlan>;
+      chatIds?(app: App, sourceIds: string[]): string[] | Promise<string[]>;
+      resolveChat(app: App, chat: string, userId: string, spaces: string[] | null): string | Promise<string>;
     };
   }
 }
@@ -38,16 +38,16 @@ export function planSource(task: string) {
 }
 
 /** 巡检把来源留在判断记录里。精读的运行输入还含归档分走的材料，只有本批留下的材料保留了档位。 */
-export function batchChats(app: App, task: string, input: string, runId: string) {
+export async function batchChats(app: App, task: string, input: string, runId: string) {
   const source = planSource(task);
-  const { scene } = source.plan(app);
+  const { scene } = await source.plan(app);
   if (scene) {
-    const row = one<{ sources: string }>(app.db,
+    const row = await one<{ sources: string }>(app.db,
       "select sources from decisions where ref=? and scene=? order by at desc limit 1", runId, scene.name);
-    return row ? source.chatIds!(app, JSON.parse(row.sources)) : [];
+    return row ? await source.chatIds!(app, JSON.parse(row.sources)) : [];
   }
   const { sourceIds, readingTiers } = JSON.parse(input) as { sourceIds: string[]; readingTiers?: Record<string, unknown> };
-  return source.chatIds!(app, sourceIds.filter(id => !readingTiers || Object.hasOwn(readingTiers, id)));
+  return await source.chatIds!(app, sourceIds.filter(id => !readingTiers || Object.hasOwn(readingTiers, id)));
 }
 
 const id = z.string().trim().min(1);
@@ -111,24 +111,24 @@ export function overlayDecisionPlan(base: DecisionPlan, layers: Pick<Layer, "sco
 }
 
 /** 主问题的门槛按替谁判取。`userId` 为 null 是看全局或某个会话、空间的。 */
-function planFor(app: App, base: DecisionPlan, userId: string | null): DecisionPlan {
+async function planFor(app: App, base: DecisionPlan, userId: string | null): Promise<DecisionPlan> {
   const { scene, combine } = base;
-  return scene && combine.mode === "choice" ? { ...base, combine: { ...combine, threshold: sceneThreshold(app, scene.name, userId) } } : base;
+  return scene && combine.mode === "choice" ? { ...base, combine: { ...combine, threshold: await sceneThreshold(app, scene.name, userId) } } : base;
 }
 
-export function effectiveDecisionPlan(app: App, base: DecisionPlan, userId: string | null, chatId?: string, spaceId?: string) {
-  const memberId = userId && isOwner(app, userId) ? null : userId;
-  const layers = all<Row>(app.db, `select * from decision_plan_layers where task=? and status='active'
+export async function effectiveDecisionPlan(app: App, base: DecisionPlan, userId: string | null, chatId?: string, spaceId?: string) {
+  const memberId = userId && await isOwner(app, userId) ? null : userId;
+  const layers = (await all<Row>(app.db, `select * from decision_plan_layers where task=? and status='active'
     and (scope='global' or (scope='space' and scope_id=?) or (scope='chat' and scope_id=?) or (scope='member' and scope_id=?))
-    order by case scope when 'global' then 1 when 'space' then 2 when 'chat' then 3 else 4 end`, base.task, spaceId ?? null, chatId ?? null, memberId).map(layer);
-  const { plan, locked, disabled } = overlayDecisionPlan(planFor(app, base, userId), layers);
+    order by case scope when 'global' then 1 when 'space' then 2 when 'chat' then 3 else 4 end`, base.task, spaceId ?? null, chatId ?? null, memberId)).map(layer);
+  const { plan, locked, disabled } = overlayDecisionPlan(await planFor(app, base, userId), layers);
   return { plan, locked, layers, disabled: disabled.map(q => ({ ...q, canEnable: memberId === null || q.disabledIn === "member" })) };
 }
 
 /** 替换和撤回都写 reverted_at。沿生效版的 replaces 回溯，链外的旧版才是被撤回的。 */
-export function decisionPlanHistory(app: App, task: string, memberId: string | null, chatId?: string, spaceId?: string) {
+export async function decisionPlanHistory(app: App, task: string, memberId: string | null, chatId?: string, spaceId?: string) {
   type Version = Omit<Row, "task"> & { status: string; reverted_at: string | null; reverted_by: string | null };
-  const rows = all<Version>(app.db, `select l.id,l.scope,l.scope_id,l.patch,l."by",l.by_user,l.reason,l.created_at,
+  const rows = await all<Version>(app.db, `select l.id,l.scope,l.scope_id,l.patch,l."by",l.by_user,l.reason,l.created_at,
       l.status,l.replaces,l.reverted_at,r.actor as reverted_by
     from decision_plan_layers l
     left join audit_events s on s.action='decision-plan.save' and s.target=l.id
@@ -192,9 +192,9 @@ function checkPlan({ plan, disabled }: ReturnType<typeof overlayDecisionPlan>) {
 const sameLayer = (a: Target, b: Target) => a.scope === b.scope && a.scope_id === b.scope_id;
 
 /** 保存时检查这次修改影响的组合，例如已有成员加了题，再加群题也要满足八题上限。 */
-function checkCombinations(app: App, target: Target) {
-  const base = planSource(target.task).plan(app);
-  const layers = all<Row>(app.db, "select * from decision_plan_layers where task=? and status='active'", target.task).map(layer);
+async function checkCombinations(app: App, target: Target) {
+  const base = await planSource(target.task).plan(app);
+  const layers = (await all<Row>(app.db, "select * from decision_plan_layers where task=? and status='active'", target.task)).map(layer);
   const global = layers.filter(l => l.scope === "global");
   const middle = layers.filter(l => l.scope === "space" || l.scope === "chat");
   const members = layers.filter(l => l.scope === "member");
@@ -208,10 +208,10 @@ function checkCombinations(app: App, target: Target) {
   }
 }
 
-export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, spaces: string[] | null) {
+export async function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, spaces: string[] | null) {
   const { task, scope, patch } = change;
   const source = planSource(task);
-  const base = planFor(app, source.plan(app), scope === "member" ? change.scope_id : null);
+  const base = await planFor(app, await source.plan(app), scope === "member" ? change.scope_id : null);
   const choice = base.combine.mode === "choice" ? base.combine : null;
   const main = choice && base.scene!.questionId;
   if (choice && patch.combine) throw new HttpError(400, "主问题的选项顺序和门槛由场景指定");
@@ -230,13 +230,13 @@ export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, 
   }
   // 空间只加题和锁题；改和停用限本层自己加的。
   if (scope === "space") {
-    const own = new Set([...patch.add ?? [], ...all<Row>(app.db, "select * from decision_plan_layers where task=? and status='active' and scope='space' and scope_id=?", task, change.scope_id)
+    const own = new Set([...patch.add ?? [], ...(await all<Row>(app.db, "select * from decision_plan_layers where task=? and status='active' and scope='space' and scope_id=?", task, change.scope_id))
       .flatMap(r => layer(r).patch.add ?? [])].map(q => q.id));
     if (patch.combine || patch.context || [...patch.disable ?? [], ...patch.enable ?? [], ...(patch.edit ?? []).map(q => q.id)].some(key => !own.has(key)))
       throw new HttpError(403, "空间这一层只能加题、锁题，改和停用自己加的题");
   }
-  const layers = all<Row>(app.db, `select * from decision_plan_layers where task=? and status='active'
-    and (scope='global' or (scope=? and scope_id=?))`, task, scope, change.scope_id).map(layer);
+  const layers = (await all<Row>(app.db, `select * from decision_plan_layers where task=? and status='active'
+    and (scope='global' or (scope=? and scope_id=?))`, task, scope, change.scope_id)).map(layer);
   const old = layers.find(l => sameLayer(l, change));
   const parent = scope === "global" ? [] : layers.filter(l => l.scope === "global");
   const current = overlayDecisionPlan(base, old ? [...parent, old] : parent);
@@ -245,7 +245,7 @@ export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, 
   // 巡检的全局或个人修改也要叠上原会话层，才能按当时的整批去向比较。
   const local = scope === "member" ? (patch.disable ?? []).filter(key => !ids.has(key)) : [];
   const chats = (base.scene && scope !== "chat") || (scope === "member" && (local.length || patch.enable?.length))
-    ? all<Row>(app.db, "select * from decision_plan_layers where task=? and scope='chat' and status='active'", task).map(layer) : [];
+    ? (await all<Row>(app.db, "select * from decision_plan_layers where task=? and scope='chat' and status='active'", task)).map(layer) : [];
   if (scope === "member") {
     if (patch.combine || patch.context || patch.locked) throw new HttpError(403, "成员只能加题、改自己加的题、停用没锁的题或恢复自己停用的题");
     if (patch.disable?.some(id => current.locked.includes(id))) throw new HttpError(403, "成员不能停用锁住的题");
@@ -263,7 +263,7 @@ export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, 
       const chat = chats.find(({ patch: p }) => !p.locked?.includes(key) && !p.disable?.includes(key)
         && (p.add?.some(q => q.id === key) || p.enable?.includes(key)));
       if (!chat) throw new HttpError(403, "找不到可以停用的会话题");
-      source.resolveChat(app, chat.scope_id, change.scope_id, spaces);
+      await source.resolveChat(app, chat.scope_id, change.scope_id, spaces);
       ids.add(key);
     }
   } else {
@@ -300,28 +300,28 @@ export function preparePlanChange(app: App, change: Omit<PlanChange, "reason">, 
 
 export const undoWindow = 7 * 86400_000;
 
-export function writePlanLayer(app: App, next: PlanChange & { replaces: string | null }, by: Layer["by"], userId: string) {
+export async function writePlanLayer(app: App, next: PlanChange & { replaces: string | null }, by: Layer["by"], userId: string) {
   const { task, scope, scope_id, patch, reason, replaces } = next;
   const id = newId("dpl"), at = now();
-  return withinTx(app.db, () => {
-    if (replaces) run(app.db, "update decision_plan_layers set status='reverted',reverted_at=? where id=?", at, replaces);
-    run(app.db, `insert into decision_plan_layers(id,task,scope,scope_id,patch,status,"by",by_user,reason,created_at,replaces)
+  return withinTx(app.db, async () => {
+    if (replaces) await run(app.db, "update decision_plan_layers set status='reverted',reverted_at=? where id=?", at, replaces);
+    await run(app.db, `insert into decision_plan_layers(id,task,scope,scope_id,patch,status,"by",by_user,reason,created_at,replaces)
       values(?,?,?,?,?,'active',?,?,?,?,?)`, id, task, scope, scope_id, JSON.stringify(patch), by, userId, reason, at, replaces);
-    checkCombinations(app, next);
-    audit(app, userId, "decision-plan.save", id, { task, scope, scope_id, by, reason });
+    await checkCombinations(app, next);
+    await audit(app, userId, "decision-plan.save", id, { task, scope, scope_id, by, reason });
     return id;
   });
 }
 
-export function revertPlanLayer(app: App, target: Target, userId: string, reason: string, proposalLayer?: string) {
-  return withinTx(app.db, () => {
-    const current = one<Row>(app.db, `select id,replaces,created_at from decision_plan_layers
+export async function revertPlanLayer(app: App, target: Target, userId: string, reason: string, proposalLayer?: string) {
+  return withinTx(app.db, async () => {
+    const current = await one<Row>(app.db, `select id,replaces,created_at from decision_plan_layers
       where task=? and scope=? and scope_id=? and status='active'`, target.task, target.scope, target.scope_id);
     if (!current || proposalLayer && current.id !== proposalLayer) throw new HttpError(409, "这一版已经被替换或撤回");
     if (Date.now() - Date.parse(current.created_at) > undoWindow) throw new HttpError(409, "修改已超过 7 天，不能撤回");
-    run(app.db, "update decision_plan_layers set status='reverted',reverted_at=? where id=?", now(), current.id);
-    if (current.replaces) run(app.db, "update decision_plan_layers set status='active',reverted_at=null where id=?", current.replaces);
-    checkCombinations(app, target);
-    audit(app, userId, "decision-plan.revert", current.id, { reason, restored: current.replaces });
+    await run(app.db, "update decision_plan_layers set status='reverted',reverted_at=? where id=?", now(), current.id);
+    if (current.replaces) await run(app.db, "update decision_plan_layers set status='active',reverted_at=null where id=?", current.replaces);
+    await checkCombinations(app, target);
+    await audit(app, userId, "decision-plan.revert", current.id, { reason, restored: current.replaces });
   });
 }

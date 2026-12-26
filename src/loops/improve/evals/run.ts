@@ -1,10 +1,11 @@
+import { seqEach, seqMap } from "../../../core/seq.ts";
 import { privateStudyUser, studyRunUser } from "../study-user.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "../../../core/app.ts";
 import type { AgentProfile } from "../../../core/config.ts";
-import { one, run } from "../../../core/db.ts";
+import { one, run, dbTurn, dbLater } from "../../../core/db.ts";
 import { personalSpaceId } from "../../../core/users.ts";
 import { HttpError, json, localStamp, newId, now, truncate } from "../../../core/util.ts";
 import { canonicalSourceId } from "../../../context/sources/links/duplicates.ts";
@@ -60,13 +61,13 @@ const questionOfCase = (c: EvalCase, turn?: EvalTurn): Question => ({
 });
 
 /** The references of an answer resolved, a frozen copy standing in where today's source no longer has the lines. */
-function checkAnswer(app: App, asOf: string, pack: FrozenPack, answer: string, error: string | null, hideMessages?: ReadonlySet<string>): ArmCheck {
-  const chk = checkArm(app, asOf, answer, error, hideMessages);
+async function checkAnswer(app: App, asOf: string, pack: FrozenPack, answer: string, error: string | null, hideMessages?: ReadonlySet<string>): Promise<ArmCheck> {
+  const chk = await checkArm(app, asOf, answer, error, hideMessages);
   const fixed: string[] = [];
   for (const cite of chk.cites) {
     const m = /^src:([\w-]+)(?:#L(\d+)(?:-L?(\d+))?)?/.exec(cite.ref);
     if (!m) continue;
-    const id = canonicalSourceId(app, m[1]);
+    const id = await canonicalSourceId(app, m[1]);
     const from = m[2] ? Number(m[2]) : 1;
     const to = m[3] ? Number(m[3]) : m[2] ? from : from + 5;
     if (hideMessages && pack.sourceLater(id, from, to, asOf)) {
@@ -76,7 +77,7 @@ function checkAnswer(app: App, asOf: string, pack: FrozenPack, answer: string, e
       delete cite.text;
       continue;
     }
-    if (pack.sourceStanding(app, id) !== "frozen") continue;
+    if (await pack.sourceStanding(app, id) !== "frozen") continue;
     const text = pack.excerpt(id, from, to);
     if (text === null) continue;
     cite.ok = true;
@@ -95,7 +96,7 @@ function checkAnswer(app: App, asOf: string, pack: FrozenPack, answer: string, e
 async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cfg: EvalConfig, q: Question, base: RunView & { tape: TapeReplay; frozen: FrozenPack }, shared: Shared, turn?: number): Promise<ArmTurn> {
   const { live, slots } = shared;
   const ai = cfg.ai!;
-  const id = childRun(app, ctx.run.id, "eval-arm", `评测重答（${cfg.label}${turn ? ` · 第 ${turn} 轮` : ""}）：${c.title}`, c.spaceId, { evalId, caseId: c.id, config: cfg.key, asOf: q.asOf, model: ai, ...(turn ? { turn, baseRunId: q.run.id } : {}) });
+  const id = await childRun(app, ctx.run.id, "eval-arm", `评测重答（${cfg.label}${turn ? ` · 第 ${turn} 轮` : ""}）：${c.title}`, c.spaceId, { evalId, caseId: c.id, config: cfg.key, asOf: q.asOf, model: ai, ...(turn ? { turn, baseRunId: q.run.id } : {}) });
   const cwd = mkdtempSync(join(tmpdir(), "omem-eval-"));
   const started = Date.now();
   let peak = 0;
@@ -110,12 +111,12 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
   const missedBefore = tape.misses.length, liveBefore = tape.live.length;
   const deadline = AbortSignal.timeout(ARM_MINUTES * 60_000);
   const signal = AbortSignal.any([deadline, ctx.signal]);
-  const done = (answer: string, error: string | null): ArmTurn => ({ runId: id, answer, error, ms: Date.now() - started, peak, calls, ...(pairing ? { pairing } : {}), ...(cfg.pairing ? { usage: sumUsage([...usages, ...(pairing ? [pairing.usage] : [])]) } : {}), check: checkAnswer(app, q.asOf, pack, answer, error, view.hideMessages) });
+  const done = async (answer: string, error: string | null): Promise<ArmTurn> => ({ runId: id, answer, error, ms: Date.now() - started, peak, calls, ...(pairing ? { pairing } : {}), ...(cfg.pairing ? { usage: sumUsage([...usages, ...(pairing ? [pairing.usage] : [])]) } : {}), check: await checkAnswer(app, q.asOf, pack, answer, error, view.hideMessages) });
   try {
     const note = configNote(cfg) + (turn ? `\n\n这是第 ${turn} 轮。后续的用户原话是他们对当时原回答的反应，可能和你前面给的回答对不上。按实际情况理解；补充的时间、截图等材料照样用。` : "");
     const task = await armTask(app, q, view, null, null, undefined, note);
-    scout = pair ? (async () => {
-      const scoutId = childRun(app, id, "pair-scout", `评测帮查：${c.title}`, c.spaceId, { evalId, caseId: c.id, config: cfg.key, asOf: q.asOf });
+    scout = pair ? dbTurn(async () => {
+      const scoutId = await childRun(app, id, "pair-scout", `评测帮查：${c.title}`, c.spaceId, { evalId, caseId: c.id, config: cfg.key, asOf: q.asOf });
       let scoutSignal = signal;
       const cost: PairCost = { runId: scoutId, status: "done", ms: 0, peak: 0, calls: 0, usage: emptyUsage(), notes: pair.notes, revised: false, changed: false };
       const scoutStarted = Date.now();
@@ -132,7 +133,7 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
             investigationTools: PAIR_TOOLS, requiredTools: ["pair_progress", "pair_note"], shadow: { parentRunId: id },
             replay: { view: { ...view, tape: new TapeReplay(shared.tape, replayIgnoreOptions), frozen: pack.fork(), evalTools: { result: (name, args, out) => pair.read(name, args, out, true), pairTool: (name, args) => pair.tool(name, args) } }, tools: [...PAIR_TOOLS] },
             task: `# 帮查任务\n你是 Pair，不回答问题，只找干活的没看到的。先看 pair_progress。\n\n# 最近对话（材料）\n${truncate([q.context, q.dialogue].filter(Boolean).join("\n\n"), 4000)}\n\n# 这一轮的提问原文\n${q.question}`,
-            signal: scoutSignal, onEvent: e => { costEvent(cost, e); addRunEvent(app, scoutId, e.type, e); },
+            signal: scoutSignal, onEvent: e => dbLater(async () => { costEvent(cost, e); await addRunEvent(app, scoutId, e.type, e); }),
           });
         });
       } catch (e) {
@@ -140,15 +141,15 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
         cost.error = scoutSignal.aborted ? "超过帮查或评测臂时限" : (e as Error).message;
         pair.notes.splice(0);
       } finally {
-        cost.usage = latestUsage(app, scoutId).usage;
+        cost.usage = (await latestUsage(app, scoutId)).usage;
         cost.ms = Date.now() - scoutStarted;
         pair.closed = true;
-        finishChild(app, scoutId, cost.error ?? null, { evalPairing: cost });
+        await finishChild(app, scoutId, cost.error ?? null, { evalPairing: cost });
       }
       return cost;
-    })() : undefined;
+    }) : undefined;
     const answerTurn = async (task: string, delivered?: () => void) => {
-      const previous = cfg.pairing ? latestUsage(app, id).seq : 0;
+      const previous = cfg.pairing ? (await latestUsage(app, id)).seq : 0;
       try {
         return await slots.run(signal, () => {
           delivered?.();
@@ -166,16 +167,16 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
             lark: { chats: [] },
             shadow: { parentRunId: id },
             replay: { view, tools: evalTools(), ...(cfg.role?.text ? { roleText: cfg.role.text } : {}) },
-            onEvent: (e: AgentEvent) => {
+            onEvent: (e: AgentEvent) => dbLater(async () => {
               if (e.type === "usage") peak = Math.max(peak, e.used);
               if (e.type === "tool" && e.status !== "completed" && e.status !== "failed") calls++;
-              addRunEvent(app, id, e.type, e);
-            },
+              await addRunEvent(app, id, e.type, e);
+            }),
           });
         });
       } finally {
         if (cfg.pairing) {
-          const latest = latestUsage(app, id);
+          const latest = await latestUsage(app, id);
           usages.push(latest.seq > previous ? latest.usage : { ...emptyUsage(), cached: null, missing: 1 });
         }
       }
@@ -198,14 +199,14 @@ async function runArm(app: App, ctx: RunContext, evalId: string, c: EvalCase, cf
       pair.cite(answer);
     }
     if (res.contextUsage) peak = Math.max(peak, res.contextUsage.used);
-    finishChild(app, id, null, { answer, ai: res.ai, misses: tape.misses.length - missedBefore, live: tape.live.length - liveBefore, frozenUsed: [...pack.used] });
-    return done(answer, null);
+    await finishChild(app, id, null, { answer, ai: res.ai, misses: tape.misses.length - missedBefore, live: tape.live.length - liveBefore, frozenUsed: [...pack.used] });
+    return await done(answer, null);
   } catch (e) {
     const msg = deadline.aborted && !ctx.signal.aborted ? `超过 ${ARM_MINUTES} 分钟，已停止` : (e as Error).message;
     if (scout) pairing = await scout;
-    finishChild(app, id, msg, {});
+    await finishChild(app, id, msg, {});
     if (ctx.signal.aborted) throw e;
-    return done("", msg);
+    return await done("", msg);
   } finally {
     removeLater(cwd);
   }
@@ -243,8 +244,8 @@ async function runConfig(app: App, ctx: RunContext, evalId: string, c: EvalCase,
   };
 }
 
-function saveResult(app: App, evalId: string, caseId: string, config: string, r: { runId?: string | null; status: string; health: Health; answer?: string; score?: number | null; points?: PointVerdict[]; misses?: TapeMiss[]; frozenUsed?: string[]; cost?: Record<string, unknown>; error?: string | null; turns?: number; resolvedAt?: number | null; resolutionChecked?: boolean }) {
-  run(
+async function saveResult(app: App, evalId: string, caseId: string, config: string, r: { runId?: string | null; status: string; health: Health; answer?: string; score?: number | null; points?: PointVerdict[]; misses?: TapeMiss[]; frozenUsed?: string[]; cost?: Record<string, unknown>; error?: string | null; turns?: number; resolvedAt?: number | null; resolutionChecked?: boolean }) {
+  await run(
     app.db,
     `insert into eval_results(id, eval_run_id, case_id, config, run_id, status, health, health_note, answer, score, points, misses, frozen_used, cost, error, at, turns, resolved_at, resolution_checked) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      on conflict(eval_run_id, case_id, config) do update set run_id = excluded.run_id, status = excluded.status, health = excluded.health, health_note = excluded.health_note, answer = excluded.answer, score = excluded.score,
@@ -256,22 +257,22 @@ function saveResult(app: App, evalId: string, caseId: string, config: string, r:
 
 async function evalCase(app: App, ctx: RunContext, evalId: string, c: EvalCase, configs: EvalConfig[], judge: AgentProfile, live: LiveCommandCache) {
   const { pack, tape } = loadFrozen(app, c.id);
-  const health = caseHealth(app, c, pack, tape);
+  const health = await caseHealth(app, c, pack, tape);
   // A drifted case is not scored: its evidence or its outside data cannot be given back as it was. A pinned one runs anyway and is marked.
   if (health.health === "drifted" && !c.pinned) {
-    for (const cfg of configs) saveResult(app, evalId, c.id, cfg.key, { status: "skipped", health });
-    noteHealth(app, c, health.health);
+    for (const cfg of configs) await saveResult(app, evalId, c.id, cfg.key, { status: "skipped", health });
+    await noteHealth(app, c, health.health);
     return;
   }
-  const shared = { cache: new Map<string, unknown>(), slots: new EvalSlots(MAX_CONFIGS), pack, tape, live, hideMessages: c.kind === "session" ? answerMessageIds(app, c.turns.map((t) => t.runId)) : undefined };
+  const shared = { cache: new Map<string, unknown>(), slots: new EvalSlots(MAX_CONFIGS), pack, tape, live, hideMessages: c.kind === "session" ? await answerMessageIds(app, c.turns.map((t) => t.runId)) : undefined };
   // The arms of a case start together: the same library, the same moment.
-  const arms = await Promise.all(configs.map((cfg) => runConfig(app, ctx, evalId, c, cfg, shared, judge)));
+  const arms = await Promise.all(configs.map((cfg) => dbTurn(() => runConfig(app, ctx, evalId, c, cfg, shared, judge))));
   const points = scoringPoints(c);
   const usable = (a: Arm) => !a.error && !!a.answer.trim() && !a.check.leaks.length;
-  const scores = await Promise.all(arms.map((a) => (usable(a) ? scoreArm(app, ctx, c, points, a, judge) : Promise.resolve({ points: [] as PointVerdict[], score: null, runId: null }))));
-  arms.forEach((a, i) => {
+  const scores = await Promise.all(arms.map((a) => dbTurn(() => (usable(a) ? scoreArm(app, ctx, c, points, a, judge) : Promise.resolve({ points: [] as PointVerdict[], score: null, runId: null })))));
+  await seqEach(arms, async (a, i) => {
     const frozenNote = a.frozenUsed.length && health.health === "stable" ? { health: "frozen" as const, notes: [...health.notes, "读到了冻结的副本"] } : health;
-    saveResult(app, evalId, c.id, a.cfg.key, {
+    await saveResult(app, evalId, c.id, a.cfg.key, {
       runId: a.runId,
       status: a.error ? "failed" : a.check.leaks.length ? "void" : !a.answer.trim() ? "failed" : "done",
       health: frozenNote,
@@ -289,32 +290,32 @@ async function evalCase(app: App, ctx: RunContext, evalId: string, c: EvalCase, 
     for (let k = i + 1; k < arms.length; k++) {
       if (!usable(arms[i]) || !usable(arms[k])) continue;
       const p = await compareArms(app, ctx, c, points, arms[i], arms[k], judge);
-      run(
+      await run(
         app.db,
         `insert into eval_pairs(id, eval_run_id, case_id, a, b, verdict, agree, reason, judge, at) values(?,?,?,?,?,?,?,?,?,?)
          on conflict(eval_run_id, case_id, a, b) do update set verdict = excluded.verdict, agree = excluded.agree, reason = excluded.reason, judge = excluded.judge, at = excluded.at`,
         newId("ep"), evalId, c.id, arms[i].cfg.key, arms[k].cfg.key, p.verdict, p.agree ? 1 : 0, p.reason, JSON.stringify({ runs: p.runs }), now(),
       );
     }
-  noteHealth(app, c, health.health);
+  await noteHealth(app, c, health.health);
 }
 
 /** One evaluation (run kind `eval`, registered by the module: ../module/data.ts). */
 export async function runEval(ctx: RunContext) {
   const app = ctx.app;
   const evalId = String((ctx.run.input as { evalId?: string }).evalId ?? "");
-  const row = one<EvalRow>(app.db, "select * from eval_runs where id = ?", evalId);
+  const row = await one<EvalRow>(app.db, "select * from eval_runs where id = ?", evalId);
   if (!row) throw new Error(`没有这次评测：${evalId}`);
-  if (row.user_id !== studyRunUser(app, ctx.run.id)) throw new HttpError(403, "评测任务和题集不属于同一用户");
-  const judge = evalJudge(app);
+  if (row.user_id !== await studyRunUser(app, ctx.run.id)) throw new HttpError(403, "评测任务和题集不属于同一用户");
+  const judge = await evalJudge(app);
   if (!judge.profile) {
-    run(app.db, "update eval_runs set status = 'failed', summary = ?, finished_at = ? where id = ?", JSON.stringify({ error: judge.error }), now(), evalId);
+    await run(app.db, "update eval_runs set status = 'failed', summary = ?, finished_at = ? where id = ?", JSON.stringify({ error: judge.error }), now(), evalId);
     throw new Error(judge.error);
   }
   const configs = json<EvalConfig[]>(row.configs, []);
   const ids = json<string[]>(row.case_ids, []);
   const assistant = configs[0]?.ai;
-  run(app.db, "update eval_runs set status = 'running', task_run_id = ?, judge = ? where id = ?", ctx.run.id, JSON.stringify({ profile: judge.profile.id, model: judge.profile.model, sameFamily: !!assistant && sameFamily(app, judge.profile, { id: assistant.profile, model: assistant.model }) }), evalId);
+  await run(app.db, "update eval_runs set status = 'running', task_run_id = ?, judge = ? where id = ?", ctx.run.id, JSON.stringify({ profile: judge.profile.id, model: judge.profile.model, sameFamily: !!assistant && sameFamily(app, judge.profile, { id: assistant.profile, model: assistant.model }) }), evalId);
   try {
     let n = 0;
     const live = new LiveCommandCache(ctx.signal);
@@ -322,18 +323,18 @@ export async function runEval(ctx: RunContext) {
       n++;
       if (ctx.signal.aborted) throw new Error("评测已停止");
       // Picked up again after a restart: the cases already answered under every configuration stay.
-      const have = one<{ n: number }>(app.db, "select count(*) n from eval_results where eval_run_id = ? and case_id = ?", evalId, id)!.n;
+      const have = (await one<{ n: number }>(app.db, "select count(*) n from eval_results where eval_run_id = ? and case_id = ?", evalId, id))!.n;
       if (have >= configs.length) continue;
       let c: EvalCase;
-      try { c = getCase(app, id, row.user_id); } catch { continue; }
+      try { c = await getCase(app, id, row.user_id); } catch { continue; }
       ctx.event("status", { text: `第 ${n}/${ids.length} 题：${c.title}` });
       await evalCase(app, ctx, evalId, c, configs, judge.profile, live);
     }
-    const summary = summarize(app, evalId, configs);
-    run(app.db, "update eval_runs set status = 'done', summary = ?, finished_at = ? where id = ?", JSON.stringify(summary), now(), evalId);
+    const summary = await summarize(app, evalId, configs);
+    await run(app.db, "update eval_runs set status = 'done', summary = ?, finished_at = ? where id = ?", JSON.stringify(summary), now(), evalId);
     return { evalId, summary: summaryLine(summary) };
   } catch (e) {
-    run(app.db, "update eval_runs set status = 'failed', summary = ?, finished_at = ? where id = ?", JSON.stringify({ ...summarize(app, evalId, configs), error: (e as Error).message }), now(), evalId);
+    await run(app.db, "update eval_runs set status = 'failed', summary = ?, finished_at = ? where id = ?", JSON.stringify({ ...await summarize(app, evalId, configs), error: (e as Error).message }), now(), evalId);
     throw e;
   }
 }
@@ -341,20 +342,20 @@ export async function runEval(ctx: RunContext) {
 export type StartInput = { set?: string; caseIds?: string[]; configs: Omit<EvalConfig, "key">[]; title?: string; userId: string };
 
 /** Starts an evaluation: the cases (a set, or the ones named) × the configurations. One evaluation runs at a time. */
-export function startEval(app: App, input: StartInput) {
+export async function startEval(app: App, input: StartInput) {
   const userId = privateStudyUser(input.userId);
-  const judge = evalJudge(app);
+  const judge = await evalJudge(app);
   if (!judge.profile) throw new HttpError(400, judge.error ?? EVAL_JUDGE_NOT_CHOSEN);
-  const cases = input.caseIds?.length ? input.caseIds.map((id) => getCase(app, id, userId)) : resolveSet(app, input.set ?? "default", userId);
+  const cases = input.caseIds?.length ? await seqMap(input.caseIds, (id) => getCase(app, id, userId)) : await resolveSet(app, input.set ?? "default", userId);
   if (!cases.length) throw new HttpError(400, "这个题集里没有题");
   if (cases.length > MAX_CASES) throw new HttpError(400, `一次评测最多 ${MAX_CASES} 题，这里有 ${cases.length} 题：用标签或筛选分几次跑`);
-  const configs = resolveConfigs(app, input.configs, userId);
+  const configs = await resolveConfigs(app, input.configs, userId);
   const id = newId("ev");
   const setSpec = input.caseIds?.length ? `${cases.length} 道选中的题` : input.set?.trim() || "default";
   const title = truncate(input.title?.trim() || `${configs.map((c) => c.label).join(" vs ")}`, 120);
-  run(app.db, "insert into eval_runs(id, user_id, title, set_spec, case_ids, configs, status, created_at) values(?,?,?,?,?,?,?,?)", id, userId, title, setSpec, JSON.stringify(cases.map((c) => c.id)), JSON.stringify(configs), "queued", now());
-  const task = createRun(app, { kind: "eval", spaceId: personalSpaceId(userId), userId, title: truncate(`评测：${title}`, 80), input: { evalId: id }, lane: "eval" });
-  run(app.db, "update eval_runs set task_run_id = ? where id = ?", task.id, id);
+  await run(app.db, "insert into eval_runs(id, user_id, title, set_spec, case_ids, configs, status, created_at) values(?,?,?,?,?,?,?,?)", id, userId, title, setSpec, JSON.stringify(cases.map((c) => c.id)), JSON.stringify(configs), "queued", now());
+  const task = await createRun(app, { kind: "eval", spaceId: personalSpaceId(userId), userId, title: truncate(`评测：${title}`, 80), input: { evalId: id }, lane: "eval" });
+  await run(app.db, "update eval_runs set task_run_id = ? where id = ?", task.id, id);
   return { id, runId: task.id, cases: cases.length, configs };
 }
 

@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { modelDisplayName } from "../../kernel/agent/ai/ai-keys.ts";
 import { all, one, run } from "../../core/db.ts";
@@ -84,27 +85,27 @@ export type ReplyOutcome = {
  * ID means nothing) and written one way. Two models read the same conversation differently — one calls
  * more answers accepted, another more of them unclear — so labels are only compared within one judge.
  */
-export function judgeOf(by: string | null | undefined): string | null {
+export async function judgeOf(by: string | null | undefined): Promise<string | null> {
   const parts = (by ?? "").split(" · ").map((x) => x.trim()).filter(Boolean);
   if (!parts.length) return null;
-  return modelDisplayName(parts.length > 1 ? parts.slice(1).join(" · ") : parts[0]).trim().toLowerCase().replace(/[\s_]+/g, "-");
+  return (await modelDisplayName(parts.length > 1 ? parts.slice(1).join(" · ") : parts[0])).trim().toLowerCase().replace(/[\s_]+/g, "-");
 }
 
 /** A reply went out. The last message of a run is the one what follows is measured from. */
-export function noteReply(app: App, r: { runId?: string | null; channel: "lark" | "conversation"; chatId?: string | null; conversationId?: string | null; messageId?: string | null; at?: string }) {
+export async function noteReply(app: App, r: { runId?: string | null; channel: "lark" | "conversation"; chatId?: string | null; conversationId?: string | null; messageId?: string | null; at?: string }) {
   const cfg = app.config.replies.outcome;
   if (!r.runId || !cfg.enabled) return;
-  const known = one<{ label: string | null }>(app.db, "select label from reply_outcomes where run_id = ?", r.runId);
+  const known = await one<{ label: string | null }>(app.db, "select label from reply_outcomes where run_id = ?", r.runId);
   // Judged already: one more message from the same run does not reopen it.
   if (known?.label) return;
   if (!known) {
-    const origin = one<{ kind: string; input: string }>(app.db, "select kind, input from runs where id = ?", r.runId);
+    const origin = await one<{ kind: string; input: string }>(app.db, "select kind, input from runs where id = ?", r.runId);
     if (!origin || !ANSWERING.has(origin.kind)) return;
     const input = json<Record<string, unknown>>(origin.input, {});
     if (input.coordinate || input.wake || input.handoff || input.consultOf !== undefined || input.silent || input.meeting) return;
   }
   const at = r.at ?? now();
-  run(
+  await run(
     app.db,
     `insert into reply_outcomes(run_id, at, channel, chat_id, conversation_id, message_id, due_at) values(?,?,?,?,?,?,?)
      on conflict(run_id) do update set at = max(at, excluded.at), due_at = max(due_at, excluded.due_at),
@@ -119,9 +120,9 @@ export function noteReply(app: App, r: { runId?: string | null; channel: "lark" 
  * Who said a turn of a conversation: the named speaker of a watched chat, a member by name in their own
  * conversation with the bot (those turns carry only `userId`), else the owner.
  */
-export function turnSpeaker(app: App, meta: { speaker?: unknown; userId?: unknown }): { name: string; owner: boolean } {
+export async function turnSpeaker(app: App, meta: { speaker?: unknown; userId?: unknown }): Promise<{ name: string; owner: boolean }> {
   if (typeof meta.speaker === "string" && meta.speaker) return { name: meta.speaker, owner: false };
-  if (typeof meta.userId === "string" && meta.userId && meta.userId !== OWNER) return { name: userName(app, meta.userId), owner: false };
+  if (typeof meta.userId === "string" && meta.userId && meta.userId !== OWNER) return { name: await userName(app, meta.userId), owner: false };
   return { name: OWNER_BY, owner: true };
 }
 
@@ -135,7 +136,7 @@ export function messageKey(text: string) {
 }
 
 /** What was said after the reply, oldest first: the conversation's own messages, then the captured chat. */
-function followUps(app: App, o: Row, until: string): FollowUp[] {
+async function followUps(app: App, o: Row, until: string): Promise<FollowUp[]> {
   const out: FollowUp[] = [];
   const seen = new Set<string>();
   const add = (who: string, text: string, at: string) => {
@@ -147,24 +148,24 @@ function followUps(app: App, o: Row, until: string): FollowUp[] {
     out.push({ who, text: truncate(t, 400), at });
   };
   if (o.conversation_id)
-    for (const m of all<{ text: string; meta: string; created_at: string }>(
+    for (const m of await all<{ text: string; meta: string; created_at: string }>(
       app.db,
       "select text, meta, created_at from messages where conversation_id = ? and role = 'user' and created_at > ? and created_at <= ? and json_extract(meta, '$.command') is null order by created_at limit 8",
       o.conversation_id, o.at, until,
     )) {
       const meta = json<{ speaker?: unknown; userId?: unknown; wake?: unknown }>(m.meta, {});
-      if (!meta.wake) add(turnSpeaker(app, meta).name, m.text, m.created_at);
+      if (!meta.wake) add((await turnSpeaker(app, meta)).name, m.text, m.created_at);
     }
   if (o.chat_id) {
     const from = Date.parse(o.at);
-    const rows = all<{ thread_id: string | null; parent_id: string | null; sender_name: string; sender_kind: string; content: string; create_ms: number }>(
+    const rows = await all<{ thread_id: string | null; parent_id: string | null; sender_name: string; sender_kind: string; content: string; create_ms: number }>(
       app.db,
       `select thread_id, parent_id, sender_name, sender_kind, content, create_ms from lark_messages
        where chat_id = ? and create_ms > ? and create_ms <= ? and sender_kind in ('user','owner') and msg_type in ('text','post') and trim(content) != ''
        order by create_ms limit 40`,
       o.chat_id, from, Date.parse(until),
     );
-    const thread = o.message_id ? one<{ thread_id: string | null }>(app.db, "select thread_id from lark_messages where message_id = ?", o.message_id)?.thread_id : null;
+    const thread = o.message_id ? (await one<{ thread_id: string | null }>(app.db, "select thread_id from lark_messages where message_id = ?", o.message_id))?.thread_id : null;
     const close = rows.filter((m) => (o.message_id && m.parent_id === o.message_id) || (thread && m.thread_id === thread));
     for (const m of (close.length ? close : rows.filter((m) => m.create_ms - from <= NEARBY_MS)).slice(0, 10))
       add(m.sender_kind === "owner" ? "本人" : m.sender_name || "群里的人", m.content, new Date(m.create_ms).toISOString());
@@ -173,8 +174,8 @@ function followUps(app: App, o: Row, until: string): FollowUp[] {
 }
 
 /** Reactions people put on the run's messages; OK / DONE and the like only say "seen" and are left out. */
-export function reactions(app: App, runId: string) {
-  const rows = all<{ actor_kind: string; emoji: string; polarity: string; at: string }>(
+export async function reactions(app: App, runId: string) {
+  const rows = await all<{ actor_kind: string; emoji: string; polarity: string; at: string }>(
     app.db,
     "select actor_kind, emoji, polarity, at from feedback where run_id = ? and removed_at is null and on_bot = 1 and actor_kind != 'bot' and polarity in ('positive','negative')",
     runId,
@@ -187,14 +188,14 @@ export function reactions(app: App, runId: string) {
 }
 
 /** The question the reply answered and the reply itself, short enough for a decision model. */
-export function exchange(app: App, o: Pick<Row, "run_id" | "at" | "chat_id" | "conversation_id">) {
+export async function exchange(app: App, o: Pick<Row, "run_id" | "at" | "chat_id" | "conversation_id">) {
   const asked = o.conversation_id
-    ? all<{ text: string }>(app.db, "select text from messages where conversation_id = ? and role = 'user' and created_at <= ? and json_extract(meta, '$.command') is null order by created_at desc limit 2", o.conversation_id, o.at).reverse().map((m) => m.text)
+    ? (await all<{ text: string }>(app.db, "select text from messages where conversation_id = ? and role = 'user' and created_at <= ? and json_extract(meta, '$.command') is null order by created_at desc limit 2", o.conversation_id, o.at)).reverse().map((m) => m.text)
     : o.chat_id
-      ? all<{ sender_name: string; content: string }>(app.db, "select sender_name, content from lark_messages where chat_id = ? and create_ms <= ? and sender_kind in ('user','owner') and trim(content) != '' order by create_ms desc limit 3", o.chat_id, Date.parse(o.at)).reverse().map((m) => `${m.sender_name}：${m.content}`)
+      ? (await all<{ sender_name: string; content: string }>(app.db, "select sender_name, content from lark_messages where chat_id = ? and create_ms <= ? and sender_kind in ('user','owner') and trim(content) != '' order by create_ms desc limit 3", o.chat_id, Date.parse(o.at))).reverse().map((m) => `${m.sender_name}：${m.content}`)
       : [];
-  const answer = one<{ text: string }>(app.db, "select text from messages where run_id = ? and role = 'assistant' order by created_at desc limit 1", o.run_id)?.text
-    ?? String(json<{ answer?: unknown }>(one<{ output: string }>(app.db, "select output from runs where id = ?", o.run_id)?.output ?? "", {}).answer ?? "");
+  const answer = (await one<{ text: string }>(app.db, "select text from messages where run_id = ? and role = 'assistant' order by created_at desc limit 1", o.run_id))?.text
+    ?? String(json<{ answer?: unknown }>((await one<{ output: string }>(app.db, "select output from runs where id = ?", o.run_id))?.output ?? "", {}).answer ?? "");
   return { asked: truncate(asked.join("\n").replace(/[ \t]+/g, " "), 1200), answer: truncate(answer.replace(/[ \t]+/g, " "), 1500) };
 }
 
@@ -215,26 +216,26 @@ const QUESTION: DecisionQuestion = {
  * For a sweep further back than replies were noted (docs/v2/loops/reply-sweep.md): answers since `since` that
  * have no row yet are noted now, already marked 没判 so the first pass leaves them to the sweep.
  */
-export function registerPastReplies(app: App, since: string): number {
-  const before = new Set(all<{ run_id: string }>(app.db, "select run_id from reply_outcomes where at >= ?", since).map((r) => r.run_id));
-  const n = registerReplies(app, since, before);
-  run(app.db, "update reply_outcomes set label = 'unjudged', \"by\" = '宿主', labelled_at = ? where at >= ? and label is null and due_at <= ? and run_id not in (select value from json_each(?))",
+export async function registerPastReplies(app: App, since: string): Promise<number> {
+  const before = new Set((await all<{ run_id: string }>(app.db, "select run_id from reply_outcomes where at >= ?", since)).map((r) => r.run_id));
+  const n = await registerReplies(app, since, before);
+  await run(app.db, "update reply_outcomes set label = 'unjudged', \"by\" = '宿主', labelled_at = ? where at >= ? and label is null and due_at <= ? and run_id not in (select value from json_each(?))",
     now(), since, new Date(Date.now() - 86400_000).toISOString(), JSON.stringify([...before]));
   return n;
 }
 
-function registerReplies(app: App, since: string, skip: Set<string>): number {
-  const runs = all<{ id: string; input: string; created_at: string; finished_at: string | null }>(app.db, "select id, input, created_at, finished_at from runs where created_at >= ? and kind in ('ask','front','guest','lark-command','agent','rule-fire') and status = 'done'", since).filter((r) => !skip.has(r.id));
+async function registerReplies(app: App, since: string, skip: Set<string>): Promise<number> {
+  const runs = (await all<{ id: string; input: string; created_at: string; finished_at: string | null }>(app.db, "select id, input, created_at, finished_at from runs where created_at >= ? and kind in ('ask','front','guest','lark-command','agent','rule-fire') and status = 'done'", since)).filter((r) => !skip.has(r.id));
   let n = 0;
   for (const r of runs) {
-    const sent = one<{ message_id: string; chat_id: string | null; conversation_id: string | null; at: string }>(app.db, "select message_id, chat_id, conversation_id, at from lark_sent where run_id = ? and purpose = 'answer' order by at desc limit 1", r.id);
+    const sent = await one<{ message_id: string; chat_id: string | null; conversation_id: string | null; at: string }>(app.db, "select message_id, chat_id, conversation_id, at from lark_sent where run_id = ? and purpose = 'answer' order by at desc limit 1", r.id);
     const input = json<{ conversationId?: unknown; threadId?: unknown }>(r.input, {});
     const conversationId = sent?.conversation_id ?? (typeof input.conversationId === "string" ? input.conversationId : typeof input.threadId === "string" ? input.threadId : null);
     // Only the stretch of the conversation this run wrote in: a long-lived conversation is not read through for every run.
-    const said = conversationId ? one<{ created_at: string }>(app.db, "select created_at from messages where conversation_id = ? and created_at >= ? and created_at <= ? and run_id = ? and role = 'assistant' order by created_at desc limit 1", conversationId, r.created_at, new Date(Date.parse(r.finished_at ?? r.created_at) + 600_000).toISOString(), r.id) : undefined;
+    const said = conversationId ? await one<{ created_at: string }>(app.db, "select created_at from messages where conversation_id = ? and created_at >= ? and created_at <= ? and run_id = ? and role = 'assistant' order by created_at desc limit 1", conversationId, r.created_at, new Date(Date.parse(r.finished_at ?? r.created_at) + 600_000).toISOString(), r.id) : undefined;
     const at = [sent?.at, said?.created_at].filter((x): x is string => !!x).sort().at(-1);
     if (!at) continue;
-    noteReply(app, { runId: r.id, channel: sent ? "lark" : "conversation", chatId: sent?.chat_id, conversationId, messageId: sent?.message_id, at });
+    await noteReply(app, { runId: r.id, channel: sent ? "lark" : "conversation", chatId: sent?.chat_id, conversationId, messageId: sent?.message_id, at });
     n++;
   }
   return n;
@@ -249,34 +250,34 @@ export async function labelReplies(app: App, { limit = 12, at = now() }: { limit
   if (!app.config.replies.outcome.enabled || labelling) return 0;
   labelling = true;
   try {
-    const rows = all<Row>(app.db, "select * from reply_outcomes indexed by reply_outcomes_due where label is null and due_at <= ? order by due_at limit ?", at, Math.max(1, Math.min(50, Math.floor(limit))));
+    const rows = await all<Row>(app.db, "select * from reply_outcomes indexed by reply_outcomes_due where label is null and due_at <= ? order by due_at limit ?", at, Math.max(1, Math.min(50, Math.floor(limit))));
     let done = 0;
     for (const o of rows) {
-      const lines = followUps(app, o, at);
-      const emoji = reactions(app, o.run_id);
-      const save = (label: ReplyLabel, by: string, confidence: number | null) => {
-        run(app.db, "update reply_outcomes set label = ?, confidence = ?, \"by\" = ?, evidence = ?, labelled_at = ? where run_id = ? and label is null", label, confidence, by, JSON.stringify([...lines, ...emoji.lines]), at, o.run_id);
+      const lines = await followUps(app, o, at);
+      const emoji = await reactions(app, o.run_id);
+      const save = async (label: ReplyLabel, by: string, confidence: number | null) => {
+        await run(app.db, "update reply_outcomes set label = ?, confidence = ?, \"by\" = ?, evidence = ?, labelled_at = ? where run_id = ? and label is null", label, confidence, by, JSON.stringify([...lines, ...emoji.lines]), at, o.run_id);
         done++;
       };
-      const later = () => {
+      const later = async () => {
         // Keep trying for a week; after that say plainly that nobody judged it.
-        if (Date.parse(at) - Date.parse(o.at) > GIVE_UP_MS) save("unjudged", "宿主", null);
-        else run(app.db, "update reply_outcomes set due_at = ? where run_id = ?", new Date(Date.parse(at) + RETRY_MS).toISOString(), o.run_id);
+        if (Date.parse(at) - Date.parse(o.at) > GIVE_UP_MS) await save("unjudged", "宿主", null);
+        else await run(app.db, "update reply_outcomes set due_at = ? where run_id = ?", new Date(Date.parse(at) + RETRY_MS).toISOString(), o.run_id);
       };
-      if (!lines.length) { save(emoji.negative ? "corrected" : emoji.positive ? "resolved" : "silent", emoji.lines.length ? "表情" : "宿主", null); continue; }
-      if (!decisionReady(app, "reply-outcome")) { later(); continue; }
+      if (!lines.length) { await save(emoji.negative ? "corrected" : emoji.positive ? "resolved" : "silent", emoji.lines.length ? "表情" : "宿主", null); continue; }
+      if (!await decisionReady(app, "reply-outcome")) { await later(); continue; }
       try {
-        const { asked, answer } = exchange(app, o);
+        const { asked, answer } = await exchange(app, o);
         const r = await decide(app, { 问题: asked || "（没有记录到提问）", 助手的回答: answer || "（没有记录到回答）", 回答之后的消息: [...lines, ...emoji.lines].map((l) => `${l.who}：${l.text}`) }, QUESTION, { task: "reply-outcome", timeoutMs: 20_000 });
-        if (!r) later();
+        if (!r) await later();
         else {
           // How sure it was: the probability it gave its own choice (the model's separate confidence field when it has no probabilities).
           const p = r.probabilities[r.choice];
-          save(judged(r.choice) ? r.choice : "unrelated", r.by, typeof p === "number" && Number.isFinite(p) ? p : r.confidence);
+          await save(judged(r.choice) ? r.choice : "unrelated", r.by, typeof p === "number" && Number.isFinite(p) ? p : r.confidence);
         }
       } catch (e) {
         console.warn("[omem] 判断回复有没有用失败：", (e as Error).message);
-        later();
+        await later();
       }
     }
     return done;
@@ -285,7 +286,7 @@ export async function labelReplies(app: App, { limit = 12, at = now() }: { limit
   }
 }
 
-function view(app: App, o: Row): ReplyOutcome {
+async function view(app: App, o: Row): Promise<ReplyOutcome> {
   const unsure = !!o.label && judged(o.label) && o.confidence !== null && o.confidence < app.config.replies.outcome.threshold;
   // A stronger reading that agreed with an unsure first label settles it.
   const label = o.revised_label ?? (unsure && o.checked !== "confirmed" ? "unrelated" : o.label);
@@ -295,7 +296,7 @@ function view(app: App, o: Row): ReplyOutcome {
     revised: o.revised_label ? { label: o.revised_label, by: o.revised_by ?? "", why: o.revised_why ?? "", at: o.revised_at ?? "" } : null,
     checked: o.checked && o.checked_label ? { verdict: o.checked, label: o.checked_label, by: o.checked_by ?? "", why: o.checked_why ?? "", pick: o.checked_pick ?? "", at: o.checked_at ?? "" } : null,
     evidence: json<FollowUp[]>(o.evidence, []),
-    taskId: o.task_id ?? null, missing: o.missing ?? null, swept: !!o.swept_at, judge: o.swept_at ? judgeOf(o.swept_by) : null,
+    taskId: o.task_id ?? null, missing: o.missing ?? null, swept: !!o.swept_at, judge: o.swept_at ? await judgeOf(o.swept_by) : null,
   };
 }
 
@@ -310,9 +311,9 @@ export const ownerJudged = (o: Pick<Row, "by" | "revised_by">) => o.revised_by =
 export const reviewable = (o: Pick<Row, "label" | "by" | "revised_label" | "revised_by" | "checked">) =>
   !!o.label && !o.revised_label && !o.checked && !ownerJudged(o) && (o.label === "silent" ? o.by === "宿主" : judged(o.label) && o.by !== "表情" && o.by !== "宿主");
 
-export function replyOutcome(app: App, runId: string): ReplyOutcome | null {
-  const o = one<Row>(app.db, "select * from reply_outcomes where run_id = ?", runId);
-  return o ? view(app, o) : null;
+export async function replyOutcome(app: App, runId: string): Promise<ReplyOutcome | null> {
+  const o = await one<Row>(app.db, "select * from reply_outcomes where run_id = ?", runId);
+  return o ? await view(app, o) : null;
 }
 
 /** The outcome as a few lines of text: for `read_run`, the replay judge and the coach. */
@@ -328,14 +329,14 @@ export function replyOutcomeText(o: ReplyOutcome): string {
 }
 
 /** A reviewer read the same follow-up and disagrees. The first label stays; the revision is what counts from now on. */
-export function reviseReply(app: App, runId: string, label: string, by: string, why: string): ReplyOutcome {
+export async function reviseReply(app: App, runId: string, label: string, by: string, why: string): Promise<ReplyOutcome> {
   if (!(JUDGED_LABELS as readonly string[]).includes(label)) throw new HttpError(400, `结果只能是 ${JUDGED_LABELS.join(" / ")}`);
-  const cur = replyOutcome(app, runId);
+  const cur = await replyOutcome(app, runId);
   if (!cur) throw new HttpError(404, "这次运行没有记录到发出的回复，没有可改的结果");
   if (!cur.first) throw new HttpError(400, "这条回复还没到判断的时候，等第一次标注出来再改");
   if (by !== OWNER_BY && cur.revised?.by === OWNER_BY) throw new HttpError(409, "本人改判过这条，以本人的为准，不再改");
-  if (cur.label !== label) run(app.db, "update reply_outcomes set revised_label = ?, revised_by = ?, revised_why = ?, revised_at = ? where run_id = ?", label, truncate(by, 80), truncate(why.trim(), 400), now(), runId);
-  return replyOutcome(app, runId)!;
+  if (cur.label !== label) await run(app.db, "update reply_outcomes set revised_label = ?, revised_by = ?, revised_why = ?, revised_at = ? where run_id = ?", label, truncate(by, 80), truncate(why.trim(), 400), now(), runId);
+  return (await replyOutcome(app, runId))!;
 }
 
 /** What the nightly second reading may answer: the judged labels, or that nobody said anything about it. */
@@ -347,9 +348,9 @@ export type CheckLabel = (typeof CHECK_LABELS)[number];
  * one is recorded as `confirmed` (an unsure first label then counts as it is); another one is a
  * revision like any other (revised_*) and `revised`. The first label stays either way.
  */
-export function checkReply(app: App, runId: string, r: { label: string; by: string; why: string; pick?: string | null }): { verdict: "confirmed" | "revised"; outcome: ReplyOutcome } {
+export async function checkReply(app: App, runId: string, r: { label: string; by: string; why: string; pick?: string | null }): Promise<{ verdict: "confirmed" | "revised"; outcome: ReplyOutcome }> {
   if (!(CHECK_LABELS as readonly unknown[]).includes(r.label)) throw new HttpError(400, `结果只能是 ${CHECK_LABELS.join(" / ")}`);
-  const o = one<Row>(app.db, "select * from reply_outcomes where run_id = ?", runId);
+  const o = await one<Row>(app.db, "select * from reply_outcomes where run_id = ?", runId);
   if (!o) throw new HttpError(404, "这次运行没有记录到发出的回复");
   if (!o.label) throw new HttpError(400, "这条回复还没有第一遍的标注");
   if (o.checked) throw new HttpError(409, "这条已经复查过");
@@ -358,19 +359,19 @@ export function checkReply(app: App, runId: string, r: { label: string; by: stri
   const by = truncate(r.by, 80), why = truncate(r.why.trim(), 400), at = now();
   const verdict = r.label === o.label ? "confirmed" : "revised";
   if (verdict === "confirmed")
-    run(app.db, "update reply_outcomes set checked = 'confirmed', checked_label = ?, checked_by = ?, checked_why = ?, checked_pick = ?, checked_at = ? where run_id = ? and checked is null", r.label, by, why, r.pick ?? null, at, runId);
+    await run(app.db, "update reply_outcomes set checked = 'confirmed', checked_label = ?, checked_by = ?, checked_why = ?, checked_pick = ?, checked_at = ? where run_id = ? and checked is null", r.label, by, why, r.pick ?? null, at, runId);
   else
-    run(app.db, "update reply_outcomes set revised_label = ?, revised_by = ?, revised_why = ?, revised_at = ?, checked = 'revised', checked_label = ?, checked_by = ?, checked_why = ?, checked_pick = ?, checked_at = ? where run_id = ? and checked is null and revised_label is null",
+    await run(app.db, "update reply_outcomes set revised_label = ?, revised_by = ?, revised_why = ?, revised_at = ?, checked = 'revised', checked_label = ?, checked_by = ?, checked_why = ?, checked_pick = ?, checked_at = ? where run_id = ? and checked is null and revised_label is null",
       r.label, truncate(`夜里复查（${by}）`, 80), why, at, r.label, by, why, r.pick ?? null, at, runId);
-  return { verdict, outcome: replyOutcome(app, runId)! };
+  return { verdict, outcome: (await replyOutcome(app, runId))! };
 }
 
 /** How the bot's replies in one chat went lately, as one line for whoever reads that chat next ("" when there is nothing to say). */
-export function replyLine(app: App, chatId: string, days = 30): string {
-  const rows = all<Row>(app.db, "select * from reply_outcomes indexed by reply_outcomes_chat where chat_id = ? and at >= ? and label is not null", chatId, new Date(Date.now() - days * 86400_000).toISOString());
+export async function replyLine(app: App, chatId: string, days = 30): Promise<string> {
+  const rows = await all<Row>(app.db, "select * from reply_outcomes indexed by reply_outcomes_chat where chat_id = ? and at >= ? and label is not null", chatId, new Date(Date.now() - days * 86400_000).toISOString());
   const c = new Map<ReplyLabel, number>();
   for (const o of rows) {
-    const label = view(app, o).label!;
+    const label = (await view(app, o)).label!;
     if (CLEAR_LABELS.includes(label)) c.set(label, (c.get(label) ?? 0) + 1);
   }
   const clear = [...c.values()].reduce((a, b) => a + b, 0);
@@ -389,28 +390,28 @@ export const ASKER_KINDS: Record<Asker["kind"], string> = { owner: "本人", mem
  * and a member's email makes them that member), another bot. A speaker in a watched chat known by name only
  * that is nobody seen in Feishu (an oncall system's card, a note the host left there) is a system message.
  */
-export function askerOf(app: App, triggerBy: string | null | undefined): Asker {
+export async function askerOf(app: App, triggerBy: string | null | undefined): Promise<Asker> {
   const owner: Asker = { key: "user:owner", name: OWNER_BY, kind: "owner" };
   if (!triggerBy || triggerBy === "user:owner") return owner;
   const at = triggerBy.indexOf(":");
   const kind = triggerBy.slice(0, at), rest = triggerBy.slice(at + 1);
-  if (kind === "user") return { key: triggerBy, name: userName(app, rest), kind: "member" };
+  if (kind === "user") return { key: triggerBy, name: await userName(app, rest), kind: "member" };
   if (kind === "name") {
     if (rest === OWNER_BY) return owner;
-    const p = one<{ email: string | null; name: string }>(app.db, "select email, name from lark_people indexed by lark_people_name where name = ? limit 1", rest);
-    if (!p) { const u = one<{ id: string }>(app.db, "select id from users where name = ? and disabled_at is null limit 1", rest); return u ? (u.id === OWNER ? owner : { key: `user:${u.id}`, name: rest, kind: "member" }) : { key: `name:${rest}`, name: rest, kind: "system" }; }
+    const p = await one<{ email: string | null; name: string }>(app.db, "select email, name from lark_people indexed by lark_people_name where name = ? limit 1", rest);
+    if (!p) { const u = await one<{ id: string }>(app.db, "select id from users where name = ? and disabled_at is null limit 1", rest); return u ? (u.id === OWNER ? owner : { key: `user:${u.id}`, name: rest, kind: "member" }) : { key: `name:${rest}`, name: rest, kind: "system" }; }
     return person(app, p, `name:${rest}`, rest);
   }
   if (kind === "lark" || kind === "bot") {
-    const p = one<{ email: string | null; name: string }>(app.db, "select email, name from lark_people where bot_open_id = ? or cli_open_id = ? limit 1", rest, rest);
+    const p = await one<{ email: string | null; name: string }>(app.db, "select email, name from lark_people where bot_open_id = ? or cli_open_id = ? limit 1", rest, rest);
     if (kind === "bot") return { key: triggerBy, name: p?.name || `机器人 …${rest.slice(-4)}`, kind: "bot" };
     return person(app, p ?? null, triggerBy, `飞书用户 …${rest.slice(-4)}`);
   }
   return { key: triggerBy, name: rest || triggerBy, kind: "colleague" };
 }
-function person(app: App, p: { email: string | null; name: string } | null, fallback: string, fallbackName: string): Asker {
+async function person(app: App, p: { email: string | null; name: string } | null, fallback: string, fallbackName: string): Promise<Asker> {
   if (p?.email) {
-    const u = one<{ id: string; name: string }>(app.db, "select id, name from users where lower(email) = lower(?) and disabled_at is null limit 1", p.email);
+    const u = await one<{ id: string; name: string }>(app.db, "select id, name from users where lower(email) = lower(?) and disabled_at is null limit 1", p.email);
     if (u) return u.id === OWNER ? { key: "user:owner", name: OWNER_BY, kind: "owner" } : { key: `user:${u.id}`, name: u.name, kind: "member" };
     return { key: `email:${p.email.toLowerCase()}`, name: p.name || fallbackName, kind: "colleague" };
   }
@@ -423,30 +424,30 @@ function person(app: App, p: { email: string | null; name: string } | null, fall
  * another one is a revision (the first label stays); it supersedes earlier readings by models, never the
  * owner's label, and keeps what an emoji said.
  */
-export function sweepReply(app: App, runId: string, r: { label: string; by: string; why: string; missing?: string | null; taskId: string }): ReplyOutcome | null {
+export async function sweepReply(app: App, runId: string, r: { label: string; by: string; why: string; missing?: string | null; taskId: string }): Promise<ReplyOutcome | null> {
   if (!(CHECK_LABELS as readonly unknown[]).includes(r.label)) throw new HttpError(400, `结果只能是 ${CHECK_LABELS.join(" / ")}`);
-  const o = one<Row & { swept_at: string | null }>(app.db, "select * from reply_outcomes where run_id = ?", runId);
+  const o = await one<Row & { swept_at: string | null }>(app.db, "select * from reply_outcomes where run_id = ?", runId);
   if (!o) return null;
   const by = truncate(r.by, 80), why = truncate(r.why.trim(), 400), at = now();
   const missing = r.missing?.trim() ? truncate(r.missing.trim(), 80) : null;
-  run(app.db, "update reply_outcomes set task_id = ?, missing = ?, swept_at = ?, swept_by = ? where run_id = ?", r.taskId, missing, at, by, runId);
+  await run(app.db, "update reply_outcomes set task_id = ?, missing = ?, swept_at = ?, swept_by = ? where run_id = ?", r.taskId, missing, at, by, runId);
   if (ownerJudged(o) || o.by === "表情") return replyOutcome(app, runId);
   const kept = o.revised_label && o.revised_by === OWNER_BY;
   if (kept) return replyOutcome(app, runId);
   if (o.label && r.label === o.label)
-    run(app.db, "update reply_outcomes set revised_label = null, revised_by = null, revised_why = null, revised_at = null, checked = 'confirmed', checked_label = ?, checked_by = ?, checked_why = ?, checked_pick = 'sweep', checked_at = ? where run_id = ?", r.label, by, why, at, runId);
+    await run(app.db, "update reply_outcomes set revised_label = null, revised_by = null, revised_why = null, revised_at = null, checked = 'confirmed', checked_label = ?, checked_by = ?, checked_why = ?, checked_pick = 'sweep', checked_at = ? where run_id = ?", r.label, by, why, at, runId);
   else
-    run(app.db, "update reply_outcomes set label = coalesce(label, 'unjudged'), \"by\" = coalesce(\"by\", '宿主'), labelled_at = coalesce(labelled_at, ?), revised_label = ?, revised_by = ?, revised_why = ?, revised_at = ?, checked = 'revised', checked_label = ?, checked_by = ?, checked_why = ?, checked_pick = 'sweep', checked_at = ? where run_id = ?",
+    await run(app.db, "update reply_outcomes set label = coalesce(label, 'unjudged'), \"by\" = coalesce(\"by\", '宿主'), labelled_at = coalesce(labelled_at, ?), revised_label = ?, revised_by = ?, revised_why = ?, revised_at = ?, checked = 'revised', checked_label = ?, checked_by = ?, checked_why = ?, checked_pick = 'sweep', checked_at = ? where run_id = ?",
       at, r.label, truncate(`回扫（${by}）`, 80), why, at, r.label, by, why, at, runId);
   return replyOutcome(app, runId);
 }
 
 /** Take back what the sweep concluded for these answers (a trial sweep read again after its instructions changed). */
-export function unsweepReplies(app: App, runIds: string[]): number {
+export async function unsweepReplies(app: App, runIds: string[]): Promise<number> {
   if (!runIds.length) return 0;
   const ids = JSON.stringify(runIds);
-  const tasks = all<{ task_id: string }>(app.db, "select distinct task_id from reply_outcomes where run_id in (select value from json_each(?)) and task_id is not null", ids).map((r) => r.task_id);
-  run(app.db, `update reply_outcomes set
+  const tasks = (await all<{ task_id: string }>(app.db, "select distinct task_id from reply_outcomes where run_id in (select value from json_each(?)) and task_id is not null", ids)).map((r) => r.task_id);
+  await run(app.db, `update reply_outcomes set
       revised_label = case when revised_by like '回扫%' then null else revised_label end,
       revised_by = case when revised_by like '回扫%' then null else revised_by end,
       revised_why = case when revised_by like '回扫%' then null else revised_why end,
@@ -459,12 +460,12 @@ export function unsweepReplies(app: App, runIds: string[]): number {
       checked_pick = case when checked_pick = 'sweep' then null else checked_pick end,
       task_id = null, missing = null, swept_at = null, swept_by = null, sweep_tries = 0
     where run_id in (select value from json_each(?))`, ids);
-  run(app.db, "delete from data_queries where run_id in (select value from json_each(?))", ids);
-  run(app.db, "delete from reply_tasks where id in (select value from json_each(?)) and not exists (select 1 from reply_outcomes o where o.task_id = reply_tasks.id)", JSON.stringify(tasks));
+  await run(app.db, "delete from data_queries where run_id in (select value from json_each(?))", ids);
+  await run(app.db, "delete from reply_tasks where id in (select value from json_each(?)) and not exists (select 1 from reply_outcomes o where o.task_id = reply_tasks.id)", JSON.stringify(tasks));
   return runIds.length;
 }
 
 /** Replies sent in a period, for the data page. */
-export function replyOutcomes(app: App, from: string, to: string): ReplyOutcome[] {
-  return all<Row>(app.db, "select * from reply_outcomes indexed by reply_outcomes_at where at >= ? and at < ?", from, to).map((o) => view(app, o));
+export async function replyOutcomes(app: App, from: string, to: string): Promise<ReplyOutcome[]> {
+  return seqMap(await all<Row>(app.db, "select * from reply_outcomes indexed by reply_outcomes_at where at >= ? and at < ?", from, to), (o) => view(app, o));
 }

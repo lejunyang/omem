@@ -1,3 +1,4 @@
+import { seqFilter, seqSome } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { all } from "../../../core/db.ts";
 import { findUser } from "../../../core/users.ts";
@@ -33,21 +34,20 @@ async function botIn(app: App, chatId: string) {
 export const forgetBotChatsForTests = (app: App) => botThere.delete(app);
 
 /** The owner keeps this chat to themself: their copy is 仅私下 or only for people they chose. */
-function keptByOwner(app: App, userId: string, chatId: string) {
+async function keptByOwner(app: App, userId: string, chatId: string) {
   const uri = captureRoutingOf("lark")?.sourceUri?.(chatId);
-  return !!uri && all<{ id: string }>(app.db, "select id from sources where uri = ? and space_id = ? and visibility in ('private','restricted')", uri, hostCaptureSpace(app, "lark", chatId))
-    .some((s) => !sourceVisible(app, userId, s.id));
+  return !!uri && await seqSome(await all<{ id: string }>(app.db, "select id from sources where uri = ? and space_id = ? and visibility in ('private','restricted')", uri, await hostCaptureSpace(app, "lark", chatId)), async (s) => !await sourceVisible(app, userId, s.id));
 }
 
 /** One look at what they can see now, for one event; a trial over many messages keeps it for all of them. */
-export function sightOf(app: App, userId: string): Sight {
-  const person = findUser(app, userId);
-  const ids = new Set(openIdsOf(app, userId, person?.email));
-  const wrote = writtenBy(app, userId);
-  const chats = readerChats(app, userId, { fresh: true });
+export async function sightOf(app: App, userId: string): Promise<Sight> {
+  const person = await findUser(app, userId);
+  const ids = new Set(await openIdsOf(app, userId, person?.email));
+  const wrote = await writtenBy(app, userId);
+  const chats = await readerChats(app, userId, { fresh: true });
   const groups = new Map<string, Promise<boolean>>();
-  const open = (chatId: string, seenByBot: boolean) => {
-    const known = groups.get(chatId) ?? Promise.resolve(!keptByOwner(app, userId, chatId)).then((ok) => ok && (seenByBot || botIn(app, chatId)));
+  const open = async (chatId: string, seenByBot: boolean) => {
+    const known = groups.get(chatId) ?? Promise.resolve(!await keptByOwner(app, userId, chatId)).then((ok) => ok && (seenByBot || botIn(app, chatId)));
     groups.set(chatId, known);
     return known;
   };
@@ -70,27 +70,27 @@ export function sightOf(app: App, userId: string): Sight {
     if (!e.doc?.sourceId || !await readsDoc(app, userId, e.doc.sourceId)) return null;
     const { space, ...rest } = e.doc, c = e.change;
     return {
-      ...e, doc: { ...rest, ...(space && can(app, userId, "space.read", space) ? { space } : {}) },
+      ...e, doc: { ...rest, ...(space && await can(app, userId, "space.read", space) ? { space } : {}) },
       ...(c ? { change: { ...c, mentionsOwner: !!person && c.mentions.includes(person.name),
         byOwner: c.editorId ? !c.editor?.includes("、") && ids.has(c.editorId) : undefined } } : {}),
     };
   }
 
-  function object(e: RuleEvent) {
-    const items = e.object!.items.filter((i) => item(i.id));
+  async function object(e: RuleEvent) {
+    const items = await seqFilter(e.object!.items, (i) => item(i.id));
     return items.length ? { ...e, object: { ...e.object!, items, space: items[0].space } } : null;
   }
 
-  function omem(e: RuleEvent) {
+  async function omem(e: RuleEvent) {
     const { runId, item: about, ...o } = e.omem!;
-    const linked = about && item(about.id) ? { item: about } : {};
+    const linked = about && await item(about.id) ? { item: about } : {};
     if (/^(run|review|code)\./.test(o.type)) {
-      const run = runSubjects(app, o.id);
-      return run.beneficiaryId === userId && run.identityId === userId && runUser(app, o.id) === userId && canReadRun(app, userId, o.id)
+      const run = await runSubjects(app, o.id);
+      return run.beneficiaryId === userId && run.identityId === userId && await runUser(app, o.id) === userId && await canReadRun(app, userId, o.id)
         ? { ...e, omem: { ...o, runId, ...linked } } : null;
     }
     // What a run did to an item is told, not the run: it may be someone else's.
-    if (o.type.startsWith("metric.")) return o.space && can(app, userId, "metrics.view", o.space) ? { ...e, omem: { ...o, ...linked } } : null;
+    if (o.type.startsWith("metric.")) return o.space && await can(app, userId, "metrics.view", o.space) ? { ...e, omem: { ...o, ...linked } } : null;
     return "item" in linked ? { ...e, omem: { ...o, ...linked } } : null;
   }
 

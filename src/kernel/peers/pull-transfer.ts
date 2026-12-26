@@ -186,7 +186,7 @@ tar -cf - -C "$T" . -C "$H" "$@"`;
     }
     return fetched;
   } catch (e) {
-    recordIncident(_app, { area: "sync", code: "fetch-remote-failed", severity: "error", message: String(e) });
+    await recordIncident(_app, { area: "sync", code: "fetch-remote-failed", severity: "error", message: String(e) });
     rmSync(dir, { recursive: true, force: true });
     throw e;
   }
@@ -392,12 +392,12 @@ export async function fetchPeer(app: App, peerId: string, opts: FetchOptions = {
       const db = openDb(join(dir, "omem.db"), { snapshot: true });
       const wanted = new Set<string>();
       try {
-        for (const row of all<{ text: string; meta: string }>(db, "select text, meta from sources where deleted_at is null")) {
+        for (const row of await all<{ text: string; meta: string }>(db, "select text, meta from sources where deleted_at is null")) {
           const original = JSON.parse(row.meta).original;
           if (typeof original === "string" && /^[\w.-]{1,120}$/.test(original) && original !== "." && original !== "..") wanted.add(original);
           for (const m of (row.text + row.meta).matchAll(/[a-f0-9]{16}\.[a-z0-9]+/g)) wanted.add(m[0]);
         }
-        for (const row of all<{ resources: string }>(db, "select resources from lark_messages"))
+        for (const row of await all<{ resources: string }>(db, "select resources from lark_messages"))
           for (const m of row.resources.matchAll(/[a-f0-9]{16}\.[a-z0-9]+/g)) wanted.add(m[0]);
       } finally { db.close(); }
       for (const name of wanted) {
@@ -419,5 +419,5 @@ export async function fetchPeer(app: App, peerId: string, opts: FetchOptions = {
     } else if (!selective(dir)) log("对方版本较旧，发来了全部内容；只合并选中的部分。");
     fetched.fetchedFiles = readdirSync(fetched.filesDir);
     return fetched;
-  } catch (e) { recordIncident(app, { area: "sync", code: "fetch-peer-failed", severity: "error", message: String(e) }); rmSync(dir, { recursive: true, force: true }); throw e; }
+  } catch (e) { await recordIncident(app, { area: "sync", code: "fetch-peer-failed", severity: "error", message: String(e) }); rmSync(dir, { recursive: true, force: true }); throw e; }
 }

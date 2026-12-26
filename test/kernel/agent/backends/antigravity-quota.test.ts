@@ -43,18 +43,18 @@ describe("Antigravity CLI quota", () => {
     const cli = join(dir, "fake-agy");
     writeFileSync(cli, `#!${process.execPath}\nif(JSON.stringify(process.argv.slice(2)) !== JSON.stringify(["-p","/usage","--output-format","json"])) process.exit(2);\nconsole.log(process.env.QUOTA_FIXTURE);\n`);
     chmodSync(cli, 0o755);
-    const app = testApp();
+    const app = await testApp();
     const p = { ...builtinProfiles.find(p => p.id === "antigravity")!, command: cli,
       env: { QUOTA_FIXTURE: usage() }, model: "example-pro-2" };
     const first = await refreshQuota(app, p, 0);
     expect(first).toMatchObject({ via: "antigravity-usage", windows: [{ usedPercent: 96 }, {}, {}, {}] });
-    expect(quotaView(app, p)?.windows).toHaveLength(4);
-    expect(quotaAvoid(app, p)).toContain("已用 96%");
-    expect(quotaAvoid(app, { ...p, model: "prefix-orchestrator-example" })).toContain("已用 96%");
-    expect(quotaAvoid(app, { ...p, model: "other-model-3" })).toBeNull();
-    expect(quotaAvoid(app, { ...p, model: "example-pro-20" })).toBeNull();
-    expect(quotaAvoid(app, { ...p, model: "unlisted" })).toBeNull();
-    expect(quotaAvoid(app, { ...p, model: undefined })).toBeNull();
+    expect((await quotaView(app, p))?.windows).toHaveLength(4);
+    expect(await quotaAvoid(app, p)).toContain("已用 96%");
+    expect(await quotaAvoid(app, { ...p, model: "prefix-orchestrator-example" })).toContain("已用 96%");
+    expect(await quotaAvoid(app, { ...p, model: "other-model-3" })).toBeNull();
+    expect(await quotaAvoid(app, { ...p, model: "example-pro-20" })).toBeNull();
+    expect(await quotaAvoid(app, { ...p, model: "unlisted" })).toBeNull();
+    expect(await quotaAvoid(app, { ...p, model: undefined })).toBeNull();
     const broken = { ...p, env: { QUOTA_FIXTURE: "{}" } };
     expect(await refreshQuota(app, broken)).toEqual(first);
     expect(await refreshQuota(app, broken, 0)).toMatchObject({ error: expect.stringContaining("结构化"), windows: first!.windows });

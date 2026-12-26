@@ -12,9 +12,9 @@ function age(paths: string[], seconds = 60) {
 }
 
 describe("skill read cache", () => {
-  it("keeps a skill while its stat stays the same and reads it again when the file changes", () => {
-    const app = testApp();
-    const s = saveSkill(app, { name: "cache-demo", description: "示例", body: "第一版正文" }, "user");
+  it("keeps a skill while its stat stays the same and reads it again when the file changes", async () => {
+    const app = await testApp();
+    const s = await saveSkill(app, { name: "cache-demo", description: "示例", body: "第一版正文" }, "user");
     const file = join(s.dir, "SKILL.md");
     age([file, s.dir, join(app.libraryDir, "_skills")]);
     expect(readSkill(app, "cache-demo").body).toBe("第一版正文");
@@ -34,9 +34,9 @@ describe("skill read cache", () => {
     expect(readSkill(app, "cache-demo").body).toBe("第三版，长一些的正文");
   });
 
-  it("forgetSkillCache drops what was kept; omem's own writers call it", () => {
-    const app = testApp();
-    const s = saveSkill(app, { name: "cache-forget", description: "示例", body: "原来的正文" }, "user");
+  it("forgetSkillCache drops what was kept; omem's own writers call it", async () => {
+    const app = await testApp();
+    const s = await saveSkill(app, { name: "cache-forget", description: "示例", body: "原来的正文" }, "user");
     const file = join(s.dir, "SKILL.md");
     age([file, s.dir]);
     expect(readSkill(app, "cache-forget").body).toBe("原来的正文");
@@ -52,10 +52,10 @@ describe("skill read cache", () => {
     expect(listSkills(app, { includeDrafts: true }).find((x) => x.name === "cache-forget")?.status).toBe("draft");
   });
 
-  it("sees skill folders added and removed, and files added inside a skill", () => {
-    const app = testApp();
+  it("sees skill folders added and removed, and files added inside a skill", async () => {
+    const app = await testApp();
     const root = join(app.libraryDir, "_skills");
-    const a = saveSkill(app, { name: "cache-a", description: "甲", body: "甲的正文", files: { "references/one.md": "一" } }, "user");
+    const a = await saveSkill(app, { name: "cache-a", description: "甲", body: "甲的正文", files: { "references/one.md": "一" } }, "user");
     age([join(a.dir, "SKILL.md"), a.dir, join(a.dir, "references"), root]);
     expect(listSkills(app).map((x) => x.name)).toEqual(["cache-a"]);
     expect(readSkill(app, "cache-a").files).toEqual(["references/one.md"]);
@@ -79,9 +79,9 @@ describe("skill read cache", () => {
     expect(listSkills(app).map((x) => x.name)).toEqual(["cache-a"]);
   });
 
-  it("hands out copies: a caller changing the result does not change the kept skill", () => {
-    const app = testApp();
-    const s = saveSkill(app, { name: "cache-copy", description: "示例", body: "正文", files: { "notes.md": "注" } }, "user");
+  it("hands out copies: a caller changing the result does not change the kept skill", async () => {
+    const app = await testApp();
+    const s = await saveSkill(app, { name: "cache-copy", description: "示例", body: "正文", files: { "notes.md": "注" } }, "user");
     age([join(s.dir, "SKILL.md"), s.dir]);
     readSkill(app, "cache-copy").files.push("invented.md");
     expect(readSkill(app, "cache-copy").files).toEqual(["notes.md"]);

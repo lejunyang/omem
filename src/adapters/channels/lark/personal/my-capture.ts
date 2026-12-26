@@ -1,3 +1,4 @@
+import { seqMap } from "../../../../core/seq.ts";
 import type { App } from "../../../../core/app.ts";
 import { all, one } from "../../../../core/db.ts";
 import { findSpace } from "../../../../core/spaces.ts";
@@ -28,8 +29,8 @@ import { chatCapture, getSubscriptions, kindPoliciesOf, listLarkChats, type Lark
  * (tools/my-capture.ts). What is here already is in kept.ts.
  */
 
-export function myCapture(app: App, userId: string) {
-  const settings = captureSettings(app, userId, "lark"), rules = captureRules(app, userId), everyone = everyoneRules(app);
+export async function myCapture(app: App, userId: string) {
+  const settings = await captureSettings(app, userId, "lark"), rules = await captureRules(app, userId), everyone = await everyoneRules(app);
   const names = Object.assign(Object.fromEntries(settings.filter((s) => s.name).map((s) => [s.target, s.name])), ...[...everyone, ...rules].map((r) => namesIn(r.conditions))) as Record<string, string>;
   const inWords = (r: CaptureRule) => ({ ...r, says: describeCondition(r.conditions, (id) => names[id] ?? (/^oc_/.test(id) ? "一个会话" : "一篇文档或一个目录")) });
   return {
@@ -39,19 +40,19 @@ export function myCapture(app: App, userId: string) {
     /** What the chats and documents named in the rules are called, as far as known. */
     names,
     /** What each kind does while nothing else is said: how chats are collected, and who all of them are for. */
-    defaults: kindPoliciesOf(app, userId), scopes: defaultScopes(app, userId),
-    reads: reads(app, userId),
+    defaults: await kindPoliciesOf(app, userId), scopes: await defaultScopes(app, userId),
+    reads: await reads(app, userId),
     /** Which model judges the sentences in their rules, and where what it reads goes. */
-    judge: judgeView(app, userId),
+    judge: await judgeView(app, userId),
     kinds: CAPTURE_KINDS, fields: CAPTURE_FIELDS, collect: COLLECT_LABELS, scope: SCOPE_LABELS,
   };
 }
 
 /** Theirs while nothing is said. A member who turned filing into team spaces off, or has no team space to file into, keeps their documents. */
-export function defaultScopes(app: App, userId: string): Record<CaptureKind, CaptureScope> {
-  const host = userId === hostAccount(app).userId;
-  const of = (kind: CaptureKind) => (kind === "doc" && !host && !docCaptureOf(app, userId).teamHoming?.active ? "mine" : kindScope(host, kind));
-  return Object.fromEntries(Object.keys(CAPTURE_KINDS).map((kind) => [kind, of(kind as CaptureKind)])) as Record<CaptureKind, CaptureScope>;
+export async function defaultScopes(app: App, userId: string): Promise<Record<CaptureKind, CaptureScope>> {
+  const host = userId === (await hostAccount(app)).userId;
+  const of = async (kind: CaptureKind) => (kind === "doc" && !host && !(await docCaptureOf(app, userId)).teamHoming?.active ? "mine" : kindScope(host, kind));
+  return Object.fromEntries(await seqMap(Object.keys(CAPTURE_KINDS), async (kind) => [kind, await of(kind as CaptureKind)])) as Record<CaptureKind, CaptureScope>;
 }
 
 const FEATURE = { group: "messages", p2p: "messages-p2p", docs: "docs", calendar: "calendar", minutes: "minutes" } as const;
@@ -59,30 +60,30 @@ const FEATURE = { group: "messages", p2p: "messages-p2p", docs: "docs", calendar
  * What of their Feishu is read at all now. `host`: the owner's, which 设置 → 采集 decides (`subscribed`: only the chats
  * he subscribed to); a member's are their own switches, over what they granted.
  */
-function reads(app: App, userId: string) {
+async function reads(app: App, userId: string) {
   type Kind = keyof typeof FEATURE;
   const kinds = Object.keys(FEATURE) as Kind[];
-  if (userId === hostAccount(app).userId) {
+  if (userId === (await hostAccount(app)).userId) {
     const c = larkConfig(app).capture, chats = c.mode !== "off";
     const on: Record<Kind, boolean> = { group: chats, p2p: chats, docs: c.recentDocs, calendar: c.calendar, minutes: c.minutes };
     return { host: true, connected: true, expired: false, subscribed: c.mode === "subscribed", granted: kinds, on: kinds.filter((k) => on[k]) };
   }
-  const connection = findConnection(app, userId, "lark"), features = connection ? usableFeatures(app, connection) : [];
-  const on = [...chatTypes(app, userId, features), ...otherKinds(app, userId, features)];
+  const connection = await findConnection(app, userId, "lark"), features = connection ? await usableFeatures(app, connection) : [];
+  const on = [...await chatTypes(app, userId, features), ...await otherKinds(app, userId, features)];
   return { host: false, connected: connection?.status === "active", expired: !!connection && connection.status !== "active", subscribed: false, granted: kinds.filter((k) => features.includes(FEATURE[k])), on: kinds.filter((k) => on.includes(k)) };
 }
 
 /** Their recently active chats as Feishu lists them now; none of what is said in them is asked for. */
 function listed(app: App, userId: string): Promise<{ chats: LarkChat[]; on: (c: LarkChat) => boolean }> {
   return asThem(app, userId, async () => {
-    if (userId === hostAccount(app).userId) {
-      const { mode, exclude } = larkConfig(app).capture, subscribed = new Set(getSubscriptions(app).map((s) => s.chatId));
+    if (userId === (await hostAccount(app)).userId) {
+      const { mode, exclude } = larkConfig(app).capture, subscribed = new Set((await getSubscriptions(app)).map((s) => s.chatId));
       return { chats: await listLarkChats(app, 1), on: (c) => !exclude.includes(c.chatId) && (mode === "all" || subscribed.has(c.chatId)) };
     }
-    const connection = findConnection(app, userId, "lark"), features = connection ? usableFeatures(app, connection) : [];
+    const connection = await findConnection(app, userId, "lark"), features = connection ? await usableFeatures(app, connection) : [];
     const types = [...(features.includes("messages") ? ["group"] : []), ...(features.includes("messages-p2p") ? ["p2p"] : [])];
     if (!types.length) throw new HttpError(400, "还没有连接飞书，或没有授权读取消息：到账号页连接飞书");
-    const on = chatTypes(app, userId, features);
+    const on = await chatTypes(app, userId, features);
     return { chats: await listLarkChats(app, 1, types.join(",")), on: (c) => on.includes(c.mode === "p2p" ? "p2p" : "group") };
   });
 }
@@ -91,9 +92,9 @@ function listed(app: App, userId: string): Promise<{ chats: LarkChat[]; on: (c: 
 export type MyChat = Omit<LarkChat, "mode"> & { on: boolean; collect: Decided<CapturePolicy>; scope: Decided<CaptureScope> };
 export async function myChats(app: App, userId: string): Promise<MyChat[]> {
   const { chats, on } = await listed(app, userId);
-  const capture = chatCapture(app, userId);
-  return chats.filter((c) => c.kind !== "own-bot").map(({ mode, ...c }) => {
-    const does = capture(c);
+  const capture = await chatCapture(app, userId);
+  return seqMap(chats.filter((c) => c.kind !== "own-bot"), async ({ mode, ...c }) => {
+    const does = await capture(c);
     return { ...c, on: on({ ...c, mode }), collect: does.policy, scope: does.scope };
   });
 }
@@ -101,8 +102,8 @@ export async function myChats(app: App, userId: string): Promise<MyChat[]> {
 /** Which of the recent chats a rule would match, before it is saved; `maybe`: it takes what is said in them to tell. */
 export async function tryRule(app: App, userId: string, conditions: CaptureCondition) {
   const { chats } = await listed(app, userId);
-  const capture = chatCapture(app, userId), c = withTokens(conditions);
-  const found = chats.filter((x) => x.kind !== "own-bot").map((x) => ({ chatId: x.chatId, name: x.name, match: tryCondition(c, capture(x).facts) }));
+  const capture = await chatCapture(app, userId), c = withTokens(conditions);
+  const found = await seqMap(chats.filter((x) => x.kind !== "own-bot"), async (x) => ({ chatId: x.chatId, name: x.name, match: tryCondition(c, (await capture(x)).facts) }));
   return { looked: found.length, matches: found.filter((x) => x.match === "yes"), maybe: found.filter((x) => x.match === "maybe") };
 }
 
@@ -114,18 +115,17 @@ export type Tried = { chat: string; sender: string; text: string; at: string; ap
  * from Feishu now and sent to the model that judges for them. Nothing of it is stored.
  */
 export async function trySentence(app: App, userId: string, conditions: CaptureCondition): Promise<{ label: string; goes: string[]; messages: Tried[] }> {
-  const c = withTokens(conditions), sentence = sentenceOf(c), judge = judgeOf(app, userId), off = unjudged(app, userId);
+  const c = withTokens(conditions), sentence = sentenceOf(c), judge = await judgeOf(app, userId), off = await unjudged(app, userId);
   if (!sentence) throw new HttpError(400, "这条规则里没有要模型判断的一句话");
   if (!judge.ready) throw new HttpError(409, `${judge.label}现在用不了：看看 设置 → 后端与模型 → 决策`);
-  const { chats } = await listed(app, userId), capture = chatCapture(app, userId), found: { chat: LarkChat; facts: ReturnType<ReturnType<typeof chatCapture>>["facts"]; m: LarkMessage }[] = [];
+  const { chats } = await listed(app, userId), capture = await chatCapture(app, userId), found: { chat: LarkChat; facts: Awaited<ReturnType<Awaited<ReturnType<typeof chatCapture>>>>["facts"]; m: LarkMessage }[] = [];
   let read = 0;
   for (const chat of chats) {
     if (read >= TRY.chats) break;
-    const { facts } = capture(chat);
+    const { facts } = await capture(chat);
     if (chat.kind === "own-bot" || Object.hasOwn(off, chat.chatId) || tryCondition(c, facts) !== "maybe") continue;
     const newest = await asThem(app, userId, () => fetchMessages(["+chat-messages-list", "--chat-id", chat.chatId, "--order", "desc"], Date.now() - TRY.days * 86400_000, Date.now(), { pages: 1, capture: { app, chatId: chat.chatId } }));
-    const fits = newest.filter((m) => m.msg_type !== "system" && messageText(m).trim()).sort((a, b) => timeMs(b.create_time) - timeMs(a.create_time))
-      .map((m) => ({ chat, m, facts: { ...facts, text: messageText(m), sender: [m.sender?.name, m.sender?.id].filter((x) => x !== undefined), offHours: !workSpans(app, timeMs(m.create_time), timeMs(m.create_time) + 1).length } }))
+    const fits = (await seqMap(newest.filter((m) => m.msg_type !== "system" && messageText(m).trim()).sort((a, b) => timeMs(b.create_time) - timeMs(a.create_time)), async (m) => ({ chat, m, facts: { ...facts, text: messageText(m), sender: [m.sender?.name, m.sender?.id].filter((x) => x !== undefined), offHours: !(await workSpans(app, timeMs(m.create_time), timeMs(m.create_time) + 1)).length } })))
       .filter((x) => tryCondition(c, x.facts) === "maybe").slice(0, Math.ceil(TRY.messages / TRY.chats));
     if (fits.length) read++;
     found.push(...fits.reverse());
@@ -173,17 +173,17 @@ export async function setMine(app: App, userId: string, target: string, patch: {
   const doc = parseDocRule(target);
   if (!doc && !/^oc_[\w-]+$/.test(target)) throw new HttpError(400, "填会话的 chat_id（oc_ 开头），或飞书文档、知识库、文件夹的链接");
   const kind: TargetKind = doc?.kind ?? "chat", id = doc?.token ?? target;
-  const known = captureSettings(app, userId, "lark").find((s) => s.kind === kind && s.target === id)?.name;
-  const name = patch.name ?? known ?? (doc ? (await describeDocRule(app, userId, doc)).title : one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", id)?.name);
-  const setting = saveCaptureSetting(app, userId, "lark", { kind, target: id, url: doc?.url, ...patch, name });
+  const known = (await captureSettings(app, userId, "lark")).find((s) => s.kind === kind && s.target === id)?.name;
+  const name = patch.name ?? known ?? (doc ? (await describeDocRule(app, userId, doc)).title : (await one<{ name: string }>(app.db, "select name from lark_cursors where chat_id = ?", id))?.name);
+  const setting = await saveCaptureSetting(app, userId, "lark", { kind, target: id, url: doc?.url, ...patch, name });
   const personal = personalSpaceId(userId);
   if (patch.scope !== undefined) {
     const here = doc ? [(await findLarkDoc(app, personal, doc.url).catch(() => undefined))?.id].flatMap((x) => x ?? [])
-      : all<{ id: string }>(app.db, "select id from sources where space_id = ? and deleted_at is null and (uri = ? or uri >= ? and uri < ?) order by uri", personal, `lark:${id}`, `lark:${id}@`, `lark:${id}A`).map((s) => s.id);
+      : (await all<{ id: string }>(app.db, "select id from sources where space_id = ? and deleted_at is null and (uri = ? or uri >= ? and uri < ?) order by uri", personal, `lark:${id}`, `lark:${id}@`, `lark:${id}A`)).map((s) => s.id);
     for (const s of here) await extensions("captureScopes")[0].chooseScope(app, userId, s, patch.scope);
   }
-  const filed = patch.scope && patch.scope !== "shared" ? all<{ id: string; space: string }>(app.db, `select s.id, s.space_id "space" from sources s join source_routes r on r.source_id = s.id
-    where s.uri = ? and s.space_id <> ? and r.origin_space = ? and s.deleted_at is null`, doc?.url ?? `lark:${id}`, personal, personal).map((s) => findSpace(app, s.space)?.name ?? s.space) : [];
+  const filed = patch.scope && patch.scope !== "shared" ? await seqMap(await all<{ id: string; space: string }>(app.db, `select s.id, s.space_id "space" from sources s join source_routes r on r.source_id = s.id
+    where s.uri = ? and s.space_id <> ? and r.origin_space = ? and s.deleted_at is null`, doc?.url ?? `lark:${id}`, personal, personal), async (s) => (await findSpace(app, s.space))?.name ?? s.space) : [];
   return { setting, filed };
 }
 

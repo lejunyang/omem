@@ -50,7 +50,7 @@ export function registerEvalReplay() {
     );
     const { boot } = await import("../../../src/main.ts");
     const { ask } = await import("../../../src/kernel/agent/jobs.ts");
-    const { app, server } = await boot(readyHome(home), { port: 0, quiet: true, background: false });
+    const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
     cleanupApps.push(app);
     afterAll(async () => { await server.close(); });
     const api = async <T>(method: string, path: string, body?: unknown) => {
@@ -66,7 +66,7 @@ export function registerEvalReplay() {
     let askRun = "";
 
     it("records the original answer's calls and collects it from the run", async () => {
-      sourceId = oldSource(app, "plan.md", "同步约定", "每周四下午三点和小王同步项目 A 进度。");
+      sourceId = await oldSource(app, "plan.md", "同步约定", "每周四下午三点和小王同步项目 A 进度。");
       writeFileSync(planFile, plan([["oncall", "--team", "a"]], sourceId));
       const { runId } = await ask(app, { userId: "owner", text: "和小王什么时候同步" });
       askRun = runId!;
@@ -78,8 +78,8 @@ export function registerEvalReplay() {
       expect(tape.map((e) => `${e.t}:${e.name}`)).toEqual(["tool:search", "tool:read_source", "tool:list_rules", "command:acmectl"]);
       expect(tape[3]).toMatchObject({ args: ["oncall", "--team", "a"], text: "值班：小王\n", code: 0 });
       // Make the question older than the evaluation's own material.
-      run(app.db, "update runs set created_at = ?, started_at = ? where id = ?", at(-30), at(-30), askRun);
-      run(app.db, "update messages set created_at = ? where run_id = ? or id in (select value from json_each(json_extract((select input from runs where id = ?), '$.messageIds')))", at(-30), askRun, askRun);
+      await run(app.db, "update runs set created_at = ?, started_at = ? where id = ?", at(-30), at(-30), askRun);
+      await run(app.db, "update messages set created_at = ? where run_id = ? or id in (select value from json_each(json_extract((select input from runs where id = ?), '$.messageIds')))", at(-30), askRun, askRun);
 
       const c = await api<{ id: string; complete: boolean; materials: { tape: string; calls: Record<string, number>; gold: { sources: { id: string }[] } } }>("POST", "/api/evals/cases", { runId: askRun, rubric: ["说出每周四下午三点", "说明用了什么做法"] });
       caseId = c.id;
@@ -101,7 +101,7 @@ export function registerEvalReplay() {
     });
 
     it("runs the configurations side by side: outside calls come from the recording, points are scored, answers compared in both orders", async () => {
-      const memories = one<{ n: number }>(app.db, "select count(*) n from memories")!.n;
+      const memories = (await one<{ n: number }>(app.db, "select count(*) n from memories"))!.n;
       const started = await api<{ id: string; runId: string; cases: number; configs: { key: string; label: string }[] }>("POST", "/api/evals/runs", {
         set: "default",
         configs: [{ label: "现在的设置" }, { label: "新做法", note: "用新做法回答" }, { label: "换一种查法", ai: { profile: "fake-other" } }],
@@ -131,32 +131,32 @@ export function registerEvalReplay() {
       expect(e.summary.pairs.find((p) => p.a === "A" && p.b === "B")).toMatchObject({ aWins: 0, bWins: 1, ties: 0 });
 
       // The arms and the judge's calls are children of the evaluation; nothing was written.
-      const children = listRuns(app, { parentId: started.runId });
+      const children = await listRuns(app, { parentId: started.runId });
       expect(children.filter((r) => r.kind === "eval-arm")).toHaveLength(3);
       expect(children.filter((r) => r.kind === "eval-judge")).toHaveLength(3 + 3 * 2);
-      expect(one<{ n: number }>(app.db, "select count(*) n from memories")!.n).toBe(memories);
+      expect((await one<{ n: number }>(app.db, "select count(*) n from memories"))!.n).toBe(memories);
       expect(readTape(app, row.results.A.runId)).toBeNull();
-      expect(getRun(app, row.results.A.runId).output.misses).toBe(0);
+      expect((await getRun(app, row.results.A.runId)).output.misses).toBe(0);
 
       const cmp = await api<{ tally: Record<string, number>; rows: { better: string; by: string; points: { id: number; a: string; b: string }[] }[] }>("GET", `/api/evals/runs/${started.id}/compare?a=A&b=B`);
       expect(cmp.tally).toEqual({ a: 0, b: 1, tie: 0, none: 0 });
       expect(cmp.rows[0]).toMatchObject({ better: "b", by: "pair", points: [{ id: 1, a: "partial", b: "met" }, { id: 2, a: "missed", b: "met" }] });
       // Read the other way round, the same case goes to the other side.
-      expect(compareConfigs(app, started.id, "B", "A", "owner").tally).toEqual({ a: 1, b: 0, tie: 0, none: 0 });
+      expect((await compareConfigs(app, started.id, "B", "A", "owner")).tally).toEqual({ a: 1, b: 0, tie: 0, none: 0 });
       await expect(api("GET", `/api/evals/runs/${started.id}/compare?a=A&b=A`)).rejects.toThrow(/400/);
     }, 180000);
 
     it("a configuration can carry another version of the assistant's instructions, give a skill with the task and leave one out", async () => {
       const { saveSkill } = await import("../../../src/kernel/agent/prompt/specs.ts");
       const { roleSourceText } = await import("../../../src/kernel/agent/prompt/builtin-roles.ts");
-      saveSkill(app, { name: "checklist", description: "回答前先核对原文", body: "先核对原文再回答。", status: "active" });
-      saveSkill(app, { name: "old-way", description: "旧的同步约定查法", body: "直接凭印象回答。", status: "active" });
+      await saveSkill(app, { name: "checklist", description: "回答前先核对原文", body: "先核对原文再回答。", status: "active" });
+      await saveSkill(app, { name: "old-way", description: "旧的同步约定查法", body: "直接凭印象回答。", status: "active" });
       const { resolveConfigs } = await import("../../../src/loops/improve/evals/run.ts");
-      const [resolved] = resolveConfigs(app, [{ label: "", skills: [{ name: "checklist", mode: "add" }, { name: "old-way", mode: "off" }], role: { source: true } }], "owner");
+      const [resolved] = await resolveConfigs(app, [{ label: "", skills: [{ name: "checklist", mode: "add" }, { name: "old-way", mode: "off" }], role: { source: true } }], "owner");
       expect(resolved).toMatchObject({ key: "A", label: "源码版说明，+checklist，-old-way", ai: { profile: "fake" }, skills: [{ name: "checklist", mode: "add", text: "先核对原文再回答。" }, { name: "old-way", mode: "off" }] });
       expect(resolved.role!.text).toBe(roleSourceText("assistant"));
-      expect(() => resolveConfigs(app, [{ label: "", ai: { profile: "nobody" } }], "owner")).toThrow(/没有这个后端/);
-      expect(() => resolveConfigs(app, Array.from({ length: 5 }, () => ({ label: "" })), "owner")).toThrow(/最多 4 个配置/);
+      await expect(() => resolveConfigs(app, [{ label: "", ai: { profile: "nobody" } }], "owner")).rejects.toThrow(/没有这个后端/);
+      await expect(() => resolveConfigs(app, Array.from({ length: 5 }, () => ({ label: "" })), "owner")).rejects.toThrow(/最多 4 个配置/);
 
       const started = await api<{ id: string; runId: string }>("POST", "/api/evals/runs", {
         caseIds: [caseId],
@@ -183,7 +183,7 @@ export function registerEvalReplay() {
     }, 120000);
 
     it("after the cited source is rewritten, the next evaluation reads the frozen copy and says so on the result", async () => {
-      upsertSource(app, { spaceId: "personal", kind: "doc", uri: "plan.md", title: "同步约定", text: "改成每周二上午十点同步。" });
+      await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "plan.md", title: "同步约定", text: "改成每周二上午十点同步。" });
       const started = await api<{ id: string; runId: string }>("POST", "/api/evals/runs", { caseIds: [caseId], configs: [{ label: "现在的设置" }] });
       expect((await waitForRun(app, started.runId)).status).toBe("done");
       const e = await api<Shown>("GET", `/api/evals/runs/${started.id}`);
@@ -196,7 +196,7 @@ export function registerEvalReplay() {
 
     it("a case whose evidence is gone with no copy is not run or scored this time", async () => {
       rmSync(join(caseDir(app, caseId), "sources", `${sourceId}.json`));
-      deleteSource(app, sourceId);
+      await deleteSource(app, sourceId);
       const before = ran();
       const started = await api<{ id: string; runId: string }>("POST", "/api/evals/runs", { caseIds: [caseId], configs: [{ label: "现在的设置" }, { label: "新做法", note: "用新做法回答" }] });
       expect((await waitForRun(app, started.runId)).status).toBe("done");
@@ -204,17 +204,17 @@ export function registerEvalReplay() {
       expect(Object.values(e.rows[0].results).map((r) => [r.status, r.health, r.score])).toEqual([["skipped", "drifted", null], ["skipped", "drifted", null]]);
       expect(e.summary.drifted).toBe(1);
       expect(e.summary.configs.every((c) => c.scored === 0 && c.mean === null)).toBe(true);
-      expect(listRuns(app, { parentId: started.runId })).toHaveLength(0);
-      expect(getCase(app, caseId, "owner").driftStreak).toBe(1);
+      expect(await listRuns(app, { parentId: started.runId })).toHaveLength(0);
+      expect((await getCase(app, caseId, "owner")).driftStreak).toBe(1);
       expect(ran()).toBe(before);
     }, 60000);
 
     it("replays a session with each configuration's own answers, then stops when the judge confirms the conclusion", async () => {
-      const first = pastAsk(app, "出库了吗？", "原答一：未查到记录", { minutesAgo: 70, meta: { asker: "小林" } });
-      const second = pastAsk(app, "请按上午十点查。", "原答二：暂时无法确定", { conv: first.conv, minutesAgo: 55 });
-      const third = pastAsk(app, "再看这条凭据。", "原答三：已确认出库", { conv: first.conv, minutesAgo: 40 });
+      const first = await pastAsk(app, "出库了吗？", "原答一：未查到记录", { minutesAgo: 70, meta: { asker: "小林" } });
+      const second = await pastAsk(app, "请按上午十点查。", "原答二：暂时无法确定", { conv: first.conv, minutesAgo: 55 });
+      const third = await pastAsk(app, "再看这条凭据。", "原答三：已确认出库", { conv: first.conv, minutesAgo: 40 });
       const ids = [first.runId, second.runId, third.runId];
-      const preview = await api<ReturnType<typeof previewCase>>("GET", `/api/evals/cases/preview?runId=${second.runId}`);
+      const preview = await api<Awaited<ReturnType<typeof previewCase>>>("GET", `/api/evals/cases/preview?runId=${second.runId}`);
       expect(preview).toMatchObject({ kind: "session", runId: second.runId });
       expect(preview.turns.map((t) => t.runId)).toEqual(ids);
       const before = await api<{ cases: unknown[] }>("GET", `/api/evals/cases?run=${first.runId}`);
@@ -233,7 +233,7 @@ export function registerEvalReplay() {
       const runEval = async (configs: { label: string; note?: string }[]) => {
         const started = await api<{ id: string; runId: string }>("POST", "/api/evals/runs", { caseIds: [c.id], configs });
         expect((await waitForRun(app, started.runId)).status).toBe("done");
-        return { ...started, evaluation: getEval(app, started.id, "owner"), children: listRuns(app, { parentId: started.runId }) };
+        return { ...started, evaluation: await getEval(app, started.id, "owner"), children: await listRuns(app, { parentId: started.runId }) };
       };
       const full = await runEval([{ label: "无参考" }]);
       expect(full.evaluation.rows[0].results.A).toMatchObject({ status: "done", turns: 3, resolvedAt: null, resolutionChecked: false });
@@ -241,7 +241,7 @@ export function registerEvalReplay() {
       expect(full.children.filter((r) => r.input.mode === "resolution")).toHaveLength(0);
       const checked = await api<Awaited<ReturnType<typeof updateCase>>>("PATCH", `/api/evals/cases/${c.id}`, { reference: "已确认出库" });
       expect(checked.original.resolvedAt).toBe(3);
-      expect(listRuns(app, { kind: "eval-judge" }).filter((r) => r.input.caseId === c.id && r.input.mode === "original-resolution")).toHaveLength(1);
+      expect((await listRuns(app, { kind: "eval-judge" })).filter((r) => r.input.caseId === c.id && r.input.mode === "original-resolution")).toHaveLength(1);
       expect((await api<{ case: typeof c }>("GET", `/api/evals/cases/${c.id}`)).case).toMatchObject({ original: { resolvedAt: 3 }, turns: ids.map((runId) => ({ runId })) });
       writeFileSync(join(home, "eval-prompts.jsonl"), "");
       const rated = await runEval([{ label: "两轮", note: "在第 2 轮得出结论" }, { label: "一轮", note: "在第 1 轮得出结论" }, { label: "还没查到" }]);
@@ -251,7 +251,7 @@ export function registerEvalReplay() {
       expect(row.results.C).toMatchObject({ status: "done", turns: 3, resolvedAt: null, resolutionChecked: true });
       expect(row.pairs.find((p) => p.a === "A" && p.b === "B")).toMatchObject({ verdict: "b", agree: true });
       expect(rated.evaluation.summary?.configs.map((x) => [x.meanResolvedAt, x.resolutionRate, x.resolutionCases])).toEqual([[2, 1, 1], [1, 1, 1], [null, 0, 1]]);
-      expect(compareConfigs(app, rated.id, "A", "B", "owner")).toMatchObject({ a: { meanResolvedAt: 2, resolutionRate: 1 }, b: { meanResolvedAt: 1, resolutionRate: 1 }, rows: [{ a: { turns: 2, resolvedAt: 2 }, b: { turns: 1, resolvedAt: 1 } }] });
+      expect(await compareConfigs(app, rated.id, "A", "B", "owner")).toMatchObject({ a: { meanResolvedAt: 2, resolutionRate: 1 }, b: { meanResolvedAt: 1, resolutionRate: 1 }, rows: [{ a: { turns: 2, resolvedAt: 2 }, b: { turns: 1, resolvedAt: 1 } }] });
       expect(rated.children.filter((r) => r.kind === "eval-arm").map((r) => [r.input.turn, r.input.asOf, r.input.baseRunId])).toEqual(expect.arrayContaining([[1, first.asOf, first.runId], [2, second.asOf, second.runId], [3, third.asOf, third.runId]]));
       expect(rated.children.filter((r) => r.kind === "eval-arm")).toHaveLength(6);
       expect(rated.children.filter((r) => r.input.mode === "resolution")).toHaveLength(6);
@@ -266,8 +266,8 @@ export function registerEvalReplay() {
     }, 180000);
 
     it("judges the original sequence at collection when a reference is supplied, then clears a removed reference", async () => {
-      const first = pastAsk(app, "发货了吗", "已确认出库", { minutesAgo: 60 });
-      const second = pastAsk(app, "几点？", "十点。", { conv: first.conv, minutesAgo: 30 });
+      const first = await pastAsk(app, "发货了吗", "已确认出库", { minutesAgo: 60 });
+      const second = await pastAsk(app, "几点？", "十点。", { conv: first.conv, minutesAgo: 30 });
       const c = await api<Awaited<ReturnType<typeof collectCase>>>("POST", "/api/evals/cases", { runId: second.runId, reference: "已确认出库" });
       expect(c.original.resolvedAt).toBe(1);
       const edited = await updateCase(app, c.id, { reference: "" }, "owner");

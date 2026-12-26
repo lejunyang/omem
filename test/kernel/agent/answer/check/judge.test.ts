@@ -13,8 +13,8 @@ let app: App, asked: Asked[];
 /** 决策模型按题名怎么选、把握多大；没写的都选“做到”。 */
 let says: Record<string, [string, number]>;
 
-beforeEach(() => {
-  app = testApp();
+beforeEach(async () => {
+  app = await testApp();
   app.config.ai.providers = [{ id: "d", name: "决策", kind: "openai" as never, backends: [] }];
   app.config.ai.decision = { provider: "d", model: "", fallback: "general", gatekeeper: true };
   setKey(app.home, "d", "key-1");
@@ -61,7 +61,7 @@ describe("交给决策模型的问题", () => {
     ]);
     expect(r.problems).toEqual([{ rule: "question", text: "知道要不要管吗：没做到，现在是“只描述了现象”，要写成“写明了要不要处理”" }]);
     expect(asked[0].questions[0].instructions).toBe("知道要不要管吗");
-    expect(all(app.db, "select scene, ref, choice, taken, threshold from decisions order by rowid")).toEqual([
+    expect(await all(app.db, "select scene, ref, choice, taken, threshold from decisions order by rowid")).toEqual([
       { scene: "output-check", ref: "r1", choice: "no", taken: "no", threshold: 0.7 }, { scene: "output-check", ref: "r1", choice: "no", taken: "yes", threshold: 0.7 }, { scene: "output-check", ref: "r1", choice: "na", taken: "na", threshold: 0.7 },
     ]);
     app.config.ai.decision.thresholds = { "output-check": 0.55 } as never;
@@ -72,7 +72,7 @@ describe("交给决策模型的问题", () => {
     await judge(app, { first: "一", body: "好".repeat(5000) }, { checks: Array.from({ length: 8 }, (_, i) => ({ ...manage, ask: `第 ${i + 1} 题` })) }, ops, "", null);
     expect(asked[0].questions.map(q => q.instructions.split("。")[1])).toEqual(Array.from({ length: 8 }, (_, i) => `第 ${i + 1} 题`));
     expect(JSON.stringify(asked[0]).match(/好/g)).toHaveLength(4000);
-    expect(all(app.db, "select 1 from decisions")).toEqual([]);
+    expect(await all(app.db, "select 1 from decisions")).toEqual([]);
   });
 
   it("要对照对方要的那几题另发一次，只有那一次带上；没有对方要的就不问", async () => {
@@ -82,8 +82,8 @@ describe("交给决策模型的问题", () => {
     expect(r.answers.map(a => [a.ask, a.failed])).toEqual([["知道要不要管吗", false], ["长短合适吗", true], ["外行读得懂吗", false]]);
     expect(asked.map(a => [a.questions.map(q => q.name), JSON.stringify(a).includes("发票抬头还能改吗")])).toEqual([[["q1", "q3"], false], [["q2"], true]]);
     // 对方的话只在材料里：删材料时按材料清，问题那一栏不清。
-    expect(all(app.db, "select question from decisions where question like '%发票抬头%'")).toEqual([]);
-    expect(all(app.db, "select 1 from decisions where material like '%发票抬头%'")).toHaveLength(1);
+    expect(await all(app.db, "select question from decisions where question like '%发票抬头%'")).toEqual([]);
+    expect(await all(app.db, "select 1 from decisions where material like '%发票抬头%'")).toHaveLength(1);
     asked = [];
     expect((await judge(app, looked, { checks: [manage, fits] }, undefined, "", "r1")).answers.map(a => a.ask)).toEqual(["知道要不要管吗"]);
     expect(asked).toHaveLength(1);

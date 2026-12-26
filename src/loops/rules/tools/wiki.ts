@@ -37,22 +37,22 @@ export function registerNominateDistillTool() {
       if (!ctx.runId) throw new HttpError(400, "nominate_distill 要在一次运行里用");
       if (a.task && a.item) throw new HttpError(400, "task 和 item 只能填一个");
       const { nominate, nominatorOf, STATUS_LABELS } = await import("../../../context/wiki/distill.ts");
-      const origin = nominatorOf(ctx.app, ctx.runId, { task: a.task, item: a.item });
+      const origin = await nominatorOf(ctx.app, ctx.runId, { task: a.task, item: a.item });
       if (origin === "review") {
         if (ctx.userId !== OWNER || ctx.commandHomeUser === null || actingMember(ctx)) throw new HttpError(403, "只有本人可以在复盘时提名");
-        wikiSpace(ctx, a.space);
-        const current = runThread(ctx);
-        const automatic = current ? findThread(ctx.app, current)?.settings.conversationReview?.runIds.slice(-20) : undefined;
+        await wikiSpace(ctx, a.space);
+        const current = await runThread(ctx);
+        const automatic = current ? (await findThread(ctx.app, current))?.settings.conversationReview?.runIds.slice(-20) : undefined;
         const runs = new Set([...(automatic ?? []), ...(a.refs ?? []).filter(ref => ref.startsWith("run:")).map(ref => ref.slice(4))]);
         for (const id of runs) {
-          const r = getRun(ctx.app, id);
-          if (r.spaceId) space(ctx, r.spaceId);
+          const r = await getRun(ctx.app, id);
+          if (r.spaceId) await space(ctx, r.spaceId);
         }
       }
-      const by = [ctx.agentProfile, modelDisplayName(ctx.model)].filter(Boolean).join(" · ") || ctx.role || "agent";
-      const r = nominate(ctx.app, { kind: a.kind, conclusion: a.conclusion, why: a.why, space: a.space, refs: a.refs, wrong: a.wrong, object: a.object, target: a.target, detail: a.detail, leads: a.leads, taskId: a.task, itemId: a.item, origin, by, runId: ctx.runId, userId: ctx.userId, readScope: ctx.spaces });
+      const by = [ctx.agentProfile, await modelDisplayName(ctx.model)].filter(Boolean).join(" · ") || ctx.role || "agent";
+      const r = await nominate(ctx.app, { kind: a.kind, conclusion: a.conclusion, why: a.why, space: a.space, refs: a.refs, wrong: a.wrong, object: a.object, target: a.target, detail: a.detail, leads: a.leads, taskId: a.task, itemId: a.item, origin, by, runId: ctx.runId, userId: ctx.userId, readScope: ctx.spaces });
       const receipt = `已提名 ${r.id}（${STATUS_LABELS[r.status]}）${r.note ? `：${r.note}` : ""}`;
-      return !a.target && (a.kind === "knowledge" || a.kind === "case") && isOwner(ctx.app, ctx.userId)
+      return !a.target && (a.kind === "knowledge" || a.kind === "case") && await isOwner(ctx.app, ctx.userId)
         ? `${receipt}。可在「数据 → 知识 → 留下了什么」查看提名进度。` : receipt;
     },
   });

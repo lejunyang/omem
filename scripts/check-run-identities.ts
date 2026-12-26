@@ -10,7 +10,7 @@ const args = process.argv.slice(2);
 if (args.some(a => a !== "--check")) throw new Error("用法为 node scripts/check-run-identities.ts [--check]");
 const home = mkdtempSync(join(tmpdir(), "omem-test-identities-"));
 try {
-  const app = sqliteTestApp(home);
+  const app = await sqliteTestApp(home);
   try {
     const entries = await inspectRunIdentities(app);
     for (const { label, ok, userId, resolved, scope } of entries) {

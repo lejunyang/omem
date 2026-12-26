@@ -20,19 +20,19 @@ import { minutesSeen } from "../../../src/adapters/channels/lark/lark-personal.t
 import { testApp } from "../../helpers.ts";
 
 const apps: App[] = [];
-afterEach(() => {
+afterEach(async () => {
   setDecisionFetchForTests(null);
-  for (const app of apps.splice(0)) { app.events.emit("close"); app.db.close(); rmSync(app.home, { force: true, recursive: true }); }
+  for (const app of apps.splice(0)) { await app.events.emit("close"); app.db.close(); rmSync(app.home, { force: true, recursive: true }); }
 });
 
 async function setup() {
-  const app = testApp(); apps.push(app);
-  const line = upsertItem(app, undefined, { title: "示例商城退款改造", kind: "line", dueAt: "2026-12-10" }, "user");
-  const chat = appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_refund", title: "退款群", lines: ["小王：下午开会"], meta: { chatId: "oc_refund" } });
+  const app = await testApp(); apps.push(app);
+  const line = await upsertItem(app, undefined, { title: "示例商城退款改造", kind: "line", dueAt: "2026-12-10" }, "user");
+  const chat = await appendToSource(app, { spaceId: "personal", kind: "chat", uri: "lark:oc_refund", title: "退款群", lines: ["小王：下午开会"], meta: { chatId: "oc_refund" } });
   await addMaterials(app, line.id, [{ kind: "source", ref: chat.id }], "owner", "user");
-  const record = upsertSource(app, { spaceId: "personal", kind: "meeting", uri: "meeting:m_demo", title: "退款评审会", text: "# 退款评审会\n小王：运费跟着商品一起退，就这么定\n小李：我周三前把接口文档发出来\n小张：部分发货要不要拆单退，还没想好\n本人：上线改到 12 月 15 日" });
+  const record = await upsertSource(app, { spaceId: "personal", kind: "meeting", uri: "meeting:m_demo", title: "退款评审会", text: "# 退款评审会\n小王：运费跟着商品一起退，就这么定\n小李：我周三前把接口文档发出来\n小张：部分发货要不要拆单退，还没想好\n本人：上线改到 12 月 15 日" });
   const at = new Date().toISOString();
-  run(app.db, "insert into lark_meetings(meeting_id,topic,status,started_at,updated_at,chat_id,source_id,space_id) values('m_demo','退款评审会','ended',?,?,'oc_refund',?,'personal')", at, at, record.id);
+  await run(app.db, "insert into lark_meetings(meeting_id,topic,status,started_at,updated_at,chat_id,source_id,space_id) values('m_demo','退款评审会','ended',?,?,'oc_refund',?,'personal')", at, at, record.id);
   const summaryRun = () => createRun(app, { userId: "owner", kind: "agent", title: "会后", input: { meetingId: "m_demo", task: "整理" }, notBefore: new Date(Date.now() + 3600_000).toISOString() });
   const ctx = (runId: string, spaces: string[] | null = null) => ({ app, runId, spaceId: "personal", spaces, tools: null, actor: "agent" as const, userId: "owner" });
   const src = (l: number) => `src:${record.id}#L${l}`;
@@ -70,11 +70,11 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
     const heard = "会中已经听到的讨论".repeat(35);
     const at = new Date().toISOString();
     const plan = { record: true, spec: "assistant", ruleName: "评审会", ruleId: "rule", ...(watch ? { contextId: "ctx_demo" } : {}) };
-    run(app.db, "update lark_meetings set plan=?, ended_at=? where meeting_id='m_demo'", JSON.stringify(plan), at);
-    run(app.db, "insert into lark_meeting_lines(meeting_id,key,seq,at_ms,kind,speaker,text) values('m_demo','a',1,?,'transcript','小王',?)", Date.now(), heard);
+    await run(app.db, "update lark_meetings set plan=?, ended_at=? where meeting_id='m_demo'", JSON.stringify(plan), at);
+    await run(app.db, "insert into lark_meeting_lines(meeting_id,key,seq,at_ms,kind,speaker,text) values('m_demo','a',1,?,'transcript','小王',?)", Date.now(), heard);
     if (archived) {
-      upsertSource(app, { spaceId: "personal", kind: "meeting", uri: "lark:minutes:demo", title: "妙记", text: `# 会议\n\n${heard}\n${extra}` });
-      minutesSeen(app, "demo", true);
+      await upsertSource(app, { spaceId: "personal", kind: "meeting", uri: "lark:minutes:demo", title: "妙记", text: `# 会议\n\n${heard}\n${extra}` });
+      await minutesSeen(app, "demo", true);
     }
     let fetched = 0;
     setLarkCliForTests(async args => {
@@ -86,8 +86,8 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
       if (off) syncModules({ modules: { disabled: ["intake"] } });
       for (let i = 0; i < 2; i++) { resetMeetingsForTests(); await tickMeetings(app); }
       expect(fetched).toBe(archived ? 0 : 1);
-      expect(one<{ text: string }>(app.db, "select text from sources where uri='lark:meeting:m_demo'")?.text).toContain(extra);
-      const queued = all<{ input: string }>(app.db, "select input from runs where lane='meeting:m_demo' and kind='agent'");
+      expect((await one<{ text: string }>(app.db, "select text from sources where uri='lark:meeting:m_demo'"))?.text).toContain(extra);
+      const queued = await all<{ input: string }>(app.db, "select input from runs where lane='meeting:m_demo' and kind='agent'");
       expect(queued).toHaveLength(count);
       if (queued.length) expect(!!JSON.parse(queued[0].input).intakeWatch).toBe(!!watch);
       if (count) expect(JSON.parse(queued[0].input)).toMatchObject({ silent: true, meetingId: "m_demo", task: expect.stringContaining("meeting_outcomes") });
@@ -100,96 +100,96 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
 
   it("有确认关联的会议写出决定、待办、待定问题，能回到材料；同一场会再交不重复", async () => {
     const t = await setup();
-    expect(meetingLinks(t.app, "m_demo", "owner").confirmed.map((c) => [c.item.id, c.why])).toEqual([[t.line.id, "会议所在的群挂在这件事上"]]);
-    expect(outcomesTask(t.app, "m_demo", "owner")).toContain(`${t.line.id}「示例商城退款改造」`);
-    const r = await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(t.line.id));
+    expect((await meetingLinks(t.app, "m_demo", "owner")).confirmed.map((c) => [c.item.id, c.why])).toEqual([[t.line.id, "会议所在的群挂在这件事上"]]);
+    expect(await outcomesTask(t.app, "m_demo", "owner")).toContain(`${t.line.id}「示例商城退款改造」`);
+    const r = await callTool(t.ctx((await t.summaryRun()).id), "meeting_outcomes", t.outcomes(t.line.id));
     expect(r.isError, r.text).toBe(false);
     expect(r.text).toContain("新记 3 条");
-    const rows = changes(t.app, t.line.id);
+    const rows = await changes(t.app, t.line.id);
     expect(rows.map((c) => [c.type, c.summary, c.origin])).toEqual([["decision", "小王：运费跟着商品一起退", "meeting"], ["question", "部分发货要不要拆单退", "meeting"], ["todo", "小李：发接口文档", "meeting"]]);
     expect(rows.find((c) => c.type === "todo")!.due).toBe("2026-12-02");
     expect(JSON.parse(rows[0].refs)).toEqual([t.src(2)]);
     // The item's own deadline is untouched by a to-do's date.
-    expect(getItem(t.app, t.line.id).dueAt).toBe("2026-12-10");
+    expect((await getItem(t.app, t.line.id)).dueAt).toBe("2026-12-10");
     // Handled again (a second summary run): nothing new.
-    const again = await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(t.line.id));
+    const again = await callTool(t.ctx((await t.summaryRun()).id), "meeting_outcomes", t.outcomes(t.line.id));
     expect(again.text).toContain("新记 0 条");
-    expect(changes(t.app, t.line.id)).toHaveLength(3);
+    expect(await changes(t.app, t.line.id)).toHaveLength(3);
   });
 
   it.each([["record", 0.9, 3], ["record", 0.5, 0], ["skip", 0.9, 0], [null, 0, 0]] as const)("没确认关联的由决策模型定记不记，都不问本人（%s %s）", async (choice, p, count) => {
     const t = await setup();
-    const other = upsertItem(t.app, undefined, { title: "退款接口文档：运费跟着商品一起退，周三前发出来" }, "user");
+    const other = await upsertItem(t.app, undefined, { title: "退款接口文档：运费跟着商品一起退，周三前发出来" }, "user");
     const calls = judge(t.app, choice, p);
-    const r = await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(other.id));
+    const r = await callTool(t.ctx((await t.summaryRun()).id), "meeting_outcomes", t.outcomes(other.id));
     expect(r.isError, r.text).toBe(false);
-    expect(changes(t.app, other.id)).toHaveLength(count);
+    expect(await changes(t.app, other.id)).toHaveLength(count);
     expect(calls[0].state).toMatchObject({ 会议: "退款评审会", 关联的依据: expect.stringContaining("看着像"), 会上的结果: expect.stringContaining("小李：发接口文档") });
-    expect(listAsks(t.app, { status: "pending" })).toHaveLength(0);
+    expect(await listAsks(t.app, { status: "pending" })).toHaveLength(0);
   });
 
   it("已确认关联的，只有判断说不是这件事才不记；没配决策模型时照记，没确认的不记", async () => {
     for (const [choice, p, count] of [["skip", 0.9, 0], ["record", 0.5, 3], [null, 0, 3]] as const) {
       const t = await setup();
       judge(t.app, choice, p);
-      await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(t.line.id));
-      expect(changes(t.app, t.line.id), String(choice)).toHaveLength(count);
+      await callTool(t.ctx((await t.summaryRun()).id), "meeting_outcomes", t.outcomes(t.line.id));
+      expect(await changes(t.app, t.line.id), String(choice)).toHaveLength(count);
     }
     const t = await setup();
-    const other = upsertItem(t.app, undefined, { title: "退款接口文档：运费跟着商品一起退，周三前发出来" }, "user");
-    expect((await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(other.id))).text).toContain("留在会议纪要里");
-    expect(changes(t.app, other.id)).toHaveLength(0);
-    expect(listAsks(t.app, { status: "pending" })).toHaveLength(0);
+    const other = await upsertItem(t.app, undefined, { title: "退款接口文档：运费跟着商品一起退，周三前发出来" }, "user");
+    expect((await callTool(t.ctx((await t.summaryRun()).id), "meeting_outcomes", t.outcomes(other.id))).text).toContain("留在会议纪要里");
+    expect(await changes(t.app, other.id)).toHaveLength(0);
+    expect(await listAsks(t.app, { status: "pending" })).toHaveLength(0);
   });
 
   it("任务没列出的事项不交，也不问本人", async () => {
     const t = await setup();
-    const far = upsertItem(t.app, undefined, { title: "季度团建报名" }, "user");
-    const r = await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(far.id));
+    const far = await upsertItem(t.app, undefined, { title: "季度团建报名" }, "user");
+    const r = await callTool(t.ctx((await t.summaryRun()).id), "meeting_outcomes", t.outcomes(far.id));
     expect(r.isError).toBe(true);
     expect(r.text).toContain("不在任务列出的事项里");
-    expect(listAsks(t.app, { status: "pending" }).filter((a) => a.handler === "meeting-outcomes")).toHaveLength(0);
+    expect((await listAsks(t.app, { status: "pending" })).filter((a) => a.handler === "meeting-outcomes")).toHaveLength(0);
   });
 
   it("改成不问之前发出去的卡仍能回答：同意就记并挂上会议记录，说不用以后也不记", async () => {
     const t = await setup();
-    const other = upsertItem(t.app, undefined, { title: "退款接口文档：运费跟着商品一起退，周三前发出来" }, "user");
-    const card = () => createAsk(t.app, { runId: t.summaryRun().id, userId: "owner", allowText: false, question: "记进去吗？", options: [{ label: "有关，记进去" }, { label: "不用" }],
+    const other = await upsertItem(t.app, undefined, { title: "退款接口文档：运费跟着商品一起退，周三前发出来" }, "user");
+    const card = async () => createAsk(t.app, { runId: (await t.summaryRun()).id, userId: "owner", allowText: false, question: "记进去吗？", options: [{ label: "有关，记进去" }, { label: "不用" }],
       context: { handler: "meeting-outcomes", meetingId: "m_demo", itemId: other.id, outcomes: t.outcomes(other.id), choice: { kind: "meeting-item", target: `m_demo>${other.id}` } } });
-    await answerAsk(t.app, card().id, { choice: 1, by: "owner" });
+    await answerAsk(t.app, (await card()).id, { choice: 1, by: "owner" });
     judge(t.app, "record", 0.9);
-    expect((await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", t.outcomes(other.id))).text).toContain("不记到它上面");
-    expect(changes(t.app, other.id)).toHaveLength(0);
-    await answerAsk(t.app, card().id, { choice: 0, by: "owner" });
-    expect(changes(t.app, other.id)).toHaveLength(3);
-    expect(one(t.app.db, "select 1 from item_materials where item_id = ? and kind = 'source' and ref = ?", other.id, t.record.id)).toBeTruthy();
-    expect(meetingLinks(t.app, "m_demo", "owner").confirmed.map((c) => c.item.id)).toContain(other.id);
+    expect((await callTool(t.ctx((await t.summaryRun()).id), "meeting_outcomes", t.outcomes(other.id))).text).toContain("不记到它上面");
+    expect(await changes(t.app, other.id)).toHaveLength(0);
+    await answerAsk(t.app, (await card()).id, { choice: 0, by: "owner" });
+    expect(await changes(t.app, other.id)).toHaveLength(3);
+    expect(await one(t.app.db, "select 1 from item_materials where item_id = ? and kind = 'source' and ref = ?", other.id, t.record.id)).toBeTruthy();
+    expect((await meetingLinks(t.app, "m_demo", "owner")).confirmed.map((c) => c.item.id)).toContain(other.id);
   });
 
   it("别的空间的事项写不进去；引用要是这场会的记录；会中旁听不交", async () => {
     const t = await setup();
-    createSpace(t.app, { id: "other", name: "别的项目" });
-    const elsewhere = upsertItem(t.app, undefined, { title: "别的项目的事", spaceId: "other" }, "user");
-    const denied = await callTool(t.ctx(t.summaryRun().id, ["personal"]), "meeting_outcomes", t.outcomes(elsewhere.id));
+    await createSpace(t.app, { id: "other", name: "别的项目" });
+    const elsewhere = await upsertItem(t.app, undefined, { title: "别的项目的事", spaceId: "other" }, "user");
+    const denied = await callTool(t.ctx((await t.summaryRun()).id, ["personal"]), "meeting_outcomes", t.outcomes(elsewhere.id));
     expect(denied.isError).toBe(true);
-    expect(changes(t.app, elsewhere.id)).toHaveLength(0);
-    const chat = one<{ id: string }>(t.app.db, "select id from sources where uri = 'lark:oc_refund'")!;
-    const wrong = await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", { item_id: t.line.id, decisions: [{ what: "随便", refs: [`src:${chat.id}#L1`] }] });
+    expect(await changes(t.app, elsewhere.id)).toHaveLength(0);
+    const chat = (await one<{ id: string }>(t.app.db, "select id from sources where uri = 'lark:oc_refund'"))!;
+    const wrong = await callTool(t.ctx((await t.summaryRun()).id), "meeting_outcomes", { item_id: t.line.id, decisions: [{ what: "随便", refs: [`src:${chat.id}#L1`] }] });
     expect(wrong.isError).toBe(true);
     expect(wrong.text).toContain("会议的记录");
-    const window = createRun(t.app, { userId: "owner", kind: "agent", title: "旁听", input: { meetingId: "m_demo", meetingWindow: true }, notBefore: new Date(Date.now() + 3600_000).toISOString() });
+    const window = await createRun(t.app, { userId: "owner", kind: "agent", title: "旁听", input: { meetingId: "m_demo", meetingWindow: true }, notBefore: new Date(Date.now() + 3600_000).toISOString() });
     expect((await callTool(t.ctx(window.id), "meeting_outcomes", t.outcomes(t.line.id))).isError).toBe(true);
   });
 
   it("会议交来的改期直接更新并通知一次", async () => {
     const t = await setup();
     const proposal = { item_id: t.line.id, deadline: { due: "2026-12-15", summary: "小王说上线改到 12 月 15 日", refs: [t.src(5)] } };
-    const r = await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", proposal);
+    const r = await callTool(t.ctx((await t.summaryRun()).id), "meeting_outcomes", proposal);
     expect(r.text).toContain("截止时间改成了 2026-12-15");
-    await callTool(t.ctx(t.summaryRun().id), "meeting_outcomes", proposal);
-    expect(getItem(t.app, t.line.id).dueAt).toBe("2026-12-15");
-    expect(listAsks(t.app, { status: "pending" }).some(a => a.handler === "meeting-deadline")).toBe(false);
-    const notices = all<{ body: string }>(t.app.db, "select body from notifications where title like '%截止时间变了'");
+    await callTool(t.ctx((await t.summaryRun()).id), "meeting_outcomes", proposal);
+    expect((await getItem(t.app, t.line.id)).dueAt).toBe("2026-12-15");
+    expect((await listAsks(t.app, { status: "pending" })).some(a => a.handler === "meeting-deadline")).toBe(false);
+    const notices = await all<{ body: string }>(t.app.db, "select body from notifications where title like '%截止时间变了'");
     expect(notices).toHaveLength(1);
     expect(notices[0].body).toContain("2026-12-10 → 2026-12-15");
     expect(notices[0].body).toContain(t.src(5));
@@ -197,13 +197,13 @@ describe("会议结束后，把决定结构化地写到关联的事项", () => {
 
   it("已经发出的会议改期卡仍能回答", async () => {
     const t = await setup();
-    const id = t.summaryRun().id;
-    const ask = createAsk(t.app, { runId: id, userId: "owner", question: "会议改期吗？", options: [{ label: "改成这个时间" }, { label: "不改" }],
+    const id = (await t.summaryRun()).id;
+    const ask = await createAsk(t.app, { runId: id, userId: "owner", question: "会议改期吗？", options: [{ label: "改成这个时间" }, { label: "不改" }],
       context: { handler: "meeting-deadline", itemId: t.line.id, changeId: "ic_old", due: "2026-12-15" } });
     const at = new Date().toISOString();
-    run(t.app.db, `insert into item_changes(id,item_id,at,type,summary,refs,run_id,status,ask_id,updated_at,due,origin)
+    await run(t.app.db, `insert into item_changes(id,item_id,at,type,summary,refs,run_id,status,ask_id,updated_at,due,origin)
       values('ic_old',?,?,'deadline','小王提出改期',?,?,'asked',?,?,'2026-12-15','meeting')`, t.line.id, at, JSON.stringify([t.src(5)]), id, ask.id, at);
     await answerAsk(t.app, ask.id, { choice: 0, by: "owner" });
-    expect(getItem(t.app, t.line.id).dueAt).toBe("2026-12-15");
+    expect((await getItem(t.app, t.line.id)).dueAt).toBe("2026-12-15");
   });
 });

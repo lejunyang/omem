@@ -6,9 +6,9 @@ import { git } from "../../core/git.ts";
 
 type PulledRepository = { space: string; checkout: string };
 
-export function registerPulledRepositories(db: DatabaseSync, copies: PulledRepository[]) {
+export async function registerPulledRepositories(db: DatabaseSync, copies: PulledRepository[]) {
   const insert = stmt(db, "insert into pulled_repositories(space_id, checkout) values(?, ?) on conflict do nothing");
-  for (const copy of copies) insert.run(copy.space, copy.checkout);
+  for (const copy of copies) await insert.run(copy.space, copy.checkout);
 }
 
 type Repository = { key: string; root: string; target: string | null; space: string | null; parent?: string | null; subpath?: string | null; origin?: string | null; branch: string | null; head: string | null; revision: string };
@@ -65,7 +65,7 @@ function restore(asset: string, target: string, repo: Repository) {
 }
 
 /** Existing checkouts keep their working files. Remote tips and dirty trees remain accessible. */
-export function installRepositories(home: string, db: DatabaseSync, fetchedDir: string, log: (s: string) => void) {
+export async function installRepositories(home: string, db: DatabaseSync, fetchedDir: string, log: (s: string) => void) {
   const manifest = readManifest(fetchedDir);
   const paths = new Map<string, string>();
   const targets = new Map<string, string>();
@@ -74,7 +74,7 @@ export function installRepositories(home: string, db: DatabaseSync, fetchedDir: 
   for (const repo of manifest.repositories) {
     if (!/^\d+$/.test(repo.key) || !/^[a-f0-9]{20}$/.test(repo.revision)) throw new Error("仓库快照标识不合法");
     const asset = inside(join(fetchedDir, "repositories"), repo.key);
-    const saved = repo.space ? one(db, "select root_path from spaces where id = ?", repo.space) as { root_path: string | null } | undefined : undefined;
+    const saved = repo.space ? await one(db, "select root_path from spaces where id = ?", repo.space) as { root_path: string | null } | undefined : undefined;
     const local = saved?.root_path;
     let target: string;
     if (repo.parent != null) {
@@ -103,13 +103,13 @@ export function installRepositories(home: string, db: DatabaseSync, fetchedDir: 
       const branch = git(local, ["symbolic-ref", "--quiet", "--short", "HEAD"]).stdout.trim();
       const clean = !check(local, ["status", "--porcelain"]);
       const remoteClean = !check(target, ["status", "--porcelain"]);
-      const busy = one(db, "select 1 from runs where kind = 'code' and status in ('queued','running') and (space_id = ? or exists(select 1 from json_each(runs.input, '$.repos') where value = ?)) limit 1", repo.space, repo.space);
+      const busy = await one(db, "select 1 from runs where kind = 'code' and status in ('queued','running') and (space_id = ? or exists(select 1 from json_each(runs.input, '$.repos') where value = ?)) limit 1", repo.space, repo.space);
       if (!busy && repo.head && repo.branch === branch && clean && remoteClean && git(local, ["merge-base", "--is-ancestor", "HEAD", repo.head]).ok)
         check(local, ["merge", "--ff-only", "--no-edit", repo.head]);
       log(`仓库 ${repo.space}：保留本地工作区，远端工作区副本在 ${relative(home, target)}`);
       // Run records must refer to the saved remote checkout, not a different local revision.
     } else {
-      run(db, "update spaces set root_path = ?, settings = json_set(settings, '$.remoteRootPath', ?) where id = ?", target, repo.root, repo.space);
+      await run(db, "update spaces set root_path = ?, settings = json_set(settings, '$.remoteRootPath', ?) where id = ?", target, repo.root, repo.space);
       log(`仓库 ${repo.space}：已保存到 ${relative(home, target)}`);
     }
   }

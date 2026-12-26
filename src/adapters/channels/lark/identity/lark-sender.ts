@@ -13,7 +13,7 @@ export function larkSenderNames(app: App, client: lark.Client) {
   const names = new Map<string, { name: string; until: number }>();
   return async (openId: string, message?: { id: string; chatId: string; fromApp: boolean }) => {
     if (!openId) return "?";
-    const known = resolveIdentity(app, "lark", openId);
+    const known = await resolveIdentity(app, "lark", openId);
     if (known) return userName(app, known);
     const cached = names.get(openId);
     if (cached && cached.until > Date.now()) return cached.name;
@@ -31,10 +31,10 @@ export function larkSenderNames(app: App, client: lark.Client) {
     } catch { /* Missing names remain retryable on the next message. */ }
     if (name?.trim()) {
       names.set(openId, { name, until: Date.now() + 10 * 60_000 });
-      if (message?.fromApp && openId.startsWith("ou_")) rememberPerson(app, { botOpenId: openId, name });
+      if (message?.fromApp && openId.startsWith("ou_")) await rememberPerson(app, { botOpenId: openId, name });
       return name;
     }
-    const saved = one<{ name: string }>(app.db, "select name from lark_people where bot_open_id = ? and name != ''", openId)?.name;
+    const saved = (await one<{ name: string }>(app.db, "select name from lark_people where bot_open_id = ? and name != ''", openId))?.name;
     // A miss is retried, but not on every message: in a group the owner is not in, each bot message
     // would otherwise wait on another lark-cli process that cannot succeed before it is handled.
     names.set(openId, { name: saved || openId, until: Date.now() + MISS_RETRY_MS });

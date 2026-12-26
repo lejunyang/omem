@@ -13,7 +13,7 @@ import { matchesReview, reviewChecks, type ReviewMetrics } from "../../../src/lo
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { callTool, type ToolContext } from "../../../src/agents/tools.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
-import { all, run as sql } from "../../../src/core/db.ts";
+import { all, run as sql, dbLater } from "../../../src/core/db.ts";
 import { commitLibrary, git } from "../../../src/core/git.ts";
 import { createSpace, updateSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, OWNER } from "../../../src/core/users.ts";
@@ -30,20 +30,20 @@ import { testApp } from "../../helpers.ts";
 const FIXTURE = join(import.meta.dirname, "../../fixtures", "uidesign", "example-spec");
 
 /** A data directory with the example spec in its library, used by space `shop` (and its repositories). */
-function appWithSpec() {
-  const app = testApp();
+async function appWithSpec() {
+  const app = await testApp();
   cpSync(FIXTURE, join(app.libraryDir, "_uidesign", "example-shop"), { recursive: true });
   // A spec whose tokens do not read: a check must say so, not pass everything as “no spec”.
   mkdirSync(join(app.libraryDir, "_uidesign", "broken"), { recursive: true });
   writeFileSync(join(app.libraryDir, "_uidesign", "broken", "tokens.json"), "{ not json");
   commitLibrary(app.libraryDir, "test: specs");
-  createSpace(app, { id: "shop", name: "示例商城" });
-  updateSpace(app, "shop", { settings: { uidesign: { spec: "example-shop" } } });
+  await createSpace(app, { id: "shop", name: "示例商城" });
+  await updateSpace(app, "shop", { settings: { uidesign: { spec: "example-shop" } } });
   return app;
 }
 
 describe("finish_task 时的界面规范检查", () => {
-  let app: ReturnType<typeof testApp>, repo: string, root: ReturnType<typeof createRun>, base: string;
+  let app: Awaited<ReturnType<typeof testApp>>, repo: string, root: Awaited<ReturnType<typeof createRun>>, base: string;
   const sh = (...args: string[]) => {
     const r = git(repo, ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
     if (!r.ok) throw new Error(r.stderr);
@@ -55,16 +55,16 @@ describe("finish_task 时的界面规范检查", () => {
     sh("commit", "-qm", `T${seq}\n\nOmem-Task: T${seq}`);
   };
   const ctx = (): ToolContext => ({ userId: "owner", app, runId: root.id, spaceId: "shop-web", spaces: ["shop", "shop-web"], tools: new Set(["finish_task"]), actor: "agent", role: "coder" });
-  const task = (title: string) => {
-    const t = addTask(app, root.id, { title, kind: "build" }, "coder");
-    updateTask(app, root.id, t.seq, { state: "coding", coderRun: root.id });
+  const task = async (title: string) => {
+    const t = await addTask(app, root.id, { title, kind: "build" }, "coder");
+    await updateTask(app, root.id, t.seq, { state: "coding", coderRun: root.id });
     return t.seq;
   };
   const finish = (seq: number) => callTool(ctx(), "finish_task", { task: `T${seq}`, summary: "做完了", validation: "相关测试通过" });
-  const state = (seq: number) => listTasks(app, root.id).find((t) => t.seq === seq)!;
+  const state = async (seq: number) => (await listTasks(app, root.id)).find((t) => t.seq === seq)!;
 
-  function setup(spec: string | null) {
-    app = appWithSpec();
+  async function setup(spec: string | null) {
+    app = await appWithSpec();
     repo = join(app.home, "shop-web");
     mkdirSync(repo);
     sh("init", "-qb", "work");
@@ -72,80 +72,80 @@ describe("finish_task 时的界面规范检查", () => {
     sh("add", "-A");
     sh("commit", "-qm", "init");
     base = sh("rev-parse", "HEAD");
-    createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: repo });
-    if (spec) updateSpace(app, "shop-web", { settings: { uidesign: { spec } } });
-    root = createRun(app, { userId: "owner", kind: "code", spaceId: "shop-web", title: "退款页", input: { taskMode: true, task: "退款页样式", repos: ["shop-web"] } });
-    sql(app.db, "update runs set status='running' where id=?", root.id);
-    setRunOutput(app, root.id, { worktrees: [{ path: repo, space: "shop-web", base, start: base, branch: "work", commits: true }] });
+    await createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: repo });
+    if (spec) await updateSpace(app, "shop-web", { settings: { uidesign: { spec } } });
+    root = await createRun(app, { userId: "owner", kind: "code", spaceId: "shop-web", title: "退款页", input: { taskMode: true, task: "退款页样式", repos: ["shop-web"] } });
+    await sql(app.db, "update runs set status='running' where id=?", root.id);
+    await setRunOutput(app, root.id, { worktrees: [{ path: repo, space: "shop-web", base, start: base, branch: "work", commits: true }] });
   }
   const teardown = () => { app.db.close(); rmSync(app.home, { recursive: true, force: true }); };
 
   it("挡住带错误的项，改好后通过；只有提醒的照常完成并附上结果", async () => {
-    setup("example-shop");
+    await setup("example-shop");
     try {
-      const t1 = task("退款页间距");
+      const t1 = await task("退款页间距");
       commit("refund.css", ".refund {\n  margin: 7px;\n}\n", t1);
       const held = await finish(t1);
       expect(held.isError).toBe(true);
       expect(held.text).toContain("界面规范检查没过（这一项第 1 次）");
       expect(held.text).toContain("spacing-scale refund.css:2 margin: 7px → 改成档位里的 8px");
-      expect(state(t1).state).toBe("coding");
+      expect((await state(t1)).state).toBe("coding");
 
       commit("refund.css", ".refund {\n  margin: 8px;\n}\n", t1);
       const ok = await finish(t1);
       expect(ok.isError, ok.text).toBe(false);
-      expect(state(t1).state).toBe("done");
-      const checks = listChecks(app, null, { work: root.id });
+      expect((await state(t1)).state).toBe("done");
+      const checks = await listChecks(app, null, { work: root.id });
       expect(checks.map((c) => c.outcome)).toEqual(["clean", "blocked"]);
       expect(checks[0]).toMatchObject({ kind: "source", target: finishTarget(root.id, t1), taskSeq: t1, spec: "example-shop", spaceId: "shop-web" });
 
       // A plain button where the spec has a component: a warning, the task is done with the result on it.
-      const t2 = task("退款按钮");
+      const t2 = await task("退款按钮");
       commit("Refund.vue", "<template>\n  <button>撤回</button>\n</template>\n", t2);
       const warned = await finish(t2);
       expect(warned.isError, warned.text).toBe(false);
       expect(warned.text).toContain("界面规范检查有 1 条提醒");
-      expect(state(t2).state).toBe("done");
-      expect(state(t2).notes.at(-1)!.text).toContain("raw-control");
+      expect((await state(t2)).state).toBe("done");
+      expect((await state(t2)).notes.at(-1)!.text).toContain("raw-control");
     } finally { teardown(); }
   });
 
   it("没有规范、关了设置、规范读不了都不挡", async () => {
     // No spec on the repository's space (nor on a parent): nothing is checked, nothing is kept.
-    setup(null);
+    await setup(null);
     try {
-      const t = task("无规范");
+      const t = await task("无规范");
       commit("a.css", ".a { margin: 7px; }\n", t);
       expect((await finish(t)).isError).toBe(false);
-      expect(all(app.db, "select id from uidesign_checks")).toHaveLength(0);
+      expect(await all(app.db, "select id from uidesign_checks")).toHaveLength(0);
     } finally { teardown(); }
 
-    setup("example-shop");
+    await setup("example-shop");
     try {
       // The module's settings are not part of the core Config type (src/loops/uidesign/module/data.ts).
       (app.config as Record<string, unknown>).uidesign = { lintOnFinish: false };
-      const t = task("关了");
+      const t = await task("关了");
       commit("a.css", ".a { margin: 7px; }\n", t);
       expect((await finish(t)).isError).toBe(false);
-      expect(all(app.db, "select id from uidesign_checks")).toHaveLength(0);
+      expect(await all(app.db, "select id from uidesign_checks")).toHaveLength(0);
     } finally { teardown(); }
 
-    setup("broken");
+    await setup("broken");
     try {
-      const t = task("规范读不了");
+      const t = await task("规范读不了");
       commit("a.css", ".a { margin: 7px; }\n", t);
       const r = await finish(t);
       expect(r.isError, r.text).toBe(false);
       expect(r.text).toContain("设计规范读不了");
-      expect(state(t).state).toBe("done");
-      expect(listChecks(app, null, { work: root.id })[0].outcome).toBe("unchecked");
+      expect((await state(t)).state).toBe("done");
+      expect((await listChecks(app, null, { work: root.id }))[0].outcome).toBe("unchecked");
     } finally { teardown(); }
   });
 
   it(`连续挡 ${FINISH_LINT_HOLDS} 次后放行，标给评审；忽略过的问题再查时仍是忽略`, async () => {
-    setup("example-shop");
+    await setup("example-shop");
     try {
-      const t = task("一直没改");
+      const t = await task("一直没改");
       commit("a.css", ".a {\n  margin: 7px;\n}\n", t);
       for (let i = 1; i <= FINISH_LINT_HOLDS; i++) {
         const r = await finish(t);
@@ -155,90 +155,90 @@ describe("finish_task 时的界面规范检查", () => {
       const released = await finish(t);
       expect(released.isError, released.text).toBe(false);
       expect(released.text).toContain(UNPASSED_MARK);
-      expect(state(t).state).toBe("done");
-      expect(state(t).notes.some((n) => n.kind === "host" && n.text.startsWith(UNPASSED_MARK))).toBe(true);
+      expect((await state(t)).state).toBe("done");
+      expect((await state(t)).notes.some((n) => n.kind === "host" && n.text.startsWith(UNPASSED_MARK))).toBe(true);
 
       // Someone ignores the error on the check: the next check of the same task carries it, and it no longer holds.
-      const t2 = task("忽略");
+      const t2 = await task("忽略");
       commit("b.css", ".b {\n  margin: 7px;\n}\n", t2);
       expect((await finish(t2)).isError).toBe(true);
-      const [held] = listChecks(app, null, { target: finishTarget(root.id, t2) });
-      const [f] = checkFindings(app, held.id, "open");
-      expect(updateFindings(app, { userId: OWNER, runId: null, conversationId: null }, null, [{ id: f.id, status: "ignored", note: "退款页的特殊间距" }])).toEqual([{ id: f.id, status: "ignored" }]);
+      const [held] = await listChecks(app, null, { target: finishTarget(root.id, t2) });
+      const [f] = await checkFindings(app, held.id, "open");
+      expect(await updateFindings(app, { userId: OWNER, runId: null, conversationId: null }, null, [{ id: f.id, status: "ignored", note: "退款页的特殊间距" }])).toEqual([{ id: f.id, status: "ignored" }]);
       // A line added above moves the finding; it is still the same one.
       commit("b.css", "/* 退款 */\n.b {\n  margin: 7px;\n}\n", t2);
       const again = await finish(t2);
       expect(again.isError, again.text).toBe(false);
-      const last = listChecks(app, null, { target: finishTarget(root.id, t2) })[0];
+      const last = (await listChecks(app, null, { target: finishTarget(root.id, t2) }))[0];
       expect(last).toMatchObject({ outcome: "clean", summary: { error: 0, ignored: 1 } });
-      expect(checkFindings(app, last.id, "ignored")[0]).toMatchObject({ note: "退款页的特殊间距", line: 3 });
+      expect((await checkFindings(app, last.id, "ignored"))[0]).toMatchObject({ note: "退款页的特殊间距", line: 3 });
     } finally { teardown(); }
   });
 });
 
-describe("问题清单：状态、权限、例外和接口", () => {
-  const app = appWithSpec();
+describe("问题清单：状态、权限、例外和接口", async () => {
+  const app = await appWithSpec();
   const finding = (over: Partial<Finding> = {}): Finding => ({ id: "src:a.css:2:spacing-scale:0", rule: "spacing-scale", layer: "source", level: "error", file: "src/a.css", line: 2, actual: "margin: 7px", fix: "8px", status: "open", ...over });
   const owner = { userId: OWNER, runId: null, conversationId: null };
 
-  beforeAll(() => {
-    createUser(app, { id: "lin", name: "小林" });
-    createUser(app, { id: "wang", name: "小王" });
-    addMember(app, "shop", "lin", "editor");
+  beforeAll(async () => {
+    await createUser(app, { id: "lin", name: "小林" });
+    await createUser(app, { id: "wang", name: "小王" });
+    await addMember(app, "shop", "lin", "editor");
   });
   afterAll(() => app.db.close());
 
-  it("按空间限定：看不到空间的人改不了状态；记成例外生成一条规范提议", () => {
-    const c = recordCheck(app, { spaceId: "shop", runId: null, kind: "source", target: "run:demo", outcome: "errors", findings: [finding(), finding({ id: "src:a.css:5:token-color:1", rule: "token-color", line: 5, actual: "#123456" })], by: OWNER });
-    const [a, b] = checkFindings(app, c.id);
-    expect(updateFindings(app, { ...owner, userId: "wang" }, [], [{ id: a.id, status: "fixed" }])[0].error).toBe("没有这条问题");
-    expect(updateFindings(app, { ...owner, userId: "lin" }, ["shop"], [{ id: a.id, status: "fixed" }])).toEqual([{ id: a.id, status: "fixed" }]);
+  it("按空间限定：看不到空间的人改不了状态；记成例外生成一条规范提议", async () => {
+    const c = await recordCheck(app, { spaceId: "shop", runId: null, kind: "source", target: "run:demo", outcome: "errors", findings: [finding(), finding({ id: "src:a.css:5:token-color:1", rule: "token-color", line: 5, actual: "#123456" })], by: OWNER });
+    const [a, b] = await checkFindings(app, c.id);
+    expect((await updateFindings(app, { ...owner, userId: "wang" }, [], [{ id: a.id, status: "fixed" }]))[0].error).toBe("没有这条问题");
+    expect(await updateFindings(app, { ...owner, userId: "lin" }, ["shop"], [{ id: a.id, status: "fixed" }])).toEqual([{ id: a.id, status: "fixed" }]);
     // An exception needs a reason, and only with ignored.
-    expect(updateFindings(app, owner, null, [{ id: b.id, status: "ignored", exception: true }])[0].error).toContain("note");
-    expect(updateFindings(app, owner, null, [{ id: b.id, status: "fixed", exception: true }])[0].error).toContain("ignored");
-    const [made] = updateFindings(app, owner, null, [{ id: b.id, status: "ignored", note: "旧页面的品牌色块", exception: true }]);
+    expect((await updateFindings(app, owner, null, [{ id: b.id, status: "ignored", exception: true }]))[0].error).toContain("note");
+    expect((await updateFindings(app, owner, null, [{ id: b.id, status: "fixed", exception: true }]))[0].error).toContain("ignored");
+    const [made] = await updateFindings(app, owner, null, [{ id: b.id, status: "ignored", note: "旧页面的品牌色块", exception: true }]);
     expect(made.proposal).toMatch(/^usp/);
-    const [p] = listSpecProposals(app, { spec: "example-shop", spaces: null });
+    const [p] = await listSpecProposals(app, { spec: "example-shop", spaces: null });
     expect(p).toMatchObject({ id: made.proposal, kind: "exception", space: "shop", status: "pending", change: { value: { rule: "token-color", file: "src/a.css", reason: "旧页面的品牌色块", by: OWNER } } });
-    expect(listChecks(app, null, { target: "run:demo" })[0].summary).toMatchObject({ error: 0, ignored: 1 });
+    expect((await listChecks(app, null, { target: "run:demo" }))[0].summary).toMatchObject({ error: 0, ignored: 1 });
   });
 
-  it("页面问题记成例外带上元素的选择器，不放过整页", () => {
+  it("页面问题记成例外带上元素的选择器，不放过整页", async () => {
     // A page finding names its node by the selector: the exception is for that element on that page.
-    const page = recordCheck(app, { spaceId: "shop", runId: null, kind: "page", target: "https://shop.example/orders/10086#scene=default", outcome: "errors", by: OWNER,
+    const page = await recordCheck(app, { spaceId: "shop", runId: null, kind: "page", target: "https://shop.example/orders/10086#scene=default", outcome: "errors", by: OWNER,
       findings: [
         finding({ id: "page:spacing-scale:n7:gap", layer: "rule", file: undefined, line: undefined, node: ".refund-dialog > .amount-bar", actual: "间距 7px" }),
         finding({ id: "page:token-color:root:bg", rule: "token-color", layer: "rule", file: undefined, line: undefined, node: undefined, actual: "背景色：#123456" }),
       ] });
-    const [withNode, noNode] = checkFindings(app, page.id);
-    const [made] = updateFindings(app, owner, null, [{ id: withNode.id, status: "ignored", note: "金额条的特殊间距", exception: true }]);
-    const p = listSpecProposals(app, { spec: "example-shop", spaces: null }).find((x) => x.id === made.proposal)!;
+    const [withNode, noNode] = await checkFindings(app, page.id);
+    const [made] = await updateFindings(app, owner, null, [{ id: withNode.id, status: "ignored", note: "金额条的特殊间距", exception: true }]);
+    const p = (await listSpecProposals(app, { spec: "example-shop", spaces: null })).find((x) => x.id === made.proposal)!;
     expect(p.change.value).toMatchObject({ rule: "spacing-scale", page: "/orders/10086", selector: ".refund-dialog > .amount-bar" });
     // Without an element the exception would cover the whole page: refused, the finding stays as it was.
-    const [refused] = updateFindings(app, owner, null, [{ id: noNode.id, status: "ignored", note: "整页的底色", exception: true }]);
+    const [refused] = await updateFindings(app, owner, null, [{ id: noNode.id, status: "ignored", note: "整页的底色", exception: true }]);
     expect(refused.error).toContain("放过整页");
-    expect(checkFindings(app, page.id, "open").map((f) => f.id)).toContain(noNode.id);
+    expect((await checkFindings(app, page.id, "open")).map((f) => f.id)).toContain(noNode.id);
     // A prototype's target is not an address: the selector alone.
-    const proto = recordCheck(app, { spaceId: "shop", runId: null, kind: "page", target: "proto:udp_demo#scene=empty", outcome: "errors", by: OWNER,
+    const proto = await recordCheck(app, { spaceId: "shop", runId: null, kind: "page", target: "proto:udp_demo#scene=empty", outcome: "errors", by: OWNER,
       findings: [finding({ id: "page:spacing-scale:n2:gap", layer: "rule", file: undefined, line: undefined, node: ".empty-state", actual: "间距 5px" })] });
-    const [made2] = updateFindings(app, owner, null, [{ id: checkFindings(app, proto.id)[0].id, status: "ignored", note: "空态的留白", exception: true }]);
-    const p2 = listSpecProposals(app, { spec: "example-shop", spaces: null }).find((x) => x.id === made2.proposal)!;
+    const [made2] = await updateFindings(app, owner, null, [{ id: (await checkFindings(app, proto.id))[0].id, status: "ignored", note: "空态的留白", exception: true }]);
+    const p2 = (await listSpecProposals(app, { spec: "example-shop", spaces: null })).find((x) => x.id === made2.proposal)!;
     expect(p2.change.value).toMatchObject({ selector: ".empty-state" });
     expect((p2.change.value as { page?: string }).page).toBeUndefined();
   });
 
-  it("重新检查同一对象时只沿用忽略：改好过的再出现算没改好", () => {
-    const c = recordCheck(app, { spaceId: "shop", runId: null, kind: "source", target: "run:carry", outcome: "errors", findings: [finding(), finding({ id: "x2", line: 9, actual: "margin: 9px" })], by: OWNER });
-    const [a, b] = checkFindings(app, c.id);
-    updateFindings(app, owner, null, [{ id: a.id, status: "ignored", note: "保留" }, { id: b.id, status: "fixed" }]);
-    const next = carryStatus(app, "run:carry", "source", [finding({ line: 4, id: "src:a.css:4:spacing-scale:0" }), finding({ id: "x2", line: 9, actual: "margin: 9px" })]);
+  it("重新检查同一对象时只沿用忽略：改好过的再出现算没改好", async () => {
+    const c = await recordCheck(app, { spaceId: "shop", runId: null, kind: "source", target: "run:carry", outcome: "errors", findings: [finding(), finding({ id: "x2", line: 9, actual: "margin: 9px" })], by: OWNER });
+    const [a, b] = await checkFindings(app, c.id);
+    await updateFindings(app, owner, null, [{ id: a.id, status: "ignored", note: "保留" }, { id: b.id, status: "fixed" }]);
+    const next = await carryStatus(app, "run:carry", "source", [finding({ line: 4, id: "src:a.css:4:spacing-scale:0" }), finding({ id: "x2", line: 9, actual: "margin: 9px" })]);
     expect(next.map((f) => [f.status, f.note])).toEqual([["ignored", "保留"], ["open", undefined]]);
     // Another target does not inherit.
-    expect(carryStatus(app, "run:other", "source", [finding()])[0].status).toBe("open");
+    expect((await carryStatus(app, "run:other", "source", [finding()]))[0].status).toBe("open");
   });
 
   it("接口：列表、读一次检查、批量改状态，都只到能看的空间", async () => {
-    const c = recordCheck(app, { spaceId: "shop", runId: null, kind: "source", target: "run:web", outcome: "errors", findings: [finding()], by: OWNER });
+    const c = await recordCheck(app, { spaceId: "shop", runId: null, kind: "source", target: "run:web", outcome: "errors", findings: [finding()], by: OWNER });
     const web = Fastify();
     registerUiDesignCheckRoutes(web, app, (req) => String(req.headers["x-user"] ?? OWNER));
     const list = (await web.inject({ url: "/api/uidesign/checks?space=shop", headers: { "x-user": "lin" } })).json() as { checks: { id: string }[] };
@@ -260,7 +260,7 @@ describe("问题清单：状态、权限、例外和接口", () => {
     const r = await callTool(ctx, "uidesign_check", { probe: id });
     expect(r.isError, r.text).toBe(false);
     const check = /检查 (uck\w+)/.exec(r.text)![1];
-    expect(listChecks(app, null, { target: "https://shop.example.test/refund/1#scene=审核中" })[0]).toMatchObject({ id: check, kind: "page", probeId: id, scene: "审核中" });
+    expect((await listChecks(app, null, { target: "https://shop.example.test/refund/1#scene=审核中" }))[0]).toMatchObject({ id: check, kind: "page", probeId: id, scene: "审核中" });
     expect((await callTool(ctx, "uidesign_check", { target: "https://shop.example.test" })).text).toContain("给 probe");
     // Someone who cannot read the probe's space does not get it.
     const member: ToolContext = { ...ctx, userId: "wang", spaces: [] };
@@ -268,8 +268,8 @@ describe("问题清单：状态、权限、例外和接口", () => {
 
     const listed = await callTool(ctx, "uidesign_findings", { space: "shop" });
     expect(listed.text).toContain(check);
-    const c = recordCheck(app, { spaceId: "shop", runId: null, kind: "source", target: "run:review", outcome: "errors", findings: [finding()], by: OWNER });
-    const [f] = checkFindings(app, c.id);
+    const c = await recordCheck(app, { spaceId: "shop", runId: null, kind: "source", target: "run:review", outcome: "errors", findings: [finding()], by: OWNER });
+    const [f] = await checkFindings(app, c.id);
     expect((await callTool(ctx, "uidesign_findings", { check: c.id })).text).toContain(`[${f.id}]`);
     const review: ToolContext = { ...ctx, tools: new Set(["uidesign_findings", "submit_review"]) };
     expect((await callTool(review, "uidesign_findings", { update: [{ id: f.id, status: "fixed" }] })).isError).toBe(true);
@@ -279,7 +279,7 @@ describe("问题清单：状态、权限、例外和接口", () => {
 
 describe("评审项“界面规范”", () => {
   it("装了插件就是评审项：改了界面文件、仓库有规范时提醒评审负责人考虑它", async () => {
-    const app = testApp();
+    const app = await testApp();
     try {
       await loadPlugins(app, undefined, (m) => m.id === "uidesign");
       const checker = reviewChecks(app).find((c) => c.name === "uidesign-checker");
@@ -296,23 +296,23 @@ describe("评审项“界面规范”", () => {
 });
 
 /** Run a queued run's handler the way the worker does, and mark it finished. */
-async function work(app: ReturnType<typeof testApp>, id: string) {
-  sql(app.db, "update runs set status = 'running' where id = ?", id);
-  const r = getRun(app, id);
+async function work(app: Awaited<ReturnType<typeof testApp>>, id: string) {
+  await sql(app.db, "update runs set status = 'running' where id = ?", id);
+  const r = await getRun(app, id);
   const out = await __testHandlers.get(r.kind)!({
     app, run: r, signal: new AbortController().signal,
-    event: (type, data) => addRunEvent(app, id, type, data),
+    event: (type, data) => dbLater(() => addRunEvent(app, id, type, data)),
     output: (data) => setRunOutput(app, id, data),
   }) as Record<string, unknown>;
-  setRunOutput(app, id, out ?? {});
-  sql(app.db, "update runs set status = 'done' where id = ?", id);
-  trySettleCodeChain(app, id);
+  await setRunOutput(app, id, out ?? {});
+  await sql(app.db, "update runs set status = 'done' where id = ?", id);
+  await trySettleCodeChain(app, id);
   return out;
 }
 
 describe("假 Agent 走通", () => {
   it("编码 Agent 改了样式、交付被挡、照建议改好后再交", async () => {
-    const app = appWithSpec();
+    const app = await appWithSpec();
     app.config.agents.profiles.push(agentProfileSchema.parse({ id: "fake", name: "fake", transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env: { FAKE_MODE: "tasks", FAKE_UI_LINT: "1" }, idleTimeoutMs: 60000 }));
     app.config.agents.default = "fake";
     const dir = mkdtempSync(join(tmpdir(), "omem-uicheck-"));
@@ -321,22 +321,22 @@ describe("假 Agent 走通", () => {
     writeFileSync(join(dir, "refund.ts"), "export const refund = 0;\n");
     g("add", "-A");
     g("commit", "-q", "-m", "init");
-    createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: dir });
-    updateSpace(app, "shop-web", { settings: { uidesign: { spec: "example-shop" } } });
+    await createSpace(app, { id: "shop-web", name: "商城前端", kind: "repo", rootPath: dir });
+    await updateSpace(app, "shop-web", { settings: { uidesign: { spec: "example-shop" } } });
     const server = await startServer(app, { port: 0, quiet: true });
     try {
-      const t = createThread(app, { channel: "web", spaceId: "shop-web", userId: OWNER });
-      const ask = createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-web", title: "交办", input: { conversationId: t.id } });
-      const r1 = createRun(app, { userId: runUser(app, ask.id), kind: "code", spaceId: "shop-web", title: "退款页", input: { task: "退款只按未发货的行计算，退款页加样式", repos: ["shop-web"], taskMode: true }, parentId: ask.id });
-      codeChainFor(app, r1);
+      const t = await createThread(app, { channel: "web", spaceId: "shop-web", userId: OWNER });
+      const ask = await createRun(app, { userId: "owner", kind: "ask", spaceId: "shop-web", title: "交办", input: { conversationId: t.id } });
+      const r1 = await createRun(app, { userId: await runUser(app, ask.id), kind: "code", spaceId: "shop-web", title: "退款页", input: { task: "退款只按未发货的行计算，退款页加样式", repos: ["shop-web"], taskMode: true }, parentId: ask.id });
+      await codeChainFor(app, r1);
       await work(app, r1.id);
-      const said = runEvents(app, r1.id).map((e) => JSON.stringify(e.data)).join("\n");
+      const said = (await runEvents(app, r1.id)).map((e) => JSON.stringify(e.data)).join("\n");
       expect(said).toContain("界面检查：被挡");
-      const t1 = listTasks(app, r1.id)[0];
+      const t1 = (await listTasks(app, r1.id))[0];
       expect(t1.state).toBe("done");
-      const checks = listChecks(app, null, { target: finishTarget(r1.id, t1.seq) });
+      const checks = await listChecks(app, null, { target: finishTarget(r1.id, t1.seq) });
       expect(checks.map((c) => c.outcome)).toEqual(["clean", "blocked"]);
-      const wt = worktreesOf(app, r1.id)[0].path;
+      const wt = (await worktreesOf(app, r1.id))[0].path;
       expect(git(wt, ["show", "HEAD:refund.css"]).stdout).toContain("margin: 8px;");
     } finally {
       await server.close();

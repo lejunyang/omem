@@ -1,6 +1,7 @@
+import { seqSome } from "../../../../core/seq.ts";
 import { botOfChannel } from "../bot-context.ts";
 import type { App } from "../../../../core/app.ts";
-import { one } from "../../../../core/db.ts";
+import { one, dbTurnAtFirstQuery } from "../../../../core/db.ts";
 import { truncate } from "../../../../core/util.ts";
 import { getRun, type Run } from "../../../../kernel/agent/run/runs.ts";
 import { findThread } from "../../../../kernel/agent/session/threads.ts";
@@ -16,16 +17,16 @@ import { cotEvent, finishCot, hasCot, startCot } from "./lark-cot.ts";
  */
 export function watchAgentBubbles(app: App) {
   const ours = new Set<string>();
-  app.events.on("event", (e: { type: string; runId?: string; status?: string; event?: { type: string; data: unknown } }) => {
+  app.events.on("event", (e: { type: string; runId?: string; status?: string; event?: { type: string; data: unknown } }) => dbTurnAtFirstQuery(async () => {
     if (!e.runId) return;
     if (e.type === "run" && e.status === "running") {
       try {
-        if (start(app, getRun(app, e.runId))) ours.add(e.runId);
+        if (await start(app, await getRun(app, e.runId))) ours.add(e.runId);
       } catch {}
     } else if (e.type === "run" && ours.has(e.runId) && (e.status === "done" || e.status === "failed" || e.status === "cancelled")) {
       let quiet = false;
       try {
-        const r = getRun(app, e.runId);
+        const r = await getRun(app, e.runId);
         quiet = r.quiet || r.output.quiet === true;
       } catch {}
       finishCot(app, e.runId, e.status === "done", quiet);
@@ -33,17 +34,17 @@ export function watchAgentBubbles(app: App) {
     } else if (e.type === "run-event" && e.event && ours.has(e.runId) && hasCot(e.runId)) {
       cotEvent(app, e.runId, { type: e.event.type, data: e.event.data });
     }
-  });
+  }));
 }
 
 /** The conversation a background run works for, and how to title its bubble. */
-function placeOf(app: App, r: Run): { conversationId: string; title: string } | null {
+async function placeOf(app: App, r: Run): Promise<{ conversationId: string; title: string } | null> {
   const input = r.input as { spec?: string; task?: string; threadId?: string; conversationId?: string; coordinate?: unknown; consultOf?: string | null; askedBy?: string; replyAt?: { chatId: string; messageId: string } };
   const task = truncate((input.task ?? "").split("\n").find((l) => l.trim() && !l.startsWith("#")) ?? "", 60);
   if (r.kind === "agent" && input.threadId) return { conversationId: input.threadId, title: `**${input.spec}** 开始：${task}` };
   if (r.kind === "agent" && input.consultOf) {
     // A consultation shows where the asking run works.
-    const parent = one<{ input: string }>(app.db, "select input from runs where id = ?", input.consultOf);
+    const parent = await one<{ input: string }>(app.db, "select input from runs where id = ?", input.consultOf);
     const p = parent ? (JSON.parse(parent.input) as { threadId?: string; conversationId?: string }) : {};
     const conv = p.threadId ?? p.conversationId;
     return conv ? { conversationId: conv, title: `**${input.spec}** 被 ${input.askedBy ?? "其他 Agent"} 请教：${task}` } : null;
@@ -65,20 +66,20 @@ export function showThinking(app: App, answersOwner: boolean): boolean {
 }
 
 /** A conversation turn that answers words the owner wrote (not a report, a wake-up, a colleague, a watched group). */
-function answersOwner(app: App, r: Run): boolean {
+async function answersOwner(app: App, r: Run): Promise<boolean> {
   const ids = r.kind === "ask" ? ((r.input as { messageIds?: string[] }).messageIds ?? []) : [];
   if ((r.input as { userId?: string }).userId && (r.input as { userId?: string }).userId !== "owner") return false;
-  return ids.some((id) => {
-    const m = one<{ role: string; meta: string }>(app.db, "select role, meta from messages where id = ?", id);
+  return seqSome(ids, async (id) => {
+    const m = await one<{ role: string; meta: string }>(app.db, "select role, meta from messages where id = ?", id);
     if (m?.role !== "user") return false;
     const meta = JSON.parse(m.meta || "{}") as Record<string, unknown>;
     return !meta.agentReport && !meta.wake && !meta.codeResult && !meta.command && typeof meta.speaker !== "string" && typeof meta.asker !== "string" && (meta.userId === undefined || meta.userId === "owner");
   });
 }
 
-function start(app: App, r: Run) {
+async function start(app: App, r: Run) {
   if (r.input.hideThinking) return false;
-  if (!showThinking(app, answersOwner(app, r))) return false;
+  if (!showThinking(app, await answersOwner(app, r))) return false;
   // A rule's agent answering under the triggering message: its bubble opens the topic there.
   const input = r.input as { replyAt?: { chatId: string; messageId: string; inThread?: boolean }; spec?: string; wake?: boolean; lark?: { bot?: string } };
   // A wake-up re-check: nobody waits on it, and most end with nothing new (stay_quiet). Its process is
@@ -88,19 +89,19 @@ function start(app: App, r: Run) {
   const defer = !!input.wake || (r.input as { handoff?: { kind?: string } }).handoff?.kind === "code-tasks";
   const at = input.replyAt;
   if (r.kind === "agent" && at) return startCot(app, r.id, { chatId: at.chatId, originMessageId: at.messageId, inThread: at.inThread !== false, title: `**${input.spec}** ${defer ? "复查" : "处理这条消息"}`, defer, bot: input.lark?.bot ?? "main" });
-  const place = placeOf(app, r);
+  const place = await placeOf(app, r);
   if (!place) return false;
-  const t = findThread(app, place.conversationId);
+  const t = await findThread(app, place.conversationId);
   if (!t || !(t.channel === "lark" || t.channel.startsWith("lark:")) || !t.key) return false;
   const [chatId, keyTopic] = t.key.split("#");
   const topic = t.settings.lastTopicId ?? keyTopic;
   // In the chat itself the bubble hangs under this work's own message, never one of another task
   // (agents/home.ts); none: no bubble.
-  const anchor = topic ? t.settings.lastMessageId : replyAnchor(app, r.id, t.id);
+  const anchor = topic ? t.settings.lastMessageId : await replyAnchor(app, r.id, t.id);
   if (!chatId || !anchor) return false;
   // A work conversation shows its process in its own topic; before the topic exists, nowhere
   // (not in the group the work was started from).
-  if (!topic && workInConversation(app, t.id)) return false;
+  if (!topic && await workInConversation(app, t.id)) return false;
   // The conversation's last message may have become a topic's root since (a coding progress card opens
   // one under the request): the answer replying to it lands in that topic, and so must the bubble.
   return startCot(app, r.id, { chatId, originMessageId: anchor, inThread: !!topic, locate: !topic, title: place.title, defer, bot: botOfChannel(t.channel) });

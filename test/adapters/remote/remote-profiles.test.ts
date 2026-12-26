@@ -32,7 +32,7 @@ describe("browser profiles", () => {
   let app: App;
   let server: Awaited<ReturnType<typeof startServer>>;
   beforeAll(async () => {
-    app = testApp();
+    app = await testApp();
     server = await startServer(app, { port: 0, quiet: true });
   });
   afterAll(async () => { await server.close(); });
@@ -74,7 +74,7 @@ describe("browser profiles", () => {
     make("shop-test-1234");
     mkdirSync(join(app.home, "library", "_skills", "order-flow"), { recursive: true });
     writeFileSync(join(app.home, "library", "_skills", "order-flow", "SKILL.md"), "用 browser.mjs open shop-test-1234 打开测试环境");
-    remember(app, { spaceId: "personal", kind: "experience", subject: "测试环境登录", content: "测试环境用资料 shop-test-1234，已登录", createdBy: "user" });
+    await remember(app, { spaceId: "personal", kind: "experience", subject: "测试环境登录", content: "测试环境用资料 shop-test-1234，已登录", createdBy: "user" });
     const r = await api("PATCH", "/api/remote/profiles/shop-test-1234", { name: "shop-test" });
     expect(r.status).toBe(200);
     expect(r.body.name).toBe("shop-test");

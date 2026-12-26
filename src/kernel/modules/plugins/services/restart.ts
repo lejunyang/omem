@@ -1,3 +1,4 @@
+import { dbTurn } from "../../../../core/db.ts";
 import type { App } from "../../../../core/app.ts";
 import { codeRuns, findPlugin, loadCode, unloadCode } from "../registry.ts";
 
@@ -11,12 +12,12 @@ export function restartPlugin(app: App, id: string): Promise<boolean> {
   if (last && Date.now() - last.at < PAUSE_MS) return last.done;
   const p = findPlugin(id);
   if (!p || !codeRuns(p)) return Promise.resolve(false);
-  const done = (async () => {
+  const done = dbTurn(async () => {
     unloadCode(p);
     await loadCode(app, p);
     console.warn(`[omem] 插件 ${id} 的进程退出了，已重新启动`);
     return true;
-  })().catch((e) => { console.warn(`[omem] 插件 ${id} 没能重新启动：${(e as Error).message}`); return false; });
+  }).catch((e) => { console.warn(`[omem] 插件 ${id} 没能重新启动：${(e as Error).message}`); return false; });
   tries.set(id, { at: Date.now(), done });
   return done;
 }

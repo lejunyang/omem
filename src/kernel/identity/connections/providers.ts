@@ -110,7 +110,7 @@ export type LoginProvider = {
    * whom a ticket was made for (null: unknown or expired) and the scopes asked for. Their connection is kept
    * under `<id>:<externalId>` (holders.ts), and only that person can complete it.
    */
-  grant?: { read(app: App, ticket: string): { externalId: string } | null; scopes(): string[] };
+  grant?: { read(app: App, ticket: string): { externalId: string } | null | Promise<{ externalId: string } | null>; scopes(): string[] };
 };
 
 const registry = new Map<string, LoginProvider>();

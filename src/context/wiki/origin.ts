@@ -1,3 +1,4 @@
+import { seqMap } from "../../core/seq.ts";
 import type { App } from "../../core/app.ts";
 import { one } from "../../core/db.ts";
 import type { RunTrigger } from "../../kernel/runs/run-trigger.ts";
@@ -38,43 +39,43 @@ function derivedOrigin(writer: Writer, input: WriteInput, nominations: Nominatio
   return guess ? "guess" : null;
 }
 
-function nominationsFor(app: App, ids: string[]) {
-  return ids.map(id => one<Nomination>(app.db, `select n.origin,n.corrected,n.result,n.batch_run,n.write_run,r.kind,r.input,
+async function nominationsFor(app: App, ids: string[]) {
+  return (await seqMap(ids, id => one<Nomination>(app.db, `select n.origin,n.corrected,n.result,n.batch_run,n.write_run,r.kind,r.input,
     exists(select 1 from distill_leads l where l.nomination=n.id and l.kind='miss') as miss
-    from distill_nominations n left join runs r on r.id=n.run_id where n.id=?`, id)).filter(n => n !== undefined);
+    from distill_nominations n left join runs r on r.id=n.run_id where n.id=?`, id))).filter(n => n !== undefined);
 }
 
 /** 这条提名写成新页面以后算在哪几类推测来的页面里：写页面的运行，和提名的那种运行。有人问过的、来由不清楚的没有。 */
-export function guessedKinds(app: App, id: string): string[] {
-  const nominations = nominationsFor(app, [id]);
+export async function guessedKinds(app: App, id: string): Promise<string[]> {
+  const nominations = await nominationsFor(app, [id]);
   if (derivedOrigin({ kind: "wiki-write", input: "{}", trigger: null }, {}, nominations) !== "guess") return [];
   return ["wiki-write", ...nominations.flatMap(n => n.kind ?? [])];
 }
 
-export function pageOrigin(app: App, runId: string, spaceId: string, slug: string): Origin | null {
-  const writer = one<Writer & { parent_kind: string | null }>(app.db, `select r.kind,r.input,r.trigger,p.kind as parent_kind
+export async function pageOrigin(app: App, runId: string, spaceId: string, slug: string): Promise<Origin | null> {
+  const writer = await one<Writer & { parent_kind: string | null }>(app.db, `select r.kind,r.input,r.trigger,p.kind as parent_kind
     from runs r left join runs p on p.id=r.parent_id where r.id=?`, runId);
   if (!writer) return null;
   const input: WriteInput = JSON.parse(writer.input);
   if (writer.kind === "wiki-write") {
     writer.corrected = writer.parent_kind === "wiki-sweep" ||
-      !!one(app.db, "select 1 from distill_rechecks where target=? and run_id=?", `page:${spaceId}/${slug}`, runId);
+      !!await one(app.db, "select 1 from distill_rechecks where target=? and run_id=?", `page:${spaceId}/${slug}`, runId);
   }
   // 手动和夜间补写都登记规划运行。规划者也可以直接改已有页。
   const plan = writer.kind === "wiki-plan" ? runId : writer.kind === "wiki-write" ? input.generation : null;
-  if (plan) writer.coverage = !!one(app.db, "select 1 from wiki_coverage_tries where space_id=? and generation_id=? limit 1", spaceId, plan);
+  if (plan) writer.coverage = !!await one(app.db, "select 1 from wiki_coverage_tries where space_id=? and generation_id=? limit 1", spaceId, plan);
   const nominations = input.brief?.slug === slug && input.distill
-    ? nominationsFor(app, input.distill).filter(n => n.write_run === runId) : [];
+    ? (await nominationsFor(app, input.distill)).filter(n => n.write_run === runId) : [];
   return derivedOrigin(writer, input, nominations);
 }
 
 /** 记忆的每个版本都记了写入运行。沉淀批次里只取写成这一条的提名。 */
-export function memoryOrigin(app: App, id: string): Origin | null {
-  const writer = one<Writer & { run_id: string }>(app.db, `select m.run_id,r.kind,r.input,r.trigger
+export async function memoryOrigin(app: App, id: string): Promise<Origin | null> {
+  const writer = await one<Writer & { run_id: string }>(app.db, `select m.run_id,r.kind,r.input,r.trigger
     from memories m join runs r on r.id=m.run_id where m.id=? and m.created_by='agent'`, id);
   if (!writer) return null;
   const input: WriteInput = JSON.parse(writer.input);
   const nominations = writer.kind === "distill" && input.ids
-    ? nominationsFor(app, input.ids).filter(n => n.batch_run === writer.run_id && JSON.parse(n.result).includes(`mem:${id}`)) : [];
+    ? (await nominationsFor(app, input.ids)).filter(n => n.batch_run === writer.run_id && JSON.parse(n.result).includes(`mem:${id}`)) : [];
   return derivedOrigin(writer, input, nominations);
 }
