@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { App } from "../../../core/app.ts";
 import { allProfiles, type AgentProfile } from "../../../core/config.ts";
-import { all, one, run, dbTurn } from "../../../core/db.ts";
+import { all, one, run, dbTurn, dbAfter } from "../../../core/db.ts";
 import { json, now } from "../../../core/util.ts";
 import { PluginBackendUnavailable, requirePluginBackend, referencedPluginProfiles } from "../backends/catalog.ts";
 import { cleanupAcpSession } from "../acp/acp.ts";
@@ -475,7 +475,7 @@ export function startSessionCleanup(app: App, emit: (runId: string | null, e: Ag
   if (workers.has(app)) return;
   const tick = () => {
     if (worker.pending) return;
-    worker.pending = dbTurn(() => recoverSessionCleanup(app, emit))
+    worker.pending = dbAfter(() => recoverSessionCleanup(app, emit))
       .catch(e => console.warn("[omem] 恢复后端会话清理失败：", (e as Error).message))
       .finally(() => { worker.pending = undefined; });
   };

@@ -70,10 +70,10 @@ function execute(app: App, queue: Queue, job: ImportJob, progress?: (done: numbe
     child.on("exit", () => dbEvent(() => finish(new Error("目录导入进程提前退出；已保存的文件保留，可重试同步"))));
     child.on("message", (m: ImportMessage) => {
       const reply = (parsed: unknown) => {
-        if (!finished) child.send({ parsed }, (error) => { if (error) dbLater(() => finish(error)); });
+        if (!finished) child.send({ parsed }, (error) => { if (error) dbEvent(() => finish(error)); });
       };
       // Plugins run here (sources/filter/intake.ts); the process waits, with no write of its own open.
-      if ("bring" in m) void materialIntake().bringIn(app, m.bring, { userId: job.user }).then(result => dbAfter(() => reply({ result })), error => dbAfter(() => reply({ error: String(error.message) })));
+      if ("bring" in m) void dbAfter(() => materialIntake().bringIn(app, m.bring, { userId: job.user })).then(result => dbAfter(() => reply({ result })), error => dbAfter(() => reply({ error: String(error.message) })));
       else if ("parse" in m) {
         void parsers.parse(m.parse.key, m.parse.input).then(result => dbAfter(() => reply({ result })), error => dbAfter(() => reply({ error: String(error.message) })));
       } else if ("event" in m) events.push(m.event);
@@ -84,11 +84,11 @@ function execute(app: App, queue: Queue, job: ImportJob, progress?: (done: numbe
           if (finished) return;
           vectorIndex().evict([job.spaceId]);
           progress?.(m.progress.done, m.progress.total);
-          child.send({ continue: true }, (e) => { if (e) dbLater(() => finish(new Error("目录导入进程通信失败"))); });
+          child.send({ continue: true }, (e) => { if (e) dbEvent(() => finish(new Error("目录导入进程通信失败"))); });
         }).catch((e: Error) => dbEvent(() => finish(e)));
       } else if ("error" in m) dbEvent(() => finish(new Error(m.error)));
       else dbEvent(() => finish(undefined, m.result));
     });
-    child.send({ home: app.home, config: app.config, list: parsers.list, job }, (e) => { if (e) dbLater(() => finish(new Error("目录导入进程通信失败"))); });
+    child.send({ home: app.home, config: app.config, list: parsers.list, job }, (e) => { if (e) dbEvent(() => finish(new Error("目录导入进程通信失败"))); });
   });
 }
