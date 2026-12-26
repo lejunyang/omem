@@ -6,7 +6,7 @@ import { addMessage, createThread } from "../../../src/kernel/agent/session/thre
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { setRunOutput } from "../../../src/kernel/agent/run/runs.ts";
 import { askCard } from "../../../src/adapters/channels/lark/cards/lark-asks.ts";
-import { run } from "../../../src/core/db.ts";
+import { one, run } from "../../../src/core/db.ts";
 import { upsertItem } from "../../../src/context/items/store.ts";
 import { notify } from "../../../src/kernel/asks/notify.ts";
 import { testApp } from "../../helpers.ts";
@@ -100,7 +100,7 @@ describe("open asks lapse when nobody waits for them any more", () => {
       const n = await notify(app, { userId: "owner", title: "退款单 A-1 有新进展", entityId: item.id, sourceRefs: [] });
       await upsertItem(app, item.id, { status: "done" }, "user");
       expect(await getAsk(app, q.id)).toMatchObject({ status: "cancelled", lapsed: "它所属的事项已经关闭" });
-      expect(app.db.prepare("select read_at from notifications where id = ?").get(n.id)).toMatchObject({ read_at: expect.any(String) });
+      expect(await one(app.db, "select read_at from notifications where id = ?", n.id)).toMatchObject({ read_at: expect.any(String) });
     } finally { await close(app); }
   });
 

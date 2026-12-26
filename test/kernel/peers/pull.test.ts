@@ -151,7 +151,7 @@ describe.skipIf(sqliteOnly("设备间拉取按 SQLite 文件打包、合并"))("
     local.db.close();
     const f = snapshot(remote);
     const backup = await overwriteLocal(home, { dbDir: f, libraryDir: join(f, "library"), filesDir: join(f, "files"), fetchedFiles: [] });
-    const after = App.open(home);
+    const after = await App.open(home);
     await ensurePersonalSpace(after);
     expect((await all<{ content: string }>(after.db, "select content from memories")).map((m) => m.content)).toEqual(["来自服务器"]);
     expect((await one<{ status: string }>(after.db, "select status from runs"))!.status).toBe("cancelled");

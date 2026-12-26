@@ -80,7 +80,7 @@ it("persists a helper's failed archive and retries after reopening without delet
   await cleanup.children!("parent");
   expect(await all(app.db, "select session_id,ready from session_cleanup order by session_id")).toEqual([{ session_id: "guardian", ready: 1 }, { session_id: "parent", ready: -1 }]);
   app.db.close(); opened.splice(opened.indexOf(app), 1);
-  const reopened = App.open(app.home); opened.push(reopened);
+  const reopened = await App.open(app.home); opened.push(reopened);
   rmSync(fail);
   await run(reopened.db, "update session_cleanup set retry_at='' ");
   await recoverSessionCleanup(reopened, () => {});

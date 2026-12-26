@@ -73,7 +73,7 @@ it.skipIf(!!reason)("keeps the old index, dual writes, resumes after server rest
       expect((await one(reopenedDb,"select to_regclass('chunks_text') is null gone"))?.gone).toBe(1);
       await resumed.select("ts_rank");await resumed.rebuild();expect((await resumed.state())?.active).toBe("ts_rank");
       expect((await one(reopenedDb,"select to_regclass('chunks_bm25_terms') is null gone"))?.gone).toBe(1);
-    } finally {driver.close();}
+    } finally {await driver.close();}
   });} finally {app.db.close();rmSync(app.home,{recursive:true,force:true});}
 },60000);
 const runtime=process.env.OMEM_PG_BM25_RUNTIME;
@@ -104,7 +104,7 @@ it.skipIf(!!reason||!runtime)("switches all three rankings and probes extension 
         expect(unusedVectorProbe).not.toHaveBeenCalled();await prepared.ready;
         expect((await postgresTextCapabilities(db)).extensionInstalled).toBe(true);
       } finally {unusedVectorProbe.mockRestore();}
-    }finally{driver.close();}
+    }finally{await driver.close();}
   });} finally{app.db.close();rmSync(app.home,{recursive:true,force:true});}
 },60000);
 

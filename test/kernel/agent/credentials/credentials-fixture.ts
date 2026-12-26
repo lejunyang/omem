@@ -41,7 +41,7 @@ export async function add(overrides: Partial<CredentialDef> = {}) {
 }
 export async function until(fn: () => boolean | Promise<boolean>) { for (let i = 0; i < 200; i++) { if (await fn()) return; await new Promise(r => setTimeout(r, 5)); } throw new Error("状态未更新"); }
 
-export function reopen() {
+export async function reopen() {
   app.db.close();
-  app = App.open(app.home);
+  app = await App.open(app.home);
 }

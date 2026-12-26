@@ -55,33 +55,33 @@ const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const held = new Set<string>();
 
 /** Takes a pooled database: `fresh` when just copied from the template, otherwise it still has the last user's rows. */
-export function claimTestDatabase(pg = sharedPostgres()): { name: string; fresh: boolean } {
+export async function claimTestDatabase(pg = sharedPostgres()): Promise<{ name: string; fresh: boolean }> {
   const driver = adminDriver(pg);
-  const lock = (name: string) => Boolean(driver.native(`select pg_try_advisory_lock(${POOL_LOCK}, hashtext($1)) as ok`, [name])[0].ok);
-  for (const row of driver.native(`select datname from pg_database where starts_with(datname, $1) order by oid`, [POOL])) {
+  const lock = async (name: string) => Boolean((await driver.native(`select pg_try_advisory_lock(${POOL_LOCK}, hashtext($1)) as ok`, [name]))[0].ok);
+  for (const row of await driver.native(`select datname from pg_database where starts_with(datname, $1) order by oid`, [POOL])) {
     const name = String(row.datname);
-    if (held.has(name) || !lock(name)) continue;
+    if (held.has(name) || !await lock(name)) continue;
     held.add(name);
     // Its last holder is gone, but a search process it started may still be connected. The reset reads which
     // tables got rows from the statistics, which a backend flushes as it exits: wait until all have.
-    driver.native("select pg_terminate_backend(pid) from pg_stat_activity where datname = $1", [name]);
-    for (let n = 0; n < 500 && Number(driver.native("select count(*) as n from pg_stat_activity where datname = $1", [name])[0].n) > 0; n++) driver.native("select pg_sleep(0.02)");
-    driver.native("select pg_sleep(0.05)");
+    await driver.native("select pg_terminate_backend(pid) from pg_stat_activity where datname = $1", [name]);
+    for (let n = 0; n < 500 && Number((await driver.native("select count(*) as n from pg_stat_activity where datname = $1", [name]))[0].n) > 0; n++) await driver.native("select pg_sleep(0.02)");
+    await driver.native("select pg_sleep(0.05)");
     return { name, fresh: false };
   }
   const name = `${POOL}${process.pid}_${randomBytes(4).toString("hex")}`;
-  lock(name); held.add(name);
-  copyTemplate(name, pg);
+  await lock(name); held.add(name);
+  await copyTemplate(name, pg);
   return { name, fresh: true };
 }
-function copyTemplate(name: string, pg = sharedPostgres()!) {
-  adminDriver(pg).native(`create database ${quote(name)} template ${quote(pg.template)} strategy file_copy`);
+async function copyTemplate(name: string, pg = sharedPostgres()!) {
+  await adminDriver(pg).native(`create database ${quote(name)} template ${quote(pg.template)} strategy file_copy`);
 }
 /** A pooled database whose structure a test changed: copied from the template again, under the same name and lock. */
-export function recopyTestDatabase(name: string) {
+export async function recopyTestDatabase(name: string) {
   const driver = adminDriver();
-  driver.native(`drop database if exists ${quote(name)} with (force)`);
-  copyTemplate(name);
+  await driver.native(`drop database if exists ${quote(name)} with (force)`);
+  await copyTemplate(name);
 }
 
 /** The `database` section a home uses for a database of the shared cluster. */
@@ -94,11 +94,11 @@ export function postgresDatabaseConfig(name: string, pg = sharedPostgres()!) {
  * config.json. Returns the database to reset before use, or undefined when the home already had one
  * (reopening keeps the data) or the copy is fresh.
  */
-export function usePostgresHome(home: string): string | undefined {
+export async function usePostgresHome(home: string): Promise<string | undefined> {
   const path = join(home, "config.json");
   const raw = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as Record<string, any> : {};
   if (raw.database?.backend === "postgres" && raw.database.postgres?.database) return undefined;
-  const { name, fresh } = claimTestDatabase();
+  const { name, fresh } = await claimTestDatabase();
   raw.database = postgresDatabaseConfig(name);
   writeFileSync(path, JSON.stringify(raw, null, 2));
   return fresh ? undefined : name;

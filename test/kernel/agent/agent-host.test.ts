@@ -212,9 +212,9 @@ it("connects to the same host after the main thread misses the startup deadline"
   const child = spawn(process.execPath, ["-e", "const net=require('node:net'),fs=require('node:fs'); const s=net.createServer(c=>{c.end();s.close()}); s.listen(process.argv[1],()=>fs.writeFileSync(process.argv[2],'ready'));", socket, ready], { stdio: "ignore" });
   try {
     const until = performance.now() + 5_000;
-    const wait = new Int32Array(new SharedArrayBuffer(4));
-    while (!existsSync(ready) && performance.now() < until) Atomics.wait(wait, 0, 0, 10);
-    Atomics.wait(wait, 0, 0, 40);
+    while (!existsSync(ready) && performance.now() < until) { /* let only the child run */ }
+    const late = performance.now() + 40;
+    while (performance.now() < late) { /* the connect deadline must pass on this thread */ }
     expect(existsSync(ready)).toBe(true);
     const connected = await connecting;
     connected.destroy();

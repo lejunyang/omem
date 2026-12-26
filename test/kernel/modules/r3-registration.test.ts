@@ -34,7 +34,7 @@ it("原生 Node 启动能切换同一库的编码、规则和督办登记；历�
     const config = disabled => writeFileSync(join(home,"config.json"), JSON.stringify({modules:{disabled}}));
     try {
       config(["lark","telegram","onebot"]);
-      const app = App.open(home);
+      const app = await App.open(home);
       await ensureDefaultSchedules(app);
       await run(app.db, "update schedules set cron=?,enabled=0,last_run_at=? where id=?", "*/5 * * * *", "2026-01-01T00:00:00Z", "review-thread-sync");
       app.db.close();

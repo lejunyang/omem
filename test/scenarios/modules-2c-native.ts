@@ -33,7 +33,7 @@ const title = "2c 私有夹具事项";
 const fixturePath = join(home, "fixtures.json");
 const inFuture = () => new Date(Date.now() + 3600_000).toISOString();
 async function seed() {
-  const app = App.open(home);
+  const app = await App.open(home);
   syncModules({ modules: { disabled: ["lark"] } });
   try {
     await ensurePersonalSpace(app);

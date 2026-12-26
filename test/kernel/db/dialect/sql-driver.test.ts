@@ -1,13 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { outputValue, reorderParameters, safeInteger } from "../../../../src/kernel/db/sql-driver/values.ts";
 import { driverError, SqlDriverError } from "../../../../src/kernel/db/sql-driver/errors.ts";
 import { sqliteErrorKind } from "../../../../src/kernel/db/sql-record.ts";
 import { isHostBug } from "../../../../src/kernel/base/diagnostics/tool-bugs.ts";
 import { translate } from "../../../../src/kernel/db/sql-dialect/index.ts";
-import { PostgresDriver, type SyncBridge } from "../../../../src/kernel/db/sql-driver/index.ts";
+import { PostgresDriver } from "../../../../src/kernel/db/sql-driver/index.ts";
 import { appendRowid, defaultMetadata, scalarProjections, eachProjections, scriptWithHistory } from "../../../../src/kernel/db/sql-driver/metadata.ts";
-import type { Request, Response } from "../../../../src/kernel/db/sql-driver/types.ts";
+import * as pg from "../../../../src/kernel/db/sql-driver/postgres.ts";
+import type { Transport } from "../../../../src/kernel/db/sql-driver/types.ts";
 
 const column = (oid: number) => ({ oid, type: String(oid), name: "value" });
 describe("driver values and parameters", () => {
@@ -61,9 +62,9 @@ describe("driver errors", () => {
     expect(driverError({ code: "23505", constraint: "kv_pkey", message: "Key (key)=(secret) already exists." }).message).toBe("PostgreSQL unique（SQLSTATE 23505，约束 kv_pkey）");
   });
   it.each([["25P02", "failed-transaction"], ["57014", "timeout"], ["55P03", "timeout"], ["57P01", "disconnected"], ["08006", "disconnected"], ["22012", "sql"]])("classifies %s", (code, category) => { expect(driverError({ code }).category).toBe(category); });
-  it("marks commit disconnect or bridge deadline as unknown result", () => {
+  it("marks commit disconnect or connection deadline as unknown result", () => {
     expect(driverError({ code: "ECONNRESET" }, true).category).toBe("unknown-result");
-    expect(driverError({ message: "Internal error: Atomics.wait() failed: timed-out" }, true).category).toBe("unknown-result");
+    expect(driverError({ message: "timed-out" }, true).category).toBe("unknown-result");
   });
   it.each([["EPIPE", "disconnected"], ["ETIMEDOUT", "timeout"], ["ECONNRESET", "disconnected"]])("classifies transport errno %s without inventing SQLSTATE", (code, category) => {
     expect(driverError({ code })).toMatchObject({ category, sqlState: undefined });
@@ -76,77 +77,93 @@ describe("driver errors", () => {
   });
   it("keeps SQL driver failures visible to the existing host-fault classifier", () => { expect(isHostBug(new SqlDriverError("unique", { sqlState: "23505" }))).toBe(true); });
 });
-const fakeDriver = (handler: (request: Request, bridge: SyncBridge) => Response) => {
-  let connections = 0, retired = 0;
-  const bridge = (): SyncBridge => { connections++; const value: SyncBridge = { transaction: "idle", retire() { retired++; value.transaction = "idle"; }, close() {}, call(request) { return handler(request, value); } }; return value; };
-  return { driver: new PostgresDriver({ dir: "unused", connection: {}, bridge }), connections: () => connections, retired: () => retired };
-};
-const result = (rows: (number | null)[][] = [[1]]) => ({ result: { columns: [column(23)], rows, affected: 1, command: "SELECT", transaction: "idle" as const }, transaction: "idle" as const });
-describe("synchronous facade", () => {
+function fakeDriver(overrides: Partial<Transport>) {
+  const transport: Transport = {
+    transaction: "idle", execute: async () => result(), describe: async () => [column(23)],
+    script: async () => [], cursor: vi.fn(), cancel: vi.fn(), close: vi.fn(), destroy: vi.fn(), ...overrides,
+  };
+  const open = vi.spyOn(pg, "openPostgres").mockResolvedValue(transport);
+  return { driver: new PostgresDriver({ dir: "unused", connection: {} }), transport, open };
+}
+const result = (rows: number[][] = [[1]]) => ({ columns: [column(23)], rows, affected: 1, command: "SELECT", transaction: "idle" as const });
+describe("asynchronous driver", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
   it("loads native ESM without optional packages", () => {
     expect(execFileSync(process.execPath, ["--input-type=module", "-e", "await import('./src/kernel/db/sql-driver/index.ts'); console.log('loaded')"], { encoding: "utf8", env: { ...process.env, OMEM_SQL_DRIVER_DIR: "missing-driver" } }).trim()).toBe("loaded");
   });
-  it("get returns undefined for zero rows; columns use describe without execution", () => {
-    const calls: string[] = []; const { driver } = fakeDriver(request => { calls.push(request.method); return request.method === "describe" ? { columns: [column(23)], transaction: "idle" } : result([]); });
-    expect(driver.get("select 1 as value")).toBeUndefined(); expect(driver.stmt("select 1 as value").columns()[0].name).toBe("value"); expect(calls).toEqual(["execute", "describe"]);
-  });
-  it("uses affected count and hides insert bookkeeping while preserving connection history", () => {
-    const { driver } = fakeDriver(request => {
-      if (request.method === "execute" && request.sql.toLowerCase().startsWith("insert")) return { result: { columns: [column(20), column(16)], rows: [[42, 1]], affected: 9, command: "INSERT", transaction: "idle" }, transaction: "idle" };
-      return result([]);
+  it("get returns undefined for zero rows; columns use describe without execution", async () => {
+    const calls: string[] = [];
+    const { driver } = fakeDriver({
+      execute: async () => { calls.push("execute"); return result([]); },
+      describe: async () => { calls.push("describe"); return [column(23)]; },
     });
-    expect(driver.run("insert into spaces(id,name,created_at) values('fixture','Fixture','2026-01-01')")).toEqual({ changes: 9, lastInsertRowid: 42 });
-    expect(driver.run("update spaces set name='Changed' where id='fixture'").lastInsertRowid).toBe(42);
+    expect(await driver.get("select 1 as value")).toBeUndefined();
+    expect((await driver.stmt("select 1 as value").columns())[0].name).toBe("value");
+    expect(calls).toEqual(["execute", "describe"]);
   });
-  it("batches iterators by 256 and closes on early return", () => {
-    const calls: Request[] = []; const { driver } = fakeDriver(request => { calls.push(request); if (request.method === "cursor-open") return { cursor: 1, columns: [column(23)], transaction: "idle" }; if (request.method === "cursor-read") return { rows: [[1], [2]], transaction: "idle" }; return { transaction: "idle" }; });
-    for (const row of driver.iterate("select 1 as value")) { expect(row).toEqual({ value: 1 }); break; }
-    expect(calls.map(c => c.method)).toEqual(["cursor-open", "cursor-read", "cursor-close"]); expect(calls[1]).toMatchObject({ count: 256 });
+  it("uses affected count and hides insert bookkeeping while preserving connection history", async () => {
+    const { driver } = fakeDriver({ execute: async sql => sql.toLowerCase().startsWith("insert")
+      ? { ...result([[42, 1]]), columns: [column(20), column(16)], affected: 9, command: "INSERT" } : result([]) });
+    expect(await driver.run("insert into spaces(id,name,created_at) values('fixture','Fixture','2026-01-01')")).toEqual({ changes: 9, lastInsertRowid: 42 });
+    expect((await driver.run("update spaces set name='Changed' where id='fixture'")).lastInsertRowid).toBe(42);
   });
-  it("reads an open iterator to its end before another statement uses the connection, then yields the rest", () => {
-    const calls: string[] = []; let reads = 0;
-    const { driver } = fakeDriver(request => {
-      calls.push(request.method);
-      if (request.method === "cursor-open") return { cursor: 1, columns: [column(23)], transaction: "idle" };
-      if (request.method === "cursor-read") { reads++; return { rows: reads === 1 ? [[1], [2]] : reads === 2 ? [[3], [4]] : [], transaction: "idle" }; }
-      if (request.method === "cursor-close") return { transaction: "idle" };
-      return result([[9]]);
+  it("batches iterators by 256 and closes on early return", async () => {
+    const read = vi.fn(async () => [[1], [2]]), close = vi.fn(async () => {});
+    const { driver } = fakeDriver({ cursor: async () => ({ columns: [column(23)], read, close }) });
+    for await (const row of driver.iterate("select 1 as value")) { expect(row).toEqual({ value: 1 }); break; }
+    expect(read).toHaveBeenCalledExactlyOnceWith(256);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+  it("runs another statement without draining the portal", async () => {
+    const calls: string[] = [], batches = [[[1], [2]], [[3], [4]], []];
+    const { driver, open } = fakeDriver({
+      cursor: async () => {
+        calls.push("cursor-open");
+        return { columns: [column(23)], read: async () => { calls.push("cursor-read"); return batches.shift()!; }, close: async () => { calls.push("cursor-close"); } };
+      },
+      execute: async () => { calls.push("execute"); return result([[9]]); },
     });
     const seen: unknown[] = [];
-    for (const row of driver.iterate("select 1 as value")) { seen.push(row.value); if (row.value === 1) expect(driver.get("select 9 as value")).toEqual({ value: 9 }); }
+    for await (const row of driver.iterate("select 1 as value")) { seen.push(row.value); if (row.value === 1) expect(await driver.get("select 9 as value")).toEqual({ value: 9 }); }
     expect(seen).toEqual([1, 2, 3, 4]);
-    expect(calls).toEqual(["cursor-open", "cursor-read", "cursor-read", "cursor-read", "cursor-close", "execute"]);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(calls).toEqual(["cursor-open", "cursor-read", "execute", "cursor-read", "cursor-read", "cursor-close"]);
   });
-  it("nests iterators: the outer one is drained when the inner one opens", () => {
-    let opened = 0; const read = new Set<number>(), closed: number[] = [];
-    const { driver } = fakeDriver(request => {
-      if (request.method === "cursor-open") return { cursor: ++opened, columns: [column(23)], transaction: "idle" };
-      if (request.method === "cursor-read") {
-        if (read.has(request.id)) return { rows: [], transaction: "idle" };
-        read.add(request.id); return { rows: request.id === 1 ? [[1], [2], [3]] : [[10], [20]], transaction: "idle" };
-      }
-      if (request.method === "cursor-close") closed.push(request.id);
-      return { transaction: "idle" };
-    });
+  it("keeps the outer portal open across nested scans", async () => {
+    let opened = 0;
+    const closed: number[] = [];
+    const { driver, open } = fakeDriver({ cursor: async () => {
+      const id = ++opened, batches = [id === 1 ? [[1], [2], [3]] : [[10], [20]]];
+      return { columns: [column(23)], read: async () => batches.shift() ?? [], close: async () => { closed.push(id); } };
+    } });
     const pairs: string[] = [];
-    for (const outer of driver.iterate("select 1 as value")) for (const inner of driver.iterate("select 2 as value")) pairs.push(`${outer.value}:${inner.value}`);
+    for await (const outer of driver.iterate("select 1 as value")) for await (const inner of driver.iterate("select 2 as value")) pairs.push(`${outer.value}:${inner.value}`);
     expect(pairs).toEqual(["1:10", "1:20", "2:10", "2:20", "3:10", "3:20"]);
-    expect(closed).toEqual([1, 2, 3, 4]);
+    expect(closed).toEqual([2, 3, 4, 1]);
+    // One connection for the outer scan, one for all the inner ones.
+    expect(open).toHaveBeenCalledTimes(2);
   });
-  it("rejects COMMIT answered as ROLLBACK and preserves original error on rollback failure", () => {
-    const original = new Error("callback"); const { driver, retired } = fakeDriver((request, bridge) => {
-      if (request.method !== "execute") return result();
-      if (request.sql === "BEGIN") bridge.transaction = "active";
-      if (request.sql === "COMMIT") { bridge.transaction = "idle"; return { ...result(), result: { ...result().result, command: "ROLLBACK" } }; }
-      if (request.sql === "ROLLBACK") throw new SqlDriverError("sql");
-      return { transaction: bridge.transaction };
-    });
-    expect(() => driver.tx(() => 1)).toThrow("failed-transaction");
-    expect(() => driver.tx(() => { throw original; })).toThrow(original); expect(retired()).toBe(1);
+  it("rejects COMMIT answered as ROLLBACK and preserves original error on rollback failure", async () => {
+    const original = new Error("callback");
+    const { driver, transport } = fakeDriver({ execute: async sql => {
+      if (sql === "COMMIT") return { ...result(), command: "ROLLBACK" };
+      if (sql === "ROLLBACK") throw new SqlDriverError("sql");
+      return result();
+    } });
+    await expect(driver.tx(() => 1)).rejects.toThrow("failed-transaction");
+    await expect(driver.tx(() => { throw original; })).rejects.toThrow(original);
+    expect(transport.destroy).toHaveBeenCalledTimes(1);
   });
-  it("does not reconnect inside a broken transaction or replay its write", () => {
-    const { driver, connections } = fakeDriver((request, bridge) => { if (request.method === "execute" && request.sql === "BEGIN") { bridge.transaction = "active"; return { transaction: "active" }; } throw new SqlDriverError("disconnected"); });
-    expect(() => driver.tx(() => { try { driver.get("select 1 as value"); } catch {} driver.get("select 2 as value"); })).toThrow("disconnected"); expect(connections()).toBe(1);
+  it("does not reconnect inside a broken transaction or replay its write", async () => {
+    const { driver, open } = fakeDriver({ execute: async sql => {
+      if (sql === "BEGIN") return result();
+      throw new SqlDriverError("disconnected");
+    } });
+    await expect(driver.tx(async () => {
+      await expect(driver.get("select 1 as value")).rejects.toThrow("disconnected");
+      await driver.get("select 2 as value");
+    }, { mode: "deferred" })).rejects.toThrow("disconnected");
+    expect(open).toHaveBeenCalledTimes(1);
   });
   it("provides a replaceable write contract and hides trailing metadata after explicit RETURNING", () => {
     const translation = translate("insert into spaces(id,name,created_at) values('a','A','2026') returning id", "postgres");
@@ -175,10 +192,10 @@ describe("synchronous facade", () => {
     expect(script.endsWith("; update items set label=label")).toBe(true);
     expect(scriptWithHistory("create trigger t after insert on items begin insert into items(label) values('x'); end", translation, tables)).toBe("create trigger t after insert on items begin insert into items(label) values('x'); end");
   });
-  it("exec takes the connection's insert history from the script's history rows, in order", () => {
-    const { driver } = fakeDriver(request => request.method === "script" ? { rows: [[5, true], [7, true]], transaction: "idle" } : { result: { columns: [], rows: [], affected: 0, command: "UPDATE", transaction: "idle" }, transaction: "idle" });
-    driver.exec("insert into spaces(id,name,created_at,updated_at) values('a','A','1','1')");
-    expect(driver.run("update spaces set name=name").lastInsertRowid).toBe(7);
+  it("exec takes the connection's insert history from the script's history rows, in order", async () => {
+    const { driver } = fakeDriver({ script: async () => [[5, true], [7, true]] });
+    await driver.script("insert into spaces(id,name,created_at,updated_at) values('a','A','1','1')");
+    expect((await driver.run("update spaces set name=name")).lastInsertRowid).toBe(7);
   });
   it("rewrites only direct JSON scalar projections, never ordinary text or predicates", () => {
     const translated = translate("select json_extract('{}','$.n') as n, '42' as text", "postgres"); const output = scalarProjections(translated.sql);

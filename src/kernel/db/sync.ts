@@ -1,5 +1,6 @@
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type FunctionOptions } from "node:sqlite";
+import { requireSqlite as sqliteOnly } from "./engine.ts";
 import { noteSync, sqlName } from "../base/diagnostics/loop-monitor.ts";
 import { SQL_RECORDING, recordSql, recordCall, recordIterator } from "./sql-record.ts";
 
@@ -9,51 +10,7 @@ import { SQL_RECORDING, recordSql, recordCall, recordIterator } from "./sql-reco
  * core/db.ts, which has the same names and answers with promises.
  */
 
-/**
- * The application's database handle. SQLite is `DatabaseSync` itself; an external database (PostgreSQL)
- * is an adapter with the same members the SQL entry below uses (`prepare`, `exec`, `isTransaction`,
- * `isOpen`, `close`). Modules never call either directly: they go through the entry functions.
- */
 export type Db = DatabaseSync;
-export type DbBackend = "sqlite" | "postgres";
-/** The synchronous facade an external backend provides (kernel/db/sql-driver/index.ts). */
-type DriverExecution = {
-  stmt(sql: string): SqlStatement; exec(sql: string): void;
-  readonly inTx: boolean;
-  begin(options?: { mode?: "deferred" | "immediate" }): void;
-  commit(): void; rollback(): void;
-  tx<T>(fn: () => T, options?: { mode?: "deferred" | "immediate" }): T;
-  close?(): void;
-};
-const executionDrivers = new WeakMap<Db, DriverExecution>();
-/** A feature that only exists for the SQLite file (vacuum, attach, dbstat, registered SQL functions). */
-export class SqliteOnlyError extends Error {
-  /** The HTTP answer when a route reaches it (app/http/server.ts reads statusCode). */
-  readonly statusCode = 409;
-  constructor(what: string) { super(`${what}只在 SQLite 数据库上可用；当前数据库是 PostgreSQL`); this.name = "SqliteOnlyError"; }
-}
-export function sqlDriverDb(driver: DriverExecution): Db {
-  let open = true;
-  const db = {
-    prepare: (sql: string) => driver.stmt(sql),
-    get isTransaction() { return driver.inTx; },
-    get isOpen() { return open; },
-    exec(sql: string) {
-      if (/^begin(?: immediate)?$/i.test(sql)) driver.begin(/immediate/i.test(sql) ? { mode: "immediate" } : { mode: "deferred" });
-      else if (/^commit$/i.test(sql)) driver.commit();
-      else if (/^rollback$/i.test(sql)) driver.rollback();
-      else driver.exec(sql);
-    },
-    close() { if (!open) return; open = false; driver.close?.(); },
-    function(name: string) { throw new SqliteOnlyError(`应用注册的 SQL 函数 ${name} `); },
-  } as unknown as Db;
-  executionDrivers.set(db, driver);
-  return db;
-}
-export function dbBackend(db: Db): DbBackend { return executionDrivers.has(db) ? "postgres" : "sqlite"; }
-/** Refuse a SQLite-file feature on another backend with a readable reason, before any SQL runs. */
-export function requireSqlite(db: Db, what: string) { if (executionDrivers.has(db)) throw new SqliteOnlyError(what); }
-const sqliteOnly = requireSqlite;
 
 /** Open a SQLite file without application migrations or connection pragmas. `timeout`: busy timeout in ms. */
 export function openSqliteFile(path: string, options: { readOnly?: boolean; timeout?: number } = {}): Db {
@@ -64,7 +21,7 @@ export function openSqliteFile(path: string, options: { readOnly?: boolean; time
 
 /**
  * The file each application connection opened (openDb), for the WAL size beside it. Only SQLite
- * connections are here; the PostgreSQL facade never is.
+ * connections are here; a PostgreSQL handle never is.
  */
 export const sqliteFiles = new WeakMap<Db, string>();
 /** The application database file behind `db`; null for PostgreSQL, `:memory:` and other connections. */
@@ -131,9 +88,6 @@ export function withinTx<T>(db: Db, fn: () => T): T {
  */
 export function tx<T>(db: Db, fn: () => T, options: { mode?: "deferred" | "immediate" } = {}): T {
   if (inTx(db)) return txPart(db, fn);
-  const driver = executionDrivers.get(db);
-  // The facade times its own BEGIN (with the writer lock) and COMMIT (kernel/db/sql-driver/index.ts `timing`).
-  if (driver) return driver.tx(fn, options);
   begin(db, options.mode);
   try {
     const result = fn();

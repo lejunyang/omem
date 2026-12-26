@@ -350,7 +350,8 @@ describe("asking the owner", () => {
     let started = false;
     registerAskHandler("blocking-test", async () => {
       started = true;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      const end = performance.now() + 100;
+      while (performance.now() < end) { /* simulate synchronous work */ }
     });
     const q = await createAsk(app, { userId: "owner", runId, question: "执行？", options: [{ label: "执行" }], context: { handler: "blocking-test" } });
     await handleAskAction(app, "ci", q.id, { name: "opt_0" }, "owner");

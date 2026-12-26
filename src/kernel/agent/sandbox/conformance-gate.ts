@@ -105,7 +105,7 @@ export async function assessAll(home: string, matrix?: Matrix): Promise<GateResu
 
 async function runMatrix(home: string, live: string, { commands, logins }: Kept) {
   const [{ App }, m] = await Promise.all([import("../../../core/app.ts"), import("./sandbox-conformance.ts")]);
-  const app = App.open(home);
+  const app = await App.open(home);
   try {
     // The data dir in a plan is the fixture. Keep the real one hidden too. Restore the
     // plugin masks without running plugin code or opening a real account.

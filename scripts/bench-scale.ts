@@ -38,7 +38,7 @@ if (process.argv.includes("--directory-import")) {
   const results = [];
   for (const isolated of [false, true]) {
     const home = mkdtempSync(join(tmpdir(), "omem-bench-import-"));
-    const app = App.open(home);
+    const app = await App.open(home);
     await ensurePersonalSpace(app);
     const root = join(home, "repo");
     mkdirSync(root);
@@ -69,7 +69,7 @@ if (process.argv.includes("--code-rounds")) {
   const results = [];
   for (const indexed of [false, true]) {
     const home = mkdtempSync(join(tmpdir(), "omem-bench-rounds-"));
-    const app = App.open(home);
+    const app = await App.open(home);
     try {
       await ensurePersonalSpace(app);
       if (!indexed) app.db.exec("drop index runs_continue_from; drop index runs_parent;");
@@ -101,7 +101,7 @@ if (process.argv.includes("--source-purge")) {
   const results = [];
   for (const indexed of [false, true]) {
     const home = mkdtempSync(join(tmpdir(), "omem-bench-purge-"));
-    const app = App.open(home);
+    const app = await App.open(home);
     try {
       await ensurePersonalSpace(app);
       if (!indexed) app.db.exec("drop index symbols_source; drop index source_locations_source;");
@@ -134,7 +134,7 @@ if (process.argv.includes("--source-uri")) {
   const count = arg("--count", 100_000), textKb = arg("--text-kb", 4);
   if (!Number.isSafeInteger(count) || count < 1 || !(textKb >= 0)) throw new Error("--count 要是正整数，--text-kb 不能是负数");
   const home = mkdtempSync(join(tmpdir(), "omem-bench-uri-"));
-  const app = App.open(home);
+  const app = await App.open(home);
   const results = [];
   try {
     await ensurePersonalSpace(app);
@@ -233,7 +233,7 @@ if (process.argv.includes("--runs")) {
   const count = at < 0 ? 20000 : Number(process.argv[at + 1]);
   if (!Number.isSafeInteger(count) || count < 1) throw new Error("--count 要是正整数");
   const home = mkdtempSync(join(tmpdir(), "omem-bench-runs-"));
-  const app = App.open(home);
+  const app = await App.open(home);
   try {
     await ensurePersonalSpace(app);
     const id = (i: number) => `r${i.toString(36).padStart(19, "0")}`;
@@ -272,7 +272,7 @@ if (process.argv.includes("--requirements")) {
   };
   const works = option("--works", 20), rounds = option("--rounds", 5), bytes = option("--payload-kb", 128) * 1024;
   const home = mkdtempSync(join(tmpdir(), "omem-bench-requirements-"));
-  const app = App.open(home);
+  const app = await App.open(home);
   try {
     await ensurePersonalSpace(app);
     const { keys } = await saveReqs(app, [{ op: "add", key: "page", kind: "page", title: "退款验收" }], { by: "user", label: "本人" }, { defaultSpace: "personal", canWrite: () => {}, canRead: () => {} });
@@ -325,7 +325,7 @@ const home = opt("--home", join(process.cwd(), ".scratch", "bench-scale"));
 const queriesPath = opt("--queries", "");
 
 const fresh = !existsSync(join(home, "omem.db"));
-const app = App.open(home);
+const app = await App.open(home);
 await ensurePersonalSpace(app);
 const docs = readFileSync(corpusPath, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { id: string; text: string; title?: string });
 const mb = () => Math.round(process.memoryUsage().rss / 1e6);

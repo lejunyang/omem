@@ -49,7 +49,7 @@ it("跨落盘重开只接受新信号；旧升级留历史不补送，旧轮仍�
     const home = app.home;
     writeHomeConfig(home, { modules: { disabled: ["situations"] } });
     app.db.close();
-    app = App.open(home);
+    app = await App.open(home);
     await syncSituationStartup(app, t + 100);
     expect(await one(app.db, "select status,steps from situation_escalations where id=?", "escalation-old")).toEqual({ status: "cancelled", steps: oldSteps });
     const besides = await createThread(app, { userId: "owner", channel: "web", spaceId: "personal" });
@@ -67,7 +67,7 @@ it("跨落盘重开只接受新信号；旧升级留历史不补送，旧轮仍�
     await run(app.db, "insert into situation_feedback(instance_id,actor,text) values(?,'user','停用中积压')", old.id);
     writeHomeConfig(home, {});
     app.db.close();
-    app = App.open(home);
+    app = await App.open(home);
     expect(await syncSituationStartup(app, t + 300)).toBe(t + 300);
     expect(await syncSituationStartup(app, t + 400)).toBe(t + 300);
     expect(await situationCutoff(app)).toBe(t + 300);

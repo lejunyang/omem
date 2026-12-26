@@ -50,7 +50,7 @@ describe("durable Doubao cleanup", () => {
     execFileSync(process.execPath, [resolve("test/kernel/agent/sessions/session-cleanup-child.ts"), original.home], { timeout: 10000, stdio: "pipe" });
     expect(await pending(original)).toMatchObject([{ session_id: "s-1", ready: 0, app_id: "cli_bot" }]);
     // A fresh App reads only the persisted state; no live turn or in-memory id survives.
-    const app = App.open(original.home); opened.push(app);
+    const app = await App.open(original.home); opened.push(app);
     let status = "in_progress";
     const deleted: string[] = [];
     setDoubaoFetchForTests(async (input, init) => {
@@ -355,7 +355,7 @@ describe("a cleanup that keeps failing", () => {
     expect(Date.parse(first.retry_at) - Date.now()).toBeGreaterThan(100_000);
     for (let i = 0; i < 11; i++) await sweep();
     expect(said.at(-1)).toContain("不再重试");
-    const reopened = App.open(app.home); opened.push(reopened);
+    const reopened = await App.open(app.home); opened.push(reopened);
     await due(reopened);
     await recoverSessionCleanup(reopened, () => { throw new Error("unexpected retry"); });
     expect(await all(reopened.db, "select attempts,failed_at,failure_reason from session_cleanup")).toEqual([{

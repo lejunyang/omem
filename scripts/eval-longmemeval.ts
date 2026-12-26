@@ -82,7 +82,7 @@ async function sessionRecall() {
   const { all } = await import("../src/core/db.ts");
   const vector = args.includes("--vector");
   const recallHome = opt("--home", join(process.cwd(), ".scratch", vector ? "eval-lme-recall-vector" : "eval-lme-recall"));
-  const lib = App.open(recallHome);
+  const lib = await App.open(recallHome);
   lib.config.embeddings.provider = vector ? "local" : "none";
   const qs = picked.filter((q) => !q.question_id.endsWith("_abs") && q.answer_session_ids?.length);
   const t0 = Date.now();

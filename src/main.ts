@@ -96,7 +96,7 @@ export type BootOptions = { port?: number; host?: string; quiet?: boolean; backg
 /** Open the library, start the API, the run worker and (optionally) background schedules. */
 
 export async function boot(home?: string, opts: BootOptions = {}) {
-  const app = App.open(home);
+  const app = await App.open(home);
   if (opts.threads) startDbThreads(app.db);
   return dbTurn(() => start(app, opts));
 }

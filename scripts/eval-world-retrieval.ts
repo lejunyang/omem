@@ -41,7 +41,7 @@ type Query = import("../src/loops/improve/worlds/retrieval/queries.ts").Query;
 type RetrievalConfig = import("../src/loops/improve/worlds/retrieval/run.ts").RetrievalConfig;
 
 if (!o.home || !o.evals || !existsSync(join(o.home, "omem.db"))) throw new Error("--home 要给一个已有的数据目录，--evals 给评测目录");
-const world = o.world ?? basename(resolve(o.home)), app = App.open(o.home), { userId } = await hostAccount(app);
+const world = o.world ?? basename(resolve(o.home)), app = await App.open(o.home), { userId } = await hostAccount(app);
 
 const known = new Map(CONFIGS.map((c) => [c.key, c]));
 const configs: RetrievalConfig[] = o.configs?.endsWith(".json") ? JSON.parse(readFileSync(o.configs, "utf8")) : (o.configs ?? "now,text,vector,fused").split(",").map((k) => {

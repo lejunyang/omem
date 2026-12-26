@@ -218,7 +218,7 @@ posixIt("只改出借设置或已整份退出时，重启后的检查不会认�
   await logoutCredential(app, "ann", kind);
   await setCredentialSharing(app, "bob", kind, { scope: "all" });
 
-  reopen();
+  await reopen();
   app.config.agents.profiles = [profile];
   await tickCredentialChecks(app);
   for (const id of ["ann", "bob"]) {

@@ -18,16 +18,17 @@ function record(sql: string, error: unknown) {
   const unsupported = e.category === "sql" && !e.sqlState ? translate(sql, "postgres").unsupported.map(u => `${u.code}: ${u.message}`) : undefined;
   appendFileSync(file, JSON.stringify({ file: state.testPath, test: state.currentTestName, sql: sql.slice(0, 4000), category: e.category, sqlState: e.sqlState, message: e.category ? undefined : String(e.message).slice(0, 300), unsupported }) + "\n");
 }
-type Statement = Record<string, unknown>;
-const proto = PostgresDriver.prototype as unknown as { stmt(sql: string): Statement; exec(sql: string): void };
-const stmt = proto.stmt, exec = proto.exec;
-proto.stmt = function (this: unknown, sql: string) {
-  let statement: Statement;
-  try { statement = stmt.call(this, sql); } catch (error) { record(sql, error); throw error; }
-  for (const method of ["all", "get", "run", "iterate", "columns"]) {
-    const original = statement[method];
-    if (typeof original === "function") statement[method] = (...args: unknown[]) => { try { return original.apply(statement, args); } catch (error) { record(sql, error); throw error; } };
-  }
-  return statement;
+const proto = PostgresDriver.prototype;
+const { read, write, scan } = proto;
+proto.read = async function (how, sql, params) {
+  try { return await read.call(this, how, sql, params); }
+  catch (error) { record(sql, error); throw error; }
 };
-proto.exec = function (this: unknown, sql: string) { try { return exec.call(this, sql); } catch (error) { record(sql, error); throw error; } };
+proto.write = async function (how, sql, params, mode) {
+  try { return await write.call(this, how, sql, params, mode); }
+  catch (error) { record(sql, error); throw error; }
+};
+proto.scan = async function* (sql, params) {
+  try { yield* scan.call(this, sql, params); }
+  catch (error) { record(sql, error); throw error; }
+};

@@ -50,7 +50,7 @@ describe("persistent research tasks", () => {
   });
   it("survives reopening the database without resubmitting", async () => {
     let { app, origin } = await setup(); setWebFetchForTests(async () => Response.json({ id: "remote-1" })); const task = await startWebResearch(app, input(origin.id)); await due(app, task.id);
-    const home = app.home; apps.splice(apps.indexOf(app), 1); app.db.close(); app = App.open(home); apps.push(app);
+    const home = app.home; apps.splice(apps.indexOf(app), 1); app.db.close(); app = await App.open(home); apps.push(app);
     const f = vi.fn(async (_url: RequestInfo | URL) => Response.json({ status: "completed", output: { text: "Report", grounding: [] } })); setWebFetchForTests(f);
     const wake = vi.fn(); await pollWebResearch(app, { wake }); expect((await researchStatus(app, task.id, "owner")).status).toBe("completed");
     expect(f.mock.calls[0][0]).toBe("https://api.exa.ai/agent/runs/remote-1"); expect(wake).toHaveBeenCalledTimes(1);
@@ -153,7 +153,7 @@ describe("persistent research tasks", () => {
       expect(state).toMatchObject({ status: "completed", deliveredAt: null, reportId: expect.any(String), deliveryError: "temporary delivery failure" });
       expect(Date.parse(state.nextDeliveryAt!) - Date.now()).toBeGreaterThan(50_000);
     }
-    const home = app.home; apps.splice(apps.indexOf(app), 1); app.db.close(); app = App.open(home); apps.push(app);
+    const home = app.home; apps.splice(apps.indexOf(app), 1); app.db.close(); app = await App.open(home); apps.push(app);
     const wake = vi.fn(); await pollWebResearch(app, { wake });
     expect(wake).toHaveBeenCalledTimes(1); expect(wake.mock.calls[0][2].id).toBe(next.id);
     expect((await researchStatus(app, next.id, "owner")).deliveredAt).toEqual(expect.any(String));

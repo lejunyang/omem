@@ -54,7 +54,7 @@ export function peerCommands(program: Command, open: () => App | Promise<App>, r
         if (!(await confirm({ message: `从 ${host} 拉取 ${what} 到 ${to}${o.dryRun ? "（预览）" : ""}？`, default: true }))) return;
       }
       if (o.own && resolve(to) === resolve(local.home)) throw new Error("--own 会把目录里原有的评测题和判断方案整份换掉，只能用在备份目录，不能是这台自己的数据目录。");
-      const target = resolve(to) === resolve(local.home) ? local : App.open(to);
+      const target = resolve(to) === resolve(local.home) ? local : await App.open(to);
       // Before fetching anything: only SQLite data directories can take a pull.
       requireSqlite(target.db, PULL_SQLITE_ONLY);
       if (target !== local) await ensurePersonalSpace(target);

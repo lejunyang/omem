@@ -2,19 +2,9 @@ import { Worker } from "node:worker_threads";
 import type { SQLInputValue } from "node:sqlite";
 import type { SqlParams } from "./sync.ts";
 import type { Answer, Order } from "./threads-worker.ts";
+import { Readers, threadWatch, type DbEngine, type Lane, type How, type WriteMode } from "./engine.ts";
+export { threadWatch, type Spent } from "./engine.ts";
 
-/**
- * The SQLite file on threads of its own (docs/v2/kernel/db/async-db.md §2): one that writes, some that read, one for
- * what is read row by row. The main thread only sends statements and takes in the rows.
- *
- * A few slow queries at once must not keep everybody's small ones waiting: a read that has waited `PATIENCE_MS` for a
- * free thread gets one more, up to `MOST_READERS`; what is above `READERS` goes again after a quiet minute.
- */
-const READERS = 3, MOST_READERS = 8, PATIENCE_MS = 200, QUIET_MS = 60_000;
-export type Lane = "read" | "write" | "scan";
-/** Where one statement spent its time (ms). `line`: until it was sent; `thread`: until the thread got to it. */
-export type Spent = { lane: Lane; sql: string; line: number; thread: number; work: number };
-export const threadWatch: { spent?: (s: Spent) => void } = {};
 const now = () => performance.timeOrigin + performance.now();
 
 /** An error as the driver threw it, here: the codes callers look at, and a stack that says who asked. */
@@ -30,8 +20,6 @@ class Thread {
   private waiting = new Map<number, Asked>();
   private batch: Order[] = [];
   private closing = false;
-  /** Called when it has nothing left to do. */
-  idle?: () => void;
   private readonly path: string;
   readonly lane: Lane;
   constructor(path: string, lane: Lane) { this.path = path; this.lane = lane; this.start(); }
@@ -49,7 +37,6 @@ class Thread {
       if (!this.closing) { console.error(`[omem] 数据库线程（${this.lane}）停了，重新起一个：${cause || `退出码 ${code}`}`); this.start(); }
       // An open transaction went with it: its next statement is refused, there is no transaction to run it in.
       for (const w of lost) w.done({ id: w.order.id, error: { name: "Error", message: this.closing ? "database is not open" : `数据库线程停了：${cause}`, props: {} }, began: 0, ended: 0 });
-      this.idle?.();
     });
     worker.unref();
   }
@@ -76,7 +63,6 @@ class Thread {
     if (!this.waiting.size) this.worker.unref();
     if (a.began) threadWatch.spent?.({ lane: this.lane, sql: w.order.sql, line: w.line, thread: a.began - w.sent, work: a.ended - a.began });
     w.done(a);
-    if (!this.waiting.size) this.idle?.();
   }
   /** After what it was sent. */
   async close() {
@@ -88,59 +74,21 @@ class Thread {
   }
 }
 
-export class DbThreads {
+export class DbThreads implements DbEngine {
   private readonly writer: Thread;
-  private readonly readers: Thread[];
+  private readonly readers: Readers<Thread>;
   private readonly scanner: Thread;
-  private readonly reads: { go: (t: Thread) => void }[] = [];
-  private readonly path: string;
-  private looking: NodeJS.Timeout | null = null;
-  private closed = false;
   constructor(path: string) {
-    this.path = path;
     this.writer = new Thread(path, "write");
     this.scanner = new Thread(path, "scan");
-    this.readers = Array.from({ length: READERS }, () => this.reader());
+    this.readers = new Readers(() => new Thread(path, "read"));
   }
-  private reader(): Thread {
-    const r = new Thread(this.path, "read");
-    let quiet: NodeJS.Timeout | undefined;
-    // Whichever reader is free takes the next one: nothing waits behind a slow query while another has nothing to do.
-    r.idle = () => {
-      const next = this.reads.shift();
-      if (next) return next.go(r);
-      clearTimeout(quiet);
-      if (this.readers.length <= READERS) return;
-      quiet = setTimeout(() => {
-        const i = this.readers.indexOf(r);
-        if (r.load || i < 0 || this.readers.length <= READERS) return;
-        this.readers.splice(i, 1);
-        void r.close();
-      }, QUIET_MS);
-      quiet.unref();
-    };
-    return r;
-  }
-  /** Still waiting after a while: every thread is at something slow. */
-  private look() {
-    this.looking ??= setTimeout(() => {
-      this.looking = null;
-      if (!this.reads.length || this.closed || this.readers.length >= MOST_READERS) return;
-      const r = this.reader();
-      this.readers.push(r);
-      this.reads.shift()!.go(r);
-      if (this.reads.length) this.look();
-    }, PATIENCE_MS).unref();
-  }
-  read(how: "all" | "get", sql: string, params: SqlParams): Promise<unknown> {
-    const order = { how, sql, params: params as SQLInputValue[] }, free = this.readers.find((r) => !r.load);
-    if (free) return free.ask(order);
-    const asked = now();
-    return new Promise((done, fail) => { this.reads.push({ go: (r) => { r.ask(order, now() - asked).then(done, fail); } }); this.look(); });
+  read(how: "all" | "get", sql: string, params: SqlParams, first?: boolean): Promise<unknown> {
+    return this.readers.use((r, line) => r.ask({ how, sql, params: params as SQLInputValue[] }, line), first);
   }
   /** `alone`: a write that belongs to no transaction, which may share a commit with those beside it. `tx`: part of the open one. */
-  write(how: Order["how"], sql: string, params: SqlParams, as: "alone" | "tx" | "begin", line = 0): Promise<unknown> {
-    return this.writer.ask({ how, sql, params: params as SQLInputValue[], ...(as === "begin" ? {} : { [as]: true }) }, line);
+  write(how: How, sql: string, params: SqlParams, as: WriteMode): Promise<unknown> {
+    return this.writer.ask({ how, sql, params: params as SQLInputValue[], ...(as === "begin" ? {} : { [as]: true }) });
   }
   /** Row by row, on a connection of its own: a query left half read would keep that connection's others in the past. */
   async *scan(sql: string, params: SqlParams): AsyncGenerator<unknown[]> {
@@ -155,6 +103,6 @@ export class DbThreads {
     } finally { if (!over) await this.scanner.ask({ how: "end", sql, params: [id] }).catch(() => {}); }
   }
   /** What waits now, for the diagnosis. */
-  queued() { return { reads: this.reads.length, readers: this.readers.map((r) => r.load), writer: this.writer.load }; }
-  async close() { this.closed = true; await Promise.all([this.writer, this.scanner, ...this.readers].map((t) => t.close())); }
+  queued() { return { ...this.readers.queued(), writer: this.writer.load }; }
+  async close() { await Promise.all([this.writer.close(), this.scanner.close(), this.readers.close()]); }
 }

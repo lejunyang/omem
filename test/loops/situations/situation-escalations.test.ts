@@ -44,7 +44,7 @@ describe("升级步骤的持久等待", () => {
     expect(sent.map(x => x.kind)).toEqual(["message", "invite", "message"]);
     const home = app.home;
     app.db.close();
-    const restarted = withLark(App.open(home));
+    const restarted = withLark(await App.open(home));
     await tickEscalations(restarted, at + 240_000);
     expect(sent.at(-1)?.text).toContain("<at id=ou_wang>");
     await tickEscalations(restarted, at + 360_000);
@@ -95,7 +95,7 @@ describe("升级步骤的持久等待", () => {
     await run(app.db, "insert into lark_messages(message_id,chat_id,sender_id,sender_name,sender_kind,content,create_ms) values('respond','oc_demo','ou_lin','小林','user','我来查',?)", at + 130_000);
     const home = app.home;
     app.db.close();
-    const restarted = withLark(App.open(home));
+    const restarted = withLark(await App.open(home));
     await tickEscalations(restarted, at + 240_000);
     expect((await requireInstance(restarted, "owner", i.id)).mode).toBe("assist");
     expect(sent).toHaveLength(3);

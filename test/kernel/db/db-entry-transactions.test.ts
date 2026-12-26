@@ -78,12 +78,12 @@ it("文件引用回填删游标失败回滚引用与进度，重试正常结束"
   await run(app.db, "insert into stored_file_backfill select 'sources',0,max(rowid) from sources");
   const before = await all(app.db, "select * from stored_file_backfill");
   const backfill = await failWrites(app.db, "stored_file_backfill", "delete", "backfill failure");
-  expect(() => backfillFileRefs(app.db)).toThrow(backfill.error);
+  await expect(() => backfillFileRefs(app.db)).rejects.toThrow(backfill.error);
   expect(await all(app.db, "select * from stored_file_backfill")).toEqual(before);
   expect(await all(app.db, "select * from stored_file_refs where origin='sources'")).toEqual([]);
   expect(inTx(app.db)).toBe(false);
   await dropFailure(app.db, "stored_file_backfill", backfill);
-  backfillFileRefs(app.db);
+  await backfillFileRefs(app.db);
   expect(await one(app.db, "select name from stored_file_refs where name='example.pdf'")).toMatchObject({ name: "example.pdf" });
   expect(await all(app.db, "select * from stored_file_backfill")).toEqual([]);
 });

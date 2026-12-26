@@ -30,7 +30,7 @@ async function run(m: Start) {
   try {
     disableGitFsmonitor();
     // Its own connection to the service's database (the SQLite file, or a PostgreSQL connection).
-    app = new App(m.home, m.config, openDatabase(m.home, m.config));
+    app = new App(m.home, m.config, await openDatabase(m.home, m.config));
     app.events.on("event", (event) => send({ event }));
     const progress = (done: number, total: number) => new Promise<void>((resolve) => {
       resume = resolve;

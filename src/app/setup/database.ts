@@ -54,7 +54,7 @@ export async function setupDatabaseSection(config: Config, home: string, options
     out(`已初始化：结构版本 ${result.version}，全文排序 ${result.ranking.ranking}（${result.ranking.reason}）`);
   }
   if (options.migrate) {
-    const result = migratePostgres(config, home);
+    const result = await migratePostgres(config, home);
     out(result.applied.length ? `已升级：结构版本 ${result.from} → ${result.to}（执行 ${result.applied.length} 个脚本）` : `结构版本 ${result.from}，不用升级`);
   }
   if (options.check || !noninteractive) {

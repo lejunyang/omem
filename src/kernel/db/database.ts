@@ -8,8 +8,8 @@ import { openPostgresDb, selectedBackend } from "./sql-driver/open.ts";
  * `omem.db` (migrated on open), or the configured PostgreSQL database (version checked, never changed).
  * The service and its worker processes all open it here, so they always use the same backend.
  */
-export function openDatabase(home: string, config: Pick<Config, "database">): Db {
-  return selectedBackend(config) === "postgres" ? openPostgresDb(home, config) : openDb(join(home, "omem.db"));
+export async function openDatabase(home: string, config: Pick<Config, "database">): Promise<Db> {
+  return selectedBackend(config) === "postgres" ? await openPostgresDb(home, config) : openDb(join(home, "omem.db"));
 }
 /** What a worker process needs to open the same database: the data directory and the database settings. */
 export type DatabaseTarget = { home: string; database: Config["database"] };
