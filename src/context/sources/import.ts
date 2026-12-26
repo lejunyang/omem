@@ -1,4 +1,5 @@
 import { closeCodeImport, openCodeImport, resolveCodeRefs } from "./code/callgraph.ts";
+import { globToRegex, looksBinary, MAX_TEXT_BYTES, repoFile, repoFileKind, SKIP_DIRS } from "./code/repo-files.ts";
 import { directoryImport } from "./import-process.ts";
 import { ensureGrammars } from "./code/treesitter.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -23,23 +24,11 @@ import { bringIn } from "./filter/intake.ts";
 import type { Arrived, By } from "../../kernel/identity/capture/arriving.ts";
 import { deleteSource, upsertSource, type SourceKind, type UpsertInput, type UpsertResult } from "./store.ts";
 
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "out", "target", ".next", ".nuxt", ".venv", "venv", "__pycache__", ".idea", ".vscode", "coverage", ".cache", ".turbo", ".gradle", "vendor", ".omem"]);
-const BINARY_EXT = new Set([
-  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svg", ".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".zip", ".gz", ".tgz", ".7z", ".rar", ".jar", ".war", ".class", ".so", ".dll", ".dylib", ".exe", ".bin", ".wasm", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp3", ".mp4", ".mov", ".avi", ".webm", ".wav", ".flac", ".db", ".sqlite", ".lock", ".onnx", ".safetensors", ".gguf", ".pt", ".npy", ".parquet",
-]);
-const LOCKFILES = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|poetry\.lock|uv\.lock|go\.sum|composer\.lock|Gemfile\.lock|osdk\.lock)$/;
-const MAX_TEXT_BYTES = 1_000_000;
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
 const DOC_EXT = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".csv", ".html", ".htm", ".epub"]);
 export const needsDocumentConversion = (file: string) => DOC_EXT.has(extname(file).toLowerCase());
 // Converters are started by the spawner helper, not forked from the service.
 const exec = execFileAsync;
-
-function looksBinary(buf: Buffer) {
-  const n = Math.min(buf.length, 8000);
-  for (let i = 0; i < n; i++) if (buf[i] === 0) return true;
-  return false;
-}
 
 export type ImportReport = { created: number; updated: number; unchanged: number; removed: number; skipped: string[]; sourceIds: string[] };
 const emptyReport = (): ImportReport => ({ created: 0, updated: 0, unchanged: 0, removed: 0, skipped: [], sourceIds: [] });
@@ -207,21 +196,7 @@ function walk(root: string): string[] {
 
 export function repoFiles(root: string, readBinary?: (file: string) => boolean): string[] {
   const listed = listRepoFiles(root) ?? walk(root);
-  return listed.filter((p) => {
-    const parts = p.split("/");
-    if (parts.some((s) => SKIP_DIRS.has(s))) return false;
-    if (LOCKFILES.test(p)) return false;
-    const ext = extname(p).toLowerCase();
-    if (BINARY_EXT.has(ext) && !readBinary?.(p)) return false;
-    if (/\.min\.(js|css)$/.test(p) || /\.map$/.test(p)) return false;
-    return true;
-  });
-}
-
-function globToRegex(pattern: string) {
-  const p = pattern.replace(/^\.\//, "").replace(/\/$/, "/**");
-  const re = p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, ".*");
-  return new RegExp(`^${re}${p.includes("*") ? "" : "(/.*)?"}$`);
+  return listed.filter(rel => repoFile(rel, readBinary));
 }
 
 /**
@@ -245,7 +220,8 @@ export async function syncDirectoryLocally(app: App, spaceId: string, parsers: F
   }
   const report = emptyReport();
   // Space settings may exclude paths (archives, vendored docs): prefixes or simple globs.
-  const exclude = ((space.settings.exclude as string[] | undefined) ?? []).map(globToRegex);
+  const excluded = baseline.excludedPaths(space);
+  const exclude = excluded.map(globToRegex);
   const files = repoFiles(space.rootPath, file => !!fileParser(app, parsers, file)).filter((f) => !exclude.some((re) => re.test(f)));
   await ensureGrammars(files);
   const interrupted = await openCodeImport(app, spaceId);
@@ -264,7 +240,7 @@ export async function syncDirectoryLocally(app: App, spaceId: string, parsers: F
         const buf = readFileSync(full);
         if (looksBinary(buf)) { report.skipped.push(rel); continue; }
         seen.add(rel);
-        const kind: SourceKind = /\.(md|markdown|mdx|txt|rst|adoc)$/i.test(rel) ? "doc" : "code";
+        const kind = repoFileKind(rel);
         const result = await upsertSource(app, { spaceId, kind, uri: rel, title: rel, text: buf.toString("utf8"), meta: { directoryRoot: space.rootPath } });
         // Unchanged files imported before directory ownership was recorded: adopt them (once, not on every sync).
         if (result.status === "unchanged")
@@ -296,7 +272,7 @@ export async function syncDirectoryLocally(app: App, spaceId: string, parsers: F
   if (report.created || report.updated || report.removed || interrupted || !space.settings.lastSync) await resolveCodeRefs(app, spaceId);
   else await closeCodeImport(app, spaceId);
   await updateSpace(app, spaceId, { settings: { ...(await getSpace(app, spaceId)).settings, lastSync: new Date().toISOString(), commit: headCommit(space.rootPath) } });
-  await baseline.recordDirectoryState(app, spaceId);
+  await baseline.recordDirectoryState(app, spaceId, excluded);
   return report;
 }
 

@@ -9,9 +9,9 @@ import { git, gitAsync, repoRefsAsync, resolveRefAsync } from "../../../core/git
 import { remoteKey, remoteKeys } from "../../../kernel/base/repositories.ts";
 import { findSpace, listSpaces, spaceFamily, type Space } from "../../../core/spaces.ts";
 import { OWNER } from "../../../core/users.ts";
-import { HttpError, now } from "../../../core/util.ts";
+import { HttpError, now, sameJson } from "../../../core/util.ts";
 import { parserList } from "../../../kernel/modules/plugins/catalog/formats.ts";
-import { baselineParserKey, baselineRef, baselineRefAsync, codeIndexConfig, codeIndexState, hasOrigin, hasOriginAsync, patchState, usesBaseline, usesBaselineAsync, workKeyOf } from "./code-baseline.ts";
+import { baselineParserKey, baselineRef, baselineRefAsync, codeIndexConfig, codeIndexState, excludedPaths, hasOrigin, hasOriginAsync, patchState, usesBaseline, usesBaselineAsync, workKeyOf } from "./code-baseline.ts";
 
 /**
  * Keeping repository spaces' code indexes current (docs/v2/context/code-index.md): fetch each repository
@@ -160,7 +160,7 @@ async function overlayFor(app: App, spaces: string[], branch: string) {
 async function needsSync(app: App, s: Repo, force?: boolean, refs?: Map<string, string> | null, origin?: boolean) {
   if (force) return true;
   const st = codeIndexState(s);
-  if (!s.settings.lastSync) return true;
+  if (!s.settings.lastSync || !sameJson(st?.exclude ?? [], excludedPaths(s))) return true;
   if (await usesBaselineAsync(s, origin)) {
     const ref = await baselineRefAsync(s.rootPath, codeIndexConfig(s), refs);
     if (!ref) return false;
