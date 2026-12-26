@@ -7,7 +7,7 @@ import { applyCliPreset, presetsCommands } from "../../../src/app/cli-presets.ts
 import { registerPresetRoutes } from "../../../src/app/http/presets.ts";
 import { applyPreset, listPresets, previewPresetApplication } from "../../../src/app/preset-apply.ts";
 import { configPath, editConfigDocument, readConfigDocument } from "../../../src/core/config.ts";
-import { all, one, run } from "../../../src/core/db.ts";
+import { all, dbBackend, one, run } from "../../../src/core/db.ts";
 import * as sync from "../../../src/kernel/db/sync.ts";
 import { createUser } from "../../../src/core/users.ts";
 import { HttpError } from "../../../src/core/util.ts";
@@ -175,9 +175,12 @@ it("写配置失败时回滚已更新和新插入的定时，包括重新启用�
     const before = await rows(), config = readConfigDocument(app.home);
     const plan = await previewPresetApplication(app, "owner", "on-call");
     const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
-      expect(sync.one(app.db, "select enabled from schedules where id='heartbeat'")).toEqual({ enabled: 1 });
-      expect(sync.one(app.db, "select enabled from schedules where id='activity'")).toEqual({ enabled: 0 });
-      expect(sync.all(app.db, "select * from schedules").length).toBeGreaterThan(before.length);
+      // 改名是同步的，只有 SQLite 能在这里当场看事务写到哪了。
+      if (dbBackend(app.db) === "sqlite") {
+        expect(sync.one(app.db, "select enabled from schedules where id='heartbeat'")).toEqual({ enabled: 1 });
+        expect(sync.one(app.db, "select enabled from schedules where id='activity'")).toEqual({ enabled: 0 });
+        expect(sync.all(app.db, "select * from schedules").length).toBeGreaterThan(before.length);
+      }
       throw new Error("配置写入失败");
     });
     syncBuiltinESMExports();

@@ -15,6 +15,7 @@ import { createUser, addMember } from "../../../../src/core/users.ts";
 import { recordLarkSent } from "../../../../src/adapters/channels/lark/cards/lark-feedback.ts";
 import { boot } from "../../../../src/main.ts";
 import { testApp, readyHome } from "../../../helpers.ts";
+import { all, one } from "../../../../src/core/db.ts";
 
 it("keeps the disabled gate synchronous with zero queries, runs or timers", async () => {
   const app = await testApp();
@@ -76,7 +77,7 @@ describe("paired conversation through ACP and MCP", async () => {
     threads.push(r.conversationId);
     return r;
   };
-  const children = (id: string, kind = "pair-scout") => app.db.prepare("select id,status,output from runs where parent_id=? and kind=?").all(id, kind) as { id: string; status: string; output: string }[];
+  const children = async (id: string, kind = "pair-scout") => await all<{ id: string; status: string; output: string }>(app.db, "select id,status,output from runs where parent_id=? and kind=?", id, kind);
   const settled = async (id: string) => vi.waitFor(() => expect(pairForRun(app, id)).toBeUndefined(), { timeout: 15_000 });
   const messages = async (id: string) => (await conversationMessages(app, id)).filter(m => m.role === "assistant");
 
@@ -84,7 +85,7 @@ describe("paired conversation through ACP and MCP", async () => {
     app.config.pairing.scout.enabled = false;
     const r = await begin("disabled");
     expect((await waitForRun(app, r.runId!)).output.answer).toBe("原回答：退款需三天。");
-    expect(children(r.runId!)).toEqual([]);
+    expect(await children(r.runId!)).toEqual([]);
     expect(await messages(r.conversationId)).toHaveLength(1);
   });
   it("delivers a sourced reminder while working through immediate steering", async () => {
@@ -95,7 +96,7 @@ describe("paired conversation through ACP and MCP", async () => {
     go("live", "work");
     expect((await waitForRun(app, r.runId!)).output.pairing).toMatchObject({ notes: 1, beforeAnswer: 1 });
     await settled(r.runId!);
-    expect(children(r.runId!, "pair-followup")).toEqual([]);
+    expect(await children(r.runId!, "pair-followup")).toEqual([]);
   });
   it.each([false, true])("followup sends the answer first and revises once (quiet=%s)", async quiet => {
     const key = quiet ? "quiet" : "follow";
@@ -104,7 +105,7 @@ describe("paired conversation through ACP and MCP", async () => {
     expect(work.output.answer).toBe("原回答：退款需三天。");
     expect(await messages(r.conversationId)).toHaveLength(1);
     await ready(key); go(key); await settled(r.runId!);
-    expect(children(r.runId!, "pair-followup")).toHaveLength(1);
+    expect(await children(r.runId!, "pair-followup")).toHaveLength(1);
     expect(await messages(r.conversationId)).toHaveLength(quiet ? 1 : 2);
     if (!quiet) expect((await messages(r.conversationId))[1].text).toBe("补充：退款需要七天。");
     expect((await pairNotes(app, r.runId!))[0]).toMatchObject({ state: "late", changed: quiet ? 0 : 1 });
@@ -114,8 +115,8 @@ describe("paired conversation through ACP and MCP", async () => {
     const r = await ask(app, { userId: "owner", channel: "lark", text: `核对项目 A 的退款 @pair sent @ref src:${source.id}` });
     threads.push(r.conversationId);
     await waitForRun(app, r.runId!); await ready("sent"); go("sent");
-    await waitForRun(app, children(r.runId!)[0].id);
-    expect(children(r.runId!, "pair-followup")).toHaveLength(0);
+    await waitForRun(app, (await children(r.runId!))[0].id);
+    expect(await children(r.runId!, "pair-followup")).toHaveLength(0);
     expect(pairForRun(app, r.runId!)).toBeDefined();
     const send = vi.fn(async (..._args: unknown[]) => {});
     const remove = registerThreadSender("lark", send);
@@ -135,7 +136,7 @@ describe("paired conversation through ACP and MCP", async () => {
     const done = await waitForRun(app, r.runId!);
     expect(done.output.answer).toBe("退款需要七天。");
     expect(await messages(r.conversationId)).toHaveLength(1);
-    expect(children(r.runId!, "pair-followup")).toHaveLength(1);
+    expect(await children(r.runId!, "pair-followup")).toHaveLength(1);
     expect((await pairNotes(app, r.runId!))[0].changed).toBe(1);
   });
   it("hold falls back on its deadline and records one incident", async () => {
@@ -144,16 +145,16 @@ describe("paired conversation through ACP and MCP", async () => {
     const r = await begin("timeout");
     const done = await waitForRun(app, r.runId!);
     expect(done.output.answer).toBe("原回答：退款需三天。");
-    expect(app.db.prepare("select count(*) n from incidents where run_id=? and code='pair-failed'").get(r.runId!)).toEqual({ n: 1 });
+    expect(await one(app.db, "select count(*) n from incidents where run_id=? and code='pair-failed'", r.runId!)).toEqual({ n: 1 });
     go("timeout");
-    await waitForRun(app, children(r.runId!)[0].id);
+    await waitForRun(app, (await children(r.runId!))[0].id);
   });
   it("hold with no reminders needs no extra round", async () => {
     app.config.pairing.scout.deliver = "hold";
     const r = await begin("empty", "", false);
     await ready("empty"); go("empty");
     expect((await waitForRun(app, r.runId!)).output.answer).toBe("原回答：退款需三天。");
-    expect(children(r.runId!, "pair-followup")).toHaveLength(0);
+    expect(await children(r.runId!, "pair-followup")).toHaveLength(0);
   });
   it.each(["scout", "revision"])("hold keeps the original answer when %s fails", async stage => {
     app.config.pairing.scout.deliver = "hold";
@@ -162,7 +163,7 @@ describe("paired conversation through ACP and MCP", async () => {
     await ready(key); go(key);
     expect((await waitForRun(app, r.runId!)).output.answer).toBe("原回答：退款需三天。");
     expect(await messages(r.conversationId)).toHaveLength(1);
-    expect(app.db.prepare("select count(*) n from incidents where run_id=? and code='pair-failed'").get(r.runId!)).toEqual({ n: 1 });
+    expect(await one(app.db, "select count(*) n from incidents where run_id=? and code='pair-failed'", r.runId!)).toEqual({ n: 1 });
   });
   it("keeps a member scout on the worker identity and rejects private sources", async () => {
     const member = await createUser(app, { id: "pair-member", name: "小林" });
@@ -172,9 +173,9 @@ describe("paired conversation through ACP and MCP", async () => {
     const r = await ask(app, { userId: member.id, spaceId: space.id, text: `核对项目 A 的退款 @pair member @outside src:${source.id}` });
     threads.push(r.conversationId);
     await waitForRun(app, r.runId!); await ready("member");
-    const scout = children(r.runId!)[0];
-    const identity = app.db.prepare("select user_id,scope from runs where id=?").get(scout.id);
-    expect(identity).toEqual(app.db.prepare("select user_id,scope from runs where id=?").get(r.runId!));
+    const scout = (await children(r.runId!))[0];
+    const identity = await one(app.db, "select user_id,scope from runs where id=?", scout.id);
+    expect(identity).toEqual(await one(app.db, "select user_id,scope from runs where id=?", r.runId!));
     const calls = readFileSync(join(home, "pair-tools.jsonl"), "utf8").trim().split("\n").map(s => JSON.parse(s)).filter(c => c.key === "member" && c.scout && ["read_source", "pair_note"].includes(c.name));
     expect(calls).toHaveLength(2);
     expect(calls.every(c => c.result.isError)).toBe(true);
@@ -187,17 +188,17 @@ describe("paired conversation through ACP and MCP", async () => {
     await ready("stop-both", "work"); await ready("stop-both");
     await receive(app, { userId: "owner", conversationId: r.conversationId, text: "/stop", channel: "web" });
     expect((await waitForRun(app, r.runId!)).status).toBe("cancelled");
-    expect((await waitForRun(app, children(r.runId!)[0].id)).status).toBe("cancelled");
-    expect(children(r.runId!, "pair-followup")).toHaveLength(0);
+    expect((await waitForRun(app, (await children(r.runId!))[0].id)).status).toBe("cancelled");
+    expect(await children(r.runId!, "pair-followup")).toHaveLength(0);
   });
   it("stops an old scout at a new turn and stops a scout after the worker answered", async () => {
     const r = await begin("old"); await waitForRun(app, r.runId!); await ready("old");
     const next = await ask(app, { userId: "owner", conversationId: r.conversationId, text: "继续核对账单 @pair newer" });
     await waitForRun(app, next.runId!); await ready("newer");
-    expect((await waitForRun(app, children(r.runId!)[0].id)).status).toBe("cancelled");
+    expect((await waitForRun(app, (await children(r.runId!))[0].id)).status).toBe("cancelled");
     const stopped = await receive(app, { userId: "owner", conversationId: r.conversationId, text: "/stop", channel: "web" });
     expect(stopped.reply).toContain("已停止");
-    expect((await waitForRun(app, children(next.runId!)[0].id)).status).toBe("cancelled");
-    expect(children(next.runId!, "pair-followup")).toHaveLength(0);
+    expect((await waitForRun(app, (await children(next.runId!))[0].id)).status).toBe("cancelled");
+    expect(await children(next.runId!, "pair-followup")).toHaveLength(0);
   });
 });

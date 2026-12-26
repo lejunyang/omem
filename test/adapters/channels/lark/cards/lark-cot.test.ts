@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App } from "../../../../../src/core/app.ts";
+import { run } from "../../../../../src/core/db.ts";
 
 type Request = { method: string; url: string; data?: any; params?: any };
 type Event = { event_type: string; content: string };
@@ -214,7 +215,7 @@ it("recalls a broken bubble without reporting task failure or cooling down the n
   const { createRun, getRun } = await import("../../../../../src/kernel/agent/run/runs.ts");
   const real = await testApp();
   const r = await createRun(real, { userId: "owner", kind: "agent", title: "处理消息", input: {} });
-  real.db.prepare("update runs set status='running' where id=?").run(r.id);
+  await run(real.db, "update runs set status='running' where id=?", r.id);
   respond = async (req) => {
     if (req.method === "PUT") throw Object.assign(new Error("timeout"), { code: "ECONNABORTED" });
     return accepted(req);

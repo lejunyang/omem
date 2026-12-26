@@ -7,6 +7,7 @@ import { releaseAll } from "../../../../src/kernel/agent/session/sessions.ts";
 import { addMessage, createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { boot } from "../../../../src/main.ts";
 import { readyHome } from "../../../helpers.ts";
+import { one } from "../../../../src/core/db.ts";
 
 const fake = (id: string, env: Record<string, string>) => ({ id, transport: "acp", command: process.execPath, args: [resolve("test/fake-acp-agent.ts")], env });
 
@@ -28,7 +29,7 @@ describe("an agent process killed by a signal", async () => {
     return createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "核对退款规则", input: { conversationId: t.id, messageIds: [said] }, lane: t.id });
   };
   const statuses = async (id: string) => (await runEvents(app, id)).filter((e) => e.type === "status").map((e) => String((e.data as { text?: string }).text));
-  const died = (id: string) => vi.waitFor(() => expect(app.db.prepare("select 1 from run_events where run_id = ? and data like '%我先看一下%'").get(id)).toBeTruthy(), { timeout: 30_000 });
+  const died = (id: string) => vi.waitFor(async () => expect(await one(app.db, "select 1 from run_events where run_id = ? and data like '%我先看一下%'", id)).toBeTruthy(), { timeout: 30_000 });
 
   it("not stopping: after the wait it counts against the backend as before", async () => {
     const r = await turn();

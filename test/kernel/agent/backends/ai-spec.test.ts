@@ -12,6 +12,7 @@ import { savePeers } from "../../../../src/kernel/peers/peers.ts";
 import { memberAi } from "../../../../src/kernel/agent/accounts/member-ai.ts";
 import { takeSteering } from "../../../../src/loops/chat/steer.ts";
 import { testApp } from "../../../helpers.ts";
+import { one, run as dbRun } from "../../../../src/core/db.ts";
 
 vi.mock("../../../../src/kernel/agent/backends/availability.ts", async load => ({
   ...await load<typeof import("../../../../src/kernel/agent/backends/availability.ts")>(),
@@ -163,7 +164,7 @@ it("按 key 名、编号和接入点显示名选模型；不同型号请人选�
   const [q] = await listAsks(app, { conversationId });
   await expect(answerAsk(app, q.id, { choice: 1, by: "another" })).rejects.toThrow("发起人");
   await answerAsk(app, q.id, { choice: 1, by: "owner" });
-  const run = app.db.prepare("select input,title from runs where lane=?").get(conversationId) as { input: string; title: string };
+  const run = (await one<{ input: string; title: string }>(app.db, "select input,title from runs where lane=?", conversationId))!;
   expect(JSON.parse(run.input).turnAi).toEqual({ profile: "codex@ark", model: "ep-b", effort: "high" });
   expect(run.title).toBe("帮我查一下");
 });
@@ -173,7 +174,7 @@ it("单轮命令和相邻消息独立排队，也不被进行中的一轮拿走"
   expect(second.runId).not.toBe(first.runId);
   expect(second.started).toBeNull();
   expect((await getRun(app, second.runId!)).input.turnAi).toEqual({ profile: "claude", model: "claude-opus-5-5", effort: "high" });
-  app.db.prepare("update runs set status='running' where id=?").run(first.runId);
+  await dbRun(app.db, "update runs set status='running' where id=?", first.runId);
   expect(await takeSteering(app, first.runId!)).toBeNull();
   const third = await send("下一件事");
   expect(third.runId).not.toBe(second.runId);

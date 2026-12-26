@@ -19,6 +19,7 @@ import { executionPermit, memberSshArgs, pendingExecution } from "../../../../sr
 import { accountEntry, accountRun, ensureAccountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { createUser, OWNER, personalSpaceId } from "../../../../src/core/users.ts";
 import { testApp } from "../../../helpers.ts";
+import { all } from "../../../../src/core/db.ts";
 
 it("成员的 ssh、scp、sftp 用他账号目录里的 ~/.ssh/config，自己带 -F 的不改", () => {
   const home = mkdtempSync(join(tmpdir(), "omem-ssh-home-"));
@@ -242,7 +243,7 @@ esac
       'NPM_TOKEN=from-request npm install',
     ].join("\n")]);
     expect(auth.code, auth.out).toBe(0);
-    const logins = app.db.prepare("select target, detail from audit_events where action='command.execute' and target in ('gh','npm') order by rowid").all();
+    const logins = await all(app.db, "select target, detail from audit_events where action='command.execute' and target in ('gh','npm') order by rowid");
     expect(logins.map(row => [row.target, JSON.parse(String(row.detail))])).toEqual([
       ["gh", { runId: null, argv: ["auth", "status"], cwd }],
       ["npm", { runId: null, argv: ["install"], cwd }],
@@ -256,7 +257,7 @@ esac
     ].join("\n")]);
     expect(remote.code, remote.out).toBe(0);
     expect((await invoke(join(cwd, "git-fixture"), ["push"])).code).toBe(23);
-    const rows = app.db.prepare("select detail from audit_events where action='command.execute' and target='git' order by rowid").all();
+    const rows = await all(app.db, "select detail from audit_events where action='command.execute' and target='git' order by rowid");
     expect(rows.map(row => JSON.parse(String(row.detail)))).toEqual([
       expect.objectContaining({ argv: ["push"], cwd }),
       expect.objectContaining({ argv: ["-C", ".", "remote", "update", "--prune", "origin"], cwd }),
@@ -452,12 +453,12 @@ read line; printf "%s" "$line"
     expect(result.code, result.stderr).toBe(0);
     expect(result.stdout).toBe("member patch-body stdin-body");
     expect(readFileSync(join(member, ".fixture", "catalog"), "utf8")).toBe("old");
-    const audit = app.db.prepare("select actor, detail from audit_events where action='command.execute' and target='samplecli'").all() as { actor: string; detail: string }[];
+    const audit = await all<{ actor: string; detail: string }>(app.db, "select actor, detail from audit_events where action='command.execute' and target='samplecli'");
     expect(audit).toHaveLength(1);
     expect(audit[0].actor).toBe("member");
     expect(JSON.parse(audit[0].detail)).toMatchObject({ holder: "member", argv: ["commit", "change.patch"] });
     // The wrapper's outcome report counts for him.
-    const used = app.db.prepare("select user_id from credential_holds where kind='fixture:sample' and last_used_at is not null").all() as { user_id: string }[];
+    const used = await all<{ user_id: string }>(app.db, "select user_id from credential_holds where kind='fixture:sample' and last_used_at is not null");
     expect(used.map(r => r.user_id)).toEqual(["member"]);
     // Without a usable login of his the executor does not run it, and the owner's login is never used.
     await run(app.db, "update credential_holds set state='expired' where user_id='member'");

@@ -16,6 +16,7 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { personalSpaceId } from "../../../../src/core/users.ts";
 import { testApp } from "../../../helpers.ts";
+import { all } from "../../../../src/core/db.ts";
 
 /**
  * A credential plugin that logs git in to one host declares only git's remote subcommands: those calls go
@@ -104,7 +105,7 @@ esac
     expect(code, err).toBe(0);
     expect(out.split("\n").filter(Boolean)).toEqual(["local", "pushed", "fetch-failed"]);
     // Only the remote calls went through the executor; status never reached omem.
-    const ran = app.db.prepare("select detail from audit_events where action='command.execute' and target='git' order by rowid").all() as { detail: string }[];
+    const ran = await all<{ detail: string }>(app.db, "select detail from audit_events where action='command.execute' and target='git' order by rowid");
     expect(ran.map(r => JSON.parse(r.detail).argv)).toEqual([["push"], ["fetch"]]);
     await vi.waitFor(() => expect(outcome).toHaveBeenCalledTimes(2));
     expect(outcome.mock.calls.map(([call]) => [call.argv, call.code, call.holder])).toEqual([[["push"], 0, "owner"], [["fetch"], 128, "owner"]]);
