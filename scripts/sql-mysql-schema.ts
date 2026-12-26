@@ -173,6 +173,11 @@ function createTable(table: CheckTable, constraints: string[], tables: Map<strin
   return { sql, metadata: { addedRowid, uniqueIndexes, maxLengths } };
 }
 
+// SQLite 的 json_each 同时接受对象和数组。MySQL 的 $[*] 会把整个对象当成一个元素。
+function jsonValues(doc: string) {
+  return `if(json_type(${doc})=_utf8mb4'OBJECT' collate utf8mb4_bin,json_extract(${doc},'$.*'),cast(${doc} as json))`;
+}
+
 function view(name: string, sql: string) {
   switch (name) {
     case "file_refs_messages":
@@ -182,8 +187,10 @@ function view(name: string, sql: string) {
         where m.role='user' and json_type(a.obj)=_utf8mb4'OBJECT' collate utf8mb4_bin`;
     case "file_refs_lark_messages":
       return `create view file_refs_lark_messages as select m.rowid pos,m.message_id ref,
-        omem_file_name(m.resources,'',r.n,'file') name,coalesce(r.source_id,m.source_id,'') target
-        from lark_messages m,json_table(m.resources,'$[*]' columns(n for ordinality, obj json path '$',source_id longtext path '$.sourceId')) r
+        if(json_type(m.resources)=_utf8mb4'OBJECT' collate utf8mb4_bin,omem_file_name(r.obj,'',0,'file'),omem_file_name(m.resources,'',r.n,'file')) name,
+        coalesce(r.source_id,m.source_id,'') target
+        from lark_messages m,json_table(${jsonValues("m.resources")},
+          '$[*]' columns(n for ordinality, obj json path '$',source_id longtext path '$.sourceId')) r
         where json_type(r.obj)=_utf8mb4'OBJECT' collate utf8mb4_bin`;
     case "file_refs_run_events":
       return `create view file_refs_run_events as select rowid pos,concat(run_id,':',seq) ref,
@@ -193,7 +200,8 @@ function view(name: string, sql: string) {
       return `create view file_refs_sources as select s.rowid pos,s.id ref,omem_file_name(s.meta,'',0,'original') name,s.id target
         from sources s where ${visible}
         union all select s.rowid,s.id,json_unquote(m.obj) collate utf8mb4_0900_bin,s.id from sources s,
-        json_table(s.meta,'$.media[*]' columns(obj json path '$')) m where ${visible} and json_type(m.obj)=_utf8mb4'STRING' collate utf8mb4_bin`;
+        json_table(${jsonValues("json_extract(s.meta,'$.media')")},'$[*]' columns(obj json path '$')) m
+        where ${visible} and json_type(m.obj)=_utf8mb4'STRING' collate utf8mb4_bin`;
     }
     default:
       return sql.replace(/json_type\(([^,]+),('[^']+')\)='object'/g, "json_type(json_extract($1,$2))=_utf8mb4'OBJECT' collate utf8mb4_bin")

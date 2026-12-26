@@ -169,6 +169,14 @@ export class MysqlDriver implements DbEngine {
       return rows(result.columns, result.rows);
     });
   }
+  /** 不经翻译的只读查询，和 read 用同一组连接。 */
+  nativeRead(sql: string, values: WireValue[], first?: boolean) {
+    const ask = (conn: Session, line: number) => conn.ask("read", sql, async () => {
+      const result = await execute(conn, sql, values);
+      return rows(result.columns, result.rows);
+    }, line);
+    return this.manualTransaction ? ask(this.writer, 0) : this.readers.use(ask, first);
+  }
   queued() { return { ...this.readers.queued(), writer: this.writer.load }; }
   close() {
     return this.closing ??= Promise.all([this.writer.close(), this.readers.close(), this.scans.close()]).then(() => {});
