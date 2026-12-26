@@ -4,7 +4,7 @@ import type { SqlParams } from "./sync.ts";
 import type { Answer, Order } from "./threads-worker.ts";
 
 /**
- * The SQLite file on threads of its own (docs/v2/kernel/db/async-db.md §3): one that writes, some that read, one for
+ * The SQLite file on threads of its own (docs/v2/kernel/db/async-db.md §2): one that writes, some that read, one for
  * what is read row by row. The main thread only sends statements and takes in the rows.
  *
  * A few slow queries at once must not keep everybody's small ones waiting: a read that has waited `PATIENCE_MS` for a
