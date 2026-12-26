@@ -84,8 +84,6 @@ function indexes(table: CheckTable, defs: string[], lengths: Record<string, numb
   for (const index of table.indexes) {
     const primary = index.origin === "pk";
     const condition = index.sql?.match(/\bwhere\s+([^]*)$/i)?.[1].trim();
-    // 保留原有 JSON 函数索引的 CAST 宽度，查询侧必须使用同一表达式。
-    const jsonWidth = index.name === "sources_page_url" ? 109 : index.name === "sources_doc_lookup" ? 153 : widths.other;
     const parts = keyParts(index).map((raw, n) => {
       const name = index.columns[n].name;
       const desc = /\s+desc$/i.test(raw) ? " desc" : "";
@@ -93,7 +91,8 @@ function indexes(table: CheckTable, defs: string[], lengths: Record<string, numb
       const sql = name ? q(name) : expression(expr, table);
       const numeric = name ? ["bigint","double"].includes(types[name]) : /^(?:length\(|\(case )/i.test(expr);
       const hash = !numeric && (!name || types[name] === "longtext");
-      const width = name ? lengths[name] ?? widths.other : jsonWidth;
+      // JSON 取值都是同一个宽度，查询侧要写同一个表达式才用得上。
+      const width = name && lengths[name] || widths.other;
       return { name, expr, sql, desc, numeric, hash, width, bytes: numeric ? 8 : width * 4, nocase: /collate nocase/i.test(raw) };
     });
     if (index.unique) {
@@ -136,8 +135,6 @@ function indexes(table: CheckTable, defs: string[], lengths: Record<string, numb
     }
     defs.push(`key ${q(index.name + (index.unique ? "_prefix" : ""))} (${terms})`);
   }
-  // SQLite 的 sources_recent_in_space 以 space_id 开头，跨空间取最近材料需要单独的时间索引。
-  if (table.name === "sources") defs.push('key "sources_recent" ("updated_at" desc)');
   return keys;
 }
 
