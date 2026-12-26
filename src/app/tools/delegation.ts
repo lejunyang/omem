@@ -5,14 +5,15 @@ import { one, dbTurn, dbStart } from "../../core/db.ts";
 import { HttpError, truncate } from "../../core/util.ts";
 import { delegatableRole } from "../../kernel/agent/prompt/builtin-roles.ts";
 import { WORK_BOARD_TOOLS, CODE_STARTERS, DECISION_PLAN_TOOLS, ROLE_TOOLS } from "../../agents/tool-help.ts";
-import { OWNER, canWrite } from "../../core/users.ts";
+import { OWNER } from "../../core/users.ts";
 import { toolList } from "../../kernel/tools/catalog.ts";
 import { validateExecution, executionSchema, type Execution } from "../../kernel/agent/execution.ts";
 import { taskOrigin } from "../../kernel/agent/ai/categories.ts";
 import { toolExecution } from "../../kernel/tools/named-ai.ts";
 import { createRun, getRun, runUser, setRunOutput } from "../../kernel/agent/run/runs.ts";
 import { writeSpace, space, inScope } from "../../kernel/tools/scope.ts";
-import { type AgentWork, openWorkTopic, refreshWork, workInConversation, createAgentWork } from "../../context/work/agent-work.ts";
+import { type AgentWork, type AssistantScope, openWorkTopic, refreshWork, workInConversation, createAgentWork } from "../../context/work/agent-work.ts";
+import type { Destination } from "../../context/work/work-device.ts";
 import { replyAnchor } from "../../kernel/agent/host/home.ts";
 import { groupPick, policyScope } from "../../kernel/agent/prompt/ai-policy.ts";
 import { canReadRun, canAccessRun, isOwner } from "../../kernel/identity/permissions.ts";
@@ -175,6 +176,16 @@ async function resolveBoardExecution(ctx: ToolContext, value?: z.infer<typeof bo
   return device && device !== "local" ? e : await validateExecution(ctx.app, e, userId);
 }
 
+async function resolveBoardDevice(ctx: ToolContext, target: Destination, spaceId: string, execution: Execution | undefined, scope?: AssistantScope) {
+  const { selectDevice } = await import("../../context/work/work-device.ts");
+  const device = await selectDevice(ctx.app, target, ctx.userId, spaceId, execution);
+  if (device?.access === "write") {
+    await inScope(ctx, spaceId, "任务板");
+    if (scope?.spaces && !scope.spaces.includes(spaceId)) throw new HttpError(403, "原任务没有这个空间的写权限");
+  }
+  return device;
+}
+
 async function boardOrigin(ctx: ToolContext) {
   const origin = ctx.runId && await getRun(ctx.app, ctx.runId);
   if (ctx.peer || !origin || origin.input.rule || typeof origin.input.conversationId !== "string")
@@ -211,7 +222,7 @@ export function registerDelegationTools() {
     })).min(2).max(6) }),
     handler: async (ctx, a) => {
       const origin = await boardOrigin(ctx);
-      const { selectDevice, workDevices } = await import("../../context/work/work-device.ts");
+      const { workDevices } = await import("../../context/work/work-device.ts");
       const plans = await Promise.all(a.tasks.map(async t => dbTurn(async () => {
         const remote = !!t.device && t.device !== "local" && t.mode === "remote";
         const spec = !remote && t.agent && t.agent !== "assistant" ? readAgentSpec(ctx.app, t.agent) : undefined;
@@ -223,8 +234,7 @@ export function registerDelegationTools() {
           "flow_start", "improve_start", "switch_run_ai", "generate_wiki");
         scope.lark = { chats: [], draft: false, urgent: false, private: false };
         const execution = await resolveBoardExecution(ctx, t.execution, t.device);
-        const boardDevice = await selectDevice(ctx.app,t,ctx.userId,spaceId,execution);
-        if (boardDevice?.access === "write" && !await canWrite(ctx.app,ctx.userId,spaceId)) throw new HttpError(403,"发起人没有任务空间的写权限");
+        const boardDevice = await resolveBoardDevice(ctx, t, spaceId, execution, scope);
         return { ...t, execution, boardDevice, scope, spaceId };
       })));
       const existing = a.work_id ?? (await refreshWork(ctx.app, origin.id))?.askRunId ?? (await workInConversation(ctx.app, origin.conversation))?.askRunId;
@@ -265,7 +275,6 @@ export function registerDelegationTools() {
     handler: async (ctx, a) => {
       const work = await authorizedWork(ctx, a.work_id, true);
       if (a.decisions.some(d => d.decision === "redo")) await autoTurnGuard(ctx, work);
-      const { selectDevice } = await import("../../context/work/work-device.ts");
       const board = ctx.role === "supervisor"
         ? await (await import("../../loops/chat/progress.ts")).boardForReader(ctx.app, a.work_id, { user: ctx.userId, spaces: ctx.spaces })
         : await readBoard(ctx.app, a.work_id);
@@ -276,7 +285,8 @@ export function registerDelegationTools() {
         const last = t.attempts.at(-1)!;
         const target = { device: d.device ?? (last.mode ? last.device : undefined), mode: d.mode ?? (d.device === "local" ? "borrow" : last.mode), access: d.access ?? (d.device === "local" || d.mode === "borrow" ? "read" : last.access) };
         const execution = await resolveBoardExecution(ctx,d.execution ?? (target.device === "local" ? undefined : t.execution),target.device);
-        const boardDevice = await selectDevice(ctx.app,target,ctx.userId,(await getRun(ctx.app,last.runId)).spaceId!,execution);
+        const previous = await getRun(ctx.app, last.runId);
+        const boardDevice = await resolveBoardDevice(ctx, target, previous.spaceId!, execution, previous.input.assistantScope as AssistantScope | undefined);
         return { ...d, execution, boardDevice };
       })));
       await reviewBoard(ctx.app, a.work_id, decisions, ctx.runId!);
