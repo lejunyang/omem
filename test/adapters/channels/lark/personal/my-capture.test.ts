@@ -7,7 +7,7 @@ import { captureRules, captureSettings, saveCaptureRule, saveCaptureSetting } fr
 import { sourceRoute } from "../../../../../src/context/sources/intake/archive.ts";
 import { startJudging } from "../../../../../src/context/sources/intake/ingest-homing.ts";
 import { returnMemberDocs } from "../../../../../src/context/sources/intake/member-moves.ts";
-import { createRun } from "../../../../../src/kernel/agent/run/runs.ts";
+import { createRun, stopWorker } from "../../../../../src/kernel/agent/run/runs.ts";
 import { setChatCapture } from "../../../../../src/kernel/identity/connections/connections.ts";
 import { scopesFor } from "../../../../../src/kernel/identity/features.ts";
 import { auditLog } from "../../../../../src/kernel/identity/permissions.ts";
@@ -19,6 +19,8 @@ import { captureRecentDocs, pollLark } from "../../../../../src/adapters/channel
 import { testHome, testLarkConfig } from "../../../../helpers.ts";
 
 const { app, server } = await boot(await testHome(), { port: 0, quiet: true, background: false });
+// 本文件自己创建、取消和执行归档运行，不让后台同时领取。
+stopWorker();
 const cfg = testLarkConfig(app);
 Object.assign(cfg, { appId: "cli_omem", ownerOpenId: "ou_owner" });
 cfg.capture = { ...cfg.capture, mode: "all", attachments: false, docs: false, calendar: false, minutes: false, backfill: { days: 0, policies: [], pagesPerMinute: 60, concurrency: 4 } };
@@ -116,7 +118,7 @@ it("和助手说：看、单独设、加规则都只动自己的，每次改写�
   expect((await tool("bob", { action: "remove_rule", rule_id: id })).isError).toBe(true);
   expect(await captureSettings(app, "bob", "lark")).toEqual([]);
   expect((await auditLog(app, 20)).filter((a) => a.action.startsWith("capture.")).slice(0, 2).map((a) => [a.actor, a.action]).reverse()).toEqual([["ann", "capture.setting"], ["ann", "capture.rule.add"]]);
-  const heard = await createRun(app, { kind: "ingest", userId: "ann", spaceId: "personal-ann", title: "整理", input: {} });
+  const heard = await createRun(app, { kind: "ingest", userId: "ann", spaceId: "personal-ann", title: "整理", input: { sourceIds: [] } });
   expect((await tool("ann", { action: "remove_rule", rule_id: id }, { actor: "agent", runId: heard.id })).text).toContain("只听用户本人");
   expect((await tool("ann", { action: "view" }, { role: "ingest" })).isError).toBe(true);
   expect((await tool("ann", { action: "remove_rule", rule_id: id })).text).toContain("已删掉");

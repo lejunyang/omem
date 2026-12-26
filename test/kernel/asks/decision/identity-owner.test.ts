@@ -13,7 +13,7 @@ import { createUser, linkIdentity, updateUser } from "../../../../src/core/users
 import { forgetPluginToolCapabilities, setPluginToolCapabilities } from "../../../../src/kernel/identity/tools.ts";
 import { decideRunAs, endActing } from "../../../../src/loops/rules/run-as.ts";
 import { saveRule } from "../../../../src/loops/rules/store.ts";
-import { testApp } from "../../../helpers.ts";
+import { rested, testApp } from "../../../helpers.ts";
 
 // Who may approve a call that uses one person's identity. The texts are the ones people saw before the policy took over.
 const OWNER_ONLY = "只有这次使用飞书身份的成员能批准";
@@ -47,7 +47,7 @@ afterEach(async () => {
   unregisterTools([TOOL]);
   forgetPluginToolCapabilities([TOOL]);
   for (const id of runs.splice(0)) endActing(id);
-  await new Promise<void>(r => setImmediate(r));
+  await rested();
   app.db.close();
 });
 

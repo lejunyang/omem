@@ -11,7 +11,7 @@ import { recordInteraction, setLarkClient } from "../../../../../src/adapters/ch
 import { one } from "../../../../../src/core/db.ts";
 import { startServer } from "../../../../../src/app/http/server.ts";
 import { createApiToken, createUser, linkIdentity } from "../../../../../src/core/users.ts";
-import { testApp } from "../../../../helpers.ts";
+import { rested, testApp } from "../../../../helpers.ts";
 
 const app = await testApp();
 const openId = "ou_holder";
@@ -145,7 +145,7 @@ it.each([true, false])("群卡延迟更新只使用回调 token，有 token=%s",
       ...(hasToken ? { token: "fixture-callback" } : {}), action: { value: { action: "ask:0" } } });
     expect(ack.toast.type).toBe("info");
     finish();
-    await new Promise(resolve => setImmediate(resolve));
+    await rested();
     if (hasToken) expect(ephemeral).toHaveBeenCalledWith({ method: "POST", url: "/open-apis/interactive/v1/card/update",
       data: { token: "fixture-callback", open_ids: [openId], card: { schema: "2.0" } } });
     else expect(ephemeral).not.toHaveBeenCalled();

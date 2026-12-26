@@ -1,9 +1,10 @@
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { boot } from "../../../src/main.ts";
-import { readyHome } from "../../helpers.ts";
+import { stopWorker } from "../../../src/kernel/agent/run/runs.ts";
+import { readyHome, rested } from "../../helpers.ts";
 import { setKey } from "../../../src/kernel/agent/ai/ai-keys.ts";
 import { generateImage, setImageFetchForTests } from "../../../src/kernel/base/media/images.ts";
 import { liveConnect, listVoiceSessions, realtimeSecret, saveVoiceSession, setVoiceFetchForTests, transcribe, voiceTool } from "../../../src/kernel/base/media/voice.ts";
@@ -11,10 +12,6 @@ import { listSkills, skillIndex, skillUsable } from "../../../src/kernel/agent/p
 import { all, run } from "../../../src/core/db.ts";
 import type { App } from "../../../src/core/app.ts";
 
-const servers: { close(): Promise<unknown> }[] = [];
-afterAll(async () => {
-  for (const s of servers) await s.close();
-});
 afterEach(() => {
   setImageFetchForTests(null);
   setVoiceFetchForTests(null);
@@ -23,7 +20,7 @@ afterEach(() => {
 async function appWithOpenAI(): Promise<App> {
   const home = mkdtempSync(join(tmpdir(), "omem-media-"));
   const b = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
-  servers.push(b.server);
+  onTestFinished(async () => { stopWorker(); await b.server.close(); await rested(); b.app.db.close(); });
   b.app.config.ai.providers = [{ id: "o", name: "", kind: "openai", backends: [] }];
   setKey(home, "o", "sk-1");
   return b.app;

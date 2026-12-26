@@ -22,7 +22,7 @@ import { createRun, runEvents, setRunOutput } from "../../../../src/kernel/agent
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { answerAsk, getAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { auditLog } from "../../../../src/kernel/identity/permissions.ts";
-import { testApp, testLarkConfig } from "../../../helpers.ts";
+import { testApp, testLarkConfig, until } from "../../../helpers.ts";
 
 const guestSpec = "help-desk", command = "acct", chatId = "oc_duty", senderId = "ou_guest", userId = "owner";
 const sample = "sample-parameter-42";
@@ -304,9 +304,9 @@ it("只有群内有登录的成员亲自点卡片，才能用他的登录执行�
   judge.mockReturnValue({ action: "allow" });
   const result = gate(ctx, write);
   const askId = (await card()).id;
+  const row = await until(() => one<{ allowed: string }>(app.db, "select allowed from card_interactions where message_id=?", "om_card1"));
   expect(destinations).toEqual([chatId]);
-  const row = (await one<{ allowed: string }>(app.db, "select allowed from card_interactions where message_id=?", "om_card1"))!;
-  expect(JSON.parse(row.allowed).sort()).toEqual(["ou_owner", "ou_wang"]);
+  expect(JSON.parse(row!.allowed).sort()).toEqual(["ou_owner", "ou_wang"]);
   for (const other of ["lin", "zhao"]) await expect(decideCommandCard(app, { askId }, true, other)).rejects.toThrow();
   await expect(answerAsk(app, askId, { approved: true, by: "wang" })).rejects.toThrow();
   expect((await getAsk(app, askId)).status).toBe("pending");

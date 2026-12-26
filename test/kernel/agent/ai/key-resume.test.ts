@@ -49,11 +49,12 @@ describe("API key 的暂停到期以后", () => {
     await until(() => calls.length === 1);
     expect(calls).toHaveLength(1);
     calls[0]!.reply(ok());
-    expect((await all[0]!).response.ok).toBe(true);
+    // 并发读取暂停记录，先取得试发资格的可能是任意一个请求。
+    expect((await Promise.race(all)).response.ok).toBe(true);
     await until(() => calls.length === 4);
     expect(calls).toHaveLength(4);
     for (const c of calls) c.reply(ok());
-    await Promise.all(all);
+    expect((await Promise.all(all))[0].response.ok).toBe(true);
     // It is over: later ones do not wait for each other.
     const later = [ask(), ask()];
     await until(() => calls.length === 6);
@@ -162,8 +163,8 @@ describe("Agent 账号的额度恢复以后", () => {
 
   it("试的那个还是没额度：等着的去用别的后端，不再一个个撞上去", async () => {
     const hold = [await acquire(app, [b], { runId: "x1" }), await acquire(app, [b], { runId: "x2" }), await acquire(app, [b], { runId: "x3" })];
-    const { got } = starts(3, [a, b]);
-    await until(() => got.length === 1);
+    const { got, said } = starts(3, [a, b]);
+    await until(() => got.length === 1 && said.length === 2);
     expect(got.map(s => s.index)).toEqual([0]);
     await markOutOfQuota(app, a, "You've hit your usage limit");
     got[0]!.release();

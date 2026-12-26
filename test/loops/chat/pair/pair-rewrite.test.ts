@@ -105,6 +105,7 @@ describe("经假 ACP 跑一遍", async () => {
     expect(revised.text).toMatch(/^三天退款。\n\n退款时间/);
     expect(revised.meta).toMatchObject({ pairFollowup: true, pairRewrite: { of: original.id } });
     expect(original.meta.pairing.line).toBe(`触发了改写：${WHY}`);
+    await waitForRun(app, (await followups(r.runId!))[0].id);
     expect(await followups(r.runId!)).toEqual([expect.objectContaining({ status: "done", title: "改稿" })]);
     const [first, second, ...more] = turns("both");
     expect(more).toEqual([]);

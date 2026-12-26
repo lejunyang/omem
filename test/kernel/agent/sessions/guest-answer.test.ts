@@ -7,7 +7,7 @@ import { createRun, getRun, type RunContext } from "../../../../src/kernel/agent
 import type { AgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { answerGuest, factsOf } from "../../../../src/kernel/agent/session/guest-answer.ts";
 import { takeSteering } from "../../../../src/loops/chat/steer.ts";
-import { testApp } from "../../../helpers.ts";
+import { testApp, until } from "../../../helpers.ts";
 
 type Call = runner.RoleRunInput & { spec: AgentSpec; end: (text: string, more?: object) => void; fail: (message: string) => void };
 let app: App, calls: Call[], ctx: RunContext, events: { type: string; data: any }[], stop: AbortController;
@@ -109,6 +109,7 @@ it("快到时间先提醒，到点就停下，在同一个会话里按已经查�
   expect(await takeSteering(app, id)).toMatch(/配额 0[\s\S]*两分钟/);
   await flush(2 * MINUTE);
   expect(main.signal!.aborted).toBe(true);
+  await until(() => calls[2]);
   expect(calls[2]).toMatchObject({ resumeSessionId: "s-9" });
   expect(calls[2].task).toMatch(/时间到了[\s\S]*编号 1001[\s\S]*配额 0/);
   calls[2].end("配额是 0，原因还没查清，找小王看。");

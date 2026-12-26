@@ -15,7 +15,7 @@ import type { App } from "../../../src/core/app.ts";
 import { agentProfileSchema } from "../../../src/core/config.ts";
 import { all, one, run, dbLater } from "../../../src/core/db.ts";
 import { startServer } from "../../../src/app/http/server.ts";
-import { testApp } from "../../helpers.ts";
+import { rested, testApp } from "../../helpers.ts";
 import { policySchema } from "../../../src/kernel/agent/ai/ai-policy-schema.ts";
 import { markOutOfQuota } from "../../../src/kernel/agent/backends/capacity.ts";
 import { createThread, addMessage, threadMessages } from "../../../src/kernel/agent/session/threads.ts";
@@ -164,11 +164,11 @@ async function startTurn(env: Record<string, string>, opts: { persist?: boolean;
 
 async function comeBack(home: string, port: number | undefined, env: Record<string, string>) {
   const app = await omem(home, env);
+  cleanups.push(async () => { await rested(); app.db.close(); });
   if (port !== undefined) {
     const server = await startServer(app, { port, quiet: true });
     cleanups.push(() => server.close());
   }
-  cleanups.push(() => app.db.close());
   await markRestarted(app);
   return app;
 }
