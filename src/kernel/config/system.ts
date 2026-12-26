@@ -214,8 +214,9 @@ export const systemFields = {
     /**
      * `backup`: this instance only keeps copies of other devices and lends its agents to them (core/node-mode.ts):
      * no schedule but the backup, no background runs, no channels or background loops. Unset is `full`.
+     * `relay`: paired-device forwarding only, with no worker or scheduler.
      */
-    mode: z.enum(["full", "backup"]).optional(),
+    mode: z.enum(["full", "backup", "relay"]).optional(),
     acceptWork: z.enum(["off", "read", "write"]).optional(),
     acceptWorkFrom: z.record(z.string().regex(/^[0-9a-f]{16}$/), z.enum(["off", "read", "write"])).optional(),
   }).default({}),

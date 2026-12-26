@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { omemInstallDir, sandboxSupport } from "./sandbox.ts";
+import { omemInstallDir, sandboxSupport, type WorkspaceMounts } from "./sandbox.ts";
+import type { OwnSandbox } from "./own-sandbox.ts";
 
 /** `discard`: what the run writes is dropped when it ends, whatever ends it. */
 export type HomeStore = { root: string; identity: string; home: string; discard?: boolean };
@@ -96,6 +97,14 @@ export const throwawayStore = (store: HomeStore): HomeStore => ({ ...store, root
  */
 export const layeredCaches = (box?: { home: string; homeStore?: HomeStore }) =>
   box?.homeStore ? [".npm", ".cache"].map(rel => join(box.home, rel)).filter(path => existsSync(path)) : [];
+
+/** After preflight, the plan is authoritative. A run id alone gives the owner an inbox
+ * path, even for a turn that never mounted it. A member's run dirs come from the launch env. */
+export function backendWriteDirs(box?: OwnSandbox, workspace?: WorkspaceMounts, env?: NodeJS.ProcessEnv) {
+  if (!box) return [...(workspace?.rw ?? []), env?.OMEM_ARTIFACTS, env?.OMEM_RUN_DIR];
+  const { rw, runDirs } = box.plan.work;
+  return [...rw, runDirs?.runDir, runDirs?.artifactDir, ...layeredCaches(box)];
+}
 
 export function homeLayers(store: HomeStore) {
   return existsSync(store.root) ? call<{ identity: string; bytes: number }[]>(store.root, "list") : [];

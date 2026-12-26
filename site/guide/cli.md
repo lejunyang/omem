@@ -185,6 +185,7 @@ omem git-credential get|store|erase                    # Git 凭据助手，从 
 
 # 本人多台设备配对与互操作
 omem peer invite --label laptop                         # 在常驻机器打印配对码（含所有网卡地址与令牌）
+omem peer mode [full|backup|relay]                       # 查看或设置本机用途，改完运行 omem service restart
 omem peer add <配对码> [--via <中间设备>]                 # 在另一台机器添加配对设备（支持经中间节点转发）
 omem peer back <设备> on|off                             # 开启反向连接：让连不到本机的常驻服务器也能反过来调用本机
 omem peer list | remove <设备>                           # 已配对的设备；移除一台

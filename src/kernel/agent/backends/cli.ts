@@ -9,7 +9,8 @@ import { registerRelayClient, relayUsage } from "../ai/ai-relay-addr.ts";
 import { keyBudget } from "../ai/key-budget.ts";
 import { backendProgram } from "./backend-names.ts";
 import { codexNoPluginPrefetch } from "./codex-launch.ts";
-import { launchSwitches } from "./catalog.ts";
+import { backendWriteDirs } from "../sandbox/sandbox-home.ts";
+import { entryForProfile, launchSwitches, writableRoots } from "./catalog.ts";
 
 const READ_TOOLS = ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite", "mcp__omem"];
 
@@ -36,7 +37,14 @@ function tomlString(s: string) {
 
 export function codexArgs(profile: AgentProfile, req: AgentRequest) {
   const startupArgs = backendProgram(profile) === "codex" ? codexNoPluginPrefetch : [];
-  const args = [...startupArgs, ...profile.args, ...launchSwitches(profile).args, "exec", "--json", "--skip-git-repo-check", ...(req.fullAccess ? ["--dangerously-bypass-approvals-and-sandbox"] : ["--sandbox", req.allowWrites ? "workspace-write" : "read-only"])];
+  const args = [...profile.args, ...startupArgs, ...launchSwitches(profile).args, "exec", "--json", "--skip-git-repo-check", ...(req.fullAccess ? ["--dangerously-bypass-approvals-and-sandbox"] : ["--sandbox", req.allowWrites ? "workspace-write" : "read-only"])];
+  // The outer sandbox has already granted these paths. Keep the CLI's inner sandbox aligned
+  // without opening the backend's state, its login files, or a read-only turn for writing.
+  const box = req.ownSandbox;
+  if (req.allowWrites && !req.fullAccess && !box?.readOnly && (box || accountOf(profile)) && entryForProfile(profile)?.cliSandbox) {
+    const dirs = writableRoots(backendWriteDirs(box, req.workspace, { ...req.mcp?.env, ...req.env }));
+    for (const dir of dirs) if (dir !== req.cwd) args.push("--add-dir", dir);
+  }
   if (!req.persistSession && !req.resumeSessionId) args.push("--ephemeral");
   if (profile.model) args.push("-m", profile.model);
   if (profile.effort) args.push("-c", `model_reasoning_effort=${tomlString(profile.effort)}`);
@@ -84,7 +92,6 @@ export function cliTokens(item: { type?: string; usage?: Record<string, unknown>
 export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e: AgentEvent) => void): Promise<AgentResult> {
   if (req.signal?.aborted) throw new Error("CANCELLED");
   const isClaude = profile.transport === "claude-cli";
-  const args = isClaude ? claudeArgs(profile, req) : codexArgs(profile, req);
   let touch = () => {};
   const usage = relayUsage();
   usage.begin();
@@ -92,7 +99,12 @@ export async function runCli(profile: AgentProfile, req: AgentRequest, emit: (e:
     touch();
     emit({ type: "status", text, ...(keyWait ? { keyWait } : {}) });
   }, { ...req.relay, usage }) : undefined;
-  const child = await (await import("../egress/egress-run.ts")).launchRun(profile, req, (sandbox, ownSandbox) => launch(profile.command, args, { cwd: req.cwd, workspace: req.workspace, ownSandbox, env: { ...launchSwitches(profile).env, ...profile.env, ...keyEnv(profile, relay?.token), ...req.mcp?.env, ...req.env }, sandbox })).catch((error) => {
+  const child = await (await import("../egress/egress-run.ts")).launchRun(profile, req, (sandbox, ownSandbox) => {
+    // Preflight may have withdrawn optional grants from the workspace and the owner's plan.
+    const args = isClaude ? claudeArgs(profile, req) : codexArgs(profile, { ...req, ownSandbox });
+    return launch(profile.command, args, { cwd: req.cwd, workspace: req.workspace, ownSandbox,
+      env: { ...launchSwitches(profile).env, ...profile.env, ...keyEnv(profile, relay?.token), ...req.mcp?.env, ...req.env }, sandbox });
+  }).catch((error) => {
     relay?.close();
     throw error;
   });

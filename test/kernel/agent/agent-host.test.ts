@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { connectHostSocket, detachHostsForShutdown, HostedChild, setHostGraceForTests, sweepAgentHosts, type HostRow } from "../../../src/kernel/agent/host/hosted.ts";
 import { runRole } from "../../../src/kernel/agent/run/runner.ts";
+import { artifactInbox, listArtifacts } from "../../../src/kernel/agent/run/artifacts.ts";
 import { __testHandlers, addRunEvent, createRun, flushRunText, getRun, setRunOutput, markRestarted } from "../../../src/kernel/agent/run/runs.ts";
 import "../../../src/kernel/agent/jobs.ts";
 import { forgetToolTokensForTests } from "../../../src/agents/tools.ts";
@@ -138,7 +139,7 @@ async function omem(home: string, env: Record<string, string>) {
 }
 
 /** The first omem starts a hosted turn; returns once its host has the turn, with what it reported. */
-async function startTurn(env: Record<string, string>, opts: { persist?: boolean; configure?: (app: App) => void } = {}) {
+async function startTurn(env: Record<string, string>, opts: { persist?: boolean; artifacts?: boolean; configure?: (app: App) => void } = {}) {
   const home = mkdtempSync(join(tmpdir(), "omem-host-"));
   const app = await omem(home, env);
   const server = await startServer(app, { port: 0, quiet: true });
@@ -147,7 +148,7 @@ async function startTurn(env: Record<string, string>, opts: { persist?: boolean;
   const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "跨过重启的一轮" });
   await run(app.db, "update runs set status = 'running', started_at = ? where id = ?", new Date().toISOString(), r.id);
   const seen: AgentEvent[] = [];
-  void runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: r.id, onEvent: (e) => dbLater(async () => { seen.push(e); if (opts.persist) await addRunEvent(app, r.id, e.type, e); }) }).catch(() => {});
+  void runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: r.id, artifacts: opts.artifacts, onEvent: (e) => dbLater(async () => { seen.push(e); if (opts.persist) await addRunEvent(app, r.id, e.type, e); }) }).catch(() => {});
   const row = await until(() => one<HostRow>(app.db, "select * from agent_hosts where run_id = ?", r.id));
   let stopped = false;
   const stop = async () => {
@@ -268,8 +269,10 @@ it("tells omem why an agent quit before omem connected: its stderr and exit come
 it("finishes a turn started before a restart under the next omem: same agent process, no new prompt, a tool call made in the gap succeeds", async () => {
   const dir = mkdtempSync(join(tmpdir(), "omem-gap-"));
   const env = { FAKE_MODE: "gap", FAKE_GAP_FILE: join(dir, "go"), FAKE_PROMPT_LOG: join(dir, "prompts.log") };
-  const first = await startTurn(env);
+  const first = await startTurn(env, { artifacts: true });
   await until(() => first.seen.some((e) => e.type === "text" && e.text.includes("第一段")));
+  const inbox = artifactInbox(first.app, first.runId);
+  writeFileSync(join(inbox, "result.txt"), "交付文件");
   await first.stop();
   // The agent goes on while no omem is there: its search waits in the host for the next one.
   writeFileSync(env.FAKE_GAP_FILE, "go");
@@ -277,7 +280,7 @@ it("finishes a turn started before a restart under the next omem: same agent pro
 
   const app = await comeBack(first.home, first.port, env);
   const seen: AgentEvent[] = [];
-  const result = await runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: first.runId, onEvent: (e) => seen.push(e) });
+  const result = await runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: first.runId, artifacts: true, onEvent: (e) => seen.push(e) });
   const out = reply(result.reply);
   expect(out.pid).toBe(first.row.agent_pid);
   expect(out.prompts).toBe(1);
@@ -290,6 +293,9 @@ it("finishes a turn started before a restart under the next omem: same agent pro
   expect(seen.some((e) => e.type === "text" && e.text.includes("第一段"))).toBe(false);
   expect(seen.some((e) => e.type === "text" && e.text.includes("第二段"))).toBe(true);
   expect(seen.some((e) => e.type === "status" && e.text.includes("接回重启前仍在运行"))).toBe(true);
+  expect(await listArtifacts(app, first.runId)).toMatchObject([{ name: "result.txt", source: "agent", createdBy: "coder" }]);
+  expect(seen.filter(e => e.type === "status" && e.text.includes("result.txt"))).toHaveLength(1);
+  expect(existsSync(inbox)).toBe(false);
   // Done: the host and its agent go, and so does their row.
   await until(() => !alive(first.row.host_pid) && !alive(first.row.agent_pid));
   expect(await all(app.db, "select id from agent_hosts")).toEqual([]);
@@ -304,17 +310,22 @@ it("接回来的一轮上下文满了，也写交接换新会话接着做，不�
     setKey(app.home, "example", "example-key");
     app.config.agents.profiles[0] = { ...app.config.agents.profiles[0], model: "ep-example", keyRef: "example", keyVars: ["OMEM_AI_KEY"], keyModels: ["ep-example"], keyLimits: { tpm: 400_000, compactTimes: 0 } };
   };
-  const first = await startTurn(env, { configure: limited });
+  const first = await startTurn(env, { configure: limited, artifacts: true });
   await until(() => first.seen.some((e) => e.type === "tool"));
+  writeFileSync(join(artifactInbox(first.app, first.runId), "handover.txt"), "交接前留下的文件");
   await first.stop();
   const app = await comeBack(first.home, first.port, env);
   limited(app);
   writeFileSync(env.FAKE_GAP_FILE, "go");
   const seen: AgentEvent[] = [];
-  const result = await runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: first.runId, onEvent: (e) => seen.push(e) });
+  const result = await runRole(app, { role: "coder", spaceId: "personal", task: "改退款按钮", runId: first.runId, artifacts: true, onEvent: (e) => seen.push(e) });
   expect(seen.some((e) => e.type === "status" && e.text.includes("接回重启前仍在运行"))).toBe(true);
   expect(result.text).toBe("做完了，共 8 步。");
   expect(seen.flatMap((e) => e.type === "text" ? [e.text] : []).join("")).toBe("做完了，共 8 步。");
+  expect(await listArtifacts(app, first.runId)).toMatchObject([{ name: "handover.txt", source: "agent" }]);
+  const receipts = seen.filter(e => e.type === "status" && e.text.includes("handover.txt"));
+  expect(receipts).toHaveLength(1);
+  expect(seen.indexOf(receipts[0])).toBeGreaterThan(seen.findLastIndex(e => e.type === "text"));
   const [, ask, second] = readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string);
   expect(ask).toContain("写一份交接");
   expect(second).toMatch(/<handover>\n交接：做到第 \d+ 步\n<\/handover>/);

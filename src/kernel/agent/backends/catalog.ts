@@ -2,7 +2,7 @@ import type { QuotaCommand } from "../accounts/quota-command.ts";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import type { AgentProfile } from "../../../core/config.ts";
 import { commandExists } from "../host/spawn.ts";
 
@@ -72,6 +72,9 @@ export type CatalogEntry = {
    * folders omem tells the backend are writable; a backend without it is left to a real session.
    */
   commandSandbox?: string[];
+  /** The native CLI supports exec --add-dir and can verify the same roots with this subcommand.
+   * The ACP adapter and the CLI can share an account without sharing a command line. */
+  cliSandbox?: string[];
   /**
    * How the plan's usage limits of the logged-in account can be read (agents/quota.ts):
    * `codex-app-server` asks `codex app-server` (account/rateLimits/read), `claude-usage` runs the
@@ -138,12 +141,12 @@ const DEVICE_CODE = "\\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\\b";
 // traex 0.221, agy), or the adapter's source where it could not run (gemini-cli 0.70). The others are not known yet.
 export const acpCatalog: CatalogEntry[] = [
   {
-    id: "codex", promptUsage: "turn", commandSandbox: ["sandbox"], launchConfig: { env: "CODEX_CONFIG", model: "model", effort: "model_reasoning_effort" }, egressHosts: ["api.openai.com","chatgpt.com","auth.openai.com"], name: "Codex", command: "codex-acp", npm: "@agentclientprotocol/codex-acp", model: "gpt-6.1-sol", effort: "low", sessionHistory: { format: "codex-rollout", root: "~/.codex", env: "CODEX_HOME" }, quota: "codex-app-server", skills: { read: ["${CODEX_HOME:-~/.codex}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
+    id: "codex", promptUsage: "turn", cliSandbox: ["sandbox"], launchConfig: { env: "CODEX_CONFIG", model: "model", effort: "model_reasoning_effort" }, egressHosts: ["api.openai.com","chatgpt.com","auth.openai.com"], name: "Codex", command: "codex-acp", npm: "@agentclientprotocol/codex-acp", model: "gpt-6.1-sol", effort: "low", sessionHistory: { format: "codex-rollout", root: "~/.codex", env: "CODEX_HOME" }, quota: "codex-app-server", skills: { read: ["${CODEX_HOME:-~/.codex}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
     account: { cli: "codex", env: { CODEX_HOME: "{home}/.codex" }, dirs: [".codex"], owns: [".codex"], login: { args: ["login", "--device-auth"], url: LOGIN_URL, code: DEVICE_CODE, timeoutMs: 900_000 }, status: { args: ["login", "status"], user: "(?:as|account:?)\\s+([^\\s()]+@[^\\s()]+|[^\\s()]+)" }, logout: { args: ["logout"] } },
   },
   // headless_queue_status: traex reports the provider queue as session_info_update._meta.trae.queueStatus.
   {
-    id: "traex", promptUsage: "turn", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], ownMemoryOff: { args: ["-c", "features.memories=false"] }, extraWritable: "codex-permissions", commandSandbox: ["sandbox", "linux"], archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
+    id: "traex", promptUsage: "turn", statePaths: ["${TRAE_HOME:-~/.trae}"], name: "TraeX", command: "traex", args: ["acp", "serve", "-c", "features.headless_queue_status=true"], ownMemoryOff: { args: ["-c", "features.memories=false"] }, extraWritable: "codex-permissions", commandSandbox: ["sandbox", "linux"], cliSandbox: ["sandbox", "linux"], archiveArgs: ["archive"], previousArgs: [["acp", "serve"]], model: "gpt-6.1-sol", effort: "low", install: "安装 TraeX CLI", skills: { read: ["${TRAE_HOME:-~/.trae}/skills", "~/.agents/skills"], write: "~/.agents/skills" },
     structuredQueue: true, tokenHistory: { format: "codex-rollout", root: "~/.trae", env: "TRAE_HOME", subdir: "cli" },
     quota: { command: "traex", args: ["debug", "models", "--remote"], skipLoadAbove: 200, mapping: {
       items: ["models"], model: ["slug"],
@@ -340,13 +343,39 @@ export function launchSwitches(profile: Pick<AgentProfile, "source" | "id" | "co
   return { args: [...memory.args, ...(inTurn?.args ?? [])], env: { ...memory.env, ...inTurn?.env } };
 }
 
+/** Only absolute, non-root directories selected by the host can become additional write roots. */
+export function writableRoots(dirs: (string | undefined)[]) {
+  return [...new Set(dirs.filter((d): d is string => !!d && /^\/[^/]/.test(d) && !/(?:^|\/)\.{1,2}(?:\/|$)|[\x00-\x1f]/.test(d)))];
+}
+
 /** Launch args that let the agent's own sandbox write the folders omem's lets this run write (extraWritable). */
 export function extraWritableArgs(profile: Pick<AgentProfile, "source" | "id" | "command">, dirs: (string | undefined)[]): string[] {
-  const paths = [...new Set(dirs.filter((d): d is string => !!d && d.startsWith("/") && d !== "/" && !/[\x00-\x1f]/.test(d)))];
+  const paths = writableRoots(dirs);
   if (entryForProfile(profile)?.extraWritable !== "codex-permissions" || !paths.length) return [];
   // JSON strings are TOML basic strings for these (no control characters).
   return ["-c", 'default_permissions="omem"', "-c", 'permissions.omem.extends=":workspace"',
     "-c", `permissions.omem.filesystem={${paths.map(p => `${JSON.stringify(p)}="write"`).join(",")}}`];
+}
+
+export const nodeLauncher = (command: string) => /^(?:node|nodejs)(?:\.exe)?$/i.test(basename(command));
+
+/** The fixed path of a CLI installed as a Node script. Never forward an arbitrary
+ * configured command line to the unattended check (it may start a real session). */
+export function cliScript(profile: AgentProfile) {
+  const [file] = profile.args;
+  if (profile.transport === "codex-cli" && nodeLauncher(profile.command) &&
+    profile.args.length === 1 && file && isAbsolute(file) && /\.[cm]?js$/i.test(file)) return file;
+}
+
+/** Mirror exec's workspace-write and --add-dir. The CLI's sandbox subcommand accepts config, not exec flags. */
+export function commandSandboxArgs(profile: AgentProfile, dirs: (string | undefined)[]) {
+  const entry = entryForProfile(profile);
+  if (profile.transport === "codex-cli" && entry?.cliSandbox) {
+    const script = cliScript(profile);
+    if (!script && (profile.args.length || nodeLauncher(profile.command))) return;
+    return [...(script ? [script] : []), ...entry.cliSandbox, "-c", 'sandbox_mode="workspace-write"', "-c", "sandbox_workspace_write.writable_roots=" + JSON.stringify(writableRoots(dirs))];
+  }
+  if (profile.transport === "acp" && entry?.commandSandbox) return [...entry.commandSandbox, ...extraWritableArgs(profile, dirs)];
 }
 
 /** A saved profile with the catalog's current default args when it still has an earlier default. */

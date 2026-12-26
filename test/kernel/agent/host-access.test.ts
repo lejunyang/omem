@@ -11,6 +11,8 @@ import { policySchema } from "../../../src/kernel/agent/ai/ai-policy-schema.ts";
 import { hostAccess, processAccessDigest, restoreAccount } from "../../../src/kernel/agent/host/host-access.ts";
 import { policyScope } from "../../../src/kernel/agent/prompt/ai-policy.ts";
 import { planSpaceWork } from "../../../src/kernel/agent/run/profiles.ts";
+import type { PreparedRun } from "../../../src/kernel/agent/run/prepare.ts";
+import { sessionKeys } from "../../../src/kernel/agent/session/live.ts";
 import { accountOf, setSandboxSupportForTests } from "../../../src/kernel/agent/sandbox/sandbox.ts";
 import { issueToolToken, revokeToolToken } from "../../../src/kernel/tools/tokens.ts";
 import { testApp } from "../../helpers.ts";
@@ -74,6 +76,25 @@ it("成员自己的登录接回后仍是原来的账号，停用成员后不再�
   await expect(resume()).rejects.toThrow();
 });
 
+it("同一成员同一后端更换登录令牌或目录后，旧进程不再匹配，托管记录不含登录值", async () => {
+  await login();
+  const plan = await memberAccountPlan(app, member, profile, true, false, "own");
+  if (plan.kind !== "ready") throw new Error(plan.reason);
+  const account = accountOf(plan.profile)!;
+  account.env = { LOGIN_DIR: account.home, ACCESS_TOKEN: "fixture-first" };
+  const saved = await savedAccess(member, plan.profile);
+  expect(JSON.stringify(saved)).not.toContain("fixture-first");
+  expect(JSON.stringify(saved)).not.toContain(account.home);
+  const resumed = await restoreAccount(app, request, profile, saved, "wiki-write");
+  const next = accountOf(resumed)!;
+  next.env = { ACCESS_TOKEN: "fixture-first", LOGIN_DIR: next.home };
+  expect((await savedAccess(member, resumed)).digest).toBe(saved.digest);
+  next.env.ACCESS_TOKEN = "fixture-second";
+  expect((await savedAccess(member, resumed)).digest).not.toBe(saved.digest);
+  next.env = { ...account.env, LOGIN_DIR: next.home + "/other" };
+  expect((await savedAccess(member, resumed)).digest).not.toBe(saved.digest);
+});
+
 it("本人在成员个人空间整理材料时恢复成员的账号，扩大读取范围或关闭空间账号选项后拒绝", async () => {
   await login();
   const input = { ...request, userId: "owner" };
@@ -103,6 +124,23 @@ it("按任务类别借用本人登录，接回时核对该类别是否仍允许�
   expect((await savedAccess(member, await resume())).digest).toBe(saved.digest);
   app.config.agents.policy = rule(false);
   await expect(resume()).rejects.toThrow();
+});
+
+it("前台进程只在授权相同的轮次之间复用，空间或外部工具变化后重新启动", async () => {
+  const { liveKey } = sessionKeys(app, undefined, "assistant", "owner", false, false);
+  const key = async (spaces: string[], extraMcp = {}, tools = ["search"]) => {
+    const token = issueToolToken({ actor: "agent", userId: "owner", runId: null, spaceId, spaces, tools: new Set(tools),
+      processAccess: processAccessDigest(profile, { extraMcp }) });
+    try { return await liveKey({ profile, cwd: ".", token } as PreparedRun); }
+    finally { await revokeToolToken(token); }
+  };
+  const first = await key([spaceId, "other"]);
+  // Per-turn tool restrictions travel with the renewed token, not the process.
+  expect(await key(["other", spaceId], {}, [])).toBe(first);
+  expect(await key([spaceId])).not.toBe(first);
+  const changed = await key([spaceId, "other"], { example: { command: "demo", env: { EXAMPLE: "fixture-secret" } } });
+  expect(changed).not.toBe(first);
+  expect(changed).not.toContain("fixture-secret");
 });
 
 it("后端配置只核对进程的权限和身份，常规运行参数变化不影响接回", () => {

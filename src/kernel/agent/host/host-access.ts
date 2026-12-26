@@ -50,6 +50,8 @@ function accessDigest(ctx: ToolContext, profile: AgentProfile | undefined, sourc
     account: account && {
       user: account.userId, backend: account.backend, home: account.home, hide: sorted(account.hide), ro: sorted(account.ro),
       masked: sorted(account.masked), state: sorted(account.backendState), borrowed: account.borrowed,
+      // sandboxEnv applies the account's login paths and native token after profile.env.
+      env: Object.keys(account.env).length ? Object.entries(account.env).sort(([a], [b]) => a.localeCompare(b)) : undefined,
     },
   }));
 }

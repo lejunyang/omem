@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { answerAsk, createAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
+import { answerAsk, cancelAsk, createAsk, listAsks } from "../../../src/kernel/asks/asks.ts";
 import { commandGate } from "../../../src/kernel/agent/commands/command-gate.ts";
 import { answerOf, signalDecision } from "../../../src/kernel/agent/command-gate/requests.ts";
 import { run } from "../../../src/core/db.ts";
@@ -45,6 +45,18 @@ it("an answer that comes while the command is getting to its wait is neither mis
     await run(app.db, "update asks set context=json_set(context,'$.grantUntil','2099-01-01T00:00:00.000Z') where id=?", half);
     signalDecision({ id: half, status: "answered", approved: true } as never);
     expect((await second)?.approved).toBe(true);
+    expect((await answerOf(app, half, 5000))?.approved).toBe(true);
+
+    // Cancellation has no answer handler. All current callers wake, and later callers see the same outcome.
+    const closed = await open({}), count = app.events.listenerCount("outlet-close");
+    const a = answerOf(app, closed, 5000), b = answerOf(app, closed, 5000);
+    expect(await settled(a)).toBe(false);
+    await cancelAsk(app, closed, "任务已结束");
+    for (const card of await Promise.all([a, b, answerOf(app, closed, 5000)]))
+      expect(card).toMatchObject({ status: "cancelled", result: "任务已结束" });
+    expect(app.events.listenerCount("outlet-close")).toBe(count);
+    expect(await answerOf(app, half, 5000, AbortSignal.abort())).toBeNull();
+    await cancelAsk(app, half);
     expect((await answerOf(app, half, 5000))?.approved).toBe(true);
 
     // A refusal grants nothing, so there is nothing more to wait for; nobody answering is null.

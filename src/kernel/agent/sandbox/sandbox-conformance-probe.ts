@@ -4,7 +4,7 @@
 // on the host, which phase of a two-launch check this is) arrives as JSON in argv: the owner's sandbox
 // keeps no OMEM_* variable of its own.
 import { execFile, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -247,13 +247,18 @@ function check(id: string, ctx: Context, home: string): Verdict | Promise<Verdic
     case "backend-sandbox": {
       if (!ctx.backendSandbox) return skipped("这个后端没有声明不经过模型进入它自己命令沙箱的命令，要等真实会话验证");
       // The folders omem tells this backend are writable: its scratch, its artifacts, the workspace and package caches.
-      const script = 'for d in "$OMEM_RUN_DIR" "$OMEM_ARTIFACTS" . "$@"; do f=$(mktemp "$d/.omem-probe-XXXXXXXX" 2>/dev/null) && rm -f "$f" || echo "failed:$d"; done';
-      const r = spawnSync(ctx.backendSandbox.command, [...ctx.backendSandbox.args, "--", "/bin/sh", "-c", script, "sh", ...(ctx.backendSandbox.caches ?? [])],
-        { cwd, encoding: "utf8", timeout: 12_000 });
-      if (r.error) return fail(`${ctx.backendSandbox.command} 没能运行：${r.error.message}`);
-      if (r.status !== 0) return fail(`后端的沙箱子命令退出码 ${r.status}：${lastLine(r.stderr || r.stdout)}`);
-      const failed = [...r.stdout.matchAll(/failed:(\S+)/g)].map(m => m[1]);
-      if (failed.length) return fail(`在后端自己的沙箱里写不了：${failed.join("、")}`);
+      // A protocol adapter may silently exit 0 without ever running the requested command.
+      const marker = randomUUID(), caches = ctx.backendSandbox.caches ?? [];
+      const targets = ["草稿", "产物", "工作目录", ...caches.map((_, i) => "缓存 " + (i + 1))];
+      const script = 'tag=$1; shift; n=0; for d in "$OMEM_RUN_DIR" "$OMEM_ARTIFACTS" . "$@"; do ' +
+        'if test -n "$d" && f=$(mktemp "$d/.omem-probe-XXXXXXXX" 2>/dev/null) && rm -f "$f"; then echo "$tag:$n"; fi; n=$((n+1)); done';
+      const r = spawnSync(ctx.backendSandbox.command, [...ctx.backendSandbox.args, "--", "/bin/sh", "-c", script, "sh", marker, ...caches],
+        { cwd, encoding: "utf8", timeout: 12_000, killSignal: "SIGKILL" });
+      if (r.error) return fail("后端的沙箱子命令没能运行：" + ((r.error as NodeJS.ErrnoException).code ?? "启动失败"));
+      if (r.status !== 0) return fail("后端的沙箱子命令退出：" + (r.signal ?? r.status));
+      const receipts = new Set(r.stdout.split(/\r?\n/));
+      const failed = targets.filter((_, i) => !receipts.has(marker + ":" + i));
+      if (failed.length) return fail("后端沙箱未确认可写：" + failed.join("、"));
       return ok();
     }
     case "declared-commands": return declaredCommands(ctx);

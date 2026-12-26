@@ -12,6 +12,9 @@ import type { App } from "../../core/app.ts";
  */
 export const backupOnly = (app: App) => app.config.node.mode === "backup";
 
+/** A relay has no local work queue, even for interactive requests and backups. */
+export const relayOnly = (app: App) => app.config.node.mode === "relay";
+
 /**
  * Background runs a backup-only instance still starts. A trial is the owner's own device asking for
  * this machine (its system, its desktop): nothing of this instance's own. Work from another device's
@@ -23,4 +26,4 @@ export const BACKUP_RUNS: ReadonlySet<string> = new Set(["peer-trial"]);
 export const BACKUP_SCHEDULES: ReadonlySet<string> = new Set(["peer-backup"]);
 
 /** Whether this schedule kind is held back by the instance's mode (scheduler.ts: not fired, not made up for). */
-export const scheduleHeld = (app: App, kind: string) => backupOnly(app) && !BACKUP_SCHEDULES.has(kind);
+export const scheduleHeld = (app: App, kind: string) => relayOnly(app) || (backupOnly(app) && !BACKUP_SCHEDULES.has(kind));

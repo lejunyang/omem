@@ -74,18 +74,19 @@ it("远端拒绝读取，插件识别或助手报告后都不再请主人批准�
   const report = await reportCommandTrouble(ctx, { command, args, kind: "denied", why: "仓库拒绝读取" });
   expect(report).toContain("读取权限");
   expect(report).not.toMatch(/写操作|原样再运行|自己的登录/);
-  expect(deniedWrite(userId, "corp:git", args)).toBe(false);
+  expect(deniedWrite(userId, "corp:git", command, args)).toBe(false);
   // Retrying still goes through the Git executor, never a generic owner-login fallback.
   expect(await credentialExecution(ctx, credentialCommand(command, args)!, args, () => true, new AbortController().signal, true)).toBeUndefined();
 
   const refused = (args: string[]) => credentialOutcome(app, userId, runId, { command, args, code: 128, output: "refused" });
   for (const read of [["-C", "repo", "ls-remote", "origin", "refs/heads/main"], ["fetch", "origin", "push"], ["clone", repo]]) {
     expect((await refused(read)).notice).toContain("读取权限");
-    expect(deniedWrite(userId, "corp:git", read)).toBe(false);
+    expect(deniedWrite(userId, "corp:git", command, read)).toBe(false);
   }
   const push = ["-C", "repo", "push", "origin", "main"];
   expect((await refused(push)).notice).toContain("写操作");
-  expect(deniedWrite(userId, "corp:git", push)).toBe(true);
+  expect(deniedWrite(userId, "corp:git", command, push)).toBe(true);
+  expect(deniedWrite(userId, "corp:git", "other", push)).toBe(false);
 });
 
 it("成员的运行里提交署他的名，主人的运行不改", async () => {

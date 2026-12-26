@@ -8,9 +8,7 @@ import { answerAsk, listAsks } from "../../../../src/kernel/asks/asks.ts";
 import { accountHome } from "../../../../src/kernel/agent/accounts/accounts.ts";
 import { commandGate } from "../../../../src/kernel/agent/commands/command-gate.ts";
 import { ownerLendLine } from "../../../../src/kernel/agent/credentials/credential-execution.ts";
-import { noteOwnerLent, takeOwnerLent } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
-import { digest } from "../../../../src/kernel/agent/commands/operation-policy.ts";
-import { knownAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
+import { knownAccess, recordAccess } from "../../../../src/kernel/agent/credentials/credential-access.ts";
 import { credentialHold, inviteCredential, registerCredential, setCredentialSharing, startCredentialLogin } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { credentialWaits } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -71,6 +69,45 @@ it("只读查询按出借范围用本机的短期登录，成员回调和写操�
     await gate(["edit"], {}, own);
     expect(machine).toHaveBeenCalledTimes(3);
   } finally { await revokeToolToken(own); }
+});
+
+it.each([false, true])("本人短期凭据先复核旧拒绝，缺登录时按设置借用，不能直接交给垫片（动态查询 %s）", async dynamic => {
+  drop();
+  const scope = dynamic ? "query:sample" : resource;
+  const machine = vi.fn(async () => ({ FIXTURE_TOKEN: "fixture-machine-access" }));
+  const member = vi.fn(async () => ({ FIXTURE_TOKEN: "fixture-reader-access" }));
+  setDrop(await registerCredential("fixture", { id: "account", name: "示例账号", login, precheck: verify,
+    provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], loginEnv: ["FIXTURE_TOKEN"],
+      resource: [{ key: "project:{option.project}", match: {} }], memberCommandEnv: member, ownerCommandEnv: machine,
+      describe: dynamic ? () => ({ op: "inspect", effect: "read", dynamic: true, resource: scope }) : undefined }] },
+  }, () => ({}), app));
+  const id = (await createRun(app, { userId: "owner", kind: "ask", spaceId: "personal", title: "查询", input: {} })).id;
+  const owner = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: "owner", runId: id, spaceId: "personal", spaces: [], tools: new Set() });
+  try {
+    await recordAccess(app, kind, scope, "owner", false, id);
+    await run(app.db, "update credential_access set observed_at=? where user_id=? and kind=?", new Date(Date.now() - 360_000).toISOString(), "owner", kind);
+    verify.mockResolvedValue({ allowed: true, verifiedRead: true });
+    const fresh = await gate(args, {}, owner);
+    expect(verify).toHaveBeenCalledWith(expect.objectContaining({ userId: "owner" }),
+      { resource: scope, user: "owner", command: dynamic ? { name, args } : undefined });
+    expect(fresh.execution?.code, JSON.stringify(fresh)).toBe(0);
+    expect(JSON.parse(Buffer.from(fresh.execution.stdout, "base64").toString()).machineLogin).toBe(true);
+    await run(app.db, "update credential_holds set state='missing' where user_id=? and kind=?", "owner", kind);
+    const missing = await gate(args, {}, owner);
+    expect(missing).toMatchObject({ decision: "deny", message: expect.stringContaining("没有可用的示例账号登录") });
+    expect(machine).toHaveBeenCalledOnce();
+    expect(member).not.toHaveBeenCalled();
+    if (!linuxSandbox) return;
+    await hold("reader", "all");
+    verify.mockClear();
+    const lent = await gate(args, {}, owner);
+    expect(lent.execution?.code, JSON.stringify(lent)).toBe(0);
+    expect(JSON.parse(Buffer.from(lent.execution.stdout, "base64").toString()).ownCommandLogin).toBe(true);
+    expect(verify.mock.calls.map(([ctx, req]) => [ctx.userId, req.user, req.resource, req.command])).toEqual(
+      (dynamic ? ["owner", "reader"] : ["owner"]).map(target => ["reader", target, scope, { name, args }]));
+    expect(machine).toHaveBeenCalledOnce();
+    expect(member).toHaveBeenCalledOnce();
+  } finally { await revokeToolToken(owner); }
 });
 
 it("本人在会话里说这一轮用他的登录：成员的只读命令不先试自己的登录，兜底关着也直接用本人的；写命令不受影响", async () => {
@@ -507,13 +544,24 @@ it("本人在命令审批卡上已经同意借出自己的登录：执行时不�
     payload: { command: name, args: write, code: 0, output: JSON.stringify({ code: "DENIED" }) } });
   // Refused on his own login: a card to the owner says approving lends the owner's login for this call.
   expect(await ownerLendLine(app, ctx, name, write)).toContain("批准就用你的");
-  noteOwnerLent(runId, digest(write));
-  const ran = await gate(write);
+  app.config.security.operationRules = [{ id: "writes", revision: 1, enabled: true, action: "approve",
+    approval: { reuse: "window", waitSeconds: 3 }, match: { kind: "command", executable: name } }];
+  const attempt = gate(write);
+  const card = await vi.waitFor(async () => {
+    const ask = (await listAsks(app, { status: "pending" })).find(a => a.handler === "command-gate");
+    expect(ask?.question).toContain("批准就用你的");
+    return ask!;
+  });
+  // A channel may approve without an option index. A combined approval is still for one execution.
+  await answerAsk(app, card.id, { by: "owner", approved: true });
+  const ran = await attempt;
   expect(ran.execution?.code, JSON.stringify(ran)).toBe(0);
+  expect(ran).not.toHaveProperty("ownerWrite");
   expect(Buffer.from(ran.execution.stdout, "base64").toString()).toContain("sample-owner");
   expect((await listAsks(app, { userId: "owner", status: "pending" })).filter((x) => x.handler === "credential-owner-write")).toHaveLength(0);
-  // Taken once: lent on another call it is not.
-  expect(takeOwnerLent(runId, write)).toBe(false);
+  const [saved] = await all<{context: string}>(app.db, "select context from asks where id=?", card.id);
+  expect(JSON.parse(saved!.context)).toMatchObject({ used: 1, reuse: "once" });
+  expect(await all(app.db, "select 1 from audit_events where action='credentials.owner-write'")).toHaveLength(1);
 });
 
 it("审批卡发给本人时，若这条写命令已因成员自己没权限被拒，这张卡就是借账号的卡：写明借出，只能批这一次，批了不再另问", async () => {
@@ -531,7 +579,18 @@ it("审批卡发给本人时，若这条写命令已因成员自己没权限被�
     expect(card.options.map((o) => o.label)).toEqual(["只这一次"]);
     await answerAsk(app, card.id, { by: "owner", approved: true, choice: 0 });
     await vi.waitFor(async () => expect(await all(app.db, "select actor, action from audit_events where action = 'operation.approve'")).toHaveLength(1));
-    expect(takeOwnerLent(runId, write)).toBe(true);
+    // The owner approved, but no call for this working directory consumed that card.
+    // Changing to an allow rule must not attach their login to the next invocation.
+    app.config.security.operationRules = [];
+    const attempt = gate(write);
+    const separate = await vi.waitFor(async () => {
+      const current = (await listAsks(app, { status: "pending" })).find(a => a.handler === "credential-owner-write");
+      expect(current).toBeDefined();
+      return current!;
+    });
+    await answerAsk(app, separate.id, { by: "owner", choice: 1 });
+    expect((await attempt).decision).toBe("deny");
+    expect(await all(app.db, "select 1 from audit_events where action='credentials.owner-write'")).toHaveLength(0);
   } finally { app.config.security.operationRules = []; }
 });
 

@@ -69,9 +69,10 @@ export async function reportCredentialTrouble(ctx: ToolContext & { runId: string
     return "没有证据确认这次查询是登录或权限问题，保留原错误，不切换账号、不发登录提醒。";
   }
   if (plugin && (plugin.reason === "failed" || plugin.reason === "ok")) {
-    await addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，${entry.method.name}的插件判断不是：${plugin.why ?? (plugin.reason === "ok" ? "这次执行成功了" : "别的失败")}`.slice(0, 600),
+    const why = last.holder === requester ? plugin.why : undefined;
+    await addRunEvent(app, runId, "status", { text: `Agent 报告 ${words} ${KIND_TEXT[said]}，${entry.method.name}的插件判断不是：${why ?? (plugin.reason === "ok" ? "这次执行成功了" : "别的失败")}`.slice(0, 600),
       commandTrouble: { executionId: last.executionId, kind: entry.method.kind, holder: last.holder, reason: said, plugin: plugin.reason } });
-    return `${entry.method.name}的插件看了这次输出，判断${plugin.reason === "ok" ? "这次执行没有失败" : "不是没登录、登录过期或没权限"}${plugin.why ? "：" + plugin.why : ""}。omem 没有按“${KIND_TEXT[said]}”处理，照常处理这次失败。`;
+    return `${entry.method.name}的插件看了这次输出，判断${plugin.reason === "ok" ? "这次执行没有失败" : "不是没登录、登录过期或没权限"}${why ? "：" + why : ""}。omem 没有按“${KIND_TEXT[said]}”处理，照常处理这次失败。`;
   }
   const judged = plugin?.reason === "failed" || plugin?.reason === "ok" ? undefined : plugin?.reason;
   const reason: CommandTrouble["reason"] = judged ?? said;

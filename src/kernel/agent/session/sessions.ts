@@ -305,7 +305,7 @@ export async function threadTurn(ctx: RunContext, threadId: string, messages: Th
   };
   // A reply never waits for a model slot, but it counts against the model's load (released with the run).
   holdForRun(app, prep.profile, ctx.run.id);
-  const { keyOf, liveKey, cloudKey } = sessionKeys(mine, label, userId, specified, approvedStep);
+  const { keyOf, liveKey, cloudKey } = sessionKeys(app, mine, label, userId, specified, approvedStep);
   const sessionKey = keyOf(prep) + cloudKey(prep);
   const tooLong = (mine?.turns ?? 0) >= maxTurns;
   const doubleHistory = !promptOverride ? await pairHistory(app, ctx.run.id) : undefined;
@@ -628,10 +628,10 @@ ${WAKE_NOTE}`
       networkAttempt = await beginNetworkAttempt(app, used, { signal: ctx.signal, runId: ctx.run.id, stop: async () => { networkStopped = live.get(threadId)?.handle.stopped; await release(threadId); } });
       curPrep.profile = networkAttempt.profile;
       const openSession = async (selected: typeof prep, signal: AbortSignal, resumeSessionId?: string): Promise<Live> => {
-        const { profile, cwd } = selected;
         // The process outlives this turn: each request asks which turn it is on (a wake-up later is no answer).
         const turn = { runId: ctx.run.id };
         try {
+          const { profile, cwd } = selected, key = await liveKey(selected);
           const handle = await openAcp(profile, {
             app, cwd, signal, resumeSessionId, env: await networkEnvironment(app, profile), strictSelection,
             host: { runId: ctx.run.id, slot: hostSlot },
@@ -641,7 +641,7 @@ ${WAKE_NOTE}`
             acpWritable: selected.acpWritable, system: selected.system, queueTimeoutMs: app.config.agents.queueTimeoutMinutes * 60_000,
             relay: answerRelay(() => answeringNow(turn.runId)),
           }, (a) => dbLater(() => emit(a)));
-          const session = { threadId, person, key: liveKey(selected), handle, token: selected.token, lastUsed: Date.now(), busy: true, turn };
+          const session = { threadId, person, key, handle, token: selected.token, lastUsed: Date.now(), busy: true, turn };
           live.set(threadId, session);
           return session;
         } catch (e) {
@@ -650,7 +650,7 @@ ${WAKE_NOTE}`
         }
       };
       let l = step === 0 ? live.get(threadId) : undefined;
-      if (l && (curPrep.isolation.box || accountOf(used) || !person || l.person !== person || l.key !== liveKey(curPrep) || !l.handle.alive() || tooLong)) {
+      if (l && (curPrep.isolation.box || accountOf(used) || !person || l.person !== person || l.key !== await liveKey(curPrep) || !l.handle.alive() || tooLong)) {
         await release(threadId);
         l = undefined;
       }

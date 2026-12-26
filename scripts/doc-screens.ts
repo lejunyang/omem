@@ -3025,6 +3025,20 @@ async function prepareRemoteDemo(page: Page) {
   });
 }
 
+async function deviceSettings(p: Page, relay = false) {
+  await p.route("**/api/peers", async (route) => {
+    const data = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...data, node: "studio", urls: ["http://192.0.2.10:4317"] } });
+  });
+  await p.route("**/api/settings", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const data = await (await route.fetch()).json();
+    data.home = "~/.omem";
+    if (relay) data.config.node = { ...data.config.node, mode: "relay" };
+    await route.fulfill({ json: data });
+  });
+}
+
 const shots: { name: string; path: string; width?: number; dark?: boolean; space?: string; init?: Record<string, string>; before?: (page: Page) => Promise<void>; prepare?: (page: Page) => Promise<void> }[] = [
   { name: "item-flow", path: `/items/${flowItem.id}`, width: 1440, prepare: async (p) => { await p.getByRole("region", { name: "事项流程", exact: true }).scrollIntoViewIfNeeded(); } },
   // 流程里的插件: the checks of `local-check` on the flows page, and the item the check stopped (its card on top).
@@ -3387,18 +3401,15 @@ const shots: { name: string; path: string; width?: number; dark?: boolean; space
   } },
   // 设置 → 设备 → 接别的设备派来的活: this machine takes read-only work; lab-mac is set apart to take none.
   // This machine's own name and addresses are answered with made-up ones (the page head of the 设备 tab shows them).
-  { name: "settings-devices-work", path: "/settings?card=accept-work", before: async (p) => {
-    await p.route("**/api/peers", async (route) => {
-      const data = await (await route.fetch()).json();
-      await route.fulfill({ json: { ...data, node: "studio", urls: ["http://192.0.2.10:4317"] } });
-    });
-    await p.route("**/api/settings", async (route) => {
-      if (route.request().method() !== "GET") return route.fallback();
-      const data = await (await route.fetch()).json();
-      data.home = "~/.omem";
-      await route.fulfill({ json: data });
-    });
-  }, prepare: async (p) => {
+  { name: "settings-node-mode", path: "/settings?card=node-mode", before: async p => {
+    await deviceSettings(p, true);
+    await p.route("**/api/peers/*/status", route => route.fulfill({ json: { online: true, ms: 12, agents: [] } }));
+  }, prepare: async p => {
+    const card = p.locator("#set-node-mode");
+    await card.getByRole("radio", { name: "纯中继" }).waitFor();
+    await card.evaluate(el => el.scrollIntoView({ block: "start" }));
+  } },
+  { name: "settings-devices-work", path: "/settings?card=accept-work", before: deviceSettings, prepare: async (p) => {
     const card = p.locator("#set-accept-work");
     await card.locator(".aw-row").first().waitFor();
     await card.getByRole("radiogroup", { name: "接不接别的设备派来的活" }).getByRole("radio", { name: "只接只读" }).click();

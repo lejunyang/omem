@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { newShare } from "../../../web/src/modules/remote/lib/queries.ts";
 import { testApp, testLarkConfig, until } from "../../helpers.ts";
 import { createUser, linkIdentity, personalSpaceId } from "../../../src/core/users.ts";
-import { one, run } from "../../../src/core/db.ts";
+import { all, one, run } from "../../../src/core/db.ts";
 import { getRun } from "../../../src/kernel/agent/run/runs.ts";
 import { receive } from "../../../src/kernel/agent/session/inbox.ts";
 import { createThread } from "../../../src/kernel/agent/session/threads.ts";
@@ -167,6 +167,38 @@ it.each([true, false])("handles a shared read from its card using the callback v
   await click("approve");
   expect((await getAsk(app,ask.id)).approved).toBe(approved);
   expect(send.mock.calls.filter(c => c[2] === "fetch")).toHaveLength(approved ? 1 : 0);
+});
+
+it.each(["approve", "reject", "revoke", "token"] as const)("uses the holder's answer during card delivery and rechecks the grant before querying (%s)", async action => {
+  const {app,id,ctx,send,grantId} = await setup();
+  app.config.credentials.lending = "confirm";
+  const emit = app.emit.bind(app);
+  const answered: string[] = [];
+  vi.spyOn(app, "emit").mockImplementation(async event => {
+    if (event.type === "ask" && event.status === "pending") {
+      // Deliver a real answer before createAsk has returned its id to the query.
+      const ask = await getAsk(app, event.id);
+      expect(ask).toMatchObject({ handler: "queries-once", userId: "owner" });
+      expect(send).not.toHaveBeenCalled();
+      const answer = await answerAsk(app, ask.id, { by: "owner", approved: action !== "reject" });
+      answered.push(answer.id);
+      if (action === "token") await revokeToolToken(ctx.token!);
+      if (action === "revoke") await changeGrant(app, "owner", id, {action:"revoke",grantId});
+    }
+    await emit(event);
+  });
+  const result = sharedQuery(ctx, id, input);
+  if (action === "approve") {
+    await expect(result).resolves.toContain("sent");
+    expect(send.mock.calls.map(c => c[2])).toEqual(["tabs", "login-state", "fetch", "login-state"]);
+  } else {
+    await expect(result).rejects.toThrow(action === "reject" ? /拒绝/ : /授权/);
+    expect(send).not.toHaveBeenCalled();
+  }
+  expect(answered).toHaveLength(1);
+  expect(await getAsk(app, answered[0]!)).toMatchObject({ status: "answered", answeredBy: "owner", approved: action !== "reject" });
+  const events = await all<{action:string}>(app.db, "select action from audit_events where actor=? and target=? and action like 'queries.%' order by action", userId, id);
+  expect(events.map(e => e.action)).toEqual([action === "approve" ? "queries.done" : "queries.failed", "queries.start"]);
 });
 
 it("expires a pending single-use grant without making a request", async () => {

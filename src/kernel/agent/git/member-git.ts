@@ -73,7 +73,7 @@ export function worktreeAdmin(tree: string, common: string) {
 }
 
 /** Only the gitdir is writable in the agent namespace. The pointer and receipt stay host-owned. */
-export async function memberGitMount(app: App, actor: string, space: string, tree: string, common: string, branch?: string) {
+export async function memberGitMount(app: App, actor: string, space: string, tree: string, common: string, branch?: string, review?: { base: string; tip: string }) {
   const root = location(app, actor, space);
   const dir = join(root, "git");
   const pointer = join(root, "pointer");
@@ -84,6 +84,8 @@ export async function memberGitMount(app: App, actor: string, space: string, tre
     const ref = git(common, [...args, "symbolic-ref", "-q", "HEAD"]).stdout.trim();
     if (ref && ref !== "refs/heads/" + branch) throw new Error("工作树已切换到其他分支");
     const base = checked(common, [...args, "rev-parse", "HEAD"]);
+    if (review && (review.base !== base || review.tip.length !== base.length || !/^[0-9a-f]+$/.test(review.tip)))
+      throw new Error("评审工作树基点已改变或待评审的提交号无效");
     const format = checked(common, [...args, "rev-parse", "--show-object-format"]);
     mkdirSync(dirname(root), { recursive: true });
     assertPhysicalDirectory(dirname(root));
@@ -99,7 +101,9 @@ export async function memberGitMount(app: App, actor: string, space: string, tre
       checked(tmp, [...local, "config", "user.email", email]);
       checked(tmp, [...local, "symbolic-ref", "HEAD", ref || "refs/heads/work"]);
       checked(tmp, [...local, "update-ref", "HEAD", base]);
-      checked(tmp, [...local, "read-tree", base]);
+      // Branch reviews use reset --soft: keep HEAD at the base, with the reviewed tip
+      // staged. Rebuild from the pinned commit, without copying the host's index or refs.
+      checked(tmp, [...local, "read-tree", review ? review.tip + "^{commit}" : base]);
       writeFileSync(join(tmp, "pointer"), "gitdir: " + dir + "\n");
       save(join(tmp, "state"), { tree, admin, common, ref, base, format });
       renameSync(tmp, root);
@@ -329,7 +333,14 @@ if test "$4" != conflict; then rm -f /member/omem-sync-index; fi
   if (phase === "done" || phase === "abort") save(file, { ...state, base: tip });
 }
 
-export async function receiveMemberGit(app: App, actor: string, space: string, tree: string, message: string, committedOnly = false) {
+/** Only host-authored reasons may be shown to a command caller. Git's stderr can include paths or private configuration. */
+export class MemberGitConflict extends Error {}
+
+/** A repository command's private Git directory disappears after this call. Import and validate
+ * its committed tip before checking for concurrent host changes, so the caller can report an
+ * object ID for recovery. The object stays subject to normal Git garbage collection. */
+export async function receiveMemberGit(app: App, actor: string, space: string, tree: string, message: string,
+  committedOnly: boolean | { onCommandTip: (tip: string) => void } = false) {
   const receipt = readState(app, actor, space);
   if (!receipt) return false;
   const { root, file, state } = receipt;
@@ -341,17 +352,18 @@ export async function receiveMemberGit(app: App, actor: string, space: string, t
     if (realpathSync(tree) !== state.tree) throw new Error("交办工作树已变化");
     const args = ["--git-dir", state.admin, "--work-tree", state.tree];
     const host = (...cmd: string[]) => checked(state.common, [...args, ...cmd]);
+    const conflict = (reason: string) => new MemberGitConflict(reason + (typeof committedOnly === "boolean" ? "，保留成员提交" : ""));
     const verify = () => {
       const ref = git(state.common, [...args, "symbolic-ref", "-q", "HEAD"]).stdout.trim();
       const head = host("rev-parse", "HEAD");
-      if (ref !== state.ref || (head !== state.base && head !== state.pending)) throw new Error("宿主工作树分支或预期基点已变化，保留成员提交");
+      if (ref !== state.ref || (head !== state.base && head !== state.pending)) throw conflict("宿主工作树分支或预期基点已变化");
       const stagedAt = (commit: string) => git(state.common, [...hooksOff, ...args, "diff-index", "--cached", "--quiet", commit, "--"]).ok;
-      if (!stagedAt(state.base) && !(state.pending === head && stagedAt(head))) throw new Error("宿主暂存区已变化，保留成员提交");
+      if (!stagedAt(state.base) && !(state.pending === head && stagedAt(head))) throw conflict("宿主暂存区已变化");
       return head;
     };
-    verify();
+    if (typeof committedOnly === "boolean") verify();
     rmSync(pack, { force: true });
-    await exportPack(state, root, message, pack, committedOnly, await committer(app, actor));
+    await exportPack(state, root, message, pack, !!committedOnly, await committer(app, actor));
     if (!statSync(pack).size) {
       if (verify() !== state.base) throw new Error("成员分支与待接收的提交不一致");
       return true;
@@ -359,6 +371,7 @@ export async function receiveMemberGit(app: App, actor: string, space: string, t
     const tip = await importPack(state, pack);
     if (host("cat-file", "-t", tip) !== "commit") throw new Error("交付对象必须是提交");
     host("merge-base", "--is-ancestor", state.base, tip);
+    if (typeof committedOnly === "object") committedOnly.onCommandTip(tip);
     // Reserve Git's index lock as checkout/add would. Prepare the replacement before moving
     // the ref, and keep the expected tip in the receipt until both updates are durable.
     const index = join(state.admin, "index");

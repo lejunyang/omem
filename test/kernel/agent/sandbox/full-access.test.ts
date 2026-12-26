@@ -3,6 +3,8 @@ import { createSpace } from "../../../../src/core/spaces.ts";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { openAcp, pickMode } from "../../../../src/kernel/agent/acp/acp.ts";
+import { commandSandboxArgs } from "../../../../src/kernel/agent/backends/catalog.ts";
+import type { AgentRequest } from "../../../../src/kernel/agent/types.ts";
 import { claudeArgs, codexArgs } from "../../../../src/kernel/agent/backends/cli.ts";
 import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { readAgentSpec, saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
@@ -26,6 +28,31 @@ describe("完全访问", () => {
     expect(codexArgs(cli, { cwd: ".", prompt: "" })).toContain("read-only");
     const claude = agentProfileSchema.parse({ id: "k", transport: "claude-cli", command: "claude" });
     expect(claudeArgs(claude, { cwd: ".", prompt: "", fullAccess: true }).join(" ")).toContain("--permission-mode bypassPermissions");
+  });
+
+  it("原生 CLI 只给外层沙箱已授权的工作目录、草稿和产物，不把登录或只读挂载给它", () => {
+    const cli = agentProfileSchema.parse({ id: "example", source: "codex", transport: "codex-cli", command: "codex" });
+    const work = { rw: ["/work", "/work/aux a", "/work", "/", "/dir/..", "relative"], ro: ["/read"], runDirs: { runDir: "/scratch", artifactDir: "/output" } };
+    const ownSandbox = { runDir: "/scratch", artifactDir: "/output", readOnly: false, plan: { rw: ["/login"], work } } as AgentRequest["ownSandbox"];
+    const req = { cwd: "/work", prompt: "", ownSandbox, allowWrites: true };
+    const args = codexArgs(cli, req);
+    const added = args.flatMap((a, i) => a === "--add-dir" ? [args[i + 1]] : []);
+    expect(added).toEqual(["/work/aux a", "/scratch", "/output"]);
+    const noInbox = { ...ownSandbox!, plan: { ...ownSandbox!.plan, work: { ...work, runDirs: { runDir: "/scratch" } } } };
+    expect(codexArgs(cli, { ...req, ownSandbox: noInbox, env: { OMEM_ARTIFACTS: "/output" } })).not.toContain("/output");
+    expect(codexArgs(cli, { ...req, fullAccess: true })).not.toContain("--add-dir");
+    expect(codexArgs(cli, { ...req, allowWrites: false })).not.toContain("--add-dir");
+    expect(codexArgs(cli, { ...req, ownSandbox: { ...ownSandbox!, readOnly: true } })).not.toContain("--add-dir");
+    const plain = { ...req, ownSandbox: undefined, workspace: work };
+    expect(codexArgs(cli, plain)).not.toContain("--add-dir");
+    const member = { ...cli, ownAccount: { home: "/account" } };
+    expect(codexArgs(member, plain)).toContain("/work/aux a");
+    expect(codexArgs(member, plain)).not.toContain("/output");
+    expect(codexArgs(member, { ...plain, env: { OMEM_ARTIFACTS: "/member-inbox" } })).toContain("/member-inbox");
+    const sandboxArgs = commandSandboxArgs(cli, [...work.rw, "/scratch", "/output"]);
+    expect(sandboxArgs).toContain('sandbox_mode="workspace-write"');
+    expect(sandboxArgs).toContain('sandbox_workspace_write.writable_roots=["/work","/work/aux a","/scratch","/output"]');
+    expect(commandSandboxArgs({ ...cli, command: "codex-acp", transport: "acp" }, work.rw)).toBeUndefined();
   });
 
   it("an ACP session switches to that mode, or says the backend has none", async () => {
