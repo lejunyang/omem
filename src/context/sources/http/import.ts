@@ -51,7 +51,9 @@ export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
     return saveClip(app, who(req), q(clipSchema, req.body));
   });
   server.post("/api/sources/upload", async (req) => {
-    const { space = "personal", unseen: now } = req.query as { space?: string; unseen?: string };
+    const { space, unseen: now, ingest } = q(z.object({
+      space: z.string().default("personal"), unseen: z.string().optional(), ingest: z.enum(["0", "1", "false", "true"]).optional(),
+    }), req.query);
     await getSpace(app, space);
     const dir = await mkdtemp(join(tmpdir(), "omem-up-"));
     const results: { name: string; id?: string; status?: string; error?: string; held?: true }[] = [];
@@ -71,7 +73,7 @@ export function registerSourceImportRoutes(server: FastifyInstance, app: App) {
       await rm(dir, { recursive: true, force: true });
     }
     const ids = results.filter((r) => r.id && r.status !== "unchanged").map((r) => r.id!);
-    const ingest = await scheduleIngest(app, space, ids);
-    return { results, ingestRun: ingest?.id ?? null };
+    const job = ingest !== "0" && ingest !== "false" && ids.length ? await scheduleIngest(app, space, ids) : null;
+    return { results, ingestRun: job?.id ?? null };
   });
 }

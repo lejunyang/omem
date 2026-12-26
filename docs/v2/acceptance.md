@@ -1891,6 +1891,7 @@ pnpm run dev                # 打开 http://localhost:5173
 | # | 操作 | 预期 | 状态 |
 | --- | --- | --- | --- |
 | 1 | Ctrl J 粘贴一段笔记 / 网址 / 飞书文档链接，或拖入 PDF、DOCX、图片 | 材料出现在“材料”；助理整理出记忆和事项 | 文本、图片云端已验；PDF/DOCX 需本机有 pandoc / pdftotext / Docling；飞书文档需 lark-cli 登录，待你验 |
+| 1b | Ctrl J 同时选同名文件和笔记或网址，取消“让助理整理”，部分失败后再保存 | 附件和文字都不排整理。只重试没保存的内容，取消“先存成仅私下”保留待确认文件。关闭窗口后换空间再打开，草稿还是原来的目标空间 | `test/web/browser/navigation.browser.test.ts`、`test/context/sources/filter/intake.test.ts` |
 | 2 | 设置 → 空间，新建代码仓库空间，路径 `E:\Projects\omem` | 导入文本文件，遵守 .gitignore | 云端已验（Linux 路径） |
 | 3 | 在 Claude Code / Codex 中加 `omem hook` | 编码会话进入对应仓库空间 | 单元测试已验，待你验真实钩子 |
 | 4 | 图片材料 | 助理补写图中内容和文字，可以被搜索 | 云端已验 |

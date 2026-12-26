@@ -129,14 +129,15 @@ it("没响应：上传当场说明，可以先存成仅私下；恢复以后看�
   filter.state.fails = new Error("坏了");
   const server = await startServer(app, { port: 0, host: "127.0.0.1", quiet: true });
   try {
-    const upload = async (query: string) => {
+    const upload = async (query: string, name = "说明.md") => {
       const form = new FormData();
-      form.append("file", new Blob(["月薪 30000"], { type: "text/markdown" }), "说明.md");
-      return (await (await fetch(`${app.baseUrl}/api/sources/upload?space=team${query}`, { method: "POST", body: form })).json()).results[0];
+      form.append("file", new Blob(["月薪 30000"], { type: "text/markdown" }), name);
+      return (await fetch(`${app.baseUrl}/api/sources/upload?space=team${query}`, { method: "POST", body: form })).json();
     };
-    expect(await upload("")).toMatchObject({ held: true, error: expect.stringContaining("没有响应") });
+    expect(await upload("")).toMatchObject({ results: [{ held: true, error: expect.stringContaining("没有响应") }] });
     expect(await all(app.db, "select 1 from sources where uri = '说明.md'")).toEqual([]);
-    const r = await upload("&unseen=1");
+    const { results: [r], ingestRun } = await upload("&unseen=1&ingest=0");
+    expect(ingestRun).toBeNull();
     expect(await getSource(app, r.id)).toMatchObject({ spaceId: "personal", visibility: "private" });
     await recover(app);
     expect((await getSource(app, r.id)).visibility).toBe("private");
@@ -146,6 +147,8 @@ it("没响应：上传当场说明，可以先存成仅私下；恢复以后看�
     expect(there?.text).toBe("月薪 ［已隐去：薪资］");
     expect(await getSource(app, r.id)).toMatchObject({ spaceId: "personal", visibility: "space" });
     expect(await waiting(app)).toEqual([]);
+    expect(await upload("&ingest=0", "资料.md")).toMatchObject({ results: [{ status: "created" }], ingestRun: null });
+    expect(await upload("", "计划.md")).toMatchObject({ results: [{ status: "created" }], ingestRun: expect.any(String) });
   } finally { await server.close(); }
 });
 

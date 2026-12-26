@@ -356,6 +356,100 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     expect(saves).toEqual(["下周四交付", "下周五交付"]);
   });
 
+  async function attachments(...contents: string[]) {
+    await notifications();
+    await page.keyboard.press("Control+j");
+    const dialog = page.getByRole("dialog", { name: "保存材料" });
+    await dialog.locator("input[type=file]").setInputFiles(contents.map(text => ({
+      name: "说明.md", mimeType: "text/markdown", buffer: Buffer.from(text),
+    })));
+    return dialog;
+  }
+  const saved = { name: "说明.md", id: "saved" };
+  const held = { name: "说明.md", held: true, error: "处理插件没有响应" };
+  it("同名附件只重传待确认的，保存后留下失败的文件，不重发文字", async () => {
+    const dialog = await attachments("book-one", "book-two", "book-three");
+    const uploads: string[][] = [], queries: string[] = [], notes: unknown[] = [];
+    await page.route("**/api/sources/upload?*", r => {
+      queries.push(new URL(r.request().url()).search);
+      uploads.push(r.request().postDataBuffer()!.toString().match(/book-\w+/g) ?? []);
+      const results = uploads.length === 1 ? [saved, held, { name: "说明.md", error: "解析失败" }] : [saved];
+      return r.fulfill({ json: { results } });
+    });
+    await page.route("**/api/sources/text", r => {
+      notes.push(r.request().postDataJSON());
+      return r.fulfill({ json: { ingestRun: null } });
+    });
+    await dialog.getByRole("checkbox").click();
+    await dialog.locator("textarea").fill("三份附件");
+    await dialog.press("Control+Enter");
+    await page.getByRole("button", { name: "先存成仅私下" }).click();
+    await page.waitForFunction(() => !document.querySelector('[role="dialog"][aria-busy="true"]'));
+    expect(uploads).toEqual([["book-one", "book-two", "book-three"], ["book-two"]]);
+    expect(await dialog.locator(".files .badge").count()).toBe(1);
+    expect(await dialog.locator("textarea").inputValue()).toBe("");
+    await dialog.press("Control+Enter");
+    await dialog.waitFor({ state: "hidden" });
+    expect(uploads[2]).toEqual(["book-three"]);
+    expect(queries).toEqual(["?space=personal&ingest=0", "?space=personal&ingest=0&unseen=1", "?space=personal&ingest=0"]);
+    expect(notes).toEqual([{ space: "personal", text: "三份附件", ingest: false }]);
+  });
+
+  it("取消先存成仅私下后保留未保存的附件", async () => {
+    const dialog = await attachments("one", "two");
+    const first = await hold("/api/sources/upload?*");
+    await dialog.press("Control+Enter");
+    await first.reply({ results: [saved, held] });
+    await page.getByRole("alertdialog").getByRole("button", { name: "取消" }).click();
+    expect(await dialog.locator(".files .badge").count()).toBe(1);
+    expect(await dialog.getAttribute("aria-busy")).toBe("false");
+  });
+
+  it("手机端的长文件名不把移除和保存按钮挤出窗口", async () => {
+    await notifications();
+    await page.keyboard.press("Control+j");
+    const dialog = page.getByRole("dialog", { name: "保存材料" });
+    const name = "退款金额核验说明和上线前必读文档（含跨团队评审记录，未定稿）.md";
+    await dialog.locator("input[type=file]").setInputFiles({ name, mimeType: "text/markdown", buffer: Buffer.from("content") });
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await dialog.locator("button").evaluateAll(buttons => buttons.every(button => button.getBoundingClientRect().right <= innerWidth))).toBe(true);
+    await dialog.getByRole("button", { name: "移除 " + name }).click();
+    expect(await dialog.locator(".files").count()).toBe(0);
+  });
+
+  it("附件成功但网址失败时只重试网址，切换页面空间不改草稿目标", async () => {
+    const dialog = await attachments("one");
+    const uploads: string[] = [], urls: unknown[] = [];
+    await page.route("**/api/sources/upload?*", r => {
+      uploads.push(new URL(r.request().url()).search);
+      return r.fulfill({ json: { results: [saved] } });
+    });
+    await page.route("**/api/sources/url", r => {
+      urls.push(r.request().postDataJSON());
+      return r.fulfill(urls.length === 1 ? { status: 500, json: { error: "无法读取网页" } } : { json: { ingestRun: null } });
+    });
+    const url = "https://example.com/article";
+    await dialog.locator("textarea").fill(url);
+    const organize = dialog.getByRole("checkbox");
+    await organize.click();
+    expect(await organize.getAttribute("aria-checked")).toBe("false");
+    await organize.press("Control+Enter");
+    await page.getByText("无法读取网页", { exact: false }).waitFor();
+    expect(await dialog.locator(".files .badge").count()).toBe(0);
+    await dialog.press("Escape");
+    await page.getByRole("button", { name: "打开菜单" }).click();
+    await page.getByRole("combobox", { name: "当前空间" }).click();
+    await page.getByRole("option", { name: /示例商城/ }).click();
+    await page.locator(".space-pick").getByText("示例商城").waitFor();
+    await page.keyboard.press("Control+j");
+    expect(await dialog.locator("textarea").inputValue()).toBe(url);
+    await dialog.press("Control+Enter");
+    await dialog.waitFor({ state: "hidden" });
+    expect(uploads).toEqual(["?space=personal&ingest=0"]);
+    const request = { space: "personal", url, ingest: false };
+    expect(urls).toEqual([request, request]);
+  });
+
   it("离开登录页后，旧会话的结果不能把人从分享页带走", async () => {
     const old = await hold("/api/auth/session?*");
     await page.route("**/api/share/demo", r => r.fulfill({ json: share("新分享") }));
