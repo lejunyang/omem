@@ -101,20 +101,20 @@ it("成员有登录被拒后同一次调用借开放的持有，原 stdout 由�
   expect(await all(app.db, "select 1 from audit_events where action='credentials.command' and detail like '%发起人没有这个资源的权限%'")).toHaveLength(1);
 });
 
-it.skipIf(!linuxSandbox)("本人自己的命令首次被拒保留说明，原样再跑借成员的登录", async () => {
+it.skipIf(!linuxSandbox)("本人首次被拒可直接借已经开放、预检通过的成员登录，保留命令结果记录", async () => {
   await hold("reader", "all");
   verify.mockResolvedValue({ allowed: true, verifiedRead: true });
   const owner = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: "owner", runId, spaceId: "personal", spaces: [], tools: new Set() });
   try {
-    const denied = await wrapper(owner);
-    expect(denied.code).toBe(7);
-    expect(denied.stderr.toString()).toContain("原样再运行一次");
-    expect(verify).not.toHaveBeenCalled();
-    const lent = await wrapper(owner);
+    const lent = await wrapper(owner, "stdout");
     expect(lent.code, lent.stderr.toString()).toBe(0);
     expect(JSON.parse(lent.stdout)).toMatchObject({ args });
     expect(verify).toHaveBeenCalledWith(expect.objectContaining({ userId: "reader" }), { command: { name, args }, resource, user: "reader" });
     expect((await knownAccess(app, kind, resource, "owner"))?.allowed).toBe(0);
+    const events = await all<{ data: string }>(app.db, "select data from run_events where run_id=? and data like '%credential-loan-result%'", runId);
+    expect(events.map(e => JSON.parse(e.data).loan)).toMatchObject([{ result: "ok", code: 0, route: "resource", holder: "reader" }]);
+    expect(events[0]!.data).not.toContain("--project");
+    expect(await listAsks(app, { status: "pending" })).toEqual([]);
   } finally { await revokeToolToken(owner); }
 });
 
@@ -561,4 +561,36 @@ it("同一会话换人补问，已取消的借用不会再打扰持有人", asyn
   expect(await waiting).toBe(false);
   expect(await request("second", second.signal)).toBe(false);
   expect(await listAsks(app, {})).toHaveLength(1);
+});
+
+it.skipIf(!linuxSandbox).each(["private", "confirm", "unverified", "off"] as const)("本人首次被拒不打扰持有人，保留原始输出 %s", async mode => {
+  await hold("reader", mode === "private" ? "self" : "all");
+  app.config.credentials.lending = mode === "confirm" || mode === "off" ? mode : "auto";
+  verify.mockResolvedValue({ allowed: true });
+  const owner = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: "owner", runId, spaceId: "personal", spaces: [], tools: new Set() });
+  try {
+    const result = await wrapper(owner);
+    expect(result.code).toBe(7);
+    expect(result.stderr.toString()).toContain(url);
+    if (mode !== "off") expect(result.stderr.toString()).toContain("原样再运行一次");
+    expect(verify).toHaveBeenCalledTimes(mode === "unverified" ? 1 : 0);
+    expect(await listAsks(app, { status: "pending" })).toEqual([]);
+    expect(await all(app.db, "select 1 from audit_events where action='credentials.command'")).toEqual([]);
+  } finally { await revokeToolToken(owner); }
+});
+
+it.skipIf(!linuxSandbox)("本人首次重查等待预检时持有人收回共享，不执行也不改发确认卡", async () => {
+  await hold("reader", "all");
+  verify.mockImplementation(async () => {
+    await setCredentialSharing(app, "reader", kind, { scope: "self" });
+    return { allowed: true, verifiedRead: true };
+  });
+  const owner = issueToolToken({ actor: "agent", userId: "owner", commandHomeUser: "owner", runId, spaceId: "personal", spaces: [], tools: new Set() });
+  try {
+    const result = await wrapper(owner);
+    expect(result.code).toBe(7);
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(await listAsks(app, { status: "pending" })).toEqual([]);
+    expect(await all(app.db, "select 1 from audit_events where action='credentials.command'")).toEqual([]);
+  } finally { await revokeToolToken(owner); }
 });
