@@ -225,7 +225,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
         ...(commandReplay && { restore: { root: commandReplay.root, privateTmp: !!ctx.commandSandbox?.workspace.privateTmp } }),
         ...(queried && { notice: "实时查询：结果可能包含提问之后的数据。" }) };
     }
-    const { holder, guestLoan, preApproval, ...decision } = await commandGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
+    const { holder, guestLoan, preApproval, ownerWrite, ...decision } = await commandGate(app, ctx, b, ctx.runId ? undefined : digest(bearer(req)));
     if (decision.decision !== "allow") return decision;
     const notRun = async (message: string) => {
       await preApproval?.finish(message);
@@ -305,7 +305,7 @@ export function registerToolRoutes(server: FastifyInstance, app: App) {
             rules === app.config.security.operationRules && legacy === app.config.security.commandRules;
         };
         try {
-          const loan = await credentialExecution(ctx, entry, b.args, live, controller.signal, !!b.stream, b.cwd, b.retryDenied, b.retryUnknown);
+          const loan = await credentialExecution(ctx, entry, b.args, live, controller.signal, !!b.stream, b.cwd, b.retryDenied, b.retryUnknown, ownerWrite);
           if (!await live()) return { decision: "deny", message: "运行或操作规则已变化，请重新执行" };
           if (loan && "decision" in loan && loan.decision === "deny") return { decision: loan.decision, message: loan.message };
           const mode = app.config.credentials.lending;

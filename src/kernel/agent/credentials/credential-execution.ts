@@ -3,7 +3,7 @@ import { dbBegun, dbTurn } from "../../../core/db.ts";
 import { audit } from "../../identity/permissions.ts";
 import type { App } from "../../../core/app.ts";
 import { activeUser, findUser, nameForOthers, OWNER, userName } from "../../../core/users.ts";
-import { commandGate, commandLine } from "../commands/command-gate.ts";
+import { commandGate, commandLine, type Decision } from "../commands/command-gate.ts";
 import { actingAs } from "../../identity/run-subjects.ts";
 import { confirmCredential, confirmOwnerWrite } from "./credential-confirm.ts";
 import { commandError } from "./command-error.ts";
@@ -11,7 +11,7 @@ import { authorizeDynamicRead } from "./dynamic-loan.ts";
 import { dynamicReadPermission, holderCanRead, recheckDenied, recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
 import { baseName, executedCommands } from "../commands/command-record.ts";
 import { commandRateLimited, learnOwnerFallback, normalizeOutput, outputApplyUrl } from "../../../loops/improve/command-learning.ts";
-import { applyHostAllowed, borrowedAiLogin, clearDeniedWrite, callResource, readResource, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
+import { applyHostAllowed, borrowedAiLogin, clearDeniedWrite, callResource, readResource, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, writeLoanKey, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
 import { routeCredentialCall, type CredentialCallFacts } from "./credential-route.ts";
 export { commandLoginNote } from "./login-note.ts";
 import { availableLogin, canStartLogin, checkCredential, expireCommandCredential, credentialHold, credentialRefreshPending, inviteCredential, ownerLends, ownerLoginServes, sharesWith, startCredentialLogin, usableCredential } from "./credentials.ts";
@@ -277,30 +277,31 @@ async function ownerRun(ctx: Caller, entry: Entry, args: string[], display: stri
 
 /**
  * The line a command gate card to the owner adds when that call, run again, would ask him to lend his login
- * (a member's write his own login was refused for): approving the card then also lends it (takeOwnerLent).
+ * (a member's write his own login was refused for): the gate passes along that one approval when it is consumed.
  */
 export async function ownerLendLine(app: App, ctx: ToolContext, command: string, args: string[], operation?: DescribedOperation | null): Promise<string | null> {
   const requester = beneficiaryFor(ctx);
   const entry = requester === OWNER ? null : credentialCommand(command, args);
   if (!entry || operation?.lendable === false || operation?.effect === "read") return null;
   const { kind, name } = entry.method;
-  if (!deniedWrite(requester, kind, args) || !ownerFallback(app, ctx) || !await ownerLoginServes(app, kind)) return null;
+  if (!deniedWrite(requester, kind, command, args) || !ownerFallback(app, ctx) || !await ownerLoginServes(app, kind)) return null;
   return `${await userName(app, requester)}自己的${name}没有权限执行它：批准就用你的${name}执行这一次（记进审计），下次再要还会问你。`;
 }
 
-async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], display: string, live: () => boolean | Promise<boolean>, runSignal: AbortSignal, executor: boolean, approved: boolean) {
+async function ownerWriteExecution(ctx: Caller, entry: Entry, args: string[], display: string, live: () => boolean | Promise<boolean>, runSignal: AbortSignal, executor: boolean, approved?: Decision["ownerWrite"]) {
   const { app, runId, userId: requester } = ctx, { method, command } = entry, { kind } = method;
   const name = await userName(app, requester), owner = await nameForOthers(app, OWNER);
   const isolated = ctx.commandHomeUser === requester || executor || !!ctx.operation?.dynamic;
-  const eligible = async () => await live() && !method.signal.aborted && activeUser(await findUser(app, requester)) && ownerFallback(app, ctx);
+  const eligible = async () => await live() && !method.signal.aborted && activeUser(await findUser(app, requester)) && ownerFallback(app, ctx) &&
+    (!approved || Date.parse(approved.until) > Date.now());
   if (!await ownerLoginServes(app, kind))
     return { decision: "deny" as const, message: `${name}没有权限执行这条写操作，${owner}的${method.name}在这里也用不了；请${name}自己申请权限` };
   // Already lent on the command gate's card for this very call: no second card.
-  const yes = approved || await confirmOwnerWrite(app, runId, requester, method.name,
+  const yes = !!approved || await confirmOwnerWrite(app, runId, requester, method.name,
     commandLine(command.name, shownArgv(args)), AbortSignal.any([runSignal, method.signal]), ctx.operation);
   if (!await eligible()) return { decision: "deny" as const, message: "运行或设置已变化，这条命令没有执行" };
   if (!yes) return { decision: "deny" as const, message: `${owner}没有批准用他的${method.name}执行，这条命令没有执行；请${name}自己申请权限，之后再用他自己的登录执行` };
-  clearDeniedWrite(requester, kind, args);
+  clearDeniedWrite(requester, kind, command.name, args);
   const reason = "发起人没有权限，本人批准用他的登录执行这一次写操作";
   const text = `${name}没有权限；${owner}批准，这次用他的${method.name}运行 ${display}。`;
   const detail = { runId, holder: OWNER, command: command.name, argsHash: digest(args), resource: callResource(command, args, ctx.operation) ?? null, reason };
@@ -499,8 +500,8 @@ async function collectCredentialFacts(ctx: Caller, entry: Entry, args: string[],
     hasPrecheck: !!method.precheck, declaredRead: !!(checked.declared || checked.operation), pluginActive: !method.signal.aborted,
     ownerSaid: !retryUnknown && await ownerSaid(app, runId, requester),
     borrowedAi: borrowedAiLogin(ctx), reportsOutcomes: reportable(ctx),
-    deniedWrite: !retryUnknown && lendable && !(checked.operation?.dynamic && checked.read) && requester !== OWNER && deniedWrite(requester, method.kind, args),
-    ownerApproval: "unchecked",
+    deniedWrite: !retryUnknown && lendable && !(checked.operation?.dynamic && checked.read) && requester !== OWNER && deniedWrite(requester, method.kind, command.name, args),
+    ownerApproval: false,
     fallbackContext: ownerFallback(app, ctx, true),
     ownerFallbackEnabled: app.config.credentials.ownerFallback, lending: app.config.credentials.lending,
     ownLogin: "unchecked", knownDenied: false,
@@ -509,13 +510,19 @@ async function collectCredentialFacts(ctx: Caller, entry: Entry, args: string[],
 }
 
 /** Called only after the command gate allows the original argv in this run. */
-export async function credentialExecution(ctx: ToolContext, entry: Entry, args: string[], live: () => boolean | Promise<boolean>, runSignal: AbortSignal, executor = false, cwd = "", retryDenied = false, retryUnknown = false) {
+export async function credentialExecution(ctx: ToolContext, entry: Entry, args: string[], live: () => boolean | Promise<boolean>, runSignal: AbortSignal, executor = false, cwd = "", retryDenied = false, retryUnknown = false, ownerWrite?: Decision["ownerWrite"]) {
   const { app, runId } = ctx, requester = beneficiaryFor(ctx);
   const { method, command } = entry, { kind } = method;
   if (!runId || !await live() || !activeUser(await findUser(app, requester))) return;
   const checked = await readOnlyCall(ctx, entry, args, cwd);
   const caller: Caller = { ...ctx, userId: requester, runId, commandCwd: cwd, operation: checked.operation };
   const facts = await collectCredentialFacts(caller, entry, args, checked, executor, retryDenied, retryUnknown);
+  if (ownerWrite) {
+    if (ownerWrite.key !== writeLoanKey(runId, requester, kind, command.name, args, cwd) ||
+        ownerWrite.registration !== method.signal || method.signal.aborted || !(Date.parse(ownerWrite.until) > Date.now()))
+      return { decision: "deny" as const, message: "本次借用批准已失效，请重新执行" };
+    facts.ownerApproval = true;
+  }
   const fullDisplay = [command.name, ...commandWords(args)].join(" ");
   const display = checked.read && checked.declared ? [command.name, ...checked.declared.subcommand ?? []].join(" ") : fullDisplay;
   // A wrapper without an executor cannot receive credentials. Decide where to run an owner's read
@@ -525,6 +532,7 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
   let applyUrl: string | null | undefined;
   for (;;) {
     const route = routeCredentialCall(facts);
+    if (ownerWrite && route.kind !== "owner-write") return { decision: "deny" as const, message: "本次借用条件已变化，命令未执行" };
     switch (route.kind) {
       case "unhandled": {
         if (!hostLogin) return;
@@ -551,11 +559,8 @@ export async function credentialExecution(ctx: ToolContext, entry: Entry, args: 
       case "deny":
         return { decision: "deny" as const, message: route.reason === "lending-changed"
           ? "出借条件已变化，这次没有用别人的登录执行" : "这次没有用别人的登录执行" };
-      case "take-owner-approval":
-        facts.ownerApproval = takeOwnerLent(runId, args) ? "granted" : "missing";
-        continue;
       case "owner-write":
-        return ownerWriteExecution(caller, entry, args, fullDisplay, live, runSignal, executor, route.approved);
+        return ownerWriteExecution(caller, entry, args, fullDisplay, live, runSignal, executor, route.approved ? ownerWrite : undefined);
       case "check-login": {
         const scope = route.accessResource || (facts.ownerSaid && checked.operation?.dynamic ? checked.operation.resource : undefined);
         if (scope && (facts.lending !== "off" || facts.ownerSaid)) {
