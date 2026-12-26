@@ -60,6 +60,8 @@ it("本人登录检查超时后仍按发起人的实时读取权选人，明确�
   vi.useFakeTimers();
   try {
     const pending = checkCredential(app, "owner", kind);
+    // The login record can arrive over the network. The timeout starts after that read.
+    await vi.waitFor(() => expect(check).toHaveBeenCalledOnce());
     await vi.advanceTimersByTimeAsync(120_001);
     await pending;
   } finally { vi.useRealTimers(); }
