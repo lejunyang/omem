@@ -288,7 +288,8 @@ async function withHook(hook: NonNullable<CredentialCommand["outcome"]>) {
   drop();
   drop = await registerCredential("fixture", { id: "account", name: "示例账号", login: waitingLogin, precheck: verify,
     provides: { commands: [{ name, readOnly: [{ subcommand: ["show"] }], state: [".sample"], outcome: hook,
-      resource: [{ key: "project:{option.project}", match: {} }], outcomes: { denied: [{ json: "$.code", equals: "DENIED" }], applyUrl: "$.url" } }] },
+      resource: [{ key: "project:{option.project}", match: {} }], outcomes: { denied: [{ json: "$.code", equals: "DENIED" }],
+        expired: [{ json: "$.code", equals: "SESSION_OLD" }], applyUrl: "$.url" } }] },
   }, () => ({}), app);
 }
 
@@ -309,6 +310,31 @@ it("插件的 outcome 和声明的 outcomes 都有答案时听插件的；插件
   await withHook((call) => call.code === 7 ? { reason: "ok" } : null);
   expect(await outcome(write, 7, JSON.stringify({ code: "DENIED", url }))).toEqual({});
   expect(await outcome(write, 3, JSON.stringify({ code: "DENIED", url }))).toMatchObject({ reason: "denied", applyUrl: url });
+  const query = ["show", "--project", "sample"];
+  const refused = JSON.stringify({ code: "DENIED", url });
+  for (const output of ["Loading...\n  " + refused, "[2026-01-01 09:05:06] ERROR: " + refused]) {
+    expect(await outcome(query, 0, output), output).toMatchObject({ reason: "denied", applyUrl: url, retryDenied: true });
+    expect(await knownAccess(app, kind, "project:sample", "reader")).toMatchObject({ allowed: 0 });
+  }
+  for (const output of ["# 示例\n  " + refused, "Loading...\n  [\n    " + refused + "\n  ]", refused + "\n  {",
+    "[2026-01-01 09:05:06] ERROR: " + refused + "\nend of log"]) {
+    const result = await outcome(query, 1, output);
+    expect(result.reason, output).not.toBe("denied");
+    expect(result.retryDenied, output).toBeUndefined();
+  }
+  // A sample or discarded frame cannot turn a prior denial into evidence of access.
+  for (const output of ["  # 示例\n  " + refused, "# Loading items\n" + refused, refused + "\n  {", refused + "\nend of report", '{"code":"SESSION_OLD"}',
+    '用法：查询\n{"ok":false,"error":{"code":"NoPermission"}}']) {
+    expect(await outcome(query, 0, output), output).toEqual({});
+    expect(await knownAccess(app, kind, "project:sample", "reader"), output).toMatchObject({ allowed: 0 });
+  }
+  for (const [project, code, output] of [
+    ["text", 0, "正文提到权限不足"], ["help", 0, "# 使用帮助\n返回权限说明"], ["rows", 0, "[" + refused + "]"],
+    ["data", 0, '{"ok":true,"data":{"code":"DENIED"}}'], ["hook", 7, "# 示例\n" + refused],
+  ] as const) {
+    expect(await outcome(["show", "--project", project], code, output), output).toEqual({});
+    expect(await knownAccess(app, kind, "project:" + project, "reader"), output).toMatchObject({ allowed: 1 });
+  }
   // A hook that throws is no opinion.
   await withHook(() => { throw new Error("坏了"); });
   expect(await outcome(write, 3, JSON.stringify({ code: "DENIED", url }))).toMatchObject({ reason: "denied", applyUrl: url });
@@ -381,6 +407,7 @@ it("通用拒绝也走已有只读资源的重查流程，写入、缺资源和�
   expect(await all(app.db, "select 1 from credential_access")).toEqual([]);
   expect(await outcome(query, 0, denied)).toMatchObject({ reason: "denied", retryDenied: true });
   expect(await outcome(query, 1, "✗ Sample API error: Permission Denied")).toMatchObject({ reason: "denied", retryDenied: true });
+  expect(await outcome(query, 1, '{"error":{"message":"permission denied"}}\nHTTP 403 Forbidden')).toMatchObject({ reason: "denied", retryDenied: true });
   expect(await all(app.db, "select allowed from credential_access")).toEqual([{ allowed: 0 }]);
   // The outcome endpoint alone cannot initiate an execution or contact the lender.
   expect(verify).not.toHaveBeenCalled();
