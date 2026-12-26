@@ -143,7 +143,7 @@ export async function chatCapture(app: App, userId: string) {
   const policies = await kindPoliciesOf(app, userId), chosen = (await findUser(app, userId))?.settings.larkCapture?.policies ?? {};
   const host = userId === (await hostAccount(app)).userId;
   const subscribed = new Set(host ? (await getSubscriptions(app)).map((s) => s.chatId) : []);
-  const off = book.sentences.size ? await unjudged(app, userId) : {};
+  const off = book.chatSentences ? await unjudged(app, userId) : {};
   const offHours = async (at: number) => (book.uses("offHours") ? !(await workSpans(app, at, at + 1)).length : undefined);
   return async (chat: ChatFacts) => {
     const facts: CaptureFacts = { kind: chat.kind === "own-bot" ? "bot" : chat.kind, target: [chat.chatId], name: chat.name, muted: chat.muted, external: chat.external,
@@ -157,10 +157,10 @@ export async function chatCapture(app: App, userId: string) {
     const collect = (more: Partial<CaptureFacts>) => fixed ?? book.collect({ ...facts, ...more }, fallback);
     const theirs: Decided<CaptureScope> = book.scope(facts, kindScope(host, facts.kind));
     const known = async (m: LarkMessage): Promise<CaptureFacts> => ({ ...facts, text: messageText(m), sender: [m.sender?.name, m.sender?.id].filter((x) => x !== undefined), offHours: await offHours(timeMs(m.create_time)),
-      ...(book.sentences.size ? { said: saidOf(app, userId, m.message_id) } : {}) });
+      ...(book.chatSentences ? { said: saidOf(app, userId, m.message_id) } : {}) });
     const of = async (m: LarkMessage) => fixed ?? book.collect(await known(m), fallback);
     /** The sentences of theirs that still decide about this one; none in a chat they let no model read. */
-    const asks = async (m: LarkMessage) => (!book.sentences.size || fixed || Object.hasOwn(off, chat.chatId) || m.msg_type === "system" ? [] : book.open("collect", await known(m), fallback));
+    const asks = async (m: LarkMessage) => (!book.chatSentences || fixed || Object.hasOwn(off, chat.chatId) || m.msg_type === "system" ? [] : book.open("collect", await known(m), fallback));
     /** Who a copy of this chat is for, and what goes with that. `plugin`: a word over the default or over theirs, and whose (personal/screen.ts). */
     const goes = (scope: Decided<CaptureScope>, plugin?: CaptureScope, by: "plugin" | "unjudged" = "plugin") => ({
       scope,
