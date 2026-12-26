@@ -35,7 +35,11 @@ export type Out = {
   codeChain?: CodeChain;
   reviewLeadDraft?: Omit<LeadResult, "by" | "stop">;
 };
-export type RoundContext = { runId: string; signal: AbortSignal; event(type: string, data: unknown): void };
+export type RoundContext = {
+  runId: string; signal: AbortSignal; event(type: string, data: unknown): void;
+  /** The owner requested another review of this round, even if the commits are unchanged. */
+  retryAll?: boolean; note?: string;
+};
 
 /** The coding run a tool call belongs to: the run itself, or the review run working on it. */
 export async function codeRunOf(app: App, runId: string | null): Promise<Run | null> {

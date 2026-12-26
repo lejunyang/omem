@@ -5,7 +5,7 @@ import type { App } from "../../../core/app.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { one } from "../../../core/db.ts";
 import { truncate } from "../../../core/util.ts";
-import { createAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
+import { cancelHostAsks, createAsk, setAskResult, type Ask } from "../../../kernel/asks/asks.ts";
 import { type CodeChain, reportConversation } from "../tasks/code-chain.ts";
 import { isBranchReview } from "../code.ts";
 import { reviewChecks, roundFindings, SEVERITY_LABEL, STOP_LABEL, type LeadResult, type ReviewPlan, type Severity, independenceWarnings } from "./review.ts";
@@ -62,8 +62,9 @@ export async function onRetryAnswer(app: App, ask: Ask, ctx: { codeRunId: string
   if (!typed && (!picked || picked === RETRY_NO)) return;
   const only = ctx.failed?.length && picked !== RETRY_ALL ? ctx.failed : undefined;
   const run = await getRun(app, ctx.codeRunId);
-  await setRunOutput(app, run.id, { verdict: null, reviewStage: "queued" });
-  await createRun(app, { kind: "review", spaceId: run.spaceId, title: `${only ? "重试评审项" : "重新评审"}：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: typed ? ask.answer ?? undefined : undefined, ...(only ? { only } : {}) }, parentId: run.id, userId: await runUser(app, run.id) });
+  await setRunOutput(app, run.id, { verdict: null, reviewStage: "queued", reviewConclusion: null, reviewStop: null });
+  await createRun(app, { kind: "review", spaceId: run.spaceId, title: `${only ? "重试评审项" : "重新评审"}：${truncate(run.title, 60)}`, input: { codeRunId: run.id, note: typed ? ask.answer ?? undefined : undefined, ...(only ? { only } : { retryAll: true }) }, parentId: run.id, userId: await runUser(app, run.id) });
+  await cancelHostAsks(app, run.id, ["review-done", "review-escalation"]);
 }
 
 /** How many problems a card names; the rest are on the web page. */

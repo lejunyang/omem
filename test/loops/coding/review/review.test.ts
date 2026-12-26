@@ -2,9 +2,11 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as runner from "../../../../src/kernel/agent/run/runner.ts";
+import { askDone, askRetry } from "../../../../src/loops/coding/review/decisions.ts";
 import "../../../../src/kernel/agent/jobs.ts";
-import { fixedReviewPlan, matchesReview, reviewsOf, validateReviewSettings, type ReviewMetrics } from "../../../../src/loops/coding/review/review.ts";
+import { fixedReviewPlan, matchesReview, recordReview, reviewsOf, validateReviewSettings, type ReviewMetrics } from "../../../../src/loops/coding/review/review.ts";
 import { __testHandlers, addRunEvent, createRun, runUser, getRun, reviveReviewedRun, setRunOutput } from "../../../../src/kernel/agent/run/runs.ts";
 import { saveAgentSpec } from "../../../../src/kernel/agent/prompt/specs.ts";
 import { createThread } from "../../../../src/kernel/agent/session/threads.ts";
@@ -137,6 +139,47 @@ describe("review plans and checks", () => {
     expect(await reviveReviewedRun(app, codingFailed)).toBe(false);
     expect((await getRun(app, codingFailed)).status).toBe("failed");
     app.db.close();
+  });
+
+  it.each(["全部重新评审", "只重试架构"])("%s 按所选范围重跑，重启后只补这次还没交的项", async choice => {
+    const full = choice === "全部重新评审";
+    const app = await testApp();
+    const r = await createRun(app, { userId: "owner", kind: "code", spaceId: "personal", title: "调整退款", input: { task: "按行退款" } });
+    app.config.review.crossFamily = "off";
+    const checks = ["reviewer", "review-business", "review-arch"];
+    const submit = (check: string, summary: string, failed = false) => recordReview(app, { codeRunId: r.id, round: 1, check, verdict: failed ? "failed" : "approved", summary, findings: [] });
+    const abort = new AbortController();
+    const calls: string[] = [];
+    const spy = vi.spyOn(runner, "runRole").mockImplementation(async (a, input) => {
+      calls.push(input.hostSlot ?? input.checks?.join("+") ?? input.role);
+      if (input.hostSlot === "review-split") await setRunOutput(a, r.id, { changePoints: { round: 1, points: [], at: "new" } });
+      else if (input.hostSlot === "review-summary") await setRunOutput(a, r.id, { reviewLeadDraft: { round: 1, verdict: "approve", summary: "新汇总" } });
+      else for (const name of input.checks ?? [input.role]) {
+        await submit(name, "重新评审通过");
+        if (input.signal === abort.signal) { abort.abort(); break; }
+      }
+      return { text: "结论：通过", stopReason: "end_turn", agent: "fake", profileId: "fake", ai: { profile: "fake" } };
+    });
+    try {
+      await setRunOutput(app, r.id, {
+        reviewPlan: { checks, reasons: [], maxRounds: 3, metrics: metrics() }, reviewHeads: {}, reviewStage: "done",
+        changePoints: { round: 1, points: [], at: "old" }, reviewLead: { round: 1, verdict: "approve", summary: "旧汇总" },
+      });
+      for (const name of checks) await submit(name, "旧结论", name === "review-arch");
+      const previous = await askDone(app, r, null, { title: "仍有问题", digest: "旧结论", approved: false, branchReview: false });
+      const ask = await askRetry(app, r, null, [{ name: "review-arch", check: "架构", error: "连接失败" }], { all: false, partial: true });
+      await answerAsk(app, ask.id, { choice: ask.options.findIndex(o => o.label === choice), by: "owner" });
+      const [retry] = await all<{ id: string }>(app.db, "select id from runs where parent_id = ? and kind = 'review'", r.id);
+      const execute = async (signal: AbortSignal) => __testHandlers.get("review")!({ app, run: await getRun(app, retry.id), signal, event() {}, output: (data) => setRunOutput(app, retry.id, data) });
+      await expect(execute(abort.signal)).rejects.toThrow("CANCELLED");
+      expect(calls.sort()).toEqual(full ? ["review-split", checks.join("+")] : ["review-arch"]);
+      expect((await listAsks(app, { status: "pending" })).map(a => a.id)).not.toContain(previous!.id);
+      calls.length = 0;
+      await execute(new AbortController().signal);
+      expect(calls).toEqual(full ? ["review-business+review-arch", "review-summary"] : ["review-summary"]);
+      expect((await reviewsOf(app, [r.id])).map(x => x.summary).sort()).toEqual(checks.map(name => full || name === "review-arch" ? "重新评审通过" : "旧结论").sort());
+      expect((await getRun(app, r.id)).output.reviewLead).toMatchObject({ summary: "新汇总" });
+    } finally { spy.mockRestore(); app.db.close(); }
   });
 
   it("retries a failed check once, then asks the owner whether to review again", async () => {
