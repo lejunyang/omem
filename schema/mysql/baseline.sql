@@ -1,5 +1,5 @@
 -- 由 node scripts/sql-mysql-schema.ts 生成，请先安装 compat.sql。
--- SQLite 最终结构版本 331；MySQL 8.0.31+。
+-- SQLite 最终结构版本 332；MySQL 8.0.31+。
 -- 模块结构版本 skills=0,memory=0,wiki=0,work=0,learn=0,insights=0,improve=0,profiles=0,items=0,flows=0,coding=0,studies=0,designs=0,mocks=0,uidesign=0,emulator=0,queries=0,lark=0,telegram=0,onebot=0,metrics=0,lines=0,tracking=0,rules=0,mentions=0,intake=0,situations=0,supervise=0
 
 
@@ -1085,9 +1085,10 @@ create table "run_events" (
   "run_id" varchar(191) not null,
   "seq" bigint not null,
   "at" varchar(40) not null,
-  "type" longtext not null,
+  "type" varchar(191) not null,
   "data" longtext not null,
   "rowid" bigint not null auto_increment unique,
+  key "run_yield_events" ("run_id","type","at"),
   key "ai_choice_at" ("at"),
   key "progress_code_takeovers" ("run_id"),
   key "progress_review_checks" ("run_id",(cast(json_unquote(nullif(json_extract(nullif("data",''),'$.check'),cast('null' as json))) collate utf8mb4_0900_bin as char(191) character set utf8mb4) collate utf8mb4_0900_bin)),

@@ -1,9 +1,10 @@
 import { rmSync } from "node:fs";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { callTool } from "../../../src/agents/tools.ts";
 import { readsOf } from "../../../src/context/sources/findings.ts";
 import { ingestKept } from "../../../src/context/sources/intake/ingest-result.ts";
 import { run } from "../../../src/core/db.ts";
+import * as db from "../../../src/core/db.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
 import { addMember, createUser, personalSpaceId, removeMember } from "../../../src/core/users.ts";
 import { visibleRunEvent } from "../../../src/kernel/agent/run/run-writes.ts";
@@ -12,6 +13,8 @@ import { insertProposal } from "../../../src/kernel/proposals/repository.ts";
 import { noteHandling, noteVerdict, noteYield } from "../../../src/kernel/runs/handling.ts";
 import { insightBreakdown, insights, insightsOverview } from "../../../src/loops/insights/insights.ts";
 import { testApp, testLarkConfig } from "../../helpers.ts";
+import { queryPlan } from "../../db-backends.ts";
+import beforeOptimization from "./fixtures/insights-compare.json" with { type: "json" };
 
 let app: Awaited<ReturnType<typeof testApp>>;
 beforeEach(async () => {
@@ -37,6 +40,45 @@ async function chat(id: string, title: string, space: string) {
   await run(app.db, "insert into sources(id,space_id,kind,uri,title,hash,text,captured_at,updated_at) values(?,?,'chat',?,?,?,?,?,?)",
     id, space, id, title, id, Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行`).join("\n"), at, at);
 }
+
+it("比较两段时，整份报告和优化前逐字段一致", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(at) });
+  try {
+    const previous = "2026-12-09T01:00:00.000Z";
+    for (const id of ["first", "second", "third"]) {
+      await task(id, "ingest", "owner", "personal");
+      await chat(id, "项目 A", "personal");
+      await run(app.db, "update sources set reading_tier='store', reading_tier_by='owner', updated_at=? where id=?", id === "third" ? at : previous, id);
+      await run(app.db, "insert into kv(key,value) values(?,'30')", `ingest_to:${id}`);
+    }
+    await run(app.db, "update runs set created_at=? where id='first'", previous);
+    await event("second", 1, "tool-write", {});
+    await run(app.db, "insert into memories(id,space_id,kind,content,created_at,updated_at) values('m','personal','fact','项目 A',?,?)", at, at);
+    for (let i = 0; i < 20; i++) await run(app.db, "insert into memory_recalls(memory_id,via,at) values('m','passive',?)", at);
+    const report = await insights(app, "owner", { ...period, compare: true });
+    expect(report.sections.filter(s => s.error)).toEqual([]);
+    expect(JSON.parse(JSON.stringify(report))).toEqual(beforeOptimization);
+  } finally { vi.useRealTimers(); }
+});
+
+it("两段各查一次产出事件，都走部分索引，只入库清单和当前档位各读一次", async () => {
+  await task("new", "ingest", "owner", "personal");
+  await task("old", "ingest", "owner", "personal");
+  await run(app.db, "update runs set created_at='2026-12-09T01:00:00.000Z' where id='old'");
+  const iterated = vi.spyOn(db, "iterate"), queried = vi.spyOn(db, "all");
+  try {
+    const report = await insights(app, "owner", { ...period, compare: true }, onlyYield);
+    expect(report.sections[0].error).toBeUndefined();
+    const events = iterated.mock.calls.filter(([, sql]) => sql.includes("'source-batch'"));
+    expect(events).toHaveLength(2);
+    expect(iterated.mock.calls.filter(([, sql]) => sql.includes("ingest_to:"))).toHaveLength(1);
+    expect(queried.mock.calls.filter(([, sql]) => sql.includes("as pinned"))).toHaveLength(1);
+    for (const [conn, sql, ...args] of events) {
+      const plan = await queryPlan(conn, sql, args, ["run_yield_events"]);
+      if (plan.sqlite !== null) expect(plan.sqlite).toMatch(/SEARCH run_events USING INDEX run_yield_events/);
+    }
+  } finally { iterated.mockRestore(); queried.mockRestore(); }
+});
 
 it("最近七天按入口统计五种结论和未归类，成员只看可见运行", async () => {
   const user = await createUser(app, { id: "reader", name: "小王" });
