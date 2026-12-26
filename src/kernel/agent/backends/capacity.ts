@@ -1,4 +1,4 @@
-import { seqEvery, seqFilter, seqFind, seqFindIndex, seqFlatMap, seqMap } from "../../../core/seq.ts";
+import { seqEvery, seqFilter, seqFind, seqFindIndex, seqMap } from "../../../core/seq.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import type { App } from "../../../core/app.ts";
 import { Cron } from "croner";
@@ -367,17 +367,20 @@ export async function noteFailure(app: App, p: AgentProfile, kind: "crash" | "tr
 /** Why this backend or model is set aside for now (it broke down a few minutes ago), or null. */
 export async function downReason(app: App, p: AgentProfile, now = Date.now()): Promise<string | null> {
   const m = downs.get(app);
+  if (!m) return null;
   // Only a reading newer than the queue timeout overrides it. Crashes and daily queue bans are separate.
-  for (const q of [p, await queueProfileOf(app, p)]) {
+  const resolved = m.queue.size ? await queueProfileOf(app, p) : p;
+  const profiles = resolved.model === p.model ? [p] : [p, resolved];
+  for (const q of profiles) {
     const key = queueDownKey(q);
-    const e = m?.queue.get(key);
+    const e = m.queue.get(key);
     const load = e && await loadOf(app, q, now);
     if (e && load?.loadPercent !== undefined && Date.parse(load.readAt) > e.at) {
-      if (!await loadAvoid(app, q, now)) { if (m!.queue.get(key) === e) m!.queue.delete(key); }
+      if (!await loadAvoid(app, q, now)) { if (m.queue.get(key) === e) m.queue.delete(key); }
       else e.until = Math.max(e.until, Date.parse(load.readAt) + DOWN_MS);
     }
   }
-  for (const e of [m?.shared.get(sourceOf(p)), m?.shared.get(keyOf(p)), m?.queue.get(queueDownKey(p)), m?.queue.get(queueDownKey(await queueProfileOf(app, p)))]) {
+  for (const e of [m.shared.get(sourceOf(p)), m.shared.get(keyOf(p)), ...profiles.map(q => m.queue.get(queueDownKey(q)))]) {
     if (e && e.until > now) return e.why;
   }
   return null;
@@ -592,7 +595,9 @@ export async function pressureRank(app: App, p: AgentProfile) {
  */
 export async function acquire(app: App, options: AgentProfile[], opts: { runId: string | null; signal?: AbortSignal; onWait?: (text: string) => void; waitUntil?: number; noWait?: boolean }) {
   const allowed = await seqFilter(options, async (p) => !await excluded(app, p) && (!opts.noWait || (!(await quotaPressure(app, p)).reason && !await downReason(app, p))));
-  const usable = await seqFlatMap([0, 1, 2, 3], (r) => seqFilter(allowed, async (p) => await pressureRank(app, p) === r));
+  // Rank once. A fresh load reading between passes could otherwise drop or duplicate a candidate.
+  const ranked = await seqMap(allowed, async p => ({ p, rank: await pressureRank(app, p) }));
+  const usable = ranked.sort((a, b) => a.rank - b.rank).map(({ p }) => p);
   if (!usable.length) {
     const index = await seqFindIndex(options, async p => !await queueUnavailableReason(app, await queueProfileOf(app, p)));
     if (index < 0 || opts.noWait) throw await ModelUnavailableError.of(app, options);
