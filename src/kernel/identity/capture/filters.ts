@@ -101,8 +101,9 @@ export async function forgetFilters(app: App, plugin: string) {
   const own = (key: string) => key.startsWith(`${plugin}:`), without = <T>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([key]) => !own(key)));
   const { materials } = app.config;
   if (Object.keys(materials.filters).some(own)) {
-    app.config.materials = { ...materials, filters: without(materials.filters), order: materials.order.filter((key) => !own(key)) };
-    await saveConfig(app.config, app.home);
+    const next = { ...app.config, materials: { ...materials, filters: without(materials.filters), order: materials.order.filter((key) => !own(key)) } };
+    await saveConfig(next, app.home);
+    Object.assign(app.config, next);
   }
   for (const [userId, mine] of await choicesOf(app)) {
     if (!Object.keys(mine).some(own)) continue;
