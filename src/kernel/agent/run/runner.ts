@@ -38,7 +38,7 @@ import { DEFAULT_SPEC_TOOLS, type AgentSpec } from "../prompt/specs.ts";
 import { expandTools } from "../../../agents/tool-help.ts";
 import { answerRelay } from "../ai/ai-relay-addr.ts";
 import { accountBlocked, accountFor, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, selectedMemberAccount } from "../accounts/accounts.ts";
-import { memberAi } from "../accounts/member-ai.ts";
+import { memberAi } from "../accounts/member-ai.ts"; import { isLent } from "../accounts/member.ts";
 import { backgroundFallback, backgroundShared, memberOrderCandidates, memberRunOrder, orderRoutineAccounts, QUIET_MEMBER_KINDS, routinePlan, routineUses, selectMemberRunAccount } from "../accounts/member-run-ai.ts";
 import { payerCandidates } from "../accounts/space-payer.ts";
 import { aiLoginWait } from "../credentials/credential-wait.ts";
@@ -324,7 +324,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const namedBeforeChoice = !!execution || !!input.profileId || !!input.model || !!input.spec?.agent || !!input.spec?.model;
   // A step on its role's own AI (a page check, a note review: `ownAI`) leaves the run's pick aside, not the owner's order for members.
   const ownStep = !!input.ownAI && !!scope && !(input.borrow || input.shadow || input.replay || input.reviewCheck || input.reviewLead || input.checkName);
-  const order = member && !uses && !login && app.config.agents.members.order.length && (ownStep || !ownAI && !internal) &&
+  const order = member && !uses && !login && (app.config.agents.members.order.length || scope?.lend) && (ownStep || !ownAI && !internal) &&
     scope?.classId !== "coding" && scope?.classId !== "review" ? await memberRunOrder(app, scope, async p => await supports(p) && meetsFloor(p)) : undefined;
   const namedAI = !!(execution || specified || input.profileId || input.model || input.effort);
   const unnamed = !namedAI && !input.resumeSessionId && !input.spec?.agent && !input.spec?.model && !input.spec?.effort;
@@ -396,7 +396,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   if (memberRaw) requireMemberSpend(requestedSpend ?? memberSpend(raw),memberRaw);
   const memberOptions = { userId: input.userId, runId: input.runId, threadId: runInput.conversationId ?? runInput.threadId, pinned: specified || execution?.source === "user" || supervising,
     uses, waitForLogin: supervising, signal: input.signal, order: memberOrder ?? routineOrder, fallbackOrder: memberFallback,
-    quiet: quiet === "own" || !!shared && !memberOrder, skipShared: shared?.id };
+    quiet: quiet === "own" && !scope?.lend || !!shared && !memberOrder, skipShared: shared?.id };
   const selection = { ...memberOptions, alternatives: memberAlternatives.filter(p => p !== memberRaw) };
   const primary = input.selectedProfile ?? shared?.profile ?? (borrowed ? peerProfile({
     id: `peer:${borrowed.device}:${borrowed.backend}`, peer: { id: borrowed.device, agent: borrowed.backend },
@@ -607,7 +607,7 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
       }
       let slot;
       try {
-        slot = await acquire(app, retry || (coding || pinned) && i === 0 && !await loadAvoid(app, chain[i]) ? [chain[i]] : chain.slice(i), { runId: input.runId, signal: input.signal, waitUntil: input.queueUntil, noWait: input.noQueue, onWait: (text) => emit({ type: "status", text }) });
+        slot = await acquire(app, retry || (coding || pinned || isLent(app, chain[i])) && i === 0 && !await loadAvoid(app, chain[i]) ? [chain[i]] : chain.slice(i), { runId: input.runId, signal: input.signal, waitUntil: input.queueUntil, noWait: input.noQueue, onWait: (text) => emit({ type: "status", text }) });
       } catch (e) {
         if (i === 0) await revokeToolToken(base.token);
         if (coding && !input.signal?.aborted && (isBackendDown(e) || e instanceof ModelUnavailableError) && i < chain.length - 1) {

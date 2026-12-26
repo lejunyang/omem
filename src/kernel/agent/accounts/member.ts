@@ -11,6 +11,7 @@ import { quotaless, quotaOf, quotaPressure } from "./quota.ts";
 import { accountOf, sandboxSupport } from "../sandbox/sandbox.ts";
 import { credentialKindsForBackend } from "../credentials/credential-registry.ts";
 import { credentialUse, selectCredential, selectedCredential } from "../credentials/credentials.ts";
+import type { RunClass } from "../run/run-classes.ts";
 import { type AccountEntry, SAFE_ID, accountEntryFor, accountPolicy, loginReminderOn, accountHome, ensureAccountHome, localAccount, accountRun, loggedIn } from "./state.ts";
 
 // ---------------------------------------------------------------- choosing the account of a run
@@ -151,6 +152,14 @@ export async function withAccount<P extends AgentProfile>(app: App, userId: stri
   throw new Error(reason);
 }
 
+/** On an AI put ahead for a member because the rule for this class of work lends the owner's logins (memberRunOrder): which class. */
+export const lentFor = Symbol("lentFor");
+/** Read from the settings each time, like the backend's own policy: the owner may have taken it back while the run waited. */
+export function isLent(app: App, p: AgentProfile) {
+  const cls = (p as AgentProfile & { [lentFor]?: RunClass })[lentFor];
+  return !!cls && !!app.config.agents.policy.classes[cls]?.lend;
+}
+
 export const memberAccountChoice = Symbol("memberAccountChoice");
 export class MemberOwnerQuotaChanged extends Error {}
 export type MemberAccountUse = "own" | "owner" | "shared";
@@ -186,7 +195,7 @@ export async function memberAccountPlan<P extends AgentProfile>(app: App, userId
   if (!await isAiMember(app, userId)) return { kind: "ready", profile: p };
   const entry = accountEntryFor(app, p);
   const backend = sourceOf(p);
-  const policy = accountPolicy(app, backend);
+  const policy = isLent(app, p) ? "owner" : accountPolicy(app, backend);
   const supported = SAFE_ID.test(userId) && isolationCapability(p).supported;
   const own = !!entry && supported && await loggedIn(app, userId, entry.id);
   const pressure = await quotaPressure(app, p);

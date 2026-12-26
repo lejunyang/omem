@@ -56,14 +56,14 @@ it("角色自己绑的后端没额度，这类任务的规则用别的：不算�
   app.config.agents.fallback = [{ profile: spare.id }];
   const spend = (p: AgentProfile) => markOutOfQuota(app, p, "usage limit reached", new Date(), new Date(Date.now() + 3600_000));
   const writer = () => startingAccount(app, "wiki-writer", "owner");
-  expect(await writer()).toEqual({ payer: "owner" });
+  expect(await writer()).toEqual({ payer: "owner", pages: 2 });
   await spend(own);
   // 没有规则时只看角色自己的，不算备用的。
   expect(await writer()).toEqual({ problem: expect.stringContaining("额度用完") });
   app.config.agents.policy = policySchema.parse({ classes: { writing: { use: ["ai:first", "ai:second"], order: "fixed", strict: true } } });
-  expect(await writer()).toEqual({ payer: "owner" });
+  expect(await writer()).toEqual({ payer: "owner", pages: 2 });
   await spend(first);
-  expect(await writer()).toEqual({ payer: "owner" });
+  expect(await writer()).toEqual({ payer: "owner", pages: 2 });
   await spend(second);
   expect(await writer()).toHaveProperty("problem");
   app.db.close();

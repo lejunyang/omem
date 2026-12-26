@@ -180,6 +180,8 @@ export function limitOf(app: App, p: AgentProfile) {
   const own = limitsFor(app, p).find((l) => l.model && l.model === p.model);
   return Math.min(own ? own.max : app.config.agents.capacity.perModel, backendLimitOf(app, p) ?? Infinity);
 }
+/** How many Wiki pages one account writes at a time on this AI: one fewer than it takes, so that a page's check or the next batch's plan still finds a place. */
+export const pagesAtOnce = (app: App, p: AgentProfile) => Math.max(1, limitOf(app, p) - 1);
 /** The backend's cap across all its models, when one is set. */
 export function backendLimitOf(app: App, p: AgentProfile): number | undefined {
   return limitsFor(app, p).find((l) => !l.model)?.max;
