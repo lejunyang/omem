@@ -59,11 +59,12 @@ export function registerMaterialFilterRoutes(server: FastifyInstance, app: App) 
     Object.assign(app.config, next);
   }
   server.put("/api/materials/filters/:key", async (req) => {
-    const key = keyOf(req), found = materialFilters.get(key), old = app.config.materials.filters[key];
     const b = q(materialFilterPatch, req.body);
+    for (const space of b.spaces ?? []) if (!await findSpace(app, space)) throw new HttpError(400, `没有空间 ${space}`);
+    // Another request may have changed this filter while we checked the spaces.
+    const key = keyOf(req), found = materialFilters.get(key), old = app.config.materials.filters[key];
     if (!found && !old) throw new HttpError(404, "没有这个插件，或它还没有运行");
     if (!found && b.on && b.on !== "off") throw new HttpError(409, "插件没有在运行，先在插件页看看它是不是要重新信任");
-    for (const space of b.spaces ?? []) if (!await findSpace(app, space)) throw new HttpError(400, `没有空间 ${space}`);
     // What it declares now is kept with it: what the owner saw when he turned it on, and what waits when it cannot be loaded.
     const next = materialFilterSetting.parse({ ...old, ...(found ? { ...declared(found.def), label: found.def.label } : {}), ...b });
     await saveMaterials({ ...app.config.materials, filters: { ...app.config.materials.filters, [key]: next } });
