@@ -178,6 +178,16 @@ function jsonValues(doc: string) {
   return `if(json_type(${doc})=_utf8mb4'OBJECT' collate utf8mb4_bin,json_extract(${doc},'$.*'),cast(${doc} as json))`;
 }
 
+// 视图读整张表。触发器里的 pos=new.rowid 无法下推到 UNION 的两边，直接投影本行。
+function sourceFileRefs(source: string) {
+  const visible = "(json_value(s.meta,'$.originKey') is null or json_value(s.meta,'$.capturedBy') is null)";
+  return `select s.rowid pos,s.id ref,omem_file_name(s.meta,'',0,'original') name,s.id target
+        from ${source} s where ${visible}
+        union all select s.rowid,s.id,json_unquote(m.obj) collate utf8mb4_0900_bin,s.id from ${source} s,
+        json_table(${jsonValues("json_extract(s.meta,'$.media')")},'$[*]' columns(obj json path '$')) m
+        where ${visible} and json_type(m.obj)=_utf8mb4'STRING' collate utf8mb4_bin`;
+}
+
 function view(name: string, sql: string) {
   switch (name) {
     case "file_refs_messages":
@@ -195,14 +205,8 @@ function view(name: string, sql: string) {
     case "file_refs_run_events":
       return `create view file_refs_run_events as select rowid pos,concat(run_id,':',seq) ref,
         omem_file_name(data,'',0,'name') name,run_id target from run_events where type='image'`;
-    case "file_refs_sources": {
-      const visible = "(json_value(s.meta,'$.originKey') is null or json_value(s.meta,'$.capturedBy') is null)";
-      return `create view file_refs_sources as select s.rowid pos,s.id ref,omem_file_name(s.meta,'',0,'original') name,s.id target
-        from sources s where ${visible}
-        union all select s.rowid,s.id,json_unquote(m.obj) collate utf8mb4_0900_bin,s.id from sources s,
-        json_table(${jsonValues("json_extract(s.meta,'$.media')")},'$[*]' columns(obj json path '$')) m
-        where ${visible} and json_type(m.obj)=_utf8mb4'STRING' collate utf8mb4_bin`;
-    }
+    case "file_refs_sources":
+      return "create view file_refs_sources as " + sourceFileRefs("sources");
     default:
       return sql.replace(/json_type\(([^,]+),('[^']+')\)='object'/g, "json_type(json_extract($1,$2))=_utf8mb4'OBJECT' collate utf8mb4_bin")
         .replaceAll("json_extract(r.", "json_value(r.").replaceAll("json_extract(p.", "json_value(p.")
@@ -236,7 +240,7 @@ async function generate() {
 ) engine=InnoDB default charset=utf8mb4 collate=${collation};
 alter table mock_set_revisions add foreign key(set_id,revision) references omem_mock_revision_keys(set_id,revision) on delete cascade;`);
   for (const v of views) statements.push(view(v.name, v.sql!) + ";");
-  const triggers = generateTriggers(schema, triggerOrder);
+  const triggers = generateTriggers(schema, triggerOrder, sourceFileRefs("(select new.rowid, new.id, new.meta)"));
   return { "baseline.sql": statements.join("\n\n") + "\n", "columns.json": columnCatalogue(schema, extra), "triggers.sql": triggers };
 }
 

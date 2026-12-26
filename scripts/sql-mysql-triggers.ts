@@ -8,7 +8,7 @@ const manual = new Map(readFileSync(new URL("sql-mysql-triggers.sql", import.met
     return [name, body.join("\n").trim()];
   }));
 
-function body(t: DeferredObject, source: string) {
+function body(t: DeferredObject, source: string, sourceRefs: string) {
   const { name, table } = t;
   if (manual.has(name)) return manual.get(name)!;
   if (name.includes("_sync_")) {
@@ -19,11 +19,17 @@ function body(t: DeferredObject, source: string) {
   if (name.startsWith("file_refs_")) {
     const clear = source.split(";")[0] + ";";
     if (name.endsWith("_delete")) return clear;
-    return `${clear}
-insert into stored_file_refs(origin,ref,name,target)
-select distinct '${table}',ref,name,target from file_refs_${table}
+    const refs = table === "sources" ? `(${sourceRefs}) files` : `file_refs_${table}`;
+    const fill = `insert into stored_file_refs(origin,ref,name,target)
+select distinct '${table}',ref,name,target from ${refs}
 where pos=new.rowid and name!='' and target is not null
 on duplicate key update origin='${table}';`;
+    // 清掉旧引用后，只有带原件或插图的材料才需要展开 JSON。
+    if (table === "sources") return `${clear}
+if json_contains_path(new.meta,'one','$.original','$.media') then
+  ${fill.replaceAll("\n", "\n  ")}
+end if;`;
+    return `${clear}\n${fill}`;
   }
   if (name.startsWith("asks_")) {
     return source.replaceAll("json_each(new.asks)", () => "json_table(new.asks,'$[*]' columns(value longtext path '$'))")
@@ -53,7 +59,7 @@ function cascades(schema: CheckSchema) {
 // 这些触发器会追加日志或收回授权，显式写回同值也要执行。
 export const updateEvents = new Set(["change_memory_update","change_page_update","change_source_update","vector_log_update","credential_grant_end"]);
 
-export function generateTriggers(schema: CheckSchema, order: string[]) {
+export function generateTriggers(schema: CheckSchema, order: string[], sourceRefs: string) {
   const lines = ["-- 由 node scripts/sql-mysql-schema.ts 生成，请先安装 compat.sql 和 baseline.sql。\ndelimiter //"];
   const previous = new Map<string, string>();
   function add(table: string, name: string, event: string, sql: string) {
@@ -77,7 +83,7 @@ export function generateTriggers(schema: CheckSchema, order: string[]) {
     }
     if (predicate) conditions.push(predicate.replace(/(\w+\.\w+) is (not )?(\w+\.\w+)/gi,
       (_, a, not, b) => `${not ? "not " : ""}(${a} <=> ${b})`));
-    let sql = body(t, source);
+    let sql = body(t, source, sourceRefs);
     if (conditions.length) sql = `if (${conditions.join(") and (")}) then\n  ${sql.replaceAll("\n", "\n  ")}\nend if;`;
     add(t.table, name, `${timing} ${event}`, sql);
   }
