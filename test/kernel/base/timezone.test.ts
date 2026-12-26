@@ -22,6 +22,27 @@ it("reads wall-clock parts and midnight in a zone, not the machine's", () => {
 });
 
 it.each([
+  ["America/New_York", "2026-03-08", "2026-03-08T05:00Z", 23],
+  ["America/New_York", "2026-11-01", "2026-11-01T04:00Z", 25],
+  ["Africa/Cairo", "2026-04-24", "2026-04-23T22:00Z", 23], // 从 01:00 开始
+  ["Asia/Kathmandu", "1986-01-01", "1985-12-31T18:30Z", 23.75], // 从 00:15 开始
+  ["Asia/Colombo", "1996-10-26", "1996-10-25T17:30Z", 24.5], // 两次午夜
+  ["Antarctica/Casey", "2010-03-05", "2010-03-04T13:00Z", 27], // 凌晨回拨到前一天
+])("%s 的 %s 从当地第一个有效时刻开始", (zone, day, iso, hours) => {
+  const start = zoneMidnight(day, zone);
+  expect(+start).toBe(Date.parse(iso));
+  expect(zonedParts(start, zone).date).toBe(day);
+  expect(zonedParts(+start - 1, zone).date).not.toBe(day);
+  const tomorrow = new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
+  expect(+zoneMidnight(tomorrow, zone) - +start).toBe(hours * 3600_000);
+});
+
+it("整日跳过时沿用下一天的起点", () => {
+  const zone = "Pacific/Apia";
+  expect(zoneMidnight("2011-12-30", zone)).toEqual(zoneMidnight("2011-12-31", zone));
+});
+
+it.each([
   ["Asia/Shanghai", "2026-12-30", "2026-12-30T15:59:00.000Z"],
   ["Asia/Kathmandu", "2026-12-31", "2026-12-31T18:14:00.000Z"],
   ["Australia/Lord_Howe", "2026-10-04", "2026-10-04T12:59:00.000Z"], // 快进半小时

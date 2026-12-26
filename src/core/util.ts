@@ -158,8 +158,9 @@ export function zonedParts(t: string | number | Date, timeZone: string) {
   return { year, month, day, hour: Number(p.hour) % 24, minute: Number(p.minute), weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday), date: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}` };
 }
 
-/** Read the offset at the guessed instant and correct it across a clock change. */
-function wallMinute(target: number, timeZone: string, ms = target): Date {
+/** Start on the side to keep if the clock repeats. A skipped minute alternates between
+ * two offsets, so the third correction keeps the first estimate across the gap. */
+function wallMinute(target: number, timeZone: string, ms: number): Date {
   for (let i = 0; i < 3; i++) {
     const p = zonedParts(ms, timeZone);
     const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
@@ -169,9 +170,10 @@ function wallMinute(target: number, timeZone: string, ms = target): Date {
   return new Date(ms);
 }
 
-/** The instant a day ("YYYY-MM-DD") starts in a time zone. */
+/** Start from the previous offset to get the first midnight, or the first minute after a jump. */
 export function zoneMidnight(day: string, timeZone: string): Date {
-  return wallMinute(Date.parse(`${day}T00:00:00Z`), timeZone);
+  const target = Date.parse(`${day}T00:00:00Z`);
+  return wallMinute(target, timeZone, target - 86_400_000);
 }
 
 /** The next midnight can be missing. If 23:59 occurs twice, start from the later offset. */
