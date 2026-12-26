@@ -1,5 +1,5 @@
 import type { App } from "../../../core/app.ts";
-import { all, one, run } from "../../../core/db.ts";
+import { all, one, run, withinTx } from "../../../core/db.ts";
 import { notify } from "../../../kernel/asks/notify.ts";
 import { findSpace, relatedIds } from "../../../core/spaces.ts";
 import { accessibleSpaces } from "../../../core/users.ts";
@@ -11,7 +11,7 @@ import { stageResult } from "../../../loops/coding/tasks/stage-results.ts";
 import { readPage } from "../../wiki/store.ts";
 import { UNOPENED_PAGE_DAYS, unopenedWikiPages } from "../../search/search-log.ts";
 import { wikiWritesItself } from "../../wiki/auto-writing.ts";
-import { checkPublished, FACT_KINDS, pageChecks, type Finding } from "../../wiki/verify.ts";
+import { checkPublished, FACT_KINDS, isWrong, pageChecks, type Finding } from "../../wiki/verify.ts";
 import { auditLevel, levelCandidates } from "./levels.ts";
 import { aiText, aiTextLabel } from "../../../kernel/agent/ai/model-names.ts";
 import { classify } from "../../../kernel/modules/context-classes.ts";
@@ -28,12 +28,15 @@ import { moduleEnabled } from "../../../kernel/modules/switch.ts";
  *   disabled check or with findings still open (wiki/verify.ts).
  * - Which: pages written by a run another of whose pages was found wrong, or was corrected by the
  *   owner, come first; then pages that runs which answer or act actually read (page_reads); the rest
- *   at random. At most `max` a night and `perPipeline` from one kind of run.
+ *   at random. At most `max` a night and `perPipeline` from one kind of run. These are picked because
+ *   something looks off, so their share of wrong pages says nothing about the whole: `random` pages are
+ *   drawn besides from everything agents wrote, and have a figure of their own.
  * - How: the `wiki-checker` role reads the published page with the lines it cites and the code, as
- *   it does for a draft (wiki/verify.ts checkPublished), on its own AI. Findings about facts (cite,
- *   code, negative, conflict) make the page `wrong`; findings about the writing only, `style`.
- * - Then: wrong pages go back to a writer with the findings (`fix`), through the usual checked
- *   writing run. A kind of run whose share of pages without factual findings over the last `days`
+ *   it does for a draft (wiki/verify.ts checkPublished), on its own AI. Something said that is wrong
+ *   (`impact: wrong`) makes the page `wrong`; a reference that points beside it, a missing condition
+ *   or the writing only, `style`: small problems.
+ * - Then: wrong pages go back to a writer with the findings (`fix`), who changes only those places
+ *   (wiki/local-edit.ts); the check after it reads only what changed. A kind of run whose share of pages without factual findings over the last `days`
  *   falls below `threshold` (with at least `minSamples` judged) is flagged: every page it writes is
  *   audited (up to `strictMax` a night) until the share is back. The owner gets one message: the
  *   figures, the wrong pages, and any change of flags.
@@ -45,12 +48,15 @@ import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 const SIBLING_DAYS = 7;
 const READ_DAYS = 14;
 const FLAGGED = "quality_flagged";
+/** 换了判法的时间：以前的结论不进比例。 */
+const SINCE = "quality_since";
+const RANDOM_WHY = "随机抽查";
 
 export type Verdict = "ok" | "style" | "wrong" | "unchecked";
 
 export function verdictOf(findings: Finding[] | null): { verdict: Verdict; wrong: number; style: number } {
   if (!findings) return { verdict: "unchecked", wrong: 0, style: 0 };
-  const wrong = findings.filter((f) => FACT_KINDS.has(f.kind)).length;
+  const wrong = findings.filter(isWrong).length;
   const style = findings.length - wrong;
   return { verdict: wrong ? "wrong" : style ? "style" : "ok", wrong, style };
 }
@@ -159,10 +165,25 @@ export function auditCandidates(app: App, at = Date.now(), spaces: string[] | nu
       rank,
       ...(unused ? { unopened: true } : {}),
       why: unused ? `近 ${UNOPENED_PAGE_DAYS} 天搜到 ${shows} 次，没人打开或引用` :
-        r.priority?.why ?? ["同一次运行写的另一页抽检出了事实问题", "本人改过同一次运行写的另一页", `近 ${READ_DAYS} 天被读过 ${n} 次`, "随机抽到"][rank],
+        r.priority?.why ?? ["同一次运行写的另一页抽检出写错了", "本人改过同一次运行写的另一页", `近 ${READ_DAYS} 天被读过 ${n} 次`, "随机抽到"][rank],
     });
   }
   return out;
+}
+
+/** Pages drawn from everything agents wrote, whoever wrote them and however they were checked; a version once. */
+export function randomPages(app: App, count: number, spaces: string[] | null = null, skip: Candidate[] = [], rand: () => number = Math.random): Candidate[] {
+  if (!count || !moduleEnabled("wiki")) return [];
+  const taken = new Set(skip.map((c) => `${c.spaceId}/${c.slug}`));
+  return all<{ space_id: string; slug: string; at: string; run_id: string | null; kind: string | null; ai: string | null }>(
+    app.db,
+    `select w.space_id, w.slug, w.at, w.run_id, r.kind, r.ai
+     from pages p join spaces s on s.id = p.space_id and s.kind <> 'worktree' join page_writes w on w.id = (select max(x.id) from page_writes x where x.space_id = p.space_id and x.slug = p.slug) left join runs r on r.id = w.run_id
+     where p.visibility <> 'private' and coalesce(p.kind, 'page') not in ('index', 'log') and w.actor = 'agent'
+       and not exists (select 1 from quality_audits a where a.space_id = w.space_id and a.target = w.slug and a.written_at >= w.at)`,
+  ).filter((r) => (!spaces || spaces.includes(r.space_id)) && !taken.has(`${r.space_id}/${r.slug}`) && r.slug !== "index" && !r.slug.endsWith("/index"))
+    .map((r) => ({ r, at: rand() })).sort((a, b) => a.at - b.at).slice(0, count)
+    .map(({ r }) => ({ spaceId: r.space_id, slug: r.slug, writtenAt: r.at, pipeline: r.kind ?? "external", runId: r.run_id, ai: aiName(r.ai), reads: 0, rank: 3, why: RANDOM_WHY }));
 }
 
 /** A run's `ai` as the audit keeps it: “<backend> · <model>”, IDs only; the page reads it by name (`shownAudit`). */
@@ -214,13 +235,25 @@ export type PipelineStats = {
 
 export const flaggedPipelines = (app: App): string[] => json<string[]>(one<{ value: string }>(app.db, "select value from kv where key = ?", FLAGGED)?.value ?? "", []);
 
+/** Figures cover the last `days`, and nothing from before the verdicts meant what they do now. */
+function statsSince(app: App, at: number) {
+  const from = daysAgo(at, app.config.quality.audit.days), rule = one<{ value: string }>(app.db, "select value from kv where key = ?", SINCE)?.value ?? "";
+  return from > rule ? from : rule;
+}
+
+/** What the pages drawn at random say about everything agents wrote. */
+export function randomStats(app: App, at = Date.now()) {
+  const r = one<{ judged: number; wrong: number | null }>(app.db, "select count(*) judged, sum(verdict = 'wrong') wrong from quality_audits where category = 'page' and why = ? and verdict <> 'unchecked' and at > ?", RANDOM_WHY, statsSince(app, at))!;
+  return { judged: r.judged, wrong: r.wrong ?? 0 };
+}
+
 export function pipelineStats(app: App, at = Date.now()): PipelineStats[] {
   const flagged = new Set(flaggedPipelines(app));
   return all<{ pipeline: string; audited: number; ok: number; style: number; wrong: number; unchecked: number }>(
     app.db,
     `select case when category = 'level' then 'level' else pipeline end pipeline, count(*) audited, sum(verdict = 'ok') ok, sum(verdict = 'style') style, sum(verdict = 'wrong') wrong, sum(verdict = 'unchecked') unchecked
      from quality_audits where at > ? group by case when category = 'level' then 'level' else pipeline end order by audited desc`,
-    daysAgo(at, app.config.quality.audit.days),
+    statsSince(app, at),
   ).map((r) => {
     const judged = r.ok + r.style + r.wrong;
     return { ...r, accuracy: judged ? (r.ok + r.style) / judged : null, flagged: r.pipeline !== "level" && flagged.has(r.pipeline) };
@@ -287,7 +320,7 @@ const shownAudit = (a: AuditRow) => ({ ...a, writerAiLabel: aiTextLabel(a.writer
 /** What the quality page shows. */
 export function qualityOverview(app: App) {
   const spaces = accessibleSpaces(app, hostAccount(app).userId);
-  return { settings: app.config.quality.audit, pipelines: pipelineStats(app), flagged: flaggedPipelines(app), recent: recentAudits(app).map(shownAudit), waiting: auditCandidates(app, Date.now(), spaces).length };
+  return { settings: app.config.quality.audit, pipelines: pipelineStats(app), random: randomStats(app), flagged: flaggedPipelines(app), recent: recentAudits(app).map(shownAudit), waiting: auditCandidates(app, Date.now(), spaces).length };
 }
 
 export function auditUnderway(app: App) {
@@ -307,7 +340,7 @@ export function scheduleAudit(app: App, caller?: string, writerRuns?: string[]) 
     return createRun(app, { kind: "quality-audit", userId, spaceId, title: `补核 Wiki 页面（${pending.length} 页）`,
       input: { writerRuns: pending.map(c => c.runId) } });
   }
-  if (!auditCandidates(app, Date.now(), spaces).length && !levelCandidates(app, Math.min(1, app.config.quality.audit.levels), spaces).length) return null;
+  if (!auditCandidates(app, Date.now(), spaces).length && !randomPages(app, app.config.quality.audit.random, spaces).length && !levelCandidates(app, Math.min(1, app.config.quality.audit.levels), spaces).length) return null;
   return createRun(app, { kind: "quality-audit", userId, spaceId, title: "抽检页面与定级" });
 }
 
@@ -326,10 +359,12 @@ registerHandler("quality-audit", async (ctx: RunContext) => {
   const { writerRuns } = (ctx.run.input ?? {}) as { writerRuns?: string[] };
   const { picks, levels } = await stageResult(ctx, "audit/samples", "抽检样本", async () => writerRuns ? {
     picks: auditCandidates(app, Date.now(), spaces, writerRuns), levels: [],
-  } : ({
-    picks: pickSamples(auditCandidates(app, Date.now(), spaces), { max: cfg.max, perPipeline: cfg.perPipeline, strictMax: cfg.strictMax, flagged: new Set(flaggedPipelines(app)) }),
-    levels: levelCandidates(app, cfg.levels, spaces),
-  }));
+  } : (() => {
+    // The first audit that tells a wrong statement from a reference beside it starts the figures over.
+    withinTx(app.db, () => { if (run(app.db, "insert into kv(key,value) values(?, ?) on conflict(key) do nothing", SINCE, now()).changes) run(app.db, "delete from kv where key = ?", FLAGGED); });
+    const picks = pickSamples(auditCandidates(app, Date.now(), spaces), { max: cfg.max, perPipeline: cfg.perPipeline, strictMax: cfg.strictMax, flagged: new Set(flaggedPipelines(app)) });
+    return { picks: [...picks, ...randomPages(app, cfg.random, spaces, picks)], levels: levelCandidates(app, cfg.levels, spaces) };
+  })());
   if (!picks.length && !levels.length) return { quiet: true, summary: "没有要抽检的页面或定级" };
   const done: AuditRow[] = [];
   for (const c of picks) {
@@ -365,7 +400,7 @@ registerHandler("quality-audit", async (ctx: RunContext) => {
         "insert into quality_audits(id, at, pipeline, space_id, target, written_at, writer_run, writer_ai, checker_ai, audit_run, verdict, wrong, style, findings, why) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         row.id, row.at, row.pipeline, row.spaceId, row.target, row.writtenAt, row.writerRun, row.writerAi, row.checkerAi, row.auditRun, row.verdict, row.wrong, row.style, JSON.stringify(row.findings), row.why,
       );
-      ctx.event("status", { text: v.verdict === "ok" ? "没有问题" : v.verdict === "unchecked" ? "没核完" : `${v.wrong} 处事实问题，${v.style} 处写法问题` });
+      ctx.event("status", { text: v.verdict === "ok" ? "没有问题" : v.verdict === "unchecked" ? "没核完" : `${v.wrong} 处写错，${v.style} 处小问题` });
       return row;
     });
     if (row) done.push(row);
@@ -387,7 +422,7 @@ registerHandler("quality-audit", async (ctx: RunContext) => {
   try {
     notify(app, {
       userId,
-      title: levelResult.audited ? `抽检 ${done.length} 页、${levelResult.audited} 条定级，${count("wrong")} 页有事实问题、${levelResult.wrong} 条定级不对` : count("wrong") ? `抽检 ${done.length} 页，${count("wrong")} 页有事实问题` : `抽检 ${done.length} 页，没有事实问题`,
+      title: levelResult.audited ? `抽检 ${done.length} 页、${levelResult.audited} 条定级，${count("wrong")} 页有写错的、${levelResult.wrong} 条定级不对` : count("wrong") ? `抽检 ${done.length} 页，${count("wrong")} 页有写错的` : `抽检 ${done.length} 页，没有写错的`,
       body: text,
       link: "#/quality",
       runId: ctx.run.id,
@@ -409,11 +444,13 @@ async function sendBack(ctx: RunContext, rows: AuditRow[]): Promise<AuditRow[]> 
     const { userId } = requireHostAccount(app, runUser(app, ctx.run.id));
     const readable = runReadScope(app, ctx.run.id, [spaceId, ...relatedIds(app, spaceId)]);
     if (!readable.includes(spaceId)) continue;
-    const here = rows.filter(r => r.spaceId === spaceId && currentPage(app, spaceId, r.target, r.writtenAt, r.writerRun));
+    const focus = "夜间抽检在下面几页里发现了问题。你负责的是任务开头写的那一页，只处理它名下列出的这些；别的页不用管。";
+    // 篇幅要拆页，改几处解决不了；写法问题只在设置要改时才交。
+    const toFix = (f: Finding) => f.kind !== "length" && (app.config.quality.audit.fix === "all" || FACT_KINDS.has(f.kind));
+    const here = rows.filter(r => r.spaceId === spaceId && r.findings.some(toFix) && currentPage(app, spaceId, r.target, r.writtenAt, r.writerRun));
     if (!here.length) continue;
-    const focus = "夜间抽检在下面几页里发现了问题。你负责的是任务开头写的那一页：只改它名下列出的这些，事实以材料和代码为准，其余内容原样保留；别的页不用管。";
     try {
-      const g = sendPagesBack(app, { spaceId, userId, readable, pages: here.map((r) => ({ slug: r.target, findings: r.findings })), focus, parentId: ctx.run.id });
+      const g = sendPagesBack(app, { spaceId, userId, readable, pages: here.map((r) => ({ slug: r.target, findings: r.findings.filter(toFix) })), focus, parentId: ctx.run.id });
       here.forEach((r, i) => {
         r.fixRun = g.writeRuns?.[i] ?? null;
         run(app.db, "update quality_audits set fix_run = ? where id = ?", r.fixRun, r.id);
@@ -433,12 +470,14 @@ export function reportText(app: App, done: AuditRow[], fixing: number, flags: { 
   const n = (v: Verdict) => done.filter((r) => r.verdict === v).length;
   const lines = [
     `定级：抽了 ${levels.audited} 个，${levels.wrong} 个不对（见材料 → 待复核）`,
-    `抽检了 ${done.length} 页：${n("wrong")} 页有事实问题${fixing ? `（${fixing} 页已交回修改）` : ""}，${n("style")} 页只有写法问题，${n("ok")} 页没有问题${n("unchecked") ? `，${n("unchecked")} 页没核完` : ""}。`,
-    ...done.filter((r) => r.verdict === "wrong").map((r) => `- [[${r.spaceId}:${r.target}]]（${r.pipeline} 写的）：${truncate(r.findings.find((f) => FACT_KINDS.has(f.kind))?.problem ?? "", 120)}`),
+    `抽检了 ${done.length} 页：${n("wrong")} 页有写错的${fixing ? `（${fixing} 页已交回，只改指出的几处）` : ""}，${n("style")} 页只有小问题（引用没对准、少写条件、写法），${n("ok")} 页没有问题${n("unchecked") ? `，${n("unchecked")} 页没核完` : ""}。`,
+    ...done.filter((r) => r.verdict === "wrong").map((r) => `- [[${r.spaceId}:${r.target}]]（${r.pipeline} 写的）：${truncate(r.findings.find(isWrong)?.problem ?? "", 120)}`),
   ];
   const stats = pipelineStats(app).filter((s) => s.pipeline !== "level" && s.accuracy !== null);
-  if (stats.length) lines.push(`近 ${cfg.days} 天没有事实问题的比例：${stats.map((s) => `${s.pipeline} ${pct(s.accuracy)}（${s.ok + s.style + s.wrong} 页）`).join("，")}。`);
-  for (const s of flags.added) lines.push(`${s.pipeline} 写的页面近 ${cfg.days} 天 ${s.ok + s.style + s.wrong} 页里 ${s.wrong} 页有事实问题，低于 ${pct(cfg.threshold)}：从现在起它写的每一页都核（每晚最多 ${cfg.strictMax} 页），回到 ${pct(cfg.threshold)} 以上再恢复抽检。`);
+  if (stats.length) lines.push(`近 ${cfg.days} 天没有写错的比例：${stats.map((s) => `${s.pipeline} ${pct(s.accuracy)}（${s.ok + s.style + s.wrong} 页）`).join("，")}。`);
+  const drawn = randomStats(app);
+  if (drawn.judged) lines.push(`其中随机抽的 ${drawn.judged} 页里 ${drawn.wrong} 页有写错的；别的是先挑可疑的看，比例会偏低。`);
+  for (const s of flags.added) lines.push(`${s.pipeline} 写的页面近 ${cfg.days} 天 ${s.ok + s.style + s.wrong} 页里 ${s.wrong} 页有写错的，低于 ${pct(cfg.threshold)}：从现在起它写的每一页都核（每晚最多 ${cfg.strictMax} 页），回到 ${pct(cfg.threshold)} 以上再恢复抽检。`);
   for (const s of flags.cleared) lines.push(`${s.pipeline} 写的页面回到 ${pct(s.accuracy)}，恢复抽检。`);
   return lines.join("\n");
 }

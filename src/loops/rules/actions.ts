@@ -23,6 +23,7 @@ import { listWorkFiles, workFileLines } from "../../context/sources/work.ts";
 import { eventSummary } from "./compile.ts";
 import type { Followed } from "./context.ts";
 import type { Rule, RuleAction, RuleEvent } from "./types.ts";
+import { checkGuest, flagNote } from "../../context/sources/guard.ts";
 import { notifySelf, ownAgent, ownAiStop } from "./members/actions.ts";
 import { runProbes, stepOutputsText, type StepOutput } from "./probes/probes.ts";
 import { ruleAction, type RuleActionKind, type RuleChannelIdentity } from "./channel-points.ts";
@@ -65,7 +66,7 @@ const MAX_TRIGGERS = 60;
 const reported = (app: App, e: RuleEvent, userId: string) => e.message ? problemWords({ text: [e.message.cardTitle, e.message.text].filter(Boolean).join("\n"), before: saidBefore(app, e.message.id, userId) })
   : e.kind === "schedule" ? "" : plainWords(eventSummary(e, 800));
 export const triggerOf = (app: App, e: RuleEvent, userId: string): RuleTrigger => ({
-  messageId: e.message?.id ?? null, topicId: e.message?.topicId ?? null, at: new Date().toISOString(), summary: truncate(eventSummary(e), 600), material: eventSummary(e, 8000), problem: reported(app, e, userId),
+  messageId: e.message?.id ?? null, topicId: e.message?.topicId ?? null, at: new Date().toISOString(), summary: truncate(eventSummary(e), 600), material: [eventSummary(e, 8000), e.outsideNote].filter(Boolean).join("\n"), problem: reported(app, e, userId),
   ...(e.kind === "message" && e.message ? { publicSummary: truncate(e.message.text, 600) } : {}),
   ...(e.kind === "member-added" && { event: e.kind, member: e.member }),
 });
@@ -162,6 +163,7 @@ export async function runActions(app: App, rule: Rule, e: RuleEvent, reason: str
     if (a.type === "guest") continue;
     // 采集、转发和记录材料照常做。交给关注或持续跟进的消息在批次里按原入口读认领。
     if ((a.type === "agent" || a.type === "wake" || a.type === "notify") && reply?.blocked()) continue;
+    if (a.type === "agent" && e.sender?.guest && e.sender.kind !== "bot" && e.message) e.outsideNote ??= flagNote(await checkGuest(app, e.message.text) ?? [], "这条消息");
     if (a.type === "delay") {
       const rest = actions.slice(i + 1);
       if (!rest.length) break;
@@ -678,7 +680,7 @@ async function silentAgent(app: App, rule: Rule, a: AgentAction, e: RuleEvent, r
     `本人的规则：${rule.description}`,
     reason && !follow ? `判断：${reason}` : "",
     "",
-    `# 事件\n\n${eventSummary(e, 8000)}` + (e.message ? `\n（飞书消息 ${e.message.id}${e.message.topicId ? `，话题 ${e.message.topicId}` : ""}；群 ${chatId}）` : ""),
+    `# 事件\n\n${eventSummary(e, 8000)}${e.outsideNote ? `\n${e.outsideNote}` : ""}` + (e.message ? `\n（飞书消息 ${e.message.id}${e.message.topicId ? `，话题 ${e.message.topicId}` : ""}；群 ${chatId}）` : ""),
     handover?.material ?? "",
     talk ? `\n# 正在进行的讨论（→ 是触发的那条，最新的在最后）\n\n${talk}` : "",
     a.task && !follow ? `\n# 要你做的\n\n${a.task}` : "",

@@ -7,6 +7,7 @@ import { LEVELS } from "../../sources/intake/attention.ts";
 import { inScope } from "../../../kernel/tools/scope.ts";
 import { checkPlan } from "../outline/planning.ts";
 import { skippedSchema } from "../outline/schema.ts";
+import { FACT_KINDS } from "../verify.ts";
 
 // The wiki module's hand-in tools (src/context/wiki/module.ts).
 const def = moduleDef("wiki");
@@ -80,6 +81,7 @@ export function registerWikiPlanTools() {
             kind: z
               .enum(["cite", "code", "negative", "duplicate", "conflict", "wording", "hedge", "unsure", "log", "length", "offtopic", "other"])
               .describe("cite 论断和它贴的引用对不上；code 流程、步骤、字段和代码不符；negative “没有/未取得/找不到”这类说法不属实；duplicate 相关空间已有同主题页面，应链接过去；conflict 和本空间或相关空间已有页面说法冲突；wording 写了整理过程或写给审稿人的话；hedge 结论上堆“可能”“以实际为准”“建议进一步确认”这类退路；unsure 没查清、拿不准的内容写进了页面（含“待确认”小节），应从页面拿掉、变成问本人的问题；log 某天谁说了什么、沟通流水、临时安排、个人待办这类记录，应提炼成结论或移出 Wiki；length 太长或一页不止回答一个问题，要拆；offtopic 这段对回答这页的问题没有用，应删掉或挪到别的页；other"),
+            impact: z.enum(["wrong", "ref", "gap"]).optional().describe("kind 是 cite / code / negative / conflict 时必填。wrong 说法本身错了，照着做或照着答会出错；ref 说法对，只是引用的行、版本或出处没对准；gap 说法对，少写了条件或例外"),
             problem: z.string().describe("一句话：哪里不对"),
             basis: z.string().describe("依据：材料行（src:<id>#L起-L止）、代码位置、页面路径（空间:路径），或你查过的地方"),
             fix: z.string().optional().describe("怎么改（wording / hedge 给出改后的句子）"),
@@ -93,6 +95,8 @@ export function registerWikiPlanTools() {
       const me = ctx.runId ? getRun(ctx.app, ctx.runId) : null;
       // A page being written (wiki/verify.ts), or a published one the nightly audit picked (quality/audit.ts).
       if (!me || !["wiki-write", "quality-audit", "wiki-sweep"].includes(me.kind) || me.status !== "running") throw new HttpError(400, "submit_page_check 只在核对 Wiki 页面时用");
+      const vague = a.findings.flatMap((f, i) => (FACT_KINDS.has(f.kind) && !f.impact ? [i + 1] : []));
+      if (vague.length) throw new HttpError(400, `第 ${vague.join("、")} 条没写 impact：说法本身错了填 wrong，说法对、只是引用没对准填 ref，说法对、少写了条件填 gap。补上再整份提交。`);
       setRunOutput(ctx.app, me.id, { pageCheck: { findings: a.findings, summary: a.summary } });
       return a.findings.length ? `已交 ${a.findings.length} 个问题，会交回写作者修改。` : "已记下：这一版没有问题。";
     },
