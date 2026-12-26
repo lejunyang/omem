@@ -9,11 +9,11 @@ import { writePage } from "../../../../src/context/wiki/store.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { testApp } from "../../../helpers.ts";
 
-/** 现在没有 AI 可用的账号；没有自己的登录、花别人额度的账号。 */
-const { spent, borrows } = vi.hoisted(() => ({ spent: new Set<string>(), borrows: new Map<string, string>() }));
+/** 现在没有 AI 可用的账号；没有自己的登录、花别人额度的账号；一个账号能同时写几页。 */
+const { spent, borrows, takes } = vi.hoisted(() => ({ spent: new Set<string>(), borrows: new Map<string, string>(), takes: { pages: 4 } }));
 vi.mock("../../../../src/kernel/agent/run/profiles.ts", async load => ({
   ...await load<typeof import("../../../../src/kernel/agent/run/profiles.ts")>(),
-  startingAccount: (_app: App, _role: string, userId: string) => spent.has(userId) ? { problem: "额度用完" } : { payer: borrows.get(userId) ?? userId },
+  startingAccount: (_app: App, _role: string, userId: string) => spent.has(userId) ? { problem: "额度用完" } : { payer: borrows.get(userId) ?? userId, pages: takes.pages },
 }));
 
 let app: App;
@@ -42,7 +42,7 @@ beforeEach(async () => {
   for (const id of ["lin", "wang"]) await createUser(app, { id, name: id });
   for (const id of ["owner", "lin", "wang"]) await waiting(id, "先核对验收单");
 });
-afterEach(() => { spent.clear(); borrows.clear(); app.db.close(); });
+afterEach(() => { spent.clear(); borrows.clear(); takes.pages = 4; app.db.close(); });
 
 it("排在最前的账号没有 AI 可用，轮到下一个能写的，不是整轮都不写", async () => {
   app.config.wiki.distill.writing.parallel = 1;
@@ -55,7 +55,7 @@ it("排在最前的账号没有 AI 可用，轮到下一个能写的，不是整
   expect(await start()).toEqual([mine]);
 });
 
-it("几个账号可以同时写，一个账号一次只写一批", async () => {
+it("几个空间可以同时写，一个空间一次只写一批", async () => {
   await waiting("lin", "查付款单的办法", "method");
   app.config.wiki.distill.writing.parallel = 2;
   expect(await start()).toEqual([mine, lin]);
@@ -66,7 +66,7 @@ it("几个账号可以同时写，一个账号一次只写一批", async () => {
   expect(await start()).toEqual([lin]);
 });
 
-it("一批里还有页面没写完，这个账号不起下一批", async () => {
+it("一批里还有页面没写完，这个空间不起下一批", async () => {
   await waiting("lin", "查付款单的办法", "method");
   spent.add("owner").add("wang");
   expect(await start()).toEqual([lin]);
@@ -77,16 +77,31 @@ it("一批里还有页面没写完，这个账号不起下一批", async () => {
   expect(await start()).toEqual([lin]);
 });
 
-it("没有自己登录的成员花本人的额度：算进本人的批数，也不和本人的同时写", async () => {
+it("花本人额度的成员：和本人的一起写，算进本人的批数", async () => {
   Object.assign(app.config.wiki.distill.writing, { runsPerDay: 2, parallel: 8 });
   borrows.set("lin", "owner").set("wang", "owner");
-  expect(await start()).toEqual([mine]);
-  await finish();
-  expect(await start()).toEqual([lin]);
+  expect(await start()).toEqual([mine, lin]);
   await finish();
   expect(await start()).toEqual([]);
   borrows.delete("wang");
   expect(await start()).toEqual([wang]);
+});
+
+it("一个账号手上的页面够写一轮了就不再开，剩得不够了接着开；它的几个空间、花它额度的人都算在一起", async () => {
+  Object.assign(app.config.wiki.distill.writing, { parallel: 8, batch: 3 });
+  spent.add("wang");
+  borrows.set("lin", "owner");
+  await run(app.db, "delete from distill_nominations");
+  for (const id of ["shop", "depot"]) await createSpace(app, { id, name: id });
+  for (const [space, userId] of [["shop", "owner"], ["depot", "owner"], [lin, "lin"]]) await pages(space, userId, 3);
+  // 能同时写 4 页：两批共 6 页，第三批先等着。
+  expect(await start()).toEqual(["shop", "depot"]);
+  const [first] = await finish("shop");
+  const page = async (parentId: string) => createRun(app, { kind: "wiki-write", userId: "owner", spaceId: "shop", title: "沉淀：售后说明", parentId });
+  await page(first);
+  expect(await start()).toEqual([]);
+  await finish("depot");
+  expect(await start()).toEqual([lin]);
 });
 
 it("最早的线索归一个没有 AI 可用的账号，先核查别人的", async () => {
