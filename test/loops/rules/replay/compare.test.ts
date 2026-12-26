@@ -89,13 +89,22 @@ it("试运行先筛条件再问模型，没抽到的消息不算命中", async (
   for (let n = 0; n < 7; n++) await message(n, "发布");
   await message(7, "收到");
   const input = model("发布");
-  expect((await testRule(app, "owner", input)).matches).toHaveLength(7);
+  const preview = await testRule(app, "owner", input);
+  expect(preview.checked).toBe(8);
+  expect(preview.matches).toHaveLength(7);
+  expect(preview.matches[0]).toMatchObject({ by: "code", reason: "消息内容包含 发布" });
+  expect((await testRule(app, "owner", { ...input, judge: "ai", conditions: null })).checked).toBe(0);
   expect(oneshot.askModel).not.toHaveBeenCalled();
 
   vi.mocked(oneshot.askModel).mockResolvedValue(JSON.stringify({ match: false, reason: "已经处理" })).mockResolvedValueOnce(yes);
   const trial = await testRule(app, "owner", input, { ai: true });
   expect(oneshot.askModel).toHaveBeenCalledTimes(5);
   expect(trial.matches.map(m => m.messageId)).toEqual(["om_6"]);
+  expect(trial.checked).toBe(6);
+  for (let n = 8; n < 60; n++) await message(n, "发布");
+  const capped = await testRule(app, "owner", rule("发布"));
+  expect(capped.matches).toHaveLength(50);
+  expect(capped.checked).toBe(50);
 });
 
 it("两版从需判断的消息中共抽五条，各自只问条件命中的，没答和没抽到的单列", async () => {

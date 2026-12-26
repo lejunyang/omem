@@ -579,17 +579,18 @@ export async function testRule(app: App, userId: string, input: RuleInput, opts:
   const { samples, eventOf } = recent;
   const matches: { messageId: string; chat: string; sender: string; text: string; at: string; reason: string; by: string }[] = [];
   const allowAi = !!opts.ai && rule.judge !== "code";
-  let aiTried = 0;
+  let aiTried = 0, checked = 0;
   for (const r of samples) {
     if (rule.judge === "ai" && !allowAi) break;
     const e = eventOf(r);
-    const d = await judge(app, { ...rule, id: `test:${now()}`, ...(opts.own && { userId }) }, e, { ai: allowAi, previewUser: userId });
+    const d = await judge(app, { ...rule, judge: allowAi ? rule.judge : "code", id: `test:${now()}`, ...(opts.own && { userId }) }, e, { ai: allowAi, previewUser: userId });
+    checked++;
     if (allowAi && d.by !== "code") aiTried++;
     if (d.match) matches.push({ messageId: r.message_id, chat: e.chat!.name, sender: e.sender!.name, text: e.message!.text.slice(0, 200), at: e.at, reason: d.reason, by: d.by });
     if (matches.length >= 50 || aiTried >= AI_SAMPLES) break;
   }
   return {
-    checked: samples.length,
+    checked,
     matches,
     note: rule.judge === "ai" && !opts.ai ? "这条规则只交给模型判断：勾选“请模型判断”抽样试几条" : rule.judge === "code+ai" && !opts.ai ? "列出的是条件命中的消息，还要模型确认" : "",
   };
