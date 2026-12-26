@@ -240,8 +240,9 @@ export function registerMemoryTools() {
     write: true,
     schema: z.object({ memory_id: z.string(), reason: z.string() }),
     handler: async (ctx, a) => {
-      await memoryFor(ctx, a.memory_id);
-      await retract(ctx.app, a.memory_id, a.reason);
+      const m = await memoryFor(ctx, a.memory_id);
+      if (m.status !== "active") return `${m.id} 已不是有效状态，未改动`;
+      await retract(ctx.app, m.id, a.reason);
       return `已撤回 ${a.memory_id}`;
     },
   });
@@ -251,7 +252,7 @@ export function registerMemoryTools() {
     write: false,
     description: "查看一个空间的记忆目录：每个目录的路径、说明和条数，以及还没归档的条数。写记忆前用它选目录；某个目录里有哪些记忆用 recall(folder=…)。",
     schema: z.object({ space: z.string().optional() }),
-    handler: async (ctx, a) => folderTreeText(ctx.app, await space(ctx, a.space)),
+    handler: async (ctx, a) => folderTreeText(ctx.app, await space(ctx, a.space), ctx.userId),
   });
 
   def({

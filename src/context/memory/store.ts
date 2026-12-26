@@ -226,17 +226,22 @@ export async function supersedeInTransaction(app: App, oldId: string, input: Omi
   return getMemory(app, id);
 }
 
+async function applyRetraction(app: App, id: string, reason: string) {
+  const at = now();
+  const result = await run(app.db, "update memories set status='retracted', valid_to=?, updated_at=?, content = content || ? where id=? and status='active'",
+    at, at, reason ? `\n（撤回原因：${reason}）` : "", id);
+  return { changed: result.changes, memory: await getMemory(app, id) };
+}
+
 export async function retract(app: App, id: string, reason = "") {
-  const m = await retractInTransaction(app, id, reason);
-  await app.emit({ type: "changed", entity: "memory", id, spaceId: m.spaceId });
-  return m;
+  const { changed, memory } = await applyRetraction(app, id, reason);
+  if (changed) await app.emit({ type: "changed", entity: "memory", id, spaceId: memory.spaceId });
+  return memory;
 }
 
 /** Retraction without dispatching an event before the caller's transaction finishes. */
 export async function retractInTransaction(app: App, id: string, reason = "") {
-  await getMemory(app, id);
-  await run(app.db, "update memories set status='retracted', valid_to=?, updated_at=?, content = content || ? where id=?", now(), now(), reason ? `\n（撤回原因：${reason}）` : "", id);
-  return getMemory(app, id);
+  return (await applyRetraction(app, id, reason)).memory;
 }
 
 export function cleanTags(tags?: string[]) {
@@ -313,14 +318,23 @@ export async function listMemories(app: App, opts: { viewer?: string; spaceId?: 
 
 /** The full chain of versions that a memory belongs to, oldest first; for `viewer`, without the ones kept from them (仅私下). */
 export async function memoryHistory(app: App, id: string, viewer?: string): Promise<Memory[]> {
-  let first = await getMemory(app, id);
-  const guard = new Set<string>();
-  while (first.supersedes && !guard.has(first.supersedes)) {
-    guard.add(first.id);
-    first = await getMemory(app, first.supersedes);
-  }
-  const chain = [first];
-  while (chain[chain.length - 1].supersededBy) chain.push(await getMemory(app, chain[chain.length - 1].supersededBy!));
+  // A pull can bring in a second correction of the same predecessor. Walk both ways from
+  // the requested row: going back to the root and following its latest link can take the other branch.
+  const current = await getMemory(app, id);
+  const seen = new Set([id]);
+  const walk = async (link: "supersedes" | "supersededBy") => {
+    const out: Memory[] = [];
+    for (let next = current[link]; next && !seen.has(next);) {
+      const row = await one<Row>(app.db, "select * from memories where id = ? and space_id = ?", next, current.spaceId);
+      if (!row) break;
+      seen.add(next);
+      const m = toMemory(row);
+      out.push(m);
+      next = m[link];
+    }
+    return out;
+  };
+  const chain = [...(await walk("supersedes")).reverse(), current, ...await walk("supersededBy")];
   const hidden = viewer ? await hiddenPrivate(app, viewer, "memory", chain.map(m => m.id)) : null;
   return hidden?.size ? chain.filter(m => !hidden.has(m.id)) : chain;
 }

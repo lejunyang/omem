@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { run } from "../../../src/core/db.ts";
 import { callTool, issueToolToken, toolContextForToken } from "../../../src/agents/tools.ts";
 import { scheduleMemoryOrganize } from "../../../src/kernel/agent/jobs.ts";
-import { listRuns } from "../../../src/kernel/agent/run/runs.ts";
-import { listFolders, folderTreeText, unfiledCount } from "../../../src/context/memory/folders.ts";
-import { getMemory, listMemories, remember } from "../../../src/context/memory/store.ts";
+import * as runner from "../../../src/kernel/agent/run/runner.ts";
+import { createUser, personalSpaceId } from "../../../src/core/users.ts";
+import { setRange } from "../../../src/context/shared/range.ts";
+import { __testHandlers, createRun, listRuns, type Run } from "../../../src/kernel/agent/run/runs.ts";
+import { ensureFolder, listFolders, folderTreeText, moveMemories, relocateFolder, unfiledCount } from "../../../src/context/memory/folders.ts";
+import { getMemory, listMemories, memoryHistory, remember, retract, supersede } from "../../../src/context/memory/store.ts";
 import { testApp } from "../../helpers.ts";
 
 const agentCtx = async (app: Awaited<ReturnType<typeof testApp>>) =>
@@ -98,4 +101,105 @@ describe("memory folders", () => {
     expect(await scheduleMemoryOrganize(app)).toHaveLength(1);
     expect(await listRuns(app, { kind: "memory-organize" })).toHaveLength(2);
   });
+});
+
+it("同一毫秒写入的记忆分两批归档，续批不遗漏也不重读", async () => {
+  const app = await testApp();
+  const at = "2026-01-01T00:00:00.000Z";
+  const ids = Array.from({ length: 61 }, (_, i) => `m_${String(i).padStart(2, "0")}`);
+  const role = vi.spyOn(runner, "runRole").mockResolvedValue({ text: "已检查", profileId: "test" } as Awaited<ReturnType<typeof runner.runRole>>);
+  try {
+    for (const id of ids)
+      await run(app.db, "insert into memories(id,space_id,kind,content,created_by,created_at,updated_at) values(?,'personal','fact','待归档','agent',?,?)", id, at, at);
+    const [first] = await scheduleMemoryOrganize(app);
+    const handle = (job: Run) => __testHandlers.get(job.kind)!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
+    await handle(first);
+    const second = (await listRuns(app, { kind: "memory-organize" })).find(r => r.id !== first.id)!;
+    await handle(second);
+    const batches = role.mock.calls.map(([, input]) => input.task.match(/m_\d+/g) ?? []);
+    expect(batches.map(b => b.length)).toEqual([60, 1]);
+    expect(batches.flat().sort()).toEqual(ids);
+  } finally {
+    role.mockRestore();
+    app.db.close();
+  }
+});
+
+it("含表情的目录改名时，记忆和目录说明一起带到新路径", async () => {
+  const app = await testApp();
+  try {
+    const m = await remember(app, { spaceId: "personal", kind: "fact", content: "项目 A 每周一发布。", folder: "🚀发布/项目 A" });
+    await ensureFolder(app, "personal", m.folder, "发布流程");
+    expect(await relocateFolder(app, "personal", "🚀发布", "交付", "user")).toBe(1);
+    expect((await getMemory(app, m.id)).folder).toBe("交付/项目 A");
+    expect(await listFolders(app, "personal")).toContainEqual(expect.objectContaining({ path: "交付/项目 A", count: 1, description: "发布流程" }));
+  } finally { app.db.close(); }
+});
+
+it("一条记忆在两台设备分别更正后，按当前版本看历史和移目录都沿着它自己的分支", async () => {
+  const app = await testApp();
+  try {
+    const old = await remember(app, { spaceId: "personal", kind: "agreement", content: "发布定在周一。" });
+    const local = await supersede(app, old.id, { content: "发布改到周二。" });
+    const imported = await remember(app, { spaceId: "personal", kind: "agreement", content: "发布改到周三。" });
+    await run(app.db, "update memories set supersedes=? where id=?", old.id, imported.id);
+    expect((await memoryHistory(app, imported.id)).map(m => m.id)).toEqual([old.id, imported.id]);
+    expect(await moveMemories(app, "personal", [imported.id], "发布")).toBe(1);
+    expect((await getMemory(app, imported.id)).folder).toBe("发布");
+    expect((await getMemory(app, local.id)).folder).toBe("");
+  } finally { app.db.close(); }
+});
+
+it("手动整理成员个人空间时，未归档批次不含该成员的仅私下记忆", async () => {
+  const app = await testApp();
+  const role = vi.spyOn(runner, "runRole").mockResolvedValue({ text: "已检查", profileId: "test" } as Awaited<ReturnType<typeof runner.runRole>>);
+  try {
+    await createUser(app, { id: "editor", name: "项目成员" });
+    const spaceId = personalSpaceId("editor");
+    const secret = await remember(app, { spaceId, kind: "fact", content: "仅供个人参考。" });
+    await setRange(app, "editor", "memory", secret.id, "private");
+    await remember(app, { spaceId, kind: "fact", content: "会议室在三楼。" });
+    const job = await createRun(app, { userId: "owner", kind: "memory-organize", spaceId, title: "整理记忆目录" });
+    await __testHandlers.get(job.kind)!({ app, run: job, signal: new AbortController().signal, event() {}, output() {} });
+    expect(role.mock.calls[0][1].task).toContain("会议室在三楼");
+    expect(role.mock.calls[0][1].task).not.toContain("仅供个人参考");
+    expect(role.mock.calls[0][1].task).toContain("1 条记忆未归档");
+    expect(await unfiledCount(app, spaceId, "editor")).toBe(2);
+    await moveMemories(app, spaceId, [secret.id], "工作");
+    expect(await listFolders(app, spaceId, "owner")).toContainEqual(expect.objectContaining({ path: "工作", count: 0 }));
+    expect(await listFolders(app, spaceId, "editor")).toContainEqual(expect.objectContaining({ path: "工作", count: 1 }));
+  } finally {
+    role.mockRestore();
+    app.db.close();
+  }
+});
+
+it("同一条记忆反复撤回，不改写撤回时间和原因，过期的更正前版本也保持原样", async () => {
+  const app = await testApp();
+  try {
+    const old = await remember(app, { spaceId: "personal", kind: "fact", content: "会议在周一。" });
+    const next = await supersede(app, old.id, { content: "会议改为周三。" });
+    const original = await getMemory(app, old.id);
+    const gone = await retract(app, next.id, "取消会议");
+    expect(await retract(app, next.id, "再次取消")).toEqual(gone);
+    expect(await retract(app, old.id, "过时请求")).toEqual(original);
+    const reply = await callTool(await agentCtx(app), "forget", { memory_id: old.id, reason: "重复提交" });
+    expect(reply.text).toContain("未改动");
+  } finally { app.db.close(); }
+});
+
+it("合并进来的版本链接断开、成环或跨空间时，只展示本空间里能接上的版本", async () => {
+  const app = await testApp();
+  try {
+    const old = await remember(app, { spaceId: "personal", kind: "agreement", content: "发布定在周一。" });
+    const next = await supersede(app, old.id, { content: "发布改到周二。" });
+    await run(app.db, "update memories set superseded_by=? where id=?", next.id, old.id);
+    const history = async () => (await memoryHistory(app, old.id)).map(m => m.id);
+    expect(await history()).toEqual([old.id, next.id]);
+    await run(app.db, "update memories set superseded_by='missing' where id=?", next.id);
+    expect(await history()).toEqual([old.id, next.id]);
+    await createUser(app, { id: "editor", name: "项目成员" });
+    await run(app.db, "update memories set space_id=? where id=?", personalSpaceId("editor"), next.id);
+    expect(await history()).toEqual([old.id]);
+  } finally { app.db.close(); }
 });

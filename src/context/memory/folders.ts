@@ -1,6 +1,7 @@
 import type { App } from "../../core/app.ts";
 import { all, one, run, tx, withinTx } from "../../core/db.ts";
 import { HttpError, now } from "../../core/util.ts";
+import { privateFilter } from "../../kernel/identity/visibility/private.ts";
 import { getMemory, memoryHistory } from "./store.ts";
 
 /**
@@ -27,14 +28,17 @@ const under = (p: string, root: string) => p === root || p.startsWith(root + "/"
 /** Names that differ only in spacing, case or punctuation are the same folder. */
 const nameKey = (s: string) => s.toLowerCase().replace(/[\s\-_·・、,，.。:：()（）[\]【】"'“”‘’]+/g, "");
 
-export async function listFolders(app: App, spaceIds?: string | string[] | null): Promise<MemoryFolder[]> {
+const visibleMemories = (app: App, viewer?: string) => viewer ? privateFilter(app, viewer, "memories") : { sql: "1=1", params: [] };
+
+export async function listFolders(app: App, spaceIds?: string | string[] | null, viewer?: string): Promise<MemoryFolder[]> {
+  const visible = await visibleMemories(app, viewer);
   const ids = spaceIds == null ? null : Array.isArray(spaceIds) ? spaceIds : [spaceIds];
   const inSpaces = ids ? `space_id in (${ids.map(() => "?").join(",") || "null"})` : "1";
   const rows = await all<{ space_id: string; path: string; description: string }>(app.db, `select space_id, path, description from memory_folders where ${inSpaces}`, ...(ids ?? []));
   const counts = await all<{ space_id: string; folder: string; n: number }>(
     app.db,
-    `select space_id, folder, count(*) n from memories where status = 'active' and folder != '' and ${inSpaces} group by space_id, folder`,
-    ...(ids ?? []),
+    `select space_id, folder, count(*) n from memories where status = 'active' and folder != '' and ${inSpaces} and ${visible.sql} group by space_id, folder`,
+    ...(ids ?? []), ...visible.params,
   );
   const map = new Map<string, MemoryFolder>();
   const at = (spaceId: string, path: string) => {
@@ -52,8 +56,9 @@ export async function listFolders(app: App, spaceIds?: string | string[] | null)
   return [...map.values()].sort((a, b) => a.spaceId.localeCompare(b.spaceId) || a.path.localeCompare(b.path, "zh-Hans-CN"));
 }
 
-export async function unfiledCount(app: App, spaceId: string) {
-  return (await one<{ n: number }>(app.db, "select count(*) n from memories where status = 'active' and folder = '' and space_id = ?", spaceId))!.n;
+export async function unfiledCount(app: App, spaceId: string, viewer?: string) {
+  const visible = await visibleMemories(app, viewer);
+  return (await one<{ n: number }>(app.db, `select count(*) n from memories where status = 'active' and folder = '' and space_id = ? and ${visible.sql}`, spaceId, ...visible.params))!.n;
 }
 
 /**
@@ -135,7 +140,7 @@ export async function relocateFolder(app: App, spaceId: string, from: string, to
   const at = now();
   let moved = 0;
   await tx(app.db, async () => {
-    for (const m of await all<{ id: string; folder: string }>(app.db, "select id, folder from memories where space_id = ? and (folder = ? or substr(folder, 1, ?) = ?)", spaceId, from, from.length + 1, from + "/")) {
+    for (const m of await all<{ id: string; folder: string }>(app.db, "select id, folder from memories where space_id = ? and (folder = ? or substr(folder, 1, ?) = ?)", spaceId, from, [...from].length + 1, from + "/")) {
       await run(app.db, "update memories set folder = ?, updated_at = ? where id = ?", map(m.folder), at, m.id);
       moved++;
     }
@@ -183,9 +188,9 @@ export async function ownFolderNote(app: App, agent: string, limit = 12, allowed
 }
 
 /** The folder tree of a space as text for agents: path, counts, description. */
-export async function folderTreeText(app: App, spaceId: string) {
-  const folders = await listFolders(app, spaceId);
-  const unfiled = await unfiledCount(app, spaceId);
+export async function folderTreeText(app: App, spaceId: string, viewer?: string) {
+  const folders = await listFolders(app, spaceId, viewer);
+  const unfiled = await unfiledCount(app, spaceId, viewer);
   if (!folders.length) return `空间 ${spaceId} 还没有记忆目录${unfiled ? `；${unfiled} 条记忆未归档` : ""}。`;
   return [
     `空间 ${spaceId} 的记忆目录（条数：直接在该目录下 / 含子目录）：`,

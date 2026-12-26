@@ -14,7 +14,7 @@ import { memoryQualityStats, recentRejections } from "../quality.ts";
 import { ensureFolder, listFolders, moveMemories, normalizeFolder, relocateFolder, removeFolder, unfiledCount } from "../folders.ts";
 import { search } from "../../search/search.ts";
 import { q, who } from "../../../kernel/http/request.ts";
-import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
+import { hiddenPrivate, privateFilter } from "../../../kernel/identity/visibility/private.ts";
 
 export function registerMemoryRoutes(server: FastifyInstance, app: App) {
   // ----------------------------------------------------------------- memories
@@ -40,7 +40,7 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
     if (space) await requirePerm(app, who(req), "memories.view", space);
     const readable = await spacesWithCapability(app, who(req), "memories.view");
     const spaces = space ? [space] : (await listSpaces(app)).map((s) => s.id).filter((s) => readable === null || readable.includes(s));
-    return { folders: await listFolders(app, spaces), unfiled: Object.fromEntries((await seqMap(spaces, async (s) => [s, await unfiledCount(app, s)])).filter(([, n]) => n)) };
+    return { folders: await listFolders(app, spaces, who(req)), unfiled: Object.fromEntries((await seqMap(spaces, async (s) => [s, await unfiledCount(app, s, who(req))])).filter(([, n]) => n)) };
   });
   const folderBody = z.object({ space: z.string(), path: z.string().min(1), description: z.string().optional() });
   server.post("/api/memory-folders", async (req) => {
@@ -66,6 +66,7 @@ export function registerMemoryRoutes(server: FastifyInstance, app: App) {
   });
   server.post("/api/memory-folders/move", async (req) => {
     const b = q(z.object({ space: z.string(), ids: z.array(z.string()).min(1), folder: z.string() }), req.body);
+    if ((await hiddenPrivate(app, who(req), "memory", b.ids)).size) throw new HttpError(404, "记忆不存在");
     return { moved: await moveMemories(app, b.space, b.ids, normalizeFolder(b.folder), "user") };
   });
   server.post("/api/memory-folders/organize", async (req) => {

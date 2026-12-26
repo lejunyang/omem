@@ -10,7 +10,7 @@
 
 ## 写
 
-- `remember` / `supersede` / `forget`：记录、更正、撤回记忆。更正用 `supersede`，不要重复新增。
+- `remember` / `supersede` / `forget`：记录、更正、撤回记忆。更正用 `supersede`，不要重复新增。`forget` 只撤回有效版本，重复提交不会改动原来的撤回时间和理由。
 - `folder`：记忆目录，如 `工作/项目A`。先 `list_memory_folders` 看已有目录和说明，选最具体的；新目录要同时给 `folder_description` 一句说明，最多三层；拿不准就不填，omem 会定期归档。
 - `tags` 只用于跨目录的人、项目、时期。沿用已有的主题名和标签。
 - 教某个 Agent 档案或内置角色（如独立评审 `reviewer`）偏好 / 风格时用 `agent="名字"`，如 `remember(kind: "preference", agent: "reviewer", …)`。
