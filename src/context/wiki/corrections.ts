@@ -6,7 +6,7 @@ import { findSpace, relatedIds } from "../../core/spaces.ts";
 import { scopeFor } from "../../core/users.ts";
 import { can } from "../../kernel/identity/permissions.ts";
 import { HttpError, newId, now, truncate } from "../../core/util.ts";
-import { createRun, runUser, type RunContext } from "../../kernel/agent/run/runs.ts";
+import { createRun, ResumeRunAt, runUser, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { stageResult } from "../../loops/coding/tasks/stage-results.ts";
 import { search } from "../search/search.ts";
 import { generateWiki, sendPagesBack } from "./generate.ts";
@@ -112,7 +112,7 @@ export async function runSweep(ctx: RunContext) {
         if (got.findings.length) wrong.push({ slug, findings: got.findings });
       }
     } catch (e) {
-      if (ctx.signal.aborted) throw e;
+      if (ctx.signal.aborted || e instanceof ResumeRunAt) throw e;
       ctx.event("status", { text: `没核完 ${slug}：${truncate((e as Error).message, 160)}` });
     }
     run(app.db, "update page_corrections set checked = ?, updated_at = ? where id = ?", checked, now(), c.id);
