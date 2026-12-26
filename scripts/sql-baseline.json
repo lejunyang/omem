@@ -108,7 +108,7 @@
       "files": {}
     },
     "dynamic": {
-      "count": 823,
+      "count": 829,
       "files": {
         "src/adapters/channels/lark/board-lark-read.ts": 1,
         "src/adapters/channels/lark/bot/lark-actions.ts": 1,
@@ -206,7 +206,7 @@
         "src/context/search/read-process.ts": 2,
         "src/context/search/read-worker.ts": 5,
         "src/context/search/search.ts": 7,
-        "src/context/search/sqlite-text-index.ts": 13,
+        "src/context/search/sqlite-text-index.ts": 14,
         "src/context/search/uses/uses.ts": 1,
         "src/context/search/vectors/embedding-index.ts": 8,
         "src/context/search/vectors/embeddings.ts": 3,
@@ -303,6 +303,7 @@
         "src/kernel/peers/mesh-write.ts": 1,
         "src/kernel/peers/peer-exec.ts": 1,
         "src/kernel/peers/pull-data.ts": 18,
+        "src/kernel/peers/pull-own.ts": 5,
         "src/kernel/peers/pull-snapshot.ts": 9,
         "src/kernel/peers/pull.ts": 24,
         "src/kernel/proposals/repository.ts": 2,
@@ -1566,7 +1567,7 @@
       }
     },
     "rowid": {
-      "count": 102,
+      "count": 103,
       "files": {
         "src/adapters/channels/lark/bot/messages.ts": 1,
         "src/adapters/channels/lark/bot/replies.ts": 1,
@@ -1579,7 +1580,7 @@
         "src/context/items/providers.ts": 1,
         "src/context/items/work/req-tests.ts": 1,
         "src/context/memory/passive.ts": 1,
-        "src/context/search/sqlite-text-index.ts": 8,
+        "src/context/search/sqlite-text-index.ts": 9,
         "src/context/sources/catalog.ts": 1,
         "src/context/sources/code/callgraph.ts": 2,
         "src/context/sources/intake/archive.ts": 2,
@@ -1775,11 +1776,12 @@
       }
     },
     "other-sqlite": {
-      "count": 78,
+      "count": 79,
       "files": {
         "src/context/items/work/evidence.ts": 1,
         "src/context/items/work/req-tests.ts": 1,
         "src/context/search/postgres/postgres-text-read.ts": 1,
+        "src/context/search/sqlite-text-index.ts": 1,
         "src/context/search/vectors/embedding-index.ts": 2,
         "src/context/search/vectors/embeddings.ts": 1,
         "src/context/search/vectors/vectors.ts": 1,

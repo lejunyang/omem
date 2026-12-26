@@ -79,7 +79,7 @@ Channel（渠道）        Web、CLI、MCP、飞书机器人、飞书个人消�
 
 一条路线，几个召回源，RRF 融合：
 
-1. 全文通过 `TextIndex`（`src/context/search/text-index.ts`）：SQLite FTS5 的写入、查询和三张行号映射由 `src/context/search/sqlite-text-index.ts` 维护；`src/context/search/tokenize.ts` 生成中文双字和拆开的标识符。候选查询继续走只读检索进程，和其余几路同时查；切片先只按索引排名，再从最好的往下读回，直到范围内的够数。游标批次由 `src/context/search/text-reindex.ts` 协调；保留现有事务、排序和后置权限过滤。接口与对照见 [C 期报告](kernel/db/text-index-sqlite-report.md)。
+1. 全文通过 `TextIndex`（`src/context/search/text-index.ts`）：SQLite FTS5 的写入、查询和三张行号映射由 `src/context/search/sqlite-text-index.ts` 维护；`src/context/search/tokenize.ts` 生成中文双字和拆开的标识符。候选查询继续走只读检索进程，和其余几路同时查；切片先只按索引排名，再从最好的往下读回，直到范围内的够数；点名的空间一共不到 80 万段时，只给这几个空间的切片排名。游标批次由 `src/context/search/text-reindex.ts` 协调；保留现有事务、排序和后置权限过滤。接口与对照见 [C 期报告](kernel/db/text-index-sqlite-report.md)。
 2. 向量（可选）：本地 bge 中文模型（bge-small-zh / bge-base-zh / bge-m3，transformers.js，经 osdk 下载）或内置云端接口、插件向量提供者；SQLite 存 int8 量化后的向量；检索进程里小空间按空间存 int8 矩阵逐条比对（17 万片段常驻约 0.4GB），一万片段以上的空间有 usearch 的 HNSW 图索引，图和向量都在 `cache/vectors` 的文件里按需映射，图给出候选后按同一种打分重排（`src/context/search/vectors/vector-graph.ts`，见 evaluation.md 的“向量图索引对照”）。
 3. 符号名精确匹配（代码）。
 4. 页面和记忆（可选，跟着向量）：问法的向量（`src/context/search/asks/`），和页面正文按标题分段的向量（`src/context/search/vectors/page-vectors.ts`），两样取最近的合成一路。
@@ -289,7 +289,7 @@ Vue 3 + TypeScript，单页应用，信息架构：
 
 `omem peer pull` 仍是手动单向拉取。HTTP 与 SSH 共用 `pull-snapshot.ts` 的快照程序：SQLite 一致性副本、`library/`、运行补丁、仓库 Git bundle 与非忽略工作文件；已检出的子模块和编码 worktree 各自保存为可独立恢复的仓库，不传 `.git` 中的凭据配置与 hooks。HTTP 下载落到临时文件，不把完整快照放进内存。只允许本人下载快照。
 
-拉取内容可选（`pull-transfer.ts` 的 `PULL_PARTS`）：数据库总会拉，`library`、`files`、`repos`、`runs` 由调用方选（`--only`，终端里逐项询问），结果合并进 `--to` 指定的数据目录。选择经 `POST /api/peer/snapshot`（`{ parts, strip, since, files: "separate" }`，对方把快照留在磁盘上，`GET /api/peer/snapshot/:id` 看状态和大小，`GET …/:id/data` 按 `Range` 分块取、断了从断点接着要，`DELETE` 用完删除；`pull-held.ts`）、旧版本对方的 `GET /api/peer/snapshot?parts=…&strip=1&files=separate`（整份流式）或 SSH 快照程序的第三个参数传给对方：没选的仓库和工作区不打包；合并模式（`strip`）在快照里清空 `chunks`、`chunks_fts`、`symbols`、`code_refs`，它们由合并时的 `reindexSource` 重建（常驻服务器上占数据库约四分之三）。附件单独传：先取对方的文件名（`GET /api/peer/files`；SSH 下 `ls`），只请求本机没有的，每批 500 个（`POST /api/peer/files` 返回 tar；SSH 下 `tar -T -`）；`--overwrite` 时没传的附件从备份里复制回来（`Fetched.reused`）。对方版本较旧时忽略这些参数、发来全部内容，`mergeLibrary` 先按选择删掉没选的部分（`narrow`）。数据库和仓库每次仍整份传，合并本身按记录增量。
+拉取内容可选（`pull-transfer.ts` 的 `PULL_PARTS`）：数据库总会拉，`library`、`files`、`repos`、`runs` 由调用方选（`--only`，终端里逐项询问），结果合并进 `--to` 指定的数据目录。自动备份还带 `own`（命令行 `--own`）：插件声明的凭据类型、判断方案的改动和评测题（含 `evals/`）平时只留在各台设备，备份目录里要有，每次整份换成对方的，不合并（`pull-own.ts`）。选择经 `POST /api/peer/snapshot`（`{ parts, strip, since, files: "separate" }`，对方把快照留在磁盘上，`GET /api/peer/snapshot/:id` 看状态和大小，`GET …/:id/data` 按 `Range` 分块取、断了从断点接着要，`DELETE` 用完删除；`pull-held.ts`）、旧版本对方的 `GET /api/peer/snapshot?parts=…&strip=1&files=separate`（整份流式）或 SSH 快照程序的第三个参数传给对方：没选的仓库和工作区不打包；合并模式（`strip`）在快照里清空 `chunks`、`chunks_fts`、`symbols`、`code_refs`，它们由合并时的 `reindexSource` 重建（常驻服务器上占数据库约四分之三）。附件单独传：先取对方的文件名（`GET /api/peer/files`；SSH 下 `ls`），只请求本机没有的，每批 500 个（`POST /api/peer/files` 返回 tar；SSH 下 `tar -T -`）；`--overwrite` 时没传的附件从备份里复制回来（`Fetched.reused`）。对方版本较旧时忽略这些参数、发来全部内容，`mergeLibrary` 先按选择删掉没选的部分（`narrow`）。数据库和仓库每次仍整份传，合并本身按记录增量。
 
 `pull-data.ts` 明确列出全部业务表：除了材料、记忆、事项、会话和运行，还合并规则、定时任务、归档和标注、结构化聊天、学习、记忆质量与召回、材料关联、评审与问题等记录。自增主键表使用 `sync_key` / `sync_updated_at` 跨设备识别与比较；导入时重新分配本地主键，换算问题合并关系和可操作的问题编号。旧副本按自然键对上后，设备本地 `pull_aliases` 保留标识映射。材料按空间和 URI 对上，普通正文取较新版本，聊天保留本机行号并追加远端缺行，远端的材料 ID、引用和结构化行号在临时副本中换成本地值；Wiki 文件同样换算引用。物理删除不传播，已有墓碑和撤回状态按记录更新。
 

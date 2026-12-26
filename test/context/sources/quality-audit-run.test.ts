@@ -91,6 +91,13 @@ it("does not hand wrong pages back when fix is off", async () => {
   const { row, done } = await audit("cite", "off");
   expect(row).toMatchObject({ verdict: "wrong", fixRun: null });
   expect(done.output).toMatchObject({ fixing: 0 });
+  // Nor while the Wiki is not written by itself (wiki.autoWrite): the finding is kept.
+  app.config.wiki.autoWrite = false;
+  try {
+    const paused = await audit("cite");
+    expect(paused.row).toMatchObject({ verdict: "wrong", fixRun: null });
+    expect(paused.done.output).toMatchObject({ fixing: 0 });
+  } finally { app.config.wiki.autoWrite = true; }
 }, 120000);
 
 it("does not schedule when disabled, empty, queued or running", async () => {

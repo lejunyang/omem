@@ -12,6 +12,7 @@ import { sourceVisible } from "../../kernel/identity/visibility.ts";
 import { HttpError, json, newId, now, truncate } from "../../core/util.ts";
 import { createRun, getRun, type Run, type RunContext } from "../../kernel/agent/run/runs.ts";
 import { moduleEnabled } from "../../kernel/modules/switch.ts";
+import { wikiWritesItself } from "./auto-writing.ts";
 import { generateWiki } from "./generate.ts";
 import { pageExists, resolveSourceRef } from "./store.ts";
 import { refsIn } from "./questions.ts";
@@ -417,7 +418,9 @@ export async function scheduleDistill(app: App, at = Date.now()): Promise<Run[]>
   if (!moduleEnabled("wiki")) return [];
   settleWrites(app);
   queueLeads(app);
-  const started = [...await scheduleScout(app, at), ...startOutlines(app, at)];
+  const started = await scheduleScout(app, at);
+  if (!wikiWritesItself(app)) return started;
+  started.push(...startOutlines(app, at));
   if (one(app.db, "select 1 from runs where kind = 'distill' and status in ('queued','running') limit 1")) return started;
   const since = new Date(at - DAY).toISOString();
   if ((one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'distill' and created_at >= ?", since)?.n ?? 0) >= limits(app).writing.runsPerDay) return started;
