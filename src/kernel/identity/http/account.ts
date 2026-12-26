@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import type { App } from "../../../core/app.ts";
 import { one, dbTurn } from "../../../core/db.ts";
 import { delegateSpaces, delegationBlocked, globalPerms, requirePerm, spacesWith } from "../permissions.ts";
-import { listShares, readShare, revokeShare } from "../shares.ts";
+import { readShare, revokeShare, sharePage } from "../shares.ts";
 import { accessibleSpaces, getUser, nameForOthers, OWNER } from "../../../core/users.ts";
 import { authOf, q, who } from "../../http/request.ts";
 
@@ -16,7 +16,10 @@ export function registerAccountRoutes(server: FastifyInstance, app: App) {
     if (!share) return reply.status(404).send({ error: "这个分享链接无效、已撤销或已过期" });
     return { ...share, timezone: app.config.timezone };
   }));
-  server.get("/api/shares", async (req) => ({ shares: await listShares(app, who(req)), webUrl: !!app.config.webUrl?.trim(), expiryDays: app.config.shares.expiryDays }));
+  server.get("/api/shares", async (req) => {
+    const { cursor } = q(z.object({ cursor: z.string().min(1).max(128).optional() }), req.query);
+    return { ...await sharePage(app, who(req), cursor), webUrl: !!app.config.webUrl?.trim(), expiryDays: app.config.shares.expiryDays };
+  });
   server.delete("/api/shares/:id", async (req) => {
     await revokeShare(app, (req.params as { id: string }).id, who(req));
     return { ok: true };

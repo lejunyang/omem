@@ -382,11 +382,20 @@ export async function readShare(app: App, token: string) {
 }
 
 export type ShareSummary = { id: string; runId: string | null; messageId: string | null; origin: string; title: string; labels: string[]; createdAt: string; expiresAt: string | null; revokedAt: string | null; expired: boolean; views: number; viewedAt: string | null };
-type Row = { id: string; run_id: string | null; message_id: string | null; origin: string; title: string; items: string; created_at: string; expires_at: string | null; revoked_at: string | null; views: number; viewed_at: string | null; labels: string | null };
+type Row = { id: string; run_id: string | null; message_id: string | null; origin: string; title: string; created_at: string; expires_at: string | null; revoked_at: string | null; views: number; viewed_at: string | null; labels: string | null };
 
-/** This account's shares, newest first (never the token: it is not kept). */
-export async function listShares(app: App, userId: string, limit = 200): Promise<ShareSummary[]> {
-  return (await all<Row>(app.db, "select *, (select json_group_array(json_extract(j.value, '$.label')) from json_each(shares.items) j) labels from shares where user_id = ? order by created_at desc limit ?", userId, limit)).map((r) => ({
+const PAGE_SIZE = 200;
+
+/** The last share ID stays valid after revocation. Resolve its time in this account only. */
+export async function listShares(app: App, userId: string, limit = PAGE_SIZE, cursor?: string): Promise<ShareSummary[]> {
+  const edge = cursor === undefined ? undefined : await one<{ created_at: string }>(app.db, "select created_at from shares where user_id = ? and id = ?", userId, cursor);
+  if (cursor !== undefined && !edge) throw new HttpError(400, "分享列表的翻页位置无效，请刷新后重试");
+  const at = edge?.created_at ?? "9999";
+  // Bound the scan on shares_user even for later pages. Only the labels leave the database, never the snapshot or token hash.
+  return (await all<Row>(app.db, `select id, run_id, message_id, origin, title, created_at, expires_at, revoked_at, views, viewed_at,
+    (select json_group_array(json_extract(j.value, '$.label')) from json_each(shares.items) j) labels
+    from shares where user_id = ? and created_at <= ? and (created_at < ? or id < ?)
+    order by created_at desc, id desc limit ?`, userId, at, at, cursor ?? "", limit)).map((r) => ({
     id: r.id,
     runId: r.run_id,
     messageId: r.message_id,
@@ -400,6 +409,13 @@ export async function listShares(app: App, userId: string, limit = 200): Promise
     views: r.views,
     viewedAt: r.viewed_at,
   }));
+}
+
+export async function sharePage(app: App, userId: string, cursor?: string) {
+  const shares = await listShares(app, userId, PAGE_SIZE + 1, cursor);
+  const hasMore = shares.length > PAGE_SIZE;
+  if (hasMore) shares.pop();
+  return { shares, hasMore, nextCursor: hasMore ? shares[PAGE_SIZE - 1].id : null };
 }
 
 /** Revoke: the link stops working and its copied content is dropped. */
