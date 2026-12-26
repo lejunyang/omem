@@ -132,7 +132,7 @@ describe("asynchronous driver", () => {
   it("keeps the outer portal open across nested scans", async () => {
     let opened = 0;
     const closed: number[] = [];
-    const { driver } = fakeDriver({ cursor: async () => {
+    const { driver, open } = fakeDriver({ cursor: async () => {
       const id = ++opened, batches = [id === 1 ? [[1], [2], [3]] : [[10], [20]]];
       return { columns: [column(23)], read: async () => batches.shift() ?? [], close: async () => { closed.push(id); } };
     } });
@@ -140,6 +140,8 @@ describe("asynchronous driver", () => {
     for await (const outer of driver.iterate("select 1 as value")) for await (const inner of driver.iterate("select 2 as value")) pairs.push(`${outer.value}:${inner.value}`);
     expect(pairs).toEqual(["1:10", "1:20", "2:10", "2:20", "3:10", "3:20"]);
     expect(closed).toEqual([2, 3, 4, 1]);
+    // One connection for the outer scan, one for all the inner ones.
+    expect(open).toHaveBeenCalledTimes(2);
   });
   it("rejects COMMIT answered as ROLLBACK and preserves original error on rollback failure", async () => {
     const original = new Error("callback");
