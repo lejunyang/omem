@@ -17,7 +17,7 @@ import { outlineHeld } from "./outline/state.ts";
 
 const DAY = 86400_000;
 const MIN_COVERAGE_SCORE = 1;
-/** 推测来的页面名额收紧时：只凭最近改过的不补，要有人贴过、引用过，或者本人标过重点又刚改过。 */
+/** 推测来的页面名额收紧，或者设成只写有人问过的时：只凭最近改过的不补，要有人贴过、引用过，或者本人标过重点又刚改过。 */
 const TIGHT_COVERAGE_SCORE = 3;
 const RETRY_DAYS = 30;
 const RECENT_DAYS = 90;
@@ -99,10 +99,10 @@ async function uncovered(app: App, where: CoverageFilter, limit: number): Promis
 
 /** Manual runs use the same candidates, retry window and per-space cap; autoOrganize and `wiki.autoWrite` gate nightly runs only. */
 export async function runCoverage(app: App, opts: { nightly: true } | { spaceId: string; userId: string }) {
-  const { nightly, perSpace } = app.config.wiki.coverage;
+  const { coverage: { nightly, perSpace }, distill: { writing } } = app.config.wiki;
   const auto = "nightly" in opts;
   if (auto && !wikiWritesItself(app)) return [];
-  const spaces = auto ? await seqFilter(await listSpaces(app), async s => s.settings.autoOrganize !== false && !await outlineHeld(app, s.id)) : [await getSpace(app, opts.spaceId)];
+  const spaces = auto ? await seqFilter(await listSpaces(app), async s => (writing.personal || s.kind !== "personal") && s.settings.autoOrganize !== false && !await outlineHeld(app, s.id)) : [await getSpace(app, opts.spaceId)];
   if (!auto && ["repo", "worktree"].includes(spaces[0].kind)) throw new HttpError(400, "代码空间不运行重点文档补写");
   // 夜里补写的页面由规划或写作的运行建，来由都是推测；这类名额收紧时一晚少写一半（distill/page-sources.ts）。本人手动补写的不受影响。
   const tight = auto && await seqSome(["wiki-plan", "wiki-write"], async kind => (await tightKinds(app)).has(kind));
@@ -115,7 +115,7 @@ export async function runCoverage(app: App, opts: { nightly: true } | { spaceId:
       if (!auto) throw new HttpError(403, "补写需要查看材料和写入 Wiki 的权限");
       return [];
     }
-    return (await reader.uncovered(perSpace)).filter(doc => doc.score >= (tight ? TIGHT_COVERAGE_SCORE : MIN_COVERAGE_SCORE)).map(doc => ({ ...doc, spaceId, userId }));
+    return (await reader.uncovered(perSpace)).filter(doc => doc.score >= (tight || (auto && writing.askedOnly) ? TIGHT_COVERAGE_SCORE : MIN_COVERAGE_SCORE)).map(doc => ({ ...doc, spaceId, userId }));
   }))
     .sort((a, b) => b.score - a.score || b.updatedAt.localeCompare(a.updatedAt) || a.sourceId.localeCompare(b.sourceId)).slice(0, budget);
   const groups = new Map<string, { userId: string; sourceIds: string[] }>();

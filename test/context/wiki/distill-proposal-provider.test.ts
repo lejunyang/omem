@@ -84,7 +84,7 @@ describe("沉淀提名原表 provider", () => {
     try {
       const response = await server.inject({ method: "POST", url: "/api/distill/nominations/n", payload: { status: "pending", space: "personal", note: "先在个人空间写" } });
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({ id: "n", status: "pending", space_id: "personal", note: "先在个人空间写", tries: 0 });
+      expect(response.json()).toMatchObject({ id: "n", status: "pending", space_id: "personal", note: "本人让写：先在个人空间写", tries: 0 });
       expect((await provider.read(app, "n", caller)).proposal).toMatchObject({ state: "processing", to: { level: "space", spaceId: "personal" } });
       expect((await server.inject({ method: "POST", url: "/api/distill/nominations/n", payload: { status: "pending" } })).json().note).toBe("本人让写");
       const rejected = await provider.reject!(app, (await provider.read(app, "reject", caller)).proposal, caller, "已有口径覆盖");

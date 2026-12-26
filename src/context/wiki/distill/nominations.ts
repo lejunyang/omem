@@ -12,6 +12,7 @@ import { findSkill } from "../../../kernel/agent/prompt/specs.ts";
 import { findDefinition } from "../../metrics/definitions.ts";
 import { readShelved, SLUG_RULE, validSlug } from "../pages/storage.ts";
 import { pageExists } from "../store.ts";
+import { evidenceIn } from "./move.ts";
 import { listShelved } from "../pages/shelved.ts";
 import { matchesShelved } from "../pages/near.ts";
 import { requestedPage } from "../pages/kind.ts";
@@ -509,21 +510,30 @@ export async function afterSweep(app: App, runId: string, ids?: string[]) {
   return { tasks: tasks.length, memories, pages };
 }
 
+const RELEASED = "本人让写";
+/** 本人点了写的，设置里的“先等着”不拦（held.ts）。 */
+export const released = (note: string) => note.startsWith(RELEASED);
+
 /**
- * The owner's word on one that is not settled yet: write it (in another space, if they say so), turn it down,
- * or it is in a page already. The HTTP endpoint and the provider share it.
+ * The owner's word on one that is not settled yet: write it (in another space, or into a page there, if they say so),
+ * turn it down, or it is in a page already. `wait`: only sent to another space, written when its turn comes as before.
+ * The HTTP endpoint and the provider share it.
  */
-export async function decideNomination(app: App, id: string, b: { status: "pending" | "rejected" | "merged"; space?: string; note?: string; page?: string }) {
-  const n = await one<{ status: string; space_id: string; target: string | null; detail: string }>(app.db, "select status, space_id, target, detail from distill_nominations where id = ?", id);
+export async function decideNomination(app: App, id: string, b: { status: "pending" | "rejected" | "merged"; space?: string; note?: string; page?: string; wait?: boolean }) {
+  const n = await one<NominationRow>(app.db, "select * from distill_nominations where id = ?", id);
   if (!n) throw new HttpError(404, "没有这条提名");
   if (n.status !== "owner" && n.status !== "pending") throw new HttpError(409, "这条提名已经有结论了");
   if (b.space && !await one(app.db, "select 1 from spaces where id = ?", b.space)) throw new HttpError(404, `没有空间 ${b.space}`);
   const space = b.space ?? n.space_id, page = pagePath(b.page), at = now();
-  if (b.status === "merged" && !(page && pageExists(app, space, page))) throw new HttpError(404, `空间 ${space} 没有页面 ${b.page?.trim() || "（没写 page）"}`);
+  if ((b.status === "merged" || (b.status === "pending" && b.page)) && !(page && pageExists(app, space, page))) throw new HttpError(404, `空间 ${space} 没有页面 ${b.page?.trim() || "（没写 page）"}`);
+  if (b.status === "pending" && page && n.kind !== "case" && n.kind !== "knowledge") throw new HttpError(400, `${KIND_LABELS[n.kind]}不写成页面，不用填 page`);
+  const moved = b.status === "pending" && space !== n.space_id ? await evidenceIn(app, n, space) : n;
   // What it was to change stays in its own space.
   const apart = n.target && !n.target.startsWith("skill:") && space !== n.space_id;
-  await run(app.db, "update distill_nominations set status = ?, space_id = ?, note = ?, target = ?, detail = ?, result = ?, written_at = ?, batch_run = null, write_run = null, tries = 0, updated_at = ? where id = ?",
-    b.status, space, b.note ?? { pending: "本人让写", rejected: "本人否了", merged: "本人说已经在这页了" }[b.status], apart ? null : n.target, apart ? truncate(apartFrom(n.detail, n.target!), 2000) : n.detail,
+  const target = b.status === "pending" && page ? `page:${space}/${page}` : apart ? null : n.target;
+  const note = b.status === "pending" ? b.wait ? b.note ?? "" : [RELEASED, b.note].filter(Boolean).join("：") : b.note ?? { rejected: "本人否了", merged: "本人说已经在这页了" }[b.status];
+  await run(app.db, "update distill_nominations set status = ?, space_id = ?, origin_space = ?, note = ?, target = ?, refs = ?, existing = ?, detail = ?, result = ?, written_at = ?, batch_run = null, write_run = null, tries = 0, updated_at = ? where id = ?",
+    b.status, space, moved.origin_space, note, target, moved.refs, moved.existing, moved === n ? apart ? truncate(apartFrom(n.detail, n.target!), 2000) : n.detail : truncate(moved.detail, 4000),
     b.status === "merged" ? JSON.stringify([`page:${space}/${page}`]) : "[]", b.status === "merged" ? at : null, at, id);
   return one<NominationRow>(app.db, "select * from distill_nominations where id = ?", id);
 }
