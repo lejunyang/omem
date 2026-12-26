@@ -6132,6 +6132,8 @@ PATH 上 aad 先找到的是 osdk 的 shim（在宿主上能用）时，执行�
 | ld-01 | 一天里回扫写成了查法、经验和一批数据口径，助手改了一个技能，写了 Wiki 和记忆；第二天 09:20 | 一条“omem 学到了什么”通知：查法、经验各列一行带链接，数据口径只给条数，列出还在等写的数量；技能改动带“以前 → 现在”和撤回入口；Wiki 列新页；第二次到点只算之后的变化 | `test/loops/insights/learning-digest.test.ts` |
 | ld-02 | 上次通知之后什么都没变 | 不发通知 | `test/loops/insights/learning-digest.test.ts` |
 | ld-03 | 有几百条数据口径提名和几条经验提名，写作批次已经写过一批数据口径 | 下一批先排经验，不再一整天只排数据口径 | `test/context/wiki/distill.test.ts` |
+| ld-04 | 几个人的空间都有提名，排在最前的人登录过期了 | 跳过他，后面的人各用自己的 AI 写，一人一次一批，批数各算各的；借本人登录的算本人的 | `test/context/wiki/distill/turns.test.ts` |
+| ld-05 | 一批安排了十几页，这个模型同时只接 5 个；中途别的任务把它占满 | 同时写 4 页，其余在队列里等；写了一半的就地等空位，核对照做，没有页面因为占满作废或没核对就发布 | `test/kernel/runs/queue/page-slots.test.ts`、`test/kernel/agent/backends/policy-routing.test.ts`、`test/context/wiki/wiki-verify.test.ts` |
 
 ## 问法写入与召回
 

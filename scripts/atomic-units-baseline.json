@@ -114,9 +114,9 @@
   "early": 0
  },
  "context/wiki": {
-  "read-write": 84,
+  "read-write": 83,
   "write-write": 1,
-  "callbacks": 75,
+  "callbacks": 74,
   "early": 0
  },
  "context/work": {
@@ -132,7 +132,7 @@
   "early": 0
  },
  "kernel/agent": {
-  "read-write": 371,
+  "read-write": 372,
   "write-write": 14,
   "callbacks": 153,
   "early": 1
