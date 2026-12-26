@@ -104,7 +104,7 @@ export async function keepAlive(app: App, l: Live) {
 export async function maybeSummarize(app: App, threadId: string, minNew = 10) {
   const t = await findThread(app, threadId);
   if (!t) return null;
-  const fresh = (await threadMessages(app, threadId, { after: t.summaryAt, limit: minNew + 1 })).filter((m) => !m.meta.command);
+  const fresh = await threadMessages(app, threadId, { after: t.summaryAt, limit: minNew, skipCommands: true });
   if (fresh.length < minNew) return null;
   const lane = `summary:${threadId}`;
   if ((await runsInLane(app, lane)).length) return null;

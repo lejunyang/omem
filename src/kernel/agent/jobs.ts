@@ -124,8 +124,7 @@ async function answerTurn(ctx: RunContext) {
   if (ctx.run.input.workSupplement) return (await import("../../context/work/agent-work.ts")).coordinateWorkSupplement(ctx);
   const input = ctx.run.input as { conversationId: string; messageIds?: string[]; messageId?: string; userId?: string };
   const ids = input.messageIds ?? (input.messageId ? [input.messageId] : []);
-  const all = await threadMessages(ctx.app, input.conversationId, { limit: 400 });
-  const pending = all.filter((m) => ids.includes(m.id));
+  const pending = await messagesById(ctx.app, input.conversationId, ids);
   const msgs = await extensions("watchContexts")[0]?.prepareWatchBatch(ctx.app, input.conversationId, pending) ?? pending;
   const instance = await (await import("../../loops/situations/instances.ts")).instanceOfThread(ctx.app, input.conversationId);
   if (instance?.status === "ended") return { answer: "", quiet: true, skipped: "这一次跟进已结束" };
@@ -576,7 +575,7 @@ registerHandler("thread-summary", async (ctx) => {
   // Recheck here so older queued jobs and permission changes do not reuse a private workspace.
   if (t.userId !== user || !await canReadConversation(ctx.app, user, { user_id: t.userId, space_id: t.spaceId })
     || !await can(ctx.app, user, "space.read", spaceId)) return { quiet: true };
-  const fresh = (await threadMessages(ctx.app, threadId, { after: t.summaryAt, limit: 80 })).filter((m) => !m.meta.command);
+  const fresh = await threadMessages(ctx.app, threadId, { after: t.summaryAt, limit: 80, skipCommands: true });
   if (!fresh.length) return { quiet: true };
   // Group members in a 关注's conversation speak for themselves: only the owner's own words are “本人”.
   const who = (m: (typeof fresh)[number]) => (m.role === "user" ? (typeof m.meta.speaker === "string" ? m.meta.speaker : typeof m.meta.asker === "string" ? m.meta.asker : "本人") : handedReportAgent(m.meta) ? `${handedReportAgent(m.meta)} 交回的报告` : m.meta.interim === true ? "助理（中途消息）" : "助理");

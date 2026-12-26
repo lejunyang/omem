@@ -1,6 +1,6 @@
 import type { App } from "../../core/app.ts";
 import { getRun, type Run } from "../../kernel/agent/run/runs.ts";
-import { threadMessages } from "../../kernel/agent/session/threads.ts";
+import { messagesById } from "../../kernel/agent/session/threads.ts";
 import { hostToldOwner } from "../coding/tasks/code-chain.ts";
 
 /**
@@ -20,8 +20,7 @@ export async function mayStayQuiet(app: App, run: Run): Promise<boolean> {
     // A round's result the host already put before the owner on its own card: the turn may have nothing to add.
     if (input.handoff?.kind === "code" && (await hostToldOwner(app, input.handoff as { kind: string; runId?: string; workId?: string })).length) return true;
     if (input.handoff || input.coordinate || input.fromAsk || !input.conversationId) return false;
-    const ids = input.messageIds ?? [];
-    const msgs = (await threadMessages(app, input.conversationId, { limit: 400 })).filter((m) => ids.includes(m.id));
+    const msgs = await messagesById(app, input.conversationId, input.messageIds);
     // Its own wake notes, or what others said in a group it watches; never a person's message to it.
     return msgs.length > 0 && msgs.every((m) => !!m.meta.wake || typeof m.meta.speaker === "string");
   }
