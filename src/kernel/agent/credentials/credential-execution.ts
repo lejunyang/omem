@@ -11,7 +11,7 @@ import { authorizeDynamicRead } from "./dynamic-loan.ts";
 import { dynamicReadPermission, holderCanRead, recheckDenied, recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
 import { baseName, executedCommands } from "../commands/command-record.ts";
 import { commandRateLimited, learnOwnerFallback, normalizeOutput, outputApplyUrl } from "../../../loops/improve/command-learning.ts";
-import { applyHostAllowed, borrowedAiLogin, clearDeniedWrite, callResource, readResource, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, writeLoanKey, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
+import { applyHostAllowed, borrowedAiLogin, clearDeniedWrite, callResource, readResource, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, sameDynamicRead, writeLoanKey, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
 import { routeCredentialCall, type CredentialCallFacts } from "./credential-route.ts";
 export { commandLoginNote } from "./login-note.ts";
 import { availableLogin, canStartLogin, checkCredential, expireCommandCredential, credentialHold, credentialRefreshPending, inviteCredential, ownerLends, ownerLoginServes, sharesWith, startCredentialLogin, usableCredential } from "./credentials.ts";
@@ -30,7 +30,7 @@ import { holderAllows, OWNER_COMMAND_SETUP_FAILED, readLoanOutcome, runWith, typ
 
 export { collect, evaluationExecution } from "./process.ts";
 export { UNKNOWN_FALLBACK_LIMIT } from "./unknown-retries.ts";
-import { UNKNOWN_FALLBACK_LIMIT, currentFailure, retries, retryKey, withoutNotices, type UnknownFailure } from "./unknown-retries.ts";
+import { UNKNOWN_FALLBACK_LIMIT, currentFailure, retries, retryKey, retrySlot, withoutNotices, type UnknownFailure } from "./unknown-retries.ts";
 
 /**
  * Settings → 安全 → 本人的登录兜底: a member's read-only command uses the member's own login first;
@@ -64,6 +64,16 @@ async function ownerEligible(ctx: Caller, entry: Entry, live: () => boolean | Pr
   return !!holder && await availableLogin(ctx.app, holder, entry.method.kind);
 }
 
+// Refresh only after the command gate. verifiedFallback still needs proof for the exact command.
+async function refreshLegacy(ctx: Caller, entry: Entry, args: string[], resource: string, live: () => boolean | Promise<boolean>, signal: AbortSignal) {
+  const { app, runId, userId } = ctx, { method, command } = entry;
+  if (!method.precheck || ctx.operation || !command.readOnlyCall) return;
+  const holder = await fallbackHolder(ctx, entry, live);
+  if (!holder || (await knownAccess(app, method.kind, resource, holder))?.allowed !== 0) return;
+  const allowed = async () => !signal.aborted && await ownerEligible(ctx, entry, live) && await holderAllows(ctx, entry, args, holder);
+  await recheckDenied(app, userId, runId, method, resource, holder, Number((await getRun(app, runId)).output.accessRecheckAt) || 0, allowed);
+}
+
 /** Both execution paths use this check; a plugin's explicit failed/ok is never an unknown failure. */
 async function retryUnrecognized(ctx: Caller, entry: Entry, args: string[], own: UnknownFailure, live: () => boolean | Promise<boolean>, refresh?: (resource: string) => Promise<void>) {
   if (!own.executionId || own.execution.code === 0 || actingAs(ctx.runId) || ctx.role === "guest" || (await getRun(ctx.app, ctx.runId)).kind === "guest" ||
@@ -76,10 +86,11 @@ async function retryUnrecognized(ctx: Caller, entry: Entry, args: string[], own:
   // Read-only by the static declaration can still be a call the plugin says must not run on someone else's login.
   const checked = await readOnlyCall(ctx, entry, args, ctx.commandCwd ?? "");
   if (checked.operation?.dynamic || !checked.read || checked.operation?.lendable === false) return false;
-  const state = await retries(ctx.app, ctx.runId);
-  if (state.tried.has(retryKey(entry, args)) || state.tried.size >= UNKNOWN_FALLBACK_LIMIT) return false;
-  if (resource && !checked.declared && !checked.operation) await refresh?.(resource);
-  return !resource || (await knownAccess(ctx.app, entry.method.kind, resource, OWNER))?.allowed !== 0;
+  const legacy = !checked.declared && !checked.operation && entry.command.readOnlyCall ? resource : undefined;
+  const slot = await retrySlot(ctx.app, ctx.runId, ctx.userId, entry, args, own, legacy);
+  if (!slot || slot.rechecking) return slot;
+  if (legacy) await refresh?.(legacy);
+  return !resource || (await knownAccess(ctx.app, entry.method.kind, resource, OWNER))?.allowed !== 0 ? slot : false;
 }
 
 /** The wrapper has already run the member's command. Keep its streams for the gate's one retry. */
@@ -94,29 +105,29 @@ export async function prepareUnknownRetry(ctx: ToolContext & { runId: string }, 
 }
 
 const UNVERIFIED = "未核实兜底账号对本次查询的读取权限，保留原始报错。";
-async function verifiedFallback(ctx: Caller, { method, command }: Entry, args: string[], holder: string, resource: string, eligible: () => Promise<boolean>) {
+async function verifiedFallback(ctx: Caller, { method, command }: Entry, args: string[], holder: string, resource: string, eligible: () => Promise<boolean>, refused?: () => Promise<void>) {
   if (!await eligible()) return false;
   const permission = await checkAccess(ctx.app, ctx.userId, ctx.runId, method, holder, holder, resource, { name: command.name, args: [...args] });
+  if (permission?.allowed === false || permission?.allowed === null) await refused?.();
   return permission?.allowed === true && permission.verifiedRead === true && await eligible();
 }
 
 async function unknownOwnerRun(ctx: Caller, entry: Entry, args: string[], display: string, own: UnknownFailure, live: () => boolean | Promise<boolean>, runSignal: AbortSignal) {
   const { app, runId, userId: requester } = ctx, { method, command } = entry;
-  const holder = await fallbackHolder(ctx, entry, live);
-  if (!holder) return { execution: own.execution, original: true };
-  const resource = commandResource(command, args);
+  const holder = await fallbackHolder(ctx, entry, live), resource = commandResource(command, args);
   const original = currentFailure(runId, requester, entry, args, own);
-  if (!original || original.cwd !== (ctx.commandCwd ?? "")) return { execution: own.execution, original: true };
-  const eligible = async () => !runSignal.aborted && await ownerEligible(ctx, entry, live) &&
-    (!resource || (await knownAccess(app, method.kind, resource, holder))?.allowed !== 0) &&
-    currentFailure(runId, requester, entry, args, own) === original;
-  if (!await retryUnrecognized(ctx, entry, args, own, eligible)) return { execution: own.execution, original: true };
-  const state = await retries(app, runId), key = retryKey(entry, args);
-  // Recheck after the asynchronous read-only hook: concurrent calls cannot reserve the same retry twice.
-  if (state.tried.has(key) || state.tried.size >= UNKNOWN_FALLBACK_LIMIT) return { execution: own.execution, original: true };
-  state.tried.add(key);
+  if (!holder || !original || original.cwd !== (ctx.commandCwd ?? "")) return { execution: own.execution, original: true };
+  const current = () => !runSignal.aborted && currentFailure(runId, requester, entry, args, own) === original;
+  const active = async () => await live() && current();
+  const eligible = async () => !runSignal.aborted && await ownerEligible(ctx, entry, live) && (!resource || (await knownAccess(app, method.kind, resource, holder))?.allowed !== 0) && current();
+  const slot = await retryUnrecognized(ctx, entry, args, own, active);
+  if (!slot || !slot.reserve()) return { execution: own.execution, original: true };
+  if (slot.rechecking && resource) await refreshLegacy(ctx, entry, args, resource, active, runSignal);
   // An unknown exit must not bypass the resource check a recognized refusal would need.
-  if (resource && method.precheck && !await verifiedFallback(ctx, entry, args, holder, resource, eligible))
+  const refused = async () => {
+    if (await ownerEligible(ctx, entry, live) && await holderAllows(ctx, entry, args, holder) && !runSignal.aborted) slot.refused();
+  };
+  if (resource && method.precheck && !await verifiedFallback(ctx, entry, args, holder, resource, eligible, refused))
     return { execution: own.execution, original: true, notice: UNVERIFIED };
   const denied = original.reason === "denied";
   const why = denied ? "没有这个资源的权限" : "这条失败了，原因没认出来";
@@ -171,15 +182,7 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
   // keeps the run's own identity, so the owner's login answers here as in an isolated run.
   const ownHome = ctx.commandHomeUser === requester, isolated = ownHome || executor;
   const eligible = async () => await live() && !method.signal.aborted && activeUser(await findUser(app, requester)) && ownerFallback(app, ctx, said && await ownerSaid(app, runId, requester));
-  // Legacy readOnlyCall skips the resource route. Refresh only the shared owner's old denial,
-  // after a gated member failure. The exact command still needs verifiedFallback below.
-  const refreshLegacy = async (resource: string) => {
-    if (!method.precheck || ctx.operation || !command.readOnlyCall) return;
-    const holder = await fallbackHolder(ctx, entry, eligible);
-    if (!holder || (await knownAccess(app, kind, resource, holder))?.allowed !== 0) return;
-    const allowed = async () => !runSignal.aborted && await ownerEligible(ctx, entry, eligible) && await holderAllows(ctx, entry, args, holder);
-    await recheckDenied(app, requester, runId, method, resource, holder, Number((await getRun(app, runId)).output.accessRecheckAt) || 0, allowed);
-  };
+  const refresh = (resource: string) => refreshLegacy(ctx, entry, args, resource, eligible, runSignal);
   const name = await userName(app, requester);
   let last: Execution | undefined, reason: keyof typeof REASON_TEXT = prior?.reason ?? "none", applyUrl: string | null = prior?.applyUrl ?? null;
   // The login his command lacked: the command's own, or another credential of the plugin its outcome named.
@@ -193,7 +196,7 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
       const result = await credentialOutcome(app, requester, runId, { command: command.name, args, cwd: ctx.commandCwd, ...last, output: own.output }, false);
       if (!result.reason || result.reason === "failed") {
         const failure = { execution: last, output: own.output, executionId: result.executionId };
-        if (await retryUnrecognized(ctx, entry, args, failure, eligible, refreshLegacy)) {
+        if (await retryUnrecognized(ctx, entry, args, failure, eligible, refresh)) {
           const retry = await unknownOwnerRun(ctx, entry, args, display, failure, eligible, runSignal);
           if ("original" in retry && retry.original && ctx.tools?.has("report_command_trouble") && result.notice)
             return { ...retry, notice: [retry.notice, result.notice].filter(Boolean).join(" ") };
@@ -217,7 +220,7 @@ async function fallbackExecution(ctx: Caller, entry: Entry, args: string[], disp
   // A shared owner fallback cannot select other holders. Keep a known denial in
   // force even if the plugin only has the legacy read-only hook or no precheck.
   const fallbackResource = !said && reason === "denied" && !ctx.operation?.dynamic ? commandResource(command, args) : undefined;
-  if (fallbackResource) await refreshLegacy(fallbackResource);
+  if (fallbackResource) await refresh(fallbackResource);
   const scope = resource ?? fallbackResource;
   const owner = await fallbackHolder(ctx, entry, eligible, said);
   const ownerReady = async () => !!owner && await ownerEligible(ctx, entry, eligible, said);
@@ -477,6 +480,8 @@ export async function reportedFailure(ctx: ToolContext & { runId: string }, entr
   const { app, runId } = ctx, requester = beneficiaryFor(ctx), { method, command } = entry;
   const own = executed.holder === requester && !executed.onBehalf, member = requester !== OWNER && !actingAs(runId);
   const checked = await readOnlyCall(ctx, entry, args, executed.cwd);
+  if (trouble.dynamicDenial && !sameDynamicRead(trouble.dynamicDenial, method, checked.operation))
+    return { outcome: { reason: "failed" as const, notice: "插件或查询范围已变化，未按报告处理。" }, holder: executed.holder };
   const readOnly = checked.read;
   const display = [command.name, ...(readOnly && checked.declared ? checked.declared.subcommand ?? [] : commandWords(args))].join(" ");
   const lendable = trouble.reason === "denied" && app.config.credentials.lending !== "off" && !!readResource(entry, args, checked) && !actingAs(runId);
