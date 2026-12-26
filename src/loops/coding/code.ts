@@ -32,7 +32,7 @@ import { materialSpaces, materialsBrief } from "../../context/items/work/materia
 import { extensions } from "../../kernel/modules/extension-points.ts";
 import { type Check, prepareTree, repositoryCommand, requireSandboxHere } from "./run/checks.ts";
 import { type CodeInput, authoredByOthers, reviewerEmail } from "./run/request.ts";
-import { type RepoResult, worktreesOf, codeRepos, patchFile, checkoutBranch, branchSummary, changeRange, ignoredAdded, reviewMetrics } from "./run/worktrees.ts";
+import { type RepoResult, worktreesOf, codeRepos, patchDir, checkoutBranch, branchSummary, changeRange, ignoredAdded, reviewMetrics } from "./run/worktrees.ts";
 import { conflictTask, askSyncConflict } from "./run/sync.ts";
 
 export { shell, type Check, prepareTree, repositoryCommand, latestCheck } from "./run/checks.ts";
@@ -68,8 +68,8 @@ export async function runCodeTask(ctx: RunContext) {
   const rootRunId = continueFrom ?? run.id;
   const repos = await codeRepos(app, run.spaceId!, input.repos);
   const multi = repos.length > 1;
-  const dir = join(app.runsDir, rootRunId);
-  const workDir = join(dir, "work");
+  const workDir = join(app.runsDir, rootRunId, "work");
+  const patches = patchDir(app, run.id);
   // The notification title names the delegation. Its body identifies the round.
   const workName = (await one<{ title: string }>(app.db, "select title from runs where id = ?", rootRunId))?.title ?? run.title;
   const roundNo = Number((input as { round?: number }).round ?? 1);
@@ -77,7 +77,7 @@ export async function runCodeTask(ctx: RunContext) {
   const canNameBranch = await toolAllowed(app, owner, "name_work_branch");
   const explicitNames = (continueFrom ? (await getRun(app, rootRunId)).input : input).branchNames as Record<string, string> | undefined;
   const nameable = new Set<string>();
-  mkdirSync(join(dir, "patches"), { recursive: true });
+  mkdirSync(patches, { recursive: true });
   const known = await worktreesOf(app, rootRunId);
   const worktrees: WorktreeRef[] = [];
   const branchNotes: Record<string, string> = {};
@@ -679,7 +679,7 @@ ${input.task}
     const range = changeRange(wt);
     const diff = git(wt.path, ["diff", "--no-color", ...range]).stdout;
     const stat = git(wt.path, ["diff", "--stat", ...range]).stdout.trim();
-    writeFileSync(await patchFile(app, run.id, repo.id), diff);
+    writeFileSync(join(patches, `${repo.id}.patch`), diff);
     const ignored = ignoredAdded(wt);
     results.push({ space: repo.id, diffStat: stat, diffBytes: diff.length, check, ...(ignored.length ? { ignored } : {}), ...(wt.commits ? { base: range[0] } : {}) });
     if (diff.trim()) diffs.push(multi ? `### ${repo.id}\n\n${fence("diff", diff)}` : fence("diff", diff));

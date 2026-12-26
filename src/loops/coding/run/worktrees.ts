@@ -58,10 +58,8 @@ export async function codeRepos(app: App, spaceId: string, repos?: string[]): Pr
   });
 }
 
-export const patchFile = async (app: App, runId: string, space: string) => {
-  const input = (await getRun(app, runId)).input as { continueFrom?: string };
-  return join(app.runsDir, input.continueFrom ?? runId, "patches", `${space}.patch`);
-};
+/** Rounds share their working trees, but each keeps the diff its reviewers saw. */
+export const patchDir = (app: App, runId: string) => join(app.runsDir, runId, "patches");
 
 /**
  * Check out an existing branch for review: a detached worktree at the branch tip whose HEAD is
@@ -177,7 +175,10 @@ export async function patchFiles(app: App, runId: string): Promise<{ space: stri
   const legacy = join(app.runsDir, runId, "changes.patch");
   if (existsSync(legacy)) return r.spaceId ? [{ space: r.spaceId, file: legacy }] : [];
   const repos = (r.output as { repos?: RepoResult[] }).repos ?? [];
-  return (await seqMap(repos, async (x) => ({ space: x.space, file: await patchFile(app, runId, x.space) }))).filter((x) => existsSync(x.file));
+  // Older continuations only wrote patches under the first round. Never mix rounds within a set.
+  const own = patchDir(app, runId);
+  const dir = typeof r.input.continueFrom === "string" && !existsSync(own) ? patchDir(app, r.input.continueFrom) : own;
+  return repos.map(({ space }) => ({ space, file: join(dir, `${space}.patch`) })).filter((x) => existsSync(x.file));
 }
 
 export async function codePatches(app: App, runId: string, opts: { storedOnly?: boolean } = {}): Promise<{ space: string; patch: string }[]> {
