@@ -14,7 +14,8 @@ export type AiPick = { profile: string; model?: string; effort?: string };
 export type GroupItem = AiPick & { hours?: string; note?: string };
 export type AiGroup = { id: string; name: string; items: GroupItem[] };
 export type ClassOrder = "choose" | "fixed";
-export type ClassRule = { use: string[]; deny: string[]; order: ClassOrder; strict: boolean; said: { text: string; at: string }[] };
+/** `lend`: members' runs of the class try `use` on the owner's logins before their own. */
+export type ClassRule = { use: string[]; deny: string[]; order: ClassOrder; strict: boolean; lend?: boolean; said: { text: string; at: string }[] };
 export type Policy = { deny: string[]; classes: Partial<Record<string, ClassRule>> };
 export type RunClassInfo = { name: string; description: string; kinds: string[]; roles: string[]; order: ClassOrder };
 /**

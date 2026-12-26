@@ -59,7 +59,7 @@ const SCOUTS: { kind: keyof Limits["scouts"]; name: string; unit: string }[] = [
     <SetRow label="写作：每天最多几批" hint="0–200，花谁的 AI 额度就算谁的；一批写一个空间里的一类提名。0 是先不写，提名照常攒着" :off="!autoWrite">
       <input class="input set-num" type="number" min="0" max="200" aria-label="写作每天最多几批" :value="limits.writing.runsPerDay" @change="(e) => setWriting('runsPerDay', e, 0, 200, '写作每天的批数')" />
     </SetRow>
-    <SetRow label="写作：同时最多几批" hint="1–8；一个账号一次写一批，几个账号可以一起写" :off="!autoWrite || !limits.writing.runsPerDay">
+    <SetRow label="写作：同时最多几批" hint="1–8；一个空间一次写一批。一个账号同时写几页，看它用的 AI 最多能开几个（少占一个）；剩下的不够写一轮了，才开下一批" :off="!autoWrite || !limits.writing.runsPerDay">
       <input class="input set-num" type="number" min="1" max="8" aria-label="写作同时最多几批" :value="limits.writing.parallel" @change="(e) => setWriting('parallel', e, 1, 8, '同时写作的批数')" />
     </SetRow>
     <SetRow label="写作：一批几条提名" hint="1–50；页面、经验、查法、工作文件这几类" :off="!autoWrite">

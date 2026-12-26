@@ -78,7 +78,7 @@ flowchart TD
 
 ### 提名怎样结算
 
-规划时用 `settle_nominations(decision=page)` 交路径，再用 `submit_plan` 交计划。已有页面覆盖了结论时直接记 `merged`。需要写作的提名由 `settleWriteRun` 读写作运行的结果。
+规划时用 `settle_nominations(decision=page)` 交路径，再用 `submit_plan` 交计划；带空格、“+”这类符号的路径写不了页面，这两步就退回，让它换一个。已有页面覆盖了结论时直接记 `merged`。需要写作的提名由 `settleWriteRun` 读写作运行的结果。
 
 | 写作结果 | 提名 |
 | --- | --- |

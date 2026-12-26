@@ -141,6 +141,7 @@ describe("length and the same topic elsewhere", () => {
     await run(app.db, "update runs set status = 'done' where id = ?", plan.id);
     const ctx = await agentCtx(plan.id);
     const p = { slug: "guides/refund", title: "退款规则", kind: "guide", question: "怎么退？", outline: "按一次退款讲", entry_points: [] };
+    expect(await callTool(ctx, "submit_plan", { pages: [{ ...p, slug: "A+/refund" }] })).toMatchObject({ isError: true, text: expect.stringContaining("页面路径不合法：A+/refund（只能用文字、数字") });
     const refused = await callTool(ctx, "submit_plan", { pages: [p] });
     expect(refused.isError).toBe(true);
     expect(refused.text).toContain("biz2:guides/refund-rules");
