@@ -4,8 +4,8 @@ import type { CliRuntime } from "./runtime.ts";
 export function setupCommand(program: Command, { home, open }: CliRuntime) {
   program
     .command("setup [component]")
-    .description("设置向导：Agent、向量模型、重排模型、文档解析、渠道、会话、定时任务。也可直接 setup embeddings | rerank | documents | desktop | device | emulator | ffmpeg | shell-gate")
-    .option("--model <id-or-dir>", "embeddings：模型 id、本地目录，或 bge-small-zh / bge-base-zh / bge-m3（经 osdk 下载）；rerank：模型 id 或本地目录（默认经 osdk 下载 bge-reranker-v2-m3）")
+    .description("设置向导：Agent、向量模型、重排模型、文档解析、渠道、会话、定时任务。也可直接 setup embeddings | rerank | documents | desktop | device | emulator | ffmpeg | guard | shell-gate")
+    .option("--model <id-or-dir>", "embeddings：模型 id、本地目录，或 bge-small-zh / bge-base-zh / bge-m3（经 osdk 下载）；rerank：模型 id 或本地目录（默认经 osdk 下载 bge-reranker-v2-m3）；guard：2b（默认）或 08b")
     .option("--confirm-rebuild <token>", "embeddings：确认上一次预览的索引重建")
     .option("--no-osdk", "不经 osdk，直接从 Hugging Face 下载")
     .option("--threads <n>", "rerank：每个进程的 onnxruntime 线程数，0 = 按进程数平分，最多 16")
@@ -93,6 +93,13 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         console.log(`重排已开启（${model}${app.config.rerank.threads ? `，${app.config.rerank.threads} 线程` : ""}）。下一次检索生效，不用重启服务。`);
         return;
       }
+      if (component === "guard") {
+        // The local decision model, installed without questions. Which model looks stays as set (设置 → 安全).
+        app.config.guard = { ...app.config.guard, modelDir: setup.installJudge(o.model ?? "2b") };
+        await saveConfig(app.config, app.home);
+        if (!(await setup.tryJudge(app, app.config))) process.exitCode = 1;
+        return console.log("本机模型装好了。要让检查用它：设置 → 安全 → 访客和外来内容检查，模型选“只用本机模型”。");
+      }
       if (component === "documents" || component === "document-models") {
         if (!setup.osdkAvailable()) throw new Error("需要 osdk 来下载 Docling 模型；或运行 omem setup 选择 pdftotext / pandoc。");
         app.config.documents.doclingArtifacts = setup.prepareDoclingModels(app.home);
@@ -147,6 +154,6 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
         console.log(`同时压缩 ${media.concurrency} 个；新下载的附件${media.auto.enabled ? `自动${media.auto.mode === "lossy" ? "有损" : "无损"}压缩（${media.auto.deleteOriginals ? "删除" : "保留"}原文件）` : "不自动压缩"}`);
         return;
       }
-      throw new Error("用法：omem setup（交互式）| omem setup embeddings [--model …] | omem setup rerank [--model …] [--threads n] [--off] | omem setup documents | omem setup desktop | omem setup device | omem setup emulator [--from <dir> | --check] | omem setup ffmpeg | omem setup shell-gate [--check] [--remove]");
+      throw new Error("用法：omem setup（交互式）| omem setup embeddings [--model …] | omem setup rerank [--model …] [--threads n] [--off] | omem setup guard [--model 2b|08b] | omem setup documents | omem setup desktop | omem setup device | omem setup emulator [--from <dir> | --check] | omem setup ffmpeg | omem setup shell-gate [--check] [--remove]");
     });
 }

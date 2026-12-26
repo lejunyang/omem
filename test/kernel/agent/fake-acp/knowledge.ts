@@ -133,7 +133,7 @@ export async function writeWiki({ p, prompt, say, sessions }: Scenario): Promise
       const mode = control("FAKE_WIKI_CHECK_FILE", "pass");
       if (mode === "nothing" || (mode === "nothing-once" && !prompt.includes("上一次核对结束时没有交结论"))) { await say("没有提交核对结论"); return { stopReason: "end_turn" as const }; }
       const round = Number(/第 (\d+) 轮核对/.exec(prompt)?.[1] ?? 1);
-      const finding = { quote: "示例正文", kind: "negative", problem: "说没有转写，材料里有转写", basis: "materials:README.md 第 1 行", fix: "删掉这句" };
+      const finding = { quote: "示例正文", kind: "negative", impact: "wrong", problem: "说没有转写，材料里有转写", basis: "materials:README.md 第 1 行", fix: "删掉这句" };
       const unsure = { quote: "上限待确认", kind: "unsure", problem: "退款上限没查清，写成了待确认", basis: "材料里没有上限", fix: "从页面拿掉", question: "A 业务的退款上限是多少？" };
       const sameMistake = mode === "corrections" && /## 草稿全文\s+[^#]*错误样本/.test(prompt);
       const spot = mode.startsWith("find ") ? (/## 草稿全文\n\n([\s\S]*?)\n\n## 草稿引用的材料行/.exec(prompt)?.[1] ?? "").split("\n").find(line => line.includes(mode.slice(5))) : undefined;
@@ -160,6 +160,15 @@ export async function writeWiki({ p, prompt, say, sessions }: Scenario): Promise
       for (const [i, id] of ids.entries())
         settled.push(await call("settle_wiki_question", i === 0 ? { id, outcome: "resolved", note: "代码里查到了，写进了页面" } : { id, outcome: "needs-owner", importance: 3, note: "材料和代码里都没有" }));
       await say(JSON.stringify({ prompt, settled }));
+      return { stopReason: "end_turn" as const };
+    }
+    // A page sent back for a few places only (src/context/wiki/local-edit.ts): the whole page is refused, the places are taken.
+    if (prompt.includes("只改下面指出的几处")) {
+      const now = prompt.split("页面现在的正文：\n\n")[1] ?? "", quoted = /“([^”]+)”：/.exec(prompt)?.[1] ?? "", old = quoted && now.includes(quoted) ? quoted : now.split("\n")[0];
+      const spots = { page: /页面：([^\s「]+)「/.exec(prompt)?.[1] ?? "", old };
+      const whole = await call("write_page", { page: spots.page, title: "整页重写", summary: "整页", body: "整页重写了" });
+      const written = await call("write_page", { page: spots.page, edits: [{ old, new: old.includes("错误样本") ? "示例正文" : `${old}（已按抽检改）` }] });
+      await say(JSON.stringify({ prompt, whole, written }));
       return { stopReason: "end_turn" as const };
     }
     if (prompt.includes("核对角色看了你提交的页面")) {
