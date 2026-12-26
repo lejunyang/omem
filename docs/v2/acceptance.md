@@ -181,7 +181,7 @@ Wiki 收录提纲（`test/context/wiki/outline/`）：
 | person-ask | 本人让助手“问问做这段的人进度”，`ask_member_progress` 不写 member | 问的是当前承担人；没有交给别人的阶段或同时等几个人时报错要写清问谁 |
 | person-web | 用演示数据（`node scripts/doc-screens.ts --serve` 打出的“交给小林的阶段”两个地址）分别以本人和小林打开流程页，看工作页的阶段小条和“按阶段”看板 | 本人看到“等 小林”和“替小林点做完了”；小林看到“交给你”和自己的按钮，没有事项的其他按钮；看板上小林的“等我的”有这件 |
 
-自动用例：`test/loops/flows/flow-person.test.ts`（定义、推进、代点、关卡、权限、到人、问进展）、`test/loops/flows/flow-web.test.ts`（网页说法和按钮）；原有 `test/loops/flows/flow*.test.ts` 照旧通过。每天的卡（`today.ts`）没接，接法见 `src/loops/flows/people.ts` 的 `personStagesFor`。
+自动用例：`test/loops/flows/flow-person.test.ts`（定义、推进、代点、关卡、权限、到人、问进展）、`test/loops/flows/flow-web.test.ts`（网页说法和按钮）；原有 `test/loops/flows/flow*.test.ts` 照旧通过。每日事项卡（`today.ts`）从 `personStagesFor` 取交给该成员的阶段，点链接直达那一段。
 
 ## 异步深度调研第 2 期（2026-12-05）
 
@@ -5067,7 +5067,7 @@ TraeX 与其他 ACP 的清理补验：
 | 45f | 看事项列表及由流程触发的运行 | 列表标题旁出现当前阶段或“等你：推送”；已结束流程不再有标签；触发显示“流程”并可回事项 | 一次 join / 窗口查询每事项取一阶段，HTTP 测试覆盖运行 / 等待 / 完成 / 停止；运行链接代码与类型检查 |
 | 45f1 | owner / wait 阶段配置 git.pushed 或 git.merged，关联已应用交办；分别在推送前、全部仓库推送后、只推一个仓库、合入目标分支后检查；未应用、无远端及远端不可读时重复巡检，再手动完成 | 仅所有应用提交均被相应远端分支包含时 host 完成该段并按原关卡推进；未满足保持 doing、相同原因不重复追加，远端十分钟限频且总超时十五秒；视图有 waitingSignal，手动完成仍可用；本机信号只留三十天，不传播到其他设备；run / object 信号定义报中文错误 | `test/loops/flows/flow-signals.test.ts` 的真 Git / 本地裸远端、指定流程及权限回归和 tsc；网页接入未做 |
 | 45f-1 | 一份含只做一次阶段的流程设 `repeat.from`，手动走三轮；上一轮没完时开始下一轮 | 默认手动，未完成拒绝；前置阶段保留，重复段重置；视图能读最近 10 轮结果，日志带轮次；停止后不再开轮 | `test/loops/flows/flow-rounds.test.ts` |
-| 45f-2 | 设置 `done / day / [tue, fri]`；连续自动转；停机错过周二 | 自动推进到上限先问本人；日期用配置时区，未完成不重叠；错过日子不补跑，不在周三开周二的轮 | `test/loops/flows/flow-rounds.test.ts`、`test/loops/flows/flow-timing.test.ts` |
+| 45f-2 | 设置 `done / day / [tue, fri]`；连续自动转；停机错过周二 | 自动推进到上限先问本人，并行阶段也要等。第一段指定的确认人仍需放行。日期用配置时区，未完成不重叠，错过日子不补跑，不在周三开周二的轮 | `test/loops/flows/flow-rounds.test.ts`、`test/loops/flows/flow-timing.test.ts` |
 | 45f-3 | 运行阶段指定档位或 AI；不配档位、配错、模型每日额度或账号额度用完；额度在排队期间变化 | execution 带流程来源和原因；缺档位沿用自身 AI，一段一轮只记一次；不可用卡住，额度等恢复，不回退到其他模型；运行返回额度错误也不升档 | `test/loops/flows/flow-rounds.test.ts`、`test/loops/flows/flows-http.test.ts`（worker 传 execution） |
 | 45f-4 | 阶段加 at、普通 / 跨午夜 window，推进至前后边界，检查其他时区和夏令时 | 未到留未开始且返回下次时刻，巡检到点开始；含起点、不含终点；已运行的不因离开窗口停止 | `test/loops/flows/flow-timing.test.ts`、排队复查测试 |
 | 45f-5 | 运行用满分钟预算；未交结果结束，或报告 blocked 且 unsure；同轮重开与新轮 | 预算用满取消并卡住，迟交不能绕过；升档带结论 / 错误重做，用完卡住，同轮重开不清计数，新轮重置；trials 只保存 | `test/loops/flows/flow-rounds.test.ts` |

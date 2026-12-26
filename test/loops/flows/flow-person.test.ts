@@ -213,6 +213,19 @@ describe("by: person", () => {
 });
 
 describe("gate: person", () => {
+  it("本人同意开新一轮后，仍等指定的人放行第一段", async () => {
+    const { app, item, s } = await setup();
+    await saveFlow(app, YAML.stringify({ id: "team", name: "团队交付", repeat: { from: "a", every: "done", auto: 0 },
+      stages: [{ id: "a", name: "上线", by: "wait", gate: { person: "小林" } }] }), "user");
+    await startFlow(app, item.id, "team", owner);
+    await answerAsk(app, (await s("a")).askId!, { choice: 0, by: "xl" });
+    await ownerAction(app, item.id, "a", "done", "已上线", "owner");
+    expect(await s("a")).toMatchObject({ round: 2, state: "gated", control: { gateLimit: true } });
+    await answerAsk(app, (await s("a")).askId!, { choice: 0, by: "owner" });
+    expect(await s("a")).toMatchObject({ state: "gated", assignee: "xl", control: { gateLimit: false } });
+    await answerAsk(app, (await s("a")).askId!, { choice: 0, by: "xl" });
+    expect(await s("a")).toMatchObject({ state: "doing", attempt: 1 });
+  });
   it("只有那个人、事项主人或本人能确认开始", async () => {
     const { app, item, s } = await started([{ id: "a", name: "上线", by: "wait", gate: { person: "小林" } }]);
     expect(await s("a")).toMatchObject({ state: "gated", waitingOn: "小林", assignee: "xl" });

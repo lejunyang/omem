@@ -40,6 +40,10 @@ export async function withdraw(app: App, s: StageRow) { if (s.askId) await cance
 
 export const ownerSignal = (d: FlowStage) => d.by === "owner" && typeof d.done === "object" && "signal" in d.done;
 
+/** Current round approval lives on its first stage. Older versions also asked between individual stages. */
+export const roundGate = (f: ItemFlow, s: StageRow) => s.state === "gated" && !!s.control.gateLimit
+  && f.round > 1 && f.definition.repeat?.from === s.id && s.attempt === 0;
+
 export async function withdrawStartGate(app: App, s: StageRow, upstream: string, by = host, refs: string[] = []) {
   await withdraw(app, s);
   return changeStage(app, s.itemId, s.id, "pending", { askId: null, waitingOn: null, control: { ...s.control, question: undefined, gateLimit: undefined, confirmed: undefined, admitted: undefined } }, by, `上游「${upstream}」重开，收回了开始确认`, refs);

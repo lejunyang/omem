@@ -21,7 +21,7 @@ import { wholeFlow } from "../team/stages.ts";
 import { choiceDecision, choiceLabel, stageCardLabels } from "../stages/card.ts";
 import { canResumeStage } from "../stages/retry.ts";
 import { addChange } from "../../../context/items/changes/changes.ts";
-import { host, serial, running, definition, resetStreak, withdraw, dropUpstream, stageName, finishUsage, validEvidence } from "./state.ts";
+import { host, serial, running, definition, resetStreak, withdraw, dropUpstream, stageName, finishUsage, validEvidence, roundGate } from "./state.ts";
 import { pauseDownstream, resumeBlockedNow, reopenNow } from "./retry.ts";
 import { question, blockerChoices } from "./questions.ts";
 import { stopStageRun, deadlineAt } from "./execution.ts";
@@ -274,7 +274,11 @@ export async function actionNow(app: App, itemId: string, stageId: string, actio
   else if (action === "hold") await changeStage(app, itemId, stageId, "gated", { askId: null, control: { ...s.control, reminderAt: now(), reminders: 0 } }, by, note || "本人先别做，暂缓", [], "gate-hold");
   else if (action === "skip" || action === "done" || s.control.question === "done") await finishStage(app, itemId, stageId, action === "skip" ? "skipped" : "done", { askId: null, waitingOn: null, control: { ...s.control, question: undefined, reported: true } }, by, note || "本人确认完成");
   else if (s.control.question === "when") await changeStage(app, itemId, stageId, "pending", { askId: null, waitingOn: null, control: { ...s.control, question: undefined, whenYes: true, whenAttempt: s.attempt + 1 } }, by, note || "本人判断这一段要做");
-  else await changeStage(app, itemId, stageId, "pending", { askId: null, waitingOn: null, control: { ...s.control, question: undefined, confirmed: true } }, by, note || "本人同意开始", [], s.control.question !== "gate" ? undefined : s.control.gateLimit ? "limit-agree" : note.trim() ? "gate-agree-note" : "gate-agree");
+  else {
+    // Letting another round start is not a proxy answer to the person named on its first stage.
+    const confirmed = !roundGate(f, s) || !gatePerson(d);
+    await changeStage(app, itemId, stageId, "pending", { askId: null, waitingOn: null, control: { ...s.control, question: undefined, gateLimit: undefined, confirmed } }, by, note || "本人同意开始", [], s.control.question !== "gate" ? undefined : s.control.gateLimit ? "limit-agree" : note.trim() ? "gate-agree-note" : "gate-agree");
+  }
   await advanceNow(app, itemId, `本人${action}`);
 }
 

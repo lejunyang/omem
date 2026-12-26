@@ -68,6 +68,32 @@ describe("流程轮次", () => {
     expect((await s()).askId).toBeTruthy();
     await flowReminders(app); expect((await itemFlow(app, id))!.round).toBe(2);
   });
+  it("新一轮等本人点头时，并行的阶段也不能先跑", async () => {
+    const { app, id, s } = await setup([stage("start"), work({ needs: [] })], { repeat: { from: "start", every: "done", auto: 0 } });
+    await finish(app, id, "start");
+    await finish(app, id);
+    expect(await s("start")).toMatchObject({ state: "gated", round: 2, control: { gateLimit: true } });
+    expect(await s()).toMatchObject({ state: "pending", round: 2, attempt: 0 });
+    await ownerAction(app, id, "start", "hold", "", "owner");
+    await flowReminders(app);
+    expect(await s()).toMatchObject({ state: "pending", attempt: 0 });
+    await ownerAction(app, id, "start", "confirm", "", "owner");
+    expect(await s()).toMatchObject({ state: "doing", attempt: 1 });
+  });
+  it.each(["跳过", "重开"])("助手不能靠%s第一段代替本人确认开新一轮", async op => {
+    const { app, id, s } = await setup([stage("first"), work()], { repeat: { from: "first", every: "done", auto: 0 } });
+    await finish(app, id, "first");
+    await finish(app, id);
+    const first = await s("first");
+    expect(first).toMatchObject({ state: "gated", round: 2, control: { gateLimit: true } });
+    const ctx: ToolContext = { app, runId: null, spaceId: "personal", spaces: ["personal"], tools: null, actor: "agent", userId: "owner" };
+    const target = { item: id, stage: "first" };
+    const result = op === "跳过" ? await callTool(ctx, "stage_report", { ...target, state: "skip", note: "无需再查" })
+      : await callTool(ctx, "stage_reopen", { ...target, reason: "再查一遍" });
+    expect(result.isError).toBe(true);
+    expect(await s("first")).toMatchObject({ state: "gated", askId: first.askId });
+    expect((await getAsk(app, first.askId!)).status).toBe("pending");
+  });
   it("写了 auto 就按轮数算：接连自己开这么多轮才问，有人做过以后重新数", async () => {
     // Three stages a round: counted by stages, the second round would already ask.
     const stages = ["start", "check", "work"].map((id) => stage(id));

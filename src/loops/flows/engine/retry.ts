@@ -10,7 +10,7 @@ import { changeStage, markProgress, getStage, itemFlow, ownerWait, type FlowActo
 import { stopCodeWork } from "../../coding/code-steer.ts";
 import { withdrawReconcileAsks } from "../reconcile.ts";
 import { canResumeStage, externalRetry } from "../stages/retry.ts";
-import { host, definition, withdraw, withdrawStartGate, dropUpstream, stageName, stageRunActive, finishUsage } from "./state.ts";
+import { host, definition, withdraw, withdrawStartGate, dropUpstream, stageName, stageRunActive, finishUsage, roundGate } from "./state.ts";
 import { askBlocker } from "./questions.ts";
 import { stopStageRun } from "./execution.ts";
 
@@ -69,8 +69,10 @@ export async function reopenNow(app: App, itemId: string, stageId: string, reaso
   const f = await itemFlow(app, itemId);
   if (!f) throw new HttpError(409, "事项没有流程");
   const stage = definition(f, stageId);
+  const current = await getStage(app, itemId, stageId);
+  if (by.actor !== "owner" && roundGate(f, current)) throw new HttpError(409, "开始新一轮需要事项本人确认");
   await stageDriver(stage)?.cancel(app, itemId);
-  const s = await dropUpstream(app, await getStage(app, itemId, stageId), "这一段自己重开了");
+  const s = await dropUpstream(app, current, "这一段自己重开了");
   const rework = by.actor !== "owner" && refs.length > 0 && !humanStage(stage) && (asksBeforeStart(stage) || s.state === "done" || !!await one(app.db, `select 1 from item_stage_log
     where item_id=? and stage_id=? and at>=? and (to_state='done' or event in ('gate-agree','gate-agree-note','limit-agree')) limit 1`, itemId, stageId, f.startedAt));
   if (by.actor === "owner" && s.control.grantedGate) await revokeGate(app, f.id, stageId, (await getItem(app, itemId)).userId, itemId);
@@ -84,6 +86,7 @@ export async function reopenNow(app: App, itemId: string, stageId: string, reaso
     if (!d.needs.some((n) => affected.has(n))) continue;
     affected.add(d.id);
     const row = await dropUpstream(app, await getStage(app, itemId, d.id), "上游重开了");
+    if (roundGate(f, row)) continue;
     if (row.state === "gated" && row.control.question === "gate") {
       await withdrawStartGate(app, row, stage.name, by, refs);
     } else if (row.state === "doing" && !humanStage(d) && !row.control.gateReview && !f.endedAt) {

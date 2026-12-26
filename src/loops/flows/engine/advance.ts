@@ -26,7 +26,7 @@ import { observableOwnerTurn, ownerTurnNote, pendingPushConfirmation } from "../
 import { prematureStart, unmetNeed } from "../prerequisites.ts";
 import { queueDeliveryFallback } from "../blocker-review.ts";
 import { appendCardEvidence, flowEvidenceLinks, stageCardLabels } from "../stages/card.ts";
-import { host, serial, running, definition, resetStreak, withdraw, ownerSignal, withdrawStartGate, codeHandoffNote, dropUpstream, stageName, settleUpstream, stageRunActive, roundComplete, objectDone, goalOf, stageObject, behindObject, usedMinutes, finishUsage, validEvidence } from "./state.ts";
+import { host, serial, running, definition, resetStreak, withdraw, ownerSignal, withdrawStartGate, codeHandoffNote, dropUpstream, stageName, settleUpstream, stageRunActive, roundComplete, roundGate, objectDone, goalOf, stageObject, behindObject, usedMinutes, finishUsage, validEvidence } from "./state.ts";
 import { questionCard, resultNote, askNote, question, reviseCompletionAsk, askBlocker, gate, whenMaterial } from "./questions.ts";
 import { scheduleStageRetry, resumeBlockedNow, escalateStage } from "./retry.ts";
 import { stageAI, stageItemStart, stopStageRun, deadlineAt, start, waitStage } from "./execution.ts";
@@ -98,9 +98,13 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
   if (isClosed(item.status)) { await end(app, itemId, "事项已关闭", "closed"); return; }
   for (let pass = 0; pass < 20; pass++) {
     let changed = await settleUpstream(app, itemId);
+    let waitingForRound = false;
     for (const d of (await itemFlow(app, itemId))!.definition.stages) {
       const f = (await itemFlow(app, itemId))!;
       let s = await getStage(app, itemId, d.id);
+      // This decision covers parallel stages too, even ones with no prerequisites.
+      if (roundGate(f, s)) { waitingForRound = true; continue; }
+      if (waitingForRound && (s.state === "pending" || s.state === "stale")) continue;
       const missing = async (rows?: Awaited<ReturnType<typeof itemStages>>) => unmetNeed(f.definition.stages, d.needs, rows ?? await itemStages(app, itemId));
       if (s.state === "doing" && d.needs.length) {
         const upstream = await missing();
@@ -143,7 +147,7 @@ export async function advanceNow(app: App, itemId: string, _cause: string, at = 
           changed = true; continue;
         }
         // A start card from when a count of unattended stages asked between the stages of a round: taken back, the stage starts.
-        const counted = !!s.control.gateLimit && !asksBeforeStart(d) && !(f.definition.repeat?.from === d.id && f.round > 1 && s.attempt === 0);
+        const counted = !!s.control.gateLimit && !asksBeforeStart(d);
         // A stage a person does needs no count of unattended stages; a gate a named person answers stays theirs.
         if (ownerSignal(d) && !gatePerson(d) || humanStage(d) && (!asksBeforeStart(d) || s.control.gateLimit) || counted) {
           await withdraw(app, s);
@@ -350,6 +354,8 @@ export function reportStage(app: App, itemId: string, stageId: string, report: S
     if (report.choices?.length) report = { ...report, ...checkChoices(report) };
     let s = await getStage(app, itemId, stageId);
     const fromReconcile = await assertReconcileStage(app, f, s, by, report.evidence ?? []);
+    if (roundGate(f, s) && by.actor !== "owner" && (report.state === "skip" || report.already_resolved))
+      throw new HttpError(409, "开始新一轮需要事项本人确认");
     if (report.evidence_text && (!by.runId || fromReconcile)) throw new HttpError(400, "evidence_text 需要一个交结果的运行；对账请在 evidence 引用已有依据");
     if (report.already_resolved) {
       if (!fromReconcile) throw new HttpError(403, "只有对账能补记现实已经完成或越过的阶段");
