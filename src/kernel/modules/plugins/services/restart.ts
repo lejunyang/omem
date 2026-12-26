@@ -14,7 +14,8 @@ export function restartPlugin(app: App, id: string): Promise<boolean> {
   if (!p || !codeRuns(p)) return Promise.resolve(false);
   const done = dbTurn(async () => {
     unloadCode(p);
-    await loadCode(app, p);
+    try { await loadCode(app, p); }
+    catch (error) { unloadCode(p); throw error; }
     console.warn(`[omem] 插件 ${id} 的进程退出了，已重新启动`);
     return true;
   }).catch((e) => { console.warn(`[omem] 插件 ${id} 没能重新启动：${(e as Error).message}`); return false; });

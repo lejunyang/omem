@@ -8,10 +8,10 @@ import { z } from "zod";
 import type { App } from "../../../../core/app.ts";
 import { callConnection } from "../../../identity/connections/connection-sharing.ts";
 import { extensions } from "../../extension-points.ts";
-import { registerTool, saveSourceFor, watchesFor } from "../../../../agents/tools.ts";
+import { type HostTool, saveSourceFor, watchesFor } from "../../../../agents/tools.ts";
 import type { ToolContext } from "../../../tools/context.ts";
 import { asActing } from "../../../../loops/rules/acting.ts";
-import { platformList, registerPlatform } from "../catalog/platforms.ts";
+import { platformList } from "../catalog/platforms.ts";
 import { registerObject, withObjectActions } from "../catalog/objects.ts";
 import { registerHook } from "../hooks/hooks.ts";
 import { HOOK_ACCEPT_IPC_MS } from "../hooks/hook-accept.ts";
@@ -56,15 +56,22 @@ type Declared = {
 };
 type Pending = { connections: Map<string, PluginConnection>; ok: (v: any) => void; fail: (e: Error) => void; ctx?: ToolContext; eventCtx?: import("../types.ts").CallContext; telemetryCtx?: TelemetryContext; connect?: PluginContext["connection"]; timer: NodeJS.Timeout };
 
-export type Sandbox = { tools: Declared["tools"]; platforms: string[]; stop(): void };
-
 const CALL_MS = 5 * 60_000;
 
 export async function startSandbox(
   app: App,
   plugin: { id: string; dir: string; server: string; services: { name: string }[] },
-  opts: Omit<import("../types.ts").ProcessApi, "metricProvider" | "ciProvider"> & { prefix: string; packageRoot: string; connected: (app: App, userId: string) => boolean | Promise<boolean>; settings: (userId: string) => Record<string, unknown> | Promise<Record<string, unknown>>; saveSettings: (userId: string, patch: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>; services: (name: string) => Parameters<typeof ensureService>[2] | undefined },
-): Promise<Sandbox> {
+  opts: Omit<import("../types.ts").ProcessApi, "metricProvider" | "ciProvider"> & {
+    undo: (() => void)[];
+    tool(t: Declared["tools"][number], tool: HostTool): void;
+    platform(def: PluginPlatform): void;
+    packageRoot: string;
+    connected: (app: App, userId: string) => boolean | Promise<boolean>;
+    settings: (userId: string) => Record<string, unknown> | Promise<Record<string, unknown>>;
+    saveSettings: (userId: string, patch: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>;
+    services: (name: string) => Parameters<typeof ensureService>[2] | undefined;
+  },
+): Promise<void> {
   const data = join(app.home, "plugin-data", plugin.id);
   mkdirSync(data, { recursive: true });
   const child: ChildProcess = fork(runner(), [], {
@@ -316,7 +323,8 @@ export async function startSandbox(
     child.kill();
     throw error;
   }
-  const undo: (() => void)[] = [];
+  const { undo } = opts;
+  undo.push(() => child.kill());
   for (const { workflows, batches, assesses, finds, ...def } of declared.objects ?? []) {
     // The object may be read as someone a team subscription names (flows/plugins/object-read.ts): the caller's ctx decides which connection.
     const invoke = (t: string) => async (ctx: PluginContext, arg: string | string[] | PluginAssessFacts) => {
@@ -341,43 +349,29 @@ export async function startSandbox(
     },
   }, def.accepts ? (req, state) => ask({ t: "hook.accept", name: def.name, req, state }) : undefined));
   for (const t of declared.tools) {
-    if (!t.name.startsWith(opts.prefix)) throw new Error(`插件 ${plugin.id} 的工具名要以 ${opts.prefix} 开头：${t.name}`);
-    registerTool(
-      {
-        name: t.name,
-        description: t.description,
-        // The process checks the arguments against its own schema; this one lets them through.
-        schema: z.object({}).passthrough(),
-        jsonSchema: t.jsonSchema,
-        // Not marked is not a word that it only reads: its author may have left it out.
-        write: t.write || undefined,
-        writes: pluginWrites(plugin.id, t, t.jsonSchema.properties ?? {}),
-        available: t.whenConnected ? opts.connected : undefined,
-        // After act_as in a rule run, the plugin sees the member it works for (acting.ts).
-        handler: withObjectActions(plugin.id, t.name, async (call, args) => { const ctx = asActing(call); return ask({ t: "call", tool: t.name, args, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: await opts.settings(ctx.userId) } }, ctx).then(String); }),
-      },
-      { approval: t.approval },
-    );
+    opts.tool(t, {
+      name: t.name,
+      description: t.description,
+      // The process checks the arguments against its own schema; this one lets them through.
+      schema: z.object({}).passthrough(),
+      jsonSchema: t.jsonSchema,
+      // Not marked is not a word that it only reads: its author may have left it out.
+      write: t.write || undefined,
+      writes: pluginWrites(plugin.id, t, t.jsonSchema.properties ?? {}),
+      available: t.whenConnected ? opts.connected : undefined,
+      // After act_as in a rule run, the plugin sees the member it works for (acting.ts).
+      handler: withObjectActions(plugin.id, t.name, async (call, args) => { const ctx = asActing(call); return ask({ t: "call", tool: t.name, args, ctx: { userId: ctx.userId, spaceId: ctx.spaceId, runId: ctx.runId, actor: ctx.actor, conversationId: null, settings: await opts.settings(ctx.userId) } }, ctx).then(String); }),
+    });
   }
   for (const def of declared.platforms)
-    undo.push(
-      registerPlatform(plugin.id, {
-        ...def,
-        readers: def.readers.map((r) => ({
-          kind: r.kind,
-          label: r.label,
-          id: r.id,
-          read: r.read ? (c, target) => ask({ t: "read", provider: def.provider, kind: r.kind, target }, undefined, undefined, c) : undefined,
-          changes: r.changes ? (c, target, cursor) => ask({ t: "changes", provider: def.provider, kind: r.kind, target, cursor }, undefined, undefined, c) : undefined,
-        })),
-      }),
-    );
-  return {
-    tools: declared.tools,
-    platforms: declared.platforms.map((p) => p.provider),
-    stop() {
-      for (const u of undo.splice(0)) u();
-      child.kill();
-    },
-  };
+    opts.platform({
+      ...def,
+      readers: def.readers.map((r) => ({
+        kind: r.kind,
+        label: r.label,
+        id: r.id,
+        read: r.read ? (c, target) => ask({ t: "read", provider: def.provider, kind: r.kind, target }, undefined, undefined, c) : undefined,
+        changes: r.changes ? (c, target, cursor) => ask({ t: "changes", provider: def.provider, kind: r.kind, target, cursor }, undefined, undefined, c) : undefined,
+      })),
+    });
 }

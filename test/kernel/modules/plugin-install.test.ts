@@ -3,7 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { toolList } from "../../../src/agents/tools.ts";
+import { TOOL_GROUPS } from "../../../src/agents/tool-help.ts";
+import { loadConfig } from "../../../src/core/config.ts";
+import { platformOf } from "../../../src/kernel/modules/plugins/catalog/platforms.ts";
+import { pluginHook } from "../../../src/kernel/modules/plugins/hooks/hooks.ts";
+import { toolAlwaysApproves, toolList } from "../../../src/agents/tools.ts";
 import { installPlugin, parseSource, removeInstalled, setInstallFetchForTests } from "../../../src/kernel/modules/plugins/install.ts";
 import { describePlugin, forgetPlugin, getPlugin, loadPlugins, reloadPlugin, setPluginEnabled, trustPlugin } from "../../../src/kernel/modules/plugins/registry.ts";
 import { testApp } from "../../helpers.ts";
@@ -91,6 +95,71 @@ describe("plugin install", async () => {
     await reloadPlugin(app, "sneaky");
     await expect(trustPlugin(app, "sneaky")).rejects.toThrow(/permissions\.write/);
     expect(tools().has("sneaky_count")).toBe(false);
+  });
+
+  it.each([
+    ["duplicate", 'add("count")', /已存在/],
+    ["badgroup", 'add("extra", "other")', /group/],
+    ["conflict", 'api.platform({ provider: "connect-github", readers: [] })', /已经由插件/],
+  ] as const)("隔离插件 %s 注册失败后不留工具、审批标记或回调，改好能再加载", async (id, invalid, error) => {
+    const dir = join(app.home, "plugins", id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "plugin.yaml"), `id: ${id}\nname: 笔记\npermissions: { platforms: [connect-github] }\n`);
+    const github = platformOf("connect-github")!;
+    expect(github.plugin).toBe("github");
+    const write = (extra: string) => writeFileSync(join(dir, "server.mjs"), `export default api => {
+      api.hook({ name: "notes", handle: () => ({}) });
+      const add = (name, group) => api.tool({ name: api.id + "_" + name, group, approval: true,
+        description: "数笔记", schema: api.z.object({}), handler: () => "3" });
+      add("count");
+      ${extra};
+    }`);
+    write(invalid);
+    await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }], m => m.id === id);
+    try {
+      await expect(trustPlugin(app, id)).rejects.toThrow(error);
+      expect(getPlugin(id).trust).toBe("required");
+      expect(tools().has(id + "_count")).toBe(false);
+      expect(tools().has(id + "_extra")).toBe(false);
+      expect(toolAlwaysApproves(id + "_count")).toBe(false);
+      expect(pluginHook(id, "notes")).toBeUndefined();
+      expect(platformOf("connect-github")).toBe(github);
+      write("");
+      expect((await trustPlugin(app, id)).tools).toEqual([id + "_count"]);
+    } finally { forgetPlugin(id); }
+  });
+
+  it("启用缺档案的插件失败，仍然停用，补好档案能再次启用", async () => {
+    const id = "retrynotes", dir = join(app.home, "plugins", id);
+    mkdirSync(join(dir, "agents"), { recursive: true });
+    writeFileSync(join(dir, "plugin.yaml"), "id: retrynotes\nname: 笔记\nagents: [helper]\npage: { title: 笔记 }\n");
+    app.config.plugins.disabled.push(id);
+    await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }], m => m.id === id);
+    try {
+      await setPluginEnabled(app, id, false);
+      await expect(setPluginEnabled(app, id, true)).rejects.toThrow(/缺少档案/);
+      expect(getPlugin(id)).toMatchObject({ enabled: false, specs: [] });
+      expect(app.config.plugins.disabled).toContain(id);
+      expect(loadConfig(app.home).plugins.disabled).toContain(id);
+      writeFileSync(join(dir, "agents", "helper.md"), "---\ndescription: 整理笔记\n---\n整理笔记。\n");
+      expect(await setPluginEnabled(app, id, true)).toMatchObject({ enabled: true, agents: [{ name: "retrynotes-helper", description: "整理笔记" }] });
+      expect(loadConfig(app.home).plugins.disabled).not.toContain(id);
+    } finally { forgetPlugin(id); }
+  });
+
+  it("省略 group 也不能替换宿主的同名工具分组", async () => {
+    const id = "read", dir = join(app.home, "plugins", id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "plugin.yaml"), "id: read\nname: 笔记\n");
+    writeFileSync(join(dir, "server.mjs"), server(false).replace("notes_", "read_"));
+    const group = TOOL_GROUPS.find(g => g.id === id)!;
+    const before = [...group.tools];
+    await loadPlugins(app, [{ dir: join(app.home, "plugins"), source: "data" }], m => m.id === id);
+    try {
+      await expect(trustPlugin(app, id, "inprocess")).rejects.toThrow(/分组 read/);
+      expect(tools().has("read_count")).toBe(false);
+      expect(group.tools).toEqual(before);
+    } finally { forgetPlugin(id); }
   });
 
   it("keeps built-in ids and the owner's own plugins", async () => {
