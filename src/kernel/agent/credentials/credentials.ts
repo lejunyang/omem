@@ -412,7 +412,7 @@ async function beginLogin(app: App, id: string, kind: string, why?: string, noti
   logins.set(key, p);
   try { await revokeModelLogin(app,id,kind); }
   catch (error) { logins.delete(key); finish(null); reject(error); return p; }
-  let replied = false, signedIn = false;
+  let replied = false, signedIn = false, showing: Promise<string | undefined> | undefined;
   const answer = (fn: () => void) => { if (!replied) { replied = true; clearTimeout(first); fn(); } };
   const first = setTimeout(() => abort.abort(new Error("60 秒内没有给出登录链接")), 60_000);
   const timeout = AbortSignal.timeout(660_000);
@@ -423,7 +423,7 @@ async function beginLogin(app: App, id: string, kind: string, why?: string, noti
   await dbStart(() => serial(key, async () => {
     try {
       const ctx = await context(app, id, m, signal, owner ? "check" : "supply");
-      const show = (async (step: CredentialStep) => {
+      const display = async (step: CredentialStep) => {
         signal.throwIfAborted();
         const s = stepSchema.parse(step);
         p.question?.fail(new Error("登录换到了下一步"));
@@ -454,10 +454,13 @@ async function beginLogin(app: App, id: string, kind: string, why?: string, noti
           fail: e => { if (p.question === q) p.question = undefined; no(e); } };
         p.question = q;
         return asked;
-      }) as CredentialShow;
+      };
+      // SDK 的无输入步骤允许插件直接返回。结算前等链接和通知发完，以免完成状态抢先回复。
+      const show = ((step: CredentialStep) => step.input ? display(step) : (showing = display(step))) as CredentialShow;
       if (prepared) await show({ url: prepared.url, expiresInSec: prepared.expiresInSec });
       const result = loginResult.parse(await untilAbort(signal, () =>
         prepared ? prepared.complete(ctx) : owner ? m.ownerLogin!(ctx, show) : m.login(ctx, show)));
+      await showing;
       signedIn = true;
       if (!owner && m.provide) await untilAbort(signal, () => m.provide!(ctx));
       signal.throwIfAborted();

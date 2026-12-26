@@ -23,7 +23,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   stopCredentialLogins(); for (const fn of undo) fn();
-  await new Promise(r => setImmediate(r));
+  await until(() => !credentialLoginPending(app, "ann", kind));
   closeVault(app.home); app.db.close(); rmSync(app.home, { recursive: true, force: true });
   setSandboxSupportForTests(undefined);
 });
@@ -55,7 +55,7 @@ async function add(overrides: Partial<CredentialDef> = {}) {
 async function until(fn: () => boolean | Promise<boolean>) { for (let i = 0; i < 400; i++) { if (await fn()) return; await new Promise(r => setTimeout(r, 5)); } throw new Error("状态未更新"); }
 const question = async (user = "ann") => (await myCredentials(app, user)).credentials.find(c => c.kind === kind)!.input;
 
-posixIt("登录可以在账号页问人：选一项、填秘密；答案只给插件，只收一次，不进库、通知和接口", async () => {
+it("登录可以在账号页问人：选一项、填秘密；答案只给插件，只收一次，不进库、通知和接口", async () => {
   await add();
   app.config.webUrl = "https://omem.example.test";
   // The first step is a question on the page: the reply points there, not to another site.
@@ -87,11 +87,12 @@ posixIt("登录可以在账号页问人：选一项、填秘密；答案只给�
   expect((await connectionSecrets(app, c.id))?.accessToken).toBe(TOKEN);
   const tables = await all<{ name: string }>(app.db, "select name from sqlite_master where type='table' and name not like 'sqlite_%'");
   // The vault keeps it encrypted, apart from the database: no table holds it in the clear.
-  expect((await seqMap(tables, async t => {
+  const contents = await seqMap(tables, async t => {
     // 外部库还含有驱动自己的表，翻译器没有这些表的 * 列清单。
     const columns = await all<{ name: string }>(app.db, `select name from pragma_table_info('${t.name}')`);
     return JSON.stringify(await all(app.db, `select ${columns.map(c => `"${c.name}"`).join(",")} from "${t.name}"`));
-  })).join("\n")).not.toContain(TOKEN);
+  });
+  expect(contents.join("\n")).not.toContain(TOKEN);
   expect(JSON.stringify(await myCredentials(app, "ann"))).not.toContain(TOKEN);
 });
 

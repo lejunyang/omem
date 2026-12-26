@@ -712,6 +712,7 @@ HOME 下有挂载点（2026-12-14，`test/kernel/agent/sandbox/sandbox-home.test
 
 ## 凭据登录在账号页问人；git 登录某个代码主机（2026-12-04）
 
+- 插件调用 `show` 给出链接和验证码后立即返回。登录接口应返回这组链接和验证码，登录完成后账号页显示已登录。
 - 成员在 账号 → 凭据 点 git 的登录：飞书私聊只收到一张指向账号页的卡片。页面给出公钥和代码主机的公钥页，粘贴进去后不用操作，页面自己变成已登录；也可以点“已添加”。插件登录要人填密码框时，填的值不出现在页面、通知、运行记录和日志里（`test/kernel/agent/credentials/credential-input.test.ts`）。
 - 用 API 令牌调 `POST /api/credentials/:kind/login/input` 得到 403；别人的网页会话、答过的问题、过期的登录都得到 409。
 - 成员的一轮里 `git status`、`git commit` 当场运行，`git push` 经执行器用他账号目录里的 git 登录跑。push 被代码主机拒绝认证时，宿主替他重新发起这份登录。本人写的 git 操作规则照常拦（`test/kernel/agent/credentials/credential-git.test.ts`）。
