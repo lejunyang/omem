@@ -181,6 +181,12 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     const end=closing(p,i+1);
     if (end<0) return fail("syntax","括号未闭合");
     const args=splitArgs(p.slice(i+2,end)), a=args.map(render);
+    if (/^json_(extract|type|array_length|each|set|insert|remove)$/.test(fn)) {
+      // SQLite 用 [#-1] 指数组末项。只改路径字面量，值里也可能有这段文字。
+      for (let n=1;n<a.length;n+=fn==="json_remove"?1:2) {
+        if (args[n].length===1 && args[n][0].kind==="string") a[n]=a[n].replaceAll("[#-1]","[last]");
+      }
+    }
     const [x,y]=a;
     const alias=namesAt.get(p[i]);
     if (fn==="pragma_table_info") {

@@ -96,6 +96,7 @@ export async function readCases(mysql:Client,db:Db) {
     ["select strftime('%Y-%m-%dT%H:%M:%fZ',1.321,'unixepoch') at,unixepoch('1970-01-02') s,julianday('1970-01-01') j,date('1970-01-01','+1 day') d,datetime('1970-01-01') dt"],
     ["select 'abc'=0 a,1='1' b, 'abc'>1 c, 2 < '0' d"],
     ["select json_extract(?,'$.x')=? a,json_extract(?,'$.x')=? b",'{"x":true}',1,'{"x":false}',0],
+    ["select json_extract(?1,'$[#-1].n') a,json_set(?1,'$[#-1].n','[#-1]') b",'[{"n":1},{"n":2}]'],
     ["select value from json_each(?) j where j.value=0",'[0,"0",false,"a"]'],
     ["select null is 0 a,null is not 1 b,1 is distinct from null c,(1,2)<(1,3) d"],
     ["with t(n) as (select 1 union all select 2) select count(*) filter(where n=1) c,group_concat(n,'|' order by n desc) g from t"],
