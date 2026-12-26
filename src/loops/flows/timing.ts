@@ -45,7 +45,11 @@ export function nextRoundAt(now: Date, timezone: string, every: NonNullable<Flow
     date.setUTCDate(date.getUTCDate() + 1);
     if (every !== "day" && !every.includes(weekdays[date.getUTCDay()])) continue;
     const day = date.toISOString().slice(0, 10), start = zoneMidnight(day, timezone);
-    if (start > now && local(start).date === day && local(new Date(+start - 60_000)).date < day) return start.toISOString();
+    // A rollback into yesterday can produce two midnights, both preceded by a minute of yesterday.
+    // When the offset changed in the last day, scan from now to find the first one.
+    const prior = local(new Date(+start - 86_400_000));
+    if (start > now && prior.minute === 0 && prior.date === new Date(+date - 86_400_000).toISOString().slice(0, 10)
+      && local(start).date === day && local(new Date(+start - 60_000)).date < day) return start.toISOString();
     break; // A time-zone change can repeat midnight or skip a whole date. Use the real minutes then.
   }
   return firstMinute(now, (d) => { const p = local(d); return p.date > today && (every === "day" || every.includes(p.weekday as typeof every[number])); }, 8);

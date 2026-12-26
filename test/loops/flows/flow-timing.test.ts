@@ -40,6 +40,7 @@ describe("阶段开始时间纯函数", () => {
   it("按当地日期找下一轮，遇到午夜跳时或跳过一整天时仍从第一个有效时刻开始", () => {
     expect(nextRoundAt(d("2026-11-15T22:00Z"), "Asia/Kathmandu", ["mon"])).toBe("2026-11-22T18:15:00.000Z");
     expect(nextRoundAt(d("2018-11-03T12:00Z"), "America/Sao_Paulo", "day")).toBe("2018-11-04T03:00:00.000Z");
+    expect(nextRoundAt(d("2010-03-04T06:00Z"), "Antarctica/Casey", "day")).toBe("2010-03-04T13:00:00.000Z");
     const before = d("2011-12-29T11:00Z");
     expect(nextRoundAt(before, "Pacific/Apia", "day")).toBe("2011-12-30T10:00:00.000Z");
     expect(nextRoundAt(before, "Pacific/Apia", ["fri"])).toBe("2012-01-05T10:00:00.000Z");
