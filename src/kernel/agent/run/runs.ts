@@ -386,6 +386,7 @@ export async function queueReason(app: App, r: Run): Promise<string | null> {
   const login = r.input.aiLoginWait as import("../credentials/credential-wait.ts").AiLoginWait | undefined;
   if (login && !login.ready && row.not_before && row.not_before > now()) return "等待成员登录 " + login.name;
   if (row.not_before && row.not_before > now() && r.output.sendBudgetUntil === row.not_before) return "这一档今天的模型请求到上限了，零点后继续";
+  if (!row.ai && row.not_before && row.not_before > now() && json<Record<string, unknown>>(row.output, {}).aiPolicyWaitUntil === null) return "AI 的并发名额已满，等有空位再继续";
   // A coding round put back for a spent quota (code-stops.ts quotaPlan).
   if (r.kind === "code" && r.output.quotaWait && row.not_before && row.not_before > now()) return `等 AI 额度恢复，${localStamp(row.not_before, app.config.timezone)} 接着做`;
   if (r.kind === "wake" && r.input.onScript && row.not_before && row.not_before > now()) return `脚本${localStamp(row.not_before, app.config.timezone)} 再查一次，满足条件才唤醒`;
