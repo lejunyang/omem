@@ -6,7 +6,7 @@ import { addMessage, ensureConversation } from "../../../src/kernel/agent/sessio
 import type { App } from "../../../src/core/app.ts";
 import { run } from "../../../src/core/db.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { testApp as makeTestApp } from "../../helpers.ts";
+import { rested, testApp as makeTestApp } from "../../helpers.ts";
 
 // File writes without creating library Git history.
 vi.mock("../../../src/core/git.ts", async (original) => ({ ...await original<typeof import("../../../src/core/git.ts")>(), ensureLibraryRepo: () => {}, commitLibrary: () => null }));
@@ -15,8 +15,8 @@ export const cleanupApps: App[] = [];
 export async function testApp() { const app = await makeTestApp(); cleanupApps.push(app); return app; }
 afterAll(async () => {
   stopWorker();
+  await rested();
   for (const app of cleanupApps) app.db.close();
-  await new Promise((r) => setTimeout(r, 500));
   for (const app of cleanupApps) {
     try { rmSync(app.home, { recursive: true, force: true }); }
     catch { console.log(`Temporary test directory awaiting process exit: ${app.home}`); }
