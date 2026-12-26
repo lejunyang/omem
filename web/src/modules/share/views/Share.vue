@@ -43,17 +43,9 @@ const active = ref<number | null>(null);
 const tocOpen = ref(false);
 
 /** The copied item a citation points at, open beside the findings. */
-const opened = ref<Evidence | null>(null);
 const evidenceOf = (n: number) => share.value?.items.find((x) => x.i === n && x.kind !== "review") as Evidence | undefined;
-function openEvidence(n: number, push = true) {
-  const it = evidenceOf(n);
-  if (!it) return;
-  opened.value = it;
-  if (push) void router.replace(`/share/${String(route.params.token)}/${n}`);
-  void nextTick(() => document.querySelector<HTMLElement>(".evidence .ev-body .hit")?.scrollIntoView({ block: "center" }));
-}
+const opened = computed(() => review.value && current.value !== null ? evidenceOf(current.value) : undefined);
 function closeEvidence() {
-  opened.value = null;
   void router.replace(`/share/${String(route.params.token)}`);
 }
 /** A citation in the text (`#ev-<n>`, lib/share.ts safe) opens its copy instead of moving the page. */
@@ -61,7 +53,8 @@ function onClick(e: MouseEvent) {
   const a = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-ev]");
   if (!a) return;
   e.preventDefault();
-  openEvidence(Number(a.dataset.ev));
+  const n = Number(a.dataset.ev);
+  if (evidenceOf(n)) void router.replace(`/share/${String(route.params.token)}/${n}`);
 }
 function jump(n: number | "summary") {
   tocOpen.value = false;
@@ -70,15 +63,16 @@ function jump(n: number | "summary") {
 }
 /** The finding the link names: in view without the scroll others animate, and marked. */
 function showFinding(n: number) {
-  if (!review.value) return;
+  const selected = review.value;
+  const stillSelected = () => selected === review.value && linked.value === n;
   filter.value = "all";
   void nextTick(() => {
+    if (!stillSelected()) return;
     document.getElementById(`finding-${n}`)?.scrollIntoView({ block: "start" });
     // After onScroll has had its say: near the end of the page the finding cannot reach the top, and an earlier one would count as read.
-    requestAnimationFrame(() => requestAnimationFrame(() => (active.value = n)));
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (stillSelected()) active.value = n; }));
   });
 }
-watch(linked, (n) => { if (n !== null) showFinding(n); });
 // The finding being read: the last one whose top has passed the top of the page.
 let frame = 0;
 function onScroll() {
@@ -93,12 +87,13 @@ function onScroll() {
     active.value = last;
   });
 }
-// The link's own item (`…/share/<token>/<n>`), also when only the address changes.
-watch(current, (n) => {
-  if (!review.value) return;
-  if (n === null) opened.value = null;
-  else if (opened.value?.i !== n) openEvidence(n, false);
-});
+// 同一份分享只换编号时，按新地址定位，不重读副本。
+watch([share, item], () => {
+  if (!share.value) return;
+  if (review.value && linked.value !== null) showFinding(linked.value);
+  else if (opened.value) document.querySelector<HTMLElement>(".evidence .ev-body .hit")?.scrollIntoView({ block: "center" });
+  else if (!review.value && current.value !== null) document.getElementById(`item-${current.value}`)?.scrollIntoView({ block: "start" });
+}, { flush: "post" });
 function onKey(e: KeyboardEvent) {
   if (e.key === "Escape" && opened.value) closeEvidence();
 }
@@ -108,34 +103,45 @@ const SLOW_MS = 8_000;
 const GIVE_UP_MS = 60_000;
 const slow = ref(false);
 
-onMounted(async () => {
-  window.addEventListener("keydown", onKey);
+onMounted(() => window.addEventListener("keydown", onKey));
+const title = document.title;
+watch(() => route.params.token, async (token, _, onCleanup) => {
+  if (!token) return;
+  share.value = null;
+  error.value = "";
+  filter.value = "all";
+  active.value = null;
+  tocOpen.value = slow.value = false;
   const slowTimer = setTimeout(() => (slow.value = true), SLOW_MS);
   const ctrl = new AbortController();
   const giveUp = setTimeout(() => ctrl.abort(), GIVE_UP_MS);
+  let stale = false;
+  onCleanup(() => {
+    stale = true;
+    ctrl.abort();
+    clearTimeout(slowTimer);
+    clearTimeout(giveUp);
+    document.title = title;
+  });
   try {
-    const r = await fetch(`/api/share/${encodeURIComponent(String(route.params.token))}`, { headers: { accept: "application/json" }, signal: ctrl.signal }).catch((e: Error) => {
+    const r = await fetch(`/api/share/${encodeURIComponent(String(token))}`, { headers: { accept: "application/json" }, signal: ctrl.signal }).catch((e: Error) => {
       throw new Error(e.name === "AbortError" ? "等了一分钟还没打开。多半是同一浏览器里开着太多这个地址的页面，连接被占满：关掉几个再刷新，或换个浏览器打开。" : `打开失败（${e.message}），稍后再试。`);
     });
     const body = await r.json().catch(() => ({}));
+    if (stale) return;
     if (!r.ok) throw new Error(r.status === 404 ? "链接无效、已撤销或已过期，请向发链接的人要一个新的。" : `打开失败（${body.error ?? r.status}），稍后再试。`);
+    if (!Array.isArray(body?.items)) throw new Error("没有读到分享内容，请刷新后再试。");
     setTimeZone((body as { timezone?: string }).timezone);
     share.value = body as Share;
     document.title = `${share.value.title || "分享"} · omem`;
-    await nextTick();
-    if (linked.value !== null) showFinding(linked.value);
-    else if (current.value !== null) {
-      if (review.value) openEvidence(current.value, false);
-      else document.getElementById(`item-${current.value}`)?.scrollIntoView({ block: "start" });
-    }
   } catch (e) {
-    error.value = (e as Error).message;
+    if (!stale) error.value = (e as Error).message;
   } finally {
     clearTimeout(slowTimer);
     clearTimeout(giveUp);
-    slow.value = false;
+    if (!stale) slow.value = false;
   }
-});
+}, { immediate: true });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKey);
   if (frame) cancelAnimationFrame(frame);
