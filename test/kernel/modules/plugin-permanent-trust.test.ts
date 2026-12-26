@@ -98,11 +98,11 @@ it("设置文件不可写或归还设备失败时，停止操作可重试，插�
     await expect(setPluginEnabled(app, id, false)).rejects.toThrow();
     expect(attempts).toBe(0);
     expect(app.config.plugins.disabled).not.toContain(id);
-    expect(entry.stopping).toBeUndefined();
+    expect(entry).not.toHaveProperty("stopping");
     rmSync(path, { recursive: true });
     await expect(setPluginEnabled(app, id, false)).rejects.toThrow("设备尚未归还");
     expect(app.config.plugins.disabled).not.toContain(id);
-    expect(entry.stopping).toBeUndefined();
+    expect(entry).not.toHaveProperty("stopping");
     expect(deviceProviders.get("devicekit:demo")).toBe(entry);
     expect(await setPluginEnabled(app, id, false)).toMatchObject({ enabled: false });
     expect(attempts).toBe(2);
