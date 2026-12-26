@@ -6,7 +6,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { agentProfileSchema, ownSandboxSchema } from "../../../../src/core/config.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { registerCredential } from "../../../../src/kernel/agent/credentials/credential-registry.ts";
-import { addGrant } from "../../../../src/kernel/agent/sandbox/sandbox-grants.ts";
+import { addGrant, listGrants } from "../../../../src/kernel/agent/sandbox/sandbox-grants.ts";
+import { launchRun } from "../../../../src/kernel/agent/egress/egress-run.ts";
 import { hostAccount } from "../../../../src/kernel/identity/space-jobs.ts";
 import { ownRun, sandboxStatus } from "../../../../src/kernel/agent/run/own-run.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -404,7 +405,7 @@ it.skipIf(process.platform !== "linux")("代跑只挂声明的登录，保留同
   } finally { unregister(); app.db.close(); rmSync(home, { recursive: true, force: true }); }
 });
 
-it.skipIf(!support.ok)("获准的 Git 命令能从额外目录启动，也能通过 -C 访问它 " + (support.reason ?? ""), async () => {
+it.skipIf(!support.ok)("获准的命令能用额外目录，重叠的读写授权仍遵守工作区只读 " + (support.reason ?? ""), async () => {
   const app = await testApp();
   const root = realpathSync(mkdtempSync(join(tmpdir(), "command-work-")));
   const home = join(root, "home"), cwd = join(root, "work"), bin = join(root, "bin");
@@ -418,6 +419,17 @@ it.skipIf(!support.ok)("获准的 Git 命令能从额外目录启动，也能通
   vi.stubEnv("CODEX_HOME", state);
   app.config.agents.ownSandbox = { mode: "require", writable: [extra], hidden: [hidden] };
   const profile = agentProfileSchema.parse({ id: "codex", command: "/bin/sh", transport: "acp" });
+  const outside = realpathSync(mkdtempSync(join("/var/tmp", "command-grants-")));
+  const review = join(outside, "review"), nested = join(review, "nested"), report = join(outside, "report"), reference = join(outside, "reference");
+  mkdirSync(nested, { recursive: true });
+  mkdirSync(reference);
+  writeFileSync(report, "");
+  writeFileSync(join(reference, "example"), "readable");
+  writeFileSync(join(bin, "sample-fetch"), [
+    "#!/bin/sh", 'for path in changed nested/changed "$2/changed"; do (echo changed > "$path") 2>/dev/null || :; done',
+    'cat "$2/example" > "$1"', "",
+  ].join("\n"), { mode: 0o755 });
+  app.config.security.protectedCommands = [{ name: "sample-fetch", state: [], loginEnv: [] }];
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true });
   const prep = await prepareRun(app, { actor: { role: "coder" }, spaceId: "personal", runId: null, profile, cwd });
   try {
@@ -428,9 +440,25 @@ it.skipIf(!support.ok)("获准的 Git 命令能从额外目录启动，也能通
     child.stderr.on("data", chunk => err += chunk);
     expect((await once(child, "close"))[0], err).toBe(0);
     expect(readFileSync(join(repo, "result"), "utf8")).toBe("approved\napproved\n");
+
+    const { userId } = await hostAccount(app);
+    for (const path of [review, nested, report]) await addGrant(app, userId, { scopeKind: "user", scopeId: userId, access: "rw", path, home });
+    await addGrant(app, userId, { scopeKind: "user", scopeId: userId, access: "ro", path: reference, home });
+    const runId = (await createRun(app, { userId, kind: "code", spaceId: "personal", title: "检查" })).id;
+    const check = await prepareRun(app, { actor: { role: "reviewer" }, reviewCheck: true, spaceId: "personal", runId, profile, cwd: review });
+    try {
+      const p = await launchRun(check.profile, { ...check, app, runId, ownSandbox: check.isolation.box }, (_, ownSandbox) =>
+        launch("/bin/sh", ["-ec", 'sample-fetch "$1" "$2"', "sh", report, reference], { cwd: review, ownSandbox, env: check.mcp.env }));
+      p.stderr.on("data", chunk => err += chunk);
+      expect((await once(p, "close"))[0], err).toBe(0);
+      expect(readFileSync(report, "utf8")).toBe("readable");
+      for (const path of [review, nested, reference]) expect(existsSync(join(path, "changed"))).toBe(false);
+      expect((await listGrants(app)).map(g => g.hits)).toEqual([1, 1, 1, 1]);
+    } finally { await revokeToolToken(check.token); }
   } finally {
     await revokeToolToken(prep.token); await server.close(); app.db.close();
     rmSync(app.home, { recursive: true, force: true }); rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });
 

@@ -96,7 +96,9 @@ export async function hideLinkedFolders(app: App, runId: string | null, profile:
 /** The command executor shares the run's final workspace, including its approved folders. */
 export function ownCommandWorkspace(box: OwnSandbox): WorkspaceMounts {
   const work = box.plan.work;
-  return { ...work, ro: [...work.ro, ...(box.grantRo ?? [])], rw: [...work.rw, ...(box.grantRw ?? [])], grants: box.grants };
+  // The plan has already applied grants under the workspace's read-only and hidden paths.
+  // Keep their records for revalidation without reintroducing any filtered write mounts.
+  return { ...work, ro: [...work.ro], rw: [...work.rw], grants: box.grants };
 }
 
 export async function ownRun(app: App, profile: AgentProfile, cwd: string, readOnly: boolean, runId?: string | null, context: MountContext = {}): Promise<{ box?: OwnSandbox; note?: string; reason?: "excluded" | "unavailable" }> {
