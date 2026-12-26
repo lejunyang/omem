@@ -2602,12 +2602,12 @@
     },
     {
       "file": "src/kernel/db/sql-driver/import-sqlite.ts",
-      "line": 663,
+      "line": 518,
       "sql": "select min(rowid) as lo, max(rowid) as hi from ${…}"
     },
     {
       "file": "src/kernel/db/sql-driver/import-sqlite.ts",
-      "line": 668,
+      "line": 523,
       "sql": "select rowid as k0, ${…} from ${…} where rowid >= ? order by rowid limit 1"
     },
     {

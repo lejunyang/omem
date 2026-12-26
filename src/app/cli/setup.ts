@@ -18,9 +18,9 @@ export function setupCommand(program: Command, { home, open }: CliRuntime) {
     .option("--backend <backend>", "database：sqlite | postgres | mysql")
     .option("--init", "database：在空的 PostgreSQL 或 MySQL 库里装 omem 的表（基线），记下结构版本")
     .option("--migrate", "database：把 PostgreSQL 或 MySQL 库的表结构升级到这一版 omem 需要的版本")
-    .option("--import-sqlite [file]", "database：把 SQLite 库（默认数据目录的 omem.db）搬进刚 --init 的 PostgreSQL 库并核对；中断后再运行接着搬")
+    .option("--import-sqlite [file]", "database：把 SQLite 库（默认数据目录的 omem.db）搬进刚 --init 的 PostgreSQL 库或空 MySQL 库并核对；中断后再运行接着搬")
     .option("--restart", "database：和 --import-sqlite 一起用，清掉上次没搬完的内容从头搬")
-    .option("--switch", "database：和 --import-sqlite 一起用，核对通过后把 database.backend 改成 postgres")
+    .option("--switch", "database：和 --import-sqlite 一起用，核对通过后把 database.backend 改成目标后端")
     .option("--remove", "shell-gate：从启动文件里删掉 omem 写的那段")
     .action(async (component: string | undefined, o) => {
       if (component === "emulator") {

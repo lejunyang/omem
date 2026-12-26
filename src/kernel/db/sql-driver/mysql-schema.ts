@@ -5,6 +5,7 @@ import { tokenize } from "../sql-dialect/lexer.ts";
 import type { MysqlDriver } from "./mysql-driver.ts";
 import { baselineModuleVersions, baselineVersion, requiredVersion, schemaDir } from "./schema.ts";
 import { SqlDriverError } from "./errors.ts";
+import { mysqlTextDdl } from "./mysql-text.ts";
 
 const progress = "omem_schema_progress";
 const marker = "omem MySQL installation";
@@ -14,6 +15,10 @@ const extra = [
   "insert into omem_writer values (1)",
   "create table omem_schema_version (singleton int primary key, version int not null)",
   "create table omem_module_versions (module varchar(191) primary key, version bigint not null, updated_at longtext not null)",
+  `create table omem_import_progress (item varchar(191) primary key,state varchar(16) not null, "cursor" longtext,
+    copied bigint not null default 0, detail longtext not null default ('{}')) engine=InnoDB`,
+];
+const seeds = [
   `insert into users(id,name,role,created_at) values ('owner','本人','owner',concat(${now},'Z'))`,
   `insert into kv("key",value) values ('item_expiry_since',concat(${now},'Z'))`,
 ];
@@ -33,15 +38,19 @@ function statements(text: string) {
   }
   return result.map(s => s.replace(/^\s*--[^\n]*/gm, "").trim()).filter(Boolean);
 }
-function baseline(dir: string) {
-  return [...["compat.sql", "baseline.sql", "triggers.sql"].flatMap(file => statements(readFileSync(join(dir, file), "utf8"))), ...extra];
+export function mysqlTriggers(dir = schemaDir("mysql")) {
+  return statements(readFileSync(join(dir, "triggers.sql"), "utf8"));
+}
+function baseline(dir: string, importing = false) {
+  const tables = ["compat.sql", "baseline.sql"].flatMap(file => statements(readFileSync(join(dir, file), "utf8")));
+  return [...tables, ...mysqlTextDdl, ...extra, ...(importing ? [] : [...mysqlTriggers(dir), ...seeds])];
 }
 function created(sql: string) {
   const m = /^create (table|view|function|trigger) ["`]?([a-z0-9_]+)/i.exec(sql);
   return m && { kind: m[1].toLowerCase(), name: m[2] };
 }
 
-export async function mysqlVersion(driver: MysqlDriver) {
+export async function mysqlVersion(driver: MysqlDriver, importing = false) {
   const server = String((await driver.native("select version() as server", []))[0].server);
   const [major, minor, patch] = server.split(/[.-]/).map(Number);
   if (major < 8 || major === 8 && !minor && patch < 31 || /mariadb/i.test(server))
@@ -49,6 +58,11 @@ export async function mysqlVersion(driver: MysqlDriver) {
   let version: number | undefined;
   try { version = (await driver.native("select version from omem_schema_version where singleton=1", []))[0]?.version as number | undefined; }
   catch (error) { if (!(error instanceof SqlDriverError && error.errno === 1146)) throw error; }
+  if (version === undefined && !importing) {
+    const [table] = await driver.native("select 1 from information_schema.tables where table_schema=database() and table_name='omem_import_progress'", []);
+    if (table && (await driver.native("select 1 from omem_import_progress where item='@meta'", [])).length)
+      throw new Error("MySQL 正在从 SQLite 搬入，运行 omem setup database --import-sqlite 接着搬");
+  }
   return { server, version };
 }
 
@@ -112,12 +126,12 @@ async function resetInit(driver: MysqlDriver) {
   } finally { await driver.native("set foreign_key_checks=1"); }
 }
 
-export async function initMysql(driver: MysqlDriver, dir = schemaDir("mysql")) {
+export async function initMysql(driver: MysqlDriver, dir = schemaDir("mysql"), importing = false) {
   const { version } = await mysqlVersion(driver);
   if (version !== undefined) throw new Error(`MySQL 已经初始化过，结构版本 ${version}，升级请用 --migrate`);
   const target = baselineVersion(dir);
   if (target !== requiredVersion()) throw new Error(`MySQL 基线版本 ${target}，需要 ${requiredVersion()}`);
-  const script = baseline(dir);
+  const script = baseline(dir, importing);
   await resetInit(driver);
   await driver.native(`create table omem_schema_progress (version int, step int, kind varchar(16), obj varchar(64),
     primary key(version,step)) engine=InnoDB comment='${marker}'`);
@@ -128,6 +142,7 @@ export async function initMysql(driver: MysqlDriver, dir = schemaDir("mysql")) {
   }
   for (const [id, moduleVersion] of Object.entries(baselineModuleVersions(dir))) if (moduleVersion > 0)
     await driver.native(`insert into omem_module_versions values(?,?,concat(${now},'Z'))`, [id, moduleVersion]);
+  if (importing) return target;
   // 版本生效时一并结束初始化。以后即使缺了版本表，也不能按中断的初始化清库。
   await tx(sqlDriverDb(driver), async () => {
     await driver.native("insert into omem_schema_version values(1,?)", [target]);

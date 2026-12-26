@@ -1,0 +1,141 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { join } from "node:path";
+import { findMysql, startMysql } from "../../../../scripts/sql-mysql-check.ts";
+import { freeLoopbackPort } from "../../../../scripts/sql-temp-server.ts";
+import { sqliteTestApp } from "../../../helpers.ts";
+import { App } from "../../../../src/core/app.ts";
+import { exec, mysqlRows, one, run, sqlDriverDb, tx } from "../../../../src/core/db.ts";
+import { databaseSchema } from "../../../../src/kernel/db/sql-driver/config.ts";
+import { installDriver, mysqlManifest } from "../../../../src/kernel/db/sql-driver/dependencies.ts";
+import { importSqlite, ImportStopped } from "../../../../src/kernel/db/sql-driver/import-sqlite.ts";
+import { initMysql } from "../../../../src/kernel/db/sql-driver/mysql-schema.ts";
+import { mysqlDriver } from "../../../../src/kernel/db/sql-driver/open.ts";
+import { remember } from "../../../../src/context/memory/store.ts";
+import { importText } from "../../../../src/context/sources/import.ts";
+import { textIndex, type TextIndex } from "../../../../src/context/search/text-index.ts";
+import { ReadProcess, SearchTimeout } from "../../../../src/context/search/read-process.ts";
+import { pack } from "../../../../src/context/search/vectors/vector-codec.ts";
+import { writePage } from "../../../../src/context/wiki/store.ts";
+
+const tools = findMysql();
+describe.skipIf(!tools)("MySQL 搬入与检索", () => {
+  let server: Awaited<ReturnType<typeof startMysql>>, driver: ReturnType<typeof mysqlDriver>, app: App, index: TextIndex;
+  const vector = new Float32Array([1, 0, 0, 0]), bytes = pack(vector);
+  let chunk: number, memory: string, page: string;
+  beforeAll(async () => {
+    server = await startMysql(tools!);
+    const dir = process.env.OMEM_MYSQL_DRIVER_DIR ?? join(server.dir, "driver");
+    if (!process.env.OMEM_MYSQL_DRIVER_DIR) installDriver(dir, { manifest: mysqlManifest });
+    const { password, ...mysql } = server.connection;
+    vi.stubEnv("OMEM_SQL_DRIVER_DIR", dir);
+    vi.stubEnv("OMEM_MYSQL_PASSWORD", password);
+    const src = await sqliteTestApp();
+    const { home, config, db } = src;
+    config.port = await freeLoopbackPort();
+    config.database = databaseSchema.parse({ backend: "mysql", mysql });
+    const initial = mysqlDriver(home, config);
+    try { await initMysql(initial); } finally { await initial.close(); }
+    const source = await importText(src, "personal", { title: "说明", text: "操作步骤" });
+    chunk = (await one<{ id: number }>(db, "select id from chunks where source_id=?", source.id))!.id;
+    await run(db, "update chunks set embedding=? where id=?", bytes, chunk);
+    memory = (await remember(src, { spaceId: "personal", kind: "fact", content: "报销 payment", asks: ["怎么报销"], createdBy: "user" })).id;
+    await run(db, "update ask_vectors set embedding=? where target_id=?", new Uint8Array(vector.buffer), memory);
+    await writePage(src, "personal", "expense", { meta: { title: "差旅" }, body: "报销" }, { commit: false });
+    page = (await one<{ id: string }>(db, "select id from pages where slug='expense'"))!.id;
+    await run(db, "insert into page_vectors(page_id,space_id,hash,sections,embedding) values (?,'personal','a','[]',?)", page, bytes);
+    await exec(db, `insert into req_nodes(id,space_id,kind,title,created_at,updated_at) values ('r','personal','feature','结算','1','1');
+      insert into audit_events(id,at,actor,action,target,detail) values (900,'1','test','x','t','{}'),(901,'1','test','x','t','{}');
+      delete from audit_events where id=901;`);
+    await run(db, "insert into kv(key,value) values (?,cast(x'ff' as text))", "长".repeat(192));
+    await run(db, "insert into audit_events(at,actor,action,target,detail) values ('1','test',?,'t','bad')", "x".repeat(192));
+    await expect(importSqlite({ home, config })).rejects.toThrow(/audit_events.action.*rowid=.*[\s\S]+audit_events.detail.*JSON[\s\S]+kv.key.*191[\s\S]+kv.value.*UTF-8/);
+    expect(server.mysql("select count(*) from memories").stdout.trim()).toBe("0");
+    await exec(db, "delete from kv where length(key)>191; delete from audit_events where id>900");
+    db.close();
+    const stop = new AbortController();
+    await expect(importSqlite({ home, config, signal: stop.signal, onBatch: table => {
+      if (table === "audit_events") stop.abort();
+    } })).rejects.toBeInstanceOf(ImportStopped);
+    server.mysql(`delete from audit_events where id=900;
+      set foreign_key_checks=0;
+      insert into chunks(id,source_id,space_id,ord,kind,line_start,line_end,text) values (999,'missing','personal',1,'doc',1,1,'孤行')`);
+    await expect(importSqlite({ home, config })).rejects.toThrow(/audit_events：SQLite[\s\S]+chunks.*找不到 sources/);
+    const text = new AbortController();
+    await expect(importSqlite({ home, config, restart: true, signal: text.signal, log: line => {
+      if (line.includes("正在建 page")) text.abort();
+    } })).rejects.toBeInstanceOf(ImportStopped);
+    const report = await importSqlite({ home, config });
+    expect(report.check?.ok).toBe(true);
+    expect(report.textIndex?.done).toBe(true);
+    await expect(importSqlite({ home, config })).rejects.toThrow(/已经有数据/);
+    driver = mysqlDriver(home, config);
+    app = new App(home, config, sqlDriverDb(driver));
+    index = await textIndex(app);
+  }, 90000);
+
+  afterAll(async () => {
+    await driver?.close();
+    await server?.stop();
+    vi.unstubAllEnvs();
+  });
+
+  const find = (word: string) => index.query("memory", { terms: [word], limit: 1 });
+  it("按源计数继续分配自增值，四类全文都能查到", async () => {
+    expect((await run(app.db, "insert into audit_events(at,actor,action,target,detail) values ('1','test','x','t','{}')")).lastInsertRowid).toBe(903);
+    for (const [kind, word, id] of [["chunk", "步骤", String(chunk)], ["page", "差旅", page], ["memory", "payment", memory], ["requirement", "结算", "r"]] as const)
+      expect((await index.query(kind, { terms: [word], limit: 1 }))[0]?.id).toBe(id);
+  });
+  const put = async (...terms: string[]) => index.put("memory", [{ id: memory, spaceId: "personal", titleTerms: [], bodyTerms: terms }]);
+  it("单字、双字、英文停用词都能命中", async () => {
+    await put("字", "短词", "a", "the");
+    for (const word of ["字", "短词", "a", "the"]) expect((await find(word))[0]?.id).toBe(memory);
+  });
+  it("转义词字符，按前缀在内的 84 字符截断", async () => {
+    await put("é_$", "长".repeat(100));
+    expect(await find("é_$")).toHaveLength(1);
+    expect(await find("长".repeat(82))).toHaveLength(1);
+    expect(await find("长".repeat(81))).toHaveLength(0);
+  });
+  it("布尔操作符按字面查，不能组成表达式", async () => {
+    const word = '+-*"()~@<>';
+    await put(word, "abc");
+    expect(await find(word)).toHaveLength(1);
+    expect(await find("+abc")).toHaveLength(0);
+  });
+  it("提交后可见，回滚和删除同步更新计数", async () => {
+    await tx(app.db, async () => {
+      await put("交付");
+      expect(await find("交付")).toHaveLength(0);
+    });
+    expect(await find("交付")).toHaveLength(1);
+    await expect(tx(app.db, async () => { await index.remove("memory", [memory]); throw new Error("撤回"); })).rejects.toThrow("撤回");
+    expect(await find("交付")).toHaveLength(1);
+    await index.remove("memory", [memory]);
+    expect(await find("交付")).toHaveLength(0);
+    await index.rebuild("memory");
+  });
+  it("超过两百个高分候选时先过滤空间、历史和排除名单", async () => {
+    await mysqlRows(app.db, `insert into memories(id,space_id,kind,content,status,created_at,updated_at)
+      with recursive seq(n) as (select 1 union all select n+1 from seq where n<205)
+      select concat('m',n),if(n<203,'other','personal'),'fact','报销',if(n=203,'retracted','active'),'1','1' from seq`);
+    await index.put("memory", Array.from({ length: 205 }, (_, i) => ({ id: "m" + (i + 1), spaceId: i < 202 ? "other" : "personal", titleTerms: ["报销", "报销"], bodyTerms: [] })));
+    const hits = await index.query("memory", { terms: ["报销"], spaces: ["personal"], visibility: { excludeIds: ["m204", "m205"] }, limit: 1 });
+    expect(hits.map(h => h.id)).toEqual([memory]);
+  });
+  it("只读进程按字节取向量，同一进程超时后可继续查", async () => {
+    const worker = new ReadProcess(JSON.stringify({ home: app.home, database: app.config.database }));
+    const sql = (sql: string, ms = 30000) => worker.request({ op: "sql", sql, params: [] }, ms);
+    try {
+      expect(await sql("select embedding from chunks where embedding is not null")).toEqual([{ embedding: bytes }]);
+      await expect(sql("delete from memories")).rejects.toThrow();
+      const pid = worker.pid;
+      await expect(sql("select sleep(2),1", 100)).rejects.toBeInstanceOf(SearchTimeout);
+      const options = { spaces: ["personal"], limit: 2 };
+      expect(await worker.request({ op: "page-vectors", vector, options }, 30000)).toMatchObject([{ id: page }]);
+      expect(worker.pid).toBe(pid);
+      expect(await worker.request({ op: "ask-vectors", vector, options })).toMatchObject([{ id: memory }]);
+      expect(await worker.request({ op: "memory-vectors", vector, sql: "select id,embedding from memories where id=?", params: [memory], threshold: 0.8, limit: 1 })).toMatchObject([{ id: memory, score: 1 }]);
+      expect(await worker.request({ op: "vector", query: "", vector, config: app.config, ...options }, 30000)).toMatchObject([{ chunkId: chunk }]);
+    } finally { worker.stop(); }
+  }, 60000);
+});

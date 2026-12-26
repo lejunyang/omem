@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import * as sync from "../kernel/db/sync.ts";
 import { openSqliteFile, sqliteFilePath, sqliteFiles, type Db, type SqlChanges, type SqlColumn, type SqlParams, type SqlRow } from "../kernel/db/sync.ts";
+import type { MysqlDriver } from "../kernel/db/sql-driver/mysql-driver.ts";
+import type { WireValue } from "../kernel/db/sql-driver/types.ts";
 import { externalEngine, requireSqlite, type DbEngine, type How } from "../kernel/db/engine.ts";
 import { DbThreads } from "../kernel/db/threads.ts";
 import { SQL_RECORDING, SQL_RESULT_RECORDING, recordSql, recordCall } from "../kernel/db/sql-record.ts";
@@ -144,6 +146,12 @@ function ask(db: Db, how: How, sql: string, params: SqlParams): Promise<unknown>
   if (t) return inTurn(t, sql, () => send(db, how, sql, params, writes, true));
   if (writes) mayWrite(sql);
   return writes ? dbTurn(() => ask(db, how, sql, params)) : send(db, how, sql, params, writes, false);
+}
+
+/** MySQL 全文和搬入用驱动原生语句，和普通写入共用当前事务及写连接。 */
+export async function mysqlRows<T = SqlRow>(db: Db, sql: string, values?: WireValue[]): Promise<T[]> {
+  const driver = externalEngine(db) as MysqlDriver;
+  return dbTurn(() => inTurn(currentTurn()!, sql, () => driver.native(sql, values) as Promise<T[]>));
 }
 
 export function all<T = SqlRow>(db: Db, sql: string, ...params: SqlParams): Promise<T[]> { return ask(db, "all", sql, params) as Promise<T[]>; }
