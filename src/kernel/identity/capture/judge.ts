@@ -7,7 +7,7 @@ import { planRequest, type DecisionPlan } from "../../asks/decision-plan.ts";
 import type { CapturePolicy } from "../../config/channels.ts";
 import { type About, type Check, decisionOn, noteChecks } from "./checks.ts";
 import { judgeOf, TASK, type Judge } from "./judge-model.ts";
-import { captureRules, noteNotKept, ruleCalled, sentenceOf, type captureBook, type CaptureFacts, type CaptureScope, type Decided, type Fallback, type Judged, type Sentence } from "./rules.ts";
+import { captureRuleById, noteNotKept, ruleCalled, sentenceOf, type captureBook, type CaptureFacts, type CaptureScope, type Decided, type Fallback, type Judged, type Sentence } from "./rules.ts";
 import { holdsNow, MaterialHeld, wentWell, wentWrong } from "./screen.ts";
 
 /**
@@ -143,8 +143,9 @@ export const givenUp = async (app: App, key: string, now = Date.now()) => { cons
 
 /** Whether what is on record as not judged, or not told, would be asked anew now: of another model, by another sentence, or not at all. */
 export async function outdated(app: App, userId: string, c: Check): Promise<boolean> {
-  const rule = (await captureRules(app, userId)).find((r) => r.id === c.rule), s = rule?.enabled && sentenceOf(rule.conditions);
-  return !!c.rule && (!s || c.v !== version(await judgeOf(app, userId), s.says));
+  if (!c.rule) return false;
+  const rule = await captureRuleById(app, userId, c.rule), s = rule?.enabled && sentenceOf(rule.conditions);
+  return !s || c.v !== version(await judgeOf(app, userId), s.says);
 }
 /** Their own word on it, from when they said it was judged wrong. */
 async function corrected(app: App, userId: string, p: ToJudge, s: Sentence): Promise<Answer | undefined> {

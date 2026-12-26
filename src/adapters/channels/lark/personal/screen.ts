@@ -49,7 +49,7 @@ async function secretsNow(app: App, from: Pick<From, "userId" | "chatId" | "name
 
 export async function hear(app: App, from: From): Promise<Heard> {
   const heard = await pastPlugins(app, from);
-  return from.userId && from.does?.book.sentences.size ? judged(app, { ...from, userId: from.userId, does: from.does }, heard) : heard;
+  return from.userId && from.does?.book.chatSentences ? judged(app, { ...from, userId: from.userId, does: from.does }, heard) : heard;
 }
 async function pastPlugins(app: App, from: From): Promise<Heard> {
   const now = await nothingOn(app) && await secretsNow(app, from);
