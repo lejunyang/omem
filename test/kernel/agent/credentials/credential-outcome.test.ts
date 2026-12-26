@@ -31,6 +31,9 @@ it("按声明顺序识别整段或最后一行 JSON 对象，缺参数时不产�
     expect(classifyFailure(command, rows).reason).toBe("failed");
     expect(classifyFailure(command, rows, true).reason).toBe("failed");
   }
+  for (const output of ['# 示例\n{"status":403}\n', '{"status":403}\n{"data":', '查询中\n[\n  {"status":403}\n]']) {
+    expect(classifyFailure(command, output, true).reason).toBe("failed");
+  }
   expect(commandResource(command, ["show", "--project=a"])).toBe("project:a");
   expect(commandResource(command, ["show", "--project"])).toBeUndefined();
   expect(commandResource(command, ["edit", "--project", "a"])).toBeUndefined();

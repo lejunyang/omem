@@ -344,3 +344,27 @@ it("Agent 报告没权限、插件看了改判登录过期：按插件的判断�
   expect((await credentialHold(app, "reader", kind)).state).toBe("expired");
   expect(hook).toHaveBeenLastCalledWith(expect.objectContaining({ reported: { kind: "denied", why: "输出写着 token invalid" } }), expect.anything());
 });
+
+it("通用拒绝也走已有只读资源的重查流程，写入、缺资源和认证错误都不触发", async () => {
+  app.config.credentials.lending = "auto";
+  app.config.credentials.ownerFallback = true;
+  const denied = JSON.stringify({ isError: true, content: [{ type: "text", text: '{"code":"PERMISSION_DENIED"}' }] });
+  for (const args of [write, ["show"]]) {
+    const r = await outcome(args, 0, denied);
+    expect(r).toMatchObject({ reason: "failed", notice: expect.stringContaining("不满足自动换登录") });
+    expect(r.retryDenied || r.retryUnknown).toBeFalsy();
+  }
+  for (const message of ["API error: Unauthorized", "Error: HTTP 429", "EACCES: permission denied, open '/tmp/a'"]) {
+    const r = await outcome(read, 1, message);
+    expect(r.reason).toBe("failed");
+    expect(r.retryDenied || r.retryUnknown).toBeFalsy();
+  }
+  expect(await all(app.db, "select 1 from credential_access")).toEqual([]);
+  const query = ["show", "--project", "sample"];
+  expect(await outcome(query, 0, denied)).toMatchObject({ reason: "denied", retryDenied: true });
+  expect(await outcome(query, 1, "✗ Sample API error: Permission Denied")).toMatchObject({ reason: "denied", retryDenied: true });
+  expect(await all(app.db, "select allowed from credential_access")).toEqual([{ allowed: 0 }]);
+  // The outcome endpoint alone cannot initiate an execution or contact the lender.
+  expect(verify).not.toHaveBeenCalled();
+  expect(await notes()).toEqual([]);
+});

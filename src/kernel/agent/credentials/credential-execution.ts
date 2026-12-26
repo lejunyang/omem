@@ -10,7 +10,7 @@ import { authorizeDynamicRead } from "./dynamic-loan.ts";
 import { dynamicReadPermission, holderCanRead, recheckDenied, recentApplicationUrl, applicationUrl, checkAccess, knownAccess, lendingHolders, recordAccess } from "./credential-access.ts";
 import { baseName, executedCommands, rememberExecuted } from "../commands/command-record.ts";
 import { commandRateLimited, learnOwnerFallback, normalizeOutput, outputApplyUrl } from "../../../loops/improve/command-learning.ts";
-import { borrowedAiLogin, clearDeniedWrite, callResource, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
+import { borrowedAiLogin, clearDeniedWrite, callResource, readResource, commandResource, commandWords, credentialCommand, credentialOutcome, deniedWrite, reportable, takeOwnerLent, troubleLogin, type CommandTrouble } from "./credential-outcome.ts";
 import { routeCredentialCall, type CredentialCallFacts } from "./credential-route.ts";
 export { commandLoginNote } from "./login-note.ts";
 import { availableLogin, canStartLogin, checkCredential, expireCommandCredential, credentialHold, credentialRefreshPending, inviteCredential, ownerLends, ownerLoginServes, sharesWith, startCredentialLogin, usableCredential } from "./credentials.ts";
@@ -402,12 +402,6 @@ export async function memberExecution(ctx: RunCaller, entry: Entry, args: string
   }
   await audit(app, member, "rule.run-as.command", ruleId, { runId, command: command.name, argsHash: digest(args) });
   return { decision: "allow" as const, execution: ran.execution, notice };
-}
-
-/** Only a concrete resource with a live precheck can enter the shared path. */
-function readResource(entry: Entry, args: string[], checked: Awaited<ReturnType<typeof readOnlyCall>>) {
-  if (!entry.method.signal.aborted && entry.method.precheck && checked.read && checked.operation?.lendable !== false && (checked.declared || checked.operation))
-    return callResource(entry.command, args, checked.operation);
 }
 
 export async function lendResource(ctx: ToolContext & { commandCwd?: string; operation?: DescribedOperation | null }, entry: Entry, args: string[], cwd = ctx.commandCwd ?? "") {
