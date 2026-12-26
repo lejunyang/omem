@@ -189,7 +189,7 @@ export async function suggestReplyPromotion(app: App, userId: string, channelId:
   }));
 }
 
-registerAskHandler("reply-promote", async (app, ask, context) => {
+async function promoteReply(app: App, ask: Ask, context: Record<string, unknown>) {
   const kind = context.kind === "p2p" || context.kind === "group" ? context.kind : null;
   // Only their own answer gives a standing permission, and only for themselves.
   const { userId } = ask;
@@ -203,7 +203,18 @@ registerAskHandler("reply-promote", async (app, ask, context) => {
   if (!channel.reply?.setMode || await channel.reply.mode(app, userId, kind) !== "draft") return;
   await channel.reply.setMode(app, userId, kind, "auto");
   await audit(app, userId, "mention-reply.promote", `${channel.id}:${kind}`, { askId: ask.id });
-  await run(app.db, "update asks set result = ? where id = ?", `以后给${kindLabel(kind)}的回复，不用你拍板的直接发、发完告诉你；要改回在 ${await settingsPlace(app, userId)}`, ask.id);
+  return `以后给${kindLabel(kind)}的回复，不用你拍板的直接发、发完告诉你；要改回在 ${await settingsPlace(app, userId)}`;
+}
+
+// The two callbacks share this answer's context. Keep the receipt out of the card until it closes,
+// just as for members, whose promotion still runs entirely after the answer.
+registerAskHandler("reply-promote", async (app, ask, context) => {
+  const result = await isOwner(app, ask.userId) ? context.replyPromotionResult : await promoteReply(app, ask, context);
+  if (typeof result === "string") await run(app.db, "update asks set result = ? where id = ?", result, ask.id);
+}, undefined, undefined, async (app, ask, context) => {
+  // The answerer and pending state have been rechecked. A failed save leaves this ask open for retry.
+  if (await isOwner(app, ask.userId)) context.replyPromotionResult = await promoteReply(app, ask, context);
+  return undefined;
 });
 
 /**
