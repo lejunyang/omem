@@ -25,7 +25,7 @@ import { doubaoExecutable } from "../../../adapters/backends/doubao/doubao-cli.t
 import { sandboxData } from "../sandbox/sandbox-data.ts";
 import { homeStore, homeLayers, homeSubmounts, layersWork, overlaySupport, splitHomeNote, throwawayStore } from "../sandbox/sandbox-home.ts";
 import { addRunEvent, runUser } from "./runs.ts";
-import { defaultLoginPaths, canonical, normalizeSandbox, ownMounts, shortPath, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
+import { defaultLoginPaths, canonical, normalizeSandbox, ownMounts, sandboxExclusion, shortPath, under, type OwnSandbox } from "../sandbox/own-sandbox.ts";
 import { applyGrants, grantCount } from "../sandbox/sandbox-grants.ts";
 import { credentialMaskPlan, environmentLoginPaths } from "../sandbox/mount-plan.ts";
 import { delegationInSandbox } from "../../identity/permissions.ts";
@@ -73,8 +73,8 @@ export function sandboxSecretEnv(app: Pick<App, "config">): string[] {
 }
 
 type MountContext = { userId?: string; spaceId?: string | null; restricted?: boolean; workspace?: (readOnly: boolean) => WorkspaceMounts | undefined | Promise<WorkspaceMounts | undefined>; inbox?: string; env?: NodeJS.ProcessEnv; kind?: string | null; credentialState?: Pick<CredentialCommand, "state" | "stateFiles">;
-  /** More logins to mask: a repository's command sees none of the AI backends' (backendLogins). */
-  logins?: string[] };
+  /** A repository script has a worktree but no Agent login, skill folders or data view. */
+  repositoryCommand?: boolean };
 
 /** Where the AI backends keep their logins on this machine. An agent sees its own; a repository's command needs none. */
 export const backendLogins = (app: Pick<App, "config">) =>
@@ -107,12 +107,8 @@ export async function ownRun(app: App, profile: AgentProfile, cwd: string, readO
   if (settings.mode === "off" && !stays || accountOf(profile)) return {};
   if (!local) return { note: "云端或其他设备上的运行不在这台的沙箱里" };
   // null keeps guest and lending isolation independent of the owner’s rollout filter.
-  const kind = context.kind;
-  if (kind !== null) {
-    if (settings.includeKinds?.length && (!kind || !settings.includeKinds.includes(kind)))
-      return { note: "本轮未列入本人沙箱的运行类型：" + (kind ?? "无类型") };
-    if (kind && settings.excludeKinds?.includes(kind)) return { note: "按运行类型排除本人沙箱：" + kind };
-  }
+  const note = sandboxExclusion(settings, context.kind);
+  if (note) return { note };
   // A lent command has its own declaration even if its credential kind is also a backend id.
   const state = backendState(context.credentialState === undefined ? profile : undefined, app.config.agents.profiles);
   if (process.platform === "linux")
@@ -130,7 +126,7 @@ export async function ownRun(app: App, profile: AgentProfile, cwd: string, readO
   // on a read-only one. They get a layer like everyone, dropped at the end instead of kept with the identity.
   const passing = !!(context.credentialState || context.restricted);
   box.onSandboxStatus = text => dbLater(async () => { if (runId) await addRunEvent(app, runId, "status", { text }); else console.warn(text); });
-  if (!passing) box.dataView = await sandboxData(app, store.identity);
+  if (!passing && !context.repositoryCommand) box.dataView = await sandboxData(app, store.identity);
   if (overlay.ok) box.homeStore = passing ? throwawayStore(store) : store;
   // A read-only workspace is bound read-only over HOME's layer too (openHomeLayer leaves out what the plan
   // mounts), and a backend with a sandbox of its own (Codex-based ones) then fails every command creating
@@ -153,7 +149,7 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   const home = canonical(homedir());
   const data = canonical(app.home);
   const { dirs, existing, mounts } = stateLayout;
-  const stays = await delegationInSandbox(app, runId);
+  const stays = context.repositoryCommand || await delegationInSandbox(app, runId);
   // The folders the owner opened for his own runs (`writable`) are his.
   const config = normalizeSandbox(stays ? { ...settings, writable: [] } : settings, home, data);
   const declared = await credentialStatePaths(app);
@@ -175,7 +171,7 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
   const env = { ...process.env, ...profile?.env, ...context.env };
   const login = normalizeSandbox({ ...settings, writable: [], hidden: [...(settings.loginPaths ?? defaultLoginPaths),
     ...environmentLoginPaths(env)] }, home, data).hidden;
-  const masked = credentialMaskPlan({ login: [...login, ...(context.logins ?? [])], declared, granted: [...grant, ...absent], unique: true });
+  const masked = credentialMaskPlan({ login: [...login, ...(context.repositoryCommand ? backendLogins(app) : [])], declared, granted: [...grant, ...absent], unique: true });
   const checked = normalizeSandbox({ ...config, writable: state }, home, data);
   for (const dir of checked.writable) checkStateDirectory(dir);
   // A keyed Codex / Claude Code points its config directory into the data directory, which the
@@ -186,7 +182,7 @@ async function planRun(app: App, profile: AgentProfile | undefined, cwd: string,
     if (!statSync(file).isFile()) throw new Error("沙箱状态文件需要普通文件：" + file);
   }
   // The skill folders for the backend's own skill loading: not while the skills module is off (its catalog is closed).
-  const machineSkills = moduleEnabled("skills") && (context.userId ?? await runUser(app, runId ?? null)) === OWNER && !context.restricted
+  const machineSkills = moduleEnabled("skills") && (context.userId ?? await runUser(app, runId ?? null)) === OWNER && !context.restricted && !context.repositoryCommand
     ? [join(data, "library", "_skills"), join(data, "agent-skills", "hubs")] : [];
   if (machineSkills.length) {
     const ownSkills = personalSkillsDir(app, OWNER);
