@@ -9,6 +9,7 @@ import { gitAsync } from "../../../src/core/git.ts";
 import { all, one, run } from "../../../src/core/db.ts";
 import { now } from "../../../src/core/util.ts";
 import { createSpace } from "../../../src/core/spaces.ts";
+import * as peers from "../../../src/kernel/peers/peers.ts";
 import { addPeer, invite } from "../../../src/kernel/peers/peers.ts";
 import { shareInvite } from "../../../src/kernel/peers/federation.ts";
 import { remoteKey } from "../../../src/kernel/base/repositories.ts";
@@ -261,12 +262,36 @@ describe("把试验派给另一台设备", () => {
     await stopFlow(g.here, g.item.id, "owner");
     expect((await getRun(g.there, second.id)).status).toBe("cancelled");
     expect((await trials(g.here, g.item.id))[0].state).toBe("queued");
+
+    // The same trial may be attempted again. Concurrent copies of that new attempt still run once.
+    const request = (await getRun(g.there, second.id)).input.request;
+    const resend = (attempt: number) => peers.peerFetch(g.here, "build-box", `/api/peer/trial?attempt=${attempt}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
+    });
+    expect((await resend(0)).status).toBe(400);
+    const [a, b] = await Promise.all([resend(2), resend(2)]);
+    const next = (await g.remoteRuns())[1];
+    expect(next.id).not.toBe(second.id);
+    expect(await a.json()).toMatchObject({ runId: next.id });
+    expect(await b.json()).toMatchObject({ runId: next.id });
+    expect(await g.remoteRuns()).toHaveLength(2);
   }, 90_000);
 
-  it("准备不了工作区时那台交回“跑不了”", async () => {
+  it("接单后回包丢失，重发取回原运行；准备不了工作区时那台交回“跑不了”", async () => {
     const f = await setup();
+    const send = peers.peerFetch;
+    const lost = vi.spyOn(peers, "peerFetch").mockImplementationOnce(async (...args) => {
+      const reply = await send(...args);
+      await reply.text();
+      throw new Error("丢失接单回包");
+    });
     await f.select();
+    lost.mockRestore();
     const [remote] = await f.remoteRuns();
+    expect((await trials(f.here, f.item.id))[0]).toMatchObject({ state: "queued", failures: 1, attempts: 0 });
+    await flowReminders(f.here, new Date(Date.parse((await f.stage()).control.waitUntil!) + 1000));
+    expect(await f.remoteRuns()).toHaveLength(1);
+    expect((await trials(f.here, f.item.id))[0]).toMatchObject({ peer_run: remote.id, state: "running", attempts: 1 });
     // The commit is nowhere to be fetched from.
     const input = (await getRun(f.there, remote.id)).input as { repos: { commit: string }[] };
     input.repos[0].commit = "0123456789abcdef0123456789abcdef01234567";

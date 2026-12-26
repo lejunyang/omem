@@ -5,8 +5,8 @@ import { open } from "node:fs/promises";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../../core/app.ts";
-import { one } from "../../core/db.ts";
-import { HttpError, truncate } from "../../core/util.ts";
+import { one, withinTx } from "../../core/db.ts";
+import { HttpError, sha256, truncate } from "../../core/util.ts";
 import { OWNER, personalSpaceId } from "../../core/users.ts";
 import { nodeId } from "../../kernel/peers/peers.ts";
 import { gitAsync } from "../../core/git.ts";
@@ -77,8 +77,9 @@ function requireOwnDevice(caller: string) {
 }
 
 /** POST /api/peer/trial: check, then queue the trial's run here; the caller asks for the result by its id. */
-export async function acceptPeerTrial(app: App, caller: string, body: unknown) {
+export async function acceptPeerTrial(app: App, caller: string, body: unknown, attempt?: string) {
   const userId = requireOwnDevice(caller);
+  if (attempt !== undefined && (typeof attempt !== "string" || !/^[1-9]\d{0,9}$/.test(attempt))) throw new HttpError(400, "试验的尝试次数要填正整数");
   const parsed = peerTrialRequestSchema.safeParse(body);
   if (!parsed.success) throw new HttpError(400, `试验的写法不对：${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
   const req = parsed.data;
@@ -91,12 +92,21 @@ export async function acceptPeerTrial(app: App, caller: string, body: unknown) {
     repos.push({ space: found.space.id, commit: r.commit, remotes: found.remotes });
   }
   const spaces = [...new Set(repos.map((r) => r.space))];
-  const created = await createRun(app, {
-    kind: "peer-trial", userId, spaceId: spaces[0] ?? personalSpaceId(userId), title: truncate(`${req.from.title} · ${req.trial.object} × ${req.trial.check}（${req.from.node} 派来的试验）`, 120),
-    input: { request: req, repos, spaces } satisfies Input,
-    trigger: { via: "peer", by: { key: `user:${userId}`, name: "你" }, where: req.from.node, source: { kind: "peer", id: req.from.node, name: req.from.node } },
+  // Retransmissions share an indexed lane, even after the first run ended. Older callers omit attempt.
+  const lane = attempt ? `peer-trial:${sha256(JSON.stringify([req.from.node, req.from.item, req.trial.id, attempt]))}` : null;
+  const runId = await withinTx(app.db, async () => {
+    if (lane) {
+      const previous = await one<{ id: string }>(app.db, "select id from runs where lane=? and kind='peer-trial' and user_id=?", lane, userId);
+      if (previous) return previous.id;
+    }
+    const created = await createRun(app, {
+      kind: "peer-trial", lane, userId, spaceId: spaces[0] ?? personalSpaceId(userId), title: truncate(`${req.from.title} · ${req.trial.object} × ${req.trial.check}（${req.from.node} 派来的试验）`, 120),
+      input: { request: req, repos, spaces } satisfies Input,
+      trigger: { via: "peer", by: { key: `user:${userId}`, name: "你" }, where: req.from.node, source: { kind: "peer", id: req.from.node, name: req.from.node } },
+    });
+    return created.id;
   });
-  return { node: nodeId(app), runId: created.id };
+  return { node: nodeId(app), runId };
 }
 
 async function peerRun(app: App, caller: string, id: string) {
@@ -256,8 +266,8 @@ export async function runPeerTrial(ctx: RunContext) {
 }
 
 export function registerPeerTrialRoutes(server: FastifyInstance, app: App, who: (req: FastifyRequest) => string) {
-  server.post("/api/peer/trial", async (req, reply) => {
-    try { return await acceptPeerTrial(app, who(req), req.body); }
+  server.post<{ Querystring: { attempt?: string } }>("/api/peer/trial", async (req, reply) => {
+    try { return await acceptPeerTrial(app, who(req), req.body, req.query.attempt); }
     catch (e) {
       const code = (e as { code?: string; repo?: string }).code;
       if (code === "no-repo") return reply.status(409).send({ error: (e as Error).message, code, repo: (e as { repo?: string }).repo });
