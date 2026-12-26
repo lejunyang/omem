@@ -1,6 +1,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, unlinkSync, mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { once } from "node:events";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -48,6 +49,7 @@ export async function startMysql(tools: MysqlTools) {
       "--pid-file=" + join(dir, "server.pid"), "--bind-address=127.0.0.1", "--port=" + port, ...(windows ? ["--no-monitor"] : ["--socket=" + join(dir, "mysql.sock")])],
       { windowsHide: true, stdio: "ignore" });
     children.add(server);
+    const exited = once(server, "exit");
     writeFileSync(join(dir, "starting.pid"), String(server.pid));
     const deadline = Date.now() + 30000;
     while (true) {
@@ -64,7 +66,8 @@ export async function startMysql(tools: MysqlTools) {
       if (result.status !== 0) throw new Error(result.stderr);
       return { stdout: result.stdout.replaceAll("\r\n", "\n"), stderr: result.stderr };
     }
-    return { dir, pid: server.pid!, mysql, stop };
+    // 停库命令回来时进程还在收尾，等它真的退出。
+    return { dir, pid: server.pid!, mysql, stop: async () => { await stop(); await exited; } };
   } catch (error) { await stop(); throw error; }
 }
 
