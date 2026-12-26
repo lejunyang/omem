@@ -5,13 +5,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CredentialDef } from "../../../../packages/plugin-sdk/credential.ts";
 import { credentialOutcome } from "../../../../src/kernel/agent/credentials/credential-outcome.ts";
 import { alreadyResumed, cancelCredentialWaits, credentialReady, credentialWaits, waitForCredential, waitUntilCredentialReady } from "../../../../src/kernel/agent/credentials/credential-wait.ts";
-import { checkCredential, credentialHold, myCredentials, registerCredential, startCredentialLogin, stopCredentialLogins } from "../../../../src/kernel/agent/credentials/credentials.ts";
+import { checkCredential, credentialHold, credentialLoginPending, myCredentials, registerCredential, startCredentialLogin, stopCredentialLogins } from "../../../../src/kernel/agent/credentials/credentials.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
 import { addMessage, createThread } from "../../../../src/kernel/agent/session/threads.ts";
 import { closeVault } from "../../../../src/kernel/identity/vault.ts";
 import type { App } from "../../../../src/core/app.ts";
 import { all, one, run } from "../../../../src/core/db.ts";
-import { testApp } from "../../../helpers.ts";
+import { rested, testApp } from "../../../helpers.ts";
 
 
 const kind = "sample:sso";
@@ -37,11 +37,18 @@ beforeEach(async () => {
   undo.push(await registerCredential("sample", def, () => ({}), app));
 });
 afterEach(async () => {
+  vi.useRealTimers();
   stopCredentialLogins(); for (const fn of undo) fn();
-  await new Promise((r) => setImmediate(r));
+  await rested();
   closeVault(app.home); app.db.close(); rmSync(app.home, { recursive: true, force: true });
 });
-async function until(fn: () => boolean | Promise<boolean>) { for (let i = 0; i < 200; i++) { if (await fn()) return; await new Promise((r) => setTimeout(r, 5)); } throw new Error("状态未更新"); }
+// Saving the login precedes updating its card, removing the link and resuming waiting conversations.
+const loginSettled = () => expect.poll(() => credentialLoginPending(app, "owner", kind), { timeout: 5_000 }).toBe(false);
+async function finishLogin() {
+  finish!();
+  await loginSettled();
+  expect((await credentialHold(app, "owner", kind)).state).toBe("logged-in");
+}
 const cards = () => all<{ title: string; link: string | null; tone: string | null }>(app.db, "select title, link, json_extract(context, '$.tone') tone from notifications order by at, rowid");
 
 it("借用在首次检查登录期间撤销会立即结束，迟到的结果不影响下一次等待", async () => {
@@ -112,8 +119,7 @@ it("本人的凭据可以在 omem 里登录：卡片直接打开官方页面，�
   expect(await startCredentialLogin(app, "owner", kind)).toEqual({ url: "https://auth.example.test/device?state=fixture" });
   expect((await cards()).at(-1)).toMatchObject({ title: "omem 正在为你登录 示例授权", link: "https://auth.example.test/device?state=fixture" });
   expect((await cards()).at(-1)!.tone).toBe("warning");
-  finish!();
-  await until(async () => (await credentialHold(app, "owner", kind)).state === "logged-in");
+  await finishLogin();
   expect((await credentialHold(app, "owner", kind)).user).toBe("owner@example.test");
   // The same card turns green, and the used link is no longer offered anywhere.
   expect(await cards()).toEqual([
@@ -130,8 +136,7 @@ it("登录进行中有命令报过期：登录完成后不再把新登录标成�
   expect((await cards()).map((c) => c.title)).toEqual(["omem 正在为你登录 示例授权"]);
   expect(await credentialWaits(app, "owner", kind)).toHaveLength(0);
   expect(check).not.toHaveBeenCalled();
-  finish!();
-  await until(async () => (await credentialHold(app, "owner", kind)).state === "logged-in");
+  await finishLogin();
   expect((await cards()).map((c) => c.title)).toEqual(["omem 正在为你登录 示例授权", "示例授权 已登录"]);
 });
 
@@ -147,6 +152,8 @@ it("插件结果钩子报过期，但登录探测超时：命令仍失败，不�
   vi.useFakeTimers();
   try {
     const rejected = credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: "endpoint refused" });
+    // The probe timeout starts only after the login has been read from the database.
+    await vi.waitFor(() => expect(check).toHaveBeenCalledOnce(), { timeout: 5_000 });
     await vi.advanceTimersByTimeAsync(5_000);
     expect(await rejected).toMatchObject({ reason: "failed", notice: expect.stringContaining("没有确认账号失效") });
     expect(hook).toHaveBeenCalledTimes(1);
@@ -176,8 +183,7 @@ it("登录没完成：同一张卡片改成失败，旧链接去掉、打开它�
   const reported = credentialOutcome(app, "owner", r.id, { command: "acme", args: ["query"], code: 1, output: JSON.stringify({ error: { code: "AUTH_REQUIRED" } }) });
   fail!(new Error("设备码过期"));
   await reported;
-  await until(async () => (await cards()).length >= 2);
-  await new Promise((r) => setTimeout(r, 50));
+  await loginSettled();
   expect(await cards()).toEqual([
     { title: "omem 正在为你登录 示例授权", link: null, tone: "warning" },
     { title: "示例授权 没有登录成功", link: "#/account?login=sample%3Asso", tone: "warning" },
@@ -193,11 +199,10 @@ it("对话里的命令经检查确认没登录：宿主发起登录、告诉助�
   expect((out as { notice?: string }).notice).toContain("授权完成后这段对话会自动接着做");
   expect((await credentialHold(app, "owner", kind)).state).toBe("expired");
   expect(await credentialWaits(app, "owner", kind)).toHaveLength(1);
-  await until(() => !!finish);
-  // One card, with the official link; no separate “登录过期了” reminder pointing at the settings page.
-  expect((await cards()).map((c) => c.title)).toEqual(["omem 正在为你登录 示例授权"]);
+  // The plugin can already finish while its one notification is still being written.
+  await expect.poll(async () => (await cards()).map((c) => c.title), { timeout: 5_000 }).toEqual(["omem 正在为你登录 示例授权"]);
   expect((await cards())[0]!.link).toBe("https://auth.example.test/device?state=fixture");
-  finish!();
+  await finishLogin();
   const said = async () => (await one<{ text: string }>(app.db, "select text from messages where conversation_id = ? and text like '[授权]%'", thread.id))?.text ?? "";
   // The first turn loads the inbox and the runner: allow for it.
   await expect.poll(said, { timeout: 15_000 }).toMatch(/^\[授权\] .*已完成示例授权登录/);
