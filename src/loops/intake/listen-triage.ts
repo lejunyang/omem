@@ -161,15 +161,15 @@ export async function markTriaged(app: App, rows: Pick<Row, "id" | "meta">[], ru
   for (const r of rows) await run(app.db, "update messages set meta = ? where id = ?", JSON.stringify({ ...r.meta, triaged: runId }), r.id);
 }
 
-/** Batches a 关注's handler already looked at today (screened-out ones not counted). */
-async function handledToday(app: App, conversationId: string) {
+/** 预筛时这一批已经在运行。它只占其他批次的名额，预筛跳过后就不再占用。 */
+async function handledToday(app: App, conversationId: string, currentRunId?: string) {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
-  return (await one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'ask' and lane = ? and created_at >= ? and status in ('done','running') and json_extract(output, '$.prefiltered') is null", conversationId, start.toISOString()))?.n ?? 0;
+  return (await one<{ n: number }>(app.db, "select count(*) n from runs where kind = 'ask' and lane = ? and created_at >= ? and (status = 'done' or (status = 'running' and id <> ?)) and json_extract(output, '$.prefiltered') is null", conversationId, start.toISOString(), currentRunId ?? ""))?.n ?? 0;
 }
 
-export async function watchBatchLimit(app: App, context: ListenContext, conversationId: string, kind: "batch" | "quick" = "batch") {
-  const done = await handledToday(app, conversationId);
+export async function watchBatchLimit(app: App, context: ListenContext, conversationId: string, kind: "batch" | "quick" = "batch", currentRunId?: string) {
+  const done = await handledToday(app, conversationId, currentRunId);
   if (done < context.knobs.perDay) return null;
   await noteLadderHeld(app, await replyUser(app, context), kind);
   return `今天已经处理了 ${done} 批，到了这个关注每天的上限（${context.knobs.perDay}）`;

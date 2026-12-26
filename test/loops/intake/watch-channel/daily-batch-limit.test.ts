@@ -42,3 +42,24 @@ it("counts only handled ask batches from local midnight in the same conversation
     app.db.close();
   }
 });
+
+it("每天只处理一批时，预筛扣掉正在判断的这一批，其他入口仍把它算在内", async () => {
+  const app = await testApp();
+  try {
+    const context = await saveContext(app, { userId: "owner", kind: "place", name: "项目 A", chats: ["oc_project"], knobs: { listen: "all", reply: "none", perDay: 1 } });
+    const lane = context.conversationId!;
+    const messages = [{ text: "请确认进度", meta: { speaker: "小王" } }];
+    const screen = async () => {
+      const current = await createRun(app, { userId: "owner", kind: "ask", lane, title: "处理群消息", taken: true });
+      const result = await prefilterBatch(app, lane, messages, undefined, { ref: current.id, reason: () => {} });
+      return { id: current.id, result };
+    };
+    const first = await screen();
+    expect(first.result).toBeNull();
+    expect(await prefilterBatch(app, lane, messages)).toContain("已经处理了 1 批");
+    await run(app.db, "update runs set status = 'done' where id = ?", first.id);
+    expect((await screen()).result).toContain("已经处理了 1 批");
+  } finally {
+    app.db.close();
+  }
+});

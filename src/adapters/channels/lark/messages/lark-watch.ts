@@ -266,7 +266,7 @@ export async function prefilterBatch(app: App, conversationId: string, batch: { 
   if (!moduleEnabled("situations") && batch.some(m => typeof m.meta.situation === "string")) return "持续跟进模块已关闭";
   const ctx = await contextOfConversation(app, conversationId);
   if (!ctx) return null;
-  const limit = batch.some((m) => m.meta.addressed) ? null : await watchBatchLimit(app, ctx, conversationId, log?.screening ? "quick" : "batch");
+  const limit = batch.some((m) => m.meta.addressed) ? null : await watchBatchLimit(app, ctx, conversationId, log?.screening ? "quick" : "batch", log?.ref);
   if (limit) return limit;
   // 预筛只问整批有没有值得看的消息。分诊、快看预筛或归属判断已选中一条，整批就值得看。
   if (batch.some(m => m.meta.triaged) && (batch.every(m => m.meta.triaged) || await sharedLadder(app, await replyUser(app, ctx)))) return null;
