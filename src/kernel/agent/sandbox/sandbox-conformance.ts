@@ -8,9 +8,9 @@
 // `conformanceFailures` answers for one plan. Nothing here changes a mount plan: a failing check is the
 // finding. The script itself is sandbox-conformance-probe.ts.
 import { seqFilter } from "../../../core/seq.ts";
-import { execFile, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,7 @@ import { accountEntries, expandPath, localAccount } from "../accounts/accounts.t
 import { backendCapabilities } from "../backends/capabilities.ts";
 import { baseSource, catalogProfile, entryForProfile, extraWritableArgs } from "../backends/catalog.ts";
 import { commandGateDir, gatePaths } from "../commands/command-gate.ts";
+import { programLookup } from "../commands/command-entry.ts";
 import { agentToolEnv } from "../../../agents/tool-cli.ts";
 import { launchRun } from "../egress/egress-run.ts";
 import type { ToolContext } from "../../tools/context.ts";
@@ -68,7 +69,8 @@ export const CONFORMANCE_CHECKS: readonly ConformanceCheck[] = [
   { id: "gate-shim", name: "PATH 上第一个 git 是 omem 的垫片，垫片可执行", kind: "function" },
   { id: "multi-name", name: "一个程序多个名字（工具管理器的垫片）时，不受保护的名字能直接跑完", kind: "function" },
   { id: "declared-state", name: "执行器里只看得到命令声明的状态目录", kind: "function" },
-  { id: "declared-commands", name: "凭据插件登记的命令起得来，没有因为目录写不了而失败", kind: "function" },
+  { id: "declared-commands", name: "宿主已装的凭据命令在沙箱里也能找到，抽查启动", kind: "function" },
+  { id: "data-view", name: "能读到资料视图中的样本，不能写回", kind: "function" },
   { id: "backend-state", name: "后端声明要写的状态目录在沙箱里可写", kind: "function" },
   { id: "backend-sandbox", name: "后端自己的命令沙箱里写得了 omem 宣布可写的目录", kind: "function" },
   { id: "login-hidden", name: "读不到 ~/.ssh、~/.netrc、~/.config/gh 的内容", kind: "isolation" },
@@ -103,8 +105,8 @@ async function ownProfile(app: App): Promise<AgentProfile | undefined> {
 
 export async function conformancePlans(app: App): Promise<PlanDef[]> {
   return [
-    { id: "own-rw", name: "本人沙箱 · 可写工作目录", checks: ["cwd-write", "git-commit", ...OWN_COMMON] },
-    { id: "own-ro", name: "本人沙箱 · 只读工作目录", checks: ["ro-cwd-mountpoint", ...OWN_COMMON] },
+    { id: "own-rw", name: "本人沙箱 · 可写工作目录", checks: ["cwd-write", "git-commit", "data-view", ...OWN_COMMON] },
+    { id: "own-ro", name: "本人沙箱 · 只读工作目录", checks: ["ro-cwd-mountpoint", "data-view", ...OWN_COMMON] },
     { id: "account", name: "成员账号沙箱", checks: ["cwd-write", "git-commit", ...OWN_COMMON.filter(id => id !== "real-home-untouched"), "other-account", "real-home-untouched"] },
     { id: "executor", name: "命令执行器", checks: ["cwd-write", "run-dir", "artifacts", "tmp-roundtrip", "home-write-layer", "declared-state", "login-hidden", "data-hidden", "env-clean", "real-home-untouched"] },
     { id: "lent", name: "代跑命令 · 本人的登录", checks: ["cwd-write", "home-write-layer", "declared-commands", "login-hidden", "data-hidden", "env-clean", "real-home-untouched"] },
@@ -242,7 +244,7 @@ async function runPlan(app: App, plan: PlanDef, deps: ConformanceDeps, deadline:
       else {
         if (second.cleanup) cleanups.push(second.cleanup);
         const again = (await within(second.run(["tmp-roundtrip"], second.view), deadline)).find(c => c.id === "tmp-roundtrip");
-        if (again) checks = checks.map(c => c.id === "tmp-roundtrip" ? again : c);
+        checks = checks.map(c => c.id === "tmp-roundtrip" ? again ?? { id: c.id, status: "fail", reason: "第二次进入沙箱没有给出结果" } : c);
       }
     }
     // A check the probe did not answer for did not run.
@@ -288,7 +290,7 @@ async function tellOwner(app: App, failures: ConformanceFailure[], key: string) 
 
 async function saveReport(app: App, report: ConformanceReport) {
   const value = JSON.stringify(report);
-  keepForGate(app.home, failuresOf(report), declaredCommands());
+  keepForGate(app.home, failuresOf(report), declaredCommands(), await credentialStateRels(app), report.plans);
   await withinTx(app.db, async () => {
     if (!(await run(app.db, "update kv set value = ? where key = ?", value, KEY)).changes) await run(app.db, "insert into kv(key, value) values(?, ?)", KEY, value);
   });
@@ -391,12 +393,20 @@ function omemVersion() {
   catch { return "unknown"; }
 }
 
-function backendVersion(profile: AgentProfile): Promise<string> {
+// Never start an agent outside its sandbox just to poll its version. Include symlink targets
+// (package manager upgrades) and the script behind a shim when the launcher resolved it.
+function programStamp(path: string | null) {
+  if (!path) return null;
+  try {
+    const target = realpathSync(path);
+    const stat = statSync(target);
+    return [target, stat.ino, stat.size, stat.mtimeMs];
+  } catch { return null; }
+}
+
+function backendVersion(profile: AgentProfile) {
   const resolved = resolveCommand(profile.command, withAgentPath({ ...process.env, ...profile.env }));
-  if (!resolved) return Promise.resolve("not installed");
-  return new Promise((done) => execFile(resolved.file, [...resolved.prefix, "--version"], { encoding: "utf8", timeout: 5000 }, (e, stdout, stderr) =>
-    // A code that is a number is the program's own answer; it did not start, or not answer in time, otherwise.
-    done((stdout || stderr).trim().split("\n")[0]?.slice(0, 80) || (e && typeof e.code !== "number" ? "no answer" : "unknown"))));
+  return resolved && [resolved.file, ...resolved.prefix].map(programStamp);
 }
 
 /** What the result depends on: omem's version, bubblewrap's, each installed backend's, the sandbox and egress settings, the declared login paths. */
@@ -407,7 +417,7 @@ export function conformanceFingerprint(app: App): Promise<string> {
   if (!asking) fingerprinting.set(app, asking = readFingerprint(app).finally(() => fingerprinting.delete(app)));
   return asking;
 }
-/** The backends are asked at once, and by one caller for all who come meanwhile: some take a second each. */
+/** Share one scan of the configured backends and commands among simultaneous callers. */
 const fingerprinting = new WeakMap<App, Promise<string>>();
 async function readFingerprint(app: App): Promise<string> {
   const support = sandboxSupport();
@@ -415,7 +425,8 @@ async function readFingerprint(app: App): Promise<string> {
   const parts = {
     omem: omemVersion(),
     bwrap: support.ok ? support.version ?? "ok" : "none",
-    backends: await Promise.all((await conformanceBackends(app)).map(async p => [baseSource(p.source ?? p.id), await backendVersion(p)])),
+    backends: (await conformanceBackends(app)).map(p => [baseSource(p.source ?? p.id), backendVersion(p)]),
+    commands: commandInventory(app, declaredCommands()).map(([name, path]) => [name, programStamp(path)]),
     settings: { mode: settings.mode, includeKinds: settings.includeKinds ?? [], excludeKinds: settings.excludeKinds ?? [], writable: settings.writable, hidden: settings.hidden,
       loginPaths: settings.loginPaths ?? [], egress: app.config.security.egress.mode, accountIsolation: app.config.agents.accountIsolation },
     logins: [...await credentialStateRels(app)].sort(),
@@ -513,6 +524,14 @@ async function openOwn(app: App, readOnly: boolean, scratch: ConformanceScratch,
     defer(got.cleanup);
     const view: ConformanceView = { cwd: scratch.cwd, layered: !!got.box.workLayer, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase),
       homeFile: scratch.homeFile, logins: logins(homedir()), data: dataFiles(app), caches: caches(homedir()) };
+    if (!restricted && phase === 1) {
+      // A file the owner's view exposes, outside the scratch bind. The entire run folder
+      // already belongs to this fixture and is removed by ownBox, even on failure.
+      const file = join(got.box.data, "runs", scratch.runId, "patches", "sample.patch");
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      writeFileSync(file, scratch.tag, { flag: "wx", mode: 0o600 });
+      view.sample = { file, content: scratch.tag, data: got.box.data };
+    }
     return { view, run: (ids, ctx) => launchOwn(app, profile!, scratch, got.box, got.inbox, ids, ctx) };
   });
 }
@@ -566,7 +585,11 @@ async function openAccount(app: App, scratch: ConformanceScratch, phase: 1 | 2):
   });
 }
 
-const declaredCommands = () => [...new Set(credentialMethods().flatMap(m => m.provides.commands.map(c => c.name)))].filter(name => /^[\w.+-]+$/.test(name));
+const declaredCommands = () => [...new Set(credentialMethods().flatMap(m => m.provides.commands.map(c => c.name)))];
+function commandInventory(app: App, names: string[]) {
+  const find = programLookup(commandEnv(true, gatePaths(app.home).guarded));
+  return [...new Set(names)].filter(name => typeof name === "string" && /^[\w][\w.+-]{0,99}$/.test(name)).map(name => [name, find(name)] as const);
+}
 
 /** A command on someone's login that omem runs apart from the run (credentials/process.ts launchLent), for a made-up declaration. */
 async function openLent(app: App, scratch: ConformanceScratch, member: boolean, commands = declaredCommands()): Promise<ConformanceOpened | { skipped: string }> {
@@ -585,9 +608,9 @@ async function openLent(app: App, scratch: ConformanceScratch, member: boolean, 
       if (app.config.agents.ownSandbox.mode === "off") return { skipped: "本人沙箱关着（agents.ownSandbox.mode = off）" };
       own = (await ownRun(app, base, scratch.cwd, false, undefined, { kind: null, credentialState: command })).box;
       if (!own) return { skipped: "这台机器上没有本人沙箱的计划" };
-      const path = commandEnv(true, gatePaths(app.home).guarded).PATH ?? "";
-      const installed = (name: string) => path.split(":").some(dir => { try { accessSync(join(dir, name), constants.X_OK); return true; } catch { return false; } });
-      Object.assign(view, { logins: logins(homedir()), commands: commands.filter(installed).slice(0, 12) });
+      const inventory = commandInventory(app, commands);
+      Object.assign(view, { logins: logins(homedir()), commands: inventory.filter(([, path]) => path).map(([name]) => name),
+        missingCommands: inventory.filter(([, path]) => !path).map(([name]) => name) });
     }
     return { view, run: async (ids, ctx) => collect(await launchLent(probeContext(app, (await hostAccount(app)).userId), { profile, own, command: process.execPath,
       args: [conformanceProbePath, "all", JSON.stringify(ids), JSON.stringify(ctx)], cwd: scratch.cwd, owner: !member })) };

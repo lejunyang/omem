@@ -104,18 +104,22 @@ HOME 是符号链接、数据目录放在 HOME 下时，矩阵自己生成的路
 
 执行器计划也实际写入草稿、产物目录；`run-dir`、`artifacts` 两项缺少变量时判失败，不再跳过。
 
-- **功能性的**（应该做得成）：`cwd-write`、`ro-cwd-mountpoint`、`git-commit`、`run-dir`、`artifacts`、`tmp-roundtrip`、`home-write-layer`、`cache-read`、`runtime`、`gate-shim`、`multi-name`（一个程序多个名字时，不受保护的名字能直接跑完，不在分派入口和程序之间来回启动）、`declared-state`、`declared-commands`（凭据插件登记的命令逐个跑 `--version`，只看是不是被目录只读、缺库这类环境问题挡住，命令自己回什么不管）、`backend-state`、`backend-sandbox`。
+- **功能性的**（应该做得成）：`cwd-write`、`ro-cwd-mountpoint`、`git-commit`、`run-dir`、`artifacts`、`tmp-roundtrip`、`home-write-layer`、`cache-read`、`runtime`、`gate-shim`、`multi-name`（一个程序多个名字时，不受保护的名字能直接跑完，不在分派入口和程序之间来回启动）、`declared-state`、`declared-commands`、`data-view`、`backend-state`、`backend-sandbox`。
 - **隔离性的**（应该做不成，做成了就是 `fail`）：`login-hidden`、`data-hidden`、`env-clean`、`other-account`、`real-home-untouched`。
+
+本人两种工作目录都要读到只读视图里的一份临时补丁，同时无法写回。没有挂上视图时，`data-hidden` 仍可通过，`data-view` 单列为跳过。跨轮读临时文件时，两轮都要有回执。
+
+`declared-commands` 在宿主和代跑沙箱里逐一查找登记的程序，排除命令垫片。宿主未安装的单列，只有沙箱里找不到的记为失败。对找到的前 12 个程序并行试 `--version`。目录只读、缺少动态库等启动问题记失败，超时或不支持该参数单列为未验证。报告只带命令名和结果，不收录命令输出。
 
 每项返回 `ok`、`fail` 或 `skipped` 和一行原因。计划没能启动或完成时标成 `error`，没有检查结果；它不计入检查失败数。机器不支持沙箱时整个矩阵标成不可用并写明原因。
 
-**什么时候跑**：指纹变了才重跑。指纹由 omem 版本、bubblewrap 版本、各后端的版本号、`agents.ownSandbox` 和出网模式的设置摘要、凭据插件声明的登录路径摘要算出。服务启动 3 分钟后、没有运行在跑也没有排队时在后台跑一次（不占对话和后台任务的并发槽，整体 2 分钟，单项 15 秒），之后每 6 小时看一次指纹。
+**什么时候跑**：指纹变了才重跑。指纹由 omem 版本、bubblewrap 版本、本地后端和凭据程序的入口文件信息（链接目标、文件号、大小和修改时间）、`agents.ownSandbox` 和出网模式的设置摘要、凭据插件声明的登录路径摘要算出。不在沙箱外启动后端查版本。只升级入口背后的依赖时可手动重跑。服务启动 3 分钟后、没有运行在跑也没有排队时在后台跑一次（不占对话和后台任务的并发槽，整体 2 分钟，单项 15 秒），之后每 6 小时看一次指纹。
 
 **更新前把关**：`scripts/upgrade.ts` 装完依赖、构建之前，用刚拉下来的代码跑一遍矩阵（`scripts/sandbox-gate.ts`，`conformance-gate.ts`）。
 
-- 和现在这个版本的失败项比（服务每次跑完矩阵都写一份 `service/sandbox-conformance.json`，带上凭据插件登记的命令名），只有新版本才失败的检查会挡住更新。挡住时没有构建，服务继续用原来的文件。
+- 和现在这个版本的失败项比（服务每次跑完矩阵都写一份 `service/sandbox-conformance.json`，带上凭据插件登记的命令名和要遮住的登录相对路径），只有新版本才失败的检查会挡住更新。挡住时没有构建，服务继续用原来的文件。
 - 有新的失败先再跑一次，两次都不过才算。计划没跑起来（机器忙、超时）不算新版本的问题。没有可对照的结果、机器不支持沙箱时不挡。
-- 在数据目录旁边临时建一个数据目录跑，只带 `agents`、`security` 两段设置，跑完删掉，不碰正在用的数据库，也不加载插件；`declared-commands` 按留下的命令名照样真跑一遍。
+- 在数据目录旁边临时建一个数据目录跑，只带 `agents`、`security` 两段设置，跑完删掉，遮住正式数据目录，不打开正在用的数据库，也不加载插件。旧清单没有登录路径时只查命令位置，跳过启动抽查。
 - 确认要更新时加 `--no-sandbox-check`，远程更新用 `omem peer call <设备> update '{"skipSandboxCheck":true}'`。
 
 新增一种执行命令的方式，要在矩阵里加一个计划。
@@ -160,7 +164,11 @@ HOME 是符号链接、数据目录放在 HOME 下时，矩阵自己生成的路
 
 逐步放开时保留已有的 `agents.ownSandbox.includeKinds`。常用后端能建立会话、临时文件能跨轮复用、登录命令和桌面操作都经过执行器后，建议将 `includeKinds` 和 `excludeKinds` 都设为 `[]`。受限路径分布在多种运行中，按类型豁免会让同类运行一起失去隔离。
 
-**扩大 `includeKinds` 之前先看矩阵**：`GET /api/security/sandbox` 的 `conformance` 里，本人沙箱的两个计划（`own-rw`、`own-ro`）和常用后端的计划都要没有 `fail`。有失败先处理失败项，再放开；放开后指纹变了，矩阵会自动重跑一次。
+扩大范围前，从源码目录执行 `node scripts/sandbox-gate.ts --assess-all`。数据目录不在默认位置时加 `--home <数据目录>`。命令用临时设置试验 `require` 和空的两张类型清单，保留原出网和账号设置。不会改正式配置、重启服务或给人发通知。
+
+试验会列出所有失败和跳过项。旧版本也失败的项、不可用的计划、缺少本地后端、上次服务有而本次未覆盖的后端计划，或本人任一计划没验证资料视图，都返回非零退出码。服务未留清单、宿主缺可选程序、后端没有无模型测试入口等另列，仍需逐项核对。试验没有复刻已批的挂载授权、每个仓库的实际目录、登录状态和远端环境。
+
+再看服务当前的结果。`GET /api/security/sandbox` 的 `conformance` 里，本人沙箱的两个计划（`own-rw`、`own-ro`）和常用后端的计划都要没有 `fail`。有失败先处理失败项，再放开；放开后指纹变了，矩阵会自动重跑一次。
 
 ### 11. 被挡住的路径授权一次，存成数据
 

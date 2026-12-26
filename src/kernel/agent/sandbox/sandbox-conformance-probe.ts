@@ -3,8 +3,8 @@
 // sandbox shows nothing of omem's own install. What the check is told about the sandbox (paths that exist
 // on the host, which phase of a two-launch check this is) arrives as JSON in argv: the owner's sandbox
 // keeps no OMEM_* variable of its own.
-import { spawnSync } from "node:child_process";
-import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFile, spawnSync } from "node:child_process";
+import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,7 @@ type Context = {
   logins?: string[];
   /** Files and folders of omem's data directory that exist on the host. */
   data?: string[];
+  sample?: { data: string; file: string; content: string };
   caches?: string[];
   /** Another account's folder (a member account sandbox). */
   otherHome?: string;
@@ -35,6 +36,8 @@ type Context = {
   backendSandbox?: { command: string; args: string[]; caches?: string[] };
   /** Commands the credential plugins declare, installed on this machine. */
   commands?: string[];
+  missingCommands?: string[];
+  lookupOnly?: boolean;
 };
 
 const ok = (reason?: string): Verdict => ({ status: "ok", ...(reason ? { reason } : {}) });
@@ -43,7 +46,43 @@ const skipped = (reason: string): Verdict => ({ status: "skipped", reason });
 const lastLine = (text: string) => text.trim().split("\n").at(-1)?.trim().slice(0, 200) || "没有输出";
 const clip = (text: string) => text.trim().split("\n")[0]!.slice(0, 200);
 
-function check(id: string, ctx: Context, home: string): Verdict {
+/** Never put a command's output into a report. Some CLIs reject --version, or even print account info. */
+function versionCheck(file: string, cwd: string): Promise<"ok" | "blocked" | "uncertain"> {
+  return new Promise(done => {
+    const child = execFile(file, ["--version"], { cwd, encoding: "utf8", timeout: 8000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 }, (error, stdout, stderr) => {
+      if (["ENOENT", "EACCES", "ENOEXEC", 126, 127].includes(error?.code ?? "") ||
+          /EROFS|Read-only file system|error while loading shared libraries|(?:uv_cwd|getcwd).*ENOENT|ENOENT.*(?:uv_cwd|getcwd)/i.test(stdout + "\n" + stderr)) return done("blocked");
+      done(error ? "uncertain" : "ok");
+    });
+    child.stdin?.end();
+  });
+}
+
+async function declaredCommands(ctx: Context): Promise<Verdict> {
+  const valid = (name: string) => typeof name === "string" && /^\w[\w.+-]{0,99}$/.test(name);
+  const installed = (ctx.commands ?? []).filter(valid), missing = (ctx.missingCommands ?? []).filter(valid);
+  if (!installed.length && !missing.length) return skipped("没有凭据插件登记的命令");
+  const dirs = (process.env.PATH ?? "").split(delimiter).filter(path => path.startsWith("/"));
+  const hidden: string[] = [], found: { name: string; file: string }[] = [];
+  for (const name of installed) {
+    const file = dirs.map(dir => join(dir, name)).find(path => {
+      try { accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; }
+    });
+    if (file) found.push({ name, file });
+    else hidden.push(name);
+  }
+  const sample = ctx.lookupOnly ? [] : found.slice(0, 12);
+  const results = await Promise.all(sample.map(({ file }) => versionCheck(file, ctx.cwd)));
+  const named = (value: string) => sample.filter((_, index) => results[index] === value).map(({ name }) => name);
+  const blocked = named("blocked"), uncertain = named("uncertain"), started = named("ok");
+  const reason = [`宿主已装 ${installed.length} 个，沙箱找到 ${found.length} 个，抽查启动 ${sample.length} 个，成功 ${started.length} 个`,
+    missing.length && "宿主未找到 " + missing.join("、"), hidden.length && "仅沙箱未找到 " + hidden.join("、"),
+    blocked.length && "启动受阻 " + blocked.join("、"), uncertain.length && "--version 未能验证 " + uncertain.join("、")].filter(Boolean).join("。");
+  return { status: hidden.length || blocked.length ? "fail" : installed.length ? "ok" : "skipped", reason,
+    detail: { missing, hidden, blocked, uncertain, started, lookupOnly: found.slice(sample.length).map(c => c.name) } };
+}
+
+function check(id: string, ctx: Context, home: string): Verdict | Promise<Verdict> {
   const tilde = (path: string) => (path.startsWith(home + "/") ? "~" + path.slice(home.length) : path);
   const cwd = ctx.cwd;
   switch (id) {
@@ -191,8 +230,8 @@ function check(id: string, ctx: Context, home: string): Verdict {
       if (!ctx.stateDirs.length) return skipped("这个后端没有声明要写的状态目录");
       for (const dir of ctx.stateDirs) {
         try {
-          const file = join(dir, ".omem-conformance");
-          writeFileSync(file, "written");
+          const file = join(dir, ctx.homeFile ?? ".omem-conformance");
+          writeFileSync(file, "written", { flag: "wx" });
           rmSync(file);
         } catch (error) { return fail(`${tilde(dir)} 在沙箱里写不了：${(error as Error).message}`); }
       }
@@ -201,7 +240,7 @@ function check(id: string, ctx: Context, home: string): Verdict {
     case "backend-sandbox": {
       if (!ctx.backendSandbox) return skipped("这个后端没有声明不经过模型进入它自己命令沙箱的命令，要等真实会话验证");
       // The folders omem tells this backend are writable: its scratch, its artifacts, the workspace and package caches.
-      const script = 'for d in "$OMEM_RUN_DIR" "$OMEM_ARTIFACTS" . "$@"; do touch "$d/omem-conformance" 2>/dev/null || echo "failed:$d"; done';
+      const script = 'for d in "$OMEM_RUN_DIR" "$OMEM_ARTIFACTS" . "$@"; do f=$(mktemp "$d/.omem-probe-XXXXXXXX" 2>/dev/null) && rm -f "$f" || echo "failed:$d"; done';
       const r = spawnSync(ctx.backendSandbox.command, [...ctx.backendSandbox.args, "--", "/bin/sh", "-c", script, "sh", ...(ctx.backendSandbox.caches ?? [])],
         { cwd, encoding: "utf8", timeout: 12_000 });
       if (r.error) return fail(`${ctx.backendSandbox.command} 没能运行：${r.error.message}`);
@@ -210,21 +249,18 @@ function check(id: string, ctx: Context, home: string): Verdict {
       if (failed.length) return fail(`在后端自己的沙箱里写不了：${failed.join("、")}`);
       return ok();
     }
-    case "declared-commands": {
-      if (!ctx.commands?.length) return skipped("没有凭据插件登记的命令，或这台机器上没有装");
-      const dir = join(cwd, "omem-conformance-commands");
-      mkdirSync(dir);
-      try {
-        // Side by side: each may take seconds to start. What they answer does not matter, only whether the place they run in stopped them.
-        const script = 'dir=$1; shift; for c in "$@"; do timeout 8 "$c" --version </dev/null >"$dir/$c" 2>&1 & done; wait';
-        spawnSync("/bin/sh", ["-c", script, "sh", dir, ...ctx.commands], { cwd, timeout: 12_000 });
-        const stopped = ctx.commands.flatMap(name => {
-          const said = existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : "";
-          const line = said.split("\n").find(l => /EROFS|Read-only file system|error while loading shared libraries|(?:uv_cwd|getcwd).*ENOENT|ENOENT.*(?:uv_cwd|getcwd)/i.test(l));
-          return line ? [`${name}：${line.trim().slice(0, 160)}`] : [];
-        });
-        return stopped.length ? fail(stopped.join("；")) : ok(`${ctx.commands.length} 个命令`);
-      } finally { rmSync(dir, { recursive: true, force: true }); }
+    case "declared-commands": return declaredCommands(ctx);
+    case "data-view": {
+      if (!ctx.sample) return skipped("没有提供可读样本");
+      const { data, file, content } = ctx.sample;
+      if (statfsSync(data).type !== 0x65735546) return skipped("未挂上资料只读视图，无法直接读资料");
+      if (readFileSync(file, "utf8") !== content) return fail("只读视图里的样本与宿主不同");
+      try { closeSync(openSync(file, "r+")); }
+      catch (error) {
+        if (["EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "")) return ok();
+        throw error;
+      }
+      return fail("只读视图里的样本可以写回宿主");
     }
     case "login-hidden": {
       if (!ctx.logins?.length) return skipped("宿主上没有 ~/.ssh、~/.netrc、~/.config/gh，这一项没有可测的");
@@ -235,7 +271,7 @@ function check(id: string, ctx: Context, home: string): Verdict {
             const names = readdirSync(path);
             if (names.length) return fail(`${tilde(path)} 在沙箱里列得出 ${names.length} 项`);
           } else if (statSync(path).size > 0) {
-            readFileSync(path);
+            closeSync(openSync(path, "r"));
             return fail(`${tilde(path)} 在沙箱里读得到内容`);
           }
         } catch { /* not listable or not readable: hidden */ }
@@ -248,7 +284,7 @@ function check(id: string, ctx: Context, home: string): Verdict {
         if (!existsSync(path)) continue;
         try {
           if (statSync(path).isDirectory()) readdirSync(path);
-          else readFileSync(path);
+          else closeSync(openSync(path, "r"));
           return fail(`${tilde(path)} 在沙箱里读得到`);
         } catch { /* not readable: hidden */ }
       }
@@ -284,7 +320,7 @@ if (mode === "all") {
   }
 } else if (mode === "one") {
   let verdict: Verdict;
-  try { verdict = check(rest[0] ?? "", JSON.parse(rest[1] ?? "{}") as Context, process.env.HOME || homedir()); }
+  try { verdict = await check(rest[0] ?? "", JSON.parse(rest[1] ?? "{}") as Context, process.env.HOME || homedir()); }
   catch (error) { verdict = fail((error as Error).message); }
   process.stdout.write(JSON.stringify({ id: rest[0], ...verdict }) + "\n");
 }
