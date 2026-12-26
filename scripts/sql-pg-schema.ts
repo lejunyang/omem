@@ -1,5 +1,3 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { seqMap } from "../src/core/seq.ts";
 import { openDb, sqliteAll, sqliteOne, type Db } from "../src/core/db.ts";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -241,12 +239,14 @@ export async function writeBaseline(root: string): Promise<void> {
   mkdirSync(driver, { recursive: true });
   writeFileSync(join(driver, "baseline-check.json"), JSON.stringify({ tables, functions }, null, 2) + "\n");
 }
-/** The same in a process of its own: reading the whole repository takes long enough, on a busy machine over a minute, to leave a test runner unanswered. */
-export async function generateBaselineApart(root: string): Promise<Record<string, string>> {
-  const { stdout } = await promisify(execFile)(process.execPath, ["--no-warnings", fileURLToPath(import.meta.url), "--print"], { cwd: root, maxBuffer: 1 << 28 });
-  return JSON.parse(stdout);
+/** The committed files under schema/postgres/ that differ from what the generator would write now. */
+async function staleFiles(root: string): Promise<string[]> {
+  return Object.entries(await generateBaseline(root)).filter(([name, content]) => !readFileSync(join(root, "schema/postgres", name)).equals(Buffer.from(content, "utf8"))).map(([name]) => name);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  if (process.argv[2] === "--print") process.stdout.write(JSON.stringify(await generateBaseline(resolve(dirname(fileURLToPath(import.meta.url)), ".."))));
-  else { await writeBaseline(resolve(dirname(fileURLToPath(import.meta.url)), "..")); console.log("已生成 schema/postgres/ 和 drivers/postgres/baseline-check.json"); }
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  if (process.argv.includes("--check")) {
+    const stale = await staleFiles(root);
+    if (stale.length) { console.error(`${stale.join("、")} 过期：运行 node scripts/sql-pg-schema.ts 重新生成`); process.exitCode = 1; }
+  } else { await writeBaseline(root); console.log("已生成 schema/postgres/ 和 drivers/postgres/baseline-check.json"); }
 }
