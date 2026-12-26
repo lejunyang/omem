@@ -14,6 +14,7 @@ import { APPEND_ONLY, pageExists, deletePage, listPages, movePages, pageContext,
 import { checkOnUse, upkeepStatus } from "../upkeep.ts";
 import { q, who, formatScope } from "../../../kernel/http/request.ts";
 import { privateFilter } from "../../../kernel/identity/visibility/private.ts";
+import { changeShelf, listShelved, openWikiPage, requireEditable } from "../pages/shelved.ts";
 
 export function registerWikiRoutes(server: FastifyInstance, app: App) {
   // --------------------------------------------------------------------- wiki
@@ -36,10 +37,20 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
       upkeep: await upkeepStatus(app, space),
     };
   }));
+  server.get("/api/wiki/:space/shelved", async req => dbRead(() =>
+    listShelved(app, who(req), (req.params as { space: string }).space)));
+  server.post("/api/wiki/:space/shelve", async req => {
+    const b = q(z.object({ slugs: z.array(z.string()).min(1).max(300), why: z.string().trim().min(1), dryRun: z.boolean().optional() }), req.body);
+    return changeShelf(app, who(req), (req.params as { space: string }).space, b);
+  });
+  server.post("/api/wiki/:space/unshelve", async req => {
+    const b = q(z.object({ slugs: z.array(z.string()).min(1) }), req.body);
+    return changeShelf(app, who(req), (req.params as { space: string }).space, b);
+  });
   server.get("/api/wiki/:space/page/*", async (req) => dbRead(async () => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
     const v = (req.query as { version?: string }).version;
-    const page = await openPage(app, who(req), space, slug);
+    const page = await openWikiPage(app, who(req), space, slug);
     if (v) return pageVersion(app, space, slug, v);
     // What the checker found when the page was last written (wiki/verify.ts), and — for those who may
     // review the space — what the page leaves open (wiki/questions.ts).
@@ -121,11 +132,14 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   server.post("/api/wiki/:space/corrections", async (req) => {
     const space = (req.params as { space: string }).space;
     const { correctionInput, createCorrection } = await import("../corrections.ts");
-    return createCorrection(app, space, q(correctionInput, req.body), { userId: who(req) });
+    const b = q(correctionInput, req.body);
+    await requireEditable(app, who(req), space, b.slug);
+    return createCorrection(app, space, b, { userId: who(req) });
   });
   server.put("/api/wiki/:space/asks/*", async (req) => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
     const b = q(z.object({ asks: z.array(z.string()) }), req.body);
+    await requireEditable(app, who(req), space, slug);
     const before = await openPage(app, who(req), space, slug);
     const saved = await replacePageAsks(app, space, slug, b.asks);
     await audit(app, who(req), "wiki.asks", saved.id, { before: (before.meta.asks ?? []).length, after: (saved.meta.asks ?? []).length });
@@ -134,6 +148,7 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
   server.put("/api/wiki/:space/page/*", async (req) => {
     const { space, "*": slug } = req.params as { space: string; "*": string };
     const b = q(z.object({ title: z.string(), summary: z.string().optional(), kind: z.string().optional(), body: z.string(), asks: z.array(z.string()).optional(), replaceAsks: z.boolean().optional() }), req.body);
+    await requireEditable(app, who(req), space, slug);
     const kind = b.kind ?? (pageExists(app, space, slug) ? (await openPage(app, who(req), space, slug)).meta.kind : undefined);
     const issues = await checkKind(app, space, who(req), kind, { slug, title: b.title, body: b.body });
     if (issues.length) throw new HttpError(400, issues.map(i => i.text).join("\n"));
@@ -155,6 +170,7 @@ export function registerWikiRoutes(server: FastifyInstance, app: App) {
       z.object({ slug: z.string(), title: z.string(), kind: z.string().default("guide"), question: z.string(), outline: z.string().default(""), entry_points: z.array(z.string()).default([]), instructions: z.string().optional() }),
       req.body,
     );
+    await requireEditable(app, who(req), space, b.slug);
     const brief: PageBrief = { slug: b.slug, title: b.title, kind: b.kind, question: b.question, outline: b.outline, entry_points: b.entry_points };
     return createRun(app, { kind: "wiki-write", spaceId: space, userId: who(req), title: `写作：${b.title}`, input: { brief, instructions: b.instructions } });
   });
