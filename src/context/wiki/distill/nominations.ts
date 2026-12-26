@@ -10,6 +10,7 @@ import { addRunEvent } from "../../../kernel/agent/runs/events.ts";
 import { HttpError, json, newId, now, truncate } from "../../../core/util.ts";
 import { findSkill } from "../../../kernel/agent/prompt/specs.ts";
 import { findDefinition } from "../../metrics/definitions.ts";
+import { SLUG_RULE, validSlug } from "../pages/storage.ts";
 import { pageExists } from "../store.ts";
 import { moduleEnabled } from "../../../kernel/modules/switch.ts";
 
@@ -394,7 +395,7 @@ export async function reviewCorrected(app: App, taskId: string, userId: string) 
 }
 
 /** A path as a role writes it (`[[空间:路径]]`), bare. */
-const pagePath = (raw?: string) => raw?.trim().replace(/^\[\[|\]\]$/g, "").replace(/^[^:]+:/, "") ?? "";
+const pagePath = (raw?: string) => validSlug(raw?.trim().replace(/^\[\[|\]\]$/g, "").replace(/^[^:]+:/, "") ?? "");
 /** The page a nomination was settled into (`page:<path>`) or is to go into next (`later:<path>`), from its note. */
 export const namedPage = (note: string) => note.replace(/^(page|later):/, "").split("\n")[0].trim();
 /** Back to the queue, checked but not written: the next batch of its space takes it first, with what this one found. */
@@ -433,14 +434,14 @@ export async function settleNominations(app: App, runId: string, items: Settleme
       if (s.decision === "page") {
         if (group !== "page") { out.push(`${s.id}：这一批不写页面，用 written / merged`); continue; }
         const slug = pagePath(s.page);
-        if (!slug) { out.push(`${s.id}：page 要写页面路径`); continue; }
+        if (!slug) { out.push(`${s.id}：page 要写页面路径，${SLUG_RULE}`); continue; }
         await run(app.db, "update distill_nominations set note = ?, updated_at = ? where id = ?", `page:${slug}\n${note}`, now(), s.id);
         out.push(`${s.id}：写进 ${slug}${pageExists(app, space, slug) ? "（已有的页）" : "（新页）"}：交 submit_plan 时把这一页列进去`);
         continue;
       }
       if (s.decision === "later") {
         const pages = await planned(), slug = pagePath(s.page);
-        if (group !== "page" || !slug) { out.push(`${s.id}：later 只用在页面批次，page 写建议的页面路径`); continue; }
+        if (group !== "page" || !slug) { out.push(`${s.id}：later 只用在页面批次，page 写建议的页面路径，${SLUG_RULE}`); continue; }
         if (pages.has(slug)) { out.push(`${s.id}：${slug} 这批就写，用 page 并进去`); continue; }
         if (pages.size < most) { out.push(`${s.id}：这批还能写 ${most - pages.size} 页，用 page`); continue; }
         await putOff(app, s.id, slug, truncate(note, 300));
@@ -504,7 +505,7 @@ export async function decideNomination(app: App, id: string, b: { status: "pendi
   if (n.status !== "owner" && n.status !== "pending") throw new HttpError(409, "这条提名已经有结论了");
   if (b.space && !await one(app.db, "select 1 from spaces where id = ?", b.space)) throw new HttpError(404, `没有空间 ${b.space}`);
   const space = b.space ?? n.space_id, page = pagePath(b.page), at = now();
-  if (b.status === "merged" && !(page && pageExists(app, space, page))) throw new HttpError(404, `空间 ${space} 没有页面 ${page || "（没写 page）"}`);
+  if (b.status === "merged" && !(page && pageExists(app, space, page))) throw new HttpError(404, `空间 ${space} 没有页面 ${b.page?.trim() || "（没写 page）"}`);
   // What it was to change stays in its own space.
   const apart = n.target && !n.target.startsWith("skill:") && space !== n.space_id;
   await run(app.db, "update distill_nominations set status = ?, space_id = ?, note = ?, target = ?, detail = ?, result = ?, written_at = ?, batch_run = null, write_run = null, tries = 0, updated_at = ? where id = ?",
