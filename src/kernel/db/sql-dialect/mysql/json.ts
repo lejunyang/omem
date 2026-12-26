@@ -20,7 +20,7 @@ export function jsonIndexValue(doc: string, path: string, prefix?: {width:number
 }
 
 export function scalar(raw: string) {
-  return `(case ${native.json_type}(${raw}) collate utf8mb4_0900_bin when 'NULL' then null when 'BOOLEAN' then if(${native.json_unquote}(${raw}) collate utf8mb4_0900_bin='true','1','0') else ${native.json_unquote}(${raw}) collate utf8mb4_0900_bin end collate utf8mb4_0900_bin)`;
+  return `(case ${native.json_type}(${raw}) collate utf8mb4_0900_bin when _utf8mb4'NULL' then null when _utf8mb4'BOOLEAN' then if(${native.json_unquote}(${raw}) collate utf8mb4_0900_bin=_utf8mb4'true',_utf8mb4'1',_utf8mb4'0') else ${native.json_unquote}(${raw}) collate utf8mb4_0900_bin end collate utf8mb4_0900_bin)`;
 }
 export function jsonType(raw: string) {
   return `case ${native.json_type}(${raw}) collate utf8mb4_0900_bin when 'STRING' then 'text' when 'BOOLEAN' then ${native.json_unquote}(${raw}) collate utf8mb4_0900_bin when 'DOUBLE' then 'real' else lower(${native.json_type}(${raw})) collate utf8mb4_0900_bin end`;

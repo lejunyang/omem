@@ -6,8 +6,9 @@ import { expect, it, vi } from "vitest";
 import { openDb, run } from "../../../src/core/db.ts";
 import { askCandidates } from "../../../src/context/search/asks/asks-backfill.ts";
 import { writePage } from "../../../src/context/wiki/store.ts";
+import { mysqlMode } from "../../test-database.ts";
 import { pgMode, testApp } from "../../helpers.ts";
-import { postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
+import { mysqlPlan, postgresPlan, sqlitePlan, usesIndex } from "../../db-backends.ts";
 
 it("preserves the backlinks index without reading links in scoped or unscoped backfill queries", { timeout: 120_000 }, async () => {
   const home = mkdtempSync(join(tmpdir(), "omem-backlinks-index-"));
@@ -33,6 +34,9 @@ it("preserves the backlinks index without reading links in scoped or unscoped ba
     if (plan) {
       expect(plan.some(detail => detail.includes("SEARCH page_links USING COVERING INDEX page_links_to (to_id=?)"))).toBe(true);
       expect(plan.some(detail => detail.includes("SCAN page_links"))).toBe(false);
+    } else if (mysqlMode) {
+      const rows = await mysqlPlan(app.db, "select count(*) from page_links where to_id=?", ["personal/target"]);
+      expect(rows).toMatchObject([{ key: "page_links_to", Extra: expect.stringContaining("Using index") }]);
     } else {
       const pg = (await postgresPlan(app.db, "select count(*) from page_links where to_id=?", ["personal/target"], ["page_links_to"]))!;
       expect(usesIndex(pg, "page_links_to"), pg).toBe(true);
@@ -41,7 +45,7 @@ it("preserves the backlinks index without reading links in scoped or unscoped ba
     spy.mockRestore();
     app.db.close();
   }
-  if (pgMode) { rmSync(home, { recursive: true, force: true }); return; }
+  if (pgMode || mysqlMode) { rmSync(home, { recursive: true, force: true }); return; }
   const reopened = openDb(path);
   try {
     expect(reopened.prepare("select count(*) n from page_links").get()?.n).toBe(3);

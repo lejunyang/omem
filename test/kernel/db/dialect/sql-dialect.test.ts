@@ -209,6 +209,12 @@ describe("词法 SQL 方言", () => {
   it("MySQL 保留位置占位符", () => expect(translate("select ?", "mysql")).toMatchObject({
     sql: 'select ? as "?"', mysql: { slots: [1] }, unsupported: [],
   }));
+  it("MySQL 按向量索引表达式筛选待处理和已处理的分块", () => {
+    for (const state of ["is null", "is not null"]) {
+      const sql = `select c.id from chunks c where c.embedding ${state}`;
+      expect(translate(sql, "mysql").sql).toContain(`((c.embedding ${state})=1)`);
+    }
+  });
 });
 
 it("数值常量只在条件边界比较非零，不改变 SELECT/BETWEEN/参数", () => {
