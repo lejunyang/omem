@@ -18,7 +18,8 @@ import type { App } from "../../../core/app.ts";
 import { one, run, withinTx, dbBegun, dbTurn, dbAfter } from "../../../core/db.ts";
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import { keepForGate } from "./conformance-gate.ts";
-import { assessExecutorPrograms, probePrograms } from "./conformance-commands.ts";
+import { cachedFingerprint, matrixState, scanFingerprint } from "./conformance-cache.ts";
+import { assessExecutorPrograms, backendEntries, backendFiles, probePrograms } from "./conformance-commands.ts";
 import { notifyHostRecurring } from "../../asks/notify.ts";
 import { codeVersion } from "../../peers/peers.ts";
 import { OWNER } from "../../../core/users.ts";
@@ -28,7 +29,7 @@ import { withAgentPath } from "../../../core/tools.ts";
 import { agentProfileSchema, allProfiles, type AgentProfile } from "../../../core/config.ts";
 import { accountEntries, expandPath, localAccount } from "../accounts/accounts.ts";
 import { backendCapabilities } from "../backends/capabilities.ts";
-import { baseSource, catalogProfile, cliScript, commandSandboxArgs, entryForProfile } from "../backends/catalog.ts";
+import { catalogProfile, cliScript, commandSandboxArgs, entryForProfile, nodeLauncher } from "../backends/catalog.ts";
 import { commandGateDir, gatePaths } from "../commands/command-gate.ts";
 import { agentToolEnv } from "../../../agents/tool-cli.ts";
 import { launchRun } from "../egress/egress-run.ts";
@@ -73,6 +74,7 @@ export const CONFORMANCE_CHECKS: readonly ConformanceCheck[] = [
   { id: "executor-commands", name: "执行器能选到与代跑相同的程序", kind: "function" },
   { id: "data-view", name: "能读到资料视图中的样本，不能写回", kind: "function" },
   { id: "backend-state", name: "后端声明要写的状态目录在沙箱里可写", kind: "function" },
+  { id: "backend-entry", name: "后端启动程序可执行，固定入口脚本可读", kind: "function" },
   { id: "backend-sandbox", name: "后端自己的命令沙箱里写得了 omem 宣布可写的目录", kind: "function" },
   { id: "login-hidden", name: "读不到 ~/.ssh、~/.netrc、~/.config/gh 的内容", kind: "isolation" },
   { id: "data-hidden", name: "读不到 omem 数据目录里的配置、密钥和数据库", kind: "isolation" },
@@ -86,23 +88,13 @@ type PlanDef = { id: ConformancePlanId; name: string; checks: string[] };
 const checkName = (id: string) => CONFORMANCE_CHECKS.find(c => c.id === id)?.name ?? id;
 const backendProgram = (profile: AgentProfile) => resolveCommand(sandboxExecutable(profile), withAgentPath({ ...process.env, ...profile.env }));
 
-// A one-shot CLI and an ACP adapter can share a login but start different executables.
-function backendPlanId(p: AgentProfile): ConformancePlanId {
-  const source = baseSource(p.source ?? p.id);
-  return `backend:${source}${p.source && p.transport.endsWith("-cli") ? "#" + p.transport : ""}`;
+async function backendPlans(app: App) {
+  const local = await seqFilter(allProfiles(app.config), async p => !p.peer && (await backendCapabilities(p)).where === "local");
+  return backendEntries(local, backendProgram);
 }
 
-/** One plan for the installed profiles sharing a source and a launch method. */
 export async function conformanceBackends(app: App): Promise<AgentProfile[]> {
-  const seen = new Set<string>();
-  return seqFilter(allProfiles(app.config), async p => {
-    if (p.peer || (await backendCapabilities(p)).where !== "local") return false;
-    if (!backendProgram(p)) return false;
-    const key = backendPlanId(p);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  return (await backendPlans(app)).map(entry => entry.profile);
 }
 
 /** The profile whose plan stands for the owner's sandbox: the default one, else the first local one. */
@@ -120,10 +112,10 @@ export async function conformancePlans(app: App): Promise<PlanDef[]> {
     { id: "lent", name: "代跑命令 · 本人的登录", checks: ["cwd-write", "home-write-layer", "declared-commands", "login-hidden", "data-hidden", "env-clean", "real-home-untouched"] },
     { id: "lent-member", name: "代跑命令 · 成员的登录", checks: ["cwd-write", "home-write-layer", "declared-state", "login-hidden", "data-hidden", "env-clean", "other-account", "real-home-untouched"] },
     { id: "guest", name: "访客和只读调查的沙箱", checks: ["ro-cwd-mountpoint", ...OWN_COMMON] },
-    ...(await conformanceBackends(app)).map(p => ({
-      id: backendPlanId(p),
-      name: `后端 ${entryForProfile(p)?.name ?? p.id}${p.source && p.transport.endsWith("-cli") ? " (CLI)" : ""} 的计划`,
-      checks: ["cwd-write", "run-dir", "artifacts", "backend-state", "backend-sandbox", "ro-cwd-mountpoint"],
+    ...(await backendPlans(app)).map(({ id, profile: p, index }) => ({
+      id,
+      name: `后端 ${entryForProfile(p)?.name ?? p.id}${p.source && p.transport.endsWith("-cli") ? " (CLI)" : ""}${index > 1 ? " · 入口 " + index : ""} 的计划`,
+      checks: ["cwd-write", "run-dir", "artifacts", "backend-entry", "backend-state", "backend-sandbox", "ro-cwd-mountpoint"],
     })),
   ];
 }
@@ -211,10 +203,15 @@ function collect(child: Omit<ChildProcessWithoutNullStreams, "stdin">, ms = 60_0
   });
 }
 
-function within<T>(promise: Promise<T>, deadline: number): Promise<T> {
+function within<T>(promise: Promise<T>, deadline: number, late?: (value: T) => void): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("整个矩阵超过了 2 分钟")), Math.max(0, deadline - Date.now()));
-    promise.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
+    let expired = false;
+    const timer = setTimeout(() => { expired = true; reject(new Error("整个矩阵超过了 2 分钟")); }, Math.max(0, deadline - Date.now()));
+    promise.then(value => {
+      clearTimeout(timer);
+      if (!expired) return resolve(value);
+      try { late?.(value); } catch { /* Best-effort cleanup after the deadline. */ }
+    }, error => { clearTimeout(timer); reject(error); });
   });
 }
 
@@ -245,12 +242,17 @@ async function runPlan(app: App, plan: PlanDef, deps: ConformanceDeps, deadline:
   const result = (status: ConformancePlanResult["status"], checks: Verdict[] = [], reason?: string): ConformancePlanResult =>
     ({ id: plan.id, name: plan.name, status, ...(reason ? { reason: steady(reason) } : {}), checks: checks.map(c => ({ ...c, ...(c.reason ? { reason: steady(c.reason) } : {}) })) });
   try {
-    const first = await deps.open(app, plan.id, scratch, 1);
+    // Preparing mounts counts towards the same deadline. A late open still owns its resources.
+    const open = (phase: 1 | 2) => within(deps.open(app, plan.id, scratch, phase), deadline, value => {
+      if ("cleanup" in value) value.cleanup?.();
+      rmSync(scratch.root, { recursive: true, force: true });
+    });
+    const first = await open(1);
     if ("skipped" in first) return result("unavailable", [], first.skipped);
     if (first.cleanup) cleanups.push(first.cleanup);
     let checks = hostChecks(await within(first.run(plan.checks, first.view), deadline), scratch);
     if (checks.find(c => c.id === "tmp-roundtrip")?.status === "ok") {
-      const second = await deps.open(app, plan.id, scratch, 2);
+      const second = await open(2);
       if ("skipped" in second) checks = checks.map(c => c.id === "tmp-roundtrip" ? { ...c, status: "fail", reason: "第二次进入沙箱没有成功：" + second.skipped } : c);
       else {
         if (second.cleanup) cleanups.push(second.cleanup);
@@ -301,41 +303,58 @@ async function tellOwner(app: App, failures: ConformanceFailure[], key: string) 
   }, { hours: 24 });
 }
 
-async function saveReport(app: App, report: ConformanceReport) {
+async function saveReport(app: App, report: ConformanceReport, current: () => boolean, reused = false) {
+  // A service upgrade can leave a valid report but an older or missing gate inventory.
+  const logins = await credentialStateRels(app);
+  if (!current()) return;
+  keepForGate(app.home, failuresOf(report), declaredCommands(app), logins, report.plans, lookupOnlyNames(app));
+  if (reused) return;
   const value = JSON.stringify(report);
-  keepForGate(app.home, failuresOf(report), declaredCommands(app), await credentialStateRels(app), report.plans, lookupOnlyNames(app));
   await withinTx(app.db, async () => {
     if (!(await run(app.db, "update kv set value = ? where key = ?", value, KEY)).changes) await run(app.db, "insert into kv(key, value) values(?, ?)", KEY, value);
   });
 }
 
-const inFlight = new Map<App, Promise<ConformanceReport>>();
+const inFlight = new WeakMap<App, { task: Promise<ConformanceReport>; force: () => void }>();
+const reusable = (report: ConformanceReport | null, fingerprint: string): report is ConformanceReport =>
+  report?.fingerprint === fingerprint && !report.plans.some(p => p.status === "error");
 
 /** Runs the matrix unless the stored result is of the current fingerprint. One run at a time per app. */
 export function runConformance(app: App, opts: { force?: boolean; deps?: ConformanceDeps } = {}): Promise<ConformanceReport> {
+  matrixState(app); // Observe even a change that is reverted before an in-flight plan finishes.
   const running = inFlight.get(app);
-  if (running) return running;
+  if (running) {
+    if (opts.force) running.force();
+    return running.task;
+  }
+  let force = !!opts.force;
   const deps = opts.deps ?? realConformanceDeps;
-  const task = dbTurn(async () => {
-    const started = Date.now();
-    const fingerprint = await (deps.fingerprint ?? conformanceFingerprint)(app);
+  async function check(current: () => boolean) {
+    const started = Date.now(), fresh = force;
+    const fingerprint = await (deps.fingerprint ?? conformanceFingerprint)(app, fresh);
     const previous = await readReport(app);
+    if (!current() || fresh !== force) return;
     // A plan that could not finish (a timeout, a sandbox that did not start) is tried again; results of the same fingerprint are kept.
-    if (!opts.force && previous?.fingerprint === fingerprint && !previous.plans.some(p => p.status === "error")) return previous;
+    if (!fresh && reusable(previous, fingerprint)) {
+      await saveReport(app, previous, current, true);
+      return force ? undefined : previous;
+    }
     const at = () => new Date().toISOString();
     const support = sandboxSupport();
     if (!support.ok) {
       const report: ConformanceReport = { fingerprint, at: at(), durationMs: Date.now() - started, available: false,
         reason: "这台机器不支持沙箱：" + (support.reason ?? "没有 bubblewrap"), plans: [], told: previous?.told ?? [] };
-      await saveReport(app, report);
+      await saveReport(app, report, current);
       return report;
     }
     const deadline = started + CONFORMANCE_TOTAL_MS;
     const plans: ConformancePlanResult[] = [];
     for (const plan of await conformancePlans(app)) {
+      if (!current()) return;
       if (Date.now() > deadline) { plans.push({ id: plan.id, name: plan.name, status: "error", reason: "整个矩阵超过了 2 分钟，这个计划没有跑", checks: [] }); continue; }
       plans.push(await runPlan(app, plan, deps, deadline));
     }
+    if (!current()) return;
     const failures = failuresOf({ fingerprint, at: "", durationMs: 0, available: true, plans, told: [] });
     // Told when the failures differ from the last run's: the same ones after an upgrade or a settings change
     // stay on the settings page without another notice, and ones that come back after a clean run are told again.
@@ -348,10 +367,18 @@ export function runConformance(app: App, opts: { force?: boolean; deps?: Conform
       if (told.length > 20) told.splice(0, told.length - 20);
     }
     const report: ConformanceReport = { fingerprint, at: at(), durationMs: Date.now() - started, available: true, plans, told };
-    await saveReport(app, report);
+    if (current()) await saveReport(app, report, current);
     return report;
+  }
+  const task = dbTurn(async () => {
+    // Coalesce edits made during a probe. Never publish a result from two different configurations.
+    for (;;) {
+      const state = matrixState(app);
+      const result = await check(() => matrixState(app) === state);
+      if (result && matrixState(app) === state) return result;
+    }
   }).finally(() => inFlight.delete(app));
-  inFlight.set(app, task);
+  inFlight.set(app, { task, force: () => { force = true; } });
   return task;
 }
 
@@ -367,9 +394,10 @@ export function namedReport(report: ConformanceReport): NamedReport {
 export async function conformanceStatus(app: App): Promise<(NamedReport & { stale: boolean | null }) | null> {
   const report = await readReport(app);
   if (!report) return null;
-  const cached = fingerprints.get(app);
+  const state = matrixState(app), cached = cachedFingerprint(state);
+  const stale = cached ? cached !== report.fingerprint : state.changed ? true : null;
   if (!cached) { void dbTurn(() => conformanceFingerprint(app)).catch(() => {}); await dbBegun(); }
-  return { ...namedReport(report), stale: cached ? cached.value !== report.fingerprint : null };
+  return { ...namedReport(report), stale };
 }
 
 /** One line for `omem diag`. */
@@ -397,8 +425,6 @@ export async function conformanceFailures(app: App, plan: ConformancePlanId): Pr
 
 // ---------------------------------------------------------------- fingerprint
 
-const fingerprints = new WeakMap<App, { at: number; value: string }>();
-
 function omemVersion() {
   const commit = codeVersion(omemInstallDir())?.split(" ")[0];
   if (commit) return commit;
@@ -413,42 +439,31 @@ function programStamp(path: string | null) {
   try {
     const target = realpathSync(path);
     const stat = statSync(target);
-    return [target, stat.ino, stat.size, stat.mtimeMs];
+    return [target, stat.ino, stat.mode, stat.size, stat.mtimeMs];
   } catch { return null; }
 }
 
 function backendVersion(profile: AgentProfile) {
   const resolved = backendProgram(profile);
-  const script = cliScript(profile);
-  return resolved && [[resolved.file, ...resolved.prefix, ...(script ? [script] : [])].map(programStamp), !!commandSandboxArgs(profile, [])];
+  return resolved && [backendFiles(profile, resolved).map(programStamp), !!commandSandboxArgs(profile, [])];
 }
 
 /** What the result depends on: omem's version, bubblewrap's, each installed backend's, the sandbox and egress settings, the declared login paths. */
-export function conformanceFingerprint(app: App): Promise<string> {
-  const cached = fingerprints.get(app);
-  if (cached && Date.now() - cached.at < 5 * 60_000) return Promise.resolve(cached.value);
-  let asking = fingerprinting.get(app);
-  if (!asking) fingerprinting.set(app, asking = readFingerprint(app).finally(() => fingerprinting.delete(app)));
-  return asking;
+export function conformanceFingerprint(app: App, force = false): Promise<string> {
+  const state = matrixState(app);
+  return scanFingerprint(state, () => readFingerprint(app, state.inputs), force);
 }
-/** Share one scan of the configured backends and commands among simultaneous callers. */
-const fingerprinting = new WeakMap<App, Promise<string>>();
-async function readFingerprint(app: App): Promise<string> {
+async function readFingerprint(app: App, settings: string): Promise<string> {
   const support = sandboxSupport();
-  const settings = app.config.agents.ownSandbox;
   const parts = {
     omem: omemVersion(), probe: programStamp(conformanceProbePath),
     bwrap: support.ok ? support.version ?? "ok" : "none",
-    backends: (await conformanceBackends(app)).map(p => [backendPlanId(p), backendVersion(p)]),
+    backends: (await backendPlans(app)).map(p => [p.id, backendVersion(p.profile)]),
     commands: commandInventory(app).map(([name, path]) => [name, path, programStamp(path)]),
-    lookupOnly: lookupOnlyNames(app),
-    settings: { mode: settings.mode, includeKinds: settings.includeKinds ?? [], excludeKinds: settings.excludeKinds ?? [], writable: settings.writable, hidden: settings.hidden,
-      loginPaths: settings.loginPaths ?? [], egress: app.config.security.egress.mode, accountIsolation: app.config.agents.accountIsolation },
+    settings,
     logins: [...await credentialStateRels(app)].sort(),
   };
-  const value = sha256(JSON.stringify(parts));
-  fingerprints.set(app, { at: Date.now(), value });
-  return value;
+  return sha256(JSON.stringify(parts));
 }
 
 // ---------------------------------------------------------------- the real plans
@@ -686,7 +701,7 @@ async function openExecutor(app: App, scratch: ConformanceScratch): Promise<Conf
   });
 }
 
-async function openBackend(app: App, profile: AgentProfile, scratch: ConformanceScratch, phase: 1 | 2): Promise<ConformanceOpened | { skipped: string }> {
+async function openBackend(app: App, profile: AgentProfile, scratch: ConformanceScratch, phase: 1 | 2, alternate: boolean): Promise<ConformanceOpened | { skipped: string }> {
   return planResources(async defer => {
     const notes: string[] = [];
     const rw = await ownBox(app, profile, scratch, false, notes);
@@ -697,9 +712,12 @@ async function openBackend(app: App, profile: AgentProfile, scratch: Conformance
     defer(ro.cleanup);
     const resolved = backendProgram(profile);
     const caches = layeredCaches(rw.box);
-    const test = commandSandboxArgs(profile, backendWriteDirs(rw.box));
+    const files = resolved && backendFiles(profile, resolved), node = nodeLauncher(profile.command);
+    // A different program sharing a login does not inherit the first one's safe self-test command.
+    const test = !alternate && (!node || cliScript(profile)) && commandSandboxArgs(profile, backendWriteDirs(rw.box));
     const backendSandbox = test && resolved ? { command: resolved.file, args: [...resolved.prefix, ...test], caches } : undefined;
-    const view: ConformanceView = { cwd: scratch.cwd, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase), homeFile: scratch.homeFile };
+    const view: ConformanceView = { cwd: scratch.cwd, gate: true, required: ["run-dir", "artifacts"], tmp: tmpContext(scratch, phase), homeFile: scratch.homeFile,
+      backendFiles: files, unknownScript: node && profile.args.length > 0 && files?.length === 1 };
     return { view,
       async run(ids, ctx) {
         const out: Verdict[] = [];
@@ -720,8 +738,8 @@ export const realConformanceDeps: ConformanceDeps = {
     if (plan === "executor") return openExecutor(app, scratch);
     if (plan === "lent" || plan === "lent-member") return openLent(app, scratch, plan === "lent-member", commands);
     if (plan === "guest") return openOwn(app, true, scratch, phase, true);
-    const profile = (await conformanceBackends(app)).find(p => backendPlanId(p) === plan);
-    return profile ? await openBackend(app, profile, scratch, phase) : { skipped: "这个后端在这台机器上没有装" };
+    const entry = (await backendPlans(app)).find(p => p.id === plan);
+    return entry ? await openBackend(app, entry.profile, scratch, phase, entry.index > 1) : { skipped: "这个后端在这台机器上没有装" };
   },
 };
 
@@ -735,22 +753,30 @@ async function whenIdle(app: App, minutes: number) {
   while (Date.now() < end && ((await one<{ n: number }>(app.db, "select count(*) n from runs where status in ('running', 'queued')"))?.n ?? 0) > 0) await sleep(15_000);
 }
 
-const scheduled = new WeakSet<App>();
+const scheduled = new WeakMap<App, ReturnType<typeof matrixState>>();
 /** After a settings change: runs again where the matrix is scheduled (the running service, not a one-off command or a test). */
 export async function refreshConformance(app: App) {
-  if (scheduled.has(app)) await runConformance(app);
+  const state = matrixState(app);
+  if (!scheduled.has(app) || scheduled.get(app) === state) return;
+  scheduled.set(app, state);
+  await runConformance(app);
 }
 /** A few minutes after startup, when nothing else runs; then again whenever the fingerprint moves. */
 export function scheduleConformance(app: App) {
   if (scheduled.has(app)) return;
-  scheduled.add(app);
+  scheduled.set(app, matrixState(app));
   const warn = (error: unknown) => console.warn("[omem] 沙箱兼容矩阵没有跑成：" + (error as Error).message);
+  const changed = async () => {
+    void dbTurn(() => refreshConformance(app)).catch(warn);
+    await dbBegun();
+  };
+  app.events.on("settings.saved", changed).on("sandbox.settings.saved", changed);
   setInterval(() => {
     void import("./sandbox-recovery.ts").then(m => dbAfter(() => m.recheckSandboxes(app))).catch(warn);
   }, 60_000).unref();
   setTimeout(() => { void dbAfter(() => whenIdle(app, 30)).then(() => dbAfter(() => runConformance(app))).catch(warn); }, 3 * 60_000).unref();
   setInterval(() => {
-    void dbAfter(() => conformanceFingerprint(app)).then(fingerprint => dbAfter(async () => (await readReport(app))?.fingerprint === fingerprint ? undefined : whenIdle(app, 5).then(() => runConformance(app))))
+    void dbAfter(() => conformanceFingerprint(app)).then(fingerprint => dbAfter(async () => reusable(await readReport(app), fingerprint) ? undefined : whenIdle(app, 5).then(() => runConformance(app))))
       .catch(warn);
   }, 6 * 3600_000).unref();
 }

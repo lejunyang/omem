@@ -15,8 +15,8 @@ import { launch } from "../../../../src/kernel/agent/host/spawn.ts";
 import { revokeToolToken } from "../../../../src/agents/tools.ts";
 import { sandboxSupport, setSandboxSupportForTests } from "../../../../src/kernel/agent/sandbox/sandbox.ts";
 import {
-  CONFORMANCE_CHECKS, conformanceFailures, conformanceFingerprint, conformancePlans, conformanceProbePath, conformanceStatus, conformanceSummary,
-  hostChecks, newConformanceScratch, realConformanceDeps, runConformance, type ConformanceDeps, type ConformanceFailure, type Verdict,
+  CONFORMANCE_CHECKS, CONFORMANCE_TOTAL_MS, conformanceFailures, conformanceFingerprint, conformancePlans, conformanceProbePath, conformanceStatus, conformanceSummary,
+  hostChecks, newConformanceScratch, realConformanceDeps, runConformance, scheduleConformance, type ConformanceDeps, type ConformanceFailure, type Verdict,
 } from "../../../../src/kernel/agent/sandbox/sandbox-conformance.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { testApp } from "../../../helpers.ts";
@@ -74,6 +74,14 @@ it("每个检查项有名字和归类，每个计划只列存在的检查项", a
       const keys = (await conformancePlans(app)).map(p => p.id);
       expect(keys).toEqual(expect.arrayContaining(["backend:codex", "backend:codex#codex-cli"]));
       expect(new Set(keys).size).toBe(keys.length);
+      const script = { ...native, source: "codex", args: [join(app.home, "adapter.mjs")] };
+      app.config.agents.profiles.push({ ...script, id: "alternate" }, { ...script, id: "same", model: "another" },
+        { ...script, id: "relative", args: ["relative.js"] }, { ...script, id: "binary", command: "/bin/true", args: [] });
+      const variants = (await conformancePlans(app)).filter(p => p.id.startsWith("backend:codex#codex-cli"));
+      expect(variants).toHaveLength(4);
+      expect(new Set(variants.map(p => p.id)).size).toBe(4);
+      expect(variants.every(p => p.checks.includes("backend-entry"))).toBe(true);
+      expect(JSON.stringify(variants)).not.toContain(app.home);
       // The backend can start the native binary without an npm wrapper on PATH.
       vi.stubEnv("XDG_DATA_HOME", app.home);
       const cli = app.config.agents.profiles.find(p => p.transport === "doubao-cli")!;
@@ -153,9 +161,118 @@ it("指纹不变不重跑，手动触发才重跑", async () => {
     expect(opened).toBe(launches * 3);
     const original = await conformanceFingerprint(app);
     app.config.security.protectedCommands = [{ name: "local-check", state: [], loginEnv: [] }];
-    vi.spyOn(Date, "now").mockReturnValueOnce(Date.now() + 301_000);
     expect(await conformanceFingerprint(app)).not.toBe(original);
   } finally { app.db.close(); rmSync(home, { recursive: true, force: true }); } }, 90_000);
+
+it("设置变更立即作废旧指纹，忽略无关项，复用报告时补齐旧版的升级清单", async () => {
+  const app = await testApp();
+  fixtureProfiles(app);
+  vi.stubEnv("HOME", app.home);
+  setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
+  const open = vi.spyOn(realConformanceDeps, "open").mockResolvedValue({ skipped: "夹具" });
+  try {
+    vi.useFakeTimers();
+    try { scheduleConformance(app); } finally { vi.useRealTimers(); }
+    const first = await runConformance(app);
+    const launches = open.mock.calls.length;
+    const file = join(app.home, "service", "sandbox-conformance.json");
+    writeFileSync(file, JSON.stringify({ failures: [] }));
+    expect(await runConformance(app)).toEqual(first);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ logins: expect.any(Array), commands: expect.any(Array), backends: expect.any(Array), lookupOnlyNames: [] });
+    app.config.agents.profiles.at(-1)!.idleTimeoutMs++;
+    await app.events.emit("settings.saved");
+    expect(await conformanceFingerprint(app)).toBe(first.fingerprint);
+    expect(open).toHaveBeenCalledTimes(launches);
+    app.config.agents.ownSandbox.mode = "require";
+    expect((await conformanceStatus(app))?.stale).toBe(true);
+    await app.events.emit("sandbox.settings.saved");
+    await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(launches * 2));
+    const next = await runConformance(app);
+    expect(next.fingerprint).not.toBe(first.fingerprint);
+    expect((await conformanceStatus(app))?.stale).toBe(false);
+    app.config.agents.ownSandbox.loginPaths = [];
+    const empty = await conformanceFingerprint(app);
+    expect(empty).not.toBe(next.fingerprint);
+    app.config.agents.ownSandbox.loginPaths = undefined;
+    expect(await conformanceFingerprint(app)).toBe(next.fingerprint);
+    app.config.security.egress.inspect = ["example.test"];
+    expect(await conformanceFingerprint(app)).not.toBe(next.fingerprint);
+    app.config.security.egress.inspect = [];
+    const profile = app.config.agents.profiles.at(-1)!;
+    profile.env = { PATH: app.home };
+    expect(await conformanceFingerprint(app)).not.toBe(next.fingerprint);
+    profile.command = join(app.home, "fixture-executable");
+    writeFileSync(profile.command, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const installed = await conformanceFingerprint(app);
+    writeFileSync(profile.command, "#!/bin/sh\nexit 123\n");
+    expect(await conformanceFingerprint(app)).toBe(installed);
+    const checking = runConformance(app);
+    expect(runConformance(app, { force: true })).toBe(checking);
+    const forced = await checking;
+    expect(forced.fingerprint).not.toBe(installed);
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + 301_000);
+    expect((await conformanceStatus(app))?.stale).toBeNull();
+    expect(await conformanceFingerprint(app)).toBe(forced.fingerprint);
+    expect((await conformanceStatus(app))?.stale).toBe(false);
+  } finally { app.db.close(); }
+});
+
+it("检查途中多次改动只补跑最后的设置，改回原值也不能保留混合结果", async () => {
+  const app = await testApp();
+  fixtureProfiles(app);
+  vi.stubEnv("HOME", app.home);
+  setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
+  const started: string[] = [];
+  let enter!: () => void, release!: () => void;
+  const entered = new Promise<void>(resolve => { enter = resolve; });
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const deps: ConformanceDeps = { async open(_app, plan) {
+    if (plan === "own-rw") {
+      started.push(app.config.agents.ownSandbox.mode);
+      if (started.length === 1) { enter(); await wait; }
+    }
+    return { skipped: started.length === 1 ? "过时" : "最新" };
+  } };
+  try {
+    const first = runConformance(app, { deps });
+    await entered;
+    for (const mode of ["prefer", "require", "off"] as const) {
+      app.config.agents.ownSandbox.mode = mode;
+      expect(runConformance(app, { deps })).toBe(first);
+    }
+    release();
+    const result = await first;
+    expect(started).toEqual(["off", "off"]);
+    expect(result.plans.every(plan => plan.reason === "最新")).toBe(true);
+    expect(result.fingerprint).toBe(await conformanceFingerprint(app));
+  } finally { release(); app.db.close(); }
+});
+
+it("准备挂载也受矩阵总时限约束，迟到的资源会释放，同一指纹下次重试", async () => {
+  const app = await testApp();
+  fixtureProfiles(app);
+  vi.stubEnv("HOME", app.home);
+  setSandboxSupportForTests({ ok: true, bwrap: "/bin/echo" });
+  const cleanup = vi.fn(), now = Date.now;
+  let release!: () => void, offset = 0;
+  const late = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(Date, "now").mockImplementation(() => now() + offset);
+  const deps: ConformanceDeps = { fingerprint: async () => "unchanged", notify: () => {}, async open() {
+    if (offset) return { skipped: "已重试" };
+    offset = CONFORMANCE_TOTAL_MS + 1;
+    await late;
+    return { view: {}, cleanup, run: async () => [] };
+  } };
+  try {
+    const timed = await runConformance(app, { deps });
+    expect(timed.plans[0]).toMatchObject({ status: "error", reason: "整个矩阵超过了 2 分钟" });
+    release();
+    await vi.waitFor(() => expect(cleanup).toHaveBeenCalledTimes(1));
+    const retry = await runConformance(app, { deps });
+    expect(retry.plans.every(p => p.reason === "已重试")).toBe(true);
+  } finally { release(); app.db.close(); }
+});
 
 it("同一组失败只告诉本人一次，升级后还是这几项不再说，失败变了或又回来再说一次", async () => {
   const home = mkdtempSync(join(tmpdir(), "conformance-home-"));

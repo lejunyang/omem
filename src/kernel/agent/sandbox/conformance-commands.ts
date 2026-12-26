@@ -1,7 +1,41 @@
 import { realpathSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import type { AgentProfile } from "../../../core/config.ts";
 import { sha256 } from "../../../core/util.ts";
+import { baseSource, nodeLauncher } from "../backends/catalog.ts";
 import { inspectHostProgram, shimManager } from "../commands/program-path.ts";
-import type { Verdict } from "./sandbox-conformance.ts";
+import type { ConformancePlanId, Verdict } from "./sandbox-conformance.ts";
+
+type Program = { file: string; prefix: string[] };
+
+/** File access only. A Node adapter can have CLI flags after the entry point.
+ * Never pass any of its configured arguments on to an unattended command. */
+export function backendFiles(profile: AgentProfile, program: Program) {
+  const first = profile.args[0];
+  const script = nodeLauncher(profile.command) && first && isAbsolute(first) && /\.[cm]?[jt]s$/i.test(first) ? first : undefined;
+  return [program.file, ...program.prefix.filter(isAbsolute), ...(script ? [script] : [])];
+}
+
+/** Keep the original plan id for the first program. A second executable or script
+ * using that login needs a separate mount plan, but a model alias does not. */
+export function backendEntries(profiles: AgentProfile[], resolve: (profile: AgentProfile) => Program | null) {
+  const seen = new Map<string, Set<string>>();
+  const entries: { id: ConformancePlanId; profile: AgentProfile; index: number }[] = [];
+  for (const profile of profiles) {
+    const program = resolve(profile);
+    if (!program) continue;
+    const source = baseSource(profile.source ?? profile.id);
+    const id = `backend:${source}${profile.source && profile.transport.endsWith("-cli") ? "#" + profile.transport : ""}` as const;
+    // An unresolved Node invocation cannot borrow a successful check of the bare interpreter.
+    const signature = sha256(JSON.stringify([profile.transport, backendFiles(profile, program), nodeLauncher(profile.command) && !!profile.args.length]));
+    const programs = seen.get(id) ?? new Set<string>();
+    if (programs.has(signature)) continue;
+    programs.add(signature);
+    seen.set(id, programs);
+    entries.push({ id: programs.size === 1 ? id : `${id}#entry-${signature.slice(0, 12)}`, profile, index: programs.size });
+  }
+  return entries;
+}
 
 type Inventory = readonly (readonly [string, string | null])[];
 

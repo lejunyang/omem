@@ -113,18 +113,20 @@ HOME 是符号链接、数据目录放在 HOME 下时，矩阵自己生成的路
 
 执行器计划也实际写入草稿、产物目录；`run-dir`、`artifacts` 两项缺少变量时判失败，不再跳过。
 
-- **功能性的**（应该做得成）：`cwd-write`、`ro-cwd-mountpoint`、`git-commit`、`run-dir`、`artifacts`、`tmp-roundtrip`、`home-write-layer`、`cache-read`、`runtime`、`gate-shim`、`multi-name`（一个程序多个名字时，不受保护的名字能直接跑完，不在分派入口和程序之间来回启动）、`declared-state`、`declared-commands`、`data-view`、`backend-state`、`backend-sandbox`。
+- **功能性的**（应该做得成）：`cwd-write`、`ro-cwd-mountpoint`、`git-commit`、`run-dir`、`artifacts`、`tmp-roundtrip`、`home-write-layer`、`cache-read`、`runtime`、`gate-shim`、`multi-name`（一个程序多个名字时，不受保护的名字能直接跑完，不在分派入口和程序之间来回启动）、`declared-state`、`declared-commands`、`data-view`、`backend-entry`、`backend-state`、`backend-sandbox`。
 - **隔离性的**（应该做不成，做成了就是 `fail`）：`login-hidden`、`data-hidden`、`env-clean`、`other-account`、`real-home-untouched`。
 
 本人两种工作目录都要读到只读视图里的一份临时补丁，同时无法写回。没有挂上视图时，`data-hidden` 仍可通过，`data-view` 单列为跳过。跨轮读临时文件时，两轮都要有回执。
 
 `declared-commands` 在宿主和代跑沙箱里逐一查找登记的程序，排除命令垫片。宿主未安装的单列。沙箱必须找到宿主选中的入口及其真实路径，不允许同名程序替代。自行登记的程序和版本管理器的转发程序只查位置。对剩下的前 12 个程序并行试 `--version`。目录只读、缺少动态库等启动问题记失败，超时或不支持该参数单列为未验证。报告只带命令名和结果，不收录命令输出。
 
-`--assess-all` 还会静态核对受保护命令执行器实际信任的程序路径。执行器找不到可信入口时记失败。执行器和代跑选中了不同的安装，或需要运行版本管理器才能判断时，报告覆盖不完整。本地后端按实际启动入口枚举，包括原生安装的程序。
+`--assess-all` 还会静态核对受保护命令执行器实际信任的程序路径。执行器找不到可信入口时记失败。执行器和代跑选中了不同的安装，或需要运行版本管理器才能判断时，报告覆盖不完整。本地后端按实际启动入口枚举，包括原生安装的程序。`backend-entry` 在沙箱里核对程序执行位和固定脚本的可读性。同一登录下的不同程序也分别检查，不把第一个程序的自检参数传给另一个。
 
 每项返回 `ok`、`fail` 或 `skipped` 和一行原因。计划没能启动或完成时标成 `error`，没有检查结果；它不计入检查失败数。机器不支持沙箱时整个矩阵标成不可用并写明原因。
 
-**什么时候跑**：指纹变了才重跑。指纹由 omem 版本、bubblewrap 版本、本地后端和凭据程序的入口文件信息（链接目标、文件号、大小和修改时间）、`agents.ownSandbox` 和出网模式的设置摘要、凭据插件声明的登录路径摘要算出。不在沙箱外启动后端查版本。只升级入口背后的依赖时可手动重跑。服务启动 3 分钟后、没有运行在跑也没有排队时在后台跑一次（不占对话和后台任务的并发槽，整体 2 分钟，单项 15 秒），之后每 6 小时看一次指纹。
+**什么时候跑**：指纹变了才重跑。指纹由 omem 版本、bubblewrap 版本、本地后端和凭据程序的入口文件信息（链接目标、文件号、大小、权限和修改时间）、`agents.ownSandbox` 和出网模式的设置摘要、凭据插件声明的登录路径摘要算出。不在沙箱外启动后端查版本。只升级入口背后的依赖时可手动重跑。服务启动 3 分钟后、没有运行在跑也没有排队时在后台跑一次（不占对话和后台任务的并发槽，整体 2 分钟，单项 15 秒），之后每 6 小时看一次指纹。
+
+同一套设置下的文件扫描结果最多复用五分钟。修改影响启动的配置会使缓存失效，检查中多次修改只保留最后一套设置的结果。超时或没跑完的计划下次重试。能复用的报告也会补齐升级检查需要的清单。
 
 **更新前把关**：`scripts/upgrade.ts` 装完依赖、构建之前，用刚拉下来的代码跑一遍矩阵（`scripts/sandbox-gate.ts`，`conformance-gate.ts`）。
 
