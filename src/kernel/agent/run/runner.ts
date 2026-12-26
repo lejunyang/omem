@@ -1,4 +1,4 @@
-import { seqEvery, seqFilter, seqFind, seqFlatMap, seqMap } from "../../../core/seq.ts";
+import { seqFilter, seqFind, seqFlatMap, seqMap, seqSome } from "../../../core/seq.ts";
 import { memberSpend, requireMemberSpend, sameMemberSpend, usesMemberModels } from "../backends/member-spend.ts";
 import { ModelRestrictedError, modelRestrictionNotices } from "../backends/model-restriction.ts";
 import { loadRole } from "../load-role.ts";
@@ -169,7 +169,7 @@ export async function runRole(app: App, input: RoleRunInput & { spec?: AgentSpec
 async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec; userId?: string }): Promise<AgentResult & { profileId: string; ai: { profile: string; model?: string; effort?: string } }> {
   let input = { ...request, userId: request.userId ?? await runUser(app, request.runId) };
   await refreshForRun(app);
-  const row = input.runId ? await one<{ kind: RunKind; input: string; parent_id: string | null }>(app.db, "select kind, input, parent_id from runs where id = ?", input.runId) : undefined;
+  const row = input.runId ? await one<{ kind: RunKind; input: string; parent_id: string | null; ai: string | null }>(app.db, "select kind, input, parent_id, ai from runs where id = ?", input.runId) : undefined;
   const runKind = row?.kind;
   if (input.replay?.injection && runKind !== "replay-arm") throw new Error("只有重答臂可以对照注入");
   const needsHost = !!(input.requiresLocal || input.cwd || input.spec?.cwd || input.spec?.writes || input.worktrees ||
@@ -495,9 +495,8 @@ async function runRoleOnce(app: App, request: RoleRunInput & { spec?: AgentSpec;
   const keptAside = [...spare];
   // The long task owns the queue deadline and reports timeouts in its work topic.
   if (supervising && !chain.length) throw agentRunError("指定的 AI 无法接手本轮，所需工具：" + requirement, "queue");
-  if (!supervising && scope?.strict && (!chain.length || await seqEvery(chain, async p => !await backendAvailable(p, app.home, app, input.userId) || await excluded(app, p) || !!await downReason(app, p) || !await hasRoom(app, p)))) {
-    await waitForPolicy(app, scope, input.runId);
-  }
+  // Nothing it may use can take it now: back to the queue. A run an AI already worked on that only lacks a slot waits for it here (acquire), and loses nothing.
+  if (!supervising && scope?.strict && !await seqSome(chain, async p => await backendAvailable(p, app.home, app, input.userId) && !await excluded(app, p) && !await downReason(app, p) && (row?.ai || await hasRoom(app, p)))) await waitForPolicy(app, scope, input.runId);
   if (choiceRecorded || (scope && (scope.use.length || scope.deny.length))) {
     const reasons = await seqFlatMap(list, async p => { const why = await policyReason(scope, p); return why ? [await aiLabel(pickOf(p)) + "（" + why + "）"] : []; });
     const actual = chain[0];

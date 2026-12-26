@@ -35,9 +35,12 @@ export async function memberRunOrder(app: App, scope?: PolicyScope, accepts: (p:
   });
 }
 
-async function unavailableReason(app: App, p: AgentProfile) {
+export async function unavailableReason(app: App, p: AgentProfile) {
   return await excludedReason(app, p) ?? (!await hasRoom(app, p) ? "并发已满" : await downReason(app, p) ? "近期出错或排队，暂时避开" : null) ?? await quotaAvoid(app, p);
 }
+
+/** Every slot is taken and nothing else is wrong with it: with nothing better the run waits for one, and says so there (capacity.ts acquire). */
+const onlyBusy = async (app: App, p: AgentProfile) => !await excludedReason(app, p) && !await hasRoom(app, p) && !await downReason(app, p) && !await quotaAvoid(app, p);
 
 async function available(app: App, p: AgentProfile, userId: string) {
   return await backendAvailable(p, app.home, app, userId) && !await unavailableReason(app, p);
@@ -243,7 +246,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   if (o.uses?.length) return routineMemberAccount(app, raw, o, o.uses);
   if (o.quiet) {
     const { profile, text } = await quietMemberChoice(app, raw, o);
-    if (runId) await addRunEvent(app, runId, "status", { text, ...(profile && { account: { ...selectedMemberAccount(profile), profile: profile.id } }) });
+    if (runId && text) await addRunEvent(app, runId, "status", { text, ...(profile && { account: { ...selectedMemberAccount(profile), profile: profile.id } }) });
     if (!profile) throw new Error(text);
     return profile;
   }
@@ -272,6 +275,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
   }
   if (o.order && !waiting) {
     const skipped: string[] = [];
+    let busy: AgentProfile | undefined;
     for (const item of o.order) {
       const p = item.profile;
       if (p.id === o.skipShared) continue;
@@ -287,6 +291,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
       }
       if (plan.kind === "blocked") { skipped.push(p.id + "：" + plan.reason); continue; }
       const unavailable = await unavailableReason(app, plan.profile);
+      if (unavailable && await onlyBusy(app, plan.profile)) busy ??= plan.profile;
       if (unavailable) { skipped.push([p.id, p.model].filter(Boolean).join(" · ") + "：" + unavailable); continue; }
       await event([...skipped, plan.reason].filter(Boolean).join("；"), { account: { ...selectedMemberAccount(plan.profile), profile: p.id } });
       return plan.profile;
@@ -298,6 +303,7 @@ export async function selectMemberRunAccount(app: App, raw: AgentProfile, o: Opt
         { account: { ...selectedMemberAccount(p), profile: p.id } });
       return p;
     }
+    if (busy) return busy;
     const reason = skipped.join("；") || "成员 AI 顺序中没有符合本次 AI 规则的后端";
     await event(reason, {});
     throw new Error(reason);
@@ -393,11 +399,14 @@ async function quietMemberChoice(app: App, raw: AgentProfile, o: Options): Promi
     return { profile: plan.profile, text: `后台运行先用成员自己的账号：${plan.reason}` };
   }
   const skipped: string[] = [];
+  let busy: AgentProfile | undefined;
   for (const { p, use } of list) {
     const plan = await memberAccountPlan(app, userId, p, false, false, use === "own" ? undefined : use);
     if (plan.kind === "ready" && await available(app, plan.profile, userId)) return { profile: plan.profile, text: `成员没有能用的自己的登录，${plan.reason}` };
+    if (plan.kind === "ready" && await onlyBusy(app, plan.profile)) busy ??= plan.profile;
     skipped.push(`${p.id}：${plan.kind === "ready" ? "当前无可用额度或空位" : plan.reason}`);
   }
+  if (busy) return { profile: busy, text: "" };
   return { text: `成员自己的登录和借用的登录都用不了：${skipped.join("；") || "没有登录了的、能隔离的后端"}` };
 }
 

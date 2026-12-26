@@ -7,7 +7,7 @@ import { seqSome } from "../../../core/seq.ts";
 import type { App } from "../../../core/app.ts";
 import { run } from "../../../core/db.ts";
 import { HttpError, now, truncate } from "../../../core/util.ts";
-import { createRun, getRun, setRunOutput, type Run, type RunContext } from "../../../kernel/agent/run/runs.ts";
+import { createRun, getRun, ResumeRunAt, setRunOutput, type Run, type RunContext } from "../../../kernel/agent/run/runs.ts";
 import { generateWiki } from "../generate.ts";
 import { isIndex } from "../pages/kind.ts";
 import { folderOf, listPages, pageExists, readPage, resolveSlug } from "../store.ts";
@@ -65,7 +65,7 @@ export async function askGate(ctx: RunContext, spaceId: string, userId: string, 
     try {
       await role(ctx, "wiki-gate", spaceId, task, { spaces: [spaceId], readSpaces: [spaceId], ownAI: true, hostSlot: `wiki/gate/${slugs[0]}`, ai: await gateAI(app, kind, userId) });
     } catch (e) {
-      if (ctx.signal.aborted) throw e;
+      if (ctx.signal.aborted || e instanceof ResumeRunAt) throw e;
       error = truncate((e as Error).message, 120);
     }
   }

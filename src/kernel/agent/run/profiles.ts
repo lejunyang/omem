@@ -23,6 +23,8 @@ import { OWNER, scopeFor, userName } from "../../../core/users.ts";
 import type { AgentSpec } from "../prompt/specs.ts";
 import { ROLE_TOOLS } from "../../../agents/tool-help.ts";
 import { accountPolicy, isAiMember, memberAccountPlan, MemberOwnerQuotaChanged, remindOwnAiLogin, selectedMemberAccount, unisolatedReason, withAccount } from "../accounts/accounts.ts";
+import { memberOrderCandidates, memberRunOrder, unavailableReason } from "../accounts/member-run-ai.ts";
+import { payerOf } from "../accounts/run-account.ts";
 import { ownerMayTakeSpaceWork, spaceWorkPayer } from "../accounts/space-payer.ts";
 import { addRunEvent } from "./runs.ts";
 export { recordRunAI } from "../accounts/run-account.ts";
@@ -270,6 +272,28 @@ export async function failoverProfiles(app: App, actor: Actor, first: AgentProfi
   const role = "spec" in actor ? "assistant" : (actor as { role: RoleName }).role;
   const list = [first, ...(own ? [own] : []), ...("spec" in actor ? [] : await roleGroupProfiles(app, role, userId)), ...await roleAlternatives(app, role, first, userId), ...(await fallbackProfiles(app, actor, first.id, undefined, userId, null)).slice(1), ...(await candidateProfiles(app, undefined, userId)).map(({ when: _, ...p }) => p as AgentProfile)];
   return scopedProfiles(app, scope ?? undefined, await seqFilter(distinctProfiles(list), async (p, i) => i === 0 || userId !== OWNER || !await excluded(app, p)), false, userId);
+}
+
+/**
+ * Whose quota a background run of this role, working for this account, would start on now, or why no AI can take it.
+ * Judged on the AIs the run itself would take: a member's by the owner's order for members, else those the rule
+ * for this kind of work names, or without such a rule the role's own (not its fallbacks). So a role bound to one
+ * backend is not held up by it while the rule sends its runs to another.
+ */
+export async function startingAccount(app: App, role: RoleName, userId: string): Promise<{ payer: string } | { problem: string }> {
+  const actor = { role }, scope = actorScope(app, actor);
+  const starts = async (p: AgentProfile) => ({ payer: await payerOf(app, p, userId) ?? userId });
+  const [first] = await isAiMember(app, userId) ? await memberOrderCandidates(app, userId, await memberRunOrder(app, scope)) : [];
+  if (first) return starts(first);
+  const list = await failoverProfiles(app, actor, await resolveRunProfile(app, { actor, userId }), undefined, userId, scope ?? null);
+  let problem = "";
+  for (const p of scope?.use.length ? list : list.slice(0, 1)) {
+    const plan = await memberAccountPlan(app, userId, p);
+    const why = plan.kind === "ready" ? await unavailableReason(app, plan.profile) : plan.reason;
+    if (plan.kind === "ready" && !why) return starts(plan.profile);
+    problem ||= why ?? "";
+  }
+  return { problem: problem || "规则里的 AI 现在都用不了" };
 }
 
 /** Whether a failure is worth retrying on a fallback backend/model. */

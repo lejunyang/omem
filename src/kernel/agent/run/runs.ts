@@ -251,11 +251,18 @@ const runningFor = async (app: App, userId: string) => (await seqFilter(await al
 /** Coding rounds and branch reviews of one member at a time (`agents.capacity.codePerMember`): their next ones wait, everyone else's go on. The owner has no limit. */
 const codeSlot = `(q.kind != 'code' or exists (select 1 from users u where u.id = q.user_id and u.role = 'owner')
   or (select count(*) from runs mine where mine.status = 'running' and mine.kind = 'code' and mine.user_id = q.user_id) < ?)`;
+/**
+ * Pages of one account written at a time: one fewer than a model takes (`agents.capacity.perModel`). A batch or a
+ * plan queues a dozen at once; the others wait here instead of for a slot of the AI halfway through a page.
+ */
+const pageSlots = (app: App) => Math.max(1, app.config.agents.capacity.perModel - 1);
+const pageSlot = `(q.kind not in ('wiki-write','wiki-resolve')
+  or (select count(*) from runs mine where mine.status = 'running' and mine.kind in ('wiki-write','wiki-resolve') and mine.user_id = q.user_id) < ?)`;
 /** Answers this worker runs, by person: like `active`, what decides whether one more may start. */
 const activeBy = new Map<string, number>();
 const classSql = (cls: Cls, t = "") => (cls === "interactive" ? answerSql(t) : cls === "bulk" ? `${t}kind in (${inList(BULK)})` : cls === "check" ? checkSql(t) : `not ${answerSql(t)} and ${t}kind not in (${inList(BULK)}) and not ${checkSql(t)}`);
-/** Where a queued run stands in its class: answers, then the runs a person may have been waiting on (a wake-up, a 持续跟进 turn), then the rest. */
-const rankSql = (t = "") => `case when ${answerSql(t)} then 0 when ${t}kind in (${inList(PERSONAL)}) then 1 else 2 end`;
+/** Where a queued run stands in its class: answers, then the runs a person may have been waiting on (a wake-up, a 持续跟进 turn), then the rest, the pages of a writing batch last. */
+const rankSql = (t = "") => `case when ${answerSql(t)} then 0 when ${t}kind in (${inList(PERSONAL)}) then 1 when ${t}kind = 'wiki-write' and exists (select 1 from runs b where b.id = ${t}parent_id and b.kind = 'distill') then 3 else 2 end`;
 const active: Record<Cls, number> = { interactive: 0, background: 0, bulk: 0, check: 0 };
 let started = false;
 /** What a restart cut off is being put back in the queue: a run begun meanwhile would be taken for one of them. */
@@ -404,6 +411,11 @@ export async function queueReason(app: App, r: Run): Promise<string | null> {
     const mine = (await one<{ n: number }>(app.db, "select count(*) n from runs where status = 'running' and kind = 'code' and user_id = ?", user))!.n;
     if (mine >= each) return `等${await userName(app, user)}自己的编码空位：成员每人同时最多 ${each} 件，正在进行 ${mine} 件`;
   }
+  if (row.kind === "wiki-write" || row.kind === "wiki-resolve") {
+    const each = pageSlots(app);
+    const writing = (await one<{ n: number }>(app.db, "select count(*) n from runs where status = 'running' and kind in ('wiki-write','wiki-resolve') and user_id = ?", await personOf(app, row)))!.n;
+    if (writing >= each) return `等前面的页面写完：一个账号同时最多写 ${each} 页，正在写 ${writing} 页`;
+  }
   const limit = limitOf(app, cls);
   const same = classSql(cls);
   const running = (await one<{ n: number }>(app.db, `select count(*) n from runs where status = 'running' and ${same}`))!.n;
@@ -453,6 +465,7 @@ async function nextRunnable(app: App): Promise<Row | undefined> {
        and (${open.map((c) => `(${classSql(c, "q.")}${backup && c === "background" ? ` and q.kind in (${inList(BACKUP_RUNS)})` : ""})`).join(" or ")})
        and (not ${answerSql("q.")} or q.user_id is null or q.user_id not in (select value from json_each(?)))
        and ${codeSlot}
+       and ${pageSlot}
        and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'running'))
        and (q.lane is null or not exists (select 1 from runs r where r.lane = q.lane and r.status = 'queued'
          and (r.created_at < q.created_at or (r.created_at = q.created_at and r.rowid < q.rowid))))
@@ -460,6 +473,7 @@ async function nextRunnable(app: App): Promise<Row | undefined> {
     now(), now(), app.config.agents.workBoard.concurrency, now(),
     JSON.stringify([...activeBy].filter(([, n]) => n >= app.config.interactiveConcurrency).map(([user]) => user)),
     app.config.agents.capacity.codePerMember,
+    pageSlots(app),
   );
   const seenLanes = new Set<string>();
   for (const c of candidates) {

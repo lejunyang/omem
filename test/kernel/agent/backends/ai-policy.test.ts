@@ -43,6 +43,29 @@ it("起步、故障接手和交办保存共用同一条排除规则，strict 限
   app.db.close();
 });
 
+it("角色自己绑的后端没额度，这类任务的规则用别的：不算被挡住", async () => {
+  const { startingAccount } = await import("../../../../src/kernel/agent/run/profiles.ts");
+  const { markOutOfQuota } = await import("../../../../src/kernel/agent/backends/capacity.ts");
+  const app = await testApp();
+  const own = profile("own", "gpt-sol"), first = profile("first", "gpt-astra"), second = profile("second", "flash"), spare = profile("spare", "flash");
+  app.config.agents.profiles.push(own, first, second, spare);
+  app.config.agents.roles["wiki-writer"] = own.id;
+  app.config.agents.fallback = [{ profile: spare.id }];
+  const spend = (p: AgentProfile) => markOutOfQuota(app, p, "usage limit reached", new Date(), new Date(Date.now() + 3600_000));
+  const writer = () => startingAccount(app, "wiki-writer", "owner");
+  expect(await writer()).toEqual({ payer: "owner" });
+  await spend(own);
+  // 没有规则时只看角色自己的，不算备用的。
+  expect(await writer()).toEqual({ problem: expect.stringContaining("额度用完") });
+  app.config.agents.policy = policySchema.parse({ classes: { writing: { use: ["ai:first", "ai:second"], order: "fixed", strict: true } } });
+  expect(await writer()).toEqual({ payer: "owner" });
+  await spend(first);
+  expect(await writer()).toEqual({ payer: "owner" });
+  await spend(second);
+  expect(await writer()).toHaveProperty("problem");
+  app.db.close();
+});
+
 it("档案直接列出的 AI 按写的先后用，不再问决策模型；列了组的仍按类别的规则", async () => {
   const app = await testApp();
   app.config.agents.profiles.push(profile("first", "flash"), profile("second", "flash-economy"));
