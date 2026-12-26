@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { testApp, readyHome } from "../../helpers.ts";
+import { testApp, readyHome, readyTextSearch } from "../../helpers.ts";
 import { dropFailure, failWrites } from "../../db-backends.ts";
 import { all, one, run, dbTurn } from "../../../src/core/db.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
@@ -55,6 +55,7 @@ describe("search log", () => {
     const find = (limit = 2) => search(app, "报销流程", { userId: "owner", types: ["page"], limit });
     const answer = (limit = 2) => searchRun.run("turn", () => find(limit));
     const show = (hits: Hit[]) => searchRun.run("turn", () => recordSearch(app, "报销流程", ["personal"], hits));
+    await readyTextSearch(app);
     const baseline = await find();
     expect(baseline).toHaveLength(2);
     const [first, other] = baseline;
@@ -89,6 +90,7 @@ describe("search log", () => {
     const answer = (q: string) => searchRun.run("turn", () => find(q));
     const guide = hit("page", "personal/guide", { path: "guide" });
     for (let i = 0; i < 10; i++) await searchRun.run("turn", () => recordSearch(app, "住宿凭证", ["personal"], [guide]));
+    await readyTextSearch(app);
     for (const q of ["差旅指南", "报销规定"]) {
       const baseline = await find(q);
       expect(baseline.some(h => h.id === guide.id)).toBe(true);
@@ -120,6 +122,7 @@ describe("search log", () => {
     await remember(app, { spaceId: "personal", kind: "fact", content: "报销要留住宿凭证", createdBy: "user" });
     await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "policy", title: "制度", text: "住宿凭证" });
     const find = () => search(app, "住宿凭证", { userId: "owner" });
+    await readyTextSearch(app);
     const baseline = await find();
     expect(baseline.map(h => h.type).sort()).toEqual(["chunk", "memory", "page", "page", "page", "page"]);
     for (let i = 0; i < 10; i++) await searchRun.run("turn", () => recordSearch(app, "住宿凭证", ["personal"], baseline));
@@ -137,6 +140,7 @@ describe("search log", () => {
     expect(results[0]).toMatchObject({ space: "personal", score: 1, via: ["全文"] });
     expect((await log(app)).query).toHaveLength(500);
     await upsertSource(app, { spaceId: "personal", kind: "doc", uri: "guide", title: "材料", text: "示例报销制度" });
+    await readyTextSearch(app);
     const without = await search(app, "报销制度", { userId: "owner", routes: { vector: false, plugins: false } });
     const withLog = await searchRun.run("turn", () => search(app, "报销制度", { userId: "owner", routes: { vector: false, plugins: false } }));
     expect(withLog).toEqual(without);
@@ -230,6 +234,7 @@ describe("search log", () => {
     const { app, server } = await boot(await readyHome(home), { port: 0, quiet: true, background: false });
     try {
       await writePage(app, "personal", "guide", { meta: { title: "报销制度", kind: "page" }, body: "报销制度：提交凭据。" });
+      await readyTextSearch(app);
       const r = await receive(app, { userId: "owner", channel: "web", chatId: "search", text: "查报销制度", mergeMs: 0 });
       const done = await waitForRun(app, r.runId!);
       expect(done.error).toBeNull();

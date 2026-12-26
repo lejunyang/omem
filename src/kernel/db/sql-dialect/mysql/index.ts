@@ -202,6 +202,8 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
       replace(i,end,`lateral (${catalogue(x)})`+(p[end+1] ? "" : " as pragma_table_info")); continue;
     }
     if (fn==="json_each") {
+      // 先按 ON 筛出匹配行，再展开这批行的 JSON，其余行的同一列可以是普通文本。
+      if (p[i-1]?.text===",") p[i-1].text=" straight_join ";
       const next = p[end+1];
       const named = next && (next.kind==="quoted" || next.kind==="identifier" && !boundary.test(w(end+1)) || w(end+1)==="as");
       replace(i,end,each(x,y??"'$'")+(named ? "" : " as json_each"));
