@@ -3,14 +3,16 @@ import type { SqlParams, SqlRow, SqlColumn, SqlChanges } from "../sync.ts";
 import { Readers, type DbEngine, type How, type WriteMode } from "../engine.ts";
 import { translate, type TableShape, type Translation } from "../sql-dialect/index.ts";
 import { tokenize, isCode, word } from "../sql-dialect/lexer.ts";
-import { Connection, type ConnectionOptions } from "./connection.ts";
+import { openPostgres } from "./postgres.ts";
+import type { PostgresOptions } from "./config.ts";
+import { Connection, Scans } from "./connection.ts";
 import { SqlDriverError } from "./errors.ts";
 import type { Column, WireValue } from "./types.ts";
 import { outputValue, reorderParameters, safeInteger, type OutputContract } from "./values.ts";
 import { appendRowid, baselineTables, defaultMetadata, scalarProjections, eachProjections, scriptWithHistory, type MetadataProvider } from "./metadata.ts";
 
 type Plan = { translation: Translation; sql: string; hidden: number; outputs: Record<number, OutputContract> };
-type Options = ConnectionOptions & { tables?: TableShape[]; metadata?: MetadataProvider; single?: boolean };
+type Options = { dir: string; connection: PostgresOptions; deadlineMillis?: number; tables?: TableShape[]; metadata?: MetadataProvider; single?: boolean };
 /** Every immediate transaction in every omem process takes this lock ("omem" in ASCII). */
 export const WRITER_LOCK_KEY = 0x6f6d656d;
 
@@ -28,8 +30,7 @@ export class PostgresDriver implements DbEngine {
   private readonly options: Options;
   private readonly writer: Connection;
   private readonly readers?: Readers<Connection>;
-  private readonly scans = new Set<Connection>();
-  private idleScan?: Connection;
+  private readonly scans = new Scans(() => this.connect());
   private readonly tables: TableShape[];
   private readonly metadata: MetadataProvider;
   private readonly cache = new Map<string, Plan>();
@@ -40,11 +41,15 @@ export class PostgresDriver implements DbEngine {
 
   constructor(options: Options) {
     this.options = options;
-    this.writer = new Connection(options);
+    this.writer = this.connect();
     // A serial reader process sets a per-job statement_timeout on its session.
-    if (!options.single) this.readers = new Readers(() => new Connection(options));
+    if (!options.single) this.readers = new Readers(() => this.connect());
     this.tables = [...baselineTables, ...(options.tables ?? [])].filter((table, index, tables) => tables.findLastIndex(t => t.name === table.name) === index);
     this.metadata = options.metadata ?? defaultMetadata;
+  }
+  private connect() {
+    const { dir, connection, deadlineMillis } = this.options;
+    return new Connection(signal => openPostgres(dir, connection, signal), deadlineMillis);
   }
   get transaction() { return this.writer.transaction; }
   get inTx() { return this.transaction !== "idle"; }
@@ -98,42 +103,21 @@ export class PostgresDriver implements DbEngine {
     }
     return this.writer.ask("write", sql, () => this.query(this.writer, how, sql, params));
   }
-  /** Each live portal owns its connection, including when the consumer starts a nested scan. One is kept for the next scan. */
-  async *scan(sql: string, params: SqlParams) {
+  scan(sql: string, params: SqlParams) {
     if (this.closing) throw new SqlDriverError("disconnected");
     const plan = this.plan(sql), values = reorderParameters(plan.translation.parameters, params);
-    const conn = this.idleScan ?? new Connection(this.options);
-    this.idleScan = undefined;
-    this.scans.add(conn);
-    try {
-      const cursor = await conn.ask("scan", sql, () => conn.call(t => t.cursor(plan.sql, values)));
-      try {
-        for (;;) {
-          const batch = await conn.ask("scan", sql, async () => rows(cursor.columns, await conn.call(() => cursor.read(256)), plan));
-          if (!batch.length) break;
-          yield batch;
-        }
-      } finally {
-        if (conn.connected) await conn.ask("scan", sql, () => conn.call(() => cursor.close()));
-      }
-    } finally {
-      this.scans.delete(conn);
-      if (this.closing || this.idleScan || !conn.connected) await conn.close();
-      else this.idleScan = conn;
-    }
+    return this.scans.rows(sql, t => t.cursor(plan.sql, values), (columns, data) => rows(columns, data, plan));
   }
   queued() { return { ...(this.readers?.queued() ?? { reads: 0, readers: [] }), writer: this.writer.load }; }
   close() {
-    return this.closing ??= Promise.all([this.writer.close(), this.readers?.close(), this.idleScan?.close(), ...Array.from(this.scans, s => s.close())]).then(() => {});
+    return this.closing ??= Promise.all([this.writer.close(), this.readers?.close(), this.scans.close()]).then(() => {});
   }
 
   /** Explicit session operations for schema management and driver scripts. */
   async setStatementTimeout(ms: number) {
     // Scans have a session of their own. The next one starts with this limit.
     this.options.connection.statement_timeout = ms;
-    const idle = this.idleScan;
-    this.idleScan = undefined;
-    await idle?.close();
+    await this.scans.renew();
     await this.native(`set statement_timeout = ${ms}`);
   }
   native(sql: string, values: WireValue[] = []): Promise<SqlRow[]> {

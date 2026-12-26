@@ -6,24 +6,35 @@ import type { PostgresTextState } from "../../../context/search/postgres/postgre
 import { recordIncident } from "../../base/diagnostics/incidents.ts";
 import type { Config } from "../../../core/config.ts";
 import { databaseSelection, postgresOptions } from "./config.ts";
-import { driverDirectory, inspectDriver, installDriver, type DriverCheck } from "./dependencies.ts";
+import { driverDirectory, inspectDriver, installDriver, mysqlManifest, postgresManifest, type DriverCheck } from "./dependencies.ts";
 import { PostgresDriver } from "./index.ts";
-import { postgresDriver } from "./open.ts";
+import { mysqlDriver, postgresDriver } from "./open.ts";
+import { migrateMysql } from "./mysql-schema.ts";
 import { initSchema, migrateSchema, readSchemaState, requiredVersion, type SchemaState } from "./schema.ts";
 import { choosePostgresTextRanking } from "../../../context/search/postgres/postgres-text-ranking.ts";
 import baselineCheck from "../../../../drivers/postgres/baseline-check.json" with { type: "json" };
 
 export function driverStatus(config: Pick<Config, "database">, home: string): DriverCheck | undefined {
-  if (databaseSelection(config.database).backend !== "postgres") return undefined;
+  const { backend } = databaseSelection(config.database);
+  if (backend === "sqlite") return undefined;
+  const manifest = backend === "mysql" ? mysqlManifest : postgresManifest;
   // Health asks this while the service runs: a broken installation is reported, never thrown.
-  try { return inspectDriver(driverDirectory(home)); }
+  try { return inspectDriver(driverDirectory(home, process.env, manifest), manifest); }
   catch (error) { const message = (error as Error).message; return { ready: false, packages: [], problems: [message], message, command: "" }; }
 }
 /** Only an explicitly selected backend may trigger networking during upgrade/setup. */
 export function upgradeDriver(config: Pick<Config, "database">, home: string) {
   const status = driverStatus(config, home);
   if (!status || status.ready) return false;
-  installDriver(driverDirectory(home)); return true;
+  const manifest = databaseSelection(config.database).backend === "mysql" ? mysqlManifest : postgresManifest;
+  installDriver(driverDirectory(home, process.env, manifest), { manifest }); return true;
+}
+export async function migrateDatabase(config: Pick<Config, "database">, home: string) {
+  if (databaseSelection(config.database).backend === "mysql") {
+    const driver = mysqlDriver(home, config);
+    try { return await migrateMysql(driver); } finally { await driver.close(); }
+  }
+  return migratePostgres(config, home);
 }
 export async function checkPostgres(config: Pick<Config, "database">, home: string) {
   const { connection, deadlineMillis } = postgresOptions(config.database, home);
