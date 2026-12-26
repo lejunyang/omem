@@ -1,70 +1,20 @@
-import { seqMap } from "../src/core/seq.ts";
-import { openDb, sqliteAll, sqliteOne, type Db } from "../src/core/db.ts";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import type { Db } from "../src/core/db.ts";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { collectInventory } from "./sql-inventory.ts";
-import { translate, type TableShape } from "../src/kernel/db/sql-dialect/index.ts";
+import { translate } from "../src/kernel/db/sql-dialect/index.ts";
 import { tokenize, isCode, word, identifier } from "../src/kernel/db/sql-dialect/lexer.ts";
 import { generateTriggers } from './sql-pg-triggers.ts';
-import { modules } from "../src/kernel/modules/host.ts";
-import { MODULE_VERSIONS_TABLE } from "../src/kernel/modules/migrations.ts";
-export const quoteName = (name: string) => `"${name.replaceAll('"', '""')}"`;
-interface Column { name: string; type: string; notnull: number; dflt_value: string | null; pk: number }
-interface Index { name: string; unique: number; origin: string; partial: number; columns: Array<{ seqno: number; cid: number; name: string | null }>; sql: string | null }
-interface ForeignKey { id: number; seq: number; table: string; from: string; to: string | null; on_update: string; on_delete: string; match: string }
-export interface CheckTable extends TableShape { sqliteSql: string; columnInfo: Column[]; indexes: Index[]; foreignKeys: ForeignKey[]; checks: string[]; virtual: boolean }
-export interface SchemaObject { name: string; kind: "table" | "index" | "foreign-key" | "view"; sql: string; unsupported: string[] }
-export interface DeferredObject { name: string; table: string; sql: string }
-export interface CheckSchema { tables: CheckTable[]; views?: TableShape[]; objects: SchemaObject[]; jsonColumns: Array<{ table: string; column: string }>; notes: string[]; triggers: string[]; deferred: DeferredObject[]; version: number }
-function checks(sql: string): string[] {
-  const tokens = tokenize(sql).tokens.filter(isCode), result: string[] = [];
-  for (let i = 0; i < tokens.length; i++) if (word(tokens[i]) === "check" && tokens[i + 1]?.text === "(") {
-    let depth = 1, end = i + 2;
-    for (; end < tokens.length; end++) { if (tokens[end].text === "(") depth++; else if (tokens[end].text === ")" && --depth === 0) break; }
-    result.push(sql.slice(tokens[i + 1].end, tokens[end].start)); i = end;
-  }
-  return result;
-}
-/** Introspection of a fully migrated fresh SQLite file; no migration text parser. */
+import { inspectSchema as inspectSqlite, quoteName, pgType, foreignKeys, freshSchema, moduleVersions, columnCatalogue, baselineFiles, type CheckSchema, type CheckTable, type SchemaObject } from "./sql-schema.ts";
+export { quoteName, pgType, JSON_COLUMNS_WITHOUT_DEFAULT, JSON_TEXT_COLUMNS, isJsonColumn, type CheckSchema, type CheckTable, type SchemaObject, type DeferredObject } from "./sql-schema.ts";
+
 export async function inspectSchema(db: Db): Promise<CheckSchema> {
-  const catalogue = await sqliteAll<{ type: string; name: string; tbl_name: string; sql: string | null }>(db, "select type,name,tbl_name,sql from sqlite_schema order by type,name");
-  const kinds = await sqliteAll<{ name: string; type: string }>(db, "pragma table_list");
-  const tables: CheckTable[] = [], notes: string[] = [], jsonColumns: CheckSchema["jsonColumns"] = [];
-  for (const row of catalogue.filter(r => r.type === "table" && r.name !== MODULE_VERSIONS_TABLE && !r.name.startsWith("sqlite_") && kinds.find(k => k.name === r.name)?.type !== "shadow")) {
-    const columnInfo = await sqliteAll<Column>(db, `pragma table_info(${quoteName(row.name)})`);
-    const indexes = await seqMap(await sqliteAll<Omit<Index, "columns" | "sql">>(db, `pragma index_list(${quoteName(row.name)})`), async index => ({ ...index,
-      columns: await sqliteAll<Index["columns"][number]>(db, `pragma index_info(${quoteName(index.name)})`), sql: catalogue.find(r => r.name === index.name)?.sql ?? null,
-    }));
-    const primaryKey = columnInfo.filter(c => c.pk).sort((a, b) => a.pk - b.pk).map(c => c.name);
-    const virtual = kinds.find(k => k.name === row.name)?.type === "virtual";
-    const noRowid = tokenize(row.sql ?? "").tokens.filter(isCode).some((t, n, ts) => word(t) === "without" && word(ts[n + 1]) === "rowid");
-    const alias = primaryKey.length === 1 && columnInfo.find(c => c.name === primaryKey[0])?.type.toUpperCase() === "INTEGER" && !noRowid && !indexes.some(i => i.origin === "pk") ? primaryKey[0] : "rowid";
-    const uniqueKeys = indexes.filter(i => i.unique && !i.partial && i.columns.every(c => c.name !== null)).map(i => i.columns.map(c => c.name!));
-    tables.push({ name: row.name, columns: columnInfo.map(c => c.name), columnTypes: Object.fromEntries(columnInfo.map(c => [c.name, pgType(c.type)])), primaryKey, uniqueKeys, rowid: noRowid ? undefined : alias,
-      sqliteSql: row.sql ?? "", columnInfo, indexes, foreignKeys: await sqliteAll<ForeignKey>(db, `pragma foreign_key_list(${quoteName(row.name)})`), checks: checks(row.sql ?? ""), virtual });
-    for (const c of columnInfo) if (isJsonColumn(row.name, c)) { jsonColumns.push({ table: row.name, column: c.name }); tables.at(-1)!.columnTypes![c.name] = "jsonb"; }
-    const jsonText = columnInfo.filter(c => JSON_TEXT_COLUMNS[row.name]?.[c.name]).map(c => c.name);
-    if (jsonText.length) tables.at(-1)!.jsonText = jsonText;
-  }
-  // REPLACE's translation depends on the table's triggers and on foreign keys pointing at it.
-  for (const row of catalogue.filter(r => r.type === "trigger")) {
-    const table = tables.find(t => t.name === row.tbl_name), event = tokenize(row.sql ?? "").tokens.filter(isCode).map(t => word(t)).find(w => ["insert", "update", "delete"].includes(w));
-    if (table && event && !table.triggers?.includes(event)) (table.triggers ??= []).push(event);
-  }
-  for (const child of tables) for (const fk of child.foreignKeys) {
-    const parent = tables.find(t => t.name === fk.table);
-    if (parent && !parent.referencedBy?.some(r => r.table === child.name && r.onDelete === fk.on_delete.toLowerCase())) (parent.referencedBy ??= []).push({ table: child.name, onDelete: fk.on_delete.toLowerCase() });
-  }
-  for (const table of tables) table.triggers?.sort();
-  const schema: CheckSchema = { tables, objects: [], jsonColumns, notes, triggers: catalogue.filter(r => r.type === "trigger").map(r => r.name),
-    deferred: catalogue.filter(r => r.type === "trigger" || tables.some(t => t.virtual && t.name === r.name)).map(r => ({ name: r.name, table: r.tbl_name, sql: r.sql! })),
-    version: (await sqliteOne<{ user_version: number }>(db, "pragma user_version"))!.user_version };
+  const { schema, views } = await inspectSqlite(db);
+  const { tables, notes, jsonColumns } = schema;
   schema.objects = schemaObjects(schema);
-  schema.views = await seqMap(catalogue.filter(r => r.type === "view"), async r => ({ name: r.name, columns: (await sqliteAll<Column>(db, `pragma table_info(${quoteName(r.name)})`)).map(c => c.name), primaryKey: [], uniqueKeys: [] }));
-  for (const row of catalogue.filter(r => r.type === "view")) {
-    const result = translate(row.sql!, "postgres", { tables: [...tables, ...schema.views] });
+  for (const row of views) {
+    const result = translate(row.sql!, "postgres", { tables: [...tables, ...schema.views!] });
     schema.objects.push({ name: row.name, kind: "view", sql: result.sql, unsupported: result.unsupported.map(e => e.code) });
   }
   notes.push(`INTEGER→bigint，REAL/FLOAT/DOUBLE→double precision，BLOB→bytea，NUMERIC→numeric，TEXT→text；${jsonColumns.length} 个 JSON 列→jsonb（见 isJsonColumn）。`);
@@ -74,38 +24,6 @@ export async function inspectSchema(db: Db): Promise<CheckSchema> {
   notes.push("索引使用最终 sqlite_schema 定义，表达式/条件索引和视图走翻译；安装失败逐项保留，绝不补占位视图掩盖缺失。");
   notes.push("FTS5 虚拟表和影子表不建；80 个 AFTER 行级触发器由 triggers.sql 安装，完整来源与状态列入 deferred.json。检查不创建占位 FTS 表。");
   return schema;
-}
-/**
- * JSON columns are jsonb on PostgreSQL. A TEXT column with a '{}' / '[]' default is one, as are the columns
- * below that have no such default but only ever hold JSON (checked against the writing code and a real
- * database: no value that is not JSON). Two JSON columns stay text (JSON_TEXT_COLUMNS): agent and tool output,
- * which had the escapes jsonb refuses; writes into any JSON column take those out (driver `jsonbSafe`).
- */
-export const JSON_COLUMNS_WITHOUT_DEFAULT: Readonly<Record<string, readonly string[]>> = {
-  archive_rules: ["body"], asks: ["args", "context", "ui", "value"], attention_rules: ["body"], code_checkpoints: ["heads"],
-  code_refs: ["bindings"], code_tasks: ["options"], design_revisions: ["body"], digest_jobs: ["body"],
-  item_changes: ["refs", "sources", "added"], item_flow_reviews: ["review"], item_flow_rounds: ["stages"], item_flows: ["definition", "changes"],
-  item_repairs: ["snapshot"], item_update_proposals: ["source_refs"], items: ["watch", "now"], metrics: ["view"],
-  plugin_records: ["data"], profile_proposals: ["body"], review_findings: ["revised", "external"], reviews: ["change_points"],
-  rules: ["trigger", "conditions", "actions", "temporary", "origin"], runs: ["ai", "scope", "trigger"], study_findings: ["trials"],
-  ui_views: ["components"], wiki_spaces: ["sample", "proposal"],
-};
-/** JSON in text on purpose, with the reason. */
-export const JSON_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  runs: { output: "回答和工具输出原样写进来，备份库里有 jsonb 拒收的 \\u0000；写入时已按 jsonbSafe 处理，列留 text，升级时不重写这张大表" },
-  run_events: { data: "工具输出原样写进来，备份库里有 jsonb 拒收的 \\u0000 和落单的代理项；写入时已按 jsonbSafe 处理，列留 text，升级时不重写这张最大的表" },
-};
-export function isJsonColumn(table: string, c: { name: string; type: string; dflt_value: string | null }): boolean {
-  if (!c.type.toLowerCase().includes("text") || JSON_TEXT_COLUMNS[table]?.[c.name]) return false;
-  return ["'{}'", "'[]'"].includes(c.dflt_value ?? "") || !!JSON_COLUMNS_WITHOUT_DEFAULT[table]?.includes(c.name);
-}
-export function pgType(type: string): string {
-  const upper = type.toUpperCase();
-  if (upper.includes("INT")) return "bigint";
-  if (/CHAR|CLOB|TEXT/.test(upper)) return "text";
-  if (upper.includes("BLOB") || !upper) return "bytea";
-  if (/REAL|FLOA|DOUB/.test(upper)) return "double precision";
-  return "numeric";
 }
 /** `jsonb = false` renders the JSON columns as text: the static check's comparison (`sql-pg-check.ts --jsonb`). */
 export function schemaObjects(schema: CheckSchema, jsonb = true): SchemaObject[] {
@@ -139,14 +57,8 @@ export function schemaObjects(schema: CheckSchema, jsonb = true): SchemaObject[]
       const result = translate(index.sql!, "postgres", { tables }); objects.push({ name: index.name, kind: "index", sql: result.sql, unsupported: result.unsupported.map(e => e.code) });
     }
   }
-  for (const table of tables.filter(t => !t.virtual)) {
-    for (const id of new Set(table.foreignKeys.map(f => f.id))) {
-      const group = table.foreignKeys.filter(f => f.id === id).sort((a, b) => a.seq - b.seq), first = group[0];
-      const target = tables.find(t => t.name === first.table);
-      const to = group.map((f, n) => f.to ?? target?.primaryKey[n]);
-      const sql = `alter table ${quoteName(table.name)} add foreign key (${group.map(f => quoteName(f.from)).join(",")}) references ${quoteName(first.table)}${to.every(Boolean) ? ` (${to.map(c => quoteName(c!)).join(",")})` : ""} on update ${first.on_update} on delete ${first.on_delete}`;
-      objects.push({ name: `${table.name}.fk${id}`, kind: "foreign-key", sql, unsupported: [] });
-    }
+  for (const { table, name, clause } of foreignKeys(tables)) {
+    objects.push({ name, kind: "foreign-key", sql: `alter table ${quoteName(table)} add ${clause}`, unsupported: [] });
   }
   return objects;
 }
@@ -176,17 +88,12 @@ function rowidReferences(sql: string, tables: CheckTable[]): { names: Set<string
 
 /** Deliverable baseline, generated solely from the final catalogue of a fresh migrated file. */
 export async function generateBaseline(root: string): Promise<Record<string, string>> {
-  const dir = mkdtempSync(join(tmpdir(), "omem-pg-schema-"));
-  let schema: CheckSchema;
-  try {
-    const db = openDb(join(dir, "fresh.sqlite"));
-    try { schema = await inspectSchema(db); } finally { db.close(); }
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const schema = await freshSchema(inspectSchema);
   const unsupported = schema.objects.filter(o => o.unsupported.length);
   if (unsupported.length) throw new Error(`基线仍有未翻译对象：${JSON.stringify(unsupported)}`);
   const header = `-- 由 node scripts/sql-pg-schema.ts 生成；不要手改。\n-- SQLite 最终结构版本 ${schema.version}；PostgreSQL 16+。先安装 compat.sql。\n`;
   const baseline = header + "begin;\n" + schema.objects.map(o => `\n-- ${o.kind}: ${o.name}\n${o.sql};\n`).join("") + "\ncommit;\n"
-    + `-- 模块结构版本 ${modules().map(m => `${m.id}=${m.migrations?.length ?? 0}`).join(",")}\n`;
+    + moduleVersions();
   const inventory = collectInventory(root);
   const uses = inventory.statements.filter(e => e.origin !== "migration" && e.kind !== "ddl" && e.sqlite.includes("rowid"));
   const mapped = uses.map(entry => ({ entry, ...rowidReferences(entry.sql, schema.tables) }));
@@ -194,11 +101,7 @@ export async function generateBaseline(root: string): Promise<Record<string, str
     references: mapped.filter(e => e.names.has(t.name)).map(({ entry: e }) => ({ file: e.file, line: e.line, static: e.static })) }));
   const deferred = JSON.stringify({ sqliteVersion: schema.version, objects: schema.deferred.map(o => ({ ...o, ...deferredPurpose(o.name, o.table), status: schema.triggers.includes(o.name) ? 'implemented' : 'deferred', ...(schema.triggers.includes(o.name) ? { postgres: 'triggers.sql' } : {}) })), rowids,
     unresolvedRowidReferences: mapped.filter(e => e.unresolved).map(({ entry: e }) => ({ file: e.file, line: e.line, sql: e.sql })) }, null, 2) + "\n";
-  // One relation per line: adding a column changes one line, and the file stays a third of the indented size.
-  const columns = "[\n" + [...schema.tables, ...(schema.views ?? [])].map(({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, columnInfo, checks, indexes, triggers, referencedBy, jsonText }) => JSON.stringify({ name, columns, primaryKey, uniqueKeys, rowid, columnTypes, ...(jsonText ? { jsonText } : {}),
-    ...(columnInfo ? { columnInfo: columnInfo.map(({name,notnull}) => ({name,notnull})), checks } : {}),
-    ...(indexes ? { indexes: indexes.map(({ unique, partial, columns, sql }) => ({ unique, partial, columns, ...(unique ? {sql} : {}) })) } : {}),
-    ...(triggers?.length ? { triggers } : {}), ...(referencedBy?.length ? { referencedBy } : {}) })).join(",\n") + "\n]\n";
+  const columns = columnCatalogue(schema);
   return { "baseline.sql": baseline, "triggers.sql": generateTriggers(root, schema), "compat.sql": "-- 由 node scripts/sql-pg-schema.ts 从翻译层兼容函数生成；不要手改。\n" + readFileSync(join(root, "src/kernel/db/sql-dialect/compat.sql"), "utf8"), "deferred.json": deferred, "columns.json": columns };
 }
 function deferredPurpose(name: string, table: string): { module: string; purpose: string } {
@@ -230,8 +133,8 @@ function deferredPurpose(name: string, table: string): { module: string; purpose
   return { module: info[0], purpose: info[1] };
 }
 export async function writeBaseline(root: string): Promise<void> {
-  const files = await generateBaseline(root), dir = join(root, "schema/postgres"); mkdirSync(dir, { recursive: true });
-  for (const [name, content] of Object.entries(files)) writeFileSync(join(dir, name), content);
+  const files = await generateBaseline(root);
+  baselineFiles(join(root, "schema/postgres"), files, false);
   // The setup program ships a small list of required objects, independent of the schema files.
   const tables = [...files["baseline.sql"].matchAll(/^create table "([^"]+)"/gm)].map(m => m[1]);
   const functions = [...new Set([...files["compat.sql"].matchAll(/^create function omem_compat\.([a-z_]+)/gm)].map(m => m[1]))];
@@ -241,7 +144,7 @@ export async function writeBaseline(root: string): Promise<void> {
 }
 /** The committed files under schema/postgres/ that differ from what the generator would write now. */
 async function staleFiles(root: string): Promise<string[]> {
-  return Object.entries(await generateBaseline(root)).filter(([name, content]) => !readFileSync(join(root, "schema/postgres", name)).equals(Buffer.from(content, "utf8"))).map(([name]) => name);
+  return baselineFiles(join(root, "schema/postgres"), await generateBaseline(root), true);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");

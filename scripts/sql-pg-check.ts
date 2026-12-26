@@ -1,8 +1,8 @@
-import { spawn, spawnSync, execFileSync, type ChildProcess } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { createHash, randomBytes } from "node:crypto";
-import { createServer, type AddressInfo } from "node:net";
+import { randomBytes } from "node:crypto";
+import { ownServer, copyTemplate, freeLoopbackPort } from "./sql-temp-server.ts";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { openDb } from "../src/core/db.ts";
@@ -40,52 +40,6 @@ function clusterSettings(overrides: string[] = []): string[] {
   const replaced = new Set(overrides.map(name));
   return [...CLUSTER_SETTINGS.filter(line => !replaced.has(name(line))), ...overrides];
 }
-/** Asks the OS for a currently unused loopback port; the start loop retries if another process takes it first. */
-async function freeLoopbackPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((done, fail) => { server.once("error", fail); server.listen(0, "127.0.0.1", done); });
-  const { port } = server.address() as AddressInfo;
-  await new Promise<void>(done => server.close(() => done()));
-  return port;
-}
-/**
- * Windows has no catchable SIGTERM: a hard-killed parent would leave postgres.exe running.
- * This detached watcher stops the cluster and removes its directory once the owning process is gone;
- * a normal cleanup kills it first, and it also exits on its own when the directory disappears.
- */
-const WATCHDOG = `const {existsSync,rmSync}=require("node:fs"),{execFileSync}=require("node:child_process");
-const [parent,pgCtl,data,dir]=process.argv.slice(1);
-const alive=()=>{try{process.kill(Number(parent),0);return true;}catch(e){return e.code==="EPERM";}};
-const timer=setInterval(()=>{
-  if(!existsSync(dir)){clearInterval(timer);return;}
-  if(alive())return;
-  clearInterval(timer);
-  try{if(existsSync(data+"/postmaster.pid"))execFileSync(pgCtl,["-D",data,"-m","immediate","-w","-t","15","stop"],{stdio:"ignore",timeout:20000,windowsHide:true});}catch{}
-  try{rmSync(dir,{recursive:true,force:true,maxRetries:20,retryDelay:100});}catch{}
-},250);`;
-/**
- * Starts the watchdog through a short-lived intermediate process, so it is no longer a descendant once
- * the intermediate exits and `taskkill /T` on the test runner cannot take it down with the rest of the tree.
- * The pid goes through a file: inherited stdio pipes would outlive the intermediate.
- */
-const LAUNCHER = `const {spawn}=require("node:child_process"),{writeFileSync}=require("node:fs");
-const [code,...args]=process.argv.slice(1);
-const child=spawn(process.execPath,["-e",code,...args],{detached:true,stdio:"ignore",windowsHide:true});
-child.unref();writeFileSync(args[3]+"/watchdog.pid",String(child.pid));`;
-/**
- * initdb takes ~8 s on Windows. Each install of the tools gets one pristine cluster in the temp directory
- * (never started, no password), built atomically by rename; every instance copies it and sets its own password.
- */
-function windowsTemplate(tools: PgTools): string {
-  const root = join(tmpdir(), `omem-pg-template-${createHash("sha256").update(resolve(tools.initdb)).digest("hex").slice(0, 16)}`);
-  if (existsSync(join(root, "data", "PG_VERSION"))) return join(root, "data");
-  const build = mkdtempSync(join(tmpdir(), "omem-pg-template-build-"));
-  try {
-    execFileSync(tools.initdb, ["-D", join(build, "data"), "--no-locale", "--encoding=UTF8", "--auth=trust", "-U", "postgres"], { stdio: "pipe", timeout: 60000, windowsHide: true });
-    try { renameSync(build, root); } catch { if (!existsSync(join(root, "data", "PG_VERSION"))) throw new Error("临时实例模板生成失败"); }
-  } finally { rmSync(build, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
-  return join(root, "data");
-}
 /** Restarts an owned cluster (keeps its port and settings). On Windows postgres.exe would inherit piped stdio and keep execFileSync waiting. */
 export function restartPostgres(tools: PgTools, pg: Pick<PgInstance, "dir">) {
   execFileSync(tools.pg_ctl, ["-D", join(pg.dir, "data"), "-l", join(pg.dir, "server.log"), "-m", "fast", "-w", "restart"], { stdio: process.platform === "win32" ? "ignore" : "pipe", timeout: 30000, windowsHide: true });
@@ -108,27 +62,15 @@ export async function startPostgres(tools: PgTools, options: PgStartOptions = {}
   const dir = mkdtempSync(join(tmpdir(), "omem-pg-")), data = join(dir, "data"), socket = dir;
   // Windows: loopback TCP only, scram with a random password; it is passed to psql in the environment, never argv.
   const password = windows ? randomBytes(24).toString("hex") : undefined;
-  let port: number | undefined, watchdog: number | undefined;
-  const children = new Set<ChildProcess>(); let cleaned = false;
+  let port: number | undefined;
   const pgEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("PG")));
-  const cleanup = () => {
-    if (cleaned) return;
-    // While this process lives and the directory exists the watchdog is still running, so its pid is still its own.
-    if (watchdog) try { process.kill(watchdog); } catch { /* already gone */ }
-    if (existsSync(join(data, "postmaster.pid"))) execFileSync(tools.pg_ctl, ["-D", data, "-m", "immediate", "-w", "-t", "15", "stop"], { stdio: "pipe", timeout: 20000, windowsHide: true });
-    // Windows releases the data files a moment after the server exits.
-    rmSync(dir, { recursive: true, force: true, maxRetries: windows ? 20 : 0, retryDelay: 100 }); cleaned = true;
-  };
-  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-  const handlers = signals.map((signal, n) => {
-    const handler = () => { for (const child of children) child.kill("SIGTERM"); try { cleanup(); } finally { process.exit([130, 143, 129][n]); } };
-    process.on(signal, handler); return handler;
-  });
+  const { children, stop } = ownServer(dir, { pid: "data/postmaster.pid", exe: tools.pg_ctl,
+    args: ["-D", data, "-m", "immediate", "-w", "-t", "15", "stop"] }, pgEnv);
   try {
     if (windows) {
-      spawnSync(process.execPath, ["-e", LAUNCHER, WATCHDOG, String(process.pid), tools.pg_ctl, data, dir], { stdio: "ignore", windowsHide: true, env: pgEnv, timeout: 15000 });
-      watchdog = Number(readFileSync(join(dir, "watchdog.pid"), "utf8"));
-      cpSync(windowsTemplate(tools), data, { recursive: true });
+      copyTemplate(dir, "pg", tools.initdb, dest => {
+        execFileSync(tools.initdb, ["-D", dest, "--no-locale", "--encoding=UTF8", "--auth=trust", "-U", "postgres"], { stdio: "pipe", timeout: 60000, windowsHide: true });
+      });
       // The template has no password; set this cluster's own one in single-user mode (stdin, never argv) before it listens.
       const single = spawnSync(join(dirname(tools.initdb), "postgres.exe"), ["--single", "-D", data, "-c", "fsync=off", "postgres"], { input: `alter user postgres password '${password}';\n`, encoding: "utf8", timeout: 30000, windowsHide: true });
       if (single.status !== 0) throw new Error(`设置临时实例密码失败：${single.error ?? single.stderr}`);
@@ -190,16 +132,9 @@ export async function startPostgres(tools: PgTools, options: PgStartOptions = {}
       if ((output.stderr.match(/ERROR:/g) ?? []).length !== records.length) throw new Error(`未识别的 PostgreSQL 报错：${output.stderr}`);
       return errors;
     };
-    let stopped = false;
-    const stop = () => {
-      if (stopped) return; stopped = true;
-      for (const child of children) child.kill("SIGTERM");
-      try { cleanup(); } finally { signals.forEach((signal, n) => process.off(signal, handlers[n])); }
-    };
     return { dir, pid, connection, psql, prepare, useSchema, stop };
   } catch (error) {
-    for (const child of children) child.kill("SIGTERM");
-    try { cleanup(); } finally { signals.forEach((signal, n) => process.off(signal, handlers[n])); }
+    stop();
     throw error;
   }
 }
