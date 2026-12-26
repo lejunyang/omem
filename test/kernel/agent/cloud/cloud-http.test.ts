@@ -91,7 +91,7 @@ it.each([undefined, "local-test-token"])("keeps the global HTTP token local for 
   // Settings are read and written by section (auth/settings-sections.ts): this member was given the system section.
   await createUser(app, { id: "editor", name: "成员" });
   for (const capability of ["settings.system.view", "settings.system.edit"])
-    app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values('editor',?,'global','','allow','0','owner','0')").run(capability);
+    await run(app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by,updated_at) values('editor',?,'global','','allow','0','owner','0')", capability);
   const headers = { authorization: "Bearer " + await createApiToken(app, "editor", "test") };
   const server = await startServer(app, { host: "127.0.0.1", port: 0, quiet: true, secure: false });
   try {

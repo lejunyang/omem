@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { callTool } from "../../../../src/agents/tools.ts";
 import { setLarkClient } from "../../../../src/adapters/channels/lark/messages/lark-send.ts";
 import { startServer } from "../../../../src/app/http/server.ts";
-import { all, one, run } from "../../../../src/core/db.ts";
+import { all, one, run, exec } from "../../../../src/core/db.ts";
 import { createApiToken } from "../../../../src/core/users.ts";
 import * as oneshot from "../../../../src/kernel/agent/backends/oneshot.ts";
 import { createRun } from "../../../../src/kernel/agent/run/runs.ts";
@@ -225,7 +225,7 @@ it("升级前的“我的运行提醒”搬过来照常：同样的运行提醒�
   await run(app.db, "delete from rules where user_id is not null");
   await run(app.db, "insert into kv(key, value) values('personal_run_rules:lin', ?)", JSON.stringify({ seen: ["r1"], rules: [
     { id: "pr1", name: "编码失败", event: "run.failed", kinds: ["code"], enabled: true, lastAt: 1 }, { id: "pr2", name: "都告诉我", event: "run.done", kinds: [], enabled: false }] }));
-  app.db.exec(v325[0].slice(v325[0].indexOf("insert into rules")));
+  await exec(app.db, v325[0].slice(v325[0].indexOf("insert into rules")));
   expect(await all(app.db, "select key from kv where key like 'personal_run_rules:%'")).toEqual([]);
   const rules = (await ownRules(app, "lin")).rules;
   expect(rules.map((r) => [r.id, r.name, r.enabled, r.stopped])).toEqual([["pr1", "编码失败", true, null], ["pr2", "都告诉我", false, null]]);

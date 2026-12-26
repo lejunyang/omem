@@ -203,7 +203,7 @@ it("重排检测整体使用请求api，null清掉服务商引用，环境变量
 it("有知识设置编辑权的成员仍改不了向量和重排，也调用不了检测", async () => {
   const f = await fixture();
   await createUser(f.app, { id: "editor", name: "编辑", role: "admin" });
-  f.app.db.prepare("insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('editor','settings.knowledge.edit','global','','allow','0','owner')").run();
+  await run(f.app.db, "insert into member_capability_overrides(user_id,capability,scope_kind,scope_id,effect,created_at,created_by) values('editor','settings.knowledge.edit','global','','allow','0','owner')");
   const headers = { authorization: "Bearer " + await createApiToken(f.app, "editor") };
   for (const key of ["embeddings", "rerank"]) {
     expect((await f.server.inject({ method: "PUT", url: "/api/settings", headers, payload: { [key]: { provider: "api" } } })).statusCode).toBe(403);

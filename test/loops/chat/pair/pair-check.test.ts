@@ -15,6 +15,7 @@ import { testApp, readyHome } from "../../../helpers.ts";
 import { createUser, addMember } from "../../../../src/core/users.ts";
 import { createSpace } from "../../../../src/core/spaces.ts";
 import { recordLarkSent } from "../../../../src/adapters/channels/lark/cards/lark-feedback.ts";
+import { all, one } from "../../../../src/core/db.ts";
 
 it("checks disabled have no queries, promises, timers or runs", async () => {
   const app = await testApp();
@@ -68,7 +69,7 @@ describe("check after generation through fake ACP and MCP", async () => {
     const r = await ask(app, { userId: "owner", text: `项目 A 退款要多久？ @pair ${key} @ref src:${source.id} ${long ? "@long" : ""} ${suffix}` });
     threads.push(r.conversationId); return r;
   };
-  const children = (id: string, kind = "pair-check") => app.db.prepare("select id,status,output from runs where parent_id=? and kind=?").all(id, kind) as { id: string; status: string; output: string }[];
+  const children = async (id: string, kind = "pair-check") => await all<{ id: string; status: string; output: string }>(app.db, "select id,status,output from runs where parent_id=? and kind=?", id, kind);
   const settled = (id: string) => vi.waitFor(() => expect(pairForRun(app, id)).toBeUndefined(), { timeout: 15_000 });
   const messages = async (id: string) => (await conversationMessages(app, id)).filter(m => m.role === "assistant");
 
@@ -80,8 +81,8 @@ describe("check after generation through fake ACP and MCP", async () => {
       await setRunOutput(app, r.runId!, { stayQuiet: "这一轮选择不回" });
       go(`skip-${mode}`, "work");
     }
-    await waitForRun(app, r.runId!); expect(children(r.runId!)).toEqual([]);
-    expect(children(r.runId!, "pair-followup")).toEqual([]);
+    await waitForRun(app, r.runId!); expect(await children(r.runId!)).toEqual([]);
+    expect(await children(r.runId!, "pair-followup")).toEqual([]);
   });
   it.each(["followup", "hold"] as const)("pass in %s creates no revision or extra message", async deliver => {
     app.config.pairing.check.deliver = deliver;
@@ -89,7 +90,7 @@ describe("check after generation through fake ACP and MCP", async () => {
     await ready(key);
     expect(await messages(r.conversationId)).toHaveLength(deliver === "hold" ? 0 : 1);
     go(key); const work = await waitForRun(app, r.runId!); await settled(r.runId!);
-    expect(work.output.answer).toContain("原回答："); expect(children(r.runId!, "pair-followup")).toEqual([]);
+    expect(work.output.answer).toContain("原回答："); expect(await children(r.runId!, "pair-followup")).toEqual([]);
     expect(await messages(r.conversationId)).toHaveLength(1);
     expect(await pairChecks(app, r.runId!)).toHaveLength(5);
     expect(((await messages(r.conversationId))[0].meta as { pairing?: unknown }).pairing).toMatchObject({ checked: true, gaps: 0, must: 0, checkChanged: false });
@@ -99,8 +100,8 @@ describe("check after generation through fake ACP and MCP", async () => {
     const key = `must-${deliver}`, r = await begin(key);
     await ready(key); expect(await messages(r.conversationId)).toHaveLength(deliver === "hold" ? 0 : 1);
     go(key); await waitForRun(app, r.runId!); await settled(r.runId!);
-    expect(children(r.runId!, "pair-followup")).toHaveLength(1);
-    expect(children(r.runId!)).toHaveLength(1);
+    expect(await children(r.runId!, "pair-followup")).toHaveLength(1);
+    expect(await children(r.runId!)).toHaveLength(1);
     expect(await messages(r.conversationId)).toHaveLength(deliver === "hold" ? 1 : 2);
     expect((await messages(r.conversationId)).at(-1)!.text).toBe(deliver === "hold" ? "退款需要七天。" : "补充：退款需要七天。");
     expect((await pairChecks(app, r.runId!)).find(g => g.result === "no")).toMatchObject({ state: "delivered", changed: 1 });
@@ -115,15 +116,15 @@ describe("check after generation through fake ACP and MCP", async () => {
   it("minor is recorded without a revision", async () => {
     const r = await begin("minor", "@check-minor"); await ready("minor"); go("minor");
     await waitForRun(app, r.runId!); await settled(r.runId!);
-    expect(children(r.runId!, "pair-followup")).toEqual([]); expect(await messages(r.conversationId)).toHaveLength(1);
+    expect(await children(r.runId!, "pair-followup")).toEqual([]); expect(await messages(r.conversationId)).toHaveLength(1);
     expect((await pairChecks(app, r.runId!)).find(g => g.result === "no")).toMatchObject({ severity: "minor", state: "dropped", changed: null });
   });
   it("waits for the original Feishu receipt before sending a check supplement", async () => {
     const r = await ask(app, { userId: "owner", channel: "lark", text: `项目 A 退款要多久 @pair check-receipt @long` });
     threads.push(r.conversationId);
     await waitForRun(app, r.runId!); await ready("check-receipt"); go("check-receipt");
-    await waitForRun(app, children(r.runId!)[0].id);
-    expect(children(r.runId!, "pair-followup")).toEqual([]);
+    await waitForRun(app, (await children(r.runId!))[0].id);
+    expect(await children(r.runId!, "pair-followup")).toEqual([]);
     const send = vi.fn(async (..._args: unknown[]) => {}), remove = registerThreadSender("lark", send);
     try {
       await recordLarkSent(app, { messageId: "check-original", runId: r.runId!, conversationId: r.conversationId, purpose: "answer", bot: "main" });
@@ -138,9 +139,9 @@ describe("check after generation through fake ACP and MCP", async () => {
     const r = await ask(app, { userId: member.id, spaceId: space.id, text: `项目 A 退款要多久 @pair check-member @long @ref src:${source.id} @check-pass` });
     threads.push(r.conversationId);
     await waitForRun(app, r.runId!); await ready("check-member");
-    const checker = children(r.runId!)[0];
-    expect(app.db.prepare("select user_id,scope from runs where id=?").get(checker.id))
-      .toEqual(app.db.prepare("select user_id,scope from runs where id=?").get(r.runId!));
+    const checker = (await children(r.runId!))[0];
+    expect(await one(app.db, "select user_id,scope from runs where id=?", checker.id))
+      .toEqual(await one(app.db, "select user_id,scope from runs where id=?", r.runId!));
     const calls = readFileSync(join(home, "pair-tools.jsonl"), "utf8").split("\n").filter(Boolean).map(s => JSON.parse(s));
     expect(calls.find(c => c.key === "check-member" && c.check && c.name === "read_source").result.isError).toBe(true);
     go("check-member"); await settled(r.runId!); app.config.pairing.check.members = false;
@@ -156,10 +157,10 @@ describe("check after generation through fake ACP and MCP", async () => {
     app.config.pairing.scout.enabled = true; app.config.pairing.check.deliver = deliver;
     const key = `both-${deliver}`, r = await begin(key);
     await ready(key, "scout"); await ready(key);
-    go(key); await waitForRun(app, children(r.runId!)[0].id);
-    expect(children(r.runId!, "pair-followup")).toEqual([]);
+    go(key); await waitForRun(app, (await children(r.runId!))[0].id);
+    expect(await children(r.runId!, "pair-followup")).toEqual([]);
     go(key, "scout"); await waitForRun(app, r.runId!); await settled(r.runId!);
-    expect(children(r.runId!, "pair-followup")).toHaveLength(1);
+    expect(await children(r.runId!, "pair-followup")).toHaveLength(1);
     const revisions = readFileSync(join(home, "pair-revisions.jsonl"), "utf8").split("\n").filter(Boolean).map(s => JSON.parse(s));
     const prompt = revisions.find(r => r.key === key).prompt;
     expect(prompt).toContain("这条规则限定退款需要七天"); expect(prompt).toContain("清单 2 [must]");
@@ -185,19 +186,19 @@ describe("check after generation through fake ACP and MCP", async () => {
     app.config.pairing.check.deliver = "hold";
     const r = await begin("failed", "@check-fail"); await ready("failed"); go("failed");
     expect((await waitForRun(app, r.runId!)).output.answer).toContain("原回答：");
-    expect(children(r.runId!, "pair-followup")).toEqual([]);
-    expect((await waitForRun(app, children(r.runId!)[0].id)).status).toBe("failed");
+    expect(await children(r.runId!, "pair-followup")).toEqual([]);
+    expect((await waitForRun(app, (await children(r.runId!))[0].id)).status).toBe("failed");
   });
   it("stop cancels a check after the original answer", async () => {
     const r = await begin("stop-check"); await waitForRun(app, r.runId!); await ready("stop-check");
     await receive(app, { userId: "owner", conversationId: r.conversationId, text: "/stop", channel: "web" });
-    expect((await waitForRun(app, children(r.runId!)[0].id)).status).toBe("cancelled");
-    expect(children(r.runId!, "pair-followup")).toEqual([]);
+    expect((await waitForRun(app, (await children(r.runId!))[0].id)).status).toBe("cancelled");
+    expect(await children(r.runId!, "pair-followup")).toEqual([]);
   });
   it("a new question stops the old check", async () => {
     const r = await begin("old-check"); await waitForRun(app, r.runId!); await ready("old-check");
     const next = await ask(app, { userId: "owner", conversationId: r.conversationId, text: "继续查账单 @pair new-check @long @check-pass" });
     await waitForRun(app, next.runId!); await ready("new-check"); go("new-check");
-    expect((await waitForRun(app, children(r.runId!)[0].id)).status).toBe("cancelled"); await settled(next.runId!);
+    expect((await waitForRun(app, (await children(r.runId!))[0].id)).status).toBe("cancelled"); await settled(next.runId!);
   });
 });
