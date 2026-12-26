@@ -38,8 +38,9 @@ const picked = ref<string[]>([]);
 const focus = ref("");
 const scope = ref<"space" | "all">("all");
 
-function cardQuery(params: Record<string, string> = {}) {
+function cardQuery(params: Record<string, string> = {}, asOf = "") {
   const query = new URLSearchParams(params);
+  if (asOf) query.set("asOf", asOf);
   if (scope.value === "space") query.set("space", state.space);
   return query.size ? `?${query}` : "";
 }
@@ -50,19 +51,20 @@ const rating = ref(false);
 const reviewFailed = ref(false);
 const current = computed(() => due.value[0]);
 let reviewRequest = 0, listRequest = 0;
-let dueBy = "";
+let reviewAt = "", listAt = "";
+const listTotal = ref(0);
+type CardPage = { cards: Card[]; stats: typeof stats.value; asOf: string };
 
 async function loadReview() {
   const request = ++reviewRequest;
   loading.value = true;
   reviewFailed.value = false;
   try {
-    const query = cardQuery(dueBy ? { due: "1", dueBy } : { due: "1" });
-    const r = await get<{ cards: Card[]; stats: typeof stats.value; dueBy: string }>("/api/cards" + query);
+    const r = await get<CardPage>("/api/cards" + cardQuery({ due: "1" }, reviewAt));
     if (request !== reviewRequest) return;
     due.value = r.cards;
     stats.value = r.stats;
-    dueBy = r.dueBy;
+    reviewAt = r.asOf;
   } catch (e) {
     if (request === reviewRequest) reviewFailed.value = true;
     throw e;
@@ -74,20 +76,26 @@ async function loadReview() {
 async function loadAll(more = false) {
   const request = ++listRequest;
   loadingAll.value = true;
-  if (!more) all.value = [];
+  if (!more) {
+    all.value = [];
+    listAt = "";
+    listTotal.value = 0;
+  }
   try {
-    const query = cardQuery({ limit: "100", offset: String(all.value.length) });
-    const r = await get<{ cards: Card[]; stats: typeof stats.value }>("/api/cards" + query);
+    const query = cardQuery({ limit: "100", offset: String(all.value.length) }, listAt);
+    const r = await get<CardPage>("/api/cards" + query);
     if (request !== listRequest) return;
+    listAt = r.asOf;
+    listTotal.value = r.stats.total;
+    if (!more) stats.value.total = r.stats.total;
     all.value.push(...r.cards);
-    stats.value.total = r.stats.total;
   } finally {
     if (request === listRequest) loadingAll.value = false;
   }
 }
 
 function resetReview() {
-  dueBy = "";
+  reviewAt = "";
   due.value = [];
   flipped.value = false;
   done.value = 0;
@@ -262,7 +270,7 @@ const ratings = [
         </div>
       </VirtualList>
       <Skeleton v-if="loadingAll" :rows="3" />
-      <button v-else-if="all.length < stats.total" class="btn" @click="loadAll(true)">查看更多卡片（{{ all.length }} / {{ stats.total }}）</button>
+      <button v-else-if="all.length < listTotal" class="btn" @click="loadAll(true)">查看更多卡片（{{ all.length }} / {{ listTotal }}）</button>
     </section>
 
     <section v-else class="stack">

@@ -13,14 +13,14 @@ export function registerLearningRoutes(server: FastifyInstance, app: App) {
   // ------------------------------------------------------------------ learning
   server.get("/api/cards", async (req) => {
     const o = q(z.object({
-      space: z.string().optional(), due: z.string().optional(), dueBy: z.iso.datetime().optional(),
+      space: z.string().optional(), due: z.string().optional(), asOf: z.iso.datetime().optional(),
       limit: z.coerce.number().int().min(1).max(1000).optional(), offset: z.coerce.number().int().nonnegative().optional(),
     }), req.query);
-    const filter = { userId: who(req), spaceId: o.space };
-    if (!o.due) return { cards: await listCards(app, filter, o.limit, o.offset), stats: await studyStats(app, filter) };
-    // Keep the first batch's cutoff. A card rated "again" may fall due before a long round ends.
-    const dueBy = o.dueBy ? new Date(Math.min(Date.now(), Date.parse(o.dueBy))).toISOString() : now();
-    return { cards: await dueCards(app, filter, 50, dueBy), stats: await studyStats(app, filter, dueBy), dueBy };
+    // A later page must not shift when the tutor adds new cards or a reviewed card falls due again.
+    const asOf = o.asOf ? new Date(Math.min(Date.now(), Date.parse(o.asOf))).toISOString() : now();
+    const filter = { userId: who(req), spaceId: o.space, createdThrough: o.due ? undefined : asOf };
+    const cards = o.due ? await dueCards(app, filter, 50, asOf) : await listCards(app, filter, o.limit, o.offset);
+    return { cards, stats: await studyStats(app, filter, asOf), asOf };
   });
   server.post("/api/cards", async (req) => {
     const b = q(z.object({ space: z.string().default("personal"), front: z.string().min(1), back: z.string().default("") }), req.body);

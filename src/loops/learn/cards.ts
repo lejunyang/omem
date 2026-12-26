@@ -128,11 +128,12 @@ export async function getCard(app: App, id: string) {
   return toCard(r);
 }
 
-export type CardFilter = { spaceId?: string; userId: string; goalId?: string };
+export type CardFilter = { spaceId?: string; userId: string; goalId?: string; createdThrough?: string };
 function where(f: CardFilter, extra: string[] = []) {
   const w = [...extra];
   const p: string[] = [];
   if (f.spaceId) w.push("c.space_id = ?"), p.push(f.spaceId);
+  if (f.createdThrough) w.push("c.created_at <= ?"), p.push(f.createdThrough);
   if (f.goalId) {
     // Moving a goal leaves its old cards in their original space.
     w.push("c.goal_id = ?", "c.space_id = (select space_id from learn_goals where id = ? and user_id = ?)");

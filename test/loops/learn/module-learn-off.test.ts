@@ -87,16 +87,12 @@ it("全开沿用学习分组、角色、任务、权限和表顺序，首页与�
       values ('other', 'personal', '其他用户', '', '{}', '', '', 'learner'), ('elsewhere', 'practice', '其他空间', '', '{}', '', '', 'owner')`);
     for (const front of ["#include 的作用", "&#35; 表示什么"])
       expect((await server.inject({ method: "POST", url: "/api/cards", payload: { front } })).statusCode).toBe(200);
-    const first = (await server.inject("/api/cards?space=personal&limit=1000")).json();
-    const rest = (await server.inject("/api/cards?space=personal&offset=1000")).json();
-    expect(rest.cards).toHaveLength(3);
-    expect(new Set([...first.cards, ...rest.cards].map(c => c.id)).size).toBe(1003);
     const batch = (await server.inject("/api/cards?space=personal&due=1")).json();
     expect(batch.cards).toHaveLength(50);
     expect(batch.stats.due).toBe(1003);
-    expect(Date.parse(batch.dueBy)).toBeLessThanOrEqual(Date.now());
+    expect(Date.parse(batch.asOf)).toBeLessThanOrEqual(Date.now());
     await run(app.db, "update cards set due_at=? where id=?", "2020-01-01T00:00:00.000Z", batch.cards[0].id);
-    const round = (await server.inject("/api/cards?space=personal&due=1&dueBy=2020-01-02T00:00:00.000Z")).json();
+    const round = (await server.inject("/api/cards?space=personal&due=1&asOf=2020-01-02T00:00:00.000Z")).json();
     expect(round.stats.due).toBe(1);
     expect(round.cards).toHaveLength(1);
     const exported = await server.inject("/api/cards/export.txt?space=personal");
@@ -109,6 +105,14 @@ it("全开沿用学习分组、角色、任务、权限和表顺序，首页与�
     expect((await importText("\uFEFF" + exported.body + "# 备注\n")).json()).toEqual({ created: 0, skipped: 1003 });
     expect((await importText("例句\t释义\n\t缺少题面")).statusCode).toBe(400);
     expect(await one(app.db, "select id from cards where front = '例句'")).toBeUndefined();
+    const first = (await server.inject("/api/cards?space=personal&limit=1000")).json();
+    // A new card arrives between the first and second pages.
+    await run(app.db, `insert into cards(id, space_id, front, back, state, due_at, created_at, user_id)
+      values ('late', 'personal', '下一批', '', '{}', '', ?, 'owner')`, new Date(Date.parse(first.asOf) + 1).toISOString());
+    const rest = (await server.inject(`/api/cards?space=personal&offset=1000&asOf=${first.asOf}`)).json();
+    expect(rest.cards).toHaveLength(3);
+    expect(rest.stats.total).toBe(1003);
+    expect(new Set([...first.cards, ...rest.cards].map(c => c.id)).size).toBe(1003);
     syncModules(closed);
     await __testHandlers.get("brief")!({ app, run: briefRun, signal: new AbortController().signal, event() {}, output() {} });
     expect(tasks.at(-1)).not.toContain("张卡片到期待复习");
