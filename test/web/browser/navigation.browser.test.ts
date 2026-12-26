@@ -326,4 +326,30 @@ describe.skipIf(process.env.OMEM_TEST_BUILT_WEB !== "1")("网页切换与返回"
     await notifications();
     expect(calls.filter(p => p === "/api/me")).toHaveLength(1);
   });
+
+  it("保存材料时重复按快捷键只发一次，失败后保留内容能重试", async () => {
+    await notifications();
+    const saves: string[] = [];
+    page.on("request", r => { if (r.url().endsWith("/api/sources/text")) saves.push(r.postDataJSON().text); });
+    const first = await hold("/api/sources/text");
+    await page.keyboard.press("Control+j");
+    const dialog = page.getByRole("dialog", { name: "保存材料" });
+    const text = dialog.locator("textarea");
+    await text.press("Control+Enter");
+    expect(await dialog.count()).toBe(1);
+    await text.fill("下周四交付");
+    await text.press("Control+Enter");
+    await first.pending;
+    await dialog.press("Control+Enter");
+    expect(await text.isEditable()).toBe(false);
+    await first.reply({ error: "保存失败" }, 500);
+    expect(saves).toEqual(["下周四交付"]);
+    expect(await text.inputValue()).toBe("下周四交付");
+    const retry = await hold("/api/sources/text");
+    await text.fill("下周五交付");
+    await text.press("Meta+Enter");
+    await retry.reply({});
+    expect(await dialog.count()).toBe(0);
+    expect(saves).toEqual(["下周四交付", "下周五交付"]);
+  });
 });

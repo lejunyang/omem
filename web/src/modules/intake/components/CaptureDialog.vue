@@ -16,12 +16,13 @@ const files = ref<File[]>([]);
 const dragging = ref(false);
 const area = ref<HTMLTextAreaElement>();
 const isUrl = computed(() => /^https?:\/\/\S+$/.test(text.value.trim()));
+const canSave = computed(() => !busy.value && (!!text.value.trim() || files.value.length > 0));
 
 watch(
   () => state.capture,
   async (open) => {
     if (open) {
-      space.value = state.space;
+      if (!busy.value) space.value = state.space;
       await nextTick();
       area.value?.focus();
     }
@@ -30,9 +31,11 @@ watch(
 
 function onDrop(e: DragEvent) {
   dragging.value = false;
+  if (busy.value) return;
   files.value.push(...Array.from(e.dataTransfer?.files ?? []));
 }
 function onPick(e: Event) {
+  if (busy.value) return;
   files.value.push(...Array.from((e.target as HTMLInputElement).files ?? []));
 }
 
@@ -56,6 +59,7 @@ async function add(path: string, body: Record<string, unknown>) {
 }
 
 async function save() {
+  if (!canSave.value) return;
   busy.value = true;
   try {
     if (files.value.length) {
@@ -80,30 +84,36 @@ async function save() {
   }
 }
 function onKey(e: KeyboardEvent) {
-  if (e.key === "Escape") state.capture = false;
-  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) save();
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    state.capture = false;
+  } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    void save();
+  }
 }
 </script>
 
 <template>
   <div v-if="state.capture" class="overlay" @mousedown.self="state.capture = false" @keydown="onKey">
-    <div class="dialog" role="dialog" aria-labelledby="cap-title" :class="{ dragging }" @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="onDrop">
+    <div class="dialog" role="dialog" aria-labelledby="cap-title" :aria-busy="busy" :class="{ dragging }" @dragover.prevent="dragging = !busy" @dragleave="dragging = false" @drop.prevent="onDrop">
       <header class="row">
         <h2 id="cap-title">保存材料</h2>
         <span class="spacer" />
         <button class="btn ghost sm icon" title="关闭" @click="state.capture = false"><Icon name="x" /></button>
       </header>
-      <input v-if="!isUrl" v-model="title" class="input" placeholder="标题（可选）" />
-      <textarea ref="area" v-model="text" class="textarea" rows="8" placeholder="粘贴笔记、聊天记录、约定，或一个网址 / 飞书文档链接。也可以把文件拖进来。" />
+      <input v-if="!isUrl" v-model="title" class="input" :readonly="busy" placeholder="标题（可选）" />
+      <textarea ref="area" v-model="text" class="textarea" :readonly="busy" rows="8" placeholder="粘贴笔记、聊天记录、约定，或一个网址 / 飞书文档链接。也可以把文件拖进来。" />
       <div v-if="files.length" class="files">
-        <span v-for="(f, i) in files" :key="i" class="badge">{{ f.name }} <button class="x" @click="files.splice(i, 1)">×</button></span>
+        <span v-for="(f, i) in files" :key="i" class="badge">{{ f.name }} <button class="x" :disabled="busy" @click="files.splice(i, 1)">×</button></span>
       </div>
       <div class="row wrap">
-        <label class="btn sm"><Icon name="upload" :size="15" />选择文件<input type="file" multiple hidden @change="onPick" /></label>
-        <UiSelect v-model="space" size="sm" width="160px" aria-label="保存到空间" :options="state.spaces.map((s) => ({ value: s.id, label: s.name }))" />
-        <UiCheckbox v-model="ingest" size="sm" class="small">让助理整理（更新记忆与事项）</UiCheckbox>
+        <label class="btn sm"><Icon name="upload" :size="15" />选择文件<input type="file" multiple hidden :disabled="busy" @change="onPick" /></label>
+        <UiSelect v-model="space" size="sm" width="160px" aria-label="保存到空间" :disabled="busy" :options="state.spaces.map((s) => ({ value: s.id, label: s.name }))" />
+        <UiCheckbox v-model="ingest" size="sm" class="small" :disabled="busy">让助理整理（更新记忆与事项）</UiCheckbox>
         <span class="spacer" />
-        <button class="btn primary" :disabled="busy || (!text.trim() && !files.length)" @click="save">{{ busy ? "保存中…" : "保存" }} <kbd>Ctrl ↵</kbd></button>
+        <button class="btn primary" :disabled="!canSave" @click="save">{{ busy ? "保存中…" : "保存" }} <kbd>Ctrl ↵</kbd></button>
       </div>
     </div>
   </div>
