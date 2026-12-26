@@ -201,6 +201,10 @@ it("只读成员只能打开收起的页，个人空间可以收起，恢复遇�
   await createSpace(app, { id: "travel", name: "项目 A" });
   await addMember(app, "travel", user, "reader");
   const payload = { slugs: ["a", "b"], why: "合并旧资料" };
+  for (const [slug, kind] of [["cases/old", "case"], ["people/lin", "person"], ["rules/index", "index"], ["state/work", "topic"]])
+    await writePage(app, "travel", slug, { meta: { title: slug, kind }, body: "旧正文" });
+  const kinds = await server.inject({ method: "POST", url: "/api/wiki/travel/shelve", payload: { slugs: ["cases/old", "people/lin", "rules/index", "state/work"], why: "不用了" } });
+  expect(kinds.json().results.map((r: { ok: boolean }) => r.ok)).toEqual([true, true, false, false]);
   for (const space of ["travel", own]) for (const slug of payload.slugs)
     await writePage(app, space, slug, { meta: { title: slug }, body: "旧正文" });
   const post = { method: "POST" as const, url: "/api/wiki/travel/shelve", payload };
