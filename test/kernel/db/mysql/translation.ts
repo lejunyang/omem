@@ -97,6 +97,8 @@ export async function readCases(mysql:Client,db:Db) {
     ["select 'abc'=0 a,1='1' b, 'abc'>1 c, 2 < '0' d"],
     ["select json_extract(?,'$.x')=? a,json_extract(?,'$.x')=? b",'{"x":true}',1,'{"x":false}',0],
     ["select json_extract(?1,'$[#-1].n') a,json_set(?1,'$[#-1].n','[#-1]') b",'[{"n":1},{"n":2}]'],
+    ["select coalesce(json_extract(?1,'$.n'),0) a,coalesce(json_extract(?1,'$.b'),0) b,coalesce(json_extract(?1,'$.x'),0) c",'{"n":"1","b":true,"x":null}'],
+    ["select json(?1) a,instr(json(?1),'\"a\":1') b",'{ "n": "x, y: z", "a": 1 }'],
     ["select value from json_each(?) j where j.value=0",'[0,"0",false,"a"]'],
     ["select null is 0 a,null is not 1 b,1 is distinct from null c,(1,2)<(1,3) d"],
     ["with t(n) as (select 1 union all select 2) select count(*) filter(where n=1) c,group_concat(n,'|' order by n desc) g from t"],
@@ -168,6 +170,8 @@ export async function writeCases(mysql:Client,db:Db) {
     "with v as (select 1) insert into kv(key,value) select 'm2:k'||key,value from json_each('[\"y\",3,false]')",
     "update kv set value=(select value from json_each('[\"z\"]')) where key='m2:j0' returning key,value",
     "select key,value from kv where key like 'm2:j%' or key like 'm2:k%' order by key",
+    "insert into kv(key,value) values('m2:json','{}')",
+    "update kv set value=json_set(value,'$.a','x, y: z','$.b',1) where key='m2:json' returning value",
   ];
   const calls:SqlInvocation[]=[];
   await dbTurn(async()=>{

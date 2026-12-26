@@ -4,7 +4,7 @@ import { querySources } from "../sources.ts";
 import { updateIgnore } from "../update-ignore.ts";
 import { outputShape } from "../shape.ts";
 import type { TableShape, Translation } from "../rules.ts";
-import { native, each, scalar, jsonIndexValue } from "./json.ts";
+import { native, each, scalar, jsonIndexValue, compactJsonText } from "./json.ts";
 import { builtin, fold } from "./functions.ts";
 
 import { writeSql, type Slot, type Write } from "./write.ts";
@@ -216,6 +216,19 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
       replace(i,stop,fn==="total"?`coalesce(sum(${filtered})+0e0,0e0)`:`${fn}(${filtered})`); continue;
     }
     if (alias && /^(json|json_object|json_array|json_set|json_insert|json_patch|json_remove|json_group_array|json_group_object)$/.test(fn)) plan.compact.push(alias);
+    if (fn==="json" && (alias || w(i-2)==="instr")) {
+      // json() 作为文本用时保留原有键序。作为另一层 JSON 函数的参数时仍传 JSON 值。
+      replace(i,end,compactJsonText(`if(${native.json_type}(${x}) is null,null,${x})`));
+      continue;
+    }
+    if (alias && (fn==="coalesce" || fn==="ifnull") && a.length===2 && args[0].length===1 && args[1][0].kind==="number") {
+      const extract=json.get(args[0][0]);
+      if (extract) {
+        plan.json.push(alias);
+        replace(i,end,`coalesce(cast(${nullJson(extract.raw)} as char),cast(${y} as char))`);
+        continue;
+      }
+    }
     if (fn==="json_array") {
       const fields=args.map((arg,n)=>{
         const extract=arg.length===1 && json.get(arg[0]);
@@ -238,7 +251,10 @@ export function mysqlTranslation(sql: string, known: Map<string,TableShape>): Tr
     }
     const text=builtin(fn,a,args);
     if(!text && /^(datetime|date|strftime|unixepoch|julianday|printf)$/.test(fn)) return fail("function","未覆盖的格式或修饰符："+fn);
-    if (text) replace(i,end,text);
+    if (text) {
+      const storedJson=writes && p[i-1]?.text==="=" && /^json_(set|insert|remove|patch)$/.test(fn);
+      replace(i,end,storedJson ? compactJsonText(text) : text);
+    }
   }
   for (let i=0;i<p.length;i++) {
     const op=w(i) || p[i].text;
