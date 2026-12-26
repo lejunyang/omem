@@ -146,7 +146,8 @@ export async function stopStageRun(app: App, itemId: string, runId: string, fail
   const r = await getRun(app, runId);
   const items = Array.isArray(r.input.items) ? r.input.items as StageItem[] : [];
   const rest = items.filter((x) => x.itemId !== itemId);
-  if (items.length > 1 && rest.length) {
+  if (rest.length) {
+    if (rest.length === items.length) return; // This item already left the shared run.
     if (["queued", "running"].includes(r.status)) await run(app.db, "update runs set input=json_set(input,'$.items',json(?)) where id=?", JSON.stringify(rest), runId);
     return;
   }

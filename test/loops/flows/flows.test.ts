@@ -393,7 +393,7 @@ describe("只有本人能定的事", () => {
       return item;
     };
     const a = await make("退款金额不对", "a".repeat(40)), b = await make("退款单号截断", "a".repeat(40)), c = await make("别的分支", "c".repeat(40));
-    await saveFlow(app, yaml([stage("verify", { together: "push" })]), "user");
+    await saveFlow(app, yaml([stage("verify", { together: "push" }), stage("accept", { by: "wait" })]), "user");
     for (const x of [a, b, c]) await startFlow(app, x.id, "demo", owner);
     const runOf = async (id: string) => (await getStage(app, id, "verify")).control.runId!;
     expect(await runOf(a.id)).toBe(await runOf(b.id));
@@ -409,6 +409,17 @@ describe("只有本人能定的事", () => {
     await stopFlow(app, d.id, "owner");
     expect((await getRun(app, shared.id)).status).toBe("queued");
     expect(((await getRun(app, shared.id)).input.items as { itemId: string }[]).map((x) => x.itemId)).toEqual([a.id, b.id]);
+    // Hand-finishing a shared stage detaches that item. Stopping its flow later must leave the other item running.
+    const e = await make("退款时间显示错误", "c".repeat(40));
+    await startFlow(app, e.id, "demo", owner);
+    const other = await runOf(e.id);
+    expect(other).toBe(await runOf(c.id));
+    await ownerAction(app, c.id, "verify", "done", "已单独验证", "owner");
+    expect((await getRun(app, other)).input.items).toMatchObject([{ itemId: e.id }]);
+    await stopFlow(app, c.id, "owner");
+    expect((await getRun(app, other)).status).toBe("queued");
+    await stopFlow(app, e.id, "owner");
+    expect((await getRun(app, other)).status).toBe("cancelled");
     expect(() => parseFlow(yaml([stage("x", { by: "owner", together: "push" })]))).toThrow("together");
 
     const ctx: ToolContext = { app, runId: shared.id, spaceId: "personal", spaces: ["personal"], writable: ["personal"], tools: null, actor: "agent", userId: "owner" };
