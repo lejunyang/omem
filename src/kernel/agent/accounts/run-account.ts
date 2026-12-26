@@ -49,13 +49,16 @@ export function runAccount(app: App, profile: AgentProfile, userId: string): Run
   };
 }
 
+/** Whose quota a run on this profile spends. An unborrowed cloud authorization belongs to the caller; a peer keeps its own account private. */
+export const payerOf = (app: App, profile: AgentProfile, userId: string, account = runAccount(app, profile, userId)) =>
+  account?.holder ?? (!profile.peer && profile.transport === "doubao" ? userId : null);
+
 /** Keep the payer and the primary model together, even when a later review uses another account. */
 export function recordRunAI(app: App, runId: string | null, profile: AgentProfile, replace: boolean) {
   if (!runId) return;
   const userId = runUser(app, runId);
   const account = runAccount(app, profile, userId);
-  // An unborrowed cloud authorization belongs to the caller. A peer keeps its own account private.
-  const payerId = account?.holder ?? (!profile.peer && profile.transport === "doubao" ? userId : null);
+  const payerId = payerOf(app, profile, userId, account);
   const modelName = profile.model ? modelDisplayName(profile.model) : undefined;
   const ai = JSON.stringify({ profile: profile.id, model: profile.model ?? undefined, ...(modelName && modelName !== profile.model ? { modelName } : {}), effort: profile.effort ?? undefined, ...(account ? { account } : {}) });
   if (replace) run(app.db, "update runs set ai=?, profile_id=?, payer_id=? where id=?", ai, profile.id, payerId, runId);

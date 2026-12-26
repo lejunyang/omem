@@ -14,7 +14,7 @@ import { applyOutlineSet } from "../../../../src/context/wiki/outline/templates.
 import { pageExists, writePage } from "../../../../src/context/wiki/store.ts";
 import { getGeneration, pageChecks, reportText, settleWikiRun } from "../../../../src/context/wiki/verify.ts";
 import * as runner from "../../../../src/kernel/agent/run/runner.ts";
-import { __testHandlers as handlers, createRun, getRun, listRuns, runUser } from "../../../../src/kernel/agent/run/runs.ts";
+import { __testHandlers as handlers, createRun, getRun, listRuns, ResumeRunAt, runUser } from "../../../../src/kernel/agent/run/runs.ts";
 import { testApp } from "../../../helpers.ts";
 
 /** 假的角色：写作交 `BODY`，核对第一轮交 `findings`、之后没有意见，整页判断由 `gate` 决定，都经真实的工具层提交。 */
@@ -76,6 +76,12 @@ const roles = () => calls.map(c => c.role);
 const report = (id: string) => { const g = getGeneration(app, id)!; return reportText(g, g.report!); };
 
 describe("新写的页先判该不该单独成页", () => {
+  it("判的时候没有空位：回队列等，不当成判不出来放行", async () => {
+    gate = async () => { throw new ResumeRunAt(Date.now()); };
+    await expect(planned(page("cases/call", "周三的沟通", { who: "值班的人" }))).rejects.toBeInstanceOf(ResumeRunAt);
+    expect(pageExists(app, "shop", "cases/call")).toBe(false);
+  });
+
   it("不该有的不核对、不发布，理由进这批汇报；点“还是发布”后核对并发布", async () => {
     applyOutlineSet(app, "shop", "问题排查", "owner");
     gate = tool => tool("submit_page_gate", { verdict: "drop", reason: "记的是一次沟通，栏目说明里写明不收", quote: "周三和仓库电话沟通了一次" });
