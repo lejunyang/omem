@@ -323,8 +323,20 @@ export async function unrelateSpaces(app: App, a: string, b: string, by: "owner"
 const SPACE_BOOKKEEPING = new Set(["space_members", "change_log", "metrics", "vector_log", "page_reads", "page_helps", "git_commit_cursors", "pulled_repositories", "batch_results"]);
 const CONTENT_LABEL: Record<string, string> = { sources: "材料", chunks: "材料切块", pages: "Wiki 页面", memories: "记忆", items: "事项", runs: "运行", conversations: "对话", rules: "规则", schedules: "定时任务", designs: "方案", req_nodes: "需求", repo_lessons: "仓库约定", plugin_records: "插件记录", symbols: "代码符号", code_refs: "代码引用" };
 
-async function spaceContentTables(app: App) {
-  return seqFilter((await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table'")).map(t => t.name), async t => !SPACE_BOOKKEEPING.has(t) && (await all<{ name: string }>(app.db, `pragma table_info("${t.replace(/"/g, "")}")`)).some(c => c.name === "space_id"));
+export async function spaceContentTables(app: App, includeBookkeeping = false) {
+  return seqFilter((await all<{ name: string }>(app.db, "select name from sqlite_master where type = 'table'")).map(t => t.name), async t => (includeBookkeeping || !SPACE_BOOKKEEPING.has(t)) && (await all<{ name: string }>(app.db, `pragma table_info("${t.replace(/"/g, "")}")`)).some(c => c.name === "space_id"));
+}
+
+/** Resolve a bookmark before checking access to the space where the page now lives. */
+export async function mergedPage(app: App, space: string, slug: string) {
+  let target: { space: string; slug: string } | null = null;
+  slug = slug.replace(/\.md$/, "").replace(/^\/+|\/+$/g, "");
+  for (;;) {
+    const row = await one<{ value: string }>(app.db, "select value from kv where key = ? and not exists (select 1 from spaces where id = ?)", `merged-page/${space}/${slug}`, space);
+    if (!row) return target;
+    target = JSON.parse(row.value) as { space: string; slug: string };
+    ({ space, slug } = target);
+  }
 }
 const quotedTable = (t: string) => `"${t.replaceAll('"', '""')}"`;
 

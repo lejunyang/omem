@@ -8,7 +8,7 @@ import { APPEND_ONLY } from "../../sources/links/anchor.ts";
 import { anchorHolder, dropHolder, refreshAnchors } from "../../sources/links/cite-anchors.ts";
 import { entryCite, entryCiteView, type EntryCiteView } from "../../sources/shared/cites.ts";
 import { commitLibrary, fileAt, fileDiff, fileHistory } from "../../../core/git.ts";
-import { spaceDir } from "../../../core/spaces.ts";
+import { mergedPage, spaceDir } from "../../../core/spaces.ts";
 import { HttpError, now, sha256 } from "../../../core/util.ts";
 import { cleanAsks } from "../../search/asks.ts";
 import { terms } from "../../search/tokenize.ts";
@@ -156,7 +156,7 @@ export async function indexPageLinks(app: App, id: string, spaceId: string, body
   for (const to of extractLinks(body)) await run(app.db, "insert or ignore into page_links(from_id,to_id) values(?,?)", id, await linkTarget(app, spaceId, to));
 }
 
-async function indexPageText(app: App, id: string, slug: string, meta: PageMeta, body: string) {
+export async function indexPageText(app: App, id: string, slug: string, meta: PageMeta, body: string) {
   await (await textIndex(app)).put("page", [{ id, spaceId: id.slice(0, id.indexOf("/")), titleTerms: terms(`${meta.title} ${meta.summary ?? ""} ${slug} ${(meta.asks ?? []).join(" ")}`), bodyTerms: terms(body) }]);
 }
 
@@ -317,7 +317,12 @@ export async function resolveSlug(app: App, spaceId: string, slugInput: string):
 /** Reads a page; a path the page used to have opens it at its new path (`slug` in the result is the current one). */
 export async function readPage(app: App, spaceId: string, slugInput: string): Promise<Page> {
   const asked = checkSlug(slugInput);
-  const slug = await resolveSlug(app, spaceId, asked) ?? asked;
+  const resolved = await resolveSlug(app, spaceId, asked);
+  if (!resolved) {
+    const moved = await mergedPage(app, spaceId, asked);
+    if (moved) return readPage(app, moved.space, moved.slug);
+  }
+  const slug = resolved ?? asked;
   const file = pageFile(app, spaceId, slug);
   if (!existsSync(file)) throw new HttpError(404, `页面不存在：${spaceId}/${asked}`);
   const { meta, body } = parsePage(readFileSync(file, "utf8"));
