@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +15,18 @@ import { agentProfileSchema } from "../../../../src/core/config.ts";
 import { testApp } from "../../../helpers.ts";
 
 const support = sandboxSupport();
+
+it.skipIf(process.platform !== "linux")("只读视图的路径检查或启动失败，保留原始错误，不留下挂载目录", () => {
+  const data = mkdtempSync(join(tmpdir(), "view-test-"));
+  const loop = join(data, "loop"), point = join(data, "view");
+  symlinkSync("loop", loop);
+  try {
+    expect(() => openDataView({ data, socketsHidden: true }, [loop], undefined, point)).toThrow(expect.objectContaining({ code: "ELOOP" }));
+    expect(existsSync(point)).toBe(false);
+    expect(() => openDataView({ data: join(data, "missing"), socketsHidden: true }, [], undefined, point)).toThrow();
+    expect(existsSync(point)).toBe(false);
+  } finally { unlinkSync(loop); rmdirSync(data); }
+});
 
 it("HOME 下的挂载点按相对路径列出（内核拒绝把带锁定子挂载的目录当 overlay 底层）", () => {
   const dir = mkdtempSync(join(tmpdir(), "mountinfo-"));
@@ -177,7 +190,7 @@ it.skipIf(!support.ok || !existsSync("/dev/fuse"))("HOME 下有挂载点时身�
   const home = join(root, "home"), cwd = join(home, "project"), remote = join(root, "remote");
   vi.stubEnv("HOME", home);
   const store = homeStore(app.home, home, "owner");
-  const views: { close: () => void }[] = [];
+  const views: ReturnType<typeof openDataView>[] = [];
   try {
     const capability = overlaySupport(store);
     ctx.skip(!capability.ok, capability.reason);
@@ -235,6 +248,16 @@ it.skipIf(!support.ok || !existsSync("/dev/fuse"))("HOME 下有挂载点时身�
       await shell('cd "$HOME"; test ! -e service.sock; test -f .npm/x; test "$(cat drive/remote)" = drive; echo y > .cache/y');
     } finally { app.config.security.egress.mode = "strict-only"; await new Promise<void>(ok => socket.close(() => ok())); }
     expect(existsSync(join(home, ".cache", "y"))).toBe(false);
+    // Simulate early auto_unmount. One directory is still ours and one has a new view at the old path.
+    const [drive, portal] = views;
+    for (const view of views) expect(spawnSync("/bin/fusermount", ["-uz", view.dir]).status).toBe(0);
+    drive.close();
+    expect(existsSync(drive.dir)).toBe(false);
+    rmdirSync(portal.dir);
+    views.push(openDataView({ data: remote, socketsHidden: true }, [], undefined, portal.dir));
+    portal.close();
+    portal.close();
+    expect(readFileSync(join(portal.dir, "remote"), "utf8")).toBe("drive");
     // The mounts go away: the whole-HOME form reads the same layer.
     for (const view of views.splice(0)) view.close();
     expect(homeSubmounts(home)).toEqual([]);
