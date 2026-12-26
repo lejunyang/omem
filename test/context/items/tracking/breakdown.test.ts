@@ -31,6 +31,7 @@ import { itemContext } from "../../../../src/loops/intake/listen.ts";
 import { saveFlow } from "../../../../src/loops/flows/definitions.ts";
 import { setItemListening } from "../../../../src/loops/intake/listen-items.ts";
 import { installDemo, removeDemo, setStory, signIn, STORIES } from "../../../fixtures/demo-delivery.ts";
+import { failWrites, dropFailure } from "../../../db-backends.ts";
 import { testApp } from "../../../helpers.ts";
 import { yaml } from "../../../loops/flows/team/team-fixture.ts";
 
@@ -149,12 +150,12 @@ describe("改完再确认", () => {
     await propose();
     // 建到最后告诉人的时候出错：前面建好的都不算。
     const people = await import("../../../../src/kernel/asks/asks.ts"), real = app.db;
-    await run(app.db, "create trigger broken before insert on item_links begin select raise(abort, '写不进去'); end");
+    const failure = await failWrites(app.db, "item_links", "insert", "写不进去");
     const before = await count();
-    await expect(adopt()).rejects.toThrow("写不进去");
+    await expect(adopt()).rejects.toThrow(failure.error);
     expect(await count()).toBe(before); expect(await under()).toEqual([]);
     expect((await people.listAsks(app, { status: "pending" })).filter(a => a.handler === "breakdown-assign")).toEqual([]);
-    await run(real, "drop trigger broken");
+    await dropFailure(real, "item_links", failure);
     await adopt();
     expect(await under()).toHaveLength(2);
   });

@@ -161,20 +161,24 @@ create trigger file_refs_lark_messages_update after update on lark_messages for 
 begin
   if (not (old.message_id <=> new.message_id) or not (old.resources <=> new.resources) or not (old.source_id <=> new.source_id)) then
     delete from stored_file_refs where origin='lark_messages' and ref=old.message_id;
-    insert into stored_file_refs(origin,ref,name,target)
-    select distinct 'lark_messages',ref,name,target from file_refs_lark_messages
-    where pos=new.rowid and name!='' and target is not null
-    on duplicate key update origin='lark_messages';
+    if json_length(new.resources)>0 then
+      insert into stored_file_refs(origin,ref,name,target)
+      select distinct 'lark_messages',ref,name,target from file_refs_lark_messages
+      where pos=new.rowid and name!='' and target is not null
+      on duplicate key update origin='lark_messages';
+    end if;
   end if;
 end//
 
 create trigger file_refs_lark_messages_insert after insert on lark_messages for each row follows situation_human_insert
 begin
   delete from stored_file_refs where origin='lark_messages' and ref=new.message_id;
-  insert into stored_file_refs(origin,ref,name,target)
-  select distinct 'lark_messages',ref,name,target from file_refs_lark_messages
-  where pos=new.rowid and name!='' and target is not null
-  on duplicate key update origin='lark_messages';
+  if json_length(new.resources)>0 then
+    insert into stored_file_refs(origin,ref,name,target)
+    select distinct 'lark_messages',ref,name,target from file_refs_lark_messages
+    where pos=new.rowid and name!='' and target is not null
+    on duplicate key update origin='lark_messages';
+  end if;
 end//
 
 create trigger file_refs_messages_delete after delete on messages for each row
@@ -211,20 +215,32 @@ create trigger file_refs_sources_update after update on sources for each row
 begin
   if (not (old.id <=> new.id) or not (old.meta <=> new.meta) or not (old.deleted_at <=> new.deleted_at)) then
     delete from stored_file_refs where origin='sources' and ref=old.id;
-    insert into stored_file_refs(origin,ref,name,target)
-    select distinct 'sources',ref,name,target from file_refs_sources
-    where pos=new.rowid and name!='' and target is not null
-    on duplicate key update origin='sources';
+    if json_contains_path(new.meta,'one','$.original','$.media') then
+      insert into stored_file_refs(origin,ref,name,target)
+      select distinct 'sources',ref,name,target from (select s.rowid pos,s.id ref,omem_file_name(s.meta,'',0,'original') name,s.id target
+              from (select new.rowid, new.id, new.meta) s where (json_value(s.meta,'$.originKey') is null or json_value(s.meta,'$.capturedBy') is null)
+              union all select s.rowid,s.id,json_unquote(m.obj) collate utf8mb4_0900_bin,s.id from (select new.rowid, new.id, new.meta) s,
+              json_table(if(json_type(json_extract(s.meta,'$.media'))=_utf8mb4'OBJECT' collate utf8mb4_bin,json_extract(json_extract(s.meta,'$.media'),'$.*'),cast(json_extract(s.meta,'$.media') as json)),'$[*]' columns(obj json path '$')) m
+              where (json_value(s.meta,'$.originKey') is null or json_value(s.meta,'$.capturedBy') is null) and json_type(m.obj)=_utf8mb4'STRING' collate utf8mb4_bin) files
+      where pos=new.rowid and name!='' and target is not null
+      on duplicate key update origin='sources';
+    end if;
   end if;
 end//
 
 create trigger file_refs_sources_insert after insert on sources for each row
 begin
   delete from stored_file_refs where origin='sources' and ref=new.id;
-  insert into stored_file_refs(origin,ref,name,target)
-  select distinct 'sources',ref,name,target from file_refs_sources
-  where pos=new.rowid and name!='' and target is not null
-  on duplicate key update origin='sources';
+  if json_contains_path(new.meta,'one','$.original','$.media') then
+    insert into stored_file_refs(origin,ref,name,target)
+    select distinct 'sources',ref,name,target from (select s.rowid pos,s.id ref,omem_file_name(s.meta,'',0,'original') name,s.id target
+            from (select new.rowid, new.id, new.meta) s where (json_value(s.meta,'$.originKey') is null or json_value(s.meta,'$.capturedBy') is null)
+            union all select s.rowid,s.id,json_unquote(m.obj) collate utf8mb4_0900_bin,s.id from (select new.rowid, new.id, new.meta) s,
+            json_table(if(json_type(json_extract(s.meta,'$.media'))=_utf8mb4'OBJECT' collate utf8mb4_bin,json_extract(json_extract(s.meta,'$.media'),'$.*'),cast(json_extract(s.meta,'$.media') as json)),'$[*]' columns(obj json path '$')) m
+            where (json_value(s.meta,'$.originKey') is null or json_value(s.meta,'$.capturedBy') is null) and json_type(m.obj)=_utf8mb4'STRING' collate utf8mb4_bin) files
+    where pos=new.rowid and name!='' and target is not null
+    on duplicate key update origin='sources';
+  end if;
 end//
 
 create trigger sources_attention_timestamp before update on sources for each row

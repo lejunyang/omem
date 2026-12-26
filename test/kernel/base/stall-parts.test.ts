@@ -2,13 +2,13 @@ import { execFileSync } from "node:child_process";
 import { afterEach, expect, it, vi } from "vitest";
 import { all, one } from "../../../src/core/db.ts";
 import { loopStats, MANY_QUERIES, resetLoopStats, startLoopMonitor, stopLoopMonitor, takeLoopWindow, WAITING } from "../../../src/kernel/base/diagnostics/loop-monitor.ts";
-import { testApp } from "../../helpers.ts";
+import { sqliteOnly, testApp } from "../../helpers.ts";
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
 afterEach(() => { stopLoopMonitor(); resetLoopStats(); vi.restoreAllMocks(); });
 
-it("a stall made of short queries says so: how many, how long, and which one was repeated", async () => {
+it.skipIf(sqliteOnly("用同一线程上的同步 SQLite 查询制造卡顿"))("a stall made of short queries says so: how many, how long, and which one was repeated", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const app = await testApp();
   try {

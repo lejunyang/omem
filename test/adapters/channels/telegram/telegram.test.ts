@@ -236,6 +236,7 @@ describe("Telegram 渠道", async () => {
       expect(await getAsk(app, ask.id)).toMatchObject({ choice: 1, answer: "方案 B", answeredBy: "owner" });
       const edit = await until(() => edits()[0]);
       expect(edit.body).toMatchObject({ chat_id: "1001", text: "需要你回答：选哪个方案？\n\n已回答：方案 B", reply_markup: { inline_keyboard: [] } });
+      await until(() => acks().length === 1);
       expect(acks().map((c) => c.body)).toEqual([{ callback_query_id: expect.any(String), text: "已回答" }]);
       // Pressed again on the old card: acknowledged, nothing answered twice.
       press(1001, `a:${ask.id}:0`);

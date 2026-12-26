@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { all, run } from "../../../src/core/db.ts";
+import { all, run, tx } from "../../../src/core/db.ts";
 import { loopStats, mark, resetLoopStats, startLoopMonitor, stopLoopMonitor, syncSpan, takeLoopWindow, timed } from "../../../src/kernel/base/diagnostics/loop-monitor.ts";
 import { closeReadProcess, readProcess } from "../../../src/context/search/read-process.ts";
 import { upsertSource } from "../../../src/context/sources/store.ts";
-import { testApp } from "../../helpers.ts";
+import { sqliteOnly, testApp } from "../../helpers.ts";
 
 const busy = (ms: number) => { const end = performance.now() + ms; while (performance.now() < end); };
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
@@ -31,7 +31,7 @@ it("names the synchronous step and what started before a stall", async () => {
   expect(loopStats().slowestSync.some((s) => s.name === "很快的步骤")).toBe(false);
 });
 
-it("times SQL through the db helpers", async () => {
+it.skipIf(sqliteOnly("只有 SQLite 同步执行的 SQL 会计入主线程阻塞"))("times SQL through the db helpers", async () => {
   const app = await testApp();
   try {
     await all(app.db, "with recursive x(n) as (values(0) union all select n+1 from x where n < 3000000) select sum(n) s from x");
@@ -49,14 +49,18 @@ it("loads vectors in the search process while the main thread keeps running", as
   try {
     const src = (await upsertSource(app, { spaceId: "personal", kind: "note", uri: "bulk", title: "批量", text: "x" })).id;
     await run(app.db, "delete from chunks where source_id = ?", src);
-    await run(app.db, "begin");
-    const ins = app.db.prepare("insert into chunks(source_id, space_id, ord, kind, line_start, line_end, text, embedding) values(?,?,?,?,?,?,?,?)");
-    const v = new Float32Array(dims);
-    for (let i = 0; i < n; i++) {
-      for (let k = 0; k < dims; k++) v[k] = Math.sin(i + k);
-      ins.run(src, "personal", i, "window", 1, 1, `c${i}`, new Uint8Array(v.buffer.slice(0)));
-    }
-    await run(app.db, "commit");
+    const insert = "insert into chunks(source_id, space_id, ord, kind, line_start, line_end, text, embedding) values " +
+      Array(100).fill("(?, 'personal', ?, 'window', 1, 1, ?, ?)").join(",");
+    await tx(app.db, async () => {
+      for (let start = 0; start < n; start += 100) {
+        const rows = Array.from({ length: 100 }, (_, offset) => {
+          const i = start + offset, v = new Float32Array(dims);
+          for (let k = 0; k < dims; k++) v[k] = Math.sin(i + k);
+          return [src, i, `c${i}`, new Uint8Array(v.buffer)];
+        });
+        await run(app.db, insert, ...rows.flat());
+      }
+    });
     const reader = readProcess(app, "vector");
     let last = performance.now();
     let maxGap = 0;

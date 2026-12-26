@@ -62,6 +62,8 @@ describe("repository review history", () => {
       if (plan.sqlite !== null) {
         expect(plan.sqlite).not.toMatch(/SCAN [rf]\b/);
         expect(plan.sqlite).toContain("runs_code_history");
+      } else if (plan.mysql) {
+        for (const alias of ["r", "f"]) expect(plan.mysql.some(r => r.table === alias && r.possible_keys)).toBe(true);
       } else expect(plan.postgres).not.toMatch(/Seq Scan on (reviews|review_findings)\b/);
     } finally { app.db.close(); }
   });

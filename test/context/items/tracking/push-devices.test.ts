@@ -19,7 +19,7 @@ import { closeVault } from "../../../../src/kernel/identity/vault.ts";
 import { cleanupFetched, mergeLibrary, snapshotStream, type Fetched } from "../../../../src/kernel/peers/pull.ts";
 import { pollObjects } from "../../../../src/loops/flows/plugins/objects.ts";
 import { installDemo, removeDemo, setStory, signIn, STORIES } from "../../../fixtures/demo-delivery.ts";
-import { testApp } from "../../../helpers.ts";
+import { sqliteOnly, testApp } from "../../../helpers.ts";
 
 vi.mock("../../../../src/kernel/agent/backends/oneshot.ts", async original => ({ ...await original<typeof import("../../../../src/kernel/agent/backends/oneshot.ts")>(), askModel: async () => null }));
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
@@ -52,7 +52,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) { app.db.close(); closeVault(app.home); }
 });
 
-it("设置和发过的都同步到另一台：只有打开它的那台接着拟、接着发；改由另一台发要点一下", async () => {
+it.skipIf(sqliteOnly("设备同步直接打包 SQLite 文件"))("设置和发过的都同步到另一台：只有打开它的那台接着拟、接着发；改由另一台发要点一下", async () => {
   vi.useFakeTimers({ toFake: ["Date"] }); at(18, 9);
   const here: string[] = [], there: string[] = [], a = await device("desk", here), b = await device("laptop", there);
   await installDemo(a); await createSpace(a, { id: "team", name: "项目 A", kind: "project" }); await signIn(a, "owner");

@@ -6,7 +6,7 @@ import { startServer } from "../../../../src/app/http/server.ts";
 import { all, run } from "../../../../src/core/db.ts";
 import { createApiToken, createUser, updateUser } from "../../../../src/core/users.ts";
 import { createAssistant } from "../../../../src/loops/chat/assistants.ts";
-import { testApp, testLarkConfig, until } from "../../../helpers.ts";
+import { rested, testApp, testLarkConfig, until } from "../../../helpers.ts";
 
 const apps: Awaited<ReturnType<typeof testApp>>[] = [];
 afterEach(async () => {
@@ -52,7 +52,7 @@ it("扫码只认当前助手的主人，成员不能代改主机器人，管理�
       expect((await scan(user, ref)).statusCode).toBe(403);
     expect(register).not.toHaveBeenCalled();
     expect((await scan("author", "mine")).json()).toEqual({ url: qr, expiresInMinutes: 10 });
-    await setImmediate();
+    await until(async () => (await notices()).length === 1);
     expect(register).toHaveBeenCalledWith(expect.objectContaining({ appId: "cli_mine" }));
     expect(Object.keys(secrets())).toEqual(["cli_mine"]);
     expect(await notices()).toEqual([{ user_id: "author", title: expect.stringContaining("已更新") }]);
@@ -64,7 +64,7 @@ it("扫码只认当前助手的主人，成员不能代改主机器人，管理�
     const owner = (await server.inject({ url, headers: await headers("owner") })).json();
     expect(owner.bots).toMatchObject([{ canScan: true }, { canScan: true }, { canScan: false }, { canScan: false }]);
     expect((await scan("owner", "main")).json()).toHaveProperty("url", qr);
-    await setImmediate();
+    await until(async () => (await notices()).length === 2);
     expect(secrets()).toHaveProperty("cli_main");
     expect(await notices()).toContainEqual({ user_id: "owner", title: expect.stringContaining("已更新") });
   } finally {
@@ -108,14 +108,14 @@ it.each(["换人", "换应用", "停用账号", "停用助手", "移除助手"])
   let finish!: () => void;
   check.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ missingScopes: [] }); }));
   expect(await updateLarkBotByScan(app, "mine", "author")).toHaveProperty("url");
-  await setImmediate();
+  await until(() => finish);
   if (change === "换人") bot.userId = "admin";
   if (change === "换应用") bot.appId = "cli_new";
   if (change === "停用账号") await updateUser(app, "author", { disabled: true });
   if (change === "停用助手") bot.enabled = false;
   if (change === "移除助手") testLarkConfig(app).bots = [];
   finish();
-  await setImmediate();
+  await rested();
   expect(secrets()).toEqual({});
   expect(await notices()).toEqual(change === "停用账号" ? [] : [{ user_id: "author", title: "飞书机器人未能更新" }]);
 });

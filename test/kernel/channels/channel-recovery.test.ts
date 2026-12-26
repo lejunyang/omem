@@ -51,6 +51,7 @@ it("resumes channel turns without a live adapter waiter and retries their saved 
     const reopened = await App.open(home);
     try {
       const sending = flushRecoveredReplies(reopened);
+      await expect.poll(() => attempts).toBe(2);
       await flushRecoveredReplies(app);
       release();
       await sending;
@@ -73,12 +74,15 @@ it("resumes channel turns without a live adapter waiter and retries their saved 
   const sent: string[] = [];
   let unblock!: () => void;
   const firstGate = new Promise<void>(ok => { unblock = ok; });
+  let waiting!: () => void;
+  const firstStarted = new Promise<void>(ok => { waiting = ok; });
   const remove = registerThreadSender("recovery-test", async (_t, _text, _meta, id) => {
-    if (id === firstId) await firstGate;
+    if (id === firstId) { waiting(); await firstGate; }
     sent.push(id);
   });
   try {
     const slow = flushRecoveredReplies(app);
+    await firstStarted;
     await flushRecoveredReplies(app);
     unblock();
     await slow;

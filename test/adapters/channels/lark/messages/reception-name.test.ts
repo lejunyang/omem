@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testApp, testLarkConfig } from "../../../../helpers.ts";
+import { rested, testApp, testLarkConfig } from "../../../../helpers.ts";
 import { all, one, run } from "../../../../../src/core/db.ts";
 import * as oneshot from "../../../../../src/kernel/agent/backends/oneshot.ts";
 import { setLarkClient } from "../../../../../src/adapters/channels/lark/messages/lark-send.ts";
@@ -99,7 +99,7 @@ it("关掉自动改名、停用链接或换了应用以后，还没改的也不�
 it("等人把话说完再看；一直有人说，最多等五分钟", async () => {
   vi.useFakeTimers();
   says("");
-  const tick = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); };
+  const tick = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); await rested(); };
   await heardInReception(app, message({ chat_id: "oc_other" }));
   await heardInReception(app, message({ chat_type: "p2p" }));
   await heardInReception(app, { ...message(), sender: { sender_type: "app" } });

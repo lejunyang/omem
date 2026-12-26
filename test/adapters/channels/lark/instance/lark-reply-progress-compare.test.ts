@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { testApp, testLarkConfig } from "../../../../helpers.ts";
+import { rested, testApp, testLarkConfig, until } from "../../../../helpers.ts";
 import type { App } from "../../../../../src/core/app.ts";
 import { run } from "../../../../../src/core/db.ts";
 import { createRun } from "../../../../../src/kernel/agent/run/runs.ts";
@@ -60,6 +60,8 @@ it.each([["lark", true], ["lark", false], ["lark:helper", true]] as const)("åˆ†å
   const stops = [registerChannel(app, larkChannelInstance(app, "main")), registerChannel(app, larkChannelInstance(app, "helper"))];
   const taken = async (runId: string) => {
     await settle();
+    if (own) expect(await until(() => requests.some(r => r.bot === "cot" && JSON.stringify(r.args).includes("RUN_FINISHED")))).toBe(true);
+    await rested();
     return JSON.parse(JSON.stringify(requests.splice(0)).replaceAll(runId, "RUN").replace(/"timestamp":\d+/g, '"timestamp":0'));
   };
   try {

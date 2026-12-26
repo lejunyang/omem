@@ -9,7 +9,7 @@
 | 限制 | 对 omem 的影响 | 定下的做法 |
 | --- | --- | --- |
 | 没有 `returning` | 源码里 54 处 | 引擎在同一个事务里补，见第 4 节 |
-| 没有条件索引 | 结构版本 331 有 144 个条件索引，其中 33 个唯一 | 唯一的改成函数索引 `((case when 条件 then 列 end))`，普通的改成去掉条件的索引 |
+| 没有条件索引 | 结构版本 331 有 144 个条件索引，其中 33 个唯一 | 唯一的改成函数索引 `((case when 条件 then 列 end))`，普通的索引全表。向量状态和空问法用筛选条件作索引首项 |
 | `text` 列不能当键，联合键最长 3,072 字节 | 主键和唯一键大多是文本 | 见第 2 节“键” |
 | 函数索引的结果不能是 `text` | 38 个取 JSON 字段的索引 | 外面套 `left(…,191)` 并写明排序规则，查询一侧翻译成同一个表达式才用得上 |
 | 触发器不能改正在写的那张表 | 有几个触发器写自己的表 | 补列用 `before` 直接改 `new.列`，Mock 旧版本通过父键级联删除 |
@@ -59,7 +59,7 @@
 
 同名列里，`runs.lane` 存会话标识，`agent_hosts.slot` 存宿主槽位标识，`plugin_deliveries.entity` 拼接种类和 ID。通知出口 `outlet_deliveries.outlet` 由插件名和出口名组成。它们都用 191 字符。
 
-**长文本例外**按下表保留 `longtext`。普通索引取前 191 个字符。唯一键用 `cast(unhex(sha2(列,256)) as binary(32))` 比较全文，另建普通索引供查询。
+**长文本例外**按下表保留 `longtext`。普通索引通常取前 191 个字符。空问法按 `asks` 的前两个字符定位，再核对完整数组。唯一键用 `cast(unhex(sha2(列,256)) as binary(32))` 比较全文，另建普通索引供查询。
 
 | 列 | 保留长文本的理由 |
 | --- | --- |
@@ -68,6 +68,7 @@
 | `uri`、`url`、`url_key`、`lark_doc_subscriptions.link`、`origin_key`、`source_key`、`resource` | 原始或规范化地址、来源组合键和凭据资源名 |
 | `path`、`git_commit_cursors.branch`、`pulled_repositories.checkout` | 路径、分支名和检出目录由用户或仓库决定 |
 | `mock_set_sites.host_pattern`、`mock_set_sites.path_prefix`、`uidesign_pairs.page`、`uidesign_pairs.root` | 站点匹配模式、路径、页面地址和 CSS 选择器 |
+| `pages.asks`、`memories.asks` | 问法列表，回填按空数组筛选 |
 | `ask_vectors.ask`、`search_uses.text`、`learned_command_troubles.pattern` | 自由问法、最长 500 字的检索文本和最长 400 字的错误模式 |
 | `operation_facts.op`、`outlet_deliveries.ref` | 命令操作键可达 300 字符，通知回执可达 500 字符 |
 | `audit_events.target`、`remote_recordings.target`、`uidesign_checks.target` | 浏览器审计带网址路径，录制保存起始地址，界面检查还会拼入场景名 |
@@ -76,7 +77,7 @@
 | `flow_objects.key`、`plugin_hook_deliveries.key` | 流程对象的键可达 4,000 字符，回调幂等键可达 256 字节 |
 | `plugin_records.key`、`plugin_records.id` | 插件记录的键可达 200 字符，记录 ID 还会拼入插件、用户和集合 |
 
-基线声明的 490 个普通索引中，62 个在上述 54 个长文本列上取前缀。`runs.ai` 和 `runs.roles` 存长文本，位于 `runs_insights` 裁掉的尾部。
+基线声明的 491 个普通索引中，63 个在 55 个长文本列上取前缀。`runs.ai` 和 `runs.roles` 存长文本，位于 `runs_insights` 裁掉的尾部。
 
 具体是哪些以 `test/kernel/db/mysql/sql-mysql-check.test.ts` 里的清单为准，多一个测试就红。
 
@@ -271,6 +272,21 @@ OMEM_TEST_DATABASE=mysql pnpm exec vitest run test/kernel/db/db-entry-transactio
 在 Actions 手动运行 `database-suite`，选 `mysql` 或 `postgres`，八片各用运行机自带的 MySQL 8.0 或 PostgreSQL 16，每片 4 个进程，限时 60 分钟。各片独立报告失败用例。
 
 测试里查库也走 `src/core/db.ts` 的入口。直接调 `app.db.prepare` 只在 SQLite 上有效。
+
+### 应用测试里的差异
+
+- 检索统计按时间和用户筛选日志，再把相同的结果列表合成一份。MySQL 用 `JSON_TABLE` 直接读取引用，一份列表只展开一次。
+- 重建分块时自增编号会变化。恢复测试按材料编号和段序对照内容，词频按词汇总。分享测试逐列核对原文和各库的检索索引。
+- 浏览器地址的范围索引与查询都只折叠 ASCII 大写字母。前 191 个字符相同时继续比较完整地址。续轮查询先用函数索引排除缺少关联字段的运行，再按完整编号连接。
+- 8.0.33 重复执行含递归查询的聚合语句时，内层计数可能在第二次变成零。待交付调研先单独计数，再汇总活跃任务。
+- 8.0 和 9.7 的 `EXPLAIN` 默认格式不同。测试指定表格格式，用 `possible_keys` 核对小样本的候选索引，用 `key` 核对实际选用的索引。待写入向量的片段分布在不同空间，测试核对查询选用了 `chunks_unembedded`。
+- MySQL 直接转整数会四舍五入。整段除法取整用 `DIV`，按天统计在午夜前一毫秒仍算当天。结对统计按行号找中间的一行或两行。
+- MySQL 的预编译协议拒绝部分事务语句。显式开始、提交和回滚使用驱动的事务操作。系统目录查询保留联合结果再按转义模式过滤。
+- MySQL 8.0 在触发器里按行号查联合视图，批量导入时会反复扫描材料表。新建库的触发器直接从当前行提取附件和原文件。消息更新时先清掉旧引用，资源列表为空时省去附件视图查询。
+- JSON 构造结果和普通文本合并时，MySQL 用文本列的 utf8mb4_0900_bin 排序规则。数组或对象嵌进另一层 JSON 时保留原类型。
+- 长聊天分词后可能超过 MySQL 默认的 64 MiB 报文上限。全文索引写入按 500 行和词串 8 MiB 拆批，单行独立写入时仍受服务器上限约束。
+- MySQL 序列化 JSON 会重排键，在分隔符旁加空格，算出的整数也可能带 `.0`。AI 规则提议按固定键序计算版本。更新文本列时去掉分隔符旁的空白，保留字符串里的空白；超过 10 万字符的原样写入，去空白的正则在更长的字符串上会超过 MySQL 的步数上限。读取带默认值的字段时区分数字、字符串和布尔值。
+- SQLite 用 `[#-1]` 取数组末项，MySQL 用 `[last]`。翻译时只替换路径里的下标，写进字段的同名文字原样保留。
 
 ## 6. 分几件做
 
