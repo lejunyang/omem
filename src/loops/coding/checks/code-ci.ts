@@ -141,13 +141,19 @@ export async function watchPush(app: App, input: { userId: string; runId?: strin
     if (!p.head) continue;
     const found = await providerFor(app, p.space, p.remote ?? "origin");
     if (!found) continue;
-    const same = await one<Row>(app.db, "select * from ci_watches where provider = ? and repo = ? and sha = ? and state != 'stopped' order by created_at desc limit 1", found.id, found.repo, p.head);
+    // The same commit may have different checks, recipients and follow-up work on each push line.
+    const same = await one<Row>(app.db, `select * from ci_watches where provider = ? and repo = ? and sha = ? and state != 'stopped'
+      and user_id = ? and space_id = ? and branch = ? and coalesce(root_run_id, '') = ? order by created_at desc limit 1`,
+      found.id, found.repo, p.head, input.userId, p.space, p.branch, rootId ?? "");
     if (same) { made.push(toWatch(same)); continue; }
     // One line of pushes: this delegation's (or the one it fixes the CI of) on this repository and branch.
-    const before = await one<{ lineage: string }>(app.db, "select lineage from ci_watches where root_run_id is ? and repo = ? and branch = ? order by created_at desc limit 1", rootId, found.repo, p.branch);
+    const before = await one<{ lineage: string }>(app.db, `select lineage from ci_watches where root_run_id is ? and repo = ? and branch = ?
+      and user_id = ? and space_id = ? and provider = ? order by created_at desc limit 1`, rootId, found.repo, p.branch, input.userId, p.space, found.id);
     const lineage = (typeof rootInput.ciLineage === "string" ? rootInput.ciLineage : null) ?? before?.lineage ?? newId("cil");
     const attempt = (await one<{ n: number | null }>(app.db, "select max(attempt) n from ci_watches where lineage = ?", lineage))?.n ?? 0;
     for (const old of (await all<Row>(app.db, "select * from ci_watches where lineage = ? and state in ('watching', 'failed')", lineage)).map(toWatch)) {
+      // Older manual pushes could share a lineage across users or spaces.
+      if (old.userId !== input.userId || old.spaceId !== p.space || old.provider !== found.id || old.repo !== found.repo || old.branch !== p.branch) continue;
       if (old.state === "watching") await end(app, old, "stopped", `被新的推送 ${short(p.head)} 取代`, `${old.branch} 有了新的推送 ${short(p.head)}，不再盯 ${short(old.sha)}`);
       else if (old.askId) { await cancelAsk(app, old.askId, "有了新的推送"); await update(app, old.id, { ask_id: null }); }
     }

@@ -98,6 +98,28 @@ describe("推送后盯 CI", () => {
     expect(await watchPush(app2, { userId: OWNER, pushed: [{ space: "other", branch: "main", head: sha("b") }] })).toEqual([]);
   });
 
+  it("同一提交在不同用户、分支和交办中各自跟踪，手动推送不互相取消", async () => {
+    await repo(app);
+    await createUser(app, { id: "member-a", name: "成员 A" });
+    await createUser(app, { id: "member-b", name: "成员 B" });
+    const manual = async (userId: string, branch: string, head: string) =>
+      (await watchPush(app, { userId, manual: true, pushed: [{ space: "shop", branch, head }] }))[0];
+    const a = await manual("member-a", "feat/a", sha("a"));
+    const b = await manual("member-b", "feat/a", sha("a"));
+    const otherBranch = await manual("member-a", "feat/b", sha("a"));
+    expect(b).toMatchObject({ userId: "member-b", branch: "feat/a" });
+    expect(otherBranch).toMatchObject({ userId: "member-a", branch: "feat/b" });
+    expect(new Set([a.lineage, b.lineage, otherBranch.lineage]).size).toBe(3);
+    const later = await manual("member-b", "feat/a", sha("b"));
+    expect(later.lineage).toBe(b.lineage);
+    expect((await getWatch(app, b.id)).state).toBe("stopped");
+    expect((await getWatch(app, a.id)).state).toBe("watching");
+    const work = await delegation(app, { userId: "member-a" });
+    const [w] = await watchPush(app, { userId: "member-a", runId: work.id, pushed: [{ space: "shop", branch: "feat/a", head: sha("a") }] });
+    expect(w.rootRunId).toBe(work.id);
+    expect((await watchesOfRoot(app, work.id)).map(x => x.id)).toEqual([w.id]);
+  });
+
   it("退避、出错指数退避、没有检查当作没有 CI、等太久放弃并告诉本人", async () => {
     await repo(app);
     const r = await delegation(app, { applied: true });
