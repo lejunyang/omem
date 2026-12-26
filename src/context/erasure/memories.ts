@@ -31,9 +31,21 @@ export async function queueMemories(app: App, waiting: Waiting[]) {
   }
 }
 
+/** Compare with the deletion, not the run start. The person may have edited it while the run was queued. */
+async function editedSinceDeletion(app: App, id: string) {
+  return !!await one(app.db,
+    "select 1 from memories where id = ? and reviewed_by = 'user' and reviewed_at > (select min(updated_at) from erasure_items where kind = 'memory' and ref = ? and state = 'rewrite')", id, id);
+}
+
+async function pendingRewrite(app: App, id: string, runId: string) {
+  const [w] = await waitingFor(app, "memory", id);
+  return w?.detail.run === runId && !w.detail.stuck && !await editedSinceDeletion(app, id) ? w : null;
+}
+
 /** What the reviewer is told of them: never what they said, which partly came from the deleted text. */
-export async function erasedTask(app: App, spaceId: string, ids: string[]): Promise<string | null> {
-  const waiting = (await seqMap(await seqFilter(ids, async (id) => (await waitingFor(app, "memory", id)).length), (id) => getMemory(app, id))).filter((m) => m.status === "active");
+export async function erasedTask(app: App, spaceId: string, ids: string[], runId: string): Promise<string | null> {
+  const pending = await seqFilter(ids, id => pendingRewrite(app, id, runId));
+  const waiting = (await seqMap(pending, id => getMemory(app, id))).filter(m => m.spaceId === spaceId && m.status === "active");
   if (!waiting.length) return null;
   return [
     `空间 ${spaceId} 里有 ${waiting.length} 条记忆的一部分依据被本人删掉了。原来的说法不再给出，不要猜，也不要去找；只按每条剩下的依据，重写成一句站得住的话。`,
@@ -45,11 +57,14 @@ export async function erasedTask(app: App, spaceId: string, ids: string[]): Prom
   ].join("\n");
 }
 
-/** A verdict on a memory that is waiting for this: what the reviewer is told instead of having it carried out; null when it is, or the memory is not waiting. */
-export async function erasedVerdict(app: App, id: string, v: { verdict: string; content?: string }): Promise<string | null> {
-  if (!await one(app.db, "select 1 from erasure_items where kind = 'memory' and ref = ? and state = 'rewrite'", id)) return null;
-  const [w] = await waitingFor(app, "memory", id);
-  if (!w) return `${id} 的一部分依据刚被本人删掉，还能反悔，先不动`;
+/** An ordinary review may predate the deletion. Only the assigned rewrite may touch a waiting memory. */
+export async function erasedVerdict(app: App, id: string, v: { verdict: string; content?: string }, rewriteRun: string | null): Promise<string | null> {
+  if (!rewriteRun) {
+    const pending = await one(app.db, "select 1 from erasure_items where kind = 'memory' and ref = ? and state = 'rewrite'", id);
+    return pending ? `${id} 的一部分依据已删除，留给重写任务处理` : null;
+  }
+  const w = await pendingRewrite(app, id, rewriteRun);
+  if (!w) return `${id} 已不需要本次重写，跳过`;
   if (v.verdict === "retract") return null;
   if (v.verdict !== "rewrite" || !v.content?.trim()) return `${id} 的一部分依据已删除：只能 rewrite（按剩下的依据写）或 retract`;
   const m = await getMemory(app, id);
@@ -61,14 +76,13 @@ export async function erasedVerdict(app: App, id: string, v: { verdict: string; 
 
 /** Done once it is no longer in force, or the person wrote it anew: what it said then goes, with its place in the chain kept. */
 export async function memoryStands(app: App, w: Waiting): Promise<"done" | number[] | null> {
-  const m = await one<{ status: string; content: string; reviewed_by: string | null; reviewed_at: string | null }>(app.db, "select status, content, reviewed_by, reviewed_at from memories where id = ?", w.ref);
+  const m = await one<{ status: string; content: string }>(app.db, "select status, content from memories where id = ?", w.ref);
   if (!m) return "done";
   if (m.status !== "active") {
     if (m.content !== ERASED) await forgetText(app, w.ref);
     return "done";
   }
-  const since = (await one<{ at: string }>(app.db, "select min(updated_at) at from erasure_items where kind = 'memory' and ref = ? and state = 'rewrite'", w.ref))!.at;
-  if (m.reviewed_by === "user" && m.reviewed_at! > since) return await repeats(app, await printsFor(app, w.erasures), w.spaceId, m.content, (await getMemory(app, w.ref)).sourceRefs) ? [1] : "done";
+  if (await editedSinceDeletion(app, w.ref)) return await repeats(app, await printsFor(app, w.erasures), w.spaceId, m.content, (await getMemory(app, w.ref)).sourceRefs) ? [1] : "done";
   return (w.detail.tries ?? 0) >= TRIES ? [1] : null;
 }
 

@@ -199,7 +199,7 @@ export function registerMemoryTools() {
             out.push(`${m.id} 已不需要复核，跳过`);
             continue;
           }
-          const erased = await erasedVerdict(ctx.app, m.id, v);
+          const erased = await erasedVerdict(ctx.app, m.id, v, rewriting ? batch.id : null);
           if (erased) { out.push(erased); continue; }
           if (v.verdict === "split" || v.verdict === "rewrite") {
             const split = v.verdict === "split";

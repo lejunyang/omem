@@ -177,6 +177,36 @@ describe("去掉依据后重写", () => {
     expect(await all(app.db, "select 1 from erasure_prints")).toEqual([]);
   });
 
+  it("重写记忆期间本人改好的不再自动撤回，删除前本人写的仍能按剩余依据处理", async () => {
+    const app = await open(), { chat, doc, space } = await setup(app);
+    const fact = (content: string) => remember(app, { spaceId: space, kind: "fact", content, sourceRefs: [`src:${chat}#L1`, `src:${doc}#L1`], userId: "mei", createdBy: "user" });
+    const edited = await fact("小王调走后，值班改成两周一轮。");
+    const original = await fact("小王调走前每周交接。");
+    const e = await confirm(app, "mei", { scope: { kind: "chat", source: chat }, now: true });
+    await goOn(app);
+    await rewriteNow(app, "mei", e.id);
+    const review = (await runs(app)).find(r => r.kind === "memory-review")!;
+    expect(new Set(review.input.erased)).toEqual(new Set([original.id, edited.id]));
+    await run(app.db, "update runs set status = 'running' where id = ?", review.id);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 1000 });
+    await updateMemoryText(app, edited.id, { content: "值班两周一轮。" });
+    const { erasedTask, erasedVerdict } = await import("../../../src/context/erasure/memories.ts");
+    expect(await erasedTask(app, space, review.input.erased, "other-run")).toBeNull();
+    expect(await erasedVerdict(app, original.id, { verdict: "retract" }, "other-run")).toContain("跳过");
+    expect(await erasedVerdict(app, original.id, { verdict: "retract" }, null)).toContain("留给重写任务");
+    const task = await erasedTask(app, space, review.input.erased, review.id);
+    expect(task).toContain(original.id);
+    expect(task).not.toContain(edited.id);
+    const reply = await tools(app, review.id, "memory-reviewer", "review_memories", {
+      verdicts: [edited, original].map(m => ({ memory_id: m.id, verdict: "retract", reason: "剩下的依据不够" })),
+    });
+    expect(reply).toContain(`${original.id} 已撤回`);
+    expect(await one(app.db, "select status, content, reviewed_by from memories where id = ?", edited.id)).toEqual({ status: "active", content: "值班两周一轮。", reviewed_by: "user" });
+    await run(app.db, "update runs set status = 'done' where id = ?", review.id);
+    await goOn(app);
+    expect((await erasure(app, "mei", e.id)).rewritten).toBe(2);
+  });
+
   it("记忆：剩下的依据没了就停用，旧说法不留；只剩别的依据的，任务里不给原来的说法", async () => {
     const app = await open(), { chat, doc, space } = await setup(app);
     const fact = (content: string, refs: string[]) => remember(app, { spaceId: space, kind: "fact", subject: "值班", content, sourceRefs: refs, userId: "mei" });
@@ -193,7 +223,7 @@ describe("去掉依据后重写", () => {
     const review = (await runs(app)).find((r) => r.kind === "memory-review")!;
     expect(review.input).toEqual({ erased: [both.id] });
     const { erasedTask } = await import("../../../src/context/erasure/memories.ts");
-    const task = (await erasedTask(app, space, [both.id]))!;
+    const task = (await erasedTask(app, space, [both.id], review.id))!;
     expect(task).toContain("值班两周一轮\n".trim());
     expect(task).not.toContain("小王要走了");
     await run(app.db, "update runs set status = 'running' where id = ?", review.id);

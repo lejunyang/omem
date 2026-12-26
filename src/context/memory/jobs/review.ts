@@ -175,7 +175,7 @@ export async function reviewMemories(ctx: RunContext, helpedCounts: (app: App, i
   // Memories part of whose evidence was deleted, written again from the rest alone (context/erasure/rewrite.ts).
   const { erased } = ctx.run.input as { erased?: string[] };
   if (erased) {
-    const task = await (await import("../../erasure/memories.ts")).erasedTask(app, spaceId, erased);
+    const task = await (await import("../../erasure/memories.ts")).erasedTask(app, spaceId, erased, ctx.run.id);
     if (!task) return { quiet: true, summary: "没有等着重写的记忆" };
     const r = await runRole(app, { role: "memory-reviewer", userId, readScope: [spaceId], requiredTools: ["review_memories"], spaceId, spaces: [spaceId], task, runId: ctx.run.id,
       signal: ctx.signal, onEvent: (e) => ctx.event(e.type, e), profileId: cfg.profile, model: cfg.model, effort: cfg.effort, reuseSession: true });
