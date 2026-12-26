@@ -13,6 +13,8 @@ import { callTool, issueToolToken, toolContextForToken } from "../../../src/agen
 import { run } from "../../../src/core/db.ts";
 import { addMessage, createThread } from "../../../src/kernel/agent/session/threads.ts";
 import { testApp } from "../../helpers.ts";
+import { createUser } from "../../../src/core/users.ts";
+import { assignRun, releaseAssignment } from "../../../src/kernel/identity/run-subjects.ts";
 
 const ctxFor = async (app: Awaited<ReturnType<typeof testApp>>, extra: Record<string, unknown> = {}) =>
   (await toolContextForToken(app, issueToolToken({ userId: "owner", runId: null, spaceId: "personal", spaces: null, tools: null, actor: "agent", ...extra })))!;
@@ -46,6 +48,45 @@ describe("task routing in view", () => {
 });
 
 describe("built-in roles as profiles", () => {
+  it("list_agents 只给本人看完整配置，按本轮工具和源码声明提示可交办角色", async () => {
+    const app = await testApp();
+    const member = (await createUser(app, { id: "reader", name: "项目同学" })).id;
+    const job = await createRun(app, { userId: "owner", kind: "agent", title: "核对材料" });
+    try {
+      saveAgentSpec(app, {
+        name: "checks", description: "核对项目 A 材料", prompt: "查依据。", model: "demo-model", cwd: "private-workspace",
+        tools: ["sample-tool"], skills: ["sample-skill"], mcp: { "private-search": { command: "demo" } },
+      }, "user");
+      // A local copy can change the text, but only the package declares a standalone worker.
+      saveRoleOverride(app, "reviewer", roleSourceText("reviewer").replace("---\n", "---\ndelegate: true\n"));
+      const directory = async (userId: string, tools: string[], runId: string | null = null) => {
+        const result = await callTool(await ctxFor(app, { userId, tools: new Set(["list_agents", ...tools]), runId }), "list_agents", {});
+        expect(result.isError, result.text).toBe(false);
+        expect(result.text).toContain("checks：核对项目 A 材料");
+        expect(result.text).toContain("demo-model");
+        return result.text;
+      };
+      const hints = (s: string) => s.split("\n").find(line => line.startsWith("内置角色"))!;
+      const tools = ["run_agent", "remember", "generate_wiki", "save_skill"];
+      const own = await directory("owner", tools);
+      expect(hints(own)).toContain("run_agent 可指定 assistant、researcher");
+      expect(hints(own)).not.toContain("reviewer");
+      expect(hints(await directory("owner", []))).not.toMatch(/run_agent|remember|generate_wiki|save_skill/);
+      const restricted = await directory(member, tools);
+      expect(hints(restricted)).not.toContain("save_skill");
+      await assignRun(app, job.id, member, true);
+      const assigned = await directory("owner", tools, job.id);
+      await assignRun(app, job.id, member, false);
+      const borrowed = await directory("owner", tools, job.id);
+      for (const field of ["private-workspace", "private-search", "sample-tool", "sample-skill"]) {
+        expect(own).toContain(field);
+        expect(borrowed).toContain(field);
+        expect(restricted).not.toContain(field);
+        expect(assigned).not.toContain(field);
+      }
+    } finally { releaseAssignment(job.id); app.db.close(); }
+  });
+
   it("customizes into the library, runs use the copy, reset goes back to the source", async () => {
     const app = await testApp();
     expect(listRoleStates(app).find((r) => r.name === "reviewer")).toMatchObject({ customized: false, sourceChanged: false });

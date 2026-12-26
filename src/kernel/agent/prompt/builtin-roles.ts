@@ -62,9 +62,11 @@ export function roleSourceText(name: string) {
   return readFileSync(roleFile(check(name)), "utf8").replace(/\r\n/g, "\n");
 }
 
+const sourceMeta = (name: string) => parseRoleText(roleSourceText(name)).meta;
+
 /** Only roles explicitly declared as standalone workers may be dispatched through run_agent. */
 export function delegatableRole(name: string): name is RoleName {
-  return isBuiltinRole(name) && parseRoleText(roleSourceText(name)).meta.delegate === true;
+  return isBuiltinRole(name) && sourceMeta(name).delegate === true;
 }
 export function roleOverrideText(app: App, name: string): string | null {
   const f = join(dir(app), `${check(name)}.md`);
@@ -145,8 +147,18 @@ export function roleState(app: App, name: string): RoleState {
   return { name, description: describe(own ?? source), customized: own !== null, overlay: roleOverlay(app, name), sourceChanged: own !== null && base !== null && hash(base) !== hash(source) };
 }
 
+const activeRoles = () => roleNames.filter((n) => moduleRoleFile(n) || existsSync(roleFile(n)));
+
 export function listRoleStates(app: App) {
-  return roleNames.filter((n) => moduleRoleFile(n) || existsSync(roleFile(n))).map((n) => roleState(app, n));
+  return activeRoles().map((n) => roleState(app, n));
+}
+
+/** Discovery needs no private overlays or merge bases. A local copy only supplies the description. */
+export function listRoleSummaries(app: App) {
+  return activeRoles().map(name => {
+    const source = sourceMeta(name), own = roleOverrideText(app, name);
+    return { name, description: own === null ? source.description : describe(own), customized: own !== null, delegate: source.delegate === true };
+  });
 }
 
 /** Parse and check a role file; the tools must exist and the body must not be empty. */
